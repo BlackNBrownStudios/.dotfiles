@@ -377,6 +377,22 @@ label = "ubuntu-*"'
   assert_equal "$(jq -c 'map([.number, .ci, .red])' <<<"$output")" '[[9,"PENDING","-"],[8,"FAIL","55"],[7,"PASS","-"],[6,"NONE","-"]]'
 }
 
+@test "prs --checks: a run of a PR_CI_NO_VERDICT workflow is neither red nor pending (ar-11308)" {
+  prs_page o/game "$(gh_pr 9 open null a)" "$(gh_pr 8 open null b)" "$(gh_pr 7 open null c)"
+  "$SUBJECT"
+  row() { jq -nc --argjson id "$1" --arg sha "$2" --arg s "$3" --arg c "$4" --arg w "$5" '{forge: "github", repo: "o/game", id: $id, attempt: 1,
+    sha: $sha, status: $s, conclusion: (if $c == "" then null else $c end), workflow: $w, path: "\($w).yml", event: "pull_request", created_at: "2025-11-06T11:0\($id):00Z"}'; }
+  { row 1 h9 completed success Checks; row 2 h9 completed cancelled 'Drop closed gates'
+    row 3 h8 completed success Checks; row 4 h8 queued '' 'Drop closed gates'
+    row 5 h7 completed success Checks; row 6 h7 completed cancelled 'Drop closed gates too'; } >> "$LEDGER"
+  run "$SUBJECT" prs o/game --checks
+  assert_success
+  assert_equal "$(jq -c 'map([.number, .ci])' <<<"$output")" '[[9,"PASS"],[8,"PASS"],[7,"FAIL"]]'
+  # empty is off: the same runs count
+  PR_CI_NO_VERDICT='' run "$SUBJECT" prs o/game --checks
+  assert_equal "$(jq -c 'map([.number, .ci])' <<<"$output")" '[[9,"FAIL"],[8,"PENDING"],[7,"FAIL"]]'
+}
+
 @test "prs --checks --by-repo: an object of the repo's PRs under its store name, with the same checks as the array (ar-7952)" {
   prs_page o/game "$(gh_pr 9 open null a)" "$(gh_pr 8 open null b)"
   "$SUBJECT"
