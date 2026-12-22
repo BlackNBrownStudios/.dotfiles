@@ -508,7 +508,7 @@ kinds() {
 
 # notes_bin_unlisted <wf> <tests dir>: a bats file with a case that skips without NOTES_BIN (the real
 # notes binary) that no NOTES_BIN step of <wf> names in its FILES. The fast tier skips those cases, so
-# an unlisted one runs nowhere: agent_queue_story_row.bats's end to end and credit_backfill.bats's FAIL criteria
+# an unlisted one runs nowhere: agent_queue_story_row.bats's end to end
 # case never ran in CI (ar-3030). It checks files, not cases: a new NOTES_BIN case its step's --filter
 # drops still runs nowhere, so name it to match that filter. The guard is matched at a line's start,
 # as the picks job matches it: a fixture that prints the guard (fail_before.bats) is not a case.

@@ -175,6 +175,22 @@ refused() { printf '{"error":{"message":"%s","type":"budget_exceeded"}}\n' "$2" 
 item() { jq -nc --arg s "$1" --arg a "$2" --arg st "$3" --arg t "${4:-}" --arg m "${5:-}" --arg at "$(date -u -d "@${6:-$NOW}" +%FT%TZ)" \
   '{slug: $s, agent: $a, state: $st, tags: $t, model: $m, started: $at}'; }
 
+# queue_items <item json>... -- the queue holds exactly these items (from `item`): claude-acct reads it in process,
+# so they are real item files. A done item is filed under the local day of $NOW.
+queue_items() {
+  local q="$HOME/.agent/queue" it slug state dir
+  rm -rf "$q"
+  for it in "$@"; do
+    slug="$(jq -r .slug <<<"$it")" state="$(jq -r .state <<<"$it")"
+    dir="$q/$state"
+    [ "$state" != done ] || dir="$dir/$(date -d "@$NOW" +%F)"
+    mkdir -p "$dir"
+    jq -r '"slug: \(.slug)\nproject: demo\nmode: oneshot\npriority: high\nfrom: human\nagent: \(.agent)\nqueued: \(.started)\nstarted: \(.started)",
+      (if .tags != "" then "tags: \(.tags)" else empty end), (if .model != "" then "model: \(.model)" else empty end),
+      "---\n\(.slug)"' <<<"$it" > "$dir/20261103-100000-$slug.md"
+  done
+}
+
 # --- long-lived tokens (setup-token) ---------------------------------------------------
 # rbw is a stub over $SANDBOX/vault: one file per entry, the password on line 1, the notes after a
 # blank line. `rbw add|edit` runs $EDITOR on a temp file like the real one, and every call's argv

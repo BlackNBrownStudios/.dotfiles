@@ -106,7 +106,7 @@ impl Pr {
     }
 
     /// `OWNER/REPO` of `--pr-ref` (bash's `${pr_ref%#*}`).
-    fn owner_repo(&self) -> &str {
+    pub(super) fn owner_repo(&self) -> &str {
         self.pr_ref
             .rsplit_once('#')
             .map_or(&self.pr_ref, |(r, _)| r)
@@ -631,14 +631,46 @@ fn detect() -> i32 {
     }
 }
 
+/// The PR's body on either forge (Forgejo reads the held token on stdin), else the last line of why not.
+pub(super) fn body_of(pr: &Pr) -> Result<String, String> {
+    let why = |text: &str| lastline(text.trim_end_matches('\n')).to_string();
+    if !pr.fj.is_empty() {
+        let raw = client(&pr.fj)
+            .and_then(|mut cl| fj_pr(&mut cl, &pr.fj, &pr.n))
+            .map_err(|f| why(&f.err))?;
+        return match json::parse(&raw).as_ref().map(|v| v.at("body")) {
+            Some(Value::Str(body)) => Ok(body.clone()),
+            Some(_) => Ok(String::new()),
+            None => Err(why(&raw)),
+        };
+    }
+    gh_text(&pr_args(pr, "view", &["--json", "body", "-q", ".body"]), pr)
+}
+
+/// `gh pr VERB <n>` on the landing's repo, then TAIL.
+pub(super) fn pr_args(pr: &Pr, verb: &str, tail: &[&str]) -> Vec<String> {
+    let mut a = strs(&["pr", verb, &pr.n]);
+    a.extend(pr.r());
+    a.extend(strs(tail));
+    a
+}
+
+/// gh's stdout without the trailing newlines, else the last line it printed.
+pub(super) fn gh_text(a: &[String], pr: &Pr) -> Result<String, String> {
+    match gh(a, None, pr) {
+        Ok(out) => Ok(String::from_utf8_lossy(&out)
+            .trim_end_matches('\n')
+            .to_string()),
+        Err(f) => Err(lastline(f.text().trim_end_matches('\n')).to_string()),
+    }
+}
+
 /// pr-view FIELDS QUERY.
 fn view(pr: &Pr, fields: &str, query: &str) -> i32 {
     if !pr.fj.is_empty() {
         return fj_view(pr, query);
     }
-    let mut a = strs(&["pr", "view", &pr.n]);
-    a.extend(pr.r());
-    a.extend(strs(&["--json", fields, "-q", query]));
+    let a = pr_args(pr, "view", &["--json", fields, "-q", query]);
     gh_out(&a, None, pr, true)
 }
 
@@ -648,9 +680,7 @@ fn edit_body(c: &Call, pr: &Pr) -> Result<i32, String> {
     let token = crate::forge::held_token();
     let body = c.stdin_bytes()?;
     if pr.fj.is_empty() {
-        let mut a = strs(&["pr", "edit", &pr.n]);
-        a.extend(pr.r());
-        a.extend(strs(&["--body-file", "-"]));
+        let a = pr_args(pr, "edit", &["--body-file", "-"]);
         return Ok(gh_out(&a, Some(&body), pr, true));
     }
     let mut cl = match crate::forge::client_for(&pr.fj, &token) {

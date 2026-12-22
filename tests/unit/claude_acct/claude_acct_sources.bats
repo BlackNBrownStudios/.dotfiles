@@ -793,22 +793,6 @@ rpd_reads() { jq -nc --arg n "$1" '{status: "success", data: {resultType: "vecto
   [[ "$stderr" == *"codex2: rpd caps a gateway route, so a codex source has none"* ]] || fail "$stderr"
 }
 
-# queue_items <item json>... -- agent-queue answers the srclive count (lives.rs, --state running) and store route-paced
-# (--state all --since) from these items, and nothing else
-queue_items() {
-  printf '%s\n' "$@" > "$SANDBOX/queue.jsonl"
-  cat > "$SANDBOX/bin/agent-queue" <<'EOS'
-#!/usr/bin/env bash
-[[ "$1 $2" == "list --json" ]] || exit 2
-case " $* " in
-  *" --state running "*) jq -c 'select(.state == "running")' "$SANDBOX/queue.jsonl" ;;
-  *" --state all --since "*) cat "$SANDBOX/queue.jsonl" ;;
-  *) exit 2 ;;
-esac
-EOS
-  chmod +x "$SANDBOX/bin/agent-queue"
-}
-
 # trainee-steady-queue P3: a trainee harness's slots are its source's cap, computed from the provider's
 # published rpm, less every item live on it; the canaries share the key, so they leave it fewer.
 @test "sources: rpm over run_rpm caps live items, a max_live= token is no option (ar-8419); a source with canaries live gets the smaller cap" {

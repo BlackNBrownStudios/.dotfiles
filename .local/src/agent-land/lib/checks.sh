@@ -457,7 +457,7 @@ checks_spent() {
 
 # outage_wait: whether GitHub's incident is why a GitHub head with workflow files has no checks (#4530:
 # GitHub drops an outage's pull_request events and never replays them). Status 0 after one
-# CHECKS_QUEUED_POLL sleep while provider-status names an open incident on an OUTAGE_COMPONENTS component
+# CHECKS_QUEUED_POLL sleep while provider-status names an open incident on Actions or Webhooks
 # (an "outage:" line when the incident is new), and once it clears after such a wait, with CI re-triggered
 # (outage_retrigger) and wait_checks' try reset, by dynamic scope, so its run is waited on as a first one.
 # 1 when none is open, the page cannot be read before one is, or the land is on Forgejo, so no_checks
@@ -466,8 +466,8 @@ checks_spent() {
 outage_wait() {
   [ -z "$fj" ] && head_has_workflows .github/workflows || return 1
   local inc
-  # "?": no ok or incident row was read (lib/outage.sh)
-  inc=$(outage_incident) || inc='?'
+  # "?": no ok or incident row was read
+  inc=$(land_store outage-incident) || inc='?'
   if [ "$inc" = '?' ]; then
     [ -n "$outage_open" ] || return 1
     inc=$outage_open
@@ -498,6 +498,45 @@ outage_retrigger() {
   fi
   out=$(pr_op pr-reopen) || fail checks "$out"
   echo "outage: closed and reopened #$pr, which starts the head's run"
+}
+
+# --outage: the gate, the worker run and the record are the store's outage-* ops (fleet src/land/outage.rs,
+# which keeps each one's why); the fetches, the head's own checks and the item stay here.
+outage_gate() {
+  local out runs
+  [ -z "$fj" ] || fail outage "#$pr is on Forgejo; --outage stands in for GitHub Actions only"
+  head_has_workflows || fail outage "the head has no workflow, so no GitHub check gates it and an outage holds nothing up: agent-land $pr without --outage"
+  out=$(repo_fetch . 0 "$remote") || fail outage "git fetch $remote: $(lastline "$out")"
+  head_open_runs runs || fail outage "reading the head's runs: $(lastline "$gh_err")"
+  out=$(queue_op outage-gate --remote "$remote" --head-ref "$head_ref" --open-runs "$runs") || fail outage "$out"
+  outage_files=${out%%$'\n'*} outage_inc=${out#*$'\n'}
+  echo "outage: GitHub: $outage_inc"
+}
+
+# In place of the checks. The worker tests the head merged into the base fetched here, so a base that
+# moved during the run refuses.
+outage_run() {
+  local out bsha
+  bsha=$(git rev-parse "$remote/$base") || fail outage-run "git rev-parse $remote/$base failed"
+  out=$(queue_op outage-run --head "$(git rev-parse HEAD)" --base-sha "$bsha" --files "$outage_files") || fail outage-run "$out"
+  outage_tests=${out%%$'\n'*} outage_worker=${out#*$'\n'}
+  echo "outage: green on $outage_worker: lint and ${outage_tests:-?} tests"
+  out=$(repo_fetch . 0 "$remote") || fail outage-run "git fetch $remote after the run: $(lastline "$out")"
+  [ "$(git rev-parse "$remote/$base")" = "$bsha" ] ||
+    fail outage-run "$remote/$base moved past ${bsha:0:12} during the run, so the merge it tested is not the one GitHub would make: agent-land $pr --outage again"
+}
+
+outage_note() {
+  outage_line=$(queue_op outage-note --incident "$outage_inc" --worker "$outage_worker" --tests "$outage_tests") || fail outage-run "$outage_line"
+  echo "outage: $outage_line"
+}
+
+# merge_step_add reads project from here.
+outage_record() {
+  local project step
+  project=$(jq -r '.project // empty' <<<"$it")
+  mapfile -t step < <(queue_op outage-record --merged "$merged" --line "$outage_line")
+  merge_step_add outage "${step[@]}"
 }
 
 # head_open_runs VAR: how many runs on HEAD have not completed, into VAR (gh_read's status): what

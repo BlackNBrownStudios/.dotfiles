@@ -102,6 +102,17 @@ pub fn git(dir: &str, args: &[&str]) -> Option<String> {
     stdout_of(Command::new("git").arg("-C").arg(dir).args(args))
 }
 
+/// `owner/repo` of `dir`'s origin, empty for no dir or no origin (origin-repo.sh's origin_repo).
+pub fn origin_repo(dir: &str) -> String {
+    if dir.is_empty() {
+        return String::new();
+    }
+    match git(dir, &["remote", "get-url", "origin"]) {
+        Some(url) if !url.is_empty() => url_repo(&url),
+        _ => String::new(),
+    }
+}
+
 fn remotes(dir: &str) -> Vec<String> {
     git(dir, &["remote"])
         .map(|s| s.split_whitespace().map(str::to_string).collect())

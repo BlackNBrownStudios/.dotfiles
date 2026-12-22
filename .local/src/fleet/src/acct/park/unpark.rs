@@ -5,13 +5,13 @@ use super::ci;
 use super::refuse;
 use super::sys::{self, Env, Lock};
 use super::text::{resume_cmd, resume_prompt, split_target, Dest, Resume, GATEWAY_FROM};
-use crate::acct::accounts::{stdout_of, Ctx};
+use crate::acct::accounts::Ctx;
 use crate::acct::{link, token};
 use crate::json::{self, Value};
+use crate::queue;
 use agent_core::parked::{self, Parked};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 fn base_name(file: &Path) -> String {
     file.file_name()
@@ -89,21 +89,16 @@ fn drop_gone(l: &Ledger, lock: &mut Lock) -> i32 {
 /// Its tmux session is gone. One that ended while parked whose item has left running (reap settled
 /// it, a later start took it, or its PR or ask owns it) has nothing left that resumes it: kept, its
 /// ledger failed every dispatch pass's unpark (ar-8403), so it is dropped, its page and audit line
-/// carrying the resume command. An item still running, none, or one agent-queue cannot read keeps
+/// carrying the resume command. An item still running, none, or one the queue cannot read keeps
 /// the ledger and refuses.
 fn session_gone(l: &Ledger, lock: &mut Lock) -> i32 {
     let p = l.p;
     let state = if p.item.is_empty() {
         String::new()
     } else {
-        stdout_of(
-            Command::new("agent-queue")
-                .args(["show", &p.item, "--json"])
-                .stderr(Stdio::null()),
-        )
-        .and_then(|t| json::parse(&t))
-        .and_then(|v| v.get("state").and_then(Value::as_str).map(str::to_string))
-        .unwrap_or_default()
+        json::parse(&queue::TOOL.call(&["show", &p.item, "--json"]).run().out)
+            .and_then(|v| v.get("state").and_then(Value::as_str).map(str::to_string))
+            .unwrap_or_default()
     };
     if state.is_empty() || state == "running" {
         let by_hand = format!("resume it by hand in {} with {}", p.cwd, p.resume);
@@ -192,23 +187,12 @@ fn type_resume(
 /// The item of a session that was on the gateway bills this account now; left as the gateway
 /// harness it would keep a max_live slot.
 fn rebill(sid: &str, name: &str) {
-    let item = stdout_of(
-        Command::new("agent-queue")
-            .args(["mine", "--sid", sid, "--newest"])
-            .stderr(Stdio::null()),
-    )
-    .unwrap_or_default();
-    if item.is_empty() {
+    let Some(item) = sys::live_item(sid) else {
         return;
-    }
-    let set = crate::status(
-        Command::new("agent-queue")
-            .args(["set", &item, "agent=claude", &format!("account={name}")])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null()),
-    );
-    if !set.is_ok_and(|s| s.success()) {
+    };
+    let account = format!("account={name}");
+    let set = queue::TOOL.call(&["set", &item, "agent=claude", &account]);
+    if set.run().rc != 0 {
         eprintln!("claude-acct: {item} still reads as on the gateway: agent-queue set failed");
     }
 }
