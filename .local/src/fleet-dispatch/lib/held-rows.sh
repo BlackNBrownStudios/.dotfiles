@@ -50,8 +50,7 @@ HELD_JQ='
   def gates: map({key: .slug, value: ((.row // "") != "" and (has_pr | not))}) | from_entries;
   def shared: [.[] | (.row // "") | select(. != "")] | group_by(.) | map(select(length > 1) | {key: .[0], value: true}) | from_entries;
   def far_at: hold | test("^at:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$") and .[3:] > (($ARGS.named.now // now) + $h * 3600 | strflocaltime("%Y-%m-%dT%H:%M"));
-  def takes_held: ((.row // "") | split(":") | last) as $own | hold
-    | test("^takes [^ ,]+, whose gate #[^ ]+ waits: ") or (startswith("takes \($own), whose gate #") and test(" never clears: "));
+  def takes_held: ((.row // "") | split(":") | last) as $own | hold | test("^takes [^ ,]+, whose gate #[^ ]+ waits: ") or (startswith("takes \($own), whose gate #") and test(" never clears: "));
   def rbw_held: hold | test("^rbw:[^ ]+ \\(not in rbw yet\\)$");
   def returnable($g; $sh): row_kind and ($sh[.row] | not) and (deps as $d | if $d != null then all($d[]; $g[.] == true) else far_at or takes_held or rbw_held end);
   def returnable_why: if deps != null then "waits after \(deps | join(" "))" elif takes_held or rbw_held then hold
@@ -60,8 +59,7 @@ HELD_JQ='
     | ($s | map(select(.slug as $x | all($q[]; (.slug | IN($in[])) or ([(.after // "") | tostring | scan("[^ ,]+")] | index([$x])) == null))))
     | if length == ($s | length) then . else keep($q) end;
   def ask_carried($q): .slug as $x | (hold | test("^ask:[^ ]+ \\(pending\\)"))
-    and ((.row // "") != "" or ((.from // "") | tostring | startswith("board:")))
-    and (has_pr or has_work | not)
+    and ((.row // "") != "" or ((.from // "") | tostring | startswith("board:"))) and (has_pr or has_work | not)
     and all($q[]; ([(.after // "") | tostring | scan("[^ ,]+")] | index([$x])) == null);
   def held_items: gates as $g | shared as $sh | map(select(.state == "queued")) as $q | ([$q[] | select(returnable($g; $sh))] | keep($q)) + [$q[] | select(ask_carried($q))];
   def held_why: if hold != "" then hold else .outside_hold | split(",")[0] end;'
