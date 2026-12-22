@@ -37,7 +37,7 @@ tier_needers() {
   assert_success
   assert_output stalled
   run sed -n '/^  stalled:$/,/^    if:/{s/^    if: //p}' "$WF"
-  assert_output "\${{ !cancelled() && github.event_name == 'merge_group' && needs.weights.result == 'success' && needs.fast.result == 'failure' }}"
+  assert_output "\${{ !cancelled() && github.event_name == 'pull_request' && needs.weights.result == 'success' && needs.fast.result == 'failure' }}"
   # Negative control: a standalone report job brought back is named.
   awk '/^  rust:$/ { print "  report:"; print "    needs: [fast, ui]"; print "    runs-on: *pool"; print "" } { print }' "$WF" >"$BATS_TEST_TMPDIR/report.yml"
   run tier_needers "$BATS_TEST_TMPDIR/report.yml"

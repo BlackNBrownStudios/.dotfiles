@@ -936,6 +936,9 @@ jobs:
           timeout 30 git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$HEAD_REF" >/dev/null || rc=$?
           [ "$rc" != 2 ] || { echo "::error::$HEAD_REF is gone (the queue dropped or merged this group), so this run tests nothing it will merge"; exit 1; }
           [ "$rc" = 0 ] || echo "::warning::git ls-remote exited $rc reading $HEAD_REF; running the job"
+      - name: PROOF ONLY, removed before landing (this shard's github.com never answers)
+        if: github.job == 'fast' && strategy.job-index == 0
+        run: printf '%s\n' GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.https://192.0.2.1/.insteadOf GIT_CONFIG_VALUE_0=https://github.com/ >>"$GITHUB_ENV"
       # Text only, as the weights job: a shard's start waits on its node's disk (see the note
       # above the weights job), and the fonts and wallpapers were about 150 MB of each pod's
       # writes that no fast file reads.
@@ -1081,7 +1084,7 @@ jobs:
   stalled:
     name: shards whose checkout stalled twice
     needs: [weights, fast]
-    if: ${{ !cancelled() && github.event_name == 'merge_group' && needs.weights.result == 'success' && needs.fast.result == 'failure' }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.weights.result == 'success' && needs.fast.result == 'failure' }}
     runs-on: *pool
     timeout-minutes: 2
     permissions:
