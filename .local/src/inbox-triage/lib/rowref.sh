@@ -72,24 +72,23 @@ leave_row_refs() {
 # validate_refs <text> <details json> -> "<slug>\x1f<owner/repo#N or repo#N>", each empty when the line names none:
 # the item from the details' `item:` line, their brief's first sentence or a validate-* word, and its PR. The text's
 # PR wins: the details add only the owner of that same PR, or name one when the text does not.
+# Each `(a // b) as $x` keeps its parentheses: jq before 1.8 (CI's) binds only the last term without them.
 validate_refs() {
   # shellcheck disable=SC2016 # jq source, not shell
   jq -r --arg text "$1" '
-    ([.[]? | strings | select(test("^item:\\s+[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?\\s*$"))
+    (([.[]? | strings | select(test("^item:\\s+[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?\\s*$"))
       | capture("^item:\\s+(?<s>[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)\\s*$").s] | last)
     // ([.[]? | strings | select(test("This is agent-queue item [a-z0-9](?:[a-z0-9._-]*[a-z0-9])?:"))
       | capture("This is agent-queue item (?<s>[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?):").s] | first)
     // ([$text | scan("(?:^|[\\s,(])(validate-[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)") | .[0]] | first)
-    // ""
-    as $slug
+    // "") as $slug
     | "(?:^|[^A-Za-z0-9._/#-])([A-Za-z0-9._-]+/[A-Za-z0-9._-]+#[0-9]+)(?![0-9])" as $full
     | [.[]? | strings | scan($full) | .[0]] as $named
     | ([$text | scan("(?:^|[^A-Za-z0-9._/#-])([A-Za-z0-9._-]+#[0-9]+)(?![0-9])") | .[0]] | first) as $short
-    | ([$text | scan($full) | .[0]] | first)
+    | (([$text | scan($full) | .[0]] | first)
     // (if $short then ([$named[] | select(ascii_downcase | endswith("/" + ($short | ascii_downcase)))] | first) // $short
         else $named[0] end)
-    // ""
-    as $pr
+    // "") as $pr
     | [$slug, ($pr | ascii_downcase)] | join("\u001f")' <<<"${2:-[]}"
 }
 
