@@ -413,7 +413,7 @@ DEPLOY_SSH_QUOTE="^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*ssh([[:spa
 # improvements.md and no step ran (ar-5865). High, since main's change is only half applied until it runs. Never fails the landing:
 # the merge stands, and a step not added is said with the add to run by hand.
 # A step that leads with an at: tag (`After deploy: at:2026-12-10T09:00 <step>`) is held until then: the
-# tag goes on the item, not in its step. Why: #4923's `agent-usage burn --since 2026-12-09` step was
+# tag goes on the item, not in its step; a date alone holds to its 00:00. Why: #4923's `agent-usage burn --since 2026-12-09` step was
 # added ungated on 12-07, so a session started at once and found no data to read (ar-8144).
 # A step that is a command (the store's step-is-cmd, src/land/body.rs is_cmd) goes in as a job item, `--run "deploy-step <slug>"`: the
 # deploy-step runner runs it on the tools host with no Claude session, and reap_jobs files one session with

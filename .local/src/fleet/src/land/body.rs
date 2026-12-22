@@ -303,8 +303,9 @@ fn has_word(text: &str, w: &str) -> bool {
 
 /// BODY's `After deploy:` steps, each as `<at>\x1f<step>`: a line in a code fence is none, and a
 /// placeholder (`<command>`, none, n/a, nothing, -) is none. A step that leads with an `at:` hold
-/// (`at:HH:MM` or `at:YYYY-MM-DDTHH:MM`, the shape agent-queue's check_tags takes) has it split off; one
-/// it would refuse stays in the step, ungated, so the step is never lost.
+/// (`at:HH:MM` or `at:YYYY-MM-DDTHH:MM`, the shape agent-queue's check_tags takes, or a bare
+/// `at:YYYY-MM-DD`, read as its T00:00) has it split off; any other stays in the step, ungated, so the
+/// step is never lost.
 pub fn steps(body: &str) -> Vec<String> {
     let (mut fence, mut out, body) = (false, Vec::new(), body.replace('\r', ""));
     for l in body.lines() {
@@ -324,7 +325,7 @@ pub fn steps(body: &str) -> Vec<String> {
         {
             continue;
         }
-        let (at, step) = at_hold(step).unwrap_or(("", step));
+        let (at, step) = at_hold(step).unwrap_or((String::new(), step));
         out.push(format!("{at}\x1f{step}"));
     }
     out
@@ -332,11 +333,16 @@ pub fn steps(body: &str) -> Vec<String> {
 
 const PLACEHOLDER: [&str; 4] = ["none", "n/a", "nothing", "-"];
 
-/// STEP's leading `at:` hold (one agent-queue takes, queue::tags::time_tag) and the step after it.
-fn at_hold(step: &str) -> Option<(&str, &str)> {
+/// STEP's leading `at:` hold, as a tag agent-queue takes (queue::tags::time_tag), and the step after it.
+/// A date with no time is held to its 00:00: read as no hold, trader#414's `at:2027-01-21` check started
+/// on 2026-12-18 (ar-10279).
+fn at_hold(step: &str) -> Option<(String, &str)> {
     let (tag, rest) = step.split_once(char::is_whitespace)?;
     let rest = rest.trim_start();
-    (crate::queue::tags::time_tag(tag) && !rest.is_empty()).then_some((tag, rest))
+    let at = [tag.to_string(), format!("{tag}T00:00")]
+        .into_iter()
+        .find(|t| crate::queue::tags::time_tag(t))?;
+    (!rest.is_empty()).then_some((at, rest))
 }
 
 /// Words that make a step prose, not a command line.
@@ -568,7 +574,8 @@ mod tests {
         let body = "x\r\nAfter deploy:   notes doctor  \r\n```\nAfter deploy: in a fence\n```\nAfter deploy: <command>\n\
                     After deploy: None.\nAfter deploy: n/a\nAfter deploy:\n> After deploy: quoted\n\
                     After deploy: at:2026-12-10T09:00 agent-usage burn\nAfter deploy: at:09:30   notes sync\n\
-                    After deploy: at:2026-13-01T09:00 kept\nAfter deploy: at:24:00 kept\nAfter deploy: at:09:00\n";
+                    After deploy: at:2026-13-01T09:00 kept\nAfter deploy: at:24:00 kept\nAfter deploy: at:09:00\n\
+                    After deploy: at:2027-01-21 notes check\nAfter deploy: at:2027-13-21 kept\nAfter deploy: at:2027-01-21\n";
         assert_eq!(
             steps(body),
             vec![
@@ -578,6 +585,9 @@ mod tests {
                 "\x1fat:2026-13-01T09:00 kept",
                 "\x1fat:24:00 kept",
                 "\x1fat:09:00",
+                "at:2027-01-21T00:00\x1fnotes check",
+                "\x1fat:2027-13-21 kept",
+                "\x1fat:2027-01-21",
             ]
         );
     }
