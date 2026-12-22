@@ -274,7 +274,7 @@ pub fn escapes(
 }
 
 /// Whether TOOL's `.local/bin` entry at the merge base of HEAD and BASE_REF is a Rust front: a link into a
-/// cargo target dir (`../src/fleet/target/release/agent-land`), the shape shape-grow's RUST_FRONT reads.
+/// cargo target dir (`../src/target/release/agent-land`), the shape shape-grow's RUST_FRONT reads.
 fn rust_front(base_ref: &str, tool: &str) -> Result<bool, String> {
     let mb = git(&["merge-base", "HEAD", base_ref])?;
     let path = format!(".local/bin/{tool}");
@@ -288,10 +288,15 @@ fn rust_front(base_ref: &str, tool: &str) -> Result<bool, String> {
     Ok(is_front(&git(&["cat-file", "blob", sha])?))
 }
 
-/// TARGET is `../src/<crate dir>/target/<profile>/<bin>`, one name a part.
+/// TARGET is `../src/target/<profile>/<bin>`, one name a part: the workspace's target dir. A merge base
+/// from before the workspace (ar-10965) holds `../src/<crate dir>/target/<profile>/<bin>`, read the same.
 fn is_front(target: &str) -> bool {
     let parts: Vec<&str> = target.trim().split('/').collect();
-    matches!(parts.as_slice(), ["..", "src", d, "target", p, b] if [d, p, b].iter().all(|s| !s.is_empty()))
+    match parts.as_slice() {
+        ["..", "src", "target", p, b] => [p, b].iter().all(|s| !s.is_empty()),
+        ["..", "src", d, "target", p, b] => [d, p, b].iter().all(|s| !s.is_empty()),
+        _ => false,
+    }
 }
 
 /// TEXT holds W with no word character ([A-Za-z0-9_]) on either side, as `grep -w` reads a word.
@@ -647,7 +652,9 @@ mod tests {
 
     #[test]
     fn a_rust_front_is_a_link_into_a_cargo_target_dir() {
+        assert!(is_front("../src/target/release/agent-land\n"));
         assert!(is_front("../src/fleet/target/release/agent-land\n"));
+        assert!(!is_front("../src/target/agent-land"));
         assert!(!is_front("../src/fleet-triage/fleet-triage"));
         assert!(!is_front("../src/fleet/target/agent-land"));
         assert!(!is_front("../lib/x/target/release/y"));

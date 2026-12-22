@@ -197,6 +197,33 @@ EOT
   [ ! -e "$ledger" ]
 }
 
+# The /tmp is filled for real: du and df read the nested run's own dirs, and TMP_ROOM_MAX_PCT=0 puts
+# the limit under whatever the shard's /tmp holds, since a test cannot fill a tmpfs its siblings share.
+@test "a CI run past the /tmp limit is red and names the file that holds the most, a run under it is not (ar-10940)" {
+  [ -n "${CI:-}" ] || [ "$(df -PT "$BATS_TEST_TMPDIR" | awk 'NR == 2 { print $2 }')" = tmpfs ] ||
+    skip "the limit applies only to a tmpfs /tmp"
+  # a shared master hard linked into small's dir, as sandbox.bash links the fronts, and a bare mktemp in big
+  fixture small 'head -c 5000000 /dev/zero > "$BATS_RUN_TMPDIR/front-x"; ln "$BATS_RUN_TMPDIR/front-x" "$BATS_TEST_TMPDIR/x"'
+  fixture big 'head -c 3000000 /dev/zero > "$BATS_TEST_TMPDIR/fill"; head -c 2000000 /dev/zero > "$(mktemp)"'
+  ci() {
+    env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" XDG_RUNTIME_DIR="$BATS_TEST_TMPDIR" CI=true "$@" \
+      "$RUN" "${JOBS[@]}" "$BATS_TEST_TMPDIR/small.bats" "$BATS_TEST_TMPDIR/big.bats"
+  }
+  run ci TMP_ROOM_MAX_PCT=0
+  assert_failure 1
+  assert_output --partial "ok 2 big"
+  assert_output --partial "FAIL: that is at or past the 0% limit"
+  # largest first: the master under its own name, not under small.bats that links it, then big.bats
+  assert_output --regexp "hold the most:"$'\n'"  [0-9]+ MB  front-x"$'\n'"  [0-9]+ MB  [^"$'\n'"]*/big\.bats"
+  assert_output --regexp "  [0-9]+ MB  [^"$'\n'"]*/bats-run-[^/"$'\n'"]*/tmp\."
+  no_leftovers
+  run ci TMP_ROOM_MAX_PCT=101
+  assert_success
+  assert_output --regexp "run-bats\.sh: .* holds [0-9]+ of [0-9]+ MB \([0-9]+%\) at the end of the run"
+  refute_output --partial "FAIL:"
+  no_leftovers
+}
+
 @test "a run given a dir of tests (make test-unit) records the dir's name (ar-3291)" {
   fixture dirred "true"
   mkdir "$BATS_TEST_TMPDIR/suite" && mv "$BATS_TEST_TMPDIR/dirred.bats" "$BATS_TEST_TMPDIR/suite/"

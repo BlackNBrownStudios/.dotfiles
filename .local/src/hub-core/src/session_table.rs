@@ -8,7 +8,7 @@
 mod count;
 mod live;
 mod recorded;
-pub use count::{count, tile_text, Count};
+pub use count::{count, Count};
 pub use live::{join_agents, split_worker, worker_pane, Live, RowAgent, Sidebar, WorkerPane};
 pub use recorded::{costs, registry, transcript, Recorded};
 
