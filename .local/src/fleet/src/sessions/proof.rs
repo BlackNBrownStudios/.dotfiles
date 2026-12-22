@@ -84,6 +84,13 @@ pub struct Claim<'a> {
     pub others: &'a str,
 }
 
+/// The `owner/repo` of a PR's `repo`, a Forgejo one's host dropped.
+fn owner_repo(repo: &str) -> &str {
+    repo.rmatch_indices('/')
+        .nth(1)
+        .map_or(repo, |(i, _)| &repo[i + 1..])
+}
+
 /// The session opened or merged `n` of `repo`, by its `session_prs` (a Forgejo repo's host
 /// dropped, since a clone's origin names only owner/repo). Any item jq could not read is a no.
 fn opened_here(prs: &str, repo: &str, n: &str) -> bool {
@@ -98,9 +105,7 @@ fn opened_here(prs: &str, repo: &str, n: &str) -> bool {
         let Some(r) = field(pr, "repo").ok().and_then(Value::as_str) else {
             return false;
         };
-        let r = r.to_ascii_lowercase();
-        let parts: Vec<&str> = r.split('/').collect();
-        if parts[parts.len().saturating_sub(2)..].join("/") == repo && pr.at("number") == &n {
+        if owner_repo(r).to_ascii_lowercase() == repo && pr.at("number") == &n {
             return true;
         }
     }
@@ -342,7 +347,8 @@ fn merges_clean(h: &Head, sha: &str) -> bool {
 
 /// The numbers of the PRs of `repo` (`owner/repo`, case-blind) a session owns, ascending and once
 /// each: recorded on one of its items, comma list `own`, as `pr:` or `open_pr:` (queue lines `q`),
-/// or opened by its transcript (`session_prs`, collect's JSON array of `{repo, number}`). Stacked
+/// or opened by its transcript (`session_prs`, collect's JSON array of `{repo, number}`), a Forgejo
+/// repo's host dropped, since a clone's origin names only owner/repo. Stacked
 /// PRs of two sessions share commits, so a HEAD on the shared part is held by both, and only this
 /// says whose it is: pr_of_head reads a PR from these first (ar-10315: dotfiles-agent-20 at
 /// 52577d3b, under its own #6164 and agent-31's older #6145, read #6145's red and conflicts and
@@ -369,7 +375,7 @@ pub fn own_prs(q: &str, own: &str, session_prs: &str, repo: &str) -> Vec<u64> {
     let mut out: Vec<u64> = refs
         .iter()
         .filter_map(|r| r.rsplit_once('#'))
-        .filter(|(r, _)| r.to_lowercase() == repo)
+        .filter(|(r, _)| owner_repo(r).to_lowercase() == repo)
         .filter_map(|(_, n)| n.parse().ok())
         .collect();
     out.sort_unstable();
@@ -564,6 +570,9 @@ mod tests {
         let t = r#"[{"repo":"o/c","number":13},{"repo":"other/r","number":14}]"#;
         assert_eq!(own_prs(q, "s2", t, "O/C"), [9, 10, 13]);
         assert_eq!(own_prs(q, "s1,s2", "", "o/c"), [9, 10, 11]);
+        let fj =
+            r#"[{"repo":"git.example/o/c","number":15},{"repo":"git.example/x/c","number":16}]"#;
+        assert_eq!(own_prs(q, "-", fj, "o/c"), [15], "a Forgejo claim's host");
         assert!(
             own_prs(q, "-", "[]", "o/c").is_empty(),
             "no item, no transcript PR"
