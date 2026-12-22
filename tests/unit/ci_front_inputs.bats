@@ -28,8 +28,8 @@ for m in ("key", "fronts"):
     if f".github/actions/fleet-bin/fleet-bin.sh {m}" not in key:
         print(f"queue-bin-save's key step does not run fleet-bin.sh {m}")
 cache = [s for s in steps if s.get("uses") == "./.github/actions/cargo-cache" and s.get("with", {}).get("name") == "fleet-bin"]
-if [s.get("with", {}).get("mode", "restore") for s in cache] != ["lookup", "save"]:
-    print("queue-bin-save does not look up then save fleet-bin through cargo-cache")
+if [s.get("with", {}).get("mode", "restore") for s in cache] != ["restore", "save"]:
+    print("queue-bin-save does not restore then save fleet-bin through cargo-cache")
 for s in cache:
     w = s["with"]
     if w.get("key") != "${{ steps.key.outputs.key }}" or w.get("paths") != "${{ steps.key.outputs.paths }}":

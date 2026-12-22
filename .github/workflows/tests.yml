@@ -1491,6 +1491,8 @@ jobs:
   # crossed the home uplink, and when that stalled it ran into the job's 10-minute cap and every bats
   # tier skipped (runs 50964185952 and 50965376810, 2026-12-22, ar-11145). It restores no built copy:
   # 65 of 70 runs built anyway. queue-bin-save puts the build in the LAN registry.
+  # A full hosted cap holds every shard, a pool one too, as a full pool did before: over 32 runs
+  # (2026-12-22) a hosted shard waited p50 104 s and p99 520 s for its runner, this job on the pool 80 and 514.
   queue-bin:
     name: fleet front binaries
     needs: image
@@ -1506,7 +1508,8 @@ jobs:
       # the merge base's fronts, notes binary, notes bats, lint) in 50 runs, 2026-12-18: p99 17 s, max 32 s.
       - uses: actions/checkout@v4
         timeout-minutes: 2
-      # The rust stage from the Actions cache, which hosted-image.yml keeps on main, else a build.
+      # The rust stage from the Actions cache, which hosted-image.yml keeps on main, else a build: cold it
+      # took 100 s, and the whole job 163 s (run 50990222800).
       - uses: ./.github/actions/test-image
         with:
           week: ${{ needs.image.outputs.week }}
@@ -1537,8 +1540,8 @@ jobs:
         id: fronts
         run: |
           { echo 'paths<<EOF'; .github/actions/fleet-bin/fleet-bin.sh fronts; echo EOF; } >>"$GITHUB_OUTPUT"
-      # A stalled upload fails here in 2 minutes, not at the job's cap. measured: 68
-      # uploads from the pool, where it ran before, in 70 runs, 2026-12-22: p50 17 s, p99 58 s.
+      # A stalled upload fails here in 2 minutes, not at the job's cap. measured: 6 s hosted (run
+      # 50990222800); 68 uploads from the pool, where it ran before, in 70 runs, 2026-12-22: p99 58 s.
       - name: Upload the fronts
         uses: actions/upload-artifact@v4
         timeout-minutes: 2
@@ -1555,10 +1558,12 @@ jobs:
   # the artifact and saves it, over the home downlink and the LAN alone. Only a run that is not a pull
   # request saves. A merge_group run does, so the tree that lands on main is in the registry before the
   # Forgejo mirror shows it to the private repo's jobs; the gate waits for this job there, as
-  # queue-guard cancels what is left of a run whose group has merged. In that run a failed download or
-  # save shows as an error on its step but does not fail the merge: the run's own jobs read the
-  # artifact, and a private job that finds no copy fails with the remedy (fleet-bin.sh). The schedule's
-  # stays red.
+  # queue-guard cancels what is left of a run whose group has merged. In that run a failed or stalled
+  # restore, download or save shows as an error on its step but does not fail the merge: the run's own
+  # jobs read the artifact, and a private job that finds no copy fails with the remedy (fleet-bin.sh).
+  # The schedule's stays red. Each of those steps has its own limit, and with the checkout's they end
+  # inside the job's cap, which no continue-on-error covers (unit/ci_tier_uploads.bats). measured in
+  # 2026-12-22's runs: 70 restores max 7 s, 222 pool downloads p99 33 s, max 46 s, 19 saves max 8 s.
   queue-bin-save:
     name: fleet fronts in the registry
     needs: queue-bin
@@ -1577,11 +1582,14 @@ jobs:
         run: |
           echo "key=$(.github/actions/fleet-bin/fleet-bin.sh key)" >>"$GITHUB_OUTPUT"
           { echo 'paths<<EOF'; .github/actions/fleet-bin/fleet-bin.sh fronts; echo EOF; } >>"$GITHUB_OUTPUT"
-      - name: Look the front binaries up
+      # A restore, not a lookup, which reads the tag alone: a copy that does not unpack is a miss and
+      # is saved again.
+      - name: Restore the front binaries
         id: bin
+        timeout-minutes: 2
+        continue-on-error: ${{ github.event_name == 'merge_group' }}
         uses: ./.github/actions/cargo-cache
         with:
-          mode: lookup
           name: fleet-bin
           paths: ${{ steps.key.outputs.paths }}
           key: ${{ steps.key.outputs.key }}
@@ -1590,10 +1598,12 @@ jobs:
       - name: Download the front binaries
         id: fronts
         if: steps.bin.outputs.cache-hit != 'true'
+        timeout-minutes: 2
         continue-on-error: ${{ github.event_name == 'merge_group' }}
         uses: ./.github/actions/queue-bin
       - name: Save the front binaries
         if: steps.fronts.outcome == 'success'
+        timeout-minutes: 2
         continue-on-error: ${{ github.event_name == 'merge_group' }}
         uses: ./.github/actions/cargo-cache
         with:

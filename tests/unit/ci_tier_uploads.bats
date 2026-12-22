@@ -62,3 +62,29 @@ for j in yaml.safe_load(open(sys.argv[1]))["jobs"].values():
   run front_upload "$BATS_TEST_TMPDIR/nolimit.yml"
   assert_output 'ubuntu-24.04 none'
 }
+
+# save_faults <wf>: each queue-bin-save step that moves the fronts and can fail the merge queue, by an
+# error or by running into the job's cap, one a line; then whether the step limits end inside that cap
+save_faults() {
+  python3 -I -c 'import sys, yaml
+job = yaml.safe_load(open(sys.argv[1]))["jobs"]["queue-bin-save"]
+used = [s for s in job["steps"] if "uses" in s]
+for s in used:
+    if "timeout-minutes" not in s:
+        print(s.get("name", s["uses"]) + ": no limit of its own")
+    if s["uses"].startswith("./") and s.get("continue-on-error") != "${{ github.event_name == \x27merge_group\x27 }}":
+        print(s.get("name", s["uses"]) + ": its failure fails the queue run")
+print("inside the cap" if sum(s.get("timeout-minutes", 0) for s in used) < job["timeout-minutes"] else "past the cap")' "$1"
+}
+
+@test "a stalled copy of the fronts into the registry fails its own step, never the merge queue (ar-11145)" {
+  run save_faults "$WF"
+  assert_success
+  assert_output 'inside the cap'
+  # Negative control: a download with no limit and no continue-on-error is named for both.
+  awk '/^      - name: Download the front binaries$/ { d = 1 } /^      - name: Save the front binaries$/ { d = 0 }
+    d && /^        (timeout-minutes|continue-on-error): / { next } { print }' "$WF" >"$BATS_TEST_TMPDIR/stall.yml"
+  run save_faults "$BATS_TEST_TMPDIR/stall.yml"
+  assert_line 'Download the front binaries: no limit of its own'
+  assert_line 'Download the front binaries: its failure fails the queue run'
+}
