@@ -690,8 +690,7 @@ handoff_ended() {
   [ "$6" = 0 ] && [ -n "$4" ] || return 0
   # Read again before closing, since the snapshot is minutes old: this item may have started again (ar-9667), or another
   # taken the session name (ar-11265: ar-11195's 67 s old run was killed as ar-11136's leftover). A failed read closes nothing.
-  awaits_checks "$(agent-queue show "$1" --json 2>/dev/null)" || return 1
-  local rc=0 REAP_SNAP; REAP_SNAP=$(agent-queue list --json --state active 2>/dev/null) && [ -n "$REAP_SNAP" ] || return 1
+  local REAP_SNAP rc=0; awaits_checks "$(agent-queue show "$1" --json 2>/dev/null)" && REAP_SNAP=$(agent-queue list --json --state active 2>/dev/null) && [ -n "$REAP_SNAP" ] || return 1
   session_reused "$2" "$3" "$4" "$5" "$7" "$8" yes || rc=$?
   case $rc in 0) return 0 ;; 1) ;; *) logline "left $4 open: whether another item holds it did not read (rc $rc, queue item $1)"; return 1 ;; esac
   tmux-close -L "$3" session "$4" >/dev/null 2>&1 || return 1
