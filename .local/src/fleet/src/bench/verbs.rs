@@ -118,14 +118,15 @@ fn findings_verb(args: &[String]) -> i32 {
             return 2;
         }
     };
-    let open = || -> Result<Vec<Value>, String> {
+    let open = || -> Result<_, String> {
         let (t, dir) = (now()?, bench_dir());
         let last = std::fs::read_to_string(dir.join("findings.last")).ok();
         let last = last.and_then(|s| s.trim().parse().ok()).unwrap_or(0);
         let store = stored(&dir.join("findings.jsonl"))?;
-        Ok(findings::open(&store, t, last, &limits()?))
+        let l = limits()?;
+        Ok((findings::open(&store, t, &l), findings::stale(t, last, &l)))
     };
-    let rows = match open() {
+    let (rows, stale) = match open() {
         Ok(r) => r,
         Err(e) => {
             if !json {
@@ -134,10 +135,17 @@ fn findings_verb(args: &[String]) -> i32 {
             return fail(&e);
         }
     };
+    match &stale {
+        Some(s) if json => agent_core::settings::say("fleet-bench", &format!("findings: {s}")),
+        Some(s) => println!("findings: {s}"),
+        None => {}
+    }
     if json {
         rows.iter().for_each(|r| println!("{}", r.to_json()));
     } else if rows.is_empty() {
-        println!("findings: none open");
+        if stale.is_none() {
+            println!("findings: none open");
+        }
     } else {
         for r in &rows {
             let cost = r.at("cost");

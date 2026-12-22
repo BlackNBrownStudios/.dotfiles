@@ -2,12 +2,8 @@
 //! forecast), whose callers do the reads. The logic lives in its domain module; an arm
 //! reads the flags and stdin and prints.
 //!
-//! - `chain-queue`, `chain-pipeline`: a text line or lines of each value on stdin (a wants answer,
-//!   a pipeline answer);
-//!   `chain-queue` prints `wants_unstamped=?` for none, a wants read that failed.
+//! - `chain-pipeline`: the text lines of each pipeline answer on stdin.
 //! - `ownerless [--check]`: the items_owned items on stdin, chain_notes' note or pipeline's check.
-//! - `chain-held --chain FILE --bars FILE --trust WORDS`: the lead-trust KPIs the chain JSON
-//!   leaves under their bars, joined by ", ".
 //! - `chain-json --keys WORDS`: each KPI table on stdin cut to those keys, compact.
 //! - `keep --type array|object`: the stdin values of that type, compact; exit 1 for none.
 //! - `pipeline-check --kind age|mix|chain-lag [--limits JSON]`: pipeline --check's line over its
@@ -16,13 +12,11 @@
 //!   or as compact JSON.
 
 use super::band2::each_text;
-use super::{
-    first_at, flags_only, json_flag, print, print_lines, stdin_values, text_of, Call, Fail,
-};
+use super::{first_at, flags_only, json_flag, print, print_lines, stdin_values, Call, Fail};
 use crate::bench::chain_view;
 use crate::bench::pipeline::view;
 use crate::call::need;
-use crate::json::{self, Value};
+use crate::json::Value;
 
 /// Band 2 then band 4, as one dispatch arm.
 pub(super) fn ops(c: &Call) -> Result<bool, Fail> {
@@ -32,22 +26,8 @@ pub(super) fn ops(c: &Call) -> Result<bool, Fail> {
 /// The ops; false for an op that is not one.
 fn op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
-        "chain-queue" => {
-            flags_only(c, &[])?;
-            let wants = stdin_values()?;
-            if wants.is_empty() {
-                print("wants_unstamped=?\n")?;
-            }
-            print(
-                &wants
-                    .iter()
-                    .map(|v| chain_view::queue_kv(v) + "\n")
-                    .collect::<String>(),
-            )?;
-        }
         "chain-pipeline" => each_text(c, |v| Ok(chain_view::pipeline_kv(v)))?,
         "ownerless" => ownerless(c)?,
-        "chain-held" => chain_held(c)?,
         "chain-json" => chain_json(c)?,
         "keep" => keep(c)?,
         "pipeline-check" => pipeline_check(c)?,
@@ -66,19 +46,6 @@ fn ownerless(c: &Call) -> Result<(), Fail> {
     } else if let Some(note) = chain_view::ownerless_note(&items) {
         print(&(note + "\n"))?;
     }
-    Ok(())
-}
-
-/// `chain-held`: the lead-trust KPIs under their bars.
-fn chain_held(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--chain", "--bars", "--trust"])?;
-    let chain = lenient(&text_of(Some(need(c, "--chain")?))?);
-    let held = chain_view::held(
-        chain.as_ref(),
-        &text_of(Some(need(c, "--bars")?))?,
-        need(c, "--trust")?,
-    );
-    print(&(held + "\n"))?;
     Ok(())
 }
 
@@ -107,15 +74,6 @@ fn pipeline_text(c: &Call) -> Result<(), Fail> {
         })?;
     }
     Ok(())
-}
-
-/// The first JSON value of a text; none when it holds none that parses, as a jq that failed on it
-/// gave nothing.
-fn lenient(text: &str) -> Option<Value> {
-    json::stream(text)
-        .next()
-        .and_then(Result::ok)
-        .map(|(v, _)| v)
 }
 
 /// keep: the stdin values of one type, compact, as `jq -ce 'arrays'` or `'objects'`.

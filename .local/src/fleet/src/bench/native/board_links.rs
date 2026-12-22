@@ -1,5 +1,5 @@
-//! The rows behind the board chain KPIs (orphan_request_rows, next_up_blocked, stale_urgent_d,
-//! urgent_per_board, done_inline_old): one object, a field null when its source cannot be read; none
+//! The rows behind the board chain KPIs (orphan_request_rows, next_up_blocked, done_inline_old):
+//! one object, a field null when its source cannot be read; none
 //! when the board feed (BENCH_BOARD_CMD) cannot be read. Rows of a project with automation off are
 //! never counted.
 //!
@@ -12,25 +12,17 @@
 //!   neither is a row the item landed (ar-6522). A row an active item works is that item's to move.
 //! - blocked: open agent rows the dispatch judge's latest verdict (BENCH_VERDICTS_CMD) skipped for a
 //!   split (plan: a DISPATCH_PLAN_RULES rule) over 24h ago.
-//! - urgent: the oldest triaged #urgent agent row not yet started (open, or Next up: its item queued),
-//!   in whole days since it was filed; a row an `#after/` or `#at/` gate still holds (pending in
-//!   BENCH_GATE_STATE_CMD, agent-queue gate, the one evaluator) cannot start, so it is left out
-//!   (ar-10528).
-//! - urgent_boards: those rows counted per board, most first. Both urgent fields are null when the
-//!   gates cannot be read.
 //! - done_old: closed rows past the Done window the next sweep rolls off (notes-cli
 //!   project_sweep::swept_day).
 
 use super::conf;
 use super::io::Cache;
 use crate::bench::chain::rowkey;
-use crate::bench::sources_read;
 use crate::clock;
 use crate::json::{self, Value};
 use std::collections::{HashMap, HashSet};
 
-/// The object as one compact JSON line, or None when the board feed cannot be read. A since the
-/// board holds that is no date fails it, as jq's fromdate did.
+/// The object as one compact JSON line, or None when the board feed cannot be read.
 pub fn read(t: i64, cache: &Cache) -> Option<String> {
     links_value(t, cache).map(|v| v.to_json() + "\n")
 }
@@ -51,17 +43,14 @@ pub fn links_value(t: i64, cache: &Cache) -> Option<Value> {
     done_argv.extend(["--since".into(), clock::local_day(t - (days + 1) * 86400)]);
     let done = slurp(done_argv);
     let verdicts = slurp(super::io::words(&conf::get("BENCH_VERDICTS_CMD")));
-    let gates = gates();
-    links(&Reads {
+    Some(links(&Reads {
         t,
         feed: &feed,
         later: later.as_deref(),
         active: active.as_deref(),
         done: done.as_deref(),
         verdicts: verdicts.as_deref(),
-        gates: gates.as_ref(),
-    })
-    .ok()
+    }))
 }
 
 /// The board feed: its first value with a rows array.
@@ -124,24 +113,6 @@ fn later(feed: &Value, cache: &Cache) -> Option<Vec<Value>> {
     )
 }
 
-/// Each gate tag's state (clear or pending), the per-row grant lines left out; exit 3 is a gate
-/// not clear, still a read.
-fn gates() -> Option<HashMap<String, Value>> {
-    let (rc, out) =
-        sources_read::read_cached(None, &super::io::words(&conf::get("BENCH_GATE_STATE_CMD")));
-    if rc != 0 && rc != 3 {
-        return None;
-    }
-    let lines = json::slurp(&out, "the gates").ok()?;
-    Some(
-        lines
-            .iter()
-            .filter(|g| *g.at("row") == Value::Null)
-            .map(|g| (g.at("tag").text(), g.at("state").clone()))
-            .collect(),
-    )
-}
-
 struct Reads<'a> {
     t: i64,
     feed: &'a Value,
@@ -149,14 +120,13 @@ struct Reads<'a> {
     active: Option<&'a [Value]>,
     done: Option<&'a [Value]>,
     verdicts: Option<&'a [Value]>,
-    gates: Option<&'a HashMap<String, Value>>,
 }
 
 fn null_or(v: Option<Value>) -> Value {
     v.unwrap_or(Value::Null)
 }
 
-fn links(r: &Reads) -> Result<Value, String> {
+fn links(r: &Reads) -> Value {
     let rows: Vec<&Value> = r
         .feed
         .at("rows")
@@ -174,20 +144,11 @@ fn links(r: &Reads) -> Result<Value, String> {
     }
     let orphans = orphans(r, &rows, &byid);
     let blocked = r.verdicts.map(|v| blocked(r.t, v, &rows));
-    let (urgent, boards) = match r.gates {
-        Some(g) => {
-            let (u, b) = urgent(r.t, g, &rows)?;
-            (Some(u), Some(b))
-        }
-        None => (None, None),
-    };
-    Ok(Value::obj(vec![
+    Value::obj(vec![
         ("orphans", null_or(orphans)),
         ("blocked", null_or(blocked)),
-        ("urgent", null_or(urgent)),
-        ("urgent_boards", null_or(boards)),
         ("done_old", done_old(r.feed)),
-    ]))
+    ])
 }
 
 fn orphans(r: &Reads, rows: &[&Value], byid: &HashMap<&str, Vec<&Value>>) -> Option<Value> {
@@ -370,57 +331,6 @@ fn blocked(t: i64, verdicts: &[Value], rows: &[&Value]) -> Value {
     )
 }
 
-/// A triaged #urgent agent row not yet started that no `#after/` or `#at/` gate still holds.
-fn urgent_waiting(x: &Value, g: &HashMap<String, Value>) -> bool {
-    let held = x.at("tags").items().iter().any(|tag| {
-        tag.as_str().is_some_and(|s| {
-            (s.starts_with("after/") || s.starts_with("at/"))
-                && g.get(s).and_then(Value::as_str) == Some("pending")
-        })
-    });
-    x.at("owner").as_str() == Some("agent")
-        && x.at("priority").as_str() == Some("urgent")
-        && *x.at("untriaged") != Value::Bool(true)
-        && (x.at("state").as_str() == Some("open") || x.at("section").as_str() == Some("next"))
-        && !held
-}
-
-fn urgent(t: i64, g: &HashMap<String, Value>, rows: &[&Value]) -> Result<(Value, Value), String> {
-    let waiting: Vec<&Value> = rows
-        .iter()
-        .copied()
-        .filter(|x| urgent_waiting(x, g))
-        .collect();
-    let mut dated = Vec::new();
-    for x in &waiting {
-        let Some(since) = x.at("since").as_str().filter(|s| clock::day_shape(s)) else {
-            continue;
-        };
-        let at = clock::from_utc_iso(&format!("{since}T00:00:00Z"))?;
-        dated.push(Value::obj(vec![
-            ("project", x.at("project").clone()),
-            ("id", x.at("id").clone()),
-            ("since", x.at("since").clone()),
-            ("days", Value::Num((t - at).div_euclid(86400) as f64)),
-        ]));
-    }
-    let oldest = json::sort_by(dated, |o| Value::Num(-o.at("days").f()))
-        .into_iter()
-        .next()
-        .unwrap_or(Value::Null);
-    let boards: Vec<Value> = json::group_by(waiting, |x| x.at("project").clone())
-        .into_iter()
-        .map(|g| {
-            Value::obj(vec![
-                ("project", g[0].at("project").clone()),
-                ("n", Value::Num(g.len() as f64)),
-            ])
-        })
-        .collect();
-    let boards = json::sort_by(boards, |o| Value::Num(-o.at("n").f()));
-    Ok((oldest, Value::Arr(boards)))
-}
-
 fn done_old(feed: &Value) -> Value {
     let projects = feed.at("projects");
     if !projects.truthy() {
@@ -474,8 +384,8 @@ mod tests {
         let feed = v(r#"{"rows":[
             {"project":"p","id":"ar-1","state":"open","parent":"ar-9"},
             {"project":"p","id":"ar-2","state":"open","parent":"ar-8"},
-            {"project":"p","id":"ar-3","state":"open","owner":"agent","priority":"urgent","since":"2026-12-01"},
-            {"project":"q","id":"ar-4","state":"open","owner":"agent","priority":"urgent","since":"2026-12-10","tags":["after/ar-1"]},
+            {"project":"p","id":"ar-3","state":"open","owner":"agent"},
+            {"project":"q","id":"ar-4","state":"open","owner":"agent"},
             {"project":"q","id":"ar-5","state":"open","owner":"agent","automation":false,"parent":"ar-7"}],
             "projects":[{"done_old":2},{"done_old":3},{"automation":false,"done_old":null}]}"#);
         let later = [v(r#""ar-8""#)];
@@ -486,7 +396,6 @@ mod tests {
         let verdicts = [v(
             r#"{"owner":"agent","plan":true,"project":"p","key":"ar-3","rule":"split","at":"2026-12-01T00:00:00Z"}"#,
         )];
-        let gates: HashMap<String, Value> = [("after/ar-1".to_string(), v(r#""pending""#))].into();
         let t = clock::from_utc_iso("2026-12-21T00:00:00Z").unwrap();
         let out = links(&Reads {
             t,
@@ -495,12 +404,10 @@ mod tests {
             active: Some(&[]),
             done: Some(&done),
             verdicts: Some(&verdicts),
-            gates: Some(&gates),
-        })
-        .unwrap();
+        });
         assert_eq!(
             out.to_json(),
-            r#"{"orphans":[{"project":"p","id":"ar-1","why":"its parent ar-9 is closed"},{"project":"p","id":"ar-3","why":"s1 landed it"}],"blocked":[{"project":"p","id":"ar-3","rule":"split","at":"2026-12-01T00:00:00Z"}],"urgent":{"project":"p","id":"ar-3","since":"2026-12-01","days":20},"urgent_boards":[{"project":"p","n":1}],"done_old":5}"#
+            r#"{"orphans":[{"project":"p","id":"ar-1","why":"its parent ar-9 is closed"},{"project":"p","id":"ar-3","why":"s1 landed it"}],"blocked":[{"project":"p","id":"ar-3","rule":"split","at":"2026-12-01T00:00:00Z"}],"done_old":5}"#
         );
         // a source that cannot be read leaves its field null
         let out = links(&Reads {
@@ -510,12 +417,10 @@ mod tests {
             active: Some(&[]),
             done: Some(&done),
             verdicts: None,
-            gates: None,
-        })
-        .unwrap();
+        });
         assert_eq!(
             out.to_json(),
-            r#"{"orphans":null,"blocked":null,"urgent":null,"urgent_boards":null,"done_old":5}"#
+            r#"{"orphans":null,"blocked":null,"done_old":5}"#
         );
     }
 }

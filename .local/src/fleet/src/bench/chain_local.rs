@@ -1,8 +1,7 @@
 //! chain.sh's depth-1 bodies that were jq, awk and sed over reads the bash already made (plan
 //! P146): which review items a live validator holds (items_owned), prio-defaults' text, the
 //! watermarked count lines over the full count's (chain_snapshot), and the local figures from the
-//! doctor's last run, the fleet-cost state, the dups command and the last stock scan
-//! (chain_local, P194). The bash keeps the queue and board reads.
+//! doctor's last run, the dups command and the last stock scan (chain_local, P194). The bash keeps the queue and board reads.
 
 use super::reds::key as idx;
 use super::vals::each;
@@ -95,65 +94,14 @@ pub fn kv_overlay(keys: &str, over: &str, base: &str) -> String {
     out
 }
 
-/// What chain_local reads: the last notes doctor run's text (none when it cannot be read), the fleet-cost state file's text (none when it
-/// cannot be read), the epoch older than which its share is stale, the dups command's answer
-/// (none when it failed), and the last stock scan's text with its age bound.
+/// What chain_local reads: the last notes doctor run's text (none when it cannot be read), the dups
+/// command's answer (none when it failed), and the last stock scan's text with its age bound.
 pub struct Local<'a> {
     pub t: i64,
     pub doctor: Option<&'a str>,
-    pub cost: Option<&'a str>,
-    pub cost_oldest: i64,
     pub dups: Option<&'a str>,
     pub stock: Option<&'a str>,
     pub stock_max_s: i64,
-}
-
-/// A value as `jq -r` prints it: a string raw, an array or object indented, the rest as JSON.
-fn raw(v: &Value) -> String {
-    match v {
-        Value::Str(s) => s.clone(),
-        Value::Arr(_) | Value::Obj(_) => v.to_pretty(),
-        v => v.to_json(),
-    }
-}
-
-/// The share line's value: each value's answer, and `?` after them when a value could not be read
-/// (the bash's `|| echo '?'`); `?` alone for a file that cannot be read. As in jq, a value that
-/// fails is skipped and the rest are read, while text that does not parse ends the read.
-fn token_share(text: Option<&str>, oldest: i64) -> String {
-    let Some(text) = text else { return "?".into() };
-    let one = |v: &Value| -> Result<String, String> {
-        let at = idx(v, "as_of_epoch")?;
-        let at = if at.truthy() {
-            at.clone()
-        } else {
-            Value::Num(0.0)
-        };
-        if json::cmp(&at, &Value::Num(oldest as f64)).is_lt() {
-            return Ok("?".into());
-        }
-        let share = idx(idx(v, "coverage")?, "estimated_token_share")?;
-        Ok(if share.truthy() {
-            raw(share)
-        } else {
-            "?".into()
-        })
-    };
-    let (mut out, mut failed) = (Vec::new(), false);
-    for r in json::stream(text) {
-        match r.map(|(v, _)| one(&v)) {
-            Ok(Ok(s)) => out.push(s),
-            Ok(Err(_)) => failed = true,
-            Err(_) => {
-                failed = true;
-                break;
-            }
-        }
-    }
-    if failed {
-        out.push("?".into());
-    }
-    out.join("\n")
 }
 
 /// The dups line's value: `.pairs` of each value that holds a number, `?` when the command failed,
@@ -254,8 +202,7 @@ pub fn local_figures(l: &Local) -> String {
         .doctor
         .map_or("?".into(), |d| doctor_fails(d).len().to_string());
     format!(
-        "doctor_fail={fails}\nestimated_token_share={}\ndup_pairs={}\n{}",
-        token_share(l.cost, l.cost_oldest),
+        "doctor_fail={fails}\ndup_pairs={}\n{}",
         dup_pairs(l.dups),
         stock_lines(l.t, l.stock, l.stock_max_s)
     )
@@ -269,14 +216,6 @@ fn jq_len(v: &Value) -> Result<Value, String> {
     }
 }
 
-/// `x // 0`.
-fn or_zero(v: &Value) -> Value {
-    match v {
-        v if v.truthy() => v.clone(),
-        _ => Value::Num(0.0),
-    }
-}
-
 /// `x | if . == null then "?" else f end` as interpolated text.
 fn or_q(v: &Value, f: impl Fn(&Value) -> Result<Value, String>) -> Result<String, String> {
     Ok(match v {
@@ -287,28 +226,12 @@ fn or_q(v: &Value, f: impl Fn(&Value) -> Result<Value, String>) -> Result<String
 
 /// chain_board (plan P148): the board_links report's rows no step will move, as key=value lines.
 pub fn board_kv(bl: &Value) -> Result<String, String> {
-    let ub = idx(bl, "urgent_boards")?;
-    let stale = match ub {
-        Value::Null => "?".into(),
-        _ => or_zero(idx(idx(bl, "urgent")?, "days")?).text(),
-    };
-    let per_board = or_q(ub, |v| {
-        let ns = each(v)?
-            .into_iter()
-            .map(|b| idx(b, "n"))
-            .collect::<Result<Vec<_>, _>>()?;
-        let max = ns.into_iter().fold(None, |m: Option<&Value>, n| match m {
-            Some(m) if json::cmp(n, m) == std::cmp::Ordering::Less => Some(m),
-            _ => Some(n),
-        });
-        Ok(max.map_or(Value::Num(0.0), or_zero))
-    })?;
     let done = match idx(bl, "done_old")? {
         v if v.truthy() => v.text(),
         _ => "?".into(),
     };
     Ok(format!(
-        "orphan_request_rows={}\nnext_up_blocked={}\nstale_urgent_d={stale}\nurgent_per_board={per_board}\ndone_inline_old={done}\n",
+        "orphan_request_rows={}\nnext_up_blocked={}\ndone_inline_old={done}\n",
         or_q(idx(bl, "orphans")?, jq_len)?,
         or_q(idx(bl, "blocked")?, jq_len)?,
     ))
@@ -324,18 +247,15 @@ mod tests {
 
     #[test]
     fn board_kv_counts_each_report_field_and_marks_an_unread_one() {
-        let bl = json::parse(r#"{"orphans":[1,2],"blocked":null,"urgent_boards":[{"n":2},{"n":5},{"n":3}],"urgent":{"days":4},"done_old":7}"#).unwrap();
+        let bl = json::parse(r#"{"orphans":[1,2],"blocked":null,"done_old":7}"#).unwrap();
         assert_eq!(
             board_kv(&bl).unwrap(),
-            "orphan_request_rows=2\nnext_up_blocked=?\nstale_urgent_d=4\nurgent_per_board=5\ndone_inline_old=7\n"
+            "orphan_request_rows=2\nnext_up_blocked=?\ndone_inline_old=7\n"
         );
-        let empty = json::parse(
-            r#"{"orphans":{},"blocked":"ab","urgent_boards":[],"urgent":null,"done_old":0}"#,
-        )
-        .unwrap();
+        let empty = json::parse(r#"{"orphans":{},"blocked":"ab","done_old":0}"#).unwrap();
         assert_eq!(
             board_kv(&empty).unwrap(),
-            "orphan_request_rows=0\nnext_up_blocked=2\nstale_urgent_d=0\nurgent_per_board=0\ndone_inline_old=0\n"
+            "orphan_request_rows=0\nnext_up_blocked=2\ndone_inline_old=0\n"
         );
         assert!(board_kv(&json::parse(r#"{"orphans":true}"#).unwrap()).is_err());
     }
@@ -391,12 +311,10 @@ mod tests {
         assert_eq!(kv_overlay("a", "", ""), "");
     }
 
-    fn local<'a>(cost: Option<&'a str>, dups: Option<&'a str>, stock: Option<&'a str>) -> String {
+    fn local(dups: Option<&str>, stock: Option<&str>) -> String {
         let all = local_figures(&Local {
             t: 10_000,
             doctor: None,
-            cost,
-            cost_oldest: 5_000,
             dups,
             stock,
             stock_max_s: 3_600,
@@ -420,13 +338,11 @@ mod tests {
         let l = |doctor| Local {
             t: 0,
             doctor,
-            cost: None,
-            cost_oldest: 0,
             dups: None,
             stock: None,
             stock_max_s: 0,
         };
-        assert!(local_figures(&l(Some(doc))).starts_with("doctor_fail=4\nestimated_token_share="));
+        assert!(local_figures(&l(Some(doc))).starts_with("doctor_fail=4\ndup_pairs="));
         assert!(local_figures(&l(Some(""))).starts_with("doctor_fail=0\n"));
         assert!(local_figures(&l(None)).starts_with("doctor_fail=?\n"));
     }
@@ -435,44 +351,22 @@ mod tests {
     fn local_figures_read_each_source_as_the_bash_did() {
         let stock = "# scanned 9000 host\nover a\nover b\nx_fn_over_cap=2\ny_fn_over_cap=3\nz fn_over_cap=9\n";
         assert_eq!(
-            local(
-                Some(r#"{"as_of_epoch":6000,"coverage":{"estimated_token_share":0.25}}"#),
-                Some(r#"{"pairs":4}"#),
-                Some(stock)
-            ),
-            "estimated_token_share=0.25\ndup_pairs=4\ncopy_stock_over=2\nfn_over_cap=5\n"
+            local(Some(r#"{"pairs":4}"#), Some(stock)),
+            "dup_pairs=4\ncopy_stock_over=2\nfn_over_cap=5\n"
         );
-        // stale cost, no share, a missing file; failed or non-number dups; old, unstamped or pre-count scans
-        assert!(
-            local(Some(r#"{"as_of_epoch":10}"#), None, None).starts_with(
-                "estimated_token_share=?\ndup_pairs=?\ncopy_stock_over=?\nfn_over_cap=?\n"
-            )
+        // missing files; failed or non-number dups; old, unstamped or pre-count scans
+        let unread = "dup_pairs=?\ncopy_stock_over=?\nfn_over_cap=?\n";
+        for (dups, stock) in [
+            (None, None),
+            (Some(r#"{"pairs":"4"}"#), None),
+            (Some(""), Some("# scanned 1 h\n")),
+            (Some("[1]"), Some("over a\n")),
+        ] {
+            assert_eq!(local(dups, stock), unread, "{dups:?} {stock:?}");
+        }
+        assert_eq!(
+            local(None, Some("# scanned 9500 h\nover a\n")),
+            "dup_pairs=?\ncopy_stock_over=1\nfn_over_cap=?\n"
         );
-        assert!(local(
-            Some(r#"{"as_of_epoch":6000}"#),
-            Some(r#"{"pairs":"4"}"#),
-            None
-        )
-        .starts_with("estimated_token_share=?\ndup_pairs=?\n"));
-        assert!(local(None, Some(""), Some("# scanned 1 h\n"))
-            .starts_with("estimated_token_share=?\ndup_pairs=?\ncopy_stock_over=?"));
-        assert!(local(Some(""), Some("[1]"), Some("over a\n"))
-            .starts_with("estimated_token_share=\ndup_pairs=?\ncopy_stock_over=?"));
-        assert!(local(
-            Some("{\"as_of_epoch\":\"x\",\"coverage\":{\"estimated_token_share\":\"hi\"}}"),
-            None,
-            Some("# scanned 9500 h\nover a\n")
-        )
-        .ends_with("estimated_token_share=hi\ndup_pairs=?\ncopy_stock_over=1\nfn_over_cap=?\n"));
-        // a value jq cannot index is skipped and marked; text that does not parse ends the read
-        let two = r#"[1] {"as_of_epoch":6000,"coverage":{"estimated_token_share":1}} {"#;
-        assert!(local(Some(two), None, None).starts_with("estimated_token_share=1\n?\ndup_pairs=?"));
-        // a value that cannot be indexed ends the answers with ?
-        assert!(local(
-            Some(r#"{"as_of_epoch":6000,"coverage":{"estimated_token_share":1}} 3"#),
-            None,
-            None
-        )
-        .starts_with("estimated_token_share=1\n?\n"));
     }
 }
