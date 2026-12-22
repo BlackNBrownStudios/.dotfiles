@@ -240,10 +240,10 @@ land_waited() {
   echo "$t"
 }
 
-# handoff_armed: this landing may hand its item off: a dispatched session's own item, HANDOFF_AFTER on, no refusal yet.
-handoff_armed() { [ "$HANDOFF_AFTER" -gt 0 ] && [ "${handoff_off:-0}" -eq 0 ] && own_run; }
+# handoff_armed: this landing may hand its item off: a dispatched session's own item, HANDOFF_AFTER on, not asked yet, no outage wait.
+handoff_armed() { [ "$HANDOFF_AFTER" -gt 0 ] && [ "${handoff_off:-0}" -eq 0 ] && [ -z "$outage_open" ] && own_run; }
 
-# wait_handoff [WHAT]: a dispatched session's wait on WHAT (its checks, or its merge queue entry: merge_run) must not outlast the prompt cache TTL (1h), or its
+# wait_handoff [WHAT]: a dispatched session's wait on WHAT (its checks, or its merge queue entry) must not outlast the prompt cache TTL (1h), or its
 # next call rewrites the whole context (telemetry lever 1, ar-6496). After HANDOFF_AFTER s of this
 # landing, the item is handed off to review awaiting the PR (agent-queue handoff --await) with a note
 # holding this command, and agent-land exits 6; dispatch's own_parked_pr starts a lander or a fix-ci
@@ -253,21 +253,16 @@ handoff_armed() { [ "$HANDOFF_AFTER" -gt 0 ] && [ "${handoff_off:-0}" -eq 0 ] &&
 # lander only once checks finish, and a PR with no run coming would sit in review (outage_wait).
 wait_handoff() {
   handoff_armed || return 0
-  [ -z "$outage_open" ] || return 0
-  local waited what=${1:-checks}
+  local waited note out what=${1:-checks}
   waited="$(land_waited)" || exit 2
   [ "$waited" -ge "$HANDOFF_AFTER" ] || return 0
-  local note out
-  note="$(store_dir handoffs --write)" || { handoff_off=1; echo "wait: not handed off (no handoffs store, store_dir says why above), waiting on" >&2; return 0; }
+  handoff_off=1
+  note="$(store_dir handoffs --write)" || { echo "wait: not handed off (no handoffs store, store_dir says why above), waiting on" >&2; return 0; }
   note="$note/$item-land-${pr_ref//[\/#]/-}.md"
-  { mkdir -p "${note%/*}" && handoff_note "$what" >"$note"; } 2>/dev/null || { handoff_off=1; return 0; }
+  { mkdir -p "${note%/*}" && handoff_note "$what" >"$note"; } 2>/dev/null || return 0
   # --dir is only handoff's clean-and-pushed check, which refuses a detached head: a cut tree (land_head_wt) has one,
   # so the clone it was cut from answers, the PR head being pushed already (own_head).
-  out=$(agent-queue handoff "$item" --note "$note" --await "$pr_ref" --dir "${cut_from:-$PWD}" 2>&1) || {
-    handoff_off=1
-    echo "wait: not handed off ($(lastline "$out")), waiting on" >&2
-    return 0
-  }
+  out=$(agent-queue handoff "$item" --note "$note" --await "$pr_ref" --dir "${cut_from:-$PWD}" 2>&1) || { echo "wait: not handed off ($(lastline "$out")), waiting on" >&2; return 0; }
   echo "$out"
   echo "agent-land: waited ${waited}s on #$pr's $what, past the cache TTL: $item is handed off, end this session now (/wind-down, not auto)" >&2
   exit 6

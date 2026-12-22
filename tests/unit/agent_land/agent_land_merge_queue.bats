@@ -521,7 +521,7 @@ late_queue() {
   assert_output --partial '    agent-land 42 --item ship'
 }
 
-@test "a merge queue handoff agent-queue refuses is asked once, and the same wait goes on to the merge (ar-11411)" {
+@test "a merge queue handoff agent-queue refuses is asked once, and the wait goes on to the merge (ar-11411)" {
   item ship
   handoff_stub 2
   late_queue
@@ -531,8 +531,6 @@ late_queue() {
   assert_output --partial 'wait: not handed off (agent-queue: ship has handed off 2 times'
   assert_line 'landed #42'
   run grep -c . "$SANDBOX/handoff.log"
-  assert_output 1
-  run grep -c '^gh pr merge' "$LOG"
   assert_output 1
 }
 
