@@ -470,7 +470,7 @@ q2=sessions =x y= ' run "$SUBJECT" kpi --vitals --json
   assert_equal "$(jq -c '.points_per_pr["7d"]' <<<"$output")" null
 }
 
-@test "kpi: no thresholds file leaves every status -" {
+@test "kpi: no thresholds file leaves the status -" {
   kpi_setup; kpi_fixture
   rm "$KPI_THRESHOLDS"
   run "$SUBJECT" kpi
