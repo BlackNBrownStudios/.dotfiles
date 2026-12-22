@@ -198,7 +198,7 @@ impl Env {
                 PathBuf::from,
             ),
             host_run: crate::hosts::host_run().into(),
-            prom: super::route::prom_read(),
+            prom: Box::new(agent_core::prom::q_within),
             now,
         };
         let rate_ttl = seconds("CLAUDE_ACCT_RATE_TTL", RATE_TTL).map_err(fail)?;

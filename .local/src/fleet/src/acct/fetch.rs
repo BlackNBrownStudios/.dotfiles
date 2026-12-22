@@ -779,26 +779,34 @@ fn mtime(p: &Path) -> String {
 mod tests {
     use super::*;
     use crate::test_util::{write, Scratch};
+    use agent_core::prom::Unread;
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
-    /// A probe over a scratch cache whose Prometheus answers with the file `answer` in the returned
-    /// dir (unreadable without one), recording each query in `queries` there.
-    fn rate_probe(s: &Scratch) -> (Probe, PathBuf) {
-        let dir = s.0.join("prom");
-        fs::create_dir_all(&dir).unwrap();
-        let d = dir.clone();
+    /// What a test's Prometheus answers (unreadable while None), and each query it was asked with
+    /// the default seconds it was given.
+    #[derive(Default)]
+    struct Prom {
+        answer: RefCell<Option<String>>,
+        asked: RefCell<Vec<(String, String)>>,
+    }
+
+    /// A probe over a scratch cache and a `Prom`.
+    fn rate_reader(s: &Scratch) -> (Probe, Rc<Prom>) {
+        let prom = Rc::new(Prom::default());
+        let asked = Rc::clone(&prom);
         let probe = Probe {
             cache: s.0.join("cache"),
             ttl: 300,
             harnesses: s.0.join("h.json"),
             host_run: s.0.join("no-fleet-host-run"),
-            prom: Box::new(move |q, _| {
-                let asked = fs::read_to_string(d.join("queries")).unwrap_or_default();
-                fs::write(d.join("queries"), format!("{asked}{q}\n")).unwrap();
-                fs::read_to_string(d.join("answer")).ok()
+            prom: Box::new(move |q, _, secs| {
+                asked.asked.borrow_mut().push((secs.into(), q.into()));
+                asked.answer.borrow().clone().ok_or(Unread::Failed)
             }),
             now: 1,
         };
-        (probe, dir)
+        (probe, prom)
     }
 
     fn reader(probe: &Probe) -> Reader<'_> {
@@ -827,15 +835,14 @@ mod tests {
     #[test]
     fn the_session_rate_comes_from_prometheus_is_kept_falls_back_and_a_pick_never_asks() {
         let s = Scratch::new("rate");
-        let (probe, prom) = rate_probe(&s);
+        let (probe, prom) = rate_reader(&s);
         let r = reader(&probe);
         let kept = probe.cache.join("session_rate");
         // a pick (nospend) never asks Prometheus, so `cl` off the LAN does not wait
         assert_eq!(r.session_rate(true, None), "0.5");
-        assert!(!kept.exists() && !prom.join("queries").exists());
-        write(
-            &prom.join("answer"),
-            r#"{"status":"success","data":{"result":[{"metric":{},"value":[0,"0.31"]}]}}"#,
+        assert!(!kept.exists() && prom.asked.borrow().is_empty());
+        *prom.answer.borrow_mut() = Some(
+            r#"{"status":"success","data":{"result":[{"metric":{},"value":[0,"0.31"]}]}}"#.into(),
         );
         assert_eq!(r.session_rate(false, None), "0.31");
         let day_old = std::time::SystemTime::now() - std::time::Duration::from_secs(86400);
@@ -846,7 +853,7 @@ mod tests {
             "0.31",
             "nospend reads it at any age"
         );
-        fs::remove_file(prom.join("answer")).unwrap();
+        *prom.answer.borrow_mut() = None;
         write(&kept, "0.31\n");
         assert_eq!(r.session_rate(false, None), "0.31", "kept while fresh");
         fs::remove_file(&kept).unwrap();
@@ -857,11 +864,11 @@ mod tests {
         );
         // a source keeps the queue-item rate: the Claude one is a different unit (ar-1018)
         assert_eq!(r.session_rate(false, Some("codex")), "0.2");
-        let queries = fs::read_to_string(prom.join("queries")).unwrap();
-        let q: Vec<&str> = queries.lines().collect();
-        assert_eq!(q.len(), 3, "{queries}");
-        assert_eq!(q[0], rate_query(None));
-        assert_eq!(q[2], rate_query(Some("codex")));
+        let asked = |source| ("5".to_string(), rate_query(source));
+        assert_eq!(
+            *prom.asked.borrow(),
+            [asked(None), asked(None), asked(Some("codex"))]
+        );
     }
 
     fn agy(groups: &str) -> String {

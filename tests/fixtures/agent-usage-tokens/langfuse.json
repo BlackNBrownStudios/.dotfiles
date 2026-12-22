@@ -1,0 +1,9 @@
+{
+  "gateway": {
+    "calls": 10,
+    "errors": 1,
+    "by_error": {
+      "HTTPException": 1
+    }
+  }
+}

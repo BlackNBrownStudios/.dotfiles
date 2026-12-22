@@ -205,14 +205,9 @@ pub fn fm_drop(file: &Path, keys: &[&str]) -> bool {
     drop::drop_keys(file, &keys, false).is_ok()
 }
 
-/// A date spec as the UTC stamp an ask keeps, `date -u -d SPEC +%Y-%m-%dT%H:%M:%SZ`; None when
-/// `date` cannot read it.
+/// A time as the UTC stamp an ask keeps; None when the clock cannot read it.
 pub fn utc_of(spec: &str) -> Option<String> {
-    let r = run(
-        &["date", "-u", "-d", spec, "+%Y-%m-%dT%H:%M:%SZ"],
-        &Opt::quiet(),
-    );
-    r.ok().then(|| r.out.trim().to_string())
+    clock::epoch_of(spec).map(clock::utc_z)
 }
 
 /// The conf keys the verbs read: ask-judge.conf's ([`crate::judge::conf`]).
@@ -228,16 +223,6 @@ pub fn with<'a>(line: &'a str, more: &[&'a str]) -> Vec<&'a str> {
     let mut w = words(line);
     w.extend_from_slice(more);
     w
-}
-
-/// Seconds since the epoch of a stamp an ask holds: an ISO one as the clock reads it, else what
-/// `date -d` makes of it (a hand-written one); None when neither can.
-pub fn epoch_of(s: &str) -> Option<i64> {
-    if let Some(t) = clock::stamp_epoch(s) {
-        return Some(t);
-    }
-    let r = run(&["date", "-d", s, "+%s"], &Opt::quiet());
-    r.ok().then(|| r.out.trim().parse().ok()).flatten()
 }
 
 /// agent-ask's settings: each `AGENT_ASK_*` from the environment when set and not empty, else its

@@ -50,7 +50,7 @@
     "shepherd": {"writers": [".local/src/fleet-sessions/lib/state.sh", ".local/src/fleet/src/shepherd/ledger.rs", ".githooks/post-checkout"], "holds": "the shepherd ledger, logs, labels and rundowns"},
     "spin-down": {"writers": [".local/src/tmux/wind-down.sh", ".claude/hooks/stop-post.d/95-wind-down.sh"], "holds": "this machine's spin-down requests, fired markers and fire.log"},
     "telemetry": {"writers": ["private:.local/bin/agentctl-worktree-gc", "private:.local/bin/agentctl-log-rotate"], "holds": "worktree-gc logs"},
-    "token-usage": {"writer": ".local/lib/agent-usage-tokens.py", "holds": "nightly token-usage snapshots, one a day"},
+    "token-usage": {"writer": ".local/src/fleet/src/usage/tokens/snapshot.rs", "holds": "nightly token-usage snapshots, one a day"},
     "unit-exits": {"writer": ".local/bin/agent-web-exit", "holds": "each start and stop of a watched user unit with its cause, one JSONL a unit, synced so any machine reads the lease holder's", "lazy": true},
     "watch-requests": {"writer": "private:.local/src/watch-companion-loop/lease.sh", "holds": "a peer's Sentinel verb request and the holder's answer, one .req and .res per id", "lazy": true},
     "watches": {"writers": ["private:.local/bin/watch-companion-loop", "private:.local/src/watch-companion-loop/pause.sh", "skill:sentinel", "skill:night-shift"], "holds": "Sentinel watch manifests"},

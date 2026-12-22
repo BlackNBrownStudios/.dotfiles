@@ -15,13 +15,9 @@
 
 use super::rows::{ask_wait, gateway_run, kept, n, or, or_empty, ptag, s, say_tail, tostring, Doc};
 use super::{checks, infra, ledger, sys, Ctx};
+use crate::clock::epoch_of;
 use crate::json::Value;
 use std::collections::HashSet;
-
-/// `date -d` of the stamps the shepherd reads (a ledger `at:`, a transcript or GitHub time).
-pub fn epoch_of(t: &str) -> Option<i64> {
-    crate::clock::stamp_epoch(t).or_else(|| crate::clock::iso_epoch(t))
-}
 
 /// `.owners | join(",")`, null members as "".
 fn owners(r: &Value) -> String {

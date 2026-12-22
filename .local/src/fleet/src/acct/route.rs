@@ -12,6 +12,7 @@ use crate::json::{self, Value};
 use crate::queue;
 use agent_core::files::with_suffix;
 use agent_core::names::basename;
+use agent_core::prom::Unread;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -305,6 +306,10 @@ fn digits(s: &str) -> Option<i64> {
         .flatten()
 }
 
+/// An instant Prometheus query, at an epoch when given, in this many seconds unless PROM_TIMEOUT
+/// says: `agent_core::prom::q_within`, or a test's own answer.
+pub type PromQuery = Box<dyn Fn(&str, Option<&str>, &str) -> Result<String, Unread>>;
+
 /// Where the probes read and write: the verdict caches, their lifetime, harnesses.json (the
 /// gateway's url, the harness map), the fleet-host-run program, the Prometheus reader and the
 /// clock (`--now`) the pacing and rpd windows end at.
@@ -313,16 +318,8 @@ pub struct Probe {
     pub ttl: i64,
     pub harnesses: PathBuf,
     pub host_run: PathBuf,
-    pub prom: PromRead,
+    pub prom: PromQuery,
     pub now: i64,
-}
-
-/// An instant query (at an epoch when given) as its JSON; `None` when Prometheus cannot be read.
-pub type PromRead = Box<dyn Fn(&str, Option<&str>) -> Option<String>>;
-
-/// The live reader: `agent_core::prom` within PROM_TIMEOUT.
-pub fn prom_read() -> PromRead {
-    Box::new(|query, at| agent_core::prom::q_within(query, at, PROM_TIMEOUT).ok())
 }
 
 impl Probe {
@@ -448,7 +445,7 @@ impl Probe {
     }
 
     pub(crate) fn prom_q(&self, query: &str, time: Option<&str>) -> Option<String> {
-        (self.prom)(query, time)
+        (self.prom)(query, time, PROM_TIMEOUT).ok()
     }
 
     /// Whether the gateway sheds the route now: Prometheus reads its deployment (the entry's id)
@@ -847,7 +844,7 @@ mod tests {
             ttl: 300,
             harnesses: s.0.join("no-harnesses.json"),
             host_run: s.0.join("no-fleet-host-run"),
-            prom: Box::new(|_, _| None),
+            prom: Box::new(|_, _, _| Err(Unread::NoEndpoint)),
             now: 0,
         }
     }
