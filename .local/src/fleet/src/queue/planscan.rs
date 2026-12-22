@@ -55,6 +55,19 @@ pub(super) fn expand_home(p: &str) -> String {
     }
 }
 
+/// Whether the path `p` a brief or an item's `plan:` names is the plan file `plan` (a realpath), not one of
+/// the same name in another project.
+pub(super) fn same_plan(p: &str, plan: &str) -> bool {
+    p == plan || realpath_m(&expand_home(p)) == plan
+}
+
+/// Whether a brief, `rest` its text after `of the plan `, names another plan file that is there: one of the
+/// same name elsewhere. A path that is gone may be this plan before it moved.
+fn other_file(rest: &str, plan: &str) -> bool {
+    let path = expand_home(rest.split(": ").next().unwrap_or_default());
+    path.starts_with('/') && Path::new(&path).is_file() && !same_plan(&path, plan)
+}
+
 /// One phase a done item closed ok landed.
 #[derive(Debug, PartialEq)]
 pub(super) struct Landed {
@@ -131,6 +144,18 @@ fn record(text: &str) -> Option<Rec> {
 /// Each plan's checklist by its realpath, read once; none for a plan that is gone or unreadable.
 type Lists = HashMap<String, Option<Vec<plan::Phase>>>;
 
+fn list_of<'a>(lists: &'a mut Lists, canon: &str) -> Option<&'a [plan::Phase]> {
+    lists
+        .entry(canon.to_string())
+        .or_insert_with(|| {
+            Path::new(canon)
+                .is_file()
+                .then(|| plan::phases(&Value::Arr(plans::phase_list(canon)).to_json()).ok())
+                .flatten()
+        })
+        .as_deref()
+}
+
 /// The phases an item's `phase_keys:` place in its plan now, each key by the match phases-resolve
 /// uses (plan::resolve: its words, else its P<N> label when one line carries it), so a phase inserted
 /// mid-list after the item closed does not shift it onto another line's box (ar-10542). A key that
@@ -159,6 +184,32 @@ fn keyed_phases(
     Some(out)
 }
 
+/// [`keyed_phases`] for a promoted row's item, which has no keys: the brief add --plan wrote for it
+/// carries its phase titles. One title on another line now lands that line, and titles the plan lost
+/// keep the numbers they were filed with, marked kept. None for a brief worded by hand.
+fn titled_phases(
+    task: &str,
+    path: &str,
+    list: Option<&[plan::Phase]>,
+    filed: &str,
+) -> Option<Vec<(String, bool)>> {
+    let (_, titles) = task_brief(task, path).filter(|(phases, _)| phases == filed)?;
+    let list = list?;
+    let numbers = |kept| {
+        filed
+            .split_whitespace()
+            .map(|n| (n.to_string(), kept))
+            .collect()
+    };
+    if plan::stands(list, filed, &titles) {
+        return Some(numbers(false));
+    }
+    Some(match plan::titled_at(list, &titles) {
+        Some(n) => vec![(n, false)],
+        None => numbers(true),
+    })
+}
+
 /// The phases each ok close landed, by the plan's realpath.
 fn rows_of(rec: &Rec, lists: &mut Lists) -> Vec<Landed> {
     let srcs = if rec.plan.is_empty() {
@@ -169,18 +220,14 @@ fn rows_of(rec: &Rec, lists: &mut Lists) -> Vec<Landed> {
     let mut out = Vec::new();
     for (path, phases) in srcs {
         let canon = realpath_m(&expand_home(&path));
-        let keyed = if rec.plan.is_empty() || rec.keys.is_empty() {
+        let placed = if rec.plan.is_empty() {
+            titled_phases(&rec.task, &path, list_of(lists, &canon), &phases)
+        } else if rec.keys.is_empty() {
             None
         } else {
-            let list = lists.entry(canon.clone()).or_insert_with(|| {
-                Path::new(&canon)
-                    .is_file()
-                    .then(|| plan::phases(&Value::Arr(plans::phase_list(&canon)).to_json()).ok())
-                    .flatten()
-            });
-            keyed_phases(&rec.keys, list.as_deref(), &phases)
+            keyed_phases(&rec.keys, list_of(lists, &canon), &phases)
         };
-        let phases = keyed.unwrap_or_else(|| {
+        let phases = placed.unwrap_or_else(|| {
             phases
                 .split([',', ' '])
                 .filter(|p| !p.is_empty())
@@ -226,21 +273,16 @@ fn done_files(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The phases the done items landed whose file text passes `keep`.
-fn landed_where(dir: &Path, keep: impl Fn(&str) -> bool) -> Vec<Landed> {
-    landed_placed(dir, keep, Lists::new())
-}
-
-/// landed_where with `lists` seeded: a plan path given a phase list here has its keyed items placed
-/// against that list, not against the file as it reads now.
-fn landed_placed(dir: &Path, keep: impl Fn(&str) -> bool, mut lists: Lists) -> Vec<Landed> {
+/// The phases the done items landed whose file text passes `keep`. A plan path `lists` has a phase list
+/// for already has its items placed against that list, not against the file as it reads now.
+fn landed_placed(dir: &Path, keep: impl Fn(&str) -> bool, lists: &mut Lists) -> Vec<Landed> {
     done_files(dir)
         .iter()
         .filter_map(|f| fs::read(f).ok())
         .map(|b| String::from_utf8_lossy(&b).into_owned())
         .filter(|t| keep(t))
         .filter_map(|t| record(&t))
-        .flat_map(|r| rows_of(&r, &mut lists))
+        .flat_map(|r| rows_of(&r, lists))
         .collect()
 }
 
@@ -254,7 +296,7 @@ fn landed_on(dir: &Path, plan: &str, text: Option<&str>) -> Vec<Landed> {
         let list = plan::phases(&Value::Arr(plans::phase_list(f)).to_json()).ok();
         lists.insert(canon.clone(), list);
     }
-    landed_placed(dir, |t| t.contains(&base), lists)
+    landed_placed(dir, |t| t.contains(&base), &mut lists)
         .into_iter()
         .filter(|l| l.plan == canon)
         .collect()
@@ -298,23 +340,25 @@ pub(super) fn drift(dir: &Path) -> Result<Vec<String>, String> {
     if !dir.join("done").is_dir() {
         return Ok(Vec::new());
     }
-    let mut rows: Vec<(String, u64, String, String)> = landed_where(dir, mentions_phase)
-        .into_iter()
-        .filter(|l| !l.kept)
-        .map(|l| (l.plan, l.n, l.slug, l.pr))
-        .collect();
+    let mut lists = Lists::new();
+    let mut rows: Vec<(String, u64, String, String)> =
+        landed_placed(dir, mentions_phase, &mut lists)
+            .into_iter()
+            .filter(|l| !l.kept)
+            .map(|l| (l.plan, l.n, l.slug, l.pr))
+            .collect();
     rows.sort_by(|a, b| {
         format!("{}\t{}\t{}\t{}", a.0, a.1, a.2, a.3)
             .cmp(&format!("{}\t{}\t{}\t{}", b.0, b.1, b.2, b.3))
     });
     rows.dedup();
-    let mut open: HashMap<String, Vec<u64>> = HashMap::new();
     let mut out = Vec::new();
     for (plan, n, slug, pr) in rows {
-        let ph = open
-            .entry(plan.clone())
-            .or_insert_with(|| open_phases(&plan));
-        if ph.contains(&n) {
+        let list = list_of(&mut lists, &plan).unwrap_or_default();
+        if list
+            .iter()
+            .any(|p| p.state == "open" && p.n.as_f64() == Some(n as f64))
+        {
             out.push(format!("{plan}\tP{n}\t{slug}\t{pr}"));
         }
     }
@@ -377,11 +421,14 @@ pub(super) struct PhaseRow {
     pub gated: bool,
     /// Space-joined phase numbers; empty for a row that names the plan with no phase number.
     pub phases: String,
+    /// The phase titles in the brief add --plan wrote, none for a row filed or worded by hand.
+    pub titles: Option<String>,
     pub project: String,
 }
 
-/// The `N( and N)*` after `(^|\s)Phases? ` and before ` of the plan ` in `d`, as "N N".
-pub(super) fn brief_phases(d: &str) -> Option<String> {
+/// The `N( and N)*` after `(^|\s)Phases? ` and before ` of the plan ` in `d`, as "N N", and the text
+/// after it.
+pub(super) fn brief_at(d: &str) -> Option<(String, &str)> {
     for (i, _) in d.match_indices("Phase") {
         if i > 0 && !d[..i].ends_with(char::is_whitespace) {
             continue;
@@ -404,11 +451,18 @@ pub(super) fn brief_phases(d: &str) -> Option<String> {
                 _ => break,
             }
         }
-        if end > 0 && r[end..].starts_with(" of the plan ") {
-            return Some(r[..end].replace(" and ", " "));
+        if let Some(rest) = r[end..].strip_prefix(" of the plan ").filter(|_| end > 0) {
+            return Some((r[..end].replace(" and ", " "), rest));
         }
     }
     None
+}
+
+/// The phases and titles of the brief add --plan wrote for `plan` in an item's `task`.
+pub(super) fn task_brief(task: &str, plan: &str) -> Option<(String, String)> {
+    task.lines()
+        .filter_map(brief_at)
+        .find_map(|(phases, rest)| Some((phases, plan::brief_titles(rest, plan)?)))
 }
 
 /// The first `(P<n>[+<m>]*, <heading>)` label in a row's text whose heading is `heading`, as "n m".
@@ -481,8 +535,20 @@ pub(super) fn phase_rows(board: &Value, plan: &str, epic: &str) -> Vec<PhaseRow>
             task: d.clone(),
             ..owners::Item::default()
         };
+        let mut titles = None;
         let phases = if holder.names_plan(plan) {
-            brief_phases(&d).unwrap_or_default()
+            match brief_at(&d) {
+                Some((_, rest)) if other_file(rest, plan) => continue,
+                Some((p, rest)) => {
+                    titles = plan::brief_titles(rest, plan);
+                    p
+                }
+                // A row held in Waiting that only cites the plan is other work, not a phase of it.
+                None if r.at("section").as_str() == Some("waiting") && !holder.holds_plan(plan) => {
+                    continue
+                }
+                None => String::new(),
+            }
         } else if !epic.is_empty()
             && !heading.is_empty()
             && !d.contains(" of the plan ")
@@ -503,6 +569,7 @@ pub(super) fn phase_rows(board: &Value, plan: &str, epic: &str) -> Vec<PhaseRow>
             state,
             gated,
             phases,
+            titles,
             project: r.at("project").text(),
         });
     }
@@ -514,18 +581,25 @@ mod tests {
     use super::*;
     use crate::json;
 
+    fn lines(names: &[&str]) -> Vec<plan::Phase> {
+        let line = |(i, name): (usize, &&str)| {
+            plan::Phase::new("done".into(), name.to_string(), Value::Num((i + 1) as f64))
+        };
+        names.iter().enumerate().map(line).collect()
+    }
+
     #[test]
     fn a_brief_names_its_phases() {
         assert_eq!(
-            brief_phases("x Phases 4 and 5 of the plan /p/a.md").as_deref(),
-            Some("4 5")
+            brief_at("x Phases 4 and 5 of the plan /p/a.md"),
+            Some(("4 5".into(), "/p/a.md"))
         );
         assert_eq!(
-            brief_phases("Phase 12 of the plan /p/a.md").as_deref(),
-            Some("12")
+            brief_at("Phase 12 of the plan /p/a.md"),
+            Some(("12".into(), "/p/a.md"))
         );
-        assert_eq!(brief_phases("xPhase 3 of the plan /p/a.md"), None);
-        assert_eq!(brief_phases("Phase 3 of /p/a.md"), None);
+        assert_eq!(brief_at("xPhase 3 of the plan /p/a.md"), None);
+        assert_eq!(brief_at("Phase 3 of /p/a.md"), None);
     }
 
     #[test]
@@ -558,21 +632,38 @@ mod tests {
     }
 
     #[test]
+    fn a_promoted_rows_item_lands_the_line_its_brief_titles() {
+        let list = lines(&["the reader", "draw the page", "port the writer"]);
+        let at = |n: &str, title: &str| {
+            let task = format!("Phase {n} of the plan /x/p.md: {title}. Read the plan whole, then do ONLY this phase, to merged.");
+            titled_phases(&task, "/x/p.md", Some(&list), n)
+        };
+        assert_eq!(at("1", "the reader"), Some(vec![("1".into(), false)]));
+        assert_eq!(at("2", "port the writer"), Some(vec![("3".into(), false)]));
+        assert_eq!(at("2", "gone"), Some(vec![("2".into(), true)]));
+        let hand = "Phase 2 of the plan /x/p.md: gone";
+        assert_eq!(titled_phases(hand, "/x/p.md", Some(&list), "2"), None);
+    }
+
+    #[test]
+    fn a_waiting_row_that_only_cites_the_plan_is_no_phase_row() {
+        let row = |section: &str| {
+            let b = format!(
+                r#"{{"rows":[{{"id":"ar-1","state":"open","section":"{section}","tags":["after/ar-0"],"details":["see /x/p.md"],"project":"p"}}]}}"#
+            );
+            phase_rows(&json::parse(&b).unwrap(), "/x/p.md", "").len()
+        };
+        assert_eq!((row("waiting"), row("backlog")), (0, 1));
+    }
+
+    #[test]
     fn phase_keys_find_their_lines_where_they_sit_now() {
-        let list: Vec<plan::Phase> = [
+        let list = lines(&[
             "the reader",
             "a new step",
             "the writer (o/r#2)",
             "the writer",
-        ]
-        .iter()
-        .enumerate()
-        .map(|(i, name)| plan::Phase {
-            state: "done".into(),
-            name: name.to_string(),
-            n: Value::Num((i + 1) as f64),
-        })
-        .collect();
+        ]);
         let at = |keys: &str, filed: &str| keyed_phases(keys, Some(&list), filed);
         assert_eq!(
             at(r#"["the reader"]"#, "1"),
