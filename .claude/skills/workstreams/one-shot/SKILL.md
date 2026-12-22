@@ -8,7 +8,7 @@ metadata:
   system: [dispatch]
   reviewed: "2026-11-22"
   replaces:
-    - match: '(>\|?|\btee(\s+-\S+)*\s)\s*[^\s;|&<>]*\.agent/plans/(\$\([^()]*\)|`[^`]*`|[^/\s;|&<>()`])*\.md(?![\w.-])'
+    - writes: '~/.agent/plans/*.md'
       use: ~/.claude/plans/<slug>.md for a plan (a project's plan goes in ~/.agent/plans/<project>/); a PR body or a note is scratch, under /tmp
       why: the top of the plan store holds project folders only, so a file there trips chain-doctor_fail (ar-9974)
 ---

@@ -412,25 +412,55 @@ EOS
   allowed
 }
 
-@test "a .md put at the top of the plan store by redirect or tee is denied (ar-9974)" {
+# The one-shot writes: row over a throwaway HOME, so the store is real and empty.
+plan_rows() {
   ln -s "$REPO/.claude/skills/workstreams/one-shot" "$CLAUDE_SKILLS/one-shot"
-  for c in $'cat > ~/.agent/plans/ar-1-pr.md <<\'E\'\nbody\nE' 'echo x >>$HOME/.agent/plans/note.md' \
-    'echo x >| /home/u/.agent/plans/note.md' 'echo x | tee -a ~/.agent/plans/note.md' \
-    'cat > ~/.agent/plans/pr-$(date +%s).md' 'cat > ~/.agent/plans/pr-`date +%F`.md'; do
+  export HOME="$BATS_TEST_TMPDIR/home"
+  mkdir -p "$HOME/.agent/plans/dotfiles" "$HOME/.agent/plans/_live"
+}
+
+@test "a .md put at the top of the plan store by redirect or tee is denied (ar-9974)" {
+  plan_rows
+  for c in $'cat > ~/.agent/plans/ar-1-pr.md <<\'E\'\nbody\nE' 'cat > "$HOME/.agent/plans/a.md"' \
+    "echo x >>'$HOME/.agent/plans/a.md'" 'echo x >| $HOME/.agent/plans/a.md' 'echo x >& ~/.agent/plans/a.md' \
+    'echo x | tee /tmp/body.md "${HOME}/.agent/plans/a.md"' 'cat > ~/.agent/plans/pr-$(date +%s).md' \
+    'cat > ~/.agent/plans/pr-`date +%F`.md' 'cd ~/.agent/plans && cat > a.md' "bash -c 'echo x > ~/.agent/plans/a.md'"; do
+    echo "$c"
     run run_guard "$c"
     denied
     assert_output --partial 'one-shot'
     assert_output --partial '~/.claude/plans/<slug>.md'
   done
+  run run_guard 'echo x > a.md' "$HOME/.agent/plans"
+  denied
 }
 
-@test "a plan write below the top, a non-md, a read and a move out of the top all pass" {
-  ln -s "$REPO/.claude/skills/workstreams/one-shot" "$CLAUDE_SKILLS/one-shot"
+@test "a plan write below the top, another store, a non-md, a read and a move out of the top all pass" {
+  plan_rows
   for c in 'cat > ~/.agent/plans/dotfiles/ar-1.md' 'echo x >> ~/.agent/plans/_live/ar-1.md' \
     'echo x > ~/.agent/plans/$(basename "$PWD")/ar-1.md' 'echo x > ~/.agent/plans/list.txt' \
-    'grep ">" ~/.agent/plans/note.md' 'cat ~/.agent/plans/note.md > /tmp/note.md' \
-    'mv -n ~/.agent/plans/note.md ~/.agent/plans/_archive/_root/note.md' 'git commit -m "no > ~/.agent/plans/x.md"'; do
+    'echo x > /tmp/fx/.agent/plans/a.md' 'grep ">" ~/.agent/plans/note.md' 'cat ~/.agent/plans/note.md > /tmp/note.md' \
+    'mv -n ~/.agent/plans/note.md ~/.agent/plans/_archive/_root/note.md' 'git commit -m "no > ~/.agent/plans/x.md"' \
+    $'gh pr create --body "$(cat <<\'E\'\necho x > ~/.agent/plans/x.md\nE\n)"'; do
+    echo "$c"
     run run_guard "$c"
     allowed
   done
+}
+
+@test "the Write tool cannot put a .md at the top of the plan store either" {
+  plan_rows
+  write() { jq -nc --arg p "$1" '{tool_name:"Write", cwd:"/tmp", tool_input:{file_path:$p, content:"x"}}' | python3 "$GUARD"; }
+  run write "$HOME/.agent/plans/ar-1-note.md"
+  denied
+  run write "$HOME/.agent/plans/dotfiles/ar-1.md"
+  allowed
+  run jq -r '.hooks.PreToolUse[] | select(.matcher == "Write") | .hooks[].command' "$REPO/.claude/settings.json"
+  assert_output 'python3 ~/.claude/hooks/hand_methods.py || true'
+}
+
+@test "a row takes one of match and writes" {
+  run python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import hand_methods as h
+print(h.row_problems({"match": "x", "writes": "~/a/*.md", "use": "y"}), h.row_problems({"use": "y"}))' "$REPO/.claude/hooks"
+  assert_output "['replaces row needs one non-empty match or writes'] ['replaces row needs one non-empty match or writes']"
 }
