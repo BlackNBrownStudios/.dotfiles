@@ -25,7 +25,7 @@ load 'dotfiles_autopull'
   mkdir -p "$c" && printf '3 1 0123456789abcdef\n' >"$c/held"
   run "$PULL" --now "$PUB"
   assert_line '~: build budget of 900s ran out mid-build, agent-queue not rebuilt'
-  assert_line --regexp '^~/\.dotfiles: the build of [0-9a-f]{8} ran out of its budget, so main stays at [0-9a-f]{8} and the next pass resumes it$'
+  assert_line --regexp '^~/\.dotfiles: the build of [0-9a-f]{8} was cut short, so main stays at [0-9a-f]{8} and the next pass resumes it$'
   refute_line --partial 'fast-forwarded main'
   assert_equal "$(cat "$PUB/f")" v1
   run cat "$c/held"
@@ -41,7 +41,7 @@ load 'dotfiles_autopull'
   printf '3 1 %s\n' "$(head_of "$PUB")" >"$c/held"
   DOTFILES_AUTOPULL_BUILD_SECS=0 run "$PULL" --now "$PUB"
   assert_line '~: build budget of 0s spent, agent-queue not rebuilt'
-  assert_line '~/.dotfiles: the build ran out of its budget 3 passes in a row, so main moves without it'
+  assert_line '~/.dotfiles: the build was cut short 3 passes in a row, so main moves without it'
   assert_equal "$(cat "$PUB/f")" v3
 }
 
@@ -57,7 +57,7 @@ load 'dotfiles_autopull'
   rm -f "$d/setsid"
   PATH=$d DOTFILES_AUTOPULL_BUILD_SECS=0 DOTFILES_AUTOPULL_LOCK_SECS=5 run "$PULL" --now "$PUB"
   assert_line '~: build budget of 0s spent, agent-queue not rebuilt'
-  assert_line '~/.dotfiles: the build ran out of its budget and this host cannot detach the next pass, so main moves without it'
+  assert_line '~/.dotfiles: the build was cut short and this host cannot detach the next pass, so main moves without it'
   assert_equal "$(cat "$PUB/f")" v2
   assert [ ! -e "$XDG_CACHE_HOME/dotfiles-autopull/held" ]
 }
@@ -149,7 +149,44 @@ load 'dotfiles_autopull'
   printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/sleep" && chmod +x "$SANDBOX/bin/sleep"
   DOTFILES_AUTOPULL_AFTER_SECS=1 run "$PULL" --now "$PUB"
   assert_success
-  assert_line 'waiting for memory: a build needs 2800 MiB and the user slice has 1208 MiB of room'
+  assert_line 'waiting for memory: a build needs 3072 MiB and the user slice has 1208 MiB of room'
   assert_line '~: the user slice had no room for a build past 1s, agent-web not rebuilt and the round ends'
   [ ! -e "$SANDBOX/cargo.env" ] || fail 'a build ran in a slice with no room'
+}
+
+@test "a merge that touches no Rust input leaves a built crate built, so a full slice never holds the checkout for it; one that does asks for a build's room (ar-11029)" {
+  rust_tool fleet agent-queue 500 front
+  add_upstream pub tests/rust-inputs.txt '.local/src/fleet conf/embedded'
+  add_upstream pub conf/embedded v1
+  slice_fixture "$SANDBOX/cg" 9216 6000
+  run "$PULL" --now "$PUB"
+  assert_success
+  slice_fixture "$SANDBOX/cg" 9216 8156
+  merge pub v2
+  DOTFILES_AUTOPULL_BUILD_SECS=5 run "$PULL" --now "$PUB"
+  assert_success
+  refute_output --partial 'waiting for memory'
+  assert_equal "$(cat "$PUB/f")" v2
+  printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/sleep" && chmod +x "$SANDBOX/bin/sleep"
+  add_upstream pub conf/embedded v2
+  DOTFILES_AUTOPULL_BUILD_SECS=2 run "$PULL" --now "$PUB"
+  assert_line --partial 'waiting for memory: a build needs'
+  assert_line --partial 'the user slice had no room for a build, agent-queue not rebuilt'
+}
+
+@test "a pre-merge build killed for memory holds the checkout, as one the budget cuts does, and is no compile failure (ar-11029)" {
+  command -v setsid >/dev/null 2>&1 || skip 'no setsid here'
+  rust_tool fleet agent-queue 500 front
+  # Killed once: the backstop's detached pass then builds, and moves the checkout.
+  mv "$SANDBOX/bin/cargo" "$SANDBOX/bin/cargo-stub"
+  printf '#!/bin/sh\n[ ! -e "%s/cargo.kill" ] || { rm "%s/cargo.kill"; echo "rustc (signal: 9, SIGKILL: kill)"; exit 101; }\nexec "%s/bin/cargo-stub" "$@"\n' \
+    "$SANDBOX" "$SANDBOX" "$SANDBOX" >"$SANDBOX/bin/cargo"
+  chmod +x "$SANDBOX/bin/cargo" && touch "$SANDBOX/cargo.kill"
+  merge pub v2
+  run "$PULL" --now "$PUB"
+  assert_line --partial '~: the build of agent-queue was killed for memory (exit 101), not rebuilt'
+  assert_line --regexp '^~/\.dotfiles: the build of [0-9a-f]{8} was cut short, so main stays at [0-9a-f]{8} and the next pass resumes it$'
+  refute_line --partial 'cargo build of agent-queue failed'
+  timeout 60 flock -x "$XDG_CACHE_HOME/dotfiles-autopull/bg.lock" true
+  assert_equal "$(cat "$PUB/f")" v2
 }

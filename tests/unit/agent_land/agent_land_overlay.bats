@@ -267,7 +267,7 @@ SH
   refute_output --partial 'suites pass'
 }
 
-@test "the agent-core build is held to the room in the user slice, and with none in time the gate fails and says so (ar-11029)" {
+@test "the agent-core build is held to the room in the user slice, and with none in time the landing is refused, not failed (ar-11029)" {
   core_head
   printf '#!/bin/sh\necho 8\n' >"$T/bin/nproc" && chmod +x "$T/bin/nproc"
   export DOTFILES_AUTOPULL_BUILD_MEM_MB=6000
@@ -278,8 +278,11 @@ SH
   grep -q ' jobs=1$' "$T/cargo.log"
   rm "$T/cargo.log"
   slice_fixture "$T/cg" 9216 8156
-  AGENT_LAND_OVERLAY_BUILD_TIMEOUT=0 run land
-  assert_failure 1
+  AGENT_LAND_OVERLAY_ROOM_TIMEOUT=0 run land
+  assert_failure 2
+  assert_output --partial 'waiting for memory: a build needs'
   assert_output --partial 'the user slice had no room for a build past 0s'
+  assert_output --partial 'nothing touched; re-run'
+  refute_output --partial 'overlay failed'
   [ ! -e "$T/cargo.log" ]
 }

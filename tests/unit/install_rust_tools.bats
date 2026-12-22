@@ -157,24 +157,36 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
 @test "a build waits for room in the user slice, starts when a session frees it, and gives up at its limit (ar-11029)" {
   source "$REPO_ROOT/.local/lib/build-scope.sh"
   BUILD_SLOT="$BATS_TEST_TMPDIR/build.lock"
-  # 6.5 GiB of sessions in the 9 GiB slice, as at the 07:54 kill: 9216 - 1152 - 6656 - 200 = 1208 MiB, under a job.
+  # 6.5 GiB of sessions in the 9 GiB slice, as at the 07:54 kill: 9216 - 1152 - 6656 - 200 = 1208 MiB, under what a build needs.
   slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 8156
   run build_slot 0
   assert_failure 76
-  assert_output 'waiting for memory: a build needs 2800 MiB and the user slice has 1208 MiB of room'
-  # A step that compiles nothing needs less than a job, and starts in the same room.
+  assert_output 'waiting for memory: a build needs 3072 MiB and the user slice has 1208 MiB of room'
+  # A step that compiles nothing needs less, and starts in the same room.
   run build_slot 0 "$BUILD_LIGHT_MB"
   assert_success
   # The wait's own sleep is where the session ends, so the test waits on no clock.
-  sleep() { echo slept; slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 6000; }
+  # The slot is free by then, so a build that fits is never held back by one waiting for memory.
+  sleep() { ! command -v flock >/dev/null || flock -n "$BUILD_SLOT" echo slept; slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 6000; }
   after() { build_slot 600 && build_mem_mb; }
   DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run after
   assert_success
-  assert_output $'waiting for memory: a build needs 2800 MiB and the user slice has 1208 MiB of room\nslept\n3364'
+  assert_output $'waiting for memory: a build needs 3072 MiB and the user slice has 1208 MiB of room\nslept\n3364'
   # Negative control: with no limit on the slice a build never waits.
   slice_fixture "$BATS_TEST_TMPDIR/cg" max 8156
   DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run after
   assert_output 6000
+}
+
+@test "an install on a full slice waits for room once, then names the tools it did not build and goes on (ar-11029)" {
+  slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 8156
+  # The wait's sleep moves the clock past its bound, so the test waits on none.
+  sleep() { SECONDS=$((SECONDS + 3600)); }
+  PATH="$BIN:$PATH" run build_local_rust_tools
+  assert_success
+  assert_equal "$(grep -c 'waiting for memory' <<<"$output")" 1
+  assert_output --partial 'the user slice had no room for a build past 3600s: agent-panel and the tools after it not built'
+  [ ! -e "$LOG" ] || fail "a build ran in a slice with no room: $(cat "$LOG")"
 }
 
 @test "an installer build holds the host's one build slot, so two installs and autopull never build at once (ar-10550)" {

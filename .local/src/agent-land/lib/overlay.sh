@@ -13,8 +13,10 @@ OVERLAY_SUITE_TIMEOUT="${AGENT_LAND_OVERLAY_SUITE_TIMEOUT:-300}" # mechanism: a 
 # A guard on one fetch from the private forge, so an unreachable host falls back to the cached main (overlay_main) at
 # once instead of waiting out a dead connection. measured: about 1.1s a fetch of private main (6 runs, 2026-12-16).
 OVERLAY_FETCH_TIMEOUT="${AGENT_LAND_OVERLAY_FETCH_TIMEOUT:-30}" # mechanism: a guard on a hung fetch
-# One deadline on an agent-core build, its wait for the host's build slot included, so a hung or held slot never holds the
-# landing past minutes. measured: a cold dev build took 22s, a no-op one 0s (workstation at load 4, 2026-12-19).
+# The longest a landing waits for the host's build slot and room in the user slice before its agent-core build: past the
+# longest stretch without room (BUILD_ROOM_SECS). Then it is refused, nothing touched, to be re-run.
+OVERLAY_ROOM_TIMEOUT="${AGENT_LAND_OVERLAY_ROOM_TIMEOUT:-$BUILD_ROOM_SECS}" # mechanism: build-scope.sh's own bound
+# A guard on the agent-core build itself, so a hung one never holds the landing past minutes. measured: a cold dev build took 22s, a no-op one 0s (workstation at load 4, 2026-12-19).
 OVERLAY_BUILD_TIMEOUT="${AGENT_LAND_OVERLAY_BUILD_TIMEOUT:-600}" # mechanism: a guard on a hung build, about 27x the cold build
 
 # overlay_gate: the private queue doc job runs this repo's main against private main, so a public PR that
@@ -156,17 +158,22 @@ overlay_reds() {
 # deps (../agent-core) sit outside its workspace, so cargo hashes their absolute path and no landing reused another's
 # build; each left about 1G nothing removed, 80G on hp-victus and 206G on razer-laptop in two days (ar-10933).
 overlay_core() {
-  local crate="$ov_dir/pub/.local/src/fleet" kept="$ov_dir/core.$1" out start left
+  local crate="$ov_dir/pub/.local/src/fleet" kept="$ov_dir/core.$1" out rc=0 say
   rm -f "$crate/target/release/agent-core"
   [ -f "$crate/Cargo.toml" ] || return 0
   if [ ! -x "$kept" ]; then
-    out=$( (start=$SECONDS
-      build_slot "$OVERLAY_BUILD_TIMEOUT" || { left=$?; echo "$(build_slot_why "$left") past ${OVERLAY_BUILD_TIMEOUT}s"; exit "$left"; }
-      build_argv '' cargo build --profile dev --locked --quiet --manifest-path "$crate/Cargo.toml" --bin agent-core
-      left=$((OVERLAY_BUILD_TIMEOUT - SECONDS + start)) # never 0, which `timeout` reads as no limit
-      CARGO_TARGET_DIR="$ov_dir/target" timeout "$((left > 0 ? left : 1))" "${BUILD_ARGV[@]}" 7>&- &&
-        cp "$ov_dir/target/debug/agent-core" "$kept.new" && mv -f "$kept.new" "$kept") 2>&1) ||
-      fail overlay "building agent-core at ${1:0:8}: $(lastline "${out:-exit $?}")"
+    exec {say}>&2 # a wait is said as it starts, since it can last an hour
+    out=$( (build_slot "$OVERLAY_ROOM_TIMEOUT" 2>&"$say" || exit
+      exec {say}>&-
+      build_argv '' cargo build --profile dev --locked --quiet --manifest-path "$crate/Cargo.toml" --bin agent-core &&
+        CARGO_TARGET_DIR="$ov_dir/target" timeout "$OVERLAY_BUILD_TIMEOUT" "${BUILD_ARGV[@]}" 7>&- &&
+        cp "$ov_dir/target/debug/agent-core" "$kept.new" && mv -f "$kept.new" "$kept") 2>&1) || rc=$?
+    exec {say}>&-
+    case $rc in
+      0) ;;
+      75 | 76) overlay_done; die "overlay: $(build_slot_why "$rc") past ${OVERLAY_ROOM_TIMEOUT}s, so agent-core at ${1:0:8} was not built, nothing touched; re-run" ;;
+      *) fail overlay "building agent-core at ${1:0:8}: $(lastline "${out:-exit $rc}")" ;;
+    esac
   fi
   out=$(mkdir -p "$crate/target/release" 2>&1 && cp "$kept" "$crate/target/release/agent-core" 2>&1) ||
     fail overlay "copying agent-core into the clone at ${1:0:8}: $(lastline "$out")"

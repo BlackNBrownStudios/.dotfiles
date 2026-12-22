@@ -485,7 +485,8 @@ local_rust_tools() {
         hub-cases:.local/src/hub-core kblab:.local/src/kblab timebox:.local/src/timebox
 }
 
-# release_build <crate dir>: its release build, in the host's one build slot and its own scope (build-scope.sh)
+# release_build <crate dir>: its release build, in the host's one build slot and its own scope (build-scope.sh);
+# rc 76 when no room came for it, and then no later crate is worth a wait of its own
 release_build() (
     cd "$1" && build_slot && build_argv '' cargo build --release && "${BUILD_ARGV[@]}" 7>&-
 )
@@ -514,7 +515,7 @@ build_local_rust_tools() {
     # shellcheck source=../../lib/build-scope.sh
     . "$HOME/.dotfiles/.local/lib/build-scope.sh"
 
-    local entry name src
+    local entry name src rc
     while IFS= read -r entry; do
         name="${entry%%:*}"
         [[ $# -eq 0 ]] || [[ " $* " == *" $name "* ]] || continue
@@ -525,9 +526,14 @@ build_local_rust_tools() {
             continue
         fi
         log_info "Building $name (cargo build --release)..."
-        if release_build "$src"; then
+        rc=0
+        release_build "$src" || rc=$?
+        if [[ $rc -eq 0 ]]; then
             ln -sf "$src/target/release/$name" "$HOME/.local/bin/$name"
             log_info "✓ Installed $name -> ~/.local/bin/$name"
+        elif [[ $rc -eq 76 ]]; then
+            log_warn "$(build_slot_why "$rc") past ${BUILD_ROOM_SECS}s: $name and the tools after it not built; re-run with memory free."
+            return 0
         else
             log_warn "$name build failed; existing binary (if any) left in place."
         fi
@@ -546,8 +552,13 @@ build_local_rust_tools() {
             continue
         fi
         log_info "Building $name (cargo build --release)..."
-        if release_build "$src"; then
+        rc=0
+        release_build "$src" || rc=$?
+        if [[ $rc -eq 0 ]]; then
             log_info "Built $name, linked by stow as ~/.local/bin/$name"
+        elif [[ $rc -eq 76 ]]; then
+            log_warn "$(build_slot_why "$rc") past ${BUILD_ROOM_SECS}s: $name and the tools after it not built; re-run with memory free."
+            return 0
         else
             log_warn "$name build failed; existing binary (if any) left in place."
         fi

@@ -518,8 +518,8 @@ sync_tree() {
 
 # build_at <rev> <class> -> one line per crate of <class> (rust_targets) it could not build, setting BUILT
 # to the crates (checkout paths, one a line) that built at <rev>, and CUT (pull's pre-merge build reads
-# it) when the budget cut a staged one short: spent, spent waiting on the build slot, or out mid-build
-# (exit 124). Every Rust tool builds in a build tree, never in the checkout: the sources at <rev> under
+# it) when a staged one was cut short: its budget spent, spent waiting on the build slot or for memory, or out
+# mid-build (exit 124), or the build killed for memory (build_oom). Every Rust tool builds in a build tree, never in the checkout: the sources at <rev> under
 # $BUILD_TREE/src and each crate's own target dir under $BUILD_DIR/target/<crate path>, so a build for a head the checkout has not reached yet
 # (pull) never writes a binary the old head's bash refuses ("built against bash X", ar-9873);
 # install_built puts the result in place. cargo follows path dependencies (hub-core), so it rebuilds a
@@ -528,9 +528,10 @@ sync_tree() {
 # after build gets AFTER_SECS of its own. A crate that failed at <rev> earlier in this pass (pull's
 # build, then attach_rust's) is not built or said again ($BUILD_TREE/failed).
 build_at() {
-  local rev crate bins rel out rc left deadline how
+  local rev crate bins rel out rc left deadline how key
   BUILT=''
   rev=$(git -C "${REPOS[0]}" rev-parse -q --verify "$1^{commit}" 2>/dev/null) || return 0
+  key=$(build_key "$rev")
   deadline=${BUILD_DEADLINE:-$(($(date +%s) + BUILD_SECS))}
   # A runner's or a unit's PATH often lacks rustup's bin dir.
   command -v cargo >/dev/null 2>&1 || PATH="$HOME/.cargo/bin:$PATH"
@@ -554,7 +555,7 @@ build_at() {
     }
     # A crate <rev> does not track (a hand-built tool in an untracked dir) has no source to build.
     [ -f "$BUILD_TREE/src/$rel/Cargo.toml" ] || { log "$rel is not tracked at ${rev:0:8}, $bins not rebuilt"; continue; }
-    out=$(build_crate "$BUILD_TREE/src/$rel" "$BUILD_DIR/target/$rel" "$2" "$deadline" "$rev")
+    out=$(build_crate "$BUILD_TREE/src/$rel" "$BUILD_DIR/target/$rel" "$2" "$deadline" "$key")
     rc=$?
     if [ "$rc" -eq 0 ]; then
       BUILT+="$crate"$'\n'
@@ -562,6 +563,10 @@ build_at() {
       how='ran out mid-build'
       [ "$rc" -eq 124 ] || how="spent, $(build_slot_why "$rc")"
       announce "~: build budget of ${BUILD_SECS}s $how, $bins not rebuilt"
+      CUT=1
+    elif [ "$2" = staged ] && build_oom "$rc" "$out"; then
+      log_report "cargo build --release ($bins at ${rev:0:8})" "$rc" "$out"
+      announce "~: the build of $bins was killed for memory (exit $rc), not rebuilt; report in ${LOG/#"$HOME"/\~}"
       CUT=1
     elif [ "$rc" -eq 75 ] || [ "$rc" -eq 76 ]; then
       # The round ends here: each crate left would wait AFTER_SECS of its own for the same slot or room.
@@ -575,23 +580,35 @@ build_at() {
   done < <(rust_crates "$rev" "$2")
 }
 
-# build_crate <dir> <target dir> staged|after <deadline> <rev> -> cargo build --release in <dir>, its output on
+# build_key <rev> -> what decides whether a crate has anything to compile at <rev>: the toolchain and every tracked
+# file a crate is built from, which is each crate dir and tests/rust-inputs.txt (integ/tree_scans.bats keeps it whole).
+# A <rev> without that list is its own key.
+build_key() {
+  local repo=${REPOS[0]} inputs p paths=()
+  inputs=$(git -C "$repo" show "$1:tests/rust-inputs.txt" 2>/dev/null) || { echo "$1"; return; }
+  while IFS= read -r p; do paths+=("$p"); done < <(
+    git -C "$repo" ls-tree -r --name-only "$1" -- .local/src/ | sed -n 's|/Cargo.toml$||p'
+    awk '!/^#/ && NF > 1 && $2 !~ /^tests\// { sub(/\/$/, "", $2); print $2 }' <<<"$inputs")
+  { rustc -vV 2>/dev/null; git -C "$repo" ls-tree -r "$1" -- "${paths[@]}"; } | git hash-object --stdin
+}
+
+# build_crate <dir> <target dir> staged|after <deadline> <key> -> cargo build --release in <dir>, its output on
 # stdout, once it holds the host's one build slot and the slice has room (build_slot). A crate whose target dir last
-# built at <rev> (its built-rev file) has nothing to compile, so it asks only for BUILD_LIGHT_MB: with a job's room asked
-# on every pass, a full slice would hold the pass lock and the checkout for a no-op. A staged build's wait comes out
+# built at <key> (build_key, its built-key file) has nothing to compile, so it asks only for BUILD_LIGHT_MB: with a build's
+# room asked on every pass and every docs merge, a full slice would hold the pass lock and the checkout for a no-op. A staged build's wait comes out
 # of its budget; returns 75 when the wait leaves it none.
 build_crate() {
   local left=$AFTER_SECS need=$BUILD_LIGHT_MB rc
   cd "$1" || return 1
-  [ "$(cat "$2/built-rev" 2>/dev/null)" = "$5" ] || need=$BUILD_JOB_MB
+  [ "$(cat "$2/built-key" 2>/dev/null)" = "$5" ] || need=$BUILD_NEED_MB
   [ "$3" != staged ] || left=$(($4 - $(date +%s)))
   build_slot "$left" "$need" || return
   [ "$3" != staged ] || left=$(($4 - $(date +%s)))
   [ "$left" -gt 0 ] || return 75
-  rm -f "$2/built-rev"
+  rm -f "$2/built-key"
   building "$left" env CARGO_TARGET_DIR="$2" cargo build --release --quiet 2>&1 7>&-
   rc=$?
-  [ "$rc" -ne 0 ] || { mkdir -p "$2" && printf '%s\n' "$5" >"$2/built-rev"; }
+  [ "$rc" -ne 0 ] || { mkdir -p "$2" && printf '%s\n' "$5" >"$2/built-key"; }
   return "$rc"
 }
 
@@ -856,7 +873,7 @@ give_way() {
 # gave_way -> succeeds when this pass gave way.
 gave_way() { [ "$(cat "$GAVE_WAY" 2>/dev/null)" = "$$" ]; }
 
-# Holding: a pre-merge build the budget cut short (CUT) leaves the public checkout on its old head, as
+# Holding: a pre-merge build cut short by its budget or for memory (CUT) leaves the public checkout on its old head, as
 # giving way does, and the backstop request runs the next pass, which resumes the build from the units
 # cargo kept. Moving anyway ran the checkout's bash ahead of agent-queue and fleet-bench, which refused it
 # until a later pass built them: ctl-hel1 moved past 14 cut pre-merge builds 2026-12-16..19 (8 with the
@@ -988,14 +1005,14 @@ stays() {
   fi
   [ -n "$5" ] || return 1
   if ! can_detach; then
-    announce "$1: the build ran out of its budget and this host cannot detach the next pass, so $2 moves without it"
+    announce "$1: the build was cut short and this host cannot detach the next pass, so $2 moves without it"
     return 1
   fi
   if hold_checkout "$3"; then
-    announce "$1: the build of ${4:0:8} ran out of its budget, so $2 stays at ${3:0:8} and the next pass resumes it"
+    announce "$1: the build of ${4:0:8} was cut short, so $2 stays at ${3:0:8} and the next pass resumes it"
     return 0
   fi
-  announce "$1: the build ran out of its budget $HOLD_PASSES passes in a row, so $2 moves without it"
+  announce "$1: the build was cut short $HOLD_PASSES passes in a row, so $2 moves without it"
   return 1
 }
 

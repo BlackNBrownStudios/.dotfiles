@@ -13,20 +13,27 @@
 # (build_mem_mb). measured: agent-web's rustc held 2.8 GB RSS at the 2026-12-17 21:15 OOM on ctl-hel1 (hc-2246).
 BUILD_JOB_MB=2800 # mechanism: a measured peak of agent-web's rustc, not an operator choice
 
-# What a step that compiles nothing needs: a cargo run with nothing to do, or autopull's cache warm-ups.
-# measured: a cold `fleet-bench kept-step` held 498 MiB RSS on hp-victus, `claude-recall stats --warm` 49 (2026-12-21, ar-11029).
-BUILD_LIGHT_MB=512 # mechanism: a measured peak, not an operator choice
+# The room a build that compiles waits for, and so the least its scope is capped at.
+# measured: a cold one-job release build held at most 2780 MiB it could not give back (agent-web; hub-tui 2029, fleet
+# 1755, kblab 1737) on razer-laptop, 2026-12-21 (ar-11029); the rest is a tenth for file cache.
+BUILD_NEED_MB=3072 # mechanism: a measured peak, not an operator choice
 
-# How often build_room reads the slice again while it waits, in seconds. A poll because the kernel sends no
+# What a step that compiles nothing needs: a cargo run with nothing to do, or autopull's cache warm-ups.
+# measured: a cold `fleet-bench kept-step` held 498 MiB RSS on hp-victus, one run, so twice that; `claude-recall stats
+# --warm` held 49 and a no-op `cargo build --release` 24 (2026-12-21, ar-11029).
+BUILD_LIGHT_MB=1024 # mechanism: a measured peak, not an operator choice
+
+# How often build_slot reads the slice again while it waits, in seconds. A poll because the kernel sends no
 # event when a cgroup's memory falls (memory.events counts rises to a limit, a PSI trigger fires on stalls).
 BUILD_ROOM_POLL=5 # mechanism: a few reads a minute, against builds of minutes
 
-# The longest build_room waits when its caller gives no limit, so an install on a full slice ends and lets the slot go.
+# The longest build_slot waits for room when its caller gives no limit, so an install on a full slice ends.
 # measured: hp-victus's sessions left no room for a job for 33 minutes at p99 and 46 at most, in 91 stretches of the
 # 3.6 days sampled in the week to 2026-12-21 (ar-11029).
 BUILD_ROOM_SECS=3600 # mechanism: past the longest stretch measured
 
 BUILD_ROOM_MB='' # set by build_room: the room the slice had for the build that holds the slot
+BUILD_ROOM_SHORT='' # set by build_room: what the slice lacked, said once by build_slot
 BUILD_SLOT_HELD='' # set by build_slot in the (sub)shell that holds the slot, with room found; build_argv refuses without it
 
 # build_slice -> the cgroup whose memory limit every session and build here shares: the login user's slice, or in a
@@ -73,22 +80,21 @@ build_mem_mb() {
   echo "$m"
 }
 
-# build_room [secs] [MiB]: wait until build_slice has room for <MiB> (one job, BUILD_JOB_MB, with none; the whole
-# budget when that is less), then hold the build to the room there is (BUILD_ROOM_MB). Says on stderr when it waits,
-# then waits at most <secs>, BUILD_ROOM_SECS with none; rc 76 when the wait ran out. No limit on the slice: no wait.
-# Why: on 2026-12-21 one build at a time, at 3.5 and 3 GiB, beside 6.3 and 6.5 GiB of sessions filled hp-victus's 9 GiB slice, and systemd-oomd killed two
-# of the sessions. A cap of half the slice alone allows both builds (ar-11029).
+# build_room [MiB]: build_slice has room now for <MiB> (BUILD_NEED_MB with none; the whole budget when that is less),
+# and the build is held to the room there is (BUILD_ROOM_MB); rc 76 with the shortfall in BUILD_ROOM_SHORT when it has not. No
+# limit on the slice: always room. Why: on 2026-12-21 one build at a time, at 3.5 and 3 GiB, beside 6.3 and 6.5 GiB
+# of sessions filled hp-victus's 9 GiB slice, and systemd-oomd killed two of the sessions. A cap of half the slice
+# alone allows both builds (ar-11029).
 build_room() {
-  local need=${2:-$BUILD_JOB_MB} mem free start=$SECONDS said=''
+  local need=${1:-$BUILD_NEED_MB} mem free
   BUILD_ROOM_MB=''
   mem=$(build_mem_mb)
   [ -z "$mem" ] || [ "$mem" -ge "$need" ] || need=$mem
-  while free=$(build_free_mb) && [ -n "$free" ] && [ "$free" -lt "$need" ]; do
-    [ -n "$said" ] || echo "waiting for memory: a build needs ${need} MiB and the user slice has ${free} MiB of room" >&2
-    said=1
-    [ $((SECONDS - start)) -lt "${1:-$BUILD_ROOM_SECS}" ] || return 76
-    sleep "$BUILD_ROOM_POLL"
-  done
+  free=$(build_free_mb)
+  if [ -n "$free" ] && [ "$free" -lt "$need" ]; then
+    BUILD_ROOM_SHORT="a build needs ${need} MiB and the user slice has ${free} MiB of room"
+    return 76
+  fi
   BUILD_ROOM_MB=$free
 }
 
@@ -112,23 +118,38 @@ build_cpus() {
 # user@1000 slice, and the kernel killed at the slice, not in a scope (ar-10550).
 BUILD_SLOT="${DOTFILES_AUTOPULL_BUILD_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles-autopull/build}/build.lock"
 
-# build_slot [secs] [MiB]: hold the host's one build slot on fd 7 until the calling (sub)shell exits, then wait for
-# room for <MiB> (build_room), so no two builds count the same room. Call it in the subshell that runs the build,
-# and run the build itself with 7>&- so a child it leaves behind (an sccache server) cannot hold the slot after
-# it. Says on stderr when it waits, then waits at most <secs> for both (with none: forever for the slot, build_room's
-# own limit for the room); rc 75 when the slot stayed held, 76 when no room came (build_slot_why). No flock
-# (macOS): no wait for the slot.
+# build_slot [secs] [MiB]: hold the host's one build slot on fd 7, with room for <MiB> (build_room), until the calling
+# (sub)shell exits. The room is read while holding the slot, so no two builds count the same room, and the slot is let
+# go while there is none, so a build that waits for memory never blocks one that fits. Call it in the subshell that runs
+# the build, and run the build itself with 7>&- so a child it leaves behind (an sccache server) cannot hold the slot
+# after it. Says on stderr when it waits, then waits at most <secs> for both (with none: as long as the slot is held,
+# and BUILD_ROOM_SECS for both from the first reading with no room); rc 75 when the slot stayed held, 76 when no room came
+# (build_slot_why). No flock (macOS): no wait for the slot.
 build_slot() {
-  local start=$SECONDS left=${1:-}
+  local secs=${1:-} start=$SECONDS left said_slot='' said_room=''
   mkdir -p "${BUILD_SLOT%/*}" && exec 7>>"$BUILD_SLOT" || return 1
-  if command -v flock >/dev/null 2>&1 && ! flock -n 7; then
-    echo "waiting for the host's build slot (${BUILD_SLOT/#"$HOME"/\~}), another build holds it" >&2
-    if [ -n "$left" ]; then flock -w "$left" 7 || return 75; else flock 7 || return 1; fi
-    [ -z "$left" ] || left=$((left - SECONDS + start))
-  fi
-  build_room "$left" "${2:-}" || return
-  BUILD_SLOT_HELD=1
+  while :; do
+    if command -v flock >/dev/null 2>&1 && ! flock -n 7; then
+      [ -n "$said_slot" ] || echo "waiting for the host's build slot (${BUILD_SLOT/#"$HOME"/\~}), another build holds it" >&2
+      said_slot=1
+      left=$((${secs:-0} - SECONDS + start))
+      if [ -z "$secs" ]; then flock 7 || return 1; else flock -w "$((left > 0 ? left : 0))" 7 || return 75; fi
+    fi
+    build_room "${2:-}" && { BUILD_SLOT_HELD=1; return 0; }
+    ! command -v flock >/dev/null 2>&1 || flock -u 7
+    if [ -z "$said_room" ]; then
+      echo "waiting for memory: $BUILD_ROOM_SHORT" >&2
+      said_room=1
+      [ -n "$secs" ] || { secs=$BUILD_ROOM_SECS && start=$SECONDS; }
+    fi
+    [ $((SECONDS - start)) -lt "$secs" ] || return 76
+    sleep "$BUILD_ROOM_POLL"
+  done
 }
+
+# build_oom <rc> <output>: a build that failed was killed for memory, its own scope's cap included, which says
+# nothing of its sources: SIGKILL or systemd's stop of the scope ended cargo, or cargo says a SIGKILL ended its rustc.
+build_oom() { [ "$1" -eq 137 ] || [ "$1" -eq 143 ] || { [ "$1" -ne 0 ] && grep -qF 'signal: 9, SIGKILL' <<<"$2"; }; }
 
 # build_slot_why <rc> -> what kept build_slot from its slot
 build_slot_why() {
