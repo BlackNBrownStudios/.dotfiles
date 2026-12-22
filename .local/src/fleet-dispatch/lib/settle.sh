@@ -1416,8 +1416,9 @@ reap_once() {
     elif [ -n "$host" ]; then host_item_gone "$slug" "$host" "$sess" "$sids" "$started" "$agent" || continue; gone=1
     elif claude_gone "$server" "$sess" "$agent" "$started" "$sids"; then reap_confirm "$slug" || continue; gone=1
     elif process_gone "$slug" "$agent" "$started"; then reap_confirm "$slug" "$(run_label "$agent") run is not live" || continue; gone=1
-    # Left as it is. A local item with no tmux session had no live read above: its Claude's process is one.
-    else reap_seen "$slug"; [ -n "$sess" ] || ! claude_pid_live "$sids" || host_live_mark "$slug"
+    # Left as it is. On this machine a run that started before the boot is read live since only by its Claude's process
+    # (booted_since): a tmux session name comes back after a reboot without it.
+    else reap_seen "$slug"; ! booted_since "${FLEET_HOST:-}" "$slug" "$started" || ! claude_pid_live "$sids" || host_live_mark "$slug"
     fi
     if [ -n "$gone" ]; then
       # A peer host's item is closed by its session in that host's clone: read origin before reading it

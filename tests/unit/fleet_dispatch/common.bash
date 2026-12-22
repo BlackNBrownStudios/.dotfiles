@@ -100,7 +100,9 @@ setup() {
   export FLEET_HOST=state
   # The user journal reap's oom_killed reads, a worker's or this machine's, is ssh.journal, one "<unit>: <message>" line each as -o cat prints them, and journalctl
   # prints the lines whose unit matches its -u glob: none without the file, never this machine's own journal.
+  # Its kernel log (_TRANSPORT=kernel) is kernel.journal, one "oom-kill:" record a line.
   stub journalctl 'echo "journalctl $*" >> "$NOTES_FIXTURE/calls.log"; u=
+case " $* " in *" _TRANSPORT=kernel "*) cat "$NOTES_FIXTURE/kernel.journal" 2>/dev/null; exit 0 ;; esac
 while [ $# -gt 0 ]; do [ "$1" != -u ] || u=$2; shift; done
 [ -n "$u" ] && [ -e "$NOTES_FIXTURE/ssh.journal" ] || exit 0
 while IFS= read -r l; do [[ ${l%%: *} != ${u//\\/\\\\} ]] || printf "%s\n" "$l"; done < "$NOTES_FIXTURE/ssh.journal"'

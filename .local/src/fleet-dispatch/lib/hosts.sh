@@ -935,14 +935,14 @@ host_btime() { [[ -n ${1:-} && ${REAP_HOST[$1]:-} =~ ^0\ ([0-9]+)$ ]] && echo "$
 # (booted_since reads the mark's mtime); only a machine with a boot time is marked, as only its boot is compared.
 host_live_mark() { ! host_btime "${2:-${FLEET_HOST:-}}" >/dev/null || { mkdir -p "$DIR/host-live" && : > "$DIR/host-live/$1"; }; }
 
-# host_session_live <slug> <tmux session> <server> [host] -- session_live, and a live read marks the run
+# host_session_live <slug> <tmux session> <server> [host] -- session_live, and a live read on a worker marks the run
 # (host_live_mark). A worker is asked first (host_lost): session_live reads one that does
 # not answer as live, and a mark stamped as a rebooted worker comes up would postdate the boot and hide it.
 host_session_live() {
   local rc=0
   [ -z "${4:-}" ] || host_lost "$4" || :
   session_live "$2" "$3" "${4:-}" || rc=$?
-  [ "$rc" != 0 ] || host_live_mark "$1" "${4:-}"
+  [ "$rc" != 0 ] || [ -z "${4:-}" ] || host_live_mark "$1" "$4"   # here a session can outlive its Claude (reap_once)
   return "$rc"
 }
 
@@ -958,11 +958,11 @@ booted_since() {
   [ "$(stat -c %Y "$DIR/host-live/$2" 2>/dev/null || echo 0)" -lt "$b" ]
 }
 
-# oom_killed <host> <slug> <started> -- exit 0 when an OOM kill ended the item's agent scope on that machine since
-# the run started: systemd-oomd ("systemd-oomd killed N process(es) in this unit.") or the kernel ("The kernel OOM
-# killer killed some processes in this unit.") killed for memory, and the run did nothing wrong (ar-9137 on
-# razer-laptop, 2026-12-12; ar-9368). The kernel's line is logged under any OOMPolicy: an agent scope is `continue`
-# (fleet acct/launch.rs), so a kill of claude there leaves the scope and logs no "Failed with result" (ar-11284).
+# oom_killed <host> <slug> <started> -- exit 0 when an OOM kill ended the item's run on that machine since it started:
+# systemd-oomd killed its agent scope whole ("systemd-oomd killed N process(es) in this unit.", ar-9137, ar-9368), or
+# the kernel killed the run's own process there, which only the kernel log names ("oom-kill:...task_memcg=<scope>,
+# task=<name>,"; reading it takes wheel or adm). A scope is OOMPolicy=continue (fleet acct/launch.rs), so a kill of a
+# child (hp-victus's rustc) leaves the run going and is no witness, though the unit logs one line for both (ar-11284).
 # claude-acct names the scope agent-<project>-<item>-<pid>.scope, each part systemd-escaped
 # (fleet acct/launch.rs unit_part: ar-8589 is ar\x2d8589), so the glob finds the item's scopes on the worker. A
 # worker that does not answer, or a start that does not parse, is no witness. Reap reads it only for a gone item.
@@ -973,8 +973,8 @@ booted_since() {
 oom_killed() {
   local s u j
   [ -n "$1" ] && [ -n "$3" ] && s=$(date -d "$3" +%s 2>/dev/null) && u=$(systemd-escape -- "$2" 2>/dev/null) || return 1
-  j=$(fleet_host_run "$1" journalctl --user -u "agent-*-$u-*.scope" --since "@$s" -q -o cat --no-pager 2>/dev/null)
-  grep -qE "The kernel OOM killer killed some processes in this unit|systemd-oomd killed [1-9][0-9]* process" <<<"$j"
+  j=$(fleet_host_run "$1" bash -c 'journalctl --user -u "agent-*-$1-*.scope" --since "@$2" -q -o cat --no-pager; journalctl _TRANSPORT=kernel --since "@$2" -q -o cat --no-pager -g "^oom-kill:"' oom "$u" "$s" 2>/dev/null)
+  grep -qE "task_memcg=[^,]*/agent-[^/,]*-${u//\\/\\\\}-[0-9]+\.scope,task=(claude|opencode|agy),|systemd-oomd killed [1-9][0-9]* process" <<<"$j"
 }
 
 # host_down <host> <slug> <started> -- exit 0 when the item's run went with its machine: lost (host_lost, a worker
