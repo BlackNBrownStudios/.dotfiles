@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 #[cfg(test)]
 mod tests;
 
-const DAY: f64 = 86_400.0;
+pub(super) const DAY: f64 = 86_400.0;
 
 /// When a row is final and when its rework window has passed, in days after its last update.
 pub(super) struct When {

@@ -1,7 +1,7 @@
 //! The PRs of every repo a due session claims one in, and of every repo with a clone in the project map,
 //! where a PR that names a session's link may sit. One PR store read per repo per run.
 
-use super::{rename_claims, Inputs, Repos};
+use super::{due::DAY, rename_claims, Inputs, Repos};
 use crate::ask::sys::{run, Opt};
 use crate::bench::native::conf::schedules_sync;
 use crate::clock::from_utc_iso;
@@ -16,8 +16,6 @@ const EX_UNLISTED: i32 = 3; // mechanism: the store's own code
 /// The most of a failed store read's error a note and the stall reason repeat.
 const NOTE_CHARS: usize = 160; // mechanism: one clause of the run's line, never a cut of a row
 const STALL_CHARS: usize = 200; // mechanism: as NOTE_CHARS
-
-const DAY: i64 = 86_400;
 
 #[derive(Default)]
 pub struct Prs {
@@ -274,7 +272,7 @@ pub fn index(rows: &[Value], days: i64) -> Result<Value, String> {
         let undone = at.is_some_and(|at| {
             reverts.iter().any(|(number, then, revert)| {
                 *number != p.at("number")
-                    && (0..=days * DAY).contains(&(then - at))
+                    && (0..=days * DAY as i64).contains(&(then - at))
                     && reverts_pr(revert, p)
             })
         });

@@ -2,14 +2,15 @@
 //! ran elsewhere, known only by a link no transcript here recorded.
 
 use super::prs::merged_epoch;
-use super::{due, Inputs};
+use super::{
+    due::{self, DAY},
+    Inputs,
+};
 use crate::dispatch::sys::var;
 use crate::json::{self, tonumber, Value};
 use crate::session_outcomes::{lines, pr, reads};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-
-const DAY: f64 = 86_400.0;
 
 /// A PR that names a session link, and when it merged.
 pub struct Linked {
