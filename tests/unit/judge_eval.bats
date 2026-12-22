@@ -605,6 +605,15 @@ EOF
   run "$JUDGE_EVAL" dispatch-judge --json
   assert_failure 1
   assert_output --partial 'SCOPE in dispatch-judge.conf cannot be read'
+  # another scored lane whose conf only a shell can read costs this one nothing, and is refused when it is asked for
+  printf 'PROMPT="%s"\nSCORE=dispatch-queue\n' "$HOME/dispatch-policy.md" > "$AGENTCTL_CONF_DIR/dispatch-judge.conf"
+  printf 'SCORE=dispatch-queue\n[ -n "$HOME" ] && PROMPT=/p.md\n' > "$AGENTCTL_CONF_DIR/odd-lane.conf"
+  run --separate-stderr "$JUDGE_EVAL" dispatch-judge --json
+  assert_success
+  assert_equal "$(jq -c '.agents[0].calls.n' <<<"$output")" 1
+  run "$JUDGE_EVAL" odd-lane --json
+  assert_failure 1
+  assert_output --partial 'line 2 is a command'
 }
 
 # --- the registry and the runner lanes ------------------------------------------------------

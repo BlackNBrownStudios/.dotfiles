@@ -237,9 +237,10 @@ eval_collect() {
     # A killed run leaves no rows, and the lanes then show no verdicts.
     timeout -k 5 "$REVIEW_LABEL_KILL_S" "$JUDGE_EVAL_REVIEW_CMD" label 2>/dev/null > "$d/reviews" &
   fi
-  # {lane: [each sha its PROMPT files have now]}, as agentctl-run records it on a call (prompt-render.sh).
+  # {lane: [each sha its PROMPT files have now]}, as agentctl-run records it on a call (prompt-render.sh),
+  # of the lanes this run scores: another lane's conf that cannot be read costs it nothing.
   # shellcheck disable=SC2086 # the lanes, one word each
-  je_store shas $AGENTS > "$d/shas" & shas_pid=$!
+  je_store shas $want > "$d/shas" & shas_pid=$!
   # These two by pid, since a plain wait says nothing of how they ended.
   wait "$calls_pid" || { wait; say "could not read this machine's calls of$here"; return 1; }
   wait "$shas_pid" || { wait; say "could not read the lane prompts"; return 1; }

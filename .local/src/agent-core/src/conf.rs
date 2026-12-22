@@ -107,9 +107,9 @@ fn read_filling(text: &str, var: &dyn Fn(&str) -> Option<String>, fills: fn(&str
         let l = rest.trim_start();
         let (line, below) = l.split_once('\n').unwrap_or((l, ""));
         let line_no = 1 + text[..text.len() - l.len()].matches('\n').count();
-        let l = l.strip_prefix("export ").map_or(l, str::trim_start);
+        let l = l.strip_prefix("export ").map_or(l, blanks);
         let Some((key, append, at)) = assigned_name(l) else {
-            if !line.is_empty() && !line.starts_with('#') {
+            if !line.is_empty() && !line.starts_with('#') && !exports_names(line) {
                 command.get_or_insert(line_no);
             }
             rest = below;
@@ -133,7 +133,7 @@ fn read_filling(text: &str, var: &dyn Fn(&str) -> Option<String>, fills: fn(&str
         if w.open {
             command.get_or_insert(line_no);
         }
-        let after = w.rest.trim_start_matches([' ', '\t', '\r']);
+        let after = blanks(w.rest);
         rest = after;
         out.push(Assigned {
             key: key.to_string(),
@@ -152,6 +152,29 @@ fn read_filling(text: &str, var: &dyn Fn(&str) -> Option<String>, fills: fn(&str
         }
     }
     Conf { set: out, command }
+}
+
+/// `s` past its leading blanks, a line continuation (`\` at a line's end) being one.
+fn blanks(s: &str) -> &str {
+    let mut s = s;
+    loop {
+        s = s.trim_start_matches([' ', '\t', '\r']);
+        match s.strip_prefix("\\\n") {
+            Some(next) => s = next,
+            None => return s,
+        }
+    }
+}
+
+/// Whether `line` is `export NAME...` alone, which hands names on and sets none.
+fn exports_names(line: &str) -> bool {
+    let words = line
+        .strip_prefix("export ")
+        .unwrap_or("")
+        .split_whitespace();
+    let mut names = words.take_while(|w| !w.starts_with('#')).peekable();
+    let is_name = |w: &str| w.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    names.peek().is_some() && names.all(is_name)
 }
 
 /// `A=x word`: the shell runs `word` with `set` for it alone, so each is unread and the last keeps
@@ -461,6 +484,9 @@ mod tests {
             ("export  A=x", "x"),
             ("A=x\nA+=\" y\"", "x y"),
             ("A=it\\'s", "it's"),
+            ("A=x \\\nB=y", "x"),
+            ("B=y \\\n  A=x", "x"),
+            ("A=x\nexport A", "x"),
         ] {
             let got = vals(t).into_iter().rev().find(|(k, _)| k == "A");
             assert_eq!(got.unwrap().1.as_deref(), Ok(want), "{t}");
@@ -507,12 +533,16 @@ mod tests {
             (". other.conf\nA=1", 1),
             ("A=1 && B=2", 1),
             ("A=1; ls", 1),
+            ("A=1 \\\n ls", 1),
+            ("export A; ls", 1),
+            ("export -f f", 1),
             ("B=\"a\nb\"\nA=\"open\nC=1", 3),
         ] {
             assert_eq!(command(t), Some(want), "{t}");
         }
         // negative control: comments, blank lines and any form of assignment are no command
-        let plain = "# c\n\nA=1 # one\nexport B=\"a\n  b\"\n  C=$(ls -l)/`date +%s`; D=2 E=3\n";
+        let plain = "# c\n\nA=1 # one\nexport B=\"a\n  b\"\n  C=$(ls -l)/`date +%s`; D=2 E=3\n\
+                     export A B # both\nF=1 \\\n  G=2\n";
         assert_eq!(command(plain), None);
     }
 
