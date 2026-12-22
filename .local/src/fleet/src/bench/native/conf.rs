@@ -118,16 +118,21 @@ pub const LIB_DEFAULTS: &[(&str, &str)] = &[
         "PLAN_DIRS",
         "$HOME/.claude/plans:$HOME/.claude-personal/plans${PLAN_STORE:+:$PLAN_STORE}",
     ),
+    ("PLAN_CUTOVER_EPOCH", "1796781600"),
 ];
 
 /// The entry's `BOARD_SHIP_DAYS=7` (a plain assignment, so no env override).
 pub const BOARD_SHIP_DAYS: &str = "7";
 
+/// plan-phases.sh's `PLAN_LEDGER_DAYS` and `PLAN_QUIET_MIN` (plain assignments, so no env override).
+pub const PLAN_LEDGER_DAYS: i64 = 30; // mechanism: the bash lib's number, pinned by the tests below
+pub const PLAN_QUIET_MIN: i64 = 60; // mechanism: the bash lib's number, pinned by the tests below
+
 /// The entry's `DONE_KEYS_SIZES=...`: the fields the sizes read of the done items keeps.
 pub const DONE_KEYS_SIZES: &str =
     "finished,queued,row,size,started,status,type,work_min,outcome,from,merged,project";
 
-fn home() -> String {
+pub(super) fn home() -> String {
     agent_core::session::home().display().to_string()
 }
 
@@ -148,7 +153,7 @@ fn xdg(name: &str, fallback: &str) -> String {
 }
 
 /// `$PLAN_STORE`, which plan-phases.sh resolves at load: else the registry's `plans` store.
-fn plan_store() -> String {
+pub(super) fn plan_store() -> String {
     std::env::var("PLAN_STORE")
         .ok()
         .filter(|v| !v.is_empty())
@@ -282,6 +287,9 @@ mod tests {
                 "{key}: one lib line, with this default"
             );
         }
+        let plans = &libs[3];
+        assert!(plans.contains(&format!("\nPLAN_LEDGER_DAYS={PLAN_LEDGER_DAYS}\n")));
+        assert!(plans.contains(&format!("\nPLAN_QUIET_MIN={PLAN_QUIET_MIN} ")));
         assert!(text.contains(&format!("\nDONE_KEYS_SIZES={DONE_KEYS_SIZES}\n")));
     }
 

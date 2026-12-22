@@ -154,13 +154,6 @@ fn unique_by_id<'v>(rows: impl IntoIterator<Item = &'v Value>) -> Vec<&'v Value>
     g.into_iter().filter_map(|g| g.first().copied()).collect()
 }
 
-/// jq's `unique`: sorted in jq's order, repeats dropped.
-fn unique(mut v: Vec<Value>) -> Vec<Value> {
-    v.sort_by(json::cmp);
-    v.dedup_by(|a, b| json::cmp(a, b).is_eq());
-    v
-}
-
 /// jq's `max` over these values, null over none.
 fn max_of(v: impl IntoIterator<Item = Value>) -> Value {
     v.into_iter()
@@ -305,7 +298,7 @@ impl<'a> Shared<'a> {
                         .all(|pl| !n.names_plan(&pl.at("file").text()))
             })
             .map(|(it, _)| it.at("plan").clone());
-        Value::Arr(unique(v.collect()))
+        Value::Arr(json::unique(v.collect()))
     }
 
     /// The forecast's pace for a repo: its own, else the fleet's; null with no forecast.
@@ -646,7 +639,7 @@ fn epic_prs(er: &[&Value], ei: &[Value]) -> Value {
             prs.extend(t.split(' ').map(sv));
         }
     }
-    Value::Arr(unique(prs))
+    Value::Arr(json::unique(prs))
 }
 
 /// The file of the brief a project has for an epic; null with none.

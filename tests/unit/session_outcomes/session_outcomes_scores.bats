@@ -401,10 +401,10 @@ langfuse: batch 3: 1 of 1 event(s) rejected (HTTP 200), first: e5 400 Invalid re
   } > "$SANDBOX/items.jsonl"
   run "$SUBJECT" run
   assert_success
-  assert_equal "$(sort "$SANDBOX/sets.log")" "$(printf 'set it-ab cost_usd=4\nset it-old cost_usd=3 work_min=30')"
+  assert_equal "$(sort "$SANDBOX/sets.log")" "$(printf 'set it-ab cost_usd=4 work_min=0\nset it-old cost_usd=3 work_min=30')"
   assert_equal "$(outcome)" WORKED
   # Already carrying those values, nothing is written again.
-  { jq -cn '{slug: "it-ab", sessions: "sess-a sess-b", cost_usd: "4"}'; jq -cn '{slug: "it-old", sessions: "sess-old sess-a", cost_usd: "3", work_min: "30"}'; } > "$SANDBOX/items.jsonl"
+  { jq -cn '{slug: "it-ab", sessions: "sess-a sess-b", cost_usd: "4", work_min: "0"}'; jq -cn '{slug: "it-old", sessions: "sess-old sess-a", cost_usd: "3", work_min: "30"}'; } > "$SANDBOX/items.jsonl"
   rm "$SANDBOX/sets.log"
   run "$SUBJECT" run --all
   assert_success

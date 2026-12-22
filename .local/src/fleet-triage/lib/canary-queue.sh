@@ -220,12 +220,12 @@ canary_lane_queue() {
 # session, no wind-down) and pools into the baseline lane: a full-context run is the baseline condition.
 canary_ablation_due() {
   [ -r "$BENCH_CANARY_ABLATION" ] || return 0
-  jq -nr --slurpfile k "$(kpi_canary)" --slurpfile a "$BENCH_CANARY_ABLATION" --arg q "${CANARY_KNOWN:-}" "$JQ_LIB"'$a[0] as $cfg
+  jq -nr --slurpfile k "$(kpi_canary)" --slurpfile a "$BENCH_CANARY_ABLATION" --rawfile q <(printf '%s' "${CANARY_KNOWN:-}") "$JQ_LIB"'$a[0] as $cfg
     | if ($cfg.tasks | type == "array" and length > 0 and all(type == "string" and test("^[A-Za-z0-9][A-Za-z0-9_-]*$"))) and ($cfg.reps | type == "number" and . >= 1 and . == floor) then . else "" | halt_error(5) end
     | [$k | canary_graded | .[] | select((.harness // "claude") == "claude" and canary_ran)] as $ran
     | [$q | splits("\n") | capture("^check\\(canary\\): (?<t>[^ ]+) [0-9]{4}w[0-9]{2} claude#(?<c>[a-z]+)(~(?<r>[0-9]+))?$") | "\(.t) \(.c) \(.r // "1")"] as $held
     | range(1; $cfg.reps + 1) as $r | ("full", "domain", "minimal") as $c
-    | [$cfg.tasks[] as $t | select(([$ran[] | select(.id == $t and .context == $c)] | length < $r) and ("\($t) \($c) \($r)" | IN($held[]) | not)) | $t] | select(length > 0) | "\($c)|\(if $r == 1 then "" else $r end)\t\(join(","))"' 2>/dev/null || { [ $? = 5 ] && echo "the ablation set $BENCH_CANARY_ABLATION needs tasks (ids) and reps (a whole number)" || echo "the canary scores are unreadable"; return 1; }
+    | [$cfg.tasks[] as $t | select(([$ran[] | select(.id == $t and .context == $c)] | length < $r) and ("\($t) \($c) \($r)" | IN($held[]) | not)) | $t] | select(length > 0) | "\($c)|\(if $r == 1 then "" else $r end)\t\(join(","))"' || { [ $? = 5 ] && echo "the ablation set $BENCH_CANARY_ABLATION needs tasks (ids) and reps (a whole number)" || echo "the canary scores are unreadable"; return 1; }
 }
 
 # canary_ablation_take -> queues a task of the first due ablation cell that has one left, as a claude lane of its condition and

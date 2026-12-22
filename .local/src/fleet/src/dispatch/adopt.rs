@@ -21,8 +21,8 @@ use super::sys::{
 use super::validate::hash6;
 use crate::ask::sys::{run, Opt};
 use crate::call::say;
-use crate::dispatch::conf::{Conf, EX_CONFIG};
 use crate::dispatch::key_text;
+use crate::dispatch_conf::{Conf, EX_CONFIG};
 use crate::json::{self, Value};
 
 /// What the verb reads before it adopts anything: the try cap its note names, the off projects
@@ -290,7 +290,8 @@ fn covered(cx: &Ctx, rf: &str, class: &str) -> Option<String> {
         return None;
     };
     if format!(" {} ", cx.off).contains(&format!(" {project} ")) {
-        logline(&format!("adopt-prs: PR {rf} is {class}, but no worker covers {project}: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human"));
+        let why = crate::switches::off_why(&project);
+        logline(&format!("adopt-prs: PR {rf} is {class}, but {why}"));
         return None;
     }
     Some(project)

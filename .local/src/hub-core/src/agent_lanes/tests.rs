@@ -231,3 +231,40 @@ fn a_whole_read_is_kept_for_its_window_and_a_partial_one_never() {
     assert_eq!(*ok.calls.borrow(), 4, "a stale read runs both again");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_lanes_model_opens_its_harness_and_model_and_no_other_cell_links() {
+    let l = gather(&fake(Ok(CANARY), Ok(MODELS)), 100);
+    let query = |r: &Lane| match r.link("model") {
+        Some(Link::To(Kind::SessionsView, q)) => Some(q),
+        _ => None,
+    };
+    let q = |name: &str| query(lane(&l, name));
+    assert_eq!(
+        q("codex/sol@high").as_deref(),
+        Some("harness:=codex model:=sol")
+    );
+    assert_eq!(
+        q("claude/claude-opus-5-5").as_deref(),
+        Some("harness:=claude harness:=claude-lazer model:=opus"),
+        "the key a session row carries, and every harness its items count"
+    );
+    assert_eq!(
+        q("opencode-go/glm").as_deref(),
+        Some("harness:=opencode-go model:=glm"),
+        "no real work counted: its own harness only"
+    );
+    let default = l
+        .rows
+        .iter()
+        .find(|r| r.harness == "claude" && r.model.is_empty())
+        .unwrap();
+    assert_eq!(
+        query(default).as_deref(),
+        Some("harness:=claude"),
+        "the default model has no name to filter by"
+    );
+    for c in Lane::COLUMNS.iter().filter(|c| **c != "model") {
+        assert!(lane(&l, "codex/sol@high").link(c).is_none(), "{c}");
+    }
+}

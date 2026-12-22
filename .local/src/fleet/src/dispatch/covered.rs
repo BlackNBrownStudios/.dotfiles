@@ -1,10 +1,10 @@
 //! `covered`: the projects whose agent rows an untagged worker takes, one a line. inbox-triage's
 //! lane rule reads it, so a line for one of them is filed where the worker reads.
 
-use super::conf::{Conf, EX_CONFIG};
 use super::sys;
 use super::walk::Workers;
 use crate::call::say;
+use crate::dispatch_conf::{Conf, EX_CONFIG};
 use crate::switches;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -30,7 +30,7 @@ fn head_tag<'a>(page: &str, vocab: &[&'a str]) -> Option<&'a str> {
 }
 
 /// Whether `stage` is on the ladder at the floor or above.
-fn dispatchable(stage: &str, ladder: &[&str]) -> bool {
+pub(super) fn dispatchable(stage: &str, ladder: &[&str]) -> bool {
     let at = |s: &str| ladder.iter().position(|l| *l == s);
     matches!((at(stage), at(FLOOR)), (Some(s), Some(f)) if s >= f)
 }
@@ -38,13 +38,13 @@ fn dispatchable(stage: &str, ladder: &[&str]) -> bool {
 /// The stage the project's front page declares; None, with why said, when no page can be named. The
 /// page is notes' answer: `notes projects --stage` writes to that file, and a copy of its rule here
 /// read no stage for every playground game (ar-4945).
-fn stage<'a>(sheet: &str, ladder: &[&'a str]) -> Option<&'a str> {
+pub(super) fn stage<'a>(sheet: &str, ladder: &[&'a str]) -> Option<&'a str> {
     let dir = Path::new(sheet).parent()?.to_string_lossy();
     let page = sys::read(&["notes", "projects", "--front-page", &dir], None).out;
     if page.is_empty() {
         say(
             sys::TOOL,
-            &format!("covered: notes projects --front-page printed no path for {dir}"),
+            &format!("notes projects --front-page printed no path for {dir}"),
         );
         return None;
     }

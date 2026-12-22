@@ -227,6 +227,13 @@ pub fn sort_by<T>(items: Vec<T>, f: impl Fn(&T) -> Value) -> Vec<T> {
     keyed.into_iter().map(|(_, x)| x).collect()
 }
 
+/// jq's `unique`: sorted, one of each run of equal values.
+pub fn unique(mut v: Vec<Value>) -> Vec<Value> {
+    v.sort_by(cmp);
+    v.dedup_by(|a, b| cmp(a, b).is_eq());
+    v
+}
+
 /// jq's `group_by(f)`: `sort_by(f)`, then each run of equal keys as one group, in key order.
 pub fn group_by<T>(items: Vec<T>, f: impl Fn(&T) -> Value) -> Vec<Vec<T>> {
     let mut keyed: Vec<(Value, T)> = items.into_iter().map(|x| (f(&x), x)).collect();
