@@ -142,6 +142,56 @@ vague_setup() {
   refute_output --partial 'do the stuff'
 }
 
+@test "vague: a line that will not drop after its ask closed is dropped by a later sweep" {
+  vague_setup
+  run "$TRIAGE"
+  assert_success
+  id="$(the_ask_id)"
+  later=$(($(date +%s) + 4 * 86400))
+  # this notes refuses the outbox drop; every other verb is the real one (rm first: a write follows the link)
+  rm "$SANDBOX/bin/notes"
+  printf '#!/usr/bin/env bash\n[[ "$*" != "outbox drop "* ]] || exit 1\nexec %q "$@"\n' "$NOTES_BIN" >"$SANDBOX/bin/notes"
+  chmod +x "$SANDBOX/bin/notes"
+  INBOX_NOW=$later run "$TRIAGE"
+  grep -q '^status: cancelled' "$(the_ask)" || fail "the ask stayed open: $(cat "$(the_ask)")"
+  notes outbox list | grep -q 'do the stuff' || fail "the stub did not hold the line: $output"
+  ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
+  INBOX_NOW=$later run "$TRIAGE"
+  assert_success
+  run notes outbox list
+  refute_output --partial 'do the stuff'
+  refute_output --partial 'fix it'
+  [ "$(record dropped | grep -c "vague (ask $id unanswered 3d)")" = 3 ] || fail "$(record dropped)"
+}
+
+@test "vague: an ask someone else closed with no answer keeps its lines, left with why" {
+  vague_setup
+  run "$TRIAGE"
+  assert_success
+  id="$(the_ask_id)"
+  agent-ask drop "$id" "not needed"
+  INBOX_NOW=$(($(date +%s) + 4 * 86400)) run "$TRIAGE"
+  assert_success
+  notes outbox list | grep -q 'do the stuff' || fail "a line dropped: $(record dropped)"
+  [ -z "$(record dropped)" ] || fail "$(record dropped)"
+  record left | grep -q "its vague ask $id ended cancelled with no answer" || fail "$(record left)"
+}
+
+@test "vague: an expired ask the sweep cannot settle sets no wake, so the watcher does not rerun every second" {
+  rec="$SANDBOX/ingest.jsonl"
+  printf '%s\n' '{"action":"asked","to":"vague","from":"outbox","text":"do the stuff","why":"A1","ts":"1970-01-01T00:16:40+00:00"}' >"$rec"
+  # an ask that cannot be read, seen one day in and then four days in; 260200 is its third day
+  run bash -c '
+    . "$1/.local/lib/fmt.sh"; . "$1/.local/src/inbox-triage/lib/vague.sh"
+    say() { :; }; agent-ask() { return 1; }
+    RECORD=$2 INBOX_VAGUE_ASK_DAYS=3 DRY=0
+    for day in 1 4; do INBOX_NOW=$((1000 + day * 86400)); vague_expire; echo "day $day wake=$(vague_wake)"; done
+  ' _ "$REPO_ROOT" "$rec"
+  assert_success
+  assert_line 'day 1 wake=260200'
+  assert_line 'day 4 wake='
+}
+
 @test "vague: --dry-run says what it would ask and writes nothing" {
   vague_setup
   run "$TRIAGE" --dry-run

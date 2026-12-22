@@ -15,12 +15,13 @@ esac
 [ -n "$guard" ] && [ $# -ge 2 ] || { echo "usage: needs.sh notes|toolchain <bats file>..." >&2; exit 2; }
 shift
 
-# guarded <helper>: the helper's functions that hold the guard. `setup` (also a line outside any function)
-# reaches every file that loads it, any other name only the files that call it.
+# guarded <helper>: the helper's functions that hold the guard. `setup` (also `setup_file` and a line outside
+# any function) reaches every file that loads it, any other name only the files that call it. One level is
+# read: the file's own `load` lines and calls, not a helper that loads or calls the guarded one.
 guarded() {
   guard="$guard" awk '
     /^[A-Za-z_][A-Za-z0-9_]*\(\)/ { fn = $0; sub(/\(.*/, "", fn) }
-    $0 ~ ENVIRON["guard"] { print (fn == "" ? "setup" : fn) }
+    $0 ~ ENVIRON["guard"] { print (fn == "" || fn == "setup_file" ? "setup" : fn) }
     /^}/ || /^[A-Za-z_][A-Za-z0-9_]*\(\).*}[ \t]*$/ { fn = "" }
   ' "$1" 2>/dev/null
 }

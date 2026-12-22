@@ -155,23 +155,28 @@ vague_answer() {
 # vague_expire: before a sweep's passes, each open vague ask is settled. An answered one whose resume
 # did not finish is finished here; a pending one older than INBOX_VAGUE_ASK_DAYS is closed (`agent-ask drop`,
 # status cancelled) and then its lines are dropped as `vague (ask <id> unanswered <n>d)`; a cancelled one
-# leaves its lines, with why. An ask that would not close keeps its lines for a later sweep, and returns 1.
+# leaves its lines, with why, unless this expiry closed it and a line did not drop: that drop is tried
+# again. An ask that would not close keeps its lines for a later sweep, and returns 1. Sets VAGUE_SWEPT.
 vague_expire() {
-  local now id i from text open at status why k err failed=0
+  local now id i from text open at show status why k err failed=0
   local -A seen_ask=()
-  now="$(vague_now)"
+  now="$(vague_now)"; VAGUE_SWEPT="$now"
   while IFS=$'\x1f' read -r id i from text open at; do
     [ "$open" = true ] && [ -z "${seen_ask[$id]:-}" ] || continue
     seen_ask[$id]=1
-    status="$(agent-ask show "$id" 2>/dev/null | sed -n 's/^status: //p' | awk 'NR==1')"
+    show="$(agent-ask show "$id" 2>/dev/null)"
+    status="$(sed -n 's/^status: //p' <<<"$show" | awk 'NR==1')"
+    [ "$status" != cancelled ] || ! grep -q '^closed_reason: vague: unanswered' <<<"$show" || status=expired
     case "$status" in
       answered) vague_answer "$id" || true ;;
-      pending)
-        [ $((now - at)) -ge $((INBOX_VAGUE_ASK_DAYS * 86400)) ] || continue
+      pending | expired)
         why="vague (ask $id unanswered ${INBOX_VAGUE_ASK_DAYS}d)"
-        if [ "$DRY" != 1 ] && ! err="$(agent-ask drop "$id" "vague: unanswered ${INBOX_VAGUE_ASK_DAYS}d, its lines dropped" 2>&1 >/dev/null)"; then
-          say "ask $id: not closed, so its lines wait: $(tail -n 1 <<<"$err")"
-          proof_why "ask $id did not close"; FAILED=$((FAILED + 1)); failed=1; continue
+        if [ "$status" = pending ]; then
+          [ $((now - at)) -ge $((INBOX_VAGUE_ASK_DAYS * 86400)) ] || continue
+          if [ "$DRY" != 1 ] && ! err="$(agent-ask drop "$id" "vague: unanswered ${INBOX_VAGUE_ASK_DAYS}d, its lines dropped" 2>&1 >/dev/null)"; then
+            say "ask $id: not closed, so its lines wait: $(tail -n 1 <<<"$err")"
+            proof_why "ask $id did not close"; FAILED=$((FAILED + 1)); failed=1; continue
+          fi
         fi
         while IFS=$'\x1f' read -r _ _ from text open _; do
           [ "$open" = true ] || continue
@@ -189,11 +194,12 @@ vague_expire() {
 }
 
 # vague_wake: the epoch the earliest open vague ask runs out, empty with none. The watcher sleeps
-# until then (watch_sweep), the one moment no save announces.
+# until then (watch_sweep), the one moment no save announces. An ask already past its days when
+# vague_expire looked (VAGUE_SWEPT) could not be settled: the next save tries it, not a wake a second.
 vague_wake() {
   local id i from text open at first=""
   while IFS=$'\x1f' read -r id i from text open at; do
-    [ "$open" = true ] || continue
+    [ "$open" = true ] && [ $((at + INBOX_VAGUE_ASK_DAYS * 86400)) -gt "${VAGUE_SWEPT:-0}" ] || continue
     if [ -z "$first" ] || [ "$at" -lt "$first" ]; then first="$at"; fi
   done < <(vague_records)
   [ -z "$first" ] || printf '%s\n' $((first + INBOX_VAGUE_ASK_DAYS * 86400))
