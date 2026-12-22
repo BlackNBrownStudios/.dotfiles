@@ -504,7 +504,7 @@ reaped_run() (
   "$@" 3>/dev/null
 )
 
-# queue_wait HEAD SINCE: the store's queue wait with the landing's PR, as the merge runs it, given --handoff HANDOFF_S when set; its progress (stdout) dropped.
+# queue_wait HEAD SINCE: the store's queue wait with the landing's PR, as the merge runs it, given --handoff when HANDOFF is set; its progress (stdout) dropped.
 queue_wait() { land_store pr-queue-wait --pr "$pr" --pr-ref "$pr_ref" --repo '' --base "$base" --wait "$CHECKS_WAIT_TIMEOUT" --poll "$QUEUE_POLL" --busy 75 --tries 1 ${HANDOFF:+--handoff} -- "$@" >/dev/null; }
 
 @test "a queue read from a reaped worktree reads gh's own error: a network error is read again, a good read and the checks wait parse, any other error names gh's own, never the getcwd warning" {
@@ -634,7 +634,8 @@ queued_reads() { local i; for ((i = 0; i < $1; i++)); do echo "$IN_QUEUE"; done 
   queued_reads 9
   HANDOFF=1 WAIT_S=60 POLL_S=30 run reaped_run queue_wait 0123456789abcdef 2026-12-15T00:00:00Z
   assert_failure 6
-  assert_output "#42 is not merged by main's queue after 60s, past the handoff"
+  # assert_line: the stand-in sleep is a sh script, which warns of the deleted cwd (reaped_run) before the verdict.
+  assert_line "#42 is not merged by main's queue after 60s, past the handoff"
   # NEGATIVE CONTROL: the same wait with no --handoff runs to its cap and fails there.
   echo 0 >"$NOTES_FIXTURE/clock"
   WAIT_S=120 POLL_S=30 run reaped_run queue_wait 0123456789abcdef 2026-12-15T00:00:00Z
