@@ -23,7 +23,7 @@ BUILD_ROOM_POLL=5 # mechanism: a few reads a minute, against builds of minutes
 
 # The longest build_room waits when its caller gives no limit, so an install on a full slice ends and lets the slot go.
 # measured: hp-victus's sessions left no room for a job for 33 minutes at p99 and 46 at most, in 91 stretches of the
-# 7 days to 2026-12-21 (ar-11029).
+# 3.6 days sampled in the week to 2026-12-21 (ar-11029).
 BUILD_ROOM_SECS=3600 # mechanism: past the longest stretch measured
 
 BUILD_ROOM_MB='' # set by build_room: the room the slice had for the build that holds the slot
@@ -75,8 +75,8 @@ build_mem_mb() {
 
 # build_room [secs] [MiB]: wait until build_slice has room for <MiB> (one job, BUILD_JOB_MB, with none; the whole
 # budget when that is less), then hold the build to the room there is (BUILD_ROOM_MB). Says on stderr when it waits,
-# then waits at most <secs>, BUILD_ROOM_SECS with none; rc 76 when the wait ran out. No limit on the slice: no wait. Why: on 2026-12-21 one build at a time, at
-# 3.5 and 3 GiB, beside 6.3 and 6.5 GiB of sessions filled hp-victus's 9 GiB slice, and systemd-oomd killed two
+# then waits at most <secs>, BUILD_ROOM_SECS with none; rc 76 when the wait ran out. No limit on the slice: no wait.
+# Why: on 2026-12-21 one build at a time, at 3.5 and 3 GiB, beside 6.3 and 6.5 GiB of sessions filled hp-victus's 9 GiB slice, and systemd-oomd killed two
 # of the sessions. A cap of half the slice alone allows both builds (ar-11029).
 build_room() {
   local need=${2:-$BUILD_JOB_MB} mem free start=$SECONDS said=''
