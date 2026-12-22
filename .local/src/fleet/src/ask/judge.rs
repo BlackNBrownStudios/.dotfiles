@@ -513,7 +513,7 @@ fn level_of(env: &Env, ask: &Ask, v: &dyn Fn(&str) -> String) -> (String, String
     (level, lev_ev, false)
 }
 
-/// The human-stop flag beside the level (external, or not reversible), never a level.
+/// The human-stop flag beside the level (external, takes-away, or not reversible), never a level.
 fn human_only_kv(v: &dyn Fn(&str) -> String) -> Vec<(&'static str, String)> {
     if v("human_only") != "true" {
         return Vec::new();

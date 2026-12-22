@@ -90,6 +90,7 @@ load 'common'
   check not-grounded take-recommend ship_deploy
   check against-precedent human against-precedent
   check fleet-scope human fleet-scope
+  check takes-away human takes-away
   check ship_deploy take-recommend ship_deploy
   check other take-recommend other
 }
@@ -127,6 +128,31 @@ load 'common'
   # negative control: the same type and level with the criterion clear is answered
   fake_judge "$(SCORE_TYPE=proceed_or_hold SCORE_LEVEL=fleet score proceed_or_hold)"
   id="$("$AGENT_ASK" post --project demo --options 'a=go on with the phase|b=hold the phase' --recommend a --context 'the phase is scoped' 'Continue the phase?' 2>/dev/null)"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: answered'
+  assert_line 'answered_by: judge'
+}
+
+@test "judge: an ask that takes room from other work stays open for the human, never armed, under any row (p11Rae)" {
+  sandbox_runner_on ask-judge
+  local rows id
+  for rows in ci_capacity_ops@fleet=0 ci_capacity_ops@fleet=240; do
+    export AGENT_ASK_DELAY_RULES="$rows"
+    fake_judge "$(SCORE_TYPE=ci_capacity_ops SCORE_LEVEL=fleet score takes-away)"
+    id="$("$AGENT_ASK" post --project demo --options 'a=repo units 46->19|b=no cut' --recommend a \
+      --context 'rust pods wait 12 to 22 min' "Which capacity pays for 5 rust pods under $rows?" 2>/dev/null)"
+    run "$AGENT_ASK" show "$id"
+    assert_line 'status: pending'
+    assert_line 'judge: human'
+    assert_line 'judge_rule: takes-away'
+    assert_line 'judge_human_only: true'
+    assert_line 'judge_human_only_evidence: q takes-away'
+    refute_line --partial 'assume_at:'
+  done
+  # negative control: the same type and level with nothing taken away is answered at post
+  export AGENT_ASK_DELAY_RULES=ci_capacity_ops@fleet=0
+  fake_judge "$(SCORE_TYPE=ci_capacity_ops SCORE_LEVEL=fleet score ci_capacity_ops)"
+  id="$("$AGENT_ASK" post --project demo --options 'a=rerun it once|b=hold' --recommend a --context 'an unrelated spec failed' 'Rerun the shard?' 2>/dev/null)"
   run "$AGENT_ASK" show "$id"
   assert_line 'status: answered'
   assert_line 'answered_by: judge'

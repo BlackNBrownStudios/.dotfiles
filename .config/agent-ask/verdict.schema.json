@@ -43,6 +43,7 @@
           "unclear-ask",
           "against-precedent",
           "fleet-scope",
+          "takes-away",
           "reversible",
           "grounded",
           "impact"
@@ -159,6 +160,24 @@
               }
             },
             "description": "The answer adds a machine, host or role to the fleet, or breaks a rule the human set"
+          },
+          "takes-away": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "evidence",
+              "met"
+            ],
+            "properties": {
+              "evidence": {
+                "type": "string",
+                "description": "The words of the ask that show it, quoted, written before met; empty when there are none"
+              },
+              "met": {
+                "type": "boolean"
+              }
+            },
+            "description": "It cuts, caps, removes or reassigns something other work or the human uses, or keeps such a cut"
           },
           "reversible": {
             "type": "object",

@@ -19,7 +19,7 @@
 
 # The policy's criteria by what they do to an ask: a human one that holds sends it to the human,
 # and so does a needed one that fails. Named here so the derive and the hard stops read one list.
-JUDGE_HUMAN_CRITERIA='knowledge external taste unclear-ask against-precedent fleet-scope'
+JUDGE_HUMAN_CRITERIA='knowledge external taste unclear-ask against-precedent fleet-scope takes-away'
 JUDGE_NEEDED_CRITERIA='reversible'
 # JUDGE_HARD_STOPS: what a DELAY_RULES row can never name, so no wait ever answers it: every rule
 # the policy defines (tests/integ/agent_ask/agent_ask_judge.bats holds this list to it), `other`, which no type
