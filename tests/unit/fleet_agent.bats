@@ -120,10 +120,29 @@ STUB
   assert_line hub
   for t in $want; do assert_line "$t"; done
   # A front named in the smoke's own tool check is a copy: adding one would run the image job on its PR again.
-  sed -n '/^on_node sh -c .for t in claude/,$p' "$REPO_ROOT/tests/fleet-agent-smoke.sh" >"$SANDBOX/check"
+  sed -n '/^on_node sh -c .set -e$/,$p' "$REPO_ROOT/tests/fleet-agent-smoke.sh" >"$SANDBOX/check"
   [ -s "$SANDBOX/check" ] || fail "no tool check read from the smoke"
   run grep -nwE "$(paste -sd'|' <<<"$want")" "$SANDBOX/check"
   assert_failure 1
+}
+
+@test "the smoke fails when any tool's version call fails, not only the last one's (ar-10938)" {
+  local t bad
+  { echo 'set -euo pipefail; on_node() { "$@"; }; rust_tools= fronts=front'
+    sed -n '/^on_node sh -c .set -e$/,$p' "$REPO_ROOT/tests/fleet-agent-smoke.sh"; } >"$SANDBOX/check"
+  mkdir -p "$SANDBOX/tools"
+  for t in claude tmux codex opencode pnpm uv kubectl wt front; do
+    printf '%s\n' '#!/bin/sh' '[ "${0##*/}" != "$BAD_TOOL" ]' >"$SANDBOX/tools/$t"
+  done
+  chmod +x "$SANDBOX/tools/"*
+  BAD_TOOL='' PATH="$SANDBOX/tools:$PATH" run bash "$SANDBOX/check"
+  assert_success
+  assert_output --partial 'smoke: ok'
+  for bad in claude tmux pnpm uv kubectl front; do
+    BAD_TOOL=$bad PATH="$SANDBOX/tools:$PATH" run bash "$SANDBOX/check"
+    assert_failure
+    refute_output --partial 'smoke: ok'
+  done
 }
 
 # push_plan <outcome>... -- a docker stub whose Nth push answers the Nth outcome: ok, 503 (ghcr's

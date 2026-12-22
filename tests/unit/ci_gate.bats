@@ -189,7 +189,7 @@ hosted_faults() {
   grep -qF 'counts=$(tests/hosted-busy.sh $count_flags "$GITHUB_RUN_ID")' "$1" || echo "weights: the hosted-free count does not read the live hosted load"
   grep -qxF '          POOL_CAP=${CI_POOL_ROOM-}' "$1" || echo "weights: POOL_CAP is not the runner's CI_POOL_ROOM"
   ! grep -q 'vars\.CI_POOL_CAP' "$1" || echo "weights: POOL_CAP reads a repo variable, a hand copy of the room"
-  grep -qF 'if [ "$RUNNER_ENVIRONMENT" = self-hosted ] && [ -z "$POOL_CAP" ]; then' "$1" || echo "weights: a pool runner with no CI_POOL_ROOM does not fail"
+  grep -qxF '            if [ "$RUNNER_ENVIRONMENT" = self-hosted ] && [ -z "$POOL_CAP" ]; then' "$1" || echo "weights: a pool runner with no CI_POOL_ROOM does not fail"
   grep -qxF '          if [ -n "$HOSTED_CAP$SHARD_POOL_MAX" ] && [ -z "$SHARD_FORK" ]; then' "$1" || echo "weights: the pool room applies with both split variables unset"
   grep -qF 'count_flags=--with-pool' "$1" || echo "weights: the pool room is not read with the hosted count"
   grep -qF 'then export SHARD_POOL_MAX=$room; fi' "$1" || echo "weights: the pool room does not lower SHARD_POOL_MAX"
@@ -694,6 +694,8 @@ print([s for s in steps if s.get("id") == sys.argv[3]][0]["run"])' "$1" "$2" "$3
 # run_step <wf> <job> <id> <event>: the clock step (weights only), the pick base step, then step <id>, of job <job>, in a scratch dir,
 # under stub gh and git (any call is a fault the test sees in calls.log: no step asks GitHub for a
 # base) and tests/pick.sh and shard.sh stubs. STUB_TABLE, when set, is the table the cache restore left.
+# The runner is hosted with no pool room unless STUB_RUNNER_ENV and STUB_POOL_ROOM say so, never the one this
+# test runs on: a pool pod exports its own RUNNER_ENVIRONMENT, and CI_POOL_ROOM only on some sets (ar-10938).
 # GITHUB_SHA is head0000, a merge queue run's group base (QUEUE_BASE) base0000. Every call is logged to calls.log.
 run_step() {
   local d=$BATS_TEST_TMPDIR/w
@@ -715,7 +717,7 @@ jq --arg e "$e" --arg s "$s" \
 EOF
   printf '%s\n' '#!/bin/bash' 'echo "git $*" >>"$W/calls.log"; exit "${STUB_FETCH_RC:-0}"' >"$d/bin/git"
   printf '%s\n' '#!/bin/bash' 'echo "pick $*" >>"$W/calls.log"; [ -z "${PICK_DEADLINE_S+x}" ] || echo "pick-deadline=$PICK_DEADLINE_S" >>"$W/calls.log"; [ "$1" = "${STUB_EMPTY_PICK:-}" ] || echo "$1/a.bats"' >"$d/tests/pick.sh"
-  printf '%s\n' '#!/bin/bash' 'echo "shard hosted-free=${SHARD_HOSTED_FREE-unset}" >>"$W/calls.log"; echo "[]"' >"$d/tests/shard.sh"
+  printf '%s\n' '#!/bin/bash' 'echo "shard hosted-free=${SHARD_HOSTED_FREE-unset}" >>"$W/calls.log"; echo "shard pool-max=${SHARD_POOL_MAX-unset}" >>"$W/calls.log"; echo "[]"' >"$d/tests/shard.sh"
   printf '%s\n' '#!/bin/bash' 'echo "busy deadline=$HOSTED_BUSY_DEADLINE_S" >>"$W/calls.log"; echo "${STUB_BUSY_OUT:-}"; exit "${STUB_BUSY_RC:-0}"' >"$d/tests/hosted-busy.sh"
   printf '%s\n' '#!/bin/bash' 'echo "weights-run" >>"$W/calls.log"; echo "${STUB_WR_OUT:-}"; exit "${STUB_WR_RC:-0}"' >"$d/tests/weights-run.sh"
   chmod +x "$d/bin/"* "$d/tests/"*
@@ -733,7 +735,7 @@ print(yaml.safe_load(open(sys.argv[1]))["jobs"]["weights"]["env"]["WEIGHTS_TIMEO
   [ -s "$d/step.sh" ] || fail "no $3 step read from $1"
   : >"$d/calls.log"
   : >"$d/env"
-  (cd "$d" && export PATH="$d/bin:$PATH" W=$d GITHUB_EVENT_NAME=$4 GITHUB_REPOSITORY=o/r GITHUB_SHA=head0000 QUEUE_BASE=base0000 \
+  (cd "$d" && export PATH="$d/bin:$PATH" W=$d RUNNER_ENVIRONMENT=${STUB_RUNNER_ENV:-github-hosted} CI_POOL_ROOM=${STUB_POOL_ROOM:-} GITHUB_EVENT_NAME=$4 GITHUB_REPOSITORY=o/r GITHUB_SHA=head0000 QUEUE_BASE=base0000 \
     RUNNER_TEMP=$d GITHUB_OUTPUT=$d/out GITHUB_STEP_SUMMARY=$d/summary GITHUB_ENV=$d/env WEIGHTS_TIMEOUT_MIN=$min &&
     bash -e clock.sh && bash -e base.sh && set -a && . "$d/env" && set +a && bash -e step.sh)
 }
@@ -787,6 +789,28 @@ print(sorted(on))' "$WF"
 on = yaml.safe_load(open(sys.argv[1]))[True]
 print(sorted(on))' "$BATS_TEST_TMPDIR/pushy.yml"
   assert_output "['merge_group', 'pull_request', 'push', 'schedule', 'workflow_dispatch']"
+}
+
+@test "the plan step caps pool shards at the pool runner's room, fails on a pool runner with none only while the split is on, and never reads the room of the runner this test is on (ar-10938)" {
+  # The runner this test is on must not reach the step: a job pod with no room failed two cases above.
+  export RUNNER_ENVIRONMENT=self-hosted
+  unset CI_POOL_ROOM
+  SHARD_POOL_MAX=16 run run_step "$WF" weights plan pull_request
+  assert_success
+  run grep -x 'shard pool-max=16' "$BATS_TEST_TMPDIR/w/calls.log"
+  assert_success
+  # Pool runner with a room: 19 less the 12 pool jobs of other runs is under N.
+  SHARD_POOL_MAX=16 STUB_RUNNER_ENV=self-hosted STUB_POOL_ROOM=19 STUB_BUSY_OUT='3 12' run run_step "$WF" weights plan pull_request
+  assert_success
+  assert_output --partial 'Pool: 12 of the room 19 in other runs, so at most 7 pool shards here'
+  run grep -x 'shard pool-max=7' "$BATS_TEST_TMPDIR/w/calls.log"
+  assert_success
+  # Pool runner with no room: red with the split on, no matter with it off.
+  SHARD_POOL_MAX=16 STUB_RUNNER_ENV=self-hosted run run_step "$WF" weights plan pull_request
+  assert_failure
+  assert_output --partial 'this pool runner carries no CI_POOL_ROOM'
+  STUB_RUNNER_ENV=self-hosted run run_step "$WF" weights plan pull_request
+  assert_success
 }
 
 # busy_deadline_faults <wf>: what is wrong with the hosted count's deadline in the plan step, run

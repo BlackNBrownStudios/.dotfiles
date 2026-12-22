@@ -125,7 +125,8 @@ docker exec -u kblack0610 "$run" sh -c '
   done <~/.config/claude-acct/accounts'
 check_probe signed-in 1 yes
 
-on_node sh -c 'for t in claude tmux codex opencode pnpm uv kubectl wt '"$rust_tools $fronts"'; do
+on_node sh -c 'set -e
+  for t in claude tmux codex opencode pnpm uv kubectl wt '"$rust_tools $fronts"'; do
   command -v "$t" >/dev/null || { echo "smoke: $t is not on PATH in the image" >&2; exit 1; }; done
   claude --version; tmux -V; pnpm --version; uv --version; kubectl version --client
   for t in '"$fronts"'; do "$t" --version || { echo "smoke: $t --version failed in the image" >&2; exit 1; }; done'
