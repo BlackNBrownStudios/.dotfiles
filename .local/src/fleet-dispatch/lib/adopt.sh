@@ -436,7 +436,7 @@ own_parked_pr() {
 # a lander placed on that worker lands it now, as machine_here_why lets any session start there.
 headless_land() {
   local slug=$1 it=$2 pr=$3 head=$4 unit="fleet-land-$1" stamp host why fj plan=()
-  [[ "$pr" == */*#* ]] && [ -z "$(jq -r '.partial // ""' <<<"$it")" ] || return 1
+  [[ "$pr" == */*#* ]] && [ -z "$(jq -r '(.partial // "") + (.later_prs // "")' <<<"$it")" ] || return 1
   # A forge pr_fj cannot read (its rc past 2) is never read as GitHub (pr_fj_unread): the lander's brief says so.
   fj=$(pr_fj "$it" "$pr") && [ -z "$fj" ] || return 1
   host=$(hostname -s 2>/dev/null) || host=$(hostname)
@@ -554,14 +554,15 @@ unpark_pr_waits() {
 # ask (ask_stuck). [refs] is the item's pr:; with none it is settle_partial's parked item, whose list is
 # partial_waits_on's (agent-land --partial keeps the unmerged ones in pr:, and a landing that ended unmerged leaves its
 # PR in open_pr:), and since own_parked_pr rewrites the note, partial_parked (that list, partial_owned) holds it parked.
-# own_parked_pr and what it calls read one PR from pr:, so it gets a view with pr: set to that ref, and the stored item
+# own_parked_pr and what it calls read one PR from pr:, so it gets a view with pr: set to that ref (later_prs: the refs after it, unread, so headless_land leaves the landing
+# agent-land would refuse while one is open to a lander), and the stored item
 # records a ref other than its pr: as own_pr, which fix_ci_brief and land_brief read. A pending PR waits for its checks.
 # An unreadable ref is skipped. Fails (1) when none reads OPEN, for settle_partial's park note and row.
 own_first_open() {
   local refs=${4:-} ref view info state='' oid head ci mergeable reruns redjobs
   [ -n "$refs" ] || refs=$(partial_waits_on "$3") || return 1
   for ref in $refs; do
-    view=$(jq -c --arg r "$ref" '.pr = $r' <<<"$3")
+    view=$(jq -c --arg r "$ref" --arg l "${refs##*"$ref"}" '.pr = $r | .later_prs = $l' <<<"$3")
     info=$(pr_snap_line "$ref" || item_pr_state "$1" "$view") || continue
     read -r state oid head ci mergeable reruns redjobs <<<"$info"
     [ "$state" != OPEN ] || break
