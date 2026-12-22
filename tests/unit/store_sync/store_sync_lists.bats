@@ -2,7 +2,7 @@
 # store-sync, a queue item set two ways where neither side requeued or closed it: the list keys landed_by: and sessions: merge
 # as a union, a run's move wins the keys an edit of the other copy also set, and a clash left over costs that key or the body alone.
 # One of the tests/unit/store_sync/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 8 (estimated: three tests of ten peers; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 9 (estimated: four tests of twelve peers; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -60,8 +60,8 @@ run_item() {
     set -- $pair
     peer "h$1"; for s in run rev req; do seed "h$1" "$s$1"; done; on "h$1" --now >/dev/null; peer "w$1"
     # canary-bnb-money-thousands (2026-12-22): dispatch started it while its last worker set model: on the queued copy
-    put "h$1" "run$1" running 'session: lab:p-6\nhost: razer\nstarted: 2026-12-22T09:25:30Z\nmodel: sonnet'
-    put "w$1" "run$1" queued 'model: claude-sonnet-5-6\nsteps_read: 3'
+    put "h$1" "run$1" running 'session: lab:p-6\nhost: razer\nstarted: 2026-12-22T09:25:30Z\nmodel: sonnet\nsessions: s0 s1'
+    put "w$1" "run$1" queued 'model: claude-sonnet-5-6\nsteps_read: 3\nsessions: s0 s2'
     # land-kblack0610-dotfiles-private-630 (2026-12-21): moved to review while the queued copy got a hold
     put "h$1" "rev$1" review 'session: lab:p-7\nstarted: 2026-12-21T09:00:00Z\nreview: 2026-12-21T10:00:00Z\nafter: x'
     put "w$1" "rev$1" queued 'after: y'
@@ -73,6 +73,7 @@ run_item() {
     run show "$ORIGIN" "queue/running/run$1.md"
     for s in 'session: lab:p-6' 'host: razer' 'started: 2026-12-22T09:25:30Z' 'model: sonnet' 'steps_read: 3'; do assert_line "$s"; done
     refute_line 'model: claude-sonnet-5-6'
+    assert_line --regexp '^sessions: s0 (s1 s2|s2 s1)$'
     run show "$ORIGIN" "queue/review/rev$1.md"
     for s in 'session: lab:p-7' 'review: 2026-12-21T10:00:00Z' 'after: x'; do assert_line "$s"; done
     refute_line 'after: y'
@@ -101,4 +102,32 @@ run_item() {
   assert_line 'The body as a wrote it.'
   run grep -c 'k5.md differs on both sides past what merges, in body alone' "$SANDBOX/b/.sync/sync.log"
   assert_output 1
+}
+
+@test "pr: and merged: set two ways both come from one side, so no PR reads as landed at another's commit; a merged: dropped so is a lost file (ar-11239)" {
+  local m
+  peer a; run_item a k6; run_item a k7; run_item a k8; peer b
+  sed -i 's/^---$/pr: o\/r#2\nmerged: sha2\n---/' "$SANDBOX/a/queue/running/k6.md" "$SANDBOX/a/queue/running/k7.md"
+  sed -i 's/^---$/pr: o\/r#1\n---/' "$SANDBOX/b/queue/running/k6.md"
+  # k7: b's move to review picks its side, and a's merged: still may not sit beside b's pr:
+  mkdir -p "$SANDBOX/b/queue/review"
+  sed 's/^---$/pr: o\/r#1\nreview: 2026-12-22T10:00:00Z\n---/' "$SANDBOX/b/queue/running/k7.md" > "$SANDBOX/b/queue/review/k7.md"
+  rm "$SANDBOX/b/queue/running/k7.md"
+  # k8: b's lists hold all a's do, as a second close of p262 did (2026-12-21), so nothing is lost
+  sed -i 's/^---$/pr: o\/r#2\nmerged: sha2\n---/' "$SANDBOX/a/queue/running/k8.md"
+  sed -i 's/^---$/pr: o\/r#2 o\/s#3\nmerged: sha2 sha3\n---/' "$SANDBOX/b/queue/running/k8.md"
+  on a --now >/dev/null; run on b --now
+  assert_success
+  for m in running/k6 review/k7; do
+    run show "$ORIGIN" "queue/$m.md"
+    assert_line 'pr: o/r#1'
+    refute_line --partial 'merged:'
+    run cat "$SANDBOX/b/.sync/lost/queue__${m/\//__}.md.lost-"*
+    assert_line 'merged: sha2'
+  done
+  run show "$ORIGIN" queue/running/k8.md
+  assert_line 'pr: o/r#2 o/s#3'
+  assert_line 'merged: sha2 sha3'
+  run ls "$SANDBOX/b/.sync/lost"
+  refute_output --partial k8
 }

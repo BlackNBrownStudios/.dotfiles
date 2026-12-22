@@ -12,17 +12,27 @@
 # 4. One move: the side that alone set `review:`, else `started:`, else `session:`. It ran the item; the other edited
 #    the copy that run had left. Why: dispatch started canary-bnb-money-thousands with its model: while the worker set
 #    model: on the queued copy, the shape of every lost copy in the 7 days to 2026-12-22 (ar-11239).
-# 5. `landed_by:` and `sessions:`, append-only lists, keep both sides' entries, this side's first (ucp-4732, ar-10030).
+# 5. `landed_by:` and `sessions:`, append-only lists, keep both sides' entries, this side's first, where rules 1 to 3
+#    pick no side (ucp-4732, ar-10030).
+# `pr:` and `merged:` pair by position, so when either is set two ways both come from one side, the picked one or this
+# one: a key each would name a PR beside another PR's commit. A `merged:` dropped so is a clash when it holds a
+# commit the kept side does not, since it records work that landed.
 # Else this side's value stands and the key is named in <clash>. The stamps are now_utc's fixed-width UTC, so their
 # strings sort by time; equal ones pick no side.
 
 function val(s, k) { return (s, k) in v ? v[s, k] : SUBSEP }
 function moved(s, k) { return (s, k) in v && v[s, k] != val(1, k) }
+function twoway(k) { return moved(2, k) + moved(3, k) == 2 && v[2, k] != v[3, k] }
+function lacks(k, from, into,   x, i, m) {
+  m = split(val(from, k), x, " ")
+  for (i = 2; i <= m; i++) if (index(val(into, k) " ", " " x[i] " ") == 0) return 1
+  return 0
+}
 function list_union(k, o, t,   x, i, m, had, out) {
   if ((k != "landed_by" && k != "sessions") || o == SUBSEP || t == SUBSEP) return ""
   sub(/^[^:]*:[[:space:]]*/, "", o); sub(/^[^:]*:[[:space:]]*/, "", t); m = split(o " " t, x, " ")
   for (i = 1; i <= m; i++) if (!(x[i] in had)) { had[x[i]] = 1; out = out (out == "" ? "" : " ") x[i] }
-  un = un " " k ":"; return k ": " out
+  return k ": " out
 }
 
 # An empty base has no lines, so each file is told by its name.
@@ -50,12 +60,18 @@ END {
     print "moved to one state on two hosts; kept the later " mk ": stamp's keys, the one " (e == 2 ? "here" : "there") > won }
   m = split("review started session", run, " ")
   for (j = 1; j <= m && !e && ro == rt; j++) if (moved(2, run[j]) != moved(3, run[j])) { ro = moved(2, run[j]); rt = !ro; by = run[j] }
+  picked = e || ro != rt; side = !picked || (e ? e == 2 : ro) ? 2 : 3; pair = twoway("pr") || twoway("merged")
   for (j = 1; j <= n; j++) {
     k = order[j]; b = val(1, k); o = val(2, k); t = val(3, k)
-    if (o == t || t == b) r = o
+    if (pair && (k == "pr" || k == "merged")) {
+      r = val(side, k)
+      if (moved(5 - side, k) && lacks(k, 5 - side, side) && (!picked || k == "merged")) lost = lost " " k ":"
+    }
+    else if (o == t || t == b) r = o
     else if (o == b) r = t
-    else if (e || ro != rt) { r = (e ? e == 2 : ro) ? o : t; if (by != "") took = took " " k ":" }
-    else if ((r = list_union(k, o, t)) == "") { r = o; lost = lost " " k ":" }
+    else if ((!picked || by != "") && (r = list_union(k, o, t)) != "") un = un " " k ":"
+    else if (picked) { r = val(side, k); if (by != "") took = took " " k ":" }
+    else { r = o; lost = lost " " k ":" }
     if (r != SUBSEP) print r
   }
   if (took != "") print "moved " (ro ? "here" : "there") " (" by ":) and edited on the other side; kept the move's" took > won
