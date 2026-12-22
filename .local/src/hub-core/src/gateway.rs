@@ -8,7 +8,7 @@
 //! | each runner's priority, harness, model, route, key and source | the agentctl confs | `agentctl list --json` |
 //! | a Codex source's week used and room, a key source's room | claude-acct's textfile | the Burn read (`burn::Burn`) |
 //!
-//! A row is a runner whose conf has a PRIORITY, or a gateway key no such runner's route names.
+//! A row is a runner `list` gives a priority (one with a ROLE), or a gateway key no such runner's route names.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
