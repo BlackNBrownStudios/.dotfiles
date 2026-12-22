@@ -142,8 +142,9 @@ load 'common'
   printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
   touch "$NOTES_FIXTURE/base.ahead" "$NOTES_FIXTURE/head.single"
   printf '2\n0\n' >"$NOTES_FIXTURE/behind.seq"
-  echo '[{"id":1,"status":"failure","context":"checks / lint","target_url":"/o/r/actions/runs/1/jobs/0"},{"id":2,"status":"pending","context":"checks / test","target_url":"/o/r/actions/runs/1/jobs/1"}]' >"$NOTES_FIXTURE/fj.status"
+  echo '[{"id":1,"status":"failure","context":"checks / lint","target_url":"/o/r/actions/runs/1/jobs/0"},{"id":2,"status":"pending","context":"checks / test","target_url":"/o/r/actions/runs/1/jobs/1"}]' >"$NOTES_FIXTURE/fj.status.once"
   run "$LAND" 42 --item ship
+  assert_success
   assert_line 'fetch: merged origin/main (2 behind) into the head and pushed it'
   refute_line --partial "the head's own checks are pending or green"
 }
