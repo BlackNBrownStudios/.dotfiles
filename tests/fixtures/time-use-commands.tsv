@@ -81,3 +81,4 @@ jobs	for f in a b; do curl -s "$API/commits/$f/status"; done
 jobs	sleep 600; curl -s "$API/commits/$sha/status"
 jobs	git commit -m "while true; do curl x/commits/1/status; sleep 1; done"
 jobs	until [ -s out ]; do sleep 5; done\ncat <<EOF\n$API/commits/1/status\nEOF
+jobs	for sha in $SHAS; do gh api repos/o/r/commits/$sha > $sha.json; sleep 1; done

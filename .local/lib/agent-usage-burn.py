@@ -260,10 +260,15 @@ def unquoted(command):
     return TIME_USE_QUOTED.sub("''", command)
 
 
+def holds(command, text):
+    """Every word of `text` is in `command`, in any order: time_use.rs `holds`."""
+    return all(word in command for word in text.split())
+
+
 def time_use_class(command, patterns):
     """gate, test or build: the first line of `patterns` whose text runs in `command`; else gate for
-    a loop that sleeps and names a poll text; else jobs."""
-    if not any(text in command for _, text, _ in patterns):
+    a loop that sleeps and holds a poll line's words; else jobs."""
+    if not any(holds(command, text) for _, text, _ in patterns):
         return "jobs"
     shell = unquoted(command)
     for kind, text, rx in patterns:
@@ -271,7 +276,7 @@ def time_use_class(command, patterns):
             return kind
     # The URL may be quoted, so it is read with the quotes still in.
     body = heredocs_dropped(command)
-    polls = any(kind == "poll" and text in body for kind, text, _ in patterns)
+    polls = any(kind == "poll" and holds(body, text) for kind, text, _ in patterns)
     if polls and TIME_USE_LOOP.search(shell) and TIME_USE_SLEEP.search(shell):
         return "gate"
     return "jobs"
