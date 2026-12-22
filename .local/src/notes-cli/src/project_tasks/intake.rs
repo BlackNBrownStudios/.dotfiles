@@ -176,8 +176,7 @@ fn propose(
         if d.to.is_some() {
             bail!("--to is not kept on a follow-up that goes to the outbox, so nothing was added");
         }
-        let text = crate::reasons::priced(d.text)?;
-        return inbox_followup(p, log, writer, d.name, d.lane, &text, d.want, &d.details);
+        return inbox_followup(p, log, writer, d.name, d.lane, d.text, d.want, &d.details);
     }
     let canon = d
         .proj_dir
