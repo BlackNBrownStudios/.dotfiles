@@ -888,6 +888,9 @@ deploy_steps
 after_merge_steps
 [ -z "$outage_line" ] || outage_record
 
+# A re-run on an item already done: its first run could not close a row it takes, or something else moved it.
+# shellcheck disable=SC2046  # one id a word
+[ "$done_as" != rerun ] || close_rows $(item_taken_rows)
 case "$done_as" in
 '')
   # The validate session that landed it (validate_gate) and any lander that is not the item's worker (other_session) are in landed_by, never in the item's sessions: a coordinator listed there would park the item on its own later ask (ar-8585).
@@ -947,13 +950,10 @@ case "$done_as" in
     watch_gate "$it"
     # The rows the item takes (a oneshot's --takes, a plan phase's `takes <row-id>`) close before the move: it pulls the rows
     # gated #after/ the item's own row, as add --plan gates a phase's other rows, so one still open could start as a session (ar-11160).
-    close_taken_rows
+    # shellcheck disable=SC2046  # one id a word
+    close_rows $(item_taken_rows)
     out=$(aq_retry move "$item" "done" --status ok 2>&1) || fail item "$(lastline "$out")"
   fi
-  ;;
-rerun)
-  # The item is done already: its first run could not close a row it takes, or something else moved it.
-  close_taken_rows
   ;;
 more)
   # Its first PR credited the item and closed its row; this one joins the lists, in step. Read

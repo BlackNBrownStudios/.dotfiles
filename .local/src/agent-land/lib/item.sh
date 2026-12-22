@@ -688,24 +688,17 @@ row_closed() {
     'any(.done[]?; .project == $p and .id == $id and ((.marker // "") | test("(^| )(dropped|dup):") | not))' >/dev/null 2>&1
 }
 
-# close_rows <id>...: each row still open on a board closes with this PR as proof, as the item's own row
+# close_rows [<id>...]: each row still open on a board closes with this PR as proof, as the item's own row
 # does, unless another open item works it; a row notes refuses for open children is un-started, as the item's own
 # row is. `agent-queue close-merged` is the one close on a merge (fleet src/queue/closerows.rs): it says a line a row,
 # and the PR is merged by now, so a row it cannot close is a line with the command, never a failed landing.
 close_rows() {
   local out rc=0
+  [ $# -gt 0 ] || return 0
   out=$(aq_retry close-merged ${item:+--slug "$item"} --pr "${pr_ref:-$pr}" ${merged:+--commit "$merged"} "$@") || rc=$?
   [ -z "$out" ] || printf '%s\n' "$out"
   # Exits 1 to 5 are a row's own, said in its line; any other is the verb failing (a busy lock, a bad call), which says nothing.
   [ "$rc" -le 5 ] || echo "rows: agent-queue close-merged failed (exit $rc); close by hand: $*"
-}
-
-# close_taken_rows: close_rows on each row the item takes, if any.
-close_taken_rows() {
-  local ids
-  ids=$(item_taken_rows)
-  # shellcheck disable=SC2086  # one id a word
-  [ -z "$ids" ] || close_rows $ids
 }
 
 # close_plan_rows: once --plan has no open phase left, each row on its `rows:` line closes (plan_rows_due).
