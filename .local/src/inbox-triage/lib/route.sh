@@ -178,19 +178,21 @@ own_words_win() {
 # repeats, so the caller files it as its own row. The row its #of/ names is its parent (ar-5549: ar-5404's
 # children were merged into tr-340, tr-414, hc-888). A row its #after/ names must close before the line's
 # work starts, so joined to it the work goes when it closes (ar-11238: the follow-up of ucp-4757 was
-# merged into ucp-4757, which closed 15 minutes later). Fails for any other answer.
+# merged into ucp-4757, which closed 15 minutes later). A child takes its parent's lane, and so
+# does a session's line; a person's line that waits on a row is theirs unless it says #agent. Fails for any other answer.
 own_link_dup() {
-  local n="$1" action="$2" of="$3" id="$4" text="$5" board="$6" dest="$7" lane="$8" rows="$9" parent link
+  local n="$1" action="$2" of="$3" id="$4" text="$5" board="$6" dest="$7" lane="$8" rows="$9" parent link owner='.owner // ""'
   id="$(clean 40 <<<"$id")"
   [ "$action" = dup ] && [ -z "$of" ] && [ -n "$id" ] || return 1
   if [ "$id" = "$(parent_word "$text")" ]; then link="names $id as its own parent: filed under it"
-  elif [[ " ${text,,} " == *[[:space:]]"#after/${id,,}"[[:space:]]* ]]; then link="waits on $id: filed as its own row"
+  elif [[ " ${text,,} " == *[[:space:]]"#after/${id,,}"[[:space:]]* ]]; then
+    link="waits on $id: filed as its own row"; is_session "$text" || owner='"human"'
   else return 1; fi
   parent="$(jq -c --arg id "$id" 'first(.rows[] | select(.id == $id and .state != "done")) // empty' <<<"$board")"
   [ -n "$parent" ] || return 1
   say "line $n $link, not as its dup"
   [ -n "$dest" ] || dest="$(jq -r '.project // ""' <<<"$parent")"
-  [ -n "$lane" ] || { [[ " ${text,,} " == *" #agent "* ]] && lane=agent; } || lane="$(jq -r '.owner // ""' <<<"$parent")"
+  [ -n "$lane" ] || { [[ " ${text,,} " == *" #agent "* ]] && lane=agent; } || lane="$(jq -r "$owner" <<<"$parent")"
   [ -n "${rows//$'\x1e'/}" ] || rows="$text"
   printf '%s\x1f%s\x1f%s\n' "$dest" "$lane" "$rows"
 }
@@ -243,6 +245,13 @@ dup_filed() {
   d="$(sibling_dup "${@:1:6}")" || return 1
   [ -n "${rows//$'\x1e'/}" ] || rows="$5"
   printf '%s\x1f%s\x1f%s\n' "${7:-$d}" "$8" "$rows"
+}
+
+# files_as_is <text>: whether a line's own words can be a row: they lead with a row type and lose nothing to
+# the row's length cut (ROW_CHARS), which could halve a gate tag at the end. The planner writes a row for the rest.
+files_as_is() {
+  local types; types="$(row_types)" || return 1
+  [[ "$1" =~ ^(${types// /|})(\([^()]*\))?!?:[[:space:]] ]] && [ "$(clean "$ROW_CHARS" <<<"$1")" = "$(clean 100000 <<<"$1")" ]
 }
 
 # route_ask <lines json> <board json>: the one model call for route's lines, its answer lines (the
@@ -347,7 +356,9 @@ route() {
       continue
     fi
     if rw="$(file_instead "$n" "$action" "$of" "$id" "$text" "$board" "$dest" "$lane" "$rows" "$how" "$from")"; then
-      IFS=$'\x1f' read -r dest lane rows how <<<"$rw"; action=file id='' of=''
+      IFS=$'\x1f' read -r dest lane rows how <<<"$rw"
+      [ "$action" != dup ] || [ "$rows" != "$text" ] || files_as_is "$text" || plan=1
+      action=file id='' of=''
     fi
     case "$action" in
       file|dup)
@@ -382,7 +393,7 @@ route() {
           IFS=$'\x1e' read -r -a rowv <<<"$rows"
           asv=()
           for r in "${rowv[@]}"; do
-            r="$(blocker_row "$(row_checked "$(clean 150 <<<"$r")" "${dest:-$from}" "$epics" "$text" "$board" "${#rowv[@]}")" "$text" "$board")"
+            r="$(blocker_row "$(row_checked "$(clean "$ROW_CHARS" <<<"$r")" "${dest:-$from}" "$epics" "$text" "$board" "${#rowv[@]}")" "$text" "$board")"
             [ -n "$r" ] && asv+=("$r")
           done
           [ "${#asv[@]}" -gt 0 ] || { leave "no row"; continue; }

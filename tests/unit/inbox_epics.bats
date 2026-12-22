@@ -81,6 +81,18 @@ setup() {
   assert_output 'fix(ci): b'
 }
 
+@test "row_checked copies a gate only in its reader's whole form, never one a code span quotes (ar-11238)" {
+  # The writer refuses a dateless or hourless #at/, and a #hold/ that is only quoted would hold the row.
+  local bad
+  for bad in '#at/2026-12-26' '#at/2026-13-01/0900' '#at/2500' '#pr/12' '#pr/org/repo' '#hold/' '`#hold/forge`' '`wait #hold/forge`' '`#at/0900 or #pr/o/r/1`'; do
+    run row_checked 'fix(ci): b' game "$EPICS" "fix(ci): a row names $bad in its words" "$BOARD"
+    assert_output 'fix(ci): b'
+  done
+  # negative control: a whole gate that ends a clause is kept, without the punctuation
+  run row_checked 'fix(ci): b' game "$EPICS" 'fix(ci): wait (#pr/org/my.repo/12 #hold/forge), then #at/2026-12-26/0900, or #at/0930.' "$BOARD"
+  assert_output 'fix(ci): b #hold/forge #at/2026-12-26/0900 #at/0930'
+}
+
 @test "unparented: a new epic is for a row with no parent" {
   run unparented 'fix(ui): a #of/gm-3' 'fix(ui): b'
   assert_success
