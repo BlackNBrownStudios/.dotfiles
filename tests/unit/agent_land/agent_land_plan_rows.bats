@@ -87,6 +87,20 @@ EOF2
   assert_output $'done ar-8\ndone ar-9\naq move phase done\ndone ar-7'
 }
 
+@test "a re-run on an item already done closes the rows it takes that the first run left open (ar-11160)" {
+  jq -n '{rows: [{project: "agent-runtime", owner: "agent", id: "ar-7", state: "doing"}]}' >"$NOTES_FIXTURE/board.json"
+  item phase 'board:agent-runtime:ar-7' agent '' 'agent-runtime:ar-8'
+  run "$LAND" 42 --item phase
+  assert_success
+  # NEGATIVE CONTROL: the first run's board feed held no ar-8, so it closed none.
+  run grep -c 'done ar-8' "$LOG"
+  assert_output 0
+  jq -n '{rows: [{project: "agent-runtime", owner: "agent", id: "ar-8", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
+  run "$LAND" 42 --item phase
+  assert_success
+  assert_line 'rows: closed ar-8 on agent-runtime'
+}
+
 @test "loose: a phase whose item filed open rows no phase line takes is refused before the merge, naming both ways out" {
   loose_fixture
   run "$LAND" 42 --item ship --plan "$PLAN" --phase "2. last"

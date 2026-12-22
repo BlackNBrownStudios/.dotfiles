@@ -700,6 +700,14 @@ close_rows() {
   [ "$rc" -le 5 ] || echo "rows: agent-queue close-merged failed (exit $rc); close by hand: $*"
 }
 
+# close_taken_rows: close_rows on each row the item takes, if any.
+close_taken_rows() {
+  local ids
+  ids=$(item_taken_rows)
+  # shellcheck disable=SC2086  # one id a word
+  [ -z "$ids" ] || close_rows $ids
+}
+
 # close_plan_rows: once --plan has no open phase left, each row on its `rows:` line closes (plan_rows_due).
 close_plan_rows() {
   local ids rc=0

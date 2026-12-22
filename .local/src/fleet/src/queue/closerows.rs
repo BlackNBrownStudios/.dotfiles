@@ -25,7 +25,7 @@
 //! `agent-queue close-merged`): each row `<id>` the board holds open (on `--board`, else on any board; in `## Waiting` too) closes on a merged PR, with
 //! `pr_proof` as its proof. It is the one close on a merge: agent-land's taken and plan rows and
 //! fleet-dispatch's close_row call it. A row another active item works (not the item `--self-file`
-//! names, else not `--slug`: a --repeat rerun keeps its slug) stays open, a parent notes refuses for open children is un-started, and every row
+//! names, else not `--slug`: a --repeat rerun keeps its slug) stays open, a parent notes refuses for open children is un-started, and asked again once a row named beside it closed, and every row
 //! says what came of it on stdout. Exit: the first row's that came to anything but a close: 0 closed,
 //! 1 notes refused, 2 not one open row on any board, 3 another item works it, 4 un-started for open
 //! children, 5 the board or the queue could not be read.
@@ -101,6 +101,9 @@ const NO_ROW: i32 = 2; // mechanism: exit code, no one open row
 const WORKED: i32 = 3; // mechanism: exit code, another item works it
 const UNSTARTED: i32 = 4; // mechanism: exit code, a parent un-started for open children
 const UNREAD: i32 = 5; // mechanism: exit code, board or queue unread
+
+/// What notes says of a row that is not open: a parent it closed with its last child.
+const NO_OPEN: &str = "no open task matches "; // mechanism: notes-cli's line, agent-land reads it too
 
 /// The `close-merged` op: its ids are `c.words`.
 fn merged_rows(c: &Call, n: &dyn Notes) -> Result<i32, String> {
@@ -219,9 +222,29 @@ pub(super) fn close_merged(
             format!("rows: notes board --json failed; close by hand: {by_hand}"),
         )];
     };
-    ids.iter()
-        .map(|id| close_one(n, (slug, me_file, board), proof, id, &feed, active))
-        .collect()
+    let close = |id: &str| close_one(n, (slug, me_file, board), proof, id, &feed, active);
+    let mut said: Vec<(i32, String)> = ids.iter().map(|id| close(id)).collect();
+    // A parent named before its child was refused for it. Notes closes no parent a live item holds, and the
+    // item landing still is one, so each is asked again while a pass closes a row (ar-11160).
+    let mut closed = said.iter().any(|(rc, _)| *rc == 0);
+    while closed {
+        closed = false;
+        for (id, was) in ids.iter().zip(&mut said) {
+            if was.0 != UNSTARTED {
+                continue;
+            }
+            let now = close(id);
+            if now.0 == 0 {
+                *was = now;
+            } else if now.1.contains(NO_OPEN) {
+                *was = (0, format!("rows: {id} closed with its children"));
+            } else {
+                continue;
+            }
+            closed = true;
+        }
+    }
+    said
 }
 
 /// What the op `c` names says, a line each, once its rows are closed: reclose reads it.
@@ -633,6 +656,56 @@ mod tests {
                 "rows: notes board --json failed; close by hand: ar-7 g-1".to_string()
             )]
         );
+    }
+
+    /// A notes whose parent `ar-1` closes only after its child `ar-2`: by its own `done`, or, with
+    /// `spent`, with the child, as notes does when no live item holds the parent.
+    struct Kin {
+        done: std::cell::RefCell<Vec<String>>,
+        spent: bool,
+    }
+
+    impl Notes for Kin {
+        fn present(&self) -> bool {
+            true
+        }
+        fn call(&self, _: &str, args: &[&str], _: &story::Extra) -> (i32, String) {
+            let mut done = self.done.borrow_mut();
+            let child = done.iter().any(|d| d == "ar-2");
+            match args {
+                ["board", ..] => (0, r#"{"rows":[{"project":"ar","id":"ar-1","owner":"agent"},{"project":"ar","id":"ar-2","owner":"agent"},{"project":"ar","id":"ar-3","owner":"agent"}]}"#.into()),
+                [.., "done", "ar-1", "--proof", _] if !child => (1, "x: 1 open child row(s) (ar-2)".into()),
+                [.., "done", "ar-1", "--proof", _] if self.spent => (1, "no open task matches 'ar-1' in ar".into()),
+                [.., "done", id, "--proof", _] => {
+                    done.push(id.to_string());
+                    (0, String::new())
+                }
+                _ => (0, String::new()),
+            }
+        }
+        fn gate(&self, _: &str, _: &str, _: &str, _: &[String]) -> (String, bool) {
+            (String::new(), true)
+        }
+    }
+
+    #[test]
+    fn close_merged_closes_a_parent_named_before_its_child() {
+        let kin = |spent| Kin {
+            done: std::cell::RefCell::new(Vec::new()),
+            spent,
+        };
+        let n = kin(false);
+        let said = close_merged(&n, "s", "", "", "pr:5", &["ar-1", "ar-2"], &none);
+        assert_eq!(said[0], (0, "rows: closed ar-1 on ar".to_string()));
+        assert_eq!(*n.done.borrow(), ["ar-2", "ar-1"]);
+        let said = close_merged(&kin(true), "s", "", "", "pr:5", &["ar-1", "ar-2"], &none);
+        assert_eq!(
+            said[0],
+            (0, "rows: ar-1 closed with its children".to_string())
+        );
+        // NEGATIVE CONTROL: the child is not named, so the parent stays un-started.
+        let said = close_merged(&kin(false), "s", "", "", "pr:5", &["ar-1", "ar-3"], &none);
+        assert_eq!((said[0].0, said[1].0), (UNSTARTED, 0));
     }
 
     fn plan(s: &Scratch, ticked: &str) -> String {

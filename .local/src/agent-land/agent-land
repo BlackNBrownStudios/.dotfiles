@@ -947,11 +947,13 @@ case "$done_as" in
     watch_gate "$it"
     # The rows the item takes (a oneshot's --takes, a plan phase's `takes <row-id>`) close before the move: it pulls the rows
     # gated #after/ the item's own row, as add --plan gates a phase's other rows, so one still open could start as a session (ar-11160).
-    taken=$(item_taken_rows)
-    # shellcheck disable=SC2086  # one id a word
-    [ -z "$taken" ] || close_rows $taken
+    close_taken_rows
     out=$(aq_retry move "$item" "done" --status ok 2>&1) || fail item "$(lastline "$out")"
   fi
+  ;;
+rerun)
+  # The item is done already: its first run could not close a row it takes, or something else moved it.
+  close_taken_rows
   ;;
 more)
   # Its first PR credited the item and closed its row; this one joins the lists, in step. Read
