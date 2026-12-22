@@ -109,24 +109,27 @@ _test_pick_trace_read() { pick_core trace-read "$1" "$2" || printf 'W\tagent-cor
 # and 6 MB so, about 4 s either way).
 _TEST_PICK_TRACE_INERT_RE='\.(png|jpe?g|gif|webp|ico|ttf|otf|woff2?|wav|mp3|ogg|pdf|pb)$'
 _test_pick_trace_since() {
-  local tools=${_TEST_PICK_TRACE_RE#*\(} list diff paths=()
+  local tools=${_TEST_PICK_TRACE_RE#*\(} list diff added paths=()
   tools=${tools%%\)*}
   list=$(git -C "$_TEST_PICK_REPO" -c core.quotePath=false diff --name-only --no-renames "$1" "$2") || return 1
   mapfile -t paths < <(grep -vE -e "$_TEST_PICK_TRACE_RE" -e '^tests/(unit|integ)/.*\.(bats|bash)$' -e "$_TEST_PICK_TRACE_INERT_RE" <<<"$list" | grep . || true)
   [ ${#paths[@]} -gt 0 ] || return 0
   diff=$(git -C "$_TEST_PICK_REPO" --literal-pathspecs -c core.quotePath=false diff -U0 --no-color --no-ext-diff --no-renames "$1" "$2" -- "${paths[@]}") || return 1
+  # Each added line as `<file>\t<line>`, its comment dropped (uncomment; a line of only `//` text here).
+  added=$(awk '
+    /^\+\+\+ / { f = substr($0, 5); f = f ~ /^b\// ? substr(f, 3) : ""; next }
+    /^\+/ && f != "" && !/^\+[[:space:]]*\/\// { print f "\t" substr($0, 2) }' <<<"$diff" | uncomment) || return 1
   PICK_NAMES=$3$'\n'${tools//|/$'\n'} PICK_CONF="[.]config/($tools)([^A-Za-z0-9_-]|\$)" awk '
     BEGIN { n = split(ENVIRON["PICK_NAMES"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") N[a[i]] }
-    /^\+\+\+ / { f = substr($0, 5); f = f ~ /^b\// ? substr(f, 3) : ""; next }
-    /^\+/ && f != "" && !(f in out) {
-      s = substr($0, 2)
-      if (s ~ /^[[:space:]]*(#+([[:space:]]|$)|\/\/)/) next
+    { i = index($0, "\t"); f = substr($0, 1, i - 1) }
+    f != "" && !(f in out) {
+      s = substr($0, i + 1)
       gsub(ENVIRON["PICK_CONF"], " ", s)
       while (match(s, /[A-Za-z0-9_:.-]+/)) {
         t = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH)
         if (t in N) { out[f]; print f; break }
       }
-    }' <<<"$diff"
+    }' <<<"$added"
 }
 
 # test_pick_trace <changed paths> <map>: what the trace map says of the change, for pick.sh. Each

@@ -375,7 +375,7 @@ fix_map() {
   BATS_TEST_FILENAME="$FIX/tests/unit/wrap.bats" PICK_TRACE_ROOT=$FIX PICK_TRACE_DIR=$TRACE \
     BASH_ENV="$FIX/tests/helpers/fn-trace/hook.bash" "$FIX/.local/bin/wrap"
   fix_map >"$BATS_TEST_TMPDIR/map"
-  printf '  # fleet-dispatch reads it\ncat "$HOME/.config/fleet-dispatch/classes.json"\n' >>"$FIX/.local/bin/wrap"
+  printf '  # fleet-dispatch reads it\ntrue  # as fleet-dispatch does\ncat "$HOME/.config/fleet-dispatch/classes.json"\n' >>"$FIX/.local/bin/wrap"
   fix_commit after-trace
   sed -i 's/echo land/echo landed/' "$FIX/.local/src/fleet-dispatch/lib/start.sh"
   fix_commit land
