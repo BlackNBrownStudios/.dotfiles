@@ -1218,6 +1218,22 @@ hold() {
   run on a
   assert_success
   [ -s "$FLEET_DISPATCH_DIR/.wake" ] || fail "the lease holder's pull of a closed (moved) item wrote no wake"
+  # A start or pull the worker's queue asked for (ar-11080): its file, never the temp one it is renamed from.
+  rm -f "$FLEET_DISPATCH_DIR/.wake"
+  mkdir -p "$SANDBOX/b/queue/events"
+  printf 'start\tone\n' > "$SANDBOX/b/queue/events/one.start"; : > "$SANDBOX/b/queue/events/.two.start"
+  run on b
+  run on a
+  assert_success
+  [ -s "$FLEET_DISPATCH_DIR/.wake" ] || fail "the lease holder's pull of an event wrote no wake"
+  [ -e "$SANDBOX/a/queue/events/one.start" ] || fail "the pull did not bring the event in"
+  [ ! -e "$SANDBOX/a/queue/events/.two.start" ] || fail "a half-written event was shared"
+  # Dispatch taking it is no wake of its own.
+  rm -f "$FLEET_DISPATCH_DIR/.wake" "$SANDBOX/a/queue/events/one.start"
+  run on a
+  run on b
+  [ ! -e "$SANDBOX/b/queue/events/one.start" ] || fail "a taken event came back"
+  [ ! -e "$FLEET_DISPATCH_DIR/.wake" ] || fail "taking an event wrote a wake"
 }
 
 @test "a sync keeps the machine-local dispatch files out of the shared store (dispatch-event-wake)" {

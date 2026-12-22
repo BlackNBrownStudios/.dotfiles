@@ -1,15 +1,12 @@
 #!/usr/bin/env python3
 """The parts of a recorded Claude request: what each request a transcript recorded (api-request,
 api-request-shape, api-request-blob lines) loaded, in chars per part (system prompt, tool schemas,
-CLAUDE.md files, listings, prompt). agent-usage-burn.py sums them over a window; run as a script on one
-transcript it prints that session's first request, which `agent-usage session` shows.
-
-usage: agent_usage_requests.py <transcript>"""
+CLAUDE.md files, listings, prompt). agent-usage-burn.py sums them over a window; one session's first
+request is fleet's `src/usage/requests.rs`, and tests/unit/agent_usage.bats holds both to one fixture."""
 import json
 import os
 import re
 import statistics
-import sys
 from collections import Counter, defaultdict
 
 
@@ -165,38 +162,3 @@ class Requests:
             return None
         sp, tools = self.shapes[r["shape"]]
         return sp + r["parts"], tools
-
-
-def first_request(path):
-    """The first recorded request of one transcript: {"parts": {part: chars}, "tools": n}, or None when it
-    recorded none. `agent-usage session` shows it, so a launch's loaded text (a canary context condition,
-    a trim) is read back from what the session actually sent. The whole file is read first, since a
-    request's shape line may come after it."""
-    reqs, first = Requests(), None
-    try:
-        fh = open(path, errors="ignore")
-    except OSError:
-        return None
-    with fh:
-        for line in fh:
-            if '"api-request' not in line:  # parse the request lines only: a transcript is mostly turns
-                continue
-            try:
-                d = json.loads(line)
-            except ValueError:
-                continue
-            if d.get("type") in ("api-request-shape", "api-request-blob", "api-request"):
-                reqs.line(d)
-                if first is None and d.get("type") == "api-request" and d.get("id") in reqs.reqs:
-                    first = d["id"]  # the first one whose parts are known: a resume's first builds on the file before
-    got = reqs.parts(first) if first else None
-    if got is None:
-        return None
-    parts, tools = got
-    return {"parts": dict(sorted(((k, v) for k, v in parts.items() if v), key=lambda kv: -kv[1])), "tools": len(tools)}
-
-
-if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("usage: agent_usage_requests.py <transcript>")
-    print(json.dumps(first_request(sys.argv[1])))

@@ -5,31 +5,30 @@
 
 load 'common'
 
-@test "an ok close pulls the rows gated on its row through fleet-dispatch pull-after; a failed close and a rowless item pull nothing; AGENT_QUEUE_START=0 still pulls, which queues and starts none" {
+@test "an ok close asks for a pull of the rows gated on its row; a failed close and a rowless item ask for nothing; AGENT_QUEUE_START=0 still asks, for a pull that queues and starts none" {
   story_notes
-  # The rows after it are pulled through fleet-dispatch, which runs the admission and room checks.
   "$AQ" add --project level --running --slug ph1 "phase 1" >/dev/null
   run "$AQ" move ph1 done --status ok
   assert_success
-  assert_called 'fleet-dispatch pull-after lv-9'
-  : > "$NOTES_FIXTURE/calls.log"
+  assert_equal "$(asked)" 'pull lv-9'
+  served
   # NEGATIVE CONTROLS: a failed close and an item with no row pull nothing.
   "$AQ" add --project level --running --slug f1 "fails" >/dev/null
   "$AQ" move f1 done --status failed >/dev/null
   "$AQ" add --project game --running --slug g1 "no row" >/dev/null
   "$AQ" move g1 done --status ok >/dev/null
-  assert_not_called 'pull-after'
+  assert_equal "$(asked)" ''
   # The shepherd's idle close (AGENT_QUEUE_START=0) pulls too: its chain's next phase waited 10h on a pass
-  # when it did not (2026-11-21, ar-4357); it passes --queue-only, so pull-after starts none.
+  # when it did not (2026-11-21, ar-4357); its event says queue-only, so the pull starts none.
   AGENT_QUEUE_START=0 "$AQ" add --project level --running --slug z1 "parent" >/dev/null
   AGENT_QUEUE_START=0 "$AQ" move z1 done --status ok >/dev/null
-  assert_called 'fleet-dispatch pull-after --queue-only lv-11'   # ph1 lv-9, f1 lv-10: the stub mints a new id a row
-  : > "$NOTES_FIXTURE/calls.log"
-  # A pull that fails leaves the rows to the next pass, and the close stands.
+  assert_equal "$(asked)" 'pull lv-11 queue-only'   # ph1 lv-9, f1 lv-10: the stub mints a new id a row
+  rm -r "$AGENT_QUEUE_DIR/events"; : > "$AGENT_QUEUE_DIR/events"   # no dir, so no event can be written
+  # A pull that cannot be asked for leaves the rows to the next pass, and the close stands.
   "$AQ" add --project level --running --slug x1 "parent" >/dev/null
-  FD_EXIT=1 run "$AQ" move x1 done --status ok
+  run "$AQ" move x1 done --status ok
   assert_success
-  assert_output --partial 'the rows after lv-12 were not pulled now, so the next dispatch pass promotes them'
+  assert_output --partial 'the rows after lv-12 were not asked for now, so the next dispatch pass promotes them'
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-x1.md)" status)" = ok ]
 }
 
@@ -48,7 +47,7 @@ load 'common'
   assert_success
   [ -e "$AGENT_QUEUE_DIR/queued/20261116-105746-my-plan-p3.md" ]
   [ -z "$(ls "$AGENT_QUEUE_DIR"/done/*/*-my-plan-p3.md 2>/dev/null)" ]
-  assert_not_called 'start --item my-plan-p3'
+  refute_asked 'my-plan-p3'
 }
 
 @test "add --plan --after takes an open board row id as add does, and refuses an id no row or item has (ar-8388)" {
@@ -75,7 +74,7 @@ load 'common'
   assert_line --index 4 --regexp '^would queue my-plan-p6	phases 6	after my-plan-p4$'
   [ "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" -eq 1 ]
   AGENT_QUEUE_START=0 "$AQ" move base done --status ok >/dev/null
-  : > "$NOTES_FIXTURE/calls.log"   # the close's own pull-after is not the add's
+  served; : > "$NOTES_FIXTURE/calls.log"   # the close's own pull is not the add's
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --after base --priority high --tags ui
   assert_success
   # P2 can start, so it alone is queued; each phase whose line names another is its own board row, gated #after/ the row it waits on.
@@ -108,7 +107,7 @@ load 'common'
   grep -qF "check: the plan's Phases checklist ticks phases 4 and 5 with the PR that landed them, and its checks ran green --origin plan -- Fourth thing." "$NOTES_FIXTURE/calls.log"
   grep -qxF "goal: Sixth thing, merged as the plan lays out" "$NOTES_FIXTURE/calls.log"
   grep -qF "check: the plan's Phases checklist ticks phase 6 with the PR that landed it, and its checks ran green --origin plan -- Sixth thing (P6, A plan)" "$NOTES_FIXTURE/calls.log"
-  ! grep -qs "fleet-dispatch" "$NOTES_FIXTURE/calls.log"
+  assert_equal "$(asked)" ''
 }
 
 @test "add --plan --keep: the kept phase is written running and never started, the rest queue behind it, and a second add or an item carrying a phase files it once (ar-8289)" {
@@ -116,10 +115,10 @@ load 'common'
   plan_fixture
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --keep 3
   assert_failure
-  assert_output --partial "--keep 3: it is not the first open phase"
+  assert_output --partial "--keep 3: it is not the first phase the chain of $SANDBOX/my-plan.md starts (phase 2 is)"
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --keep 4
   assert_failure
-  assert_output --partial "--keep 4: it is not the first open phase"
+  assert_output --partial "--keep 4: it is not the first phase the chain of $SANDBOX/my-plan.md starts (phase 2 is)"
   [ "$(ls "$AGENT_QUEUE_DIR/queued" "$AGENT_QUEUE_DIR/running" 2>/dev/null | grep -c md)" -eq 0 ]
   run "$AQ" add --project level --keep 2 "one task"
   assert_failure
@@ -134,7 +133,7 @@ load 'common'
   [ "$(field "$f" row)" = level:lv-1 ]
   assert_line "held my-plan-p4 -> level:lv-2 (#after/lv-1)"
   [ "$(ls "$AGENT_QUEUE_DIR"/*/*my-plan-p2.md | wc -l)" -eq 1 ]
-  ! grep -qs "fleet-dispatch" "$NOTES_FIXTURE/calls.log"
+  assert_equal "$(asked)" ''
   # Approved again: the chain is whole (P2's item, the gated rows of the rest on the board), nothing is filed twice.
   jq -n --arg p "$SANDBOX/my-plan.md" '{rows: [
     {project: "level", owner: "agent", id: "lv-2", state: "open", tags: ["after/lv-1"], details: ["Phases 4 and 5 of the plan \($p): Fourth thing; Fifth thing."]},
@@ -232,7 +231,7 @@ load 'common'
   assert_output --partial 'never proposed'
   # A dry run posts no ask. A real one posts one approval ask whose approve runs plan-epic-answer, and a
   # second add finds it pending and posts none (2026-11-30: such a plan was parked in improvements.md).
-  printf '#!/usr/bin/env bash\necho "$*" >> "%s/ask.log"\n[ "$1" = list ] && { [ -s "%s/ask.pending" ] && cat "%s/ask.pending"; exit 0; }\necho AbC123\n' "$SANDBOX" "$SANDBOX" "$SANDBOX" > "$SANDBOX/ask-stub"
+  printf '#!/usr/bin/env bash\necho "$*" >> "%s/ask.log"\necho AbC123\n' "$SANDBOX" > "$SANDBOX/ask-stub"
   chmod +x "$SANDBOX/ask-stub"
   export AGENT_ASK="$SANDBOX/ask-stub"
   [ ! -e "$SANDBOX/ask.log" ]
@@ -241,7 +240,8 @@ load 'common'
   assert_output --partial 'ask AbC123 asks the human to approve it'
   grep -q -- "post --project level --kind approval" "$SANDBOX/ask.log"
   grep -qF -- "--resume run: plan-epic-answer $SANDBOX/my-plan.md level" "$SANDBOX/ask.log"
-  printf 'XyZ789\tlevel\t\tanswered\tapproval\tApprove?\ta|b\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\trun: plan-epic-answer %s level\n' "$SANDBOX/my-plan.md" > "$SANDBOX/ask.pending"
+  export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/level"
+  printf 'id: XyZ789\nstatus: answered\nkind: approval\nresume: run: plan-epic-answer %s level\nquestion: Approve?\n' "$SANDBOX/my-plan.md" > "$AGENT_ASK_ROOT/level/XyZ789.md"
   : > "$SANDBOX/ask.log"
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level
   assert_output --partial 'ask XyZ789 asks the human'
@@ -331,11 +331,29 @@ EOF
     assert_failure
     assert_output "agent-queue: --plan $SANDBOX/bad.md: could not read its Phases checklist: phase 3: $2"
   }
-  bad "Three (after 3; needs three)" "(after 3) names no earlier phase"
+  bad "Three (after 3; needs three)" "(after 3) names the phase itself"
+  bad "Three (after 9; needs nine)" "(after 9) names no phase of the checklist"
   bad "Three (after 1; needs one)" "(after 1) waits on a deferred phase; undefer it or drop the marker"
   bad "Three (independent) (after 2; needs two)" "(independent) and (after 2) contradict"
   bad "Three (with 2) (independent)" "a (with 2) line takes the wait of phase 2's item; mark that line"
   [ "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" -eq 5 ]
+}
+
+@test "add --plan: (after N) may name a phase lower in the checklist; that phase is queued first (ar-10699)" {
+  story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
+  cat > "$SANDBOX/later.md" <<'EOF'
+## Phases
+
+- [ ] P94 Core port (after 114, 167; needs plan.sh gone)
+- [x] P167 Settle verbs
+- [ ] P114 Add plan native
+EOF
+  "$AQ" add --project level --slug base "the work before the plan" >/dev/null
+  run "$AQ" add --plan "$SANDBOX/later.md" --project level --after base --dry-run
+  assert_success
+  assert_line --index 0 --regexp '^would queue later-p114	phases 114	after base$'
+  assert_line --index 2 --regexp '^would queue later-p94	phases 94	after later-p114$'
+  refute_output --partial 'could not read its Phases checklist'
 }
 
 @test "add --plan: a phase that takes a row is ranked by it, the higher of the plan's priority and the row's" {
@@ -733,12 +751,12 @@ EOF
   run "$AQ" add --plan "$SANDBOX/pp.md" --project level --from human --priority high --dry-run
   assert_success
   assert_output --partial "kept pp-p1, queued by an earlier add of"
-  assert_not_called 'fleet-dispatch start'
+  refute_asked start
   [ "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" -eq 2 ]
   # NEGATIVE CONTROL: the same add without --dry-run still starts the kept phase
   run "$AQ" add --plan "$SANDBOX/pp.md" --project level --from human --priority high
   assert_success
-  assert_called 'fleet-dispatch start --item pp-p1'
+  assert_asked 'start pp-p1'
 }
 
 # ar-2922: the add took the lock once per phase and gave up on the first busy one, so one busy queue left P1 only.

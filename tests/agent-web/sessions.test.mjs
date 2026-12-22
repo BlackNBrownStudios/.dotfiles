@@ -31,7 +31,7 @@ const ctx = vm.createContext({
   fetch: async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => [] }),
   localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "waiting.js", "watch.js", "actions.js", "shepherd.js", "sessions.js", "reports.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "waiting.js", "watch.js", "actions.js", "shepherd.js", "lanes.js", "sessions.js", "reports.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
 const agent = (target, o) => ({ target, session: target + "-id", status: "idle", summary: { text: "" }, project: "dotfiles", ...o });
 const state = (target, bucket, o) => ({ target, session_id: target + "-id", bucket, topic: `task of ${target}`, idle_min: 5, ...o });
@@ -54,11 +54,11 @@ const row = (key, o) => ({ key, bucket: "WORKING", project: "dotfiles", activity
 const ROWS = [
   row("hub/b:1", { bucket: "NEEDS", pr: "12", pr_state: "open", ci: "PASS", phases_done: 2, phases_total: 4, cost_usd: 1.2, runs_on: "local", agent: { target: "hub/b:1", session: "hub/b:1-id", attached: false, parked: true } }),
   row("lab/x:1", { bucket: "STALLED", idle_min: 1980, runs_on: "razer-laptop" }),
-  row("ucp-394", { bucket: "DONE", target: "", session_id: "s9", item: "ucp-394", pr: "1915", pr_state: "merged", ended: "ended", idle_min: null, source: "queue", harness: "codex", close: "now" }),
+  row("ucp-394", { bucket: "DONE", target: "", session_id: "s9", item: "ucp-394", pr: "1915", pr_state: "merged", ended: "ended", idle_min: null, source: "queue", harness: "codex", model: "sol", close: "now" }),
 ];
 const TABLE = { q: "", state: "", shown: 3, total: 3, facets: [{ key: "project", clear: "", on: [], values: [{ q: "project:dotfiles", value: "dotfiles", n: 3, pct: 50, on: false }] }],
   states: [{ name: "live", n: 2 }, { name: "running", n: 0 }, { name: "needs you", n: 1, tone: "bad" }, { name: "stalled", n: 1, tone: "warn" }, { name: "ended today", n: 1, tone: "ok", means: note("ended today") }, { name: "all", n: 3 }],
-  columns: ["bucket", "project", "task", "by", "pr", "phases", "idle", "ctx", "acct", "harness", "close", "item", "source", "session", "machine"].map((key) => ({ key, sort: "", next_sort: key, next_dir: "asc" })) };
+  columns: ["bucket", "project", "task", "by", "pr", "phases", "idle", "ctx", "acct", "harness", "model", "close", "item", "source", "session", "machine"].map((key) => ({ key, sort: "", next_sort: key, next_dir: "asc" })) };
 const CAP = { parts: [{ text: { role: "note", text: "38 live: 14 hand, 18 dispatched (0/40 run units, 3 per pass), 6 other" }, warn: false, quiet: true, action: null, confirm: { role: "note", text: "" } },
   { text: { role: "note", text: "dispatch on, next 13:01" }, warn: false, quiet: true, action: null, confirm: { role: "note", text: "" } },
   { text: { role: "note", text: "shepherd timer stopped" }, warn: true, quiet: false, action: "runners-reload", confirm: { role: "note", text: "Reload the runners?" } }], live: 38, unlinked: 21, errors: ["fleet-dispatch headroom: exit 1"] };
@@ -252,7 +252,7 @@ test("the table is the server's rows in its order, with the state chips and the 
   assert.doesNotMatch(html, /\$1\.20|title="sort by cost"/, "the per-session cost is Costs Spend's, not a column here");
   assert.match(html, /title="sort by harness">harness<\/button>/, "the harness is a column");
   assert.match(html, /title="sort by close">close<\/button>/, "the close verdict is a column");
-  assert.match(html, /<td>a<\/td><td>codex<\/td><td>now<\/td><td class="muted">-<\/td><\/tr>/, "each row names its harness after its account, then its close verdict, and a queue row no machine");
+  assert.match(html, /<td>a<\/td><td>codex<\/td><td>sol<\/td><td>now<\/td><td class="muted">-<\/td><\/tr>/, "each row names its harness after its account, then its model, its close verdict, and a queue row no machine");
   assert.match(html, /title="sort by machine">machine<\/button>/, "the machine is a column (ar-3321)");
   assert.match(html, /<td class="muted">razer-laptop<\/td><\/tr>/, "a worker's session names its machine");
   assert.doesNotMatch(html, /data-tsort="(item|source)"/, "item and source are search keys, not columns");

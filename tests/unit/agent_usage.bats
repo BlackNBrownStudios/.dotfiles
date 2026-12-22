@@ -168,6 +168,22 @@ STUB
   assert_equal "$found" 'no models'
 }
 
+@test "rows into a reader that leaves early exits 0 with nothing on stderr" {
+  # More than a pipe holds (64 KiB), so the write meets the closed pipe.
+  local i; for i in $(seq 1500); do printf '{"session_id":"p%s","updated":%s,"title":"%060d"}\n' "$i" "$i" 0; done > "$REG/sessions.jsonl"
+  run bash -c '{ "$AU" rows demo; echo "rc $?" >&2; } 2>"$0" | head -1 >/dev/null; cat "$0"' "$SANDBOX/err"
+  assert_output 'rc 0'
+}
+
+@test "backfill: a row with no figures is filled from its transcript, one nobody recorded is left as it is" {
+  printf '%s\n' '{"session_id":"dedupe","n":1}' '{"session_id":"gone","n":2}' > "$REG/sessions.jsonl"
+  run "$AU" backfill demo
+  assert_success
+  assert_output 'agent-usage: backfilled 1 session(s)'
+  assert_equal "$(jq -c '[.session_id, .n, .cost_usd, .usage_partial, .tokens.total, .models]' "$REG/sessions.jsonl")" \
+    "$(printf '%s\n' '["dedupe",1,null,true,1010,["m1"]]' '["gone",2,null,null,null,null]')"
+}
+
 @test "a null cost is flagged so a caller can render it as unknown" {
   assert_equal "$("$AU" rows demo --since 0 | awk -F'\t' '$1=="s2"{print $5}')" '1'
   assert_equal "$("$AU" rows demo --since 0 | awk -F'\t' '$1=="s1"{print $5}')" '0'
@@ -941,14 +957,11 @@ turn() {
   assert_line --regexp '^unreadable: no CC_PROM_URL'
 }
 
-@test "export check: a failed live read (agent-core missing its live verbs) exits 2 unreadable, never 'no queue session'" {
-  qproc 101 aaa-1 7200 ar-1
-  # A copy of agent-usage beside an agent-core that predates the live verbs (it exits 64 on an unknown group).
-  mkdir -p "$SANDBOX/old/bin"; cp "$AU" "$SANDBOX/old/bin/agent-usage"; ln -s "$REPO_ROOT/.local/lib" "$SANDBOX/old/lib"
-  printf '#!/usr/bin/env bash\necho "unknown group live" >&2; exit 64\n' > "$SANDBOX/old/bin/agent-core"; chmod +x "$SANDBOX/old/bin/agent-core"
-  AGENT_USAGE_PROC="$SANDBOX/proc" run "$SANDBOX/old/bin/agent-usage" export check
+@test "export check: an unlistable live registry exits 2 unreadable, never 'no queue session'" {
+  printf 'not a directory\n' > "$SANDBOX/not-a-home"
+  HOME="$SANDBOX/not-a-home" AGENT_USAGE_PROC="$SANDBOX/proc" run "$AU" export check
   assert_failure 2
-  assert_line 'unreadable: agent-core live files failed (rc 64), so the running sessions are unknown'
+  assert_line --regexp '^unreadable: live session read failed .*so the running sessions are unknown$'
   refute_output --partial 'no queue session'
 }
 

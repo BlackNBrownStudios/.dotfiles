@@ -576,7 +576,10 @@ fn narrowed(d: &Value, p: &str, brief: &str) -> Option<String> {
                 .any(|k| l.starts_with(k) && hand(k))
         })
         .collect();
-    let re = Ere::new("(^|[[:space:]])Phases? [0-9]+( and [0-9]+)* of the plan ");
+    let re = Ere::new(&format!(
+        "(^|[[:space:]]){}",
+        crate::planlinks::PHASE_SENTENCE
+    ));
     let mut hit = false;
     let mut out = Vec::new();
     for l in &lines {

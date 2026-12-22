@@ -12,6 +12,12 @@ use crate::call::{front, Call};
 
 mod bash_fns;
 
+// The walk reads the verdicts through the dispatch conf, which only the fronts carry.
+#[cfg(feature = "front")]
+use super::candidates::OPS as WALK_OPS;
+#[cfg(not(feature = "front"))]
+const WALK_OPS: &super::op::Ops = &[];
+
 fn dispatch(c: &Call) -> Result<i32, String> {
     crate::links_rules::op(c)
         .or_else(|| route(c, super::launch::OPS))
@@ -28,6 +34,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         .or_else(|| route(c, super::rowfacts::OPS))
         .or_else(|| route(c, super::walk::OPS))
         .or_else(|| route(c, super::rank::OPS))
+        .or_else(|| route(c, WALK_OPS))
         .or_else(|| route(c, super::walkload::OPS))
         .or_else(|| route(c, super::pace::OPS))
         .or_else(|| route(c, super::ladder::OPS))
@@ -35,7 +42,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         .or_else(|| route(c, super::records::OPS))
         .or_else(|| route(c, super::active::OPS))
         .or_else(|| route(c, super::lost::OPS))
-        .or_else(|| route(c, super::kick::OPS))
+        .or_else(|| route(c, super::locks::OPS))
         .or_else(|| route(c, super::status::OPS))
         .or_else(|| route(c, super::reads::OPS))
         .or_else(|| route(c, crate::dispatch::validate::OPS))

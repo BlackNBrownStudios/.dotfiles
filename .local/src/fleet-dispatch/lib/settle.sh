@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-dispatch lib/settle.sh: Reaps items whose session is gone and settles each item and its board row by its end, PR and asks (reap, row-tries).
+# fleet-dispatch lib/settle.sh: Reaps items whose session is gone and settles each item and its board row by its end, PR and asks (reap).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # item_sessions -> one line per running or review queue item, its fields split by
@@ -230,7 +230,7 @@ reap_stuck() {
 reap_unstuck() { [ ! -e "$DIR/stuck/$1" ] || rm -f "$DIR/stuck/$1"; }
 
 # reap_move <slug> <state> [move flags...] -- reap's `agent-queue move`, its item-moved event written by REAP_BY
-# (AGENT_QUEUE_BY), the one writer hour_events counts as a reap move: a move by any other step of a
+# (AGENT_QUEUE_BY), the one writer stats counts (stats.rs) as a reap move: a move by any other step of a
 # fleet-dispatch runner, or by a reap a session ran by hand, read as reap's or as none (#4915 review, ar-10092).
 REAP_BY=fleet-dispatch-reap
 reap_move() { local -x AGENT_QUEUE_BY=$REAP_BY; agent-queue move "$@"; }
@@ -256,7 +256,7 @@ reap_close_ok() {
   if [ "$4" = review ] && watch_wait "$1" && read -r held _f <"$DIR/stuck/$1" && agent-queue store watch-close-held --epoch "$held" <<<"$2"; then
     rc=6
   else
-    RED_CAUSES_FILE=$(reap_red_causes "$2") SENTINEL_LOCK_WAIT=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S} reap_move "$1" "done" --status ok --if "$4" --why "reaped: ${5//$'\n'/ }" >/dev/null 2>&1 || rc=$?
+    RED_CAUSES_FILE=$(reap_red_causes "$2") SENTINEL_LOCK_WAIT=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S} reap_move "$1" "done" --status ok --tick --if "$4" --why "reaped: ${5//$'\n'/ }" >/dev/null 2>&1 || rc=$?
   fi
   [ "$rc" != 0 ] || { reap_unstuck "$1"; merge_ask_drop "$2" "queue item $1 closed: $5"; return 0; }
   if [ "$rc" = "$EX_TEMPFAIL" ]; then

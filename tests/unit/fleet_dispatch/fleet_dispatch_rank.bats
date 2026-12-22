@@ -181,7 +181,7 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
 }
 
 @test "lock_holders: an item with a PR open holds the PR's files, read once for the cache lifetime; an unreadable list holds nothing (ar-10415)" {
-  so_gh_pr_files() { printf '%s\n' "$1 $2" >> "$SANDBOX/prfiles.calls"; case $2 in 4) printf 'lib/a.sh\nlib/Z.sh\n' ;; *) return 1 ;; esac; }
+  stub_pr_files "echo \"\$1 \$2\" >> '$SANDBOX/prfiles.calls'; case \$2 in 4) printf 'lib/a.sh\nlib/Z.sh\n' ;; *) exit 1 ;; esac"
   started_item prlive '' '' '' '' running agent-runtime
   sed -i '/^---$/i open_pr: o/x#4' "$AGENT_QUEUE_DIR"/running/*-prlive.md
   started_item prbad '' '' '' '' running agent-runtime
@@ -194,7 +194,8 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
 }
 
 @test "runnable: a PR whose file list is past the 128 KB argv cap still lists the queue, and a failed read fails next_items (2026-12-18)" {
-  so_gh_pr_files() { local i; for i in $(seq 1 2000); do printf 'Assets/Game/Some/Deep/Unity/Folder/Path/file_%05d_long_enough_name_to_pass_the_cap.cs\n' "$i"; done; }
+  # shellcheck disable=SC2016 # the stub's own $i
+  stub_pr_files 'for i in $(seq 1 2000); do printf "Assets/Game/Some/Deep/Unity/Folder/Path/file_%05d_long_enough_name_to_pass_the_cap.cs\n" "$i"; done'
   started_item big '' '' '' '' running agent-runtime
   sed -i '/^---$/i open_pr: o/x#4' "$AGENT_QUEUE_DIR"/running/*-big.md
   task_item free '' queued agent-runtime 'edit lib/free.sh'
@@ -206,7 +207,7 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_equal "$(jq -r .slug <<<"$output")" 'free'
   run runnable_held
   assert_equal "$(jq -r '"\(.slug) \(.held.by)"' <<<"$output")" 'clash big'
-  lock_holders() { return 1; }
+  active_items() { return 1; }
   run next_items
   assert_failure
   assert_output --partial 'lock_holders could not read'
@@ -268,7 +269,8 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
 }
 
 # pr_files_stub -- every PR lists one file of its own, src/<repo>_<N>.c, so the item holding it is the one a test names.
-pr_files_stub() { so_gh_pr_files() { printf 'src/%s_%s.c\n' "${1#*/}" "$2"; }; }
+# shellcheck disable=SC2016 # the stub's own arguments
+pr_files_stub() { stub_pr_files 'printf "src/%s_%s.c\n" "${1#*/}" "$2"'; }
 holders() { lock_holders | cut -f1 | sort -u | paste -sd' '; }
 
 @test "lock_holders: a red item reap holds in review for its watch, every PR merged, holds nothing; any other still does (ar-8064)" {
@@ -594,23 +596,6 @@ game low: fleet, #low, beta, 4d old"
   run dispatch_store rank-fields --today 2026-11-05 <<<'{"text":"a"}
 not json'
   assert_failure
-}
-
-@test "candidate-rows: one record of each mode becomes the candidate object, and a record cut short is named and left out" {
-  rec() { local IFS=$'\x1f'; printf '%s\x1e' "$*"; }
-  run dispatch_store candidate-rows --mode open --profile bnb --project game --stage beta --repo /r/game --today 2026-11-05 --active false \
-    <<<"$(rec k1 '- [ ] plain #c1001' '"d"' sg 0 0 ln 1 high 2 fleet 1 1 1 0 '' fix 0 0 M '' 7000000 '' '' '' agent '')"
-  assert_success
-  assert_equal "$(jq -r '"\(.key) \(.project) \(.prio) \(.worker) \(.due) \(.why)"' <<<"$output")" 'k1 game 1 fleet 3 fleet, #high, beta, 35d old'
-  run dispatch_store candidate-rows --mode t3 --profile bnb --project game --stage beta --repo /r/game --observer '#kpi/' \
-    <<<"$(rec k2 '- [ ] watch #kpi/x' '"d"' sg 0 '#kpi/x watch' ln 1 high 4 M 1 7000000 1 0 '' '' '')"
-  assert_success
-  assert_equal "$(jq -r '"\(.key) \(.tier) \(.rank) \(.order)"' <<<"$output")" 'k2 3 0 4'
-  run dispatch_store candidate-rows --mode t3 --profile bnb --project game --stage beta --repo /r/game --observer '[' <<<"$(rec k3 a)"
-  assert_failure
-  run dispatch_store candidate-rows --mode t3 --profile bnb --project game --stage beta --repo /r/game --observer 'x' <<<"$(rec k3 a)"
-  assert_success
-  assert_output --partial 'board row k3 left out'
 }
 
 @test "kinds: kinds.json names every notes-cli row type and no other, each with rank, entry, rung, exit and enabled, and none with stages or off" {

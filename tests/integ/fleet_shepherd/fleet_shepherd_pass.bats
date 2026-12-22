@@ -623,6 +623,22 @@ aged() {
   grep -qxF 'export MAX_CALLS_HOUR=8' "$FLEET_SHEPHERD_DIR/.pass.sh"
 }
 
+@test "the pass launcher carries the conf's MODEL, so agentctl-run in the pane starts the pass on it, every pass" {
+  doc "[$(row a STALLED false false)]"
+  MODEL=claude-opus-5-5 run "$SH" run
+  assert_success
+  assert_equal "$(grep '^export MODEL=' "$FLEET_SHEPHERD_DIR/.pass.sh")" 'export MODEL=claude-opus-5-5'
+  idle_pass; doc "[$(row b STALLED false false)]"
+  MODEL=claude-sonnet-5-5 run "$SH" run
+  assert_success
+  assert_equal "$(grep '^export MODEL=' "$FLEET_SHEPHERD_DIR/.pass.sh")" 'export MODEL=claude-sonnet-5-5'
+  # Negative control: a conf with no MODEL writes no export, never an empty one
+  idle_pass; doc "[$(row c STALLED false false)]"
+  MODEL='' run "$SH" run
+  assert_success
+  ! grep -q '^export MODEL=' "$FLEET_SHEPHERD_DIR/.pass.sh" || fail 'an empty MODEL was exported'
+}
+
 @test "the pass launcher carries the runner's live ssh agent, so a pass reaches a fleet worker whatever the hub session's environment holds" {
   doc "[$(row a STALLED false false)]"
   local sock="$BATS_TEST_TMPDIR/agent.sock"

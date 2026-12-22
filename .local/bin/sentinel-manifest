@@ -43,7 +43,8 @@ Verbs
                  and `lease: tools` on a command watch whose kubectl
                  names an admin context the fleet lanes lack (skipped on
                  a host with no tools-contexts file), and no loopback
-                 address in a `lease: tools` command watch.
+                 address in a `lease: tools` command watch, and a
+                 `confirm_why:` beside a `confirm: 1`.
                  This is a LINT, deliberately not part of plain
                  `validate`: the loop runs `validate` on every pass and sends a
                  manifest that fails it to ERROR *and notifies*, so promoting a
@@ -103,6 +104,13 @@ it compiles, has a group and reads the same to fleet-triage as to YAML.
 `bookkeeping: true` marks a watch that tracks work posture (release links, pts bands, deploy drift),
 not the health of a running system. It is optional and false when absent; the Command Center caps such
 a watch at a warning. `validate` requires a boolean.
+
+`confirm: <n>` is how many probes in a row must agree before the watch changes state. Without it the loop
+takes 2 (watch-companion-loop confirm_held, the one home of that default): at 1, queue-starved,
+shepherd-stuck and provider-status paged on one bad pass 12 times in 72h and cleared on the next
+(ar-10734). `confirm: 1` is for a probe that would not read the same fault twice (a counter that grew
+since the last pass, a window shorter than two intervals) or that repeats the check itself, and
+`validate --strict` requires a `confirm_why:` that says which.
 
 `evidence_lines: <n>` is optional: how many lines of a tripped probe's output the loop keeps in
 `<watch>.out`, the evidence triage reads, in place of SENTINEL_OUT_LINES (40). A watch whose evidence is one
@@ -975,6 +983,17 @@ def loopback_errors(doc):
     ] if hosts else []
 
 
+def confirm_errors(doc):
+    """--strict only: a watch that trips on one probe says why (ar-10734)."""
+    confirm = scalar(doc.get("confirm"))
+    if not confirm.isdigit() or int(confirm) != 1 or scalar(doc.get("confirm_why")).strip():
+        return []
+    return [
+        "confirm: 1 pages on one bad pass and has no 'confirm_why'; drop it (the default "
+        "is 2), or say why a second probe would not read the same fault"
+    ]
+
+
 def cmd_validate(path, strict=False):
     try:
         doc = load(path)
@@ -986,7 +1005,7 @@ def cmd_validate(path, strict=False):
     if strict:
         errors.extend(legibility_errors(doc))
         errors.extend(expiry_errors(path, doc) + fault_errors(path, doc) + route_errors(path))
-        for check in (row_errors, pagination_errors, ledger_slug_errors, prom_series_errors, flows_name_errors, lease_errors, loopback_errors, where_host_errors):
+        for check in (row_errors, pagination_errors, ledger_slug_errors, prom_series_errors, flows_name_errors, lease_errors, loopback_errors, where_host_errors, confirm_errors):
             errors.extend(check(doc))
         if not system_shape_errors(doc):
             errors.extend(system_name_errors(doc))
@@ -1072,9 +1091,8 @@ def cmd_validate(path, strict=False):
         if level and level not in LEVELS:
             errors.append(f"{field} {level!r} is not one of {' '.join(LEVELS)} (~/.local/src/docs/priority.md)")
 
-    # How many consecutive probes must agree before a state change. The loop's
-    # `[ "$confirm" -gt 1 ] 2>/dev/null` reads anything non-numeric as 1, so a typo
-    # would quietly turn the debounce off.
+    # The loop's `[ "$confirm" -gt 1 ] 2>/dev/null` reads anything non-numeric as 1, so a
+    # typo would quietly turn the debounce off.
     confirm = scalar(doc.get("confirm"))
     if confirm and not (confirm.isdigit() and int(confirm) >= 1):
         errors.append(f"confirm {confirm!r} is not a whole number of probes (1 or more)")

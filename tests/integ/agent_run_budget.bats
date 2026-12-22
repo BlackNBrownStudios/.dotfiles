@@ -185,12 +185,6 @@ spent() {
 }
 
 # A call-kind runner's switch (agentctl disable <name>, the Settings page): lib/agent.sh agent_enabled_check.
-runner_row() {
-  jq '.settings += [{key: "runner.judge.ENABLED", type: "enum", values: ["yes", "no"], scope: "fleet", conf: "runner", label: "j", reader: "t", description: "t"}]' \
-    "$SETTINGS_REGISTRY" > "$SANDBOX/settings.json"
-  export SETTINGS_REGISTRY="$SANDBOX/settings.json" SETTINGS_OVERRIDES="$SANDBOX/overrides"
-}
-
 @test "a call whose conf says ENABLED=no is refused before the harness: exit 75, the switch named, no call recorded" {
   echo 'ENABLED=no' >> "$AGENTCTL_CONF_DIR/judge.conf"
   run "$RUN" --agent judge -p x
@@ -201,7 +195,7 @@ runner_row() {
 }
 
 @test "an override of runner.<name>.ENABLED switches a call off and ending it switches it back on, both ways round the conf" {
-  runner_row
+  export SETTINGS_OVERRIDES="$SANDBOX/overrides"
   "$REPO_ROOT/.local/bin/settings" set runner.judge.ENABLED no >/dev/null
   run "$RUN" --agent judge -p x
   assert_failure 75
@@ -218,7 +212,7 @@ runner_row() {
 }
 
 @test "a malformed ENABLED override row refuses the call, and explain still prints" {
-  runner_row
+  export SETTINGS_OVERRIDES="$SANDBOX/overrides"
   echo "runner.judge.ENABLED|maybe|1||hand" > "$SETTINGS_OVERRIDES"
   run "$RUN" --agent judge -p x
   assert_failure 75
