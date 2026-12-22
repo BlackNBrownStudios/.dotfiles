@@ -48,22 +48,6 @@ SW
   assert_output --partial "a dispatch.FIX_TRIES row in $SETTINGS_OVERRIDES"
 }
 
-@test "a live kinds.<kind>.enabled setting turns a kind off or on over kinds.json, for fill and row-state alike" {
-  export SETTINGS_OVERRIDES="$SANDBOX/overrides"
-  KINDS_LOADED=0
-  load_kinds
-  assert_equal "${KIND_ON[feat]}" true
-  assert_equal "${KIND_ON[design]}" false
-  printf 'kinds.feat.enabled|false|0||test\nkinds.design.enabled|true|0||test\n' > "$SETTINGS_OVERRIDES"
-  KINDS_LOADED=0
-  load_kinds
-  assert_equal "${KIND_ON[feat]}" false
-  assert_equal "${KIND_ON[design]}" true
-  assert_equal "$(agent-core settings json-overlay kinds "$DISPATCH_KINDS" | jq -c '[.feat.enabled, .design.enabled, .fix.enabled]')" '[false,true,true]'
-  # the file is the default and stays as it was
-  assert_equal "$(jq -c '[.feat.enabled, .design.enabled]' "$DISPATCH_KINDS")" '[true,false]'
-}
-
 @test "a worker's tier ceiling is its workers.json max_tier, capped at the unattended ceiling, and a file that is no object names no worker" {
   echo '{"fleet": {"max_tier": 3}, "board": {"max_tier": 2, "lane": "agent", "untagged": true}}' > "$DISPATCH_WORKERS"
   UNATTENDED_TIER_CEILING=3

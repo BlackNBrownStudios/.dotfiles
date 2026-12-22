@@ -15,6 +15,7 @@
 use super::add::{self, Setting};
 use super::addops::die;
 use super::close::{cancel_refusal, cancel_why, lane_note, row_refusal};
+use super::events::{self, Ask};
 use super::itemevent::{self, Event};
 use super::setverbs::{env, exclusive, find, transition, who};
 use super::{
@@ -794,7 +795,7 @@ pub fn move_(args: &[String]) -> i32 {
             Ok(rc) => return fatal(rc),
             Err(rc) => return rc,
         }
-        pull_after(&dest);
+        pull_after(s, &dest);
         0
     })
 }
@@ -842,28 +843,27 @@ fn settle_after(s: &Setting, slug: &str) {
     }
 }
 
-/// pull_after: an item that closed ok pulls the board rows gated #after/<its row> now (fleet-dispatch
-/// pull-after: promoted behind the same gates and room a pass checks, the urgent and high ones started), so a
-/// row that waits on this one (an add --after its row id, a phase kept on its row) takes the slot the closing
-/// session frees and waits for no dispatch pass; a phase queued as an item is released by its own after:
-/// instead. An item with no row has nothing waiting on it there. A failed pull leaves the rows for the next
-/// pass, which reads the row closed. AGENT_QUEUE_START=0 (the shepherd's idle close) still pulls:
-/// --queue-only queues the rows and starts none (2026-11-21: ar-4357 sat 10h behind ar-4356, which the
-/// shepherd closed with the pull skipped and a fleet cap kept a pass from filling it). Runs with the lock
-/// gone: fleet-dispatch adds through agent-queue.
-fn pull_after(dest: &Path) {
+/// An item that closed ok asks dispatch to pull the board rows gated #after/<its row> now (an event,
+/// events.rs; cmd_pull_after promotes them behind the same gates and room a pass checks and starts the urgent
+/// and high ones), so a row that waits on this one (an add --after its row id, a phase kept on its row) takes
+/// the slot the closing session frees and waits for no timed pass; a phase queued as an item is released by its
+/// own after: instead. An item with no row has nothing waiting on it there. AGENT_QUEUE_START=0 (the shepherd's
+/// idle close) still pulls, queueing the rows and starting none (2026-11-21: ar-4357 sat 10h behind ar-4356,
+/// which the shepherd closed with the pull skipped and a fleet cap kept a pass from filling it). Runs with the
+/// lock gone.
+fn pull_after(s: &Setting, dest: &Path) {
     let row = hold::item_row(&dest.to_string_lossy());
     if row.is_empty() {
         return;
     }
     let id = row.split_once(':').map_or(row.as_str(), |(_, id)| id);
-    let mut cmd = Command::new("fleet-dispatch");
-    cmd.arg("pull-after");
-    if !matches!(env("AGENT_QUEUE_START").as_str(), "" | "1") {
-        cmd.arg("--queue-only");
-    }
-    if !crate::status(cmd.arg(id)).is_ok_and(|st| st.success()) {
-        eprintln!("agent-queue: the rows after {id} were not pulled now, so the next dispatch pass promotes them");
+    let queue_only = !matches!(env("AGENT_QUEUE_START").as_str(), "" | "1");
+    let pull = Ask::Pull {
+        id: id.into(),
+        queue_only,
+    };
+    if events::ask(s, &pull).is_err() {
+        eprintln!("agent-queue: the rows after {id} were not asked for now, so the next dispatch pass promotes them");
     }
 }
 

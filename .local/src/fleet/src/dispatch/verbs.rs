@@ -1,14 +1,14 @@
 //! fleet-dispatch's native verbs. The front (bin/fleet-dispatch.rs) runs one after its skew check.
-//! The read verbs (P222: `verdicts`, `report`, `row-tries`, `item-tier` and `stopped`) live here:
-//! each loads the dispatch conf (conf.rs), reads the files its bash did, and prints what reads.rs
+//! The read verbs (P222: `verdicts`, `report`, `item-tier` and `stopped`) live here:
+//! each loads the dispatch conf (dispatch_conf.rs), reads the files its bash did, and prints what reads.rs
 //! computes. adopt-prs and validate (adopt.rs, validate.rs) load what their bash did from the same
 //! conf; kit and hosts are P221's (worker.rs, hosts.rs); stats
-//! and covered are P256's (stats.rs, covered.rs); the ladder verbs are P220's (ladder.rs,
+//! and covered are P256's (stats.rs, covered.rs); serve-events is events.rs; the ladder verbs are P220's (ladder.rs,
 //! canary.rs, runend.rs, rollup_pass.rs, direct.rs).
 
 use super::reads;
 use crate::call::say;
-use crate::dispatch_conf::{Conf, EX_CONFIG};
+use crate::dispatch_conf::{verdicts_file, Conf, EX_CONFIG};
 use crate::front::Verb;
 use crate::json;
 use std::path::{Path, PathBuf};
@@ -21,7 +21,6 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("report", |_| {
         lines(latest(None).and_then(|r| Ok(reads::report_lines(&r, &sig()?))))
     }),
-    ("row-tries", row_tries),
     ("item-tier", item_tier),
     ("stopped", stopped),
     ("adopt-prs", crate::dispatch::adopt::verb),
@@ -32,6 +31,7 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("hosts", crate::dispatch::hosts::verb),
     ("stats", crate::dispatch::stats::verb),
     ("covered", crate::dispatch::covered::verb),
+    ("serve-events", crate::dispatch::events::verb),
     (
         "provider-holds",
         crate::dispatch::ladder::provider_holds_verb,
@@ -44,18 +44,6 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("rollup", crate::dispatch::rollup_pass::rollup_verb),
     ("direct-land", crate::dispatch::direct::direct_land_verb),
 ];
-
-/// The verdicts file: `$FLEET_DISPATCH_DIR`, else the agent store's `dispatch` dir.
-fn verdicts_file() -> Result<PathBuf, String> {
-    let dir = match std::env::var("FLEET_DISPATCH_DIR")
-        .ok()
-        .filter(|d| !d.is_empty())
-    {
-        Some(d) => PathBuf::from(d),
-        None => agent_core::store::dir("dispatch").map_err(|e| e.to_string())?,
-    };
-    Ok(dir.join("verdicts.jsonl"))
-}
 
 /// The conf, or exit 78 having said why.
 fn conf() -> Result<Conf, i32> {
@@ -80,14 +68,7 @@ pub(super) fn latest(file: Option<PathBuf>) -> Result<Vec<String>, i32> {
         say("fleet-dispatch", &e);
         EX_CONFIG
     };
-    let file = match file {
-        Some(f) => f,
-        None => verdicts_file().map_err(|e| {
-            say("fleet-dispatch", &e);
-            2
-        })?,
-    };
-    let Ok(text) = std::fs::read(&file) else {
+    let Ok(text) = std::fs::read(file.unwrap_or_else(verdicts_file)) else {
         return Ok(Vec::new());
     };
     let tries = c.whole("DISPATCH_FIX_TRIES").map_err(refuse)? as f64;
@@ -164,43 +145,6 @@ pub(super) fn sig() -> Result<String, i32> {
     Ok(reads::policy_sig(Path::new(&policy), &doc))
 }
 
-fn row_tries(args: &[String]) -> i32 {
-    let [project, owner, key, item @ ..] = args else {
-        say(
-            "fleet-dispatch",
-            "usage: fleet-dispatch row-tries <project> <owner> <key> [<item>]",
-        );
-        return 2;
-    };
-    let run = || -> Result<i64, i32> {
-        let tries = conf()?.whole("DISPATCH_FIX_TRIES").map_err(|e| {
-            say("fleet-dispatch", &e);
-            EX_CONFIG
-        })?;
-        let file = verdicts_file().map_err(|e| {
-            say("fleet-dispatch", &e);
-            2
-        })?;
-        let row = super::verdicts::Row {
-            project,
-            owner,
-            key,
-            item: item.first().map_or("", String::as_str),
-        };
-        Ok(match std::fs::read(&file) {
-            Ok(t) => super::verdicts::row_tries(&String::from_utf8_lossy(&t), &row, tries),
-            Err(_) => tries,
-        })
-    };
-    match run() {
-        Ok(n) => {
-            println!("{n}");
-            0
-        }
-        Err(rc) => rc,
-    }
-}
-
 fn item_tier(args: &[String]) -> i32 {
     let Some(slug) = args.first().filter(|s| !s.is_empty()) else {
         say("fleet-dispatch", "item-tier: needs a slug");
@@ -215,17 +159,7 @@ fn item_tier(args: &[String]) -> i32 {
         Ok(c) => c,
         Err(rc) => return rc,
     };
-    let shown = crate::output(
-        Command::new("agent-queue")
-            .args(["show", slug, "--json"])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null()),
-    );
-    let item = shown
-        .ok()
-        .filter(|o| o.status.success())
-        .and_then(|o| json::parse(String::from_utf8_lossy(&o.stdout).trim()));
-    let Some(item) = item else {
+    let Some(item) = super::sys::show(slug) else {
         say(
             "fleet-dispatch",
             &format!("item-tier: no queue item {slug}"),
@@ -316,9 +250,7 @@ fn stage_held(stage: &str, res: Option<&str>) -> Option<String> {
             .stderr(Stdio::null()),
     );
     match out {
-        Ok(o) if o.status.success() => {
-            in_loop().then(|| format!("held: {res} since - by human.in_loop: human in loop"))
-        }
+        Ok(o) if o.status.success() => None,
         out => {
             let text = out.map(|o| {
                 String::from_utf8_lossy(&o.stdout)
@@ -333,58 +265,9 @@ fn stage_held(stage: &str, res: Option<&str>) -> Option<String> {
     }
 }
 
-/// stage-hold.sh `stage_in_loop`: whether `human.in_loop` is on; a setting that cannot be read is off,
-/// said on stderr. `$STAGE_SETTINGS_BIN get` stands for the settings layer in a test.
-fn in_loop() -> bool {
-    let read: Result<String, String> = match std::env::var("STAGE_SETTINGS_BIN")
-        .ok()
-        .filter(|b| !b.is_empty())
-    {
-        Some(bin) => crate::output(
-            Command::new(bin)
-                .args(["get", "human.in_loop"])
-                .stdin(Stdio::null()),
-        )
-        .map_err(|e| e.to_string())
-        .and_then(|o| {
-            let out = [o.stdout.as_slice(), o.stderr.as_slice()].concat();
-            seam_value(o.status.success(), String::from_utf8_lossy(&out).trim())
-        }),
-        None => crate::front::settings().and_then(|s| s.get("human.in_loop")),
-    };
-    match read.as_ref().map(String::as_str).map_err(String::as_str) {
-        Ok("on") => true,
-        Ok("off") => false,
-        Ok(other) | Err(other) => {
-            let last = other.lines().last().unwrap_or("");
-            let cut: String = last.chars().take(200).collect();
-            eprintln!("stage_held: human.in_loop cannot be read ({cut}), so it reads as off");
-            false
-        }
-    }
-}
-
-/// The test seam's answer as stage_in_loop reads it: an exit 0 is `on` or off with nothing to say,
-/// any other exit is a setting that cannot be read.
-fn seam_value(ok: bool, text: &str) -> Result<String, String> {
-    match ok {
-        true if text == "on" => Ok("on".to_string()),
-        true => Ok("off".to_string()),
-        false => Err(text.to_string()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_settings_bin_that_exits_0_is_on_or_quietly_off_and_a_failed_one_is_a_fault() {
-        assert_eq!(seam_value(true, "on"), Ok("on".to_string()));
-        assert_eq!(seam_value(true, "maybe"), Ok("off".to_string()));
-        // NEGATIVE CONTROL: a failed read stays a fault, which in_loop says on stderr
-        assert_eq!(seam_value(false, "on"), Err("on".to_string()));
-    }
 
     #[test]
     fn a_stage_with_no_hold_in_the_registry_reads_as_held_with_why() {

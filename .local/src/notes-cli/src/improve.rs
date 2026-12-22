@@ -326,7 +326,7 @@ pub struct Args {
     /// Write nothing: exit 3 when the text is board work, else 0 (a dry run asks this)
     #[arg(long)]
     check: bool,
-    /// The session line the text came from (a backlog row's `was:` line), read only for the
+    /// The session line the text came from (a board row's `was:` line), read only for the
     /// `#from/<item>` the row's own words may have lost: a verify gap under its epic is board work
     #[arg(long, value_name = "LINE")]
     line: Option<String>,
@@ -824,7 +824,7 @@ mod tests {
             )
             .unwrap()
             .is_some(),
-            "a backlog row's words, its #from/ on the was: line"
+            "a board row's words, its #from/ on the was: line"
         );
         assert_eq!(
             save(&p, &log, "demo", None, gap, None).unwrap(),

@@ -93,7 +93,7 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       Exit the first row's that was no close: 1 notes refused, 2 not one open row, 3 another item works it, 4 un-started, 5 board or queue unread
   settle-after <slug> [<ask id>] | --all   the queued items after: an item that closed failed (move done --status failed runs it):
       returned to their rows as above, cancel_cause: naming the failed item and each row gated after/<its row>, when that row has
-      tries left (fleet-dispatch row-tries), every item has a row and none is the human's work; else one ask for the chain
+      tries left (fleet src/queue/rowtries.rs), every item has a row and none is the human's work; else one ask for the chain
       (return or retry, drop), its id stamped as dead_ask: so no second one is filed, acted on once answered (its resume runs this
       with the id); a chain of validate items closes cancelled with no ask. --all: each failed slug a queued item's dead hold names (fleet-dispatch reap runs it), then each queued item
       held on a closed ask (cancelled, missing, answered with another option: fleet src/queue/asks.rs dead), returned with the items after it to
@@ -174,13 +174,13 @@ agent-queue - the one intake for agent work, and the only writer of its store.
   admission [--json] [--exemptions]    the runnable items, the adds sent to the board and the land steps let in in 7 days
   mix [--json]          each class of service: share, runnable, started in its window, and the starved ones
   lock-miss [--hours H] [--max N]   the queue lock timeouts in the last H hours (1) against N (3); exit 1 over it
-Starts at add (fleet-dispatch start --item, see fleet src/queue/writers.rs start_at_add): an urgent or high plan item, and, from
+Starts at add (a start event dispatch takes on its next kick, src/queue/events.rs; which adds: src/queue/writers.rs start_at_add): an urgent or high plan item, and, from
 the human at hand (caller_at_hand), an urgent oneshot and each queued phase of an urgent or high --plan.
 A held add waits in queued/ on its own after: and hold tags (src/queue/hold.rs), and dispatch starts it once they
 clear; only a wait on a board row (--after <row-id>) is filed as its board row carrying the gate, and
 exits AQ_EX_HELD (src/queue/add.rs, writers.rs board_gates). A plan phase held on another phase goes to its row gated #after/ once
 both have rows (fleet-dispatch reap_held_rows). An item that closes ok pulls the rows
-gated #after/<its row> at once (fleet src/queue/moveverbs.rs pull_after, fleet-dispatch pull-after). A low one, or a machine
+gated #after/<its row> at once (a pull event, src/queue/moveverbs.rs pull_after). A low one, or a machine
 filer's, waits for a dispatch pass, which starts the queue in priority order. AGENT_QUEUE_START=0 only queues, a pull included.
 Weight: heavy holds two of fleet-dispatch's run units, light one; see weight_of (src/queue/addsteps.rs).
 A partial: yes item stays open until agent-land without --partial finishes it; if its session ends first, reap requeues it once for that.

@@ -14,7 +14,7 @@
     {"name": "cleanup", "share": 10, "tags": ["canary"], "kinds": ["chore", "refactor", "check"], "min_live": 2},
     {"name": "unity", "share": 20, "projects": ["unity-core-playground"], "min_live": 6},
     {"name": "trader", "share": 10, "projects": ["trader"], "min_live": 2},
-    {"name": "research", "share": 5, "kinds": ["research", "design", "legal", "market", "decide"]},
+    {"name": "research", "share": 5, "kinds": ["research", "design", "legal", "decide"]},
     {"name": "feature", "share": 10, "default": true}
   ],
   "idle_pool": {"pools": ["unity"], "busy_below": 0.5}
