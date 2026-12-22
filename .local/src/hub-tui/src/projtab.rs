@@ -1090,6 +1090,13 @@ const DHEADER: [&str; 10] = [
     "PROJECT", "EPIC", "SYS", "STEP", "BRIEF", "PLAN", "DONE", "PRS", "ETA", "TRACK",
 ];
 
+/// The coverage line: the count, the projects with no feature epic when some lack one, the legend.
+fn coverage_words(d: &Deliverables) -> String {
+    let none = d.no_epic_says.as_ref();
+    let none = none.map_or(String::new(), |l| format!("; {}", l.full()));
+    format!("{}{none}; {}", d.coverage_says, d.legend)
+}
+
 /// The Deliverables section: its head, the chips, the table, the coverage line, a blank line;
 /// and the line the selected row is on when `d` has the keys. A failed read says so, never an
 /// empty table.
@@ -1158,13 +1165,7 @@ fn deliverables(
                 let (before, after) = (top, shown.len() - top - seen.len());
                 out.extend(rows_beyond(before, after, p));
             }
-            if let Some(l) = &d.no_epic_says {
-                out.push(clip_line(Line::styled(l.full().to_owned(), p.dim()), w));
-            }
-            out.push(clip_line(
-                Line::styled(format!("{}; {}", d.coverage_says, d.legend), p.dim()),
-                w,
-            ));
+            out.push(clip_line(Line::styled(coverage_words(d), p.dim()), w));
         }
     }
     out.push(Line::raw(""));
