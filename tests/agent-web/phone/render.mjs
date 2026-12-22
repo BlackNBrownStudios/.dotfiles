@@ -321,7 +321,7 @@ function captions(skip) {
   const own = new Map();
   const walk = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
   for (let n = walk.nextNode(); n; n = walk.nextNode()) {
-    if (!n.data.trim()) continue;
+    if (!n.data.trim() || n.parentElement.closest(skip)) continue;
     let e = n.parentElement;
     while (getComputedStyle(e).display.startsWith("inline") || getComputedStyle(e).display === "contents") e = e.parentElement;
     if (!own.has(e)) own.set(e, []);
@@ -330,7 +330,7 @@ function captions(skip) {
   const out = [];
   for (const [e, texts] of own) {
     const box = e.getBoundingClientRect();
-    if (!box.width || !box.height || getComputedStyle(e).color !== muted || e.closest(skip)) continue;
+    if (!box.width || !box.height || getComputedStyle(e).color !== muted) continue;
     const mids = texts.flatMap((n) => { const r = document.createRange(); r.selectNodeContents(n); return [...r.getClientRects()]; })
       .filter((r) => r.width && r.top < box.bottom - 1 && r.bottom > box.top + 1).map((r) => (r.top + r.bottom) / 2).sort((a, b) => a - b);
     const line = parseFloat(getComputedStyle(e).fontSize) * 0.75;

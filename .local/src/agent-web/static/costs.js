@@ -232,7 +232,7 @@ function dayTable(dv) {
 // The one spend table: the day picked on the chart (the live last 24h until one is), grouped by who,
 // project, harness or account with a total row on top, or by session. A group row opens that
 // group's sessions, the total row goes back, and a session row opens its own days. The coverage
-// words and the foot are the fleet figure's (hub_core::fleet_cost).
+// words are the fleet figure's (hub_core::fleet_cost).
 function spendTable(d) {
   const dv = d.day;
   if (!dv) return "";
@@ -510,7 +510,7 @@ function sectionRows(b) {
 }
 
 // What a block's figures leave out, hub_core's notes in a fold under its table.
-const costNotes = (k, b) => (b.notes.length ? cfold(`${k}-notes`, "Notes", b.notes.map((n) => `<div class="muted">${esc(shownFull(n))}</div>`).join(""), cost.open) : "");
+const costNotes = (k, b) => (b.notes.length ? cfold(`${k}-notes`, "Notes", pLines(b.notes.map(shownFull), "muted"), cost.open) : "");
 
 function costsSections(d) {
   const b = d.sections;
@@ -551,7 +551,7 @@ function costsHead(d) {
   return html;
 }
 
-// The note under the table, the TUI's lines (coststab.rs `lines`).
+// The lines under the table: what has no price, then the rows shown and their sum.
 function costsTail(d) {
   const note = (d.unpriced ? `<div class="warn">${esc(d.unpriced)}</div>` : "") + `<div class="muted fold">${d.table.shown} of ${d.table.total} rows, ${d.unpriced ? "-" : usd(d.shown_usd)}</div>`;
   // Sections sits under the table on Spend, then the Limits and Tokens sections, as the layout lists them.

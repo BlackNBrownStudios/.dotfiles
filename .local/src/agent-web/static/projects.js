@@ -246,7 +246,6 @@ const pLine = (c, i, t) => `<tr class="jr" tabindex="0" data-open="${esc(pKey(c)
   `<td class="n">${c.waiting}</td><td class="n">${c.queued}</td>` +
   `<td class="n">${c.today.shipped}</td><td class="n">${pDash(c.oldest)}</td></tr>`;
 
-const pLines = (lines, cls) => lines.map((l) => `<div${cls ? ` class="${cls}"` : ""}>${esc(l)}</div>`).join("");
 // The Timeline fold: its notes, then one line per event newest first, colored by its level,
 // linked to its PR, run or deploy when it has one, then how many older ones the cap left out.
 const pTimeline = (t) => pLines(t.notes.map(shownFull), "muted") + t.lines.map((l) => {

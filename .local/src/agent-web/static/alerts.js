@@ -259,8 +259,8 @@ function watchesBody(d) {
 function alertsWatches(d, html) {
   const c = d.counts, look = d.strip?.watches || 0;
   // The head counts every watch; the tab's badge counts the ones that need a look (the strip's count).
-  const held = [c.watches_paused ? `${c.watches_paused} paused` : "", c.watches_quarantined ? `${c.watches_quarantined} quarantined` : ""].filter(Boolean).join(", ");
-  const words = [look ? `${look} of ${c.watches} need a look` : "", held].filter(Boolean).join(", ");
+  const words = [look ? `${look} of ${c.watches} need a look` : "", c.watches_paused ? `${c.watches_paused} paused` : "",
+    c.watches_quarantined ? `${c.watches_quarantined} quarantined` : ""].filter(Boolean).join(", ");
   const said = words ? `<div class="muted">${words}</div>` : "";
   return innerWrap("alerts", "watches", alertsFold("watches", "Watches", c.watches, c.watches_tripped || c.watches_error ? "warn" : "", said + alertsSentinel() + `<div data-tbl="${WATCH_PRE}">${html}</div>`));
 }
