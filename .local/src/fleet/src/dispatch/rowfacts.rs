@@ -7,7 +7,7 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! sig                                    the 12-hex sha256 of all of stdin (row-facts.sh)
-//! game-areas < candidates                `{project: [game...]}` for each candidate repo with an Assets/Games (row-facts.sh)
+//! game-areas < candidates                `{project: [game...]}` for each candidate repo with an Assets/Games (trainee.sh)
 //! sprint-rows < board                    `row TAB p TAB id TAB 1|2` per sprint row, then `project TAB p` per sprint project (row-facts.sh)
 //! focus-projects < prios                 the projects on #prio/focus, space-separated (row-facts.sh)
 //! row-holds --skip S --skip-words W --cleanup-not N [--kinds F] < rows
@@ -43,7 +43,7 @@ fn keyed_values(text: &str) -> impl Iterator<Item = Value> + '_ {
 /// ROW_JQ's row_area locks the game a row names, so a fix in one game does not hold every row of
 /// the system word its prefix names: on 2026-11-23 one fix(gameplay) item in one game held all 97
 /// playground gameplay rows.
-pub fn game_areas(cands: &[Value]) -> Value {
+pub fn game_areas<'a>(cands: impl IntoIterator<Item = &'a Value>) -> Value {
     let mut pairs: Vec<(String, String)> = Vec::new();
     for c in cands {
         let repo = c.at("repo");

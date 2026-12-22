@@ -23,7 +23,8 @@
 //!   the lines under the chain table; a source with no flag is one that could not be read. The plan
 //!   lines it reads itself (native/plan_links.rs).
 //! - `pipeline --check ask-hold`'s check over the queue items on stdin (pipeline/holds.rs): `ask-hold
-//!   --asks FILE` (FILE: `agent-ask list --all`), the check's line, or nothing.
+//!   --asks FILE` (FILE: `agent-ask list --all`), the check's line, or nothing; `held` is the same
+//!   for `--check held`, on fleet-bench's clock.
 //! - `ready-unstarted --dir DIR --now EPOCH --gap SECS [--state FILE] [--room FILE] [--candidates
 //!   FILE] (--wait SECS --count | --reds BOUND)`: with `--count` the ready_unstarted_h line, keeping
 //!   the sightings in `DIR/chain.ready.tsv` under their lock; with `--reds` the RED lines of the ready
@@ -32,6 +33,7 @@
 //!   flag or no readable file is one that could not be read.
 
 use super::{flags_only, need, print, stdin_value, stdin_values, text_of, whole, Fail};
+use crate::bench::native::now;
 use crate::bench::pipeline::holds;
 use crate::bench::{board, chain, notes, orphans, ready};
 use crate::call::Call;
@@ -63,6 +65,10 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
             let asks = crate::outcomes::read(Path::new(need(c, "--asks")?)).map_err(Fail::Read)?;
             let l = holds::ask_unheld(&stdin_values()?, &asks).map_err(Fail::Read)?;
             print_strs(&Vec::from_iter(l))?;
+        }
+        "held" => {
+            flags_only(c, &[])?;
+            print_strs(&Vec::from_iter(holds::held(&stdin_values()?, now())))?;
         }
         _ => return Ok(false),
     }

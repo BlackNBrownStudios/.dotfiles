@@ -253,7 +253,7 @@ const AUTH_PR: &str =
     "tier3 only: the tier-3 gate takes it under auth-pr, as a PR the human merges";
 
 /// One `walk-facts` row's answer (the module doc's fields). `t3tier` is the row's tier as the
-/// tier-3 gate reads it (t3_rows): an untiered row on a lane no untagged worker reads is 3.
+/// tier-3 gate reads it: an untiered row on a lane no untagged worker reads is 3.
 pub(super) fn facts(w: &Workers, lane: &str, ceiling: i64, rec: &str) -> String {
     let f: Vec<&str> = rec.split('\x1f').collect();
     let at = |i: usize| f.get(i).copied().unwrap_or("");
