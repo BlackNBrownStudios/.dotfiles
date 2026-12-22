@@ -20,6 +20,7 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
+  export BURN_PEERS=true
 
   AU="$REPO_ROOT/.local/bin/agent-usage"
   export AU CC_PROM_URL='http://127.0.0.1:1' PROM_TIMEOUT=1
