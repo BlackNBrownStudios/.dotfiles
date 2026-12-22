@@ -41,7 +41,7 @@ land() {
     . "$0/../../../lib/scratch.sh"; scratch_open agent-land || exit 1
     pub=$PUB_STOWED priv=$PRIV_STOWED; . "$0/../agent-land"; PUB_STOWED=$pub PRIV_STOWED=$priv
     dry=1 pr=42 pr_ref=$1 item=ar-x remote=origin base=main
-    gate dups' "$REPO_ROOT/.local/src/agent-land/lib" "${1:-BlackNBrownStudios/.dotfiles#42}"
+    gate_op dups' "$REPO_ROOT/.local/src/agent-land/lib" "${1:-BlackNBrownStudios/.dotfiles#42}"
 }
 
 # pair <file a> <line a> <file b> <line b>: the scorer reports one pair, exit 1
@@ -130,7 +130,7 @@ pair() {
   T=$T SKILL_DRIFT=$T/skill-drift PUB_STOWED=$T/pub PRIV_STOWED=$T/none run bash -c 'set -eo pipefail
     . "$0/../../../lib/scratch.sh"; scratch_open agent-land || exit 1; pub=$PUB_STOWED priv=$PRIV_STOWED; . "$0/../agent-land"; PUB_STOWED=$pub PRIV_STOWED=$priv
     dry=1 pr=42 pr_ref=o/.dotfiles#42 item=ar-x remote=origin base=main
-    gate dups' "$REPO_ROOT/.local/src/agent-land/lib"
+    gate_op dups' "$REPO_ROOT/.local/src/agent-land/lib"
   assert_success
   run cat "$T/drift.calls"
   assert_output "--dups --json --file $WT/skills/a/SKILL.md"

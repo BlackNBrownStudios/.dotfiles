@@ -700,7 +700,7 @@ pins_back() {
   source_untraced "$REPO_ROOT/.local/src/agent-land/agent-land"
   remote=origin base=main pr=42 dry=1   # dry: a refusal here writes no land-failed event
   git update-ref refs/remotes/origin/main main
-  gate pin
+  gate_op pin
 }
 
 # stale_pin: the PR merges main, then commits the stale checkout it left on C1, as `git add -A` would.

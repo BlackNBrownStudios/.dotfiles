@@ -15,7 +15,6 @@ use crate::land::plumb::lastline;
 
 /// The base is still red with time left: the entry waits and asks again.
 const WAIT: i32 = 4; // mechanism: read by the entry's red_main_wait alone
-const EX_TEMPFAIL: i32 = 75; // mechanism: sysexits.h
 
 /// One read. SAID is 1 once an earlier read said the base is red, LEFT the seconds the wait has, and FILES the scratch
 /// file that keeps the PR's changed files between the reads, so a wait asks the forge once.
@@ -77,7 +76,7 @@ fn red(c: &Ctx, again: bool, left: &str, tests: &str) -> Gate {
     if left.parse::<i64>().unwrap_or(0) <= 0 {
         eprintln!("{tests}");
         eprintln!("agent-land: red-main: {base} is red on the test above and #{pr} changes neither its file nor its subject, and its own run has not passed that test since, so it is not enqueued (it would fail the same way and cancel the entries behind it). Nothing merged: re-run once a fix lands, or put the fix in this PR");
-        return Err(Stop::Exit(EX_TEMPFAIL));
+        return Err(Stop::Exit(crate::EX_TEMPFAIL));
     }
     if !again {
         println!("{tests}");

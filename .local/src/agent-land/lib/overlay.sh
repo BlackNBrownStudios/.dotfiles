@@ -45,10 +45,10 @@ overlay_gate() {
     overlay_done
     return 0
   fi
-  ppr=$(overlay_private_pr) || { overlay_done; gate pair-held "the search for private PRs naming $item" ""; die "overlay: the search for open PRs naming $item failed, nothing touched: $(lastline "$ppr"); re-run"; }
+  ppr=$(overlay_private_pr) || { overlay_done; gate_op pair-held "the search for private PRs naming $item" ""; die "overlay: the search for open PRs naming $item failed, nothing touched: $(lastline "$ppr"); re-run"; }
   # gate: al-overlay-gate
   [ -n "$ppr" ] || { overlay_done; die "overlay: #$pr is red against private main ${ov_main:0:8}, where a private row is missing or one it drops is still listed: $(overlay_list "$new"); no open Forgejo .dotfiles-private PR names ${item:-its item} on its first Item: line, so open one that adds or drops that row, land it (agent-land <N> --repo <owner>/.dotfiles-private --item ${item:-<item>} --partial), then re-run this landing"; }
-  ov_ppr=$(overlay_fetch "refs/pull/${ppr##*#}/head") || { overlay_done; gate pair-held "fetching $ppr's head" ""; die "overlay: fetching $ppr's head failed, nothing touched: $(lastline "$ov_ppr"); re-run"; }
+  ov_ppr=$(overlay_fetch "refs/pull/${ppr##*#}/head") || { overlay_done; gate_op pair-held "fetching $ppr's head" ""; die "overlay: fetching $ppr's head failed, nothing touched: $(lastline "$ov_ppr"); re-run"; }
   overlay_new "$mb" "$ov_main" "$head" "$ov_ppr"
   # gate: al-overlay-gate
   [ -z "$ov_new" ] || { overlay_done; die "overlay: #$pr is red against private main ${ov_main:0:8} and still red with $ppr applied: $(overlay_list "$ov_new"); fix $ppr or this head so the two pass together, then re-run"; }
@@ -75,7 +75,7 @@ overlay_main() {
   ov_main=$(overlay_fetch main) && return 0
   out=$ov_main
   ov_main=$(git -C "$OVERLAY_PRIVATE" rev-parse -q --verify 'refs/remotes/origin/main^{commit}') ||
-    { gate pair-held "fetching private main" ""; die "overlay: fetching private main failed and $OVERLAY_PRIVATE has no cached origin/main, nothing touched: $(lastline "$out"); re-run"; }
+    { gate_op pair-held "fetching private main" ""; die "overlay: fetching private main failed and $OVERLAY_PRIVATE has no cached origin/main, nothing touched: $(lastline "$out"); re-run"; }
   date=$(git -C "$OVERLAY_PRIVATE" log -1 --format=%cI "$ov_main" 2>/dev/null) || date=unknown
   echo "overlay: fetching private main failed ($(lastline "$out")), so the gate reads the cached origin/main ${ov_main:0:8}, committed $date"
 }
@@ -183,5 +183,5 @@ overlay_private_pr() {
   [ -n "$item" ] || return 0
   owner=$(checkout_origin_owner "$OVERLAY_PRIVATE")
   [ -n "$owner" ] || { printf 'the origin of %s names no owner' "$OVERLAY_PRIVATE"; return 1; }
-  gate item-pr "$owner"
+  gate_op item-pr "$owner"
 }

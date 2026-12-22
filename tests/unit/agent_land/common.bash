@@ -307,7 +307,7 @@ EOF
 }
 
 # board_calls -> the notes calls that write a board, leaving out board reads (whole or by --id), the chain's `notes ingest record` lines
-# and the prs step's retire of agent-land's own fix(ledger) row (gate ledger listed), which every landing runs
+# and the prs step's retire of agent-land's own fix(ledger) row (gate_op ledger listed), which every landing runs
 board_calls() { grep '^notes' "$LOG" | grep -v -e '^notes ingest record ' -e '^notes board --json\( \|$\)' -e '^notes ptask [^ ]* --owner agent retire --origin agent-land --within ledger:' || true; }
 # ran -> the call log without the read that picks the forge (the fj-detect op), which runs before any step
 ran() { grep -v -x -E 'git( -C [^ ]+)? rev-parse --show-toplevel' "$LOG" || true; }

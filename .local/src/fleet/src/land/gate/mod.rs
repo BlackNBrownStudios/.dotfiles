@@ -1,5 +1,5 @@
 //! agent-land's gates: what a landing must pass before it merges, each an op of `agent-land store`
-//! (`gate-<name>`) the bash entry runs through its one `gate` function, which passes the landing as
+//! (`gate-<name>`) the bash entry runs through its one `gate_op` function, which passes the landing as
 //! `ctx` reads it. An op prints its own lines, writes its own refusal and records it, so its exit is
 //! the landing's: 0 go on, 1 a failed step, 2 a refusal that changed nothing, 3 a merge conflict,
 //! 5 waits on a second agent's review, 6 requeued behind a hold, 75 the base is red.

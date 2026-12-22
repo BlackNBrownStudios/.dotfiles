@@ -1,4 +1,4 @@
-//! The landing a gate runs for, as the bash entry's globals: `gate` (agent-land) exports each one
+//! The landing a gate runs for, as the bash entry's globals: `gate_op` (agent-land) exports each one
 //! a gate reads as `LAND_CTX_<name>`, and passes the three that can pass one argument's limit on
 //! stdin, each ended by a NUL: the held Forgejo token, the queue item's record and the PR body.
 
@@ -65,9 +65,9 @@ pub struct Ctx {
     pub stowed: [String; 2],
     /// The status a second agent's verdict is posted as.
     pub review: String,
-    pub review_share: u32,
-    /// agent-queue's lock-wait exit and how often it is tried.
-    pub busy: i32,
+    /// One tier-3 item in this many waits on a fresh review; `review` reads the number.
+    pub review_share: String,
+    /// How often agent-queue is tried while its lock is busy: once when the entry names no count.
     pub tries: u32,
     /// Seconds between two reads of a red base.
     pub poll: String,
@@ -78,27 +78,28 @@ pub struct Ctx {
     pub body: String,
 }
 
+/// STDIN's three NUL-ended fields: the held token, the item's record (null when none) and the PR body.
+fn handed(stdin: &str) -> Result<(String, Value, String), String> {
+    let mut fields = stdin.split('\0').map(str::to_string);
+    let mut field = |what: &str| {
+        fields
+            .next()
+            .ok_or_else(|| format!("stdin has no {what} field"))
+    };
+    let (token, it, body) = (field("token")?, field("item")?, field("body")?);
+    let it = match it.trim() {
+        "" => Value::Null,
+        t => json::parse(t).ok_or("the item's record is not JSON")?,
+    };
+    Ok((token, it, body))
+}
+
 impl Ctx {
-    /// The landing `gate` handed over: its environment, and STDIN's NUL-ended fields.
+    /// The landing `gate_op` handed over: its environment, and STDIN's NUL-ended fields.
     pub fn new(get: impl Fn(&str) -> String, stdin: &str) -> Result<Ctx, String> {
         let get = |k: &str| get(&format!("LAND_CTX_{k}"));
         let on = |k: &str| !matches!(get(k).as_str(), "" | "0" | "false");
-        let whole = |k: &str| {
-            let v = get(k);
-            v.parse::<u32>()
-                .map_err(|_| format!("LAND_CTX_{k} {v:?} is not a whole number"))
-        };
-        let mut fields = stdin.split('\0').map(str::to_string);
-        let mut field = |what: &str| {
-            fields
-                .next()
-                .ok_or_else(|| format!("stdin has no {what} field"))
-        };
-        let (token, it, body) = (field("token")?, field("item")?, field("body")?);
-        let it = match it.trim() {
-            "" => Value::Null,
-            t => json::parse(t).ok_or("the item's record is not JSON")?,
-        };
+        let (token, it, body) = handed(stdin)?;
         Ok(Ctx {
             pr: get("pr"),
             pr_ref: get("pr_ref"),
@@ -133,9 +134,8 @@ impl Ctx {
             priv_dir: get("OVERLAY_PRIVATE"),
             stowed: [get("PUB_STOWED"), get("PRIV_STOWED")],
             review: get("REVIEW_CONTEXT"),
-            review_share: whole("REVIEW_SHARE")?.max(1),
-            busy: whole("QUEUE_BUSY")? as i32,
-            tries: whole("QUEUE_TRIES")?,
+            review_share: get("REVIEW_SHARE"),
+            tries: get("QUEUE_TRIES").parse().unwrap_or(1),
             poll: get("QUEUE_POLL"),
             scratch: get("SCRATCH"),
             token,
@@ -183,7 +183,7 @@ impl Ctx {
                 .iter()
                 .fold(crate::queue::TOOL.call(args), |c, (k, v)| c.env(k, v));
             let r = call.run();
-            if r.rc != self.busy || n >= self.tries {
+            if r.rc != crate::EX_TEMPFAIL || n >= self.tries {
                 return r;
             }
             n += 1;
@@ -471,13 +471,7 @@ mod tests {
     fn new(vars: &[(&str, &str)], stdin: &str) -> Result<Ctx, String> {
         let get = |k: &str| {
             let k = k.strip_prefix("LAND_CTX_").unwrap();
-            let nums = [
-                ("REVIEW_SHARE", "10"),
-                ("QUEUE_BUSY", "75"),
-                ("QUEUE_TRIES", "3"),
-            ];
             vars.iter()
-                .chain(&nums)
                 .find(|(n, _)| *n == k)
                 .map_or(String::new(), |(_, v)| v.to_string())
         };
@@ -561,7 +555,8 @@ mod tests {
         assert_eq!((c.of("slug"), c.body.as_str()), ("i".into(), "Item: i\n"));
         assert!(c.partial && c.clone && !c.dry && !c.cross && !c.landed);
         assert!(new(&[], "\0not json\0\0").is_err());
-        assert!(new(&[("QUEUE_TRIES", "x")], "\0\0\0").is_err());
+        assert_eq!(c.tries, 1);
+        assert_eq!(new(&[("QUEUE_TRIES", "3")], "\0\0\0").unwrap().tries, 3);
     }
 
     #[test]

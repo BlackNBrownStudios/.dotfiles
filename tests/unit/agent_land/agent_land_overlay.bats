@@ -54,12 +54,12 @@ land() {
     . "$0/../../../lib/scratch.sh"
     . "$0/../agent-land"
     . "$0/../../../lib/origin-repo.sh"
-    gate() { printf %s "$2" >"$T/owner"; cat "$T/private.pr"; } # gate item-pr OWNER
+    gate_op() { printf %s "$2" >"$T/owner"; cat "$T/private.pr"; } # gate_op item-pr OWNER
     dry=1 pr=42 pr_ref=$1 item=hc-x remote=origin base=main head=$(git rev-parse HEAD)
     overlay_gate' "$REPO_ROOT/.local/src/agent-land/lib" "${1:-o/r#42}"
 }
 
-# private_pr [N]: the forge search (gate item-pr) finds the open private PR #N (7) naming the item.
+# private_pr [N]: the forge search (gate_op item-pr) finds the open private PR #N (7) naming the item.
 private_pr() {
   echo "kblack0610/.dotfiles-private#${1:-7}" >"$T/private.pr"
 }

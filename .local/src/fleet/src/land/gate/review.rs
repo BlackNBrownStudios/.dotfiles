@@ -90,11 +90,14 @@ pub fn why(c: &Ctx, files: &str) -> Result<Option<String>, String> {
     if c.tier != "3" {
         return Ok(None);
     }
-    let sampled = sample(&c.item)? % c.review_share == 0;
-    Ok(sampled.then(|| {
-        let share = c.review_share;
-        format!("tier 3, one item in {share} sampled for a fresh review")
-    }))
+    let share: std::num::NonZeroU32 = c.review_share.parse().map_err(|_| {
+        format!(
+            "REVIEW_SHARE {:?} is no whole number above 0",
+            c.review_share
+        )
+    })?;
+    let sampled = sample(&c.item)? % share == 0;
+    Ok(sampled.then(|| format!("tier 3, one item in {share} sampled for a fresh review")))
 }
 
 /// The item's draw, `cksum <<<"review:<item>"`: salted, apart from dispatch's own samples of the slug (tier3_pick,

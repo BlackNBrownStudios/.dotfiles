@@ -46,7 +46,7 @@ land_gate() {
   . "$REPO_ROOT/.local/lib/scratch.sh"   # scratch_mktemp, which the entry sources; no SCRATCH, so the system temp dir
   source_untraced "$REPO_ROOT/.local/src/agent-land/agent-land"
   it=$1 partial=${2:-0} done_as=${3:-} item=ar-x dry=1   # dry: a refusal here writes no land-failed event
-  gate quarantine
+  gate_op quarantine
 }
 
 OWNED=(

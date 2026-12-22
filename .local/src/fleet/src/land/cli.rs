@@ -18,7 +18,7 @@
 //!   `checks`, whose doc lists each.
 //! - agent-land `--outage`, its gate, worker run and record (outage-*): `outage`, whose doc lists each.
 //! - The PR body reads of the steps after the merge (body-*, step-is-cmd): `body`, whose doc lists each.
-//! - The landing's gates (gate-*), each over the landing the entry's `gate` hands it: `gate`, whose doc
+//! - The landing's gates (gate-*), each over the landing the entry's `gate_op` hands it: `gate`, whose doc
 //!   lists each.
 
 use super::body;
@@ -64,25 +64,25 @@ fn takes(op: &str, k: &str) -> bool {
     }
 }
 
+/// An op family: its names with their word counts, and what runs one.
+type Family = (
+    &'static [(&'static str, usize)],
+    fn(&Call) -> Result<i32, String>,
+);
+
+const FAMILIES: [Family; 6] = [
+    (&pr::OPS, pr::dispatch),
+    (&queue::OPS, queue::dispatch),
+    (&checks::OPS, checks::dispatch),
+    (&body::OPS, body::dispatch),
+    (&outage::OPS, outage::dispatch),
+    (&gate::OPS, gate::dispatch),
+];
+
 fn dispatch(c: &Call) -> Result<i32, String> {
     c.refuse_unless(|k| takes(&c.op, k))?;
-    if arity(&pr::OPS, &c.op).is_some() {
-        return pr::dispatch(c);
-    }
-    if arity(&queue::OPS, &c.op).is_some() {
-        return queue::dispatch(c);
-    }
-    if arity(&checks::OPS, &c.op).is_some() {
-        return checks::dispatch(c);
-    }
-    if arity(&body::OPS, &c.op).is_some() {
-        return body::dispatch(c);
-    }
-    if arity(&outage::OPS, &c.op).is_some() {
-        return outage::dispatch(c);
-    }
-    if arity(&gate::OPS, &c.op).is_some() {
-        return gate::dispatch(c);
+    if let Some((_, run)) = FAMILIES.iter().find(|(ops, _)| arity(ops, &c.op).is_some()) {
+        return run(c);
     }
     match c.op.as_str() {
         "net-error" => {

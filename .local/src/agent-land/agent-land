@@ -12,34 +12,34 @@
 # head: HEAD is the PR's head commit, checked before the body is touched; a HEAD at origin's tip of the PR branch is a fresh push, waited on until the PR reads it.
 # fetch: a GitHub base with a merge queue (queue_base) gets no merge-up at all, the queue tests the merged tree; a head whose merge with it conflicts exits 3, before the checks or after them (queue_conflict). Any other base: a head behind origin/<base> is merged up and pushed (catch_up), before the checks and again after them if the base moved; skipped when the head's checks are pending or green or its run is still to come (head_checks_live); a clean submodule checkout on its old pin follows the merge (submodule_follow). A head pushed after the checks waits on its own checks first; the local gate script re-runs on a merge of <base> only when the repo's CI doc says it needs one. A base without strict checks (GitHub ar-6934, Forgejo ar-10593) lands the green head behind the move unless the base's new commits change a file the head changes within HUNK_NEAR lines of its own hunks (base_touches_head).
 # item-line: the PR body gets "Item: <slug>" unless it has it; a stale line is rewritten, except on a merged PR where another item's line stays.
-# review: a tier-3 item's body has a "Review:" line (gate review).
-# loose: a plan phase's item files no open agent row its plan does not take (gate loose).
-# pin: each submodule pin the PR moves contains its base's pin (gate pin).
-# quarantine: a full landing's head names no row it closes (its own and the rows it takes) as owner in config/ci/quarantine.txt, read by the repo's own scripts/test/quarantine.py (gate quarantine).
-# shape: no function or file over its cap grows and no copy is added and no fleet tool's bash grows (shape-grow, run by CI where a workflow names it, else here); each "Dup:" or "Bash:" escape line names an open or started row covering it (gate shape).
-# subtract: the body has one "Removed:" line, naming in backticks what the diff deletes, or "Removed: none, <why>" (gate subtract).
-# dups: a .dotfiles or .dotfiles-private PR adds no line restating another home's instruction (skill-drift --dups over its changed docs, gate dups).
+# review: a tier-3 item's body has a "Review:" line (gate_op review).
+# loose: a plan phase's item files no open agent row its plan does not take (gate_op loose).
+# pin: each submodule pin the PR moves contains its base's pin (gate_op pin).
+# quarantine: a full landing's head names no row it closes (its own and the rows it takes) as owner in config/ci/quarantine.txt, read by the repo's own scripts/test/quarantine.py (gate_op quarantine).
+# shape: no function or file over its cap grows and no copy is added and no fleet tool's bash grows (shape-grow, run by CI where a workflow names it, else here); each "Dup:" or "Bash:" escape line names an open or started row covering it (gate_op shape).
+# subtract: the body has one "Removed:" line, naming in backticks what the diff deletes, or "Removed: none, <why>" (gate_op subtract).
+# dups: a .dotfiles or .dotfiles-private PR adds no line restating another home's instruction (skill-drift --dups over its changed docs, gate_op dups).
 # checks: the PR's checks pass (pr-ci.sh). A cancelled check is no pass; a failed or cancelled one waits while a newer run of its workflow goes on. A green watch waits while a required check is unlisted (required_unlisted) or an open run has no check yet (rerun_pending), and holds after a timed-out watch (green_held). A re-run GitHub took but never started stops at checks after RERUN_START_BUDGET (rerun_stuck). A first run with a job queued past RERUN_START_BUDGET, whose workflow (or one it calls) the base changed after the run was created, is cancelled and the base merged up, so a new run reads the fix (stale_workflow_run). A tier-3 item, or --ran-checks, needs checks that ran. A red names each job whose runner GitHub lost (ci-lost-runner). No checks during a GitHub Actions or Webhooks incident: wait OUTAGE_WAIT, then re-trigger CI (outage_wait).
 # overlay: a public dotfiles PR red against private main in no queue doc suite it is green in at <base> waits for the private PR it needs (overlay_gate, lib/overlay.sh); private main is fetched, or read from the cached origin/main when the private forge is down; each public tree the suites run in gets its own agent-core, built in dev under the host's build slot and copied in (overlay_core), and a failed build fails.
-# validate: critical work (judge.rs work_level), a PR with gate-guard's label, and one tier-3 item in REVIEW_SHARE merge only on a second agent's success `review` status on this head (gate validate); that agent posts it with --verdict from its validate item's session (gate verdict). When that pass fails to merge while the author item is held on an ask, it queues land-<item>-<head8> to re-land the PR (merge_failed).
+# validate: critical work (judge.rs work_level), a PR with gate-guard's label, and one tier-3 item in REVIEW_SHARE merge only on a second agent's success `review` status on this head (gate_op validate); that agent posts it with --verdict from its validate item's session (gate_op verdict). When that pass fails to merge while the author item is held on an ask, it queues land-<item>-<head8> to re-land the PR (merge_failed).
 # red-main: on a queue base, a test red on the merge_group runs of two PRs built on one base sha, with no later pass, holds the enqueue unless the PR changes that test's file or subject, its own run passed the test since, or it is already queued: a ledger read per QUEUE_POLL up to RED_MAIN_WAIT, then exit 75 naming the test (the red-main gate).
-# merge: --squash, or --merge-commit for a train or a head that merges foreign history (gate merge-method); --match-head-commit HEAD, then gh pr view must say MERGED. --admin skips a required approving review on a repo whose owner allows it, from a session the human opened only (refused from a dispatched or headless one), never the checks, save a required check no recent PR reported (dead_required).
+# merge: --squash, or --merge-commit for a train or a head that merges foreign history (gate_op merge-method); --match-head-commit HEAD, then gh pr view must say MERGED. --admin skips a required approving review on a repo whose owner allows it, from a session the human opened only (refused from a dispatched or headless one), never the checks, save a required check no recent PR reported (dead_required).
 # fresh code: when this tool's own code changed on disk while the PR waited (dotfiles-autopull pulled), a fresh run of the merged path does the steps below, so the record never runs old libs against a rebuilt notes (rerun_if_moved).
 # proof: the merge commit is on origin/<base> (agent-merge-proof.sh).
 # live: dotfiles-autopull --now --bg fast-forwards the stowed checkout (~/.dotfiles or ~/.dotfiles-private), links what was added, rebuilds the Rust tools, and restarts agent-web and a persistent agentctl runner on a new binary or script; its result goes to autopull.log, never a landing failure.
 # mirror: a GitHub repo whose project map tracker names a forgejo_mirror gets a mirror-sync POST on that Forgejo pull mirror, then a bounded wait until the mirror has the merge commit (the mirror-sync op), so a job that reads the mirror sees the merge at once; a refusal or a slow pull is a line, never a landing failure.
-# item: the queue item gets pr:, merged:, this session (only when it is the item's worker, not a coordinator landing by hand) and landed_by, the project credited by the changed files, and moves to done (ok unless --partial); a red watch item resolves its watch first (gate watch, its reads agent-queue store ops in fleet src/queue/redclose.rs), any item resolves the watch of each cause it took over, and an item adopt-prs filed rechecks each of ADOPT_WATCHES, never refusing on one. A done ok item with no PR in this PR's repo adds it to its lists; an open item's earlier PR with no merge recorded takes it from its forge, and one not merged refuses before the merge (settle_prior).
+# item: the queue item gets pr:, merged:, this session (only when it is the item's worker, not a coordinator landing by hand) and landed_by, the project credited by the changed files, and moves to done (ok unless --partial); a red watch item resolves its watch first (gate_op watch, its reads agent-queue store ops in fleet src/queue/redclose.rs), any item resolves the watch of each cause it took over, and an item adopt-prs filed rechecks each of ADOPT_WATCHES, never refusing on one. A done ok item with no PR in this PR's repo adds it to its lists; an open item's earlier PR with no merge recorded takes it from its forge, and one not merged refuses before the merge (settle_prior).
 # board: the item's row closes with proof "pr:<owner>/<repo>#<pr> commit:<sha>" on the final landing; an item with no row, from no board:, ask:, canary or trainee, no takes: and no job, first gets one on its project's agent board from its title (landed_row, admission row notes-admit-landed); a row with open children is un-started instead. A row another open item names stays open (row_worker). An adopt-prs item never links a PR body's Task: row whose last item was returned unfinished: once merged it is un-started (unless another open item works it) and noted "PR <ref> landed part of this; check the goal" (link_task_row, reopen_part_row).
 # plan: each phase the item runs is ticked "(#<pr>)" with no flag (landed_phases: its plan: and phases:, its task's "Phase N of the plan <file>" brief, and that brief on its row or a row it takes), as is an explicit --plan. An item and call that name no plan tick the one approved plan its board row has when it has one open phase (hand_plan). --plan ticks "- [ ] <phase>" to "- [x] <phase> (#<pr>)" (a P<N> phase by its label, so a reworded line ticks; no open match is a line to tick by hand); with no open phase left, each row on the plan's `rows:` line closes with the same proof.
 # after: one "body:" line scores the PR body (comms-lint --channel pr-body), never failing; a ~/.cache *.md or *.txt holding the merged body is deleted. Each "After deploy: <step>" line (a leading at:<time> holds it) is its own item (deploy_steps), as is each step of the repo's .agent-land/after-merge (after_merge_steps; a {role} step adds one item per role the merge changed via role_targets, and a queued item that never started carries a merge only when its Roles cover them; tagged needs:cluster because only this machine holds the keys to apply live state).
 #
 # --partial records a merged PR with partial: yes and leaves the item and row open for a final landing without it; open_pr: moves off the merged PR to the one it named before, or a pr: ref still open, else clears; on an item another session owns it records the PR without claiming the item, as does a final landing by a session that is not the item's worker. One PR per repo per item unless --partial; the next run after a session ends makes the final landing (fleet-dispatch settle_partial).
-# A full landing is refused, before anything is touched, while another open PR (GitHub or Forgejo) names the item on its first "Item:" line (gate split; a dotfiles PR also searches its pair's owner, the public repo's org on GitHub and the private repo's user on Forgejo), or the item's plan names one as <owner>/<repo>#N, <repo>#N or a URL (gate split), in the pair's owner too. On a dotfiles PR it is also refused while the other repo's checkout has a branch pushed named <item> or <item>-* with no PR in any state (split gate). While Forgejo cannot be read and the forgejo hold stands for the item, both gates read the last snapshot instead (ar-9975): the PR store's open PRs (schedules-sync prs --stale-ok) and the pair checkout's cached origin heads; with no snapshot they refuse as before, and --partial is the way out.
+# A full landing is refused, before anything is touched, while another open PR (GitHub or Forgejo) names the item on its first "Item:" line (gate_op split; a dotfiles PR also searches its pair's owner, the public repo's org on GitHub and the private repo's user on Forgejo), or the item's plan names one as <owner>/<repo>#N, <repo>#N or a URL (gate_op split), in the pair's owner too. On a dotfiles PR it is also refused while the other repo's checkout has a branch pushed named <item> or <item>-* with no PR in any state (split gate). While Forgejo cannot be read and the forgejo hold stands for the item, both gates read the last snapshot instead (ar-9975): the PR store's open PRs (schedules-sync prs --stale-ok) and the pair checkout's cached origin heads; with no snapshot they refuse as before, and --partial is the way out.
 # A Forgejo PR (a checkout with the mirror marker, forge_canonical, or an origin host in SO_FORGEJO_HOSTS) runs the same steps through that API (the pr-view, pr-edit-body, pr-merge pinned by head_commit_id, pr-files, pr-statuses, pr-post-status and branch-policy `agent-land store` ops, fleet src/land/pr.rs, with fj_wait_checks for the checks), so this is its one writer.
 # --outage: break-glass for a GitHub Actions outage, from a session the human opened only. It merges with --admin once outage_gate holds (an open incident, a bypassable ruleset, no check and no run on a head on the remote AGENT_LAND_OUTAGE_QUIET s, unit and integ picks only); outage_run runs lint, the secret scan and the picks on a fleet worker over ssh instead of the checks step; outage_note adds "Outage-land: <incident>, <worker>, <n> tests" to the body; outage_record queues tests.yml on <base> for when Actions is back (fleet src/land/outage.rs).
 #
 # An already MERGED PR skips checks, fetch and merge, so a re-run finishes a failed record step.
-# Exit 0 landed; 1 a step failed; 2 usage; 3 a merge of origin/<base> conflicts (on a queue base also while the PR waits in the queue: mergeable CONFLICTING or a merge_conflict removal), or a base still changing lines near the head's own after CATCHUP_OVERLAP_WAITS runs (overlap_exit): resolve or merge, and re-run; 5 waits on a second agent's review (gate validate), the author's item parked in review (validate.rs wait): end with /wind-down, not auto; 6 a dispatched session waited past HANDOFF_AFTER and handed the item off to review (wait_handoff), or a dotfiles landing could not read the private forge while its hold (AGENT_LAND_PAIR_HOLD, forgejo) is in force and requeued the item behind it with the PR in open_pr: (pair_held_requeue), or the hold gate refused in the item's own session and requeued it the same way behind that hold (hold_park): end with /wind-down, not auto; 75 (EX_TEMPFAIL) main stayed red past RED_MAIN_WAIT on a test this PR does not fix (red-main gate): nothing merged, re-run once the fix lands.
+# Exit 0 landed; 1 a step failed; 2 usage; 3 a merge of origin/<base> conflicts (on a queue base also while the PR waits in the queue: mergeable CONFLICTING or a merge_conflict removal), or a base still changing lines near the head's own after CATCHUP_OVERLAP_WAITS runs (overlap_exit): resolve or merge, and re-run; 5 waits on a second agent's review (gate_op validate), the author's item parked in review (validate.rs wait): end with /wind-down, not auto; 6 a dispatched session waited past HANDOFF_AFTER and handed the item off to review (wait_handoff), or a dotfiles landing could not read the private forge while its hold (AGENT_LAND_PAIR_HOLD, forgejo) is in force and requeued the item behind it with the PR in open_pr: (pair_held_requeue), or the hold gate refused in the item's own session and requeued it the same way behind that hold (hold_park): end with /wind-down, not auto; 75 (EX_TEMPFAIL) main stayed red past RED_MAIN_WAIT on a test this PR does not fix (red-main gate): nothing merged, re-run once the fix lands.
 
 # Where the two dotfiles repos are ($PUB, $PRIV): the one owner, sourced before the libs, whose top-level
 # defaults read it (lib/overlay.sh).
@@ -107,12 +107,12 @@ forge_store() { forge_env "$@" < <(printf '%s\n' "${SO_FORGEJO_TOKEN-}"); }
 pr_op() { forge_store "$1" --pr "${pr-}" --repo "${R[1]-}" --fj "${fj-}" --pr-ref "${pr_ref-}" -- "${@:2}"; }
 queue_op() { forge_store "$1" --pr "${pr-}" --repo "${R[1]-}" --fj "${fj-}" --pr-ref "${pr_ref-}" --base "${base-}" "${@:2}"; }
 
-# gate NAME WORDS...: one gate of the landing (fleet src/land/gate/), with the landing as its context: each GATE_CTX global
+# gate_op NAME WORDS...: one gate of the landing (fleet src/land/gate/), with the landing as its context: each GATE_CTX global
 # as LAND_CTX_<name> in its environment (ctx.rs reads them), and on stdin the held token, the item's record and the PR body,
 # NUL-ended, since each can pass the size of one argument. A gate prints its own refusal and writes its own record, so its
 # exit is the landing's; called in a $(...), it is that subshell's.
-GATE_CTX='pr pr_ref repo fj item project base remote head head_ref cross verdict vnote plan phase stub partial dry outage done_as clone_dir method tier merged pr_landed implied PUB OVERLAY_PRIVATE PUB_STOWED PRIV_STOWED PLAN_STORE LAND_BIN HOLD_BIN REVIEW_SHARE REVIEW_CONTEXT QUEUE_BUSY QUEUE_TRIES QUEUE_POLL SCRATCH'
-gate() {
+GATE_CTX='pr pr_ref repo fj item project base remote head head_ref cross verdict vnote plan phase stub partial dry outage done_as clone_dir method tier merged pr_landed implied PUB OVERLAY_PRIVATE PUB_STOWED PRIV_STOWED PLAN_STORE LAND_BIN HOLD_BIN REVIEW_SHARE REVIEW_CONTEXT QUEUE_TRIES QUEUE_POLL SCRATCH'
+gate_op() {
   (
     for v in $GATE_CTX; do export "LAND_CTX_$v=${!v-}"; done
     forge_env "gate-$1" -- "${@:2}" < <(printf '%s\0' "${SO_FORGEJO_TOKEN-}" "${it-}" "${body-}")
@@ -126,7 +126,7 @@ red_main_wait() {
   local rc said=0 left=$RED_MAIN_WAIT deadline=$((SECONDS + RED_MAIN_WAIT))
   while :; do
     rc=0
-    (gate red-main "$said" "$left" "$SCRATCH/red-main-files") || rc=$?
+    (gate_op red-main "$said" "$left" "$SCRATCH/red-main-files") || rc=$?
     [ "$rc" -eq 4 ] || break
     said=1
     wait_handoff
@@ -672,7 +672,7 @@ HOLD_BIN="${AGENT_LAND_HOLD:-$LAND_BIN/agent-hold}"
 # The review gate: a tier-3 item (`fleet-dispatch item-tier`: harness or tooling) merges only behind the red-fix gate, fix-red step 5: a "Review: /code-review <level>, <what it found and what you did>" line in the body (n/a or empty is refused), and checks that ran (pr_wait_checks refuses "none reported"). The line is a claim, not proof: CI and the post-merge hold check are the backstops. Checked on the item, not where it was queued; an unreadable tier counts as 3.
 tier='' body=''
 
-# The validate gate: a second agent reviews before the merge: critical work (judge.rs work_level and the policy's floor lists), a PR with gate-guard's label, and one tier-3 item in REVIEW_SHARE (gate/review.rs). Checked once the checks are green and the head caught up. The author item's `validate:` names the latest validate item filed, validate-<item>-<head> (validate_item_slug), and a split item has one per PR, so a run finds its own PR's by review_pr (own_validate in gate/review.rs); that session reviews and runs this landing again with --verdict (gate verdict), which posts the REVIEW_CONTEXT commit status on the head. A success status on this head (or one this head only merged <base> into), naming the validate item, from an item none of the author's sessions worked, merges; a failure refuses (the author item goes back to the queue with the findings), past a merge only when git made it (fail_holds: a merge that resolved a conflict gets a new validate item); anything else files or names the validate item and exits 5, the author's item in review (validate.rs wait). Unreadable files, labels, policy or status refuse the same way. A status on the commit, not a line the author writes, is the proof.
+# The validate gate: a second agent reviews before the merge: critical work (judge.rs work_level and the policy's floor lists), a PR with gate-guard's label, and one tier-3 item in REVIEW_SHARE (gate/review.rs). Checked once the checks are green and the head caught up. The author item's `validate:` names the latest validate item filed, validate-<item>-<head> (validate_item_slug), and a split item has one per PR, so a run finds its own PR's by review_pr (own_validate in gate/review.rs); that session reviews and runs this landing again with --verdict (gate_op verdict), which posts the REVIEW_CONTEXT commit status on the head. A success status on this head (or one this head only merged <base> into), naming the validate item, from an item none of the author's sessions worked, merges; a failure refuses (the author item goes back to the queue with the findings), past a merge only when git made it (fail_holds: a merge that resolved a conflict gets a new validate item); anything else files or names the validate item and exits 5, the author's item in review (validate.rs wait). Unreadable files, labels, policy or status refuse the same way. A status on the commit, not a line the author writes, is the proof.
 VALIDATE_WAIT=5
 # REVIEW_SHARE: the setting land.REVIEW_SHARE in the settings registry; the env wins, for a test.
 REVIEW_SHARE="${AGENT_LAND_REVIEW_SHARE:-$(agent-core settings get land.REVIEW_SHARE)}"
@@ -744,7 +744,7 @@ if [ "$dry" -eq 1 ]; then
   echo "overlay: on a $OVERLAY_REPO PR, the suites $OVERLAY_WORKFLOW names, run with the head against private main ($OVERLAY_PRIVATE, fetched within ${OVERLAY_FETCH_TIMEOUT}s, else its cached origin/main); a case red there and green with <base> refuses, naming the open .dotfiles-private PR for $item, which lands first (both ways checked: back to back)"
   echo "validate: gh api repos/<owner>/<repo>/pulls/$pr/files | judge::work_level, gh pr view $pr --json labels, the tier-3 sample  (critical, gate-change or one tier-3 item in $REVIEW_SHARE: merges only on a success $REVIEW_CONTEXT status from the item's validate item on this head, else fleet-dispatch validate $item and exit $VALIDATE_WAIT)"
   echo "red-main: on a GitHub base with a merge_queue rule and no --admin, its changed files | hub-cases red-main --repo <owner>/<repo> --base <base> --head <branch> --files -  (a test failed on the merge_group runs of two PRs built on one base sha, with no later pass, no changed file names its file or subject and the PR's own run has not passed it since: no enqueue, unless the PR is already queued; a read per ${QUEUE_POLL}s up to ${RED_MAIN_WAIT}s, AGENT_LAND_RED_MAIN_WAIT, then exit $EX_TEMPFAIL naming the test; no hub-cases or ledger enqueues)"
-  echo "merge: gh pr merge $pr${repo:+ -R $repo} $method${admin[*]:+ ${admin[*]}} --match-head-commit \$(git rev-parse HEAD) && gh pr view $pr${repo:+ -R $repo} --json state  (must be MERGED; a squash becomes --merge when gate merge-method finds a merge on the head of a history from outside <base>; on a GitHub base with a merge_queue rule and no --admin, --auto enqueues it (never a fork head or a --merge, which the queue would squash) and the land waits, one read per ${QUEUE_POLL}s, for MERGED, or for its removal, which fails naming the queue's reason and the merge_group run's failed jobs, or, for a merge_conflict removal, to merge <base> in)"
+  echo "merge: gh pr merge $pr${repo:+ -R $repo} $method${admin[*]:+ ${admin[*]}} --match-head-commit \$(git rev-parse HEAD) && gh pr view $pr${repo:+ -R $repo} --json state  (must be MERGED; a squash becomes --merge when gate_op merge-method finds a merge on the head of a history from outside <base>; on a GitHub base with a merge_queue rule and no --admin, --auto enqueues it (never a fork head or a --merge, which the queue would squash) and the land waits, one read per ${QUEUE_POLL}s, for MERGED, or for its removal, which fails naming the queue's reason and the merge_group run's failed jobs, or, for a merge_conflict removal, to merge <base> in)"
   echo "body: gh pr view $pr${repo:+ -R $repo} --json body | comms-lint --channel pr-body -  (a score, never a gate; first a ~/.cache/*.md or *.txt whose text is the body is deleted)"
   echo "proof: gh pr view $pr${repo:+ -R $repo} --json mergeCommit, then merge_proof: an ancestor of origin/<base>"
   echo "live: dotfiles-autopull --now . --bg  (in the background, its result logged to ~/.cache/dotfiles-autopull/autopull.log: fast-forwards ~/.dotfiles or ~/.dotfiles-private when this is that repo, builds the Rust tools (notes too) at the incoming head and puts them in place with the fast-forward, restarts agent-web on a new binary and a persistent agentctl runner on a new script; never fails the landing)"
@@ -795,7 +795,7 @@ own_item
 if [ -n "$verdict" ]; then
   [ "$state" != MERGED ] || die "#$pr is merged already, so --verdict has nothing to gate"
   own_head
-  gate verdict
+  gate_op verdict
   # It may have pointed the item's validate: at this session's own item.
   it=$(land_item_json) || exit 1
 fi
@@ -803,7 +803,7 @@ done_as=$(item_pr_gate) || exit $?
 # settle_prior: pr: and merged: are lists in step, so each earlier PR an open item records needs its merge commit before this one joins them. Each earlier merge goes into prior_oid, the record step's fallback when its re-read finds merged: dropped meanwhile: a recorded one as read, one recorded with none from its forge (so_pr_view); one not merged refuses here, before the merge. A --partial landing takes one still OPEN: pr: lists both before either merges.
 declare -A prior_oid=()
 [ -n "$done_as" ] || settle_prior
-[ -n "$done_as" ] || gate split
+[ -n "$done_as" ] || gate_op split
 
 # Before stamp_item, so a refused run leaves the PR untouched.
 if [ "$state" = MERGED ]; then own_merged; elif [ -z "$verdict" ]; then own_head; fi
@@ -819,12 +819,12 @@ if [ "$state" = MERGED ]; then
 else
   # Before the checks too: a PR that conflicts with its base gets no pull_request run at all
   # (GitHub cannot build its merge ref), so its last, stale Checks red would read as a failure.
-  prior_open=$(gate record-open)
+  prior_open=$(gate_op record-open)
   # An unreadable tier counts as 3.
   tier=$("$LAND_BIN/fleet-dispatch" item-tier "$item" 2>/dev/null) || tier=3
-  gate review
-  gate hold
-  gate loose
+  gate_op review
+  gate_op hold
+  gate_op loose
   # A head behind <base> is caught up first, the same merge as after the gate: a session that
   # stopped on exit 3 here left its green PR open while main moved (six waiting on 2026-11-07).
   # Not a head whose own checks are already pending or green, or whose run is still to come (head_checks_live): catch_up after them
@@ -833,12 +833,12 @@ else
   # A queue base merges nothing up: the merge queue tests the head merged with the base (queue_base).
   if [ "$outage" -eq 1 ]; then outage_gate; elif queue_base; then queue_conflict; else head_checks_live || catch_up before || true; fi
   # After the catch-up, so a lander sent to a conflicting PR merges its base in before the human's merge.
-  gate workflow
-  gate pin
-  gate quarantine
-  gate shape
-  gate subtract
-  gate dups
+  gate_op workflow
+  gate_op pin
+  gate_op quarantine
+  gate_op shape
+  gate_op subtract
+  gate_op dups
   if [ "$outage" -eq 1 ]; then
     outage_run
   else
@@ -857,14 +857,14 @@ else
   fi
 
   head=$(git rev-parse HEAD)
-  gate hold
-  gate pin
-  gate quarantine
+  gate_op hold
+  gate_op pin
+  gate_op quarantine
   overlay_gate
-  gate validate
+  gate_op validate
   [ "$outage" -eq 0 ] || outage_note
   red_main_wait
-  method=$(gate merge-method) || exit $?
+  method=$(gate_op merge-method) || exit $?
   rc=0
   mf=(--method "$method" --wait "$CHECKS_WAIT_TIMEOUT" --poll "$QUEUE_POLL" --item "${item-}" --busy "$QUEUE_BUSY" --tries "$QUEUE_TRIES")
   ! queue_base || mf+=(--queue)
@@ -872,11 +872,11 @@ else
   [ "${#admin[@]}" -eq 0 ] || mf+=(--admin)
   # The op's progress (its stdout) goes to the terminal; its verdict (stderr) is what out keeps.
   out=$(queue_op pr-merge "${mf[@]}" -- "$head" 3>&2 2>&1 1>&3 3>&-) || rc=$?
-  [ "$rc" -ne 3 ] || gate merge-conflicted "$(lastline "$out")"
-  [ "$rc" -eq 0 ] || gate merge-failed "$(lastline "$out")"
+  [ "$rc" -ne 3 ] || gate_op merge-conflicted "$(lastline "$out")"
+  [ "$rc" -eq 0 ] || gate_op merge-failed "$(lastline "$out")"
   mark_partial
-  state=$(pr_op pr-view state .state 2>&1) || gate merge-failed "$api pr view: $(lastline "$state")"
-  [ "$state" = MERGED ] || gate merge-failed "#$pr reads $state, not MERGED"
+  state=$(pr_op pr-view state .state 2>&1) || gate_op merge-failed "$api pr view: $(lastline "$state")"
+  [ "$state" = MERGED ] || gate_op merge-failed "#$pr reads $state, not MERGED"
   pr_landed=1
   echo "merge: #$pr MERGED at ${head:0:8}"
   rerun_if_moved
@@ -901,8 +901,8 @@ if [[ "$pr_ref" == */*#* ]]; then
   store=$(so_store_key "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" "$(store_name "$(url_host "$url")" "${pr_ref%#*}")")
   rc=0; out=$("${SCHEDULES_SYNC:-schedules-sync}" sync-prs "$store" 2>&1) || rc=$?
   case "$rc" in
-    0) gate ledger listed "$store" ;;
-    3) gate ledger unlisted "$store" ;;
+    0) gate_op ledger listed "$store" ;;
+    3) gate_op ledger unlisted "$store" ;;
     *) echo "prs: $store not refreshed ($(lastline "$out")); its next poll reads the merge" >&2 ;;
   esac
 fi
@@ -969,7 +969,7 @@ case "$done_as" in
   out=$(aq_retry set "$item" "pr=${refs[*]}" "merged=${oids[*]}" "partial=$marker" $clear_open "${closing[@]}" "${lb[@]}" 2>&1) || fail item "$(lastline "$out")"
   credited="$(credit)${open_ref:-}"
   if [ "$partial" -eq 0 ]; then
-    gate watch
+    gate_op watch
     out=$(aq_retry move "$item" "done" --status ok 2>&1) || fail item "$(lastline "$out")"
   fi
   ;;
