@@ -42,6 +42,8 @@ trap 'rm -rf "$tmp"' EXIT
 # Every trace line as `<test>\t<path>\t<function>`, and every traced test.
 # A test that ran has a file, empty when it called no repo function.
 find "$@" -maxdepth 1 -type f -name '*.trace' -printf '%f\n' | sed 's/\.trace$//' | tr % / | sort -u >"$tmp/ran"
+# No trace is a lost upload (a download that matches no artifact succeeds): its map would speak for no test.
+[ -s "$tmp/ran" ] || { echo "fn-trace: no trace file in $*" >&2; exit 1; }
 find "$@" -maxdepth 1 -type f -name '*.trace' -size +0 -print0 | xargs -0 -r awk -F'\t' '
   FNR == 1 { t = FILENAME; sub(/.*\//, "", t); sub(/\.trace$/, "", t); gsub(/%/, "/", t) }
   NF == 2 { print t "\t" $0 }' | sort -u >"$tmp/raw"
@@ -61,8 +63,9 @@ paste "$tmp/paths" "$tmp/real" >"$tmp/resolve"
 # A file any suite names with a failure or an error is out, a cut one too (--unfinished writes it failed).
 _test_pick_trace_tests >"$tmp/tests"
 find "$junit" -name report.xml -type f -print0 | xargs -0 -r awk '
-  FILENAME == ARGV[1] { sub(/\t.*/, ""); t = $0; n = t
-    while (match(n, /\//)) { n = substr(n, RSTART + 1); for (k = 1; k <= 2; k++) { key = (k == 1 ? "" : substr(t, 1, index(t, "/") - 1)) SUBSEP n; ends[key] = key in ends ? "" : t } }
+  function add(tier,   key) { key = tier SUBSEP n; ends[key] = key in ends ? "" : $0 }
+  FILENAME == ARGV[1] { sub(/\t.*/, ""); top = $0; sub(/\/.*/, "", top); n = $0
+    while (sub(/^[^\/]*\//, "", n)) { add(""); add(top) }
     next }
   FNR == 1 { tier = match(FILENAME, /\/junit-(unit|integ|ui)-/) ? substr(FILENAME, RSTART + 7, RLENGTH - 8) : "" }
   tier == "ui" || !/^<testsuite name="[^"]*".* failures="[0-9]+" errors="[0-9]+"/ { next }

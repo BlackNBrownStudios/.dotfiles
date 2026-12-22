@@ -39,18 +39,15 @@ _test_pick_trace_files() {
 # 315 tests in tests/unit load pick.bash, and each change to it marked all 315 (ar-11226).
 _test_pick_trace_tests() {
   { git -C "$_TEST_PICK_REPO" ls-tree -r HEAD -- tests/unit tests/integ 2>/dev/null
-    echo
     git -C "$_TEST_PICK_REPO" grep -E '(^|[^A-Za-z0-9_])load([^A-Za-z0-9_]|$)|\.bash([^A-Za-z0-9_]|$)' HEAD -- \
       'tests/unit/*.ba[ts]*' 'tests/integ/*.ba[ts]*' 2>/dev/null
   } | awk '
     # reach(p): puts in want the .bash files beside p that it names, and those they name.
     function reach(p,   k, l, n) {
-      if (p in built) want[""]
       n = split(libs[dir[p]], l, " ")
-      for (k = 1; k <= n; k++) if (((p, l[k]) in names || l[k] == "setup_suite") && !(l[k] in want)) { want[l[k]]; reach(dir[p] "/" l[k] ".bash") }
+      for (k = 1; k <= n; k++) if ((p in built || (p, l[k]) in names || l[k] == "setup_suite") && !(l[k] in want)) { want[l[k]]; reach(dir[p] "/" l[k] ".bash") }
     }
-    !text && $0 == "" { text = 1; next }
-    !text {
+    !/^HEAD:/ {
       split($0, a, "\t"); split(a[1], m, " "); p = d = n = a[2]; sub(/\/[^\/]*$/, "", d); sub(/^.*\//, "", n)
       if (p !~ /\.ba(sh|ts)$/) next
       blob[p] = m[3]; dir[p] = d
@@ -63,7 +60,7 @@ _test_pick_trace_tests() {
     END { for (p in blob) if (p ~ /\.bats$/) {
       split("", want); reach(p); line = substr(p, 7) "\t" blob[p]
       n = split(libs[dir[p]], l, " ")
-      for (k = 1; k <= n; k++) if ("" in want || l[k] in want) line = line " " lib[dir[p], l[k]]
+      for (k = 1; k <= n; k++) if (l[k] in want) line = line " " lib[dir[p], l[k]]
       print line } }' | sort
 }
 

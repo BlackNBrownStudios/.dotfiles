@@ -1361,8 +1361,7 @@ jobs:
         timeout-minutes: 1
         continue-on-error: true
         run: |
-          tests/fn-trace.sh --junit junit fn-trace >"$RUNNER_TEMP/fn-trace.tsv" ||
-            { echo "::warning::this sweep built no function trace map, so PR picks keep the last one"; exit 1; }
+          tests/fn-trace.sh --junit junit fn-trace >"$RUNNER_TEMP/fn-trace.tsv"
           echo "Function trace map: $(grep -c '^T' "$RUNNER_TEMP/fn-trace.tsv") test files, $(awk -F'\t' '$1 == "T" && $3 == "-"' "$RUNNER_TEMP/fn-trace.tsv" | wc -l) of them left to the read (red, unfinished, not traced or not traceable), $(grep -c '^C' "$RUNNER_TEMP/fn-trace.tsv") test-to-function lines" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         id: trace-save

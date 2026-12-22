@@ -256,6 +256,12 @@ fix_map() {
   assert_line "T"$'\t'"unit/fleet_dispatch/doc.bats"$'\t'"-"
   assert_line "T"$'\t'"integ/other.bats"$'\t'"-"
   [[ "$stderr" == *"1 JUnit suites name no one file under tests/unit or tests/integ"* ]]
+  # No trace at all is a lost upload too, and builds no map.
+  mkdir "$BATS_TEST_TMPDIR/notrace"
+  run --separate-stderr "$FIX/tests/fn-trace.sh" --junit "$BATS_TEST_TMPDIR/junit" "$BATS_TEST_TMPDIR/notrace"
+  assert_failure 1
+  assert_output ''
+  [[ "$stderr" == *"no trace file in "* ]]
   # A JUnit with no passed file is a lost upload: no map, so the newest stays the last good one.
   mkdir "$BATS_TEST_TMPDIR/nojunit"
   run --separate-stderr "$FIX/tests/fn-trace.sh" --junit "$BATS_TEST_TMPDIR/nojunit" "$TRACE"
@@ -399,7 +405,6 @@ fix_map() {
   sed -i "1i load \"\$BATS_TEST_DIRNAME/leaf\"" "$d/run_land.bats"
   sed -i '1i load "$WHICH"' "$d/doc.bats"
   git -C "$FIX" add -A && fix_commit libs
-  _TEST_PICK_REPO=$FIX
   . "$BATS_TEST_DIRNAME/../../.local/lib/test-pick.sh"
   . "$BATS_TEST_DIRNAME/../pick-trace.sh"
   _TEST_PICK_REPO=$FIX
