@@ -301,11 +301,16 @@ route_faults() {
 # fa_paths <wf> <trigger>: that trigger's path lines, one a line
 fa_paths() { awk -v t="  $2:" '$0 == t {p=1; next} /^  [a-z_]+:/ {p=0} p && /^      - / {sub(/^      - /, ""); print}' "$1"; }
 
-# crate_paths <wf> <trigger>: that trigger's paths under .local/src that are in a directory with a Cargo.toml
+# crate_paths <wf> <trigger>: that trigger's paths under .local/src that are in a directory with a Cargo.toml, or
+# are the workspace's own Cargo.toml or Cargo.lock
 crate_paths() {
   local p d
   while IFS= read -r p; do
-    case $p in .local/src/*) ;; *) continue ;; esac
+    case $p in
+      .local/src/Cargo.*) printf '%s\n' "$p"; continue ;;
+      .local/src/*) ;;
+      *) continue ;;
+    esac
     d=${p#.local/src/}
     [ ! -e "$BATS_TEST_DIRNAME/../../.local/src/${d%%/*}/Cargo.toml" ] || printf '%s\n' "$p"
   done < <(fa_paths "$1" "$2")
@@ -332,11 +337,11 @@ crate_paths() {
   assert_line -- ".local/src/fleet-dispatch/**"
   assert_line -- ".local/src/fleet/src/acct/**"
   # Negative control: a PR list that regrew a hot path is caught by the same read.
-  awk '{print} $0 == "      - .local/bin/fleet-node" && !d {print "      - .local/src/agent-web/**"; d=1}' "$fa" >"$BATS_TEST_TMPDIR/grown.yml"
+  awk '{print} $0 == "      - .local/bin/fleet-node" && !d {print "      - .local/src/agent-web/**\n      - .local/src/Cargo.lock"; d=1}' "$fa" >"$BATS_TEST_TMPDIR/grown.yml"
   run fa_paths "$BATS_TEST_TMPDIR/grown.yml" pull_request
   assert_line -- ".local/src/agent-web/**"
   run crate_paths "$BATS_TEST_TMPDIR/grown.yml" pull_request
-  assert_output ".local/src/agent-web/**"
+  assert_output $'.local/src/agent-web/**\n.local/src/Cargo.lock'
 }
 
 # job_pod_faults <wf>: "<job>: <fault>" for a job on the job-pod anchor with no job container from
