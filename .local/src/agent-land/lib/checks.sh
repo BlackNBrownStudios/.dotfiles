@@ -841,14 +841,15 @@ pr_await_mergeable() {
 # time, so a run slower than the wait never finished (ar-5865: #3800 merged main up three times in
 # three hours on a saturated runner pool; dotfiles#3778 three times on 2026-11-27, ar-7348).
 # A Forgejo head's checks are its statuses (fj_wait_checks): pending or green is live, as is a read that
-# failed, which fj_wait_checks makes again and reports; red or none takes the merge-up (ar-10899:
-# home-config#2571, green, was merged up by 61 commits that touched none of its files).
+# failed, which fj_wait_checks makes again and reports; none, any red one, or a strict base, which
+# refuses a head behind it, takes the merge-up (ar-10899: home-config#2571, green, was merged up by 61
+# commits that touched none of its files).
 head_checks_live() {
   local live why=''
   repo_fetch . 0 "$remote" >/dev/null 2>&1 || return 1
   ! git merge-base --is-ancestor "$remote/$base" HEAD 2>/dev/null || return 1
   git merge-tree --write-tree --quiet HEAD "$remote/$base" >/dev/null 2>&1 || return 1
-  [ -z "$fj" ] || live=$(pr_op pr-head-checks "$(git rev-parse HEAD)" 2>/dev/null | jq -r "$CI_JQ"' {statusCheckRollup: .} | ci | if . == "PASS" or . == "PENDING" then "live" else . end') || live=live
+  [ -z "$fj" ] || strict_checks || live=$(pr_op pr-head-checks "$(git rev-parse HEAD)" 2>/dev/null | jq -r "$CI_JQ"' {statusCheckRollup: .} | if ci == "NONE" or any(checks[]; .conclusion // .state // "" | test(red_re)) then "merge" else "live" end') || live=live
   [ -n "$fj" ] || gh_read live pr checks "$pr" "${R[@]}" --json bucket -q 'if length == 0 then "none" elif all(.[]; .bucket == "pass" or .bucket == "pending" or .bucket == "skipping") then "live" else "stale" end' || true  # gh exits 8 while a check is pending
   if [ "$live" != live ] && ! { [ -z "$live" ] && net_error "$gh_err"; }; then
     why=$(head_run_replaces "$live") || return 1
