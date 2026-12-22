@@ -1138,7 +1138,7 @@ pulled_since() {
 
 # The after round, as after_build runs it under after.lock.
 [ "${1:-}" != --after-round ] || { after_round; exit 0; }
-[ "${1:-}" != --staged-round ] || { staged_round; exit 0; }
+[ "${1:-}" != --staged-round ] || { staged_round; exit; }
 
 if [ "${1:-}" = --build ]; then
   shift

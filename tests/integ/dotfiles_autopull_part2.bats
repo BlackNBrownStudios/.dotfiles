@@ -145,7 +145,7 @@ build_fixture() {
   rm "$SANDBOX/cargo.builds"
   run "$PULL" --build agent-queue agent-web
   assert_success
-  refute_line --partial 'rebuilt'
+  refute_output
 }
 
 @test "--build names a failed build and keeps the binary on disk (hc-2333)" {
