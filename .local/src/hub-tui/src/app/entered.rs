@@ -40,8 +40,10 @@ impl App {
         self.read_home_and_cards(t);
     }
 
-    /// The first queue has landed: a read that joins its items and started at launch had none.
+    /// The first queue has landed: a read that joins its items and started at launch had none, and
+    /// a project named at launch waited for it to open.
     pub(super) fn read_queue_joins(&mut self) {
+        self.open_wanted();
         if self.tab == Tab::Releases {
             self.read_releases();
         }

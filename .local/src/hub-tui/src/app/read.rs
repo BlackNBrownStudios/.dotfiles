@@ -1114,6 +1114,7 @@ impl App {
         if self.tasks_read.done() {
             self.read_tasks();
         }
+        self.open_wanted();
         self.read_sprint_due();
     }
 
@@ -1344,9 +1345,10 @@ impl App {
         )
     }
 
-    /// Open the project a `hub tab projects <name>` named, once the cards are read.
+    /// Open the project a `hub tab projects <name>` named, once the cards, the queue that orders
+    /// them and the feed that lists the sprint windows have all answered.
     pub(super) fn open_wanted(&mut self) {
-        if self.projects.is_none() {
+        if self.projects.is_none() || self.queue.is_none() || self.tasks.is_none() {
             return;
         }
         if let Some(name) = self.pv.want.take() {
@@ -1362,6 +1364,7 @@ impl App {
             self.read_ladder_due();
             self.read_coverage_due();
             self.read_sprint_due();
+            self.want_proj_page();
         }
     }
 

@@ -135,7 +135,8 @@ fn the_projects_tab_lists_cards_then_opens_one_projects_rows_under_its_card() {
     assert!(!a.pv.open);
     assert_eq!(a.pv.table.sel, 0);
 
-    // `hub tab projects garden` opens garden's rows.
+    // `hub tab projects garden` opens garden's rows, on a hub that has read its queue.
+    a.handle(Msg::Queue(Box::new(long_queue(1))));
     a.handle(Msg::Tab(Tab::Projects, Some("garden".into())));
     assert_eq!(a.tv.project, Some(("personal".into(), "garden".into())));
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Tab))));
@@ -1235,6 +1236,21 @@ fn the_first_queue_rereads_the_releases_and_runs_that_join_it() {
         [false; 2],
         "a later queue write reads neither"
     );
+}
+
+#[test]
+fn a_sprint_named_at_launch_opens_once_the_cards_the_feed_and_the_queue_are_read() {
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let mut a = with_tx(Tab::Projects, tx);
+    a.open_query(Some("personal/garden/sprint/v0.2.0".into()));
+    a.handle(Msg::Projects(Box::new(loaded())));
+    assert!(!a.pv.open, "the sprint windows are not read yet");
+    a.handle(Msg::Tasks(Box::new(Ok(crate::tasktab::tests::fixture()))));
+    assert!(!a.pv.open, "the queue has not ordered the cards yet");
+    a.handle(Msg::Queue(Box::new(long_queue(1))));
+    assert!(a.pv.open && a.pv.want.is_none());
+    let so = a.pv.sprint.as_ref().expect("the sprint page is open");
+    assert!(so.version == "v0.2.0" && so.busy, "its page is being read");
 }
 
 #[test]
