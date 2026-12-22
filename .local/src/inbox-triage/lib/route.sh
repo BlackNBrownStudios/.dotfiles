@@ -173,6 +173,15 @@ own_words_win() {
     && jq -e --arg p "$3" 'any(.projects[]; .project == $p)' <<<"$5" >/dev/null
 }
 
+# own_row <text>: a line's own words as its row when they can be one: they lead with a row type and lose
+# nothing to the row's length cut (ROW_CHARS), which could halve a gate tag at the end. Any other line gets
+# a #plan ahead of them, so route leaves it for the planner, which writes its row.
+own_row() {
+  local types; types="$(row_types)" || types=none
+  [[ "$1" =~ ^(${types// /|})(\([^()]*\))?!?:[[:space:]] ]] && [ "$(clean "$ROW_CHARS" <<<"$1")" = "$(clean 100000 <<<"$1")" ] || printf '#plan '
+  printf '%s\n' "$1"
+}
+
 # own_link_dup <n> <action> <of> <id> <text> <board> <dest> <lane> <rows> -> "<dest> US <lane> US
 # <rows>" when the model called line <n> a dup of an open row its own words link to, which it never
 # repeats, so the caller files it as its own row. The row its #of/ names is its parent (ar-5549: ar-5404's
@@ -193,7 +202,7 @@ own_link_dup() {
   say "line $n $link, not as its dup"
   [ -n "$dest" ] || dest="$(jq -r '.project // ""' <<<"$parent")"
   [ -n "$lane" ] || { [[ " ${text,,} " == *" #agent "* ]] && lane=agent; } || lane="$(jq -r "$owner" <<<"$parent")"
-  [ -n "${rows//$'\x1e'/}" ] || rows="$text"
+  [ -n "${rows//$'\x1e'/}" ] || rows="$(own_row "$text")"
   printf '%s\x1f%s\x1f%s\n' "$dest" "$lane" "$rows"
 }
 
@@ -243,15 +252,8 @@ dup_filed() {
   own_link_dup "$@" && return
   local d rows="$9"
   d="$(sibling_dup "${@:1:6}")" || return 1
-  [ -n "${rows//$'\x1e'/}" ] || rows="$5"
+  [ -n "${rows//$'\x1e'/}" ] || rows="$(own_row "$5")"
   printf '%s\x1f%s\x1f%s\n' "${7:-$d}" "$8" "$rows"
-}
-
-# files_as_is <text>: whether a line's own words can be a row: they lead with a row type and lose nothing to
-# the row's length cut (ROW_CHARS), which could halve a gate tag at the end. The planner writes a row for the rest.
-files_as_is() {
-  local types; types="$(row_types)" || return 1
-  [[ "$1" =~ ^(${types// /|})(\([^()]*\))?!?:[[:space:]] ]] && [ "$(clean "$ROW_CHARS" <<<"$1")" = "$(clean 100000 <<<"$1")" ]
 }
 
 # route_ask <lines json> <board json>: the one model call for route's lines, its answer lines (the
@@ -356,9 +358,7 @@ route() {
       continue
     fi
     if rw="$(file_instead "$n" "$action" "$of" "$id" "$text" "$board" "$dest" "$lane" "$rows" "$how" "$from")"; then
-      IFS=$'\x1f' read -r dest lane rows how <<<"$rw"
-      [ "$action" != dup ] || [ "$rows" != "$text" ] || files_as_is "$text" || plan=1
-      action=file id='' of=''
+      IFS=$'\x1f' read -r dest lane rows how <<<"$rw"; action=file id='' of=''
     fi
     case "$action" in
       file|dup)
