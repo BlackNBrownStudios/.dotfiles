@@ -74,14 +74,23 @@ fn tick(l: &str) -> Option<(u8, &str)> {
     ok.then(|| (b[3], &l[6..]))
 }
 
+/// A `## ` heading, its hashes off, is that of a `## Phases` section.
+fn heads_phases(h: &str) -> bool {
+    h.strip_prefix("Phases")
+        .is_some_and(|r| r.is_empty() || r.starts_with(space))
+}
+
+/// The plan has a `## Phases` section, the one place plan_phase_append can add a phase.
+pub fn has_phases(text: &str) -> bool {
+    records(text).any(|l| l.strip_prefix("## ").is_some_and(heads_phases))
+}
+
 /// Each checklist line of the `## Phases` sections: its line number from 0, its mark and name.
 fn checklist(text: &str) -> impl Iterator<Item = (usize, u8, &str)> {
     let mut inp = false;
     records(text).enumerate().filter_map(move |(i, l)| {
         if let Some(h) = l.strip_prefix("## ") {
-            inp = h
-                .strip_prefix("Phases")
-                .is_some_and(|r| r.is_empty() || r.starts_with(space));
+            inp = heads_phases(h);
             return None;
         }
         tick(l).filter(|_| inp).map(|(mark, name)| (i, mark, name))

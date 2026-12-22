@@ -889,12 +889,15 @@ esac; exit 0'
   plan_phase_append "$SANDBOX/bs.md" 'P2 close out ar-1: C:\new\temp (takes ar-1)'
   grep -qxF -- '- [ ] P2 close out ar-1: C:\new\temp (takes ar-1)' "$SANDBOX/bs.md"
   assert_equal "$(wc -l < "$SANDBOX/bs.md")" 7
-  # no ## Phases section: reconcile_loose leaves the plan and its loose rows to the KPI
+  # no ## Phases section: the plan owns no loose row, so the KPI counts none and the pass files none (ar-11056)
   loose_plan
   sed -i '/^## Phases/,$d;/^epic:/d' "$SANDBOX/orphan.md"
   : > "$NOTES_FIXTURE/board.rows"
   loose_row ar-92 '' 'fix(x): the item found this'
   printf '%s\n' '{"action":"filed","lane":"agent","id":"ar-92","text":"#agent #from/item-a fix(x): the item found this"}' > "$NOTES_FIXTURE/log.jsonl"
+  run plan_open_loose_rows "$SANDBOX/orphan.md"
+  assert_success
+  assert_output ''
   run reconcile_plans
   assert_equal "$(adds)" 0
 }
