@@ -547,7 +547,7 @@ pub(super) const RETIRED_TAGS: &[&str] = &["oneshot", "ci", "ai", "high-priority
 /// checked against it. A bug is a `fix` row; its severity is the row's priority tag.
 pub(crate) const ROW_TYPES: &[&str] = &[
     "feat", "fix", "perf", "refactor", "docs", "test", "chore", "ci", "release", "research",
-    "design", "market", "legal", "run", "decide", "check", "epic",
+    "design", "legal", "run", "decide", "check", "epic",
 ];
 
 /// The [`ROW_TYPES`] of new work, never a repair: a `feat`, `chore` or `docs` row that names a
