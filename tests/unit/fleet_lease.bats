@@ -323,7 +323,7 @@ notified() { sed -n "s/^$1 //p" "$SANDBOX/notify.log" 2>/dev/null; }
   run on a fleet-dispatch
   assert_success
   run -2 on b fleet-dispatch
-  assert_output --partial "no remote of the store answered, so b cannot tell"
+  assert_output --partial "no remote of the store answered with a current lease, so b cannot tell"
   # Inside the margin the holder must reach a remote, so it stops too.
   export FLEET_LEASE_NOW=$((T0 + 250))
   run -2 on a fleet-dispatch
@@ -343,6 +343,31 @@ notified() { sed -n "s/^$1 //p" "$SANDBOX/notify.log" 2>/dev/null; }
   assert_output --partial "on origin"
   assert_equal "$(holder "$BACKUP")" b
   run -1 on a fleet-dispatch
+}
+
+# 2026-12-21: backup missed origin's 20:03 write, so a read of it named a lease lapsed at 20:00 while origin's ran to 20:08 (ar-11143).
+@test "a backup read older than this machine's record never replaces it, so a live holder stays known" {
+  on a fleet-dispatch 2>/dev/null
+  printf '#!/bin/sh\nexit 1\n' > "$BACKUP/hooks/pre-receive"; chmod +x "$BACKUP/hooks/pre-receive"
+  export FLEET_LEASE_NOW=$((T0 + 200))
+  on a fleet-dispatch 2>/dev/null
+  run -1 on b fleet-dispatch
+  # origin stops answering b past backup's expiry, inside origin's.
+  conf "$R/gone.git"
+  export FLEET_LEASE_NOW=$((T0 + 301))
+  run -1 on b fleet-dispatch
+  assert_output --partial "a holds the fleet lease until"
+  run -1 on b held
+  assert_output --partial "a holds the fleet lease until"
+  # The holder, near its expiry and cut off the same way, meets a backup that names b as of long ago.
+  local blob tree
+  blob=$(printf 'holder=b\nexpires=%s\n' $((T0 + 100)) | git -C "$BACKUP" hash-object -w --stdin)
+  tree=$(printf '100644 blob %s\tlease\n' "$blob" | git -C "$BACKUP" mktree)
+  git -C "$BACKUP" update-ref refs/heads/lease/fleet "$(git -C "$BACKUP" -c user.name=t -c user.email=t@t commit-tree "$tree" -m stale)"
+  export FLEET_LEASE_NOW=$((T0 + 450))
+  run -2 on a fleet-dispatch
+  run on a held
+  assert_success
 }
 
 @test "a machine that is not a peer of the store never takes the lease" {
