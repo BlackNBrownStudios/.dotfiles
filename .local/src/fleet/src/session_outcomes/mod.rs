@@ -1,7 +1,8 @@
 //! Session outcomes: agentctl-session-outcomes' reads of what happened. `headless-rows` and
 //! `transcript-reads` are native verbs (one fleet host runs them on another), as are the readers of
-//! the outcomes store, `worst`, `ran`, `ended` and `card` ([`outcome_rows`], a module of its own so a caller of a read does not reach dispatch). The reads `run` and
-//! `backfill-harness` still make from bash come through `agentctl-session-outcomes store <op>`:
+//! the outcomes store, `worst`, `ran`, `ended` and `card` ([`outcome_rows`], a module of its own so a
+//! caller of one read does not reach dispatch). The reads `run` and `backfill-harness` still make from
+//! bash come through `agentctl-session-outcomes store <op>`:
 //! - `due-rows SEEN ALL LANDED --now --days --vdays`: the registry lines on stdin due an observation.
 //! - `queue-index [--since DAY]`: what the queue knows of each session.
 //! - `queue-since DUE --now`: the day `queue-index` reads from for those rows.
