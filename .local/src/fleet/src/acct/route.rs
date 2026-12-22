@@ -4,12 +4,13 @@
 //! curl with the key on stdin, Prometheus through prom.sh's `prom_q`, another host through
 //! fleet-hosts.sh's `fleet_host_run`, and the verdict caches under `--cache`.
 
-use super::accounts::{env_set, stdout_of};
+use super::accounts::env_set;
 use super::park::sys::{bridge_out, bridge_rc_out};
 use super::token::run_with_stdin;
 use crate::clock;
 use crate::ere::Ere;
 use crate::json::{self, Value};
+use crate::queue;
 use agent_core::files::with_suffix;
 use agent_core::names::basename;
 use std::fs;
@@ -561,11 +562,13 @@ impl Probe {
         let cap = ((max.parse::<f64>().ok()? / run) as i64).max(1);
         let cut = self.now.checked_sub(secs)?;
         let harnesses = self.harnesses()?;
-        let mut q = Command::new("agent-queue");
-        q.args(["list", "--json", "--state", "all", "--since"])
-            .arg(clock::local_day(cut))
-            .stderr(Stdio::null());
-        let runs = paced_count(&stdout_of(&mut q)?, &harnesses, source, model, cut)?;
+        let since = clock::local_day(cut);
+        let list = ["list", "--json", "--state", "all", "--since", &since];
+        let items = queue::TOOL.call(&list).run();
+        if items.rc != 0 {
+            return None;
+        }
+        let runs = paced_count(&items.out, &harnesses, source, model, cut)?;
         (runs as i64 >= cap).then(|| {
             format!(
                 "{runs} runs started on {model} in the last {dur}, all its ${max} a window carries at ${run_usd} a run"

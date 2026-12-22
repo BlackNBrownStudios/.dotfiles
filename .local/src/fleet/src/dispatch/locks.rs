@@ -321,6 +321,9 @@ fn closed_prs() -> HashSet<String> {
 }
 
 /// The file lists a pass keeps, so 20 items are no git or forge call each.
+///
+/// Machine-local, never under `sys::dir()`: that store is synced, and worktree names repeat across
+/// machines, so two hosts rewriting one list stopped hp-victus's sync on a conflict (ar-11100).
 struct Lists(PathBuf);
 
 impl Lists {
@@ -427,7 +430,7 @@ fn item_files(it: &Value, lists: &Lists) -> Vec<String> {
 pub(super) fn holders(active: &[Value]) -> Vec<(String, String)> {
     let dir = sys::dir();
     let marks = Marks::load(&dir);
-    let lists = Lists(dir.join("lock-files"));
+    let lists = Lists(Path::new(&super::worker::state_dir()).join("lock-files"));
     // The PR store is read only while a parked partial still waits on a PR: about 0.2 s beside
     // agent-queue list's 0.5 s (2026-12-16).
     let waits = active

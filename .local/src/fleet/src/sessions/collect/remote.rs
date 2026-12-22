@@ -34,7 +34,7 @@ pub(super) fn walk(
     sink: &mut dyn FnMut(&str),
 ) -> Result<u64, String> {
     let bin = crate::front::local()?.join("bin").join("fleet-host-panel");
-    let roster = roster();
+    let roster = hosts::roster();
     let roster_json = roster
         .iter()
         .map(Value::to_json)
@@ -194,18 +194,6 @@ fn settle(
     ]);
     append(&dir.join("silent"), &line.to_json())?;
     Ok(None)
-}
-
-/// The fleet roster: the caller's FLEET_HOSTS_JSON (fleet-hosts.sh's once-per-shell copy) when it
-/// holds one, else read now.
-fn roster() -> Vec<Value> {
-    match std::env::var("FLEET_HOSTS_JSON") {
-        Ok(text) => crate::json::values(&text),
-        Err(_) => {
-            let cfg = hosts::Cfg::from_env();
-            hosts::list(&cfg, &cfg.group)
-        }
-    }
 }
 
 /// Why a peer that exited `rc` (not 0 or 3) shows no rows: ssh exits 255 when the host does not
