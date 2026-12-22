@@ -320,6 +320,36 @@ review_verdict() {
   exit 1
 }
 
+# merge_run: the merge (`agent-land store pr-merge`), its exit in $rc and its verdict line last in $out. On a queue base the
+# op also waits out the queue, inside one call, so wait_handoff cannot run on each poll: the wait is given the second it
+# hands off at (--handoff, HANDOFF_AFTER of the whole landing) and exits 6 there, still queued, and wait_handoff hands the
+# item off (ar-11411: #6891 waited 2h, each 3600s cap an exit 1 the session re-ran). A handoff agent-queue refuses is
+# asked once, and the same wait resumes (pr-queue-wait) to its cap.
+merge_run() {
+  local op=pr-merge words=("$head") mf=(--method "$method") since at=0 left
+  local wf=(--wait "$CHECKS_WAIT_TIMEOUT" --poll "$QUEUE_POLL" --item "${item-}" --busy "$QUEUE_BUSY" --tries "$QUEUE_TRIES")
+  [ "$cross" != true ] || mf+=(--cross)
+  [ "${#admin[@]}" -eq 0 ] || mf+=(--admin)
+  if queue_base; then
+    mf+=(--queue)
+    if handoff_armed; then
+      left=$(land_waited) || exit 2
+      left=$((HANDOFF_AFTER - left))
+      mf+=(--handoff "$((left > 0 ? left : 0))")
+    fi
+  fi
+  while :; do
+    rc=0
+    # The op's progress (its stdout) goes to the terminal; its verdict (stderr) is what out keeps.
+    out=$(queue_op "$op" "${wf[@]}" "${mf[@]}" -- "${words[@]}" 3>&2 2>&1 1>&3 3>&-) || rc=$?
+    [ "$rc" -eq 6 ] || return 0
+    read -r since at <<<"$(lastline "$out")"
+    wait_handoff 'merge queue entry'
+    handoff_off=1
+    op=pr-queue-wait words=("$head" "$since") mf=(--waited "$at")
+  done
+}
+
 # merge_failed <err>: the merge step failed (`agent-land store pr-merge`, or the PR does not read MERGED after it). On a validate
 # pass (--verdict pass) whose author item waits on an unrelated ask (queued/ with an `ask:` hold), dispatch starts nothing on it until the answer, so nobody would re-land it (#5930 / ar-9054 idled 24h, ar-10109):
 # first queue a high-priority land-step item (land-<item>-<head8>, admitted by caller_land and land-step,

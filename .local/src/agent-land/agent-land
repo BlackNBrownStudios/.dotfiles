@@ -39,7 +39,7 @@
 # --outage: break-glass for a GitHub Actions outage, from a session the human opened only. It merges with --admin once outage_gate holds (an open incident, a bypassable ruleset, no check and no run on a head on the remote AGENT_LAND_OUTAGE_QUIET s, unit and integ picks only); outage_run runs lint, the secret scan and the picks on a fleet worker over ssh instead of the checks step; outage_note adds "Outage-land: <incident>, <worker>, <n> tests" to the body; outage_record queues tests.yml on <base> for when Actions is back (fleet src/land/outage.rs).
 #
 # An already MERGED PR skips checks, fetch and merge, so a re-run finishes a failed record step.
-# Exit 0 landed; 1 a step failed; 2 usage; 3 a merge of origin/<base> conflicts (on a queue base also while the PR waits in the queue: mergeable CONFLICTING or a merge_conflict removal), or a base still changing lines near the head's own after CATCHUP_OVERLAP_WAITS runs (overlap_exit): resolve or merge, and re-run; 5 waits on a second agent's review (validate_gate), the author's item parked in review (validate_wait): end with /wind-down, not auto; 6 a dispatched session waited past HANDOFF_AFTER and handed the item off to review (wait_handoff), or a dotfiles landing could not read the private forge while its hold (AGENT_LAND_PAIR_HOLD, forgejo) is in force and requeued the item behind it with the PR in open_pr: (pair_held_requeue), or the hold gate refused in the item's own session and requeued it the same way behind that hold (hold_park): end with /wind-down, not auto; 75 (EX_TEMPFAIL) main stayed red past RED_MAIN_WAIT on a test this PR does not fix (red_main_gate): nothing merged, re-run once the fix lands.
+# Exit 0 landed; 1 a step failed; 2 usage; 3 a merge of origin/<base> conflicts (on a queue base also while the PR waits in the queue: mergeable CONFLICTING or a merge_conflict removal), or a base still changing lines near the head's own after CATCHUP_OVERLAP_WAITS runs (overlap_exit): resolve or merge, and re-run; 5 waits on a second agent's review (validate_gate), the author's item parked in review (validate_wait): end with /wind-down, not auto; 6 a dispatched session waited on the checks or in the merge queue past HANDOFF_AFTER and handed the item off to review (wait_handoff), or a dotfiles landing could not read the private forge while its hold (AGENT_LAND_PAIR_HOLD, forgejo) is in force and requeued the item behind it with the PR in open_pr: (pair_held_requeue), or the hold gate refused in the item's own session and requeued it the same way behind that hold (hold_park): end with /wind-down, not auto; 75 (EX_TEMPFAIL) main stayed red past RED_MAIN_WAIT on a test this PR does not fix (red_main_gate): nothing merged, re-run once the fix lands.
 
 # Where the two dotfiles repos are ($PUB, $PRIV): the one owner, sourced before the libs, whose top-level
 # defaults read it (lib/overlay.sh).
@@ -71,14 +71,14 @@ LAND_BIN=$SPLIT_BIN
 # "no". Any other exit (127 no build, 64 an op the build lacks, as a build older than the bash may) stops the whole
 # landing, from inside a $(...) or a pipe too (LAND_STORE_SIG, as agent-queue's store_rc), so no caller reads a store
 # that cannot answer as "not a network error" or "no worktree". The store never checks skew, so only those exits show.
-# pr-merge and pr-queue-wait also return 3, the merge queue's conflict (fleet src/land/queue.rs), and pr-checks-watch 124, its
+# pr-merge and pr-queue-wait also return 3, the merge queue's conflict, and 6, a queue wait at its --handoff (fleet src/land/queue.rs), and pr-checks-watch 124, its
 # limit (fleet src/land/checks.rs), which their callers read.
 LAND_STORE_SIG=USR1
 land_store() {
   local rc=0 why
   "$LAND_BIN/agent-land" store "$@" || rc=$?
   [ "$rc" -gt 1 ] || return "$rc"
-  [ "$rc" -ne 3 ] || [[ $1 != pr-merge && $1 != pr-queue-wait ]] || return 3
+  [[ $rc != [36] ]] || [[ $1 != pr-merge && $1 != pr-queue-wait ]] || return "$rc"
   [ "$rc" -ne 124 ] || [ "$1" != pr-checks-watch ] || return 124
   why="store $1 at $LAND_BIN/agent-land exited $rc; build the fleet crate (cargo build --release --features front in .local/src/fleet)"
   [ "$BASHPID" = "$$" ] || { printf 'agent-land: %s\n' "$why" >&2; kill -s "$LAND_STORE_SIG" "$$"; exit 2; }
@@ -418,7 +418,7 @@ CHECKS_PENDING_POLL=60 # mechanism: the one cadence while a check runs (a check 
 CHECKS_WATCH_TIMEOUT="${AGENT_LAND_CHECKS_WATCH_TIMEOUT:-600}" # mechanism: bound one pr-checks-watch (a check left IN_PROGRESS with conclusion SUCCESS never exits)
 CHECKS_WAIT_TIMEOUT="${AGENT_LAND_CHECKS_WAIT_TIMEOUT:-3600}"  # the cap on one whole checks wait, either forge (the slowest PR run seen: 42m, playground 2026-11-22)
 # A merge queue entry is read once per QUEUE_POLL: GitHub has no event a CLI can wait on for its merge
-# or its removal. The wait is capped by CHECKS_WAIT_TIMEOUT, as a checks wait is (`agent-land store pr-queue-wait`, fleet src/land/queue.rs).
+# or its removal. The wait is capped by CHECKS_WAIT_TIMEOUT and handed off at HANDOFF_AFTER, as a checks wait is (`agent-land store pr-queue-wait`, fleet src/land/queue.rs).
 QUEUE_POLL="${AGENT_LAND_QUEUE_POLL:-30}" # mechanism: the poll interval GitHub's missing event forces
 # A red main holds an enqueue this long, a ledger read per QUEUE_POLL, before exiting EX_TEMPFAIL (red_main_gate).
 RED_MAIN_WAIT="${AGENT_LAND_RED_MAIN_WAIT:-$CHECKS_WAIT_TIMEOUT}"
@@ -426,7 +426,7 @@ case $RED_MAIN_WAIT in '' | *[!0-9]*) RED_MAIN_WAIT=$CHECKS_WAIT_TIMEOUT ;; esac
 # A re-run makes its new attempt within seconds of the request, so a run reading queued with no new job past
 # this long never started (rerun_stuck), and a first run's job queued this long on a workflow the base fixed since is cancelled (stale_workflow_run): the dotfiles PR gate budget, 9.5 min of gate work (~/.local/src/docs/ci.md, Budgets).
 RERUN_START_BUDGET="${AGENT_LAND_RERUN_START_BUDGET:-570}" # mechanism: the CI budget ci.md sets, not an operator choice
-# A dispatched session waiting on checks past the prompt cache TTL (1h) pays a full cache rewrite on its next call. Once its landing has waited HANDOFF_AFTER s (0 turns it off), wait_handoff hands the item off to review awaiting this PR and exits 6; own_parked_pr then starts a lander or a fix-ci session on the checks.
+# A dispatched session waiting on checks, or on its merge queue entry (merge_run), past the prompt cache TTL (1h) pays a full cache rewrite on its next call. Once its landing has waited HANDOFF_AFTER s (0 turns it off), wait_handoff hands the item off to review awaiting this PR and exits 6; own_parked_pr then starts a lander or a fix-ci session on the checks.
 HANDOFF_AFTER="${AGENT_LAND_HANDOFF_AFTER:-2400}"
 case $HANDOFF_AFTER in '' | *[!0-9]*) HANDOFF_AFTER=2400 ;; esac
 CHECKS_TRIES="${AGENT_LAND_CHECKS_TRIES:-12}" # mechanism: a poll count, since GitHub has no event for a first check
@@ -841,13 +841,7 @@ else
   [ "$outage" -eq 0 ] || outage_note
   red_main_gate
   foreign_merge
-  rc=0
-  mf=(--method "$method" --wait "$CHECKS_WAIT_TIMEOUT" --poll "$QUEUE_POLL" --item "${item-}" --busy "$QUEUE_BUSY" --tries "$QUEUE_TRIES")
-  ! queue_base || mf+=(--queue)
-  [ "$cross" != true ] || mf+=(--cross)
-  [ "${#admin[@]}" -eq 0 ] || mf+=(--admin)
-  # The op's progress (its stdout) goes to the terminal; its verdict (stderr) is what out keeps.
-  out=$(queue_op pr-merge "${mf[@]}" -- "$head" 3>&2 2>&1 1>&3 3>&-) || rc=$?
+  merge_run
   [ "$rc" -ne 3 ] || merge_conflicted "$(lastline "$out")"
   [ "$rc" -eq 0 ] || merge_failed "$(lastline "$out")"
   mark_partial

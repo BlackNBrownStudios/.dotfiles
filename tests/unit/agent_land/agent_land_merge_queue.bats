@@ -487,6 +487,65 @@ QUEUED_READ='{"id":"PR_kw42","isInMergeQueue":true}'
   assert_equal "$(agent-queue show ship --json | jq -r '.queue_stall // ""')" ''
 }
 
+# late_queue: a queue base whose land reads 5 s on its clock (AGENT_LAND_CLOCK) from the red-main read on, the last
+# step before the merge, and 0 s before it, so a HANDOFF_AFTER of 4 passes in the queue wait and never in the checks wait.
+late_queue() {
+  queue_base
+  echo 0 >"$NOTES_FIXTURE/clock"
+  printf '#!/usr/bin/env bash\ncat >/dev/null\necho 5 >"$NOTES_FIXTURE/clock"\n' >"$SANDBOX/bin/hub-cases"
+  chmod +x "$SANDBOX/bin/hub-cases"
+  export AGENT_LAND_CLOCK="$NOTES_FIXTURE/clock"
+  printf 'abcabcabcabcabca\n' >"$NOTES_FIXTURE/remote.tip"
+  fake_sleep
+}
+
+# ar-11411: the queue wait ran inside one store call to its 3600s cap and exited 1, so #6891's session re-ran it for 2h.
+@test "a dispatched session whose merge queue wait passes HANDOFF_AFTER hands its item off awaiting the PR and exits 6, its queue_stall stamped (ar-11411)" {
+  item ship
+  handoff_stub 0
+  late_queue
+  printf '%s\n' "$IN_QUEUE" "$IN_QUEUE" >"$NOTES_FIXTURE/queue.seq"
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=4 run "$LAND" 42 --item ship
+  assert_failure 6
+  assert_output --partial 'ship: handed off (1 of 2) to wait on o/r#42 in review'
+  assert_output --partial "agent-land: waited 5s on #42's merge queue entry, past the cache TTL: ship is handed off"
+  run grep -c -- '--await o/r#42' "$SANDBOX/handoff.log"
+  assert_output 1
+  # enqueued once and left in the queue, which merges it with no session waiting
+  run grep '^gh pr merge' "$LOG"
+  assert_output 'gh pr merge 42 --squash --auto --match-head-commit 0123456789abcdef'
+  run jq -r .queue_stall < <(agent-queue show ship --json)
+  assert_output --regexp '^0123456789abcdef main abcabcabcabcabca [0-9]{10}$'
+  run cat "$HOME/.agent/handoffs/ship-land-o-r-42.md"
+  assert_output --partial 'handed off while waiting on its merge queue entry'
+  assert_output --partial '    agent-land 42 --item ship'
+}
+
+@test "a merge queue handoff agent-queue refuses is asked once, and the same wait goes on to the merge (ar-11411)" {
+  item ship
+  handoff_stub 2
+  late_queue
+  printf '%s\n' "$IN_QUEUE" "$IN_QUEUE" "$IN_QUEUE" >"$NOTES_FIXTURE/queue.seq"
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=4 run "$LAND" 42 --item ship
+  assert_success
+  assert_output --partial 'wait: not handed off (agent-queue: ship has handed off 2 times'
+  assert_line 'landed #42'
+  run grep -c . "$SANDBOX/handoff.log"
+  assert_output 1
+  run grep -c '^gh pr merge' "$LOG"
+  assert_output 1
+}
+
+@test "NEGATIVE CONTROL: a hand session's merge queue wait past HANDOFF_AFTER is never handed off (ar-11411)" {
+  item ship
+  handoff_stub 0
+  late_queue
+  printf '%s\n' "$IN_QUEUE" "$IN_QUEUE" >"$NOTES_FIXTURE/queue.seq"
+  AGENT_LAND_HANDOFF_AFTER=4 run "$LAND" 42 --item ship
+  assert_success
+  [ ! -e "$SANDBOX/handoff.log" ]
+}
+
 # ar-9819: a checkout reaped under a running landing. A bash started in a deleted cwd prints its "shell-init: ...
 # getcwd" warning. The gh stub is bash, as the fleet's gh wrapper is, and its `bash -c :` after the error is the
 # wrapper's helpers, whose warnings came after gh's own error, so lastline named the warning (#5627's landing);
