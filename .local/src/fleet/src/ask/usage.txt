@@ -12,7 +12,9 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
     --session s       the asking session; default the caller's tmux session
     --blocker r:c     what stops it outside the session, <owner/repo>:<cause> (billing, quota,
                       outage, auth): a pending ask on the same blocker takes this session instead
-                      of a new ask, and post prints its id (README "One ask per blocker")
+                      of a new ask, and post prints its id; with --file-answer, exit 2 and no id
+                      while the same question's answer is being carried out (README "One ask per
+                      blocker")
     --audit-of <id>   the live judge answer this ask audits (audits posted before ar-4765); its
                       answer is that answer's review, not a decision of its own
     --preview <file>  an image the card shows above the answers, repeatable; agent-web serves

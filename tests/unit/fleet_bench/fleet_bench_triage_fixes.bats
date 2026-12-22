@@ -977,7 +977,7 @@ final_item() {
   [ ! -s "$PLOG" ]
   run grep -c '^post ' "$ASKLOG"
   assert_output 1
-  grep -qE "came back after 3 closes in [0-9]+ days \(ar-1,ar-3,ar-4\), then after ar-4, its one root-cause item" "$ASKLOG"
+  grep -qE "came back after 3 closes in [0-9]+ days \(ar-1 o/r#5, ar-3 o/r#6, ar-4 o/r#7\), then after ar-4, its one root-cause item" "$ASKLOG"
   grep -q "What ar-4 found: the bound counts idle hours" "$ASKLOG"
   grep -q -- "--blocker fleet-bench/triage:links " "$ASKLOG"
   run cut -f1 "$XDG_STATE_HOME/agentctl/triage-spent"

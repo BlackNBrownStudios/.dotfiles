@@ -480,7 +480,7 @@ cause_loop() {
   [ "$(grep -c . <<<"$backs")" -ge "$TRIAGE_CAUSE_BACKS" ] || { backs=''; return 0; }
   if last=$(loop_owner "$1" "$2" "$3") && { [ "$(cut -f4 <<<"$last")" = ok ] || [ "$(cut -f5 <<<"$last")" -ge 2 ] || [ "$(cut -f2 <<<"$last")" != done ]; }; then
     [ "$(cut -f2 <<<"$last")" = done ] && [[ $'\n'"$spent" != *$'\n'"$2"$'\t'* ]] || return 1
-    ask=$(triage_spent_ask "$2" "$3" "$(cut -f1 <<<"$backs" | paste -sd,)" "$1" '' \
+    ask=$(triage_spent_ask "$2" "$3" "$(awk -F'\t' '{ printf "%s%s%s", (NR > 1 ? ", " : ""), $1, ($2 == "-" ? "" : " " $2) }' <<<"$backs")" "$1" '' \
       "$(cut -f1 <<<"$last")" "$(cut -f3 <<<"$last")" "$(grep -c . <<<"$backs")")
     spent+="$2"$'\t'"$3"$'\t'"$ask"$'\n'
     return 1
@@ -716,7 +716,8 @@ triage_ask_stands() {
 # triage_ask_held <agent-ask show output> <items> -> rc 0 while a returning cause's last ask holds it
 # off the human: still pending, or cancelled by anyone but triage (TRIAGE_CANCEL_WHY) under
 # TRIAGE_ASK_HOLD_SEC ago or while a queue item in <items> or an ask its reason names is still open.
-# An answered ask holds nothing: its answer was tried, so a red back once more is a new question.
+# An answered ask holds nothing here: once the row its answer filed has closed the answer was tried, so a red
+# back once more is a new question, and until then post files none (triage_spent_ask).
 triage_ask_held() {
   local st at why tok words
   st=$(sed -n '/^status: /{s///p;q;}' <<<"$1")
