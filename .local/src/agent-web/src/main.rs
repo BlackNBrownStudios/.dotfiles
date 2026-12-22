@@ -92,7 +92,7 @@ use hub_core::home::{Home, Need};
 use hub_core::session_actions::{self as actions, Fail, Failure};
 use hub_core::session_table::{self, Live};
 use hub_core::table::{self, Summary, View};
-use hub_core::{boards, transcript};
+use hub_core::{boards, conversation, transcript};
 use notify::{EventKind, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, watch};
@@ -653,31 +653,46 @@ struct PageQuery {
     limit: Option<usize>,
 }
 
-async fn transcript_page(Query(q): Query<PageQuery>) -> ApiResult<Json<transcript::Page>> {
-    let path = match find_any(&q.t).await {
-        Ok(agent) => agent
-            .jsonl
-            .ok_or_else(|| bad(StatusCode::NOT_FOUND, "agent has no transcript yet"))?,
-        // An ended session is on no pane; the registry still names its transcript.
-        Err(gone) => {
-            let id = q.t.clone();
-            tokio::task::spawn_blocking(move || {
-                session_table::transcript(&session_table::registry(), &id)
-            })
+async fn transcript_page(Query(q): Query<PageQuery>) -> ApiResult<Response> {
+    let want = transcript::Want {
+        before: q.before,
+        after: q.after,
+        limit: q.limit.unwrap_or(PAGE_DEFAULT).clamp(1, PAGE_MAX),
+    };
+    let Ok(agent) = find_any(&q.t).await else {
+        return ended_page(q.t, want).await;
+    };
+    let path = agent
+        .jsonl
+        .ok_or_else(|| bad(StatusCode::NOT_FOUND, "agent has no transcript yet"))?;
+    let page =
+        tokio::task::spawn_blocking(move || transcript::page(&path, transcript::parse_line, want))
             .await
             .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-            .ok_or(gone)?
-        }
-    };
-    let limit = q.limit.unwrap_or(PAGE_DEFAULT).clamp(1, PAGE_MAX);
-    let page = tokio::task::spawn_blocking(move || match q.after {
-        Some(after) => transcript::page_after(&path, after, limit),
-        None => transcript::page_before(&path, q.before, limit),
-    })
-    .await
-    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    Ok(Json(page))
+            .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(page).into_response())
+}
+
+/// A session on no pane: what its harness kept of it, here or on the machine that ran it. A 404 when
+/// none kept anything, naming each machine that could not say; a log here that cannot be read is a 500.
+async fn ended_page(id: String, want: transcript::Want) -> ApiResult<Response> {
+    let t = id.clone();
+    let here = tokio::task::spawn_blocking(move || conversation::of(&t, want))
+        .await
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    if let Ok(Some(page)) = here {
+        return Ok(Json(page).into_response());
+    }
+    let (page, unread) = remote::ended_page(&id, want).await;
+    if let Some(body) = page {
+        return Ok(([(header::CONTENT_TYPE, "application/json")], body).into_response());
+    }
+    here.map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let mut why = format!("no machine keeps a conversation of {id}");
+    if !unread.is_empty() {
+        why += &format!("; not read: {}", unread.join("; "));
+    }
+    Err(bad(StatusCode::NOT_FOUND, why))
 }
 
 #[derive(Deserialize)]
