@@ -112,7 +112,7 @@ def segments(cmd, redirects=False):
     lex = shlex.shlex(text, posix=True, punctuation_chars=True)
     lex.whitespace_split = True
     lex.commenters = ""  # shlex ends a word at a mid-word `#` (fix#3); bash does not
-    seg, comment, skip, out = [], False, False, False
+    seg, comment, skip = [], False, False
     for tok in lex:
         if tok == NL or (tok and set(tok) <= SEPARATORS):
             comment = skip = False
@@ -123,15 +123,15 @@ def segments(cmd, redirects=False):
         elif comment:
             continue
         elif skip:
-            skip = False
-            if redirects and out:
+            if redirects and ">" in skip:
                 yield [">", tok]
+            skip = False
         elif tok.startswith("#"):
             comment = True
         elif tok and set(tok) <= set("<>&|") and ("<" in tok or ">" in tok):
             if seg and seg[-1].isdigit():
                 seg.pop()  # the 2 of 2>&1
-            skip, out = True, ">" in tok  # the redirection target
+            skip = tok  # the next token is the redirection target
         else:
             seg.append(tok)
     if seg:
