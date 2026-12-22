@@ -251,57 +251,111 @@ fn all() -> Vec<Ask> {
     files.iter().filter_map(|f| Ask::read(f)).collect()
 }
 
-/// The PR `of` changes no protected file now: an ask an earlier content of it left is dropped, and a
-/// hold's stamp comes off the item. A PR that never asked touches neither, so it lifts no other PR's hold.
+/// The PR `of` changes no protected file now: an ask an earlier content of it left is dropped, and
+/// its hold comes off the item.
 pub fn settled(of: &str, item: &str) {
     let held = all();
     if held.iter().any(|a| a.get("context").ends_with(&mark(of))) {
         drop_older(&held, of);
-        unstamp(item);
+        lift(item, of);
+    }
+}
+
+/// Why a change does not go ahead: it is the human's turn, or the gate itself could not run.
+#[derive(Debug)]
+pub enum Refused {
+    /// They have not answered yet, or said no.
+    Human(String),
+    Broken(String),
+}
+
+impl From<String> for Refused {
+    fn from(why: String) -> Self {
+        Refused::Broken(why)
     }
 }
 
 /// The ask the human said yes to C in, else why nothing goes ahead: their no, the ask still open,
 /// or the one this call posted.
-pub fn approved(c: &Change) -> Result<String, String> {
+pub fn approved(c: &Change) -> Result<String, Refused> {
     let held = all();
     const THEN: &str = "Nothing merged; re-run once they answer";
     let needs = format!("{}, which only the human may approve", c.what);
     match stand_in(&held, &oneline(c.question), &context(c)) {
         Stand::Yes(id) => {
-            unstamp(c.item);
+            lift(c.item, c.of);
             Ok(id)
         }
         Stand::No(id, said) => {
-            // The human's to merge now, so dispatch starts no lander on it (human_merges_pr).
-            let _ = crate::queue::TOOL
-                .call(&["set", c.item, "pr_owner=human"])
-                .run();
-            Err(format!("{needs}: they answered ask {id} with \"{said}\", so it does not merge unless they change that answer (agent-ask answer {id} approve) and this landing is run again"))
+            hold(c.item, c.of);
+            Err(Refused::Human(format!("{needs}: they answered ask {id} with \"{said}\", so it does not merge unless they change that answer (agent-ask answer {id} approve) and this landing is run again")))
         }
-        Stand::Waiting(id) => Err(format!("{needs}: ask {id} is waiting on them. {THEN}")),
+        Stand::Waiting(id) => Err(Refused::Human(format!(
+            "{needs}: ask {id} is waiting on them. {THEN}"
+        ))),
         Stand::Unasked => {
+            // A no covered the older content, so it holds this one no more.
             drop_older(&held, c.of);
+            lift(c.item, c.of);
             Err(match post(c) {
-                Ok(id) => format!("{needs}: posted ask {id}. {THEN}"),
-                Err(why) => format!("{needs}, and the ask could not be posted: {why}"),
+                Ok(id) => Refused::Human(format!("{needs}: posted ask {id}. {THEN}")),
+                Err(why) => {
+                    Refused::Broken(format!("{needs}, and the ask could not be posted: {why}"))
+                }
             })
         }
     }
 }
 
-/// Whether the item's `pr_owner: human` is the one a hold here set: an item tagged legal-pr or
-/// auth-pr carries its own.
-fn hold_stamp(item: &Value) -> bool {
-    let text = |k: &str| item.at(k).as_str().unwrap_or_default();
-    text("pr_owner") == "human" && !human_approves(text("tags"))
+/// The queue item, Null when it cannot be read.
+fn shown_item(item: &str) -> Value {
+    let shown = crate::queue::TOOL.call(&["show", item, "--json"]).run();
+    crate::json::parse(&shown.out).unwrap_or(Value::Null)
 }
 
-/// Take a hold's stamp off the item once the answer is a yes, so dispatch lands the PR again.
-fn unstamp(item: &str) {
-    let shown = crate::queue::TOOL.call(&["show", item, "--json"]).run();
-    if crate::json::parse(&shown.out).is_some_and(|i| hold_stamp(&i)) {
-        let _ = crate::queue::TOOL.call(&["set", item, "pr_owner="]).run();
+/// The PRs an item's `held_prs:` names: those the human said no to.
+fn held_prs(item: &Value) -> Vec<&str> {
+    let prs = item.at("held_prs").as_str().unwrap_or_default();
+    prs.split_whitespace().collect()
+}
+
+/// The human said no to the PR `of`: it is theirs to merge, so dispatch starts no lander on the item
+/// (human_merges_pr).
+fn hold(item: &str, of: &str) {
+    let it = shown_item(item);
+    let mut prs = held_prs(&it);
+    if !prs.contains(&of) {
+        prs.push(of);
+    }
+    let prs = format!("held_prs={}", prs.join(" "));
+    let _ = crate::queue::TOOL
+        .call(&["set", item, "pr_owner=human", &prs])
+        .run();
+}
+
+/// What `lift` sets on the item, nothing when no hold of `of` is on it. The stamp goes with the last
+/// hold, but an item tagged legal-pr or auth-pr carries its own.
+fn lifted(item: &Value, of: &str) -> Vec<String> {
+    let text = |k: &str| item.at(k).as_str().unwrap_or_default();
+    let mut prs = held_prs(item);
+    if !prs.contains(&of) {
+        return Vec::new();
+    }
+    prs.retain(|p| *p != of);
+    let mut set = vec![format!("held_prs={}", prs.join(" "))];
+    if prs.is_empty() && text("pr_owner") == "human" && !human_approves(text("tags")) {
+        set.push("pr_owner=".to_string());
+    }
+    set
+}
+
+/// Take the hold of the PR `of` off the item, so dispatch lands it again.
+fn lift(item: &str, of: &str) {
+    let set = lifted(&shown_item(item), of);
+    if !set.is_empty() {
+        let mut words = vec!["set", item];
+        words.extend(set.iter().map(String::as_str));
+        let _ = crate::queue::TOOL.call(&words).run();
     }
 }
 
@@ -424,12 +478,19 @@ mod tests {
     }
 
     #[test]
-    fn a_yes_takes_off_only_the_stamp_a_hold_set() {
-        let at = |s: &str| hold_stamp(&crate::json::parse(s).unwrap());
-        assert!(at(r#"{"pr_owner":"human","tags":"agent"}"#));
-        assert!(!at(r#"{"pr_owner":"human","tags":"agent legal-pr"}"#));
-        assert!(!at(r#"{"pr_owner":"human","tags":"auth-pr"}"#));
-        assert!(!at(r#"{"pr_owner":"fix"}"#));
+    fn a_yes_lifts_its_own_prs_hold_and_the_stamp_goes_with_the_last_one() {
+        let at = |s: &str| lifted(&crate::json::parse(s).unwrap(), "o/r#4").join(",");
+        let held = |prs: &str, tags: &str| {
+            at(&format!(
+                r#"{{"pr_owner":"human","held_prs":"{prs}","tags":"{tags}"}}"#
+            ))
+        };
+        assert_eq!(held("o/r#4", "agent"), "held_prs=,pr_owner=");
+        assert_eq!(held("o/r#42 o/r#4", "agent"), "held_prs=o/r#42");
+        assert_eq!(held("o/r#42", "agent"), "");
+        assert_eq!(held("o/r#4", "agent legal-pr"), "held_prs=");
+        assert_eq!(at(r#"{"pr_owner":"human"}"#), "");
+        assert_eq!(at(r#"{"pr_owner":"fix","held_prs":"o/r#4"}"#), "held_prs=");
     }
 
     #[test]

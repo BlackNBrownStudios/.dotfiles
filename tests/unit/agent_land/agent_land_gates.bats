@@ -539,14 +539,14 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   run gate
   assert_success
   assert_equal "$(agent-queue show cap --json | jq -r .pr_owner)" human
-  agent-queue set cap tags=
+  agent-queue set cap tags= 'held_prs=o/r#42'
   run gate
   assert_success
   assert_equal "$(agent-queue show cap --json | jq -r '.pr_owner // ""')" ''
   # So does a held PR that drops the protected edit, and never another PR of the item.
   ask_answer "$ask" hold human
   run gate
-  assert_failure 1
+  assert_failure 3
   echo README.md >"$NOTES_FIXTURE/files"
   run "$LAND" store protected-gate --pr 43 --pr-ref o/r#43 --base main --remote origin --item cap --list "$REPO_ROOT/.config/agent-ask/protected-files.md"
   assert_success
@@ -555,6 +555,37 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   assert_success
   assert_output 'protected: no protected file changed'
   assert_equal "$(agent-queue show cap --json | jq -r '.pr_owner // ""')" ''
+}
+
+@test "protected: a hold ends with the content it was for, and one PR's yes leaves another PR's hold on the item" {
+  local ask a b held='.held_prs // ""'
+  protected_change 46 19
+  item cap
+  echo apps/actions-runner-controller/priorityclass.yaml >"$NOTES_FIXTURE/files"
+  gate() { "$LAND" store protected-gate --pr "$1" --pr-ref "o/r#$1" --base main --remote origin --item cap --list "$REPO_ROOT/.config/agent-ask/protected-files.md"; }
+  run gate 42
+  assert_failure 3
+  a=$(asks)
+  run gate 43
+  assert_failure 3
+  b=$(asks | grep -vxF "$a")
+  ask_answer "$a" hold human
+  ask_answer "$b" hold human
+  run gate 42
+  assert_failure 3
+  run gate 43
+  assert_failure 3
+  assert_equal "$(agent-queue show cap --json | jq -r "$held")" 'o/r#42 o/r#43'
+  ask_answer "$a" approve human
+  run gate 42
+  assert_success
+  assert_equal "$(agent-queue show cap --json | jq -r "$held, .pr_owner" | paste -sd' ')" 'o/r#43 human'
+  # New content: the no was to the old one, so a yes to the new ask starts a lander at once.
+  protected_change 46 5
+  run gate 43
+  assert_failure 3
+  assert_output --partial 'posted ask '
+  assert_equal "$(agent-queue show cap --json | jq -r "$held, (.pr_owner // \"\")" | paste -sd' ')" ' '
 }
 
 @test "protected: a session that holds another open ask is told to leave it and land again, not to fold the two" {
@@ -591,7 +622,7 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   slots "$odd" 4
   gate() { "$LAND" store protected-gate --pr 42 --pr-ref o/r#42 --base main --remote origin --item cap --list "$REPO_ROOT/.config/agent-ask/protected-files.md"; }
   run gate
-  assert_failure 1
+  assert_failure 3
   assert_output --partial 'posted ask '
   ask=$(asks)
   run cat "$ask"
@@ -602,7 +633,7 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   assert_output --partial 'the human approved it'
   slots "$odd" 1
   run gate
-  assert_failure 1
+  assert_failure 3
   assert_output --partial 'posted ask '
 }
 
@@ -611,12 +642,17 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   echo apps/actions-runner-controller/priorityclass.yaml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item cap
   assert_failure 1
+  assert_output --partial 'protected-gate failed'
   assert_output --partial 'git did not print a change for each of those files'
   protected_change 46 19
   rm -rf "$AGENT_ASK_ROOT"; : >"$AGENT_ASK_ROOT"
   run "$LAND" 42 --item cap
   assert_failure 1
+  assert_output --partial 'protected-gate failed'
   assert_output --partial 'the ask could not be posted'
+  # The gate's own faults go on the record; a wait on the human does not.
+  run grep -c -- '--action land-failed' "$LOG"
+  assert_output 2
   assert_equal "$(merges)" 0
 }
 

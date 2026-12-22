@@ -1095,6 +1095,17 @@ fn moot_reason(moot: Moot, born: i64) -> Option<String> {
     })
 }
 
+/// Why no word is added to an ask for one protected change: the gate takes the human's answer only
+/// to the ask as it posted it, so an added word would void their yes or no.
+fn fixed(ask: &Ask) -> Option<String> {
+    super::consent::asks_for_one(ask).then(|| {
+        format!(
+            "ask {} is for one protected change, and its words stay as they were posted",
+            ask.get("id")
+        )
+    })
+}
+
 /// Set the option an ask's asker recommends, and why.
 pub fn recommend(env: &Env, words: &[String]) -> Out {
     let (id, opt) = (
@@ -1109,7 +1120,12 @@ pub fn recommend(env: &Env, words: &[String]) -> Out {
         eprintln!("agent-ask: no ask '{id}'");
         return (String::new(), 1);
     };
-    let options = env.ask(&f).get("options").to_string();
+    let ask = env.ask(&f);
+    if let Some(why) = fixed(&ask) {
+        eprintln!("agent-ask recommend: {why}");
+        return (String::new(), 2);
+    }
+    let options = ask.get("options").to_string();
     if !format!("|{options}|").contains(&format!("|{opt}|")) {
         eprintln!("agent-ask recommend: '{opt}' is not one of '{options}'");
         return (String::new(), 2);
@@ -1147,6 +1163,10 @@ pub fn line(env: &Env, words: &[String]) -> Out {
         eprintln!("agent-ask: no ask '{id}'");
         return (String::new(), 1);
     };
+    if let Some(why) = fixed(&env.ask(&f)) {
+        eprintln!("agent-ask line: {why}");
+        return (String::new(), 2);
+    }
     let rc = set::locked(&f, false, || {
         let a = env.ask(&f);
         if a.get("status") != "pending" {

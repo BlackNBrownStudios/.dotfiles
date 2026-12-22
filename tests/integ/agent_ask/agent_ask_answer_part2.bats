@@ -30,6 +30,12 @@ load 'common'
   run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'ok' "$cl" approve
   assert_failure 1; assert_output --partial 'is in neither what the human was shown nor their words'
   run "$AGENT_ASK" show "$cl"; assert_line 'status: pending'
+  # The gate takes a yes only to the ask as it posted it, so no agent adds a word to it.
+  run "$AGENT_ASK" recommend "$cl" approve 'CI is green'
+  assert_failure 2; assert_output --partial 'its words stay as they were posted'
+  run "$AGENT_ASK" line "$cl" 'one more thing'
+  assert_failure 2; assert_output --partial 'its words stay as they were posted'
+  run "$AGENT_ASK" show "$cl"; refute_output --partial 'CI is green'; refute_output --partial 'one more thing'
   relay_fixture typed 'ok' "Ask $cl: merge o/r#7?"
   run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'ok' "$cl" approve
   assert_success

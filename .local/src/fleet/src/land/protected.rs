@@ -5,11 +5,12 @@
 //! - `protected-gate --remote R --item SLUG --project P --list FILE`: run at the PR's head, it reads
 //!   the changed paths from git (a big PR's list is past an argument's limit and the GitHub API's
 //!   3000 files). The line saying who approved, or that none is protected, with exit 0, else why
-//!   nothing merges with exit 1.
+//!   nothing merges: exit 3 when it is the human's turn, 1 when the gate could not run.
 
 use super::cli::NO_ANSWER;
 use super::pr::PR_FLAGS;
-use crate::ask::consent::{self, Change};
+use crate::ask::consent::{self, Change, Refused};
+use crate::ask::post::QUESTION_MAX;
 use crate::call::{emit, Call};
 
 /// The flags the op takes.
@@ -17,7 +18,20 @@ pub(super) fn takes(k: &str) -> bool {
     PR_FLAGS.contains(&k) || ["--base", "--remote", "--item", "--project", "--list"].contains(&k)
 }
 
-fn gate(c: &Call) -> Result<String, String> {
+/// The exit when the human has not answered or said no: no fault, so agent-land records none.
+const HUMANS_TURN: i32 = 3; // mechanism: an exit code apart from NO_ANSWER and a crash's
+
+/// What the human reads first. A file name too long for an ask's question stays in its context alone.
+fn question(pr: &str, name: &str) -> String {
+    let full = format!("Merge {pr}, which changes the protected file {name}?");
+    if full.chars().count() <= QUESTION_MAX {
+        full
+    } else {
+        format!("Merge {pr}, which changes a protected file?")
+    }
+}
+
+fn gate(c: &Call) -> Result<String, Refused> {
     let flag = |k: &str| c.flag(k).unwrap_or("");
     let base = format!("{}/{}", flag("--remote"), flag("--base"));
     let (range, hits) = consent::touched(flag("--list"), &base)?;
@@ -33,7 +47,7 @@ fn gate(c: &Call) -> Result<String, String> {
     consent::approved(&Change {
         what: &what,
         of: pr,
-        question: &format!("Merge {pr}, which changes the protected file {name}?"),
+        question: &question(pr, name),
         item: flag("--item"),
         project: flag("--project"),
         diff: &diff,
@@ -43,8 +57,28 @@ fn gate(c: &Call) -> Result<String, String> {
 
 pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
     super::cli::words(c, 0)?;
-    let got = gate(c);
-    let rc = if got.is_ok() { 0 } else { NO_ANSWER };
-    emit(got.unwrap_or_else(|why| why));
+    let (said, rc) = match gate(c) {
+        Ok(said) => (said, 0),
+        Err(Refused::Human(why)) => (why, HUMANS_TURN),
+        Err(Refused::Broken(why)) => (why, NO_ANSWER),
+    };
+    emit(said);
     Ok(rc)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_name_too_long_for_the_question_is_left_out_of_it() {
+        assert_eq!(
+            question("o/r#7", "a.yaml"),
+            "Merge o/r#7, which changes the protected file a.yaml?"
+        );
+        assert_eq!(
+            question("o/r#7", &"x".repeat(QUESTION_MAX)),
+            "Merge o/r#7, which changes a protected file?"
+        );
+    }
 }

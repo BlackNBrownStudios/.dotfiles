@@ -410,6 +410,9 @@ fn files_with(env: &Env, line: &str) -> Vec<PathBuf> {
     fs_
 }
 
+/// The characters an ask's question may hold when AGENT_ASK_QUESTION_MAX sets no other number.
+pub const QUESTION_MAX: usize = 150; // mechanism: a question is read on a phone
+
 /// How the refusal of a session's second open ask starts; the open ask's id and question follow.
 pub const HOLDS_ONE: &str = "agent-ask post: this session already has pending ask ";
 
@@ -984,7 +987,8 @@ fn ready(env: &Env, words: &[String]) -> Res<Post> {
         return no("agent-ask post: no question given", EX_BAD_CALL);
     }
     p.question = oneline(&p.question);
-    let max = usize::try_from(env.ctx.n("AGENT_ASK_QUESTION_MAX", 150)).unwrap_or(150);
+    let max = env.ctx.s("AGENT_ASK_QUESTION_MAX").trim().parse();
+    let max = max.unwrap_or(QUESTION_MAX);
     question_form(&p.question, max)?;
     resume_form(&p.resume, env.ctx.s("ASK_BIN"))?;
     if !p.options.is_empty() {

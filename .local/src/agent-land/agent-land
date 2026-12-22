@@ -71,14 +71,15 @@ LAND_BIN=$SPLIT_BIN
 # "no". Any other exit (127 no build, 64 an op the build lacks, as a build older than the bash may) stops the whole
 # landing, from inside a $(...) or a pipe too (LAND_STORE_SIG, as agent-queue's store_rc), so no caller reads a store
 # that cannot answer as "not a network error" or "no worktree". The store never checks skew, so only those exits show.
-# pr-merge and pr-queue-wait also return 3, the merge queue's conflict (fleet src/land/queue.rs), and pr-checks-watch 124, its
+# pr-merge and pr-queue-wait also return 3, the merge queue's conflict (fleet src/land/queue.rs), as protected-gate does when
+# it is the human's turn (src/land/protected.rs), and pr-checks-watch 124, its
 # limit (fleet src/land/checks.rs), which their callers read.
 LAND_STORE_SIG=USR1
 land_store() {
   local rc=0 why
   "$LAND_BIN/agent-land" store "$@" || rc=$?
   [ "$rc" -gt 1 ] || return "$rc"
-  [ "$rc" -ne 3 ] || [[ $1 != pr-merge && $1 != pr-queue-wait ]] || return 3
+  [ "$rc" -ne 3 ] || [[ $1 != pr-merge && $1 != pr-queue-wait && $1 != protected-gate ]] || return 3
   [ "$rc" -ne 124 ] || [ "$1" != pr-checks-watch ] || return 124
   why="store $1 at $LAND_BIN/agent-land exited $rc; build the fleet crate (cargo build --release --features front in .local/src/fleet)"
   [ "$BASHPID" = "$$" ] || { printf 'agent-land: %s\n' "$why" >&2; kill -s "$LAND_STORE_SIG" "$$"; exit 2; }
