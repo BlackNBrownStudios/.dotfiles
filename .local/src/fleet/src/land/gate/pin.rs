@@ -16,7 +16,7 @@ use super::{fail, Gate};
 const GITLINK: &str = "160000"; // mechanism: git's gitlink mode
 
 /// How long a clone may spend reading one submodule, in seconds.
-const INIT_SECS: &str = "600"; // measured: none, a blobless init of the largest submodule takes seconds; a hang guard
+const INIT_SECS: &str = "600"; // measured: 1.3 s, the slowest of 15 blobless clones of the three .dotfiles submodules (2026-12-21); a hang guard
 
 /// How the head's pin stands to the base's, when it does not contain it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -49,6 +49,7 @@ pub fn gate(c: &Ctx) -> Gate {
         return Ok(());
     }
     let why: String = moved.iter().map(|m| said(m, &onto)).collect();
+    // gate: al-pin-gate
     fail("pin", format!("{why}merged, the PR would undo submodule work {base} landed. Nothing merged: pin each one at or past {base}'s commit (git -C <path> checkout <commit>; git add <path>), push and re-run; to undo submodule work on purpose, revert it inside the submodule and pin that commit"))
 }
 

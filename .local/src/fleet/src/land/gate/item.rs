@@ -21,12 +21,14 @@ pub fn loose(c: &Ctx) -> Gate {
     let (item, row) = (&c.item, c.of("row"));
     let own = row.split_once(':').map_or(row.as_str(), |(_, id)| id);
     let Some(rows) = planlinks::loose_rows(&plan, item, own, &planlinks::Commands) else {
+        // gate: al-loose-gate
         return fail("loose", format!("could not read the rows {item} filed (notes log, notes board); re-run once notes reads"));
     };
     if rows.is_empty() {
         return Ok(());
     }
     let rows = rows.join(" ");
+    // gate: al-loose-gate
     fail("loose", format!("{item} filed open row(s) {rows} that no phase of {plan} takes. Two ways out: take each into the plan, a phase line \"- [ ] P<N> <what> takes <row id> (after N; needs ...)\" then agent-queue add --plan {plan} (or \"takes <row id>\" on this phase's own line when this PR does that work); or ask the human to drop it (agent-ask post). Then re-run agent-land; nothing was merged"))
 }
 
@@ -60,6 +62,7 @@ pub fn watch(c: &Ctx) -> Gate {
     let (notes, why) = match r.rc {
         0 => (out, ""),
         1 => out.rsplit_once('\n').unwrap_or(("", out)),
+        // gate: al-watch-gate
         rc => return fail("item", format!("agent-queue store watch-gate could not run (exit {rc}), so the watch was not checked; re-run once agent-queue is current")),
     };
     if !notes.is_empty() {
@@ -68,6 +71,7 @@ pub fn watch(c: &Ctx) -> Gate {
     if r.rc == 0 {
         Ok(())
     } else {
+        // gate: al-watch-gate
         fail("item", why)
     }
 }

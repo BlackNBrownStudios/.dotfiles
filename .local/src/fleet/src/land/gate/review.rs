@@ -38,6 +38,7 @@ pub fn workflow(c: &Ctx) -> Gate {
         return Ok(());
     }
     let files = c.files().or_else(|why| {
+        // gate: al-workflow-gate
         fail(
             "workflow",
             format!("could not read #{}'s changed files ({why}); re-run", c.pr),
@@ -347,6 +348,7 @@ pub fn verdict(c: &mut Ctx) -> Gate {
     }
     let desc = json::head(&format!("{vslug}: {}", c.vnote), DESC_MAX).to_string();
     if let Err(e) = c.op("pr-post-status", &[], &[&sha, state, review, &desc]) {
+        // gate: al-verdict-gate
         return fail(
             "validate",
             format!("could not post the {review} status on {at}: {e}"),
@@ -379,6 +381,7 @@ fn failed(c: &Ctx, vslug: &str, at: &str) -> Gate {
         .aq_do(&["set", item, &note])
         .and_then(|()| c.aq_do(&["move", item, "queued"]));
     if let Err(e) = back {
+        // gate: al-verdict-gate
         return fail(
             "validate",
             format!("{vslug} failed #{pr}, and {item} could not go back to the queue: {e}"),

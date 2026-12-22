@@ -212,25 +212,6 @@ landed_by() {
   lb=("landed_by=$cur")
 }
 
-# other_session: exit 0 when another session owns this queue item (its session: names another
-# tmux session, or it has none and sessions: lists only other Claude sessions), so a landing does not
-# claim it and tie this session to it: a --partial one while the item still runs (tilecast 2026-11-18, ar-3368), a final one by a coordinator that is not its worker (ar-8585).
-other_session() {
-  local sid="${CLAUDE_CODE_SESSION_ID:-}" cur tsess n
-  [ -n "$sid" ] || return 1
-  [ -z "${AGENT_QUEUE_ITEM:-}" ] || [ "$item" != "$AGENT_QUEUE_ITEM" ] || return 1
-  [ -z "$implied" ] || return 1
-  cur=$(jq -r '.sessions // ""' <<<"$it")
-  [[ " $cur " != *" $sid "* ]] || return 1
-  # session: is <server>:<session>, the form agent-queue's own_session records. Its own tmux
-  # session is this one (a resumed session has a new id), and one this landing cannot name
-  # (no tmux) is not known to be another's, so it claims as before.
-  tsess=$(jq -r '.session // ""' <<<"$it")
-  [ -n "$tsess" ] || { [ -n "$cur" ]; return; }
-  [ -n "${TMUX:-}" ] && n=$(tmux display-message -p '#{session_name}' 2>/dev/null) && [ -n "$n" ] || return 1
-  [ "$tsess" != "$(basename "${TMUX%%,*}"):$n" ]
-}
-
 # stamp_item: the PR body names its work item on one "Item: <slug>" line. A body that already has it
 # is left alone; any other "Item:" line is replaced, else the line is appended. Before the checks,
 # so a CI job that reads the body runs on the stamped one. On a MERGED PR an "Item:" line naming another

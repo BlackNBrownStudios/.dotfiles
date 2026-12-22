@@ -371,7 +371,7 @@ BENCH_OUTCOMES_DIR="${BENCH_OUTCOMES_DIR:-$(store_dir outcomes)}" || exit 2
 : "${GATE_HOOKS_DIR:=.claude/hooks}"
 : "${GATE_MARKER_ERE:=^[[:space:]]*(#|//)[[:space:]]*gate:[[:space:]]*([a-z0-9][a-z0-9-]*)[[:space:]]*$}"   # a line of its own, bash or Rust
 : "${GATE_DENY_ERE:=permissionDecision.+deny|\"?decision\"?[: ]+\"block\"|exit 2}"   # a hook file that holds one needs a marker
-: "${GATE_REFUSE_ERE:=(^|[^[:alnum:]_.-])(die|refuse|deny|denied)[ (]|refuses |refused|permissionDecision|exit 2}"   # an added line in a tool that holds one needs a marker within GATE_NEAR lines above
+: "${GATE_REFUSE_ERE:=(^|[^[:alnum:]_.-])(die|refuse|deny|denied)[ (]|(^|[^[:alnum:]_.])fail[(]|refuses |refused|permissionDecision|exit 2}"   # an added line in a tool that holds one needs a marker within GATE_NEAR lines above
 : "${GATE_NEAR:=6}"
 : "${RULES_CHANGED_NOISE_ERE:=^(reviewed|last_reviewed): }"   # frontmatter dates, not rule text
 export RULES_CHANGED_ERE RULES_CHANGED_SKIP_ERE RULES_CHANGED_NOISE_ERE

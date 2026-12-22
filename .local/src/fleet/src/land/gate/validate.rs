@@ -23,6 +23,7 @@ pub fn gate(c: &mut Ctx) -> Gate {
     claim(c)?;
     let pr = c.pr.clone();
     let Some(vslug) = own_validate(c) else {
+        // gate: al-validate-gate
         return fail("validate", format!("could not read {}'s validate items, so whether #{pr} has one live is unknown; re-run", c.item));
     };
     let vit = Some(&vslug)
@@ -56,6 +57,7 @@ pub fn gate(c: &mut Ctx) -> Gate {
     }
     let vslug = validate_slug(&c.item, &c.head);
     if let Err(e) = file(c, &vslug, &why) {
+        // gate: al-validate-gate
         return fail("validate", format!("#{pr} needs a second agent's review ({why}), and its validate item could not be filed: {e}"));
     }
     wait(c, &format!("#{pr} needs a second agent's review ({why}), so it merges only on a pass: queued {vslug}, whose session reviews it and lands it on a pass"))
@@ -65,6 +67,7 @@ pub fn gate(c: &mut Ctx) -> Gate {
 fn why(c: &Ctx) -> Gate<Option<String>> {
     let pr = &c.pr;
     let files = c.files_read().or_else(|e| {
+        // gate: al-validate-gate
         fail("validate", format!("could not read #{pr}'s changed files ({e}), so whether its work is critical is unknown; re-run"))
     })?;
     let policy = judge::conf(
@@ -73,12 +76,14 @@ fn why(c: &Ctx) -> Gate<Option<String>> {
     );
     let asks = agent_core::asks::root();
     let Some((level, evidence)) = judge::work_level(&policy, &asks, &c.it.to_json(), &files) else {
+        // gate: al-validate-gate
         return fail("validate", format!("could not read the ask policy (ask-judge.conf PROMPT), so whether #{pr} is critical is unknown"));
     };
     if level == "critical" {
         return Ok(Some(format!("critical: {evidence}")));
     }
     let why = review::why(c, &files).or_else(|e| {
+        // gate: al-validate-gate
         fail(
             "validate",
             format!("{e}, so whether #{pr} waits on a second agent is unknown; re-run"),
@@ -108,6 +113,7 @@ fn claim(c: &mut Ctx) -> Gate {
     if reread(c) {
         return Ok(());
     }
+    // gate: al-validate-gate
     fail("validate", format!("could not re-read {}", c.item))
 }
 
@@ -128,12 +134,14 @@ fn posted(c: &Ctx, vslug: &str) -> Gate<Posted> {
         "-q",
         &format!("{vhead}^{{commit}}"),
     ]) else {
+        // gate: al-validate-gate
         return fail(
             "validate",
             format!("{vslug} names {vhead}, a commit this checkout cannot read"),
         );
     };
     let got = review::status(c, &sha).or_else(|e| {
+        // gate: al-validate-gate
         fail(
             "validate",
             format!(
@@ -157,6 +165,7 @@ fn judged(c: &Ctx, vslug: &str, vit: &Value, verdict: (&str, &str, &str), why: &
     let (sha, state, desc) = verdict;
     let (at, review, item) = (cut(sha), &c.review, &c.item);
     let Some(note) = desc.strip_prefix(&format!("{vslug}: ")) else {
+        // gate: al-validate-gate
         return fail("validate", format!("the {review} status on {at} names no {vslug} (\"{desc}\"): a verdict comes from {vslug}'s session, by agent-land --verdict"));
     };
     let sessions = text(vit, "sessions");
@@ -164,6 +173,7 @@ fn judged(c: &Ctx, vslug: &str, vit: &Value, verdict: (&str, &str, &str), why: &
         return fail("validate", format!("{vslug} posted a {state} status, but no session worked it: a verdict comes from a second agent's session"));
     }
     if let Some(s) = worked_item(c, &sessions) {
+        // gate: al-validate-gate
         return fail("validate", format!("{vslug} was worked by session {s}, which also worked {item}: the verdict must come from another agent"));
     }
     if state != "success" {

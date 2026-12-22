@@ -37,6 +37,7 @@ pub fn gate(c: &Ctx) -> Gate {
         &list,
     ];
     let Ok(have) = git(&args) else {
+        // gate: al-quarantine-gate
         return fail(
             "quarantine",
             format!("git ls-tree HEAD could not list {list}. Nothing merged: re-run"),
@@ -56,12 +57,14 @@ pub fn gate(c: &Ctx) -> Gate {
         return Ok(());
     }
     let report = report(c, &reader, &list).or_else(|e| {
+        // gate: al-quarantine-gate
         fail("quarantine", format!("could not read {list} at HEAD ({e}). Nothing merged: fix the list, push and re-run"))
     })?;
     let hits = owned(&report, &rows);
     if hits.is_empty() {
         return Ok(());
     }
+    // gate: al-quarantine-gate
     fail("quarantine", format!("{list} still names row(s) this landing closes: {hits}closed, they trip quarantine-expiry. Nothing merged: in this PR re-point each line's owner to the open row that carries the work, or delete the line to lift it, then push and re-run"))
 }
 

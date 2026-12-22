@@ -69,9 +69,7 @@ fn naming(c: &Ctx, owner: Option<&str>) -> Result<Vec<Value>, String> {
 pub fn item_pr(c: &Ctx, owner: &str) -> Gate {
     match naming(c, Some(owner)) {
         Ok(hits) => {
-            let private = |p: &&Value| repo(p).to_lowercase().ends_with("/.dotfiles-private");
-            let ours = |p: &&Value| first_item(p) == c.item && text(p, "forge") == "fj";
-            if let Some(p) = hits.iter().filter(ours).find(private) {
+            if let Some(p) = private_pr(&hits, &c.item) {
                 println!("{}", full(p));
             }
             Ok(())
@@ -81,6 +79,15 @@ pub fn item_pr(c: &Ctx, owner: &str) -> Gate {
             Err(Stop::Exit(crate::land::cli::NO_ANSWER))
         }
     }
+}
+
+/// The first of HITS that is a Forgejo .dotfiles-private PR whose first "Item:" line names ITEM.
+fn private_pr<'a>(hits: &'a [Value], item: &str) -> Option<&'a Value> {
+    hits.iter().find(|p| {
+        first_item(p) == item
+            && text(p, "forge") == "fj"
+            && repo(p).to_lowercase().ends_with("/.dotfiles-private")
+    })
 }
 
 /// The slug on a PR body's first "Item:" line, "" with none, as own_item reads it.
@@ -249,6 +256,24 @@ mod tests {
         assert_eq!(item(r"x\r\nItem:  a-1 \r\nItem: b"), "a-1");
         assert_eq!(item(r"see Item: a"), "");
         assert_eq!(item(r"Item:\nItem: b"), "");
+    }
+
+    #[test]
+    fn the_private_half_is_the_forgejo_private_pr_naming_the_item() {
+        let mine = pr("Me/.Dotfiles-Private", 7, "fj", "Item: a");
+        let others = [
+            pr("me/.dotfiles-private", 1, "gh", "Item: a"),
+            pr("me/.dotfiles", 2, "fj", "Item: a"),
+            pr("me/x.dotfiles-private", 3, "fj", "Item: a"),
+            pr("me/.dotfiles-private", 4, "fj", "Item: ab"),
+            pr("me/.dotfiles-private", 5, "fj", "see a"),
+        ];
+        assert!(private_pr(&others, "a").is_none());
+        let hits = [&others[..], &[mine]].concat();
+        assert_eq!(
+            full(private_pr(&hits, "a").unwrap()),
+            "Me/.Dotfiles-Private#7"
+        );
     }
 
     #[test]

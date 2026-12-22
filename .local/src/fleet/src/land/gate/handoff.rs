@@ -7,6 +7,7 @@ use super::{fail, Gate, Stop};
 /// The merge failed (`agent-land store pr-merge`, or the PR does not read MERGED after it).
 pub fn failed(c: &Ctx, why: &str) -> Gate {
     reland(c, why);
+    // gate: none
     fail("merge", why)
 }
 

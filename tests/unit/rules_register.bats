@@ -488,11 +488,13 @@ gate_row() {
   run "$SUBJECT" rules --gates main
   assert_success
   assert_output ''
-  printf '%s\n' '' '' '' '' '' '' '' '// gate: ghost-gate' 'fn b() {}' '' '' '' '' '' '' 'fn c() { die("new") }' >>"$G/.local/src/agent-x/gate.rs"
+  printf '%s\n' '' '' '' '' '' '' '' '// gate: ghost-gate' 'fn b() {}' '' '' '' '' '' '' 'fn c() { die("new") }' '' '' '' '' '' '' 'fn d() { fail("step", "new") }' >>"$G/.local/src/agent-x/gate.rs"
   run "$SUBJECT" rules --gates main
   assert_failure 1
   assert_line --partial 'unregistered gate: .local/src/agent-x/gate.rs:13: gate: ghost-gate has no row in the register'
   assert_line --partial 'unmarked refusal: .local/src/agent-x/gate.rs:21:'
+  # A failed step refuses the landing as die does.
+  assert_line --partial 'unmarked refusal: .local/src/agent-x/gate.rs:28:'
 }
 
 @test "rules --gates: a hook that denies with no marker fails (negative control)" {

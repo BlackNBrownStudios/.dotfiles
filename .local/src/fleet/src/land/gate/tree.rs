@@ -50,6 +50,7 @@ pub fn shape(c: &Ctx) -> Gate {
         1 => {
             let fix = out.lines().find(|l| l.starts_with("shape-grow: fix"));
             let fix = fix.unwrap_or("").trim_start_matches("shape-grow: ");
+            // gate: al-shape-gate
             return fail("shape", format!("{list}. {fix}"));
         }
         _ => {
@@ -113,6 +114,7 @@ pub fn dups(c: &Ctx) -> Gate {
     let here = common(".");
     let [a, b] = &c.stowed;
     if here.is_none() || ![a, b].iter().any(|d| common(d) == here) {
+        // gate: al-dups-gate
         return fail("dups", format!("{top} is neither {a}, {b} nor a worktree of one, so skill-drift cannot read its docs in place of the stowed ones. Nothing merged: land it from such a checkout"));
     }
     let added = added_lines(&mb, &top)?;
@@ -122,6 +124,7 @@ pub fn dups(c: &Ctx) -> Gate {
     }
     let hits = restated(&scores(c, &added)?, &added);
     if !hits.is_empty() {
+        // gate: al-dups-gate
         return fail("dups", format!("{}. Nothing merged: keep the fact in its one home and make the added line a link to it (skill-drift --dups names the winner), push and re-run", hits.join("; ")));
     }
     println!("dups: no added line restates another home");
@@ -171,6 +174,7 @@ fn scores(c: &Ctx, added: &[(String, usize)]) -> Gate<Value> {
         return Ok(v);
     }
     let why = lastline(if err.is_empty() { &out } else { &err });
+    // gate: al-dups-gate
     fail("dups", format!("skill-drift --dups could not score the change (exit {rc}): {why}. Nothing merged: land it from a machine with both dotfiles checkouts stowed"))
 }
 
@@ -232,6 +236,7 @@ fn foreign(c: &Ctx) -> Gate<Option<&'static str>> {
         "--merges",
         &format!("{onto}..HEAD"),
     ])
+    // gate: none
     .or_else(|e| fail("merge", format!("listing the head's merges on {onto}: {e}")))?;
     let mut fetched = false;
     for m in merges.lines() {
@@ -241,6 +246,7 @@ fn foreign(c: &Ctx) -> Gate<Option<&'static str>> {
         }
         if !fetched {
             c.fetch(".", &[&c.remote]).or_else(|e| {
+                // gate: none
                 fail(
                     "merge",
                     format!(
@@ -268,6 +274,7 @@ fn on_base(onto: &str, rev: &str) -> Gate<bool> {
     match run(Command::new("git").args(args).stdin(Stdio::null())) {
         (0, ..) => Ok(true),
         (1, ..) => Ok(false),
+        // gate: none
         (_, _, err) => fail(
             "merge",
             format!("reading whether {rev} is on {onto}: {}", lastline(&err)),

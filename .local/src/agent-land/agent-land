@@ -915,8 +915,8 @@ after_merge_steps
 
 case "$done_as" in
 '')
-  # The validate session that landed it (the validate gate) and any lander that is not the item's worker (other_session) are in landed_by, never in the item's sessions: a coordinator listed there would park the item on its own later ask (ar-8585).
-  if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [[ "${AGENT_QUEUE_ITEM:-}" != "$(validate_item_slug "$item")"* ]] && ! other_session; then
+  # The validate session that landed it (the validate gate) and any lander that is not the item's worker (gate_op other-session) are in landed_by, never in the item's sessions: a coordinator listed there would park the item on its own later ask (ar-8585).
+  if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [[ "${AGENT_QUEUE_ITEM:-}" != "$(validate_item_slug "$item")"* ]] && ! (gate_op other-session); then
     aq_retry claim "$item" >/dev/null 2>&1 || echo "item: could not record this session on $item (agent-queue claim)" >&2
   fi
   # Re-read so earlier partial landings survive, including a re-run of this PR.

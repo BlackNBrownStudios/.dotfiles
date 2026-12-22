@@ -15,6 +15,7 @@
 //! - `gate-red-main SAID LEFT FILE`: one read of the base's red tests (`redmain`).
 //! - `gate-files`: the PR's changed paths, one a line.
 //! - `gate-ledger listed|unlisted KEY`: the run ledger's row for a merged PR's repo (`ledger`).
+//! - `gate-other-session`: exit 0 when another session owns the item, else 1 (`Ctx::other_session`).
 
 mod ctx;
 mod handoff;
@@ -35,7 +36,7 @@ use crate::call::{emit, Call};
 use ctx::Ctx;
 
 /// Each op with the words it takes.
-pub(super) const OPS: [(&str, usize); 22] = [
+pub(super) const OPS: [(&str, usize); 23] = [
     ("gate-workflow", 0),
     ("gate-hold", 0),
     ("gate-pair-held", 1),
@@ -58,6 +59,7 @@ pub(super) const OPS: [(&str, usize); 22] = [
     ("gate-files", 0),
     ("gate-red-main", 3),
     ("gate-ledger", 2),
+    ("gate-other-session", 0),
 ];
 
 /// How a gate ends a landing.
@@ -116,7 +118,7 @@ pub(super) fn dispatch(call: &Call) -> Result<i32, String> {
     words(call, arity(&OPS, &call.op).unwrap_or(0))?;
     let mut c = Ctx::new(crate::var, &call.stdin_text()?)?;
     match call.op.as_str() {
-        // The PR's paths and the two ledger lines are answers, not gates: each caller words its own failure.
+        // The PR's paths, the item's owner and the two ledger lines are answers, not gates: each caller words its own failure.
         "gate-files" => match c.files_kept() {
             Ok(paths) => emit(paths),
             Err(why) => {
@@ -124,6 +126,8 @@ pub(super) fn dispatch(call: &Call) -> Result<i32, String> {
                 return Ok(super::cli::NO_ANSWER);
             }
         },
+        "gate-other-session" if !c.other_session() => return Ok(super::cli::NO_ANSWER),
+        "gate-other-session" => {}
         "gate-ledger" => match call.words[0].as_str() {
             "listed" => ledger::listed(&call.words[1]),
             "unlisted" => ledger::unlisted(&call.words[1]),

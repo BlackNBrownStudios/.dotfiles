@@ -298,7 +298,9 @@ impl Ctx {
     }
 
     /// Whether another session owns the item: its `session:` names another tmux session, or it has none and
-    /// `sessions:` lists only other Claude sessions. The bash twin (lib/item.sh) serves the steps still there.
+    /// `sessions:` lists only other Claude sessions, so a landing does not claim it and tie this session to it: a --partial one while
+    /// the item still runs (ar-3368), a final one by a coordinator that is not its worker (ar-8585). `session:` is
+    /// `<server>:<session>`; one this landing cannot name (no tmux) is not known to be another's.
     pub fn other_session(&self) -> bool {
         let sid = crate::var("CLAUDE_CODE_SESSION_ID");
         if sid.is_empty() || self.implied || self.item == crate::var("AGENT_QUEUE_ITEM") {
@@ -477,6 +479,7 @@ pub fn word(line: &str, n: usize) -> &str {
 
 /// `git <args>` for a gate that refuses when it fails, with the command it ran.
 pub fn git_for(step: &'static str, args: &[&str]) -> super::Gate<String> {
+    // gate: none
     git(args).or_else(|e| super::fail(step, format!("git {}: {e}", args.join(" "))))
 }
 
@@ -586,6 +589,21 @@ mod tests {
         assert!(new(&[], "\0not json\0\0").is_err());
         assert_eq!(c.tries, 1);
         assert_eq!(new(&[("QUEUE_TRIES", "3")], "\0\0\0").unwrap().tries, 3);
+    }
+
+    /// `fail` needs land_failed when the store itself cannot answer, so the entry keeps its own until P17 deletes it:
+    /// both skip the same steps and word the cause alike.
+    #[test]
+    fn the_entrys_land_failed_skips_the_steps_this_one_does() {
+        let entry = concat!(env!("CARGO_MANIFEST_DIR"), "/../agent-land/agent-land");
+        let entry = std::fs::read_to_string(entry).unwrap();
+        let body = entry.split("\nland_failed() {\n").nth(1).unwrap();
+        let body = body.split("\n}\n").next().unwrap();
+        assert!(body.contains(&format!(
+            "case \"$1\" in {}) return 0 ;;",
+            NOT_BEGUN.join(" | ")
+        )));
+        assert!(body.contains("--why \"${merged:+merged, but }$1: $2\""));
     }
 
     #[test]

@@ -55,6 +55,7 @@ pub fn gate(c: &Ctx) -> Gate {
     if let Some(out) = crate::dispatch::verbs::stage_line(&c.hold_bin, "land", &for_names) {
         park(c, &out, &names)?;
         let why = since(&out);
+        // gate: al-hold-gate
         return fail(
             "hold",
             format!(
@@ -65,6 +66,7 @@ pub fn gate(c: &Ctx) -> Gate {
     }
     let (rc, scopes, err) = run(Command::new(&c.hold_bin).arg("scopes").stdin(Stdio::null()));
     if rc != 0 {
+        // gate: al-hold-gate
         return fail(
             "hold",
             format!(
@@ -79,6 +81,7 @@ pub fn gate(c: &Ctx) -> Gate {
     }
     let name = repo_name(c);
     if name.is_empty() {
+        // gate: al-hold-gate
         return fail("hold", format!("could not tell #{0}'s repo, and a hold has a --scope, so whether it locks #{0}'s files is unknown; re-run with --repo <owner>/<repo>", c.pr));
     }
     if !scopes
@@ -88,6 +91,7 @@ pub fn gate(c: &Ctx) -> Gate {
         return Ok(());
     }
     let files = c.files().or_else(|why| {
+        // gate: al-hold-gate
         fail(
             "hold",
             format!(
@@ -102,6 +106,7 @@ pub fn gate(c: &Ctx) -> Gate {
     park(c, &out, &names)?;
     let res = out.lines().find_map(resource).unwrap_or("");
     let why = out.replace('\n', "; ");
+    // gate: al-hold-gate
     fail(
         "hold",
         format!("{why}. Nothing merged: {}", way_out(c, res)),
