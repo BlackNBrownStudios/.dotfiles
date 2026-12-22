@@ -238,6 +238,32 @@ gated() {
   assert_output --partial 'refused: needs info: no fault named'
 }
 
+@test "a refused line an open row waits on stays in the Inbox, so the row does not start without it (ar-10738)" {
+  sheet '- [ ] feat(x): waits on the menu #size/s #outbox/ar-2 #owner/agent <!-- id:sc-5 -->\n' '- the sidebar blinks #from/ar-2\n'
+  leave 'sidebar'
+  answer '{"row": "fix(ui): the sidebar blinks", "goal": "steady", "approach": ["trace"], "checks": ["no blink"], "size": "s", "split": []}'
+  gated "Error: not ready for the agent board: no check" 4
+  run "$PLAN"
+  assert_success
+  assert_output --partial 'refused 1'
+  run inbox
+  assert_output --partial 'sidebar blinks'
+}
+
+@test "a refused line the drop does not take is not recorded, so the next pass tries again (ar-10738)" {
+  sheet '' '- the menu lags #from/ar-1\n'
+  leave 'the menu' agent
+  answer '{"row": "fix(ui): the menu lags", "goal": "no lag", "approach": ["profile"], "checks": ["60 fps"], "size": "s", "split": []}'
+  rm -f "$SANDBOX/bin/notes"
+  printf '#!/usr/bin/env bash\ncase " $* " in *" inbox drop "*) exit 1 ;; *" file --as "*) echo "Error: not ready for the agent board: no check" >&2; exit 4 ;; esac\nexec "%s" "$@"\n' "$NOTES_BIN" >"$SANDBOX/bin/notes"
+  chmod +x "$SANDBOX/bin/notes"
+  run "$PLAN"
+  assert_failure
+  assert_output --partial 'not dropped from the Inbox; the next pass tries again'
+  run record
+  refute_output --partial '"action":"refused"'
+}
+
 # ar-10947: a line with no size tag the plan sized L had no shaping session and nothing else to take it.
 @test "a session's line the plan sizes l with no split is tagged #size/l for its shaping session (ar-10738)" {
   sheet '' '- a brand kit for the studio #size/s #from/ar-1\n'

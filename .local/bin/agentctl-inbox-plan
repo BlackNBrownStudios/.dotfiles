@@ -16,8 +16,8 @@
 # refusal is in the chain event log, so later passes skip the line until its words change; the model's
 # own "needs info" refusal and the board door's refusal of the planned row leave the pass BLOCKED, not
 # FAILED (ar-7443), a malformed plan fails it. A session's line refused by the door, the gate or "needs
-# info" is also dropped from the Inbox, unless a shaping session takes it (line_refused). A line the
-# board's intake does not take now (not the gate's refusal) waits in the Inbox for a later pass.
+# info" is also dropped from the Inbox, unless a shaping session takes it or an open row waits on it
+# (line_refused). A line the board's intake does not take now (not the gate's refusal) waits in the Inbox for a later pass.
 # `--kick` starts this runner's unit, without waiting, when a line waits and its budget has room for
 # the call; the inbox sweep calls it after each sweep. How it all fits: notes-cli README, "Intake".
 #
@@ -58,6 +58,8 @@ INBOX_PLAN_REVIEW_MAX="$(agent-core settings require runner.inbox-plan.INBOX_PLA
 . "$HERE/../lib/inbox-epics.sh"
 # shellcheck source=../lib/board-keys.sh
 . "$HERE/../lib/board-keys.sh"   # BOARD_KEY_ERE, BOARD_TAGS_ERE: keyed_title
+# shellcheck source=../src/inbox-triage/lib/route.sh
+. "$HERE/../src/inbox-triage/lib/route.sh"   # blocker_of: the lines an open row waits on
 # shellcheck source=/dev/null
 . "$HERE/../lib/prompt-render.sh"
 # The planner's instructions, a template its conf names as PROMPT (judges.md): found beside this
@@ -153,24 +155,27 @@ refused() {
 # asks about again, and drop a session's line (`requested` false: it names a #from/), since nothing
 # else would ever take it off the Inbox (ar-10738); `inbox restore` puts it back. A line too big for
 # one row stays for its shaping session (board-keys.sh shaped), and one the plan sized l is tagged
-# #size/l first, so it has one (ar-10947). A person's line stays. Counts DECLINED and returns 3.
+# #size/l first, so it has one (ar-10947). A person's line stays, and so does one an open row waits on
+# (route.sh blocker_of): dropped, its gated row would start again with the blocker unowned. Counts
+# DECLINED and returns 3; returns 1, nothing recorded, when the drop fails, so the next pass tries again.
 line_refused() {
   local why="$2" from raw text requested to
   from="$(jq -r .from <<<"$1")"; raw="$(jq -r .raw <<<"$1")"; text="$(jq -r .text <<<"$1")"
   requested="$(jq -r .requested <<<"$1")"
   if [ "$requested" != true ] && [ "${3:-}" = l ] && ! shaped "$text"; then
-    to="$(sed -E 's/(^|[[:space:]])#size\/[^[:space:]]+//g' <<<"$text") #size/l"
+    to="$(sed -E 's/(^|[[:space:]])#size\/[^[:space:]]+//g; s/^[[:space:]]+//' <<<"$text") #size/l"
     if [ "$DRY" != 1 ] && ! notes ptask "$from" --exact inbox edit --to "$to" -- "$raw" >/dev/null; then
       say "$from: not tagged #size/l, so it stays in the Inbox: $text"; requested=true
     else
       text="$to"
     fi
   fi
-  refused "$from" "$why" "$text"
-  if [ "$requested" != true ] && ! shaped "$text" && [ "$DRY" != 1 ]; then
-    notes ptask "$from" --exact inbox drop --why "refused: $why" -- "$raw" >/dev/null \
-      || say "$from: refused, but not dropped from the Inbox: $text"
+  if [ "$requested" != true ] && [ "$DRY" != 1 ] && ! shaped "$text" && ! blocker_of "$text" "$BOARD" >/dev/null \
+    && ! notes ptask "$from" --exact inbox drop --why "refused: $why" -- "$raw" >/dev/null; then
+    say "$from: refused, but not dropped from the Inbox; the next pass tries again: $text"
+    FAILED=$((FAILED + 1)); return 1
   fi
+  refused "$from" "$why" "$text"
   DECLINED=$((DECLINED + 1)); return 3
 }
 
