@@ -533,6 +533,30 @@ check_fixture() {
   assert_output 1
 }
 
+@test "retro: a lesson file that does not read is named, files the other lessons' rows and retires none (ar-10952)" {
+  kpi_setup; rm "$KPI_THRESHOLDS"
+  mkdir -p "$SO_LESSONS_DIR"
+  printf -- '- **2026-10-02** **Never killall node.** why <!-- sig:2026-10-02 (^|\\s)killall\\s -->\n' > "$SO_LESSONS_DIR/dotfiles.md"
+  ln -s "$SANDBOX/gone" "$SO_LESSONS_DIR/a.md"
+  out_row game '{session_id: "s1", project: "game", lesson_hits: {"(^|\\s)killall\\s": 1}}'
+  out_row game '{session_id: "s2", project: "game", lesson_hits: {"(^|\\s)killall\\s": 2}}'
+  board_row ' ' 'check(lesson): guard 0a1b2c3d: lesson "x" (a.md, last 2026-11-01) was found again in 4 dream sweeps'
+  run "$SUBJECT_TRIAGE" retro
+  assert_success
+  assert_output --partial 'a lesson file did not read, so no lesson row retires'
+  run grep -c 'lesson "never killall node." recurred in 2 sessions' "$BOARD"
+  assert_output 1
+  run grep -c 'guard 0a1b2c3d' "$BOARD"
+  assert_output 1
+  # negative control: once every file reads, the row whose lesson is gone retires
+  rm "$SO_LESSONS_DIR/a.md"
+  run "$SUBJECT_TRIAGE" retro
+  assert_success
+  refute_output --partial 'did not read'
+  run grep -c 'guard 0a1b2c3d' "$BOARD"
+  assert_output 0
+}
+
 @test "retro: a lesson row whose lesson no longer recurs retires by its cause; a hand row stays (P6)" {
   kpi_setup
   board_row ' ' 'check(lesson): guard 0a1b2c3d: lesson "x" (a.md, last 2026-11-01) was found again in 4 dream sweeps'

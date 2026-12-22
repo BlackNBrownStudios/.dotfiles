@@ -39,7 +39,8 @@ so_checkout_store_key() {
 # when the lesson was written. A transcript's read (fleet src/session_outcomes/reads) counts a hit only on a later day, so the
 # session that wrote it is not its first recurrence. The same sig in several files is one lesson,
 # dated by its first writing; a lesson's claim is its first bold span, without `#` (a tag on a row).
-# No lesson file is `[]`; a file or folder that does not read fails, after the lessons that did read.
+# No lesson file is `[]`; a file or folder that does not read is rc 1, after the lessons that did read:
+# a caller keeps those and says that not all did. Any other failure is another code, with no lessons.
 so_lesson_sigs() {
   local dir f lines rc=0
   dir="${1:-${SO_LESSONS_DIR:-$(store_dir lessons)}}" || return 2

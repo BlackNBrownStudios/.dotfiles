@@ -1224,6 +1224,10 @@ PY
     run -0 "$REPO_ROOT/.local/bin/review-findings" label
     assert_output '[]'
   done
+  # a finding recorded with no checkout is not scored, and no read of it failed
+  jq -c '.root = "", (. + {kind: "finding", root: "", file: "a.sh", line: 1, summary: "x"})' "$HOME/kept.jsonl" > "$REVIEW_FINDINGS"
+  run -0 "$REPO_ROOT/.local/bin/review-findings" label
+  assert_equal "$(jq -c 'map([.outcome, .unscorable])' <<<"$output")" '[["unscorable","recorded with no checkout"]]'
   jq -c '.root = "/no/such/clone"' "$HOME/kept.jsonl" > "$REVIEW_FINDINGS"
   run -0 "$REPO_ROOT/.local/bin/review-findings" label
   assert_equal "$(jq -c "$got" <<<"$output")" '[["o/r#3","kb-reviewer","unscorable","unread: no clone of the repo"]]'

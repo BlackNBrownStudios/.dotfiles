@@ -503,6 +503,7 @@ cmd_langfuse() {
 LESSON_HELD_RATIO="${SO_LESSON_HELD_RATIO:-0.5}"  # mechanism: what the verdict word held means, not a knob; provisional (standards.md): revisit once 10 lessons have a verdict
 LESSON_MIN_SESSIONS="${SO_LESSON_MIN_SESSIONS:-5}"  # mechanism: what the verdict word thin means; provisional, same revisit
 LESSON_LAG_DAYS=2
+LESSON_PART="a lesson file did not read"
 
 # lesson_window ROWS SIG PROJECT FROM TO - one cache line {sessions, hits} for that window, over
 # ROWS (the registry's newest row per session, read once per refresh).
@@ -523,12 +524,14 @@ lesson_window() {
   jq -cn --argjson s "${#list[@]}" --argjson h "$hits" '{sessions: $s, hits: $h}'
 }
 
-# lessons_refresh DAYS - scan every whole window not yet in the cache. Prints how many it added.
+# lessons_refresh DAYS - scan every whole window not yet in the cache. Prints how many it added, and
+# whether a lesson file did not read: one costs its own windows, never the other lessons'.
 # A subshell, so its EXIT trap owns the rows file without replacing the caller's work-dir trap.
 lessons_refresh() (
-  local days="$1" cache="$OUT/lesson-effect.jsonl" sigs added=0 l sig since proj day0 w from to r rows
-  sigs=$(so_lesson_sigs | jq -c '.[] | {sig, since, p: (.file | sub("\\.md$"; ""))}') || return 1
-  [ -n "$sigs" ] || { echo 0; return 0; }
+  local days="$1" cache="$OUT/lesson-effect.jsonl" sigs part= added=0 l sig since proj day0 w from to r rows
+  sigs=$(so_lesson_sigs) || { [ $? -eq 1 ] && part=", $LESSON_PART"; } || return 1
+  sigs=$(jq -c '.[] | {sig, since, p: (.file | sub("\\.md$"; ""))}' <<<"$sigs") || return 1
+  [ -n "$sigs" ] || { echo "0 window(s) scanned$part"; return 0; }
   mkdir -p "$OUT" && touch "$cache" || return 1
   rows=$(mktemp) || return 1
   trap 'rm -f "$rows"' EXIT
@@ -553,14 +556,14 @@ lessons_refresh() (
       added=$((added + 1))
     done
   done <<<"$sigs"
-  echo "$added"
+  echo "$added window(s) scanned$part"
 )
 
 # lessons_note - the nightly refresh, as a clause for run's report. A failed scan is said, not fatal:
 # the rows are written, and the next run scans the windows again.
 lessons_note() {
   local n
-  n=$(lessons_refresh 14) && printf 'lessons: %s window(s) scanned' "$n" || printf 'lessons: scan failed'
+  n=$(lessons_refresh 14) && printf 'lessons: %s' "$n" || printf 'lessons: scan failed'
 }
 
 cmd_lessons() {
@@ -574,14 +577,15 @@ cmd_lessons() {
     esac
   done
   $cached || lessons_refresh "$days" >/dev/null || { echo "$NAME lessons: scan failed" >&2; return 1; }
-  local dir dream sigd sigs seen=
+  local dir dream sigd sigs seen= part=
   dir="${SO_LESSONS_DIR:-$(store_dir lessons)}" || return 2
   dream=$(cat "$dir"/*.md 2>/dev/null | grep -c 'dream sweep')
   sigd=$(cat "$dir"/*.md 2>/dev/null | grep 'dream sweep' | grep -c '<!-- sig:')
-  sigs=$(so_lesson_sigs) || return 1
+  # the table keeps the lessons that read and says not all did; --json feeds a share, which some lessons cannot give
+  sigs=$(so_lesson_sigs) || { [ $? -eq 1 ] && ! $json && part="; $LESSON_PART"; } || { echo "$NAME lessons: $LESSON_PART" >&2; return 1; }
   [ ! -e "$OUT/lesson-effect.jsonl" ] || seen=$(cat "$OUT/lesson-effect.jsonl") || return 1
   # bounded: a number, flag or timestamp; a numeric setting
-  jq -rn --slurpfile sigs <(printf '%s\n' "$sigs") --argjson days "$days" --argjson ratio "$LESSON_HELD_RATIO" --argjson min "$LESSON_MIN_SESSIONS" --slurpfile json <(printf '%s\n' "$json") \
+  jq -rn --slurpfile sigs <(printf '%s\n' "$sigs") --arg part "$part" --argjson days "$days" --argjson ratio "$LESSON_HELD_RATIO" --argjson min "$LESSON_MIN_SESSIONS" --slurpfile json <(printf '%s\n' "$json") \
      --slurpfile dream <(printf '%s\n' "$dream") --slurpfile sigd <(printf '%s\n' "$sigd") '
     def share: if . == null or .sessions == 0 then null else .hits / .sessions end;
     def pct: if . == null then "-" else "\(. * 1000 | round / 10)%" end;
@@ -607,7 +611,7 @@ cmd_lessons() {
                             + (.before | if . then "\(.hits)/\(.sessions) \(share | pct)" else "-" end) + " | "
                             + (.after | if . then "\(.hits)/\(.sessions) \(share | pct)" else "-" end) + " | "
                             + (.claim | gsub("[|\n]"; " ") | .[0:70]) + " |"))) | join("\n") end),
-        "\($t.held) held, \($t.recurring) recurring, \($t.no_baseline) no-baseline, \($t.thin) thin, \($t.early) early (\($days)d windows); \($sigd[0]) of \($dream[0]) dream-sweep lessons carry a sig"
+        "\($t.held) held, \($t.recurring) recurring, \($t.no_baseline) no-baseline, \($t.thin) thin, \($t.early) early (\($days)d windows); \($sigd[0]) of \($dream[0]) dream-sweep lessons carry a sig\($part)"
       end' <<<"$seen"
 }
 

@@ -475,6 +475,8 @@ EOF
   assert_success
   assert_output --partial 'a lesson file did not read, its hits are not counted'
   assert_equal "$(field a '.lesson_hits["^gh pr view"]')" 1
+  run outcome
+  assert_output --regexp 'lessons: [0-9]+ window\(s\) scanned, a lesson file did not read'
 }
 
 @test "so_lesson_seen: the highest seen marker in each lesson (the later on a tie), keyed by the lesson the lessons parser puts it in, title without markers; a file with no lesson, or none, is []; a failed parse fails" {

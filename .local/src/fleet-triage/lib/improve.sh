@@ -241,11 +241,12 @@ cmd_improve() {
 # a lesson the fleet keeps relearning wants a hook, test or lint, and the lesson goes once that lands.
 # The text up to its first ", " is the row's title, the rest its detail line (upsert_split), so a
 # ", " in the claim is written "; " to keep the claim and its count in the title.
+# rc 3 when a lesson file did not read: the rows are those of the lessons that did.
 retro_guard_rows() {
-  local sigs seen sig claim since file n h key title last
+  local sigs seen sig claim since file n h key title last rc=0
   # shellcheck source=/dev/null
   . "$BENCH_SO_LIB" || return 1
-  sigs=$(so_lesson_sigs) || return 1
+  sigs=$(so_lesson_sigs) || { [ $? -eq 1 ] && rc=3; } || return 1
   seen=$(so_lesson_seen) || return 1
   # bounded: a numeric setting
   jq -r --argjson min "$BENCH_GUARD_SEEN" --slurpfile sigs <(printf '%s\n' "$sigs") '.[] | select(.seen >= $min)
@@ -265,19 +266,22 @@ retro_guard_rows() {
     key="check(lesson): guard $h:"
     printf '%s\t%s lesson "%s" recurred in %s sessions, from %s, written %s; make it a hook, test or lint, then delete the lesson\t%s\n' \
       "$key" "$key" "${claim//, /; }" "$n" "$file" "$since" "$( [ "$n" -ge $((BENCH_GUARD_RECUR * 2)) ] && echo '#high' || echo '#low')"
-  done
+  done || return 1
+  return "$rc"
 }
 
-# retro_retire <guard rows>: closes each open lesson row whose lesson left retro_guard_rows, and each
+# retro_retire <guard rows> [part]: closes each open lesson row whose lesson left retro_guard_rows, and each
 # find-the-cause row (cause kpi:<kpi>) whose KPI's 7d value is back to the from of its newest regressed
 # verdict (move reads flat or improved), by their causes. Retro files both as fleet-bench, as triage does,
-# so each retire names its own prefix (--within). An unreadable kpi or effect ledger closes no kpi row.
+# so each retire names its own prefix (--within). An unreadable kpi or effect ledger closes no kpi row,
+# and a lesson file that did not read (part) no lesson row: its lesson is not known to have left.
 retro_retire() {
   local keep=() k c json verdicts
   while IFS=$'\t' read -r k _; do
     [ -n "$k" ] && c=$(key_cause "$k") && keep+=("$c")
   done <<<"$1"
-  AGENTCTL_NAME=$TRIAGE_WRITER $BENCH_NOTES_CMD ptask "$KPI_BOARD" --owner agent retire --origin "$TRIAGE_WRITER" --within 'check.lesson:' --keep "${keep[@]}" >/dev/null ||
+  [ -n "${2:-}" ] ||
+    AGENTCTL_NAME=$TRIAGE_WRITER $BENCH_NOTES_CMD ptask "$KPI_BOARD" --owner agent retire --origin "$TRIAGE_WRITER" --within 'check.lesson:' --keep "${keep[@]}" >/dev/null ||
     say "retro: the cleared lesson rows were not all retired"
   json=$(kpi_now "$(now)") && verdicts=$(effect_lines | jq -sc '[.[] | select(.type == "verdict" and .verdict == "regressed")]') ||
     { say "retro: kpi or the effect ledger unreadable, so no kpi row retires"; return 0; }
@@ -295,20 +299,25 @@ retro_retire() {
 # (`check(lesson): guard <hash>:`), closing the rest (retro_retire). A KPI past its threshold gets
 # no row here: `fleet-triage improve` names one at a time, and its row carries the check.
 cmd_retro() {
-  local grows why=()
+  local grows rc=0 part="" why=()
   improve_check || { report_outcome FAILED "$IMPROVE_FAIL"; return 1; }
   if [ -n "$IMPROVE_LINE" ]; then say "$IMPROVE_LINE"; else why+=("$IMPROVE_WHY"); fi
-  grows=$(retro_guard_rows) || { report_outcome FAILED "lesson sigs or seen markers unreadable"; return 1; }
+  grows=$(retro_guard_rows) || rc=$?
+  case "$rc" in
+    0) ;;
+    3) part="a lesson file did not read, so no lesson row retires"; say "retro: $part" ;;
+    *) report_outcome FAILED "lesson sigs or seen markers unreadable"; return 1 ;;
+  esac
   if [ -z "$grows" ]; then
-    why+=("no lesson recurred")
-    retro_retire ""
-    if [ -n "$IMPROVE_LINE" ]; then report_outcome WORKED "$IMPROVE_LINE"; return 0; fi
+    why+=("no lesson recurred" ${part:+"$part"})
+    retro_retire "" "$part"
+    if [ -n "$IMPROVE_LINE" ]; then report_outcome WORKED "$IMPROVE_LINE${part:+; $part}"; return 0; fi
     say "${why[*]}"
     report_outcome NOOP "$(IFS=';'; echo "${why[*]}")"
     return 0
   fi
   # A guard row is fleet-bench's, as triage's are: notes takes its --origin and --cause only from the runner it names.
   AGENTCTL_NAME=$TRIAGE_WRITER board_upsert "$grows" || return 1
-  retro_retire "$grows"
-  upsert_report "$grows" "$IMPROVE_LINE"
+  retro_retire "$grows" "$part"
+  upsert_report "$grows" "$IMPROVE_LINE" "$part"
 }

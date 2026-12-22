@@ -380,6 +380,22 @@ EOF
   assert_success
   run why
   assert_output '["unread: page; no page in the notify log","unread: page, pr-body; no message to score","unread: rows; no queue row to score","unread: the held-page log"]'
+  # the held log alone: the report names it, and the page channel's own messages are not called unread
+  : > "$log"
+  run "$SUBJECT" report --since 1d --channel page
+  assert_success
+  assert_line 'Not read, or not all of it: page (held pages)'
+  run bash -c '"$1" report --since 1d --channel page --json 2>/dev/null | jq -c ".channels.page | [.unread, (.held_unread | length)]"' _ "$SUBJECT"
+  assert_output '[null,1]'
+}
+
+@test "report: a files source names a link to nothing and still reads its other files (ar-10952)" {
+  local shipped="$COMMS_CHANNELS"; export COMMS_CHANNELS="$SANDBOX/files.toml"
+  mkdir -p "$SANDBOX/asks"; echo 'A plain note.' > "$SANDBOX/asks/b.md"; ln -s "$SANDBOX/gone" "$SANDBOX/asks/a.md"
+  { sed -n '/^\[defaults\]/,/^$/p' "$shipped"
+    printf '[channel.note]\nsource = { kind = "files", glob = "%s/*.md" }\n' "$SANDBOX/asks"; } > "$COMMS_CHANNELS"
+  run bash -c '"$1" report --since 1d --json 2>/dev/null | jq -c ".channels.note | [.messages, .unread]"' _ "$SUBJECT"
+  assert_output "[1,[\"$SANDBOX/asks/a.md\"]]"
 }
 
 @test "report finds client updates under a job root at any depth" {

@@ -285,12 +285,14 @@ def read_source(src, since, unread):
         unread.append(root)
         return
     for path in sorted(glob.glob(pattern, recursive=True)):
-        when = dt.datetime.fromtimestamp(os.path.getmtime(path)).astimezone()
-        if when < since:
-            continue
         try:
+            when = dt.datetime.fromtimestamp(os.path.getmtime(path)).astimezone()
+            if when < since:
+                continue
             text = open(path, encoding="utf-8", errors="replace").read()
-        except FileNotFoundError:   # gone since the glob
+        except FileNotFoundError:   # gone since the glob, or a link to nothing
+            if os.path.islink(path):
+                unread.append(path)
             continue
         except OSError:
             unread.append(path)
@@ -478,7 +480,8 @@ def build_report(window, only, channels, ids, rcfg):
         held = held_pages(src, since, days, held_unread) if src.get("kind") == "ledger" else {}
         for what in unread + held_unread:
             print(f"comms-lint: source unreadable: {what}", file=sys.stderr)
-        lost = {"unread": unread} if unread else {}
+        # apart from `unread`: the channel's own messages, and so its pass rate, are whole without the held log
+        lost = {k: v for k, v in (("unread", unread), ("held_unread", held_unread)) if v}
         if not n:
             out["channels"][name] = {"messages": 0, "group": group, **held, **lost}
             continue
@@ -568,6 +571,7 @@ def print_report(out, since):
     if empty:
         print(f"\nNo messages in the window: {', '.join(empty)}")
     lost = [k for k, v in out["channels"].items() if v.get("unread")]
+    lost += [f"{k} (held pages)" for k, v in out["channels"].items() if v.get("held_unread")]
     if lost:
         print(f"\nNot read, or not all of it: {', '.join(lost)}")
 

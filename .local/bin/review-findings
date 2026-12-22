@@ -787,7 +787,8 @@ def label(now, cache=True):
         if f.get("repo") in stores and stores[f["repo"]] is None:
             row = finding_row(f, "unscorable", unscorable=UNREAD + "PR store")
         elif repo is None:
-            row = finding_row(f, "unscorable", unscorable=UNREAD + "no clone of the repo")
+            # recorded with no checkout, there was nothing to read, so no read failed
+            row = finding_row(f, "unscorable", unscorable=UNREAD + "no clone of the repo" if root else "recorded with no checkout")
         else:
             # The lines a finding flagged shield them from its reviewer's misses whatever its own
             # verdict; flagged lines that cannot be read leave that reviewer's misses on the PR unknown.
