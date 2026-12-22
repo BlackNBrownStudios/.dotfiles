@@ -28,6 +28,10 @@ crate_links() {
   done
 }
 
+# crate_carried <built binary path> -> succeeds when no build is there but the tool an older head had, which
+# dotfiles-autopull's carry_moved links there until a build lands: a build is always a file.
+crate_carried() { [ -L "$1" ]; }
+
 # crate_borrow <from checkout> <to checkout> -> gives <to> a working build of each of its crate links.
 # A build whose `--version` exits 0 fits its checkout's bash (the front's contract, which fleet-node
 # ready reads too) and is kept; any other, or none, is replaced by a copy of <from>'s. A copy, never a

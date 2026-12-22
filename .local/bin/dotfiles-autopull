@@ -438,7 +438,7 @@ rust_targets() {
   tracked=$(crate_links_at "${REPOS[0]}" "$1" | cut -f2)
   staged=$NOTES_TARGET
   while IFS= read -r t; do
-    [ "${2:-}" = after ] && { [ ! -e "$t" ] || [ -L "$t" ]; } || staged+=$'\n'$t
+    [ "${2:-}" = after ] && { [ ! -e "$t" ] || crate_carried "$t"; } || staged+=$'\n'$t
   done <<<"$tracked"
   {
     [ -z "$tracked" ] || printf '%s\n' "$tracked"
@@ -482,7 +482,7 @@ relink_moved() {
     target=$(readlink "$link")
     case $target in "${REPOS[0]}"/.local/src/target/*) continue ;; "${REPOS[0]}"/.local/src/*/target/release/*) ;; *) continue ;; esac
     new=$(moved_target "$target")
-    [ "$new" != "$target" ] && [ -x "$new" ] || continue
+    [ "$new" != "$target" ] && [ -x "$new" ] && ! crate_carried "$new" || continue
     if ln -sfn "$new" "$link"; then
       announce "~: ${link##*/} now runs the workspace build (.local/src/target/release)"
     else
@@ -499,7 +499,7 @@ relink_moved() {
 prune_member_targets() {
   local name t m dir link
   while IFS=$'\t' read -r name t; do
-    [ -x "$t" ] && [ ! -L "$t" ] || return 0
+    [ -x "$t" ] && ! crate_carried "$t" || return 0
   done < <(crate_links "${REPOS[0]}")
   for m in "${REPOS[0]}"/.local/src/*/Cargo.toml; do
     dir=${m%/Cargo.toml}
@@ -682,7 +682,7 @@ install_built() {
     [ -f "$built" ] && [ -d "$crate" ] || continue
     into=$target
     [ "$target" != "$NOTES_TARGET" ] || into=$(notes_live) || into=$target
-    [ -L "$into" ] || ! cmp -s "$built" "$into" || continue
+    crate_carried "$into" || ! cmp -s "$built" "$into" || continue
     tmp="$into.new.$$"
     [ "$into" != "$target" ] || tag_target "$crate"
     if mkdir -p "${into%/*}" && cp "$built" "$tmp" && mv -f "$tmp" "$into"; then
@@ -702,27 +702,25 @@ tag_target() {
     printf 'Signature: 8a477f597d28d172789f06886806bc55\n# dotfiles-autopull installs its builds here\n' >"$1/target/CACHEDIR.TAG"; }
 }
 
-# carry_moved <checkout> <head> <up> -> one line naming each tool it carried over the move from <head> to <up>.
-# pull runs it right before the fast-forward: a .local/bin tool that runs now, and that <up> links to a
-# cargo build that is not there, would dangle until a build lands: 22 minutes for the 13 fronts #6691
-# moved on hp-victus, and for good when that build fails (ar-11423). The new path gets a link to the tool
-# as <head> has it. The binary alone would not run there: a front finds its bash by its own path and
-# refuses one it was not built against, so <head>'s whole tree is kept in $PRIOR, the binary at its own
-# place in it. Any `target/release` counts, not only the shape crate_links knows: the pass that brings a
-# new layout is the script from before it. A build replaces the link (install_built), fleet-node ready names one
-# still there, and drop_prior deletes the tree.
+# carry_moved <head> <up> -> one line naming each tool it carried over the public checkout's move from <head>
+# to <up>. pull runs it right before the fast-forward: a .local/bin tool that runs now, and that <up> links to a
+# cargo build that is not there, would dangle until a build lands (ar-11423), so the new path gets a link to the
+# tool as <head> has it (crate_carried). The binary alone would not run there: a front finds its bash by its own
+# path and refuses one it was not built against, so <head>'s whole tree is kept in $PRIOR, the binary at its own
+# place in it. Any `target/release` counts, not only the shape crate_links knows: the pass that brings a new
+# layout is the script from before it.
 PRIOR="$CACHE_DIR/prior"
 carry_moved() {
-  local root name t real rel tree="$PRIOR/$2/src" synced='' carried=''
-  root=$(phys "$1") || return 0
+  local repo=${REPOS[0]} root name t real rel tree="$PRIOR/$1/src" synced='' carried=''
+  root=$(phys "$repo") || return 0
   while IFS=$'\t' read -r name t; do
-    [ ! -e "$t" ] && [ -f "$1/.local/bin/$name" ] && [ -x "$1/.local/bin/$name" ] || continue
-    real=$(readlink -f "$1/.local/bin/$name")
+    [ ! -e "$t" ] && [ -f "$repo/.local/bin/$name" ] && [ -x "$repo/.local/bin/$name" ] || continue
+    real=$(readlink -f "$repo/.local/bin/$name")
     rel=${real#"$root"/}
     # Outside the checkout it is a tool an earlier move carried, whole already.
     if [ "$rel" != "$real" ]; then
-      [ -n "$synced" ] || { BUILD_TREE="$PRIOR/$2" sync_tree "$2" && synced=1; } || {
-        announce "~: the tree at ${2:0:8} could not be kept, so $name and any other tool this pull moves dangle until they are built; report in ${LOG/#"$HOME"/\~}"
+      [ -n "$synced" ] || { BUILD_TREE="$PRIOR/$1" sync_tree "$1" && synced=1; } || {
+        announce "~: the tree at ${1:0:8} could not be kept, so $name and any other tool this pull moves dangle until they are built; report in ${LOG/#"$HOME"/\~}"
         break
       }
       [ -e "$tree/$rel" ] || { mkdir -p "$tree/${rel%/*}" && cp -p "$real" "$tree/$rel"; }
@@ -733,8 +731,8 @@ carry_moved() {
     else
       announce "~: $name could not be kept over this pull, so it dangles until it is built"
     fi
-  done < <(crate_links_at "$1" "$3" '../*/target/release/*')
-  [ -z "$carried" ] || announce "~:$carried moved in this pull, kept at ${2:0:8} until the new build is in place"
+  done < <(crate_links_at "$repo" "$2" '../*/target/release/*')
+  [ -z "$carried" ] || announce "~:$carried moved in this pull, kept at ${1:0:8} until the new build is in place"
 }
 
 # drop_prior: deletes the trees carry_moved kept once no .local/bin link runs from them, whatever the links'
@@ -1182,7 +1180,7 @@ pull() {
   # The merge waits for this build by design: until then the checkout stays whole on the old head.
   [ -z "$stage" ] || stage_build "$repo" "$up"
   if [ -n "$stage" ] && stays "$name" "$branch" "$head" "$up" "$CUT"; then return 0; fi
-  [ -z "$stage" ] || carry_moved "$repo" "$head" "$up"
+  [ -z "$stage" ] || carry_moved "$head" "$up"
   if out=$(git -C "$repo" merge --ff-only "$up" 2>&1) ||
     { restore_no_work "$repo" "$name" "$out" && out=$(git -C "$repo" merge --ff-only "$up" 2>&1); }; then
     [ -z "$stage" ] || install_built "$up"
