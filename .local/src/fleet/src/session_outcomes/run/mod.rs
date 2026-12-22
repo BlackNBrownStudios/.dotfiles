@@ -18,27 +18,19 @@ pub use rework::{commits_op, index_op};
 use super::due::due_rows;
 use super::env::Env;
 use super::inputs::{Asked, Inputs};
-use super::{headless, index, join, push, warn};
+use super::{all_flag, headless, index, join, push, warn};
 use crate::ask::sys;
 use crate::json::{self, Value};
 use crate::outcome_rows::NAME;
 use crate::{front, jsonl, outcomes, proof};
+use agent_core::files;
 use credit::Credit;
 use lines::Facts;
-use std::io::Write;
-
-/// How many days a lesson's before and after windows span, as `lessons` prints them by default.
-const LESSON_DAYS: &str = "14"; // mechanism: the window every cached count was read with
 
 /// `run [--all]`: `--all` observes every session again.
 pub fn verb(args: &[String]) -> i32 {
-    let all = match args.first().map_or("", String::as_str) {
-        "" => false,
-        "--all" => true,
-        other => {
-            eprintln!("{NAME} run: unknown arg {other}");
-            return 2;
-        }
+    let Some(all) = all_flag("run", args) else {
+        return 2;
     };
     let done = Env::load().and_then(|env| run(&env, all));
     done.unwrap_or_else(|why| {
@@ -106,7 +98,7 @@ fn run(env: &Env, all: bool) -> Result<i32, String> {
 
 /// Puts what the queue and the roadmap say of the due sessions on their rows. The note says the queue
 /// did not read.
-fn join_queue(env: &Env, due: &mut Vec<Value>) -> Result<Option<String>, String> {
+fn join_queue(env: &Env, due: &mut [Value]) -> Result<Option<String>, String> {
     let queue = index::read(&index::queue_since(due, env.now));
     let note = queue
         .is_none()
@@ -193,18 +185,19 @@ fn registry(env: &Env, headless: &[Value]) -> Result<String, String> {
 /// The nightly scan of each lesson's before and after windows, the bash entry's until `lessons` is
 /// native. A failed scan is said, not fatal: the next run scans the windows again.
 fn lessons(env: &Env) -> String {
-    let entry = front::local().map(|l| l.join("src").join(super::TOOL).join(super::TOOL));
+    let exe = front::own_exe().map_err(|e| e.to_string());
+    let dir = exe.and_then(|exe| front::bash_dir(&exe, super::TOOL));
     let now = env.now.to_string();
-    let scan = |entry: std::path::PathBuf| {
-        let words = [&entry.display().to_string(), "lessons-refresh", LESSON_DAYS];
+    let scan = |dir: std::path::PathBuf| {
+        let entry = dir.join(super::TOOL).display().to_string();
         let opt = sys::Opt {
             env: &[("SO_NOW", &now)],
             ..sys::Opt::default()
         };
-        let got = sys::run(&words, &opt);
+        let got = sys::run(&[&entry, "lessons-refresh"], &opt);
         got.ok().then(|| got.out.trim_end().to_string())
     };
-    match entry.ok().and_then(scan) {
+    match dir.ok().and_then(scan) {
         Some(n) => format!("lessons: {n} window(s) scanned"),
         None => "lessons: scan failed".to_string(),
     }
@@ -239,11 +232,7 @@ fn append(env: &Env, lines: &[Value]) -> Result<(), String> {
         made.map_err(|e| format!("mkdir {} failed: {e}", dir.display()))?;
         let updated = line.at("updated").text();
         let file = dir.join(format!("{}.jsonl", json::head(&updated, 7)));
-        let open = std::fs::OpenOptions::new()
-            .append(true)
-            .create(true)
-            .open(&file);
-        open.and_then(|mut f| f.write_all(format!("{}\n", line.to_json()).as_bytes()))
+        files::append(&file, &format!("{}\n", line.to_json()))
             .map_err(|e| format!("append to {} failed: {e}", file.display()))?;
     }
     Ok(())

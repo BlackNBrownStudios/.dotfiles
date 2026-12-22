@@ -1,9 +1,9 @@
 # shellcheck shell=bash
 # Sourced, never executed (SC2148).
 #
-# judge.sh - what every judge lane shares: the rule ids its policy defines, the id that links a
-# verdict to its call line, and its verdicts read back in one shape for Langfuse. The logic is
-# `agent-core judge` (.local/src/fleet/src/judge.rs); the lists below are its data, read there too.
+# judge.sh - what every judge lane shares: the rule ids its policy defines and the id that links a
+# verdict to its call line. The logic is `agent-core judge` (.local/src/fleet/src/judge.rs); the lists
+# below are its data, read there too.
 #
 # A policy defines its rules as bullets that open with the id in parentheses, `- (gate) ...`;
 # the policy file (the agent conf's PROMPT) is the one list, so a rule added there is valid

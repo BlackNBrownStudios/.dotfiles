@@ -1,6 +1,6 @@
 //! What the queue and the roadmap know of each session: the join every other row field hangs on.
 
-use super::{pr_ref, warn, words};
+use super::{pr_ref, queue, warn, words};
 use crate::ask::sys::{run, with, Opt};
 use crate::call::{emit, Call};
 use crate::clock::utc_iso;
@@ -42,12 +42,9 @@ pub(super) fn read(since: &str) -> Option<Value> {
         .ok()
 }
 
-fn read_queue(since: &str) -> Result<Value, String> {
-    let types = RunTypes::load(&crate::dispatch::sys::run_types())?;
-    let mode = types
-        .by_judge(TRAINEE_JUDGE)
-        .ok_or_else(|| format!("{} names no run type {TRAINEE_JUDGE} judges", types.file()))?;
-    let queue = crate::dispatch::sys::var("SO_QUEUE").unwrap_or_else(|| "agent-queue".into());
+/// Every queue item, the done ones from the day `since`.
+pub(super) fn items(since: &str) -> Result<Vec<Value>, String> {
+    let queue = queue();
     let mut cmd = vec![queue.as_str(), "list", "--json", "--state", "all"];
     if !since.is_empty() {
         cmd.extend(["--since", since]);
@@ -56,7 +53,15 @@ fn read_queue(since: &str) -> Result<Value, String> {
     if !got.ok() {
         return Err(format!("{queue} list exited {}", got.code));
     }
-    let items = json::slurp(&got.out, &format!("{queue} list"))?;
+    json::slurp(&got.out, &format!("{queue} list"))
+}
+
+fn read_queue(since: &str) -> Result<Value, String> {
+    let types = RunTypes::load(&crate::dispatch::sys::run_types())?;
+    let mode = types
+        .by_judge(TRAINEE_JUDGE)
+        .ok_or_else(|| format!("{} names no run type {TRAINEE_JUDGE} judges", types.file()))?;
+    let items = items(since)?;
     let maybe = items.iter().filter(|i| second_to_last(i).is_some());
     let maybe = Value::Arr(maybe.cloned().collect());
     let trainee: HashSet<String> = if maybe.items().is_empty() {

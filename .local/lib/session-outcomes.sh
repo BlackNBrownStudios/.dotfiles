@@ -1,17 +1,10 @@
 # shellcheck shell=bash
 # Sourced, never executed (SC2148).
 #
-# session-outcomes.sh - what a session actually did, measured against GitHub and the
-# transcript's structure instead of judged from its tail. The eval judge scored 89% of
-# October sections 10/10, so it cannot rank sessions; this can.
-#
-# Everything is counted from STRUCTURE (record types, tool_use ids, is_error, PR state),
-# never from prose: a transcript that quotes "API Error" has not hit one.
-#
-# Output and checkpoint are the same file: $SO_OUT/<project>/YYYY-MM.jsonl, one line per
-# session per observation; readers take the last per session_id (so_latest).
-# Field meanings and the observation rule: .config/agentctl/DREAMING.md
-# ("Session outcomes") in the private overlay.
+# session-outcomes.sh - what bash readers of the session outcomes share: a checkout's PR-store key, the
+# lessons that carry a sig or a seen marker, the rework windows, and the newest row of each session.
+# The rows are measured and written by the fleet crate (.local/src/fleet/src/session_outcomes); their
+# field meanings are .config/agentctl/DREAMING.md ("Session outcomes") in the private overlay.
 
 # shellcheck source=origin-repo.sh
 SO_LIB="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"

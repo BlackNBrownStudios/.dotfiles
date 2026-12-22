@@ -119,6 +119,28 @@ fn harness_map() -> Value {
     ladder::harness_map(&sys::var("SO_HARNESSES").unwrap_or_else(sys::harnesses))
 }
 
+/// The queue's CLI; `SO_QUEUE` names another.
+fn queue() -> String {
+    sys::var("SO_QUEUE").unwrap_or_else(|| "agent-queue".into())
+}
+
+/// `SO_CURL` names another.
+fn curl() -> String {
+    sys::var("SO_CURL").unwrap_or_else(|| "curl".into())
+}
+
+/// Whether `[--all]` was given; none, said on stderr, for any other word.
+fn all_flag(verb: &str, args: &[String]) -> Option<bool> {
+    match args.first().map_or("", String::as_str) {
+        "" => Some(false),
+        "--all" => Some(true),
+        other => {
+            eprintln!("{NAME} {verb}: unknown arg {other}");
+            None
+        }
+    }
+}
+
 /// `owner/repo#N`, a host before the owner or not: the repo and the number.
 fn pr_ref(r: &str) -> Option<(&str, f64)> {
     let (repo, n) = r.split_once('#')?;

@@ -68,6 +68,7 @@ OUT="$(so_store out-dir)" || exit 2   # SO_OUT, else the store the crate, its on
 LESSON_HELD_RATIO="${SO_LESSON_HELD_RATIO:-0.5}"  # mechanism: what the verdict word held means, not a knob; provisional (standards.md): revisit once 10 lessons have a verdict
 LESSON_MIN_SESSIONS="${SO_LESSON_MIN_SESSIONS:-5}"  # mechanism: what the verdict word thin means; provisional, same revisit
 LESSON_LAG_DAYS=2
+LESSON_DAYS=14   # mechanism: the window the nightly scan caches and `lessons` reads by default
 
 # lesson_window ROWS SIG PROJECT FROM TO - one cache line {sessions, hits} for that window, over
 # ROWS (the registry's newest row per session, read once per refresh).
@@ -122,7 +123,7 @@ lessons_refresh() (
 )
 
 cmd_lessons() {
-  local days=14 json=false cached=false use="usage: $NAME lessons [--days N] [--json] [--cached]"
+  local days=$LESSON_DAYS json=false cached=false use="usage: $NAME lessons [--days N] [--json] [--cached]"
   while [ $# -gt 0 ]; do
     case "$1" in
       --days) [[ "${2:-}" =~ ^[1-9][0-9]*$ ]] || { echo "$use" >&2; return 2; }; days="$2"; shift 2 ;;
@@ -249,7 +250,7 @@ case "${1:-}" in
   backfill-harness) shift; cmd_backfill_harness "$@" ;;
   rework) shift; cmd_rework "$@" ;;
   lessons) shift; cmd_lessons "$@" ;;
-  lessons-refresh) lessons_refresh "${2:?DAYS}" ;;   # the nightly scan, which the native `run` calls
+  lessons-refresh) lessons_refresh "$LESSON_DAYS" ;;   # the nightly scan, which the native `run` calls
   -h|--help) sed -n '2,29p' "$0" ;;
   *) echo "usage: $NAME [run [--all]] | worst [--by hook|skill] [--project P] [--days N] [-n N] [--json] | card <sid> [--json] | ran [--days N] [-n N] | ended [--days N] | langfuse [--all] | backfill-harness YYYY-MM | rework DIR [--days N] [--until T] [--sample N] | lessons [--days N] [--json] [--cached] | headless-rows | transcript-reads" >&2; exit 2 ;;
 esac

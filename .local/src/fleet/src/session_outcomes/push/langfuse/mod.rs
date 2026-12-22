@@ -10,13 +10,14 @@ mod ingest;
 mod tests;
 
 use crate::dispatch::sys::var;
-use crate::json::{self, Value};
-use crate::outcome_rows::{DAY, NAME};
+use crate::json::Value;
+use crate::outcome_rows::DAY;
 use crate::session_outcomes::env::{put, Env};
-use crate::session_outcomes::warn;
+use crate::session_outcomes::{all_flag, curl, warn};
 use crate::{calls, dispatch_conf, judge};
+use agent_core::paths::expand_home;
 use ingest::{Client, Failed, BATCH};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Langfuse keeps traces 90 days; a score on a session older than that has nothing to point at.
 const TTL_DAYS: i64 = 90; // mechanism: the server's retention
@@ -28,13 +29,8 @@ const MAX_ROWS: &str = "4000"; // mechanism: a page size that keeps one push ins
 
 /// `langfuse [--all]`: the push by hand, `--all` past the mark and the cap.
 pub fn verb(args: &[String]) -> i32 {
-    let all = match args.first().map_or("", String::as_str) {
-        "" => false,
-        "--all" => true,
-        other => {
-            eprintln!("{NAME} langfuse: unknown arg {other}");
-            return 2;
-        }
+    let Some(all) = all_flag("langfuse", args) else {
+        return 2;
     };
     match Env::load() {
         Ok(env) => {
@@ -48,21 +44,13 @@ pub fn verb(args: &[String]) -> i32 {
     }
 }
 
-/// `~/x` under the home directory: systemd's EnvironmentFile and the harness map expand nothing.
-pub fn home_path(at: &str) -> PathBuf {
-    match at.strip_prefix("~/") {
-        Some(rest) => agent_core::session::home().join(rest),
-        None => PathBuf::from(at),
-    }
-}
-
 /// Send the newest rows observed after the mark, then the verdicts, and say what went.
 pub fn push(env: &Env, all: bool, newest: &Result<Vec<Value>, String>) -> String {
     // the private runner conf sets both: this repo is public
     let Some(url) = var("SO_LF_URL") else {
         return "langfuse: no URL (SO_LF_URL)".into();
     };
-    let file = var("SO_LF_KEY_FILE").map(|f| home_path(&f));
+    let file = var("SO_LF_KEY_FILE").map(|f| expand_home(&f));
     let key = file
         .as_deref()
         .and_then(|f| std::fs::read_to_string(f).ok());
@@ -71,8 +59,7 @@ pub fn push(env: &Env, all: bool, newest: &Result<Vec<Value>, String>) -> String
         let file = file.map_or("no SO_LF_KEY_FILE".into(), |f| f.display().to_string());
         return format!("langfuse: no key ({file})");
     }
-    let curl = var("SO_CURL").unwrap_or_else(|| "curl".into());
-    let Some(client) = Client::new(curl, url, &key) else {
+    let Some(client) = Client::new(curl(), url, &key) else {
         return "langfuse: FAILED, no private directory to send from".into();
     };
     let since = env.now - TTL_DAYS * DAY;
@@ -201,22 +188,16 @@ fn push_verdicts(client: &Client, all: bool, since: i64, marks: &Path) -> String
     let mark = read_mark(marks, "judge-mark", all).parse().unwrap_or(0);
     let file = agent_core::paths::env_path("SO_VERDICTS");
     let file = file.unwrap_or_else(dispatch_conf::verdicts_file);
-    let verdicts = judge::verdicts(&agent_core::asks::root(), &file).join("\n");
+    let verdicts = judge::verdicts(&agent_core::asks::root(), &file);
     let calls = std::fs::read_to_string(calls::path()).unwrap_or_default();
     let events = judge::langfuse_events(&calls, since, mark, &verdicts);
-    let events: Vec<Value> = events.iter().filter_map(|t| json::parse(t)).collect();
-    let last = events.iter().map(|e| e.at("epoch").f()).fold(0.0, f64::max);
-    if events.is_empty() {
+    let Some(last) = events.iter().map(|(at, _)| *at).max() else {
         return String::new();
-    }
-    let own = |e: &Value| {
-        let kept = e.entries().iter().filter(|(k, _)| k != "epoch");
-        Value::Obj(kept.cloned().collect())
     };
-    let send: Vec<Value> = events.iter().map(own).collect();
+    let send: Vec<Value> = events.into_iter().map(|(_, e)| e).collect();
     match client.ingest(&send, BATCH) {
         Ok(sent) => {
-            move_mark(marks, "judge-mark", &json::num(last));
+            move_mark(marks, "judge-mark", &last.to_string());
             format!("; judge: {sent} score(s)")
         }
         Err(f) => format!(

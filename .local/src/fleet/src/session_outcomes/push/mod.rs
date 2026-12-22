@@ -8,24 +8,13 @@ pub mod langfuse;
 pub mod ledger;
 
 use super::env::Env;
+use super::{index, queue};
 use crate::ask::sys::{run, Opt};
-use crate::dispatch::sys::var;
-use crate::json::{self, Value};
+use crate::json::Value;
 
 /// Every queue item active or finished inside the observation band; none when the queue cannot be read.
 pub fn items(env: &Env) -> Option<Vec<Value>> {
-    let day = env.band_day();
-    let args = ["list", "--json", "--state", "all", "--since", &day];
-    let got = run(&with_queue(&queue(), &args), &Opt::quiet());
-    json::slurp(&got.out, "the queue").ok().filter(|_| got.ok())
-}
-
-fn queue() -> String {
-    var("SO_QUEUE").unwrap_or_else(|| "agent-queue".into())
-}
-
-fn with_queue<'a>(queue: &'a str, args: &[&'a str]) -> Vec<&'a str> {
-    [&[queue], args].concat()
+    index::items(&env.band_day()).ok()
 }
 
 /// The items a push set, and how many it could not.
@@ -38,9 +27,10 @@ struct Tally {
 impl Tally {
     /// `agent-queue set SLUG FIELD=VALUE ...`.
     fn set(&mut self, slug: &str, fields: &[String]) {
-        let mut args = vec!["set", slug];
+        let queue = queue();
+        let mut args = vec![queue.as_str(), "set", slug];
         args.extend(fields.iter().map(String::as_str));
-        match run(&with_queue(&queue(), &args), &Opt::silent()).ok() {
+        match run(&args, &Opt::silent()).ok() {
             true => self.set += 1,
             false => self.bad += 1,
         }

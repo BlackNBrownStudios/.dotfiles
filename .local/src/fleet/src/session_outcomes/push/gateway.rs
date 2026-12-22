@@ -7,18 +7,16 @@
 
 use super::Tally;
 use crate::ask::sys::{run, Opt};
-use crate::dispatch::sys::{harnesses, var};
 use crate::json::{self, Value};
 use crate::session_outcomes::env::{day, Env};
+use crate::session_outcomes::{curl, harness_map};
+use agent_core::paths::expand_home;
 
 pub fn push(env: &Env, items: Option<&[Value]>) -> String {
-    let map = var("SO_HARNESSES").unwrap_or_else(harnesses);
-    let Some(map) = std::fs::read_to_string(map)
-        .ok()
-        .and_then(|t| json::parse(&t))
-    else {
+    let map = harness_map();
+    if map == Value::Null {
         return "gateway skipped, no harness map".into();
-    };
+    }
     let Some(items) = items else {
         return "gateway ledger unreadable".into();
     };
@@ -27,7 +25,7 @@ pub fn push(env: &Env, items: Option<&[Value]>) -> String {
         return "gateway 0 item(s)".into();
     }
     let gateway = map.at("gateway");
-    let file = super::langfuse::home_path(&gateway.at("reader_key_file").text());
+    let file = expand_home(&gateway.at("reader_key_file").text());
     let Ok(key) = std::fs::read_to_string(file) else {
         return "gateway reader key unreadable".into();
     };
@@ -59,10 +57,9 @@ fn on_gateway(item: &Value) -> bool {
 /// The spend the endpoint answers, to four decimals: `Some(None)` when the tag has no request yet, none
 /// when it was not read. The key goes in on stdin, off the process list.
 fn spend(url: &str, key: &str) -> Option<Option<String>> {
-    let curl = var("SO_CURL").unwrap_or_else(|| "curl".into());
     let head = format!("header = \"Authorization: Bearer {key}\"\n");
     let got = run(
-        &[&curl, "-fsS", "-m", "20", "-K", "-", url],
+        &[&curl(), "-fsS", "-m", "20", "-K", "-", url],
         &Opt {
             stdin: Some(&head),
             ..Opt::quiet()

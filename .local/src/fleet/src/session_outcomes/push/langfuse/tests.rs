@@ -1,4 +1,5 @@
 use super::*;
+use crate::json;
 use crate::test_util::{write, Scratch};
 use std::os::unix::fs::PermissionsExt;
 

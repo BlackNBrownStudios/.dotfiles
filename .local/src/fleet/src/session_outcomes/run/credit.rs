@@ -1,12 +1,14 @@
 //! What other stores say of a due session: the app each merged PR is credited to, its delivery from the
 //! bench and the runner it was. One that cannot be read leaves its field null and a note.
 
+use super::rework::git;
 use crate::ask::sys::{run, Opt};
 use crate::dispatch::sys::var;
 use crate::json::{self, Value};
 use crate::jsonl;
 use crate::session_outcomes::env::Env;
 use crate::session_outcomes::inputs::prs::{Merged, Prs};
+use crate::session_outcomes::queue;
 use project_map::Registry;
 use std::collections::{HashMap, HashSet};
 use std::ops::ControlFlow;
@@ -35,7 +37,7 @@ impl Credit {
             prs: HashMap::new(),
             repos,
         };
-        let queue = var("SO_QUEUE").unwrap_or_else(|| "agent-queue".into());
+        let queue = queue();
         let map = env.map.display().to_string();
         for m in merged {
             let (Some(dir), Some(own)) = (prs.clone_of(&m.repo), credit.repos.get(&m.repo)) else {
@@ -68,19 +70,11 @@ impl Credit {
 fn changed(dir: &str, commit: &str) -> Option<String> {
     let parent = format!("{commit}^1");
     let quote = "core.quotepath=off";
-    let diff = [
-        "git",
-        "-C",
+    git(
         dir,
-        "-c",
-        quote,
-        "diff",
-        "--name-only",
-        &parent,
-        commit,
-    ];
-    let got = run(&diff, &Opt::quiet());
-    got.ok().then_some(got.out)
+        &["-c", quote, "diff", "--name-only", &parent, commit],
+        None,
+    )
 }
 
 /// The project each repo's name resolves to in the project map; none when the map does not read.

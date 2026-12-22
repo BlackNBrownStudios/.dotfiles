@@ -40,7 +40,7 @@ struct Commit {
 }
 
 /// `git -C dir` with `stdin`; none when it fails.
-fn git(dir: &str, args: &[&str], stdin: Option<&str>) -> Option<String> {
+pub(super) fn git(dir: &str, args: &[&str], stdin: Option<&str>) -> Option<String> {
     let words = [&["git", "-C", dir], args].concat();
     let got = run(
         &words,
