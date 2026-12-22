@@ -1,6 +1,7 @@
 //! The costs tab's burn, consumers, sections, cpu and history blocks.
 
 use super::*;
+use hub_core::{sections::COUNTS as SEC_COUNTS, service_cpu::COUNTS as CPU_COUNTS};
 
 /// The Burn section, first on the tab: the headline coloured by `level`, the drip and its hold
 /// badge, when each account is back on pace, and one row per source claude-acct reads. The keys
@@ -393,15 +394,7 @@ pub(super) fn sections(b: &Block, open: bool, p: Palette, w: usize) -> Vec<Line<
         }
         .fit(w, p.head()),
     );
-    table_tail(
-        out,
-        b.rows.len(),
-        shown,
-        hub_core::sections::COUNTS,
-        &b.notes,
-        p,
-        w,
-    )
+    table_tail(out, b.rows.len(), shown, SEC_COUNTS, &b.notes, p, w)
 }
 
 /// The CPU block: the headline, then one row per recorded run and service (newest run first),
@@ -439,15 +432,7 @@ pub(super) fn cpu(b: &hub_core::service_cpu::Block, p: Palette, w: usize) -> Vec
     );
     // b.rows is one page already; the table's total counts the rows past it, the oldest runs.
     let total = b.table.as_ref().map_or(b.rows.len(), |t| t.total);
-    table_tail(
-        out,
-        total,
-        shown,
-        hub_core::service_cpu::COUNTS,
-        &b.notes,
-        p,
-        w,
-    )
+    table_tail(out, total, shown, CPU_COUNTS, &b.notes, p, w)
 }
 
 /// A folded table's end, the Sections and CPU blocks': "+N older" past the fold, the notes dim,
