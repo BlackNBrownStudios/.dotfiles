@@ -257,16 +257,16 @@ LOCAL_DECIDE_MODEL="$HOME/.local/share/llm-models/d1-2B-Q8_0.gguf"
 LOCAL_DECIDE_URL="https://huggingface.co/LiquidAI/d1-2B-GGUF/resolve/4a181094d1b6addfaa3a0956f78e7ab2aa406a0c/d1-2B-Q8_0.gguf"
 LOCAL_DECIDE_SHA256="073313d92b53b0ac8193db6e906cb3c78a98183d244b15b7b8f5426115c6738c"
 
-# Download one model file to <path> from a pinned <url>, kept only when it
+# Download one file to <path> from a pinned <url>, kept only when it
 # matches <sha256>. A file already in place is left alone.
-fetch_local_model() {
+fetch_checked_file() {
     local path="$1" url="$2" sha="$3" size="$4"
     [[ -f "$path" ]] && return 0
     log_info "Downloading $(basename "$path") (about $size)..."
     mkdir -p "$(dirname "$path")"
     curl -fL --retry 3 -C - -o "$path.part" "$url" || return 1
     if ! echo "$sha  $path.part" | sha256sum -c --quiet; then
-        log_error "Model checksum mismatch; removed the download, re-run to fetch it again"
+        log_error "Checksum mismatch on $(basename "$path"); removed the download, re-run to fetch it again"
         rm -f "$path.part"
         return 1
     fi
@@ -285,8 +285,8 @@ setup_local_llm() {
     install_pacman_package "llama-cpp"
     install_pacman_package "ggml-cuda"
 
-    fetch_local_model "$LOCAL_LLM_MODEL" "$LOCAL_LLM_URL" "$LOCAL_LLM_SHA256" "5.2 GB" || return 1
-    fetch_local_model "$LOCAL_DECIDE_MODEL" "$LOCAL_DECIDE_URL" "$LOCAL_DECIDE_SHA256" "1.8 GB" || return 1
+    fetch_checked_file "$LOCAL_LLM_MODEL" "$LOCAL_LLM_URL" "$LOCAL_LLM_SHA256" "5.2 GB" || return 1
+    fetch_checked_file "$LOCAL_DECIDE_MODEL" "$LOCAL_DECIDE_URL" "$LOCAL_DECIDE_SHA256" "1.8 GB" || return 1
 
     # The gateway pod reaches it from whichever k3s node it runs on, so the
     # rule is the home LAN (the 192.168 default route; a USB tether may also
@@ -897,6 +897,44 @@ PY
     log_info "trader checks ready - see .config/trader-checks/README.md"
 }
 
+# Slippi (Melee online): the official AppImage, which updates itself in place and downloads its own
+# Dolphin, so the pin below is only the first version a machine gets. steam-devices carries the
+# udev rule that lets the person at the desk open the GameCube adapter. The app menu entry is the
+# stowed slippi-launcher.desktop, hidden (TryExec) until the AppImage is here.
+# Runbook: docs/operations/slippi.md
+SLIPPI_APP="$HOME/Applications/Slippi-Launcher.AppImage"
+SLIPPI_ICON="$HOME/.local/share/icons/hicolor/512x512/apps/slippi-launcher.png"
+SLIPPI_URL="https://github.com/project-slippi/slippi-launcher/releases/download/v2.15.2/Slippi-Launcher-2.15.2-x86_64.AppImage"
+SLIPPI_SHA256="1aae09b82aca7dd51dd1099ce90b252039dc10509f1708edd5501e9178991c96"
+
+extract_slippi_icon() (
+    tmp=$(mktemp -d) || exit 1
+    trap 'rm -rf "$tmp"' EXIT
+    icon="usr/${SLIPPI_ICON#"$HOME/.local/"}"
+    cd "$tmp" && "$SLIPPI_APP" --appimage-extract "$icon" >/dev/null &&
+        install -Dm644 "squashfs-root/$icon" "$SLIPPI_ICON"
+)
+
+setup_slippi() {
+    log_section "Setting up Slippi (Melee online)"
+
+    install_catalog SLIPPI
+    # The install helpers only warn on failure, so stop here rather than report a ready box.
+    # shellcheck disable=SC2086 # a word list
+    if ! pacman -Q $PACKAGES_SLIPPI_ARCH >/dev/null; then
+        log_error "Slippi not set up: a package above is missing"
+        return 1
+    fi
+
+    fetch_checked_file "$SLIPPI_APP" "$SLIPPI_URL" "$SLIPPI_SHA256" "130 MB" || return 1
+    chmod +x "$SLIPPI_APP" || return 1
+
+    # A missing icon leaves a blank menu picture, nothing worse.
+    [[ -f "$SLIPPI_ICON" ]] || extract_slippi_icon || log_warn "Could not extract the Slippi icon"
+
+    log_info "Slippi ready: open 'Slippi Launcher' from the app menu, then docs/operations/slippi.md"
+}
+
 # Opt-in modules for one machine's hardware or work apps (packages.conf
 # INSTALL_OPTIONAL_MODULES); none runs unless named with --with or --only.
 workstation_steps() {
@@ -907,6 +945,7 @@ workstation_steps() {
     step fingerprint setup_fingerprint
     step vm          setup_windows_vm
     step battlenet   setup_battlenet
+    step slippi      setup_slippi
 }
 
 # Before update_system: its -Syu may upgrade the running kernel

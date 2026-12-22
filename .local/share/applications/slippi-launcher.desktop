@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Slippi Launcher
+Comment=Super Smash Bros. Melee online, and saved replays
+TryExec=/home/kblack0610/Applications/Slippi-Launcher.AppImage
+Exec=/home/kblack0610/Applications/Slippi-Launcher.AppImage %U
+Icon=slippi-launcher
+Categories=Game;
+MimeType=x-scheme-handler/slippi;
+StartupWMClass=Slippi Launcher
+Terminal=false
