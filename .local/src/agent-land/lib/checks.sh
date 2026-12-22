@@ -699,7 +699,7 @@ queue_base() { queue_on && [ "${#admin[@]}" -eq 0 ]; }
 # pushed: GitHub builds no pull_request run for it and the queue cannot take it. Called before the checks
 # and again after them, since the base can move into a conflict while they run. The session resolves
 # that merge (one-shot step 5), the one merge of the base a queue base asks for, so a queued PR leaves the
-# queue first (queue_op pr-dequeue, GH006). Only merge-tree's status 1 is a conflict; any other failure (an old git,
+# queue first (base_exit, GH006). Only merge-tree's status 1 is a conflict; any other failure (an old git,
 # a missing merge base) fails the fetch step.
 queue_conflict() {
   local out behind rc=0
@@ -713,9 +713,17 @@ queue_conflict() {
   1) ;;
   *) fail fetch "git merge-tree HEAD $remote/$base: $(lastline "$out")" ;;
   esac
+  out="behind $remote/$base by $behind and merging it conflicts"
+  base_exit conflict "$out" "$out: resolve the merge and re-run"
+}
+
+# base_exit <conflict|behind> <cause> <said>: exit 3 for a base the lander has to merge in: the cause goes on the
+# record, <said> to the lander. The lander pushes that merge, so a queued PR leaves the queue first (queue_op
+# pr-dequeue); the exit trap disarms its auto-merge.
+base_exit() {
   ! queue_on || queue_op pr-dequeue || true
-  printf 'agent-land: behind %s/%s by %s and merging it conflicts: resolve the merge and re-run\n' "$remote" "$base" "$behind" >&2
-  land_failed conflict "behind $remote/$base by $behind and merging it conflicts"
+  printf 'agent-land: %s\n' "$3" >&2
+  land_failed "$1" "$2"
   exit 3
 }
 
@@ -887,12 +895,9 @@ head_run_replaces() {
 }
 
 # overlap_exit <behind> <waits> <shared>: catch_up's bounded exit 3 for a base that still changes the
-# head's files after <waits> checks runs; the lander merges and pushes, so a queued PR leaves the queue first.
+# head's files after <waits> checks runs.
 overlap_exit() {
-  ! queue_on || queue_op pr-dequeue || true
-  printf 'agent-land: %s/%s moved on by %s after %s checks runs, and %s: merge it, push and re-run once it settles\n' "$remote" "$base" "$1" "$2" "$3" >&2
-  land_failed behind "behind $remote/$base by $1 after $2 checks runs, and $3"
-  exit 3
+  base_exit behind "behind $remote/$base by $1 after $2 checks runs, and $3" "$remote/$base moved on by $1 after $2 checks runs, and $3: merge it, push and re-run once it settles"
 }
 
 # push_ready: the head can take catch_up's merge-up push, or the lander's after a conflict: it is
@@ -941,9 +946,8 @@ catch_up() {
   pre=$(git rev-parse HEAD)
   if ! out=$(git merge -q --no-edit ${mark[@]+"${mark[@]}"} "$remote/$base" 2>&1); then
     git merge --abort >/dev/null 2>&1 || true
-    printf 'agent-land: behind %s/%s by %s and merging it conflicts: resolve the merge and re-run\n' "$remote" "$base" "$behind" >&2
-    land_failed conflict "behind $remote/$base by $behind and merging it conflicts"
-    exit 3
+    out="behind $remote/$base by $behind and merging it conflicts"
+    base_exit conflict "$out" "$out: resolve the merge and re-run"
   fi
   # The merge moved the gitlinks, not the submodule checkouts: a clean one on its old pin follows,
   # so the next local build compiles the merged code (ucp-671 #2506). Before the push, so a failed
