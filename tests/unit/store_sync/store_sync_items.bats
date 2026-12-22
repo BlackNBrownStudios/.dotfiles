@@ -1440,3 +1440,61 @@ active_copies() { git -C "$1" ls-tree -r --name-only master -- queue/queued queu
   assert_failure
   assert_output --partial 'v is one item in 2 active files'
 }
+
+# stamped <machine> <queued|running> <name> [line]...: item <name>.md on that machine as agent-queue leaves it, its other copies gone.
+stamped() {
+  local m="$1" st="$2" n="$3"
+  shift 3
+  rm -f "$SANDBOX/$m"/queue/*/"$n.md"; mkdir -p "$SANDBOX/$m/queue/$st"
+  { printf 'slug: %s\nproject: p\nfrom: board:p:%s\nqueued: 2026-12-22T10:19:23Z\n' "$n" "$n"; [ $# -eq 0 ] || printf '%s\n' "$@"
+    printf -- '---\nfix(x): a task title long enough to read as one item, so git pairs its moves as renames\nThe body of the item, the same text on both hosts.\n'; } > "$SANDBOX/$m/queue/$st/$n.md"
+}
+
+# only_copy <repo> <name>: the one path, open or closed, that holds item <name> at master.
+only_copy() { git -C "$1" ls-tree -r --name-only master -- queue | grep "/$2\.md$"; }
+
+# ar-11240: oomd killed its run on hp-victus, razer-laptop requeued it, and hp-victus, which had never synced the item,
+# merged its own running copy (no session) over the requeue. Nothing could start or settle it after that.
+@test "a requeue later than the other host's start keeps the item queued, with or without a shared base; a start after the requeue stays running (ar-11302)" {
+  local req=(requeued:\ 2026-12-22T10:34:31Z first_started:\ 2026-12-22T10:22:07Z lost:\ b oom:\ b)
+  peer a; stamped a queued based; stamped a queued restarted; on a --now >/dev/null; peer b
+  # No base: each host holds a copy the other never saw. based: both moved on from one synced queued copy.
+  stamped a queued fresh "${req[@]}"; stamped b running fresh 'started: 2026-12-22T10:25:43Z'
+  stamped a queued based "${req[@]}"; stamped b running based 'started: 2026-12-22T10:25:43Z'
+  # Negative controls: started again after the requeue, and an item never requeued.
+  stamped a queued restarted "${req[@]}"; stamped b running restarted 'started: 2026-12-22T10:40:00Z' 'session: s'
+  stamped a queued plain; stamped b running plain 'started: 2026-12-22T10:25:43Z' 'session: s'
+  on a --now >/dev/null
+  run on b --now
+  assert_success
+  local n
+  for n in fresh based; do
+    run only_copy "$ORIGIN" "$n"
+    assert_output "queue/queued/$n.md"
+    run show "$ORIGIN" "queue/queued/$n.md"
+    assert_line 'oom: b'
+    refute_line --partial 'started: 2026-12-22T10:25'
+    [ ! -e "$SANDBOX/b/queue/running/$n.md" ]
+    grep -q "merge: $n.md was requeued after its run started" "$SANDBOX/b/.sync/sync.log"
+  done
+  for n in restarted plain; do
+    run only_copy "$ORIGIN" "$n"
+    assert_output "queue/running/$n.md"
+    run show "$ORIGIN" "queue/running/$n.md"
+    assert_line 'session: s'
+  done
+}
+
+@test "the host that requeued keeps its requeue when it is the one that merges the other's running copy (ar-11302)" {
+  peer a; peer b
+  stamped b running fresh 'started: 2026-12-22T10:25:43Z'
+  stamped a queued fresh 'requeued: 2026-12-22T10:34:31Z' 'oom: b'
+  on b --now >/dev/null
+  run on a --now
+  assert_success
+  run only_copy "$ORIGIN" fresh
+  assert_output 'queue/queued/fresh.md'
+  [ -e "$SANDBOX/a/queue/queued/fresh.md" ]
+  on b --now >/dev/null
+  [ ! -e "$SANDBOX/b/queue/running/fresh.md" ]
+}

@@ -73,14 +73,56 @@ drop_twins() {
   g commit-tree "$t" -p HEAD -p "$1" -m "$4, a twin dropped: ${paths[*]##*/}"
 }
 
+# requeued_runs <tree> <ref> -> `<side> <file name>` for each item <tree> holds in running/ that one side (HEAD or
+# <ref>) requeued after the other side's run started: its queued copy's `requeued:` is later than that running copy's
+# `started:` (both agent-queue's fixed-width UTC, so the strings sort by time). The requeue ended that run. A start
+# after a requeue has the later stamp, so it stays.
+requeued_runs() {
+  local side other n at st
+  for side in HEAD "$2"; do
+    other=$2; [ "$side" = HEAD ] || other=HEAD
+    while IFS= read -r n; do
+      at=$(item_stamp "$side:queue/queued/$n" requeued) st=$(item_stamp "$other:queue/running/$n" started)
+      [ -n "$at" ] && [ -n "$st" ] && [[ "$at" > "$st" ]] && printf '%s %s\n' "$side" "$n"
+    done < <(comm -12 <(item_names "$1" running) <(item_names "$side" queued))
+  done
+}
+
+# item_names <rev> <state> -> the queue file names <rev> holds in that open state, sorted.
+item_names() { g ls-tree -r --name-only "$1" -- "queue/$2" | sed -n 's|^queue/[a-z]*/\([^/]*\.md\)$|\1|p' | sort; }
+
+# item_stamp <rev>:<path> <key> -> the header's UTC stamp under <key>; nothing when the file, the key or the form is missing.
+item_stamp() {
+  g cat-file -p "$1" 2>/dev/null |
+    sed -n "/^---\$/,\$d;s/^$2: *\([0-9]\{4\}-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z\) *\$/\1/p"
+}
+
+# keep_requeues <tree> <requeued_runs lines> -> <tree> with each of those items back in queued/, the requeued copy
+# whole, and its running copy gone. Why: oomd killed ar-11240's run on hp-victus, razer-laptop requeued it, and
+# hp-victus, which had never synced the item, kept its own running copy as the one past queued. The item then sat in
+# running/ with no session, so nothing could start or settle it (2026-12-22, ar-11302).
+keep_requeues() {
+  local idx t rc=0 side n
+  idx=$(scratch_mktemp) && rm -f "$idx" || return 1
+  GIT_INDEX_FILE=$idx g read-tree "$1" || rc=1
+  while [ "$rc" = 0 ] && read -r side n; do
+    GIT_INDEX_FILE=$idx g update-index --force-remove -- "queue/running/$n" &&
+      g ls-tree "$side" -- "queue/queued/$n" | GIT_INDEX_FILE=$idx g update-index --index-info || rc=1
+    QUIET=1 log "merge: $n was requeued after its run started; keeping the queued copy over the running one"
+  done <<<"$2"
+  [ "$rc" = 0 ] && t=$(GIT_INDEX_FILE=$idx g write-tree) || rc=1
+  rm -f "$idx"
+  [ "$rc" = 0 ] && printf '%s\n' "$t"
+}
+
 # merge_settle <ref> <merge-tree exit> <merge-tree output> <message>: the merge commit of HEAD and <ref> that
 # merge_ref fast-forwards to, in MERGED, and the open copies it dropped, one a line, in DROPPED (record_kept_closes):
 # a conflict settle_lease and settle_closes settle between them (the lease paths first, the rest by settle_closes),
-# or a clean merge, each less its twins. MERGED is empty for a conflict nothing settles. Twins go from a settled
+# or a clean merge, each with a later requeue kept over the run it ended (keep_requeues), then less its twins. MERGED is empty for a conflict nothing settles. Twins go from a settled
 # merge too: a close conflict in the sync gap two hosts each added one slug in kept both copies, and agent-queue
 # refused the slug, so dispatch never started it (ar-8392).
 merge_settle() {
-  local ref="$1" trc="$2" tree="$3" msg="$4" base='' twins dt lt
+  local ref="$1" trc="$2" tree="$3" msg="$4" base='' twins dt lt runs
   MERGED='' DROPPED=''
   # Every conflict on a lease path: the settled tree merges clean. A conflict left: settle_closes takes it.
   if [ "$trc" = 1 ] && lt=$(settle_lease "$ref" "$tree"); then
@@ -97,6 +139,16 @@ merge_settle() {
     MERGED=''
   fi
   [ -n "$base" ] || return 0
+  runs=$(requeued_runs "$base" "$ref")
+  if [ -n "$runs" ]; then
+    msg="$msg, a requeue kept: $(cut -d' ' -f2 <<<"$runs" | paste -sd' ')"
+    if lt=$(keep_requeues "$base" "$runs") && dt=$(g commit-tree "$lt" -p HEAD -p "$ref" -m "$msg"); then
+      base=$lt MERGED=$dt
+    else
+      MERGED='' ; log "ERROR: a merge could not keep a requeue over the run it ended (${runs//$'\n'/ }); not merged"
+      return 0
+    fi
+  fi
   twins=$({ open_twins "$base"; slug_twins "$base" "$ref"; } | sort -u)
   [ -n "$twins" ] || return 0
   if dt=$(drop_twins "$ref" "$base" "$twins" "$msg"); then
