@@ -2,6 +2,7 @@
 //! the holder of a phase, and the narrowing of a board row the plan split (add_plan_narrow). Runs on the
 //! state planrun.rs's `Run` keeps.
 
+use super::add;
 use super::addops;
 use super::cli;
 use super::gate;
@@ -27,6 +28,11 @@ pub(super) fn base(p: &str) -> String {
 
 pub(super) fn word_in(list: &str, word: &str) -> bool {
     list.split_whitespace().any(|w| w == word)
+}
+
+/// Why an add refuses a started row no item here works, and the ways out.
+pub(super) fn no_item_works(proj: &str, id: &str) -> String {
+    format!("but no item in this queue works it: an item promoted on another host is here once store-sync pulls it, so run the same add again then; if no host works it, notes ptask {proj} unstart {id} and run it again (nothing was added)")
 }
 
 /// `s` as a literal in an ERE.
@@ -169,8 +175,9 @@ impl Run<'_> {
             return Ok(String::new());
         }
         Err(addops::die(format!(
-            "row {id} stands for phases {phases} of {} and is started, but no item in this queue works it: an item promoted on another host is here once store-sync pulls it, so run the same add again then; if no host works it, notes ptask {proj} unstart {id} and run it again (nothing was added)",
-            self.planf
+            "row {id} stands for phases {phases} of {} and is started, {}",
+            self.planf,
+            no_item_works(proj, id)
         )))
     }
 
@@ -298,6 +305,11 @@ impl Run<'_> {
     pub(super) fn scan(&mut self) -> R<()> {
         let planf = self.planf.clone();
         self.lost_items()?;
+        self.taken = self.live_owner(
+            "plan",
+            &planf,
+            &add::env("AGENT_QUEUE_ITEM").unwrap_or_default(),
+        )?;
         self.scan_board()?;
         if !self.a.repeat {
             for (n, slug) in planscan::plan_landed(&self.s.dir, &planf) {
@@ -339,27 +351,26 @@ impl Run<'_> {
         let found = self
             .board
             .as_ref()
-            .map(|b| planscan::phase_rows(b, &planf, &pepic));
-        if let Some(found) = found {
-            for r in found {
-                if r.id.is_empty() || self.lost_row(&r)? {
-                    continue;
-                }
-                if r.phases.is_empty() {
-                    if r.gated && r.state == "open" {
-                        plain.push(r.id);
-                    }
-                    continue;
-                }
-                let first = r.phases.split_whitespace().next().unwrap_or("");
-                let key = self.chain_slug(first);
-                if r.state == "open" {
-                    self.rowof.insert(key, r.id.clone());
-                } else {
-                    self.rowup.insert(key, format!("{}:{}", r.project, r.id));
-                }
-                self.rowph.insert(r.id, r.phases);
+            .map(|b| planscan::phase_rows(b, &planf, &pepic))
+            .unwrap_or_default();
+        for r in found {
+            if r.id.is_empty() || self.lost_row(&r)? {
+                continue;
             }
+            if r.phases.is_empty() {
+                if r.gated && r.state == "open" {
+                    plain.push(r.id);
+                }
+                continue;
+            }
+            let first = r.phases.split_whitespace().next().unwrap_or("");
+            let key = self.chain_slug(first);
+            if r.state == "open" {
+                self.rowof.insert(key, r.id.clone());
+            } else {
+                self.rowup.insert(key, format!("{}:{}", r.project, r.id));
+            }
+            self.rowph.insert(r.id, r.phases);
         }
         if !plain.is_empty() {
             return Err(addops::die(format!(

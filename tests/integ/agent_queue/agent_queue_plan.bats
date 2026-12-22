@@ -986,11 +986,13 @@ recut_brief() { printf 'Phase %s of the plan %s: %s. Read the plan whole, then d
   echo 20 > "$NOTES_FIXTURE/story.seq"
   P="$SANDBOX/recut.md"
   recut_plan "$P" "port the writer"
-  # lv-5 (Waiting) was filed as P2 for the words P3 has now; lv-6 as P4, whose line was only edited since.
+  # lv-5 (Waiting) was filed as P2 for the words P3 has now; lv-6 as P4, whose line was only edited since; lv-8
+  # for a plan of the same file name elsewhere.
   jq -n --arg old "$(recut_brief "$P" 2 "port the writer")" --arg same "$(recut_brief "$P" 4 "measure the queue lag")" \
+    --arg other "$(recut_brief "$SANDBOX/other/recut.md" 9 "work of another plan")" \
     --arg human "$(recut_brief "$P" 3 "flip every remote over")" '
     def row($id; $owner; $d): {project: "level", owner: $owner, id: $id, state: "open", tags: ["after/lv-1"], text: $id, details: [$d]};
-    {rows: [row("lv-7"; "human"; $human)], done: [],
+    {rows: [row("lv-7"; "human"; $human), row("lv-8"; "agent"; $other)], done: [],
      waiting: [row("lv-5"; "agent"; $old), row("lv-6"; "agent"; $same)] | map(. + {section: "waiting"})}' > "$NOTES_FIXTURE/board.json"
   why='recut.md was re-cut and no longer has phase 2 under these words; that work is its phase 3 now'
   run "$AQ" add --plan "$P" --project level --priority normal --dry-run

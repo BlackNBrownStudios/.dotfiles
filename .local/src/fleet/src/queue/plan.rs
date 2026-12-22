@@ -7,8 +7,11 @@
 //! holds it to a time. A phase's key is its words without those markers and the PR ticks a landing
 //! appends, so it is found again when lines move or are reworded around it (ar-3190, ar-7789).
 
+use super::planscan::same_plan;
 use crate::ere::word_char;
 use crate::json::{self, Value};
+use agent_core::lines::one_line;
+use std::cell::OnceCell;
 use std::collections::HashSet;
 
 /// One checklist line as plan_phase_list gives it.
@@ -19,6 +22,19 @@ pub struct Phase {
     pub name: String,
     /// Its P<N> label or its place (a number), or a sub-phase's label (`1b`, a string).
     pub n: Value,
+    /// titles_of this line, built once: plan-drift asks for them once per done item.
+    titles: OnceCell<Vec<String>>,
+}
+
+impl Phase {
+    pub fn new(state: String, name: String, n: Value) -> Self {
+        Phase {
+            state,
+            name,
+            n,
+            titles: OnceCell::new(),
+        }
+    }
 }
 
 /// The checklist plan_phase_list printed: a JSON array of `{state, name, n}`.
@@ -30,11 +46,11 @@ pub fn phases(text: &str) -> Result<Vec<Phase>, String> {
     list.iter()
         .map(|p| {
             let s = |k: &str| p.at(k).as_str().map(str::to_string);
-            Ok(Phase {
-                state: s("state").ok_or("a phase with no state")?,
-                name: s("name").ok_or("a phase with no name")?,
-                n: p.at("n").clone(),
-            })
+            Ok(Phase::new(
+                s("state").ok_or("a phase with no state")?,
+                s("name").ok_or("a phase with no name")?,
+                p.at("n").clone(),
+            ))
         })
         .collect()
 }
@@ -692,36 +708,33 @@ pub fn goal_check(phases: &str, full: &str) -> String {
 /// What follows the phase titles in a brief item_rows wrote.
 const BRIEF_TAIL: &str = ". Read the plan whole, then do ONLY ";
 
-/// One line's white space as single spaces, as a brief reads once a board row has carried it.
-fn spaced(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 /// The phase titles in a brief item_rows wrote, from its text after `of the plan `: none for a brief
 /// of another plan than `plan`, or one written by hand (it lacks item_rows' own sentence).
 pub fn brief_titles(rest: &str, plan: &str) -> Option<String> {
-    let base = |p: &str| p.rsplit('/').next().map(str::to_string);
     let (path, words) = rest.split_once(": ")?;
     let (titles, _) = words.split_once(BRIEF_TAIL)?;
-    (!path.contains(' ') && base(path) == base(plan)).then(|| spaced(titles))
+    (!path.contains(' ') && same_plan(path, plan)).then(|| one_line(titles))
 }
 
 /// The titles item_rows gives `p`, with and without what a landing appended to its line (its PR
 /// ticks, or `(no PR: ...)`).
-fn titles_of(p: &Phase) -> Vec<String> {
-    let bare = p.name.split(" (no PR").next().unwrap_or_default();
-    [p.name.clone(), phase_key(&p.name), phase_key(bare)]
-        .iter()
-        .map(|n| spaced(&json::tsv_escape(&title(&bare_name(n)))))
-        .collect()
+fn titles_of(p: &Phase) -> &[String] {
+    p.titles.get_or_init(|| {
+        let bare = p.name.split(" (no PR").next().unwrap_or_default();
+        [p.name.clone(), phase_key(&p.name), phase_key(bare)]
+            .iter()
+            .map(|n| one_line(&json::tsv_escape(&title(&bare_name(n)))))
+            .collect()
+    })
 }
 
-/// Whether the lines numbered `ns` are still the phases `titles` names: they have those titles, or they
+/// Whether the lines numbered `phases` are still the phases `titles` names: they have those titles, or they
 /// are those lines reworded (no line has the titles, half their words are still on these lines, and no
 /// other line holds more of them). Why the second: most live rows whose titles were gone stood for a line
 /// someone had only edited, and one dropped for that would be filed again without its gates (ar-11114).
-pub fn stands(list: &[Phase], ns: &[&str], titles: &str) -> bool {
-    if titled(list, ns, titles) {
+pub fn stands(list: &[Phase], phases: &str, titles: &str) -> bool {
+    let ns: Vec<&str> = phases.split_whitespace().collect();
+    if titled(list, &ns, titles) {
         return true;
     }
     let (here, other): (Vec<&Phase>, Vec<&Phase>) = list
@@ -733,9 +746,9 @@ pub fn stands(list: &[Phase], ns: &[&str], titles: &str) -> bool {
         want.intersection(&have).count()
     };
     let near = held(&here);
-    titled_at(list, titles).is_none()
-        && near > 0
+    near > 0
         && near * 2 >= want.len()
+        && titled_at(list, titles).is_none()
         && other.iter().all(|p| held(&[p]) <= near)
 }
 
@@ -869,7 +882,7 @@ pub fn key_gone(list: &[Phase], keys: &Value, phases: &str) -> bool {
     key_strings(keys).is_some_and(|ks| {
         ks.iter()
             .zip(ns)
-            .any(|(k, n)| lines_of_key(list, k).is_empty() && !stands(list, &[n], k))
+            .any(|(k, n)| lines_of_key(list, k).is_empty() && !stands(list, n, k))
     })
 }
 
@@ -943,11 +956,7 @@ mod tests {
             .map(|(state, name)| {
                 pos += 1;
                 let n = phase_label(name).map_or(pos as f64, |l| l.parse().unwrap());
-                Phase {
-                    state: state.to_string(),
-                    name: name.to_string(),
-                    n: Value::Num(n),
-                }
+                Phase::new(state.to_string(), name.to_string(), Value::Num(n))
             })
             .collect()
     }
@@ -1217,10 +1226,10 @@ mod tests {
             )
         };
         assert_eq!(
-            brief_titles(&one("/old/p.md"), "/x/p.md").as_deref(),
+            brief_titles(&one("/x/../x/p.md"), "/x/p.md").as_deref(),
             Some("move the reader")
         );
-        assert_eq!(brief_titles(&one("/x/q.md"), "/x/p.md"), None);
+        assert_eq!(brief_titles(&one("/y/p.md"), "/x/p.md"), None);
         // By hand: no sentence of item_rows.
         assert_eq!(brief_titles("/x/p.md: move the reader.", "/x/p.md"), None);
 
@@ -1233,17 +1242,17 @@ mod tests {
             ("open", "flip the switch"),
             ("done", "measure the lag (no PR: measured)"),
         ]);
-        assert!(stands(&l, &["1"], "move the reader"));
-        assert!(stands(&l, &["3", "4"], "flip the switch; measure the lag"));
+        assert!(stands(&l, "1", "move the reader"));
+        assert!(stands(&l, "3 4", "flip the switch; measure the lag"));
         // Reworded: most of its words are still on its line, and on no line more.
-        assert!(stands(&l, &["2"], "port the writer"));
-        assert!(stands(&l, &["2"], "port the old writer, tests too"));
+        assert!(stands(&l, "2", "port the writer"));
+        assert!(stands(&l, "2", "port the old writer, tests too"));
         // Another line has the words, or no line does.
-        assert!(!stands(&l, &["1"], "flip the switch"));
+        assert!(!stands(&l, "1", "flip the switch"));
         assert_eq!(titled_at(&l, "flip the switch").as_deref(), Some("3"));
-        assert!(!stands(&l, &["2"], "draw the hub page"));
+        assert!(!stands(&l, "2", "draw the hub page"));
         assert_eq!(titled_at(&l, "draw the hub page"), None);
-        assert!(!stands(&l, &["9"], "port the writer"));
+        assert!(!stands(&l, "9", "port the writer"));
     }
 
     #[test]

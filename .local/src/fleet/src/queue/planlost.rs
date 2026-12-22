@@ -15,9 +15,10 @@ use super::cancelverbs;
 use super::owners::{self, Item};
 use super::phaseresolve;
 use super::plan;
-use super::planhold::base;
+use super::planhold::{base, no_item_works};
 use super::planrun::{Run, R};
 use super::planscan::{self, PhaseRow};
+use super::setrows;
 use super::store;
 use super::story;
 use crate::json;
@@ -35,12 +36,6 @@ impl Run<'_> {
     /// Whether this add drops the item `slug`.
     pub(super) fn drops_item(&self, slug: &str) -> bool {
         self.lost.iter().any(|l| l.item && l.key == slug)
-    }
-
-    /// Whether the plan lost the phases `phases` titled `titles` (plan::stands).
-    fn retitled(&self, phases: &str, titles: &str) -> bool {
-        let ns: Vec<&str> = phases.split_whitespace().collect();
-        !plan::stands(&self.list, &ns, titles)
     }
 
     /// Whether this add leaves a lost phase alone: --phase names other phases than the ones it held and
@@ -76,12 +71,13 @@ impl Run<'_> {
     fn item_loss(&self, it: &Item) -> Option<(String, Option<String>)> {
         let f = Path::new(&it.file);
         let lost = if it.plan.is_empty() {
-            let line = it.task.lines().find(|l| l.starts_with("Phase"))?;
-            let (phases, rest) = planscan::brief_at(line)?;
-            let titles = plan::brief_titles(rest, &self.planf)?;
-            self.retitled(&phases, &titles)
+            let (phases, titles) = planscan::task_brief(&it.task, &self.planf)?;
+            (!plan::stands(&self.list, &phases, &titles))
                 .then(|| (phases, plan::titled_at(&self.list, &titles)))
         } else {
+            if !planscan::same_plan(&it.plan, &self.planf) {
+                return None;
+            }
             let keys = json::parse(&store::field(f, "phase_keys"))?;
             plan::key_gone(&self.list, &keys, &it.phases).then(|| (it.phases.clone(), None))
         }?;
@@ -121,10 +117,6 @@ impl Run<'_> {
                 why,
             });
         }
-        self.taken = std::mem::take(&mut self.taken)
-            .into_iter()
-            .filter(|s| !self.drops_item(s))
-            .collect();
         Ok(())
     }
 
@@ -135,7 +127,7 @@ impl Run<'_> {
         let Some(titles) = r.titles.as_deref() else {
             return Ok(false);
         };
-        if !self.retitled(&r.phases, titles) {
+        if plan::stands(&self.list, &r.phases, titles) {
             return Ok(false);
         }
         let row = format!("{}:{}", r.project, r.id);
@@ -160,8 +152,9 @@ impl Run<'_> {
             });
         } else if owners::row_last_done(&self.s.dir, &row).is_none() {
             return Err(addops::die(format!(
-                "row {} is started and {why}, but no item in this queue works it: an item promoted on another host is here once store-sync pulls it, so run the same add again then; if no host works it, notes ptask {} unstart {} and run it again (nothing was added)",
-                r.id, r.project, r.id
+                "row {} is started and {why}, {}",
+                r.id,
+                no_item_works(&r.project, &r.id)
             )));
         }
         Ok(true)
@@ -197,11 +190,7 @@ impl Run<'_> {
 
     fn drop_row(&self, id: &str, why: &str) -> R<()> {
         let (proj, prof, lane) = self.row_where(id);
-        let mut args = vec!["ptask", proj.as_str()];
-        if lane == "agent" {
-            args.extend(["--owner", "agent"]);
-        }
-        args.extend(["drop", "--why", why, id]);
+        let args = setrows::ptask(&proj, lane == "agent", &["drop", "--why", why, id]);
         let (rc, out) = story::merged(self.n, &prof, &args);
         if rc == 0 {
             return Ok(());

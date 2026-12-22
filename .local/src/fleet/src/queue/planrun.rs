@@ -232,11 +232,6 @@ impl<'a> Run<'a> {
             },
             &planf,
         )?;
-        self.taken = self.live_owner(
-            "plan",
-            &planf,
-            &add::env("AGENT_QUEUE_ITEM").unwrap_or_default(),
-        )?;
         Self::say_subphases(&list, &planf);
         if gs.is_empty() {
             return Err(Self::no_phases(&planf));
