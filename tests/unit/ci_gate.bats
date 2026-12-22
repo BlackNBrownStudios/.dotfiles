@@ -341,6 +341,10 @@ image_faults() {
   sed "/^  lint:\$/,/^  [a-z]/ s/^      - if: needs.image.outputs.job-image == ''\$/      - if: always()/" "$WF" >"$BATS_TEST_TMPDIR/unguarded.yml"
   run image_faults "$BATS_TEST_TMPDIR/unguarded.yml"
   assert_output 'lint: loads the test image inside it'
+  # One that does not wait for the image job would run before the registry holds the image.
+  sed '/^  lint:$/,/^  [a-z]/{/^    needs: image$/d}' "$WF" >"$BATS_TEST_TMPDIR/nowait.yml"
+  run image_faults "$BATS_TEST_TMPDIR/nowait.yml"
+  assert_output 'lint: does not need the image job'
   # notes runs in the rust stage: its load guarded on the lean image is still a load inside it, and
   # a container image that is no output of the image job is no job container.
   sed "/^  notes:\$/,/^  [a-z]/ s/needs.image.outputs.rust-image == ''/needs.image.outputs.job-image == ''/" "$WF" >"$BATS_TEST_TMPDIR/wrongguard.yml"
@@ -520,26 +524,6 @@ notes_bin_unlisted() {
   assert_output 'integ/agent_queue/agent_queue_story_row.bats'
 }
 
-# waits_for_image <wf>: jobs that load the test image without needing the image job (the image job itself excluded)
-waits_for_image() {
-  awk '
-    /^  [A-Za-z0-9_-]+:$/ { if (job != "" && job != "image" && uses && !waits) print job; job = $1; sub(/:$/, "", job); uses = 0; waits = 0 }
-    /^    needs:.*(\[|[ ,])image([],]|$)/ { waits = 1 }
-    /uses: \.\/\.github\/actions\/test-image/ { uses = 1 }
-    END { if (job != "" && job != "image" && uses && !waits) print job }
-  ' "$1" | sort
-}
-
-@test "every job that loads the test image waits for the image job, so no pool pod builds it" {
-  run waits_for_image "$WF"
-  assert_success
-  assert_output ''
-  # Negative control: a lint job that dropped its needs is named.
-  sed '/^  lint:$/,/^  [a-z]/{/^    needs: image$/d}' "$WF" >"$BATS_TEST_TMPDIR/nowait.yml"
-  run waits_for_image "$BATS_TEST_TMPDIR/nowait.yml"
-  assert_output 'lint'
-}
-
 @test "only a seed run of the test-image action pushes" {
   ACT="$BATS_TEST_DIRNAME/../../.github/actions/test-image/action.yml"
   push=$(sed -n '/^    - id: push$/,/^    # /p' "$ACT")
@@ -550,12 +534,19 @@ waits_for_image() {
   [[ "$output" != *"inputs.seed == 'true'"* ]]
 }
 
+# dflt_tmux: the tmux version docker.sh runs with none named
+dflt_tmux() {
+  local dflt
+  dflt=$(sed -nE 's/^TMUX_REF="\$\{TMUX_REF:-([^}]*)\}"$/\1/p' "$BATS_TEST_DIRNAME/../docker.sh")
+  [ -n "$dflt" ] || fail "no default TMUX_REF read from docker.sh"
+  echo "$dflt"
+}
+
 # unseeded <wf>: tmux versions of the ui sweep matrix, bar docker.sh's default (the image job's own
 # steps), with no seed step in the image job
 unseeded() {
   local v dflt
-  dflt=$(sed -nE 's/^TMUX_REF="\$\{TMUX_REF:-([^}]*)\}"$/\1/p' "$BATS_TEST_DIRNAME/../docker.sh")
-  [ -n "$dflt" ] || fail "no default TMUX_REF read from docker.sh"
+  dflt=$(dflt_tmux)
   for v in $(grep -E "^ +tmux: .*sweep" "$1" | grep -oE '"3\.[0-9a-z]+"' | tr -d '"' | sort -u); do
     [ "$v" = "$dflt" ] || grep -qF "          tmux: '$v'" "$1" || echo "$v"
   done
@@ -582,7 +573,7 @@ unseeded() {
 # the ref of the step that seeds that version; the ui job takes its job container from that entry
 unmapped() {
   local dflt
-  dflt=$(sed -nE 's/^TMUX_REF="\$\{TMUX_REF:-([^}]*)\}"$/\1/p' "$BATS_TEST_DIRNAME/../docker.sh")
+  dflt=$(dflt_tmux)
   python3 -I -c 'import re, sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
 seeds = {s["with"].get("tmux", sys.argv[2]): s.get("id") for s in jobs["image"]["steps"] if s.get("env", {}).get("TEST_IMAGE_KIND") == "full"}

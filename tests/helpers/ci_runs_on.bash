@@ -9,25 +9,20 @@ runs_on() {
     END { if (job) print job, (r == "" ? "-" : r) }' "$1"
 }
 
-# set_runner <wf> <job>: the runs-on a job with a set of its own must carry, the &pool choice with
-# the set's variable after the pool's: rust on its 4-core set (ar-9048) when the registry holds its
-# job container's image, else on the pool, which can load it (ar-11381); empty when the &pool
-# expression has no pool variable to extend, or for any other job
-set_runner() {
-  local pool set
-  case $2 in
-    rust) set="vars.LINUX_RUNNER_RUST && (needs.image.outputs.full-image != '' && vars.LINUX_RUNNER_RUST || vars.LINUX_RUNNER_LIGHT)" ;;
-    *) return 0 ;;
-  esac
+# rust_runner <wf>: the runs-on the rust job must carry, the &pool choice with its 4-core set's
+# variable after the pool's (ar-9048) when the registry holds its job container's image, else on the
+# pool, which can load it (ar-11381); empty when the &pool expression has no pool variable to extend
+rust_runner() {
+  local pool set="vars.LINUX_RUNNER_RUST && (needs.image.outputs.full-image != '' && vars.LINUX_RUNNER_RUST || vars.LINUX_RUNNER_LIGHT)"
   pool=$(sed -nE '/^    runs-on: &pool /{s///p;q}' "$1")
   set=${pool/"&& vars.LINUX_RUNNER_LIGHT ||"/"&& vars.LINUX_RUNNER_LIGHT && $set ||"}
   [ "$set" = "$pool" ] || printf '%s\n' "$set"
 }
 
 # off_pool <wf>: jobs whose runner is not the pool or job-pod anchor, one a line (a literal label, a
-# second definition of an anchor, a pasted expression); the rust job may carry set_runner's choice
+# second definition of an anchor, a pasted expression); the rust job may carry rust_runner's choice
 off_pool() {
-  runs_on "$1" | awk -v rust="$(set_runner "$1" rust)" '$2 == "*pool" || $2 == "*job-pod" || $2 == "-" { next }
+  runs_on "$1" | awk -v rust="$(rust_runner "$1")" '$2 == "*pool" || $2 == "*job-pod" || $2 == "-" { next }
     $2 == "&pool" && !p++ { next } $2 == "&job-pod" && !j++ { next }
     $1 == "rust" && rust != "" && substr($0, 6) == rust { next } { print $1 }'
 }

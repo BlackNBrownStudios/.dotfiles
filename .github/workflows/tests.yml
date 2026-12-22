@@ -1441,10 +1441,10 @@ jobs:
     container:
       image: ${{ needs.image.outputs.full-image }}
       credentials: *registry-login
-      # For a docker runner, whose defaults are root, a 64 MB /dev/shm (chromium runs out of it) and
-      # no CPU count; a job pod takes none of them (the k8s hook reads no options), its set's pod
-      # template gives all three.
-      options: --user 1001:1001 --shm-size 1g -e CI_CPU_MILLI
+      # For a docker runner, what tests/docker.sh gave its own `docker run`: the uid, an init that reaps,
+      # /dev/shm, a memory /tmp and HOME, and the CPU count. A job pod takes none of them (the k8s hook
+      # reads no options); its set's pod template gives each.
+      options: --user 1001:1001 --init --shm-size 1g --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=1g --tmpfs /tmp/testhome:rw,exec,nosuid,nodev,mode=1777,size=1g -e CI_CPU_MILLI
     timeout-minutes: 20
     env:
       TEST_IMAGE_KIND: full  # the toolchain plus the phone harness's chromium
@@ -2023,12 +2023,12 @@ jobs:
   # reuses the picks job's answer.
   # A changed file that reads NOTES_BIN skips without a built notes, which reads as skipped on the
   # base and turns a real fix red (ar-7956). The picks job flags such a pull request
-  # (fail-before-notes); the job then loads the rust stage, restores or builds notes through the notes-bin
-  # action, as the notes-bin job does, and passes NOTES_BIN as its path in the container, /work being the
-  # checkout. That notes is built from the pull request's merge commit, not the base: a bug fixed in
-  # notes-cli's own source reads as passed on the base, so such a fix needs a case that drives it
-  # without NOTES_BIN. A rust-stage load is the price, paid only by a flagged pull request. The
-  # stage is the one expression below, which ci_gate.bats checks.
+  # (fail-before-notes); the job then takes the rust stage as its job container, restores or builds
+  # notes through the notes-bin action, as the notes-bin job does, and passes NOTES_BIN as its path
+  # from the checkout's root. That notes is built from the pull request's merge commit, not the base: a
+  # bug fixed in notes-cli's own source reads as passed on the base, so such a fix needs a case that
+  # drives it without NOTES_BIN. The rust stage is the price, paid only by a flagged pull request;
+  # ci_gate.bats checks the choice.
   # The base's links into the fleet crate's build get the base's own fronts (FAIL_BEFORE_BASE_BUILD,
   # ar-8489): queue-bin-base's build for a fix that touches their inputs, else queue-bin's, whose
   # inputs are the base's. A base build that is missing leaves those links dangling, which the
@@ -2077,10 +2077,9 @@ jobs:
         env:
           FIX_NOTES: ${{ needs.picks.outputs.fail-before-notes }}
         run: |
-          rc=0 notes=
-          [ "$FIX_NOTES" != true ] || notes=.local/src/notes-cli/target/debug/notes
-          # Both paths are made absolute where the command runs: /work in a docker run, the workspace in a job pod.
-          tests/docker.sh --run bash -c 'export FAIL_BEFORE_BASE_BUILD="$PWD/.fleet-bin-base"; [ -z "$1" ] || export NOTES_BIN="$PWD/$1"; exec tests/fail-before.sh HEAD^1' bash "$notes" >"$RUNNER_TEMP/verdict" || rc=$?
+          rc=0 with=(env FAIL_BEFORE_BASE_BUILD=.fleet-bin-base)
+          [ "$FIX_NOTES" != true ] || with+=(NOTES_BIN=.local/src/notes-cli/target/debug/notes)
+          tests/docker.sh --run "${with[@]}" tests/fail-before.sh HEAD^1 >"$RUNNER_TEMP/verdict" || rc=$?
           cat "$RUNNER_TEMP/verdict"
           grep '^fail-before: ' "$RUNNER_TEMP/verdict" >>"$GITHUB_STEP_SUMMARY" || true
           exit $rc

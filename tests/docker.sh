@@ -43,8 +43,8 @@ DOCKER_NETWORK="${DOCKER_NETWORK:-none}"
 # The image comes in four sizes, the Dockerfile's stages: lean (the tmux-free tiers and lint),
 # editors (lean plus bun and nvim: the fast shards whose files run them, tests/editors.txt), rust
 # (editors plus the toolchain: the notes job) and full (plus chromium, tmux and fzf: the ui and
-# rust jobs, and every local run). A CI job sets TEST_IMAGE_KIND to the smallest stage that has what
-# it runs, because each pool pod loads its image over a link shared with dozens of others
+# rust jobs, and every local run). A CI job takes the smallest stage that has what it runs, as its
+# job container or by TEST_IMAGE_KIND, because a node pulls and unpacks each stage its jobs take
 # (ar-5632). Each kind has its own tag, so its own cache entry and its own present check.
 KIND="${TEST_IMAGE_KIND:-full}"
 case "$KIND" in
