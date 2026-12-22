@@ -69,7 +69,8 @@ load 'fleet_dispatch_run_holds'
   assert_output --partial 'preempt spares r1'
   assert_not_called 'claude-acct park'
   # Negative control: past the rest, r1 is a victim again; the ask never is.
-  DISPATCH_PREEMPT_REST=5 run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  touch -d "-$(( DISPATCH_PREEMPT_REST + 1 )) min" "$FLEET_DISPATCH_DIR/preempted/r1"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_called 'claude-acct park lab/game-agent-r1 --why preempt --for now-one'
   assert_not_called 'claude-acct park lab/game-agent-a1'
@@ -92,12 +93,9 @@ load 'fleet_dispatch_run_holds'
 }
 
 
-@test "preempt: DISPATCH_PREEMPT=0 parks nothing, and a dry run names the victim without parking it" {
+@test "preempt: a dry run names the victim without parking it" {
   six_of_six_units
   agent-queue add --project game --slug now-one --priority urgent "now one" >/dev/null
-  DISPATCH_PREEMPT=0 run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'at 6 of 6 run units'
-  assert_not_called 'claude-acct park'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
   assert_output --partial 'would preempt l2 (lab/game-agent-l2) for urgent now-one'
   assert_not_called 'claude-acct park'

@@ -3,8 +3,6 @@
 # naming the old plans plans_unqueued counts. Sourced by fleet-bench, whose bench_read and BENCH_BOARD_CMD it uses, with
 # plan-phases.sh's readers; split out because fleet-bench is at its file cap (shape-grow).
 
-: "${BENCH_DISPATCH_CONF:=${DISPATCH_CONF:-$HOME/.config/agentctl/agents/fleet-dispatch.conf}}"   # reap_grace (lib/chain.sh) reads it; set here, where the entry point loads it with the chain
-
 # plans_unfiled -> `<old|-><TAB><plan>` for each orphan with an open phase that no open row or filing record carries
 # (plan_carried): old when it was approved before PLAN_CUTOVER_EPOCH, which reconcile_plans never files (only a hand
 # `agent-queue add --plan` does), else `-`, a plan reconcile could have filed and did not. Loose rows are not

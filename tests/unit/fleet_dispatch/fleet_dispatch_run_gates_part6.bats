@@ -8,12 +8,12 @@ load 'common'
 # 2026-12-04: every pass asked for canaries no lane could queue (no source, a spent quota, the week queued), about 20s a pass for nothing (ar-7459).
 @test "canary top-up: a top-up that queued nothing is not asked again in its week for DISPATCH_CANARY_IDLE_MIN; a new week or the time passing asks again" {
   project game beta "$SANDBOX/repos/game"
-  export ACCT_FLEET_CAP=6 DISPATCH_CANARY_KEEP=3 DISPATCH_CANARY_IDLE_MIN=60
+  export ACCT_FLEET_CAP=6 DISPATCH_CANARY_IDLE_MIN=60
   fleet_state 8
   stub fleet-triage "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'; echo 'canary: codex/sol not queued, no source'"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_equal "$(cat "$SANDBOX/bench.calls")" 'canary queue --max 3'
+  assert_equal "$(cat "$SANDBOX/bench.calls")" 'canary queue --max 5'
   rm "$SANDBOX/bench.calls"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
@@ -21,11 +21,11 @@ load 'common'
   # Positive controls: the idle stamp of an earlier week, or one older than the cadence, asks again.
   echo "2000w01 $(date +%s)" > "$FLEET_DISPATCH_DIR/canary-idle"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_equal "$(cat "$SANDBOX/bench.calls")" 'canary queue --max 3'
+  assert_equal "$(cat "$SANDBOX/bench.calls")" 'canary queue --max 5'
   rm "$SANDBOX/bench.calls"
   echo "$(date +%Gw%V) $(( $(date +%s) - 3601 ))" > "$FLEET_DISPATCH_DIR/canary-idle"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_equal "$(cat "$SANDBOX/bench.calls")" 'canary queue --max 3'
+  assert_equal "$(cat "$SANDBOX/bench.calls")" 'canary queue --max 5'
   # A top-up that queued one clears the stamp, so the next pass asks again.
   rm "$SANDBOX/bench.calls"
   stub fleet-triage "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'; echo 'canary: 1 queued for 2026w47'"

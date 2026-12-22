@@ -19,7 +19,6 @@
 # Its item carries needs:lease: the brief counts rows with `fleet-dispatch row-state --dry-run --json`, which
 # reads the fleet lease holder's live state, so lease_host starts it only there (verify-ar-8419-4 on a worker, ar-9407).
 reconcile_epics() {
-  [ "$DISPATCH_EPIC_VERIFY" = 1 ] || return 0
   local board landed prof project id done_ title slug again out rc why r ev
   local -A held=() nheld=() seen=()
   # the open board: an open row in another project can hold an epic open (epic_landed); its projects

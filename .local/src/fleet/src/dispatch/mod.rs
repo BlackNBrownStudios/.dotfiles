@@ -14,6 +14,7 @@ pub mod canary;
 #[cfg(feature = "front")]
 pub mod candidates;
 pub mod cli;
+pub mod constants;
 #[cfg(feature = "front")]
 pub mod conf;
 #[cfg(feature = "front")]

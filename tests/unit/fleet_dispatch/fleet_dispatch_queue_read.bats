@@ -44,7 +44,7 @@ list_calls() { grep -c . "$NOTES_FIXTURE/list.calls" 2>/dev/null || true; }
   project game beta "$SANDBOX/repos/game"
   agent-queue add --project game --slug now-one --priority urgent "now one" >/dev/null
   # Control: while the read works, the readers see the item.
-  TARGET=2 DISPATCH_PREEMPT=1 run preempt_items
+  TARGET=2 run preempt_items
   assert_success
   assert_output --partial now-one
   queue_wrap 1
@@ -52,7 +52,7 @@ list_calls() { grep -c . "$NOTES_FIXTURE/list.calls" 2>/dev/null || true; }
   run head_skip state
   assert_failure
   assert_output --partial "head_skip: the queue's runnable items could not be read, so no item is marked held on state"
-  TARGET=2 DISPATCH_PREEMPT=1 run preempt_items
+  TARGET=2 run preempt_items
   assert_failure
   assert_output --partial "preempt_items: the queue's runnable items could not be read"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --live --json

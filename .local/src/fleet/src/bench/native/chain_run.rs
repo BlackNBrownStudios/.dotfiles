@@ -11,8 +11,7 @@
 //! - `pipeline-read --now T ...`: the pipeline snapshot (pipeline/ computes it).
 //!
 //! Each takes `--read-cache DIR` and `--share DAY` (with_reads and chain_share), else opens a cache of
-//! its own. What bash works out before the call comes as flags: `--dir` (the bench store), `--grace`
-//! (reap_grace), `--gap` (CHAIN_ORPHAN_GAP_S), `--lock-wait` (CHAIN_LOCK_WAIT_S), `--gated-re`
+//! its own. What bash works out before the call comes as flags: `--dir` (the bench store), `--gap` (CHAIN_ORPHAN_GAP_S), `--lock-wait` (CHAIN_LOCK_WAIT_S), `--gated-re`
 //! (BOARD_GATED_RE), `--map` (BENCH_PROJECT_MAP), `--fix-since` (FIX_SINCE), the local files
 //! (`--doctor`, `--stock`, `--stock-max-s`, `--headroom`, `--passes`, `--room`, `--record-tail`,
 //! `--intake-dir`, `--dispatch-state`). The rest are settings (conf.rs).
@@ -289,7 +288,7 @@ fn ci_claimed(ci: &Path) -> Option<String> {
 
 /// The link KPIs read from the queue, the board, the projects and the CI rows, each source into a
 /// file, counted by `store chain-links`; board_orphan_started's rows become the count of those seen
-/// orphaned for reap_grace or longer (`store orphan-held`). Nothing when a source read cannot be
+/// orphaned for the dispatch reap grace or longer (`store orphan-held`). Nothing when a source read cannot be
 /// answered.
 fn links(r: &Run) -> Option<String> {
     let (t, days) = (r.t, r.days());
@@ -303,8 +302,6 @@ fn links(r: &Run) -> Option<String> {
         &days.to_string(),
         "--fix",
         &r.flag("--fix-since"),
-        "--grace",
-        &r.flag("--grace"),
     ]);
     args.extend(src.args());
     if let Some(f) = &reopens {
@@ -402,8 +399,6 @@ fn landed_epics(r: &Run, board: &Temp, projects: &str) -> Option<Temp> {
 fn held(r: &Run, links: &str) -> String {
     let mut held = r.gap_args("orphan-held");
     held.extend(strs(&[
-        "--grace",
-        &r.flag("--grace"),
         "--wait",
         &r.flag("--lock-wait"),
         "--sync-probe",

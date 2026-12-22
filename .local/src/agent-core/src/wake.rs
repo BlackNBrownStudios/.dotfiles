@@ -13,8 +13,8 @@ use crate::whole;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-/// Wakes per settle window, fleet-pace's GO batch; its default and why in pace.conf.
-pub const BUDGET_KEY: &str = "pace.WAKE_BUDGET";
+/// Wakes per settle window, fleet-pace's GO batch.
+const WAKE_BUDGET: u64 = 3; // mechanism: fixed bulk-wake batch, no operator choice.
 /// Minutes a wake counts against the batch, its load not in the 1-minute average yet.
 pub const SETTLE_KEY: &str = "pace.WAKE_SETTLE_MIN";
 
@@ -43,17 +43,16 @@ pub fn assess_ok() -> bool {
 }
 
 impl Wake {
-    /// The budget from `s` and the ledger: `WAKE_PACE_LEDGER`, else `wake-pace/wakes` under the
+    /// The settle window from `s` and the ledger: `WAKE_PACE_LEDGER`, else `wake-pace/wakes` under the
     /// state home.
     pub fn new(s: Result<&Settings, &str>) -> Wake {
         let ledger = crate::paths::state_dir("WAKE_PACE_LEDGER", "wake-pace/wakes");
         let limits = s.map_err(str::to_string).and_then(|s| {
-            let read = |k: &str| s.get(k).map(|v| whole(&v));
-            match (read(BUDGET_KEY)?, read(SETTLE_KEY)?) {
-                (Some(b), Some(m)) => Ok((b, m)),
+            match whole(&s.get(SETTLE_KEY)?) {
+                Some(m) => Ok((WAKE_BUDGET, m)),
                 _ => Err(format!(
-                    "no wake: WAKE_BUDGET or WAKE_SETTLE_MIN is not a whole number in {} or its override (settings get {BUDGET_KEY})",
-                    s.conf_file(BUDGET_KEY).unwrap_or_default()
+                    "no wake: WAKE_SETTLE_MIN is not a whole number in {} or its override (settings get {SETTLE_KEY})",
+                    s.conf_file(SETTLE_KEY).unwrap_or_default()
                 )),
             }
         });

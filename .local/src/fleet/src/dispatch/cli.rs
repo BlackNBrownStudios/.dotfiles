@@ -20,6 +20,7 @@ const WALK_OPS: &super::op::Ops = &[];
 
 fn dispatch(c: &Call) -> Result<i32, String> {
     crate::links_rules::op(c)
+        .or_else(|| route(c, super::constants::OPS))
         .or_else(|| route(c, super::launch::OPS))
         .or_else(|| route(c, super::restore::OPS))
         .or_else(|| route(c, super::start::OPS))

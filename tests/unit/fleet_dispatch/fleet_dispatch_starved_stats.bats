@@ -593,7 +593,6 @@ SH
   queued_item high-b high "$old"
   queued_item urgent-gateway urgent "$old"
   sed -i 's/^agent: claude$/agent: opencode/' "$AGENT_QUEUE_DIR"/queued/*-urgent-gateway.md
-  export DISPATCH_STARVED_MIN=100000
   mkdir -p "$FLEET_DISPATCH_DIR"
   run dispatch_stats
   assert_success

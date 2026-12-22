@@ -45,7 +45,7 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'held (agent-hold dispatch) by dotfiles: until the queue is set up'
   assert_equal "$(outcome)" BLOCKED
-  DISPATCH_STARVED_MIN=0 run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_failure
   assert_line --index 0 --regexp '^Dispatch stopped [0-9]+s: held by dotfiles: until the queue is set up\. Clears with agent-hold release dispatch\.$'
   assert_line 'Dispatch held since 2026-11-12T09:04:57-0800 by dotfiles: until the queue is set up. Clears with agent-hold release dispatch.'

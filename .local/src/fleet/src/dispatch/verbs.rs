@@ -7,6 +7,7 @@
 //! canary.rs, runend.rs, rollup_pass.rs, direct.rs).
 
 use super::conf::{Conf, EX_CONFIG};
+use super::constants::{DISPATCH_SKIP_TTL_HOURS, DISPATCH_STARVED_MIN};
 use super::reads;
 use crate::call::say;
 use crate::front::Verb;
@@ -91,22 +92,7 @@ pub(super) fn latest(file: Option<PathBuf>) -> Result<Vec<String>, i32> {
         return Ok(Vec::new());
     };
     let tries = c.whole("DISPATCH_FIX_TRIES").map_err(refuse)? as f64;
-    let ttl = c.need("DISPATCH_SKIP_TTL_HOURS").map_err(refuse)?;
-    let hours = match ttl.as_str() {
-        "0" => 0,
-        t if t.starts_with(|d: char| ('1'..='9').contains(&d))
-            && t.bytes().all(|b| b.is_ascii_digit()) =>
-        {
-            t.parse::<i64>().unwrap_or(0)
-        }
-        t => {
-            return Err(refuse(format!(
-                "DISPATCH_SKIP_TTL_HOURS is {t:?}, a whole number of hours (0 for none) in {}",
-                c.file().display()
-            )))
-        }
-    };
-    let cut = (hours > 0).then(|| (crate::clock::now() - hours * 3600) as f64);
+    let cut = Some((crate::clock::now() - DISPATCH_SKIP_TTL_HOURS * 3600) as f64);
     super::records::latest_verdicts(&String::from_utf8_lossy(&text), tries, cut).map_err(|e| {
         say("fleet-dispatch", &e);
         1
@@ -238,18 +224,14 @@ fn item_tier(args: &[String]) -> i32 {
 
 fn stopped(args: &[String]) -> i32 {
     let json = args.first().is_some_and(|a| a == "--json");
-    let min = match conf().and_then(|c| {
-        c.whole("DISPATCH_STARVED_MIN").map_err(|e| {
-            say("fleet-dispatch", &e);
-            EX_CONFIG
-        })
-    }) {
-        Ok(m) => m,
-        Err(rc) => return rc,
-    };
     let held = crate::proof::held(&crate::proof::Env::from_env(), "fleet-dispatch");
     let mut rc = 0;
-    if let Some(line) = reads::stopped(held.as_deref(), crate::clock::now(), min, json) {
+    if let Some(line) = reads::stopped(
+        held.as_deref(),
+        crate::clock::now(),
+        DISPATCH_STARVED_MIN,
+        json,
+    ) {
         println!("{line}");
         rc = 1;
     }

@@ -7,7 +7,7 @@
 //! `--kick` is kick.rs. The starved verdict is not here: the queue-starved watch publishes it, and
 //! computing it again made stats take 18 s of the publisher's lock (ar-2310). Its record is read.
 
-use super::conf::Conf;
+use super::constants::{DISPATCH_ASK_FRESH_H, DISPATCH_FLAP_MOVES, DISPATCH_STARVED_MIN};
 use super::{hop, hosts, kick, locks, pace, pass_log, records, rowfacts, runnow, starve, status};
 use super::{sys, worker};
 use crate::call::{emit, say, strs};
@@ -252,18 +252,12 @@ struct Tuning {
     starved_min: f64,
 }
 
-fn tuning() -> Result<Tuning, String> {
-    let c = Conf::load()?;
-    let num = |k: &str| {
-        let v = c.need(k)?;
-        v.parse::<f64>()
-            .map_err(|_| format!("{k}={v} is no number"))
-    };
-    Ok(Tuning {
-        fresh_h: num("DISPATCH_ASK_FRESH_H")?,
-        flap: c.whole("DISPATCH_FLAP_MOVES")?,
-        starved_min: num("DISPATCH_STARVED_MIN")?,
-    })
+fn tuning() -> Tuning {
+    Tuning {
+        fresh_h: DISPATCH_ASK_FRESH_H as f64,
+        flap: DISPATCH_FLAP_MOVES,
+        starved_min: DISPATCH_STARVED_MIN as f64,
+    }
 }
 
 /// The items of each active state, as `agent-queue stats` counts them.
@@ -349,13 +343,7 @@ pub fn verb(args: &[String]) -> i32 {
     if words.first() == Some(&"--kick") {
         return kick::verb(&args[1..]);
     }
-    let tuning = match tuning() {
-        Ok(t) => t,
-        Err(why) => {
-            say(sys::TOOL, &why);
-            return super::conf::EX_CONFIG;
-        }
-    };
+    let tuning = tuning();
     match stats(&tuning) {
         Ok(v) => {
             emit(v.to_json());

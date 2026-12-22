@@ -71,10 +71,6 @@ impl Conf {
     }
 
     /// The key's value: the environment's when it is set (even empty), else the first pair.
-    pub fn file(&self) -> &Path {
-        &self.file
-    }
-
     pub fn get(&self, key: &str) -> Option<String> {
         std::env::var(key).ok().or_else(|| {
             self.pairs
