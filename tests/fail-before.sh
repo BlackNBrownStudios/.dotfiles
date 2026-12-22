@@ -96,7 +96,7 @@ trap 'git -C "$ROOT" worktree remove --force "$tree/base" >/dev/null 2>&1; rm -r
 git -C "$ROOT" worktree add -q --detach "$tree/base" "$mb" || exit 2
 # The vendored bats helpers are git-ignored, so the base tree has none: it borrows this one's.
 [ -e "$tree/base/tests/vendor" ] || [ ! -d "$TESTS/vendor" ] || ln -s "$TESTS/vendor" "$tree/base/tests/vendor"
-# A tracked link into a crate's build (.local/bin/agent-queue -> ../src/fleet/target/release/) dangles in
+# A tracked link into a crate's build (.local/bin/agent-queue -> ../src/target/release/) dangles in
 # a fresh worktree. The base runs its own build of each, never this checkout's, which would run a fix
 # to the crate on the base: FAIL_BEFORE_BASE_BUILD names a directory laid out as a checkout that holds
 # the base's builds (tests.yml's fail-before job downloads them there, ar-8489), and crate_borrow copies

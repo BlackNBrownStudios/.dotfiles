@@ -128,10 +128,10 @@ setup() {
 # A Rust-whole tool keeps a folder of docs (agent-queue: docs/, migrate/), and a per-test copy of its front
 # filled a 163-test shard's 1 GB tmpfs /tmp (#6631): its front is the run's one copy, hard linked.
 @test "sandbox_split_tool lays a Rust-whole tool's front as the run's one copy, even with a docs folder" {
-  [ -x "$REPO_ROOT/.local/src/fleet/target/release/agent-queue" ] || skip "the Rust fronts are not built"
+  [ -x "$REPO_ROOT/.local/src/target/release/agent-queue" ] || skip "the Rust fronts are not built"
   [ -d "$REPO_ROOT/.local/src/agent-queue" ] && [ ! -e "$REPO_ROOT/.local/src/agent-queue/agent-queue" ]
   sandbox_split_tool agent-queue
-  [ "$(stat -c %h "$SANDBOX/src/fleet/target/release/agent-queue")" -gt 1 ]
+  [ "$(stat -c %h "$SANDBOX/src/target/release/agent-queue")" -gt 1 ]
 }
 
 # sandbox_split_tool copied a crate's git-ignored cargo target/ (agent-core's, about 240 MB) into every
@@ -154,11 +154,11 @@ setup() {
 # link of a per-run master; a folder with no bash entry is not copied.
 @test "sandbox_split_tool and sandbox_stubs put under 256 KB of their own files in a sandbox" {
   local root="$BATS_TEST_TMPDIR/repo" t
-  mkdir -p "$root/.local/bin" "$root/.local/src/fleet/target/release" "$root/.local/src/faq/docs" "$root/.local/src/faq/migrate" "$root/.local/src/agent-core/src"
+  mkdir -p "$root/.local/bin" "$root/.local/src/target/release" "$root/.local/src/faq/docs" "$root/.local/src/faq/migrate" "$root/.local/src/agent-core/src"
   for t in faq agent-ask agent-core; do
-    truncate -s 5M "$root/.local/src/fleet/target/release/$t"
-    chmod +x "$root/.local/src/fleet/target/release/$t"
-    ln -s "../src/fleet/target/release/$t" "$root/.local/bin/$t"
+    truncate -s 5M "$root/.local/src/target/release/$t"
+    chmod +x "$root/.local/src/target/release/$t"
+    ln -s "../src/target/release/$t" "$root/.local/bin/$t"
   done
   : > "$root/.local/src/faq/docs/contract.md"
   truncate -s 512K "$root/.local/src/faq/migrate/001.sql" "$root/.local/src/agent-core/src/lib.rs"
@@ -170,8 +170,8 @@ setup() {
     sandbox_split_tool faq
     [ ! -e "$SANDBOX/src/faq" ]
     [ ! -e "$SANDBOX/src/agent-core" ]
-    [ "$SANDBOX/src/fleet/target/release/faq" -ef "$BATS_RUN_TMPDIR/front-faq" ]
-    grep -q "exec \"$SANDBOX/src/fleet/target/release/faq\"" "$SANDBOX/bin/faq"
+    [ "$SANDBOX/src/target/release/faq" -ef "$BATS_RUN_TMPDIR/front-faq" ]
+    grep -q "exec \"$SANDBOX/src/target/release/faq\"" "$SANDBOX/bin/faq"
     own=$(find "$SANDBOX" -type f -links 1 -printf '%s\n' | awk '{s += $1} END {print s + 0}')
     echo "files owned only by the sandbox: $own bytes"
     [ "$own" -lt 262144 ]

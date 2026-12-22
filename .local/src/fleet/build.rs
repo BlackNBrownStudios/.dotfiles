@@ -3,7 +3,7 @@
 // compares its own tool's to the checkout's at run time). Paths are relative to the crate, so a
 // build anywhere hashes the same. TOOLS is the one list: front::bash_hash names the same tools.
 // Without `front` (hub-core's lib) none are embedded or watched, so a bash edit leaves that build
-// alone. Always embeds board-keys.sh's two watch EREs (watch_eres), which bench::routes reads, and
+// alone. Always embeds board-keys.sh's watch and row-key EREs (watch_eres), which board_keys.rs holds, and
 // test-pick.sh's four picker settings (test_pick_vals), which the reds hold reads.
 
 #[path = "src/hash.rs"]
@@ -38,29 +38,37 @@ const TOOLS: [&str; 7] = [
     "fleet-sessions",
 ];
 
-/// FLEET_WATCH_KEY_ERE and FLEET_WATCH_ROW_RESERVED_ERE: board-keys.sh's two EREs as bash expands
-/// them, so that file stays their one home (routes::WATCH_KEY_ERE).
+/// FLEET_<NAME> for each of board-keys.sh's EREs below, as bash expands them, so that file stays
+/// their one home (board_keys.rs).
 // A build script cannot reach the lib's busy_retry, and the bash it runs is never a fresh stub.
 #[allow(clippy::disallowed_methods)]
 fn watch_eres(keys: &Path) {
+    const NAMES: [&str; 4] = [
+        "WATCH_KEY_ERE",
+        "WATCH_ROW_RESERVED_ERE",
+        "BOARD_KEY_ERE",
+        "BOARD_TAGS_ERE",
+    ];
     println!("cargo:rerun-if-changed={}", keys.display());
     let out = std::process::Command::new("bash")
         .args(["--noprofile", "--norc", "-c"])
-        .arg(r#". "$1" && printf '%s\n%s\n' "$WATCH_KEY_ERE" "$WATCH_ROW_RESERVED_ERE""#)
+        .arg(r#". "$1" && shift && for n; do printf '%s\n' "${!n}"; done"#)
         .arg("build")
         .arg(keys)
+        .args(NAMES)
         .output()
         .unwrap_or_else(|e| panic!("run bash on {}: {e}", keys.display()));
     let text = String::from_utf8(out.stdout).expect("board-keys.sh EREs are UTF-8");
     let eres: Vec<&str> = text.lines().collect();
     assert!(
-        out.status.success() && eres.len() == 2 && eres.iter().all(|e| !e.is_empty()),
-        "{} gave no WATCH_KEY_ERE and WATCH_ROW_RESERVED_ERE: {}",
+        out.status.success() && eres.len() == NAMES.len() && eres.iter().all(|e| !e.is_empty()),
+        "{} did not give {NAMES:?}: {}",
         keys.display(),
         String::from_utf8_lossy(&out.stderr)
     );
-    println!("cargo:rustc-env=FLEET_WATCH_KEY_ERE={}", eres[0]);
-    println!("cargo:rustc-env=FLEET_WATCH_ROW_RESERVED_ERE={}", eres[1]);
+    for (name, ere) in NAMES.iter().zip(eres) {
+        println!("cargo:rustc-env=FLEET_{name}={ere}");
+    }
 }
 
 /// FLEET_TEST_PICK_{HARNESS_RE,ENTRY_RE,HOT,HOP_MAX}: test-pick.sh's picker settings as bash sets
