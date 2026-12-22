@@ -63,13 +63,13 @@ DENIED = "PreToolUse:Bash hook error:"
 
 
 def row_since(mod, rule):
-    """When a replaces row's match took its current form, in UTC: the last commit that changed how
+    """When a replaces row's match (or writes) took its current form, in UTC: the last commit that changed how
     often its SKILL.md holds that text. A call made before then was judged by a row that did not
     exist, so it is no bypass. "" (count every call) when the file is not in git or never held it."""
     f = (mod.skills_dir() / rule["skill"] / "SKILL.md").resolve()
     try:
         out = subprocess.run(["git", "-C", str(f.parent), "log", "-1", "--format=%cd",
-                              "--date=format-local:%Y-%m-%dT%H:%M:%S", "-S", rule["match"], "--", f.name],
+                              "--date=format-local:%Y-%m-%dT%H:%M:%S", "-S", rule.get("match") or rule["writes"], "--", f.name],
                              capture_output=True, text=True, timeout=30, env={**os.environ, "TZ": "UTC"})
     except (subprocess.TimeoutExpired, OSError):
         return ""
