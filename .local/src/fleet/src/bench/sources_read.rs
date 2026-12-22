@@ -5,7 +5,7 @@
 //! the object, never empty. The done items go through the run's read cache (core.sh bench_read's
 //! files, `read_cached`), so a bash section that asks the same command line after gets this answer.
 
-use super::{board, items, outcomes, sources};
+use super::{board, items, sources};
 use crate::clock;
 use crate::json::{self, Value};
 use agent_core::files::with_suffix;
@@ -65,8 +65,8 @@ pub fn attr(r: &Reads) -> Result<Value, String> {
     });
     let rows = rows.and_then(|t| sources::arrays(&t));
     // the outcome store the jq read through outcomes_newest: a store it could not read left none
-    let outcomes = outcomes::files(r.outcomes_dir)
-        .and_then(|f| outcomes::newest(&f, None))
+    let outcomes = crate::outcomes::files(r.outcomes_dir)
+        .and_then(|f| crate::outcomes::newest(&f, None))
         .unwrap_or_default();
     let i = sources::Inputs {
         now: t,
