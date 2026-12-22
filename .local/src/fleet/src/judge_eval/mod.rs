@@ -79,8 +79,8 @@ impl Confs {
     }
 
     /// Whether a lane's conf sets `key` to more than nothing, a value that does not read included. In a
-    /// conf that holds a command any line may be the one that sets it, so one that names it counts:
-    /// `var` then refuses it. A conf that never names `key` does not set it, whatever else it runs.
+    /// conf that holds a command any line may be the one that sets it, so one that assigns it in any
+    /// form, or sources a file that may, counts: `var` then refuses it. Any other command does not.
     pub fn sets(&self, lane: &str, key: &str) -> bool {
         let Ok(text) = self.text(lane) else {
             return true;
@@ -88,8 +88,10 @@ impl Confs {
         let conf = self.read(&text);
         if conf.command.is_some() {
             let value = r#"([^[:space:];"']|"([^"]|$)|'([^']|$))"#; // more than an empty quote
-            let sets = Ere::new(&format!("^([^#]*[^A-Za-z0-9_#])?{key}[+]?={value}"));
-            return text.lines().any(|l| sets.is_match(l));
+            let sets = Ere::new(&format!("(^|[^A-Za-z0-9_]){key}[+:]?={value}"));
+            let sources = Ere::new("(^|[;&|{(]|then|else|do)[[:space:]]*([.]|source)[[:space:]]");
+            let mut code = text.lines().filter(|l| !l.trim_start().starts_with('#'));
+            return code.any(|l| sets.is_match(l) || sources.is_match(l));
         }
         let last = conf.set.iter().rev().find(|a| a.key == key);
         last.is_some_and(|a| a.unread.is_some() || !a.value.is_empty())
@@ -540,7 +542,7 @@ mod tests {
         let c = confs(&t.0);
         for (text, want) in [
             ("[ -d /opt/x ] && WORKDIR=/opt/x\n", false),
-            ("NAME=x\n. other.conf\n", false),
+            ("[ -d . ] && WORKDIR=.\n", false),
             ("ls\n# PROMPT=x\nMY_PROMPT=x\nPROMPT=\n", false),
             ("NAME=x\nPROMPT=\"\"\n", false),
             ("ls\nPROMPT=\"\"\n", false),
@@ -552,6 +554,10 @@ mod tests {
             // a command may skip the line, so the lane is named and its read refused
             ("[ -d /opt/x ] && PROMPT=x\n", true),
             ("if true; then\n  PROMPT+=x\nfi\n", true),
+            ("[ $# -eq 0 ] && PROMPT=x\n", true),
+            (": \"${PROMPT:=x}\"\n", true),
+            ("NAME=x\n. other.conf\n", true),
+            ("[ -f o ] && source o\n", true),
         ] {
             write(&t.0.join("a.conf"), text);
             assert_eq!(c.sets("a", "PROMPT"), want, "{text}");

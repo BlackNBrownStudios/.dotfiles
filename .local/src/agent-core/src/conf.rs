@@ -108,9 +108,9 @@ fn read_filling(text: &str, var: &dyn Fn(&str) -> Option<String>, fills: fn(&str
         let l = rest.trim_start();
         let (line, below) = l.split_once('\n').unwrap_or((l, ""));
         let line_no = 1 + text[..text.len() - l.len()].matches('\n').count();
-        let exported = l.strip_prefix("export ").filter(|_| cmd == out.len());
+        let exported = after_export(l).filter(|_| cmd == out.len());
         exporting = exported.is_some() || (exporting && cmd < out.len());
-        let l = exported.map_or(l, |names| past_names(blanks(names)));
+        let l = exported.map_or(l, |names| past_names(names));
         if exported.is_some() && (l.is_empty() || l.starts_with(['\n', '#', ';'])) {
             rest = l.strip_prefix(';').unwrap_or(l);
             continue;
@@ -173,6 +173,13 @@ fn blanks(s: &str) -> &str {
             None => return s,
         }
     }
+}
+
+/// The text after an `export` that `l` starts with, a blank or a line continuation between.
+fn after_export(l: &str) -> Option<&str> {
+    let after = l.strip_prefix("export")?;
+    let next = blanks(after);
+    (next.len() < after.len()).then_some(next)
 }
 
 /// `s` past the bare names it starts with (`B C` in `export A=1 B C`), which `export` hands on and
@@ -339,11 +346,12 @@ impl Word<'_> {
     }
 }
 
-/// The length of the `(...)` or `{...}` that `s` opens with; 0 when it opens none or never closes it. A shell reads it as one part of the word, spaces and all.
+/// The length of the `(...)`, `{...}` or `'...'` (of a `$'...'`) that `s` opens with; 0 when it opens none or never closes it. A shell reads it as one part of the word, spaces and all.
 fn group(s: &str) -> usize {
     let end = match s.as_bytes().first() {
         Some(b'(') => closed(s, 1, b')'),
         Some(b'{') => closed(s, 1, b'}'),
+        Some(b'\'') => closed(s, 1, b'\''),
         _ => None,
     };
     end.unwrap_or(0)
@@ -351,24 +359,46 @@ fn group(s: &str) -> usize {
 
 /// Just past the `close` that ends the part of `s` read from `i`; None when nothing does. One that is
 /// escaped, quoted or in a part nested in this one ends nothing. A `'` quotes in a `${...}` that
-/// stands in double quotes too, and is a plain character only straight in them.
+/// stands in double quotes too, and is a plain character only straight in them. In a `(...)`, a comment
+/// is passed over and a `)` in a `case` ends its pattern.
 fn closed(s: &str, mut i: usize, close: u8) -> Option<usize> {
     let b = s.as_bytes();
+    let shell = close == b')';
+    let mut cases = 0;
     while let Some(&c) = b.get(i) {
         i += 1;
         match c {
-            _ if c == close => return Some(i),
+            _ if c == close && cases == 0 => return Some(i),
             b'\\' => i += 1,
-            // backticks end at the next bare backtick, whatever is between
-            _ if close == b'`' => {}
+            // these end at the next bare one, whatever is between
+            _ if close == b'`' || close == b'\'' => {}
+            b'#' if shell && b" \t\n(;&|".contains(&b[i - 2]) => i += s[i..].find('\n')?,
+            b'c' if shell && runs(s, i - 1, "case") => cases += 1,
+            b'e' if cases > 0 && runs(s, i - 1, "esac") => cases -= 1,
             b'\'' if close != b'"' => i += s[i..].find('\'')? + 1,
             b'"' | b'`' => i = closed(s, i, c)?,
-            b'$' if matches!(b.get(i), Some(b'(' | b'{')) => i += group(&s[i..]).max(1),
-            b'(' if close == b')' => i = closed(s, i, close)?,
+            b'$' if b
+                .get(i)
+                .is_some_and(|n| b"({".contains(n) || (*n == b'\'' && close != b'"')) =>
+            {
+                i += group(&s[i..]).max(1)
+            }
+            b'(' if shell => i = closed(s, i, close)?,
             _ => {}
         }
     }
     None
+}
+
+/// Whether the command word `word` stands at `i` of `s`: a command starts there and it is the whole word.
+fn runs(s: &str, i: usize, word: &str) -> bool {
+    let whole = s.as_bytes()[i..]
+        .strip_prefix(word.as_bytes())
+        .is_some_and(|next| next.first().is_none_or(|&n| ends_word(n.into())));
+    let before = s.as_bytes()[..i].trim_ascii_end();
+    whole
+        && (s.as_bytes()[before.len()..i].contains(&b'\n')
+            || matches!(before.last(), Some(b'(' | b')' | b';' | b'|' | b'&')))
 }
 
 /// Whether an unquoted `c` ends a shell word.
@@ -512,6 +542,8 @@ mod tests {
             ("B=y \\\n  A=x", "x"),
             ("A=x\nexport A", "x"),
             ("export A=x B", "x"),
+            ("export\tA=x\tB", "x"),
+            ("export \\\n A=x", "x"),
             ("export B A=x C # c", "x"),
             ("export A=x B; B=y", "x"),
             ("export B \\\n A=x", "x"),
@@ -547,7 +579,16 @@ mod tests {
             ("A=\"${E:-$(a '}')} b\"", "its `$`", "${E:-$(a '}')} b"),
             ("A=`a \\`b\\` c`/d", "backticks", "`a \\`b\\` c`/d"),
             ("A=\"$NOPE/x\"", "$NOPE is not set", "$NOPE/x"),
-            ("A=$'a'", "its `$`", "$a"),
+            ("A=$'a'", "its `$`", "$'a'"),
+            ("A=$'a\\'b c'/d", "its `$`", "$'a\\'b c'/d"),
+            ("A=$(a $'b\\')' c)/d", "its `$`", "$(a $'b\\')' c)/d"),
+            ("A=$(a # don't )\n)/d", "its `$`", "$(a # don't )\n)/d"),
+            ("A=$(a b#c ')')/d", "its `$`", "$(a b#c ')')/d"),
+            (
+                "A=$(case x in y) a;; (x) b $(case z in z) c;; esac);; esac; a case)/d",
+                "its `$`",
+                "$(case x in y) a;; (x) b $(case z in z) c;; esac);; esac; a case)/d",
+            ),
             ("A=~bob/x", "names no home", "~bob/x"),
             ("A=some words", "more than an assignment", "some words"),
             ("A=(x y)", "more than an assignment", "(x y)"),
@@ -579,6 +620,7 @@ mod tests {
             ("A=1 \\\n ls", 1),
             ("export A; ls", 1),
             ("export -f f", 1),
+            ("exported A=1", 1),
             ("export A=1 B && C=2", 1),
             ("export A=1 B; ls", 1),
             ("export A=1\nB C=2", 2),
