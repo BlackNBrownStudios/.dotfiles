@@ -633,7 +633,7 @@ const spaceOf = (sp, rows) => {
 
 test("Space is one shared table, a row per machine, its class columns the served labels", () => {
   const h = spaceOf(space, spaceRows);
-  assert.match(h, /^<h3 class="sec">Space <span class="n">2<\/span><\/h3>/);
+  assert.match(h, /^<h3 class="sec warn">Space <span class="n">2<\/span><\/h3>/);
   assert.doesNotMatch(h, /kb-tile|done/, "its figures are in the page's one tile row, and jobs done are Job kinds'");
   assert.match(h, /<\/h3><div class="cline warn">other 12% of busy<\/div>/, "other's share is a line past its bound");
   // The headers come from the read: the classes it names, in its order; an empty slot is not drawn.
@@ -655,7 +655,9 @@ test("Space is one shared table, a row per machine, its class columns the served
 });
 
 test("Space says nothing of other's share under its bound, and no data before the first read", () => {
-  assert.doesNotMatch(spaceOf({ ...space, other_warn: false }, spaceRows), /of busy/);
+  const calm = spaceOf({ ...space, other_warn: false }, spaceRows);
+  assert.match(calm, /^<h3 class="sec">Space /, "the title is hued only while the line holds");
+  assert.doesNotMatch(calm, /of busy/);
   assert.match(run("spaceSection(null)"), /Space <span class="n">no data<\/span>[\s\S]*<div class="empty">no data<\/div>/);
   const bare = spaceOf({ ...space, labels: {}, columns: [], notes: sh(""), other_line: sh(""), other_warn: false }, []);
   assert.match(bare, /No machine reports its cores\./);
