@@ -551,7 +551,11 @@ mod tests {
         let p = d.join("policy.md");
         std::fs::write(&p, POLICY).unwrap();
         let list = d.join("protected-files.md");
-        std::fs::write(&list, "### Protected files\n- `ci/slots.yaml`\n- `list.md`\n").unwrap();
+        std::fs::write(
+            &list,
+            "### Protected files\n- `ci/slots.yaml`\n- `list.md`\n",
+        )
+        .unwrap();
         let ps = p.to_str().unwrap();
         let asks = d.join("asks");
         std::fs::create_dir_all(asks.join("demo")).unwrap();

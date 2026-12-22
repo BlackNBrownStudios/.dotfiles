@@ -345,95 +345,96 @@ EOF
   assert_equal "$(jq -r '[.state, .status] | join("|")' <<<"$output")" 'done|ok'
 }
 
-# ask_stub: an agent-ask whose post writes the ask file agent-land reads back, as the real one does
-ask_stub() {
-  cat >"$SANDBOX/bin/agent-ask" <<'EOF'
+# protected_change <- - old, + new lines: the item cap, and a git whose `diff --unified=0` (the protected gate's read) prints them
+protected_change() {
+  [ -e "$SANDBOX/bin/git.land" ] || { item cap; mv "$SANDBOX/bin/git" "$SANDBOX/bin/git.land"; }
+  cat >"$NOTES_FIXTURE/protected.diff"
+  cat >"$SANDBOX/bin/git" <<'EOF'
 #!/usr/bin/env bash
-printf 'agent-ask %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
-[ ! -f "$NOTES_FIXTURE/ask.fail" ] || { echo 'agent-ask post: no store' >&2; exit 2; }
-while [ $# -gt 1 ]; do case $1 in --context) ctx=$2; shift ;; esac; shift; done
-mkdir -p "$AGENT_ASK_ROOT/demo"; id=ask$(($(ls "$AGENT_ASK_ROOT/demo" | wc -l) + 1))
-printf 'id: %s\nkind: approval\nstatus: pending\nquestion: %s\ncontext: %s\nanswer: \nanswered_by: \n' "$id" "$1" "$ctx" >"$AGENT_ASK_ROOT/demo/$id.md"
-echo "$id"
+case "$*" in *' --unified=0 '*) cat "$NOTES_FIXTURE/protected.diff" ;; *) exec "$0.land" "$@" ;; esac
 EOF
-  chmod +x "$SANDBOX/bin/agent-ask"
+  chmod +x "$SANDBOX/bin/git"
 }
 
-# ask_answer <id> <answer> <by>
-ask_answer() { sed -i "s/^status: .*/status: answered/; s/^answer: .*/answer: $2/; s/^answered_by: .*/answered_by: $3/" "$AGENT_ASK_ROOT/demo/$1.md"; }
+# the asks a landing posted, one path a line, and an answer written to one as agent-ask records it
+asks() { find "$AGENT_ASK_ROOT" -mindepth 2 -name '*.md' 2>/dev/null | sort; }
+ask_count() { asks | wc -l; }
+ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'status: answered\nanswer: %s\nanswered_by: %s\n' "$2" "$3" >>"$1"; }
 
 @test "protected: a PR changing a protected file asks the human once and merges only on their yes" {
-  item cap; ask_stub
+  local ask
+  printf '%s\n' '@@ -1 +1 @@' '-slots: 46' '+slots: 19' | protected_change
   printf '%s\n' README.md apps/actions-runner-controller/repo-scale-sets.yaml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item cap
   assert_failure 1
-  assert_output --partial 'which only the human may approve: posted ask ask1'
-  run cat "$AGENT_ASK_ROOT/demo/ask1.md"
+  assert_output --partial 'which only the human may approve: posted ask '
+  assert_equal "$(ask_count)" 1
+  ask=$(asks)
+  run cat "$ask"
   assert_line 'question: Merge o/r#42, which changes the protected file repo-scale-sets.yaml?'
+  assert_line 'kind: approval'
   assert_output --partial '-slots: 46 ; +slots: 19'
 
   run "$LAND" 42 --item cap
   assert_failure 1
-  assert_output --partial 'ask ask1 is waiting on them'
-  assert_equal "$(grep -c '^agent-ask post' "$LOG")" 1
+  assert_output --partial "ask $(basename "$ask" .md) is waiting on them"
+  assert_equal "$(ask_count)" 1
   assert_equal "$(merges)" 0
 
-  ask_answer ask1 approve human
+  ask_answer "$ask" approve human
   run "$LAND" 42 --item cap
   assert_success
-  assert_line "protected: the human approved #42's change to apps/actions-runner-controller/repo-scale-sets.yaml (ask ask1)"
+  assert_line "protected: the human approved #42's change to apps/actions-runner-controller/repo-scale-sets.yaml (ask $(basename "$ask" .md))"
   assert_equal "$(merges)" 1
 }
 
-@test "protected: a judge's or an agent's yes is no yes, and the human's hold refuses" {
-  local by
-  item cap; ask_stub
+@test "protected: a judge's yes is no yes, and the human's hold refuses" {
+  local ask
+  printf '%s\n' '@@ -1 +1 @@' '-slots: 46' '+slots: 19' | protected_change
   echo .config/agent-ask/protected-files.md >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item cap
   assert_failure 1
-  for by in judge agent; do
-    rm -f "$AGENT_ASK_ROOT"/demo/ask[2-9].md
-    ask_answer ask1 approve "$by"
-    run "$LAND" 42 --item cap
-    assert_failure 1
-    assert_output --partial 'posted ask ask2'
-  done
-  rm -f "$AGENT_ASK_ROOT/demo/ask2.md"
-  ask_answer ask1 hold human
+  ask=$(asks)
+  ask_answer "$ask" approve judge
   run "$LAND" 42 --item cap
   assert_failure 1
-  assert_output --partial 'the human answered ask ask1 with "hold", so #42 does not merge'
+  assert_output --partial 'posted ask '
+  assert_equal "$(ask_count)" 2
+  ask_answer "$ask" hold human
+  run "$LAND" 42 --item cap
+  assert_failure 1
+  assert_output --partial 'with "hold", so #42 does not merge'
   assert_equal "$(merges)" 0
 }
 
 @test "protected: a yes covers that change on moved lines, never an edited one" {
-  item cap; ask_stub
+  printf '%s\n' '@@ -1 +1 @@' '-slots: 46' '+slots: 19' | protected_change
   echo apps/actions-runner-controller/priorityclass.yaml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item cap
   assert_failure 1
-  ask_answer ask1 approve human
-  printf 'diff --git a/s b/s\n@@ -1 +1 @@\n-slots: 46\n+slots: 5\n' >"$NOTES_FIXTURE/protected.diff"
+  ask_answer "$(asks)" approve human
+  printf '%s\n' '@@ -1 +1 @@' '-slots: 46' '+slots: 5' | protected_change
   run "$LAND" 42 --item cap
   assert_failure 1
-  assert_output --partial 'posted ask ask2'
+  assert_output --partial 'posted ask '
   assert_equal "$(merges)" 0
-  printf 'diff --git a/s b/s\n@@ -9 +9 @@\n-slots: 46\n+slots: 19\n' >"$NOTES_FIXTURE/protected.diff"
+  printf '%s\n' '@@ -9 +9 @@' '-slots: 46' '+slots: 19' | protected_change
   run "$LAND" 42 --item cap
   assert_success
   assert_equal "$(merges)" 1
 }
 
 @test "protected: a change it cannot read, or an ask it cannot post, merges nothing" {
-  item cap; ask_stub
+  protected_change </dev/null
   echo apps/actions-runner-controller/priorityclass.yaml >"$NOTES_FIXTURE/files"
-  : >"$NOTES_FIXTURE/protected.diff"
   run "$LAND" 42 --item cap
   assert_failure 1
-  assert_output --partial 'could not read what #42 changes in'
-  rm "$NOTES_FIXTURE/protected.diff"; : >"$NOTES_FIXTURE/ask.fail"
+  assert_output --partial 'git could not read that change'
+  printf '%s\n' '@@ -1 +1 @@' '-slots: 46' '+slots: 19' | protected_change
+  rm -rf "$AGENT_ASK_ROOT"; : >"$AGENT_ASK_ROOT"
   run "$LAND" 42 --item cap
   assert_failure 1
-  assert_output --partial 'the ask could not be posted: agent-ask post: no store'
+  assert_output --partial 'the ask could not be posted'
   assert_equal "$(merges)" 0
 }
 

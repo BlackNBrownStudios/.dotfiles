@@ -237,10 +237,7 @@ archive) mkdir -p "$NOTES_FIXTURE/tree"; tar -C "$NOTES_FIXTURE/tree" -cf - . ;;
 # hunks.base, hunks.head: the `@@` lines of diff -U0 <mb> <base|HEAD> -- <file>, for every file; with
 # hunks.<base|head>.<file's basename> beside them, that file's own (nothing when absent: no readable
 # hunk, which counts as near). The call must carry the merge base, or the diff fails.
-# protected.diff: what protected_gate's `git diff --unified=0 <base>...HEAD -- <paths>` prints (one changed line when absent)
-diff) case "$*" in *' --unified=0 '*)
-  cat "$NOTES_FIXTURE/protected.diff" 2>/dev/null || printf 'diff --git a/s b/s\n@@ -1 +1 @@\n-slots: 46\n+slots: 19\n'; exit 0 ;; esac
-  case "$*" in *' -U0 '*)
+diff) case "$*" in *' -U0 '*)
   case "$*" in *' 5eedbase5eedbase '*) ;; *) exit 1 ;; esac
   k=base; case "$*" in *' HEAD -- '*) k=head ;; esac
   for f in "$NOTES_FIXTURE/hunks.$k.$(basename "${*: -1}")" "$NOTES_FIXTURE/hunks.$k"; do [ ! -f "$f" ] || { cat "$f"; break; }; done
