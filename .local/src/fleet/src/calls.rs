@@ -289,13 +289,23 @@ pub fn files(ledger: &str) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
         .map(|d| {
             d.flatten()
-                .filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with(base)))
+                .filter(|e| e.file_name().to_str().is_some_and(|n| rotation(n, base)))
                 .map(|e| e.path())
                 .collect()
         })
         .unwrap_or_default();
     files.sort();
     files
+}
+
+/// `base` itself or a rotation logrotate made of it (`.N`, `.N.gz`): a copy left beside it is not.
+fn rotation(name: &str, base: &str) -> bool {
+    let number = |r: &str| {
+        let n = r.strip_suffix(".gz").unwrap_or(r);
+        !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+    };
+    name.strip_prefix(base)
+        .is_some_and(|r| r.is_empty() || r.strip_prefix('.').is_some_and(number))
 }
 
 /// The text of the ledger at `ledger` and its rotations, and why it is not all of it when a file
@@ -321,12 +331,11 @@ pub fn model(call: &Value) -> &Value {
 }
 
 /// Who made each call of the ledger, and for what: `agent`, `harness`, `at`, `session_id`,
-/// `cost_usd` and `model`. A torn line is skipped.
-pub fn made(ledger: &str) -> Result<Vec<Value>, String> {
-    match text(ledger) {
-        (_, Some(why)) => Err(why),
-        (text, None) => Ok(text.lines().filter_map(json::parse).map(cut).collect()),
-    }
+/// `cost_usd` and `model`. A torn line is skipped. With them, why they are not all of them.
+pub fn made(ledger: &str) -> (Vec<Value>, Option<String>) {
+    let (text, why) = text(ledger);
+    let made = text.lines().filter_map(json::parse).map(cut).collect();
+    (made, why)
 }
 
 fn cut(call: Value) -> Value {
@@ -340,6 +349,14 @@ fn cut(call: Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rotation_is_numbered_and_a_copy_is_not_one() {
+        let base = "calls.jsonl";
+        let of = |n: &str| rotation(n, base);
+        assert!(of("calls.jsonl") && of("calls.jsonl.1") && of("calls.jsonl.12.gz"));
+        assert!(!of("calls.jsonl.bak") && !of("calls.jsonl~") && !of("calls.jsonl.gz"));
+    }
 
     #[test]
     fn a_reply_reads_as_each_harness_writes_it() {

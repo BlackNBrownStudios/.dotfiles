@@ -239,7 +239,7 @@ cmd_run_line_prs_jq() {
       . as $m | $idx[0] as $ix
       | ($gone | split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries) as $gn
       | ($m // {}) as $mm
-      | ($mm.entrypoint == "sdk-cli") as $runner | (if $runner then $agents[0][$row.session_id] else null end) as $call
+      | ($mm.entrypoint == "sdk-cli" or ($m == null and $row.prior_agent != null)) as $runner | (if $runner then $agents[0][$row.session_id] else null end) as $call
       | [ (($mm.prs // []) + ($row.prs // []) | unique)[] | select($gn[.repo] | not) | . as $p
           | ($ix[$p.repo][($p.number | tostring)] // {state: "UNKNOWN", merged_at: null, reverted: false})
           | {repo: $p.repo, number: $p.number, state, merged_at, reverted,

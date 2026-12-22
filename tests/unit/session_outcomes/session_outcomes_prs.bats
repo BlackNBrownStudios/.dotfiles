@@ -269,6 +269,13 @@ EOF2
   "$SUBJECT" run --all
   assert_equal "$(field d .agent)" dream
   assert_equal "$(field d .cost_usd)" 0.75
+  # and the transcript, which alone said it was a headless session
+  rm "$(jq -r 'select(.session_id == "sess-d") | .transcript' "$SO_SESSIONS/proj/sessions.jsonl")"
+  "$SUBJECT" run --all
+  assert_equal "$(field d .transcript)" false
+  assert_equal "$(field d .runner)" true
+  assert_equal "$(field d .agent)" dream
+  assert_equal "$(field d .cost_usd)" 0.75
 }
 
 @test "second run is NOOP and writes nothing" {

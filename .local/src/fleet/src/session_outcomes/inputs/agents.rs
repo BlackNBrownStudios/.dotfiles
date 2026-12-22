@@ -10,13 +10,13 @@ use crate::json::Value;
 use std::collections::BTreeMap;
 
 impl Inputs {
-    /// An unreadable ledger is said in the run's line, and the written rows still hold.
+    /// A ledger read in part is said in the run's line; what it did read and the written rows hold.
     pub(super) fn read_agents(&mut self) {
-        let made = calls::made(&self.ledger).unwrap_or_else(|why| {
-            let note = format!("call ledger unreadable: {why}");
+        let (made, why) = calls::made(&self.ledger);
+        if let Some(why) = why {
+            let note = format!("call ledger partly unreadable: {why}");
             self.notes.list.push(note);
-            vec![]
-        });
+        }
         self.agents = named(&self.due, &made);
     }
 }
@@ -24,21 +24,24 @@ impl Inputs {
 /// `{session_id: {agent, cost_usd}}` of the due sessions that are a runner's.
 fn named(due: &[Value], made: &[Value]) -> Value {
     let sid = |v: &Value| v.at("session_id").as_str().map(str::to_string);
+    // oldest first, so the newest call names the session: the rotations are not read in that order
+    let mut by_age: Vec<&Value> = made.iter().filter(|c| c.at("agent").truthy()).collect();
+    by_age.sort_by_key(|c| c.at("at").text());
     let mut priced: BTreeMap<String, (Value, Option<f64>)> = BTreeMap::new();
-    for (id, call) in made.iter().filter_map(|c| Some((sid(c)?, c))) {
-        if call.at("agent").truthy() {
-            let entry = priced.entry(id).or_insert((Value::Null, None));
-            entry.0 = call.at("agent").clone();
-            if let Some(usd) = call.at("cost_usd").as_f64() {
-                *entry.1.get_or_insert(0.0) += usd;
-            }
+    for (id, call) in by_age.into_iter().filter_map(|c| Some((sid(c)?, c))) {
+        let entry = priced.entry(id).or_insert((Value::Null, None));
+        entry.0 = call.at("agent").clone();
+        if let Some(usd) = call.at("cost_usd").as_f64() {
+            *entry.1.get_or_insert(0.0) += usd;
         }
     }
     let pairs = due.iter().filter_map(|row| {
         let id = sid(row)?;
         let held = (row.at("prior_agent").clone(), None);
         let (agent, usd) = priced.get(&id).cloned().unwrap_or(held);
-        let usd = usd.or(row.at("prior_cost_usd").as_f64());
+        // the larger: a rotation that aged out takes some of a session's calls with it
+        let both = [usd, row.at("prior_cost_usd").as_f64()];
+        let usd = both.into_iter().flatten().reduce(f64::max);
         let usd = usd.map_or(Value::Null, Value::Num);
         let call = Value::obj(vec![("agent", agent.clone()), ("cost_usd", usd)]);
         agent.truthy().then_some((id, call))
@@ -64,9 +67,9 @@ mod tests {
                {"session_id":"human"}"#,
         );
         let made = rows(
-            r#"{"session_id":"new","agent":"judge","cost_usd":0.5}
-               {"session_id":"new","agent":"judge","cost_usd":0.25}
-               {"session_id":"free","agent":"judge","cost_usd":null}
+            r#"{"session_id":"new","at":"2026-12-02","agent":"judge","cost_usd":0.5}
+               {"session_id":"new","at":"2026-12-01","agent":"older","cost_usd":0.25}
+               {"session_id":"free","agent":"judge","cost_usd":1}
                {"session_id":"other","agent":"judge","cost_usd":1}"#,
         );
         assert_eq!(

@@ -146,15 +146,17 @@ fn named_outcomes(c: &Call, items: &[Value], runners: Option<i64>) -> Result<Val
 }
 
 /// What the role split reads of the runners: since when, and the ledger's calls. A class split
-/// and one with no role have neither.
-fn runners(c: &Call, by: &str, now: i64, days: &Value) -> Result<(Option<i64>, Vec<Value>), Fail> {
+/// and one with no role have neither. A ledger read in part is counted, and said on stderr.
+fn runners(c: &Call, by: &str, now: i64, days: &Value) -> (Option<i64>, Vec<Value>) {
     let split = |w: &str| by.split(',').any(|b| b == w);
     if !split("role") || split("class") {
-        return Ok((None, Vec::new()));
+        return (None, Vec::new());
     }
-    let calls = calls::made(c.flag("--calls").unwrap_or(""))
-        .map_err(|e| Fail::Read(format!("models: the call ledger: {e}")))?;
-    Ok((Some(models::window_start(now, days)), calls))
+    let (calls, why) = calls::made(c.flag("--calls").unwrap_or(""));
+    if let Some(why) = why {
+        eprintln!("models: the call ledger is partial: {why}");
+    }
+    (Some(models::window_start(now, days)), calls)
 }
 
 fn json_op(c: &Call) -> Result<(), Fail> {
@@ -188,7 +190,7 @@ fn json_op(c: &Call) -> Result<(), Fail> {
     let items = cut_items(c)?;
     let by = c.flag("--by").unwrap_or("");
     let now: i64 = whole(c, "--now")?;
-    let (since, calls) = runners(c, by, now, &days)?;
+    let (since, calls) = runners(c, by, now, &days);
     let outcomes = named_outcomes(c, &items, since)?;
     let sessions = first_or_empty(c, "--sessions")?;
     let (lane_log, voids) = (
