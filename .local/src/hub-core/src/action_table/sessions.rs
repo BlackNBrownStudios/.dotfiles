@@ -174,15 +174,30 @@ fn ledger(args: &Args, ctx: &Ctx, verb: &str) -> Result<Vec<Step>, String> {
     Ok(vec![checked_step(&["fleet-sessions", verb, &sid, fact])])
 }
 
-fn park_cancel_ci(_: &Def, args: &Args, ctx: &Ctx) -> Result<Vec<Step>, String> {
+/// Plan the session action against the sessions as they are now, so the target and the account are
+/// checked against now and not the list on the page. `--why human` is the human's own park, which
+/// also takes a hand-started session, so a session's call loses it (ar-11240).
+pub(super) fn planned(action: Action, args: &Args, ctx: &Ctx) -> Result<Vec<Step>, String> {
     let snap = (ctx.gather)(ctx.runner);
     let mut steps = sa::plan(
-        Action::Park,
+        action,
         &args["target"],
-        None,
+        args.get("account").map(String::as_str),
         &snap.sessions(),
         &snap.accounts,
     )?;
+    if ctx.runner.as_session() {
+        for s in &mut steps {
+            if let Some(i) = s.argv.iter().position(|w| w == "--why") {
+                s.argv.drain(i..i + 2);
+            }
+        }
+    }
+    Ok(steps)
+}
+
+fn park_cancel_ci(_: &Def, args: &Args, ctx: &Ctx) -> Result<Vec<Step>, String> {
+    let mut steps = planned(Action::Park, args, ctx)?;
     steps
         .iter_mut()
         .find(|s| s.argv.first().is_some_and(|c| c == "claude-acct"))
@@ -439,6 +454,42 @@ mod tests {
         assert_eq!(
             ran,
             ["claude-acct park s1 --server lab --why human --cancel-ci"]
+        );
+    }
+
+    /// `Fake`, run as an agent session, as `kblab`'s commands are when a session calls it.
+    struct AsSession(Fake);
+
+    impl Runner for AsSession {
+        fn run(&self, argv: &[String]) -> Result<String, String> {
+            self.0.run(argv)
+        }
+
+        fn output(&self, argv: &[String]) -> Result<(i32, String), String> {
+            self.0.output(argv)
+        }
+
+        fn as_session(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_sessions_park_does_not_claim_to_be_the_humans() {
+        let f = AsSession(fake());
+        let ctx = Ctx {
+            gather,
+            ..Ctx::new(&f)
+        };
+        let target = args(&[("target", "lab/s1:1")]);
+        run(&find("park").unwrap(), &target, true, &ctx).unwrap();
+        run(&find("park-cancel-ci").unwrap(), &target, true, &ctx).unwrap();
+        assert_eq!(
+            f.0.ran.into_inner(),
+            [
+                "claude-acct park s1 --server lab",
+                "claude-acct park s1 --server lab --cancel-ci"
+            ]
         );
     }
 
