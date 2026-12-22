@@ -955,7 +955,7 @@ fn hub_cards_is_the_widget_document_over_every_card_in_homes_order() {
             .map(|c| c.tab.to_string()),
     );
     assert_eq!(ids, want);
-    // The queue read is in the document with the Home card's unit.
+    // The queue read is in the document with the Queue card's unit.
     let queue = v["sections"]
         .as_array()
         .unwrap()

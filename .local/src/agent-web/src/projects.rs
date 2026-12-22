@@ -27,7 +27,7 @@ use crate::cache::{self, off, within, ReadCache};
 use crate::sessions::TableQuery;
 use crate::{bad, ApiResult};
 
-/// The one kept `projects::gather`, which the tab and Home's Projects card both read: a minute,
+/// The one kept `projects::gather`, which the tab and the Overview's Projects card both read: a minute,
 /// Home's cadence, answered stale and refreshed behind like every kept read.
 pub static GATHERED: ReadCache<Projects, 60> = ReadCache::new("projects");
 

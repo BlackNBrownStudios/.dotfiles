@@ -44,7 +44,7 @@ pub(crate) struct Read {
     buckets: Vec<String>,
     errors: Vec<String>,
     /// The machines that did not answer the pass (`session_table::silent`): the table shows them
-    /// after `errors`, and Home's card names them.
+    /// after `errors`, and the Overview's card names them.
     pub(crate) silent: Vec<String>,
 }
 
