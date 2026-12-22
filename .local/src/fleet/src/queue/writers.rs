@@ -325,13 +325,13 @@ pub fn board_gates(w: &World, p: &Pending, held: bool, rows: &str) -> Result<Str
 /// other active items (a cycle), since none of these ever releases. An empty `own` skips the item checks.
 pub fn check_after(dir: &Path, slugs: &str, own: &str) -> Result<(), String> {
     // gate: aq-check-after
-    let own: Vec<String> = [own]
-        .iter()
-        .filter(|o| !o.is_empty())
-        .map(|o| o.to_string())
-        .collect();
+    check_add_after(dir, slugs, &waitpath::added(own, "", "", ""))
+}
+
+/// check_after for an add known by the names `own` (waitpath::added).
+pub fn check_add_after(dir: &Path, slugs: &str, own: &[String]) -> Result<(), String> {
     for s in slugs.split_whitespace() {
-        check_wait(dir, s, &own, false, || waitpath::item_cycle(dir, s, &own))?;
+        check_wait(dir, s, own, false, || waitpath::item_cycle(dir, s, own))?;
     }
     Ok(())
 }

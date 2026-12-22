@@ -23,7 +23,7 @@ use super::storyfile::{self, Filing};
 use super::storyops::{file_with, row_owner, Unread};
 use super::storyprio::{self, Names};
 use super::takes::{self, Refusal};
-use super::{admission, admit, brief, hold, owners, store, story, tags, writers};
+use super::{admission, admit, brief, hold, owners, store, story, tags, waitpath, writers};
 use crate::call::Call;
 use crate::clock;
 use agent_core::admission::Table;
@@ -344,7 +344,9 @@ impl Add<'_> {
             let rc = self.board_hold(lock)?;
             return exit(rc);
         }
-        if let Err(e) = writers::check_after(self.dir, &self.after, &self.r.slug) {
+        let takes = format!("{} {}", self.f("--takes"), self.f("--item-takes"));
+        let own = waitpath::added(&self.r.slug, self.f("--row"), &self.from, &takes);
+        if let Err(e) = writers::check_add_after(self.dir, &self.after, &own) {
             return die(&e);
         }
         if self.running() && !self.carea.is_empty() {

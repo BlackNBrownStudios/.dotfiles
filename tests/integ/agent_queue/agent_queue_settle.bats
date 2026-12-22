@@ -651,12 +651,14 @@ tags: validate" --project game --from shepherd "validate a"
   [ "$(grep -c . <<<"$a")" = 1 ]
   id="$(basename "$a" .md)"
   [ "$(field "$(item queued wn)" hold_ask)" = "$id" ]
+  # A hold that dies after the ask was posted is not what its answer releases.
+  "$AQ" set wn tags=ask:gone1
   env -u AGENT_CALLER_FAKE "$SANDBOX/bin/agent-ask" answer "$id" release >/dev/null
   run "$AQ" settle-after wn "$id"
   assert_success
   assert_output --partial "released wn off dead after/gm-70"
   [ -z "$(field "$(item queued wn)" after)" ]
-  [ -z "$("$AQ" show wn --json | jq -r '.hold // ""')" ]
+  [ "$(field "$(item queued wn)" tags)" = ask:gone1 ]
 }
 
 # 2026-12-02: f984-once-harm-p3 and bnb-99 sat queued behind cancelled asks, which held them for good and nothing

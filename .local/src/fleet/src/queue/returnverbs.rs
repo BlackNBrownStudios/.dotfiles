@@ -143,8 +143,10 @@ fn named_gates(s: &Setting, w: &World, a: &ReturnArgs) -> Result<String, i32> {
     };
     let f = f.map_or(String::new(), |f| f.display().to_string());
     let (own, prof) = (hold::item_row(&f), hold::head(&f, "profile"));
-    let names = waitpath::names(&f);
     let own_id = own.split_once(':').map_or("", |(_, id)| id);
+    // The return lets go of the rows it takes, so a wait on one of those is no cycle.
+    let mut names = waitpath::names(&f);
+    names.retain(|n| n == own_id || n == slug);
     let mut out: Vec<String> = Vec::new();
     for g in &a.gates {
         let t = g.strip_prefix('#').unwrap_or(g);

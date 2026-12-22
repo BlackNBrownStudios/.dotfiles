@@ -228,6 +228,10 @@ load 'common'
   run "$AQ" return w --why "back" --gate after/lv-61
   assert_failure
   assert_output --partial "cannot return w behind after/lv-61: it closes a cycle (lv-3 -> lv-61 -> lv-60 -> w)"
+  # An add that takes the row w waits on cannot wait on w.
+  run "$AQ" add --project level --slug taker --takes lv-50 --after w "feat(menu): taker"
+  assert_failure
+  assert_output --partial "--after w: taker would wait in a cycle (taker -> w -> lv-50)"
   [ "$(field "$(item queued w)" after)" = lv-50 ]
   # Back on the board, its row waits on the same row.
   "$AQ" set other after= >/dev/null

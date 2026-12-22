@@ -1,6 +1,7 @@
 //! Whether a wait would close a cycle: the one walk, for an item's `after:` (writers.rs) and for a row's
 //! `after/` gate (returnverbs.rs, returnchain.rs). It follows what each item and board row waits on: an active
-//! item's `after:`, by its slug or by a row it works, and an open row's `after/` gates. A wait on an item can
+//! item's `after:`, by its slug or by a row it works, a queued item's taken rows, whose gates hold it too
+//! (Eval::taken_wait), and an open row's `after/` gates. A wait on an item can
 //! lead through the board and back, so neither half alone proves there is no cycle (ar-10810).
 
 use super::board::{self, NOTES};
@@ -26,7 +27,20 @@ pub(crate) fn cycle(dir: &Path, profile: &str, from: &str, own: &[String]) -> Op
     over(dir, from, own, |ids| board::open_waits(NOTES, profile, ids))
 }
 
-/// cycle through the active items alone, for an item not added yet: no row can wait on it.
+/// names for an add of `slug`, whose file is not written yet: an item can already wait on the row it works
+/// (`row`, or `from: board:`) or on one of the rows it `takes`.
+pub(crate) fn added(slug: &str, row: &str, from: &str, takes: &str) -> Vec<String> {
+    let from = from.strip_prefix("board:").unwrap_or("");
+    let rows = takes.split([' ', ',']).chain([row, from]);
+    let ids = rows.map(|r| r.rsplit(':').next().unwrap_or(""));
+    std::iter::once(slug)
+        .chain(ids)
+        .filter(|n| !n.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+/// cycle through the active items alone, for an item not added yet: no row waits on it by its slug.
 pub(crate) fn item_cycle(dir: &Path, from: &str, own: &[String]) -> Option<String> {
     over(dir, from, own, |_| HashMap::new())
 }
@@ -58,9 +72,16 @@ fn over(
             };
             for it in items.iter().filter(named) {
                 let after = it.after.split_whitespace().filter(waits);
+                let takes = match it.state.as_str() {
+                    "queued" => it.takes.as_str(),
+                    _ => "",
+                };
+                let takes = takes
+                    .split_whitespace()
+                    .filter_map(|t| t.rsplit(':').next());
                 on.entry(s.clone())
                     .or_default()
-                    .extend(after.map(String::from));
+                    .extend(after.chain(takes).map(String::from));
             }
         }
         on
@@ -96,6 +117,8 @@ mod tests {
         // Two items work lv-5: the second one's wait counts too.
         item(&s, "r4", "row: lv:lv-5\n");
         item(&s, "r5", "row: lv:lv-6\ntakes: lv:lv-5\nafter: r2\n");
+        // A queued item waits on the gates of a row it takes.
+        item(&s, "r6", "row: lv:lv-7\ntakes: lv:lv-60\n");
         let on = |ids: &[String]| {
             let all = [("lv-50", "lv-51"), ("lv-51", "lv-1"), ("lv-60", "lv-4")];
             all.iter()
@@ -115,6 +138,10 @@ mod tests {
                 "lv-60",
                 Some("lv-1 -> lv-60 -> lv-4 -> lv-50 -> lv-51 -> lv-1"),
             ),
+            (
+                "r6",
+                Some("lv-1 -> r6 -> lv-60 -> lv-4 -> lv-50 -> lv-51 -> lv-1"),
+            ),
             ("r4", None),
             ("gone", None),
         ] {
@@ -122,6 +149,16 @@ mod tests {
         }
         assert_eq!(over(&s.0, "lv-1", &own(&["r2", "lv-3"]), on), None);
         assert_eq!(item_cycle(&s.0, "r3", &r1), None, "no board, no path");
+        // An add that will take the row r3 waits on closes a cycle, by --takes, --row or --from alike.
+        for add in [
+            added("n", "", "", "lv:lv-49,lv-50"),
+            added("n", "lv:lv-50", "", ""),
+            added("n", "", "board:lv:lv-50", ""),
+        ] {
+            let path = item_cycle(&s.0, "r3", &add);
+            assert_eq!(path.as_deref(), Some("n -> r3 -> lv-50"), "{add:?}");
+        }
+        assert_eq!(item_cycle(&s.0, "r3", &added("n", "", "human", "")), None);
     }
 
     #[test]

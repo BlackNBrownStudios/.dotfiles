@@ -745,6 +745,16 @@ impl Settle<'_> {
         }
     }
 
+    /// The hold the release option of the ask `aid` names (dead_post): `take <hold> off <slug>, ...`.
+    fn asked(&self, aid: &str, slug: &str) -> Option<String> {
+        let ask = asks::read(&self.w.asks, aid)?;
+        let notes = ask.get("option_notes").to_string();
+        let (hold, _) = notes
+            .strip_prefix("take ")?
+            .split_once(&format!(" off {slug},"))?;
+        Some(hold.to_string())
+    }
+
     /// dead_ask_answer: act on the answered ask `aid` about the queued `slug` held on the dead ask `da`: release
     /// takes that hold off the item (without), drop closes the chain and its rows (the cancel guard reads the ask). An
     /// answer that picks neither is said on the ask's resume and leaves them.
@@ -757,19 +767,18 @@ impl Settle<'_> {
                     return Ok(0);
                 };
                 let f = Path::new(&d.items[0].1);
-                let (key, left) = without(f, &d.da);
+                // The hold the ask named: another can have died since it was posted.
+                let hold = self.asked(aid, slug).unwrap_or(d.da);
+                let (key, left) = without(f, &hold);
                 // The stamp goes with the tag: left, it would read as answered release for the next dead ask: tag too.
                 set_header(f, &[(key, &left), ("hold_ask", "")])?;
                 item_set(
                     self.s,
                     f,
-                    &format!(
-                        "{key} without {}, hold_ask cleared: ask {aid} answered release",
-                        d.da
-                    ),
+                    &format!("{key} without {hold}, hold_ask cleared: ask {aid} answered release"),
                 );
                 drop(lock);
-                println!("released {slug} off dead {} (ask {aid})", d.da);
+                println!("released {slug} off dead {hold} (ask {aid})");
                 Ok(0)
             }
             "drop" => Ok(self.return_dead(slug, aid, true)),
