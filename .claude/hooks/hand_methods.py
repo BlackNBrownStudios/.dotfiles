@@ -12,6 +12,7 @@ frontmatter, so the process and the forms it retires have one home:
           where: unity-core-playground         # optional regex over the working directory
           unless: 'cd [^;&|]*asset-library'    # optional regex over the command as code
           unless_live: dead-queue-ref          # optional: a LIVE_CHECKS name, run by the guard only
+          inline: true                         # optional: match also reads each payload in its place
           why: a bare -batchmode skips the hold and the run slots
 
 A row denies. One that names a `setting` is skipped while the registry key hook.<setting>.MODE is
@@ -37,6 +38,9 @@ The command is matched as code the way block-poll.py parses it (it owns that par
 bodies dropped, quoted text blanked, `sh -c`/`eval`/`ssh` payloads kept. A row also reads a second
 parse that leaves each quoted plain word bare (the shell passes it bare), so a quoted kill target is
 seen; the blanked parse stays, so no row loses a match. A grep for the pattern is not the pattern.
+A payload is a text of its own, so a row cannot tell which command ran it; one with `inline: true`
+is also matched on the command with each payload in its place, between \\x02 and \\x03
+(`kubectl exec p -- sh -c \\x02python x\\x03`).
 
 The rows are read from every deployed SKILL.md (CLAUDE_SKILLS, default ~/.claude/skills) and
 cached in ~/.cache/claude-hooks/replaces-<root hash>.json, rebuilt when any SKILL.md or this file changes; this module is
@@ -162,7 +166,9 @@ def row_problems(row):
     if "setting" in row:
         if not isinstance(row["setting"], str) or not re.fullmatch(r"[a-z][a-z0-9-]*", row["setting"]):
             out.append("replaces setting must be a lowercase name such as test-suite")
-    unknown = set(row) - {"match", "use", "where", "unless", "unless_live", "why", "setting"}
+    if "inline" in row and row["inline"] is not True:
+        out.append("replaces inline must be true, or left out")
+    unknown = set(row) - {"match", "use", "where", "unless", "unless_live", "inline", "why", "setting"}
     if unknown:
         out.append(f"replaces row has unknown keys: {', '.join(sorted(unknown))}")
     return out
@@ -241,25 +247,26 @@ def load_rules(root=None):
 _BP = None
 
 
-def _parse(cmd, keep_words):
+def _parse(cmd, keep_words, inline=False):
     """block-poll's strict parse of cmd plus each $(...) or backtick body in it."""
-    texts = _BP.code_texts(cmd, True, keep_words)
+    texts = _BP.code_texts(cmd, True, keep_words, inline)
     # Inside single quotes `...` and $(...) are literal (a commit message, a PR body), so only
     # substitutions outside them run. Single-quoted spans are blanked to find the bodies, and the
     # bodies are cut from the original, so a quoted word inside one is still there to read.
     blanked = re.sub(r"'[^']*'", lambda m: "'" + " " * (len(m.group()) - 2) + "'", cmd)
     for m in re.finditer(r"\$\(([^()]*)\)|`([^`]*)`", blanked):
         g = 1 if m.group(1) is not None else 2
-        texts += _BP.code_texts(cmd[m.start(g):m.end(g)], True, keep_words)
+        texts += _BP.code_texts(cmd[m.start(g):m.end(g)], True, keep_words, inline)
     return texts
 
 
-def code_texts(cmd, keep_words=False):
+def code_texts(cmd, keep_words=False, inline=False):
     """The command as code, block-poll's strict parse plus each $(...) body.
 
     keep_words=True adds the same parse with each quoted plain word left bare (a quoted kill
     target is that word to the shell). The blanked parse stays too: rows written around its
     ` Q ` (a quoted gh api endpoint, FILES='x.bats') keep matching, so this only adds matches.
+    inline=True returns only the parse with each payload in its place, for a row's `inline`.
     """
     global _BP
     if _BP is None:
@@ -267,6 +274,8 @@ def code_texts(cmd, keep_words=False):
     cmd = _BP.strip_heredocs(cmd)
     # A backslash-newline outside quotes is one command line to the shell, and so to a row.
     cmd = cmd.replace("\\\n", " ")
+    if inline:
+        return _parse(cmd, keep_words, True)
     texts = _parse(cmd, False)
     if keep_words:
         texts += [t for t in _parse(cmd, True) if t not in texts]
@@ -282,11 +291,12 @@ def matches(cmd, cwd, rules, live=False):
     if not rules or not cmd:
         return []
     texts = code_texts(cmd, True)
+    inlined = code_texts(cmd, True, True) if any(r.get("inline") for r in rules) else []
     hit = []
     for r in rules:
         if r["_where"] and not r["_where"].search(cwd or ""):
             continue
-        if not any(r["_match"].search(t) for t in texts):
+        if not any(r["_match"].search(t) for t in texts + (inlined if r.get("inline") else [])):
             continue
         if r["_unless"] and any(r["_unless"].search(t) for t in texts):
             continue
