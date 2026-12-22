@@ -184,15 +184,18 @@ vague_setup() {
   assert_success
   [ "$(record dropped)" = "$records" ] || fail "settled lines were tried again: $(record dropped)"
   outbox '- [ ] do the stuff\n'
-  sheet '' ''
-  answer '{"n": 1, "action": "skip", "class": "vague", "why": "no verb or object"}'
+  sheet '- the thing with the other thing\n' ''
+  answer '{"n": 1, "action": "skip", "class": "vague", "why": "no verb or object"}' \
+    '{"n": 2, "action": "skip", "class": "vague", "why": "nothing to act on"}'
   run "$TRIAGE"
   assert_success
   [ "$(the_ask | wc -l)" = 2 ] || fail "the retyped line was not put to the person anew: $(record dropped)"
-  # the line is the new ask's: the expired one must not drop it
+  # the lines are the new ask's: the expired one must not drop them
   run "$TRIAGE"
   assert_success
   notes outbox list | grep -q 'do the stuff' || fail "the retyped line was dropped: $(record dropped)"
+  run inbox
+  assert_output --partial 'the thing with the other thing'
 }
 
 @test "vague: an expired line the person ticked, or typed twice, is dropped by its whole line" {
