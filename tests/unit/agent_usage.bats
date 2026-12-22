@@ -957,15 +957,11 @@ turn() {
   assert_line --regexp '^unreadable: no CC_PROM_URL'
 }
 
-@test "export check: a failed live read (agent-core missing its live verbs) exits 2 unreadable, never 'no queue session'" {
-  qproc 101 aaa-1 7200 ar-1
-  # A copy of agent-usage's bash entry beside an agent-core that predates the live verbs (it exits 64 on an unknown group).
-  mkdir -p "$SANDBOX/old/bin" "$SANDBOX/old/src/agent-usage"
-  cp "$REPO_ROOT/.local/src/agent-usage/agent-usage" "$SANDBOX/old/src/agent-usage/agent-usage"; ln -s "$REPO_ROOT/.local/lib" "$SANDBOX/old/lib"
-  printf '#!/usr/bin/env bash\necho "unknown group live" >&2; exit 64\n' > "$SANDBOX/old/bin/agent-core"; chmod +x "$SANDBOX/old/bin/agent-core"
-  AGENT_USAGE_PROC="$SANDBOX/proc" run "$SANDBOX/old/src/agent-usage/agent-usage" export check
+@test "export check: an unlistable live registry exits 2 unreadable, never 'no queue session'" {
+  printf 'not a directory\n' > "$SANDBOX/not-a-home"
+  HOME="$SANDBOX/not-a-home" AGENT_USAGE_PROC="$SANDBOX/proc" run "$AU" export check
   assert_failure 2
-  assert_line 'unreadable: agent-core live files failed (rc 64), so the running sessions are unknown'
+  assert_line --regexp '^unreadable: live session read failed .*so the running sessions are unknown$'
   refute_output --partial 'no queue session'
 }
 

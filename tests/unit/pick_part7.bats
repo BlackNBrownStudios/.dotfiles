@@ -11,7 +11,7 @@ load 'pick'
 .local/src/fleet/src/ask/due.rs|.local/bin/agent-ask .local/bin/agent-core .local/bin/agentctl-session-outcomes .local/bin/fleet-bench .local/bin/fleet-dispatch .local/bin/fleet-sessions .local/bin/fleet-shepherd
 .local/src/fleet/src/bin/agent-ask.rs|.local/bin/agent-ask
 .local/src/fleet/src/acct/core.rs|.local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-sessions .local/bin/fleet-shepherd
-.local/src/fleet/src/forge.rs|.local/bin/agent-land .local/bin/fleet-bench .local/bin/fleet-forge .local/bin/fleet-sessions
+.local/src/fleet/src/forge.rs|.local/bin/agent-land .local/bin/agentctl-session-outcomes .local/bin/fleet-bench .local/bin/fleet-dispatch .local/bin/fleet-forge .local/bin/fleet-sessions
 .local/src/fleet/src/dispatch/cli.rs|.local/bin/agentctl-session-outcomes .local/bin/fleet-dispatch
 EOF2
 }

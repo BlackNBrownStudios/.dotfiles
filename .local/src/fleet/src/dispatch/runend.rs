@@ -299,7 +299,7 @@ pub fn record_end_verb(args: &[String]) -> i32 {
         return 2;
     };
     match end_of_words("item-end", &args[1..]) {
-        Ok(Some(why)) => sys::quiet(&["agent-queue", "set", slug, &format!("end_reason={why}")]),
+        Ok(Some(why)) => sys::queue_quiet(sys::queue(&["set", slug, &format!("end_reason={why}")])),
         Ok(None) => 0,
         Err(code) => code,
     }
