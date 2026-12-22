@@ -33,20 +33,10 @@ fn settle_hold_op(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
-/// What a worker's own clone says of an item.
-#[derive(Clone, Debug, PartialEq)]
-enum Copy {
-    Item(Value),
-    /// The worker answered: its clone holds no such item.
-    Missing,
-    /// It did not answer, or its build could not.
-    Silent,
-}
-
-/// `agent-queue show` on the worker, whose clone only a program there can read. Exit 1 is
-/// agent-queue's own (no such item); any other failure (255 ssh, 124 past the bound, 127 or 3 a
-/// worker with no build) is no answer.
-fn worker_copy(host: &str, slug: &str) -> Copy {
+/// `agent-queue show` on the worker, whose clone only a program there can read; None when it did not
+/// answer. Every failure is that, exit 1 too: agent-queue gives it for an item its clone lacks and for
+/// a store it could not read alike.
+fn worker_copy(host: &str, slug: &str) -> Option<Value> {
     let bin = crate::hosts::host_run();
     let words = [
         &*bin,
@@ -59,11 +49,10 @@ fn worker_copy(host: &str, slug: &str) -> Copy {
         "--json",
     ];
     let r = sys::read(&words, None);
-    match r.code {
-        0 => json::parse(&r.out).map_or(Copy::Silent, Copy::Item),
-        1 => Copy::Missing,
-        _ => Copy::Silent,
+    if !r.ok() {
+        return None;
     }
+    json::parse(&r.out)
 }
 
 /// The state this run left `running` for in its worker's copy, None when the copy shows no such
@@ -91,7 +80,7 @@ fn hold(
     hours: &str,
     me: &str,
     stuck: &str,
-    read: impl Fn(&str, &str) -> Copy,
+    read: impl Fn(&str, &str) -> Option<Value>,
 ) -> Option<(String, String)> {
     let [slug, host, pr] = ["slug", "host", "pr"].map(|k| key_text(it, k));
     // A repo gh does not know: kblack0610/asset-library-hd#4 logged on every pass, 2026-11-16 to 11-18.
@@ -115,9 +104,8 @@ fn hold(
     };
     let title = format!("queue item {slug} left running in its worker's clone ({run}) but that move has not reached origin in {hours}h; sync that worker's store, then retry or close the item");
     let says = match read(&host, &slug) {
-        Copy::Item(copy) => format!("says {}, not running", moved(it, &copy)?),
-        Copy::Missing => return None,
-        Copy::Silent => {
+        Some(copy) => format!("says {}, not running", moved(it, &copy)?),
+        None => {
             let held = stuck.lines().nth(1)?.strip_prefix("chore(review): ")?;
             (held == title).then(|| "said so before and does not answer now".to_string())?
         }
@@ -140,7 +128,12 @@ mod tests {
     }
 
     /// hold() of `it` on the machine `me`, its worker's clone answering `copy`.
-    fn held(it: &str, pr_state: &str, stuck: &str, copy: Copy) -> Option<(String, String)> {
+    fn held(
+        it: &str,
+        pr_state: &str,
+        stuck: &str,
+        copy: Option<Value>,
+    ) -> Option<(String, String)> {
         hold(&j(it), pr_state, "24", "me", stuck, |h, s| {
             assert_eq!((h, s), ("w1", "a"));
             copy.clone()
@@ -149,12 +142,12 @@ mod tests {
 
     #[test]
     fn a_move_this_run_made_on_its_worker_holds_the_item() {
-        let queued = Copy::Item(j(r#"{"state":"queued","requeued":"2026-12-18T11:00:00Z"}"#));
+        let queued = Some(j(r#"{"state":"queued","requeued":"2026-12-18T11:00:00Z"}"#));
         let (log, title) = held(RUN, "", "", queued.clone()).unwrap();
         assert_eq!(log, " for the next pass: its worker's clone says queued, not running, and that move is not on origin yet (w1, run started 2026-12-18T10:00:00Z)");
         assert!(title.starts_with("queue item a left running in its worker's clone (w1"));
         let done = r#"{"state":"done","started":"2026-12-18T10:00:00Z"}"#;
-        assert!(held(RUN, "", "", Copy::Item(j(done))).is_some());
+        assert!(held(RUN, "", "", Some(j(done))).is_some());
         let closed = RUN.replace("\"host\"", "\"pr\":\"o/r#1\",\"host\"");
         assert!(held(&closed, "CLOSED", "", queued.clone()).is_some());
         // NEGATIVE CONTROL: an open or merged PR, or a report, is no failed close: its worker is not asked.
@@ -170,7 +163,7 @@ mod tests {
     }
 
     #[test]
-    fn a_copy_that_is_running_missing_or_from_before_this_run_is_no_move() {
+    fn a_copy_that_is_running_or_from_before_this_run_is_no_move() {
         for copy in [
             r#"{"state":"running","started":"2026-12-18T10:00:00Z"}"#,
             r#"{"state":"queued"}"#,
@@ -178,22 +171,21 @@ mod tests {
             r#"{"state":"done","started":"2026-12-17T10:00:00Z"}"#,
             "{}",
         ] {
-            assert_eq!(held(RUN, "", "", Copy::Item(j(copy))), None, "{copy}");
+            assert_eq!(held(RUN, "", "", Some(j(copy))), None, "{copy}");
         }
-        assert_eq!(held(RUN, "", "", Copy::Missing), None);
     }
 
     #[test]
     fn a_silent_worker_keeps_only_the_hold_of_this_run() {
-        let queued = Copy::Item(j(r#"{"state":"queued","requeued":"2026-12-18T11:00:00Z"}"#));
+        let queued = Some(j(r#"{"state":"queued","requeued":"2026-12-18T11:00:00Z"}"#));
         let (_, title) = held(RUN, "", "", queued).unwrap();
         let marker = format!("1797900000 0\nchore(review): {title}\n");
-        let (_, again) = held(RUN, "", &marker, Copy::Silent).unwrap();
+        let (_, again) = held(RUN, "", &marker, None).unwrap();
         assert_eq!(again, title); // the same wait, so reap_stuck keeps its first epoch
                                   // NEGATIVE CONTROL: no hold, or one of an earlier run, settles as before.
-        assert_eq!(held(RUN, "", "", Copy::Silent), None);
+        assert_eq!(held(RUN, "", "", None), None);
         let later = RUN.replace("18T10", "19T10");
-        assert_eq!(held(&later, "", &marker, Copy::Silent), None);
+        assert_eq!(held(&later, "", &marker, None), None);
     }
 
     #[test]
