@@ -163,6 +163,21 @@ pub(super) fn reaped(cmd: &mut Command, pr: &Pr) {
     }
 }
 
+/// CMD's output with INPUT on its stdin. A program that exits before it reads its input (gh on a 403)
+/// breaks the pipe: its own exit and stderr are the answer then, not the write's error.
+fn fed(cmd: &mut Command, input: &[u8]) -> std::io::Result<std::process::Output> {
+    let mut child = fleet_base::spawn(cmd.stdin(Stdio::piped()))?;
+    let wrote = child
+        .stdin
+        .take()
+        .map_or(Ok(()), |mut w| w.write_all(input));
+    let out = child.wait_with_output()?;
+    match wrote {
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => Err(e),
+        _ => Ok(out),
+    }
+}
+
 /// gh, its stdout on success (a warning on stderr is dropped, as bash's gh wrapper did), else what
 /// it printed. From a reaped cwd it runs from /, with the PR's repo in GH_REPO unless one is set.
 pub(super) fn gh(args: &[String], input: Option<&[u8]>, pr: &Pr) -> Result<Vec<u8>, GhFail> {
@@ -171,12 +186,7 @@ pub(super) fn gh(args: &[String], input: Option<&[u8]>, pr: &Pr) -> Result<Vec<u
     reaped(&mut cmd, pr);
     let out = match input {
         None => fleet_base::output(cmd.stdin(Stdio::null())),
-        Some(b) => fleet_base::spawn(cmd.stdin(Stdio::piped())).and_then(|mut child| {
-            if let Some(mut w) = child.stdin.take() {
-                w.write_all(b)?;
-            }
-            child.wait_with_output()
-        }),
+        Some(b) => fed(&mut cmd, b),
     };
     match out {
         Ok(o) if o.status.success() => Ok(o.stdout),
@@ -871,6 +881,18 @@ mod tests {
 
     fn v(s: &str) -> Value {
         json::parse(s).unwrap()
+    }
+
+    #[test]
+    fn a_program_that_exits_before_its_input_gives_its_own_error() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "echo 'HTTP 403' >&2; exit 1"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        // More than a pipe holds, so the write always meets the closed end.
+        let out = fed(&mut cmd, &vec![b'x'; 4 << 20]).unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        assert_eq!(String::from_utf8_lossy(&out.stderr), "HTTP 403\n");
     }
 
     #[test]
