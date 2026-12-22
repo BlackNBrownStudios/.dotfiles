@@ -312,78 +312,6 @@ rules_enforcer() {
   if [ $? = 0 ]; then echo ok; else echo dead; fi
 }
 
-# rules_src_tip <top> -> the ref a checkout's tracked sources are read at, empty for its working tree: the
-# HEAD of origin, or of the repo's one remote when it has no origin (home-config's only remote on a worker
-# is forgejo, so forgejo/HEAD); origin wins when it exists, even with no HEAD. The default branch's tip, never the checked-out branch's upstream, so text
-# committed here and not yet merged reads stale (ar-6241). A remote with no HEAD, or several remotes and
-# no origin, says so on stderr and gives the working tree.
-rules_src_tip() {
-  local top=$1 remotes remote=origin
-  remotes=$(git -C "$top" remote) || return 0
-  [ -n "$remotes" ] || return 0
-  if ! grep -qx origin <<<"$remotes"; then
-    # No wc -l: BSD wc pads its count, so the mac-mini would read one remote as several.
-    [[ $remotes != *$'\n'* ]] || { echo "fleet-bench rules: $top has the remotes ${remotes//$'\n'/, } and none is origin, so its working tree is read" >&2; return 0; }
-    remote=$remotes
-  fi
-  if git -C "$top" rev-parse -q --verify "refs/remotes/$remote/HEAD" >/dev/null; then echo "$remote/HEAD"
-  else echo "fleet-bench rules: $top has $remote but no $remote/HEAD, so its working tree is read; git -C $top remote set-head $remote -a fixes it" >&2
-  fi
-}
-
-# rules_src_path <path> -> where <path> leads once a directory on the way is gone, which readlink -f does
-# not say (and readlink -m is GNU only): a stow link is followed into its checkout. Nothing for a relative
-# path or a link loop.
-rules_src_path() {
-  local p=$1 tail= to hops=40
-  [[ $p == /* ]] || return 0
-  while [ ! -e "$p" ]; do
-    if [ -L "$p" ]; then
-      ((hops--)) && to=$(readlink -- "$p") || return 0
-      [[ $to == /* ]] || to=${p%/*}/$to
-      p=$to
-    else
-      tail=/${p##*/}$tail p=${p%/*}
-    fi
-  done
-  p=$(readlink -f -- "${p:-/}") || return 0
-  printf '%s\n' "${p%/}$tail"
-}
-
-# rules_source <path> <dir> -> REPLY: the file whose text is <path>'s rule text, empty when there is
-# none (the source is absent, or a directory); REPLY, not stdout, so RULES_SRC_REF outlives the call.
-# A file tracked in a git checkout is its tip's copy (rules_src_tip), written under <dir>: an empty
-# file when the tip does not have it (gone from the remote, or committed here and not yet merged),
-# so its anchors read stale until it is. rc 1 when that copy cannot be written. An untracked or
-# ignored file, or one outside a checkout, is itself, and so is any file of a repo with no tip, as
-# project-stage-check reads one (stages.md). One deleted from a checkout here is the empty file too,
-# so its row reads stale: only a source with no checkout is absent. The caller declares RULES_SRC_REF
-# (repo -> ref).
-rules_source() {
-  local real dir top rel ref type=
-  REPLY=
-  # A deletion can take the directory with it, and readlink -f then fails.
-  real=$(readlink -f -- "$1" 2>/dev/null) || real=$(rules_src_path "$1")
-  [ -n "$real" ] && [ ! -d "$real" ] || return 0
-  dir=${real%/*}
-  until [ -d "${dir:-/}" ]; do dir=${dir%/*}; done
-  if top=$(git -C "${dir:-/}" rev-parse --show-toplevel 2>/dev/null) && [ -n "$top" ]; then
-    [ -n "${RULES_SRC_REF[$top]+x}" ] || RULES_SRC_REF[$top]=$(rules_src_tip "$top")
-    ref=${RULES_SRC_REF[$top]} rel=${real#"$top"/}
-    [ -z "$ref" ] || type=$(git -C "$top" cat-file -t "$ref:$rel" 2>/dev/null)
-    # Deleted: gone from disk, and either the repo's history knows it or its directory is here and it is not
-    # ignored. Else it was never this checkout's: a per-machine file, or a nested checkout not cloned.
-    if { [ -n "$ref" ] && { [ "$type" = blob ] || git -C "$top" ls-files --error-unmatch -- "$rel" >/dev/null 2>&1; }; } \
-      || { [ ! -e "$real" ] && { { [ -d "${real%/*}" ] && ! git -C "$top" check-ignore -q -- "$rel"; } \
-        || [ -n "$(git -C "$top" log -1 --format=%h "${ref:-HEAD}" -- "$rel" 2>/dev/null)" ]; }; }; then
-      REPLY=$(mktemp "$2/src.XXXXXX") || { REPLY=; return 1; }
-      [ "$type" != blob ] || git -C "$top" cat-file blob "$ref:$rel" > "$REPLY" || { REPLY=; return 1; }
-      return 0
-    fi
-  fi
-  [ ! -f "$real" ] || REPLY=$real
-}
-
 # rules_shared_heads -> each plain command that heads two or more measures' pipelines (`<head> | <filter>`), one a line.
 # 13 hook rows each ran the same 3 to 9 s `agentctl-session-outcomes worst --by hook`, and the Stack read took 105 s (ar-7784).
 rules_shared_heads() {
@@ -427,22 +355,14 @@ rules_measure() {
 # left a dead probe on every machine without the checkout (ar-10318).
 rules_states() {
   [ -s "$RULES_REGISTER" ] || { echo '[]'; return 0; }
-  local src anchor cmd enf value anchored limited err enforcer why rc text srcs shared_read=
-  local -A RULES_SRC_REF=() texts=() shared=() heads=()
+  local cmd enf value anchored limited err enforcer why rc srcs shared_read= anchors i=0
+  local -A shared=() heads=()
   err=$(scratch_mktemp) || return 1
   srcs=$(scratch_mktemp -d) || { rm -f "$err"; return 1; }
-  while IFS=$'\x1f' read -r src anchor cmd enf; do
-    src="${src/#\~/$HOME}"
-    # Keyed with a leading @, so a row with no source is a key too.
-    if [ -z "${texts[@$src]+x}" ]; then
-      rules_source "$src" "$srcs" || { echo "fleet-bench rules: cannot copy $src from its origin tip" >&2; exit 1; }
-      texts[@$src]=$REPLY
-    fi
-    text=${texts[@$src]}
-    if [ -z "$text" ]; then anchored=null
-    elif grep -qF -- "$anchor" "$text"; then anchored=true
-    else anchored=false
-    fi
+  anchors=$(bench_store rules-anchored --register "$RULES_REGISTER") || { rm -rf "$err" "$srcs"; return 1; }
+  mapfile -t anchors <<<"$anchors"
+  while IFS=$'\x1f' read -r cmd enf; do
+    anchored=${anchors[i++]}
     value="" limited=false why=""
     if [ -n "$cmd" ] && [ "$anchored" != null ]; then
       rules_measure "$cmd"; rc=$?
@@ -457,7 +377,7 @@ rules_states() {
     fi
     enforcer=$(rules_enforcer "$enf")
     printf '%s\x1f%s\x1f%s\x1f%s\x1f%s\n' "$anchored" "$value" "$limited" "$enforcer" "$why"
-  done < <(jq -r '[.source, .anchor, (.measure // ""), (.enforced_by // "")] | map(gsub("\n"; " ")) | join("\u001f")' "$RULES_REGISTER") |
+  done < <(jq -r '[(.measure // ""), (.enforced_by // "")] | map(gsub("\n"; " ")) | join("\u001f")' "$RULES_REGISTER") |
     bench_store rules-states --register "$RULES_REGISTER" --globals "$RULES_GLOBAL_SOURCES"
   local rc=$?
   rm -rf "$err" "$srcs"
