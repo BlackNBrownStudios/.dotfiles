@@ -59,12 +59,18 @@ lost_fence() {
 }
 
 # push_item <remote> <remote branch> <what> -- push HEAD there for the item, and record it on the item.
-# A failed push (offline, a moved remote branch) is unpushed work, blocked as before.
+# A failed push (offline, a moved remote branch, a pre-push that refused) is unpushed work, blocked with
+# all git printed: its last line is only "failed to push some refs". The push has no limit of its own, since
+# a pre-push takes minutes: pre-stop-checks.sh's CHECK_TIMEOUT is the one limit, and its TERM ends git and is
+# noted here, so a push it cut is reported too. No prompt: nobody is there to answer one.
 push_item() {
-  local out sha was sv
+  local out sha was sv rc=0 cut=''
   lost_fence sync
-  if ! out=$(timeout 60 git push -q ${4:+-u} "$1" "HEAD:refs/heads/$2" 2>&1); then
-    unpushed "$3, and pushing it to $1/$2 failed: $(tail -n 1 <<<"$out")"
+  trap 'cut=1' TERM
+  out=$(GIT_TERMINAL_PROMPT=0 git push -q ${4:+-u} "$1" "HEAD:refs/heads/$2" 2>&1) || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    [ -z "$out" ] || printf '%s\n' "$out" >&2
+    unpushed "$3, and pushing it to $1/$2 failed (git push exit $rc${cut:+, cut by the Stop check time limit after ${SECONDS}s: push it by hand})"
     return
   fi
   echo "Pushed $3 to $1/$2 for queue item $ITEM" >&2

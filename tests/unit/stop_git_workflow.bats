@@ -134,6 +134,70 @@ item_session() {
   ! grep -q 'agent-queue set' "$SANDBOX/calls.log"
 }
 
+# pre_push -- the repo's pre-push hook is the script on stdin.
+pre_push() {
+  mkdir -p "$SANDBOX/githooks"
+  cat > "$SANDBOX/githooks/pre-push"
+  chmod +x "$SANDBOX/githooks/pre-push"
+  git -C "$REPO" config core.hooksPath "$SANDBOX/githooks"
+}
+
+# coordinator -- the whole Stop: the real pre-stop-checks.sh over the real check, on a dirty tree.
+coordinator() {
+  mkdir -p "$HOME/.config/shared-hooks"
+  ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/"
+  echo dirty >> "$REPO/a.txt"
+  export CLAUDE_PROJECT_DIR="$REPO"
+  run --separate-stderr bash "$REPO_ROOT/.claude/hooks/pre-stop-checks.sh" --checks-only <<<'{}'
+}
+
+# The clock is virtual: `timeout` is a stub that ends the push, or the check around it, at once when its limit
+# is under the 698 s the measured p99 pre-push takes, and otherwise runs it. So any limit too short for a slow
+# push, on either level, fails here with nothing slept.
+@test "a push whose pre-push runs far past 60 seconds finishes, under every limit on its way (ar-11360)" {
+  item_session
+  pre_push <<<$'#!/bin/sh\necho "pre-push: ok in 698s" >&2'
+  cat > "$SANDBOX/bin/timeout" <<'EOS'
+#!/bin/bash
+limit=$1; shift
+echo "$limit $*" >> "$SANDBOX/limits"
+case "$*" in *"git push"* | *10-git-workflow.sh*) [ "$limit" -gt 698 ] || exit 124 ;; esac
+exec "$@"
+EOS
+  chmod +x "$SANDBOX/bin/timeout"
+  export SANDBOX
+  coordinator
+  assert_success
+  grep -q '10-git-workflow.sh' "$SANDBOX/limits"
+  [ "$(git -C "$SANDBOX/origin.git" rev-parse feat/x)" = "$(git -C "$REPO" rev-parse HEAD)" ]
+}
+
+@test "a pre-push that refuses blocks the Stop with its own reason, not only git's last line" {
+  item_session
+  pre_push <<<$'#!/bin/sh\necho "pre-push: lint FAILED (3s)" >&2\necho "a.txt:2: SC2086" >&2\nexit 1'
+  coordinator
+  assert_failure 2
+  [[ "$stderr" == *"pre-push: lint FAILED (3s)"*"a.txt:2: SC2086"*"FAILED: Branch 'feat/x' has 1 unpushed commit(s), and pushing it to origin/feat/x failed (git push exit 1)"* ]]
+}
+
+# The limit's TERM goes to the check's whole process group. The pre-push sends that same signal itself, at the
+# moment the push is under way, so the test waits for no clock; the timeout here only makes the group.
+@test "a push the check limit cuts is reported as cut, with what it had printed" {
+  item_session
+  pre_push <<<$'#!/bin/sh\necho "pre-push: lint ok (200s)" >&2\nkill -TERM 0'
+  cd "$REPO" && STOP_SESSION_ID="$S1" run --separate-stderr timeout 600 bash "$CHECK"
+  assert_failure 2
+  [[ "$stderr" == *"pre-push: lint ok (200s)"*"FAILED: Branch 'feat/x' has 1 unpushed commit(s), and pushing it to origin/feat/x failed (git push exit "*"cut by the Stop check time limit"* ]]
+  ! grep -q 'agent-queue set' "$SANDBOX/calls.log"
+}
+
+@test "both harness limits on the Stop hook sit above the coordinator's limit on a check" {
+  limit=$(grep -oP '\|\| CHECK_TIMEOUT=\K[0-9]+' "$REPO_ROOT/.claude/hooks/pre-stop-checks.sh")
+  for f in .claude/settings.json .config/codex/hooks.json; do
+    jq -e --argjson l "$limit" '[.hooks.Stop[].hooks[] | select(.command | test("pre-stop-checks"))] | length == 1 and .[0].timeout > $l' "$REPO_ROOT/$f"
+  done
+}
+
 @test "a queue item's session does not push while its own background run is live" {
   item_session
   hold "$S1"
