@@ -51,10 +51,11 @@ const HEALTH_EXIT: i32 = 3;
 
 /// Why `text` is health work, not a nice-to-have, or `None`. Health work closes a named
 /// stage-standard criterion, adds a test for shipped behaviour that has none, fixes a CI, perf
-/// or alerting fault backed by a number, or fixes a security fault or broken behaviour (no number
-/// needed; ar-7912); the human wants all of it done, so it never goes to
-/// `improvements.md` (2026-11-24: 100 such rows were moved there and restored by hand). A false
-/// positive keeps one row on the board; a false negative loses the work, so the lists lean wide.
+/// or alerting fault backed by a number, fixes a security fault or broken behaviour (no number
+/// needed; ar-7912), or is a merged PR's after-deploy check ([`after_deploy`]); the human wants all
+/// of it done, so it never goes to `improvements.md` (2026-11-24: 100 such rows were moved there
+/// and restored by hand). A false positive keeps one row on the board; a false negative loses the
+/// work, so the lists lean wide.
 fn health(text: &str) -> Option<&'static str> {
     // Phrases of whole words, a plural counting as the word (`test` is `tests`): `to standardize`
     // and `testimonial` are no stage criterion and no test.
@@ -87,6 +88,9 @@ fn health(text: &str) -> Option<&'static str> {
         "hr", "hours", "x", "%", "times", "mb", "gb",
     ];
     let low = own_words(text);
+    if after_deploy(&low) {
+        return Some("checks a merged change once it is live");
+    }
     let words: Vec<&str> = low
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|w| !w.is_empty())
@@ -122,6 +126,16 @@ fn health(text: &str) -> Option<&'static str> {
         return Some("fixes a CI, perf or alerting fault with a number");
     }
     fault_now(&words)
+}
+
+/// Whether `low` is the step a merged PR left for after its deploy, as agent-land titles it
+/// (`merge_step_add`: `check(deploy): <step> (left by <pr>)`). It is owed work of that PR: the one
+/// home-config#2622 left was shelved, and what the merge had cut went unseen (ar-11375). Only that
+/// title counts, so `chore(deploy): ...` or prose about a deploy check stays a nicety.
+fn after_deploy(low: &str) -> bool {
+    low.strip_prefix("- [ ] ")
+        .unwrap_or(low)
+        .starts_with("check(deploy):")
 }
 
 /// `text` lower-cased without its slug tags: a slug tag is bookkeeping, so `#plan/agent-stuck-fix`
@@ -889,6 +903,32 @@ mod tests {
             assert_eq!(board_work(&p, text, None).unwrap(), None, "{text}");
         }
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_merged_prs_after_deploy_check_is_board_work_and_other_deploy_lines_are_kept() {
+        for text in [
+            // as triage hands over a held step, then as a queue add with an origin, then the row filed
+            "#agent #from/ar-10700 check(deploy): read rust jobs created_at to started_at over the \
+             #high #at/2026-12-21/2200 #needs/cluster #owner/agent",
+            "#agent #from/ar-9669 #origin/agent-queue check(deploy): recheck the hub page #high",
+            "- [ ] check(deploy): read the menu page (left by o/r#42) #normal #why/upkeep",
+        ] {
+            assert_eq!(
+                health_of(text),
+                Some("checks a merged change once it is live"),
+                "{text}"
+            );
+        }
+        // NEGATIVE CONTROLS: deploy work that is no merged PR's step.
+        for text in [
+            "chore(deploy): tidy the help text",
+            "feat(deploy): a nicer progress line",
+            "check(docs): read the deploy page",
+            "a nicer check(deploy): title",
+        ] {
+            assert_eq!(health_of(text), None, "{text}");
+        }
     }
 
     #[test]
