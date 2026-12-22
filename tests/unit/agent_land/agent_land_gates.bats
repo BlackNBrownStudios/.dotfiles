@@ -445,6 +445,11 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   assert_output --partial 'posted ask '
   assert_equal "$(ask_count)" 2
   assert_equal "$(asks | xargs -d '\n' grep -h '^status:' | sort | paste -sd' ')" 'status: cancelled status: pending'
+  # The protected edit gone, the ask left for it would approve nothing.
+  echo README.md >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item cap
+  assert_success
+  assert_equal "$(asks | xargs -d '\n' grep -h '^status:' | sort -u)" 'status: cancelled'
 }
 
 @test "protected: the human's yes does not stand in for a second agent on the PR's other files" {
@@ -497,6 +502,18 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   agent-queue set cap tags=
   run gate
   assert_success
+  assert_equal "$(agent-queue show cap --json | jq -r '.pr_owner // ""')" ''
+  # So does a held PR that drops the protected edit, and never another PR of the item.
+  ask_answer "$ask" hold human
+  run gate
+  assert_failure 1
+  echo README.md >"$NOTES_FIXTURE/files"
+  run "$LAND" store protected-gate --pr 43 --pr-ref o/r#43 --base main --remote origin --item cap --list "$REPO_ROOT/.config/agent-ask/protected-files.md"
+  assert_success
+  assert_equal "$(agent-queue show cap --json | jq -r .pr_owner)" human
+  run gate
+  assert_success
+  assert_output 'protected: no protected file changed'
   assert_equal "$(agent-queue show cap --json | jq -r '.pr_owner // ""')" ''
 }
 

@@ -2,7 +2,7 @@
 //! outside its sandbox, in its worktree, given the run's exit status. The diff a run that ended
 //! clean left is committed on the worktree's branch, pushed, opened as a PR and landed by agent-land
 //! once checks that ran are green (--ran-checks), with no review; agent-land records the PR on the
-//! item and closes its row. A run that exited non-zero, no diff, a diff on GUARDED paths, or a
+//! item and closes its row. A run that exited non-zero, no diff, a diff on GUARDED paths or a protected file, or a
 //! commit, push, PR or landing that fails closes the PR and sends the row back (`back`); a PR that
 //! merged before agent-land failed stays.
 
@@ -16,6 +16,8 @@ use crate::json::Value;
 /// the repo's hooks outside the sandbox and lands on its CI, so a diff that edits either would run
 /// or grade itself; core.hooksPath is added to these.
 const GUARDED: &str = r"^(\.github|\.forgejo|\.githooks|\.husky)/";
+/// The protected files' list, from this checkout's `.local`.
+const PROTECTED: &str = "../.config/agent-ask/protected-files.md";
 const SHOWN_BAD: usize = 3; // mechanism: the paths a refusal names, enough to find the rest
 const LAND_WAITS: i32 = 5; // mechanism: agent-land's exit when the PR waits on a second agent's review
 
@@ -74,6 +76,27 @@ fn row_key(it: &Value) -> String {
     row.split_once(':').map_or("", |(_, k)| k).to_string()
 }
 
+/// Why a direct run may not land the staged paths `names` (git's `-z` list), None when it may. `list`
+/// names the protected files, which wait on the human's yes: a direct run has no session to wait in.
+fn refused(names: &str, hooks: Option<&str>, list: &str) -> Option<String> {
+    let bad = guarded(names, hooks).join(",");
+    if !bad.is_empty() {
+        return Some(format!(
+            "its diff touches hook or CI paths ({bad}), which a direct run may not"
+        ));
+    }
+    let Some(held) = crate::ask::consent::protected(list, names) else {
+        return Some(format!("{list} cannot be read or names no file"));
+    };
+    let held = held.into_iter().take(SHOWN_BAD).collect::<Vec<_>>();
+    (!held.is_empty()).then(|| {
+        format!(
+            "its diff changes a protected file ({}), which waits on the human's yes",
+            held.join(",")
+        )
+    })
+}
+
 /// The paths of the staged diff that GUARDED (or the repo's hooks path) names, the first few.
 fn guarded(names: &str, hooks: Option<&str>) -> Vec<String> {
     let pat = match hooks {
@@ -82,7 +105,7 @@ fn guarded(names: &str, hooks: Option<&str>) -> Vec<String> {
     };
     let re = Ere::new(&pat);
     names
-        .lines()
+        .split('\0')
         .filter(|n| re.is_match(n))
         .take(SHOWN_BAD)
         .map(String::from)
@@ -203,13 +226,12 @@ impl Run<'_> {
         if git(&["diff", "--cached", "--quiet"]) == 0 {
             return Err(self.back("it left no diff"));
         }
-        let names = git_out(&["diff", "--cached", "--name-only"]).unwrap_or_default();
+        let names = git_out(&["diff", "--cached", "--name-only", "-z", "--no-renames"]);
         let hooks = git_out(&["config", "--local", "core.hooksPath"]);
-        let bad = guarded(&names, hooks.as_deref()).join(",");
-        if !bad.is_empty() {
-            return Err(self.back(&format!(
-                "its diff touches hook or CI paths ({bad}), which a direct run may not"
-            )));
+        let list = crate::front::local()
+            .map_or(String::new(), |l| l.join(PROTECTED).display().to_string());
+        if let Some(why) = refused(&names.unwrap_or_default(), hooks.as_deref(), &list) {
+            return Err(self.back(&why));
         }
         let title = title_of(&crate::queue::store::headline(it));
         // The commit runs the repo's own hooks (the token scan), which the sandboxed run could not reach.
@@ -319,7 +341,7 @@ mod tests {
 
     #[test]
     fn the_guard_names_ci_and_hook_paths_and_the_repos_hooks_path() {
-        let names = ".github/workflows/ci.yml\nsrc/a.rs\n.githooks/pre-commit\nhooks/x\n.husky/a\n.forgejo/b";
+        let names = ".github/workflows/ci.yml\0src/a.rs\0.githooks/pre-commit\0hooks/x\0.husky/a\0.forgejo/b\0";
         assert_eq!(
             guarded(names, None),
             [

@@ -8,19 +8,19 @@ use super::post::HOLDS_ONE;
 use crate::json;
 use crate::land::plumb::lastline;
 use crate::row_tags::human_approves;
+use crate::store::text::oneline;
 
 /// How much of a change the ask shows.
 const SHOWN_LINES: usize = 12; // mechanism: an ask is read on a phone
 const SHOWN_CHARS: usize = 120; // mechanism: as SHOWN_LINES
 
 /// A change that merges only on the human's yes: WHAT it does (`#7 changes x`), the question, the
-/// words before the changed lines, and the queue item and project the ask is for.
+/// queue item and project the ask is for.
 pub struct Change<'a> {
     pub what: &'a str,
     /// The PR it is of, `owner/repo#7`.
     pub of: &'a str,
     pub question: &'a str,
-    pub lead: &'a str,
     pub item: &'a str,
     pub project: &'a str,
     /// What git prints for it with `DIFF`.
@@ -98,6 +98,19 @@ fn line(l: &str) -> String {
     }
 }
 
+/// The mark on a changed line that differs from one it replaces only in spacing: an ask's text squeezes
+/// runs of spaces, so without it an indent that moves a line into another block reads as no change.
+fn spacing(l: &str, diff: &str) -> String {
+    let (sign, text) = l.split_at(1);
+    let same = |o: &str| o != text && oneline(o) == oneline(text);
+    let other = if sign == "+" { '-' } else { '+' };
+    if !diff.lines().filter_map(|o| o.strip_prefix(other)).any(same) {
+        return String::new();
+    }
+    let indent = text.chars().take_while(|c| c.is_whitespace()).count();
+    format!(" [SPACING CHANGED, indent {indent}]")
+}
+
 /// The first changed lines of a change under their files, and how many more there are.
 fn shown(diff: &str) -> String {
     let (mut out, mut lines, mut hunk) = (Vec::new(), 0, false);
@@ -110,7 +123,7 @@ fn shown(diff: &str) -> String {
         } else if hunk && l.starts_with(['+', '-']) {
             lines += 1;
             if lines <= SHOWN_LINES {
-                out.push(line(l));
+                out.push(line(l) + &spacing(l, diff));
             }
         }
     }
@@ -154,13 +167,26 @@ fn stand_in(asks: &[Ask], question: &str, token: &str) -> Stand {
     at
 }
 
+/// Every ask on file.
+fn all() -> Vec<Ask> {
+    let files = asks::files(&asks::root(), Scope::All);
+    files.iter().filter_map(|f| Ask::read(f)).collect()
+}
+
+/// The PR `of` changes no protected file now: an ask an earlier content of it left is dropped, and a
+/// hold's stamp comes off the item. A PR that never asked touches neither, so it lifts no other PR's hold.
+pub fn settled(of: &str, item: &str) {
+    let held = all();
+    if held.iter().any(|a| a.get("context").ends_with(&mark(of))) {
+        drop_older(&held, of);
+        unstamp(item);
+    }
+}
+
 /// The ask the human said yes to C in, else why nothing goes ahead: their no, the ask still open,
 /// or the one this call posted.
 pub fn approved(c: &Change) -> Result<String, String> {
-    let held: Vec<Ask> = asks::files(&asks::root(), Scope::All)
-        .iter()
-        .filter_map(|f| Ask::read(f))
-        .collect();
+    let held = all();
     const THEN: &str = "Nothing merged; re-run once they answer";
     let needs = format!("{}, which only the human may approve", c.what);
     match stand_in(&held, c.question, &token(c.diff, c.of)) {
@@ -186,7 +212,7 @@ pub fn approved(c: &Change) -> Result<String, String> {
     }
 }
 
-/// Take back the stamp a hold left on the item, so dispatch may land the PR they have now approved. The
+/// Take back the stamp a hold left on the item, so dispatch may land the PR. The
 /// start of a `legal-pr` or `auth-pr` item is the stamp's only other writer, and its stamp stays.
 fn unstamp(item: &str) {
     let shown = crate::queue::TOOL.call(&["show", item, "--json"]).run().out;
@@ -202,7 +228,7 @@ fn unstamp(item: &str) {
 fn drop_older(held: &[Ask], of: &str) {
     for a in held {
         if a.get("status") == "pending" && a.get("context").ends_with(&mark(of)) {
-            let why = "superseded: the PR changed, a new ask shows it";
+            let why = "superseded: the PR changed";
             let _ = super::TOOL.call(&["drop", a.get("id"), why]).run();
         }
     }
@@ -211,8 +237,7 @@ fn drop_older(held: &[Ask], of: &str) {
 /// Post the ask for C: its id, or the line saying why there is none.
 fn post(c: &Change) -> Result<String, String> {
     let context = format!(
-        "{} Its lines (- old, + new): {}. {}",
-        c.lead,
+        "A protected file is one an agent may change only with your yes, because a wrong edit stops shared work. Its lines (- old, + new): {}. {}",
         shown(c.diff),
         token(c.diff, c.of)
     );
@@ -269,6 +294,12 @@ mod tests {
         assert!(shown(&long).ends_with("and 2 MORE LINES, read them in the PR"));
         let wide = SLOTS.replace("+slots: 19", &format!("+{}", "x".repeat(SHOWN_CHARS + 4)));
         assert!(shown(&wide).ends_with("x [CUT, 5 more characters, read them in the PR]"));
+        // The ask squeezes spaces, so a line that only moved in says so.
+        let moved = SLOTS.replace("-slots: 46\n+slots: 19", "-  return x\n+      return x\n+y");
+        assert_eq!(
+            oneline(&shown(&moved)),
+            "[s] ; - return x [SPACING CHANGED, indent 2] ; + return x [SPACING CHANGED, indent 6] ; +y"
+        );
         let mode = "diff --git a/s b/s\nold mode 1\nnew mode 2\n";
         assert_eq!(shown(mode), "[s] ; no line, only the file's name or mode");
     }

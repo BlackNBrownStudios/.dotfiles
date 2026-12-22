@@ -25,6 +25,7 @@ fn gate(c: &Call) -> Result<String, String> {
     let hits = consent::protected(flag("--list"), &paths)
         .ok_or_else(|| format!("{} cannot be read or names no file", flag("--list")))?;
     let Some(first) = hits.first() else {
+        consent::settled(flag("--pr-ref"), flag("--item"));
         return Ok("protected: no protected file changed".to_string());
     };
     let what = format!("#{} changes {}", flag("--pr"), hits.join(" "));
@@ -44,7 +45,6 @@ fn gate(c: &Call) -> Result<String, String> {
         what: &what,
         of: pr,
         question: &format!("Merge {pr}, which changes the protected file {name}?"),
-        lead: "A protected file is one an agent may change only with your yes, because a wrong edit stops shared work.",
         item: flag("--item"),
         project: flag("--project"),
         diff: &diff,
