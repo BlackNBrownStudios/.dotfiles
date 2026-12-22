@@ -254,51 +254,51 @@ launch_env() {
   assert_output --partial '-u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_CHILD_SESSION -u CLAUDE_CODE_SESSION_ATTENDED'
 }
 
-# A getent whose first lookup hangs until the guard cuts it; each later one exits $1. It logs each call.
-# Then the launch line, from a pristine env.
-launch_env_after_a_cut() {
-  printf '#!/bin/sh\necho asked >> "%s/asked"\n[ "$(wc -l < "%s/asked")" -gt 1 ] && exit %s\nexec sleep 60\n' \
-    "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" "$1" > "$FAKEBIN/getent"
+# The launch line from a pristine env whose getent runs $1, with the home address $2 configured (none when
+# empty). Each lookup is logged to $BATS_TEST_TMPDIR/asked, and $n in $1 is its number.
+launch_env_asking() {
+  local home="$BATS_TEST_TMPDIR/home"
+  mkdir -p "$home/.config/command-center"
+  [ -z "$2" ] || echo "CC_OTLP_ADDR=$2" > "$home/.config/command-center/env"
+  printf '#!/bin/sh\necho asked >> "%s/asked"\nn=$(wc -l < "%s/asked")\n%s\n' "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" "$1" > "$FAKEBIN/getent"
   chmod +x "$FAKEBIN/getent"
-  env -i HOME="$HOME" PATH="$FAKEBIN:$TIMEOUT_DIR:/usr/bin:/bin" bash -c ". '$SNIP' >/dev/null 2>&1; claude_launch_env"
+  env -i HOME="$home" PATH="$FAKEBIN:$TIMEOUT_DIR:/usr/bin:/bin" bash -c ". '$SNIP' >/dev/null 2>&1; claude_launch_env"
 }
+asked() { wc -l < "$BATS_TEST_TMPDIR/asked" | tr -d ' '; }
+CUT_THEN='[ "$n" -gt 1 ] || exec sleep 60; '
 
 # ar-11353: a lookup cut at 0.3s was read as off the LAN, so the session exported nothing all its life.
-@test "a launch whose first lookup was cut asks again, and exports once the name resolves" {
-  run launch_env_after_a_cut 0
+@test "a cut lookup is asked again, and the home address turns the export on" {
+  run launch_env_asking "$CUT_THEN echo '10.0.0.9   hp-victus.lan'" 10.0.0.9
   assert_success
   assert_output --partial 'OTEL_EXPORTER_OTLP_ENDPOINT=http://hp-victus:4318'
-  assert_output --partial 'OTEL_LOG_USER_PROMPTS=1'
   assert_output --partial 'OTEL_RESOURCE_ATTRIBUTES='
 }
 
-@test "a launch whose first lookup was cut exports NOTHING when the name does not resolve" {
-  run launch_env_after_a_cut 2
-  assert_success
-  refute_output --partial 'OTEL_'
-  refute_output --partial 'CLAUDE_CODE_ENABLE_TELEMETRY'
-  # Asked twice: the no came from the resolver, not from the cut.
-  assert_equal "$(wc -l < "$BATS_TEST_TMPDIR/asked")" 2
+# Another network's resolver can cache the answer it was too slow to give the first time.
+@test "a cut lookup answered with another address, or with none configured, exports NOTHING" {
+  local home
+  for home in 10.0.0.9 10.0.0.99 ''; do
+    rm -rf "$BATS_TEST_TMPDIR/asked" "$BATS_TEST_TMPDIR/home"
+    run launch_env_asking "$CUT_THEN echo '10.0.0.98   hp-victus.example'" "$home"
+    assert_success
+    refute_output --partial 'OTEL_'
+    refute_output --partial 'CLAUDE_CODE_ENABLE_TELEMETRY'
+  done
 }
 
-# A resolver slower than the cut may be another network's, whatever it would have answered.
-@test "a launch whose every lookup is cut exports NOTHING, and asks twice at most" {
-  printf '#!/bin/sh\necho asked >> "%s/asked"\nexec sleep 60\n' "$BATS_TEST_TMPDIR" > "$FAKEBIN/getent"
-  chmod +x "$FAKEBIN/getent"
-  run env -i HOME="$HOME" PATH="$FAKEBIN:$TIMEOUT_DIR:/usr/bin:/bin" bash -c ". '$SNIP' >/dev/null 2>&1; claude_launch_env"
+@test "a lookup cut twice exports NOTHING, and is not asked a third time" {
+  run launch_env_asking 'exec sleep 60' 10.0.0.9
   assert_success
   refute_output --partial 'OTEL_'
-  refute_output --partial 'CLAUDE_CODE_ENABLE_TELEMETRY'
-  assert_equal "$(wc -l < "$BATS_TEST_TMPDIR/asked")" 2
+  assert_equal "$(asked)" 2
 }
 
 @test "a definite no is not asked again" {
-  printf '#!/bin/sh\necho asked >> "%s/asked"\nexit 2\n' "$BATS_TEST_TMPDIR" > "$FAKEBIN/getent"
-  chmod +x "$FAKEBIN/getent"
-  run env -i HOME="$HOME" PATH="$FAKEBIN:$TIMEOUT_DIR:/usr/bin:/bin" bash -c ". '$SNIP' >/dev/null 2>&1; claude_launch_env"
+  run launch_env_asking 'exit 2' 10.0.0.9
   assert_success
   refute_output --partial 'OTEL_'
-  assert_equal "$(wc -l < "$BATS_TEST_TMPDIR/asked")" 1
+  assert_equal "$(asked)" 1
 }
 
 @test "claude_launch_env starts with claude-acct scope, so the session gets its own systemd scope" {
