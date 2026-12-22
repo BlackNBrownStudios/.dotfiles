@@ -54,7 +54,7 @@ for j, v in yaml.safe_load(open(sys.argv[1]))["jobs"].items():
   # pull request or queue run makes one.
   run pool_handoffs "$WF"
   assert_success
-  assert_output 'fast: fn-trace-${{ matrix.tier }}-${{ strategy.job-index }}'
+  assert_output "$(printf '%s\n' 'fast: fn-trace-${{ matrix.tier }}-${{ strategy.job-index }}' 'fast-again: fn-trace-${{ matrix.tier }}-${{ strategy.job-index }}')"
   # Negative control: the notes binary uploaded again is named.
   python3 -I - "$WF" >"$BATS_TEST_TMPDIR/upload.yml" <<'PY'
 import sys, yaml
@@ -80,7 +80,7 @@ for j, v in yaml.safe_load(open(sys.argv[1]))["jobs"].items():
   # sweep's function trace has no limit: only the scheduled run makes one.
   run pool_unlimited "$WF"
   assert_success
-  assert_output 'fast: fn-trace-${{ matrix.tier }}-${{ strategy.job-index }}'
+  assert_output "$(printf '%s\n' 'fast: fn-trace-${{ matrix.tier }}-${{ strategy.job-index }}' 'fast-again: fn-trace-${{ matrix.tier }}-${{ strategy.job-index }}')"
   # Negative control: a JUnit upload without its limit is named.
   awk '/^      - name: Upload JUnit$/ { u = 1 } u && /^        timeout-minutes: / { u = 0; next } { print }' "$WF" >"$BATS_TEST_TMPDIR/junit.yml"
   run pool_unlimited "$BATS_TEST_TMPDIR/junit.yml"
