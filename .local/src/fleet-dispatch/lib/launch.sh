@@ -243,9 +243,12 @@ sandbox_wrap() {
 # gateway_jail <run dir> <sid> -> two lines for a sandboxed run: the jail, the cleared env plus the run's
 # tmp for srt's sockets (TMPDIR) and for the child, which srt hands CLAUDE_CODE_TMPDIR as its TMPDIR
 # (else /tmp/claude, masked here); and srt on this run's settings. Both the run and the oracle its score
-# runs (BENCH_CANARY_WRAP) go inside them.
+# runs (BENCH_CANARY_WRAP) go inside them. rc 1 and no line when the env cannot be cleared: a jail without its
+# `env -i` would hand the run every variable of the pane.
 gateway_jail() {
-  printf '%s TMPDIR=%q CLAUDE_CODE_TMPDIR=%q\n' "$("$SPLIT_BIN/agent-core" sandbox env-clear)" "$1/tmp" "$1/tmp"
+  local clear
+  clear=$("$SPLIT_BIN/agent-core" sandbox env-clear) && [ -n "$clear" ] || return 1
+  printf '%s TMPDIR=%q CLAUDE_CODE_TMPDIR=%q\n' "$clear" "$1/tmp" "$1/tmp"
   printf 'srt --settings %q --\n' "$1/srt-$2.json"
 }
 
@@ -258,7 +261,7 @@ gateway_jail() {
 # Print mode takes the brief as -p's value, so every flag goes ahead of it.
 agy_parts() {
   local jail srtc
-  { read -r jail; read -r srtc; } < <(gateway_jail "$1" "$2")
+  { read -r jail && read -r srtc; } < <(gateway_jail "$1" "$2") || return 1
   printf '%s\n%s\n%s AGENT_QUEUE_ITEM=%q AGENT_RUN_PAIR=%q\n' "$jail" "$srtc" "$jail" "$3" "$4"
   printf 'agy --output-format stream-json --dangerously-skip-permissions --model %q -p %q\n' "$5" "$6"
   printf '%s\n' "agy \$(jq -rR 'fromjson? | select(.event == \"init\") | \"--conversation \" + .conversation_id' $(printf '%q' "$1/$2.jsonl") 2>/dev/null | head -n 1)"
@@ -357,7 +360,8 @@ gateway_launch() {
         prep=$(harness_prep "$harness" "$sid" "$cwd") &&
           IFS=$'\t' read -r cfg run cdir <<<"$prep" && [ -n "$cdir" ] && srt_out="$run/srt-$sid.json" ||
           { say "start: lane sandbox '$sbx' cannot be applied to $harness${host:+ on $host}; nothing started"; return 1; }
-        { read -r jail; read -r srtc; } < <(gateway_jail "$run" "$sid")
+        { read -r jail && read -r srtc; } < <(gateway_jail "$run" "$sid") ||
+          { say "start: lane sandbox '$sbx' cannot clear the env for $harness (agent-core sandbox env-clear); nothing started"; return 1; }
         runenv=$(gateway_runenv "$jail" "$slug" "$cfg" "$cdir" "$run" "$harness:$model")
         cmd="$runenv $srtc"
         sandbox_wrap "$harness" "$it" "$sid" "$jail $srtc" "$drc" "$model"
@@ -374,7 +378,8 @@ gateway_launch() {
       sid="agy_$(date +%s%N)"
       prep=$(harness_prep "$harness" "$sid" "$cwd") && run=$prep && [ -n "$run" ] && srt_out="$run/srt-$sid.json" ||
         { say "start: lane sandbox '$sbx' cannot be applied to $harness${host:+ on $host}; nothing started"; return 1; }
-      { read -r jail; read -r srtc; read -r runenv; read -r argv; read -r viewer; } < <(agy_parts "$run" "$sid" "$slug" "$harness:$model" "$id" "$brief")
+      { read -r jail && read -r srtc && read -r runenv && read -r argv && read -r viewer; } < <(agy_parts "$run" "$sid" "$slug" "$harness:$model" "$id" "$brief") ||
+        { say "start: lane sandbox '$sbx' cannot clear the env for $harness (agent-core sandbox env-clear); nothing started"; return 1; }
       cmd="agent-agy run --log $(printf '%q' "$run/$sid.jsonl") -- $runenv $srtc"
       sandbox_wrap "$harness" "$it" "$sid" "$jail $srtc" "$drc" "$model"
       cmd=$(gateway_replay "$cmd $argv" "$tail" "$runenv" "$srtc" "$slug" "$viewer" "$run/srt-$sid.json")
