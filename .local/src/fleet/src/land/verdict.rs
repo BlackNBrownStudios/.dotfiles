@@ -58,29 +58,10 @@ fn word(clean: bool, note: Option<&str>, body: &str) -> &'static str {
 /// The PR's body; the exit code once why it cannot be read is on stderr.
 fn body(c: &Call) -> Result<String, i32> {
     let pr = Pr::of(c);
-    if pr.fj.is_empty() {
-        let mut args: Vec<String> = ["pr", "view", &pr.n, "--json", "body", "-q", ".body"]
-            .map(String::from)
-            .to_vec();
-        args.extend(pr.r());
-        return match pr::gh(&args, None, &pr) {
-            Ok(out) => Ok(String::from_utf8_lossy(&out).into_owned()),
-            Err(f) => Err(f.show()),
-        };
-    }
-    pr::client(&pr.fj)
-        .and_then(|mut cl| pr::fj_pr(&mut cl, &pr.fj, &pr.n))
-        .map_err(|f| {
-            crate::forge::fail(f);
-            NO_ANSWER
-        })
-        .and_then(|raw| match crate::json::parse(&raw) {
-            Some(v) => Ok(v.at("body").text()),
-            None => {
-                eprintln!("agent-land: {} has no readable body on Forgejo", pr.pr_ref);
-                Err(NO_ANSWER)
-            }
-        })
+    pr::body_of(&pr).map_err(|why| {
+        eprintln!("agent-land: {} has no readable body: {why}", pr.pr_ref);
+        NO_ANSWER
+    })
 }
 
 pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
@@ -100,8 +81,8 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
         _ => {
             let (sha, base, desc) = (&c.words[0], &c.words[1], &c.words[2]);
             let clean = merges_clean(".", "HEAD", sha, base);
-            let note = marked(desc).filter(|_| clean);
-            let text = match note.map(|_| body(c)) {
+            let note = marked(desc);
+            let text = match note.filter(|_| clean).map(|_| body(c)) {
                 Some(Ok(text)) => text,
                 Some(Err(rc)) => return Ok(rc),
                 None => String::new(),
