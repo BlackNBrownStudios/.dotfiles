@@ -23,7 +23,7 @@ use crate::call::{self, Call};
 use crate::dispatch::{ladder, sys};
 use crate::front::Verb;
 use crate::json::{self, Value};
-use crate::outcome_rows::{self, account_dir, lines, NAME};
+use crate::outcome_rows::{self, account_dir, NAME};
 
 pub const TOOL: &str = "agentctl-session-outcomes";
 
@@ -70,7 +70,7 @@ fn warn(msg: &str) {
 
 fn print(rows: &[Value]) {
     if !rows.is_empty() {
-        call::emit(lines(rows));
+        call::emit(crate::jsonl::text(rows));
     }
 }
 

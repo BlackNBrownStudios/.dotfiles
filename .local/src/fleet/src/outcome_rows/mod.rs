@@ -46,6 +46,15 @@ impl Stores {
     fn since(&self, days: u32) -> i64 {
         self.now - i64::from(days) * DAY
     }
+
+    /// The newest row of each session updated in the last `days`, in session order.
+    fn recent(&self, days: u32) -> Result<impl Iterator<Item = Value>, String> {
+        let since = self.since(days);
+        let rows = newest::since(&self.outcomes, since, Default::default())?;
+        Ok(rows
+            .into_values()
+            .filter(move |r| r.at("updated_epoch").f() >= since as f64))
+    }
 }
 
 /// Why a read gave no answer, in the words for stderr, and the exit code.
@@ -145,12 +154,6 @@ fn after_last_edit(row: &Value) -> Option<String> {
 /// A row's title, empty for none.
 fn title(row: &Value) -> &str {
     row.at("title").as_str().unwrap_or_default()
-}
-
-/// The rows as JSON lines.
-pub(crate) fn lines(rows: &[Value]) -> String {
-    let l: Vec<String> = rows.iter().map(Value::to_json).collect();
-    l.join("\n")
 }
 
 /// A transcript's path under a Claude config dir; group 1 is the account the dir belongs to.

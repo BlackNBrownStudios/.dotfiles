@@ -1,6 +1,7 @@
 //! The `<store>/<project>/<month>.jsonl` stores as files: which there are, and their lines.
 //! Every reader of one shares these; what a line means is the reader's.
 
+use crate::json::Value;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::ops::ControlFlow;
@@ -50,6 +51,12 @@ pub fn lines(f: &Path, mut each: impl FnMut(&str) -> ControlFlow<()>) -> Result<
         buf.clear();
     }
     Ok(())
+}
+
+/// The rows as JSON lines, with no newline after the last.
+pub fn text(rows: &[Value]) -> String {
+    let l: Vec<String> = rows.iter().map(Value::to_json).collect();
+    l.join("\n")
 }
 
 #[cfg(test)]

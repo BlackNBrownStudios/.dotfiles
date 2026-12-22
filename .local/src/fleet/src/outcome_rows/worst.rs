@@ -4,10 +4,10 @@
 //! had friction (the one sum, which does not count a hook's own denials), and their mean cost over
 //! the sessions that have one (the whole session's, so a skill is not charged for it).
 
-use super::lines;
-use super::{after_last_edit, friction, newest, title, unknown, usage, usd, whole};
+use super::{after_last_edit, friction, title, unknown, usage, usd, whole};
 use super::{Refused, Stores, NAME};
 use crate::json::{self, Value};
+use crate::jsonl;
 
 /// What `--by` ranks.
 #[derive(Clone, Copy)]
@@ -79,17 +79,14 @@ impl Ask {
 
 pub fn answer(s: &Stores, args: &[String]) -> Result<String, Refused> {
     let ask = Ask::parse(args)?;
-    let since = s.since(ask.days);
-    let rows = newest::since(&s.outcomes, since, Default::default())?
-        .into_values()
-        .filter(|r| in_project(r, &ask.project) && r.at("updated_epoch").f() >= since as f64);
+    let rows = s.recent(ask.days)?.filter(|r| in_project(r, &ask.project));
     let (what, mut ranked) = match ask.by {
         Some(by) => (by.name(), names(by, rows)),
         None => ("session with friction", sessions(rows)),
     };
     ranked.truncate(ask.top as usize);
     if ask.json {
-        return Ok(lines(&ranked));
+        return Ok(jsonl::text(&ranked));
     }
     if ranked.is_empty() {
         return Ok(format!("_(no {what} in the last {} days)_", ask.days));

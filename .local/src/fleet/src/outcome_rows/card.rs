@@ -26,29 +26,27 @@ pub fn answer(s: &Stores, args: &[String]) -> Result<String, Refused> {
 
 /// The newest row of the one session `prefix` names, with its friction and why.
 pub fn row(s: &Stores, prefix: &str) -> Result<Value, Refused> {
-    let id = |p: &str| p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
-    let mut rows = match id(prefix) {
-        true => newest::starting(&s.outcomes, prefix)?,
-        false => Default::default(),
+    let none = || Refused {
+        code: 1,
+        text: format!("{NAME} card: no outcome row for {prefix}"),
     };
-    match rows.len() {
-        0 => Err(Refused {
-            code: 1,
-            text: format!("{NAME} card: no outcome row for {prefix}"),
-        }),
-        1 => Ok(rows
-            .pop_first()
-            .map(|(_, r)| friction::scored(r))
-            .unwrap_or(Value::Null)),
-        n => {
-            let mut text = format!("{NAME} card: {prefix} names {n} sessions:");
-            for (id, r) in &rows {
-                let title = json::head(title(r), 60);
-                text.push_str(&format!("\n  {id}  {}  {title}", r.at("project").text()));
-            }
-            Err(usage(text))
-        }
+    if !prefix
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-')
+    {
+        return Err(none());
     }
+    let mut rows = newest::starting(&s.outcomes, prefix)?;
+    if rows.len() > 1 {
+        let mut text = format!("{NAME} card: {prefix} names {} sessions:", rows.len());
+        for (id, r) in &rows {
+            let title = json::head(title(r), 60);
+            text.push_str(&format!("\n  {id}  {}  {title}", r.at("project").text()));
+        }
+        return Err(usage(text));
+    }
+    let (_, row) = rows.pop_first().ok_or_else(none)?;
+    Ok(friction::scored(row))
 }
 
 fn text(r: &Value) -> String {
@@ -143,7 +141,7 @@ fn cost(r: &Value) -> String {
 
 /// The PRs, what landed of them and what came back.
 fn delivery(r: &Value) -> String {
-    const SHOWN: usize = 6; // bounded: the PR numbers one line has room for
+    const SHOWN: usize = 6; // mechanism: the PR numbers one line has room for
     let mut out = match r.at("prs") {
         Value::Null => "unknown (no transcript)".into(),
         prs if prs.items().is_empty() => "no PR".into(),

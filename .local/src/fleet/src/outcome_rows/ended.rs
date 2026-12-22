@@ -5,8 +5,7 @@
 //! from its outcome row alone. A headless call is not a session: `_runner` in its outcome row, or a
 //! transcript whose first entrypoint is sdk-cli before one is written.
 
-use super::{account_dir, lines};
-use super::{newest, unknown, whole, Refused, Stores};
+use super::{account_dir, newest, unknown, whole, Refused, Stores};
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::jsonl;
@@ -56,28 +55,31 @@ pub fn answer(s: &Stores, args: &[String]) -> Result<String, Refused> {
         }
     }
     let ended = json::sort_by(ended, |r| Value::Num(-r.at("updated_epoch").f()));
-    Ok(lines(&ended))
+    Ok(jsonl::text(&ended))
 }
 
 /// Each session's latest line in the registry (`<store>/<project>/sessions.jsonl`), of those since
 /// `since`. A line that is no row is skipped: the Stop hooks of many sessions append to it.
 fn stopped(store: &Path, since: i64) -> Result<BTreeMap<String, Value>, String> {
-    let mut newest: BTreeMap<String, Value> = BTreeMap::new();
+    let mut latest: BTreeMap<String, Value> = BTreeMap::new();
     let files = jsonl::files(store)?;
     for f in files.iter().filter(|f| f.ends_with("sessions.jsonl")) {
         jsonl::lines(f, |line| {
+            if !newest::may_be_since(line, r#""updated":"#, since) {
+                return ControlFlow::Continue(());
+            }
             let row = json::parse(line).unwrap_or(Value::Null);
             let at = row.at("updated").as_f64().filter(|t| *t >= since as f64);
             if let (Some(id), Some(at)) = (row.at("session_id").as_str(), at) {
-                let kept = newest.get(id).map(|r| r.at("updated").f());
+                let kept = latest.get(id).map(|r| r.at("updated").f());
                 if kept.is_none_or(|kept| at >= kept) {
-                    newest.insert(id.to_string(), row);
+                    latest.insert(id.to_string(), row);
                 }
             }
             ControlFlow::Continue(())
         })?;
     }
-    Ok(newest)
+    Ok(latest)
 }
 
 /// Whether a transcript's first entrypoint is the SDK's. One that is gone, or that names none, is

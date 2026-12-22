@@ -2,14 +2,13 @@
 //! tie, in session order (`so_newest` of session-outcomes.sh, which `run` still ranks by). The store
 //! holds a row per session per observation, 157 MB on 2026-12-21, so the lines a read needs are
 //! picked from their raw text and only those are parsed, and one row a session is kept. The pick may
-//! keep too much, never too little: a line counts for every session id it names, nested ones too, and
-//! a caller filters the rows it gets back.
+//! keep too much, never too little: a line counts for every session id it names, nested ones too.
 
 use crate::json::{self, Value};
 use crate::jsonl;
 use std::collections::{BTreeMap, HashSet};
 use std::ops::ControlFlow;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const SESSION: &str = r#""session_id":"#;
 const UPDATED: &str = r#""updated_epoch":"#;
@@ -26,18 +25,19 @@ pub fn strings<'a>(line: &'a str, key: &'a str) -> impl Iterator<Item = &'a str>
     after(line, key).filter_map(|v| Some(v.strip_prefix('"')?.split_once('"')?.0))
 }
 
-/// The latest `updated_epoch` a line names, whole seconds.
-fn updated(line: &str) -> Option<i64> {
-    after(line, UPDATED)
-        .filter_map(|v| {
-            let end = v.bytes().take_while(u8::is_ascii_digit).count();
-            v[..end].parse().ok()
-        })
-        .max()
+/// Whether a raw JSON line may be of `since` or later: one of its `key`s (an epoch) is, or is written
+/// as no whole number, or it has none.
+pub fn may_be_since(line: &str, key: &str, since: i64) -> bool {
+    let mut any = false;
+    after(line, key).any(|v| {
+        any = true;
+        let (n, rest) = v.split_at(v.bytes().take_while(u8::is_ascii_digit).count());
+        rest.starts_with(['.', 'e', 'E']) || n.parse().map_or(true, |t: i64| t >= since)
+    }) || !any
 }
 
 /// The newest row of each session updated since `since`, and of each in `also`. A row that names no
-/// time counts as new. Other sessions may come back with it, on a row older than `since`.
+/// time counts as new, so a caller still filters by it.
 pub fn since(
     store: &Path,
     since: i64,
@@ -46,7 +46,7 @@ pub fn since(
     let files = jsonl::files(store)?;
     for f in &files {
         jsonl::lines(f, |line| {
-            if updated(line).is_none_or(|t| t >= since) {
+            if may_be_since(line, UPDATED, since) {
                 for id in strings(line, SESSION) {
                     if !also.contains(id) {
                         also.insert(id.to_string());
@@ -56,18 +56,22 @@ pub fn since(
             ControlFlow::Continue(())
         })?;
     }
-    fold(&files, |id| also.contains(id))
+    let want = |id: &str| also.contains(id);
+    fold(&files, |line| strings(line, SESSION).any(want), want)
 }
 
 /// The newest row of each session whose id starts with `prefix`.
 pub fn starting(store: &Path, prefix: &str) -> Result<BTreeMap<String, Value>, String> {
-    let mut rows = fold(&jsonl::files(store)?, |id| id.starts_with(prefix))?;
-    rows.retain(|id, _| id.starts_with(prefix));
-    Ok(rows)
+    let want = |id: &str| id.starts_with(prefix);
+    // The plain search first: it is the cheaper by far, and nearly every line fails it.
+    let may = |line: &str| line.contains(prefix) && strings(line, SESSION).any(want);
+    fold(&jsonl::files(store)?, may, want)
 }
 
+/// The newest row of each session `want` takes, of the lines whose raw text `may` hold one.
 fn fold(
-    files: &[std::path::PathBuf],
+    files: &[PathBuf],
+    may: impl Fn(&str) -> bool,
     want: impl Fn(&str) -> bool,
 ) -> Result<BTreeMap<String, Value>, String> {
     let mut newest: BTreeMap<String, Value> = BTreeMap::new();
@@ -75,14 +79,14 @@ fn fold(
         let (mut n, mut bad) = (0, false);
         jsonl::lines(f, |line| {
             n += 1;
-            if !strings(line, SESSION).any(&want) {
+            if !may(line) {
                 return ControlFlow::Continue(());
             }
             let Some(row) = json::parse(line) else {
                 bad = true;
                 return ControlFlow::Break(());
             };
-            let Some(id) = row.at("session_id").as_str() else {
+            let Some(id) = row.at("session_id").as_str().filter(|id| want(id)) else {
                 return ControlFlow::Continue(());
             };
             match newest.get_mut(id) {
