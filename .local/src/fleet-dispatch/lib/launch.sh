@@ -487,13 +487,13 @@ kind_opens_pr() {
 # The one place a harness is refused for what it cannot do, from its `capabilities` list in the map (the
 # vocabulary and each one's why are the map's top-level `capabilities`): adding a harness is a map entry, never
 # new code here. A row needs lane_sandbox under DISPATCH_SANDBOX_PROFILE, code_review when routed (not pinned) as
-# a red past the unattended ceiling (the red-fix gate), and each stack-bound capability (`stack` in the
+# a tier-3 red (the red-fix gate: agent-land wants a Review line on tier 3, and a red starts with no --pr-only), and each stack-bound capability (`stack` in the
 # vocabulary: unity_gate) when the item's project is in that stack of MATRIX and its kind opens a PR (a canary
 # replays a merged PR and opens none; kind_opens_pr). Claude, which route() takes before this, has them all.
 harness_needs_why() {
   local h="$1" it="$2" tier="$3" pinned="$4" project cap stack why rc needs=() rows
   [ -z "$DISPATCH_SANDBOX_PROFILE" ] || needs+=(lane_sandbox)
-  [ "$pinned" = 1 ] || [ "$tier" -le "$UNATTENDED_TIER_CEILING" ] || ! is_red "$it" || needs+=(code_review)
+  [ "$pinned" = 1 ] || [ "$tier" != 3 ] || ! is_red "$it" || needs+=(code_review)
   if ! is_canary "$it"; then
     load_kinds
     if kind_opens_pr "$it" no; then

@@ -320,12 +320,13 @@ TRAINEE_DIR="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/train
 TRAINEE_DRY="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/trainee-dry"   # <harness> TAB <epoch> a line: since when each trainee harness with a slot has found no queued or board row it takes (trainee_floor_start), which starved reads
 PROVIDER_ENDS="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/provider-ends.tsv"   # <slug>@<last session id> TAB <source> TAB <hold until epoch, 0 for a run that did not end on the provider>: each recent ended run provider_hold_scan classified, so a run's end is read once
 
-# Tier 3 (CI, gates, runners, build and deploy, harness, tooling) never gets a merging session from a
-# worker, whatever workers.json says: the human's decision of 2026-10-27, after a dispatched session
-# spent 50 minutes on a `ci:` row. Raising this is a conversation, not a config edit. Tier 3 runs
-# unattended only through its own gate (policy.md "Tier"): a red item and a tier-3 row of any project
-# (t3_picks, in day_picks) merge behind the red-fix gate, which agent-land enforces.
-UNATTENDED_TIER_CEILING=2
+# The highest tier an unattended start may take on a harness other than claude. 3 since 2026-12-21, the
+# human's call ("raise it", after 126 of 157 queued items sat waiting at 2 while Claude was at pace); 2 before,
+# from 2026-10-27, after a dispatched session spent 50 minutes on a `ci:` row. Only the human changes it.
+# A tier-3 item still merges only behind agent-land's review gate: a headless harness starts it --pr-only
+# (item_brief) and a claude lander reviews and merges its PR (own_parked_pr), and a tier-3 red, which has no
+# --pr-only, needs a harness with code_review (harness_needs_why).
+UNATTENDED_TIER_CEILING=3
 AFTER_PENDING="$DIR/after-pending"   # one row id a line: what an open row's #after/ gate waited on at the last pass (pull_closed_after)
 LANE_CACHE="$DIR/lane-cache"   # <day> TAB <slug> TAB <verdict json>: the verdict of an item no source could take, for the rest of the day
 unset TRAINEE_GATE    # set only by trainee_floor_why, never inherited
