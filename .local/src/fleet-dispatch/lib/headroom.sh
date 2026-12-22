@@ -44,7 +44,7 @@ headroom_now() {
   pass_queue || { echo "headroom: the queue's runnable items could not be read" >&2; return 1; }; local items=$NEXT_QUEUED
   runnable=$(grep -c . <<<"$items" || true)
   why=$(gate)
-  local held_rec; if [ -n "${1:-}" ]; then held_rec=$(dispatch_store pass-held --file "$1" <<<"$items"); else held_rec=$(room_held "$items"); fi
+  local held_rec; held_rec=$(if [ -n "${1:-}" ]; then dispatch_store pass-held --file "$1" <<<"$items"; else room_held "$items"; fi)
   [ -n "$why" ] || could=$(dispatch_store could-start --slots "$slots" --runnable "$runnable" <<<"$held_rec")
   local focus_runnable=0; load_focus
   [ -z "$FOCUS_PROJECTS" ] || focus_runnable=$(jq -s <<<"$items" --arg f " $FOCUS_PROJECTS " '[.[] | select(.project as $p | $f | contains(" \($p) "))] | length')
@@ -82,10 +82,9 @@ headroom_now() {
 # room_held <items> -> as the pass-held op's answer, the items claude alone may run while no account has room now: the one
 # per-item hold a read now judges, as another source's room leaves the gate open past it.
 room_held() {
-  local n rc=0 ACCT_DIR ACCT_WHY ACCT_PAST_PACE
+  local rc=0 ACCT_DIR ACCT_WHY ACCT_PAST_PACE
   acct_room || rc=$?
-  n=$([ "$rc" != 1 ] || claude_only_of "$1" | grep -c .)
-  if [ "${n:-0}" -gt 0 ]; then printf '[{"kind":"room","cause":"room","n":%s}]\n' "$n"; else echo '[]'; fi
+  { [ "$rc" != 1 ] || claude_only_of "$1"; } | jq -sc 'if . == [] then . else [{kind: "room", cause: "room", n: length}] end'
 }
 
 # held_by_join <held> -- the headroom JSON on stdin with held_by: the runnable items held, by gate id and cause, most
