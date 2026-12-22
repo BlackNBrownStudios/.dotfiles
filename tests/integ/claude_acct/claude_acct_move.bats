@@ -598,8 +598,11 @@ on_gateway() { printf 'ANTHROPIC_BASE_URL=https://llm.example\0ANTHROPIC_AUTH_TO
 queue_item() {
   local dir="$HOME/.agent/queue/$2"
   mkdir -p "$dir"
-  printf 'slug: %s\nproject: demo\nmode: oneshot\npriority: high\nfrom: human\nagent: %s\nqueued: 2026-11-03T10:00:00Z\n%s---\nfix the nightly\n' \
-    "$1" "$3" "${4:+sessions: $4"$'\n'"}" > "$dir/20261103-100000-$1.md"
+  {
+    printf 'slug: %s\nproject: demo\nmode: oneshot\npriority: high\nfrom: human\nagent: %s\nqueued: 2026-11-03T10:00:00Z\n' "$1" "$3"
+    [ -z "${4:-}" ] || printf 'sessions: %s\n' "$4"
+    printf -- '---\nfix the nightly\n'
+  } > "$dir/20261103-100000-$1.md"
 }
 
 # item_header <slug> <key>: that header of the running item
