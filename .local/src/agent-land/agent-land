@@ -945,7 +945,9 @@ case "$done_as" in
   credited="$(credit)${open_ref:-}"
   if [ "$partial" -eq 0 ]; then
     watch_gate "$it"
-    out=$(aq_retry move "$item" "done" --status ok 2>&1) || fail item "$(lastline "$out")"
+    # A close that goes through still says its warnings, such as a proves_at it could not set (ar-10954).
+    out=$(aq_retry move "$item" "done" --status ok 2>&1 >/dev/null) || fail item "$(lastline "$out")"
+    [ -z "$out" ] || printf '%s\n' "$out" >&2
   fi
   ;;
 more)

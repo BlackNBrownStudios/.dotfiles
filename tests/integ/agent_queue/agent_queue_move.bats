@@ -1365,6 +1365,10 @@ EOS
   assert_success
   assert_equal "$(field "$(done_item cron)" proves_at)" "$(date -u -d @1797996000 +%FT%TZ)"
   assert_equal "$(field "$(done_item cron)" status)" ok
+  # Taking the PR off takes its time off too, so the next close reads the job's next run again.
+  run "$AQ" reopen cron --unland o/game#12
+  assert_success
+  assert_equal "$(field "$(item running cron)" proves_at)" ''
   # NEGATIVE CONTROLS: the fixer's own time stands, unasked, and an alert on no CronJob gets none.
   : > "$NOTES_FIXTURE/curl.log"
   alert_item own pg-backup "${merged}"$'proves_at: 2026-12-22T04:00:00Z\n'

@@ -374,8 +374,9 @@ fn merged_proves_at(i: &Red, p: &dyn Progs) -> (String, Option<String>) {
 
 /// When the CronJob a red alert item is about has made its next run, as proves_at: takes it: its next schedule time, plus the
 /// median length of its runs when Prometheus holds any, since the alert clears on a run's success and some run for two
-/// hours (forgejo-backup-pull). Ok(None) when the alert's subject is no CronJob, Err the subject when Prometheus could
-/// not be read.
+/// hours (forgejo-backup-pull). A run that starts after the merge but before its deploy is taken as that run, though it
+/// runs the old code: no metric gives the run after next. Ok(None) when the alert's subject is no CronJob, Err the
+/// subject when Prometheus could not be read.
 fn next_run(i: &Red, p: &dyn Progs) -> Result<Option<String>, String> {
     if !has_word(&i.tags, "red") || !has_word(&i.tags, "alert") {
         return Ok(None);
@@ -384,12 +385,14 @@ fn next_run(i: &Red, p: &dyn Progs) -> Result<Option<String>, String> {
         return Ok(None);
     };
     // An alert on one Job names the Job: its CronJob's name, then the run's minute since the epoch (8 digits), which a
-    // host's number (deskslim-1) is not.
+    // host's number (deskslim-1) is not. One on the Job's pod adds the pod's own suffix.
     let run_no = |r: &str| r.len() >= 8 && r.bytes().all(|b| b.is_ascii_digit());
-    let cron = match job.rsplit_once('-') {
-        Some((cron, run)) if !cron.is_empty() && run_no(run) => cron,
-        _ => job,
+    let of_job = |j: &str| {
+        let (cron, run) = j.rsplit_once('-')?;
+        (!cron.is_empty() && run_no(run)).then_some(cron.len())
     };
+    let of_pod = || of_job(job.rsplit_once('-')?.0);
+    let cron = &job[..of_job(job).or_else(of_pod).unwrap_or(job.len())];
     // min: of two namespaces' jobs of one name the earlier, as a hold too long hides a fix that failed.
     let runs = format!("{{job_name=~\"{cron}-[0-9]+\"}}");
     let query = format!("min(kube_cronjob_next_schedule_time{{cronjob=\"{cron}\"}}) + (quantile(0.5, kube_job_status_completion_time{runs} - kube_job_status_start_time{runs}) or vector(0))");
@@ -865,6 +868,8 @@ mod tests {
             "check(alert): WorkloadCpuOverRequest pg-backup firing since 2026-12-19",
             "check(telemetry): HomelabCronJobFailed pg-backup/walk firing",
             "check(alert): KubeJobFailed pg-backup-29966600 firing",
+            "check(alert): KubePodNotReady pg-backup-29966600-x7k2p firing",
+            "check(alert): KubePodNotReady pg-backup-29966600-24789 firing",
         ] {
             assert_eq!(at(&alert(title, "abc")), set(), "{title}");
         }

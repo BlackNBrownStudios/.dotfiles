@@ -340,6 +340,9 @@ fn reopen_fields(
         if closing {
             drops.push("closing_pr");
         }
+        // The time the PR taken off would have proved at (its close stamped it, moveverbs.rs state_write); the next
+        // close reads its own (ar-10954).
+        drops.push("proves_at");
     } else if status != "failed" && !returned {
         return Err(die(not_failed(&r.slug, &status)));
     }

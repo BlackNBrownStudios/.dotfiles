@@ -201,7 +201,7 @@ final_item() {
 # 2026-11-22 (ar-4215): a CronJob alert clears only on its next run, 3 h away; the fix merged at 09:07Z
 # and triage escalated it at 09:48Z as one that did not hold. 2026-12-21 (ar-10925): the row of a fix with a proves_at was
 # reopened 8 minutes after its close, and dispatch started it again.
-@test "triage: a merged fix stands for its cause until its proves_at is TRIAGE_WATCH_AFTER past, at most TRIAGE_PROVES_MAX past the merge, and takes no row meanwhile" {
+@test "triage: a merged fix stands for its cause until its proves_at (at most TRIAGE_PROVES_MAX past the merge) is TRIAGE_WATCH_AFTER past, and takes no row meanwhile" {
   log_triage_setup
   lock_route
   fix_item ar-1 done ok o/r#5 abc
