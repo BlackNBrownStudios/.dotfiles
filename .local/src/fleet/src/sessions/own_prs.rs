@@ -8,6 +8,7 @@ use super::fills::repo_prs;
 use super::git::{self, pass_fill};
 use super::handoffs;
 use super::pass::Pass;
+use super::runs::need_ledger;
 use crate::json::{self, Value};
 use agent_core::forge::remote::{self, Hosts};
 use agent_core::transcript::prs::Claim;
@@ -119,9 +120,11 @@ pub fn session_prs(p: &Pass, claims: &[Claim], hosts: &Hosts) -> Option<String> 
 /// `repo \t number \t ci \t head_oid` of the last OPEN PR of `prs` (session_prs JSON) in a repo
 /// other than `dir`'s origin, or None: a session that works in one clone can open its PR from
 /// another (ar-349). A Forgejo PR (host/owner/repo) is skipped. Its CI and head are the store row's,
-/// so the run ledger decides them as it does an own-repo row's: `gh pr view`'s statusCheckRollup
-/// lists no run GitHub holds as pending, and such a PR read PASS (ar-11308). A head the ledger holds
-/// no run of (NONE: a prs-only repo, whose runs nothing syncs) is CI unknown (`-`), never green.
+/// which `prs --checks` joins from the run ledger: `gh pr view`'s statusCheckRollup lists no run
+/// GitHub holds as pending, and such a PR read PASS (ar-11308). A head the ledger holds no run of
+/// (NONE: a prs-only repo, whose runs nothing syncs) is CI unknown (`-`), never green, and a ledger
+/// that cannot answer blinds the row (need_ledger). Dispatched gates and landing holds are not in
+/// it: runs::open_pr_ci folds those in, for a repo with a checkout.
 pub fn sibling_pr(p: &Pass, dir: &str, prs: &str) -> Option<String> {
     let own = git::origin_repo(dir).to_lowercase();
     let parsed = json::parse(prs)?;
@@ -147,6 +150,7 @@ pub fn sibling_pr(p: &Pass, dir: &str, prs: &str) -> Option<String> {
             .filter(|c| !c.is_empty() && *c != "NONE")
             .unwrap_or("-")
     };
+    need_ledger(p, &repo, cell("branch"));
     Some(format!("{repo}\t{n}\t{}\t{}", cell("ci"), cell("head_sha")))
 }
 
@@ -324,7 +328,8 @@ pub fn session_carried(p: &Pass, q: &str, w: [&str; 4], now: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::bucket::{session_bucket, Facts, Rule};
+    use super::super::bucket::session_bucket;
+    use super::super::bucket::tests::{f, rule};
     use super::super::fills::tests::{calls, clone_of, pass, sync};
     use super::*;
     use crate::test_util::Scratch;
@@ -702,15 +707,7 @@ mod tests {
     fn bucket_of(row: &str) -> String {
         let c: Vec<&str> = row.split('\t').collect();
         let facts = format!("idle 0 0 0 30 1 0 0 {} OPEN {} 1", c[1], c[2]);
-        let words: Vec<String> = facts.split(' ').map(String::from).collect();
-        let rule = Rule {
-            idle_min: 10,
-            stale_min: 120,
-            hung: "HUNG".into(),
-            ended: "ENDED".into(),
-            canary: "^canary-".into(),
-        };
-        session_bucket(&Facts::new(&words), &rule)
+        session_bucket(&f(&facts), &rule())
     }
 
     #[test]
@@ -720,7 +717,8 @@ mod tests {
         // held as pending beside a passed gate guard, o/four#4 passed, o/five's runs nothing syncs
         let ss = sync(
             &s.0,
-            r#"case "$2" in
+            r#"[ "$1" != runs ] || { echo '[]'; exit; }
+case "$2" in
 o/three) echo '[{"number":2,"state":"OPEN","ci":"PASS","head_sha":"old"},{"number":3,"state":"OPEN","ci":"PENDING","head_sha":"abc123"}]' ;;
 o/four) echo '[{"number":4,"state":"OPEN","ci":"PASS","head_sha":"def456"}]' ;;
 o/five) echo '[{"number":5,"state":"OPEN","ci":"NONE","head_sha":"fed789"}]' ;;
@@ -752,5 +750,40 @@ o/five) echo '[{"number":5,"state":"OPEN","ci":"NONE","head_sha":"fed789"}]' ;;
         // the store's state decides what is open: a merged or closed PR is never adopted
         let shut = r#"[{"repo":"o/three","number":3,"state":"MERGED"},{"repo":"o/four","number":4,"state":"CLOSED"}]"#;
         assert_eq!(sibling_pr(&p, &one, shut), None);
+        // each repo's ledger answered, so no row is blind
+        assert!(!s.0.join("blind_row").exists());
+    }
+
+    #[test]
+    fn sibling_pr_blinds_the_row_when_the_run_ledger_cannot_answer_for_its_repo() {
+        // rc of `runs`, what the pass names unreadable, whether the row is blind
+        for (rc, named, blind) in [
+            (1, "run ledger (three)\n", true),
+            (5, "run ledger: rate limited\n", true),
+            (3, "", false), // a repo the ledger does not sync is an answer
+        ] {
+            let s = Scratch::new(&format!("own-sibling-ledger-{rc}"));
+            let ss = sync(
+                &s.0,
+                &format!(
+                    r#"[ "$1" != runs ] || {{ echo 'ledger down: rate limited' >&2; exit {rc}; }}
+echo '[{{"number":3,"state":"OPEN","branch":"feat/x","ci":"PASS","head_sha":"abc123"}}]'"#
+                ),
+            );
+            let c = s.0.to_string_lossy().into_owned();
+            let p = pass(&c, &ss);
+            let one = clone_of(&s.0, "one", "git@github.com:o/one.git");
+            let prs = r#"[{"repo":"o/three","number":3,"state":"OPEN"}]"#;
+            for _ in 0..2 {
+                assert_eq!(
+                    sibling_pr(&p, &one, prs).as_deref(),
+                    Some("o/three\t3\tPASS\tabc123")
+                );
+            }
+            let unread = std::fs::read_to_string(s.0.join("unreadable")).unwrap_or_default();
+            assert_eq!(unread, named, "rc {rc}");
+            assert_eq!(s.0.join("blind_row").exists(), blind, "rc {rc}");
+            assert_eq!(reads(&s.0, "runs o/three --branch feat/x"), 1);
+        }
     }
 }
