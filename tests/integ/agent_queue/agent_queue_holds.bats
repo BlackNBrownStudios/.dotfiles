@@ -241,6 +241,24 @@ load 'common'
   assert_called "tag --add after/lv-50 lv-3"
 }
 
+# ar-10810: a return hands its taken rows back, so its gate may wait on a row that waits on one of them.
+@test "a return takes a gate on a row that waits on a row the item took" {
+  story_notes
+  jq -n '{rows: [{id: "lv-3", state: "doing", tags: []}, {id: "lv-70", state: "doing", tags: []}, {id: "lv-71", state: "open", tags: ["after/lv-70"]}]}' > "$NOTES_FIXTURE/board.json"
+  echo 3 > "$NOTES_FIXTURE/story.seq"
+  "$AQ" add --project level --slug w "feat(menu): waiter" >/dev/null
+  sed -i '/^---$/i takes: level:lv-70' "$(item queued w)"
+  [ "$(field "$(item queued w)" takes)" = level:lv-70 ]
+  # NEGATIVE CONTROL: the item keeps its taken rows through a set, so the same wait is a cycle there.
+  run "$AQ" set w after=lv-71
+  assert_failure
+  assert_output --partial "--after lv-71: w would wait in a cycle (w -> lv-71 -> lv-70)"
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" return w --why "back" --gate after/lv-71
+  assert_success
+  assert_called "tag --add after/lv-71 lv-3"
+}
+
 # ar-10087: four validate items had after: cleared; each read free, was picked every pass, and start refused it.
 @test "set after= refuses to leave a validate item no author, and a validate item with none reads dead" {
   "$AQ" add --project game --slug a --running "a" >/dev/null
