@@ -360,11 +360,11 @@ mod tests {
     #[test]
     fn a_review_filed_again_on_one_head_reads_live_not_failed() {
         let q = concat!(
-            r#"{"slug":"a","state":"running","validate":"validate-a-1"}"#,
+            r#"{"slug":"a","state":"running","validate":"validate-a-abc"}"#,
             "\n",
-            r#"{"slug":"validate-a-1","state":"done","verdict":"fail","verdict_head":"abc"}"#,
+            r#"{"slug":"validate-a-abc","state":"done","verdict":"fail","verdict_head":"abc"}"#,
             "\n",
-            r#"{"slug":"validate-a-1","state":"queued"}"#,
+            r#"{"slug":"validate-a-abc","state":"queued"}"#,
         );
         let base = Base {
             cache: "",
@@ -379,7 +379,7 @@ mod tests {
         let got = validate_hold(q, "a", &head);
         assert_eq!(
             got.as_deref(),
-            Some("validate-a-1, a second agent's review")
+            Some("validate-a-abc, a second agent's review")
         );
     }
     use crate::test_util::{write, Scratch};

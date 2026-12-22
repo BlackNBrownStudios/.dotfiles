@@ -734,7 +734,7 @@ EOF
   fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'
   vitem validate-crit-aaaaaaaa crit 'sessions: s-validator'
   printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
-  printf 'Item: crit\nThe merge note names moved_map.\n' >"$NOTES_FIXTURE/body"
+  printf 'Item: crit\nThe merge note names moved_map.\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-aaaaaaaa run "$LAND" 42 --item crit --verdict fail --body-only --note 'reword the merge note'
   assert_failure 1
   assert_regex "$(jq -r '.[0].description' "$NOTES_FIXTURE/review.json")" '^validate-crit-aaaaaaaa: \[body [0-9a-f]{12}\] reword the merge note$'
@@ -749,7 +749,7 @@ EOF
   run "$LAND" 42 --item crit
   assert_failure 1
   assert_output --partial 'reword the merge note): a fix is an edit of the PR body (or a new head)'
-  printf 'Item: crit\nThe merge note names moved.map.\n' >"$NOTES_FIXTURE/body"
+  printf 'Item: crit\nThe merge note names moved.map.\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item crit
   assert_failure 5
   assert_output --partial "validate: #42's body changed since validate-crit-aaaaaaaa failed it, so a new validate item reviews it"
@@ -764,11 +764,11 @@ EOF
   fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
   vitem validate-crit-01234567 crit 'sessions: s-validator'
   printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
-  printf 'Item: crit\nbefore\n' >"$NOTES_FIXTURE/body"
+  printf 'Item: crit\nbefore\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict fail --body-only --note 'reword'
   assert_failure 1
   mv "$AGENT_QUEUE_DIR"/queued/*-crit.md "$AGENT_QUEUE_DIR/running/"
-  printf 'Item: crit\nafter\n' >"$NOTES_FIXTURE/body"
+  printf 'Item: crit\nafter\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item crit
   assert_failure 5
   assert_output --partial 'queued validate-crit-01234567'
@@ -786,13 +786,13 @@ EOF
   fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
   vitem validate-crit-01234567 crit 'sessions: s-validator'
   printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
-  printf 'Item: crit\nbefore\n' >"$NOTES_FIXTURE/body"
+  printf 'Item: crit\nbefore\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict fail --body-only --note 'reword'
   assert_failure 1
   run agent-queue move validate-crit-01234567 done --status ok --why 'review verdict posted'
   assert_success
   mv "$AGENT_QUEUE_DIR"/queued/*-crit.md "$AGENT_QUEUE_DIR/running/"
-  printf 'Item: crit\nafter\n' >"$NOTES_FIXTURE/body"
+  printf 'Item: crit\nafter\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item crit
   assert_failure 5
   assert_output --partial 'queued validate-crit-01234567'
