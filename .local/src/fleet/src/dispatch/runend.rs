@@ -13,6 +13,7 @@ use super::sys::{self, EndPaths, TOOL};
 use crate::call::{need, say, Call};
 use crate::json::{self, Value};
 use crate::runtypes::RunTypes;
+use crate::session_outcomes::headless::opencode;
 use agent_core::paths::readable;
 use std::path::{Path, PathBuf};
 
@@ -134,7 +135,8 @@ fn jq_end(words: &[&str], stdin: Option<&str>) -> Option<String> {
 
 /// item_oc_end: the end of the newest opencode session the item claimed that an opencode.db holds:
 /// the shared one, then each lane-sandboxed harness's own (ocfree's runs never reach the shared
-/// one). The id goes into SQL, so only `ses_<alnum>` passes.
+/// one). The id goes into SQL, so only `ses_<alnum>` passes. A DB that cannot be read is logged, never
+/// taken for one without the session.
 fn oc_end(ids: &[String], t: &str, p: &EndPaths, map: &Value) -> Option<String> {
     let dbs: Vec<String> = std::iter::once(p.oc_db.clone())
         .chain(harness_run_dbs(map))
@@ -145,11 +147,14 @@ fn oc_end(ids: &[String], t: &str, p: &EndPaths, map: &Value) -> Option<String> 
     }) {
         let sql = format!("SELECT type, time_created, time_updated, json_extract(data, '$.finish') AS finish,\n        json_extract(data, '$.error.type') AS etype FROM session_message WHERE session_id = '{id}' ORDER BY seq");
         for db in dbs.iter().filter(|d| readable(Path::new(d))) {
-            let rows = sys::read(&["sqlite3", "-readonly", "-json", db, &sql], None);
-            if !rows.ok() || rows.out.is_empty() {
-                continue;
-            }
-            let rows = format!("{}\n", rows.out);
+            let rows = match opencode::read(db, &sql) {
+                Ok(rows) if rows.is_empty() => continue,
+                Ok(rows) => rows,
+                Err(e) => {
+                    sys::logline(&format!("item-end: {id} unread from {db}: {e}"));
+                    continue;
+                }
+            };
             let jq = ["jq", "-r", "--argjson", "timeout_s", t, "-f", &p.oc_jq];
             if let Some(why) = jq_end(&jq, Some(&rows)) {
                 return Some(why);

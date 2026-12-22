@@ -177,6 +177,39 @@ LOG
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-oc.md)" end_reason)" refused
 }
 
+# 2026-12-22: 3% of the reads of a running lane's DB hit a writer's lock, and the run's end reason was lost (ar-11237).
+@test "reap: an opencode DB a writer holds locked is waited for, and the run's end reason is kept" {
+  local real
+  real=$(command -v sqlite3)
+  oc_end_item ses_evall 'error|provider.auth'
+  # A writer holds the DB until it reads COMMIT from its fifo.
+  mkfifo "$SANDBOX/writer" "$SANDBOX/held"
+  "$real" "$OC_DB" < "$SANDBOX/writer" > "$SANDBOX/held" 3>&- &
+  exec 8> "$SANDBOX/writer"
+  printf 'BEGIN EXCLUSIVE;\n.print held\n' >&8
+  read -r -t 20 < "$SANDBOX/held"
+  # NEGATIVE CONTROL: a read that does not wait is refused.
+  run "$real" -readonly "$OC_DB" 'SELECT count(*) FROM session_message'
+  assert_failure
+  assert_output --partial 'database is locked'
+  # The writer commits only once the reader under test has opened the DB and then sleeps in its busy wait, or
+  # is gone for want of one. No event tells that a process went to sleep, so its state is read until it
+  # does; the reader's own timeout bounds the loop.
+  stub sqlite3 "[ ! -e '$SANDBOX/read' ] || exec '$real' \"\$@\"
+    : > '$SANDBOX/read'
+    exec 9< <(inotifywait -t 20 -e open '$OC_DB' 2>&1)
+    grep -qm1 'Watches established' <&9
+    '$real' \"\$@\" & pid=\$!
+    cat <&9 > /dev/null
+    while read -r l < /proc/\$pid/stat && [[ \$l != *') S '* ]]; do :; done 2>/dev/null
+    echo 'COMMIT;' 1<> '$SANDBOX/writer'
+    wait \$pid"
+  run cmd_reap
+  exec 8>&-
+  [ -e "$SANDBOX/read" ] || fail 'the reap never read the DB'
+  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-oc.md)" end_reason)" refused
+}
+
 @test "reap: an opencode item whose sessions are in no database close failed with end_reason stopped, the read found nothing (ar-8380)" {
   oc_end_item ses_evalx 'stop'
   sqlite3 "$OC_DB" "UPDATE session_message SET session_id = 'ses_elsewhere'"   # its session is in no database
