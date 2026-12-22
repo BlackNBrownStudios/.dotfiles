@@ -572,7 +572,6 @@ SH
   # 2026-11-05 hub/dotfiles:8 sat on main with #920 and private #402 merged, and its row read
   # nothing merged: no branch PR, finished false, LANDED, so /wind-down auto would have refused.
   landed_fixture
-  export XDG_CACHE_HOME="$SANDBOX/xdg" # the main cache stays in the sandbox
   git -C "$SANDBOX/wt" checkout -q -B main origin/main
   : > "$LEDGER_DIR/prs.tsv"
   pr_transcript "$SANDBOX/t.jsonl"

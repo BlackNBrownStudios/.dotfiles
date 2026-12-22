@@ -94,7 +94,6 @@ load 'common'
   printf '#!/usr/bin/env bash\n' > "$SANDBOX/bin/fleet-assess"
   printf '#!/usr/bin/env bash\n' > "$SANDBOX/bin/fleet-bench"
   chmod +x "$SANDBOX/bin/fleet-assess" "$SANDBOX/bin/fleet-bench"
-  export SANDBOX XDG_CACHE_HOME="$SANDBOX/xdg"
 
   other_pr FAIL
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
@@ -130,7 +129,6 @@ load 'common'
   printf '#!/usr/bin/env bash\n' > "$SANDBOX/bin/fleet-assess"
   printf '#!/usr/bin/env bash\n' > "$SANDBOX/bin/fleet-bench"
   chmod +x "$SANDBOX/bin/fleet-assess" "$SANDBOX/bin/fleet-bench"
-  export SANDBOX XDG_CACHE_HOME="$SANDBOX/xdg"
 
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   assert_success

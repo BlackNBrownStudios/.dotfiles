@@ -30,7 +30,7 @@ pub struct Pass<'a> {
     pub train_branch: &'a str,
     pub slot_label: &'a str,
     pub queue_label: &'a str,
-    /// pr-ci.sh, the one home of the CI verdict (CI_JQ) and the unstarted-job rule.
+    /// pr-ci.sh, the one home of the unstarted-job rule (job_unstarted).
     pub ci_lib: &'a str,
     /// The project map remote::checkout_store_key reads for the store's Forgejo host (SO_PROJECT_MAP).
     pub map: &'a str,
