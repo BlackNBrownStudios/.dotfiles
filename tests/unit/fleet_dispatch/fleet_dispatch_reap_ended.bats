@@ -2,7 +2,7 @@
 # fleet-dispatch, reap: items a worker or a lost host ended, partial lands and watch items, replays, peer hosts and requeues.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 135 (main run 48349454627's per-test JUnit times for these tests, after the ar-8486 split; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 150 (main run 48349454627's per-test JUnit times for these tests, after the ar-8486 split, plus about 15 for the three ar-11266 ones; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 load 'fleet_dispatch_reap_ended'
@@ -142,4 +142,41 @@ load 'fleet_dispatch_reap_ended'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
   assert_equal "$(grep -c 'its requeued run ended without it' "$FLEET_DISPATCH_JOURNAL")" 1
   assert_equal "$(cat "$HOME"/.agent/asks/*/*.md | grep -c '^blocker: fleet-dispatch/game:')" 1
+}
+
+
+# ar-11266: hc-1630 moved itself to queued on hp-victus at 20:29:28Z on 2026-12-18; razer-laptop, whose origin did not
+# have that move yet, closed it failed at 20:32:33Z, and the merge kept the close.
+@test "reap leaves an item its session moved to queued in its worker's clone, not yet on origin, and logs why (ar-11266)" {
+  gone_remote_item
+  worker_clone queued
+  run cmd_reap
+  assert_success
+  refute_output --partial 'failed queue item fix-crash'
+  [ -n "$(qitem running fix-crash)" ] || fail "reap moved an item its session had moved on its worker: $output"
+  grep -qF "queue item fix-crash left for the next pass: its worker's clone says queued, not running" "$FLEET_DISPATCH_JOURNAL" || fail 'no log line saying why it was left'
+}
+
+
+@test "reap leaves an item whose PR closed when its session moved it to queued in its worker's clone (ar-11266)" {
+  gone_remote_item
+  gh_script 'echo "CLOSED -"'
+  agent-queue set fix-crash pr=o/game#12 >/dev/null
+  worker_clone queued
+  run cmd_reap
+  assert_success
+  refute_output --partial 'failed queue item fix-crash'
+  [ -n "$(qitem running fix-crash)" ] || fail "reap moved an item its session had moved on its worker: $output"
+  grep -qF "its worker's clone says queued, not running" "$FLEET_DISPATCH_JOURNAL" || fail 'no log line saying why it was left'
+}
+
+
+@test "negative control: reap fails an item its worker's clone still says is running (ar-11266)" {
+  gone_remote_item
+  worker_clone
+  run cmd_reap
+  assert_success
+  assert_output --partial 'failed queue item fix-crash'
+  assert_called "'agent-queue' 'show' 'fix-crash'"   # the worker was asked
+  [ -z "$(qitem running fix-crash)" ] || fail "kept a gone run its worker also reads as running"
 }

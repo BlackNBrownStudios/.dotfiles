@@ -38,3 +38,12 @@ gone_remote_item() {
 # the flag goes first: agent-queue syncs after a write, which would run this stub again
 rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merged=abc123" >/dev/null && agent-queue move fix-crash done --status ok >/dev/null'
 }
+
+
+# worker_clone [<state>] -- razer-laptop's own clone of the queue, as gone_remote_item left it, where fix-crash's
+# session moved it to <state> (default: left running) and the move is not on origin yet.
+worker_clone() {
+  export WORKER_QUEUE="$SANDBOX/razer-queue"
+  cp -r "$AGENT_QUEUE_DIR" "$WORKER_QUEUE"
+  [ -z "${1:-}" ] || AGENT_QUEUE_DIR="$WORKER_QUEUE" agent-queue move fix-crash "$1" >/dev/null
+}

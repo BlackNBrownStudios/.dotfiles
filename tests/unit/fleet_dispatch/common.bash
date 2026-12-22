@@ -1263,7 +1263,7 @@ eval "set -- ${*: -1}"
 [ "$1 ${2%%=*}" != "env FLEET_PROBE_REPOS" ] || shift 2   # the probe runs as `env FLEET_PROBE_REPOS=<dirs> sh -c ...`
 case "$1 ${2:-}" in "sh -c") cat "$NOTES_FIXTURE/ssh.probe"; cat "$NOTES_FIXTURE/ssh.missing" 2>/dev/null || :
   # ssh.wedge, when present, is the ssh dest _fh_ssh marks wedged once the probe has answered: a later call that ran past the deadline.
-  [ ! -e "$NOTES_FIXTURE/ssh.wedge" ] || [ -z "${FLEET_SSH_WEDGED_DIR:-}" ] || { mkdir -p "$FLEET_SSH_WEDGED_DIR"; : > "$FLEET_SSH_WEDGED_DIR/$(cat "$NOTES_FIXTURE/ssh.wedge")"; } ;; "fleet-dispatch kit") cat "$NOTES_FIXTURE/ssh.kit" ;; "awk /^btime "*) cat "$NOTES_FIXTURE/ssh.btime" 2>/dev/null || : ;; *) export HOME="${WORKER_HOME:-$HOME}"; "$@" ;; esac'
+  [ ! -e "$NOTES_FIXTURE/ssh.wedge" ] || [ -z "${FLEET_SSH_WEDGED_DIR:-}" ] || { mkdir -p "$FLEET_SSH_WEDGED_DIR"; : > "$FLEET_SSH_WEDGED_DIR/$(cat "$NOTES_FIXTURE/ssh.wedge")"; } ;; "fleet-dispatch kit") cat "$NOTES_FIXTURE/ssh.kit" ;; "awk /^btime "*) cat "$NOTES_FIXTURE/ssh.btime" 2>/dev/null || : ;; *) export HOME="${WORKER_HOME:-$HOME}" AGENT_QUEUE_DIR="${WORKER_QUEUE:-$AGENT_QUEUE_DIR}"; "$@" ;; esac'
   # The worker's boot time (reap's booted_since) is ssh.btime, an epoch, and none without one: this machine's
   # /proc/stat would read every item started on the fixtures' 2026-11-03 as killed by a reboot.
   # The worker's fleet-dispatch is this checkout's, never the one deployed on this machine's PATH.
@@ -1272,6 +1272,7 @@ case "$1 ${2:-}" in "sh -c") cat "$NOTES_FIXTURE/ssh.probe"; cat "$NOTES_FIXTURE
   # The start's push here and the worker's pull (systemd-run, run here by the ssh stub);
   # systemd-run.rc, when present, is the pull's exit. WORKER_HOME, when set, is the worker's home: a command
   # the ssh stub runs sees it as $HOME, so the worker's store clone is a directory apart from this one's.
+  # WORKER_QUEUE, when set, is the queue dir of that clone, for an agent-queue the worker runs.
   stub store-sync 'echo "store-sync $*" >> "$NOTES_FIXTURE/calls.log"'
   stub systemd-run "$LAND_UNIT_STUB"'echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; exit "$(cat "$NOTES_FIXTURE/systemd-run.rc" 2>/dev/null || echo 0)"'
   # The worker's user journal (reap's oom_killed) is ssh.journal, one "<unit>: <message>" line each as -o cat prints them, and journalctl
