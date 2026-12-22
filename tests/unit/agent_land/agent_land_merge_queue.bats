@@ -291,7 +291,7 @@ MANUAL='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timeline
   refute_output --partial 'by hand'
 }
 
-@test "a date with neither -d nor -r (BSD or worse) still enqueues: the store computes SINCE, so an old removal event is not this entry's (ar-9118)" {
+@test "a date with neither -d nor -r (BSD or worse) still enqueues: SINCE needs no date, so an old removal event is not this entry's (ar-9118)" {
   queue_base
   # A date that understands neither -d nor -r: the enqueue time no longer comes from date.
   cat >"$SANDBOX/bin/date" <<'EOF'
@@ -663,6 +663,8 @@ queued_reads() { local i; for ((i = 0; i < $1; i++)); do echo "$IN_QUEUE"; done 
   assert_output 0
   # No stall stamp: it would keep the item parked until the base moves (queue_stall_held).
   assert_equal "$(agent-queue show ship --json | jq -r '.queue_stall // ""')" ''
+  # Reap reads this and starts no lander on the queued PR (headless_land).
+  assert_equal "$(agent-queue show ship --json | jq -r '.merge_queued // ""')" 0123456789abcdef
 }
 
 @test "a queue wait whose handoff is refused is asked once and waits on to the same cap, never enqueuing the PR again (ar-11357)" {

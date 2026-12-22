@@ -152,6 +152,14 @@ load 'fleet_dispatch_reap_pr'
   # One placed worker that takes a session; the reap's HOST_PROBE starts empty, as in a real pass.
   probe_hosts() { touch "$NOTES_FIXTURE/probed"; HOST_PROBE[w1]=x; }
   host_why() { :; }
+  # A head its session left in the merge queue waits for the headless run, no lander (ar-11357); the control is the same
+  # reap once the stamp names another head.
+  agent-queue set fix-crash "merge_queued=$h1" >/dev/null
+  run cmd_reap
+  refute_output --partial 'fix-crash'
+  run grep -c "fix-crash: PR o/game#12 green at ${h1:0:12} waits for its headless agent-land, no lander: load" "$FLEET_DISPATCH_JOURNAL"
+  assert_output 1
+  agent-queue set fix-crash merge_queued=2222222222222222222222222222222222222222 >/dev/null
   run cmd_reap
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
   assert [ -e "$NOTES_FIXTURE/probed" ]
