@@ -19,8 +19,10 @@ mod ghost;
 mod infra;
 mod launch;
 mod ledger;
+pub mod marks;
 mod pass;
 mod receipts;
+mod requests;
 mod routes;
 pub(crate) mod rows;
 mod say;
@@ -80,5 +82,16 @@ impl Ctx {
 
     pub fn lib(&self, name: &str) -> PathBuf {
         self.libs().join(name)
+    }
+
+    /// Run `f` on this ledger's claims (marks.rs).
+    fn marks<T>(&self, f: impl FnOnce(&marks::Ledger) -> T) -> T {
+        f(&marks::Ledger {
+            dir: &self.ledger,
+            closed: &self.ledger.join(".closed"),
+            nudges: &self.ledger.join("nudges.jsonl"),
+            labels: &self.ledger.join("labels"),
+            state: &self.state,
+        })
     }
 }

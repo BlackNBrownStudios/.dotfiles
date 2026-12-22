@@ -56,12 +56,17 @@ pub fn verb(args: &[String]) -> i32 {
     if !cx.dry {
         stamp_probe();
     }
-    let Some(prs) = rows() else {
-        say(
-            TOOL,
-            "adopt-prs: fleet-bench prs could not be read, so no PR was adopted",
-        );
-        return 1;
+    let prs = match rows() {
+        Ok(prs) => prs,
+        Err(e) => {
+            say(
+                TOOL,
+                &format!(
+                    "adopt-prs: fleet-bench prs could not be read, so no PR was adopted ({e})"
+                ),
+            );
+            return 1;
+        }
     };
     let mut adopted = false;
     for pr in &prs {
@@ -142,18 +147,12 @@ fn stamp_probe() {
     }
 }
 
-/// fleet-bench's stranded and blocked PRs with no owner; None when its read fails or is no list.
-fn rows() -> Option<Vec<Pr>> {
-    let r = run(&["fleet-bench", "prs", "--json"], &Opt::quiet());
-    if !r.ok() {
-        return None;
-    }
-    if r.out.trim().is_empty() {
-        return Some(Vec::new());
-    }
-    let v = json::parse(r.out.trim())?;
+/// The stranded and blocked PRs with no owner in fleet-bench's last report; Err when there is none
+/// to act on.
+fn rows() -> Result<Vec<Pr>, String> {
+    let v = crate::bench_store::prs::read()?;
     let Value::Arr(prs) = v.at("prs") else {
-        return None;
+        return Err("prs.json: no prs".into());
     };
     // gsub("[\r\n\u001f]+"; " "): each run of line breaks and unit separators one space.
     let one_line = |s: String| {
@@ -169,20 +168,19 @@ fn rows() -> Option<Vec<Pr>> {
         }
         out
     };
-    Some(
-        prs.iter()
-            .filter(|p| matches!(p.at("class").as_str(), Some("stranded" | "blocked")))
-            .filter(|p| matches!(p.at("owner"), Value::Null))
-            .map(|p| Pr {
-                full: json::join_cell(p.at("ref")),
-                url: key_text(p, "url"),
-                checks: key_text(p, "checks"),
-                mergeable: key_text(p, "mergeable"),
-                title: one_line(key_text(p, "title")),
-                class: key_text(p, "class"),
-            })
-            .collect(),
-    )
+    Ok(prs
+        .iter()
+        .filter(|p| matches!(p.at("class").as_str(), Some("stranded" | "blocked")))
+        .filter(|p| matches!(p.at("owner"), Value::Null))
+        .map(|p| Pr {
+            full: json::join_cell(p.at("ref")),
+            url: key_text(p, "url"),
+            checks: key_text(p, "checks"),
+            mergeable: key_text(p, "mergeable"),
+            title: one_line(key_text(p, "title")),
+            class: key_text(p, "class"),
+        })
+        .collect())
 }
 
 /// The ref an adopt item records: a GitHub PR's as it is, a Forgejo PR's bare owner/repo#N, as

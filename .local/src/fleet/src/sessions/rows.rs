@@ -8,7 +8,7 @@
 //!
 //! A NIGHTLY row's ledger id is `main-<slug>`, so the shepherd escalates a nightly red once per
 //! fact, and a red that shrinks as some of its workflows go green is the fact already paged
-//! (ledger.rs narrowed_red, ar-10615). Its owners are the live sessions whose merge is a suspect
+//! (shepherd marks.rs narrowed_red, ar-10615). Its owners are the live sessions whose merge is a suspect
 //! (the pass's `owners`, filed by stops.rs merged_red) and the sessions running a nightly item for
 //! that repo (`item_owners`). A red a later run may already have cleared waits for that run until
 //! main_health's settle epoch, its wait_until (ar-7198). A PR-only workflow that fails to start on

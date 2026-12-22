@@ -17,10 +17,10 @@
 //!   from its items (queue lines on stdin) and its `session_prs` JSON.
 //! - The landing read (handed): over the queue lines on stdin `pr-owner --fields F -- CLONE XR PR
 //!   OWN SID ME`.
-//! - The shepherd ledger and the labels (ledger), each taking `--ledger L --closed C --nudges N
+//! - The shepherd ledger and the labels (shepherd::marks), each taking `--ledger L --closed C --nudges N
 //!   --labels B --state S` (the entry's LEDGER, CLOSED, NUDGES, LABELS, STATE_FILE) and reading the
 //!   ones it needs: `nudged SID FACT` and `escalated SID FACT` (exit 1 for no), `mark SID FACT`,
-//!   `mark-close SID`, `mark-release SID`, `escalate --bench B SID FACT`, `release-left [CACHE]` (rows on
+//!   `mark-close SID`, `mark-release SID`, `escalate SID FACT`, `release-left [CACHE]` (rows on
 //!   stdin; with the pass cache, also each green repo's NIGHTLY entry), `resolve-sid --panel P WHO`, `label --panel P WHO OP...`,
 //!   `prune-ledger --grace-h H CELLS`. A refusal exits with the bash function's own code and line.
 //! - `collect` (collect, `cli/collect_cmd.rs`): the pass's rows, one tab-separated record a line,
@@ -73,13 +73,13 @@
 //! A transcript that is `-`, empty or unreadable reads no task and no wake.
 
 use super::bucket::{self, Facts, Rule};
-use super::ledger::{Ledger, Live, Refused};
 use super::pass::Pass;
 use super::runs::{self, OpenCi};
 use super::views::{self, Shown};
 use super::{browsers, facts, fills, git, gitfacts, handed, handoffs, items, own_prs, proof, prs};
 use super::{probes, tasks, waits, wakes};
 use crate::call::{emit, front, Call};
+use crate::shepherd::marks::{Ledger, Live, Refused};
 use std::io::Write;
 use std::path::Path;
 
@@ -482,7 +482,6 @@ pub(super) const LEDGER_FLAGS: &[&str] = &[
     "--nudges",
     "--labels",
     "--state",
-    "--bench",
     "--panel",
     "--grace-h",
 ];
@@ -526,7 +525,7 @@ fn ledger_op(c: &Call) -> Result<i32, String> {
             2,
             "usage: fleet-sessions escalate <sid> <fact>".into(),
         )),
-        "escalate" => l.escalate(w(0), w(1), need(c, "--bench")?, t),
+        "escalate" => l.escalate(w(0), w(1), &crate::bench_store::bench_write_dir()?, t),
         "release-left" => {
             if c.words.len() > 1 {
                 return Err("usage: release-left [pass cache dir] < rows".into());

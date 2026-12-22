@@ -16,12 +16,12 @@
 
 use super::super::board::{self, Joins};
 use super::super::close;
-use super::super::ledger::Ledger;
 use super::super::tick::{self, Doc};
 use super::{now, only, put, whole, words};
 use crate::call::Call;
 use crate::clock;
 use crate::json;
+use crate::shepherd::marks::Ledger;
 use std::io::Write;
 use std::path::Path;
 
@@ -325,7 +325,7 @@ pub(super) fn op(c: &Call) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::{watch_section, write_whole};
-    use crate::sessions::ledger::Ledger;
+    use crate::shepherd::marks::Ledger;
     use crate::test_util::Scratch;
     use std::cell::Cell;
     use std::io::{Error, ErrorKind, Write};

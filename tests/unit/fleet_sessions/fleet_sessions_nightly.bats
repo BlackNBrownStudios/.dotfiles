@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-sessions NIGHTLY pages (src/sessions/rows.rs main_rows, src/sessions/ledger.rs same_fact and release_green): a paged red
+# fleet-sessions NIGHTLY pages (src/sessions/rows.rs main_rows, src/shepherd/marks.rs same_fact and release_green): a paged red
 # that shrinks stays paged, and a repo read green releases its page so a red back later is new (ar-10615).
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
 # shard-seconds: 8

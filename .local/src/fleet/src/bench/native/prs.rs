@@ -402,6 +402,10 @@ pub fn prs(args: &[String]) -> i32 {
             return 2;
         }
     };
+    // Dispatch's adopt-prs acts on this report; one not written is an old one, which it refuses.
+    if let Err(e) = crate::bench_store::prs::write(&j) {
+        io::say(&format!("the report was not kept: {e}"));
+    }
     match a(0) {
         "--json" => io::out(&(j.to_json() + "\n")),
         "--check" => return check_out(&j, a(1)),

@@ -1,8 +1,8 @@
 //! The shepherd ledger and the session labels: which fact a session was nudged for and which went to
 //! the human (one file per session id in the ledger dir), the one close claim a session is sent
 //! (`.closed/<sid>`), the append-only claim log (`nudges.jsonl`), and the labels a human or a
-//! session sets (`labels/<sid>`, one per line). The bash reaches them through `ledger_store`
-//! (lib/state.sh); the why of each rule is in the entry's comments over LABELS, CLOSED and NUDGES.
+//! session sets (`labels/<sid>`, one per line). The shepherd's own verbs claim through `Ctx::marks`, and
+//! fleet-sessions, which reads them into its rows, through `sess_store` (its lib/state.sh); the why of each rule is in the entry's comments over LABELS, CLOSED and NUDGES.
 
 use crate::clock;
 use crate::json::{self, Value};
@@ -309,21 +309,16 @@ impl Ledger<'_> {
         }
     }
 
-    /// Put the fact on the human's list; a fleet-bench finding that went to the human is also a page
-    /// on its episode, so `fleet-bench loop` tells a page from an act. The bench is best effort.
-    pub fn escalate(&self, sid: &str, fact: &str, bench: &str, now: i64) -> Result<(), Refused> {
+    /// Put the fact on the human's list; a finding that went to the human is also a page on its
+    /// episode in `bench` (the bench store), so `fleet-bench loop` tells a page from an act. That
+    /// response is best effort.
+    pub fn escalate(&self, sid: &str, fact: &str, bench: &Path, now: i64) -> Result<(), Refused> {
         self.write(sid, "escalated", fact, now)?;
         if let Some(key) = fact
             .strip_suffix(" human")
             .filter(|_| sid.starts_with("finding-"))
         {
-            let _ = crate::status(
-                Command::new(bench)
-                    .args(["respond", key, "shepherd", "paged"])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null()),
-            );
+            let _ = crate::bench_store::respond_in(bench, now, key, "shepherd", "paged", "");
         }
         Ok(())
     }
@@ -692,13 +687,13 @@ impl Live {
 }
 
 /// A target without its server prefix (`sub("^[^/]*/"; "")`).
-pub(super) fn past_server(t: &str) -> &str {
+pub(crate) fn past_server(t: &str) -> &str {
     t.split_once('/').map_or(t, |(_, rest)| rest)
 }
 
 /// Whether row `r` is named by `w`: its id, its target, the target past its server, or that past
 /// its window.
-pub(super) fn names(r: &Value, w: &str) -> bool {
+pub(crate) fn names(r: &Value, w: &str) -> bool {
     if r.at("session_id").as_str() == Some(w) {
         return true;
     }
@@ -807,7 +802,7 @@ mod tests {
             l.escalate(
                 sid,
                 "NIGHTLY .dotfiles red: fleet-agent image @93587bfe (7 PRs since green), shell tests @51f639bb (#6402 #6405)",
-                "true",
+                Path::new("unused"),
                 T,
             )
             .unwrap();
@@ -857,7 +852,7 @@ mod tests {
             l.escalate(
                 "main-o",
                 "NIGHTLY o red: Image @a1 (#5), Tests @a1 (#5)",
-                "true",
+                Path::new("unused"),
                 T,
             )
             .unwrap();
@@ -867,8 +862,13 @@ mod tests {
             assert!(!l.escalated("main-o", "NIGHTLY o red: Image @a1 (#5)"));
             assert!(!l.nudged("main-o", "NIGHTLY o red: Image @a1 (#5)"));
             // NEGATIVE CONTROL: only a main- entry is released
-            l.escalate("sid-9", "STALLED PR #9 CI red @feat/x", "true", T)
-                .unwrap();
+            l.escalate(
+                "sid-9",
+                "STALLED PR #9 CI red @feat/x",
+                Path::new("unused"),
+                T,
+            )
+            .unwrap();
             l.release_green(&["sid-9".into()]);
             assert!(l.escalated("sid-9", "STALLED PR #9 CI red @feat/x"));
         });
@@ -888,8 +888,13 @@ mod tests {
                     "fleet-sessions: sid-1 already nudged for this fact"
                 ))
             );
-            l.escalate("sid-1", "STALLED PR #9 CI red @feat/x", "true", T)
-                .unwrap();
+            l.escalate(
+                "sid-1",
+                "STALLED PR #9 CI red @feat/x",
+                Path::new("unused"),
+                T,
+            )
+            .unwrap();
             assert!(l.escalated("sid-1", "STALLED PR #9 CI red @feat/x"));
             assert!(
                 l.nudged("sid-1", "STALLED PR #9 CI red @feat/x"),
@@ -902,7 +907,7 @@ mod tests {
                 "a new nudge clears it"
             );
             // a NEEDS escalation survives an overdue nudge (ar-229), and leaving NEEDS drops it
-            l.escalate("sid-2", "NEEDS 1 pending ask(s)", "true", T)
+            l.escalate("sid-2", "NEEDS 1 pending ask(s)", Path::new("unused"), T)
                 .unwrap();
             l.mark("sid-2", "overdue Phase 2: rollout", T).unwrap();
             assert!(l.escalated("sid-2", "NEEDS 1 pending ask(s) @feat/y"));
@@ -977,23 +982,19 @@ mod tests {
     fn a_finding_escalated_to_the_human_is_paged_on_its_episode_and_no_other_is() {
         let f = Fix::new("ledger-page");
         let bench = f.s.0.join("bench");
-        let calls = f.s.0.join("calls");
-        write(
-            &bench,
-            &format!("#!/bin/sh\necho \"$*\" >> {}\n", calls.display()),
-        );
-        crate::status(Command::new("chmod").args(["+x"]).arg(&bench)).unwrap();
         with(&f, |l| {
-            let b = bench.to_str().unwrap();
-            l.escalate("finding-starved", "starved pool:other @1 human", b, T)
-                .unwrap();
-            l.escalate("finding-starved", "starved pool:other @1 shepherd", b, T)
-                .unwrap();
-            l.escalate("sid-2", "STALLED x human", b, T).unwrap();
+            for (sid, fact) in [
+                ("finding-starved", "starved pool:other @1 human"),
+                ("finding-starved", "starved pool:other @1 shepherd"),
+                ("sid-2", "STALLED x human"),
+            ] {
+                l.escalate(sid, fact, &bench, T).unwrap();
+            }
         });
+        let row = r#"{"epoch":@T,"fact":"starved pool:other @1","actor":"shepherd","action":"paged","ref":""}"#;
         assert_eq!(
-            fs::read_to_string(&calls).unwrap(),
-            "respond starved pool:other @1 shepherd paged\n"
+            fs::read_to_string(bench.join("responses.jsonl")).unwrap(),
+            row.replace("@T", &T.to_string()) + "\n"
         );
     }
 

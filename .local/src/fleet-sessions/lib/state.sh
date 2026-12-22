@@ -3,12 +3,12 @@
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # ledger_store <op> [word]... -> `sess_store <op>` over the shepherd ledger and the labels (the fleet crate's
-# src/sessions/ledger.rs, where each rule and its why live): the paths the entry holds and the tools and settings
+# src/shepherd/marks.rs, where each rule and its why live): the paths the entry holds and the tools and settings
 # the ops read, every call alike. mark, escalate, nudged, label, the per-row reads and the tick's sweeps go through it.
 ledger_store() {
   local op="$1"; shift
   sess_store "$op" --ledger "$LEDGER" --closed "$CLOSED" --nudges "$NUDGES" --labels "$LABELS" --state "$STATE_FILE" \
-    --bench "${FLEET_BENCH:-fleet-bench}" --panel "${AGENT_PANEL:-agent-panel}" --grace-h "${FLEET_LABEL_GRACE_H:-24}" -- "$@"
+    --panel "${AGENT_PANEL:-agent-panel}" --grace-h "${FLEET_LABEL_GRACE_H:-24}" -- "$@"
 }
 
 # nudged <sid> <fact> -> exit 0 when this fact was already nudged for this session.
@@ -29,14 +29,14 @@ mark() {
 # and a repo whose main read green this pass ($CACHE's main_<slug>) drops its NIGHTLY entry (ar-10615).
 release_left() { ledger_store release-left "${CACHE:-}" <<<"$1"; }
 
-# escalate <sid> <fact>: put the fact on the human's list; a finding's page goes to fleet-bench too.
+# escalate <sid> <fact>: put the fact on the human's list; a finding's page goes to the bench store too.
 escalate() { ledger_store escalate "$@"; }
 
 # resolve_sid <who> -> a session id: `self` is the live session in this tmux pane; anything else a live
 # session's id, target, tmux target or tmux session, else the one live id it starts (8 characters or more).
 resolve_sid() { ledger_store resolve-sid "$1"; }
 
-# prune_ledger <cells file>: the tick's sweep of unseen labels, nudge entries and close claims (fleet src/sessions/ledger.rs).
+# prune_ledger <cells file>: the tick's sweep of unseen labels, nudge entries and close claims (fleet src/shepherd/marks.rs).
 prune_ledger() { ledger_store prune-ledger "$1"; }
 
 # label <who> [+name|-name|^name ...]: add, remove or flip labels, put them on the session's tmux window,

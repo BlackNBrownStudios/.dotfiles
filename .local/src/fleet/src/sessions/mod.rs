@@ -35,7 +35,6 @@ pub mod handoffs;
 pub mod health;
 pub mod items;
 pub mod landing;
-pub mod ledger;
 pub mod own_prs;
 pub mod pass;
 pub mod plan_items;
