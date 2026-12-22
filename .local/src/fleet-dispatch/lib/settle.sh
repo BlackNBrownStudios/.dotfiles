@@ -320,7 +320,8 @@ host_item_gone() {
 
 host_lost() {
   local h="$1" f="$DIR/host-miss/$1" now first last b rc=0
-  if [ -z "${REAP_HOST[$h]+set}" ]; then
+  # This machine is no worker to lose: unprobed, it has no boot time either, so lost_why reads its OOM kill as one.
+  if [ "$h" != "${FLEET_HOST:-}" ] && [ -z "${REAP_HOST[$h]+set}" ]; then
     b=$(fleet_host_run "$h" awk '/^btime / {print $2}' /proc/stat 2>/dev/null) || rc=$?
     REAP_HOST[$h]="0${b:+ $b}"   # with its boot time (host_btime) when it said one
     if [ "$rc" -ne 255 ]; then rm -f "$f"
@@ -341,7 +342,7 @@ host_lost() {
       fi
     fi
   fi
-  [ "${REAP_HOST[$h]}" = 1 ]
+  [ "${REAP_HOST[$h]:-}" = 1 ]
 }
 
 # restoring <server> <tmux session> <session id> -- exit 0 when a lost pane record (world_lost) still

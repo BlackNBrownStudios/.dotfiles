@@ -984,12 +984,10 @@ host_down() { [ -n "$1" ] && { host_lost "$1" || booted_since "$1" "$2" "$3" || 
 # lost_why <host> <slug> <started> -> how settle_item says a run host_down took went, tab-separated: the reap event's
 # cause, the console's words and the note's. In host_down's order, so the last case needs no second journal read.
 lost_why() {
-  local far=1
   [ -n "$1" ] || return 0
-  [ "$1" != "${FLEET_HOST:-}" ] || far=''   # this machine: only the OOM witness names it, and it is no worker to probe
-  if [ -n "$far" ] && host_lost "$1"; then
+  if host_lost "$1"; then
     printf '%s\t%s\t%s\n' "host $1 lost" "its host $1 is lost" "lost with its host $1, unanswered for ${DISPATCH_HOST_DEAD}s"
-  elif [ -n "$far" ] && booted_since "$1" "$2" "$3"; then
+  elif booted_since "$1" "$2" "$3"; then
     printf '%s\t%s\t%s\n' "host $1 lost to a reboot" "its host $1 is lost to a reboot" \
       "lost with its host $1, which booted at $(date -ud "@$(host_btime "$1")" +%FT%TZ) after the run started"
   else
