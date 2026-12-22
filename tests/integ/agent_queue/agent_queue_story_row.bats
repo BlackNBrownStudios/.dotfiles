@@ -1118,8 +1118,8 @@ OUT
 real_notes_game() {
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
   ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"; export AGENT_CALLER_FAKE='{"kind":"human","tool":"fleet-dispatch"}' # a hand start: dispatch's pull, and the person's own rows
-  # fleet-dispatch promote reads gates through `agent-queue` on PATH; CI has no stowed copy.
-  ln -sf "$AQ" "$SANDBOX/bin/agent-queue"
+  # fleet-dispatch reads gates through `agent-queue` (promote) and the stage holds through `agent-hold` (pull-after) on PATH; CI has no stowed copy.
+  ln -sf "$AQ" "$SANDBOX/bin/agent-queue"; ln -sf "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"
   dir="$HOME/.notes/lab/projects/current/game"
   mkdir -p "$dir" "$HOME/.config/notes"
   : >"$dir/summary.md"
