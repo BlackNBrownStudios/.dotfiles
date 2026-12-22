@@ -652,7 +652,7 @@ tags: validate" --project game --from shepherd "validate a"
   id="$(basename "$a" .md)"
   [ "$(field "$(item queued wn)" hold_ask)" = "$id" ]
   # A hold that dies after the ask was posted is not what its answer releases.
-  "$AQ" set wn tags=ask:gone1
+  legacy_hold wn "tags: ask:gone1"
   env -u AGENT_CALLER_FAKE "$SANDBOX/bin/agent-ask" answer "$id" release >/dev/null
   run "$AQ" settle-after wn "$id"
   assert_success
