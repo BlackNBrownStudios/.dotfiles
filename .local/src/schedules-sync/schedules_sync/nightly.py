@@ -633,6 +633,33 @@ def title_pick(repo, titles):
     return lambda line: any(n in line for n in needles) and repo_tag in line.lower()
 
 
+def wide_waits(wide, needs, full, runs_of, going, since, core_end, t):
+    """-> what the wide step of the night set still waits for. A member's run is its newest since
+    `since`, that pass's first core run; one with none waits WIDE_START past `core_end`. night.sh
+    dispatches a member `needs` pairs with a workflow file once that file's run ends, so it waits
+    while the needed run is going and WIDE_START past its end. A needed run counts only when it
+    started before the hold would have released, never a later one or re-run by hand."""
+    began = lambda r: parse_iso(r.get("started_at") or r["created_at"])  # a re-run keeps its created_at
+    out = []
+    for wf, title in sorted(wide.items()):
+        mine = [r for r in runs_of(wf, title) if parse_iso(r["created_at"]) >= since]
+        if mine:
+            if going(mine[-1]):
+                out.append(f"{wf} running")
+            continue
+        need, after, building = needs.get(wf), core_end, False
+        # By start, so each needed run that counts moves the window for the next.
+        for r in sorted((r for r in full if os.path.basename(r.get("path") or "") == need), key=began):
+            if began(r) < after + WIDE_START:
+                building = building or going(r)
+                after = max(after, parse_iso(r.get("ended_at") or r["created_at"]))
+        if building:
+            out.append(f"{wf} waits on {need}")
+        elif t < after + WIDE_START:
+            out.append(f"{wf} not started")
+    return out
+
+
 def pending(name, t, day=None):
     """-> what a nightly:<name> hold still waits for, empty when it releases. It waits only on the
     repo's night set (NIGHT_FILE), never on a cron like drop-closed-gates.yml: its `night` (core)
@@ -641,12 +668,8 @@ def pending(name, t, day=None):
     PR's run of the same file is not the night. A core member's run is its newest one, or with `day`
     (a local date) its newest created that day; one with none that day waits until the day is over,
     then releases, as a night night.sh skipped (already passed) or never started is the nightly
-    watch's to report. A wide member's run is its newest since that pass's first core run; one with
-    none waits WIDE_START past the core step's end. A wide member the set's `needs` pairs with a
-    workflow file is dispatched once that run ends, so with none of its own yet it waits while the
-    needed run is going and WIDE_START past its end; a needed run counts only when it started
-    before the hold would have released, never a later one or re-run by hand. An unfinished run holds until
-    NIGHT_TIMEOUT past its start. No night set holds and names it."""
+    watch's to report. Once every core run has finished, wide_waits() judges the wide ones. An
+    unfinished run holds until NIGHT_TIMEOUT past its start. No night set holds and names it."""
     try:
         with open(STATE) as f:
             repos = json.load(f).get("repos", [])
@@ -673,7 +696,6 @@ def pending(name, t, day=None):
                   key=lambda r: (r["created_at"], r["id"]))
     runs_of = lambda wf, title: [r for r in full if os.path.basename(r.get("path") or "") == wf and r.get("workflow") == title]
     going = lambda r: r.get("status") != "completed" and t < parse_iso(r["created_at"]) + NIGHT_TIMEOUT
-    began = lambda r: parse_iso(r.get("started_at") or r["created_at"])  # a re-run keeps its created_at
     if day:  # local time; naive datetimes are local
         start = datetime(day.year, day.month, day.day).astimezone(timezone.utc)
         end = (datetime(day.year, day.month, day.day) + timedelta(days=1)).astimezone(timezone.utc)
@@ -692,23 +714,7 @@ def pending(name, t, day=None):
         return out  # the wide step starts only once the core one has finished
     since = min(parse_iso(r["created_at"]) for r in picked)
     core_end = max(parse_iso(r.get("ended_at") or r["created_at"]) for r in picked)
-    for wf, title in sorted(wide.items()):
-        mine = [r for r in runs_of(wf, title) if parse_iso(r["created_at"]) >= since]
-        if mine:
-            if going(mine[-1]):
-                out.append(f"{wf} running")
-            continue
-        need, after, building = needs.get(wf), core_end, False
-        # By start, so each needed run that counts moves the window for the next.
-        for r in sorted((r for r in full if os.path.basename(r.get("path") or "") == need), key=began):
-            if began(r) < after + WIDE_START:
-                building = building or going(r)
-                after = max(after, parse_iso(r.get("ended_at") or r["created_at"]))
-        if building:
-            out.append(f"{wf} waits on {need}")
-        elif t < after + WIDE_START:
-            out.append(f"{wf} not started")
-    return out
+    return wide_waits(wide, needs, full, runs_of, going, since, core_end, t)
 
 
 def oldest_open(last):
