@@ -43,7 +43,11 @@ hold() {
   exec 9>"$TASKS/$1/tasks/bq1.output"
 }
 
-teardown() { exec 9>&- 2>/dev/null || true; }
+teardown() {
+  exec 9>&- 2>/dev/null || true
+  # End the pre-push child a cut test left behind (cut_push).
+  [ ! -s "$SANDBOX/child.pid" ] || kill "$(cat "$SANDBOX/child.pid")" 2>/dev/null || true
+}
 
 check() { cd "$REPO" && STOP_SESSION_ID="${1:-}" run --separate-stderr bash "$CHECK"; }
 
@@ -132,6 +136,128 @@ item_session() {
   assert_failure 2
   [[ "$stderr" == *"FAILED: Branch 'feat/x' has 1 unpushed commit(s), and pushing it to origin/feat/x failed"* ]]
   ! grep -q 'agent-queue set' "$SANDBOX/calls.log"
+}
+
+# pre_push -- the repo's pre-push hook is the script on stdin.
+pre_push() {
+  mkdir -p "$SANDBOX/githooks"
+  cat > "$SANDBOX/githooks/pre-push"
+  chmod +x "$SANDBOX/githooks/pre-push"
+  git -C "$REPO" config core.hooksPath "$SANDBOX/githooks"
+}
+
+# coordinator -- the whole Stop: the real pre-stop-checks.sh over the real check, on a dirty tree.
+coordinator() {
+  mkdir -p "$HOME/.config/shared-hooks"
+  ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/"
+  echo dirty >> "$REPO/a.txt"
+  export CLAUDE_PROJECT_DIR="$REPO"
+  run --separate-stderr bash "$REPO_ROOT/.claude/hooks/pre-stop-checks.sh" --checks-only <<<'{}'
+}
+
+# The clock is virtual: `timeout` is a stub that ends whatever it runs at once when the limit is under the 698 s
+# the measured p99 pre-push takes, and otherwise runs it. Only the store sync before the push may have a
+# shorter one. So a limit too short for a slow push, on either level, fails here with nothing slept.
+@test "a push whose pre-push runs far past 60 seconds finishes, under every limit on its way (ar-11360)" {
+  item_session
+  pre_push <<<$'#!/bin/sh\necho "pre-push: ok in 698s" >&2'
+  cat > "$SANDBOX/bin/timeout" <<'EOS'
+#!/bin/bash
+limit=$1; shift
+echo "$limit $*" >> "$SANDBOX/limits"
+[ "$*" = "store-sync --now" ] || [ "$limit" -gt 698 ] || exit 124
+exec "$@"
+EOS
+  chmod +x "$SANDBOX/bin/timeout"
+  export SANDBOX
+  coordinator
+  assert_success
+  grep -q '10-git-workflow.sh' "$SANDBOX/limits"
+  [ "$(git -C "$SANDBOX/origin.git" rev-parse feat/x)" = "$(git -C "$REPO" rev-parse HEAD)" ]
+}
+
+@test "a pre-push that refuses blocks the Stop with its own reason, not only git's last line" {
+  item_session
+  pre_push <<<$'#!/bin/sh\necho "pre-push: lint FAILED (3s)" >&2\necho "a.txt:2: SC2086" >&2\nexit 1'
+  coordinator
+  assert_failure 2
+  [[ "$stderr" == *"pre-push: lint FAILED (3s)"*"a.txt:2: SC2086"*"FAILED: Branch 'feat/x' has 1 unpushed commit(s), and pushing it to origin/feat/x failed (git push exit 1)"* ]]
+}
+
+# cut_push -- a pre-push that is cut by the check limit while a child of its own, in its own process group as
+# under `timeout` or `setsid`, still holds the push's output open. The limit's TERM goes to the check's whole
+# group; the pre-push sends that same signal itself, at the moment the push is under way, so no clock is waited
+# for. It is cut mid-line. The child waits on a fifo nobody writes, until teardown ends it.
+cut_push() {
+  mkfifo "$SANDBOX/never"
+  pre_push <<EOS
+#!/bin/sh
+printf 'pre-push: lint ok (200s)\\nrunning tests... ' >&2
+setsid sh -c 'echo \$\$ > "$SANDBOX/pid.part"; mv "$SANDBOX/pid.part" "$SANDBOX/child.pid"; echo up > "$SANDBOX/up"; read -r _ < "$SANDBOX/never"' 3>&- &
+read -r _ < "$SANDBOX/up"
+kill -TERM 0
+EOS
+  mkfifo "$SANDBOX/up"
+}
+CUT_REPORT="FAILED: Branch 'feat/x' has 1 unpushed commit(s), and pushing it to origin/feat/x failed (git push exit 143, cut by the Stop check time limit after "
+
+# The outer limit is the failure path only: a check that waits for the child never ends without it. Output
+# goes to a file, as in the coordinator, since the child would hold a pipe of bats' own. `timeout` signals the
+# check and then its group, so TERM can come twice: the `find` stub sends the second while the report is built.
+@test "a push the check limit cuts ends the check at once and says so, whatever its pre-push left running" {
+  item_session
+  cut_push
+  printf '#!/bin/sh\n[ ! -s "%s/child.pid" ] || kill -TERM 0\nexec %q "$@"\n' "$SANDBOX" "$(command -v find)" > "$SANDBOX/bin/find"
+  chmod +x "$SANDBOX/bin/find"
+  cd "$REPO"
+  STOP_SESSION_ID="$S1" run timeout -s KILL 60 bash -c 'timeout 600 bash "$1" >"$2" 2>&1' _ "$CHECK" "$SANDBOX/err"
+  assert_failure 2
+  [[ "$(cat "$SANDBOX/err")" == *"pre-push: lint ok (200s)"*"$CUT_REPORT"* ]]
+  kill -0 "$(cat "$SANDBOX/child.pid")"
+  ! grep -q 'agent-queue set' "$SANDBOX/calls.log"
+}
+
+# A real limit that runs out makes `timeout` exit 124, which the coordinator reads as "result unknown" unless
+# the check printed a failure. The stub gives the check its own group and that exit.
+@test "a push the check limit cuts blocks the whole Stop, not only a silent result unknown" {
+  item_session
+  cut_push
+  cat > "$SANDBOX/bin/timeout" <<'EOS'
+#!/bin/bash
+shift
+case "$*" in *10-git-workflow.sh) setsid -w "$@"; exit 124 ;; esac
+exec "$@"
+EOS
+  chmod +x "$SANDBOX/bin/timeout"
+  coordinator
+  assert_failure 2
+  [[ "$stderr" == *"[FAIL] 10-git-workflow (failures before timeout after 900s)"*"pre-push: lint ok (200s)"*"$CUT_REPORT"* ]]
+}
+
+@test "the push never waits on a prompt, and keeps the repo's own ssh command" {
+  item_session
+  printf '#!/bin/sh\necho "$* prompt=$GIT_TERMINAL_PROMPT askpass=$GIT_ASKPASS" >> %q\nexit 255\n' "$SANDBOX/ssh.log" > "$SANDBOX/bin/deploy-ssh"
+  chmod +x "$SANDBOX/bin/deploy-ssh"
+  git -C "$REPO" config core.sshCommand 'deploy-ssh -i key'
+  git -C "$REPO" remote set-url origin ssh://git@nowhere.invalid/x.git
+  check "$S1"
+  assert_failure 2
+  [[ "$stderr" == *"pushing it to origin/feat/x failed (git push exit "* ]]
+  grep -q -- '-i key .*BatchMode=yes .*ConnectTimeout=60 .*prompt=0 askpass=false' "$SANDBOX/ssh.log"
+  # With no core.sshCommand, GIT_SSH is still the program git runs.
+  git -C "$REPO" config --unset core.sshCommand
+  : > "$SANDBOX/ssh.log"
+  export GIT_SSH="$SANDBOX/bin/deploy-ssh"
+  check "$S1"
+  assert_failure 2
+  grep -q -- 'BatchMode=yes .*nowhere.invalid' "$SANDBOX/ssh.log"
+}
+
+@test "both harness limits on the Stop hook sit above the coordinator's limit on a check" {
+  limit=$(grep -oP '\|\| CHECK_TIMEOUT=\K[0-9]+' "$REPO_ROOT/.claude/hooks/pre-stop-checks.sh")
+  for f in .claude/settings.json .config/codex/hooks.json; do
+    jq -e --argjson l "$limit" '[.hooks.Stop[].hooks[] | select(.command | test("pre-stop-checks"))] | length == 1 and .[0].timeout > $l' "$REPO_ROOT/$f"
+  done
 }
 
 @test "a queue item's session does not push while its own background run is live" {

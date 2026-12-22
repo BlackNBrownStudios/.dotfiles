@@ -369,7 +369,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ~/.claude/hooks/pre-stop-checks.sh"
+            "command": "bash ~/.claude/hooks/pre-stop-checks.sh",
+            "timeout": 1200
           }
         ]
       }
