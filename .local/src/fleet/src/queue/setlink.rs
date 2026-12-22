@@ -715,23 +715,15 @@ fn drops_shaping(old_tags: &str, shape_sig: &str, kvs: &[String]) -> Option<Stri
     })
 }
 
-/// What the cancel and failed-close guards read of a live item: who asked for it, and whether it records a PR
-/// not landed (open_pr:, or pr: while merged: is empty), as cancelverbs' pr_guard counts one.
-struct Marks {
-    from: String,
-    tags: String,
-    unlanded: bool,
-}
-
 /// Why a session's set of from= or tags= on a live item is refused (ar-11254), or None. It would take the
-/// human's mark off (from: human, or a requested tag), which those guards hold on, or add `validate`, which
-/// pr_guard skips, to an item whose PR has not landed: either way a later close passes them. The item's own
-/// session too, as its own drop is held the same.
-fn mark_refusal(slug: &str, was: &Marks, kvs: &[String]) -> Option<String> {
+/// human's mark off (from: human, or a requested tag), which the cancel and failed-close guards hold on, or add
+/// `validate`, whose items pr_guard skips: either way a later close passes them. The item's own session too,
+/// as its own drop is held the same.
+fn mark_refusal(slug: &str, from: &str, tags: &str, kvs: &[String]) -> Option<String> {
     let last = |k: &str| kvs.iter().rev().find(|kv| key(kv) == k).map(|kv| val(kv));
-    let from = last("from").unwrap_or(&was.from);
-    let tags = last("tags").unwrap_or(&was.tags);
-    if hold::human_work(&was.from, &was.tags) && !hold::human_work(from, tags) {
+    let new_from = last("from").unwrap_or(from);
+    let new_tags = last("tags").unwrap_or(tags);
+    if hold::human_work(from, tags) && !hold::human_work(new_from, new_tags) {
         return Some(format!(
             "{slug} is work the human asked for: a session or script does not take that off (from: human, or the \
              requested tag), so keep it in the from= or tags= you set; to close the item, ask the human (agent-ask \
@@ -739,28 +731,23 @@ fn mark_refusal(slug: &str, was: &Marks, kvs: &[String]) -> Option<String> {
         ));
     }
     let validates = |t: &str| t.split_whitespace().any(|w| w == "validate");
-    (was.unlanded && validates(tags) && !validates(&was.tags)).then(|| {
+    (validates(new_tags) && !validates(tags)).then(|| {
         format!(
-            "{slug} lists a PR that has not landed: a validate item owns no PR, so the tag would let a close strand \
-             it; file the review as its own item (agent-queue add --tags validate --after {slug})"
+            "{slug}: a session or script does not add the validate tag to a live item: a validate item owns no PR, \
+             so a close would strand one; file the review as its own item (agent-queue add --tags validate \
+             --after {slug})"
         )
     })
 }
 
-/// mark_refusal over the item's header.
+/// mark_refusal over the item's header, for a session or script.
 fn marks_check(slug: &str, f: &str, kvs: &[String]) -> Result<(), i32> {
     if who().is_empty() {
         return Ok(());
     }
-    let head = |k: &str| hold::head(f, k);
-    let was = Marks {
-        from: head("from"),
-        tags: head("tags"),
-        unlanded: !head("open_pr").is_empty()
-            || (head("merged").is_empty() && !head("pr").is_empty()),
-    };
+    let (from, tags) = (hold::head(f, "from"), hold::head(f, "tags"));
     // gate: aq-cancel-guard
-    mark_refusal(slug, &was, kvs).map_or(Ok(()), |why| Err(die(why)))
+    mark_refusal(slug, &from, &tags, kvs).map_or(Ok(()), |why| Err(die(why)))
 }
 
 fn set_locked(s: &Setting, c: &SetCall, p: &Pre, ends: &Ends) -> Result<(PathBuf, Before), i32> {
@@ -1070,32 +1057,25 @@ mod tests {
     }
 
     #[test]
-    fn a_set_takes_no_human_mark_off_and_adds_no_validate_over_an_unlanded_pr() {
-        let marks = |from: &str, tags: &str, unlanded| Marks {
-            from: from.into(),
-            tags: tags.into(),
-            unlanded,
+    fn a_set_takes_no_human_mark_off_and_adds_no_validate() {
+        let refused = |from: &str, tags: &str, set: &str| {
+            mark_refusal("s", from, tags, &words(set)).is_some()
         };
-        let refused = |was: &Marks, set: &str| mark_refusal("s", was, &words(set)).is_some();
-        let asked = marks("human", "", false);
-        assert!(refused(&asked, "from="));
-        assert!(refused(&asked, "from=shepherd"));
-        assert!(refused(&marks("board:p:p-1", "requested", false), "tags="));
-        assert!(refused(&asked, "from=human from=shepherd"), "the last wins");
+        assert!(refused("human", "", "from="));
+        assert!(refused("human", "", "from=shepherd"));
+        assert!(refused("board:p:p-1", "requested", "tags="));
+        assert!(
+            refused("human", "", "from=human from=shepherd"),
+            "the last wins"
+        );
         // Negative controls: the other mark still holds, or there was none.
-        assert!(!refused(&asked, "tags=sprint from=human"));
-        assert!(!refused(&marks("human", "requested", false), "tags="));
-        assert!(!refused(
-            &marks("human", "requested", false),
-            "from=shepherd"
-        ));
-        assert!(!refused(&marks("shepherd", "sprint", false), "from= tags="));
-        assert!(refused(&marks("shepherd", "", true), "tags=validate"));
-        assert!(!refused(&marks("shepherd", "", false), "tags=validate"));
-        assert!(!refused(
-            &marks("shepherd", "validate", true),
-            "tags=validate"
-        ));
+        assert!(!refused("human", "", "tags=sprint from=human"));
+        assert!(!refused("human", "requested", "tags="));
+        assert!(!refused("human", "requested", "from=shepherd"));
+        assert!(!refused("shepherd", "sprint", "from= tags="));
+        assert!(refused("shepherd", "", "tags=validate"));
+        assert!(refused("shepherd", "", "open_pr=o/r#1 tags=validate"));
+        assert!(!refused("shepherd", "validate", "tags=validate"));
     }
 
     #[test]

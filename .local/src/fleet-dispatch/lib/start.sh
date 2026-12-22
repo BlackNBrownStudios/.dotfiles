@@ -1043,7 +1043,7 @@ job_unit_live() {
 # job_close <slug> <ok|failed> <note> -- close a job item with its words; the note is what a reader sees first.
 job_close() {
   agent-queue set "$1" "note=$3" >/dev/null 2>&1
-  agent-queue move "$1" done --status "$2" --if "${4:-running}" >/dev/null 2>&1 || return 1
+  reap_move "$1" done --status "$2" --if "${4:-running}" >/dev/null 2>&1 || return 1
   logline "reaped job ${5:-$1}: queue item $1 ${4:-running} -> done ($3)"
 }
 

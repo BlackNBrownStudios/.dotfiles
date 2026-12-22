@@ -1241,6 +1241,9 @@ already"
   AGENT_QUEUE_ITEM=asked run "$AQ" move asked done --status failed --why "not doable"
   assert_success
   "$AQ" claim pred --sid sess-own >/dev/null
+  # A session started for another item does not claim its way past.
+  AGENT_QUEUE_ITEM=sweeper CLAUDE_CODE_SESSION_ID=sess-own run "$AQ" move pred done --status failed
+  assert_failure
   CLAUDE_CODE_SESSION_ID=sess-own run "$AQ" move pred done --status failed
   assert_success
   # reap, run by hand in a session, and the human at a terminal.
@@ -1252,19 +1255,21 @@ already"
   assert_success
 }
 
-@test "a session's set takes the human's mark off no item and adds validate over no open PR, its own item's session included" {
+@test "a session's set takes the human's mark off no item and adds no validate tag, its own item's session included" {
   "$AQ" add --project game --running --from human --slug asked "asked" >/dev/null
   "$AQ" add --project game --running --from shepherd --tags requested --slug row "a requested row" >/dev/null
   "$AQ" add --project game --running --from shepherd --slug pred "open PR" >/dev/null
-  "$AQ" set pred open_pr=Org/game#7 >/dev/null
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" set asked from=
   assert_failure; assert_output --partial "asked is work the human asked for: a session or script does not take that off"
   AGENT_QUEUE_ITEM=asked run "$AQ" set asked from=shepherd
   assert_failure; assert_output --partial "does not take that off"
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" set row tags=
   assert_failure; assert_output --partial "does not take that off"
+  # Refused before the PR is recorded too, so no order of the two sets passes.
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" set pred open_pr=Org/game#7 tags=validate
+  assert_failure; assert_output --partial "does not add the validate tag"
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" set pred tags=validate
-  assert_failure; assert_output --partial "pred lists a PR that has not landed"
+  assert_failure; assert_output --partial "does not add the validate tag"
   [ "$(field "$(item running asked)" from)" = human ]
   [ "$(field "$(item running row)" tags)" = requested ]
   [ -z "$(field "$(item running pred)" tags)" ]

@@ -639,13 +639,17 @@ fn pr_guard(w: &World, f: &Path) -> Result<(), i32> {
 /// The AGENT_QUEUE_BY of reap's own moves (settle.sh reap_move), from its timer or run by hand in a session.
 const REAP_BY: &str = "fleet-dispatch-reap";
 
-/// Whether the caller is the item's own session: it works the item, or `sessions:` records it.
+/// Whether the caller is the item's own session: its AGENT_QUEUE_ITEM names the item, or it has no item of its
+/// own and `sessions:` records it. A session started for another item does not claim its way past.
 fn own_session(f: &Path) -> bool {
+    let mine = env("AGENT_QUEUE_ITEM");
+    if !mine.is_empty() {
+        return mine == store::field(f, "slug");
+    }
     let me = who();
-    env("AGENT_QUEUE_ITEM") == store::field(f, "slug")
-        || store::field(f, "sessions")
-            .split_whitespace()
-            .any(|s| s == me)
+    store::field(f, "sessions")
+        .split_whitespace()
+        .any(|s| s == me)
 }
 
 /// A close as failed takes an item off the queue as a cancel does, so another session or script is refused it
