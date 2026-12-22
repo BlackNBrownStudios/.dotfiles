@@ -136,20 +136,25 @@ fn is_open(row: &str) -> bool {
 }
 
 /// The PR-store rows of `dir`'s repo, newest first, after this pass's fill; None for no origin or
-/// an empty list.
-fn store_rows(p: &Pass, dir: &str) -> Option<Vec<String>> {
-    store_key(p, dir).map(|(_, rows)| rows)
-}
-
-/// `store_rows` with the store file's key, which `prs::head_row` reads again.
-fn store_key(p: &Pass, dir: &str) -> Option<(String, Vec<String>)> {
+/// an empty list. A PR headed by the default branch (a develop -> main release PR) is only the
+/// session's that owns it (`own`): every branch cut from that tip has its head commit as HEAD, so an
+/// untouched slot read platform#1931 as its own and was kept to land it (ar-11183).
+fn store_rows(p: &Pass, dir: &str, own: &str) -> Option<Vec<String>> {
     let key = runs::prs_key(dir, p.cache)?;
     super::fills::prs_fill(p, dir, &key);
     if !nonempty(Path::new(&key)) {
         return None;
     }
     let text = String::from_utf8_lossy(&std::fs::read(&key).ok()?).into_owned();
-    Some((key, text.lines().map(str::to_string).collect()))
+    let base = git::default_base(dir, &p.base());
+    let trunk = after_slash(&base);
+    let owned = |r: &str| own.split_whitespace().any(|n| n == field(r, 1));
+    Some(
+        text.lines()
+            .filter(|r| field(r, 0) != trunk || owned(r))
+            .map(str::to_string)
+            .collect(),
+    )
 }
 
 /// The PR-store row of the PR that holds this clone's HEAD, or None. A PR the session owns (`own`: its
@@ -172,6 +177,19 @@ pub fn pr_of_head(
     up: &str,
     own: &str,
 ) -> Option<String> {
+    row_of_head(p, &store_rows(p, dir, own)?, dir, branch, head, up, own)
+}
+
+/// `pr_of_head` over `rows`, the store's as `store_rows` reads them.
+fn row_of_head(
+    p: &Pass,
+    rows: &[String],
+    dir: &str,
+    branch: &str,
+    head: &str,
+    up: &str,
+    own: &str,
+) -> Option<String> {
     let (head, up) = if head.is_empty() {
         let head = git_out(dir, &["rev-parse", "HEAD"])?;
         let up = git_out(
@@ -188,12 +206,12 @@ pub fn pr_of_head(
     } else {
         (head.to_string(), up.to_string())
     };
-    let (key, rows) = store_key(p, dir)?;
     let own: Vec<String> = own.split_whitespace().map(str::to_string).collect();
-    if let Some(hit) = prs::head_row(&key, dir, &head, &own) {
+    if let Some(hit) = prs::head_row(rows, dir, &head, &own) {
         return Some(hit);
     }
-    // A branch cut from the default branch tracks it: that name is no PR of its own.
+    // A branch cut from the default branch tracks it: that name is no PR of its own, even for the
+    // session that owns the release PR, whose next branch would read the merged one.
     let mut up = up;
     if !up.is_empty() && up == after_slash(&git::default_base(dir, &p.base())) {
         up.clear();
@@ -231,8 +249,10 @@ pub fn pr_for_head(
 ) -> Option<String> {
     let at = if head.is_empty() { "HEAD" } else { head };
     let ahead_n = ahead.parse::<i64>().unwrap_or(0);
+    let rows = store_rows(p, dir, own)?;
     // A HEAD on the base is held by every later PR, so ownership counts only with files ahead.
-    let row = pr_of_head(p, dir, branch, head, up, if ahead_n > 0 { own } else { "" });
+    let holds = if ahead_n > 0 { own } else { "" };
+    let row = row_of_head(p, &rows, dir, branch, head, up, holds);
     let (s, o) = row
         .as_deref()
         .map_or(("", ""), |r| (field(r, 2), field(r, 4)));
@@ -240,7 +260,7 @@ pub fn pr_for_head(
         return row;
     }
     if row.is_none() || (s != "OPEN" && has_commit(dir, o) && !is_ancestor(dir, at, o)) {
-        if let Some(held) = pr_holding_head(p, dir, at) {
+        if let Some(held) = row_holding_head(&rows, dir, at) {
             return Some(held);
         }
     }
@@ -256,11 +276,15 @@ pub fn pr_for_head(
 /// from HEAD (rev-list --ancestry-path lists a tip only when HEAD is its ancestor), where a
 /// merge-base call per PR cost 230 ms on dotfiles' 57 open PRs (ar-8333).
 pub fn pr_holding_head(p: &Pass, dir: &str, head: &str) -> Option<String> {
+    row_holding_head(&store_rows(p, dir, "")?, dir, head)
+}
+
+/// `pr_holding_head` over `rows`, the store's as `store_rows` reads them.
+fn row_holding_head(rows: &[String], dir: &str, head: &str) -> Option<String> {
     let head = no_lazy_out(
         dir,
         &["rev-parse", "-q", "--verify", &format!("{head}^{{commit}}")],
     )?;
-    let rows = store_rows(p, dir)?;
     let open: Vec<&str> = rows
         .iter()
         .filter(|r| is_open(r))
@@ -855,6 +879,9 @@ mod tests {
         let c = cache.0.to_string_lossy().into_owned();
         let key = runs::prs_key(&dir, &c).unwrap();
         std::fs::write(&key, rows(&shas, &other)).unwrap();
+        // The default branch, cached as a pass caches it, so no test asks GitHub for it.
+        let base = format!("base_{}_origin", git::repo_slug(&dir, &c).unwrap());
+        std::fs::write(cache.0.join(base), "origin/main\n").unwrap();
         Stack {
             _repo: repo,
             _cache: cache,
@@ -908,6 +935,36 @@ mod tests {
         assert_eq!(field(&ahead, 1), "3");
         let on_base = pr_for_head(&p, &s.dir, "feat-mid", "0", "", "", "3").unwrap();
         assert_eq!(field(&on_base, 1), "2");
+    }
+
+    /// 2026-12-22 (ar-11183): platform-agent-6, untouched at origin/develop's tip, read the open
+    /// develop -> main release PR as its own. Here `main` is the default branch and #5 is headed by it.
+    #[test]
+    fn a_pr_headed_by_the_default_branch_is_only_its_owners() {
+        let s = stack("gf-release", |shas, _| {
+            format!(
+                "main\t5\tOPEN\tPASS\t{}\t-\nold\t1\tMERGED\tPASS\t{}\t-\n",
+                shas[1], shas[2]
+            )
+        });
+        let p = pass(&s);
+        let [below, tip, _] = &s.shas;
+        let n = |branch: &str, ahead: &str, head: &str, own: &str| {
+            pr_for_head(&p, &s.dir, branch, ahead, head, "main", own)
+                .map(|r| field(&r, 1).to_string())
+        };
+        // By head commit, by branch name and by holding HEAD: none names it.
+        assert_eq!(n("slot", "0", tip, ""), None);
+        assert_eq!(n("main", "0", tip, "7"), None);
+        assert_eq!(n("slot", "1", below, ""), None);
+        assert_eq!(pr_holding_head(&p, &s.dir, below), None);
+        // The session that owns it reads it, with files ahead of the base or none.
+        assert_eq!(n("slot", "0", tip, "5").as_deref(), Some("5"));
+        assert_eq!(n("slot", "1", below, "5").as_deref(), Some("5"));
+        // Its upstream's name alone still says nothing: the owner's next branch is not that PR.
+        assert_eq!(n("slot", "0", below, "5"), None);
+        // Any other PR is matched by head commit as before.
+        assert_eq!(n("slot", "0", &s.shas[2], "").as_deref(), Some("1"));
     }
 
     #[test]

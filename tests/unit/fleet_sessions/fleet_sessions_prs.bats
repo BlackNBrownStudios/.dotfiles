@@ -201,6 +201,35 @@ reviewer_item() {
   [[ "$(jq -r .close.why <<<"$output")" == "land it: PR #9 open, CI "* ]]
 }
 
+@test "end to end: an untouched branch at origin/develop's tip is not the develop -> main release PR's; the session whose item records that PR lands it (ar-11183)" {
+  # 2026-12-22: platform-agent-6, on an untouched agent-6-* branch, read platform#1931 as its own: "keep: land it"
+  bats_require_minimum_version 1.5.0
+  clean_fixture
+  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache"
+  local wt=(git -C "$SANDBOX/wt") repo
+  "${wt[@]}" push -q origin HEAD:develop 2>/dev/null
+  "${wt[@]}" remote set-head origin develop
+  "${wt[@]}" checkout -q -b agent-6-261222 --track origin/develop
+  ledger develop '[]'
+  printf 'develop\t1931\tOPEN\tFAIL\t%s\t-\n' "$("${wt[@]}" rev-parse HEAD)" > "$LEDGER_DIR/prs.tsv"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ "$(jq -c '[.branch, .pr, .pr_state]' <<<"$output")" = '["agent-6-261222","-","-"]' ]
+  [ "$(jq -r '"\(.close.verdict): \(.close.why)" | startswith("keep: land it")' <<<"$output")" = false ]
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self sid-9
+  refute_output --partial 'land it'
+
+  # negative control: the same checkout, its item recording the release PR, still has it to land
+  queue_item running lab:s1
+  # the clone's origin is a local path: origin_repo reads its last two parts as <owner>/<repo>
+  repo="$(sed -E 's#\.git$##; s#.*/([^/]+/[^/]+)$#\1#' <<<"$SANDBOX/origin.git")"
+  sed -i "s|^session: .*|&\npr: $repo#1931|" "$HOME/.agent/queue/running/20261103-100000-fix-wave-save.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ "$(jq -r .pr <<<"$output")" = 1931 ]
+  [[ "$(jq -r '"\(.close.verdict): \(.close.why)"' <<<"$output")" == "keep: land it: PR #1931 open"* ]]
+}
+
 @test "end to end: a session whose item went back to a gated board row naming its PR reads close; with no new owner it keeps (ar-8167)" {
   # agent-20 handed unity-core#1271 back to row db-527 behind at/2026-12-04/0600; close --self read keep forever
   bats_require_minimum_version 1.5.0
