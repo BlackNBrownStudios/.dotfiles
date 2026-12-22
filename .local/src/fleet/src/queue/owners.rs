@@ -6,7 +6,7 @@
 //! item-list lists them (the header's last value of a key wins, `row` as items.rs derive_row
 //! derives it), under the shared lock the store op takes unless the caller passes `--held`.
 
-use super::admit::land_step_refs;
+use super::admit::{land_objects, land_step_refs};
 use super::store;
 use crate::json::Value;
 use agent_core::caller::base;
@@ -29,8 +29,8 @@ pub struct Item {
     pub pr: String,
     pub open_pr: String,
     pub after: String,
-    /// The PRs whose merge a queued land step waits for: those its `after:` validate items review
-    /// (`active_items` reads them; empty for any other item, and for one read from JSON).
+    /// The PRs whose merge a queued land step waits for: those its `after:` validate items review, its
+    /// own aside (`awaits`, which `active_items` and the item JSON's `awaits` give; empty for any other).
     pub awaits: Vec<String>,
     pub plan: String,
     pub phases: String,
@@ -151,7 +151,7 @@ impl Item {
             pr: f("pr"),
             open_pr: f("open_pr"),
             after: f("after"),
-            awaits: Vec::new(),
+            awaits: words(&f("awaits")),
             plan: f("plan"),
             phases: f("phases"),
             from: f("from"),
@@ -174,6 +174,13 @@ impl Item {
             .find(|l| !l.trim().is_empty())
             .unwrap_or("")
             .trim_start()
+    }
+
+    /// The PRs that are its own work, space-separated: its `pr:` and `open_pr:`, and those its headline
+    /// lands (admit.rs `land_objects`). It never waits on the merge of one.
+    pub fn own_refs(&self) -> String {
+        let lands = land_objects(self.headline()).join(" ");
+        format!("{} {} {lands}", self.pr, self.open_pr)
     }
 
     /// It is a land step of `pr` (lowercased): admit.rs `land_step_refs` reads its headline and
@@ -444,8 +451,16 @@ pub fn active_items(dir: &Path) -> Vec<Item> {
         .collect()
 }
 
+/// `own_refs` of the item at `file`; empty for no file, or one that is no item.
+pub(super) fn own_refs(file: &Path) -> String {
+    fs::read(file)
+        .ok()
+        .and_then(|b| Item::parse("", &String::from_utf8_lossy(&b)))
+        .map_or(String::new(), |it| it.own_refs())
+}
+
 /// `Item::awaits` of `it`: read only for a queued land step with an `after:`, the one item it bears on.
-fn awaits(dir: &Path, it: &Item) -> Vec<String> {
+pub(super) fn awaits(dir: &Path, it: &Item) -> Vec<String> {
     if it.state != "queued" || it.after.is_empty() {
         return Vec::new();
     }
@@ -453,6 +468,7 @@ fn awaits(dir: &Path, it: &Item) -> Vec<String> {
     if land_step_refs(head, head, "").is_empty() {
         return Vec::new();
     }
+    let own = words(&it.own_refs());
     it.after
         .split_whitespace()
         .filter_map(|s| {
@@ -460,7 +476,7 @@ fn awaits(dir: &Path, it: &Item) -> Vec<String> {
             live.or_else(|| store::latest_done(dir, s))
         })
         .map(|f| store::reviewed_pr(&f))
-        .filter(|r| !r.is_empty())
+        .filter(|r| !r.is_empty() && !own.contains(&r.to_ascii_lowercase()))
         .collect()
 }
 
@@ -1122,6 +1138,12 @@ mod tests {
         let owns = |pr: &str| active_items(d)[0].owns_pr(pr, true, true);
         assert!(!owns("o/r#7"), "it waits for that merge");
         assert!(owns("o/s#1"), "the PR it lands is its own");
+        // The step that lands the reviewed PR itself is its worker, not a waiter.
+        write(
+            &d.join("queued/1-s.md"),
+            "slug: s\nafter: v\ntitle: land o/r#7 (its author) once reviewed\n---\nt\n",
+        );
+        assert!(owns("o/r#7"));
         // Named in its pr:, or once it runs, the PR is its work.
         write(
             &d.join("queued/1-s.md"),

@@ -88,7 +88,7 @@ pub(super) fn canon_ref(r: &str, forgejo: &[String]) -> String {
 }
 
 /// The PR refs an item names: its `pr:` and `open_pr:`, a validate item's `review_pr:` while it is running
-/// or queued, and the PRs it lands as a land step. A validate item lands the PR it reviews on a pass
+/// or queued, and the PRs it lands as a land step, but for those it only waits for the merge of (`awaits`). A validate item lands the PR it reviews on a pass
 /// (agent-land --verdict), so a live one owns the PR its author's agent-land handed over by exit 5 (ar-9842); in
 /// any other state its `review_pr:` owns nothing, since nobody will run it.
 fn item_refs(i: &Value) -> Vec<String> {
@@ -105,7 +105,12 @@ fn item_refs(i: &Value) -> Vec<String> {
         .map(str::to_owned)
         .collect();
     let head = headline(i);
-    refs.extend(land_step_refs(&head, &head, ""));
+    let waits = str_or_empty(i, "awaits").to_ascii_lowercase();
+    refs.extend(
+        land_step_refs(&head, &head, "")
+            .into_iter()
+            .filter(|r| !waits.split(' ').any(|w| r.eq_ignore_ascii_case(w))),
+    );
     refs
 }
 
@@ -693,9 +698,11 @@ mod tests {
         let items = r#"{"slug":"land-1","state":"queued","title":null,"task":"\n  Land PR O/A#1 (branch b): agent-land 1\nmore","after":"x"}
 {"slug":"s2","state":"review","pr":"O/a#2","after":"b3"}
 {"slug":"b3","state":"running","pr":"o/a#3"}
-{"slug":"t4","state":"queued","title":"landing o/a#4"}"#;
+{"slug":"t4","state":"queued","title":"landing o/a#4"}
+{"slug":"s5","state":"queued","title":"land o/b#9 once o/a#5 merges","after":"v","awaits":"O/a#5"}
+{"slug":"a5","state":"review","pr":"o/a#5"}"#;
         let r = PrsIn {
-            prs: vals(&(1..=4).map(pr).collect::<Vec<_>>().join("\n")),
+            prs: vals(&(1..=5).map(pr).collect::<Vec<_>>().join("\n")),
             items: vals(items),
             branches: Vec::new(),
             lim: one("{}"),
@@ -727,6 +734,8 @@ mod tests {
                 r#"o/a#3 {"slug":"b3","state":"running"} blocked"#,
                 // NEGATIVE CONTROL: not the word land
                 "o/a#4 null stranded",
+                // a queued land step that only waits for the merge leaves the PR to its author (ar-11105)
+                r#"o/a#5 {"slug":"a5","state":"review"} stranded"#,
             ]
         );
     }

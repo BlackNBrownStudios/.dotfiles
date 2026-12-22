@@ -8,7 +8,7 @@
 //! agent-queue's own `glue` verb for them (glue.rs), as one program, until the forge client is ported (P43).
 
 use super::admit::pr_list;
-use super::{asks, gate, store, tags};
+use super::{asks, gate, owners, store, tags};
 use crate::clock;
 use std::collections::HashMap;
 use std::fs;
@@ -390,7 +390,7 @@ impl<'a> Eval<'a> {
         }
     }
 
-    /// The add under way works these PRs (its --pr), so a review of one never holds it (unmerged_review).
+    /// The add under way works these PRs (its --pr, and those its headline lands), so a review of one never holds it (unmerged_review).
     pub fn owning(mut self, prs: &str) -> Self {
         self.own_prs = prs.to_string();
         self
@@ -520,6 +520,20 @@ impl<'a> Eval<'a> {
         }
         let st = self.memo(&format!("pr:{r}"), |e| e.pr_state(&r));
         (st != "MERGED").then_some((r, st))
+    }
+
+    /// The first `after:` slug of the item at `file` that is a review closed ok whose PR closed unmerged, and
+    /// that PR: the hold after_hold calls dead.
+    pub(crate) fn dead_review(&mut self, file: &Path) -> Option<(String, String)> {
+        let own = owners::own_refs(file);
+        let after = store::field(file, "after");
+        after.split_whitespace().find_map(|s| {
+            if self.after_status(s) != "ok" {
+                return None;
+            }
+            let (r, st) = self.unmerged_review(s, &own)?;
+            (st == "CLOSED").then(|| (s.to_string(), r))
+        })
     }
 
     fn pr_open(&mut self, r: &str) -> bool {
@@ -791,7 +805,7 @@ impl<'a> Eval<'a> {
         let mut h = Hold::default();
         let mut live: Vec<&str> = Vec::new();
         let mut unmerged = String::new();
-        let own = format!("{} {}", head(dep, "pr"), head(dep, "open_pr"));
+        let own = owners::own_refs(Path::new(dep));
         for s in after.split_whitespace() {
             let dead = match self.after_status(s).as_str() {
                 "" => {
@@ -801,7 +815,7 @@ impl<'a> Eval<'a> {
                 "ok" => match self.unmerged_review(s, &own) {
                     None => continue,
                     Some((r, st)) if st == "CLOSED" => {
-                        format!("after {s} closed ok, but {r}, the PR it reviewed, closed unmerged, dead: it never releases (set after= without {s})")
+                        format!("after {s} closed ok, but {r}, the PR it reviewed, closed unmerged, dead: it never releases; settle-after --all sends it back to its row")
                     }
                     Some((r, _)) => {
                         // The words of a pr: tag's hold: a reader takes what follows "after " as live slugs.
@@ -1074,6 +1088,8 @@ mod tests {
         assert!(dead.dead && dead.why.contains("o/r#8"), "{}", dead.why);
         // The PR's own worker, a review with no PR recorded and an item that is no review never wait on it.
         assert_eq!(e.hold("v7", "", &own, "", false), Hold::default());
+        let lands = item(&w, "queued", "z", "title: land o/r#7 once reviewed\n");
+        assert_eq!(e.hold("v7", "", &lands, "", false), Hold::default());
         let mut add = Eval::new(&w).owning("https://github.com/o/r/pull/7");
         assert_eq!(add.hold("v7", "", "", "", false), Hold::default());
         assert_eq!(e.hold("v0 plain", "", &land, "", false), Hold::default());

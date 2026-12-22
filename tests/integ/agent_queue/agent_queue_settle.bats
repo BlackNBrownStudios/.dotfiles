@@ -708,6 +708,44 @@ tags: validate" --project game --from shepherd "validate a"
   [ -n "$(field "$(item queued dn)" hold_ask)" ] && [ "$(field "$(item queued dn)" hold_ask)" != "$id" ]
 }
 
+# ar-11105: a review closes ok on a fail, so an item after it waits for the PR's merge; closed unmerged, that PR
+# never merges, and the wait goes back to the board as the gate it settles, or to the human as one ask.
+@test "an item after a review whose PR closed unmerged goes back to its row gated on that PR, or asks once with no row" {
+  stack_gh
+  mkdir -p "$AGENT_QUEUE_DIR/done/2026-12-01"
+  printf 'slug: v7\nproject: game\ntags: validate\nreview_pr: Org/game#7\nstatus: ok\nverdict: fail\nfinished: 2026-12-01T00:00:00Z\n---\nreview\n' \
+    > "$AGENT_QUEUE_DIR/done/2026-12-01/1-v7.md"
+  legacy ea "after: v7" --project game --from shepherd "has a row"
+  legacy eb "after: ea" --project game --from shepherd "after it"
+  legacy en "after: v7" --project game --from shepherd "no row"
+  "$AQ" set ea row=game:gm-1; "$AQ" set eb row=game:gm-2
+  # NEGATIVE CONTROL: the PR still open holds them, and nothing is returned or asked.
+  run bash -c "'$AQ' show ea --json | jq -r .hold"
+  assert_output "pr:Org/game#7 not merged, which v7 reviewed"
+  run "$AQ" settle-after --all
+  assert_success
+  [ -n "$(item queued ea)" ]
+  [ -z "$(asks)" ]
+  echo CLOSED > "$SANDBOX/pr-7"; rm -rf "$AGENT_QUEUE_PR_CACHE"
+  run "$AQ" settle-after --all
+  assert_success
+  for s in ea eb; do [ "$(field "$(done_item $s)" end_reason)" = returned ]; done
+  assert_called "ptask game --owner agent tag --add pr/Org/game/7 gm-1"
+  assert_called "ptask game --owner agent tag --add after/gm-1 gm-2"
+  a="$(grep -rl "en waits on a closed PR" "$HOME/.agent/asks")"
+  [ "$(grep -c . <<<"$a")" = 1 ]
+  id="$(basename "$a" .md)"
+  grep -q "^recommend: drop" "$a"
+  [ "$(field "$(item queued en)" hold_ask)" = "$id" ]
+  # Answered release, the review leaves its after:, and it starts.
+  env -u AGENT_CALLER_FAKE "$SANDBOX/bin/agent-ask" answer "$id" release >/dev/null
+  run "$AQ" settle-after en "$id"
+  assert_success
+  assert_output --partial "released en off dead after:v7"
+  [ -z "$(field "$(item queued en)" after)" ]
+  [ -z "$(field "$(item queued en)" hold_ask)" ]
+}
+
 # 2026-11-12: a cleanup cancelled 220 from: human items by looping a dead chain (mkt-17 after
 # mkt-16, then 18, 19, 20). The judge's answer counts as any answer does (ar-4765): its policy keeps a
 # bulk cancel (10 or more records) with the human.

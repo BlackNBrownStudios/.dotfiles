@@ -86,7 +86,8 @@ fn after_gates(w: &World, e: &mut Eval, p: &Pending) -> Result<Vec<String>, Stri
     for s in p.after.split_whitespace() {
         let st = e.after_status(s);
         if matches!(st.as_str(), "" | "ok") && !p.chain.contains(&format!(" {s} ")) {
-            let open = e.unmerged_review(s, &own).filter(|(_, st)| st != "CLOSED");
+            // One closed unmerged goes too: the board settles that gate (fleet-dispatch status.sh).
+            let open = e.unmerged_review(s, &own);
             if let Some(g) = open.and_then(|(r, _)| tags::board_tag(&format!("pr:{r}"), None)) {
                 out.push(g);
                 continue;
@@ -238,7 +239,7 @@ pub(crate) fn row_shaped(s: &str) -> bool {
 /// (triage filed the fix first, or between this check and the filing) reads its gate dead, which
 /// dispatch's route moves onto the open rows filed `#from/<slug>` (outbox_copy, ar-8441). Refuses a hold that never
 /// releases. `rows_filed`: the rows `add --plan` just filed, open with no board read to say so. `prs`: the
-/// PRs the add works (its --pr).
+/// PRs the add works (its --pr, and those its headline lands).
 pub fn add_gates(
     w: &World,
     slug: &str,
@@ -366,9 +367,10 @@ fn after_path(dir: &Path, from: &str, own: &str) -> Option<String> {
 
 /// A start by hand (add --running, move running of a queued item) waits on what holds the item, as the
 /// queue does: a live or dead `after:` or a tag gate that is not clear refuses it, naming `fix`
-/// (ar-3260). `item_file`: the queued item, for the stack check; none for an add.
+/// (ar-3260). `item_file`: the queued item, for the stack check; none for an add, whose PRs `e` is told
+/// (`Eval::owning`).
 pub fn start_gate(
-    w: &World,
+    mut e: Eval,
     slug: &str,
     after: &str,
     tags: &str,
@@ -377,7 +379,7 @@ pub fn start_gate(
     item_file: &str,
 ) -> Result<(), String> {
     // gate: aq-hold-for
-    let h = Eval::new(w).hold(after, tags, "", item_file, false);
+    let h = e.hold(after, tags, "", item_file, false);
     if h.dead {
         return Err(format!("{slug} cannot {verb}: {}", h.why));
     }
@@ -682,6 +684,8 @@ mod tests {
         };
         assert_eq!(g("").unwrap(), "pr/o/r/6 pr/o/r/7");
         assert_eq!(g("o/r#7").unwrap(), "pr/o/r/6", "never on its own PR");
+        write(&w.pr_cache.join("o_r_7"), "CLOSED\n");
+        assert_eq!(g("").unwrap(), "pr/o/r/6 pr/o/r/7", "the board settles it");
         write(&w.pr_cache.join("o_r_7"), "MERGED\n");
         assert_eq!(g("").unwrap(), "pr/o/r/6");
     }
@@ -857,12 +861,20 @@ mod tests {
         let s = Scratch::new("start-gate");
         let w = world(&s);
         item(&w, "running", "a", "");
-        let e = start_gate(&w, "x", "a", "", "start", "clear it first", "").unwrap_err();
+        let e = start_gate(Eval::new(&w), "x", "a", "", "start", "clear it first", "").unwrap_err();
         assert!(
             e.starts_with("x waits on ") && e.ends_with(", so it cannot start: clear it first"),
             "{e}"
         );
-        assert!(start_gate(&w, "x", "", "", "start", "f", "").is_ok());
+        assert!(start_gate(Eval::new(&w), "x", "", "", "start", "f", "").is_ok());
+        // A review whose PR has not merged holds a start by hand, but not of that PR's own work.
+        done(&w, "v", "ok", "tags: validate\nreview_pr: o/r#7\n");
+        let of = |prs: &str| {
+            let e = Eval::new(&w).owning(prs);
+            start_gate(e, "x", "v", "", "start", "f", "")
+        };
+        assert!(of("").unwrap_err().contains("pr:o/r#7 not merged"));
+        assert!(of("o/r#7").is_ok());
         assert_eq!(
             waits_turn("x", "normal").unwrap(),
             "agent-queue: x is normal priority, so a dispatch pass starts it in its turn"
