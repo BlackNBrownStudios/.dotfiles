@@ -33,9 +33,10 @@ fn first_text(it: &Value, keys: &[&str]) -> String {
         .unwrap_or_default()
 }
 
-fn words_of(name: &str) -> Vec<String> {
-    let v = sys::var(name).unwrap_or_default();
-    v.split_whitespace().map(String::from).collect()
+/// Whether `repo` is one of the space-separated `list`. It is matched whole between spaces, never by
+/// splitting the list into words, since a checkout's path may hold a space.
+fn listed(list: &str, repo: &str) -> bool {
+    !repo.is_empty() && format!(" {list} ").contains(&format!(" {repo} "))
 }
 
 /// A git listing's paths in `repo`, none when it fails.
@@ -227,7 +228,8 @@ pub(crate) struct Gate {
     harnesses_file: String,
     kinds: Kinds,
     kinds_text: Option<String>,
-    repos: Vec<String>,
+    /// DISPATCH_TRAINEE_REPOS, the checkouts a trainee may work in (`listed`).
+    repos: String,
     cleanup_projects: String,
     cleanup_not: String,
     projects: Value,
@@ -263,7 +265,7 @@ impl Gate {
             harnesses_file,
             kinds: Kinds::load(std::path::Path::new(&kinds_file))?,
             kinds_text: read_kinds(&kinds_file),
-            repos: words_of("DISPATCH_TRAINEE_REPOS"),
+            repos: sys::var("DISPATCH_TRAINEE_REPOS").unwrap_or_default(),
             cleanup_projects: sys::var("DISPATCH_CLEANUP_PROJECTS").unwrap_or_default(),
             cleanup_not: sys::var("DISPATCH_CLEANUP_NOT").unwrap_or_default(),
             projects,
@@ -462,7 +464,7 @@ impl Gate {
     /// repo's secret words, or it names a file the sandbox cannot build.
     fn public_why(&self, it: &Value) -> Option<String> {
         let repo = self.repo_path(&first_text(it, &["project"]));
-        if repo.is_empty() || !self.repos.contains(&repo) {
+        if !listed(&self.repos, &repo) {
             let repo = if repo.is_empty() { "(none)" } else { &repo };
             return Some(format!(
                 "its repo {repo} is not one a trainee may see (DISPATCH_TRAINEE_REPOS)"
@@ -676,6 +678,13 @@ mod tests {
     fn tags_go_only_where_they_open_a_word() {
         assert_eq!(untagged("#a b (#c/d) e#f ##g"), " b () e#f ##g");
         assert_eq!(untagged("x <!-- id:ar-9 --> y"), "x  y");
+    }
+
+    #[test]
+    fn a_listed_repo_may_hold_a_space() {
+        assert!(listed("/a/repo /sb space/repo", "/sb space/repo"));
+        assert!(!listed("/a/repo-two", "/a/repo"));
+        assert!(!listed("", ""));
     }
 
     #[test]

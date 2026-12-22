@@ -83,15 +83,16 @@ fn ended(it: &Value) -> String {
 /// model finishing its turn, else that it stopped with no diff and no .no-diff it could read, with
 /// the end it had. The rollup counts "stopped with no diff and" as one cause (ar-4265, PR #3989).
 /// A turn ended on a test still running is the model's miss, rated as one.
-fn empty_why(trainee: &str, nodiff: &str, end: &str) -> String {
-    let did = match (nodiff, end) {
-        ("already-fixed", _) => " found the task already fixed in the code (already-fixed)",
-        ("blocked", _) => " could not do the task without a human decision or access it lacks (blocked)",
-        (_, "provider") => "'s session ended on a provider refusal or error (end provider: a rate limit, budget or provider fault)",
-        (_, "refused") => "'s session ended on the provider refusing its key (end refused)",
-        (_, "limit") => "'s session ended on a usage limit (end limit)",
-        (_, "timeout") => "'s session ran out its harness timeout (end timeout)",
-        (_, "cut") => "'s session was cut off mid-work (end cut)",
+fn empty_why(trainee: &str, nodiff: &str, end: &str, ends: &Ends) -> String {
+    let did = match (nodiff, ends.said(end)) {
+        ("already-fixed", _) => {
+            " found the task already fixed in the code (already-fixed)".to_string()
+        }
+        ("blocked", _) => {
+            " could not do the task without a human decision or access it lacks (blocked)"
+                .to_string()
+        }
+        (_, Some(said)) => format!("'s {said}"),
         _ => {
             let marker = if nodiff == "other" {
                 "a .no-diff the review cannot read: its first word is neither already-fixed nor blocked"
@@ -338,8 +339,16 @@ fn unbuildable(repo: &str, base: &str) -> Option<String> {
 /// The reject of a run that left no diff, by what it declared or how its session ended.
 fn reject_empty(slug: &str, it: &Value, nodiff: &str) -> i32 {
     let trainee = key_text(it, "trainee");
+    let ends = match sys::end_lists() {
+        Ok(e) => e,
+        Err(e) => {
+            say(TOOL, &e);
+            return 1;
+        }
+    };
     if matches!(nodiff, "already-fixed" | "blocked") {
-        return reject(slug, Some(nodiff), "", &empty_why(&trainee, nodiff, ""));
+        let why = empty_why(&trainee, nodiff, "", &ends);
+        return reject(slug, Some(nodiff), "", &why);
     }
     let end = ended(it);
     let types = match RunTypes::load(&sys::run_types()) {
@@ -349,7 +358,7 @@ fn reject_empty(slug: &str, it: &Value, nodiff: &str) -> i32 {
             return 1;
         }
     };
-    let why = empty_why(&trainee, nodiff, &end);
+    let why = empty_why(&trainee, nodiff, &end, &ends);
     // A run that ended outside the model is queued again unrated, never filed as the trainee's redo.
     let outside = types.item_outside_end(&it.to_json(), &end);
     reject(slug, None, if outside { &end } else { "" }, &why)
@@ -469,16 +478,18 @@ mod tests {
 
     #[test]
     fn an_empty_run_names_what_ended_it() {
+        // the real lists: the words for an end have one copy
+        let ends = Ends::parse(include_str!("../../../../lib/end-reasons.conf"));
         assert_eq!(
-            empty_why("h:m", "blocked", ""),
+            empty_why("h:m", "blocked", "", &ends),
             "h:m could not do the task without a human decision or access it lacks (blocked), with no diff"
         );
         assert_eq!(
-            empty_why("h:m", "", "cut"),
+            empty_why("h:m", "", "cut", &ends),
             "h:m's session was cut off mid-work (end cut), with no diff"
         );
         assert_eq!(
-            empty_why("h:m", "", ""),
+            empty_why("h:m", "", "", &ends),
             "h:m stopped with no diff and no .no-diff marker (session end: not found)"
         );
     }

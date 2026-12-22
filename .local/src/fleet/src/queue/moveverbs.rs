@@ -26,6 +26,7 @@ use crate::call::{Call, EX_TEMPFAIL};
 use crate::clock;
 use crate::ere::Ere;
 use crate::store::set::{pair, write_header, Pair};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -84,6 +85,8 @@ pub(crate) struct Ends {
     unrated: Vec<String>,
     causes: Vec<String>,
     unrated_causes: Vec<String>,
+    /// END_SAID_<end>, by end.
+    said: HashMap<String, String>,
 }
 
 impl Ends {
@@ -104,8 +107,16 @@ impl Ends {
                 .map(|v| v.split_whitespace().map(String::from).collect())
                 .unwrap_or_default()
         };
+        let reasons: Vec<String> = list("END_REASONS");
+        let keys: Vec<String> = reasons.iter().map(|r| format!("END_SAID_{r}")).collect();
+        let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+        let said = agent_core::conf::kv(text, &keys, &home)
+            .into_iter()
+            .filter_map(|(k, v)| Some((k.strip_prefix("END_SAID_")?.to_string(), v)))
+            .collect();
         Ends {
-            reasons: list("END_REASONS"),
+            said,
+            reasons,
             unrated: list("UNRATED_ENDS"),
             causes: list("MOVE_CAUSES"),
             unrated_causes: list("UNRATED_CAUSES"),
@@ -132,6 +143,11 @@ impl Ends {
     /// unrated_end: an end that says nothing about the model (no end is none).
     pub(crate) fn unrated_end(&self, end: &str) -> bool {
         !end.is_empty() && self.unrated.iter().any(|u| u == end)
+    }
+
+    /// END_SAID_<end>: the words for an end in a reject reason.
+    pub(crate) fn said(&self, end: &str) -> Option<&str> {
+        self.said.get(end).map(String::as_str)
     }
 
     /// MOVE_CAUSES: the causes a move's --cause may name.
