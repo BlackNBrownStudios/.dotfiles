@@ -3,8 +3,9 @@
 # A caller that is no shell runs it as a program, `bash claude-telemetry.sh <verb>`:
 #   launch-env [dir]    print claude_launch_env's launch-line prefix (claude-acct park, unpark, move)
 #   exec <command...>   exec the command with this file's environment (the shepherd's pass)
-#   launch <command...> the same, labelled for this directory and queue item (claude-acct run); a
-#                       label that fails says why and leaves the ones the caller had
+#   launch <command...> the same, labelled for this directory and queue item (claude-acct run reads it
+#                       from `launch env -0`, then starts claude itself); a label that fails says why
+#                       and leaves the ones the caller had
 #
 # claude-telemetry.sh — the ONE definition of Claude Code's OTel export env.
 #

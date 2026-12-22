@@ -649,9 +649,17 @@ aged() {
   printf 'echo "$1" > "$HOME/telemetry.verb"; exec "${@:2}"\n' > "$HOME/.config/shared-hooks/claude-telemetry.sh"
   idle_pass; doc "[$(row b STALLED false false)]"
   run "$SH" run
+  run tail -n 1 "$FLEET_SHEPHERD_DIR/.pass.sh"
+  assert_output --regexp '^exec bash [^ ]*/claude-telemetry\.sh exec agentctl-run '
   prompt >/dev/null
   assert_equal "$(cat "$HOME/telemetry.verb")" exec
   assert_equal "$(grep -c 'holder=runner' "$HOME/run.env")" 1
+  # A file older than its verbs exits 0 having run nothing: the pass still starts, without it.
+  echo 'export A=1' > "$HOME/.config/shared-hooks/claude-telemetry.sh"
+  idle_pass; doc "[$(row c STALLED false false)]"
+  run "$SH" run
+  run tail -n 1 "$FLEET_SHEPHERD_DIR/.pass.sh"
+  assert_output --regexp '^exec agentctl-run '
 }
 
 @test "a pass starts on the account claude-acct room names; with none it starts on the best one and pages once, at normal, naming it" {

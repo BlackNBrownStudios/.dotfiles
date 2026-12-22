@@ -1415,7 +1415,7 @@ mod tests {
     #[test]
     fn park_conf_reads_the_file_then_the_environment_then_the_default() {
         let s = crate::test_util::Scratch::new("park-conf");
-        let env = park_env(&s, "# days\nPARK_DAYS=\"high=3 low=9\"\nIDLE_DAYS=\n");
+        let env = park_env(&s, "PARK_DAYS=\"high=3 low=9\" # days\nIDLE_DAYS=\n");
         let got = park_conf(
             &env,
             &[("PARK_DAYS", ""), ("IDLE_DAYS", "3"), ("P9_NONE", "x")],

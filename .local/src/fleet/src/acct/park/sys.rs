@@ -193,7 +193,8 @@ pub fn launch_env(env: &Env, cwd: &str, item: &str) -> String {
     let got = f
         .is_file()
         .then(|| stdout_of(program(&f, &["launch-env", cwd]).env("AGENT_QUEUE_ITEM", item)))
-        .flatten();
+        .flatten()
+        .filter(|e| !e.is_empty());
     match got {
         Some(e) => out.push_str(&e),
         None => eprintln!(

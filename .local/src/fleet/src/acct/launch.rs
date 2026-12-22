@@ -6,6 +6,8 @@
 use super::accounts::{env_set, stdout_of, which, Ctx};
 use super::{cli, link, park, setup, token};
 use crate::json::{self, Value};
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -137,14 +139,32 @@ pub fn telemetry(home: &Path) -> PathBuf {
     home.join(".config/shared-hooks/claude-telemetry.sh")
 }
 
-/// The start of a command line that runs the rest of it under claude-telemetry.sh's `verb`, which
-/// execs it, so the pid stays; empty where the file is not deployed, and the command runs without it.
-pub fn telemetry_words(home: &Path, verb: &str) -> Vec<String> {
+/// The environment claude-telemetry.sh's `verb` gives a command, read from an `env -0` run under it.
+/// Empty where the file is not deployed; empty too, said on stderr, where it is broken or older than its
+/// verbs (it then runs nothing and may still exit 0), so no start ever waits on telemetry working.
+pub fn telemetry_env(home: &Path, verb: &str) -> Vec<(OsString, OsString)> {
     let f = telemetry(home);
     if !f.is_file() {
         return Vec::new();
     }
-    vec!["bash".into(), f.to_string_lossy().into_owned(), verb.into()]
+    let mut cmd = Command::new("bash");
+    cmd.arg(&f).args([verb, "env", "-0"]);
+    cmd.stdin(Stdio::null()).stderr(Stdio::inherit());
+    let out = crate::output(&mut cmd).ok().filter(|o| o.status.success());
+    let out = out.map_or_else(Vec::new, |o| o.stdout);
+    let vars: Vec<_> = out.split(|b| *b == 0).filter_map(env_pair).collect();
+    if vars.is_empty() {
+        let f = f.display();
+        eprintln!("{f} {verb} ran nothing, so this start has no telemetry");
+    }
+    vars
+}
+
+/// One `NAME=value` of an `env -0`.
+fn env_pair(line: &[u8]) -> Option<(OsString, OsString)> {
+    let at = line.iter().position(|b| *b == b'=').filter(|at| *at > 0)?;
+    let word = |b: &[u8]| OsStr::from_bytes(b).to_os_string();
+    Some((word(&line[..at]), word(&line[at + 1..])))
 }
 
 /// `run [--acct <name>] [claude args]`: exec claude on the account pick chooses. Main is the unset
@@ -164,10 +184,8 @@ fn run(c: &Ctx, exe: &Path, args: &[String]) -> i32 {
     } else {
         (pick(c, "").unwrap_or_default(), args)
     };
-    let mut words = telemetry_words(&agent_core::session::home(), "launch");
-    words.push(exe.to_string_lossy().into_owned());
-    let mut cmd = Command::new(&words[0]);
-    cmd.args(&words[1..]);
+    let mut cmd = Command::new(exe);
+    cmd.envs(telemetry_env(&agent_core::session::home(), "launch"));
     if dir.is_empty() {
         cmd.env_remove("CLAUDE_CONFIG_DIR");
     } else {
@@ -414,6 +432,22 @@ mod tests {
 
     fn rows(lines: &[&str]) -> Vec<Value> {
         lines.iter().map(|l| json::parse(l).unwrap()).collect()
+    }
+
+    #[test]
+    fn a_telemetry_file_that_runs_nothing_gives_no_environment_and_a_good_one_its_own() {
+        let s = crate::test_util::Scratch::new("telemetry-env");
+        let f = telemetry(&s.0);
+        assert!(telemetry_env(&s.0, "launch").is_empty(), "not deployed");
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        // One older than its verbs only sets variables and exits 0; one with a syntax error exits 2.
+        for bad in ["export A=1\n", "if then\n"] {
+            std::fs::write(&f, bad).unwrap();
+            assert!(telemetry_env(&s.0, "launch").is_empty(), "{bad}");
+        }
+        std::fs::write(&f, "export T9=\"$1 a=b\"; exec \"${@:2}\"\n").unwrap();
+        let got = telemetry_env(&s.0, "launch");
+        assert!(got.contains(&("T9".into(), "launch a=b".into())), "{got:?}");
     }
 
     #[test]

@@ -222,11 +222,15 @@ fn launcher(ctx: &Ctx, id: &str, model: &str, acct: &str, tail: &str) -> String 
     // agentctl-run spends from AGENTCTL_ACCOUNT ("default" is main) and ignores CLAUDE_CONFIG_DIR.
     let acct = if acct.is_empty() { "default" } else { acct };
     s += &format!("export AGENTCTL_ACCOUNT={}\n", shell_quote(acct));
-    s += "exec ";
-    for w in crate::acct::launch::telemetry_words(&agent_core::session::home(), "exec") {
-        s += &format!("{} ", shell_quote(&w));
-    }
-    s + tail
+    let home = home();
+    // Tried here first: a telemetry file that runs nothing would end the pane with no pass started.
+    let telemetry = if acct::launch::telemetry_env(&home, "exec").is_empty() {
+        String::new()
+    } else {
+        let f = acct::launch::telemetry(&home);
+        format!("bash {} exec ", shell_quote(&f.to_string_lossy()))
+    };
+    s + "exec " + &telemetry + tail
 }
 
 /// The pass session, made from its world's manifest as tmx makes every world. With no server, one
