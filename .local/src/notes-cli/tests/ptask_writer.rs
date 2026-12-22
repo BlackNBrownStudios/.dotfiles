@@ -281,6 +281,10 @@ fn briefed(args: &mut Vec<&str>) {
     }
 }
 
+fn err(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
 fn ok(o: &Output) {
     assert!(
         o.status.success(),

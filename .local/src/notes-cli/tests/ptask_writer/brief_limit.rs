@@ -2,7 +2,7 @@
 //! written with a warning that names the limit; one that fits is written with none (ar-11440).
 
 use super::caller::as_writer;
-use super::{ok, Home};
+use super::{err, ok, Home};
 use std::fs;
 use std::process::Output;
 
@@ -30,10 +30,6 @@ fn ptask(h: &Home, conf: &str, env: &[(&str, &str)], args: &[&str]) -> Output {
 
 fn agent(h: &Home, args: &[&str]) -> Output {
     ptask(h, CONF, &[], &[&["--owner", "agent"], args].concat())
-}
-
-fn err(o: &Output) -> String {
-    String::from_utf8_lossy(&o.stderr).into_owned()
 }
 
 fn warned(o: &Output, len: usize) {
@@ -148,6 +144,40 @@ fn a_row_bound_for_the_outbox_is_warned_about_as_it_is_written() {
     warned(&o, 801);
     let o = add("fix(db): vacuum locks the table #size/s", 800);
     assert_eq!(o.status.code(), Some(4), "{}", err(&o));
+    quiet(&o);
+}
+
+/// The door holds a row too large for the board in the Inbox, and `file` writes it once it is
+/// shaped (`agentctl-inbox-plan` gives its planned briefs that way): each says it to its writer.
+#[test]
+fn a_row_held_in_the_inbox_is_warned_about_and_so_is_its_filing() {
+    let h = Home::new("limit-inbox");
+    let long = brief(801);
+    let o = agent(
+        &h,
+        &[
+            "add",
+            "fix(ui): the menu is slow #size/l",
+            "--detail",
+            &long,
+        ],
+    );
+    assert_eq!(o.status.code(), Some(4), "{}", err(&o));
+    assert!(err(&o).contains("not ready for the agent board"));
+    warned(&o, 801);
+    // The line's own detail stays under the row, so the filing's brief is the longer one.
+    let row = "fix(ui): the menu is slow #size/s";
+    let o = agent(&h, &["file", "the menu is slow", "--as", row]);
+    ok(&o);
+    assert!(err(&o).contains(KEY), "{}", err(&o));
+    // NEGATIVE CONTROL: a filing whose brief fits.
+    let fits = ["add", "fix(db): vacuum locks the table #size/l"];
+    let o = agent(&h, &[&fits[..], &["--detail", &brief(100)]].concat());
+    assert_eq!(o.status.code(), Some(4), "{}", err(&o));
+    quiet(&o);
+    let row = "fix(db): vacuum locks the table #size/s";
+    let o = agent(&h, &["file", "vacuum locks", "--as", row]);
+    ok(&o);
     quiet(&o);
 }
 

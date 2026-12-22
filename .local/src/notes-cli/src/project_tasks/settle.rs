@@ -682,9 +682,7 @@ pub fn rebrief(
         "ptask",
         &format!("rebriefed in {} ({name})", sheet.display()),
     );
-    if let Some((row, brief)) = edited_agent_row(&new, |l| pick.hits(l)) {
-        warn_long(&row, &brief);
-    }
+    warn_long(edited_agent_row(&new, |l| pick.hits(l)));
     let row = content.lines().find(|l| pick.hits(l));
     let mut ev = crate::ingest::Event::row(
         "detailed",
@@ -896,9 +894,7 @@ pub(super) fn write_details(
         "ptask",
         &format!("detailed in {} ({name})", sheet.display()),
     );
-    if let Some((row, brief)) = edited_agent_row(&new, |l| pick.hits(l)) {
-        warn_long(&row, &brief);
-    }
+    warn_long(edited_agent_row(&new, |l| pick.hits(l)));
     let row = content.lines().find(|l| pick.hits(l));
     let mut ev = crate::ingest::Event::row(
         "detailed",

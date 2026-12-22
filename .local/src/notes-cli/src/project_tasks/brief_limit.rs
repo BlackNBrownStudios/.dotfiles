@@ -9,35 +9,28 @@ use fleet::dispatch_conf::Conf;
 /// The tuning key that holds the limit, in fleet-dispatch.conf or a live `dispatch.DETAIL_CHARS`.
 const KEY: &str = "DISPATCH_DETAIL_CHARS";
 
-/// Warn when `row`, an open row the agent owns, has a brief (`details`, as
-/// [`md::brief_details`] reads it) over the limit. An epic and an item's own story row (an
-/// `item:` detail) are never judged.
-pub(super) fn warn_long(row: &str, details: &[String]) {
-    if crate::agent_sheet::owner(row) != Lane::Agent
-        || crate::epics::is_epic(row)
-        || details.is_empty()
-        || details.iter().any(|d| d.starts_with("item: "))
-    {
+/// Warn of each of `rows`, open rows with their detail lines, that the agent owns and whose brief
+/// is over the limit. A row dispatch never picks ([`is_epic_or_story`]) is never judged.
+pub(super) fn warn_long(rows: impl IntoIterator<Item = (String, Vec<String>)>) {
+    let judged = |(row, details): &(String, Vec<String>)| {
+        crate::agent_sheet::owner(row) == Lane::Agent
+            && !details.is_empty()
+            && !is_epic_or_story(row, details)
+    };
+    let mut rows = rows.into_iter().filter(judged).peekable();
+    // The limit is read once, and only when there is a brief to hold to it.
+    let Some(limit) = rows.peek().and_then(|_| limit()) else {
         return;
-    }
-    // Counted as the judge's cut counts it (fleet `dispatch/candidates.rs`): code points of the
-    // lines joined by newlines.
-    let len = details.join("\n").chars().count();
-    if let Some(limit) = limit().filter(|&n| len > n) {
-        eprintln!(
-            "warning: the brief is {len} characters and the dispatch judge reads the first {limit} ({KEY}), so shorten it or the rest is not judged: {}",
-            md::task_text(row)
-        );
-    }
-}
-
-/// [`warn_long`] on each open row of a stamped `block`, as a writer puts it on a sheet.
-pub(super) fn warn_long_rows(block: &[String]) {
-    let text = block.join("\n");
-    let lines: Vec<&str> = text.lines().collect();
-    for (i, l) in lines.iter().enumerate() {
-        if md::is_open_task(l) {
-            warn_long(l, &md::brief_details(&lines, i));
+    };
+    for (row, details) in rows {
+        // Counted as the judge's cut counts it (fleet `dispatch/candidates.rs`): code points of
+        // the lines joined by newlines.
+        let len = details.join("\n").chars().count();
+        if len > limit {
+            eprintln!(
+                "warning: the brief is {len} characters and the dispatch judge reads the first {limit} ({KEY}), so shorten it or the rest is not judged: {}",
+                md::task_text(&row)
+            );
         }
     }
 }

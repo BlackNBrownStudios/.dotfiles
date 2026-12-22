@@ -1015,6 +1015,7 @@ pub(super) fn file_via(
     };
     commit_filing(log, name, &src, &rest, &dest, &filed)?;
     report_filing(p, name, how, &line, &dest, &filed);
+    warn_long(open_rows(&filed.written));
     Ok(0)
 }
 

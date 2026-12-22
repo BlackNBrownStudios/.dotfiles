@@ -169,16 +169,8 @@ fn propose(
     if let Some(rc) = keyed_earlier(p, writer, d.name, d.text)? {
         return Ok(rc);
     }
-    // A session's row is no row yet: the outbox holds it for inbox-triage, which checks it
-    // against the board. Only the writers `Writer` lets through file now; a `--want` rides on
-    // the outbox line and lets no automated writer past.
     if inbox {
-        if d.to.is_some() {
-            bail!("--to is not kept on a follow-up that goes to the outbox, so nothing was added");
-        }
-        let rc = inbox_followup(p, log, writer, d.name, d.lane, d.text, d.want, &d.details)?;
-        warn_long_rows(&block);
-        return Ok(rc);
+        return outboxed(p, log, d, writer, &block);
     }
     let canon = d
         .proj_dir
@@ -206,6 +198,25 @@ fn propose(
         }
     }
     write_row(p, log, d, writer, block)
+}
+
+/// Send `d`'s row, stamped as `block`, to the outbox: a session's row is no row yet, and
+/// inbox-triage checks it there against the board. Only the writers `Writer` lets through file now;
+/// a `--want` rides on the outbox line and lets no automated writer past. A brief over the judge's
+/// limit is said here, since its writer is gone when triage files the row.
+fn outboxed(
+    p: &Profile,
+    log: &Logger,
+    d: &Draft,
+    writer: &Writer,
+    block: &[String],
+) -> Result<i32> {
+    if d.to.is_some() {
+        bail!("--to is not kept on a follow-up that goes to the outbox, so nothing was added");
+    }
+    let rc = inbox_followup(p, log, writer, d.name, d.lane, d.text, d.want, &d.details)?;
+    warn_long(open_rows(block));
+    Ok(rc)
 }
 
 /// An untyped add on the human lane: it waits in the sheet's `## Inbox` for `ptask file`, its
@@ -284,11 +295,12 @@ fn inbox_unready(
     let line = stamped(writer.cause.as_ref(), line);
     let note = format!(": not ready: {why}");
     let (dir, name) = (&d.proj_dir, d.name);
-    let block = inbox_block(p, log, dir, name, &line, d.to, &d.details, &note)?;
-    record_refusal(p, name, &block[0], &why);
+    let held = inbox_block(p, log, dir, name, &line, d.to, &d.details, &note)?;
+    record_refusal(p, name, &held[0], &why);
     eprintln!(
         "not ready for the agent board ({why}), so it waits in {name}'s Inbox (QUEUE.md \"Board contract\")"
     );
+    warn_long(open_rows(block));
     Ok(Some(EXIT_INBOXED))
 }
 
@@ -317,7 +329,7 @@ fn write_row(
     for l in &block {
         println!("{l}");
     }
-    warn_long_rows(&block);
+    warn_long(open_rows(&block));
     Ok(0)
 }
 
