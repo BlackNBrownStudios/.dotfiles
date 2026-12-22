@@ -390,13 +390,24 @@ pub fn costs(root: &Path) -> (HashMap<String, f64>, usize) {
     (out, skipped)
 }
 
+/// Where the registry says a session's transcript is: a path on the disk of the host that wrote it.
+#[derive(Debug, PartialEq)]
+pub struct Recorded {
+    pub path: PathBuf,
+    /// The host the session ran on, None on a row from before the registry kept it.
+    pub host: Option<String>,
+}
+
 /// The transcript the registry names for a session: once a session has ended no other store does.
-pub fn transcript(root: &Path, session_id: &str) -> Option<PathBuf> {
+pub fn transcript(root: &Path, session_id: &str) -> Option<Recorded> {
     let mut last = None;
     each_registry_row(root, |v| {
         if v["session_id"] == session_id {
             if let Some(t) = v["transcript"].as_str() {
-                last = Some(PathBuf::from(t));
+                last = Some(Recorded {
+                    path: PathBuf::from(t),
+                    host: v["host"].as_str().map(String::from),
+                });
             }
         }
     });
@@ -1383,18 +1394,30 @@ mod tests {
     }
 
     #[test]
-    fn the_registry_names_a_sessions_last_transcript() {
+    fn the_registry_names_a_sessions_last_transcript_and_its_host() {
         let dir = std::env::temp_dir().join(format!("hub-transcript-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("p")).unwrap();
         std::fs::write(
             dir.join("p/sessions.jsonl"),
-            "{\"session_id\":\"a\",\"transcript\":\"/t/old\"}\n{\"session_id\":\"a\",\"transcript\":\"/t/new\"}\n{\"session_id\":\"b\"}\n",
+            concat!(
+                "{\"session_id\":\"a\",\"transcript\":\"/t/old\",\"host\":\"h1\"}\n",
+                "{\"session_id\":\"a\",\"transcript\":\"/t/new\",\"host\":\"h2\"}\n",
+                "{\"session_id\":\"b\"}\n",
+                "{\"session_id\":\"c\",\"transcript\":\"/t/c\"}\n",
+            ),
         )
         .unwrap();
-        let (a, b) = (transcript(&dir, "a"), transcript(&dir, "b"));
+        let [a, b, c] = ["a", "b", "c"].map(|id| transcript(&dir, id));
         std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(a, Some(PathBuf::from("/t/new")));
+        let at = |path: &str, host: Option<&str>| {
+            Some(Recorded {
+                path: path.into(),
+                host: host.map(String::from),
+            })
+        };
+        assert_eq!(a, at("/t/new", Some("h2")));
         assert_eq!(b, None);
+        assert_eq!(c, at("/t/c", None), "an old row names no host");
     }
 
     #[test]
