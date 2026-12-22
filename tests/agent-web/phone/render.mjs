@@ -218,8 +218,6 @@ async function wire(context, page, { index, csp, roles }, seen) {
     }
     if (path === "/") return route.fulfill({ status: 200, contentType: TYPES[".html"], body: index, headers: { ...NOSNIFF, "content-security-policy": csp } });
     if (path.startsWith("/static/")) return route.fulfill(staticFile(path.slice("/static/".length)));
-    // The tab-open counter is a write the page fires on each tab open; it has no fixture to answer.
-    if (path === "/api/tab-hit") return route.fulfill({ status: 204 });
     // A fixture keyed with its query (`/api/fleet/runner?name=<runner>`) answers that read only.
     const key = (path + url.search) in FIXTURES ? path + url.search : path;
     if (!(key in FIXTURES) && path.startsWith("/api/")) seen.unfixtured.add(path);

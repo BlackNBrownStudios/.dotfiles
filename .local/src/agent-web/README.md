@@ -214,13 +214,13 @@ The two Forgejo calls (token exchange, `GET /api/v1/user`) run through `curl` wi
 
 ## Tab opens
 
-Each tab or inner tab the page shows appends one JSON line to `~/.local/state/agent-web/tab-hits.jsonl`: `at` in epoch seconds, `tab`, and `inner` (empty for a tab with no inner tabs). The page sends `GET /api/tab-hit` on each open (`tabHit` in `static/app.js`), and `src/tab_hits.rs` keeps only ids hub-core's `layout::TABS` names, from a request the browser marks `Sec-Fetch-Site: same-origin` (another page's link or image counts nothing). A view change inside the open tab is not counted again; a reload is. The file is per host, on whichever machine served the page. To count opens, most first:
+Each tab or inner tab the page shows appends one JSON line to `~/.local/state/agent-web/tab-hits.jsonl`: `at` in epoch seconds, `tab`, and `inner` (empty for a tab with no inner tabs). The page sends `GET /api/tab-hit` on each open (`tabHit` in `static/app.js`), and `src/tab_hits.rs` keeps only ids hub-core's `layout::TABS` names, from a request the browser marks `Sec-Fetch-Site: same-origin` (another page's link or image counts nothing). A view change inside the open tab is not counted again; a reload is. An automated browser (`navigator.webdriver`: agent-web-shot, the deploy check, Playwright) sends nothing, so the file counts what a person opens. Lines from before this rule hold scripted visits too (most of them), so the command below starts at 2026-12-23 00:00 UTC, the first whole day under it. The file is per host, on whichever machine served the page. To count opens, most first:
 
 ```sh
-jq -r '[.tab, .inner] | map(select(. != "")) | join("/")' ~/.local/state/agent-web/tab-hits.jsonl | sort | uniq -c | sort -rn
+jq -r 'select(.at >= 1797984000) | [.tab, .inner] | map(select(. != "")) | join("/")' ~/.local/state/agent-web/tab-hits.jsonl | sort | uniq -c | sort -rn
 ```
 
-Put `select(.at > now - 30*86400) |` before the `[` for the last 30 days. A line is about 50 bytes, so even a thousand opens a day is under 20 MB a year: no logrotate rule, since rotating would drop the counts the file exists for. A failed write logs `tab hit not recorded` to the journal.
+Add `select(.at > now - 30*86400) |` before the `[` for the last 30 days. A line is about 50 bytes, so even a thousand opens a day is under 20 MB a year: no logrotate rule, since rotating would drop the counts the file exists for. A failed write logs `tab hit not recorded` to the journal.
 
 ## Run
 

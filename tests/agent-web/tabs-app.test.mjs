@@ -261,3 +261,15 @@ test("the tab-open counter sends one hit per tab or inner tab shown, and none fo
   assert.equal(p.hits.length, 4);
   assert.ok(!p.sent.some((x) => x.startsWith("/api/tab-hit")), "a hit is no read of the tab's");
 });
+
+test("an automated browser's page view sends no hit to the tab-open counter", async () => {
+  const p = page({ webdriver: true });
+  await p.show("projects");
+  p.run(`innerGo("projects", "sprints")`);
+  await p.show("home");
+  assert.deepEqual(p.hits, []);
+  // NEGATIVE CONTROL: the same page in a browser a person drives counts the next open.
+  p.ctx.navigator.webdriver = false;
+  await p.show("projects", "list");
+  assert.deepEqual(p.hits, ["/api/tab-hit?tab=projects&inner=list"]);
+});
