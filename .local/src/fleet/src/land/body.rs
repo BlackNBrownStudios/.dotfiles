@@ -11,7 +11,7 @@
 //! - `body-escapes -- REF`: each `Dup:` or `Bash:` line names an open row that names what it lists, and a
 //!   `Bash:` line names no tool whose `.local/bin` entry at the merge base with REF is a Rust front
 //!   (shape_gate; shape-grow refuses the same line).
-//! - `body-steps`: the `After deploy:` steps deploy_steps files, each as `<at: hold>\x1f<step>`.
+//! - `body-steps`: the `After deploy:` steps deploy_steps files, each as `<at: hold>\x1f<slug key>\x1f<step>`.
 //! - `body-stamp -- ITEM`: the body with its one `Item: ITEM` line (stamp_item).
 //! - `body-scratch`: deletes each ~/.cache copy of the merged body (score_body), printing what went.
 //! - `step-is-cmd`: exit 0 when the step on stdin is one shell command line, not prose (deploy_steps).
@@ -301,7 +301,7 @@ fn has_word(text: &str, w: &str) -> bool {
         .any(|(i, _)| !word(text[..i].chars().last()) && !word(text[i + w.len()..].chars().next()))
 }
 
-/// BODY's `After deploy:` steps, each as `<at>\x1f<step>`: a line in a code fence is none, and a
+/// BODY's `After deploy:` steps, each as `<at>\x1f<slug key>\x1f<step>` (keyed): a line in a code fence is none, and a
 /// placeholder (`<command>`, none, n/a, nothing, -) is none. A step that leads with an `at:` hold
 /// (`at:HH:MM` or `at:YYYY-MM-DDTHH:MM`, the shape agent-queue's check_tags takes, or a bare
 /// `at:YYYY-MM-DD`, read as its T00:00) has it split off; any other stays in the step, ungated, so the
@@ -326,9 +326,26 @@ pub fn steps(body: &str) -> Vec<String> {
             continue;
         }
         let (at, step) = at_hold(step).unwrap_or((String::new(), step));
-        out.push(format!("{at}\x1f{step}"));
+        out.push((at, step));
     }
-    out
+    keyed(&out)
+}
+
+/// Each (hold, step) as `<at>\x1f<slug key>\x1f<step>`. The key is what the item's slug hashes: the step
+/// alone, so moving its `at:` files nothing twice, or the hold and the step when the body has the same
+/// step under another hold first (a recheck a week on is its own item).
+fn keyed(steps: &[(String, &str)]) -> Vec<String> {
+    let first = |step: &str| steps.iter().find(|s| s.1 == step).map(|s| s.0.as_str());
+    steps
+        .iter()
+        .map(|(at, step)| {
+            if first(step) == Some(at.as_str()) {
+                format!("{at}\x1f{step}\x1f{step}")
+            } else {
+                format!("{at}\x1f{at} {step}\x1f{step}")
+            }
+        })
+        .collect()
 }
 
 const PLACEHOLDER: [&str; 4] = ["none", "n/a", "nothing", "-"];
@@ -579,15 +596,30 @@ mod tests {
         assert_eq!(
             steps(body),
             vec![
-                "\x1fnotes doctor",
-                "at:2026-12-10T09:00\x1fagent-usage burn",
-                "at:09:30\x1fnotes sync",
-                "\x1fat:2026-13-01T09:00 kept",
-                "\x1fat:24:00 kept",
-                "\x1fat:09:00",
-                "at:2027-01-21T00:00\x1fnotes check",
-                "\x1fat:2027-13-21 kept",
-                "\x1fat:2027-01-21",
+                "\x1fnotes doctor\x1fnotes doctor",
+                "at:2026-12-10T09:00\x1fagent-usage burn\x1fagent-usage burn",
+                "at:09:30\x1fnotes sync\x1fnotes sync",
+                "\x1fat:2026-13-01T09:00 kept\x1fat:2026-13-01T09:00 kept",
+                "\x1fat:24:00 kept\x1fat:24:00 kept",
+                "\x1fat:09:00\x1fat:09:00",
+                "at:2027-01-21T00:00\x1fnotes check\x1fnotes check",
+                "\x1fat:2027-13-21 kept\x1fat:2027-13-21 kept",
+                "\x1fat:2027-01-21\x1fat:2027-01-21",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_step_under_a_second_hold_has_its_own_slug_key() {
+        let body = "After deploy: at:2027-01-21 check\nAfter deploy: at:2027-01-28 check\n\
+                    After deploy: at:2027-01-21 check\nAfter deploy: other\n";
+        assert_eq!(
+            steps(body),
+            vec![
+                "at:2027-01-21T00:00\x1fcheck\x1fcheck",
+                "at:2027-01-28T00:00\x1fat:2027-01-28T00:00 check\x1fcheck",
+                "at:2027-01-21T00:00\x1fcheck\x1fcheck",
+                "\x1fother\x1fother",
             ]
         );
     }

@@ -424,20 +424,17 @@ DEPLOY_SSH_QUOTE="^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*ssh([[:spa
 # Why: each step was a full session, about half of them one command (ar-10195); home-config's and platform's
 # command steps stayed sessions after that, 4 of 11 cluster checks holding a slot at once (ar-10657).
 deploy_steps() {
-  local text line step slug project tags at run warn key steps=() repo=${pr_ref%#*}; local -A seen=()
+  local text line step slug project tags at run warn key steps=() repo=${pr_ref%#*}
   text=$(pr_op pr-view body .body 2>&1) || { echo "deploy: no After deploy: step read ($api pr view: $(lastline "$text")); re-run agent-land $pr to add them" >&2; return 0; }
-  # each step as "<at: hold>\x1f<step>" (src/land/body.rs steps): a hold agent-queue's check_tags would refuse stays in the step, so the step is never lost
+  # each step as "<at: hold>\x1f<slug key>\x1f<step>" (src/land/body.rs steps): a hold agent-queue's check_tags would refuse stays in the step, so the step is never lost
   mapfile -t steps < <(land_store body-steps <<<"$text")
   project=$(jq -r '.project // empty' <<<"$it")
   for line in "${steps[@]}"; do
     # needs:cluster, as after_merge_add: a live step reaches this machine's services or applies with rbw, SOPS
     # and the fleet ssh, which no worker has; hc-1300 ran an ansible apply on razer-laptop and failed (ar-7354).
     tags=needs:cluster run='' warn=''
-    IFS=$'\x1f' read -r at step <<<"$line"
+    IFS=$'\x1f' read -r at key step <<<"$line"
     [ -z "$at" ] || tags+=" $at"
-    # the same step under a second hold (a recheck a week on) is its own item: its slug hashes the hold too
-    key=$step; [ "${seen[$step]:-$line}" = "$line" ] || key="$at $step"
-    seen[$step]=${seen[$step]:-$line}
     slug=$(deploy_item_slug "$pr" "$key" "$repo")
     ! land_store step-is-cmd <<<"$step" >/dev/null || run="deploy-step $slug"
     [[ ! "$step" =~ $DEPLOY_SSH_QUOTE ]] || { warn="It passes a quoted arg after ssh <host>: ssh joins its args into one string the remote shell parses again, so the quotes are lost and a ? * [ or {} in it globs (no matches found on a healthy host, home-config#2514). Safe form: the whole remote command as one quoted word, ssh <host> \"<cmd with inner 'quotes'>\"."; echo "deploy: warning: $step: $warn" >&2; }
