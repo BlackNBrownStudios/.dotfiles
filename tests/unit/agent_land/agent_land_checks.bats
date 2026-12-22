@@ -386,7 +386,7 @@ GATE_LISTED='[{"name":"gate guard","bucket":"pass","workflow":"gate guard"},{"na
   fake_sleep
   run "$LAND" 42 --item ship
   assert_success
-  assert_line 'checks: green (cancelled: fast tier (${{ matrix.tier }} ${{ matrix.shard }}), a matrix job of an older run of its workflow on the head)'
+  assert_line 'checks: green (cancelled: fast tier (${{ matrix.tier }} ${{ matrix.shard }}), another run of its workflow on the head passed for it)'
   assert_line 'landed #42'
   run grep -c 'pr checks 42$' "$LOG"
   assert_output 1

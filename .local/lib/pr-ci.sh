@@ -18,8 +18,10 @@
 # same second gets two pull_request runs on one head and concurrency cancels the older (dotfiles#2437
 # runs 44346646978 and 44346649779, 2026-11-18, ar-3095). Concurrency can also cancel the run with the higher
 # id (#6713's gate guard runs 50916519708 success, 50916521236 cancelled, ar-11108), so ids do not order such
-# twins: a red of a run with a cancelled job goes once another run of its workflow passed whole (every job
-# green or skipped) with that job, started no earlier than the red. Without real start times the id order stands.
+# twins. So a red that is no verdict of its own (a cancelled job, or a failure that started once its run's cuts
+# were over: an aggregate) goes while another run has that job unfinished, and once another run of the workflow
+# passed whole (every job green or skipped) with that job, started no earlier than the red. A failure beside the
+# cuts stands, and without real start times the id order does.
 # ci -> NONE, PENDING, FAIL or PASS: red only once every check has finished.
 # red -> the red checks' Actions job ids, comma-separated, - for one that is not a job (fleet-sessions'
 # gate_ci reads their steps for a gate-line-only red).
@@ -141,13 +143,16 @@ CI_JQ='def red_re: "FAIL|ERROR|CANCEL|TIMED_OUT|ACTION_REQUIRED";
     | map(select($nv == "" or ((.workflowName // "") | test($nv) | not)) | select(.context == null or .context != $ENV.REVIEW_CONTEXT)
       | . + {_run: run_of})
     | . as $every
-    | ([$every[] | select((.conclusion // "") | test("CANCEL")) | ._run] | unique) as $cancelled
-    | map(select(. as $e | ($e._run != null and ($e.conclusion // "" | test(red_re)) and ($e.startedAt // "") > "2000"
-        and ($cancelled | index([$e._run])) != null
-        and any([$every[] | select(._run != null and ._run != $e._run and .workflowName == $e.workflowName)] | group_by(._run)[];
-          all(.[]; .conclusion | IN("SUCCESS", "SKIPPED", "NEUTRAL")) and any(.[]; .conclusion == "SUCCESS")
-          and any(.[]; same_job($e) and (.startedAt // "") >= $e.startedAt
-            and (.conclusion == "SUCCESS" or ($e.name // "" | test("[$][{][{]")))))) | not))
+    | ([$every[] | select(._run != null and ((.conclusion // "") | test("CANCEL")))] | group_by(._run)
+       | map({key: (.[0]._run | tostring), value: (map(.completedAt // "~") | max)}) | from_entries) as $cut_at
+    | map(select(. as $e | ($cut_at[$e._run | tostring] as $cut | $cut != null
+        and (($e.conclusion // "" | test("CANCEL")) or ($e.conclusion == "FAILURE" and ($e.startedAt // "") >= $cut))
+        and (any($every[]; ._run != null and ._run != $e._run and same_job($e) and (.conclusion // "") == "")
+          or (($e.startedAt // "") > "2000"
+            and any([$every[] | select(._run != null and ._run != $e._run and .workflowName == $e.workflowName)] | group_by(._run)[];
+              all(.[]; .conclusion | IN("SUCCESS", "SKIPPED", "NEUTRAL")) and any(.[]; .conclusion == "SUCCESS")
+              and any(.[]; same_job($e) and (.startedAt // "") >= $e.startedAt
+                and (.conclusion == "SUCCESS" or ($e.name // "" | test("[$][{][{]")))))))) | not))
     | (map(select(._run != null)) | group_by([.workflowName // "", .name // ""])
        | map(map(._run) as $r | .[] | select(._run == ($r | max))))
       + map(select(._run == null))

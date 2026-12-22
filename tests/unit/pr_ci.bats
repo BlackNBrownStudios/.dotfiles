@@ -345,3 +345,18 @@ PASS_LOW=(SUCCESS 50916519708 2026-12-21T22:40:00Z 2026-12-21T22:40:10Z)
     "$(job 'gate guard' SKIPPED 50916519708 2026-12-21T22:40:00Z 2026-12-21T22:40:00Z)"
   assert_output 'FAIL true 50916521236'
 }
+
+@test "twins: a failure beside the cancelled jobs of its run stays red though another run passed later (ar-11108)" {
+  # NEGATIVE CONTROL: fail-fast, so the failed shard ended before its sibling's cancel did
+  run verdict "$(job 'fast (1)' FAILURE 8 2026-12-21T22:00:00Z 2026-12-21T22:01:00Z)" \
+    "$(job 'fast (2)' CANCELLED 8 2026-12-21T22:00:00Z 2026-12-21T22:01:05Z)" \
+    "$(job 'fast (1)' SUCCESS 7 2026-12-21T22:05:00Z 2026-12-21T22:06:00Z)" \
+    "$(job 'fast (2)' SUCCESS 7 2026-12-21T22:05:00Z 2026-12-21T22:06:00Z)"
+  assert_output 'FAIL false 8'
+}
+
+@test "twins: while the lower id's job is still queued the higher id's cancelled one is no verdict (ar-11108)" {
+  run verdict "$(job 'gate guard' "${CUT_HIGH[@]}")" \
+    "$(job 'gate guard' '' 50916519708 0001-01-01T00:00:00Z 0001-01-01T00:00:00Z)"
+  assert_output 'PENDING false -'
+}
