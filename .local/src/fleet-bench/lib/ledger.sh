@@ -337,16 +337,28 @@ rules_src_tip() {
 # file when the tip does not have it (gone from the remote, or committed here and not yet merged),
 # so its anchors read stale until it is. rc 1 when that copy cannot be written. An untracked or
 # ignored file, or one outside a checkout, is itself, and so is any file of a repo with no tip, as
-# project-stage-check reads one (stages.md). The caller declares RULES_SRC_REF (repo -> ref).
+# project-stage-check reads one (stages.md). One deleted from a checkout here is the empty file too,
+# so its row reads stale: only a source with no checkout is absent. The caller declares RULES_SRC_REF
+# (repo -> ref).
 rules_source() {
-  local real top rel ref type=
+  local real dir top rel ref type=
   REPLY=
-  real=$(readlink -f -- "$1" 2>/dev/null) && [ ! -d "$real" ] || return 0
-  if top=$(git -C "$(dirname -- "$real")" rev-parse --show-toplevel 2>/dev/null) && [ -n "$top" ]; then
+  # readlink -f fails once a directory is gone, and a deletion can take the directory with it.
+  real=$(readlink -f -- "$1" 2>/dev/null) || real=$1
+  [[ $real == /* ]] && [ ! -d "$real" ] || return 0
+  dir=${real%/*}
+  until [ -d "${dir:-/}" ]; do dir=${dir%/*}; done
+  rel=${real#"$dir"/}
+  dir=$(cd -P -- "${dir:-/}" && pwd -P) || return 0
+  real=${dir%/}/$rel
+  if top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) && [ -n "$top" ]; then
     [ -n "${RULES_SRC_REF[$top]+x}" ] || RULES_SRC_REF[$top]=$(rules_src_tip "$top")
     ref=${RULES_SRC_REF[$top]} rel=${real#"$top"/}
     [ -z "$ref" ] || type=$(git -C "$top" cat-file -t "$ref:$rel" 2>/dev/null)
-    if [ -n "$ref" ] && { [ "$type" = blob ] || git -C "$top" ls-files --error-unmatch -- "$rel" >/dev/null 2>&1; }; then
+    # Deleted: gone from disk with its directory still here, or one the repo's history knows. A directory
+    # it never had is a checkout nested in this one and not cloned, so that source stays absent.
+    if { [ -n "$ref" ] && { [ "$type" = blob ] || git -C "$top" ls-files --error-unmatch -- "$rel" >/dev/null 2>&1; }; } \
+      || { [ ! -e "$real" ] && { [ -d "${real%/*}" ] || [ -n "$(git -C "$top" log -1 --format=%h "${ref:-HEAD}" -- "$rel" 2>/dev/null)" ]; }; }; then
       REPLY=$(mktemp "$2/src.XXXXXX") || { REPLY=; return 1; }
       [ "$type" != blob ] || git -C "$top" cat-file blob "$ref:$rel" > "$REPLY" || { REPLY=; return 1; }
       return 0

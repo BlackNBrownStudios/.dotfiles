@@ -312,6 +312,30 @@ gh_stub() { gh_script "echo $(printf %q "$1") >&2; exit 1"; }
   assert_output "fleet-bench rules: $co has origin but no origin/HEAD, so its working tree is read; git -C $co remote set-head origin -a fixes it"
 }
 
+@test "rules --check: a source deleted from a checkout here is stale, its directory gone or not; a directory the repo never had is absent" {
+  local up="$SANDBOX/up" co="$SANDBOX/co" lone="$SANDBOX/lone" f
+  git init -q -b main "$up"
+  mkdir "$up/sub"
+  printf -- '- Gone soon.\n' > "$up/old.md"
+  printf -- '- Gone soon.\n' > "$up/sub/old.md"
+  git -C "$up" add -A && git -C "$up" -c user.name=t -c user.email=t@t commit -qm one
+  git clone -q "$up" "$co"
+  git clone -q "$up" "$lone" && git -C "$lone" remote remove origin
+  git -C "$up" rm -q old.md sub/old.md
+  git -C "$up" -c user.name=t -c user.email=t@t commit -qm two
+  git -C "$co" pull -q
+  git -C "$lone" rm -q old.md
+  [ ! -e "$co/sub" ]
+  for f in "$co/old.md" "$co/sub/old.md" "$lone/old.md" "$co/nested/x.md"; do
+    jq -nc --arg s "$f" '{source: $s, anchor: "Gone soon", kind: "invariant", enforced_by: env.ENF}' >> "$RULES_REGISTER"
+  done
+  run "$SUBJECT" rules --json
+  assert_success
+  assert_equal "$(jq -c '[.[] | .state]' <<<"$output")" '["stale","stale","stale","absent"]'
+  run "$SUBJECT" rules --check
+  assert_failure 1
+}
+
 @test "rules: a checkout whose only remote is not origin is read at that remote's HEAD, never a branch's upstream" {
   local up="$SANDBOX/up" co="$SANDBOX/co"
   git init -q -b master "$up"
