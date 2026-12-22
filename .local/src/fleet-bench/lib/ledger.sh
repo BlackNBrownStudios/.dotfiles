@@ -224,8 +224,7 @@ ledger_points() {
   local j
   j=$(sources_json "$1" 2>/dev/null) || j=
   echo "points_per_pr=$(jq -er '[.sources[] | select(.kind == "claude" and .points != null)]
-    | (map(.landed // 0) | add // 0) as $n | if $n > 0 then (map(.points // 0) | add) / $n * 100 | round / 100
-      elif length > 0 then "-" else "?" end' <<<"$j" 2>/dev/null || echo '?')"
+    | (map(.landed // 0) | add // 0) as $n | if $n > 0 then (map(.points // 0) | add) / $n * 100 | round / 100 elif length > 0 then "-" else "?" end' <<<"$j" 2>/dev/null || echo '?')"
   # the fewest days any of those sources' points cover, when under the window: the number is a partial window
   jq -er '[.sources[] | select(.kind == "claude" and .points != null and .points_short) | .points_days]
     | if length > 0 then "points_per_pr_short_days=\(min)" else empty end' <<<"$j" 2>/dev/null || :

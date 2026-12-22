@@ -522,83 +522,82 @@ impl Rows {
 
     fn token_kpis(&self, since: i64, t: i64) -> Reads {
         let tw = self.token_days(since, t);
-        let numeric = |p: &'static [&'static str]| -> Vec<&Value> {
-            tw.iter()
-                .copied()
-                .filter(|r| r.dig(p).as_f64().is_some())
-                .collect()
-        };
-        let (tp, ts) = (
-            numeric(&["merged_prs"]),
-            numeric(&["context_split", "start"]),
-        );
-        let per = |rows: &[&Value], a: &[&str], b: &[&str]| ratio(tot(rows, a), tot(rows, b));
-        let w = |a: &[&str], b: &[&str]| per(&tw, a, b);
-        let hand = |k: &str| {
-            median(
-                (tw.iter())
-                    .flat_map(|r| r.dig(&["hand_to_compact", k]).items())
-                    .collect(),
-            )
-        };
-        let ctx = per(&tp, &["totals", "context"], &["merged_prs"]);
-        let ctx = ctx.as_f64().map_or(ctx, |x| Value::Num(x.round()));
-        let reads = |k: &str| w(&["reads", k], &["reads", "reads"]);
-        let start_med = (tw.iter().map(|r| r.at("start_context_median")))
-            .filter(|v| v.as_f64().is_some())
-            .collect();
-        let no_pr = "no token-usage snapshot counts a merged PR";
-        let no_read = "the token-usage snapshots count no file read";
-        let no_context = "the token-usage snapshots count no context";
-        let no_hand = "the token-usage snapshots list no hand-driven session that compacted";
-        let rows = [
-            (
-                "responses_per_merged_pr",
-                per(&tp, &["totals", "responses"], &["merged_prs"]),
-                no_pr,
-            ),
-            ("context_per_merged_pr", ctx, no_pr),
-            (
-                "tool_chars_per_call",
-                w(&["totals", "tool_chars"], &["totals", "tool_calls"]),
-                "the token-usage snapshots count no tool call",
-            ),
-            ("locate_read_share", reads("locate_then_read"), no_read),
-            ("reread_share", reads("reread_same_lines"), no_read),
-            (
-                "cache_write_share",
-                w(&["totals", "cache_write"], &["totals", "context"]),
-                no_context,
-            ),
-            (
-                "start_share",
-                per(&ts, &["context_split", "start"], &["totals", "context"]),
-                no_context,
-            ),
-            (
-                "start_context_median",
-                median(start_med),
-                "no token-usage snapshot has a first-turn median",
-            ),
-            (
-                "compactions_per_session",
-                w(&["compactions"], &["sessions"]),
-                "the token-usage snapshots count no session",
-            ),
-            ("hand_prompts_to_compact", hand("prompts"), no_hand),
-            ("hand_responses_to_compact", hand("responses"), no_hand),
-        ];
-        let why = |none| {
-            if tw.is_empty() {
-                "no token-usage snapshot"
-            } else {
-                none
-            }
-        };
-        (rows.into_iter())
-            .map(|(k, v, none)| (k.into(), read(v, why(none))))
-            .collect()
+        let rows = token_ratios(&tw).into_iter().chain(token_sessions(&tw));
+        rows.map(|(k, v)| match tw.is_empty() {
+            true => (k, v.map_err(|_| "no token-usage snapshot".into())),
+            false => (k, v),
+        })
+        .collect()
     }
+}
+
+fn per(rows: &[&Value], a: &[&str], b: &[&str]) -> Value {
+    ratio(tot(rows, a), tot(rows, b))
+}
+
+/// The token KPIs that divide one total of the snapshots by another; a per-PR one, and the start
+/// share, only over the snapshots that carry the field.
+fn token_ratios(tw: &[&Value]) -> Reads {
+    let numeric = |p: &[&str]| -> Vec<&Value> {
+        let has = |r: &&Value| r.dig(p).as_f64().is_some();
+        tw.iter().copied().filter(has).collect()
+    };
+    let (tp, ts) = (
+        numeric(&["merged_prs"]),
+        numeric(&["context_split", "start"]),
+    );
+    let per_pr = |k: &str| per(&tp, &["totals", k], &["merged_prs"]);
+    let ctx = per_pr("context");
+    let ctx = ctx.as_f64().map_or(ctx, |x| Value::Num(x.round()));
+    let total = |a: &str, b: &str| per(tw, &["totals", a], &["totals", b]);
+    let reads = |k: &str| per(tw, &["reads", k], &["reads", "reads"]);
+    let start = per(&ts, &["context_split", "start"], &["totals", "context"]);
+    let no_pr = "no token-usage snapshot counts a merged PR";
+    let no_call = "the token-usage snapshots count no tool call";
+    let no_read = "the token-usage snapshots count no file read";
+    let no_context = "the token-usage snapshots count no context";
+    let rows = [
+        ("responses_per_merged_pr", per_pr("responses"), no_pr),
+        ("context_per_merged_pr", ctx, no_pr),
+        (
+            "tool_chars_per_call",
+            total("tool_chars", "tool_calls"),
+            no_call,
+        ),
+        ("locate_read_share", reads("locate_then_read"), no_read),
+        ("reread_share", reads("reread_same_lines"), no_read),
+        (
+            "cache_write_share",
+            total("cache_write", "context"),
+            no_context,
+        ),
+        ("start_share", start, no_context),
+    ];
+    rows.map(|(k, v, none)| (k.into(), read(v, none))).into()
+}
+
+/// The token KPIs over the sessions the snapshots list.
+fn token_sessions(tw: &[&Value]) -> Reads {
+    let hand = |k: &str| {
+        let each = tw
+            .iter()
+            .flat_map(|r| r.dig(&["hand_to_compact", k]).items());
+        median(each.collect())
+    };
+    let start_med = (tw.iter().map(|r| r.at("start_context_median")))
+        .filter(|v| v.as_f64().is_some())
+        .collect();
+    let compactions = per(tw, &["compactions"], &["sessions"]);
+    let no_start = "no token-usage snapshot has a first-turn median";
+    let no_session = "the token-usage snapshots count no session";
+    let no_hand = "the token-usage snapshots list no hand-driven session that compacted";
+    let rows = [
+        ("start_context_median", median(start_med), no_start),
+        ("compactions_per_session", compactions, no_session),
+        ("hand_prompts_to_compact", hand("prompts"), no_hand),
+        ("hand_responses_to_compact", hand("responses"), no_hand),
+    ];
+    rows.map(|(k, v, none)| (k.into(), read(v, none))).into()
 }
 
 /// What kpi_json grades the windows with: the live KPI object (kpi_live), the thresholds (as kv_json
@@ -607,9 +606,9 @@ pub struct Grade {
     pub live: Value,
     pub limits: Value,
     pub counts: String,
-    /// KPI_COMMS through KPI_CHURN, a `<reader>: <key> <key>` line for each one's source
+    /// KPI_LIVE: a `<reader>: <key> <key>` line for each source
     pub live_keys: String,
-    /// KPI_OWNERS
+    /// fact-owners' two
     pub owner_keys: String,
     /// KPI_NOW
     pub counted_keys: String,

@@ -144,11 +144,10 @@ kpi_store() { bench_store "$@" --outcomes <(outcomes_newest) --ci <(ci_claimed) 
 # counted-now KPIs read null and say so: nothing records them as of a past time. chain gives {}: it keeps only
 # counted-now rows.
 kpi_json() {
-  local cm=${3:-}
-  [ -n "$cm" ] || cm=$(kpi_live "$1")
+  local cm=${3:-$(kpi_live "$1")}
   kpi_store kpi-json --at "$1" \
     --counts <(printf '%s\n' "$2") --limits <(kpi_limits) --live <(printf '%s\n' "$cm") --counted-keys "$KPI_NOW" \
-    --live-keys "$KPI_LIVE" --owner-keys "$KPI_OWNERS" ${4:+--past}
+    --live-keys "$KPI_LIVE" --owner-keys "owner_debt unowned" ${4:+--past}
 }
 
 # kpi_trend <now> <days> -> one object a day, oldest first: {date, <kpi>: its 7d value as of that
