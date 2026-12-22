@@ -44,7 +44,8 @@ Verbs
                  names an admin context the fleet lanes lack (skipped on
                  a host with no tools-contexts file), and no loopback
                  address in a `lease: tools` command watch, and a
-                 `confirm_why:` beside a `confirm: 1`.
+                 `confirm_why:` beside a `confirm: 1`, which no
+                 probe of a store synced between machines may set.
                  This is a LINT, deliberately not part of plain
                  `validate`: the loop runs `validate` on every pass and sends a
                  manifest that fails it to ERROR *and notifies*, so promoting a
@@ -110,7 +111,10 @@ takes 2 (watch-companion-loop confirm_held, the one home of that default): at 1,
 shepherd-stuck and provider-status paged on one bad pass 12 times in 72h and cleared on the next
 (ar-10734). `confirm: 1` is for a probe that would not read the same fault twice (a counter that grew
 since the last pass, a window shorter than two intervals) or that repeats the check itself, and
-`validate --strict` requires a `confirm_why:` that says which.
+`validate --strict` requires a `confirm_why:` that says which. It refuses `confirm: 1` on a probe of a store
+synced between machines (the agent store, the notes, or a CLI that reads them: SYNCED_STORE), whatever the
+reason: a write still in transit reads red once. A probe of recent events there takes a window longer than
+two intervals.
 
 `evidence_lines: <n>` is optional: how many lines of a tripped probe's output the loop keeps in
 `<watch>.out`, the evidence triage reads, in place of SENTINEL_OUT_LINES (40). A watch whose evidence is one
@@ -983,10 +987,32 @@ def loopback_errors(doc):
     ] if hosts else []
 
 
+# A probe of a store every machine writes and store-sync carries (the agent store, the notes), by the CLI
+# that reads it or by its path.
+SYNCED_STORE = re.compile(
+    r"(?<![\w.-])(?:agent-(?:queue|ask|hold)|fleet-(?:bench|dispatch)"
+    r"|kblab\s+(?:item|ask|hold|board|bench)|notes\s+(?:board|ptask))(?![\w-])"
+    r"|(?<![\w-])\.(?:agent|notes)/[\w-]+|\bAGENT_STORE_DIR\b"
+)
+
+
 def confirm_errors(doc):
-    """--strict only: a watch that trips on one probe says why (ar-10734)."""
+    """--strict only: a watch that trips on one probe says why (ar-10734), and none that reads a synced
+    store may: queue-plan-drift paged on a tick made on another host that arrived 10 minutes later, under
+    a confirm_why that said the line stands until someone ticks the box (ar-11187). Partial on purpose,
+    like loopback_errors: it reads the inline expect_cmd only.
+    """
     confirm = scalar(doc.get("confirm"))
-    if not confirm.isdigit() or int(confirm) != 1 or scalar(doc.get("confirm_why")).strip():
+    if not confirm.isdigit() or int(confirm) != 1:
+        return []
+    store = SYNCED_STORE.search(scalar(doc.get("expect_cmd")))
+    if store:
+        return [
+            f"confirm: 1 on a probe that reads {store.group(0)}, a store synced between machines: a write still "
+            "on its way from another host reads as a fault for one pass; drop it (the default is 2), and give a "
+            "probe of recent events a window longer than two intervals, so a real fault reads red twice"
+        ]
+    if scalar(doc.get("confirm_why")).strip():
         return []
     return [
         "confirm: 1 pages on one bad pass and has no 'confirm_why'; drop it (the default "

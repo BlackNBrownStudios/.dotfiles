@@ -60,7 +60,9 @@ manifest CRUD; the running service does the watching.
    One bad pass pages nothing: a change needs 2 agreeing probes in a row, so leave `confirm:` out.
    Raise it for a noisy sample. Set `confirm: 1` only when a second probe would not read the same fault
    (a counter that grew since the last pass, a window shorter than two intervals) or the probe already
-   repeats the check, and say which in `confirm_why:`; `--strict` refuses it without one.
+   repeats the check, and say which in `confirm_why:`; `--strict` refuses it without one, and refuses it on
+   a probe that names a store synced between machines (`~/.agent`, `~/.notes`, or a CLI that reads one, such as
+   `agent-queue` or `fleet-bench`), where a late sync reads red once: give such a probe a window over two intervals.
 4. **Deterministic-first.** Only set `probe: agent` / `agent_evaluate: true` when a fuzzy judgment
  is genuinely needed - it is the only path that spends tokens. Prefer an http/metric/command
    probe whenever the health question can be expressed as a status/threshold/exit code.
