@@ -56,8 +56,6 @@ fn path<'a>(v: &'a Value, dotted: &str) -> &'a Value {
     dotted.split('.').fold(v, |v, k| v.at(k))
 }
 
-// --- who did what ------------------------------------------------------------
-
 /// The by-agent tally of the 7 days ending `end`: merged, sent back and failed add up, and a row
 /// waiting for review is a gauge (the same row waits on every day), so it is that day's own.
 pub(super) fn agents_tally(dir: &Path, end: &str) -> Value {
@@ -91,8 +89,6 @@ pub(super) fn agents_tally(dir: &Path, end: &str) -> Value {
     }
     out
 }
-
-// --- the week ----------------------------------------------------------------
 
 #[derive(Clone, Copy)]
 enum How {
