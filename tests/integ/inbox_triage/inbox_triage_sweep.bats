@@ -561,9 +561,10 @@ load 'common'
 }
 
 @test "a line whose own words cannot be a row is left for the planner, not filed untyped or cut" {
-  # Line 1 has no type, which the writer refuses. Line 2's gate would be cut at 150 characters to `#at/2026-1`.
-  local long='fix(ui): check the menu by hand on the phone, the tablet and the wall panel, then on the desktop with a second screen beside it #after/sc-3 #at/2026-12-26/0900 #size/s #normal'
-  sheet "- look at the menu again once it lands #after/sc-3\\n- $long\\n" \
+  # Line 1 has no type, which the writer refuses. Line 2's gate would be cut at 150 characters to `#at/2026-1`;
+  # it is a session's, since a person's typed line is filed as written and never reaches the model.
+  local long='fix(ui): check the menu by hand on the phone, the tablet and the wall panel, then on the desktop with a second screen beside it #after/sc-3 #at/2026-12-26/0900 #size/s #normal #agent #from/ar-5404'
+  sheet "- look at the menu again once it lands #after/sc-3\\n- [ ] $long\\n" \
     '- [ ] fix(ui): redraw the menu #size/s #high <!-- id:sc-3 -->\n'
   answer '{"n": 1, "action": "dup", "id": "sc-3"}' '{"n": 2, "action": "dup", "id": "sc-3"}'
   run "$TRIAGE"
