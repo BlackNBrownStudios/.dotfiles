@@ -24,7 +24,7 @@
 use super::orphans;
 use crate::ask::list::COLUMNS;
 use crate::clock;
-use crate::json::{self, Value};
+use crate::json::{self, field, Value};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
@@ -96,11 +96,6 @@ pub struct Inputs {
 const GATES: [&str; 8] = [
     "hold/", "ask/", "after/", "at/", "pr/", "rbw/", "nightly/", "outbox/",
 ];
-
-/// `.k // ""` of an object as a string.
-fn field<'v>(v: &'v Value, k: &str) -> &'v str {
-    v.at(k).as_str().unwrap_or("")
-}
 
 /// The ask ids of a row's `ask/<id>/...` gate tags.
 fn tag_asks<'g>(g: &'g [&str]) -> impl Iterator<Item = String> + 'g {

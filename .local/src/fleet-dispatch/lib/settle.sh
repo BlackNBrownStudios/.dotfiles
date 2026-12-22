@@ -558,7 +558,7 @@ row_newer_item() {
 # (`-` when one has none), so a caller recording merged: keeps the lists in step. Read whole, the list
 # named no repo gh could read: 549 "could not read PR" lines in the dispatch log by 2026-11-25 (ar-1431).
 item_pr_state() {
-  local pr project ref line st oid oids='' nooid='' pick='' state=MERGED view
+  local pr project ref line st oid oids='' nooid='' pick='' state=MERGED
   IFS=$'\x1f' read -r pr project < <(jq -r '[.pr // "", .project // ""] | join("\u001f")' <<<"$2")
   [ -n "$pr" ] || return 1
   if [[ "$pr" == *" "* ]]; then
@@ -579,9 +579,8 @@ item_pr_state() {
     echo "$pick"; return
   fi
   if [[ "$pr" == */*#* ]]; then pr_live_line "$pr" "$project"; return; fi
-  view=$(so_pr_view "$pr" "$(project_repo_path "$project")" "$PR_STATE_JSON,body" \
-    "select(any(.body | split(\"\n\")[] | rtrimstr(\"\r\"); . == \"Item: $1\"))") || return
-  [ -z "$view" ] || pr_ci line <<<"$view"
+  pr_state_line "$pr" "$(project_repo_path "$project")" "$PR_STATE_JSON,body" \
+    "select(any(.body | split(\"\n\")[] | rtrimstr(\"\r\"); . == \"Item: $1\"))"
 }
 
 # restart_human_item <slug> <item json> <end reason> -- the human's own requeued item keeps its start-now

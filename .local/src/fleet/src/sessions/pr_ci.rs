@@ -21,7 +21,7 @@
 use super::prs::re_quote;
 use crate::clock::jq_epoch;
 use crate::ere::Ere;
-use crate::json::{self, Value};
+use crate::json::{self, field, Value};
 
 /// The words of a finished check that is red.
 const RED: [&str; 5] = ["FAIL", "ERROR", "CANCEL", "TIMED_OUT", "ACTION_REQUIRED"];
@@ -61,11 +61,6 @@ impl Settings {
 pub struct Checks<'a> {
     checks: Vec<&'a Value>,
     hook_cut_s: &'a str,
-}
-
-/// A string field, "" when it is missing, null or no string.
-fn field<'a>(v: &'a Value, key: &str) -> &'a str {
-    v.at(key).as_str().unwrap_or("")
 }
 
 /// A check's conclusion, or a status's state; an empty conclusion (still running) stays empty.
