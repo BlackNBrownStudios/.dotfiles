@@ -969,7 +969,10 @@ held_slot() {
   held_slot
   rm -rf "$SLOT"
   rm "$NOTES_FIXTURE/tmux.no-session"
+  printf 'repo-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions"
   run wt_next_slot repo "$MAIN"
+  assert_success
+  assert_output "2${PANEL_TAB}fresh"
   git -C "$MAIN" worktree list --porcelain | grep -q '^locked'
 }
 

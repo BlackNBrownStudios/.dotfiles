@@ -137,7 +137,7 @@ cmd_preview() {
 # known for plus a Unity reimport, and it was taking hole 15 while 20 and 27 sat idle. Small
 # numbers are nice for agent-panel's `3:1` labels, not worth minutes per agent.
 wt_next_slot() {
-  local repo="$1" main="$2" n path owner cut
+  local repo="$1" main="$2" n path owner cut live
   # one store read and one walk of its heads for the scan (wt_merged_heads_warm)
   local WT_MERGED_HEADS_ALL='' WT_MERGED_HEADS_READ='' WT_MERGED_ONLY='' WT_MERGED_ONLY_MAINS=''
   cut=$(for path in "$WT_ROOT/$repo-agent-"[1-9]*; do
@@ -162,9 +162,10 @@ wt_next_slot() {
   # removed out from under it (an agent running `rm -rf` or `remove -f -f` past
   # wt_hold), and handing the slot out again landed the new worktree in the OLD session:
   # wt_ensure_session found the name taken and reused it, so you arrived among panes
-  # still sitting in the deleted directory.
+  # still sitting in the deleted directory. One read of the live names, so the search always ends.
+  live=$(wt_live_sessions)
   n=1
-  while path="$WT_ROOT/$repo-agent-$n"; [ -e "$path" ] || wt_slot_claimed "$repo-agent-$n" || wt_session_exists "$repo-agent-$n"; do
+  while path="$WT_ROOT/$repo-agent-$n"; [ -e "$path" ] || wt_slot_claimed "$repo-agent-$n" || grep -qxF -- "$repo-agent-$n" <<<"$live"; do
     n=$((n + 1))
   done
   # With no session, a hold that outlived its directory is dropped here: `rm -rf` or a husk
