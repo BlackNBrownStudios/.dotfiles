@@ -101,6 +101,8 @@ agent-queue - the one intake for agent work, and the only writer of its store.
   phases-resolve --all   each queued add --plan item follows its plan lines as they read now: phases: where its lines
       sit, phase_keys: their words, and a queued item's after: the wait its first line's marker gives (its plan's other phases only;
       a P<N> label finds a line whose words changed; an after: set by hand stays). show and the move to running do the same for one item; fleet-dispatch reap runs --all
+  plan-tick <plan> <proof> (--n <N> | --phase <words>) [--dry-run]   tick one `## Phases` box and put (<proof>) after it: --n its phase number; --phase the line those words start, or
+      the one with the same P<n> label. Exit 0 ticked (or already with this PR), 3 ticked otherwise or deferred, 4 no one line names it, 1 not written
   plan-drift   each phase a done item landed (ok with pr:, report: or landed_by_other, not partial or validate; plan:/phases:, placed by phase_keys: when it has them, or its task's "Phase N of the plan") whose box in its plan
       is still open: "<plan> P<n> <slug> <pr>" a line, exit 1 with any. Ticks nothing; reap logs it, the queue-plan-drift watch reds on it
       --plan <file> [--after <text file>]: that plan alone; with --after, the lines writing that text over it would add

@@ -156,11 +156,15 @@ fn sub_label(name: &str) -> Option<&str> {
     (lettered && ends_word(rest, d + 1)).then(|| &rest[..=d])
 }
 
-/// A numbered label, `P3` as a word.
-fn number_label(name: &str) -> Option<f64> {
+/// A numbered label, `P3` as a word: the label itself.
+fn label(name: &str) -> Option<&str> {
     let rest = name.strip_prefix(['P', 'p'])?;
     let d = digit_run(rest);
-    (d > 0 && ends_word(rest, d)).then(|| rest[..d].parse().ok())?
+    (d > 0 && ends_word(rest, d)).then(|| &name[..=d])
+}
+
+fn number_label(name: &str) -> Option<f64> {
+    label(name)?[1..].parse().ok()
 }
 
 /// PHASE_LIST_JQ's numbering over phases: each `{state, name, n}`, `n` a sub-phase's label (a
@@ -196,23 +200,47 @@ pub fn phase_list_text(text: &str) -> Vec<Value> {
     numbered(&phases_text(text, superseded_text(text)))
 }
 
-/// `text` with the open phase numbered `n` ticked and `(proof)` after its line; none when no line, or
-/// two, carry that number, or the one that does is not open.
-pub fn ticked(text: &str, n: u64, proof: &str) -> Option<String> {
-    let list = phase_list_text(text);
-    let mut at = list
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| p.at("n").as_f64() == Some(n as f64));
-    let (i, p) = at.next().filter(|_| at.next().is_none())?;
-    if p.at("state").as_str() != Some("open") {
-        return None;
+/// How a caller names a box of a plan.
+pub enum Pick<'a> {
+    /// Its phase number, as `numbered` counts.
+    Number(u64),
+    /// Its words: the lines with the same `P<n>` label when they open with one, whatever the rest
+    /// now says, else the lines they start.
+    Named(&'a str),
+}
+
+/// Each `## Phases` line `pick` names, ticked or not: its line number from 0, its mark and name.
+pub fn picked<'a>(text: &'a str, pick: &Pick) -> Vec<(usize, u8, &'a str)> {
+    match pick {
+        Pick::Number(n) => checklist(text)
+            .zip(numbered(&phases_text(text, false)))
+            .filter(|(_, p)| p.at("n").as_f64() == Some(*n as f64))
+            .map(|(line, _)| line)
+            .collect(),
+        Pick::Named(words) => checklist(text)
+            .filter(|(_, _, name)| match label(words) {
+                Some(l) => label(name).is_some_and(|m| m.eq_ignore_ascii_case(l)),
+                None => name.starts_with(words),
+            })
+            .collect(),
     }
-    let row = checklist(text).nth(i)?.0;
+}
+
+/// `text` with the box on line `row` (from `picked`) ticked and `(proof)` after its line.
+pub fn tick_line(text: &str, row: usize, proof: &str) -> String {
     let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
     lines[row].replace_range(3..4, "x");
     lines[row].push_str(&format!(" ({proof})"));
-    Some(lines.join("\n"))
+    lines.join("\n")
+}
+
+/// `text` with the open phase numbered `n` ticked and `(proof)` after its line; none when no line, or
+/// two, carry that number, the one that does is not open, or the plan is superseded.
+pub fn ticked(text: &str, n: u64, proof: &str) -> Option<String> {
+    match picked(text, &Pick::Number(n))[..] {
+        [(row, b' ', _)] if !superseded_text(text) => Some(tick_line(text, row, proof)),
+        _ => None,
+    }
 }
 
 /// `name` without the PR references a landed tick appends: the trailing run of `(...#N...)` groups
