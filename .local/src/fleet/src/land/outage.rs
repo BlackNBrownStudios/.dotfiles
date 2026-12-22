@@ -879,5 +879,4 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
 }
 
 #[cfg(test)]
-#[path = "outage_tests.rs"]
 mod tests;

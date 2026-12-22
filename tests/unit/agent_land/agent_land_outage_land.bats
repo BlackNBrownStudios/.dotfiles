@@ -4,7 +4,7 @@
 # head with checks or pushed under AGENT_LAND_OUTAGE_QUIET ago, and on a whole-tier or rust/notes/ui pick; else it runs the
 # pick on a fleet worker over ssh, merges with --admin, writes the Outage-land line and queues tests.yml on main.
 # gh, git, provider-status, ssh and the pick are stubbed (common.bash, outage_on); the worker run on real git is a
-# unit test of the fleet crate (src/land/outage_tests.rs).
+# unit test of the fleet crate (src/land/outage/tests.rs).
 # shard-seconds: 14
 
 load 'common'
