@@ -35,7 +35,10 @@ load 'common'
   assert_failure 2; assert_output --partial 'its words stay as they were posted'
   run "$AGENT_ASK" line "$cl" 'one more thing'
   assert_failure 2; assert_output --partial 'its words stay as they were posted'
-  run "$AGENT_ASK" show "$cl"; refute_output --partial 'CI is green'; refute_output --partial 'one more thing'
+  run "$AGENT_ASK" edit "$cl" 'Merge the runner change?'
+  assert_failure 2; assert_output --partial 'its words stay as they were posted'
+  run "$AGENT_ASK" show "$cl"; assert_line 'question: Merge o/r#7?'
+  refute_output --partial 'CI is green'; refute_output --partial 'one more thing'
   relay_fixture typed 'ok' "Ask $cl: merge o/r#7?"
   run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'ok' "$cl" approve
   assert_success

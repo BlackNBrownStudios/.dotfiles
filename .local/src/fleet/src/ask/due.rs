@@ -5,8 +5,8 @@
 
 use super::sys::{self, fm_drop, fm_set, Env, Opt};
 use super::{
-    answer, board, check, delay, err, floor, judge, learn, list, options, relay, route, session,
-    Say,
+    answer, board, check, consent, delay, err, floor, judge, learn, list, options, relay, route,
+    session, Say,
 };
 use crate::store::set;
 use crate::store::text::oneline;
@@ -1095,17 +1095,6 @@ fn moot_reason(moot: Moot, born: i64) -> Option<String> {
     })
 }
 
-/// Why no word is added to an ask for one protected change: the gate takes the human's answer only
-/// to the ask as it posted it, so an added word would void their yes or no.
-fn fixed(ask: &Ask) -> Option<String> {
-    super::consent::asks_for_one(ask).then(|| {
-        format!(
-            "ask {} is for one protected change, and its words stay as they were posted",
-            ask.get("id")
-        )
-    })
-}
-
 /// Set the option an ask's asker recommends, and why.
 pub fn recommend(env: &Env, words: &[String]) -> Out {
     let (id, opt) = (
@@ -1121,7 +1110,7 @@ pub fn recommend(env: &Env, words: &[String]) -> Out {
         return (String::new(), 1);
     };
     let ask = env.ask(&f);
-    if let Some(why) = fixed(&ask) {
+    if let Some(why) = consent::fixed(&ask) {
         eprintln!("agent-ask recommend: {why}");
         return (String::new(), 2);
     }
@@ -1163,7 +1152,7 @@ pub fn line(env: &Env, words: &[String]) -> Out {
         eprintln!("agent-ask: no ask '{id}'");
         return (String::new(), 1);
     };
-    if let Some(why) = fixed(&env.ask(&f)) {
+    if let Some(why) = consent::fixed(&env.ask(&f)) {
         eprintln!("agent-ask line: {why}");
         return (String::new(), 2);
     }

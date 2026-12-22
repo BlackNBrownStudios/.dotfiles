@@ -227,6 +227,15 @@ fn is_yes(answer: &str) -> bool {
     a == "approve" || a == "approved"
 }
 
+/// Why no word of an ask `post` made is changed: the gate takes the human's answer only to the ask as
+/// it posted it, so a reworded one would void their yes or no.
+pub fn fixed(ask: &Ask) -> Option<String> {
+    asks_for_one(ask).then(|| {
+        let id = ask.get("id");
+        format!("ask {id} is for one protected change, and its words stay as they were posted")
+    })
+}
+
 /// The human's stand on a change among the asks whose question is QUESTION and whose context is
 /// CONTEXT. A no outranks a yes; a judge's or an agent's answer, and an ask closed with none, is no
 /// stand. The whole ask must be what `post` writes: one that words the change another way is no yes to it.
