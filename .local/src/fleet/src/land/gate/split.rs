@@ -23,6 +23,7 @@ pub fn gate(c: &Ctx) -> Gate {
     let item = &c.item;
     let hits = naming(c, None).or_else(|e| {
         hold::pair_held(c, &format!("the search for open PRs naming {item}"), &e)?;
+        // gate: al-split-gate
         die(format!(
             "split: the search for open PRs naming {item} failed, nothing touched: {e}; re-run"
         ))
@@ -32,7 +33,8 @@ pub fn gate(c: &Ctx) -> Gate {
         .filter(|p| first_item(p) == *item && !mine(c, p))
         .map(full)
         .collect();
-    refuse(c, &open, &format!("names {item}"))?;
+    // gate: al-split-gate
+    stop(c, &open, &format!("names {item}"))?;
     plan_prs(c, &hits)?;
     pair::gate(c)
 }
@@ -106,12 +108,13 @@ fn mine(c: &Ctx, pr: &Value) -> bool {
 
 /// Refuse a full landing while the PRs OPEN are, naming the way out: this PR --partial, then the others, the last with
 /// the full flags.
-fn refuse(c: &Ctx, open: &[String], why: &str) -> Gate {
+fn stop(c: &Ctx, open: &[String], why: &str) -> Gate {
     let Some(first) = open.first() else {
         return Ok(());
     };
     let (pr, item, repo) = (&c.pr, &c.item, opt(" --repo ", &c.repo));
     let (of, n) = first.rsplit_once('#').unwrap_or((first, ""));
+    // gate: al-split-gate
     die(format!("{} is open and {why}, which a full landing would close: land #{pr} --partial (agent-land {pr}{repo} --item {item} --partial), then {first} with the full flags (agent-land {n} --repo {of} --item {item}), any other listed first with --partial; if {first} is not {item}'s work, drop its \"Item: {item}\" line or its mention in the plan", open.join(" ")))
 }
 
@@ -143,6 +146,7 @@ fn plan_prs(c: &Ctx, hits: &[Value]) -> Gate {
     let mut live = Live::new(&c.fj, String::new());
     let all = open_prs::listed(&mut live, &search(c, false), &list).or_else(|e| {
         hold::pair_held(c, &format!("listing open PRs for the refs {named} names"), "")?;
+        // gate: al-split-gate
         die(format!("split: listing open PRs for the refs {named} names failed, nothing touched: {e}; re-run"))
     })?;
     let ours = |p: &Value| matches!(first_item(p), s if s.is_empty() || s == *item);
@@ -151,7 +155,8 @@ fn plan_prs(c: &Ctx, hits: &[Value]) -> Gate {
         .filter(|p| !mine(c, p) && ours(p) && refs.iter().any(|r| names(r, &full(p))))
         .map(full)
         .collect();
-    refuse(
+    // gate: al-split-gate
+    stop(
         c,
         &open,
         &format!("named by the plan {named}, so {item}'s work is not all landed"),

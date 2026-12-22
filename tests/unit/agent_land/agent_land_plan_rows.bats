@@ -99,7 +99,7 @@ EOF2
   run grep -c 'pr merge' "$LOG"
   assert_output 0
   run "$LAND" 42 --item ship --dry-run
-  assert_line --partial "loose: plan_loose_rows $PLAN ship"
+  assert_line --partial "loose: the rows ship left loose of $PLAN"
   run "$LAND" 42 --item ship --partial --dry-run
   refute_line --partial 'loose: '
 }
@@ -233,8 +233,8 @@ EOF2
   assert_line --index 8 --partial 'checks: gh pr checks 42, every 60s while one is pending'
   assert_line --index 9 --partial 'fetch: git fetch origin'
   assert_line --index 10 --partial 'overlay: on a BlackNBrownStudios/.dotfiles PR, the suites .github/workflows/queue-doc.yml names, run with the head against private main'
-  assert_line --index 11 --partial 'validate: gh api repos/<owner>/<repo>/pulls/42/files | judge_work_level'
-  assert_line --index 12 --partial 'red-main: on a GitHub base with a merge_queue rule and no --admin, pr_files | hub-cases red-main'
+  assert_line --index 11 --partial 'validate: gh api repos/<owner>/<repo>/pulls/42/files | judge::work_level'
+  assert_line --index 12 --partial 'red-main: on a GitHub base with a merge_queue rule and no --admin, its changed files | hub-cases red-main'
   assert_line --index 13 --partial 'merge: gh pr merge 42 --squash --match-head-commit'
   assert_line --index 14 --partial 'body: gh pr view 42 --json body | comms-lint --channel pr-body -'
   assert_line --index 15 --partial 'proof: gh pr view 42 --json mergeCommit'
@@ -693,17 +693,14 @@ EOF
   assert_output --partial 'submodule: no pins compared, deadbeef is not a commit'
 }
 
-# pin_gate (ar-8166): #4432, a stale branch, put .local/src/muxpoon back from b335dfa to 40c0d50. In
+# pin gate (ar-8166): #4432, a stale branch, put .local/src/muxpoon back from b335dfa to 40c0d50. In
 # sub_fixture main pins sub at C2 and the PR branch at C1, the stale checkout a merge leaves behind.
 # pins_back runs the shipped gate, with origin/main at main, from the current directory.
 pins_back() {
-  . "$REPO_ROOT/.local/lib/submodule-follow.sh"
   source_untraced "$REPO_ROOT/.local/src/agent-land/agent-land"
-  remote=origin base=main pr=42
-  # The failure line as the entry prints it, without its record on the pipeline.
-  fail() { printf 'agent-land: %s failed: %s\n' "$1" "$2" >&2; exit 1; }
+  remote=origin base=main pr=42 dry=1   # dry: a refusal here writes no land-failed event
   git update-ref refs/remotes/origin/main main
-  pin_gate
+  gate pin
 }
 
 # stale_pin: the PR merges main, then commits the stale checkout it left on C1, as `git add -A` would.

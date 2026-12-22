@@ -1,16 +1,16 @@
-//! What a landing reads from the PR body, as `agent-land store` ops, each on the body on stdin. A gate
-//! op exits 0 with the line the gate prints, or 1 with the line it fails on.
+//! What a landing reads from the PR body: the checks its gates call (`gate`), each Ok or the line the gate
+//! fails on, and the `agent-land store` ops of the steps still in bash, each on the body on stdin.
 //!
-//! - `body-review`: the body has a `Review: /code-review <level>, <what it found and what you did>`
-//!   line (review_gate, a tier-3 item: fix-red step 5). The first `Review: ` line is the one read, and
+//! - `review`: the body has a `Review: /code-review <level>, <what it found and what you did>`
+//!   line (the review gate, a tier-3 item: fix-red step 5). The first `Review: ` line is the one read, and
 //!   a what that says n/a, none, -, tbd or todo is no review.
-//! - `body-removed -- REF`: the body has one `Removed:` line naming what the change deleted, and each
-//!   name it gives in backticks is gone in the diff from the merge base with REF to HEAD (subtract_gate,
+//! - `removed`: the body has one `Removed:` line naming what the change deleted, and each
+//!   name it gives in backticks is gone in the diff from the merge base with REF to HEAD (the subtract gate,
 //!   Subtract First in the global CLAUDE.md). `Removed: none, <why>` (or `nothing`) names why nothing
 //!   could go instead; a bare `none` or `n/a` is no why.
-//! - `body-escapes -- REF`: each `Dup:` or `Bash:` line names an open row that names what it lists, and a
+//! - `escapes`: each `Dup:` or `Bash:` line names an open row that names what it lists, and a
 //!   `Bash:` line names no tool whose `.local/bin` entry at the merge base with REF is a Rust front
-//!   (shape_gate; shape-grow refuses the same line).
+//!   (the shape gate; shape-grow refuses the same line).
 //! - `body-steps`: the `After deploy:` steps deploy_steps files, each as `<at: hold>\x1f<step>`.
 //! - `body-stamp -- ITEM`: the body with its one `Item: ITEM` line (stamp_item).
 //! - `body-scratch`: deletes each ~/.cache copy of the merged body (score_body), printing what went.
@@ -40,10 +40,7 @@ use super::plumb::lastline;
 use crate::call::{emit, Call};
 
 /// The ops this module answers, each with the words it takes.
-pub(super) const OPS: [(&str, usize); 7] = [
-    ("body-review", 0),
-    ("body-removed", 1),
-    ("body-escapes", 1),
+pub(super) const OPS: [(&str, usize); 4] = [
     ("body-steps", 0),
     ("body-stamp", 1),
     ("body-scratch", 0),
@@ -194,7 +191,7 @@ fn git(args: &[&str]) -> Result<String, String> {
 
 const DIFF: &str = "diff -U0 --no-color --no-ext-diff --no-renames --src-prefix=a/ --dst-prefix=b/";
 
-/// The line subtract_gate prints for BODY landing on REF, or the one it fails on.
+/// The line subtract gate prints for BODY landing on REF, or the one it fails on.
 pub(super) fn removed(body: &str, base_ref: &str) -> Result<String, String> {
     let names = match claim(body)? {
         Claim::None(why) => return Ok(format!("none, {why}")),
@@ -215,7 +212,7 @@ pub(super) fn removed(body: &str, base_ref: &str) -> Result<String, String> {
     ))
 }
 
-/// Ok when each `Dup: <row id> <name>...` and `Bash: <row id> <tool>...` line of BODY (shape_gate's escapes:
+/// Ok when each `Dup: <row id> <name>...` and `Bash: <row id> <tool>...` line of BODY (shape gate's escapes:
 /// the copies, or the fleet tools whose bash it grows, that a row owes the fix for) names a row open (`[ ]`) or
 /// started (`[/]`) on a sheet under NOTES (agent_core::sheet_rows, the one sheet reader) whose line names each
 /// name, so a made-up or closed id, or a row about something else, is no escape; else the line it fails on.
@@ -461,12 +458,6 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
     words(c, super::cli::arity(&OPS, &c.op).unwrap_or(0))?;
     let body = c.stdin_text()?;
     let got = match c.op.as_str() {
-        "body-review" => review(&body).map(|()| String::new()),
-        "body-removed" => removed(&body, &c.words[0]),
-        "body-escapes" => escapes(&body, &sheet_rows::notes_dir(), &|t| {
-            rust_front(&c.words[0], t)
-        })
-        .map(|()| String::new()),
         "body-steps" => Ok(steps(&body).join("\n")),
         "body-stamp" => stamp(&body, &c.words[0]).ok_or_else(String::new),
         "body-scratch" => Ok(drop_scratch(&body, &session::home().join(".cache")).join("\n")),

@@ -463,6 +463,24 @@ gate_row() {
   assert_line --partial 'missing gate tool: .local/bin/agent-y:'
 }
 
+# agent-land's gates moved to Rust (P119, ar-10673): a // marker counts, and a // comment is no refusal.
+@test "rules --gates: a Rust source is read like a bash one: its // markers count and its // comments are no refusal" {
+  gate_repo
+  export GATE_TOOLS=".local/bin/agent-x .local/src/agent-x/gate.rs"
+  mkdir -p "$G/.local/src/agent-x"
+  printf '//! This gate refuses a bad PR.\nfn gate() {\n    // gate: tool-refuse\n    die("no")\n}\n' >"$G/.local/src/agent-x/gate.rs"
+  git -C "$G" add -A
+  git -C "$G" -c user.name=t -c user.email=t@t commit -qm rust
+  run "$SUBJECT" rules --gates main
+  assert_success
+  assert_output ''
+  printf '%s\n' '' '' '' '' '' '' '' '// gate: ghost-gate' 'fn b() {}' '' '' '' '' '' '' 'fn c() { die("new") }' >>"$G/.local/src/agent-x/gate.rs"
+  run "$SUBJECT" rules --gates main
+  assert_failure 1
+  assert_line --partial 'unregistered gate: .local/src/agent-x/gate.rs:13: gate: ghost-gate has no row in the register'
+  assert_line --partial 'unmarked refusal: .local/src/agent-x/gate.rs:21:'
+}
+
 @test "rules --gates: a hook that denies with no marker fails (negative control)" {
   gate_repo
   printf 'import json\nprint(json.dumps({"permissionDecision": "deny"}))\n' > "$G/.claude/hooks/new.py"

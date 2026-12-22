@@ -1,6 +1,5 @@
-//! The cross-repo open-PR search a full landing runs before it closes an item: `agent-land store
-//! open-prs-naming` (split_gate, the overlay gate) and `open-prs-listed` (plan_pr_gate). Each answers
-//! in gh's search shape (`number`, `repository.nameWithOwner`, `body`, `forge`: gh or fj), first row
+//! The cross-repo open-PR search a full landing runs before it closes an item: `naming` (the split and
+//! overlay gates) and `listed` (the plan half of the split gate, both in `gate::split`). Each answers in gh's search shape (`number`, `repository.nameWithOwner`, `body`, `forge`: gh or fj), first row
 //! kept on a repeat. GitHub is read through `gh search prs`; Forgejo, which has no body search a script
 //! can trust (its keyword index may be off), lists every open PR of the owner through agent-core's
 //! forge client and the gates read the bodies themselves.
@@ -308,7 +307,7 @@ pub fn naming(
 /// be cut short, so it refuses.
 pub fn listed(t: &mut impl Tools, ctx: &Ctx, hits: &str) -> Result<Vec<Value>, String> {
     let Some(Value::Arr(hits)) = json::parse(hits) else {
-        return Err("open-prs-listed: stdin is not a PR list".to_string());
+        return Err("the open PR list naming the item does not parse".to_string());
     };
     let max = GH_SEARCH_MAX.to_string();
     let mut gh = Vec::new();

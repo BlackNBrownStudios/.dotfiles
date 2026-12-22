@@ -1,6 +1,6 @@
 //! Whose a PR is and what holds it: a plan's `## Phases` naming it, the session that opened or
 //! pushed it (`pr_made_here`), and the second agent's validate verdict on its head (`validate_hold`,
-//! `validate_failed_here`), read as agent-land's validate_gate reads them.
+//! `validate_failed_here`), read as agent-land's validate gate reads them.
 
 use super::git::{self, Base};
 use super::prs::{is_ancestor, re_quote};
@@ -259,10 +259,10 @@ fn validate_of<'a>(all: &'a [Value], set: &str) -> Option<(&'a Value, &'a Value)
     None
 }
 
-/// What agent-land's validate_gate would say of this head: `failed <slug>` when the item's
+/// What agent-land's validate gate would say of this head: `failed <slug>` when the item's
 /// validate item (its `validate:`) records a fail verdict that covers it, `<slug>, a second agent's
 /// review` while that item is live on it and has not landed it (a pass included), else None.
-/// The live states follow validate_gate's; change them together.
+/// The live states follow validate gate's; change them together.
 pub fn validate_hold(q: &str, slugs: &str, h: &Head) -> Option<String> {
     if [slugs, h.oid].iter().any(|s| s.is_empty() || *s == "-") {
         return None;
@@ -294,7 +294,7 @@ fn outside(clone: &str, h: &Head, sha: &str) -> [String; 2] {
 }
 
 /// The head is `sha`, or adds to it nothing but merges of the base (agent-land's covers: its
-/// catch_up merges the base in before validate_gate reads the verdict). A clone that lacks either
+/// catch_up merges the base in before validate gate reads the verdict). A clone that lacks either
 /// commit, or no clone, covers only the head itself.
 fn head_covers(h: &Head, sha: &str) -> bool {
     if sha.is_empty() || sha == "-" {
@@ -312,7 +312,7 @@ fn head_covers(h: &Head, sha: &str) -> bool {
 }
 
 /// Every merge the head adds to `sha` outside the base is git's own merge of its two parents (the
-/// tree `git merge-tree --write-tree` makes): agent-land's clean_merges, across which a fail
+/// tree `git merge-tree --write-tree` makes): agent-land's validate gate (clean_merges), across which a fail
 /// verdict holds; a merge that resolved a conflict gets a new validate item.
 fn merges_clean(h: &Head, sha: &str) -> bool {
     if h.oid.starts_with(sha) {

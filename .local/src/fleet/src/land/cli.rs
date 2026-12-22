@@ -9,10 +9,6 @@
 //!   nothing for none.
 //! - `branch-worktree -- BRANCH`: the worktree of the current repo that has BRANCH checked out,
 //!   nothing for none.
-//! - `open-prs-naming [--owner O] -- ITEM` and `open-prs-listed`: the open PRs a landing's gates
-//!   read (`open_prs`), a JSON list on stdout or the line saying why not with exit 1. Both take the
-//!   landing as `--pr-ref --fj --pub --priv`; naming reads a held Forgejo token on stdin and takes
-//!   `--store-ok` (a failed Forgejo read may read the PR store), listed reads naming's list on stdin.
 //! - The PR reads and writes of the forge adapter (fj-detect, fj-send, pr-view, pr-edit-body,
 //!   pr-files, pr-statuses, pr-post-status, pr-head-checks, branch-policy, mirror-of, mirror-sync):
 //!   `pr`, whose doc lists each.
@@ -21,7 +17,8 @@
 //! - The gh calls and check reads (gh, gh-read, pr-checks-watch, pr-reopen, pr-open-pending):
 //!   `checks`, whose doc lists each.
 //! - agent-land `--outage`, its gate, worker run and record (outage-*): `outage`, whose doc lists each.
-//! - The PR body lines the gates hold a landing to (body-review, body-removed): `body`, whose doc
+//! - The PR body reads of the steps after the merge (body-*, step-is-cmd): `body`, whose doc lists each.
+//! - The landing's gates (gate-*), each over the landing the entry's `gate` hands it: `gate`, whose doc
 //!   lists each.
 
 use super::body;
@@ -173,8 +170,5 @@ mod tests {
         assert!(dispatch(&call(&["iso-epoch", "--forge", "gh", "--", "t"])).is_err());
         assert!(dispatch(&call(&["iso-epoch"])).is_err());
         assert!(dispatch(&call(&["bogus"])).is_err());
-        assert!(dispatch(&call(&["open-prs-listed", "--owner", "me"])).is_err());
-        assert!(dispatch(&call(&["open-prs-listed", "--store-ok"])).is_err());
-        assert!(dispatch(&call(&["open-prs-naming", "--pr-ref", "o/r#1"])).is_err());
     }
 }

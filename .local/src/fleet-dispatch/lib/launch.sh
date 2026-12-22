@@ -559,7 +559,7 @@ resume_thread() {
 # its `max_tier` unless a canary or a trainee row (harness_tier_why, pinned or not), only a canary or trainee item when
 # it runs in its own lane sandbox (sandbox_item_why; a trainee row offers the trainees first), and, when routed rather
 # than pinned, a tier within the unattended ceiling: only a red goes past it, or a trainee row (trainee_why: its
-# review lands it, behind review_gate when it is tier 3). It also needs every capability the item calls for in
+# review lands it, behind review gate when it is tier 3). It also needs every capability the item calls for in
 # the harness's `capabilities` (harness_needs_why: the lane sandbox, the red-fix gate's code_review, a stack's
 # unity_gate), pinned or not except the red-fix gate. A `metered`
 # harness (pay-per-use, GLM) is overflow: routed, it takes only a class it was promoted for or its trial

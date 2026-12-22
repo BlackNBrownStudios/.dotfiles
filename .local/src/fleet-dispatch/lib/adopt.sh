@@ -167,7 +167,7 @@ fix_human_escalated() {
 human_approves_pr() { jq -e '(" " + (.tags // "") + " ") | contains(" legal-pr ") or contains(" auth-pr ")' <<<"$1" >/dev/null; }
 
 # human_merges_pr <item json> <owner> <color> [head] -- rc 0 when own_parked_pr gives the PR no lander: a green one stamped
-# pr_owner human (agent-land workflow_gate, or a human_approves_pr item's start), or any one of a human_approves_pr item:
+# pr_owner human (agent-land workflow gate, or a human_approves_pr item's start), or any one of a human_approves_pr item:
 # its pr_owner reads fix after a fix-ci run, so the stamp alone would let a lander merge it, green or in conflict. Such
 # an item's green PR gets its lander once the human answered approve on its merge ask at [head] (merge_approved), which
 # own_parked_pr files (merge_ask) instead of leaving it parked with nobody asked (ar-10621: platform#1896 sat 28h green).
@@ -373,11 +373,11 @@ own_parked_pr() {
   *:PASS) owner=land verb=land color=green cause=land ;;
   *) return 0 ;;
   esac
-  # A green PR whose workflow change is a secret, permission or gate-guard edit is the human's to merge (agent-land workflow_gate stamps
+  # A green PR whose workflow change is a secret, permission or gate-guard edit is the human's to merge (agent-land workflow gate stamps
   # pr_owner: human); a red one still gets fix-ci and a conflicting one a lander, whose landing merges the base in and parks it here again, except a
   # legal-pr or auth-pr one, whose conflict fix-ci owns above: it lands nothing, and the human cannot merge a conflict either (ar-9893: platform#1896 sat with no owner); green, it gets a merge ask (merge_ask, ar-10621).
   ! human_merges_pr "$it" "$owner" "$color" "$head" || { merge_ask "$slug" "$it" "$head" "$color" "$2"; return 0; }
-  # A green critical PR waiting on its validate item has a lander: that item's session (agent-land validate_gate).
+  # A green critical PR waiting on its validate item has a lander: that item's session (agent-land validate gate).
   [ "$color" != green ] || [ -z "$(live_validate "$slug" "$it")" ] || return 0
   [ -n "$head" ] && [ "$2" != unrecorded ] && { [ "$cause" != fix-ci ] || ! stack_held "$slug" "$it"; } || return 0
   case $cause in fix-ci) ! regate_wait "$slug" "$it" "$head" "${8:--}" || return 0 ;; land) ! queue_stall_held "$slug" it "$head" || return 0 ;; esac
@@ -578,7 +578,7 @@ partial_own_open_pr() {
 }
 
 # partial_validate_held <slug> <session> <item json> <state> <merged> -- settle_partial's wait on a live validate
-# item (agent-land validate_gate), whose session makes the final landing: a requeue starts a session with nothing
+# item (agent-land validate gate), whose session makes the final landing: a requeue starts a session with nothing
 # to do, and a second end files a stuck row (ar-5237, ar-5334). Succeeds when the item waits on it (moved to review
 # once). With the rest of its PRs merged (<merged>, partial_rest_merged's), a verdict has nothing left to merge and the
 # validate item, held on the author by its after:, never starts: it is cancelled as moot and this fails, so the

@@ -18,7 +18,7 @@ const READER: [&str; 2] = ["scripts/test", "quarantine.py"];
 const LIST: [&str; 2] = ["config/ci", "quarantine.txt"];
 
 /// The tests a row's refusal names before "...".
-const NAMED: usize = 3;
+const NAMED: usize = 3; // mechanism: the width of one refusal line; the reader prints them all
 
 // gate: al-quarantine-gate
 pub fn gate(c: &Ctx) -> Gate {

@@ -23,7 +23,7 @@
 //! could not take its lock (re-run); 64 a bad call.
 //!
 //! The ops agent-land and fleet-dispatch call (item JSON on stdin):
-//! - `watch-gate [--pr <owner/repo#N>]`: agent-land's watch gates (lib/gates.sh watch_gate) after the merge: the watch of
+//! - `watch-gate [--pr <owner/repo#N>]`: agent-land's watch gates (gate/item.rs) after the merge: the watch of
 //!   each cause the item took over, each of ADOPT_WATCHES for an item adopt-prs filed, then the item's own watch (see
 //!   watch_gate). Notes on stdout, each left-to-triage line on stderr; exit 1 refused, the reason its last stdout line.
 //! - `json-watch` -> the watch of a red item for a Sentinel watch, else nothing; exit 0.

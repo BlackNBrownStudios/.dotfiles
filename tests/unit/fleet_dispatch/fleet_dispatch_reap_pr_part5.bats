@@ -344,7 +344,7 @@ base_red() {
   assert_success
   refute_output --partial 'land queue item fix-crash'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
-  # red: fix-ci owns it, and its own landing parks it for the human again (agent-land workflow_gate)
+  # red: fix-ci owns it, and its own landing parks it for the human again (agent-land workflow gate)
   fix_ended "$h1" FAIL
   run cmd_reap
   assert_output --partial 'fix-ci queue item fix-crash'

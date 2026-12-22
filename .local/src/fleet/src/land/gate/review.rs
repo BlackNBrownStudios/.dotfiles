@@ -238,6 +238,7 @@ fn repoint(c: &mut Ctx, head: &str) -> Gate {
         old.as_deref().unwrap_or("no item")
     );
     if c.aq(&["set", &item, &format!("validate={vs}")]).rc != 0 {
+        // gate: none
         return die(format!(
             "could not point {item}'s validate: at {vs}, the item this verdict comes from"
         ));
@@ -245,6 +246,7 @@ fn repoint(c: &mut Ctx, head: &str) -> Gate {
     if reread(c) {
         Ok(())
     } else {
+        // gate: none
         die(format!("could not re-read {item}"))
     }
 }
@@ -257,6 +259,7 @@ fn reviewer(c: &mut Ctx, head: &str) -> Gate<String> {
         own_validate(c).map_or_else(
             || {
                 let who = [me.as_str(), "this session"][usize::from(me.is_empty())];
+                // gate: none
                 die(format!("could not read {}'s validate items, so whether {who} is #{}'s is unknown; re-run", c.item, c.pr))
             },
             Ok,
@@ -272,6 +275,7 @@ fn reviewer(c: &mut Ctx, head: &str) -> Gate<String> {
     if vslug.is_empty() || me != vslug {
         let want = [vslug.as_str(), "none filed"][usize::from(vslug.is_empty())];
         let who = [me.as_str(), "a session with no queue item"][usize::from(me.is_empty())];
+        // gate: al-verdict-gate
         return die(format!(
             "--verdict comes from the session of {item}'s validate item ({want}), not {who}"
         ));
@@ -279,9 +283,11 @@ fn reviewer(c: &mut Ctx, head: &str) -> Gate<String> {
     // A verdict names its session, so validate can tell it from the author's; with none it could be anyone's.
     let sid = crate::var("CLAUDE_CODE_SESSION_ID");
     if sid.is_empty() {
+        // gate: al-verdict-gate
         return die(format!("--verdict needs CLAUDE_CODE_SESSION_ID: the verdict must come from a session other than {item}'s"));
     }
     if worked_item(c, &sid).is_some() {
+        // gate: al-verdict-gate
         return die(format!(
             "session {sid} also worked {item}: the verdict must come from another agent"
         ));
@@ -302,14 +308,17 @@ fn verdict_sha(c: &Ctx, vslug: &str, head: &str) -> Gate<String> {
         "-q",
         &format!("{vhead}^{{commit}}"),
     ]) else {
+        // gate: none
         return die(format!("{vslug} names {vhead}, a commit this checkout cannot read: fetch the PR, or review the head it names"));
     };
     // covers counts commits outside the base's ref, so a stale ref would read main's own as the PR's
     if let Err(e) = c.fetch(".", &[&c.remote, &c.base]) {
+        // gate: none
         return die(format!("could not fetch {} ({e}), so whether HEAD only merged it into {vhead} is unknown; re-run", c.onto()));
     }
     let (at, base) = (cut(head), &c.base);
     if !covers(c, head, vhead) {
+        // gate: al-verdict-gate
         return die(format!("{vslug} reviews {vhead}, but HEAD is {at}, which is more than a merge of {base} into it: review the head it names"));
     }
     println!("validate: HEAD {at} only merged {base} into {vhead}, so the verdict goes on {vhead}");
@@ -325,6 +334,7 @@ pub fn verdict(c: &mut Ctx) -> Gate {
         return Ok(());
     }
     let Ok(head) = git(&["rev-parse", "HEAD"]) else {
+        // gate: none
         return die("could not read this checkout's HEAD");
     };
     let vslug = reviewer(c, &head)?;
@@ -333,6 +343,7 @@ pub fn verdict(c: &mut Ctx) -> Gate {
     let state = ["failure", "success"][usize::from(verdict == "pass")];
     // The description keeps its "<vslug>: " prefix, which validate matches.
     if vslug.chars().count() + 3 > DESC_MAX {
+        // gate: none
         return die(format!(
             "{vslug} is too long for the {review} status's {DESC_MAX}-character description"
         ));

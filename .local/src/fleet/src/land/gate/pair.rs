@@ -40,6 +40,7 @@ pub fn gate(c: &Ctx) -> Gate {
             let from = store.as_ref().map(|_| format!("the PR store: {e}")).unwrap_or_default();
             hold::pair_held(c, &format!("reading the PRs of {pair}'s branch {b}"), &from)?;
             let from = [format!(" ({from})"), String::new()][usize::from(from.is_empty())].clone();
+            // gate: al-split-gate
             die(format!("split: reading the PRs of {pair}'s branch {b} failed, nothing touched{from}; re-run"))
         })?;
         if prs.is_empty() {
@@ -51,6 +52,7 @@ pub fn gate(c: &Ctx) -> Gate {
     }
     let (pr, repo) = (&c.pr, opt(" --repo ", &c.repo));
     let name = pair.rsplit('/').next().unwrap_or(pair);
+    // gate: al-split-gate
     die(format!("{name} has {} pushed with no PR, so {item}'s other half is not open, and a full landing would close it: open that PR with \"Item: {item}\" on its first line (or delete the branch if it is no work of {item}'s), then re-run; or land #{pr} --partial (agent-land {pr}{repo} --item {item} --partial) and finish the item with that PR", bare.join(" ")))
 }
 
@@ -98,6 +100,7 @@ fn heads(c: &Ctx, pair: &str) -> Gate<(String, Option<String>)> {
         }
     }
     hold::pair_held(c, &format!("listing the branches of {pair}"), &none)?;
+    // gate: al-split-gate
     die(format!("split: listing the branches of {pair} named for {item} failed, nothing touched: {why}{}; re-run", opt("; ", &none)))
 }
 

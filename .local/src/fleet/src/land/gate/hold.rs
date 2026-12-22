@@ -158,6 +158,7 @@ fn park(c: &Ctx, out: &str, names: &[String]) -> Gate {
     }
     for res in out.lines().filter_map(resource) {
         if let Some(line) = held(c, res, names) {
+            // gate: al-hold-gate
             return requeue(c, res, &line, &format!("the hold gate refused #{}", c.pr));
         }
     }
@@ -224,6 +225,7 @@ pub fn pair_held(c: &Ctx, what: &str, why: &str) -> Gate {
         return requeue(c, &res, &line, &format!("{what} failed{why}"));
     }
     let item = &c.item;
+    // gate: al-hold-gate
     die(format!("{what} failed while {}{why}, nothing touched: re-run once it is released, or put {item} behind it (agent-queue requeue {item} --hold {res}) and end the session", since(&line)))
 }
 
