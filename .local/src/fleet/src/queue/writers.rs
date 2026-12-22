@@ -10,7 +10,7 @@ use super::events::{self, Ask};
 use super::gate::{find_item, own_prs, Engine, State};
 use super::hold::{self, has_word, Eval, World};
 use super::{store, tags};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// Whether `prog` is on the PATH, as `command -v` finds it.
@@ -77,7 +77,8 @@ fn no_row(p: &Pending, s: &str) -> String {
     }
 }
 
-/// One `after/<row id>` gate for each `after:` slug still live or kept by a settle-after return.
+/// One `after/<row id>` gate for each `after:` slug still live or kept by a settle-after return; a board
+/// row's id no item has as its slug is that row's gate.
 fn after_gates(w: &World, e: &mut Eval, p: &Pending) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
     for s in p.after.split_whitespace() {
@@ -88,7 +89,11 @@ fn after_gates(w: &World, e: &mut Eval, p: &Pending) -> Result<Vec<String>, Stri
         } else {
             continue;
         };
-        let row = g.map_or(String::new(), |f| hold::item_row(&f.display().to_string()));
+        let row = match g {
+            Some(f) => hold::item_row(&f.display().to_string()),
+            None if names_row(&w.dir, s)? => s.to_string(),
+            None => String::new(),
+        };
         if row.is_empty() && p.chain.contains(&format!(" {s} ")) {
             continue;
         }
@@ -219,8 +224,31 @@ pub(crate) fn row_shaped(s: &str) -> bool {
     })
 }
 
-/// An add the queue takes waits on `hold` in queued/; a wait on a board row has no form on an item, so
-/// that add is filed as its row gated `#after/<id>` (board_gates). A wait on a follow-up that is still
+/// Whether no item, live or finished, has the slug `s`.
+fn no_item(dir: &Path, s: &str) -> Result<bool, String> {
+    Ok(find_item(dir, s)?.is_none() && store::done_status(dir, s).is_none_or(|d| d.is_empty()))
+}
+
+/// Whether an `after:` word is a board row's id: row_shaped, and no item has it as its slug (an item wins).
+fn names_row(dir: &Path, s: &str) -> Result<bool, String> {
+    Ok(row_shaped(s) && no_item(dir, s)?)
+}
+
+/// The state of the board row the `after` word `s` names, none when it names an item. Refuses a row that
+/// never closes done: dropped, or on no board.
+fn after_row(w: &World, s: &str) -> Result<Option<State>, String> {
+    if !names_row(&w.dir, s)? {
+        return Ok(None);
+    }
+    match Engine::row_state(w, s) {
+        (State::Dead, why) => Err(format!("--after {s}: {why}")),
+        (st, _) => Ok(Some(st)),
+    }
+}
+
+/// An add the queue takes waits on `hold` in queued/; one that waits on a board row is filed as its row,
+/// off the queue until it can start, gated `#after/<id>` (board_gates); a queued item set to wait on a row
+/// stays in queued/ (check_set_after). A wait on a follow-up that is still
 /// only an outbox line (`--after outbox/<slug>`, the `#from/<slug>` of that line) is filed the same way,
 /// gated `#outbox/<slug>`, which triage's filing swaps for `#after/<its row>` (outbox_filed); a landing
 /// held on its red's fix waits there, never started into review (ar-9763). A row that missed the swap
@@ -246,26 +274,16 @@ pub fn add_gates(
             rows.push(s);
             continue;
         }
-        let active = find_item(&w.dir, s)?.is_some();
         // A row this add just filed is that row's gate unless a live item holds its id: a finished item,
         // returned to the row, would read as a dead after.
-        if row_shaped(s) && !active && has_word(rows_filed, s) {
+        if row_shaped(s) && has_word(rows_filed, s) && find_item(&w.dir, s)?.is_none() {
             rows.push(s);
             continue;
         }
-        let known = active || store::done_status(&w.dir, s).is_some_and(|d| !d.is_empty());
-        if !row_shaped(s) || known {
-            items.push(s);
-        } else {
-            let tag = format!("after/{s}");
-            let mut g = Engine::new(w);
-            g.prepare(std::slice::from_ref(&tag));
-            let l = g.line(&tag).ok_or("gate: no line")?;
-            match l.state {
-                State::Clear => {}
-                State::Pending => rows.push(s),
-                _ => return Err(format!("--after {s}: {}", l.why)),
-            }
+        match after_row(w, s)? {
+            None => items.push(s),
+            Some(State::Pending) => rows.push(s),
+            Some(_) => {}
         }
     }
     let items = items.join(" ");
@@ -307,28 +325,77 @@ pub fn board_gates(w: &World, p: &Pending, held: bool, rows: &str) -> Result<Str
 pub fn check_after(dir: &Path, slugs: &str, own: &str) -> Result<(), String> {
     // gate: aq-check-after
     for s in slugs.split_whitespace() {
-        if s == own {
-            return Err(format!("--after {s}: an item cannot wait on itself"));
-        }
-        if find_item(dir, s)?.is_none() && store::done_status(dir, s).is_none_or(|d| d.is_empty()) {
+        no_cycle(dir, s, own)?;
+        if no_item(dir, s)? {
             return Err(format!("--after {s}: no item has that slug"));
-        }
-        if let Some(path) = after_path(dir, s, own) {
-            return Err(format!(
-                "--after {s}: {own} would wait in a cycle ({own} -> {path}), so none of them would ever start"
-            ));
         }
     }
     Ok(())
+}
+
+/// check_after for a `set` of `after:` on the item `own`, which also takes a board row's id: the item stays
+/// in queued/ and Eval::after_status reads the row (ar-10810). Refuses a row that never closes done, and one
+/// that waits on `own`'s row through the board's open rows. An empty `own` skips the item checks.
+pub fn check_set_after(w: &World, after: &str, own: &str) -> Result<(), String> {
+    let (profile, row) = match find_item(&w.dir, own)?.map(|f| f.display().to_string()) {
+        Some(f) => (hold::head(&f, "profile"), hold::item_row(&f)),
+        None => Default::default(),
+    };
+    let mut items = Vec::new();
+    for s in after.split_whitespace() {
+        if after_row(w, s)?.is_none() {
+            items.push(s);
+            continue;
+        }
+        no_cycle(&w.dir, s, own)?;
+        if let Some(path) = board::after_cycle(NOTES, &profile, s, row_id(&row)) {
+            return Err(in_cycle(s, own, &path));
+        }
+    }
+    check_after(&w.dir, &items.join(" "), own)
+}
+
+fn in_cycle(s: &str, own: &str, path: &str) -> String {
+    format!("--after {s}: {own} would wait in a cycle ({path}), so none of them would ever start")
+}
+
+/// Refuse an `after:` word that is the item `own` or a row it works, or that waits on it through active items.
+fn no_cycle(dir: &Path, s: &str, own: &str) -> Result<(), String> {
+    if own.is_empty() {
+        return Ok(());
+    }
+    if is_item(dir, s, own) {
+        return Err(format!("--after {s}: an item cannot wait on itself"));
+    }
+    after_path(dir, s, own).map_or(Ok(()), |p| Err(in_cycle(s, own, &format!("{own} -> {p}"))))
+}
+
+/// The active item an `after:` word waits on: the one with that slug, else the one that works the board row
+/// of that id (its `row:` or one it `takes:`).
+fn waited_item(dir: &Path, s: &str) -> Option<PathBuf> {
+    if !names_row(dir, s).ok()? {
+        return find_item(dir, s).ok()?;
+    }
+    let works = |f: &PathBuf| {
+        let f = f.display().to_string();
+        let takes = hold::head(&f, "takes");
+        row_id(&hold::item_row(&f)) == s || takes.split_whitespace().any(|t| row_id(t) == s)
+    };
+    store::ACTIVE
+        .iter()
+        .flat_map(|st| store::items_in(&dir.join(st)))
+        .find(works)
+}
+
+/// Whether an `after:` word waits on the item `own`, by its slug or by a board row it works.
+fn is_item(dir: &Path, s: &str, own: &str) -> bool {
+    s == own || (row_shaped(s) && waited_item(dir, s).is_some_and(|f| store::is_slug(&f, own)))
 }
 
 /// The `after:` path from `from` back to `own` through the active items, as `a -> b -> own`; none
 /// when `from` does not wait on `own`, directly or through others. A finished item waits on nothing.
 /// An item file that cannot be found uniquely ends its branch: the walk only refuses a proven cycle.
 fn after_path(dir: &Path, from: &str, own: &str) -> Option<String> {
-    if own.is_empty() {
-        return None;
-    }
     let mut seen = std::collections::BTreeSet::new();
     let mut stack = vec![vec![from.to_string()]];
     while let Some(path) = stack.pop() {
@@ -336,13 +403,13 @@ fn after_path(dir: &Path, from: &str, own: &str) -> Option<String> {
         if !seen.insert(at.clone()) {
             continue;
         }
-        let Ok(Some(f)) = find_item(dir, &at) else {
+        let Some(f) = waited_item(dir, &at) else {
             continue;
         };
         for w in hold::head(&f.display().to_string(), "after").split_whitespace() {
             let mut next = path.clone();
             next.push(w.to_string());
-            if w == own {
+            if is_item(dir, w, own) {
                 return Some(next.join(" -> "));
             }
             stack.push(next);
@@ -771,6 +838,26 @@ mod tests {
         item(&w, "queued", "d1", "after: p11\n");
         item(&w, "queued", "d2", "after: p11 d1\n");
         assert!(check_after(&w.dir, "d2", "new").is_ok());
+        // A board row's id stands for the item that works it, by its row: or its takes:.
+        item(&w, "queued", "r1", "row: lv:lv-1\ntakes: lv:lv-2\n");
+        item(&w, "queued", "r2", "row: lv:lv-3\nafter: lv-2\n");
+        for (after, own, want) in [
+            (
+                "r2",
+                "r1",
+                "--after r2: r1 would wait in a cycle (r1 -> r2 -> lv-2)",
+            ),
+            (
+                "lv-3",
+                "r1",
+                "--after lv-3: r1 would wait in a cycle (r1 -> lv-3 -> lv-2)",
+            ),
+            ("lv-1", "r1", "--after lv-1: an item cannot wait on itself"),
+        ] {
+            let e = no_cycle(&w.dir, after, own).unwrap_err();
+            assert!(e.starts_with(want), "{e}");
+        }
+        assert!(no_cycle(&w.dir, "lv-1", "r2").is_ok(), "its own direction");
         // add_gates refuses it the same way.
         let e = add_gates(&w, "p11", "p14", "", "").unwrap_err();
         assert!(e.contains("would wait in a cycle"), "{e}");

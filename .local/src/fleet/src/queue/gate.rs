@@ -399,6 +399,13 @@ impl<'a> Engine<'a> {
         }
     }
 
+    /// The gate `after/<id>` on one board row: its state and why.
+    pub(crate) fn row_state(w: &'a World, id: &str) -> (State, String) {
+        let mut g = Engine::new(w);
+        g.prepare(&[format!("after/{id}")]);
+        g.after_line(id)
+    }
+
     /// An `outbox/<slug>` gate: pending while a follow-up from that item waits in the outbox or an inbox.
     fn outbox_line(&mut self, t: &str) -> Option<(State, String)> {
         let slug = t.strip_prefix("outbox/").filter(|s| !s.is_empty())?;

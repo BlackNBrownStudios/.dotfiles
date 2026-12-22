@@ -540,8 +540,8 @@ fn pre(s: &Setting, c: &SetCall, ends: &Ends) -> Result<Pre, i32> {
     Ok(p)
 }
 
-/// set_after_check: each after: slug known, not the item and not a cycle back to it (a --file record is
-/// finished, no node of a live cycle, so only the slugs' existence is checked), and never empty on a
+/// set_after_check: each after: slug or board row known, not the item and not a cycle back to it (a --file record is
+/// finished, no node of a live cycle, so only that each exists is checked), and never empty on a
 /// validate item, which reviews its after: author's PR: cleared, it validates nothing and every start
 /// refuses it (ar-10087). Its tags are a tags= in the same set, else the active item's.
 fn after_check(s: &Setting, c: &SetCall, v: &str) -> Result<(), i32> {
@@ -551,7 +551,7 @@ fn after_check(s: &Setting, c: &SetCall, v: &str) -> Result<(), i32> {
     } else {
         ""
     };
-    writers::check_after(&s.dir, &after, own).map_err(die)?;
+    writers::check_set_after(&world(s)?, &after, own).map_err(die)?;
     if !c.file.is_empty() || !after.is_empty() {
         return Ok(());
     }

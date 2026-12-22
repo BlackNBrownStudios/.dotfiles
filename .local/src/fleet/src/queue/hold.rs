@@ -1,5 +1,5 @@
 //! hold_for: whether a queued item may start yet, and why not. An `after:` slug still live or closed
-//! other than ok, a validate item's reviewed PR, a time, a PR, a night set, an ask, an agent-hold resource and its desk
+//! other than ok, an `after:` board row not closed done, a validate item's reviewed PR, a time, a PR, a night set, an ask, an agent-hold resource and its desk
 //! turn, an rbw entry. One evaluator answers the listing, dispatch, a hand start and the gate verb
 //! (`agent-queue store hold-for`); every answer an external program gives is asked once per call, so
 //! a listing of every queued item reads agent-hold, the presence, rbw and each PR once.
@@ -7,7 +7,7 @@
 //! The forge read (so_pr_view) and the rbw host hop (fleet_host_run) are shared bash: this runs
 //! agent-queue's own `glue` verb for them (glue.rs), as one program, until the forge client is ported (P43).
 
-use super::{asks, gate, store, tags};
+use super::{asks, gate, store, tags, writers};
 use crate::clock;
 use std::collections::HashMap;
 use std::fs;
@@ -16,6 +16,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 mod prcache;
+
+/// after_status of a board row that was dropped or is gone; no item closes with this status.
+const ROW_DROPPED: &str = "dropped"; // mechanism: a word of the after_status contract
 
 /// What a hold reads beyond the queue: each program and setting the front passes (`cli::HOLD_WORLD`).
 pub struct World {
@@ -467,7 +470,9 @@ impl<'a> Eval<'a> {
     }
 
     /// after_status: what an after: on `slug` reads: empty while it has a live item (or none ever),
-    /// else its latest done status. Asked once a slug per evaluation.
+    /// else its latest done status. A board row's id that no item has as its slug reads its row (ar-10810):
+    /// empty while it is open or the board cannot be read, ok once it is done, else ROW_DROPPED. Asked
+    /// once a slug per evaluation.
     pub(crate) fn after_status(&mut self, slug: &str) -> String {
         self.memo(&format!("after:{slug}"), |e| e.after_status_read(slug))
     }
@@ -483,9 +488,18 @@ impl<'a> Eval<'a> {
                 .flat_map(|d| store::items_in(d))
                 .collect()
         });
-        store::newest_done(Self::of_slug(done, slug))
+        let st = store::newest_done(Self::of_slug(done, slug))
             .and_then(|f| store::header(&f, "status"))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if !st.is_empty() || !writers::row_shaped(slug) {
+            return st;
+        }
+        match gate::Engine::row_state(self.w, slug).0 {
+            gate::State::Clear => "ok",
+            gate::State::Dead => ROW_DROPPED,
+            gate::State::Pending | gate::State::None => "",
+        }
+        .into()
     }
 
     fn pr_open(&mut self, r: &str) -> bool {
@@ -762,7 +776,11 @@ impl<'a> Eval<'a> {
                 "" => live.push(s),
                 st => {
                     h.dead = true;
-                    h.why = format!("after {s} closed {st}, dead: it never releases (queue {s} again, or set after= without it); who closed it and why: agent-queue show {s}");
+                    h.why = if st == ROW_DROPPED {
+                        format!("after {s} closed {st}, dead: it never releases (set after= without it); its board row was dropped or is gone: agent-queue gate after/{s}")
+                    } else {
+                        format!("after {s} closed {st}, dead: it never releases (queue {s} again, or set after= without it); who closed it and why: agent-queue show {s}")
+                    };
                     // The human's own work is theirs to drop: say so before a cleanup loop tries.
                     if !file.is_empty() && human_work(&head(file, "from"), tags) {
                         h.why.push_str("; a drop by hand takes --why and --ask <an ask naming it, answered cancel or drop>");
@@ -977,6 +995,19 @@ mod tests {
         let mut e = Eval::new(&w);
         assert_eq!(e.hold("b", "", &f, "", false), Hold::default());
         assert_eq!(e.hold("a b never", "", &f, "", false).why, "after a never");
+        // A board row's id: open holds, done releases, dropped is dead (after_status_read reads the row).
+        for (id, st) in [("lv-1", ""), ("lv-2", "ok"), ("lv-3", ROW_DROPPED)] {
+            e.memo.insert(format!("after:{id}"), st.into());
+        }
+        assert_eq!(e.hold("lv-1 lv-2", "", &f, "", false).why, "after lv-1");
+        let gone = e.hold("lv-1 lv-3", "", &f, "", false);
+        assert!(gone.dead);
+        assert!(
+            gone.why.starts_with("after lv-3 closed dropped, dead")
+                && gone.why.contains("agent-queue gate after/lv-3"),
+            "{}",
+            gone.why
+        );
         let dead = e.hold("b c a", "", &f, "", false);
         assert!(dead.dead);
         assert!(

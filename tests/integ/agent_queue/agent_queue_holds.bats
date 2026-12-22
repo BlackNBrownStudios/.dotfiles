@@ -170,6 +170,60 @@ load 'common'
   assert_success
 }
 
+# ar-10810: set after=ar-10808 was refused, so an item could wait on a board row only from its add.
+@test "set after= takes a board row's id: the item waits in queued/ on the row, is free once it is done, and a return gates its row on it" {
+  story_notes
+  board() { jq -n "$1" > "$NOTES_FIXTURE/board.json"; }
+  hold() { "$AQ" show w --json | jq -r '.hold // ""'; }
+  board '{rows: [{id: "lv-50", state: "open", tags: []}, {id: "lv-51", state: "open", tags: ["after/lv-3"]}]}'
+  echo 3 > "$NOTES_FIXTURE/story.seq"
+  "$AQ" add --project level --slug w "feat(menu): waiter" >/dev/null
+  "$AQ" add --project level --slug other --running "feat(menu): other" >/dev/null
+  assert_equal "$(field "$(item queued w)" row)" level:lv-3
+  assert_equal "$(hold)" ""
+  run "$AQ" set w after=other,lv-50
+  assert_success
+  [ "$(field "$(item queued w)" after)" = "other lv-50" ]
+  assert_equal "$(hold)" "after other lv-50"
+  run "$AQ" set w after=lv-50
+  assert_success
+  assert_equal "$(hold)" "after lv-50"
+  [ "$("$AQ" next --json | jq -r .slug)" != w ]
+  # A board that cannot be read releases nothing.
+  cp "$NOTES_FIXTURE/board.json" "$SANDBOX/good.json"; echo 'not json' > "$NOTES_FIXTURE/board.json"
+  assert_equal "$(hold)" "after lv-50"
+  # A row dropped after the set is a dead hold that says so.
+  board '{rows: [], done: [{id: "lv-50", state: "dropped", marker: "id:lv-50 dropped:2026-12-20"}]}'
+  assert_equal "$(hold)" "after lv-50 closed dropped, dead: it never releases (set after= without it); its board row was dropped or is gone: agent-queue gate after/lv-50"
+  board '{rows: [], done: [{id: "lv-50", state: "done", marker: "id:lv-50 done:2026-12-20"}]}'
+  assert_equal "$(hold)" ""
+  assert_equal "$("$AQ" next --json | jq -r .slug)" w
+  # Refused, the item as it was: a row on no board, its own row, one that waits on its row, one a waiter works.
+  mv "$SANDBOX/good.json" "$NOTES_FIXTURE/board.json"
+  run "$AQ" set w after=lv-99
+  assert_failure
+  assert_output --partial "--after lv-99: after lv-99: no board row has that id"
+  jq '.rows += [{id: "lv-3", state: "doing", tags: []}, {id: "lv-60", state: "doing", tags: []}]' "$NOTES_FIXTURE/board.json" > "$SANDBOX/b.json"
+  mv "$SANDBOX/b.json" "$NOTES_FIXTURE/board.json"
+  run "$AQ" set w after=lv-3
+  assert_failure
+  assert_output --partial "--after lv-3: an item cannot wait on itself"
+  run "$AQ" set w after=lv-51
+  assert_failure
+  assert_output --partial "--after lv-51: w would wait in a cycle (lv-3 -> lv-51 -> lv-3)"
+  "$AQ" set other row=level:lv-60 after=w >/dev/null
+  run "$AQ" set w after=lv-60
+  assert_failure
+  assert_output --partial "--after lv-60: w would wait in a cycle (w -> lv-60 -> w)"
+  [ "$(field "$(item queued w)" after)" = lv-50 ]
+  # Back on the board, its row waits on the same row.
+  "$AQ" set other after= >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" return w --why "back"
+  assert_success
+  assert_called "tag --add after/lv-50 lv-3"
+}
+
 # ar-10087: four validate items had after: cleared; each read free, was picked every pass, and start refused it.
 @test "set after= refuses to leave a validate item no author, and a validate item with none reads dead" {
   "$AQ" add --project game --slug a --running "a" >/dev/null

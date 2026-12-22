@@ -11,6 +11,7 @@ use super::sample::{self, Cal, Pace};
 use super::vals::{add, each, opt, round2};
 use crate::clock;
 use crate::json::{self, Value};
+use crate::queue::writers::row_shaped;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
@@ -411,10 +412,15 @@ impl Ctx<'_> {
             _ => self.t,
         };
         let after_h = h.starts_with("after ");
+        let on_row = |p: &str| !self.active.contains(p) && row_shaped(p);
         let all_active = pars.iter().all(|p| self.active.contains(p));
         let why = match x.at("state").as_str() {
             _ if on_ask(x) => Some("waiting on you".to_string()),
             Some("review") => Some("on a PR".to_string()),
+            // A live wait on a board row (ar-10810): no item to place it behind, and nothing failed.
+            _ if after_h && !h.contains(" closed ") && pars.iter().any(|p| on_row(p)) => {
+                Some(format!("held: {h}"))
+            }
             _ if after_h && !all_active => {
                 Some(format!("after {}, which did not finish ok", pars.join(" ")))
             }
@@ -1069,6 +1075,7 @@ mod tests {
 {"slug":"w","project":"p","state":"queued","tags":"ask:a1","hold":"ask:a1 (pending)"}
 {"slug":"d","project":"p","state":"queued","hold":"after w closed ok"}
 {"slug":"e","project":"p","state":"queued","hold":"after gone"}
+{"slug":"f","project":"p","state":"queued","hold":"after lv-50"}
 "#;
         let fc = forecast(&input(&[], Some(items), "2", &nul)).unwrap();
         let i = fc.at("items");
@@ -1088,7 +1095,7 @@ mod tests {
         );
         assert_eq!(
             i.at("not_scheduled").to_json(),
-            r#"[{"slug":"w","why":"waiting on you"},{"slug":"e","why":"after gone, which did not finish ok"},{"slug":"d","why":"behind an item that is not scheduled"}]"#
+            r#"[{"slug":"w","why":"waiting on you"},{"slug":"e","why":"after gone, which did not finish ok"},{"slug":"f","why":"held: after lv-50"},{"slug":"d","why":"behind an item that is not scheduled"}]"#
         );
         assert_eq!(i.at("slots"), &Value::Num(2.0));
         assert_eq!(i.at("slots_known"), &Value::Bool(true));
