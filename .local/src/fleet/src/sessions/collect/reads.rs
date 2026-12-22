@@ -26,7 +26,7 @@ pub(super) struct Real<'a> {
     pub(super) sentinel: PathBuf,
 }
 
-pub(super) fn text_of(path: &std::path::Path) -> String {
+pub(in crate::sessions) fn text_of(path: &std::path::Path) -> String {
     std::fs::read(path)
         .map(|b| String::from_utf8_lossy(&b).into_owned())
         .unwrap_or_default()

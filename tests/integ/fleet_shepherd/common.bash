@@ -177,11 +177,11 @@ phase() {
       phase_since_epoch:(now - $a * 60 - 30 | floor), phase_active_base:0, basis:"b"}' >> "$HOME/eta"
 }
 
-# verdicts: put fleet-sessions' own overdue_of verdict on each session of the state doc, from its rows
-# as they stand and $HOME/eta, as write_state does; the shepherd reads only the verdict.
+# verdicts: put fleet-sessions' own overdue verdict on each session of the state doc, from its rows
+# as they stand and $HOME/eta, as a --write does; the shepherd reads only the verdict.
 verdicts() {
   jq -c '.sessions[]' "$FLEET_STATE_FILE" > "$HOME/vrows"
-  (source_untraced "$REPO_ROOT/.local/src/fleet-sessions/fleet-sessions" && overdue_of "$(date +%s)" "$HOME/vrows" "$HOME/eta") > "$HOME/od"
+  "$REPO_ROOT/.local/bin/fleet-sessions" store overdue --now "$(date +%s)" --floor 60 -- "$HOME/vrows" "$HOME/eta" > "$HOME/od"
   jq --slurpfile od "$HOME/od" '.sessions |= map(.overdue = ($od[0][.session_id] // null))' \
     "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
 }

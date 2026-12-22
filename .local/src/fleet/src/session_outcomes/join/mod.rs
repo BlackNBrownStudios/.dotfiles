@@ -1,6 +1,6 @@
 //! The due rows joined to the queue: items, class, system, harness and the PRs each is credited with.
 
-use super::{doc, harness_map, pr, pr_ref, print, stdin_rows, words};
+use super::{account_dir, doc, harness_map, pr, pr_ref, print, stdin_rows, words};
 use crate::call::{need, Call};
 use crate::dispatch::ladder;
 use crate::ere::Ere;
@@ -77,11 +77,9 @@ impl StoreKeys {
     }
 
     fn of(host: String, map: &Value) -> StoreKeys {
-        let trackers: &[(String, Value)] = match map.at("trackers") {
-            Value::Obj(kv) => kv,
-            _ => &[],
-        };
-        let mapped = trackers
+        let mapped = map
+            .at("trackers")
+            .entries()
             .iter()
             .filter_map(|(_, t)| t.at("forgejo").as_str())
             .map(|slug| format!("{host}/{slug}").to_lowercase())
@@ -114,7 +112,7 @@ impl Harnesses {
     fn new(map: Value) -> Harnesses {
         Harnesses {
             map,
-            account: Ere::new(r"/\.(claude[^/]*)/projects/"),
+            account: account_dir(),
         }
     }
 
