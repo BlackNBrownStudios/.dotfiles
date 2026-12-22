@@ -88,6 +88,35 @@ test("the Overview is Work, Agents and Ops, each heading opening its first tab a
   assert.doesNotMatch(h, /Money|money/);
 });
 
+const drawCard = (tab, title, o) => { ctx.input = card(tab, title, o); return run("cardHtml(input)"); };
+
+test("a card's title opens its tab with what it counted, over its number, bar and counts", () => {
+  const h = drawCard("board", "Board", { big: "3", unit: "live", bar: [{ tone: "ok", n: 2 }, { tone: "bad", n: 1 }], parts: [{ label: "Working", value: "2", tone: "ok" }] });
+  assert.match(h, /^<section class="kcard" data-card="board"><a class="kt" href="#board" title="what was counted">Board/);
+  assert.match(h, /<div class="kbig ok">3<span class="ku">live<\/span><\/div>/);
+  assert.match(h, /<div class="kbar"[^>]*><i class="ok" style="flex:2"><\/i><i class="bad" style="flex:1"><\/i><\/div>/);
+  assert.match(h, /<a class="kp" href="#board"><span>Working<\/span><b class="ok">2<\/b><\/a>/);
+});
+
+test("a look-first row opens its record, and is pilled only when it is not ok", () => {
+  const rows = [{ text: "trader-x", sub: "stalled 3h", tone: "bad", link: "#sessions/trader-x" }, { text: "binks", sub: "", tone: "ok", link: null }];
+  const h = drawCard("sessions", "Sessions", { lists: [{ head: "Where to look first", rows }] });
+  assert.match(h, /<div class="kl"><div class="kfh">Where to look first<\/div><a class="kf" href="#sessions\/trader-x"><span><b>trader-x<\/b><small>stalled 3h<\/small><\/span><em class="bad">broken<\/em><\/a>/);
+  assert.match(h, /<a class="kf" href="#sessions"><span><b>binks<\/b><\/span><\/a>/, "no record: the row opens the tab, and an ok row has no pill");
+});
+
+test("a card hub_core::cards::Card::drawn capped ends in +N more, opening its tab; one not capped has none", () => {
+  const lists = [{ head: "Running", rows: [{ text: "r1", sub: "", tone: "bad", link: null }] }];
+  assert.match(drawCard("queue", "Queue", { lists, more: 4 }), /<a class="kmore" href="#queue">\+4 more -&gt;<\/a><\/section>$/);
+  assert.doesNotMatch(drawCard("sessions", "Sessions", { lists, more: 0 }), /kmore/);
+});
+
+test("a card whose read failed says NO DATA and why, never an all-clear", () => {
+  const h = drawCard("alerts", "Alerts", { big: "-", unit: "no data", tone: "neutral", error: "Prometheus: down" });
+  assert.match(h, /<div class="kbig ">-<span class="ku">no data<\/span><\/div><div class="kbar" title="no data"><i><\/i><\/div><div class="cline warn">Prometheus: down<\/div>/);
+  assert.doesNotMatch(h, /kbig ok/);
+});
+
 test("the vitals lead the Agents section whole, the off rows open, before its cards", async () => {
   const h = await draw(answer(vitals()));
   const a = h.indexOf('id="sec-agents"');

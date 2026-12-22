@@ -97,11 +97,11 @@ fn once_reports(a: &mut App, section: Option<&str>) {
 
 /// Reads what Home and the default pages show that the other tabs do not.
 pub(crate) fn read_home_once(a: &mut App, tab: Option<Tab>) {
-    if tab.is_none_or(Tab::cards) {
+    if tab.is_none_or(Tab::home_reads) {
         a.proposals = Some(hub_core::proposals::read(
             &hub_core::session_actions::System,
         ));
-        // The Queue card's bottleneck is the snapshot's.
+        // The rail and the Queue card's bottleneck are the snapshot's.
         a.line.pipeline = Some(hub_core::pipeline::read());
         // RUNNING joins each item to its session (phase, ETA, PR, CI) through the fleet state,
         // which the live app reads in a worker.
@@ -252,11 +252,13 @@ pub(crate) fn print_default_tabs(a: &mut App, o: Once, out: &mut impl Write) -> 
             &hub_core::session_actions::System,
         ));
     }
-    // Home's NEEDS YOU joins the human-sheet rows; the Overview's sections are Home's cards.
-    if tab.is_none_or(Tab::cards) {
+    // Home's NEEDS YOU joins the human-sheet rows, and the Overview's Needs you card counts them.
+    if tab.is_none_or(Tab::home_reads) {
         a.tasks = Some(hub_core::tasks::feed(&hub_core::session_actions::System));
-        // The live app reads each card's tab off-thread; a printed page waits for them here.
-        a.read_home_cards_now();
+    }
+    // The live app reads each card's tab off-thread; a printed page waits for them here.
+    if tab.is_none_or(Tab::cards) {
+        a.read_cards_now();
     }
     let tabs = match tab {
         Some(t) => vec![t],

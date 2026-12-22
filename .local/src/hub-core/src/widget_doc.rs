@@ -1,4 +1,4 @@
-//! Home's cards as a Tilecast widget document (the tilecast repo's `docs/format.md`, schema
+//! The status cards as a Tilecast widget document (the tilecast repo's `docs/format.md`, schema
 //! `spec/widget-document.v0.schema.json`): what agent-web's `/widget.json` serves. A view of
 //! `cards`, no reader of its own: each card is one section, in the order the widget asked for, so
 //! the app drops the last ones first when it runs out of room.

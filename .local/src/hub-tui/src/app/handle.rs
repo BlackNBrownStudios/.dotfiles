@@ -24,7 +24,7 @@ impl App {
             Msg::BuildFile => {}
             Msg::BoardFiles => self.boards_changed(),
             Msg::ProposalFiles => self.read_proposals(),
-            Msg::SessionFiles if self.tab.cards() => self.read_boards(),
+            Msg::SessionFiles if self.tab.home_reads() => self.read_boards(),
             Msg::SessionFiles => {}
             Msg::Tab(t, q) => {
                 self.go(t);
@@ -58,15 +58,15 @@ impl App {
         if self.tab == Tab::Releases {
             self.sync_changelog();
         }
-        // Home's cards read each tab's reads at that tab's own cadence.
-        let home = self.tab.cards();
-        if (home || self.tab == Tab::Alerts)
+        // The cards read each tab's reads at that tab's own cadence.
+        let cards = self.tab.cards();
+        if (cards || self.tab == Tab::Alerts)
             && self.reds_at.is_none_or(|t| t.elapsed() >= REDS_REFRESH)
         {
             self.read_reds();
         }
         self.read_deliverables_due();
-        if (home || self.tab == Tab::Costs)
+        if (cards || self.tab == Tab::Costs)
             && self.costs_at.is_none_or(|t| t.elapsed() >= COSTS_REFRESH)
         {
             self.read_costs();
@@ -75,14 +75,14 @@ impl App {
         if self.tab == Tab::Home {
             self.read_night();
         }
-        if home {
+        if self.tab.home_reads() {
             self.read_pipeline();
         }
         // With no file watch, the board files are only read here.
         if self.watch_failed.is_some() {
             self.boards_changed();
             self.read_queue();
-            if home || self.tab == Tab::Releases {
+            if cards || self.tab == Tab::Releases {
                 self.read_releases();
             }
             if reads_runs(self.tab) {
@@ -91,10 +91,10 @@ impl App {
         }
         if self.tab == Tab::Sessions {
             self.read_sessions_shown();
-        } else if home {
+        } else if cards {
             self.read_sessions();
         }
-        if (home || self.tab == Tab::Schedules) && self.schedules_due() {
+        if (cards || self.tab == Tab::Schedules) && self.schedules_due() {
             self.read_schedules();
         }
         if self.tab == Tab::Flow {
@@ -107,8 +107,10 @@ impl App {
         if self.tab.rows() {
             self.read_projects();
         }
-        if home {
+        if self.tab.home_reads() {
             self.read_home();
+        }
+        if cards {
             self.read_cards();
         }
     }
@@ -733,10 +735,7 @@ impl App {
         if self.tab == Tab::Home {
             self.night_at = None;
         }
-        if self.tab.cards() {
-            self.read_home();
-            self.read_home_cards();
-        }
+        self.read_home_and_cards(self.tab);
         self.read_dated();
         if self.tab.rows() {
             self.read_projects();

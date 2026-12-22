@@ -105,7 +105,7 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
           JSON keyed by the group: runs, green, pass (0..1). With --since, a group with no job
           completed since WHEN (a retired host) is left out. day-log reads it. Exits 1 when the
           archive cannot be read
-  cards   Home's cards as the Tilecast widget document agent-web serves at /widget.json:
+  cards   the status cards as the Tilecast widget document agent-web serves at /widget.json:
           every card, one section each, with `updated_at`, read cold; the cards' whole numbers come
           from agent-web's `/widget.json?figures=true`, over the reads it keeps
   phone   the phone widget's rows as {state, rows}: what agent-mqtt-publish sends Home Assistant
@@ -657,7 +657,7 @@ fn cards(args: Vec<String>) -> i32 {
     let (tx, _rx) = mpsc::channel();
     let mut a = App::new(Tab::Home, tx);
     let sys = &hub_core::session_actions::System;
-    // Side by side, as `read_home_cards_now` reads the rest: in turn they were 11s at load 17.
+    // Side by side, as `read_cards_now` reads the rest: in turn they were 11s at load 17.
     std::thread::scope(|s| {
         let files = &a.files;
         let proposals = s.spawn(|| hub_core::proposals::read(sys));
@@ -681,7 +681,7 @@ fn cards(args: Vec<String>) -> i32 {
         (a.proposals, a.line.pipeline, a.boards) = (proposals, pipeline, boards);
         (a.queue, a.infra, a.tasks) = (queue, infra, tasks);
     });
-    a.read_home_cards_now();
+    a.read_cards_now();
     let base = std::env::var("AGENT_WEB_BASE_URL").ok();
     let cards = a.widget_cards();
     let doc = hub_core::widget_doc::document(&cards, &[], hub_core::jobs::now(), base.as_deref());

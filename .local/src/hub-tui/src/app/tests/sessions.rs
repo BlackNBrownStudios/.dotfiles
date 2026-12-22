@@ -991,7 +991,7 @@ fn four_opens_the_queue_tab_and_the_overview_counts_the_queue() {
         ),
         "{s}"
     );
-    // Home draws the work site's cards only (`cards::site`); the Queue card is the Overview's.
+    // Home draws no status card; the Queue card is the Overview's.
     assert!(!s.contains("QUEUE  ") && !s.contains("SESSIONS  "), "{s}");
     a.handle(key(Tab::Overview.digit()));
     let s = screen(&mut a, 140, 50);

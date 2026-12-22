@@ -1,4 +1,4 @@
-//! `/widget.json`: Home's status cards (`hub_core::cards`) as a Tilecast widget document
+//! `/widget.json`: the status cards (`hub_core::cards`) as a Tilecast widget document
 //! (`hub_core::widget_doc`) for the phone's native widget app. It opens for a signed-in browser or
 //! for the widget key (`auth::widget_token`) as `?t=` or a bearer header, and that key opens this
 //! document and the push routes only: never `/api/*`, another write or a keystroke route. Each hit

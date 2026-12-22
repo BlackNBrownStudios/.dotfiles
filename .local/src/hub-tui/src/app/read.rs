@@ -3,7 +3,7 @@
 use super::*;
 
 impl App {
-    /// Whether the page shown draws a Boards read: the card tabs, Projects and Tasks (the fleet state),
+    /// Whether the page shown draws a Boards read: Home and the Overview, Projects and Tasks (the fleet state),
     /// Log (its days, history and changes), Flow (done's merges by hour, `Boards::today`),
     /// Reports' Rundowns and Sessions' Sessions inner tab (the table's states); Runners and
     /// Shepherd read their own (rule 10).
@@ -11,7 +11,7 @@ impl App {
         match self.tab {
             Tab::Projects | Tab::Tasks | Tab::Log | Tab::Flow => true,
             Tab::Reports => self.on.reports == "rundowns",
-            t => t.cards() || (t == Tab::Sessions && self.sessions_inner == "sessions"),
+            t => t.home_reads() || (t == Tab::Sessions && self.sessions_inner == "sessions"),
         }
     }
 

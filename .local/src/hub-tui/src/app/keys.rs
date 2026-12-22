@@ -55,11 +55,7 @@ impl App {
         }
         self.read_ladder_due();
         self.read_coverage_due();
-        // The Overview's sections are Home's cards, so it reads what Home reads.
-        if t.cards() {
-            self.read_home();
-            self.read_home_cards();
-        }
+        self.read_home_and_cards(t);
     }
 
     /// Whether no search, filter or ladder box on the Projects list is taking typed keys, so a
@@ -712,10 +708,10 @@ impl App {
         )
     }
 
-    /// Home's status grid (hub_core::cards) over each tab's read as this App holds it: a card
-    /// says reading until its tab's read answers. `home` is the build the page's Needs you card
-    /// takes, so the Sessions card's Need you is the sessions it lists (`Home::waiting_sessions`).
-    pub(super) fn home_cards(
+    /// The status grid (hub_core::cards) over each tab's read as this App holds it: a card says
+    /// reading until its tab's read answers. `home` is the build the Needs you card takes, so the
+    /// Sessions card's Need you is the sessions it lists (`Home::waiting_sessions`).
+    fn grid_cards(
         &self,
         home: &hub_core::home::Home,
         infra: Option<&Infra>,
@@ -751,7 +747,7 @@ impl App {
         })
     }
 
-    /// Every card a widget can name, in Home's order: Needs you and Main red from Home's own
+    /// Every card a widget can name, in `cards::ORDER`: Needs you and Main red from Home's own
     /// read, then the grid (what agent-web's `/widget.json` serves, and `hub cards --json` prints).
     pub fn widget_cards(&self) -> Vec<hub_core::cards::Card> {
         let mut home = self.home_build();
@@ -763,13 +759,24 @@ impl App {
             hub_core::cards::needs(&home),
             hub_core::cards::main_red(&home),
         ];
-        all.extend(self.home_cards(&home, self.infra.as_ref()));
+        all.extend(self.grid_cards(&home, self.infra.as_ref()));
         all
     }
 
-    /// The reads Home's cards map beside its own, each its tab's: on entering Home and on `r`.
-    /// A tab's tick cadence stays its own; the grid shows the last read until then.
-    pub(super) fn read_home_cards(&mut self) {
+    /// On entering `t` and on `r`: what Home reads, and on the page that draws the cards every
+    /// card's read too.
+    pub(super) fn read_home_and_cards(&mut self, t: Tab) {
+        if t.home_reads() {
+            self.read_home();
+        }
+        if t.cards() {
+            self.read_cards_all();
+        }
+    }
+
+    /// The reads the cards map beside Home's own, each its tab's. A tab's tick cadence stays its
+    /// own; the grid shows the last read until then.
+    fn read_cards_all(&mut self) {
         self.read_sessions();
         self.read_reds();
         self.read_alerts();
@@ -782,7 +789,7 @@ impl App {
 
     /// Every card's read here and now, for `--once`: what the App does not hold yet is read
     /// side by side, so the printed page waits for the slowest read, not their sum.
-    pub fn read_home_cards_now(&mut self) {
+    pub fn read_cards_now(&mut self) {
         if let Some(b) = &self.boards {
             self.controls.read(Some(&b.watch.state), None);
         }
