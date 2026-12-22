@@ -83,7 +83,7 @@ phase_item() {
   phase_item ghost "Phase 9 of the plan $TP"
   run "$LAND" 42 --item ghost
   assert_success
-  assert_line "plan: phase 9 of $TP is not one line there, left as is"
+  assert_line "plan: phase 9 of $TP is not one line there, or the plan is gone; left as is"
   # --partial: the phase is not finished
   printf 'OPEN\n' >"$NOTES_FIXTURE/state"
   phase_item part "Phase 3 of the plan $TP"
@@ -175,6 +175,16 @@ phase_item() {
   assert_success
   assert_line "plan: ticked phase 2 of $TP"
   assert_output --partial 'ar-78'
+}
+
+@test "landed_phases: a plan gone by the merge is a line, not a failed landing (ar-10505)" {
+  tick_fixture
+  phase_item lost 'do the second' "plan: $TP" 'phases: 2'
+  printf 'rm "%s"\n' "$TP" >"$NOTES_FIXTURE/merge.hook"
+  run "$LAND" 42 --item lost
+  assert_success
+  assert_line "plan: phase 2 of $TP is not one line there, or the plan is gone; left as is"
+  assert_line --index -1 'landed #42'
 }
 
 @test "plan tick: a phase another PR ticked while this one waited is said, never claimed (ar-10505)" {

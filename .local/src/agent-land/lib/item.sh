@@ -708,8 +708,7 @@ close_plan_rows() {
   # shellcheck disable=SC2086  # one id a word
   case $rc in
     0) close_rows $ids ;;
-    2) echo "rows: left open, the plan is superseded: $(plan_rows "$plan" | paste -sd' ')" ;;
-    3) echo "rows: left open, the plan deferred a phase: $(plan_rows "$plan" | paste -sd' ')" ;;
+    2 | 3) echo "rows: left open, the plan $([ "$rc" -eq 2 ] && echo 'is superseded' || echo 'deferred a phase'): $(plan_rows "$plan" | paste -sd' ')" ;;
   esac
 }
 
@@ -789,9 +788,8 @@ tick_landed_phases() {
   local plan f n hit st name
   [ -n "$land_phases" ] || return 0
   while IFS=$'\t' read -r f n; do
-    [ -f "$f" ] || { echo "plan: $f, which the item names for phase $n, is gone"; continue; }
     hit=$(plan_phase_list "$f" | jq -r --arg n "$n" '[.[] | select((.n | tostring) == $n)] | if length == 1 then .[0] | .state + "\t" + .name else "?" end' 2>/dev/null) || hit='?'
-    if [ "$hit" = '?' ]; then echo "plan: phase $n of $f is not one line there, left as is"; continue; fi
+    if [ "$hit" = '?' ]; then echo "plan: phase $n of $f is not one line there, or the plan is gone; left as is"; continue; fi
     IFS=$'\t' read -r st name <<<"$hit"
     if plan_tick "$f" "$name"; then
       echo "plan: ticked phase $n of $f"
