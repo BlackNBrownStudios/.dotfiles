@@ -487,7 +487,7 @@ fn move_gates(s: &Setting, m: &Move, f: &Path, from: &str, ends: &Ends) -> Resul
     if m.to == "running" && from == "queued" && store::field(f, "session").is_empty() {
         let fix = format!("dispatch starts it once that clears, or clear it first (agent-queue set {slug} after= or tags= without it)");
         writers::start_gate(
-            &world(s)?,
+            hold::Eval::new(&world(s)?),
             slug,
             &store::field(f, "after"),
             &store::field(f, "tags"),

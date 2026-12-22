@@ -7,7 +7,8 @@
 //! The forge read (so_pr_view) and the rbw host hop (fleet_host_run) are shared bash: this runs
 //! agent-queue's own `glue` verb for them (glue.rs), as one program, until the forge client is ported (P43).
 
-use super::{asks, gate, store, tags};
+use super::admit::pr_list;
+use super::{asks, gate, owners, store, tags};
 use crate::clock;
 use std::collections::HashMap;
 use std::fs;
@@ -60,6 +61,8 @@ pub struct Eval<'a> {
     rbw_cached: bool,
     /// The gates of the rows queued items take, read on the first item that takes one (taken_wait).
     taken: Option<Box<gate::Taken<'a>>>,
+    /// The PRs of an add under way, which has no file to read them from (owning).
+    own_prs: String,
 }
 
 /// A program's stdout with its trailing newlines cut, as `$(...)` reads it, and its exit: 127 when
@@ -383,7 +386,14 @@ impl<'a> Eval<'a> {
             now: clock::now(),
             rbw_cached: false,
             taken: None,
+            own_prs: String::new(),
         }
+    }
+
+    /// The add under way works these PRs (its --pr, and those its headline lands), so a review of one never holds it (unmerged_review).
+    pub fn owning(mut self, prs: &str) -> Self {
+        self.own_prs = prs.to_string();
+        self
     }
 
     /// The rbw listing is read once per pr_ttl seconds a host, not once per evaluation: a listing
@@ -476,6 +486,13 @@ impl<'a> Eval<'a> {
         if !self.active_of(slug).is_empty() {
             return String::new();
         }
+        self.done_of(slug)
+            .and_then(|f| store::header(&f, "status"))
+            .unwrap_or_default()
+    }
+
+    /// The latest done file of `slug`; the done dirs are listed once per evaluation.
+    fn done_of(&mut self, slug: &str) -> Option<PathBuf> {
         let dir = &self.w.dir;
         let done = self.done.get_or_insert_with(|| {
             store::done_days(dir)
@@ -484,8 +501,39 @@ impl<'a> Eval<'a> {
                 .collect()
         });
         store::newest_done(Self::of_slug(done, slug))
-            .and_then(|f| store::header(&f, "status"))
-            .unwrap_or_default()
+    }
+
+    /// unmerged_review: when `slug` is a validate item, the PR it reviews and that PR's state, unless it
+    /// merged. A review closes ok on either verdict, so its close alone lets nothing after it start: a fail
+    /// leaves the PR open (ar-11105). None when `own` or `owning` lists the PR: its own work never waits on
+    /// its own merge.
+    pub(crate) fn unmerged_review(&mut self, slug: &str, own: &str) -> Option<(String, String)> {
+        let r = self.memo(&format!("review:{slug}"), |e| {
+            let live = e.active_of(slug).pop();
+            live.or_else(|| e.done_of(slug))
+                .map(|f| store::reviewed_pr(&f))
+                .unwrap_or_default()
+        });
+        let listed = |prs: &str| pr_list(prs).iter().any(|o| o.eq_ignore_ascii_case(&r));
+        if r.is_empty() || listed(own) || listed(&self.own_prs) {
+            return None;
+        }
+        let st = self.memo(&format!("pr:{r}"), |e| e.pr_state(&r));
+        (st != "MERGED").then_some((r, st))
+    }
+
+    /// The first `after:` slug of the item at `file` that is a review closed ok whose PR closed unmerged, and
+    /// that PR: the hold after_hold calls dead.
+    pub(crate) fn dead_review(&mut self, file: &Path) -> Option<(String, String)> {
+        let own = owners::own_refs(file);
+        let after = store::field(file, "after");
+        after.split_whitespace().find_map(|s| {
+            if self.after_status(s) != "ok" {
+                return None;
+            }
+            let (r, st) = self.unmerged_review(s, &own)?;
+            (st == "CLOSED").then(|| (s.to_string(), r))
+        })
     }
 
     fn pr_open(&mut self, r: &str) -> bool {
@@ -756,24 +804,40 @@ impl<'a> Eval<'a> {
         }
         let mut h = Hold::default();
         let mut live: Vec<&str> = Vec::new();
+        let mut unmerged = String::new();
+        let own = owners::own_refs(Path::new(dep));
         for s in after.split_whitespace() {
-            match self.after_status(s).as_str() {
-                "ok" => {}
-                "" => live.push(s),
-                st => {
-                    h.dead = true;
-                    h.why = format!("after {s} closed {st}, dead: it never releases (queue {s} again, or set after= without it); who closed it and why: agent-queue show {s}");
-                    // The human's own work is theirs to drop: say so before a cleanup loop tries.
-                    if !file.is_empty() && human_work(&head(file, "from"), tags) {
-                        h.why.push_str("; a drop by hand takes --why and --ask <an ask naming it, answered cancel or drop>");
-                    }
-                    return h;
+            let dead = match self.after_status(s).as_str() {
+                "" => {
+                    live.push(s);
+                    continue;
                 }
+                "ok" => match self.unmerged_review(s, &own) {
+                    None => continue,
+                    Some((r, st)) if st == "CLOSED" => {
+                        format!("after {s} closed ok, but {r}, the PR it reviewed, closed unmerged, dead: it never releases; settle-after --all sends it back to its row")
+                    }
+                    Some((r, _)) => {
+                        // The words of a pr: tag's hold: a reader takes what follows "after " as live slugs.
+                        unmerged = format!("pr:{r} not merged, which {s} reviewed");
+                        continue;
+                    }
+                },
+                st => format!("after {s} closed {st}, dead: it never releases (queue {s} again, or set after= without it); who closed it and why: agent-queue show {s}"),
+            };
+            h.dead = true;
+            h.why = dead;
+            // The human's own work is theirs to drop: say so before a cleanup loop tries.
+            if !file.is_empty() && human_work(&head(file, "from"), tags) {
+                h.why.push_str("; a drop by hand takes --why and --ask <an ask naming it, answered cancel or drop>");
             }
+            return h;
         }
-        if !live.is_empty() {
-            h.why = format!("after {}", live.join(" "));
-        }
+        h.why = if live.is_empty() {
+            unmerged
+        } else {
+            format!("after {}", live.join(" "))
+        };
         h
     }
 
@@ -989,6 +1053,50 @@ mod tests {
             "{}",
             dead.why
         );
+    }
+
+    // ar-11105: a failed review closes its validate item ok with the PR still open.
+    #[test]
+    fn an_after_on_a_review_releases_only_once_the_reviewed_pr_merged() {
+        let s = Scratch::new("hold-review");
+        let w = world(&s);
+        let review = |slug: &str, head: &str| {
+            write(
+                &w.dir.join(format!("done/2026-12-01/1-1-{slug}.md")),
+                &format!("slug: {slug}\nstatus: ok\nverdict: fail\n{head}finished: 2026-12-01T00:00:00Z\n---\n"),
+            );
+        };
+        review("v7", "tags: validate\nreview_pr: o/r#7\n");
+        review("v8", "tags: validate\nreview_pr: o/r#8\n");
+        review("v0", "tags: validate\n");
+        review("plain", "review_pr: o/r#7\n");
+        write(&w.pr_cache.join("o_r_8"), "CLOSED\n");
+        item(&w, "running", "a", "");
+        let land = item(&w, "queued", "x", "title: land o/s#1 once o/r#7 merges\n");
+        let own = item(&w, "queued", "y", "open_pr: O/r#7\n");
+        let mut e = Eval::new(&w);
+        let h = e.hold("v7", "", &land, "", false);
+        assert_eq!(
+            (h.why.as_str(), h.dead),
+            ("pr:o/r#7 not merged, which v7 reviewed", false)
+        );
+        // A hand start (dep alone) and an add (neither) wait the same; a live slug is named first.
+        assert!(!e.hold("v7", "", "", &land, false).why.is_empty());
+        assert!(!e.hold("v7", "", "", "", false).why.is_empty());
+        assert_eq!(e.hold("v7 a", "", &land, "", false).why, "after a");
+        let dead = e.hold("v8", "", &land, "", false);
+        assert!(dead.dead && dead.why.contains("o/r#8"), "{}", dead.why);
+        // The PR's own worker, a review with no PR recorded and an item that is no review never wait on it.
+        assert_eq!(e.hold("v7", "", &own, "", false), Hold::default());
+        let lands = item(&w, "queued", "z", "title: land o/r#7 once reviewed\n");
+        assert_eq!(e.hold("v7", "", &lands, "", false), Hold::default());
+        let mut add = Eval::new(&w).owning("https://github.com/o/r/pull/7");
+        assert_eq!(add.hold("v7", "", "", "", false), Hold::default());
+        assert_eq!(e.hold("v0 plain", "", &land, "", false), Hold::default());
+        // The merge releases it.
+        write(&w.pr_cache.join("o_r_7"), "MERGED\n");
+        let mut e = Eval::new(&w);
+        assert_eq!(e.hold("v7", "", &land, "", false), Hold::default());
     }
 
     // ar-10219: an item that takes a board row waits on that row's gates, as promote holds the row.

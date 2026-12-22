@@ -121,6 +121,17 @@ pub fn latest_done_of(dir: &Path, slug: &str, sid: &str) -> Option<PathBuf> {
     )
 }
 
+/// The PR the validate item in file `f` reviews (its `review_pr:`); empty for any other item, and for a
+/// review filed with no PR recorded. Its close says the review ended, never that the PR merged.
+pub fn reviewed_pr(f: &Path) -> String {
+    let validate = field(f, "tags").split_whitespace().any(|t| t == "validate");
+    if validate {
+        field(f, "review_pr")
+    } else {
+        String::new()
+    }
+}
+
 /// The `status:` of the most recently finished item with this slug.
 pub fn done_status(dir: &Path, slug: &str) -> Option<String> {
     header(&latest_done(dir, slug)?, "status")

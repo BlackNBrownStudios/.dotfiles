@@ -195,7 +195,7 @@ pub fn land_step(
 /// `<owner>/<repo>#<n>` or forge URL on `line`. None when the title is not the word land, or `line`
 /// has a bare `#7`, which names no repo. owners.rs `lands_pr` reads it for every owner check (the
 /// shell asks `owner-check --land-steps`), and `fleet-bench prs` here, so a land step owns its PR there
-/// as dispatch counts it.
+/// as dispatch counts it, but for one queued behind a review of a PR it only waits for (`Item::awaits`).
 pub fn land_step_refs(title: &str, line: &str, pr: &str) -> Vec<String> {
     let word = title
         .strip_prefix("land")
@@ -219,6 +219,30 @@ pub fn land_step_refs(title: &str, line: &str, pr: &str) -> Vec<String> {
     let mut refs = pr_list(pr);
     refs.extend(found.iter().map(|&(a, z)| listed[a..z].to_string()));
     refs
+}
+
+/// The PRs a land headline lands, not those it only names: the refs right after the word land, past any
+/// "PR", "and" or "+" (`land o/r#1 and o/s#2 once o/t#3 merges` lands the first two). A review of one of
+/// these never holds the step (hold.rs unmerged_review), or it would wait on its own merge.
+pub fn land_objects(head: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    if land_step_refs(head, head, "").is_empty() {
+        return out;
+    }
+    let listed = pr_list(head).join(" ");
+    for w in listed.split(' ').skip(1) {
+        match repo_refs(w).first() {
+            Some(&(0, z)) => {
+                out.push(w[..z].to_string());
+                if z < w.len() {
+                    break;
+                }
+            }
+            _ if ["pr", "prs", "and", "+", "&"].contains(&w.to_ascii_lowercase().as_str()) => {}
+            _ => break,
+        }
+    }
+    out
 }
 
 /// The last `<key>=` value of an agentctl conf, its quotes dropped (`sed -n 's/^K=//p' | tail -1 |
@@ -599,6 +623,28 @@ mod tests {
         );
         assert!(land_step_refs("landing o/r#1", "landing o/r#1", "").is_empty());
         assert!(land_step_refs("land #7 o/r#1", "land #7 o/r#1", "").is_empty());
+    }
+
+    #[test]
+    fn land_objects_are_the_prs_landed_and_not_those_waited_for() {
+        let at = |h: &str| land_objects(h).join(" ");
+        assert_eq!(at("Land PR o/r#1 (branch b) once o/s#2 merges"), "o/r#1");
+        assert_eq!(
+            at("land: https://h/o/r/pull/1, o/s#2 and o/t#3 after o/u#4"),
+            "o/r#1 o/s#2 o/t#3"
+        );
+        assert_eq!(at("land o/r#1: o/s#2 merges first"), "o/r#1");
+        assert_eq!(at("land o/r#12"), "o/r#12");
+        // NEGATIVE CONTROLS: a PR named after other words, a bare number and no land step.
+        for h in [
+            "land the private half once o/r#1 merges",
+            "land #7 o/r#1",
+            "landing o/r#1",
+            "land",
+            "",
+        ] {
+            assert_eq!(at(h), "", "{h}");
+        }
     }
 
     #[test]

@@ -63,7 +63,7 @@ use super::addops::map;
 use super::addsteps::weight_of;
 use super::cli::{hold_world, EX_NO};
 use super::hold::{self, Eval};
-use super::owners::skip_unslugged;
+use super::owners::{self, skip_unslugged};
 use super::store::{self, ACTIVE};
 use crate::call::Call;
 use crate::clock;
@@ -230,12 +230,14 @@ fn comment(l: &str) -> Option<Value> {
 }
 
 /// What an item's object takes from outside its file: the hold of a queued item and the open PR a
-/// validate item is stacked on (hold-for), a weight for an item with no weight line (weight_of), and
+/// validate item is stacked on (hold-for), the PRs a queued land step waits for the merge of
+/// (owners.rs `awaits`), a weight for an item with no weight line (weight_of), and
 /// the latest finish of its `after:` items.
 #[derive(Default)]
 struct Side {
     hold: String,
     stack: String,
+    awaits: String,
     weight: String,
     afin: String,
 }
@@ -244,6 +246,7 @@ impl Side {
     fn any(&self) -> bool {
         !(self.hold.is_empty()
             && self.stack.is_empty()
+            && self.awaits.is_empty()
             && self.weight.is_empty()
             && self.afin.is_empty())
     }
@@ -356,6 +359,9 @@ fn item(r: &Read1, x: Option<&Side>) -> Value {
         }
         if !x.stack.is_empty() {
             o.put("stacked_on", Value::Str(x.stack.clone()));
+        }
+        if !x.awaits.is_empty() {
+            o.put("awaits", Value::Str(x.awaits.clone()));
         }
     }
     derive(&mut o, x.map_or("", |x| x.afin.as_str()));
@@ -605,6 +611,22 @@ fn weight_for(reg: Option<&Registry>, r: &Read1) -> String {
     weight_of(reg, r.first("project"), r.first("mode"), r.first("phases")).into()
 }
 
+/// The PRs a queued record waits for the merge of, space-separated (owners.rs `awaits`), so a reader of the
+/// JSON drops them from what it owns as `owner-check` does.
+fn awaits_of(r: &Read1, dir: &str, after: &str) -> String {
+    let f = |k: &str| r.first(k).to_string();
+    let it = owners::Item {
+        state: "queued".into(),
+        after: after.into(),
+        title: f("title"),
+        pr: f("pr"),
+        open_pr: f("open_pr"),
+        task: r.task.clone(),
+        ..owners::Item::default()
+    };
+    owners::awaits(Path::new(dir), &it).join(" ")
+}
+
 /// An active record's derived side: its hold and stack when queued, its weight when it names
 /// none, and the finish of what it waits on. A file outside the index reads no after or tags.
 fn active_side(
@@ -624,6 +646,7 @@ fn active_side(
     if let Some(e) = eval.filter(|_| r.file.contains("/queued/")) {
         let h = e.hold(after, tags, &r.file, "", false);
         (x.hold, x.stack) = (h.why, h.stack);
+        x.awaits = awaits_of(r, dir, after);
     }
     if indexed && r.first("weight").is_empty() {
         x.weight = weight_for(reg, r);
@@ -824,6 +847,7 @@ pub(super) fn one_value(
             .cache_rbw()
             .hold(r.first("after"), r.first("tags"), f, "", false);
         (x.hold, x.stack) = (h.why, h.stack);
+        x.awaits = awaits_of(&r, dir, after);
     }
     Ok(Some(item(&r, x.any().then_some(&x))))
 }
@@ -958,6 +982,27 @@ mod tests {
         assert!(item(&r, None).get("hold").is_none());
         let r = rec("queued", &[("slug", "a")], "t\n## Blockedness");
         assert!(item(&r, None).get("hold").is_none());
+    }
+
+    #[test]
+    fn a_queued_land_step_names_the_prs_it_awaits() {
+        let s = crate::test_util::Scratch::new("items-awaits");
+        crate::test_util::write(
+            &s.0.join("done/2026-12-01/1-v.md"),
+            "slug: v\ntags: validate\nreview_pr: o/r#7\nstatus: ok\n---\nt\n",
+        );
+        let dir = s.0.display().to_string();
+        let of = |title: &str| {
+            let r = rec("queued", &[("slug", "a"), ("title", title)], "t");
+            let x = Side {
+                awaits: awaits_of(&r, &dir, "v"),
+                ..Side::default()
+            };
+            opt(&item(&r, x.any().then_some(&x)), "awaits")
+        };
+        assert_eq!(of("land o/s#1 once o/r#7 merges").as_deref(), Some("o/r#7"));
+        assert_eq!(of("land o/r#7"), None, "its own PR");
+        assert_eq!(of("fix o/r#7"), None, "no land step");
     }
 
     #[test]

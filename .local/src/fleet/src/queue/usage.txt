@@ -24,6 +24,7 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       --after outbox/<slug> waits on a follow-up still in the outbox (its #from/<slug>): the add is filed as its row gated #outbox/<slug>, which outbox-filed swaps for #after/<its row>.
       A queue item's session adding a task that says land, from an item with a PR recorded, with no --after is gated on that item's own live `after:` blockers (src/queue/addsteps.rs landing_after).
       An --after holds until that slug closed ok, open PR or not, a plan phase's too: it waits for its dependency to merge and never builds on its unmerged PR (src/queue/hold.rs after_hold; ar-4537, ar-10426). A dependency closed unmerged is a dead hold.
+      A validate item closes ok on either verdict, so an --after on one holds until the PR it reviewed merges, and its row goes back gated #pr/ on that PR; an item whose own work is that PR (--pr, open_pr:, or a headline "land <that PR> ...") waits on the close alone (hold.rs unmerged_review; ar-11105).
       A validate item's --pr is the PR it reviews (review_pr:): it stacks on that PR alone (the evaluator's HOLD_STACK, `stacked_on` in list --json), while it is open, its author live or closed ok, and dispatch cuts it in that PR's repo, since it lands that PR; never on its author's other PRs, so with that PR unread or closed it waits on its author.
       One owner per piece of work (the owners op, fleet src/queue/owners.rs): an add is refused, naming the live item, when it names a cause: tag, a --row, a --pr
       (the PR the item works, recorded as its pr:) or a plan phase (a first line "P4 of <plan>") another active item already has; set refuses
@@ -96,8 +97,8 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       tries left (fleet src/queue/rowtries.rs), every item has a row and none is the human's work; else one ask for the chain
       (return or retry, drop), its id stamped as dead_ask: so no second one is filed, acted on once answered (its resume runs this
       with the id); a chain of validate items closes cancelled with no ask. --all: each failed slug a queued item's dead hold names (fleet-dispatch reap runs it), then each queued item
-      held on a closed ask (cancelled, missing, answered with another option: fleet src/queue/asks.rs dead), returned with the items after it to
-      its row carrying that #ask/ gate, which the board settles; a chain item with no row asks once instead (release, drop)
+      held on a closed ask (cancelled, missing, answered with another option: fleet src/queue/asks.rs dead) or after: a review whose PR closed
+      unmerged, returned with the items after it to its row carrying that #ask/ or #pr/ gate, which the board settles; a chain item with no row asks once instead (release, drop)
   phases-resolve --all   each queued add --plan item follows its plan lines as they read now: phases: where its lines
       sit, phase_keys: their words, and a queued item's after: the wait its first line's marker gives (its plan's other phases only;
       a P<N> label finds a line whose words changed; an after: set by hand stays). show and the move to running do the same for one item; fleet-dispatch reap runs --all
