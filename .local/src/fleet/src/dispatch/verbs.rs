@@ -16,13 +16,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 pub const VERBS: &[(&str, Verb)] = &[
-    ("verdicts", |_| {
-        lines(latest(None).and_then(|r| Ok(reads::verdict_lines(&r, &plan_rules()?))))
-    }),
+    ("verdicts", |_| lines(verdicts())),
     ("report", |_| {
         lines(latest(None).and_then(|r| Ok(reads::report_lines(&r, &sig()?))))
     }),
     ("item-tier", item_tier),
+    ("record", crate::dispatch::record::verb),
     ("stopped", stopped),
     ("adopt-prs", crate::dispatch::adopt::verb),
     ("validate", crate::dispatch::validate::verb),
@@ -59,6 +58,18 @@ fn plan_rules() -> Result<String, i32> {
         say("fleet-dispatch", &e);
         EX_CONFIG
     })
+}
+
+/// `verdicts`: each row's latest verdict as a compact JSON line (reads::verdict_lines).
+pub fn verdicts() -> Result<Vec<String>, i32> {
+    Ok(reads::verdict_lines(&latest(None)?, &plan_rules()?))
+}
+
+/// The bash entry of the checkout this binary runs from, for the verbs still bash: a tool of this
+/// crate runs one through it, never through whatever `fleet-dispatch` its PATH names.
+pub fn bash_entry() -> Result<PathBuf, String> {
+    let exe = crate::front::own_exe().map_err(|e| e.to_string())?;
+    Ok(crate::front::bash_dir(&exe, "fleet-dispatch")?.join("fleet-dispatch"))
 }
 
 /// `latest_verdicts`: each row's latest verdict of `file` (none: the store's) as a JSON line;
@@ -156,18 +167,23 @@ fn item_tier(args: &[String]) -> i32 {
     0
 }
 
-fn stopped(args: &[String]) -> i32 {
-    let json = args.first().is_some_and(|a| a == "--json");
+/// What holds the whole dispatch, as `stopped` says it (`json`: its object); none while it runs.
+pub fn stopped_line(json: bool) -> Option<String> {
     let held = crate::proof::held(&crate::proof::Env::from_env(), "fleet-dispatch");
-    let mut rc = 0;
-    if let Some(line) = reads::stopped(
+    crate::stopped_line::stopped(
         held.as_deref(),
         crate::clock::now(),
         DISPATCH_STARVED_MIN,
         json,
-    ) {
+    )
+}
+
+fn stopped(args: &[String]) -> i32 {
+    let json = args.first().is_some_and(|a| a == "--json");
+    let line = stopped_line(json);
+    let rc = i32::from(line.is_some());
+    if let Some(line) = line {
         println!("{line}");
-        rc = 1;
     }
     if !json {
         let out: Vec<String> = stage_rows()
@@ -232,9 +248,7 @@ fn stage_held(stage: &str, res: Option<&str>) -> Option<String> {
             .stderr(Stdio::null()),
     );
     match out {
-        Ok(o) if o.status.success() => {
-            in_loop().then(|| format!("held: {res} since - by human.in_loop: human in loop"))
-        }
+        Ok(o) if o.status.success() => None,
         out => {
             let text = out.map(|o| {
                 String::from_utf8_lossy(&o.stdout)
@@ -249,58 +263,9 @@ fn stage_held(stage: &str, res: Option<&str>) -> Option<String> {
     }
 }
 
-/// stage-hold.sh `stage_in_loop`: whether `human.in_loop` is on; a setting that cannot be read is off,
-/// said on stderr. `$STAGE_SETTINGS_BIN get` stands for the settings layer in a test.
-fn in_loop() -> bool {
-    let read: Result<String, String> = match std::env::var("STAGE_SETTINGS_BIN")
-        .ok()
-        .filter(|b| !b.is_empty())
-    {
-        Some(bin) => crate::output(
-            Command::new(bin)
-                .args(["get", "human.in_loop"])
-                .stdin(Stdio::null()),
-        )
-        .map_err(|e| e.to_string())
-        .and_then(|o| {
-            let out = [o.stdout.as_slice(), o.stderr.as_slice()].concat();
-            seam_value(o.status.success(), String::from_utf8_lossy(&out).trim())
-        }),
-        None => crate::front::settings().and_then(|s| s.get("human.in_loop")),
-    };
-    match read.as_ref().map(String::as_str).map_err(String::as_str) {
-        Ok("on") => true,
-        Ok("off") => false,
-        Ok(other) | Err(other) => {
-            let last = other.lines().last().unwrap_or("");
-            let cut: String = last.chars().take(200).collect();
-            eprintln!("stage_held: human.in_loop cannot be read ({cut}), so it reads as off");
-            false
-        }
-    }
-}
-
-/// The test seam's answer as stage_in_loop reads it: an exit 0 is `on` or off with nothing to say,
-/// any other exit is a setting that cannot be read.
-fn seam_value(ok: bool, text: &str) -> Result<String, String> {
-    match ok {
-        true if text == "on" => Ok("on".to_string()),
-        true => Ok("off".to_string()),
-        false => Err(text.to_string()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_settings_bin_that_exits_0_is_on_or_quietly_off_and_a_failed_one_is_a_fault() {
-        assert_eq!(seam_value(true, "on"), Ok("on".to_string()));
-        assert_eq!(seam_value(true, "maybe"), Ok("off".to_string()));
-        // NEGATIVE CONTROL: a failed read stays a fault, which in_loop says on stderr
-        assert_eq!(seam_value(false, "on"), Err("on".to_string()));
-    }
 
     #[test]
     fn a_stage_with_no_hold_in_the_registry_reads_as_held_with_why() {

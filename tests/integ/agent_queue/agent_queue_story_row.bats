@@ -298,7 +298,7 @@ notes --profile work ptask level run lv-8'
   [ "$(field "$(item running owned)" row)" = level:lv-2 ]
   run grep -c ' ptask ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
-  # agent-land and credit-backfill write the row's state themselves before they record it.
+  # agent-land writes the row's state itself before it records it.
   "$AQ" add --project level --from canary --tags canary --running --slug plain "check(canary): plain" >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   "$AQ" set plain row=level:lv-8 owner=agent profile=bnb >/dev/null
@@ -1372,6 +1372,41 @@ gm_ids() { notes board --json --waiting | jq -r --arg s "$1" '[.[$s][]?.id] | jo
   grep -qxF '  goal: feat(menu): the settings page works' "$dir/README.md" || fail "the brief was lost: $(cat "$dir/README.md")"
   run "$AQ" held-tasks
   assert_success
+}
+
+# 2026-12-20 (ar-10764): ar-10666's gate closed at 07:11Z and the pass that moves such a row to Tasks ran at 07:17Z;
+# between them promote --row read Tasks alone and said "not on the agent-runtime agent board".
+@test "end to end: promote --row finds a plan phase's row in Waiting: its open gate refuses it by name, and once that row closes it is queued with its brief" {
+  real_notes_game
+  local fd=("$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile personal --agent --row)
+  printf '# M\n\n## Phases\n\n- [ ] P1 fix(menu): the back button\n- [ ] P2 feat(menu): the settings page (after 1; needs the button)\n' >"$SANDBOX/menu.md"
+  run "$AQ" add --plan "$SANDBOX/menu.md" --project game --phase P1,P2 --repeat --from shepherd
+  assert_success
+  assert_line 'held menu-p2 -> game:gm-2 (#after/gm-1)'
+  assert_equal "$(gm_ids waiting)" gm-2
+
+  # NEGATIVE CONTROL: gm-1 is open, so the row is refused for its gate, queues nothing and stays where it is.
+  run "${fd[@]}" gm-2
+  assert_failure
+  assert_output --partial 'gm-2 waits on after gm-1 (open)'
+  assert_equal "$(gm_ids waiting)" gm-2
+  [ -z "$(item queued gm-2 2>/dev/null)" ] || fail "a gated row was queued"
+
+  # gm-1 closes and no pass has run release-waiting: the row is still in Waiting, and its id finds it there.
+  notes --profile personal ptask game --owner agent "done" gm-1 --proof pr:o/r#42 >/dev/null
+  assert_equal "$(gm_ids waiting)" gm-2
+  run "${fd[@]}" gm-2
+  assert_success
+  assert_output --partial 'queued game: gm-2'
+  grep -q "^Phase 2 of the plan $SANDBOX/menu.md" "$(item queued gm-2)" || fail "the item has no brief: $(cat "$(item queued gm-2)")"
+  assert_equal "$(gm_ids waiting)" ''
+  [[ "$(gm_row 'settings page')" == '- [/] '* ]] || fail "gm-2 is not started on Tasks: $(cat "$dir/README.md")"
+  [[ "$(gm_row 'settings page')" != *'#after/'* ]] || fail "the cleared gate is still on the row: $(gm_row 'settings page')"
+
+  # NEGATIVE CONTROL: an id in neither section is still not on the board.
+  run "${fd[@]}" gm-99
+  assert_failure
+  assert_output --partial 'gm-99 is not on the game agent board'
 }
 
 @test "end to end: a held row written onto Tasks by hand fails held-tasks, naming its row and gate; cleared gates pass, an unread board is no pass" {

@@ -173,6 +173,7 @@ impl Env {
                 PathBuf::from,
             ),
             lib: lib.clone(),
+            prom: Box::new(agent_core::prom::q_within),
             now,
         };
         let rate_ttl = seconds("CLAUDE_ACCT_RATE_TTL", RATE_TTL).map_err(fail)?;
@@ -315,13 +316,26 @@ fn need(usage: &str) -> i32 {
     1
 }
 
+fn rows_json(rows: Vec<Value>) -> String {
+    Value::Arr(rows).to_pretty()
+}
+
+/// What `status --json` prints, for a reader in this crate; None having said why on stderr.
+pub fn status_json() -> Option<String> {
+    let local = crate::front::local()
+        .map_err(|e| eprintln!("claude-acct: {e}"))
+        .ok()?;
+    let env = Env::load(&local).ok()?;
+    env.rows(false, true, "").ok().map(rows_json)
+}
+
 /// `status [--json]`: one row a source and the fleet line under them; --json the rows as an array.
 fn status(env: &Env, json: bool) -> i32 {
     let Ok(rows) = env.rows(false, true, "") else {
         return 1;
     };
     if json {
-        line(&Value::Arr(rows).to_pretty());
+        line(&rows_json(rows));
         return 0;
     }
     match env.over() {
@@ -348,7 +362,7 @@ fn exit_of(s: std::process::ExitStatus) -> i32 {
 /// `body` written to a new temp file beside `dest` (`.<name>.<pid>.<ns>`) with `mode`, then renamed
 /// over it, so a reader never sees half. The file is made with `mode`, so it is never wider while
 /// it fills; the chmod after restores any bit the umask took.
-fn replace(dest: &Path, body: &[u8], mode: u32) -> std::io::Result<()> {
+pub(crate) fn replace(dest: &Path, body: &[u8], mode: u32) -> std::io::Result<()> {
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let dir = dest.parent().unwrap_or(Path::new("."));
     let name = dest.file_name().unwrap_or_default().to_string_lossy();
@@ -373,7 +387,7 @@ fn replace(dest: &Path, body: &[u8], mode: u32) -> std::io::Result<()> {
 /// The collector's directory as prom-textfile.sh's `prom_textfile_target` finds it with no dir
 /// given: PROM_TEXTFILE_DIR, else the first of PROM_TEXTFILE_DIRS (a PATH-style list) that exists,
 /// else the list's first; None when that is no directory, a machine with no collector.
-fn textfile_dir() -> Option<String> {
+pub(crate) fn textfile_dir() -> Option<String> {
     const DIRS: &str = "/var/lib/node_exporter/textfile:/var/lib/node-exporter-textfile";
     let dir = env_set("PROM_TEXTFILE_DIR").unwrap_or_else(|| {
         let list = env_set("PROM_TEXTFILE_DIRS").unwrap_or_else(|| DIRS.into());

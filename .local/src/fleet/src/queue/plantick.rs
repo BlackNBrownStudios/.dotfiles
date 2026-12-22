@@ -1,7 +1,8 @@
-//! `move <slug> done --status ok --tick`: the close ticks each plan box it landed. fleet-dispatch
-//! passes it when it closes an item on its merged PR or its report, where no agent-land runs to tick.
-//! What is due is what plan-drift would name for the item (planscan::landed_by), so the tick and that
-//! check cannot disagree. Why: a lander that died before its tick left the box open over merged work
+//! `move <slug> done --status ok` ticks each plan box the close landed, whoever closes: agent-land,
+//! fleet-dispatch or a session. What is due is what plan-drift would name for the item
+//! (planscan::landed_by), so the tick and that check cannot disagree. The close owns it because a
+//! closer that ticks in a step of its own can die before that step, or have the close reach another
+//! machine without the tick, and plan-drift reads the open box as a skipped one there
 //! (queue-plan-drift, ar-10505).
 
 use super::planscan::{self, Landed};

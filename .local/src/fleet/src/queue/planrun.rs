@@ -15,6 +15,7 @@ use super::plan::{self, Group};
 use super::planepic;
 use super::planfile;
 use super::planhold::{base, word_in};
+use super::planlost::Lost;
 use super::plantakes::{self, Rank, Waits};
 use super::story::Notes;
 use super::{addcheck, additem, addops, addsteps, gate, hold, planscan, store, takes, writers};
@@ -98,6 +99,10 @@ pub(super) struct Run<'a> {
     pub rowph: HashMap<String, String>,
     /// Started rows, `<project>:<id>`, by item slug.
     pub rowup: HashMap<String, String>,
+    /// The queued items and open rows of phases the plan no longer has, which this add drops.
+    pub lost: Vec<Lost>,
+    /// The items of such phases that an add with --phase leaves alone.
+    pub left: Vec<String>,
     pub landed: HashMap<String, String>,
     pub holder: HashMap<String, String>,
     pub unpicked: HashMap<String, String>,
@@ -157,6 +162,8 @@ impl<'a> Run<'a> {
             rowof: HashMap::new(),
             rowph: HashMap::new(),
             rowup: HashMap::new(),
+            lost: Vec::new(),
+            left: Vec::new(),
             landed: HashMap::new(),
             holder: HashMap::new(),
             unpicked: HashMap::new(),
@@ -178,7 +185,7 @@ impl<'a> Run<'a> {
     }
 
     /// live_owner: the slugs of the active items that own `value` (the session's own item not counted
-    /// when `me` is its slug).
+    /// when `me` is its slug). An item whose phase the plan lost (planlost.rs) holds no phase of the plan.
     pub(super) fn live_owner(&self, kind: &str, value: &str, me: &str) -> R<Vec<String>> {
         let items = owners::active_items(&self.s.dir);
         let q = Ask {
@@ -189,7 +196,12 @@ impl<'a> Run<'a> {
             ..Ask::default()
         };
         owners::owners(&items, &q)
-            .map(|v| v.iter().map(|i| i.slug.clone()).collect())
+            .map(|v| {
+                v.iter()
+                    .map(|i| i.slug.clone())
+                    .filter(|s| kind != "plan" || !self.holds_none(s))
+                    .collect()
+            })
             .map_err(addops::die)
     }
 
@@ -223,14 +235,9 @@ impl<'a> Run<'a> {
             },
             &planf,
         )?;
-        self.taken = self.live_owner(
-            "plan",
-            &planf,
-            &add::env("AGENT_QUEUE_ITEM").unwrap_or_default(),
-        )?;
         Self::say_subphases(&list, &planf);
         if gs.is_empty() {
-            return Err(Self::no_phases(&planf));
+            return Err(Self::no_phases(&list, &planf));
         }
         let name = if self.a.slug.is_empty() {
             base(&planf).trim_end_matches(".md").to_string()
@@ -328,9 +335,17 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// The exit for a plan with no unchecked phase.
-    fn no_phases(planf: &str) -> i32 {
-        let sup = if plans::superseded(planf) {
+    /// The exit for a plan with no unchecked phase. A checklist with every box settled is finished work
+    /// (EX_FINISHED): on a plain 1 dispatch would put the plan's row back and promote it every pass (ar-10505).
+    fn no_phases(list: &[plan::Phase], planf: &str) -> i32 {
+        let sup = plans::superseded(planf);
+        if !sup && !list.is_empty() && list.iter().all(|p| p.state != "open") {
+            eprintln!(
+                "agent-queue: every phase of {planf} already landed or is deferred (nothing was added)"
+            );
+            return addrun::EX_FINISHED;
+        }
+        let sup = if sup {
             " (the plan is superseded: its phases are another plan's)"
         } else {
             ""
@@ -828,6 +843,7 @@ impl<'a> Run<'a> {
     pub(super) fn run(&mut self) -> R<()> {
         self.load()?;
         self.scan()?;
+        self.drop_lost()?;
         self.narrow_rows()?;
         self.landed()?;
         self.queue()?;

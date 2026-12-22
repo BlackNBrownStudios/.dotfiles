@@ -430,13 +430,7 @@ fn the_cause_door_refuses_a_vouched_machine_origin_with_no_cause() {
         .cause_door(Some("fleet-bench"))
         .is_ok());
     // An origin whose rows another record owns passes while its admission row is active.
-    for owned in [
-        "agent-ask",
-        "project-stage-check",
-        "credit-backfill",
-        "comms",
-        "agent-land",
-    ] {
+    for owned in ["agent-ask", "project-stage-check", "comms", "agent-land"] {
         assert!(runner(owned).cause_door(Some(owned)).is_ok(), "{owned}");
     }
     // A person's --origin, a session's unvouched one and no --origin at all are no machine origin.

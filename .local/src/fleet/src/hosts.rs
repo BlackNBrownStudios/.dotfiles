@@ -18,21 +18,43 @@ use std::process::{Command, Stdio};
 use std::time::UNIX_EPOCH;
 use yaml_rust2::{Yaml, YamlLoader};
 
-/// This machine's fleet name: FLEET_HOST, else `uname -n` up to its first dot (fleet-hosts.sh). uname, not
-/// /proc, so the mac-mini (no /proc) names itself too.
-pub fn this_host() -> String {
-    if let Some(h) = std::env::var("FLEET_HOST").ok().filter(|h| !h.is_empty()) {
-        return h;
+extern "C" {
+    fn gethostname(name: *mut std::ffi::c_char, len: usize) -> i32;
+}
+
+/// The kernel's name for this machine, as `uname -n` prints it. gethostname(2), not /proc, so the mac-mini
+/// (no /proc) names itself too.
+pub fn host_name() -> String {
+    // mechanism: past the longest name the kernels give (64, 255 on macOS)
+    let mut buf = [0u8; 256];
+    // SAFETY: gethostname writes at most `buf.len()` bytes into the buffer we own.
+    if unsafe { gethostname(buf.as_mut_ptr().cast(), buf.len()) } != 0 {
+        return String::new();
     }
-    let out = crate::output(Command::new("uname").arg("-n").stderr(Stdio::null()))
-        .map(|o| o.stdout)
-        .unwrap_or_default();
-    String::from_utf8_lossy(&out)
-        .trim()
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .to_string()
+    let end = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
+    String::from_utf8_lossy(&buf[..end]).into_owned()
+}
+
+/// [`host_name`] up to its first dot, as `hostname -s` prints it.
+pub fn short_name() -> String {
+    let name = host_name();
+    name.split('.').next().unwrap_or_default().to_string()
+}
+
+/// This machine's fleet name: FLEET_HOST, else its short name (fleet-hosts.sh).
+pub fn this_host() -> String {
+    std::env::var("FLEET_HOST")
+        .ok()
+        .filter(|h| !h.is_empty())
+        .unwrap_or_else(short_name)
+}
+
+/// The fleet lease tool: FLEET_LEASE, else `fleet-lease`.
+pub fn lease_tool() -> String {
+    std::env::var("FLEET_LEASE")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "fleet-lease".into())
 }
 
 /// The roster's times: a fetch's deadline, how stale the roster may get, and how soon a failed fetch
@@ -559,20 +581,47 @@ pub fn list(cfg: &Cfg, group: &str) -> Vec<Value> {
     text(cfg).map_or_else(Vec::new, |t| hosts_of(&t, group))
 }
 
-/// The names on the roster but this machine's (fleet-hosts.sh fleet_peers). A machine with no
-/// home-config has no peers; a roster that does not read is an error, so it is not taken for that.
-pub fn peers(cfg: &Cfg) -> Result<Vec<String>, String> {
+/// The fleet roster: the caller's FLEET_HOSTS_JSON (fleet-hosts.sh's once-per-shell copy, or a test's)
+/// when it holds one, else read now.
+pub fn roster() -> Vec<Value> {
+    match std::env::var("FLEET_HOSTS_JSON") {
+        Ok(text) => crate::json::values(&text),
+        Err(_) => {
+            let cfg = Cfg::from_env();
+            list(&cfg, &cfg.group)
+        }
+    }
+}
+
+/// `fleet-host-run`, the one ssh path to a worker: the checkout's own, else the one on PATH.
+pub fn host_run() -> String {
+    crate::front::local()
+        .map(|l| l.join("bin/fleet-host-run").display().to_string())
+        .unwrap_or_else(|_| "fleet-host-run".to_string())
+}
+
+/// Every host of the worker group, or why the roster does not read; none on a machine with no
+/// home-config.
+pub fn rows(cfg: &Cfg) -> Result<Vec<Value>, String> {
     let Some(t) = text(cfg) else {
         if cfg.inventory.is_none() && inventory_repo().is_none() {
             return Ok(Vec::new());
         }
         return Err("the fleet roster does not read".to_string());
     };
-    let me = this_host();
-    let names = parse(&t, &cfg.group)?
-        .into_iter()
-        .map(|h| h.at("name").text());
-    Ok(names.filter(|n| *n != me).collect())
+    parse(&t, &cfg.group)
+}
+
+/// The names of `rows` but `me`'s.
+pub fn but(rows: &[Value], me: &str) -> Vec<String> {
+    let names = rows.iter().map(|h| h.at("name").text());
+    names.filter(|n| n != me).collect()
+}
+
+/// The names on the roster but this machine's (fleet-hosts.sh fleet_peers). A machine with no
+/// home-config has no peers; a roster that does not read is an error, so it is not taken for that.
+pub fn peers(cfg: &Cfg) -> Result<Vec<String>, String> {
+    Ok(but(&rows(cfg)?, &this_host()))
 }
 
 /// Every inventory host, in any group, that sets agent_cpus: the cpuset its agent units run on.
@@ -757,17 +806,13 @@ mod tests {
     use super::*;
     use crate::test_util::Scratch;
 
-    /// With FLEET_HOST unset the name comes from `uname -n`, which the mac-mini has and /proc it lacks.
     #[test]
-    fn this_host_is_uname_up_to_its_first_dot() {
-        if std::env::var("FLEET_HOST").is_ok_and(|h| !h.is_empty()) {
-            return;
-        }
+    fn host_name_is_what_uname_prints() {
         let out = crate::output(Command::new("uname").arg("-n")).unwrap();
         let name = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        let short = name.split('.').next().unwrap();
-        assert!(!short.is_empty());
-        assert_eq!(this_host(), short);
+        assert!(!name.is_empty());
+        assert_eq!(host_name(), name);
+        assert_eq!(short_name(), name.split('.').next().unwrap());
     }
 
     const INV: &str = r#"

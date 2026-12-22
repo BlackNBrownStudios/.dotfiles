@@ -7,8 +7,8 @@ use super::accounts::env_set;
 use super::core;
 use crate::ere::Ere;
 use crate::json::{self, Value};
+use crate::queue;
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 /// A claude's state: working, or idle (waiting on its human, or silent past the active window).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -172,14 +172,12 @@ pub fn source_counts(harnesses: Option<&Value>, running: &[String], pending: &[S
     )
 }
 
-/// The harness of each running queue item (`agent-queue list --json --state running`), claude
-/// when an item names none; none when the queue cannot be read.
+/// The harness of each running queue item (the queue's `list --state running`), claude
+/// when an item names none; none when the queue cannot be read. Kept per thread, as fleet-bench
+/// reads the accounts beside its other reads.
 pub fn running_agents() -> Vec<String> {
-    let Some(text) = super::accounts::stdout_of(
-        Command::new("agent-queue")
-            .args(["list", "--json", "--state", "running"])
-            .stderr(Stdio::null()),
-    ) else {
+    let args = ["list", "--json", "--state", "running"].map(String::from);
+    let Some(Ok(text)) = queue::hub::run(&args) else {
         return Vec::new();
     };
     let mut items = Vec::new();

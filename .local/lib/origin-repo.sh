@@ -3,7 +3,7 @@
 #
 # origin-repo.sh - the one parse of a checkout's origin URL into <owner>/<repo>, for every script
 # that asks gh (or a cache keyed by repo) about a checkout: agent-land, fleet-sessions,
-# credit-backfill, session-outcomes.sh, fleet-bench, fleet-dispatch and tmux/worktree.sh. Pinned by
+# session-outcomes.sh, fleet-bench, fleet-dispatch and tmux/worktree.sh. Pinned by
 # tests/unit/origin_repo.bats.
 # And the one test of which forge is a checkout's canonical one (fleet-dispatch, fleet-bench),
 # and the one way a headless runner reaches a GitHub origin (github_over_https) or a worker a Forgejo
@@ -13,7 +13,6 @@
 # The forge rules (forge_*, so_forgejo_hosts, so_forge_remote) are one-line calls of
 # fleet-forge (fleet_forge), found beside this file, so they answer only where it is sourced from disk,
 # never from text sent to a worker.
-# And the one rule for where a moved GitHub repo lives now, repo_moved (fleet-bench, session-outcomes).
 # And the one reader of a checkout's place in its repo: main_checkout (its main checkout, the same
 # from a linked worktree) and is_linked_checkout (whether it is a linked worktree). tmux/worktree.sh
 # (wt_main_repo, wt_is_linked), tmux/worlds.sh, agent-ask, dotfiles-autopull, fleet-bench,
@@ -97,7 +96,7 @@ origin_on_github() {
 
 # store_name <host> <owner/repo> -> the PR store's key of a repo (`schedules-sync repos`): owner/repo on
 # GitHub (host_is_github), host/owner/repo anywhere else. The one host rule: git-release.sh,
-# credit-backfill, fleet-sessions and agent-land all build the key through it. A Forgejo host that is
+# fleet-sessions and agent-land all build the key through it. A Forgejo host that is
 # an alias of the store's is mapped by so_store_key (session-outcomes.sh), the caller's step.
 store_name() { if host_is_github "$1"; then printf '%s\n' "$2"; else printf '%s/%s\n' "${1,,}" "$2"; fi; }
 
@@ -134,12 +133,6 @@ fleet_forge() (
 # unbuilt). A tool that steers by many forge answers checks it once first (fleet-dispatch, the canary
 # matrix), so an unbuilt client stops the tool rather than reading as "not Forgejo".
 forge_ready() { fleet_forge hosts >/dev/null; }
-
-# repo_moved <owner/repo> [listed] -> the slug GitHub answers now for a repo that moved (renamed or
-# transferred); rc 1 when it did not move (or GitHub has no such repo), rc 2 when GitHub cannot be
-# read and no kept move answers. [listed] is a JSON array of lowercased slugs that ends the walk. The
-# one move rule, its cache and its readers: .local/src/fleet/src/moved.rs.
-repo_moved() { fleet_forge moved "$@"; }
 
 # forge_marked <checkout> -- exit 0 when the checkout commits the mirror workflow, the marker that
 # says Forgejo is the repo's canonical forge (home-config), whether or not failover is on: in its

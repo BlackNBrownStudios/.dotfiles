@@ -56,7 +56,7 @@ GIT_RELEASE_LIB="$REPO_ROOT/.local/lib/git-release.sh"
 MD_SPLICE_LIB="$REPO_ROOT/.local/lib/md-splice.sh"
 # The chain event writer agent-queue, fleet-dispatch and agent-land share, same reason again.
 CHAIN_EVENT_LIB="$REPO_ROOT/.local/lib/chain-event.sh"
-# The plan checklist and `epic:` reader agent-queue, credit-backfill and fleet-sessions share, same reason again.
+# The plan checklist and `epic:` reader agent-queue and fleet-sessions share, same reason again.
 PLAN_PHASES_LIB="$REPO_ROOT/.local/lib/plan-phases.sh"
 # The fleet worker roster wt and fleet-dispatch share. No suite reads the real roster: a test
 # that wants workers writes its own inventory and points FLEET_INVENTORY at it.
@@ -152,7 +152,7 @@ sandbox_tool_files() {
   # tier3 section, its `on` and its class mix (the defaults of the classes.* settings, so `settings --json` reads them) alone,
   # so the idle_pool knob stays off unless a test turns it on.
   export DISPATCH_CLASSES="$SANDBOX/classes.json"
-  jq '{tier3, on, window_days, starve_days, classes}' "$REPO_ROOT/.config/fleet-dispatch/classes.json" >"$DISPATCH_CLASSES"
+  jq '{tier3, on, window_days, classes}' "$REPO_ROOT/.config/fleet-dispatch/classes.json" >"$DISPATCH_CLASSES"
   # agentctl reads the lanes a conf's LANE= may name from lanes.tsv (private, so absent in CI).
   export AGENTCTL_LANES_FILE="$SANDBOX/lanes.tsv"
   cp "$TESTS_DIR/fixtures/lanes.tsv" "$AGENTCTL_LANES_FILE"
@@ -449,13 +449,6 @@ inbox-triage INBOX_TRIAGE_MAX 40
 inbox-triage INBOX_VAGUE_ASK_DAYS 3
 shepherd FLEET_SHEPHERD_GHOST_CANCEL 0
 shepherd FLEET_SHEPHERD_DEBOUNCE_MIN 60
-shepherd FLEET_SHEPHERD_UNHANDLED_MIN 60
-shepherd FLEET_SHEPHERD_NUDGE_GAP_MIN 60
-shepherd FLEET_SHEPHERD_STUCK_MIN 60
-shepherd FLEET_SHEPHERD_BUDGET_S 12
-shepherd FLEET_SHEPHERD_BUDGET_M 25
-shepherd FLEET_SHEPHERD_BUDGET_L 50
-shepherd FLEET_SHEPHERD_BUDGET_USD 25
 SEED
 }
 

@@ -11,7 +11,7 @@
 //! - `fj-send -- METHOD PATH JSON`: one authed write to the PR's Forgejo repo.
 //! - `pr-view -- FIELDS JQ`: `gh pr view --json FIELDS -q JQ`; on Forgejo the API's PR in gh's field
 //!   names (agent-core `forge::api::Pr`, the shape fleet-forge's pr prints too), so one query reads
-//!   both; a PR the forge lost exits 3, as fleet-forge's pr does.
+//!   both (`read_query`); a PR the forge lost exits 3, as fleet-forge's pr does.
 //! - `pr-edit-body`: stdin (after the token line) becomes the PR body.
 //! - `pr-files`: the PR's changed paths on Forgejo, one a line, a rename's old path too (GitHub stays
 //!   so_gh_pr_files, which reads a diff too big for GitHub from the checkout).
@@ -41,7 +41,7 @@
 //!   an unread rule falls back to BASE's own branch read: its enable_status_check gives required, and
 //!   strict is no, since Forgejo's merge itself refuses a head block_on_outdated_branch finds behind.
 //! - The mirror is a project-map key of its own (a tracker's forgejo_mirror on forges.forgejo), since a
-//!   tracker's forgejo slug marks the repo Forgejo-canonical (so_mapped_repos).
+//!   tracker's forgejo slug marks the repo Forgejo-canonical (session_outcomes `mapped`).
 //! - After a GitHub merge the mirror is asked to sync, so a job that reads it sees the merge now, not
 //!   at its next pull, up to 10 minutes on: the private repo's queue-doc reads public main there
 //!   (.dotfiles-private#358 after #5320, ar-8672). The POST only queues the pull, so the mirror is read
@@ -50,6 +50,7 @@
 
 use std::io::Write;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use agent_core::forge::api::{self, Client, Fail, Net};
 use agent_core::forge::remote::{self, Hosts, NotForgejo};
@@ -106,7 +107,7 @@ impl Pr {
     }
 
     /// `OWNER/REPO` of `--pr-ref` (bash's `${pr_ref%#*}`).
-    fn owner_repo(&self) -> &str {
+    pub(super) fn owner_repo(&self) -> &str {
         self.pr_ref
             .rsplit_once('#')
             .map_or(&self.pr_ref, |(r, _)| r)
@@ -285,34 +286,63 @@ fn fj_pr<N: Net>(cl: &mut Client<N>, fj: &str, n: &str) -> Result<String, Fail> 
     api::json_line(&pr.with_branch())
 }
 
-/// pr-view on Forgejo: the PR shaped as gh's, through `jq -r JQ`.
+/// What QUERY, one of the bash's own to `gh pr view -q`, reads of a PR, as `jq -r` prints it: `.a.b` paths
+/// joined by ` + " " + ` (one that is no string through `(... | tostring)`), the labels' names, or
+/// `{a, b} | tojson`. None for a query of any other shape.
+fn read_query(pr: &Value, query: &str) -> Option<String> {
+    if query == r#"[.labels[].name] | join(" ")"# {
+        let labels = pr.at("labels").items();
+        let names: Vec<String> = labels.iter().map(|l| l.at("name").text()).collect();
+        return Some(names.join(" "));
+    }
+    let word = |k: &str| !k.is_empty() && k.bytes().all(|b| b.is_ascii_alphanumeric());
+    let object = query
+        .strip_prefix('{')
+        .and_then(|q| q.strip_suffix("} | tojson"));
+    if let Some(keys) = object {
+        let keys: Vec<&str> = keys.split(", ").collect();
+        return keys
+            .iter()
+            .all(|k| word(k))
+            .then(|| pr.fields(&keys).to_json());
+    }
+    let terms: Vec<&str> = query.split(r#" + " " + "#).collect();
+    let mut out = Vec::new();
+    for term in &terms {
+        let shown = term
+            .strip_prefix('(')
+            .and_then(|t| t.strip_suffix(" | tostring)"));
+        let path: Vec<&str> = shown
+            .unwrap_or(term)
+            .strip_prefix('.')?
+            .split('.')
+            .collect();
+        if !path.iter().all(|k| word(k)) {
+            return None;
+        }
+        out.push(match pr.dig(&path) {
+            // jq adds null to a string as nothing
+            Value::Null if shown.is_none() && terms.len() > 1 => String::new(),
+            v => v.text(),
+        });
+    }
+    Some(out.join(" "))
+}
+
+/// pr-view on Forgejo: the PR shaped as gh's, read as QUERY asks.
 fn fj_view(pr: &Pr, query: &str) -> i32 {
     let raw = match client(&pr.fj).and_then(|mut cl| fj_pr(&mut cl, &pr.fj, &pr.n)) {
         Ok(raw) => raw,
         Err(f) if f.rc == 3 => return crate::forge::fail(f),
         Err(f) => return no(f),
     };
-    let mut jq = Command::new("jq");
-    jq.args(["-r", query])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped());
-    let out = crate::spawn(&mut jq).and_then(|mut child| {
-        if let Some(mut w) = child.stdin.take() {
-            w.write_all(raw.as_bytes())?;
+    match json::parse(&raw).and_then(|v| read_query(&v, query)) {
+        Some(text) => {
+            emit(text);
+            0
         }
-        child.wait_with_output()
-    });
-    match out {
-        Ok(o) => {
-            let _ = std::io::stdout().write_all(&o.stdout);
-            if o.status.success() {
-                0
-            } else {
-                NO_ANSWER
-            }
-        }
-        Err(e) => {
-            eprintln!("jq: {e}");
+        None => {
+            eprintln!("agent-land: pr-view reads no '{query}' on Forgejo");
             NO_ANSWER
         }
     }
@@ -631,14 +661,46 @@ fn detect() -> i32 {
     }
 }
 
+/// The PR's body on either forge (Forgejo reads the held token on stdin), else the last line of why not.
+pub(super) fn body_of(pr: &Pr) -> Result<String, String> {
+    let why = |text: &str| lastline(text.trim_end_matches('\n')).to_string();
+    if !pr.fj.is_empty() {
+        let raw = client(&pr.fj)
+            .and_then(|mut cl| fj_pr(&mut cl, &pr.fj, &pr.n))
+            .map_err(|f| why(&f.err))?;
+        return match json::parse(&raw).as_ref().map(|v| v.at("body")) {
+            Some(Value::Str(body)) => Ok(body.clone()),
+            Some(_) => Ok(String::new()),
+            None => Err(why(&raw)),
+        };
+    }
+    gh_text(&pr_args(pr, "view", &["--json", "body", "-q", ".body"]), pr)
+}
+
+/// `gh pr VERB <n>` on the landing's repo, then TAIL.
+pub(super) fn pr_args(pr: &Pr, verb: &str, tail: &[&str]) -> Vec<String> {
+    let mut a = strs(&["pr", verb, &pr.n]);
+    a.extend(pr.r());
+    a.extend(strs(tail));
+    a
+}
+
+/// gh's stdout without the trailing newlines, else the last line it printed.
+pub(super) fn gh_text(a: &[String], pr: &Pr) -> Result<String, String> {
+    match gh(a, None, pr) {
+        Ok(out) => Ok(String::from_utf8_lossy(&out)
+            .trim_end_matches('\n')
+            .to_string()),
+        Err(f) => Err(lastline(f.text().trim_end_matches('\n')).to_string()),
+    }
+}
+
 /// pr-view FIELDS QUERY.
 fn view(pr: &Pr, fields: &str, query: &str) -> i32 {
     if !pr.fj.is_empty() {
         return fj_view(pr, query);
     }
-    let mut a = strs(&["pr", "view", &pr.n]);
-    a.extend(pr.r());
-    a.extend(strs(&["--json", fields, "-q", query]));
+    let a = pr_args(pr, "view", &["--json", fields, "-q", query]);
     gh_out(&a, None, pr, true)
 }
 
@@ -648,9 +710,7 @@ fn edit_body(c: &Call, pr: &Pr) -> Result<i32, String> {
     let token = crate::forge::held_token();
     let body = c.stdin_bytes()?;
     if pr.fj.is_empty() {
-        let mut a = strs(&["pr", "edit", &pr.n]);
-        a.extend(pr.r());
-        a.extend(strs(&["--body-file", "-"]));
+        let a = pr_args(pr, "edit", &["--body-file", "-"]);
         return Ok(gh_out(&a, Some(&body), pr, true));
     }
     let mut cl = match crate::forge::client_for(&pr.fj, &token) {
@@ -738,6 +798,17 @@ fn head_checks(pr: &Pr, sha: &str) -> i32 {
     }))
 }
 
+/// Wait `secs`: agent-land's one sleep. `AGENT_LAND_SLEEP` is a test's program run with them in its place, so a
+/// suite reads the waits and moves AGENT_LAND_CLOCK without spending them.
+pub(super) fn pause(secs: u64) {
+    match crate::var("AGENT_LAND_SLEEP") {
+        stand_in if stand_in.is_empty() => std::thread::sleep(Duration::from_secs(secs)),
+        stand_in => {
+            let _ = crate::status(Command::new(stand_in).arg(secs.to_string()));
+        }
+    }
+}
+
 /// mirror-sync REPO SHA BASE: wait for the tracker's mirror to hold the merge.
 fn mirror_sync(c: &Call, repo: &str, sha: &str, base: &str) -> Result<i32, String> {
     let Some(m) = mirror_of(repo) else {
@@ -746,11 +817,8 @@ fn mirror_sync(c: &Call, repo: &str, sha: &str, base: &str) -> Result<i32, Strin
     let tries: u32 = whole(c, "--tries")?;
     let poll: u64 = whole(c, "--poll")?;
     // Forgejo sends no event when a queued mirror pull ends, so the mirror is read again after
-    // a wait; the sleep binary, so the suite's fake sleep sees it.
-    let wait = |s: u64| {
-        let _ = crate::status(Command::new("sleep").arg(s.to_string()));
-    };
-    emit(sync(client(&m), &m, sha, base, (tries, poll), wait));
+    // a wait.
+    emit(sync(client(&m), &m, sha, base, (tries, poll), pause));
     Ok(0)
 }
 
@@ -853,6 +921,35 @@ mod tests {
         // and any other refusal stays the forge's own failure
         let f = fj_pr(&mut fake(vec![reply(22, "", "boom\n")]), "h/o/r", "9").unwrap_err();
         assert_eq!((f.rc, f.err.as_str()), (1, "boom\n"));
+    }
+
+    #[test]
+    fn a_query_the_bash_asks_reads_as_jq_read_it() {
+        let pr = v(
+            r#"{"state":"OPEN","headRefOid":"abc","isCrossRepository":true,"body":"a \"b\"\nc","mergedAt":null,"labels":[{"name":"x"},{"name":"y z"}],"mergeCommit":null}"#,
+        );
+        for (query, want) in [
+            (".state", Some("OPEN")),
+            (".body", Some("a \"b\"\nc")),
+            (".mergedAt", Some("null")),
+            (".mergeCommit.oid", Some("null")),
+            (r#"[.labels[].name] | join(" ")"#, Some("x y z")),
+            (
+                r#".state + " " + .headRefOid + " " + (.isCrossRepository | tostring) + " " + .mergedAt"#,
+                Some("OPEN abc true "),
+            ),
+            (
+                "{state, body, mergedAt} | tojson",
+                Some(r#"{"state":"OPEN","body":"a \"b\"\nc","mergedAt":null}"#),
+            ),
+            (".labels | length", None),
+            (".state // .body", None),
+            (".", None),
+            ("state", None),
+            ("{} | tojson", None),
+        ] {
+            assert_eq!(read_query(&pr, query).as_deref(), want, "{query}");
+        }
     }
 
     #[test]

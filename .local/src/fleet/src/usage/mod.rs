@@ -22,12 +22,14 @@
 pub mod backfill;
 pub mod changelog;
 mod check;
+mod command_words;
 pub mod export;
 pub mod langfuse;
 pub mod registry;
 pub mod requests;
 pub mod session;
 pub mod spend;
+pub mod tokens;
 pub mod transcript;
 
 use crate::front::Verb;
@@ -39,6 +41,7 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("rollup", registry::rollup_verb),
     ("changelog", changelog::run),
     ("backfill", backfill::run),
+    ("tokens", tokens::run),
     ("langfuse", langfuse::run),
     ("spend", spend::run),
     ("export", export::run),

@@ -69,7 +69,7 @@ set -euo pipefail
 
 : "${FLEET_LEASE_MIN_READY:=2}"   # lease-ready peers the fleet keeps, so one loss leaves a machine to pin to (N+1)
 : "${FLEET_READY_REFRESH_S:=1800}"   # publish rewrites an unchanged record after this long: its `at` is the peer's liveness
-: "${FLEET_READY_STALE_S:=5400}"   # a record older than this (3 refreshes) is a peer that stopped publishing
+FLEET_READY_STALE_S=5400           # a record older than this (3 refreshes) is a peer that stopped publishing
 # An image peer's dotfiles is the image's snapshot, so it is as far behind as the image is old.
 # Renovate bumps home-config's fleet_agent_image pin weekly, to a build up to a day old, and the play applies it once that PR merges.
 # mechanism: the pin's cadence, a week, plus the build's day and two for the merge and the play

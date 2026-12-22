@@ -143,7 +143,7 @@ load 'common'
   assert_output --partial 'its item ar-9624 is running here'
 }
 
-@test "a green PR no one has touched past FLEET_GREEN_IDLE_MIN carries nothing: STALLED, so the shepherd nudges it" {
+@test "a green PR no one has touched past 4 hours carries nothing: STALLED, so the shepherd nudges it" {
   # 2026-12-15: 17 green PRs sat 2 days after agent-land died on the private forge's 403; their sessions read WORKING
   CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"
   local old fresh
@@ -166,8 +166,6 @@ load 'common'
     run item_open_prs "$q" "${s%%:*}"
     assert_output "o/r#${s#*:}"
   done
-  FLEET_GREEN_IDLE_MIN=600 run item_open_prs "$q" s1
-  assert_output 'o/r#1'
 }
 
 @test "a queued <slug>-close item held by its at: time carries the open item, so the session is not STALLED (ar-4582)" {
@@ -495,15 +493,16 @@ load 'common'
 
 @test "end to end: a failed agent-queue read is unreadable and keeps the rows' last cells, never 'no items' (ar-2839)" {
   clean_fixture
-  cp -P "$SANDBOX/bin/agent-queue" "$SANDBOX/agent-queue.ok"
   local doc="$XDG_STATE_HOME/fleet/state.json"
   # running here with nothing on the branch: STALLED by its item
   queue_item running lab:s1
   "$REPO_ROOT/.local/bin/fleet-sessions" tick
   [ "$(cut -f10 "$FLEET_SHEPHERD_DIR/watch.state")" = STALLED ]
   cp "$FLEET_SHEPHERD_DIR/watch.state" "$SANDBOX/state.ok"
-  # the lock busy past LOCK_WAIT: exit 1, nothing printed. Read as no items, the row would be CHAT.
-  printf '#!/usr/bin/env bash\necho "agent-queue: lock busy" >&2\nexit 1\n' > "$SANDBOX/bin/agent-queue"
+  # the lock busy past LOCK_WAIT: the read is refused. Read as no items, the row would be CHAT.
+  export AGENT_QUEUE_LOCK_WAIT=1
+  exec 9> "$AGENT_QUEUE_DIR/.lock"
+  flock 9
   run "$REPO_ROOT/.local/bin/fleet-sessions" tick
   assert_success
   [ "$(jq -c .unreadable "$doc")" = '["agent-queue"]' ]
@@ -516,7 +515,7 @@ load 'common'
 
   # NEGATIVE CONTROL: a good read that really has no item logs the move, names nothing unreadable,
   # and the same CHAT row closes now
-  cp -P "$SANDBOX/agent-queue.ok" "$SANDBOX/bin/agent-queue"
+  flock -u 9
   rm -r "$HOME/.agent/queue/running"
   run "$REPO_ROOT/.local/bin/fleet-sessions" tick
   assert_success

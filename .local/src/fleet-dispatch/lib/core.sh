@@ -240,8 +240,8 @@ load_kinds() {
   [ "$KINDS_LOADED" = 1 ] && return 0
   KINDS_LOADED=1
   [ -r "$DISPATCH_KINDS" ] || { say "no kind registry at $DISPATCH_KINDS: every kind ranks alike and dispatches"; return 0; }
-  # The file with each live kinds.<kind>.enabled setting laid over it (store kinds); fill and row-state read KIND_ON,
-  # so a kind turned off by hand moves its rows in the same pass. "-" stands for empty: read collapses empty tab fields.
+  # The file, the one home of each kind's switch (store kinds); fill and row-state read KIND_ON.
+  # "-" stands for empty: read collapses empty tab fields.
   doc=$(dispatch_store kinds --file "$DISPATCH_KINDS") || exit "$EX_CONFIG"
   # the cleanup column is store row-holds' own read (--kinds), so it goes unread here
   while IFS=$'\t' read -r k _ e on x _; do
@@ -295,7 +295,7 @@ row_kind() { row_kind_set "$1"; [ -z "$KIND" ] || printf '%s\n' "$KIND"; }
 row_area() { [ -z "$1" ] || printf '%s\n' "${1//$'\n'/ }" | notes row parse 2>/dev/null | awk -F'\t' '$2 != "" && $2 != "-" { print $2 }'; }
 
 # workers -> one line per worker in registry order: rank, name, max tier capped at the ceiling, only_tag,
-# lane, untagged, "-" for empty (walk.rs, with the live workers.<name>.max_tier settings laid over the file);
+# lane, untagged, "-" for empty (walk.rs);
 # `workers --reads <lane>` is 0 when an untagged worker reads that lane.
 workers() { dispatch_store workers --file "$DISPATCH_WORKERS" --ceiling "$UNATTENDED_TIER_CEILING" "$@"; }
 
@@ -417,15 +417,20 @@ rows() {
 }
 
 # row_line <profile> <project> <lane> <key> -> that row's raw line, nothing when it is not on the
-# board. The board is read whole first: piped into something that stops early, a large board dies
-# of SIGPIPE and pipefail reads the 141 as "not there". It reads every release, as fleet-triage's
+# board. awk reads the board whole: stopping early, a large board dies of SIGPIPE and pipefail reads
+# the 141 as "not there". It reads every release, as fleet-triage's
 # board_key_rows does: a row is found by its key wherever it is aimed. Read on the open release alone,
 # triage found a watch red's row aimed at v0.3.1 and promote refused it as "not on the board as given"
 # every pass, so store-sync-fresh sat 7h paged with no item (2026-12-01, ar-7282).
-row_line() {
-  local board
-  board=$(rows "$1" "$2" "$3" all)
-  K="$4" awk -F'\t' '$1 == ENVIRON["K"] { print substr($0, length($1) + 2); exit }' <<<"$board"
+row_line() { rows "$1" "$2" "$3" all | K="$4" awk -F'\t' '$1 == ENVIRON["K"] && !n++ { print substr($0, length($1) + 2) }'; }
+
+# start_line <profile> <project> <lane> <key> -> row_line, else the raw line of the open row with that id in the
+# sheet's `## Waiting`, which `ptask list` leaves out. A promote or start by id asks here, so the row's gates answer:
+# one still pending refuses by its name, and a clear one is not "not on the board" until the next pass moves the row
+# to Tasks (release-waiting; ar-10666 on 2026-12-20, ar-10764). `ptask start` moves it there itself.
+start_line() {
+  row_line "$@" | grep . || notes board --json --id "$4" 2>/dev/null |
+    feed_row "$2" "$4" "select(.section == \"waiting\" and .state == \"open\" and .owner == \"$3\") | .raw"
 }
 
 # harness_launcher <harness> -> the wrapper that runs it: its `launcher` in the map, else its own name.
@@ -706,7 +711,6 @@ main() {
     sprint-stalled) cmd_sprint_stalled ;;
     requested-stalled) cmd_requested_stalled ;; row-state) shift; cmd_row_state "$@" ;;   # one line: main() is at its shape-grow limit
     start) shift; cmd_start "$@" ;;
-    record) shift; cmd_record "$@" ;;
     restore) shift; cmd_restore "$@" ;;
     headroom) shift; cmd_headroom "$@" ;;
     trainee-pool) shift; cmd_trainee_pool "$@" ;;

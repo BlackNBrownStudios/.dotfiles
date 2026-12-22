@@ -15,23 +15,12 @@ pub const EX_GATED: i32 = 6; // mechanism: the exit contract agent-queue add's c
 /// The one line every add the board takes instead prints first.
 pub const BOARD_ONLY: &str = "agent-queue: only the board fills the queue: an agent or a script files a board row and dispatch pulls it (QUEUE.md \"Admission\")";
 
-/// The held-days window from its setting (AGENT_QUEUE_HELD_DAYS, else queue.AQ_HELD_DAYS): a whole
-/// number above 0. Err carries why, empty when the setting is unset.
-pub fn held_days(raw: &str) -> Result<i64, String> {
-    if raw.is_empty() {
-        return Err(String::new());
-    }
-    // A window whose seconds overflow is no window: since() could not subtract it.
-    let secs = |d: &i64| d.checked_mul(86_400).is_some();
-    match super::cli::whole(raw).and_then(|d| i64::try_from(d).ok()).filter(secs) {
-        Some(d) if !raw.starts_with('0') => Ok(d),
-        _ => Err(format!("agent-queue: the held-days window '{raw}' is not a whole number above 0 (AGENT_QUEUE_HELD_DAYS, else settings get queue.AQ_HELD_DAYS)")),
-    }
-}
+/// The days the admission log and its counts keep; the `_7d` keys of `admission --json` name it.
+pub const HELD_DAYS: i64 = 7; // mechanism: its JSON keys say 7d, so it was never a value to set
 
-/// The UTC start of the window the log and its counts keep: `days` before `now`.
-pub fn since(days: i64, now: i64) -> String {
-    clock::utc_z(now.saturating_sub(days * 86_400))
+/// The UTC start of the window the log and its counts keep: `HELD_DAYS` before `now`.
+pub fn since(now: i64) -> String {
+    clock::utc_z(now.saturating_sub(HELD_DAYS * 86_400))
 }
 
 /// Each log line that parses, with its record.
@@ -90,17 +79,11 @@ pub fn counts(log: &str, since: &str) -> (usize, usize) {
 }
 
 /// The `admission` verb's line, or its JSON.
-pub fn admission_line(
-    runnable: u64,
-    boarded: usize,
-    underway: usize,
-    days: i64,
-    as_json: bool,
-) -> String {
+pub fn admission_line(runnable: u64, boarded: usize, underway: usize, as_json: bool) -> String {
     if as_json {
         format!("{{\"runnable\":{runnable},\"boarded_7d\":{boarded},\"underway_7d\":{underway}}}")
     } else {
-        format!("admission: {runnable} can start now; {boarded} adds sent to the board and {underway} land steps let in as work under way in {days} days")
+        format!("admission: {runnable} can start now; {boarded} adds sent to the board and {underway} land steps let in as work under way in {HELD_DAYS} days")
     }
 }
 
@@ -512,26 +495,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_held_days_window_is_a_whole_number_above_zero() {
-        assert_eq!(held_days("7"), Ok(7));
-        assert!(
-            held_days("99999999999999999").is_err(),
-            "its seconds overflow"
-        );
-        assert_eq!(held_days("30"), Ok(30));
-        assert_eq!(held_days(""), Err(String::new()), "unset says nothing");
-        for bad in ["0", "07", "-1", "7d", " 7"] {
-            assert!(
-                held_days(bad).unwrap_err().contains(&format!("'{bad}'")),
-                "{bad}"
-            );
-        }
-    }
-
-    #[test]
     fn the_log_keeps_its_window_and_counts_each_add_once() {
         let now = clock::iso_epoch("2026-12-08T12:00:00Z").unwrap();
-        let s = since(7, now);
+        let s = since(now);
         assert_eq!(s, "2026-12-01T12:00:00Z");
         let old = r#"{"at":"2026-11-30T00:00:00Z","from":"x","project":"p","slug":"a","title":"t","why":"board-only"}"#;
         let a = r#"{"at":"2026-12-02T00:00:00Z","from":"x","project":"p","slug":"a","title":"t","why":"board-only"}"#;
@@ -565,11 +531,11 @@ mod tests {
     #[test]
     fn the_admission_line_says_its_counts() {
         assert_eq!(
-            admission_line(3, 2, 1, 7, false),
+            admission_line(3, 2, 1, false),
             "admission: 3 can start now; 2 adds sent to the board and 1 land steps let in as work under way in 7 days"
         );
         assert_eq!(
-            admission_line(3, 2, 1, 7, true),
+            admission_line(3, 2, 1, true),
             r#"{"runnable":3,"boarded_7d":2,"underway_7d":1}"#
         );
     }

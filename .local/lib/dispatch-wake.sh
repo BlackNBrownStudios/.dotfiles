@@ -4,6 +4,7 @@
 #   . dispatch-wake.sh; dispatch_wake <why>
 #   dispatch-wake.sh wake|holder <why> run as a program (bash <path> ...): dispatch_wake or dispatch_wake_holder, for
 #                                      a caller that is no shell (agent-queue, fleet src/queue/itemevent.rs)
+#   dispatch-wake.sh worker <worker> <ns> <why>   dispatch_wake_worker, for the minute record (fleet src/dispatch/record.rs)
 #   dispatch_wake_note <dir> <mtime>   a kick round's note of the .wake it reads (cmd_kick)
 #   dispatch_rewake                    the kick unit's ExecStopPost: start it again for a wake it did not read
 #   dispatch_wake_unread <dir> [id]    rc 0 when .wake moved after the last noted read ([id]'s)
@@ -123,6 +124,7 @@ if [ "${BASH_SOURCE[0]:-}" = "$0" ]; then
   case "${1:-}" in
     wake) dispatch_wake "${*:2}" ;;
     holder) dispatch_wake_holder "${*:2}" ;;
-    *) echo "usage: dispatch-wake.sh wake|holder <why>" >&2; exit 2 ;;
+    worker) dispatch_wake_worker "${2:-}" "${3:-}" "${*:4}" ;;
+    *) echo "usage: dispatch-wake.sh wake|holder <why> | worker <worker> <ns> <why>" >&2; exit 2 ;;
   esac
 fi

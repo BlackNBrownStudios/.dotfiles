@@ -1,7 +1,7 @@
 //! status.sh's depth 1 reads over the runner state (plan P217): the count of passes whose
 //! row-state record failed to write and the page it makes, the full-fleet jam
 //! line, and the Stopped line of each held stage. What they read through stays bash glue: the stage
-//! registry and agent-hold (stage-hold.sh) and the fleet state document (live_counts).
+//! registry and agent-hold (stage-hold.sh); the fleet state document is live_sessions.rs.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! row-state-fail --file F --min M --why W  one more failed row-state write counted in F ({since, n, why}, a count older than M minutes starts over) (status.sh)
@@ -121,8 +121,7 @@ pub fn row_state_failing(kept: &str) -> Vec<String> {
     ]
 }
 
-/// stalled_full's line over live_counts' object (LIVE_JQ: {live, needs, working, dispatch,
-/// stalled}): the fleet holds `target` or more live sessions and more than half of its live dispatch
+/// stalled_full's line over live_counts' object (live_sessions.rs counts): the fleet holds `target` or more live sessions and more than half of its live dispatch
 /// sessions read STALLED; None else, and for no object (a document that was missing or stale).
 pub fn stalled_full(counts: &str, target: i64) -> Option<String> {
     let v = json::values(counts).into_iter().next()?;
@@ -141,8 +140,7 @@ pub fn stalled_full(counts: &str, target: i64) -> Option<String> {
 
 /// stage_stopped's line for one `<stage>\t<stage_held output>` row (`held: <res> since <since>
 /// <why>`, read as bash's `read -r _ res _ since why`): "Promote held since <since> <why>. Clears
-/// with agent-hold release <res>.", the human.in_loop setting's own words, or None for a row with
-/// no tab.
+/// with agent-hold release <res>.", or None for a row with no tab.
 pub fn stage_line(row: &str) -> Option<String> {
     let (s, out) = row.split_once('\t')?;
     let mut first = s.chars();
@@ -160,11 +158,6 @@ pub fn stage_line(row: &str) -> Option<String> {
     };
     let (_, res, _, since) = (word(), word(), word(), word());
     let why = rest;
-    if why == "by human.in_loop: human in loop" {
-        return Some(format!(
-            "{stage} held: human in loop. Clears when the human sets human.in_loop off."
-        ));
-    }
     let clears = if since == "-" {
         "Clears once its switch can be read.".to_string()
     } else {
@@ -278,11 +271,6 @@ mod tests {
         assert_eq!(
             stage_line("promote\theld: promote since 2026-12-20T10:00 by agent-9: a red").as_deref(),
             Some("Promote held since 2026-12-20T10:00 by agent-9: a red. Clears with agent-hold release promote.")
-        );
-        assert_eq!(
-            stage_line("dispatch\theld: dispatch since - by human.in_loop: human in loop")
-                .as_deref(),
-            Some("Dispatch held: human in loop. Clears when the human sets human.in_loop off.")
         );
         assert_eq!(
             stage_line("registry\theld: registry since - by stage-registry: names no hold").as_deref(),

@@ -256,7 +256,7 @@ reap_close_ok() {
   if [ "$4" = review ] && watch_wait "$1" && read -r held _f <"$DIR/stuck/$1" && agent-queue store watch-close-held --epoch "$held" <<<"$2"; then
     rc=6
   else
-    RED_CAUSES_FILE=$(reap_red_causes "$2") SENTINEL_LOCK_WAIT=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S} reap_move "$1" "done" --status ok --tick --if "$4" --why "reaped: ${5//$'\n'/ }" >/dev/null 2>&1 || rc=$?
+    RED_CAUSES_FILE=$(reap_red_causes "$2") SENTINEL_LOCK_WAIT=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S} reap_move "$1" "done" --status ok --if "$4" --why "reaped: ${5//$'\n'/ }" >/dev/null 2>&1 || rc=$?
   fi
   [ "$rc" != 0 ] || { reap_unstuck "$1"; merge_ask_drop "$2" "queue item $1 closed: $5"; return 0; }
   if [ "$rc" = "$EX_TEMPFAIL" ]; then
@@ -593,7 +593,7 @@ restart_human_item() {
 
 # after_cleared_since <item json> <time> -> the item's after: item that closed last, when every one closed ok (a cancelled one holds it, hold_for)
 # and that one finished after <time> (both UTC ISO stamps, so they compare as text); fails otherwise,
-# and on an after: item the queue no longer finds.
+# and on an after: word that is no item, a board row's id too: a row's close carries a date and no time to compare.
 after_cleared_since() {
   local a j st fin last='' lastfin=''
   for a in $(jq -r '.after // ""' <<<"$1"); do
@@ -919,15 +919,12 @@ settle_item() {
     # to go back to fails as below.
     [ "$why" != limit ] || { requeue_blocked "$1" "$2" "the plan's usage limit"; return 0; }
     if [ "$why" = provider ] && settle_provider "$1" "$2"; then return 0; fi
-    for after in $(jq -r '.after // ""' <<<"$it"); do
-      case "$(item_state "$after")" in queued | running | review)
-        if agent-queue return "$1" --why "session $2 ended before $after, which it waits after, closed: its row waits on it" >/dev/null 2>&1; then
-          logline "reaped $2: session gone, queue item $1 returned to its board row: it waits after $after"
-          echo "returned queue item $1 ($2 ended; it waits after $after)"
-          return 0
-        fi
-        break ;; esac
-    done
+    if after=$(agent-queue after-open "$1" 2>/dev/null) &&
+      agent-queue return "$1" --why "session $2 ended before $after, which it waits after, closed: its row waits on it" >/dev/null 2>&1; then
+      logline "reaped $2: session gone, queue item $1 returned to its board row: it waits after $after"
+      echo "returned queue item $1 ($2 ended; it waits after $after)"
+      return 0
+    fi
     takeover_branch "$1" "$2" "$it" "$st" ${end[@]+"${end[@]}"} && return 0
     why=$(failed_end "$why"); reap_move "$1" "done" --status failed --end "$why" --if "$st" >/dev/null || return 0
     note_add "$1" "$it" "session $2$REAP_DIED_NOTE (end_reason: $why)"

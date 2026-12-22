@@ -490,8 +490,7 @@ promote_wait() {
   local prof="$1" project="$2" flag="$3" key="$4" g afters=() brm=() bake; shift 4
   for g in "$@"; do [[ "$g" != after/* ]] || afters+=("$g") brm+=(--remove "$g"); done
   [ "${#afters[@]}" -gt 0 ] || return 0
-  bake=$(bake_wait "$(promote_feed 2>/dev/null | jq -r --arg p "$project" --arg k "$key" \
-    'first(.rows[]? | select(.project == $p and .id == $k) | .details // [] | join("\n")) // empty' 2>/dev/null)" "${afters[@]}")
+  bake=$(bake_wait "$(promote_feed 2>/dev/null | feed_row "$project" "$key" '.details // [] | join("\n")' 2>/dev/null)" "${afters[@]}")
   [ -n "$bake" ] || return 0
   # shellcheck disable=SC2086 # $flag is promote's lane flag: two words (--owner agent) or none
   np "$prof" ptask "$project" $flag tag --add "$bake" "${brm[@]}" "$key" >/dev/null 2>&1 ||
@@ -519,7 +518,7 @@ promote() {
   prof=$(jq -r .profile <<<"$c"); project=$(jq -r .project <<<"$c"); lane=$(jq -r .owner <<<"$c")
   key=$(jq -r .key <<<"$c"); area=$(jq -r '.area // empty' <<<"$c")
   ! promote_held "$project" "$key" "$(jq -r '.text // empty' <<<"$c")" || return 1; [ "$lane" = agent ] && flag=(--owner agent)
-  line=$(row_line "$prof" "$project" "$lane" "$key")
+  line=$(start_line "$prof" "$project" "$lane" "$key")
   [ -n "$line" ] || { say "skip $project: $key is not on the $lane board"; return 1; }
   # A hand start (cmd_start, PROMOTE_RESTART) of a row left started after its item closed cancelled or
   # failed, before reap's settle_row hands it back, files a fresh item for it (ar-5932).
@@ -580,8 +579,7 @@ promote() {
   # The row is the task's record (QUEUE.md): the item's body is the task's first line, the row's brief, then
   # the rest of the task, a snapshot. A brief the task already carries (a --brief from the row) is not repeated.
   board=$(promote_feed) || say "promote $id: notes board --json failed, so the item has no brief from its row"
-  brief=$(jq -r --arg p "$project" --arg k "$id" \
-    'first(.rows[]? | select(.project == $p and .id == $k) | .details // [] | join("\n")) // empty' <<<"$board" 2>/dev/null)
+  brief=$(feed_row "$project" "$id" '.details // [] | join("\n")' <<<"$board" 2>/dev/null)
   if [ -n "$brief" ] && [[ "$task" != *"$brief"* ]]; then
     [[ "$task" != *$'\n'* ]] || rest=$'\n'"${task#*$'\n'}"
     task="${task%%$'\n'*}"$'\n'"$brief$rest"
@@ -595,8 +593,7 @@ promote() {
   # And whose words its #requested is rides as `asker:` (asker_map), which human_ask reads.
   local asked='' asker=''
   if [[ " $tags " == *" requested "* ]]; then
-    asked=$(jq -r --arg p "$project" --arg k "$id" \
-      'first(.rows[]? | select(.project == $p and .id == $k) | .since // empty) // empty' <<<"$board" 2>/dev/null)
+    asked=$(feed_row "$project" "$id" '.since // empty' <<<"$board" 2>/dev/null)
     asker_map; asker=$(row_asker "$id")   # the map read here, so the subshell inherits it
   fi
   # A plan row (agent-queue add --plan from a session that may not queue; its brief names the plan,
@@ -684,7 +681,7 @@ cmd_promote() {
   [ -n "$project" ] && [ -n "$raw$id" ] || { say "promote: --project and one of --raw or --row are required"; return 2; }
   [ -z "$raw" ] || [ -z "$id" ] || { say "promote: give --raw or --row, not both"; return 2; }
   if [ -n "$id" ]; then
-    raw=$(row_line "$prof" "$project" "$lane" "$id") key=$id
+    raw=$(start_line "$prof" "$project" "$lane" "$id") key=$id
     [ -n "$raw" ] || { say "promote: $id is not on the $project $lane board"; return 1; }
   else
     board=$(rows "$prof" "$project" "$lane" all)   # every release, as row_line and the triage board read

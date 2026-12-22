@@ -6,13 +6,13 @@
 
 use super::{conf, io};
 use crate::ask::sys::{run, Opt};
-use crate::bench::{board, outcomes, review};
+use crate::bench::{board, review};
 use crate::json::{self, Value};
 use crate::moved::NoMove;
+use crate::signals;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI32, Ordering};
 
 const REVIEW_USAGE: &str = "usage: fleet-bench review [--days N]";
 const SECTIONS_USAGE: &str = "usage: fleet-bench sections [--days N] [--json]";
@@ -53,8 +53,8 @@ fn ci_rows(ci: &Path) -> Result<Vec<Value>, String> {
 
 /// The newest outcome row of each session, by session id.
 fn newest_outcomes() -> Result<Vec<Value>, String> {
-    let files = outcomes::files(&conf::outcomes_dir()?)?;
-    outcomes::newest(&files, None)?
+    let files = crate::outcomes::files(&conf::outcomes_dir()?)?;
+    crate::outcomes::newest(&files, None)?
         .values()
         .map(|t| json::parse(t).ok_or_else(|| format!("an outcome row is no JSON: {t}")))
         .collect()
@@ -77,36 +77,10 @@ fn outcome(verdict: &str, words: &str) {
     crate::proof::outcome(&crate::proof::Env::from_env(), &name, verdict, words, &[]);
 }
 
-/// The signal that ended the review, 0 while none did: the loop stops at the next PR and the
-/// keep_newest guard runs as it returns (bash's exit trap).
-static SIGNALLED: AtomicI32 = AtomicI32::new(0);
-
-extern "C" fn on_signal(n: i32) {
-    SIGNALLED.store(n, Ordering::SeqCst);
-}
-
-extern "C" {
-    fn signal(signum: i32, handler: extern "C" fn(i32)) -> usize;
-}
-
-/// SIGHUP, SIGINT and SIGTERM, the same numbers on Linux and macOS.
-const SIGNALS: [i32; 3] = [1, 2, 15]; // mechanism: the signal numbers
-
-fn catch_signals() {
-    for s in SIGNALS {
-        // SAFETY: the handler only stores to an atomic, which is async-signal-safe.
-        unsafe {
-            signal(s, on_signal);
-        }
-    }
-}
-
-/// The shell's exit for a run a signal ended, None while none did.
+/// The shell's exit for a run a signal ended, None while none did: the loop stops at the next PR and
+/// the keep_newest guard runs as it returns (bash's exit trap).
 fn signalled() -> Option<i32> {
-    match SIGNALLED.load(Ordering::SeqCst) {
-        0 => None,
-        n => Some(128 + n),
-    }
+    signals::caught().map(|n| 128 + n)
 }
 
 /// keep_newest, however the review ends: a recount leaves two lines for a PR until it runs.
@@ -275,7 +249,7 @@ fn forgejo(repo: &str) -> bool {
 /// Each store is refreshed first (`sync-prs --wait`): `prs` refuses one over 30 minutes old (ar-1090),
 /// and a refresh that fails says why and leaves that check to decide.
 fn merged_new(since: i64, cfg: &Value, moved: &Value) -> Result<String, String> {
-    let ss = conf::schedules_sync();
+    let ss = crate::schedules::program();
     let iso = crate::clock::utc_z(since);
     let mut repos: Vec<&str> = match cfg {
         Value::Obj(kv) => kv.iter().map(|(k, _)| k.as_str()).collect(),
@@ -364,7 +338,7 @@ pub fn review(args: &[String]) -> i32 {
         }
     };
     let mut pass = Pass {
-        ss: conf::schedules_sync(),
+        ss: crate::schedules::program(),
         forge_pr: tool("forge-pr"),
         cfg: &cfg,
         forgejo: Forgejo::default(),
@@ -372,7 +346,7 @@ pub fn review(args: &[String]) -> i32 {
     let (tally, hold) = if new.is_empty() {
         (Tally::default(), t)
     } else {
-        catch_signals();
+        signals::catch(&[signals::SIGHUP, signals::SIGINT, signals::SIGTERM]);
         let _keep = KeepNewest {
             ci: &ci,
             moved: &moved,

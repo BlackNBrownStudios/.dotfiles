@@ -107,7 +107,7 @@ fn requests_args(args: &[String]) -> Result<(bool, Option<i64>), i32> {
     while let Some(a) = it.next() {
         match a.as_str() {
             "--json" => json = true,
-            "--since" => match io::throughput_epoch(it.next().map_or("", String::as_str)) {
+            "--since" => match io::time_arg(it.next().map_or("", String::as_str)) {
                 Some(t) => since = Some(t),
                 None => return Err(2),
             },

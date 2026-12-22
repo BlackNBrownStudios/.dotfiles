@@ -55,6 +55,7 @@
 .local/src/hub-core    .config/spend-work/classes
 .local/src/fleet       .local/src/agent-land/
 .local/src/fleet       .local/src/agent-usage/
+.local/src/fleet       .local/src/day-log/
 .local/src/fleet       .local/src/fleet-bench/
 .local/src/fleet       .local/src/fleet-dispatch/
 .local/src/fleet       .local/src/agent-run/lib/sandbox.sh
@@ -65,6 +66,7 @@
 .local/src/fleet       .local/lib/test-pick.sh
 .local/src/fleet       .local/lib/triage-routes.sh
 .local/src/fleet       .local/lib/main-state.sh
+.local/src/fleet       .local/lib/session-outcomes.sh
 .local/src/fleet       .local/lib/fleet-worker-panel.sh
 .local/src/fleet       .local/lib/plan-phases.sh
 .local/src/fleet       .local/lib/human-ask.sh

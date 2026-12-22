@@ -25,7 +25,7 @@ use std::time::Instant;
 
 use super::cli::{words, NO_ANSWER};
 use super::plumb::{lastline, net_error};
-use super::pr::{fj_send, gh, Pr, PR_FLAGS};
+use super::pr::{fj_send, gh, pause, Pr, PR_FLAGS};
 use crate::call::strs;
 use crate::call::{emit, need, whole, Call};
 use crate::json::{self, Value};
@@ -543,22 +543,14 @@ fn stall_stamp(s: &Stamp, head: &str) {
     let now = crate::clock::now_f64() as i64;
     let field = format!("queue_stall={head} {} {tip} {now}", s.base);
     for _ in 0..s.tries.max(1) {
-        let mut cmd = Command::new("agent-queue");
-        // AQ_PR_PROVEN: own_item proved the PR is the item's (agent-queue set's PR claim); this
-        // write sets no pr=, as aq_retry's callers do.
-        cmd.env("AQ_PR_PROVEN", "1")
-            .args(["set", s.item, &field])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        match crate::status(&mut cmd) {
-            Ok(st) if st.code() == Some(s.busy) => continue,
-            _ => return,
+        let set = crate::queue::TOOL.call(&["set", s.item, &field]);
+        if set.run().rc != s.busy {
+            return;
         }
     }
 }
 
-/// The wait on the live forge: gh reads, the sleep binary, wall time.
+/// The wait on the live forge: gh reads, real sleeps, wall time.
 struct Live<'a> {
     pr: &'a Pr,
     stamp: Stamp<'a>,
@@ -592,8 +584,7 @@ impl World for Live<'_> {
     }
 
     fn sleep(&mut self, s: u64) {
-        // The sleep binary, so the suite's fake sleep sees it.
-        let _ = crate::status(Command::new("sleep").arg(s.to_string()));
+        pause(s);
     }
 
     fn elapsed(&self) -> u64 {

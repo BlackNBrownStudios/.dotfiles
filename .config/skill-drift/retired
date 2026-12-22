@@ -42,3 +42,4 @@ retire_ai_tag | - | 2026-12-05, P2 (ar-7712)
 ingest_bypass | - | 2026-12-08, ar-8168: the ingest exemption went; a watch red goes to the outbox like any row
 notes-inbox-bypass | - | 2026-12-08, ar-8168: its admission.json row went with the exemption
 kblab item add --plan | kblab item plan | 2026-12-21, item plan is the one form for a plan's phases (ar-10880)
+FLEET_GH_LOW | gh.BUDGET_RESERVE | 2026-12-21, ar-11040: fleet-assess reads the one setting
