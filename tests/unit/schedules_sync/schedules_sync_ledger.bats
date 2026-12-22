@@ -794,6 +794,40 @@ lrow() {
   assert_output --partial 'work: unknown option'
 }
 
+@test "work: a job waits only on the needs the workflow names, not on one that merely ended first (ar-10772)" {
+  mkdir -p "$(dirname "$LEDGER")" "$(dirname "$STATE")"
+  echo '{"repos":{"github:o/game":{"synced_at":"2025-11-06T11:55:00Z"}}}' > "$XDG_STATE_HOME/ci/sync.json"
+  local id
+  for id in 1 2 3; do lrow "$id" 1 main "2025-11-06T10:0$id:00Z" success; done
+  sed -i 's/^{/{"path":".github\/workflows\/t.yml",/' "$LEDGER"
+  # fast needs bin, and no job needs rust. bin waited 100 s on the pool, so rust (200 s of work) ended
+  # before fast was created: the chain is bin then fast, 90 s, and rust alone, 200 s, is the longer.
+  # Counting rust as a need read 260 s.
+  j() { printf '{"name":"%s","labels":[],"created_at":"2025-11-06T10:%s","started_at":"2025-11-06T10:%s","completed_at":"2025-11-06T10:%s"}' "$@"; }
+  local jobs fast='fast tier (unit 1)'
+  jobs="$(j 'rust crates' 00:00Z 00:00Z 03:20Z),$(j 'front (x)' 00:00Z 03:00Z 03:30Z),$(j "$fast" 03:30Z 03:30Z 04:30Z)"
+  arch() { printf '{"forge":"github","repo":"o/game","run_id":%s,"attempt":1,"complete":true,"jobs":[%s]}\n' "$1" "$2"; }
+  # Run 2's fast is a job the graph does not name, and run 3 (an older graph) created fast before bin
+  # ended: each takes every job that ended first as a need.
+  { arch 1 "$jobs"
+    arch 2 "${jobs/"$fast"/slow tier}"
+    arch 3 "$(j 'rust crates' 00:00Z 00:00Z 03:20Z),$(j 'front (x)' 00:00Z 03:00Z 04:00Z),$(j "$fast" 03:30Z 03:30Z 04:30Z)"; } > "$JOBS"
+  works() { "$SUBJECT" work o/game | jq -c 'map(.work_s)'; }
+  # No graph on record: every run reads by the times alone.
+  run works
+  assert_output '[260,260,260]'
+  jq -n '{repos: [{repo: "O/Game", workflows: [{path: ".github/workflows/t.yml", jobs: [
+    {id: "rust", name: "rust crates", needs: []},
+    {id: "bin", name: "front (x)", needs: []},
+    {id: "fast", name: "fast tier (${{ matrix.tier }} ${{ matrix.shard }})", needs: ["bin"]}]}]}]}' > "$STATE"
+  run works
+  assert_output '[200,260,260]'
+  # A reusable workflow's job is listed under its caller's name.
+  sed -i '1s/front (x)/front (x) \/ build/' "$JOBS"
+  run works
+  assert_output '[200,260,260]'
+}
+
 @test "runs fails closed: 3 for a repo it does not sync, 1 when stale, 4 for a window past the sync, 2 for bad usage" {
   mkdir -p "$(dirname "$LEDGER")"
   echo '{"repos":{"github:o/game":{"synced_at":"2025-11-06T11:55:00Z"},"github:o/old":{"synced_at":"2025-11-06T11:00:00Z","error":"HTTP 502"}}}' > "$XDG_STATE_HOME/ci/sync.json"
