@@ -54,7 +54,8 @@ sess_row() { jq -r --arg k "$1" '.rows[] | select(.key == $k) | .top[] | "\(.tar
   standing_fixture
   BENCH_NOW=$((T0 + 3600 + 60)) run "$SUBJECT" bottleneck --json
   assert_success
-  assert_equal "$(sess_row stalled)" $'t/a 1\nt/b 0.2'
+  # t/p, paged, keeps its hour in the 24h sum but is no stall of the agent's now; t/e and t/f have no row
+  assert_equal "$(sess_row stalled)" $'t/a 1\nt/p 0\nt/b 0.2'
   # the sampler keeps the page, so the row can tell it from a plain stall
   assert_equal "$(jq -c 'select(.session_id == "p") | .paged' "$FLEET_BENCH_DIR/progress.jsonl" | sort -u)" true
 }
