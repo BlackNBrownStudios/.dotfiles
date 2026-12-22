@@ -174,27 +174,35 @@ impl Client {
         values: &[&str],
     ) -> Result<Vec<Value>, String> {
         let filters = Value::obj(vec![
-            ("column", s(column)),
-            ("operator", s("any of")),
-            ("value", Value::Arr(values.iter().map(|v| s(v)).collect())),
-            ("type", s("stringOptions")),
+            ("column", Value::Str(column.into())),
+            ("operator", Value::Str("any of".into())),
+            (
+                "value",
+                Value::Arr(values.iter().map(|v| Value::Str((*v).into())).collect()),
+            ),
+            ("type", Value::Str("stringOptions".into())),
         ]);
         let metrics = measures
             .iter()
-            .map(|(m, a)| Value::obj(vec![("measure", s(m)), ("aggregation", s(a))]))
+            .map(|(m, a)| {
+                Value::obj(vec![
+                    ("measure", Value::Str((*m).into())),
+                    ("aggregation", Value::Str((*a).into())),
+                ])
+            })
             .collect();
         let dimensions = dims
             .iter()
-            .map(|d| Value::obj(vec![("field", s(d))]))
+            .map(|d| Value::obj(vec![("field", Value::Str((*d).into()))]))
             .collect();
         let query = Value::obj(vec![
-            ("view", s("observations")),
+            ("view", Value::Str("observations".into())),
             ("timeDimension", Value::Null),
             ("filters", Value::Arr(vec![filters])),
             ("metrics", Value::Arr(metrics)),
             ("dimensions", Value::Arr(dimensions)),
-            ("fromTimestamp", s(&self.since)),
-            ("toTimestamp", s(&self.until)),
+            ("fromTimestamp", Value::Str(self.since.clone())),
+            ("toTimestamp", Value::Str(self.until.clone())),
             (
                 "config",
                 Value::obj(vec![("row_limit", json::count(ROW_LIMIT))]),
@@ -235,9 +243,6 @@ impl Client {
         errors.truncated = true;
         Ok(errors)
     }
-}
-fn s(text: &str) -> Value {
-    Value::Str(text.into())
 }
 fn validate_numbers(rows: &[Value], measures: &[(&str, &str)]) -> Result<(), String> {
     for row in rows {
@@ -621,7 +626,7 @@ mod tests {
         );
         let rank = tools(rows.items()).unwrap();
         assert_eq!(rank.items().len(), 2);
-        assert_eq!(rank.items()[0].at("tool"), &s("Bash"));
+        assert_eq!(rank.items()[0].at("tool"), &Value::Str("Bash".into()));
         assert_eq!(rank.items()[1].at("p50_ms").f(), 2.0);
         assert_eq!(rank.items()[1].at("p95_ms").f(), 4.0);
         assert_eq!(rank.items()[1].at("total_s").f(), 2.0);
