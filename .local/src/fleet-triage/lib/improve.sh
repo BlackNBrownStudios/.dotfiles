@@ -249,7 +249,8 @@ retro_guard_rows() {
   sigs=$(so_lesson_sigs) || { [ $? -eq 1 ] && rc=3; } || return 1
   seen=$(so_lesson_seen) || return 1
   # both kinds as one row: what the hash is of, the claim, the count, its bar, and the words for it
-  { # bounded: a numeric setting
+  {
+    # bounded: a numeric setting
     jq -r --argjson min "$BENCH_GUARD_SEEN" --slurpfile sigs <(printf '%s\n' "$sigs") '.[] | select(.seen >= $min)
       | select(.claim as $c | all($sigs[0][]; .claim != $c))
       | ["\(.file) \(.title)", .claim, .seen, $min, "was found again in \(.seen) dream sweeps, from \(.file), last \(.last)"] | @tsv' <<<"$seen" &&
