@@ -257,8 +257,9 @@ pool_seats() {
 }
 
 # pool_ceiling <full> -> how many pool shards the pool budget's growth may split one run into: a full
-# pick's with a live hosted count, or -1 for no limit. It bounds how finely a run is cut, not how
-# many jobs the pool takes (ar-6373).
+# pick's with a live hosted count (load past that gets added hosted shards, which queue there when no
+# slot is free), or -1, no limit, with no count. It bounds one run's split, never what other runs
+# leave the pool (ar-6373).
 pool_ceiling() {
   if [ -n "${SHARD_HOSTED_FREE-}" ]; then echo "$1"; else echo -1; fi
 }
@@ -351,7 +352,8 @@ matrix() {
   # 520 s predicted against the 600 s guard, and 16-21% of pool unit shards were cut there each
   # hour after, against 8% before (ar-7879). A tier the table cannot size (total 0) keeps its count.
   # The growth stops at a full pick's shards: #4896's first runs split one run into 80 pool shards
-  # (ar-6373), so a pick never holds more pool shards than a full one would (the <max>es summed): the
+  # (ar-6373), so with a live hosted count a pick never holds more pool shards than a full one would (the
+  # <max>es summed; -1 with no count, no limit): the
   # load that growth cannot place goes to more hosted shards (below), not onto an over-budget pool shard.
   if [ -n "${SHARD_POOL_SECONDS-}" ] && [ -z "${SHARD_FORK-}" ]; then
     local speed=${SHARD_HOSTED_SPEED:-1} want need cap extra left=-1
