@@ -252,7 +252,7 @@ def read_source(src, since, unread):
     read is added to `unread`, so no caller takes a failed read for a quiet window."""
     kind = src.get("kind")
     if kind == "ledger":
-        yield from read_ledger(src, since, unread)
+        yield from read_page_log(src, since, unread)
         return
     if kind == "gh":
         # Merged PRs whose bodies GitHub keeps: `gh search prs <query> --merged-at >=<day>`.
@@ -303,7 +303,7 @@ def read_source(src, since, unread):
         yield when, text, meta
 
 
-def read_ledger(src, since, unread):
+def read_page_log(src, since, unread):
     """Yield each message of agent-notify's TSV ledger. A missing file is unread, unless the source is `optional`."""
     path = os.path.expanduser(src["path"])
     try:
@@ -420,7 +420,7 @@ def held_pages(src, since, days, unread):
     """The pages agent-notify's buzz budget held, each written to <ledger>.held at its asked priority. It
     writes the first one it holds, so no file is none held; null when the file is there and did not read."""
     log = {**src, "path": src["path"] + ".held", "optional": True}
-    k = sum(1 for _, _, m in read_ledger(log, since, unread) if not m.get("reject"))
+    k = sum(1 for _, _, m in read_page_log(log, since, unread) if not m.get("reject"))
     return {"held": None, "held_per_day": None} if unread else {"held": k, "held_per_day": round(k / days, 1)}
 
 
