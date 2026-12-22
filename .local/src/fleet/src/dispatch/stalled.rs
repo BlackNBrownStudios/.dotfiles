@@ -218,6 +218,80 @@ fn sprint_line(row: &Value, min: i64, plan: &str, last: Option<&String>) -> Stri
     line + &verdict_tail(last)
 }
 
+/// The agent rows of an open sprint the walk says nothing holds back. The walk reads every row, so
+/// with no open sprint row nobody has started it is skipped.
+fn sprint_open(board_text: &str, input: &str) -> Result<Vec<Value>, String> {
+    if !rowfacts::sprint_rows(board_text)
+        .iter()
+        .any(|l| l.starts_with("project\t"))
+    {
+        return Ok(Vec::new());
+    }
+    let mut open = walk(input).map_err(|()| "the candidates walk failed")?;
+    open.retain(|r| {
+        r.at("sprint").as_f64() == Some(0.0)
+            && word(r, "owner") == "agent"
+            && word(r, "gate_wait").is_empty()
+            && word(r, "off").is_empty()
+    });
+    Ok(open)
+}
+
+/// What one sample makes of the open sprint rows.
+struct Sightings<'a> {
+    /// The sightings file to write.
+    seen: String,
+    unowned: usize,
+    /// Each row unowned for `min` minutes, with its age in minutes.
+    stalled: Vec<(&'a Value, i64)>,
+}
+
+fn sight<'a>(
+    open: &'a [Value],
+    linked: &HashSet<Id>,
+    before: &str,
+    now: i64,
+    min: i64,
+) -> Sightings<'a> {
+    let mut s = Sightings {
+        seen: String::new(),
+        unowned: 0,
+        stalled: Vec::new(),
+    };
+    for row in open {
+        let id = id_of(row);
+        if id.1.is_empty() || linked.contains(&id) {
+            continue;
+        }
+        let first = first_seen(before, &id).unwrap_or(now);
+        s.seen += &format!("{}\t{}\t{first}\n", id.0, id.1);
+        s.unowned += 1;
+        if now - first >= min * 60 {
+            s.stalled.push((row, (now - first) / 60));
+        }
+    }
+    s
+}
+
+fn report_sprint(stalled: &[(&Value, i64)], min: i64) {
+    let (last, plan) = (last_verdicts(), plan_wait());
+    emit(format!(
+        "open sprint rows with no queue item, no session and nothing they wait on for {min}+ min:"
+    ));
+    for (row, age) in stalled {
+        emit(sprint_line(row, *age, &plan, last.get(&id_of(row))));
+    }
+    if let Ok(Some(line)) = verbs::stopped_line(false) {
+        emit(line);
+    }
+    let keys: Vec<&str> = stalled.iter().map(|(r, _)| word(r, "key")).collect();
+    emit(format!(
+        "{} open sprint row(s) stalled: {} (fleet-dispatch suggest says why each waits)",
+        keys.len(),
+        keys.join(", ")
+    ));
+}
+
 fn sprint_stalled(input: &str) -> Result<i32, String> {
     let dir = dir();
     let seen_file = dir.join("sprint-stalled.tsv");
@@ -233,57 +307,15 @@ fn sprint_stalled(input: &str) -> Result<i32, String> {
         return Err("notes board --json failed or has no sprints".into());
     }
     let min = Conf::load().and_then(|c| c.whole("DISPATCH_STARVED_MIN"))?;
-    // The walk reads every row, so with no open sprint row nobody has started it is skipped.
-    let held = rowfacts::sprint_rows(&reads.board_text)
-        .iter()
-        .any(|l| l.starts_with("project\t"));
-    let mut open = if held {
-        walk(input).map_err(|()| "the candidates walk failed")?
-    } else {
-        Vec::new()
-    };
-    open.retain(|r| {
-        r.at("sprint").as_f64() == Some(0.0)
-            && word(r, "owner") == "agent"
-            && word(r, "gate_wait").is_empty()
-            && word(r, "off").is_empty()
-    });
-    let now = crate::clock::now();
+    let open = sprint_open(&reads.board_text, input)?;
     let before = std::fs::read_to_string(&seen_file).unwrap_or_default();
-    let (mut seen, mut unowned, mut stalled) = (String::new(), 0, Vec::new());
-    for row in &open {
-        let id = id_of(row);
-        if id.1.is_empty() || reads.linked.contains(&id) {
-            continue;
-        }
-        let first = first_seen(&before, &id).unwrap_or(now);
-        seen += &format!("{}\t{}\t{first}\n", id.0, id.1);
-        unowned += 1;
-        if now - first >= min * 60 {
-            stalled.push((row, (now - first) / 60));
-        }
-    }
-    agent_core::files::replace_private(&seen_file, seen.as_bytes()).map_err(cannot)?;
-    if stalled.is_empty() {
-        emit(format!("no open sprint row has gone {min} min with no queue item, session or gate ({unowned} unowned for less)"));
+    let s = sight(&open, &reads.linked, &before, crate::clock::now(), min);
+    agent_core::files::replace_private(&seen_file, s.seen.as_bytes()).map_err(cannot)?;
+    if s.stalled.is_empty() {
+        emit(format!("no open sprint row has gone {min} min with no queue item, session or gate ({} unowned for less)", s.unowned));
         return Ok(0);
     }
-    let (last, plan) = (last_verdicts(), plan_wait());
-    emit(format!(
-        "open sprint rows with no queue item, no session and nothing they wait on for {min}+ min:"
-    ));
-    for (row, age) in &stalled {
-        emit(sprint_line(row, *age, &plan, last.get(&id_of(row))));
-    }
-    if let Ok(Some(line)) = verbs::stopped_line(false) {
-        emit(line);
-    }
-    let keys: Vec<&str> = stalled.iter().map(|(r, _)| word(r, "key")).collect();
-    emit(format!(
-        "{} open sprint row(s) stalled: {} (fleet-dispatch suggest says why each waits)",
-        keys.len(),
-        keys.join(", ")
-    ));
+    report_sprint(&s.stalled, min);
     Ok(1)
 }
 
@@ -413,13 +445,83 @@ fn unlisted_row(a: &Aged, gates: &candidates::Gates, project_why: Option<&str>) 
     })
 }
 
+/// Why each project with a row the walk left out is not listed, read once for them all.
+fn project_reasons(
+    rows: &[Aged],
+    cands: &HashMap<Id, Value>,
+) -> Result<HashMap<String, String>, String> {
+    let mut absent: Vec<&str> = rows
+        .iter()
+        .filter(|a| !cands.contains_key(&a.id))
+        .map(|a| a.id.0.as_str())
+        .collect();
+    absent.sort_unstable();
+    absent.dedup();
+    if absent.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let why = unlisted_projects(&absent).map_err(|e| {
+        say(sys::TOOL, &e);
+        "notes projects failed, so which projects dispatch lists is unknown"
+    })?;
+    Ok(why.into_iter().collect())
+}
+
+/// Why a row the walk lists has not started.
+fn listed_row(c: &Value, plan: &std::cell::OnceCell<String>) -> String {
+    match word(c, "nobody") {
+        "" if c.at("plan") == &Value::Bool(true) => plan.get_or_init(plan_wait).clone(),
+        "" => "listed and runnable, no pass started it".to_string(),
+        nobody => format!("no worker takes it: {nobody}"),
+    }
+}
+
+/// Each row that is a stall, as its key and its line.
+fn requested_lines(
+    rows: &[Aged],
+    reads: &Reads,
+    input: &str,
+) -> Result<Vec<(String, String)>, String> {
+    let cands: HashMap<Id, Value> = walk(input)
+        .map_err(|()| "fleet-dispatch candidates failed")?
+        .into_iter()
+        .map(|c| (id_of(&c), c))
+        .collect();
+    let rows: Vec<&Aged> = rows
+        .iter()
+        .filter(|a| !cands.get(&a.id).is_some_and(on_purpose))
+        .collect();
+    let why_project = project_reasons(&rows, &cands)?;
+    let (last, off) = (last_verdicts(), var("DISPATCH_OFF_PROJECTS"));
+    let plan = std::cell::OnceCell::new();
+    let mut out = Vec::new();
+    for a in rows {
+        if reads.linked.contains(&a.id) || off.split_whitespace().any(|p| p == a.id.0) {
+            continue;
+        }
+        let why = match cands.get(&a.id) {
+            Some(c) => Some(listed_row(c, &plan)),
+            None => unlisted_row(
+                a,
+                &reads.gates,
+                why_project.get(&a.id.0).map(String::as_str),
+            ),
+        };
+        let Some(why) = why else { continue };
+        let tail = verdict_tail(last.get(&a.id));
+        let line = format!("  {} ({}, {}h): {why}{tail}", a.id.1, a.id.0, a.hours);
+        out.push((a.id.1.clone(), line));
+    }
+    Ok(out)
+}
+
 fn requested_stalled(input: &str, ingest: &str) -> Result<i32, String> {
     if paused() {
         emit("promote or dispatch is held (agent-hold), so no requested row is stalled");
         return Ok(0);
     }
     let reads = reads(input)?;
-    let mut rows = aged(
+    let rows = aged(
         &reads.board,
         &record(ingest),
         &var("DISPATCH_PROFILES"),
@@ -431,61 +533,15 @@ fn requested_stalled(input: &str, ingest: &str) -> Result<i32, String> {
         ));
         return Ok(0);
     }
-    let cands: HashMap<Id, Value> = walk(input)
-        .map_err(|()| "fleet-dispatch candidates failed")?
-        .into_iter()
-        .map(|c| (id_of(&c), c))
-        .collect();
-    rows.retain(|a| !cands.get(&a.id).is_some_and(on_purpose));
-    let mut absent: Vec<&str> = rows
-        .iter()
-        .filter(|a| !cands.contains_key(&a.id))
-        .map(|a| a.id.0.as_str())
-        .collect();
-    absent.sort_unstable();
-    absent.dedup();
-    let why_project: HashMap<String, String> = if absent.is_empty() {
-        HashMap::new()
-    } else {
-        unlisted_projects(&absent)
-            .map_err(|e| {
-                say(sys::TOOL, &e);
-                "notes projects failed, so which projects dispatch lists is unknown"
-            })?
-            .into_iter()
-            .collect()
-    };
-    let (last, off) = (last_verdicts(), var("DISPATCH_OFF_PROJECTS"));
-    let plan = std::cell::OnceCell::new();
-    let mut keys = Vec::new();
-    for a in &rows {
-        if reads.linked.contains(&a.id) || off.split_whitespace().any(|p| p == a.id.0) {
-            continue;
-        }
-        let why = match cands.get(&a.id) {
-            None => unlisted_row(
-                a,
-                &reads.gates,
-                why_project.get(&a.id.0).map(String::as_str),
-            ),
-            Some(c) => Some(match word(c, "nobody") {
-                "" if c.at("plan") == &Value::Bool(true) => plan.get_or_init(plan_wait).clone(),
-                "" => "listed and runnable, no pass started it".to_string(),
-                nobody => format!("no worker takes it: {nobody}"),
-            }),
-        };
-        let Some(why) = why else { continue };
-        let tail = verdict_tail(last.get(&a.id));
-        emit(format!(
-            "  {} ({}, {}h): {why}{tail}",
-            a.id.1, a.id.0, a.hours
-        ));
-        keys.push(a.id.1.as_str());
-    }
-    if keys.is_empty() {
+    let found = requested_lines(&rows, &reads, input)?;
+    if found.is_empty() {
         emit(format!("every requested row past {REQUESTED_MAX_H}h is started, queued, held on purpose or on an off project"));
         return Ok(0);
     }
+    for (_, line) in &found {
+        emit(line);
+    }
+    let keys: Vec<&str> = found.iter().map(|(k, _)| k.as_str()).collect();
     emit(format!(
         "{} requested row(s) unstarted past {REQUESTED_MAX_H}h: {} (fleet-dispatch suggest says why each waits)",
         keys.len(),
