@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # vague.sh - the vague class of a skip: a line the person wrote that the sweep cannot read. Sourced by
 # agentctl-inbox-triage, which owns the globals it reads (RECORD, DRY, KEPT, ASKED, LINES_DROPPED, FAILED,
-# ANSWERED, INBOX_VAGUE_ASK_DAYS) and sets VAGUE_LINES=() at the top of each sweep. No top-level side effect.
+# ANSWERED, INBOX_VAGUE_ASK_DAYS) and sets VAGUE_LINES=() and VAGUE_SWEPT=0 at the top of each sweep. No top-level side effect.
 #
 # The flow: route holds a vague skip (vague_hold); the sweep posts ONE approval ask for all of them
 # after its passes (vague_post), one numbered entry per line, and records each as `asked`, to `vague`, with
@@ -199,7 +199,7 @@ vague_expire() {
 vague_wake() {
   local id i from text open at first=""
   while IFS=$'\x1f' read -r id i from text open at; do
-    [ "$open" = true ] && [ $((at + INBOX_VAGUE_ASK_DAYS * 86400)) -gt "${VAGUE_SWEPT:-0}" ] || continue
+    [ "$open" = true ] && [ $((at + INBOX_VAGUE_ASK_DAYS * 86400)) -gt "$VAGUE_SWEPT" ] || continue
     if [ -z "$first" ] || [ "$at" -lt "$first" ]; then first="$at"; fi
   done < <(vague_records)
   [ -z "$first" ] || printf '%s\n' $((first + INBOX_VAGUE_ASK_DAYS * 86400))
