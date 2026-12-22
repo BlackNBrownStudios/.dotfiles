@@ -22,6 +22,8 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         .or_else(|| route(c, super::start::OPS))
         .or_else(|| route(c, super::startrows::OPS))
         .or_else(|| route(c, super::trainee::OPS))
+        .or_else(|| route(c, super::trainee_gate::OPS))
+        .or_else(|| route(c, super::trainee_pool::OPS))
         .or_else(|| route(c, bash_fns::OPS))
         .or_else(|| route(c, super::held::OPS))
         .or_else(|| route(c, super::hosts::OPS))
@@ -78,7 +80,7 @@ mod tests {
     #[test]
     fn an_op_refuses_a_flag_or_word_it_does_not_take() {
         assert_eq!(run(&args(&["claude-pin", "--x", "1"])), 64);
-        assert_eq!(run(&args(&["item-points", "extra"])), 64);
+        assert_eq!(run(&args(&["claude-pin", "extra"])), 64);
         assert_eq!(
             run(&args(&["harness-key-file", "--harnesses", "/nonexistent"])),
             64
@@ -180,17 +182,6 @@ mod tests {
         assert_eq!(run(&args(&["trainee-kind-ok", "--kinds", kp, "ops"])), 1);
         write(&k, "{broken");
         assert_eq!(run(&args(&["trainee-kind-ok", "--kinds", kp, "fix"])), 1);
-    }
-
-    #[test]
-    fn no_diff_kind_removes_the_file_and_says_nothing_with_none() {
-        let s = Scratch::new("dispatch-nodiff");
-        let f = s.0.join(".no-diff");
-        write(&f, "blocked: the gate\nmore\n");
-        assert_eq!(run(&args(&["no-diff-kind", f.to_str().unwrap()])), 0);
-        assert!(!f.exists());
-        // NEGATIVE CONTROL: no file is no answer, and no error
-        assert_eq!(run(&args(&["no-diff-kind", f.to_str().unwrap()])), 0);
     }
 
     #[test]

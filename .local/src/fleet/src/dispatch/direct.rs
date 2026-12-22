@@ -36,7 +36,7 @@ fn git_out(words: &[&str]) -> Option<String> {
 /// linked_base: HEAD of the linked worktree this runs in, None in a main checkout or outside a
 /// repo, where `back`'s reset would discard work. In a main checkout --git-dir and
 /// --git-common-dir are the same path.
-fn linked_base() -> Option<String> {
+pub(super) fn linked_base() -> Option<String> {
     let head = git_out(&["rev-parse", "HEAD"])?;
     let dirs = git_out(&[
         "rev-parse",

@@ -134,8 +134,13 @@ impl Ends {
         !end.is_empty() && self.unrated.iter().any(|u| u == end)
     }
 
+    /// MOVE_CAUSES: the causes a move's --cause may name.
+    pub(crate) fn causes(&self) -> &[String] {
+        &self.causes
+    }
+
     /// unrated_cause: a cause whose run is counted and never scored (no cause is none).
-    fn unrated_cause(&self, cause: &str) -> bool {
+    pub(crate) fn unrated_cause(&self, cause: &str) -> bool {
         !cause.is_empty() && self.unrated_causes.iter().any(|u| u == cause)
     }
 

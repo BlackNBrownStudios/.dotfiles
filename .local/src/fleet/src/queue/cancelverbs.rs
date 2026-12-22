@@ -469,7 +469,7 @@ impl Owned {
     /// else nothing. tmux-close spares world sessions. Nothing of a trainee row in review: its run ended when it
     /// left its diff, so the session: it recorded is a past run's name, and the batch review that lands or rejects
     /// the row may be running in it (2026-12-15: dropping ar-9372 killed dotfiles-agent-69, the review, ar-9820).
-    /// trainee: outlives a reject, which sets agent=claude (ladder_back), so a claude run on such a row still owns
+    /// trainee: outlives a reject, which sets agent=claude (dispatch/trainee_verbs.rs `requeue`), so a claude run on such a row still owns
     /// its session.
     fn close(&self, s: &Setting, dest: &Path) {
         let Owned {

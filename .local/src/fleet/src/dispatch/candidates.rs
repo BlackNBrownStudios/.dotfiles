@@ -52,25 +52,34 @@ fn walk_op(c: &Call) -> Result<i32, String> {
     };
     let judging = c.flag("--judging").is_some_and(|j| !j.is_empty());
     let suggest = var("SUGGEST") == "1";
-    let (rc, rows) = walk_rows(c, &modes, judging, suggest, OnceCell::new())?;
+    let input = c.stdin_text()?;
+    let (rc, rows) = walk_rows(&input, &modes, judging, suggest, OnceCell::new())?;
     lines(rows.iter().map(Value::to_json).collect())?;
     Ok(rc)
 }
 
 /// suggest's walk: the open rows of every lane, no row held or passed on a verdict.
 pub(super) fn listing(c: &Call) -> Result<(i32, Vec<Value>), String> {
-    walk_rows(c, &[Mode::Open], false, true, OnceCell::from(Vec::new()))
+    let input = c.stdin_text()?;
+    let held = OnceCell::from(Vec::new());
+    walk_rows(&input, &[Mode::Open], false, true, held)
+}
+
+/// The trainee floor's walk (trainee_pool.rs): a project's tier-3 rows, then its open ones.
+pub(super) fn t3_open(input: &str) -> Result<(i32, Vec<Value>), String> {
+    let suggest = var("SUGGEST") == "1";
+    let modes = [Mode::T3, Mode::Open];
+    walk_rows(input, &modes, false, suggest, OnceCell::new())
 }
 
 /// A walk of `modes` over the pass's stdin (`gates \x1d judged \x1d idle`): its exit and its rows.
 fn walk_rows(
-    c: &Call,
+    input: &str,
     modes: &[Mode],
     judging: bool,
     suggest: bool,
     verdicts: OnceCell<Vec<Value>>,
 ) -> Result<(i32, Vec<Value>), String> {
-    let input = c.stdin_text()?;
     let mut parts = input.trim_end_matches('\n').splitn(3, '\x1d');
     let gates = parts.next().unwrap_or("");
     let judged = parts.next().unwrap_or("");

@@ -93,6 +93,11 @@ fn listing(c: &Call) -> Result<(i32, Vec<Value>), String> {
     Ok((0, rank(judged.collect())))
 }
 
+/// ROW_JQ's holds: verdict `d` still covers row `c`'s text and, when it recorded them, its details.
+fn covers(d: &Value, c: &Value) -> bool {
+    d.at("line") == c.at("line") && (d.at("dsig") == &Value::Null || d.at("dsig") == c.at("dsig"))
+}
+
 fn row_id(v: &Value) -> [String; 3] {
     ["project", "owner", "key"].map(|f| v.at(f).to_json())
 }
@@ -133,7 +138,7 @@ impl Keys {
 }
 
 /// What the listing reads once to judge its rows.
-struct Facts {
+pub(super) struct Facts {
     keys: Keys,
     sig: String,
     rules: Vec<String>,
@@ -148,7 +153,7 @@ struct Facts {
 
 impl Facts {
     /// The facts and the verdicts in force; Err is the exit of a read that failed, said there.
-    fn load(rows: &[Value]) -> Result<(Facts, Vec<Value>), i32> {
+    pub(super) fn load(rows: &[Value]) -> Result<(Facts, Vec<Value>), i32> {
         let verdicts = candidates::latest()?;
         let keys = Keys::new();
         let board = var("KPI_BOARD");
@@ -192,9 +197,7 @@ impl Facts {
         }
         let rule = word(d, "rule");
         let usable = candidates::usable(said, rule, &self.rules);
-        let holds = d.at("line") == c.at("line")
-            && (d.at("dsig") == &Value::Null || d.at("dsig") == c.at("dsig"));
-        if !usable || !holds {
+        if !usable || !covers(d, c) {
             return "unjudged";
         }
         // ROW_JQ's red_unclear: an unclear agent-only skip of a triage red at no higher tier
@@ -210,9 +213,33 @@ impl Facts {
         }
     }
 
+    /// ROW_JQ's triage_queued: a KPI_BOARD red or routed row, which only triage promotes.
+    pub(super) fn triage_queued(&self, row: &Value) -> bool {
+        if word(row, "project") != self.board {
+            return false;
+        }
+        let title = self.keys.title(word(row, "text"));
+        self.keys.red(title) || self.routed.contains(title)
+    }
+
+    /// Whether the verdict `d` in force keeps row `c` from the trainee floor: a failure, a gated
+    /// row's compliance skip no sign-off lifts, or another row's skip that still covers its text.
+    pub(super) fn holds_back(&self, c: &Value, d: &Value) -> bool {
+        let said = word(d, "verdict");
+        if said == "failed" {
+            return true;
+        }
+        if c.at("gated") == &Value::Bool(true) {
+            return said == "skip"
+                && word(d, "rule") == "compliance"
+                && c.at("signed") != &Value::Bool(true);
+        }
+        said == "skip" && candidates::usable(said, word(d, "rule"), &self.rules) && covers(d, c)
+    }
+
     /// ROW_JQ's row_area: the first game of its project the row's text names before the trailing
     /// comment, else the area the verdict named, lowercased.
-    fn area(&self, c: &Value, d: &Value) -> String {
+    pub(super) fn area(&self, c: &Value, d: &Value) -> String {
         let text = word(c, "text").split("<!--").next().unwrap_or("");
         let text = text.to_ascii_lowercase();
         let games = self.games.at(word(c, "project")).items();
@@ -297,8 +324,8 @@ fn spent_on<'a>(spent: &'a str, title: &str) -> Option<&'a str> {
 }
 
 /// RANK_JQ's `rank`: what the human asked for, sprint, cleanup, then an idle pool within a million
-/// of the feed's rank, the feed's rank, worker, kind and stage.
-fn rank(rows: Vec<Value>) -> Vec<Value> {
+/// of the feed's rank, the feed's rank, worker, kind, stage and a tier-3 row's own rank.
+pub(super) fn rank(rows: Vec<Value>) -> Vec<Value> {
     let pools = rows.iter().any(|r| !word(r, "pool_idle").is_empty());
     json::sort_by(rows, |r| {
         let or = |key: &str, unset: f64| match r.at(key) {
@@ -324,6 +351,10 @@ fn rank(rows: Vec<Value>) -> Vec<Value> {
         };
         by.extend([or("frank", 1e15), or("wrank", 0.0), or("krank", 1.0)]);
         by.push(Value::Num(stage));
+        by.push(match r.at("t3rank") {
+            t if t.truthy() => t.clone(),
+            _ => Value::Arr(Vec::new()),
+        });
         Value::Arr(by)
     })
 }
