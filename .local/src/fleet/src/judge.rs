@@ -124,32 +124,25 @@ fn field(text: &str, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// The list of files only the human's yes changes, beside the ask policy.
-const PROTECTED: &str = "protected-files.md";
+/// The `paths` (one a line) a name in `list`'s "Protected files" matches. None when the list cannot be
+/// read or names nothing: a failed read must not open the door.
+pub fn protected<'a>(list: &str, paths: &'a str) -> Option<Vec<&'a str>> {
+    let names = floor(list, "Protected files");
+    let hit = |p: &&str| names.iter().any(|n| p.contains(n.as_str()));
+    (!names.is_empty()).then(|| paths.lines().filter(hit).collect())
+}
 
 /// A queue item's work, its PR's changed `paths`, rated on the ask levels: `(level, evidence)`.
-/// human is a path a name in `PROTECTED` (beside the policy) matches, its evidence those paths,
-/// tab-joined. critical is what no judge ever decides: a path a "Judge authority" name matches, or
-/// an item carrying out an ask the judge flagged human-only. fleet is a "Fleet floor" match, else
-/// repo. None when either list cannot be read or is empty: a failed read must not open the door.
+/// critical is what no judge ever decides: a path a "Judge authority" name matches, or an item
+/// carrying out an ask the judge flagged human-only. fleet is a "Fleet floor" match, else repo.
+/// None when the policy cannot be read or lists no Judge authority: a failed read must not open
+/// the door.
 pub fn work_level(policy: &str, asks: &Path, item: &str, paths: &str) -> Option<(String, String)> {
     if std::fs::File::open(policy).is_err() || floor(policy, "Judge authority").is_empty() {
         return None;
     }
-    let protected = Path::new(policy).with_file_name(PROTECTED);
-    let protected = floor(protected.to_str()?, "Protected files");
-    if protected.is_empty() {
-        return None;
-    }
     let paths = paths.trim_end_matches('\n');
     let pick = |level: &str, ev: String| Some((level.to_string(), ev));
-    let hits: Vec<&str> = paths
-        .lines()
-        .filter(|p| protected.iter().any(|n| p.contains(n.as_str())))
-        .collect();
-    if !hits.is_empty() {
-        return pick("human", hits.join("\t"));
-    }
     if let Some(hit) = floor_hit(policy, paths, &["Judge authority"]) {
         let ev = format!(
             "the diff touches {}, a Judge authority name in {policy}",
@@ -546,16 +539,28 @@ mod tests {
     }
 
     #[test]
-    fn a_work_level_is_human_critical_fleet_or_repo() {
+    fn a_protected_path_is_one_the_list_names_and_an_unread_list_is_none() {
+        let d = tmp("protected");
+        let list = d.join("protected-files.md");
+        std::fs::write(&list, "### Protected files\n- `ci/pool/`\n- `list.md`\n").unwrap();
+        let at = |paths| protected(list.to_str().unwrap(), paths);
+        assert_eq!(
+            at("x/ci/pool/a.yaml\na.sh\nlist.md\n"),
+            Some(vec!["x/ci/pool/a.yaml", "list.md"])
+        );
+        assert_eq!(at("a.sh\n"), Some(vec![]));
+        std::fs::write(&list, "### Protected files\n").unwrap();
+        assert_eq!(at("list.md"), None);
+        std::fs::remove_file(&list).unwrap();
+        assert_eq!(at("list.md"), None);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_work_level_is_critical_fleet_or_repo() {
         let d = tmp("level");
         let p = d.join("policy.md");
         std::fs::write(&p, POLICY).unwrap();
-        let list = d.join("protected-files.md");
-        std::fs::write(
-            &list,
-            "### Protected files\n- `ci/slots.yaml`\n- `list.md`\n",
-        )
-        .unwrap();
         let ps = p.to_str().unwrap();
         let asks = d.join("asks");
         std::fs::create_dir_all(asks.join("demo")).unwrap();
@@ -583,16 +588,6 @@ mod tests {
             (l.as_str(), e.as_str()),
             ("repo", "no floor name in the diff")
         );
-        // A protected path outranks a Judge authority one, and every protected path is named.
-        let (l, e) = lv("{}", "capabilities.sh\nx/ci/slots.yaml\na.sh\nlist.md\n").unwrap();
-        assert_eq!(
-            (l.as_str(), e.as_str()),
-            ("human", "x/ci/slots.yaml\tlist.md")
-        );
-        std::fs::write(&list, "### Protected files\n").unwrap();
-        assert!(lv("{}", "a.sh").is_none());
-        std::fs::remove_file(&list).unwrap();
-        assert!(lv("{}", "a.sh").is_none());
         assert!(work_level(d.join("gone").to_str().unwrap(), &asks, "{}", "a").is_none());
         let _ = std::fs::remove_dir_all(d);
     }

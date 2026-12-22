@@ -3,7 +3,7 @@
 //! - `rules POLICY`: the policy's rule ids, one a line
 //! - `conf KEY DEFAULT`: an ask-judge.conf key, no newline
 //! - `work-level POLICY ASKS ITEM`: the PR's paths on stdin; `<level>\t<evidence>`, exit 2 when
-//!   the policy or its protected-files.md cannot be read or lists no name
+//!   the policy cannot be read or lists no Judge authority
 //! - `ask-docs ROOT`: each ask file as one JSON object a line
 //! - `verdicts ASKS VERDICTS`: each judged verdict, one JSON line
 //! - `langfuse-events CALLS SINCE MARK`: verdict lines on stdin; one score event a line

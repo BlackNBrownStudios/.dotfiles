@@ -345,13 +345,15 @@ EOF
   assert_equal "$(jq -r '[.state, .status] | join("|")' <<<"$output")" 'done|ok'
 }
 
-# protected_change <- - old, + new lines: the item cap, and a git whose `diff --unified=0` (the protected gate's read) prints them
+# protected_change <old> <new>: the item cap, and a git whose read of the protected change (consent.rs DIFF, by path from
+# the repo's top) prints slots: <old> -> <new>; no words, no change
 protected_change() {
   [ -e "$SANDBOX/bin/git.land" ] || { item cap; mv "$SANDBOX/bin/git" "$SANDBOX/bin/git.land"; }
-  cat >"$NOTES_FIXTURE/protected.diff"
+  : >"$NOTES_FIXTURE/protected.diff"
+  [ $# -eq 0 ] || printf '%s\n' ":100644 100644 blob$1 blob$2 M s" '' 'diff --git a/s b/s' '@@ -1 +1 @@' "-slots: $1" "+slots: $2" >"$NOTES_FIXTURE/protected.diff"
   cat >"$SANDBOX/bin/git" <<'EOF'
 #!/usr/bin/env bash
-case "$*" in *' --unified=0 '*) cat "$NOTES_FIXTURE/protected.diff" ;; *) exec "$0.land" "$@" ;; esac
+case "$*" in *' --raw '*' :(top,literal)'*) cat "$NOTES_FIXTURE/protected.diff" ;; *) exec "$0.land" "$@" ;; esac
 EOF
   chmod +x "$SANDBOX/bin/git"
 }
@@ -363,7 +365,7 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
 
 @test "protected: a PR changing a protected file asks the human once and merges only on their yes" {
   local ask
-  printf '%s\n' '@@ -1 +1 @@' '-slots: 46' '+slots: 19' | protected_change
+  protected_change 46 19
   printf '%s\n' README.md apps/actions-runner-controller/repo-scale-sets.yaml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item cap
   assert_failure 1
@@ -390,7 +392,7 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
 
 @test "protected: a judge's yes is no yes, and the human's hold refuses" {
   local ask
-  printf '%s\n' '@@ -1 +1 @@' '-slots: 46' '+slots: 19' | protected_change
+  protected_change 46 19
   echo .config/agent-ask/protected-files.md >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item cap
   assert_failure 1
@@ -404,33 +406,49 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   run "$LAND" 42 --item cap
   assert_failure 1
   assert_output --partial 'with "hold", so it does not merge'
+  # Dispatch starts no lander on it again (fleet-dispatch human_merges_pr).
+  assert_equal "$(agent-queue show cap --json | jq -r .pr_owner)" human
   assert_equal "$(merges)" 0
 }
 
-@test "protected: a yes covers that change on moved lines, never an edited one" {
-  printf '%s\n' '@@ -1 +1 @@' '-slots: 46' '+slots: 19' | protected_change
+@test "protected: a yes covers the content it showed, never an edited one" {
+  protected_change 46 19
   echo apps/actions-runner-controller/priorityclass.yaml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item cap
   assert_failure 1
   ask_answer "$(asks)" approve human
-  printf '%s\n' '@@ -1 +1 @@' '-slots: 46' '+slots: 5' | protected_change
+  protected_change 46 5
   run "$LAND" 42 --item cap
   assert_failure 1
   assert_output --partial 'posted ask '
   assert_equal "$(merges)" 0
-  printf '%s\n' '@@ -9 +9 @@' '-slots: 46' '+slots: 19' | protected_change
+  protected_change 46 19
   run "$LAND" 42 --item cap
   assert_success
   assert_equal "$(merges)" 1
 }
 
+@test "protected: the human's yes does not stand in for a second agent on the PR's other files" {
+  protected_change 46 19
+  printf '%s\n' apps/actions-runner-controller/org-pool/heavy/kustomization.yaml .local/lib/judge.sh >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item cap
+  assert_failure 1
+  assert_output --partial 'posted ask '
+  ask_answer "$(asks)" approve human
+  run "$LAND" 42 --item cap
+  assert_failure 5
+  assert_output --partial 'the human approved it'
+  assert_output --partial 'review (critical: the diff touches .local/lib/judge.sh'
+  assert_equal "$(merges)" 0
+}
+
 @test "protected: a change it cannot read, or an ask it cannot post, merges nothing" {
-  protected_change </dev/null
+  protected_change
   echo apps/actions-runner-controller/priorityclass.yaml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item cap
   assert_failure 1
   assert_output --partial 'git could not read that change'
-  printf '%s\n' '@@ -1 +1 @@' '-slots: 46' '+slots: 19' | protected_change
+  protected_change 46 19
   rm -rf "$AGENT_ASK_ROOT"; : >"$AGENT_ASK_ROOT"
   run "$LAND" 42 --item cap
   assert_failure 1
