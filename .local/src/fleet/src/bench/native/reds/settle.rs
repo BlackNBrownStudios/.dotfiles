@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 
 /// The first reading without an alert may precede the one that reports the loss, which may fire and clear before
 /// the second; by the third every alert it hid is back.
+// mechanism: the fewest readings that span a loss from before its alert to after it, no operator choice
 const READINGS: usize = 3;
 
 /// What a reading's lines carry beside the row keys: that it was made, and that it could not tell what fires. No
