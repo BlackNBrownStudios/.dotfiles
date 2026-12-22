@@ -40,12 +40,68 @@ fn or(v: &Value, alt: Value) -> Value {
     }
 }
 
+fn list(v: &Value) -> Value {
+    or(v, Value::Arr(vec![]))
+}
+
 fn text(s: &str) -> Value {
     Value::Str(s.to_string())
 }
 
 fn state(pr: &Value, is: &str) -> bool {
     pr.at("state").as_str() == Some(is)
+}
+
+type Fields = Vec<(&'static str, Value)>;
+
+/// What became of the session's PRs, null when there is nothing to count in: no transcript, and no PR
+/// another record names.
+fn became(row: &Value, m: &Value, prs: Vec<Value>) -> Fields {
+    let blank =
+        *m == Value::Null && row.at("harness").as_str() != Some("opencode") && prs.is_empty();
+    let counted = |of: &dyn Fn(&Value) -> bool| match blank {
+        true => Value::Null,
+        false => count(prs.iter().filter(|p| of(p)).count()),
+    };
+    // settled only once every merged PR was measured, so a failed read is retried inside the band
+    let measured = |p: &Value| !state(p, "MERGED") || *p.at("rework") != Value::Null;
+    let settled = row.at("rework_settled").truthy() && prs.iter().all(measured);
+    let counts = [
+        ("landed", list(row.at("landed"))),
+        ("prs_merged", counted(&|p| state(p, "MERGED"))),
+        ("prs_open", counted(&|p| state(p, "OPEN"))),
+        ("prs_closed_unmerged", counted(&|p| state(p, "CLOSED"))),
+        ("reverted_7d", counted(&|p| p.at("reverted").truthy())),
+        ("rework", rework(&prs)),
+        ("rework_settled", Value::Bool(settled)),
+    ];
+    let all = match blank {
+        true => Value::Null,
+        false => Value::Arr(prs),
+    };
+    [("prs", all)].into_iter().chain(counts).collect()
+}
+
+/// What the transcript's structure shows the session did.
+fn did(m: &Value, runner: bool) -> Fields {
+    let corrections = match runner {
+        true => Value::Null,
+        false => or_null(m.at("corrections")),
+    };
+    let hits = match or_null(m.at("lesson_hits")) {
+        h if h.entries().is_empty() => Value::Null,
+        h => h,
+    };
+    vec![
+        ("board_done", or_null(m.at("board_done"))),
+        ("corrections", corrections),
+        ("hard_errors", or_null(m.at("hard_errors"))),
+        ("plan_gate", or_null(m.at("plan_gate"))),
+        ("guards", or_null(m.at("guards"))),
+        ("lesson_hits", hits),
+        ("activity", or_null(m.at("activity"))),
+        ("uses", or_null(m.at("uses"))),
+    ]
 }
 
 impl Facts {
@@ -66,43 +122,25 @@ impl Facts {
     pub fn line(&self, row: &Value, m: &Value, time_use: &Value) -> Result<Value, String> {
         let sid = row.at("session_id").text();
         let unbuilt = || format!("could not build the line for {sid}");
-        let Some(updated) = row.at("updated").as_f64() else {
-            return Err(unbuilt());
-        };
+        let updated = row.at("updated").as_f64().ok_or_else(unbuilt)?;
         let runner = m.at("entrypoint").as_str() == Some("sdk-cli");
-        let named = [m.at("prs").items(), row.at("prs").items()].concat();
-        let mut prs = Vec::new();
-        for claim in json::unique(named) {
-            if !self.gone.contains(&claim.at("repo").text()) {
-                prs.push(self.pr(&claim).map_err(|_| unbuilt())?);
-            }
-        }
+        let mut claims = json::unique([m.at("prs").items(), row.at("prs").items()].concat());
+        claims.retain(|c| !self.gone.contains(&c.at("repo").text()));
+        let prs: Result<Vec<Value>, String> = claims.iter().map(|c| self.pr(c)).collect();
+        let prs = prs.map_err(|_| unbuilt())?;
         let project = self.project(row, runner, &prs);
         let mut projects = vec![project.clone()];
         projects.extend(prs.iter().map(|p| p.at("project").clone()));
         projects.retain(Value::truthy);
         projects.extend(row.at("item_projects").items().iter().cloned());
-
-        // nothing to count in: no transcript, and no PR another record names
-        let blank =
-            *m == Value::Null && row.at("harness").as_str() != Some("opencode") && prs.is_empty();
-        let counted = |of: &dyn Fn(&Value) -> bool| match blank {
-            true => Value::Null,
-            false => count(prs.iter().filter(|p| of(p)).count()),
-        };
-        // settled only once every merged PR was measured, so a failed read is retried inside the band
-        let measured = |p: &Value| !state(p, "MERGED") || *p.at("rework") != Value::Null;
-        let settled = row.at("rework_settled").truthy() && prs.iter().all(measured);
         let agent = self.agents.get(&sid).filter(|_| runner);
-        let hits = or_null(m.at("lesson_hits"));
+        let title = or(row.at("title"), or(row.at("first_prompt"), text("")));
         let peak = || match row.at("peak_context") {
             Value::Null => Value::Null,
             v => Value::obj(vec![("peak_context", v.clone())]),
         };
         let delivery = self.bench.get(&sid).cloned().unwrap_or_else(peak);
-        let list = |v: &Value| or(v, Value::Arr(vec![]));
-        let title = or(row.at("title"), or(row.at("first_prompt"), text("")));
-        Ok(Value::obj(vec![
+        let who = vec![
             ("session_id", row.at("session_id").clone()),
             ("project", project),
             ("projects", Value::Arr(json::unique(projects))),
@@ -119,6 +157,21 @@ impl Facts {
             ("observed", Value::Str(utc_z(self.now))),
             ("final", row.at("final").clone()),
             ("transcript", Value::Bool(*m != Value::Null)),
+        ];
+        let read = vec![("time_use", time_use.clone()), ("delivery", delivery)];
+        let parts = [
+            who,
+            self.spent(row),
+            became(row, m, prs),
+            did(m, runner),
+            read,
+        ];
+        Ok(Value::obj(parts.concat()))
+    }
+
+    /// What the session cost and ran on.
+    fn spent(&self, row: &Value) -> Fields {
+        vec![
             ("edits", row.at("edits").clone()),
             ("cost_usd", or_null(row.at("cost_usd"))),
             ("cost_by_model", or_null(row.at("cost_by_model"))),
@@ -129,43 +182,7 @@ impl Facts {
             ("error", or_null(row.at("error"))),
             ("tokens_total", or_null(row.dig(&["tokens", "total"]))),
             ("duration_s", or_null(row.at("duration_s"))),
-            (
-                "prs",
-                match blank {
-                    true => Value::Null,
-                    false => Value::Arr(prs.clone()),
-                },
-            ),
-            ("landed", list(row.at("landed"))),
-            ("prs_merged", counted(&|p| state(p, "MERGED"))),
-            ("prs_open", counted(&|p| state(p, "OPEN"))),
-            ("prs_closed_unmerged", counted(&|p| state(p, "CLOSED"))),
-            ("reverted_7d", counted(&|p| p.at("reverted").truthy())),
-            ("rework", rework(&prs)),
-            ("rework_settled", Value::Bool(settled)),
-            ("board_done", or_null(m.at("board_done"))),
-            (
-                "corrections",
-                match runner {
-                    true => Value::Null,
-                    false => or_null(m.at("corrections")),
-                },
-            ),
-            ("hard_errors", or_null(m.at("hard_errors"))),
-            ("plan_gate", or_null(m.at("plan_gate"))),
-            ("guards", or_null(m.at("guards"))),
-            (
-                "lesson_hits",
-                match hits.entries().is_empty() {
-                    true => Value::Null,
-                    false => hits,
-                },
-            ),
-            ("activity", or_null(m.at("activity"))),
-            ("uses", or_null(m.at("uses"))),
-            ("time_use", time_use.clone()),
-            ("delivery", delivery),
-        ]))
+        ]
     }
 
     /// One PR of a line: what the store holds of it, UNKNOWN when it holds nothing, and the fixes that

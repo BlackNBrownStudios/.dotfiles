@@ -55,7 +55,6 @@ fn clauses<'a>(notes: impl IntoIterator<Item = &'a String>) -> String {
 }
 
 fn run(env: &Env, all: bool) -> Result<i32, String> {
-    let report = proof::Env::from_env();
     let seen = env.newest().map_err(|e| {
         warn(&e);
         format!("could not read {}", env.out.display())
@@ -71,28 +70,13 @@ fn run(env: &Env, all: bool) -> Result<i32, String> {
     let mut due = due_rows(&registry, &seen, all, &landed, &env.when());
     if due.is_empty() {
         println!("{NAME}: nothing due");
-        let detail = format!(
-            "nothing due{}; {}; {}; {}",
-            clauses(&unread),
-            lessons(env),
-            push::gateway::push(env, push::items(env).as_deref()),
-            push::langfuse::push(env, false, &Ok(seen)),
-        );
-        proof::report(&report, NAME, "NOOP", &detail, &[]);
+        let sent = pushes(env, false, &Ok(seen));
+        let detail = format!("nothing due{}; {sent}", clauses(&unread));
+        proof::report(&proof::Env::from_env(), NAME, "NOOP", &detail, &[]);
         return Ok(0);
     }
 
-    let queue = index::read(&index::queue_since(&due, env.now));
-    let queue_note = queue
-        .is_none()
-        .then(|| "queue unreadable, harness read as claude, items unknown".to_string());
-    let queue = queue.unwrap_or(Value::Obj(vec![]));
-    let roadmap = index::roadmap(&queue, &due);
-    join::rows(&mut due, &queue, &roadmap, &env.map).map_err(|e| {
-        warn(&e);
-        "could not join the due sessions to the queue".to_string()
-    })?;
-
+    let queue_note = join_queue(env, &mut due)?;
     let mut inputs = Inputs::load(Asked {
         map: &env.map,
         all,
@@ -101,6 +85,50 @@ fn run(env: &Env, all: bool) -> Result<i32, String> {
         seen,
         landed,
     })?;
+    let (lines, measured) = observe(env, &mut inputs)?;
+    append(env, &lines)?;
+
+    let n = &inputs.notes;
+    let hosts = measured.bench.iter().chain(&unread).chain(&n.host);
+    let forge = queue_note.iter().chain(&n.forge).chain(&measured.rework);
+    let rest = measured.credit.iter().chain(&n.cloud).chain(&n.list);
+    let notes = clauses(hosts.chain(forge).chain(rest));
+    println!(
+        "{NAME}: observed {} session(s) ({} due), {} repo(s) checked{notes}",
+        lines.len(),
+        inputs.due.len(),
+        inputs.prs.repos.len(),
+    );
+    let sent = pushes(env, true, &env.newest());
+    let detail = format!("observed {}{notes}; {sent}", lines.len());
+    Ok(report(&inputs.prs.unstored, detail))
+}
+
+/// Puts what the queue and the roadmap say of the due sessions on their rows. The note says the queue
+/// did not read.
+fn join_queue(env: &Env, due: &mut Vec<Value>) -> Result<Option<String>, String> {
+    let queue = index::read(&index::queue_since(due, env.now));
+    let note = queue
+        .is_none()
+        .then(|| "queue unreadable, harness read as claude, items unknown".to_string());
+    let queue = queue.unwrap_or(Value::Obj(vec![]));
+    let roadmap = index::roadmap(&queue, due);
+    join::rows(due, &queue, &roadmap, &env.map).map_err(|e| {
+        warn(&e);
+        "could not join the due sessions to the queue".to_string()
+    })?;
+    Ok(note)
+}
+
+/// What the bench, the rework blame and the credit could not read.
+struct Measured {
+    bench: Option<String>,
+    rework: Vec<String>,
+    credit: Option<String>,
+}
+
+/// The lines to write, the held ones left out and counted in the notes.
+fn observe(env: &Env, inputs: &mut Inputs) -> Result<(Vec<Value>, Measured), String> {
     let (index, merged) = inputs.named()?;
     let (rework, rework_notes) = rework::of(&merged, &inputs.prs, env.now, env.verify_days);
     let (credit, credit_note) = Credit::read(env, &merged, &inputs.prs);
@@ -108,55 +136,46 @@ fn run(env: &Env, all: bool) -> Result<i32, String> {
     let (bench, bench_note) = credit::bench(&inputs.due);
     facts.bench = bench;
     facts.agents = credit::agents();
-    let lines = lines(&facts, &inputs)?;
-    let (lines, held) = hold(lines, &inputs);
+    let (lines, held) = hold(lines(&facts, inputs)?, inputs);
     if !inputs.held_repos.is_empty() {
         let note = format!("{held} session(s) held for the next run");
         inputs.notes.forge.push(note);
     }
-    append(env, &lines)?;
+    let measured = Measured {
+        bench: bench_note,
+        rework: rework_notes,
+        credit: credit_note,
+    };
+    Ok((lines, measured))
+}
 
-    let n = &inputs.notes;
-    let notes = clauses(
-        bench_note
-            .iter()
-            .chain(&unread)
-            .chain(&n.host)
-            .chain(&queue_note)
-            .chain(&n.forge)
-            .chain(&rework_notes)
-            .chain(&credit_note)
-            .chain(&n.cloud)
-            .chain(&n.list),
-    );
-    println!(
-        "{NAME}: observed {} session(s) ({} due), {} repo(s) checked{notes}",
-        lines.len(),
-        inputs.due.len(),
-        inputs.prs.repos.len(),
-    );
-    let lessons = lessons(env);
-    let newest = env.newest();
+/// The lesson scan and each push, one phrase apiece. The ledger's push only follows new lines.
+fn pushes(env: &Env, wrote: bool, newest: &Result<Vec<Value>, String>) -> String {
+    let mut said = vec![lessons(env)];
     let items = push::items(env);
-    let detail = format!(
-        "observed {}{notes}; {lessons}; {}; {}; {}",
-        lines.len(),
-        push::ledger::push(items.as_deref(), &newest),
-        push::gateway::push(env, items.as_deref()),
-        push::langfuse::push(env, false, &newest),
-    );
-    if inputs.prs.unstored.is_empty() {
-        proof::report(&report, NAME, "WORKED", &detail, &[]);
-        return Ok(0);
+    if wrote {
+        said.push(push::ledger::push(items.as_deref(), newest));
+    }
+    said.push(push::gateway::push(env, items.as_deref()));
+    said.push(push::langfuse::push(env, false, newest));
+    said.join("; ")
+}
+
+/// Reports the run and gives its exit: STALLED and 1 when the PR store lacks a repo the project map
+/// lists.
+fn report(unstored: &[String], detail: String) -> i32 {
+    let env = proof::Env::from_env();
+    if unstored.is_empty() {
+        proof::report(&env, NAME, "WORKED", &detail, &[]);
+        return 0;
     }
     let gap = format!(
         "the PR store lacks repos the project map lists, their sessions held: {} (add the repo to the store's list, or its host to SO_FORGEJO_HOSTS)",
-        inputs.prs.unstored.join(",")
+        unstored.join(",")
     );
     warn(&gap);
-    let words = format!("{gap}; {detail}");
-    proof::outcome(&report, NAME, "STALLED", &words, &[]);
-    Ok(1)
+    proof::outcome(&env, NAME, "STALLED", &format!("{gap}; {detail}"), &[]);
+    1
 }
 
 /// The registry's lines, one project's file after another, then the headless rows.
