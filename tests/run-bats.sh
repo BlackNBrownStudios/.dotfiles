@@ -49,6 +49,8 @@ top_entries() {
   done
   [ "${#look[@]}" = 0 ] || du -skx "${look[@]}" 2>/dev/null | top5
 }
+# measured: 62 shard reads of run 50992137521 (2026-12-21), each of a 1024 MB tmpfs: p50 111 MB,
+# p99 and max 354 MB (34%, integ 1/6). The 80% limit is 819 MB.
 tmp_room() {
   local max=${TMP_ROOM_MAX_PCT:-80} type total used mount pct run link n dir
   read -r type total used mount < <(df -PkT "$own" | awk 'NR == 2 { print $2, $3, $4, $7 }')
