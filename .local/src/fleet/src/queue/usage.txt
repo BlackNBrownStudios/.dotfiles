@@ -18,7 +18,7 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       lane, window.rs): for a bounded machine filer whose row must start under any sprint (research-pick, one a night).
       --priority defaults to high only for an add by hand: one from a session (caller_in_session) names it, except --running, --want, --dry-run and --check. A --running add
       that names none takes its linked row's priority, and a session's new story is normal (ar-4374). A session's
-      --plan queues at high at most: urgent stays for the human's own add, a red, and dispatch's promote.
+      --plan queues at high at most: urgent stays for the human's own add, a red, dispatch's promote, and an approved plan's (urgent) phase.
       The human's own add that links a row (--running --row, the title's row) with an explicit --priority retags that row.
       --after holds the item until every slug it names closed ok: a comma or space list, and it repeats.
       --after outbox/<slug> waits on a follow-up still in the outbox (its #from/<slug>): the add is filed as its row gated #outbox/<slug>, which outbox-filed swaps for #after/<its row>.

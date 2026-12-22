@@ -247,7 +247,7 @@ HUMAN='{"kind":"human","claude":true,"headless":false}'
   AQ_RC=1 AQ_OUT='agent-queue: unknown project: agame' run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
   assert_success
   assert_output --partial 'was not queued (agent-queue exit 1)'
-  assert_output --partial 'File it with agent-queue add --plan'
+  assert_output --partial "File it with agent-queue add --plan $HOME/plans/p.md --from auto:plans."
   run jq -c 'select(.outcome != "started") | [.outcome, .rc]' "$HOME/.agent/plans/approved-chains.jsonl"
   assert_output $'["already queued",1]\n["held",5]\n["refused",1]'
 }
@@ -276,6 +276,17 @@ HUMAN='{"kind":"human","claude":true,"headless":false}'
   assert_output 0
 }
 
+# ar-10828: the add succeeds while a locked sprint's row stays unraised, and only the human can raise it.
+@test "a chain whose urgent row only the human can raise says so though the add succeeded" {
+  chaining "$HUMAN"
+  printf '# P\n\n## Phases\n\n- [ ] P1 one (urgent)\n- [ ] P2 two\n' > "$HOME/plans/p.md"
+  printf '#!/usr/bin/env bash\necho "agent-queue: row agame:ag-3 (p-p1) is not raised to #urgent, so a patch cut skips it" >&2\n' > "$BATS_TEST_TMPDIR/bin/agent-queue"
+  run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
+  assert_success
+  assert_output --partial 'row agame:ag-3 (p-p1) is not raised to #urgent'
+  assert_output --partial 'is in the queue'
+}
+
 # ar-10006: an unknown epic verdict skips file_chain, so it must still log a chain_note and tell the session the chain was not queued.
 @test "an epic: new chain with an unknown verdict logs a chain_note and tells the session the chain was not queued" {
   chaining "$HUMAN"
@@ -286,6 +297,7 @@ HUMAN='{"kind":"human","claude":true,"headless":false}'
   assert_success
   assert_output --partial 'could not read whether it already was'
   assert_output --partial 'was not queued'
+  assert_output --partial "add --plan $HOME/plans/p.md --project agame --from auto:plans"
   run grep -c 'ptask\|agent-queue' "$CALLS"
   assert_output 0
   run jq -c '[.outcome, .open, .project, .session]' "$HOME/.agent/plans/approved-chains.jsonl"

@@ -81,6 +81,9 @@ file_chain() {
   out=$(AGENT_QUEUE_START=0 AGENT_QUEUE_PLAN_LOCK_TRIES=$CHAIN_LOCK_TRIES timeout -k 5 "$CHAIN_ADD_TIMEOUT" \
     agent-queue add --plan "$plan" --project "$project" --from auto:plans ${keep:+--keep "$keep"} 2>&1) || rc=$?
   secs=$((SECONDS - t0))
+  # said whatever the exit: only the human can raise that row
+  local unraised
+  unraised=$(grep -F 'is not raised to #urgent' <<<"$out") && tell "$unraised"
   case "$rc:$out" in
     0:*) chain_note filed "$count" 0 "$secs"
          tell "the chain of $(basename "$plan") is in the queue${keep:+, phase $keep running under this session}." ;;
@@ -88,9 +91,9 @@ file_chain() {
     *"already queued or filed"*) chain_note "already queued" "$count" "$rc" "$secs" ;; # approved again: nothing new
     75:* | 124:* | 137:*)                       # the lock stayed busy past its tries, or the add ran past its bound
       chain_note "timed out" "$count" "$rc" "$secs"
-      tell "the chain of $(basename "$plan") was not queued: agent-queue gave up after ${secs}s (exit $rc, $([ "$rc" = 75 ] && echo "the queue stayed locked" || echo "past ${CHAIN_ADD_TIMEOUT}s")). Run agent-queue add --plan $plan --project $project now; it keeps what is queued. Otherwise fleet-dispatch reap files it (reconcile_plans) once this session has ended and sat quiet an hour." ;;
+      tell "the chain of $(basename "$plan") was not queued: agent-queue gave up after ${secs}s (exit $rc, $([ "$rc" = 75 ] && echo "the queue stayed locked" || echo "past ${CHAIN_ADD_TIMEOUT}s")). Run agent-queue add --plan $plan --project $project --from auto:plans now; it keeps what is queued. Otherwise fleet-dispatch reap files it (reconcile_plans) once this session has ended and sat quiet an hour." ;;
     *) chain_note refused "$count" "$rc" "$secs"
-       tell "the chain of $(basename "$plan") was not queued (agent-queue exit $rc): $(tail -n 3 <<<"$out" | tr '\n' ' ' | cut -c1-400). File it with agent-queue add --plan $plan." ;;
+       tell "the chain of $(basename "$plan") was not queued (agent-queue exit $rc): $(tail -n 3 <<<"$out" | tr '\n' ' ' | cut -c1-400). File it with agent-queue add --plan $plan --from auto:plans." ;;
   esac
 }
 
@@ -108,7 +111,7 @@ case "$(plan_epic_verdict "$plan")" in
     count=0
     open=$(open_phases) && read -r count _ <<<"$open" || true
     chain_note "epic unknown" "${count:-0}"
-    tell "epic: new $title was not proposed: notes log --trace could not read whether it already was$([ "${count:-0}" -gt 1 ] && echo ", so the chain of $(basename "$plan") was not queued"). Check notes, file the epic with notes ptask <board> add and write its id on the plan's epic: line$([ "${count:-0}" -gt 1 ] && echo ", then run agent-queue add --plan $plan --project $project")."
+    tell "epic: new $title was not proposed: notes log --trace could not read whether it already was$([ "${count:-0}" -gt 1 ] && echo ", so the chain of $(basename "$plan") was not queued"). Check notes, file the epic with notes ptask <board> add and write its id on the plan's epic: line$([ "${count:-0}" -gt 1 ] && echo ", then run agent-queue add --plan $plan --project $project --from auto:plans")."
     exit 0 ;;
   *) exit 0 ;;
 esac
