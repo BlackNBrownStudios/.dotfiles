@@ -498,15 +498,29 @@ snapshot() {
   git -C "$REPO" commit -qm new
   rm "$REPO/a.txt"
   echo changed > "$REPO/untracked.txt"
-  printf '#!/bin/bash\nprintf "%%s\n" "$STOP_CHANGED_FILES" >&2\nexit 2\n' > "$HOOK_DIR/stop-checks.d/paths.sh"
-  chmod +x "$HOOK_DIR/stop-checks.d/paths.sh"
-  run_session work
-  assert_equal "$STATUS" 2
-  run stderr
+  run python3 "$HOME/.config/shared-hooks/stop-session-changes.py" changed "$REPO" work
+  assert_success
   assert_output --partial a.txt
   assert_output --partial b.txt
   assert_output --partial untracked.txt
   refute_output --partial old.txt
+}
+
+# One environment string over 128 KB fails every exec after it, so an exported list killed the whole hook.
+@test "a changed list past the kernel's cap on one environment string still runs the checks and the post scripts (ar-11124)" {
+  snapshot many
+  local pad i
+  pad="$(printf 'x%.0s' {1..200})"
+  for i in {1..800}; do : > "$REPO/$pad-$i"; done
+  run python3 "$HOME/.config/shared-hooks/stop-session-changes.py" changed "$REPO" many
+  [ "${#output}" -gt 131072 ]
+  check green 0
+  post 50-seen
+  run_session many
+  assert_equal "$STATUS" 0
+  assert_equal "$(stderr)" ""
+  run cat "$HOME/post.seen"
+  assert_output --partial 'status=PASS'
 }
 
 @test "files that arrived from origin's default branch are not the session's changes (ar-1652)" {
