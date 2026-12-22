@@ -63,7 +63,7 @@ fd() { "$REPO_ROOT/.local/bin/fleet-dispatch" "$@"; }
 }
 
 # holder_listed -- after worker: the roster lists this machine (state) too, fleet_place false, with one repo it has no
-# checkout of. Its probe runs here, so this machine's fleet-dispatch answers fixed figures: room for 5 sessions of the
+# checkout of (no space in its path, which the probe passes over and the sandbox's own has). Its probe runs here, so this machine's fleet-dispatch answers fixed figures: room for 5 sessions of the
 # 1 GiB guess, a kit with codex, and ocfree ready but nim not.
 holder_listed() {
   cat >> "$FLEET_INVENTORY" <<EOF
@@ -71,12 +71,16 @@ holder_listed() {
           fleet_place: false
           fleet_harnesses: [ocfree, nim]
           fleet_repos:
-            - dest: "$SANDBOX/repos/uncloned"
+            - dest: /nonexistent/uncloned
               repo: uncloned
 EOF
   stub fleet-dispatch "case \$1 in mem) echo '$(mem_slots 5)' ;; kit) echo claude codex ghwf ;; harness-ready) echo ocfree; echo 'nim: no key' ;; *) exec '$REPO_ROOT/.local/bin/fleet-dispatch' \"\$@\" ;; esac"
   unset FLEET_HOSTS_JSON
 }
+
+# probe_here -- probe_hosts in the test's own shell, where its HOST_* maps stay. The tool runs with no errexit and bats
+# with one, so a read that finds no file (trainee_load with no run log yet) would end the case; each asserts the maps.
+probe_here() { probe_hosts || :; }
 
 # ar-11071: the holder was in the roster but never probed, so the table showed no harness, kit or missing checkout for it.
 @test "hosts lists the lease holder after the workers with its kit, harnesses and missing checkouts, probed with no ssh to itself" {
@@ -88,7 +92,7 @@ EOF
   assert_success
   assert_equal "$(jq -sc 'map([.name, .holder])' <<<"$output")" '[["razer-laptop",null],["state",true]]'
   assert_equal "$(jq -sc '.[1] | [.kit, .harness_ready, .harness_why, .missing, .stuck]' <<<"$output")" \
-    "[[\"claude\",\"codex\",\"ghwf\"],[\"ocfree\"],\"nim: no key\",[\"$SANDBOX/repos/uncloned\"],null]"
+    "[[\"claude\",\"codex\",\"ghwf\"],[\"ocfree\"],\"nim: no key\",[\"/nonexistent/uncloned\"],null]"
   jq -se '.[1].probed | type == "number"' <<<"$output" >/dev/null || fail "the holder's row was not probed: $output"
   # No pass has written headroom, so what one starts here is unknown: null, never the worker formula's room.
   assert_equal "$(jq -sc '.[1] | [.max_live, .free, .room_why]' <<<"$output")" '[null,null,null]'
@@ -97,7 +101,7 @@ EOF
   assert_line --regexp $'^state\t.*\tholds the lease\t.*; has claude, codex, ghwf; runs ocfree; cannot run nim: no key; no checkout of '
   # Negative control: off the fleet lease this machine is another holder's worker, so its own table has no row for it.
   export FLEET_LEASE_STUB_RC=1
-  probe_hosts
+  probe_here
   assert_equal "${!HOST_PROBE[*]}" razer-laptop
   assert_equal "$(host_rows | jq -r .name)" razer-laptop
 }
@@ -118,7 +122,7 @@ EOF
   assert_equal "$(jq -sc '.[1] | [.name, .max_live, .free, .room_why]' <<<"$output")" "$(jq -c '.[1] | [.name, .max_live, .free, .room_why]' "$snap")"
   # With no figures of the pass (holder_row did not build) the probe's row stands, and the pass says so.
   holder_row() { return 1; }
-  probe_hosts
+  probe_here
   HOST_ROOM[state]="5 0 50 2 x"
   run hosts_write
   assert_output --partial "this machine's headroom row did not build"
@@ -131,7 +135,7 @@ EOF
   acct main:ok
   worker '2.0 16 1 50'
   holder_listed
-  probe_hosts
+  probe_here
   HOST_PROBE=([state]="0.5 16 1 50 0 1 - 1 1" [razer-laptop]=unreachable)
   HOST_ROOM=([state]="9 0 50 0 x" [razer-laptop]="0 0 0 -")
   assert_equal "$(host_why state)" ''   # the control: by its own row it takes a session
