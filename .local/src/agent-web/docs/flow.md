@@ -122,6 +122,6 @@ On 2026-12-17 the page read 4 running and 198 up next, and nothing on it said wh
 2. From about 11:00 the lease sat on ctl-hel1: 4 cores, load 52, rebooting while it was provisioned. Its passes at 11:16 and 12:25 were killed at 1800 s; reap's settle-after alone took 567 s. The dispatch pill read "on". A red "sat ready too long" line offered "Run fleet-dispatch now", which cannot help while the holder cannot finish a pass. The holder's name was only in the promote panel; pass time and stops were nowhere.
 3. 20 PRs waited, with 19 land failures on fast-tier checks and 19 that left main's merge queue in 24h. "On a PR" showed them as strip text cut at 44 characters.
 4. ar-10121 (the list.sh temp fix) had run 9 h with no PR. No element shows the oldest running item past its budget yet: no per-size run budget exists to measure it against.
-5. 98 backlog rows had no judge verdict, wait p50 7.8 d: the backlog strip said "no verdict yet 98".
+5. 98 board rows had no judge verdict, wait p50 7.8 d: the backlog strip said "no verdict yet 98".
 
 To read a stall today: check the "as of" age, then open the dispatch link's panel (Dispatch now reads the synced store, so any machine shows the holder's last pass; Held at gates now still reads the lease holder, `fleet-dispatch hosts --live` names it), then run `fleet-dispatch run --dry-run` there for the per-item holds. P2 to P4 of the plan bring each of those onto the rail on every machine.

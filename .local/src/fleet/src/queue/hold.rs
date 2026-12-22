@@ -21,7 +21,6 @@ mod prcache;
 pub struct World {
     pub dir: PathBuf,
     pub asks: PathBuf,
-    pub ask_bin: String,
     /// agent-hold: `check`, `grants`, `classes`.
     pub hold_bin: String,
     /// fleet-presence: its first word is `away` while the human is.
@@ -676,13 +675,10 @@ impl<'a> Eval<'a> {
     }
 
     pub(crate) fn ask_pending(&self, spec: &str) -> String {
-        let (bin, root) = (&self.w.ask_bin, &self.w.asks);
-        let names = |id: &str| asks::answer_names(bin, root, id);
         asks::pending(
-            Some(root),
+            Some(&self.w.asks),
             &agent_core::sheet_rows::notes_dir(),
             spec,
-            &names,
         )
     }
 
@@ -944,7 +940,6 @@ mod tests {
         World {
             dir: d.join("q"),
             asks: d.join("asks"),
-            ask_bin: "false".into(),
             hold_bin: script(&d.join("bin/agent-hold"), "case $1 in check) exit 0;; esac"),
             presence: script(&d.join("bin/presence"), "echo here"),
             schedules: script(&d.join("bin/schedules"), "exit 0"),

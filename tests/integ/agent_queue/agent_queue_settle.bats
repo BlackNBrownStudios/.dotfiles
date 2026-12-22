@@ -284,17 +284,10 @@ load 'common'
 
 # ar-6144: a failed chain phase left every item after it in a dead hold for good. settle-after returns
 # them to their rows (the row of the failed item runs again) or files one ask for the chain.
-# settle_fd <tries>: the fleet-dispatch stub, which answers row-tries with <tries> (none: it prints nothing).
-settle_fd() {
-  printf '#!/usr/bin/env bash\necho "fleet-dispatch $*" >> "$NOTES_FIXTURE/calls.log"\n[ "$1" != row-tries ] || cat "%s/row-tries" 2>/dev/null\n' "$SANDBOX" > "$SANDBOX/bin/fleet-dispatch"
-  chmod +x "$SANDBOX/bin/fleet-dispatch"
-  [ -z "${1:-}" ] || echo "$1" > "$SANDBOX/row-tries"
-}
-
 asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
 
 @test "a failed phase with tries left returns each item after it, transitively, to its row, still after the failed row (ar-6144)" {
-  settle_fd 2
+  export DISPATCH_FIX_TRIES=2
   "$AQ" add --project game --from shepherd --slug fa "a"
   legacy fb "after: fa" --project game --from shepherd "b"
   legacy fc "after: fb" --project game --from shepherd "c"
@@ -304,7 +297,6 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   : > "$NOTES_FIXTURE/calls.log"
   AGENT_QUEUE_ITEM=reaper run "$AQ" move fa done --status failed --end timeout
   assert_success
-  assert_called "fleet-dispatch row-tries game agent gm-1 fa"
   for s in fb fc; do
     f="$(done_item $s)"
     [ "$(field "$f" status)" = cancelled ]
@@ -324,7 +316,7 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
 
 # ar-9661: land-pr-...-5827 sat behind failed ar-8489 for good while ar-9635 landed ar-8489's PR #5830.
 @test "a failed blocker whose PR a live item took over re-gates the items after it onto that item, with no return and no ask (ar-9661)" {
-  settle_fd 2
+  export DISPATCH_FIX_TRIES=2
   "$AQ" add --project game --from shepherd --slug fa "a"
   legacy fb "after: fa" --project game --from shepherd "b"
   legacy fc "after: fb" --project game --from shepherd "c"
@@ -360,7 +352,7 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
 }
 
 @test "a live item that names #of/<failed> in its brief and lists a PR takes over too (ar-9661)" {
-  settle_fd 2
+  export DISPATCH_FIX_TRIES=2
   "$AQ" add --project game --from shepherd --slug fa "a"
   legacy fb "after: fa" --project game --from shepherd "b"
   "$AQ" set fa row=game:gm-1; "$AQ" set fb row=game:gm-2
@@ -376,7 +368,7 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
 
 # Negative controls: the same failure, each with a taker the search must not take.
 @test "a failed blocker with no taker, an unrelated live item, or a taker with no PR still returns or asks (ar-9661)" {
-  settle_fd 2
+  export DISPATCH_FIX_TRIES=2
   "$AQ" add --project game --from shepherd --slug fa "a"
   legacy fb "after: fa" --project game --from shepherd "b"
   "$AQ" set fa row=game:gm-1; "$AQ" set fb row=game:gm-2
@@ -404,7 +396,7 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
 # item (~290 items, 187 lock misses on 2026-12-17). The awk calls made under the lock must not grow with the queue
 # (the native settle-after, P219, reads the items in process and forks none).
 @test "a failed blocker's settle runs as many awk calls under the queue lock with 20 more live items as without (ar-10204)" {
-  settle_fd 2
+  export DISPATCH_FIX_TRIES=2
   local real; real="$(command -v awk)"
   printf '#!/usr/bin/env bash\nflock -n -x -E 75 "$AGENT_QUEUE_DIR/.lock" true 2>/dev/null; [ $? != 75 ] || echo awk >> "$NOTES_FIXTURE/awk-locked.log"\nexec %s "$@"\n' "$real" > "$SANDBOX/bin/awk"
   chmod +x "$SANDBOX/bin/awk"
@@ -427,7 +419,7 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
 }
 
 @test "re-gating a plan phase marks its after: by hand, and every item in the chain loses its dead_ask (ar-9661)" {
-  settle_fd 2
+  export DISPATCH_FIX_TRIES=2
   "$AQ" add --project game --from shepherd --slug fa "a"
   legacy fb "after: fa" --project game --from shepherd "b"
   legacy fc "after: fb" --project game --from shepherd "c"
@@ -449,7 +441,7 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
 }
 
 @test "a failed phase asks once when an item after it is the human's work, and acts on the answer (ar-6144)" {
-  settle_fd 2
+  export DISPATCH_FIX_TRIES=2
   "$AQ" add --project game --from shepherd --slug ha "a"
   legacy hb "after: ha" --project game "b"
   "$AQ" set ha row=game:gm-1; "$AQ" set hb row=game:gm-2
@@ -487,7 +479,7 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
 }
 
 @test "a failed phase whose row has no tries left, or that has no row, asks instead of returning (ar-6144)" {
-  settle_fd 0
+  export DISPATCH_FIX_TRIES=0
   "$AQ" add --project game --from shepherd --slug ta "a"
   legacy tb "after: ta" --project game --from shepherd "b"
   "$AQ" set ta row=game:gm-1; "$AQ" set tb row=game:gm-2
@@ -511,7 +503,7 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
 # keep in 13 s, and nobody queued X again (ar-10081). Retry, which queues X again itself, replaces keep, and a validate
 # chain on a failed item closes with no ask.
 @test "a rowless chain after a failed item asks retry or drop, a retry queues it again, and a legacy keep asks again (ar-10081)" {
-  settle_fd 2
+  export DISPATCH_FIX_TRIES=2
   "$AQ" add --project game --from shepherd --slug ra "a"
   legacy rb "after: ra" --project game --from shepherd "b"
   "$AQ" set ra row=game:gm-1
@@ -544,7 +536,7 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   grep -q "^recommend: drop" "$a2"
   [ "$(field "$(item queued rb)" dead_ask)" = "$(basename "$a2" .md)" ]
   # NEGATIVE CONTROL: a row with no tries left gets drop recommended, retry still offered.
-  settle_fd 0
+  export DISPATCH_FIX_TRIES=0
   "$AQ" add --project game --from shepherd --slug za "a"
   legacy zb "after: za" --project game --from shepherd "b"
   "$AQ" set za row=game:gm-5
@@ -581,7 +573,7 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
 }
 
 @test "a validate chain after a failed item closes with no ask: nothing is left to review (ar-10081)" {
-  settle_fd 2
+  export DISPATCH_FIX_TRIES=2
   "$AQ" add --project game --from shepherd --slug va "a"
   legacy vb "after: va
 tags: validate" --project game --from shepherd "validate a"
@@ -610,7 +602,7 @@ tags: validate" --project game --from shepherd "validate a"
 }
 
 @test "the reap guard settles an item already in a dead hold in one pass, and a second pass changes nothing (ar-6144)" {
-  settle_fd 2
+  export DISPATCH_FIX_TRIES=2
   "$AQ" add --project game --from shepherd --slug da "a"
   "$AQ" set da row=game:gm-1
   "$AQ" move da done --status failed >/dev/null
@@ -642,7 +634,7 @@ tags: validate" --project game --from shepherd "validate a"
 # settled (ar-7308). A closed ask is a dead hold, and the reap guard sends its item back to the board row, which
 # owns a wait on the human and settles the dead #ask/ gate itself (fleet-dispatch settle_answered_gates).
 @test "a cancelled, missing or other-answered ask is a dead hold the reap guard returns to its row, gate and all; a pending ask still holds (ar-7308)" {
-  settle_fd 2
+  export DISPATCH_FIX_TRIES=2
   mkdir -p "$HOME/.agent/asks/game"
   ask() { printf 'id: %s\nstatus: %s\nanswer: %s\nanswered_by: %s\noptions: go|stop\n' "$1" "$2" "${3:-}" "${4:-}" > "$HOME/.agent/asks/game/$1.md"; }
   ask c1 cancelled; ask o1 answered stop judge; ask p1 pending
@@ -817,23 +809,18 @@ tags: validate" --project game --from shepherd "validate a"
 # 2026-12-05: the human said cancel three times ("yes ccancle it", "CANCLE IT NOW") and each needed an
 # ask posted first that named the full slug (ar-7651).
 @test "a session cancels the human's work on the human's own words that say cancel, typed in this session" {
-  # A stub agent-ask: said passes only for the words in $SANDBOX/said, and logs its arguments.
-  cat > "$SANDBOX/ask-stub" <<EOF
-#!/usr/bin/env bash
-echo "\$*" >> "$SANDBOX/said.log"
-[ "\$1" = said ] || exit 2
-[ "\$4" = "\$(cat "$SANDBOX/said")" ] || { echo "no words of the human's contain: \$4" >&2; exit 1; }
-EOF
-  chmod +x "$SANDBOX/ask-stub"
-  export AGENT_ASK="$SANDBOX/ask-stub"
-  echo 'NO CANCLE IT NOW' > "$SANDBOX/said"
+  # The session's transcript (agent-panel human, stubbed): the one thing the human typed in it.
+  mkdir -p "$HOME/.claude/projects/p"; : > "$HOME/.claude/projects/p/sess-9.jsonl"
+  typed() { jq -nc --arg t "$1" '{at:"2026-12-05T10:00:00Z",kind:"typed",text:$t,shown:""}' > "$NOTES_FIXTURE/agent-panel.human"; }
+  typed 'NO CANCLE IT NOW'
   "$AQ" add --project game --from human --slug p4 "the human's phase" >/dev/null
   "$AQ" add --project game --from human --slug p5 "another phase" >/dev/null
   # Words the human never typed in this session: refused, the item stays.
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop p4 --why "no fable" --quote "cancel it"
   assert_failure; assert_output --partial "is not the human's words in this session"
   # Words that do not ask for a cancel are refused before the transcript is read.
-  echo 'keep it' > "$SANDBOX/said"
+  typed 'keep it'
+  : > "$NOTES_FIXTURE/calls.log"
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop p4 --why "no fable" --quote "keep it"
   assert_failure; assert_output --partial "does not say cancel or drop"
   # A negation, one word, or an ask beside the quote: refused, the transcript never read.
@@ -844,19 +831,17 @@ EOF
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop p4 --why "no fable" --ask a1 --quote "cancel it"
   assert_failure; assert_output --partial "--ask or --quote, not both"
   [ -n "$(item queued p4)" ]
-  run grep -cE 'keep it|not cancel' "$SANDBOX/said.log"
-  assert_output 0
+  assert_not_called 'agent-panel human'
   # The human's words, misspelt as typed: the item goes, and names the words and the session.
-  echo 'NO CANCLE IT NOW' > "$SANDBOX/said"
+  typed 'NO CANCLE IT NOW'
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop p4 --why "no fable" --quote "NO CANCLE IT NOW"
   assert_success
   f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-p4.md)"
   [ "$(field "$f" status)" = cancelled ]
   [ "$(field "$f" cancel_why)" = "no fable (the human: 'NO CANCLE IT NOW')" ]
   [ "$(field "$f" cancelled_by)" = sess-9 ]
-  # The transcript was read for the untyped words and the typed ones, never for "keep it".
-  run grep -c '^said --since @' "$SANDBOX/said.log"
-  assert_output 2
+  # NEGATIVE CONTROL: typed words that do ask for a cancel are read from this session's transcript, over the last hour.
+  assert_called "agent-panel human $HOME/.claude/projects/p/sess-9.jsonl --since "
   # One quote cancels one item: the same words from the same session do not take p5 too.
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop p5 --why "no fable" --quote "NO CANCLE IT NOW"
   assert_failure; assert_output --partial "already cancelled p4"

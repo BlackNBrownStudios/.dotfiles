@@ -477,7 +477,7 @@ pub fn phone_tables() -> Vec<PhoneTable> {
         .collect()
 }
 
-/// The fleet's tables: Runners, a runner page's lists (an ingest runner's intake steps included) and the judges' verdicts.
+/// The fleet's tables: Runners, a runner page's lists (an intake runner's intake steps included) and the judges' verdicts.
 fn fleet_tables() -> [PhoneTable; 9] {
     use crate::fleet::{runner::Watch, who::Who, AskVerdict, Call, Cell, Outcome, Score, Verdict};
     [

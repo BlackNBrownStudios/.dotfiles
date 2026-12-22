@@ -813,6 +813,7 @@ impl<'a> Run<'a> {
         for s in &self.added {
             if let Ok(Some(f)) = gate::find_item(&self.s.dir, s) {
                 writers::start_at_add(
+                    self.s,
                     &w,
                     &f.to_string_lossy(),
                     s,

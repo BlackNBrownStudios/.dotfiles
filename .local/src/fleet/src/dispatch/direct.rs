@@ -101,16 +101,15 @@ impl Run<'_> {
     /// base so wt reaps it; its `direct:` stays, so no ladder run takes it again (ladder_row_why).
     fn back(&self, why: &str) -> i32 {
         let note = format!("note=direct run {} did not land: {why}", self.drc);
-        let sent = sys::quiet(&[
-            "agent-queue",
+        let sent = sys::queue_quiet(sys::queue(&[
             "set",
             self.slug,
             "agent=claude",
             "model=",
             "routed=",
             &note,
-        ]) == 0
-            && sys::quiet(&["agent-queue", "move", self.slug, "queued"]) == 0;
+        ])) == 0
+            && sys::queue_quiet(sys::queue(&["move", self.slug, "queued"])) == 0;
         if !sent {
             say(
                 TOOL,
@@ -243,8 +242,7 @@ impl Run<'_> {
     /// agent-land on the PR: landed, parked in review, merged with a failed record, or closed and sent back.
     fn land(&self, pr: &str, here: &str) -> i32 {
         let slug = self.slug;
-        // dispatch's one call into agent-land, run here (dispatch_land -), a ratcheted edge between two actors
-        let lrc = sys::shown(&["agent-land", pr, "--item", slug, "--ran-checks"]);
+        let lrc = crate::land::landing::land(pr, slug);
         if lrc == 0 {
             let drc = &self.drc;
             say(
@@ -255,7 +253,7 @@ impl Run<'_> {
         }
         // The PR waits on its validate item (critical, gate-change or a sampled tier-3 item), whose session lands it.
         if lrc == LAND_WAITS {
-            if sys::quiet(&["agent-queue", "move", slug, "review"]) != 0 {
+            if sys::queue_quiet(sys::queue(&["move", slug, "review"])) != 0 {
                 say(
                     TOOL,
                     &format!("direct-land: could not park {slug} in review; it stays running"),

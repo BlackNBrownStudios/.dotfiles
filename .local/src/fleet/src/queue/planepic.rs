@@ -3,11 +3,12 @@
 
 use super::addops::die;
 use super::admit::EX_HELD;
+use super::asktool;
 use super::planfile;
 use super::story::Notes;
 use crate::plans;
+use agent_core::asks::{files, Ask, Scope};
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 /// What the gate needs of its caller: the asks root, the project map and the project the ask files under.
 pub(super) struct Gate<'a> {
@@ -17,37 +18,14 @@ pub(super) struct Gate<'a> {
     pub dry: bool,
 }
 
-/// The agent-ask binary: AGENT_ASK, else the one on PATH.
-fn ask_bin() -> String {
-    super::add::env("AGENT_ASK").unwrap_or_else(|| "agent-ask".into())
-}
-
-/// An ask run against this queue's own asks root and project map.
-fn ask(g: &Gate, args: &[&str]) -> Option<String> {
-    let out = crate::output(
-        Command::new(ask_bin())
-            .args(args)
-            .env("AGENT_ASK_ROOT", g.asks)
-            .env("PROJECT_MAP_FILE", g.map)
-            .env_remove("CLAUDE_CODE_SESSION_ID")
-            .env_remove("AGENT_QUEUE_ITEM")
-            .env_remove("TMUX")
-            .env_remove("TMUX_PANE")
-            .env_remove("AGENTCTL_NAME")
-            .stdin(Stdio::null())
-            .stderr(Stdio::inherit()),
-    )
-    .ok()?;
-    Some(String::from_utf8_lossy(&out.stdout).into_owned())
-}
-
 /// The id of a live ask for this plan, whose answer files the epic.
-fn open_ask(g: &Gate, plan: &str) -> Option<String> {
-    let list = ask(g, &["list", "--all"])?;
+fn open_ask(root: &Path, plan: &str) -> Option<String> {
     let want = format!("plan-epic-answer {plan} ");
-    list.lines().find_map(|l| {
-        let c: Vec<&str> = l.split('\t').collect();
-        (c.len() > 3 && c[3] != "cancelled" && l.contains(&want)).then(|| c[0].to_string())
+    files(root, Scope::All).into_iter().find_map(|f| {
+        let ask = Ask::read(&f)?;
+        let live =
+            ask.get("status") != "cancelled" && format!("{} ", ask.get("resume")).contains(&want);
+        live.then(|| ask.id_or(&f).to_string())
     })
 }
 
@@ -57,7 +35,7 @@ fn plan_epic_ask(g: &Gate, plan: &str) -> String {
     if g.dry {
         return String::new();
     }
-    if let Some(id) = open_ask(g, plan) {
+    if let Some(id) = open_ask(g.asks, plan) {
         return id;
     }
     let text = plans::read(plan).unwrap_or_default();
@@ -71,36 +49,23 @@ fn plan_epic_ask(g: &Gate, plan: &str) -> String {
         "Approve the plan {slug} and its new epic: {}?",
         title.chars().take(50).collect::<String>()
     );
-    let mut args: Vec<&str> = vec!["post"];
-    if !g.project.is_empty() {
-        args.extend(["--project", g.project]);
-    }
-    args.extend([
-        "--kind",
-        "approval",
-        "--options",
-        "approve=file the epic and queue the plan's phases|drop=leave the plan unqueued",
-        "--recommend",
-        "approve",
-        "--why",
-        "a plan that was never approved is work nobody queued",
-        "--context",
-        &context,
-        "--resume",
-        &resume,
-        &question,
-    ]);
-    let out = ask(g, &args).unwrap_or_default();
-    let id = out.trim_end().rsplit('\n').next().unwrap_or("").to_string();
-    if !id.is_empty()
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-    {
-        id
-    } else {
+    asktool::post(&asktool::Post {
+        root: g.asks,
+        map: g.map,
+        project: g.project,
+        profile: "",
+        kind: "approval",
+        options: "approve=file the epic and queue the plan's phases|drop=leave the plan unqueued",
+        recommend: "approve",
+        why: "a plan that was never approved is work nobody queued",
+        context: &context,
+        resume: &resume,
+        question: &question,
+    })
+    .unwrap_or_else(|why| {
+        eprintln!("agent-queue: no ask was filed for the epic of {plan}: {why}");
         String::new()
-    }
+    })
 }
 
 /// plan_epic_gate: Ok to go on, Err the exit: held while the epic proposal waits in inbox-triage, refused
