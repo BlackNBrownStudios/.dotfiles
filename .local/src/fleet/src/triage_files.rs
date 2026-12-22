@@ -101,12 +101,18 @@ pub fn routed(table: &[Line], texts: &str, unrouted: Option<&str>) -> String {
 /// The triage settings and their defaults, the one home of both: fleet-bench evals them from
 /// `store triage-settings` and hub-core reads them through Ctx::from_env. A default holds no shell
 /// character but a leading `$HOME/`.
-pub const SETTINGS: [(&str, &str); 6] = [
+pub const SETTINGS: [(&str, &str); 9] = [
     ("TRIAGE_ROUTES", "$HOME/.config/agentctl/triage-routes"), // where each red goes; the format is in the file
     ("TRIAGE_WATCH_STATE", "$HOME/.local/state/watch-companion"), // Sentinel's <watch>.state, .since and .out
     ("BENCH_SKILLS_DIR", "$HOME/.claude/skills"), // a slash command is a skill when <dir>/<name>/SKILL.md exists
     ("TRIAGE_SYSTEM_SKILLS", "6"), // skills of a watch's system named in its red item, at most
     ("TRIAGE_ALERT_WATCH", "alertmanager-fleet"), // the aggregate watch whose evidence is one firing alert a line
+    // seconds past the last pass that listed an alert before its row closes. measured: the 4 days to 2026-12-22, a
+    // clear up to 15m after that pass, 7m until HomeMetricsMissing fires, 15m it can fire and clear unseen, 6m until
+    // the alerts it hid are back
+    ("TRIAGE_ALERT_SETTLE", "2700"),
+    ("TRIAGE_ALERT_BLIND", "HomeMetricsMissing"), // alerts (space-separated) that say others' series are gone: no alert row closes while one fires
+    ("TRIAGE_ALERT_SEEN_FILE", "$HOME/.local/state/agentctl/triage-alert-seen"), // when a pass last listed each alert (settle.rs)
     ("BENCH_NOTES_CMD", "notes"),                 // the notes CLI watch_row_ok asks
 ];
 

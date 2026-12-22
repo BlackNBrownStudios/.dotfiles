@@ -41,8 +41,8 @@ alert_setup() {
     > "$TRIAGE_WATCH_STATE/alertmanager-fleet.out"
 }
 
-# alerts_firing <name id>...: the alert watch's evidence lists these alerts, or reads OK when given none
-alerts_firing() {
+# alert_list <name id>...: the alert watch's evidence lists these alerts, or reads OK when given none
+alert_list() {
   if [ $# = 0 ]; then echo OK | tee "$TRIAGE_WATCH_STATE/alertmanager-fleet.state" > "$TRIAGE_WATCH_STATE/alertmanager-fleet.out"; return; fi
   echo TRIP > "$TRIAGE_WATCH_STATE/alertmanager-fleet.state"
   { echo 'TRIP exit 1 (want 0)'; printf '%s\n' "$@"; echo "fleet=fix firing: $1; x"; } > "$TRIAGE_WATCH_STATE/alertmanager-fleet.out"
@@ -52,6 +52,11 @@ alerts_firing() {
 alert_pass() {
   BENCH_NOW=$((T0 + $1 * 60)) run "$SUBJECT_TRIAGE" triage ${2:+"$2"}
   assert_success
+}
+
+# alert_seen <key>...: the pass 15 minutes before T0 listed these alerts, and could read the watch as the ones before it could
+alert_seen() {
+  local k; for k in pass "$@"; do printf '%s\t%s\n' "$k" "$((T0 - 900))"; done > "$TRIAGE_ALERT_SEEN_FILE"
 }
 
 # alert_rows <n> <text>: n open rows on the board name it
@@ -239,6 +244,7 @@ alert_rows() { assert_equal "$(grep -c -- "$2" "$BOARD")" "$1"; }
   alert_setup
   board_row ' ' 'check(alert): NodeDown windows-media-ci firing, x #high'
   board_row ' ' 'check(alert): ConvergenceDrift razer-laptop firing, x #high'
+  alert_seen 'check(alert): nodedown windows-media-ci firing'
   # just gone: it may be its series that went, so the row waits out TRIAGE_ALERT_SETTLE
   alert_pass 0
   alert_pass 15
@@ -255,30 +261,33 @@ alert_rows() { assert_equal "$(grep -c -- "$2" "$BOARD")" "$1"; }
 @test "triage: an alert row stays while HomeMetricsMissing fires, and settles from its end (ar-11297)" {
   alert_setup
   board_row ' ' 'check(alert): ForgejoJobQueuedTooLong lint firing, x #high'
+  alert_seen 'check(alert): forgejojobqueuedtoolong lint firing'
   # the series are gone and the alert built on them with them, minutes before the alert that says so
-  alerts_firing 'ConvergenceDrift deskslim-1'
+  alert_list 'ConvergenceDrift deskslim-1'
   alert_pass 0
-  alerts_firing 'HomeMetricsMissing home-k3s' 'ConvergenceDrift deskslim-1'
+  alert_list 'HomeMetricsMissing home-k3s' 'ConvergenceDrift deskslim-1'
   for m in 15 30 45 60; do alert_pass "$m"; alert_rows 1 'ForgejoJobQueuedTooLong lint'; done
   # it clears before the alerts it hid are back: their absence still says nothing
-  alerts_firing
+  alert_list
   alert_pass 75
   alert_rows 1 'ForgejoJobQueuedTooLong lint'
   alert_rows 1 'HomeMetricsMissing home-k3s'
   # the alert is back, so its row was never closed; its later clear starts the wait anew
-  alerts_firing 'ForgejoJobQueuedTooLong lint'
+  alert_list 'ForgejoJobQueuedTooLong lint'
   alert_pass 90
-  alerts_firing
+  alert_list
   alert_pass 105
   alert_pass 120
   alert_rows 1 'ForgejoJobQueuedTooLong lint'
   alert_pass 135
   alert_rows 0 'ForgejoJobQueuedTooLong lint'
-  # negative control: with no alert named blind, the same clear closes the row while HomeMetricsMissing fires
-  board_row ' ' 'check(alert): ForgejoJobQueuedTooLong build firing, x #high'
-  alerts_firing 'HomeMetricsMissing home-k3s'
-  export TRIAGE_ALERT_BLIND=NoSuchAlert
-  alert_pass 150; alert_pass 165; alert_pass 180
+  # negative control: with no alert named blind, a row is closed while HomeMetricsMissing fires
+  board_row ' ' 'check(alert): ForgejoJobQueuedTooLong build firing, x #high <!-- id:ar-901 -->'
+  alert_list 'HomeMetricsMissing home-k3s'
+  alert_pass 150
+  alert_rows 1 'ForgejoJobQueuedTooLong build'
+  alert_seen; export TRIAGE_ALERT_BLIND=NoSuchAlert
+  alert_pass 0
   alert_rows 0 'ForgejoJobQueuedTooLong build'
 }
 
@@ -286,12 +295,14 @@ alert_rows() { assert_equal "$(grep -c -- "$2" "$BOARD")" "$1"; }
   alert_setup
   board_row ' ' 'check(alert): NodeDown windows-media-ci firing, x #high'
   alert_pass 0 --dry-run
-  [ ! -e "$TRIAGE_ALERT_CLEAR_FILE" ]
+  [ ! -e "$TRIAGE_ALERT_SEEN_FILE" ]
   alert_pass 0
   # a day with no pass on this host (dispatch paused, the lease elsewhere) is not a day of clear readings
   alert_pass 1440
   alert_rows 1 'NodeDown windows-media-ci'
   alert_pass 1455; alert_pass 1470
+  alert_rows 1 'NodeDown windows-media-ci'
+  alert_pass 1485
   alert_rows 0 'NodeDown windows-media-ci'
 }
 
@@ -308,7 +319,7 @@ alert_rows() { assert_equal "$(grep -c -- "$2" "$BOARD")" "$1"; }
   alert_setup
   board_row ' ' 'check(alert): NodeDown windows-media-ci firing, x #high'
   # its alert has been gone long enough to close, were the watch read
-  printf 'check(alert): nodedown windows-media-ci firing\t%s\t%s\n' "$((T0 - 1800))" "$((T0 - 900))" > "$TRIAGE_ALERT_CLEAR_FILE"
+  alert_seen
   printf 'ERROR exit 2\nalertmanager.example unreachable\n' > "$TRIAGE_WATCH_STATE/alertmanager-fleet.out"
   echo ERROR > "$TRIAGE_WATCH_STATE/alertmanager-fleet.state"
   run "$SUBJECT_TRIAGE" triage --dry-run

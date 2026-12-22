@@ -12,6 +12,8 @@
 //! - `hold-reds --now T`: of the queue items' array on stdin, a hold record a line; exits 1 on a
 //!   partial read.
 //! - `reds-live --now T`: the row key of each thing red now, given the hold records on stdin.
+//! - `alerts-held --watches DIR --now T [--keep]`: the check(alert) row keys a triage pass may not close yet,
+//!   a lone `*` for all of them (settle.rs); exits 1 when it cannot tell.
 //! - `watch-keys STATE`, `triage-alerts`, `alert-trip KEY`, `runner-verdicts STATE_DIR` and
 //!   `failed-units` (exits 1 when systemctl cannot list them).
 //! - `reds-counts --now T [--read-cache DIR [--share DAY]]`: the reds KPI lines. DAY is a chain
@@ -21,6 +23,7 @@
 pub(super) mod gather;
 mod hold;
 mod live;
+mod settle;
 
 use super::io;
 use crate::bench::routes;
@@ -40,7 +43,7 @@ pub(super) fn state() -> PathBuf {
     PathBuf::from(set("TRIAGE_WATCH_STATE"))
 }
 
-const OPS: [&str; 15] = [
+const OPS: [&str; 16] = [
     "triage-rows",
     "log-lines",
     "log-rows",
@@ -51,6 +54,7 @@ const OPS: [&str; 15] = [
     "reds-live",
     "watch-keys",
     "triage-alerts",
+    "alerts-held",
     "alert-trip",
     "runner-verdicts",
     "failed-units",
@@ -130,6 +134,11 @@ fn run_live(c: &Call) -> Result<i32, String> {
             shown(&live::watch_reds()?.keys(state))
         }
         "triage-alerts" => shown(&live::alerts()),
+        "alerts-held" => shown(&settle::alerts_held(
+            crate::call::need(c, "--watches")?,
+            crate::call::whole(c, "--now")?,
+            c.flag("--keep").is_some(),
+        )?),
         "alert-trip" => shown(
             &live::alert_trip(c.word(0, "a row key")?)
                 .map(|t| format!("{t}\n"))

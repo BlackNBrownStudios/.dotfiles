@@ -838,37 +838,6 @@ triage_hold_rows() {
     done
 }
 
-# alerts_readable -> 1 when the alert watch says what is firing: it is not paused and is OK (nothing
-# fires) or TRIP with alerts listed; 0 for ERROR (Alertmanager unreachable), a pause, missing
-# evidence, or a TRIAGE_ALERT_BLIND alert in the list (the series the others are built on are gone, so
-# their absence says nothing), where an open check(alert) row stays rather than reading as recovered.
-alerts_readable() {
-  local s
-  ! watch_paused "$TRIAGE_ALERT_WATCH" || { echo 0; return; }
-  s=$(cat "$TRIAGE_WATCH_STATE/$TRIAGE_ALERT_WATCH.state" 2>/dev/null)
-  [ "$s" != OK ] || { echo 1; return; }
-  [ "$s" = TRIP ] || { echo 0; return; }
-  triage_alerts | awk -F'\t' -v blind=" $TRIAGE_ALERT_BLIND " 'index(blind, " " $1 " ") { b = 1 } END { print (NR && !b) ? 1 : 0 }'
-}
-
-# alert_settled <key> -> rc 0 once passes have read this alert as gone for TRIAGE_ALERT_SETTLE; adds its line to
-# triage_retire's $cleared. The first such reading comes from TRIAGE_ALERT_CLEAR_FILE, and is this pass when the
-# file has none or its last one is TRIAGE_ALERT_SETTLE old (dispatch was paused or the lease was elsewhere: what
-# happened between is unknown), so a close rests on three readings.
-alert_settled() {
-  local since
-  since=$({ [ ! -s "$TRIAGE_ALERT_CLEAR_FILE" ] || cat "$TRIAGE_ALERT_CLEAR_FILE"; } |
-    awk -F'\t' -v k="$1" -v t="$TRIAGE_T" -v s="$TRIAGE_ALERT_SETTLE" '$1 == k && t - $3 < s { e = $2 } END { print e ? e : t }')
-  cleared+="$1"$'\t'"$since"$'\t'"$TRIAGE_T"$'\n'
-  [ $((TRIAGE_T - since)) -ge "$TRIAGE_ALERT_SETTLE" ]
-}
-
-# alert_clear_write <lines: key TAB first read gone TAB last read gone> -> TRIAGE_ALERT_CLEAR_FILE holds just these
-alert_clear_write() {
-  local f=$TRIAGE_ALERT_CLEAR_FILE
-  mkdir -p "$(dirname "$f")" && printf '%s' "$1" > "$f.$$" && mv "$f.$$" "$f" || { rm -f "$f.$$"; say "retire: could not write $f"; }
-}
-
 # row_in_hand <items json> <raw row> -> rc 0 when a live queue item (queued, running, review)
 # holds the row its id names, when the row names no id, or when the items cannot be read. A `[/]` row
 # held by none is orphaned: its item closed (ok with no PR, cancelled) and nothing works it, so triage
@@ -907,23 +876,13 @@ group_live() {
   awk -F'\t' -v id="$1" 'NR == FNR { live[$0]; next } $1 == id && ($2 in live) { f = 1 } END { exit !f }' <(printf '%s\n' "$2") - <<<"$TRIAGE_MEMBERS"
 }
 
-# row_retire <dry> <scope> <row id> <key> -> closes one recovered row (dry: names it) and counts it in TRIAGE_RETIRED
-row_retire() {
-  if [ "$1" = 1 ]; then echo "retire: $4"
-  elif ! $BENCH_NOTES_CMD ptask "$KPI_BOARD" ${2:+--owner "$2"} done "$3" --proof "run:fleet-bench-triage-$(date -d "@$TRIAGE_T" +%F)" >/dev/null; then
-    say "retire: could not close $4"; return 0
-  fi
-  TRIAGE_RETIRED=$((TRIAGE_RETIRED + 1))
-}
-
 # triage_retire <dry> -> closes each check(watch), fix(hold), fix(logs), fix(unit), fix(runner) or check(red) row nobody works (todo, or an agent-board row started with no live item: row_in_hand) whose
 # key left reds_live and whose cause group has no member left in it (group_live), so a recovered fault stops reading as a red; if it comes back, triage files it
 # again. Only a reading that says "not red" closes a row. These stay open: every row when the queue or the
 # board cannot be read, a watch whose probe could not run (ERROR), a log row log_recent does not read
 # as recovered (its error in a newest run, too few runs, no ledger), every hold row when a repo's runs
-# could not be read, every unit row when systemctl cannot list the failed units, every alert row unless the alert watch is read (alerts_readable)
-# and its alert has been gone from it for TRIAGE_ALERT_SETTLE (alert_settled: an alert whose series vanished
-# clears minutes before the alert that says so fires, ar-11297),
+# could not be read, every unit row when systemctl cannot list the failed units, every alert row unless its alert
+# has been off a readable alert watch for TRIAGE_ALERT_SETTLE (alerts_held),
 # a runner row unless its runner's last-outcome reads a verdict that is not FAILED or STALLED (runner_cleared: off
 # its lease's holder a runner reads no row, which says nothing of it), every check(red) row when TRIAGE_RED_CMD
 # failed, and a ci- hold whose
@@ -935,8 +894,8 @@ row_retire() {
 # (ar-9808), on the human sheet as on the agent board. Leaves the count in
 # TRIAGE_RETIRED.
 triage_retire() {
-  local dry=$1 scope t=$TRIAGE_T items=$TRIAGE_ITEMS live keys slugs raw cause origin row key recent logs_read=$TRIAGE_LOG_READ runner units_read=1 alerts_read n
-  local sd verdicts='' cleared=''
+  local dry=$1 scope t=$TRIAGE_T items=$TRIAGE_ITEMS live keys slugs raw cause origin row key recent logs_read=$TRIAGE_LOG_READ runner units_read=1 held n
+  local sd verdicts=''
   local merge='after cleanup merges? ([^ ]+) \('
   local marker_id='<!-- id:([^ ]+)'
   TRIAGE_RETIRED=0
@@ -947,9 +906,9 @@ triage_retire() {
   failed_units >/dev/null || units_read=0
   # a watch read that failed says nothing is live, so it would close every watch row still red
   keys=$(watch_keys TRIP && watch_keys ERROR) || { say "retire: cannot read the watch keys"; return 0; }
-  live=$(printf '%s\n%s\n' "$2" "$keys" | tr '[:upper:]' '[:lower:]')
+  held=$(alerts_held "$t" "$([ "$dry" = 1 ] || echo keep)") || held='*'
+  live=$(printf '%s\n%s\n%s\n' "$2" "$keys" "$held" | tr '[:upper:]' '[:lower:]')
   slugs=$(jq -r '.[].slug' <<<"$items")
-  alerts_read=$(alerts_readable)
   proof_lib && sd=$(proof_state_dir) && [ -n "$sd" ] && verdicts=$(runner_verdicts "$sd")
   while IFS=$'\t' read -r scope _ _ _ raw cause origin; do
     # a cause is a key's only when it reads back as itself: another fleet-bench cause of the same shape is not
@@ -967,7 +926,7 @@ triage_retire() {
     fi
     # A started sheet row is the human's (or a hand session's), which no queue item tracks: it stays.
     [[ $raw == '- [ ]'* ]] || { [ -n "$scope" ] && [[ $raw == '- [/]'* ]] && ! row_in_hand "$items" "$raw"; } || continue
-    [[ $key == 'check(alert): '* ]] && { [ "$alerts_read" = 0 ] || ! alert_settled "$key"; } && continue
+    [[ $key == 'check(alert): '* ]] && [ "$held" = '*' ] && continue
     if [[ $key == 'fix(logs): '* ]]; then
       [ "$logs_read" = 1 ] && grep -qxF -- "runner $runner" <<<"$recent" && ! grep -qxF -- "$key" <<<"$recent" || continue
     fi
@@ -981,9 +940,13 @@ triage_retire() {
         [[ $raw =~ $merge ]] && grep -qxF -- "${BASH_REMATCH[1]}" <<<"$slugs" || continue
       fi
     fi
-    row_retire "$dry" "$scope" "$row" "$key"
+    if [ "$dry" = 1 ]; then echo "retire: $key"; TRIAGE_RETIRED=$((TRIAGE_RETIRED + 1)); continue; fi
+    if $BENCH_NOTES_CMD ptask "$KPI_BOARD" ${scope:+--owner "$scope"} done "$row" --proof "run:fleet-bench-triage-$(date -d "@$t" +%F)" >/dev/null; then
+      TRIAGE_RETIRED=$((TRIAGE_RETIRED + 1))
+    else
+      say "retire: could not close $key"
+    fi
   done <<<"$TRIAGE_BOARD"
-  [ "$dry" = 1 ] || alert_clear_write "$cleared"
 }
 
 cmd_triage() {
