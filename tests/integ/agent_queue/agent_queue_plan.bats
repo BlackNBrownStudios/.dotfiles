@@ -1029,18 +1029,46 @@ recut_brief() { printf 'Phase %s of the plan %s: %s. Read the plan whole, then d
   story_notes
   P="$SANDBOX/recut.md"
   recut_plan "$P" "port the writer"
-  jq -n --arg d "$(recut_brief "$P" 3 "flip every remote over")" \
-    '{rows: [], done: [], waiting: [{project: "level", owner: "agent", id: "lv-5", state: "open", section: "waiting", tags: ["after/lv-1"], text: "lv-5", details: ["its own words", "taken by a plan phase, which runs on this row:", $d]}]}' > "$NOTES_FIXTURE/board.json"
+  # lv-6 is a later phase that waited on lv-5, lv-7 other work that does.
+  jq -n --arg d "$(recut_brief "$P" 3 "flip every remote over")" --arg same "$(recut_brief "$P" 4 "measure the queue lag")" '
+    def row($id; $gate; $d): {project: "level", owner: "agent", id: $id, state: "open", section: "waiting", tags: [$gate], text: $id, details: $d};
+    {rows: [], done: [], waiting: [
+      row("lv-5"; "after/lv-1"; ["its own words", "taken by a plan phase, which runs on this row:", $d, "a note since"]),
+      row("lv-6"; "after/lv-5"; [$same]), row("lv-7"; "after/lv-5"; ["other work"])]}' > "$NOTES_FIXTURE/board.json"
   run "$AQ" add --plan "$P" --project level --priority normal --dry-run
   assert_success
   assert_line "would give back row lv-5: recut.md was re-cut and no longer has phase 3 under these words"
   run "$AQ" add --plan "$P" --project level --priority normal
   assert_success
   assert_output --partial "gave back row lv-5: recut.md was re-cut"
+  assert_output --partial "row lv-5 is open for its own work and keeps its tags (#after/lv-1)"
   assert_called 'ptask level --owner agent edit lv-5 --allow-unbriefed --brief=its own words'
+  assert_called 'a note since'
   assert_called 'ptask level --owner agent unstart lv-5'
+  assert_called 'ptask level --owner agent tag --remove after/lv-5 lv-6'
+  assert_not_called 'after/lv-5 lv-7'
   assert_not_called ' drop '
   [ "$("$AQ" show recut-p3 --json | jq -r .state)" = queued ]
+}
+
+@test "add --plan un-starts the row a queued phase took when the re-cut plan lost that phase, and never drops it (ar-11151)" {
+  story_notes
+  P="$SANDBOX/recut.md"
+  board() { jq -n --arg s "$1" '{rows: [{project: "level", owner: "agent", id: "lv-5", state: $s, section: "tasks", tags: [], text: "lv-5", details: ["its own words"]}], done: [], waiting: []}' > "$NOTES_FIXTURE/board.json"; }
+  board open
+  printf '## Phases\n\n- [ ] P1 port the writer: takes lv-5\n' > "$P"
+  AGENT_QUEUE_START=0 "$AQ" add --plan "$P" --project level --priority normal
+  [ "$(field "$(item queued recut-p1)" row)" = level:lv-5 ]
+  board doing
+  printf '## Phases\n\n- [ ] P1 draw the hub page\n' > "$P"
+  : > "$NOTES_FIXTURE/calls.log"
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$P" --project level --priority normal
+  assert_success
+  assert_output --partial "dropped item recut-p1: recut.md was re-cut"
+  assert_called 'ptask level --owner agent unstart lv-5'
+  assert_not_called ' drop '
+  assert_not_called ' edit lv-5 '
+  [ "$(field "$(item queued recut-p1)" row)" != level:lv-5 ]
 }
 
 @test "add --plan moves a row to the line its words sit on when the plan has nothing else to queue (ar-11114)" {

@@ -5,6 +5,7 @@
 //! call them are in takesops.rs.
 
 use super::hold;
+use super::planscan;
 use super::story::{self, Notes};
 use crate::json::{self, Value};
 
@@ -85,7 +86,8 @@ pub struct Resolved {
 /// (`<board>:<id>`, or a bare `<code>-<N>` on whichever board holds it). A word that names no such row,
 /// or two, is a refusal; `lenient` leaves it out instead and counts only an open row, not one already
 /// started: a plan phase's rows that a landing closed or someone works. It counts a row in Waiting too,
-/// whose gates then hold the item (gate::Taken) and which its landing closes (ar-11151).
+/// whose gates then hold the item (gate::Taken) and which its landing closes, but not one another phase
+/// left on the board runs on (planscan::is_taken, ar-11151).
 pub fn takes_resolve(n: &dyn Notes, ids: &str, lenient: bool) -> Resolved {
     let mut r = Resolved::default();
     if !n.present() {
@@ -117,7 +119,7 @@ pub fn takes_resolve(n: &dyn Notes, ids: &str, lenient: bool) -> Resolved {
             .filter(|row| {
                 row.at("id").as_str() == Some(k)
                     && match row.at("state").as_str() {
-                        Some("open") => true,
+                        Some("open") => !(lenient && planscan::is_taken(row)),
                         Some("doing") => !lenient,
                         _ => false,
                     }
@@ -453,6 +455,13 @@ mod tests {
         ]);
         assert_eq!(takes_resolve(&n, "ar-7", true).rows, ["ar:ar-7"]);
         assert!(takes_resolve(&n, "ar-7", false).err.is_some());
+        // NEGATIVE CONTROL: a row a phase on the board runs on is no other phase's to close
+        let held = held.replace(
+            r#""project":"ar"}"#,
+            r#""project":"ar","details":["taken by a plan phase, which runs on this row:"]}"#,
+        );
+        let n = Fake::new(&[("board --json --waiting", 0, held.as_str())]);
+        assert_eq!(takes_resolve(&n, "ar-7", true).rows, [""; 0]);
         // NEGATIVE CONTROL: a failed board read knows no row
         let n = Fake::new(&[("board --json", 1, "")]);
         assert_eq!(
