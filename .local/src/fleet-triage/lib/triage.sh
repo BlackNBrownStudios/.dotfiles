@@ -907,6 +907,8 @@ triage_retire() {
   # a watch read that failed says nothing is live, so it would close every watch row still red
   keys=$(watch_keys TRIP && watch_keys ERROR) || { say "retire: cannot read the watch keys"; return 0; }
   held=$(alerts_held "$t" "$([ "$dry" = 1 ] || echo keep)") || held='*'
+  # with every alert held, a cause group's alert members are held too, whatever leads its row (group_live)
+  [ "$held" != '*' ] || keys+=$'\n'$(cut -f2 <<<"$TRIAGE_MEMBERS" | grep '^check(alert): ')
   live=$(printf '%s\n%s\n%s\n' "$2" "$keys" "$held" | tr '[:upper:]' '[:lower:]')
   slugs=$(jq -r '.[].slug' <<<"$items")
   proof_lib && sd=$(proof_state_dir) && [ -n "$sd" ] && verdicts=$(runner_verdicts "$sd")

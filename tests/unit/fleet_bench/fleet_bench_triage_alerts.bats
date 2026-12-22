@@ -291,6 +291,20 @@ alert_rows() { assert_equal "$(grep -c -- "$2" "$BOARD")" "$1"; }
   alert_rows 0 'ForgejoJobQueuedTooLong build'
 }
 
+@test "triage: a cause group's row led by a cleared unit stays while its alert member's series are gone (ar-11297)" {
+  alert_setup
+  board_row ' ' 'fix(unit): agentctl@gc.service failed: exit-code <!-- id:ar-7001 -->'
+  printf '{"rows":[{"id":"ar-7001","details":["check(alert): ForgejoJobQueuedTooLong lint firing"]}]}\n' > "$BOARD.feed"
+  alert_seen
+  alert_list 'HomeMetricsMissing home-k3s'
+  alert_pass 0 --dry-run
+  refute_output --partial 'retire: fix(unit): agentctl@gc'
+  # negative control: a watch that reads OK a third time says the member cleared, so the row closes
+  alert_list
+  alert_pass 0 --dry-run
+  assert_output --partial 'retire: fix(unit): agentctl@gc'
+}
+
 @test "triage: a cleared alert's row waits for three readings, not for time or for passes in a burst, and a dry run is none" {
   alert_setup
   board_row ' ' 'check(alert): NodeDown windows-media-ci firing, x #high'
