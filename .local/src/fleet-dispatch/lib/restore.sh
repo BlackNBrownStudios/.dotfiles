@@ -59,6 +59,8 @@ tree_note() {
 restore_world() {
   local f=$1 dry=$2 srv sess win cwd id mode project item it prompt said gone failed=0 opened=0 owed=0 walked alive spin
   spin=$(store_dir spin-down) || return 2   # wound_down's, once a pass
+  # claude_pid_live reads a failed read as live, so the walk would skip every pane and consume the record.
+  live_ids >/dev/null || { say "restore: the running sessions cannot be read, so nothing is reopened and $f is kept; rerun fleet-dispatch restore once they read"; return 1; }
   walked=$(sha256sum < "$f")
   srv=$(jq -r .server "$f")
   alive=$(date -d "$(jq -r '.at // empty' "$f")" +%s 2>/dev/null) || alive=

@@ -60,9 +60,16 @@ pub fn target(env: &Env, words: &[String]) -> (String, i32) {
             return (String::new(), EX_MISSING);
         }
         // A running process outside tmux has no pane to go to, and a second resume would fork it.
-        if session::alive(sid).unwrap_or(true) {
-            eprintln!("session {sid} still runs outside tmux; nothing to go to");
-            return (String::new(), EX_MISSING);
+        match session::alive(sid) {
+            Ok(false) => {}
+            Ok(true) => {
+                eprintln!("session {sid} still runs outside tmux; nothing to go to");
+                return (String::new(), EX_MISSING);
+            }
+            Err(e) => {
+                eprintln!("the running sessions could not be read ({e}), so session {sid} is unseen, not ended; try again");
+                return (String::new(), EX_MISSING);
+            }
         }
         return match reopen_session(&ask, sid, "", "") {
             Ok(to) => (format!("{to}\n"), 0),
@@ -412,7 +419,7 @@ pub fn reopen(env: &Env, words: &[String]) -> (String, i32) {
         why.push(format!("{word} and did not reopen: {}", resumes.join(", ")));
     }
     if !unseen.is_empty() {
-        why.push(format!("agent-panel list failed, so {} went unseen and did not reopen: agent-ask reopen {id} once it reads", unseen.join(" ")));
+        why.push(format!("the live sessions could not be read, so {} went unseen and did not reopen: agent-ask reopen {id} once it reads", unseen.join(" ")));
     }
     let note = why.join("; ");
     if let Err(why) = answer_row(&ask, ask.get("answer"), ask.get("answered_by"), &note) {
@@ -425,7 +432,8 @@ pub fn reopen(env: &Env, words: &[String]) -> (String, i32) {
 enum Missed {
     /// It ended and is left to resume by hand.
     Ended,
-    /// The panel could not show it (live_row), so it is not reopened as a second copy.
+    /// The panel (live_row) or the session registry (session::alive) could not be read, so it is
+    /// not reopened as a second copy.
     Unseen,
 }
 
@@ -449,9 +457,16 @@ fn reopen_one(env: &Env, ask: &Ask, sid: &str) -> Result<Option<String>, Missed>
     }
     // A process still holding it outside tmux cannot be reopened, and an item queued for it would
     // start a second worker.
-    if session::alive(sid).unwrap_or(true) {
-        eprintln!("{id}: session {sid} still runs outside tmux; nothing to go to");
-        return Err(Missed::Ended);
+    match session::alive(sid) {
+        Ok(false) => {}
+        Ok(true) => {
+            eprintln!("{id}: session {sid} still runs outside tmux; nothing to go to");
+            return Err(Missed::Ended);
+        }
+        Err(e) => {
+            eprintln!("{id}: session {sid} is unseen (the running sessions could not be read: {e}), so not reopened as a second copy");
+            return Err(Missed::Unseen);
+        }
     }
     let item = match answer_item(env, ask, sid) {
         Item::Queued(item) => {

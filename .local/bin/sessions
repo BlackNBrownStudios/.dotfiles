@@ -943,6 +943,13 @@ cmd_resume() {
     echo "          'cl -r $id --fork-session' branches a new session from it." >&2
     return 1
   fi
+  # load_live shows a failed read as no sessions; only rc 1 (read, and not running) may resume.
+  local rc=0; "$SESSIONS_CORE" live alive "$id" || rc=$?
+  if [ "$rc" != 1 ]; then
+    echo "sessions: $id may already be running (agent-core live alive: rc $rc), so not resumed." >&2
+    echo "          If it is not: claude-acct run -r $id" >&2
+    return 1
+  fi
 
   local dir; dir="$(session_cwd "$id")"
 

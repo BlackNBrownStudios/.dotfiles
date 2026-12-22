@@ -89,7 +89,8 @@ fn entries(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
 /// The `sessions` folders of every account under `home`, each once (two `.claude*` links to one
 /// folder are one account), in name order. A `.claude*` entry with no such folder is skipped: the
 /// path does not exist (NotFound), or the entry is a plain file like `.claude.json` (NotADirectory).
-/// Err for a path that cannot be resolved for any other reason (no permission, a symlink loop).
+/// Err, naming the path, for one that cannot be resolved for any other reason (no permission, a
+/// symlink loop).
 fn session_dirs(home: &Path) -> std::io::Result<Vec<PathBuf>> {
     use std::io::ErrorKind::{NotADirectory, NotFound};
     let mut seen = HashSet::new();
@@ -101,10 +102,14 @@ fn session_dirs(home: &Path) -> std::io::Result<Vec<PathBuf>> {
         {
             continue;
         }
-        let dir = match entry.join("sessions").canonicalize() {
+        let path = entry.join("sessions");
+        let dir = match path.canonicalize() {
             Ok(d) => d,
             Err(e) if matches!(e.kind(), NotFound | NotADirectory) => continue,
-            Err(e) => return Err(e),
+            Err(e) => {
+                let why = format!("{}: {e}", path.display());
+                return Err(std::io::Error::new(e.kind(), why));
+            }
         };
         if dir.is_dir() && seen.insert(dir.clone()) {
             out.push(dir);
@@ -341,10 +346,11 @@ mod tests {
         let link = s.home().join(".claude-x/sessions");
         fs::create_dir_all(link.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(&link, &link).unwrap();
-        let got = rows_in(&s.home(), &s.proc());
+        let err = rows_in(&s.home(), &s.proc())
+            .expect_err("an unresolvable registry is unknown, not empty");
         assert!(
-            got.is_err(),
-            "an unresolvable registry is unknown, not empty: {got:?}"
+            err.to_string().contains(".claude-x/sessions"),
+            "the error names the path to fix: {err}"
         );
     }
 

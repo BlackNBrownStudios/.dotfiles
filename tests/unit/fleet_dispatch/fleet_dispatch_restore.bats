@@ -132,6 +132,22 @@ paced_restore() {
   assert_equal "$(jq -r '.panes[1].claude' "$FLEET_DISPATCH_DIR/panes/hub.lost.json")" conv-2
 }
 
+@test "restore reopens nothing and keeps the record while the running sessions cannot be read" {
+  restore_setup
+  lost_pane one "$SANDBOX/repos/game" conv-1
+  mkdir -p "$HOME/.claude-x"; ln -s sessions "$HOME/.claude-x/sessions"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" restore
+  assert_failure
+  assert_output --partial 'the running sessions cannot be read, so nothing is reopened'
+  assert_not_called '--resume conv-1'
+  [ -f "$FLEET_DISPATCH_DIR/panes/hub.lost.json" ] || fail "the record was consumed"
+  # Negative control: once the registry reads, the same record reopens.
+  rm "$HOME/.claude-x/sessions"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" restore
+  assert_success
+  assert_called '--resume conv-1'
+}
+
 @test "restore reopens each conversation in its last mode and skips what must not come back" {
   restore_setup
   G="$SANDBOX/repos/game"

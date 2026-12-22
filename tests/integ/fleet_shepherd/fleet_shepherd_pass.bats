@@ -347,6 +347,13 @@ aged() {
   run "$SH" run
   assert_success
   assert_equal "$(starts)" 1
+  # A registry that cannot be read (a sessions path linked to itself) does not make the pass gone.
+  mkdir -p "$HOME/.claude-x"; ln -s sessions "$HOME/.claude-x/sessions"
+  run "$SH" run
+  assert_success
+  assert_output --partial "pass ${id:0:8} is mid-sweep (unknown, 0m)"
+  assert_equal "$(starts)" 1
+  rm "$HOME/.claude-x/sessions"
   # Negative control: past the working limit it is closed STALLED and replaced.
   aged 31
   run "$SH" run
