@@ -183,10 +183,13 @@ mod tests {
         };
         let at = |asks: &[Ask]| stand(asks, "q?", "change abc");
         let yes = ask("Y", "answered", "human", "approve");
-        assert_eq!(at(&[yes.clone()]), Stand::Yes("Y".into()));
-        assert_eq!(stand(&[yes.clone()], "q?", "change abd"), Stand::Unasked);
+        assert_eq!(at(std::slice::from_ref(&yes)), Stand::Yes("Y".into()));
         assert_eq!(
-            stand(&[yes.clone()], "other?", "change abc"),
+            stand(std::slice::from_ref(&yes), "q?", "change abd"),
+            Stand::Unasked
+        );
+        assert_eq!(
+            stand(std::slice::from_ref(&yes), "other?", "change abc"),
             Stand::Unasked
         );
         for by in ["judge", "agent", ""] {
