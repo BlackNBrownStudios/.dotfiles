@@ -136,7 +136,7 @@ env:
 # start together read the same room), and any past those hosted, the last ones of the tiers with the most
 # shards (tests/shard.sh --matrix); the split gives a pool shard a third of a hosted one's load (the
 # matrix `runner` and `pool_shards` fields), and a fork's shards always go hosted; with
-# CI_HOSTED_CAP unset hosted gets what a full pick leaves it, a runner with no CI_POOL_ROOM (hosted) leaves N the only pool ceiling, and with all three unset every shard runs
+# CI_HOSTED_CAP unset hosted gets what a full pick leaves it, a runner with no CI_POOL_ROOM (hosted) leaves N the only pool ceiling, and with both variables unset every shard runs
 # where &job-pod says. A hosted shard has no
 # job container and loads the test image from the Actions cache, as a fork does.
 jobs:
@@ -582,7 +582,9 @@ jobs:
           if [ "$RUNNER_ENVIRONMENT" = self-hosted ] && [ -z "$POOL_CAP" ]; then
             echo "::error::this pool runner carries no CI_POOL_ROOM (home-config repo-scale-sets.yaml), so the pool room is unknown"; exit 1
           fi
-          if { [ -n "$HOSTED_CAP" ] || [ -n "$POOL_CAP" ]; } && [ -z "$SHARD_FORK" ]; then
+          # The two variables are the split's switch: with both unset every shard runs where &job-pod says, so the
+          # room, which a pool pod always carries, never sends one hosted by itself.
+          if [ -n "$HOSTED_CAP$SHARD_POOL_MAX" ] && [ -z "$SHARD_FORK" ]; then
             for v in HOSTED_CAP POOL_CAP; do
               [[ -z ${!v} || ${!v} =~ ^[0-9]+$ ]] || { echo "::error::$v '${!v}' is not a whole number of jobs"; exit 1; }
             done
