@@ -1512,7 +1512,7 @@ jobs:
           grep -qx '.local/src/agent-web' "$RUNNER_TEMP/crates" || { echo "phone render harness: skipped, agent-web not picked" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; }
           mapfile -t crates <"$RUNNER_TEMP/crates"
           packages=$(tests/rust.sh --packages .local/src/agent-web "${crates[@]}")
-          tests/docker.sh --run env CARGO_TARGET_DIR=/work/.local/src/target GATE_PACKAGES="$packages" \
+          tests/docker.sh --run env GATE_PACKAGES="$packages" \
             node tests/agent-web/phone/render.mjs --out tests/artifacts/phone
       # /widget.json's document (hub_core::widget_doc) checked against the Tilecast format's schema
       # at the commit the script pins, with that repo's own checker. Runs when hub-core is picked
