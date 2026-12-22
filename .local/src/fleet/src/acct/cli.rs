@@ -15,6 +15,7 @@ use super::{accounts::env_set, launch};
 use crate::call::emit;
 use crate::json::{self, Value};
 use crate::promtext;
+use agent_core::files::replace_mode;
 use agent_core::settings::{say, Settings};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -437,7 +438,7 @@ fn textfile(env: &Env, given: &str) -> i32 {
     };
     let fleet = usage::fleet(&rows, env.probe.now, over);
     let body = textfile::textfile(&rows, &fleet);
-    match agent_core::files::replace_mode(
+    match replace_mode(
         &Path::new(&dir).join("claude_acct.prom"),
         body.as_bytes(),
         0o644,
@@ -596,9 +597,7 @@ fn gateway(env: &Env, args: &[String]) -> i32 {
     };
     let body = format!("{}\n", snap.to_pretty());
     let dir = out.parent().unwrap_or(Path::new("."));
-    match std::fs::create_dir_all(dir)
-        .and_then(|_| agent_core::files::replace_mode(&out, body.as_bytes(), 0o600))
-    {
+    match std::fs::create_dir_all(dir).and_then(|_| replace_mode(&out, body.as_bytes(), 0o600)) {
         Ok(()) => 0,
         Err(e) => {
             eprintln!("claude-acct: gateway: cannot write {}: {e}", out.display());
