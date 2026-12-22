@@ -175,82 +175,22 @@ so_newest() {
           | [.[]] | sort_by(.session_id) | .[]'
 }
 
-# so_latest OUT_DIR [SINCE IDS_FILE] - the newest observation of every session, one JSON line each.
-# Prints nothing (and succeeds) when no outcome has been written yet. With SINCE (epoch seconds),
-# only the sessions with a row updated at or after it and those IDS_FILE names, one id a line:
-# every row of each, so its newest is the one the full read picks, and a reader that keeps only
-# rows updated since SINCE loses nothing. One awk reads the store twice before jq parses anything
-# (agentctl-session-outcomes ended, which the Sessions table runs on each refresh: 0.6 s against
-# 2.4 s for the full read of 90 MB at load 10, ar-7554). A row with no updated_epoch number counts
-# as new, and a row is kept for any session_id it names, so the guess only ever keeps too much: a
-# session neither named nor new may come back with some of its rows, all older than SINCE.
+# so_latest OUT_DIR - the newest observation of every session, one JSON line each. Prints nothing
+# (and succeeds) when no outcome has been written yet.
 so_latest() {
-  local out="$1" since="${2:-}" ids="${3:-/dev/null}"
-  compgen -G "$out/*/*.jsonl" >/dev/null || return 0
-  if [ -z "$since" ]; then
-    cat "$out"/*/*.jsonl | so_newest
-    return
-  fi
-  # shellcheck disable=SC2016 # awk's own fields
-  LC_ALL=C awk -v since="$since" '
-    function sids(line,   p, n, s) {
-      n = 0
-      while ((p = index(line, "\"session_id\":")) > 0) {
-        line = substr(line, p + 13); sub(/^ */, "", line)
-        if (substr(line, 1, 1) == "\"") { s = substr(line, 2); p = index(s, "\""); if (p > 0) id[++n] = substr(s, 1, p - 1) }
-      }
-      return n
-    }
-    function newest(line,   p, e, v) {
-      e = -1
-      while ((p = index(line, "\"updated_epoch\":")) > 0) {
-        line = substr(line, p + 16); v = line; sub(/^ */, "", v)
-        if (match(v, /^[0-9]+/)) { v = substr(v, 1, RLENGTH) + 0; if (v > e) e = v }
-      }
-      return e
-    }
-    pass == 0 { want[$0] = 1; next }
-    pass == 1 { e = newest($0); if (e < 0 || e >= since) { n = sids($0); for (i = 1; i <= n; i++) want[id[i]] = 1 }; next }
-    { n = sids($0); for (i = 1; i <= n; i++) if (id[i] in want) { print; next } }
-  ' pass=0 "$ids" pass=1 "$out"/*/*.jsonl pass=2 "$out"/*/*.jsonl | so_newest
+  compgen -G "$1/*/*.jsonl" >/dev/null || return 0
+  cat "$1"/*/*.jsonl | so_newest
 }
 
-# so_latest_of OUT PREFIX - so_latest for the sessions whose id starts with PREFIX alone: grep picks
-# their lines before jq parses anything, so one card reads its own rows, not the whole store (20 ms
-# against 1 s on 29 MB, 2026-11-13). A line naming the prefix only in a nested field gets through
-# grep; the caller's select on .session_id drops it.
-so_latest_of() {
-  local out="$1" p="$2"
-  [[ "$p" =~ ^[0-9A-Za-z-]+$ ]] || return 1
-  compgen -G "$out/*/*.jsonl" >/dev/null || return 0
-  cat "$out"/*/*.jsonl | { grep -E "\"session_id\": *\"$p" || :; } | so_newest
-}
-
-# so_friction_def - the ONE ranking every reader uses: a sort key for "look at this
-# session first", not a grade (an idle session scores 0 like a perfect one). A revert
-# undoes shipped work (5); a PR closed unmerged or a written-down correction is redirected
-# work (2); an interrupt, rejected tool call, API error, shepherd nudge or CI red before a
-# merge is friction (1): pipeline-eval found nudges and reds are rework worth scoring.
-# tool_errors stay out: failed commands are how work gets done. Minutes, cost and
-# escalations stay on the card and out of the sum: they measure size, not friction.
-# friction_terms is the one list of [weight, count, words]: friction sums it and why
-# reads it out (`worst`, `card`), so the words always add up to the number.
+# so_friction_def - the friction sum, for the Langfuse push alone; what it means and why each weight
+# is fleet src/outcome_rows/friction.rs, whose tests hold these terms to its own until
+# the push is native too.
 so_friction_def() {
   cat <<'EOF'
-def in_project($p): $p == "" or .project == $p or any((.projects // [])[]; . == $p);
-def friction_terms:
-  [ [5, (.reverted_7d // 0), "reverted"],
-    [2, (.prs_closed_unmerged // 0), "closed unmerged"],
-    [2, (.corrections.lessons_written // 0), "lessons written"],
-    [1, (.corrections.interrupts // 0), "interrupts"],
-    [1, (.hard_errors.denied // 0), "denied"],
-    [1, (.hard_errors.api_error // 0), "API errors"],
-    [1, (.delivery.nudges // 0), "nudges"],
-    [1, (.delivery.merged.ci_reds // 0), "CI reds before merge"] ];
-def friction: friction_terms | map(.[0] * .[1]) | add;
-def why:
-  friction_terms | map(select(.[1] > 0) | (if .[0] > 1 then "\(.[0]) x " else "" end) + "\(.[1]) \(.[2])")
-  | join(" + ");
+def friction:
+  5 * (.reverted_7d // 0) + 2 * (.prs_closed_unmerged // 0) + 2 * (.corrections.lessons_written // 0)
+  + 1 * (.corrections.interrupts // 0) + 1 * (.hard_errors.denied // 0) + 1 * (.hard_errors.api_error // 0)
+  + 1 * (.delivery.nudges // 0) + 1 * (.delivery.merged.ci_reds // 0);
 EOF
 }
 

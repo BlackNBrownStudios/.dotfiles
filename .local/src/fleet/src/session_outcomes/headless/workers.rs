@@ -5,7 +5,8 @@
 
 use super::{brief, note};
 use crate::json::{self, Value};
-use crate::session_outcomes::{workers, NAME};
+use crate::outcome_rows::NAME;
+use crate::session_outcomes::workers;
 
 /// Every worker's rows, by worker name, and a note for what one could not read. A roster that cannot be
 /// read is a note: every run placed on a worker would go unread.
