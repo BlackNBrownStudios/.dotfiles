@@ -557,9 +557,9 @@ resume_thread() {
 # all while that list is unreadable), an item of a project its `projects` allowlist names when it has
 # one (harness_project_why, pinned or not: ocfree carries public input only), an item no higher than
 # its `max_tier` unless a canary or a trainee row (harness_tier_why, pinned or not), only a canary or trainee item when
-# it runs in its own lane sandbox (sandbox_item_why; a trainee row offers the trainees first), and, when routed rather
-# than pinned, a tier within the unattended ceiling: only a red goes past it, or a trainee row (trainee_why: its
-# review lands it, behind review_gate when it is tier 3). It also needs every capability the item calls for in
+# it runs in its own lane sandbox (sandbox_item_why; a trainee row offers the trainees first), and takes any tier:
+# a headless harness starts a tier-3 item --pr-only and a claude lander reviews and merges its PR (item_brief,
+# own_parked_pr; the human, 2026-12-21: "raise it"). It also needs every capability the item calls for in
 # the harness's `capabilities` (harness_needs_why: the lane sandbox, the red-fix gate's code_review, a stack's
 # unity_gate), pinned or not except the red-fix gate. A `metered`
 # harness (pay-per-use, GLM) is overflow: routed, it takes only a class it was promoted for or its trial
@@ -616,9 +616,6 @@ route() {
       why+=("$h: pay-per-use, so it takes only a class it was promoted for or its trial pick")
     elif [ "$overflow" = 1 ] && [ "${ACCT_RC:-1}" = 0 ]; then why+=("$h: pay-per-use, and an account has room")
     elif [ "$overflow" = 1 ] && [ "$tier" -gt 1 ]; then why+=("$h: pay-per-use takes tier-1 work only, and this is tier $tier")
-    elif [ "$pinned" = 0 ] && [ "$tier" -gt "$UNATTENDED_TIER_CEILING" ] && ! is_red "$it" &&
-      ! { [ -n "$(harness_sandbox "$h")" ] && trainee_why "$it" "$h" >/dev/null; }; then
-      why+=("$h: tier $tier is past the unattended ceiling")
     elif pwhy=$(source_held_why "$h" "$m" "$src"); then why+=("$h: $pwhy")
     else ok+="$h $m"$'\n'
     fi

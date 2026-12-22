@@ -3,7 +3,7 @@
 
 load 'run'
 
-@test "a routed tier-3 item starts on codex --pr-only under the ceiling of 3, and a claude lander merges it" {
+@test "a routed tier-3 item starts on codex --pr-only, and a claude lander merges it" {
   route_ready
   srcs codex:ok:5 reserve:ok:20
   agent-queue add --project game --slug ci-first --priority urgent "ci: the runner retries a dead batch" >/dev/null
