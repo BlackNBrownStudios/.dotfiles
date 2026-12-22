@@ -189,6 +189,9 @@ load 'common'
   assert_success
   assert_equal "$(hold)" "after lv-50"
   [ "$("$AQ" next --json | jq -r .slug)" != w ]
+  run "$AQ" after-open w
+  assert_success
+  assert_output lv-50
   # A board that cannot be read releases nothing.
   cp "$NOTES_FIXTURE/board.json" "$SANDBOX/good.json"; echo 'not json' > "$NOTES_FIXTURE/board.json"
   assert_equal "$(hold)" "after lv-50"
@@ -198,6 +201,9 @@ load 'common'
   board '{rows: [], done: [{id: "lv-50", state: "done", marker: "id:lv-50 done:2026-12-20"}]}'
   assert_equal "$(hold)" ""
   assert_equal "$("$AQ" next --json | jq -r .slug)" w
+  run "$AQ" after-open w
+  assert_failure 1
+  assert_output ""
   # Refused, the item as it was: a row on no board, its own row, one that waits on its row, one a waiter works.
   mv "$SANDBOX/good.json" "$NOTES_FIXTURE/board.json"
   run "$AQ" set w after=lv-99

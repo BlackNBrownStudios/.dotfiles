@@ -34,6 +34,7 @@ const VERBS: &[(&str, Verb)] = &[
     ("overlaps", tallies::overlaps),
     ("owner-check", tallies::owner_check),
     ("ask-holds", reads::ask_holds),
+    ("after-open", reads::after_open),
     ("lock-miss", reads::lock_miss),
     ("human-work", humanwork::human_work),
     ("comment", setverbs::comment),

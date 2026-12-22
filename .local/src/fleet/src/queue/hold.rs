@@ -505,6 +505,15 @@ impl<'a> Eval<'a> {
         .into()
     }
 
+    /// The first word of an `after:` value that is not finished: a live item, or a board row still open.
+    pub(super) fn first_open(&mut self, after: &str) -> Option<String> {
+        let open = |s: &&str| {
+            self.after_status(s).is_empty()
+                && (writers::row_shaped(s) || !self.active_of(s).is_empty())
+        };
+        after.split_whitespace().find(open).map(String::from)
+    }
+
     /// The state of the board row `id`. The first one asked reads every row a queued item can wait on in the
     /// same board read, so a listing of the queue reads the board once.
     fn row_status(&mut self, id: &str) -> gate::State {

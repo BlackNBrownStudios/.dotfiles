@@ -196,18 +196,15 @@ merge_approved() {
 }
 
 # stack_held <slug> <item json> -- own_parked_pr's fix-ci try waits: the item is after: a live item or an
-# open board row (after_open), which its own session set to wait on the item fixing its base (fix-ci step 3), and the PR is
+# open board row (agent-queue after-open), which its own session set to wait on the item fixing its base (fix-ci step 3), and the PR is
 # red on nothing but checks red on its base too (base_red_only): that red is the base's, which the after: item is
 # fixing, and a try each pass found nothing of the branch's to fix, spent its DISPATCH_FIX_TRIES and asked the
 # human (ar-10115). A red of its own still gets fix-ci, so it is green when that item lands. Says it once on the
 # item's note and once as a `parked` event naming the item, its row and its PR: a note is item-set, which
 # coord-watch drops, so a held PR woke no coordinator (ar-10587). Fails when nothing it is after: is open.
 stack_held() {
-  local a on='' pr note base project old
-  for a in $(jq -r '.after // ""' <<<"$2"); do
-    ! after_open "$a" || { on=$a; break; }
-  done
-  [ -n "$on" ] || return 1
+  local on pr note base project old
+  on=$(agent-queue after-open "$1" 2>/dev/null) || return 1
   base=$(base_red_only "$2") || return 1
   IFS=$'\x1f' read -r pr project old < <(jq -r '[.pr // "", .project // "", .note // ""] | join("\u001f")' <<<"$2")
   note="PR $pr red only on checks red on $base too, stacked: its fix-ci starts once $on closes ok"

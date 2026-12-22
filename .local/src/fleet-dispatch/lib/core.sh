@@ -465,15 +465,6 @@ item_state() {
   if [ $# -ge 2 ]; then jq -r '.state // empty' <<<"$2" 2>/dev/null; else agent-queue show "$1" --json 2>/dev/null | jq -r '.state // empty'; fi
 }
 
-# after_open <word> -- what a word of an item's after: names is not finished: an item still live, or, with no item
-# of that slug, a board row still open. The gate reads the row, as an item's hold does (ar-10810).
-after_open() {
-  local st
-  st=$(item_state "$1")
-  [ -z "$st" ] || { [[ $st =~ $LIVE_STATES ]]; return; }
-  [[ $1 =~ ^[a-z0-9]+-[0-9]+$ ]] && [ "$(agent-queue gate --json "after/$1" 2>/dev/null | jq -r '.state // empty')" = pending ]
-}
-
 # reap_item <slug> -> the item's json as reap_once's active snapshot read it (REAP_ITEM, the read its state came
 # from), else as the queue has it now. reap_once fills its own; the empty global keeps a call from anywhere else on
 # the fallback, where an unset name would read a slug as an arithmetic index. The per-item reads of a pass took one
