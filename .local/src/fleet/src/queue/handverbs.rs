@@ -392,15 +392,23 @@ fn handoff_note(note: &str, home: &str) -> Result<String, String> {
     Ok(real)
 }
 
-/// handoff --await's pr: an item already recording PRs keeps them, the awaited one added once.
-fn await_prs(cur: &str, wait: &str) -> String {
-    if cur.split_whitespace().any(|r| r == wait) {
-        cur.to_string()
-    } else if cur.is_empty() {
-        wait.to_string()
-    } else {
-        format!("{cur} {wait}")
+/// handoff --await's pr:, and whether merged: stays. A partial keeps its merged PRs and their merges as they are,
+/// the awaited one left out (it goes in open_pr:); a record out of step loses that one, and its merged: too when
+/// the lists still differ. Any other item, and a partial recording no other PR, lists the awaited one once, with
+/// no merge.
+fn await_prs(pr: &str, merged: &str, wait: &str, partial: bool) -> (String, bool) {
+    let mut refs: Vec<&str> = pr.split_whitespace().collect();
+    if partial && refs.iter().any(|r| *r != wait) {
+        let n = merged.split_whitespace().count();
+        if n != refs.len() {
+            refs.retain(|r| *r != wait);
+        }
+        return (refs.join(" "), n == refs.len());
     }
+    if !refs.contains(&wait) {
+        refs.push(wait);
+    }
+    (refs.join(" "), false)
 }
 
 /// `agent-queue handoff <slug> --note <file> [--dir <checkout>] [--await <owner>/<repo>#<N>]`: a running
@@ -419,11 +427,10 @@ fn await_prs(cur: &str, wait: &str) -> String {
 /// to wait again: fleet-dispatch own_parked_pr starts a lander on a green PR or a fix-ci session on a red one
 /// once its session is gone, and the next brief reads the note (handoff_line). `awaiting:` records the PR for
 /// that brief, and it is the item's PR for the owner pass. An open PR has no merge to list, so merged: goes, as
-/// set drops it on a new pr: and agent-land's partial record leaves it empty beside an open ref: a partial's
-/// merge kept beside the open PR put the lists out of step and the final landing died in settle_prior
-/// (ar-9229). Dropped on every --await, so an item already out of step is repaired; the final landing reads
-/// each merge from the forge instead. A partial item (one PR merged with --partial) hands off the same way:
-/// reap's settle_partial parks it on that PR (awaits_checks) instead of requeueing it.
+/// set drops it on a new pr:. A partial item (one PR merged with --partial) hands off the same way, and reap's
+/// settle_partial parks it on that PR (awaits_checks) instead of requeueing it, but the open PR goes in open_pr:
+/// alone (await_prs): a merge beside an open PR puts the lists out of step, and the final landing dies in
+/// settle_prior (ar-9229), also when only one of two hosts' copies of the item lists the open PR (ar-11355).
 pub fn handoff(args: &[String]) -> i32 {
     transition(args, |s| {
         let cwd = std::env::current_dir()
@@ -530,8 +537,20 @@ fn handoff_stamps(
         drop.push("awaiting");
     } else {
         pairs.push(pair("awaiting", &h.wait));
-        pairs.push(pair("pr", &await_prs(&store::field(f, "pr"), &h.wait)));
-        drop.push("merged");
+        let partial = store::field(f, "partial") == "yes";
+        let (pr, keep_merged) = await_prs(
+            &store::field(f, "pr"),
+            &store::field(f, "merged"),
+            &h.wait,
+            partial,
+        );
+        if !pr.split_whitespace().any(|r| r == h.wait) {
+            pairs.push(pair("open_pr", &h.wait));
+        }
+        pairs.push(pair("pr", &pr));
+        if !keep_merged {
+            drop.push("merged");
+        }
     }
     write(f, &pairs, &drop)?;
     let from = if sv.is_empty() {
@@ -600,9 +619,30 @@ mod tests {
 
     #[test]
     fn await_keeps_the_prs_and_adds_its_own_once() {
-        assert_eq!(await_prs("", "o/r#3"), "o/r#3");
-        assert_eq!(await_prs("o/r#1", "o/r#3"), "o/r#1 o/r#3");
-        assert_eq!(await_prs("o/r#3 o/r#1", "o/r#3"), "o/r#3 o/r#1");
+        let whole = |pr, merged| await_prs(pr, merged, "o/r#3", false);
+        assert_eq!(whole("", ""), ("o/r#3".into(), false));
+        assert_eq!(whole("o/r#1", "aa"), ("o/r#1 o/r#3".into(), false));
+        assert_eq!(whole("o/r#3 o/r#1", ""), ("o/r#3 o/r#1".into(), false));
+    }
+
+    #[test]
+    fn await_leaves_a_partials_unmerged_pr_out_of_pr() {
+        let part = |pr, merged| await_prs(pr, merged, "o/r#3", true);
+        // One merged, one awaited: the pair stays as the partial landing wrote it.
+        assert_eq!(part("o/r#1", "aa"), ("o/r#1".into(), true));
+        // Out of step already: the awaited one leaves, and the merge left names the PR left.
+        assert_eq!(part("o/r#1 o/r#3", "aa"), ("o/r#1".into(), true));
+        assert_eq!(part("o/r#1 o/r#3", ""), ("o/r#1".into(), false));
+        // Still out of step without it: no merge can be told its PR, so the final landing reads each.
+        assert_eq!(
+            part("o/r#1 o/r#2 o/r#3", "aa"),
+            ("o/r#1 o/r#2".into(), false)
+        );
+        // In step, the awaited one has its merge listed: nothing to repair.
+        assert_eq!(part("o/r#1 o/r#3", "aa bb"), ("o/r#1 o/r#3".into(), true));
+        // No other PR recorded: the item's only one is its pr:.
+        assert_eq!(part("", ""), ("o/r#3".into(), false));
+        assert_eq!(part("o/r#3", ""), ("o/r#3".into(), false));
     }
 
     #[test]
