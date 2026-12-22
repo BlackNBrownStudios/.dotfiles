@@ -716,7 +716,7 @@ EOS
 
 # 2026-11-29 (ar-6326): ar-2692 closed ok on mkt-costs-stale's owned:mkt-27 trip of 2026-11-17, aged out of the
 # 7-day items window, and triage filed the same owned red again; it would have every week until mkt-27's due date.
-@test "triage: an owned watch item closed ok this trip stands for it after the window, read from the trip" {
+@test "triage: an owned watch item closed ok this trip stands for it after the window, read back past the trip" {
   log_triage_setup
   # the stub keeps --since as agent-queue does: items queued on or after that date
   printf '#!/usr/bin/env bash\necho "$*" >> %q\njq -c --arg s "$2" '"'"'select(.queued[:10] >= $s)'"'"' %q\n' \
@@ -731,8 +731,8 @@ EOS
   run "$SUBJECT_TRIAGE" triage
   assert_success
   [ ! -s "$PLOG" ]
-  # read from the trip twice: triage_filed (its row) and triage_promote (its item)
-  run grep -c -- "--since $(date -d "@$((T0 - 12 * 86400))" +%F)" "$SANDBOX/since.log"
+  # its 35 days of items (TRIAGE_PROVES_DAYS) are read twice: triage_filed (its row) and triage_promote (its item)
+  run grep -cxF -- "--since $(date -d "@$((T0 - 35 * 86400))" +%F)" "$SANDBOX/since.log"
   assert_output 2
   # NEGATIVE CONTROL: one closed ok before this trip did not see it, so the red is queued
   : > "$ITEMS"; jq -cn --arg t "red watch cause:$want" --arg q "$before" \
@@ -741,9 +741,9 @@ EOS
   assert_success
   run cat "$PLOG"
   assert_output --regexp "^--agent --project agent-runtime --tags red watch cause:$want --raw "
-  # a queue that cannot be read from the trip skips the row, never the narrow window's answer
-  printf '#!/usr/bin/env bash\n[ "$2" = %q ] && exit 1\njq -c --arg s "$2" '"'"'select(.queued[:10] >= $s)'"'"' %q\n' \
-    "$(date -d "@$((T0 - 12 * 86400))" +%F)" "$ITEMS" > "$SANDBOX/bin/items-stub"
+  # a queue that cannot be read back past the trip skips the row, never the narrow window's answer
+  printf '#!/usr/bin/env bash\n[ "$2${3:-}" = %q ] && exit 1\njq -c --arg s "$2" '"'"'select(.queued[:10] >= $s)'"'"' %q\n' \
+    "$(date -d "@$((T0 - 35 * 86400))" +%F)" "$ITEMS" > "$SANDBOX/bin/items-stub"
   : > "$PLOG"; run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial 'cannot read the queue since its trip: no item'
