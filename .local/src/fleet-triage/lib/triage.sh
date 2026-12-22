@@ -345,7 +345,8 @@ triage_filed() {
     fi
     if [[ "$cause" != - ]]; then
       [ "$looked" = 1 ] || { looked=1; items=$(triage_items </dev/null); }
-      if cause_op proving "$items" "$cause" 2>/dev/null; then
+      trip=$(alert_trip "$key" </dev/null); [ -n "$trip" ] || trip=$(watch_trip "$key" </dev/null)
+      if cause_op proving "$items" "$cause" "$trip" 2>/dev/null; then
         say "triage: $cause (${key:0:60}) has a fix its probe cannot read yet: no row" >&2
         continue
       fi
@@ -620,13 +621,12 @@ triage_promote() {
       trip=$(alert_trip "$key")
       [ -n "$trip" ] || { say "triage: $cause (${key:0:60}) has no firing start in $TRIAGE_ALERT_WATCH's evidence: no item"; continue; }
     fi
-    # An alert or owned route's trip stands on an item closed ok since it, however long ago (cause_op tries), so
-    # a trip older than the window reads the cause's items from the trip: ar-2692 closed ok on mkt-costs-stale's
-    # owned:mkt-27 trip 2026-11-22, aged out of the 7-day window, and the red was filed again (ar-6326).
+    # An alert or owned route's trip stands on an item closed ok since it, however long ago (cause_op tries), and one alert's
+    # firing outlasts the window when its CronJob runs less often (ar-10954), so a trip older than that reads the items from the
+    # trip: ar-2692 closed ok on mkt-costs-stale's owned:mkt-27 trip, aged out of the 7 days, and the red was filed again (ar-6326).
     citems=$items
-    case "$route" in alert | owned:?*)
-      citems=$(trip_items "$items" "$trip") || { say "triage: $cause (${key:0:60}) cannot read the queue since its trip: no item"; continue; } ;;
-    esac
+    [[ "$route" != alert && "$route" != owned:?* && "$kind" != ' alert' ]] || citems=$(trip_items "$items" "$trip") ||
+      { say "triage: $cause (${key:0:60}) cannot read the queue since its trip: no item"; continue; }
     tries=$(cause_op tries "$citems" "$cause" "$trip" "$route" "$(runner_verdict_at "$key")")
     # Spent is counted before the day's cap, which says nothing about a cause's own tries; an
     # unreadable count is neither spent nor a try.
