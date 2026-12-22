@@ -1,14 +1,13 @@
 # shellcheck shell=bash
 # claude-end.sh -- the one parse of how a Claude Code transcript says its session ended, the Claude peer of
-# codex-rollout.jq, opencode-session.jq and agy-result.jq. Its callers: session-outcomes.sh so_transcript_metrics (its
-# api_error count) and fleet-worker-panel wp_row (a worker's
+# codex-rollout.jq, opencode-session.jq and agy-result.jq. Its bash caller: fleet-worker-panel wp_row (a worker's
 # `end`, which fleet-sessions' api_error_stop reads back), so no one reads `isApiErrorMessage` on its own. Its Rust
 # twin is the fleet crate's src/claude_end.rs, which fleet-sessions' api_error_stop and fleet-dispatch item-end (the item's end_reason) read: change both together.
 # Claude Code writes its own error line as an assistant entry with isApiErrorMessage: `API Error: <code> ...`
 # is a provider fault (the CLI retried first, so the turn is over); a line with no code that says the weekly or usage limit
 # (fleet-shepherd's LIMIT_RE wording) is the plan's usage limit, and a context or output limit is neither. Structure and the CLI's own wording only, never a model's prose.
 
-# CLAUDE_END_JQ: jq defs. is_api_error: that record is the CLI's error line (what so_transcript_metrics counts).
+# CLAUDE_END_JQ: jq defs. is_api_error: that record is the CLI's error line (the fleet crate's outcomes/reads/metrics.rs counts the same records).
 # api_error_end: {reason: provider|limit, code} for such a record, else null. transcript_end: the same for the
 # LAST user or assistant record of an array of records, with at (its timestamp to the minute), else null: a later
 # message, a nudge or the human's, means the error is not how the session ended.

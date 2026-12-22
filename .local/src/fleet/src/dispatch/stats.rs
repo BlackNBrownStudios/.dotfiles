@@ -7,11 +7,11 @@
 //! `--kick` is kick.rs. The starved verdict is not here: the queue-starved watch publishes it, and
 //! computing it again made stats take 18 s of the publisher's lock (ar-2310). Its record is read.
 
-use super::conf::Conf;
 use super::{hop, hosts, kick, locks, pace, pass_log, records, rowfacts, runnow, starve, status};
 use super::{sys, worker};
 use crate::call::{emit, say};
 use crate::clock;
+use crate::dispatch_conf::Conf;
 use crate::json::{self, count, Value};
 use crate::queue::hub;
 use std::os::unix::fs::MetadataExt;
@@ -352,7 +352,7 @@ pub fn verb(args: &[String]) -> i32 {
         Ok(t) => t,
         Err(why) => {
             say(sys::TOOL, &why);
-            return super::conf::EX_CONFIG;
+            return crate::dispatch_conf::EX_CONFIG;
         }
     };
     match stats(&tuning) {

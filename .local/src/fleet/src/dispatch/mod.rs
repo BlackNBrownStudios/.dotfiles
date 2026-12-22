@@ -15,8 +15,6 @@ pub mod canary;
 pub mod candidates;
 pub mod cli;
 #[cfg(feature = "front")]
-pub mod conf;
-#[cfg(feature = "front")]
 pub mod covered;
 pub mod direct;
 pub mod held;

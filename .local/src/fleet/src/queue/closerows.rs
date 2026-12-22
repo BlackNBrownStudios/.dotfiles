@@ -12,7 +12,7 @@
 //! item this row after it closed), an item with a PR closes it too: done ok with a PR means merged,
 //! and its landing found no row to close.
 //!
-//! `close-plan-rows --slug <s> --file <item>`: an item closed ok on a plan with nothing left to run
+//! `close-plan-rows --slug <s> --file <item>`: an item closed ok on a plan (its header's, or one it landed a phase of) with nothing left to run
 //! closes the plan's `rows:` line (plans::rows_due), its PR or the item as proof. agent-land closes
 //! them after it ticks the last phase, which is after its move, so this closes the rows of a last
 //! phase it never landed: other work landed it, and its session or settle_landed closed the item
@@ -37,6 +37,7 @@
 use super::addcheck::reopened;
 use super::items::header_last;
 use super::owners::Item;
+use super::planscan;
 use super::rowparent;
 use super::setrows::{agent_lane, hint_head, items, ptask, split, takes_feed};
 use super::story::{self, last_line, Notes};
@@ -247,9 +248,29 @@ pub(super) fn said(c: &Call, n: &dyn Notes) -> Result<Vec<Said>, String> {
         said.extend(close_row(n, slug, &head, linked, &active));
     }
     if c.op != "close-row" {
-        said.extend(close_plan_rows(n, slug, &head, &home, &active));
+        let text = plans::read(file).unwrap_or_default();
+        for plan in landed_plans(&head, &text, &home) {
+            let mut head = head.clone();
+            head.insert("plan".into(), plan);
+            said.extend(close_plan_rows(n, slug, &head, &home, &active));
+        }
     }
     Ok(said)
+}
+
+/// The plans an item's close may have finished: its header `plan:`, and each it landed a phase of,
+/// which its task brief alone can name (ar-10505).
+fn landed_plans(head: &HashMap<String, String>, text: &str, home: &str) -> Vec<String> {
+    let header = Some(kv(head, "plan").to_string()).filter(|p| !p.is_empty());
+    let landed = planscan::landed_by(text).into_iter().map(|l| l.plan);
+    let mut out = Vec::new();
+    for plan in header.into_iter().chain(landed) {
+        let plan = plans::canon(&plan, home);
+        if !out.contains(&plan) {
+            out.push(plan);
+        }
+    }
+    out
 }
 
 /// One line a closer says: `Ok` for stdout, `Err` for a warning on stderr.
@@ -618,6 +639,18 @@ mod tests {
             &format!("# P\nrows: ar-7 ar-8\n## Phases\n- [{ticked}] one\n"),
         );
         p.display().to_string()
+    }
+
+    #[test]
+    fn landed_plans_reads_the_header_and_the_brief() {
+        let done = "status: ok\npr: o/r#1\n";
+        let text = format!("slug: s\n{done}---\nPhase 2 of the plan /p/b.md: do it\n");
+        let both = landed_plans(&head(&[("plan", "/p/a.md")]), &text, "/nohome");
+        assert_eq!(both, ["/p/a.md", "/p/b.md"]);
+        assert_eq!(landed_plans(&head(&[]), &text, "/nohome"), ["/p/b.md"]);
+        let same = format!("slug: s\nplan: /p/a.md\nphases: 1\n{done}---\nt\n");
+        let one = landed_plans(&head(&[("plan", "/p/a.md")]), &same, "/nohome");
+        assert_eq!(one, ["/p/a.md"]);
     }
 
     #[test]
