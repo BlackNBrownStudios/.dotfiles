@@ -1561,12 +1561,12 @@ jobs:
     container:
       image: ${{ needs.image.outputs.rust-image }}
       credentials: *registry-login
-    timeout-minutes: 10
+    timeout-minutes: 23   # the build's 10 plus 13 for the rest of the job (measured at queue-bin-base)
     env:
       TEST_IMAGE_KIND: rust   # cargo, nothing else
     steps:
       # A stalled checkout fails at this step in 2 minutes instead of holding the pod until the job's
-      # 10-minute cap cancels it with no output (run 49605918967, job 152763339601, ar-10235). No retry:
+      # cap cancels it with no output (run 49605918967, job 152763339601, ar-10235). No retry:
       # a red is never retried (ci.md). measured: 212 checkouts of the job-pod jobs outside fast (this,
       # the merge base's fronts, notes binary, notes bats, lint) in 50 runs, 2026-12-18: p99 17 s, max 32 s.
       - uses: actions/checkout@v4
@@ -1600,6 +1600,7 @@ jobs:
       # in about 15 s; --locked holds them to the committed Cargo.lock.
       - name: Build the fronts
         if: steps.bin.outputs.cache-hit != 'true'
+        timeout-minutes: 10
         env:
           DOCKER_NETWORK: bridge
         run: tests/docker.sh --run cargo build --release --locked --manifest-path .local/src/fleet/Cargo.toml --bins
@@ -1616,7 +1617,11 @@ jobs:
           tests/docker.sh --run .local/src/target/release/fleet-sessions --version
           tests/docker.sh --run .local/src/target/release/fleet-forge --version
           tests/docker.sh --run .local/src/target/release/fleet-shepherd --version
-      - uses: actions/upload-artifact@v4
+      # A stalled upload ends here, not at the job's 23 minutes. measured: green
+      # uploads of the three jobs took p99 76 to 276 s, max 477 s (2026-12-15..22).
+      - name: Upload the fronts
+        timeout-minutes: 10
+        uses: actions/upload-artifact@v4
         with:
           name: fleet-bin
           path: ${{ steps.key.outputs.paths }}
@@ -1660,7 +1665,13 @@ jobs:
     container:
       image: ${{ needs.image.outputs.rust-image }}
       credentials: *registry-login
-    timeout-minutes: 10
+    # The build's 10-minute guard is its step's own, in this job, queue-bin and notes-bin; the job's adds 13
+    # minutes for the rest, which GitHub counts too: the pod's container start and stop, the setup steps and
+    # the upload. measured: 6,638 green pool jobs of the three (2026-12-15..22) spent p99 279 to 339 s and at
+    # most 567 s outside the build, and those cut with every step green at most 764 s (run 50407551180, start
+    # 230 s, stop 463 s). Green builds took p99 318 s, max 495 s. Why: run 51149709595 restored its fronts, built
+    # nothing and was cut at 668 s, its container stop 522 s of that (ar-11447).
+    timeout-minutes: 23
     env:
       TEST_IMAGE_KIND: rust   # cargo, nothing else
     steps:
@@ -1704,6 +1715,7 @@ jobs:
       - name: Build the merge base's fronts
         id: build
         if: steps.bin.outputs.cache-hit != 'true'
+        timeout-minutes: 10
         continue-on-error: true
         env:
           DOCKER_NETWORK: bridge
@@ -1739,7 +1751,9 @@ jobs:
         run: |
           names=$(.github/actions/fleet-bin/fleet-bin.sh fronts | sed 's#.*/##' | xargs)
           echo "::warning::queue-bin-base did not copy: $names (build ${{ steps.build.outcome }}, match ${{ steps.match.outcome }})"
-      - if: steps.match.outcome == 'success' && steps.match.outputs.paths != ''
+      - name: Upload the base fronts
+        if: steps.match.outcome == 'success' && steps.match.outputs.paths != ''
+        timeout-minutes: 10   # as queue-bin's upload
         uses: actions/upload-artifact@v4
         with:
           name: fleet-bin-base
@@ -1769,7 +1783,7 @@ jobs:
     container:
       image: ${{ needs.image.outputs.rust-image }}
       credentials: *registry-login
-    timeout-minutes: 10
+    timeout-minutes: 23   # the build's 10 plus 13 for the rest of the job (measured at queue-bin-base)
     env:
       TEST_IMAGE_KIND: rust   # cargo, nothing else
     steps:
@@ -1785,6 +1799,7 @@ jobs:
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - name: Restore or build the notes binary
         id: bin
+        timeout-minutes: 10
         uses: ./.github/actions/notes-bin
         with:
           registry: ${{ vars.CI_REGISTRY }}
@@ -1796,7 +1811,9 @@ jobs:
         with:
           path: .local/src/target/debug/notes
           key: ${{ steps.bin.outputs.key }}
-      - uses: actions/upload-artifact@v4
+      - name: Upload the notes binary
+        timeout-minutes: 10   # as queue-bin's upload
+        uses: actions/upload-artifact@v4
         with:
           name: notes-bin
           path: .local/src/target/debug/notes

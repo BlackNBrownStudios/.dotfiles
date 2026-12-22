@@ -13,7 +13,7 @@ setup() {
 }
 
 # notes_faults <wf> <action>: what breaks the notes job's budget (ar-5836, ar-7074, ar-10283), one
-# fault a line: its guard is not 21 minutes, its test steps' or the notes-bin job's is not 10, either does not wait for picks or
+# fault a line: its guard is not 21 minutes or its test steps' is not 10 (the notes-bin job's: ci_gate.bats), either job does not wait for picks or
 # skip on its pick, the picks job does not run the pick or name both idle when it picks nothing (the
 # gate would read the skip as red), a pick step or a gate on one is left in the job, a part restores
 # the cargo cache or builds notes (the notes-bin job builds once and the parts download its artifact),
@@ -29,9 +29,9 @@ act = action["runs"]["steps"]
 job, build, picks = jobs["notes"], jobs["notes-bin"], jobs["picks"]
 root = sys.argv[3]
 name = lambda s: s.get("name") or s.get("uses") or s.get("run")
-for n, j, want in (("notes", job, 21), ("notes-bin", build, 10)):
-    if j.get("timeout-minutes") != want:
-        print(f"{n}: timeout-minutes is {j.get('timeout-minutes')}, not {want}")
+if job.get("timeout-minutes") != 21:
+    print(f"notes: timeout-minutes is {job.get('timeout-minutes')}, not 21")
+for n, j in (("notes", job), ("notes-bin", build)):
     needs = j.get("needs", [])
     if "picks" not in ([needs] if isinstance(needs, str) else needs):
         print(f"{n}: does not need picks")

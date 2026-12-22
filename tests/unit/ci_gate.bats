@@ -429,6 +429,42 @@ host_installs() {
   [[ "$output" == *apt-get* && "$output" == *"rustup toolchain"* && "$output" == *GITHUB_PATH* ]]
 }
 
+# bin_guard_faults <wf>: what lets a pool pod's start and stop cut a binary job whose steps are all green
+# (ar-11447): a build or upload step with no 10-minute guard of its own, no such step found, or a job guard
+# that is not that 10 plus the 13 minutes measured for the rest of the job (tests.yml, queue-bin-base).
+bin_guard_faults() {
+  python3 -I - "$1" <<'PY'
+import sys, yaml
+jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
+for n in ("queue-bin", "queue-bin-base", "notes-bin"):
+    for what, marks in (("build", ("cargo build", "actions/notes-bin")), ("upload", ("actions/upload-artifact",))):
+        found = [s for s in jobs[n]["steps"] if any(m in s.get("run", "") + s.get("uses", "") for m in marks)]
+        if len(found) != 1:
+            print(f"{n}: {len(found)} {what} steps, not 1")
+        for s in found:
+            if s.get("timeout-minutes") != 10:
+                print(f"{n}: the {what} step's timeout-minutes is {s.get('timeout-minutes')}, not 10")
+    if jobs[n].get("timeout-minutes") != 23:
+        print(f"{n}: the job's timeout-minutes is {jobs[n].get('timeout-minutes')}, not 23")
+PY
+}
+
+@test "a binary job guards its build and upload steps, and its own guard leaves room for the pod's start and stop (ar-11447)" {
+  run bin_guard_faults "$WF"
+  assert_success
+  assert_output ''
+  # Negative controls: the old job guard, a build with no guard and an upload with none.
+  sed '/^  queue-bin-base:$/,/^  notes-bin:$/ s/^    timeout-minutes: 23$/    timeout-minutes: 10/' "$WF" >"$BATS_TEST_TMPDIR/job.yml"
+  run bin_guard_faults "$BATS_TEST_TMPDIR/job.yml"
+  assert_output "queue-bin-base: the job's timeout-minutes is 10, not 23"
+  sed '/^      - name: Build the fronts$/,/^        run:/ {/timeout-minutes/d}' "$WF" >"$BATS_TEST_TMPDIR/build.yml"
+  run bin_guard_faults "$BATS_TEST_TMPDIR/build.yml"
+  assert_output "queue-bin: the build step's timeout-minutes is None, not 10"
+  sed '/^      - name: Upload the notes binary$/,/^        with:/ {/timeout-minutes/d}' "$WF" >"$BATS_TEST_TMPDIR/upload.yml"
+  run bin_guard_faults "$BATS_TEST_TMPDIR/upload.yml"
+  assert_output "notes-bin: the upload step's timeout-minutes is None, not 10"
+}
+
 # unguarded_downloads <wf>: the line of every download-artifact step with no timeout-minutes of its own
 unguarded_downloads() {
   awk '

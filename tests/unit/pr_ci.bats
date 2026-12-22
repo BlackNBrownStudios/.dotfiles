@@ -271,17 +271,18 @@ $(idjob lint SUCCESS 50461303789 12 2026-12-18T10:00:00Z 2026-12-18T10:01:00Z)")
   assert_output 'FAIL false 3,3,-'
 }
 
-# The cut line is the runner's for a test step of tests.yml's fast and notes jobs at its guard, and no other
-# step's (ar-10263, ar-11427). The names come from the workflow, so a renamed step reds here.
-@test "PR_CI_PULL_CUT names the fast shard and notes part test steps at their own timeout-minutes, and no other step" {
+# The cut line is the runner's for a test step of tests.yml's fast and notes jobs, or the build or upload step of a
+# binary job, at its guard, and no other step's (ar-10263, ar-11427, ar-11447). The names come from the workflow, so a renamed step reds here.
+@test "PR_CI_PULL_CUT names the test, build and upload steps cut at their own timeout-minutes, and no other step" {
   local lines line
   lines=$(python3 -I -c 'import sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
-for j in ("fast", "notes"):
+for j in ("fast", "notes", "queue-bin", "queue-bin-base", "notes-bin"):
     for s in jobs[j]["steps"]:
-        if "test-files" in s.get("run", ""):
+        does = s.get("run", "") + s.get("uses", "")
+        if any(w in does for w in ("test-files", "cargo build", "actions/notes-bin", "upload-artifact")) and "timeout-minutes" in s and "continue-on-error" not in s:
             print("The action \x27%s\x27 has timed out after %d minutes." % (s["name"], s["timeout-minutes"]))' "$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml")
-  assert_equal "$(wc -l <<<"$lines")" 3
+  assert_equal "$(wc -l <<<"$lines")" 8
   while IFS= read -r line; do
     run jq -rn --arg m "$line" '$m | test($ENV.PR_CI_PULL_CUT)'
     assert_output true
