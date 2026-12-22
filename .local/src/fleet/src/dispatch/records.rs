@@ -5,6 +5,7 @@
 //! latest-verdicts --file F --tries N --skip-cut C   the newest usable verdict of each row in force in the verdicts file F, one JSON line each (verdicts.sh latest_verdicts; C is epoch seconds or empty)
 
 use super::op::{lines, Ops};
+use super::runnow::slurp;
 use crate::call::{need, whole};
 use crate::clock;
 use crate::json::{self, Value};
@@ -155,9 +156,7 @@ pub(crate) const OPS: &Ops = &[(
 )];
 
 /// The values jq read before a text stopped being JSON, and whether it did.
-#[cfg(feature = "front")] // only stats reads it, and stats is front-only
 pub(super) fn slurp_lenient(text: &str) -> (Vec<Value>, bool) {
-    use super::runnow::slurp;
     match slurp(text) {
         Ok(v) => (v, false),
         Err(_) => (json::values(text), true),
