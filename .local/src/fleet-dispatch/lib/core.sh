@@ -425,6 +425,20 @@ row_line() {
   K="$4" awk -F'\t' '$1 == ENVIRON["K"] { print substr($0, length($1) + 2); exit }' <<<"$board"
 }
 
+# start_line <profile> <project> <lane> <key> -> row_line, else the raw line of the open row with that id in the
+# sheet's `## Waiting`, which `ptask list` leaves out. A promote or start by id asks here, so the row's gates answer:
+# one still pending refuses by its name, and a clear one is not "not on the board" until the next pass moves the row
+# to Tasks (release-waiting; ar-10666 on 2026-12-20, ar-10764). `ptask start` moves it there itself.
+start_line() {
+  local line
+  line=$(row_line "$@")
+  if [ -z "$line" ] && [[ "$4" =~ ^[a-z]{2,4}-[0-9]+$ ]]; then
+    line=$(notes board --json --id "$4" 2>/dev/null | jq -r --arg pf "$1" --arg p "$2" --arg l "$3" \
+      'first(.rows[]? | select(.section == "waiting" and .state == "open" and .project == $p and .owner == $l and ($pf == "" or .profile == $pf)) | .raw) // empty')
+  fi
+  printf '%s' "$line"
+}
+
 # harness_launcher <harness> -> the wrapper that runs it: its `launcher` in the map, else its own name.
 harness_launcher() { jq -er --arg h "$1" '.harnesses[$h].launcher // $h' "$HARNESSES" 2>/dev/null || echo "$1"; }
 
