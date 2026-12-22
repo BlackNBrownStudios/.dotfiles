@@ -181,7 +181,7 @@ fn filed(planf: &str, rows: &[PhaseRow], items: &[Item]) -> Result<Vec<Mark>, St
 
 /// The phases a board row stands for as the plan is numbered now: where its brief's titles sit, else
 /// the numbers it was filed with when its lines still read as those phases; none when neither holds.
-fn row_at(list: &[plan::Phase], r: &PhaseRow) -> String {
+pub(super) fn row_at(list: &[plan::Phase], r: &PhaseRow) -> String {
     match r.titles.as_deref() {
         Some(t) if !plan::stands(list, &r.phases, t) => {
             plan::titled_at(list, t).unwrap_or_default()

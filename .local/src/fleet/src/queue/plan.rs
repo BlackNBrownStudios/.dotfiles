@@ -762,7 +762,7 @@ const FILLER: [&str; 12] = [
 ];
 
 /// The words of `s` that tell one phase from another: three characters or more, lower case, no [`FILLER`].
-fn words(s: &str) -> HashSet<String> {
+pub(super) fn words(s: &str) -> HashSet<String> {
     s.split(|c: char| !c.is_alphanumeric())
         .filter(|w| w.chars().count() > 2)
         .map(str::to_lowercase)

@@ -34,6 +34,15 @@ fn row_mark(l: &str) -> Option<(&str, &str, &str)> {
     })
 }
 
+/// A phase line's words as its name, tabs as spaces, and the board row its mark names.
+fn named(words: &str) -> (String, Option<String>) {
+    let (name, row) = match row_mark(words) {
+        Some((before, id, after)) => (format!("{before}{after}"), Some(id.to_string())),
+        None => (words.to_string(), None),
+    };
+    (name.replace('\t', " "), row)
+}
+
 /// The file's text, or nothing for a path that is not a file. Bytes that are not UTF-8 read as
 /// U+FFFD, as jq reads them.
 pub(crate) fn read(file: &str) -> Option<String> {
@@ -118,15 +127,8 @@ fn phases_text(text: &str, sup: bool) -> Vec<Phase> {
             b'-' => "deferred",
             _ => "done",
         };
-        let (name, row) = match row_mark(name) {
-            Some((before, id, after)) => (format!("{before}{after}"), Some(id.to_string())),
-            None => (name.to_string(), None),
-        };
-        out.push(Phase {
-            state,
-            name: name.replace('\t', " "),
-            row,
-        });
+        let (name, row) = named(name);
+        out.push(Phase { state, name, row });
     }
     out
 }
@@ -521,7 +523,7 @@ pub fn verdict(events: &[Value], tag: &str) -> Option<String> {
     })
 }
 
-/// plan_epic_settle's text: the first `epic: new` line outside code fences reads `epic: <id>`, so
+/// A settled plan's text: the first `epic: new` line outside code fences reads `epic: <id>`, so
 /// the epic reads from the plan itself once settled, not from a log that keeps a week. Each line ends
 /// in a newline, as awk prints it.
 pub fn settle_text(text: &str, id: &str) -> String {
@@ -541,15 +543,25 @@ pub fn settle_text(text: &str, id: &str) -> String {
     out
 }
 
-/// plan_row_follow's text, once the board row `old` is `id`: the first `epic: <old>` line outside code
-/// fences, the id ending at a space or the line's end, reads `epic: <id>`, any words after the old id
-/// kept (ar-10171), and so does each phase line whose row mark names `old`; None when no line names it.
-pub fn follow_text(text: &str, old: &str, id: &str) -> Option<String> {
+/// plan-row-follow's text, once the board row `old` is `id`: with `epic`, the first `epic: <old>` line
+/// outside code fences, the id ending at a space or the line's end, reads `epic: <id>`, any words after
+/// the old id kept (ar-10171); and the mark of each phase line that names `old` and is one of `phases`,
+/// by name, reads `id`. None when no line changes.
+pub fn follow_text(
+    text: &str,
+    old: &str,
+    id: &str,
+    epic: bool,
+    phases: &BTreeSet<String>,
+) -> Option<String> {
     let phases: Vec<usize> = checklist(text)
-        .filter(|(_, _, name)| row_mark(name).is_some_and(|(_, was, _)| was == old))
+        .filter(|(_, _, words)| {
+            let (name, row) = named(words);
+            row.as_deref() == Some(old) && phases.contains(&name)
+        })
         .map(|(row, ..)| row)
         .collect();
-    let (mut f, mut done) = (false, false);
+    let (mut f, mut done) = (false, !epic);
     let mut out = String::with_capacity(text.len() + id.len());
     for (i, l) in records(text).enumerate() {
         f ^= fence(l);
@@ -565,7 +577,7 @@ pub fn follow_text(text: &str, old: &str, id: &str) -> Option<String> {
         }
         out.push('\n');
     }
-    (done || !phases.is_empty()).then_some(out)
+    ((epic && done) || !phases.is_empty()).then_some(out)
 }
 
 /// What follows `old` on an `epic: <old>` line whose id ends at a space or the line's end.
@@ -877,7 +889,8 @@ mod tests {
         let new = marked(&t, &ms).unwrap();
         assert_eq!(new, format!("## Phases\n\n{word} <!-- row:ab-1 -->\n"));
         assert_eq!(marked(&new, &ms), None);
-        assert_eq!(follow_text(&new, "ab-7", "ab-8"), None);
+        let all = BTreeSet::from([name]);
+        assert_eq!(follow_text(&new, "ab-7", "ab-8", true, &all), None);
         // a stray backtick opens no span
         assert_eq!(
             id_of("- [ ] P1 a ` b <!-- row:ab-2 -->").as_deref(),
@@ -1106,22 +1119,26 @@ mod tests {
             "```\nepic: ab-1\n```\nepic:\tab-12\nepic: ab-1 (words)\nepic: ab-1",
             "ab-1",
             "ab-2",
+            true,
+            &BTreeSet::new(),
         );
         assert_eq!(
             followed.as_deref(),
             Some("```\nepic: ab-1\n```\nepic:\tab-12\nepic: ab-2 (words)\nepic: ab-1\n")
         );
-        assert_eq!(follow_text("epic: ab-12\n", "ab-1", "ab-2"), None);
-        // a phase row's id follows on its own line, with no epic: line naming it, and only there
+        let none = BTreeSet::new();
         assert_eq!(
-            follow_text(
-                "epic: ab-9\n## Phases\n- [ ] P1 a <!-- row:ab-1 -->\n- [ ] P2 b <!-- row:ab-12 -->\n",
-                "ab-1",
-                "ab-2"
-            )
-            .as_deref(),
-            Some("epic: ab-9\n## Phases\n- [ ] P1 a <!-- row:ab-2 -->\n- [ ] P2 b <!-- row:ab-12 -->\n")
+            follow_text("epic: ab-12\n", "ab-1", "ab-2", true, &none),
+            None
         );
+        // a phase row's id follows on the lines named and marked with it, and an epic: line only with `epic`
+        let p = "epic: ab-1\n## Phases\n- [ ] P1 a <!-- row:ab-1 -->\n- [ ] P2 b <!-- row:ab-12 -->\n- [ ] P3 c <!-- row:ab-1 -->\n";
+        let names = BTreeSet::from(["P1 a".to_string(), "P2 b".into()]);
+        assert_eq!(
+            follow_text(p, "ab-1", "ab-2", false, &names),
+            Some(p.replace("P1 a <!-- row:ab-1 ", "P1 a <!-- row:ab-2 "))
+        );
+        assert_eq!(follow_text(p, "ab-1", "ab-2", false, &none), None);
         assert!(is_epic_id("gm-12") && is_epic_id("a1-0"));
         assert!(
             !is_epic_id("1a-2")

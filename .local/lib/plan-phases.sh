@@ -225,28 +225,20 @@ plan_epic_verdicts() {
   _pp_store plan-epic-verdicts "${a[@]}" -- "$@"
 }
 
-# plan_epic_settle <plan file> <id> [<old id>]: the plan's `epic: new` line becomes `epic: <id>`, so the epic
-# reads from the plan itself once settled, not from a log that keeps a week (notes log --trace). With <old id>,
-# the id on its `epic: <old id>` line does, any words after it kept, and so does each phase line's row mark
-# `<!-- row:<old id> -->` (plan_row_follow), status 3 and the file untouched when no line names it.
-# Rust: settle and follow in .local/src/fleet/src/queue/planfile.rs.
-plan_epic_settle() { _pp_store plan-epic-settle -- "$@"; }
-
-# plan_row_follow <old id> <new id> <slug>: each plan of the store named <slug>.md (the `#plan/<slug>` tag
-# plan_epic_propose puts on the epic row it files, or the plan a phase row's brief names) whose `epic:` line or a
-# phase line names <old id> names <new id> instead, one rewritten file printed a line. store-sync runs it when a
-# merge renumbered that row, since the other host's row keeps the old id (ar-10171: the kblab plan pointed at a telemetry row). Status 1 when a
-# rewrite failed, 2 when this host has no plan store to read (plan_store_ready) or no agent-queue build to
-# rewrite it, which no retry mends.
+# plan_row_follow <old id> <new id> <epics> <this side's row> <the other host's row>: a merge gave this side's row a new id
+# and the other host's keeps the old one (ar-10171), so each plan of the store that means this side's row names <new id>: on
+# the `epic:` line of a plan <epics> names (slugs, the `#plan/<slug>` tags of an epic row), and on each phase line marked
+# `<!-- row:<old id> -->` that stands for this side's row. A row is its words, then its brief on the next line. Prints
+# `follows\t<plan>` or `unsure\t<plan>`. Status 1 when a rewrite failed, 2 when this host has no plan store to read
+# (plan_store_ready) or no agent-queue build to rewrite it, which no retry mends. Rust: queue/planfollow.rs.
 plan_row_follow() {
-  local f rc=0
-  [[ "$3" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || return 1
+  local fs slug
   plan_store_ready && [ -x "$_PP_AQ" ] || return 2
-  while IFS= read -r -d '' f; do
-    plan_epic_settle "$f" "$2" "$1"
-    case $? in 0) printf '%s\n' "$f" ;; 3) ;; *) rc=1 ;; esac
-  done < <(find "$PLAN_STORE" -type f -name "$3.md" -print0 2>/dev/null)
-  return "$rc"
+  mapfile -d '' -t fs < <({
+    for slug in $3; do find "$PLAN_STORE" -type f -name "$slug.md" -print0; done
+    grep -rlZF --include='*.md' -e "<!-- row:$1 -->" "$PLAN_STORE"
+  } 2>/dev/null | sort -zu)
+  [ "${#fs[@]}" -eq 0 ] || _pp_store plan-row-follow --epics "$3" --ours "$4" --theirs "$5" -- "$1" "$2" "${fs[@]}"
 }
 
 # plan_epic_propose <plan file> <project> <title>: files the plan's `epic: new` line through notes' one
