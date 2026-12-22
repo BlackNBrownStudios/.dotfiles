@@ -2,7 +2,7 @@
 # fleet-dispatch, what holds a pass: headroom, the load pace, the conf and the tier3 gate.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 51 (estimated at 1.6 s a test, the rate its sibling files measured; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 53 (estimated at 1.6 s a test, the rate its sibling files measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 
@@ -111,20 +111,45 @@ load 'main'
   assert_not_called 'wt new'
 }
 
-@test "headroom counts what the last pass held by its own gate id and cause, and could_start is what it would start (ar-10156)" {
+# The pass's own snapshot does count its holds: fleet_dispatch_run_gates_part5.bats, "a real pass leaves its headroom".
+@test "headroom --live judges the room now: a stale pass-held.tsv holds no item (ar-11150)" {
   two_items
   export ACCT_FLEET_CAP=6
   mkdir -p "$HOME/.local/state/agentctl/dispatch"
-  # the pass held fix-game on memory, a kick later on hold (the last record wins); a gone item counts for nothing
-  printf 'fix-game\tunits\tmemory on razer-laptop\nfix-game\thold\t\ngone-item\tunits\trun units\n' > "$HOME/.local/state/agentctl/dispatch/pass-held.tsv"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  # The last pass held both for room, which is free now.
+  printf 'fix-game\tunits\tmemory on razer-laptop\nfix-app\tpace\tpace\n' > "$HOME/.local/state/agentctl/dispatch/pass-held.tsv"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json --live
   assert_success
-  assert_equal "$(jq -r '[.could_start, .runnable] | @tsv' <<<"$output")" $'1\t2'
-  assert_equal "$(jq -c .held_by <<<"$output")" '[{"kind":"hold","cause":"hold","n":1}]'
-  # NEGATIVE CONTROL: no record, nothing held by cause, both could start
-  rm "$HOME/.local/state/agentctl/dispatch/pass-held.tsv"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -c '[.could_start, .held_by]' <<<"$output")" '[2,[]]'
+  assert_equal "$(jq -c '[.could_start, .runnable, .held, .held_by]' <<<"$output")" '[2,2,null,[]]'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --live
+  assert_output --partial 'could start now: 2 of 2 runnable'
+  # NEGATIVE CONTROL: a gate shut now still holds both, under its own id.
+  acct main:pace
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json --live
+  assert_equal "$(jq -c '[.could_start, ([.held_by[].n] | add)]' <<<"$output")" '[0,2]'
+}
+
+# The one per-item hold a live read judges: another source's room leaves the gate open past an item claude alone may run.
+@test "headroom --live holds for room what claude alone may run, only while no account has room now (ar-11150)" {
+  route_ready
+  srcs reserve:ok:20
+  export ACCT_FLEET_CAP=6
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  printf '%s\tfix-menu\t{"claude_only":true}\n' "$(date +%F)" > "$FLEET_DISPATCH_DIR/lane-cache"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json --live
+  assert_success
+  assert_equal "$(jq -c '[.could_start, .runnable, .held, .held_by]' <<<"$output")" '[0,1,null,[{"kind":"room","cause":"room","n":1}]]'
+  # A class under its min_live starts past a weekly pace, so its item is free on a pace refusal and held on a reserve one.
+  class_floors 0 0 1
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json --live
+  assert_equal "$(jq -c '[.could_start, .runnable, .held_by]' <<<"$output")" '[1,1,[]]'
+  acct alt:reserve,pace:/home/u/.claude-personal
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json --live
+  assert_equal "$(jq -c '[.could_start, .runnable, .held_by]' <<<"$output")" '[0,1,[{"kind":"room","cause":"room","n":1}]]'
+  # NEGATIVE CONTROL: an account has room again.
+  acct alt:ok:/home/u/.claude-personal
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json --live
+  assert_equal "$(jq -c '[.could_start, .runnable, .held, .held_by]' <<<"$output")" '[1,1,null,[]]'
 }
 
 @test "this machine's own run units are what its measured memory holds under the pace target, less room for the lease singletons to double (ar-7433)" {
