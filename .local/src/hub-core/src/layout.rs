@@ -226,7 +226,7 @@ pub const TABS: [Tab; 15] = [
         // agent backlog the candidates, for the intake link its gates (`gates`: the daily
         // cap, the admission window, each board's intake and inbox, and the hours) and every
         // line's trace through them (`intake`), or, for the
-        // dispatch link, its controls (`controls`: the dispatch, class mix and row kind settings,
+        // dispatch link, its controls (`controls`: the dispatch and class mix settings,
         // and each project's dispatch, share and focus). Those are Work; Stats (`stats`) holds the
         // head line, the verdict lines and the picked entry's snapshot figures, and the lanes.
         // Both draw the rail, since picking a node is how either moves between stages.

@@ -15,8 +15,8 @@
 
 use super::{say, Env};
 use crate::bench::items::sids;
+use crate::bench::kpi;
 use crate::bench::vals::s;
-use crate::bench::{kpi, outcomes};
 use crate::json::{self, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
@@ -737,8 +737,8 @@ fn forgejo(env: &Env, items: &[Value]) -> BTreeSet<String> {
 
 /// The newest outcome row of each session updated since `since`, in session order.
 fn recent_outcomes(env: &Env, since: &str) -> Result<Vec<Value>, String> {
-    let files = crate::jsonl::files(&env.outcomes_dir)?;
-    let newest: BTreeMap<String, String> = outcomes::newest(&files, None)?;
+    let files = crate::outcomes::files(&env.outcomes_dir)?;
+    let newest: BTreeMap<String, String> = crate::outcomes::newest(&files, None)?;
     Ok(newest
         .values()
         .filter_map(|t| json::parse(t))

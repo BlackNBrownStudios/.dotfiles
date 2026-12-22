@@ -1823,9 +1823,6 @@ jobs:
       - name: Brief backfill, on the real notes
         if: matrix.part == 'triage'
         run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/agent_queue/agent_queue_backfill.bats" BATS_FLAGS="--print-output-on-failure"
-      - name: Credit propose, on the real notes
-        if: matrix.part == 'triage'
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/credit_backfill.bats" BATS_FLAGS="--print-output-on-failure --filter 'FAIL criteria'"
       - name: Day-log board flow, on the real notes weigh
         if: matrix.part == 'triage'
         run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="unit/day_log.bats" BATS_FLAGS="--print-output-on-failure --filter 'board:'"

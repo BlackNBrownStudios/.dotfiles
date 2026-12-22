@@ -193,6 +193,22 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_equal "$(wc -l < "$SANDBOX/prfiles.calls")" 2
 }
 
+# 2026-12-21 (ar-11100): the lists sat in the synced store, two hosts rewrote one wt-<name>, and the merge conflict
+# stopped hp-victus's sync for over four hours.
+@test "lock_holders: the file lists it keeps are this machine's, so a read writes nothing in the synced store (ar-11100)" {
+  stub_pr_files "printf 'lib/pr.sh\n'"
+  worktree_changing live-wt lib/a.sh
+  task_item live lab:live-wt running agent-runtime 'tidy'
+  started_item prlive '' '' '' '' running agent-runtime
+  sed -i '/^---$/i open_pr: o/x#4' "$AGENT_QUEUE_DIR"/running/*-prlive.md
+  run lock_holders
+  assert_success
+  assert_equal "$(sort <<<"$output" | paste -sd' ')" "$(printf 'live\tagent-runtime:lib/a.sh prlive\tagent-runtime:lib/pr.sh')"
+  assert_equal "$(find "$FLEET_DISPATCH_DIR" -type f 2>/dev/null)" ''
+  # NEGATIVE CONTROL: both lists were kept, in the machine's own state.
+  assert_equal "$(find "$HOME/.local/state/agentctl/dispatch/lock-files" -type f -printf '%f\n' | sort | paste -sd' ')" 'pr-o_x_4 wt-live-wt'
+}
+
 @test "runnable: a PR whose file list is past the 128 KB argv cap still lists the queue, and a failed read fails next_items (2026-12-18)" {
   # shellcheck disable=SC2016 # the stub's own $i
   stub_pr_files 'for i in $(seq 1 2000); do printf "Assets/Game/Some/Deep/Unity/Folder/Path/file_%05d_long_enough_name_to_pass_the_cap.cs\n" "$i"; done'

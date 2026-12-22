@@ -18,13 +18,6 @@ pub(super) fn reads_here() -> bool {
     sys::var("FLEET_DISPATCH_HOP").is_some() || run(&[&lease(), "held"], &Opt::silent()).code != 1
 }
 
-/// `fleet-host-run`, the one ssh path to a worker: the checkout's own, else the one on PATH.
-pub(super) fn host_run() -> String {
-    crate::front::local()
-        .map(|l| l.join("bin/fleet-host-run").display().to_string())
-        .unwrap_or_else(|_| "fleet-host-run".to_string())
-}
-
 /// Run `verb` on the fleet lease holder and answer with its output and exit. Exit 2 when no other
 /// holder is known, and when ssh to it fails, with an `unreadable:` line on stdout that names the
 /// cause: a one-way worker logs in to no peer, so its hop always fails (2026-12-11, #5620).
@@ -35,7 +28,7 @@ pub(super) fn holder_hop(verb: &str, args: &[String]) -> i32 {
         say(sys::TOOL, &format!("{verb}: no fleet lease holder known (fleet-lease status), so its numbers cannot be read"));
         return 2;
     }
-    let bin = host_run();
+    let bin = hosts::host_run();
     let mut words = vec![&*bin, host, "env", "FLEET_DISPATCH_HOP=1", sys::TOOL, verb];
     words.extend(args.iter().map(String::as_str));
     // Twice the caller's deadline (0 is none): the holder's verb ends its own worker calls by one,

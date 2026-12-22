@@ -1,11 +1,12 @@
 //! The newest observation of each session: the greatest `[observed, updated]`, the later line on a
-//! tie, in session order (`so_newest` of session-outcomes.sh, which `run` still ranks by). The store
+//! tie, in session order (`outcomes::Seen`, and `so_newest` of session-outcomes.sh, which `run` still ranks by). The store
 //! holds a row per session per observation, 157 MB on 2026-12-21, so the lines a read needs are
 //! picked from their raw text and only those are parsed, and one row a session is kept. The pick may
 //! keep too much, never too little: a line counts for every session id it names, nested ones too.
 
 use crate::json::{self, Value};
 use crate::jsonl;
+use crate::outcomes::{self, Seen};
 use std::collections::{BTreeMap, HashSet};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
@@ -43,7 +44,7 @@ pub fn since(
     since: i64,
     mut also: HashSet<String>,
 ) -> Result<BTreeMap<String, Value>, String> {
-    let files = jsonl::files(store)?;
+    let files = outcomes::files(store)?;
     for f in &files {
         jsonl::lines(f, |line| {
             if may_be_since(line, UPDATED, since) {
@@ -65,7 +66,7 @@ pub fn starting(store: &Path, prefix: &str) -> Result<BTreeMap<String, Value>, S
     let want = |id: &str| id.starts_with(prefix);
     // The plain search first: it is the cheaper by far, and nearly every line fails it.
     let may = |line: &str| line.contains(prefix) && strings(line, SESSION).any(want);
-    fold(&jsonl::files(store)?, may, want)
+    fold(&outcomes::files(store)?, may, want)
 }
 
 /// The newest row of each session `want` takes, of the lines whose raw text `may` hold one.
@@ -90,7 +91,7 @@ fn fold(
                 return ControlFlow::Continue(());
             };
             match newest.get_mut(id) {
-                Some(kept) if newer(kept, &row) => {}
+                Some(kept) if Seen::of(&row).before(&Seen::of(kept)) => {}
                 Some(kept) => *kept = row,
                 None => {
                     newest.insert(id.to_string(), row);
@@ -103,10 +104,4 @@ fn fold(
         }
     }
     Ok(newest)
-}
-
-/// Whether `a` was observed after `b`, then updated after it.
-fn newer(a: &Value, b: &Value) -> bool {
-    let by = |key: &str| json::cmp(a.at(key), b.at(key));
-    by("observed").then_with(|| by("updated")).is_gt()
 }

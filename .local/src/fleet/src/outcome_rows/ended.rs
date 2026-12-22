@@ -62,7 +62,7 @@ pub fn answer(s: &Stores, args: &[String]) -> Result<String, Refused> {
 /// `since`. A line that is no row is skipped: the Stop hooks of many sessions append to it.
 fn stopped(store: &Path, since: i64) -> Result<BTreeMap<String, Value>, String> {
     let mut latest: BTreeMap<String, Value> = BTreeMap::new();
-    let files = jsonl::files(store)?;
+    let files = crate::outcomes::files(store)?;
     for f in files.iter().filter(|f| f.ends_with("sessions.jsonl")) {
         jsonl::lines(f, |line| {
             if !newest::may_be_since(line, r#""updated":"#, since) {

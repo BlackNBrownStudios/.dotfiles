@@ -1244,8 +1244,7 @@ nrun() {
   assert_output --partial "held hand -> level:"
   assert_output --partial "(#after/lv-1)"
   [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-hand.md 2>/dev/null)" ] || fail "the held add wrote an item"
-  run grep -c "fleet-dispatch start" "$NOTES_FIXTURE/calls.log"
-  assert_output 0
+  refute_asked start
   # Dispatch's add with the same after: waits in the queue, unstacked: base's open PR is no base to build on (ar-10426).
   printf '# P\n' > "$SANDBOX/p.md"
   run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_START=0 CLAUDE_CODE_ENTRYPOINT= "$AQ" add --project level --after base --slug phase "Phase 2 of the plan $SANDBOX/p.md: b"
@@ -1282,14 +1281,12 @@ nrun() {
   assert_output --partial "#after/lv-1"
   assert_output --partial "#after/lv-2"
   for s in hand phase; do [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-$s.md 2>/dev/null)" ] || fail "the held add wrote $s"; done
-  run grep -c "fleet-dispatch start" "$NOTES_FIXTURE/calls.log"
-  assert_output 0
+  refute_asked start
   # NEGATIVE CONTROL: the same add with no after: starts at once, the start path this test reaches.
   run "$AQ" add --project level --priority high --slug free "chore(x): free of base"
   assert_success
   assert_equal "$("$AQ" show free --json | jq -r '"\(.hold // "")|\(.stacked_on // "")"')" "|"
-  run grep -c "fleet-dispatch start --item free" "$NOTES_FIXTURE/calls.log"
-  assert_output 1
+  assert_asked 'start free'
 }
 
 # validate-ar-7557-ff81bbf1 reviewed unity-core-playground#3750 after ar-7557 had closed on home-config#2045, so

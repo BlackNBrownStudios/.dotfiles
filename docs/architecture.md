@@ -107,7 +107,7 @@ Every bash file of the agent system has one verdict here and an owner (ar-8548, 
 <!-- inventory -->
 | Tool or dir | Files | Verdict | Carried by | System |
 | --- | --- | --- | --- | --- |
-| `agent-land` | `gates.sh`, `outage.sh`, `redmain.sh` | Rust, `fleet` crate, `src/land/`; forge calls through agent-core `forge`; forge.sh is gone (P181) | plesa-wlak-me-through-expressive-hamster P117, P118, P119, P179, P180, P181 | dispatch |
+| `agent-land` | `gates.sh`, `redmain.sh` | Rust, `fleet` crate, `src/land/`; forge calls through agent-core `forge`; forge.sh (P181) and outage.sh (P118) are gone | plesa-wlak-me-through-expressive-hamster P117, P118, P119, P179, P180, P181 | dispatch |
 | `agent-land` | `checks.sh`, `item.sh` | Rust, `src/land/` | ar-8091 (P17) | dispatch |
 | `agent-land` | `overlay.sh` | Bash: git glue for the private overlay (fetch, worktree, push), run as a program once the entry goes | ar-8091 (P17) | dispatch |
 | `fleet-bench` | `board.sh`, `chain.sh`, `core.sh`, `kpi.sh`, `sample.sh`, `scorecard.sh` | Rust, `src/bench/`: the compute is there, and the gathering that stayed bash goes with the entry | ar-8112 (P38) | telemetry |
@@ -132,7 +132,6 @@ Every bash file of the agent system has one verdict here and an owner (ar-8548, 
 | `project-map` | `scaffold.sh` | Bash: git and template copies for the bash `project-map add --scaffold` | stays | notes |
 | `.local/src` | `profile-switch` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
 | `.local/src/agent-land` | `agent-land` | Rust, `src/land/`: the entry goes with its libs | ar-8091 (P17) | dispatch |
-| `.local/src/agent-land` | `outage-run.sh` | Bash: glue, runs outside programs or our tools as programs, with no store logic | stays | dispatch |
 | `.local/src/agent-run` | `agentctl-run`, `sandbox-hold` | Bash: glue, runs outside programs or our tools as programs, with no store logic | stays | dispatch |
 | `.local/src/agent-web` | `seat-check` | Bash: glue, runs outside programs or our tools as programs, with no store logic | stays | telemetry |
 | `.local/src/agent-web` | `deploy-check`, `shot-time.sh` | Bash: glue, runs outside programs or our tools as programs, with no store logic | stays | views |
@@ -167,14 +166,14 @@ Every bash file of the agent system has one verdict here and an owner (ar-8548, 
 | `.local/bin` | `fleet-assess`, `fleet-lease`, `machine-mode`, `settings` | Rust: lease election, the dispatch gate verdict, the start-rate mode and typed settings | outbox: fleet-lease, fleet-assess, machine-mode and settings logic in Rust | dispatch |
 | `.local/bin` | `ladder-scout`, `lint-scout`, `research-pick` | Rust: scouts that join catalogs and file, dedupe and retire board rows | outbox: the board scouts in Rust | dispatch |
 | `.local/bin` | `store-sync` | Rust: merge and renumber rules over queue item files | outbox: store-sync's merge and renumber logic in Rust | dispatch |
-| `.local/bin` | `credit-backfill` | Deleted with the backfill store, so neither | ar-10960 | notes |
 | `.local/bin` | `agentctl-inbox-plan`, `agentctl-inbox-triage`, `agentctl-wave-roll` | Rust: plans, routes and cuts over the board lines notes-cli owns | outbox: the inbox runners, wave-roll and release-cut in Rust | notes |
 | `.local/bin` | `lessons`, `project-map-doctor`, `project-stage-check`, `quarantine-expiry` | Rust: lessons scoring and the project registry lookups and checks over the sheets and the board | outbox: lessons, quarantine-expiry and the project registry checks in Rust | notes |
 | `.local/bin` | `coord-watch`, `fleet-close-diff`, `sessions` | Rust: joins over the session registry, its transcripts and the stores a session starts from | outbox: the session registry readers in Rust | sessions |
 | `.local/bin` | `agent-hold`, `agent-propose`, `ask-resume`, `ask-sweep` | Rust: the hold and proposal stores and the ask resumes decide over store records | outbox: agent-hold, agent-propose, ask-resume and ask-sweep logic in Rust | sessions |
-| `.local/bin` | `day-log`, `judge-eval`, `release-state` | Rust: jq rollups and scores over sessions, outcomes and releases | outbox: day-log, judge-eval and release-state rollups in Rust | telemetry |
+| `.local/bin` | `judge-eval`, `release-state` | Rust: jq rollups and scores over sessions, outcomes and releases | outbox: judge-eval and release-state rollups in Rust | telemetry |
 | `.local/src/agent-usage` | `agent-usage` | Rust, `src/usage/`: `session`, `rows`, `rollup`, `changelog`, `backfill`, `langfuse`, `spend` and `export` are native behind the front; `burn`, `fleet-cost`, `wakes`, `tokens`, `budget` and the entry remain for their plan phases | plan telemetry-rollups-in-rust | telemetry |
 | `.local/src/agentctl-session-outcomes` | `agentctl-session-outcomes` | Rust, `src/session_outcomes/`: the observation reads (due rows, queue and roadmap indexes, headless and worker rows, transcript reads) and the store's readers (`src/outcome_rows/`: `worst`, `ran`, `ended`, `card`; hub-core and agent-ask call them in process) are native behind the front; `run`'s joins and outputs, then `lessons`, go next | plan telemetry-rollups-in-rust P10 to P13 | telemetry |
+| `.local/src/day-log` | `day-log` | Rust, `src/day_log/`: the gather of a record's `work`, `agents` and `ci` sections is native behind the front (`store enrich`, `store ci`); the verbs, the week (`.local/lib/day-log-snapshots.py`) and the entry go next | plan telemetry-rollups-in-rust | telemetry |
 | `.local/bin` | `agent-mqtt-publish` | Rust: entities built from the runner, ask, queue and session stores | outbox: agent-mqtt-publish's entities built in Rust | views |
 | `.local/bin` | `agent-agy`, `agent-codex`, `agent-request`, `agentctl-deploy-step`, `agentctl-steps`, `ci-lost-runner`, `claude-cloud-run`, `dirty-mains`, `dirty-park`, `dotfiles-autopull`, `dotfiles-deploy`, `fleet-agent`, `fleet-failover-drill`, `fleet-host-panel`, `fleet-host-run`, `fleet-lease-page-drill`, `fleet-node`, `forge-failover`, `forge-pr`, `forgejo-token`, `gh`, `gh-app`, `gh-run-chain`, `gh-run-wait`, `git-credential-forgejo`, `git-store-fsck`, `plan-epic-answer`, `pr-land`, `repo-layout-check`, `termux-fleet-onboard`, `termux-lease` | Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | stays | dispatch |
 | `.local/bin` | `agentctl-docs-cleanup`, `ask-local`, `knowledge-retired`, `machine-role`, `notes-roll`, `notes-version-summary`, `project-map`, `skill-deploy`, `skill-drift`, `work-deploy` | Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | stays | notes |

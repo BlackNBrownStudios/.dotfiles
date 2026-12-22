@@ -200,6 +200,16 @@ impl Value {
         Value::Obj(kv.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
     }
 
+    /// The value at `path`, a key per step; null where one is missing, as jq's `.a.b`.
+    pub fn dig(&self, path: &[&str]) -> &Value {
+        path.iter().fold(self, |v, k| v.at(k))
+    }
+
+    /// The fields named, null where one is missing, as jq's `{a, b}`.
+    pub fn fields(&self, keys: &[&str]) -> Value {
+        Value::obj(keys.iter().map(|k| (*k, self.at(k).clone())).collect())
+    }
+
     /// jq's `. + {key: v}` on an object: an existing key keeps its place and takes the value,
     /// a new one goes last. A non-object is left as it is.
     pub fn put(&mut self, key: &str, v: Value) {

@@ -93,9 +93,7 @@ mod band2;
 mod band4;
 mod bash_fns;
 mod eta;
-use super::{
-    board, churn, flow, kpi, live, outcomes, pipeline, prom, queue, requests, routes, sample,
-};
+use super::{board, churn, flow, kpi, live, pipeline, prom, queue, requests, routes, sample};
 use crate::call::Call;
 use crate::json;
 use std::io::{Read, Write};
@@ -192,8 +190,8 @@ fn newest_rows(
     c: &Call,
     only: Option<&std::collections::BTreeSet<String>>,
 ) -> Result<std::collections::BTreeMap<String, String>, Fail> {
-    let files = crate::jsonl::files(Path::new(need(c, "--dir")?)).map_err(Fail::Read)?;
-    outcomes::newest(&files, only).map_err(Fail::Read)
+    let files = crate::outcomes::files(Path::new(need(c, "--dir")?)).map_err(Fail::Read)?;
+    crate::outcomes::newest(&files, only).map_err(Fail::Read)
 }
 
 /// The settings every routes op but watch-key reads.
@@ -263,7 +261,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         "outcomes-newest" => {
             flags_only(c, &["--dir", "--rows"])?;
             let only = match c.flag("--rows") {
-                Some(f) => Some(outcomes::ids(Path::new(f)).map_err(Fail::Read)?),
+                Some(f) => Some(crate::outcomes::ids(Path::new(f)).map_err(Fail::Read)?),
                 None => None,
             };
             let rows = newest_rows(c, only.as_ref())?;
@@ -361,7 +359,7 @@ fn routes_op(c: &Call) -> Result<(), Fail> {
 /// A bad byte reads as U+FFFD, as jq reads it.
 pub(super) fn text_of(path: Option<&str>) -> Result<String, Fail> {
     match path {
-        Some(p) => outcomes::read(Path::new(p)).map_err(Fail::Read),
+        Some(p) => crate::outcomes::read(Path::new(p)).map_err(Fail::Read),
         None => Ok(String::from_utf8_lossy(&stdin_bytes()?).into_owned()),
     }
 }
@@ -548,7 +546,7 @@ pub(super) fn text_flag(c: &Call, flag: &str) -> Result<Option<String>, Fail> {
     if c.flag(&format!("--no-{}", &flag[2..])).is_some() {
         return Ok(None);
     }
-    let text = outcomes::read(Path::new(need(c, flag)?)).map_err(Fail::Read)?;
+    let text = crate::outcomes::read(Path::new(need(c, flag)?)).map_err(Fail::Read)?;
     Ok(Some(text))
 }
 

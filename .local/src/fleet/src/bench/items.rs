@@ -3,7 +3,6 @@
 //! those PRs. fleet-bench's JQ_LIB `sids`, `landed`, `rated` and `ep`, and core.sh's
 //! outcomes_by_session, as one home.
 
-use super::outcomes;
 use crate::clock;
 use crate::json::{self, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -15,8 +14,8 @@ pub struct Outcomes(BTreeMap<String, String>);
 impl Outcomes {
     /// The store in `dir`; a store that cannot be read fails.
     pub fn load(dir: &Path) -> Result<Outcomes, String> {
-        let files = crate::jsonl::files(dir)?;
-        Ok(Outcomes(outcomes::newest(&files, None)?))
+        let files = crate::outcomes::files(dir)?;
+        Ok(Outcomes(crate::outcomes::newest(&files, None)?))
     }
 
     /// The session's row (`$o[sid] // empty`), `None` when it has none.

@@ -17,6 +17,7 @@ pub mod cli;
 #[cfg(feature = "front")]
 pub mod covered;
 pub mod direct;
+pub mod events;
 pub mod held;
 pub mod hop;
 pub mod hosts;
@@ -34,6 +35,7 @@ pub mod rank;
 pub mod reads;
 pub mod records;
 pub mod restore;
+pub mod resume;
 pub mod rollup;
 pub mod rollup_pass;
 pub mod rowfacts;

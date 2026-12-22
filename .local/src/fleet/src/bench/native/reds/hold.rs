@@ -7,7 +7,7 @@
 
 use super::super::{conf, io};
 use super::live;
-use crate::bench::{holds, outcomes, triage};
+use crate::bench::{holds, triage};
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::test_pick::{Config, Judge};
@@ -107,8 +107,8 @@ pub fn ci_moved(ledger: &Ledger) -> Value {
         }
     }
     let newest = conf::outcomes_dir()
-        .and_then(|d| crate::jsonl::files(&d))
-        .and_then(|f| outcomes::newest(&f, None))
+        .and_then(|d| crate::outcomes::files(&d))
+        .and_then(|f| crate::outcomes::newest(&f, None))
         .unwrap_or_default();
     for row in newest.values().filter_map(|r| json::parse(r)) {
         for pr in row.at("prs").items() {
