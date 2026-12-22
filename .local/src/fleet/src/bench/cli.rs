@@ -34,8 +34,9 @@
 //! The kpi ops read kpi_json's rows, files of JSON values: `--outcomes`, `--ci`, `--canary`, `--tokens`.
 //!
 //! - `kpi-json <rows> --at EPOCH --counts FILE --limits FILE --live FILE --live-keys LIST
-//!   --owner-keys LIST --counted-keys LIST`: kpi_json's object, as `jq` prints it, from the ledger's
-//!   `key=value` counts, and the thresholds and the live KPIs, each a JSON object in its file.
+//!   --owner-keys LIST --counted-keys LIST [--past]`: kpi_json's object, as `jq` prints it, from the ledger's
+//!   `key=value` counts, and the thresholds and the live KPIs, each a JSON object in its file; the live keys are a
+//!   `<reader>: <keys>` line a source, and `--past` says the live and counted KPIs were not read.
 //! - `kpi-table --days N`: that object, read on stdin, as kpi's table.
 //! - `kpi-trend <rows> <churn> --at EPOCH --days N`: one compact row a day, each ending in the
 //!   churn KPIs as of that day's end.
@@ -496,7 +497,8 @@ fn kpi_rows(c: &Call, known: &[&str]) -> Result<kpi::Rows, Fail> {
 fn kpi_json(c: &Call) -> Result<(), Fail> {
     let keys = ["--live-keys", "--owner-keys", "--counted-keys"];
     let files = ["--counts", "--limits", "--live"];
-    flags_only(c, &[&ROWS[..], &files, &keys, &["--at"]].concat())?;
+    let other = ["--at", "--past"];
+    flags_only(c, &[&ROWS[..], &files, &keys, &other].concat())?;
     let t = whole(c, "--at")?;
     let [live_keys, owner_keys, counted_keys] = keys.map(|k| need(c, k).map(String::from));
     let (live_keys, owner_keys, counted_keys) = (live_keys?, owner_keys?, counted_keys?);
@@ -508,8 +510,9 @@ fn kpi_json(c: &Call) -> Result<(), Fail> {
         live_keys,
         owner_keys,
         counted_keys,
+        past: c.flag("--past").is_some(),
     };
-    let rows = kpi_rows(c, &[&files[..], &keys, &["--at"]].concat())?;
+    let rows = kpi_rows(c, &[&files[..], &keys, &other].concat())?;
     print(&(kpi::report(&rows, t, &g).to_pretty() + "\n"))
 }
 
@@ -813,7 +816,8 @@ fn pipeline_cmd(c: &Call) -> Result<(), Fail> {
     print(&(pipeline::json(&src).map_err(Fail::Read)?.to_json() + "\n"))
 }
 
-const SWITCHES: [&str; 15] = [
+const SWITCHES: [&str; 16] = [
+    "--past",
     "--no-items",
     "--cells",
     "--report",

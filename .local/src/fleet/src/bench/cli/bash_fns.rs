@@ -31,10 +31,6 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
                 return Err(Fail::No);
             }
         }
-        "kv-json" => {
-            flags_only(c, &[])?;
-            print(&(vals::kv_json(&text_of(None)?).to_pretty() + "\n"))?;
-        }
         "waits" => waits_op(c)?,
         "close-start" => close_start(c)?,
         "trainee-days" => {

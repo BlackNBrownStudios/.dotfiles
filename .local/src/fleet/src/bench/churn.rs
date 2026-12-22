@@ -11,7 +11,7 @@
 
 use super::events::origin_tag;
 use super::kpi::{ratio, round_to, Obj};
-use super::kpi_why::{read, Read};
+use super::kpi_why::{read, values, Reads};
 use super::live::windows;
 use crate::clock;
 use crate::json::{self, Value};
@@ -171,15 +171,13 @@ fn utc_day(t: i64) -> String {
 /// day, so a 28d column over a 7-day record reads `-`, never the 7d mean again (ar-10435).
 pub fn kpis(ch: Option<&Churn>, at: i64, d: i64) -> Obj {
     match ch {
-        Some(ch) => (reads(ch, at, d).into_iter())
-            .map(|(k, r)| (k, r.unwrap_or(Value::Null)))
-            .collect(),
+        Some(ch) => values(reads(ch, at, d)),
         None => KPIS.iter().map(|k| (k.to_string(), Value::Null)).collect(),
     }
 }
 
 /// `kpis` over a record, each null as its reason.
-fn reads(ch: &Churn, at: i64, d: i64) -> Vec<(String, Read)> {
+fn reads(ch: &Churn, at: i64, d: i64) -> Reads {
     let n0 = noon(at);
     let ds: Vec<String> = (1..=d).map(|k| utc_day(n0 - k * 86400)).collect();
     if ds

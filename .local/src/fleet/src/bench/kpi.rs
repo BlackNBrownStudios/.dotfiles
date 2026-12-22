@@ -17,8 +17,8 @@
 //! after their merge. A candidate is a lead, not a defect.
 
 use super::board::{values, values_with};
-use super::kpi_why;
-use super::vals::{add, cnt};
+use super::kpi_why::{self, read, Read, Reads};
+use super::vals::{add, cnt, kv_text};
 use crate::clock;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
@@ -381,7 +381,7 @@ impl Rows {
 
     /// The entry's `reworked`: of the PRs the cohort ending lag days before $t merged and observed
     /// a whole lag after, the share whose rework sets the flag.
-    fn reworked(&self, t: i64, d: i64, lag: i64, flag: &str) -> Value {
+    fn reworked(&self, t: i64, d: i64, lag: i64, flag: &str) -> Read {
         let u = t - lag * 86400;
         let lag_v = Value::Num(lag as f64);
         let r: Vec<&Value> = self
@@ -392,11 +392,19 @@ impl Rows {
             .filter(|w| w.truthy() && json::cmp(w.at("seen_days"), &lag_v) != Ordering::Less)
             .collect();
         let hit = r.iter().filter(|w| w.at(flag).truthy()).count();
-        ratio(hit as f64, r.len() as f64)
+        read(
+            ratio(hit as f64, r.len() as f64),
+            "no merged PR has been watched for the whole rework window",
+        )
     }
 
     /// The entry's `win($t; $d)`, in its key order.
     pub fn win(&self, t: i64, d: i64) -> Obj {
+        kpi_why::values(self.reads(t, d))
+    }
+
+    /// `win`, each null as its reason: the denominator that was zero.
+    fn reads(&self, t: i64, d: i64) -> Reads {
         let since = t - d * 86400;
         let mut out = self.work_kpis(since, t, d);
         out.extend(self.canary_kpis(since, t));
@@ -407,7 +415,7 @@ impl Rows {
         out
     }
 
-    fn work_kpis(&self, since: i64, t: i64, d: i64) -> Obj {
+    fn work_kpis(&self, since: i64, t: i64, d: i64) -> Reads {
         let s = self.humans(since, t);
         let merged = |r: &&Value| in_win(r.at("merged_epoch"), since, t);
         let ci: Vec<&Value> = self
@@ -427,31 +435,41 @@ impl Rows {
             .collect();
         let first = ran.iter().filter(|r| r.at("gate_red") == &zero).count();
         let gate = |k: &str| tot(&s, &["plan_gate", k]);
+        let per_pr = |k: &str| read(ratio(tot(&s, &[k]), prs), "no human session merged a PR");
         vec![
-            ("sessions".into(), cnt(s.len())),
-            ("merged_prs".into(), cnt(prs_seen.len())),
-            ("revert_rate".into(), ratio(tot(&s, &["reverted_7d"]), prs)),
+            ("sessions".into(), Ok(cnt(s.len()))),
+            ("merged_prs".into(), Ok(cnt(prs_seen.len()))),
+            ("revert_rate".into(), per_pr("reverted_7d")),
             (
                 "interrupts_per_day".into(),
-                ratio(tot(&s, &["corrections", "interrupts"]), d as f64),
+                Ok(ratio(tot(&s, &["corrections", "interrupts"]), d as f64)),
             ),
-            ("cost_per_pr".into(), ratio(tot(&s, &["cost_usd"]), prs)),
+            ("cost_per_pr".into(), per_pr("cost_usd")),
             (
                 "ci_red_per_pr".into(),
-                ratio(tot(&ci, &["ci_red"]), ci.len() as f64),
+                read(
+                    ratio(tot(&ci, &["ci_red"]), ci.len() as f64),
+                    "no merged PR has a CI row",
+                ),
             ),
             (
                 "first_pass_share".into(),
-                ratio(first as f64, ran.len() as f64),
+                read(
+                    ratio(first as f64, ran.len() as f64),
+                    "no merged PR has a gate run",
+                ),
             ),
             (
                 "plan_gate_deny_rate".into(),
-                ratio(gate("denied"), gate("exits")),
+                read(
+                    ratio(gate("denied"), gate("exits")),
+                    "no plan was put to the plan gate",
+                ),
             ),
         ]
     }
 
-    fn canary_kpis(&self, since: i64, t: i64) -> Obj {
+    fn canary_kpis(&self, since: i64, t: i64) -> Reads {
         let kw: Vec<&Canary> = (self.k.iter())
             .filter(|r| canary_base(&r.row) && r.pass != Value::Null)
             .filter(|r| in_win(r.row.at("epoch"), since, t))
@@ -461,12 +479,20 @@ impl Rows {
         let turns: Vec<f64> = (ks.iter())
             .filter_map(|r| r.dig(&["activity", "api_messages"]).as_f64())
             .collect();
-        let per_task = |a: f64| ratio(a, ks.len() as f64);
+        let per_task = |a: f64| {
+            read(
+                ratio(a, ks.len() as f64),
+                "no baseline canary run has an outcome row",
+            )
+        };
         vec![
-            ("canary_runs".into(), cnt(kw.len())),
+            ("canary_runs".into(), Ok(cnt(kw.len()))),
             (
                 "canary_pass_rate".into(),
-                ratio(passed as f64, kw.len() as f64),
+                read(
+                    ratio(passed as f64, kw.len() as f64),
+                    "no scored baseline canary run",
+                ),
             ),
             (
                 "canary_cost_per_task".into(),
@@ -478,20 +504,23 @@ impl Rows {
             ),
             (
                 "canary_turns_per_task".into(),
-                ratio(turns.iter().fold(0.0, |a, b| a + b), turns.len() as f64),
+                read(
+                    ratio(turns.iter().fold(0.0, |a, b| a + b), turns.len() as f64),
+                    "no baseline canary run has a message count",
+                ),
             ),
         ]
     }
 
     /// The token snapshots dated inside [since, t), by local day.
-    pub(super) fn token_days(&self, since: i64, t: i64) -> Vec<&Value> {
+    fn token_days(&self, since: i64, t: i64) -> Vec<&Value> {
         let (d0, d1) = (clock::local_day(since), clock::local_day(t));
         (self.tk.iter())
             .filter(|r| r.at("date").as_str().is_some_and(|x| *x >= *d0 && *x < *d1))
             .collect()
     }
 
-    fn token_kpis(&self, since: i64, t: i64) -> Obj {
+    fn token_kpis(&self, since: i64, t: i64) -> Reads {
         let tw = self.token_days(since, t);
         let numeric = |p: &'static [&'static str]| -> Vec<&Value> {
             tw.iter()
@@ -518,35 +547,57 @@ impl Rows {
         let start_med = (tw.iter().map(|r| r.at("start_context_median")))
             .filter(|v| v.as_f64().is_some())
             .collect();
+        let no_pr = "no token-usage snapshot counts a merged PR";
+        let no_read = "the token-usage snapshots count no file read";
+        let no_context = "the token-usage snapshots count no context";
+        let no_hand = "the token-usage snapshots list no hand-driven session that compacted";
         let rows = [
             (
                 "responses_per_merged_pr",
                 per(&tp, &["totals", "responses"], &["merged_prs"]),
+                no_pr,
             ),
-            ("context_per_merged_pr", ctx),
+            ("context_per_merged_pr", ctx, no_pr),
             (
                 "tool_chars_per_call",
                 w(&["totals", "tool_chars"], &["totals", "tool_calls"]),
+                "the token-usage snapshots count no tool call",
             ),
-            ("locate_read_share", reads("locate_then_read")),
-            ("reread_share", reads("reread_same_lines")),
+            ("locate_read_share", reads("locate_then_read"), no_read),
+            ("reread_share", reads("reread_same_lines"), no_read),
             (
                 "cache_write_share",
                 w(&["totals", "cache_write"], &["totals", "context"]),
+                no_context,
             ),
             (
                 "start_share",
                 per(&ts, &["context_split", "start"], &["totals", "context"]),
+                no_context,
             ),
-            ("start_context_median", median(start_med)),
+            (
+                "start_context_median",
+                median(start_med),
+                "no token-usage snapshot has a first-turn median",
+            ),
             (
                 "compactions_per_session",
                 w(&["compactions"], &["sessions"]),
+                "the token-usage snapshots count no session",
             ),
-            ("hand_prompts_to_compact", hand("prompts")),
-            ("hand_responses_to_compact", hand("responses")),
+            ("hand_prompts_to_compact", hand("prompts"), no_hand),
+            ("hand_responses_to_compact", hand("responses"), no_hand),
         ];
-        rows.into_iter().map(|(k, v)| (k.into(), v)).collect()
+        let why = |none| {
+            if tw.is_empty() {
+                "no token-usage snapshot"
+            } else {
+                none
+            }
+        };
+        (rows.into_iter())
+            .map(|(k, v, none)| (k.into(), read(v, why(none))))
+            .collect()
     }
 }
 
@@ -556,12 +607,14 @@ pub struct Grade {
     pub live: Value,
     pub limits: Value,
     pub counts: String,
-    /// KPI_COMMS through KPI_CHURN, space-separated
+    /// KPI_COMMS through KPI_CHURN, a `<reader>: <key> <key>` line for each one's source
     pub live_keys: String,
     /// KPI_OWNERS
     pub owner_keys: String,
     /// KPI_NOW
     pub counted_keys: String,
+    /// `kpi --at`: the live and counted KPIs are read now, never for a past time
+    pub past: bool,
 }
 
 /// `(x | numbers) // null`.
@@ -593,8 +646,8 @@ fn row(d7: Value, d28: Value, now: bool) -> Obj {
 
 impl Grade {
     /// The live keys in table order: the named lists, then every runner_score_ KPI the live object
-    /// or a threshold names.
-    fn live_list(&self) -> Vec<String> {
+    /// or a threshold names; each after its reader.
+    fn live_list(&self) -> Vec<(&str, &str)> {
         let mut runner: Vec<&str> = (keys(&self.live).into_iter())
             .chain(keys(&self.limits))
             .filter(|k| k.starts_with("runner_score_"))
@@ -602,17 +655,26 @@ impl Grade {
             .collect();
         runner.sort_unstable();
         runner.dedup();
-        split(&self.live_keys)
-            .chain(runner)
-            .map(String::from)
+        (self.live_keys.lines())
+            .map(|l| l.split_once(": ").unwrap_or(("its source", l)))
+            .flat_map(|(reader, ks)| split(ks).map(move |k| (reader, k)))
+            .chain(runner.into_iter().map(|k| ("judge-eval kpi", k)))
             .collect()
     }
 
-    fn live_row(&self, k: &str) -> Obj {
+    /// `row` with why each null window is: `why`'s reason, or that `--at` has no past value.
+    fn explained(&self, row: Obj, why: impl Fn(&str) -> String) -> Obj {
+        kpi_why::explain(row, |w| match self.past {
+            true => "not kept for a past time (--at)".into(),
+            false => why(w),
+        })
+    }
+
+    fn live_row(&self, reader: &str, k: &str) -> Obj {
         let empty = Value::Obj(Vec::new());
         let c = self.live.or(k, &empty);
         let v = row(number(c.at("7d")), number(c.at("28d")), false);
-        let mut v = kpi_why::explain(v, |w, _| kpi_why::live(k, c, w, self.past()));
+        let mut v = self.explained(v, |w| kpi_why::live(reader, c, w));
         for x in ["n", "unserved"] {
             if c.at(x) != &Value::Null {
                 v.push((x.into(), c.at(x).clone()));
@@ -621,24 +683,12 @@ impl Grade {
         v
     }
 
-    /// `kpi --at` hands over no live object and no counts: both are read now, never for a past time.
-    fn past(&self) -> bool {
-        self.live.len() == 0.0 && self.counts.trim().is_empty()
-    }
-
-    /// The text its counter printed for `k`, the last line winning.
-    fn count(&self, k: &str) -> Option<&str> {
-        (self.counts.lines().rev()).find_map(|l| l.strip_prefix(k)?.strip_prefix('='))
-    }
-
     fn counted_row(&self, k: &str) -> Obj {
-        let n = |k: &str| {
-            self.count(k)
-                .and_then(json::tonumber)
-                .unwrap_or(Value::Null)
-        };
+        let n =
+            |k: &str| (kv_text(&self.counts, k).and_then(json::tonumber)).unwrap_or(Value::Null);
         let v = row(n(k), Value::Null, true);
-        let mut v = kpi_why::explain(v, |w, _| kpi_why::counted(k, self.count(k), w, self.past()));
+        let why = |w: &str| kpi_why::counted(k, kv_text(&self.counts, k), w);
+        let mut v = self.explained(v, why);
         let short = n(&format!("{k}_short_days"));
         if short != Value::Null {
             v.push(("short_days".into(), short));
@@ -649,7 +699,7 @@ impl Grade {
     /// owner_debt and unowned: counted now by fact-owners, which kpi_live reads.
     fn owner_row(&self, k: &str) -> Obj {
         let v = row(number(self.live.at(k)), Value::Null, true);
-        kpi_why::explain(v, |w, _| kpi_why::counted(k, None, w, self.past()))
+        self.explained(v, kpi_why::owned)
     }
 
     /// Its threshold, bound and status: past when the 7d value is beyond the bound.
@@ -684,19 +734,18 @@ impl Grade {
 /// kpi_json: one object keyed by KPI, in table order, each row graded against its threshold and one
 /// with a null window saying why (kpi_why.rs).
 pub fn report(rows: &Rows, t: i64, g: &Grade) -> Value {
-    let (w7, w28) = (rows.win(t, 7), rows.win(t, 28));
+    let (w7, w28) = (rows.reads(t, 7), rows.reads(t, 28));
     let mut e: Vec<(String, Obj)> = w7
         .into_iter()
         .zip(w28)
         .map(|((k, a), (_, b))| {
-            let v = kpi_why::explain(row(a, b, false), |_, d| kpi_why::windowed(rows, &k, t, d));
-            (k, v)
+            let c = Value::Obj(kpi_why::windows_of(a, b));
+            let v = row(c.at("7d").clone(), c.at("28d").clone(), false);
+            (k, kpi_why::explain(v, |w| c.dig(&["why", w]).text()))
         })
         .collect();
-    e.extend(g.live_list().into_iter().map(|k| {
-        let v = g.live_row(&k);
-        (k, v)
-    }));
+    let live = g.live_list().into_iter();
+    e.extend(live.map(|(reader, k)| (k.to_string(), g.live_row(reader, k))));
     e.extend(split(&g.owner_keys).map(|k| (k.to_string(), g.owner_row(k))));
     e.extend(split(&g.counted_keys).map(|k| (k.to_string(), g.counted_row(k))));
     // from_entries: a repeated key keeps its first place and its last value
@@ -823,10 +872,11 @@ impl Effect {
         let done = self.now >= p.x + (d + lag) * 86400;
         let side =
             |o: &Obj| (o.iter().find(|(x, _)| x == k)).map_or(Value::Null, |(_, v)| v.clone());
+        let cohort = |t, lag, flag| rows.reworked(t, d, lag, flag).unwrap_or(Value::Null);
         let (b, a) = match rework {
             Some(&(_, lag, flag)) => (
-                rows.reworked(p.x + lag * 86400, d, lag, flag),
-                rows.reworked(p.x + (d + lag) * 86400, d, lag, flag),
+                cohort(p.x + lag * 86400, lag, flag),
+                cohort(p.x + (d + lag) * 86400, lag, flag),
             ),
             None => (side(&p.before), side(&p.after)),
         };
@@ -1205,9 +1255,10 @@ mod tests {
             live: v(r#"{"buzzes":{"7d":3,"28d":"x","n":4,"unserved":1},"owner_debt":2}"#),
             limits: v(limits),
             counts: counts.into(),
-            live_keys: "buzzes".into(),
+            live_keys: "comms-lint kpi: buzzes".into(),
             owner_keys: "owner_debt".into(),
             counted_keys: "board_open sessions".into(),
+            past: false,
         }
     }
 
@@ -1234,7 +1285,7 @@ mod tests {
         );
         assert_eq!(
             r.at("buzzes").to_json(),
-            r#"{"7d":3,"28d":null,"now":false,"why":"28d: unread: no value and no reason from its count in fleet-bench ledger","n":4,"unserved":1,"threshold":2.0,"bound":"max","status":"past"}"#
+            r#"{"7d":3,"28d":null,"now":false,"why":"28d: unread: no value and no reason from comms-lint kpi","n":4,"unserved":1,"threshold":2.0,"bound":"max","status":"past"}"#
         );
         assert_eq!(
             r.at("board_open").to_json(),

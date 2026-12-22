@@ -139,16 +139,16 @@ unrecorded_kpi() {
 # kpi_store <op> <flag>... -> the store kpi op over the outcome, CI, canary and token rows it reads.
 kpi_store() { bench_store "$@" --outcomes <(outcomes_newest) --ci <(ci_claimed) --canary "$(kpi_canary)" --tokens <(kpi_tokens); }
 
-# kpi_json <now> <ledger counts> [live] -> one object keyed by KPI, in table order. live is
-# kpi_live's object, read now when not given. kpi --at gives {} and no counts, so the comms and the
-# counted-now KPIs read null: nothing records them as of a past time. chain gives {}: it keeps only
+# kpi_json <now> <ledger counts> [live] [past] -> one object keyed by KPI, in table order. live is
+# kpi_live's object, read now when not given. kpi --at gives {}, no counts and past, so the comms and the
+# counted-now KPIs read null and say so: nothing records them as of a past time. chain gives {}: it keeps only
 # counted-now rows.
 kpi_json() {
   local cm=${3:-}
   [ -n "$cm" ] || cm=$(kpi_live "$1")
   kpi_store kpi-json --at "$1" \
     --counts <(printf '%s\n' "$2") --limits <(kpi_limits) --live <(printf '%s\n' "$cm") --counted-keys "$KPI_NOW" \
-    --live-keys "$KPI_COMMS $KPI_JUDGE $KPI_ASKS $KPI_SANDBOX $KPI_POOL $KPI_CLOSE unrecorded_model_share $KPI_CHURN" --owner-keys "$KPI_OWNERS"
+    --live-keys "$KPI_LIVE" --owner-keys "$KPI_OWNERS" ${4:+--past}
 }
 
 # kpi_trend <now> <days> -> one object a day, oldest first: {date, <kpi>: its 7d value as of that
@@ -447,7 +447,7 @@ cmd_kpi() {
     # shellcheck disable=SC2086  # KPI_CHECK_CHAIN is a space-separated key list
     [ -z "${KPI_CHECK_CHAIN:-}" ] || KPI_CHECK_COUNTS=$(with_reads chain_snapshot "$t" $KPI_CHECK_CHAIN) || KPI_CHECK_COUNTS=''
   fi
-  if [ -n "$at" ]; then t=$(kpi_json "$t" "" '{}'); else t=$(kpi_now "$t"); fi || return 1
+  if [ -n "$at" ]; then t=$(kpi_json "$t" "" '{}' past); else t=$(kpi_now "$t"); fi || return 1
   if [ -n "$check" ]; then
     # A scope that names no KPI is a typo, not a pass: a watch on it would never trip.
     t=$(jq -c --arg re "$re" 'with_entries(select(.key | test($re)))' <<<"$t") || { say "kpi: --check takes an ERE"; return 2; }

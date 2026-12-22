@@ -768,6 +768,15 @@ KPI_POOL="pool_busy_share"
 KPI_CLOSE="close_to_start_p90_s"
 KPI_OWNERS="owner_debt unowned"
 KPI_CHURN="churn_merges_per_day churn_filed_per_closed churn_reopens_per_day churn_followups_per_pr"
+# The live KPIs in table order, a `<reader>: <keys>` line each: a null its reader gave no reason for names that reader.
+KPI_LIVE="comms-lint kpi (no snapshot, or a stale one): $KPI_COMMS
+judge-eval kpi: $KPI_JUDGE
+agent-ask list: $KPI_ASKS
+the agentctl call log: $KPI_SANDBOX
+VictoriaMetrics: $KPI_POOL
+the room log and the queue (only the fleet lease holder keeps the log): $KPI_CLOSE
+fleet-bench models: unrecorded_model_share
+the chain event log: $KPI_CHURN"
 # Each scored runner's runner_score_<name> is judge-eval's too, listed from its output and the
 # thresholds rather than here: the runner confs' SCORE= is the one list of lanes.
 

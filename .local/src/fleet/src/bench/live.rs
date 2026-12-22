@@ -4,7 +4,7 @@
 
 use super::churn::{self, Churn};
 use super::kpi::{put, round_to, Obj};
-use super::kpi_why::{read, windows_of, Read};
+use super::kpi_why::{read, windows_of, Reads};
 use crate::clock::epoch;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
@@ -20,7 +20,7 @@ pub(super) fn prefix(f: &Path) -> Vec<Value> {
 }
 
 /// `{k: {"7d": w(7), "28d": w(28)}}` for each key `w` returns, in its order, a null with its why.
-pub(super) fn windows(w: impl Fn(i64) -> Vec<(String, Read)>) -> Obj {
+pub(super) fn windows(w: impl Fn(i64) -> Reads) -> Obj {
     let (a, b) = (w(7), w(28));
     a.into_iter()
         .zip(b)
