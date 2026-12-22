@@ -500,52 +500,23 @@ shape_brief() {
 }
 
 # suggest [--json] -- the Candidates list: every open agent-lane row (and every row a worker takes)
-# of each project from dev up with a repo, in each DISPATCH_PROFILES profile (the list `run` reads), in RANK_JQ order. Each
+# of each project from dev up with a repo, in each DISPATCH_PROFILES profile (the list `run` reads), in rank order. Each
 # carries `why`; `auto`, whether a worker in workers.json takes it (widening one is a line there);
 # `verdict`, the latest under this policy for this text, or `unjudged`; and `blocked`, every counted reason it would not start (the walk's nobody,
 # a gate not yet clear (gate_wait), triage's (the ask that holds a cause it spent: TRIAGE_SPENT_FILE, a row of any key
 # of the cause, none once the file is older than TRIAGE_SPENT_STALE_MIN), size, the judge's skip; a row whose gates cleared
 # reads neither size nor skip, as picks does not), with `active` on a row no worker takes when its repo moved
-# in the last day. Display only: it never judges, claims or queues. `--write` stores it for the hub
-# Candidates fold (candidates_write); each real `run` does that.
+# in the last day. Display only: it never judges, claims or queues (`store suggest`, suggest.rs).
 cmd_suggest() {
-  local cands
   load_gates; load_pool_idle
-  cands=$(SUGGEST=1 VERDICTS=/dev/null cmd_candidates)
-  [ -n "$cands" ] || { [ "${1:-}" = --json ] || echo "suggest: no open agent row"; return 0; }
-  # bounded: project area names, one per project; one line per dispatch policy rule
-  jq -sc --slurpfile triage_queued <(triage_queued_json "$cands") --arg spent "$(find "$TRIAGE_SPENT_FILE" -mmin "-$TRIAGE_SPENT_STALE_MIN" -exec cat {} + 2>/dev/null)" --arg sig "$(policy_sig)" --argjson games "$(dispatch_store game-areas <<<"$cands")" --argjson prules "$(policy_rules)" --slurpfile v <(latest_verdicts) "$RANK_JQ$ROW_JQ"'
-    ($v | map({key: ([.project, .owner, .key] | tostring), value: .}) | from_entries) as $by
-    | map(. as $c | $by[[.project, .owner, .key] | tostring] as $d
-      | . + {auto: (.worker != ""), area: row_area($d; $games), stale: ($d != null and $d.verdict != "failed" and $d.policy != $sig),
-             verdict: (if $d == null then "unjudged" elif $d.verdict == "failed" then "failed"
-                       elif ($d | usable($prules) | not) or ($d | holds($c) | not) then "unjudged"
-                       elif ($d | red_unclear($c)) then "dispatch" else $d.verdict end)}
-      | . + {size: eff_size($d), reason: ($d.reason // "")})
-    | map(. + {blocked: [(.off // empty), (.nobody // empty), (if .plan then "waits on a plan" else empty end), (.gate_wait // empty),
-        (if triage_queued then row_key as $t | (first($spent | split("\n")[] | split("\t") | select(([.[1]] + ((.[3] // "") | split("\u001f"))) | any(.[]; . as $k | ($k // "") != "" and ($t | startswith($k))))) // null)
-          | if . == null then "fleet-bench triage queues it" else "fleet-bench triage spent its cause: \(if (.[2] // "") == "" then "no ask holds it yet" else "ask \(.[2]) decides it" end)" end else empty end),
-        (if (.gated | not) and (.size | IN("L", "XL")) then "size/l: too big for a pick" else empty end),
-        (if ((.gated | not) and .verdict == "skip") or .verdict == "failed" then "judge: \(.verdict)\(if .reason != "" then ", \(.reason)" else "" end)" else empty end)]})
-    | rank | .[]' <<<"$cands" |
-    if [ "${1:-}" = --json ]; then cat; else
-      jq -r '"\(if .auto then "auto" else "man " end)  \(.verdict | .[0:8] | . + " " * (8 - length))  \(.project) \(.key)  [\(.why)]\(if (.blocked | length) > 0 then "  blocked: \(.blocked | join("; "))" else "" end)"'
-    fi
+  (walk_env; export TRIAGE_SPENT_FILE TRIAGE_SPENT_STALE_MIN TRIAGE_ROUTES; printf '%s\x1d\x1d%s' "${GATES_OUT:-}" "${POOL_IDLE:-}" | dispatch_store suggest -- "$@")
 }
 
-# candidates_write -- `suggest --write`: the snapshot the hub Candidates fold reads, so no view pays a
-# live suggest (55s on 1,600 rows, 2026-11-09). Written whole or not at all: a failed read, or an
-# empty one while notes does not answer (suggest reads that as no rows), leaves the last one
+# candidates_write -- `suggest --write`: the `suggest --json` lines in CANDIDATES, in place of the last
+# whole snapshot, for the hub's Candidates fold (hub-core Snapshot::Candidates). A failed read, or an
+# empty one while notes does not answer, leaves the last one
 # standing, and the fold's `as of` shows its age. An empty read with notes up is an empty list.
-candidates_write() {
-  local why=
-  mkdir -p "${CANDIDATES%/*}"
-  if ! cmd_suggest --json > "$CANDIDATES.$$"; then why="suggest failed"
-  elif [ ! -s "$CANDIDATES.$$" ] && ! notes projects --stats --json >/dev/null 2>&1; then why="notes did not answer"
-  fi
-  if [ -z "$why" ]; then mv -f "$CANDIDATES.$$" "$CANDIDATES"; return 0; fi
-  rm -f "$CANDIDATES.$$"; say "suggest --write: $why, the candidates snapshot is left as it was"; return 1
-}
+candidates_write() { cmd_suggest --write "$CANDIDATES"; }
 
 # candidates_end_write -- the pass's tail write of the candidates snapshot (main). cmd_run wrote it right after its probe,
 # ahead of its asks, starts and judge: written only at the tail, a pass the unit killed at its RuntimeMaxSec or stalled in

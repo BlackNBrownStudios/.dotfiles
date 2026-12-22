@@ -15,6 +15,7 @@ use super::plan::{self, Group};
 use super::planepic;
 use super::planfile;
 use super::planhold::{base, word_in};
+use super::planlost::Lost;
 use super::plantakes::{self, Rank, Waits};
 use super::story::Notes;
 use super::{addcheck, additem, addops, addsteps, gate, hold, planscan, store, takes, writers};
@@ -98,6 +99,10 @@ pub(super) struct Run<'a> {
     pub rowph: HashMap<String, String>,
     /// Started rows, `<project>:<id>`, by item slug.
     pub rowup: HashMap<String, String>,
+    /// The queued items and open rows of phases the plan no longer has, which this add drops.
+    pub lost: Vec<Lost>,
+    /// The items of such phases that an add with --phase leaves alone.
+    pub left: Vec<String>,
     pub landed: HashMap<String, String>,
     pub holder: HashMap<String, String>,
     pub unpicked: HashMap<String, String>,
@@ -157,6 +162,8 @@ impl<'a> Run<'a> {
             rowof: HashMap::new(),
             rowph: HashMap::new(),
             rowup: HashMap::new(),
+            lost: Vec::new(),
+            left: Vec::new(),
             landed: HashMap::new(),
             holder: HashMap::new(),
             unpicked: HashMap::new(),
@@ -178,7 +185,7 @@ impl<'a> Run<'a> {
     }
 
     /// live_owner: the slugs of the active items that own `value` (the session's own item not counted
-    /// when `me` is its slug).
+    /// when `me` is its slug). An item whose phase the plan lost (planlost.rs) holds no phase of the plan.
     pub(super) fn live_owner(&self, kind: &str, value: &str, me: &str) -> R<Vec<String>> {
         let items = owners::active_items(&self.s.dir);
         let q = Ask {
@@ -189,7 +196,12 @@ impl<'a> Run<'a> {
             ..Ask::default()
         };
         owners::owners(&items, &q)
-            .map(|v| v.iter().map(|i| i.slug.clone()).collect())
+            .map(|v| {
+                v.iter()
+                    .map(|i| i.slug.clone())
+                    .filter(|s| kind != "plan" || !self.holds_none(s))
+                    .collect()
+            })
             .map_err(addops::die)
     }
 
@@ -222,11 +234,6 @@ impl<'a> Run<'a> {
                 dry: self.a.dry,
             },
             &planf,
-        )?;
-        self.taken = self.live_owner(
-            "plan",
-            &planf,
-            &add::env("AGENT_QUEUE_ITEM").unwrap_or_default(),
         )?;
         Self::say_subphases(&list, &planf);
         if gs.is_empty() {
@@ -836,6 +843,7 @@ impl<'a> Run<'a> {
     pub(super) fn run(&mut self) -> R<()> {
         self.load()?;
         self.scan()?;
+        self.drop_lost()?;
         self.narrow_rows()?;
         self.landed()?;
         self.queue()?;

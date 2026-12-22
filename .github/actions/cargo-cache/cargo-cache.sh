@@ -50,7 +50,7 @@ paths() {
   if [ -n "${CACHE_PATHS-}" ]; then
     grep -v '^[[:space:]]*$' <<<"$CACHE_PATHS"
   else
-    printf '%s\n' .cargo-ci/registry .cargo-ci/git '.local/src/*/target'
+    printf '%s\n' .cargo-ci/registry .cargo-ci/git .local/src/target '.local/src/*/target'
   fi
 }
 
