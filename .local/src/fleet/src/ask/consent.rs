@@ -4,7 +4,10 @@
 
 use agent_core::asks::{self, Ask, Scope};
 
+use super::post::HOLDS_ONE;
+use crate::json;
 use crate::land::plumb::lastline;
+use crate::row_tags::human_approves;
 
 /// How much of a change the ask shows.
 const SHOWN_LINES: usize = 12; // mechanism: an ask is read on a phone
@@ -35,18 +38,24 @@ enum Stand {
     Unasked,
 }
 
-/// The `paths` (one a line) a name in `list`'s "Protected files" matches. None when the list cannot be
+/// The `paths` (git's `-z` list) a name in `list`'s "Protected files" matches. None when the list cannot be
 /// read or names nothing: a failed read must not open the door.
 pub fn protected<'a>(list: &str, paths: &'a str) -> Option<Vec<&'a str>> {
     let names = crate::judge::floor(list, "Protected files");
     let hit = |p: &&str| names.iter().any(|n| p.contains(n.as_str()));
-    (!names.is_empty()).then(|| paths.lines().filter(hit).collect())
+    (!names.is_empty()).then(|| paths.split('\0').filter(hit).collect())
 }
 
 /// The git words that print a change for a `Change`: a `:` line per file with its blob before and
-/// after, then its lines. No attribute, textconv or rename read can hide a line.
-pub const DIFF: [&str; 9] = [
+/// after, then its lines. No attribute, textconv or rename read can hide a line, and no setting of the
+/// machine it runs on (colour, prefixes, quoted names) changes what is shown or the token.
+pub const DIFF: [&str; 14] = [
+    "-c",
+    "core.quotePath=false",
     "diff",
+    "--no-color",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
     "--raw",
     "--patch",
     "--unified=0",
@@ -155,7 +164,10 @@ pub fn approved(c: &Change) -> Result<String, String> {
     const THEN: &str = "Nothing merged; re-run once they answer";
     let needs = format!("{}, which only the human may approve", c.what);
     match stand_in(&held, c.question, &token(c.diff, c.of)) {
-        Stand::Yes(id) => Ok(id),
+        Stand::Yes(id) => {
+            unstamp(c.item);
+            Ok(id)
+        }
         Stand::No(id, said) => {
             // The human's to merge now, so dispatch starts no lander on it (human_merges_pr).
             let _ = crate::queue::TOOL
@@ -171,6 +183,17 @@ pub fn approved(c: &Change) -> Result<String, String> {
                 Err(why) => format!("{needs}, and the ask could not be posted: {why}"),
             })
         }
+    }
+}
+
+/// Take back the stamp a hold left on the item, so dispatch may land the PR they have now approved. The
+/// start of a `legal-pr` or `auth-pr` item is the stamp's only other writer, and its stamp stays.
+fn unstamp(item: &str) {
+    let shown = crate::queue::TOOL.call(&["show", item, "--json"]).run().out;
+    let it = json::parse(&shown).unwrap_or(json::Value::Null);
+    let at = |k: &str| it.at(k).as_str().unwrap_or("");
+    if at("pr_owner") == "human" && !human_approves(at("tags")) {
+        let _ = crate::queue::TOOL.call(&["set", item, "pr_owner="]).run();
     }
 }
 
@@ -199,10 +222,13 @@ fn post(c: &Change) -> Result<String, String> {
     args.extend(["--context", &context, "--", c.question]);
     let r = super::TOOL.call(&args).run();
     if r.rc == 0 {
-        Ok(lastline(&r.out).to_string())
-    } else {
-        Err(lastline(&r.err).to_string())
+        return Ok(lastline(&r.out).to_string());
     }
+    // agent-ask's own advice there, one ask that covers both, would leave this change with no token.
+    Err(match r.err.lines().find_map(|l| l.strip_prefix(HOLDS_ONE)) {
+        Some(other) => format!("this session may hold one open ask, and it holds {other}. Leave that ask as it is and run this landing again once it is answered"),
+        None => lastline(&r.err).to_string(),
+    })
 }
 
 #[cfg(test)]
@@ -218,10 +244,10 @@ mod tests {
         std::fs::write(&list, "### Protected files\n- `ci/pool/`\n- `list.md`\n").unwrap();
         let at = |paths| protected(list.to_str().unwrap(), paths);
         assert_eq!(
-            at("x/ci/pool/a.yaml\na.sh\nlist.md\n"),
+            at("x/ci/pool/a.yaml\0a.sh\0list.md\0"),
             Some(vec!["x/ci/pool/a.yaml", "list.md"])
         );
-        assert_eq!(at("a.sh\n"), Some(vec![]));
+        assert_eq!(at("a.sh\0"), Some(vec![]));
         std::fs::write(&list, "### Protected files\n").unwrap();
         assert_eq!(at("list.md"), None);
         std::fs::remove_file(&list).unwrap();

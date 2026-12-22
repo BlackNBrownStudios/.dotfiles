@@ -21,7 +21,7 @@ pub(super) fn takes(k: &str) -> bool {
 fn gate(c: &Call) -> Result<String, String> {
     let flag = |k: &str| c.flag(k).unwrap_or("");
     let range = format!("{}/{}...HEAD", flag("--remote"), flag("--base"));
-    let paths = git(&["diff", "--name-only", "--no-renames", &range])?;
+    let paths = git(&["diff", "--name-only", "-z", "--no-renames", &range])?;
     let hits = consent::protected(flag("--list"), &paths)
         .ok_or_else(|| format!("{} cannot be read or names no file", flag("--list")))?;
     let Some(first) = hits.first() else {
@@ -32,9 +32,11 @@ fn gate(c: &Call) -> Result<String, String> {
     let mut args = consent::DIFF.to_vec();
     args.extend([range.as_str(), "--"]);
     args.extend(files.iter().map(String::as_str));
+    // One `:` line a file: a file git did not find again would be missing from the ask and its token.
+    let files_in = |d: &String| d.lines().filter(|l| l.starts_with(':')).count();
     let diff = git(&args)
         .ok()
-        .filter(|d| !d.is_empty())
+        .filter(|d| files_in(d) == hits.len())
         .ok_or_else(|| format!("{what}: git could not read that change; re-run"))?;
     let name = first.rsplit('/').next().unwrap_or(first);
     let pr = flag("--pr-ref");

@@ -355,7 +355,7 @@ protected_change() {
 #!/usr/bin/env bash
 case "$*" in
 *' --raw '*' :(top,literal)'*) cat "$NOTES_FIXTURE/protected.diff" ;;
-'diff --name-only --no-renames origin/main...HEAD') cat "$NOTES_FIXTURE/files" ;;
+'diff --name-only -z --no-renames origin/main...HEAD') tr '\n' '\0' <"$NOTES_FIXTURE/files" ;;
 *) exec "$0.land" "$@" ;;
 esac
 EOF
@@ -474,6 +474,79 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   assert_success
   assert_line 'protected: no protected file changed'
   assert_equal "$(merges)" 1
+}
+
+@test "protected: a yes after a hold takes the human's stamp back off the item, and a legal-pr item keeps its own" {
+  local ask
+  protected_change 46 19
+  echo apps/actions-runner-controller/priorityclass.yaml >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item cap
+  assert_failure 1
+  ask=$(asks)
+  ask_answer "$ask" hold human
+  run "$LAND" 42 --item cap
+  assert_failure 1
+  assert_equal "$(agent-queue show cap --json | jq -r .pr_owner)" human
+  ask_answer "$ask" approve human
+  # The landing stops after the gate, so the item is left open for dispatch to land.
+  gate() { "$LAND" store protected-gate --pr 42 --pr-ref o/r#42 --base main --remote origin --item cap --list "$REPO_ROOT/.config/agent-ask/protected-files.md"; }
+  agent-queue set cap 'tags=legal-pr'
+  run gate
+  assert_success
+  assert_equal "$(agent-queue show cap --json | jq -r .pr_owner)" human
+  agent-queue set cap tags=
+  run gate
+  assert_success
+  assert_equal "$(agent-queue show cap --json | jq -r '.pr_owner // ""')" ''
+}
+
+@test "protected: a session that holds another open ask is told to leave it and land again, not to fold the two" {
+  local mine
+  protected_change 46 19
+  echo apps/actions-runner-controller/priorityclass.yaml >"$NOTES_FIXTURE/files"
+  export CLAUDE_CODE_SESSION_ID=sid-p
+  mine=$(agent-ask post --project "$(agent-queue show cap --json | jq -r .project)" --options 'red|blue' -- 'Which colour should the panel be?')
+  run "$LAND" 42 --item cap
+  assert_failure 1
+  assert_output --partial "it holds $mine: \"Which colour should the panel be?\". Leave that ask as it is and run this landing again once it is answered"
+  refute_output --partial 'Fold this decision'
+  assert_equal "$(ask_count)" 1
+  assert_equal "$(merges)" 0
+}
+
+@test "protected: with the real git, a path it quotes and its colour and prefix settings neither hide a line nor stretch a yes" {
+  local d=actions-runner-controller/org-pool odd=$'p\303\266ol.yaml' ask
+  item cap
+  rm "$SANDBOX/bin/git"
+  git init -q -b main "$SANDBOX/real"
+  cd "$SANDBOX/real"
+  git config user.name t
+  git config user.email t@example.invalid
+  git config color.ui always
+  git config color.diff always
+  git config diff.noprefix true
+  mkdir -p "$d"
+  slots() { printf 'slots: %s\n' "$2" >"$d/$1"; git add "$d"; git commit -q -m "$1 $2"; }
+  slots a.yaml 46
+  slots "$odd" 8
+  git update-ref refs/remotes/origin/main HEAD
+  slots a.yaml 19
+  slots "$odd" 4
+  gate() { "$LAND" store protected-gate --pr 42 --pr-ref o/r#42 --base main --remote origin --item cap --list "$REPO_ROOT/.config/agent-ask/protected-files.md"; }
+  run gate
+  assert_failure 1
+  assert_output --partial 'posted ask '
+  ask=$(asks)
+  run cat "$ask"
+  assert_output --partial "[$d/a.yaml] ; -slots: 46 ; +slots: 19 ; [$d/$odd] ; -slots: 8 ; +slots: 4."
+  ask_answer "$ask" approve human
+  run gate
+  assert_success
+  assert_output --partial 'the human approved it'
+  slots "$odd" 1
+  run gate
+  assert_failure 1
+  assert_output --partial 'posted ask '
 }
 
 @test "protected: a change it cannot read, or an ask it cannot post, merges nothing" {
