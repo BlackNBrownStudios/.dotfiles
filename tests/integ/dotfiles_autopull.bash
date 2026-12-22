@@ -5,6 +5,7 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
+  load '../helpers/slice'
   sandbox_init basic
   PULL="$REPO_ROOT/.local/bin/dotfiles-autopull"
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
@@ -16,6 +17,8 @@ setup() {
   echo '0::/user.slice/user-1000.slice/user@1000.service/app.slice/tmux-spawn-1.scope' >"$DOTFILES_AUTOPULL_CGROUP"
   # The agent_cpus drop-ins build-scope.sh reads (build_cpus): a fixture dir, never the runner's /etc/systemd/user.
   export FLEET_CAP_DROPIN_DIR="$SANDBOX/systemd-user"
+  # No user slice limit unless a test sets one (slice_fixture), never the runner's own.
+  export BUILD_CGROUP="$SANDBOX/no-cgroup"
   pair pub "$PUB"
   pair priv "$PRIV"
 }

@@ -508,7 +508,6 @@ build_local_rust_tools() {
     # in the host's one build slot, so it never runs beside another install's or autopull's (ar-10550).
     # shellcheck source=../../lib/build-scope.sh
     . "$HOME/.dotfiles/.local/lib/build-scope.sh"
-    build_argv '' cargo build --release
 
     local entry name src
     while IFS= read -r entry; do
@@ -521,7 +520,7 @@ build_local_rust_tools() {
             continue
         fi
         log_info "Building $name (cargo build --release)..."
-        if ( cd "$src" && build_slot && "${BUILD_ARGV[@]}" 7>&- ); then
+        if ( cd "$src" && build_slot && build_argv '' cargo build --release && "${BUILD_ARGV[@]}" 7>&- ); then
             ln -sf "$src/target/release/$name" "$HOME/.local/bin/$name"
             log_info "✓ Installed $name -> ~/.local/bin/$name"
         else
@@ -542,7 +541,7 @@ build_local_rust_tools() {
             continue
         fi
         log_info "Building $name (cargo build --release)..."
-        if ( cd "$src" && build_slot && "${BUILD_ARGV[@]}" 7>&- ); then
+        if ( cd "$src" && build_slot && build_argv '' cargo build --release && "${BUILD_ARGV[@]}" 7>&- ); then
             log_info "Built $name, linked by stow as ~/.local/bin/$name"
         else
             log_warn "$name build failed; existing binary (if any) left in place."

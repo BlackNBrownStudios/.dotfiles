@@ -160,9 +160,9 @@ overlay_core() {
   rm -f "$crate/target/release/agent-core"
   [ -f "$crate/Cargo.toml" ] || return 0
   if [ ! -x "$kept" ]; then
-    build_argv '' cargo build --profile dev --locked --quiet --manifest-path "$crate/Cargo.toml" --bin agent-core
     out=$( (start=$SECONDS
-      build_slot "$OVERLAY_BUILD_TIMEOUT" || { echo "no build slot within ${OVERLAY_BUILD_TIMEOUT}s"; exit 75; }
+      build_slot "$OVERLAY_BUILD_TIMEOUT" || { echo "no build slot, or no memory for a build, within ${OVERLAY_BUILD_TIMEOUT}s"; exit 75; }
+      build_argv '' cargo build --profile dev --locked --quiet --manifest-path "$crate/Cargo.toml" --bin agent-core
       left=$((OVERLAY_BUILD_TIMEOUT - SECONDS + start)) # never 0, which `timeout` reads as no limit
       CARGO_TARGET_DIR="$ov_dir/target" timeout "$((left > 0 ? left : 1))" "${BUILD_ARGV[@]}" 7>&- &&
         cp "$ov_dir/target/debug/agent-core" "$kept.new" && mv -f "$kept.new" "$kept") 2>&1) ||

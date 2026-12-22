@@ -8,6 +8,7 @@
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
+  load '../helpers/slice'
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
   source "$REPO_ROOT/.local/src/installation_scripts/base_functions.sh"
   HOME="$BATS_TEST_TMPDIR/home"
@@ -24,7 +25,9 @@ setup() {
   stub systemd-run 'printf "systemd-run %s\n" "$*" >>"'"$LOG"'"; case " $* " in *" true "*) exit 0 ;; esac
 while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; exec "$@"'
   python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$XDG_RUNTIME_DIR/bus"
-  unset BUILD_SCOPE_OK BUILD_PIN_OK
+  unset BUILD_SCOPE_OK BUILD_PIN_OK DOTFILES_AUTOPULL_BUILD_MEM_MB
+  # No slice limit unless a test sets one (slice_fixture), never the runner's own cgroup.
+  export BUILD_CGROUP="$BATS_TEST_TMPDIR/no-cgroup"
 }
 
 stub() {
@@ -112,6 +115,58 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   assert_output 0
   run grep -c '^cargo build --release jobs=2 nice=19$' "$LOG"
   assert_output 1
+}
+
+@test "a build's budget is half the user slice's limit when that is under half of MemTotal (ar-11029)" {
+  source "$REPO_ROOT/.local/lib/build-scope.sh"
+  local ram
+  ram=$(awk '/^MemTotal:/ {print int($2 / 2048)}' /proc/meminfo)
+  slice_fixture "$BATS_TEST_TMPDIR/cg" 1000 0
+  run build_mem_mb
+  assert_output 500
+  PATH="$BIN:$PATH" build_argv '' true
+  [[ " ${BUILD_ARGV[*]} " == *' -p MemoryMax=500M '* ]] || fail "no slice bound: ${BUILD_ARGV[*]}"
+  # Negative controls: a slice with no limit, one looser than the RAM, and a budget set by hand.
+  slice_fixture "$BATS_TEST_TMPDIR/cg" max 0
+  run build_mem_mb
+  assert_output "$ram"
+  slice_fixture "$BATS_TEST_TMPDIR/cg" $((ram * 4)) 0
+  run build_mem_mb
+  assert_output "$ram"
+  slice_fixture "$BATS_TEST_TMPDIR/cg" 1000 0
+  DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run build_mem_mb
+  assert_output 6000
+}
+
+@test "an installer build is held to the room the user slice has once it holds the slot (ar-11029)" {
+  # hp-victus's 9216 MiB with 6000 used: 9216 - 1152 - 4500 - 200 = 3364, under the 6000 a build may ask for.
+  slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 6000
+  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run build_local_rust_tools timebox
+  assert_success
+  run grep -c -- '-p MemoryMax=3364M .*cargo build --release$' "$LOG"
+  assert_output 1
+  run grep '^cargo ' "$LOG"
+  assert_output 'cargo build --release jobs=1 nice=19'
+}
+
+@test "a build waits for room in the user slice, starts when a session frees it, and gives up at its limit (ar-11029)" {
+  source "$REPO_ROOT/.local/lib/build-scope.sh"
+  BUILD_SLOT="$BATS_TEST_TMPDIR/build.lock"
+  # 6.5 GiB of sessions in the 9 GiB slice, as at the 07:54 kill: 9216 - 1152 - 6656 - 200 = 1208 MiB, under a job.
+  slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 8156
+  run build_slot 0
+  assert_failure 75
+  assert_output 'waiting for memory: a build needs 2800 MiB and the user slice has 1208 MiB of room'
+  # The wait's own sleep is where the session ends, so the test waits on no clock.
+  sleep() { echo slept; slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 6000; }
+  after() { build_slot 600 && build_mem_mb; }
+  DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run after
+  assert_success
+  assert_output $'waiting for memory: a build needs 2800 MiB and the user slice has 1208 MiB of room\nslept\n3364'
+  # Negative control: with no limit on the slice a build never waits.
+  slice_fixture "$BATS_TEST_TMPDIR/cg" max 8156
+  DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run after
+  assert_output 6000
 }
 
 @test "an installer build holds the host's one build slot, so two installs and autopull never build at once (ar-10550)" {

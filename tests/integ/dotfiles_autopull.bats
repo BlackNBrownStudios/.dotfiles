@@ -414,6 +414,53 @@ wanted() {
   assert_output --partial '    read broke'
 }
 
+@test "a warm-up step is skipped, not run beside a build, while the build slot is held or the user slice has no room (ar-11029)" {
+  command -v flock >/dev/null 2>&1 || skip 'no flock here'
+  printf '#!/bin/sh\necho "$*" >>"$SANDBOX/bench.calls"\n' >"$SANDBOX/bench-stub" && chmod +x "$SANDBOX/bench-stub"
+  export SANDBOX DOTFILES_BENCH="$SANDBOX/bench-stub"
+  local slot="$XDG_CACHE_HOME/dotfiles-autopull/build/build.lock" log="$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
+  mkdir -p "${slot%/*}"
+  exec {held}>>"$slot"
+  flock "$held"
+  run "$PULL" --now "$PUB"
+  exec {held}>&-
+  assert_success
+  refute_output --partial 'kept-step'
+  [ ! -e "$SANDBOX/bench.calls" ] || fail 'kept-step ran beside the build that holds the slot'
+  run grep -c 'bench-stub kept-step: skipped, ' "$log"
+  assert_output 1
+  slice_fixture "$SANDBOX/cg" 9216 8156
+  run "$PULL" --now "$PUB"
+  assert_success
+  [ ! -e "$SANDBOX/bench.calls" ] || fail 'kept-step ran in a slice with no room'
+  # Negative control: with the slot free and room in the slice, it runs.
+  slice_fixture "$SANDBOX/cg" 9216 6000
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_equal "$(cat "$SANDBOX/bench.calls")" kept-step
+}
+
+@test "an autopull build is held to the room in the user slice, and builds nothing when none frees within its wait (ar-11029)" {
+  rust_tool agent-web agent-web 500
+  printf '#!/bin/sh\necho "jobs=$CARGO_BUILD_JOBS" >>"%s/cargo.env"\n' "$SANDBOX" >"$SANDBOX/bin/cargo"
+  printf '#!/bin/sh\necho 8\n' >"$SANDBOX/bin/nproc"
+  chmod +x "$SANDBOX/bin/cargo" "$SANDBOX/bin/nproc"
+  # 6000 MiB of budget would give 2 jobs; the 3364 MiB of room gives 1.
+  slice_fixture "$SANDBOX/cg" 9216 6000
+  DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run "$PULL" --now "$PUB"
+  assert_success
+  assert_equal "$(cat "$SANDBOX/cargo.env")" jobs=1
+  rm "$SANDBOX/cargo.env"
+  slice_fixture "$SANDBOX/cg" 9216 8156
+  # A sleep that returns at once: the wait ends on its own limit, not on the poll.
+  printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/sleep" && chmod +x "$SANDBOX/bin/sleep"
+  DOTFILES_AUTOPULL_AFTER_SECS=1 run "$PULL" --now "$PUB"
+  assert_success
+  assert_line 'waiting for memory: a build needs 2800 MiB and the user slice has 1208 MiB of room'
+  assert_line '~: another build held the build slot, or the user slice had no room, past 1s, agent-web not rebuilt'
+  [ ! -e "$SANDBOX/cargo.env" ] || fail 'a build ran in a slice with no room'
+}
+
 @test "the shell pass links the skills both checkouts added in one skill-deploy run" {
   printf '#!/bin/sh\necho ran >>"$SANDBOX/skill-deploy.calls"\nexec "$REAL_SKILL_DEPLOY" "$@"\n' >"$SANDBOX/skill-stub" && chmod +x "$SANDBOX/skill-stub"
   export SANDBOX REAL_SKILL_DEPLOY="$REPO_ROOT/.local/bin/skill-deploy" DOTFILES_SKILL_DEPLOY="$SANDBOX/skill-stub"
@@ -775,7 +822,7 @@ git_spy() {
   assert_success
 }
 
-@test "an autopull build runs in its own scope with a MemoryMax of half of MemTotal, at most that many jobs of BUILD_JOB_MB, and the oom killer's first pick (hc-2246)" {
+@test "an autopull build runs in its own scope with a MemoryMax of its budget, at most that many jobs of BUILD_JOB_MB, and the oom killer's first pick (hc-2246)" {
   rust_tool fleet agent-queue 500
   printf '#!/bin/sh\nprintf "jobs=%%s\\n" "$CARGO_BUILD_JOBS" >>"%s/cargo.env"\n' "$SANDBOX" >"$SANDBOX/bin/cargo"
   printf '#!/bin/sh\necho 8\n' >"$SANDBOX/bin/nproc"
@@ -1369,7 +1416,7 @@ NESTED
   exec {held}>&-
   assert_success
   assert_line --partial "waiting for the host's build slot"
-  assert_line '~: another build held the build slot past 1s, agent-web not rebuilt'
+  assert_line '~: another build held the build slot, or the user slice had no room, past 1s, agent-web not rebuilt'
   assert_not_called 'cargo build'
 }
 

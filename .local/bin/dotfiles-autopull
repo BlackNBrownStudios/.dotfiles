@@ -136,13 +136,26 @@ capped() {
 
 # building <secs> <cmd...>: a build under the pass's time cap, run the one way every local Rust tool
 # build runs (build_argv: its own memory-capped scope, at most BUILD_JOBS jobs, nice 19, idle IO). A
-# failed build, the OOM kill of its own scope included, is retried by the next pass.
+# failed build, the OOM kill of its own scope included, is retried by the next pass. Run it once build_slot
+# holds the slot, which sets the memory it gets.
 building() {
   local secs=$1
   shift
   build_argv "$BUILD_JOBS" "$@"
   capped "$secs" "${BUILD_ARGV[@]}"
 }
+
+# warming <secs> <cmd...>: an optional cache step run as a build, its output on stdout, only when the build slot is free
+# and the slice has room now; skipped (rc 0, a log line) otherwise, since the next read or pass does its work. In a
+# subshell, so the slot goes with it. Why: kept-step ran beside a cargo build on hp-victus (2026-12-21 07:44, ar-11029).
+warming() (
+  build_slot 0 2>/dev/null
+  case $? in
+    0) building "$@" 2>&1 7>&- ;;
+    75) shift && log "${1##*/} ${*:2}: skipped, a build holds the slot or the user slice has no room" ;;
+    *) echo 'the build slot could not be taken' && exit 1 ;;
+  esac
+)
 
 # phys <dir> -> its physical path (no realpath on older macOS)
 phys() { (cd "$1" 2>/dev/null && pwd -P); }
@@ -288,11 +301,11 @@ attach_skills() {
 # code or the prefix confs it reads gives `claude-recall stats` a new event cache, and the first read
 # then scans the whole 30-day window: 9.2s on the lease holder at 2026-12-17 20:48, the first read after
 # #6150 (ar-10316). --warm builds that cache here, as a build; with the file there it adds what transcripts grew
-# since, which the recall-warm runner also does every 15 minutes (ar-10360).
+# since, which the recall-warm runner also does every 15 minutes (ar-10360). It never waits (warming).
 attach_recall() {
   local out rc
   [ -x "$RECALL" ] || return 0
-  out=$(building "$RECALL_SECS" "$RECALL" stats --warm 2>&1)
+  out=$(warming "$RECALL_SECS" "$RECALL" stats --warm)
   rc=$?
   [ "$rc" -eq 0 ] && return 0
   log_report 'claude-recall stats --warm' "$rc" "$out"
@@ -307,7 +320,7 @@ attach_recall() {
 attach_bench() {
   local out rc
   [ -x "$BENCH" ] || return 0
-  out=$(building "$BENCH_SECS" "$BENCH" kept-step 2>&1)
+  out=$(warming "$BENCH_SECS" "$BENCH" kept-step)
   rc=$?
   [ "$rc" -eq 0 ] && return 0
   log_report 'fleet-bench kept-step' "$rc" "$out"
@@ -547,11 +560,11 @@ build_at() {
       BUILT+="$crate"$'\n'
     elif [ "$2" = staged ] && { [ "$rc" -eq 75 ] || [ "$rc" -eq 124 ]; }; then
       how='ran out mid-build'
-      [ "$rc" -eq 124 ] || how='spent waiting on another build'
+      [ "$rc" -eq 124 ] || how='spent waiting on another build or for memory'
       announce "~: build budget of ${BUILD_SECS}s $how, $bins not rebuilt"
       CUT=1
     elif [ "$rc" -eq 75 ]; then
-      announce "~: another build held the build slot past ${AFTER_SECS}s, $bins not rebuilt"
+      announce "~: another build held the build slot, or the user slice had no room, past ${AFTER_SECS}s, $bins not rebuilt"
     else
       printf '%s %s\n' "$rev" "$rel" >>"$BUILD_TREE/failed"
       log_report "cargo build --release ($bins at ${rev:0:8})" "$rc" "$out"
@@ -562,8 +575,8 @@ build_at() {
 
 # build_crate <dir> <target dir> staged|after <deadline> -> cargo build --release in <dir>, its output on
 # stdout, once it holds the host's one build slot (build_slot), so a staged build, an after build and an
-# install's build never run at once: each scope may hold half of MemTotal (build_mem_mb), and two fill
-# a small host's slice (hc-2246, ar-10550). A staged build's wait comes out of its budget; returns 75
+# install's build never run at once: each scope may hold half of the user slice (build_mem_mb), and two fill
+# it (hc-2246, ar-10550), and once the slice has room for it (build_room, ar-11029). A staged build's wait comes out of its budget; returns 75
 # when the wait leaves it none.
 build_crate() {
   local left=$AFTER_SECS
