@@ -150,6 +150,68 @@ fixture_jobs() {
   [[ $stderr == *"giving up"* ]]
 }
 
+# fixture_attempts <id>=<attempt>...: puts run_attempt on those runs of the list
+fixture_attempts() {
+  local f=$API/actions_workflows_tests.yml_runs_per_page_100
+  jq -c '($ARGS.positional | map(split("=") | {key: .[0], value: (.[1] | tonumber)}) | from_entries) as $a
+    | .workflow_runs |= map(if $a[.id | tostring] then .run_attempt = $a[.id | tostring] else . end)' "$f" --args "$@" >"$f.new"
+  mv "$f.new" "$f"
+}
+
+# fixture_page <run id> <page> <total> <status:label>...: one page of a re-run's jobs
+fixture_page() {
+  local name="actions_runs_${1}_jobs_filter_latest_per_page_25" total=$3
+  [ "$2" = 1 ] || name+="_page_$2"
+  shift 3
+  jq -cn --argjson t "$total" '{total_count: $t, jobs: [$ARGS.positional[] | split(":") | {status: .[0], labels: [.[1]]}]}' --args "$@" >"$API/$name"
+}
+
+# hc-2328, 2026-12-22: GitHub answered 502 to the 100-job page of re-runs 51115915818 and 51103042548.
+@test "a re-run's jobs are read in small pages, every page counted" {
+  fixture_runs 1 2
+  fixture_attempts 2=2
+  fixture_jobs 1 in_progress:ubuntu-24.04
+  fixture_page 2 1 51 in_progress:ubuntu-24.04 completed:ubuntu-24.04
+  fixture_page 2 2 51 queued:ubuntu-24.04
+  fixture_page 2 3 51 queued:ubuntu-24.04 queued:self-hosted
+  run --separate-stderr "$SUBJECT"
+  assert_success
+  assert_output 4
+  # The first attempt is still one call, and nothing asks for the re-run's 100-job page.
+  run cat "$BATS_TEST_TMPDIR/calls"
+  assert_line actions_runs_1_jobs_filter_latest_per_page_100
+  refute_line actions_runs_2_jobs_filter_latest_per_page_100
+  refute_line actions_runs_2_jobs_filter_latest_per_page_25_page_4
+}
+
+@test "one run GitHub cannot list is left out with a warning, and the others still count" {
+  fixture_runs 1 2
+  fixture_jobs 1 in_progress:ubuntu-24.04 queued:ubuntu-24.04
+  fixture_jobs 2 in_progress:ubuntu-24.04
+  flaky actions_runs_2_jobs_filter_latest_per_page_100 502 502 502 exit92 502 502
+  run --separate-stderr "$SUBJECT"
+  assert_success
+  assert_output 2
+  [[ $stderr == *"::warning::hosted-busy.sh: run 2 could not be read"* ]]
+  # Negative control: readable, it is counted and nothing warns.
+  run --separate-stderr "$SUBJECT"
+  assert_success
+  assert_output 3
+  [[ $stderr != *"::warning::"* ]]
+}
+
+@test "no live run readable fails the count, never a guess of 0" {
+  fixture_runs 1 2
+  fixture_jobs 1 in_progress:ubuntu-24.04
+  fixture_jobs 2 in_progress:ubuntu-24.04
+  flaky actions_runs_1_jobs_filter_latest_per_page_100 502 502 502 502 502 502
+  flaky actions_runs_2_jobs_filter_latest_per_page_100 502 502 502 502 502 502
+  run --separate-stderr "$SUBJECT"
+  assert_failure
+  assert_output ''
+  [[ $stderr == *"none of the 2 live runs could be read"* ]]
+}
+
 @test "a status that is not transient fails at once, with no wait" {
   fixture_runs 1
   fixture_jobs 1 in_progress:ubuntu-24.04
