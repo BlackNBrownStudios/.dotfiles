@@ -750,7 +750,7 @@ scorecard_with_data() {
   assert_output --partial '| opencode:glm | 2 | 1 | 1 | 1 | 0 | 1 |'
 }
 
-@test "scorecard Trainee section: each of the last 7 UTC days reads its trainee items landed, else that day's floor causes from trainee-floor.jsonl (ar-10582)" {
+@test "scorecard Trainee section: each of the last 7 UTC days reads the items a free agent landed, else that day's floor causes from trainee-floor.jsonl (ar-10582)" {
   kpi_setup; kpi_fixture
   export BENCH_SCORECARD_DIR="$HOME/lab/bench"
   export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes" BENCH_LANE_LOG="$SANDBOX/runs.jsonl" ITEMS="$SANDBOX/done.jsonl" BENCH_TRAINEE_FLOOR_LOG="$SANDBOX/trainee-floor.jsonl"
@@ -758,11 +758,11 @@ scorecard_with_data() {
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$ITEMS" > "$SANDBOX/bin/done-stub"
   chmod +x "$SANDBOX/bin/done-stub"
   d0=$(date -u -d "@$T0" +%F) d1=$(date -u -d "@$(( T0 - 86400 ))" +%F) d2=$(date -u -d "@$(( T0 - 2 * 86400 ))" +%F) d7=$(date -u -d "@$(( T0 - 7 * 86400 ))" +%F)
-  # landed today: one by its trainee field, one by its lane_run; d1 landed only a non-trainee item; d7 is out of the window
+  # landed today: two trainee runs; d1 landed only Claude's redo of a rejected trainee row, which keeps its trainee field; d7 is out of the window
   {
-    echo "{\"slug\":\"a\",\"outcome\":\"landed\",\"finished\":\"${d0}T01:00:00Z\",\"trainee\":\"nim:nemotron\"}"
+    echo "{\"slug\":\"a\",\"outcome\":\"landed\",\"finished\":\"${d0}T01:00:00Z\",\"agent\":\"nim\",\"trainee\":\"nim:nemotron\",\"lane_run\":\"r1\"}"
     echo "{\"slug\":\"b\",\"outcome\":\"landed\",\"finished\":\"${d0}T02:00:00Z\",\"lane_run\":\"r1\"}"
-    echo "{\"slug\":\"c\",\"outcome\":\"landed\",\"finished\":\"${d1}T02:00:00Z\",\"lane_run\":\"r2\"}"
+    echo "{\"slug\":\"c\",\"outcome\":\"landed\",\"finished\":\"${d1}T02:00:00Z\",\"agent\":\"claude\",\"trainee\":\"agy:carbon\",\"lane_run\":\"r2\"}"
     echo "{\"slug\":\"e\",\"outcome\":\"failed\",\"finished\":\"${d2}T02:00:00Z\",\"trainee\":\"nim:nemotron\"}"
   } > "$ITEMS"
   printf '%s\n' '{"id":"r1","lane":"trainee"}' '{"id":"r2","lane":"opus"}' > "$BENCH_LANE_LOG"
