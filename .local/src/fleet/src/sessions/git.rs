@@ -89,8 +89,9 @@ pub fn pass_fill(file: &Path, fill: impl FnOnce() -> String) -> String {
 
 pub use agent_core::forge::remote::origin_repo;
 
-/// The URL that names `dir`'s repo (`remote::name_url`) as a file-name-safe key: each byte outside `[A-Za-z0-9]` is one `_`. One
-/// answer per directory per pass (`cache`), because a pass asks 700 times. None for no such remote.
+/// The URL that names `dir`'s repo (`remote::name_url`) as a file-name-safe key: each byte outside
+/// `[A-Za-z0-9]` is one `_`. One answer per directory per pass (`cache`), because a pass asks 700
+/// times. None for no such remote.
 pub fn repo_slug(dir: &str, cache: &str) -> Option<String> {
     let f = keyed(cache, "slug_", dir);
     if let Some(f) = f.as_ref().filter(|f| nonempty(f)) {
