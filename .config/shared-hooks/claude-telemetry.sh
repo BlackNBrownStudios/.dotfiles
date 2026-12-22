@@ -36,6 +36,9 @@
 # On-LAN it resolves in a few ms (telemetry on); off-LAN it is killed at 0.3s and
 # telemetry stays off, which is the intent. That timeout matters even more on the headless
 # path: a runner fires every 12 minutes, and an 8s stall on each would be permanent.
+# A cut lookup (rc 124) is asked once more under the same 0.3s: one stalled lookup kept a queue session
+# dark for its whole 98 minutes (2026-12-22, ar-11353). Never a longer wait: an answer slower than the
+# cut may be another network's resolver, and it must not turn the export on.
 
 # The labels and the launch line are computed in Rust (`agent-core telemetry`, the fleet crate's
 # core_cli/telemetry.rs); these functions wrap it. Its agent-core is the one beside this lib (its
@@ -83,7 +86,9 @@ case "$CLAUDE_AUTO_DROP_TOOLS" in
 esac
 export CLAUDE_AUTO_DROP_TOOLS
 
-if timeout 0.3 getent hosts hp-victus >/dev/null 2>&1; then
+_ct_on_lan() { timeout 0.3 getent hosts hp-victus >/dev/null 2>&1; }
+
+if _ct_on_lan || { [ $? = 124 ] && _ct_on_lan; }; then
     # claude_otel_attr <key>[=<value>]... -> OTEL_RESOURCE_ATTRIBUTES with each <key> set to <value>,
     # or dropped when there is none, and every other attribute kept: a value someone else set
     # survives, and sourcing this twice never stacks copies.

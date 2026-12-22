@@ -281,6 +281,17 @@ launch_env_after_a_cut() {
   assert_equal "$(wc -l < "$BATS_TEST_TMPDIR/asked")" 2
 }
 
+# A resolver slower than the cut may be another network's, whatever it would have answered.
+@test "a launch whose every lookup is cut exports NOTHING, and asks twice at most" {
+  printf '#!/bin/sh\necho asked >> "%s/asked"\nexec sleep 60\n' "$BATS_TEST_TMPDIR" > "$FAKEBIN/getent"
+  chmod +x "$FAKEBIN/getent"
+  run env -i HOME="$HOME" PATH="$FAKEBIN:$TIMEOUT_DIR:/usr/bin:/bin" bash -c ". '$SNIP' >/dev/null 2>&1; claude_launch_env"
+  assert_success
+  refute_output --partial 'OTEL_'
+  refute_output --partial 'CLAUDE_CODE_ENABLE_TELEMETRY'
+  assert_equal "$(wc -l < "$BATS_TEST_TMPDIR/asked")" 2
+}
+
 @test "a definite no is not asked again" {
   printf '#!/bin/sh\necho asked >> "%s/asked"\nexit 2\n' "$BATS_TEST_TMPDIR" > "$FAKEBIN/getent"
   chmod +x "$FAKEBIN/getent"
