@@ -21,7 +21,7 @@ import { homedir } from "node:os";
 const root = new URL("../../", import.meta.url);
 const WAYBAR = ".config/waybar/";
 const TMUX = ".local/src/tmux/";
-const BINS = [".local/bin/agent-mqtt-publish", ".local/src/day-log/day-log", ".local/src/fleet-bench/fleet-bench", ".local/src/fleet-bench/gates.sh", ".local/src/fleet-bench/prio-defaults.sh", ".local/src/fleet-bench/upsert-rows.sh"];
+const BINS = [".local/bin/agent-mqtt-publish", ".local/src/fleet-bench/fleet-bench", ".local/src/fleet-bench/gates.sh", ".local/src/fleet-bench/prio-defaults.sh", ".local/src/fleet-bench/upsert-rows.sh"];
 // A split tool's entry is .local/src/<tool>/<tool>, which its .local/bin link (or its Rust front) runs; its functions live in its lib/ folder.
 const LIBS = [".local/src/fleet-bench/lib/", ".local/src/fleet-triage/lib/"];
 const BOARD = process.env.AGENT_BOARD_FILE || `${homedir()}/.notes/lab/projects/current/agent-runtime/README.md`;

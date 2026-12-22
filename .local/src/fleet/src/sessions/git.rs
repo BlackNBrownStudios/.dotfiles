@@ -38,7 +38,7 @@ fn keyed(cache: &str, prefix: &str, dir: &str) -> Option<PathBuf> {
     (!cache.is_empty()).then(|| Path::new(cache).join(format!("{prefix}{}", dir.replace('/', "%"))))
 }
 
-pub(super) fn nonempty(p: &Path) -> bool {
+pub(crate) fn nonempty(p: &Path) -> bool {
     std::fs::metadata(p).is_ok_and(|m| m.len() > 0)
 }
 

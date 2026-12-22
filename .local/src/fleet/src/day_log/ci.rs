@@ -227,9 +227,9 @@ pub(super) fn row(
     row
 }
 
-/// The day's CI on stdout, and why each read that failed did on stderr, the runner's log; 1 when any
-/// did, so a failed nightly says so.
-pub(super) fn run_day(day: &str) -> Result<i32, String> {
+/// The day's CI, and why each read that failed did on stderr, the runner's log; false when any did,
+/// so a failed nightly says so.
+pub(super) fn read_day(day: &str) -> Result<(Value, bool), String> {
     let (start, end) = (local(day, 0, "00:00")?, local(day, 1, "00:00")?);
     let at = Day { day, start, end };
     let gathered_at = crate::clock::local_is(crate::clock::now());
@@ -280,10 +280,9 @@ pub(super) fn run_day(day: &str) -> Result<i32, String> {
         ),
         ("hosts", hosts),
     ]);
-    crate::call::emit(out.to_json());
     for why in &bad {
         let why: Vec<&str> = why.split_whitespace().collect();
         eprintln!("day-log-snapshots: ci: {}", why.join(" "));
     }
-    Ok(i32::from(!bad.is_empty()))
+    Ok((out, bad.is_empty()))
 }

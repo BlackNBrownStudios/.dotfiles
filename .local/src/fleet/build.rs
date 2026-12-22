@@ -28,11 +28,10 @@ fn src_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-const TOOLS: [&str; 7] = [
+const TOOLS: [&str; 6] = [
     "agent-land",
     "agent-usage",
     "agentctl-session-outcomes",
-    "day-log",
     "fleet-bench",
     "fleet-dispatch",
     "fleet-sessions",

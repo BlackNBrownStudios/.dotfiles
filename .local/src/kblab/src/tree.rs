@@ -591,7 +591,7 @@ mod tests {
         ("machine-mode", &["../../bin/machine-mode"]),
         ("lessons", &["../../bin/lessons"]),
         ("claude-recall", &["../claude-recall/claude-recall"]),
-        ("day-log", &["../day-log/day-log"]),
+        ("day-log", &["../fleet/src/day_log/verbs.rs"]),
         (
             "notes",
             &["../notes-cli/src/main.rs", "../notes-cli/src/outbox_cmd.rs"],

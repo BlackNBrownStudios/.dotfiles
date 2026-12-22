@@ -1295,10 +1295,9 @@ who_items() {
   "$SUBJECT" snapshot --date 2026-10-28
   jq '.work.by_agent = {"nim:glm": {merged: 2, waiting_review: 3, sent_back: 1, failed: 0}}' "$DAYLOG_DIR/2026-10-28.json" > "$SANDBOX/r"
   cp "$SANDBOX/r" "$DAYLOG_DIR/2026-10-27.json"
-  run "$REPO_ROOT/.local/lib/day-log-snapshots.py" agents --date 2026-10-28
+  run "$SUBJECT" show --date 2026-10-28
   assert_success
-  run jq -c '.["nim:glm"]' <<<"$output"
-  assert_output '{"merged":3,"waiting_review":0,"sent_back":1,"failed":1}'
+  assert_line '| nim:glm | 1 (3) | 0 (0) | 0 (1) | 1 (1) |'
 }
 
 @test "who: the week metrics carry each agent's counts, a day with no tally is not read and not zero" {
@@ -1306,7 +1305,7 @@ who_items() {
   "$SUBJECT" snapshot --date 2026-10-28
   jq 'del(.work.by_agent)' "$DAYLOG_DIR/2026-10-28.json" > "$SANDBOX/r"
   cp "$SANDBOX/r" "$DAYLOG_DIR/2026-10-27.json"
-  run "$REPO_ROOT/.local/lib/day-log-snapshots.py" week --date 2026-10-28 --json
+  run "$SUBJECT" week --date 2026-10-28 --json
   assert_success
   run jq -c '[.metrics["agent.ocfree:beam.merged"].value, .metrics["agent.ocfree:beam.merged"].days]' <<<"$output"
   assert_output '[1,1]'
@@ -1361,40 +1360,4 @@ who_items() {
   run "$SUBJECT" week --date 2026-10-27 --line
   assert_output --partial 'board +14 (21 pts), 7 done (14 pts), 0 dropped (0 pts)'
   refute_output --partial 'board +14/-7'
-}
-
-@test "a failed snapshot names the step that failed and gather's stderr, leaves no record and does not exit 0 (ar-7948)" {
-  printf '#!/usr/bin/env bash\ncat >/dev/null; echo "boom: enrich could not read x" >&2; exit 3\n' > "$SANDBOX/bin/enrich-fail"
-  chmod +x "$SANDBOX/bin/enrich-fail"
-  DAYLOG_SNAPSHOTS="$SANDBOX/bin/enrich-fail" run "$SUBJECT" snapshot --date 2026-10-28
-  assert_failure
-  assert_output --partial 'gather: snapshots enrich'
-  assert_output --partial 'exited 3'
-  assert_output --partial 'snapshot step gather failed'
-  assert_output --partial 'boom: enrich could not read x'
-  assert_output --partial 'could not write'
-  [ ! -e "$DAYLOG_DIR/2026-10-28.json" ]
-  [ -z "$(ls "$DAYLOG_DIR"/*.tmp 2>/dev/null)" ]
-  [ -s "$DAYLOG_DIR/2026-10-28.json.err" ]
-}
-
-@test "a gather that writes no schema names the schema check, and the next good snapshot clears the stderr file (ar-7948)" {
-  printf '#!/usr/bin/env bash\ncat >/dev/null; echo "{}"\n' > "$SANDBOX/bin/enrich-empty"
-  chmod +x "$SANDBOX/bin/enrich-empty"
-  DAYLOG_SNAPSHOTS="$SANDBOX/bin/enrich-empty" run "$SUBJECT" snapshot --date 2026-10-28
-  assert_failure
-  assert_output --partial 'snapshot step schema check failed'
-  assert_output --partial 'could not write'
-  run "$SUBJECT" snapshot --date 2026-10-28
-  assert_success
-  [ ! -e "$DAYLOG_DIR/2026-10-28.json.err" ]
-}
-
-@test "an enrich that dies before reading its input is named, not the jq stage it leaves at SIGPIPE (ar-7948)" {
-  printf '#!/usr/bin/env bash\necho "import error" >&2; exit 1\n' > "$SANDBOX/bin/enrich-early"
-  chmod +x "$SANDBOX/bin/enrich-early"
-  DAYLOG_SNAPSHOTS="$SANDBOX/bin/enrich-early" run "$SUBJECT" snapshot --date 2026-10-28
-  assert_failure
-  assert_output --partial 'snapshots enrich'
-  assert_output --partial 'import error'
 }

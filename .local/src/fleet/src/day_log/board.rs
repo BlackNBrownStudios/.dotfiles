@@ -8,7 +8,7 @@
 //! reopened row) and 20 dropped against the sheets' 130 opened, 289 done and 18 dropped, and it has
 //! no open_end. A reader moves only when the record opens every row.
 
-use super::{run, seam};
+use super::{run, seam, settings};
 use crate::json::{self, count, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -31,7 +31,7 @@ fn is_open(r: &Value) -> bool {
 }
 
 fn git(args: &[&str]) -> Result<super::Ran, String> {
-    let dir = crate::var("DAYLOG_NOTES_DIR");
+    let dir = settings::get("DAYLOG_NOTES_DIR");
     if dir.is_empty() {
         return Err("DAYLOG_NOTES_DIR is not set".into());
     }
