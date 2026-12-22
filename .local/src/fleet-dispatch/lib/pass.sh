@@ -240,8 +240,10 @@ pass_steps_end() {
 
 # pass_stopped -- a real pass's stop work (stop_work; cmd_run sets it once it holds the lock): the unit's RuntimeMaxSec stops a
 # pass that runs past it, and the pass steps line is said only at the end, so a stopped pass named no step. It says how far
-# it got and records it. A pass that exits before its end (an unbound variable) is one too.
+# it got and records it. A pass that dies before its end (an unbound variable) is one too; one that refused its config, or
+# that a person's Ctrl-C or hangup ended, is not: neither is a pass that ran out of time.
 pass_stopped() {
+  case "${EXIT_RC:-0}" in "$EX_CONFIG" | 129 | 130) return 0 ;; esac
   room_flush 143   # stopped mid-read: what its picks would have done is unknown, so what fit stays owed
   [ -z "${PICK_SHARE:-}" ] || rm -rf "$PICK_SHARE"   # stopped in a round's picks: its share (start_round_pick)
   say "pass stopped after ${SECONDS}s, $(( SECONDS - PASS_MARK ))s into the step after: ${PASS_TIMES:-no step done}"
@@ -261,7 +263,7 @@ pass_cut_page() {
   [ -z "$since" ] || since=$(date -d "$since" +%H:%M 2>/dev/null)
   # unbounded here: the record is already written, and the unit's stop timeout ends a hung send
   agent-notify -p high -d dispatch-passes-cut -t "Dispatch is stuck on $h: 2 passes in a row stopped" \
-    "Nothing has started${since:+ since $since}: each pass hit its deadline. This one ran ${SECONDS}s, slowest step $(dispatch_store slowest --times "$PASS_TIMES" --open "$(( SECONDS - PASS_MARK ))").${home:+ Move the lease: fleet-lease pin $home}" || :
+    "Nothing has started${since:+ since $since}: each pass ended before it was done. This one ran ${SECONDS}s, slowest step $(dispatch_store slowest --times "$PASS_TIMES" --open "$(( SECONDS - PASS_MARK ))").${home:+ Move the lease: fleet-lease pin $home}" || :
 }
 
 # pass_reset -- the per-pass state a `run` pass and a `kick` start from.

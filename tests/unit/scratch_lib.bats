@@ -81,6 +81,29 @@ EOF
   assert_output "trap -- 'exit 143' SIGTERM"
 }
 
+@test "stop_work runs with no scratch dir, and before one opened earlier goes, and reads an exit's code (ar-11138)" {
+  # scratch_open fails on a full TMPDIR, and dispatch carries on without one: its stop was lost with it.
+  run bash -c '. "$1"; TMPDIR=/nonexistent scratch_open t 2>/dev/null || SCRATCH=; stop_work "echo stopped"; kill -TERM $$; echo ran on' _ "$LIB"
+  assert_equal "$status" 143
+  assert_output stopped
+  run bash -c '. "$1"; scratch_open t || exit 9; w() { [ -d "$SCRATCH" ] && echo "rc $EXIT_RC"; }; stop_work w; stop_work ""; stop_work w; exit 78' _ "$LIB"
+  assert_equal "$status" 78
+  assert_output 'rc 78'
+}
+
+@test "pass_stopped records a pass that was stopped or died, never a config refusal, a Ctrl-C or a hangup (ar-11138)" {
+  local rc want
+  for rc in 0 1 2 78 129 130; do
+    case $rc in 78 | 129 | 130) want='' ;; *) want=recorded ;; esac
+    run bash -c '. "$1"; EX_CONFIG=78 SECONDS=0 PASS_MARK=0 PASS_TIMES=
+      eval "$(sed -n "/^pass_stopped() {/,/^}/p" "$2")"
+      room_flush() { :; }; say() { :; }; pass_cut_page() { :; }; pass_steps_record() { echo recorded; }
+      stop_work pass_stopped; exit "$3"' _ "$LIB" "$REPO_ROOT/.local/src/fleet-dispatch/lib/pass.sh" "$rc"
+    assert_equal "$status" "$rc"
+    assert_equal "$output" "$want"
+  done
+}
+
 # launch.sh's HUP and TERM trap is text for the pane's own shell, not one of dispatch's.
 @test "fleet-dispatch sets no TERM trap of its own: its stops go through stop_work (ar-11138)" {
   run grep -rnE '(^|[;&|{(]) *trap [^#]*TERM' "$REPO_ROOT/.local/src/fleet-dispatch" --include='*.sh' --include=fleet-dispatch

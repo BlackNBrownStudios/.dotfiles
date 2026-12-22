@@ -98,7 +98,7 @@ load 'run'
   assert_equal "$(grep -c '^agent-notify -p high -d dispatch-passes-cut ' "$NOTES_FIXTURE/calls.log")" 1
   assert_equal "$(cat "$NOTES_FIXTURE/page.title")" "Dispatch is stuck on $FLEET_HOST: 2 passes in a row stopped"
   run cat "$NOTES_FIXTURE/page.msg"
-  assert_output --regexp '^Nothing has started since [0-9]{2}:[0-9]{2}: each pass hit its deadline\. This one ran [0-9]+s, slowest step .+ [0-9]+s\. Move the lease: fleet-lease pin ctl-hel1$'
+  assert_output --regexp '^Nothing has started since [0-9]{2}:[0-9]{2}: each pass ended before it was done\. This one ran [0-9]+s, slowest step .+ [0-9]+s\. Move the lease: fleet-lease pin ctl-hel1$'
   # The page passes the page channel's lint (comms-standard rule 12).
   export COMMS_CHANNELS="$REPO_ROOT/.config/comms-lint/channels.toml"
   run "$REPO_ROOT/.local/bin/comms-lint" --channel page --priority high --title "$(cat "$NOTES_FIXTURE/page.title")" "$NOTES_FIXTURE/page.msg"
