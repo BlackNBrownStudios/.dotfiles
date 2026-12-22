@@ -902,7 +902,7 @@ fn rows(c: &Call, flag: &str) -> Result<Vec<Value>, Fail> {
 /// The text of the file a flag names (jq's `--rawfile`).
 fn raw(c: &Call, flag: &str) -> Result<String, Fail> {
     let p = need(c, flag)?;
-    super::outcomes::read(Path::new(p)).map_err(Fail::Read)
+    crate::outcomes::read(Path::new(p)).map_err(Fail::Read)
 }
 
 /// A flag's value read as one JSON value (jq's `--argjson`), keeping a number's written text.

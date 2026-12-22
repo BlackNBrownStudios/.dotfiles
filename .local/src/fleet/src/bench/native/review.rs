@@ -6,7 +6,7 @@
 
 use super::{conf, io};
 use crate::ask::sys::{run, Opt};
-use crate::bench::{board, outcomes, review};
+use crate::bench::{board, review};
 use crate::json::{self, Value};
 use crate::moved::NoMove;
 use std::collections::BTreeSet;
@@ -53,8 +53,8 @@ fn ci_rows(ci: &Path) -> Result<Vec<Value>, String> {
 
 /// The newest outcome row of each session, by session id.
 fn newest_outcomes() -> Result<Vec<Value>, String> {
-    let files = outcomes::files(&conf::outcomes_dir()?)?;
-    outcomes::newest(&files, None)?
+    let files = crate::outcomes::files(&conf::outcomes_dir()?)?;
+    crate::outcomes::newest(&files, None)?
         .values()
         .map(|t| json::parse(t).ok_or_else(|| format!("an outcome row is no JSON: {t}")))
         .collect()

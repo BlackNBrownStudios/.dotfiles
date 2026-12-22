@@ -33,7 +33,7 @@ mod harvest_run;
 mod matrix;
 mod tree;
 
-use super::{canary as can, outcomes, sample};
+use super::{canary as can, sample};
 use crate::json::{self, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -296,7 +296,7 @@ pub(crate) fn read_tasks(files: &[PathBuf]) -> Result<Vec<Value>, (Vec<Value>, S
     let mut out = Vec::new();
     for f in files {
         let before = out.len();
-        let read = outcomes::read(f).ok().is_some_and(|text| {
+        let read = crate::outcomes::read(f).ok().is_some_and(|text| {
             json::stream(&text).all(|r| match r.map(|(v, _)| (can::task_ok(&v), v)) {
                 Ok((Ok(true), v)) => {
                     out.push(v);
@@ -444,9 +444,9 @@ fn lane_rows(env: &Env, pts: bool) -> Result<Vec<Value>, (String, i32)> {
     };
     let read = |e: String| (e, 1);
     let scores = env.scores_file();
-    let ids = outcomes::ids(&scores).map_err(read)?;
-    let files = outcomes::files(&env.outcomes_dir).map_err(read)?;
-    let os = outcomes::newest(&files, Some(&ids))
+    let ids = crate::outcomes::ids(&scores).map_err(read)?;
+    let files = crate::outcomes::files(&env.outcomes_dir).map_err(read)?;
+    let os = crate::outcomes::newest(&files, Some(&ids))
         .map_err(read)?
         .values()
         .map(|t| json::parse(t).ok_or_else(|| (format!("an outcome row is no JSON: {t}"), 1)))
