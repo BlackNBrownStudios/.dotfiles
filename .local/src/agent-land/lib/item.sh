@@ -445,7 +445,7 @@ deploy_steps() {
     ! land_store step-is-cmd <<<"$step" >/dev/null || run="deploy-step $slug"
     [[ ! "$step" =~ $DEPLOY_SSH_QUOTE ]] || { warn="It passes a quoted arg after ssh <host>: ssh joins its args into one string the remote shell parses again, so the quotes are lost and a ? * [ or {} in it globs (no matches found on a healthy host, home-config#2514). Safe form: the whole remote command as one quoted word, ssh <host> \"<cmd with inner 'quotes'>\"."; echo "deploy: warning: $step: $warn" >&2; }
     merge_step_add deploy "$slug" "$tags" "$step" '' \
-      "$pr_ref (merge ${merged:0:12}) left this step for once its change is live: $step"$'\n'"${run:+"deploy-step runs it as soon as the checkout of the repo on the tools host holds the merge and the merge's after-merge items closed ok, before any other rollout: a step that needs one waits on it in its own command. "}Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed.${warn:+$'\n'$warn}" "$run" "${merge_applies[*]}"
+      "$pr_ref (merge ${merged:0:12}) left this step for once its change is live: $step"$'\n'"${run:+"deploy-step runs it as soon as the checkout of the repo on the tools host holds the merge and the merge's after-merge items closed ok, before any other rollout: a step that needs one waits on it in its own command. "}Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed.${warn:+$'\n'$warn}" "$run" "${merge_applies# }"
   done
 }
 
@@ -470,7 +470,7 @@ deploy_steps() {
 # Each role not covered gets its own item, carrying the command role_targets gives it, so each apply
 # names its hosts and tags and closes on its own (hc-1185); "all" stays one item.
 after_merge_steps() {
-  merge_applies=()
+  merge_applies=''
   local text files line paths step p f hit project queued repo=${pr_ref%#*} sha ps=() roles left q have r task by words=() ph='{role}' targets='' kind cmd
   text=$(git show "$remote/$base:$AFTER_MERGE_FILE" 2>/dev/null) || return 0
   [ -n "$text" ] || return 0
@@ -506,7 +506,7 @@ after_merge_steps() {
         [ "$roles" = all ] && continue
         for r in $have; do [[ "$left" == *" $r "* ]] && { left=${left/" $r "/ }; [[ " $by " == *" $q "* ]] || by+=" $q"; }; done
       done <<<"$queued"
-      read -ra words <<<"$by"; merge_applies+=("${words[@]}")
+      merge_applies+=" ${by# }"
       read -ra words <<<"$left"; left=${words[*]}
       [ -n "$left" ] || { echo "after-merge: ${by# } still queued, applying $roles, so it carries #$pr too: ${step//"$ph"/"$roles"}"; continue; }
       roles=$left
@@ -569,10 +569,10 @@ merge_step_add() {
     why=$(lastline "$out") run=''; echo "$1: warning: $2 goes in as a session, not a job: $why" >&2; done
   case "$rc" in
     0) echo "$1: added $2${run:+ as a job ($run)${8:+, after $8}}${why:+ as a session}: $4"
-       [ "$1" != after-merge ] || merge_applies+=("$2") ;;
+       [ "$1" != after-merge ] || merge_applies+=" $2" ;;
     5) echo "$1: $2 filed on the $project board, the queue takes it from there: $4" ;;
     4) echo "$1: $2 already ran: $4" ;;
-    *) if [[ "$out" == *"already in the queue"* ]]; then echo "$1: $2 already queued: $4"; [ "$1" != after-merge ] || merge_applies+=("$2")
+    *) if [[ "$out" == *"already in the queue"* ]]; then echo "$1: $2 already queued: $4"; [ "$1" != after-merge ] || merge_applies+=" $2"
        else echo "$1: not added ($(lastline "$out")): agent-queue add --project $project --priority high --from item:$item --slug $2 --tags '$3'${run:+ --mode job --run '$run'${8:+ --after '$8'}} '$title'" >&2; fi ;;
   esac
 }
@@ -584,17 +584,16 @@ merge_step_add() {
 # its items say the hosts and tags, read from that merge's site.yml (hc-1185). Nothing when the repo
 # has no such file; a failed run, or one past ROLE_TARGETS_TIMEOUT, is said, and its roles' items go out with no command.
 role_targets() {
-  local cmd dir out rc=0
+  local cmd dir out=''
   cmd=$(git show "$merged:$ROLE_TARGETS_FILE" 2>/dev/null | grep -v -m1 -E '^[[:space:]]*(#|$)') || return 0
   dir=$(scratch_mktemp -d) || return 0
   if git archive "$merged" | tar -x -C "$dir" 2>/dev/null; then
-    out=$(cd "$dir" && printf '%s\n' "$1" | timeout "$ROLE_TARGETS_TIMEOUT" bash -c "$cmd" 2>"$dir/.role-targets.err") || rc=$?
-    [ "$rc" -eq 0 ] || echo "after-merge: $ROLE_TARGETS_FILE exited $rc ($(lastline "$(cat "$dir/.role-targets.err")")), so its roles' items carry no command" >&2
+    out=$(cd "$dir" && printf '%s\n' "$1" | timeout "$ROLE_TARGETS_TIMEOUT" bash -c "$cmd" 2>"$dir/.role-targets.err") ||
+      { echo "after-merge: $ROLE_TARGETS_FILE exited $? ($(lastline "$(cat "$dir/.role-targets.err")")), so its roles' items carry no command" >&2; out=''; }
   else
-    rc=1; echo "after-merge: could not unpack ${merged:0:12} for $ROLE_TARGETS_FILE, so its roles' items carry no command" >&2
+    echo "after-merge: could not unpack ${merged:0:12} for $ROLE_TARGETS_FILE, so its roles' items carry no command" >&2
   fi
   rm -rf "$dir"
-  [ "$rc" -eq 0 ] || return 0
   awk '/^# [^:]+: / { r = substr($0, 3); sub(/: .*/, "", r); w = $0; sub(/^# [^:]+: /, "", w); print r "\tnone\t" w; next }
        match($0, /  # [^ ]+$/) { print substr($0, RSTART + 4) "\tcmd\t" substr($0, 1, RSTART - 1) }' <<<"$out"
 }
@@ -614,17 +613,13 @@ after_merge_roles() {
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     for p in "$@"; do
-      [[ "$f" == "$p"* ]] || [ "$f" = "$p" ] || continue
+      [[ "$p" == */ && "$f" == "$p"* ]] || [ "$f" = "$p" ] || continue
       role_doc "$p" "$f" && continue 2
-      if [[ "$p" == roles/ || "$p" == */roles/ ]]; then
-        rest=${f#"$p"}
-        [[ "$rest" == */* ]] || { echo all; return; }
-        out+="${rest%%/*}"$'\n'
-        continue 2
-      fi
-      # a line naming one role's directory: that role
-      [[ "$p" =~ (^|/)roles/([^/]+)/$ ]] && { out+="${BASH_REMATCH[2]}"$'\n'; continue 2; }
-      { [[ "$p" == */ && "$f" == "$p"* ]] || [ "$f" = "$p" ]; } && { echo all; return; }
+      rest=${f#"$p"}
+      if [[ "$p" =~ (^|/)roles/$ && "$rest" == */* ]]; then out+="${rest%%/*}"$'\n'
+      elif [[ "$p" =~ (^|/)roles/([^/]+)/$ ]]; then out+="${BASH_REMATCH[2]}"$'\n'   # a line naming one role's directory: that role
+      else echo all; return; fi
+      continue 2
     done
   done <<<"$files"
   sort -u <<<"$out" | grep . | paste -sd' ' -
