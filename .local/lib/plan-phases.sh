@@ -240,7 +240,7 @@ plan_epic_settle() { _pp_store plan-epic-settle -- "$@"; }
 # rewrite it, which no retry mends.
 plan_row_follow() {
   local f rc=0
-  [[ "$3" =~ ^[a-z0-9][a-z0-9._-]*$ ]] || return 1
+  [[ "$3" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || return 1
   plan_store_ready && [ -x "$_PP_AQ" ] || return 2
   while IFS= read -r -d '' f; do
     plan_epic_settle "$f" "$2" "$1"

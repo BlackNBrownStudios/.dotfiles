@@ -28,8 +28,9 @@ renumbered_rows() {
         }
         function brief(s) {
           if (!match(s, /Phases? [0-9]+( and [0-9]+)* of the plan [^ :]+\.md/)) return ""
-          s = substr(s, RSTART, RLENGTH - 3); sub(/.*\//, "", s)
-          return s
+          s = substr(s, RSTART, RLENGTH - 3)
+          # A slug plan_row_follow takes, or none: a path it refuses would fail the follow on every sync.
+          return sub(/.*\//, "", s) && s ~ /^[A-Za-z0-9][A-Za-z0-9._-]*$/ ? s : ""
         }
         # A row, then the detail lines under it: cur is the row they belong to.
         FILENAME == ARGV[1] && /^[ \t]*- \[.\] / { cur = match($0, re) ? substr($0, RSTART + 8, RLENGTH - 8) : ""; named[cur] = plans($0) }

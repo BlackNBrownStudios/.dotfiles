@@ -7,14 +7,15 @@
 use super::addops::die;
 use super::owners::{self, Item};
 use super::plan;
-use super::planhold::word_in;
+use super::planhold::{base, word_in};
 use super::planrun::Run;
 use super::planscan::{self, realpath_m, PhaseRow};
-use super::{hold, planfile, setverbs, story};
+use super::{hold, planfile, setverbs, store, story};
 use crate::json::Value;
 use crate::plans::{self, Mark};
 use std::collections::BTreeSet;
 use std::io;
+use std::path::Path;
 
 const USAGE: &str = "usage: agent-queue phase-rows [--dry-run] <plan.md>...";
 
@@ -36,12 +37,21 @@ impl Run<'_> {
     /// Each open phase that has a board row, as this run read its line. Phases joined in one item share
     /// its row.
     fn marks(&self) -> Vec<Mark> {
+        let items = owners::active_items(&self.s.dir);
         let mut out = Vec::new();
         for r in &self.rows {
             let Some(id) = self.phase_row(&r.slug) else {
                 continue;
             };
+            // The holder was found by the number its item was filed with, which its line may have left.
+            let by = self.holder.get(&r.slug);
+            let at = by
+                .and_then(|by| items.iter().find(|it| &it.slug == by))
+                .map(|it| item_at(&self.list, &self.planf, it));
             for n in r.phases.split_whitespace() {
+                if at.as_ref().is_some_and(|at| !at.iter().any(|p| p == n)) {
+                    continue;
+                }
                 let line = self
                     .list
                     .iter()
@@ -129,6 +139,15 @@ fn filed(planf: &str, rows: &[PhaseRow], items: &[Item]) -> Result<Vec<Mark>, St
         .iter()
         .map(|r| (r.id.as_str(), row_at(&list, r)))
         .collect();
+    let held: Vec<(String, Vec<String>)> = items
+        .iter()
+        .filter(|it| !it.replay() && it.names_plan(planf))
+        .filter_map(|it| {
+            let row = hold::item_row(&it.file);
+            let id = row.rsplit(':').next().filter(|id| !id.is_empty())?;
+            Some((id.to_string(), item_at(&list, planf, it)))
+        })
+        .collect();
     let mut out = Vec::new();
     for (p, line) in list.iter().zip(&lines) {
         if p.state != "open" || line.at("row").truthy() {
@@ -139,16 +158,10 @@ fn filed(planf: &str, rows: &[PhaseRow], items: &[Item]) -> Result<Vec<Mark>, St
             .iter()
             .filter(|(_, at)| word_in(at, &n))
             .map(|(id, _)| id.to_string());
-        let of_items = items
+        let of_items = held
             .iter()
-            .filter(|it| !it.replay() && it.names_plan(planf) && it.holds_phase(planf, &n))
-            .filter_map(|it| {
-                hold::item_row(&it.file)
-                    .rsplit(':')
-                    .next()
-                    .map(String::from)
-            })
-            .filter(|id| !id.is_empty());
+            .filter(|(_, at)| at.contains(&n))
+            .map(|(id, _)| id.clone());
         let ids: BTreeSet<String> = of_rows.chain(of_items).collect();
         match ids.len() {
             0 => {}
@@ -174,6 +187,32 @@ fn row_at(list: &[plan::Phase], r: &PhaseRow) -> String {
             plan::titled_at(list, t).unwrap_or_default()
         }
         _ => r.phases.clone(),
+    }
+}
+
+/// The phases an item holds as the plan is numbered now: where its `phase_keys:`, or the titles of its
+/// brief, sit. A key or title the plan lost holds none; an item with neither holds the numbers it names.
+fn item_at(list: &[plan::Phase], planf: &str, it: &Item) -> Vec<String> {
+    let placed = if it.plan.is_empty() {
+        owners::task_plan_phases(&it.task)
+            .iter()
+            .filter(|(p, _)| base(p) == base(planf))
+            .find_map(|(p, was)| planscan::titled_phases(&it.task, p, Some(list), was))
+    } else {
+        let keys = store::field(Path::new(&it.file), "phase_keys");
+        planscan::keyed_phases(&keys, Some(list), &it.phases)
+    };
+    match placed {
+        Some(ps) => ps
+            .into_iter()
+            .filter(|(_, kept)| !kept)
+            .map(|(n, _)| n)
+            .collect(),
+        None => list
+            .iter()
+            .map(|p| p.n.text())
+            .filter(|n| it.holds_phase(planf, n))
+            .collect(),
     }
 }
 
@@ -221,6 +260,37 @@ mod tests {
         assert_eq!(filed(&f, &two, &[]).unwrap(), []);
         assert!(filed("/no/such/plan.md", &two, &[]).is_err());
         fs::remove_file(&f).unwrap();
+    }
+
+    #[test]
+    fn filed_places_an_item_by_its_keys_or_its_briefs_titles_not_its_old_number() {
+        let f = plan("item");
+        let bare = "## Phases\n\n- [ ] port the reader\n- [ ] port the writer\n";
+        fs::write(&f, bare).unwrap();
+        let q = std::env::temp_dir().join(format!("planstamp-item-{}.q", std::process::id()));
+        let got = |head: &str, task: &str| -> Vec<(String, String)> {
+            let text = format!("slug: s\nrow: level:ab-2\n{head}---\n{task}\n");
+            fs::write(&q, &text).unwrap();
+            let mut it = Item::parse("running", &text).unwrap();
+            it.file = q.display().to_string();
+            let ms = filed(&f, &[], &[it]).unwrap();
+            ms.into_iter().map(|m| (m.n, m.id)).collect()
+        };
+        let on = |n: &str| vec![(n.to_string(), "ab-2".to_string())];
+        // filed as phase 1; the plan gained a line above it, so it is phase 2 now
+        let head = format!("plan: {f}\nphases: 1\n");
+        let keyed = |k: &str| format!("{head}phase_keys: [\"{k}\"]\n");
+        assert_eq!(got(&keyed("port the writer"), "x"), on("2"));
+        assert_eq!(got(&keyed("a line the plan lost"), "x"), []);
+        let brief = |t: &str| {
+            format!("Phase 1 of the plan {f}: {t}. Read the plan whole, then do ONLY this phase.")
+        };
+        assert_eq!(got("", &brief("port the writer")), on("2"));
+        assert_eq!(got("", &brief("a line the plan lost")), []);
+        // NEGATIVE CONTROL: with no keys, only its number says which phase it holds
+        assert_eq!(got(&head, "x"), on("1"));
+        fs::remove_file(&f).unwrap();
+        fs::remove_file(&q).unwrap();
     }
 
     #[test]

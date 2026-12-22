@@ -23,11 +23,15 @@ const ROW_MARK: &str = "<!-- row:";
 const MARK_END: &str = " -->";
 
 /// A phase line's text around its row mark, and the mark's id: `(before, id, after)`, the spaces
-/// before the mark in neither part. A landed tick writes its proof after the mark.
+/// before the mark in neither part. A landed tick writes its proof after the mark. The last mark on
+/// the line is the one; a mark in a code span is words about marks. merge-plan.awk's `mark` reads it so.
 fn row_mark(l: &str) -> Option<(&str, &str, &str)> {
-    let (before, rest) = l.split_once(ROW_MARK)?;
-    let (id, after) = rest.split_once(MARK_END)?;
-    is_epic_id(id).then(|| (before.trim_end_matches(' '), id, after))
+    l.rmatch_indices(ROW_MARK).find_map(|(i, _)| {
+        let before = &l[..i];
+        let (id, after) = l[i + ROW_MARK.len()..].split_once(MARK_END)?;
+        let quoted = before.matches('`').count() % 2 == 1 && after.contains('`');
+        (is_epic_id(id) && !quoted).then(|| (before.trim_end_matches(' '), id, after))
+    })
 }
 
 /// The file's text, or nothing for a path that is not a file. Bytes that are not UTF-8 read as
@@ -856,6 +860,29 @@ mod tests {
         // a line reworded since it was listed, and an id that is not one
         assert_eq!(marked(t, &[mark("1", "P1 z", "ab-1")]), None);
         assert_eq!(marked(t, &[mark("2", "P2 b", "x --> y")]), None);
+    }
+
+    #[test]
+    fn a_line_whose_words_name_a_mark_keeps_them_and_gains_one_mark() {
+        let word = "- [ ] P1 end each line in `<!-- row:ab-7 -->`, or `<!-- row:<id> -->`";
+        let id_of = |l: &str| row_mark(l).map(|(_, id, _)| id.to_string());
+        assert_eq!(id_of(word), None);
+        let t = format!("## Phases\n\n{word}\n");
+        let name = phase_list_text(&t)[0]
+            .at("name")
+            .as_str()
+            .unwrap()
+            .to_string();
+        let ms = [mark("1", &name, "ab-1")];
+        let new = marked(&t, &ms).unwrap();
+        assert_eq!(new, format!("## Phases\n\n{word} <!-- row:ab-1 -->\n"));
+        assert_eq!(marked(&new, &ms), None);
+        assert_eq!(follow_text(&new, "ab-7", "ab-8"), None);
+        // a stray backtick opens no span
+        assert_eq!(
+            id_of("- [ ] P1 a ` b <!-- row:ab-2 -->").as_deref(),
+            Some("ab-2")
+        );
     }
 
     #[test]

@@ -162,7 +162,7 @@ fn list_of<'a>(lists: &'a mut Lists, canon: &str) -> Option<&'a [plan::Phase]> {
 /// finds no line, or two, keeps the number it was filed with, as phases-resolve keeps `phases:`, marked
 /// kept (true). None when the item has no keys, they are not a list of strings, or the plan cannot be
 /// read: its `phases:` numbers stand.
-fn keyed_phases(
+pub(super) fn keyed_phases(
     keys: &str,
     list: Option<&[plan::Phase]>,
     filed: &str,
@@ -187,7 +187,7 @@ fn keyed_phases(
 /// [`keyed_phases`] for a promoted row's item, which has no keys: the brief add --plan wrote for it
 /// carries its phase titles. One title on another line now lands that line, and titles the plan lost
 /// keep the numbers they were filed with, marked kept. None for a brief worded by hand.
-fn titled_phases(
+pub(super) fn titled_phases(
     task: &str,
     path: &str,
     list: Option<&[plan::Phase]>,

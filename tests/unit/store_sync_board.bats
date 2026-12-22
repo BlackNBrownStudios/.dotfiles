@@ -423,6 +423,26 @@ STUB
   grep -q "renumber: plan kblab-front follows its row agent-runtime:ar-6819 to ar-6820" "$SANDBOX/home-b/.local/state/notes-sync/sync.log"
 }
 
+@test "a renumbered phase row's plan follows under an upper-case name, and a brief whose path names no plan file fails no follow" {
+  sync_on b >/dev/null
+  mkdir -p "$SANDBOX/bin"
+  printf '#!/usr/bin/env bash\n:\n' > "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-queue"
+  local plans="$SANDBOX/home-b/.agent/plans" log="$SANDBOX/home-b/.local/state/notes-sync/sync.log"
+  mkdir -p "$plans/_live"
+  printf '# wp\n\n## Phases\n\n- [ ] P2 two <!-- row:ar-6819 -->\n' > "$plans/_live/WP1.md"
+  add_rows a $BOARD '- [ ] fix(telemetry): rollover <!-- id:ar-6819 -->' '- [ ] fix(telemetry): lag <!-- id:ar-6820 -->'
+  add_rows b $BOARD '- [ ] feat(views): two (P2) <!-- id:ar-6819 -->' '  - Phase 2 of the plan /x/.agent/plans/_live/WP1.md: two.' '- [ ] docs(views): three <!-- id:ar-6820 -->' '  - Phase 3 of the plan <path>.md: three.'
+  sync_on a >/dev/null
+  run sync_on b
+  assert_success
+  run cat "$plans/_live/WP1.md"
+  assert_line -- "- [ ] P2 two <!-- row:ar-6821 -->"
+  run cat "$log"
+  assert_output --partial "renumber: plan WP1 follows its row agent-runtime:ar-6819 to ar-6821"
+  refute_output --partial "the rewrite failed"
+}
+
 # seed <path> <content>: one file both hosts start from, committed on a and pulled on b.
 seed() {
   mkdir -p "$(dirname "$SANDBOX/a/$1")" && printf '%b' "$2" > "$SANDBOX/a/$1"
