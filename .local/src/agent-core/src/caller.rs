@@ -214,6 +214,89 @@ fn item_origin(queue_dir: &Path, slug: &str) -> String {
     String::new()
 }
 
+/// What the walk up from the caller saw.
+#[derive(Default)]
+struct Walk {
+    /// The nearest agent: its pid and its CLI's name.
+    agent: Option<(u32, &'static str)>,
+    /// The fleet tool nearest the caller, below any agent.
+    tool: Option<(&'static str, Kind)>,
+    /// It reached the root of the mount's process tree.
+    at_root: bool,
+    /// The mount is the host's: a proc mount shows no process of a namespace above its own, so one
+    /// process of the host's namespace proves it. The link of another user's process is unreadable.
+    on_host: bool,
+}
+
+/// Walks from `start` to the nearest agent, else to the root.
+fn walk(proc_root: &Path, start: u32, host_ns: &str) -> Walk {
+    let mut w = Walk::default();
+    let mut pid = start;
+    for _ in 0..MAX_HOPS {
+        let Some((comm, ppid)) = stat_of(proc_root, pid) else {
+            break;
+        };
+        let argv = argv_of(proc_root, pid);
+        w.agent = agent_of(&comm, &argv).map(|name| (pid, name));
+        if w.agent.is_some() {
+            break;
+        }
+        w.on_host |= pid_ns_of(proc_root, pid).is_some_and(|ns| ns == host_ns);
+        // A script runs as `bash /path/tool args`, a binary as `/path/tool args`.
+        w.tool = w.tool.or_else(|| {
+            let mut named = argv.iter().take(2).map(|a| base(a));
+            named.find_map(|n| TOOLS.iter().find(|(t, _)| *t == n).copied())
+        });
+        w.at_root = ppid <= 1;
+        if w.at_root {
+            break;
+        }
+        pid = ppid;
+    }
+    w
+}
+
+/// The kind an agent ancestor `pid` (the CLI `name`) makes the caller, its item, session and origin
+/// read into `c`.
+fn agent_kind(c: &mut Caller, proc_root: &Path, (pid, name): (u32, &str), home: &Path) -> Kind {
+    c.claude = true;
+    c.item = env_of(proc_root, pid, "AGENT_QUEUE_ITEM");
+    // Claude exports its session id to the tools it runs, not to itself: its own record,
+    // `<config dir>/sessions/<pid>.json`, names it and how it was started.
+    let rec = if name == "claude" {
+        session_record(proc_root, pid, home)
+    } else {
+        serde_json::Value::Null
+    };
+    let env_or_record = |var: &str, key: &str| {
+        Some(env_of(proc_root, pid, var))
+            .filter(|s| !s.is_empty())
+            .or_else(|| rec.get(key).and_then(|v| v.as_str()).map(str::to_string))
+            .unwrap_or_default()
+    };
+    c.session = env_or_record("CLAUDE_CODE_SESSION_ID", "sessionId");
+    let entry = env_or_record("CLAUDE_CODE_ENTRYPOINT", "entrypoint");
+    c.headless = name != "claude" || entry.starts_with("sdk-");
+    if fs::read(proc_root.join(pid.to_string()).join("environ")).is_err() {
+        // A user namespace hides it (`bwrap` with the host's `/proc`), so a missing item proves
+        // nothing.
+        return Kind::Unknown;
+    }
+    if c.item.is_empty() {
+        return if c.headless {
+            Kind::Machine
+        } else {
+            Kind::Human
+        };
+    }
+    c.origin = item_origin(&crate::store::under(home, "queue"), &c.item);
+    if !c.headless && matches!(c.origin.as_str(), "hand" | "resume") {
+        Kind::Human
+    } else {
+        Kind::Session
+    }
+}
+
 /// The caller that started process `start` (normally this process), read from `proc_root`. `host_ns`
 /// is the PID namespace in which a walk to the root has seen every ancestor ([`HOST_PID_NS`]).
 pub fn derive(
@@ -223,7 +306,6 @@ pub fn derive(
     human_units: &[&str],
     host_ns: &str,
 ) -> Caller {
-    let queue_dir = crate::store::under(home, "queue");
     let mut c = Caller {
         kind: Kind::Unknown,
         item: String::new(),
@@ -241,104 +323,25 @@ pub fn derive(
         return c;
     }
     c.unit = service_unit(&cgroup);
-    let mut tool_kind: Option<Kind> = None;
-    let mut agent = None;
-    // A proc mount shows no process of a namespace above its own, so one process on the walk in the
-    // host's namespace proves the mount is the host's. Most links of another user's are unreadable.
-    let mut on_host = false;
-    let mut at_root = false;
-    let mut pid = start;
-    for _ in 0..MAX_HOPS {
-        let Some((comm, ppid)) = stat_of(proc_root, pid) else {
-            break;
-        };
-        let argv = argv_of(proc_root, pid);
-        if let Some(name) = agent_of(&comm, &argv) {
-            agent = Some((pid, name));
-            break;
-        }
-        on_host = on_host || pid_ns_of(proc_root, pid).is_some_and(|ns| ns == host_ns);
-        if c.tool.is_empty() {
-            // A script runs as `bash /path/tool args`, a binary as `/path/tool args`.
-            let named = argv.iter().take(2).map(|a| base(a));
-            for n in named {
-                if let Some((name, k)) = TOOLS.iter().find(|(t, _)| *t == n) {
-                    c.tool = (*name).to_string();
-                    tool_kind = Some(*k);
-                    break;
-                }
-            }
-        }
-        if ppid <= 1 {
-            at_root = true;
-            break;
-        }
-        pid = ppid;
-    }
+    let w = walk(proc_root, start, host_ns);
+    c.tool = w.tool.map_or("", |(name, _)| name).to_string();
     // A unit its namespace's PID 1 is not part of was started in there, so nothing of it is hidden; a
     // sandbox's PID 1 shares the unit of the agent that started it.
     let unit_in_view = || {
-        !c.unit.is_empty() && cgroup_of(proc_root, 1).is_some_and(|cg| service_unit(&cg) != c.unit)
+        !c.unit.is_empty() && cgroup_of(proc_root, 1).is_some_and(|g| service_unit(&g) != c.unit)
     };
-    let saw_all = at_root && (on_host || unit_in_view());
+    let saw_all = w.at_root && (w.on_host || unit_in_view());
     let human_unit = human_units.iter().any(|u| *u == c.unit);
-    let mut kind = match agent {
-        Some((cp, name)) => {
-            c.claude = true;
-            c.item = env_of(proc_root, cp, "AGENT_QUEUE_ITEM");
-            // Claude exports its session id to the tools it runs, not to itself: its own record,
-            // `<config dir>/sessions/<pid>.json`, names it and how it was started.
-            let rec = if name == "claude" {
-                session_record(proc_root, cp, home)
-            } else {
-                serde_json::Value::Null
-            };
-            c.session = Some(env_of(proc_root, cp, "CLAUDE_CODE_SESSION_ID"))
-                .filter(|s| !s.is_empty())
-                .or_else(|| {
-                    rec.get("sessionId")
-                        .and_then(|v| v.as_str())
-                        .map(str::to_string)
-                })
-                .unwrap_or_default();
-            let entry = Some(env_of(proc_root, cp, "CLAUDE_CODE_ENTRYPOINT"))
-                .filter(|s| !s.is_empty())
-                .or_else(|| {
-                    rec.get("entrypoint")
-                        .and_then(|v| v.as_str())
-                        .map(str::to_string)
-                })
-                .unwrap_or_default();
-            c.headless = name != "claude" || entry.starts_with("sdk-");
-            if fs::read(proc_root.join(cp.to_string()).join("environ")).is_err() {
-                // A user namespace hides it (`bwrap` with the host's `/proc`), so a missing item
-                // proves nothing.
-                Kind::Unknown
-            } else if c.item.is_empty() {
-                if c.headless {
-                    Kind::Machine
-                } else {
-                    Kind::Human
-                }
-            } else {
-                c.origin = item_origin(&queue_dir, &c.item);
-                if !c.headless && matches!(c.origin.as_str(), "hand" | "resume") {
-                    Kind::Human
-                } else {
-                    Kind::Session
-                }
-            }
-        }
+    let kind = match w.agent {
+        Some(a) => agent_kind(&mut c, proc_root, a, home),
         None if !saw_all => Kind::Unknown,
         None if !c.unit.is_empty() && !human_unit => Kind::Machine,
         None => Kind::Human,
     };
-    if let Some(t) = tool_kind {
-        if matches!(kind, Kind::Machine | Kind::Session) {
-            kind = t;
-        }
-    }
-    c.kind = kind;
+    c.kind = match w.tool {
+        Some((_, t)) if matches!(kind, Kind::Machine | Kind::Session) => t,
+        _ => kind,
+    };
     c
 }
 
