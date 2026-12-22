@@ -314,6 +314,60 @@ pull_read() { WORKER_RECORD_DIR="$1" run "$REPO_ROOT/.local/bin/fleet-dispatch" 
 }
 
 
+# 2026-12-21 (ar-11170): hp-victus closed can-we-right P256 ok at 14:09 with #6705 while its store sat in a merge conflict,
+# and razer-laptop's reap, its own store level with origin, failed the item at 14:17.
+@test "reap never fails an item its worker closed ok while that worker's store cannot reach origin, and the ok close stands (ar-11170)" {
+  blocked_worker "done" "pr=o/game#12" "merged=abc123"
+  run cmd_reap
+  assert_success
+  refute_output --partial 'failed queue item fix-crash'
+  [ -n "$(qitem running fix-crash)" ] || fail "settled an item its worker's store holds closed"
+  run cmd_reap
+  assert_equal "$(grep -c "queue item fix-crash left for a later pass: razer-laptop's store reads it done with PR o/game#12" "$FLEET_DISPATCH_JOURNAL")" 1
+  # The conflict is resolved: the worker's sync pushes, and this store takes the close from origin.
+  rm "$NOTES_FIXTURE/worker-stuck"; : > "$NOTES_FIXTURE/origin-close"
+  run cmd_reap
+  assert_success
+  f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)
+  assert_equal "$(qfield "$f" status)" ok
+  assert_equal "$(qfield "$f" pr)" 'o/game#12'
+}
+
+
+@test "reap leaves an item its worker parked in review on a PR this store has not seen (ar-11170)" {
+  blocked_worker review "pr=o/game#12"
+  run cmd_reap
+  assert_success
+  [ -n "$(qitem running fix-crash)" ] || fail "settled an item its worker's store holds in review"
+  grep -q "razer-laptop's store reads it review with PR o/game#12" "$FLEET_DISPATCH_JOURNAL" || fail 'no log line names the PR'
+}
+
+
+@test "reap leaves a worker's running item while that worker's store cannot reach origin, and fails it once it can (ar-11170)" {
+  blocked_worker running
+  run cmd_reap
+  assert_success
+  [ -n "$(qitem running fix-crash)" ] || fail "settled an item whose worker cannot push"
+  grep -q "razer-laptop's store has not reached origin.*merge conflict" "$FLEET_DISPATCH_JOURNAL" || fail 'no log line says why'
+  # Negative control: the same item, its worker's store current and still reading it running, is a run that never closed it.
+  rm "$NOTES_FIXTURE/worker-stuck"
+  run cmd_reap
+  assert_output --partial 'failed queue item fix-crash'
+  [ ! -e "$FLEET_DISPATCH_DIR/host-ahead/fix-crash" ] || fail "the mark outlived the wait"
+}
+
+
+@test "reap leaves a worker's item when the worker does not say what its store holds (ar-11170)" {
+  blocked_worker running
+  rm "$NOTES_FIXTURE/worker-stuck"
+  rm "$(ls "$WORKER_QUEUE"/running/*-fix-crash.md)"
+  run cmd_reap
+  assert_success
+  [ -n "$(qitem running fix-crash)" ] || fail "settled an item its worker said nothing about"
+  grep -q 'razer-laptop did not say what its store holds' "$FLEET_DISPATCH_JOURNAL" || fail 'no log line says why'
+}
+
+
 # ar-4452: ar-4025 started at once, was requeued after a partial landing, then waited on load behind agent items.
 @test "reap: a requeued item of the human's goes back through agent-queue start" {
   pr_item MERGED
