@@ -1013,10 +1013,13 @@ reopen_part_row
 # The boxes this PR ticks, each by the one writer, `agent-queue plan-tick`. The PR is merged, so a box that cannot be
 # ticked is a line, never a failed landing.
 if [ -n "$plan" ]; then
-  if agent-queue plan-tick "$plan" "$pr_ref" --phase "$phase"; then
-    { [ -z "$stub" ] || agent-queue plan-tick "$stub" "$pr_ref" --phase "$phase" || echo "plan: could not tick the stub $stub"; }; echo "plan: ticked \"$phase\""; close_plan_rows
-  else echo "plan: no open line of $plan matches \"- [ ] $phase\" (a P<N> label by its number): tick it by hand"
-  fi
+  rc=0
+  agent-queue plan-tick "$plan" "$pr_ref" --phase "$phase" || rc=$?
+  case $rc in
+    0) { [ -z "$stub" ] || agent-queue plan-tick "$stub" "$pr_ref" --phase "$phase" || echo "plan: could not tick the stub $stub"; }; echo "plan: ticked \"$phase\""; close_plan_rows ;;
+    3 | 4) echo "plan: no open line of $plan matches \"- [ ] $phase\" (a P<N> label by its number): tick it by hand" ;;
+    *) echo "plan: could not tick \"$phase\" in $plan: agent-queue plan-tick $(printf '%q ' "$plan" "$pr_ref" --phase "$phase")" ;;
+  esac
 fi
 # Then each phase landed_phases found, and its plan's rows when that was its last one. One the item's close ticked with
 # this PR answers 0 too, so a row the close could not close is said here; one ticked otherwise (3) is left.

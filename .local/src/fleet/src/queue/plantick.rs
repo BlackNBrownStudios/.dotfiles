@@ -46,21 +46,26 @@ fn tick_one(l: &Landed) -> io::Result<bool> {
         "-" => format!("no PR: item {}", l.slug),
         refs => refs.split_whitespace().collect::<Vec<_>>().join(", "),
     };
-    rewrite(&l.plan, |text| {
-        let new = plans::ticked(text, l.n, &proof);
-        (new.is_some(), new)
+    rewrite(&l.plan, &proof, |text| {
+        let row = plans::open_row(text, l.n);
+        (row.is_some(), row)
     })
 }
 
-/// Runs `edit` on the plan's text under its lock, and writes the text it returns.
-fn rewrite<T>(plan: &str, edit: impl FnOnce(&str) -> (T, Option<String>)) -> io::Result<T> {
+/// Runs `pick` on the plan's text under its lock, and ticks the line it returns with `proof`.
+fn rewrite<T>(
+    plan: &str,
+    proof: &str,
+    pick: impl FnOnce(&str) -> (T, Option<usize>),
+) -> io::Result<T> {
     let Some(_held) = flock_within(fs::File::open(plan)?, Mode::Exclusive, LOCK_S)? else {
         return Err(io::Error::other("its lock is busy"));
     };
-    let (out, new) = edit(&fs::read_to_string(plan)?);
+    let text = fs::read(plan)?;
+    let (out, row) = pick(&String::from_utf8_lossy(&text));
     // Written in place: a renamed copy would leave the next writer's lock on the old inode.
-    if let Some(new) = new {
-        fs::write(plan, new)?;
+    if let Some(row) = row {
+        fs::write(plan, plans::ticked(&text, row, proof))?;
     }
     Ok(out)
 }
@@ -68,8 +73,8 @@ fn rewrite<T>(plan: &str, edit: impl FnOnce(&str) -> (T, Option<String>)) -> io:
 /// What `plan-tick` found for the box it was asked for.
 #[derive(Debug, PartialEq)]
 enum Found {
-    /// One open box: the text with it ticked.
-    Open(String),
+    /// One open box: its line.
+    Open(usize),
     /// Ticked with this PR already.
     Ours,
     /// Its one line is ticked otherwise, or deferred.
@@ -84,9 +89,7 @@ fn find(text: &str, pick: &Pick, proof: &str) -> Found {
     let lines = plans::picked(text, pick);
     let open: Vec<usize> = lines.iter().filter(|l| l.1 == b' ').map(|l| l.0).collect();
     match &open[..] {
-        [row] if matches!(pick, Pick::Named(_)) || lines.len() == 1 => {
-            return Found::Open(plans::tick_line(text, *row, proof))
-        }
+        [row] if matches!(pick, Pick::Named(_)) || lines.len() == 1 => return Found::Open(*row),
         [] => {}
         _ => return Found::Unnamed(open.len()),
     }
@@ -145,13 +148,13 @@ pub fn plan_tick(args: &[String]) -> i32 {
 
 fn answer(plan: &str, proof: &str, pick: &Pick, dry: bool) -> i32 {
     let found = if Path::new(plan).is_file() {
-        rewrite(plan, |text| {
+        rewrite(plan, proof, |text| {
             let found = find(text, pick, proof);
-            let new = match &found {
-                Found::Open(new) if !dry => Some(new.clone()),
+            let row = match found {
+                Found::Open(row) if !dry => Some(row),
                 _ => None,
             };
-            (found, new)
+            (found, row)
         })
     } else {
         Ok(Found::Unnamed(0))
@@ -163,7 +166,9 @@ fn answer(plan: &str, proof: &str, pick: &Pick, dry: bool) -> i32 {
         Err(e) => return die(format!("plan-tick: {plan}: {e}")),
     };
     if let (true, Pick::Named(words)) = (dry, pick) {
-        eprintln!("{open} unchecked lines start with \"- [ ] {words}\", need exactly 1");
+        eprintln!(
+            "{open} unchecked lines start with \"- [ ] {words}\" under ## Phases, need exactly 1"
+        );
     }
     rc
 }
@@ -174,20 +179,13 @@ mod tests {
 
     const PLAN: &str = "## Phases\n- [x] P1 a (o/r#4)\n- [ ] P2 b\n- [ ] c\n- [ ] c too\n- [-] d\n";
 
-    fn open_with(from: &str, to: &str) -> Found {
-        Found::Open(PLAN.replacen(from, to, 1))
-    }
-
     #[test]
     fn a_box_is_named_by_its_words_its_label_or_its_number() {
-        let p2 = || open_with("- [ ] P2 b", "- [x] P2 b (o/r#42)");
-        assert_eq!(find(PLAN, &Pick::Named("P2 b"), "o/r#42"), p2());
-        assert_eq!(find(PLAN, &Pick::Named("p2 reworded"), "o/r#42"), p2());
-        assert_eq!(find(PLAN, &Pick::Number(2), "o/r#42"), p2());
-        assert_eq!(
-            find(PLAN, &Pick::Named("c too"), "#42"),
-            open_with("- [ ] c too", "- [x] c too (#42)")
-        );
+        let p2 = Found::Open(2);
+        assert_eq!(find(PLAN, &Pick::Named("P2 b"), "o/r#42"), p2);
+        assert_eq!(find(PLAN, &Pick::Named("p2 reworded"), "o/r#42"), p2);
+        assert_eq!(find(PLAN, &Pick::Number(2), "o/r#42"), p2);
+        assert_eq!(find(PLAN, &Pick::Named("c too"), "#42"), Found::Open(4));
         assert_eq!(find(PLAN, &Pick::Named("c"), "#42"), Found::Unnamed(2));
         assert_eq!(find(PLAN, &Pick::Named("gone"), "#42"), Found::Unnamed(0));
         assert_eq!(find(PLAN, &Pick::Number(9), "#42"), Found::Unnamed(0));

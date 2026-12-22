@@ -226,19 +226,20 @@ pub fn picked<'a>(text: &'a str, pick: &Pick) -> Vec<(usize, u8, &'a str)> {
     }
 }
 
-/// `text` with the box on line `row` (from `picked`) ticked and `(proof)` after its line.
-pub fn tick_line(text: &str, row: usize, proof: &str) -> String {
-    let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
-    lines[row].replace_range(3..4, "x");
-    lines[row].push_str(&format!(" ({proof})"));
-    lines.join("\n")
+/// `text` with the box on line `row` (from `picked` or `open_row`) ticked and `(proof)` after its
+/// line. Bytes, so a plan keeps one that is not UTF-8; its lossy read has the same lines.
+pub fn ticked(text: &[u8], row: usize, proof: &str) -> Vec<u8> {
+    let mut lines: Vec<Vec<u8>> = text.split(|&b| b == b'\n').map(<[u8]>::to_vec).collect();
+    lines[row][3] = b'x';
+    lines[row].extend_from_slice(format!(" ({proof})").as_bytes());
+    lines.join(&b'\n')
 }
 
-/// `text` with the open phase numbered `n` ticked and `(proof)` after its line; none when no line, or
-/// two, carry that number, the one that does is not open, or the plan is superseded.
-pub fn ticked(text: &str, n: u64, proof: &str) -> Option<String> {
+/// The line of the open phase numbered `n`; none when no line, or two, carry that number, the one
+/// that does is not open, or the plan is superseded.
+pub fn open_row(text: &str, n: u64) -> Option<usize> {
     match picked(text, &Pick::Number(n))[..] {
-        [(row, b' ', _)] if !superseded_text(text) => Some(tick_line(text, row, proof)),
+        [(row, b' ', _)] if !superseded_text(text) => Some(row),
         _ => None,
     }
 }
@@ -1067,20 +1068,26 @@ mod tests {
     }
 
     #[test]
-    fn ticked_marks_the_one_open_line_with_that_number() {
+    fn open_row_finds_the_one_open_line_with_that_number() {
         let plan =
             "# t\n\n## Phases\n- [x] P1 a (#3)\n- [ ] P2 b\n* [ ] c\n\n## Notes\n- [ ] P2 b\n";
-        assert_eq!(
-            ticked(plan, 2, "#12").unwrap(),
-            plan.replacen("- [ ] P2 b\n*", "- [x] P2 b (#12)\n*", 1)
-        );
-        assert!(ticked(plan, 3, "#12").unwrap().contains("* [x] c (#12)\n"));
-        assert_eq!(ticked(plan, 1, "#12"), None, "a ticked box");
-        assert_eq!(ticked(plan, 9, "#12"), None, "no such phase");
+        assert_eq!(open_row(plan, 2), Some(4));
+        assert_eq!(open_row(plan, 3), Some(5));
+        assert_eq!(open_row(plan, 1), None, "a ticked box");
+        assert_eq!(open_row(plan, 9), None, "no such phase");
         let twice = "## Phases\n- [ ] P1 a\n- [ ] P1 b\n";
-        assert_eq!(ticked(twice, 1, "#12"), None, "two lines carry P1");
+        assert_eq!(open_row(twice, 1), None, "two lines carry P1");
         let old = "# t\n\nSuperseded by x\n\n## Phases\n- [ ] a\n";
-        assert_eq!(ticked(old, 1, "#12"), None, "a superseded plan");
+        assert_eq!(open_row(old, 1), None, "a superseded plan");
+    }
+
+    #[test]
+    fn ticked_changes_its_line_alone_and_keeps_bytes_that_are_not_utf8() {
+        let plan = b"caf\xe9\n## Phases\n* [ ] c\n- [ ] d\n";
+        assert_eq!(
+            ticked(plan, 2, "#12"),
+            b"caf\xe9\n## Phases\n* [x] c (#12)\n- [ ] d\n"
+        );
     }
 
     #[test]
