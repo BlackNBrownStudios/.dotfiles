@@ -9,14 +9,18 @@ runs_on() {
     END { if (job) print job, (r == "" ? "-" : r) }' "$1"
 }
 
-# rust_runner <wf>: the runs-on the rust job must carry, the &pool choice with its 4-core set's
-# variable after the pool's (ar-9048) when the registry holds its job container's image, else on the
-# pool, which can load it (ar-11381); empty when the &pool expression has no pool variable to extend
+# rust_runner <wf>: the runs-on the rust job must carry: the image job's rust-pod (its 4-core set,
+# saved beside its container's image, ar-11381), else the &pool choice, on the pool while that set's
+# variable is set, which loads the image, and hosted with it unset (ar-9048); empty when the &pool
+# expression has no pool variable to extend
 rust_runner() {
-  local pool set="vars.LINUX_RUNNER_RUST && (needs.image.outputs.full-image != '' && vars.LINUX_RUNNER_RUST || vars.LINUX_RUNNER_LIGHT)"
+  local pool pre='${{ fromJSON(' post=') }}' fallback
   pool=$(sed -nE '/^    runs-on: &pool /{s///p;q}' "$1")
-  set=${pool/"&& vars.LINUX_RUNNER_LIGHT ||"/"&& vars.LINUX_RUNNER_LIGHT && $set ||"}
-  [ "$set" = "$pool" ] || printf '%s\n' "$set"
+  pool=${pool#"$pre"}
+  pool=${pool%"$post"}
+  fallback=${pool/"&& vars.LINUX_RUNNER_LIGHT ||"/"&& vars.LINUX_RUNNER_LIGHT && vars.LINUX_RUNNER_RUST && vars.LINUX_RUNNER_LIGHT ||"}
+  [ "$fallback" = "$pool" ] ||
+    printf '%s\n' "${pre}needs.image.outputs.rust-pod != '' && needs.image.outputs.rust-pod || ($fallback)$post"
 }
 
 # off_pool <wf>: jobs whose runner is not the pool or job-pod anchor, one a line (a literal label, a

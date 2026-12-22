@@ -251,7 +251,8 @@ fi
 # the pull request's title rule 16 reads,
 # FN_TRACE=1 the sweep run's function trace (tests/run-bats.sh).
 # UI_FILES is the ui files tests.yml's picks job picked, relative to tests/ (tests/Makefile test-ui-inner).
-# No path goes through: the checkout is /work in here, so a path is passed as /work/...
+# No path goes through: the checkout is /work in here and elsewhere in a CI job container, so a path
+# is passed relative to the checkout's root.
 # Each goes by name alone, so docker reads the value from this environment and a token never
 # sits in the docker command line.
 for v in BATS_FLAGS CI CI_CPU_MILLI FN_TRACE JUNIT RUST_JOBS CARGO_BUILD_JOBS LINT_DEADLINE LINT_PR_TITLE SHARD_DEADLINE TILECAST_READ_TOKEN UI_FILES "${CARGO_CI_VARS[@]}"; do
