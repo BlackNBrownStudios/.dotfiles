@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# build-run <command> [args...] - run one build the way this host's own builds run: in the host's one
+# build slot, once the user slice has room, capped at that room, nice and as the OOM killer's first pick.
+#
+# For a cargo or rustc run started by hand or over ssh, which otherwise has no cap of its own: on
+# 2026-12-22 such runs filled hp-victus's 6 GiB slice and systemd-oomd killed two agent sessions.
+# remote-build-guard.py sends ssh builds here. The rules are build_run's, .local/lib/build-scope.sh.
+# Exits with the command's code; 75 or 76, with the reason on stderr, when the build never started.
+set -u
+# shellcheck source=../lib/build-scope.sh
+. "$(dirname "$(readlink -f "$0")")/../lib/build-scope.sh"
+
+[ $# -gt 0 ] || { echo "usage: build-run <command> [args...]" >&2; exit 2; }
+rc=0
+build_run '' '' "$@" || rc=$?
+case $rc in 75 | 76) echo "build-run: $(build_slot_why "$rc"), not run: $*" >&2 ;; esac
+exit "$rc"
