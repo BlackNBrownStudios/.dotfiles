@@ -1421,6 +1421,9 @@ reap_once() {
       # A peer host's item is closed by its session in that host's clone: read origin before reading it
       # as unclosed, or this failed close conflicts with the peer's ok (ar-4091).
       [ -z "$host" ] || stores_fresh queue || { logline "reaped $sess: queue item $slug left for the next pass: this store could not be brought up to origin"; continue; }
+      # A run on this machine (no host: item_sessions) can be OOM-killed too, and host_down reads workers only.
+      # razer-laptop held the lease and reap closed four of its own OOM-killed runs failed, stopped (ar-11264).
+      [ -n "$host" ] || [ "$state" = review ] || ! oom_killed "${FLEET_HOST:-}" "$slug" "$started" || lost=$FLEET_HOST
       reap_settle "$slug" "$server" "$sess" "$started" "${sess:-${sids##* }}" "$lost" "$host"
     fi
   done < <(reap_items)
