@@ -13,10 +13,7 @@ use crate::call::{front, Call};
 mod bash_fns;
 
 // The walk reads the verdicts through the dispatch conf, which only the fronts carry.
-#[cfg(feature = "front")]
 use super::candidates::OPS as WALK_OPS;
-#[cfg(not(feature = "front"))]
-const WALK_OPS: &super::op::Ops = &[];
 
 fn dispatch(c: &Call) -> Result<i32, String> {
     crate::links_rules::op(c)
@@ -45,6 +42,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         .or_else(|| route(c, super::locks::OPS))
         .or_else(|| route(c, super::status::OPS))
         .or_else(|| route(c, super::reads::OPS))
+        .or_else(|| route(c, super::record::OPS))
         .or_else(|| route(c, crate::dispatch::validate::OPS))
         .or_else(|| route(c, crate::dispatch::scope::OPS))
         .or_else(|| route(c, super::worker::OPS))

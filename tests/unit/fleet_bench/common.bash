@@ -10,6 +10,7 @@ setup() {
   export FLEET_BENCH_DIR="$HOME/.agent/bench"
   export AGENTCTL_STATE_DIR="$HOME/.local/state/agentctl"
   export BENCH_LIB_DIR="$REPO_ROOT/.local/lib"
+  export FLEET_TOOL_STUBS="$SANDBOX/bin"   # fleet-bench reads the queue in its own process: a stub of agent-queue answers there too
   export BENCH_SESSIONS_CMD=sessions-stub   # on PATH: the sandbox path has a space
   export BENCH_DEFAULT_PHASE_MIN=60
   export TRIAGE_ITEMS_CMD=true TRIAGE_WATCH_STATE="$SANDBOX/no-wc" TRIAGE_PROMOTE_CMD=false TRIAGE_ASK_CMD=false   # nor the real queue, watch state, dispatcher or asks for reds

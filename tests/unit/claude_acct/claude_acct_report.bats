@@ -56,7 +56,6 @@ load 'common'
   echo '{"oauthAccount":{"emailAddress":"m@x"}}' > "$HOME/.claude.json"
   echo '{"oauthAccount":{"emailAddress":"a@x"}}' > "$ALT/.claude.json"
   printf '#!/usr/bin/env bash\necho %s\n' "'{\"status\":\"success\",\"data\":{\"result\":[{\"metric\":{\"user_email\":\"m@x\"},\"value\":[0,\"600.4\"]}]}}'" > "$SANDBOX/bin/curl"
-  export CC_PROM_URL=http://prom.test
   run "$ACCT" status
   assert_success
   assert_line --regexp '^main +- +30% +50% +.*\$600 +0 +0\.83 +now +ok +claude +m@x$'
@@ -67,8 +66,7 @@ load 'common'
   export CLAUDE_ACCT_NOW=$NOW
   week main 30 84
   echo '{"oauthAccount":{"emailAddress":"m@x"}}' > "$HOME/.claude.json"
-  export CC_PROM_URL=http://prom.test   # the curl stub fails
-  run "$ACCT" status
+  run "$ACCT" status   # the curl stub fails
   assert_success
   assert_line --regexp '^main +- +30% +50% +.* - +0 +0\.83 +now +ok +claude +m@x$'
 }
@@ -539,11 +537,15 @@ load 'common'
 echo "$*" > "$HOME/curl.args"
 echo '{"status":"success","data":{"result":[{"metric":{"session_id":"s1"},"value":[0,"12.345"]},{"metric":{},"value":[0,"9"]}]}}'
 STUB
-  export CC_PROM_URL=http://prom.test
   run "$ACCT" cost
   assert_success
   assert_output '{"s1":12.35}'
   grep -q 'USD_total\[7d\]' "$HOME/curl.args"
+  # 5 seconds a read, not the reader's own 10, unless PROM_TIMEOUT says
+  grep -q -- '-m 5 ' "$HOME/curl.args"
+  PROM_TIMEOUT=2 run "$ACCT" cost
+  assert_success
+  grep -q -- '-m 2 ' "$HOME/curl.args"
   printf '#!/usr/bin/env bash\nexit 22\n' > "$SANDBOX/bin/curl"
   run "$ACCT" cost
   assert_failure 2

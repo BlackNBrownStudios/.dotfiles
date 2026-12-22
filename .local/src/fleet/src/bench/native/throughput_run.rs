@@ -44,7 +44,7 @@ pub fn throughput(args: &[String]) -> i32 {
             "--to" => &mut to,
             _ => return usage(),
         };
-        let Some(t) = io::throughput_epoch(value) else {
+        let Some(t) = io::time_arg(value) else {
             return 2;
         };
         *slot = Some(t);

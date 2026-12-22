@@ -60,10 +60,10 @@
 //!     on stdin `superseded-here -- SLUG CLONE PATHS HEAD_AT` (each exit 1 for no);
 //!   - the PR rows of a checkout's HEAD (gitfacts): `pr-of-head -- DIR BRANCH [HEAD UP]`, `pr-for-head -- DIR BRANCH
 //!     AHEAD [HEAD UP]` and `pr-holding-head -- DIR [HEAD]` (a PR-store row, nothing for none);
-//! - and the git facts that read no pass (gitfacts): `dirty-names -- K PATHS`, `merged-inpr --
+//! - and the git facts that read no pass (gitfacts): `dirty-names -- PATHS`, `merged-inpr --
 //!   STATE AHEAD BASED` (1 or 0).
 //! - The CI health reads (health): over run ledger rows on stdin `main-state --partial RE
-//!   --stale-hours H` and `pr-stuck --runs N --stale-hours H`; with every `PASS_FLAGS` flag plus
+//!   --stale-hours H` and `pr-stuck --stale-hours H`; with every `PASS_FLAGS` flag plus
 //!   `--edit-re RE`, `activity -- STATUS JOB DOING DIR BRANCH HEAD NOW`; and `phases-word -- PLAN
 //!   INPLAN DONE TOTAL`.
 //! - The tick reads (tick, board): `board-cells`, `json-rows`, `close-verdict`, `tick-log` (the ledger's flags, and the
@@ -132,11 +132,6 @@ fn between(c: &Call, lo: usize, hi: usize) -> Result<(), String> {
     }
 }
 
-fn names_of(c: &Call, word: &str) -> Result<usize, String> {
-    word.parse::<usize>()
-        .map_err(|_| format!("{}: {word:?} is not a whole number", c.op))
-}
-
 fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -181,12 +176,11 @@ fn dispatch(c: &Call) -> Result<i32, String> {
 /// The git facts a row reads (gitfacts): the ops over no pass, then those over a pass.
 fn gitfacts_op(c: &Call) -> Result<i32, String> {
     let w = |i: usize| c.words.get(i).map_or("", String::as_str);
-    let names = |i: usize| names_of(c, w(i));
     match c.op.as_str() {
         "dirty-names" => {
             only(c, &[])?;
-            exactly(c, 2)?;
-            emit(gitfacts::dirty_names(w(1), names(0)?));
+            exactly(c, 1)?;
+            emit(gitfacts::dirty_names(w(0)));
         }
         "merged-inpr" => {
             only(c, &[])?;
@@ -404,13 +398,10 @@ const PASS_FLAGS: &[&str] = &[
     "--train-branch",
     "--slot-label",
     "--queue-label",
-    "--urgent-label",
     "--ci-lib",
     "--map",
     "--panel-lib",
     "--ttl",
-    "--base-ttl",
-    "--idle-min",
     "--gated-re",
 ];
 
@@ -434,13 +425,10 @@ fn pass_with<'a>(c: &'a Call, extra: &[&str]) -> Result<Pass<'a>, String> {
         train_branch: need(c, "--train-branch")?,
         slot_label: need(c, "--slot-label")?,
         queue_label: need(c, "--queue-label")?,
-        urgent_label: need(c, "--urgent-label")?,
         ci_lib: need(c, "--ci-lib")?,
         map: need(c, "--map")?,
         panel_lib: need(c, "--panel-lib")?,
         ttl: whole(c, "--ttl")? as u64,
-        base_ttl: whole(c, "--base-ttl")? as u64,
-        idle_min: whole(c, "--idle-min")?,
         gated_re: need(c, "--gated-re")?,
     })
 }

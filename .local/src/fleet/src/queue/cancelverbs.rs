@@ -15,7 +15,7 @@ use super::board::NOTES;
 use super::cancel::{cancel_answer, cancel_not, cancel_word, names, offers_cancel};
 use super::cli::options_of;
 use super::close::{cancel_refusal, cancel_why, row_refusal};
-use super::hold::{self, Eval, World};
+use super::hold::{self, Eval, World, ROW_DROPPED};
 use super::itemevent::{self, chain_event, Event};
 use super::moveverbs::{fatal, op_call, owned, stamp_outcome, world, Ends};
 use super::owners::{self, Ask};
@@ -532,21 +532,25 @@ fn close_on(s: &Setting, host: &str, args: &[&str], quiet: bool) -> bool {
     crate::status(&mut cmd).is_ok_and(|st| st.success())
 }
 
-/// `<slug> <status>`: the first slug in the item's after: that closed other than ok, the one its dead hold
-/// names (hold_for). None when none did.
-pub(super) fn dead_root(w: &World, f: &Path) -> Option<(String, String)> {
-    let mut ev = Eval::new(w);
-    store::field(f, "after").split_whitespace().find_map(|s| {
-        let st = ev.after_status(s);
-        (!st.is_empty() && st != "ok").then(|| (s.to_string(), st))
-    })
+/// `<slug> <status>`: the first slug in the item's after: that closed other than ok, else the first board row in
+/// it that was dropped (ROW_DROPPED): an item's end decides more than a row's. None when none did.
+pub(super) fn dead_root(ev: &mut Eval, f: &Path) -> Option<(String, String)> {
+    let after = store::field(f, "after");
+    let read = after
+        .split_whitespace()
+        .map(|s| (s.to_string(), ev.after_status(s)));
+    let mut dead: Vec<_> = read
+        .filter(|(_, st)| !st.is_empty() && st != "ok")
+        .collect();
+    dead.sort_by_key(|(_, st)| st == ROW_DROPPED);
+    dead.into_iter().next()
 }
 
 /// Why an item about to be cancelled is already dead, from the file alone: the first slug in its after: that
 /// closed other than ok, and what that item recorded: its own cancel_cause: when it was itself a cascade, so the
 /// root cause is carried down a chain, else who closed it and why. Empty when no after: slug closed dead.
 pub(super) fn dead_cause(w: &World, f: &Path) -> String {
-    let Some((s, st)) = dead_root(w, f) else {
+    let Some((s, st)) = dead_root(&mut Eval::new(w), f) else {
         return String::new();
     };
     let pf = store::latest_done(&w.dir, &s);

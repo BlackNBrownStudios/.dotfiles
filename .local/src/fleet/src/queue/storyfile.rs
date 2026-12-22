@@ -4,6 +4,7 @@ use super::story::{
     bare_words, board_all, board_feed, call, feed_row, last_line, merged, project_board, row_brief,
     triple, Extra, Notes, Said,
 };
+use super::writers::row_shaped;
 use super::{hold, store};
 use crate::json::Value;
 use project_map::Registry;
@@ -87,17 +88,6 @@ fn hashtag(s: &str) -> bool {
         && cs.all(|c| c.is_ascii_alphanumeric() || "_/-".contains(c))
 }
 
-/// `^[a-z0-9]+-[0-9]+$`
-fn row_id_shaped(s: &str) -> bool {
-    s.split_once('-').is_some_and(|(a, b)| {
-        !a.is_empty()
-            && !b.is_empty()
-            && a.bytes()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-            && b.bytes().all(|c| c.is_ascii_digit())
-    })
-}
-
 /// The rows a phase takes that are open on the board, each with its project, in the order the phase lists them.
 fn open_takes(n: &dyn Notes, takes: &[&str]) -> Vec<(String, String)> {
     let Some(feed) = board_all(n) else {
@@ -105,7 +95,7 @@ fn open_takes(n: &dyn Notes, takes: &[&str]) -> Vec<(String, String)> {
     };
     takes
         .iter()
-        .filter(|id| row_id_shaped(id))
+        .filter(|id| row_shaped(id))
         .filter_map(|id| {
             let r = feed.at("rows").items().iter().find(|r| {
                 r.at("id").as_str() == Some(id) && r.at("state").as_str() == Some("open")

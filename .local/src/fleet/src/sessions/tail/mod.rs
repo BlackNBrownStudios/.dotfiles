@@ -180,11 +180,13 @@ pub trait Reads {
     fn quiet_before(&self, host: &str, pane: &str, since: &str) -> String;
 }
 
+/// An idle session this many minutes past its own stop line (an API Error, a resume that killed its
+/// gate) is stopped, not working.
+const API_ERROR_IDLE_MIN: i64 = 2; // mechanism: tells a turn that just ended from a stop
+
 /// The settings the tail reads beside the cells.
 pub struct Tail<'a> {
     pub rule: &'a Rule,
-    /// FLEET_API_ERROR_IDLE_MIN: an idle session this long past its own stop line is stopped.
-    pub api_idle_min: i64,
     /// CLOSE_SELF, the session asking about itself, "" for none.
     pub close_self: &'a str,
     /// BUCKET_FINISHED, the buckets of a session whose work is done.
@@ -248,7 +250,7 @@ pub fn bucket_step(c: &Cells, qrow: &str, t: &Tail, r: &dyn Reads) -> Verdict {
     let mut bucket = parked_note(c, bucket::session_bucket(&facts_now, t.rule));
     let mut fin = bucket::session_finished(&facts(c, "-", "-", "-", "-"), t.rule);
     let mut stopat = String::new();
-    if let Some((stopped, at)) = stop_of(c, &bucket, fin, t, r) {
+    if let Some((stopped, at)) = stop_of(c, &bucket, fin, r) {
         if !stopped.is_empty() {
             bucket = stopped;
         }
@@ -324,20 +326,14 @@ fn parked_note(c: &Cells, bucket: String) -> String {
     }
 }
 
-/// stopped_bucket for an idle session past `api_idle_min` with no live job and no finished flag:
+/// stopped_bucket for an idle session past `API_ERROR_IDLE_MIN` with no live job and no finished flag:
 /// "(bucket, stop minute)", None when it was not asked or the turn did not stop on its own line.
-fn stop_of(
-    c: &Cells,
-    bucket: &str,
-    fin: bool,
-    t: &Tail,
-    r: &dyn Reads,
-) -> Option<(String, String)> {
+fn stop_of(c: &Cells, bucket: &str, fin: bool, r: &dyn Reads) -> Option<(String, String)> {
     let asked = c.v("status") == "idle"
         && c.v("hv") == "0"
         && c.v("ojob") != "agent"
         && !fin
-        && int(c.v("idle")).is_some_and(|i| i >= t.api_idle_min);
+        && int(c.v("idle")).is_some_and(|i| i >= API_ERROR_IDLE_MIN);
     if !asked {
         return None;
     }

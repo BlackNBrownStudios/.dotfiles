@@ -314,7 +314,6 @@ BENCH_BIN=$SPLIT_BIN
 . "$BENCH_BIN/../lib/board-keys.sh"   # BOARD_KEY_ERE: the row keys triage_retire closes by; board_key_rows
 # shellcheck source=../lib/triage-routes.sh
 . "$BENCH_BIN/../lib/triage-routes.sh"   # triage_queues, triage_queued_rows: whether a routed red is queued
-STATE_FILE=$("$BENCH_BIN/agent-core" state file) || exit 1   # the state document sample and kpi read
 # bench_state_rows <state file> <now>: the document's session rows, or status 1 and why it is stale or missing.
 bench_state_rows() { "$BENCH_BIN/agent-core" state rows "$@"; }
 # shellcheck source=../lib/sentinel-watch.sh
@@ -385,11 +384,11 @@ export RULES_CHANGED_ERE RULES_CHANGED_SKIP_ERE RULES_CHANGED_NOISE_ERE
 : "${BENCH_LOG_CMD:=notes log --json}"   # improve: the row and item record, given --days N
 : "${TRIAGE_SYSTEMCTL:=systemctl}"     # triage: failed user units
 # The triage settings (TRIAGE_ROUTES, TRIAGE_WATCH_STATE, BENCH_SKILLS_DIR, TRIAGE_SYSTEM_SKILLS,
-# TRIAGE_ALERT_WATCH, BENCH_NOTES_CMD) and their defaults live in the binary (routes::SETTINGS). `ledger --check` and
-# rules skip them: CI runs those from a checkout with no fleet build (ledger.yml, gate-guard.yml), and neither reads one
-# (plain ledger does, through its chain counts).
+# TRIAGE_ALERT_WATCH, BENCH_NOTES_CMD) and their defaults live in the binary (routes::SETTINGS). `ledger --check`,
+# `ledger --unlisted` and rules read none, so they skip them (plain ledger does, through its chain counts). --unlisted
+# runs no build at all: pre-push runs it in a worktree whose build may be stale or missing (ar-10760).
 case "${BASH_SOURCE[0]}:${1-}:${2-}" in
-  "$0:ledger:--check" | "$0:rules:"*) ;;
+  "$0:ledger:--check" | "$0:ledger:--unlisted" | "$0:rules:"*) ;;
   *) triage_settings=$(bench_store triage-settings) || { echo "fleet-bench: the fleet build gave no triage settings; build it: cargo build --release --locked --manifest-path ${SPLIT_DIR}/../fleet/Cargo.toml" >&2; exit 2; }
      eval "$triage_settings"; unset triage_settings ;;
 esac
@@ -437,8 +436,7 @@ TRIAGE_WATCHES="${TRIAGE_WATCHES:-$(store_dir watches)}" || exit 2   # triage: e
 : "${BENCH_MATRIX:=$HOME/.config/fleet-bench/matrix.json}"   # canary matrix: kinds, stacks, modes and excluded cells (content as data)
 : "${BENCH_HARNESSES:=$HOME/.config/agentctl/harnesses.json}"   # each harness's `source`: a lane's capacity, a session's and an item's source
 : "${BENCH_ROOM_CMD:=claude-acct room}"   # retro: exit 0 when a Claude account has room, or with --source <name>, when that source has
-: "${BENCH_SOURCES_CMD:=claude-acct status --json}"   # sources: every source's row, the one writer's
-: "${BENCH_HOLDS_CMD:=timeout 30 fleet-dispatch provider-holds}"   # sources: {source: why} for each source a provider refusal holds (the ledger's one reader)
+: "${BENCH_HOLDS_CMD:=timeout 30 fleet-dispatch provider-holds}"   # canary queue: {source: why} for each source a provider refusal holds (the ledger's one reader)
 : "${BENCH_WAKES_CMD:=agent-usage wakes}"   # given --since <window>h --json
 : "${BENCH_TOKENS_CMD:=agent-usage tokens line}"   # the newest nightly token-usage snapshot's row
 WORKTREE_GC_LOG="${WORKTREE_GC_LOG:-$(store_dir telemetry)/worktree-gc.jsonl}" || exit 2   # one row a night: trees by state (agentctl-worktree-gc is its writer)
@@ -453,7 +451,6 @@ BENCH_TOKENS_DIR="${BENCH_TOKENS_DIR:-$(store_dir token-usage)}" || exit 2  # th
 : "${WAKE_CALLS_TARGET:=2}"          # calls a passing background-task wake should take: read the verdict, nothing else
 : "${BENCH_PROJECT_MAP:=$(project_map_file)}"
 : "${BENCH_FORECAST_HORIZON_H:=48}"   # a baseline still open this long is scored as a lower bound
-: "${BENCH_QUEUE_CMD:=fleet-dispatch fill --dry-run --json}"   # rows dispatch would start after the live work
 : "${BENCH_ITEMS_CMD:=queue_view --state active}"   # the queue's items: work already asked for
 : "${BENCH_GRANT_NAMES_CMD:=agent-queue grant-names}"   # an item's names an agent-hold grant can give (session_holds)
 : "${BENCH_HOLD_CHECK_CMD:=agent-hold check}"   # exit 1 while a hold in force holds the names given (session_holds)
@@ -491,7 +488,6 @@ BENCH_STOCK_LAST="${BENCH_STOCK_LAST:-$(store_dir bench)/stock.last}" || exit 2 
 BENCH_STOCK_MAX_AGE_H=48   # mechanism: the scan is nightly, so one missed night still reads and a second reads ?
 BENCH_DOCTOR_LAST="${BENCH_DOCTOR_LAST:-$(store_dir bench)/doctor.last}" || exit 2   # the nightly notes doctor, which agentctl-project-index (a fleet singleton) writes to the synced store by the same name (ar-6518)
 : "${BENCH_STEPS_CMD:=notes log --steps --json}"   # the record replayed per step: flows, dwell, the items it holds
-: "${BENCH_STOPPED_CMD:=fleet-dispatch stopped --json}"   # why nothing is leaving the queue, when dispatch has stopped
 BENCH_HEADROOM="${BENCH_HEADROOM:-${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}/headroom.json}" || exit 2   # the last dispatch pass's gate and its standing hold
 BENCH_TRAINEE_FLOOR_LOG="${BENCH_TRAINEE_FLOOR_LOG:-${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}/trainee-floor.jsonl}" || exit 2   # why the trainee floor started no trainee run, a line when a host's cause changes or a day starts (fleet-dispatch trainee_floor_record): the Trainee section's per-day causes
 : "${BENCH_PASSES:=${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}/fleet-dispatch/passes.jsonl}"   # one JSON line per dispatch pass: {ts, outcome, gate, started, floor, paced} (fleet-dispatch pass_record)
@@ -526,8 +522,6 @@ FIX_SINCE=0; if [[ "${SENTINEL_SINCE:-}" =~ ^[0-9]+$ ]]; then FIX_SINCE=$SENTINE
 : "${BENCH_RELEASED_CMD:=release-state released}"     # given <project> <sha>...: the first tag of its line holding each
 : "${BENCH_SKILL_CMD:=agentctl skill --dangling}"   # each runner whose SKILL= names no skill, as "<runner> SKILL=<name>"
 : "${BENCH_SYSTEMS_CMD:=timeout 60 skill-drift --systems --json}"   # each system with its skills: systems_no_skill
-: "${BENCH_DISPATCH_STATS_CMD:=timeout 60 fleet-dispatch stats --room}"   # room_max_live: the pace target, the slots items run on (the last pass's headroom; `headroom --json` itself takes about a minute)
-: "${BENCH_VERDICTS_CMD:=fleet-dispatch verdicts}"   # the judge's latest verdict per row: next_up_blocked
 : "${BENCH_RUNS_TSV:=${XDG_STATE_HOME:-$HOME/.local/state}/unity-test-runs/runs.tsv}"
 : "${BENCH_ROADMAP_CMD:=notes projects --roadmap}"   # given <project> --json: open and closed epics, leaf rows
 : "${BENCH_ALL_ITEMS_CMD:=queue_view --state all}"   # every item, done included: an epic's items and PRs

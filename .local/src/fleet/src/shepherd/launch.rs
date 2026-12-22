@@ -173,7 +173,7 @@ fn lean_flags(ctx: &Ctx) -> String {
 
 /// The script the pass pane runs: the runner's environment, its live ssh agent (a worker takes
 /// only an agent key over BatchMode ssh, and a hub pane holds whatever the last client to attach
-/// brought, ar-5878), the lane's model, the account, then agentctl-run.
+/// brought, ar-5878), the conf's MODEL, the account, then agentctl-run.
 fn launcher(ctx: &Ctx, id: &str, model: &str, acct: &str, tail: &str) -> String {
     let z = crate::clock::utc_z(sys::now());
     let mut s = format!(

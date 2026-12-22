@@ -1,0 +1,64 @@
+{
+  "merged_prs": 2,
+  "per_merged_pr": {
+    "cost_usd": 4.5
+  },
+  "first_turn_context": {
+    "median": 600,
+    "by_origin": {
+      "run": {
+        "sessions": 25,
+        "median": 600
+      }
+    }
+  },
+  "fleet_cost": {
+    "total": {
+      "usd": 9.0,
+      "unattributed": 1.0,
+      "sessions": 2
+    },
+    "by_session": [
+      {
+        "sid": "one",
+        "usd": 6.0
+      },
+      {
+        "sid": "two",
+        "usd": 2.0
+      }
+    ]
+  },
+  "by_project": {
+    "demo": {
+      "sessions": 2,
+      "cost_usd": 9.0
+    }
+  },
+  "by_model": {
+    "model": {
+      "responses": 6
+    }
+  },
+  "by_account": {
+    "account": {
+      "sessions": 2
+    }
+  },
+  "by_kind": {
+    "run": {
+      "sessions": 2
+    }
+  },
+  "compactions": 1,
+  "hand_to_compact": {
+    "sessions": 1,
+    "compacted": 1,
+    "prompts_median": 2,
+    "responses_median": 4
+  },
+  "peers": {
+    "read": [],
+    "unread": {}
+  }
+}

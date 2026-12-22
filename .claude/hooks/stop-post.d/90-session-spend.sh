@@ -11,8 +11,7 @@
 # the same series `claude-acct cost` reads. It lags by a scrape and misses off-LAN sessions, which
 # is fine for an alert. Pings at 1x, 2x, 4x, 8x ... the threshold, once each.
 #
-# hook.session-spend.ALERT_USD (registry default 60, about 2x the main-checkout p90 of $30 a session; the
-# CLAUDE_SESSION_ALERT_USD variable wins for one run)
+# CLAUDE_SESSION_ALERT_USD the threshold in dollars (default 60, about 2x the main-checkout p90 of $30 a session)
 # CLAUDE_SESSION_ALERT_EVERY seconds between Prometheus reads for one session (default 300)
 
 trap 'exit 0' ERR
@@ -31,7 +30,7 @@ hook_context "$INPUT"
 [[ "$SID" =~ ^[A-Za-z0-9-]+$ ]] || exit 0
 CWD=$(jq -r '.cwd // empty' <<<"$INPUT") || CWD=
 
-AT=${CLAUDE_SESSION_ALERT_USD:-$(agent-core settings get hook.session-spend.ALERT_USD 2>/dev/null)}
+AT=${CLAUDE_SESSION_ALERT_USD:-60}
 [[ "$AT" =~ ^[0-9]+$ ]] || exit 0
 EVERY=${CLAUDE_SESSION_ALERT_EVERY:-300}
 DIR=${XDG_CACHE_HOME:-$HOME/.cache}/agent-budget/session-spend

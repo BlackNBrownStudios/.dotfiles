@@ -10,8 +10,7 @@ says it when the pair happens, with the same test the KPI counts: claude-recall'
 own: `transcript`). The read itself is never held up: once the pair exists the read is still
 needed, and a deny would cost one more response.
 
-hook.locate-read-nudge.MODE: deny (the default) prints the nudge, report logs it, off skips the
-hook. Fail-open: any error prints nothing.
+hook.locate-read-nudge.MODE: deny (the default) prints the nudge, off skips the hook. Fail-open: any error prints nothing.
 """
 import os
 import sys

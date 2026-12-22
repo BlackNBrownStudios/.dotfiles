@@ -221,8 +221,7 @@ load 'common'
 # pr <branch> <conclusion> <id> <minute> [event] [workflow]: one PR run of the gate guard, as main_runs gives it
 pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --argjson id "$3" --arg e "${5:-pull_request_target}" '. + {headBranch: $b, id: $id, event: $e}'; }
 
-@test "pr_stuck names a PR-only workflow whose newest run on each of N branches failed to start (ar-9632)" {
-  FLEET_PR_STUCK_RUNS=3
+@test "pr_stuck names a PR-only workflow whose newest run on each of 3 branches failed to start (ar-9632)" {
   run pr_stuck <<<"[$(pr feat/a startup_failure 11 1),$(pr feat/b startup_failure 12 2),$(pr feat/c startup_failure 13 3)]"
   assert_output "$(printf 'Gate guard\t13\t3')"
   # a branch's later run that started clears it: that branch's newest run decides
@@ -231,11 +230,9 @@ pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --arg
   # so does a later run still queued or open: it started
   run pr_stuck <<<"[$(pr feat/a startup_failure 11 1),$(pr feat/b startup_failure 12 2),$(pr feat/c startup_failure 13 3),$(pr feat/a success 14 4 | jq -c '. + {status: "in_progress", conclusion: ""}')]"
   assert_output ''
-  # a bad threshold falls back to 3, never 0 (which would name every PR-only workflow)
-  FLEET_PR_STUCK_RUNS=0
+  # two branches are under the bar
   run pr_stuck <<<"[$(pr feat/a startup_failure 11 1),$(pr feat/b startup_failure 12 2)]"
   assert_output ''
-  FLEET_PR_STUCK_RUNS=3
   # more runs on one branch are one branch
   run pr_stuck <<<"[$(pr feat/a startup_failure 11 1),$(pr feat/a startup_failure 12 2),$(pr feat/a startup_failure 13 3)]"
   assert_output ''
@@ -510,8 +507,9 @@ pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --arg
   [ "$(jq -r .fact <<<"$shared")" = "SHARED T.Shared @$((now - 900))" ]
   [ "$(jq -r .escalated <<<"$shared")" = false ]
 
-  # negative control: a higher bar makes no row
-  FLEET_SHARED_RED_BRANCHES=4 run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  # negative control: red on two branches makes no row
+  printf '%s\t%s\t%s\t%s\n' $((now - 900)) wt feat/x T.Shared $((now - 800)) uc-b feat/b T.Shared > "$f"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ -z "$(jq -c 'select(.bucket == "SHARED")' <<<"$output")" ]
 }
 

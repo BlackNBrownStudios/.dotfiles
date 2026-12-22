@@ -37,6 +37,7 @@ pub mod notes;
 pub mod oldest_request;
 pub mod orphans;
 pub mod outcomes;
+pub mod own_reads;
 pub mod pipeline;
 pub mod prio;
 pub mod progress;

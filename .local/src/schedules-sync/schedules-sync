@@ -118,10 +118,11 @@ takes passes; a 429 or 5xx ends the pass's reads and is recorded as the repo's `
                           exporter feed), its reason `ledger down: <cause>[, resets <ISO>]`
   schedules-sync work <repo> [--branch B] [--since T] [--until T]
                           the finished runs of `runs`, each with work_s (the queue-free critical
-                          chain: GitHub creates a job when its needs finish, so the replay starts
-                          each job when the jobs that finished by its created_at end, and runs it
-                          for its started_at to completed_at) and pool_queue_s (each job on a
-                          self-hosted runner, started_at less created_at), both null until the
+                          chain: the replay starts each job when its needs end and runs it for its
+                          started_at to completed_at; the needs are the workflow's as the last sync
+                          read it on the base branch, and with none recorded, the jobs that finished
+                          by its created_at) and pool_queue_s (each job on a self-hosted runner,
+                          started_at less created_at), both null until the
                           job archive holds a complete record of the attempt. Gate work apart
                           from queue: the dotfiles-gate-budget and dotfiles-pool-queue watches
                           read it. Exit codes are those of runs

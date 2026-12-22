@@ -33,8 +33,11 @@ mod harvest_run;
 mod matrix;
 mod tree;
 
-use super::{canary as can, sample};
+use super::native::conf;
+use super::{canary as can, sample, sources_read};
+use crate::call::strs;
 use crate::json::{self, Value};
+use crate::queue;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -61,7 +64,7 @@ pub(crate) struct Env {
     pub harvest_log: PathBuf,
     pub harvest_cfg: PathBuf,
     pub oracles: PathBuf,
-    pub queue: Vec<String>,
+    pub queue: Queue,
     pub timeout: String,
     pub wrap: String,
     pub harness: String,
@@ -122,16 +125,13 @@ impl Env {
                 format!("{tasks_dir}/../canary-oracles")
             })
             .into(),
-            queue: cmd_or("BENCH_CANARY_QUEUE_CMD", "agent-queue"),
+            queue: Queue::from_env(),
             timeout: or("BENCH_CANARY_TIMEOUT", || "900".into()),
             wrap: var("BENCH_CANARY_WRAP"),
             harness: var("BENCH_CANARY_HARNESS"),
             model: var("BENCH_CANARY_MODEL"),
             run_log: var("BENCH_CANARY_RUN_LOG"),
-            done_items: cmd_or(
-                "BENCH_DONE_ITEMS_CMD",
-                "agent-queue list --json --cached --state done --brief",
-            ),
+            done_items: sources_read::words(&conf::get("BENCH_DONE_ITEMS_CMD")),
             pr_view: cmd_or("BENCH_PR_VIEW_CMD", "forge-pr view"),
             item: var("AGENT_QUEUE_ITEM"),
             name: or("AGENTCTL_NAME", || "fleet-bench".into()),
@@ -215,10 +215,59 @@ impl Env {
             &[],
         );
     }
+}
 
-    /// The queue command with `args` after it.
-    fn queue_cmd(&self, args: &[&str]) -> Option<Command> {
-        cmd(&self.queue, args)
+/// The queue the canary reads and cancels its runs in: this crate's own, or the program
+/// BENCH_CANARY_QUEUE_CMD names.
+#[derive(Default)]
+pub(crate) enum Queue {
+    #[default]
+    Own,
+    Cmd(Vec<String>),
+}
+
+impl Queue {
+    pub(crate) fn from_env() -> Queue {
+        match cmd_or("BENCH_CANARY_QUEUE_CMD", "") {
+            words if words.is_empty() => Queue::Own,
+            words => Queue::Cmd(words),
+        }
+    }
+
+    /// The item `show <slug> --json` prints; none when there is none.
+    fn item(&self, slug: &str) -> Option<String> {
+        self.read(&["show", slug, "--json"])
+    }
+
+    /// A read verb's stdout; none when it fails.
+    fn read(&self, args: &[&str]) -> Option<String> {
+        match self {
+            Queue::Own => queue::hub::run(&strs(args))?.ok(),
+            Queue::Cmd(words) => stdout_ok(cmd(words, args)),
+        }
+    }
+
+    /// Cancel `slug`; Err with all the queue said when it does not.
+    fn cancel(&self, slug: &str, why: &str) -> Result<(), String> {
+        let args = ["drop", slug, "--why", why];
+        let (ok, said) = match self {
+            Queue::Own => {
+                let r = queue::TOOL.call(&args).run_both();
+                (r.rc == 0, r.out)
+            }
+            Queue::Cmd(words) => match output(cmd(words, &args)) {
+                Some(o) => (
+                    o.status.success(),
+                    String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).into_owned(),
+                ),
+                None => (false, String::new()),
+            },
+        };
+        if ok {
+            Ok(())
+        } else {
+            Err(said)
+        }
     }
 }
 
@@ -530,7 +579,7 @@ fn release(env: &Env, args: &[String]) -> i32 {
         say("canary release: --why <text> says what holds it");
         return 2;
     }
-    let Some(it) = stdout_ok(env.queue_cmd(&["show", slug, "--json"])) else {
+    let Some(it) = env.queue.item(slug) else {
         say(&format!("canary release: no queue item {slug}"));
         return 1;
     };
@@ -542,11 +591,8 @@ fn release(env: &Env, args: &[String]) -> i32 {
         return 1;
     }
     let why = format!("{RELEASE_CANCEL}: {why}");
-    let ok = env
-        .queue_cmd(&["drop", slug, "--why", &why])
-        .and_then(|mut c| crate::status(c.stdin(Stdio::null()).stdout(Stdio::null())).ok())
-        .is_some_and(|s| s.success());
-    if !ok {
+    if let Err(said) = env.queue.cancel(slug, &why) {
+        eprint!("{said}");
         say(&format!("canary release: could not cancel {slug}"));
         return 1;
     }
@@ -556,8 +602,8 @@ fn release(env: &Env, args: &[String]) -> i32 {
 /// canary_retire: each queued canary item of an earlier week than `week` (none under an ablation
 /// context, whose cell holds across weeks) cancelled; false when the queue is unreadable or a cancel
 /// fails, each said.
-pub(crate) fn retire(queue: &[String], week: &str) -> bool {
-    let Some(items) = stdout_ok(cmd(queue, &["list", "--json", "--state", "queued"])) else {
+pub(crate) fn retire(queue: &Queue, week: &str) -> bool {
+    let Some(items) = queue.read(&["list", "--json", "--state", "queued"]) else {
         say("canary: the queue is unreadable, so no earlier week's run is retired");
         return false;
     };
@@ -574,13 +620,10 @@ pub(crate) fn retire(queue: &[String], week: &str) -> bool {
         let Some(slug) = v.at("slug").as_str().filter(|s| old && !s.is_empty()) else {
             continue;
         };
-        match output(cmd(queue, &["drop", slug, "--why", &why])) {
-            Some(o) if o.status.success() => n += 1,
-            o => {
-                let text =
-                    o.map(|o| String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).into_owned());
-                let text = text.unwrap_or_default();
-                let last = text
+        match queue.cancel(slug, &why) {
+            Ok(()) => n += 1,
+            Err(said) => {
+                let last = said
                     .trim_end_matches('\n')
                     .rsplit('\n')
                     .next()

@@ -24,9 +24,8 @@ setup() {
 
 H=3600
 K=pace.BURN_OVER_PCT
-# hook_mode NAME and hook_report NAME TEXT, as a hook calls them: fail closed on deny, and never fail the hook
+# hook_mode NAME, as a hook calls it: fail closed on deny
 hook_mode() { agent-core settings hook-mode "$@" 2> /dev/null || echo deny; }
-hook_report() { agent-core settings hook-report "$@" 2> /dev/null || true; }
 
 @test "agent-core settings require: the value in force, or exit 1 with the reason when agent-core settings get has none" {
   assert_equal "$(agent-core settings require $K)" "$DEFAULT"
@@ -610,14 +609,14 @@ ROWS
   run agent-core settings overrides classes
   assert_success
   assert_output ''
-  printf 'classes.window_days|14|0||t\nworkers.fleet.max_tier|3|0||t\nclasses.on|false|%s|%s|t\n' "$((SETTINGS_NOW - H))" "$((SETTINGS_NOW + H))" > "$SETTINGS_OVERRIDES"
+  printf 'classes.window_days|14|0||t\nqueue.HANDOFF_KEEP_D|3|0||t\nclasses.on|false|%s|%s|t\n' "$((SETTINGS_NOW - H))" "$((SETTINGS_NOW + H))" > "$SETTINGS_OVERRIDES"
   run agent-core settings overrides classes
   assert_success
   assert_output "$(printf 'classes.on\tfalse\nclasses.window_days\t14')"
   run agent-core settings json-overlay classes "$cl"
   assert_success
-  assert_equal "$(jq -c '[.on, .window_days, .starve_days]' <<<"$output")" "[false,14,$(jq .starve_days "$cl")]"
-  assert_equal "$(agent-core settings get workers.fleet.max_tier)" 3
+  assert_equal "$(jq -c '[.on, .window_days, (.classes | length)]' <<<"$output")" "[false,14,$(jq '.classes | length' "$cl")]"
+  assert_equal "$(agent-core settings get queue.HANDOFF_KEEP_D)" 3
   assert_equal "$(agent-core settings source classes.window_days)" override
   assert_equal "$(agent-core settings default classes.window_days)" "$(jq .window_days "$cl")"
   # a malformed row of the group stops both, naming the row; another group's reads on
@@ -625,53 +624,44 @@ ROWS
   run --separate-stderr agent-core settings json-overlay classes "$cl"
   assert_failure 1
   [[ "$stderr" == *"a classes.on row in $SETTINGS_OVERRIDES"* ]] || fail "$stderr"
-  run agent-core settings overrides workers
+  run agent-core settings overrides queue
   assert_success
-  assert_output "$(printf 'workers.fleet.max_tier\t3')"
+  assert_output "$(printf 'queue.HANDOFF_KEEP_D\t3')"
 }
 
-@test "a json row's path names an array element by its name: classes.<class>.share reads and overlays that class, workers.<name>.max_tier that worker" {
-  local cl="$REPO_ROOT/.config/fleet-dispatch/classes.json" wk="$REPO_ROOT/.config/fleet-dispatch/workers.json"
-  export DISPATCH_CLASSES="$cl" DISPATCH_WORKERS="$wk"
+@test "a json row's path names an array element by its name: classes.<class>.share reads and overlays that class" {
+  local cl="$REPO_ROOT/.config/fleet-dispatch/classes.json"
+  export DISPATCH_CLASSES="$cl"
   assert_equal "$(agent-core settings conf-name classes.bug.share)" classes.bug.share
   assert_equal "$(agent-core settings default classes.bug.share)" "$(jq -r '.classes[] | select(.name == "bug") | .share' "$cl")"
   assert_equal "$(agent-core settings default classes.unity.min_live)" "$(jq -r '.classes[] | select(.name == "unity") | .min_live' "$cl")"
   assert_equal "$(agent-core settings default classes.window_days)" "$(jq -r .window_days "$cl")"
-  assert_equal "$(agent-core settings default workers.board.max_tier)" "$(jq -r .board.max_tier "$wk")"
-  printf 'classes.bug.share|44|0||t\nclasses.unity.min_live|0|0||t\nclasses.starve_days|2|0||t\nworkers.fleet.max_tier|3|0||t\n' > "$SETTINGS_OVERRIDES"
+  printf 'classes.bug.share|44|0||t\nclasses.unity.min_live|0|0||t\nclasses.window_days|9|0||t\n' > "$SETTINGS_OVERRIDES"
   run agent-core settings json-overlay classes "$cl"
   assert_success
-  assert_equal "$(jq -c '[.starve_days, (.classes[] | select(.name == "bug") | .share), (.classes[] | select(.name == "unity") | .min_live), (.classes[] | select(.name == "requested") | .share)]' <<<"$output")" \
-    "[2,44,0,$(jq '.classes[] | select(.name == "requested") | .share' "$cl")]"
-  run agent-core settings json-overlay workers "$wk"
-  assert_equal "$(jq -c '[.fleet.max_tier, .board.max_tier]' <<<"$output")" "[3,$(jq .board.max_tier "$wk")]"
+  assert_equal "$(jq -c '[.window_days, (.classes[] | select(.name == "bug") | .share), (.classes[] | select(.name == "unity") | .min_live), (.classes[] | select(.name == "requested") | .share)]' <<<"$output")" \
+    "[9,44,0,$(jq '.classes[] | select(.name == "requested") | .share' "$cl")]"
   # the files stay as they were, and an override of a class the file lacks lays nothing (it never makes one)
   assert_equal "$(jq -r '.classes[] | select(.name == "bug") | .share' "$cl")" 15
-  printf 'workers.ghost.max_tier|3|0||t\n' > "$SETTINGS_OVERRIDES"
-  run jq -c 'has("ghost")' < <(agent-core settings json-overlay workers <(echo '{"fleet": {"max_tier": 1}}'))
-  assert_output false
+  run jq -c '[.classes[].name]' < <(agent-core settings json-overlay classes <(echo '{"classes": [{"name": "feature"}]}'))
+  assert_output '["feature"]'
   # negative control: a share over its bound is refused at set time
   run "$ST" set classes.bug.share 101
   assert_failure
-  # the mix needs starve_days inside window_days: a set that breaks the pair is refused, either way round
+  # the mix needs its 3 starve days inside window_days, so a shorter window is refused
   : > "$SETTINGS_OVERRIDES"
   run "$ST" set classes.window_days 2
   assert_failure
-  assert_output --partial "under classes.starve_days 3"
-  run "$ST" set classes.starve_days 9
-  assert_failure
-  assert_output --partial "over classes.window_days 7"
-  run "$ST" set classes.window_days 14
-  assert_success
-  run "$ST" set classes.starve_days 9
+  assert_output --partial "under classes.window_days's min of 3"
+  run "$ST" set classes.window_days 3
   assert_success
 }
 
 @test "a yaml conf row reads its default at its dot path, and settings overrides prints a group's live layer with each row's path and type" {
-  assert_equal "$(agent-core settings default model.CODEX_FILL_TARGET)" 90
+  assert_equal "$(agent-core settings default model.TRIAL_SHARE.opus)" 3
   assert_equal "$(agent-core settings get model.TRIAL_SHARE.sonnet)" 2
   assert_equal "$(agent-core settings get model.LANE_MODE)" auto
-  assert_equal "$(agent-core settings conf-name model.CODEX_FILL_TARGET)" fill.codex:sol.target
+  assert_equal "$(agent-core settings conf-name model.TRIAL_SHARE.sonnet)" lanes.sonnet.trial_share
   run --separate-stderr "$ST" overrides model
   assert_success
   assert_output ''
@@ -680,10 +670,10 @@ ROWS
   assert_success
   assert_output "$(printf 'model.LANE_MODE\tshadow\tmode\tenum\nmodel.TRIAL_SHARE.opus\t5\tlanes.opus.trial_share\tint')"
   # a malformed row of the group stops its reader, naming the row, as a bad conf line would
-  printf 'model.CODEX_FILL_TARGET|lots|0||t\n' >> "$SETTINGS_OVERRIDES"
+  printf 'model.TRIAL_SHARE.sonnet|lots|0||t\n' >> "$SETTINGS_OVERRIDES"
   run --separate-stderr "$ST" overrides model
   assert_failure 1
-  [[ "$stderr" == *"a model.CODEX_FILL_TARGET row in $SETTINGS_OVERRIDES"* ]] || fail "$stderr"
+  [[ "$stderr" == *"a model.TRIAL_SHARE.sonnet row in $SETTINGS_OVERRIDES"* ]] || fail "$stderr"
   run "$ST" overrides 'model; true'
   assert_failure
   # a yaml conf it cannot read is an empty default with one line naming the file, never a silent one
@@ -694,8 +684,8 @@ ROWS
 }
 
 @test "settings promote refuses a yaml conf row, naming the file" {
-  printf 'model.CODEX_FILL_TARGET|95|0||t\n' > "$SETTINGS_OVERRIDES"
-  run "$ST" promote model.CODEX_FILL_TARGET --dry-run
+  printf 'model.TRIAL_SHARE.opus|5|0||t\n' > "$SETTINGS_OVERRIDES"
+  run "$ST" promote model.TRIAL_SHARE.opus --dry-run
   assert_failure
   assert_output --partial "a yaml conf, which promote does not write yet"
 }
@@ -734,14 +724,14 @@ ROWS
   [ ! -e "$SANDBOX/wts/repo-promote-classes-bug-share" ]
 }
 
-@test "settings promote of a json row's path changes its class's line, and a field below its worker's key" {
+@test "settings promote of a json row's path changes its class's line" {
   promote_repo
   mkdir -p "$PR/.config/fleet-dispatch"
-  cp "$REPO_ROOT/.config/fleet-dispatch/classes.json" "$REPO_ROOT/.config/fleet-dispatch/workers.json" "$PR/.config/fleet-dispatch/"
+  cp "$REPO_ROOT/.config/fleet-dispatch/classes.json" "$PR/.config/fleet-dispatch/"
   git -C "$PR" add -A && git -C "$PR" commit -qm json && git -C "$PR" push -q origin main
-  export DISPATCH_CLASSES="$PR/.config/fleet-dispatch/classes.json" DISPATCH_WORKERS="$PR/.config/fleet-dispatch/workers.json"
+  export DISPATCH_CLASSES="$PR/.config/fleet-dispatch/classes.json"
   local k exp
-  for k in "classes.unity.share 44 (.classes[] | select(.name == \"unity\") | .share) = 44" "workers.board.max_tier 1 .board.max_tier = 1"; do
+  for k in "classes.unity.share 44 (.classes[] | select(.name == \"unity\") | .share) = 44" "classes.window_days 14 .window_days = 14"; do
     set -- $k; exp=${k#* * }
     run "$ST" set "$1" "$2"
     assert_success
@@ -1010,20 +1000,17 @@ ROWS
   assert_equal "$(agent-core settings get session.FLEET_IDLE_MIN)" 20
   assert_equal "$(agent-core settings get session.FLEET_IDLE_CLOSE_MIN)" 60
   assert_equal "$(agent-core settings get session.AGENT_BROWSER_CAP)" 4
-  assert_equal "$(agent-core settings get session.AGENT_BROWSER_IDLE_MIN)" 60
-  assert_equal "$(agent-core settings get session.AGENT_BROWSER_CAP_GRACE_MIN)" 10
   assert_equal "$(agent-core settings get land.REVIEW_SHARE)" 10
-  assert_equal "$(agent-core settings get queue.AQ_HELD_DAYS)" 7
+  assert_equal "$(agent-core settings get queue.HANDOFF_KEEP_D)" 14
   assert_equal "$(agent-core settings get gh.BUDGET_RESERVE)" 1000
 }
 
-@test "hook_mode is deny unless a row of its own says report or off, in force now; a locked row, a missing row and a bad value are deny" {
-  export SETTINGS_HOOK_REPORT="$SANDBOX/hook-report.jsonl"
+@test "hook_mode is deny unless a row of its own says off, in force now; a locked row, a missing row and a bad value are deny" {
   run hook_mode plan-standard
   assert_output deny
-  printf 'hook.plan-standard.MODE|report|0||t\nhook.release-guard.MODE|off|0||t\nhook.nope.MODE|off|0||t\nhook.ask-filed.MODE|bogus|0||t\n' > "$SETTINGS_OVERRIDES"
+  printf 'hook.plan-standard.MODE|off|0||t\nhook.release-guard.MODE|off|0||t\nhook.nope.MODE|off|0||t\nhook.ask-filed.MODE|bogus|0||t\n' > "$SETTINGS_OVERRIDES"
   run hook_mode plan-standard
-  assert_output report
+  assert_output off
   run hook_mode release-guard
   assert_output deny
   run hook_mode nope
@@ -1038,36 +1025,16 @@ ROWS
   assert_output deny
 }
 
-@test "hook_report appends one json line naming the hook, its mode and the text, and never fails the hook" {
-  export SETTINGS_HOOK_REPORT="$SANDBOX/state/hook-report.jsonl" CLAUDE_CODE_SESSION_ID=sid-9
-  run hook_report ask-filed 'would block: no ask'
-  assert_success
-  run jq -r '[.hook, .mode, .session, .text, (.at | type)] | join(",")' "$SETTINGS_HOOK_REPORT"
-  assert_output 'ask-filed,report,sid-9,would block: no ask,number'
-  SETTINGS_HOOK_REPORT=/proc/nope/x run hook_report ask-filed x
-  assert_success
-}
-
-@test "hooklib reads the same rows as agent-core settings get: mode, a number, a window and a locked or missing row" {
-  export SETTINGS_HOOK_REPORT="$SANDBOX/hook-report.jsonl"
+@test "hooklib reads a hook's mode as agent-core settings get does: a window, an override and a locked or missing row" {
   py() { python3 -I -c "import sys; sys.path.insert(0, '$REPO_ROOT/.claude/hooks'); import hooklib; print($1)"; }
-  run py 'hooklib.hook_mode("block-pip"), hooklib.hook_value("hook.large-read-guard.MAX_LINES")'
-  assert_output 'deny 2000'
-  printf 'hook.block-pip.MODE|report|0||t\nhook.large-read-guard.MAX_LINES|1500|0||t\nhook.release-guard.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
-  run py 'hooklib.hook_mode("block-pip"), hooklib.hook_value("hook.large-read-guard.MAX_LINES"), hooklib.hook_mode("release-guard"), hooklib.hook_mode("nope")'
-  assert_output 'report 1500 deny deny'
+  run py 'hooklib.hook_mode("block-pip")'
+  assert_output deny
+  printf 'hook.block-pip.MODE|off|0||t\nhook.release-guard.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
+  run py 'hooklib.hook_mode("block-pip"), hooklib.hook_mode("release-guard"), hooklib.hook_mode("nope")'
+  assert_output 'off deny deny'
   printf 'hook.block-pip.MODE|off|%s|%s|t\n' $((SETTINGS_NOW - 10)) $((SETTINGS_NOW + 10)) > "$SETTINGS_OVERRIDES"
   run env SETTINGS_NOW=$((SETTINGS_NOW + 20)) python3 -I -c "import sys; sys.path.insert(0, '$REPO_ROOT/.claude/hooks'); import hooklib; print(hooklib.hook_mode('block-pip'))"
   assert_output deny
-  SETTINGS_REGISTRY=/nonexistent run py 'hooklib.hook_mode("block-pip"), hooklib.hook_value("hook.large-read-guard.MAX_LINES")'
-  assert_output 'deny None'
-}
-
-@test "hooklib reads an int only as the registry types it: a negative, a leading zero or a value out of bounds is None" {
-  py() { python3 -I -c "import sys; sys.path.insert(0, '$REPO_ROOT/.claude/hooks'); import hooklib; print($1)"; }
-  for v in -5 0 007 +5 9999 x; do
-    printf 'hook.large-read-guard.MAX_LINES|%s|0||t\n' "$v" > "$SETTINGS_OVERRIDES"
-    run py 'hooklib.hook_value("hook.large-read-guard.MAX_LINES")'
-    assert_output None
-  done
+  SETTINGS_REGISTRY=/nonexistent run py 'hooklib.hook_mode("block-pip")'
+  assert_output deny
 }

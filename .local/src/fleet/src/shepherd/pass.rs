@@ -188,7 +188,7 @@ fn close_early(ctx: &Ctx) {
 /// park or page twice. The lock file is opened close-on-exec, so nothing the run starts (a tmux
 /// server, a page sent in the background) holds it past the run. A run that loses starts nothing;
 /// a check waits CHECK_WAIT for it, since its caller wants the due lines, then exits 75. A run that
-/// hangs holding it shows as `stuck` (no pass started in STUCK_MIN).
+/// hangs holding it shows as `stuck` (no pass started in stats.rs STUCK_MIN).
 pub fn run_locked(ctx: &Ctx, run: bool) -> i32 {
     let table = match routes::require(ctx) {
         Ok(t) => t,
