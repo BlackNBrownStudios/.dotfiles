@@ -237,13 +237,13 @@ fn names_row(dir: &Path, s: &str) -> Result<bool, String> {
 
 /// The state of the board row the `after` word `s` names, none when it names an item. Refuses a row that
 /// never closes done: dropped, or on no board.
-fn after_row(w: &World, s: &str) -> Result<Option<State>, String> {
+fn after_row(w: &World, s: &str) -> Result<Option<(State, String)>, String> {
     if !names_row(&w.dir, s)? {
         return Ok(None);
     }
     match Engine::row_state(w, s) {
         (State::Dead, why) => Err(format!("--after {s}: {why}")),
-        (st, _) => Ok(Some(st)),
+        line => Ok(Some(line)),
     }
 }
 
@@ -283,7 +283,9 @@ pub fn add_gates(
         }
         match after_row(w, s)? {
             None => items.push(s),
-            Some(State::Pending) => rows.push(s),
+            Some((State::Pending, _)) => rows.push(s),
+            // A wait that is over with its row still open says why; a done row has nothing to say.
+            Some((_, why)) if !why.is_empty() => eprintln!("agent-queue: {slug}: {why}"),
             Some(_) => {}
         }
     }

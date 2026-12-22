@@ -13,6 +13,9 @@ use std::path::Path;
 /// The tag by which a row says it fixes a red main.
 const RED_MAIN: &str = "#why/red-main"; // mechanism: a word of the board's tag contract
 
+/// How a title or goal says its test fails only some of the time (`flaky`, `flake`, `flakes`).
+const FLAKY: &str = "flak"; // mechanism: the stem of the words the reds are filed with
+
 /// How long an answer stands, seconds: the ledger gains a run only when schedules-sync's timer reads it.
 const TTL: i64 = 600; // mechanism: one schedules-sync period, so a shorter one only repeats the answer
 
@@ -37,17 +40,27 @@ fn test_files(text: &str) -> BTreeSet<String> {
 }
 
 impl Red {
-    /// None for work whose title has no red main's tag (a detail may only speak of it), that names no test
-    /// file, or is a plan phase: what waits on a phase waits for its code, not for a green test (ar-10426).
-    fn of(title: &str, text: &str, project: &str, filed: Option<(i64, i64)>) -> Option<Red> {
+    /// None for work whose title has no red main's tag (a detail may only speak of it), whose title and
+    /// goal name no test file (another detail may name one that only tells how the red was found), whose
+    /// test is flaky (one pass does not end it), or that is a plan phase: what waits on a phase waits for
+    /// its code, not for a green test (ar-10426).
+    fn of(
+        title: &str,
+        goal: &str,
+        text: &str,
+        project: &str,
+        filed: Option<(i64, i64)>,
+    ) -> Option<Red> {
+        let named = format!("{title} {goal}");
         if !has_word(title, RED_MAIN)
+            || named.to_ascii_lowercase().contains(FLAKY)
             || project.is_empty()
             || phase_brief(text).is_some()
             || plan_row_plan(text).is_some()
         {
             return None;
         }
-        let files = test_files(text);
+        let files = test_files(&named);
         let (from, by) = filed.filter(|_| !files.is_empty())?;
         Some(Red {
             project: project.into(),
@@ -65,14 +78,15 @@ impl Red {
         let at = clock::iso_epoch(&store::field(f, "queued")).map(|t| (t, t));
         let text = body(f);
         let title = text.lines().next().unwrap_or("");
-        Red::of(title, &text, &store::field(f, "project"), at)
+        let goal = board::goal_of(text.lines());
+        Red::of(title, goal, &text, &store::field(f, "project"), at)
     }
 
     /// The red of an open board row, which records only the local day it was filed.
     pub(crate) fn of_row(r: &board::Row) -> Option<Red> {
         let day = clock::local_epoch(&format!("{}T00:00", r.filed))
             .and_then(|from| Some((from, clock::next_midnight(from)?)));
-        Red::of(&r.title, &r.brief, &r.project, day)
+        Red::of(&r.title, &r.goal, &r.brief, &r.project, day)
     }
 }
 
@@ -168,6 +182,18 @@ mod tests {
         }
     }
 
+    // The row of the evidence (ar-11082) named its test only in the goal.
+    #[test]
+    fn the_goal_names_the_red_test_when_the_title_does_not() {
+        let s = Scratch::new("red-goal");
+        let w = ledger(&s, 0);
+        let text = "fix(tests): re-record a fixture #why/red-main\nwas: a.bats\ngoal: unit/settings_answers.bats passes";
+        red_item(&w, "queued", "", text);
+        assert_eq!(hold(&w).cleared, format!("after ar-1 (open), but {WHY}"));
+        assert!(calls(&s)[0].ends_with(" settings_answers.bats"));
+        assert!(!calls(&s)[0].contains(" a.bats"));
+    }
+
     #[test]
     fn a_red_still_red_or_a_ledger_that_cannot_say_keeps_the_hold() {
         for (rc, asked) in [(1, 1), (2, 2)] {
@@ -194,6 +220,13 @@ mod tests {
             ("", "fix(tests): settings_answers.bats is slow #why/ci-time"),
             ("", "fix(ci): main is red #why/red-main"),
             ("", "fix(tests): a.bats is slow\ngoal: no #why/red-main row"),
+            ("", "fix(tests): flaky TERM test in a.bats #why/red-main"),
+            ("", "fix(tests): a.bats fails #why/red-main\ngoal: a.bats no longer flakes"),
+            // ar-10904: the details name the test the gap let through, not what the row fixes
+            (
+                "",
+                "fix(ci): pick tests reading the fixture #why/red-main\nwas: picked no a.bats and main went red\ngoal: the picker picks them\ncheck: a new case in b.bats passes",
+            ),
             ("plan: /p.md\n", RED),
             (
                 "",
@@ -212,7 +245,8 @@ mod tests {
     fn a_row_is_filed_some_time_in_its_day() {
         let row = |filed: &str| board::Row {
             title: RED.into(),
-            brief: format!("{RED} (tests/unit/settings_answers.bats:40, a_*.bats)."),
+            brief: format!("{RED} was: b.bats passed"),
+            goal: "(tests/unit/settings_answers.bats:40, a_*.bats) pass.".into(),
             project: "runtime".into(),
             filed: filed.into(),
             ..board::Row::default()

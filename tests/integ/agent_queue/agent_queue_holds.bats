@@ -206,6 +206,10 @@ EOF
   run "$AQ" set w after=lv-51
   assert_success
   assert_equal "$(hold)" "after lv-51"
+  # An add told to wait on the green row does not wait, and says why.
+  run "$AQ" add --project level --slug x --after lv-50 "feat(menu): second waiter"
+  assert_success
+  assert_output --partial "x: after lv-50 (open), but menu.bats passes on main since run 9 (5e0ca856)"
 }
 
 # ar-10810: set after=ar-10808 was refused, so an item could wait on a board row only from its add.

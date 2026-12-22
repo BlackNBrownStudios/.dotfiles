@@ -25,6 +25,8 @@ pub struct Row {
     pub title: String,
     /// The title and details on one line (newlines and the unit separator read as spaces).
     pub brief: String,
+    /// Its `goal:` detail, without the word: what is true once the row is done.
+    pub goal: String,
     pub ty: String,
     pub project: String,
     pub owner: String,
@@ -74,13 +76,21 @@ fn row_tags(v: &Value) -> Vec<String> {
     .unwrap_or_default()
 }
 
+/// The first `goal:` line of a row's details or an item's body, without the word; empty when none.
+pub(crate) fn goal_of<'a>(mut lines: impl Iterator<Item = &'a str>) -> &'a str {
+    lines
+        .find_map(|l| l.trim().strip_prefix("goal:"))
+        .map_or("", str::trim)
+}
+
 fn row(v: &Value) -> Row {
+    let details = v
+        .get("details")
+        .map(|d| d.items().iter().map(Value::text).collect::<Vec<_>>())
+        .unwrap_or_default();
+    let goal = goal_of(details.iter().map(String::as_str)).to_string();
     let brief = std::iter::once(text(v, "text"))
-        .chain(
-            v.get("details")
-                .map(|d| d.items().iter().map(Value::text).collect::<Vec<_>>())
-                .unwrap_or_default(),
-        )
+        .chain(details)
         .collect::<Vec<_>>()
         .join(" ")
         .replace(['\n', '\u{1f}'], " ");
@@ -98,6 +108,7 @@ fn row(v: &Value) -> Row {
         tags: row_tags(v),
         title: text(v, "text"),
         brief,
+        goal,
         ty: text(v, "type"),
         project: text(v, "project"),
         owner: text(v, "owner"),
@@ -442,7 +453,7 @@ mod tests {
             &s.0.join("notes"),
             r#"case "$*" in
 *a-1*) echo '{"rows":[{"id":"a-1","state":"done","dup":"a-2"},{"id":"a-3","state":"done"}]}' ;;
-*) echo '{"rows":[{"id":"a-2","state":"doing","text":"fix(x): y","details":["z"],"filed":"2026-12-21"}]}' ;;
+*) echo '{"rows":[{"id":"a-2","state":"doing","text":"fix(x): y","details":["z","goal: g h"],"filed":"2026-12-21"}]}' ;;
 esac"#,
         );
         let r = rows_state(&notes, &["a-1".into(), "a-3".into()]);
@@ -452,8 +463,8 @@ esac"#,
         assert_eq!(r.open.keys().collect::<Vec<_>>(), ["a-2"]);
         let row = &r.open["a-2"];
         assert_eq!(
-            (row.title.as_str(), row.filed.as_str()),
-            ("fix(x): y", "2026-12-21")
+            (row.title.as_str(), row.filed.as_str(), row.goal.as_str()),
+            ("fix(x): y", "2026-12-21", "g h")
         );
         assert!(rows_state("/no/such/notes", &["a-1".into()]).unread);
     }
