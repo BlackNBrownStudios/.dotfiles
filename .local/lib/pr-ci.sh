@@ -73,7 +73,7 @@ export PR_CI_HOOK_CUT_S="${PR_CI_HOOK_CUT_S-600}"
 # read as cut at its own timeout-minutes, whatever the job's length (ar-11188: a checkout, a registry save).
 # measured: 2026-12-22, the 4 hook-only dotfiles jobs under 600 s in the ci-failures cache were each a checkout cut
 # at its 2 minute guard, at 120 s.
-export PR_CI_HOOK_CUT_SLACK="${PR_CI_HOOK_CUT_SLACK-5}" # mechanism: the pod teardown a cut step is charged, not an operator choice
+export PR_CI_HOOK_CUT_SLACK="${PR_CI_HOOK_CUT_SLACK:-5}" # mechanism: the pod teardown a cut step is charged, not an operator choice
 # pr_ci_regate <owner/repo> <red job ids> -> true when every red check is an Actions job whose failure
 # annotations, less the runner's own "Process completed with exit code" line, are all PR_CI_REGATE's: a
 # re-gate red and nothing else. A check that is not a job (-), a job with no such annotation, any other
@@ -122,7 +122,7 @@ pr_ci_steps() {
           else "false" end') || { p=unread unread=1; }
     fi
     # a hook-only job whose failed step ran N whole minutes was cut at that step's guard, however short the job (ar-11188)
-    [ "$p" != hook ] || [ "$d" -lt 60 ] || [ $((d % 60)) -gt "${PR_CI_HOOK_CUT_SLACK:-5}" ] || p=true
+    [ "$p" != hook ] || [ "$d" -lt 60 ] || [ $((d % 60)) -gt "$PR_CI_HOOK_CUT_SLACK" ] || p=true
     m+="$id $n $p"$'\n'
   done
   out=$(jq -c --slurpfile m <(jq -Rn '[inputs | select(. != "") | split(" ") | {key: .[0], value: {n: (.[1] | tonumber), p: .[2]}}] | from_entries' <<<"$m") \
