@@ -76,7 +76,7 @@ fn queue_view(args: &[String]) -> Answer {
 
 /// The rows dispatch would start next. `fill` is still the bash entry's, run from this checkout.
 fn dispatch_fill() -> Answer {
-    let Ok(entry) = dispatch::sys::bash_entry() else {
+    let Ok(entry) = dispatch::verbs::bash_entry() else {
         return (127, String::new());
     };
     crate::code_and_out(

@@ -403,7 +403,7 @@ fn print_kept(rows: &[Value], at: i64, json: bool) {
 /// The bash entry's `hosts`, the same arguments: it hops to the lease holder or reads every worker now.
 fn bash_hosts(args: &[String]) -> i32 {
     use std::os::unix::process::CommandExt;
-    match super::sys::bash_entry() {
+    match super::verbs::bash_entry() {
         Ok(entry) => {
             let err = std::process::Command::new(&entry)
                 .arg("hosts")

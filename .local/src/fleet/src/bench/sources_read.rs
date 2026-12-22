@@ -96,7 +96,7 @@ pub(crate) fn words(cmd: &str) -> Vec<String> {
 
 /// The command's exit status (127 when it cannot start, as bash's) and stdout, stdin and stderr
 /// closed as par_go and no_stderr ran it. Words that name a read of this crate's own tools
-/// (own_reads.rs) are that read, made here.
+/// (own_reads.rs) are that read, made here, and what it says of a failure goes to this stderr.
 pub(crate) fn run(words: &[String]) -> (i32, String) {
     if let Some(answer) = own_reads::run(words) {
         return answer;

@@ -179,7 +179,6 @@ fn decision_in(root: &Path, args: &[String]) -> Result<String, (i32, String)> {
 
 /// The human's decision on ask `id` as `decision` prints it, empty for one they have not answered
 /// or one that cannot be read.
-#[cfg_attr(not(feature = "front"), allow(dead_code))]
 pub(crate) fn human_decision(root: &Path, id: &str) -> String {
     decision_in(root, &[id.to_string()]).unwrap_or_default()
 }

@@ -68,11 +68,10 @@ fn ask(slug: &str) -> Result<String, String> {
 
 /// Keeps `to` as where `key`'s repo went: a temp file renamed over the old, so a reader never sees half.
 fn keep(file: &Path, to: &str) {
-    let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
     if let Some(d) = file.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = agent_core::files::replace_private(&tmp, file, format!("{to}\n").as_bytes());
+    let _ = agent_core::files::replace_private(file, format!("{to}\n").as_bytes());
 }
 
 /// The slug `slug`'s repo answers to now, when it moved.

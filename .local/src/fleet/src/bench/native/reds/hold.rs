@@ -150,8 +150,7 @@ fn memo(key: &str, read: impl FnOnce() -> Option<String>) -> Option<String> {
     let _ = std::fs::create_dir_all(&dir);
     purge(&dir);
     // a temp file beside it, renamed over: concurrent readers share the dir
-    let tmp = dir.join(format!(".hold_{key}.{}.tmp", std::process::id()));
-    let _ = agent_core::files::replace_private(&tmp, &file, format!("{out}\n").as_bytes());
+    let _ = agent_core::files::replace_private(&file, format!("{out}\n").as_bytes());
     Some(out)
 }
 
