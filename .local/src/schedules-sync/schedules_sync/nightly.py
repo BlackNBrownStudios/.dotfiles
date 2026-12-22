@@ -95,6 +95,11 @@ def runs(argv, t):
     return 0, json.dumps(rows, separators=(",", ":"))
 
 
+# measured: created_at less the last need's end was 0 s at p50 and 2 s at p99.9 of 80,092 jobs of
+# dotfiles' tests.yml, 2026-12-16 to 12-22.
+NEED_GAP = timedelta(seconds=2)
+
+
 def job_graphs(name):
     """{workflow path: its jobs, each an (id, name, needs) tuple} of a GitHub repo's scheduled workflows
     on the base branch, as the sync keeps them in STATE; {} when STATE is unreadable or lacks the repo."""
@@ -104,31 +109,36 @@ def job_graphs(name):
     except (OSError, ValueError, AttributeError):
         return {}
     entry = next((r for r in repos if r.get("repo", "").lower() == name.lower()), {})
-    return {w["path"]: tuple((j["id"], j["name"], tuple(j["needs"])) for j in w["jobs"])
+    return {w["path"]: tuple((j["id"], str(j["name"] or j["id"]), tuple(j["needs"])) for j in w["jobs"])
             for w in entry.get("workflows", [])}
 
 
 @functools.cache  # a repo's runs list the same few names thousands of times
 def job_id(name, graph):
-    """The id of the graph's job that a run lists as `name`, None when none or several match. A run fills
-    in a name's ${{ }} parts, except on a skipped matrix, and lists a reusable workflow's jobs as
-    `<name> / <its job>`."""
-    exact = [jid for jid, tmpl, _ in graph if tmpl == name]
-    if len(exact) == 1:
-        return exact[0]
-    like = [jid for jid, tmpl, _ in graph if re.fullmatch(
-        ".+".join(map(re.escape, re.split(r"\$\{\{.*?\}\}", tmpl))) + "( / .+)?", name)]
-    return like[0] if len(like) == 1 else None
+    """The id of the graph's job that a run lists as `name`, None when none matches or two match as well.
+    A run fills in a name's ${{ }} parts, maybe with nothing, and leaves them raw on a skipped matrix; it
+    adds ` (<values>)` to a matrix job whose name has none, and ` / <job>` for a reusable workflow's. The
+    name with the most literal text wins, an exact one first; one that is all expression matches nothing,
+    as it would match everything."""
+    found = []
+    for jid, tmpl, _ in graph:
+        lit = re.split(r"\$\{\{.*?\}\}", tmpl)
+        if any(lit) and re.fullmatch(".*".join(map(re.escape, lit)) + r"( \(.*\))?( / .+)?", name):
+            found.append((tmpl == name, sum(map(len, lit)), jid))
+    top = max((f[:2] for f in found), default=None)
+    ids = [f[2] for f in found if f[:2] == top]
+    return ids[0] if len(ids) == 1 else None
 
 
 def chain_s(jobs, graph=()):
     """Seconds of one run attempt's critical chain with every queue taken out, or None when no job
     both started and finished: each job starts once the latest of its needs ends in this queue-free
-    replay, and runs for its own started_at to completed_at. GitHub creates a job when its needs
-    finish, so its needs are the ones `graph` (job_graphs) names among the jobs that finished by its
-    created_at. A job the graph does not know, or none of whose needs finished by then (a run of an
-    older or edited graph, a workflow with none recorded), takes every job that finished by its
-    created_at as a need: that chain is an upper bound, never past the wall, as a job outside its needs
+    replay, and runs for its own started_at to completed_at. GitHub creates a job as its last need
+    finishes, so its needs are among the jobs that finished by its created_at: of those, the ones
+    `graph` (job_graphs) names as its needs, and any the graph does not know. When the last of them
+    ended more than NEED_GAP before the job was created, or there are none, the graph is not this run's
+    (an older or edited one, a job inside a reusable workflow, none recorded), and every job that
+    finished by then counts. That is an upper bound, never past the wall, as a job outside its needs
     that ends later in the replay can start it late. Why not that for every job: a slow rust job
     counted ahead of the fast, ui and notes jobs, which never wait on it (ar-10772). A job none
     precedes starts at its created_at, counted from the attempt's first job. A re-run's attempt lists
@@ -146,9 +156,11 @@ def chain_s(jobs, graph=()):
         return None
     t0, done = min(c for c, *_ in spans), []  # done: (real end, replayed end, job id)
     for c, e, took, jid in sorted(spans, key=lambda x: x[:2]):
-        before = [(end, of) for real, end, of in done if real <= c + timedelta(seconds=1)]
-        ends = [end for end, of in before if of in needs.get(jid, ())] or [end for end, _ in before]
-        done.append((e, max(ends, default=(c - t0).total_seconds()) + took, jid))
+        before = [d for d in done if d[0] <= c + timedelta(seconds=1)]
+        named = [d for d in before if d[2] is None or d[2] in needs[jid]] if jid else []
+        if not named or c - max(d[0] for d in named) > NEED_GAP:
+            named = before
+        done.append((e, max((d[1] for d in named), default=(c - t0).total_seconds()) + took, jid))
     return round(max(end for _, end, _ in done))
 
 

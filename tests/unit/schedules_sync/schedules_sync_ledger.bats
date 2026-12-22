@@ -822,10 +822,38 @@ lrow() {
     {id: "fast", name: "fast tier (${{ matrix.tier }} ${{ matrix.shard }})", needs: ["bin"]}]}]}]}' > "$STATE"
   run works
   assert_output '[200,260,260]'
-  # A reusable workflow's job is listed under its caller's name.
+  # A run lists a reusable workflow's job under its caller's name, and a plain name's matrix values after it.
   sed -i '1s/front (x)/front (x) \/ build/' "$JOBS"
   run works
   assert_output '[200,260,260]'
+  sed -i '1s/front (x) \/ build/front (x) (unit, 1)/' "$JOBS"
+  run works
+  assert_output '[200,260,260]'
+}
+
+@test "work: a need the workflow on record does not explain still counts (ar-10772)" {
+  mkdir -p "$(dirname "$LEDGER")" "$(dirname "$STATE")"
+  echo '{"repos":{"github:o/game":{"synced_at":"2025-11-06T11:55:00Z"}}}' > "$XDG_STATE_HOME/ci/sync.json"
+  local id
+  for id in 1 2 3 4; do lrow "$id" 1 main "2025-11-06T10:0$id:00Z" success; done
+  sed -i 's/^{/{"path":".github\/workflows\/t.yml",/' "$LEDGER"
+  jq -n '{repos: [{repo: "o/game", workflows: [{path: ".github/workflows/t.yml", jobs: [
+    {id: "pre", name: null, needs: []}, {id: "n", name: 7, needs: []}, {id: "other", name: "other", needs: []},
+    {id: "any", name: "${{ matrix.name }}", needs: []}, {id: "leg", name: "leg${{ matrix.sfx }}", needs: []},
+    {id: "call", name: "call", needs: ["pre"]}, {id: "end", name: "end", needs: ["pre", "leg"]}]}]}]}' > "$STATE"
+  j() { printf '{"name":"%s","labels":[],"created_at":"2025-11-06T10:%s","started_at":"2025-11-06T10:%s","completed_at":"2025-11-06T10:%s"}' "$@"; }
+  arch() { printf '{"forge":"github","repo":"o/game","run_id":%s,"attempt":1,"complete":true,"jobs":[%s]}\n' "$1" "$2"; }
+  # A name YAML reads as empty (pre) or a number (n) is no crash.
+  # 1: the pull request made other a need of end, which was created as other ended, not pre.
+  # 2: a job of no name on record (an all-expression name matches nothing) ended just before pre did.
+  # 3: call's second job waits on its first, inside the reusable workflow.
+  # 4: leg's suffix is empty and its work came off the queue late: end waits on it, not on other.
+  { arch 1 "$(j pre 00:00Z 00:00Z 00:10Z),$(j other 00:00Z 00:00Z 01:40Z),$(j end 01:40Z 01:40Z 01:45Z)"
+    arch 2 "$(j pre 00:00Z 01:35Z 01:41Z),$(j new 00:00Z 00:00Z 01:40Z),$(j end 01:41Z 01:41Z 01:46Z)"
+    arch 3 "$(j pre 00:00Z 00:00Z 00:10Z),$(j 'call / one' 00:10Z 00:10Z 01:50Z),$(j 'call / two' 01:50Z 01:50Z 03:30Z)"
+    arch 4 "$(j leg 00:00Z 03:00Z 03:20Z),$(j other 00:00Z 00:00Z 03:00Z),$(j end 03:20Z 03:20Z 04:00Z)"; } > "$JOBS"
+  run bash -c '"$1" work o/game | jq -c "map(.work_s)"' _ "$SUBJECT"
+  assert_output '[105,105,210,180]'
 }
 
 @test "runs fails closed: 3 for a repo it does not sync, 1 when stale, 4 for a window past the sync, 2 for bad usage" {
