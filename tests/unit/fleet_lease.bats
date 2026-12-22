@@ -850,3 +850,142 @@ homes() { printf '%s\n' '# first choice first' "$@" > "$FLEET_LEASE_HOMES_FILE";
   assert_success
   assert_output $'agentctl@fleet-shepherd.service\nshepherd-kick.service'
 }
+
+@test "renew saves origin's lease before mirroring to backup and bounds a hung backup without retrying" {
+  systemctl_stub
+  # Record the expiry already in lease-fleet when git is first called for backup, and hang backup.
+  local real; real=$(command -v git)
+  cat > "$SANDBOX/bin/git" <<EOF
+#!/usr/bin/env bash
+for a in "\$@"; do
+  if [ "\$a" = "$BACKUP" ]; then
+    echo "\$*" >> "$SANDBOX/backup.calls"
+    cp "$SANDBOX/a/.sync/lease-fleet" "$SANDBOX/local-at-backup" 2>/dev/null || :
+    exec sleep 30
+  fi
+done
+exec "$real" "\$@"
+EOF
+  chmod +x "$SANDBOX/bin/git"
+  PATH="$SANDBOX/bin:$PATH" FLEET_LEASE_NET_TIMEOUT_S=1 run on a renew
+  assert_success
+  assert_equal "$(holder "$ORIGIN")" a
+  run on a held
+  assert_success
+  # Local lease-fleet was already written for origin before backup was even dialed.
+  assert_equal "$(cat "$SANDBOX/local-at-backup")" "a $((T0 + 300)) origin"
+  # backup hung on fleet and was marked dead for this run, so tools observe never dialed it again.
+  assert_equal "$(wc -l <"$SANDBOX/backup.calls")" 1
+}
+
+@test "a hung origin is bounded by NET_TIMEOUT_S, skipped on the second lease in renew, and a timed-out push is not retried" {
+  systemctl_stub
+  local real; real=$(command -v git)
+  cat > "$SANDBOX/bin/git" <<EOF
+#!/usr/bin/env bash
+for a in "\$@"; do
+  if [ "\$a" = "$ORIGIN" ]; then
+    echo "\$*" >> "$SANDBOX/origin.calls"
+    exec sleep 30
+  fi
+done
+exec "$real" "\$@"
+EOF
+  chmod +x "$SANDBOX/bin/git"
+  # origin hangs on ls-remote: fleet falls back to backup, and tools observe skips dead origin.
+  PATH="$SANDBOX/bin:$PATH" FLEET_LEASE_NET_TIMEOUT_S=1 run on a renew
+  assert_success
+  assert_equal "$(holder "$BACKUP")" a
+  assert_equal "$(wc -l <"$SANDBOX/origin.calls")" 1
+
+  # Negative control on push timeout: origin answers ls-remote, hangs on push -> fails once without retry.
+  rm -f "$SANDBOX/origin.calls"
+  cat > "$SANDBOX/bin/git" <<EOF
+#!/usr/bin/env bash
+is_origin=0 is_push=0
+for a in "\$@"; do
+  [ "\$a" = "$ORIGIN" ] && is_origin=1
+  [ "\$a" = push ] && is_push=1
+done
+if [ "\$is_origin" = 1 ] && [ "\$is_push" = 1 ]; then
+  echo "\$*" >> "$SANDBOX/origin.calls"
+  exec sleep 30
+fi
+exec "$real" "\$@"
+EOF
+  chmod +x "$SANDBOX/bin/git"
+  export FLEET_LEASE_NOW=$((T0 + 600))
+  PATH="$SANDBOX/bin:$PATH" FLEET_LEASE_NET_TIMEOUT_S=1 run -2 on b fleet-dispatch
+  assert_output --partial "no remote of the store answered"
+  assert_equal "$(wc -l <"$SANDBOX/origin.calls")" 1
+}
+
+@test "stale lease.git locks from a killed run are cleared under lease.lock, while a live gc.pid is spared" {
+  systemctl_stub
+  touch "$SANDBOX/b/tools-ok"
+  on a renew >/dev/null
+  on b renew >/dev/null
+  # Advance b's tools lease so a must run fetch --depth=1 into lease.git (which fails 128 on shallow.lock).
+  export FLEET_LEASE_NOW=$((T0 + 200))
+  on b renew >/dev/null
+  local ldir="$SANDBOX/a/.sync/lease.git"
+  : >"$ldir/shallow.lock"
+  mkdir -p "$ldir/objects"
+  : >"$ldir/objects/maintenance.lock"
+  echo "999999999 a" >"$ldir/gc.pid"
+  run on a renew
+  assert_success
+  [ ! -e "$ldir/shallow.lock" ]
+  [ ! -e "$ldir/objects/maintenance.lock" ]
+  [ ! -e "$ldir/gc.pid" ]
+  run -1 on a held --lease tools
+  assert_output --partial "b holds the tools lease"
+  # Negative control: a live gc.pid spares the lock files.
+  echo "$$ a" >"$ldir/gc.pid"
+  : >"$ldir/objects/maintenance.lock"
+  run on a renew
+  assert_success
+  [ -e "$ldir/gc.pid" ]
+  [ -e "$ldir/objects/maintenance.lock" ]
+}
+
+@test "renew prunes lease.git/shallow synchronously past SHALLOW_MAX instead of growing unbounded" {
+  systemctl_stub
+  touch "$SANDBOX/b/tools-ok"
+  local i
+  for i in 1 2 3 4 5; do
+    export FLEET_LEASE_NOW=$((T0 + i * 200))
+    on b renew >/dev/null
+    FLEET_LEASE_SHALLOW_MAX=3 on a renew >/dev/null
+  done
+  local lines
+  lines=$(wc -l <"$SANDBOX/a/.sync/lease.git/shallow")
+  [ "$lines" -le 3 ] || fail "expected lease.git/shallow pruned to <= 3 lines, got $lines"
+}
+
+@test "a tools gate skips before locking when lacking tools, and check skips backup once origin answers" {
+  printf 'KIND=oneshot\nSCOPE=singleton\nLEASE=tools\n' > "$AGENTCTL_CONF_DIR/comms.conf"
+  on a fleet-dispatch 2>/dev/null
+  # Hold a's lease.lock: a tools gate on a (which lacks tools) still exits 1 without hitting the lock.
+  local fd
+  exec {fd}>"$SANDBOX/a/.sync/lease.lock"
+  flock "$fd"
+  FLEET_LEASE_LOCK_WAIT_S=1 run -1 on a comms
+  assert_output --partial "a lacks what it holds"
+  # check refuses to race unlocked on lease.git while lease.lock is held, reporting unreadable.
+  FLEET_LEASE_LOCK_WAIT_S=1 run -2 on a check
+  assert_output "unreadable: fleet-lease status failed"
+  exec {fd}>&-
+  # Once unlocked, check reads only origin when origin answers, never dialing backup.
+  local real; real=$(command -v git)
+  mkdir -p "$SANDBOX/bin"
+  cat > "$SANDBOX/bin/git" <<EOF
+#!/usr/bin/env bash
+for a in "\$@"; do [ "\$a" = "$BACKUP" ] && echo "\$*" >> "$SANDBOX/backup.calls"; done
+exec "$real" "\$@"
+EOF
+  chmod +x "$SANDBOX/bin/git"
+  PATH="$SANDBOX/bin:$PATH" run on a check
+  assert_success
+  [ ! -e "$SANDBOX/backup.calls" ] || fail "check dialed backup despite origin answering: $(cat "$SANDBOX/backup.calls")"
+}

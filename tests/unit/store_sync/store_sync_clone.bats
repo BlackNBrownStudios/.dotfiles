@@ -1129,6 +1129,7 @@ EOF
   assert_success
   run cat "$SANDBOX/ssh.args"
   assert_line BatchMode=yes
+  assert_line ServerAliveInterval=3
   refute_line ControlMaster=auto
 }
 

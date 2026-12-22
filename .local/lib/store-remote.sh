@@ -13,8 +13,8 @@ CONNECT_TIMEOUT_S=10
 
 # How long an idle shared ssh connection to a store remote stays open for the next call (ssh_cmd).
 MUX_PERSIST_S=60 # mechanism: a connection cache lifetime, not a wait; a call after it connects again
-# ServerAlive bounds a shared connection whose link died: the master gives up after 3 missed 3 s probes (9 s,
-# under CONNECT_TIMEOUT_S), so a call through it fails as a fresh connect would, never hangs (net's promise).
+# ServerAlive bounds an ssh connection whose link died: ssh gives up after 3 missed 3 s probes (9 s,
+# under CONNECT_TIMEOUT_S), so a call through a shared master or a fresh connection fails, never hangs (net's promise).
 MUX_ALIVE="-o ServerAliveInterval=3 -o ServerAliveCountMax=3"
 
 # mux_path -> the ControlPath of the shared ssh connection, one per cgroup: a master lives in the cgroup of the
@@ -41,21 +41,30 @@ mux_path() {
 # holds no queue lock (fd 8); a master gone stale is replaced by the next call, and two first calls at once
 # leave one master, the other connecting on its own ("disabling multiplexing" on stderr).
 ssh_cmd() {
-  local mux key='' c="ssh -T -o BatchMode=yes -o ConnectTimeout=$CONNECT_TIMEOUT_S -o StrictHostKeyChecking=accept-new"
+  local mux key='' c="ssh -T -o BatchMode=yes -o ConnectTimeout=$CONNECT_TIMEOUT_S $MUX_ALIVE -o StrictHostKeyChecking=accept-new"
   [ "$1" != origin ] || [ ! -f "$SSH_KEY" ] || key=$SSH_KEY
-  ! mux=$(mux_path "$key") || c="$c -o ControlMaster=auto -o ControlPath=$(printf %q "$mux") -o ControlPersist=$MUX_PERSIST_S $MUX_ALIVE"
+  ! mux=$(mux_path "$key") || c="$c -o ControlMaster=auto -o ControlPath=$(printf %q "$mux") -o ControlPersist=$MUX_PERSIST_S"
   [ -z "$key" ] || c="$c -i $(printf %q "$key") -o IdentitiesOnly=yes"
   printf '%s' "$c"
 }
 
 # net <remote> <git args...>: a git call that reaches that remote, bounded: ssh has its connect
-# timeout, and an https remote gives up after 15 s below 1 byte/s. It inherits none of store-sync's lock fds
-# (its g says why): a fetch can start a detached auto gc.
+# timeout and ServerAlive, and an https remote gives up after 15 s below 1 byte/s. A caller with tiny
+# transfers (fleet-lease) sets STORE_NET_TIMEOUT_S (> 0) to bound the whole call with timeout -k 3
+# (DNS, TLS, credential helper, a remote hook stalling while sshd still answers ServerAlive). It inherits
+# none of store-sync's lock fds (its g says why): a fetch can start a detached auto gc.
 net() {
-  local r="$1"; shift
-  GIT_TERMINAL_PROMPT=0 git -c core.sshCommand="$(ssh_cmd "$r")" \
-    -c http.lowSpeedLimit=1 -c http.lowSpeedTime=15 "$@" \
-    8>&- 9>&- 20>&- 21>&- 22>&- 23>&- 24>&- 25>&- 26>&- 27>&-
+  local r="$1" t="${STORE_NET_TIMEOUT_S:-}"
+  shift
+  if [[ "$t" =~ ^[0-9]+$ ]] && [ "$t" -gt 0 ] && command -v timeout >/dev/null 2>&1; then
+    GIT_TERMINAL_PROMPT=0 timeout -k 3 "$t" git -c core.sshCommand="$(ssh_cmd "$r")" \
+      -c http.lowSpeedLimit=1 -c http.lowSpeedTime=15 "$@" \
+      8>&- 9>&- 20>&- 21>&- 22>&- 23>&- 24>&- 25>&- 26>&- 27>&-
+  else
+    GIT_TERMINAL_PROMPT=0 git -c core.sshCommand="$(ssh_cmd "$r")" \
+      -c http.lowSpeedLimit=1 -c http.lowSpeedTime=15 "$@" \
+      8>&- 9>&- 20>&- 21>&- 22>&- 23>&- 24>&- 25>&- 26>&- 27>&-
+  fi
 }
 
 # store_peer_file -> the marker `store-sync join` writes in $SYNC_DIR when this clone is a peer of the shared

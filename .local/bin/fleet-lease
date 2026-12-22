@@ -68,7 +68,14 @@ NODE="${FLEET_LEASE_NODE:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/fleet-nod
 TTL_S="${FLEET_LEASE_TTL_S:-300}"
 # A holder this far from expiry passes the gate with no network call.
 MARGIN_S=60
-LOCK_WAIT_S=30
+LOCK_WAIT_S="${FLEET_LEASE_LOCK_WAIT_S:-30}" # mechanism: lock wait shared by renew, status and gate; the env form lets a test shorten it
+# Per-call wall-clock cap on a lease remote call (ls-remote, fetch, push): a lease commit is ~30 bytes,
+# so a call past this is hung (a stalled remote hook, DNS, TLS or credential helper). Past CONNECT_TIMEOUT_S
+# (10 s) and under half of LOCK_WAIT_S (30 s), so even both remotes hanging finishes inside LOCK_WAIT_S and
+# well under fleet-lease.service's TimeoutStartSec=120.
+NET_TIMEOUT_S="${FLEET_LEASE_NET_TIMEOUT_S:-12}" # mechanism: per-call hang guard derived from CONNECT_TIMEOUT_S (10 s) and LOCK_WAIT_S (30 s)
+# Lines in lease.git/shallow before tidy_repo prunes unreachable shallow commits and loose objects.
+SHALLOW_MAX="${FLEET_LEASE_SHALLOW_MAX:-32}" # mechanism: ~1.5 h of tools fetches before a synchronous prune keeps wire shallow lists tiny
 # The persistent singleton units the renewer starts on the holder and stops elsewhere, besides each
 # KIND=persistent singleton agentctl lane (agentctl@<name>.service). Only an enabled one is started.
 UNITS="${FLEET_LEASE_UNITS:-agent-web.service}"
@@ -160,12 +167,81 @@ pick_lease() {
   done
 }
 
+# Per-run state: remotes that failed to answer or timed out in this invocation (skipped on later leases
+# in the same renew so a dead remote is never dialed twice under lease.lock), and an optional SECONDS
+# deadline (BUDGET_END) capping a best-effort mirror to backup.
+declare -A DEAD_REMOTES=()
+BUDGET_END=''
+
+# lnet <remote> <git args...>: net bounded by NET_TIMEOUT_S (trimmed to BUDGET_END when set).
+lnet() {
+  local t="$NET_TIMEOUT_S" left
+  if [ -n "$BUDGET_END" ]; then
+    left=$((BUDGET_END - SECONDS))
+    [ "$left" -gt 0 ] || return 124
+    [ "$left" -lt "$t" ] && t=$left
+  fi
+  STORE_NET_TIMEOUT_S="$t" net "$@"
+}
+
+# clear_stale_locks: remove git lock files a killed fetch or gc left in lease.git (TimeoutStartSec,
+# timeout -k, OOM, ar-10933). Runs under lease.lock, so no other fleet-lease is in git here; an old
+# detached gc (from before gc.auto=0) is spared while its PID or maintenance.lock is live.
+clear_stale_locks() {
+  [ -d "$LDIR" ] || return 0
+  local pid='' lk locks
+  if [ -r "$LDIR/gc.pid" ]; then
+    read -r pid _ 2>/dev/null <"$LDIR/gc.pid" || :
+    if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then return 0; fi
+  fi
+  if [ -e "$LDIR/objects/maintenance.lock" ]; then
+    if command -v fuser >/dev/null 2>&1; then
+      fuser "$LDIR/objects/maintenance.lock" >/dev/null 2>&1 && return 0
+    elif [ -z "$(find "$LDIR/objects/maintenance.lock" -maxdepth 0 -mmin +10 2>/dev/null)" ]; then
+      return 0
+    fi
+  fi
+  locks=("$LDIR/shallow.lock" "$LDIR/packed-refs.lock" "$LDIR/objects/maintenance.lock" "$LDIR/gc.pid")
+  for lk in "$LDIR"/refs/lease/*/*.lock; do
+    [ -e "$lk" ] && locks+=("$lk")
+  done
+  for lk in "${locks[@]}"; do
+    [ ! -e "$lk" ] || rm -f "$lk"
+  done
+}
+
+# tidy_repo: prune lease.git's unreachable shallow commits and loose objects synchronously under
+# lease.lock after leases are renewed. Every fetch --depth=1 of another machine's lease appends a line
+# to lease.git/shallow (~480/day on the fleet holder observing tools), and every fetch and push sends
+# every shallow line on the wire; default detached gc --auto is killed by systemd when
+# fleet-lease.service exits and leaves maintenance.lock.
+tidy_repo() {
+  [ -d "$LDIR" ] || return 0
+  local n=0 loose=0
+  [ ! -f "$LDIR/shallow" ] || n=$(wc -l 2>/dev/null <"$LDIR/shallow") || n=0
+  if [ "$n" -le "$SHALLOW_MAX" ] && [ -d "$LDIR/objects/00" ]; then
+    set -- "$LDIR"/objects/00/*
+    [ -e "${1:-}" ] && loose=$#
+  fi
+  # objects/00 holds ~1/256 of loose objects, so >25 is ~6,400 loose objects (near git's default 6,700).
+  [ "$n" -gt "$SHALLOW_MAX" ] || [ "$loose" -gt 25 ] || return 0
+  if command -v timeout >/dev/null 2>&1; then
+    timeout -k 3 "$NET_TIMEOUT_S" git -C "$LDIR" -c gc.autoDetach=false gc -q --prune=now 2>/dev/null 8>&- || :
+  else
+    git -C "$LDIR" -c gc.autoDetach=false gc -q --prune=now 2>/dev/null 8>&- || :
+  fi
+}
+
 # lacks -> why this machine may not take the current lease, nothing when it may: the tools lease asks
 # `fleet-node tools` (local, no network), and any other lease asks nothing more.
 lacks() {
   [ "$NAME" = tools ] || return 0
   local out
-  out=$("$NODE" tools 2>&1) && return 0
+  if command -v timeout >/dev/null 2>&1; then
+    out=$(timeout -k 3 "$NET_TIMEOUT_S" "$NODE" tools 2>&1) && return 0
+  else
+    out=$("$NODE" tools 2>&1) && return 0
+  fi
   printf '%s\n' "${out%%$'\n'*}"
   [ -n "$out" ] || echo "fleet-node tools failed"
 }
@@ -179,19 +255,22 @@ url_of() {
 }
 
 # fetch <remote>: its lease tip into refs/lease/<remote>/fleet, removed when it has none. A tip this
-# machine already has (its own last write) costs one ls-remote; any other comes in shallow.
+# machine already has (its own last write) costs one ls-remote; any other comes in shallow, with auto
+# gc off so systemd's Type=oneshot stop never kills a detached gc mid-run (tidy_repo prunes under lock).
 fetch() {
   local u tip
+  [ -z "${DEAD_REMOTES[$1]:-}" ] || return 1
   u=$(url_of "$1") || return 1
   [ -d "$LDIR" ] || git init -q --bare "$LDIR" >/dev/null || return 1
-  tip=$(net "$1" ls-remote "$u" "$REF" 2>/dev/null) || return 1
+  tip=$(lnet "$1" ls-remote "$u" "$REF" 2>/dev/null) || { DEAD_REMOTES[$1]=1; return 1; }
   tip=${tip%%[[:space:]]*}
   if [ -z "$tip" ]; then
     L update-ref -d "refs/lease/$1/$NAME" 2>/dev/null
   elif L cat-file -e "$tip^{commit}" 2>/dev/null; then
     L update-ref "refs/lease/$1/$NAME" "$tip"
   else
-    net "$1" -C "$LDIR" fetch -q --depth=1 --no-write-fetch-head "$u" "+$REF:refs/lease/$1/$NAME" 2>/dev/null
+    lnet "$1" -C "$LDIR" -c gc.auto=0 fetch -q --depth=1 --no-write-fetch-head "$u" "+$REF:refs/lease/$1/$NAME" 2>/dev/null ||
+      { DEAD_REMOTES[$1]=1; return 1; }
   fi
 }
 
@@ -208,14 +287,16 @@ read_lease() {
 # push <remote> <parent tip or -> <expires> [holder]: a lease commit on that tip naming <holder> (this
 # machine by default), pushed without force. Rc 0 only when the remote took it.
 push() {
-  local blob tree commit p=() who="${4:-$ME}" msg
+  local blob tree commit p=() who="${4:-$ME}" msg rc=0
   [ "$2" = - ] || p=(-p "$2")
   msg="$who holds $NAME until $(hm "$3")"
   [ -z "${PIN_BY:-}" ] || msg="$msg, pinned by $PIN_BY"
   blob=$(printf 'holder=%s\nexpires=%s\n' "$who" "$3" | L hash-object -w --stdin) &&
     tree=$(printf '100644 blob %s\tlease\n' "$blob" | L mktree) &&
     commit=$(L commit-tree "$tree" "${p[@]}" -m "$msg") || return 1
-  net "$1" -C "$LDIR" push -q "$(url_of "$1")" "$commit:$REF" 2>/dev/null
+  lnet "$1" -C "$LDIR" push -q "$(url_of "$1")" "$commit:$REF" 2>/dev/null || rc=$?
+  [ "$rc" -eq 0 ] || return "$rc"
+  L update-ref "refs/lease/$1/$NAME" "$commit" 2>/dev/null || :
 }
 
 # pinned -> rc 0 when the current lease stays on the holder it names (PINNED).
@@ -226,7 +307,7 @@ lease_pinned() { [[ " $PINNED " == *" $NAME "* ]]; }
 # did not answer, 4 it refused both writes. With `over` it writes whatever is there. PREV is the holder
 # the last fetch read (- for none). A pinned lease with no holder yet is taken, so a new store bootstraps.
 take_on() {
-  local r="$1" exp="$2" tip h e
+  local r="$1" exp="$2" tip h e prc
   for _ in 1 2; do
     fetch "$r" || return 3
     read -r tip h e < <(read_lease "$r")
@@ -236,6 +317,12 @@ take_on() {
       return 1
     fi
     push "$r" "$tip" "$exp" "${4:-$ME}" && return 0
+    prc=$?
+    # A push killed by our timeout did not lose a race; retrying it doubles the stall.
+    if [ "$prc" -eq 124 ] || [ "$prc" -eq 137 ]; then
+      DEAD_REMOTES[$r]=1
+      return 4
+    fi
     # Rejected: another machine moved the branch since the fetch; the next fetch reads who.
   done
   # It answered but never took a write: no other remote may decide for it.
@@ -284,8 +371,15 @@ take() {
     take_on origin "$exp" '' "$who"; rc=$? prev=${PREV:-}
     case "$rc" in
       0) SOURCE=origin
-         ! url_of backup >/dev/null || take_on backup "$exp" over "$who" || :
-         save "$who" "$exp" origin; tenure "$who" "$mine" "$prev"; return 0 ;;
+         # Persist the renewed lease before mirroring to backup: origin already accepted it, so
+         # local gates pass immediately and a slow or killed backup never leaves $LOCAL stale.
+         save "$who" "$exp" origin; tenure "$who" "$mine" "$prev"
+         if url_of backup >/dev/null; then
+           BUDGET_END=$((SECONDS + NET_TIMEOUT_S))
+           take_on backup "$exp" over "$who" || :
+           BUDGET_END=''
+         fi
+         return 0 ;;
       1) save "$HOLDER" "$HELD_TO" origin; READ_ON=origin; return 1 ;;
       4) return 2 ;;
     esac
@@ -340,11 +434,14 @@ cmd_gate() {
   [ ! -f "$NOLEASE" ] || { echo "fleet-lease: $ME never holds the $NAME lease ($NOLEASE), so it skips $lane" >&2; exit 1; }
   held "$MARGIN_S" && exit 0
   [ -f "$(store_peer_file)" ] || { echo "fleet-lease: $STORE is not a peer clone (store-sync join), so $ME cannot hold the $NAME lease and skips $lane" >&2; exit 2; }
+  if ! held; then
+    why=$(lacks)
+    [ -z "$why" ] || { echo "fleet-lease: $lane needs the $NAME lease and $ME lacks what it holds ($why), so it skips $lane" >&2; exit 1; }
+  fi
   lock || { echo "fleet-lease: the lease lock is busy past ${LOCK_WAIT_S}s, so $ME skips $lane this time" >&2; exit 2; }
   # Another gate or the timer may have taken it while this one waited.
   held "$MARGIN_S" && exit 0
-  why=$(lacks)
-  [ -z "$why" ] || { echo "fleet-lease: $lane needs the $NAME lease and $ME lacks what it holds ($why), so it skips $lane" >&2; exit 1; }
+  clear_stale_locks
   take; rc=$?
   case "$rc" in
     0) echo "fleet-lease: $ME took the $NAME lease on $SOURCE until $(hm "$(( $(now) + TTL_S ))") for $lane" >&2; exit 0 ;;
@@ -492,11 +589,15 @@ renew_one() {
 # cmd_renew: every lease, one lock, so the timer and a gate never race each other.
 cmd_renew() {
   local l
-  if [ -f "$(store_peer_file)" ] && [ ! -f "$NOLEASE" ]; then lock || exit 0; fi
+  if [ -f "$(store_peer_file)" ]; then
+    lock || { echo "fleet-lease: the lease lock is busy past ${LOCK_WAIT_S}s, so $ME skips renew this time" >&2; exit 0; }
+    clear_stale_locks
+  fi
   for l in $LEASES; do
     use_lease "$l"
     renew_one
   done
+  [ ! -f "$(store_peer_file)" ] || tidy_repo
   exit 0
 }
 
@@ -548,7 +649,8 @@ cmd_status() {
   local r tip h e out=() json=() t
   t=$(now)
   load_conf
-  lock || :
+  lock || die "the lease lock is busy past ${LOCK_WAIT_S}s"
+  clear_stale_locks
   for r in origin backup; do
     url_of "$r" >/dev/null || continue
     if ! fetch "$r"; then
@@ -563,6 +665,7 @@ cmd_status() {
     # bounded: a number, flag or timestamp
     json+=("$(jq -nc --arg r "$r" --arg h "$h" --argjson e "$e" --argjson t "$t" \
       '{remote: $r, reached: true, holder: (if $h == "-" then null else $h end), expires: $e, live: ($e > $t)}')")
+    [ "${STATUS_FIRST_ONLY:-}" != 1 ] || break
   done
   if [ "${1:-}" = --json ]; then
     # bounded: the held trainee routes, a handful
@@ -601,15 +704,22 @@ cmd_pin() {
   load_conf
   url_of origin >/dev/null || die "the store has no origin remote, so no pin can be written"
   exp=$(( $(now) + TTL_S )) PIN_BY=$ME
+  lock || die "the lease lock is busy past ${LOCK_WAIT_S}s"
+  clear_stale_locks
   take_on origin "$exp" over "$to"; rc=$?
   [ "$rc" = 0 ] || die "origin did not take the pin (take_on rc $rc): fleet-lease status --lease $NAME"
   old=${PREV:-}
-  if url_of backup >/dev/null && ! take_on backup "$exp" over "$to"; then
-    echo "fleet-lease: backup did not take the pin; renew on $to writes it there with the next take" >&2
-  fi
   save "$to" "$exp" origin
   # A pin here starts this machine's tenure, as a take would; its renew below finds the lease held and takes nothing.
   [ "$to" != "$ME" ] || tenure "$to" 1 "$old"
+  if url_of backup >/dev/null; then
+    BUDGET_END=$((SECONDS + NET_TIMEOUT_S))
+    if ! take_on backup "$exp" over "$to"; then
+      echo "fleet-lease: backup did not take the pin; renew on $to writes it there with the next take" >&2
+    fi
+    BUDGET_END=''
+  fi
+  exec 8>&-
   echo "fleet-lease: pinned the $NAME lease to $to (was ${old:--})"
   # shellcheck source=../lib/fleet-hosts.sh
   . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/fleet-hosts.sh"
@@ -657,7 +767,7 @@ cmd_log() {
 # the remote about whether this machine holds it. Another machine holding the lease is a state.
 cmd_check() {
   local j faults
-  j=$(cmd_status --json) || { echo "unreadable: fleet-lease status failed"; exit 2; }
+  j=$(STATUS_FIRST_ONLY=1 cmd_status --json 2>/dev/null) || { echo "unreadable: fleet-lease status failed"; exit 2; }
   jq -e '[.remotes[] | select(.reached)] | length > 0' <<<"$j" >/dev/null ||
     { echo "unreadable: no lease remote answered"; exit 2; }
   # bounded: a number, flag or timestamp; a numeric setting
