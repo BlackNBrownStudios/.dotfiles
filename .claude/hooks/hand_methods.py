@@ -285,7 +285,7 @@ def code_texts(cmd, keep_words=False):
     return texts
 
 
-def written(cmd, cwd):
+def shell_outputs(cmd, cwd):
     """(directory, name) of each file cmd writes by redirect or tee, the directory resolved against
     the cwd at that point; one the shell would have to compute is left out."""
     forge = hooklib.load("forge-guard")
@@ -325,7 +325,7 @@ def matches(cmd, cwd, rules, live=False):
         return []
     texts = code_texts(cmd, True)
     wants_files = any(r.get("writes") for r in rules) and (">" in cmd or "tee" in cmd)
-    files = written(cmd, cwd) if wants_files else []
+    files = shell_outputs(cmd, cwd) if wants_files else []
     hit = []
     for r in rules:
         if r["_where"] and not r["_where"].search(cwd or ""):
