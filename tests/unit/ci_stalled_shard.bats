@@ -9,8 +9,8 @@ setup() {
 }
 
 # run_stalled <jobs json> [fails]: the stalled job's step for a run of three shards, under a stub gh that fails
-# its first [fails] reads (0) and then answers <jobs json> through the step's own --jq. Prints the step's
-# output and then its matrix line.
+# its first [fails] reads (0) and then answers <jobs json> through the step's own --jq. A read with no 15 s
+# cut fails, since one that hangs would leave no second try. Prints the step's output and then its matrix line.
 run_stalled() {
   local d=$BATS_TEST_TMPDIR/st rc=0
   rm -rf "$d" && mkdir -p "$d/bin"
@@ -20,13 +20,15 @@ print([s for s in yaml.safe_load(open(sys.argv[1]))["jobs"]["stalled"]["steps"] 
   echo "${2:-0}" >"$d/fails"
   cat >"$d/bin/gh" <<EOF
 #!/bin/bash
+[ "\$CUT" = 15 ] || { echo "gh read with no 15 s cut" >&2; exit 1; }
 f=\$(<'$d/fails')
 [ "\$f" -eq 0 ] || { echo \$((f - 1)) >'$d/fails'; echo 'HTTP 502' >&2; exit 1; }
 [ "\$1 \$2 \$3 \$4" = 'api --paginate repos/o/r/actions/runs/7/jobs?filter=latest&per_page=100 --jq' ] || { echo "unexpected gh \$*" >&2; exit 1; }
 jq -c "\$5" '$d/jobs.json'
 EOF
   printf '%s\n' '#!/bin/bash' 'echo "sleep $1"' >"$d/bin/sleep"
-  chmod +x "$d/bin/gh" "$d/bin/sleep"
+  printf '%s\n' '#!/bin/bash' 'CUT=$1 exec "${@:2}"' >"$d/bin/timeout"
+  chmod +x "$d/bin/gh" "$d/bin/sleep" "$d/bin/timeout"
   : >"$d/out"
   PATH="$d/bin:$PATH" GITHUB_REPOSITORY=o/r GITHUB_RUN_ID=7 GITHUB_OUTPUT="$d/out" \
     SHARDS='[{"tier":"unit","shard":"1/2","kind":"lean","runner":"pool","pool_shards":"2"},{"tier":"unit","shard":"2/2","kind":"lean","runner":"hosted","pool_shards":"2"},{"tier":"integ","shard":"1/1","kind":"full","runner":"hosted","pool_shards":"2"}]' \

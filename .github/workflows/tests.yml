@@ -1083,6 +1083,8 @@ jobs:
     needs: [weights, fast]
     if: ${{ !cancelled() && github.event_name == 'merge_group' && needs.weights.result == 'success' && needs.fast.result == 'failure' }}
     runs-on: *pool
+    # Above the step's own worst case, three 15 s reads and 15 s of waits. measured: 5 to 6 s on all 3
+    # runs that ran it (50930719044, 50935089372, 50939391307); one jobs read took 2 s.
     timeout-minutes: 2
     permissions:
       actions: read
@@ -1095,9 +1097,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SHARDS: ${{ needs.weights.outputs.matrix }}
         run: |
-          # Three tries, 5 then 10 s apart, as queue-guard reads: no answer leaves the shard's red standing.
+          # Three tries, 5 then 10 s apart, as queue-guard reads, each cut at 15 s so a hung read leaves
+          # room for the next: no answer leaves the shard's red standing.
           for try in 1 2 3; do
-            jobs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" --jq '.jobs[] | select(.name | startswith("fast tier ("))') && break
+            jobs=$(timeout 15 gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" --jq '.jobs[] | select(.name | startswith("fast tier ("))') && break
             [ "$try" -lt 3 ] || { echo "::error::the run's jobs could not be read in 3 tries, so no shard runs again"; exit 1; }
             sleep $((try * 5))
           done
@@ -1118,7 +1121,10 @@ jobs:
     if: ${{ !cancelled() && needs.stalled.result == 'success' && needs.stalled.outputs.matrix != '[]' }}
     runs-on: *job-pod
     container: *job-image
-    timeout-minutes: 17   # fast's
+    # fast's. It starts once the whole fast tier ended, inside the queue's 60 min check timeout: measured
+    # p99 over 505 merge_group runs (2026-12-19..21), the tier ends 30.4 min in, and a shard's pool wait and run
+    # take 12.9 min, so a rerun after a 4.5 min stall ends near 48. Past 60 the PR leaves the queue, as it did.
+    timeout-minutes: 17
     env:
       TEST_IMAGE_KIND: ${{ matrix.kind }}
     strategy:
