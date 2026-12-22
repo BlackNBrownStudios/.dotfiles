@@ -335,6 +335,25 @@ tok_fixture() {
   assert_output '[100,100,2,0.52,0.1,0.01,0.4,0.5,44000,4,100]'
 }
 
+@test "kpi: a token-usage snapshot that does not parse drops its own day alone, and a null over it says unread (ar-10952)" {
+  kpi_setup; tok_fixture
+  local d; d=$(date -d "@$((T0 - 6 * 86400))" +%F)
+  echo '{torn' > "$HOME/.agent/token-usage/$d.json"
+  run "$SUBJECT" kpi --json
+  assert_success
+  assert_equal "$(jq -c '[.responses_per_merged_pr, .start_context_median] | map(.["7d"])' <<<"$output")" '[100,44000]'
+  # the torn day and an empty one are all there is
+  rm "$HOME"/.agent/token-usage/*.json
+  echo '{torn' > "$HOME/.agent/token-usage/$d.json"
+  : > "$HOME/.agent/token-usage/$(date -d "@$((T0 - 5 * 86400))" +%F).json"
+  run "$SUBJECT" kpi --json
+  assert_equal "$(jq -r .responses_per_merged_pr.why <<<"$output")" '7d, 28d: unread: 2 token-usage snapshot(s); no token-usage snapshot'
+  # negative control: no file at all is no snapshot, not a failed read
+  rm -r "$HOME/.agent/token-usage"
+  run "$SUBJECT" kpi --json
+  assert_equal "$(jq -r .responses_per_merged_pr.why <<<"$output")" '7d, 28d: no token-usage snapshot'
+}
+
 @test "effect: a token lever gets a verdict from the snapshots before and after it" {
   kpi_setup; tok_fixture
   run "$SUBJECT" effect $((T0 - 864000)) --days 5 --json
@@ -502,6 +521,13 @@ q2=sessions =x y= ' run "$SUBJECT" kpi --vitals --json
   } > "$ITEMS"
   run "$SUBJECT" kpi --json
   assert_equal "$(jq -c '.points_per_pr["7d"]' <<<"$output")" 4.67
+  # no landed PR is nothing to measure; a done listing that failed is a read, never a 0
+  cp "$ITEMS" "$ITEMS.landed"; : > "$ITEMS"
+  run "$SUBJECT" kpi --json
+  assert_equal "$(jq -r .points_per_pr.why <<<"$output")" '7d: no landed PR from a Claude source; 28d: counted at this run, no window'
+  mv "$ITEMS.landed" "$ITEMS"
+  BENCH_DONE_ITEMS_CMD=false run "$SUBJECT" kpi --json
+  assert_equal "$(jq -r .points_per_pr.why <<<"$output")" '7d: unread: no value and no reason from its count in fleet-bench ledger; 28d: counted at this run, no window'
   stub_vm 'exit 7'
   run "$SUBJECT" kpi --json
   assert_equal "$(jq -c '.points_per_pr["7d"]' <<<"$output")" null
@@ -835,8 +861,12 @@ esac'
   run grep -cF 'pool=~"unity|heavy"' "$SANDBOX/vm.log"
   assert_output 2
   : > "$SANDBOX/vm.log"
+  echo '{torn' > "$BENCH_CLASSES"
+  run "$SUBJECT" kpi --json
+  assert_equal "$(jq -r .pool_busy_share.why <<<"$output")" '7d, 28d: unread: classes.json, which names the idle pools'
   echo '{}' > "$BENCH_CLASSES"
   run "$SUBJECT" kpi --json
+  assert_equal "$(jq -r .pool_busy_share.why <<<"$output")" '7d, 28d: no idle pool is configured'
   run jq -c '.pool_busy_share | [.["7d"], .["28d"]]' <<<"$output"
   assert_output '[null,null]'
   run grep -c 'cc:pool_busy' "$SANDBOX/vm.log"

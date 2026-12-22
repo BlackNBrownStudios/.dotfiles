@@ -521,11 +521,20 @@ impl Rows {
     }
 
     fn token_kpis(&self, since: i64, t: i64) -> Reads {
-        let tw = self.token_days(since, t);
+        let days = self.token_days(since, t);
+        let (lost, tw): (Vec<&Value>, Vec<&Value>) =
+            days.into_iter().partition(|r| r.at("unread").truthy());
+        let cut = match lost.len() {
+            0 => String::new(),
+            n => format!("unread: {n} token-usage snapshot(s); "),
+        };
         let rows = token_ratios(&tw).into_iter().chain(token_sessions(&tw));
-        rows.map(|(k, v)| match tw.is_empty() {
-            true => (k, v.map_err(|_| "no token-usage snapshot".into())),
-            false => (k, v),
+        rows.map(|(k, v)| {
+            let none = |why| match tw.is_empty() {
+                true => format!("{cut}no token-usage snapshot"),
+                false => format!("{cut}{why}"),
+            };
+            (k, v.map_err(none))
         })
         .collect()
     }

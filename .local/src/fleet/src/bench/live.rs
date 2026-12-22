@@ -138,8 +138,14 @@ fn sandbox(calls: &[Value], t: i64) -> Obj {
 }
 
 /// pool_kpi's value: the 7d then the 28d VictoriaMetrics answer's `-` series to 3 places, null
-/// when it is not a number or there are no answers (no pool knob); none with one jq could not index.
+/// when it is not a number or there are no answers (no pool knob). A string in their place names the
+/// file the knob is in, which did not read; none with any other answer that is no object.
 fn pool(reads: &[Value]) -> Obj {
+    if let Some(Value::Str(file)) = reads.first() {
+        let lost = || Err(format!("unread: {file}, which names the idle pools"));
+        let row = Value::Obj(windows_of(lost(), lost()));
+        return vec![("pool_busy_share".into(), row)];
+    }
     let odd = |v: &Value| !matches!(v, Value::Obj(_) | Value::Null);
     if reads.iter().any(odd) {
         return Vec::new();
@@ -289,7 +295,7 @@ mod tests {
     #[test]
     fn a_report_merges_in_kpi_live_order() {
         let obj = |s: &str| json::parse(s).unwrap();
-        let i = Inputs {
+        let mut i = Inputs {
             comms: vec![obj(r#"{"comms_x":1}"#), obj("5")],
             judge: vec![],
             asks: None,
@@ -303,6 +309,11 @@ mod tests {
         assert_eq!(
             report(&i, 0).to_json(),
             r#"{"comms_x":3,"pool_busy_share":{"7d":0.123,"28d":null,"why":{"28d":"unread: VictoriaMetrics gave no cc:pool_busy average"}},"owner_debt":2}"#
+        );
+        i.pool = Some(vec![obj(r#""classes.json""#)]);
+        assert_eq!(
+            report(&i, 0).at("pool_busy_share").to_json(),
+            r#"{"7d":null,"28d":null,"why":{"7d":"unread: classes.json, which names the idle pools","28d":"unread: classes.json, which names the idle pools"}}"#
         );
     }
 }

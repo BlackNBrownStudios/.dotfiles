@@ -352,6 +352,34 @@ EOF
   run "$SUBJECT" report --since 1d --channel pr-body
   assert_success
   assert_output --partial "source unreadable: gh search prs"
+  assert_line "Not read, or not all of it: pr-body"
+  refute_output --partial "No messages in the window"
+}
+
+@test "kpi: a null from a source that did not read says unread and names the channel, never a quiet window (ar-10952)" {
+  export COMMS_SNAPSHOT_DIR="$SANDBOX/comms" COMMS_CHANNELS="$SANDBOX/three.toml"
+  { printf '[channel.page]\nsource = { kind = "ledger", path = "~/.local/state/agent-notify/log" }\n'
+    printf '\n[channel.pr-body]\nsource = { kind = "gh" }\n'
+    printf '\n[channel.rows]\ngroup = "rows"\nsource = { kind = "command", cmd = ["reader"] }\n'
+  } > "$COMMS_CHANNELS"
+  why() { "$SUBJECT" kpi --json | jq -c '[.buzzes_per_day, .comms_pass_pct, .rows_pass_pct, .pages_held_per_day] | map(.why["7d"])'; }
+  # every source reads and holds nothing: nothing to measure, and no held page is 0, not null
+  local log="$HOME/.local/state/agent-notify/log"
+  mkdir -p "${log%/*}"; : > "$log"
+  gh_script 'echo "[]"'
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/reader"; chmod +x "$SANDBOX/bin/reader"
+  run "$SUBJECT" snapshot
+  assert_success
+  run why
+  assert_output '["no page in the notify log","no message to score","no queue row to score",null]'
+  # no log, no gh, a reader that fails, and a held log that is no file: each null names what did not read
+  rm "$log"; mkdir "$log.held"
+  gh_script 'exit 1'
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/reader"
+  run "$SUBJECT" snapshot
+  assert_success
+  run why
+  assert_output '["unread: page; no page in the notify log","unread: page, pr-body; no message to score","unread: rows; no queue row to score","unread: the held-page log"]'
 }
 
 @test "report finds client updates under a job root at any depth" {
@@ -419,7 +447,7 @@ EOF
   run "$SUBJECT" report --since 1d
   assert_line --partial "1 messages, 100% meet the standard. 3 rows, 33% meet their notation."
   # A reader line that is not JSON, or has no time, is counted on stderr, never dropped in silence.
-  assert_line --partial "2 unreadable record(s) (not JSON, or no time) from reader --days 2"
+  assert_line --partial "source unreadable: 2 record(s) (not JSON, or no time) from reader --days 2"
   # A reader that cannot run says so on stderr, never a silent pass.
   rm "$SANDBOX/bin/reader"
   run "$SUBJECT" report --since 1d --channel rows

@@ -1030,11 +1030,18 @@ review_fixture() {
   local stub="$SANDBOX/bin/review-stub" real="$REPO_ROOT/.local/bin/review-findings"
   why() { jq -r --arg k "$1" '.[$k].why["28d"]' <<<"$output"; }
   # Every PR store read failed: the five findings are unread, not absent.
-  printf '#!/usr/bin/env bash\n"%s" "$1" | if [ "$1" = label ]; then jq -c '"'"'map(select(.outcome != "fn") | .outcome = "unscorable" | .unscorable = "PR store unreadable")'"'"'; else cat; fi\n' "$real" > "$stub"
+  printf '#!/usr/bin/env bash\n"%s" "$1" | if [ "$1" = label ]; then jq -c '"'"'map(select(.outcome != "fn") | .outcome = "unscorable" | .unscorable = "unread: PR store")'"'"'; else cat; fi\n' "$real" > "$stub"
   chmod +x "$stub"
   JUDGE_EVAL_REVIEW_CMD="$stub" run -0 --separate-stderr "$JUDGE_EVAL" kpi --json
   assert_equal "$(why review_precision)" "unread: 5 findings in git or the PR store; no scored findings"
   assert_equal "$(why runner_score_ask_sweep)" "no scored runs"
+  # The clone is gone, or lacks the merge commits: git gave no answer, so those findings are unread too.
+  local kept="$REVIEW_FINDINGS"
+  export REVIEW_FINDINGS="$HOME/noclone.jsonl"
+  jq -c '.root = "/no/such/clone"' "$kept" > "$REVIEW_FINDINGS"
+  run -0 --separate-stderr "$JUDGE_EVAL" kpi --json
+  assert_equal "$(why review_precision)" "unread: 5 findings in git or the PR store; no scored findings"
+  export REVIEW_FINDINGS="$kept"
   # The labeller and the queue both fail: each leads the reason of the KPIs that read it, and of no other.
   printf '#!/usr/bin/env bash\n[ "$1" = lanes ] && exec "%s" lanes\nexit 1\n' "$real" > "$stub"
   JUDGE_EVAL_REVIEW_CMD="$stub" JUDGE_EVAL_QUEUE_CMD=false run -0 --separate-stderr "$JUDGE_EVAL" kpi --json
@@ -1111,12 +1118,12 @@ def slow(cmd, *a, **k):
         raise m.Unknown("git ran out of time")
     return b(cmd, *a, **k)
 m.bounded = slow'
-  assert_output '[["o/r#1","unscorable","git ran out of time"],["o/r#2","unscorable","git ran out of time"],["o/r#3","unscorable","git ran out of time"],["o/r#4","pending",null],["o/r#5","unscorable","git ran out of time"]]'
+  assert_output '[["o/r#1","unscorable","unread: git ran out of time"],["o/r#2","unscorable","unread: git ran out of time"],["o/r#3","unscorable","unread: git ran out of time"],["o/r#4","pending",null],["o/r#5","unscorable","unread: git ran out of time"]]'
   # git show fails on a file the tree has: PR 1's finding was right only because its neighbourhood read as gone.
   run -0 rf_label '
 b = m.bounded
 m.bounded = lambda cmd, *a, **k: None if "show" in cmd else b(cmd, *a, **k)'
-  assert_line --partial '["o/r#1","unscorable","git show failed"]'
+  assert_line --partial '["o/r#1","unscorable","unread: git show failed"]'
   refute_output --partial '"tp"'
   # A finding unscorable on its own reads still shields the lines it flagged: the c 10 and c 12 fixes
   # are no miss of code-review, though its c 10 finding was not scored.
@@ -1134,13 +1141,13 @@ def lost(*a, **k):
 m.flagged_text = lost'
   refute_output --partial '"fn"'
   refute_output --partial '"tp"'
-  assert_line --partial '["o/r#3","unscorable","misses unread: flagged lines: git ran out of time"]'
+  assert_line --partial '["o/r#3","unscorable","unread: misses: flagged lines: git ran out of time"]'
   # The hook's deadline, long past by the time a label run imports the module, is not label's: it has its own.
   run -0 rf_label 'm._DEADLINE = time.monotonic() - 1'
   assert_line --partial '["o/r#1","tp",null]'
   # Out of time from the start: the PR store is not even read.
   run -0 rf_label 'm.LABEL_S = 0'
-  assert_output '[["o/r#1","unscorable","PR store unreadable"],["o/r#2","unscorable","PR store unreadable"],["o/r#3","unscorable","PR store unreadable"],["o/r#4","unscorable","PR store unreadable"],["o/r#5","unscorable","PR store unreadable"]]'
+  assert_output '[["o/r#1","unscorable","unread: PR store"],["o/r#2","unscorable","unread: PR store"],["o/r#3","unscorable","unread: PR store"],["o/r#4","unscorable","unread: PR store"],["o/r#5","unscorable","unread: PR store"]]'
 }
 
 @test "review-fixed: a deleted file's lines are gone, and label refuses a --now that is not an epoch" {
@@ -1190,7 +1197,7 @@ PY
   mv "$HOME/f.tmp" "$REVIEW_FINDINGS"
   run -0 "$REPO_ROOT/.local/bin/review-findings" label --now "$(date +%s)"
   run -0 jq -c '[.[] | select(.id | startswith("o/r#3")) | [.outcome, .unscorable]]' <<<"$output"
-  assert_output '[["unscorable","misses unread: review head not in the clone"]]'
+  assert_output '[["unscorable","unread: misses: review head not in the clone"]]'
 }
 
 @test "review-fixed: a fix of a merged brace is no miss, and a working-tree review's flagged lines are found by their hash" {
@@ -1227,7 +1234,7 @@ def broke(cmd, *a, **k):
     return None
 m.bounded = broke'
   run -0 rf_label "$broke"
-  assert_output '[["o/r#1","tp",null],["o/r#2","fp",null],["o/r#3","fn",null],["o/r#3","tp",null],["o/r#4","pending",null],["o/r#5","unscorable","no default branch ref in the clone"]]'
+  assert_output '[["o/r#1","tp",null],["o/r#2","fp",null],["o/r#3","fn",null],["o/r#3","tp",null],["o/r#4","pending",null],["o/r#5","unscorable","unread: no default branch ref in the clone"]]'
   # A second review of PR 3 changes what its verdicts are of, so it is read again, and git still fails.
   git -C "$R" checkout -q p3
   (cd "$R" && echo '[]' | "$REPO_ROOT/.local/bin/review-findings" record --reviewer kb-reviewer --pr 3)

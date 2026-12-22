@@ -32,11 +32,12 @@ no_stderr() { "$@" 2>/dev/null; }
 # pool_reads <now> -> what pool_busy_share is read from: the time average of cc:pool_busy over
 # cc:pool_slots, summed over the pools fleet-dispatch's idle-pool rank term watches (BENCH_CLASSES
 # `idle_pool.pools`), sampled every 10m, over 7d then 28d, one VictoriaMetrics answer a line ({} for
-# one unread: a replay has no range answer); nothing with no knob. Read from VictoriaMetrics (vm_map):
+# one unread: a replay has no range answer); nothing with no knob, and the file's name as a string when it does not read. Read from VictoriaMetrics (vm_map):
 # Prometheus keeps about 52 h, so both windows read from it were the same 2-day number.
 pool_reads() {
-  local re q w d
-  re=$(prom_label_re "$(jq -c '.idle_pool.pools' "$BENCH_CLASSES" 2>/dev/null)")
+  local pools re q w d
+  pools=$(jq -ce '.idle_pool.pools // []' "$BENCH_CLASSES" 2>/dev/null) || { jq -nc --arg f "${BENCH_CLASSES##*/}" '$f'; return 0; }
+  re=$(prom_label_re "$pools")
   [ -n "$re" ] || return 0
   q="(sum(cc:pool_busy{pool=~\"$re\"}) / sum(cc:pool_slots{pool=~\"$re\"}))"
   for d in 7d 28d; do
@@ -120,12 +121,24 @@ worktrees_unreadable() { ! jq -e 'has("worktrees_held") or has("worktrees_held_o
 kpi_canary() { [ -s "$CANARY" ] && printf '%s' "$CANARY" || printf /dev/null; }
 
 # kpi_tokens -> each nightly token-usage snapshot (agent-usage tokens snapshot is its one writer), cut
-# to the token KPIs' inputs, one a line; nothing when there are none
+# to the token KPIs' inputs, one a line, or {date, unread: true} for one that does not parse; nothing when there are none
 kpi_tokens() {
   local f=("$BENCH_TOKENS_DIR"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].json)
   [ -e "${f[0]}" ] || return 0
+  local s all out
+  # jq stops at the first file that does not parse and skips an empty one, so either would drop days in silence:
+  # short of a line a file, each is cut alone and one that gives none is marked
+  all=$(tokens_cut "${f[@]}" 2>/dev/null) && [ "$(grep -c '' <<<"$all")" = "${#f[@]}" ] && { printf '%s\n' "$all"; return; }
+  for s in "${f[@]}"; do
+    if out=$(tokens_cut "$s" 2>/dev/null) && [ -n "$out" ]; then printf '%s\n' "$out"
+    else s=${s##*/}; printf '{"date":"%s","unread":true}\n' "${s%.json}"; fi
+  done
+}
+
+# tokens_cut <snapshot>... -> the token KPIs' inputs of each, one a line; rc from jq
+tokens_cut() {
   jq -c '{date, merged_prs, compactions, hand_to_compact, context_split, reads, start_context_median, sessions: ([.by_kind[]?.sessions | numbers] | add),
-           totals: (.totals // {} | {responses, context, cache_write, tool_chars, tool_calls})}' "${f[@]}" 2>/dev/null || true
+           totals: (.totals // {} | {responses, context, cache_write, tool_chars, tool_calls})}' "$@"
 }
 
 # unrecorded_kpi <now> -> {unrecorded_model_share: {7d, 28d, n}}: the `unrecorded` pairing's done and returned items over
