@@ -316,6 +316,50 @@ lrow() {
   assert_output 'multi.yml running'
 }
 
+@test "pending: a wide member with needs waits while that run is going, then WIDE_START past its end" {
+  export TZ=America/Los_Angeles
+  set_='{"night": {"test.yml": "Tests (all)"}, "wide": {"soak.yml": "Soak (all)", "slim-tour.yml": "Slim tour (all)"}, "needs": {"soak.yml": "players.yml"}, "held": {}}'
+  lrun 6 test.yml "Tests (all)" main 2026-11-07T06:00:00Z completed 2026-11-07T07:10:00Z
+  # NEGATIVE CONTROL: a branch's Players run is not the night's.
+  lrun 7 players.yml "Players (bbb)" fix/x 2026-11-07T07:11:00Z in_progress
+  pstate 2026-11-07T07:15:00Z "$set_"
+  SCHEDULES_NOW="$(pnow '2026-11-06 23:20')" run "$SUBJECT" pending game
+  assert_failure 1
+  assert_output 'slim-tour.yml not started, soak.yml not started'
+  # 44 min past core the build is still going: only the member that needs it is held.
+  lrun 8 players.yml "Players (aaa)" main 2026-11-07T07:12:00Z in_progress
+  pstate 2026-11-07T07:50:00Z "$set_"
+  SCHEDULES_NOW="$(pnow '2026-11-06 23:54')" run "$SUBJECT" pending game
+  assert_failure 1
+  assert_output 'soak.yml waits on players.yml'
+  lrun 8 players.yml "Players (aaa)" main 2026-11-07T07:12:00Z completed 2026-11-07T08:00:00Z
+  pstate 2026-11-07T08:15:00Z "$set_"
+  SCHEDULES_NOW="$(pnow '2026-11-07 00:20')" run "$SUBJECT" pending game
+  assert_failure 1
+  assert_output 'soak.yml not started'
+  # night.sh starts a cancelled build again: a run inside the window moves it.
+  lrun 9 players.yml "Players (aaa)" main 2026-11-07T08:20:00Z in_progress
+  pstate 2026-11-07T08:35:00Z "$set_"
+  SCHEDULES_NOW="$(pnow '2026-11-07 00:40')" run "$SUBJECT" pending game
+  assert_output 'soak.yml waits on players.yml'
+  lrun 9 players.yml "Players (aaa)" main 2026-11-07T08:20:00Z completed 2026-11-07T09:00:00Z
+  pstate 2026-11-07T09:25:00Z "$set_"
+  SCHEDULES_NOW="$(pnow '2026-11-07 01:29')" run "$SUBJECT" pending game
+  assert_output 'soak.yml not started'
+  SCHEDULES_NOW="$(pnow '2026-11-07 01:30')" run "$SUBJECT" pending game
+  assert_success
+  assert_output ''
+  # A build started after the release, by hand, does not hold it again.
+  lrun 10 players.yml "Players (ccc)" main 2026-11-07T10:00:00Z in_progress
+  pstate 2026-11-07T10:05:00Z "$set_"
+  SCHEDULES_NOW="$(pnow '2026-11-07 02:06')" run "$SUBJECT" pending game
+  assert_success
+  lrun 11 soak.yml "Soak (all)" main 2026-11-07T10:01:00Z in_progress
+  SCHEDULES_NOW="$(pnow '2026-11-07 02:06')" run "$SUBJECT" pending game
+  assert_failure 1
+  assert_output 'soak.yml running'
+}
+
 @test "pending fails closed: no file, a repo not in it, a stale sync, no night set, no full run, no ledger" {
   export TZ=America/Los_Angeles
   SCHEDULES_NOW="$(pnow '2026-11-06 12:00')" run "$SUBJECT" pending game

@@ -7,7 +7,8 @@ none), its purpose (the comment block right above `on:`, else the file's first c
 block), its job graph, and its last SCHEDULES_RUNS scheduled runs (id, url, status,
 conclusion, start, end, failed jobs). It also records the repo's night set, config/ci/nightly.json
 on the base (keys are workflow files: `core` the ones the nightly starts first, `wide` the ones
-it starts once those finished, `extended` the ones it holds back), as `night: {night, wide, held, sha, etag}`, read through the contents API conditional on
+it starts once those finished, `extended` the ones it holds back, and `needs` maps a wide one to
+the workflow file whose run it is dispatched after), as `night: {night, wide, held, needs, sha, etag}`, read through the contents API conditional on
 its ETag and decoded only when its sha moves; a file that is not a JSON object keeps its sha
 with `error` set. A repo without the file has `night_absent` (when it was found missing)
 instead and is asked again a day later. It writes them to one file, SCHEDULES_STATE
@@ -98,8 +99,8 @@ takes passes; a 429 or 5xx ends the pass's reads and is recorded as the repo's `
                           what an agent-queue `nightly:<repo>` hold still waits for, one line;
                           exit 0 and no output when nothing is (repo: owner/name or name). It
                           waits on the night set's members only (config/ci/nightly.json `core`
-                          and `wide`, by their full runs on the base in the run ledger), never
-                          on a cron; a repo with no night set holds and names it. Without --day,
+                          and `wide`, by their full runs on the base in the run ledger, a wide
+                          one with `needs` also on the run it needs), never on a cron; a repo with no night set holds and names it. Without --day,
                           each member's newest full run; --day judges the full runs created on
                           that local date, waiting until the day is over for one not yet started
   schedules-sync runs <repo> [--branch B] [--since T] [--until T]

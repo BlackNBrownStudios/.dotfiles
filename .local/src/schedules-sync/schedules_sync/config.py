@@ -48,7 +48,7 @@ QUARANTINE_DIRS = tuple(dict.fromkeys(os.path.dirname(p) for p in QUARANTINE_FIL
 # the old rule drops its etags and lists again (2: the files a module names by a string literal, ar-9503).
 QUARANTINE_CLOSURE = 2
 QUARANTINE_RECHECK = timedelta(days=1)  # how often a repo with no quarantine is asked again
-NIGHT_FILE = "config/ci/nightly.json"  # the repo's night set: which workflows the nightly runs (night, then wide) or holds
+NIGHT_FILE = "config/ci/nightly.json"  # the repo's night set: which workflows the nightly runs (night, then wide) or holds, and what a wide one `needs`
 NIGHT_BROKEN = f"{NIGHT_FILE}: not a JSON object"  # the error a broken file keeps until its sha moves
 # The nightly: the full run's title (playground scripts/test/last-nightly.py TITLES), its joined
 # summary, uploaded only when every shard reported (test.yml playmode-report), and each job's
@@ -113,9 +113,9 @@ RUN_OPTS = {"--branch", "--since", "--until"}
 # How long a night member's full run may stay unfinished before a nightly: hold stops waiting on
 # it: night.sh gives up on a pass within 12 h, and a hung run is the nightly watch's red, not a hold.
 NIGHT_TIMEOUT = timedelta(hours=12)
-# How long past the core step's end a nightly: hold waits for a wide run to appear: night.sh starts
-# the wide step within a minute (its poll) and a sync records it within 10; one that never comes
-# was skipped (it already passed that commit), and no event says so.
+# How long past the core step's end (or a `needs` run's, for the workflow that waits on it) a nightly:
+# hold waits for a wide run to appear: night.sh starts it within a minute (its poll) and a sync records
+# it within 10; one that never comes was skipped (it already passed that commit), and no event says so.
 WIDE_START = timedelta(minutes=30)
 PRS_ONLY = "prs-only"  # a tracker with prsOnly: the PR store reads the repo, nothing else does
 LIB_DIR = os.path.join(BIN_DIR, "..", "lib")  # .local/lib: the shared shell and Python helpers

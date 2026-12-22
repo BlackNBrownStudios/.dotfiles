@@ -332,15 +332,16 @@ def night_set(repo, base, prev, t):
     repo with no file is asked again after QUARANTINE_RECHECK, like one with no quarantine."""
     prev = prev or {}
     old, absent = prev.get("night"), when(prev.get("night_absent"))
+    read = old if old and "needs" in old else None  # one stored before `needs` was read is read whole again
     if absent and t - absent < QUARANTINE_RECHECK:
         return {"night_absent": prev["night_absent"]}
     try:
-        got, etag = gh_page(f"repos/{repo}/contents/{NIGHT_FILE}?ref={base}", (old or {}).get("etag"), missing={})
+        got, etag = gh_page(f"repos/{repo}/contents/{NIGHT_FILE}?ref={base}", (read or {}).get("etag"), missing={})
     except GhError as e:  # an optional file: a failed read keeps the last set and names the miss
         print(f"schedules-sync: {NIGHT_FILE} of {repo}: {e.detail}", file=sys.stderr)
         kept = {"night": dict(old, error=str(e))} if old else {}
         return kept or ({"night_absent": prev["night_absent"]} if absent else {})
-    if got is None or (old and isinstance(got, dict) and got.get("sha") == old.get("sha")):
+    if got is None or (read and isinstance(got, dict) and got.get("sha") == read.get("sha")):
         # Unchanged since the last pass: a read error from an earlier pass clears, a broken file's stays.
         kept = {k: v for k, v in old.items() if k != "error" or v == NIGHT_BROKEN}
         return {"night": dict(kept, etag=etag or old.get("etag"))}
@@ -352,11 +353,11 @@ def night_set(repo, base, prev, t):
     except ValueError:
         doc = None
     if doc is None:  # a broken file is shown as one, never read as an empty night
-        return {"night": {"night": {}, "wide": {}, "held": {}, "sha": got["sha"], "etag": etag, "error": NIGHT_BROKEN}}
+        return {"night": {"night": {}, "wide": {}, "held": {}, "needs": {}, "sha": got["sha"], "etag": etag, "error": NIGHT_BROKEN}}
     pick = lambda k: {f: str(n) for f, n in (doc.get(k) or {}).items()} if isinstance(doc.get(k), dict) else {}
     # The file's tiers are core and extended; the state keeps them as night and held, which the hub's Pipelines view reads.
     return {"night": {"night": pick("core"), "wide": pick("wide"), "held": pick("extended"),
-                      "sha": got["sha"], "etag": etag}}
+                      "needs": pick("needs"), "sha": got["sha"], "etag": etag}}
 
 
 def sync_repo(repo, base, prev, t, sched, jobs_last):
@@ -622,8 +623,8 @@ def quarantine_pass(repos, runs_last, t, spent=lambda: False):
 
 
 def title_pick(repo, titles):
-    """-> a read_ledger pick for the lines of <repo> (lowercase owner/name) naming one of <titles>: each
-    as the ledger writer escapes it, and raw for a row another writer left unescaped. pending parses only
+    """-> a read_ledger pick for the lines of <repo> (lowercase owner/name) naming one of <titles> (a
+    run title, or a `needs` workflow file, which the row's path holds): each as the ledger writer escapes it, and raw for a row another writer left unescaped. pending parses only
     these, a superset of the rows it judges: parsing every run of the repo cost each agent-queue list
     holding a nightly: item 0.27 CPU-s, 0.35 on razer-laptop (ar-9436)."""
     needles = {json.dumps(t, ensure_ascii=a)[1:-1] for t in titles if isinstance(t, str) and t for a in (True, False)}
@@ -640,8 +641,11 @@ def pending(name, t, day=None):
     (a local date) its newest created that day; one with none that day waits until the day is over,
     then releases, as a night night.sh skipped (already passed) or never started is the nightly
     watch's to report. A wide member's run is its newest since that pass's first core run; one with
-    none waits WIDE_START past the core step's end. An unfinished run holds until NIGHT_TIMEOUT
-    past its start. No night set holds and names it."""
+    none waits WIDE_START past the core step's end. A wide member the set's `needs` pairs with a
+    workflow file is dispatched once that run ends, so with none of its own yet it waits while the
+    needed run is going and WIDE_START past its end; a needed run counts only when it started
+    before the hold would have released, never a later one by hand. An unfinished run holds until
+    NIGHT_TIMEOUT past its start. No night set holds and names it."""
     try:
         with open(STATE) as f:
             repos = json.load(f).get("repos", [])
@@ -653,13 +657,13 @@ def pending(name, t, day=None):
     if not entry.get("synced_at") or t - parse_iso(entry["synced_at"]) > STALE:
         return [f"schedules state for {name} stale since {entry.get('synced_at')}"]
     night = entry.get("night") or {}
-    core, wide = night.get("night") or {}, night.get("wide") or {}
+    core, wide, needs = (night.get(k) or {} for k in ("night", "wide", "needs"))
     if night.get("error"):
         return [f"no night set for {name}: {NIGHT_FILE} unreadable ({night['error'].removeprefix(NIGHT_FILE + ': ')})"]
     if not core:
         return [f"no night set for {name} ({NIGHT_FILE} names no night workflow)" if night else f"no night set for {name} (no {NIGHT_FILE})"]
     repo = entry["repo"].lower()
-    last, _, _ = read_ledger(pick=title_pick(repo, {**core, **wide}.values()))
+    last, _, _ = read_ledger(pick=title_pick(repo, [*core.values(), *wide.values(), *needs.values()]))
     if last is None:
         return [f"no run ledger at {LEDGER}"]
     full = sorted((r for r in newest_attempts(last.values()).values() if r.get("forge") == "github"
@@ -688,9 +692,18 @@ def pending(name, t, day=None):
     core_end = max(parse_iso(r.get("ended_at") or r["created_at"]) for r in picked)
     for wf, title in sorted(wide.items()):
         mine = [r for r in runs_of(wf, title) if parse_iso(r["created_at"]) >= since]
-        if mine and going(mine[-1]):
-            out.append(f"{wf} running")
-        elif not mine and t < core_end + WIDE_START:
+        if mine:
+            if going(mine[-1]):
+                out.append(f"{wf} running")
+            continue
+        need, after, building = needs.get(wf), core_end, False
+        for r in full:  # oldest first, so each needed run that counts moves the window for the next
+            if os.path.basename(r.get("path") or "") == need and parse_iso(r["created_at"]) < after + WIDE_START:
+                building = building or going(r)
+                after = max(after, parse_iso(r.get("ended_at") or r["created_at"]))
+        if building:
+            out.append(f"{wf} waits on {need}")
+        elif t < after + WIDE_START:
             out.append(f"{wf} not started")
     return out
 

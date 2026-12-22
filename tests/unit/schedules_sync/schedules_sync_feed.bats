@@ -764,9 +764,9 @@ blobs/q9'
   assert_output '[[],["o/empty","o/game"]]'
 }
 
-@test "night set: config/ci/nightly.json (core, wide, extended) is kept on the repo's entry as night, wide, held, an unchanged one is a 304, a missing one is asked again a day later" {
+@test "night set: config/ci/nightly.json (core, wide, needs, extended) is kept on the repo's entry as night, wide, needs, held, an unchanged one is a 304, a missing one is asked again a day later" {
   game_files; runs | page1
-  night_file n1 '{"_comment": "x", "core": {"test.yml": "Tests (all)"}, "wide": {"hd.yml": "HD (all)"}, "extended": {"multi.yml": "Multi (all)"}}'
+  night_file n1 '{"_comment": "x", "core": {"test.yml": "Tests (all)"}, "wide": {"hd.yml": "HD (all)"}, "needs": {"hd.yml": "players.yml"}, "extended": {"multi.yml": "Multi (all)"}}'
   run "$SUBJECT"
   assert_success
   run jq -c '.repos | map([.repo, .night.night, .night.wide, .night.held, .night.sha, .night_absent])' "$STATE"
@@ -778,8 +778,18 @@ blobs/q9'
   assert_success
   run grep nightly.json "$GHD/calls"
   assert_output 'repos/o/game/contents/config/ci/nightly.json?ref=main (conditional)'
-  run jq -c '.repos[0].night | [.night, .sha]' "$STATE"
-  assert_output '[{"test.yml":"Tests (all)"},"n1"]'
+  run jq -c '.repos[0].night | [.night, .needs, .sha]' "$STATE"
+  assert_output '[{"test.yml":"Tests (all)"},{"hd.yml":"players.yml"},"n1"]'
+
+  # an entry stored before needs was read is asked for whole, not kept on its ETag and sha
+  jq 'del(.repos[0].night.needs)' "$STATE" > "$STATE.x" && mv "$STATE.x" "$STATE"
+  : > "$GHD/calls"
+  run "$SUBJECT"
+  assert_success
+  run grep nightly.json "$GHD/calls"
+  assert_output 'repos/o/game/contents/config/ci/nightly.json?ref=main'
+  run jq -c '.repos[0].night.needs' "$STATE"
+  assert_output '{"hd.yml":"players.yml"}'
 
   # a moved sha is read again; a day on, o/empty is asked again and still has none
   night_file n2 '{"core": {"test.yml": "Tests (all)", "soak.yml": "Soak (all)"}}'
