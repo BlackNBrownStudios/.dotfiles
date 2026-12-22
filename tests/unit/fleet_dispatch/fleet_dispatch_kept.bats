@@ -129,8 +129,8 @@ probe_here() { probe_hosts || :; }
   assert_equal "$(jq -c '.[1] | [.name, .max_live, .free]' "$snap")" '["state",7,5]'
 }
 
-# Placement reads the holder's row only from P3 of its plan (ar-11072): until then a free holder is no worker's room.
-@test "the holder's probed row adds nothing to the workers' room, and is never where an item is placed" {
+# The holder's row is one more row to placement (ar-11072), and still no worker's room in the counts over the workers.
+@test "the holder's probed row adds nothing to the workers' room, and is where an item no worker takes is placed" {
   route_ready
   acct main:ok
   worker '2.0 16 1 50'
@@ -145,6 +145,9 @@ probe_here() { probe_hosts || :; }
   assert_failure
   assert_equal "$(host_sizes | jq -c .)" '{}'
   run place_host '{"slug":"fix-menu","project":"game"}'
+  assert_output state
+  # Its own pace closes its row (machine_why, read by the caller as SELF_PACE).
+  SELF_PACE='load high' run place_host '{"slug":"fix-menu","project":"game"}'
   assert_failure
   # Negative control: the same figures on the worker are room, a size and an open fleet.
   HOST_PROBE[razer-laptop]=${HOST_PROBE[state]} HOST_ROOM[razer-laptop]=${HOST_ROOM[state]}

@@ -12,7 +12,7 @@ load 'fleet_dispatch_run_holds'
   HOST_PROBE=()
   place_host() { return 1; }
   fleet-shepherd() { echo "infra: k3s nodes red"; }
-  here_clone_why() { [ "$(jq -r .project <<<"$1")" != game ] || echo "this machine has no checkout of x"; }
+  own_checkout_why() { [ "$(jq -r .project <<<"$1")" != game ] || echo "this machine has no checkout of x"; }
   TARGET=4 DRY=0 UNITS_FREE=4
   # No checkout holds the first item, the cluster the next two: the cluster leads, counts first.
   pick_item "$db"$'\n'"$hc1"$'\n'"$hc2" && fail "an item was picked"
@@ -48,12 +48,11 @@ load 'fleet_dispatch_run_holds'
   assert_failure
 }
 
-# ar-9741 review of #5894: the lease holder's own start (pick_item, holder_takes) took an item OOM-killed on this machine,
+# ar-9741 review of #5894: the lease holder's own start (pick_item) took an item OOM-killed on this machine,
 # for the worker it was killed on can hold the lease later.
 @test "the lease holder does not start here an item OOM-killed on this machine, and a worker with room takes it" {
   export FLEET_HOST=hp-victus
   HOST_PROBE=()
-  holder_takes() { :; }
   place_host() { return 1; }
   TARGET=4 DRY=0 UNITS_FREE=4
   pick_item '{"slug":"fix-crash","project":"game","lost":"hp-victus sid-a","oom":"hp-victus"}' && fail "it started here, where its run was OOM-killed"
