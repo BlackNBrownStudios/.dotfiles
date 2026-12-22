@@ -576,8 +576,8 @@ build_at() {
 # build_crate <dir> <target dir> staged|after <deadline> -> cargo build --release in <dir>, its output on
 # stdout, once it holds the host's one build slot (build_slot), so a staged build, an after build and an
 # install's build never run at once: each scope may hold half of the user slice (build_mem_mb), and two fill
-# it (hc-2246, ar-10550), and once the slice has room for it (build_room, ar-11029). A staged build's wait comes out of its budget; returns 75
-# when the wait leaves it none.
+# it (hc-2246, ar-10550), and each waits for room in the slice (build_room, ar-11029). A staged build's wait
+# comes out of its budget; returns 75 when the wait leaves it none.
 build_crate() {
   local left=$AFTER_SECS
   cd "$1" || return 1
