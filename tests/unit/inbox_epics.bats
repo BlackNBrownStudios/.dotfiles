@@ -70,6 +70,18 @@ setup() {
   assert_output ''
 }
 
+@test "with_reason prices a row by its reason, and an epic gets the reason alone (ar-11141)" {
+  REASONS_TSV="$BATS_TEST_TMPDIR/reasons.tsv"
+  printf 'red-main\thigh\tm\n' >"$REASONS_TSV"
+  # a row that only mentions an epic is no epic
+  run with_reason 'fix(notes): file an epic(x) title as a row #normal' '#why/red-main'
+  assert_output 'fix(notes): file an epic(x) title as a row #why/red-main #high'
+  run with_reason '#agent epic(ui): menus #normal' '#why/red-main'
+  assert_output '#agent epic(ui): menus #why/red-main'
+  run with_reason 'epic(ui): menus' '#why/red-main'
+  assert_output 'epic(ui): menus #why/red-main'
+}
+
 @test "unparented: a new epic is for a row with no parent" {
   run unparented 'fix(ui): a #of/gm-3' 'fix(ui): b'
   assert_success

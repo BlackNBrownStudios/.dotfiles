@@ -635,7 +635,7 @@ pub(super) fn inbox_followup(
     details: &[String],
 ) -> Result<i32> {
     overlap(p, name, text, writer);
-    let text = &without_origin(text);
+    let text = &crate::reasons::priced(&without_origin(text))?;
     let board = lane == Lane::Agent && !crate::epics::is_epic(text);
     let agent = if board { "#agent " } else { "" };
     let want = want.map(|w| format!(" #want/{w}")).unwrap_or_default();
@@ -775,6 +775,7 @@ pub(super) fn new_rows(
     let mut block = Vec::new();
     for (k, text) in texts.iter().enumerate() {
         let typed = md::one_priority(&format!("- [ ] {}", text.trim()));
+        let typed = crate::reasons::priced(&typed)?;
         crate::reasons::refuse_bad("", &typed)?;
         crate::at_gate::refuse_unread("", &typed)?;
         let typed = relinked_row(&ix, typed);
