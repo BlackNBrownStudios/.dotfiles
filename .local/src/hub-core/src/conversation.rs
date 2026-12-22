@@ -13,6 +13,7 @@ use std::path::Path;
 
 use agent_core::transcript::{str_of, tool_input};
 use fleet_tools::hosts;
+use fleet_tools::session_outcomes::headless::agy::ExitCode;
 use fleet_tools::session_outcomes::headless::opencode::{self, Message};
 use fleet_tools::session_outcomes::headless::{plain_id, Stores};
 use serde_json::Value;
@@ -127,6 +128,18 @@ fn word(v: &Value, key: &str) -> Option<String> {
 /// What a harness writes over the result of a script that did not finish.
 const CODEX_FAILED: [&str; 2] = ["Script failed", "aborted"];
 
+/// Whether a command a script ran exited nonzero. Each one's result is a JSON object in the output,
+/// its code before its own `output`, which is escaped, so words a command printed never match; a long
+/// result is cut, so the object may not parse.
+fn codex_command_failed(out: &str) -> bool {
+    out.split(r#"{"chunk_id":"#).skip(1).any(|ran| {
+        let head = ran.split(r#""output":"#).next().unwrap_or_default();
+        let code = head.split(r#""exit_code":"#).nth(1).unwrap_or_default();
+        let code = code.split([',', '}']).next().unwrap_or_default();
+        code.trim().parse::<i64>().is_ok_and(|c| c != 0)
+    })
+}
+
 /// Codex's [`transcript::Parse`]. The talk is read from the finished items, since the `message` records
 /// beside them also hold the rules and environment Codex feeds the model as the user.
 fn codex(line: &[u8]) -> Vec<Event> {
@@ -156,7 +169,8 @@ fn codex(line: &[u8]) -> Vec<Event> {
         }
         (Some("response_item"), Some("custom_tool_call_output" | "function_call_output")) => {
             let out = result_text(p.get("output"));
-            let failed = CODEX_FAILED.iter().any(|w| out.starts_with(w));
+            let failed =
+                CODEX_FAILED.iter().any(|w| out.starts_with(w)) || codex_command_failed(&out);
             Event::result(ts, word(p, "call_id"), &out, failed)
         }
         _ => return vec![],
@@ -175,6 +189,7 @@ fn agy(text: &str) -> Vec<Event> {
     // Where each step's words, or its call, are in `parts`.
     let mut at: HashMap<i64, usize> = HashMap::new();
     let mut last = Value::Null;
+    let exit = ExitCode::default();
     for v in text
         .lines()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
@@ -199,6 +214,7 @@ fn agy(text: &str) -> Vec<Event> {
             continue;
         };
         let (id, info) = (Some(step.to_string()), &s["tool_info"]);
+        let shell = tool == "run_command";
         at.entry(step).or_insert_with(|| {
             let input = &info["parameters"];
             let main = word(input, "CommandLine").or_else(|| word(input, "Path"));
@@ -206,10 +222,12 @@ fn agy(text: &str) -> Vec<Event> {
             parts.push(Part::Tool(Event::call("", id.clone(), Some(tool), &input)));
             parts.len() - 1
         });
-        let failed = s["state"] == "ERROR";
-        if failed || s["state"] == "DONE" {
+        let error = s["state"] == "ERROR";
+        if error || s["state"] == "DONE" {
             let out = word(info, "output").or_else(|| word(&info["error"], "message"));
-            let out = Event::result("", id, &out.unwrap_or_default(), failed);
+            let out = out.unwrap_or_default();
+            let failed = error || (shell && exit.of(&out).is_some_and(|c| c != 0.0));
+            let out = Event::result("", id, &out, failed);
             parts.push(Part::Tool(out));
         }
     }
@@ -255,8 +273,10 @@ fn part(ts: &str, p: &Value) -> Vec<Event> {
         Some("tool") => {
             let input = tool_input(state.get("input"));
             let mut out = vec![Event::call(ts, id.clone(), word(p, "name"), &input)];
-            let failed = state["status"] == "error";
-            if failed || state["status"] == "completed" {
+            let error = state["status"] == "error";
+            if error || state["status"] == "completed" {
+                let exit = state["metadata"]["exit"].as_i64();
+                let failed = error || exit.is_some_and(|c| c != 0);
                 let text = match word(&state["error"], "message") {
                     Some(e) => e,
                     None => result_text(state.get("content")),

@@ -89,12 +89,31 @@ fn a_codex_session_reads_its_rollout_without_the_rules_fed_as_the_user() {
     assert_eq!((page.start, page.end), (0, CODEX.len() as u64));
 }
 
+#[test]
+fn a_codex_script_fails_when_a_command_it_ran_did() {
+    let ran = |code: &str, out: &str| {
+        format!(
+            r#"Script completed{NL}{{"chunk_id":"a","exit_code":{code},"output":"{out}"}}"#,
+            NL = "\n"
+        )
+    };
+    assert!(codex_command_failed(&ran("101", "")));
+    assert!(codex_command_failed(&(ran("0", "") + &ran("1", ""))));
+    assert!(!codex_command_failed(&ran(
+        "0",
+        r#"{\"chunk_id\":\"b\",\"exit_code\":1}"#
+    )));
+    assert!(!codex_command_failed(r#"Script completed "exit_code":1"#));
+}
+
 const AGY: &str = r#"{"event":"start","at":1}
 not json
 {"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"I will "}}
 {"event":"step_update","step_update":{"step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"parameters":{"CommandLine":"ls"}}}}
 {"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"look."}}
 {"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"parameters":{"CommandLine":"ls"},"output":"a.txt"}}}
+{"event":"step_update","step_update":{"step_index":4,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"parameters":{"CommandLine":"false"},"output":"Command exited with code 1."}}}
+{"event":"step_update","step_update":{"step_index":5,"state":"DONE","step_type":"tool","tool_name":"view_file","tool_info":{"parameters":{"Path":"/log"},"output":"Command exited with code 1."}}}
 {"event":"step_update","step_update":{"step_index":3,"state":"ERROR","step_type":"tool","tool_name":"read_file","tool_info":{"parameters":{"Path":"/gone","StartLine":1},"error":{"message":"no such file"}}}}
 {"event":"result","result":{"status":"ERROR","error":"quota"}}
 "#;
@@ -110,6 +129,10 @@ fn an_agy_session_reads_its_run_log_with_each_steps_words_joined() {
             "text assistant I will look.",
             "tool_use 2 run_command: ls",
             "tool_result 2 a.txt",
+            "tool_use 4 run_command: false",
+            "!tool_result 4 Command exited with code 1.",
+            "tool_use 5 view_file: /log",
+            "tool_result 5 Command exited with code 1.",
             "tool_use 3 read_file: /gone",
             "!tool_result 3 no such file",
             "text assistant Error: quota",
@@ -130,11 +153,11 @@ fn a_log_read_whole_pages_by_event_with_no_gap_or_overlap() {
         let p = kept.page("agy_1", want).unwrap().unwrap();
         (p.start, p.end, p.events.len())
     };
-    assert_eq!(at(None, None, 4), (2, 6, 4));
+    assert_eq!(at(None, None, 4), (6, 10, 4));
     assert_eq!(at(Some(2), None, 4), (0, 2, 2));
-    assert_eq!(at(None, Some(6), 4), (6, 6, 0));
-    assert_eq!(at(None, Some(4), 4), (4, 6, 2));
-    assert_eq!(at(None, Some(99), 4), (6, 6, 0));
+    assert_eq!(at(None, Some(10), 4), (10, 10, 0));
+    assert_eq!(at(None, Some(8), 4), (8, 10, 2));
+    assert_eq!(at(None, Some(99), 4), (10, 10, 0));
 }
 
 #[test]
@@ -150,7 +173,8 @@ fn an_opencode_record_is_the_users_words_or_the_models_words_and_calls() {
     assert_eq!(drawn(&user), ["text user fix it"]);
     assert!(user[0].ts.starts_with("2026-11-"), "{}", user[0].ts);
     let said = r#"{"content":[{"type":"reasoning","text":"hm"},{"type":"text","text":"ok"},
-        {"type":"tool","id":"t1","name":"bash","state":{"status":"completed","input":{"command":"ls"},"content":[{"type":"text","text":"a.txt"}]}},
+        {"type":"tool","id":"t1","name":"bash","state":{"status":"completed","input":{"command":"ls"},"metadata":{"exit":0},"content":[{"type":"text","text":"a.txt"}]}},
+        {"type":"tool","id":"t4","name":"shell","state":{"status":"completed","input":{"command":"false"},"metadata":{"exit":1},"content":[]}},
         {"type":"tool","id":"t2","name":"read","state":{"status":"error","input":{"path":"/x"},"error":{"message":"gone"}}},
         {"type":"tool","id":"t3","name":"bash","state":{"status":"running","input":{"command":"sleep"}}}],
         "error":{"type":"aborted","message":"Aborted"}}"#;
@@ -160,6 +184,8 @@ fn an_opencode_record_is_the_users_words_or_the_models_words_and_calls() {
             "text assistant ok",
             "tool_use t1 bash: ls",
             "tool_result t1 a.txt",
+            "tool_use t4 shell: false",
+            "!tool_result t4 ",
             r#"tool_use t2 read: {"path":"/x"}"#,
             "!tool_result t2 gone",
             "tool_use t3 bash: sleep",

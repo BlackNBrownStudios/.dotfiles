@@ -653,14 +653,17 @@ struct PageQuery {
     limit: Option<usize>,
 }
 
-async fn transcript_page(Query(q): Query<PageQuery>) -> ApiResult<Response> {
+async fn transcript_page(
+    State(s): State<Shared>,
+    Query(q): Query<PageQuery>,
+) -> ApiResult<Response> {
     let want = transcript::Want {
         before: q.before,
         after: q.after,
         limit: q.limit.unwrap_or(PAGE_DEFAULT).clamp(1, PAGE_MAX),
     };
     let Ok(agent) = find_any(&q.t).await else {
-        return ended_page(q.t, want).await;
+        return ended_page(&s, &q.t, want).await;
     };
     let path = agent
         .jsonl
@@ -673,21 +676,40 @@ async fn transcript_page(Query(q): Query<PageQuery>) -> ApiResult<Response> {
     Ok(Json(page).into_response())
 }
 
+/// What this machine keeps of session `id`; the error is a log here that cannot be read.
+async fn kept_here(id: &str, want: transcript::Want) -> ApiResult<Option<Response>> {
+    let id = id.to_string();
+    let page = tokio::task::spawn_blocking(move || conversation::of(&id, want))
+        .await
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(page.map(|p| Json(p).into_response()))
+}
+
 /// A session on no pane: what its harness kept of it, here or on the machine that ran it. A 404 when
 /// none kept anything, naming each machine that could not say; a log here that cannot be read is a 500.
-async fn ended_page(id: String, want: transcript::Want) -> ApiResult<Response> {
-    let t = id.clone();
-    let here = tokio::task::spawn_blocking(move || conversation::of(&t, want))
-        .await
-        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+async fn ended_page(s: &Shared, t: &str, want: transcript::Want) -> ApiResult<Response> {
+    let mut here = kept_here(t, want).await;
     if let Ok(Some(page)) = here {
-        return Ok(Json(page).into_response());
+        return Ok(page);
+    }
+    // Named by its item, it is under another id. The table is read only now: a session kept here
+    // under its own id does not wait for it.
+    let named = s.session_table.session_id(s, t).await;
+    let id = named
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?
+        .ok_or_else(|| bad(StatusCode::NOT_FOUND, format!("{t} records no session")))?;
+    if id != t {
+        here = kept_here(&id, want).await;
+        if let Ok(Some(page)) = here {
+            return Ok(page);
+        }
     }
     let (page, unread) = remote::ended_page(&id, want).await;
     if let Some(body) = page {
         return Ok(([(header::CONTENT_TYPE, "application/json")], body).into_response());
     }
-    here.map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    here?;
     let mut why = format!("no machine keeps a conversation of {id}");
     if !unread.is_empty() {
         why += &format!("; not read: {}", unread.join("; "));

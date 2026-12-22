@@ -3,7 +3,7 @@
 //! A source that cannot be read (a DB opencode's next upgrade reshapes) loses only its own lines,
 //! never every Claude session's row, and nothing reads as zero: no line is written, and a note says so.
 
-mod agy;
+pub mod agy;
 mod codex;
 pub mod opencode;
 #[cfg(test)]

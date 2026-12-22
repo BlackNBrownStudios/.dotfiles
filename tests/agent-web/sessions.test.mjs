@@ -306,7 +306,7 @@ test("an ended session whose harness kept no conversation opens on its Details; 
   assert.doesNotMatch(boxes.scroll.innerHTML, /Could not read/);
   await open({ target: "ucp-394", paneless: true }, 404);
   assert.equal(run("st.sel.target"), "s9", "the page names the session behind an item's link");
-  assert.equal(run(`$("v-transcript").disabled`), false, "whose conversation was not asked for yet");
+  assert.equal(run(`$("v-transcript").disabled`), true, "whose conversation the server looked for by that link");
   for (const [sel, status] of [[{ target: "s9", paneless: true }, 500], [{ target: "hub/a:1" }, 404]]) {
     await open(sel, status);
     assert.equal(run("st.view"), "transcript");

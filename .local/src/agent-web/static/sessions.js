@@ -277,9 +277,7 @@ function drawPage() {
   const mine = p.data !== undefined && p.path === path, err = p.err && p.errPath === path ? p.err : null;
   if (!mine && !err) return;
   if (mine && st.sel.paneless) {
-    // The page names the session an item's link opened: a new id, whose conversation is not yet asked for.
-    const target = p.data.session_id || st.sel.target;
-    Object.assign(st.sel, { name: p.data.name, summary: p.data.task, noTalk: target === st.sel.target ? st.sel.noTalk : "", target });
+    Object.assign(st.sel, { name: p.data.name, summary: p.data.task, target: p.data.session_id || st.sel.target });
     renderHead();
   }
   const html = mine ? stalePanel(err) + pageHtml(p.data) : `<div class="empty">${esc(err)}</div>`;
