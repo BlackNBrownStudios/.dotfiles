@@ -832,10 +832,11 @@ else
   fi
 
   head=$(git rev-parse HEAD)
+  # Before the gates below: it may wait long for the host's build slot, and a hold set meanwhile stops the merge.
+  overlay_gate
   hold_gate
   pin_gate
   quarantine_gate
-  overlay_gate
   validate_gate
   [ "$outage" -eq 0 ] || outage_note
   red_main_gate

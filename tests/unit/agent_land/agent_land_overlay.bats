@@ -270,9 +270,9 @@ SH
 
 # slot_held: another job holds the host's build slot (build_slot's fd 7) longer than any limit on the wait, then exits.
 # A stub flock stands in for the clock: a try or a limited wait on fd 7 fails, a wait with no limit gets the slot. Every
-# other lock is the real one.
+# other lock is the real one. slot_held <cmd>: <cmd> runs while the landing waits.
 slot_held() {
-  printf '#!/usr/bin/env bash\n[ "${!#}" = 7 ] || exec %q "$@"\necho "$*" >>%q\n[ $# -eq 1 ]\n' "$(command -v flock)" "$T/flock.log" >"$T/bin/flock"
+  printf '#!/usr/bin/env bash\n[ "${!#}" = 7 ] || exec %q "$@"\necho "$*" >>%q\n[ $# -eq 1 ] || exit 1\n%s\n' "$(command -v flock)" "$T/flock.log" "${1:-}" >"$T/bin/flock"
   chmod +x "$T/bin/flock"
 }
 
@@ -298,4 +298,17 @@ slot_held() {
   assert_output --partial "waiting for the host's build slot"
   assert_output --partial "overlay failed: building agent-core at ${head:0:8}: timed out after 1s"
   refute_output --partial 'suites pass'
+}
+
+@test "a private row that lands while the gate waits for the build slot counts: private main is read after the builds (ar-11171)" {
+  command -v flock >/dev/null || skip 'no flock'
+  core_head
+  echo a >"$T/priv/rows"
+  git -C "$T/priv" commit -qam 'no row b yet' && git -C "$T/priv" push -q origin main 2>/dev/null
+  git -C "$T/priv" checkout -q --detach && printf 'a\nb\n' >"$T/priv/rows"
+  git -C "$T/priv" commit -qam 'row b lands' && landed=$(git -C "$T/priv" rev-parse HEAD)
+  slot_held "git -C $(printf %q "$T/priv") push -q origin $landed:refs/heads/main 2>/dev/null"
+  run land
+  assert_success
+  assert_output --partial "the queue doc suites pass with #42 against private main ${landed:0:8}"
 }

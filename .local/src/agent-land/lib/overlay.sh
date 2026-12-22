@@ -30,15 +30,18 @@ OVERLAY_BUILD_TIMEOUT="${AGENT_LAND_OVERLAY_BUILD_TIMEOUT:-600}" # mechanism: a 
 # A gate that cannot run (no private checkout, no cached main, a clone or private PR fetch that failed) refuses
 # (die, nothing recorded) and never passes unchecked; the refusal says to re-run, or to land from a machine with the private checkout.
 overlay_gate() {
-  local me=${pr_ref%#*} new ppr ov_main ov_ppr mb private_red
+  local me=${pr_ref%#*} new ppr ov_main ov_ppr mb
   [ "${me,,}" = "${OVERLAY_REPO,,}" ] || return 0
   ov_suites=$(git show "$head:$OVERLAY_WORKFLOW" 2>/dev/null | grep -oE 'public/tests/[A-Za-z0-9_/.-]+\.bats' | sed 's#^public/##' | sort -u) || true
   [ -n "$ov_suites" ] || die "overlay: $OVERLAY_WORKFLOW at ${head:0:8} names no public/tests/*.bats suite to run against private main"
   [ -d "$OVERLAY_PRIVATE" ] && [ "$(git -C "$OVERLAY_PRIVATE" rev-parse --show-toplevel 2>/dev/null)" = "$(realpath -q "$OVERLAY_PRIVATE")" ] ||
     die "overlay: no private checkout at $OVERLAY_PRIVATE, so #$pr cannot be checked against private main; land it from a machine that has one"
-  overlay_main
   mb=$(git merge-base HEAD "$remote/$base" 2>&1) || fail overlay "the merge base of HEAD and $remote/$base: $(lastline "$mb")"
   overlay_setup
+  # Both builds, and any wait for the build slot, come before private main is read, so a row that lands meanwhile counts.
+  overlay_core "$mb"
+  overlay_core "$head"
+  overlay_main
   overlay_new "$mb" "$ov_main" "$head" "$ov_main"
   new=$ov_new
   if [ -z "$new" ]; then
@@ -54,8 +57,7 @@ overlay_gate() {
   # gate: al-overlay-gate
   [ -z "$ov_new" ] || { overlay_done; die "overlay: #$pr is red against private main ${ov_main:0:8} and still red with $ppr applied: $(overlay_list "$ov_new"); fix $ppr or this head so the two pass together, then re-run"; }
   overlay_new "$mb" "$ov_main" "$mb" "$ov_ppr"
-  private_red=$ov_new
-  if [ -n "$private_red" ]; then
+  if [ -n "$ov_new" ]; then
     echo "overlay: #$pr and $ppr each need the other (a fact checked both ways), so private main is red from this merge until $ppr lands: land it next (agent-land ${ppr##*#} --repo ${ppr%#*} --item $item), once its queue doc check has run again against the new public main (dotfiles-land: sync the mirror, push a new head)"
     overlay_done
     return 0
@@ -132,11 +134,10 @@ overlay_new() {
 overlay_reds() {
   local key="$1 $2" s tap out
   [ -z "${ov_memo[$key]+x}" ] || return 0
-  out=$(git -C "$ov_dir/pub" checkout -qf --detach "$1" 2>&1 && git -C "$ov_dir/pub" clean -qfd -e tests/vendor 2>&1 &&
-    git -C "$ov_dir/priv" checkout -qf --detach "$2" 2>&1 && git -C "$ov_dir/priv" clean -qfd 2>&1) ||
-    fail overlay "checking out ${1:0:8} and private ${2:0:8}: $(lastline "$out")"
-  [ -e "$ov_dir/pub/tests/vendor" ] || ln -s "$ov_vendor" "$ov_dir/pub/tests/vendor"
   overlay_core "$1"
+  out=$(git -C "$ov_dir/priv" checkout -qf --detach "$2" 2>&1 && git -C "$ov_dir/priv" clean -qfd 2>&1) ||
+    fail overlay "checking out private ${2:0:8}: $(lastline "$out")"
+  [ -e "$ov_dir/pub/tests/vendor" ] || ln -s "$ov_vendor" "$ov_dir/pub/tests/vendor"
   ov_memo[$key]=$(for s in $ov_suites; do
     [ -f "$ov_dir/pub/$s" ] || { echo "$s: missing"; continue; }
     tap=$(cd "$ov_dir/pub" && QUEUE_DOC_PRIVATE_REPO="$ov_dir/priv" SETTINGS_PRIVATE_REPO="$ov_dir/priv" DOTFILES_PRIVATE="$ov_dir/priv" \
@@ -146,7 +147,7 @@ overlay_reds() {
   done | sort -u)
 }
 
-# overlay_core REV: the public clone, checked out at REV, gets REV's agent-core where its .local/bin/agent-core link
+# overlay_core REV: the public clone is checked out at REV and gets REV's agent-core where its .local/bin/agent-core link
 # points, built in the dev profile as queue-doc.yml builds it. Why: the tests' sandbox runs that link (P170, P187), the clone
 # has no build, and every `agent-core settings` call there exited 127, so settings_registry.bats read red on both sides (ar-10754).
 # The build runs in the host's one build slot and scope (build-scope.sh) into $ov_dir/target, which goes with the clones,
@@ -158,6 +159,8 @@ overlay_reds() {
 # build; each left about 1G nothing removed, 80G on hp-victus and 206G on razer-laptop in two days (ar-10933).
 overlay_core() {
   local crate="$ov_dir/pub/.local/src/fleet" kept="$ov_dir/core.$1" out rc
+  out=$(git -C "$ov_dir/pub" checkout -qf --detach "$1" 2>&1 && git -C "$ov_dir/pub" clean -qfd -e tests/vendor 2>&1) ||
+    fail overlay "checking out ${1:0:8}: $(lastline "$out")"
   rm -f "$crate/target/release/agent-core"
   [ -f "$crate/Cargo.toml" ] || return 0
   if [ ! -x "$kept" ]; then
