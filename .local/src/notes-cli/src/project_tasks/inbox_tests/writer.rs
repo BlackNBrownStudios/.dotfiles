@@ -735,6 +735,32 @@ fn triage_files_a_carried_origin_plan_line_with_the_origin_on_its_event_never_on
     assert_eq!(origins, [Some(ORIGIN_PLAN.to_string()), None]);
 }
 
+/// ar-11141: the reason's priority was asked for, not filled in, so the filing exited 1 and the
+/// line stayed in the Inbox.
+#[test]
+fn a_line_with_a_reason_and_no_priority_is_filed_and_leaves_the_inbox() {
+    let line = "fix(telemetry): the approved items are logged #why/fault";
+    // As written, and as the rows a model wrote with `--as`.
+    let as_row = "fix(telemetry): log the approved items #why/fault";
+    for (tag, texts) in [("why-as-is", &[][..]), ("why-as-row", &[as_row][..])] {
+        let v = vault(tag, &format!("- {line}\n"), "");
+        let pick = Pick::new("approved items", false).unwrap();
+        assert_eq!(
+            file(&v.p, &v.log, "scratch", &pick, &rows(texts)).unwrap(),
+            0,
+            "{tag}"
+        );
+        let sheet = v.read();
+        let (inbox, tasks) = sheet.split_once("## Tasks").unwrap();
+        assert!(!inbox.contains("approved items"), "{sheet}");
+        let row = tasks.lines().find(|l| l.starts_with("- [ ]")).unwrap();
+        assert!(
+            row.contains("#why/fault") && row.contains("#normal"),
+            "{sheet}"
+        );
+    }
+}
+
 /// A plans store holding `plan` (named `<slug>.md`, with `epic: new <title>`) and an approved-plan
 /// ledger line for it in `session`. Returns the ledger path.
 fn approved_plan(tag: &str, slug: &str, title: &str, session: &str) -> (PathBuf, PathBuf) {

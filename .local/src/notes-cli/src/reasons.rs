@@ -172,6 +172,24 @@ pub(crate) fn tag_adds(mut add: Vec<String>, why: Option<&str>) -> Result<Vec<St
     Ok(add)
 }
 
+/// A new row with its reason's priority when it names a listed reason and types none. A reason
+/// belongs to one priority, so there is nothing to ask the writer for, and refusing left a filed
+/// line in its Inbox for good (ar-11141). Any other row is returned as it is, for [`refuse_bad`].
+pub(crate) fn priced(row: &str) -> Result<String> {
+    if tags_of(row).is_empty() {
+        return Ok(row.to_string());
+    }
+    Ok(priced_in(&load()?, row))
+}
+
+fn priced_in(all: &[Reason], row: &str) -> String {
+    let reason = slug_of(row).and_then(|s| all.iter().find(|r| r.slug == s));
+    match reason {
+        Some(r) if priority_of(row).is_none() => md::add_tag(row, &format!("#{}", r.priority)),
+        _ => row.to_string(),
+    }
+}
+
 /// Why an edit from `old` to `new` is refused: `new` names a reason the list does not have, two
 /// reasons, or a reason of another priority than the row's. Nothing is checked when the edit
 /// changes neither the row's reasons nor its priority, so a row that already breaks this can
@@ -226,6 +244,25 @@ mod tests {
         .unwrap();
         for level in ["urgent", "high", "normal", "low"] {
             assert!(all.iter().any(|r| r.priority == level), "no {level} reason");
+        }
+    }
+
+    #[test]
+    fn a_new_row_with_a_reason_and_no_priority_takes_the_reasons() {
+        let p = |row: &str| priced_in(&list(), row);
+        assert_eq!(
+            p("- [ ] a #why/red-main <!-- id:x-1 -->"),
+            "- [ ] a #why/red-main #high <!-- id:x-1 -->"
+        );
+        // NEGATIVE CONTROLS: a typed priority stays, right or wrong, and so does a row with an
+        // unlisted reason or none.
+        for row in [
+            "- [ ] a #low #why/red-main",
+            "- [ ] a #why/nope",
+            "- [ ] a",
+            "- [ ] a <!-- #why/red-main -->",
+        ] {
+            assert_eq!(p(row), row);
         }
     }
 
