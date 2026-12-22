@@ -45,7 +45,6 @@ setup() {
     .config/claude-acct/sources
     .config/fleet-dispatch/classes.json
     .config/fleet-dispatch/kinds.json
-    .config/fleet-dispatch/workers.json
     tests/fixtures/settings/settings.json
   )
   run bash -c 'grep -o "<repo>/[A-Za-z0-9._][A-Za-z0-9._/-]*" "$1" | sed "s,^<repo>/,," | LC_ALL=C sort -u' _ "$FIXTURE"

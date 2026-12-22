@@ -374,9 +374,9 @@ impl Settings {
     }
 
     /// FILE, a json conf, with the live overrides of its GROUP.* keys laid on, compact on one line
-    /// in FILE's key order (fleet-dispatch's `workers` ranks by that order): each value as its type
-    /// (a bool or a number as JSON, the rest a string), a later row's path found in the document the
-    /// earlier ones made. Err on a malformed row of one or when FILE is not JSON.
+    /// in FILE's key order: each value as its type (a bool or a number as JSON, the rest a string), a
+    /// later row's path found in the document the earlier ones made. Err on a malformed row of one or
+    /// when FILE is not JSON.
     pub fn json_overlay(&self, group: &str, file: &Path) -> Result<String, String> {
         let rows = self.overrides(group)?;
         let (text, mut doc) = read_json(file)?;

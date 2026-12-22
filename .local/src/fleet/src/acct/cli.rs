@@ -200,6 +200,7 @@ impl Env {
                 PathBuf::from,
             ),
             lib: lib.clone(),
+            prom: Box::new(agent_core::prom::q_within),
             now,
         };
         let rate_ttl = seconds("CLAUDE_ACCT_RATE_TTL", RATE_TTL).map_err(fail)?;

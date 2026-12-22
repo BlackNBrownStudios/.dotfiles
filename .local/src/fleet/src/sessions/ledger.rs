@@ -493,12 +493,14 @@ impl Ledger<'_> {
     }
 
     /// The tick's sweep over what the ledger keeps per session: a session with a row in `cells` (its
-    /// first tab field) has its files touched, so a file's mtime is when a tick last saw it. A label
+    /// first tab field) keeps its files. Its labels and nudge entry are touched, so their mtime is when a
+    /// tick last saw it; its close claim is not, since the shepherd times the window close from the
+    /// claim's mtime (close.rs WINDOW), and a touch each tick put that off for good (ar-11124). A label
     /// file unseen `grace_h` hours is removed: the grace, not one pass, decides, as a reboot or a
     /// partial read reads no rows for a while, and neither may take a `manual` hold (ar-4148). A
-    /// nudge entry (`<dir>/<sid>`) or a close claim (`.closed/<sid>`) unseen `keep_d` days is removed
-    /// too: nothing reads a gone session's claims, and 3017 entries and 2104 claims had built up since
-    /// 2026-11 (ar-10961). Only a session id's name is judged there, since the dir also holds the
+    /// nudge entry (`<dir>/<sid>`) unseen `keep_d` days, or a gone session's close claim
+    /// (`.closed/<sid>`) made that long ago, is removed too: nothing reads a gone session's claims,
+    /// and 3017 entries and 2104 claims had built up since 2026-11 (ar-10961). Only a session id's name is judged there, since the dir also holds the
     /// logs and the finding and repo keys release_green and release_left own. With no `keep_d` (an
     /// unreadable setting) only the labels are swept.
     pub fn prune_ledger(&self, cells: &Path, grace_h: i64, keep_d: Option<i64>, now: i64) {
@@ -510,20 +512,20 @@ impl Ledger<'_> {
                     .collect()
             })
             .unwrap_or_default();
-        sweep(self.labels, &seen, now - grace_h * 3600, |n| {
+        sweep(self.labels, &seen, true, now - grace_h * 3600, |n| {
             !n.starts_with('.')
         });
         if let Some(keep_d) = keep_d {
             let cut = now - keep_d * 86400;
-            sweep(self.dir, &seen, cut, session_id);
-            sweep(self.closed, &seen, cut, session_id);
+            sweep(self.dir, &seen, true, cut, session_id);
+            sweep(self.closed, &seen, false, cut, session_id);
         }
     }
 }
 
-/// Touch each file `judged` names in `dir` that `seen` holds, and remove each other one last
-/// modified before `cut` (epoch seconds).
-fn sweep(dir: &Path, seen: &HashSet<String>, cut: i64, judged: fn(&str) -> bool) {
+/// Keep each file `judged` names in `dir` that `seen` holds, touched when `touch`, and remove each
+/// other one last modified before `cut` (epoch seconds).
+fn sweep(dir: &Path, seen: &HashSet<String>, touch: bool, cut: i64, judged: fn(&str) -> bool) {
     let Ok(rd) = fs::read_dir(dir) else {
         return;
     };
@@ -534,10 +536,12 @@ fn sweep(dir: &Path, seen: &HashSet<String>, cut: i64, judged: fn(&str) -> bool)
             continue;
         }
         if seen.contains(&name) {
-            let _ = fs::OpenOptions::new()
-                .append(true)
-                .open(&p)
-                .and_then(|f| f.set_modified(std::time::SystemTime::now()));
+            if touch {
+                let _ = fs::OpenOptions::new()
+                    .append(true)
+                    .open(&p)
+                    .and_then(|f| f.set_modified(std::time::SystemTime::now()));
+            }
             continue;
         }
         let m = fs::metadata(&p)
@@ -1171,6 +1175,15 @@ mod tests {
                 assert!(d.join(fresh).exists(), "inside keep_d stays");
                 assert!(!d.join(gone).exists(), "a gone session's claims go");
             }
+            let day_old = |p: PathBuf| {
+                let m = fs::metadata(p).unwrap().modified().unwrap();
+                m < std::time::SystemTime::now() - std::time::Duration::from_secs(86400)
+            };
+            assert!(!day_old(l.dir.join(seen)), "a seen nudge entry is touched");
+            assert!(
+                day_old(l.closed.join(seen)),
+                "a seen close claim keeps the time it was made: close.rs counts from it (ar-11124)"
+            );
             for key in ["finding-throughput-drop", "unity-core-playground", "log.md"] {
                 assert!(l.dir.join(key).exists(), "{key} is not a session id");
             }

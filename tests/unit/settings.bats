@@ -609,14 +609,14 @@ ROWS
   run agent-core settings overrides classes
   assert_success
   assert_output ''
-  printf 'classes.window_days|14|0||t\nworkers.fleet.max_tier|3|0||t\nclasses.on|false|%s|%s|t\n' "$((SETTINGS_NOW - H))" "$((SETTINGS_NOW + H))" > "$SETTINGS_OVERRIDES"
+  printf 'classes.window_days|14|0||t\nqueue.HANDOFF_KEEP_D|3|0||t\nclasses.on|false|%s|%s|t\n' "$((SETTINGS_NOW - H))" "$((SETTINGS_NOW + H))" > "$SETTINGS_OVERRIDES"
   run agent-core settings overrides classes
   assert_success
   assert_output "$(printf 'classes.on\tfalse\nclasses.window_days\t14')"
   run agent-core settings json-overlay classes "$cl"
   assert_success
-  assert_equal "$(jq -c '[.on, .window_days, .starve_days]' <<<"$output")" "[false,14,$(jq .starve_days "$cl")]"
-  assert_equal "$(agent-core settings get workers.fleet.max_tier)" 3
+  assert_equal "$(jq -c '[.on, .window_days, (.classes | length)]' <<<"$output")" "[false,14,$(jq '.classes | length' "$cl")]"
+  assert_equal "$(agent-core settings get queue.HANDOFF_KEEP_D)" 3
   assert_equal "$(agent-core settings source classes.window_days)" override
   assert_equal "$(agent-core settings default classes.window_days)" "$(jq .window_days "$cl")"
   # a malformed row of the group stops both, naming the row; another group's reads on
@@ -624,45 +624,36 @@ ROWS
   run --separate-stderr agent-core settings json-overlay classes "$cl"
   assert_failure 1
   [[ "$stderr" == *"a classes.on row in $SETTINGS_OVERRIDES"* ]] || fail "$stderr"
-  run agent-core settings overrides workers
+  run agent-core settings overrides queue
   assert_success
-  assert_output "$(printf 'workers.fleet.max_tier\t3')"
+  assert_output "$(printf 'queue.HANDOFF_KEEP_D\t3')"
 }
 
-@test "a json row's path names an array element by its name: classes.<class>.share reads and overlays that class, workers.<name>.max_tier that worker" {
-  local cl="$REPO_ROOT/.config/fleet-dispatch/classes.json" wk="$REPO_ROOT/.config/fleet-dispatch/workers.json"
-  export DISPATCH_CLASSES="$cl" DISPATCH_WORKERS="$wk"
+@test "a json row's path names an array element by its name: classes.<class>.share reads and overlays that class" {
+  local cl="$REPO_ROOT/.config/fleet-dispatch/classes.json"
+  export DISPATCH_CLASSES="$cl"
   assert_equal "$(agent-core settings conf-name classes.bug.share)" classes.bug.share
   assert_equal "$(agent-core settings default classes.bug.share)" "$(jq -r '.classes[] | select(.name == "bug") | .share' "$cl")"
   assert_equal "$(agent-core settings default classes.unity.min_live)" "$(jq -r '.classes[] | select(.name == "unity") | .min_live' "$cl")"
   assert_equal "$(agent-core settings default classes.window_days)" "$(jq -r .window_days "$cl")"
-  assert_equal "$(agent-core settings default workers.board.max_tier)" "$(jq -r .board.max_tier "$wk")"
-  printf 'classes.bug.share|44|0||t\nclasses.unity.min_live|0|0||t\nclasses.starve_days|2|0||t\nworkers.fleet.max_tier|3|0||t\n' > "$SETTINGS_OVERRIDES"
+  printf 'classes.bug.share|44|0||t\nclasses.unity.min_live|0|0||t\nclasses.window_days|9|0||t\n' > "$SETTINGS_OVERRIDES"
   run agent-core settings json-overlay classes "$cl"
   assert_success
-  assert_equal "$(jq -c '[.starve_days, (.classes[] | select(.name == "bug") | .share), (.classes[] | select(.name == "unity") | .min_live), (.classes[] | select(.name == "requested") | .share)]' <<<"$output")" \
-    "[2,44,0,$(jq '.classes[] | select(.name == "requested") | .share' "$cl")]"
-  run agent-core settings json-overlay workers "$wk"
-  assert_equal "$(jq -c '[.fleet.max_tier, .board.max_tier]' <<<"$output")" "[3,$(jq .board.max_tier "$wk")]"
+  assert_equal "$(jq -c '[.window_days, (.classes[] | select(.name == "bug") | .share), (.classes[] | select(.name == "unity") | .min_live), (.classes[] | select(.name == "requested") | .share)]' <<<"$output")" \
+    "[9,44,0,$(jq '.classes[] | select(.name == "requested") | .share' "$cl")]"
   # the files stay as they were, and an override of a class the file lacks lays nothing (it never makes one)
   assert_equal "$(jq -r '.classes[] | select(.name == "bug") | .share' "$cl")" 15
-  printf 'workers.ghost.max_tier|3|0||t\n' > "$SETTINGS_OVERRIDES"
-  run jq -c 'has("ghost")' < <(agent-core settings json-overlay workers <(echo '{"fleet": {"max_tier": 1}}'))
-  assert_output false
+  run jq -c '[.classes[].name]' < <(agent-core settings json-overlay classes <(echo '{"classes": [{"name": "feature"}]}'))
+  assert_output '["feature"]'
   # negative control: a share over its bound is refused at set time
   run "$ST" set classes.bug.share 101
   assert_failure
-  # the mix needs starve_days inside window_days: a set that breaks the pair is refused, either way round
+  # the mix needs its 3 starve days inside window_days, so a shorter window is refused
   : > "$SETTINGS_OVERRIDES"
   run "$ST" set classes.window_days 2
   assert_failure
-  assert_output --partial "under classes.starve_days 3"
-  run "$ST" set classes.starve_days 9
-  assert_failure
-  assert_output --partial "over classes.window_days 7"
-  run "$ST" set classes.window_days 14
-  assert_success
-  run "$ST" set classes.starve_days 9
+  assert_output --partial "under classes.window_days's min of 3"
+  run "$ST" set classes.window_days 3
   assert_success
 }
 
@@ -733,14 +724,14 @@ ROWS
   [ ! -e "$SANDBOX/wts/repo-promote-classes-bug-share" ]
 }
 
-@test "settings promote of a json row's path changes its class's line, and a field below its worker's key" {
+@test "settings promote of a json row's path changes its class's line" {
   promote_repo
   mkdir -p "$PR/.config/fleet-dispatch"
-  cp "$REPO_ROOT/.config/fleet-dispatch/classes.json" "$REPO_ROOT/.config/fleet-dispatch/workers.json" "$PR/.config/fleet-dispatch/"
+  cp "$REPO_ROOT/.config/fleet-dispatch/classes.json" "$PR/.config/fleet-dispatch/"
   git -C "$PR" add -A && git -C "$PR" commit -qm json && git -C "$PR" push -q origin main
-  export DISPATCH_CLASSES="$PR/.config/fleet-dispatch/classes.json" DISPATCH_WORKERS="$PR/.config/fleet-dispatch/workers.json"
+  export DISPATCH_CLASSES="$PR/.config/fleet-dispatch/classes.json"
   local k exp
-  for k in "classes.unity.share 44 (.classes[] | select(.name == \"unity\") | .share) = 44" "workers.board.max_tier 1 .board.max_tier = 1"; do
+  for k in "classes.unity.share 44 (.classes[] | select(.name == \"unity\") | .share) = 44" "classes.window_days 14 .window_days = 14"; do
     set -- $k; exp=${k#* * }
     run "$ST" set "$1" "$2"
     assert_success
@@ -1010,7 +1001,7 @@ ROWS
   assert_equal "$(agent-core settings get session.FLEET_IDLE_CLOSE_MIN)" 60
   assert_equal "$(agent-core settings get session.AGENT_BROWSER_CAP)" 4
   assert_equal "$(agent-core settings get land.REVIEW_SHARE)" 10
-  assert_equal "$(agent-core settings get queue.AQ_HELD_DAYS)" 7
+  assert_equal "$(agent-core settings get queue.HANDOFF_KEEP_D)" 14
   assert_equal "$(agent-core settings get gh.BUDGET_RESERVE)" 1000
 }
 

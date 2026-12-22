@@ -163,9 +163,9 @@ run_post() {
 
 
 # SessionStart owns the baseline. A session without one cannot attribute old dirt.
-# Export the same path list to content checks so their selectors cannot widen it again.
+# The list is never exported: 416 KB of it (3,738 stale build paths) passed the kernel's 128 KB cap on
+# one environment string, so every exec here failed and an armed wind-down never fired (ar-11124).
 if [ -n "$SID" ]; then
-  export STOP_CHANGED_FILES
   if ! STOP_CHANGED_FILES=$(python3 "$HOME/.config/shared-hooks/stop-session-changes.py" changed "$PWD" "$SID" 2>/dev/null); then
     write_result "SKIPPED" "session baseline unavailable"
     run_post "$POST_DIR"
