@@ -306,8 +306,8 @@ mod tests {
 
     #[test]
     fn a_shell_word_survives_its_quotes_and_an_env_name_is_checked() {
-        assert_eq!(super::quoted("a b"), "'a b'");
-        assert_eq!(super::quoted("it's"), r"'it'\''s'");
+        assert_eq!(crate::quoted("a b"), "'a b'");
+        assert_eq!(crate::quoted("it's"), r"'it'\''s'");
         assert!(super::env_name("CLAUDE_ACCT_PACE_CONF"));
         assert!(!super::env_name("a; rm") && !super::env_name("") && !super::env_name("1A"));
     }
