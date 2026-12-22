@@ -193,6 +193,28 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_equal "$(wc -l < "$SANDBOX/prfiles.calls")" 2
 }
 
+# 2026-12-21 (ar-11164): 8 of 15 false waits were on a path the holder's task named and its PR never changed.
+@test "runnable: an item in review or with a PR open holds what it changes, not a path its task only names, so work on that path starts (ar-11164)" {
+  stub_pr_files "printf 'lib/pr%s.sh\n' \"\$2\""
+  task_item inreview '' review agent-runtime 'fix lib/pr1.sh, seen in docs/one.md'
+  sed -i '/^---$/i pr: o/x#1' "$AGENT_QUEUE_DIR"/review/*-inreview.md
+  worktree_changing pushed-wt lib/unpushed.sh
+  task_item pushed lab:pushed-wt running agent-runtime 'fix lib/pr2.sh, seen in docs/two.md'
+  sed -i '/^---$/i open_pr: o/x#2' "$AGENT_QUEUE_DIR"/running/*-pushed.md
+  worktree_changing nopr-wt lib/own.sh
+  task_item nopr lab:nopr-wt review agent-runtime 'look at docs/three.md'
+  # NEGATIVE CONTROL: a running item with no PR yet holds what its task names.
+  task_item early '' running agent-runtime 'fix docs/four.md'
+  run lock_holders
+  assert_success
+  assert_equal "$(cut -d: -f2 <<<"$output" | sort | paste -sd' ')" 'docs/four.md lib/own.sh lib/pr1.sh lib/pr2.sh lib/unpushed.sh'
+  local n
+  for n in one two three four; do task_item "$n" '' queued agent-runtime "edit docs/$n.md"; done
+  run runnable
+  assert_success
+  assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'one,three,two'
+}
+
 # 2026-12-21 (ar-11100): the lists sat in the synced store, two hosts rewrote one wt-<name>, and the merge conflict
 # stopped hp-victus's sync for over four hours.
 @test "lock_holders: the file lists it keeps are this machine's, so a read writes nothing in the synced store (ar-11100)" {

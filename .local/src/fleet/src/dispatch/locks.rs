@@ -399,31 +399,49 @@ fn github_ref(r: &str) -> Option<(&str, &str)> {
     (plain(owner) && plain(name) && crate::ere::digits(n)).then_some((repo, n))
 }
 
-/// The repo paths an active item changes: its worktree's diff while that worktree is here, else the
-/// file list of each GitHub PR it has open.
-fn item_files(it: &Value, lists: &Lists) -> Vec<String> {
-    let session = super::key_text(it, "session");
-    let name = session.split_once(':').map_or(&*session, |(_, n)| n);
-    if plain(name) {
-        let wt = agent_core::session::home().join(".worktrees").join(name);
-        if wt.join(".git").exists() {
-            return lists.get(&format!("wt-{name}"), WT_TTL, || worktree_files(&wt));
-        }
-    }
+/// The PRs an item has open: each `open_pr:`, and each `pr:` until a merge is recorded.
+fn open_prs(it: &Value) -> Vec<String> {
     let mut refs = words(it, "open_pr");
     if words(it, "merged").is_empty() {
         refs.extend(words(it, "pr"));
     }
-    refs.iter()
-        .filter_map(|r| github_ref(r))
-        .flat_map(|(repo, n)| {
-            let key = format!("pr-{}_{n}", repo.replace('/', "_"));
-            lists.get(&key, PR_TTL, || {
-                let got = sys::forge_pr(&["files", repo, n], false);
-                got.ok().then_some(got.out)
-            })
-        })
-        .collect()
+    refs
+}
+
+/// The files of the item's worktree diff, none when that worktree is not here.
+fn worktree_list(it: &Value, lists: &Lists) -> Vec<String> {
+    let session = super::key_text(it, "session");
+    let name = session.split_once(':').map_or(&*session, |(_, n)| n);
+    let wt = agent_core::session::home().join(".worktrees").join(name);
+    if !plain(name) || !wt.join(".git").exists() {
+        return vec![];
+    }
+    lists.get(&format!("wt-{name}"), WT_TTL, || worktree_files(&wt))
+}
+
+/// The repo paths an active item locks. In review its work is done, so those its open PRs change,
+/// or with none its worktree's diff. Before that the worktree's diff too, which can hold edits no
+/// push has sent, and the paths its task names only while no PR is open: a task also names files it
+/// never edits, and 8 of 15 false waits were on one of those (ar-11164). The PRs are read beside
+/// the worktree, since a session can open one from another repo's checkout.
+fn item_files(it: &Value, lists: &Lists) -> BTreeSet<String> {
+    let review = it.at("state").as_str() == Some("review");
+    let prs = open_prs(it);
+    let mut files = BTreeSet::new();
+    if !review && prs.is_empty() {
+        files = named_paths(it);
+    }
+    if !review || prs.is_empty() {
+        files.extend(worktree_list(it, lists));
+    }
+    for (repo, n) in prs.iter().filter_map(|r| github_ref(r)) {
+        let key = format!("pr-{}_{n}", repo.replace('/', "_"));
+        files.extend(lists.get(&key, PR_TTL, || {
+            let got = sys::forge_pr(&["files", repo, n], false);
+            got.ok().then_some(got.out)
+        }));
+    }
+    files
 }
 
 /// Each lock an active item holds, as (slug, key).
@@ -440,10 +458,8 @@ pub(super) fn holders(active: &[Value]) -> Vec<(String, String)> {
     let mut out = vec![];
     for it in active.iter().filter(|it| marks.holds(it, &closed)) {
         let keys = merge_keys(it).unwrap_or_else(|| {
-            let mut files = named_paths(it);
-            files.extend(item_files(it, &lists));
             let project = it.at("project").text();
-            files
+            item_files(it, &lists)
                 .iter()
                 .map(|f| format!("{project}:{f}").to_ascii_lowercase())
                 .collect()
@@ -684,6 +700,30 @@ mod tests {
                 r#"{"gate":"live","by":"s1"}"#,
             ]
         );
+    }
+
+    #[test]
+    fn a_review_or_pr_open_item_locks_its_prs_files_and_no_path_its_task_only_names() {
+        let dir = std::env::temp_dir().join(format!("locks-pr-{}", std::process::id()));
+        let lists = Lists(dir.clone());
+        let hour = Duration::from_secs(3600);
+        // the PR's list as a pass kept it, so no forge is asked
+        lists.get("pr-o_r_1", hour, || Some("x/a.rs\n".into()));
+        let files = |head: &str| {
+            let it = item(&format!(r#"{{"task":"fix x/b.rs",{head}}}"#));
+            Vec::from_iter(item_files(&it, &lists))
+        };
+        assert_eq!(files(r#""state":"review","pr":"o/r#1""#), ["x/a.rs"]);
+        assert_eq!(files(r#""state":"running","open_pr":"o/r#1""#), ["x/a.rs"]);
+        assert!(files(r#""state":"review""#).is_empty());
+        // NEGATIVE CONTROLS: with no PR open, a running item locks what its task names, a partial
+        // whose first PR merged among them
+        assert_eq!(files(r#""state":"running""#), ["x/b.rs"]);
+        assert_eq!(
+            files(r#""state":"running","pr":"o/r#1","merged":"abc""#),
+            ["x/b.rs"]
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
