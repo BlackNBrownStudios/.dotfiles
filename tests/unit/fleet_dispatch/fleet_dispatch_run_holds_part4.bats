@@ -106,7 +106,7 @@ load 'fleet_dispatch_run_holds'
   assert_equal "$(item | jq -r .tags)" "ask:$id=retry+close"
   assert_equal "$(item | jq -r .oom)" razer-laptop
   run agent-queue list --json --state queued
-  assert_output --partial "ask:$id (pending)"
+  assert_output --partial "ask:$id=retry+close (pending)"
   # A later round of the same pass still holds the item as it was: no new ask.
   pick_item "$stale" && fail "the stale item started here"
   assert_equal "$(asks)" 1
@@ -117,8 +117,11 @@ load 'fleet_dispatch_run_holds'
   assert_equal "$(asks)" 2
   refute [ "$(agent-queue show fix-two --json | jq -r .ask)" = "$id" ]
 
-  # The answer releases it, and nothing holds it off this machine.
-  ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$id" retry && agent-ask deliver --all ) >/dev/null 2>&1
+  # An approval: no agent answers it.
+  run agent-ask answer "$id" retry
+  assert_failure 4
+  # The human's answer releases it, and nothing holds it off this machine.
+  ( export SETTINGS_OVERRIDES=/dev/null AGENT_CALLER_FAKE='{"kind":"human"}'; agent-ask answer "$id" retry && agent-ask deliver --all ) >/dev/null 2>&1
   pick_item "$(item)" || fail "the answered item still waits: $PICK_WHY"
   assert_equal "$(jq -r .slug <<<"$PICKED")|$PLACE_HOST" 'fix-crash|'
 }

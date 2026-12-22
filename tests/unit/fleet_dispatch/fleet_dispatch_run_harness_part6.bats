@@ -69,6 +69,7 @@ load 'fleet_dispatch_run_harness_part2'
 
 # oom_ask asks the human only when no worker may ever take the item: one that is offline for now still may.
 @test "takers: may also names an unreachable worker that cloned the repo, never for work that stays here" {
+  project game beta "$SANDBOX/repos/game"
   fleet_peer_rows() { jq -cn --arg d "$(project_repo_path game)" '{name: "razer-laptop", repos: [$d]}'; }
   HOST_PROBE=([razer-laptop]=unreachable) HOST_KIT=()
   run host_takers '{"slug":"fix-menu","project":"game"}'
