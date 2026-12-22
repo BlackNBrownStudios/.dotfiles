@@ -18,12 +18,13 @@ pstate() {
      runs: [{id: 90, created_at: $s, status: "in_progress"}]}]}]}' > "$STATE"
 }
 
-# lrun <id> <file> <title> <branch> <created_at> <status> [<ended_at>]: one ledger row
+# lrun <id> <file> <title> <branch> <created_at> <status> [<ended_at> [<attempt> <started_at>]]: one ledger row
 lrun() {
   mkdir -p "$(dirname "$LEDGER")"
-  jq -nc --argjson id "$1" --arg p ".github/workflows/$2" --arg w "$3" --arg b "$4" --arg c "$5" --arg st "$6" --arg e "${7:-}" \
-    '{forge: "github", repo: "o/game", id: $id, attempt: 1, workflow: $w, path: $p, title: $w, branch: $b,
-      event: "workflow_dispatch", status: $st, created_at: $c, ended_at: (if $e == "" then null else $e end)}' >> "$LEDGER"
+  jq -nc --argjson id "$1" --arg p ".github/workflows/$2" --arg w "$3" --arg b "$4" --arg c "$5" --arg st "$6" --arg e "${7:-}" --argjson a "${8:-1}" --arg s "${9:-}" \
+    '{forge: "github", repo: "o/game", id: $id, attempt: $a, workflow: $w, path: $p, title: $w, branch: $b,
+      event: "workflow_dispatch", status: $st, created_at: $c, started_at: (if $s == "" then null else $s end),
+      ended_at: (if $e == "" then null else $e end)}' >> "$LEDGER"
 }
 
 pnow() { TZ=America/Los_Angeles date -d "$1" +%s; }
@@ -349,7 +350,8 @@ lrow() {
   SCHEDULES_NOW="$(pnow '2026-11-07 01:30')" run "$SUBJECT" pending game
   assert_success
   assert_output ''
-  # A build started after the release, by hand, does not hold it again.
+  # A build started or re-run after the release, by hand, does not hold it again.
+  lrun 9 players.yml "Players (aaa)" main 2026-11-07T08:20:00Z in_progress "" 2 2026-11-07T10:00:00Z
   lrun 10 players.yml "Players (ccc)" main 2026-11-07T10:00:00Z in_progress
   pstate 2026-11-07T10:05:00Z "$set_"
   SCHEDULES_NOW="$(pnow '2026-11-07 02:06')" run "$SUBJECT" pending game

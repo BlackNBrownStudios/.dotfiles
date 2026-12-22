@@ -645,7 +645,7 @@ def pending(name, t, day=None):
     none waits WIDE_START past the core step's end. A wide member the set's `needs` pairs with a
     workflow file is dispatched once that run ends, so with none of its own yet it waits while the
     needed run is going and WIDE_START past its end; a needed run counts only when it started
-    before the hold would have released, never a later one by hand. An unfinished run holds until
+    before the hold would have released, never a later one or re-run by hand. An unfinished run holds until
     NIGHT_TIMEOUT past its start. No night set holds and names it."""
     try:
         with open(STATE) as f:
@@ -673,6 +673,7 @@ def pending(name, t, day=None):
                   key=lambda r: (r["created_at"], r["id"]))
     runs_of = lambda wf, title: [r for r in full if os.path.basename(r.get("path") or "") == wf and r.get("workflow") == title]
     going = lambda r: r.get("status") != "completed" and t < parse_iso(r["created_at"]) + NIGHT_TIMEOUT
+    began = lambda r: parse_iso(r.get("started_at") or r["created_at"])  # a re-run keeps its created_at
     if day:  # local time; naive datetimes are local
         start = datetime(day.year, day.month, day.day).astimezone(timezone.utc)
         end = (datetime(day.year, day.month, day.day) + timedelta(days=1)).astimezone(timezone.utc)
@@ -698,8 +699,9 @@ def pending(name, t, day=None):
                 out.append(f"{wf} running")
             continue
         need, after, building = needs.get(wf), core_end, False
-        for r in full:  # oldest first, so each needed run that counts moves the window for the next
-            if os.path.basename(r.get("path") or "") == need and parse_iso(r["created_at"]) < after + WIDE_START:
+        # By start, so each needed run that counts moves the window for the next.
+        for r in sorted((r for r in full if os.path.basename(r.get("path") or "") == need), key=began):
+            if began(r) < after + WIDE_START:
                 building = building or going(r)
                 after = max(after, parse_iso(r.get("ended_at") or r["created_at"]))
         if building:
