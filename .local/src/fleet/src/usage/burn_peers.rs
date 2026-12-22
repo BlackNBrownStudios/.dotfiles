@@ -6,16 +6,7 @@ use std::time::{Duration, Instant};
 
 use crate::json::{self, Value};
 
-const COUNTERS: &[&str] = &[
-    "kind",
-    "model",
-    "cw_cause",
-    "trigger",
-    "idle_wakes",
-    "mix",
-    "session",
-];
-const SUMS: &[&str] = &["every_unrecorded", "wait_calls", "wait_ctx", "compactions"];
+use super::burn_scan::{COUNTERS, SUMS};
 // measured: the previous scanner took 26s and 39s on two peers for seven days, 2026-12-16.
 // The existing peer deadline is one minute plus twenty seconds per day, shared with roster lookup.
 const PEER_BASE: u64 = 60;
@@ -42,31 +33,7 @@ pub fn start(start: f64, end: f64) -> Peers {
             return peers;
         }
     };
-    let lib = std::env::var("FLEET_HOSTS_LIB")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| {
-            paths
-                .join("lib/fleet-hosts.sh")
-                .to_string_lossy()
-                .into_owned()
-        });
-    let lister = std::env::var("BURN_PEERS")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| {
-            format!(
-                "bash -c '. \"$0\" && fleet_peers' {}",
-                agent_core::conf::shell_quote(&lib)
-            )
-        });
-    let output = crate::output(
-        Command::new("timeout")
-            .arg(PEER_BASE.to_string())
-            .args(["sh", "-c", &lister])
-            .stdin(Stdio::null()),
-    );
-    let hosts = match roster(output) {
+    let hosts = match peer_names() {
         Ok(h) => h,
         Err(e) => {
             peers.unread.put("roster", Value::Str(e));
@@ -81,6 +48,27 @@ pub fn start(start: f64, end: f64) -> Peers {
         });
     launch(&mut peers, hosts, &runner, deadline, start, end);
     peers
+}
+
+fn peer_names() -> Result<Vec<String>, String> {
+    if let Some(lister) = std::env::var("BURN_PEERS").ok().filter(|s| !s.is_empty()) {
+        return roster(crate::output(
+            Command::new("timeout")
+                .arg(PEER_BASE.to_string())
+                .args(["sh", "-c", &lister])
+                .stdin(Stdio::null()),
+        ));
+    }
+    let cfg = crate::hosts::Cfg::from_env();
+    let text = crate::hosts::text(&cfg).ok_or("fleet inventory could not be read")?;
+    let rows = crate::hosts::parse(&text, &cfg.group)?;
+    let me = crate::hosts::this_host();
+    Ok(rows
+        .iter()
+        .filter_map(|r| r.at("name").as_str())
+        .filter(|name| *name != me)
+        .map(String::from)
+        .collect())
 }
 
 fn launch(

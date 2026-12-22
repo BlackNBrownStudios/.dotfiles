@@ -8,12 +8,7 @@ const MIX: [&str; 4] = ["investigate", "wait", "write", "reply"];
 fn obj(rows: Vec<(&str, Value)>) -> Value {
     Value::obj(rows)
 }
-fn n(n: f64) -> Value {
-    Value::Num(n)
-}
-fn s(s: impl Into<String>) -> Value {
-    Value::Str(s.into())
-}
+use crate::json::Value::{Num as n, Str as s};
 fn rounded(x: f64, d: usize) -> Value {
     let x: f64 = format!("{x:.d$}").parse().unwrap_or(x);
     if x.fract() == 0.0 {
@@ -22,7 +17,7 @@ fn rounded(x: f64, d: usize) -> Value {
         n(x)
     }
 }
-fn ratio(a: f64, b: f64) -> Value {
+fn context_share(a: f64, b: f64) -> Value {
     if b != 0.0 {
         rounded(a / b, 3)
     } else {
@@ -33,7 +28,7 @@ fn optional(x: &str) -> Value {
     if x.is_empty() {
         Value::Null
     } else {
-        s(x)
+        s(x.into())
     }
 }
 fn median(v: &[f64]) -> Option<f64> {
@@ -341,11 +336,17 @@ fn session_row(
 ) -> Value {
     let project = text(r.at("project"));
     obj(vec![
-        ("project", s(if project.is_empty() { "?" } else { project })),
+        (
+            "project",
+            s(if project.is_empty() { "?" } else { project }.into()),
+        ),
         ("cost_usd", c.map(|c| rounded(c, 2)).unwrap_or(Value::Null)),
-        ("origin", s(origin)),
+        ("origin", s(origin.into())),
         ("kind", kind),
-        ("item", item.map(|i| s(&i.slug)).unwrap_or(Value::Null)),
+        (
+            "item",
+            item.map(|i| s(i.slug.clone())).unwrap_or(Value::Null),
+        ),
         (
             "size",
             item.map(|i| optional(&i.size)).unwrap_or(Value::Null),
@@ -360,7 +361,7 @@ fn session_row(
         ),
         (
             "wait_share",
-            ratio(v.at("wait_context").f(), v.at("context").f()),
+            context_share(v.at("wait_context").f(), v.at("context").f()),
         ),
         ("compactions", n(v.at("compactions").f())),
         ("first_turn_context", v.at("first_turn_context").clone()),
@@ -451,7 +452,7 @@ fn rollup(
             .items()
             .first()
             .cloned()
-            .unwrap_or_else(|| s("subagent"));
+            .unwrap_or_else(|| s("subagent".into()));
         sessions.push((sid.clone(), session_row(v, r, c, origin, item, kind, sp)));
     }
     sort_sessions(&mut sessions, sort);
@@ -511,7 +512,7 @@ fn turn_mix(acc: &Value) -> Value {
                 obj(vec![
                     ("turns", n(v.at("turns").f())),
                     ("context", n(v.at("context").f())),
-                    ("share", ratio(v.at("turns").f(), turns)),
+                    ("share", context_share(v.at("turns").f(), turns)),
                 ]),
             )
         })
@@ -622,7 +623,7 @@ impl Report<'_> {
         obj(vec![
             (
                 "zero_merge_context_share",
-                ratio(roll.zero_ctx, roll.sess_ctx),
+                context_share(roll.zero_ctx, roll.sess_ctx),
             ),
             (
                 "first_turn_context",
@@ -635,7 +636,7 @@ impl Report<'_> {
                 obj(vec![
                     ("calls", n(acc.at("wait_calls").f())),
                     ("context", n(acc.at("wait_ctx").f())),
-                    ("share", ratio(acc.at("wait_ctx").f(), self.context)),
+                    ("share", context_share(acc.at("wait_ctx").f(), self.context)),
                 ]),
             ),
             ("turn_mix", turn_mix(acc)),

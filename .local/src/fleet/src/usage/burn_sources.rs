@@ -3,7 +3,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::json::{self, Value};
-use crate::queue::store;
 
 pub type Counters = BTreeMap<String, f64>;
 pub type Groups = BTreeMap<String, Counters>;
@@ -41,6 +40,9 @@ pub fn files(root: &Path, extension: &str) -> Vec<PathBuf> {
     let mut out = Vec::new();
     if let Ok(entries) = std::fs::read_dir(root) {
         for e in entries.flatten() {
+            if e.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
             let p = e.path();
             if p.is_dir() {
                 out.extend(files(&p, extension));
@@ -90,7 +92,8 @@ pub fn items(root: &Path) -> Vec<Item> {
     files(root, "md")
         .into_iter()
         .filter_map(|p| {
-            let f = |key| store::field(&p, key);
+            let header = crate::queue::items::header_last(p.to_str()?)?;
+            let f = |key| header.get(key).cloned().unwrap_or_default();
             let slug = f("slug");
             if slug.is_empty() {
                 return None;
@@ -344,6 +347,21 @@ pub fn dreams(start: f64, end: f64) -> Value {
 mod tests {
     use super::*;
     use crate::test_util::{write, Scratch};
+    #[test]
+    fn queue_headers_use_last_values_and_ignore_hidden_copies() {
+        let d = Scratch::new("burn-queue-headers");
+        write(&d.0.join("done/day/task.md"), "slug: task\norigin: old\norigin: run\nsessions: stale\nsessions: live\n---\norigin: body\n");
+        write(&d.0.join("done/.hidden.md"), "slug: hidden-file\n");
+        write(&d.0.join(".archive/copy.md"), "slug: hidden-directory\n");
+        let rows = items(&d.0);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].slug, "task");
+        assert_eq!(rows[0].origin, "run");
+        assert_eq!(rows[0].sessions, ["live"]);
+        std::fs::rename(d.0.join(".archive"), d.0.join("archive")).unwrap();
+        assert_eq!(items(&d.0).len(), 2, "a visible copy is an input");
+    }
+
     #[test]
     fn merged_refs_use_repo_and_number_and_only_window_landings() {
         let d = Scratch::new("burn-sources");

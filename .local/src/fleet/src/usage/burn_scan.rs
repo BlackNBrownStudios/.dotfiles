@@ -4,6 +4,16 @@ use crate::json::{self, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
+pub(super) const COUNTERS: &[&str] = &[
+    "kind",
+    "model",
+    "cw_cause",
+    "trigger",
+    "idle_wakes",
+    "mix",
+    "session",
+];
+pub(super) const SUMS: &[&str] = &["every_unrecorded", "wait_calls", "wait_ctx", "compactions"];
 type Counter = BTreeMap<String, f64>;
 type Table = BTreeMap<String, Counter>;
 const EDIT_CONF: &str = include_str!("../../../../../.config/agent-panel/edit-tools.conf");
@@ -255,9 +265,7 @@ fn trigger(d: &Value) -> &'static str {
         "human"
     }
 }
-fn word(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
-}
+use crate::ere::word_char as word;
 fn boundary_words<'a>(s: &'a str, needle: &'a str) -> impl Iterator<Item = &'a str> {
     s.match_indices(needle).filter_map(move |(at, _)| {
         let before = s[..at].chars().next_back();
@@ -391,18 +399,10 @@ impl Acc {
     }
     fn json(mut self) -> Value {
         let mut out = Value::obj(vec![("schema", Value::Num(1.0))]);
-        for key in [
-            "kind",
-            "model",
-            "cw_cause",
-            "trigger",
-            "idle_wakes",
-            "mix",
-            "session",
-        ] {
+        for &key in COUNTERS {
             out.put(key, table(self.tables.remove(key).unwrap_or_default()));
         }
-        for key in ["every_unrecorded", "wait_calls", "wait_ctx", "compactions"] {
+        for &key in SUMS {
             out.put(key, Value::Num(self.sums.get(key).copied().unwrap_or(0.0)));
         }
         out.put("first_ctx", Value::Arr(self.first_ctx));

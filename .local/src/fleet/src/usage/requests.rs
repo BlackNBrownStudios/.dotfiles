@@ -535,7 +535,12 @@ impl Parts {
 // Decimal formatting preserves Python's rounding of the binary float (2.675 -> 2.67),
 // unlike multiplying first and rounding the now-exact 267.5.
 fn rounded(n: f64, digits: usize) -> Value {
-    Value::Num(format!("{n:.digits$}").parse().unwrap_or(n))
+    let n: f64 = format!("{n:.digits$}").parse().unwrap_or(n);
+    if n.fract() == 0.0 {
+        Value::Lit(n, format!("{n:.1}").into_boxed_str())
+    } else {
+        Value::Num(n)
+    }
 }
 
 #[derive(Debug)]
@@ -685,6 +690,7 @@ mod burn_tests {
         assert_eq!(rounded(2.675, 2).f(), 2.67);
         assert_eq!(rounded(2.685, 2).f(), 2.69);
         assert_eq!(rounded(0.125, 2).f(), 0.12);
+        assert_eq!(rounded(1.0, 2).text(), "1.0");
     }
 
     #[test]
