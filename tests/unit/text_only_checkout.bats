@@ -184,12 +184,12 @@ jobpod_checkouts() {
 }
 
 @test "every checkout on a job-pod job in tests.yml has its own step guard (ar-10235)" {
-  # queue-bin's checkout printed nothing for 10 minutes until the job cap cancelled it (run 49605918967):
+  # queue-bin's checkout, on a job pod then, printed nothing for 10 minutes until the job cap cancelled it (run 49605918967):
   # a step guard fails it at the checkout step in 2 minutes instead.
   run jobpod_checkouts "$WF/tests.yml"
   assert_success
   refute_output --partial uncapped
-  ((${#lines[@]} >= 7)) || fail "found ${#lines[@]} job-pod checkouts, expected fast's pair and queue-bin, queue-bin-base, notes-bin, notes and lint"
+  ((${#lines[@]} >= 6)) || fail "found ${#lines[@]} job-pod checkouts, expected fast's pair and queue-bin-base, notes-bin, notes and lint"
 }
 
 @test "jobpod_checkouts flags an uncapped checkout on a job-pod job and skips other runners" {

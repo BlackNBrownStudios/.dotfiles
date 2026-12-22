@@ -17,7 +17,7 @@
 # every PR run spends of the token's budget). The pool number is the jobs not yet completed on any
 # other runner (the home pool; a queued one counts, it takes a pod) plus the pool shards a run's
 # weights job planned whose fast jobs do not exist yet (its "pool shards" notice, read like the
-# hosted one, and also while its queue-bin job waits for a pod: those shards will queue on the pool). tests.yml's weights job caps its pool shards at CI_POOL_CAP less that (ar-9053).
+# hosted one, and also while its queue-bin job waits for a runner: those shards will queue on the pool). tests.yml's weights job caps its pool shards at CI_POOL_CAP less that (ar-9053).
 # Why: 2026-12-08 23:30Z, 31 PR runs held 990 queued jobs on a pool of about 80 pods, 20-47 pods
 # Pending, and personal waited 637 job-hours in a night.
 #
@@ -35,10 +35,10 @@
 # sent 39 hosted, and 12 waited over two minutes. The run's token has 1,000 calls an hour for the
 # whole repo, and the count spends one list call, one call per listed run on every PR run, and one
 # more per run that has planned but not yet created its shards.
-# A planned run's shards: fast needs queue-bin, which waits on the job-pod pool, so its jobs are
+# A planned run's shards: fast needs queue-bin, which waits for a hosted slot and builds the fronts, so its jobs are
 # created up to minutes after its weights job counted, and until then the jobs list shows none of
 # them. Its weights job puts its hosted count in a notice annotation, "hosted shards", read here
-# once queue-bin runs (a run whose queue-bin still waits for a pod holds no hosted slot; count_run says why).
+# once queue-bin runs (a run whose queue-bin still waits for a runner holds no hosted slot; count_run says why).
 # Why: run 48212092763 (2026-12-09) planned in the same minute as 48212213827, both read 15-16
 # slots free, and 9 of its hosted shards waited over two minutes.
 # A transient failure is retried, never guessed: a 5xx, 408 or 429 from the API, or a call curl
@@ -58,7 +58,7 @@
 # last step, so that is this count's own time, about 10 s and DEADLINE_S at worst, plus a few
 # seconds), so two runs counting in that window read the same count and a burst can overfill
 # hosted by one run's share; those jobs queue on hosted until a slot frees. A run is unseen as
-# well while its queue-bin job waits for a pod, so when the pool frees several at once their
+# well while its queue-bin job waits for a runner, so when the pool frees several at once their
 # shards can overfill hosted the same way, for the minutes hosted jobs take. A run on a
 # workflow from before the notice plans unseen, as before it. Each attempt is capped at 20 s and the
 # whole count at DEADLINE_S, so a down API fails the count inside the weights job's 5 minutes;
@@ -159,10 +159,10 @@ count_run() {
   # jobs holds fast's, unseen: nothing but fast takes a run that far. A run whose queue-bin job is
   # listed and neither running nor done (queued, waiting, pending, requested, or any status GitHub
   # adds before a runner takes it) holds no hosted slot now: its
-  # shards take hosted only once queue-bin gets a pod, and from then on its notice counts. Its pool
+  # shards take hosted only once queue-bin gets a runner, and from then on its notice counts. Its pool
   # shards still count (--with-pool reads its notice for them alone): they will queue on the pool
   # behind queue-bin, the backlog the pool cap is for (ar-9053). Why the hosted side not: with
-  # the pool saturated, those runs waited hours and their notices added up past the cap, so every
+  # queue-bin on a saturated pool, as it was then, those runs waited hours and their notices added up past the cap, so every
   # new run read hosted as full and sent its shards to the pool, deepening the wait: run
   # 48911605901 (2026-12-12 01:19Z) read 222 busy of the cap 60 with no hosted job queued or
   # running and about 1,075 pool jobs queued, and the merge queue stalled (ar-9179). The job names

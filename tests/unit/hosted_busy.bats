@@ -286,7 +286,7 @@ fixture_notice() {
   assert_failure
 }
 
-@test "a run whose queue-bin job waits for a pod holds no hosted slot until queue-bin runs" {
+@test "a run whose queue-bin job waits for a runner holds no hosted slot until queue-bin runs" {
   # Run 48911605901 (2026-12-12 01:19Z) read 222 busy of the cap 60: the planned notices of runs
   # whose queue-bin waited hours on a saturated pool, with no hosted job queued or running. It sent
   # 54 of its 63 shards to the pool, as every run then did, and the merge queue stalled (ar-9179).
