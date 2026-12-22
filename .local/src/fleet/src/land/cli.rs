@@ -70,7 +70,7 @@ fn takes(op: &str, k: &str) -> bool {
         "open-prs-naming" => OPEN_FLAGS.contains(&k) || k == "--owner" || k == "--store-ok",
         "open-prs-listed" => OPEN_FLAGS.contains(&k),
         _ if arity(&outage::OPS, op).is_some() => outage::takes(op, k),
-        _ if arity(&protected::OPS, op).is_some() => protected::takes(op, k),
+        "protected-gate" => protected::takes(k),
         _ => pr::takes(op, k) || queue::takes(op, k) || checks::takes(op, k),
     }
 }
@@ -127,11 +127,9 @@ fn dispatch(c: &Call) -> Result<i32, String> {
     if arity(&outage::OPS, &c.op).is_some() {
         return outage::dispatch(c);
     }
-    if arity(&protected::OPS, &c.op).is_some() {
-        return protected::dispatch(c);
-    }
     match c.op.as_str() {
         "open-prs-naming" | "open-prs-listed" => open_prs(c),
+        "protected-gate" => protected::dispatch(c),
         "net-error" => {
             words(c, 0)?;
             Ok(if plumb::net_error(&c.stdin_text()?) {

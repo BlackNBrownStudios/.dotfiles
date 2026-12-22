@@ -155,9 +155,8 @@ validate_gate() {
   IFS=$'\t' read -r lv ev <<<"$out"
   # The human's yes stands in for a second agent's review.
   if [ "$lv" = human ]; then out=$(queue_op protected-gate --remote "$remote" --item "$item" --project "$(jq -r '.project // ""' <<<"$it")" -- "$ev") || fail protected "$out"; echo "$out"; return; fi
-  if [ "$lv" = critical ]; then
-    why="critical: $ev"
-  else
+  why="critical: $ev"
+  if [ "$lv" != critical ]; then
     why=$(review_why) || fail validate "$why, so whether #$pr waits on a second agent is unknown; re-run"
     [ -n "$why" ] || { echo "validate: $lv work, no second agent needed"; return 0; }
   fi
