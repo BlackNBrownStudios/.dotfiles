@@ -95,6 +95,7 @@ setup() {
   load "$tests_dir/helpers/sandbox"
   sandbox_init basic
   agent_conf_seed
+  echo false > "${GH_FIXTURE:-$NOTES_FIXTURE}/gh.queue"   # no PR is in a merge queue unless a test says so (stubs/gh)
   # This machine is state, as in sandbox_fleet and fleet_sessions/common.bash, never the host it runs on: unpinned, fleet-hosts.sh sets FLEET_HOST to the hostname, so on razer-laptop the fixture's worker of that name read as this machine and `hosts` listed none (ar-10174). A test that plays the worker exports FLEET_HOST=razer-laptop itself.
   export FLEET_HOST=state
   export FLEET_DISPATCH_DIR="$HOME/.agent/dispatch"

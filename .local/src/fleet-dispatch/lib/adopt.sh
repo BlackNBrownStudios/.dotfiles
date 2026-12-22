@@ -93,20 +93,23 @@ regate_wait() {
 # merge_queue_parked <slug> <item json> <pr> <head> -- whether own_parked_pr leaves a green PR to the merge queue GitHub lists
 # it in now (fleet-dispatch store pr-queued): no lander, no land try and no ask, however far the base moves (ar-11441:
 # #6735, 96 deep at 7 merges an hour, spent both tries and was asked about). Its one headless agent-land per head still
-# starts, for the After deploy: steps it files. False once the PR is out, or when the read fails.
+# starts, for the After deploy: steps it files. A GitHub read that fails parks it for this pass; false once the PR is out.
 merge_queue_parked() {
   dispatch_store pr-queued <<<"$2" || return 1
   [ "$(jq -r '.headless_land // "" | split(" ")[0] // ""' <<<"$2")" = "$4" ] || ! pr_snap_live "$1" "$2" || headless_land "$@" ||
-    logline "queue item $1: PR $3 at ${4:0:12} waits in its merge queue, so it stays parked: no lander and no land try"
+    logline "queue item $1: PR $3 at ${4:0:12} waits in its merge queue, or that read failed: it stays parked, no lander and no land try"
 }
 
 # stall_try_back <item json> <head> <tries var> <clear var> -- gives back, once per head (`queue_stall_given: <head>`), the land
 # try that only waited out the merge queue (`queue_stall: <head>`, agent-land store queue-stall-stamp), now that the PR is
-# out of it: a stall is the queue's red (ar-9179). The requeue that <clear> goes into records it.
+# out of it: a stall is the queue's red (ar-9179). The stamp clears with or without a try to give, so it never pays for a
+# later try that failed for a reason of its own. The requeue that <clear> goes into records both.
 stall_try_back() {
   local -n left=$3 fields=$4
-  [ "$left" -gt 0 ] && jq -e --arg h "$2" '.queue_stall == $h and .queue_stall_given != $h' <<<"$1" >/dev/null || return 0
-  left=$((left - 1)) fields+=(queue_stall= "queue_stall_given=$2")
+  [ "$(jq -r '.queue_stall // "" | split(" ")[0] // ""' <<<"$1")" = "$2" ] || return 0
+  fields+=(queue_stall=)
+  [ "$left" -gt 0 ] && [ "$(jq -r '.queue_stall_given // ""' <<<"$1")" != "$2" ] || return 0
+  left=$((left - 1)) fields+=("queue_stall_given=$2")
 }
 
 # pr_twin_owner <slug> <item json> -> the other live queue item that owns this one's PR, by agent-queue's one owner
@@ -377,7 +380,7 @@ own_parked_pr() {
   fi
   # One owner per PR (parked_twin), and none while its merge queue holds it (merge_queue_parked); a reading from the reap's prefetch is confirmed live before it acts (pr_snap_live).
   ! parked_twin "$slug" "$it" "$pr" "$note" "$color" "$head" && { [ "$color" != green ] || ! merge_queue_parked "$slug" "$it" "$pr" "$head"; } || return 0
-  [ "$color" != green ] || stall_try_back "$it" "$head" tries clear
+  [ "$owner" != land ] || stall_try_back "$it" "$head" tries clear
   pr_snap_live "$slug" "$it" || return 0
   if [ "$tries" -lt "$DISPATCH_FIX_TRIES" ]; then
     [ "$color" != green ] || ! headless_land "$slug" "$it" "$pr" "$head" || return 0

@@ -370,16 +370,8 @@ p=${url##*page=}; [ -f "$NOTES_FIXTURE/fj.page$p" ] && exec cat "$NOTES_FIXTURE/
 }
 
 
-# queue_gh <answer> -- pr_item's gh, plus the merge queue read (api graphql): isInMergeQueue <answer>, or a failed read for `fail`.
-queue_gh() {
-  printf '{"data":{"repository":{"pullRequest":{"id":"PR_q","state":"OPEN","isInMergeQueue":%s}}}}\n' "$1" > "$NOTES_FIXTURE/queue.json"
-  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
-if [ "$1 $2" = "api graphql" ] && [[ "$*" == *isInMergeQueue* ]]; then
-  ! grep -q ":fail}" "$NOTES_FIXTURE/queue.json" || { echo "HTTP 502" >&2; exit 1; }
-  cat "$NOTES_FIXTURE/queue.json"; exit
-fi
-[ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state"'
-}
+# queue_gh <true|false|fail> -- what GitHub's merge queue read of a PR answers (stubs/gh).
+queue_gh() { echo "$1" > "${GH_FIXTURE:-$NOTES_FIXTURE}/gh.queue"; }
 # land_state -> "<state>|<land_tries>|<queue_stall_given>|<ask>" of fix-crash.
 land_state() { agent-queue show fix-crash --json | jq -r '[.state, .land_tries // "", .queue_stall_given // "", .ask // ""] | join("|")'; }
 
@@ -417,25 +409,51 @@ land_state() { agent-queue show fix-crash --json | jq -r '[.state, .land_tries /
   assert_output --partial 'asked about queue item fix-crash'
 }
 
-@test "reap: a land try spent waiting out the merge queue is given back once per head; a queue read that fails holds nothing" {
+@test "reap: a land try spent waiting out the merge queue is given back once per head, a conflict's too; a stamp with no try to give clears" {
   local h1=1111111111111111111111111111111111111111
   pr_item OPEN
   run cmd_reap
-  queue_gh false
-  # the lander's agent-land timed out in the queue, then the PR left it
-  agent-queue set fix-crash "land_tries=1 $h1" "queue_stall=$h1" >/dev/null
+  # the lander's agent-land timed out in the queue, then the PR left it; the stamp is one from before ar-11441
+  agent-queue set fix-crash "land_tries=1 $h1" "queue_stall=$h1 main $OID 1" >/dev/null
   fix_ended "$h1" PASS
   run cmd_reap
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
   assert_equal "$(land_state)" "queued|1 $h1|$h1|"
-  # a second stall on the same head is not given back a second time, and an unread queue parks nothing
-  queue_gh fail
+  # NEGATIVE CONTROL: a second stall on the same head is not given back a second time
   agent-queue set fix-crash "queue_stall=$h1" >/dev/null
   fix_ended "$h1" PASS
   run cmd_reap
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 2 of 2)"
+  # left the queue in conflict: the try that waited is still the queue's
+  agent-queue set fix-crash "land_tries=1 $h1" "queue_stall=$h1" queue_stall_given= >/dev/null
+  fix_ended "$h1" PASS CONFLICTING
+  run cmd_reap
+  assert_output --partial 'try 1 of 2'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '.queue_stall_given')" "$h1"
+  # no try to give (only the headless run waited): the stamp clears, so it never pays for the lander's own failure
+  agent-queue set fix-crash land_tries= "queue_stall=$h1" queue_stall_given= >/dev/null
+  fix_ended "$h1" PASS
+  run cmd_reap
+  assert_output --partial 'try 1 of 2'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.queue_stall // "", .queue_stall_given // ""] | join("|")')" '|'
+}
+
+@test "reap: a merge queue read that fails parks a green PR for that pass, with no lander, no try and no ask" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  queue_gh fail
+  agent-queue set fix-crash "land_tries=2 $h1" >/dev/null
+  fix_ended "$h1" PASS
+  run cmd_reap
+  refute_output --partial 'asked about queue item fix-crash'
+  assert_equal "$(land_state)" "review|2 $h1||"
   run grep -c 'pr-queued: whether o/game#12 is in its merge queue could not be read (HTTP 502)' "$FLEET_DISPATCH_JOURNAL"
   refute_output 0
+  # NEGATIVE CONTROL: the next pass reads it, out of the queue, and asks
+  queue_gh false
+  run cmd_reap
+  assert_output --partial 'asked about queue item fix-crash'
 }
 
 

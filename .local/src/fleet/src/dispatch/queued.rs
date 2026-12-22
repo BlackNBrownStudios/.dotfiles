@@ -1,8 +1,9 @@
 //! `fleet-dispatch store pr-queued` < item: exit 0 while a GitHub PR of the item's `pr:` waits in its
-//! base's merge queue, else 1 (merge_queue_parked, lib/adopt.sh). A Forgejo PR and a bare number are in
-//! none; a read that fails is logged and reads as not queued, so the item's land try counts.
+//! base's merge queue, else 1 (merge_queue_parked, lib/adopt.sh). A Forgejo PR, one whose forge cannot be
+//! read and a bare number are in none; a GitHub read that fails is logged and reads as queued, so one bad
+//! answer costs the item a pass, never a land try.
 
-use super::sys::{is_repo_ref, logline, pr_dir, ref_forge};
+use super::sys::{forge_pr, is_repo_ref, logline, pr_dir};
 use crate::dispatch::key_text;
 use crate::dispatch::op::{item, verdict, Ops};
 use crate::json::Value;
@@ -16,17 +17,18 @@ fn refs(it: &Value) -> Vec<String> {
 }
 
 fn waits(pr: &str, project: &str) -> bool {
-    if ref_forge(pr, &pr_dir(pr, project))
-        .0
-        .is_some_and(|fj| !fj.is_empty())
-    {
+    // As pr_fj (lib/core.sh): 0 is a Forgejo PR, 1 and 2 GitHub's, past 2 a forge it cannot read.
+    if !matches!(
+        forge_pr(&["ref-forge", pr, &pr_dir(pr, project)], false).code,
+        1 | 2
+    ) {
         return false;
     }
     in_queue(pr).unwrap_or_else(|why| {
         logline(&format!(
-            "pr-queued: whether {pr} is in its merge queue could not be read ({why}), so its land try counts"
+            "pr-queued: whether {pr} is in its merge queue could not be read ({why}), so its item waits a pass"
         ));
-        false
+        true
     })
 }
 
