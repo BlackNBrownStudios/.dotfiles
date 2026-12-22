@@ -79,7 +79,7 @@ EOF
 }
 
 # ar-11071: the holder was in the roster but never probed, so the table showed no harness, kit or missing checkout for it.
-@test "hosts lists the lease holder after the workers with its kit, harnesses, missing checkouts and size, probed with no ssh to itself" {
+@test "hosts lists the lease holder after the workers with its kit, harnesses and missing checkouts, probed with no ssh to itself" {
   route_ready
   acct main:ok
   worker '2.0 16 1 50'
@@ -89,7 +89,9 @@ EOF
   assert_equal "$(jq -sc 'map([.name, .holder])' <<<"$output")" '[["razer-laptop",null],["state",true]]'
   assert_equal "$(jq -sc '.[1] | [.kit, .harness_ready, .harness_why, .missing, .stuck]' <<<"$output")" \
     "[[\"claude\",\"codex\",\"ghwf\"],[\"ocfree\"],\"nim: no key\",[\"$SANDBOX/repos/uncloned\"],null]"
-  jq -se '.[1] | (.probed | type == "number") and (.max_live | type == "number")' <<<"$output" >/dev/null || fail "the holder's row was not probed: $output"
+  jq -se '.[1].probed | type == "number"' <<<"$output" >/dev/null || fail "the holder's row was not probed: $output"
+  # No pass has written headroom, so what one starts here is unknown: null, never the worker formula's room.
+  assert_equal "$(jq -sc '.[1] | [.max_live, .free, .room_why]' <<<"$output")" '[null,null,null]'
   assert_equal "$(grep -c '^ssh .*FLEET_PROBE_REPOS' "$NOTES_FIXTURE/calls.log")" 1
   run fd hosts --live
   assert_line --regexp $'^state\t.*\tholds the lease\t.*; has claude, codex, ghwf; runs ocfree; cannot run nim: no key; no checkout of '
@@ -111,6 +113,9 @@ EOF
   assert_equal "$(jq -c 'map(.name)' "$snap")" '["razer-laptop","state"]'
   assert_equal "$(jq -c '.[1] | [.holder, .kit, .harness_ready]' "$snap")" '[true,["claude","codex","ghwf"],["ocfree"]]'
   assert_equal "$(jq -c '.[1] | [.max_live, .free]' "$snap")" "$(jq -c '[(.units_max // .max_live), ([.slots_free, 0] | max)]' "$FLEET_DISPATCH_DIR/headroom.json")"
+  # ar-11071 review: --live showed the probe's room for the holder while the pass held starts there.
+  run --separate-stderr fd hosts --json --live
+  assert_equal "$(jq -sc '.[1] | [.name, .max_live, .free, .room_why]' <<<"$output")" "$(jq -c '.[1] | [.name, .max_live, .free, .room_why]' "$snap")"
   # With no figures of the pass (holder_row did not build) the probe's row stands, and the pass says so.
   holder_row() { return 1; }
   probe_hosts

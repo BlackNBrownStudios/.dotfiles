@@ -164,7 +164,7 @@ pub fn host_fails(items: &[Value], since: &str, me: &str, ten: Option<&Value>) -
 /// and slots_free, room_why the headroom's, which goes with that size; each null when unread. `why`
 /// is the gate that held the pass (`held`); when that held nothing, the hold this machine's own pace
 /// puts on local starts (`machine`); and when that is empty too, `full_why` (ar-8387). `probed` is
-/// when that why was read: `read`, the headroom's mtime, for its held, which a kick does not
+/// when that why was read, left out when unknown so the probe's own stands: `read`, the headroom's mtime, for its held, which a kick does not
 /// rewrite, and `now` for `machine`. `open`: a worker is open, so workers take what is held here.
 fn holder_row(hr: &Value, machine: &str, open: bool, read: Value, now: i64) -> Value {
     let takes = if open { "; workers take them" } else { "" };
@@ -179,14 +179,17 @@ fn holder_row(hr: &Value, machine: &str, open: bool, read: Value, now: i64) -> V
     };
     let num = |v: &Value| v.as_f64().map_or(Value::Null, Value::Num);
     let free = hr.at("slots_free").as_f64();
-    Value::obj(vec![
+    let mut row = Value::obj(vec![
         ("holder", Value::Bool(true)),
         ("max_live", num(hr.or("units_max", hr.at("max_live")))),
         ("free", free.map_or(Value::Null, |n| Value::Num(n.max(0.0)))),
         ("why", Value::Str(why)),
         ("room_why", hr.at("room_why").clone()),
-        ("probed", probed),
-    ])
+    ]);
+    if probed != Value::Null {
+        row.put("probed", probed);
+    }
+    row
 }
 
 /// Why the holder takes no start of its own with nothing held: no run unit is free, for its memory
@@ -480,10 +483,11 @@ mod tests {
             row(r#"{"max_live":50,"slots_free":34,"held":""}"#, "load", true),
             r#"{"holder":true,"max_live":50,"free":34,"why":"starts here held: load; workers take them","room_why":null,"probed":9}"#
         );
-        // NEGATIVE CONTROL: an unread headroom is nulls and an empty why, never a 0.
+        // NEGATIVE CONTROL: an unread headroom is nulls, which clear the probe's figures, never a 0; its
+        // read time is left out, so the probe's stands.
         assert_eq!(
-            row("null", "", true),
-            r#"{"holder":true,"max_live":null,"free":null,"why":"","room_why":null,"probed":5}"#
+            holder_row(&Value::Null, "", true, Value::Null, 9).to_json(),
+            r#"{"holder":true,"max_live":null,"free":null,"why":"","room_why":null}"#
         );
     }
 
