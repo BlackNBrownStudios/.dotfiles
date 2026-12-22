@@ -343,7 +343,6 @@ mod tests {
 
     #[test]
     fn a_chain_count_cuts_a_view_from_its_one_listing_and_an_older_or_odd_one_lists_alone() {
-        let w = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
         let listing = w("queue_view --state all --since 2026-10-20");
         assert_eq!(
             shared_cut(
