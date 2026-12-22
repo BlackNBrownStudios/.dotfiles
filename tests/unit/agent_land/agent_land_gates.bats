@@ -781,6 +781,26 @@ EOF
   assert_equal "$(merges)" 0
 }
 
+@test "validate: a body edit on an unchanged head files the review again under the slug its reviewer closed ok (ar-10980)" {
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
+  vitem validate-crit-01234567 crit 'sessions: s-validator'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf 'Item: crit\nbefore\n' >"$NOTES_FIXTURE/body"
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict fail --body-only --note 'reword'
+  assert_failure 1
+  run agent-queue move validate-crit-01234567 done --status ok --why 'review verdict posted'
+  assert_success
+  mv "$AGENT_QUEUE_DIR"/queued/*-crit.md "$AGENT_QUEUE_DIR/running/"
+  printf 'Item: crit\nafter\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item crit
+  assert_failure 5
+  assert_output --partial 'queued validate-crit-01234567'
+  run agent-queue show validate-crit-01234567 --json
+  assert_equal "$(jq -r '"\(.state) \(.verdict // "")"' <<<"$output")" 'queued '
+  assert_equal "$(merges)" 0
+}
+
 @test "validate: --body-only goes with --verdict fail alone" {
   item crit
   run "$LAND" 42 --item crit --verdict pass --note ok --body-only

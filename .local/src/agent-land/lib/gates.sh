@@ -148,7 +148,7 @@ own_validate() {
 rule_fail() {
   local hold body=''
   [[ "$desc" != "$vslug: [body "* ]] || body=$(pr_op pr-view body .body) || fail validate "could not read #$pr's body, which $vslug's fail judged; re-run"
-  hold=$(land_store fail-holds -- "$vsha" "$remote/$base" "$desc" "$body" 2>&1) ||
+  hold=$(land_store fail-holds -- "$vsha" "$remote/$base" "$desc" <<<"$body" 2>&1) ||
     fail validate "could not tell whether $vslug's fail on ${vsha:0:8} still holds ($(lastline "$hold")); re-run"
   case "$hold" in
   holds-body) fix='an edit of the PR body (or a new head)' ;;
@@ -327,7 +327,7 @@ review_verdict() {
   state=success; [ "$verdict" = pass ] || state=failure
   # GitHub keeps 140 characters of a description, and validate_gate matches its "<vslug>: " prefix.
   [ $((${#vslug} + 3)) -le 140 ] || die "$vslug is too long for the $REVIEW_CONTEXT status's 140-character description"
-  [ -z "$bodyonly" ] || { body=$(pr_op pr-view body .body) && mark="$(land_store body-mark -- "$body") "; } || die "could not read #$pr's body, which a --body-only fail records; re-run"
+  [ -z "$bodyonly" ] || { body=$(pr_op pr-view body .body) && mark="$(land_store body-mark <<<"$body") "; } || die "could not read #$pr's body, which a --body-only fail records; re-run"
   desc="$vslug: $mark$vnote"; desc=${desc:0:140}
   out=$(pr_op pr-post-status "$sha" "$state" "$REVIEW_CONTEXT" "$desc" 2>&1) || fail validate "could not post the $REVIEW_CONTEXT status on ${sha:0:8}: $(lastline "$out")"
   # The item keeps the verdict too, the record fleet-sessions' pr_wait reads (src/sessions/proof.rs validate_hold); the gate reads only the status.

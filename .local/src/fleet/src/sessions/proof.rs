@@ -251,18 +251,26 @@ fn validate_of<'a>(all: &'a [Value], set: &str) -> Option<(&'a Value, &'a Value)
         }
     }
     let v = v?;
+    // A review filed again on the same head keeps its slug, so a live record speaks over a ruled one.
+    let mut named = None;
     for rec in all {
-        if field(rec, "slug").ok()? == v {
+        if field(rec, "slug").ok()? != v {
+            continue;
+        }
+        let state = rec.at("state").as_str().unwrap_or_default();
+        if crate::queue::store::ACTIVE.contains(&state) {
             return Some((v, rec));
         }
+        named = named.or(Some(rec));
     }
-    None
+    named.map(|rec| (v, rec))
 }
 
 /// What agent-land's validate_gate would say of this head: `failed <slug>` when the item's
 /// validate item (its `validate:`) records a fail verdict that covers it, `<slug>, a second agent's
 /// review` while that item is live on it and has not landed it (a pass included), else None.
-/// The live states follow validate_gate's; change them together.
+/// The live states follow validate_gate's; change them together. A `--body-only` fail reads failed
+/// here until agent-land next runs and files the review again: a pass reads no PR body.
 pub fn validate_hold(q: &str, slugs: &str, h: &Head) -> Option<String> {
     if [slugs, h.oid].iter().any(|s| s.is_empty() || *s == "-") {
         return None;
@@ -348,6 +356,32 @@ pub fn own_prs(q: &str, own: &str, session_prs: &str, repo: &str) -> Vec<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_review_filed_again_on_one_head_reads_live_not_failed() {
+        let q = concat!(
+            r#"{"slug":"a","state":"running","validate":"validate-a-1"}"#,
+            "\n",
+            r#"{"slug":"validate-a-1","state":"done","verdict":"fail","verdict_head":"abc"}"#,
+            "\n",
+            r#"{"slug":"validate-a-1","state":"queued"}"#,
+        );
+        let base = Base {
+            cache: "",
+            main_cache: "",
+            ttl: 0,
+        };
+        let head = Head {
+            oid: "abc",
+            clone: "-",
+            base: &base,
+        };
+        let got = validate_hold(q, "a", &head);
+        assert_eq!(
+            got.as_deref(),
+            Some("validate-a-1, a second agent's review")
+        );
+    }
     use crate::test_util::{write, Scratch};
 
     const PLAN: &str = "# p\n## Goal\n#7 here is not phases\n## Phases\n- [x] P1 #12 landed\n- [ ] other/repo#30\n## Results\n#40 heading line\n#41 after\n";

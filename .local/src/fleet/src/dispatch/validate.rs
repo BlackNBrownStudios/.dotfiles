@@ -19,7 +19,7 @@
 //! `validate_slug` is pr-slug.sh's validate_item_slug, which agent-land's bash still names the item
 //! by: tests/unit/pr_slug.bats and the tests here pin the same names, so the two cannot drift.
 
-use super::sys::{item_state, last_line, logline, queue, queue_ran, show, split_ref, TOOL};
+use super::sys::{last_line, logline, queue, queue_ran, show, split_ref, TOOL};
 use crate::call::say;
 use crate::dispatch::op::{item, text_out, Ops};
 use crate::dispatch::{key_text, shell_text};
@@ -97,7 +97,9 @@ fn file(a: &Ask) -> i32 {
         return 1;
     };
     let vslug = validate_slug(&a.slug, &a.head);
-    if crate::queue::store::ACTIVE.contains(&item_state(&vslug).as_str()) {
+    let prior = show(&vslug);
+    let was = |k| prior.as_ref().map(|p| key_text(p, k)).unwrap_or_default();
+    if crate::queue::store::ACTIVE.contains(&was("state").as_str()) {
         say(TOOL, &format!("validate: {vslug} is filed already"));
         return 0;
     }
@@ -108,7 +110,7 @@ fn file(a: &Ask) -> i32 {
         a.slug,
         a.pr.rsplit_once('/').map_or(a.pr.as_str(), |(_, r)| r)
     );
-    let words = [
+    let mut words = vec![
         "add",
         "--project",
         &project,
@@ -127,6 +129,9 @@ fn file(a: &Ask) -> i32 {
         "--title",
         &title,
     ];
+    // A review that ruled is asked for again only once its fail stopped holding (validate_gate's
+    // rule_fail): on an unchanged head that is new work under a finished slug.
+    words.extend((was("verdict") == "fail").then_some("--repeat"));
     let add = queue(&words).stdin(&task).env("AGENT_QUEUE_START", "0");
     let r = queue_ran(add);
     if !r.ok() {

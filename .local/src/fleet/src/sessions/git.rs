@@ -4,14 +4,13 @@
 //! main cache (`$MAIN_CACHE`) for a TTL. The file names are the bash libs' own (`slug_`, `canon_`,
 //! `base_`, `fetched_` and the `.lock` of a fill), so a pass cache a bash step started is read here.
 
+pub(super) use crate::ancestry::{git_ok_env, NO_LAZY_FETCH};
 use agent_core::forge::remote::{self, forge_remote, state_dir, Hosts};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// `git -C dir <args>` succeeded, its output dropped.
-pub(super) use crate::ancestry::{git_ok_env, NO_LAZY_FETCH};
-
 pub(super) fn git_ok(dir: &str, args: &[&str]) -> bool {
     git_ok_env(dir, args, &[])
 }

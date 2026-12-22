@@ -4,12 +4,12 @@
 //!
 //! - `covers -- HEAD SHA BASE`: exit 0 when HEAD (the PR's head oid) is SHA, or this checkout's HEAD
 //!   adds to SHA nothing but merges of BASE; else 1.
-//! - `body-mark -- BODY`: `[body HASH]`, which review_verdict puts after `<vslug>: ` in the status
+//! - `body-mark` (the body on stdin): `[body HASH]`, which review_verdict puts after `<vslug>: ` in the status
 //!   of a fail the body alone caused (`--body-only`).
-//! - `fail-holds -- SHA BASE DESC BODY`: whether the fail DESC, posted on SHA, holds on this
+//! - `fail-holds -- SHA BASE DESC` (the body on stdin): whether the fail DESC, posted on SHA, holds on this
 //!   checkout's HEAD. One word on stdout: `holds`; `holds-body` (marked, the body unchanged);
 //!   `edited` (marked, the body changed); `merged` (HEAD merged BASE with changes of its own, or git
-//!   cannot say). BODY is read only for a marked DESC, so an unmarked one may pass it empty.
+//!   cannot say). The body counts only for a marked DESC, so an unmarked one may send it empty.
 //!
 //! Why: a fail on the body alone has no code to fix, and a clean merge-up keeps a fail, so it could
 //! only be cleared by filing a validate item by hand (ar-10980, #6647). An edited body never passes
@@ -20,7 +20,7 @@ use crate::ancestry::{adds_only_merges, merges_clean};
 use crate::call::{emit, Call};
 
 /// The ops this module answers, each with the words it takes.
-pub(super) const OPS: [(&str, usize); 3] = [("covers", 3), ("body-mark", 1), ("fail-holds", 4)];
+pub(super) const OPS: [(&str, usize); 3] = [("covers", 3), ("body-mark", 0), ("fail-holds", 3)];
 
 /// What opens a marked fail's note.
 const MARK: &str = "[body ";
@@ -54,8 +54,11 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
                     || adds_only_merges(".", "HEAD", &w[1], || w[2].clone()));
             return Ok(if covered { 0 } else { NO_ANSWER });
         }
-        "body-mark" => emit(body_mark(&w[0])),
-        _ => emit(word(merges_clean(".", "HEAD", &w[0], &w[1]), &w[2], &w[3])),
+        "body-mark" => emit(body_mark(&c.stdin_text()?)),
+        _ => {
+            let clean = merges_clean(".", "HEAD", &w[0], &w[1]);
+            emit(word(clean, &w[2], &c.stdin_text()?));
+        }
     }
     Ok(0)
 }
