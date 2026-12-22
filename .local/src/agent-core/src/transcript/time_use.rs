@@ -113,15 +113,15 @@ fn job_patterns(conf: &str) -> Vec<(Wait, &str)> {
 }
 
 /// Every word of `text` is in `command`, in any order.
-fn holds(command: &str, text: &str) -> bool {
+fn has_words(command: &str, text: &str) -> bool {
     text.split_whitespace().all(|word| command.contains(word))
 }
 
 /// What `command` counts as: the first line of `patterns` whose text `runs` in it, else `gate`
-/// for a loop that sleeps and `holds` a `poll` line's words (a `curl` of a commit's CI status,
+/// for a loop that sleeps and holds a `poll` line's words (a `curl` of a commit's CI status,
 /// whose URL is no command word), else `jobs`.
 fn job_wait(command: &str, patterns: &[(Wait, &str)]) -> Wait {
-    if !patterns.iter().any(|(_, text)| holds(command, text)) {
+    if !patterns.iter().any(|(_, text)| has_words(command, text)) {
         return Wait::Jobs;
     }
     let shell = unquoted(command);
@@ -135,7 +135,7 @@ fn job_wait(command: &str, patterns: &[(Wait, &str)]) -> Wait {
     let body = heredocs_dropped(command);
     let polls = patterns
         .iter()
-        .any(|(wait, text)| *wait == Wait::Poll && holds(&body, text));
+        .any(|(wait, text)| *wait == Wait::Poll && has_words(&body, text));
     if polls && ["for", "while", "until"].iter().any(|k| runs(&shell, k)) && runs(&shell, "sleep") {
         Wait::Gate
     } else {
