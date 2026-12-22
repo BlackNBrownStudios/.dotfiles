@@ -54,7 +54,7 @@ fi
 
 if [ "${args[0]:-}" = daemon-reload ]; then
   for f in "$FIX"/systemctl.show.*.timer.FragmentPath "$FIX"/systemctl.show.*.path.FragmentPath; do
-    [ -e "$f" ] && [ ! -e "$(cat "$f")" ] || continue
+    [ -s "$f" ] && [ ! -e "$(cat "$f")" ] || continue
     state=${f%FragmentPath}ActiveState
     [ "$(cat "$state" 2>/dev/null)" != active ] || echo failed >"$state"
     : >"$f"
