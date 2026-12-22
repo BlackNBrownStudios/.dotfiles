@@ -10,9 +10,6 @@ use crate::schedules;
 use agent_core::forge::remote::{git, store_key, url_host, url_repo};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// schedules-sync's exit for a repo its store does not list.
-const EX_UNLISTED: i32 = 3; // mechanism: the store's own code
-
 /// The most of a failed store read's error a note and the stall reason repeat.
 const NOTE_CHARS: usize = 160; // mechanism: one clause of the run's line, never a cut of a row
 const STALL_CHARS: usize = 200; // mechanism: as NOTE_CHARS
@@ -114,7 +111,7 @@ impl Inputs {
                 ..Opt::default()
             },
         );
-        if got.code == EX_UNLISTED {
+        if got.code == schedules::EX_UNLISTED {
             return Ok(false);
         }
         if got.ok() {
