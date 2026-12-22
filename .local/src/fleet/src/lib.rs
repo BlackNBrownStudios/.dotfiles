@@ -122,12 +122,17 @@ pub(crate) fn status(cmd: &mut std::process::Command) -> std::io::Result<std::pr
     busy_retry(BUSY_BUDGET, || cmd.status())
 }
 
-/// Field `i` of a tab-separated row, as awk -F'\t' reads it (empty past the last).
 /// `$k`, empty when unset or not unicode.
 pub(crate) fn var(k: &str) -> String {
     std::env::var(k).unwrap_or_default()
 }
 
+/// A shell word in single quotes, one word to bash and zsh.
+pub(crate) fn quoted(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+/// Field `i` of a tab-separated row, as awk -F'\t' reads it (empty past the last).
 pub(crate) fn field(row: &str, i: usize) -> &str {
     row.split('\t').nth(i).unwrap_or("")
 }

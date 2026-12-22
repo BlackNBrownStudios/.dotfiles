@@ -12,7 +12,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use crate::acct::accounts::env_set;
 use crate::json::{self, Value};
+use crate::var;
 
 /// The environment an srt-held run keeps from its pane; every other variable (the gateway master
 /// key, tokens, the tmux and D-Bus sockets) is dropped. srt adds its own proxy variables. Each
@@ -25,24 +27,16 @@ const CODEX_PERMS: &str = "agentctl-lane";
 /// The exit status of a refused run (EX_CONFIG).
 pub use crate::dispatch_conf::EX_CONFIG;
 
-fn env(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|v| !v.is_empty())
-}
-
-fn home() -> String {
-    std::env::var("HOME").unwrap_or_default()
-}
-
 /// `${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/<leaf>`.
 fn state(leaf: &str) -> String {
-    let base = env("XDG_STATE_HOME").unwrap_or_else(|| format!("{}/.local/state", home()));
+    let base = env_set("XDG_STATE_HOME").unwrap_or_else(|| format!("{}/.local/state", var("HOME")));
     format!("{base}/agentctl/{leaf}")
 }
 
 /// The profile file of the sandbox `name`, whether or not it is there.
 pub fn file(name: &str) -> String {
-    let dir = env("AGENTCTL_SANDBOX_DIR")
-        .unwrap_or_else(|| format!("{}/.config/agentctl/sandbox", home()));
+    let dir = env_set("AGENTCTL_SANDBOX_DIR")
+        .unwrap_or_else(|| format!("{}/.config/agentctl/sandbox", var("HOME")));
     format!("{dir}/{name}.json")
 }
 
@@ -106,7 +100,7 @@ pub fn load(name: &str, cwd: &Path) -> Result<(String, Value), String> {
     // with no WorkingDirectory starts in $HOME) would have no write bound at all. Physical paths,
     // so a symlinked $HOME cannot slip past.
     let here = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
-    let home = PathBuf::from(home());
+    let home = PathBuf::from(var("HOME"));
     let home = home.canonicalize().unwrap_or(home);
     if home.starts_with(&here) {
         return Err(format!(
@@ -131,8 +125,9 @@ pub fn record_refusal(agent: &str, role: &str, harness: &str, why: &str) {
     if agent.is_empty() {
         return;
     }
-    let path = env("AGENTCTL_SANDBOX_REFUSALS").unwrap_or_else(|| state("sandbox-refusals.jsonl"));
-    let sandbox = env("SANDBOX_PROFILE").unwrap_or_default();
+    let path =
+        env_set("AGENTCTL_SANDBOX_REFUSALS").unwrap_or_else(|| state("sandbox-refusals.jsonl"));
+    let sandbox = env_set("SANDBOX_PROFILE").unwrap_or_default();
     let at = crate::clock::local_is(crate::clock::now_f64() as i64);
     let fields = [
         ("agent", agent),
@@ -293,13 +288,13 @@ fn expand(path: &str, home: &str) -> String {
 /// enforces allowedDomains, and [`hold`] is ours: a missing one is a recorded refusal, not a failed
 /// call whose reason only claude's stderr carries.
 pub fn claude_refusal() -> Option<String> {
-    let min = env("SANDBOX_CLAUDE_MIN").unwrap_or_else(|| "2.1.314".into());
+    let min = env_set("SANDBOX_CLAUDE_MIN").unwrap_or_else(|| "2.1.314".into());
     if !version_at_least(&min, "claude") {
         return Some(format!(
             "claude is older than {min} (or has no readable version), which ignores the key that bounds Edit and Write"
         ));
     }
-    let needs = env("SANDBOX_CLAUDE_NEEDS").unwrap_or_else(|| "bwrap socat".into());
+    let needs = env_set("SANDBOX_CLAUDE_NEEDS").unwrap_or_else(|| "bwrap socat".into());
     let missing = needs.split_whitespace().find(|b| !on_path(b));
     missing.map(|b| format!("{b} is not installed, and claude's sandbox needs it"))
 }
@@ -313,7 +308,7 @@ pub fn claude_refusal() -> Option<String> {
 pub fn claude_settings(profile: &Value, cwd: &Path) -> Value {
     let git = Git::at(cwd);
     let (writes, denies) = git.map_or_else(Default::default, |g| (g.writes(), g.denies()));
-    let home = home();
+    let home = var("HOME");
     let home = home.strip_suffix('/').unwrap_or(&home);
     let mut s = profile.clone();
     let sandbox = child(&mut s, "sandbox");
@@ -364,7 +359,7 @@ pub fn codex_refusal(profile: &Value) -> Option<String> {
 /// Why this codex cannot be given [`codex_flags`]: codex with no sandbox flag would run a writing
 /// role on whatever its config.toml sets.
 pub fn codex_version_refusal(codex: &str) -> Option<String> {
-    let min = env("SANDBOX_CODEX_MIN").unwrap_or_else(|| "0.168.0".into());
+    let min = env_set("SANDBOX_CODEX_MIN").unwrap_or_else(|| "0.168.0".into());
     (!version_at_least(&min, codex)).then(|| {
         format!("codex is older than {min} (or has no readable version), which has no permission profiles")
     })
@@ -380,7 +375,7 @@ pub fn codex_version_refusal(codex: &str) -> Option<String> {
 pub fn codex_flags(profile: &Value, cwd: &Path) -> [String; 2] {
     let git = Git::at(cwd);
     let (writes, denies) = git.map_or_else(Default::default, |g| (g.writes(), g.denies()));
-    let home = home();
+    let home = var("HOME");
     let home = home.strip_suffix('/').unwrap_or(&home);
     let abs = |p: &String| {
         let p = expand(p, home);
@@ -420,7 +415,7 @@ pub fn codex_flags(profile: &Value, cwd: &Path) -> [String; 2] {
 /// Why srt cannot hold a run here: one of SANDBOX_SRT_NEEDS is missing (srt, and on Linux the
 /// bwrap and socat it drives; macOS srt uses sandbox-exec).
 pub fn srt_refusal() -> Option<String> {
-    let needs = env("SANDBOX_SRT_NEEDS").unwrap_or_else(|| {
+    let needs = env_set("SANDBOX_SRT_NEEDS").unwrap_or_else(|| {
         match cfg!(target_os = "linux") {
             true => "srt bwrap socat",
             false => "srt",
@@ -548,7 +543,7 @@ pub fn srt_settings(profile: &Value, cwd: &Path, ro: &[String], rw: &[String]) -
 
 /// The agy binary's name, the one home of it: harnesses/agy.sh runs it and it is jailed here.
 pub fn agy_bin() -> String {
-    env("AGY_BIN").unwrap_or_else(|| "agy".into())
+    env_set("AGY_BIN").unwrap_or_else(|| "agy".into())
 }
 
 /// The srt --settings JSON for an agy run from `cwd`, None when the agy binary is not found. agy
@@ -558,8 +553,8 @@ pub fn agy_bin() -> String {
 /// inside).
 pub fn agy_settings(profile: &Value, cwd: &Path, tmp: &str) -> Option<Value> {
     let bin = which(&agy_bin(), cwd)?.canonicalize().ok()?;
-    let state =
-        env("SANDBOX_AGY_STATE").unwrap_or_else(|| format!("{}/.gemini/antigravity-cli", home()));
+    let state = env_set("SANDBOX_AGY_STATE")
+        .unwrap_or_else(|| format!("{}/.gemini/antigravity-cli", var("HOME")));
     Some(srt_settings(
         profile,
         cwd,
@@ -653,7 +648,7 @@ fn cksum(data: &[u8]) -> u32 {
 /// The lock file every lane in the plain clone at `common` holds shared for as long as it runs,
 /// outside every path a lane may write.
 fn commondir_lock(common: &str) -> PathBuf {
-    let dir = env("AGENTCTL_SANDBOX_HOLDS").unwrap_or_else(|| state("commondir-holds"));
+    let dir = env_set("AGENTCTL_SANDBOX_HOLDS").unwrap_or_else(|| state("commondir-holds"));
     Path::new(&dir).join(format!("{}.lock", cksum(common.as_bytes())))
 }
 

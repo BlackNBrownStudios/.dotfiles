@@ -6,18 +6,17 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use super::{key_text, ladder, launch, sys};
+use super::sys::{self, TOOL};
+use super::{key_text, ladder, launch};
 use crate::call::{emit, say};
-use crate::json::Value;
+use crate::json::{head, Value};
 use crate::runtypes::RunTypes;
 use crate::sandbox;
-
-const TOOL: &str = "fleet-dispatch";
 
 /// `$HOME` for a leading `~` of a harness map path.
 fn tilde(path: &str) -> String {
     match path.strip_prefix('~') {
-        Some(rest) => format!("{}{rest}", std::env::var("HOME").unwrap_or_default()),
+        Some(rest) => format!("{}{rest}", crate::var("HOME")),
         None => path.to_string(),
     }
 }
@@ -119,15 +118,6 @@ fn unlisted<'a>(ids: &'a [String], listed: &str) -> Vec<&'a str> {
         })
         .map(String::as_str)
         .collect()
-}
-
-/// At most `n` bytes of `s`, cut on a character.
-fn head(s: &str, n: usize) -> &str {
-    let mut end = s.len().min(n);
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    &s[..end]
 }
 
 /// The probe's `models.unknown` message when its `models.cmd` (bounded by the probe's timeout)
@@ -241,10 +231,15 @@ fn why(ctx: &Ctx, h: &str) -> Option<String> {
     if let Some(w) = sandbox::srt_start_refusal(&profile) {
         return Some(format!("lane sandbox '{sbx}' cannot hold {h}: {w}"));
     }
-    if let Some(p) = probe {
-        return probe_why(ctx, p, h);
+    match probe {
+        Some(p) => probe_why(ctx, p, h),
+        None => files_why(ctx, h),
     }
-    let cfg = tilde(&key_text(entry, "config"));
+}
+
+/// Why an opencode harness's config or key file cannot be read.
+fn files_why(ctx: &Ctx, h: &str) -> Option<String> {
+    let cfg = tilde(&key_text(ctx.entry(h), "config"));
     if !readable(&cfg) {
         let shown = if cfg.is_empty() {
             "(none in the map)"
@@ -258,7 +253,7 @@ fn why(ctx: &Ctx, h: &str) -> Option<String> {
 }
 
 fn key_file(ctx: &Ctx, h: &str) -> String {
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = crate::var("HOME");
     launch::key_file(&ctx.map, h, &home).unwrap_or_default()
 }
 
@@ -413,11 +408,6 @@ pub(super) fn harness_prep(args: &[String]) -> i32 {
     }
 }
 
-/// One word for a shell that reads the launch line, bash or zsh.
-fn quoted(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
-}
-
 /// The env prefix and the flags of a claude start held to `profile_name` from `cwd`. The profile
 /// and the lane's GitHub token go through the code agentctl-run runs a lane under, so a session and
 /// a runner cannot drift. The token reaches the pane as a file read by its shell, never on the
@@ -435,7 +425,7 @@ fn lane(profile_name: &str, token: &str, cwd: &Path) -> Result<(String, String),
         }
         env = format!(
             "GH_TOKEN=\"$(tr -d '[:space:]' < {})\" env -u GITHUB_TOKEN ",
-            quoted(token)
+            crate::quoted(token)
         );
     }
     let core = crate::front::own_exe()
@@ -443,10 +433,10 @@ fn lane(profile_name: &str, token: &str, cwd: &Path) -> Result<(String, String),
         .with_file_name("agent-core");
     env.push_str(&format!(
         "{} sandbox hold ",
-        quoted(&core.to_string_lossy())
+        crate::quoted(&core.to_string_lossy())
     ));
     let settings = sandbox::claude_settings(&profile, cwd).to_json();
-    Ok((env, format!(" --settings {}", quoted(&settings))))
+    Ok((env, format!(" --settings {}", crate::quoted(&settings))))
 }
 
 /// `lane-sandbox <cwd>`: a claude session's lane sandbox env, then its --settings flags, under
@@ -499,6 +489,6 @@ mod tests {
 
     #[test]
     fn a_path_is_one_word_for_the_pane_shell() {
-        assert_eq!(quoted("/a b/it's"), r"'/a b/it'\''s'");
+        assert_eq!(crate::quoted("/a b/it's"), r"'/a b/it'\''s'");
     }
 }

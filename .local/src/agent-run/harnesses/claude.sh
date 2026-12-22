@@ -13,9 +13,12 @@
 
 # harness_sandbox - build the lane sandbox settings once, before the run. A claude or a profile
 # that cannot hold them refuses here, because an empty --settings would run the shell open.
+# `sandbox hold`, run around claude, keeps a plain clone's .git/commondir in place while it runs.
+CLAUDE_SANDBOX_HOLD=()
 harness_sandbox() {
   CLAUDE_SANDBOX_SETTINGS="$(agent-core sandbox claude-settings "$SANDBOX_FILE")" ||
     { SANDBOX_WHY=$CLAUDE_SANDBOX_SETTINGS; return 1; }
+  CLAUDE_SANDBOX_HOLD=(agent-core sandbox hold)
 }
 
 # harness_supports - claude can enforce every key in the current contract.
@@ -115,10 +118,6 @@ harness_exec() {
   fi
   [ -z "$input" ] || exec 0<<<"$input"
 
-  # `sandbox hold` keeps a plain clone's .git/commondir in place while a sandboxed claude runs.
-  local hold=()
-  [ -z "${SANDBOX_FILE:-}" ] || hold=(agent-core sandbox hold)
-
   # A named print call (an --agent, or a runner by its unit's AGENTCTL_NAME) is recorded
   # (lib/calls.sh): the JSON result carries the session id, tokens and cost, which the day
   # budget sums, and the caller still gets plain text. A caller that chose its own
@@ -127,10 +126,10 @@ harness_exec() {
     local own=0
     for a in "$@"; do case "$a" in --output-format|--output-format=*) own=1 ;; esac; done
     if [ "$own" = 0 ]; then
-      calls_record claude ${hold[@]+"${hold[@]}"} claude --output-format json "${flags[@]}" "$@"
+      calls_record claude ${CLAUDE_SANDBOX_HOLD[@]+"${CLAUDE_SANDBOX_HOLD[@]}"} claude --output-format json "${flags[@]}" "$@"
       exit $?
     fi
   fi
 
-  exec ${hold[@]+"${hold[@]}"} claude "${flags[@]}" "$@"
+  exec ${CLAUDE_SANDBOX_HOLD[@]+"${CLAUDE_SANDBOX_HOLD[@]}"} claude "${flags[@]}" "$@"
 }
