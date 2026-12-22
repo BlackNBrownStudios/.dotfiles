@@ -1,6 +1,6 @@
 {
   "_doc": "The ~/.agent stores: each top-level entry, the file that writes it, and what it holds. One line per store; a store with more than one writer lists them under writers, which is debt: extra_writers_pinned counts the writers past each store's first and no_writer_pinned the stores with none, and like paths_pinned each only falls. agent-store-check checks this file; ARCHITECTURE.md, Stores, says how to add one.",
-  "extra_writers_pinned": 49,
+  "extra_writers_pinned": 48,
   "no_writer_pinned": 1,
   "paths_pinned": 0,
   "stores": {
@@ -33,7 +33,7 @@
     "maintenance": {"writer": ".local/bin/session-snapshot", "holds": "the reboot maintenance marker, made on use", "lazy": true},
     "model-lane": {"writer": "private:.claude/skills/ops/model-lane/model-lane", "holds": "model-lane run, demotion and void logs"},
     "outbound": {"writer": ".local/bin/mkt", "holds": "marketing post ledgers, one JSONL a month"},
-    "outcomes": {"writer": ".local/bin/agentctl-session-outcomes", "holds": "measured session outcomes per project and month"},
+    "outcomes": {"writer": ".local/src/agentctl-session-outcomes/agentctl-session-outcomes", "holds": "measured session outcomes per project and month"},
     "pager": {"writer": ".local/src/hub-core/src/pager.rs", "holds": "the ids the NEEDS YOU pager already paged (hub needs --page, on the fleet lease holder)"},
     "parked": {"writer": ".local/src/agent-core/src/parked.rs", "holds": "parked-session ledgers"},
     "perf": {"writer": ".local/bin/queue-baseline", "holds": "queue-baseline cpu --record runs, one JSON line each in cpu.jsonl, which the hub Costs tab's CPU block compares against the oldest (the P2 baseline)", "lazy": true},
@@ -51,7 +51,7 @@
     "settings": {"writers": [".local/src/agent-core/src/settings/ops.rs", ".claude/hooks/hooklib.py"], "holds": "setting overrides, their history and the report-mode hook lines"},
     "shepherd": {"writers": [".local/src/fleet-sessions/lib/state.sh", ".local/src/fleet/src/shepherd/ledger.rs", ".githooks/post-checkout"], "holds": "the shepherd ledger, logs, labels and rundowns"},
     "spin-down": {"writers": [".local/src/tmux/wind-down.sh", ".claude/hooks/stop-post.d/95-wind-down.sh"], "holds": "this machine's spin-down requests, fired markers and fire.log"},
-    "telemetry": {"writers": [".config/shared-hooks/startup-telemetry.sh", "private:.local/bin/agentctl-worktree-gc", "private:.local/bin/agentctl-log-rotate"], "holds": "Claude startup rows and worktree-gc logs"},
+    "telemetry": {"writers": ["private:.local/bin/agentctl-worktree-gc", "private:.local/bin/agentctl-log-rotate"], "holds": "worktree-gc logs"},
     "token-usage": {"writer": ".local/lib/agent-usage-tokens.py", "holds": "nightly token-usage snapshots, one a day"},
     "unit-exits": {"writer": ".local/bin/agent-web-exit", "holds": "each start and stop of a watched user unit with its cause, one JSONL a unit, synced so any machine reads the lease holder's", "lazy": true},
     "watch-requests": {"writer": "private:.local/src/watch-companion-loop/lease.sh", "holds": "a peer's Sentinel verb request and the holder's answer, one .req and .res per id", "lazy": true},

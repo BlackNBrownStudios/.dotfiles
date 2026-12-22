@@ -6,7 +6,7 @@
 #                  [--until <time>] [--quote '<words>'] [--scope <repo>[:<path>],...] "<reason>"
 #                                   --scope: the repos or paths the hold locks for every project's
 #                                   work, not only rows tagged #hold/<resource>: dispatch skips a row
-#                                   that lands there (fleet-dispatch row_off_set) and agent-land
+#                                   that lands there (fleet-dispatch, rowfacts.rs scope_off) and agent-land
 #                                   refuses a PR whose changed files are under it (covers). <repo> is
 #                                   the forge repo name (home-config), <path> a file or directory in it
 #                                   --kind: load (the default) is the fleet pacing itself, which

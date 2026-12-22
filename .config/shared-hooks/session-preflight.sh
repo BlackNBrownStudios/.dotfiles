@@ -111,14 +111,6 @@ if [ -r "$ANCHOR_LIB" ]; then
   # shellcheck source=/dev/null
   . "$ANCHOR_LIB"
 fi
-# Startup timing, guarded the same way; without it the marks are no-ops.
-STARTUP_LIB="$(dirname "$0")/startup-telemetry.sh"
-if [ -r "$STARTUP_LIB" ]; then
-  # shellcheck source=/dev/null
-  . "$STARTUP_LIB"
-else
-  startup_mark() { :; }; startup_record() { :; }
-fi
 PROJECT_NAME=$(resolve_project_name "$PROJECT_DIR")
 LESSONS_STORE="$(store lessons)"
 PLAN_DIR="$(store plans)/$PROJECT_NAME"
@@ -138,17 +130,31 @@ if [ -f "$PROJECT_MAP" ] && command -v jq >/dev/null 2>&1; then
   PROJECT_PATHFILTER=$(jq -r --arg n "$PROJECT_NAME" '.trackers[$n].path // empty' "$PROJECT_MAP" 2>/dev/null || true)
 fi
 
-# The SessionStart payload's `source`: startup|resume|compact.
+# The SessionStart payload's `source`: startup|resume|compact|clear|fork.
 HOOK_SOURCE="" HOOK_SID=""
 if [ -n "$PAYLOAD" ] && command -v jq >/dev/null 2>&1; then
   read -r HOOK_SOURCE HOOK_SID < <(jq -r '"\(.source // "-") \(.session_id // "")"' <<<"$PAYLOAD" 2>/dev/null) || true
   [ "$HOOK_SOURCE" != - ] || HOOK_SOURCE=""
 fi
+# The session's own cargo runs get this host's build job count (build_jobs in build-scope.sh), written to
+# the file Claude Code sources before each Bash command; a count already set wins, and with no count the
+# session starts all the same. Why: at cargo's default, a job for every CPU, the overlapping builds of
+# about 9 sessions paged NodeLoadHigh on razer-laptop (2026-12-21, ar-11107).
+BUILD_SCOPE_LIB="${BUILD_SCOPE_LIB:-$(dirname "$(realpath "$0")")/../../.local/lib/build-scope.sh}"
+if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -z "${CARGO_BUILD_JOBS:-}" ] && ! grep -qs '^export CARGO_BUILD_JOBS=' "$CLAUDE_ENV_FILE"; then
+  # shellcheck source=../../.local/lib/build-scope.sh
+  if jobs=$(. "$BUILD_SCOPE_LIB" 2>/dev/null && build_jobs) && [ -n "$jobs" ]; then
+    echo "export CARGO_BUILD_JOBS=$jobs" >>"$CLAUDE_ENV_FILE" || true
+  else
+    echo "session-preflight: no build job count from $BUILD_SCOPE_LIB, so cargo runs at its default here" >&2
+  fi
+fi
+# A /clear or a fork starts a new session id, so it needs the count above and nothing more.
+case $HOOK_SOURCE in clear | fork) exit 0 ;; esac
 # Preserve the first snapshot across resume and compaction.
 if [ -n "$HOOK_SID" ]; then
   python3 "$(dirname "$0")/stop-session-changes.py" start "$PROJECT_DIR" "$HOOK_SID" 2>/dev/null || true
 fi
-startup_mark setup
 
 # The fleet state document, for a hold's setter below and the open-session count further down:
 # one staleness rule, FLEET_STALE from `agent-core state stale-secs`. Guarded as the libs above:
@@ -316,7 +322,6 @@ HEADER=$(
     echo
   fi
 )
-startup_mark header
 
 # Everything below HEADER is a SECTION, built into its own variable and then assembled
 # in priority order under one byte budget (see the end of the file). Each one keeps the
@@ -339,7 +344,6 @@ if [ -f "$ANCHOR_FILE" ]; then
     echo "=== end anchor ==="
   )
 fi
-startup_mark facts
 
 # No board block: the backlog is `notes board`, a session never needs a pile of other rows at turn 1,
 # and the ones it printed were other projects' (the dotfiles repo joins to two lab projects).
@@ -378,7 +382,6 @@ if [ -n "$HOOK_SID" ] && [ -n "$FLEET_STALE" ]; then
       + " - `fleet-sessions` lists them."
     ' "$FLEET_STATE" 2>/dev/null) || SEC_OPEN=""
 fi
-startup_mark open
 
 # No Focus block: today's `## Focus` is the human's list, and every session paid about
 # 850 chars of turn 1 (629 of 630 sessions, 2026-11-05) to be told it was not theirs.
@@ -424,7 +427,6 @@ SEC_LESSONS="$PICK" PARENT_BODY="${PARENT_PICK#*$'\n'}"
 [ -z "$PARENT_PICK" ] ||
   SEC_LESSONS+="${PICK:+$'\n'}Parent (repo-wide) lessons from $PARENT_LESSONS:"$'\n'"  ${PARENT_BODY//$'\n'/$'\n'  }"
 SEC_PLANS=$(declare -F anchor_section >/dev/null 2>&1 && anchor_section "$ANCHOR_FILE" '^Active plans' || true)
-startup_mark lessons
 
 # Commits only for one app of a monorepo, scoped to its subtree. Claude Code's own
 # gitStatus already lists the repo's last 5 commits in every session that ran this
@@ -441,7 +443,6 @@ if [ -n "$PROJECT_PATHFILTER" ] && git -C "$PROJECT_DIR" rev-parse --git-dir >/d
     git log --oneline -5 -- ":(top)$PROJECT_PATHFILTER" 2>/dev/null | sed 's/^/  /' || true
   )
 fi
-startup_mark git
 
 # Yesterday: on the first hand startup of this project in a local day, the phases the newest
 # earlier day-log record left unfinished here and the count of the project's open PRs, so a morning
@@ -486,7 +487,6 @@ if [ "$HOOK_SOURCE" = startup ] && [ -z "${AGENT_QUEUE_ITEM:-}" ] && [ -n "${XDG
       ' "${earlier[@]}" 2>/dev/null) || SEC_YESTERDAY=""
   fi
 fi
-startup_mark yesterday
 
 # One size budget, here and nowhere else. Past Claude Code's ~10 KB hook-output cap the
 # whole preflight is saved to a file and the model gets a 2 KB preview, which on
@@ -531,8 +531,5 @@ if [ -n "$YESTERDAY_MARK" ] && [[ ", $OMITTED" != *", yesterday ("* ]]; then
 fi
 [ -n "$OMITTED" ] && CONTEXT+=$'\n\n'"+ omitted to fit the ${PREFLIGHT_BUDGET} B turn-1 budget: $OMITTED"
 CONTEXT+=$'\n'"==="
-
-startup_mark render
-startup_record session-preflight "$HOOK_SID" "$HOOK_SOURCE" "$PROJECT_NAME"
 
 jq -n --arg ctx "$CONTEXT" '{hookSpecificOutput:{hookEventName:"SessionStart",additionalContext:$ctx}}'
