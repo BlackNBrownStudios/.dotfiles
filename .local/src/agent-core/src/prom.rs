@@ -58,14 +58,22 @@ pub enum Unread {
     Failed,
 }
 
+/// The seconds a call may take: `set` (PROM_TIMEOUT's value) when it has one, else `default`.
+fn timeout(set: Option<String>, default: &str) -> String {
+    set.filter(|t| !t.is_empty())
+        .unwrap_or_else(|| default.into())
+}
+
 /// `curl -sf -m <PROM_TIMEOUT> -G <url> --data-urlencode k=v ...`: the body, Err with why when curl
 /// failed (`did not answer (curl exit status: N)`, for the caller to put its endpoint before) or could
 /// not start. Prometheus and Alertmanager share it.
 pub fn curl_get(url: &str, params: &[(&str, &str)]) -> Result<String, String> {
-    let timeout = std::env::var("PROM_TIMEOUT")
-        .ok()
-        .filter(|t| !t.is_empty())
-        .unwrap_or_else(|| TIMEOUT_SECS.into());
+    curl_within(url, params, TIMEOUT_SECS)
+}
+
+/// [`curl_get`] with the caller's own default wait, `secs`.
+fn curl_within(url: &str, params: &[(&str, &str)], secs: &str) -> Result<String, String> {
+    let timeout = timeout(std::env::var("PROM_TIMEOUT").ok(), secs);
     let mut cmd = Command::new("curl");
     cmd.args(["-sf", "-m", &timeout, "-G", url]);
     for (k, v) in params {
@@ -82,10 +90,21 @@ pub fn curl_get(url: &str, params: &[(&str, &str)]) -> Result<String, String> {
 /// `"status": "success"`; NoEndpoint for an empty base, Failed when it did not answer or said
 /// anything else.
 pub fn api(base: &str, api: &str, params: &[(&str, &str)]) -> Result<String, Unread> {
+    api_within(base, api, params, TIMEOUT_SECS)
+}
+
+/// [`api`] with the caller's own default wait, `secs`.
+fn api_within(
+    base: &str,
+    api: &str,
+    params: &[(&str, &str)],
+    secs: &str,
+) -> Result<String, Unread> {
     if base.is_empty() {
         return Err(Unread::NoEndpoint);
     }
-    let body = curl_get(&format!("{base}/api/v1/{api}"), params).map_err(|_| Unread::Failed)?;
+    let body =
+        curl_within(&format!("{base}/api/v1/{api}"), params, secs).map_err(|_| Unread::Failed)?;
     let ok = serde_json::from_str::<Value>(&body).is_ok_and(|v| v["status"] == "success");
     if !ok {
         return Err(Unread::Failed);
@@ -98,24 +117,30 @@ fn read(key: &str, path: &str, params: &[(&str, &str)]) -> Result<String, Unread
     api(&config(key).ok_or(Unread::NoEndpoint)?, path, params)
 }
 
-/// An instant query of `key`'s endpoint, at `at` (epoch seconds) when given.
-fn instant(key: &str, query: &str, at: Option<&str>) -> Result<String, Unread> {
-    match at.filter(|t| !t.is_empty()) {
-        Some(t) => read(key, "query", &[("query", query), ("time", t)]),
-        None => read(key, "query", &[("query", query)]),
-    }
+/// An instant query of `key`'s endpoint, at `at` (epoch seconds) when given, within `secs` seconds
+/// when PROM_TIMEOUT is unset.
+fn instant(key: &str, query: &str, at: Option<&str>, secs: &str) -> Result<String, Unread> {
+    let mut params = vec![("query", query)];
+    params.extend(at.filter(|t| !t.is_empty()).map(|t| ("time", t)));
+    let base = config(key).ok_or(Unread::NoEndpoint)?;
+    api_within(&base, "query", &params, secs)
 }
 
 /// An instant query's JSON from Prometheus (`CC_PROM_URL`).
 pub fn q(query: &str, at: Option<&str>) -> Result<String, Unread> {
-    instant("CC_PROM_URL", query, at)
+    q_within(query, at, TIMEOUT_SECS)
+}
+
+/// [`q`] for a caller that cannot wait [`TIMEOUT_SECS`]: at most `secs` when PROM_TIMEOUT is unset.
+pub fn q_within(query: &str, at: Option<&str>, secs: &str) -> Result<String, Unread> {
+    instant("CC_PROM_URL", query, at, secs)
 }
 
 /// An instant query's JSON from VictoriaMetrics (`CC_VM_URL`, its tailnet read endpoint, so any fleet
 /// host reads it with no kube context). Prometheus keeps about 52 h (its retentionSize evicts first),
 /// so a read over days goes here: VictoriaMetrics holds every remote-written series for 2 years.
 pub fn vm(query: &str, at: Option<&str>) -> Result<String, Unread> {
-    instant("CC_VM_URL", query, at)
+    instant("CC_VM_URL", query, at, TIMEOUT_SECS)
 }
 
 /// A range query's JSON from Prometheus: `start` and `end` epochs, `step` in seconds.
@@ -190,6 +215,13 @@ mod tests {
         // Negative controls: not JSON, and JSON that is not a list.
         assert_eq!(label_re("[unity"), None);
         assert_eq!(label_re(r#""unity""#), None);
+    }
+
+    #[test]
+    fn the_wait_is_prom_timeout_else_the_callers() {
+        assert_eq!(timeout(Some("2".into()), "5"), "2");
+        assert_eq!(timeout(Some(String::new()), "5"), "5");
+        assert_eq!(timeout(None, TIMEOUT_SECS), "10");
     }
 
     #[test]

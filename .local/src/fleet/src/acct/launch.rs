@@ -7,7 +7,7 @@ use super::accounts::{env_set, stdout_of, which, Ctx};
 use super::{cli, link, park, setup, token};
 use crate::json::{self, Value};
 use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// The launch verb `args` names, run here; `None` for any other call (cli.rs's report verbs).
@@ -131,16 +131,27 @@ pub fn pick(c: &Ctx, name: &str) -> Result<String, i32> {
     Ok(b.get("dir").map(Value::text).unwrap_or_default())
 }
 
-/// The telemetry label goes on per launch, as claude-telemetry.sh asks; that lib is bash, so the
-/// launch passes through one shell, which execs the scope verb with the same pid. A label call that
-/// fails (it says why on stderr) leaves the labels the launch had.
-const TELEMETRY_EXEC: &str = "set +u; . \"$HOME/.config/shared-hooks/claude-telemetry.sh\" 2>/dev/null; if declare -F claude_telemetry_launch >/dev/null && a=\"$(claude_telemetry_launch)\"; then export OTEL_RESOURCE_ATTRIBUTES=\"$a\"; fi; exec \"$@\"";
+/// `~/.config/shared-hooks/claude-telemetry.sh`, the one home of a Claude start's export environment and
+/// of the guard that keeps it on the LAN, run as a program (its header names the verbs).
+pub fn telemetry(home: &Path) -> PathBuf {
+    home.join(".config/shared-hooks/claude-telemetry.sh")
+}
+
+/// The start of a command line that runs the rest of it under claude-telemetry.sh's `verb`, which
+/// execs it, so the pid stays; empty where the file is not deployed, and the command runs without it.
+pub fn telemetry_words(home: &Path, verb: &str) -> Vec<String> {
+    let f = telemetry(home);
+    if !f.is_file() {
+        return Vec::new();
+    }
+    vec!["bash".into(), f.to_string_lossy().into_owned(), verb.into()]
+}
 
 /// `run [--acct <name>] [claude args]`: exec claude on the account pick chooses. Main is the unset
 /// dir, so an alt account inherited from a parent session is dropped, not passed on. Unattended
 /// runs pick through agentctl-run instead; runner_contract.bats fails on a claude started any other
 /// way.
-fn run(c: &Ctx, exe: &std::path::Path, args: &[String]) -> i32 {
+fn run(c: &Ctx, exe: &Path, args: &[String]) -> i32 {
     let (dir, args) = if args.first().is_some_and(|a| a == "--acct") {
         let Some(name) = args.get(1).filter(|n| !n.is_empty()) else {
             eprintln!("claude-acct run: --acct needs an account name");
@@ -153,7 +164,10 @@ fn run(c: &Ctx, exe: &std::path::Path, args: &[String]) -> i32 {
     } else {
         (pick(c, "").unwrap_or_default(), args)
     };
-    let mut cmd = Command::new("bash");
+    let mut words = telemetry_words(&agent_core::session::home(), "launch");
+    words.push(exe.to_string_lossy().into_owned());
+    let mut cmd = Command::new(&words[0]);
+    cmd.args(&words[1..]);
     if dir.is_empty() {
         cmd.env_remove("CLAUDE_CONFIG_DIR");
     } else {
@@ -168,10 +182,7 @@ fn run(c: &Ctx, exe: &std::path::Path, args: &[String]) -> i32 {
     // An account session's harness is claude, which the Stop hook records when none is set: a
     // gateway parent's AGENT_HARNESS (claude-lazer) must not label it.
     cmd.env_remove("AGENT_HARNESS");
-    cmd.args(["-c", TELEMETRY_EXEC, "claude-acct"])
-        .arg(exe)
-        .args(["scope", "claude"])
-        .args(args);
+    cmd.args(["scope", "claude"]).args(args);
     exec_or_die("run", &mut cmd)
 }
 

@@ -173,11 +173,13 @@ pub fn human_said(env: &Env, ask: &Ask) -> String {
     let mut lines: Vec<String> = Vec::new();
     let mem0 = env.ctx.s("AGENT_ASK_MEM0_CMD");
     let hits = if mem0.is_empty() {
-        sys::bash(
-            &["mem0.sh"],
-            "mem0_load >/dev/null 2>&1 && MEM0_TRIES=1 MEM0_TIMEOUT=5 mem0_search \"$1\" 3",
-            &[&q],
-            &Opt::quiet(),
+        sys::shared(
+            "lib/mem0.sh",
+            &["search", &q, "3"],
+            &Opt {
+                env: &[("MEM0_TRIES", "1"), ("MEM0_TIMEOUT", "5")],
+                ..Opt::quiet()
+            },
         )
     } else {
         sys::run(&sys::with(mem0, &[&q]), &Opt::quiet())

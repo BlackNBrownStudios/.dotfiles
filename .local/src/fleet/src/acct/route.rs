@@ -1,11 +1,10 @@
 //! The gateway and route probes `claude-acct room` and the source readers ask, and the
 //! `source-host` verb (cli.rs). The pure parts (which host reads a row, what a refusal says, how long it
 //! holds, how many runs a window took) are functions of text; `Probe` does the IO: the gateway by
-//! curl with the key on stdin, Prometheus through prom.sh's `prom_q`, another host through
-//! fleet-hosts.sh's `fleet_host_run`, and the verdict caches under `--cache`.
+//! curl with the key on stdin, Prometheus through `agent_core::prom`, another host through the
+//! `fleet-host-run` program, and the verdict caches under `--cache`.
 
 use super::accounts::{env_set, stdout_of};
-use super::park::sys::{bridge_out, bridge_rc_out};
 use super::token::run_with_stdin;
 use crate::clock;
 use crate::ere::Ere;
@@ -306,14 +305,23 @@ fn digits(s: &str) -> Option<i64> {
 }
 
 /// Where the probes read and write: the verdict caches, their lifetime, harnesses.json (the
-/// gateway's url, the harness map), the bash libs (prom.sh, fleet-hosts.sh) and the clock
-/// (`--now`) the pacing and rpd windows end at.
+/// gateway's url, the harness map), the fleet-host-run program, the Prometheus reader and the
+/// clock (`--now`) the pacing and rpd windows end at.
 pub struct Probe {
     pub cache: PathBuf,
     pub ttl: i64,
     pub harnesses: PathBuf,
-    pub lib: PathBuf,
+    pub host_run: PathBuf,
+    pub prom: PromRead,
     pub now: i64,
+}
+
+/// An instant query (at an epoch when given) as its JSON; `None` when Prometheus cannot be read.
+pub type PromRead = Box<dyn Fn(&str, Option<&str>) -> Option<String>>;
+
+/// The live reader: `agent_core::prom` within PROM_TIMEOUT.
+pub fn prom_read() -> PromRead {
+    Box::new(|query, at| agent_core::prom::q_within(query, at, PROM_TIMEOUT).ok())
 }
 
 impl Probe {
@@ -439,11 +447,7 @@ impl Probe {
     }
 
     pub(crate) fn prom_q(&self, query: &str, time: Option<&str>) -> Option<String> {
-        let mut args = vec![query];
-        args.extend(time);
-        let timeout = env_set("PROM_TIMEOUT").unwrap_or_else(|| PROM_TIMEOUT.into());
-        let envs = [("PROM_TIMEOUT", timeout.as_str())];
-        bridge_out(&self.lib.join("prom.sh"), "prom_q", &args, &envs)
+        (self.prom)(query, time)
     }
 
     /// Whether the gateway sheds the route now: Prometheus reads its deployment (the entry's id)
@@ -596,7 +600,7 @@ impl Probe {
     }
 
     /// Source `name`'s usage JSON as `host` reads it: `claude-acct usage-source` there over
-    /// fleet_host_run, told it is `host` so it reads the row itself. A host= row's login (agy,
+    /// fleet-host-run, told it is `host` so it reads the row itself. A host= row's login (agy,
     /// codex) is on its host only, and the lease holder paces the runs it places there wherever
     /// it runs (ar-7623). The call is bounded (CLAUDE_ACCT_REMOTE_TIMEOUT, 45 s: past agy's own
     /// 30), and a host that did not answer (ssh 255, or that bound) is remembered for TTL
@@ -615,9 +619,8 @@ impl Probe {
                 return None;
             }
         }
-        let lib = self.lib.join("fleet-hosts.sh");
-        if !lib.is_file() {
-            eprintln!("claude-acct: {name}: no fleet-hosts.sh, so its host {host} cannot be asked");
+        if !self.host_run.is_file() {
+            eprintln!("claude-acct: {name}: no fleet-host-run, so its host {host} cannot be asked");
             return None;
         }
         let bound = env_set("CLAUDE_ACCT_REMOTE_TIMEOUT").unwrap_or_else(|| "45".into());
@@ -634,8 +637,12 @@ impl Probe {
             "usage-source",
             name,
         ];
-        let (rc, out) =
-            bridge_rc_out(&lib, "fleet_host_run", &args, &[]).unwrap_or((127, String::new()));
+        let (rc, out) = crate::code_and_out(
+            Command::new(&self.host_run)
+                .args(args)
+                .stdin(Stdio::null())
+                .stderr(Stdio::inherit()),
+        );
         if rc == 255 || rc == 124 {
             self.put(&failed, &format!("{rc}\n"));
         }
@@ -836,7 +843,8 @@ mod tests {
             cache: s.0.join("cache"),
             ttl: 300,
             harnesses: s.0.join("no-harnesses.json"),
-            lib: s.0.join("no-lib"),
+            host_run: s.0.join("no-fleet-host-run"),
+            prom: Box::new(|_, _| None),
             now: 0,
         }
     }
@@ -885,7 +893,7 @@ mod tests {
         assert_eq!(
             p.read_remote("asus", "agy", "/s"),
             None,
-            "no fleet-hosts.sh"
+            "no fleet-host-run"
         );
     }
 

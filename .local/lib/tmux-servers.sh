@@ -1,7 +1,8 @@
 # shellcheck shell=bash
 # tmux-servers.sh - which tmux servers this user has: the one place that walks the socket dir.
-# Sourced by panel-lib.sh (so every panel), claude-acct, fleet-sessions, fleet-shepherd,
-# fleet-presence and worktree.sh. No `set` options and no globals, so any script may source it.
+# Sourced by panel-lib.sh (so every panel), fleet-sessions, fleet-presence and worktree.sh; run as a
+# program (`bash tmux-servers.sh all`) by claude-acct and fleet-shepherd. No `set` options and no
+# globals, so any script may source it.
 # The Owners row in .local/src/docs/fleet-states.md forbids a second walk of the dir.
 
 # tmux_socket_dir -- the directory tmux keeps its named sockets in. Read at call time, not source
@@ -31,3 +32,11 @@ tmux_live_servers() {
   done < <(tmux_servers_all)
   return 0
 }
+
+# Run as a program, not sourced.
+if [ "${BASH_SOURCE[0]:-}" = "$0" ]; then
+  case "${1:-}" in
+    all) tmux_servers_all ;;
+    *) echo "usage: tmux-servers.sh all" >&2; exit 2 ;;
+  esac
+fi

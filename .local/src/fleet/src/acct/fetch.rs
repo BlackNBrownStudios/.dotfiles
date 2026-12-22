@@ -780,23 +780,25 @@ mod tests {
     use super::*;
     use crate::test_util::{write, Scratch};
 
-    /// A reader over a scratch cache and a lib whose prom.sh answers with the file `answer` beside
-    /// it (exit 22 without one), recording each query and the PROM_TIMEOUT it ran under.
-    fn rate_reader(s: &Scratch) -> (Probe, PathBuf) {
-        let lib = s.0.join("lib");
-        write(
-            &lib.join("prom.sh"),
-            r#"prom_q() { d=${BASH_SOURCE[0]%/*}; printf '%s %s\n' "$PROM_TIMEOUT" "$1" >> "$d/queries"; [ -f "$d/answer" ] || return 22; cat "$d/answer"; }
-"#,
-        );
+    /// A probe over a scratch cache whose Prometheus answers with the file `answer` in the returned
+    /// dir (unreadable without one), recording each query in `queries` there.
+    fn rate_probe(s: &Scratch) -> (Probe, PathBuf) {
+        let dir = s.0.join("prom");
+        fs::create_dir_all(&dir).unwrap();
+        let d = dir.clone();
         let probe = Probe {
             cache: s.0.join("cache"),
             ttl: 300,
             harnesses: s.0.join("h.json"),
-            lib: lib.clone(),
+            host_run: s.0.join("no-fleet-host-run"),
+            prom: Box::new(move |q, _| {
+                let asked = fs::read_to_string(d.join("queries")).unwrap_or_default();
+                fs::write(d.join("queries"), format!("{asked}{q}\n")).unwrap();
+                fs::read_to_string(d.join("answer")).ok()
+            }),
             now: 1,
         };
-        (probe, lib)
+        (probe, dir)
     }
 
     fn reader(probe: &Probe) -> Reader<'_> {
@@ -825,14 +827,14 @@ mod tests {
     #[test]
     fn the_session_rate_comes_from_prometheus_is_kept_falls_back_and_a_pick_never_asks() {
         let s = Scratch::new("rate");
-        let (probe, lib) = rate_reader(&s);
+        let (probe, prom) = rate_probe(&s);
         let r = reader(&probe);
         let kept = probe.cache.join("session_rate");
         // a pick (nospend) never asks Prometheus, so `cl` off the LAN does not wait
         assert_eq!(r.session_rate(true, None), "0.5");
-        assert!(!kept.exists() && !lib.join("queries").exists());
+        assert!(!kept.exists() && !prom.join("queries").exists());
         write(
-            &lib.join("answer"),
+            &prom.join("answer"),
             r#"{"status":"success","data":{"result":[{"metric":{},"value":[0,"0.31"]}]}}"#,
         );
         assert_eq!(r.session_rate(false, None), "0.31");
@@ -844,7 +846,7 @@ mod tests {
             "0.31",
             "nospend reads it at any age"
         );
-        fs::remove_file(lib.join("answer")).unwrap();
+        fs::remove_file(prom.join("answer")).unwrap();
         write(&kept, "0.31\n");
         assert_eq!(r.session_rate(false, None), "0.31", "kept while fresh");
         fs::remove_file(&kept).unwrap();
@@ -855,15 +857,11 @@ mod tests {
         );
         // a source keeps the queue-item rate: the Claude one is a different unit (ar-1018)
         assert_eq!(r.session_rate(false, Some("codex")), "0.2");
-        let queries = fs::read_to_string(lib.join("queries")).unwrap();
+        let queries = fs::read_to_string(prom.join("queries")).unwrap();
         let q: Vec<&str> = queries.lines().collect();
         assert_eq!(q.len(), 3, "{queries}");
-        assert!(
-            q.iter().all(|l| l.starts_with("5 ")),
-            "PROM_TIMEOUT 5: {queries}"
-        );
-        assert!(q[0].ends_with(&rate_query(None)));
-        assert!(q[2].ends_with(&rate_query(Some("codex"))));
+        assert_eq!(q[0], rate_query(None));
+        assert_eq!(q[2], rate_query(Some("codex")));
     }
 
     fn agy(groups: &str) -> String {

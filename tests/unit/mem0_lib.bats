@@ -81,3 +81,29 @@ ai_rc_home() {
   run env -u MEM0_API_KEY HOME="$H" bash -c ". '$BATS_TEST_DIRNAME/../../.ai-rc' >/dev/null 2>&1; echo \"key=\${MEM0_API_KEY:-}\""
   assert_output "key="
 }
+
+@test "run as a program, mem0.sh search loads the config and prints each memory; it fails with no config or no query" {
+  stub_sops m0sk_abc
+  printf 'MEM0_BASE_URL=https://mem0.test\nMEM0_USER_ID=me\nMEM0_SECRET=/x\n' > "$ENVF"
+  cat > "$BATS_TEST_TMPDIR/bin/curl" <<'EOF'
+#!/bin/sh
+echo "$*" >> "$CURL_LOG"
+while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done
+echo '{"results":[{"memory":"likes tea"},{"memory":"no milk"}]}' > "$out"
+printf 200
+EOF
+  chmod +x "$BATS_TEST_TMPDIR/bin/curl"
+  export CURL_LOG="$BATS_TEST_TMPDIR/curl.log"
+  MEM0_ENV="$ENVF" MEM0_TIMEOUT=5 run bash "$LIB" search "what drink" 3
+  assert_success
+  assert_output $'likes tea\nno milk'
+  run cat "$CURL_LOG"
+  assert_output --partial '--max-time 5'
+  assert_output --partial '"query":"what drink"'
+  assert_output --partial '"top_k":3'
+  MEM0_ENV="$BATS_TEST_TMPDIR/none" run bash "$LIB" search q
+  assert_failure
+  assert_output --partial 'no mem0 config'
+  run bash "$LIB" search
+  assert_failure 2
+}

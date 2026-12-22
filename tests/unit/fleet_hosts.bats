@@ -712,6 +712,22 @@ echo "{\"target\":\"lab/d:1\",\"pane\":\"lab/%9\",\"session_id\":\"s1\"}"'
   assert_called '192.0.2.30'
 }
 
+@test "fleet-host-panel --row prints the session's worker row, nothing for none, and refuses a flag it does not know" {
+  export FLEET_HOST=razer-laptop
+  printf '%s\n' '{"target":"hp-victus@lab/d:1","pane":"lab/%9","session_id":"s1","host":"hp-victus"}' | publish 180
+  run "$REPO_ROOT/.local/bin/fleet-host-panel" --row s1
+  assert_success
+  assert_output --partial '"host":"hp-victus"'
+  run "$REPO_ROOT/.local/bin/fleet-host-panel" --row nobody
+  assert_success
+  assert_output ''
+  for bad in '--row' '--rows s1' ''; do
+    # shellcheck disable=SC2086 # each word is an argument
+    run "$REPO_ROOT/.local/bin/fleet-host-panel" $bad
+    assert_failure 2
+  done
+}
+
 @test "fleet-host-run runs one command on a worker through the one ssh path and exits with its code" {
   run "$REPO_ROOT/.local/bin/fleet-host-run" hp-victus
   assert_failure 2

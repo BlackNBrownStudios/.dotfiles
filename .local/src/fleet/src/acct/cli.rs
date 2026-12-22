@@ -167,7 +167,7 @@ pub struct Env {
 
 impl Env {
     /// The environment and the settings, or exit 1 having said why. `local` is
-    /// `<checkout>/.local`, whose `lib/` holds the bash bridges (the settings are read in process).
+    /// `<checkout>/.local`, whose `bin/` holds fleet-host-run (the settings are read in process).
     pub fn load(local: &Path) -> Result<Env, i32> {
         let fail = |e: String| {
             eprintln!("claude-acct: {e}");
@@ -199,7 +199,8 @@ impl Env {
                 || xdg("CONFIG", ".config", &home).join("agentctl/harnesses.json"),
                 PathBuf::from,
             ),
-            lib: lib.clone(),
+            host_run: local.join("bin/fleet-host-run"),
+            prom: super::route::prom_read(),
             now,
         };
         let rate_ttl = seconds("CLAUDE_ACCT_RATE_TTL", RATE_TTL).map_err(fail)?;

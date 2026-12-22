@@ -188,7 +188,8 @@ fn lean_flags(ctx: &Ctx) -> String {
 
 /// The script the pass pane runs: the runner's environment, its live ssh agent (a worker takes
 /// only an agent key over BatchMode ssh, and a hub pane holds whatever the last client to attach
-/// brought, ar-5878), the lane's model, the account, then agentctl-run.
+/// brought, ar-5878), the lane's model, the account, then `tail`, the agentctl-run command line, under
+/// claude-telemetry.sh's environment.
 fn launcher(ctx: &Ctx, id: &str, model: &str, acct: &str, tail: &str) -> String {
     let z = crate::clock::utc_z(sys::now());
     let mut s = format!(
@@ -221,7 +222,10 @@ fn launcher(ctx: &Ctx, id: &str, model: &str, acct: &str, tail: &str) -> String 
     // agentctl-run spends from AGENTCTL_ACCOUNT ("default" is main) and ignores CLAUDE_CONFIG_DIR.
     let acct = if acct.is_empty() { "default" } else { acct };
     s += &format!("export AGENTCTL_ACCOUNT={}\n", shell_quote(acct));
-    s += ". \"$HOME/.config/shared-hooks/claude-telemetry.sh\" 2>/dev/null || true\n";
+    s += "exec ";
+    for w in crate::acct::launch::telemetry_words(&agent_core::session::home(), "exec") {
+        s += &format!("{} ", shell_quote(&w));
+    }
     s + tail
 }
 
@@ -410,7 +414,7 @@ pub fn launch_pass(
     let acct = pass_account(ctx);
     let model = pass_model(ctx);
     let tail = format!(
-        "exec agentctl-run --role observe --session-id {}{} {}\n",
+        "agentctl-run --role observe --session-id {}{} {}\n",
         shell_quote(id),
         lean_flags(ctx),
         shell_quote(&prompt(ctx, skill, due, hand))

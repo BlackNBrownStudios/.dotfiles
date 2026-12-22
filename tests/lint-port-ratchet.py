@@ -69,10 +69,10 @@ TOOLS = ("agent-queue", "agent-land", "fleet-dispatch", "fleet-sessions", "fleet
 PYTHON = {".local/lib/day-log-snapshots.py": "day-log"}
 # A shell -c script that sources the lib it is handed: `. "$1"`, `. \"$1\"`, `. "$0"`.
 SOURCES = re.compile(r'\.\s+\\?"\$[0-9]\\?"')
-# A bash file named in a string literal: the lib a bridge sources (`sys::bash(&["fleet-hosts.sh"], ..)`,
-# `env.lib("tmux-pane.sh")`), or a script Rust runs. Every bridge names its lib somewhere, so a new lib
-# crossed is a new literal; a new call through an existing bridge helper (pane_run, sys::ok) is not
-# counted, and the helper retires with its lib.
+# A bash file named in a string literal: a lib or script Rust runs (`sys::shared("lib/mem0.sh", ..)`,
+# `libs.join("tmux-pane.sh")`). Every call names its file somewhere, so a new lib crossed is a new
+# literal; a new call through an existing helper (pane_run, sys::ok) is not counted, and the helper
+# retires with its lib.
 LIB_LITERAL = re.compile(r'([\w./-]+\.sh)"')
 # A bash call into a Rust store op: the tool run with `store`, or a wrapper that does.
 STORE_WRAPPERS = ("aq_store", "bench_store", "acct_store", "sess_store", "_watch_store", "dispatch_store")
