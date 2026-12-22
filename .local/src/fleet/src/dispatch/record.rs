@@ -18,9 +18,12 @@ use crate::hosts;
 use crate::json::{self, Value};
 use crate::shepherd::sys::{replace, run_both, Out};
 use agent_core::paths;
+use std::collections::hash_map::RandomState;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
+use std::hash::{BuildHasher, Hasher};
 use std::io::{Read, Seek, SeekFrom};
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -50,7 +53,7 @@ fn record_here_op(_: &Call) -> Result<i32, String> {
 
 fn on_workers_op(c: &Call) -> Result<i32, String> {
     let verb = c.word(0, "a verb")?;
-    let fleet = Fleet::read();
+    let fleet = Fleet::read(verb);
     let env = [("FLEET_HOSTS_JSON", fleet.json.as_str())];
     Ok(on_workers(false, &fleet.names, verb, &c.words[1..], &env))
 }
@@ -74,23 +77,30 @@ pub fn verb(args: &[String]) -> i32 {
     let call = number("WORKER_CALL_SECS", WORKER_CALL_SECS);
     let deadline = number("FLEET_SSH_DEADLINE", call).min(call).to_string();
     let given = var("FLEET_SSH_WEDGED_DIR");
-    let own = given.is_none();
-    let wedged = given.unwrap_or_else(|| {
-        let name = format!("fleet-ssh-wedged.{}.{}", std::process::id(), clock::now());
-        std::env::temp_dir().join(name).display().to_string()
-    });
-    let fleet = Fleet::read();
-    let env = [
+    let own = if given.is_none() { wedged_dir() } else { None };
+    let fleet = Fleet::read("record");
+    let mut env = vec![
         ("FLEET_HOSTS_JSON", fleet.json.as_str()),
         ("FLEET_SSH_DEADLINE", deadline.as_str()),
-        ("FLEET_SSH_WEDGED_DIR", wedged.as_str()),
     ];
+    if let Some(dir) = own.as_deref().or(given.as_deref()) {
+        env.push(("FLEET_SSH_WEDGED_DIR", dir));
+    }
     worker_records(&fleet.names, &env);
     let rc = on_workers(true, &fleet.names, "record", &[], &env);
-    if own {
-        let _ = fs::remove_dir_all(&wedged);
+    if let Some(dir) = own {
+        let _ = fs::remove_dir_all(dir);
     }
     rc
+}
+
+/// A new private directory of this run's, as fleet_ssh_bound's `mktemp -d` makes one: a name another
+/// user cannot guess, and never one already there. A run killed by a signal leaves it in TMPDIR.
+fn wedged_dir() -> Option<String> {
+    let random = RandomState::new().build_hasher().finish();
+    let dir = std::env::temp_dir().join(format!("fleet-ssh-wedged.{random:016x}"));
+    fs::DirBuilder::new().mode(0o700).create(&dir).ok()?;
+    Some(dir.display().to_string())
 }
 
 fn number(name: &str, default: i64) -> i64 {
@@ -116,15 +126,21 @@ struct Fleet {
 }
 
 impl Fleet {
-    fn read() -> Fleet {
-        let names = hosts::peers(&hosts::Cfg::from_env()).unwrap_or_else(|e| {
-            say(TOOL, &format!("record: {e}"));
+    /// The caller's FLEET_HOSTS_JSON when it holds one, else the inventory; a roster that does not
+    /// read is said under `verb`, and fans out to no one.
+    fn read(verb: &str) -> Fleet {
+        let read = std::env::var("FLEET_HOSTS_JSON").map_or_else(
+            |_| hosts::rows(&hosts::Cfg::from_env()),
+            |held| Ok(json::values(&held)),
+        );
+        let rows = read.unwrap_or_else(|e| {
+            say(TOOL, &format!("{verb}: {e}"));
             Vec::new()
         });
-        let rows: Vec<String> = hosts::roster().iter().map(Value::to_json).collect();
+        let lines: Vec<String> = rows.iter().map(Value::to_json).collect();
         Fleet {
-            names,
-            json: rows.join("\n"),
+            names: hosts::but(&rows, &hosts::this_host()),
+            json: lines.join("\n"),
         }
     }
 }
@@ -144,7 +160,9 @@ fn record_here() -> bool {
     let listed = run(&["agent-panel", "list", "--json"], &Opt::quiet());
     let panel = if listed.code == 0 {
         // A list that does not parse keeps the last record.
-        json::slurp(&listed.out, "agent-panel").ok()
+        json::slurp(&listed.out, "agent-panel")
+            .map_err(|e| say(TOOL, &format!("record: {e}; each record stays as it was")))
+            .ok()
     } else {
         say(
             TOOL,
@@ -179,8 +197,7 @@ fn record_world(panes: &Path, server: &str, panel: Option<&[Value]>) {
     };
     let inst = tmux(&["display-message", "-p", "#{pid} #{start_time}"]).out;
     let inst = inst.trim_end_matches('\n');
-    let was = json::parse(text(&file).trim()).map(|v| v.at("instance").text());
-    if was.is_some_and(|w| !w.is_empty() && w != inst) {
+    if recorded_instance(&text(&file)).is_some_and(|was| was != inst) {
         world_lost(panes, server);
     }
     let Some(panel) = panel.filter(|_| !inst.is_empty()) else {
@@ -198,7 +215,16 @@ fn record_world(panes: &Path, server: &str, panel: Option<&[Value]>) {
     }
     let at = clock::local_is(clock::now());
     let doc = world(server, inst, &at, &listed.out, panel);
-    let _ = replace(&file, &format!("{}\n", doc.to_pretty()));
+    if let Err(e) = replace(&file, &format!("{}\n", doc.to_pretty())) {
+        say(TOOL, &format!("record: {}: {e}", file.display()));
+    }
+}
+
+/// The server instance a record describes; none when it names none, so no server reads as lost.
+fn recorded_instance(record: &str) -> Option<String> {
+    let doc = json::parse(record.trim())?;
+    let instance = doc.at("instance").as_str().filter(|w| !w.is_empty())?;
+    Some(instance.to_string())
 }
 
 /// The record of `server`: tmux's pane lines joined to agent-panel's Claude rows.
@@ -582,6 +608,8 @@ fn done_repos(lines: &str) -> HashSet<String> {
             let refs = v.at("pr").as_str().unwrap_or_default().to_lowercase();
             refs.split(' ')
                 .filter_map(|w| w.split_once('#'))
+                // A bare `#N` names no repo, and a checkout with no origin reads as "" too.
+                .filter(|(repo, _)| !repo.is_empty())
                 .map(|(repo, _)| repo.to_string())
                 .collect::<Vec<_>>()
         })
@@ -853,7 +881,10 @@ mod tests {
     fn a_read_stops_at_the_last_whole_line_and_restarts_a_shrunk_record() {
         let s = Scratch::new("record-appended");
         let file = s.0.join("ingest.jsonl");
-        write(&file, "{\"action\":\"done\",\"pr\":\"O/R#1 o/s#2\"}\nhalf");
+        write(
+            &file,
+            "{\"action\":\"done\",\"pr\":\"O/R#1 o/s#2 #3\"}\nhalf",
+        );
         let file = file.display().to_string();
         let (lines, next) = appended(&file, 999).unwrap();
         assert_eq!(next, lines.len() as u64);
@@ -861,6 +892,23 @@ mod tests {
         repos.sort();
         assert_eq!(repos, ["o/r", "o/s"]);
         assert_eq!(appended(&file, next).unwrap(), (String::new(), next));
+    }
+
+    #[test]
+    fn a_record_with_no_instance_names_none() {
+        assert_eq!(recorded_instance(r#"{"panes":[]}"#), None);
+        assert_eq!(recorded_instance(r#"{"instance":""}"#), None);
+        assert_eq!(recorded_instance("half a rec"), None);
+        assert_eq!(
+            recorded_instance("{\"instance\":\"7 8\"}\n").as_deref(),
+            Some("7 8")
+        );
+    }
+
+    #[test]
+    fn the_cpu_span_is_the_one_pace_reads_by() {
+        let entry = include_str!("../../../fleet-dispatch/fleet-dispatch");
+        assert!(entry.contains(&format!(" CPU_SPAN_MAX={CPU_SPAN_MAX}\n")));
     }
 
     #[test]
