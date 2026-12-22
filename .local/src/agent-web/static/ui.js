@@ -57,7 +57,7 @@ async function reach(path, opts) {
 // the deploy check, Playwright) says so in navigator.webdriver and is not counted: the file counts
 // what a person opens. Only the page can tell; such a browser's requests look like anyone's.
 function countOpen(tab, inner) {
-  if (navigator.webdriver) return;
+  if (globalThis.navigator?.webdriver) return;
   reach(`/api/tab-hit?tab=${encodeURIComponent(tab)}&inner=${encodeURIComponent(inner)}`, { cache: "no-store" }).catch(() => {});
 }
 
