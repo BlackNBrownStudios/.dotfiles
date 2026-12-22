@@ -32,6 +32,7 @@ shape: clean
 subtract: none, a test body
 checks: green
 fetch: current with origin/main
+protected: no protected file changed
 validate: repo work, no second agent needed
 merge: #42 MERGED at 01234567
 body: passes comms-lint --channel pr-body
