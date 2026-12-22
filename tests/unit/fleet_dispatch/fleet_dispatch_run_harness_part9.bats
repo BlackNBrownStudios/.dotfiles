@@ -5,7 +5,7 @@
 load 'fleet_dispatch_run_harness'
 
 
-# 2026-12-09 to 12-11: host_agent's route read the trainee lane in a subshell per item, so each pick, room_fits and
+# 2026-12-09 to 12-11: host_agent's route read the trainee lane in a subshell per item, so each pick and
 # unplaced ran `model-lane trainee` (2 s) once an item, and passes on cachyos-x8664-main hit the 30m RuntimeMaxSec (ar-8959).
 @test "a pass with a fleet worker reads the trainee lane once, however many queued items its picks walk" {
   route_ready

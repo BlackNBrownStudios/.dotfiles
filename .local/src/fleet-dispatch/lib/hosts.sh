@@ -320,7 +320,7 @@ probe_hosts() {
   # '|', not a tab: IFS collapses a run of tabs, so an empty listed would shift bad into it.
   done < <(if [ -n "${1:-}" ]; then fleet_peer_rows; else table_rows; fi | jq -r '(.harnesses // [] | map(tostring)) as $h | [.name, (.place == true or .holder == true), ($h | map(select(test("^[a-z0-9][a-z0-9-]*$"))) | join(" ")), ($h | map(select(test("^[a-z0-9][a-z0-9-]*$") | not) | gsub("[|\n]"; "?")) | join(", ")), (.repos // [] | map(tostring | select(test("^/[^ |]+$"))) | join(" "))] | map(tostring) | join("|")')
   # The trainee lane every item's route reads (host_agent), in this shell while the ssh runs: the per-item loops after
-  # a probe (pick_item, room_fits, unplaced) call host_agent in a subshell, so unread here each ran `model-lane trainee`,
+  # a probe (pick_item, unplaced) call host_agent in a subshell, so unread here each ran `model-lane trainee`,
   # 2 s an item, and held passes at the 30m RuntimeMaxSec from 2026-12-09 (ar-8959). A one-worker probe (hand_host_why) routes nothing.
   [ -n "${1:-}" ] || trainee_load
   for i in "${!p_name[@]}"; do
