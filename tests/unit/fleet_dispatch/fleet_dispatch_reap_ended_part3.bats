@@ -424,6 +424,6 @@ trainee_tail() {
 @test "negative control: a trainee run that ended with no OOM kill is judged by its tail as before" {
   gone_local_item
   trainee_tail
-  [ -e "$TRAINEE_DIR/fix-crash.patch" ] || fail "the tail did not reach trainee-review: $output"
-  [ "$(agent-queue show fix-crash --json | jq -r .state)" != running ] || fail "trainee-review left it running: $output"
+  assert_output --partial 'trainee-reject: fix-crash'   # this sandbox names no reviewer, so the review sends it back
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
 }
