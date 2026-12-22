@@ -733,21 +733,10 @@ ask_home() {
 # for any follower left behind; so an item with followers waits queued on the ask, where it stays open and touches no
 # other item (ar-8774: P83 ended on its own ask and returned P7r, P8r and P42r, whose rows only follow it).
 row_carries() {
-  local slug followers
-  jq -e '(.pr // "") == "" and (.branch // "") == "" and (.salvage // "") == ""
-    and ((.row // "") != "" or ((.from // "") | startswith("board:")))' <<<"$1" >/dev/null || return 1
-  # Fail closed: no slug or an unreadable queue reads as followers, so the item stays queued on its ask and is never returned blind.
-  slug=$(jq -r '.slug // empty' <<<"$1"); [ -n "$slug" ] || return 1
-  followers=$(queued_followers "$slug") || return 1
-  [ -z "$followers" ]
-}
-
-# queued_followers <slug> -- the slugs of the queued items whose `after:` names it (the chain `return` would take);
-# fails when the queue cannot be read.
-queued_followers() {
   local list
+  # Fail closed: an unreadable queue reads as followers, so the item stays queued on its ask and is never returned blind.
   list=$(agent-queue list --json --state queued 2>/dev/null) || return 1
-  jq -r --arg s "$1" 'select([(.after // "") | scan("[^ ,]+")] | index($s)) | .slug' <<<"$list"
+  dispatch_store row-carries --item "$1" <<<"$list"
 }
 
 # reap_ask_held -- a queued item a pending ask holds whose board row can carry that wait now (row_carries: its
