@@ -359,36 +359,45 @@ impl Run<'_> {
             how.push(&w);
             self.row_do(&w, &l.why, &how)?;
         }
-        let (proj, _, _) = self.row_where(id);
-        if !others.is_empty() {
+        for w in others {
             eprintln!(
-                "agent-queue: these rows still wait on row {id}: {}; take that off one only the phase made wait: notes ptask {proj} --owner agent tag --remove {gate} <row>",
-                others.join(" ")
+                "agent-queue: row {w} still waits on row {id}; if only the phase made it wait: {}",
+                self.untag(&gate, &w)
             );
         }
         let tags: Vec<String> = row.at("tags").items().iter().map(Value::text).collect();
         if !tags.is_empty() {
             eprintln!(
-                "agent-queue: row {id} is open for its own work and keeps its tags (#{}); take off one the phase put there: notes ptask {proj} --owner agent tag --remove <tag> {id}",
-                tags.join(" #")
+                "agent-queue: row {id} is open for its own work and keeps its tags (#{}); take off one the phase put there: {}",
+                tags.join(" #"),
+                self.untag("<tag>", id)
             );
         }
         Ok(())
     }
 
-    /// The rows that carry `gate`, on row `id`: those an add filed or briefed for a phase of this plan, then the
-    /// rest, which may wait on it of their own accord or as rows the lost phase took beside it.
+    /// The command that takes `tag` off row `id`.
+    fn untag(&self, tag: &str, id: &str) -> String {
+        let (proj, prof, lane) = self.row_where(id);
+        let head = setrows::hint_head(&prof, &proj, lane == "agent");
+        format!("{head} tag --remove {tag} {id}")
+    }
+
+    /// The rows that carry `gate`, on row `id`, less those this add drops: the ones an add filed or briefed for a
+    /// phase the plan has, then the rest, which may wait on it of their own accord, as rows the lost phase took
+    /// beside it, or as rows given back too.
     fn waiters(&self, id: &str, gate: &str) -> (Vec<String>, Vec<String>) {
+        let lost = |w: &str| self.lost.iter().any(|l| l.key == w);
         let rows = self.board.iter().flat_map(|b| b.at("rows").items());
         let (phases, others): (Vec<&Value>, Vec<&Value>) = rows
             .filter(|r| r.at("tags").items().iter().any(|t| t.text() == gate))
             .filter(|r| {
                 let w = r.at("id").text();
-                w != id && !self.lost.iter().any(|l| l.key == w)
+                w != id && !(lost(&w) && self.own_words(&w).is_none())
             })
             .partition(|r| {
                 let d = planscan::detail_lines(r.at("details")).join("\n");
-                planscan::task_brief(&d, &self.planf).is_some()
+                !lost(&r.at("id").text()) && planscan::task_brief(&d, &self.planf).is_some()
             });
         let ids = |rs: Vec<&Value>| rs.iter().map(|r| r.at("id").text()).collect();
         (ids(phases), ids(others))

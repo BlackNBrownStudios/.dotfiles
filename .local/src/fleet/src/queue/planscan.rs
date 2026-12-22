@@ -499,13 +499,19 @@ fn briefed(d: &str) -> &str {
     d.rsplit_once(TAKEN_MARK).map_or(d, |(_, b)| b)
 }
 
+/// Whether a brief, `rest` its text after `of the plan `, is one the add wrote for `plan`, or for a path that is
+/// gone, which may be this plan before it moved.
+fn added(rest: &str, plan: &str) -> bool {
+    let (path, _) = rest.split_once(": ").unwrap_or_default();
+    plan::brief_titles(rest, path).is_some() && !other_file(rest, plan)
+}
+
 /// The detail lines of a row that was on the board before a phase of `plan` took it, less the ones the add put
 /// there (the mark, the phase's brief, its goal and check), so a note added since stays. None for a row an add
 /// filed for the phase itself; words that only name a phase of the plan are the row's own.
 pub(super) fn own_words(details: &Value, plan: &str) -> Option<Vec<String>> {
     let mut lines = detail_lines(details);
-    let brief =
-        |l: &str| brief_at(l).is_some_and(|(_, rest)| plan::brief_titles(rest, plan).is_some());
+    let brief = |l: &str| brief_at(l).is_some_and(|(_, rest)| added(rest, plan));
     let Some(at) = lines.iter().position(|l| is_mark(l)) else {
         return (!lines.iter().any(|l| brief(l))).then_some(lines);
     };
@@ -717,6 +723,8 @@ mod tests {
         assert_eq!(own_words(&details(&by_hand), "/p.md").unwrap(), by_hand);
         // NEGATIVE CONTROL: a row the add filed for the phase has no words to give back.
         assert_eq!(own_words(&details(&[&new, goal]), "/p.md"), None);
+        // Nor has one it filed before the plan moved.
+        assert_eq!(own_words(&details(&[&old, goal]), "/p.md"), None);
     }
 
     #[test]

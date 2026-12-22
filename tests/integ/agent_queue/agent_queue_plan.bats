@@ -1029,12 +1029,14 @@ recut_brief() { printf 'Phase %s of the plan %s: %s. Read the plan whole, then d
   story_notes
   P="$SANDBOX/recut.md"
   recut_plan "$P" "port the writer"
-  # lv-6 is a later phase that waited on lv-5, lv-7 other work that does.
+  # lv-6 is a later phase that waited on lv-5, lv-7 other work that does, on another board, and lv-8 a row the
+  # same lost phase of an older cut runs on.
   jq -n --arg d "$(recut_brief "$P" 3 "flip every remote over")" --arg same "$(recut_brief "$P" 4 "measure the queue lag")" '
     def row($id; $gate; $d): {project: "level", owner: "agent", id: $id, state: "open", section: "waiting", tags: [$gate], text: $id, details: $d};
     {rows: [], done: [], waiting: [
       row("lv-5"; "after/lv-1"; ["its own words", "taken by a plan phase, which runs on this row:", $d, "a note since"]),
-      row("lv-6"; "after/lv-5"; [$same]), row("lv-7"; "after/lv-5"; ["other work"])]}' > "$NOTES_FIXTURE/board.json"
+      row("lv-6"; "after/lv-5"; [$same]), row("lv-7"; "after/lv-5"; ["other work"]) + {project: "hall", owner: "human"},
+      row("lv-8"; "after/lv-5"; ["more words", "taken by a plan phase, which runs on this row:", $d])]}' > "$NOTES_FIXTURE/board.json"
   run "$AQ" add --plan "$P" --project level --priority normal --dry-run
   assert_success
   assert_line "would give back row lv-5: recut.md was re-cut and no longer has phase 3 under these words"
@@ -1048,7 +1050,9 @@ recut_brief() { printf 'Phase %s of the plan %s: %s. Read the plan whole, then d
   assert_called 'ptask level --owner agent tag --remove after/lv-5 lv-6'
   # Only the phase's own rows are let go; one that waits on lv-5 for another reason is said.
   assert_not_called 'after/lv-5 lv-7'
-  assert_output --partial "these rows still wait on row lv-5: lv-7; "
+  assert_not_called 'after/lv-5 lv-8'
+  assert_line --regexp '^agent-queue: row lv-7 still waits on row lv-5; .*: notes ptask hall +tag --remove after/lv-5 lv-7$'
+  assert_line --partial 'row lv-8 still waits on row lv-5; if only the phase made it wait: notes ptask level --owner agent tag --remove after/lv-5 lv-8'
   assert_not_called ' drop '
   [ "$("$AQ" show recut-p3 --json | jq -r .state)" = queued ]
 }
