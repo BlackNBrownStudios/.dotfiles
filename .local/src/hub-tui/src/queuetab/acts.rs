@@ -131,7 +131,7 @@ fn plain(label: &str, describe: &str, run: Run) -> Entry {
 }
 
 /// A backlog candidate's menu: the board row's Start (`fleet-dispatch promote`), one release
-/// Sooner or Later, its Priority and Drop, the writes agent-web's backlog row makes.
+/// Sooner or Later, its Priority and Drop, the writes agent-web's board row makes.
 pub fn candidate(c: &Candidate) -> Menu {
     let raw = || c.raw_line.clone();
     let mut start = plain(
