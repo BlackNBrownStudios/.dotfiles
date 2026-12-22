@@ -97,8 +97,8 @@ pub async fn overview(State(s): State<Shared>) -> Json<Vec<cards::Section>> {
 }
 
 /// How long the Overview waits on one card's source. A kept read answers from memory in
-/// milliseconds; only a cold one runs past this. The releases read starts once the queue's items
-/// are in, so a cold queue and a cold releases read wait twice this.
+/// milliseconds; only a cold one runs past this. The releases read starts once Home's four reads
+/// (the queue's items among them) are in, so one of them cold and a cold releases read wait twice this.
 const COLD_WAIT: Duration = Duration::from_millis(250); // mechanism: a page answers in about this
 
 /// How often the widget and the push read every card, at most. Their readers are machines (the
@@ -154,19 +154,43 @@ async fn every(s: &Shared, wait: Option<Duration>) -> Vec<Card> {
 /// read every card, and a widget past its wait answers this one.
 static LAST: std::sync::Mutex<Option<(Vec<Card>, i64)>> = std::sync::Mutex::new(None);
 
-/// The last full read with its time, or, before one has landed (the server just started), every
-/// card saying it is reading, as of now.
+/// Home's two cards with every other one reading, and when Home was built: what a widget answers
+/// from a start until its first full read lands (`home_landed`), so a source Home does not take
+/// holds back only its own card.
+static FIRST_HOME: std::sync::Mutex<Option<(Vec<Card>, i64)>> = std::sync::Mutex::new(None);
+
+/// Keeps a Home the cards built before any full read landed (`FIRST_HOME`).
+fn home_landed(home: &Result<Arc<Home>, String>) {
+    if LAST.lock().unwrap_or_else(|p| p.into_inner()).is_some() {
+        return;
+    }
+    let now = hub_core::jobs::now();
+    let home = home.as_deref().map_err(String::as_str);
+    let first = Some((only_home(Some(home), now), now));
+    *FIRST_HOME.lock().unwrap_or_else(|p| p.into_inner()) = first;
+}
+
+/// The last full read with its time. Before one has landed (the server just started), the cards
+/// over Home alone once it is built, else every card saying it is reading, as of now.
 pub(crate) fn last() -> (Vec<Card>, i64) {
-    let kept = LAST.lock().unwrap_or_else(|p| p.into_inner()).clone();
-    kept.unwrap_or_else(|| {
-        let now = hub_core::jobs::now();
-        (reading(now), now)
-    })
+    let kept =
+        |k: &std::sync::Mutex<Option<_>>| k.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    kept(&LAST)
+        .or_else(|| kept(&FIRST_HOME))
+        .unwrap_or_else(|| {
+            let now = hub_core::jobs::now();
+            (reading(now), now)
+        })
 }
 
 /// Every card `read` draws, each saying it is reading.
 fn reading(now: i64) -> Vec<Card> {
-    let mut all = home_cards(None);
+    only_home(None, now)
+}
+
+/// Every card `read` draws over Home's read alone, the others saying they are reading.
+fn only_home(home: Option<Result<&Home, &str>>, now: i64) -> Vec<Card> {
+    let mut all = home_cards(home);
     all.extend(cards::grid(&cards::Reads {
         now,
         ..Default::default()
@@ -374,7 +398,9 @@ fn id<T>(s: &Src<Arc<T>>) -> Id<T> {
     s.as_ref().map(Same::of_read)
 }
 
-/// Every card's sources, each bounded by the wait, and the Home build over them.
+/// Every card's sources, each bounded by the wait, and the Home build over them; by default each
+/// one still cold.
+#[derive(Default)]
 struct Sources {
     infra: Src<Arc<InfraRead>>,
     queue: Src<crate::queue::Reads>,
@@ -519,65 +545,102 @@ impl Sources {
     }
 }
 
-/// Every source, each bounded by `wait`: those that wait on another (releases on the queue's
-/// items, Home on its four reads) start once those landed.
+/// What Home is built from, as the cards' sources hold it: infra, queue, board feed, home parts.
+type HomeSrcs = (
+    Src<Arc<InfraRead>>,
+    Src<crate::queue::Reads>,
+    Src<Arc<Result<Feed, String>>>,
+    Src<Arc<crate::HomeParts>>,
+);
+
+/// Every source, each bounded by `wait`, joined by `gathered`.
 async fn sources(s: &Shared, wait: Option<Duration>) -> Sources {
     let at = |s: &Shared| s.clone();
     let (s1, s2, s3, s4, s5, s6) = (at(s), at(s), at(s), at(s), at(s), at(s));
-    let (infra, queue, verdict, sessions, alerts, costs, schedules, projects, feed, parts, flow) = tokio::join!(
-        source(wait, "infra", async move { s1.infra.answer().await }),
-        source(wait, "queue", async move { s2.queue.reads().await }),
-        source(wait, "queue-verdict", crate::queue::kept_verdict()),
-        source(wait, "session-table", async move {
-            s3.session_table.read(&s3).await
-        }),
-        source(
-            wait,
-            "alerts",
-            async move { s4.alerts.read(&s4.infra).await }
-        ),
-        source(wait, "costs", crate::costs::read()),
-        source(wait, "schedules", async move {
-            s5.schedules.read(&s5.alerts).await
-        }),
-        source(wait, "projects", crate::projects::kept()),
-        source(wait, "board", crate::board::kept()),
-        source(wait, "home", async move {
-            s6.home.get((), crate::HomeParts::read).await
-        }),
-        flow_and_trader(at(s), wait),
-    );
-    let (feed, parts) = (flat(feed), flat(parts));
-    // The alerts join goes cold at every refresh of what it joins: the last one answers meanwhile.
-    let alerts = or_last(alerts, s.alerts.latest());
+    let four = async {
+        let (infra, queue, feed, parts) = tokio::join!(
+            source(wait, "infra", async move { s1.infra.answer().await }),
+            source(wait, "queue", async move { s2.queue.reads().await }),
+            source(wait, "board", crate::board::kept()),
+            source(wait, "home", async move {
+                s6.home.get((), crate::HomeParts::read).await
+            }),
+        );
+        (infra, queue, flat(feed), flat(parts))
+    };
+    let rest = async {
+        let (verdict, sessions, alerts, costs, schedules, projects, flow) = tokio::join!(
+            source(wait, "queue-verdict", crate::queue::kept_verdict()),
+            source(wait, "session-table", async move {
+                s3.session_table.read(&s3).await
+            }),
+            source(
+                wait,
+                "alerts",
+                async move { s4.alerts.read(&s4.infra).await }
+            ),
+            source(wait, "costs", crate::costs::read()),
+            source(wait, "schedules", async move {
+                s5.schedules.read(&s5.alerts).await
+            }),
+            source(wait, "projects", crate::projects::kept()),
+            flow_and_trader(at(s), wait),
+        );
+        Sources {
+            verdict,
+            sessions: flat(sessions),
+            // The alerts join goes cold at every refresh of what it joins: the last one answers meanwhile.
+            alerts: flat(or_last(alerts, s.alerts.latest())),
+            costs: flat(costs),
+            schedules: flat(schedules),
+            projects: flat(projects),
+            counts: flow.0,
+            trader: flow.1,
+            ..Sources::default()
+        }
+    };
+    gathered(four, rest, |items| releases_of(items, wait), home_landed).await
+}
+
+/// Home's four reads and what waits on them (the Home build, handed to `landed` as it lands, and
+/// `releases` on the queue's items) beside the `rest`. Home judges its parts against the clock when
+/// it is built, so it never waits on the rest: one cold source there read a running fleet state as
+/// stopped (ar-11320).
+async fn gathered<R: Future<Output = Src<Arc<Releases>>>>(
+    four: impl Future<Output = HomeSrcs>,
+    rest: impl Future<Output = Sources>,
+    releases: impl FnOnce(Option<crate::queue::Reads>) -> R,
+    landed: impl FnOnce(&Result<Arc<Home>, String>),
+) -> Sources {
+    let over_four = async {
+        let (infra, queue, feed, parts) = four.await;
+        let items = queue.as_ref().and_then(|q| q.as_ref().ok()).cloned();
+        let home = async {
+            let home = home_of(&parts, &feed, &queue, &infra).await;
+            if let Some(h) = &home {
+                landed(h);
+            }
+            home
+        };
+        let (releases, home) = tokio::join!(releases(items), home);
+        (infra, queue, feed, home, releases)
+    };
+    let ((infra, queue, feed, home, releases), rest) = tokio::join!(over_four, rest);
     // The day-log read keeps its last parse until the record changes (`phone::merged_today`).
-    let items = queue.as_ref().and_then(|q| q.as_ref().ok()).cloned();
     let stamps = off(|| {
         let merged = hub_core::phone::merged_today();
         (hub_core::pipeline::written(), merged)
     });
-    let (releases, home, stamps) = tokio::join!(
-        releases_of(items, wait),
-        home_of(&parts, &feed, &queue, &infra),
-        stamps
-    );
-    let (pipeline, merged) = stamps.unwrap_or_default();
+    let (pipeline, merged) = stamps.await.unwrap_or_default();
     Sources {
         infra,
         queue,
-        verdict,
-        sessions: flat(sessions),
-        alerts: flat(alerts),
-        costs: flat(costs),
-        schedules: flat(schedules),
-        projects: flat(projects),
         feed,
         home,
         releases,
-        counts: flow.0,
-        trader: flow.1,
         pipeline,
         merged,
+        ..rest
     }
 }
 
@@ -748,26 +811,6 @@ mod tests {
             .all(|p| p.level != hub_core::home::Level::Ok));
     }
 
-    fn cold() -> Sources {
-        Sources {
-            infra: None,
-            queue: None,
-            verdict: None,
-            sessions: None,
-            alerts: None,
-            costs: None,
-            schedules: None,
-            projects: None,
-            feed: None,
-            home: None,
-            releases: None,
-            counts: None,
-            trader: None,
-            pipeline: None,
-            merged: None,
-        }
-    }
-
     #[tokio::test]
     async fn a_second_overview_over_the_same_reads_does_not_redraw() {
         let cache: Cards = ViewCache::new("test");
@@ -776,7 +819,7 @@ mod tests {
         let over = |c: &Arc<_>| Sources {
             costs: Some(Ok(Arc::clone(c))),
             schedules: Some(Ok(Arc::clone(&schedules))),
-            ..cold()
+            ..Sources::default()
         };
         let first = drawn(&cache, over(&costs)).await;
         let again = drawn(&cache, over(&costs)).await;
@@ -835,6 +878,56 @@ mod tests {
         };
         assert_eq!(source(None, "costs", slow).await, Some(Ok(7)));
         assert!(home_cards(None).iter().all(|c| c.unit == "reading"));
+    }
+
+    /// A costs read that never lands holds back the full read, never Home: it is built, and the
+    /// widget answers its Needs you, while that read is still pending (ar-11320).
+    #[tokio::test(start_paused = true)]
+    async fn home_is_built_while_a_source_it_does_not_take_is_cold() {
+        let now = hub_core::jobs::now();
+        let four = async move {
+            let parts = crate::HomeParts {
+                state: serde_json::json!({ "generated_epoch": now }),
+                open: Ok(Vec::new()),
+            };
+            let stats = Ok(Arc::new(Err("no stats".to_string())));
+            let queue = crate::queue::Reads::of(Ok(Arc::new(Ok(Vec::new()))), stats);
+            let infra = Arc::new(Default::default());
+            let feed = Arc::new(Ok(Feed::default()));
+            (
+                Some(Ok(infra)),
+                Some(Ok(queue)),
+                Some(Ok(feed)),
+                Some(Ok(Arc::new(parts))),
+            )
+        };
+        let rest = async {
+            let never = std::future::pending::<Result<Arc<hub_core::costs::Costs>, String>>();
+            Sources {
+                costs: flat(source(None, "costs", never).await),
+                ..Sources::default()
+            }
+        };
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let landed = |h: &Result<Arc<Home>, String>| {
+            home_landed(h);
+            let _ = tx.send(h.is_ok());
+        };
+        let full = gathered(four, rest, |_| async { None }, landed);
+        // Paused, so a Home that waits on the costs read fails here at once instead of hanging.
+        let built = tokio::time::timeout(Duration::from_secs(1), async {
+            tokio::select! {
+                _ = full => panic!("the full read landed without its costs"),
+                ok = rx => ok,
+            }
+        });
+        assert_eq!(built.await, Ok(Ok(true)), "Home is built");
+        let (all, at) = last();
+        let unit = |tab: &str| all.iter().find(|c| c.tab == tab).unwrap().unit.clone();
+        assert_eq!(unit("needs"), "waiting on you");
+        assert_ne!(unit("red"), "reading");
+        assert_eq!(unit("costs"), "reading", "the cold card still says so");
+        assert!(at >= now, "as of the build");
     }
 
     #[test]
