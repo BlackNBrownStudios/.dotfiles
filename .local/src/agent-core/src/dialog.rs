@@ -408,6 +408,17 @@ mod tests {
     }
 
     #[test]
+    fn a_pane_waiting_on_its_own_background_agent_is_no_dialog() {
+        // ar-11109: an empty prompt under the wait line asks the human nothing.
+        let rule = "─".repeat(40);
+        let pane = format!(
+            "● Waiting on the background `/code-review`.\n\n✻ Waiting for 1 background agent to finish\n\n\
+             {rule}\n❯ \n{rule}\n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n"
+        );
+        assert!(parse(&pane).is_none());
+    }
+
+    #[test]
     fn presses_the_digit_when_the_option_still_reads_the_same() {
         let mut p = script(&[PLAN_PANE, "working..."]);
         assert_eq!(

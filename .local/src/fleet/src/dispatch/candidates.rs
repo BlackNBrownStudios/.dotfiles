@@ -7,6 +7,7 @@
 //! walk --mode open|t3|t3,open [--judging 1]   stdin `gates GS judged GS idle`; a project's rows in the modes' order (row-facts.sh)
 //! judged-keys                                 `project TAB lane TAB key TAB line TAB dsig` of the verdict in force on each row (row-facts.sh)
 //! idle-repos CLASSES                          `repo TAB pool` per repo whose CI runs on an idle pool (row-facts.sh)
+//! suggest                                     suggest.rs
 
 use super::op::{lines, Ops};
 use super::pace::has_tag;
@@ -26,6 +27,7 @@ use std::path::{Path, PathBuf};
 
 pub(super) const OPS: &Ops = &[
     ("walk", &["--mode", "--judging"], 0, walk_op),
+    ("suggest", &[], 2, super::suggest::op),
     ("judged-keys", &[], 0, |c| match judged_keys() {
         Ok(k) => lines(k).map_err(|e| format!("{}: {e}", c.op)),
         Err(rc) => Ok(rc),
@@ -49,6 +51,25 @@ fn walk_op(c: &Call) -> Result<i32, String> {
         m => return Err(format!("walk: --mode {m} is no open, t3 or t3,open")),
     };
     let judging = c.flag("--judging").is_some_and(|j| !j.is_empty());
+    let suggest = var("SUGGEST") == "1";
+    let (rc, rows) = walk_rows(c, &modes, judging, suggest, OnceCell::new())?;
+    lines(rows.iter().map(Value::to_json).collect())?;
+    Ok(rc)
+}
+
+/// suggest's walk: the open rows of every lane, no row held or passed on a verdict.
+pub(super) fn listing(c: &Call) -> Result<(i32, Vec<Value>), String> {
+    walk_rows(c, &[Mode::Open], false, true, OnceCell::from(Vec::new()))
+}
+
+/// A walk of `modes` over the pass's stdin (`gates \x1d judged \x1d idle`): its exit and its rows.
+fn walk_rows(
+    c: &Call,
+    modes: &[Mode],
+    judging: bool,
+    suggest: bool,
+    verdicts: OnceCell<Vec<Value>>,
+) -> Result<(i32, Vec<Value>), String> {
     let input = c.stdin_text()?;
     let mut parts = input.trim_end_matches('\n').splitn(3, '\x1d');
     let gates = parts.next().unwrap_or("");
@@ -73,7 +94,7 @@ fn walk_op(c: &Call) -> Result<i32, String> {
         ));
     }
     let pass = Pass {
-        suggest: var("SUGGEST") == "1",
+        suggest,
         judging,
         off_say: var("OFF_SAY") == "1",
         gates_failed: !var("GATES_FAILED").is_empty(),
@@ -93,9 +114,11 @@ fn walk_op(c: &Call) -> Result<i32, String> {
         requested: Ere::new("(^| )#requested( |$)"),
         observer,
         observer_any: pattern.is_empty(),
-        verdicts: OnceCell::new(),
+        verdicts,
     };
-    pass.run(&modes)
+    let mut rows = Vec::new();
+    let rc = pass.run(modes, &mut rows)?;
+    Ok((rc, rows))
 }
 
 /// The gates of the pass (load_gates): the scope holds in force and, by gate tag (`tag@row id` for a
@@ -442,7 +465,7 @@ impl Facts {
 }
 
 impl Pass<'_> {
-    fn run(&self, modes: &[Mode]) -> Result<i32, String> {
+    fn run(&self, modes: &[Mode], out: &mut Vec<Value>) -> Result<i32, String> {
         // With the gates unread no board row starts: any row could carry one that is not clear.
         let modes: Vec<Mode> = modes
             .iter()
@@ -463,7 +486,7 @@ impl Pass<'_> {
                 if name.is_empty() {
                     continue;
                 }
-                self.project(&loaded, &modes, profile, name, sheet);
+                self.project(&loaded, &modes, (profile, name, sheet), out);
             }
         }
         Ok(0)
@@ -520,7 +543,13 @@ impl Pass<'_> {
         Vec::new()
     }
 
-    fn project(&self, l: &Loaded, modes: &[Mode], profile: &str, name: &str, sheet: &str) {
+    fn project(
+        &self,
+        l: &Loaded,
+        modes: &[Mode],
+        (profile, name, sheet): (&str, &str, &str),
+        out: &mut Vec<Value>,
+    ) {
         let ladder: Vec<&str> = l.ladder.split_whitespace().collect();
         if ladder.is_empty() {
             return;
@@ -548,13 +577,7 @@ impl Pass<'_> {
             pushed_as(&repo)
         };
         let pidle = self.idle.get(&pushed).map_or("", String::as_str);
-        let active = self.suggest
-            && modes.contains(&Mode::Open)
-            && agent_core::forge::remote::git(
-                &repo,
-                &["log", "-1", "--since=24.hours", "--format=%h"],
-            )
-            .is_some_and(|h| !h.trim().is_empty());
+        let active = self.suggest && modes.contains(&Mode::Open) && committed_today(&repo);
         let p = Project {
             b: Board {
                 profile,
@@ -574,13 +597,13 @@ impl Pass<'_> {
                 Mode::T3 => &["agent"],
             };
             for lane in lanes {
-                self.board(l, &p, mode, lane);
+                self.board(l, &p, mode, lane, out);
             }
         }
     }
 
-    /// One lane of one project: its rows, each parsed once, then each candidate printed.
-    fn board(&self, l: &Loaded, p: &Project, mode: Mode, lane: &str) {
+    /// One lane of one project: its rows, each parsed once, then each candidate added to `out`.
+    fn board(&self, l: &Loaded, p: &Project, mode: Mode, lane: &str, out: &mut Vec<Value>) {
         let text = lane_rows(p, lane);
         let rows = open_rows(&text, p.draft);
         let texts: Vec<&str> = rows.iter().map(|r| r.2).collect();
@@ -605,7 +628,6 @@ impl Pass<'_> {
             scopes: &self.gates.scopes,
             repo: p.pushed,
         };
-        let mut out = Vec::new();
         for (i, &(n, key, text)) in rows.iter().enumerate() {
             let kind = kinds.get(i).map(String::as_str).unwrap_or("");
             let value = if cleanup {
@@ -619,13 +641,10 @@ impl Pass<'_> {
                 Mode::T3 => self.t3(l, p, &row, n),
             };
             match object {
-                Some(Ok(v)) => out.push(v.to_json()),
+                Some(Ok(v)) => out.push(v),
                 Some(Err(e)) => eprintln!("fleet-dispatch: board row {key} left out: {e}"),
                 None => {}
             }
-        }
-        if !out.is_empty() {
-            crate::call::emit(out.join("\n"));
         }
     }
 
@@ -908,6 +927,12 @@ fn read_feed(detail_chars: usize, gates: &Gates) -> Option<Feed> {
     feed
 }
 
+/// Whether `repo` took a commit in the last 24 hours, suggest's `active`.
+fn committed_today(repo: &str) -> bool {
+    let args = ["log", "-1", "--since=24.hours", "--format=%h"];
+    agent_core::forge::remote::git(repo, &args).is_some_and(|h| !h.trim().is_empty())
+}
+
 /// The kind registry; the Err is the exit for one that does not parse.
 fn load_kinds() -> Result<Kinds, i32> {
     let file = PathBuf::from(var("DISPATCH_KINDS"));
@@ -989,14 +1014,19 @@ fn covered(held: &HashSet<String>, row: [&str; 3], line: &str, dsig: &str) -> bo
         .any(|(l, d)| held.contains(&format!("{k}\t{l}\t{d}")))
 }
 
-/// latest_verdicts over the caller's VERDICTS file (all_open and suggest read /dev/null), else the
+/// latest_verdicts over the caller's VERDICTS file (all_open reads /dev/null), else the
 /// store's.
-fn latest() -> Result<Vec<Value>, i32> {
+pub(super) fn latest() -> Result<Vec<Value>, i32> {
     let file = sys::var("VERDICTS").map(PathBuf::from);
     Ok(verbs::latest(file)?
         .iter()
         .filter_map(|l| json::parse(l))
         .collect())
+}
+
+/// ROW_JQ's usable: a dispatch or skip whose rule the policy still has.
+pub(super) fn usable(verdict: &str, rule: &str, rules: &[String]) -> bool {
+    matches!(verdict, "dispatch" | "skip") && rules.iter().any(|r| r == rule)
 }
 
 /// judged_keys: the verdict in force on each row (latest_verdicts, the one picks reads): made under
@@ -1029,7 +1059,7 @@ fn judged_lines(verdicts: &[Value], sig: &str, rules: &[String]) -> Vec<String> 
         .filter_map(|v| {
             let verdict = v.at("verdict").as_str().unwrap_or("");
             let rule = v.at("rule").as_str().unwrap_or("");
-            let usable = matches!(verdict, "dispatch" | "skip") && rules.iter().any(|r| r == rule);
+            let usable = usable(verdict, rule, rules);
             let (line, dsig) = match verdict {
                 "failed" => ("*".to_string(), "*".to_string()),
                 "error" => return None,
