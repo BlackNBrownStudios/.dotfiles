@@ -995,10 +995,8 @@ lost_why() {
 }
 
 # peer_ahead <slug> <host> <state> <item json> -- exit 0 when that fleet worker's own store may hold a newer state of the
-# item than the <state> this one reads, so reap leaves it for a later pass (store op peer-ahead, dispatch/ahead.rs: one
-# ssh reads the worker's copy, its PR and its last sync). A worker that does not say is cannot-tell; one that reads lost
-# (host_lost) is not asked, and its items go on as before. The wait is reap_stuck's: logged once, one ask after
-# DISPATCH_ORPHAN_HOURS, the item left in its state. Over, its mark goes, and no other wait's.
+# item than <state>, so reap leaves it for a later pass (dispatch/ahead.rs); a lost worker (host_lost) is not asked, and
+# its items go on as before. The wait is reap_stuck's; once over, its own mark goes and no other wait's.
 PEER_AHEAD_TITLE='chore(review): the worker store holding this item'
 peer_ahead() {
   local why

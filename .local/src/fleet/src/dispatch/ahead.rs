@@ -80,7 +80,9 @@ fn ahead(host: &str, here: &str, answer: &str) -> Option<String> {
 }
 
 /// Whether the item names a different start than the one listed: its `session:` (`<server>:<name>`,
-/// `:` for one with none) or its `started:`.
+/// `:` for one with none) or its `started:`. A move to queued/ drops `started:` and one to running
+/// sets it again, so a new start never matches the old one. An item that could not be read is no
+/// restart (item_is), and settle_item handles it.
 fn restarted(it: &Value, session: &str, started: &str) -> bool {
     let now = key_text(it, "session");
     let now = if now.contains(':') { now.as_str() } else { ":" };
