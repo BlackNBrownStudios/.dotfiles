@@ -286,17 +286,6 @@ PROM
   [ ! -e "$BENCH_FLEET_COST_FILE.failed" ]
 }
 
-@test "chain: estimated_token_share reads the estimate, and an estimate that stopped reads as unknown" {
-  kpi_setup
-  t=$(date +%s)
-  jq -cn --argjson e "$t" '{as_of_epoch: $e, coverage: {estimated_token_share: 0.7}}' > "$BENCH_FLEET_COST_FILE"
-  BENCH_NOW=$t run "$SUBJECT" chain --json
-  assert_equal "$(jq -c '.estimated_token_share["7d"]' <<<"$output")" 0.7
-  jq -cn --argjson e "$((t - 7300))" '{as_of_epoch: $e, coverage: {estimated_token_share: 0.7}}' > "$BENCH_FLEET_COST_FILE"
-  BENCH_NOW=$t run "$SUBJECT" chain --json
-  assert_equal "$(jq -c '.estimated_token_share["7d"]' <<<"$output")" null
-}
-
 @test "ETA comes from the session's own measured phases once two phase starts were sampled" {
   row a lab/game-agent-1:1 0 4 > "$SNAP"; sample_at 0
   row a lab/game-agent-1:1 1 4 > "$SNAP"; sample_at 1800    # phase 1 starts

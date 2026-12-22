@@ -72,29 +72,23 @@ holder_unreachable() { printf '#!/usr/bin/env bash\necho "$*" >> "%s/ssh.log"\ne
   assert_equal "$(jq -c '.prio_default["7d"]' <<<"$output")" null
 }
 
-@test "holder: wants_unstamped reads the holder's record, unread when the holder does not answer (ar-9017)" {
+@test "holder: one chain run reads the holder's record once, and asks a dead holder once (ar-9017)" {
   chain_fixture
   off_holder
-  local day; day=$(date -d "@$((T0 - 86400))" +%F)
-  jq -cn --arg d "$day" '
-    {ts: "\($d)T10:00:00.1-08:00", lane: "agent", action: "added", from: "game", by: "human", text: "fix(a): one #requested"},
-    {ts: "\($d)T10:01:00.1-08:00", lane: "agent", action: "added", from: "game", by: "human", text: "fix(a): two"}' > "$HOLDER_RECORD"
-  wants() { "$SUBJECT" chain --json | jq -c '.wants_unstamped["7d"]'; }
-  # NEGATIVE CONTROL: this machine holds the lease, so its own record, with no human add, counts none
+  prio() { "$SUBJECT" chain --json | jq -c '.prio_default["7d"]'; }
+  # NEGATIVE CONTROL: this machine holds the lease, so nothing crosses ssh
   this_holds_lease
-  run wants
-  assert_output 0
+  run prio
   [ ! -e "$SANDBOX/ssh.log" ]
   other_holds_lease
-  run wants
-  assert_output 0.5
+  run prio
   # the whole record crossed once for the run, however many readers took it
   run grep -c "jsonl' '' *\$" "$SANDBOX/ssh.log"
   assert_output 1
   # one dead holder is asked once for the whole run, not once per reader
   holder_unreachable
   : > "$SANDBOX/ssh.log"
-  run wants
+  run prio
   assert_output null
   run grep -c "jsonl' '' *\$" "$SANDBOX/ssh.log"
   assert_output 1

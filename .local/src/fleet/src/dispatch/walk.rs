@@ -1,7 +1,7 @@
 //! The board walk's readers (P240 of the port plan): the worker registry and the facts of a row the
 //! walk reads with no store but its text (tier, owner, size, the worker that takes it or why none
-//! does, the verdict sigs and the priority), so both bash walks (row-facts.sh cmd_candidates, fill.sh
-//! t3_rows) ask once a board and P241's native walk calls them in process.
+//! does, the verdict sigs and the priority), which the walk
+//! (candidates.rs) calls in process.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! workers --file F --ceiling N [--reads LANE]
@@ -206,8 +206,8 @@ pub fn priority(rank: usize, cleanup: bool) -> &'static str {
 }
 
 /// Why no worker takes a row `take` turned down, with the line it reads instead
-/// when authpr_row lets a held title word through (the auth-pr rule, which reads the verdicts and
-/// stays bash): its tags or kind put it on the human-merge list; it is tier 3, or untiered where no
+/// when the walk (candidates.rs authpr) lets a held title word through (the auth-pr rule, which reads
+/// the verdicts): its tags or kind put it on the human-merge list; it is tier 3, or untiered where no
 /// untagged worker reads its lane, so the tier-3 gate takes it unless a skip word keeps it with the
 /// human; no untagged worker reads its lane; its tier is past the unattended ceiling; or its tags
 /// and tier fit none.
@@ -248,13 +248,13 @@ pub fn nobody(
     (why, String::new())
 }
 
-/// nobody's line for a row held by a title word that authpr_row lets through.
+/// nobody's line for a row held by a title word that the auth-pr rule lets through.
 const AUTH_PR: &str =
     "tier3 only: the tier-3 gate takes it under auth-pr, as a PR the human merges";
 
 /// One `walk-facts` row's answer (the module doc's fields). `t3tier` is the row's tier as the
 /// tier-3 gate reads it (t3_rows): an untiered row on a lane no untagged worker reads is 3.
-fn facts(w: &Workers, lane: &str, ceiling: i64, rec: &str) -> String {
+pub(super) fn facts(w: &Workers, lane: &str, ceiling: i64, rec: &str) -> String {
     let f: Vec<&str> = rec.split('\x1f').collect();
     let at = |i: usize| f.get(i).copied().unwrap_or("");
     let (text, t3, cleanup, details) = (at(1), (at(2), at(3)), at(4) == "0", at(5));

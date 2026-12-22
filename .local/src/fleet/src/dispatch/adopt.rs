@@ -290,7 +290,8 @@ fn covered(cx: &Ctx, rf: &str, class: &str) -> Option<String> {
         return None;
     };
     if format!(" {} ", cx.off).contains(&format!(" {project} ")) {
-        logline(&format!("adopt-prs: PR {rf} is {class}, but no worker covers {project}: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human"));
+        let why = crate::switches::off_why(&project);
+        logline(&format!("adopt-prs: PR {rf} is {class}, but {why}"));
         return None;
     }
     Some(project)

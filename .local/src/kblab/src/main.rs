@@ -133,7 +133,8 @@ fn run_row(def: &Def, words: &[String], at: &str) -> ExitCode {
 
 /// The argv a backend leaf runs for `words`, `--dry-run` left out (and `--yes` when the leaf
 /// confirms), with its `--json` applied (`Json`) and its [`TARGET`] slot filled by the first word.
-/// Err is a `--json` on a read that has none yet, or a missing target.
+/// Err is a `--json` on a read that has none yet, a missing target, or a `key=value` word of the row
+/// this leaf takes the place of, before any `--`.
 fn backend_argv(b: &tree::Backend, words: &[String], at: &str) -> Result<Vec<String>, String> {
     let json = words.iter().any(|w| w == "--json");
     let (head, drop_json) = match b.json {
@@ -147,6 +148,14 @@ fn backend_argv(b: &tree::Backend, words: &[String], at: &str) -> Result<Vec<Str
         Json::Always => (b.argv, true),
         _ => (b.argv, false),
     };
+    let keys = b.row_keys();
+    let row_form = |w: &&String| w.split_once('=').is_some_and(|(k, _)| keys.contains(&k));
+    if let Some(w) = words.iter().take_while(|w| *w != "--").find(row_form) {
+        return Err(format!(
+            "{at} takes flags, and {w:?} is key=value; usage: kblab {at} {} (task text that starts so goes after --)",
+            b.usage
+        ));
+    }
     let mut rest = words.iter().filter(|w| {
         !(*w == "--dry-run"
             || (drop_json && *w == "--json")
@@ -328,6 +337,36 @@ mod tests {
             backend_argv(hold, &v(&[]), "hold list").unwrap(),
             v(&["list"])
         );
+    }
+
+    #[test]
+    fn item_add_passes_agent_queues_flags_and_adds_no_from() {
+        let t = Tree::build();
+        let Leaf::Backend(add) = &t.noun("item").unwrap().verb("add").unwrap().leaf else {
+            panic!("item add is the item-add row, which takes no flag")
+        };
+        let words = v(&[
+            "--running",
+            "--project",
+            "agent-runtime",
+            "--slug",
+            "t",
+            "--weight",
+            "light",
+            "--after",
+            "outbox/x",
+            "a task",
+        ]);
+        assert_eq!(
+            backend_argv(add, &words, "item add").unwrap(),
+            [v(&["add"]), words].concat()
+        );
+        let old = v(&["--running", "project=lab", "task=fix x"]);
+        let e = backend_argv(add, &old, "item add").unwrap_err();
+        assert!(e.contains("\"project=lab\" is key=value"), "{e}");
+        let text = v(&["--project", "lab", "--", "task=x is misread"]);
+        assert!(backend_argv(add, &text, "item add").is_ok());
+        assert!(backend_argv(add, &v(&["set a=b"]), "item add").is_ok());
     }
 
     #[test]

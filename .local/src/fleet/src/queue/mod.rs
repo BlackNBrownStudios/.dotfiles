@@ -55,6 +55,7 @@ pub mod planhold;
 pub mod planrun;
 pub mod planscan;
 pub mod plantakes;
+pub mod plantick;
 pub mod reads;
 pub mod redclose;
 pub mod reopen;

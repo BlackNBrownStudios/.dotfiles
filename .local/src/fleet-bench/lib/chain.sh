@@ -2,19 +2,13 @@
 # fleet-bench lib/chain.sh: The intake-to-merge chain and its pipeline: the chain, pipeline and prio-defaults subcommands (lead times, chain link counts, inbox and pipeline JSON).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# wants_stats <now> -> {total, unstamped, by_project: {<from>: {total, unstamped}}} over the last
-# CHAIN_DAYS of the notes ingest record (`fleet-bench store wants-stats`, src/bench/wants.rs); nothing and
-# a failure when the record cannot be read (its caller says so, so the op's own message is not shown).
-wants_stats() { bench_store wants-stats --ingest "$(ingest_path)" --now "$1" --days "$CHAIN_DAYS" --fix-since "$FIX_SINCE" 2>/dev/null; }
-
 # oldest_requested <now> -> the oldest open #requested agent row as {project, id, since, h}, the row
 # behind requested_unstarted_h; nothing when there is none or the board does not read
 oldest_requested() { bench_read $BENCH_BOARD_CMD 2>/dev/null | bench_store oldest-requested --now "$1" 2>/dev/null; }
 
-# chain_notes <now> <chain json>: the lines under the chain table that say which rows sit behind
-# its numbers, the lead time's raw value while its trust KPIs hold it at ? among them
+# chain_notes <now>: the lines under the chain table that say which rows sit behind its numbers
 chain_notes() {
-  local t=$1 d held orphans behind projects rc args=() reads=(${BENCH_READ_CACHE:+--read-cache "$BENCH_READ_CACHE"} ${BENCH_QUEUE_SINCE:+--share "$BENCH_QUEUE_SINCE"})
+  local t=$1 d orphans behind projects rc args=() reads=(${BENCH_READ_CACHE:+--read-cache "$BENCH_READ_CACHE"} ${BENCH_QUEUE_SINCE:+--share "$BENCH_QUEUE_SINCE"})
   d=$(mktemp -d "${BENCH_READ_CACHE:-${TMPDIR:-/tmp}}/notes.XXXXXX") || return 1
   items_owned 2>/dev/null | bench_store ownerless 2>/dev/null
   if orphans=$(orphan_started_rows "$t"); then
@@ -30,10 +24,8 @@ chain_notes() {
   if projects=$(bench_read $BENCH_PROJECTS_CMD 2>/dev/null | bench_store keep --type array); then
     release_kpis "$t" "$projects" >"$d/release" 2>/dev/null; args+=(--release "$d/release")
   fi
-  held=$(bench_store chain-held --chain <(printf '%s\n' "$2") --bars <(kpi_lines) --trust "$BENCH_LEAD_TRUST") || held="lead-trust unread"
   bench_store lead-read --now "$t" "${reads[@]}" >"$d/lead" 2>/dev/null && args+=(--lead "$d/lead")
-  wants_stats "$t" >"$d/stats" 2>/dev/null && [ -s "$d/stats" ] && args+=(--stats "$d/stats")
-  bench_store chain-notes --days "$CHAIN_DAYS" --lead-days "$BENCH_LEAD_DAYS" --ingest-path "$BENCH_INGEST" --held "$held" "${args[@]}"
+  bench_store chain-notes --days "$CHAIN_DAYS" --lead-days "$BENCH_LEAD_DAYS" "${args[@]}"
   rc=$?
   rm -rf -- "$d"
   return $rc
@@ -77,21 +69,19 @@ release_kpis() {
 
 # chain_counts <now> [chain-fix-counts] -> one key=value line per KPI_CHAIN entry, ? when its source cannot be read
 # (`store chain-counts`, src/bench/native/chain_run.rs, each section on its own thread); with chain-fix-counts only the
-# lines that read FIX_SINCE: the links, wants_unstamped and reds_unfixed (chain_snapshot), a few reads and a filter, so a
+# lines that read FIX_SINCE: the links and reds_unfixed (chain_snapshot), a few reads and a filter, so a
 # watch with its own fix watermark counts only these. One read cache serves the queue and board reads the sections
 # share, and every queue view is cut from one listing (chain_share). The release, plan and route sections are still
-# bash's: each is a file the op reads while bash writes it. What bash works out (reap_grace, the checked run types) goes
-# in as flags; a run-types setting that does not check holds every link KPI at ?.
+# bash's: each is a file the op reads while bash writes it. What bash works out (reap_grace) goes in as a flag.
 chain_counts() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads chain_counts "$@"; return; }
   [ -n "${BENCH_QUEUE_SINCE:-}" ] || { chain_share "$1" chain_counts "$@"; return; }
-  local t=$1 op=${2:-chain-counts} rt='' args
-  run_types_ok && rt=$DISPATCH_RUN_TYPES
+  local t=$1 op=${2:-chain-counts} args
   args=(--now "$t" --read-cache "$BENCH_READ_CACHE" --share "$BENCH_QUEUE_SINCE" --dir "$DIR" --grace "$(reap_grace)"
-    --gap "$CHAIN_ORPHAN_GAP_S" --lock-wait "$CHAIN_LOCK_WAIT_S" --run-types "$rt" --gated-re "$BOARD_GATED_RE"
+    --gap "$CHAIN_ORPHAN_GAP_S" --lock-wait "$CHAIN_LOCK_WAIT_S" --gated-re "$BOARD_GATED_RE"
     --map "$BENCH_PROJECT_MAP" --fix-since "$FIX_SINCE" --dispatch-state "${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}")
   [ "$op" = chain-fix-counts ] && { bench_store chain-fix-counts "${args[@]}"; return; }
-  bench_store chain-counts "${args[@]}" --trust "$BENCH_LEAD_TRUST" --doctor "$BENCH_DOCTOR_LAST" --stock "$BENCH_STOCK_LAST" \
+  bench_store chain-counts "${args[@]}" --doctor "$BENCH_DOCTOR_LAST" --stock "$BENCH_STOCK_LAST" \
     --stock-max-s "$((BENCH_STOCK_MAX_AGE_H * 3600))" --headroom "$BENCH_HEADROOM" --record-tail "$BENCH_RECORD_TAIL" \
     --passes "$BENCH_PASSES" --room "$BENCH_ROOM_LOG" --intake-dir "$BENCH_INTAKE_DIR" \
     --release <(chain_release "$t") --plans <(chain_plans) --routes <(triage_coverage --count)
@@ -382,7 +372,7 @@ cmd_chain() {
   case "$mode" in
     --json) printf '%s\n' "$json" ;;
     --check) chain_check "$json" "$counts" ;;
-    *) kpi_table "$json"; [ -n "$kpi" ] || chain_notes "$t" "$json" ;;
+    *) kpi_table "$json"; [ -n "$kpi" ] || chain_notes "$t" ;;
   esac
 }
 
