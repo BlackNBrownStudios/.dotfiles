@@ -1113,7 +1113,7 @@ recut_brief() { printf 'Phase %s of the plan %s: %s. Read the plan whole, then d
   assert_success
   assert_output --partial "skipped phase 2 of merged.md already landed on row lv-5; tick its box in $P"
   # One row each for P3 and P4, none for P2.
-  run grep -cE '^notes ptask level .*add ' "$NOTES_FIXTURE/calls.log"
+  run grep -c ' ptask level --owner agent add ' "$NOTES_FIXTURE/calls.log"
   assert_output 2
   [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-merged-p2*.md 2>/dev/null)" ] || fail "the merged phase was queued again"
   for n in 3 4; do
