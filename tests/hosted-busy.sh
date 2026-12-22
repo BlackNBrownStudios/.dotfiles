@@ -159,8 +159,8 @@ runs=$(jq -r --argjson fresh "$WAITING_FRESH_S" '.workflow_runs[] # bounded: a c
   awk -v skip="$skip" '$1 != skip && !seen[$1]++')
 
 # run_jobs <run id> <attempt>: the run's jobs as {total_count, jobs}: one page of 100 for a first
-# attempt, every page of RERUN_PAGE for a re-run (the header comment says why). The total is the
-# newest page's, since a run creates jobs while its pages are read.
+# attempt, every page of RERUN_PAGE for a re-run (the header comment says why). The loop
+# follows the newest page's total, since a run creates jobs while its pages are read.
 RERUN_PAGE=25
 run_jobs() {
   local r=$1 page=1 total
@@ -175,7 +175,7 @@ run_jobs() {
     gh_get "actions/runs/$r/jobs?filter=latest&per_page=$RERUN_PAGE&page=$page" >"$tmp/p$r.$page"
     total=$(jq -e '.total_count' "$tmp/p$r.$page")
   done
-  jq -s --argjson t "$total" '{total_count: $t, jobs: map(.jobs) | add}' "$tmp/p$r."*
+  jq -s '{total_count: (map(.total_count) | max), jobs: map(.jobs) | add}' "$tmp/p$r."*
 }
 
 # count_run <run id> <attempt>: "<hosted> <pool>", the slots one run holds on each side: its listed jobs plus,
