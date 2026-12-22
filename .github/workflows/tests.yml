@@ -733,6 +733,9 @@ jobs:
   # job runs on its own home set, and rust-pod is that set's runs-on, set exactly when full-image is, so
   # rust reads both from this job too; ui-images maps the ui matrix's tmux to that build's full-stage ref
   # (only 3.8 is set outside the sweep).
+  # For job-pod, a merge queue run takes LINUX_RUNNER_JOB_POD_QUEUE instead when it is set: the same
+  # pod in a set whose pods start ahead of PR pods, since a run past the queue's 60 min check limit
+  # leaves the queue and rebuilds every group behind it (ar-11442).
   image:
     name: test image in the registry
     needs: queue-guard
@@ -743,7 +746,7 @@ jobs:
       job-image: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref || '' }}
       editors-image: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.editors.outputs.ref || '' }}
       rust-image: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.rust.outputs.ref || '' }}
-      job-pod: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref != '' && vars.LINUX_RUNNER_JOB_POD || '' }}
+      job-pod: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref != '' && (github.event_name == 'merge_group' && vars.LINUX_RUNNER_JOB_POD_QUEUE || vars.LINUX_RUNNER_JOB_POD) || '' }}
       full-image: ${{ vars.LINUX_RUNNER_LIGHT != '' && vars.LINUX_RUNNER_RUST != '' && steps.full.outputs.ref || '' }}
       rust-pod: ${{ vars.LINUX_RUNNER_LIGHT != '' && steps.full.outputs.ref != '' && vars.LINUX_RUNNER_RUST || '' }}
       ui-images: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.full.outputs.ref != '' && format('{{"3.8":"{0}","3.4":"{1}","3.5a":"{2}","3.6a":"{3}","3.7b":"{4}"}}', steps.full.outputs.ref, steps.full34.outputs.ref, steps.full35.outputs.ref, steps.full36.outputs.ref, steps.full37.outputs.ref) || '' }}

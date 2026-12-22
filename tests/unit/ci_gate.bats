@@ -153,7 +153,10 @@ rust_job() { sed -n '/^  rust:$/,/^  [a-z][a-z-]*:$/p' "$1"; }
   run grep -cxF -- "$want" "$WF"
   assert_output 1
   # The image job names the pool only beside its image, so a --failed rerun reusing both agrees.
-  run grep -cxF -- "      job-pod: \${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref != '' && vars.LINUX_RUNNER_JOB_POD || '' }}" "$WF"
+  # Only a merge_group run reads the queue set's variable, and unset it falls back to the PR set's (ar-11442).
+  run grep -cxF -- "      job-pod: \${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref != '' && (github.event_name == 'merge_group' && vars.LINUX_RUNNER_JOB_POD_QUEUE || vars.LINUX_RUNNER_JOB_POD) || '' }}" "$WF"
+  assert_output 1
+  run grep -cE '^[^#]*LINUX_RUNNER_JOB_POD_QUEUE' "$WF"
   assert_output 1
   # Negative control: a fallback that drifted from the &pool choice is not the anchor's.
   sed "/^    runs-on: &job-pod /s/ubuntu-24.04/ubuntu-22.04/" "$WF" >"$BATS_TEST_TMPDIR/drift.yml"
