@@ -26,7 +26,10 @@ git rev-parse --git-dir >/dev/null 2>&1 || {
   exit 1
 }
 
-mapfile -t manifests < <(git ls-files '*Cargo.toml' | sort)
+# The dotfiles workspace (.local/src/Cargo.toml, ar-10965) is no root: its members gate and are picked
+# one by one, so a hub-tui change does not gate fleet. Its own Cargo.toml and Cargo.lock reach every
+# member through tests/rust-inputs.txt. timebox stays one root: a workspace of its own, excluded there.
+mapfile -t manifests < <(git ls-files '*Cargo.toml' | grep -vxF .local/src/Cargo.toml | sort)
 
 for m in "${manifests[@]}"; do
   dir="${m%/Cargo.toml}"
