@@ -484,6 +484,55 @@ mod tests {
         Ctx::new(get, stdin)
     }
 
+    /// The entry's GATE_CTX and the names read here are one list, and the shell assigns each: a rename on one side
+    /// would otherwise read as an empty fact.
+    #[test]
+    fn the_entry_hands_over_every_name_read_here() {
+        let read = |f: &str| {
+            let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../");
+            std::fs::read_to_string(format!("{root}{f}")).unwrap()
+        };
+        let entry = read("src/agent-land/agent-land");
+        let list = entry
+            .lines()
+            .find_map(|l| l.strip_prefix("GATE_CTX='")?.strip_suffix('\''))
+            .unwrap();
+        let mut sent: Vec<&str> = list.split_whitespace().collect();
+        let asked = std::cell::RefCell::new(Vec::new());
+        let get = |k: &str| {
+            asked.borrow_mut().push(k["LAND_CTX_".len()..].to_string());
+            "1".to_string()
+        };
+        Ctx::new(get, "\0\0\0").unwrap();
+        let mut asked = asked.into_inner();
+        asked.sort();
+        sent.sort();
+        assert_eq!(asked, sent);
+        let shell = [
+            "src/agent-land/lib/checks.sh",
+            "src/agent-land/lib/item.sh",
+            "src/agent-land/lib/overlay.sh",
+            "lib/dotfiles-repos.sh",
+            "lib/plan-phases.sh",
+            "lib/pr-ci.sh",
+            "lib/scratch.sh",
+        ]
+        .iter()
+        .fold(entry.clone(), |all, f| all + &read(f));
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        for v in sent {
+            let set = shell.lines().any(|l| {
+                l.match_indices(v).any(|(i, _)| {
+                    let after = &l[i + v.len()..];
+                    let assigned = after.starts_with('=') || after.starts_with(":=");
+                    let read = l.trim_start().starts_with("read -r ") && !after.starts_with(word);
+                    !l[..i].ends_with(word) && (assigned || read)
+                })
+            });
+            assert!(set, "agent-land never assigns {v}");
+        }
+    }
+
     #[test]
     fn the_landing_is_the_environment_and_three_fields_of_stdin() {
         let c = new(
