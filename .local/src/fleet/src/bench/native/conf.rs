@@ -204,19 +204,6 @@ pub fn fix_since() -> i64 {
         .unwrap_or(0)
 }
 
-/// main-state.sh's SCHEDULES_SYNC: the run ledger's client, `<checkout>/.local/bin/schedules-sync`.
-pub fn schedules_sync() -> String {
-    std::env::var("SCHEDULES_SYNC")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .or_else(|| {
-            crate::front::local()
-                .ok()
-                .map(|l| l.join("bin/schedules-sync").display().to_string())
-        })
-        .unwrap_or_else(|| "schedules-sync".into())
-}
-
 /// The bench store (`FLEET_BENCH_DIR`, else `<store>/bench`): the progress samples and the estimates.
 pub fn bench_dir() -> Result<PathBuf, String> {
     match std::env::var_os("FLEET_BENCH_DIR").filter(|v| !v.is_empty()) {

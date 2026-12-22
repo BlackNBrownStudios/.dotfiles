@@ -3,10 +3,10 @@
 
 use super::{due::DAY, rename_claims, Inputs, Repos};
 use crate::ask::sys::{run, Opt};
-use crate::bench::native::conf::schedules_sync;
 use crate::clock::from_utc_iso;
 use crate::json::{self, tsv_escape, Value};
 use crate::moved::repo_moved;
+use crate::schedules;
 use agent_core::forge::remote::{git, store_key, url_host, url_repo};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -108,7 +108,7 @@ impl Inputs {
     /// One repo's PRs into the index; false when the store does not list the repo.
     fn read_repo(&mut self, repo: &str, unlisted: &mut usize) -> Result<bool, String> {
         let got = run(
-            &[&schedules_sync(), "prs", repo],
+            &[&schedules::program(), "prs", repo],
             &Opt {
                 capture_err: true,
                 ..Opt::default()
