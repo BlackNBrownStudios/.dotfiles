@@ -64,7 +64,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..
 from rust_tests import heads_test_module, is_rust_test_file  # noqa: E402
 
 CRATE = ".local/src/fleet/src/"
-TOOLS = ("agent-queue", "agent-land", "fleet-dispatch", "fleet-sessions", "fleet-bench",
+TOOLS = ("agent-queue", "agent-land", "fleet-dispatch", "fleet-sessions", "fleet-bench", "judge-eval",
          "fleet-triage", "claude-acct", "agent-ask", "fleet-shepherd", "agentctl-session-outcomes",
          "day-log")
 # A shell -c script that sources the lib it is handed: `. "$1"`, `. \"$1\"`, `. "$0"`.

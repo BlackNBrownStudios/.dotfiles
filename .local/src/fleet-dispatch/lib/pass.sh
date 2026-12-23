@@ -778,7 +778,7 @@ provider_hold_scan() {
 # its ISO week for DISPATCH_CANARY_IDLE_MIN (the canary-idle store op).
 canary_top_up() {
   local live have want out rc=0 note='' FLOOR_WHY
-  [ "$DRY" = 0 ] && [ "${DISPATCH_CANARY_KEEP:-0}" -gt 0 ] 2>/dev/null || return 0
+  [ "$DRY" = 0 ] && [ "${DISPATCH_CANARY_KEEP}" -gt 0 ] 2>/dev/null || return 0
   have=$(agent-queue list --json --state queued 2>/dev/null | jq -s "$CANARY_JQ"'[.[] | select(canary_item)] | length') || have=
   [[ "$have" =~ ^[0-9]+$ ]] || { say "canary top-up: the queue is unreadable, so none is queued"; return 0; }
   live=$(live_canaries | grep -c . || true)

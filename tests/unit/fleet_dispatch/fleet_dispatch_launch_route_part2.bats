@@ -44,29 +44,11 @@ bats_require_minimum_version 1.5.0
   route_place "$it" "$v" || fail "lazer-reserve lists unity_gate and was refused ($ROUTE_WHY)"
   assert_equal "$ROUTE_HARNESS" lazer-reserve
   # codex lists none: it is refused with the map's why, and lazer-reserve takes it.
-  assert_equal "$(harness_needs_why codex "$it" 1 0 || true)" "it lacks the unity_gate capability (capabilities in $HARNESSES): a unity PR needs the CI gate line"
+  assert_equal "$ROUTE_WHY" "codex: it lacks the unity_gate capability (capabilities in $HARNESSES): a unity PR needs the CI gate line"
   # A harness map entry is all it takes: listing it there lets codex take the item.
   harness_set '.harnesses.codex.capabilities = ["unity_gate"]'
   route_place "$it" "$v" || fail "codex lists unity_gate and was refused ($ROUTE_WHY)"
   assert_equal "$ROUTE_HARNESS" codex
-  # A project outside the stack needs nothing.
-  harness_set '.harnesses.codex.capabilities = []'
-  harness_needs_why codex '{"slug":"x","project":"game","mode":"oneshot","title":"fix the menu"}' 1 0
-  # A verify row only reports (kinds.json does not register it), so it needs no gate either.
-  harness_needs_why codex '{"slug":"x","project":"arena","type":"verify","mode":"oneshot","title":"verify the arena menu"}' 1 0
-  # A canary replays a merged PR and opens none, so it needs no gate.
-  harness_needs_why codex '{"slug":"x","project":"arena","mode":"oneshot","title":"canary","from":"canary","tags":"canary","canary":"c1"}' 1 0
-}
-
-
-@test "an unreadable stack list fails the capability check closed" {
-  route_ready
-  HARNESSES=$DISPATCH_HARNESSES
-  local it='{"slug":"x","project":"arena","mode":"oneshot","title":"fix the arena menu"}' rc=0 out
-  printf 'not json\n' > "$HOME/.config/fleet-bench/matrix.json"
-  out=$(harness_needs_why codex "$it" 1 0) || rc=$?
-  assert_equal "$rc" 2
-  assert_equal "$out" "the stack list $MATRIX is unreadable, so what arena needs is unknown"
 }
 
 

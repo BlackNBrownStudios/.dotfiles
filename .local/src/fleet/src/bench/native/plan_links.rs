@@ -1,17 +1,14 @@
 //! plans_unqueued and plan_rows_loose, the two plan KPIs of `fleet-bench chain`, and the plan lines under
-//! its table: [`crate::planlinks`] over this run's cached reads. Also DISPATCH_REAP_GRACE, which the link
-//! counts wait out.
+//! its table: [`crate::planlinks`] over this run's cached reads.
 
 use super::conf;
 use super::io::{self, Cache};
 use crate::call::{strs, Call};
 use crate::clock;
-use crate::dispatch_conf::Conf as DispatchConf;
 use crate::json::Value;
 use crate::planlinks::{self, Feeds, Plans, Unfiled};
 use agent_core::names::basename;
 use std::collections::HashSet;
-use std::path::PathBuf;
 
 /// The plan reads through the run's cache; `board` is the command that lists the board, to which a
 /// narrowed read appends its `--id`s.
@@ -110,22 +107,6 @@ pub fn plan_notes(c: &Call) -> (String, Vec<Value>) {
     let day = planlinks::window().map_or_else(String::new, |(_, cut)| clock::local_day(cut));
     let old = unfiled(&cache).map_or_else(String::new, |p| old_line(&p, &day));
     (old, loose(&cache).unwrap_or_default())
-}
-
-/// The seconds the reap leaves a landing's two writes alone: DISPATCH_REAP_GRACE's live override or
-/// its line in the dispatch conf (the environment's `DISPATCH_REAP_GRACE` is not read). Unset or
-/// unreadable is 0, the strict count: an over-count, never a hidden one (ar-6517). lib/chain.sh
-/// `reap_grace` is the same reading for the bash orphan_held.
-pub(super) fn reap_grace() -> i64 {
-    let file = planlinks::set("BENCH_DISPATCH_CONF").map_or_else(DispatchConf::path, PathBuf::from);
-    DispatchConf::load_at(&file)
-        .ok()
-        .and_then(|c| {
-            c.written("DISPATCH_REAP_GRACE")
-                .filter(|v| agent_core::digits(v))
-                .and_then(|v| v.parse().ok())
-        })
-        .unwrap_or(0)
 }
 
 #[cfg(test)]

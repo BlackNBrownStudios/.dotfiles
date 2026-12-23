@@ -16,11 +16,11 @@
 settings_answers_seed() {
   cat > "$SETTINGS_OVERRIDES" <<'EOF'
 pace.BURN_OVER_PCT|50|1700000000||test
-pace.WAKE_BUDGET|4|0||test
-pace.WAKE_BUDGET|5|1799996400|1800003600|hand
+pace.WAKE_SETTLE_MIN|4|0||test
+pace.WAKE_SETTLE_MIN|5|1799996400|1800003600|hand
 pace.RESERVE_PCT|9|1799992800|1799996400|hand
 pace.PACE_SLACK_PCT|7|1800003600|1800007200|hand
-dispatch.ORPHAN_HOURS|junk|0||test
+dispatch.HOST_MEM_MIN_PCT|junk|0||test
 gone.KEY|1|1790000000||test
 gone.OLD|2|0|1799990000|test
 kpi.doctor_fail_max|9|0||test

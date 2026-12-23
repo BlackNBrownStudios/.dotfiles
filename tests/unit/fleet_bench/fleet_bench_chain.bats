@@ -672,16 +672,16 @@ counts_one() {
 }
 
 @test "chain: store chain-links reads a source it was not handed as ?, each KPI on its own flags" {
-  run "$SUBJECT" store chain-links --now 1800000000 --days 7 --fix 20260101 --grace 0
+  run "$SUBJECT" store chain-links --now 1800000000 --days 7 --fix 20260101
   assert_success
   assert_equal "$(grep -c '=?$' <<<"$output")" 7
   printf '[]\n' > "$SANDBOX/items.json"
-  run "$SUBJECT" store chain-links --now 1800000000 --days 7 --fix 20260101 --grace 0 --items "$SANDBOX/items.json"
+  run "$SUBJECT" store chain-links --now 1800000000 --days 7 --fix 20260101 --items "$SANDBOX/items.json"
   assert_success
   assert_line 'ownerless_running=0'
   assert_line 'cost_per_merged_item=?'
   assert_equal "$(grep -c '=?$' <<<"$output")" 6
-  run "$SUBJECT" store chain-links --now 1800000000 --days 7 --fix 20260101 --grace 0 --nope x
+  run "$SUBJECT" store chain-links --now 1800000000 --days 7 --fix 20260101 --nope x
   assert_failure 64
 }
 

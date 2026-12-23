@@ -21,6 +21,7 @@ use super::suggest::word;
 use super::{status, sys, verbs};
 use crate::call::{emit, say};
 use crate::clock;
+use crate::dispatch_constants::DISPATCH_STARVED_MIN;
 use crate::json::{self, Value};
 use crate::queue::itemevent::chain_event;
 use crate::var;
@@ -98,7 +99,7 @@ fn path(name: &str) -> Result<PathBuf, String> {
 
 fn write(input: &str, kpi: bool) -> Result<i32, String> {
     let (file, prev) = (path("ROW_STATE")?, path("ROW_STATE_PREV")?);
-    let (fail, min) = (path("ROW_STATE_FAIL")?, number("DISPATCH_STARVED_MIN")?);
+    let fail = path("ROW_STATE_FAIL")?;
     let wrote = report(input)
         .map_err(|why| format!("unreadable: {why}"))
         .and_then(|r| keep(&file, &prev, &r.value).map(|()| r));
@@ -107,7 +108,7 @@ fn write(input: &str, kpi: bool) -> Result<i32, String> {
         Err(why) => {
             say(sys::TOOL, &format!("row-state: {why}"));
             // The count only pages (row_state_failing); the write that failed is said above.
-            let _ = status::row_state_fail(&fail, min, &why);
+            let _ = status::row_state_fail(&fail, DISPATCH_STARVED_MIN, &why);
             return Ok(1);
         }
     };

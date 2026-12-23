@@ -137,7 +137,6 @@ while IFS= read -r l; do [[ ${l%%: *} != ${u//\\/\\\\} ]] || printf "%s\n" "$l";
   # No live run unless a test is about it (codex_run): process_run_live reads this empty /proc, so a sibling test's
   # agent-codex stub on the CI runner is not a live run here (run 49658115630 read one as cx's and failed a start).
   export DISPATCH_PROC="$SANDBOX/proc"
-  export DISPATCH_CANARY_KEEP=0   # off unless a test is about it ("canary top-up:"), so no pass asks fleet-bench for canaries
   export DISPATCH_CANARY_IDLE_MIN=0   # every pass asks unless a test is about canary_idle, so one run's stamp holds no later run
   export DISPATCH_GRANT_CACHE="$SANDBOX/bot-grants"
   export DISPATCH_FEED_TTL=0 DISPATCH_FEED_CACHE="$SANDBOX/promote-feed.json"   # promote reads the board every time unless a test is about promote_feed
@@ -229,11 +228,14 @@ class_floors() {
 # The first line of every systemd-run stub: a `--unit fleet-land-*` start (headless_land) logs and exits land-unit.rc, else 1.
 LAND_UNIT_STUB='case " $* " in *" --unit fleet-land-"*) echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; exit "$(cat "$NOTES_FIXTURE/land-unit.rc" 2>/dev/null || echo 1)" ;; esac
 '
-# fleet-dispatch runs agent-queue's verbs in its own process, past PATH: FLEET_TOOL_STUBS (kept.rs) sends those calls to the stub too. Only a
-# test that stubs the queue sets it, so every other one tests the in-process call.
+# fleet-dispatch runs agent-queue's and claude-acct's verbs in its own process, past PATH: FLEET_TOOL_STUBS (kept.rs) sends those calls to
+# the stub too. Its dir holds only the tools a test stubs, never $SANDBOX/bin's link to the real queue, so an unstubbed one is the in-process call.
 stub() {
   rm -f "$SANDBOX/bin/$1"; printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "$SANDBOX/bin/$1"
-  [ "$1" != agent-queue ] || export FLEET_TOOL_STUBS="$SANDBOX/bin"
+  case "$1" in agent-queue | claude-acct)
+    export FLEET_TOOL_STUBS="$SANDBOX/tool-stubs"; mkdir -p "$FLEET_TOOL_STUBS"
+    printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$SANDBOX/bin/$1" > "$FLEET_TOOL_STUBS/$1"; chmod +x "$FLEET_TOOL_STUBS/$1" ;;
+  esac
 }
 # stub_pr_files '<body>' -- forge-pr's `files <owner/repo> <N>` runs <body> ($1 the repo, $2 the number); every other verb is the repo's own.
 stub_pr_files() { stub forge-pr "[ \"\$1\" = files ] || exec '$REPO_ROOT/.local/bin/forge-pr' \"\$@\"; shift
@@ -1362,5 +1364,20 @@ trainee_ready() {
   export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"},{"harness":"gotrain","model":"kimi"}],"points":1,"reviewer":"opus","reviewer_model":"opus"}'
 }
 
+# provider_hold_why <source> -- why the source takes no start (the provider-holds verb, under the map HARNESSES names); fails for none.
+provider_hold_why() { DISPATCH_HARNESSES="$HARNESSES" "$REPO_ROOT/.local/bin/fleet-dispatch" provider-holds | jq -er --arg s "$1" '.[$s] // empty'; }
+
+# trainee_why <item json> [harness] -> why no trainee takes the item, rc 1, or nothing: the row's own tests,
+# and with a harness, a ladder slot open on it (`store trainee-why`, trainee_gate.rs).
+trainee_why() { trainee_store trainee-why ${2:+--harness "$2"} <<<"$1"; }
+
 # gateway_up -- the gateway's /health/readiness answers healthy, as LiteLLM does with its db connected.
 gateway_up() { stub curl 'echo "curl $*" >> "$NOTES_FIXTURE/calls.log"; echo "{\"status\":\"healthy\",\"db\":\"connected\"}"'; }
+
+# Use real lock contention without spending the production wait in a test.
+start_locks_now() {
+  local real_flock
+  printf -v real_flock '%q' "$(command -v flock)"
+  stub flock 'if [ "${1-}" = -w ]; then shift 2; set -- -n "$@"; fi
+exec '"$real_flock"' "$@"'
+}

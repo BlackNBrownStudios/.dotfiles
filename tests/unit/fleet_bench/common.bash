@@ -20,7 +20,7 @@ setup() {
   export BENCH_TRAINEE_CMD=false   # nor the real trainee pool and floor
   export BENCH_PROMOTE_CMD=false   # nor the real promotion verdicts of model-lane score
   export DISPATCH_OFF_PROJECTS=   # nor the real project pages' #dispatch/off tags: no project is off unless a test sets one
-  export BENCH_SOURCES_CMD=false BENCH_HOLDS_CMD="echo {}" BENCH_HARNESSES="$SANDBOX/no-harnesses.json" BENCH_ROOM_CMD=false BENCH_CANARY_LANES="$SANDBOX/no-canary-lanes" BENCH_DISPATCH_CONF="$SANDBOX/no-dispatch.conf"   # nor the real sources, harnesses, lanes or dispatch conf
+  export BENCH_SOURCES_CMD=false BENCH_HOLDS_CMD="echo {}" BENCH_HARNESSES="$SANDBOX/no-harnesses.json" BENCH_ROOM_CMD=false BENCH_CANARY_LANES="$SANDBOX/no-canary-lanes"   # nor the real sources, harnesses or lanes
   export BENCH_SKILL_CMD=true   # nor the real runner confs: no dangling SKILL unless a test serves one
   export BENCH_SYSTEMS_CMD=false   # nor the real skill tree: systems_no_skill reads ? unless a test serves one
   export BENCH_DUPS_CMD=false   # nor the real homes: dup_pairs reads ? unless a test serves a count
@@ -537,9 +537,10 @@ caused() {
   )
 }
 
-# orphan_row: the board of $BJSON.ok plus one row marked doing that no item works, written to $BJSON
+# orphan_row [fresh]: an unowned doing row, with an aged sighting unless the test checks the grace.
 orphan_row() {
   jq -c '.rows += [{project: "game", owner: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+  [ "${1:-}" = fresh ] || printf '%s\ngame:g-5\t%s\n' "$T0" "$((T0 - 600))" > "$FLEET_BENCH_DIR/chain.orphans.tsv"
 }
 
 # board_row <state> <text>: an open row on the agent board, as `notes ptask --owner agent list` prints it, with
