@@ -404,7 +404,7 @@ EOF
   refute_output --partial '<<<<<<<'
 }
 
-@test "one key set two ways on one item, or a repeated key, keeps this side's whole and the other as a lost file (ar-4471)" {
+@test "one key set two ways on one item keeps this side's of that key alone, a repeated key this side whole, each with the other as a lost file (ar-4471, ar-11239)" {
   peer a; running_item a; peer b
   set_key a open_pr o#2; set_key a pr o#1
   set_key b open_pr o#3
@@ -413,7 +413,9 @@ EOF
   assert_success
   run show "$ORIGIN" queue/running/r.md
   assert_line 'open_pr: o#3'
-  refute_line 'pr: o#1'
+  assert_line 'pr: o#1'
+  run grep -c 'merge-item: queue/running/r.md differs on both sides past what merges, in open_pr: alone' "$SANDBOX/b/.sync/sync.log"
+  assert_output 1
   run cat "$SANDBOX/b/.sync/lost/"queue__running__r.md.lost-*
   assert_line 'open_pr: o#2'
   assert_line 'pr: o#1'
@@ -852,7 +854,7 @@ EOF
   refute_line "queue/review/t.md"
 }
 
-@test "an item dispatch moved to running while its worker moved it to review keeps dispatch's session keys on the review copy, from either side; a key set two ways keeps review whole (ar-9075)" {
+@test "an item dispatch moved to running while its worker moved it to review keeps dispatch's session keys on the review copy, from either side; a key set two ways takes the review move's (ar-9075, ar-11239)" {
   # item <machine> <slug>: a queued item in agent-queue's shape, header lines then `---`, long enough that git pairs each move.
   item() {
     local i
@@ -878,18 +880,18 @@ EOF
     assert_line 'sessions: u1'
     [ -z "$(ls -A "$SANDBOX/h$1$2/.sync/lost" "$SANDBOX/w$1$2/.sync/lost" 2>/dev/null)" ]
   done
-  # Negative control: both moves set model two ways, so the review copy stands whole and the running one goes to lost/.
+  # Both moves set model: the later step, the review, wins it, and the run's session: stays.
   peer k; item k t; peer m
   to k t running 'session: lab:m-1\nmodel: b'
-  to m t review 'pr: o#7\nmodel: c'
+  to m t review 'pr: o#7\nmodel: c\nreview: 2026-12-12T04:33:56Z'
   on k --now >/dev/null
   run on m --now
   assert_success
   run show "$ORIGIN" queue/review/t.md
   assert_line 'pr: o#7'
-  refute_line 'session: lab:m-1'
-  run ls "$SANDBOX/m/.sync/lost"
-  assert_output --partial 'queue__review__t.md.lost-'
+  assert_line 'model: c'
+  assert_line 'session: lab:m-1'
+  [ -z "$(ls -A "$SANDBOX/m/.sync/lost" 2>/dev/null)" ]
 }
 
 @test "the plan driver pairs a phase by its P<n> token or a word-bounded prefix, keeps a replaced phase gone and an added paragraph's blank line, and refuses a binary side (ar-7188)" {
@@ -1029,19 +1031,16 @@ pace.W|5|1000|1100|hand'
   assert_output --partial 'asks__p__A1.md.lost-'
 }
 
-@test "a clone set up with the old close driver moves to the item driver" {
+@test "a clone's merge rules are the list's, whole and in its order: a rule the list dropped or moved goes too (ar-11122)" {
   peer a
-  printf 'queue/done/*/*.md merge=close\n' > "$SANDBOX/a/.git/info/attributes"
-  git -C "$SANDBOX/a" config merge.close.driver 'store-sync merge-close %O %A %B %P'
+  printf 'queue/done/*/*.md merge=close\nshepherd/log.md merge=union\nshepherd/* merge=lease\n' > "$SANDBOX/a/.git/info/attributes"
   echo 'state: x' > "$SANDBOX/a/queue/item.md"
   on a --now >/dev/null
-  run cat "$SANDBOX/a/.git/info/attributes"
-  assert_line 'queue/*/*.md merge=item'
-  assert_line 'queue/done/*/*.md merge=item'
-  refute_line --partial 'merge=close'
-  assert_line 'sessions/*/*-wind-down.md merge=note'
-  run git -C "$SANDBOX/a" config --get merge.close.driver
-  assert_failure
+  run diff "$SANDBOX/a/.git/info/attributes" <(grep '^[^#]' "$REPO_ROOT/.local/src/store-sync/agent.attributes")
+  assert_success
+  run git -C "$SANDBOX/a" check-attr merge -- queue/done/p/x.md shepherd/log.md
+  assert_line 'queue/done/p/x.md: merge: item'
+  assert_line 'shepherd/log.md: merge: union'
   run git -C "$SANDBOX/a" config --get merge.item.driver
   assert_output --partial 'merge-item %O %A %B %P'
 }
@@ -1352,8 +1351,7 @@ hold() {
   run git -C "$ORIGIN" ls-tree -r --name-only master -- queue/queued
   assert_output ''
 
-  # Both sides set one scalar header key differently: the moved copy stands whole at the new path and the
-  # worker's edit is kept in lost/, never a queued header under running/. A scalar: sessions: would merge as a list.
+  # Both sides set one scalar header key differently: the start wins it, and the worker's other key stays (ar-11239).
   peer i; short_queued i m5; peer j
   start_short i m5; sed -i 's/^---$/open_pr: o#0\n---/' "$SANDBOX/i/queue/running/m5.md"
   edit_queued j m5
@@ -1363,8 +1361,8 @@ hold() {
   run show "$ORIGIN" queue/running/m5.md
   assert_line 'host: home'
   assert_line 'open_pr: o#0'
-  run ls "$SANDBOX/j/.sync/lost"
-  assert_output --partial 'queue__running__m5.md.lost-'
+  assert_line 'sessions: s1'
+  [ -z "$(ls -A "$SANDBOX/j/.sync/lost" 2>/dev/null)" ]
 
   # Negative control: a genuine delete (not a move) while another side edits still conflicts.
   peer g; short_queued g m4; peer h

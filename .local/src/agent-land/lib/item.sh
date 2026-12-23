@@ -413,7 +413,7 @@ DEPLOY_SSH_QUOTE="^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*ssh([[:spa
 # improvements.md and no step ran (ar-5865). High, since main's change is only half applied until it runs. Never fails the landing:
 # the merge stands, and a step not added is said with the add to run by hand.
 # A step that leads with an at: tag (`After deploy: at:2026-12-10T09:00 <step>`) is held until then: the
-# tag goes on the item, not in its step. Why: #4923's `agent-usage burn --since 2026-12-09` step was
+# tag goes on the item, not in its step; a date alone holds to its 00:00. Why: #4923's `agent-usage burn --since 2026-12-09` step was
 # added ungated on 12-07, so a session started at once and found no data to read (ar-8144).
 # A step that is a command (the store's step-is-cmd, src/land/body.rs is_cmd) goes in as a job item, `--run "deploy-step <slug>"`: the
 # deploy-step runner runs it on the tools host with no Claude session, and reap_jobs files one session with
@@ -424,18 +424,18 @@ DEPLOY_SSH_QUOTE="^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*ssh([[:spa
 # Why: each step was a full session, about half of them one command (ar-10195); home-config's and platform's
 # command steps stayed sessions after that, 4 of 11 cluster checks holding a slot at once (ar-10657).
 deploy_steps() {
-  local text line step slug project tags at run warn steps=() repo=${pr_ref%#*}
+  local text line step slug project tags at run warn key steps=() repo=${pr_ref%#*}
   text=$(pr_op pr-view body .body 2>&1) || { echo "deploy: no After deploy: step read ($api pr view: $(lastline "$text")); re-run agent-land $pr to add them" >&2; return 0; }
-  # each step as "<at: hold>\x1f<step>" (src/land/body.rs steps): a hold agent-queue's check_tags would refuse stays in the step, so the step is never lost
+  # each step as "<at: hold>\x1f<slug key>\x1f<step>" (src/land/body.rs steps): a hold agent-queue's check_tags would refuse stays in the step, so the step is never lost
   mapfile -t steps < <(land_store body-steps <<<"$text")
   project=$(jq -r '.project // empty' <<<"$it")
   for line in "${steps[@]}"; do
     # needs:cluster, as after_merge_add: a live step reaches this machine's services or applies with rbw, SOPS
     # and the fleet ssh, which no worker has; hc-1300 ran an ansible apply on razer-laptop and failed (ar-7354).
     tags=needs:cluster run='' warn=''
-    IFS=$'\x1f' read -r at step <<<"$line"
+    IFS=$'\x1f' read -r at key step <<<"$line"
     [ -z "$at" ] || tags+=" $at"
-    slug=$(deploy_item_slug "$pr" "$step" "$repo")
+    slug=$(deploy_item_slug "$pr" "$key" "$repo")
     ! land_store step-is-cmd <<<"$step" >/dev/null || run="deploy-step $slug"
     [[ ! "$step" =~ $DEPLOY_SSH_QUOTE ]] || { warn="It passes a quoted arg after ssh <host>: ssh joins its args into one string the remote shell parses again, so the quotes are lost and a ? * [ or {} in it globs (no matches found on a healthy host, home-config#2514). Safe form: the whole remote command as one quoted word, ssh <host> \"<cmd with inner 'quotes'>\"."; echo "deploy: warning: $step: $warn" >&2; }
     merge_step_add deploy "$slug" "$tags" "$step" '' \
