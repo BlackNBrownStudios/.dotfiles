@@ -28,6 +28,7 @@ mod focus;
 mod focus_move;
 mod focus_sweep;
 mod gate;
+mod headings;
 mod history;
 mod improve;
 mod inbox;

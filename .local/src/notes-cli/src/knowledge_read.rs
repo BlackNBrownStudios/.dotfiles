@@ -8,7 +8,8 @@
 //! Nothing here writes: `notes knowledge apply` is the pages' one writer.
 
 use crate::config::Profile;
-use crate::find::{self, Heading};
+use crate::find;
+use crate::headings::{headings, Heading};
 use crate::knowledge_registry::{self, Domain, Registry};
 use crate::md;
 use anyhow::{bail, Context, Result};
@@ -359,7 +360,7 @@ fn matching(text: &str, words: &str, first: usize) -> String {
         .map(|(i, l)| (first + i + 1, l, score(l)))
         .collect();
     let best = lines.iter().map(|l| l.2).max().unwrap_or(0);
-    let heads = find::headings(text, 0);
+    let heads = headings(text, 0);
     let mut out = String::new();
     let mut under = None;
     for (line, l, _) in lines.iter().filter(|l| best > 0 && l.2 == best) {
@@ -389,7 +390,7 @@ struct View {
 
 fn view(content: &str, page: &str, section: Option<&str>, words: Option<&str>) -> Result<View> {
     let body_at = content.len() - find::front_matter(content).1.len();
-    let heads = find::headings(content, body_at);
+    let heads = headings(content, body_at);
     let mut all = spans(&heads, content.len());
     // The first `# ` is the page's title; a later one is a part of the page like any heading.
     if heads.first().is_some_and(|h| h.level == 1) {
