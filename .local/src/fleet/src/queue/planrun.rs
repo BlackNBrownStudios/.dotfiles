@@ -488,15 +488,18 @@ impl<'a> Run<'a> {
         Ok(())
     }
 
+    /// The id of the board row the item `item` works, none for no item or one with no row.
+    pub(super) fn item_row_id(&self, item: &str) -> Option<String> {
+        let f = gate::find_item(&self.s.dir, item).ok()??;
+        let row = hold::item_row(&f.to_string_lossy());
+        let id = row.rsplit(':').next()?;
+        (!id.is_empty()).then(|| id.to_string())
+    }
+
     /// plan_row_key: the board row an item of this slug filed (kept for the later phases' gates).
     pub(super) fn row_key(&mut self, slug: &str, item: &str) {
-        let Ok(Some(f)) = gate::find_item(&self.s.dir, item) else {
-            return;
-        };
-        let row = hold::item_row(&f.to_string_lossy());
-        let id = row.rsplit(':').next().unwrap_or("");
-        if !id.is_empty() {
-            self.key.insert(slug.to_string(), id.to_string());
+        if let Some(id) = self.item_row_id(item) {
+            self.key.insert(slug.to_string(), id);
             self.item_key.insert(slug.to_string());
         }
     }
@@ -938,7 +941,10 @@ impl<'a> Run<'a> {
         self.drop_lost()?;
         self.narrow_rows()?;
         self.landed()?;
-        self.queue()?;
+        // An add that stops part way has filed the phases before it: their lines name their rows too.
+        let queued = self.queue();
+        self.stamp();
+        queued?;
         self.start()
     }
 }
