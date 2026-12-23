@@ -24,6 +24,8 @@ fn vault(name: &str) -> PathBuf {
         ("knowledge/core/ops/ci.md", page("CI", "the merge gate budget")),
         ("knowledge/core/ops/index.md", page("ops", "[[knowledge/core/ops/ci]]")),
         ("knowledge/projects/demo/index.md", page("demo", "a game")),
+        ("knowledge/projects/demo/agent/tools.md", page("tools", "zebra tooling")),
+        ("knowledge/_log/2026/12/2026-12-01.md", page("log", "zebra tooling")),
     ] {
         let p = root.join("notes").join(rel);
         fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -71,7 +73,7 @@ fn list_counts_the_domains_and_names_one_domains_pages() {
     let root = vault("list");
     assert_eq!(
         ok(&root, &["list"]),
-        "core/ops\t2\thow we ship\nprojects/demo\t1\tthe demo\n"
+        "core/ops\t2\thow we ship\nprojects/demo\t2\tthe demo\n"
     );
     let pages = ok(&root, &["list", "ops"]);
     assert_eq!(
@@ -96,6 +98,9 @@ fn search_answers_with_compiled_pages_only() {
         "the ref and the README stay out: {out}"
     );
     assert!(out.starts_with("core/ops/ci\t"), "{out}");
+    let out = ok(&root, &["search", "zebra", "tooling"]);
+    assert_eq!(out.lines().count(), 1, "the diary stays out: {out}");
+    assert!(out.starts_with("projects/demo/agent/tools\t"), "{out}");
     let json = ok(&root, &["search", "merge", "gate", "--json"]);
     let v: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(v[0]["name"], "core/ops/ci");

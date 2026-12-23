@@ -120,18 +120,24 @@ pub fn parse_query(q: &str) -> Query {
         out.joins.push((pair[0].clone(), joined.clone()));
         out.joins.push((pair[1].clone(), joined));
     }
-    let content: Vec<String> = out
-        .words
+    out.words = content_words(out.words);
+    let mut seen = HashSet::new();
+    out.words.retain(|w| seen.insert(w.clone()));
+    out
+}
+
+/// `words` without the stopwords, or as they are when nothing else is left.
+pub(crate) fn content_words(words: Vec<String>) -> Vec<String> {
+    let content: Vec<String> = words
         .iter()
         .filter(|w| !STOPWORDS.contains(&w.as_str()))
         .cloned()
         .collect();
-    if !content.is_empty() {
-        out.words = content;
+    if content.is_empty() {
+        words
+    } else {
+        content
     }
-    let mut seen = HashSet::new();
-    out.words.retain(|w| seen.insert(w.clone()));
-    out
 }
 
 /// Call `f` with each token of `text`: a lowercase alphanumeric run of length 2+ (or any
@@ -278,15 +284,31 @@ pub(crate) struct Heading {
     pub at: usize,
 }
 
+/// The code fence a line opens: its marker and run length. A backtick line with more backticks
+/// after the run is inline code, not a fence.
+fn fence_open(line: &str) -> Option<(char, usize)> {
+    let c = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let run = line.chars().take_while(|x| *x == c).count();
+    (run >= 3 && !(c == '`' && line[run..].contains('`'))).then_some((c, run))
+}
+
+/// Whether `line` closes the fence `(c, run)` opened: the same marker, as long or longer, alone.
+fn fence_closes(line: &str, (c, run): (char, usize)) -> bool {
+    let rest = line.trim_end().trim_start_matches(c);
+    rest.is_empty() && line.trim_end().len() >= run
+}
+
 /// The headings of a page at or after byte `body_at`, outside code fences.
 pub(crate) fn headings(content: &str, body_at: usize) -> Vec<Heading> {
     let mut out = Vec::new();
-    let (mut at, mut fence) = (0usize, false);
+    let (mut at, mut fence) = (0usize, None);
     for (i, line) in content.split_inclusive('\n').enumerate() {
         let t = line.trim_start();
-        if t.starts_with("```") || t.starts_with("~~~") {
-            fence = !fence;
-        } else if !fence && at >= body_at {
+        if let Some(open) = fence {
+            fence = Some(open).filter(|o| !fence_closes(t, *o));
+        } else if let Some(open) = fence_open(t) {
+            fence = Some(open);
+        } else if at >= body_at {
             let level = line.bytes().take_while(|b| *b == b'#').count();
             if (1..=6).contains(&level) && line[level..].starts_with(' ') {
                 out.push(Heading {
@@ -430,8 +452,9 @@ fn parse_docs(path: &Path, content: &str, roots: &Roots) -> Vec<Doc> {
         .collect()
 }
 
-/// Every `.md` under the search dirs, minus [`SKIP_DIRS`] and hidden dirs, each read once.
-pub(crate) fn files(dirs: &[PathBuf]) -> Vec<PathBuf> {
+/// Every `.md` under the search dirs, minus [`SKIP_DIRS`] and hidden dirs, each read once. Under
+/// `knowledge` only the diary is skipped: there `agent` and `versions` are topics like any other.
+pub(crate) fn files(dirs: &[PathBuf], knowledge: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for d in dirs {
         let mut found = Vec::new();
@@ -439,10 +462,11 @@ pub(crate) fn files(dirs: &[PathBuf]) -> Vec<PathBuf> {
         // Only the part below the search dir counts: a root that itself sits under a dir
         // named `agent` or `versions` must not lose every note.
         found.retain(|p| {
+            let compiled = p.starts_with(knowledge);
             !p.strip_prefix(d).unwrap_or(p).components().any(|c| {
                 c.as_os_str()
                     .to_str()
-                    .is_some_and(|s| SKIP_DIRS.contains(&s))
+                    .is_some_and(|s| SKIP_DIRS.contains(&s) && (!compiled || s == "_log"))
             })
         });
         out.append(&mut found);
@@ -474,7 +498,7 @@ impl Roots {
 /// next file from a shared counter, so one thread never gets every big file.
 fn load(dirs: &[PathBuf], roots: &Roots) -> Vec<Doc> {
     use std::sync::atomic::{AtomicUsize, Ordering};
-    let paths = files(dirs);
+    let paths = files(dirs, &roots.knowledge);
     let next = AtomicUsize::new(0);
     let n = std::thread::available_parallelism()
         .map_or(4, |n| n.get())
@@ -1045,6 +1069,20 @@ pub fn run_eval(p: &Profile, file: &Path) -> Result<()> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_fence_ends_at_its_own_marker_and_inline_code_opens_none() {
+        let names = |s: &str| {
+            headings(s, 0)
+                .into_iter()
+                .map(|h| h.text)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names("```cmd``` runs it\n## A\n"), ["A"]);
+        assert_eq!(names("````md\n```\n## in\n```\n````\n## A\n"), ["A"]);
+        assert_eq!(names("~~~\n```\n## in\n~~~\n## A\n"), ["A"]);
+        assert_eq!(names("```sh\n# in\n```\n## A\n"), ["A"]);
+    }
+
     fn doc(rel: &str, content: &str) -> Doc {
         let roots = Roots {
             vault: PathBuf::from("/v"),
@@ -1296,7 +1334,7 @@ mod tests {
         fs::create_dir_all(root.join("_log")).unwrap();
         fs::write(root.join("keep.md"), "# Keep\n").unwrap();
         fs::write(root.join("_log/drop.md"), "# Drop\n").unwrap();
-        let got = files(std::slice::from_ref(&root));
+        let got = files(std::slice::from_ref(&root), &root.join("knowledge"));
         fs::remove_dir_all(&d).unwrap();
         assert_eq!(got, vec![root.join("keep.md")]);
     }

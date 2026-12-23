@@ -49,7 +49,7 @@ pub enum Cmd {
     Show {
         /// A page as `list` and `search` name it (`core/ops/ci`), a `[[link]]` or a path
         page: String,
-        /// Only this section, by its heading or a part of it
+        /// Only this section, by its heading, a part of it, or its line (`L45`)
         #[arg(long)]
         section: Option<String>,
         /// Only the lines that hold the most of these words
@@ -82,7 +82,7 @@ struct Page {
 /// Every page, by name. The files directly in `knowledge/` (the README, the schema) are about the
 /// base, not pages of it.
 fn pages(p: &Profile) -> Vec<Page> {
-    find::files(std::slice::from_ref(&p.knowledge))
+    find::files(std::slice::from_ref(&p.knowledge), &p.knowledge)
         .into_iter()
         .filter_map(|path| {
             let name = page_name(p, &path)?;
@@ -299,16 +299,18 @@ fn spans(heads: &[Heading], len: usize) -> Vec<Section<'_>> {
         .collect()
 }
 
-/// The section `want` names: its whole heading first, else the one heading that holds it.
+/// The section `want` names: its whole heading, else its line (`L45`, for a heading a page repeats),
+/// else the one heading that holds it.
 fn pick<'a, 'b>(all: &'b [Section<'a>], want: &str, page: &str) -> Result<&'b Section<'a>> {
     let want = want.trim_start_matches('#').trim().to_lowercase();
-    if let Some(s) = all.iter().find(|s| s.head.text.to_lowercase() == want) {
-        return Ok(s);
+    let by = |f: &dyn Fn(&Section) -> bool| all.iter().filter(|s| f(s)).collect::<Vec<_>>();
+    let mut held = by(&|s| s.head.text.to_lowercase() == want);
+    if held.is_empty() {
+        held = by(&|s| format!("l{}", s.head.line + 1) == want);
     }
-    let held: Vec<&Section> = all
-        .iter()
-        .filter(|s| s.head.text.to_lowercase().contains(&want))
-        .collect();
+    if held.is_empty() {
+        held = by(&|s| s.head.text.to_lowercase().contains(&want));
+    }
     match held[..] {
         [one] => Ok(one),
         [] => bail!(
@@ -316,14 +318,14 @@ fn pick<'a, 'b>(all: &'b [Section<'a>], want: &str, page: &str) -> Result<&'b Se
             titles(all.iter())
         ),
         _ => bail!(
-            "'{want}' names several sections of {page}: {}",
+            "'{want}' names several sections of {page}, so ask by line: {}",
             titles(held.into_iter())
         ),
     }
 }
 
 fn titles<'a, 'b: 'a>(s: impl Iterator<Item = &'a Section<'b>>) -> String {
-    s.map(|s| format!("\"{}\"", s.head.text))
+    s.map(|s| format!("\"{}\" (L{})", s.head.text, s.head.line + 1))
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -344,7 +346,9 @@ fn cut(text: &str) -> &str {
 /// The lines of `text` that hold the most of `words`, each `L<line>: <text>` under its heading.
 /// `first` is the file line `text` starts on, less one.
 fn matching(text: &str, words: &str, first: usize) -> String {
-    let want: HashSet<String> = find::tokenize(words).into_iter().collect();
+    let want: HashSet<String> = find::content_words(find::tokenize(words))
+        .into_iter()
+        .collect();
     let score = |l: &str| {
         let got: HashSet<String> = find::tokenize(l).into_iter().collect();
         want.intersection(&got).count()
@@ -377,19 +381,22 @@ struct View {
     /// The bytes the ask covers, of which `text` may be a part.
     bytes: usize,
     whole: bool,
+    /// The bytes before the first of `sections` that did not fit in `text`.
+    left: usize,
     /// Heading, level, file line and size of each section to ask for next.
     sections: Vec<(String, usize, usize, usize)>,
 }
 
 fn view(content: &str, page: &str, section: Option<&str>, words: Option<&str>) -> Result<View> {
     let body_at = content.len() - find::front_matter(content).1.len();
-    let heads: Vec<Heading> = find::headings(content, body_at)
-        .into_iter()
-        .filter(|h| h.level > 1)
-        .collect();
-    let all = spans(&heads, content.len());
+    let heads = find::headings(content, body_at);
+    let mut all = spans(&heads, content.len());
+    // The first `# ` is the page's title; a later one is a part of the page like any heading.
+    if heads.first().is_some_and(|h| h.level == 1) {
+        all.remove(0);
+    }
     let picked = section.map(|s| pick(&all, s, page)).transpose()?;
-    let (from, to, level) = picked.map_or((body_at, content.len(), 1), |s| {
+    let (from, to, level) = picked.map_or((body_at, content.len(), 0), |s| {
         (s.head.at, s.end, s.head.level)
     });
     let text = &content[from..to];
@@ -399,11 +406,12 @@ fn view(content: &str, page: &str, section: Option<&str>, words: Option<&str>) -
             bail!("no line of {page} has any of '{words}'");
         }
         let text = cut(&found).to_string();
-        let whole = text.len() == found.len();
+        let left = found.len() - text.len();
         return Ok(View {
             text,
             bytes: found.len(),
-            whole,
+            whole: left == 0,
+            left,
             sections: Vec::new(),
         });
     }
@@ -413,6 +421,7 @@ fn view(content: &str, page: &str, section: Option<&str>, words: Option<&str>) -
             text: text.to_string(),
             bytes,
             whole: true,
+            left: 0,
             sections: Vec::new(),
         });
     }
@@ -422,8 +431,10 @@ fn view(content: &str, page: &str, section: Option<&str>, words: Option<&str>) -
         .collect();
     // The text before the first heading below is the ask's own; it is often the point of it.
     let own = inner.first().map_or(text, |s| &content[from..s.head.at]);
+    let text = cut(own).to_string();
     Ok(View {
-        text: cut(own).to_string(),
+        left: own.len() - text.len(),
+        text,
         bytes,
         whole: false,
         sections: inner
@@ -462,7 +473,7 @@ fn show(
             .collect();
         let out = json!({"name": page.name, "path": page.path, "title": m.title,
             "summary": m.summary, "updated": m.updated, "bytes": v.bytes, "whole": v.whole,
-            "text": v.text, "sections": sections});
+            "left": v.left, "text": v.text, "sections": sections});
         println!("{}", serde_json::to_string_pretty(&out)?);
         return Ok(());
     }
@@ -470,24 +481,36 @@ fn show(
     if v.whole {
         return Ok(());
     }
-    let size = kb(v.bytes);
-    if v.sections.is_empty() {
-        println!(
-            "\n[cut: {} of {size} shown. Narrow it with --match \"<words>\", or read {}]",
-            kb(v.text.len()),
-            page.path.display()
-        );
-        return Ok(());
-    }
-    println!(
-        "\n[{size}, too long to print whole. Ask for one part: \
-         kblab knowledge show {} --section \"<heading>\", or --match \"<words>\"]",
-        page.name
-    );
-    for (h, level, _, bytes) in &v.sections {
-        println!("{}{h}\t{}", "  ".repeat(level - 2), kb(*bytes));
-    }
+    print!("{}", rest(&v, &page));
     Ok(())
+}
+
+/// What a read that is not whole says after its text: how much was cut, and the parts to ask for.
+fn rest(v: &View, page: &Page) -> String {
+    let mut out = String::new();
+    if v.left > 0 {
+        out.push_str(&format!(
+            "\n[cut: {} of {} shown. Narrow it with --match \"<words>\", or read {}]\n",
+            kb(v.text.len()),
+            kb(v.text.len() + v.left),
+            page.path.display()
+        ));
+    }
+    if v.sections.is_empty() {
+        return out;
+    }
+    out.push_str(&format!(
+        "\n[{}, too long to print whole. Ask for one part: kblab knowledge show {} \
+         --section \"<heading>\" (or its L number), or --match \"<words>\"]\n",
+        kb(v.bytes),
+        page.name
+    ));
+    let top = v.sections.iter().map(|s| s.1).min().unwrap_or(0);
+    for (h, level, line, bytes) in &v.sections {
+        let indent = "  ".repeat(level - top);
+        out.push_str(&format!("{indent}{h}\tL{line}\t{}\n", kb(*bytes)));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -542,7 +565,7 @@ mod tests {
         let page = "# T\n\n## Red runs\n\na\n\n## Green runs\n\nb\n";
         let err = |s| view(page, "a/b", Some(s), None).err().unwrap().to_string();
         assert!(
-            err("runs").contains("\"Red runs\", \"Green runs\""),
+            err("runs").contains("\"Red runs\" (L3), \"Green runs\" (L7)"),
             "{}",
             err("runs")
         );
@@ -558,5 +581,51 @@ mod tests {
         let v = view(page, "a/b", Some("Other"), Some("budget")).unwrap();
         assert_eq!(v.text, "## Other\nL13: budget\n");
         assert!(view(page, "a/b", None, Some("zebra")).is_err());
+    }
+
+    #[test]
+    fn a_match_counts_no_stopwords() {
+        let page = "# T\n\nhow to add the key\nreap worktrees\n";
+        let v = view(page, "a/b", None, Some("how to reap the worktree")).unwrap();
+        assert_eq!(v.text, "# T\nL4: reap worktrees\n");
+    }
+
+    #[test]
+    fn a_heading_the_page_repeats_is_asked_for_by_its_line() {
+        let page = "# T\n\n## A\n\n### Why\n\none\n\n## B\n\n### Why\n\ntwo\n";
+        let err = view(page, "a/b", Some("Why"), None).err().unwrap();
+        assert!(
+            err.to_string().contains("\"Why\" (L5), \"Why\" (L11)"),
+            "{err}"
+        );
+        let v = view(page, "a/b", Some("L11"), None).unwrap();
+        assert_eq!(v.text, "### Why\n\ntwo\n");
+    }
+
+    #[test]
+    fn a_long_intro_before_a_heading_says_how_much_was_cut() {
+        let page = format!("# T\n\n## A\n\n{}\n### Detail\n\nend\n", long(1000));
+        let v = view(&page, "a/b", Some("A"), None).unwrap();
+        assert!(v.left > 0 && v.sections.len() == 1);
+        let at = Page {
+            name: "a/b".into(),
+            path: "/v/a/b.md".into(),
+        };
+        let said = rest(&v, &at);
+        assert!(said.contains("[cut: 16.0 KB of 21.5 KB shown"), "{said}");
+        assert!(said.contains("Detail\tL"), "{said}");
+    }
+
+    #[test]
+    fn a_later_top_heading_ends_a_section_and_is_one() {
+        let page = "# T\n\n## A\n\none\n\n# Part 2\n\ntwo\n\n## B\n\nthree\n";
+        let v = view(page, "a/b", Some("A"), None).unwrap();
+        assert_eq!(v.text, "## A\n\none\n\n");
+        let v = view(page, "a/b", Some("Part 2"), None).unwrap();
+        assert!(v.text.contains("two") && v.text.contains("three"));
+        let big = format!("{page}{}", long(1000));
+        let v = view(&big, "a/b", None, None).unwrap();
+        let heads: Vec<&str> = v.sections.iter().map(|s| s.0.as_str()).collect();
+        assert_eq!(heads, ["A", "Part 2", "B"]);
     }
 }
