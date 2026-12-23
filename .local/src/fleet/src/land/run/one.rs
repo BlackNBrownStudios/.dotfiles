@@ -1,0 +1,86 @@
+//! `store gate NAME`: one gate on its own, over a landing given as JSON on stdin. A test runs a gate through it against
+//! a real checkout, so nothing a gate decides is stubbed. It never merges and writes no `land-failed` event.
+
+use super::{args, place, Knobs};
+use crate::call::Call;
+use crate::json::{self, Value};
+use crate::land::gate::{ctx::Ctx, ledger, overlay, pin, quarantine, tree, Gate};
+
+/// The gates it runs, with the words each takes after its name.
+const GATES: &[(&str, usize)] = &[("dups", 0), ("ledger", 2), ("merge-method", 0), ("overlay", 0), ("pin", 0), ("quarantine", 0)];
+
+/// The landing fields of WANT over C.
+fn over(c: &mut Ctx, want: &Value) {
+    let set = |k: &str, to: &mut String| {
+        if let Some(v) = want.get(k) {
+            *to = v.text();
+        }
+    };
+    set("pr", &mut c.pr);
+    set("pr_ref", &mut c.pr_ref);
+    set("item", &mut c.item);
+    set("base", &mut c.base);
+    set("head", &mut c.head);
+    set("done_as", &mut c.done_as);
+    set("stowed", &mut c.stowed[0]);
+    set("stowed_private", &mut c.stowed[1]);
+    c.partial = want.at("partial") == &Value::Bool(true);
+    c.it = want.at("it").clone();
+    c.dry = true;
+}
+
+fn gate(c: &Ctx, words: &[String]) -> Gate {
+    match words[0].as_str() {
+        "dups" => tree::dups(c),
+        "merge-method" => tree::merge_method(c).map(|m| println!("method {m}")),
+        "overlay" => overlay::gate(c),
+        "pin" => pin::gate(c),
+        "quarantine" => quarantine::gate(c),
+        _ => {
+            match words[1].as_str() {
+                "listed" => ledger::listed(&words[2]),
+                _ => ledger::unlisted(&words[2]),
+            }
+            Ok(())
+        }
+    }
+}
+
+pub fn dispatch(call: &Call) -> Result<i32, String> {
+    let known = call.words.split_first().is_some_and(|(name, rest)| GATES.contains(&(name.as_str(), rest.len())));
+    if !known || call.words.get(1).is_some_and(|w| w != "listed" && w != "unlisted") {
+        return Err(format!("no gate {:?}", call.words.join(" ")));
+    }
+    let said = call.stdin_text()?;
+    let want = json::parse(&said).filter(|v| matches!(v, Value::Obj(_)));
+    let want = want.ok_or_else(|| format!("gate {}: the landing on stdin is no JSON object", call.words[0]))?;
+    let k = Knobs::new();
+    let mut c = args::places(&args::Args::default(), k.queue_tries, k.queue_poll)?;
+    over(&mut c, &want);
+    c.scratch = place::scratch().ok_or("no scratch dir")?;
+    let done = gate(&c, &call.words);
+    let _ = std::fs::remove_dir_all(&c.scratch);
+    Ok(done.map_or_else(|stop| c.stopped(stop), |()| 0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_landing_on_stdin_fills_the_fields_it_names_and_is_always_dry() {
+        let mut c = Ctx { base: "main".into(), ..Ctx::default() };
+        over(&mut c, &json::parse(r#"{"pr":"42","partial":true,"dry":false,"it":{"row":"a:b-1"},"stowed":"/s"}"#).unwrap());
+        assert_eq!((c.pr.as_str(), c.base.as_str(), c.stowed[0].as_str()), ("42", "main", "/s"));
+        assert!(c.partial && c.dry);
+        assert_eq!(c.of("row"), "a:b-1");
+    }
+
+    #[test]
+    fn a_gate_it_does_not_know_is_refused_not_passed() {
+        for words in [&["gate", "--", "bogus"][..], &["gate", "--", "pin", "x"], &["gate", "--", "ledger", "maybe", "k"], &["gate"]] {
+            let call = Call::parse(&crate::call::strs(words), &[]).unwrap();
+            assert!(dispatch(&call).is_err(), "{words:?}");
+        }
+    }
+}

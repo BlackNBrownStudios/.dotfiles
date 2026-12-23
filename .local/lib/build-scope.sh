@@ -7,7 +7,9 @@
 # Why: a build in the caller's session scope shares the slice's MemoryMax with every session, and the
 # kernel kills by score, not by who filled it: agent-web's rustc at 2.8 GB and 1.9 GB filled ctl-hel1's
 # 6 GB user@1000 and the kernel killed hub (2026-12-17 21:15, hc-2246, ar-10035).
-# Sourcing it has no side effects; bash only (BUILD_ARGV and IDLE_ARGV are arrays).
+# Sourcing it has no side effects; bash only (BUILD_ARGV and IDLE_ARGV are arrays). Run as a program, `bash build-scope.sh
+# <wait secs|''> <secs|''> <cmd...>`, it is build_run for a caller that is not bash (agent-land's overlay gate, fleet
+# src/land/gate/overlay.rs), and a build that never started (rc 75, 76) says why on stdout.
 
 # What one parallel job of a build holds at its peak, which caps the jobs by the build's memory budget
 # (build_mem_mb). measured: agent-web's rustc held 2.8 GB RSS at the 2026-12-17 21:15 OOM on ctl-hel1 (hc-2246).
@@ -245,3 +247,10 @@ idle_argv() {
   if command -v ionice >/dev/null 2>&1; then set -- ionice -c3 -t "$@"; fi
   IDLE_ARGV=(nice -n 19 "$@")
 }
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  build_run "$@"
+  rc=$?
+  case $rc in 75 | 76) echo "$(build_slot_why "$rc") past ${1:-$BUILD_ROOM_SECS}s" ;; esac
+  exit "$rc"
+fi

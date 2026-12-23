@@ -115,3 +115,18 @@ EOS
   run so_pr_files o/game 12 "$BATS_TEST_TMPDIR"
   assert_output 'fj pr-files git.example.test/o/game 12'
 }
+
+@test "forge-pr ci: a rollup read by pr-ci.sh, with the checks that are red; an unreadable one fails" {
+  local pr="$REPO_ROOT/.local/bin/forge-pr" job=https://github.com/o/r/actions/runs/5/job
+  run "$pr" ci <<<'{"statusCheckRollup": []}'
+  assert_success
+  assert_output '{"ci":"NONE","red":"-","reds":[]}'
+  run "$pr" ci <<<"{\"statusCheckRollup\": [
+    {\"name\": \"lint\", \"workflowName\": \"w\", \"status\": \"COMPLETED\", \"conclusion\": \"SUCCESS\", \"detailsUrl\": \"$job/1\"},
+    {\"name\": \"unit\", \"workflowName\": \"w\", \"status\": \"COMPLETED\", \"conclusion\": \"FAILURE\", \"detailsUrl\": \"$job/2\"}]}"
+  assert_success
+  run jq -r '"\(.ci) \(.red) \([.reds[].name] | join(","))"' <<<"$output"
+  assert_output 'FAIL 2 unit'
+  run "$pr" ci <<<'not json'
+  assert_failure
+}

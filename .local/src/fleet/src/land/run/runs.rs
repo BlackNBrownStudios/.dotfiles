@@ -4,7 +4,7 @@
 use super::{since, Gate, Land};
 use crate::clock::{epoch_of, now_f64};
 use crate::json::{self, Value};
-use crate::land::gate::ctx::{cut, git, word};
+use crate::land::gate::ctx::{git, word};
 use crate::land::gate::fail;
 use crate::land::plumb::{lastline, net_error};
 

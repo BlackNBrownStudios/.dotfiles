@@ -23,6 +23,7 @@
 //! - agent-land `--outage`, its gate, worker run and record (outage-*): `outage`, whose doc lists each.
 //! - The PR body reads of the steps after the merge (body-*, step-is-cmd): `body`, whose doc lists each.
 //! - The human's yes on a protected file (protected-gate): `protected`.
+//! - `gate -- NAME [WORD...]`: one gate on its own over a landing on stdin, for the tests: `run::one`.
 
 use super::body;
 use super::checks;
@@ -132,6 +133,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
             Ok(0)
         }
         "head-worktree" => head_worktree(c),
+        "gate" => super::run::one::dispatch(c),
         op => Err(format!("no op {op}")),
     }
 }

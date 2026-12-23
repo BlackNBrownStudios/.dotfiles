@@ -12,6 +12,7 @@
 #   branch-prs <checkout> <branch>         so_branch_prs: the PRs whose head is <branch>, a JSON array
 #   fetch <dir> <secs> [args...]           repo_fetch: one git fetch in its turn, on a failure its cause on stdout
 #   repo-remote <checkout> <owner/repo>    so_repo_remote: the remote of <checkout> that is that repo, exit 1 for none
+#   ci                                     pr-ci.sh's reading of a statusCheckRollup on stdin: {ci, red, reds}, reds the red checks
 #   creds <command> [args...]              host_creds: one git command over this host's credentials
 # PROJECT_NAME_LIB names another project-name.sh (a test's).
 set -uo pipefail
@@ -21,7 +22,13 @@ HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 # shellcheck source=../lib/forge-pr.sh
 . "$HERE/../lib/forge-pr.sh"
 
-usage() { echo "usage: forge-pr dir <ref> [<project>] | view <ref> <checkout> <fields> <jq> | ref-forge <ref> <checkout> | files <owner/repo> <N> [checkout] [remote] | gh-files <owner/repo> <N> <checkout> <remote> | branch-prs <checkout> <branch> | fetch <dir> <secs> [args...] | repo-remote <checkout> <owner/repo> | creds <command> [args...]" >&2; exit 2; }
+usage() { echo "usage: forge-pr dir <ref> [<project>] | view <ref> <checkout> <fields> <jq> | ref-forge <ref> <checkout> | files <owner/repo> <N> [checkout] [remote] | gh-files <owner/repo> <N> <checkout> <remote> | branch-prs <checkout> <branch> | fetch <dir> <secs> [args...] | repo-remote <checkout> <owner/repo> | ci | creds <command> [args...]" >&2; exit 2; }
+# ci: CI_JQ (pr-ci.sh) over the rollup on stdin, {"statusCheckRollup": [...]}, as {ci, red, reds}.
+ci() {
+  # shellcheck source=../lib/pr-ci.sh
+  . "$HERE/../lib/pr-ci.sh"
+  jq -c "$CI_JQ"' {ci: ci, red: red, reds: [checks[] | select((.conclusion // .state // "") | test(red_re))]}'
+}
 verb=${1:-}
 shift || usage
 case $verb:$# in
@@ -35,6 +42,7 @@ case $verb:$# in
   fetch:0 | fetch:1) usage ;;
   fetch:*) repo_fetch "$@" ;;
   repo-remote:2) so_repo_remote "$@" ;;
+  ci:0) ci ;;
   creds:0) usage ;;
   creds:*) host_creds "$@" ;;
   *) usage ;;
