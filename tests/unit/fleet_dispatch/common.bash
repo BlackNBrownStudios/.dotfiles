@@ -200,6 +200,8 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   # The prefix every launch line starts with (claude_launch_env, tested in claude_telemetry.bats).
   LAUNCH_ENV=$(bash -c '. "$HOME/.config/shared-hooks/claude-telemetry.sh" && claude_launch_env' 2>/dev/null)
   source_untraced "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch"
+  # A sandboxed launch line runs claude under the built agent-core, named by its real path.
+  AGENT_CORE=$(readlink -f "$REPO_ROOT/.local/bin/agent-core")
 }
 
 # The verbs and reads that are native (fleet src/dispatch: stats.rs, covered.rs, locks.rs), by the name a case calls: each
@@ -1140,7 +1142,6 @@ sandbox_ready() {
   project game beta "$SANDBOX/repos/game"
   git init -q "$SANDBOX/repos/game"
   export AGENTCTL_SANDBOX_DIR="$SANDBOX/sbx"
-  SANDBOX_DIR=$AGENTCTL_SANDBOX_DIR   # lib/sandbox.sh read it when this file was sourced
   mkdir -p "$AGENTCTL_SANDBOX_DIR"
   cat > "$AGENTCTL_SANDBOX_DIR/lane.json" <<'JSON'
 {"sandbox": {"enabled": false, "failIfUnavailable": false, "allowUnsandboxedCommands": true,
@@ -1161,7 +1162,7 @@ harness_sandboxed() {
   printf '%s\n' '{"sandbox": {"filesystem": {"denyRead": ["~/", "/tmp"], "allowWrite": []}, "network": {"allowedDomains": ["gw.test"]}}}' \
     > "$AGENTCTL_SANDBOX_DIR/pub.json"
   stub srt 'exit 0'
-  stub opencode 'exit 0'   # harness_ready_why wants it on PATH; the pane, never the start, runs it
+  stub opencode 'exit 0'   # harness-ready wants it on PATH; the pane, never the start, runs it
   harness_set --arg h "$1" '.harnesses[$h].sandbox = "pub"'
   touch "$(jq -r --arg h "$1" '.harnesses[$h].config' "$DISPATCH_HARNESSES")"
 }

@@ -4,23 +4,23 @@
 //! process (process_run_live). The close itself is agent-queue's close-merged (queue/closerows.rs).
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table), the item on stdin where one is read:
-//! close-row SLUG [open]          close the item's started (with `open`, also unstarted) row on merge proof; what it did, exit 3 for a row it cannot close (settle.sh row_close)
-//! settle-row SLUG                un-start or drop the row of an item that ended failed or cancelled; as close-row (settle.sh row_close)
+//! close-row SLUG [open]          close the item's started (with `open`, also unstarted) row on merge proof; what it did (settle.sh close_row)
+//! settle-row SLUG                un-start or drop the row of an item that ended failed or cancelled; as close-row (settle.sh settle_row)
 //! done-rows                      today's and yesterday's items that ended not ok and whose row is still started, a slug a line (settle.sh reap_done_rows)
 //! item-pr-state --fields F --filter JQ SLUG   the PR_STATE line of the item's PR; exit 1 unread, 3 no such PR (settle.sh item_pr_state)
 //! run-liveness --harnesses F --run-types F AGENT   panel, process or none (settle.sh run_liveness)
 //! process-run-live --harnesses F --run-types F --proc D SLUG AGENT   exit 0 while the item's run holds a process, or none can be told; 1 for no live one (settle.sh process_run_live)
 //!
-//! A row neither can settle is exit 3 with two lines, the reason to log and the title to ask the
-//! human with: reap_stuck, which times and files that ask, is bash until P230.
+//! A row neither can settle is one line for settle.sh `settled` (`tell`): reap_stuck, which times and
+//! files the ask about it, is bash until P230.
 
 use super::ladder::harness_launcher;
 use super::op::{item, lines, text_out, verdict, Ops};
 use super::sys::{self, TOOL};
 use super::{canary, candidates, key_text, verbs};
 use crate::ask::sys::{run, Opt, Ran};
-use crate::call::{emit, need, say, Call};
-use crate::clock;
+use crate::call::{need, say, Call};
+use crate::clock::{self, day_of, today_num};
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::queue::itemevent::chain_event;
@@ -29,17 +29,17 @@ use agent_core::merge_proof;
 use std::collections::HashMap;
 use std::path::Path;
 
-const EX_STUCK: i32 = 3; // mechanism: the exit row_close reads as reap_stuck's two lines
-
 pub(crate) const OPS: &Ops = &[
     ("close-row", &[], 2, |c| {
         let slug = c.word(0, "the item's slug")?;
         let open = c.words.get(1).is_some_and(|w| w == "open");
-        Ok(shown(close_row(slug, &item(c)?, open)))
+        let it = item(c)?;
+        Ok(tell(slug, &it, close_row(slug, &it, open)))
     }),
     ("settle-row", &[], 1, |c| {
         let slug = c.word(0, "the item's slug")?;
-        Ok(shown(settle_row(slug, &item(c)?)))
+        let it = item(c)?;
+        Ok(tell(slug, &it, settle_row(slug, &it)))
     }),
     ("done-rows", &[], 0, |_| lines(done_rows())),
     ("item-pr-state", &["--fields", "--filter"], 1, |c| {
@@ -87,7 +87,7 @@ fn watched(c: &Call, agent: &str) -> Result<(RunTypes, String), String> {
 
 /// What a closer did with the row.
 #[derive(Debug, PartialEq)]
-enum Did {
+pub(super) enum Did {
     /// Left alone: not this item's to settle, or a later pass's.
     Nothing,
     Said(String),
@@ -98,14 +98,18 @@ enum Did {
     },
 }
 
-fn shown(did: Did) -> i32 {
+/// Print what a closer did, exit 0. A stuck row is `\x1f<slug>\x1f<reason>\x1f<title>\x1f<item>`, which
+/// settle.sh `settled` takes out of the output and hands to reap_stuck.
+pub(super) fn tell(slug: &str, it: &Value, did: Did) -> i32 {
     match did {
         Did::Nothing => 0,
         Did::Said(text) => text_out(&text),
-        Did::Stuck { reason, title } => {
-            emit(format!("{}\n{}", one_line(&reason), one_line(&title)));
-            EX_STUCK
-        }
+        Did::Stuck { reason, title } => text_out(&format!(
+            "\u{1f}{slug}\u{1f}{}\u{1f}{}\u{1f}{}",
+            one_line(&reason),
+            one_line(&title),
+            it.to_json()
+        )),
     }
 }
 
@@ -113,12 +117,20 @@ fn one_line(s: &str) -> String {
     s.replace('\n', " ")
 }
 
+/// The lane an item's row is on.
+pub(super) fn lane_of(it: &Value) -> String {
+    match key_text(it, "owner") {
+        o if o.is_empty() => "agent".into(),
+        o => o,
+    }
+}
+
 /// The board row an item names (item_board_row): `row` is `<project>:<key>`.
-struct BoardRow {
-    profile: String,
-    project: String,
-    lane: String,
-    key: String,
+pub(super) struct BoardRow {
+    pub(super) profile: String,
+    pub(super) project: String,
+    pub(super) lane: String,
+    pub(super) key: String,
 }
 
 impl BoardRow {
@@ -128,14 +140,10 @@ impl BoardRow {
             return None;
         }
         let (project, key) = row.split_once(':').unwrap_or((&row, ""));
-        let lane = match key_text(it, "owner") {
-            o if o.is_empty() => "agent".to_string(),
-            o => o,
-        };
         Some(BoardRow {
             profile: key_text(it, "profile"),
             project: project.to_string(),
-            lane,
+            lane: lane_of(it),
             key: key.to_string(),
         })
     }
@@ -159,15 +167,17 @@ impl BoardRow {
     }
 
     /// row_line: the row as its board holds it, empty when the board does not.
-    fn line(&self) -> String {
+    pub(super) fn line(&self) -> String {
         keyed(&self.board())
             .find(|(key, _)| *key == self.key)
             .map(|(_, row)| row.to_string())
             .unwrap_or_default()
     }
 
-    fn event(&self, text: &str, slug: &str, more: &[(&str, &str)]) {
+    /// Record that the row settled; `slug` is empty when no item did it.
+    pub(super) fn event(&self, text: &str, slug: &str, more: &[(&str, &str)]) {
         let mut flags = vec![("--item", slug), ("--id", self.key.as_str())];
+        flags.retain(|(_, v)| !v.is_empty());
         flags.extend_from_slice(more);
         flags.push(("--by", TOOL));
         chain_event("land", "settled", &self.project, text, &flags);
@@ -178,7 +188,7 @@ fn keyed(board: &str) -> impl Iterator<Item = (&str, &str)> {
     board.lines().map(|l| l.split_once('\t').unwrap_or((l, "")))
 }
 
-fn started(line: &str) -> bool {
+pub(super) fn started(line: &str) -> bool {
     line.starts_with("- [/]")
 }
 
@@ -198,7 +208,7 @@ fn first_word(it: &Value, key: &str) -> String {
 /// agent-land closed it, or closed the item before its PR merged (land_orphan). Closed only on the
 /// merge proof of the item's `merged:` commit in the checkout of the repo its PR names; with no
 /// proof the row is left as it is and the reason handed to reap_stuck, so a false close never happens.
-fn close_row(slug: &str, it: &Value, open: bool) -> Did {
+pub(super) fn close_row(slug: &str, it: &Value, open: bool) -> Did {
     if verbs::held("land") {
         return Did::Nothing;
     }
@@ -264,30 +274,42 @@ fn another_works(slug: &str, it: &Value, key: &str) -> bool {
 
 /// The commit the row closes on: the first of `merged:`. One that is no commit (fix-ci-ghw's held its
 /// PR ref, 2026-11-13) is re-read from the forge for an item with one PR, so the lists stay in step,
-/// and recorded when the slug still names this record (own_record).
+/// and recorded (record_merged).
 fn merged_commit(slug: &str, it: &Value) -> String {
     let oid = first_word(it, "merged");
     let hex = |s: &str| s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
     if oid.is_empty() || hex(&oid) || key_text(it, "pr").split(' ').count() != 1 {
         return oid;
     }
+    match merge_state(slug, it) {
+        Ok((state, read))
+            if state == "MERGED" && !read.is_empty() && record_merged(slug, it, &read) =>
+        {
+            read
+        }
+        _ => oid,
+    }
+}
+
+/// The item's PR as its forge reads it: its state and its merge commit (several PRs' space-joined, as
+/// `merged:` holds them), empty when it has none; the exit of item_pr_state when it was not read.
+pub(super) fn merge_state(slug: &str, it: &Value) -> Result<(String, String), i32> {
     let ask = PrAsk {
         fields: "state,mergeCommit",
         filter: r#"[.state, (.mergeCommit.oid // "-")] | join(" ")"#,
     };
-    let Ok(line) = item_pr_state(slug, it, &ask) else {
-        return oid;
-    };
+    let line = item_pr_state(slug, it, &ask)?;
     let mut words = line.split_whitespace();
-    let (state, read) = (words.next(), words.next().unwrap_or("-"));
-    if state != Some("MERGED") || read == "-" {
-        return oid;
-    }
+    let state = words.next().unwrap_or("").to_string();
+    let oid = words.next().filter(|o| *o != "-").unwrap_or("");
+    Ok((state, oid.replace(',', " ")))
+}
+
+/// Record the item's merge commit, false when the queue refused it. agent-queue reads and writes a
+/// reused slug's newest item, so a slug that names another record now is left alone.
+pub(super) fn record_merged(slug: &str, it: &Value, oid: &str) -> bool {
     let own = sys::show(slug).is_some_and(|q| key_text(&q, "file") == key_text(it, "file"));
-    if own && sys::queue_quiet(sys::queue(&["set", slug, &format!("merged={read}")])) != 0 {
-        return oid;
-    }
-    read.to_string()
+    !own || sys::queue_quiet(sys::queue(&["set", slug, &format!("merged={oid}")])) == 0
 }
 
 /// The merge proof of `oid`, on the remote the checkout lands on as agent-land proves it
@@ -388,7 +410,7 @@ fn refusal(rc: i32, said: &str) -> String {
 /// usage limit, a provider fault, a refusal, a cut) records nothing, and neither does a `returned`
 /// one whose row carries the gate the return put on it. Idempotent: a row no longer started is left
 /// alone, and so is one a newer item names.
-fn settle_row(slug: &str, it: &Value) -> Did {
+pub(super) fn settle_row(slug: &str, it: &Value) -> Did {
     if verbs::held("land") {
         return Did::Nothing;
     }
@@ -436,7 +458,7 @@ fn counts_against_row(end: &str, line: &str) -> bool {
 }
 
 /// The `failed` verdict the judge reads for the row.
-fn record_failed(row: &BoardRow, reason: &str) {
+pub(super) fn record_failed(row: &BoardRow, reason: &str) {
     let s = |v: &str| Value::Str(v.to_string());
     let verdict = Value::obj(vec![
         ("project", s(&row.project)),
@@ -453,7 +475,7 @@ fn record_failed(row: &BoardRow, reason: &str) {
 }
 
 /// `notes [--profile P] ptask <project> [--owner agent] <words>`.
-fn notes(row: &BoardRow, words: &[&str], opt: &Opt) -> Ran {
+pub(super) fn notes(row: &BoardRow, words: &[&str], opt: &Opt) -> Ran {
     let mut w = vec!["notes"];
     if !row.profile.is_empty() {
         w.extend(["--profile", &row.profile]);
@@ -524,8 +546,8 @@ fn drop_cancelled(it: &Value, row: &BoardRow) -> Option<Did> {
 fn newer_item_holds(it: &Value) -> bool {
     let fin = key_text(it, "finished");
     let since = match fin.get(..10).and_then(clock::day_num) {
-        Some(d) => day(d - 1),
-        None => day(today() - 2),
+        Some(d) => day_of(d - 1),
+        None => day_of(today_num() - 2),
     };
     let active = sys::queue_read(&["list", "--json"]).out;
     let done = sys::queue_read(&["list", "--json", "--state", "done", "--since", &since]).out;
@@ -548,15 +570,6 @@ fn holds_after(other: &Value, it: &Value, fin: &str) -> bool {
         || drops_row(other) && theirs.as_str() >= fin
 }
 
-/// Today's local date as a day number, and a day number's date.
-fn today() -> i64 {
-    clock::day_num(&clock::local_day(clock::now())).unwrap_or_default()
-}
-
-fn day(n: i64) -> String {
-    clock::utc_z(n * 86400)[..10].to_string()
-}
-
 /// The items reap_done_rows settles: cancelled or failed with no session of its own (cancelled while
 /// queued, say). Each board is read once: one settle_row per done item, each a queue read and a
 /// whole-board read, took reap rows from 5 s to 101 s on 2026-12-08 (ar-8430). A board that reads empty
@@ -564,7 +577,7 @@ fn day(n: i64) -> String {
 fn done_rows() -> Vec<String> {
     let mut boards: HashMap<(String, String, String), Vec<String>> = HashMap::new();
     let mut out = vec![];
-    for d in [day(today()), day(today() - 1)] {
+    for d in [today_num(), today_num() - 1].map(day_of) {
         let done = sys::queue_read(&["list", "--json", "--state", "done", "--date", &d]).out;
         for it in json::values(&done) {
             if key_text(&it, "status") == "ok" {
@@ -830,6 +843,9 @@ mod tests {
 
     #[test]
     fn a_day_steps_back_over_a_month() {
-        assert_eq!(day(clock::day_num("2026-12-01").unwrap() - 1), "2026-11-30");
+        assert_eq!(
+            day_of(clock::day_num("2026-12-01").unwrap() - 1),
+            "2026-11-30"
+        );
     }
 }

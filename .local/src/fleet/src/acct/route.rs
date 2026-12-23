@@ -4,9 +4,9 @@
 //! curl with the key on stdin, Prometheus through `agent_core::prom`, another host through the
 //! `fleet-host-run` program, and the verdict caches under `--cache`.
 
-use super::accounts::env_set;
 use super::token::run_with_stdin;
 use crate::clock;
+use crate::env_set;
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::queue;

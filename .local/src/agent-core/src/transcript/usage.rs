@@ -138,7 +138,7 @@ pub fn context_window(model: &str) -> Option<u64> {
 
 /// What a session used, counted from its transcript: each skill it called and each model that
 /// answered, by name. A live session has no outcome row yet, so this is its only source.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Uses {
     pub skills: BTreeMap<String, u64>,
     pub models: BTreeMap<String, u64>,

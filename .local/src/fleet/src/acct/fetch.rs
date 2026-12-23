@@ -4,7 +4,7 @@
 //! rate Prometheus measures, the 24 h spend, and the loop that turns them into usage rows (usage.rs)
 //! for the report verbs (cli.rs). Every reading is cached under the probe's cache dir for its TTL.
 
-use super::accounts::{accounts_in, env_set, stdout_of, Ctx};
+use super::accounts::{accounts_in, stdout_of, Ctx};
 use super::base::{self, Base, RowRead};
 use super::lives::{self, Weights};
 use super::read;
@@ -12,6 +12,7 @@ use super::route::{source_host, written_ago, Probe};
 use super::sources::{self, Conf, Source};
 use super::token;
 use super::usage::{self, Inputs};
+use crate::env_set;
 use crate::json::{self, Value};
 use std::fs;
 use std::path::{Path, PathBuf};

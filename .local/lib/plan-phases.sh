@@ -90,7 +90,7 @@ BOARD_GATED_JQ='def gated: any(.tags[]?; test("'"$BOARD_GATED_RE"'"));'
 # queue-item-shaped JSON line ({slug: the row id, task: its brief}) for PLAN_ITEMS_JQ: agent-queue add --plan
 # files a phase whose wait is not met on its row, its brief naming the plan, so the row holds that phase as
 # a queued item did. Nothing when the board cannot be read. Why: a phase that waits on a row id is a row, not an item (ar-3121).
-# fleet-sessions reads the same rows in Rust (gated_rows in .local/src/fleet/src/sessions/plan_items.rs): change both together.
+# fleet-sessions reads the same rows in Rust (gated_rows in .local/src/fleet/src/links_rules.rs): change both together.
 # [<board json>]: a `notes board --json` feed the caller already read, instead of reading it again.
 plan_gated_rows() {
   { if [ $# -gt 0 ]; then printf '%s\n' "$1"; else notes board --json 2>/dev/null; fi; } | jq -c "$BOARD_GATED_JQ"'.rows[]? | select(.state == "open")

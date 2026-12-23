@@ -1,7 +1,7 @@
 //! A tool's defaults.conf, one KEY=value a line, each with its why, under the env: how fleet-shepherd
 //! (shepherd/conf.rs) and fleet-sessions (sessions/conf.rs) read theirs.
 
-use crate::acct::accounts::env_set;
+use crate::env_set;
 use agent_core::paths;
 use std::path::PathBuf;
 
