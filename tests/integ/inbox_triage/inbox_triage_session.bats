@@ -524,15 +524,14 @@ blocker_and_nice() {
 
 # A systemd unit writes a line on every run, so its second line about one red is no sibling of its first (ar-11563).
 # Line 2 is a dup of line 1, the half route.sh judges; the row's half is notes-cli's (inbox_tests/closest.rs).
-@test "session lines: a systemd unit's second line on one red joins the row its first joined, a unit being no session" {
-  agent_board '- [ ] check(asks): the reds of store-sync-fresh need a call #high <!-- id:sc-5 -->\n'
-  sheet '- [ ] check(asks): the watch store-sync-fresh is red again and needs a call #agent #from/ask-deliver@home.service\n- [ ] check(asks): store-sync-fresh tripped once more, its reds wait on a call #agent #from/ask-deliver@home.service\n' ''
-  answer '{"n": 1, "action": "dup", "id": "sc-5", "why": "the same red"}' \
+@test "session lines: a systemd unit's second line on one red joins the row its first filed, a unit being no session" {
+  sheet '- [ ] fix(asks): the watch store-sync-fresh is red again #agent #from/ask-deliver@home.service\n- [ ] fix(asks): store-sync-fresh tripped once more and waits on a call #agent #from/ask-deliver@home.service\n' ''
+  answer '{"n": 1, "action": "file", "rows": ["fix(asks): the watch store-sync-fresh is red again #high #why/runtime-fault #size/s"], "lane": "agent", "goal": "store-sync-fresh reads OK", "check": "the watch reads OK on two probes"}' \
     '{"n": 2, "action": "dup", "line": 1, "why": "the same red"}'
   run "$TRIAGE"
   assert_success
   refute_output --partial 'two lines of'
-  [ "$(jq -r 'select(.action == "dup") | .id' "$HOME/.local/state/notes/ingest.jsonl" | uniq -c | tr -s ' ')" = ' 2 sc-5' ] || fail "$(cat "$HOME/.local/state/notes/ingest.jsonl")"
+  grep -q '  was: fix(asks): store-sync-fresh tripped once more' "$(agent_rows)" || fail "the second line did not join: $(cat "$(agent_rows)" "$HOME/.local/state/notes/ingest.jsonl")"
 }
 
 @test "session line: on a gated board a new epic whose rows the gate refuses is dropped again, never left with none" {
