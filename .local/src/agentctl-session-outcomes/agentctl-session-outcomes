@@ -98,8 +98,7 @@ lessons_refresh() (
   sigs=$(so_lesson_sigs) || { [ $? -eq 1 ] && part=", $LESSON_PART"; } || return 1
   sigs=$(jq -c '.[] | {sig, since, p: (.file | sub("\\.md$"; ""))}' <<<"$sigs") || return 1
   [ -n "$sigs" ] || { echo "0 window(s) scanned$part"; return 0; }
-  mkdir -p "$OUT" && touch "$cache" || return 1
-  rows=$(mktemp) || return 1
+  mkdir -p "$OUT" && touch "$cache" && rows=$(mktemp) || return 1
   trap 'rm -f "$rows"' EXIT
   if compgen -G "$SESSIONS/*/sessions.jsonl" >/dev/null; then cat "$SESSIONS"/*/sessions.jsonl; fi |
     jq -cn '[inputs | select(type == "object" and .session_id and (.updated | numbers))]
