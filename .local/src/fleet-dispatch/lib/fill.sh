@@ -50,8 +50,8 @@ fill_held_record() {
 unjudged_rows() { picks_store unjudged; }
 
 # judge_once -- judge the open rows no verdict covers, once a pass, however many fills ask. A pass (JUDGE_NOWAIT, main)
-# asks for one batch, so neither its starts nor its unit wait on a backlog, and wakes fleet-promote for the rest
-# (promote_wake), whose fill judges every row, promotes them and publishes its own outcome. A dry
+# asks for one batch, so neither its starts nor its unit wait on a backlog, and starts fleet-promote for the rest by the
+# flag fleet-promote.path watches, as a board save does; its fill judges every row, promotes them and publishes its own outcome. A dry
 # run never judges: it names what the cache says, and verdicts.jsonl stays as it was. A budget stop
 # is not a failed fill: the cached verdicts still pick, settle names the stop, and nothing is woken.
 # One judge at a time across the pass and a promote on a board save (fill_wake), under $DIR/.judge: the rows are read
@@ -63,17 +63,12 @@ judge_once() {
     mkdir -p "$DIR"; exec {fd}>"$DIR/.judge"
     if flock ${JUDGE_NOWAIT:+-n} "$fd"; then
       rows=$(OFF_SAY=1 unjudged_rows); judge "$rows"; rc=$?; JUDGE_RC=$rc
-      [ "$rc" = "$EX_BUDGET" ] || [ -z "${JUDGE_NOWAIT:-}" ] || [ "$(wc -l <<<"$rows")" -le "$JUDGE_BATCH" ] || promote_wake
+      [ "$rc" = "$EX_BUDGET" ] || [ -z "${JUDGE_NOWAIT:-}" ] || [ "$(wc -l <<<"$rows")" -le "$JUDGE_BATCH" ] || touch "$DISPATCH_PROMOTE_WAKE" ||
+        say "judge: could not touch $DISPATCH_PROMOTE_WAKE, so the rows past the first $JUDGE_BATCH wait for the next pass or board save"
     else say "judge: a promote on a board save is judging, so this pass goes on with the verdicts it has"; fi
     exec {fd}>&-
   fi
   [ "$rc" = "$EX_BUDGET" ] || return "$rc"
-}
-
-# promote_wake -- start fleet-promote (fleet-promote.path watches this flag) as a board save does.
-promote_wake() {
-  { mkdir -p "${DISPATCH_PROMOTE_WAKE%/*}" && touch "$DISPATCH_PROMOTE_WAKE"; } 2>/dev/null ||
-    say "judge: could not touch $DISPATCH_PROMOTE_WAKE, so the rows past the first $JUDGE_BATCH wait for the next pass or board save"
 }
 
 # day_ranked <candidates> -> one JSON array: every row picks may take and the tier-3 rows (which merge behind the red-fix

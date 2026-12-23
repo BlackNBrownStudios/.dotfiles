@@ -744,7 +744,7 @@ REAP_WATCH_WAIT_S=${REAP_WATCH_WAIT_S:-30}
 DISPATCH_LOCK_STALE_S=${DISPATCH_LOCK_STALE_S:-3000}
 # The most rounds one kick runs: a wake that lands during a round gets one more round (cmd_kick).
 KICK_ROUNDS=${KICK_ROUNDS:-3}
-# The board-save flag `fill --wake` reads (agentctl-inbox-triage --watch writes it, and a pass with more rows to judge than one call, promote_wake), and the most rounds one runs: a
+# The board-save flag `fill --wake` reads (agentctl-inbox-triage --watch writes it, and a pass with more rows to judge than one call, judge_once), and the most rounds one runs: a
 # save that lands during a round gets one more round (fill_wake).
 DISPATCH_PROMOTE_WAKE=${DISPATCH_PROMOTE_WAKE:-${XDG_STATE_HOME:-$HOME/.local/state}/notes/board.changed}
 DISPATCH_PROMOTE_ROUNDS=${DISPATCH_PROMOTE_ROUNDS:-3}   # mechanism: a bound on rounds for saves systemd merged, as KICK_ROUNDS; the 15-min pass reads a save past it

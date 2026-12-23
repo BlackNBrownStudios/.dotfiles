@@ -13,7 +13,7 @@ JUDGE_BATCH=40   # rows one model call carries: a size, not a limit, since every
 # call fails its own rows alone; a second one in a row is a judge that is down, which ends the calls as a budget
 # stop does, and the rows not asked keep no line. A pass (JUDGE_NOWAIT) makes one batch's call (judge_once).
 judge() {
-  local cands="$1" rc=0 brc down='' rules caps psig batch
+  local cands="$1" rc=0 brc fails=0 rules caps psig batch
   [ -n "$cands" ] || return 0
   # Each project's best-ranked row (RANK_JQ) in turn, then each one's second, and so on, so a budget stop
   # leaves no project unread. Within a round a cleanup row goes first, and rank already puts it first in its
@@ -32,12 +32,10 @@ judge() {
   while [ -n "$cands" ]; do
     batch=$(head -n "$JUDGE_BATCH" <<<"$cands"); cands=$(tail -n +"$((JUDGE_BATCH + 1))" <<<"$cands")
     judge_batch "$batch" "$rules" "$caps" "$psig"; brc=$?
-    case $brc in
-      0) down='' ;;
-      "$EX_BUDGET") return "$brc" ;;
-      *) rc=$brc; [ -z "$down" ] || break; down=1 ;;
-    esac
-    [ -z "${JUDGE_NOWAIT:-}" ] || break
+    [ "$brc" != "$EX_BUDGET" ] || return "$brc"
+    [ "$brc" = 0 ] || rc=$brc
+    fails=$(( brc ? fails + 1 : 0 ))
+    [ -z "${JUDGE_NOWAIT:-}" ] && [ "$fails" -lt 2 ] || break
   done
   return "$rc"
 }
