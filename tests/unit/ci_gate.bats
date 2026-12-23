@@ -145,24 +145,6 @@ rust_job() { sed -n '/^  rust:$/,/^  [a-z][a-z-]*:$/p' "$1"; }
   assert_output 'lint'
 }
 
-@test "the ui job runs on its fast-disk set when LINUX_RUNNER_UI is set, else the &pool choice, fork rule included (hc-2270)" {
-  local pool ui
-  pool=$(sed -nE '/^    runs-on: &pool /{s///p;q}' "$WF")
-  ui=${pool/"&& vars.LINUX_RUNNER_LIGHT ||"/"&& vars.LINUX_RUNNER_LIGHT && (vars.LINUX_RUNNER_UI || vars.LINUX_RUNNER_LIGHT) ||"}
-  [ "$ui" != "$pool" ] || fail "the &pool anchor has no pool variable to extend: $pool"
-  run runs_on "$WF"
-  assert_line "ui $ui"
-  [ "$(set_runner "$WF" ui)" = "$ui" ] || fail "set_runner's ui choice is not the &pool choice with LINUX_RUNNER_UI"
-  # Negative controls: the variable read with no pool fallback (unset would send ui hosted) is named
-  # off the pool, as is a copy whose fork test drifted.
-  sed '/^  ui:$/,/^  [a-z]/ s/(vars\.LINUX_RUNNER_UI || vars\.LINUX_RUNNER_LIGHT)/vars.LINUX_RUNNER_UI/' "$WF" >"$BATS_TEST_TMPDIR/nofallback.yml"
-  run off_pool "$BATS_TEST_TMPDIR/nofallback.yml"
-  assert_output 'ui'
-  sed '/^  ui:$/,/^  [a-z]/ s/head.repo.full_name == github.repository/head.repo.fork == false/' "$WF" >"$BATS_TEST_TMPDIR/drift.yml"
-  run off_pool "$BATS_TEST_TMPDIR/drift.yml"
-  assert_output 'ui'
-}
-
 @test "the &job-pod anchor is the pool the image job names with its image, else the &pool choice" {
   local pool want
   pool=$(sed -nE 's/^    runs-on: &pool \$\{\{ fromJSON\((.*)\) \}\}$/\1/p' "$WF")
@@ -338,46 +320,58 @@ fa_paths() { awk -v t="  $2:" '$0 == t {p=1; next} /^  [a-z_]+:/ {p=0} p && /^  
   assert_line -- ".local/src/agent-web/**"
 }
 
-# job_pod_faults <wf>: "<job>: <fault>" for a job on the job-pod anchor with no job container from
-# the image job's outputs (the *job-image anchor, or an image that is one output, the notes job's
-# rust-image), no need on the image job, or a test-image step that also runs inside that image
-job_pod_faults() {
+# image_faults <wf>: "<job>: <fault>" for a job that takes or loads the test image wrongly. Every job
+# on the job-pod anchor, and every job with a test-image step but the image job that seeds the
+# registry, takes an image job output as its job container (the *job-image anchor, or an image line
+# naming needs.image.outputs.*), needs the image job, and loads the image only when that output is ''
+image_faults() {
   awk -v q="'" '
-    function done() { if (jp) { if (out == "") print job ": no job container from the image job"; if (!waits) print job ": does not need the image job" } }
-    /^  [A-Za-z0-9_-]+:$/ { done(); job = $1; sub(/:$/, "", job); jp = 0; out = ""; waits = 0; next }
+    function done() { if (job != "image" && (jp || loads)) { if (outs == "") print job ": no job container from the image job"; if (!waits) print job ": does not need the image job" } }
+    /^  [A-Za-z0-9_-]+:$/ { done(); job = $1; sub(/:$/, "", job); jp = 0; loads = 0; outs = ""; waits = 0; next }
     /^    runs-on: [&*]job-pod( |$)/ { jp = 1 }
-    /^    container: [&*]job-image$/ { out = "job-image" }
-    /^      image: \$\{\{ needs\.image\.outputs\.[a-z]+-image \}\}$/ { out = $0; sub(/.*outputs\./, "", out); sub(/ .*/, "", out) }
+    /^    container: [&*]job-image$/ { outs = "job-image " }
+    /^      image: \$\{\{ .*needs\.image\.outputs\./ { s = $0; while (match(s, /needs\.image\.outputs\.[a-z0-9-]+/)) { outs = outs substr(s, RSTART + 20, RLENGTH - 20) " "; s = substr(s, RSTART + RLENGTH) } }
     /^    needs:.*(\[|[ ,])image([],]|$)/ { waits = 1 }
     /^      - / { cond = "" }
     /^(      - |        )if: / { cond = $0 }
-    jp && /uses: \.\/\.github\/actions\/test-image$/ && out != "" && !index(cond, "needs.image.outputs." out " == " q q) { print job ": loads the test image inside it" }
+    /uses: \.\/\.github\/actions\/test-image$/ {
+      loads = 1
+      if (job != "image" && outs != "") { n = split(outs, o, " "); ok = 0; for (i = 1; i <= n; i++) if (index(cond, "needs.image.outputs." o[i] " == " q q)) ok = 1; if (!ok) print job ": loads the test image inside it" }
+    }
     END { done() }
   ' "$1"
 }
 
-@test "a job on the job pod runs in the image job's image and loads it only when there is none" {
+@test "no job loads the test image inside its own pod, and a job on the job pod runs in the image job's image (ar-11381)" {
   run runs_on "$WF"
   run awk '$2 ~ /^[&*]job-pod$/ { print $1 }' <<<"$output"
-  assert_output "$(printf '%s\n' fast fast-again queue-bin queue-bin-base notes-bin notes lint)"
-  run job_pod_faults "$WF"
+  assert_output "$(printf '%s\n' fast fast-again ui queue-bin queue-bin-base notes-bin notes lint fail-before)"
+  run image_faults "$WF"
   assert_success
   assert_output ''
   # Negative controls: lint without its container, and with a test-image step that always runs.
   sed '/^  lint:$/,/^  [a-z]/{/^    container: \*job-image$/d}' "$WF" >"$BATS_TEST_TMPDIR/nocontainer.yml"
-  run job_pod_faults "$BATS_TEST_TMPDIR/nocontainer.yml"
+  run image_faults "$BATS_TEST_TMPDIR/nocontainer.yml"
   assert_output 'lint: no job container from the image job'
   sed "/^  lint:\$/,/^  [a-z]/ s/^      - if: needs.image.outputs.job-image == ''\$/      - if: always()/" "$WF" >"$BATS_TEST_TMPDIR/unguarded.yml"
-  run job_pod_faults "$BATS_TEST_TMPDIR/unguarded.yml"
+  run image_faults "$BATS_TEST_TMPDIR/unguarded.yml"
   assert_output 'lint: loads the test image inside it'
+  # One that does not wait for the image job would run before the registry holds the image.
+  sed '/^  lint:$/,/^  [a-z]/{/^    needs: image$/d}' "$WF" >"$BATS_TEST_TMPDIR/nowait.yml"
+  run image_faults "$BATS_TEST_TMPDIR/nowait.yml"
+  assert_output 'lint: does not need the image job'
   # notes runs in the rust stage: its load guarded on the lean image is still a load inside it, and
   # a container image that is no output of the image job is no job container.
   sed "/^  notes:\$/,/^  [a-z]/ s/needs.image.outputs.rust-image == ''/needs.image.outputs.job-image == ''/" "$WF" >"$BATS_TEST_TMPDIR/wrongguard.yml"
-  run job_pod_faults "$BATS_TEST_TMPDIR/wrongguard.yml"
+  run image_faults "$BATS_TEST_TMPDIR/wrongguard.yml"
   assert_output 'notes: loads the test image inside it'
   sed "/^  notes:\$/,/^  [a-z]/ s/^      image: .*/      image: debian:trixie-slim/" "$WF" >"$BATS_TEST_TMPDIR/foreign.yml"
-  run job_pod_faults "$BATS_TEST_TMPDIR/foreign.yml"
+  run image_faults "$BATS_TEST_TMPDIR/foreign.yml"
   assert_output 'notes: no job container from the image job'
+  # A job on a set of its own is held to it too: rust loading the image on its dind pod again.
+  sed '/^  rust:$/,/^  [a-z]/{/^      image: /d}' "$WF" >"$BATS_TEST_TMPDIR/dind.yml"
+  run image_faults "$BATS_TEST_TMPDIR/dind.yml"
+  assert_output 'rust: no job container from the image job'
 }
 
 # shard_step <wf>: the Fast tier shard step's run script
@@ -545,26 +539,6 @@ notes_bin_unlisted() {
   assert_output 'integ/agent_queue/agent_queue_story_row.bats'
 }
 
-# waits_for_image <wf>: jobs that load the test image without needing the image job (the image job itself excluded)
-waits_for_image() {
-  awk '
-    /^  [A-Za-z0-9_-]+:$/ { if (job != "" && job != "image" && uses && !waits) print job; job = $1; sub(/:$/, "", job); uses = 0; waits = 0 }
-    /^    needs:.*(\[|[ ,])image([],]|$)/ { waits = 1 }
-    /uses: \.\/\.github\/actions\/test-image/ { uses = 1 }
-    END { if (job != "" && job != "image" && uses && !waits) print job }
-  ' "$1" | sort
-}
-
-@test "every job that loads the test image waits for the image job, so no pool pod builds it" {
-  run waits_for_image "$WF"
-  assert_success
-  assert_output ''
-  # Negative control: a lint job that dropped its needs is named.
-  sed '/^  lint:$/,/^  [a-z]/{/^    needs: image$/d}' "$WF" >"$BATS_TEST_TMPDIR/nowait.yml"
-  run waits_for_image "$BATS_TEST_TMPDIR/nowait.yml"
-  assert_output 'lint'
-}
-
 @test "only a seed run of the test-image action pushes" {
   ACT="$BATS_TEST_DIRNAME/../../.github/actions/test-image/action.yml"
   push=$(sed -n '/^    - id: push$/,/^    # /p' "$ACT")
@@ -575,25 +549,54 @@ waits_for_image() {
   [[ "$output" != *"inputs.seed == 'true'"* ]]
 }
 
+# dflt_tmux: the tmux version docker.sh runs with none named
+dflt_tmux() {
+  local dflt
+  dflt=$(sed -nE 's/^TMUX_REF="\$\{TMUX_REF:-([^}]*)\}"$/\1/p' "$BATS_TEST_DIRNAME/../docker.sh")
+  [ -n "$dflt" ] || fail "no default TMUX_REF read from docker.sh"
+  echo "$dflt"
+}
+
 # unseeded <wf>: tmux versions of the ui sweep matrix, bar docker.sh's default (the image job's own
 # steps), with no seed step in the image job
 unseeded() {
   local v dflt
-  dflt=$(sed -nE 's/^TMUX_REF="\$\{TMUX_REF:-([^}]*)\}"$/\1/p' "$BATS_TEST_DIRNAME/../docker.sh")
-  [ -n "$dflt" ] || fail "no default TMUX_REF read from docker.sh"
+  dflt=$(dflt_tmux)
   for v in $(grep -E "^ +tmux: .*sweep" "$1" | grep -oE '"3\.[0-9a-z]+"' | tr -d '"' | sort -u); do
     [ "$v" = "$dflt" ] || grep -qF "          tmux: '$v'" "$1" || echo "$v"
   done
 }
 
-@test "the image job seeds every tmux version the ui drift sweep loads" {
+@test "the image job seeds every tmux version the ui drift sweep loads, and maps each to its ref" {
   run unseeded "$WF"
   assert_success
   assert_output ''
+  run unmapped "$WF"
+  assert_success
+  assert_output ''
+  # Negative control: a ui-images entry that names another version's ref is named.
+  sed '/^      ui-images: /s/steps\.full35\.outputs\.ref, steps\.full36/steps.full36.outputs.ref, steps.full36/' "$WF" >"$BATS_TEST_TMPDIR/unmapped.yml"
+  run unmapped "$BATS_TEST_TMPDIR/unmapped.yml"
+  assert_output '3.5a'
   # Negative control: a sweep version with no seed step is named.
   sed "/tmux: '3.6a'/d" "$WF" >"$BATS_TEST_TMPDIR/unseeded.yml"
   run unseeded "$BATS_TEST_TMPDIR/unseeded.yml"
   assert_output '3.6a'
+}
+
+# unmapped <wf>: tmux versions of the ui sweep matrix whose entry in the image job's ui-images is not
+# the ref of the step that seeds that version; the ui job takes its job container from that entry
+unmapped() {
+  local dflt
+  dflt=$(dflt_tmux)
+  python3 -I -c 'import re, sys, yaml
+jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
+seeds = {s["with"].get("tmux", sys.argv[2]): s.get("id") for s in jobs["image"]["steps"] if s.get("env", {}).get("TEST_IMAGE_KIND") == "full"}
+fmt, args = re.search(r"format\(\x27(.*?)\x27, (.*?)\) \|\|", jobs["image"]["outputs"]["ui-images"]).groups()
+entries, args = dict(re.findall(r"\x22(3\.[0-9a-z]+)\x22:\x22\{(\d+)\}\x22", fmt)), args.split(", ")
+for v in sorted(set(re.findall(r"\x22(3\.[0-9a-z]+)\x22", jobs["ui"]["strategy"]["matrix"]["tmux"]))):
+    if v not in entries or args[int(entries[v])] != "steps.%s.outputs.ref" % seeds.get(v):
+        print(v)' "$1" "$dflt"
 }
 
 # reg_step <action.yml>: the registry step's script, the one that pulls (or, for a seed, probes)
@@ -1374,7 +1377,7 @@ needs_editors() {
   assert_output 0
   run grep -cE '^ +credentials: &registry-login$' "$WF"
   assert_output 1
-  [ "$(grep -cE '^ +credentials: \*registry-login$' "$WF")" -ge 2 ] || fail "want the rust-image containers (queue-bin, notes) on the anchor"
+  [ "$(grep -cE '^ +credentials: \*registry-login$' "$WF")" -ge 2 ] || fail "want the other job containers (queue-bin, notes, ui, rust, fail-before) on the anchor"
   # An empty password is "Unexpected value" at template time; the fallback keeps it non-empty.
   run grep -cE '^ +password: ' "$WF"
   assert_output 1
