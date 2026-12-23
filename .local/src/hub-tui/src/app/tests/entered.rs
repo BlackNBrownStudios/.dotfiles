@@ -119,6 +119,13 @@ fn a_named_projects_page_is_read_by_the_live_hub_and_not_again_by_once() {
     a.handle(Msg::Tasks(Box::new(Ok(crate::tasktab::tests::fixture()))));
     a.handle(Msg::Queue(Box::new(long_queue(1))));
     assert!(a.pv.open && a.proj_page_read.busy, "its page is asked for");
+    // A running hub that holds all three opens it at once and asks for the page with it.
+    let mut a = app(Tab::Home);
+    a.projects = Some(loaded());
+    a.tasks = Some(Ok(crate::tasktab::tests::fixture()));
+    a.queue = Some(long_queue(1));
+    a.handle(Msg::Tab(Tab::Projects, Some("garden".into())));
+    assert!(a.pv.open && a.proj_page_read.busy, "asked for on opening");
 }
 
 #[test]

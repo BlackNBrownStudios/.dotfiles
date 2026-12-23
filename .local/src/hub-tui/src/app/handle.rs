@@ -977,7 +977,10 @@ impl App {
             },
             // `hub tab 'tasks id:=ar-1'`, a row's link, or `tasks agents`, a flow target's chip.
             (Tab::Tasks, q) => self.pv.open_rows(&mut self.tv, q.as_deref().unwrap_or("")),
-            (_, q) => self.open_project(q),
+            (_, q) => {
+                self.open_project(q);
+                self.want_proj_page();
+            }
         }
     }
 
