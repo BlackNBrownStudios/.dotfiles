@@ -70,7 +70,7 @@ restore_world() {
     gone=''; [ -d "$cwd" ] || gone=1
     item=$(agent-queue mine --sid "$id" --newest 2>/dev/null) || item=''
     it=''; [ -z "$item" ] || it=$(agent-queue show "$item" --json 2>/dev/null) || it=''
-    mode=$(resume_mode "$id" "$(jq -r '.mode // empty' <<<"$it" 2>/dev/null)")
+    mode=$(dispatch_store resume-mode -- "$id" "$(jq -r '.mode // empty' <<<"$it" 2>/dev/null)")
     it=$(dispatch_store newest-owner -- "$id" <<<"$it"); [ -n "$it" ] || item=''; prompt='' said='' START_PANE=''
     if [ "$(jq -r '[.state, .agent // "claude"] | join(" ")' <<<"$it" 2>/dev/null)" = 'running claude' ]; then
       prompt=${RESTORE_PROMPT//\%s/$item}; said=', prompted to carry on'
