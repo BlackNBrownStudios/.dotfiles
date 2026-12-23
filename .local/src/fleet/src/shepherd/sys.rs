@@ -195,6 +195,17 @@ pub fn capture(ctx: &Ctx, host: &str, server: &str, pane: &str) -> Option<String
     (out.rc == 0).then_some(out.out)
 }
 
+/// Take the pane out of every tmux mode on its machine (tmux-pane.sh leave-mode): this checkout's, or
+/// on a worker its own stowed one. False while it is still in one, or the worker did not answer.
+pub fn leave_mode(ctx: &Ctx, host: &str, server: &str, pane: &str) -> bool {
+    if host == "-" {
+        return crate::acct::park::sys::leave_mode(&ctx.libs(), server, pane);
+    }
+    let script = r#"exec bash "$HOME/.local/lib/tmux-pane.sh" "$@""#;
+    let argv = ["sh", "-c", script, "tmux-pane", "leave-mode", server, pane];
+    quiet(pane_run(ctx, host, &argv)) == 0
+}
+
 /// wind-down.sh's `close` of the pane: this checkout's, or on a worker its own stowed one (not
 /// on PATH there either).
 pub fn wind_down_close(ctx: &Ctx, host: &str, server: &str, pane: &str, sid: &str) -> Command {
