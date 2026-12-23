@@ -11,8 +11,6 @@ setup() {
   PMB="$ROOT/tests/pr-merge-base.sh"
   export HOME="$BATS_TEST_TMPDIR/home" GIT_CONFIG_NOSYSTEM=1
   mkdir -p "$HOME"
-  # Its remotes are file:// ones, so their lazy fetches work in a shard with no network (tests/docker.sh).
-  unset GIT_NO_LAZY_FETCH
   git config --global user.name t
   git config --global user.email t@localhost
   git config --global init.defaultBranch main

@@ -304,7 +304,8 @@ realrepo() {
 }
 
 # These run the fixture's copy of lint.sh, never "$REPO"'s: the house rules read the whole tree on every call, so
-# five calls over the real one grew with every rule, this file to 365 s by 2026-12-22 (ar-11461).
+# five calls over the real one grew with every rule, this file to 365 s by 2026-12-22. In a PR shard they also read
+# base blobs the blob:none checkout leaves out, and with no network git spent 0.6 s failing to fetch each (ar-11461).
 @test "no fast test runs the repo's own lint.sh over the whole tree (ar-11461)" {
   whole_tree() { grep -rnE --include='*.bats' --include='*.bash' '\$\{?([A-Z_]{2,}|[A-VX-Z])\}?(/\.\.)*(/tests)?/lint\.sh"? +--' "$@"; }
   run whole_tree "$REPO/tests/unit" "$REPO/tests/integ"

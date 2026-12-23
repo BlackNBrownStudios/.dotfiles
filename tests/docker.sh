@@ -223,11 +223,6 @@ run_args=(
   --volume "$REPO:/work"
   --workdir /work
 )
-# CI checks out with filter: blob:none, so a read of a blob the checkout left out (a PR's base version of a
-# changed file) starts a fetch. With no network that fetch cannot succeed, and git 2.47 spent 0.6 s on each:
-# tests/lint.sh over a PR of 472 changed files ran about 5 minutes in a shard cut at 10 (ar-11461). Told not
-# to fetch, git fails the read at once, with the same answer.
-[ "$DOCKER_NETWORK" = none ] && run_args+=(--env GIT_NO_LAZY_FETCH=1)
 # In CI the cargo registry goes in the checkout, so it outlives the container and actions/cache
 # keeps it. A local run leaves it in the container, so no worktree grows a registry of its own.
 [ -n "${CI:-}" ] && run_args+=(--env CARGO_HOME=/work/.cargo-ci)
