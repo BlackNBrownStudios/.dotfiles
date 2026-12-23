@@ -583,8 +583,9 @@ fn done_rows() -> Vec<String> {
     out
 }
 
-/// item_pr_state: the PR_STATE line of the item's PR read with `fields` (gh pr view's), or the exit: 1 when its forge cannot be read, 3 when a
-/// `pr:` of one PR names one its forge says does not exist. A bare `pr:` names no repo and one project
+/// item_pr_state: the PR_STATE line of the item's PR, read with `fields` (gh pr view's), or the exit:
+/// 1 when its forge cannot be read, 3 when a `pr:` of one PR names one its forge says does not exist.
+/// A bare `pr:` names no repo and one project
 /// spans repos, so it reads from the project's checkout and answers nothing unless a line of the PR's
 /// body is exactly the item's `Item:` stamp. A `pr:` of several PRs (a public and private split) reads
 /// each one (joined).
