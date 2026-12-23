@@ -25,7 +25,7 @@ fixture() {
 
 
 # fast_shards <tests.yml>: each fast tier's most shards, "<tier> <max>", one tier a line, from
-# the weights job's FAST_SHARDS
+# the queue-bin job's FAST_SHARDS
 fast_shards() {
   sed -nE 's/^ *FAST_SHARDS: *(.*)$/\1/p' "$1" | tr ' ' '\n' | grep . | tr '=' ' '
 }

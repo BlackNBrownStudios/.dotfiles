@@ -138,7 +138,7 @@ gc2_sheet() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | sel
   # each class is a bullet of the ask policy's "The human's", so a renamed class fails here
   local cl
   for cl in $DISPATCH_HUMAN_CLASSES; do
-    sed -n "/^## The human's/,/^## /p" "$REPO_ROOT/.config/agent-ask/policy.md" | grep -q "^- ($cl) " || fail "no ($cl) in the ask policy's The human's"
+    grep -q "^- ($cl) " <<<"$(sed -n "/^## The human's/,/^## /p" "$REPO_ROOT/.config/agent-ask/policy.md")" || fail "no ($cl) in the ask policy's The human's"
   done
   # a doc that cannot be read leaves the classes, so the judge can still name a person
   DISPATCH_CAPABILITIES_DOC="$SANDBOX/missing.md"
@@ -260,6 +260,26 @@ approved_fixture() {
   assert_output $'gm-1 sheet\ngm-2 sheet\ngm-3 shape'
 }
 
+# The judge skipped a Steam default promotion three times (prod-write, then "no PR, so there is no merge path") until the
+# row's own brief argued for it (ucp-4722, 2026-12-22): the policy itself says both.
+@test "policy: a proof-exit row needs no PR, and the Steam default click of a beta-verified build is no prod-write or needs-person skip (ar-11386)" {
+  local pol="$REPO_ROOT/.config/fleet-dispatch/policy.md" k kinds
+  # every enabled kind kinds.json closes on proof is named as one that opens no PR
+  kinds=$(jq -r 'to_entries[] | select((.value | type) == "object" and .value.exit == "proof" and .value.enabled) | .key' "$REPO_ROOT/.config/fleet-dispatch/kinds.json")
+  [ -n "$kinds" ] || fail "kinds.json has no enabled kind with a proof exit"
+  for k in $kinds; do
+    grep -qF "A \`$k(...)\` row opens no PR: its kind exits on proof" "$pol" || fail "policy.md does not say a $k row closes on proof"
+  done
+  run grep -E '^- \(prod-write\) ' "$pol"
+  assert_output --partial 'setting a Steam build live on `default` is the agent'"'"'s click by standing permission (`~/.local/src/docs/release.md`, "Who takes the public step")'
+  assert_output --partial 'A build never verified on `beta` is still prod-write'
+  run grep -E '^- \(needs-person\) ' "$pol"
+  assert_output --partial 'The Steam `default` click that prod-write excepts is not one'
+  # the permission the exception cites is still in the doc it links
+  run grep -E '^\| Steam \|.*standing permission' <(sed -n '/^## Who takes the public step$/,/^## Stores$/p' "$REPO_ROOT/.local/src/docs/release.md")
+  assert_success
+}
+
 @test "route: a compliance skip with an empty capability joins the decision sheet and is never shaped (ar-10102)" {
   printf '%s\n' '- (compliance) privacy' >> "$DISPATCH_POLICY"
   project game beta "$SANDBOX/repos/game"
@@ -323,7 +343,7 @@ approved_fixture() {
   cands=$(cmd_candidates)
   assert_equal "$(jq -r 'select(.gated) | "\(.key) \(.gates) \(.signed)"' <<<"$cands" | sort)" \
     $'gm-1 ask/ok1/a true\ngm-4 after/gm-0 false\ngm-5 ask/sht1 true\ngm-6 ask/bare1 false'
-  run jq -r '.[].key' <<<"$(day_ranked "$cands")"
+  run jq -r '.[].key' <<<"$(picks_store day-ranked "$cands")"
   assert_output $'gm-1\ngm-5'
   run jq -c '.rows[] | select(.key == "gm-1") | [(.state | IN("human", "shaping")), ((.why // "") | test("compliance"))]' <<<"$({ cmd_row_state --dry-run --json || true; })"
   assert_output '[false,false]'

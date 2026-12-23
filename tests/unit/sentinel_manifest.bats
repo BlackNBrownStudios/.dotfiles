@@ -950,7 +950,7 @@ EOF2
   for cmd in "timeout 60 /usr/bin/codex exec 'OK'" 'K=$(rbw get mem0-key) && test -n "$K"' 'sops -d x.secret.yaml | grep -q KEY' \
     "bash -c 'rbw unlocked'" 'ssh peer "sops -d s.yaml"' 'test -n "$(rbw)"' 'command -v codex'; do
     command_watch "$cmd"
-    tool=$(grep -oE 'rbw|codex|sops' <<<"$cmd" | head -n 1)
+    tool=$(grep -oE 'rbw|codex|sops' <<<"$cmd" | awk 'NR<=1')
     run "$SM" validate "$M"
     assert_failure
     assert_output --partial "expect_cmd runs $tool, which only the tools lease holder has"

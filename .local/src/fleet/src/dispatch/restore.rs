@@ -60,7 +60,7 @@ pub(crate) fn start_walk() -> i32 {
 /// walk's restore_pace clears it once nothing is owed. session-snapshot up runs it at boot: a walk
 /// inside up's unit reopened 12 of 23 conversations in its 600s start, was killed and left dispatch
 /// held and agentctl paused (2026-11-19, ar-3601). While the walk runs, gate reads closed
-/// (restore_walking), so no pass starts new work beside what it reopens.
+/// (store hold-why), so no pass starts new work beside what it reopens.
 fn restore_defer_op(_: &Call) -> Result<i32, String> {
     let counts = lost_counts(&panes_dir());
     if counts.is_empty() {

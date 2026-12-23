@@ -227,7 +227,7 @@ echo in > "$NOTES_FIXTURE/in.wt"
 wait'
   local kpid wt_pid child_pid srv_pid
   # Its own session, so a kick that never returns (the base, unbounded) dies whole: an orphaned child of it
-  # (the wake inotifywait) holds bats's output open and the run hangs until its job guard.
+  # (a launch) holds bats's output open and the run hangs until its job guard.
   INVOCATION_ID=kick1 DISPATCH_START_WT_S=1 setsid "$REPO_ROOT/.local/bin/fleet-dispatch" kick > "$SANDBOX/kick.out" 2>&1 &
   kpid=$!
   timeout 30 cat "$NOTES_FIXTURE/in.wt" >/dev/null || { kill -9 -- -"$kpid" 2>/dev/null || true; wait "$kpid" 2>/dev/null || true; fail "kick never reached wt new: $(cat "$SANDBOX/kick.out")"; }
@@ -485,13 +485,13 @@ echo game-agent-1'
   for k in 7 8 10; do
     it=$(agent-queue list --json --state queued | jq -c --arg s "gm-$k" 'select(.slug == $s)')
     [ -n "$it" ] || fail "gm-$k was not queued"
-    cluster_login_item "$it" || fail "gm-$k does not read as needing the cluster login: $it"
+    assert_equal "$(lease_causes "$it")" 'cluster login'
     run lease_why "$it" hp-victus
     assert_output 'it needs the cluster login (needs:cluster), which only this machine, the tools lease holder, has'
   done
   # Negative control: a plain row's item may start on the worker.
   it=$(agent-queue list --json --state queued | jq -c 'select(.slug == "gm-9")')
-  ! cluster_login_item "$it" || fail "a plain row reads as needing the cluster login: $it"
+  ! lease_causes "$it" || fail "a plain row is tied to a lease holder: $it"
   run lease_why "$it" hp-victus
   assert_output ''
 }

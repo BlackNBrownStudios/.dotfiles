@@ -44,6 +44,7 @@ agent-queue - the one intake for agent work, and the only writer of its store.
   add --plan <plan.md> [--dry-run | --check] [--phase P<n>[,P<m>]] [--project p] [--priority p] [--tags t] [--weight w] [--after slug[,slug...]] [--slug prefix] [--keep N] [--repeat]
       one oneshot item per unchecked `## Phases` line, each after --after alone (no marker, or
       `(independent)`), unless its line says `(after N; needs <result>)` (after phase N's item; `(after N, M; needs ...)` after several), where `needs` names the output the phase consumes: a missing `needs`, a shared-file reason (`edits`, `same file`, `conflicts`) or a marker that does not parse is refused; `(with N)` joins phase N's item; `(at YYYY-MM-DD HH:MM)` holds that phase alone until then (its at: tag) at no more than high priority; an `(independent)` marker may carry a note, `(independent; why)`; `--check` only reads and validates the markers. A phase that says `takes <row-id>` (or `takes board row <row-id>`) is filed at the higher of the plan's priority and that row's, and agent-land closes the row when the phase merges; its newly filed story row carries `#takes/<id>` (.local/src/agent-queue/docs/contract.md). A line opening `P<N>` is phase N, else its place counts; a `1b.` line is a sub-phase: it takes no place and is not queued
+      Each open phase line then ends in its board row's id, <!-- row:<id> -->; the same add run again puts back one a rewrite lost.
       From a session ($AGENT_QUEUE_ITEM) whose task is this plan (it names the file, or the session wrote it) and whose own plan (~/.claude/plans/<item>.md) is another file with an open phase,
       that file becomes a pointer stub at the plan's first open phase, its text kept as <file>.queued (own_plan_pointer).
   list [--json [--points | --brief | --keys K,K...]] [--cached] [--state queued|running|review|done|active|all] [--date YYYY-MM-DD | --since YYYY-MM-DD|Nd|N]
@@ -101,6 +102,9 @@ agent-queue - the one intake for agent work, and the only writer of its store.
   phases-resolve --all   each queued add --plan item follows its plan lines as they read now: phases: where its lines
       sit, phase_keys: their words, and a queued item's after: the wait its first line's marker gives (its plan's other phases only;
       a P<N> label finds a line whose words changed; an after: set by hand stays). show and the move to running do the same for one item; fleet-dispatch reap runs --all
+  phase-rows [--dry-run] <plan.md>...   write that id on the open phase lines of plans filed before add --plan did: "<plan> P<n> <id>" a line; files nothing
+  plan-tick <plan> <proof> (--n <N> | --phase <words>) [--dry-run]   tick one `## Phases` box and put (<proof>) after it: --n its phase number; --phase the line those words start, or
+      the one with the same P<n> label. Exit 0 ticked (or already with this PR), 3 ticked otherwise or deferred, 4 no one line names it, 1 not written
   plan-drift   each phase a done item landed (ok with pr:, report: or landed_by_other, not partial or validate; plan:/phases:, placed by phase_keys: when it has them, or its task's "Phase N of the plan") whose box in its plan
       is still open: "<plan> P<n> <slug> <pr>" a line, exit 1 with any. Ticks nothing; reap logs it, the queue-plan-drift watch reds on it
       --plan <file> [--after <text file>]: that plan alone; with --after, the lines writing that text over it would add
@@ -123,6 +127,8 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       set title= retitles an item, a done one too, on one line as add --title writes it
       set writes the slug's active item, else its newest finished one; --file names one finished item of the slug by its file
       (list --json's .file), so an older run of a reused slug takes its own fields (an end_reason written after a later run)
+      a session or script does not set pr= or open_pr= so as to take off a live item a PR still open that no other live item lists,
+      nor merged= with no pr:, or while the forge reads a pr: ref open (ar-11262)
       --why and --ask are drop's: with --status cancelled they record and guard as drop does. --why also goes with --status failed (close-stamp)
       and with a move to queued, one line, as the reason in its item-moved event (fleet-dispatch queue_on_ask's "on ask <id>"),
       and with --status ok, one line: a close that stamps no-pr records it as close_why: and in the item-moved event, and a session or script

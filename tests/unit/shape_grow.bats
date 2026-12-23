@@ -292,7 +292,7 @@ EOF
 @test "copy: a pasted block of six significant lines is listed; five are not" {
   cnf 'block-lines 6'; { echo '#!/usr/bin/env bash'; blk; } >"$R/a.sh"; a=$(commit)
   { echo '#!/usr/bin/env bash'; echo 'echo start'; blk; } >"$R/b.sh"
-  { echo '#!/usr/bin/env bash'; blk | head -n 5; } >"$R/c.sh"; b=$(commit)
+  { echo '#!/usr/bin/env bash'; blk | awk 'NR<=5'; } >"$R/c.sh"; b=$(commit)
   run --separate-stderr "$SG" -C "$R" "$a" "$b"
   assert_failure 1
   assert_output 'b.sh:3 copy block of 6 lines, also a.sh:2'
@@ -300,8 +300,8 @@ EOF
 
 @test "copy: a block an edit completes around an old line is listed against another file, not its own (negative control)" {
   cnf 'block-lines 6'; { echo '#!/usr/bin/env bash'; blk; } >"$R/a.sh"
-  { echo '#!/usr/bin/env bash'; blk | head -n 1; echo 'echo b'; } >"$R/b.sh"
-  { echo '#!/usr/bin/env bash'; blk | sed 's/default_branch/trunk/g'; echo 'echo c'; blk | sed 's/default_branch/trunk/g' | head -n 1; } >"$R/c.sh"; a=$(commit)
+  { echo '#!/usr/bin/env bash'; blk | awk 'NR<=1'; echo 'echo b'; } >"$R/b.sh"
+  { echo '#!/usr/bin/env bash'; blk | sed 's/default_branch/trunk/g'; echo 'echo c'; blk | sed 's/default_branch/trunk/g' | awk 'NR<=1'; } >"$R/c.sh"; a=$(commit)
   { echo '#!/usr/bin/env bash'; blk; echo 'echo b'; } >"$R/b.sh"
   { echo '#!/usr/bin/env bash'; blk | sed 's/default_branch/trunk/g'; echo 'echo c'; blk | sed 's/default_branch/trunk/g'; } >"$R/c.sh"; b=$(commit)
   run --separate-stderr "$SG" -C "$R" "$a" "$b"
@@ -815,6 +815,17 @@ sg() {
   run --separate-stderr "$SG" -C "$R" --body - "$a" "$b" <<<$'Split: ar-7 fleet-bench->fleet-dispatch\nDup: ar-7 fleet-bench->fleet-dispatch'
   assert_failure 1
   assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 0->1 calls, $EDGE"
+}
+
+@test "coupling: a # bounded: line hides no write on the function's last line: taking the comment out adds none, a new write is listed" {
+  real; fn .local/bin/fleet-dispatch pick '# bounded: a flag' 'true' 'N=1'; a=$(commit)
+  fn .local/bin/fleet-dispatch pick 'true' 'N=1'; b=$(commit)
+  run --separate-stderr sg -C "$R" "$a" "$b"
+  assert_success
+  fn .local/bin/fleet-dispatch pick '# bounded: a flag' 'true' 'N=1' 'M=1'; c=$(commit)
+  run --separate-stderr sg -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output 'fleet-dispatch upper 1->2 un-local UPPER writes: make each local, or return the value'
 }
 
 @test "coupling: an UPPER write a function does not declare local is listed; local (after bare names too), env prefix, the line after a read loop and conf load are not" {

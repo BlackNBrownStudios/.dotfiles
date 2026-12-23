@@ -155,14 +155,6 @@ cmd_restore() {
   return "$rc"
 }
 
-# restore_walking -> rc 0 while a restore walk (fleet-restore.service, a oneshot: activating until it
-# exits) runs on this machine, or a start of it is queued (restore-defer's --no-block start returns
-# before the unit leaves inactive). Read from systemd, so a walk that dies holds nothing.
-restore_walking() {
-  [ "$(systemctl --user show fleet-restore.service -p ActiveState --value 2>/dev/null)" = activating ] ||
-    [ -n "$(systemctl --user show fleet-restore.service -p Job --value 2>/dev/null)" ]
-}
-
 # restore_here <dry run 0|1> [<server>] -- walk this machine's lost records (that server's alone when
 # named), then pace what they still owe (restore_pace). The caller holds the restore lock.
 restore_here() {
@@ -177,7 +169,7 @@ restore_here() {
   [ "$dry" = 1 ] || restore_pace "$server"
   # A walk in fleet-restore.service (the boot hand-over or a batch) has nobody reading its output, so it
   # pages. A failed start is not retried each minute: it would fail again. A walk that could not be
-  # finished is, and pages as what it is (lost.rs restore_page).
+  # finished is, and pages as what it is (restore.rs restore_page).
   if [ "$dry" = 0 ] && [ -n "${FLEET_RESTORE_PAGE:-}" ] && [ -n "$failed$unread" ]; then
     dispatch_store restore-page -- ${failed:+failed} ${unread:+unread}
   fi

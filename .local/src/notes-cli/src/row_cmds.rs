@@ -152,6 +152,24 @@ pub(super) fn knowledge_cmd(prof: &Profile, log: &Logger, sub: KnowledgeCmd) -> 
     })
 }
 
+/// `ptask reopen`, and with `--drop-hold` the reopened row's `#at/` gates off.
+pub(super) fn ptask_reopen(
+    prof: &config::Profile,
+    log: &Logger,
+    name: &str,
+    cmd: PtaskCmd,
+    lane: Lane,
+) -> Result<i32> {
+    let PtaskCmd::Reopen { why, drop_hold, id } = cmd else {
+        unreachable!("ptask_reopen takes a reopen");
+    };
+    let code = project_tasks::reopen(prof, log, name, &id, &why, lane)?;
+    if drop_hold && code == 0 {
+        project_tasks::drop_holds(prof, log, name, &id, &why)?;
+    }
+    Ok(code)
+}
+
 /// `ptask done` and `ptask drop`: close the row the query names, settling its open children
 /// (`--children`, and a dup's children move under the row it duplicates).
 pub(super) fn ptask_close(

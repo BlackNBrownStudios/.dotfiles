@@ -22,33 +22,52 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         .or_else(|| route(c, super::start::OPS))
         .or_else(|| route(c, super::startrows::OPS))
         .or_else(|| route(c, super::trainee::OPS))
+        .or_else(|| route(c, super::trainee_gate::OPS))
+        .or_else(|| route(c, super::trainee_pool::OPS))
         .or_else(|| route(c, bash_fns::OPS))
         .or_else(|| route(c, super::held::OPS))
         .or_else(|| route(c, super::heldrows::OPS))
         .or_else(|| route(c, super::hosts::OPS))
         .or_else(|| route(c, super::board::OPS))
         .or_else(|| route(c, super::runend::OPS))
+        .or_else(|| route(c, super::roundnext::OPS))
         .or_else(|| route(c, super::closers::OPS))
+        .or_else(|| route(c, super::orphans::OPS))
+        .or_else(|| route(c, super::movedgates::OPS))
+        .or_else(|| route(c, super::inboxplan::OPS))
+        .or_else(|| route(c, super::askhome::OPS))
         .or_else(|| route(c, super::verdicts::OPS))
         .or_else(|| route(c, super::rowfacts::OPS))
         .or_else(|| route(c, super::walk::OPS))
         .or_else(|| route(c, super::rank::OPS))
         .or_else(|| route(c, WALK_OPS))
         .or_else(|| route(c, super::picks::OPS))
+        .or_else(|| route(c, super::feed::OPS))
+        .or_else(|| route(c, super::promote::OPS))
+        .or_else(|| route(c, super::approved::OPS))
         .or_else(|| route(c, super::walkload::OPS))
         .or_else(|| route(c, super::pace::OPS))
+        .or_else(|| route(c, super::lease::OPS))
+        .or_else(|| route(c, super::load::OPS))
+        .or_else(|| route(c, super::gate::OPS))
+        .or_else(|| route(c, super::marks::OPS))
+        .or_else(|| route(c, super::snap::OPS))
         .or_else(|| route(c, super::ladder::OPS))
         .or_else(|| route(c, super::runnow::OPS))
         .or_else(|| route(c, super::records::OPS))
         .or_else(|| route(c, super::active::OPS))
+        .or_else(|| route(c, super::ahead::OPS))
         .or_else(|| route(c, super::lost::OPS))
         .or_else(|| route(c, super::live::OPS))
         .or_else(|| route(c, super::locks::OPS))
+        .or_else(|| route(c, super::stalled::OPS))
+        .or_else(|| route(c, super::rowstate::OPS))
         .or_else(|| route(c, super::status::OPS))
         .or_else(|| route(c, super::reads::OPS))
         .or_else(|| route(c, super::record::OPS))
         .or_else(|| route(c, crate::dispatch::validate::OPS))
         .or_else(|| route(c, crate::dispatch::scope::OPS))
+        .or_else(|| route(c, super::queued::OPS))
         .or_else(|| route(c, super::worker::OPS))
         .unwrap_or_else(|| Err(format!("no op {}", c.op)))
 }
@@ -81,7 +100,7 @@ mod tests {
     #[test]
     fn an_op_refuses_a_flag_or_word_it_does_not_take() {
         assert_eq!(run(&args(&["claude-pin", "--x", "1"])), 64);
-        assert_eq!(run(&args(&["item-points", "extra"])), 64);
+        assert_eq!(run(&args(&["claude-pin", "extra"])), 64);
         assert_eq!(
             run(&args(&["harness-key-file", "--harnesses", "/nonexistent"])),
             64
@@ -136,13 +155,6 @@ mod tests {
     }
 
     #[test]
-    fn other_room_with_no_readable_map_is_no_room_not_a_refusal() {
-        let none = "/nonexistent/harnesses.json";
-        assert_eq!(run(&args(&["other-room", "--harnesses", none])), 1);
-        assert_eq!(run(&args(&["other-room"])), 64);
-    }
-
-    #[test]
     fn harness_key_file_reads_the_map_and_answers_1_for_none() {
         let s = Scratch::new("dispatch-keyfile");
         let map = s.0.join("h.json");
@@ -160,40 +172,6 @@ mod tests {
             ])),
             64
         );
-    }
-
-    #[test]
-    fn trainee_kind_ok_passes_with_no_registry_and_refuses_a_broken_one() {
-        let s = Scratch::new("dispatch-kinds");
-        let k = s.0.join("kinds.json");
-        write(&k, r#"{"ops":{"human_only":true},"fix":{}}"#);
-        let kp = k.to_str().unwrap();
-        assert_eq!(run(&args(&["trainee-kind-ok", "--kinds", kp, "fix"])), 0);
-        assert_eq!(run(&args(&["trainee-kind-ok", "--kinds", kp, ""])), 0);
-        assert_eq!(
-            run(&args(&[
-                "trainee-kind-ok",
-                "--kinds",
-                "/nonexistent",
-                "ops"
-            ])),
-            0
-        );
-        // NEGATIVE CONTROL: human_only, and a registry that does not parse, refuse
-        assert_eq!(run(&args(&["trainee-kind-ok", "--kinds", kp, "ops"])), 1);
-        write(&k, "{broken");
-        assert_eq!(run(&args(&["trainee-kind-ok", "--kinds", kp, "fix"])), 1);
-    }
-
-    #[test]
-    fn no_diff_kind_removes_the_file_and_says_nothing_with_none() {
-        let s = Scratch::new("dispatch-nodiff");
-        let f = s.0.join(".no-diff");
-        write(&f, "blocked: the gate\nmore\n");
-        assert_eq!(run(&args(&["no-diff-kind", f.to_str().unwrap()])), 0);
-        assert!(!f.exists());
-        // NEGATIVE CONTROL: no file is no answer, and no error
-        assert_eq!(run(&args(&["no-diff-kind", f.to_str().unwrap()])), 0);
     }
 
     #[test]

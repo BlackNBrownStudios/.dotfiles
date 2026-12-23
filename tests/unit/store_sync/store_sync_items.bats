@@ -944,6 +944,33 @@ EOF
   assert_output "$(printf -- '- [x] P1 short\r')"
 }
 
+@test "a row mark is no part of a phase's text: a side that only gained one loses no rewording, tick or drop of the other's, and the mark stays (ar-11367)" {
+  cd "$SANDBOX"
+  plan() { printf -- "$1" > b; printf -- "$2" > o; printf -- "$3" > t; run "$BIN" merge-plan b o t plans/x.md; assert_success; run cat o; }
+  # both <base> <one side> <the other> <want>: the merge reads the same from either host.
+  both() { plan "$1" "$2" "$3"; assert_output "$(printf -- "$4")"; plan "$1" "$3" "$2"; assert_output "$(printf -- "$4")"; }
+  local m='<!-- row:ar-7 -->' n='<!-- row:ar-12 -->'
+  both '- [ ] P1 the long words\n' "- [ ] P1 the long words $m\n" '- [ ] P1 short\n' "- [ ] P1 short $m"
+  both '- [ ] P1 one\n' "- [ ] P1 one $m\n" '- [x] P1 one (#1)\n' "- [x] P1 one (#1) $m"
+  both "- [ ] P1 one $m\n" "- [ ] P1 one $n\n" "- [x] P1 one $m (#1)\n" "- [x] P1 one (#1) $n"
+  # A rewrite that lost the mark gets it back.
+  both "- [ ] P1 one $m\n- [ ] P2 b\n" '- [ ] P1 two\n- [ ] P2 b\n' "- [ ] P1 one $m\n- [x] P2 b (#2)\n" "- [ ] P1 two $m\n- [x] P2 b (#2)"
+  # No P<n>: the mark pairs a line reworded from its first word on.
+  both "- [ ] fix x $m\n- [ ] fix y $n\n" "- [ ] mend x $m\n- [ ] fix y $n\n" "- [ ] fix x $m\n- [x] fix y $n (#5)\n" "- [ ] mend x $m\n- [x] fix y $n (#5)"
+  both '- [ ] fix x\n' "- [ ] fix x $m\n" '- [ ] fix x: all of it\n' "- [ ] fix x: all of it $m"
+  # A side that moved the mark to another phase's line drops neither phase; one that renumbered the phase keeps it paired.
+  both "- [ ] P1 a $m\n- [ ] P2 b\n" "- [ ] P1 a\n- [ ] P2 b $m\n" "- [x] P1 a $m (#1)\n- [ ] P2 b\n" "- [x] P1 a $m (#1)\n- [ ] P2 b $m"
+  plan "- [ ] P1 a $m\n- [ ] P2 b $n\n" "- [ ] P1 new\n- [ ] P2 a $m\n- [ ] P3 b $n\n" "- [x] P1 a $m\n- [ ] P2 b $n\n"
+  assert_output "$(printf -- "- [ ] P1 new\n- [x] P2 a $m\n- [ ] P3 b $n")"
+  # Two phases of one row share its mark, so their words pair them.
+  both "- [ ] P1 a $m\n- [ ] P2 b $m\n" "- [ ] P1 a $m\n- [ ] P2 c $m\n" "- [x] P1 a $m (#1)\n- [ ] P2 b $m\n" "- [x] P1 a $m (#1)\n- [ ] P2 c $m"
+  # A phase one side dropped stays gone when the other only marked it.
+  both '- [ ] P1 a\n- [ ] P2 b\n' '- [ ] P1 a\n' "- [ ] P1 a $m\n- [ ] P2 b $n\n" "- [ ] P1 a $m"
+  both '- [ ] P1 long words\r\n' "- [ ] P1 long words $m\r\n" '- [ ] P1 short\r\n' "- [ ] P1 short $m\r"
+  # A mark in a code span is words.
+  both '- [ ] P1 write `<!-- row:ar-1 -->` last\n' "- [ ] P1 write \`<!-- row:ar-1 -->\` last $m\n" '- [x] P1 write `<!-- row:ar-1 -->` last (#1)\n' "- [x] P1 write \`<!-- row:ar-1 -->\` last (#1) $m"
+}
+
 @test "settings overrides merge by row: both hosts' sets land, an ended row stays ended, and the lock stays local (settings-page P1)" {
   peer a; peer b
   ovr a 'pace.A|1|100||hand' 'pace.W|9|200|900|hand'

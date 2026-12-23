@@ -34,6 +34,13 @@ pub fn is_wait(word: &str) -> bool {
     has("AGENT_VERDICTS_WAIT", word)
 }
 
+/// The words that say a pass did not finish its work: the bad ones, then the waiting ones.
+pub fn flagged() -> impl Iterator<Item = &'static str> {
+    line("AGENT_VERDICTS_BAD")
+        .split_whitespace()
+        .chain(line("AGENT_VERDICTS_WAIT").split_whitespace())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -48,5 +55,9 @@ mod tests {
         }
         assert!(is_bad("FAILED") && is_bad("STALLED") && !is_bad("BLOCKED") && !is_bad("WORKED"));
         assert!(is_wait("BLOCKED") && !is_wait("NOOP") && !is_wait("FAILED"));
+        assert_eq!(
+            flagged().collect::<Vec<_>>(),
+            ["FAILED", "STALLED", "BLOCKED"]
+        );
     }
 }

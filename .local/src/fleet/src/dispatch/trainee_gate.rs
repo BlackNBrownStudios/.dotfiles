@@ -1,0 +1,706 @@
+//! Whether a trainee or a direct run takes a row: the gate the floor, `trainee-pool` and launch.sh's
+//! route ask (row_why and, for a trainee, its points, kind, project and the files its words
+//! name). Whether a harness is open is not asked here: the ladder gate is bash's (ladder_open_why),
+//! shared with routing and the canary return.
+//!
+//! Its `fleet-dispatch store` ops (cli.rs routes each call to this table). Each reads the settings
+//! trainee.sh exports (trainee_store) and answers 0 for a row a run takes, else 1 with the reason:
+//! trainee-why [--harness H]            why no trainee takes the item on stdin, with H no candidate on that harness
+//! ladder-row-why --who W               why no ladder run of W takes the item on stdin, at tier 1 (direct_why)
+//! trainee-brief                        a trainee run's brief for the item on stdin, naming the trees it stays out of
+//!
+//! `fleet-dispatch trainee-files <repo>`: of the files on stdin, those a sandbox run may change. A
+//! verb, not a store op: another tool asks it (lint-scout).
+
+use super::ladder::{harness_map, project_ok};
+use super::op::{item, text_out, Ops};
+use super::sys::{self, TOOL};
+use super::walkload::{row_kinds, Kinds};
+use crate::ask::sys::{run, Opt};
+use crate::call::{emit, need, say};
+use crate::ere::Ere;
+use crate::json::{self, Value};
+use crate::kinds::{kind_ok, read_kinds};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+
+/// `text` of the first key that holds a value jq's `//` would keep.
+fn first_text(it: &Value, keys: &[&str]) -> String {
+    keys.iter()
+        .map(|k| it.at(k))
+        .find(|v| v.truthy())
+        .map(super::shell_text)
+        .unwrap_or_default()
+}
+
+/// Whether `repo` is one of the space-separated `list`. It is matched whole between spaces, never by
+/// splitting the list into words, since a checkout's path may hold a space.
+fn listed(list: &str, repo: &str) -> bool {
+    !repo.is_empty() && format!(" {list} ").contains(&format!(" {repo} "))
+}
+
+/// A git listing's paths in `repo`, none when it fails.
+fn git_paths(repo: &str, words: &[&str]) -> Vec<String> {
+    let mut w = vec!["git", "-C", repo];
+    w.extend_from_slice(words);
+    let r = run(&w, &Opt::quiet());
+    if !r.ok() {
+        return Vec::new();
+    }
+    r.out
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+/// The directories of `repo` a Cargo.toml or package.json sits in, "." for the root: a tree there
+/// builds with cargo or npm, which the sandbox cannot run.
+pub(crate) fn manifests(repo: &str) -> Vec<String> {
+    let found = git_paths(
+        repo,
+        &[
+            "ls-files",
+            "-z",
+            "--",
+            "Cargo.toml",
+            "*/Cargo.toml",
+            "package.json",
+            "*/package.json",
+        ],
+    );
+    found
+        .iter()
+        .map(|p| p.rsplit_once('/').map_or(".", |(d, _)| d).to_string())
+        .collect()
+}
+
+/// Whether the gateway sandbox can build what a change to `file` needs: a .md file anywhere, since
+/// editing markdown needs no cargo or npm (the batch review and CI build a tree whose code embeds
+/// one); or a .sh, .bash, .zsh or .bats file, or one with no extension whose first line is a sh,
+/// bash or zsh shebang, in no directory a manifest sits in or above.
+pub(crate) fn file_ok(repo: &str, file: &str, manifests: &[String]) -> bool {
+    let name = file.rsplit('/').next().unwrap_or(file);
+    if name.ends_with(".md") {
+        return true;
+    }
+    // "." is a manifest at the repo root: the whole tree builds with it.
+    let built = |d: &String| {
+        d == "."
+            || file
+                .strip_prefix(d.as_str())
+                .is_some_and(|r| r.starts_with('/'))
+    };
+    if manifests.iter().any(built) {
+        return false;
+    }
+    if [".sh", ".bash", ".zsh", ".bats"]
+        .iter()
+        .any(|e| name.ends_with(e))
+    {
+        return true;
+    }
+    if name.contains('.') {
+        return false;
+    }
+    let bytes = std::fs::read(std::path::Path::new(repo).join(file)).unwrap_or_default();
+    let first: Vec<u8> = bytes
+        .split(|b| *b == b'\n')
+        .next()
+        .unwrap_or_default()
+        .iter()
+        .copied()
+        .filter(|b| *b != 0)
+        .collect();
+    Ere::new(r"^#!.*[/ ](ba|z)?sh([[:space:]]|$)").is_match(&String::from_utf8_lossy(&first))
+}
+
+/// The item's title and task, `sep` between them.
+fn title_task(it: &Value, sep: &str) -> String {
+    let both: Vec<String> = ["title", "task"]
+        .iter()
+        .map(|k| it.at(k))
+        .filter(|v| v.truthy())
+        .map(super::shell_text)
+        .collect();
+    both.join(sep)
+}
+
+/// Without `<!-- ... -->` id comments and without `#tags` that open a word, one in brackets or
+/// quotes too.
+fn untagged(line: &str) -> String {
+    let plain = crate::queue::story::cut_markers(line);
+    let tag = |c: char| c.is_ascii_alphanumeric() || "_/:.-".contains(c);
+    let mut out = String::new();
+    let mut prev: Option<char> = None;
+    let mut chars = plain.chars().peekable();
+    while let Some(c) = chars.next() {
+        let opens = prev.is_none_or(|p| p.is_whitespace() || "([`\"'".contains(p));
+        if c == '#' && opens && chars.peek().copied().is_some_and(tag) {
+            while let Some(t) = chars.peek().copied().filter(|t| tag(*t)) {
+                chars.next();
+                prev = Some(t);
+            }
+            continue;
+        }
+        out.push(c);
+        prev = Some(c);
+    }
+    out
+}
+
+/// A word without the `:line`, `:line-line` or `:line:col` suffixes it ends in.
+fn unlined(mut word: &str) -> &str {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    while let Some((head, tail)) = word.rsplit_once(':') {
+        let line = match tail.split_once('-') {
+            Some((a, b)) => digits(a) && digits(b),
+            None => digits(tail),
+        };
+        if !line {
+            break;
+        }
+        word = head;
+    }
+    word
+}
+
+/// The words of a row's text that could name a file: no URL, no <placeholder> or glob, no word of
+/// digits and punctuation such as 0/5 or 11-20/21. A leading ~/ or ./, trailing punctuation and a
+/// line suffix go, so fleet-sessions:1751 names its file (ar-5747).
+fn path_words(text: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for line in text.lines() {
+        let line = untagged(line);
+        for w in line.split([' ', '\t', '`', '"', '\'', '(', ')', ',', ';', '[', ']']) {
+            let w = w.strip_prefix("~/").unwrap_or(w);
+            let w = w.strip_prefix("./").unwrap_or(w);
+            let w = unlined(w.trim_end_matches(['.', ':'])).trim_end_matches('/');
+            let url = w
+                .split_once("://")
+                .is_some_and(|(s, _)| !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase()));
+            let numeric = w.chars().all(|c| c.is_ascii_digit() || "/.:-".contains(c));
+            if !url && !numeric && !w.contains(['<', '>', '*', '{', '}', '$']) {
+                out.insert(w.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Whether a word reads as a path: it has a slash, or ends in a file extension.
+fn pathlike(w: &str) -> bool {
+    w.contains('/')
+        || w.rsplit_once('.')
+            .is_some_and(|(_, e)| !e.is_empty() && e.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
+/// The files and directories a row names: each path-like word, then each bare word that is one of
+/// `cmds`, the .local/bin commands the repo tracks.
+fn row_paths(text: &str, cmds: &HashSet<String>) -> Vec<String> {
+    let words = path_words(text);
+    let paths = words.iter().filter(|w| pathlike(w)).cloned();
+    let named = words
+        .iter()
+        .filter(|w| !pathlike(w) && cmds.contains(*w))
+        .map(|w| format!(".local/bin/{w}"));
+    paths.chain(named).collect()
+}
+
+/// What a repo tracks, as the gate reads it, once for all the rows of a project.
+struct Tree {
+    manifests: Vec<String>,
+    cmds: HashSet<String>,
+}
+
+#[derive(Default)]
+struct Cache {
+    repos: HashMap<String, Arc<Tree>>,
+    named: HashMap<(String, String), Arc<Vec<String>>>,
+    kinds: HashMap<String, String>,
+}
+
+/// The settings one pass of the gate reads, and what it has read of the repos so far.
+pub(crate) struct Gate {
+    /// lanes.yaml's `trainee:` block (`model-lane trainee`).
+    pub conf: Value,
+    pub(crate) harnesses: Value,
+    harnesses_file: String,
+    kinds: Kinds,
+    kinds_text: Option<String>,
+    /// DISPATCH_TRAINEE_REPOS, the checkouts a trainee may work in (`listed`).
+    repos: String,
+    cleanup_projects: String,
+    cleanup_not: String,
+    projects: Value,
+    tried: HashSet<String>,
+    cache: Mutex<Cache>,
+}
+
+impl Gate {
+    pub(crate) fn load() -> Result<Gate, String> {
+        let conf = sys::var("TRAINEE_CONF")
+            .and_then(|t| json::parse(&t))
+            .filter(|v| matches!(v, Value::Obj(_)))
+            .unwrap_or(Value::Obj(Vec::new()));
+        let kinds_file = sys::var("DISPATCH_KINDS").unwrap_or_default();
+        let harnesses_file = sys::harnesses();
+        let projects = std::fs::read_to_string(sys::map_path())
+            .ok()
+            .and_then(|t| json::parse(&t))
+            .unwrap_or(Value::Null);
+        // model-lane's run log: an item a trainee ran once is taken by no ladder run again.
+        let runs = std::fs::read_to_string(sys::lane_log("DISPATCH_LANE_RUNS", "runs.jsonl"))
+            .unwrap_or_default();
+        let tried = runs
+            .lines()
+            .filter(|l| l.contains("trainee"))
+            .filter_map(json::parse)
+            .filter(|r| r.at("lane").as_str() == Some("trainee") && r.at("item").truthy())
+            .map(|r| super::shell_text(r.at("item")))
+            .collect();
+        Ok(Gate {
+            conf,
+            harnesses: harness_map(&harnesses_file).at("harnesses").clone(),
+            harnesses_file,
+            kinds: Kinds::load(std::path::Path::new(&kinds_file))?,
+            kinds_text: read_kinds(&kinds_file),
+            repos: sys::var("DISPATCH_TRAINEE_REPOS").unwrap_or_default(),
+            cleanup_projects: sys::var("DISPATCH_CLEANUP_PROJECTS").unwrap_or_default(),
+            cleanup_not: sys::var("DISPATCH_CLEANUP_NOT").unwrap_or_default(),
+            projects,
+            tried,
+            cache: Mutex::default(),
+        })
+    }
+
+    fn cache(&self) -> std::sync::MutexGuard<'_, Cache> {
+        self.cache.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The checkout of the repo that owns a project (project_repo_path): the project map's tracker
+    /// repo, else the project's own name, then the first path listed for it.
+    fn repo_path(&self, project: &str) -> String {
+        let tracked = self.projects.at("trackers").at(project).at("repo");
+        let name = if tracked.truthy() {
+            super::shell_text(tracked)
+        } else {
+            project.to_string()
+        };
+        self.projects
+            .at("paths")
+            .entries()
+            .iter()
+            .find(|(_, v)| v.as_str() == Some(name.as_str()))
+            .map(|(k, _)| k.clone())
+            .unwrap_or_default()
+    }
+
+    /// Whether harness `h` may run a row of `project` (harness_project_why): its entry has no
+    /// `projects` key, or lists the project.
+    pub(crate) fn harness_takes(&self, h: &str, project: &str) -> bool {
+        let e = self.harnesses.at(h);
+        matches!(e, Value::Obj(_))
+            && (e.get("projects").is_none()
+                || project_ok(e, project, &self.harnesses_file).unwrap_or(false))
+    }
+
+    /// Parse the types of many row texts at once, so a pass over the board asks notes once.
+    pub(crate) fn know_kinds(&self, texts: &[&str]) {
+        let Some(kinds) = row_kinds(texts) else {
+            return;
+        };
+        let mut c = self.cache();
+        for (t, k) in texts.iter().zip(kinds) {
+            c.kinds.insert(t.to_string(), k);
+        }
+    }
+
+    fn row_kind(&self, text: &str) -> String {
+        if let Some(k) = self.cache().kinds.get(text) {
+            return k.clone();
+        }
+        self.know_kinds(&[text]);
+        self.cache().kinds.get(text).cloned().unwrap_or_default()
+    }
+
+    /// The item's row type: its `type:` (promote copies it from the board row), else its title's.
+    fn item_kind(&self, it: &Value) -> String {
+        let own = first_text(it, &["type"]);
+        if own.is_empty() {
+            self.row_kind(&first_text(it, &["title", "task"]))
+        } else {
+            own
+        }
+    }
+
+    /// Whether a ladder run takes a tier-3 row: share is above 0, the row is a cleanup row (a fix,
+    /// chore or deleting refactor on a cleanup project that names no shared infrastructure), and the
+    /// cksum of its slug (salted) is a multiple of share, so one such row in share trains.
+    fn tier3_pick(&self, it: &Value, share: u64) -> bool {
+        if share == 0 {
+            return false;
+        }
+        let project = first_text(it, &["project"]);
+        if !self
+            .cleanup_projects
+            .split_whitespace()
+            .any(|p| p == project)
+        {
+            return false;
+        }
+        let text = title_task(it, " ");
+        let kind = self.row_kind(&text);
+        let holds = super::rowfacts::Holds {
+            skip: "",
+            words: "",
+            cleanup_not: &self.cleanup_not,
+            scopes: "",
+            repo: "",
+        };
+        if super::rowfacts::cleanup_of(&text, &self.kinds.cleanup(&kind), &holds) != 0 {
+            return false;
+        }
+        // Salted, so the sample is apart from route's model pick, which takes the bare slug's cksum.
+        let salted = format!("tier3:{}\n", super::shell_text(it.at("slug")));
+        let o = Opt {
+            stdin: Some(&salted),
+            ..Opt::quiet()
+        };
+        let r = run(&["cksum"], &o);
+        r.out
+            .split_whitespace()
+            .next()
+            .and_then(|n| n.parse::<u64>().ok())
+            .is_some_and(|n| n % share == 0)
+    }
+
+    /// Why no ladder run (`who`: a trainee or a direct run) takes the item: it is a canary, verify,
+    /// validate or review item, one took it already, it names its model, it is a plan item, its
+    /// tier is not in `tiers`, or its kind opens no PR.
+    pub(crate) fn row_why(
+        &self,
+        it: &Value,
+        who: &str,
+        tiers: &[String],
+        share: u64,
+    ) -> Option<String> {
+        let tags = format!(" {} ", first_text(it, &["tags"]));
+        let reviewed = [" trainee-review ", " verify ", " validate "];
+        if it.at("from").as_str() == Some("canary") || reviewed.iter().any(|t| tags.contains(t)) {
+            return Some("it is a canary, verify, validate or review item".into());
+        }
+        let prev = first_text(it, &["trainee", "direct"]);
+        if !prev.is_empty() {
+            return Some(format!("a ladder run took it once already ({prev})"));
+        }
+        let slug = first_text(it, &["slug"]);
+        if self
+            .tried
+            .contains(if slug.is_empty() { "-" } else { &slug })
+        {
+            return Some("a ladder run took it once already (model-lane's run log)".into());
+        }
+        if !super::launch::pin(it).is_empty() {
+            return Some("it names its own model".into());
+        }
+        if it.at("mode").as_str() == Some("plan") {
+            return Some("it is a plan item".into());
+        }
+        let tier = super::reads::item_tier(it, &self.cleanup_projects);
+        let listed = tiers.iter().any(|t| *t == tier.to_string());
+        if !listed && !(tier == 3 && self.tier3_pick(it, share)) {
+            let one_in = if share > 0 {
+                format!(", and one tier-3 cleanup row in {share}")
+            } else {
+                String::new()
+            };
+            return Some(format!(
+                "it is tier {tier}, and {who} takes tier {} only{one_in}",
+                tiers.join(", ")
+            ));
+        }
+        let kind = self.item_kind(it);
+        let opens = match self.kinds.exit_of(&kind) {
+            _ if kind.is_empty() => true,
+            None => true,
+            Some(exit) => matches!(exit, "" | "pr" | "report"),
+        };
+        (!opens).then(|| format!("its kind {kind} opens no PR"))
+    }
+
+    fn tree(&self, repo: &str) -> Arc<Tree> {
+        if let Some(t) = self.cache().repos.get(repo) {
+            return t.clone();
+        }
+        let cmds = git_paths(repo, &["ls-files", "-z", "--", ".local/bin/*"])
+            .iter()
+            .map(|p| p.rsplit('/').next().unwrap_or(p).to_string())
+            .collect();
+        let tree = Arc::new(Tree {
+            manifests: manifests(repo),
+            cmds,
+        });
+        self.cache().repos.insert(repo.to_string(), tree.clone());
+        tree
+    }
+
+    /// The tracked files a row's word names: the path itself, else one of that name anywhere.
+    fn named(&self, repo: &str, word: &str) -> Arc<Vec<String>> {
+        let key = (repo.to_string(), word.to_string());
+        if let Some(f) = self.cache().named.get(&key) {
+            return f.clone();
+        }
+        let mut files = git_paths(repo, &["ls-files", "-z", "--", word]);
+        if files.is_empty() {
+            files = git_paths(repo, &["ls-files", "-z", "--", &format!("*/{word}")]);
+        }
+        let files = Arc::new(files);
+        self.cache().named.insert(key, files.clone());
+        files
+    }
+
+    /// Why a trainee's free provider may not see the row: its repo is not public, its words match the
+    /// repo's secret words, or it names a file the sandbox cannot build.
+    fn public_why(&self, it: &Value) -> Option<String> {
+        let repo = self.repo_path(&first_text(it, &["project"]));
+        if !listed(&self.repos, &repo) {
+            let repo = if repo.is_empty() { "(none)" } else { &repo };
+            return Some(format!(
+                "its repo {repo} is not one a trainee may see (DISPATCH_TRAINEE_REPOS)"
+            ));
+        }
+        let tokens = format!("{repo}/.githooks/sensitive-tokens.txt");
+        let Ok(patterns) = std::fs::read_to_string(&tokens) else {
+            return Some(format!(
+                "{repo} has no .githooks/sensitive-tokens.txt to check its words by"
+            ));
+        };
+        let text = title_task(it, "\n");
+        for p in patterns.lines() {
+            let body = p.trim_start();
+            if body.is_empty() || body.starts_with('#') {
+                continue;
+            }
+            let re = Ere::new(p);
+            // A leak gate that cannot read a pattern lets nothing through.
+            if !re.ok() {
+                return Some(format!("its words cannot be checked against {tokens}"));
+            }
+            if text.lines().any(|l| re.is_match(l)) {
+                return Some(format!("its words match {tokens}"));
+            }
+        }
+        let tree = self.tree(&repo);
+        for word in row_paths(&text, &tree.cmds) {
+            let files = self.named(&repo, &word);
+            if files.is_empty() {
+                if word.contains('/') && (word.contains('.') || word.matches('/').count() > 1) {
+                    return Some(format!("it names {word}, which {repo} does not track"));
+                }
+                continue;
+            }
+            if let Some(f) = files.iter().find(|f| !file_ok(&repo, f, &tree.manifests)) {
+                return Some(format!(
+                    "it names {f}, which is no markdown file, nor a shell or bats file outside a cargo or npm tree"
+                ));
+            }
+        }
+        None
+    }
+
+    /// Why an item with no points is not sized for a trainee: its size, else its task's #size/
+    /// tag, is no band the lane takes.
+    fn size_why(&self, it: &Value) -> Option<String> {
+        let sizes: Vec<String> = self
+            .conf
+            .at("sizes")
+            .items()
+            .iter()
+            .map(Value::text)
+            .collect();
+        let mut band = first_text(it, &["size"]).to_ascii_lowercase();
+        if band.is_empty() {
+            let size = crate::row_tags::size(&first_text(it, &["task"]));
+            if size != "XL" {
+                band = size.to_ascii_lowercase();
+            }
+        }
+        if !band.is_empty() && sizes.contains(&band) {
+            return None;
+        }
+        let or_size = if sizes.is_empty() {
+            String::new()
+        } else {
+            format!(", and no #size/ a trainee takes ({})", sizes.join(" "))
+        };
+        Some(format!("it carries no #pts/N{or_size}"))
+    }
+
+    /// Why no trainee takes the item, with a harness why none on it does. A trainee (the training
+    /// ladder's second rung, lanes.yaml `trainee:`) takes a row row_why lets through at the block's
+    /// `tiers` and `tier3_share`, of at most `points`, or with no points, of a size band in its
+    /// `sizes` (model-lane: the trial_admit.size_pts bands whose every count is within points). Its
+    /// kind is one kinds.json lets a trainee take: perf and ci rows need evidence the worktree
+    /// sandbox cannot read (a host's load, a runner's CPU) or a file it cannot build (workflow
+    /// yaml), and perf, ci and check rows landed 1 of 11 trainee tries to 2026-12-05 (ar-7625).
+    pub(crate) fn why(&self, it: &Value, harness: Option<&str>) -> Option<String> {
+        let points = super::trainee::points(it);
+        if points.is_none() {
+            if let Some(why) = self.size_why(it) {
+                return Some(why);
+            }
+        }
+        let max = self.conf.at("points");
+        if !max.truthy() {
+            return Some("lanes.yaml has no trainee: lane (model-lane trainee)".into());
+        }
+        let mut tiers: Vec<String> = self
+            .conf
+            .at("tiers")
+            .items()
+            .iter()
+            .map(Value::text)
+            .collect();
+        if !self.conf.at("tiers").truthy() {
+            tiers = vec!["1".into()];
+        }
+        let share = self.conf.at("tier3_share").text().parse().unwrap_or(0);
+        if let Some(why) = self.row_why(it, "a trainee", &tiers, share) {
+            return Some(why);
+        }
+        let kind = self.item_kind(it);
+        if !kind_ok(self.kinds_text.as_deref(), &kind) {
+            return Some(format!(
+                "its kind {kind} is one no trainee takes (kinds.json trainee, or human_only)"
+            ));
+        }
+        if let Some(pts) = points {
+            let max = max.text();
+            if pts.parse::<u64>().unwrap_or(u64::MAX) > max.parse().unwrap_or(0) {
+                return Some(format!(
+                    "it is {pts} points, and a trainee takes {max} at most"
+                ));
+            }
+        }
+        if let Some(why) = self.public_why(it) {
+            return Some(why);
+        }
+        let h = harness?;
+        let candidate = self
+            .conf
+            .at("candidates")
+            .items()
+            .iter()
+            .any(|c| c.at("harness").as_str() == Some(h));
+        (!candidate).then(|| format!("{h} is no trainee in lanes.yaml"))
+    }
+
+    /// The trees a trainee's edits to this item stay out of, comma-joined.
+    fn trees(&self, it: &Value) -> String {
+        let repo = self.repo_path(&first_text(it, &["project"]));
+        if repo.is_empty() {
+            return String::new();
+        }
+        manifests(&repo).join(", ")
+    }
+}
+
+/// A predicate's reason on stdout and exit 1, or nothing and exit 0.
+fn answer(why: Option<String>) -> i32 {
+    match why {
+        Some(why) => {
+            emit(why);
+            1
+        }
+        None => 0,
+    }
+}
+
+pub(crate) const OPS: &Ops = &[
+    ("trainee-why", &["--harness"], 0, |c| {
+        let it = item(c)?;
+        Ok(answer(Gate::load()?.why(&it, c.flag("--harness"))))
+    }),
+    ("ladder-row-why", &["--who"], 0, |c| {
+        let it = item(c)?;
+        let who = need(c, "--who")?;
+        Ok(answer(Gate::load()?.row_why(
+            &it,
+            who,
+            &["1".to_string()],
+            0,
+        )))
+    }),
+    ("trainee-brief", &[], 0, |c| {
+        let it = item(c)?;
+        let trees = Gate::load()?.trees(&it);
+        Ok(text_out(&super::trainee::brief(&it, &trees)))
+    }),
+];
+
+pub fn files_verb(args: &[String]) -> i32 {
+    let Some(repo) = args.first().filter(|r| !r.is_empty()) else {
+        say(TOOL, "trainee-files: no repo");
+        return 2;
+    };
+    let files = match std::io::read_to_string(std::io::stdin()) {
+        Ok(files) => files,
+        Err(e) => {
+            say(TOOL, &format!("trainee-files: cannot read stdin: {e}"));
+            return 2;
+        }
+    };
+    let manifests = manifests(repo);
+    for f in files.lines().filter(|f| !f.is_empty()) {
+        if file_ok(repo, f, &manifests) {
+            emit(f);
+        }
+    }
+    0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rows_words_name_paths_and_known_commands() {
+        let cmds: HashSet<String> = ["fleet-sessions".to_string()].into();
+        let text = "fix(x): see `fleet-sessions:1751` and ./src/a.sh, (#of/ar-1) ~/docs/b.md. <!-- id:ar-9 -->\nhttp://x.y 0/5 11-20/21 <name> a*b";
+        assert_eq!(
+            row_paths(text, &cmds),
+            ["docs/b.md", "src/a.sh", ".local/bin/fleet-sessions"]
+        );
+    }
+
+    #[test]
+    fn tags_go_only_where_they_open_a_word() {
+        assert_eq!(untagged("#a b (#c/d) e#f ##g"), " b () e#f ##g");
+        assert_eq!(untagged("x <!-- id:ar-9 --> y"), "x  y");
+    }
+
+    #[test]
+    fn a_listed_repo_may_hold_a_space() {
+        assert!(listed("/a/repo /sb space/repo", "/sb space/repo"));
+        assert!(!listed("/a/repo-two", "/a/repo"));
+        assert!(!listed("", ""));
+    }
+
+    #[test]
+    fn a_line_suffix_goes() {
+        assert_eq!(unlined("a.sh:12:3"), "a.sh");
+        assert_eq!(unlined("a.sh:12-20"), "a.sh");
+        assert_eq!(unlined("trainee:ocfree"), "trainee:ocfree");
+    }
+
+    #[test]
+    fn a_manifest_tree_takes_only_markdown() {
+        let trees = ["crate".to_string()];
+        assert!(file_ok("/nowhere", "crate/README.md", &trees));
+        assert!(!file_ok("/nowhere", "crate/run.sh", &trees));
+        assert!(file_ok("/nowhere", "crates/run.sh", &trees));
+        assert!(!file_ok("/nowhere", "run.sh", &[".".to_string()]));
+        assert!(!file_ok("/nowhere", "a/b.rs", &trees));
+    }
+}

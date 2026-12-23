@@ -5,7 +5,7 @@
 # validate_self_why <item json> <resume sid> <session> -> rc 1 and why, when a validate item (fleet-dispatch validate, src/dispatch/validate.rs)
 # would run as its author: no author item (`after:`) or itself, or a resume of a conversation, or into
 # a tmux session, that worked the author item. A fresh start is a new conversation. agent-land checks
-# the same on the verdict (validate_gate: no shared session).
+# the same on the verdict (validate gate: no shared session).
 validate_self_why() {
   local slug author a as
   [[ " $(jq -r '.tags // ""' <<<"$1") " == *" validate "* ]] || return 0
@@ -67,7 +67,7 @@ worker_plan_ready() {
 # is cut from, and its `cwd` to that PR's checkout when it is another repo: the head is a commit of the PR's repo, and
 # a validate item lands the PR from its worktree. Leaves both for an item that is not stacked. rc 1, and the item
 # stays queued, when the head cannot be read, and rc 2 when no checkout here holds that PR's repo (stack_dir), which a
-# run pass holds before a start (here_clone_why). Why: validate-ask-du3ev0 (agent-runtime), stacked on
+# run pass holds before a start (own_checkout_why). Why: validate-ask-du3ev0 (agent-runtime), stacked on
 # home-config#1666, was cut in its project's repo, where wt found no such commit, and failed every pass (2026-11-27, ar-2940).
 stack_base() {
   local on sha ref dir pk ck host=${4:-}
@@ -238,7 +238,7 @@ start_brief_row() {
   lane=$(row_lane "$prof" "$project" "$lane" "$key") || { say "start: $key is not on either board of $project"; return 1; }
   # The row becomes a queue item and the item is what starts: one record and one launch for
   # every session. The item's brief adds /one-shot and how to close the row, so a brief that opens with
-  # /one-shot is not run through it twice. A row an item closed not ok left started gets a fresh item (row_restart).
+  # /one-shot is not run through it twice. A row an item closed not ok left started gets a fresh item (startrows.rs row_restart).
   promote "$(jq -cn --arg profile "$prof" --arg project "$project" --arg lane "$lane" --arg key "$key" --arg area "$area" \
     '{profile: $profile, project: $project, owner: $lane, key: $key, area: $area}')" "" "${brief#/one-shot }" "" "$qmode" >/dev/null || return 1
 }
@@ -282,7 +282,7 @@ start_resume_check() {
 
 # start_load_item: reads the queue item into cmd_start's it, st and hwhy, and its project and area; returns 1, 2, 4 (the item was merged), 6 (a run of its own is still live, item_live_why) or 7 (a hold of its own is pending) with the reason
 start_load_item() {
-  # --points: a trainee row's points may live on its board row alone (store item-points), as in runnable.
+  # --points: a trainee row's points may live on its board row alone, so --points, as in runnable.
   it=$(agent-queue show "$item" --json --points 2>/dev/null) || { say "start: no queue item: $item"; return 2; }
   st=$(jq -r .state <<<"$it"); hwhy=$(validate_self_why "$it" "$resume" "$session") || { say "start: $item $hwhy"; return 2; }
   if [ -n "$resume" ]; then
@@ -666,7 +666,7 @@ measure_item() {
 # resume_brief instead, and one that does not, of an item with salvaged work, is told where it is
 # (store salvage-line), and one an earlier run handed off reads that run's note first (store handoff-line). A Forgejo repo lands with agent-land too, which merges through that forge's API.
 # A `canary` item (fleet-triage canary queue) opens no PR: its task is the whole brief, as is a trainee's
-# review item's (cmd_trainee_review writes it). A trainee's run (a sandboxed harness on anything but a
+# review item's (trainee_batch_start writes it). A trainee's run (a sandboxed harness on anything but a
 # canary) gets trainee_brief: it cannot commit, so it leaves its change in the worktree. A clean close with no PR
 # reads as a missed one (no-pr), so an item whose work a merged PR already did is told to close landed_by_other
 # (ar-8838); a plan phase ticks its box with that PR instead (plan_item_rows).
@@ -795,7 +795,7 @@ plan_stage() {
 # pr: ref, which may be the open one: ar-10626's brief said Forgejo .dotfiles-private#583 merged while it was open (ar-10646).
 pr_line() {
   # `// ""` again: "" splits to [], whose [0] is null, which -r prints as "null" (ar-1583's brief)
-  # open_pr: when no pr: is recorded: an item requeued with its PR still open (agent-land pair_held_requeue) continues it.
+  # open_pr: when no pr: is recorded: an item requeued with its PR still open (agent-land's gate pair-held) continues it.
   local pr landed left; pr=$(jq -r '(if (.pr // "") != "" then .pr else (.open_pr // "") end) | split(" ")[0] // ""' <<<"$1")
   [ -n "$pr" ] || return 0
   if [ "$(jq -r '.partial // ""' <<<"$1")" = yes ]; then
@@ -957,12 +957,17 @@ doc_ask_brief() {
 # then exits 4 (no session started, the item taken: start_item reads that as another start's), and a validate item,
 # which reviews its author's PR, is never closed by it.
 # Why: an item on a PR another session had already merged started a session that found nothing to do (#2539).
-# A merged PR whose close agent-queue refuses also returns 1 and the start goes on, with merged: put back as it was
-# (agent-land's record of a partial landing). A partial (STALE_TRY_JQ: it waits on its final landing) also has
-# own_parked_pr's fix or land stamp dropped (pr_owner_drop): that stamp named the PR while it was open, so the run would
-# be briefed to land a merged PR. Any other refusal (a start that won the race) leaves the stamps. Why: p158's #6342
-# merged at a3f450f1 as a partial, and two starts briefed "in conflict at 6df3beb69c" from its stale land_tries (ar-10647).
+# A merged PR whose close agent-queue refuses (a start that won the race) also returns 1 and the start goes on, with merged:
+# put back as it was. A partial waits on its final landing and is never closed here: it goes by every PR it still waits on
+# (partial_rest), as its open one may be in open_pr: alone, and once all of them merged its fix or land stamp from
+# own_parked_pr is dropped (pr_owner_drop, STALE_TRY_JQ), since that stamp named the PR while it was open. Why: p158's #6342
+# merged at a3f450f1 as a partial, and two starts briefed "in conflict at 6df3beb69c" from its stale land_tries (ar-10647);
+# read from pr: alone, a still open PR's try was dropped at each start and never reached its limit (ar-11355).
 STALE_TRY_JQ='(.partial // "") != "" and ((.fix_tries // "") + (.land_tries // "")) != ""'
+# own_record <slug> <item json> -- the slug names this record: agent-queue show and set read a reused
+# slug's newest item, so a write by slug for an older record would land on another item.
+own_record() { [ "$(agent-queue show "$1" --json 2>/dev/null | jq -r '.file // ""')" = "$(jq -r '.file // ""' <<<"$2")" ]; }
+
 # The close of a red watch item rechecks its watch under the Sentinel pass lock, so it waits REAP_WATCH_WAIT_S for
 # that lock, not the loop's 600 s, the wait reap_close_ok uses; busy, the item stays queued for the next pass and no
 # session starts on its merged PR. Why: a kick held the dispatch lock 10 min per close while a 22 min Sentinel pass
@@ -970,9 +975,10 @@ STALE_TRY_JQ='(.partial // "") != "" and ((.fix_tries // "") + (.land_tries // "
 start_merged() {
   local info state oid rc=0 wait=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S} was=$(jq -r '.merged // ""' <<<"$2")
   [ -n "$(jq -r '.pr // ""' <<<"$2")" ] && ! jq -e '(.tags // "") | split(" ") | index("validate")' <<<"$2" >/dev/null || return 1
-  info=${3:-$(item_pr_state "$1" "$2")} || return 1
+  info=${3:-$(item_pr_state "$1" "$(jq -c "$PARTIAL_REST_JQ"' if .partial == "yes" and partial_rest != [] then .pr = (partial_rest | join(" ")) else . end' <<<"$2")")} || return 1
   read -r state oid _ <<<"$info"; oid=${oid#-} oid=${oid//,/ }
   [ "$state" = MERGED ] && [ -n "$oid" ] && own_record "$1" "$2" || return 1
+  [ "$(jq -r '.partial // ""' <<<"$2")" != yes ] || { ! jq -e "$STALE_TRY_JQ" <<<"$2" >/dev/null || logline "start: queue item $1: its PR $(jq -r '.own_pr // .pr' <<<"$2") merged but it does not close yet (a partial); its fix or land try on that PR $(pr_owner_drop "$1" "$2" && echo 'dropped, so its run does the rest' || echo 'did not drop (agent-queue set failed): its brief may name a merged PR')"; return 1; }
   # Proven: the forge read each of these PRs merged just now.
   AQ_PR_PROVEN=1 agent-queue set "$1" "pr=$(jq -r .pr <<<"$2")" "merged=$oid" >/dev/null || return 1
   SENTINEL_LOCK_WAIT=$wait agent-queue move "$1" done --status ok --if queued >/dev/null || rc=$?
@@ -981,8 +987,7 @@ start_merged() {
     logline "start: queue item $1 not started: its PR $(jq -r .pr <<<"$2") merged, and its close found a lock busy (exit 75, waited ${wait}s); it stays queued for the next pass"
     say "start: $1 not started: its PR $(jq -r .pr <<<"$2") merged but its close found a lock busy; it stays queued"; return 0
   fi
-  [ "$rc" = 0 ] || { agent-queue set "$1" "merged=$was" >/dev/null; ! jq -e "$STALE_TRY_JQ" <<<"$2" >/dev/null ||
-    logline "start: queue item $1: its PR $(jq -r .pr <<<"$2") merged but it does not close yet (a partial, exit $rc); its fix or land try on that PR $(pr_owner_drop "$1" "$2" && echo 'dropped, so its run does the rest' || echo 'did not drop (agent-queue set failed): its brief may name a merged PR')"; return 1; }
+  [ "$rc" = 0 ] || { agent-queue set "$1" "merged=$was" >/dev/null; return 1; }
   logline "start: queue item $1 not started: its PR $(jq -r .pr <<<"$2") merged; closed done"
   say "start: $1 not started: its PR $(jq -r .pr <<<"$2") already merged; closed done"
   close_row "$1" open || true
@@ -1020,13 +1025,14 @@ job_run_output() {
 # files one oneshot item from it: the job's own title and task, its tags less at: (that hold was the job's), and the
 # run's output, queued for a session (AGENT_QUEUE_START=0: the pass starts it under its gates). Only a close that moved
 # the item calls it, so a later pass files none again. Why: an After deploy: step runs as a job with no session, and only
-# a failed one needs a model to read why (deploy-step, ar-10195).
+# a failed one needs a model to read why (deploy-step, ar-10195). --repeat: a re-queued job that fails again after its
+# earlier -fix closed ok is a new fault, and a refused add would leave it with no owner (ar-10948).
 job_fail_session() {
   local conf project prio slug tags task
   conf="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/$2.conf"
   grep -qsxE "JOB_FAIL=[\"']?session[\"']?" "$conf" || return 0
   { IFS=$'\x1f' read -r project prio slug tags; task=$(cat); } < <(dispatch_store job-fail-item --runner "$2" --ended "$4" --output "$(job_run_output "$2" "$3")" <<<"$1")
-  if AGENT_QUEUE_START=0 agent-queue add --project "$project" --priority "$prio" \
+  if AGENT_QUEUE_START=0 agent-queue add --repeat --project "$project" --priority "$prio" \
     --from "item:$slug" --slug "${slug:0:36}-fix" ${tags:+--tags "$tags"} -- "$task" >/dev/null 2>&1; then
     logline "reaped job $slug: failed, filed ${slug:0:36}-fix for a session with its output"
   else
@@ -1161,16 +1167,17 @@ reap_jobs() {
 # task class a candidate is promoted for (model-lane score), never the whole task: the body carries
 # the same dispatch boilerplate on every item, and its words would pick the lane. Not the item's
 # weight either: agent-queue derives that from load (a Unity checkout or a plan is heavy), not size.
+# The headline's area goes along as the role, as lane_log logs it: a pair score holds off that role takes none of it.
 # Every start of an item comes through cmd_start (a pass, a hand start, a plan phase, an after: chain),
 # so this is the one place an item's model is picked.
 lane_pick() {
-  local it size kind out
+  local it size kind role out
   it=$(agent-queue show "$1" --json 2>/dev/null) || return 0
   [ "$(jq -r .state <<<"$it")" = queued ] && [ "${2:-$(jq -r '.agent // "claude"' <<<"$it")}" = claude ] || return 0
   [ -z "$(dispatch_store claude-pin <<<"$it")" ] || return 0   # a pinned model is the human's or a canary's pick, as --model is
-  size=$(item_size "$it"); kind=$(item_kind "$it")
+  size=$(item_size "$it"); kind=$(item_kind "$it"); role=$(row_area "$(item_headline "$it")")
   # Exit 3 is this host's missing gateway key, which writes no fallback row: say so, or the item starts unpicked unseen.
-  out=$(model-lane classify "$(item_headline "$it")" --floor "$DISPATCH_LANE_FLOOR" ${size:+--size "$size"} ${kind:+--kind "$kind"} 2>/dev/null) || { [ $? != 3 ] || logline "queue item $1 starts with no lane pick: model-lane classify has no gateway key on this host (fleet-node ready names it)"; }
+  out=$(model-lane classify "$(item_headline "$it")" --floor "$DISPATCH_LANE_FLOOR" ${size:+--size "$size"} ${kind:+--kind "$kind"} ${role:+--role "$role"} 2>/dev/null) || { [ $? != 3 ] || logline "queue item $1 starts with no lane pick: model-lane classify has no gateway key on this host (fleet-node ready names it)"; }
   jq -ce 'select(.lane and .dispatch_model)' <<<"$out" 2>/dev/null || true
 }
 
@@ -1188,23 +1195,4 @@ lane_log() {
     --picked "$picked" --ran "$4" ${5:+--harness "$5"} ${cls:+--class "$cls"} ${role:+--role "$role"} 2>/dev/null) && [ -n "$id" ] ||
     { logline "model-lane log failed for queue item $1; it runs unrated"; return 0; }
   agent-queue set "$1" "lane_run=$id" >/dev/null || logline "could not stamp lane_run=$id on queue item $1"
-}
-
-# row_restart <project> <started row line> [repeat] -> "<id> <status>" when the row's own item (slug <id>, as promote
-# files it) closed cancelled or failed and no live item works the row: cmd_start then files a fresh item
-# under <id>, and the session's AGENT_QUEUE_ITEM names that open item. A repeat start (cmd_promote
-# --restart: triage's retry of a red) also takes an item that closed ok with no PR, new work under its
-# slug (ar-4654: such a red row sat started with no owner until the orphan pass's 72h). Else rc 1 with
-# why, naming the item: a live one is the start to make, an ok one with a PR is the orphan pass's to close
-# on its merge (land_orphan), an ok one without a repeat cannot be added again. A row with no id or no
-# item was started by hand, and the refusal stays promote's own. A queue that cannot be read refuses:
-# read as empty, it would file a second item beside a live one.
-row_restart() {
-  local id it active unread=0
-  [[ "$2" == *'<!--'* ]] || return 1
-  id=$(grep -m 1 -oE 'id:[A-Za-z0-9_.-]+' <<<"${2#*<!--}"); id=${id%%$'\n'*}; id=${id#id:}
-  [ -n "$id" ] || return 1
-  it=$(agent-queue show "$id" --json 2>/dev/null) || return 1
-  active=$(active_items) || unread=1
-  printf '%s\n' "$it" "$active" | dispatch_store row-restart --project "$1" --id "$id" --repeat "${3-}" --unread "$unread"
 }

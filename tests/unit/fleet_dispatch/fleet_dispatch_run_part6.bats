@@ -71,8 +71,9 @@ load 'run'
 }
 
 
-@test "a backlog: one judge call before the starts, the rest after them; another judge's lock holds no start" {
+@test "a backlog: the pass makes one judge call and wakes fleet-promote for the rest; another judge's lock holds no start" {
   local i
+  export DISPATCH_PROMOTE_WAKE="$BATS_TEST_TMPDIR/state/board.changed"
   game_ready
   for i in $(seq 45); do row game human "k$i" "- [ ] k$i $T"; done
   stub judge-stub 'keys=$(grep -oE "\"key\":\"k[0-9]+\"" <<<"$2" | cut -d"\"" -f4 | sort -u)
@@ -81,7 +82,10 @@ load 'run'
   cp "$FLEET_DISPATCH_DIR/verdicts.jsonl" "$SANDBOX/verdicts.before"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_equal "$(grep -oE '^(judge [0-9]+|wt new)' "$NOTES_FIXTURE/calls.log" | paste -sd,)" 'judge 40,wt new,judge 5'
+  assert_equal "$(grep -oE '^(judge [0-9]+|wt new)' "$NOTES_FIXTURE/calls.log" | paste -sd,)" 'judge 40,wt new'
+  [ -e "$DISPATCH_PROMOTE_WAKE" ] || fail "nothing was woken for the 5 rows left"
+  run cmd_fill --wake
+  assert_success
   assert_equal "$(jq -r 'select(.key | test("^k")).verdict' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | sort | uniq -c | xargs)" '45 skip'
   # a promote on a board save is judging: the pass neither waits for it nor asks for its rows
   cp "$SANDBOX/verdicts.before" "$FLEET_DISPATCH_DIR/verdicts.jsonl"; : > "$NOTES_FIXTURE/calls.log"
@@ -91,6 +95,21 @@ load 'run'
   assert_success
   assert_output --partial 'is judging, so this pass goes on'
   assert_not_called 'judge '
+}
+
+
+@test "negative control: a pass whose one judge call covered every row, or stopped at its budget, wakes nothing" {
+  local i
+  export DISPATCH_PROMOTE_WAKE="$BATS_TEST_TMPDIR/board.changed"
+  game_ready
+  row game human 'fix the new crash' "- [ ] fix the new crash $T"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  [ ! -e "$DISPATCH_PROMOTE_WAKE" ] || fail "woke fleet-promote with no row left to judge"
+  for i in $(seq 45); do row game human "k$i" "- [ ] k$i $T"; done
+  stub judge-stub 'exit 75'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'judge stopped at its budget'
+  [ ! -e "$DISPATCH_PROMOTE_WAKE" ] || fail "woke fleet-promote for a judge with no budget"
 }
 
 
@@ -152,7 +171,7 @@ load 'run'
   refute_output --partial 'merge line'
   local log="$HOME/.local/state/agentctl/fleet-dispatch/activity.log"
   grep -q 'started queue item a1' "$log" || fail "$(cat "$log")"
-  if grep 'started queue item a1' "$log" | grep -q 'passed'; then fail "$(cat "$log")"; fi
+  if grep -q 'passed' <<<"$(grep 'started queue item a1' "$log")"; then fail "$(cat "$log")"; fi
 }
 
 

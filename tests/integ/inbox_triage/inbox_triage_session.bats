@@ -32,12 +32,12 @@ propose() {
   run "$TRIAGE" --answer "$id"
   assert_success
   grep -q 'the menu flickers after a match' "$HOME/.notes/outbox.md" && fail "the line is still in the outbox"
-  inbox | grep -q 'the menu flickers after a match' || fail "not in scratch's inbox: $(cat "$SHEET")"
+  grep -q 'the menu flickers after a match' <<<"$(inbox)" || fail "not in scratch's inbox: $(cat "$SHEET")"
   answer '{"n": 1, "action": "file", "rows": ["fix(ui): the menu flickers after a match #size/s"]}'
   run "$TRIAGE"
   assert_success
   grep -qx '1. \[scratch\] the menu flickers after a match' "$NOTES_FIXTURE/prompt.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.txt")"
-  tasks | grep -q 'fix(ui): the menu flickers after a match' || fail "$(cat "$SHEET")"
+  grep -q 'fix(ui): the menu flickers after a match' <<<"$(tasks)" || fail "$(cat "$SHEET")"
 }
 
 @test "outbox: a drop answer takes the asked line out and files nothing; an answer naming no project leaves it" {
@@ -53,8 +53,8 @@ propose() {
   agent-ask answer "$menu" drop
   run "$TRIAGE" --answer "$menu"
   assert_success
-  notes outbox list | grep -q 'menu flickers' && fail "a dropped line stayed"
-  notes outbox dropped | grep -q 'not-work, ask .*menu flickers' || fail "not under ## Dropped with its why"
+  grep -q 'menu flickers' <<<"$(notes outbox list)" && fail "a dropped line stayed"
+  grep -q 'not-work, ask .*menu flickers' <<<"$(notes outbox dropped)" || fail "not under ## Dropped with its why"
   jq -e 'select(.action == "dropped" and .text == "the menu flickers after a match")' "$HOME/.local/state/notes/ingest.jsonl" >/dev/null || fail "no dropped record"
   agent-ask answer "$lunch" nowhere
   run "$TRIAGE" --answer "$lunch"
@@ -74,7 +74,7 @@ propose() {
   assert_success
   assert_output --partial 'asked you 0'
   [ -z "$(the_ask 2>/dev/null)" ] || fail "an ask was posted: $(the_ask)"
-  inbox | grep -q 'the gun sound is off' || fail "the inbox line moved"
+  grep -q 'the gun sound is off' <<<"$(inbox)" || fail "the inbox line moved"
 }
 
 @test "outbox: over the per-sweep cap a line is held unrecorded, and the next sweep asks it" {
@@ -113,7 +113,7 @@ propose() {
   assert_failure 2
   run "$TRIAGE" --answer "$id"
   assert_success
-  inbox | grep -q 'the menu flickers after a match' || fail "$(cat "$SHEET")"
+  grep -q 'the menu flickers after a match' <<<"$(inbox)" || fail "$(cat "$SHEET")"
 }
 
 # A session's follow-up (`#from/<writer>`) is never filed with no model: the model sees the open
@@ -187,7 +187,7 @@ propose() {
   assert_success
   assert_output --partial 'filed 2'
   agent="$(agent_rows)"
-  grep -E 'pause menu flickers' "$agent" | grep -vq '#requested' || fail "a session row was stamped: $(cat "$agent")"
+  [ -n "$(grep -E 'pause menu flickers' "$agent" | grep -v '#requested')" ] || fail "a session row was stamped: $(cat "$agent")"
   grep -qE 'gun sound plays late .*#requested' "$agent" || fail "the human row lost its stamp: $(cat "$agent")"
   [ "$(jq -r 'select(.action == "filed" and (.text | test("#from/"))) | .want // "none"' "$HOME/.local/state/notes/ingest.jsonl")" = none ] || fail "a session filing named a channel"
 }

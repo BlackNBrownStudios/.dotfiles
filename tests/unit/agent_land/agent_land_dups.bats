@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# dups_gate (lib/gates.sh, ar-9115): a dotfiles PR adds no line that restates another home's instruction.
+# dups gate (gate/tree.rs, ar-9115): a dotfiles PR adds no line that restates another home's instruction.
 # Real git over a sandbox repo; skill-drift is a stub that logs its arguments and prints the pairs a test
 # serves, so these cases pin the gate: which repos it reads, the files it scores, and that only a pair
 # whose line on the PR's side is one the PR added stops the landing.
@@ -33,7 +33,7 @@ EOF
   chmod +x "$T/skill-drift"
 }
 
-# land [pr_ref]: dups_gate as agent-land calls it, from the PR's checkout, under its errexit and pipefail.
+# land [pr_ref]: dups gate as agent-land calls it, from the PR's checkout, under its errexit and pipefail.
 # The sandbox repo stands in for the stowed public checkout (STOWED overrides it); the entry's lib/dotfiles-repos.sh sets PUB_STOWED and PRIV_STOWED, so the stand-ins are put back after it.
 land() {
   cd "$T/pub"
@@ -41,7 +41,7 @@ land() {
     . "$0/../../../lib/scratch.sh"; scratch_open agent-land || exit 1
     pub=$PUB_STOWED priv=$PRIV_STOWED; . "$0/../agent-land"; PUB_STOWED=$pub PRIV_STOWED=$priv
     dry=1 pr=42 pr_ref=$1 item=ar-x remote=origin base=main
-    dups_gate' "$REPO_ROOT/.local/src/agent-land/lib" "${1:-BlackNBrownStudios/.dotfiles#42}"
+    gate_op dups' "$REPO_ROOT/.local/src/agent-land/lib" "${1:-BlackNBrownStudios/.dotfiles#42}"
 }
 
 # pair <file a> <line a> <file b> <line b>: the scorer reports one pair, exit 1
@@ -130,7 +130,7 @@ pair() {
   T=$T SKILL_DRIFT=$T/skill-drift PUB_STOWED=$T/pub PRIV_STOWED=$T/none run bash -c 'set -eo pipefail
     . "$0/../../../lib/scratch.sh"; scratch_open agent-land || exit 1; pub=$PUB_STOWED priv=$PRIV_STOWED; . "$0/../agent-land"; PUB_STOWED=$pub PRIV_STOWED=$priv
     dry=1 pr=42 pr_ref=o/.dotfiles#42 item=ar-x remote=origin base=main
-    dups_gate' "$REPO_ROOT/.local/src/agent-land/lib"
+    gate_op dups' "$REPO_ROOT/.local/src/agent-land/lib"
   assert_success
   run cat "$T/drift.calls"
   assert_output "--dups --json --file $WT/skills/a/SKILL.md"

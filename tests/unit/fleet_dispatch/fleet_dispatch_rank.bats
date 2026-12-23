@@ -543,14 +543,6 @@ man   unjudged  app app row  [#high, alpha]  blocked: no worker covers app: it i
   assert_equal "$(jq -r .key <<<"$output" | paste -sd' ')" 'game fix app feat app docs app split app fix app stale app delete'
 }
 
-@test "row_priority: a cleanup row of an AI system promotes as high whatever its #low; a feature there stays low" {
-  export DISPATCH_CLEANUP_PROJECTS="app"
-  assert_equal "$(row_priority '- [ ] chore(app): prune the cache #low' app)" high
-  assert_equal "$(row_priority '- [ ] feat(app): a new page #low' app)" low
-  assert_equal "$(row_priority '- [ ] chore(app): prune the cache #low' game)" low
-  assert_equal "$(row_priority '- [ ] chore(app): prune the cache #low')" low
-}
-
 @test "rank: a #requested row goes first, then cleanup, then the feed rank; why names due and #requested, and a lookalike tag is not #requested" {
   c() { jq -cn --arg k "$1" --argjson fr "$2" --argjson cl "$3" --arg t "$4" --argjson pr "$5" \
     '{key: $k, wrank: 0, prio: $pr, frank: $fr, cleanup: $cl, stage: "beta", text: "- [ ] \($k) \($t)"}' | dispatch_store rank-fields --today 2026-11-05; }
@@ -974,14 +966,10 @@ not json'
   refute_output --partial 'wind-down'
   refute_output --partial 'only that step is blocked'
   # a release board row dispatches by default (ar-7792: /release never cuts, so CD ships it with no ask)
-  load_kinds
-  assert_equal "$(kind_off release game beta)" ''
-  # the switch still holds one when the human turns it off (negative control), in a subshell so the
-  # registry the rest of this test reads is untouched
-  jq '.release.enabled = false' "$DISPATCH_KINDS" > "$SANDBOX/kinds-off.json"
-  (DISPATCH_KINDS="$SANDBOX/kinds-off.json"; KINDS_LOADED=0; load_kinds; assert_equal "$(kind_off release game beta)" 'kind release is off')
+  # (switched off, it stays on the board: fleet_dispatch_run_gates_part2.bats "a kind that is off")
+  assert_equal "$(jq -r .release.enabled "$DISPATCH_KINDS")" true
   # a trainee never takes one: a release ends on live proof its sandbox cannot reach
-  ! dispatch_store trainee-kind-ok --kinds "$DISPATCH_KINDS" release || fail "a trainee may take a release row"
+  assert_equal "$(jq -r .release.trainee "$DISPATCH_KINDS")" false
   # a feat item still starts /one-shot and lands a PR (negative control)
   run item_brief '{"slug": "f", "mode": "oneshot", "project": "game", "title": "feat(game): a mode", "task": "feat(game): a mode"}'
   assert_line --index 0 '/one-shot feat(game): a mode'

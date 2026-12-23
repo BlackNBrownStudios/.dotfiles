@@ -9,6 +9,7 @@
 //! record-here                 this machine's pane records, under record's lock
 //! on-workers -- VERB [ARG..]  `fleet-dispatch VERB --here ARG..` on every fleet worker
 
+use super::load::{cpu_set, CPU_SPAN_MAX};
 use super::op::Ops;
 use super::sys::{logline, var, TOOL};
 use crate::ask::sys::{run, Opt, Ran};
@@ -37,7 +38,6 @@ const WORKER_RECORD_SECS: i64 = 20; // mechanism: bounds one read inside the min
 /// `timeout` inside a worker call runs on the worker, where a wedged one (hp-victus, sshd up and the
 /// command never returned, 2026-12-10, ar-8759) never starts it.
 const WORKER_CALL_SECS: i64 = 50; // mechanism: keeps one wedged worker inside the minute tick; env of this name
-const CPU_SPAN_MAX: i64 = 300; // mechanism: the oldest sample cpu_busy reads (the entry's CPU_SPAN_MAX)
 
 /// The variables every worker call of one fan-out gets.
 type Env<'a> = [(&'a str, &'a str)];
@@ -336,14 +336,7 @@ fn restore_tick() {
 
 /// This minute's /proc/stat sample, kept for CPU_SPAN_MAX seconds in a file of this machine's.
 fn cpu_sample() {
-    let allow = var("DISPATCH_CPUS_ALLOWED").unwrap_or_else(|| {
-        text(Path::new("/proc/self/status"))
-            .lines()
-            .find_map(|l| l.strip_prefix("Cpus_allowed_list:"))
-            .unwrap_or_default()
-            .trim()
-            .to_string()
-    });
+    let allow = cpu_set(&var("DISPATCH_CPUS_ALLOWED").unwrap_or_default());
     let stat = var("DISPATCH_PROC_STAT").unwrap_or_else(|| "/proc/stat".to_string());
     let Some(jiffies) = super::pace::cpu_jiffies(&text(Path::new(&stat)), &allow) else {
         return;
