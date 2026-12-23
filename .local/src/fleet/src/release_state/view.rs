@@ -2,6 +2,7 @@
 //! `release-drift` watch. Neither probes anything.
 
 use super::verbs::{die, usage};
+use crate::call::emit;
 use crate::clock;
 use crate::columns::aligned;
 use crate::json::{self, Value};
@@ -64,11 +65,9 @@ pub fn show(args: &[String]) -> i32 {
         snap.put("rows", own);
     }
     if json {
-        println!("{}", snap.to_pretty());
+        emit(snap.to_pretty());
     } else {
-        table(&snap, clock::now_f64())
-            .iter()
-            .for_each(|l| println!("{l}"));
+        table(&snap, clock::now_f64()).iter().for_each(emit);
     }
     0
 }
@@ -194,20 +193,23 @@ pub fn check(args: &[String]) -> i32 {
     }
     let file = state_file();
     if !file.is_file() {
-        println!("STALE no snapshot at {}", file.display());
+        emit(format!("STALE no snapshot at {}", file.display()));
         return 1;
     }
     // A file that is not a snapshot shows no drift, so it must not read as none.
     let Some(snap) = read_snapshot(&file) else {
-        println!("STALE cannot read the snapshot at {}", file.display());
+        emit(format!(
+            "STALE cannot read the snapshot at {}",
+            file.display()
+        ));
         return 1;
     };
     let out = faults(&snap, clock::now_f64(), grace, max_age);
     if out.is_empty() {
-        println!("ok");
+        emit("ok");
         return 0;
     }
-    out.iter().for_each(|l| println!("{l}"));
+    out.iter().for_each(emit);
     1
 }
 

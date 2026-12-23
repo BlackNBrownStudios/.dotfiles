@@ -337,6 +337,19 @@ EOF2
   grep -Eq ' drift .*none declared$' <<<"$(sed -n 3p <<<"$output")"
 }
 
+@test "a reader that closes the pipe early ends show quietly, never in a panic" {
+  "$RS" refresh >/dev/null
+  # The pipe's one reader is closed before show starts, so its first write always meets a closed pipe.
+  mkfifo "$BATS_TEST_TMPDIR/pipe"
+  exec 7<>"$BATS_TEST_TMPDIR/pipe"
+  exec 8>"$BATS_TEST_TMPDIR/pipe"
+  exec 7>&-
+  run --separate-stderr bash -c 'trap "" PIPE; "$1" show 3>&- >&8 8>&-' _ "$RS"
+  exec 8>&-
+  assert_success
+  [ -z "$stderr" ] || fail "stderr: $stderr"
+}
+
 @test "doctor 4c names a malformed target and a duplicate id" {
   cat > "$PROJECT_MAP_FILE" <<EOF
 {
