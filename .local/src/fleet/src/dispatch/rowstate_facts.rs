@@ -7,7 +7,7 @@ use super::rowstate_contract::{bare_asks, Contract, Facts, Judged, Skip};
 use super::stalled::{id_of, plan_wait, reads, walk, Id};
 use super::suggest::word;
 use super::{covered, picks, sys, verbs};
-use crate::ask::{cli::human_decision, due::SHEET_Q, list};
+use crate::ask::list;
 use crate::call::say;
 use crate::clock;
 use crate::json::{self, Value};
@@ -115,10 +115,9 @@ fn projects(facts: &mut Facts, board: &Value) -> Result<(), String> {
         .flat_map(bare_asks)
         .collect();
     let root = agent_core::asks::root();
-    let sheets = asks.into_iter().filter(|id| {
-        let said = human_decision(&root, id);
-        said.lines().any(|l| l.starts_with(SHEET_Q))
-    });
+    let sheets = asks
+        .into_iter()
+        .filter(|id| candidates::sheet_answered(&root, id));
     facts.sheets = sheets.map(str::to_string).collect();
     Ok(())
 }
@@ -178,7 +177,6 @@ fn ahead(ranked: Vec<Value>) -> HashMap<Id, (String, String)> {
 fn judged() -> Result<HashMap<Id, Judged>, String> {
     let verdicts = candidates::latest()
         .map_err(|_| format!("the verdict cache {} did not parse", var("VERDICTS")))?;
-    // With no policy sig a skip holds by its rule alone.
     let sig = verbs::sig().ok();
     let rules = crate::judge::rules(Path::new(&var("DISPATCH_POLICY")));
     let agent = verdicts.iter().filter(|v| word(v, "owner") == "agent");
@@ -187,18 +185,17 @@ fn judged() -> Result<HashMap<Id, Judged>, String> {
 }
 
 fn holds(v: &Value, sig: Option<&str>, rules: &[String]) -> Option<Judged> {
-    let (said, rule) = (word(v, "verdict"), word(v, "rule"));
-    if said == "failed" {
-        return Some(Judged {
-            line: "*".into(),
-            dsig: "*".into(),
-            skip: None,
-        });
-    }
-    let policy = v.at("policy").as_str();
-    let in_force = (policy.is_some() && policy == sig) || candidates::usable(said, rule, rules);
-    if said != "skip" || !in_force {
-        return None;
+    let (line, dsig) = candidates::in_force(v, sig, rules)?;
+    match word(v, "verdict") {
+        "failed" => {
+            return Some(Judged {
+                line,
+                dsig,
+                skip: None,
+            })
+        }
+        "skip" => {}
+        _ => return None,
     }
     let or = |k: &str, unset: &str| v.at(k).as_str().unwrap_or(unset).to_string();
     let agent_only = v.at("agent_only") == &Value::Bool(true);
@@ -208,8 +205,8 @@ fn holds(v: &Value, sig: Option<&str>, rules: &[String]) -> Option<Judged> {
         word(v, "capability")
     };
     Some(Judged {
-        line: or("line", ""),
-        dsig: or("dsig", "*"),
+        line,
+        dsig,
         skip: Some(Skip {
             rule: or("rule", "skip"),
             capability: capability.to_string(),

@@ -211,15 +211,16 @@ fn signed(gates: &str, root: &Path) -> bool {
         let parts: Vec<&str> = rest.split('/').collect();
         match parts.as_slice() {
             [.., "left" | "line" | "project"] if parts.len() > 1 => false,
-            [id] => {
-                !id.is_empty()
-                    && crate::ask::cli::human_decision(root, id)
-                        .starts_with(crate::ask::due::SHEET_Q)
-            }
+            [id] => !id.is_empty() && sheet_answered(root, id),
             [_, _] => true,
             _ => false,
         }
     })
+}
+
+/// Whether ask `id` is a decision sheet the human answered.
+pub(super) fn sheet_answered(root: &Path, id: &str) -> bool {
+    crate::ask::cli::human_decision(root, id).starts_with(crate::ask::due::SHEET_Q)
 }
 
 /// What one feed row adds to its board row.
@@ -1118,30 +1119,39 @@ pub(super) fn judged_keys() -> Result<Vec<String>, i32> {
     Ok(judged_lines(&verdicts, &sig, &rules))
 }
 
-fn judged_lines(verdicts: &[Value], sig: &str, rules: &[String]) -> Vec<String> {
-    let cell = |v: &Value, k: &str, unset: &str| {
-        let c = v.at(k);
-        if c.truthy() {
-            json::tsv_escape(&c.text())
-        } else {
-            unset.to_string()
-        }
+fn or_text(v: &Value, k: &str, unset: &str) -> String {
+    let c = v.at(k);
+    if c.truthy() {
+        c.text()
+    } else {
+        unset.to_string()
+    }
+}
+
+/// The row line and details verdict `v` covers while it is in force ("*" is any), the one rule of
+/// judged_keys and row-state. With no `sig` a verdict holds by its rule alone.
+pub(super) fn in_force(v: &Value, sig: Option<&str>, rules: &[String]) -> Option<(String, String)> {
+    let text = |k: &str| v.at(k).as_str().unwrap_or("");
+    let verdict = text("verdict");
+    let current = || {
+        let policy = v.at("policy").as_str();
+        (policy.is_some() && policy == sig) || usable(verdict, text("rule"), rules)
     };
+    match verdict {
+        "failed" => Some(("*".into(), "*".into())),
+        "error" => None,
+        _ => current().then(|| (or_text(v, "line", ""), or_text(v, "dsig", "*"))),
+    }
+}
+
+fn judged_lines(verdicts: &[Value], sig: &str, rules: &[String]) -> Vec<String> {
+    let cell = |v: &Value, k: &str| json::tsv_escape(&or_text(v, k, ""));
     verdicts
         .iter()
         .filter_map(|v| {
-            let verdict = v.at("verdict").as_str().unwrap_or("");
-            let rule = v.at("rule").as_str().unwrap_or("");
-            let usable = usable(verdict, rule, rules);
-            let (line, dsig) = match verdict {
-                "failed" => ("*".to_string(), "*".to_string()),
-                "error" => return None,
-                _ if v.at("policy").as_str() == Some(sig) || usable => {
-                    (cell(v, "line", ""), cell(v, "dsig", "*"))
-                }
-                _ => return None,
-            };
-            let [p, o, k] = ["project", "owner", "key"].map(|f| cell(v, f, ""));
+            let (line, dsig) = in_force(v, Some(sig), rules)?;
+            let (line, dsig) = (json::tsv_escape(&line), json::tsv_escape(&dsig));
+            let [p, o, k] = ["project", "owner", "key"].map(|f| cell(v, f));
             Some(format!("{p}\t{o}\t{k}\t{line}\t{dsig}"))
         })
         .collect()

@@ -159,9 +159,12 @@ fn takes(facts: &Facts, mode: Mode, c: &Value, d: Option<&Value>, max: i64) -> b
 /// A compliance skip of gated row `c` that no sign-off on it lifts. It holds whatever the text
 /// since: the gate's tag changed the row's line, and a gated row is never judged again (ar-10537).
 pub(super) fn unsigned(c: &Value, d: &Value) -> bool {
-    word(d, "verdict") == "skip"
-        && word(d, "rule") == "compliance"
-        && c.at("signed") != &Value::Bool(true)
+    word(d, "verdict") == "skip" && unsigned_rule(c, word(d, "rule"))
+}
+
+/// `unsigned` by the rule of a verdict known to be a skip.
+pub(super) fn unsigned_rule(c: &Value, rule: &str) -> bool {
+    rule == "compliance" && c.at("signed") != &Value::Bool(true)
 }
 
 /// The first row of each area of `ranked`, in rank order; a row with no area is its own.

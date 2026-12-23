@@ -356,7 +356,7 @@ mod tests {
     }
 
     #[test]
-    fn owned_started_prefers_items_and_lists_every_gated_owner() {
+    fn started_owner_prefers_items_and_lists_every_gated_owner() {
         let row = j(
             r#"{"project":"game","id":"gm-1","owner":"agent","details":"Run the open phases of the approved plan /p.md in order"}"#,
         );

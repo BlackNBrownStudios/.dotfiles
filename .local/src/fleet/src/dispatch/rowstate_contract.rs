@@ -7,6 +7,7 @@
 //! writer's: no move (ar-6265).
 
 use super::candidates::Gates;
+use super::picks::unsigned_rule;
 use super::stalled::Id;
 use super::suggest::{word, Keys};
 use crate::ere::Ere;
@@ -346,7 +347,7 @@ impl<'a> Row<'a> {
         self.failed = in_force && j.skip.is_none();
         self.skip = j.skip.as_ref().filter(|s| {
             if r.at("gated") == &Value::Bool(true) {
-                s.rule == "compliance" && r.at("signed") != &Value::Bool(true)
+                unsigned_rule(r, &s.rule)
             } else {
                 in_force
             }
