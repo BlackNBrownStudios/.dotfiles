@@ -42,9 +42,8 @@ const READS: &[(&str, Read)] = &[
     (
         "dispatch_stopped",
         |_| match dispatch::verbs::stopped_line(true) {
-            Ok(Some(line)) => (1, line + "\n"),
-            Ok(None) => (0, String::new()),
-            Err(rc) => (rc, String::new()),
+            Some(line) => (1, line + "\n"),
+            None => (0, String::new()),
         },
     ),
     ("dispatch_fill", |_| dispatch_fill()),

@@ -569,17 +569,11 @@ kick_start() {
 
 # kick_serves -- rc 0 when round_wait reads a wake beside a round's launches (kick_serve): in a kick that is no dry
 # run, not inside a serve (whose own launches are waited plainly; a wake during them is the round's next serve),
-# not in a floor's round (FLOOR_QUIET: it starts past the gates on units of its own), with inotifywait on PATH
-# (inotify-tools, as inbox-triage's watch on the lease holder).
+# not in a floor's round (FLOOR_QUIET: it starts past the gates on units of its own).
 kick_serves() {
   [ "${KICK:-0}" = 1 ] || return 1   # mechanism: KICK is cmd_kick's own mark, never a setting
   [ "$DRY" != 1 ] && [ -z "${KICK_SERVING:-}" ] || return 1
-  [ "${FLOOR_QUIET:-0}" != 1 ] || return 1   # mechanism: a floor's own mark (start_items), never a setting
-  (( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 501 )) || return 1   # round_wait's wait -n -p is bash 5.1
-  command -v inotifywait >/dev/null 2>&1 && return 0
-  # inotify-tools is provisioned (.local/src/installation_scripts/packages.conf), so a host without it is said each round.
-  say "kick: no inotifywait (inotify-tools): a wake during a round's launches waits for the round"
-  return 1
+  [ "${FLOOR_QUIET:-0}" != 1 ]   # mechanism: a floor's own mark (start_items), never a setting
 }
 
 # kick_serve -- round_wait's read of a wake that landed while its round's launches run: the same reads as a kick
@@ -861,7 +855,7 @@ provider_hold_scan() {
 # its ISO week for DISPATCH_CANARY_IDLE_MIN (the canary-idle store op).
 canary_top_up() {
   local live have want out rc=0 note='' FLOOR_WHY
-  [ "$DRY" = 0 ] && [ "${DISPATCH_CANARY_KEEP:-0}" -gt 0 ] 2>/dev/null || return 0
+  [ "$DRY" = 0 ] && [ "${DISPATCH_CANARY_KEEP}" -gt 0 ] 2>/dev/null || return 0
   have=$(agent-queue list --json --state queued 2>/dev/null | jq -s "$CANARY_JQ"'[.[] | select(canary_item)] | length') || have=
   [[ "$have" =~ ^[0-9]+$ ]] || { say "canary top-up: the queue is unreadable, so none is queued"; return 0; }
   live=$(live_canaries | grep -c . || true)

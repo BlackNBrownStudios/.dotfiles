@@ -250,7 +250,7 @@
 # BENCH_CI_MATCH_CMD, BENCH_JOBS_CMD, BENCH_CI_RUNS_CMD, BENCH_WAITS_REPO, BENCH_WAITS_JOB (the last four read by the native waits verb, fleet/src/bench/forecast_verbs.rs), BENCH_NOTES_CMD, BENCH_WAKES_CMD, BENCH_PROM_TSV, BENCH_MERGES_TSV, BENCH_RUNS_TSV, BENCH_PROJECT_MAP, BENCH_QUEUE_CMD,
 # BENCH_ITEMS_CMD, BENCH_GRANT_NAMES_CMD, BENCH_HOLD_CHECK_CMD, BENCH_MIX_CMD, BENCH_CLASSES, BENCH_LESSONS_CMD, BENCH_DONE_ITEMS_CMD, BENCH_QUEUE_SLOTS, BENCH_DISPATCH_STATS_CMD, BENCH_FORECAST_HORIZON_H,
 # BENCH_QUEUE_STATS_CMD, BENCH_QUEUE_DAYS, BENCH_POINTS_STEP_MIN, BENCH_TRAINEE_CMD, BENCH_PROMOTE_CMD, BENCH_TRAINEE_FLOOR_LOG, BENCH_LANE_LOG, BENCH_LANE_VOIDS, BENCH_SOURCES_CMD, BENCH_HOLDS_CMD, BENCH_HARNESSES, BENCH_ROOM_CMD, BENCH_CANARY_LANES, BENCH_CANARY_ABLATION, BENCH_CANARY_RETRIES, BENCH_BOARD_CMD, BENCH_PROJECTS_CMD, BENCH_HUB_PROJECTS_CMD, BENCH_ROADMAP_CMD, BENCH_ALL_ITEMS_CMD, PLAN_DIRS, BENCH_DUPS_CMD, BENCH_STOCK_LAST, BENCH_SYSTEMS_CMD, BENCH_DOCTOR_LAST, BENCH_DOCTOR_PROJECTS_CMD, CHAIN_DAYS,
-# BENCH_DISPATCH_CONF, FLEET_STATE_FILE, FLEET_SHEPHERD_DIR, WORKTREE_GC_LOG, WORKTREE_GC_STALE_H, BENCH_FLEET_COST_CMD, BENCH_FLEET_COST_FILE, BENCH_FLEET_COST_EVERY_MIN, BENCH_FLEET_COST_TIMEOUT, BENCH_HUB_FIGURE_CMD, BENCH_MERGEABLE_CMD, BENCH_MERGEABLE_BUDGET_S.
+# FLEET_STATE_FILE, FLEET_SHEPHERD_DIR, WORKTREE_GC_LOG, WORKTREE_GC_STALE_H, BENCH_FLEET_COST_CMD, BENCH_FLEET_COST_FILE, BENCH_FLEET_COST_EVERY_MIN, BENCH_FLEET_COST_TIMEOUT, BENCH_HUB_FIGURE_CMD, BENCH_MERGEABLE_CMD, BENCH_MERGEABLE_BUDGET_S.
 
 # >>> tool libs: sources this tool's libs (docs/architecture.md "Fleet code")
 SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
@@ -602,7 +602,7 @@ def kind: sub("\\(.*"; "");
 # (has_own_work). Any other parent closes with its last child, so one still open still counts.
 # An item finished before the watch's fix watermark (SENTINEL_SINCE, chain_run.rs) is that fixed red's, not a new lost close: without it
 # each fix's residue stayed counted until the window aged it out, and re-tripped the watch when the lease moved host.
-# Nor is an item finished within the reap's grace (reap_grace): its landing closes the row just after the move to done.
+# Nor is an item finished within the dispatch reap grace: its landing closes the row just after the move to done.
 # A finish a host with a clock ahead stamped after the count waits the same, a few minutes late, never hidden for good.
 # ownerless_running: running items with no session (reap flags them).
 # landed_unverified: open epics whose every leaf is done, waiting on proof of the outcome; not a standing epic, which

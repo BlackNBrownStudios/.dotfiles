@@ -1,7 +1,7 @@
 //! The verbs a fleet worker answers for the dispatching machine about its sandboxed harnesses,
 //! which the dispatcher also runs on itself: `harness-ready`, `harness-prep` and `lane-sandbox`.
 //! They load no dispatch conf: a worker carries no private overlay. What the dispatcher tunes
-//! reaches them as environment (launch.sh).
+//! reaches them as environment (gateway.rs, claude_start.rs).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -318,7 +318,7 @@ fn real(path: &str) -> Option<String> {
 }
 
 /// The line `harness-prep` prints: see [`harness_prep`].
-fn prep(h: &str, sid: &str, cwd: &Path) -> Result<String, i32> {
+pub(super) fn prep(h: &str, sid: &str, cwd: &Path) -> Result<String, i32> {
     if sid.is_empty() || !sid.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
         say(TOOL, &format!("start: {sid} is no session id"));
         return Err(2);
@@ -435,7 +435,7 @@ pub(super) fn lane_sandbox(args: &[String]) -> i32 {
     let token = sys::var("DISPATCH_SANDBOX_GH_TOKEN_FILE").unwrap_or_default();
     let built = match name.as_str() {
         "" => Ok((String::new(), String::new())),
-        _ => lane(&name, &token, Path::new(cwd)),
+        _ => held_lane(&name, &token, cwd),
     };
     match built {
         Ok((env, flags)) => {
@@ -443,15 +443,20 @@ pub(super) fn lane_sandbox(args: &[String]) -> i32 {
             emit(flags);
             0
         }
-        Err(why) => {
-            say(TOOL, &why);
-            say(
-                TOOL,
-                &format!("start: lane sandbox '{name}' cannot be applied; nothing started"),
-            );
-            1
-        }
+        Err(rc) => rc,
     }
+}
+
+/// [`lane`] for a start from `cwd`, its refusal said.
+pub(super) fn held_lane(name: &str, token: &str, cwd: &str) -> Result<(String, String), i32> {
+    lane(name, token, Path::new(cwd)).map_err(|why| {
+        say(TOOL, &why);
+        say(
+            TOOL,
+            &format!("start: lane sandbox '{name}' cannot be applied; nothing started"),
+        );
+        1
+    })
 }
 
 #[cfg(test)]

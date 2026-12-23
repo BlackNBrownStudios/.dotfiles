@@ -75,8 +75,6 @@ struct Run<'a> {
     cache: &'a Cache,
     /// The fix watermark, 0 for none.
     fix: i64,
-    /// DISPATCH_REAP_GRACE, which both link reads wait out.
-    grace: String,
 }
 
 impl<'a> Run<'a> {
@@ -85,7 +83,6 @@ impl<'a> Run<'a> {
             t,
             cache,
             fix: 0,
-            grace: super::plan_links::reap_grace().to_string(),
         }
     }
 
@@ -316,7 +313,7 @@ fn ci_claimed(ci: &Path) -> Option<String> {
 
 /// The link KPIs read from the queue, the board, the projects and the CI rows, each source into a
 /// file, counted by `store chain-links`; board_orphan_started's rows become the count of those seen
-/// orphaned for reap_grace or longer (`store orphan-held`). Nothing when a source read cannot be
+/// orphaned for the dispatch reap grace or longer (`store orphan-held`). Nothing when a source read cannot be
 /// answered.
 fn links(r: &Run) -> Option<String> {
     let (t, days) = (r.t, r.days());
@@ -330,8 +327,6 @@ fn links(r: &Run) -> Option<String> {
         &days.to_string(),
         "--fix",
         &r.fix.to_string(),
-        "--grace",
-        &r.grace,
     ]);
     args.extend(src.args());
     if let Some(f) = &reopens {
@@ -432,8 +427,6 @@ fn landed_epics(board: &Temp, projects: &str) -> Option<Temp> {
 fn held(r: &Run, links: &str) -> String {
     let mut held = gap_args("orphan-held", r.t);
     held.extend(strs(&[
-        "--grace",
-        &r.grace,
         "--wait",
         &conf::get("CHAIN_LOCK_WAIT_S"),
         "--sync-probe",

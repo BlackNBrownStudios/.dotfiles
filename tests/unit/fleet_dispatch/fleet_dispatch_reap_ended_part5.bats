@@ -221,7 +221,7 @@ pull_read() { WORKER_RECORD_DIR="$1" run "$REPO_ROOT/.local/bin/fleet-dispatch" 
 }
 
 
-# A headless gateway run's pane opens its transcript after its tail (gateway_launch); reap closes it
+# A headless gateway run's pane opens its transcript after its tail (gateway.rs); reap closes it
 # by the record cmd_start left in $DIR/replay, since a move to queued drops the item's session.
 @test "reap closes a headless run's replay once its item leaves review, keeps it in review on its session, and settles a running item whose replay opened" {
   project game beta "$SANDBOX/repos/game"

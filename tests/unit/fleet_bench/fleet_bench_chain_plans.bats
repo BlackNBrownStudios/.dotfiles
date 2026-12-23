@@ -99,7 +99,7 @@ bats_require_minimum_version 1.5.0
 # 2026-12-08: reconcile_plans lost its switch and day cap, so nothing it holds on purpose is left out (merry-wondering-gizmo P9).
 @test "chain: plans_unqueued counts a plan approved before the cutover too, and the table names it as the human's pick" {
   chain_fixture
-  export PLAN_LEDGER="$SANDBOX/approved.jsonl" FLEET_DISPATCH_DIR="$SANDBOX/dispatch" BENCH_DISPATCH_CONF="$SANDBOX/fleet-dispatch.conf"
+  export PLAN_LEDGER="$SANDBOX/approved.jsonl" FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
   export PLAN_CUTOVER_EPOCH=$(( $(date +%s) - 3600 ))
   printf '%s\n' plans_unqueued_max=0 >> "$KPI_THRESHOLDS"
   printf '## Phases\n\n- [x] one\n- [ ] two\n' > "$SANDBOX/old.md"
@@ -108,8 +108,7 @@ bats_require_minimum_version 1.5.0
   jq -nc --arg p "$SANDBOX/new.md" --argjson e "$(date +%s)" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/agent-queue"
   chmod +x "$SANDBOX/bin/agent-queue"
-  # what the retired switch and day cap left on disk holds nothing now: an off conf line and today's plans-held record
-  printf 'DISPATCH_PLAN_RECONCILE=0\n' > "$BENCH_DISPATCH_CONF"
+  # The retired day cap's plans-held record holds nothing now.
   mkdir -p "$FLEET_DISPATCH_DIR"
   printf '%s\t%s\tday\n%s\t%s\tbig\n' "$SANDBOX/old.md" "$(date +%F)" "$SANDBOX/new.md" "$(date +%F)" > "$FLEET_DISPATCH_DIR/plans-held"
   run "$SUBJECT" chain --check --kpi plans_unqueued

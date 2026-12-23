@@ -236,7 +236,7 @@ fn notes(t: i64, cache: &Cache) -> i32 {
 }
 
 /// `<project>:<id>` of each row board_orphan_started counts, one a line: orphaned now and first seen
-/// orphaned DISPATCH_REAP_GRACE or more before `t` (read only); none when the board or the queue
+/// orphaned for the dispatch reap grace or more before `t` (read only); none when the board or the queue
 /// cannot be read.
 fn orphan_started_rows(t: i64, cache: &Cache) -> Option<String> {
     let feed = chain_run::feed_text(cache)?;
@@ -247,12 +247,7 @@ fn orphan_started_rows(t: i64, cache: &Cache) -> Option<String> {
     let items = chain_run::array(&items)?;
     let rows = chain_run::orphan_ids(&items, &feed)?;
     let mut args = chain_run::gap_args("orphan-held", t);
-    args.extend(strs(&[
-        "--grace",
-        &super::plan_links::reap_grace().to_string(),
-        "--rows",
-        rows.trim_end_matches('\n'),
-    ]));
+    args.extend(strs(&["--rows", rows.trim_end_matches('\n')]));
     let (rc, held) = io::store(&args, b"");
     (rc == 0).then_some(held)
 }

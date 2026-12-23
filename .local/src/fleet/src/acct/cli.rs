@@ -6,7 +6,6 @@
 
 use super::fetch::Reader;
 use super::launch;
-use super::lives::Weights;
 use super::report::{self, Refused};
 use super::route::Probe;
 use super::sources::{self, Source};
@@ -22,6 +21,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 const VERBS_HELP: &str = include_str!("usage.txt");
+const UNDERUSE_HOURS: f64 = 48.0; // mechanism: fixed near-reset window, no operator choice.
+const UNDERUSE_GAP_PCT: f64 = 25.0; // mechanism: fixed underuse margin, no operator choice.
 
 /// Seconds a cached usage answer or route verdict is kept, when CLAUDE_ACCT_TTL is unset.
 const TTL: i64 = 300; // mechanism: the cache lifetime a probe call is worth, no operator choice
@@ -41,15 +42,10 @@ const VERBS: [&str; 9] = [
     "cost",
 ];
 
-/// The pace settings, in the order Env reads them; the first eight must be set.
-const PACE: [&str; 9] = [
+/// The pace settings, in the order Env reads them; the first three must be set.
+const PACE: [&str; 4] = [
     "pace.PACE_SLACK_PCT",
     "pace.RESERVE_PCT",
-    "pace.SESSION_RATE",
-    "pace.CLAUDE_SESSION_RATE",
-    "pace.MODEL_WEIGHT_SONNET",
-    "pace.MODEL_WEIGHT_HAIKU",
-    "pace.ACTIVE_MIN",
     "pace.BURN_OVER_PCT",
     "source.ALERT",
 ];
@@ -87,26 +83,6 @@ fn me() -> Result<String, String> {
         return Err("this host's name is empty (set CLAUDE_ACCT_HOST)".into());
     }
     Ok(short.to_string())
-}
-
-/// One pace setting as a number; Err names the key and the value that is not one.
-fn pace_number(pace: &[String], key: &str) -> Result<f64, String> {
-    let v = PACE
-        .iter()
-        .position(|k| *k == key)
-        .map_or("", |i| pace[i].as_str());
-    v.trim()
-        .parse()
-        .map_err(|_| format!("{key} is not a number: {v}"))
-}
-
-/// The model weights and the active window from the pace settings, or the first that is not a number.
-fn weights(pace: &[String]) -> Result<Weights, String> {
-    Ok(Weights {
-        sonnet: pace_number(pace, "pace.MODEL_WEIGHT_SONNET")?,
-        haiku: pace_number(pace, "pace.MODEL_WEIGHT_HAIKU")?,
-        active_min: pace_number(pace, "pace.ACTIVE_MIN")? as i64,
-    })
 }
 
 /// A whole number of seconds from `name`, else `dflt`; Err names a value that is not one.
@@ -157,8 +133,6 @@ pub struct Env {
     pub local: PathBuf,
     /// The pace settings in PACE's order.
     pace: Vec<String>,
-    /// The model weights and the active window, parsed once at load.
-    weights: Weights,
     /// Where BURN_OVER_PCT comes from (the fleet line's allowance), and the live source.* overrides.
     burn_over_src: String,
     overrides: String,
@@ -204,7 +178,6 @@ impl Env {
         };
         let rate_ttl = seconds("CLAUDE_ACCT_RATE_TTL", RATE_TTL).map_err(fail)?;
         let (v, burn_over_src, overrides) = pace_settings(local)?;
-        let weights = weights(&v).map_err(fail)?;
         Ok(Env {
             probe,
             sources,
@@ -214,7 +187,6 @@ impl Env {
             home,
             local: local.to_path_buf(),
             pace: v,
-            weights,
             burn_over_src,
             overrides,
             rate_ttl,
@@ -237,9 +209,6 @@ impl Env {
             home: self.home.clone(),
             slack: self.pace("pace.PACE_SLACK_PCT").into(),
             reserve: self.pace("pace.RESERVE_PCT").into(),
-            session_rate: self.pace("pace.SESSION_RATE").into(),
-            claude_rate: self.pace("pace.CLAUDE_SESSION_RATE").into(),
-            weights: self.weights,
             overrides: self.overrides.clone(),
             alert: self.pace("source.ALERT").into(),
             rate_ttl: self.rate_ttl,
@@ -733,18 +702,16 @@ fn check(env: &mut Env, what: &str, names: &[String]) -> i32 {
             report::check_pace(&rows, env.probe.now, over)
         }
         "underuse" => {
-            const KEYS: [&str; 2] = ["pace.UNDERUSE_HOURS", "pace.UNDERUSE_GAP_PCT"];
-            let v = settings_of(&env.local)
-                .map(|s| values(&s, &KEYS))
-                .unwrap_or_default();
-            let num = |i: usize| v.get(i).and_then(|s| s.trim().parse::<f64>().ok());
-            let (Some(hours), Some(gap)) = (num(0), num(1)) else {
-                return 2;
-            };
             let Ok(rows) = env.rows(true, true, "") else {
                 return 2;
             };
-            report::check_underuse(&rows, env.probe.now, hours, gap, names)
+            report::check_underuse(
+                &rows,
+                env.probe.now,
+                UNDERUSE_HOURS,
+                UNDERUSE_GAP_PCT,
+                names,
+            )
         }
         _ => {
             eprintln!("usage: claude-acct check usage|pace|underuse|tokens [source...]");
@@ -840,25 +807,6 @@ mod tests {
             "the store door is gone"
         );
         assert_eq!(run_args(&["nope"]), 1);
-    }
-
-    #[test]
-    fn a_weight_that_is_no_number_is_refused_naming_its_key() {
-        let mut pace: Vec<String> = ["1", "2", "3", "4", "0.5", "0.2", "30", "100", ""]
-            .map(String::from)
-            .to_vec();
-        let w = weights(&pace).unwrap();
-        assert_eq!((w.sonnet, w.haiku, w.active_min), (0.5, 0.2, 30));
-        for (i, key) in [
-            (4, "MODEL_WEIGHT_SONNET"),
-            (5, "MODEL_WEIGHT_HAIKU"),
-            (6, "ACTIVE_MIN"),
-        ] {
-            let keep = std::mem::replace(&mut pace[i], "0,5".into());
-            let e = weights(&pace).err().unwrap();
-            assert!(e.contains(key) && e.contains("0,5"), "{e}");
-            pace[i] = keep;
-        }
     }
 
     #[test]

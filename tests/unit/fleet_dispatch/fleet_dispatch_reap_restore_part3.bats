@@ -83,12 +83,6 @@ LOG
   printf 'old-run\tgo\t%s\n' "$(( $(date +%s) + 600 ))" > "$PROVIDER_ENDS"
   run provider_hold_why go
   assert_success
-  # A store op that fails (a build without it answers 64) holds the source; only its rc 1 is no hold.
-  rm -f "$PROVIDER_ENDS"
-  dispatch_store() { return 64; }
-  run provider_hold_why go
-  assert_success
-  assert_output 'the provider-hold check of go failed (exit 64), so it takes no start'
 }
 
 # 2026-11-26: 9 ocfree trainee runs ended on a provider refusal with no hold: a reject puts the item on claude, so the scan never read it (ar-4264).

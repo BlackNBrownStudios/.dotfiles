@@ -628,7 +628,7 @@ nudge_ago() { printf 'fact: STALLED f-%s\nat: %s\n' "$2" "$(date -Iseconds -d "$
   grep -q 'its commits are not pushed' "$HOME/pages"
 }
 
-# hrow <n> [extra json]: a STALLED headless opencode run (fleet-dispatch gateway_launch), never nudged, on pane %<n>
+# hrow <n> [extra json]: a STALLED headless opencode run (fleet-dispatch gateway.rs), never nudged, on pane %<n>
 hrow() { trow "ses_eval$1" "$(jq -c -n --arg n "$1" --argjson x "${2:-{\}}" \
   '{target:"lab/\($n):1", pane:"%\($n)", harness:"opencode", nudged:false} + $x')"; }
 
