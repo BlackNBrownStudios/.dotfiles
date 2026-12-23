@@ -18,7 +18,8 @@ queue_base() {
   gh_script <<'EOF'
 case "$1 $2" in
 'api graphql') printf 'gh %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
-  case "$*" in *dequeuePullRequest*)
+  case "$*" in *disablePullRequestAutoMerge*) echo '{"data":{"disablePullRequestAutoMerge":{"clientMutationId":null}}}'; exit 0 ;;
+  *dequeuePullRequest*)
     if [ -s "$NOTES_FIXTURE/queue.dequeue.err" ]; then cat "$NOTES_FIXTURE/queue.dequeue.err" >&2; exit 1; fi
     echo '{"data":{"dequeuePullRequest":{"clientMutationId":null}}}'; exit 0 ;; esac
   q="$NOTES_FIXTURE/queue.seq" r='{"state":"MERGED"}'
@@ -424,6 +425,63 @@ QUEUED_READ='{"id":"PR_kw42","isInMergeQueue":true}'
   assert_line "fetch: #42 left main's merge queue on its own before the dequeue"
   assert_output --partial 'behind origin/main by 1 and merging it conflicts'
   refute_output --partial 'dequeue failed'
+}
+
+# failed_review: the validate item of crit's PR posts a fail verdict from its own session.
+failed_review() {
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
+  vitem validate-crit-01234567 crit 'sessions: s-validator'
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict fail --note 'gate coverage lost'
+  assert_failure 1
+  assert_equal "$(jq -r '.[0].state' "$NOTES_FIXTURE/review.json")" failure
+  assert_equal "$(agent-queue show crit --json | jq -r .state)" queued
+}
+
+@test "a queued PR whose review verdict is a fail leaves the merge queue as the verdict posts, before its item is requeued (#6935, ar-11467)" {
+  queue_base
+  printf '%s\n' '{"id":"PR_kw42","state":"OPEN","isInMergeQueue":true,"autoMergeRequest":null}' >"$NOTES_FIXTURE/queue.seq"
+  failed_review
+  assert_line "validate: #42 left the merge queue, since validate-crit-01234567 failed it"
+  assert_output --partial '#42 stays open and crit is back in the queue with its findings'
+  refute_output --partial 'can still merge'
+  run grep -c '^gh api graphql -f id=PR_kw42 .*dequeuePullRequest' "$LOG"
+  assert_output 1
+  run grep -c 'disablePullRequestAutoMerge\|pr merge' "$LOG"
+  assert_output 0
+}
+
+@test "a failed review turns off an auto-merge that would enqueue the PR once its checks pass" {
+  queue_base
+  printf '%s\n' '{"id":"PR_kw42","state":"OPEN","isInMergeQueue":false,"autoMergeRequest":{"enabledAt":"2026-12-22T23:22:04Z"}}' >"$NOTES_FIXTURE/queue.seq"
+  failed_review
+  assert_line "validate: #42 lost its auto-merge, since validate-crit-01234567 failed it"
+  run grep -c '^gh api graphql -f id=PR_kw42 .*disablePullRequestAutoMerge' "$LOG"
+  assert_output 1
+  run grep -c 'dequeuePullRequest' "$LOG"
+  assert_output 0
+}
+
+@test "a failed review whose dequeue fails twice still requeues the item, and says the PR can still merge and the hand step" {
+  local q='{"id":"PR_kw42","state":"OPEN","isInMergeQueue":true,"autoMergeRequest":null}'
+  queue_base
+  printf '%s\n' "$q" "$q" >"$NOTES_FIXTURE/queue.seq"
+  echo 'HTTP 403: Resource not accessible by integration' >"$NOTES_FIXTURE/queue.dequeue.err"
+  failed_review
+  assert_output --partial 'dequeuePullRequest: HTTP 403: Resource not accessible by integration'
+  assert_output --partial 'gh pr merge 42 --disable-auto'
+  assert_output --partial '#42 can still merge: take it out of the merge queue by hand'
+  run grep -c '^gh api graphql -f id=PR_kw42 .*dequeuePullRequest' "$LOG"
+  assert_output 2
+}
+
+@test "negative control: a failed review of a PR neither queued nor set to auto-merge writes nothing to the queue" {
+  queue_base
+  printf '%s\n' '{"id":"PR_kw42","state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null}' >"$NOTES_FIXTURE/queue.seq"
+  failed_review
+  refute_output --partial 'can still merge'
+  run grep -c 'dequeuePullRequest\|disablePullRequestAutoMerge' "$LOG"
+  assert_output 0
 }
 
 @test "a queue base, behind main before the checks: no merge-up and no push, the queue tests the merged tree; the PR's own checks still pass first, then it is enqueued (toasty-spindle P5)" {

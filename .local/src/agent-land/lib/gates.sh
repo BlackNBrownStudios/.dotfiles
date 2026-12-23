@@ -276,12 +276,13 @@ repoint_validate() {
 # item's session from its worktree at the head it reviewed. Refused from any other item or from a
 # session that worked the author item. It posts the REVIEW_CONTEXT status on HEAD ("<vslug>: <note>",
 # GitHub's 140 characters) and keeps the whole note on the validate item. When HEAD only merged <base>
-# into the reviewed head (covers), the status goes on the reviewed head, where validate_gate reads it. A fail also sends the author
+# into the reviewed head (covers), the status goes on the reviewed head, where validate_gate reads it. A fail also takes the PR
+# out of its base's merge queue and clears its auto-merge (pr-dequeue --failed-by, whose doc says why), sends the author
 # item back to the queue with the findings and stops, the PR left open; a pass goes on to land, where
 # validate_gate reads the status back. skip-guard denies posting that status any other way.
 review_verdict() {
   [ -n "$verdict" ] || return 0
-  local vslug vhead sha head state desc out
+  local vslug vhead sha head state desc out left=''
   vslug=$(own_validate "$(jq -r '.validate // ""' <<<"$it")") || die "could not read $item's validate items, so whether ${AGENT_QUEUE_ITEM:-this session} is #$pr's is unknown; re-run"
   # Not this PR's own item by review_pr: the field may still name an older head's item of this PR.
   if [ "${AGENT_QUEUE_ITEM:-}" != "$vslug" ]; then
@@ -313,9 +314,11 @@ review_verdict() {
   aq_retry set "$vslug" "verdict=$verdict" "verdict_head=$sha" "note=$vnote" >/dev/null 2>&1 || echo "validate: could not record the verdict on $vslug" >&2
   echo "validate: posted $REVIEW_CONTEXT $verdict on ${sha:0:8} for $vslug"
   [ "$verdict" = fail ] || return 0
+  # Before the requeue, so the author's next session can push its fix (GH006).
+  [ -n "$fj" ] || queue_op pr-dequeue --failed-by "$vslug" || left="; #$pr can still merge: take it out of the merge queue by hand, as said above"
   out=$(aq_retry set "$item" "note=validation failed on #$pr at ${sha:0:8} ($vslug): $vnote" 2>&1) &&
     out=$(aq_retry move "$item" queued 2>&1) || fail validate "$vslug failed #$pr, and $item could not go back to the queue: $(lastline "$out")"
-  printf 'agent-land: validate failed: %s failed #%s on %s; #%s stays open and %s is back in the queue with its findings\n' "$vslug" "$pr" "${sha:0:8}" "$pr" "$item" >&2
+  printf 'agent-land: validate failed: %s failed #%s on %s; #%s stays open and %s is back in the queue with its findings%s\n' "$vslug" "$pr" "${sha:0:8}" "$pr" "$item" "$left" >&2
   land_failed validate "$vslug failed it"
   exit 1
 }
