@@ -4,6 +4,8 @@
 //! item it is seated by, and the slot holder that refused it. `prs_store::fill` writes the files;
 //! these only read them, so a missing file is "the store could not say".
 
+pub(super) use crate::ancestry::is_ancestor;
+
 fn lines_of(key: &str, ext: &str) -> Option<Vec<String>> {
     if key.is_empty() {
         return None;
@@ -57,16 +59,6 @@ pub fn head_row(rows: &[String], dir: &str, head: &str, own: &[String]) -> Optio
     rows.iter()
         .find(|l| cells(l).get(4).map(String::as_str) == Some(head))
         .cloned()
-}
-
-/// GIT_NO_LAZY_FETCH=1: in a blob:none clone a missing commit reads absent instead of
-/// lazy-fetching a pack (facts.sh has_commit, ar-8487).
-pub(super) fn is_ancestor(dir: &str, oid: &str, head: &str) -> bool {
-    super::git::git_ok_env(
-        dir,
-        &["merge-base", "--is-ancestor", oid, head],
-        super::git::NO_LAZY_FETCH,
-    )
 }
 
 /// `pr` is a line of `<key>.<ext>`.

@@ -14,6 +14,9 @@
 #    model: on the queued copy, the shape of every lost copy in the 7 days to 2026-12-22 (ar-11239).
 # 5. `landed_by:` and `sessions:`, append-only lists, keep both sides' entries, this side's first, where rules 1 to 3
 #    pick no side (ucp-4732, ar-10030).
+# 6. `open_pr:` cleared on one side and pointed at another PR on the other keeps the PR, where no rule above picks a side:
+#    the clear says the old PR landed (ar-11381, a lost copy on 2026-12-22, ar-11511). The clear stands when its side's
+#    `pr:` or `landed_by:` names that PR: a landing clears the key only once no PR it lists is open.
 # `pr:` and `merged:` pair by position, so when either is set two ways both come from one side, the picked one or this
 # one: a key each would name a PR beside another PR's commit. A `merged:` dropped so is a clash when it holds a
 # commit the kept side does not, since it records work that landed.
@@ -23,6 +26,9 @@
 function val(s, k) { return (s, k) in v ? v[s, k] : SUBSEP }
 function moved(s, k) { return (s, k) in v && v[s, k] != val(1, k) }
 function twoway(k) { return moved(2, k) + moved(3, k) == 2 && v[2, k] != v[3, k] }
+function blank(x) { return x == SUBSEP || x ~ /^[^:]*:[[:space:]]*$/ }
+# lists(s, ref): side s records PR ref in pr: (`<ref> <ref>`) or landed_by: (`<session>=<ref> ...`).
+function lists(s, ref) { return index(val(s, "pr") " ", " " ref " ") || index(val(s, "landed_by") " ", "=" ref " ") }
 function lacks(k, from, into,   x, i, m) {
   m = split(val(from, k), x, " ")
   for (i = 2; i <= m; i++) if (index(val(into, k) " ", " " x[i] " ") == 0) return 1
@@ -71,6 +77,10 @@ END {
     else if (o == b) r = t
     else if ((!picked || by != "") && (r = list_union(k, o, t)) != "") un = un " " k ":"
     else if (picked) { r = val(side, k); if (by != "") took = took " " k ":" }
+    else if (k == "open_pr" && blank(o) != blank(t)) {
+      c = blank(o) ? 2 : 3; r = val(5 - c, k); ref = r; sub(/^[^:]*:[[:space:]]*/, "", ref); sub(/[[:space:]]+$/, "", ref)
+      if (lists(c, ref)) { r = val(c, k); ref = "the clear, as that side landed " ref }
+      print "open_pr: cleared " (c == 2 ? "here" : "there") " and set on the other side; kept " ref > won }
     else { r = o; lost = lost " " k ":" }
     if (r != SUBSEP) print r
   }
