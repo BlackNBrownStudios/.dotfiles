@@ -821,13 +821,13 @@ print(j["timeout-minutes"] if j["env"].get("WEIGHTS_TIMEOUT_MIN") == j["timeout-
   assert_success
   assert_output ''
   # A count that reads sizes hosted from it, and hands over both sides' lines.
-  HOSTED_CAP=60 WEIGHTS_TIMEOUT_MIN=5 STUB_BUSY_OUT='10 138 52' run run_step "$WF" weights plan pull_request
+  HOSTED_CAP=60 WEIGHTS_TIMEOUT_MIN=5 STUB_BUSY_OUT='10 138 52 7' run run_step "$WF" weights plan pull_request
   assert_success
   run grep '^shard ' "$BATS_TEST_TMPDIR/w/calls.log"
-  assert_output "$(printf 'shard hosted-free=50\nshard lines=0 60 138 52')"
-  HOSTED_CAP=60 WEIGHTS_TIMEOUT_MIN=5 STUB_BUSY_OUT='75 0 9' run run_step "$WF" weights plan pull_request
+  assert_output "$(printf 'shard hosted-free=50\nshard lines=0 60 138 52 7')"
+  HOSTED_CAP=60 WEIGHTS_TIMEOUT_MIN=5 STUB_BUSY_OUT='75 0 9 0' run run_step "$WF" weights plan pull_request
   run grep '^shard ' "$BATS_TEST_TMPDIR/w/calls.log"
-  assert_output "$(printf 'shard hosted-free=0\nshard lines=15 60 0 9')"
+  assert_output "$(printf 'shard hosted-free=0\nshard lines=15 60 0 9 0')"
   # Negative controls: a fixed deadline, and an env that is not the guard, are each named.
   sed 's/^\( *export HOSTED_BUSY_DEADLINE_S=\).*/\190/' "$WF" >"$BATS_TEST_TMPDIR/fixed.yml"
   run busy_deadline_faults "$BATS_TEST_TMPDIR/fixed.yml"

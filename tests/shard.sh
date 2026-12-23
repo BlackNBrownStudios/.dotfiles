@@ -37,7 +37,7 @@
 #                                   now, tests/hosted-busy.sh) when set, else none; hosted takes that
 #                                   room first, and each shard past it goes to the side with the
 #                                   shorter line by $SHARD_LINES, "<hosted waiting> <hosted slots>
-#                                   <pool waiting> <pool running>" (unset: to the pool), with no cap
+#                                   <pool waiting> <pool running> <pool planned>" (unset: to the pool), with no cap
 #                                   on either, each pool seat going to the tier with the most hosted shards left (the
 #                                   earlier tier on a tie) and taking that tier's last hosted shard;
 #                                   with it unset, every shard is pool; with $SHARD_FORK non-empty,
@@ -252,20 +252,30 @@ lpt() {
 }
 
 # pool_seats <run> -> how many of the pick's <run> shards go to the pool; a fork's run has none. Hosted's
-# free slots ($SHARD_HOSTED_FREE) fill first. Each shard past them goes to the side with the shorter
-# line, the jobs waiting there (this pick's own included) over the jobs that side runs at once
-# ($SHARD_LINES), hosted on a tie; a pool with nothing waiting has room, so its line is zero, and one
-# with jobs waiting and none running is not moving, so it gets none. Without
-# $SHARD_LINES they all go to the pool. A shard takes about as long on either side (median 106 s hosted,
+# free slots ($SHARD_HOSTED_FREE) fill first. Each shard past them goes to the side with the shorter line,
+# the jobs waiting there over the jobs that side runs at once ($SHARD_LINES), hosted on a tie.
+# - Pool jobs waiting: its line is those, the shards other runs planned for it and this pick's own, over the
+#   jobs it runs. With none running it is not moving, so it gets none.
+# - None waiting: the pool starts what it is given, so this pick's own shards are no line, and the planned ones are
+#   only past what it runs at once. No job says how many that is until one waits, so it is taken as hosted's
+#   slots, or the jobs running there when more. A pool within that has no line and wins a tie.
+#   measured: the pool ran 65 of these job pods at once at its 24 h peak to 2026-12-22, hosted has 60 slots.
+# Without $SHARD_LINES they all go to the pool. A shard takes about as long on either side (median 106 s hosted,
 # 99 s pool, 2026-12-22), so the lines need no speed factor.
 pool_seats() {
-  local run=$1 free=$((10#${SHARD_HOSTED_FREE:-0})) over hosted_waiting hosted_slots waiting running h=0 k=0
+  local run=$1 free=$((10#${SHARD_HOSTED_FREE:-0})) over hosted_waiting hosted_slots waiting running planned line rate own h=0 k=0
   if [ -n "${SHARD_FORK-}" ] || ((free >= run)); then echo 0; return; fi
   over=$((run - free))
   if [ -z "${SHARD_LINES-}" ]; then echo "$over"; return; fi
-  read -r hosted_waiting hosted_slots waiting running <<<"$SHARD_LINES"
+  read -r hosted_waiting hosted_slots waiting running planned <<<"$SHARD_LINES"
+  if ((waiting > 0)); then
+    line=$((waiting + planned)) rate=$running own=1
+  else
+    rate=$((running > hosted_slots ? running : hosted_slots)) own=0
+    line=$((running + planned - rate))
+  fi
   while ((h + k < over)); do
-    if ((waiting > 0 && (hosted_waiting + h + 1) * running <= (waiting + k + 1) * hosted_slots)); then
+    if ((line > 0 && (hosted_waiting + h + 1) * rate <= (line + own * (k + 1)) * hosted_slots)); then
       h=$((h + 1))
     else
       k=$((k + 1))
@@ -293,7 +303,7 @@ matrix() {
   local picked arg tier max files total n i t sep="" seats wanted over best runner kind weighed heavy run=0 full=0
   local -a tiers=() ns=() ks=() kinds=() totals=() maxes=() heavies=()
   [[ ${SHARD_HOSTED_FREE-} =~ ^([0-9]+)?$ ]] || die "SHARD_HOSTED_FREE '$SHARD_HOSTED_FREE' is not a whole number of runners"
-  [[ ${SHARD_LINES-} =~ ^([0-9]+\ [1-9][0-9]*\ [0-9]+\ [0-9]+)?$ ]] || die "SHARD_LINES '$SHARD_LINES' is not <hosted waiting> <hosted slots> <pool waiting> <pool running>"
+  [[ ${SHARD_LINES-} =~ ^([0-9]+\ [1-9][0-9]*\ [0-9]+\ [0-9]+\ [0-9]+)?$ ]] || die "SHARD_LINES '$SHARD_LINES' is not <hosted waiting> <hosted slots> <pool waiting> <pool running> <pool planned>"
   [[ -z ${SHARD_POOL_SECONDS-} || $SHARD_POOL_SECONDS =~ ^[1-9][0-9]*$ ]] || die "SHARD_POOL_SECONDS '$SHARD_POOL_SECONDS' is not a whole number of seconds"
   [ -z "$WEIGHTS" ] || [ -r "$WEIGHTS" ] || die "cannot read the weights table $WEIGHTS"
   picked=$(cat -- "$1") || die "cannot read list $1"
