@@ -155,10 +155,10 @@ EOF
     assert_success
     assert_output 'all: everything [Phone render harness] [Tilecast schema] [Save cargo]'
   done
-  # Negative controls: one serial part on a pull request, no clippy in any part, and a save from a part are each seen.
+  # Negative controls: one serial part on a pull request (it would save too), no clippy in any part, and a save from a part are each seen.
   sed "s/'\[\"tests\", \"lint\"\]'/'[\"all\"]'/" "$WF" >"$BATS_TEST_TMPDIR/serial.yml"
   run rust_parts "$BATS_TEST_TMPDIR/serial.yml" pull_request
-  assert_output 'all: everything [Phone render harness] [Tilecast schema]'
+  assert_output 'all: everything [Phone render harness] [Tilecast schema] [Save cargo]'
   sed "s/'\[\"tests\", \"lint\"\]'/'[\"tests\"]'/" "$WF" >"$BATS_TEST_TMPDIR/nolint.yml"
   run rust_parts "$BATS_TEST_TMPDIR/nolint.yml" pull_request
   assert_output 'tests: CLIPPY=0 [Phone render harness] [Tilecast schema]'
