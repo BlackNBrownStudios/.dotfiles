@@ -314,11 +314,11 @@ review_verdict() {
   aq_retry set "$vslug" "verdict=$verdict" "verdict_head=$sha" "note=$vnote" >/dev/null 2>&1 || echo "validate: could not record the verdict on $vslug" >&2
   echo "validate: posted $REVIEW_CONTEXT $verdict on ${sha:0:8} for $vslug"
   [ "$verdict" = fail ] || return 0
-  # Before the requeue, so the author's next session can push its fix (GH006).
-  [ -n "$fj" ] || queue_op pr-dequeue --failed-by "$vslug" || left="; #$pr can still merge: take it out of the merge queue by hand, as said above"
-  out=$(aq_retry set "$item" "note=validation failed on #$pr at ${sha:0:8} ($vslug): $vnote" 2>&1) &&
-    out=$(aq_retry move "$item" queued 2>&1) || fail validate "$vslug failed #$pr, and $item could not go back to the queue: $(lastline "$out")"
-  fail validate "$vslug failed #$pr on ${sha:0:8}; #$pr stays open and $item is back in the queue with its findings$left"
+  # Before the requeue, so the author's next session can push its fix (GH006); left is what the author must know when the PR is not out.
+  [ -n "$fj" ] || left=$(queue_op pr-dequeue --failed-by "$vslug" --poll "$QUEUE_POLL") || left="#$pr can still merge, since its dequeue did not run: take it out of the merge queue by hand"
+  out=$(aq_retry set "$item" "note=validation failed on #$pr at ${sha:0:8} ($vslug): $vnote${left:+; $left}" 2>&1) &&
+    out=$(aq_retry move "$item" queued 2>&1) || fail validate "$vslug failed #$pr, and $item could not go back to the queue: $(lastline "$out")${left:+; $left}"
+  fail validate "$vslug failed #$pr on ${sha:0:8}; ${left:-#$pr stays open} and $item is back in the queue with its findings"
 }
 
 # merge_failed <err>: the merge step failed (`agent-land store pr-merge`, or the PR does not read MERGED after it). On a validate

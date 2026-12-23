@@ -563,7 +563,18 @@ EOF
   assert_equal "$(merges)" 1
 }
 
+# unqueued: a merge queue read of the PR (a fail verdict makes two) says neither queued nor set to auto-merge.
+unqueued() {
+  fake_sleep
+  mv "$NOTES_FIXTURE/gh.script" "$NOTES_FIXTURE/gh.main"
+  gh_script <<'EOF'
+[ "$1 $2" != 'api graphql' ] || { echo '{"data":{"repository":{"pullRequest":{"id":"PR_kw42","state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null}}}}'; exit 0; }
+. "$NOTES_FIXTURE/gh.main"
+EOF
+}
+
 @test "validate: --verdict fail posts a failure status, leaves the PR open and sends the author item back with the findings" {
+  unqueued
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
   vitem validate-crit-01234567 crit 'sessions: s-validator'
@@ -579,6 +590,7 @@ EOF
 }
 
 @test "validate: a requeued item whose validate: names the old head's item is pointed at the new head's, and its verdict posts (ar-8632)" {
+  unqueued
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'
   vitem validate-crit-aaaaaaaa crit 'sessions: s-old'
@@ -610,6 +622,7 @@ EOF
 }
 
 @test "validate: --verdict fail skips the landing-only gates: a plan with a skipped phase and an open sibling PR on the item (ar-8034)" {
+  unqueued
   # NEGATIVE CONTROL: before ar-8034 the validate prompt's full flags failed twice on #4776: --plan refused a
   # "- [-]" phase line, and a sibling PR naming the item demanded --partial, so the fail verdict never posted.
   item crit

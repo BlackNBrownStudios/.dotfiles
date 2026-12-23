@@ -52,7 +52,7 @@ pub(super) fn takes(op: &str, k: &str) -> bool {
     match op {
         "pr-merge" => wait || ["--method", "--queue", "--cross", "--admin"].contains(&k),
         "pr-queue-wait" => wait,
-        "pr-dequeue" => PR_FLAGS.contains(&k) || k == "--base" || k == "--failed-by",
+        "pr-dequeue" => PR_FLAGS.contains(&k) || ["--base", "--failed-by", "--poll"].contains(&k),
         "pr-queued-id" => PR_FLAGS.contains(&k) || k == "--base",
         "queue-stall-stamp" => STAMP_FLAGS.contains(&k),
         _ => false,
@@ -128,15 +128,19 @@ fn queued_id(pr: &Pr) -> Result<String, String> {
     Ok(if queued { id } else { String::new() })
 }
 
-/// A write on the PR by its node id: MUTATION's field, with that id as its input's KEY.
-fn mutate(pr: &Pr, id: &str, mutation: &str, key: &str) -> Result<String, String> {
+/// The writes that take a PR out of its queue and clear its auto-merge.
+const DEQUEUE: &str = "dequeuePullRequest(input: {id: $id})";
+const DISARM: &str = "disablePullRequestAutoMerge(input: {pullRequestId: $id})";
+
+/// A write on the PR by its node id: FIELD, one of the two above.
+fn mutate(pr: &Pr, id: &str, field: &str) -> Result<String, String> {
     let args = strs(&[
         "api",
         "graphql",
         "-f",
         &format!("id={id}"),
         "-f",
-        &format!("query=mutation($id: ID!) {{ {mutation}(input: {{{key}: $id}}) {{ clientMutationId }} }}"),
+        &format!("query=mutation($id: ID!) {{ {field} {{ clientMutationId }} }}"),
     ]);
     gh_text(&args, pr)
 }
@@ -165,7 +169,7 @@ fn dequeue(pr: &Pr, base: &str) -> i32 {
         Ok(id) => id,
     };
     let hand = hand.replace("<node-id>", &id);
-    match mutate(pr, &id, "dequeuePullRequest", "id") {
+    match mutate(pr, &id, DEQUEUE) {
         Ok(_) => {
             emit(format!("fetch: took #{n} out of {base}'s merge queue, since GitHub refuses a push to a queued PR's head; the landing enqueues it again once its checks pass"));
             0
@@ -184,43 +188,51 @@ fn dequeue(pr: &Pr, base: &str) -> i32 {
     }
 }
 
+/// The most reads `drop_failed` makes, one per QUEUE_POLL.
+const DROP_READS: u32 = 5; // mechanism: bounds the re-reads GitHub's missing event forces
+
 /// pr-dequeue --failed-by ITEM: the PR whose review ITEM just failed leaves its base's merge queue, and an
 /// auto-merge that would enqueue it later is cleared. The queue reads required checks, never the `review`
 /// status, so a PR enqueued past validate_gate would merge on a failed review (#6935 sat at the head of
-/// main's queue with review=failure until a hand dequeue, ar-11467). A write that fails is read again once:
-/// the PR may have left on its own, or auto-merge may have become an entry. Exit 1 when it may still be
-/// held, naming the hand step.
-fn drop_failed(pr: &Pr, base: &str, by: &str) -> i32 {
+/// main's queue with review=failure until a hand dequeue, ar-11467). It is out once a read shows neither
+/// after a read that did or cleared them: isInMergeQueue can lag the enqueue, and GitHub sends no event for
+/// it (`wait`). A failed read or write (a rate limit, a lost network) is tried again, up to DROP_READS. Stdout is
+/// where the PR stands for the author item's note: nothing when it is out, else that it merged or still can.
+fn drop_failed(pr: &Pr, base: &str, by: &str, poll: u64) -> i32 {
     let n = &pr.n;
-    let mut err = String::new();
-    for _ in 0..2 {
-        err.clear();
-        let read = graphql(pr, HELD_QUERY).and_then(|out| held(&out).ok_or(out));
-        let (id, queued, auto) = read.unwrap_or_else(|out| {
-            err = lastline(&out).to_string();
-            (String::new(), false, false)
-        });
-        for (set, mutation, key, did) in [
-            (queued, "dequeuePullRequest", "id", "left the merge queue"),
-            (
-                auto,
-                "disablePullRequestAutoMerge",
-                "pullRequestId",
-                "lost its auto-merge",
-            ),
-        ] {
-            match set.then(|| mutate(pr, &id, mutation, key)) {
-                Some(Ok(_)) => emit(format!("validate: #{n} {did}, since {by} failed it")),
-                Some(Err(out)) => err = format!("{mutation}: {}", lastline(&out)),
-                None => {}
-            }
+    let (mut err, mut seen) = (String::new(), false);
+    for i in 0..DROP_READS {
+        if i > 0 {
+            pause(poll);
         }
-        if err.is_empty() {
+        let read = graphql(pr, HELD_QUERY);
+        if read.as_ref().is_ok_and(|out| state(out) == "MERGED") {
+            emit(format!("#{n} MERGED into {base} before it could leave the merge queue, its review failed: revert it or land the fix"));
             return 0;
         }
+        let Some((id, queued, auto)) = read.as_ref().ok().and_then(|out| held(out)) else {
+            let out = read.unwrap_or_else(|e| e);
+            (err, seen) = (lastline(&out).to_string(), false);
+            continue;
+        };
+        if seen && !queued && !auto {
+            return 0;
+        }
+        err.clear();
+        let writes = [
+            (queued, DEQUEUE, "left the merge queue"),
+            (auto, DISARM, "lost its auto-merge"),
+        ];
+        for (_, field, did) in writes.into_iter().filter(|w| w.0) {
+            match mutate(pr, &id, field) {
+                Ok(_) => eprintln!("validate: #{n} {did}, since {by} failed it"),
+                Err(out) => err = format!("{field}: {}", lastline(&out)),
+            }
+        }
+        seen = err.is_empty();
     }
-    eprintln!("agent-land: {by} failed #{n}, but it may still be in {base}'s merge queue or set to auto-merge ({err}), so it can merge: take it out by hand: gh pr merge {n} --disable-auto; {}", hand_dequeue(n));
-    NO_ANSWER
+    emit(format!("#{n} can still merge, since it may be in {base}'s merge queue or set to auto-merge ({err}): take it out by hand: gh pr merge {n} --disable-auto; {}", hand_dequeue(n)));
+    0
 }
 
 const WAIT_QUERY: &str = "query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) { pullRequest(number: $n) {
@@ -748,7 +760,7 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
         "pr-merge" => merge(c, &pr, w(0))?,
         "pr-queue-wait" => wait_live(c, &pr, w(0), w(1))?,
         "pr-dequeue" => match c.flag("--failed-by") {
-            Some(by) => drop_failed(&pr, need(c, "--base")?, by),
+            Some(by) => drop_failed(&pr, need(c, "--base")?, by, whole(c, "--poll")?),
             None => dequeue(&pr, need(c, "--base")?),
         },
         "pr-queued-id" => match queued_id(&pr) {
