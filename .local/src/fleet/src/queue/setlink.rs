@@ -9,7 +9,7 @@
 
 use super::add::{self, Setting};
 use super::addcheck::{self, Checks};
-use super::additem::{self, Machine};
+use super::additem;
 use super::addops::{self, die};
 use super::cancelverbs::{stranded, unlanded};
 use super::moveverbs::{fatal, stamp_outcome, world, Ends};
@@ -19,6 +19,7 @@ use super::{
     addsteps, admit, admitops, closerows, gate, hold, setops, setrows, store, story, storyprio,
     takes, writers,
 };
+use crate::machine::Machine;
 use crate::store::set::{pair, write_header};
 use crate::store::text::oneline;
 use project_map::Registry;

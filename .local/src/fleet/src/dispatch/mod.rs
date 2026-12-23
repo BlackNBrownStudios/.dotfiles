@@ -60,6 +60,7 @@ pub mod resume;
 pub mod rollup;
 pub mod rollup_pass;
 mod route;
+pub mod roundnext;
 pub mod rowfacts;
 pub mod rowstate;
 mod rowstate_contract;

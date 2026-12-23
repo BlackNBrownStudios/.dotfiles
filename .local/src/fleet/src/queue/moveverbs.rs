@@ -492,7 +492,7 @@ fn move_gates(s: &Setting, m: &Move, f: &Path, from: &str, ends: &Ends) -> Resul
     // fleet-dispatch start set it after the launch, and judged the hold before it, so a gh or rbw blip read
     // here would leave that live session on an item still queued.
     if m.to == "running" && from == "queued" && store::field(f, "session").is_empty() {
-        let fix = format!("dispatch starts it once that clears, or clear it first (agent-queue set {slug} after= or tags= without it)");
+        let fix = format!("dispatch starts it once that clears, or clear it first: an after: or tag wait by agent-queue set {slug} after= or tags= without it, a row wait by closing the item it names");
         writers::start_gate(
             &world(s)?,
             slug,
