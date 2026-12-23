@@ -459,9 +459,8 @@ fn owner(n: usize, reds: &[Value], titles: &[&str], f: &Facts) -> R<Value> {
 /// fix has read its red, since triage files a red's row only past its patience and at its next
 /// pass (ar-11103: three new reds in three hours each read unowned minutes after they tripped);
 /// `improvements` for a watch or alert below #high, which the intake gate keeps in improvements.md
-/// and off the board (ar-10988). Null, so it counts, when a pass read the
-/// red and it still has no row, when no pass finished lately, and for a quarantined watch, which no
-/// pass files.
+/// and off the board (ar-10988). Null, so it counts, when a pass read the red and it still has no
+/// row, when no pass finished lately, and for a quarantined watch, which no pass files.
 fn triage_owner(miss: &Value, red: &str, f: &Facts) -> R<Value> {
     let Some(seen) = &f.seen else {
         return Ok(Value::Null);
