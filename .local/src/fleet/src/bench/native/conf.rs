@@ -3,9 +3,10 @@
 //! own text; `the_defaults_are_the_bash_entrys` pins each, so a changed default fails in one place.
 //! A default that is one bare name of bench/own_reads.rs is a read made in this process, no program.
 
+use crate::planlinks;
 use std::path::PathBuf;
 
-/// `KEY`, its default as the entry writes it (`$HOME`, `$PUB` and `$BOARD_SHIP_DAYS` expand in [`get`]).
+/// `KEY`, its default as the entry writes it (`$HOME`, `$PUB`, `$PRIV` and `$BOARD_SHIP_DAYS` expand in [`get`]).
 pub const DEFAULTS: &[(&str, &str)] = &[
     ("BENCH_WINDOW_H", "24"),
     ("BENCH_QUEUE_STATS_CMD", "queue_stats"),
@@ -96,6 +97,10 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("BENCH_STOPPED_CMD", "dispatch_stopped"),
     ("BENCH_INTAKE_TAIL", "1000"),
     ("PRIO_SAMPLE", "3"),
+    (
+        "BENCH_SCORECARD_DIR",
+        "$HOME/.notes/lab/projects/current/agent-runtime/docs/bench",
+    ),
 ];
 
 /// The settings the reds read whose `: "${KEY:=default}"` line is a shared lib's under `.local/lib`
@@ -106,22 +111,72 @@ pub const LIB_DEFAULTS: &[(&str, &str)] = &[
         "TRIAGE_SPENT_FILE",
         "${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-spent",
     ),
+    (
+        "TRIAGE_REDS_FILE",
+        "${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-reds",
+    ),
     ("TRIAGE_SPENT_STALE_MIN", "60"),
     ("MAIN_STALE_HOURS", "72"),
     ("MAIN_CACHE", "${XDG_CACHE_HOME:-$HOME/.cache}/fleet"),
-    (
-        "PLAN_DIRS",
-        "$HOME/.claude/plans:$HOME/.claude-personal/plans${PLAN_STORE:+:$PLAN_STORE}",
-    ),
-    ("PLAN_CUTOVER_EPOCH", "1796781600"),
+    ("PLAN_CUTOVER_EPOCH", planlinks::CUTOVER_EPOCH),
+];
+
+/// The settings the entry has no line for, as nothing in bash reads them.
+pub const OWN_DEFAULTS: &[(&str, &str)] = &[
+    // hub Home's ranked NEEDS YOU (hub_core::home::needs)
+    ("BENCH_NEEDS_CMD", "hub needs --json"),
+    // the trees scanned for model launches, colon-separated
+    ("LEDGER_SRC", "$PUB/.local:$PUB/.config:$PUB/.claude/skills:$PRIV/.local:$PRIV/.config:$PRIV/.claude/skills"),
+    ("LEDGER_BASELINE", "$HOME/.config/agentctl/ledger-baseline"),
+    // its "Model calls outside agentctl-run" table: the files allowed to launch a model on their own
+    ("LEDGER_PIPELINES", "$HOME/.config/agentctl/PIPELINES.md"),
+    // the counts --check holds to the baseline; a direct launch is held per file (launches.rs)
+    ("LEDGER_GATED", "runners timers"),
+    ("RULES_REGISTER", "$HOME/.config/agentctl/rules.jsonl"),
+    // review=N: the most rule rows that may name no check but review; lower it when rows gain one
+    ("RULES_PROSE_BASELINE", "$HOME/.config/agentctl/rules-prose-baseline"),
+    // a lesson the dream sweep found again this many times must name its enforced_by (lessons seen)
+    ("RULES_LESSON_SEEN", "2"),
+    // seconds one rule's measure may run
+    ("RULES_MEASURE_TIMEOUT", "20"),
+    // the global rule files: a row sourced here must say where it applies (`layer`)
+    ("RULES_GLOBAL_SOURCES", "~/.claude/CLAUDE.md:~/.dotfiles-private/.claude/CLAUDE.md"),
+    // a transport failure on a stderr line naming github.com: GitHub did not answer a rule's measure
+    ("RULES_UNANSWERED_RE", "HTTP 5[0-9][0-9]|connection (refused|reset)|i/o timeout|TLS handshake timeout|context deadline exceeded|unexpected EOF"),
+    // the files a session reads as rules (instruction-homes.json kinds global, repo, skill, role,
+    // shared-docs), as repo paths; SKIP names the generated copies that would list a change twice
+    ("RULES_CHANGED_ERE", r#"(^|/)(CLAUDE|AGENTS)\.md$|(^|/)SKILL\.md$|^\.claude/rules/|^\.config/rulesync-global/|^\.local/src/docs/|^\.config/agentctl/(roles|prompts)/|(^|/)docs/([^/]+/)*[^/]*standards\.md$"#),
+    ("RULES_CHANGED_SKIP_ERE", r#"^\.config/opencode/"#),
+    // frontmatter dates, not rule text
+    ("RULES_CHANGED_NOISE_ERE", "^(reviewed|last_reviewed): "),
+    // mechanism: merged PRs one GraphQL read of their files names, kept under its node limit
+    ("RULES_CHANGED_BATCH", "50"),
+    // seconds per gh call; the briefing waits on it
+    ("RULES_CHANGED_GH_TIMEOUT", "60"),
+    // the code that holds a gate (a refusal, a deny, a block or a route to the human), under GATE_ROOT
+    // (rules_gates.rs)
+    ("GATE_TOOLS", ".local/bin/agent-propose .local/bin/agent-hold .local/src/agent-land/agent-land .local/src/agent-land/lib/checks.sh .local/src/agent-land/lib/item.sh .local/src/fleet-dispatch/fleet-dispatch .local/src/fleet/src/land/gate"),
+    ("GATE_HOOKS_DIR", ".claude/hooks"),
+    // a line of its own, bash or Rust
+    ("GATE_MARKER_ERE", "^[[:space:]]*(#|//)[[:space:]]*gate:[[:space:]]*([a-z0-9][a-z0-9-]*)[[:space:]]*$"),
+    // a hook file that holds one needs a marker
+    ("GATE_DENY_ERE", r#"permissionDecision.+deny|"?decision"?[: ]+"block"|exit 2"#),
+    // an added line in a tool that holds one needs a marker within GATE_NEAR lines above
+    ("GATE_REFUSE_ERE", "(^|[^[:alnum:]_.-])(die|refuse|deny|denied)[ (]|(^|[^[:alnum:]_.])fail[(]|refuses |refused|permissionDecision|exit 2"),
+    ("GATE_NEAR", "6"),
+    // a pending ask older than this is stale
+    ("ASK_STALE_DAYS", "14"),
+    // the registry systems, each with the skill that names it
+    ("BENCH_SYSTEMS_CMD", "timeout 60 skill-drift --systems --json"),
+    // a roster host whose newest row is older reads dark, a dead runner is not a flat count
+    ("WORKTREE_GC_STALE_H", "48"),
+    // the config repos by HEAD, colon-separated
+    ("BENCH_CANARY_CONFIG_REPOS", "$PUB:$PRIV"),
+    ("BENCH_GATES_CMD", "gate-guard"),
 ];
 
 /// The entry's `BOARD_SHIP_DAYS=7` (a plain assignment, so no env override).
 pub const BOARD_SHIP_DAYS: &str = "7";
-
-/// plan-phases.sh's `PLAN_LEDGER_DAYS` and `PLAN_QUIET_MIN` (plain assignments, so no env override).
-pub const PLAN_LEDGER_DAYS: i64 = 30; // mechanism: the bash lib's number, pinned by the tests below
-pub const PLAN_QUIET_MIN: i64 = 60; // mechanism: the bash lib's number, pinned by the tests below
 
 /// The entry's `DONE_KEYS_SIZES=...`: the fields the sizes read of the done items keeps.
 pub const DONE_KEYS_SIZES: &str =
@@ -129,14 +184,6 @@ pub const DONE_KEYS_SIZES: &str =
 
 pub(super) fn home() -> String {
     agent_core::session::home().display().to_string()
-}
-
-/// `$PUB` of dotfiles-repos.sh: `$DOTFILES`, else the stowed public checkout.
-fn pub_repo() -> String {
-    std::env::var("DOTFILES")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| format!("{}/.dotfiles", home()))
 }
 
 /// `$NAME` when set and not empty, else `fallback` under `$HOME` (`${NAME:-$HOME/fallback}`).
@@ -147,14 +194,6 @@ fn xdg(name: &str, fallback: &str) -> String {
         .unwrap_or_else(|| format!("{}/{fallback}", home()))
 }
 
-/// `$PLAN_STORE`, which plan-phases.sh resolves at load: else the registry's `plans` store.
-pub(super) fn plan_store() -> String {
-    std::env::var("PLAN_STORE")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| agent_core::store::path("plans").display().to_string())
-}
-
 /// The environment's `key` when it is set and not empty, else its default; "" for a key with none.
 pub fn get(key: &str) -> String {
     if let Some(v) = std::env::var(key).ok().filter(|v| !v.is_empty()) {
@@ -162,6 +201,7 @@ pub fn get(key: &str) -> String {
     }
     DEFAULTS
         .iter()
+        .chain(OWN_DEFAULTS)
         .chain(LIB_DEFAULTS)
         .find(|(k, _)| *k == key)
         .map(|(_, d)| *d)
@@ -174,9 +214,9 @@ pub fn get(key: &str) -> String {
                 "${XDG_CACHE_HOME:-$HOME/.cache}",
                 &xdg("XDG_CACHE_HOME", ".cache"),
             )
-            .replace("${PLAN_STORE:+:$PLAN_STORE}", &format!(":{}", plan_store()))
             .replace("$HOME", &home())
-            .replace("$PUB", &pub_repo())
+            .replace("$PUB", &xdg("DOTFILES", ".dotfiles"))
+            .replace("$PRIV", &xdg("DOTFILES_PRIVATE", ".dotfiles-private"))
             .replace("$BOARD_SHIP_DAYS", BOARD_SHIP_DAYS)
         })
         .unwrap_or_default()
@@ -272,6 +312,12 @@ mod tests {
                 "{key} differs from the bash entry's line"
             );
         }
+        for (key, _) in OWN_DEFAULTS {
+            assert!(
+                !text.contains(&format!("{{{key}:")) && !text.contains(&format!("\n{key}=")),
+                "{key}: a bash line sets it too"
+            );
+        }
         assert!(text.contains(&format!("\nBOARD_SHIP_DAYS={BOARD_SHIP_DAYS} ")));
         let crate_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let libs: Vec<String> = [
@@ -292,8 +338,8 @@ mod tests {
             );
         }
         let plans = &libs[3];
-        assert!(plans.contains(&format!("\nPLAN_LEDGER_DAYS={PLAN_LEDGER_DAYS}\n")));
-        assert!(plans.contains(&format!("\nPLAN_QUIET_MIN={PLAN_QUIET_MIN} ")));
+        assert!(plans.contains(&format!("\nPLAN_LEDGER_DAYS={}\n", planlinks::LEDGER_DAYS)));
+        assert!(plans.contains(&format!("\nPLAN_QUIET_MIN={} ", planlinks::QUIET_MIN)));
         assert!(text.contains(&format!("\nDONE_KEYS_SIZES={DONE_KEYS_SIZES}\n")));
     }
 

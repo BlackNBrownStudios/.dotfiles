@@ -18,7 +18,7 @@ load 'fleet_dispatch_run_holds'
   assert_not_called 'wt new'
   # The machine clear and the account under its pace, the red starts here, still not on the worker.
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
-  stub fleet-assess '[ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
+  stub fleet-assess 'exit 0'
   acct alt:ok:/home/u/.claude-personal
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
@@ -59,9 +59,9 @@ load 'fleet_dispatch_run_holds'
   assert_output --regexp 'start: store push for (fix-menu fix-sound|fix-sound fix-menu) after their starts: [0-9]+s'
   assert_output --regexp 'start: store pull on razer-laptop for (fix-menu fix-sound|fix-sound fix-menu): [0-9]+s'
   local log="$NOTES_FIXTURE/calls.log" link wtnew pull
-  link=$(grep -n "exec env 'claude-acct' 'link'" "$log" | head -1 | cut -d: -f1)
+  link=$(grep -n "exec env 'claude-acct' 'link'" "$log" | awk 'NR<=1' | cut -d: -f1)
   wtnew=$(grep -n '^wt new --host razer-laptop' "$log" | tail -1 | cut -d: -f1)
-  pull=$(grep -n '^systemd-run --user --wait --quiet --collect store-sync$' "$log" | head -1 | cut -d: -f1)
+  pull=$(grep -n '^systemd-run --user --wait --quiet --collect store-sync$' "$log" | awk 'NR<=1' | cut -d: -f1)
   [ -n "$link" ] && [ -n "$wtnew" ] && [ -n "$pull" ] || fail "no launch or pull in the calls (link=$link wt=$wtnew pull=$pull)"
   # No full sync inside either launch, one before them, and one between the launches and the worker's one pull.
   assert_equal "$(awk -v l="$link" -v w="$wtnew" 'NR > l && NR < w && /^store-sync *$/' "$log" | wc -l)" 0
@@ -109,7 +109,7 @@ load 'fleet_dispatch_run_holds'
 # at load 1.3 with 3 free slots. fleet-assess reads only this machine, so it holds only a start here.
 @test "a fleet-assess HOLD here places a light item on an open worker; with no worker open it holds the pass" {
   game_ready
-  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
+  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; exit 0'
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
   # Negative control: the worker is under its memory floor, so nothing takes the item and the HOLD stands.
   WORKER_MEM='mem 67108864 8053063 - - - 0' worker '2.0 16 1 12'
@@ -122,5 +122,5 @@ load 'fleet_dispatch_run_holds'
   assert_output --partial 'on razer-laptop'
   assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-menu"
   # Nothing started on this machine while it holds.
-  ! grep '^wt new ' "$NOTES_FIXTURE/calls.log" | grep -qv -- '--host ' || fail "a start ran on this machine under a fleet-assess HOLD"
+  [ -z "$(grep '^wt new ' "$NOTES_FIXTURE/calls.log" | grep -v -- '--host ')" ] || fail "a start ran on this machine under a fleet-assess HOLD"
 }

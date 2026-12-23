@@ -318,7 +318,7 @@ bats_require_minimum_version 1.5.0
   triage_setup
   watch drift TRIP -25200 normal
   watch load TRIP -25200 normal
-  watch spend TRIP -25200 normal
+  watch spend TRIP -25200 high   # below high, its closed row is not reopened (ar-10988)
   watch heat TRIP -25200 normal
   watch cold TRIP -25200 normal
   board_row ' ' 'check(watch): drift tripped since 2026-11-01, expected: old <!-- id:ar-91 -->'
@@ -670,23 +670,17 @@ counts_one() {
 }
 
 @test "chain: store chain-links reads a source it was not handed as ?, each KPI on its own flags" {
-  run "$SUBJECT" store chain-links --now 1800000000 --days 7 --fix 20260101 --grace 0
+  run "$SUBJECT" store chain-links --now 1800000000 --days 7 --fix 20260101
   assert_success
   assert_equal "$(grep -c '=?$' <<<"$output")" 7
   printf '[]\n' > "$SANDBOX/items.json"
-  run "$SUBJECT" store chain-links --now 1800000000 --days 7 --fix 20260101 --grace 0 --items "$SANDBOX/items.json"
+  run "$SUBJECT" store chain-links --now 1800000000 --days 7 --fix 20260101 --items "$SANDBOX/items.json"
   assert_success
   assert_line 'ownerless_running=0'
   assert_line 'cost_per_merged_item=?'
   assert_equal "$(grep -c '=?$' <<<"$output")" 6
-  run "$SUBJECT" store chain-links --now 1800000000 --days 7 --fix 20260101 --grace 0 --nope x
+  run "$SUBJECT" store chain-links --now 1800000000 --days 7 --fix 20260101 --nope x
   assert_failure 64
-}
-
-@test "chain: store chain-release prints the two release KPIs from the release rollup on stdin" {
-  run "$SUBJECT" store chain-release <<<'{}'
-  assert_success
-  assert_output $'release_overdue=0\nversion_tag_drift=0'
 }
 
 @test "chain: one count lists the queue once, but for lead-read's month of headers (ar-9440)" {

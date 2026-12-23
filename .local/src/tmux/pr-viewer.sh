@@ -19,7 +19,7 @@
 
 SELF="$(realpath "${BASH_SOURCE[0]}")"
 . "${SELF%/*}/panel-lib.sh" || exit 1
-# CI_JQ: the one reading of a PR's checks (a superseded run's red is dropped), shared with
+# pr_ci: the one reading of a PR's checks (a superseded run's red is dropped), shared with
 # fleet-sessions and agent-land.
 . "${SELF%/*}/../../lib/pr-ci.sh" || exit 1
 
@@ -52,6 +52,12 @@ read_repos() {
 }
 
 # ── Rows ─────────────────────────────────────────────────────────────────────
+# The PRs of <repo> in the JSON list <json>, each with its ci. No reading (a work machine has no
+# agent-core) costs the CI column alone: the list passes as it is, and a PR with no ci reads `?`.
+_with_ci() {
+  pr_ci list <<<"$2" || { panel_warn "could not read CI for $1"; printf '%s\n' "$2"; }
+}
+
 # One `gh` call per repo, live by design (the pr-state row): the store holds no review decision or checks.
 # The heredoc is QUOTED, so nothing from the config or from a PR
 # title is ever interpolated into python source -- the old form used an unquoted <<PYTHON
@@ -67,7 +73,7 @@ _repo_rows() {
     --json number,title,createdAt,isDraft,reviewDecision,statusCheckRollup,url \
     --limit "$PR_LIMIT" --state open 2>/dev/null)" || return 0
   [ -n "$json" ] && [ "$json" != "[]" ] || return 0
-  json="$(jq -c "$CI_JQ"' map(. + {ci: ci})' <<<"$json")" || { panel_warn "could not read CI for $repo"; return 0; }
+  json="$(_with_ci "$repo" "$json")"
 
   PR_JSON="$json" python3 - "$repo" "$PR_TITLE_WIDTH" \
     "$C_SEL" "$C_DIM" "$C_OFF" "$G_ATTN" "$G_BUSY" "$G_OK" "$G_IDLE" <<'PYTHON'
@@ -108,7 +114,7 @@ def combined(ci, rev):
 
 rows = []
 for pr in prs:
-    ci = ci_glyph(pr.get('ci') or '')
+    ci = ci_glyph(pr['ci']) if 'ci' in pr else '?'
     rev = review_glyph(pr.get('reviewDecision') or '')
     draft = f' {c_dim}[draft]{c_off}' if pr.get('isDraft') else ''
     display = '  %s #%-5s %-*s %5s  [%s CI][%s Rev]%s' % (

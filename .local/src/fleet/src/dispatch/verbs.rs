@@ -4,11 +4,13 @@
 //! computes. adopt-prs and validate (adopt.rs, validate.rs) load what their bash did from the same
 //! conf; kit and hosts are P221's (worker.rs, hosts.rs); stats
 //! and covered are P256's (stats.rs, covered.rs); serve-events is events.rs; the ladder verbs are P220's (ladder.rs,
-//! canary.rs, runend.rs, rollup_pass.rs, direct.rs).
+//! canary.rs, runend.rs, rollup_pass.rs, direct.rs); run-oomed is hostlive.rs; the trainee verbs are P225's (trainee_verbs.rs); promote is
+//! P270's (promote.rs).
 
 use super::reads;
 use crate::call::say;
 use crate::dispatch_conf::{verdicts_file, Conf, EX_CONFIG};
+use crate::dispatch_constants::{DISPATCH_SKIP_TTL_HOURS, DISPATCH_STARVED_MIN};
 use crate::front::Verb;
 use crate::json;
 use std::path::{Path, PathBuf};
@@ -27,6 +29,9 @@ pub const VERBS: &[(&str, Verb)] = &[
     // kit, which a fleet worker answers for the dispatching machine (worker), and hosts, whose
     // read of the last probe's snapshot is native and whose live read is the bash entry's.
     ("kit", crate::dispatch::worker::kit),
+    ("harness-ready", crate::dispatch::ready::harness_ready),
+    ("harness-prep", crate::dispatch::ready::harness_prep),
+    ("lane-sandbox", crate::dispatch::ready::lane_sandbox),
     ("hosts", crate::dispatch::hosts::verb),
     ("stats", crate::dispatch::stats::verb),
     ("covered", crate::dispatch::covered::verb),
@@ -37,11 +42,23 @@ pub const VERBS: &[(&str, Verb)] = &[
     ),
     ("run-log", crate::dispatch::ladder::run_log_verb),
     ("run-result", crate::dispatch::ladder::run_result_verb),
+    ("run-oomed", crate::dispatch::hostlive::run_oomed_verb),
     ("canary-close", crate::dispatch::canary::canary_close_verb),
     ("item-end", crate::dispatch::runend::item_end_verb),
     ("record-end", crate::dispatch::runend::record_end_verb),
     ("rollup", crate::dispatch::rollup_pass::rollup_verb),
     ("direct-land", crate::dispatch::direct::direct_land_verb),
+    ("promote", crate::dispatch::promote::verb),
+    ("trainee-files", crate::dispatch::trainee_gate::files_verb),
+    ("trainee-patch", crate::dispatch::trainee_verbs::patch_verb),
+    (
+        "trainee-review",
+        crate::dispatch::trainee_verbs::review_verb,
+    ),
+    (
+        "trainee-reject",
+        crate::dispatch::trainee_verbs::reject_verb,
+    ),
 ];
 
 /// The conf, or exit 78 having said why.
@@ -83,22 +100,7 @@ pub(super) fn latest(file: Option<PathBuf>) -> Result<Vec<String>, i32> {
         return Ok(Vec::new());
     };
     let tries = c.whole("DISPATCH_FIX_TRIES").map_err(refuse)? as f64;
-    let ttl = c.need("DISPATCH_SKIP_TTL_HOURS").map_err(refuse)?;
-    let hours = match ttl.as_str() {
-        "0" => 0,
-        t if t.starts_with(|d: char| ('1'..='9').contains(&d))
-            && t.bytes().all(|b| b.is_ascii_digit()) =>
-        {
-            t.parse::<i64>().unwrap_or(0)
-        }
-        t => {
-            return Err(refuse(format!(
-                "DISPATCH_SKIP_TTL_HOURS is {t:?}, a whole number of hours (0 for none) in {}",
-                c.file().display()
-            )))
-        }
-    };
-    let cut = (hours > 0).then(|| (crate::clock::now() - hours * 3600) as f64);
+    let cut = Some((crate::clock::now() - DISPATCH_SKIP_TTL_HOURS * 3600) as f64);
     super::records::latest_verdicts(&String::from_utf8_lossy(&text), tries, cut).map_err(|e| {
         say("fleet-dispatch", &e);
         1
@@ -182,26 +184,19 @@ fn item_tier(args: &[String]) -> i32 {
 }
 
 /// What holds the whole dispatch, as `stopped` says it (`json`: its object); none while it runs.
-pub fn stopped_line(json: bool) -> Result<Option<String>, i32> {
-    let min = conf()?.whole("DISPATCH_STARVED_MIN").map_err(|e| {
-        say("fleet-dispatch", &e);
-        EX_CONFIG
-    })?;
+pub fn stopped_line(json: bool) -> Option<String> {
     let held = crate::proof::held(&crate::proof::Env::from_env(), "fleet-dispatch");
-    Ok(crate::stopped_line::stopped(
+    crate::stopped_line::stopped(
         held.as_deref(),
         crate::clock::now(),
-        min,
+        DISPATCH_STARVED_MIN,
         json,
-    ))
+    )
 }
 
 fn stopped(args: &[String]) -> i32 {
     let json = args.first().is_some_and(|a| a == "--json");
-    let line = match stopped_line(json) {
-        Ok(l) => l,
-        Err(rc) => return rc,
-    };
+    let line = stopped_line(json);
     let rc = i32::from(line.is_some());
     if let Some(line) = line {
         println!("{line}");
@@ -245,26 +240,48 @@ fn stage_rows() -> Vec<String> {
     ids.into_iter()
         .filter_map(|s| {
             let res = all.iter().find(|(id, _)| id == s).map(|(_, r)| r.as_str());
-            stage_held(s, res).map(|out| format!("{s}\t{out}"))
+            stage_held(&hold_bin(), s, res, &[]).map(|out| format!("{s}\t{out}"))
         })
         .collect()
 }
 
+fn hold_bin() -> String {
+    std::env::var("STAGE_HOLD_BIN")
+        .ok()
+        .filter(|b| !b.is_empty())
+        .unwrap_or_else(|| "agent-hold".into())
+}
+
+/// STAGE's hold line while it is held, read by BIN with FLAGS (`--for <name>...`, the names a grant knows the caller by).
+pub(crate) fn stage_line(bin: &str, stage: &str, flags: &[&str]) -> Option<String> {
+    let all = arrows().unwrap_or_default();
+    let res = all.iter().find(|(id, _)| id == stage);
+    stage_held(bin, stage, res.map(|(_, r)| r.as_str()), flags)
+}
+
+/// STAGE's hold line while it is held, read by the dispatcher's own hold tool; None while free.
+pub(crate) fn held_line(stage: &str) -> Option<String> {
+    stage_line(&hold_bin(), stage, &[])
+}
+
+/// Whether the stage's hold is set, for a native step that stops while it is.
+pub(super) fn held(stage: &str) -> bool {
+    held_line(stage).is_some()
+}
+
 /// stage-hold.sh `stage_held`: the stage's hold line while it is held (a registry that names no hold for
 /// it, or an agent-hold that cannot answer, reads as held), None while it is free.
-fn stage_held(stage: &str, res: Option<&str>) -> Option<String> {
+fn stage_held(bin: &str, stage: &str, res: Option<&str>, flags: &[&str]) -> Option<String> {
     let Some(res) = res else {
         return Some(format!(
             "held: {stage} since - by stage-registry: {} names no hold for it, so its switch cannot be read",
             agent_core::stages::file().display()
         ));
     };
-    let bin = std::env::var("STAGE_HOLD_BIN")
-        .ok()
-        .filter(|b| !b.is_empty());
     let out = crate::output(
-        Command::new(bin.as_deref().unwrap_or("agent-hold"))
+        Command::new(bin)
             .args(["check", res])
+            .args(flags)
             .stdin(Stdio::null())
             .stderr(Stdio::null()),
     );
@@ -290,7 +307,7 @@ mod tests {
 
     #[test]
     fn a_stage_with_no_hold_in_the_registry_reads_as_held_with_why() {
-        let l = stage_held("registry", None).unwrap();
+        let l = stage_held(&hold_bin(), "registry", None, &[]).unwrap();
         assert!(
             l.starts_with("held: registry since - by stage-registry: "),
             "{l}"
@@ -312,11 +329,11 @@ mod tests {
             .unwrap();
         std::env::set_var("STAGE_HOLD_BIN", &bin);
         assert_eq!(
-            stage_held("s", Some("loud")).as_deref(),
+            stage_held(&hold_bin(), "s", Some("loud"), &[]).as_deref(),
             Some("held: loud since 1 by me: why")
         );
         assert_eq!(
-            stage_held("s", Some("quiet")).as_deref(),
+            stage_held(&hold_bin(), "s", Some("quiet"), &[]).as_deref(),
             Some("held: quiet since - by agent-hold: agent-hold check quiet failed, so the switch cannot be read")
         );
         std::env::remove_var("STAGE_HOLD_BIN");

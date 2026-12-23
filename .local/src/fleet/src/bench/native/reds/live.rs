@@ -108,7 +108,7 @@ fn alert_out() -> PathBuf {
 /// row's title (ar-9641).
 pub fn alerts() -> String {
     let st = state().join(format!("{}.state", set("TRIAGE_ALERT_WATCH")));
-    let Some(out) = (watch::cat(&st.display().to_string()).as_deref() == Some("TRIP"))
+    let Some(out) = (crate::text::cat(st.display().to_string()).as_deref() == Some("TRIP"))
         .then(|| std::fs::read_to_string(alert_out()).ok())
         .flatten()
     else {
@@ -203,12 +203,17 @@ pub fn conf_value(text: &str, key: &str) -> Option<String> {
         .find_map(|l| l.strip_prefix(&head).map(str::to_string))
 }
 
-/// The runner confs of LEDGER_CONF_DIR, by name.
+/// The runner confs of LEDGER_CONF_DIR, by name, as the glob `*.conf` lists them.
 pub fn confs() -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::fs::read_dir(conf::get("LEDGER_CONF_DIR"))
         .map(|d| d.filter_map(|e| e.ok().map(|e| e.path())).collect())
         .unwrap_or_default();
-    v.retain(|p| p.extension().is_some_and(|x| x == "conf"));
+    v.retain(|p| {
+        let hidden = p
+            .file_name()
+            .is_some_and(|n| n.as_encoded_bytes()[0] == b'.');
+        !hidden && p.extension().is_some_and(|x| x == "conf") && p.exists()
+    });
     v.sort();
     v
 }
@@ -216,7 +221,7 @@ pub fn confs() -> Vec<PathBuf> {
 /// The runner's name when it is scheduled, None for one fired by hand: fleet-liveness's roster. A
 /// retired runner keeps its state dir, and a conf with no SCHEDULE or AUTOSTART=yes is fired by
 /// hand, so neither can count as bad.
-fn scheduled_runner(c: &Path, text: &str) -> Option<String> {
+pub fn scheduled_runner(c: &Path, text: &str) -> Option<String> {
     let on = Ere::new(r#"^SCHEDULE=["']?[^"' ]"#);
     let auto = Ere::new(r#"^AUTOSTART=["']?yes"#);
     text.lines()
@@ -232,8 +237,9 @@ fn scheduled_runner(c: &Path, text: &str) -> Option<String> {
 /// verdict is empty when its last-outcome is unread. A singleton runner runs only on the holder of
 /// the lease its conf names, so off that holder its last-outcome is whatever it said before the
 /// lease moved (ar-6922: comms STALLED filed from an 11-19 verdict while the holder ran it WORKED).
-/// Off its lease's holder (fleet-lease tenure --lane exit 1) a runner is skipped, as in agentctl
-/// liveness; an unknown holder (exit 2) or no fleet-lease counts it, as a fault detector errs loud.
+/// Off its lease's holder (fleet-lease tenure --lane exit 1: another machine holds it, or was the
+/// last one read to) a runner is skipped, as in agentctl liveness; an unknown holder (exit 2) or no
+/// fleet-lease counts it, as a fault detector errs loud.
 /// On the holder, a verdict written before this machine's tenure began is skipped too: its next
 /// run here writes a fresh one (ar-4272: nightly-measure reopened from a 12-02 FAILED after the
 /// workstation took `fleet` back on 2026-12-05).
@@ -467,4 +473,17 @@ pub fn reds_live(now: i64, holds: &[json::Value], reds: Option<&triage::WatchRed
     }
     live.remove("");
     live.into_iter().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_runner_is_scheduled_by_its_schedule_or_autostart() {
+        let name = |text: &str| scheduled_runner(Path::new("/x/c.conf"), text);
+        assert_eq!(name("NAME=x\nSCHEDULE=\"daily\"\n").as_deref(), Some("x"));
+        assert_eq!(name("AUTOSTART=yes\n").as_deref(), Some("c"));
+        assert_eq!(name("SCHEDULE=\"\"\nNAME=x\n"), None);
+    }
 }

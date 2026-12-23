@@ -8,7 +8,7 @@ oldest_requested() { bench_read $BENCH_BOARD_CMD 2>/dev/null | bench_store oldes
 
 # chain_notes <now>: the lines under the chain table that say which rows sit behind its numbers
 chain_notes() {
-  local t=$1 d orphans behind projects rc args=() reads=(${BENCH_READ_CACHE:+--read-cache "$BENCH_READ_CACHE"} ${BENCH_QUEUE_SINCE:+--share "$BENCH_QUEUE_SINCE"})
+  local t=$1 d orphans behind rc args=() reads=(${BENCH_READ_CACHE:+--read-cache "$BENCH_READ_CACHE"} ${BENCH_QUEUE_SINCE:+--share "$BENCH_QUEUE_SINCE"})
   d=$(mktemp -d "${BENCH_READ_CACHE:-${TMPDIR:-/tmp}}/notes.XXXXXX") || return 1
   items_owned 2>/dev/null | bench_store ownerless 2>/dev/null
   if orphans=$(orphan_started_rows "$t"); then
@@ -19,9 +19,6 @@ chain_notes() {
   oldest_requested "$t" >"$d/oldest" 2>/dev/null; args+=(--oldest "$d/oldest")
   bench_store board-links --now "$t" "${reads[@]}" >"$d/links" 2>/dev/null; args+=(--links "$d/links")
   prio_defaults >"$d/prio" 2>/dev/null; args+=(--prio "$d/prio")
-  if projects=$(bench_read $BENCH_PROJECTS_CMD 2>/dev/null | bench_store keep --type array); then
-    release_kpis "$t" "$projects" >"$d/release" 2>/dev/null; args+=(--release "$d/release")
-  fi
   bench_store lead-read --now "$t" "${reads[@]}" >"$d/lead" 2>/dev/null && args+=(--lead "$d/lead")
   bench_store chain-notes --days "$CHAIN_DAYS" --lead-days "$BENCH_LEAD_DAYS" "${reads[@]}" "${args[@]}"
   rc=$?
@@ -29,48 +26,12 @@ chain_notes() {
   return $rc
 }
 
-# release_kpis <now> <projects json> -> {overdue: [{project, version, due_on, by}], drift: [{project, sheet,
-# tag}]}, the release link over `notes projects --stats --json` (stages.md, "Versions"). overdue: a project
-# with a human target (`target_on`) a day past that date with the targeted version still uncut (a cut moves
-# the `Target:` line off the sheet), by "target", whoever owns its version; else a project whose own sheet
-# counter owns its version (project_version_owner) still due a day after its cadence due date, so a
-# wave-roll pass had all day to cut it, by "cadence"; else a prod-stage app (registry `type`) its tag owns
-# still due a day after that date, by "tag": done rows waited out the prod cadence and no tag shipped them,
-# which only a release cut fixes (stages.md, "Versions"). A tag at or above the open version is shipped
-# with its roll pending, so it is not counted here. Games are left out: they ship on playtest and store
-# windows, not the prod cadence (the plan's decision, an overdue prod app). Its `.release.due` already means done rows waited
-# out the cadence. drift: a project a vX.Y.Z tag owns whose sheet is neither that tag (the roll is pending) nor
-# a next open version above it (git_version_next_ok, what wave-roll may open). A game its parent versions
-# (`version_parent`, project_version_owner `parent`) counts in neither: the parent is the one cut. A project
-# release-window cuts with no checkout on this host (project_version_owner `unread`) counts in neither: its tags cannot be read here. A profile with `automation = false` counts in neither.
-release_kpis() {
-  local today prof name ver due_on tver ton stage parent shipped owner by ver_due
-  today=$(date -d "@$1" +%F)
-  jq -r '.[] | select(.automation != false) | [.profile, .name, (.version // "-"), (if .release.due then .release.due_on // "-" else "-" end),
-      (.target_version // "-"), (.target_on // "-"), (.stage // "-"), (.version_parent // "")] | join("|")' <<<"$2" |
-  while IFS='|' read -r prof name ver due_on tver ton stage parent; do
-    shipped=$(project_release_version "$name")
-    owner=$(project_version_owner "$name" "$shipped" "$parent")
-    if [ "$ton" != - ]; then by=target ver_due=$tver due_on=$ton
-    elif [ "$owner" = sheet ]; then by=cadence ver_due=$ver
-    elif [ "$owner" = tag ] && [ "$stage" = prod ] && [ "$(project_field "$name" type)" = app ] &&
-      { ! project_release_lib || ! git_version_ge "$shipped" "$ver"; }; then by=tag ver_due=$ver
-    else by=; fi
-    [ -n "$by" ] && [ "$due_on" != - ] && [[ "$due_on" < "$today" ]] &&
-      jq -cn --arg p "$prof/$name" --arg v "$ver_due" --arg d "$due_on" --arg by "$by" '{overdue: {project: $p, version: $v, due_on: $d, by: $by}}'
-    [ "$owner" = tag ] && [[ "$shipped" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ "$ver" != "$shipped" ] &&
-      project_release_lib && ! git_version_next_ok "$shipped" "$ver" &&
-      jq -cn --arg p "$prof/$name" --arg v "$ver" --arg s "$shipped" '{drift: {project: $p, sheet: $v, tag: $s}}'
-    :   # a project that counts in neither is no failed pass, under pipefail
-  done | jq -sc '{overdue: map(.overdue // empty), drift: map(.drift // empty)}'
-}
-
 # chain_counts <now> [chain-fix-counts] -> one key=value line per KPI_CHAIN entry, ? when its source cannot be read
 # (`store chain-counts`, src/bench/native/chain_run.rs, each section on its own thread); with chain-fix-counts only the
 # lines that read FIX_SINCE: the links and reds_unfixed (chain_snapshot), a few reads and a filter, so a
 # watch with its own fix watermark counts only these. One read cache serves the queue and board reads the sections
-# share, and every queue view is cut from one listing (chain_share). The release and route sections are still
-# bash's: each is a file the op reads while bash writes it.
+# share, and every queue view is cut from one listing (chain_share). The route section is still bash's: a file the
+# op reads while bash writes it.
 chain_counts() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads chain_counts "$@"; return; }
   [ -n "${BENCH_QUEUE_SINCE:-}" ] || { chain_share "$1" chain_counts "$@"; return; }
@@ -82,7 +43,7 @@ chain_counts() {
   bench_store chain-counts "${args[@]}" --doctor "$BENCH_DOCTOR_LAST" --stock "$BENCH_STOCK_LAST" \
     --stock-max-s "$((BENCH_STOCK_MAX_AGE_H * 3600))" --headroom "$BENCH_HEADROOM" --record-tail "$BENCH_RECORD_TAIL" \
     --passes "$BENCH_PASSES" --room "$BENCH_ROOM_LOG" --intake-dir "$BENCH_INTAKE_DIR" \
-    --release <(chain_release "$t") --routes <(triage_coverage --count)
+    --routes <(triage_coverage --count)
 }
 
 # chain_ready <now> <flags> -> `store ready-unstarted` over the last dispatch pass's row-state, its room line and its
@@ -93,25 +54,13 @@ chain_ready() {
   bench_store ready-unstarted --dir "$DIR" --now "$t" --gap "$CHAIN_ORPHAN_GAP_S" --state "$d/row-state.json" --room "$BENCH_ROOM_LOG" --candidates "$d/candidates.jsonl" "$@"
 }
 
-# reap_grace -> the seconds the reap leaves a landing's two writes alone (DISPATCH_REAP_GRACE): a row must stay orphaned
-# across counts that long before board_orphan_started counts it (store chain-links), and an item must have finished that long
-# ago before merged_open_rows counts its open row, since every landing moves its item to done before it closes the row
-# (agent-land, agent-queue close-row, fleet-dispatch close_row) and a count between the two read a landing still
-# running as a lost close (ar-6521). Unset or unreadable is 0, the strict count: an over-count, never a hidden one (ar-6517).
-# This is orphan_held's reading; the chain count takes its own (src/bench/native/plan_links.rs).
-reap_grace() {
-  local g
-  g=$(dispatch_conf_value "$BENCH_DISPATCH_CONF" DISPATCH_REAP_GRACE 2>/dev/null) && [[ "$g" =~ ^[0-9]+$ ]] || g=0
-  echo "$g"
-}
-
-# orphan_held <now> --rows <json array> [flags] -> the rows seen orphaned for reap_grace or longer, one a line (`store orphan-held`:
+# orphan_held <now> --rows <json array> [flags] -> the rows seen orphaned for the dispatch reap grace or longer, one a line (`store orphan-held`:
 # the first-sighting file $DIR/chain.orphans.tsv, which --wait <s> rewrites under its own lock, so two counts at once lose no
 # sighting; --count prints their number; with no --rows it turns chain-links' lines on stdin). A file written CHAIN_ORPHAN_GAP_S or more before <now> holds none, since the counts
 # between say nothing of whether a row stayed an orphan.
 orphan_held() {
   local t=$1; shift
-  bench_store orphan-held --dir "$DIR" --now "$t" --gap "$CHAIN_ORPHAN_GAP_S" --grace "$(reap_grace)" "$@"
+  bench_store orphan-held --dir "$DIR" --now "$t" --gap "$CHAIN_ORPHAN_GAP_S" "$@"
 }
 
 # stores_behind -> nothing while every store sync is current, else the probe's first red line, one verdict per read cache (orphans.rs stores_behind)
@@ -122,7 +71,7 @@ orphan_started_json() {
   bench_store row-owners --items <(printf '%s' "$1") --gated <(plan_gated_rows "$2") --form orphan-ids <<<"$2"
 }
 
-# orphan_started_rows <now> -> "<project>:<id>" of each row board_orphan_started counts, one a line: orphaned now and first seen orphaned reap_grace or more before <now> ($DIR/chain.orphans.tsv, read only); rc 1 when the board or the queue cannot be read
+# orphan_started_rows <now> -> "<project>:<id>" of each row board_orphan_started counts, one a line: orphaned now and first seen orphaned for the dispatch reap grace or more before <now> ($DIR/chain.orphans.tsv, read only); rc 1 when the board or the queue cannot be read
 orphan_started_rows() {
   local t=$1 board items rows
   board=$(links_feed) || return 1
@@ -130,9 +79,6 @@ orphan_started_rows() {
   rows=$(orphan_started_json "$items" "$board") || return 1
   orphan_held "$t" --rows "$rows"
 }
-
-# projects_rollup -> the projects rollup (an array), nothing when it is not one
-projects_rollup() { bench_read $BENCH_PROJECTS_CMD 2>/dev/null | jq -ce 'arrays'; }
 
 # links_read <cmd...> -> the command's output slurped into one JSON array, and its status
 links_read() { bench_read "$@" 2>/dev/null | jq -sc .; }
@@ -152,13 +98,6 @@ items_owned() {
 
 # links_feed -> the board feed (.rows, open_of, done), nothing when it has no rows
 links_feed() { bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce 'select(.rows | arrays)'; }
-
-# chain_release <now> -> release_overdue and version_tag_drift
-chain_release() {
-  local projects rel
-  if projects=$(projects_rollup) && rel=$(release_kpis "$1" "$projects") && bench_store chain-release <<<"$rel"; then :
-  else printf '%s=?\n' release_overdue version_tag_drift; fi
-}
 
 # doctor_fails -> the FAIL lines of the last notes doctor run that doctor_fail counts, less the stage gate's
 # (src/fleet/src/bench/chain_local.rs); exit 1 when it cannot be read.
@@ -184,7 +123,7 @@ ingest_path() { bench_store ingest-path --read-cache "${BENCH_READ_CACHE:?ingest
 # never a list of our own. WIP and the age of what sits in a
 # step (p50, p90, oldest, minutes) come from the state files: the inbox lines (aged from the intake
 # record's first event of the same text; a line it never saw counts in WIP, not in the age), the rows
-# on the active profile's agent boards (on_board, the rows board_open counts) no active item has
+# on the active profile's agent boards (the rows board_open counts) no active item has
 # started (aged from the day they were filed), the queue items by
 # state (aged from ready, started; a held queued item has no ready, so it counts in WIP but
 # not in the age: agent-queue's one rule, and one another red holds, its outside_hold, the same), and the items finished in the last 24h. In, out and dwell
@@ -238,7 +177,7 @@ pipeline_json() {
 # pipeline_check <age|mix|held|owner|ask-hold|chain-lag> -- one line and exit 1 when the queue's flow is off: the queued
 # step's age p90 past its bound (an empty step passes), or, while the mix
 # is on, a class of service starved (agent-queue mix; off, nothing balances the classes), or a queued item a reap step would return to its board row
-# (fleet-dispatch held-rows.sh held_items, the one selection the reap and starved read, so the watch never counts a hold no
+# (the fleet crate's dispatch/heldrows.rs, the one selection the reap and starved read, so the watch never counts a hold no
 # reap step moves: an item with its own PR, one stacked after a PR, one with no row; QUEUE.md "Admission"), or an urgent or high chain whose handoff p90 over 24h is past chain_handoff_p90_max
 # (counting only handoffs whose successor started after the watch's fix watermark, FIX_SINCE, so a merged fix clears it at once; ar-9864), or an active item no session owns (ownerless, the
 # ownerless_running KPI, which reap flags), or a queued item a pending ask names as its task with no ask:<id> tag holding it
@@ -252,10 +191,7 @@ pipeline_check() {
   case "$1" in
     age) out=$(pipeline_json "$(now)" | bench_store pipeline-check --kind age) ;;
     mix) out=$($BENCH_MIX_CMD 2>/dev/null | bench_store pipeline-check --kind mix) ;;
-    held) . "$SPLIT_DIR/../fleet-dispatch/lib/held-rows.sh" # the reap's own selection, HELD_JQ held_items
-      # bounded: an hour count; an epoch second
-      out=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) && out=$(jq -rs --argjson h "$HELD_AT_NEAR_H" --argjson now "$(now)" "$HELD_JQ"'[held_items[] | "\(.slug) (\(held_why))"]
-        | if length == 0 then "" else "\(length) queued on a gate its board row can carry: \(.[:5] | join(", "))" end' <<<"$out") ;;
+    held) out=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) && out=$(bench_store held <<<"$out") ;;
     ask-hold) local asks; asks=$(bench_read $BENCH_ASKS_ALL_CMD 2>/dev/null) || { echo "unreadable: agent-ask list --all"; return 2; }
       out=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) && out=$(bench_store ask-hold --asks <(printf '%s\n' "$asks") <<<"$out") || { echo "unreadable: the active queue items"; return 2; } ;;
     owner) out=$(items_owned 2>/dev/null) && out=$(bench_store ownerless --check <<<"$out") ;;
@@ -279,7 +215,7 @@ cmd_pipeline() {
     *) say "usage: fleet-bench pipeline [--json | --check age|mix|held|owner|ask-hold|chain-lag]"; return 2 ;;
   esac
   json=$(pipeline_json "$(now)") || return 1
-  mix=$($BENCH_MIX_CMD 2>/dev/null | bench_store keep --type object) || mix=null
+  mix=$($BENCH_MIX_CMD 2>/dev/null | bench_store keep) || mix=null
   bench_store pipeline-text --mix <(printf '%s\n' "$mix") ${1:+--json} <<<"$json"
 }
 

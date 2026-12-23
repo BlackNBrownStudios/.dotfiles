@@ -95,20 +95,20 @@ hook_mode() { agent-core settings hook-mode "$@" 2> /dev/null || echo deny; }
   run "$ST" set $K 1001
   assert_failure 1
   assert_output --partial "1001 is over $K's max of 1000 (its row in $SETTINGS_REGISTRY)"
-  run "$ST" set pace.SESSION_RATE 1.5
+  run "$ST" set dispatch.MAX_LOAD 4.5
   assert_failure 1
-  assert_output --partial "over pace.SESSION_RATE's max of 1"
+  assert_output --partial "over dispatch.MAX_LOAD's max of 4"
   # negative control: the refusals left the row as it was
   [ "$(cat "$SETTINGS_OVERRIDES")" = "$(cat "$SANDBOX/before")" ]
   [ "$(cat "$SANDBOX/before")" = "$K|100|$SETTINGS_NOW||hand" ]
   # every registry key is settable, a float one to a decimal; an accepted value replaces the row
   run "$ST" set $K 1000
   assert_success
-  run "$ST" set pace.SESSION_RATE 0.09
+  run "$ST" set dispatch.MAX_LOAD 0.09
   assert_success
   run cat "$SETTINGS_OVERRIDES"
   assert_output "$K|1000|$SETTINGS_NOW||hand
-pace.SESSION_RATE|0.09|$SETTINGS_NOW||hand"
+dispatch.MAX_LOAD|0.09|$SETTINGS_NOW||hand"
 }
 
 @test "a window must end in the future, after its start, within window_max_days, and overlap no other of its key" {
@@ -185,8 +185,8 @@ pace.SESSION_RATE|0.09|$SETTINGS_NOW||hand"
   assert_equal "$(jq '.settings | length' <<<"$output")" "$(jq '.settings | length' "$SETTINGS_REGISTRY")"
   assert_equal "$(jq -c ".settings[] | select(.key == \"$K\") | [.group, .type, .value, .source, .until, .default, .min, .max]" <<<"$output")" \
     "[\"pace\",\"int\",300,\"window\",$((SETTINGS_NOW + H)),$DEFAULT,0,1000]"
-  assert_equal "$(jq -c '.settings[] | select(.key == "pace.SESSION_RATE") | [.type, .value, .source, .until]' <<<"$output")" \
-    "[\"float\",$(sed -n 's/^SESSION_RATE=//p' "$CONF"),\"default\",null]"
+  assert_equal "$(jq -c '.settings[] | select(.key == "dispatch.MAX_LOAD") | [.type, .value, .source, .until]' <<<"$output")" \
+    "[\"float\",$(sed -n 's/^DISPATCH_MAX_LOAD=//p' "$DISPATCH_CONF"),\"default\",null]"
   assert_equal "$(jq -c '[.now, .window_max_days]' <<<"$output")" "[$SETTINGS_NOW,$(jq '.window_max_days' "$SETTINGS_REGISTRY")]"
   assert_equal "$(jq -c '[.schedule[] | [.key, .value, .from, .until, .by, .state]]' <<<"$output")" \
     "[[\"$K\",100,$SETTINGS_NOW,null,\"hand\",\"shadowed\"],[\"$K\",300,$SETTINGS_NOW,$((SETTINGS_NOW + H)),\"hand\",\"in_force\"],[\"$K\",50,$((SETTINGS_NOW + 2 * H)),$((SETTINGS_NOW + 3 * H)),\"hand\",\"upcoming\"]]"
@@ -241,18 +241,18 @@ pace.SESSION_RATE|0.09|$SETTINGS_NOW||hand"
   assert_output ''
 }
 
-@test "settings set pace.WAKE_BUDGET takes a whole number up to its max, never a decimal its readers would refuse" {
-  run "$ST" set pace.WAKE_BUDGET 2.5
+@test "settings set pace.WAKE_SETTLE_MIN takes a whole number up to its max, never a decimal its readers would refuse" {
+  run "$ST" set pace.WAKE_SETTLE_MIN 2.5
   assert_failure 1
-  assert_output --partial "pace.WAKE_BUDGET takes a whole number, not '2.5'"
-  run "$ST" set pace.WAKE_BUDGET 7
+  assert_output --partial "pace.WAKE_SETTLE_MIN takes a whole number, not '2.5'"
+  run "$ST" set pace.WAKE_SETTLE_MIN 61
   assert_failure 1
-  assert_output --partial "over pace.WAKE_BUDGET's max of 6"
+  assert_output --partial "over pace.WAKE_SETTLE_MIN's max of 60"
   # negative control: the refusals wrote nothing; a whole value in range is taken
   [ ! -s "$SETTINGS_OVERRIDES" ]
-  run "$ST" set pace.WAKE_BUDGET 6
+  run "$ST" set pace.WAKE_SETTLE_MIN 6
   assert_success
-  assert_equal "$(agent-core settings get pace.WAKE_BUDGET)" 6
+  assert_equal "$(agent-core settings get pace.WAKE_SETTLE_MIN)" 6
 }
 
 @test "settings history lists each set and end of a key, oldest first, with who made it" {
@@ -344,14 +344,14 @@ pace.SESSION_RATE|0.09|$SETTINGS_NOW||hand"
   assert_success
   assert_output ''
   printf '%s\n' "pace.RESERVE_PCT|20|$((SETTINGS_NOW - 14 * D))||hand" "$K|300|$((SETTINGS_NOW - 15 * D - 60))||agent-web" \
-    "pace.ACTIVE_MIN|30|$((SETTINGS_NOW - 30 * D))|$((SETTINGS_NOW + H))|hand" > "$SETTINGS_OVERRIDES"
+    "pace.WAKE_SETTLE_MIN|30|$((SETTINGS_NOW - 30 * D))|$((SETTINGS_NOW + H))|hand" > "$SETTINGS_OVERRIDES"
   run "$ST" stale
   assert_failure 1
   # 14 days to the second is not over it; 15 is; a window of any age is not an override left standing
   assert_output --partial "$K 300: standing since"
   assert_output --partial "(15 days, over 14); settings promote $K folds it into its default, settings end $K drops it"
   refute_output --partial RESERVE_PCT
-  refute_output --partial ACTIVE_MIN
+  refute_output --partial WAKE_SETTLE_MIN
   run "$ST" --json
   assert_success
   assert_equal "$(jq .stale_days <<<"$output")" 14
@@ -416,8 +416,17 @@ pace.SESSION_RATE|0.09|$SETTINGS_NOW||hand"
 
 @test "settings why prints the comment block right above a key's conf line, says where it looked when there is none, and --json carries it" {
   export CLAUDE_ACCT_PACE_CONF="$SANDBOX/pace.conf"
-  awk '/^BURN_OVER_PCT=/ { print "# an older note, cut off by the line under it"; print "UNRELATED=1"; print "# The human, 2026-12-07 (ask abc): 400 -> 500."; print "#"; print "#   Revisit in a week." } {print}' \
-    "$CONF" > "$CLAUDE_ACCT_PACE_CONF"
+  cat > "$CLAUDE_ACCT_PACE_CONF" <<'EOF'
+PACE_SLACK_PCT=10
+RESERVE_PCT=7
+# an older note, cut off by the line under it
+UNRELATED=1
+# The human, 2026-12-07 (ask abc): 400 -> 500.
+#
+#   Revisit in a week.
+BURN_OVER_PCT=400
+WAKE_SETTLE_MIN=5
+EOF
   WHY=$'The human, 2026-12-07 (ask abc): 400 -> 500.\n\n  Revisit in a week.'
   run "$ST" why $K
   assert_success
@@ -878,10 +887,13 @@ ROWS
   for v in $SETTINGS_AGENT_ENV; do
     ! env "$v=x" "$ST" set $K 300 2>/dev/null || fail "$v=x set $K"
   done
-  # the hub's audited route is the human's: its set goes through from the same env, by agent-web
-  CLAUDECODE=1 AGENT_AUDITED=$BASHPID "$ST" set $K 300
+  # the hub's audited route is the human's: its runner drops the markers, so its set goes through, by agent-web
+  AGENT_AUDITED=$BASHPID "$ST" set $K 300
   run cat "$SETTINGS_OVERRIDES"
   assert_output "$K|300|$SETTINGS_NOW||agent-web"
+  # kblab uses the same runner and leaves its session's markers on: refused, the override as it was
+  ! AGENT_QUEUE_ITEM=x AGENT_AUDITED=$BASHPID "$ST" set $K 200 2> "$SANDBOX/err" || fail "kblab in a session set $K"
+  grep -q "(AGENT_QUEUE_ITEM=x)" "$SANDBOX/err"
   # an end is refused the same way, and the override stays
   CLAUDE_CODE_SESSION_ID=s1 run --separate-stderr "$ST" end $K
   assert_failure 1
@@ -960,7 +972,7 @@ ROWS
   run "$ST" kpi "$SANDBOX/kpi"
   assert_success
   assert_output "$(printf 'cost_per_pr_max=9\ndup_pairs_max=0\nno_such_bar_max=3')"
-  assert_equal "$(agent-core settings kpi-lines "$SANDBOX/kpi" | head -1)" cost_per_pr_max=9
+  assert_equal "$(agent-core settings kpi-lines "$SANDBOX/kpi" | awk 'NR<=1')" cost_per_pr_max=9
   # an override that is not of its type stops the read, naming the row
   printf 'kpi.cost_per_pr_max|banana|0||t\n' > "$SETTINGS_OVERRIDES"
   run --separate-stderr "$ST" kpi "$SANDBOX/kpi"

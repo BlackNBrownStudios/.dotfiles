@@ -26,7 +26,6 @@
 #   agentctl-run --agent dispatch-judge --schema <file> -p "<rows>"   # this call's reply shape over the conf's SCHEMA
 #   agentctl-run --agent inbox-triage --role observe --context full -p "<line>"   # this call's context (lean|full) over the conf's CALL_CONTEXT
 #   agentctl-run --agent inbox-plan --rendered-prompt <file> -p "<filled template>"   # one of the conf's PROMPT files, filled by the caller: recorded, not prepended
-#   agentctl-run --agent dream --call-model <id> -p "<input>" # this call's model over the conf's MODEL (dream's trial arm)
 #   agentctl-run --explain build            # print the resolved invocation, run nothing
 #
 # Roles:    ~/.config/agentctl/roles/<role>.role   (override: $AGENTCTL_ROLES)
@@ -43,7 +42,6 @@ SELF_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 . "$SELF_DIR/../../lib/prompt-render.sh"
 . "$SELF_DIR/lib/calls.sh"
 . "$SELF_DIR/lib/budget.sh"
-. "$SELF_DIR/lib/sandbox.sh"
 . "$SELF_DIR/lib/harness.sh"
 
 role="${ROLE:-${AGENTCTL_ROLE:-}}"
@@ -52,7 +50,7 @@ role="${ROLE:-${AGENTCTL_ROLE:-}}"
 AGENTCTL_MODEL="${AGENTCTL_MODEL:-${MODEL:-}}"
 harness="${HARNESS:-${AGENTCTL_HARNESS:-claude}}"
 args=()
-agent="" cli_role="" cli_route="" cli_class="" cli_harness="" cli_schema="" cli_context="" cli_rendered="" cli_model=""
+agent="" cli_role="" cli_route="" cli_class="" cli_harness="" cli_schema="" cli_context="" cli_rendered=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -63,7 +61,6 @@ while [ $# -gt 0 ]; do
     --harness) cli_harness="${2:?--harness needs a value}"; harness="$cli_harness"; shift 2 ;;
     --schema)  cli_schema="${2:?--schema needs a value}"; shift 2 ;;
     --rendered-prompt) cli_rendered="${2:?--rendered-prompt needs a file}"; shift 2 ;;
-    --call-model) cli_model="${2:?--call-model needs a value}"; shift 2 ;;
     --context) cli_context="${2:?--context needs a value}"; shift 2
                case "$cli_context" in lean|full) ;; *) role_die "--context '$cli_context' is not lean or full" ;; esac ;;
     --explain) AGENTCTL_EXPLAIN=1; [ -n "${2:-}" ] && [ "${2:0:1}" != "-" ] && { cli_role="$2"; shift; }; shift ;;
@@ -112,7 +109,6 @@ if [ -n "$agent" ]; then
   fi
 fi
 [ -z "$cli_rendered" ] || [ -n "$agent" ] || role_die "--rendered-prompt needs --agent: the file must be one of its conf's PROMPT files"
-[ -n "$cli_model" ] && AGENTCTL_MODEL="$cli_model"
 [ -n "$cli_role" ]  && role="$cli_role"
 [ -n "$cli_route" ] && AGENTCTL_ROUTE="$cli_route"
 [ -n "$cli_class" ] && AGENTCTL_DATA_CLASS="$cli_class"
@@ -163,9 +159,23 @@ AGENTCTL_ROUTE="$_declared_route"
 AGENTCTL_DATA_CLASS="$_declared_class"
 
 role_load "$role"
-# The lane sandbox (lib/sandbox.sh) fails closed the same way: a named profile that cannot
-# be read refuses here, before any harness is sourced.
-sandbox_load
+# The lane sandbox fails closed the same way: a named profile that cannot be read refuses here,
+# before any harness is sourced.
+# _sandbox load|refuse <why> - `agent-core sandbox` for this lane; a refusal exits 78.
+# A role file is sourced, so it sets these two unexported: they are passed by name (as lib/calls.sh
+# does). Without that the child reads no profile and the lane starts unsandboxed.
+_sandbox() {
+  SANDBOX_PROFILE="${SANDBOX_PROFILE-}" GH_TOKEN_FILE="${GH_TOKEN_FILE-}" \
+    agent-core sandbox "$@" --name "$(calls_name)" --role "${ROLE_NAME:-}" --harness "$harness"
+}
+SANDBOX_FILE=""
+[ -z "${SANDBOX_PROFILE:-}${GH_TOKEN_FILE:-}" ] || SANDBOX_FILE="$(_sandbox load)" || exit $?
+# GH_TOKEN_FILE: the lane's own repo-scoped token. A sandboxed lane cannot read gh's login and
+# must not inherit a broad token either, so without its own file it gets none.
+if [ -n "${GH_TOKEN_FILE:-}" ]; then
+  GH_TOKEN="$(tr -d '[:space:]' < "$GH_TOKEN_FILE")"; export GH_TOKEN
+  unset GITHUB_TOKEN GH_TOKEN_FILE
+elif [ -n "$SANDBOX_FILE" ]; then unset GH_TOKEN GITHUB_TOKEN; fi
 
 # ROUTE, then the interlock, BEFORE the harness file is even sourced -- so
 # "the harness was never invoked on a refused pair" is structurally true rather
@@ -194,7 +204,7 @@ fi
 # The lane sandbox is a contract too, checked in the same place: a harness enforces a profile
 # only by defining harness_sandbox, and one that does not, or cannot hold this profile, refuses.
 if [ -n "$SANDBOX_FILE" ] && ! { declare -F harness_sandbox >/dev/null && harness_sandbox; }; then
-  sandbox_refuse "harness '$harness' cannot enforce lane sandbox '$SANDBOX_PROFILE'${SANDBOX_WHY:+: $SANDBOX_WHY}. Refusing to run unsandboxed."
+  _sandbox refuse "harness '$harness' cannot enforce lane sandbox '$SANDBOX_PROFILE'${SANDBOX_WHY:+: $SANDBOX_WHY}. Refusing to run unsandboxed." || exit $?
 fi
 
 # Contract rule 4. Same shape as rule 3 above and deliberately in the same place:

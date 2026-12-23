@@ -8,6 +8,7 @@
 
 use super::routes::{is_space, lines_of, listed, tab_read, watch_key, Ctx};
 use super::watch::{self, Sed};
+use crate::board_keys::BOARD_KEY_ERE;
 use crate::clock::c_space;
 use crate::ere::Ere;
 use crate::triage_files::fresh;
@@ -453,8 +454,8 @@ fn cut(s: &str, n: usize) -> &str {
 /// log_lines' read of one proof state dir: each run of runs.jsonl finished at or after `since` with
 /// a numeric err range (`err[1] >= err[0]`), oldest first, whose `<name>.stderr.log` is readable and
 /// still holds the range, as `<name> TAB <err start>`; then for each line of that byte range the
-/// case-folded `err_re` matches (`grep -aiE`) and the case-folded `info_re` does not (an
-/// error-looking line that is info, never a row; empty: none is), tabs and CRs dropped, `<name> TAB
+/// case-folded `err_re` matches (`grep -aiE`) outside a board row's key ([`Errs::keeps`]) and the
+/// case-folded `info_re` does not (an error-looking line that is info, never a row; empty: none is), tabs and CRs dropped, `<name> TAB
 /// <err start> TAB <log_norm> TAB <line>`. A ledger jq could not read gives nothing, as the pipe it
 /// fed read none.
 pub fn log_lines(sd: &Path, since: i64, err_re: &str, info_re: &str) -> Result<Vec<u8>, String> {
@@ -462,6 +463,7 @@ pub fn log_lines(sd: &Path, since: i64, err_re: &str, info_re: &str) -> Result<V
     let b = std::fs::read(&ledger).map_err(|e| format!("{}: {e}", ledger.display()))?;
     let errs = Errs {
         re: Ere::icase(err_re),
+        key: Ere::new(BOARD_KEY_ERE.trim_start_matches('^')),
         info: (!info_re.is_empty()).then(|| Ere::icase(info_re)),
         norm: Sed::log_norm(),
     };
@@ -539,13 +541,18 @@ fn log_runs(ledger: &str, since: i64) -> Vec<(String, String, String)> {
 /// line (`info`), and its log_norm.
 struct Errs {
     re: Ere,
+    key: Ere,
     info: Option<Ere>,
     norm: Sed,
 }
 
 impl Errs {
+    /// A red's key names the red and says nothing of how the line went: `check(alert):
+    /// HomelabCronJobFailed x firing: sent to the outbox` filed a red about its own red (ar-11433).
     fn keeps(&self, line: &str) -> bool {
-        self.re.is_match(line) && !self.info.as_ref().is_some_and(|i| i.is_match(line))
+        self.re.is_match(line)
+            && self.re.is_match(&self.key.replace(line, "KEY", true))
+            && !self.info.as_ref().is_some_and(|i| i.is_match(line))
     }
 }
 
@@ -604,7 +611,7 @@ impl WatchReds {
     }
 
     fn state_file(&self, n: &str, ext: &str) -> Option<String> {
-        watch::cat(&format!("{}/{n}.{ext}", self.ctx.state))
+        crate::text::cat(format!("{}/{n}.{ext}", self.ctx.state))
     }
 
     /// watch_rank: a watch level is its own scale on the priority words: the level's rank, low's
@@ -780,7 +787,7 @@ impl WatchReds {
     pub fn keys(&self, state: &str) -> String {
         let mut out = String::new();
         for (path, n) in listed(&self.ctx.state, ".state") {
-            if watch::cat(&path).as_deref() != Some(state)
+            if crate::text::cat(&path).as_deref() != Some(state)
                 || watch::paused(&self.ctx.watches, &n)
                 || self.off(&n)
             {
@@ -1232,6 +1239,35 @@ mod tests {
             format!("fix(logs): d error {sig}:\tfix(logs): d error {sig}: {first}\t#low\n"),
             "one signature for both slugs; the start count, the echoed fleet-bench row and git's reset line file nothing"
         );
+    }
+
+    /// ar-11433: 2768cdf9 was "sent to the outbox" about a red whose alert is named ...Failed.
+    #[test]
+    fn an_error_word_in_a_board_key_alone_is_no_error() {
+        let s = Scratch::new("triage-log-keys");
+        let failed = "fleet-dispatch: triage: board write failed for check(alert): HomelabCronJobFailed convergence-check firing\n";
+        let log = [
+            "fleet-dispatch: triage: check(alert): HomelabCronJobFailed convergence-check firing: sent to the outbox\n",
+            "fleet-dispatch: triage: check(watch): gateway-errors tripped since 2026-12-20: already filed\n",
+            "fleet-dispatch: could not queue fix(logs): alpha error 1a2b3c4d: waits on after gm-1 (open)\n",
+            failed,
+        ]
+        .concat();
+        write(&s.0.join("d.stderr.log"), &log);
+        write(
+            &s.0.join("runs.jsonl"),
+            &format!(
+                "{{\"name\":\"d\",\"finished\":200,\"err\":[0,{}]}}\n",
+                log.len()
+            ),
+        );
+        let out = log_lines(&s.0, 100, "error|fatal|traceback|failed", "").unwrap();
+        let out = String::from_utf8(out).unwrap();
+        let kept: Vec<&str> = out
+            .lines()
+            .filter_map(|l| l.splitn(4, '\t').nth(3))
+            .collect();
+        assert_eq!(kept, [failed.trim_end()]);
     }
 
     fn reds(s: &Scratch) -> WatchReds {

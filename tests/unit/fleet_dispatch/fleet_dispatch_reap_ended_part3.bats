@@ -279,15 +279,6 @@ load 'fleet_dispatch_reap_ended'
   assert_output --partial 'requeued queue item fix-crash (its host state is lost to a reboot)'
 }
 
-
-# kernel_oom <task> <item unit> -- the kernel log's record of its kill of <task> in that item's agent scope.
-kernel_oom() {
-  local scope="agent-game-$2-4242.scope"
-  printf 'oom-kill:constraint=CONSTRAINT_MEMCG,nodemask=(null),cpuset=%s,mems_allowed=0,oom_memcg=/user.slice,task_memcg=/user.slice/user-1000.slice/user@1000.service/app.slice/%s,task=%s,pid=7,uid=1000\n' \
-    "$scope" "$scope" "$1" >> "$NOTES_FIXTURE/kernel.journal"
-}
-
-
 # ar-11284: an agent scope is OOMPolicy=continue, so a kernel kill of claude leaves it running: its unit logs only this
 # line, and the kernel log names the process.
 @test "reap re-queues the item whose agent scope the kernel OOM-killed in, the scope left running" {
@@ -384,47 +375,20 @@ kernel_oom() {
   [ -n "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md 2>/dev/null)" ] || fail "the gone run did not settle: $output"
 }
 
-# trainee_tail -- fix-crash is a trainee's run: run it, killed, on the pane line a sandboxed start composes for it
-# (sandbox_wrap, gateway_replay), on this machine, in a linked worktree (w) that holds the half diff it left.
-trainee_tail() {
-  local m="$SANDBOX/main" cmd tail
-  agent-queue set fix-crash trainee=paid:glm >/dev/null
-  git init -q "$m" && git -C "$m" -c user.name=t -c user.email=t@t commit -qm base --allow-empty
-  w="$SANDBOX/wt" && git -C "$m" worktree add -q "$w" 2>/dev/null
-  printf 'half\n' > "$w/menu.md"
-  echo '{"harnesses":{"paid":{"timeout_min":1}}}' > "$SANDBOX/tail-harnesses.json"
-  cmd="sh -c 'exit 137'"
-  HARNESSES="$SANDBOX/tail-harnesses.json" sandbox_wrap paid "$(agent-queue show fix-crash --json)" ses_tail '' '' glm
-  run bash -c "cd $(printf %q "$w") && bash -c $(printf %q "$(gateway_replay "$cmd" "$tail" '' '' fix-crash true "$SANDBOX/srt.json")")"
-}
-
-# ar-11292: the tail is outside the run's agent scope, so it outlived the OOM kill and judged the half run before reap.
-# This machine's item (no host:) with its replay open after the tail: reap reads that run by the replay (ar-11284).
-@test "a trainee run an OOM kill ended is not judged by its tail: no patch, redo or review, and reap requeues it with oom:" {
+# ar-11292: a trainee's OOM-killed run is left running by its own tail (run-oomed; the pane half is in
+# fleet_dispatch_start_harness.bats), its replay open on this machine: reap reads that run by the replay.
+@test "reap re-queues the lease holder's OOM-killed trainee run whose replay is open, with oom: and no review" {
   gone_local_item
   sed -i 's/^agent: claude/agent: paid/' "$(qitem running fix-crash)"
+  agent-queue set fix-crash trainee=paid:glm >/dev/null
   mkdir -p "$FLEET_DISPATCH_DIR/replay"
   printf 'lab\tgame-agent-1\t\n' > "$FLEET_DISPATCH_DIR/replay/fix-crash@game-agent-1"
   printf 'game-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
   echo fix-crash > "$NOTES_FIXTURE/tmux.option.game-agent-1.@headless"
   kernel_oom opencode 'fix\x2dcrash'
-  trainee_tail
-  assert_success
-  assert_output --partial "run-oomed: an OOM kill ended fix-crash's run"
-  refute_output --partial 'trainee-re'
-  [ ! -e "$TRAINEE_DIR/fix-crash.patch" ] || fail "the half diff was saved for review"
-  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" running
-  assert_equal "$(cat "$w/menu.md")" half   # left for reap's wt archive
   run cmd_reap
   assert_success
   assert_output --partial 'requeued queue item fix-crash (oom-killed on state)'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .oom] | join("|")')" 'queued|state'
   [ -z "$(agent-queue show review-fix-crash --json 2>/dev/null)" ] || fail "a review item for an OOM-killed run"
-}
-
-@test "negative control: a trainee run that ended with no OOM kill is judged by its tail as before" {
-  gone_local_item
-  trainee_tail
-  assert_output --partial 'trainee-reject: fix-crash'   # this sandbox names no reviewer, so the review sends it back
-  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
 }

@@ -1,6 +1,6 @@
 //! `fleet-dispatch validate <slug> --pr <owner>/<repo>#<N> --head <sha> --why <text> [--forgejo
 //! <host/owner/repo>] [--partial]`, native: agent-land's hand-off of a landing that needs a second
-//! agent (validate_gate: critical, gate-change or a tier-3 sample). It files `validate_slug`'s
+//! agent (validate gate: critical, gate-change or a tier-3 sample). It files `validate_slug`'s
 //! item, a second agent's review of that head, whose session posts its verdict as the `review`
 //! commit status by agent-land --verdict, which lands the PR on a pass. The item is `after:` the
 //! author item and records that PR (--pr, its review_pr:), so while the PR is open its worktree is
@@ -19,14 +19,14 @@
 //! `validate_slug` is pr-slug.sh's validate_item_slug, which agent-land's bash still names the item
 //! by: tests/unit/pr_slug.bats and the tests here pin the same names, so the two cannot drift.
 
-use super::sys::{item_state, last_line, logline, queue, queue_ran, show, split_ref, TOOL};
+use super::sys::{call_ran, last_line, logline, queue, show, split_ref, TOOL};
 use crate::call::say;
 use crate::dispatch::op::{item, text_out, Ops};
 use crate::dispatch::{key_text, shell_text};
 use crate::json::Value;
 
 /// The bash verb's refusal of a call it cannot read: a shell's usage exit.
-const EX_ARGS: i32 = 2; // mechanism: cmd_validate's `return 2`, which agent-land's validate_gate reads
+const EX_ARGS: i32 = 2; // mechanism: cmd_validate's `return 2`, which agent-land's validate gate reads
 
 /// validate's arguments.
 #[derive(Default)]
@@ -97,7 +97,9 @@ fn file(a: &Ask) -> i32 {
         return 1;
     };
     let vslug = validate_slug(&a.slug, &a.head);
-    if crate::queue::store::ACTIVE.contains(&item_state(&vslug).as_str()) {
+    let prior = show(&vslug);
+    let was = |k| prior.as_ref().map(|p| key_text(p, k)).unwrap_or_default();
+    if crate::queue::store::ACTIVE.contains(&was("state").as_str()) {
         say(TOOL, &format!("validate: {vslug} is filed already"));
         return 0;
     }
@@ -108,7 +110,7 @@ fn file(a: &Ask) -> i32 {
         a.slug,
         a.pr.rsplit_once('/').map_or(a.pr.as_str(), |(_, r)| r)
     );
-    let words = [
+    let mut words = vec![
         "add",
         "--project",
         &project,
@@ -127,8 +129,11 @@ fn file(a: &Ask) -> i32 {
         "--title",
         &title,
     ];
+    // A review that ruled is asked for again only once its fail stopped holding (the validate
+    // gate's `ruled`): on an unchanged head that is new work under a finished slug.
+    words.extend((was("verdict") == "fail").then_some("--repeat"));
     let add = queue(&words).stdin(&task).env("AGENT_QUEUE_START", "0");
-    let r = queue_ran(add);
+    let r = call_ran(add);
     if !r.ok() {
         let why = last_line(&r);
         say(TOOL, &format!("validate: could not queue {vslug}: {why}"));
@@ -224,7 +229,7 @@ pub fn brief(a: &Ask, vslug: &str, land: &str) -> String {
         "This is agent-queue item {vslug}: a review by a second agent of PR {pr}, the work of queue item {slug}, before it lands. It needs one ({why}), so agent-land merges it only on your pass, posted as the `review` commit status on its head. You did not write it: review it as a stranger, and do not fix it yourself; the author makes any fix.\n\n\
          {}\n\
          3. Pass only when the diff does what its item asks, correctly, with no finding left unanswered; else fail.\n\
-         4. From this worktree, run `agent-land {n} --repo {repo} --item {slug}{land}{part} --verdict <pass|fail> --note \"<what you checked, or the findings, on one line>\"`. It posts your verdict as the `review` status on the head (the only way to post it); on a pass it then merges the PR and closes {slug}, on a fail it leaves the PR open and sends {slug} back to the queue with your note.\n\
+         4. From this worktree, run `agent-land {n} --repo {repo} --item {slug}{land}{part} --verdict <pass|fail> --note \"<what you checked, or the findings, on one line>\"`. It posts your verdict as the `review` status on the head (the only way to post it); on a pass it then merges the PR and closes {slug}, on a fail it leaves the PR open and sends {slug} back to the queue with your note. Add `--body-only` to a fail when every finding is in the PR body's text and none is in the diff: the author then clears it by editing the body, with no new head.\n\
          5. Run `agent-queue move {vslug} done --status ok --why \"review verdict posted on PR {pr}, no PR of its own\"`, then wind down.\n",
         read_steps(a)
     )
@@ -369,5 +374,6 @@ mod tests {
             b.contains("--item ar-1 --plan p --phase 'x' --verdict"),
             "{b}"
         );
+        assert!(b.contains("Add `--body-only` to a fail"), "{b}");
     }
 }

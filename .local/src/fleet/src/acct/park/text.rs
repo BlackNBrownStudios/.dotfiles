@@ -355,6 +355,16 @@ pub struct Resume<'a> {
     pub launch_env: &'a str,
 }
 
+/// The env prefix for an account's config dir. Main (empty) unsets it: a pane gets the tmux server's
+/// environment, which may carry an alt account.
+pub fn account_env(dir: &str) -> String {
+    if dir.is_empty() {
+        "env -u CLAUDE_CONFIG_DIR ".into()
+    } else {
+        format!("CLAUDE_CONFIG_DIR={} ", shell_quote(dir))
+    }
+}
+
 /// The command that resumes the session on that account: run as the pane's process when direct,
 /// typed into the pane's shell (after a cd) when not.
 pub fn resume_cmd(r: &Resume) -> String {
@@ -362,11 +372,7 @@ pub fn resume_cmd(r: &Resume) -> String {
     if r.direct {
         c = format!("{}{c}", r.launch_env);
     }
-    c = if r.to.is_empty() {
-        format!("env -u CLAUDE_CONFIG_DIR {c}")
-    } else {
-        format!("CLAUDE_CONFIG_DIR={} {c}", shell_quote(r.to))
-    };
+    c = format!("{}{c}", account_env(r.to));
     if !r.direct {
         c = format!("cd {} && {c}", shell_quote(r.cwd));
     }

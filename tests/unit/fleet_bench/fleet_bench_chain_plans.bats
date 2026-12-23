@@ -99,7 +99,7 @@ bats_require_minimum_version 1.5.0
 # 2026-12-08: reconcile_plans lost its switch and day cap, so nothing it holds on purpose is left out (merry-wondering-gizmo P9).
 @test "chain: plans_unqueued counts a plan approved before the cutover too, and the table names it as the human's pick" {
   chain_fixture
-  export PLAN_LEDGER="$SANDBOX/approved.jsonl" FLEET_DISPATCH_DIR="$SANDBOX/dispatch" BENCH_DISPATCH_CONF="$SANDBOX/fleet-dispatch.conf"
+  export PLAN_LEDGER="$SANDBOX/approved.jsonl" FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
   export PLAN_CUTOVER_EPOCH=$(( $(date +%s) - 3600 ))
   printf '%s\n' plans_unqueued_max=0 >> "$KPI_THRESHOLDS"
   printf '## Phases\n\n- [x] one\n- [ ] two\n' > "$SANDBOX/old.md"
@@ -108,8 +108,7 @@ bats_require_minimum_version 1.5.0
   jq -nc --arg p "$SANDBOX/new.md" --argjson e "$(date +%s)" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/agent-queue"
   chmod +x "$SANDBOX/bin/agent-queue"
-  # what the retired switch and day cap left on disk holds nothing now: an off conf line and today's plans-held record
-  printf 'DISPATCH_PLAN_RECONCILE=0\n' > "$BENCH_DISPATCH_CONF"
+  # The retired day cap's plans-held record holds nothing now.
   mkdir -p "$FLEET_DISPATCH_DIR"
   printf '%s\t%s\tday\n%s\t%s\tbig\n' "$SANDBOX/old.md" "$(date +%F)" "$SANDBOX/new.md" "$(date +%F)" > "$FLEET_DISPATCH_DIR/plans-held"
   run "$SUBJECT" chain --check --kpi plans_unqueued
@@ -190,16 +189,17 @@ loose_fixture() {
   assert_success
 }
 
-@test "chain: plan_rows_loose counts no row of the epic of a one-change plan with Results, and counts it before (plan_open)" {
+@test "chain: plan_rows_loose counts no row of the epic of a plan with no Phases section, which no phase can be added to (ar-11056)" {
   loose_fixture
   printf '# Plan\n\nepic: ar-9\n\nOne change.\n' > "$SANDBOX/done.md"
   run "$SUBJECT" chain --check --kpi plan_rows_loose
-  # NEGATIVE CONTROL: no checklist and no Results yet is live work, so its epic's rows are loose
-  assert_failure 1
-  printf '\n## Results\n\nLanded.\n' >> "$SANDBOX/done.md"
+  assert_success
+  # NEGATIVE CONTROL: the same plan with a checklist and an open phase can take the row, so it is loose
+  printf '\n## Phases\n\n- [ ] P1 one\n- [x] P2 close out ar-92 (takes ar-92)\n' >> "$SANDBOX/done.md"
   rm -f "$FLEET_BENCH_DIR"/chain.*.counts
   run "$SUBJECT" chain --check --kpi plan_rows_loose
-  assert_success
+  assert_failure 1
+  assert_output 'plan_rows_loose 1 (max 0)'
 }
 
 @test "chain: plan_rows_loose counts no row of a standing epic a plan names, only the rows its items filed" {

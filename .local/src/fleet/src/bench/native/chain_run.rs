@@ -2,8 +2,8 @@
 //!
 //! - `chain-counts --now T ...`: one `key=value` line per KPI_CHAIN entry, `?` when its source cannot
 //!   be read, in the order chain.sh printed them. The link, board, lead time and pipeline sections
-//!   read here, as do the plan counts (plan_links.rs); the release and route sections are still bash's
-//!   and come in as files (`--release`, `--routes`, read on threads of their own while bash writes them).
+//!   read here, as do the plan counts (plan_links.rs) and the release link (release.rs); the route section
+//!   is still bash's and comes in as a file (`--routes`, read on a thread of its own while bash writes it).
 //! - `chain-fix-counts --now T ...`: only the lines that read the fix watermark (`--fix-since`): the
 //!   links and reds_unfixed (chain_snapshot).
 //! - `board-links --now T`: the rows behind the board chain KPIs ([`super::board_links`]).
@@ -48,7 +48,6 @@ pub(super) fn op(c: &Call) -> Option<i32> {
             c,
             t: crate::call::whole(c, "--now")?,
             cache: &cache,
-            grace: super::plan_links::reap_grace().to_string(),
         };
         let (rc, out) = match c.op.as_str() {
             "chain-counts" => (0, counts(&r, false)),
@@ -73,8 +72,6 @@ struct Run<'a> {
     c: &'a Call,
     t: i64,
     cache: &'a Cache,
-    /// DISPATCH_REAP_GRACE, which both link reads wait out.
-    grace: String,
 }
 
 impl Run<'_> {
@@ -158,7 +155,7 @@ fn counts(r: &Run, fix_only: bool) -> String {
     if !fix_only {
         sections.extend([
             sec("epics", || epics(r)),
-            sec("rel", || bash_file(r, "--release")),
+            sec("rel", || super::release::count_lines(r.t, r.cache)),
             sec("request", || request_line(&lead(r).1)),
             sec("board", || board(r)),
             sec("local", || local(r)),
@@ -264,19 +261,10 @@ fn items_owned(r: &Run) -> Option<String> {
     Some(Value::Arr(rows).to_json() + "\n")
 }
 
-/// The projects rollup, none when it is not an array.
+/// The projects rollup as text, one array a line, none when it cannot be read.
 fn projects(r: &Run) -> Option<String> {
-    let (rc, out) = r.read("BENCH_PROJECTS_CMD", &[]);
-    if rc != 0 {
-        return None;
-    }
-    let kept: String = json::slurp(&out, "the projects")
-        .ok()?
-        .iter()
-        .filter(|v| matches!(v, Value::Arr(_)))
-        .map(|v| v.to_json() + "\n")
-        .collect();
-    (!kept.is_empty()).then_some(kept)
+    let kept = super::reads::projects(r.cache)?;
+    Some(kept.iter().map(|v| v.to_json() + "\n").collect())
 }
 
 /// The claimed merges of the CI record (core.sh ci_claimed) in one array.
@@ -292,7 +280,7 @@ fn ci_claimed(ci: &Path) -> Option<String> {
 
 /// The link KPIs read from the queue, the board, the projects and the CI rows, each source into a
 /// file, counted by `store chain-links`; board_orphan_started's rows become the count of those seen
-/// orphaned for reap_grace or longer (`store orphan-held`). Nothing when a source read cannot be
+/// orphaned for the dispatch reap grace or longer (`store orphan-held`). Nothing when a source read cannot be
 /// answered.
 fn links(r: &Run) -> Option<String> {
     let (t, days) = (r.t, r.days());
@@ -306,8 +294,6 @@ fn links(r: &Run) -> Option<String> {
         &days.to_string(),
         "--fix",
         &r.flag("--fix-since"),
-        "--grace",
-        &r.grace,
     ]);
     args.extend(src.args());
     if let Some(f) = &reopens {
@@ -405,8 +391,6 @@ fn landed_epics(r: &Run, board: &Temp, projects: &str) -> Option<Temp> {
 fn held(r: &Run, links: &str) -> String {
     let mut held = r.gap_args("orphan-held");
     held.extend(strs(&[
-        "--grace",
-        &r.grace,
         "--wait",
         &r.flag("--lock-wait"),
         "--sync-probe",
@@ -421,7 +405,7 @@ fn held(r: &Run, links: &str) -> String {
 fn gated(feed: &str, gated_re: &str) -> String {
     json::values(feed)
         .iter()
-        .flat_map(|f| crate::sessions::plan_items::gated_rows(f, gated_re))
+        .flat_map(|f| crate::links_rules::gated_rows(f, gated_re))
         .map(|v| v.to_json() + "\n")
         .collect()
 }
@@ -678,7 +662,7 @@ fn fresh(f: &Path) -> bool {
 }
 
 /// core.sh bench_profile: BENCH_PROFILE, else the `profile` notes config names.
-fn profile() -> String {
+pub(super) fn profile() -> String {
     if let Some(p) = std::env::var("BENCH_PROFILE")
         .ok()
         .filter(|p| !p.is_empty())

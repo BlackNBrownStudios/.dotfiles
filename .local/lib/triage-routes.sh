@@ -10,6 +10,9 @@
 # cause (\037 between them), rewritten every pass; fleet-bench counts it (reds_spent) and fleet-dispatch names the ask a
 # spent row waits on (suggest.rs). Both read it as unknown past TRIAGE_SPENT_STALE_MIN.
 : "${TRIAGE_SPENT_FILE:=${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-spent}"
+# TRIAGE_REDS_FILE: every key the last finished pass read red, key TAB priority, rewritten
+# with TRIAGE_SPENT_FILE and stale with it; the reds_unfixed KPI leaves out a red no pass has seen yet (ar-11103).
+: "${TRIAGE_REDS_FILE:=${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-reds}"
 : "${TRIAGE_SPENT_STALE_MIN:=60}"   # mechanism: four fleet-dispatch passes (*:12/15) with no triage rewrite mean triage stopped, so the file is no evidence
 
 # triage_queues <key> <route>: the row is queued as a red item. An agent route is; so is a tripped

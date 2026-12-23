@@ -318,6 +318,42 @@ trainee_start_ready() {
   assert_equal "$(cat "$pane/log")" "$(printf '%s\n' 'timeout 180m' 'fleet-dispatch trainee-review t-one' 'fleet-dispatch run-result t-one')"
 }
 
+# trainee_killed -- start t-one and run its pane line as a shell does, in a linked worktree (w) that holds the half
+# diff a run killed with 137 left, with the real fleet-dispatch as the tail.
+trainee_killed() {
+  local line m="$SANDBOX/main" pane="$SANDBOX/pane"
+  trainee_start_ready
+  "$REPO_ROOT/.local/bin/fleet-dispatch" start --item t-one --harness paid --model glm >/dev/null || fail "t-one did not start"
+  line=$(grep -m1 'opencode run' "$NOTES_FIXTURE/calls.log") || fail "no run was launched"
+  git init -q "$m" && git -C "$m" -c user.name=t -c user.email=t@t commit -qm base --allow-empty
+  w="$SANDBOX/wt" && git -C "$m" worktree add -q "$w" 2>/dev/null
+  printf 'half\n' > "$w/menu.md"
+  mkdir -p "$pane"
+  printf '#!/usr/bin/env bash\nexit 137\n' > "$pane/timeout"
+  printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$REPO_ROOT/.local/bin/fleet-dispatch" > "$pane/fleet-dispatch"
+  chmod +x "$pane"/*
+  run env PATH="$pane:$PATH" bash -c "cd $(printf %q "$w") && ${line#* :: }"
+}
+
+# ar-11292: the tail is outside the run's agent scope, so it outlived the OOM kill and judged the half run before reap.
+@test "a trainee run an OOM kill ended is not judged by its tail: no patch, redo or review, the item left running for reap" {
+  kernel_oom opencode 't\x2done'
+  trainee_killed
+  assert_output --partial "run-oomed: an OOM kill ended t-one's run"
+  refute_output --partial 'trainee-re'
+  [ ! -e "$HOME/.local/state/agentctl/dispatch/trainee/t-one.patch" ] || fail "the half diff was saved for review"
+  assert_equal "$(jq -r .state <<<"$(agent-queue show t-one --json)")" running
+  assert_equal "$(cat "$w/menu.md")" half   # left for reap's wt archive
+}
+
+@test "negative control: a killed trainee run with no OOM kill on record is judged by its tail" {
+  kernel_oom opencode 't\x2dother'
+  trainee_killed
+  refute_output --partial 'run-oomed: an OOM kill'
+  assert_output --partial 'trainee-review: t-one'
+  [ -e "$HOME/.local/state/agentctl/dispatch/trainee/t-one.patch" ] || fail "the tail did not save the diff: $output"
+}
+
 @test "a headless run's pane opens its transcript after its tail: the opencode TUI on its session, in the run's own jail and srt settings, no --auto; reap gets its record, and the settings go with the pane" {
   trainee_start_ready
   export LITELLM_MASTER_KEY=sk-master
@@ -444,10 +480,11 @@ trainee_start_ready() {
   assert_equal "$(git -C "$w" status --porcelain)" ''
   # A row that cannot move to review stays running, the diff in the worktree as well as the patch.
   printf 'b\n' > "$w/menu.md"; printf 'new\n' > "$w/title.md"
-  mkdir -p "$SANDBOX/aqfail"
-  printf '#!/usr/bin/env bash\n[ "$1 $3" != "move review" ] || exit 1\nexec %q "$@"\n' "$SANDBOX/bin/agent-queue" > "$SANDBOX/aqfail/agent-queue"
-  chmod +x "$SANDBOX/aqfail/agent-queue"
-  PATH="$SANDBOX/aqfail:$PATH" run bash -c "cd $(printf %q "$w") && $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") trainee-review t-one"
+  # The verb moves the row in process: a file where the queue's review directory goes is what refuses it.
+  [ ! -d "$AGENT_QUEUE_DIR/review" ] || rmdir "$AGENT_QUEUE_DIR/review"
+  : > "$AGENT_QUEUE_DIR/review"
+  run bash -c "cd $(printf %q "$w") && $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") trainee-review t-one"
+  rm "$AGENT_QUEUE_DIR/review"
   assert_failure 1; assert_output --partial 'could not move t-one to review; it stays running'
   assert_equal "$(cat "$w/menu.md")" b
   assert_equal "$(jq -r .state <<<"$(agent-queue show t-one --json)")" running
@@ -741,9 +778,10 @@ echo pass'
 
 @test "direct-land: the diff is committed, pushed, opened as a PR and landed by agent-land; a failed run, no diff, a hook or CI path, or a failed landing sends the row back on claude, and a merged one stays" {
   trainee_start_ready
-  for s in d-one d-empty d-rc d-hook d-fail d-merged d-crit; do
+  local n=9  # one row an item: two at work on one row are refused (ar-11242); d-one's is ar-9
+  for s in d-one d-empty d-rc d-hook d-held d-fail d-merged d-crit; do
     agent-queue add --project game --slug "$s" --priority high --tags tier1 "Fix the menu for $s #pts/3" >/dev/null
-    agent-queue set "$s" agent=paid model=glm direct=paid:glm row=game:ar-9 >/dev/null; agent-queue move "$s" running >/dev/null
+    agent-queue set "$s" agent=paid model=glm direct=paid:glm "row=game:ar-$n" >/dev/null; agent-queue move "$s" running >/dev/null; n=$((n + 1))
   done
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
   git init -q --bare "$SANDBOX/origin.git"
@@ -769,6 +807,10 @@ echo pass'
   mkdir -p "$w/.githooks" && printf 'exit 0\n' > "$w/.githooks/pre-commit"
   land d-hook
   assert_success; assert_output --partial 'its diff touches hook or CI paths (.githooks/pre-commit)'
+  # A protected file waits on the human, whom no direct run can wait for (its PR was closed under the ask).
+  mkdir -p "$w/.claude/hooks" && printf 'x\n' > "$w/.claude/hooks/release-guard.py"
+  land d-held
+  assert_success; assert_output --partial 'd-held is back in the queue, on claude: its diff changes a protected file (.claude/hooks/release-guard.py)'
   assert_equal "$(git -C "$w" status --porcelain)" ''
   assert_not_called 'gh pr create'
   # A diff: committed on the worktree's branch, pushed, a PR with the item's lines, landed by agent-land.
