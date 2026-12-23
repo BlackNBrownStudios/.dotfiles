@@ -54,6 +54,7 @@ pub mod review;
 pub mod routes;
 pub mod rules;
 pub mod rules_ops;
+pub mod rules_source;
 pub mod sample;
 pub mod scorecard;
 pub mod sizes;

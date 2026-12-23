@@ -410,6 +410,12 @@ fn files_with(env: &Env, line: &str) -> Vec<PathBuf> {
     fs_
 }
 
+/// The characters an ask's question may hold when AGENT_ASK_QUESTION_MAX sets no other number.
+pub const QUESTION_MAX: usize = 150; // mechanism: a question is read on a phone
+
+/// How the refusal of a session's second open ask starts; the open ask's id and question follow.
+pub const HOLDS_ONE: &str = "agent-ask post: this session already has pending ask ";
+
 /// One open question per session: a pending ask of this session (that no queue item waits on)
 /// refuses the post, unless both share no blocker... the same blocker joins it instead.
 fn one_per_session(env: &Env, owner: &str, blocker: &str) -> Res<()> {
@@ -429,10 +435,7 @@ fn one_per_session(env: &Env, owner: &str, blocker: &str) -> Res<()> {
         if !b.is_empty() && (blocker.is_empty() || b == blocker) {
             continue;
         }
-        eprintln!(
-            "agent-ask post: this session already has pending ask {mine}: \"{}\"",
-            a.get("question")
-        );
+        eprintln!("{HOLDS_ONE}{mine}: \"{}\"", a.get("question"));
         return no(&format!("One open question per session. Fold this decision into that one: agent-ask drop {mine} superseded, then post one question that covers both (several decisions -> options like 'take-all=<each recommendation>|one-by-one=go through them here', the per-decision detail in --context). If {mine} is moot, drop it and post this one."), EX_BAD_CALL);
     }
     Ok(())
@@ -984,7 +987,8 @@ fn ready(env: &Env, words: &[String]) -> Res<Post> {
         return no("agent-ask post: no question given", EX_BAD_CALL);
     }
     p.question = oneline(&p.question);
-    let max = usize::try_from(env.ctx.n("AGENT_ASK_QUESTION_MAX", 150)).unwrap_or(150);
+    let max = env.ctx.s("AGENT_ASK_QUESTION_MAX").trim().parse();
+    let max = max.unwrap_or(QUESTION_MAX);
     question_form(&p.question, max)?;
     resume_form(&p.resume, env.ctx.s("ASK_BIN"))?;
     if !p.options.is_empty() {
