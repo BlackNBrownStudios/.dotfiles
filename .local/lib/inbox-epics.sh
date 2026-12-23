@@ -128,7 +128,7 @@ own_parent() {
 
 # row_checked <row> <project> <epics> <line> <board json> [<rows>]: a model's row as route files it from
 # <line>: epic_checked, then under the line's own parent (own_parent) when it has one, whatever epic the
-# model picked. The line's #after/ gates go on every row, since each is part of the work that waits, and
+# model picked. The line's gates (line_words) go on every row, since each is part of the work that waits, and
 # its #pts/ replaces the row's own when the line files as one row (<rows>, default 1): a session's split
 # child, sized by the session that split it; the model drops both (ar-5551). A line the model splits
 # further leaves each row its own size. An empty row stays empty, and an `epic(` row keeps its own parent.
@@ -170,17 +170,29 @@ why_checked() {
   ( IFS=' '; printf '%s\n' "${out[*]}" )   # joined by a space, whatever the caller's IFS
 }
 
-# line_words <row> <line> [<rows>]: <row> with the line's #after/ gates, its #why/ reason when the row
+# line_gate <word>: whether <word> is an #at/, #pr/ or #hold/ gate in the whole form its reader takes, so
+# prose naming one (`#at/2026-12-26`, `#pr/12`) is not copied to a row the writer would then refuse or hold.
+line_gate() {
+  local day='[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])/'
+  [[ "$1" =~ ^#at/($day)?([01][0-9]|2[0-3])[0-5][0-9]$ || "$1" =~ ^#pr/[^/]+/[^/]+/[0-9]+$ || "$1" =~ ^#hold/[A-Za-z0-9][A-Za-z0-9._-]*$ ]]
+}
+
+# line_words <row> <line> [<rows>]: <row> with the line's #after/, #at/, #pr/ and #hold/ gates
+# (a row filed without its #at/ starts at once, ar-11238), its #why/ reason when the row
 # names none (the intake gate reads the row's, gate.rs refusal_in), and its #pts/ in place of the row's
-# own when the line files as <rows> 1 (the default): a model writing the row drops all three. A reason
-# put back brings its priority (with_reason).
+# own when the line files as <rows> 1 (the default): a model writing the row drops them all. A reason
+# put back brings its priority (with_reason). A tag in a code span is quoted, not set, and one that ends a
+# clause loses its punctuation.
 line_words() {
   local r="$1" t why=''
   local -a words
-  read -r -d '' -a words <<<"$2" || true
+  # shellcheck disable=SC2016 # sed source: a pair of backticks, not a command
+  read -r -d '' -a words < <(sed 's/`[^`]*`/ /g' <<<"$2") || true
   for t in "${words[@]}"; do
+    [[ "$t" != '#'* ]] || while [[ "$t" == *[,.\;:\)] ]]; do t="${t%?}"; done
     case "$t" in
-      '#after/'?*) [[ " $r " == *" $t "* ]] || r="$r $t" ;;
+      '#at/'* | '#pr/'* | '#hold/'*) line_gate "$t" || continue ;;&
+      '#after/'?* | '#at/'* | '#pr/'* | '#hold/'*) [[ " $r " == *" $t "* ]] || r="$r $t" ;;
       '#why/'?*) [ -n "$why" ] || [[ " $r" == *" #why/"* ]] || why="$(why_checked "$t")" ;;
       '#pts/'?*) [ "${3:-1}" = 1 ] && r="$(sed -E 's/(^|[[:space:]])#pts\/[^[:space:]]*//g' <<<"$r") $t" ;;
     esac

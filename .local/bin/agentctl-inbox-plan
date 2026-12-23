@@ -184,7 +184,7 @@ brief_refused() {
 
 # add_splits <project> <id> <lane> <line> <split row>...: add each split row (a SPLIT_JQ line, its brief
 # as its goal and check detail lines, which the agent board's door asks for) under <id>, with <line>'s
-# #why/ reason and #after/ gates as the planned row has them (line_words; the intake gate refuses a
+# #why/ reason and gates as the planned row has them (line_words; the intake gate refuses a
 # critical row that names no reason, ar-8462) but not its #pts/, which sizes the whole line; then write the
 # plan's `split:` line, counting only the rows added, and a `held split:` line for each row the
 # board did not take (ar-6670 and ar-6675 said "split: 5 rows" with

@@ -53,10 +53,9 @@ const PACE: [&str; 9] = [
     "source.ALERT",
 ];
 
-/// The settings layer of the checkout whose `.local/lib` is `lib`, read in process; None having
+/// The settings layer of the checkout whose `.local` is `local`, read in process; None having
 /// said why.
-fn settings_of(lib: &Path) -> Option<Settings> {
-    let local = lib.parent().unwrap_or(lib);
+fn settings_of(local: &Path) -> Option<Settings> {
     Settings::from_env(&agent_core::settings::checkout(local))
         .map_err(|e| say("claude-acct", &e))
         .ok()
@@ -128,8 +127,8 @@ fn xdg(kind: &str, dot: &str, home: &Path) -> PathBuf {
 /// The pace settings in PACE's order (each but the last readable, else exit 1), where
 /// BURN_OVER_PCT comes from, and the live source.* overrides as key=value lines (sources.rs reads
 /// them so).
-fn pace_settings(lib: &Path) -> Result<(Vec<String>, String, String), i32> {
-    let s = settings_of(lib).ok_or(1)?;
+fn pace_settings(local: &Path) -> Result<(Vec<String>, String, String), i32> {
+    let s = settings_of(local).ok_or(1)?;
     let v = values(&s, &PACE);
     if v[..PACE.len() - 1].iter().any(String::is_empty) {
         return Err(1);
@@ -154,7 +153,7 @@ pub struct Env {
     pub me: String,
     pub proc: PathBuf,
     pub home: PathBuf,
-    pub lib: PathBuf,
+    pub local: PathBuf,
     /// The pace settings in PACE's order.
     pace: Vec<String>,
     /// The model weights and the active window, parsed once at load.
@@ -167,14 +166,13 @@ pub struct Env {
 
 impl Env {
     /// The environment and the settings, or exit 1 having said why. `local` is
-    /// `<checkout>/.local`, whose `lib/` holds the bash bridges (the settings are read in process).
+    /// `<checkout>/.local` (the settings are read in process).
     pub fn load(local: &Path) -> Result<Env, i32> {
         let fail = |e: String| {
             eprintln!("claude-acct: {e}");
             1
         };
         let home = PathBuf::from(env_set("HOME").unwrap_or_default());
-        let lib = local.join("lib");
         let accounts_file = agent_core::account::accounts_file();
         let sources = env_set("CLAUDE_ACCT_SOURCES").unwrap_or_else(|| {
             let dir = accounts_file.parent().unwrap_or(Path::new("."));
@@ -199,12 +197,12 @@ impl Env {
                 || xdg("CONFIG", ".config", &home).join("agentctl/harnesses.json"),
                 PathBuf::from,
             ),
-            lib: lib.clone(),
+            host_run: crate::hosts::host_run().into(),
             prom: Box::new(agent_core::prom::q_within),
             now,
         };
         let rate_ttl = seconds("CLAUDE_ACCT_RATE_TTL", RATE_TTL).map_err(fail)?;
-        let (v, burn_over_src, overrides) = pace_settings(&lib)?;
+        let (v, burn_over_src, overrides) = pace_settings(local)?;
         let weights = weights(&v).map_err(fail)?;
         Ok(Env {
             probe,
@@ -213,7 +211,7 @@ impl Env {
             me: me().map_err(fail)?,
             proc: PathBuf::from(env_set("CLAUDE_ACCT_PROC").unwrap_or_else(|| "/proc".into())),
             home,
-            lib,
+            local: local.to_path_buf(),
             pace: v,
             weights,
             burn_over_src,
@@ -785,7 +783,7 @@ fn check(env: &mut Env, what: &str, names: &[String]) -> i32 {
         }
         "underuse" => {
             const KEYS: [&str; 2] = ["pace.UNDERUSE_HOURS", "pace.UNDERUSE_GAP_PCT"];
-            let v = settings_of(&env.lib)
+            let v = settings_of(&env.local)
                 .map(|s| values(&s, &KEYS))
                 .unwrap_or_default();
             let num = |i: usize| v.get(i).and_then(|s| s.trim().parse::<f64>().ok());

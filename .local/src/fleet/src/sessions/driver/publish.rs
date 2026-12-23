@@ -332,9 +332,9 @@ fn workers(state: &Path, doc: &Value) {
                     eprintln!("{line}");
                 }
                 let text: String = view.out.iter().map(|l| format!("{l}\n")).collect();
-                sys::fleet_hosts(
-                    "fleet_put \"$1\" fleet/state.json fleet/holder-state.json",
-                    &[name],
+                sys::shared(
+                    "lib/fleet-hosts.sh",
+                    &["put", name, "fleet/state.json", "fleet/holder-state.json"],
                     &Opt {
                         stdin: Some(&text),
                         ..Opt::silent()
