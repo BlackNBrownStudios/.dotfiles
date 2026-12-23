@@ -2,7 +2,7 @@
 # store-sync, a queue item set two ways where neither side requeued or closed it: the list keys landed_by: and sessions: merge
 # as a union, a run's move wins the keys an edit of the other copy also set, and a clash left over costs that key or the body alone.
 # One of the tests/unit/store_sync/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 9 (estimated: four tests of twelve peers; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 9 (estimated: five tests of sixteen peers; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -130,4 +130,28 @@ run_item() {
   assert_line 'merged: sha2 sha3'
   run ls "$SANDBOX/b/.sync/lost"
   refute_output --partial k8
+}
+
+@test "an open_pr: one host cleared and another pointed at the next PR keeps the next PR, with no lost file, whichever syncs first (ar-11239)" {
+  local s
+  # ar-11381 (2026-12-22): one host recorded #1 as landed, which clears open_pr:, while the other opened #2
+  opened() { sed -i "s/^---\$/open_pr: o\/r#1\n---/" "$SANDBOX/$1/queue/running/$2.md"; on "$1" --now >/dev/null; }
+  lands() { sed -i 's/^open_pr: .*/open_pr: /; s/^---$/merged: sha1\n---/' "$SANDBOX/$1/queue/running/$2.md"; }
+  next() { sed -i 's/^open_pr: .*/open_pr: o\/s#2/' "$SANDBOX/$1/queue/running/$2.md"; }
+  peer a; run_item a k9; opened a k9; peer b
+  lands a k9; next b k9
+  on a --now >/dev/null; run on b --now
+  assert_success
+  peer c; run_item c k10; opened c k10; peer d
+  lands c k10; next d k10
+  on d --now >/dev/null; run on c --now
+  assert_success
+  for s in k9 k10; do
+    run show "$ORIGIN" "queue/running/$s.md"
+    assert_line 'open_pr: o/s#2'
+    assert_line 'merged: sha1'
+  done
+  for s in b c; do
+    [ -z "$(ls -A "$SANDBOX/$s/.sync/lost" 2>/dev/null)" ] || fail "$s wrote a lost file"
+  done
 }
