@@ -131,7 +131,7 @@ fn claim_locked(
     // Before any write: a session a refused claim recorded would read as the item's live one.
     let state = store::state_of(&s.dir, &f.to_string_lossy());
     if let Some(e) = own
-        .then(|| start_held(&f, &state, judged.as_ref()))
+        .then(|| start_held(&s.dir, &f, &state, judged.as_ref()))
         .flatten()
     {
         return Err(die(e));

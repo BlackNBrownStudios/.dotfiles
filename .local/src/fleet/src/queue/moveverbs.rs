@@ -19,8 +19,8 @@ use super::events::{self, Ask};
 use super::itemevent::{self, Event};
 use super::setverbs::{env, exclusive, find, transition, who};
 use super::{
-    cli, closerows, gate, hold, outcome, phaseresolve, plantick, redclose, store, story, takes,
-    writers,
+    cli, closerows, gate, hold, outcome, owners, phaseresolve, plantick, redclose, store, story,
+    takes, writers,
 };
 use crate::call::{Call, EX_TEMPFAIL};
 use crate::clock;
@@ -200,18 +200,36 @@ pub(super) struct Move {
 pub(super) struct Judged {
     after: String,
     tags: String,
+    /// The board rows whose gates were read (gate::taken_keys).
+    rows: Vec<String>,
     refused: Option<String>,
 }
 
 /// Why the item `f`, found under the lock in state `from`, may not start: judge_start's refusal, or an item that
-/// was not the one judged. None for one no start gate reads (judge_start).
-pub(super) fn start_held(f: &Path, from: &str, judged: Option<&Judged>) -> Option<String> {
+/// was not the one judged. The items at work on its row are files of `dir`, so they are read again here: one may
+/// have started there since. None for one no start gate reads (judge_start).
+pub(super) fn start_held(
+    dir: &Path,
+    f: &Path,
+    from: &str,
+    judged: Option<&Judged>,
+) -> Option<String> {
     let field = |k: &str| store::field(f, k);
     if from != "queued" || !field("session").is_empty() {
         return None;
     }
     match judged {
-        Some(j) if j.after == field("after") && j.tags == field("tags") => j.refused.clone(),
+        Some(j)
+            if j.after == field("after")
+                && j.tags == field("tags")
+                && j.rows == gate::taken_keys(&f.to_string_lossy()) =>
+        {
+            j.refused.clone().or_else(|| {
+                let mine = owners::Item::read("queued", f)?;
+                let why = owners::row_wait(&owners::active_items(dir), &mine)?;
+                Some(format!("{} waits: {why}", mine.slug))
+            })
+        }
         _ => Some(format!(
             "{} changed while its gates were read: run it again",
             field("slug")
@@ -513,7 +531,7 @@ pub(super) fn move_locked(s: &Setting, m: &Move, ends: &Ends) -> Result<Option<M
 fn move_gates(s: &Setting, m: &Move, f: &Path, from: &str, ends: &Ends) -> Result<String, i32> {
     let (slug, fs) = (&m.slug, f.to_string_lossy().into_owned());
     if m.to == "running" {
-        if let Some(e) = start_held(f, from, m.judged.as_ref()) {
+        if let Some(e) = start_held(&s.dir, f, from, m.judged.as_ref()) {
             return Err(die(e));
         }
     }
@@ -853,12 +871,14 @@ pub(super) fn judge_start(s: &Setting, slug: &str) -> Result<Option<Judged>, i32
     if store::state_of(&s.dir, &fs) != "queued" || !store::field(&f, "session").is_empty() {
         return Ok(None);
     }
-    let fix = format!("dispatch starts it once that clears, or clear it first (agent-queue set {slug} after= or tags= without it; a `takes <row>` gate comes off that row's tags)");
+    let fix = format!("dispatch starts it once that clears, or clear it first: an after: or tag wait by agent-queue set {slug} after= or tags= without it, a `takes <row>` gate by that row's tags, a row wait by closing the item it names");
     let (after, tags) = (store::field(&f, "after"), store::field(&f, "tags"));
+    let rows = gate::taken_keys(&fs);
     let refused = writers::start_gate(&world(s)?, slug, &after, &tags, "start", &fix, &fs).err();
     Ok(Some(Judged {
         after,
         tags,
+        rows,
         refused,
     }))
 }
@@ -1149,20 +1169,36 @@ mod tests {
         let judged = |refused: Option<&str>| Judged {
             after: "b".into(),
             tags: "x".into(),
+            rows: vec![],
             refused: refused.map(String::from),
         };
+        let held = |f: &Path, from: &str, j: Option<&Judged>| start_held(&s.0, f, from, j);
         let f = item("after: b\ntags: x\n");
-        assert_eq!(start_held(&f, "queued", Some(&judged(None))), None);
-        let no = start_held(&f, "queued", Some(&judged(Some("no"))));
+        assert_eq!(held(&f, "queued", Some(&judged(None))), None);
+        let no = held(&f, "queued", Some(&judged(Some("no"))));
         assert_eq!(no.as_deref(), Some("no"));
-        assert_eq!(start_held(&f, "review", None), None);
+        assert_eq!(held(&f, "review", None), None);
         let changed = Some("a changed while its gates were read: run it again");
-        assert_eq!(start_held(&f, "queued", None).as_deref(), changed);
+        assert_eq!(held(&f, "queued", None).as_deref(), changed);
         for head in ["after: b\ntags: x hold:gpu\n", "after: b c\ntags: x\n"] {
-            let held = start_held(&item(head), "queued", Some(&judged(None)));
-            assert_eq!(held.as_deref(), changed, "{head}");
+            let got = held(&item(head), "queued", Some(&judged(None)));
+            assert_eq!(got.as_deref(), changed, "{head}");
         }
         let launched = item("after: c\nsession: lab\n");
-        assert_eq!(start_held(&launched, "queued", None), None);
+        assert_eq!(held(&launched, "queued", None), None);
+        // A row it was not judged on, then one another item started on since.
+        let on_row = item("after: b\ntags: x\nrow: ar:ar-1\n");
+        let mut j = judged(None);
+        assert_eq!(held(&on_row, "queued", Some(&j)).as_deref(), changed);
+        j.rows = vec!["ar-1".into()];
+        assert_eq!(held(&on_row, "queued", Some(&j)), None);
+        crate::test_util::write(
+            &s.0.join("running/2-o.md"),
+            "slug: o\nrow: ar:ar-1\n---\nb\n",
+        );
+        assert_eq!(
+            held(&on_row, "queued", Some(&j)).as_deref(),
+            Some("a waits: row ar:ar-1: o is running on it")
+        );
     }
 }
