@@ -5,7 +5,8 @@
 //! graceful stop (`save_on_stop`), and loads it at start. Written within `RESTART_GAP` of the
 //! start (a restart, not an outage whose events went unseen), it loads at the age it had, fresh
 //! for at most `LOADED_FOR`, so a restart reruns no CLI inside that window; any other is loaded
-//! stale, answered at once and refreshed behind by the first request. The file names the build
+//! stale, answered at once and refreshed behind by the first request. A cache `never_older_than`
+//! answers neither a stale load nor one past its age: the request waits on a read. The file names the build
 //! that wrote it, when its read landed and when it was written; a file that does not parse as
 //! this build's type, reads back different, or was written longer than `MAX_AGE` ago is deleted,
 //! and that cache starts cold. A failed read is never written.

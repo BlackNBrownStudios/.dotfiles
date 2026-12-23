@@ -61,6 +61,7 @@
 .local/src/fleet       .local/src/agent-run/lib/sandbox.sh
 .local/src/fleet       .local/src/fleet-sessions/
 .local/src/fleet       .local/src/agentctl-session-outcomes/
+.local/src/fleet       .local/src/release-state/
 .local/src/fleet       .local/lib/end-reasons.conf
 .local/src/fleet       .local/lib/board-keys.sh
 .local/src/fleet       .local/lib/test-pick.sh

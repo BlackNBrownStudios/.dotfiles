@@ -94,7 +94,7 @@ macro_rules! step {
 /// `sidebar`, before the bind) and every kept read a tab blocks on when cold, so the first
 /// visitor after a restart is answered from memory. A read loaded from the stop (`kept`) is not
 /// read again here, however old: the page that shows it refreshes it, as it would with no
-/// restart. Which caches it fills, and why each other one may wait for its first open, is the
+/// restart. Only one past its cache's `never_older_than` (Home's parts) is read again. Which caches it fills, and why each other one may wait for its first open, is the
 /// test `every_cache_is_warmed_or_says_why_it_reads_on_open`.
 ///
 /// One read at a time, Home's first: several of these run `fleet-bench`, whose readers each take

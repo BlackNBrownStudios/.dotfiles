@@ -69,6 +69,7 @@ const OPEN_FLAGS: [&str; 4] = ["--pr-ref", "--fj", "--pub", "--priv"];
 fn takes(op: &str, k: &str) -> bool {
     match op {
         "origin-owner" => k == "--forge",
+        "body-removed" => k == "--closes",
         "open-prs-naming" => OPEN_FLAGS.contains(&k) || k == "--owner" || k == "--store-ok",
         "open-prs-listed" => OPEN_FLAGS.contains(&k),
         _ if arity(&outage::OPS, op).is_some() => outage::takes(op, k),
