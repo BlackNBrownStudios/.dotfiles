@@ -56,7 +56,6 @@
 .local/src/hub-core    .config/spend-work/classes
 .local/src/fleet       .local/src/agent-land/
 .local/src/fleet       .local/src/agent-usage/
-.local/src/fleet       .local/src/day-log/
 .local/src/fleet       .local/src/fleet-bench/
 .local/src/fleet       .local/src/fleet-dispatch/
 .local/src/fleet       .local/src/agent-run/lib/sandbox.sh
@@ -73,6 +72,7 @@
 .local/src/fleet       .local/lib/human-ask.sh
 .local/src/fleet       tests/fixtures/project-relations.json
 .local/src/fleet       tests/fixtures/project-relations.tsv
+.local/src/fleet       tests/fixtures/version-next-ok.tsv
 .local/src/fleet       .config/fleet-bench/canary-harvest.json
 .local/src/project-map tests/fixtures/project-names.json
 .local/src/project-map tests/fixtures/project-names.tsv

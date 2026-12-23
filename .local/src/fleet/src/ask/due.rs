@@ -189,8 +189,8 @@ pub fn rejudge_missed(env: &Env) {
 }
 
 /// Judge again, once, the left-live ask `a` in `file`, under the guard with `reason`, and say how it
-/// ended. Its answer is typed into the asker's pane, so a session in a dialog (or one the bridge
-/// cannot read) keeps it for the next pass: false then, with nothing called. A call the guard ends, or
+/// ended. Its answer is typed into the asker's pane, so a session in a dialog (or one whose panel
+/// row cannot be read) keeps it for the next pass: false then, with nothing called. A call the guard ends, or
 /// one that writes no verdict, puts the verdict the ask kept back, so it never reads as a timeout at post.
 fn rejudge_live(env: &Env, cells: &[delay::Cell], file: &Path, a: &Ask, reason: &str) -> bool {
     let id = a.get("id");
@@ -315,7 +315,7 @@ pub fn assume_due(env: &Env) -> Out {
             eprintln!("agent-ask: {id} not assumed: it could take {floor} off the queue, work the human asked for, so it stays with the human");
             continue;
         }
-        // A dead bridge cannot say the session is out of a dialog: hold the arm, never type into it.
+        // A read that did not run cannot say the session is out of a dialog: hold the arm, never type into it.
         if in_dialog_or_unknown(&id, ask.get("claude_session")) {
             continue;
         }
@@ -444,31 +444,21 @@ fn demote(env: &Env, rule: &str, level: &str, id: &str, why: &str) {
     );
 }
 
-/// Each of `pairs` (`KEY`, default) read from park.conf, which is a shell file: its value, else the
-/// default.
+/// Each of `pairs` (`KEY`, default) from park.conf (`KEY=value` lines), else the environment, else
+/// the default; an empty value is none.
 fn park_conf(env: &Env, pairs: &[(&str, &str)]) -> Vec<String> {
-    let script = r#"conf="$1"; shift
-( [ -r "$conf" ] && . "$conf" >/dev/null 2>&1
-  while [ $# -gt 1 ]; do printf '%s\0' "${!1:-$2}"; shift 2; done )"#;
-    let mut words = vec![
-        "bash",
-        "-c",
-        script,
-        "bash",
-        env.ctx.s("AGENT_ASK_PARK_CONF"),
-    ];
-    for (k, d) in pairs {
-        words.push(k);
-        words.push(d);
-    }
-    let r = sys::run(&words, &Opt::quiet());
-    let got: Vec<String> = r.out.split('\0').map(str::to_string).collect();
+    let text = std::fs::read_to_string(env.ctx.s("AGENT_ASK_PARK_CONF")).unwrap_or_default();
+    let keys: Vec<&str> = pairs.iter().map(|(k, _)| *k).collect();
+    let mut kv = agent_core::conf::kv(&text, &keys, &crate::var("HOME"));
     pairs
         .iter()
-        .enumerate()
-        .map(|(i, (_, d))| match got.get(i) {
-            Some(v) if r.ok() && !v.is_empty() => v.clone(),
-            _ => d.to_string(),
+        .map(|(k, d)| {
+            let v = kv.remove(*k).unwrap_or_else(|| crate::var(k));
+            if v.is_empty() {
+                d.to_string()
+            } else {
+                v
+            }
         })
         .collect()
 }
@@ -1415,6 +1405,19 @@ mod tests {
                 ("AGENT_ASK_QUEUE_CMD", &queue),
             ],
         )
+    }
+
+    #[test]
+    fn park_conf_reads_the_file_then_the_environment_then_the_default() {
+        let s = crate::test_util::Scratch::new("park-conf");
+        let env = park_env(&s, "PARK_DAYS=\"high=3 low=9\" # days\nIDLE_DAYS=\n");
+        let got = park_conf(
+            &env,
+            &[("PARK_DAYS", ""), ("IDLE_DAYS", "3"), ("P9_NONE", "x")],
+        );
+        assert_eq!(got, ["high=3 low=9", "3", "x"]);
+        std::fs::remove_file(s.0.join("park.conf")).unwrap();
+        assert_eq!(park_conf(&env, &[("IDLE_DAYS", "3")]), ["3"]);
     }
 
     #[test]

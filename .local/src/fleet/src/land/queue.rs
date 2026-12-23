@@ -21,7 +21,6 @@
 //! takes `--wait` (CHECKS_WAIT_TIMEOUT) and `--poll` (QUEUE_POLL), and the stamp `--item`, `--busy`
 //! (QUEUE_BUSY) and `--tries` (QUEUE_TRIES), the agent-queue retry the bash's aq_retry did.
 
-use std::process::{Command, Stdio};
 use std::time::Instant;
 
 use super::cli::{words, NO_ANSWER};
@@ -179,6 +178,21 @@ fn disarm(pr: &Pr, base: &str) -> i32 {
     let (o, r) = nwo(pr);
     eprintln!("agent-land: #{n}'s auto-merge {state} ({}), so GitHub can merge it with no agent-land run: gh pr merge {n} -R {o}/{r} --disable-auto", lastline(&out));
     NO_ANSWER
+}
+
+/// Whether the GitHub PR `<owner>/<repo>#<n>` waits in its base's merge queue, for dispatch's reap
+/// (`fleet-dispatch store pr-queued`); a failed read is Err with its last line.
+pub(crate) fn in_queue(pr_ref: &str) -> Result<bool, String> {
+    let (repo, n) = pr_ref.rsplit_once('#').ok_or("no <owner>/<repo>#<n>")?;
+    let pr = Pr {
+        n: n.into(),
+        repo: repo.into(),
+        fj: String::new(),
+        pr_ref: pr_ref.into(),
+    };
+    entry(&pr)
+        .map(|e| e.queued)
+        .map_err(|out| lastline(&out).to_string())
 }
 
 /// pr-dequeue: a PR in its GitHub base's merge queue (an earlier run's enqueue) is taken out of it
@@ -552,37 +566,12 @@ struct Stamp<'a> {
     tries: u32,
 }
 
-/// The base's tip on origin, or why there is none.
-fn remote_tip(base: &str) -> Result<String, String> {
-    let r = format!("refs/heads/{base}");
-    let mut cmd = Command::new("timeout");
-    cmd.args(["30", "git", "ls-remote", "origin", &r])
-        .stdin(Stdio::null());
-    let o = crate::output(&mut cmd).map_err(|e| format!("git ls-remote could not start: {e}"))?;
-    String::from_utf8_lossy(&o.stdout)
-        .lines()
-        .find_map(|l| {
-            let mut f = l.split_whitespace();
-            let sha = f.next()?;
-            (f.next() == Some(r.as_str())).then(|| sha.to_string())
-        })
-        .ok_or_else(|| {
-            let err = String::from_utf8_lossy(&o.stderr);
-            format!(
-                "git ls-remote read no tip of {base}, {}: {}",
-                o.status,
-                lastline(&err)
-            )
-        })
-}
-
 /// queue-stall-stamp HEAD: a wait that timed out with the PR still queued is the queue's stall, not
 /// the PR's fault (ar-9179: 12 green PRs each spent 2 land tries at position 59 and got their own
-/// board row). The item gets `queue_stall: <head> <base> <base tip> <epoch>`, which fleet-dispatch
-/// own_parked_pr reads (queue_stall_held): the item stays parked while the base tip has not moved,
-/// and its try is given back once per head when it does. No item stamps nothing. A busy queue store
-/// is tried again, as aq_retry did. A stamp that could not be written is a progress line, never the
-/// exit or the verdict, which are the wait's: with no stamp the try counts.
+/// board row). The item gets `queue_stall: <head>`, on which fleet-dispatch own_parked_pr gives the
+/// land try back once per head. No item stamps nothing. A busy queue store is tried again, as
+/// aq_retry did. A stamp that could not be written is a progress line, never the exit or the
+/// verdict, which are the wait's: with no stamp the try counts.
 fn stall_stamp(s: &Stamp, head: &str) {
     if s.item.is_empty() {
         return;
@@ -592,11 +581,9 @@ fn stall_stamp(s: &Stamp, head: &str) {
     }
 }
 
-/// stall_stamp's tip read and set, or why the item has no stamp.
+/// stall_stamp's set, or why the item has no stamp.
 fn write_stamp(s: &Stamp, head: &str) -> Result<(), String> {
-    let tip = remote_tip(s.base)?;
-    let now = crate::clock::now_f64() as i64;
-    let field = format!("queue_stall={head} {} {tip} {now}", s.base);
+    let field = format!("queue_stall={head}");
     let mut why = String::new();
     for _ in 0..s.tries.max(1) {
         let set = crate::queue::TOOL.call(&["set", s.item, &field]).run();

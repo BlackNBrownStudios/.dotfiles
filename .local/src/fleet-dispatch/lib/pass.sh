@@ -33,7 +33,7 @@ settle() {
     x:NOOP | x:BLOCKED) set -- FAILED "triage failed ($TRIAGE_FAILED); $2" ;;
     x:*) set -- "$1" "triage failed ($TRIAGE_FAILED); $2" ;;
   esac
-  case "${JUDGE_RC:-${EARLY_RC:-}}:$1:$2" in   # EARLY_RC: a first batch that failed with rows left to judge (judge_once)
+  case "${JUDGE_RC:-}:$1:$2" in
     :* | 0:* | *:"could not judge"*) ;;
     "$EX_BUDGET":NOOP:*) set -- BLOCKED "budget: $(judge_failed); $2" ;;
     # A gate held the pass, so the gate is its reason and the judge's stop a note before it: as a
@@ -161,7 +161,7 @@ room_fits() {
     it=$(jq -cn --arg s "$slug" 'first(inputs | select(.slug == $s))' <<<"$1")
     need=$(weight_units "$w")
     HOST_AGENT_IT='' HOST_AGENT_IS=$(host_agent "$it"); HOST_AGENT_IT=$it   # read once: host_takers asks it again
-    key="$p $need $(cluster_login_item "$it" && echo cluster) $(fleet_ssh_item "$it" && echo fleetssh) $(dispatch_store item-tag needs:workflow-scope <<<"$it" && echo workflow) $(dispatch_store item-tag needs:lease <<<"$it" && echo lease) $HOST_AGENT_IS"
+    key="$p $need $(lease_causes "$it") $(dispatch_store item-tag needs:workflow-scope <<<"$it" && echo workflow) $HOST_AGENT_IS"
     [ -n "${places[$key]+set}" ] || places[$key]=$(for place in $(host_takers "$it"); do
         [ -n "${HOST_PROBE[$place]:-}" ] && [ -z "$(host_why "$place" "$need")" ] && echo "$place"; done; here_runs "$it" && echo .; true)
     for place in ${places[$key]}; do
@@ -463,10 +463,8 @@ beside_reopen() {
 
 # early_promote -- the one promote: every row the board offers is judged and queued, requested rows first (RANK_JQ), so the
 # preempt and the queue pass see an ask or a sprint row this pass whatever the pace target or a gate holds (ar-3471, ar-3816).
-# A failing judge keeps its JUDGE_RC and JUDGE_WHY for the settle after the queue pass: the starts go on, and the judge is
-# called for one batch (JUDGE_ONE), the rest after the starts. EARLY_RC is fill_day's, EARLY_FILLED its count.
+# A failing judge keeps its JUDGE_RC and JUDGE_WHY for the settle after the queue pass: the starts go on. EARLY_RC is fill_day's, EARLY_FILLED its count.
 early_promote() {
-  local JUDGE_ONE=1
   [ "$DRY" = 1 ] || sync_sprint_tags
   fill_day; EARLY_RC=$? EARLY_FILLED=$FILLED
   [ "$FILLED" = 0 ] || [ "$DRY" = 1 ] || say "promoted $FILLED row(s) ahead of the queue pass"
@@ -796,7 +794,12 @@ cmd_run() {
   wake_loop=1; start_items "$(pass_order "$items")" "$room"
 }
 
-live_canaries() { live_where "$CANARY_JQ"' canary_item'; }
+# live_canaries -> the session name of each canary run that is live.
+live_canaries() {
+  local server sess host
+  active_items | dispatch_store canary-sessions | while read -r server sess host; do session_live "$sess" "$server" "$host" && echo "$sess"; done
+  return 0
+}
 
 # provider_hold_scan -- once a pass: the runs of the last hold window that ended (done, in review, or requeued on a
 # provider end, whose end is its requeued: stamp, ar-3463) on
