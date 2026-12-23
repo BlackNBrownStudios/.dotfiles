@@ -12,7 +12,7 @@ load 'pick'
   PICK_CHANGED=.local/src/fleet/src/queue/hold.rs run --separate-stderr "$SUBJECT" integ HEAD
   assert_success
   # agent-ask, day-log and release-state too: queue adds methods to call::Call, which they use (crate_bins, impl_edges).
-  [[ "$stderr" == *"rebuilds .local/bin/agent-ask .local/bin/agent-core .local/bin/agent-land .local/bin/agent-queue .local/bin/agentctl-session-outcomes .local/bin/claude-acct .local/bin/day-log .local/bin/fleet-bench .local/bin/fleet-dispatch .local/bin/fleet-sessions .local/bin/fleet-shepherd .local/bin/release-state,"* ]] || fail "stderr: $stderr"
+  [[ "$stderr" == *"rebuilds .local/bin/agent-ask .local/bin/agent-land .local/bin/agent-queue .local/bin/agentctl-session-outcomes .local/bin/claude-acct .local/bin/day-log .local/bin/fleet-bench .local/bin/fleet-dispatch .local/bin/fleet-sessions .local/bin/fleet-shepherd .local/bin/release-state,"* ]] || fail "stderr: $stderr"
   [[ "$stderr" == *"for 1 changed"* ]]
   for f in "$BATS_TEST_DIRNAME"/../integ/agent_queue/*.bats; do assert_line "integ/agent_queue/${f##*/}"; done
   # A path dependency (agent-core), an input fleet's build.rs embeds (board-keys.sh) and one its
