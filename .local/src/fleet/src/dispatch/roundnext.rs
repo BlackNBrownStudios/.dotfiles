@@ -9,7 +9,7 @@
 
 use super::op::{text_out, Ops};
 use crate::acct::park::sys::ppid_of;
-use crate::call::{need, say};
+use crate::call::{need, say, Call};
 use crate::clock::local_iso;
 use std::ffi::{c_char, CString, OsStr};
 use std::fs::File;
@@ -46,27 +46,29 @@ pub(crate) const OPS: &Ops = &[(
     "round-next",
     &["--of", "--wake", "--served"],
     usize::MAX,
-    |c| {
-        let shell = pid(need(c, "--of")?)?;
-        let wake = Path::new(need(c, "--wake")?);
-        let served = need(c, "--served")?;
-        let pids = c
-            .words
-            .iter()
-            .map(|w| pid(w))
-            .collect::<Result<Vec<_>, _>>()?;
-        if pids.is_empty() {
-            return Err("round-next: no pid to wait on".into());
-        }
-        match next(shell, &pids, wake, served) {
-            Ok(next) => Ok(text_out(&next.join("\n"))),
-            Err(e) => {
-                say("fleet-dispatch", &format!("round-next: cannot watch: {e}"));
-                Ok(2)
-            }
-        }
-    },
+    op,
 )];
+
+fn op(c: &Call) -> Result<i32, String> {
+    let shell = pid(need(c, "--of")?)?;
+    let wake = Path::new(need(c, "--wake")?);
+    let served = need(c, "--served")?;
+    let pids = c
+        .words
+        .iter()
+        .map(|w| pid(w))
+        .collect::<Result<Vec<_>, _>>()?;
+    if pids.is_empty() {
+        return Err("round-next: no pid to wait on".into());
+    }
+    match next(shell, &pids, wake, served) {
+        Ok(next) => Ok(text_out(&next.join("\n"))),
+        Err(e) => {
+            say("fleet-dispatch", &format!("round-next: cannot watch: {e}"));
+            Ok(2)
+        }
+    }
+}
 
 fn pid(word: &str) -> Result<i32, String> {
     word.parse()
