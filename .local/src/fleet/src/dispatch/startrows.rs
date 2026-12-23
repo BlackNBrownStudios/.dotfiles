@@ -7,7 +7,6 @@
 //! awaiting-line                          the handoff line of an item handed off with --await, or nothing (start.sh fix and land briefs)
 //! start-harness                          the harness a start of the item runs: its pinned agent, else claude (start.sh)
 //! item-units                             the run units the item's start holds: 2 for heavy, else 1 (queue.sh, hosts.sh)
-//! row-restart --project P --id ID [--repeat R] [--unread 1]   `<id> <status>` when a started row's closed item may be filed afresh, else exit 1 with why; stdin the item then the active items (start.sh row_restart)
 //! lane-route [--lane L --by B --model M]    lane, by, picked model and class of a start's verdict, \x1f-joined, or nothing with no verdict (start.sh lane_log)
 //! job-fail-item --runner R --ended W [--output TEXT]   `<project>\x1f<priority>\x1f<slug>\x1f<tags>` then the task of the session item a failed job files (start.sh job_fail_session)
 //! doc-ask-brief --slug S --kind K --project P [--profile F --lane L --key K --docs SUMMARY]   the brief of a doc+ask row (start.sh)
@@ -291,21 +290,6 @@ fn on(c: &Call, flag: &str) -> bool {
     c.flag(flag) == Some("1")
 }
 
-fn row_restart_op(c: &Call) -> Result<i32, String> {
-    let (project, id) = (need(c, "--project")?, need(c, "--id")?);
-    let vals = json::slurp(&c.stdin_text()?, "row-restart: stdin")?;
-    let (it, rest) = vals.split_first().ok_or("row-restart: no item on stdin")?;
-    let active = (!on(c, "--unread")).then_some(rest);
-    let repeat = c.flag("--repeat").is_some_and(|r| !r.is_empty());
-    Ok(match row_restart(project, id, it, active, repeat) {
-        Ok(l) => text_out(&l),
-        Err(why) => {
-            emit(why);
-            1
-        }
-    })
-}
-
 fn lane_route_op(c: &Call) -> Result<i32, String> {
     let over = match c.flag("--lane") {
         Some(l) => Some((l, need(c, "--by")?, need(c, "--model")?)),
@@ -356,12 +340,6 @@ pub(crate) const OPS: &Ops = &[
         emit(item_units(&it).to_string());
         Ok(0)
     }),
-    (
-        "row-restart",
-        &["--project", "--id", "--repeat", "--unread"],
-        0,
-        row_restart_op,
-    ),
     (
         "lane-route",
         &["--lane", "--by", "--model"],
