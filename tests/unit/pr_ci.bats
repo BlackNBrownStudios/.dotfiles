@@ -357,6 +357,14 @@ PASS_LOW=(SUCCESS 50916519708 2026-12-21T22:40:00Z 2026-12-21T22:40:10Z)
   assert_output 'PASS false -'
 }
 
+@test "twins: an if-failure aggregate of the cancelled run goes when the passed twin skipped it (ar-11108)" {
+  run verdict "$(job test "${CUT_HIGH[@]}")" \
+    "$(job alert FAILURE 50916521236 2026-12-21T22:38:52Z 2026-12-21T22:38:55Z)" \
+    "$(job test "${PASS_LOW[@]}")" \
+    "$(job alert SKIPPED 50916519708 2026-12-21T22:40:11Z 2026-12-21T22:40:11Z)"
+  assert_output 'PASS false -'
+}
+
 @test "twins: a run cancelled after the older pass started stays the verdict (ar-11108)" {
   # NEGATIVE CONTROL: a newer run cancelled by hand, so the old pass is no later evidence
   run verdict "$(job lint SUCCESS 7 2026-12-21T22:00:00Z 2026-12-21T22:01:00Z)" \

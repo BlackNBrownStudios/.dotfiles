@@ -20,8 +20,9 @@
 # id (#6713's gate guard runs 50916519708 success, 50916521236 cancelled, ar-11108), so ids do not order such
 # twins. So a red that is no verdict of its own (a cancelled job, or a failure that started once its run's cuts
 # were over: an aggregate) goes while another run has that job unfinished, and once another run of the workflow
-# passed whole (every job green or skipped) with that job, started no earlier than the red. A failure beside the
-# cuts stands, and without real start times the id order does.
+# passed whole (every job green or skipped) with that job, started no earlier than the red (an aggregate that
+# run skipped counts, an `if: failure()` one). A failure beside the cuts stands, and without real start times
+# the id order does.
 # ci -> NONE, PENDING, FAIL or PASS: red only once every check has finished.
 # red -> the red checks' Actions job ids, comma-separated, - for one that is not a job (fleet-sessions'
 # gate_ci reads their steps for a gate-line-only red).
@@ -164,7 +165,8 @@ CI_JQ='def red_re: "FAIL|ERROR|CANCEL|TIMED_OUT|ACTION_REQUIRED";
             and any([$every[] | select(._run != null and ._run != $e._run and .workflowName == $e.workflowName)] | group_by(._run)[];
               all(.[]; .conclusion | IN("SUCCESS", "SKIPPED", "NEUTRAL")) and any(.[]; .conclusion == "SUCCESS")
               and any(.[]; same_job($e) and (.startedAt // "") >= $e.startedAt
-                and (.conclusion == "SUCCESS" or ($e.name // "" | test("[$][{][{]")))))))) | not))
+                and (.conclusion == "SUCCESS" or ($e.conclusion == "FAILURE" and .conclusion == "SKIPPED")
+                  or ($e.name // "" | test("[$][{][{]")))))))) | not))
     | (map(select(._run != null)) | group_by([.workflowName // "", .name // ""])
        | map(map(._run) as $r | .[] | select(._run == ($r | max))))
       + map(select(._run == null))
