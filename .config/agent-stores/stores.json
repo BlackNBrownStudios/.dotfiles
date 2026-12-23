@@ -31,7 +31,7 @@
     "maintenance": {"writer": ".local/bin/session-snapshot", "holds": "the reboot maintenance marker, made on use", "lazy": true},
     "model-lane": {"writer": "private:.claude/skills/ops/model-lane/model-lane", "holds": "model-lane run, demotion and void logs"},
     "outbound": {"writer": ".local/bin/mkt", "holds": "marketing post ledgers, one JSONL a month"},
-    "outcomes": {"writer": ".local/src/agentctl-session-outcomes/agentctl-session-outcomes", "holds": "measured session outcomes per project and month"},
+    "outcomes": {"writer": ".local/src/fleet/src/session_outcomes/env.rs", "holds": "measured session outcomes per project and month"},
     "pager": {"writer": ".local/src/hub-core/src/pager.rs", "holds": "the ids the NEEDS YOU pager already paged (hub needs --page, on the fleet lease holder)"},
     "parked": {"writer": ".local/src/agent-core/src/parked.rs", "holds": "parked-session ledgers"},
     "perf": {"writer": ".local/bin/queue-baseline", "holds": "queue-baseline cpu --record runs, one JSON line each in cpu.jsonl, which the hub Costs tab's CPU block compares against the oldest (the P2 baseline)", "lazy": true},

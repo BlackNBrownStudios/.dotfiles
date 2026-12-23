@@ -71,6 +71,39 @@ load 'run'
 }
 
 
+@test "a backlog: one judge call before the starts, the rest after them; another judge's lock holds no start" {
+  local i
+  game_ready
+  for i in $(seq 45); do row game human "k$i" "- [ ] k$i $T"; done
+  stub judge-stub 'keys=$(grep -oE "\"key\":\"k[0-9]+\"" <<<"$2" | cut -d"\"" -f4 | sort -u)
+    echo "judge $(wc -l <<<"$keys")" >> "$NOTES_FIXTURE/calls.log"
+    jq -Rnc "{verdicts: [inputs | {project: \"game\", owner: \"human\", key: ., verdict: \"skip\", rule: \"unclear\", reason: \"r\"}]}" <<<"$keys"'
+  cp "$FLEET_DISPATCH_DIR/verdicts.jsonl" "$SANDBOX/verdicts.before"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_equal "$(grep -oE '^(judge [0-9]+|wt new)' "$NOTES_FIXTURE/calls.log" | paste -sd,)" 'judge 40,wt new,judge 5'
+  assert_equal "$(jq -r 'select(.key | test("^k")).verdict' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | sort | uniq -c | xargs)" '45 skip'
+  # a promote on a board save is judging: the pass neither waits for it nor asks for its rows
+  cp "$SANDBOX/verdicts.before" "$FLEET_DISPATCH_DIR/verdicts.jsonl"; : > "$NOTES_FIXTURE/calls.log"
+  exec 8>"$FLEET_DISPATCH_DIR/.judge"; flock 8
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run 8>&-
+  exec 8>&-
+  assert_success
+  assert_output --partial 'is judging, so this pass goes on'
+  assert_not_called 'judge '
+}
+
+
+@test "a failed judge call costs its own rows alone: a row the cache already judged is still promoted" {
+  game_ready
+  row game human 'fix the new crash' "- [ ] fix the new crash $T"
+  stub judge-stub 'exit 7'
+  run cmd_fill --wake
+  assert_failure
+  assert_output --partial 'promote: 1 row(s) queued, but the judge failed on others'
+}
+
+
 @test "run starts nothing once the live cap is reached" {
   game_ready
   export ACCT_FLEET_CAP=1
