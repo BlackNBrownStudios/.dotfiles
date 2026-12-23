@@ -48,6 +48,7 @@ pub mod restore;
 pub mod resume;
 pub mod rollup;
 pub mod rollup_pass;
+pub mod roundnext;
 pub mod rowfacts;
 pub mod rowstate;
 mod rowstate_contract;
