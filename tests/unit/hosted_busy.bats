@@ -409,9 +409,9 @@ fixture_notice() {
   assert_hosted 40
 }
 
-# fixture_notices <job id> <hosted count> <pool count>: that weights job's two shard notices
+# fixture_notices <job id> <hosted count> <pool count> [<home set>]: that weights job's shard notices
 fixture_notices() {
-  jq -cn --arg h "$2" --arg p "$3" '[{annotation_level: "notice", title: "hosted shards", message: $h}, {annotation_level: "notice", title: "pool shards", message: $p}]' >"$API/check-runs_${1}_annotations_per_page_100"
+  jq -cn --arg h "$2" --arg p "$3" --arg s "${4-}" '[{title: "hosted shards", message: $h}, {title: "pool shards", message: $p}, (select($s != "") | {title: "home set", message: $s})] | map(. + {annotation_level: "notice"})' >"$API/check-runs_${1}_annotations_per_page_100"
 }
 
 @test "the home line: jobs waiting and jobs running on any runner but hosted, planned pool shards waiting too" {
@@ -464,6 +464,36 @@ fixture_notices() {
   assert_output "0 2 1"
 }
 
+@test "planned home shards are a line even when every listed home job is only a pod starting" {
+  export HOME_LABELS='["self-hosted","job-pod"]'
+  fixture_runs 1 2
+  jq -cn '{jobs: [{status: "queued", created_at: (now - 30 | todate), labels: ["self-hosted", "job-pod"]}]}' >"$API/actions_runs_1_jobs_filter_latest_per_page_100"
+  fixture_named 2 "shard weights:completed:success:21"
+  fixture_notices 21 4 51
+  run --separate-stderr "$SUBJECT"
+  assert_success
+  assert_output "4 51 0"
+}
+
+@test "a run's planned home shards are a line only for the runner set they will take" {
+  local pr='["self-hosted","job-pod"]' queue='["self-hosted","job-pod-queue"]'
+  fixture_runs 1 2 3
+  fixture_named 1 "shard weights:completed:success:11"
+  fixture_named 2 "shard weights:completed:success:21"
+  fixture_named 3 "shard weights:completed:success:31"
+  fixture_notices 11 1 40 "$pr"
+  fixture_notices 21 2 7 "$queue"
+  # Run 3 names no set (a workflow from before the notice): it counts toward both.
+  fixture_notices 31 3 100
+  HOME_LABELS=$pr run --separate-stderr "$SUBJECT"
+  assert_success
+  assert_output "6 140 0"
+  HOME_LABELS=$queue run --separate-stderr "$SUBJECT"
+  assert_output "6 107 0"
+  HOME_LABELS= run --separate-stderr "$SUBJECT"
+  assert_output "6 147 0"
+}
+
 @test "a run is read from one list, so one that moves between queued and in_progress is never missed" {
   # Run 48630138495 (2026-12-10 19:38Z) read 31 of 68 and missed 48630299067's 37 planned shards:
   # its queue-bin job started 8 s before, so the run left the queued list between the two status
@@ -501,5 +531,7 @@ fixture_notices() {
   grep -qF '    name: fast tier (${{ matrix.tier }} ${{ matrix.shard }})' "$wf" || fail "the fast job's name does not start 'fast tier ('"
   grep -qxF '    name: fleet front binaries' "$wf" || fail "the queue-bin job is not named 'fleet front binaries'"
   grep -qF '::notice title=hosted shards::' "$wf" || fail "the weights job puts no 'hosted shards' notice"
+  grep -qF '::notice title=pool shards::' "$wf" || fail "the weights job puts no 'pool shards' notice"
+  grep -qF '::notice title=home set::' "$wf" || fail "the weights job puts no 'home set' notice"
   grep -qE '^ +checks: read' "$wf" || fail "the weights job cannot read check-run annotations"
 }
