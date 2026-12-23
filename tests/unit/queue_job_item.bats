@@ -194,6 +194,23 @@ job_running() {
   assert_not_called "filed"
 }
 
+@test "reap: a re-queued job that fails again after its -fix closed ok files a session again" {
+  job_fixture
+  echo 'JOB_FAIL=session' >> "$SANDBOX/agents/game-build.conf"
+  job_add again; job_running again 600
+  job_run_line FAILED "$(date -d '-300 seconds' +%s)"
+  reap_jobs
+  agent-queue move again-fix done --status ok --why "fixed" >/dev/null
+  [ "$(agent-queue show again-fix --json | jq -r '.state + " " + .status')" = "done ok" ] || fail "the first session item did not close ok"
+  rm -f "$HOME/.local/state/agentctl/runs.jsonl"
+  job_add again; job_running again 600
+  job_run_line FAILED "$(date -d '-200 seconds' +%s)"
+  reap_jobs
+  run agent-queue show again-fix --json
+  assert_success
+  [ "$(jq -r .state <<<"$output")" = queued ] || fail "the second failure has no session item: $output"
+}
+
 @test "negative control: an ok job, and a failed one whose runner conf has no JOB_FAIL=session, file no session item" {
   job_fixture
   job_add fine; job_running fine 600

@@ -3,7 +3,8 @@
 # answers on, the volumes that hold every login, only the authorized_keys file, a cpuset so nproc
 # inside is honest), that it reuses a container only when nothing it was started with changed, that
 # `down` never removes a volume, and that the CI smoke still finds probe_hosts' readiness probe in
-# fleet-dispatch, so a reworded probe fails here and not only in the image job.
+# fleet-dispatch, so a reworded probe fails here and not only in the image job. Also which paths run the image
+# job (.github/workflows/fleet-agent.yml).
 
 setup() {
   load '../vendor/bats-support/load'
@@ -109,6 +110,45 @@ STUB
   assert_output --partial 'test -f "$st/.sync/peer" && echo 1 || echo 0'
   assert_output --partial 'echo kit; [ "$0" = kept ] || fleet-dispatch kit'   # the smoke runs it as _, the full probe
   refute_output --partial "'\\''"
+}
+
+@test "the smoke holds the image to every front .local/bin links and every tool the installer builds, from their own lists (ar-10938)" {
+  local want tools t
+  want=$(find "$REPO_ROOT/.local/bin/" -maxdepth 1 -type l -lname '../src/target/release/*' -printf '%f\n')
+  [ -n "$want" ] || fail "no front read from .local/bin"
+  tools=$(bash -c '. "$1" && local_rust_tools' _ "$REPO_ROOT/.local/src/installation_scripts/base_functions.sh" | cut -d: -f1)
+  [ -n "$tools" ] || fail "no Rust tool read from the installer"
+  run "$REPO_ROOT/tests/fleet-agent-smoke.sh" --tools
+  assert_success
+  for t in $want $tools; do assert_line "$t"; done
+  # A front named in the smoke's own tool check is a copy: adding one would run the image job on its PR again.
+  sed -n '/^on_node sh -c .set -e$/,$p' "$REPO_ROOT/tests/fleet-agent-smoke.sh" >"$SANDBOX/check"
+  [ -s "$SANDBOX/check" ] || fail "no tool check read from the smoke"
+  run grep -nwE "$(paste -sd'|' <<<"$want")" "$SANDBOX/check"
+  assert_failure 1
+}
+
+@test "the smoke fails when any tool's version call fails, not only the last one's, or a Rust tool is missing (ar-10938)" {
+  local t bad
+  { echo 'set -euo pipefail; on_node() { "$@"; }; rust_tools="smoke-rust-tool " fronts=front'
+    sed -n '/^on_node sh -c .set -e$/,$p' "$REPO_ROOT/tests/fleet-agent-smoke.sh"; } >"$SANDBOX/check"
+  mkdir -p "$SANDBOX/tools"
+  for t in claude tmux codex opencode pnpm uv kubectl wt smoke-rust-tool front; do
+    printf '%s\n' '#!/bin/sh' '[ "${0##*/}" != "$BAD_TOOL" ]' >"$SANDBOX/tools/$t"
+  done
+  chmod +x "$SANDBOX/tools/"*
+  BAD_TOOL='' PATH="$SANDBOX/tools:$PATH" run bash "$SANDBOX/check"
+  assert_success
+  assert_output --partial 'smoke: ok'
+  for bad in claude tmux pnpm uv kubectl front; do
+    BAD_TOOL=$bad PATH="$SANDBOX/tools:$PATH" run bash "$SANDBOX/check"
+    assert_failure
+    refute_output --partial 'smoke: ok'
+  done
+  rm "$SANDBOX/tools/smoke-rust-tool"
+  BAD_TOOL='' PATH="$SANDBOX/tools:$PATH" run bash "$SANDBOX/check"
+  assert_failure
+  assert_output --partial 'smoke: smoke-rust-tool is not on PATH in the image'
 }
 
 # push_plan <outcome>... -- a docker stub whose Nth push answers the Nth outcome: ok, 503 (ghcr's
@@ -254,7 +294,7 @@ key_repo() {
     .local/src/tmux/patched/p.patch .local/lib/say.sh .local/lib/build-scope.sh .local/lib/crate-links.sh .local/bin/fleet-node; do
     echo "$f v1" >"$KEYREPO/$f"
   done
-  ln -s ../src/fleet/target/release/agent-queue "$KEYREPO/.local/bin/agent-queue"
+  ln -s ../src/target/release/agent-queue "$KEYREPO/.local/bin/agent-queue"
   printf 'ARG BASE_IMAGE=base\n# a comment\nFROM debian AS base\nRUN base-v1\nFROM ${BASE_IMAGE} AS base-in\nFROM base-in AS tools-build\nRUN tools-v1\nFROM scratch AS tools\nFROM base-in AS image\nRUN image-v1\n' >"$KEYREPO/containers/fleet-agent/Containerfile"
   mkdir -p "$KEYREPO/tests" "$KEYREPO/.config/agent-stores"
   echo v1 >"$KEYREPO/.config/agent-stores/stores.json"
@@ -285,7 +325,7 @@ key_repo() {
   t=$(key tools)
   mkdir -p "$KEYREPO/tests/fixtures"; echo fixture >"$KEYREPO/tests/fixtures/flow.json"; git -C "$KEYREPO" add -A
   [ "$(key tools)" = "$t" ]
-  for f in .local/src/agent-panel/src/main.rs .local/src/fleet/Cargo.toml .config/agent-stores/stores.json .local/src/installation_scripts/base_functions.sh \
+  for f in .local/src/agent-panel/src/main.rs .local/src/fleet/Cargo.toml .local/src/Cargo.lock .config/agent-stores/stores.json .local/src/installation_scripts/base_functions.sh \
     .local/lib/crate-links.sh .local/src/installation_scripts/packages.conf; do
     echo changed >>"$KEYREPO/$f"; git -C "$KEYREPO" add -A
     [ "$(key tools)" != "$t" ] || fail "$f did not move the tools key"
@@ -301,22 +341,24 @@ collect_tree() {
   mkdir -p "$DOT/.local/src" "$DOT/.local/bin"
   cp -r "$REPO_ROOT/.local/src/installation_scripts" "$DOT/.local/src/"
   cp -r "$REPO_ROOT/.local/lib" "$DOT/.local/"
-  ln -s ../src/fleet/target/release/agent-queue "$DOT/.local/bin/agent-queue"
+  cp "$REPO_ROOT/.local/src/Cargo.toml" "$DOT/.local/src/"
+  ln -s ../src/target/release/agent-queue "$DOT/.local/bin/agent-queue"
   local b
   for b in "$@"; do mkdir -p "$DOT/.local/src/${b%/*}" && echo bin >"$DOT/.local/src/$b" && chmod +x "$DOT/.local/src/$b"; done
 }
 
 @test "collect-tools copies every tool the installer builds to its path under .local/src, and fails naming one with no build (ar-10569)" {
-  collect_tree agent-panel/target/release/agent-panel agent-web/target/release/agent-web hub-tui/target/release/hub \
-    hub-core/target/release/hub-cases kblab/target/release/kblab timebox/target/release/timebox
+  collect_tree target/release/agent-panel target/release/agent-web target/release/hub \
+    target/release/hub-cases target/release/kblab timebox/target/release/timebox
   run "$REPO_ROOT/containers/fleet-agent/collect-tools.sh" "$DOT" "$BATS_TEST_TMPDIR/out"
   assert_failure 1
-  assert_output --partial 'collect-tools: no build of .local/src/fleet/target/release/agent-queue'
-  mkdir -p "$DOT/.local/src/fleet/target/release" && echo bin >"$DOT/.local/src/fleet/target/release/agent-queue" && chmod +x "$DOT/.local/src/fleet/target/release/agent-queue"
+  assert_output --partial 'collect-tools: no build of .local/src/target/release/agent-queue'
+  echo bin >"$DOT/.local/src/target/release/agent-queue" && chmod +x "$DOT/.local/src/target/release/agent-queue"
   run "$REPO_ROOT/containers/fleet-agent/collect-tools.sh" "$DOT" "$BATS_TEST_TMPDIR/out"
   assert_success
-  [ -x "$BATS_TEST_TMPDIR/out/agent-panel/target/release/agent-panel" ]
-  [ -x "$BATS_TEST_TMPDIR/out/fleet/target/release/agent-queue" ]
+  [ -x "$BATS_TEST_TMPDIR/out/target/release/agent-panel" ]
+  [ -x "$BATS_TEST_TMPDIR/out/target/release/agent-queue" ]
+  [ -x "$BATS_TEST_TMPDIR/out/timebox/target/release/timebox" ]
 }
 
 @test "the Containerfile's stages are the ones build.sh builds and pulls, and its fleet steps are ones the installer has (ar-10569)" {
@@ -327,4 +369,56 @@ collect_tree() {
   done_steps=$(sed -n 's/^ARG BASE_DONE=//p' "$cf")
   [ -n "$done_steps" ]
   for fn in ${done_steps//,/ }; do grep -qE "^ *step +fleet +$fn\$" "$REPO_ROOT/.local/src/installation_scripts/base_functions.sh" || fail "fleet_steps has no step $fn"; done
+}
+
+# fa_paths <wf> <trigger>: that trigger's path lines, one a line
+fa_paths() { awk -v t="  $2:" '$0 == t {p=1; next} /^  [a-z_]+:/ {p=0} p && /^      - / {sub(/^      - /, ""); print}' "$1"; }
+
+# crate_paths <wf> <trigger>: that trigger's paths under .local/src that are in a directory with a Cargo.toml, or
+# are the workspace's own Cargo.toml or Cargo.lock, or whose wildcard comes before that directory's name ends
+# (.local/src/**, .local/src/hub-*/**, .local/**), so it can take in a crate
+crate_paths() {
+  local p d pre
+  while IFS= read -r p; do
+    pre=${p%%[*?[]*}
+    if [ "$pre" != "$p" ] && { [[ .local/src/ == "$pre"* ]] || [[ $pre == .local/src/* && ${pre#.local/src/} != */* ]]; }; then
+      printf '%s\n' "$p"
+      continue
+    fi
+    case $p in
+      .local/src/Cargo.*) printf '%s\n' "$p"; continue ;;
+      .local/src/*) ;;
+      *) continue ;;
+    esac
+    d=${p#.local/src/}
+    [ ! -e "$BATS_TEST_DIRNAME/../../.local/src/${d%%/*}/Cargo.toml" ] || printf '%s\n' "$p"
+  done < <(fa_paths "$1" "$2")
+}
+
+@test "fleet-agent.yml's PR trigger is the image, its build and the smoke's inputs, a subset of the push list (ar-7176)" {
+  local fa="$BATS_TEST_DIRNAME/../../.github/workflows/fleet-agent.yml" p
+  run fa_paths "$fa" pull_request
+  set -f # the paths are literal globs
+  for p in containers/fleet-agent/** .local/src/installation_scripts/** .local/bin/claude-acct tests/fleet-agent-smoke.sh .github/workflows/fleet-agent.yml; do
+    assert_line -- "$p"
+  done
+  # The tools the image only carries run on main's push, not on a PR.
+  for p in .local/src/fleet-dispatch/** .local/src/agent-web/** .local/src/agent-panel/** .local/bin/skill-deploy .local/bin/wt; do
+    refute_line -- "$p"
+  done
+  # No crate source at all, whatever the crate: it moves the tools key, so each such run compiles every tool (ar-10938).
+  run crate_paths "$fa" pull_request
+  assert_output ""
+  # Every PR path is also a push path, so a merge that changes one still runs the smoke.
+  run bash -c 'comm -23 <(sort <<<"$1") <(sort <<<"$2")' _ "$(fa_paths "$fa" pull_request)" "$(fa_paths "$fa" push)"
+  assert_output ""
+  run fa_paths "$fa" push
+  assert_line -- ".local/src/fleet-dispatch/**"
+  assert_line -- ".local/src/fleet/src/acct/**"
+  # Negative control: a PR list that regrew a hot path is caught by the same read.
+  awk '{print} $0 == "      - .local/bin/fleet-node" && !d {print "      - .local/src/agent-web/**\n      - .local/src/Cargo.lock\n      - .local/src/**\n      - .local/src/hub-*/**\n      - .local/**"; d=1}' "$fa" >"$BATS_TEST_TMPDIR/grown.yml"
+  run fa_paths "$BATS_TEST_TMPDIR/grown.yml" pull_request
+  assert_line -- ".local/src/agent-web/**"
+  run crate_paths "$BATS_TEST_TMPDIR/grown.yml" pull_request
+  assert_output $'.local/src/agent-web/**\n.local/src/Cargo.lock\n.local/src/**\n.local/src/hub-*/**\n.local/**'
 }

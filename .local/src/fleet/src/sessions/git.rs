@@ -4,6 +4,7 @@
 //! main cache (`$MAIN_CACHE`) for a TTL. The file names are the bash libs' own (`slug_`, `canon_`,
 //! `base_`, `fetched_` and the `.lock` of a fill), so a pass cache a bash step started is read here.
 
+pub(super) use crate::ancestry::{git_ok_env, NO_LAZY_FETCH};
 use agent_core::forge::remote::{self, forge_remote, state_dir, Hosts};
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -14,32 +15,9 @@ pub(super) fn git_ok(dir: &str, args: &[&str]) -> bool {
     git_ok_env(dir, args, &[])
 }
 
-/// The env that reads a commit a blob:none clone lacks as absent (see `git_ok_env`).
-pub(super) const NO_LAZY_FETCH: &[(&str, &str)] = &[("GIT_NO_LAZY_FETCH", "1")];
-
-/// `git_ok` with `env` set: `GIT_NO_LAZY_FETCH=1` reads a commit a blob:none clone lacks as
-/// absent instead of lazy-fetching a pack (ar-8487).
-pub(super) fn git_ok_env(dir: &str, args: &[&str], env: &[(&str, &str)]) -> bool {
-    crate::status(
-        Command::new("git")
-            .envs(env.iter().copied())
-            .arg("-C")
-            .arg(dir)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null()),
-    )
-    .is_ok_and(|s| s.success())
-}
-
 /// A pass cache file of `dir`: `<cache>/<prefix><dir with / as %>`; None with no cache dir.
 fn keyed(cache: &str, prefix: &str, dir: &str) -> Option<PathBuf> {
     (!cache.is_empty()).then(|| Path::new(cache).join(format!("{prefix}{}", dir.replace('/', "%"))))
-}
-
-pub(super) fn nonempty(p: &Path) -> bool {
-    std::fs::metadata(p).is_ok_and(|m| m.len() > 0)
 }
 
 /// `body` lands at `file` whole or not at all: written beside it, then renamed. A failed write
@@ -93,7 +71,7 @@ pub use agent_core::forge::remote::origin_repo;
 /// answer per directory per pass (`cache`), because a pass asks 700 times. None for no origin.
 pub fn repo_slug(dir: &str, cache: &str) -> Option<String> {
     let f = keyed(cache, "slug_", dir);
-    if let Some(f) = f.as_ref().filter(|f| nonempty(f)) {
+    if let Some(f) = f.as_ref().filter(|f| agent_core::files::nonempty(f)) {
         let s = std::fs::read_to_string(f).unwrap_or_default();
         return Some(s.lines().next().unwrap_or_default().to_string());
     }
@@ -119,7 +97,7 @@ pub fn repo_slug(dir: &str, cache: &str) -> Option<String> {
 /// One answer per directory per pass.
 pub fn forge_of(dir: &str, cache: &str) -> String {
     let f = keyed(cache, "canon_", dir);
-    if let Some(f) = f.as_ref().filter(|f| nonempty(f)) {
+    if let Some(f) = f.as_ref().filter(|f| agent_core::files::nonempty(f)) {
         let s = std::fs::read_to_string(f).unwrap_or_default();
         return s.trim_end_matches('\n').to_string();
     }
@@ -170,7 +148,7 @@ pub fn default_base(dir: &str, b: &Base) -> String {
     let rem = canonical_remote(dir, b.cache);
     let name = format!("base_{slug}_{rem}");
     let key = Path::new(b.main_cache).join(&name);
-    if nonempty(&key) && age_secs(&key).is_some_and(|a| a < b.ttl) {
+    if agent_core::files::nonempty(&key) && age_secs(&key).is_some_and(|a| a < b.ttl) {
         return std::fs::read_to_string(&key)
             .unwrap_or_default()
             .trim_end_matches('\n')

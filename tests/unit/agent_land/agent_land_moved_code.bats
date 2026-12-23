@@ -18,12 +18,12 @@ land_copy() {
   LAND="$SANDBOX/land/src/agent-land/agent-land"
 }
 
-# moved_at_merge: `gh pr merge` also changes the copy's gates.sh, as an autopull during the merge queue would; the
+# moved_at_merge: `gh pr merge` also changes the copy's item.sh, as an autopull during the merge queue would; the
 # new line says when that code is sourced.
 moved_at_merge() {
   mv "$NOTES_FIXTURE/gh.script" "$NOTES_FIXTURE/gh.main"
   gh_script <<EOF
-[ "\$1 \$2" != 'pr merge' ] || printf '%s\n' "printf 'sourced: moved gates.sh\\\\n' >&2" >>"$SANDBOX/land/src/agent-land/lib/gates.sh"
+[ "\$1 \$2" != 'pr merge' ] || printf '%s\n' "printf 'sourced: moved item.sh\\\\n' >&2" >>"$SANDBOX/land/src/agent-land/lib/item.sh"
 . "\$NOTES_FIXTURE/gh.main"
 EOF
 }
@@ -36,7 +36,7 @@ EOF
   assert_line 'merge: #42 MERGED at 01234567'
   assert_line "merge: agent-land's code changed on disk during this run, so a fresh run records #42"
   assert_line 'merge: #42 already MERGED, recording it'
-  run bash -c 'grep -c "^sourced: moved gates.sh$" <<<"$1"; grep -c "^landed #42$" <<<"$1"' _ "$output"
+  run bash -c 'grep -c "^sourced: moved item.sh$" <<<"$1"; grep -c "^landed #42$" <<<"$1"' _ "$output"
   assert_output $'1\n1'
   run grep -c 'gh pr merge 42' "$LOG"
   assert_output 1
@@ -73,6 +73,6 @@ EOF
   AGENT_LAND_RERUN=1 run "$LAND" 42 --item ship
   assert_success
   refute_output --partial 'a fresh run records'
-  refute_output --partial 'sourced: moved gates.sh'
+  refute_output --partial 'sourced: moved item.sh'
   assert_line 'landed #42'
 }

@@ -7,7 +7,7 @@ setup() {
   load '../vendor/bats-assert/load'
   SUBJECT="$BATS_TEST_DIRNAME/../shard.sh"
   # tests.yml exports SHARD_HOSTED_SPEED and SHARD_POOL_SECONDS to every step, this run's too: each case sets its own.
-  unset SHARD_HOSTED_SPEED SHARD_POOL_SECONDS SHARD_POOL_SHARDS SHARD_POOL_MAX SHARD_FORK
+  unset SHARD_HOSTED_SPEED SHARD_POOL_SECONDS SHARD_POOL_SHARDS SHARD_HOSTED_FREE SHARD_FORK
   export SHARD_DIR="$BATS_TEST_TMPDIR/t"
   export SHARD_WEIGHTS="$SHARD_DIR/w.tsv"
   mkdir -p "$SHARD_DIR/unit" "$SHARD_DIR/integ"
@@ -25,7 +25,7 @@ fixture() {
 
 
 # fast_shards <tests.yml>: each fast tier's most shards, "<tier> <max>", one tier a line, from
-# the weights job's FAST_SHARDS
+# the queue-bin job's FAST_SHARDS
 fast_shards() {
   sed -nE 's/^ *FAST_SHARDS: *(.*)$/\1/p' "$1" | tr ' ' '\n' | grep . | tr '=' ' '
 }
