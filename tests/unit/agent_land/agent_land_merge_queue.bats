@@ -538,8 +538,8 @@ STUB
   run reaped_run queue_wait 0123456789abcdef 2026-12-15T00:00:00Z
   assert_success
   assert_equal "$(cat "$NOTES_FIXTURE/reads")" 2
-  # A wait whose last read is still rate limited at the deadline says so, never "still in the merge queue", and stamps no
-  # queue stall: the PR's state is unread (code-review finding).
+  # A wait whose last read is still rate limited at the deadline says so, never "still in the merge queue": the PR's
+  # state is unread (code-review finding).
   gh_script <<'STUB'
 echo 'GraphQL: API rate limit already exceeded for user ID 4242.' >&2; exit 1
 STUB

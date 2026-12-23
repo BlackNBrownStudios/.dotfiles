@@ -380,22 +380,22 @@ p=${url##*page=}; [ -f "$NOTES_FIXTURE/fj.page$p" ] && exec cat "$NOTES_FIXTURE/
   echo 12 > "$NOTES_FIXTURE/pr.queue"
   run cmd_reap
   assert_success
-  assert_output --partial 'queue item fix-crash: PR o/game#12 is in its merge queue, which merges it with no session; no lander starts on it'
   refute_output --partial 'land queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .note)" 'PR o/game#12 is in its merge queue, which merges it with no session'
   # the queue merged another PR: main moved, and this one is still queued
   git -C "$SANDBOX/repos/game" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "other (#13)"
   git -C "$SANDBOX/repos/game" push -q origin HEAD:main
   run cmd_reap
   assert_success
-  refute_output --partial 'fix-crash'   # said once
+  refute_output --partial 'fix-crash'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .land_tries // "", .ask // ""] | join("|")')" 'review||'
   # a queue nobody can read is not "not queued"
   rm "$NOTES_FIXTURE/pr.queue"
   echo 'HTTP 502: Bad Gateway' > "$NOTES_FIXTURE/pr.queue.err"
   run cmd_reap
   assert_success
-  assert_output --partial "PR o/game#12's merge queue could not be read; no lander starts on it"
   refute_output --partial 'land queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .note)" "PR o/game#12's merge queue could not be read"
   # NEGATIVE CONTROL: another PR queued, not this one, so its lander starts
   rm "$NOTES_FIXTURE/pr.queue.err"
   echo 13 > "$NOTES_FIXTURE/pr.queue"
