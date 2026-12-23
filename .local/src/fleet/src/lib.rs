@@ -5,6 +5,7 @@
 #![warn(unused_crate_dependencies)]
 
 pub mod acct;
+pub mod ancestry;
 pub mod ask;
 pub mod bench;
 pub mod board_keys;

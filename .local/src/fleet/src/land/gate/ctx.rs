@@ -41,6 +41,8 @@ pub struct Ctx {
     pub head_ref: String,
     pub verdict: String,
     pub vnote: String,
+    /// `--body-only`: the fail is on the PR body's text alone.
+    pub body_only: bool,
     pub plan: String,
     pub phase: String,
     /// The pointer stub `--plan` named, when it named one.
@@ -117,6 +119,7 @@ impl Ctx {
             head_ref: get("head_ref"),
             verdict: get("verdict"),
             vnote: get("vnote"),
+            body_only: on("bodyonly"),
             plan: get("plan"),
             phase: get("phase"),
             stub: get("stub"),

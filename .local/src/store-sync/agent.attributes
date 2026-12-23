@@ -28,9 +28,11 @@ releases/state.json merge=lease
 prs/sync.json merge=lease
 # The NEEDS YOU pager's paged ids, which only the holder writes (ar-7982).
 pager/* merge=lease
-# The holder's reap marks (fleet-dispatch lib/settle.sh), which a handover left on two hosts (ar-10158).
+# The holder's reap marks and waits (stuck/, reap_stuck) of fleet-dispatch lib/settle.sh, which a handover left on two
+# hosts (ar-10158).
 dispatch/host-miss/* merge=lease
 dispatch/reap-miss/* merge=lease
+dispatch/stuck/* merge=lease
 # State of the holder's dispatch and dream passes (ar-11122). lane-cache is a day's cache of lane verdicts a worker's
 # fleet-dispatch also writes, so the holder's copy serves.
 dispatch/orphans.tsv merge=lease

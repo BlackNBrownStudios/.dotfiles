@@ -4,11 +4,12 @@
 use super::ctx::{cut, git, last, text, Ctx};
 use super::review::{self, covers, head_of, live, own_validate, reread, worked_item};
 use super::{fail, Gate, Stop};
+use crate::ancestry::merges_clean;
 use crate::dispatch::validate::{validate_slug, verb};
 use crate::json::Value;
 use crate::judge;
 use crate::kept::Tool;
-use crate::land::verdict::merges_are_clean;
+use crate::land::verdict::{hold, marked, Hold};
 
 /// `fleet-dispatch validate`, which files the validate item and starts its session.
 const FILE: Tool = Tool::new("fleet-dispatch validate", verb);
@@ -35,19 +36,19 @@ pub fn gate(c: &mut Ctx) -> Gate {
     if let Some(vit) = &vit {
         let covered = covers(c, &c.head, head_of(&vslug));
         let got = if covered {
-            posted(c, &vslug)?
+            posted(c, &vslug, vit)?
         } else {
             Posted::None
         };
-        if let Posted::Verdict(sha, state, desc) = got {
-            return judged(c, &vslug, vit, (&sha, &state, &desc), &why);
+        if let Posted::Verdict(v) = got {
+            return judged(c, &vslug, vit, &v, &why);
         }
         if live(vit) {
             if covered && !matches!(got, Posted::Stale) {
                 return wait(c, &format!("#{pr} needs a second agent's review ({why}), so it waits on {vslug}; that session lands it on a pass"));
             }
             let moved = format!(
-                "#{pr} moved on to {}, which a new validate item reviews",
+                "#{pr} moved on (head {}), which a new validate item reviews",
                 cut(&c.head)
             );
             if c.aq(&["drop", &vslug, "--as", "duplicate", "--why", &moved])
@@ -146,16 +147,26 @@ fn claim(c: &mut Ctx) -> Gate {
     fail("validate", format!("could not re-read {}", c.item))
 }
 
+/// A review status that rules on the head that would merge.
+struct Verdict {
+    /// The commit it is on.
+    sha: String,
+    /// `success` or `failure`.
+    state: String,
+    desc: String,
+    /// What clears it, when it is a fail.
+    fix: &'static str,
+}
+
 /// What the review status on a validate item's head says for the head that would merge.
 enum Posted {
     None,
-    /// A fail that does not hold on this head: a new validate item reviews it.
+    /// A fail that no longer holds, whose item gives way to a new one.
     Stale,
-    /// The commit, the state (success or failure) and the description.
-    Verdict(String, String, String),
+    Verdict(Verdict),
 }
 
-fn posted(c: &Ctx, vslug: &str) -> Gate<Posted> {
+fn posted(c: &Ctx, vslug: &str, vit: &Value) -> Gate<Posted> {
     let vhead = head_of(vslug);
     let Ok(sha) = git(&[
         "rev-parse",
@@ -181,17 +192,25 @@ fn posted(c: &Ctx, vslug: &str) -> Gate<Posted> {
         )
     })?;
     Ok(match got {
-        Some((state, _)) if state == "failure" && !fail_holds(c, vslug, vhead) => Posted::Stale,
-        Some((state, desc)) if matches!(state.as_str(), "success" | "failure") => {
-            Posted::Verdict(sha, state, desc)
-        }
+        Some((state, desc)) if state == "failure" => ruled(c, (vslug, vit), sha, desc)?,
+        Some((state, desc)) if state == "success" => Posted::Verdict(Verdict {
+            sha,
+            state,
+            desc,
+            fix: "",
+        }),
         _ => Posted::None,
     })
 }
 
 /// A verdict on the reviewed head, read: a pass from a session that did not work the author item goes on.
-fn judged(c: &Ctx, vslug: &str, vit: &Value, verdict: (&str, &str, &str), why: &str) -> Gate {
-    let (sha, state, desc) = verdict;
+fn judged(c: &Ctx, vslug: &str, vit: &Value, verdict: &Verdict, why: &str) -> Gate {
+    let Verdict {
+        sha,
+        state,
+        desc,
+        fix,
+    } = verdict;
     let (at, review, item) = (cut(sha), &c.review, &c.item);
     let Some(note) = desc.strip_prefix(&format!("{vslug}: ")) else {
         // gate: al-validate-gate
@@ -206,7 +225,7 @@ fn judged(c: &Ctx, vslug: &str, vit: &Value, verdict: (&str, &str, &str), why: &
         return fail("validate", format!("{vslug} was worked by session {s}, which also worked {item}: the verdict must come from another agent"));
     }
     if state != "success" {
-        return fail("validate", format!("{vslug} failed #{} on {at} ({note}): a fix is a new head, which a new validate item reviews", c.pr));
+        return fail("validate", format!("{vslug} failed #{} on {at} ({note}): a fix is {fix}, which a new validate item reviews", c.pr));
     }
     println!("validate: pass from {vslug} on {at} ({why})");
     Ok(())
@@ -248,12 +267,45 @@ fn wait(c: &Ctx, why: &str) -> Gate {
     Err(Stop::Exit(VALIDATE_WAIT))
 }
 
-/// A fail VSLUG posted on SHA holds on HEAD only across git's own merges of the base: a merge that resolved a conflict
-/// (often the very fix the verdict asked for) is the author's own code, which a new validate item reviews.
-fn fail_holds(c: &Ctx, vslug: &str, sha: &str) -> bool {
-    if merges_are_clean(".", "HEAD", &c.onto(), sha) {
-        return true;
-    }
-    println!("validate: {vslug} failed {}; HEAD {} merged {} with changes of its own, so a new validate item reviews it", cut(sha), cut(&c.head), c.base);
-    false
+/// Whether the fail VSLUG posted on SHA holds on HEAD. It does only across git's own merges of the base: a merge that
+/// resolved a conflict (often the very fix the verdict asked for) is the author's own code, which a new validate item
+/// reviews. A fail on the body alone holds while the body reads as it did.
+fn ruled(c: &Ctx, (vslug, vit): (&str, &Value), sha: String, desc: String) -> Gate<Posted> {
+    let body = if marked(&desc) {
+        review::body_now(c).or_else(|e| {
+            // gate: al-validate-gate
+            fail(
+                "validate",
+                format!(
+                    "could not read #{}'s body, which {vslug}'s fail judged ({e}); re-run",
+                    c.pr
+                ),
+            )
+        })?
+    } else {
+        String::new()
+    };
+    let clean = merges_clean(".", "HEAD", &sha, &c.onto());
+    let fix = match hold(clean, &desc, &body) {
+        Hold::Holds => "a new head",
+        Hold::HoldsBody => "an edit of the PR body (or a new head)",
+        Hold::Merged => {
+            println!("validate: {vslug} failed {}; HEAD {} merged {} with changes of its own, so a new validate item reviews it", cut(&sha), cut(&c.head), c.base);
+            return Ok(Posted::Stale);
+        }
+        Hold::Edited => {
+            println!("validate: #{}'s body changed since {vslug} failed it, so a new validate item reviews it", c.pr);
+            // A reviewer that has ruled will not look again: its item, when not closed yet, is dropped like an older
+            // head's. One with no verdict was filed for the edited body, so the landing waits on it.
+            let gone = text(vit, "verdict") == "fail";
+            return Ok(if gone { Posted::Stale } else { Posted::None });
+        }
+    };
+    let state = "failure".into();
+    Ok(Posted::Verdict(Verdict {
+        sha,
+        state,
+        desc,
+        fix,
+    }))
 }

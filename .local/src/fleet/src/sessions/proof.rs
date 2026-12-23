@@ -3,11 +3,11 @@
 //! `validate_failed_here`), read as agent-land's validate gate reads them.
 
 use super::git::{self, Base};
-use super::prs::{is_ancestor, re_quote};
+use super::prs::re_quote;
 use super::prs_store::{each, field, values};
+use crate::ancestry::{adds_only_merges, merges_clean};
 use crate::ere::Ere;
 use crate::json::{self, Value};
-use crate::land::verdict::{merges_are_clean, only_merges_added};
 use std::io::{BufRead, BufReader};
 
 /// The lines of each `## Phases` section, its closing `## ` heading included (sed's
@@ -251,18 +251,26 @@ fn validate_of<'a>(all: &'a [Value], set: &str) -> Option<(&'a Value, &'a Value)
         }
     }
     let v = v?;
+    // A review filed again on the same head keeps its slug, so a live record speaks over a ruled one.
+    let mut named = None;
     for rec in all {
-        if field(rec, "slug").ok()? == v {
+        if field(rec, "slug").ok()? != v {
+            continue;
+        }
+        let state = rec.at("state").as_str().unwrap_or_default();
+        if crate::queue::store::ACTIVE.contains(&state) {
             return Some((v, rec));
         }
+        named = named.or(Some(rec));
     }
-    None
+    named.map(|rec| (v, rec))
 }
 
 /// What agent-land's validate gate would say of this head: `failed <slug>` when the item's
 /// validate item (its `validate:`) records a fail verdict that covers it, `<slug>, a second agent's
 /// review` while that item is live on it and has not landed it (a pass included), else None.
-/// The live states follow validate gate's; change them together.
+/// The live states follow the validate gate's; change them together. A `--body-only` fail reads failed
+/// here until agent-land next runs and files the review again: a pass reads no PR body.
 pub fn validate_hold(q: &str, slugs: &str, h: &Head) -> Option<String> {
     if [slugs, h.oid].iter().any(|s| s.is_empty() || *s == "-") {
         return None;
@@ -274,7 +282,7 @@ pub fn validate_hold(q: &str, slugs: &str, h: &Head) -> Option<String> {
     let vd = json::tsv_cell(rec.or("verdict", &dash)).ok()?;
     let vh = json::tsv_cell(rec.or("verdict_head", &dash)).ok()?;
     let st = json::tsv_cell(rec.at("state")).ok()?;
-    if vd == "fail" && head_covers(h, &vh) && merges_clean(h, &vh) {
+    if vd == "fail" && head_covers(h, &vh) && head_merges_clean(h, &vh) {
         return Some(format!("failed {v}"));
     }
     let live = crate::queue::store::ACTIVE.contains(&st.as_str());
@@ -287,8 +295,7 @@ fn clone_of<'a>(h: &Head<'a>) -> Option<&'a str> {
     Some(h.clone).filter(|c| !c.is_empty() && *c != "-")
 }
 
-/// The head is `sha`, or adds to it nothing but merges of the base (agent-land's covers: its
-/// catch_up merges the base in before validate gate reads the verdict). A clone that lacks either
+/// `adds_only_merges` of the head in its clone, over that clone's base. A clone that lacks either
 /// commit, or no clone, covers only the head itself.
 fn head_covers(h: &Head, sha: &str) -> bool {
     if sha.is_empty() || sha == "-" {
@@ -297,20 +304,16 @@ fn head_covers(h: &Head, sha: &str) -> bool {
     if h.oid.starts_with(sha) {
         return true;
     }
-    let Some(clone) = clone_of(h).filter(|c| is_ancestor(c, sha, h.oid)) else {
-        return false;
-    };
-    only_merges_added(clone, h.oid, &git::default_base(clone, h.base), sha)
+    clone_of(h).is_some_and(|c| adds_only_merges(c, h.oid, sha, || git::default_base(c, h.base)))
 }
 
-/// Every merge the head adds to `sha` is git's own, across which a fail verdict holds; a merge that resolved a conflict
-/// gets a new validate item.
-fn merges_clean(h: &Head, sha: &str) -> bool {
+/// `merges_clean` of the head in its clone, over that clone's base. A clone that lacks either
+/// commit, or no clone, is clean only at `sha` itself.
+fn head_merges_clean(h: &Head, sha: &str) -> bool {
     if h.oid.starts_with(sha) {
         return true;
     }
-    clone_of(h)
-        .is_some_and(|clone| merges_are_clean(clone, h.oid, &git::default_base(clone, h.base), sha))
+    clone_of(h).is_some_and(|c| merges_clean(c, h.oid, sha, &git::default_base(c, h.base)))
 }
 
 /// The numbers of the PRs of `repo` (`owner/repo`, case-blind) a session owns, ascending and once
@@ -353,6 +356,32 @@ pub fn own_prs(q: &str, own: &str, session_prs: &str, repo: &str) -> Vec<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_review_filed_again_on_one_head_reads_live_not_failed() {
+        let q = concat!(
+            r#"{"slug":"a","state":"running","validate":"validate-a-abc"}"#,
+            "\n",
+            r#"{"slug":"validate-a-abc","state":"done","verdict":"fail","verdict_head":"abc"}"#,
+            "\n",
+            r#"{"slug":"validate-a-abc","state":"queued"}"#,
+        );
+        let base = Base {
+            cache: "",
+            main_cache: "",
+            ttl: 0,
+        };
+        let head = Head {
+            oid: "abc",
+            clone: "-",
+            base: &base,
+        };
+        let got = validate_hold(q, "a", &head);
+        assert_eq!(
+            got.as_deref(),
+            Some("validate-a-abc, a second agent's review")
+        );
+    }
     use crate::test_util::{write, Scratch};
 
     const PLAN: &str = "# p\n## Goal\n#7 here is not phases\n## Phases\n- [x] P1 #12 landed\n- [ ] other/repo#30\n## Results\n#40 heading line\n#41 after\n";

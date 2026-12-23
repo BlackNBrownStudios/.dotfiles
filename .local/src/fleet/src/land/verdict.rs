@@ -1,46 +1,68 @@
-//! Which commits a second agent's verdict still holds on after the head moved: one rule for the validate gate, which
-//! lands on it, and for fleet-sessions' close verdict (`sessions::proof`), which waits on it. REV is the head as the
-//! checkout CLONE names it, BASE the ref it lands on and SHA the commit the verdict is on.
+//! Whether a second agent's fail on a landing's PR still holds, against the head and the body in front of the validate
+//! gate.
+//!
+//! Why: a fail on the body alone (`--body-only`) has no code to fix, and a clean merge-up keeps a fail, so it could only
+//! be cleared by filing a validate item by hand (ar-10980, #6647). An edited body never passes by itself: a new validate
+//! item reviews it.
 
-use agent_core::forge::remote::git;
+/// What opens a marked fail's note.
+const MARK: &str = "[body ";
 
-/// REV adds to SHA outside BASE no commit but merges, so a verdict on SHA still reads its diff. The caller has checked
-/// that SHA is an ancestor.
-pub(crate) fn only_merges_added(clone: &str, rev: &str, base: &str, sha: &str) -> bool {
-    let (not_sha, not_base) = (format!("^{sha}"), format!("^{base}"));
-    let list = [
-        "rev-list",
-        "--count",
-        "--no-merges",
-        rev,
-        &not_sha,
-        &not_base,
-    ];
-    git(clone, &list).as_deref() == Some("0")
+/// The mark of BODY, `[body HASH]`, which the verdict gate puts after `<vslug>: ` in the status of a fail the body alone
+/// caused. A forge hands a body back with CRs and the shell trims its end, so neither counts as an edit.
+pub(super) fn body_mark(body: &str) -> String {
+    let same = body.replace('\r', "");
+    let hash = crate::sha1::hex(same.trim_end().as_bytes());
+    format!("{MARK}{}]", &hash[..12])
 }
 
-/// Every merge REV adds to SHA outside BASE is git's own merge of its two parents (the tree `git merge-tree
-/// --write-tree` makes), so it carries no line of its own: no conflict resolution, no edit. A history it cannot read, or
-/// an octopus merge, is not clean.
-pub(crate) fn merges_are_clean(clone: &str, rev: &str, base: &str, sha: &str) -> bool {
-    let (not_sha, not_base) = (format!("^{sha}"), format!("^{base}"));
-    let list = [
-        "rev-list",
-        "--merges",
-        "--parents",
-        rev,
-        &not_sha,
-        &not_base,
-    ];
-    let own = |line: &str| {
-        let ids: Vec<&str> = line.split_whitespace().collect();
-        let [m, p1, p2] = ids[..] else {
-            return false;
-        };
-        let made = git(clone, &["merge-tree", "--write-tree", p1, p2]);
-        let made = made.as_deref().and_then(|t| t.lines().next());
-        let tree = git(clone, &["rev-parse", &format!("{m}^{{tree}}")]);
-        made.is_some() && made == tree.as_deref()
-    };
-    git(clone, &list).is_some_and(|out| out.lines().all(own))
+/// DESC, a fail's status description, carries a mark, so the body counts.
+pub(super) fn marked(desc: &str) -> bool {
+    note(desc).starts_with(MARK)
+}
+
+fn note(desc: &str) -> &str {
+    desc.split_once(": ").map_or("", |(_, note)| note)
+}
+
+/// What a fail says of the head and body now.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Hold {
+    Holds,
+    /// Marked, and the body is the one it judged.
+    HoldsBody,
+    /// Marked, and the body changed.
+    Edited,
+    /// HEAD merged the base with changes of its own, or git cannot say.
+    Merged,
+}
+
+/// Whether the fail DESC holds: CLEAN says HEAD adds to the failed commit only git's own merges. BODY counts only for a
+/// marked DESC.
+pub(super) fn hold(clean: bool, desc: &str, body: &str) -> Hold {
+    match note(desc) {
+        _ if !clean => Hold::Merged,
+        n if !n.starts_with(MARK) => Hold::Holds,
+        n if n.starts_with(&body_mark(body)) => Hold::HoldsBody,
+        _ => Hold::Edited,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_marked_fail_holds_only_while_the_body_it_judged_stands() {
+        let desc = format!("validate-a-01234567: {} reword it", body_mark("one\n"));
+        assert_eq!(hold(true, &desc, "one\r\n\r\n"), Hold::HoldsBody);
+        assert_eq!(hold(true, &desc, "two"), Hold::Edited);
+        assert_eq!(hold(false, &desc, "two"), Hold::Merged);
+    }
+
+    #[test]
+    fn an_unmarked_fail_holds_whatever_the_body_says() {
+        let desc = "validate-a-01234567: the [body x] of this note is not at its start";
+        assert_eq!(hold(true, desc, "two"), Hold::Holds);
+    }
 }

@@ -3,12 +3,13 @@
 
 use std::process::{Command, Stdio};
 
-use super::ctx::{cut, git, git_ok, has_word, piped, run, text, word, Ctx};
+use super::ctx::{cut, git, has_word, piped, run, text, word, Ctx};
 use super::{die, fail, Gate, Stop};
+use crate::ancestry::adds_only_merges;
 use crate::dispatch::validate::validate_slug;
 use crate::json::{self, Value};
 use crate::land::plumb::lastline;
-use crate::land::verdict::only_merges_added;
+use crate::land::verdict::body_mark;
 use crate::queue::store::ACTIVE;
 
 const WORKFLOW: &str = "it changes .github/workflows; check it for a leaked secret, a widened permissions grant or a pull_request_target checkout of the PR head";
@@ -181,11 +182,12 @@ fn filed_for(all: &[Value], prefix: &str, ours: &str) -> String {
 /// The head that would merge is SHA, or adds to it nothing but merges of the base (catch_up's clean merges), so a
 /// verdict on SHA still reads its diff.
 pub fn covers(c: &Ctx, head: &str, sha: &str) -> bool {
-    if sha.is_empty() || head.starts_with(sha) {
-        return !sha.is_empty();
-    }
-    git_ok(&["merge-base", "--is-ancestor", sha, "HEAD"])
-        && only_merges_added(".", "HEAD", &c.onto(), sha)
+    !sha.is_empty() && (head.starts_with(sha) || adds_only_merges(".", "HEAD", sha, || c.onto()))
+}
+
+/// The PR's body as the forge has it now, or why it could not be read.
+pub fn body_now(c: &Ctx) -> Result<String, String> {
+    c.op("pr-view", &[], &["body", ".body"])
 }
 
 /// The part of a validate item's name that says which head it reviews.
@@ -346,7 +348,19 @@ pub fn verdict(c: &mut Ctx) -> Gate {
             "{vslug} is too long for the {review} status's {DESC_MAX}-character description"
         ));
     }
-    let desc = json::head(&format!("{vslug}: {}", c.vnote), DESC_MAX).to_string();
+    let mark = if c.body_only {
+        let body = body_now(c).or_else(|e| {
+            // gate: none
+            die(format!(
+                "could not read #{}'s body ({e}), which a --body-only fail records; re-run",
+                c.pr
+            ))
+        })?;
+        body_mark(&body) + " "
+    } else {
+        String::new()
+    };
+    let desc = json::head(&format!("{vslug}: {mark}{}", c.vnote), DESC_MAX).to_string();
     if let Err(e) = c.op("pr-post-status", &[], &[&sha, state, review, &desc]) {
         // gate: al-verdict-gate
         return fail(
@@ -373,8 +387,13 @@ pub fn verdict(c: &mut Ctx) -> Gate {
 /// The author item back in the queue with the findings, and the landing stopped.
 fn failed(c: &Ctx, vslug: &str, at: &str) -> Gate {
     let (pr, item) = (&c.pr, &c.item);
+    let clears = if c.body_only {
+        " (the PR body alone: edit it and re-run agent-land, no new head needed)"
+    } else {
+        ""
+    };
     let note = format!(
-        "note=validation failed on #{pr} at {at} ({vslug}): {}",
+        "note=validation failed on #{pr} at {at} ({vslug}): {}{clears}",
         c.vnote
     );
     let back = c

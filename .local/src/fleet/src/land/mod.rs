@@ -21,4 +21,4 @@ pub mod plumb;
 pub mod pr;
 pub mod protected;
 pub mod queue;
-pub mod verdict;
+mod verdict;
