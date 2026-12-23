@@ -816,13 +816,13 @@ XML
 
 # The tests' guard is the shard step's, so the pod's container start and stop never cut a green shard:
 # unit 1/3 of run 50199565869 passed its bats in 172 s and was cut at 601 s by the job's guard (ar-10263).
-@test "the fast step's SHARD_GUARD is its own timeout-minutes in seconds, under the job's, so the deadline stops bats inside the guard" {
+@test "the fast step's SHARD_GUARD is its own timeout-minutes in seconds, under the job's, so the process tree and then the deadline's stop come inside the guard" {
   run python3 -I - "$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml" <<'PY'
 import sys, yaml
 job = yaml.safe_load(open(sys.argv[1]))["jobs"]["fast"]
 step = next(s for s in job["steps"] if s.get("name") == "Fast tier shard")
 env = step["env"]
-print(int(env["SHARD_GUARD"]) == 60 * int(step["timeout-minutes"]), 0 < int(env["SHARD_STOP_MARGIN"]) < int(env["SHARD_GUARD"]),
+print(int(env["SHARD_GUARD"]) == 60 * int(step["timeout-minutes"]), 0 < int(env["SHARD_STOP_MARGIN"]) < int(env["SHARD_TREE_MARGIN"]) < int(env["SHARD_GUARD"]),
       int(job["timeout-minutes"]) > int(step["timeout-minutes"]))
 PY
   assert_success

@@ -295,47 +295,63 @@ realrepo() {
   assert_success
 }
 
-@test "the hook requires shellcheck, and lint.sh fails on a missing one only when required" {
+@test "the hook requires shellcheck" {
   mkrepo; stubs
   stub tests/lint.sh 'echo "lint req=${LINT_REQUIRE_SHELLCHECK-unset} $*" >>"$CALLS"'
   PREPUSH_CHANGED=a.sh run --separate-stderr hook
   assert_success
   grep -q 'lint req=1 --only a.sh' "$CALLS"
-  # the real lint.sh, shellcheck pointed at a path that does not exist
-  # only the shellcheck lines are asserted: the house rules scan the whole tree and may fail for their own reasons
+}
+
+# These run the fixture's copy of lint.sh, never "$REPO"'s: the house rules read the whole tree on every call, so
+# five calls over the real one grew with every rule, this file to 365 s by 2026-12-22. In a PR shard they also read
+# base blobs the blob:none checkout leaves out, and with no network git spent 0.6 s failing to fetch each (ar-11461).
+@test "no fast test runs the repo's own lint.sh over the whole tree (ar-11461)" {
+  whole_tree() { grep -rnE --include='*.bats' --include='*.bash' '\$\{?([A-Z_]{2,}|[A-VX-Z])\}?(/\.\.)*(/tests)?/lint\.sh"? +--' "$@"; }
+  run whole_tree "$REPO/tests/unit" "$REPO/tests/integ"
+  assert_output ''
+  # Negative control: the call this file made is found.
+  printf 'run "%s/tests/lint.sh" --only x\n' '$REPO' >"$BATS_TEST_TMPDIR/bad.bats"
+  run whole_tree "$BATS_TEST_TMPDIR"
+  assert_output --partial 'bad.bats:1:'
+}
+
+@test "lint.sh fails on a missing shellcheck only when it is required" {
+  realrepo
+  # shellcheck pointed at a path that does not exist
   # the skipped list may name others first: a checkout with no base (a merge_group run) also skips argjson (ar-9291)
-  LINT_SHELLCHECK_BIN=/nonexistent/shellcheck run --separate-stderr "$REPO/tests/lint.sh" --only "$REPO/tests/lint.sh"
+  LINT_SHELLCHECK_BIN=/nonexistent/shellcheck run --separate-stderr "$W/tests/lint.sh" --only "$W/tests/lint.sh"
   [[ "$output" == *"shellcheck: NOT INSTALLED (skipped)"* && "$output" =~ "SKIPPED (not installed): "([^,[:space:]]+,)*shellcheck(,|[[:space:]]|$) ]]
-  LINT_REQUIRE_SHELLCHECK=1 LINT_SHELLCHECK_BIN=/nonexistent/shellcheck run --separate-stderr "$REPO/tests/lint.sh" --only "$REPO/tests/lint.sh"
+  LINT_REQUIRE_SHELLCHECK=1 LINT_SHELLCHECK_BIN=/nonexistent/shellcheck run --separate-stderr "$W/tests/lint.sh" --only "$W/tests/lint.sh"
   assert_failure 1
   [[ "$stderr" == *"NOT INSTALLED, and this run requires it"* && "$stderr" == *"pacman -S shellcheck"* ]]
 }
 
 @test "lint.sh runs shellcheck in batches, and one failing batch fails the gate (ar-8476)" {
+  realrepo
   local sc="$BATS_TEST_TMPDIR/sc" calls="$BATS_TEST_TMPDIR/sc-calls" files=() i
   # one line per process: how many files it got; the second process fails
   printf '#!/bin/sh\nn=0; for a; do case $a in -*) ;; *) n=$((n+1));; esac; done\necho "$n" >>"%s"\n[ "$(wc -l <"%s")" -ne 2 ]\n' "$calls" "$calls" >"$sc"
   chmod +x "$sc"
-  for i in $(seq 1 30); do files+=("$REPO/tests/lint.sh"); done
-  # only the shellcheck lines are asserted: the house rules scan the whole tree and may fail for their own reasons
-  LINT_SHELLCHECK_BIN="$sc" run --separate-stderr "$REPO/tests/lint.sh" --only "${files[@]}"
+  for i in $(seq 1 30); do files+=("$W/tests/lint.sh"); done
+  LINT_SHELLCHECK_BIN="$sc" run --separate-stderr "$W/tests/lint.sh" --only "${files[@]}"
   [ "$(paste -sd, "$calls")" = "25,5" ]
   [[ "$stderr" == *"shellcheck: FAILED at severity=error (30 files)"* ]]
 }
 
 @test "lint.sh stops the shellcheck pass at LINT_DEADLINE, naming how far it got and the pod's CPU (ar-10331)" {
+  realrepo
   local sc="$BATS_TEST_TMPDIR/sc" calls="$BATS_TEST_TMPDIR/sc-calls" files=() i
   printf '#!/bin/sh\necho called >>"%s"\n' "$calls" >"$sc"
   chmod +x "$sc"
-  for i in $(seq 1 30); do files+=("$REPO/tests/lint.sh"); done
-  # only the shellcheck lines are asserted: the house rules scan the whole tree and may fail for their own reasons
-  LINT_DEADLINE=$(($(date +%s) - 1)) LINT_SHELLCHECK_BIN="$sc" run --separate-stderr "$REPO/tests/lint.sh" --only "${files[@]}"
+  for i in $(seq 1 30); do files+=("$W/tests/lint.sh"); done
+  LINT_DEADLINE=$(($(date +%s) - 1)) LINT_SHELLCHECK_BIN="$sc" run --separate-stderr "$W/tests/lint.sh" --only "${files[@]}"
   [ ! -e "$calls" ]
   [[ "$stderr" == *"shellcheck: STOPPED at the lint deadline, 0 of 30 files checked"* ]]
   [[ "$stderr" == *"shellcheck: this container's cgroup: cpu.weight "* ]]
   [[ "$stderr" == *"shellcheck: FAILED at severity=error (30 files)"* ]]
   # Negative control: a deadline still ahead runs every batch, under its cap, and passes.
-  LINT_DEADLINE=$(($(date +%s) + 3600)) LINT_SHELLCHECK_BIN="$sc" run --separate-stderr "$REPO/tests/lint.sh" --only "${files[@]}"
+  LINT_DEADLINE=$(($(date +%s) + 3600)) LINT_SHELLCHECK_BIN="$sc" run --separate-stderr "$W/tests/lint.sh" --only "${files[@]}"
   [ "$(wc -l <"$calls")" -eq 2 ]
   [[ "$output" == *"shellcheck: clean at severity=error (30 files)"* ]]
   [[ "$stderr" != *"STOPPED"* ]]

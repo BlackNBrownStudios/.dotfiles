@@ -9,7 +9,8 @@
 # background process a test left behind. Two paths reap that session: this script's EXIT trap,
 # and, for a KILL that skips every trap, the session leader's parent-death TERM (--lead below).
 # It also sets the run's soft core limit to 0 and puts this checkout's agent-core first on PATH (below).
-# In CI it also says how full the run left /tmp and fails one past the limit (tmp_room below).
+# In CI it also says how full the run left /tmp and fails one past the limit (tmp_room below), and a run
+# still going at SHARD_TREE_AT prints its process tree (print_tree below).
 set -uo pipefail
 # A run writes no core dump unless a test raises the limit itself: a test that crashes a process
 # on purpose (jq under a ulimit -v cap) filled the host's coredump store and paged
@@ -87,6 +88,19 @@ tmp_room() {
   return 1
 }
 
+# print_tree: every process of this pid namespace (in CI the shard's own container) as a tree with what each
+# waits in, then each one's open pipes, so the log of a shard cut in a hang names the test and the process it
+# waits on, and who holds the other end. bats --jobs prints nothing of a file until every file before it has
+# ended, so without this a cut shard's log named no more than the first unfinished file (ar-11461).
+print_tree() {
+  echo "run-bats.sh: still running at SHARD_TREE_AT, the shard's process tree:"
+  ps -ww -e -o pid,ppid,sid,etimes,stat,wchan:20,args --forest | cut -c1-400
+  echo "run-bats.sh: the pipes each process holds, as fd=pipe:"
+  find /proc/[0-9]*/fd -maxdepth 1 -lname 'pipe:*' -printf '%h %f=%l\n' 2>/dev/null |
+    awk '{ split($1, p, "/"); if (!(p[3] in held)) pid[++n] = p[3]; held[p[3]] = held[p[3]] " " $2 }
+      END { for (i = 1; i <= n; i++) print "  " pid[i] ":" held[pid[i]] }'
+}
+
 # --lead <wrapper pid> <bats args...>: the session leader, a child of the wrapper started with a
 # parent-death TERM, with TMPDIR the owned dir. A wrapper killed past its traps (a KILL from the
 # tool or hook that ran it) reaps nothing, and the session it started ran on for hours: a parallel
@@ -113,7 +127,7 @@ fi
 # Why: the runs were invisible, so nine stacked suites showed only as a load number
 # (ar-3291). A nested run (a test of this script) inherits RUN_BATS_OUTER and records nothing, and
 # neither does CI.
-own= sid= rec= trace_dir=
+own= sid= nap= rec= trace_dir=
 ledger="${LOCAL_TESTS_LEDGER:-${XDG_STATE_HOME:-$HOME/.local/state}/local-tests/runs.tsv}"
 live="${LOCAL_TESTS_LIVE:-${XDG_RUNTIME_DIR:-/tmp}/local-tests}"
 record_live() {   # this run's live line, replaced whole so a reader never sees half of it
@@ -159,6 +173,7 @@ own=$(mktemp -d "${TMPDIR:-/tmp}/bats-run-XXXXXX") || exit 1
 # session still writes into the dir when rm runs.
 reap() {
   local rc=$? full=
+  [ -z "$nap" ] || kill "$nap" 2>/dev/null
   if [ -n "$sid" ]; then
     kill_session -s "$sid"
   fi
@@ -216,6 +231,22 @@ fi
 # fork and $! is the new session's id, the leader's pid, whose parent is this script. Such a job
 # also starts with stdin on /dev/null and SIGINT ignored, past any trap: <&0 keeps stdin, and the
 # leader's env restores SIGINT for bats so the Ctrl-C handed on reaches it.
+# The tree time is this run's own: a run nested in a test must not print one too.
+tree_at=${SHARD_TREE_AT:-}
+unset SHARD_TREE_AT
 TMPDIR="$own" setsid setpriv --pdeathsig TERM "$self" --lead $$ ${CI:+--no-tempdir-cleanup} "$@" <&0 &
 sid=$!
+# SHARD_TREE_AT (epoch seconds, tests.yml's fast shards) is just before the shard is cut: a run still going
+# then prints its tree, once, and goes on to its end or the cut. The nap is that one deadline, not a poll:
+# wait -n returns at whichever ends first.
+if [ -n "$tree_at" ]; then
+  left=$((tree_at - $(date +%s)))
+  setpriv --pdeathsig TERM sleep "$((left > 0 ? left : 0))" </dev/null >/dev/null 2>&1 &
+  nap=$!
+  ended='' rc=0
+  wait -n -p ended "$sid" "$nap" || rc=$?
+  [ "$ended" = "$nap" ] || exit "$rc"
+  nap=''
+  print_tree >&2
+fi
 wait "$sid"

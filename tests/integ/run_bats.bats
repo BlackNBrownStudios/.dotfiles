@@ -263,3 +263,39 @@ EOT
   assert_line --regexp $'^[0-9.]+\tinteg/slow\\.bats\tcut$'
   no_leftovers
 }
+
+# A PR shard that hung was cut at its step's guard with nothing in its log past the first unfinished file, so no
+# cut named what hung (ar-11461). Nothing here waits on the clock: the run's nap is a stub that ends once the
+# fixture's test has started, and the test stays blocked until the tree has been printed.
+@test "a run still going at SHARD_TREE_AT prints its process tree, with the hung test in it, and goes on to its end (ar-11461)" {
+  local go="$BATS_TEST_TMPDIR/go" hold="$BATS_TEST_TMPDIR/hold" bin="$BATS_TEST_TMPDIR/bin" real
+  mkfifo "$go" "$hold" && mkdir "$bin"
+  real=$(command -v sleep)
+  # 600 is the fixture's straggler; the one other sleep is the nap
+  printf '#!/bin/sh\n[ "$1" != 600 ] || exec %q 600\nread -r _ <%q\n' "$real" "$go" >"$bin/sleep"
+  chmod +x "$bin/sleep"
+  fixture hang "echo started >$(printf %q "$go"); read -r _ <$(printf %q "$hold")"
+  tree_run() {
+    timeout 60 env -i PATH="$bin:$PATH" HOME="$HOME" TMPDIR="$TMPDIR" XDG_RUNTIME_DIR="$BATS_TEST_TMPDIR" XDG_STATE_HOME="$BATS_TEST_TMPDIR/state" \
+      SHARD_TREE_AT=$(($(date +%s) + 3600)) "$RUN" "${JOBS[@]}" "$BATS_TEST_TMPDIR/hang.bats" 2>&1 |
+      while IFS= read -r line; do
+        printf '%s\n' "$line"
+        case $line in *"the pipes each process holds"*) echo printed >"$hold" ;; esac
+      done
+    return "${PIPESTATUS[0]}"
+  }
+  run tree_run
+  assert_output --partial "still running at SHARD_TREE_AT, the shard's process tree:"
+  assert_line --regexp '^ *[0-9]+ .*bats-exec-test .*hang\.bats'
+  assert_line --regexp '^  [0-9]+: [0-9]+=pipe:\[[0-9]+\]'
+  assert_line --partial "ok 1 hang"
+  assert_success
+  no_leftovers
+  # Negative control: a run that ends before its tree time prints none.
+  fixture quick "true"
+  run env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" XDG_RUNTIME_DIR="$BATS_TEST_TMPDIR" XDG_STATE_HOME="$BATS_TEST_TMPDIR/state" \
+    SHARD_TREE_AT=$(($(date +%s) + 3600)) "$RUN" "${JOBS[@]}" "$BATS_TEST_TMPDIR/quick.bats"
+  assert_success
+  refute_output --partial "process tree"
+  no_leftovers
+}
