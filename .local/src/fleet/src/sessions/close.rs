@@ -15,7 +15,7 @@
 //! Each branch carries a `// step:<id>` tag, which fleet_states_doc.bats holds to the table's rows
 //! and order.
 
-use super::tail::HELD;
+use super::tail::{HELD, RUNS};
 use crate::ere::Ere;
 use crate::json::{self, Value};
 
@@ -78,9 +78,10 @@ fn name(s: &str) -> bool {
     !s.is_empty() && !s.contains(' ')
 }
 
-/// Work left that is no diff: an item running here or failed, a red nightly after the merge.
+/// Work left that is no diff: an item running here or failed, a red nightly after the merge. An item that
+/// waits on the session's own ask is none (tail asks_text): reap holds it on the ask once the window closes.
 fn held(b: &str) -> bool {
-    b.ends_with("is running here")
+    b.ends_with(RUNS)
         || b.starts_with("nightly red after PR")
         || b.strip_prefix("its item ")
             .and_then(|r| r.split_once(' '))
@@ -401,6 +402,41 @@ mod tests {
             "its item s failed: its PR o/r#5 closed without merging"
         ));
         assert!(!held("its item s has failed: x"));
+    }
+
+    /// 2026-12-23: 12 sessions stayed open up to 6 days, each kept for the item its own ask held.
+    #[test]
+    fn a_quiet_session_whose_item_waits_on_its_own_ask_closes() {
+        let of = |blockers: &str, idle: u32| {
+            let mut row = json::parse(&format!(
+                r#"{{"bucket":"NEEDS","reason":"1 pending ask(s)","own_asks":1,"idle_min":{idle},"age_min":7300,"blockers":["open ask A1",{blockers}]}}"#
+            ))
+            .unwrap();
+            add(&mut row, &cfg());
+            let c = row.at("close");
+            (c.at("verdict").text(), c.at("why").text())
+        };
+        let asked = r#""no plan file and nothing merged","its item s waits on ask A1""#;
+        let (v, why) = of(asked, 7241);
+        assert_eq!(v, "now");
+        assert_eq!(why, "quiet 7241m, its ask reopens it on an answer");
+        assert_eq!(of(asked, 20).0, "after", "not quiet yet");
+        // negative controls: an item no ask of its own holds, a second one beside it, and unlanded work
+        for (b, why) in [
+            (r#""its item s is running here""#, "work left here: "),
+            (
+                r#""its item s waits on ask A1","its item t is running here""#,
+                "work left here: its item t",
+            ),
+            (
+                r#""1 dirty file(s): a, no PR","its item s waits on ask A1""#,
+                "land it: ",
+            ),
+        ] {
+            let got = of(b, 7241);
+            assert_eq!(got.0, "keep", "{b}");
+            assert!(got.1.starts_with(why), "{got:?}");
+        }
     }
 
     #[test]

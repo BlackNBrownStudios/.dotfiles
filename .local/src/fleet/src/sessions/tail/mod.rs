@@ -50,6 +50,7 @@ pub const CELLS: &[&str] = &[
     "parkn",
     "wend",
     "askids",
+    "askfor",
     "prs",
     "cwd",
     "edited",
@@ -240,10 +241,14 @@ fn facts(c: &Cells, p22: &str, p23: &str, p24: &str, p25: &str) -> Facts {
 }
 
 pub(super) const HELD: &str = "is still open with every phase done or queued";
+/// An own item with work left and no ask of the session's to wait on (bucket.rs plan_blockers).
+pub(super) const RUNS: &str = "is running here";
+/// An own item that waits on the session's own ask (asks_text), the ask's id after it.
+pub(super) const ASKED: &str = " waits on ask ";
 
 /// The wake facts (an idle local session, or the one asking about itself), the
 /// bucket, a parked ask's note, its finished flag, a turn stopped on its own line, the blockers,
-/// unlanded work elsewhere, and an own item held open named failed or waiting on its watch.
+/// unlanded work elsewhere, and an own item held open named failed, waiting on its watch or on an ask.
 pub fn bucket_step(c: &Cells, qrow: &str, t: &Tail, r: &dyn Reads) -> Verdict {
     let (wake, cron) = wakes(c, t, r);
     let facts_now = facts(c, &cron, "-", c.v("carried"), &detached(c, &wake));
@@ -281,6 +286,7 @@ pub fn bucket_step(c: &Cells, qrow: &str, t: &Tail, r: &dyn Reads) -> Verdict {
         }
     }
     let (blk, bucket) = held_open(c, qrow, blk, bucket, r);
+    let blk = asks_text(c.v("askfor"), &blk);
     Verdict {
         bucket,
         fin,
@@ -363,6 +369,28 @@ fn held_open(
         Some((b, k)) => (b.into(), k.into()),
         None => (both.clone(), both),
     }
+}
+
+/// `text` with each own item that waits on the session's own ask (`askfor`, `<slug>=<ask id>` words) saying so
+/// in place of running here or held open. Read as work left, it kept the window open until the human
+/// answered, and the item left running/ only once the window closed: 12 sessions sat 5 to 6 days on
+/// 2026-12-23. The answer needs no window: reap holds the item on the ask, which restarts it.
+pub fn asks_text(askfor: &str, text: &str) -> String {
+    text.split("; ")
+        .map(|b| {
+            askfor
+                .split_whitespace()
+                .filter_map(|w| w.split_once('='))
+                .find(|(s, _)| {
+                    b == format!("its item {s} {RUNS}") || b == format!("its item {s} {HELD}")
+                })
+                .map_or_else(
+                    || b.to_string(),
+                    |(s, id)| format!("its item {s}{ASKED}{id}"),
+                )
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 /// item_closed_pr: the comma list of the running item `slug`'s recorded PRs (`open_pr:` or `pr:`,

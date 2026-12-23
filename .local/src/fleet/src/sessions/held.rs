@@ -5,6 +5,7 @@
 use super::bucket;
 use super::conf::Conf;
 use super::driver::{self, Scratch};
+use super::tail::{ASKED, RUNS};
 use super::views::{self, str_val, Shown};
 use super::{close, git, gitfacts, probes, prs, wakes};
 use crate::clock::now;
@@ -230,10 +231,12 @@ fn item_of(b: &str) -> Option<&str> {
         let (slug, pr) = of(" closed without merging")?.split_once(" failed: its PR ")?;
         (!pr.is_empty() && !pr.contains(' ')).then_some(slug)
     };
+    let asked = || Some(b.strip_prefix("its item ")?.split_once(ASKED)?.0);
     close::close_item(b)
         .or_else(|| close::probe_item(b).map(|(slug, _)| slug))
-        .or_else(|| of(" is running here"))
+        .or_else(|| of(RUNS)?.strip_suffix(' '))
         .or_else(failed)
+        .or_else(asked)
         .filter(|s| !s.is_empty() && !s.contains(' '))
 }
 
@@ -350,6 +353,7 @@ mod tests {
             "its item ar-1 is still open with every phase done or queued",
             "its item ar-1 waits until watch w reads OK, every phase done or queued",
             "its item ar-1 failed: its PR o/r#7 closed without merging",
+            "its item ar-1 waits on ask Ab12",
         ] {
             assert_eq!(item_of(b), Some("ar-1"), "{b}");
         }
