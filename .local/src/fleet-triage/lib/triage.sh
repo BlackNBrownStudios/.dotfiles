@@ -114,7 +114,7 @@ board_upsert() {
     if [ -z "$have" ] && awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" '$4 ~ /^[ \t]*- \[\/\]/ && $5 == c && $6 == w { f = 1 } END { exit !f }' <<<"$human"; then
       say "$p: started on the human sheet, left there"; continue
     fi
-    id=; [ -n "$have" ] || triage_shelved "$p" "$pri" || id=$(awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" '$2 == c && $3 == w { print $1; exit }' <<<"$closed")   # below #high an alarm is never reopened: reopen skips the intake gate (ar-10988)
+    id=; [ -n "$have" ] || { [ "$pri" != '#high' ] && [ -n "$(triage_kind "$p")" ]; } || id=$(awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" '$2 == c && $3 == w { print $1; exit }' <<<"$closed")   # below #high an alarm is never reopened: reopen skips the intake gate (ar-10988)
     if [ -n "$id" ]; then
       if $BENCH_NOTES_CMD ptask "$KPI_BOARD" reopen "$id" --why "fleet-bench: $p red again" --drop-hold >/dev/null; then
         if $BENCH_NOTES_CMD ptask "$KPI_BOARD" --owner agent edit "$id" --text "$text$(upsert_reason "$p" "$id" "$bare")" "${detail[@]}" "${sym[@]}" >/dev/null; then
@@ -565,8 +565,6 @@ trip_items() {
 # for one firing alert's red, tagged `alert`. Only a watch's starts
 # ahead of the other reds (fleet-dispatch pass_order). Nothing for any other red.
 triage_kind() { if key_watch "$1" >/dev/null; then echo ' watch'; elif [[ "$1" == 'check(alert): '* ]]; then echo ' alert'; fi; }
-# triage_shelved <key> <priority> -> rc 0 for a watch or alert below #high: the intake gate keeps it in improvements.md, never a row (ar-10988).
-triage_shelved() { [ "$2" != '#high' ] && [ -n "$(triage_kind "$1")" ]; }
 
 # triage_promote <rows> -> how many rows triage_queues were queued as red fixes. A red fix runs and
 # merges itself at any hour (policy.md Tier-3 gate), so each guard here keeps that from running away: a

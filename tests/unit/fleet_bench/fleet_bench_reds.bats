@@ -131,7 +131,7 @@ load 'common'
   # held past its patience, the next pass reads it and files the row that owns it
   watch stuck TRIP -3000 high
   run "$SUBJECT_TRIAGE" triage
-  assert_equal "$(cat "$reds")" $'check(watch): stuck tripped since\tboard'
+  assert_equal "$(cat "$reds")" $'check(watch): stuck tripped since\t#high'
   [[ "$(owner)" == 'came back row:'* ]]
   # NEGATIVE CONTROL: that row gone, a pass has read the red and nothing owns it, so it counts
   : > "$BOARD"; : > "$BOARD.agent-runtime"
