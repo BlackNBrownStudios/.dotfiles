@@ -38,6 +38,16 @@ struct Day<'a> {
 }
 
 impl Day<'_> {
+    /// `day`, midnight to midnight here, its GitHub reads waiting from now.
+    fn of(day: &str) -> Result<Day<'_>, String> {
+        Ok(Day {
+            day,
+            start: local(day, 0, "00:00")?,
+            end: local(day, 1, "00:00")?,
+            wait_until: crate::clock::now() + GH_WAIT_S,
+        })
+    }
+
     /// `argv` as a reader of GitHub runs: with the deadline its gh calls wait to.
     fn github(&self, argv: Vec<String>) -> Vec<String> {
         let wait = format!("GH_APP_WAIT_UNTIL={}", self.wait_until);
@@ -238,14 +248,7 @@ pub(super) fn row(
 /// The day's CI, and why each read that failed did on stderr, the runner's log; false when any did,
 /// so a failed nightly says so.
 pub(super) fn read_day(day: &str) -> Result<(Value, bool), String> {
-    let (start, end) = (local(day, 0, "00:00")?, local(day, 1, "00:00")?);
-    let wait_until = crate::clock::now() + GH_WAIT_S;
-    let at = Day {
-        day,
-        start,
-        end,
-        wait_until,
-    };
+    let at = Day::of(day)?;
     let gathered_at = crate::clock::local_is(crate::clock::now());
     let mut bad: Vec<String> = Vec::new();
     let mut named = |what: &str, got: Result<Value, String>| -> Option<Value> {
@@ -262,7 +265,7 @@ pub(super) fn read_day(day: &str) -> Result<(Value, bool), String> {
         named("hub ci pass", pass(&at, None))
     };
     // With no repos too: the job archive is every repo's.
-    let hosts = named("hub ci hosts", hosts(end)).unwrap_or(Value::Null);
+    let hosts = named("hub ci hosts", hosts(at.end)).unwrap_or(Value::Null);
     // One read per base branch; a hub that failed once is named once.
     let mut on_base: Vec<(&str, Option<Value>)> = Vec::new();
     for r in repos.iter().filter(|_| passes.is_some()) {
