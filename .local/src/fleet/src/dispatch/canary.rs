@@ -124,16 +124,9 @@ fn close_scored(slug: &str, word: &str) -> i32 {
     }
 }
 
-/// lib/end-reasons.conf, the one copy of the end lists, beside this checkout's bash.
+/// lib/end-reasons.conf's lists, a failed read said here.
 pub(super) fn ends() -> Option<Ends> {
-    let p = crate::front::local().ok()?.join("lib/end-reasons.conf");
-    match std::fs::read_to_string(&p) {
-        Ok(t) => Some(Ends::parse(&t)),
-        Err(e) => {
-            say(TOOL, &format!("cannot read {}: {e}", p.display()));
-            None
-        }
-    }
+    sys::end_lists().map_err(|e| say(TOOL, &e)).ok()
 }
 
 #[cfg(test)]

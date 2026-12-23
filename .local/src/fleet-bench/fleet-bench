@@ -220,7 +220,7 @@
 #                                share and window points per PR by model over BENCH_QUEUE_DAYS: queue
 #                                model= joined to outcomes, model-lane runs, pr-ci.jsonl and sources;
 #                                --by class splits each pairing by the task class on its outcome rows,
-#                                --by role by the system of the item's board row (fix(ci) is ci; _unscoped when none),
+#                                --by role by the system of the item's board row (fix(ci) is ci; _unscoped when none), and each runner's calls under its conf name,
 #                                --by lane by the model-lane lane its run logged under, or any of them together
 #   fleet-bench skills [--days N] [--json]
 #                                per skill, the queue items finished in the last N days (BENCH_QUEUE_DAYS)
