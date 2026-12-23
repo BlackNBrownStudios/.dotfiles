@@ -448,9 +448,9 @@ cmd_trainee_reject() {
 }
 
 # trainee_floor_why -> FLOOR_WHY, why the trainee floor is shut now (no trainee: lane, else floor_gate's
-# answer on the trainee's own resources, TRAINEE_GATE=1: the agent-hold, the gateway and the
-# GitHub budget; no Claude account, no load here), empty when it may start; trainee-pool reads it too,
-# so the readout and the pass say one thing.
+# answer on the trainee's own resources, TRAINEE_GATE=1: the agent-hold and the gateway; no
+# Claude account, no load here), empty when it may start; trainee-pool reads it too, so the readout and
+# the pass say one thing.
 trainee_floor_why() {
   trainee_load
   jq -e '[.candidates[]?.harness] | length > 0' <<<"$TRAINEE_CONF" >/dev/null 2>&1 ||
@@ -497,7 +497,7 @@ trainee_floor_start() {
   trainee_floor_why; why=$FLOOR_WHY
   # No trainee lane (candidates: []) is the floor's off switch: nothing of it starts, claude's part included.
   [ "${#hs[@]}" -gt 0 ] || { rm -f "$TRAINEE_DRY"; trainee_floor_log "shut, $why"; return "$FLOOR_SHUT"; }
-  # The batch review and a trainee PR's owner run on claude under claude's own gates (hold, restore walk, github budget,
+  # The batch review and a trainee PR's owner run on claude under claude's own gates (hold, restore walk,
   # this machine's pace, readable account usage), never FLOOR_WHY's gateway or cluster gate (ar-10580). With no account
   # room the owner waits in route and the batch review goes to reviewer_fallback (trainee_reviewer_pin).
   [ -z "$why" ] || { slots="the trainee floor is shut"; cwhy=$(TRAINEE_GATE=1 gate); [ -z "$cwhy" ] || cwait=$cwhy; }; cwhy=${cwhy:-$(machine_here_why)}
@@ -643,7 +643,7 @@ trainee_reason_key() {
 # trainee_rows -> the board rows the trainee floor weighs, in RANK_JQ order: every open agent-lane row a
 # worker takes and the tier-3 rows (walk_store t3,open), judged or not, since trainee_row_why is the trainee's rule and the promoted item still meets
 # item_tier and trainee_public_why. The judged rows alone (day_picks) were about 9 a day of 653 open
-# #pts/1-3 rows (2026-11-19). A verdict still holds a row as picks and t3_ready read it: `failed` (its
+# #pts/1-3 rows (2026-11-19). A verdict still holds a row as picks read it: `failed` (its
 # session died), a `skip` the policy still defines for the row's current text on an ungated row, and on a
 # gated row only a compliance_held skip (ar-10537).
 # A triage_queued red is triage_promote's, as in picks.
@@ -657,7 +657,7 @@ trainee_rows() {
   # One walk, a project's tier-3 rows first: unique_by keeps a row's first copy, and a tier-3 row's copy carries its worker.
   walk_store t3,open '' | jq -c 'if has("row_tier") then . + {worker: "tier3", t3rank: [.rank, .prio, (0 - .order)]} else . end' >"$d/rows" ||
     { echo "fleet-dispatch: trainee_rows: the board walk failed" >&2; rm -rf "$d"; return 1; }
-  # a tier-3 row carries no why yet: the store ranks it, as it does t3_picks' rows
+  # a tier-3 row carries no why yet: the store ranks it, as picks.rs does day_ranked's
   dispatch_store rank-fields --today "${DISPATCH_TODAY:-$(date +%F)}" --missing 1 <"$d/rows" >"$d/ranked" || { echo "fleet-dispatch: trainee_rows: rank-fields failed" >&2; rm -rf "$d"; return 1; }
   # bounded: one line per dispatch policy rule; project area names, one per project
   jq -sc --slurpfile triage_queued <(triage_queued_json "$(cat "$d/rows")") --argjson prules "$(policy_rules)" --argjson games "$(dispatch_store game-areas <"$d/rows")" \

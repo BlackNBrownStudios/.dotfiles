@@ -708,7 +708,7 @@ pending_checks() {
   item ship
   handoff_stub 0
   pending_checks
-  printf '%s\n' '- [ ] the phase' >"$PLAN"
+  printf '%s\n' '## Phases' '- [ ] the phase' >"$PLAN"
   cd "$(dirname "$PLAN")"
   AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=1 run "$LAND" 42 --item ship --plan "$(basename "$PLAN")" --phase 'the phase'
   assert_failure 6
@@ -720,7 +720,7 @@ pending_checks() {
   item ship
   handoff_stub 0
   pending_checks
-  printf '%s\n' '- [ ] the phase' >"$PLAN"
+  printf '%s\n' '## Phases' '- [ ] the phase' >"$PLAN"
   AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=1 run "$LAND" 42 --item ship --plan "$PLAN" --phase 'the phase'
   assert_failure 6
   assert_output --partial 'ship: handed off (1 of 2) to wait on o/r#42 in review'
@@ -741,7 +741,7 @@ pending_checks() {
   item ship
   handoff_stub 0
   pending_checks
-  printf '%s\n' '- [ ] the phase' >"$PLAN"
+  printf '%s\n' '## Phases' '- [ ] the phase' >"$PLAN"
   mkdir -p "$BATS_TEST_TMPDIR/repo/scripts/test"
   : >"$BATS_TEST_TMPDIR/repo/scripts/test/gate-and-land.sh"
   printf '%s\n' "$BATS_TEST_TMPDIR/repo" >"$NOTES_FIXTURE/toplevel"
@@ -771,7 +771,7 @@ pending_checks() {
   item ship
   handoff_stub 0
   pending_checks
-  printf '%s\n' '- [ ] the phase' >"$PLAN"
+  printf '%s\n' '## Phases' '- [ ] the phase' >"$PLAN"
   mkdir -p "$BATS_TEST_TMPDIR/repo"
   printf '%s\n' "$BATS_TEST_TMPDIR/repo" >"$NOTES_FIXTURE/toplevel"
   AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=1 run "$LAND" 42 --item ship --plan "$PLAN" --phase 'the phase'
