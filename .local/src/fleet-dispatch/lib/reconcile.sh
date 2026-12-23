@@ -2,182 +2,15 @@
 # fleet-dispatch lib/reconcile.sh: After a reap, reconciles the board with the queue: answered and moved gates, failed-row asks, orphaned starts and plan reconcile.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# own_record <slug> <item json> -- the slug names this record: agent-queue show and set read a reused
-# slug's newest item, so a write by slug for an older record would land on another item (land_row).
-own_record() { [ "$(agent-queue show "$1" --json 2>/dev/null | jq -r '.file // ""')" = "$(jq -r '.file // ""' <<<"$2")" ]; }
+# land_row <project> <row id> -- closes an open agent row whose work merged while it stayed open (fleet
+# src/dispatch/orphans.rs); 0 closed or its PR is open, 1 no PR holds it, 2 its forge did not answer, 3 the done
+# items were not read.
+land_row() { settled land-row -- "$1" "$2" </dev/null; }
 
-# land_orphan <slug> [open] [item json] -- a started row whose item ended ok before its PR merged (closed by hand
-# before agent-queue refused that): the row goes by that PR, not by the orphan timer. A merged:
-# commit, or a PR its forge reads as MERGED (item_pr_state, then recorded), goes to close_row; OPEN leaves it started for the
-# merge. Returns 1 when no PR holds the row, so the timer decides: no PR, closed unmerged, or a pr: its
-# forge says does not exist (said on each pass, since no later read finds it either); 2 when the forge
-# did not answer. `open` lets close_row close a row not started, and the item json reads that record
-# instead of the slug's newest (land_row).
-land_orphan() {
-  local it=${3:-} oid info state
-  [ -n "$it" ] || it=$(agent-queue show "$1" --json 2>/dev/null) || return 1
-  oid=$(jq -r '.merged // ""' <<<"$it")
-  if [ -z "$oid" ]; then
-    [ -n "$(jq -r '.pr // ""' <<<"$it")" ] || return 1
-    info=$(item_pr_state "$1" "$it") || {
-      [ $? = 3 ] || return 2
-      say "land_orphan: $1: the forge has no PR $(jq -r .pr <<<"$it"), so no PR holds its row"; return 1
-    }
-    read -r state oid _ <<<"$info"; oid=${oid#-} oid=${oid//,/ }
-    case "$state" in
-    # From land_row, an open PR holds the row only for an item that ended ok: a failed or cancelled
-    # run's PR left open is nobody's, and must not keep a held row from its ask.
-    OPEN) [ -z "${3:-}" ] || [ "$(jq -r '.outcome // ""' <<<"$it")" = landed ] || return 1; return 0 ;;
-    MERGED) [ -n "$oid" ] || return 1
-      ! own_record "$1" "$it" || agent-queue set "$1" "merged=$oid" >/dev/null || return 1
-      it=$(jq -c --arg m "$oid" '.merged = $m' <<<"$it") ;;
-    *) return 1 ;;
-    esac
-  fi
-  close_row "$1" "${2:-}" "$it"
-}
-
-# land_row <project> <row id> -- an open agent row whose work merged while it stayed open: each done
-# item naming it with a PR, newest first, goes to land_orphan with its own record, so a later run
-# under the same slug (agent-queue show reads the newest) does not hide the one that landed. On
-# 2026-11-22 ar-225's ok item hid behind its failed rerun, ar-3634's behind a re-fill, and both rows
-# were asked about again. A partial landing is not the row's work (ar-1270). Returns land_orphan's
-# 0 (closed, or a PR still open) or 2 (the forge did not answer) from the first item that is not 1;
-# 1 when no PR of any item merged or is open; 3 when the done items cannot be read.
-land_row() {
-  local it rc
-  row_done_items || return 3
-  while IFS= read -r it; do
-    rc=0; land_orphan "$(jq -r .slug <<<"$it")" open "$it" </dev/null || rc=$?
-    [ "$rc" = 1 ] || return "$rc"
-  done < <(jq -sc --arg r "$1:$2" 'map(select(.row == $r and .partial != "yes")) | sort_by(.finished // "") | reverse | .[]' <<<"$ROW_DONE")
-  return 1
-}
-
-# row_done_items -- ROW_DONE: every done queue item that names a row and a PR, a JSON object a line,
-# read once a process (about 2 s over every done item) and only by a pass that needs it.
-row_done_items() {
-  [ -z "${ROW_DONE+set}" ] || return 0
-  local d
-  d=$(agent-queue list --json --state done --since 3650d 2>/dev/null | jq -c 'select((.row // "") != "" and (.pr // "") != "")') || return 1
-  ROW_DONE=$d
-}
-
-# promote_cut <project> <id> -- exit 0 when the row's promote stopped between its two writes: in the notes ingest
-# record, since the row was last open (added, filed, unstarted or reopened), fleet-dispatch started it (promote's
-# `ptask start`) and no item, promote or land event followed. A pass killed there (RuntimeMaxSec at 13:17:02 on
-# 2026-12-07, one second after it started ar-8018) leaves the row started with no item, and nothing else hands it
-# back before the timer (ar-6517). A start that follows an item's move (a requeued item running again) has its item
-# events beside it, so it is no cut. A record it cannot read is no proof: exit 1.
-promote_cut() {
-  [ -r "$NOTES_INGEST" ] || return 1
-  # shellcheck disable=SC2016
-  { grep -F "\"id\":\"$2\"" "$NOTES_INGEST" || true; } | jq -se --arg p "$1" '
-    [.[] | select(.from == $p)] as $ev
-    | ([$ev | to_entries[] | select(.value.action | IN("added", "filed", "unstarted", "reopened")) | .key] | max // -1) as $open
-    | $ev[$open + 1:]
-    | any(.action == "started" and .by == "fleet-dispatch" and .stage == "backlog")
-      and all(.stage | IN("queue", "promote", "land") | not)' >/dev/null 2>&1
-}
-
-# orphan_settle <profile> <project> <id> <done items> -- settle an agent orphan seen past DISPATCH_REAP_GRACE before the timer; exit 1
-# leaves it to the timer. A row whose newest item closed ok with no PR lost the close its move wrote (agent-queue
-# reclose): closed with the item as proof, not un-started at the timer to be filled and refused again. A row whose
-# promote was cut before its add (promote_cut) owns no item and never will: un-started with no failed verdict, since
-# the pass that died failed, not the row; the next fill promotes it again. A row whose newest item ended failed or
-# cancelled and was never settled (orphan_item_ended) is handed back as settle_row would have.
-orphan_settle() {
-  local out
-  if out=$(agent-queue reclose "$2:$3" 2>/dev/null); then
-    logline "settled orphan $2 agent row $3: its item closed ok with no PR (${out%%$'\n'*})"
-    settle_event "$2" "orphan row settled on its item: ${out#*" board row $3 "}" --id "$3"
-    echo "settled $2: $3 (${out#*" board row $3 "})"
-  elif promote_cut "$2" "$3"; then
-    np "$1" ptask "$2" --owner agent unstart "$3" >/dev/null 2>&1 || { logline "orphan $2 agent row $3: its promote was cut, un-start failed"; return 1; }
-    logline "un-started orphan $2 agent row $3: its promote stopped before it filed an item"
-    settle_event "$2" "orphan row un-started: its promote stopped before it filed an item" --id "$3"
-    echo "un-started $2: $3 (its promote stopped before it filed an item)"
-  elif orphan_item_ended "$1" "$2" "$3" "$4"; then
-    :
-  else
-    return 1
-  fi
-}
-
-# orphan_item_ended <profile> <project> <id> <done items> -- exit 0 when the row's newest failed or cancelled agent item was
-# settled by settle_row now (un-started with a failed verdict, or dropped on the human's cancel). That item left the
-# row started with nothing to own it: reap_done_rows reads only today's and yesterday's finished items, so an item
-# that ended before then (a reap that did not run, a hold, a dead worker) was never settled, and the row waited the
-# full DISPATCH_ORPHAN_ROW_HOURS unowned (ar-8775). Exit 1, leaving the row to the timer, when no such item exists,
-# when its failure is already on record (the row was started again with no item, so charging it twice would hold the
-# row early), or when the row is still started.
-orphan_item_ended() {
-  local slug
-  slug=$(jq -rs --arg r "$2:$3" 'map(select(.row == $r and (.owner // "agent") == "agent" and .status != "ok")) | sort_by(.finished // "") | last | .slug // empty' <<<"$4") || return 1
-  [ -n "$slug" ] || return 1
-  ! grep -qsF "\"reason\":\"queue item $slug ended" "$VERDICTS" || return 1
-  settle_row "$slug"
-  [[ "$(row_line "$1" "$2" agent "$3")" != '- [/]'* ]]
-}
-
-# unstart_orphans -- a row started that no active queue item or gated row owns (row_owned in fleet src/links_rules.rs) is an
-# orphan: its session never filed an item, or died before reap could see one. If an item landed
-# (outcome landed) in the last DISPATCH_ORPHAN_HOURS plus a day names it, its PR decides first (land_orphan); a PR open
-# longer than that falls to the timer. An agent row whose newest item closed ok with no PR, not reopened since, is closed
-# with that item as proof (agent-queue reclose): the close its move wrote was lost, on a worker whose notes
-# did not sync (ar-6517); a parent with open children is un-started, to close with them. An agent row whose promote was
-# cut before its add (promote_cut) is un-started past the same grace, with no verdict. An agent row whose newest item ended failed or cancelled, too old for reap_done_rows, is settled as settle_row would past the same grace (orphan_item_ended). A row seen orphaned on every pass for DISPATCH_ORPHAN_ROW_HOURS is un-started and given a failed verdict, as
-# settle_row does, so it is judged again (an agent row is also held and asked about at DISPATCH_FIX_TRIES
-# failures, ask_failed_rows); the grace keeps a
-# session that started a row a minute ago from losing it. First sightings live in $DIR/orphans.tsv
-# (profile, project, key, first seen, and `human` for a human-sheet row); a row that stops being one drops out.
-# A human-sheet row is the fleet's only while its marker carries the `run:` agent-queue writes when its
-# item runs (unstart and done take it off): the human flips their own `[/]` in nvim with none, and that
-# row is never touched, even when an item once named it; nor is any human row of a profile with automation off. A queue or board it cannot read changes nothing. The board feed covers every profile, as the KPI does.
+# unstart_orphans -- settles each started row no queue item owns (fleet src/dispatch/orphans.rs), what it did a line each.
 unstart_orphans() {
-  local items done_list landed board feed owners prof name key lane first now slug marker tag flag=() seen=''
-  ! settle_held || return 0
-  feed=$(notes board --json 2>/dev/null) && board=$(jq -ce '.rows | arrays' <<<"$feed") || return 0
-  items=$(agent-queue list --json 2>/dev/null) || return 0
-  # A row an active item or a gated board row owns (row_owned: its row, its takes, or its plan's live chain) is no orphan.
-  owners=$({ printf '%s\n' "$items"; plan_gated_rows "$feed"; } | jq -cs .) || return 0
-  done_list=$(agent-queue list --json --state done --since "$(date -d "-$((DISPATCH_ORPHAN_HOURS / 24 + 1)) days" +%F)" 2>/dev/null) || return 0
-  landed=$(jq -rs 'map(select(.outcome == "landed" and (.row // "") != "")) | sort_by(.finished)
-    | .[] | "\(.owner // "agent")\t\(.row | sub(":"; "\t"))\t\(.slug)"' <<<"$done_list")
-  mkdir -p "$DIR"
-  now=$(date +%s)
-  # \x1f, not a tab: tab is IFS whitespace, so an empty field would take the next one's place.
-  while IFS=$'\x1f' read -r prof lane name key marker; do
-    [ "$prof" != - ] || prof=''
-    if [ "$lane" = human ]; then
-      [[ " $marker " =~ [[:space:]]run:[0-9] ]] || continue
-      flag=() tag=$'\thuman'
-    else
-      flag=(--owner agent) tag=''
-    fi
-    slug=$(K="$lane"$'\t'"$name"$'\t'"$key" awk -F'\t' '$1"\t"$2"\t"$3 == ENVIRON["K"] { s = $4 } END { print s }' <<<"$landed")
-    [ -n "$slug" ] && land_orphan "$slug" && continue
-    # An agent row's sighting has four columns (the form before human rows were swept), a human row's a fifth.
-    first=$(K="${prof:--}"$'\t'"$name"$'\t'"$key" L="$lane" awk -F'\t' \
-      '$1"\t"$2"\t"$3 == ENVIRON["K"] && ($5 == "" ? "agent" : $5) == ENVIRON["L"] { print $4; exit }' "$DIR/orphans.tsv" 2>/dev/null)
-    first=${first:-$now}
-    # Seen orphaned for DISPATCH_REAP_GRACE first, so a row a session started a moment ago keeps it while its item is filed.
-    [ "$lane" = agent ] && [ $(( now - first )) -ge "$DISPATCH_REAP_GRACE" ] && orphan_settle "$prof" "$name" "$key" "$done_list" && continue
-    if [ $(( now - first )) -lt $(( DISPATCH_ORPHAN_ROW_HOURS * 3600 )) ]; then
-      seen+="${prof:--}"$'\t'"$name"$'\t'"$key"$'\t'"$first$tag"$'\n'
-      continue
-    fi
-    np "$prof" ptask "$name" "${flag[@]}" unstart "$key" >/dev/null 2>&1 ||
-      { logline "orphan $name $lane row $key: un-start failed"; continue; }
-    jq -cn --arg p "$name" --arg l "$lane" --arg k "$key" --arg at "$(date -Iseconds)" --arg h "$DISPATCH_ORPHAN_ROW_HOURS" \
-      '{project: $p, owner: $l, key: $k, verdict: "failed", reason: "started \($h)h with no queue item", at: $at}' >> "$VERDICTS"
-    logline "un-started orphan $name $lane row (started ${DISPATCH_ORPHAN_ROW_HOURS}h with no queue item): $key"
-    settle_event "$name" "orphan row un-started: ${DISPATCH_ORPHAN_ROW_HOURS}h with no queue item" --id "$key"
-    echo "un-started $name: $key (started with no queue item)"
-  done < <(dispatch_store row-owners --items <(printf '%s' "$owners") --form unowned <<<"$feed" | jq -r '.[] | select(.state == "doing" and (.owner == "agent" or (.owner == "human" and .automation != false)))
-    | [(if (.profile // "") == "" then "-" else .profile end), .owner, .project, (.id // (.text | ascii_downcase)),
-       (((.raw // "") | capture("<!--(?<m>[^>]*)-->") | .m) // "")] | map(tostring | gsub("[\u001f\n]"; " ")) | join("\u001f")')
-  printf '%s' "$seen" > "$DIR/orphans.tsv.new" && mv "$DIR/orphans.tsv.new" "$DIR/orphans.tsv"
+  settled unstart-orphans --grace "$DISPATCH_REAP_GRACE" --orphan-hours "$DISPATCH_ORPHAN_HOURS" \
+    --row-hours "$DISPATCH_ORPHAN_ROW_HOURS" --gated-re "$BOARD_GATED_RE" </dev/null
 }
 
 # reap_reconcile -- the reap's closing steps over what the session loop left: replays, orphaned starts,
@@ -203,7 +36,7 @@ reap_reconcile() {
 cancel_shaped_away() {
   local items closed slug id why out
   local -a ids=()
-  ! settle_held || return 0
+  ! stage_held land >/dev/null || return 0
   items=$(agent-queue list --json --state queued 2>/dev/null | jq -c 'select(((" " + (.tags // "") + " ") | contains(" shaping "))
     and ((.row // "") | test(":[a-z]{2,4}-[0-9]+$"))) | {slug, id: (.row | split(":")[-1])}') || return 0
   [ -n "$items" ] || return 0
@@ -466,129 +299,16 @@ settle_answered_gates() {
   return 0
 }
 
-# dead_rows <id>... -> one `notes board --json --id` object of these rows and of each row their dup closes
-# lead to, read until every id of a chain was read (a cycle ends it); rc 1 when a read fails. A row
-# dup-closed into one later dropped reads dead through that row (agent-queue gate, rows_state), so its
-# copy is named in that row's drop (moved_copy). Why: apo-181 waited on ucp-4157, folded into ucp-4232,
-# dropped to the sheet as ucp-4240, and its gate stayed dead (ar-5747).
-dead_rows() {
-  local json='{"rows": []}' more c
-  local -a want=("$@") ids
-  local -A SEEN=()
-  while [ ${#want[@]} -gt 0 ]; do
-    ids=()
-    for c in "${want[@]}"; do SEEN[$c]=1 ids+=(--id "$c"); done
-    more=$(notes board --json "${ids[@]}" 2>/dev/null) || return 1
-    json=$(jq -c --slurpfile m <(printf '%s\n' "$more") '.rows += ($m[0].rows // [])' <<<"$json") || return 1
-    want=()
-    for c in $(jq -r '.rows[]? | .dup // empty' <<<"$more"); do
-      [ -n "${SEEN[$c]:-}" ] || { SEEN[$c]=1; want+=("$c"); }
-    done
-  done
-  printf '%s\n' "$json"
-}
-
-# dup_chain <dead_rows json> <id> -> <id>, then each row its dup closes lead to, one a line, up to the
-# first that repeats.
-dup_chain() {
-  jq -r --arg id "$2" 'def hop($i; $seen): $i, ((first(.rows[] | select(.id == $i) | .dup // empty) // null) as $d
-    | if $d == null or ($d | IN($seen[])) then empty else hop($d; $seen + [$d]) end); hop($id; [$id])' <<<"$1"
-}
-
-# moved_copies_load <dead row id>... -- what moved_copy reads, set in the caller's locals: dead_json (dead_rows), copy_of (each
-# dead row's copies its drop names: "on the <sheet> sheet as <id>", or the list after "moved:") and copy_json (those
-# copies read by id). rc 1 when a read fails: an empty read would look like a closed copy, so the caller moves nothing.
-moved_copies_load() {
-  local old to c
-  local -a ids=()
-  dead_json=$(dead_rows "$@") || return 1
-  while IFS=$'\t' read -r old to; do
-    copy_of[$old]=$to
-    for c in $to; do ids+=(--id "$c"); done
-  done < <(jq -r '.rows[]? | select(.id != null) | .id as $i | (.marker // "") as $m
-    | [($m | capture("dropped: on the [^:]* sheet as (?<c>[A-Za-z0-9_-]+):") | .c),
-       ($m | capture("dropped: moved: (?:(?:agent|human) )?rows? (?<r>[a-z]{2,4}-[0-9]+(?:(?:, ?| and )[a-z]{2,4}-[0-9]+)*)") | .r | scan("[a-z]{2,4}-[0-9]+"))]
-    | select(length > 0) | [$i, join(" ")] | @tsv' <<<"$dead_json")
-  copy_json='{}'
-  [ ${#ids[@]} -eq 0 ] || copy_json=$(notes board --json "${ids[@]}" 2>/dev/null) || return 1
-}
-
-# moved_copy <dead row id> <gated row id> -> sets end and to (its caller's locals, read with the copy_of, copy_json and
-# dead_json moved_copies_load set and the caller's open board): end is the first row of the dead row's dup chain (dup_chain), from that
-# row itself, whose drop names a copy or that an open human row names "(agent row <end>)", and to the open
-# rows its work went to; to is empty when no row of the chain names one or every copy its drop names closed.
-moved_copy() {
-  local n
-  to='' end=$1
-  for n in $(dup_chain "$dead_json" "$1"); do
-    end=$n
-    if [ -n "${copy_of[$n]:-}" ]; then
-      to=$(jq -r --arg c "${copy_of[$n]}" --arg self "$2" '($c | split(" ")) as $cs | [.rows[]?
-        | select(($self | IN($cs[]) | not) and .id != null and (.id | IN($cs[])) and (.state | IN("open", "doing"))) | .id]
-        | unique | join(" ")' <<<"$copy_json")
-      return 0
-    fi
-    to=$(jq -r --arg m "(agent row $n)" --arg self "$2" 'first(.rows[]?
-      | select(.owner == "human" and .state == "open" and .id != null and .id != $self
-          and ((.raw // "") | contains($m)))) | .id' <<<"$board")
-    [ -z "$to" ] || return 0
-  done
-}
-
-# follow_moved_gates -- each open agent- or human-lane row gated #after/<id> on a row that reads dead
-# (dropped, or gone from the board) follows that row to where its work went: the open human-sheet row,
-# of any profile and on any project's sheet, whose text says "(agent row <id>)", which the retired skip exits filed
-# on the dropped row's own sheet until it handed the row over itself (`notes ptask owner`, id kept, so a gate on it
-# stays live; ar-7495) (a row id is unique across profiles: its code is project-map's, which
-# project-map-doctor keeps unique, and notes never reuses an id; a gate may cross projects and
-# profiles: apo-181 waits on ucp-2631, ar-4768; personal ar-1298 on bnb ucp-1443, ar-3172). The gate
-# becomes #after/<that row's id>, so the row waits on the work, not on a closed copy. The dead row's
-# drop names its copy ("on the <sheet> sheet as <id>", as the retired file_row wrote it), and both are read by id (`notes board
-# --json --id`), which finds a row in any version: the open board lists only the open release's rows,
-# so a copy aimed past it (its body kept a #vX tag) was never found and the gate stayed dead (ar-4825).
-# A drop that moved the work by hand names where it went in a list after "moved:" ("dropped: moved:
-# agent rows ucp-4026, ucp-4027", a split; an id later in free text is not one): the gate follows each
-# open or in-progress row it names, so the row waits on each part. A named copy of either kind is
-# followed in any lane and while doing, since that is where its work is; a row that is itself one of
-# the named parts follows none, so split siblings never wait on each other. A row dropped before its
-# drop named the copy is found by the open board's text. A dead row dup-closed into another is read
-# through its dup closes (dead_rows), each row of the chain in turn, itself first (moved_copy).
-# An agent row's dead gate with no such row, or whose copies have all closed (whatever their marker), or that
-# moved to a file ("moved: improvements.md"), is route's: row_state gives the row the move ungate, and route_rows
-# takes the gate off, or follows a copy found since, as here (plan mighty-dawn P13, ar-7842); a human row's stays for the human. Why: on 2026-11-22 ucp-2693
-# and ucp-2984 waited on ucp-2691 and ucp-2688, both sent to the sheet as ucp-2983 and ucp-2988, and
-# queue-starved paged (ar-3172); on 2026-11-30 a board review split human rows into agent rows and
-# four agent rows waited on the dropped originals (ar-5747).
+# follow_moved_gates -- each open row gated #after/<id> on a row that reads dead waits instead on the rows its work
+# went to (fleet src/dispatch/movedgates.rs).
 follow_moved_gates() {
-  local board prof p lane id t g old to c end dead_json copy_json
-  local -a lf adds want=()
-  local -A copy_of=()
+  local g dead=()
   load_gates
   [ -z "$GATES_FAILED" ] || return 0
-  board=$(notes board --json 2>/dev/null) || return 0
   for g in "${!GATE_ST[@]}"; do
-    [[ $g == after/?* ]] && [ "${GATE_ST[$g]}" = dead ] && want+=("${g#after/}")
+    [[ $g == after/?* ]] && [ "${GATE_ST[$g]}" = dead ] && dead+=("${g#after/}")
   done
-  [ ${#want[@]} -gt 0 ] || return 0
-  moved_copies_load "${want[@]}" || return 0
-  while IFS=$'\x1f' read -r prof p lane id t; do
-    for g in $t; do
-      [[ $g == after/?* ]] && [ "${GATE_ST[$g]:-}" = dead ] || continue
-      old=${g#after/}
-      moved_copy "$old" "$id"
-      [ -n "$to" ] || continue
-      lf=() adds=()
-      [ "$lane" != agent ] || lf=(--owner agent)
-      for c in $to; do adds+=(--add "after/$c"); done
-      if np "$prof" ptask "$p" "${lf[@]}" tag --remove "$g" "${adds[@]}" "$id" </dev/null >/dev/null 2>&1; then
-        logline "moved $p row $id from #$g to #after/${to// / #after/}: row $old$([ "$end" = "$old" ] || echo " (folded into $end)") went there"
-      else
-        say "follow_moved_gates: could not retag $p row $id from #$g to #after/${to// / #after/}"
-      fi
-    done
-  done < <(jq -r '.rows[]? | select(.state == "open" and (.owner | IN("agent", "human")) and .id != null)
-    | "\(.profile // "")\u001f\(.project)\u001f\(.owner)\u001f\(.id)\u001f\((.tags_cased // .tags // []) | join(" "))"' <<<"$board")
-  return 0
+  [ ${#dead[@]} = 0 ] || dispatch_store follow-moved-gates -- "${dead[@]}" </dev/null || :
 }
 
 # settle_cancelled_gate <profile> <project> <row id> <gate> <ask id> <ask> <closed reason> <row tags> <board json>
@@ -871,71 +591,8 @@ plan_fix_row() {
   case "$rc" in 0|3|4) logline "filed a fix row for $(basename "$1"): agent-queue refuses its Phases checklist" ;; *) return 1 ;; esac
 }
 
-# The Inbox lines of one project (`ptask inbox --json` on stdin) that need shaping before any board takes them: size L
-# or XL, or #plan (the door check refuses both, notes-cli ready.rs). A line the person typed #plan on with no #go is
-# theirs to review (inbox-plan holds it in a plan-mode session), so it is left.
-# shellcheck disable=SC2016 # jq source, not shell
-INBOX_SHAPE_JQ='.[]? | select(.text | test($shape; "i"))
-  | select(((.text | test("(^|\\s)#plan(\\s|$)"; "i")) and (.text | test("(^|\\s)#from/\\S") | not)
-      and (.text | test("(^|\\s)#go(\\s|$)"; "i") | not)) | not)
-  | {profile: $prof, project: $p, text, details: (.details // []),
-     words: (.text | gsub("(^|\\s)#\\S+"; "") | gsub("\\s+"; " ") | ltrimstr(" ") | rtrimstr(" "))}'
-
-# inbox_plan_items -- each size L or #plan line in a project's `## Inbox` (INBOX_SHAPE_JQ) gets an `agent-queue add --plan`
-# item in the pass that sees it, whatever the board's intake (plan mighty-dawn P17; QUEUE.md "Inbox"): a one-phase plan,
-# inbox-shape-<key>.md in the project's directory of the plans store (store_dir plans), whose session plans the line in S or M phases, queues that plan and
-# takes the line off the Inbox. <key> hashes the project and the line's words without its tags, so a tag triage or a
-# person adds keeps the key, and the item is the plan's phase 1 (inbox-shape-<key>-p1): a line with one, open or
-# closed, gets none. An add agent-queue refuses is logged, its plan removed so no other filer reads it, and tried again next pass.
-# A project switched `inbox off` (no sweep reads its Inbox) or off dispatch (DISPATCH_OFF_PROJECTS) is left; a
-# switch read that fails reads no Inbox, never every one. Whoever files the line first (inbox-plan, once intake
-# runs, or this item's session) takes it off the Inbox; the other finds it gone and files nothing.
-inbox_plan_items() {
-  local board sw lines line prof p text words slug plan out rc n=0
-  sw=$(dispatch_switches 2>/dev/null) || { say "inbox plan: the project switches could not be read, so no Inbox is read"; return 0; }
-  board=$(notes board --json 2>/dev/null) && [ -n "$board" ] || { say "inbox plan: notes board --json failed"; return 0; }
-  lines=$(while IFS=$'\x1f' read -r prof p; do
-      ! grep -qxF "$p"$'\tinbox\toff' <<<"$sw" && [ -z "$(off_project "$p")" ] || continue
-      np "$prof" ptask "$p" inbox --json </dev/null 2>/dev/null | jq -c --arg prof "$prof" --arg p "$p" --arg shape "$SHAPE_TAG_ERE" "$INBOX_SHAPE_JQ" 2>/dev/null
-    done < <(jq -r '.projects[]? | select((.inbox // 0) > 0) | [(.profile // ""), .project] | join("\u001f")' <<<"$board"))
-  while IFS= read -r line; do
-    [ -n "$line" ] || continue
-    IFS=$'\x1f' read -r p text words < <(jq -r '[.project, .text, .words] | join("\u001f")' <<<"$line")
-    slug="inbox-shape-$(printf '%s\t%s' "$p" "$words" | sha1sum | cut -c1-10)"
-    ! agent-queue show "$slug-p1" --json </dev/null >/dev/null 2>&1 || continue
-    plan="$(store_dir plans --write)/$p/$slug.md" || { say "inbox plan: the plans store did not resolve"; return 0; }
-    mkdir -p "${plan%/*}" && inbox_shape_plan "$line" > "$plan" || { say "inbox plan: could not write $plan"; continue; }
-    out=$(AGENT_QUEUE_START=0 agent-queue add --plan "$plan" --project "$p" --slug "$slug" --from auto:inbox-shape </dev/null 2>&1); rc=$?
-    if [ "$rc" -eq 0 ] || { [ "$rc" -eq "$AQ_EX_HELD" ] && grep -q '^held ' <<<"$out"; }; then
-      logline "inbox plan: queued $slug-p1 for the $p Inbox line: ${text:0:120}"; n=$((n + 1))
-    else
-      rm -f "$plan"
-      logline "inbox plan: $p Inbox line not queued (${out##*$'\n'}): ${text:0:120}"
-    fi
-  done <<<"$lines"
-  [ "$n" = 0 ] || say "queued a shaping item for $n size L or #plan Inbox line(s)"
-  return 0
-}
-
-# inbox_shape_plan <line json> -> the one-phase plan inbox_plan_items queues for an Inbox line: the line, its details,
-# and what its session does (write a plan of S or M phases, queue it, and take the line off the Inbox, that plan its record).
-# Its phase is typed check(inbox-shape): check's kinds.json exit is report, not pr, so a close reads unrated, not no-pr
-# (fleet src/queue/outcome.rs; ar-8837). The area is its own, so it names no file a row of a real inbox area could share.
-inbox_shape_plan() {
-  jq -r "$INBOX_SHAPE_PLAN_JQ" <<<"$1"
-}
-# shellcheck disable=SC2016 # jq source, not shell
-IFS= read -r -d '' INBOX_SHAPE_PLAN_JQ <<'JQ' || true
-(if .profile == "" then "" else " --profile \(.profile)" end) as $pf
-| (if (.text | test("(^|\\s)#plan(\\s|$)"; "i")) then "#plan" else "size L" end) as $why
-| "# Shape the \(.project) Inbox line: \(.text[0:80])\n",
-  "fleet-dispatch filed this (inbox_plan_items, plan mighty-dawn P17): the line below waits in the \(.project) `## Inbox` as \($why), so the board door refuses it as one row (QUEUE.md \"Board contract\", shaping). The intake hold does not stop this item.\n",
-  "Line: \(.text)\n",
-  (if (.details | length) > 0 then "Details:\n" + (.details | map("- " + .) | join("\n")) + "\n" else empty end),
-  "What the phase does: read the line, its epic (`#of/`) and the code it names, then write a plan for the work beside this one (<slug>.md in this plan's directory) that meets ~/.local/src/docs/planning.md, every phase #size/s or #size/m (plan-standard.sh refuses an L phase), with an `epic:` line naming the epic when the line has one, and queue it: `agent-queue add --plan <that plan> --project \(.project)`. Then take the line off the Inbox, its plan the record: `notes\($pf) ptask \(.project) inbox drop --why \"planned: <that plan path>\" -- \"<words of the line>\"`. A line already gone from the Inbox (inbox-plan or a person filed it first) needs nothing: say so in Results and close. A line that is not agent work, or that its words cannot plan, stays in the Inbox: say why in this plan's Results. The phase is board work with no PR: tick it with the new plan's path, and close this item with `agent-queue move \"$AGENT_QUEUE_ITEM\" done --status ok`.\n",
-  "## Phases\n",
-  "- [ ] P1 check(inbox-shape): shape the \(.project) Inbox line into a plan of S or M phases and queue it #size/s"
-JQ
+# inbox_plan_items -- queues a shaping item for each size L or #plan Inbox line (fleet src/dispatch/inboxplan.rs).
+inbox_plan_items() { dispatch_store inbox-plan-items --shape "$SHAPE_TAG_ERE" --off "$DISPATCH_OFF_PROJECTS" </dev/null || :; }
 
 # epic_verify_task <profile> <project> <epic id> <title> <evidence dir> -> the task of a verify item
 # (reconcile_epics): what the epic promised, proof of it seen live, and the epic closed on that proof.

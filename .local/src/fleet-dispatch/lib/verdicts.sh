@@ -370,7 +370,7 @@ exits_pass() {
 # `rec` says: the human sheet with the capability the judge named kept on its line, leave for a kind off or a
 # human-merge row with no key, ar-7830), `gate` tags it with the gate its waits skip named, `ungate` takes off
 # each #after/ on a row dropped or never filed, so the judge reads the row again, or, where the dropped row's work moved
-# to open rows, gates it on those instead, as reap's follow_moved_gates does (moved_copy; plan mighty-dawn P13, ar-7842), and each dead
+# to open rows, gates it on those instead, as reap's follow_moved_gates does (fleet src/dispatch/movedgates.rs; plan mighty-dawn P13, ar-7842), and each dead
 # #outbox/<slug>, gating it on the open rows filed #from/<slug> (outbox_copy, ar-8441), and each #pr/ on a PR closed
 # unmerged, which no merge can clear and no copy carries (ar-8776),
 # `link` links an open item's story row to that item (agent-queue link, ar-7563), `settle` runs reap's settle on the
@@ -381,7 +381,7 @@ exits_pass() {
 # project gather in proj_ids and go on one line once the loop has them all (project_lines). --dry-run prints `<move> TAB <project> TAB <id> TAB <why>` per row and
 # moves nothing.
 route_rows() {
-  local dry='' board rows mv prof p id gate rec item gated why raw g c to end dead_json copy_json out moved=0 linked=0 settle=''
+  local dry='' board rows mv prof p id gate rec item gated why raw g c to out moved=0 linked=0 settle=''
   local -a untag dead_ids
   local -A sheet_of=() copy_of=() proj_ids=() proj_why=() proj_rec=()
   [ "${2:-}" != --dry-run ] || dry=1
@@ -405,14 +405,18 @@ route_rows() {
       gate)
         np "$prof" ptask "$p" --owner agent tag --add "$gate" "$id" </dev/null >/dev/null 2>&1 || { say "route: could not gate $p $id #$gate"; continue; } ;;
       ungate)
-        untag=() copy_of=() dead_json='' copy_json='' dead_ids=()
+        untag=() copy_of=() dead_ids=()
         for g in $gate; do [[ $g != after/* ]] || dead_ids+=("${g#after/}"); done
-        [ ${#dead_ids[@]} = 0 ] || moved_copies_load "${dead_ids[@]}" || { say "route: could not read where the rows $p $id waits on went"; continue; }
+        if [ ${#dead_ids[@]} -gt 0 ]; then
+          out=$(dispatch_store moved-copies --self "$id" -- "${dead_ids[@]}" <<<"$board") ||
+            { say "route: could not read where the rows $p $id waits on went"; continue; }
+          while IFS=$'\t' read -r g to; do copy_of[$g]=$to; done <<<"$out"
+        fi
         for g in $gate; do
           case "$g" in
             outbox/*) outbox_copy "${g#outbox/}" "$id" "$prof" ;;
             pr/*) to='' ;;
-            *) moved_copy "${g#after/}" "$id" ;;
+            *) to=${copy_of[${g#after/}]:-} ;;
           esac
           untag+=(--remove "$g")
           for c in $to; do untag+=(--add "after/$c"); done

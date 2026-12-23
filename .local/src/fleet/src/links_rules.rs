@@ -196,7 +196,7 @@ fn owners_op(c: &Call) -> Result<i32, String> {
         .transpose()?
         .unwrap_or_default();
     let form = need(c, "--form")?;
-    if !["unowned", "orphan-ids", "owned-indices", "owned-started"].contains(&form) {
+    if !["orphan-ids", "owned-indices", "owned-started"].contains(&form) {
         return Err(format!("row-owners: unknown form {form}"));
     }
     let board = stdin(c)?;
@@ -211,7 +211,6 @@ fn owners_op(c: &Call) -> Result<i32, String> {
         let agent = row.at("owner").as_str() == Some("agent");
         let owned = row_owned(row, &all);
         match form {
-            "unowned" if !owned => result.push(row.clone()),
             "orphan-ids" if doing && agent && !owned => result.push(Value::Str(format!(
                 "{}:{}",
                 row.at("project").text(),
@@ -221,7 +220,7 @@ fn owners_op(c: &Call) -> Result<i32, String> {
             "owned-started" if doing && agent && row.at("id") != &Value::Null && owned => {
                 lines.push(owned_line(row, &own, &gated));
             }
-            "unowned" | "orphan-ids" | "owned-indices" | "owned-started" => (),
+            "orphan-ids" | "owned-indices" | "owned-started" => (),
             _ => return Err(format!("row-owners: unknown form {form}")),
         }
     }

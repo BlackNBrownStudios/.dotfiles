@@ -1,0 +1,515 @@
+//! The orphan sweep of reap (plan P280): a board row started that no queue item owns. Its session never
+//! filed an item, or its item ended with the row left started. A row whose work merged closes by that
+//! PR (land_orphan), one whose item or promote says how it ended is settled past a grace
+//! (orphan_settle), and the rest go back unstarted at the timer.
+//!
+//! Its `fleet-dispatch store` ops (cli.rs routes each call to this table); a stuck row prints as
+//! closers::tell prints it, for settle.sh `settled`:
+//! unstart-orphans --grace S --orphan-hours H --row-hours H --gated-re RE   what it settled, a line each (reconcile.sh unstart_orphans)
+//! land-row PROJECT ID            an open agent row whose work merged while it stayed open; exit 0 closed or its PR open, 1 no PR holds it, 2 its forge did not answer, 3 the done items were not read (reconcile.sh land_row)
+
+use super::closers::{self, day, started, tell, today, BoardRow};
+use super::op::{int, Ops};
+use super::sys::{self, TOOL};
+use super::{key_text, verbs};
+use crate::ask::sys::{run, Opt};
+use crate::call::{emit, need, say};
+use crate::clock;
+use crate::ere::Ere;
+use crate::json::{self, Value};
+use crate::links_rules::{row_key, row_owned};
+use crate::queue::itemevent::chain_event;
+use crate::sessions::plan_items::gated_rows;
+use agent_core::{files, paths};
+use std::collections::HashMap;
+
+pub(crate) const OPS: &Ops = &[
+    (
+        "unstart-orphans",
+        &["--grace", "--orphan-hours", "--row-hours", "--gated-re"],
+        0,
+        |c| {
+            let limits = Limits {
+                grace: int(c, "--grace")?,
+                orphan_hours: int(c, "--orphan-hours")?,
+                row_hours: int(c, "--row-hours")?,
+            };
+            unstart_orphans(&limits, need(c, "--gated-re")?);
+            Ok(0)
+        },
+    ),
+    ("land-row", &[], 2, |c| {
+        let (project, id) = (c.word(0, "the project")?, c.word(1, "the row's id")?);
+        Ok(land_row(project, id))
+    }),
+];
+
+const HOUR: i64 = 3600;
+
+/// How long a row is seen orphaned before each settling: `grace` seconds before what its item or
+/// promote says of it (a session files its item a moment after it starts the row), `row_hours`
+/// before the timer. `orphan_hours` is how far back a landed item is looked for, plus a day.
+struct Limits {
+    grace: i64,
+    orphan_hours: i64,
+    row_hours: i64,
+}
+
+/// What an item's PR says of its row.
+#[derive(Debug, PartialEq)]
+enum Land {
+    /// The PR holds the row: open, or merged, and what the close did was printed.
+    Held,
+    /// No PR holds it: none, closed unmerged, or one its forge says does not exist.
+    No,
+    Unread,
+}
+
+/// land_orphan: a started row whose item ended ok before its PR merged goes by that PR, not by the
+/// timer. An OPEN PR leaves the row started for the merge. `open` is land_row's call: the row may be
+/// unstarted, and an open PR holds it only for an item that landed, since a failed or cancelled run's
+/// PR left open is nobody's and must not keep a held row from its ask.
+fn land_orphan(slug: &str, it: &Value, open: bool) -> Land {
+    let mut it = it.clone();
+    if key_text(&it, "merged").is_empty() {
+        let pr = key_text(&it, "pr");
+        if pr.is_empty() {
+            return Land::No;
+        }
+        match closers::merge_state(slug, &it) {
+            Err(3) => {
+                say(
+                    TOOL,
+                    &format!(
+                        "land_orphan: {slug}: the forge has no PR {pr}, so no PR holds its row"
+                    ),
+                );
+                return Land::No;
+            }
+            Err(_) => return Land::Unread,
+            Ok((state, _)) if state == "OPEN" => {
+                return match open && key_text(&it, "outcome") != "landed" {
+                    true => Land::No,
+                    false => Land::Held,
+                };
+            }
+            Ok((state, oid))
+                if state == "MERGED"
+                    && !oid.is_empty()
+                    && closers::record_merged(slug, &it, &oid) =>
+            {
+                it.put("merged", Value::Str(oid));
+            }
+            Ok(_) => return Land::No,
+        }
+    }
+    tell(slug, &it, closers::close_row(slug, &it, open));
+    Land::Held
+}
+
+/// land_row: each done item naming the row with a PR, newest first, goes to land_orphan with its own
+/// record, so a later run under the same slug (the queue shows the newest) does not hide the one that
+/// landed (ar-225 and ar-3634, 2026-11-22). A partial landing is not the row's work (ar-1270).
+fn land_row(project: &str, id: &str) -> i32 {
+    let done = sys::queue_read(&["list", "--json", "--state", "done", "--since", "3650d"]);
+    let items = match json::slurp(&done.out, "agent-queue list") {
+        Ok(items) if done.ok() => items,
+        _ => return 3,
+    };
+    for it in row_items(items, &format!("{project}:{id}")) {
+        match land_orphan(&key_text(&it, "slug"), &it, true) {
+            Land::Held => return 0,
+            Land::Unread => return 2,
+            Land::No => (),
+        }
+    }
+    1
+}
+
+/// The items that may have landed the row whole, newest first.
+fn row_items(items: Vec<Value>, row: &str) -> Vec<Value> {
+    let named = items.into_iter().filter(|it| {
+        key_text(it, "row") == row
+            && !key_text(it, "pr").is_empty()
+            && key_text(it, "partial") != "yes"
+    });
+    let mut named = by_finished(named.collect());
+    named.reverse();
+    named
+}
+
+fn by_finished(items: Vec<Value>) -> Vec<Value> {
+    json::sort_by(items, |it| Value::Str(key_text(it, "finished")))
+}
+
+/// promote_cut: the row's promote stopped between its two writes. Since the row was last open,
+/// fleet-dispatch started it and no item, promote or land event followed. A pass killed there
+/// (ar-8018, 2026-12-07) leaves a row nothing else hands back before the timer (ar-6517). A requeued
+/// item's start has its item events beside it, so it is no cut; a record that does not read is no proof.
+fn promote_cut(ingest: &str, project: &str, id: &str) -> bool {
+    let named = format!("\"id\":\"{id}\"");
+    let read: Option<Vec<Value>> = ingest
+        .lines()
+        .filter(|l| l.contains(&named))
+        .map(json::parse)
+        .collect();
+    let mut events = read.unwrap_or_default();
+    events.retain(|e| key_text(e, "from") == project);
+    let is = |e: &Value, key: &str, any: &[&str]| any.contains(&key_text(e, key).as_str());
+    let opened = ["added", "filed", "unstarted", "reopened"];
+    let since = events
+        .iter()
+        .rposition(|e| is(e, "action", &opened))
+        .map_or(0, |at| at + 1);
+    let after = &events[since..];
+    after.iter().any(|e| {
+        is(e, "action", &["started"]) && is(e, "by", &[TOOL]) && is(e, "stage", &["backlog"])
+    }) && !after
+        .iter()
+        .any(|e| is(e, "stage", &["queue", "promote", "land"]))
+}
+
+fn event(row: &BoardRow, text: &str) {
+    let flags = [("--id", row.key.as_str()), ("--by", TOOL)];
+    chain_event("land", "settled", &row.project, text, &flags);
+}
+
+/// orphan_settle: an agent orphan seen past the grace, settled before the timer; false leaves it to
+/// the timer. A row whose newest item closed ok with no PR lost the close its move wrote, so it closes
+/// on that item (agent-queue reclose). A row whose promote was cut owns no item and never will: it is
+/// un-started with no failed verdict, since the pass that died failed, not the row.
+fn orphan_settle(row: &BoardRow, done: &[Value]) -> bool {
+    let (p, id) = (&row.project, &row.key);
+    let closed = sys::queue_read(&["reclose", &format!("{p}:{id}")]);
+    if closed.ok() {
+        let at = format!(" board row {id} ");
+        let how = closed.out.split_once(&at).map_or(&*closed.out, |(_, h)| h);
+        let first = closed.out.lines().next().unwrap_or("");
+        sys::logline(&format!(
+            "settled orphan {p} agent row {id}: its item closed ok with no PR ({first})"
+        ));
+        event(row, &format!("orphan row settled on its item: {how}"));
+        emit(format!("settled {p}: {id} ({how})"));
+        return true;
+    }
+    let ingest = paths::home_state_dir("DISPATCH_NOTES_INGEST", "notes/ingest.jsonl");
+    let ingest = std::fs::read_to_string(ingest).unwrap_or_default();
+    if !promote_cut(&ingest, p, id) {
+        return orphan_item_ended(row, done);
+    }
+    if !closers::notes(row, &["unstart", id], &Opt::silent()).ok() {
+        sys::logline(&format!(
+            "orphan {p} agent row {id}: its promote was cut, un-start failed"
+        ));
+        return false;
+    }
+    let why = "its promote stopped before it filed an item";
+    sys::logline(&format!("un-started orphan {p} agent row {id}: {why}"));
+    event(row, &format!("orphan row un-started: {why}"));
+    emit(format!("un-started {p}: {id} ({why})"));
+    true
+}
+
+/// orphan_item_ended: the row's newest failed or cancelled item was settled now, as settle_row would
+/// have. reap_done_rows reads only today's and yesterday's items, so one that ended before then was
+/// never settled and its row waited the whole timer (ar-8775). False when no such item exists, when
+/// its failure is on record already (charging it twice would hold the row early), or when the row is
+/// still started.
+fn orphan_item_ended(row: &BoardRow, done: &[Value]) -> bool {
+    let Some(slug) = ended_item(done, &format!("{}:{}", row.project, row.key)) else {
+        return false;
+    };
+    let charged = format!("\"reason\":\"queue item {slug} ended");
+    let verdicts = std::fs::read_to_string(crate::dispatch_conf::verdicts_file());
+    if verdicts.is_ok_and(|v| v.contains(&charged)) {
+        return false;
+    }
+    if let Some(it) = sys::show(&slug) {
+        tell(&slug, &it, closers::settle_row(&slug, &it));
+    }
+    !started(&row.line())
+}
+
+/// The newest agent item of the row that ended not ok.
+fn ended_item(done: &[Value], row: &str) -> Option<String> {
+    let ended = done.iter().filter(|it| {
+        key_text(it, "row") == row && lane_of(it) == "agent" && key_text(it, "status") != "ok"
+    });
+    let slug = key_text(by_finished(ended.cloned().collect()).last()?, "slug");
+    (!slug.is_empty()).then_some(slug)
+}
+
+fn lane_of(it: &Value) -> String {
+    match key_text(it, "owner") {
+        o if o.is_empty() => "agent".into(),
+        o => o,
+    }
+}
+
+/// The items that landed, by the lane and row (`<project>:<key>`) each names, the newest winning.
+fn landed(done: &[Value]) -> HashMap<(String, String), String> {
+    by_finished(done.to_vec())
+        .iter()
+        .filter(|it| key_text(it, "outcome") == "landed" && !key_text(it, "row").is_empty())
+        .map(|it| ((lane_of(it), key_text(it, "row")), key_text(it, "slug")))
+        .collect()
+}
+
+/// The started rows no owner holds that are the fleet's to settle. A human row is only while its marker
+/// carries the `run:` the queue writes when its item runs (unstart and done take it off): the human
+/// flips their own `[/]` in nvim with none. No human row of a profile with automation off is.
+fn orphans(board: &Value, owners: &[Value]) -> Vec<BoardRow> {
+    let (marker, ran) = (Ere::new("<!--([^>]*)-->"), Ere::new("[[:space:]]run:[0-9]"));
+    let ours = |r: &Value| match key_text(r, "owner").as_str() {
+        "agent" => true,
+        "human" => {
+            let mark = marker.group(&key_text(r, "raw"), 1);
+            r.at("automation") != &Value::Bool(false) && ran.is_match(&format!(" {mark}"))
+        }
+        _ => false,
+    };
+    board
+        .at("rows")
+        .items()
+        .iter()
+        .filter(|r| key_text(r, "state") == "doing" && ours(r) && !row_owned(r, owners))
+        .map(|r| {
+            let project = key_text(r, "project");
+            BoardRow {
+                key: row_key(r)[project.len() + 1..].to_string(),
+                profile: key_text(r, "profile"),
+                lane: key_text(r, "owner"),
+                project,
+            }
+        })
+        .collect()
+}
+
+/// A row's line in orphans.tsv but for its first sighting: `<profile or ->`, project and key, then
+/// `human` after the time for a human row (an agent row's line has four columns).
+fn sighting(row: &BoardRow, first: i64) -> String {
+    let profile = match row.profile.as_str() {
+        "" => "-",
+        p => p,
+    };
+    let tag = if row.lane == "human" { "\thuman" } else { "" };
+    format!("{profile}\t{}\t{}\t{first}{tag}\n", row.project, row.key)
+}
+
+/// When the row was first seen orphaned, by the sightings of the passes before this one.
+fn first_seen(seen: &str, row: &BoardRow) -> Option<i64> {
+    seen.lines().find_map(|l| {
+        let first = l.split('\t').nth(3)?.parse().ok()?;
+        (sighting(row, first).trim_end() == l).then_some(first)
+    })
+}
+
+/// unstart_orphans: settle each started row that no active item or gated row owns (row_owned: its row,
+/// its takes, or its plan's live chain). An item that landed in the last `orphan_hours` plus a day
+/// decides by its PR first; then what its item or promote says, past the grace; then the timer:
+/// un-started with a failed verdict, so the row is judged again. A row that stops being an orphan drops
+/// out of orphans.tsv. A queue or board that does not read changes nothing. The board feed covers
+/// every profile, as the KPI does.
+fn unstart_orphans(limits: &Limits, gated_re: &str) {
+    if verbs::held("land") {
+        return;
+    }
+    let feed = run(&["notes", "board", "--json"], &Opt::quiet());
+    let Some(board) = json::parse(&feed.out).filter(|_| feed.ok()) else {
+        return;
+    };
+    let since = day(today() - limits.orphan_hours / 24 - 1);
+    let done = ["list", "--json", "--state", "done", "--since", &since];
+    let (Some(mut owners), Some(done), Value::Arr(_)) =
+        (queued(&["list", "--json"]), queued(&done), board.at("rows"))
+    else {
+        return;
+    };
+    owners.extend(gated_rows(&board, gated_re));
+    let landed = landed(&done);
+    let file = sys::dir().join("orphans.tsv");
+    let before = std::fs::read_to_string(&file).unwrap_or_default();
+    let (now, mut seen) = (clock::now(), String::new());
+    for row in orphans(&board, &owners) {
+        let id = (row.lane.clone(), format!("{}:{}", row.project, row.key));
+        let item = landed
+            .get(&id)
+            .and_then(|slug| Some((slug, sys::show(slug)?)));
+        if item.is_some_and(|(slug, it)| land_orphan(slug, &it, false) == Land::Held) {
+            continue;
+        }
+        let first = first_seen(&before, &row).unwrap_or(now);
+        let age = now - first;
+        if row.lane == "agent" && age >= limits.grace && orphan_settle(&row, &done) {
+            continue;
+        }
+        if age < limits.row_hours * HOUR {
+            seen += &sighting(&row, first);
+        } else {
+            time_out(&row, limits.row_hours);
+        }
+    }
+    let wrote = std::fs::create_dir_all(sys::dir()).and_then(|()| files::replace(&file, &seen));
+    if let Err(e) = wrote {
+        say(TOOL, &format!("unstart_orphans: {}: {e}", file.display()));
+    }
+}
+
+/// The queue's items of one list, None when it was not read whole.
+fn queued(list: &[&str]) -> Option<Vec<Value>> {
+    let r = sys::queue_read(list);
+    json::slurp(&r.out, "agent-queue list")
+        .ok()
+        .filter(|_| r.ok())
+}
+
+/// A row orphaned for the whole timer: un-started, and the failed verdict the judge reads.
+fn time_out(row: &BoardRow, hours: i64) {
+    let BoardRow {
+        project: p,
+        lane,
+        key,
+        ..
+    } = row;
+    if !closers::notes(row, &["unstart", key], &Opt::silent()).ok() {
+        sys::logline(&format!("orphan {p} {lane} row {key}: un-start failed"));
+        return;
+    }
+    closers::record_failed(row, &format!("started {hours}h with no queue item"));
+    sys::logline(&format!(
+        "un-started orphan {p} {lane} row (started {hours}h with no queue item): {key}"
+    ));
+    event(
+        row,
+        &format!("orphan row un-started: {hours}h with no queue item"),
+    );
+    emit(format!(
+        "un-started {p}: {key} (started with no queue item)"
+    ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn all(text: &str) -> Vec<Value> {
+        json::values(text)
+    }
+
+    #[test]
+    fn a_cut_promote_is_a_start_with_no_item_event_after_the_row_was_last_open() {
+        let e = |action: &str, stage: &str, by: &str| {
+            format!(
+                r#"{{"from":"p","id":"ar-1","action":"{action}","stage":"{stage}","by":"{by}"}}"#
+            ) + "\n"
+        };
+        let start = e("started", "backlog", TOOL);
+        assert!(promote_cut(&start, "p", "ar-1"));
+        assert!(promote_cut(
+            &(e("queued", "queue", "x") + &e("unstarted", "backlog", "x") + &start),
+            "p",
+            "ar-1"
+        ));
+        assert!(!promote_cut(
+            &(start.clone() + &e("queued", "queue", "x")),
+            "p",
+            "ar-1"
+        ));
+        assert!(!promote_cut(&e("started", "backlog", "human"), "p", "ar-1"));
+        assert!(!promote_cut(
+            &(start.clone() + &e("filed", "backlog", "x")),
+            "p",
+            "ar-1"
+        ));
+        assert!(!promote_cut(&start, "q", "ar-1"));
+        assert!(!promote_cut(&start, "p", "ar-2"));
+        assert!(!promote_cut(
+            &(start + "{\"id\":\"ar-1\" cut\n"),
+            "p",
+            "ar-1"
+        ));
+        assert!(!promote_cut("", "p", "ar-1"));
+    }
+
+    #[test]
+    fn the_newest_whole_landing_of_a_row_is_tried_first() {
+        let items = all(
+            r#"{"slug":"old","row":"p:1","pr":"o/r#1","finished":"2026-01-01"}
+               {"slug":"new","row":"p:1","pr":"o/r#2","finished":"2026-01-02"}
+               {"slug":"part","row":"p:1","pr":"o/r#3","partial":"yes","finished":"2026-01-03"}
+               {"slug":"bare","row":"p:1","finished":"2026-01-04"}
+               {"slug":"other","row":"p:2","pr":"o/r#4","finished":"2026-01-05"}"#,
+        );
+        let slugs: Vec<_> = row_items(items, "p:1")
+            .iter()
+            .map(|i| key_text(i, "slug"))
+            .collect();
+        assert_eq!(slugs, ["new", "old"]);
+    }
+
+    #[test]
+    fn an_ended_item_is_the_newest_agent_one_that_is_not_ok() {
+        let done = all(
+            r#"{"slug":"a","row":"p:1","status":"failed","finished":"2026-01-01"}
+               {"slug":"b","row":"p:1","status":"cancelled","finished":"2026-01-02"}
+               {"slug":"c","row":"p:1","status":"ok","finished":"2026-01-03"}
+               {"slug":"d","row":"p:1","owner":"human","status":"failed","finished":"2026-01-04"}"#,
+        );
+        assert_eq!(ended_item(&done, "p:1").as_deref(), Some("b"));
+        assert_eq!(ended_item(&done, "p:2"), None);
+        assert_eq!(ended_item(&done[2..3], "p:1"), None);
+    }
+
+    #[test]
+    fn only_a_started_unowned_row_the_fleet_runs_is_an_orphan() {
+        let board = json::parse(
+            r#"{"rows":[
+            {"project":"p","owner":"agent","state":"doing","id":"a-1","text":"x"},
+            {"project":"p","owner":"agent","state":"open","id":"a-2","text":"x"},
+            {"project":"p","owner":"agent","state":"doing","id":"a-3","text":"x"},
+            {"project":"p","owner":"agent","state":"doing","text":"Legacy Fix","profile":"bnb"},
+            {"project":"p","owner":"human","state":"doing","id":"h-1","raw":"- [/] x <!-- id:h-1 run:1700 -->"},
+            {"project":"p","owner":"human","state":"doing","id":"h-2","raw":"- [/] run:1 x <!-- id:h-2 -->"},
+            {"project":"p","owner":"human","state":"doing","id":"h-3"},
+            {"project":"p","owner":"human","state":"doing","id":"h-4","automation":false,"raw":"- [/] x <!-- run:1700 -->"}]}"#,
+        )
+        .unwrap();
+        let owners = all(r#"{"slug":"s","row":"p:a-3"}"#);
+        let rows = orphans(&board, &owners);
+        let keys: Vec<_> = rows
+            .iter()
+            .map(|r| (r.profile.as_str(), r.key.as_str()))
+            .collect();
+        assert_eq!(keys, [("", "a-1"), ("bnb", "legacy fix"), ("", "h-1")]);
+    }
+
+    #[test]
+    fn a_sighting_is_read_back_for_its_own_lane_and_profile() {
+        let row = |profile: &str, lane: &str| BoardRow {
+            profile: profile.into(),
+            project: "p".into(),
+            lane: lane.into(),
+            key: "k-1".into(),
+        };
+        let seen = "-\tp\tk-1\t100\nbnb\tp\tk-1\t200\n-\tp\tk-1\t300\thuman\n";
+        assert_eq!(first_seen(seen, &row("", "agent")), Some(100));
+        assert_eq!(first_seen(seen, &row("bnb", "agent")), Some(200));
+        assert_eq!(first_seen(seen, &row("", "human")), Some(300));
+        assert_eq!(first_seen(seen, &row("bnb", "human")), None);
+        assert_eq!(sighting(&row("", "human"), 300), "-\tp\tk-1\t300\thuman\n");
+    }
+
+    #[test]
+    fn the_newest_landed_item_names_the_row() {
+        let done = all(
+            r#"{"slug":"b","row":"p:1","outcome":"landed","finished":"2026-01-02"}
+               {"slug":"a","row":"p:1","outcome":"landed","finished":"2026-01-01"}
+               {"slug":"h","row":"p:1","owner":"human","outcome":"landed","finished":"2026-01-03"}
+               {"slug":"f","row":"p:2","outcome":"failed","finished":"2026-01-03"}"#,
+        );
+        let landed = landed(&done);
+        assert_eq!(landed[&("agent".to_string(), "p:1".to_string())], "b");
+        assert_eq!(landed[&("human".to_string(), "p:1".to_string())], "h");
+        assert_eq!(landed.len(), 2);
+    }
+}
