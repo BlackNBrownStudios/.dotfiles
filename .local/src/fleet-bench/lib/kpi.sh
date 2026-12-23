@@ -197,7 +197,7 @@ queue_section() {
 # PR, worked by a script such as a merge train) and is in no row.
 # An item's gateway_cost_usd beats its sessions' sum: one is metered dollars, the other a list-price
 # estimate. A session counts once per row, however many items of a chain it ran. source says which
-# a row's cost is, and mixed means it holds both. cost_per_pr divides by priced, the landed items with a known cost: a landed item with none would pass as free and pull
+# a row's cost is, and mixed means it holds both. cost_usd counts canaries; work_usd leaves them out, and cost_per_pr is it over priced, the landed items with a known cost: a landed item with none would pass as free and pull
 # the row under pairings that are fully priced. ci_prs are the landed items' PRs (prkeys) that
 # have a pr-ci row: ci_red_per_pr is its red CI runs per PR, first_pass_share the
 # share of those that ran a gate with no red gate run (the KPI of that name). points are the
