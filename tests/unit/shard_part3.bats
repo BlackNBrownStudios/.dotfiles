@@ -161,6 +161,10 @@ sides() {
   # Home jobs waiting and none running: that side is not moving, so all hosted.
   run sides 0 "20 60 5 0"
   assert_output "59 0"
+  # An idle pool with 51 shards planned for it moves (tests/hosted-busy.sh counts them as running too),
+  # so behind a long hosted line the pick goes home. As "51 0" it all went hosted (ar-11468).
+  run sides 0 "200 60 51 51"
+  assert_output "0 59"
   # Free slots for the whole pick: hosted, whatever the lines say.
   run sides 60 "0 60 0 30"
   assert_output "59 0"

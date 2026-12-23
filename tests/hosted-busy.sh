@@ -17,7 +17,9 @@
 #                                   the shards planned for that set whose fast jobs do not exist yet (a
 #                                   run's "pool shards" notice, read also while queue-bin waits: they
 #                                   queue at home; its "home set" notice names their set, and a run with
-#                                   none counts toward every set).
+#                                   none counts toward every set). When none has waited past STUCK_S
+#                                   those planned shards are in home running as well: the pool will
+#                                   start them, so they are a line that moves.
 #                                   Reads the API at $GITHUB_API_URL with
 #                                   $GH_TOKEN and says on stderr how much of that token's hourly
 #                                   budget is left; a failed run list, a refused call (401, 403, 404, 422) or more runs
@@ -251,6 +253,8 @@ if ((unread * 2 > ${#pids[@]})); then
   echo "hosted-busy.sh: $unread of the ${#pids[@]} live runs could not be read" >&2
   exit 1
 fi
-# Nothing stuck: the pool starts what it is given, so what it lists as waiting is pods starting, no line.
-if ((stuck == 0)); then waiting=0; fi
+# Nothing stuck: the pool starts what it is given, so what it lists as waiting is pods starting, no line,
+# and the shards planned for it count as jobs it runs too. Why: tests/shard.sh reads waiting jobs with none
+# running as a pool that is not moving, so 51 planned for an idle set sent every shard hosted (ar-11468).
+if ((stuck == 0)); then waiting=0 running=$((running + planned)); fi
 echo "$busy $((waiting + planned)) $running"

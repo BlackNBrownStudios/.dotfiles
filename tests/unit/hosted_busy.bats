@@ -472,7 +472,12 @@ fixture_notices() {
   fixture_notices 21 4 51
   run --separate-stderr "$SUBJECT"
   assert_success
-  assert_output "4 51 0"
+  # They count as running too: with none running, tests/shard.sh reads a line as a pool that is not moving.
+  assert_output "4 51 51"
+  # A listed job past STUCK_S: that pool is not moving, and the planned shards join its line.
+  jq -cn '{jobs: [{status: "queued", created_at: (now - 600 | todate), labels: ["self-hosted", "job-pod"]}]}' >"$API/actions_runs_1_jobs_filter_latest_per_page_100"
+  run --separate-stderr "$SUBJECT"
+  assert_output "4 52 0"
 }
 
 @test "a run's planned home shards are a line only for the runner set they will take" {
@@ -487,11 +492,11 @@ fixture_notices() {
   fixture_notices 31 3 100
   HOME_LABELS=$pr run --separate-stderr "$SUBJECT"
   assert_success
-  assert_output "6 140 0"
+  assert_output "6 140 140"
   HOME_LABELS=$queue run --separate-stderr "$SUBJECT"
-  assert_output "6 107 0"
+  assert_output "6 107 107"
   HOME_LABELS= run --separate-stderr "$SUBJECT"
-  assert_output "6 147 0"
+  assert_output "6 147 147"
 }
 
 @test "a run is read from one list, so one that moves between queued and in_progress is never missed" {
