@@ -92,6 +92,12 @@ pub fn readable(p: &Path) -> bool {
     std::fs::File::open(p).is_ok()
 }
 
+/// `p` is a file with an exec bit (bash `[ -f p ] && [ -x p ]`).
+pub fn executable(p: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
 /// Whether `p` has the store suffix `ext` (`MD`, `JSON`, `JSONL`).
 pub fn has_suffix(p: &Path, ext: &str) -> bool {
     p.extension().is_some_and(|e| e == ext)

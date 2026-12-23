@@ -144,11 +144,7 @@ pub fn auth(
     if !have.is_empty() {
         return Ok(have.to_string());
     }
-    let runnable = std::fs::metadata(bin).is_ok_and(|m| {
-        use std::os::unix::fs::PermissionsExt;
-        m.is_file() && m.permissions().mode() & 0o111 != 0
-    });
-    if !runnable {
+    if !crate::paths::executable(bin) {
         return Err(Fail::new(
             1,
             format!("no token: {} is missing, {repo} unread", bin.display()),

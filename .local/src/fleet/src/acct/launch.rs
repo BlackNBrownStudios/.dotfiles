@@ -3,9 +3,10 @@
 //! verbs (`park`, `unpark`, `move`, `cancel-ci`, `trust`, in `park`). Usage is the tool's help
 //! (usage.txt): pick ranks the usage rows fetch.rs reads (`accounts-json`).
 
-use super::accounts::{env_set, stdout_of, which, Ctx};
+use super::accounts::{stdout_of, Ctx};
 use super::{cli, link, park, setup, token};
 use crate::json::{self, Value};
+use crate::{env_set, which};
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;

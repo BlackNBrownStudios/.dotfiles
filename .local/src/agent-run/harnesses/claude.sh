@@ -11,15 +11,14 @@
 # DID. It pre-approves what it names and removes nothing. The same prompt under
 # --disallowedTools "Write,Edit" answered CANNOT and left the file byte-identical.
 
-# harness_sandbox - build the lane sandbox settings once, before the run. A profile the jq cannot
-# turn into settings refuses here, because an empty --settings would run the shell open.
+# harness_sandbox - build the lane sandbox settings once, before the run. A claude or a profile
+# that cannot hold them refuses here, because an empty --settings would run the shell open.
+# `sandbox hold`, run around claude, keeps a plain clone's .git/commondir in place while it runs.
+CLAUDE_SANDBOX_HOLD=()
 harness_sandbox() {
-  sandbox_claude_version_ok || { SANDBOX_WHY="claude is older than $SANDBOX_CLAUDE_MIN (or has no readable version), which ignores the key that bounds Edit and Write"; return 1; }
-  local b
-  for b in $SANDBOX_CLAUDE_NEEDS; do
-    command -v "$b" >/dev/null || { SANDBOX_WHY="$b is not installed, and claude's sandbox needs it"; return 1; }
-  done
-  CLAUDE_SANDBOX_SETTINGS="$(sandbox_claude_settings)" && [ -n "$CLAUDE_SANDBOX_SETTINGS" ]
+  CLAUDE_SANDBOX_SETTINGS="$(agent-core sandbox claude-settings "$SANDBOX_FILE")" ||
+    { SANDBOX_WHY=$CLAUDE_SANDBOX_SETTINGS; return 1; }
+  CLAUDE_SANDBOX_HOLD=(agent-core sandbox hold)
 }
 
 # harness_supports - claude can enforce every key in the current contract.
@@ -67,7 +66,7 @@ harness_exec() {
 
   [ -n "$mcp_file" ] && flags+=(--mcp-config "$mcp_file" --strict-mcp-config)
 
-  # A lane with SANDBOX_PROFILE runs its Bash in Claude's OS sandbox (lib/sandbox.sh): the
+  # A lane with SANDBOX_PROFILE runs its Bash in Claude's OS sandbox (agent-core sandbox): the
   # bypass above stops prompts, and the sandbox bounds what a command can read, write and reach.
   [ -n "${SANDBOX_FILE:-}" ] && flags+=(--settings "$CLAUDE_SANDBOX_SETTINGS")
 
@@ -127,10 +126,10 @@ harness_exec() {
     local own=0
     for a in "$@"; do case "$a" in --output-format|--output-format=*) own=1 ;; esac; done
     if [ "$own" = 0 ]; then
-      calls_record claude ${SANDBOX_FILE:+"$SANDBOX_HOLD"} claude --output-format json "${flags[@]}" "$@"
+      calls_record claude ${CLAUDE_SANDBOX_HOLD[@]+"${CLAUDE_SANDBOX_HOLD[@]}"} claude --output-format json "${flags[@]}" "$@"
       exit $?
     fi
   fi
 
-  exec ${SANDBOX_FILE:+"$SANDBOX_HOLD"} claude "${flags[@]}" "$@"
+  exec ${CLAUDE_SANDBOX_HOLD[@]+"${CLAUDE_SANDBOX_HOLD[@]}"} claude "${flags[@]}" "$@"
 }
