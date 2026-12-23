@@ -32,7 +32,7 @@
 # GH_RETRY_CAP_S (api-clients.md). A write is never retried: a 5xx does not say whether it landed.
 # gh does not print the response headers on an error, so a Retry-After cannot be honored here.
 # Rate limit: the same read that fails on a rate limit (GH_RATE_ERR) waits instead, up to GH_RATE_TRIES runs
-# in all (ar-6683: split_gate's `gh search prs` failed 20 land runs on a spent GraphQL budget, 2026-11-27).
+# in all (ar-6683: split gate's `gh search prs` failed 20 land runs on a spent GraphQL budget, 2026-11-27).
 # A secondary limit or a 429 waits GH_RATE_PAUSE_S, doubling up to GH_RATE_WAIT_CAP_S, as GitHub asks
 # when it sends no Retry-After. A human at a terminal (stdin) never waits.
 # A spent primary bucket waits until the reset the free rate_limit probe reads for that token, plus up to

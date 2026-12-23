@@ -84,15 +84,19 @@ pub fn store() -> String {
     set("PLAN_STORE").unwrap_or_else(|| agent_core::store::path("plans").display().to_string())
 }
 
-/// The ledger over plan-phases.sh's window, and its cutover; None when the cutover is no number.
-pub fn window() -> Option<(Ledger, i64)> {
-    let ledger = Ledger {
+/// The approved-plan ledger, read over its last `days`.
+pub(crate) fn approvals(days: i64) -> Ledger {
+    Ledger {
         file: set("PLAN_LEDGER").unwrap_or_else(|| format!("{}/approved.jsonl", store())),
         now: crate::clock::now(),
-        days: LEDGER_DAYS,
-    };
+        days,
+    }
+}
+
+/// The ledger over plan-phases.sh's window, and its cutover; None when the cutover is no number.
+pub fn window() -> Option<(Ledger, i64)> {
     let cutover = set("PLAN_CUTOVER_EPOCH").unwrap_or_else(|| CUTOVER_EPOCH.to_string());
-    Some((ledger, cutover.trim().parse().ok()?))
+    Some((approvals(LEDGER_DAYS), cutover.trim().parse().ok()?))
 }
 
 /// reconcile_plans' filing record.
@@ -133,6 +137,14 @@ impl Ledger {
                 .filter(|v| v.at("epoch").as_f64().is_some_and(|e| e >= since))
                 .collect(),
         )
+    }
+
+    /// The project on the newest approval of `plan` in the window, by its file name; None with no approval
+    /// there or a ledger that does not parse.
+    pub(crate) fn approved_for(&self, plan: &str) -> Option<String> {
+        let mut es = self.recent()?;
+        es.retain(|e| basename(&field(e, "plan")) == basename(plan));
+        newest(es).map(|e| field(&e, "project"))
     }
 }
 
@@ -489,7 +501,7 @@ fn filed_by(log: &str) -> Option<HashMap<String, Vec<String>>> {
     Some(out)
 }
 
-/// plan_loose_rows: each row `item` filed still open on the agent lane that no phase of the plan
+/// The loose gate's rows (`land::gate::item`): each row `item` filed still open on the agent lane that no phase of the plan
 /// takes, not a plan's phase row, and not `own`, the row the item works: a found blocker the plan does
 /// not own. None when the record or the board cannot be read.
 pub fn loose_rows(plan: &str, item: &str, own: &str, f: &dyn Feeds) -> Option<Vec<String>> {

@@ -5,7 +5,7 @@
 # validate_self_why <item json> <resume sid> <session> -> rc 1 and why, when a validate item (fleet-dispatch validate, src/dispatch/validate.rs)
 # would run as its author: no author item (`after:`) or itself, or a resume of a conversation, or into
 # a tmux session, that worked the author item. A fresh start is a new conversation. agent-land checks
-# the same on the verdict (validate_gate: no shared session).
+# the same on the verdict (validate gate: no shared session).
 validate_self_why() {
   local slug author a as
   [[ " $(jq -r '.tags // ""' <<<"$1") " == *" validate "* ]] || return 0
@@ -67,7 +67,7 @@ worker_plan_ready() {
 # is cut from, and its `cwd` to that PR's checkout when it is another repo: the head is a commit of the PR's repo, and
 # a validate item lands the PR from its worktree. Leaves both for an item that is not stacked. rc 1, and the item
 # stays queued, when the head cannot be read, and rc 2 when no checkout here holds that PR's repo (stack_dir), which a
-# run pass holds before a start (here_clone_why). Why: validate-ask-du3ev0 (agent-runtime), stacked on
+# run pass holds before a start (own_checkout_why). Why: validate-ask-du3ev0 (agent-runtime), stacked on
 # home-config#1666, was cut in its project's repo, where wt found no such commit, and failed every pass (2026-11-27, ar-2940).
 stack_base() {
   local on sha ref dir pk ck host=${4:-}
@@ -795,7 +795,7 @@ plan_stage() {
 # pr: ref, which may be the open one: ar-10626's brief said Forgejo .dotfiles-private#583 merged while it was open (ar-10646).
 pr_line() {
   # `// ""` again: "" splits to [], whose [0] is null, which -r prints as "null" (ar-1583's brief)
-  # open_pr: when no pr: is recorded: an item requeued with its PR still open (agent-land pair_held_requeue) continues it.
+  # open_pr: when no pr: is recorded: an item requeued with its PR still open (agent-land's gate pair-held) continues it.
   local pr landed left; pr=$(jq -r '(if (.pr // "") != "" then .pr else (.open_pr // "") end) | split(" ")[0] // ""' <<<"$1")
   [ -n "$pr" ] || return 0
   if [ "$(jq -r '.partial // ""' <<<"$1")" = yes ]; then
@@ -964,6 +964,10 @@ doc_ask_brief() {
 # merged at a3f450f1 as a partial, and two starts briefed "in conflict at 6df3beb69c" from its stale land_tries (ar-10647);
 # read from pr: alone, a still open PR's try was dropped at each start and never reached its limit (ar-11355).
 STALE_TRY_JQ='(.partial // "") != "" and ((.fix_tries // "") + (.land_tries // "")) != ""'
+# own_record <slug> <item json> -- the slug names this record: agent-queue show and set read a reused
+# slug's newest item, so a write by slug for an older record would land on another item.
+own_record() { [ "$(agent-queue show "$1" --json 2>/dev/null | jq -r '.file // ""')" = "$(jq -r '.file // ""' <<<"$2")" ]; }
+
 # The close of a red watch item rechecks its watch under the Sentinel pass lock, so it waits REAP_WATCH_WAIT_S for
 # that lock, not the loop's 600 s, the wait reap_close_ok uses; busy, the item stays queued for the next pass and no
 # session starts on its merged PR. Why: a kick held the dispatch lock 10 min per close while a 22 min Sentinel pass

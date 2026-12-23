@@ -20,7 +20,7 @@ cmd_headroom() {
 # headroom_now [held file] -> the headroom read now, one JSON line. The pass writes it to HEADROOM after its starts, in its own process, so
 # its probe stands (probe_hosts runs only when none has), and gives its PASS_HELD as the items held; a read with none asks room_held (ar-11150).
 headroom_now() {
-  local runs live hand units_max slots remote load load1 busy load15 cores runnable why could=0 starts pend UNITS_FREE HOLDER_FREE room
+  local runs live hand units_max slots remote load load1 busy load15 cores runnable why could=0 starts pend UNITS_FREE room
   # One room read for the pace target and the gate, and one queue read for the live runs, the hand starts and
   # the held areas: headroom starts nothing, so neither can go stale.
   local ACCT_ROWS ACTIVE_SNAP; ACCT_ROWS=$(claude-acct room --json 2>/dev/null)
@@ -47,7 +47,7 @@ headroom_now() {
   local focus_runnable=0; load_focus
   [ -z "$FOCUS_PROJECTS" ] || focus_runnable=$(jq -s <<<"$items" --arg f " $FOCUS_PROJECTS " '[.[] | select(.project as $p | $f | contains(" \($p) "))] | length')
   # bounded: every --argjson here is one count, flag or number
-  jq -cn --argjson runnable "$runnable" --argjson live "$live" --argjson hand "$hand" --argjson max_live "$TARGET" --argjson units_max "$units_max" --argjson workers_free "$remote" --argjson own_free "$UNITS_FREE" --arg room_why "${room#* }" --argjson hosts "$(host_sizes)" \
+  jq -cn --argjson runnable "$runnable" --argjson live "$live" --argjson hand "$hand" --argjson max_live "$TARGET" --argjson units_max "$units_max" --argjson workers_free "$remote" --argjson own_free "$UNITS_FREE" --arg room_why "${room#* * * * }" --argjson hosts "$(host_sizes)" \
     --arg total_live "${TOTAL_LIVE:-}" --arg needs "${NEEDS_LIVE:-}" --arg working "${WORKING_LIVE:-}" \
     --arg level "$LEVEL" --argjson could "$could" --argjson cores "$cores" \
     --arg load "${load:-}" --arg load1 "${load1#-}" --arg load15 "${load15#-}" --arg busy "${busy#-}" --argjson starts "$starts" --argjson pend "$pend" --arg max_load "$MAX_LOAD" --arg held "$why" --arg gid "$([ -z "$why" ] || dispatch_store gate-id -- "$why")" \

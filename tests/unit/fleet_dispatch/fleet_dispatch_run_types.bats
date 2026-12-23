@@ -264,10 +264,11 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
   [ ! -s "$BATS_TEST_TMPDIR/err2" ]
   # pgrep is not reached: cannot tell is live, so a second run is not started beside it
   process_run_live some-item codex
+  # harness-ready loads the profiles itself: a file it cannot load leaves no probe to run, and it says so
   harness_ready
-  HARNESSES=$DISPATCH_HARNESSES
-  run harness_ready_why codex
-  assert_failure; assert_output --partial "fails its check"
+  profile_file 'del(.run_types)'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" harness-ready codex
+  assert_output "codex: $DISPATCH_RUN_TYPES fails its check, so no run type's ready probe can be read"
 }
 
 @test "watch and ready: a run type that exists only as a profile is probed and watched with no code edit (ar-3937)" {
@@ -279,14 +280,15 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
     judged_by: "none", end_classifier: "none", outside_ends: []}'
   run run_types_check; assert_success
   # ready: the profile's tool, then its command, bounded, each with the profile's own message
-  run harness_ready_why wombat; assert_failure; assert_output "agent-wombat is not on PATH"
+  ready() { run "$REPO_ROOT/.local/bin/fleet-dispatch" harness-ready wombat; }
+  ready; assert_output "wombat: agent-wombat is not on PATH"
   stub agent-wombat 'exit 0'
   stub wombat '[ "$*" = check ] || exit 9; exit "$(cat "$NOTES_FIXTURE/wombat.rc" 2>/dev/null || echo 0)"'
-  run harness_ready_why wombat; assert_success; assert_output ''
+  ready; assert_output wombat
   echo 3 > "$NOTES_FIXTURE/wombat.rc"
-  run harness_ready_why wombat; assert_failure; assert_output "wombat is unwell (rc 3)"
+  ready; assert_output "wombat: wombat is unwell (rc 3)"
   echo 124 > "$NOTES_FIXTURE/wombat.rc"
-  run harness_ready_why wombat; assert_failure; assert_output "wombat check did not answer in 5s"
+  ready; assert_output "wombat: wombat check did not answer in 5s"
   # watch: its process, matched by the profile's pattern and the item's environment
   export DISPATCH_PROC="$SANDBOX/proc"
   mkdir -p "$DISPATCH_PROC/4001"; printf 'AGENT_QUEUE_ITEM=w1\0' > "$DISPATCH_PROC/4001/environ"
@@ -299,6 +301,6 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
   # the same profile with no probe: nothing more is asked of a worker for it (negative control)
   profile_file '.run_types.wombat = {kind: "harness", harnesses: ["wombat"], default: false, item_match: "", liveness: "none", process_match: "", ready_probe: null, judged_by: "none", end_classifier: "none", outside_ends: []}'
   run run_types_check; assert_success
-  run harness_ready_why wombat; assert_failure; assert_output --partial "neither codex, agy nor an opencode harness"
+  ready; assert_output --partial "wombat: it is neither codex, agy nor an opencode harness"
   run process_gone w2 wombat 2020-01-01T00:00:00Z; assert_failure
 }

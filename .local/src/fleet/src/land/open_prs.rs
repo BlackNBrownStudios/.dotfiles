@@ -1,6 +1,5 @@
-//! The cross-repo open-PR search a full landing runs before it closes an item: `agent-land store
-//! open-prs-naming` (split_gate, the overlay gate) and `open-prs-listed` (plan_pr_gate). Each answers
-//! in gh's search shape (`number`, `repository.nameWithOwner`, `body`, `forge`: gh or fj), first row
+//! The cross-repo open-PR search a full landing runs before it closes an item: `naming` (the split and
+//! overlay gates) and `listed` (the plan half of the split gate, both in `gate::split`). Each answers in gh's search shape (`number`, `repository.nameWithOwner`, `body`, `forge`: gh or fj), first row
 //! kept on a repeat. GitHub is read through `gh search prs`; Forgejo, which has no body search a script
 //! can trust (its keyword index may be off), lists every open PR of the owner through agent-core's
 //! forge client and the gates read the bodies themselves.
@@ -19,8 +18,8 @@
 //! - An owner Forgejo has no user for has no PRs there, asked of the public user lookup without the
 //!   token: a token without read:issue gets a 403 from the search for every owner, so a GitHub org with
 //!   no Forgejo namesake could never land (ar-7359).
-//! - A failed live read falls back to the PR store's last snapshot only under `--store-ok`, which the
-//!   bash passes while the forgejo hold stands for the item (ar-9975, from ar-9726).
+//! - A failed live read falls back to the PR store's last snapshot only with `store_ok`, which the
+//!   split gate sets while the forgejo hold stands for the item (ar-9975, from ar-9726).
 
 use super::plumb::{lastline, Forge};
 use crate::json::{self, Value};
@@ -134,7 +133,7 @@ fn gh_open(
     }
 }
 
-/// OWNER's open Forgejo PRs: the live read, else under `--store-ok` the PR store's snapshot, saying
+/// OWNER's open Forgejo PRs: the live read, else with `store_ok` the PR store's snapshot, saying
 /// on stderr that it stood in. With no hold a failed read fails: a missing token or this machine's
 /// network is a fault to fix, and the forge, up for everyone else, may hold a PR opened since.
 fn fj_open(t: &mut impl Tools, ctx: &Ctx, owner: &str) -> Result<Vec<Value>, String> {
@@ -308,7 +307,7 @@ pub fn naming(
 /// be cut short, so it refuses.
 pub fn listed(t: &mut impl Tools, ctx: &Ctx, hits: &str) -> Result<Vec<Value>, String> {
     let Some(Value::Arr(hits)) = json::parse(hits) else {
-        return Err("open-prs-listed: stdin is not a PR list".to_string());
+        return Err("the open PR list naming the item does not parse".to_string());
     };
     let max = GH_SEARCH_MAX.to_string();
     let mut gh = Vec::new();
@@ -442,10 +441,7 @@ impl Tools for Live {
     }
 
     fn store(&mut self) -> (i32, String, String) {
-        let prog = std::env::var("SCHEDULES_SYNC")
-            .ok()
-            .filter(|p| !p.is_empty())
-            .unwrap_or_else(|| "schedules-sync".to_string());
+        let prog = crate::var_or("SCHEDULES_SYNC", "schedules-sync");
         let args = ["prs", "all", "--state", "open", "--stale-ok", "--by-repo"];
         match crate::output(Command::new(&prog).args(args)) {
             Ok(o) => (

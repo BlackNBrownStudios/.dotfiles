@@ -333,6 +333,7 @@ impl Run<'_> {
         self.after_gate()?;
         if self.fresh.is_empty() && self.lost.is_empty() && self.narrow.is_empty() {
             self.raise_rows(); // a mark added to a filed plan is the whole point of this re-add
+            self.stamp();
             return Err(addops::die(self.nothing_fresh()));
         }
         for s in &self.fresh {
@@ -596,11 +597,7 @@ impl Run<'_> {
 /// with it, so a narrowed row's goal names its phases now; a goal or check written by hand stays,
 /// and then the brief's line of that key is left out.
 fn narrowed(d: &Value, p: &str, brief: &str) -> Option<String> {
-    let lines: Vec<String> = match d {
-        Value::Arr(v) => v.iter().map(|l| l.text()).collect(),
-        Value::Null => Vec::new(),
-        o => vec![o.text()],
-    };
+    let lines = planscan::detail_lines(d);
     let hand = |k: &str| {
         lines
             .iter()

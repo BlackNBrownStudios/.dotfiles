@@ -1,6 +1,11 @@
 # shellcheck shell=bash
-# This file is SOURCED, never executed, so it carries a shell directive rather
-# than a shebang (SC2148).
+# This file is SOURCED by a shell, so it carries a shell directive rather than a shebang (SC2148).
+# A caller that is no shell runs it as a program, `bash claude-telemetry.sh <verb>`:
+#   launch-env [dir]    print claude_launch_env's launch-line prefix (claude-acct park, unpark, move)
+#   exec <command...>   exec the command with this file's environment (the shepherd's pass)
+#   launch <command...> the same, labelled for this directory and queue item (claude-acct run reads it
+#                       from `launch env -0`, then starts claude itself); a label that fails says why
+#                       and leaves the ones the caller had
 #
 # claude-telemetry.sh — the ONE definition of Claude Code's OTel export env.
 #
@@ -177,3 +182,19 @@ claude_launch_env() {
     command -v claude_telemetry_launch >/dev/null 2>&1 && lan=on
     _ct_core launch-env "$lan" "${OTEL_RESOURCE_ATTRIBUTES:-}" "${AGENT_QUEUE_ITEM:-}" "${1:-$PWD}"
 }
+
+# Run as a program, not sourced. An exec keeps the pid, so a caller's scope and signals reach the command.
+if [ "${BASH_SOURCE[0]:-}" = "$0" ]; then
+    case "${1:-}:$#" in
+        launch-env:1 | launch-env:2) claude_launch_env "${@:2}"; exit ;;
+        exec:1 | launch:1) ;;
+        exec:*) exec "${@:2}" ;;
+        launch:*)
+            if declare -F claude_telemetry_launch >/dev/null && _ct_attrs="$(claude_telemetry_launch)"; then
+                export OTEL_RESOURCE_ATTRIBUTES="$_ct_attrs"
+            fi
+            exec "${@:2}" ;;
+    esac
+    echo "usage: claude-telemetry.sh launch-env [dir] | exec <command...> | launch <command...>" >&2
+    exit 2
+fi

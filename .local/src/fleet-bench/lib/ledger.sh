@@ -468,18 +468,18 @@ rc_diff() {
 # rules_gates [<base>] -> one line per problem the code has against the register, 1 when any: a marker
 # naming a row that does not exist, a hook that denies or blocks and names no row, and, against the merge
 # base with <base> (default origin/main; no base, no diff check), an added refusal in a gate tool with no
-# marker within GATE_NEAR lines above it, and a GATE_TOOLS entry that is no script file (gone, or a link to a built binary), whose refusals the scan would drop unseen. A gate cannot merge without a row, and a row says who asked.
+# marker within GATE_NEAR lines above it, and a GATE_TOOLS entry that is no script file (gone, or a link to a built binary), whose refusals the scan would drop unseen (a directory entry stands for the Rust sources in it, and fails when it holds none). A gate cannot merge without a row, and a row says who asked.
 rules_gates() {
   local base="${1:-origin/main}" root="$GATE_ROOT" ids f n id mb out="" line files=() legacy=()
   ids=$(jq -r 'select(.id != null) | .id' "$RULES_REGISTER" 2>/dev/null)
-  for f in $GATE_TOOLS; do [ -f "$root/$f" ] && [ ! -L "$root/$f" ] && files+=("$f") || out+="missing gate tool: $f: GATE_TOOLS names no script file at this path; list the bash file that holds the refusals"$'\n'; done
+  for f in $(cd "$root" && for d in $GATE_TOOLS; do { [ -d "$d" ] && find "$d" -type f -name '*.rs' | sort | grep .; } || printf '%s\n' "$d"; done); do [ -f "$root/$f" ] && [ ! -L "$root/$f" ] && files+=("$f") || out+="missing gate tool: $f: GATE_TOOLS names no script file at this path; list the bash or Rust source that holds the refusals"$'\n'; done
   # a split tool's old single file, .local/bin/<tool>, is where its libs' refusals came from
   for f in "${files[@]}"; do [[ $f =~ ^\.local/src/([^/]+)/ ]] && legacy+=(".local/bin/${BASH_REMATCH[1]}"); done
   while IFS= read -r f; do files+=("$f"); done < <(cd "$root" 2>/dev/null && find "$GATE_HOOKS_DIR" -type f \( -name '*.py' -o -name '*.sh' \) 2>/dev/null | sort)
   [ "${#files[@]}" -gt 0 ] || { say "rules --gates: no gate code under $root"; return 1; }
   for f in "${files[@]}"; do
     while IFS=: read -r n line; do
-      id=$(sed -nE "s/${GATE_MARKER_ERE}/\\1/p" <<<"$line" | awk 'NR==1')
+      id=$(sed -nE "s,${GATE_MARKER_ERE},\\2,p" <<<"$line" | awk 'NR==1')
       [ "$n" -le 1 ] || ! grep -qE '\\$' <<<"$(sed -n "$((n - 1))p" "$root/$f")" ||
         out+="misplaced gate: $f:$n: the marker sits inside a continued command, which it would swallow; put it above the command"$'\n'
       [ "$id" = none ] || grep -qxF -- "$id" <<<"$ids" || out+="unregistered gate: $f:$n: gate: $id has no row in the register"$'\n'
