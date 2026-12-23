@@ -17,7 +17,7 @@ use crate::json;
 /// The CPU busy reads only samples this old, in seconds. Under the low end one frame swings (a 2 s
 /// top frame read 17-41% within one busy hour, ar-975); past the high end it is no longer now.
 pub(crate) const CPU_SPAN_MIN: i64 = 30; // mechanism: a sample window's floor, not a wait
-pub(crate) const CPU_SPAN_MAX: i64 = 300; // mechanism: the oldest sample read, and kept (record.rs)
+pub(crate) const CPU_SPAN_MAX: i64 = 300; // limit(fact): the oldest sample that still reads as now, and the age record.rs keeps to
 
 const UNREAD: &str = "the chain record (notes log --days 2 --json) could not be read";
 
