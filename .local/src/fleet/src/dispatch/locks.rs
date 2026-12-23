@@ -34,7 +34,7 @@ const WATCH_TITLE: &str = "fix(red): ";
 const LAND_TITLE: &str = "chore(land): ";
 
 /// The words of a key: `(. // "" | tostring)` split on whitespace.
-fn words(it: &Value, key: &str) -> Vec<String> {
+pub(super) fn words(it: &Value, key: &str) -> Vec<String> {
     let v = it.at(key);
     if !v.truthy() {
         return vec![];
@@ -198,7 +198,8 @@ fn lock_keys(it: &Value) -> Vec<String> {
 }
 
 /// The PRs a partial's `pr:` and `open_pr:` name that `landed_by` does not (agent-land records each
-/// landing there), as adopt.sh's PARTIAL_REST_JQ lists them for its own readers.
+/// landing there): what a parked partial's final landing waits on (adopt.sh partial_waits_on), and what
+/// its file locks hold for. The one list every reader of a partial goes by.
 pub(super) fn partial_rest(it: &Value) -> Vec<String> {
     let landed: HashSet<String> = words(it, "landed_by")
         .iter()

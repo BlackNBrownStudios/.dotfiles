@@ -592,7 +592,7 @@ settle_item() {
     # item with its work unfinished goes back to queued/, and the next pass starts it on a node
     # that answers. `salvage:` takes the branch the run's Stop hook last pushed (`branch:`), unless a PR
     # holds the work (brief.rs pr_line), and `lost:` names the host and the run's Claude sessions: the new brief
-    # says where the run was (store lost-line), and a session it names that wakes with its host is told to stop
+    # says where the run was (start.rs lost_line), and a session it names that wakes with its host is told to stop
     # (10-git-workflow.sh). An OOM kill adds the host to `oom:`, the hosts place_host never sends the item back to (ar-9741). A review item is parked, not running: own_parked_pr owns its PR; one unread goes on below.
     if [ -n "${3:-}" ] && [ "$st" = running ] && [[ -n $state || -z $pr ]]; then
       local br sids cause said was oom=''; IFS=$'\t' read -r cause said was <<<"${4:-}"; [[ "$cause" != oom-killed* ]] || oom=$(jq -r --arg h "$3" '[(.oom // "") | splits(" +") | select(. != "")] + [$h] | unique | join(" ")' <<<"$it")
@@ -808,7 +808,7 @@ item_with_branch_pr() {
 # whose session ended without closing it, after its Stop hook pushed work (`branch: <name>@<sha>`, push_item)
 # its trunk lacks: that work is taken over, not failed with it (ar-3741: the shepherd closes a stalled
 # window once its work is pushed). The item goes back to queued/ with `salvage:` on that head, so its next
-# start begins there (store salvage-line, resume_thread), DISPATCH_FIX_TRIES times, counted on `takeover_tries:`
+# start begins there (start.rs salvage_line, resume_thread), DISPATCH_FIX_TRIES times, counted on `takeover_tries:`
 # across heads, since a run that pushes and stops again is not converging. Returns 1, and the item fails
 # as before, for a branch with nothing to land (its head on the trunk), one the checkout cannot fetch, or
 # spent tries.

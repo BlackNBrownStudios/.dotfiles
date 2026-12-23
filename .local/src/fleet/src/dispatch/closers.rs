@@ -123,6 +123,7 @@ pub(super) fn lane_of(it: &Value) -> String {
 }
 
 /// The board row an item names (item_board_row): `row` is `<project>:<key>`.
+#[derive(Default)]
 pub(super) struct BoardRow {
     pub(super) profile: String,
     pub(super) project: String,

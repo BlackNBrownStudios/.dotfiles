@@ -235,7 +235,8 @@ start_resumed() {
   if [ -n "$rh" ]; then
     [ -z "$prompt" ] || { say "start: --prompt resumes a claude conversation, not a $rh thread"; return 2; }
     [ -z "$DISPATCH_SANDBOX_PROFILE" ] || { say "start: $item runs on $rh, which cannot enforce lane sandbox '$DISPATCH_SANDBOX_PROFILE'; nothing started"; return 2; }
-    start_launch gateway-launch --harness "$rh" --model "$(jq -r '.model // empty' <<<"$it")" --brief "$(item_brief "$it" "$rh")" || return
+    start_brief "$rh" || return
+    start_launch gateway-launch --harness "$rh" --model "$(jq -r '.model // empty' <<<"$it")" --brief "$brief" || return
   else
     [ -n "$model" ] || model=$(jq -r '.model // empty' <<<"${it:-null}")   # a resume keeps the model its start ran
     start_launch claude-start --model "$model" --resume "$resume" --mode "$(jq -r '.mode // empty' <<<"${it:-null}")" --brief "$prompt" || return
@@ -260,6 +261,10 @@ start_resumed() {
   return 0
 }
 
+# start_brief <harness> -- sets cmd_start's brief to the item's whole brief on the harness; returns 1 when it could not be
+# built, since a session opened without one has no task.
+start_brief() { brief=$(item_brief "$it" "$1") && [ -n "$brief" ] || { say "start: could not build the brief of $item; it stays queued"; return 1; }; }
+
 # start_claude_cmd: the claude launch of a fresh start; sets cmd_start's model, acct, sid, cmd, ready and on (and clears verdict and sets pin on a pin). Returns 1 or 2 with the reason
 start_claude_cmd() {
   # A pin is not the lane's pick, so like --model it logs no lane run. Either one makes start_record write pin=1, so the
@@ -268,7 +273,8 @@ start_claude_cmd() {
   if [ -n "$model" ]; then pin=1; else model=$(dispatch_store claude-pin <<<"$it"); [ -z "$model" ] || { verdict=''; pin=1; }; fi
   [ -n "$model" ] || model=$(jq -r '.dispatch_model // empty' <<<"$verdict" 2>/dev/null)
   model=${model:-opus}
-  start_launch claude-start --model "$model" --mode "$(jq -r .mode <<<"$it")" --brief "$(item_brief "$it")" || return
+  start_brief claude || return
+  start_launch claude-start --model "$model" --mode "$(jq -r .mode <<<"$it")" --brief "$brief" || return
   on=$acct${DISPATCH_SANDBOX_PROFILE:+, sandbox $DISPATCH_SANDBOX_PROFILE}${host:+, host $host}
   return 0
 }
@@ -283,7 +289,8 @@ start_other_cmd() {
   [ "$(harness_launcher "$harness")" != claude-cloud ] || model=${model:-cloud}
   # A sandboxed pair model-lane promoted for the item's class runs it directly (direct_why); its tail lands it.
   [ -z "$(harness_sandbox "$harness")" ] || is_canary "$it" || ! direct_why "$it" "$harness" "$model" "$verdict" >/dev/null || drc="$harness:$model"
-  start_launch gateway-launch --harness "$harness" --model "$model" --direct "$drc" --brief "$(item_brief "$it" "$harness")" || return
+  start_brief "$harness" || return
+  start_launch gateway-launch --harness "$harness" --model "$model" --direct "$drc" --brief "$brief" || return
   # What the run bills: the source the map names for the harness; a cloud session bills the claude
   # account the launch chose (acct).
   [ "$(harness_launcher "$harness")" = claude-cloud ] || acct=$(harness_source "$harness")

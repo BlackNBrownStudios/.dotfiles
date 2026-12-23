@@ -6,6 +6,7 @@
 //! start-job-item [--dry 1] SLUG FLAGS   `start --item` on a job item; FLAGS are the session flags it was given, refused: exit 2, 1 not queued, 7 held (start.sh cmd_start)
 //! reap-jobs --grace S < active items    close each running job item whose runner has a finished run since its start (settle.sh)
 
+use super::gate::unit_property;
 use super::op::{int, Ops};
 use super::startrows::{job_fail_item, JobFix};
 use super::sys::{self, TOOL};
@@ -15,6 +16,7 @@ use crate::call::{say, Call};
 use crate::clock;
 use crate::json::{self, Value};
 use crate::proof;
+use crate::queue::admitops::conf_dir;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
@@ -59,35 +61,19 @@ fn run_words(it: &Value) -> Vec<String> {
 }
 
 fn runner_conf(name: &str) -> PathBuf {
-    let dir = sys::var("AGENTCTL_CONF_DIR").map_or_else(
-        || agent_core::session::home().join(".config/agentctl/agents"),
-        PathBuf::from,
-    );
-    dir.join(format!("{name}.conf"))
+    conf_dir().join(format!("{name}.conf"))
 }
 
 /// A name agentctl takes: lower-case letters, digits and dashes, no dash first.
 fn runner_name(s: &str) -> bool {
-    !s.is_empty()
-        && !s.starts_with('-')
-        && s.bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    sys::harness_word(s) && !s.starts_with('-')
 }
 
 /// The runner's unit is active, starting or stopping (its stop report still runs).
 fn unit_live(name: &str) -> bool {
     let unit = format!("agentctl@{name}.service");
-    let show = [
-        "systemctl",
-        "--user",
-        "show",
-        "-p",
-        "ActiveState",
-        "--value",
-        &unit,
-    ];
     matches!(
-        sys::read(&show, None).out.as_str(),
+        unit_property(&unit, "ActiveState").as_str(),
         "active" | "activating" | "reloading" | "deactivating"
     )
 }
@@ -270,7 +256,7 @@ fn run_output(dir: &Path, runner: &str, r: &Run) -> String {
 /// only a failed one needs a model to read why (deploy-step, ar-10195). --repeat: a re-queued job that
 /// fails again after its earlier -fix closed ok is a new fault, and a refused add would leave it with
 /// no owner (ar-10948).
-fn file_session(it: &Value, runner: &str, ended: &str, output: &str) {
+fn file_session(it: &Value, runner: &str, ended: &str, output: impl FnOnce() -> String) {
     let conf = std::fs::read_to_string(runner_conf(runner)).unwrap_or_default();
     if !conf.lines().any(opens_session) {
         return;
@@ -281,7 +267,7 @@ fn file_session(it: &Value, runner: &str, ended: &str, output: &str) {
         slug,
         tags,
         task,
-    } = job_fail_item(it, runner, ended, output);
+    } = job_fail_item(it, runner, ended, &output());
     let short: String = slug.chars().take(36).collect(); // mechanism: a slug's length less `-fix`
     let (fix, from) = (format!("{short}-fix"), format!("item:{slug}"));
     let mut add = vec![
@@ -338,13 +324,13 @@ fn reap_job(it: &Value, grace: i64) {
             let note = format!("runner {name} ended {}", r.word);
             let status = if ok { "ok" } else { "failed" };
             if close(&slug, status, &note, "running", name) && !ok {
-                file_session(it, name, &r.word, &run_output(&dir, name, &r));
+                file_session(it, name, &r.word, || run_output(&dir, name, &r));
             }
         }
         None if clock::now() - since >= grace && !unit_live(name) => {
             let note = format!("runner {name} left no run record {grace} s after the start: its start was skipped (a runners hold) or the unit failed; agentctl status {name}");
             if close(&slug, "failed", &note, "running", name) {
-                file_session(it, name, "with no run record", "");
+                file_session(it, name, "with no run record", String::new);
             }
         }
         None => {}

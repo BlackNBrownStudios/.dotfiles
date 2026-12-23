@@ -123,19 +123,12 @@ fn stack_base(
     }
     let cut = format!("{stacked}, so its worktree is cut from {:.12}", sha);
     let moved = matches!((repo_key(&dir), repo_key(cwd)), (Some(a), Some(b)) if a != b);
-    Ok(Some(if moved {
-        Base {
-            why: format!("{cut} in {dir}, that PR's repo"),
-            sha,
-            cwd: dir,
-        }
+    let (why, cwd) = if moved {
+        (format!("{cut} in {dir}, that PR's repo"), dir)
     } else {
-        Base {
-            why: cut,
-            sha,
-            cwd: cwd.to_string(),
-        }
-    }))
+        (cut, cwd.to_string())
+    };
+    Ok(Some(Base { why, sha, cwd }))
 }
 
 /// so_pr_dir's checkout of the PR's repo, or empty when `cwd` is to hold it. None when the ref names

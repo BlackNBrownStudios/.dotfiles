@@ -217,7 +217,7 @@ WATCH_KEY_JQ=$(jq -rn --arg e "$WATCH_KEY_ERE" '$e | tojson')   # a watch red's 
 # shellcheck source=../lib/agent-store.sh
 . "$HERE/../lib/agent-store.sh"   # store_dir: the stores below, each by its registry name
 export DISPATCH_WORKERS="${DISPATCH_WORKERS:-$HOME/.config/fleet-dispatch/workers.json}"
-export DISPATCH_KINDS="${DISPATCH_KINDS:-$HOME/.config/fleet-dispatch/kinds.json}"   # per row type: rank, entry, rung, exit, enabled (load_kinds)
+export DISPATCH_KINDS="${DISPATCH_KINDS:-$HOME/.config/fleet-dispatch/kinds.json}"   # per row type: rank, entry, rung, exit, enabled (walkload.rs Kinds)
 export DISPATCH_CLASSES="${DISPATCH_CLASSES:-$HOME/.config/fleet-dispatch/classes.json}"   # its `idle_pool` knob: the pools whose idle slots rank rows (load_pool_idle)
 : "${DISPATCH_GATES:=$HOME/.config/fleet-dispatch/gates.tsv}"   # the closed list of gate ids a skipped event names (skip_event)
 : "${DISPATCH_LOADAVG:=/proc/loadavg}"

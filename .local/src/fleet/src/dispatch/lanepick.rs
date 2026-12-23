@@ -87,12 +87,9 @@ fn pick(slug: &str, harness: &str, floor: &str) -> Option<Value> {
 }
 
 /// A row's type and area, each empty when `notes row parse` names none or fails (row_heads says so).
-fn row_head(text: &str) -> RowHead {
+pub(super) fn row_head(text: &str) -> RowHead {
     let head = row_heads(&[text]).and_then(|h| h.into_iter().next());
-    head.unwrap_or(RowHead {
-        kind: String::new(),
-        area: String::new(),
-    })
+    head.unwrap_or_default()
 }
 
 /// What ran the item.

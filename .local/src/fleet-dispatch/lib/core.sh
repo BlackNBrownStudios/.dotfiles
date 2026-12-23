@@ -488,8 +488,7 @@ item_headline() {
 
 # item_size <item json> -> s, m or l from the `#size/` tag in its task, which promote copies from the
 # board row (size_back tags the row with the judge's size, so the row's tag is the effective size);
-# read by row_size_set; nothing for an unsized or `xl` item, a size model-lane does not take. The one
-# read lane_pick and start's `size=` header share.
+# read by row_size_set; nothing for an unsized or `xl` item, a size model-lane does not take.
 item_size() {
   local SIZE
   row_size_set "$(jq -r '.task // ""' <<<"$1")"

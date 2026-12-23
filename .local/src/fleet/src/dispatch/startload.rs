@@ -4,8 +4,9 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! start-load --watch-wait S --harnesses F --run-types F --codex-sessions DIR --proc DIR [--resume SID] [--session S] [--row K] SLUG   the item to start; exit 1 it may not, 2 a bad call, 4 its PR had merged (closed, or its close waits), 6 a run of its own is live, 7 a hold is pending (start.sh start_load_item)
 //! start-merged --watch-wait S SLUG [PR-LINE] < item   close a queued item whose PR merged; exit 0 closed, 1 the start goes on, 3 its close found a lock busy (settle.sh settle_queued_merged)
+//! pr-owner-drop SLUG [FIELD=]... < item   drop own_parked_pr's stamps and the fields named; exit is agent-queue set's (adopt.sh pr_owner_drop)
 //!
-//! Both print what the closer did with the row as `closers::tell` does, so the bash calls them through
+//! The first two print what the closer did with the row as `closers::tell` does, so the bash calls them through
 //! settle.sh `settled`.
 
 use super::closers::{self, close_row, tell, Did};
@@ -49,6 +50,10 @@ pub(crate) const OPS: &Ops = &[
             Merged::Busy => BUSY,
             Merged::Closed(done, did) => tell(slug, &done, did),
         })
+    }),
+    ("pr-owner-drop", &[], 3, |c| {
+        let slug = c.word(0, "the item's slug")?;
+        Ok(pr_owner_drop(slug, &item(c)?, &c.words[1..]))
     }),
 ];
 
@@ -363,9 +368,12 @@ fn start_merged(slug: &str, it: &Value, line: Option<&str>, wait: &str) -> Merge
     Merged::Closed(done, did)
 }
 
-/// Drop what own_parked_pr stamped on a partial whose PR merged, as adopt.sh pr_owner_drop does.
-fn drop_try(slug: &str, it: &Value) {
+/// Drop what own_parked_pr stamped on an item whose PR merged, and the `also` fields: the brief reads
+/// pr_owner with its tries first, so the next run would be sent to fix or land a merged PR. A
+/// `pr_owner: human` (a `legal-pr` or `auth-pr` item's) stays. Its exit is agent-queue set's.
+fn pr_owner_drop(slug: &str, it: &Value, also: &[String]) -> i32 {
     let mut words = vec!["set", slug];
+    words.extend(also.iter().map(String::as_str));
     words.extend([
         "fix_tries=",
         "land_tries=",
@@ -376,7 +384,12 @@ fn drop_try(slug: &str, it: &Value) {
     if matches!(key_text(it, "pr_owner").as_str(), "fix" | "land") {
         words.push("pr_owner=");
     }
-    let what = match sys::queue_quiet(sys::queue(&words)) {
+    sys::queue_quiet(sys::queue(&words))
+}
+
+/// Drop the try a partial holds on a PR that merged, and log it.
+fn drop_try(slug: &str, it: &Value) {
+    let what = match pr_owner_drop(slug, it, &[]) {
         0 => "dropped, so its run does the rest",
         _ => "did not drop (agent-queue set failed): its brief may name a merged PR",
     };

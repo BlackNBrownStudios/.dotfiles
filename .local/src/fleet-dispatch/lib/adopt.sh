@@ -312,7 +312,7 @@ pr_snap_live() {
 # gets an owner once its PR checks finish, since nothing else restarts a parked PR. Red (ci FAIL): a
 # fix-ci session (16 of 20 parked PRs were red on 2026-11-09). Green (ci PASS): a GitHub PR first gets a headless
 # agent-land with no session (headless_land), then, once that ends without landing it, a lander that lands
-# or closes it (brief.rs land_brief), since a headless tier-3 run is --pr-only and fix-ci moves its
+# or closes it (brief.rs land), since a headless tier-3 run is --pr-only and fix-ci moves its
 # item back here without merging: 26 sat in review on 2026-11-12, 11 of them green. In conflict with
 # its base (CONFLICTING), whatever its checks read: the lander too, told to merge the base in first,
 # since GitHub runs no pull_request checks on a PR it cannot merge, so it would wait with no owner
@@ -591,25 +591,13 @@ partial_owned() {
 # merged PR (the land brief: "in conflict at <head>") instead of its rest. pr_owner: human (a `legal-pr` or `auth-pr`
 # item's) stays. Returns agent-queue set's status, for the caller to log or ignore. settle_partial, before it requeues
 # a parked partial for its final landing, also drops its park (partial_parked= own_pr=).
-pr_owner_drop() {
-  local clear=("${@:3}" fix_tries= land_tries= fix_human= queue_stall= queue_stall_given=)
-  [[ "$(jq -r '.pr_owner // ""' <<<"$2")" =~ ^(fix|land)$ ]] && clear+=(pr_owner=)
-  agent-queue set "$1" "${clear[@]}" >/dev/null
-}
+pr_owner_drop() { dispatch_store pr-owner-drop -- "$1" "${@:3}" <<<"$2"; }
 
 # partial_waits_on <item json> -> the PRs a parked partial's final landing waits on, space-joined: those its
 # pr: and open_pr: name that landed_by does not (agent-land records each landing there). partial_rest_merged
-# reads when they have merged, partial_own_open_pr and partial_owned read which one is open, so the three
-# agree on one list, and the file locks read it too (partial_rest, fleet/src/dispatch/locks.rs) to free a parked partial
-# with none left. Fails when there are none.
-PARTIAL_REST_JQ='def partial_rest: ((.landed_by // "") | split(" ") | map(sub("^[^=]*="; "") | ascii_downcase)) as $landed
-    | [((.pr // "") + " " + (.open_pr // "")) | split(" ")[] | select(. != "")] | reduce .[] as $x ([]; if index($x) then . else . + [$x] end)
-    | map(select((ascii_downcase | IN($landed[])) | not));'
-partial_waits_on() {
-  local refs
-  refs=$(jq -r "$PARTIAL_REST_JQ"' partial_rest | join(" ")' <<<"$1" 2>/dev/null) && [ -n "$refs" ] || return 1
-  echo "$refs"
-}
+# reads when they have merged, partial_own_open_pr and partial_owned read which one is open, and the file locks free a
+# parked partial with none left, all from the one list (partial_rest, fleet src/dispatch/locks.rs). Fails when there are none.
+partial_waits_on() { dispatch_store partial-waits <<<"$1"; }
 
 # partial_landed <item json> -> the PRs a partial has merged, space-joined; partial_left -> partial_waits_on's refs that list
 # leaves out, the part still to land (fleet src/dispatch/brief.rs).

@@ -219,9 +219,10 @@ fn shown(diff: &str) -> String {
     out.join(" ; ")
 }
 
-/// Whether an answer is a yes: approve and nothing else but case and closing punctuation, as
-/// fleet-dispatch's merge_approved reads one ("do not approve" names the word too).
-fn is_yes(answer: &str) -> bool {
+/// Whether an answer is a yes: approve (or approved) and nothing else but case and closing
+/// punctuation. The word anywhere in free text would read "do not approve, fix the contact address"
+/// as a go and merge a PR the human declined (validate-ar-10621-08f723bf).
+pub(crate) fn is_yes(answer: &str) -> bool {
     let a = answer.trim().to_lowercase();
     let a = a.trim_end_matches(|c: char| c.is_ascii_punctuation() || c.is_whitespace());
     a == "approve" || a == "approved"

@@ -12,7 +12,7 @@
 //!
 //! The store ops the bash still calls (`fleet-dispatch store <op>`):
 //! - `plan-land-args` < item: ` --plan <file> --phase '<line>'` for an item holding one open
-//!   phase of a plan (agent-land ticks that box when it lands), else nothing (reap, land_brief).
+//!   phase of a plan (agent-land ticks that box when it lands), else nothing (reap, brief.rs land).
 //!
 //! `validate_slug` is pr-slug.sh's validate_item_slug, which agent-land's bash still names the item
 //! by: tests/unit/pr_slug.bats and the tests here pin the same names, so the two cannot drift.

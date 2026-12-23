@@ -139,6 +139,7 @@ pub fn row_kinds(texts: &[&str]) -> Option<Vec<String>> {
 }
 
 /// A row's type and its area, each empty for none.
+#[derive(Default)]
 pub struct RowHead {
     pub kind: String,
     pub area: String,

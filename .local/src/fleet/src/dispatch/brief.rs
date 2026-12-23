@@ -6,23 +6,28 @@
 //! item-brief --harness H --tries N --codex-sessions DIR   the item's whole brief on harness H, N the tries a parked PR gets (start.sh item_brief)
 //! merge-approved --head SHA    exit 0 when the human answered approve on the merge ask the item records for SHA (adopt.sh human_merges_pr)
 //! partial-landed               the PRs a partial has merged, space-joined (adopt.sh, settle.sh)
+//! partial-waits                the PRs a parked partial's final landing waits on, space-joined; exit 1 when none (adopt.sh partial_waits_on)
 //! partial-left                 the PRs a partial has still to land, space-joined (adopt.sh, settle.sh)
 
 use super::closers::BoardRow;
 use super::ladder::{harness_flag, harness_map};
-use super::locks::partial_rest;
+use super::lanepick::row_head;
+use super::locks::{partial_rest, words};
 use super::op::{item, item_is, text_out, verdict, Ops};
 use super::routing::{is_canary, last_thread};
 use super::start::{comments, handoff_line, lost_line, salvage_line};
 use super::startrows::{awaiting_line, doc_ask_brief, DocAsk};
-use super::trainee_gate::Gate;
+use super::trainee_gate::{kind_or, Gate};
 use super::validate::{fj_pr_read, plan_land_args};
+use super::walkload::Kinds;
 use super::{covered, key_text, reads, shell_text, sys, trainee};
+use crate::ask::{cli, consent};
 use crate::board_keys::{key_watch, WATCH_KEY_ERE};
 use crate::call::{need, say};
 use crate::clock;
 use crate::ere::Ere;
 use crate::json::Value;
+use crate::queue::setlink::ref_id;
 use crate::row_tags::human_approves;
 use std::path::Path;
 
@@ -48,10 +53,17 @@ pub(super) const OPS: &Ops = &[
     ),
     ("merge-approved", &["--head"], 0, |c| {
         let head = need(c, "--head")?;
-        Ok(verdict(item_is(c, |it| merge_approved(it, head))?))
+        Ok(verdict(item_is(c, |it| {
+            merge_approved(it, head).is_some()
+        })?))
     }),
     ("partial-landed", &[], 0, |c| {
         Ok(text_out(&partial_landed(&item(c)?).join(" ")))
+    }),
+    ("partial-waits", &[], 0, |c| {
+        let rest = partial_rest(&item(c)?);
+        text_out(&rest.join(" "));
+        Ok(verdict(!rest.is_empty()))
     }),
     ("partial-left", &[], 0, |c| {
         Ok(text_out(&partial_left(&item(c)?).join(" ")))
@@ -100,7 +112,7 @@ fn ask_decisions(tags: &str) -> Vec<String> {
         .filter_map(|t| t.strip_prefix("ask:"))
         .map(|t| t.split('=').next().unwrap_or(""))
         .filter_map(|id| {
-            let line = crate::ask::cli::human_decision(&root, id);
+            let line = cli::human_decision(&root, id);
             let line = line.trim_end_matches('\n');
             (!line.is_empty()).then(|| {
                 format!("The human already decided this in ask {id}, so follow it: {line}")
@@ -109,38 +121,18 @@ fn ask_decisions(tags: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether the merge ask the item records for `head` (`merge_ask: <id> <head>`) was answered approve
-/// by the human. The answer must be approve (or approved) and nothing else but case and closing
-/// punctuation: the word anywhere in free text would read "do not approve, fix the contact address" as
-/// a go and merge a PR the human declined (validate-ar-10621-08f723bf).
-fn merge_approved(it: &Value, head: &str) -> bool {
+/// The merge ask the item records for `head` (`merge_ask: <id> <head>`), when the human's answer to it
+/// is a yes (consent::is_yes).
+fn merge_approved(it: &Value, head: &str) -> Option<String> {
     let ask = key_text(it, "merge_ask");
     let mut w = ask.split_whitespace();
-    let (Some(id), Some(at)) = (w.next(), w.next()) else {
-        return false;
-    };
+    let (id, at) = (w.next()?, w.next()?);
     if at != head {
-        return false;
+        return None;
     }
-    let said = crate::ask::cli::human_answer(&agent_core::asks::root(), id).unwrap_or_default();
+    let said = cli::human_answer(&agent_core::asks::root(), id)?;
     let said = said.strip_prefix("in session: ").unwrap_or(&said);
-    Ere::new(r"^[[:space:]]*approved?[[:space:][:punct:]]*$").is_match(&said.to_lowercase())
-}
-
-/// A ref as two spellings of one PR compare: lower case, its owner cut, since agent-land writes a
-/// renamed repo's refs under the new owner.
-fn rid(r: &str) -> String {
-    let r = r.to_ascii_lowercase();
-    let repo = r.split('#').next().unwrap_or("").rfind('/');
-    repo.map_or(r.clone(), |i| r[i + 1..].to_string())
-}
-
-fn words(it: &Value, key: &str) -> Vec<String> {
-    key_text(it, key)
-        .split(' ')
-        .filter(|w| !w.is_empty())
-        .map(String::from)
-        .collect()
+    consent::is_yes(said).then(|| id.to_string())
 }
 
 /// The PRs a partial has merged: each pr: with its merged: commit while the two lists are in step,
@@ -155,7 +147,7 @@ fn partial_landed(it: &Value) -> Vec<String> {
     all.extend(by.map(|w| w.split_once('=').map_or(w.clone(), |(_, r)| r.to_string())));
     let mut out: Vec<String> = vec![];
     for r in all.into_iter().filter(|r| !r.is_empty()) {
-        if !out.iter().any(|o| rid(o) == rid(&r)) {
+        if !out.iter().any(|o| ref_id(o) == ref_id(&r)) {
             out.push(r);
         }
     }
@@ -164,9 +156,9 @@ fn partial_landed(it: &Value) -> Vec<String> {
 
 /// What partial_landed leaves of the PRs a partial names: the part still to land.
 fn partial_left(it: &Value) -> Vec<String> {
-    let done: Vec<String> = partial_landed(it).iter().map(|r| rid(r)).collect();
+    let done: Vec<String> = partial_landed(it).iter().map(|r| ref_id(r)).collect();
     let mut rest = partial_rest(it);
-    rest.retain(|r| !done.contains(&rid(r)));
+    rest.retain(|r| !done.contains(&ref_id(r)));
     rest
 }
 
@@ -317,14 +309,7 @@ impl Try {
 /// and the watch's probe output file when it has one. A read that names none points at fleet-bench reds.
 fn cause_line(it: &Value, tags: &str) -> String {
     let cause = tag_value(tags, "cause");
-    let queued = key_text(it, "queued");
-    let queued = Ere::new(r"\.[0-9]+").captures(&queued).map_or_else(
-        || queued.clone(),
-        |g| {
-            let (a, b) = g[0].unwrap_or_default();
-            format!("{}{}", &queued[..a], &queued[b..])
-        },
-    );
+    let queued = Ere::new(r"\.[0-9]+").replace(&key_text(it, "queued"), "", false);
     let title = first_line(it);
     let alert = title.starts_with("check(alert): ");
     let watch = if alert {
@@ -385,15 +370,8 @@ fn finding(slug: &str) -> String {
         .map(|v| v.text())
         .filter(|t| !t.is_empty())
         .collect();
-    let mut out = String::new();
-    for c in said.join(" ").chars() {
-        match c {
-            '\t' | '\n' | '\r' if out.ends_with('\u{1}') => {}
-            '\t' | '\n' | '\r' => out.push('\u{1}'),
-            c => out.push(c),
-        }
-    }
-    out.replace('\u{1}', " ").chars().take(600).collect()
+    let one_line = Ere::new("[\t\n\r]+").replace(&said.join(" "), " ", true);
+    one_line.chars().take(600).collect()
 }
 
 /// A `final` item's brief (fleet-bench triage queues one once a red's escalation did not hold): what
@@ -692,9 +670,7 @@ impl Start<'_> {
             format!("This is agent-queue item {slug}. Its PR {pr} is open and green{at}, and the session that opened it has ended without merging it, so this session decides it: land it or close it (try {n} of {tries}).")
         }];
         if human_approves(&self.tags) {
-            out.push(if merge_approved(it, head) {
-                let ask = key_text(it, "merge_ask");
-                let id = ask.split(' ').next().unwrap_or("");
+            out.push(if let Some(id) = merge_approved(it, head) {
                 format!("This PR is the human's to approve, and they approved its merge at {} in ask {id}: land it as it stands; a change to it needs their approval again.", short(head))
             } else {
                 format!("This PR is the human's to approve, and they have not approved it{at}: no agent merges it, so fix what blocks it and leave it parked for their approval.")
@@ -746,16 +722,13 @@ impl Start<'_> {
             pr_only = " --pr-only";
         }
         let mut human = "";
-        if human_approves(&self.tags) {
-            let first = self.tags.split(' ').find(|t| human_approves(t));
-            human = first
-                .and_then(|t| (t == "legal-pr").then_some("legal"))
-                .unwrap_or("auth");
+        if let Some(tag) = self.tags.split(' ').find(|t| human_approves(t)) {
+            human = if tag == "legal-pr" { "legal" } else { "auth" };
             pr_only = " --pr-only";
         }
-        let gate = Gate::load()?;
-        let mut kind = gate.item_kind(self.it);
-        let known = gate.kinds.get(&kind);
+        let kinds = Kinds::load(Path::new(&sys::var("DISPATCH_KINDS").unwrap_or_default()))?;
+        let mut kind = kind_or(self.it, |text| row_head(text).kind);
+        let known = kinds.get(&kind);
         let mut entry = known.map(|k| k.entry.clone()).unwrap_or_default();
         if entry.is_empty() {
             entry = "/one-shot".into();
@@ -897,12 +870,7 @@ impl Start<'_> {
     /// The board an item's close names: its row's, else the item's own project, no profile, on the
     /// agent's lane.
     fn close_row(&self, row: Option<BoardRow>) -> BoardRow {
-        let mut row = row.unwrap_or(BoardRow {
-            profile: String::new(),
-            project: String::new(),
-            lane: String::new(),
-            key: String::new(),
-        });
+        let mut row = row.unwrap_or_default();
         if row.project.is_empty() {
             row.project = shell_text(self.it.at("project"));
         }
