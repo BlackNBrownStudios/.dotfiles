@@ -8,6 +8,7 @@
 # .github/workflows/fleet-agent.yml; never touches the fleet-agent-home volume or a real login.
 #
 #   fleet-agent-smoke.sh --probe   print the probe it would run, and exit (tests/unit/fleet_agent.bats)
+#   fleet-agent-smoke.sh --tools   print the Rust tools it holds the image to, one a line, and exit
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -21,7 +22,17 @@ probe_word=${probe_word%% \"\$mode\" \$listed*}
 eval "probe=$probe_word"
 [ "${1:-}" != --probe ] || { printf '%s\n' "$probe"; exit 0; }
 
-image=${1:?usage: fleet-agent-smoke.sh <image> | --probe}
+# The Rust tools the image must carry, read from their own lists and never copied here: the installer's
+# (local_rust_tools) and the fronts .local/bin links into a crate's build (crate_links). A copy of the fronts
+# made every PR that added one edit this file, and so run the whole image job (ar-10938).
+# shellcheck source=../.local/lib/crate-links.sh
+. "$repo/.local/lib/crate-links.sh"
+rust_tools=$(bash -c '. "$1/.local/src/installation_scripts/base_functions.sh" && local_rust_tools' _ "$repo" | cut -d: -f1 | tr '\n' ' ')
+fronts=$(crate_links "$repo" | cut -f1 | tr '\n' ' ')
+[ -n "$rust_tools" ] && [ -n "$fronts" ] || { echo "smoke: no Rust tools read from the installer or .local/bin" >&2; exit 1; }
+[ "${1:-}" != --tools ] || { tr ' ' '\n' <<<"$rust_tools$fronts" | sed '/^$/d'; exit 0; }
+
+image=${1:?usage: fleet-agent-smoke.sh <image> | --probe | --tools}
 run=smoke-$$
 # Under RUNNER_TEMP on CI: a dind pod's docker sees the job's work volume, never its /tmp, and the key is bind-mounted.
 work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/fleet-agent-smoke.XXXXXX")
@@ -114,10 +125,9 @@ docker exec -u kblack0610 "$run" sh -c '
   done <~/.config/claude-acct/accounts'
 check_probe signed-in 1 yes
 
-# Every local Rust tool the installer lists (local_rust_tools), read from it, not copied.
-rust_tools=$(bash -c '. "$1/.local/src/installation_scripts/base_functions.sh" && local_rust_tools' _ "$(cd "$(dirname "$0")/.." && pwd)" | cut -d: -f1 | tr '\n' ' ')
-on_node sh -c 'for t in claude tmux codex opencode pnpm uv kubectl '"$rust_tools"' wt fleet-dispatch agent-queue agent-land agent-usage claude-acct agent-ask day-log fleet-bench fleet-sessions fleet-forge fleet-shepherd agent-core agentctl-session-outcomes; do
+on_node sh -c 'set -e
+  for t in claude tmux codex opencode pnpm uv kubectl wt '"$rust_tools $fronts"'; do
   command -v "$t" >/dev/null || { echo "smoke: $t is not on PATH in the image" >&2; exit 1; }; done
   claude --version; tmux -V; pnpm --version; uv --version; kubectl version --client
-  agent-queue --version; agent-land --version; agent-usage --version; claude-acct --version; agent-ask --version; day-log --version; fleet-bench --version; fleet-dispatch --version; fleet-sessions --version; fleet-forge --version; fleet-shepherd --version; agent-core --version; agentctl-session-outcomes --version'
+  for t in '"$fronts"'; do "$t" --version || { echo "smoke: $t --version failed in the image" >&2; exit 1; }; done'
 echo "smoke: ok"

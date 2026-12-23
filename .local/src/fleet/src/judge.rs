@@ -355,13 +355,13 @@ fn called(v: &Value) -> bool {
     v.at("judge_call").len() > 0.0
 }
 
-/// Every verdict that names its call, one JSON line each: {agent, subject, project, value, rule,
-/// reason, level, judge_call, at}. The level is the ask's judge_level, or the dispatch verdict's
-/// tier ("tier 2"), empty when none was recorded.
-pub fn verdicts(asks: &Path, verdicts: &Path) -> Vec<String> {
+/// Every verdict that names its call: {agent, subject, project, value, rule, reason, level, judge_call,
+/// at}. The level is the ask's judge_level, or the dispatch verdict's tier ("tier 2"), empty when none
+/// was recorded.
+pub fn verdicts(asks: &Path, verdicts: &Path) -> Vec<Value> {
     let empty = Value::Str(String::new());
     let s = |x: String| Value::Str(x);
-    let mut out: Vec<String> = ask_docs(asks)
+    let mut out: Vec<Value> = ask_docs(asks)
         .iter()
         .filter(|d| called(d))
         .map(|d| {
@@ -377,7 +377,6 @@ pub fn verdicts(asks: &Path, verdicts: &Path) -> Vec<String> {
                 ("judge_call", d.at("judge_call").clone()),
                 ("at", d.at("judged_at").clone()),
             ])
-            .to_json()
         })
         .collect();
     let text = std::fs::read_to_string(verdicts).unwrap_or_default();
@@ -407,7 +406,6 @@ pub fn verdicts(asks: &Path, verdicts: &Path) -> Vec<String> {
             ("judge_call", v.at("judge_call").clone()),
             ("at", v.at("at").clone()),
         ])
-        .to_json()
     }));
     out
 }
@@ -443,17 +441,20 @@ fn score_meta(v: &Value) -> Value {
     meta
 }
 
-/// One Langfuse score-create event per verdict (`verdicts` lines) judged after `mark` and since
-/// `since` whose call in `calls` has a session id: a CATEGORICAL score named for the agent, valued
+/// One Langfuse score-create event per verdict judged after `mark` and since `since` whose call in `calls` has a session id: a CATEGORICAL score named for the agent, valued
 /// with its call, its comment the rule and reason, its level in metadata when it has one (a score
 /// takes no tags), on the session its call ran as. The score id is the verdict's, so a resend
 /// overwrites it. The timestamp is UTC, since an ask's judged_at has a basic offset that
-/// Langfuse's datetime check rejects. Each event carries `epoch` at the top level for the
-/// caller's mark; strip it before sending.
-pub fn langfuse_events(calls: &str, since: i64, mark: i64, verdicts: &str) -> Vec<String> {
+/// Langfuse's datetime check rejects. Beside each event is its epoch, for the caller's mark.
+pub fn langfuse_events(
+    calls: &str,
+    since: i64,
+    mark: i64,
+    verdicts: &[Value],
+) -> Vec<(i64, Value)> {
     let sid = call_sessions(calls);
     let s = |x: String| Value::Str(x);
-    json::values(verdicts)
+    verdicts
         .iter()
         .filter_map(|v| {
             let e = v.at("at").as_str().and_then(crate::clock::epoch)?;
@@ -464,12 +465,12 @@ pub fn langfuse_events(calls: &str, since: i64, mark: i64, verdicts: &str) -> Ve
             }
             let subject = v.at("subject").text();
             let meta = score_meta(v);
-            Some(
+            Some((
+                e,
                 Value::obj(vec![
                     ("id", s(format!("jv:{call}:{subject}:{e}"))),
                     ("type", s("score-create".into())),
                     ("timestamp", s(crate::clock::utc_z(e))),
-                    ("epoch", Value::Num(e as f64)),
                     (
                         "body",
                         Value::obj(vec![
@@ -489,9 +490,8 @@ pub fn langfuse_events(calls: &str, since: i64, mark: i64, verdicts: &str) -> Ve
                             ("metadata", meta),
                         ]),
                     ),
-                ])
-                .to_json(),
-            )
+                ]),
+            ))
         })
         .collect()
 }
@@ -579,6 +579,7 @@ mod tests {
             "unclear-ask",
             "against-precedent",
             "fleet-scope",
+            "ci-capacity",
             "takes-away",
             "grounded",
         ]
@@ -652,20 +653,21 @@ mod tests {
         let vs = verdicts(&d, &vf);
         assert_eq!(vs.len(), 2);
         assert_eq!(
-            vs[0],
+            vs[0].to_json(),
             r#"{"agent":"ask-judge","subject":"b","project":"p","value":"answer","rule":"","reason":"","level":"","judge_call":"c1","at":"2026-12-07T13:00:05-0800"}"#
         );
-        assert!(
-            vs[1].contains(r#""subject":"q/agent/k""#) && vs[1].contains(r#""level":"tier 2""#)
-        );
+        assert!(vs[1].at("subject").text() == "q/agent/k" && vs[1].at("level").text() == "tier 2");
         let calls = "{\"id\":\"c1\",\"session_id\":\"s1\"}\n{\"id\":\"c3\"}\n";
-        let ev = langfuse_events(calls, 0, 0, &vs.join("\n"));
+        let ev = langfuse_events(calls, 0, 0, &vs);
         assert_eq!(ev.len(), 1, "{ev:?}");
         assert_eq!(
-            ev[0],
-            r#"{"id":"jv:c1:b:1796677205","type":"score-create","timestamp":"2026-12-07T21:00:05Z","epoch":1796677205,"body":{"id":"jv:c1:b","sessionId":"s1","name":"ask-judge","value":"answer","dataType":"CATEGORICAL","comment":": ","metadata":{"subject":"b","project":"p","rule":"","judge_call":"c1"}}}"#
+            (ev[0].0, ev[0].1.to_json().as_str()),
+            (
+                1796677205,
+                r#"{"id":"jv:c1:b:1796677205","type":"score-create","timestamp":"2026-12-07T21:00:05Z","body":{"id":"jv:c1:b","sessionId":"s1","name":"ask-judge","value":"answer","dataType":"CATEGORICAL","comment":": ","metadata":{"subject":"b","project":"p","rule":"","judge_call":"c1"}}}"#
+            )
         );
-        assert!(langfuse_events(calls, 0, i64::MAX, &vs.join("\n")).is_empty());
+        assert!(langfuse_events(calls, 0, i64::MAX, &vs).is_empty());
         let _ = std::fs::remove_dir_all(d);
     }
 }

@@ -1,8 +1,7 @@
 //! Getting an answer back to its session: `deliver` (typed into each live session waiting on the ask,
 //! a board row when nothing else takes it, its resume, the queue items held on it) and `wait-delivered`. The claim and its finish are state.rs's; a
-//! session's live row is session.rs's. The shared libs it calls through the bridge: fleet-hosts.sh's
-//! `fleet_host_run` for a session on a fleet worker and dispatch-wake.sh's `dispatch_wake`; it runs
-//! the `agent-panel`, `notes`, `ask-resume` and queue commands.
+//! session's live row is session.rs's. It runs fleet-host-run for a session on a fleet worker,
+//! dispatch-wake.sh's `wake`, and the `agent-panel`, `notes`, `ask-resume` and queue commands.
 
 use super::answer::first;
 use super::named;
@@ -13,6 +12,7 @@ use super::sys::{self, Env, Opt};
 use crate::store::text::oneline;
 use agent_core::asks::{files, Ask, Scope};
 use agent_core::send::BUSY_EXIT;
+use agent_core::sheet_rows::{answer_row_tag, ANSWER_ROW_LEAD};
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -99,9 +99,9 @@ fn file_board_row(ask: &Ask, text: &str, want: &str) -> Result<(), String> {
     }
     let board = board_of(ask);
     let row = format!(
-        "chore(ask): {} (ask {}) #size/s",
+        "{ANSWER_ROW_LEAD}{} {} #size/s",
         board_text(text),
-        ask.get("id")
+        answer_row_tag(ask.get("id"))
     );
     let mut w = vec!["notes", "ptask"];
     let profile = ask.get("profile");
@@ -192,7 +192,7 @@ fn start_held() {
 /// a paste would answer by accident. agent-panel send owns typing into a pane: it waits for the paste
 /// to be drawn before Enter (Claude Code drops an Enter on the heels of a paste) and says when the
 /// Enter was not taken. A fleet worker's row is typed in by that worker's agent-panel, over ssh
-/// (fleet_host_run). None when the answer went in, else why not, the failed delivery's note.
+/// (fleet-host-run). None when the answer went in, else why not, the failed delivery's note.
 fn deliver_to_session(ask: &Ask, said: &str, live: &Live) -> Option<String> {
     if live.in_dialog() {
         return Some("its session is in a dialog, so the answer was not typed into it".into());
@@ -207,9 +207,10 @@ fn deliver_to_session(ask: &Ask, said: &str, live: &Live) -> Option<String> {
     let rc = if host.is_empty() {
         sys::run(&send, &to_err).code
     } else {
-        let mut words = vec![host];
+        let bin = crate::hosts::host_run();
+        let mut words = vec![bin.as_str(), host];
         words.extend(send);
-        sys::fleet_hosts("fleet_host_run \"$@\"", &words, &to_err).code
+        sys::run(&words, &to_err).code
     };
     let session = ask.get("session");
     match rc {

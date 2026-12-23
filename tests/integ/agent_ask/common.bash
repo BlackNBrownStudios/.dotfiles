@@ -86,9 +86,9 @@ registry() {
 # answerable verdict names. SCORE_TYPE sets the type beside a criterion, SCORE_LEVEL the impact (self).
 score() {
   jq -cn --arg c "$1" --arg a "${2:-}" --arg r "${3:-x}" --arg t "${SCORE_TYPE:-ship_deploy}" --arg l "${SCORE_LEVEL:-self}" '
-    ["knowledge", "external", "taste", "unclear-ask", "against-precedent", "fleet-scope", "takes-away", "reversible", "grounded"] as $ids
+    ["knowledge", "external", "taste", "unclear-ask", "against-precedent", "fleet-scope", "ci-capacity", "takes-away", "reversible", "grounded"] as $ids
     | {decision: "d", impact: {evidence: "q impact", level: $l}}
-    + ({knowledge: 0, external: 0, taste: 0, "unclear-ask": 0, "against-precedent": 0, "fleet-scope": 0, "takes-away": 0, reversible: 1, grounded: 1}
+    + ({knowledge: 0, external: 0, taste: 0, "unclear-ask": 0, "against-precedent": 0, "fleet-scope": 0, "ci-capacity": 0, "takes-away": 0, reversible: 1, grounded: 1}
        | with_entries(.value = {evidence: (if .value == 1 then "q \(.key)" else "" end), met: (.value == 1)}))
     | if ($c | startswith("not-")) then .[$c[4:]] = {evidence: "q not", met: false}
       elif ($ids | index($c)) then .[$c] = {evidence: "q \($c)", met: true} else . end

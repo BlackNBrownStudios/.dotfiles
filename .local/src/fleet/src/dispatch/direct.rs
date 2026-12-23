@@ -2,7 +2,7 @@
 //! outside its sandbox, in its worktree, given the run's exit status. The diff a run that ended
 //! clean left is committed on the worktree's branch, pushed, opened as a PR and landed by agent-land
 //! once checks that ran are green (--ran-checks), with no review; agent-land records the PR on the
-//! item and closes its row. A run that exited non-zero, no diff, a diff on GUARDED paths, or a
+//! item and closes its row. A run that exited non-zero, no diff, a diff on GUARDED paths or a protected file, or a
 //! commit, push, PR or landing that fails closes the PR and sends the row back (`back`); a PR that
 //! merged before agent-land failed stays.
 
@@ -16,17 +16,19 @@ use crate::json::Value;
 /// the repo's hooks outside the sandbox and lands on its CI, so a diff that edits either would run
 /// or grade itself; core.hooksPath is added to these.
 const GUARDED: &str = r"^(\.github|\.forgejo|\.githooks|\.husky)/";
+/// The protected files' list, from this checkout's `.local`.
+const PROTECTED: &str = "../.config/agent-ask/protected-files.md";
 const SHOWN_BAD: usize = 3; // mechanism: the paths a refusal names, enough to find the rest
 const LAND_WAITS: i32 = 5; // mechanism: agent-land's exit when the PR waits on a second agent's review
 
 /// git, what it prints shown in the pane as the bash's was.
-fn git(words: &[&str]) -> i32 {
+pub(super) fn git(words: &[&str]) -> i32 {
     let mut w = vec!["git"];
     w.extend_from_slice(words);
     sys::shown(&w)
 }
 
-fn git_out(words: &[&str]) -> Option<String> {
+pub(super) fn git_out(words: &[&str]) -> Option<String> {
     let mut w = vec!["git"];
     w.extend_from_slice(words);
     let r = sys::read(&w, None);
@@ -36,7 +38,7 @@ fn git_out(words: &[&str]) -> Option<String> {
 /// linked_base: HEAD of the linked worktree this runs in, None in a main checkout or outside a
 /// repo, where `back`'s reset would discard work. In a main checkout --git-dir and
 /// --git-common-dir are the same path.
-fn linked_base() -> Option<String> {
+pub(super) fn linked_base() -> Option<String> {
     let head = git_out(&["rev-parse", "HEAD"])?;
     let dirs = git_out(&[
         "rev-parse",
@@ -47,6 +49,21 @@ fn linked_base() -> Option<String> {
     let mut l = dirs.lines();
     let (gitdir, common) = (l.next().unwrap_or(""), l.next().unwrap_or(""));
     (!gitdir.is_empty() && !common.is_empty() && gitdir != common).then_some(head)
+}
+
+/// Put the worktree back at its base, saying so, as `verb`, when it cannot.
+pub(super) fn restore(verb: &str, base: &str) {
+    if git(&["reset", "-q", "--hard", base]) == 0 && git(&["clean", "-fdq"]) == 0 {
+        return;
+    }
+    let here = std::env::current_dir().unwrap_or_default();
+    say(
+        TOOL,
+        &format!(
+            "{verb}: could not put {} back at {base}, so wt reap leaves it",
+            here.display()
+        ),
+    );
 }
 
 /// The board's trailing tags (#pts/3 #size/s) are no part of a commit or PR title.
@@ -74,6 +91,27 @@ fn row_key(it: &Value) -> String {
     row.split_once(':').map_or("", |(_, k)| k).to_string()
 }
 
+/// Why a direct run may not land the staged paths `names` (git's `-z` list), None when it may. `list`
+/// names the protected files, which wait on the human's yes: a direct run has no session to wait in.
+fn refused(names: &str, hooks: Option<&str>, list: &str) -> Option<String> {
+    let bad = guarded(names, hooks).join(",");
+    if !bad.is_empty() {
+        return Some(format!(
+            "its diff touches hook or CI paths ({bad}), which a direct run may not"
+        ));
+    }
+    let Some(held) = crate::ask::consent::protected(list, names) else {
+        return Some(format!("{list} cannot be read or names no file"));
+    };
+    let held = held.into_iter().take(SHOWN_BAD).collect::<Vec<_>>();
+    (!held.is_empty()).then(|| {
+        format!(
+            "its diff changes a protected file ({}), which waits on the human's yes",
+            held.join(",")
+        )
+    })
+}
+
 /// The paths of the staged diff that GUARDED (or the repo's hooks path) names, the first few.
 fn guarded(names: &str, hooks: Option<&str>) -> Vec<String> {
     let pat = match hooks {
@@ -82,7 +120,7 @@ fn guarded(names: &str, hooks: Option<&str>) -> Vec<String> {
     };
     let re = Ere::new(&pat);
     names
-        .lines()
+        .split('\0')
         .filter(|n| re.is_match(n))
         .take(SHOWN_BAD)
         .map(String::from)
@@ -98,7 +136,7 @@ struct Run<'a> {
 impl Run<'_> {
     /// direct_back: the row back on claude, the note saying why (agent-queue move reads the running
     /// -> queued step as a redo on the run, which model-lane counts), and the worktree back at its
-    /// base so wt reaps it; its `direct:` stays, so no ladder run takes it again (ladder_row_why).
+    /// base so wt reaps it; its `direct:` stays, so no ladder run takes it again (row_why).
     fn back(&self, why: &str) -> i32 {
         let note = format!("note=direct run {} did not land: {why}", self.drc);
         let sent = sys::queue_quiet(sys::queue(&[
@@ -120,17 +158,7 @@ impl Run<'_> {
             );
             return 1;
         }
-        if git(&["reset", "-q", "--hard", &self.base]) != 0 || git(&["clean", "-fdq"]) != 0 {
-            let here = std::env::current_dir().unwrap_or_default();
-            say(
-                TOOL,
-                &format!(
-                    "direct-land: could not put {} back at {}, so wt reap leaves it",
-                    here.display(),
-                    self.base
-                ),
-            );
-        }
+        restore("direct-land", &self.base);
         say(
             TOOL,
             &format!(
@@ -203,13 +231,12 @@ impl Run<'_> {
         if git(&["diff", "--cached", "--quiet"]) == 0 {
             return Err(self.back("it left no diff"));
         }
-        let names = git_out(&["diff", "--cached", "--name-only"]).unwrap_or_default();
+        let names = git_out(&[&crate::ask::consent::NAMES[..], &["--cached"]].concat());
         let hooks = git_out(&["config", "--local", "core.hooksPath"]);
-        let bad = guarded(&names, hooks.as_deref()).join(",");
-        if !bad.is_empty() {
-            return Err(self.back(&format!(
-                "its diff touches hook or CI paths ({bad}), which a direct run may not"
-            )));
+        let list = crate::front::local()
+            .map_or(String::new(), |l| l.join(PROTECTED).display().to_string());
+        if let Some(why) = refused(&names.unwrap_or_default(), hooks.as_deref(), &list) {
+            return Err(self.back(&why));
         }
         let title = title_of(&crate::queue::store::headline(it));
         // The commit runs the repo's own hooks (the token scan), which the sandboxed run could not reach.
@@ -319,7 +346,7 @@ mod tests {
 
     #[test]
     fn the_guard_names_ci_and_hook_paths_and_the_repos_hooks_path() {
-        let names = ".github/workflows/ci.yml\nsrc/a.rs\n.githooks/pre-commit\nhooks/x\n.husky/a\n.forgejo/b";
+        let names = ".github/workflows/ci.yml\0src/a.rs\0.githooks/pre-commit\0hooks/x\0.husky/a\0.forgejo/b\0";
         assert_eq!(
             guarded(names, None),
             [
@@ -328,9 +355,9 @@ mod tests {
                 ".husky/a"
             ]
         );
-        assert_eq!(guarded("hooks/x\nsrc/a", Some("hooks/")), ["hooks/x"]);
+        assert_eq!(guarded("hooks/x\0src/a", Some("hooks/")), ["hooks/x"]);
         // NEGATIVE CONTROL: a path that only contains a guarded name is no hit
-        assert!(guarded("src/.github/x\ndocs/.husky", None).is_empty());
+        assert!(guarded("src/.github/x\0docs/.husky", None).is_empty());
     }
 
     #[test]

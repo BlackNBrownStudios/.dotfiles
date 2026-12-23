@@ -43,6 +43,7 @@
           "unclear-ask",
           "against-precedent",
           "fleet-scope",
+          "ci-capacity",
           "takes-away",
           "reversible",
           "grounded",
@@ -160,6 +161,24 @@
               }
             },
             "description": "The answer adds a machine, host or role to the fleet, or breaks a rule the human set"
+          },
+          "ci-capacity": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "evidence",
+              "met"
+            ],
+            "properties": {
+              "evidence": {
+                "type": "string",
+                "description": "The words of the ask that name the size or the share, quoted, written before met; empty when there are none"
+              },
+              "met": {
+                "type": "boolean"
+              }
+            },
+            "description": "The ask or an option of it sets how much CI capacity there is or who gets it, keeping it as it is included"
           },
           "takes-away": {
             "type": "object",

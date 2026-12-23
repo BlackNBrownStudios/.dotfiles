@@ -1,5 +1,6 @@
 //! `covered`: the projects whose agent rows an untagged worker takes, one a line. inbox-triage's
-//! lane rule reads it, so a line for one of them is filed where the worker reads.
+//! lane rule reads it, so a line for one of them is filed where the worker reads. It also says why a
+//! project's rows are not listed, which row-state reads.
 
 use super::sys;
 use super::walk::Workers;
@@ -39,6 +40,11 @@ pub(super) fn dispatchable(stage: &str, ladder: &[&str]) -> bool {
 /// page is notes' answer: `notes projects --stage` writes to that file, and a copy of its rule here
 /// read no stage for every playground game (ar-4945).
 pub(super) fn stage<'a>(sheet: &str, ladder: &[&'a str]) -> Option<&'a str> {
+    page_stage(&front_page(sheet)?, ladder)
+}
+
+/// The project's front page, or None with why said.
+fn front_page(sheet: &str) -> Option<String> {
     let dir = Path::new(sheet).parent()?.to_string_lossy();
     let page = sys::read(&["notes", "projects", "--front-page", &dir], None).out;
     if page.is_empty() {
@@ -48,6 +54,11 @@ pub(super) fn stage<'a>(sheet: &str, ladder: &[&'a str]) -> Option<&'a str> {
         );
         return None;
     }
+    Some(page)
+}
+
+/// The stage `page` declares: none for a page with no tag of the ladder, or one that is not there.
+fn page_stage<'a>(page: &str, ladder: &[&'a str]) -> Option<&'a str> {
     let text = std::fs::read(page).unwrap_or_default();
     head_tag(&String::from_utf8_lossy(&text), ladder)
 }
@@ -91,7 +102,7 @@ pub fn verb(_: &[String]) -> i32 {
         for l in list.lines() {
             let mut f = l.split('\t');
             let (name, sheet) = (f.next().unwrap_or(""), f.next().unwrap_or(""));
-            if name.is_empty() || off.split_whitespace().any(|p| p == name) {
+            if name.is_empty() || turned_off(&off, name) {
                 continue;
             }
             let repo = map.as_ref().and_then(|m| m.repo_path(name));
@@ -106,6 +117,66 @@ pub fn verb(_: &[String]) -> i32 {
         println!("{name}");
     }
     0
+}
+
+/// Each of `names` the walk leaves rows of out by the project's own gates, with why, in their order:
+/// no lab project of DISPATCH_PROFILES, no lab stage, no repo mapped, no checkout here, or a draft,
+/// which lists only its stage rollup rows and the rows under them. A failed read is an Err, never
+/// "no lab stage" for a project that has one.
+pub(super) fn unlisted_projects(names: &[&str]) -> Result<Vec<(String, String)>, String> {
+    let stages = sys::var("LAB_STAGES").unwrap_or_default();
+    let ladder: Vec<&str> = stages.split_whitespace().collect();
+    if ladder.is_empty() {
+        return Err("unlisted_projects: no lab stages (notes projects --stages)".into());
+    }
+    let profiles = sys::var("DISPATCH_PROFILES").unwrap_or_default();
+    let mut why: Vec<(String, String)> = names
+        .iter()
+        .map(|n| {
+            let w = format!("it is no lab project of profile {profiles} (notes projects)");
+            (n.to_string(), w)
+        })
+        .collect();
+    let map = project_map::Registry::from_path(&sys::map_path());
+    for profile in profiles.split_whitespace() {
+        let list = sys::read(&["notes", "--profile", profile, "projects"], None);
+        if !list.ok() {
+            return Err(format!(
+                "unlisted_projects: notes --profile {profile} projects failed"
+            ));
+        }
+        for l in list.out.lines() {
+            let mut f = l.split('\t');
+            let (name, sheet) = (f.next().unwrap_or(""), f.next().unwrap_or(""));
+            // one already listed in full by an earlier profile stays listed
+            let Some(slot) = why.iter_mut().find(|(n, w)| n == name && !w.is_empty()) else {
+                continue;
+            };
+            let page = front_page(sheet).ok_or_else(|| {
+                format!("unlisted_projects: the lab stage of {name} could not be read")
+            })?;
+            let stage = page_stage(&page, &ladder);
+            let repo = map.as_ref().and_then(|m| m.repo_path(name));
+            slot.1 = match (stage, repo) {
+                (None, _) => format!("it has no lab stage ({})", ladder.join(", ")),
+                (_, None) => "its project map names no repo".to_string(),
+                (_, Some(r)) if !Path::new(r).is_dir() => {
+                    format!("no checkout of {r} on {}", crate::hosts::short_name())
+                }
+                (Some(s), _) if !dispatchable(s, &ladder) => format!(
+                    "it is a draft (stage {s}): only its stage rollup rows and the rows under them dispatch"
+                ),
+                _ => String::new(),
+            };
+        }
+    }
+    why.retain(|(_, w)| !w.is_empty());
+    Ok(why)
+}
+
+/// Whether `name` is on `off`, a whitespace list of the projects turned off.
+pub(super) fn turned_off(off: &str, name: &str) -> bool {
+    off.split_whitespace().any(|p| p == name)
 }
 
 #[cfg(test)]

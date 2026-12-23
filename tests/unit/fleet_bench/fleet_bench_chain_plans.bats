@@ -190,16 +190,17 @@ loose_fixture() {
   assert_success
 }
 
-@test "chain: plan_rows_loose counts no row of the epic of a one-change plan with Results, and counts it before (plan_open)" {
+@test "chain: plan_rows_loose counts no row of the epic of a plan with no Phases section, which no phase can be added to (ar-11056)" {
   loose_fixture
   printf '# Plan\n\nepic: ar-9\n\nOne change.\n' > "$SANDBOX/done.md"
   run "$SUBJECT" chain --check --kpi plan_rows_loose
-  # NEGATIVE CONTROL: no checklist and no Results yet is live work, so its epic's rows are loose
-  assert_failure 1
-  printf '\n## Results\n\nLanded.\n' >> "$SANDBOX/done.md"
+  assert_success
+  # NEGATIVE CONTROL: the same plan with a checklist and an open phase can take the row, so it is loose
+  printf '\n## Phases\n\n- [ ] P1 one\n- [x] P2 close out ar-92 (takes ar-92)\n' >> "$SANDBOX/done.md"
   rm -f "$FLEET_BENCH_DIR"/chain.*.counts
   run "$SUBJECT" chain --check --kpi plan_rows_loose
-  assert_success
+  assert_failure 1
+  assert_output 'plan_rows_loose 1 (max 0)'
 }
 
 @test "chain: plan_rows_loose counts no row of a standing epic a plan names, only the rows its items filed" {

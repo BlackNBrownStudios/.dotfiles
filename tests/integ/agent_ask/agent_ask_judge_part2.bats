@@ -90,6 +90,7 @@ load 'common'
   check not-grounded take-recommend ship_deploy
   check against-precedent human against-precedent
   check fleet-scope human fleet-scope
+  check ci-capacity human ci-capacity
   check takes-away human takes-away
   check ship_deploy take-recommend ship_deploy
   check other take-recommend other
@@ -133,12 +134,32 @@ load 'common'
   assert_line 'answered_by: judge'
 }
 
+@test "judge: an ask that sizes CI stays open for the human, whatever type the judge gives it (ar-11485)" {
+  export AGENT_ASK_DELAY_RULES=engineering_design@repo=0
+  sandbox_runner_on ask-judge
+  fake_judge "$(SCORE_TYPE=engineering_design SCORE_LEVEL=repo score ci-capacity)"
+  local id; id="$("$AGENT_ASK" post --project demo --options 'a=leave the runner pool at 88|b=cut the pool to 60' --recommend a \
+    --context 'the capped shards were not CPU-starved' 'Leave the runner pool at 88?' 2>/dev/null)"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'
+  assert_line 'judge: human'
+  assert_line 'judge_rule: ci-capacity'
+  assert_line 'judge_type: engineering_design'
+  assert_line 'judge_evidence: q ci-capacity'
+  # negative control: the same type and level with the criterion clear is answered
+  fake_judge "$(SCORE_TYPE=engineering_design SCORE_LEVEL=repo score engineering_design)"
+  id="$("$AGENT_ASK" post --project demo --options 'a=split the slow test file|b=leave it whole' --recommend a --context 'one file is heavier than its weight' 'Split the slow test file?' 2>/dev/null)"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: answered'
+  assert_line 'answered_by: judge'
+}
+
 @test "judge: an ask that takes room from other work stays open for the human, never armed, under any row (p11Rae)" {
   sandbox_runner_on ask-judge
   local rows id
-  for rows in ci_capacity_ops@fleet=0 ci_capacity_ops@fleet=240; do
+  for rows in engineering_design@fleet=0 engineering_design@fleet=240; do
     export AGENT_ASK_DELAY_RULES="$rows"
-    fake_judge "$(SCORE_TYPE=ci_capacity_ops SCORE_LEVEL=fleet score takes-away)"
+    fake_judge "$(SCORE_TYPE=engineering_design SCORE_LEVEL=fleet score takes-away)"
     id="$("$AGENT_ASK" post --project demo --options 'a=repo units 46->19|b=no cut' --recommend a \
       --context 'rust pods wait 12 to 22 min' "Which capacity pays for 5 rust pods under $rows?" 2>/dev/null)"
     run "$AGENT_ASK" show "$id"
@@ -150,8 +171,8 @@ load 'common'
     refute_line --partial 'assume_at:'
   done
   # negative control: the same type and level with nothing taken away is answered at post
-  export AGENT_ASK_DELAY_RULES=ci_capacity_ops@fleet=0
-  fake_judge "$(SCORE_TYPE=ci_capacity_ops SCORE_LEVEL=fleet score ci_capacity_ops)"
+  export AGENT_ASK_DELAY_RULES=engineering_design@fleet=0
+  fake_judge "$(SCORE_TYPE=engineering_design SCORE_LEVEL=fleet score engineering_design)"
   id="$("$AGENT_ASK" post --project demo --options 'a=rerun it once|b=hold' --recommend a --context 'an unrelated spec failed' 'Rerun the shard?' 2>/dev/null)"
   run "$AGENT_ASK" show "$id"
   assert_line 'status: answered'

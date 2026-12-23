@@ -5,6 +5,7 @@
 #![warn(unused_crate_dependencies)]
 
 pub mod acct;
+pub mod ancestry;
 pub mod ask;
 pub mod bench;
 pub mod board_keys;
@@ -38,8 +39,10 @@ pub mod plans;
 pub mod promtext;
 pub mod proof;
 pub mod queue;
+pub mod release_state;
 pub mod row_tags;
 pub mod runtypes;
+pub mod sandbox;
 pub mod schedules;
 pub mod session_outcomes;
 pub mod sessions;
@@ -122,12 +125,41 @@ pub(crate) fn status(cmd: &mut std::process::Command) -> std::io::Result<std::pr
     busy_retry(BUSY_BUDGET, || cmd.status())
 }
 
-/// Field `i` of a tab-separated row, as awk -F'\t' reads it (empty past the last).
 /// `$k`, empty when unset or not unicode.
 pub(crate) fn var(k: &str) -> String {
     std::env::var(k).unwrap_or_default()
 }
 
+/// An exit status as bash reads it: the code, or 128 + the signal that killed it.
+pub(crate) fn rc_of(s: std::process::ExitStatus) -> i32 {
+    use std::os::unix::process::ExitStatusExt;
+    s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0))
+}
+
+/// `${K:-default}`.
+pub(crate) fn var_or(k: &str, default: &str) -> String {
+    env_set(k).unwrap_or_else(|| default.into())
+}
+
+/// A variable as bash's `${NAME:-}` reads it: empty is unset.
+pub(crate) fn env_set(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.is_empty())
+}
+
+/// The first executable `name` on PATH, as `command -v` finds it.
+pub(crate) fn which(name: &str) -> Option<std::path::PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|d| d.join(name))
+        .find(|p| agent_core::paths::executable(p))
+}
+
+/// A shell word in single quotes, one word to bash and zsh.
+pub(crate) fn quoted(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+/// Field `i` of a tab-separated row, as awk -F'\t' reads it (empty past the last).
 pub(crate) fn field(row: &str, i: usize) -> &str {
     row.split('\t').nth(i).unwrap_or("")
 }
@@ -151,10 +183,10 @@ pub mod front {
             "agent-land" => Some(env!("FLEET_BASH_HASH_AGENT_LAND")),
             "agent-usage" => Some(env!("FLEET_BASH_HASH_AGENT_USAGE")),
             "agentctl-session-outcomes" => Some(env!("FLEET_BASH_HASH_AGENTCTL_SESSION_OUTCOMES")),
-            "day-log" => Some(env!("FLEET_BASH_HASH_DAY_LOG")),
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
             "fleet-dispatch" => Some(env!("FLEET_BASH_HASH_FLEET_DISPATCH")),
             "fleet-sessions" => Some(env!("FLEET_BASH_HASH_FLEET_SESSIONS")),
+            "release-state" => Some(env!("FLEET_BASH_HASH_RELEASE_STATE")),
             _ => None,
         }
     }
@@ -186,7 +218,7 @@ pub mod front {
         PathBuf::from(text.strip_suffix(" (deleted)").unwrap_or(&text)).canonicalize()
     }
 
-    /// `<checkout>/.local`, from this binary at `<checkout>/.local/src/fleet/target/release/<bin>`:
+    /// `<checkout>/.local`, from this binary at `<checkout>/.local/src/target/release/<bin>`:
     /// the shared bash libs sit in its `lib/`. Resolved from the binary, as `bash_dir` resolves a tool.
     pub fn local() -> Result<PathBuf, String> {
         local_of(&own_exe().map_err(|e| format!("cannot resolve its own path: {e}"))?)
@@ -194,10 +226,10 @@ pub mod front {
 
     /// [`local`] of the binary at `exe`.
     pub fn local_of(exe: &Path) -> Result<PathBuf, String> {
-        match exe.ancestors().nth(5) {
+        match exe.ancestors().nth(4) {
             Some(l) if l.join("lib").is_dir() => Ok(l.to_path_buf()),
             _ => Err(format!(
-                "{} is not under <checkout>/.local/src/fleet/target/release, so no shared lib can be found",
+                "{} is not under <checkout>/.local/src/target/release, so no shared lib can be found",
                 exe.display()
             )),
         }
@@ -208,13 +240,13 @@ pub mod front {
         agent_core::settings::Settings::from_env(&agent_core::settings::checkout(&local()?))
     }
 
-    /// The bash tool's folder for a binary at `<root>/.local/src/fleet/target/release/<bin>`:
+    /// The bash tool's folder for a binary at `<root>/.local/src/target/release/<bin>`:
     /// `<root>/.local/src/<tool>`. Resolved from the binary itself, never from a path baked in at
     /// build time, so a CI artifact built in one checkout runs in another. `exe` is canonical.
     pub fn bash_dir(exe: &Path, tool: &str) -> Result<PathBuf, String> {
-        let src = exe.ancestors().nth(4).ok_or_else(|| {
+        let src = exe.ancestors().nth(3).ok_or_else(|| {
             format!(
-                "{} is not under <checkout>/.local/src/fleet/target/release",
+                "{} is not under <checkout>/.local/src/target/release",
                 exe.display()
             )
         })?;
@@ -223,7 +255,7 @@ pub mod front {
             Ok(dir)
         } else {
             Err(format!(
-                "no bash entry at {}: this binary runs only from <checkout>/.local/src/fleet/target/release",
+                "no bash entry at {}: this binary runs only from <checkout>/.local/src/target/release",
                 dir.join(tool).display()
             ))
         }
@@ -287,8 +319,8 @@ pub mod front {
     /// skew: a stale build fails its `--version`, which fleet-node ready and CI read, not every
     /// call); `--version` prints the version line and exits 3 on skew; a verb in `verbs` runs
     /// natively, after the skew check (its port matches the bash it was built beside and no other,
-    /// so a stale binary refuses with exit 3 and the rebuild command, never answers from old logic);
-    /// every other call execs the bash entry with the same arguments, so the bash tool runs exactly
+    /// so a stale binary refuses with exit 3 and the rebuild command, never answers from old logic),
+    /// the one named `""` for a bare call; every other call execs the bash entry with the same arguments, so the bash tool runs exactly
     /// as it did when the link pointed at it.
     #[cfg(feature = "front")]
     pub fn main_with(tool: &str, store: fn(&[String]) -> i32, verbs: &[(&str, Verb)]) -> ! {
@@ -327,12 +359,10 @@ pub mod front {
             }
         }
 
-        if let Some((_, verb)) = args
-            .first()
-            .and_then(|a| verbs.iter().find(|(name, _)| a == name))
-        {
+        let word = args.first().cloned().unwrap_or_default();
+        if let Some((_, verb)) = verbs.iter().find(|(name, _)| word == *name) {
             match skew(&dir) {
-                Ok(None) => std::process::exit(verb(&text(&args[1..]))),
+                Ok(None) => std::process::exit(verb(&text(args.get(1..).unwrap_or_default()))),
                 Ok(Some(now)) => stale(now),
                 Err(e) => die(tool, EX_CONFIG, &e),
             }
@@ -459,7 +489,7 @@ mod tests {
         write(&dir.join("lib/b.sh"), "b\n");
         write(&dir.join("lib/a.sh"), "a\n");
         write(&dir.join("lib/notes.md"), "not a source\n");
-        let exe = root.join(".local/src/fleet/target/release/fleet-bench");
+        let exe = root.join(".local/src/target/release/fleet-bench");
         write(&exe, "");
         (dir, exe)
     }
@@ -594,19 +624,19 @@ mod tests {
         assert!(front::version_line("claude-acct").ends_with(" bash none"));
     }
 
-    /// ar-10684: the release profile stays incremental, or a fleet edit rebuilds the whole lib past
-    /// autopull's budget on a 1-job host (Cargo.toml says why).
+    /// ar-10684: fleet's release profile stays incremental, or a fleet edit rebuilds the whole lib past
+    /// autopull's budget on a 1-job host (the workspace Cargo.toml says why).
     #[test]
     fn release_profile_is_incremental() {
-        let manifest = include_str!("../Cargo.toml");
+        let manifest = include_str!("../../Cargo.toml");
         let release = manifest
-            .split("\n[profile.release]\n")
+            .split("\n[profile.release.package.fleet]\n")
             .nth(1)
-            .expect("Cargo.toml has a [profile.release] table");
+            .expect("the workspace Cargo.toml has a [profile.release.package.fleet] table");
         let table = release.split("\n[").next().unwrap_or_default();
         assert!(
             table.lines().any(|l| l.trim() == "incremental = true"),
-            "[profile.release] must set incremental = true"
+            "[profile.release.package.fleet] must set incremental = true"
         );
     }
 }
