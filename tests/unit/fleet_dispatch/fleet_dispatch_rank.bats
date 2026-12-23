@@ -193,6 +193,26 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_equal "$(wc -l < "$SANDBOX/prfiles.calls")" 2
 }
 
+# 2026-12-21 (ar-11166): forge-pr files asked GitHub for every PR, a 404 for home-config's, so its items locked by task text.
+@test "lock_holders: a Forgejo PR's files are read from its own forge, a GitHub PR's from gh, for one checkout with both remotes (ar-11166)" {
+  git -c init.defaultBranch=main init -q "$SANDBOX/repos/game"
+  git -C "$SANDBOX/repos/game" remote add origin https://github.com/O/game.git
+  git -C "$SANDBOX/repos/game" remote add forgejo https://git.example.test/o/game.git
+  project game beta "$SANDBOX/repos/game"
+  export SO_CURL=curl-fj SO_FORGEJO_HOSTS=git.example.test
+  printf 'sekret-token' > "$RBW_FIXTURE/forgejo_repo_admin"
+  stub curl-fj 'cat >/dev/null
+case "${*: -1}" in */api/v1/repos/o/game/pulls/12/files\?*) echo "[{\"filename\":\"roles/new.yml\",\"previous_filename\":\"roles/old.yml\"}]" ;; *) exit 22 ;; esac'
+  gh_script 'case "$*" in "api repos/O/game/pulls/13/files "*) echo src/gh.rs ;; *) echo "{\"message\":\"Not Found\"}"; exit 1 ;; esac'
+  started_item fj '' '' '' '' review
+  sed -i '/^---$/i pr: o/game#12' "$AGENT_QUEUE_DIR"/review/*-fj.md
+  started_item gh ''
+  sed -i '/^---$/i pr: O/game#13' "$AGENT_QUEUE_DIR"/running/*-gh.md
+  run lock_holders
+  assert_success
+  assert_equal "$(sort <<<"$output" | paste -sd' ')" "$(printf 'fj\tgame:roles/new.yml fj\tgame:roles/old.yml gh\tgame:src/gh.rs')"
+}
+
 # 2026-12-21 (ar-11100): the lists sat in the synced store, two hosts rewrote one wt-<name>, and the merge conflict
 # stopped hp-victus's sync for over four hours.
 @test "lock_holders: the file lists it keeps are this machine's, so a read writes nothing in the synced store (ar-11100)" {
@@ -978,7 +998,7 @@ not json'
   jq '.release.enabled = false' "$DISPATCH_KINDS" > "$SANDBOX/kinds-off.json"
   (DISPATCH_KINDS="$SANDBOX/kinds-off.json"; KINDS_LOADED=0; load_kinds; assert_equal "$(kind_off release game beta)" 'kind release is off')
   # a trainee never takes one: a release ends on live proof its sandbox cannot reach
-  ! dispatch_store trainee-kind-ok --kinds "$DISPATCH_KINDS" release || fail "a trainee may take a release row"
+  assert_equal "$(jq -r .release.trainee "$DISPATCH_KINDS")" false
   # a feat item still starts /one-shot and lands a PR (negative control)
   run item_brief '{"slug": "f", "mode": "oneshot", "project": "game", "title": "feat(game): a mode", "task": "feat(game): a mode"}'
   assert_line --index 0 '/one-shot feat(game): a mode'

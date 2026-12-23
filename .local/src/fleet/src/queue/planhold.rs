@@ -2,13 +2,14 @@
 //! the holder of a phase, and the narrowing of a board row the plan split (add_plan_narrow). Runs on the
 //! state planrun.rs's `Run` keeps.
 
+use super::add;
 use super::addops;
 use super::cli;
 use super::gate;
 use super::hold;
 use super::plan;
 use super::planfile;
-use super::planrun::{Run, R};
+use super::planrun::{By, Run, R};
 use super::planscan;
 use super::store;
 use super::story;
@@ -27,6 +28,11 @@ pub(super) fn base(p: &str) -> String {
 
 pub(super) fn word_in(list: &str, word: &str) -> bool {
     list.split_whitespace().any(|w| w == word)
+}
+
+/// Why an add refuses a started row no item here works, and the ways out.
+pub(super) fn no_item_works(proj: &str, id: &str) -> String {
+    format!("but no item in this queue works it: an item promoted on another host is here once store-sync pulls it, so run the same add again then; if no host works it, notes ptask {proj} unstart {id} and run it again (nothing was added)")
 }
 
 /// `s` as a literal in an ERE.
@@ -169,8 +175,9 @@ impl Run<'_> {
             return Ok(String::new());
         }
         Err(addops::die(format!(
-            "row {id} stands for phases {phases} of {} and is started, but no item in this queue works it: an item promoted on another host is here once store-sync pulls it, so run the same add again then; if no host works it, notes ptask {proj} unstart {id} and run it again (nothing was added)",
-            self.planf
+            "row {id} stands for phases {phases} of {} and is started, {}",
+            self.planf,
+            no_item_works(proj, id)
         )))
     }
 
@@ -226,7 +233,7 @@ impl Run<'_> {
                 .collect();
             for d in was.split_whitespace() {
                 if word_in(phases, d)
-                    || self.landed.get(d).is_some_and(|s| !s.is_empty())
+                    || self.landed.contains_key(d)
                     || ticked.iter().any(|t| t == d)
                     || self.rowph.iter().any(|(r, ph)| r != id && word_in(ph, d))
                 {
@@ -283,7 +290,7 @@ impl Run<'_> {
     }
 
     /// The row's details with its joined brief line (the one the scan read) swapped for `brief`.
-    fn narrowed_brief(&self, id: &str, brief: &str) -> Option<String> {
+    pub(super) fn narrowed_brief(&self, id: &str, brief: &str) -> Option<String> {
         let b = self.board.as_ref()?;
         let row = b
             .at("rows")
@@ -297,12 +304,21 @@ impl Run<'_> {
     /// fresh. Refuses before anything is written.
     pub(super) fn scan(&mut self) -> R<()> {
         let planf = self.planf.clone();
-        self.scan_board()?;
+        self.lost_items()?;
+        self.taken = self.live_owner(
+            "plan",
+            &planf,
+            &add::env("AGENT_QUEUE_ITEM").unwrap_or_default(),
+        )?;
+        let pepic = planfile::epic(self.n, &planf).unwrap_or_default();
+        self.scan_board(&pepic)?;
         if !self.a.repeat {
             for (n, slug) in planscan::plan_landed(&self.s.dir, &planf) {
-                self.landed.entry(n.to_string()).or_insert(slug);
+                self.landed.entry(n.to_string()).or_insert(By::Item(slug));
             }
+            self.landed_rows(&pepic);
         }
+        self.place_moved()?;
         for p in self.picked.clone() {
             if !self.rows.iter().any(|r| word_in(&r.phases, &p)) {
                 return Err(addops::die(format!(
@@ -315,11 +331,13 @@ impl Run<'_> {
             self.settle_row(r)?;
         }
         self.after_gate()?;
-        if self.fresh.is_empty() {
+        if self.fresh.is_empty() && self.lost.is_empty() && self.narrow.is_empty() {
+            self.raise_rows(); // a mark added to a filed plan is the whole point of this re-add
+            self.stamp();
             return Err(addops::die(self.nothing_fresh()));
         }
         for s in &self.fresh {
-            if matches!(gate::find_item(&self.s.dir, s), Ok(Some(_))) {
+            if !self.drops_item(s) && matches!(gate::find_item(&self.s.dir, s), Ok(Some(_))) {
                 return Err(addops::die(format!(
                     "already in the queue: {s} (nothing was added)"
                 )));
@@ -328,32 +346,46 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// The board rows that stand for this plan's phases, sorted into open (`rowof`) and closed (`rowup`).
-    fn scan_board(&mut self) -> R<()> {
-        let planf = self.planf.clone();
-        self.board = story::board_all(self.n);
-        let pepic = planfile::epic(self.n, &planf).unwrap_or_default();
-        let mut plain: Vec<String> = Vec::new();
-        if let Some(b) = &self.board {
-            for r in planscan::phase_rows(b, &planf, &pepic) {
-                if r.id.is_empty() {
-                    continue;
-                }
-                if r.phases.is_empty() {
-                    if r.gated && r.state == "open" {
-                        plain.push(r.id);
-                    }
-                    continue;
-                }
-                let first = r.phases.split_whitespace().next().unwrap_or("");
-                let key = self.chain_slug(first);
-                if r.state == "open" {
-                    self.rowof.insert(key, r.id.clone());
-                } else {
-                    self.rowup.insert(key, format!("{}:{}", r.project, r.id));
-                }
-                self.rowph.insert(r.id, r.phases);
+    /// The phases a done board row landed. One an open or started row holds, or a queued one whose words moved
+    /// onto it, is left to that row or item, since it was filed again on purpose (--repeat).
+    fn landed_rows(&mut self, pepic: &str) {
+        let Some(b) = &self.board else { return };
+        for (n, id) in planscan::rows_landed(b, &self.planf, pepic, &self.list) {
+            if !self.rowph.values().any(|ph| word_in(ph, &n)) && !self.moved_onto(&n) {
+                self.landed.entry(n).or_insert(By::Row(id));
             }
+        }
+    }
+
+    /// The board rows that stand for this plan's phases, sorted into open (`rowof`) and started
+    /// (`rowup`); one whose phase the plan lost is in neither (`lost_row`).
+    fn scan_board(&mut self, pepic: &str) -> R<()> {
+        let planf = self.planf.clone();
+        self.board = story::board_of_plans(self.n);
+        let mut plain: Vec<String> = Vec::new();
+        let found = self
+            .board
+            .as_ref()
+            .map(|b| planscan::phase_rows(b, &planf, pepic))
+            .unwrap_or_default();
+        for r in found {
+            if r.id.is_empty() || self.lost_row(&r)? {
+                continue;
+            }
+            if r.phases.is_empty() {
+                if r.gated && r.state == "open" {
+                    plain.push(r.id);
+                }
+                continue;
+            }
+            let first = r.phases.split_whitespace().next().unwrap_or("");
+            let key = self.chain_slug(first);
+            if r.state == "open" {
+                self.rowof.insert(key, r.id.clone());
+            } else {
+                self.rowup.insert(key, format!("{}:{}", r.project, r.id));
+            }
+            self.rowph.insert(r.id, r.phases);
         }
         if !plain.is_empty() {
             return Err(addops::die(format!(
@@ -375,7 +407,8 @@ impl Run<'_> {
         if !by.is_empty() {
             self.holder.insert(s.clone(), by);
         } else if let Some(id) = self.rowof.get(s).cloned() {
-            if self.rowph.get(&id) != Some(ph) {
+            // One place_moved put on this line has its brief already.
+            if self.rowph.get(&id) != Some(ph) && !self.nbrief.contains_key(s) {
                 self.row_split(s, &id, ph, &r.task())?;
             }
         } else if word_in(&self.taken.join(" "), s) {
@@ -506,7 +539,8 @@ impl Run<'_> {
         }
     }
 
-    /// add_plan_narrow: each row row_split found split by the plan gets the brief it built and its P label.
+    /// add_plan_narrow: each row row_split found split by the plan, or place_moved found on another line of
+    /// it, gets the brief they built and its P label.
     pub(super) fn narrow_rows(&mut self) -> R<()> {
         let planf = self.planf.clone();
         for (s, ph) in self.narrow.clone() {
@@ -515,9 +549,14 @@ impl Run<'_> {
             };
             let was = self.rowph.get(&id).cloned().unwrap_or_default();
             let (was_and, ph_and) = (was.replace(' ', " and "), ph.replace(' ', " and "));
+            let (verb, past, why) = if ph.split_whitespace().all(|p| word_in(&was, p)) {
+                ("narrow", "narrowed", "as the plan split them")
+            } else {
+                ("move", "moved", "where its words sit now")
+            };
             if self.a.dry {
                 println!(
-                    "would narrow row {id} ({s}) from phases {was_and} to {ph_and} of {planf}"
+                    "would {verb} row {id} ({s}) from phases {was_and} to {ph_and} of {planf}"
                 );
                 continue;
             }
@@ -539,14 +578,14 @@ impl Run<'_> {
             let (rc, out) = story::merged(self.n, &prof, &args);
             if rc != 0 {
                 return Err(addops::die(format!(
-                    "row {id} holds phases {was} of {planf}, which gives {s} phases {ph} now, and its brief was not narrowed: {} (nothing was added)",
+                    "row {id} holds phases {was} of {planf}, which gives {s} phases {ph} now, and its brief was not {past}: {} (nothing was added)",
                     story::last_line(&out)
                 )));
             }
             self.rowph.insert(id.clone(), ph.clone());
             self.retag_row(&id, &was, &ph, (&proj, &prof, &lane));
             eprintln!(
-                "agent-queue: narrowed row {id} ({s}) from phases {was_and} to {ph_and} of {planf}, as the plan split them"
+                "agent-queue: {past} row {id} ({s}) from phases {was_and} to {ph_and} of {planf}, {why}"
             );
         }
         Ok(())
@@ -558,11 +597,7 @@ impl Run<'_> {
 /// with it, so a narrowed row's goal names its phases now; a goal or check written by hand stays,
 /// and then the brief's line of that key is left out.
 fn narrowed(d: &Value, p: &str, brief: &str) -> Option<String> {
-    let lines: Vec<String> = match d {
-        Value::Arr(v) => v.iter().map(|l| l.text()).collect(),
-        Value::Null => Vec::new(),
-        o => vec![o.text()],
-    };
+    let lines = planscan::detail_lines(d);
     let hand = |k: &str| {
         lines
             .iter()

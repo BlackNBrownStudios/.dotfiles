@@ -7,10 +7,21 @@ use super::io::{self, Cache, Temp};
 use crate::bench::{sources, sources_read};
 use crate::clock;
 use crate::hosts::lease_tool;
-use crate::json;
+use crate::json::{self, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+/// The projects rollup, each array the read printed; None when it cannot be read or prints none.
+pub(super) fn projects(cache: &Cache) -> Option<Vec<Value>> {
+    let (rc, out) = cache.read(&io::words(&conf::get("BENCH_PROJECTS_CMD")));
+    if rc != 0 {
+        return None;
+    }
+    let mut kept = json::slurp(&out, "the projects").ok()?;
+    kept.retain(|v| matches!(v, Value::Arr(_)));
+    (!kept.is_empty()).then_some(kept)
+}
 
 /// kpi.sh `queue_stats`: agent-queue's own stats over the last BENCH_QUEUE_DAYS days as one compact
 /// JSON line, or none when they cannot be read. The command's own status is not looked at: what it

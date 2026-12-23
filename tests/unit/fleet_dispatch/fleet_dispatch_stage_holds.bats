@@ -111,21 +111,26 @@ setup_rows() {
 
 @test "fill: a failed walk fails the fill by name and never counts as the board drained" {
   setup_rows
-  DRY=0 JUDGE_RC='' run store_fails walk promote_ready
+  echo 'not json' > "$SANDBOX/bad-kinds.json"   # a kind registry that does not parse fails every walk
+  DISPATCH_KINDS="$SANDBOX/bad-kinds.json" DRY=0 JUDGE_RC='' run promote_ready
   assert_failure 1
   assert_equal "$(queued_slugs)" ''
-  run store_fails walk cmd_fill --wake
+  DISPATCH_KINDS="$SANDBOX/bad-kinds.json" run cmd_fill --wake
   assert_failure 1
-  assert_output --partial 'promote: could not judge the new rows (the open rows could not all be read: agentctl logs fleet-dispatch); 0 row(s) queued'
-  run store_fails walk cmd_fill --dry-run
+  assert_output --partial 'promote: 0 row(s) queued, but could not judge the new rows (the open rows could not all be read: agentctl logs fleet-dispatch)'
+  DISPATCH_KINDS="$SANDBOX/bad-kinds.json" run cmd_fill --dry-run
   assert_failure 1
   assert_output --partial 'the open rows could not all be read'
   refute_output --partial 'no open row to promote'
   # The judge's read answered and the picks' read failed: the pass walks the board again.
-  picks_unread() { all_open() { return 1; }; DRY=0 JUDGE_RC='' fill_day; echo "rc=$? drained=[$FILL_DRAINED]"; }
-  run picks_unread
+  picks_unread() { store_fails day-picks fill_day; echo "rc=$? drained=[$FILL_DRAINED]"; }
+  DRY=0 JUDGE_RC='' run picks_unread
   assert_line 'rc=1 drained=[]'
   assert_output --partial 'fill: the open rows could not all be read'
+  # The judge's read failed and the picks' read answered: the fill fails, and the picks are still queued.
+  DRY=0 JUDGE_RC='' run store_fails unjudged fill_day
+  assert_failure 1
+  assert_equal "$(queued_slugs)" 'ga-1 ga-2'
 }
 
 @test "stopped: each held stage is one line naming who, why and how it clears; --json leaves them out; none held prints none" {

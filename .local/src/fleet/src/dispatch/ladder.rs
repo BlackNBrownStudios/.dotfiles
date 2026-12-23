@@ -2,7 +2,7 @@
 //! line a headless run's replay shows, a direct run's PR body, the provider holds, the opencode log
 //! lines of one run and a harness's lane-sandbox run dir. The verbs run-result, run-log and
 //! provider-holds are native (src/bin/fleet-dispatch.rs); the ladder glue the pass still calls
-//! (provider_hold_scan, ladder_back, canary_top_up) stays bash in lib/trainee.sh and lib/pass.sh.
+//! (provider_hold_scan, canary_top_up) stays bash in lib/trainee.sh and lib/pass.sh.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! canary-idle --stamp F --min N          exit 0 while stamp F says the last canary top-up queued nothing, this ISO week, under N minutes ago, else 1 (pass.sh)
@@ -427,6 +427,22 @@ pub fn provider_holds() -> String {
     holds(&ledger, &sources.join("\n"), clock::now())
 }
 
+/// harness_project_why's verdict on `p` for an entry with a `projects` key: whether it may run the
+/// project; why not, when its list is not a list of names.
+pub(crate) fn project_ok(entry: &Value, p: &str, file: &str) -> Result<bool, String> {
+    let Value::Arr(ps) = entry.at("projects") else {
+        return Err(format!(
+            "its projects in {file} is not a list of project names"
+        ));
+    };
+    if ps.iter().any(|x| x.as_str().is_none_or(str::is_empty)) {
+        return Err(format!(
+            "its projects in {file} is not a list of project names"
+        ));
+    }
+    Ok(ps.iter().any(|x| x.as_str() == Some(p)))
+}
+
 /// The harness map at `path`, Null when it cannot be read or is no JSON.
 pub fn harness_map(path: &str) -> Value {
     readable(path)
@@ -434,8 +450,10 @@ pub fn harness_map(path: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// harness_run_dir: where harness `h`'s lane sandbox keeps its runs' data, `<config_dir>/run` with
-/// `~` for HOME and its trailing slashes cut; None for a harness with no config_dir.
+/// harness_run_dir: where a sandboxed opencode harness `h` keeps its runs' data (XDG_DATA_HOME,
+/// `<dir>/data`), cache, state and tmp: `<config_dir>/run` with `~` for HOME and its trailing slashes
+/// cut, inside the config_dir its sandbox leaves writable, so the shared opencode.db stays masked;
+/// None for a harness with no config_dir.
 pub fn harness_run_dir(map: &Value, h: &str) -> Option<String> {
     let Value::Str(d) = map.at("harnesses").at(h).at("config_dir") else {
         return None;
@@ -483,6 +501,20 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_sandboxed_harness_keeps_its_runs_under_config_dir_run() {
+        let map = json::parse(r#"{"harnesses":{"free":{"config_dir":"~/free//"},"go":{"config_dir":"/x/go"},"nodir":{}}}"#)
+            .unwrap();
+        let home = std::env::var("HOME").unwrap_or_default();
+        assert_eq!(
+            harness_run_dir(&map, "free"),
+            Some(format!("{home}/free/run"))
+        );
+        assert_eq!(harness_run_dir(&map, "go"), Some("/x/go/run".into()));
+        // NEGATIVE CONTROL: no config_dir, no run dir
+        assert_eq!(harness_run_dir(&map, "nodir"), None);
+    }
 
     #[test]
     fn canary_idle_holds_this_week_under_the_window_only() {

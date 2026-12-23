@@ -38,37 +38,30 @@ improve_live_closes() {
 }
 
 # improve_pick <kpi json> -> the KPI furthest past its threshold that no live claim owns, as
-# {kpi, value, threshold, bound, last}; nothing when none is, or BENCH_IMPROVE_MAX claims are live
-# on rows or items still open (open_live).
+# {kpi, value, threshold, bound, last}; nothing when none is.
 # board_days and board_open are never picked: a session whose job is shrinking the board would
 # delete rows the human filled on purpose. Nor is
 # systems_no_skill: it is report-only, since a system with no skill yet is a gap to read, not a red.
 # The churn_* rows are report-only too: a row filed to bring runtime merges down is itself runtime churn,
 # and the runtime-churn watch is what reports them.
 improve_pick() {
-  # bounded: a numeric setting
-  jq -c --slurpfile e <(effect_lines) --slurpfile c <(improve_live_closes) --argjson max "$BENCH_IMPROVE_MAX" "$IMPROVE_JQ"'
-    ($e | live) as $live | ($live | map(.kpi)) as $owned
-    | if ($e | open_live($c) | length) >= $max then empty else
-        [to_entries[] | select(.value.status == "past" and (.key | IN("board_days", "board_open", "systems_no_skill") | not) and (.key | startswith("churn_") | not) and (.key | IN($owned[]) | not))
-         | {kpi: .key, value: .value["7d"], threshold: .value.threshold, bound: .value.bound, gap: (.value | gap)}]
-        | sort_by(-.gap) | first // empty
-        | del(.gap) | . + {last: (.kpi as $k | $e | last_verdict($k))} end' <<<"$1"
+  jq -c --slurpfile e <(effect_lines) "$IMPROVE_JQ"'
+    ($e | live | map(.kpi)) as $owned
+    | [to_entries[] | select(.value.status == "past" and (.key | IN("board_days", "board_open", "systems_no_skill") | not) and (.key | startswith("churn_") | not) and (.key | IN($owned[]) | not))
+       | {kpi: .key, value: .value["7d"], threshold: .value.threshold, bound: .value.bound, gap: (.value | gap)}]
+    | sort_by(-.gap) | first // empty
+    | del(.gap) | . + {last: (.kpi as $k | $e | last_verdict($k))}' <<<"$1"
 }
 
-# improve_target <kpi json> <kpi> [subject] -> the KPI as {kpi, value, threshold, bound}, or a why
-# and a failure: it must be past its threshold and unclaimed, and with no subject (file: new work)
-# under the cap. A subject (claim) records a row or item that already exists, so the cap does not
-# hold it, and one subject may claim each KPI its lever moves.
+# improve_target <kpi json> <kpi> -> the KPI as {kpi, value, threshold, bound}, or a why and a failure:
+# it must be past its threshold and unclaimed. One subject may claim each KPI its lever moves.
 improve_target() {
   local why
-  # bounded: a numeric setting
-  why=$(jq -r --arg k "$2" --arg s "${3:-}" --slurpfile e <(effect_lines) --slurpfile c <(improve_live_closes) --argjson max "$BENCH_IMPROVE_MAX" "$IMPROVE_JQ"'
-    ($e | live) as $live | ($e | open_live($c)) as $open | .[$k] as $v
+  why=$(jq -r --arg k "$2" --slurpfile e <(effect_lines) "$IMPROVE_JQ"'
+    ($e | live) as $live | .[$k] as $v
     | if $v == null then "no KPI named \($k)"
       elif $v.status != "past" then "\($k) is not past its threshold (\($v.status))"
       elif ($live | any(.kpi == $k)) then "\($k) is already claimed by \([$live[] | select(.kpi == $k) | .subject] | first)"
-      elif $s == "" and ($open | length) >= $max then "\($open | length) claims on open work are live (BENCH_IMPROVE_MAX \($max)); one must end first"
       else empty end' <<<"$1") || return 1
   [ -z "$why" ] || { say "improve: $why"; return 1; }
   jq -c --arg k "$2" '.[$k] | {kpi: $k, value: .["7d"], threshold, bound}' <<<"$1"
@@ -137,7 +130,7 @@ improve_claim() {
   local json t
   [[ "$2" =~ ^([a-z]+-[0-9]+|item:[a-z0-9][a-z0-9-]*)$ ]] || { say "improve: claim takes a row id (ar-N) or item:<slug>, not $2"; return 2; }
   json=$(improve_kpis) || return 2
-  t=$(improve_target "$json" "$1" "$2") || return 1
+  t=$(improve_target "$json" "$1") || return 1
   improve_claim_write "$2" "$t"
   printf '%s claims %s from %s\n' "$2" "$1" "$(jq -r .value <<<"$t")"
 }
@@ -151,8 +144,7 @@ improve_list() {
     | {live: (live | map(. + {age_d: (($now - .at) / 86400 | floor), open: (.subject | IN($open[]))})), open_n: ($open | length),
      verdicts: (map(select(.type == "verdict")) | sort_by(.at) | reverse | .[:20])}') || return 1
   if [ "$1" = --json ]; then printf '%s\n' "$rows"; return 0; fi
-  # bounded: a numeric setting
-  jq -r --argjson max "$BENCH_IMPROVE_MAX" '"live claims: \(.live | length), \(.open_n) on open work of \($max)",
+  jq -r '"live claims: \(.live | length), \(.open_n) on open work",
     (.live[] | "  \(.subject) \(.kpi) from \(.from) (\(.bound) \(.threshold)), \(.age_d)d\(if .open then "" else ", closed: waits for its verdict" end)"),
     "verdicts:", (.verdicts[] | "  \(.subject) \(.kpi) \(.verdict) \(.from) -> \(.after // "-")\(if .pr then " (pr:\(.pr))" else "" end)")' <<<"$rows"
 }
@@ -160,7 +152,7 @@ improve_list() {
 # improve_check: retro's read of each live claim. A row closed with a PR, or an item moved to done
 # with one, BENCH_EFFECT_DAYS or more ago gets a verdict from the KPI's 7d value now against the
 # claim's (move, the bound gives the direction); one closed with no PR, dropped, a dup or cancelled
-# is unproven; one still open stays live. Regressed files one #high find-the-cause row and claims it;
+# is unproven; one still open stays live. Regressed files one #high find-the-cause row and claims it when the add gives an id;
 # flat and unproven end the claim, so the pick names the KPI again. Leaves IMPROVE_LINE (the outcome
 # part), IMPROVE_WHY (when nothing was checked) and IMPROVE_FAIL.
 # A row close's marker holds a bare `pr:N`, so the verdict's pr is the done queue item that landed
@@ -210,8 +202,8 @@ improve_check() {
       # bounded: a numeric setting
       id=$(improve_add "$text" "$(jq -r --argjson d "$BENCH_EFFECT_DAYS" \
         '"check: kpi \(.kpi) from \(.after) (\(.bound) \(.threshold)), read \($d)d after the PR lands; kpi-thresholds is not edited"' <<<"$line")" runtime-fault "kpi:$(jq -r .kpi <<<"$line")") || rc=$?
-      # 4: the row waits in the outbox with no id to claim, so its verdict stays unrecorded and a later pass reads it again.
-      case $rc in 0|3) ;; 4) continue ;; *) IMPROVE_FAIL="the find-the-cause row for $(jq -r .subject <<<"$line") failed"; return 1 ;; esac
+      # 3 (a twin is open) and 4 (the row waits in the outbox) print no id: the verdict still ends this claim, or each pass files the row again (ar-10995).
+      case $rc in 0|3|4) ;; *) IMPROVE_FAIL="the find-the-cause row for $(jq -r .subject <<<"$line") failed"; return 1 ;; esac
     fi
     printf '%s\n' "$line" >> "$EFFECT"
     [ -z "$id" ] || improve_claim_write "$id" "$(jq -c '{kpi, value: .after, threshold, bound}' <<<"$line")"

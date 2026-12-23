@@ -38,6 +38,9 @@
 // The tap check (ui.md rule 14, web-kit ui.css): at phone width every visible button, select and input (not a checkbox,
 // radio or range) in #main of each tab is at least TAP_PX tall; --control squashes them to 20px and fails unless every
 // tab with one reports it.
+// The caption check (captions): on every page of the height pass, at 1400px and at phone width, a line of muted text
+// outside a table is one row; what needs more is reference text and lives in the README. --control narrows every such
+// line and fails unless it is reported at both widths.
 // The dialog check: each page head's dialog (an opened project's Rows' New row, Queue's Add to queue, Releases' Queue build) at
 // phone and desk width (dialogCheck); under --control their phone layout is undone, and it fails unless that is reported.
 import { spawnSync } from "node:child_process";
@@ -149,12 +152,14 @@ function chromium(pw) {
 
 // The page and CSP exactly as the server fills them, never a dump left over from another checkout:
 // each run dumps into its own directory, so harness runs from two worktrees at once never read each
-// other's page. The target is the crate's own, which CI also uses, so no copy under SCRATCH piles up unreaped.
+// other's page. The target is the workspace's (.local/src/target), which CI also uses, so no copy under SCRATCH piles up unreaped.
 function dumpIndex() {
   mkdirSync(SCRATCH, { recursive: true });
   const dir = mkdtempSync(join(SCRATCH, "dump-"));
   const path = join(dir, "index.html");
-  const r = spawnSync("cargo", ["test", "--quiet", "assets::tests::dump_index_for_phone_harness", "--", "--ignored", "--exact"], { cwd: WEB, env: { ...process.env, AGENT_WEB_INDEX_OUT: path, CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR || join(WEB, "target") }, encoding: "utf8" });
+  // CI names the packages its Rust gate built agent-web with (tests/rust.sh --packages), so nothing builds again.
+  const packages = (process.env.GATE_PACKAGES || "-p agent-web").trim().split(/\s+/);
+  const r = spawnSync("cargo", ["test", "--quiet", ...packages, "--bin", "agent-web", "assets::tests::dump_index_for_phone_harness", "--", "--ignored", "--exact"], { cwd: WEB, env: { ...process.env, AGENT_WEB_INDEX_OUT: path, CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR || join(WEB, "..", "target") }, encoding: "utf8" });
   try {
     if (r.status !== 0) throw new Error(`dumping assets::index() failed:\n${r.stdout}\n${r.stderr}`);
     return { index: readFileSync(path, "utf8"), site: readFileSync(`${path}.site`, "utf8"), csp: readFileSync(`${path}.csp`, "utf8"), roles: JSON.parse(readFileSync(`${path}.roles`, "utf8")) };
@@ -213,8 +218,6 @@ async function wire(context, page, { index, csp, roles }, seen) {
     }
     if (path === "/") return route.fulfill({ status: 200, contentType: TYPES[".html"], body: index, headers: { ...NOSNIFF, "content-security-policy": csp } });
     if (path.startsWith("/static/")) return route.fulfill(staticFile(path.slice("/static/".length)));
-    // The tab-open counter is a write the page fires on each tab open; it has no fixture to answer.
-    if (path === "/api/tab-hit") return route.fulfill({ status: 204 });
     // A fixture keyed with its query (`/api/fleet/runner?name=<runner>`) answers that read only.
     const key = (path + url.search) in FIXTURES ? path + url.search : path;
     if (!(key in FIXTURES) && path.startsWith("/api/")) seen.unfixtured.add(path);
@@ -307,6 +310,40 @@ async function renderTab(browser, spec, page0) {
   return { ...result, errors: seen.errors };
 }
 
+// Runs in the page: each caption that takes more than one row. A caption is a block #main shows whose own text is drawn
+// in --muted (however it got the colour, so a new class is caught too), outside CAPTION_SKIP. Rows are counted from the
+// text's own boxes, so a tall button beside it is not a second row; text a clamp hides is not drawn.
+function captions(skip) {
+  const main = document.querySelector("#main"), probe = main.appendChild(document.createElement("i"));
+  probe.style.color = "var(--muted)";
+  const muted = getComputedStyle(probe).color;
+  probe.remove();
+  const own = new Map();
+  const walk = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    if (!n.data.trim() || n.parentElement.closest(skip)) continue;
+    let e = n.parentElement;
+    while (getComputedStyle(e).display.startsWith("inline") || getComputedStyle(e).display === "contents") e = e.parentElement;
+    if (!own.has(e)) own.set(e, []);
+    own.get(e).push(n);
+  }
+  const out = [];
+  for (const [e, texts] of own) {
+    const box = e.getBoundingClientRect();
+    if (!box.width || !box.height || getComputedStyle(e).color !== muted) continue;
+    const mids = texts.flatMap((n) => { const r = document.createRange(); r.selectNodeContents(n); return [...r.getClientRects()]; })
+      .filter((r) => r.width && r.top < box.bottom - 1 && r.bottom > box.top + 1).map((r) => (r.top + r.bottom) / 2).sort((a, b) => a - b);
+    const line = parseFloat(getComputedStyle(e).fontSize) * 0.75;
+    const rows = mids.filter((m, i) => !i || m - mids[i - 1] > line).length;
+    if (rows > 1) out.push(`${rows} rows: ${e.tagName.toLowerCase()}${[...e.classList].map((c) => "." + c).join("")} "${texts.map((n) => n.data).join("").trim().replace(/\s+/g, " ").slice(0, 90)}"`);
+  }
+  return out;
+}
+// Not a caption: a table's cells, a KPI tile (its label and split wrap by design: ui.md rule 8), a closed fold, a log or
+// code block, a rendered document, a dialog.
+const CAPTION_SKIP = "table, .kb-tile, details:not([open]) > :not(summary), pre, .md, dialog";
+const CAPTION_CONTROL_CSS = "#main :is(.muted, .cline) { max-width: 4ch !important; white-space: normal !important; }";
+
 // One page's height at a desktop size: the document's, or its tab element's when that scrolls
 // inside its own box. Under --control every fold is opened and every inner tab shown first.
 // A drifted fixture fails it, and so does any read the page makes with no fixture (renderTab
@@ -314,7 +351,7 @@ async function renderTab(browser, spec, page0) {
 // in a coalesced refresh that only warns, and then draws or not by which read lands first.
 async function heightOf(browser, spec, page0) {
   const { context, page, seen } = await openPage(browser, page0, DESK, false);
-  const result = { page: spec.name, big: !!spec.big, height: null, errors: seen.errors };
+  const result = { page: spec.name, big: !!spec.big, height: null, captions: [], errors: seen.errors };
   try {
     await page.goto(`${ORIGIN}/#${spec.hash}`, { waitUntil: "load" });
     await page.waitForLoadState("networkidle");
@@ -329,6 +366,19 @@ async function heightOf(browser, spec, page0) {
     seen.errors.push(`no page: ${e.message.split("\n")[0]}`);
   }
   await page.screenshot({ path: join(out, `tall-${spec.name.replace("/", "-")}.png`) }).catch((e) => seen.errors.push(`screenshot: ${e.message}`));
+  // Last, since it resizes the page; a page that failed above has nothing to read.
+  try {
+    if (control) await page.addStyleTag({ content: CAPTION_CONTROL_CSS });
+    for (const { width, height } of seen.errors.length ? [] : [DESK, VIEWPORT]) {
+      await page.setViewportSize({ width, height });
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const long = await page.evaluate(captions, CAPTION_SKIP);
+      result.captions.push(...long.map((c) => `${width}px: ${c}`));
+      if (long.length && !control) await page.screenshot({ path: join(out, `caption-${spec.name.replace("/", "-")}-${width}.png`), fullPage: true });
+    }
+  } catch (e) {
+    seen.errors.push(`captions: ${e.message.split("\n")[0]}`);
+  }
   await context.close();
   seen.errors.push(...seen.drift);
   if (seen.unfixtured.size) seen.errors.push(`no fixture, answered {}: ${[...seen.unfixtured].join(", ")}`);
@@ -834,6 +884,12 @@ async function main() {
   const budget = BUDGET_SCREENS * DESK.height;
   console.log(`\nheight at ${DESK.width}x${DESK.height}, budget ${budget}px${control ? " (control: every fold open, every inner tab shown)" : ""}`);
   for (const h of heights) console.log(`${h.page.padEnd(20)}${String(h.height).padStart(7)}${h.height > budget ? "  over" : ""}${h.errors.map((e) => `  ERROR ${e}`).join("")}`);
+  const capErrors = heights.flatMap((h) => h.captions.map((c) => `${h.page} ${c}`));
+  if (!control) for (const e of capErrors) console.log(`CAPTION ${e}`);
+  const capMissed = [DESK, VIEWPORT].filter((v) => !capErrors.some((e) => e.includes(` ${v.width}px: `)));
+  if (control && capMissed.length) fail.push(`control caption not reported at ${capMissed.map((v) => `${v.width}px`).join(" and ")}`);
+  if (!control && capErrors.length) fail.push(`caption check, ${capErrors.length} caption(s) longer than one row`);
+  else if (!control) console.log(`captions ok: every muted line outside a table on ${heights.length} pages is one row at ${DESK.width}px and ${VIEWPORT.width}px`);
   const unmeasured = heights.filter((h) => h.errors.length || h.height == null);
   if (unmeasured.length) fail.push(`height not measured on ${unmeasured.map((h) => h.page).join(", ")}`);
   const tall = heights.filter((h) => h.height > budget);

@@ -1,5 +1,6 @@
 name: hosted test image
-# Keeps one copy of this week's lean and editors test images in the Actions cache on main, the copies
+# Keeps one copy of this week's lean, editors and rust test images in the Actions cache on main: rust is
+# what tests.yml's queue-bin job builds the fleet fronts in, and lean and editors are the copies
 # every hosted fast shard restores (tests.yml `fast`, the shards the live hosted-free count sends hosted;
 # a shard restores editors when its files run bun or nvim, tests/editors.txt, else lean). A pull request's run
 # can restore only its own branch's caches and main's, and tests.yml's main runs rarely reach their
@@ -27,11 +28,11 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # One job a kind the fast matrix names (tests/shard.sh --matrix); unit/ci_gate.bats keeps the list equal.
+    # One job a kind the fast matrix names (tests/shard.sh --matrix) and one for queue-bin's rust; unit/ci_gate.bats keeps the list equal.
     strategy:
       fail-fast: false
       matrix:
-        kind: [lean, editors]
+        kind: [lean, editors, rust]
     env:
       TEST_IMAGE_KIND: ${{ matrix.kind }}
     steps:

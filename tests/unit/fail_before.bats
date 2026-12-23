@@ -100,14 +100,14 @@ fail_before() { env -u BATS_TEST_FILENAME -u BATS_TEST_DIRNAME -u BATS_TEST_NAME
 @test "a tracked link into a crate's build runs on base through the base's own build, never this checkout's (ar-8489)" {
   # The agent-queue shape: .local/bin/q links to a git-ignored build, so a fresh worktree of the base
   # has the link and no build. The base's build subtracts, the bug; this checkout's, the fix, adds.
-  mkdir -p "$FIX/.local/bin" "$FIX/.local/src/q/target/release" "$BATS_TEST_TMPDIR/base-build/.local/src/q/target/release"
-  ln -s ../src/q/target/release/q "$FIX/.local/bin/q"
+  mkdir -p "$FIX/.local/bin" "$FIX/.local/src/target/release" "$BATS_TEST_TMPDIR/base-build/.local/src/target/release"
+  ln -s ../src/target/release/q "$FIX/.local/bin/q"
   printf 'target/\n' >>"$FIX/.gitignore"
   commit link
   git -C "$FIX" branch -f base
-  printf '#!/bin/sh\necho $(($1 - $2))\n' >"$BATS_TEST_TMPDIR/base-build/.local/src/q/target/release/q"
-  printf '#!/bin/sh\necho $(($1 + $2))\n' >"$FIX/.local/src/q/target/release/q"
-  chmod +x "$BATS_TEST_TMPDIR/base-build/.local/src/q/target/release/q" "$FIX/.local/src/q/target/release/q"
+  printf '#!/bin/sh\necho $(($1 - $2))\n' >"$BATS_TEST_TMPDIR/base-build/.local/src/target/release/q"
+  printf '#!/bin/sh\necho $(($1 + $2))\n' >"$FIX/.local/src/target/release/q"
+  chmod +x "$BATS_TEST_TMPDIR/base-build/.local/src/target/release/q" "$FIX/.local/src/target/release/q"
   printf '@test "q adds" {\n  run "$BATS_TEST_DIRNAME/../../.local/bin/q" 1 2\n  [ "$output" = 3 ]\n}\n' >"$FIX/tests/unit/q.bats"
   commit fix
   FAIL_BEFORE_BASE_BUILD=$BATS_TEST_TMPDIR/base-build run fail_before
@@ -245,6 +245,10 @@ print([s for s in steps if s.get("id") == "jobs"][0]["run"])' "$SRC/../.github/w
   assert_failure 1
   assert_output --partial '"notes says new": skipped on base'
   NOTES_BIN="$FIX/bin/notes" run fail_before
+  assert_success
+  assert_output --partial '"notes says new": fails on base for the bug'
+  # A path from the checkout's root, as tests.yml passes it, is the same notes (ar-11381).
+  NOTES_BIN=bin/notes run fail_before
   assert_success
   assert_output --partial '"notes says new": fails on base for the bug'
 }
@@ -395,4 +399,70 @@ for j in ("fail-before", "notes", "notes-bin", "rust"):
   run fail_before
   assert_success
   assert_output --partial 'fail-before: tests/unit/sum.bats: "sum adds through a helper": fails on base for the bug'"'"'s reason'
+}
+
+# helper_base <line>...: a base whose tests/helpers/summing.bash holds the lines, and the test image's marker set,
+# which the run with the base's own helpers needs
+helper_base() {
+  export COCKPIT_TEST_DISPOSABLE=1
+  mkdir -p "$FIX/tests/helpers"
+  printf '%s\n' "$@" >"$FIX/tests/helpers/summing.bash"
+  commit helper
+  git -C "$FIX" branch -f base
+}
+
+@test "a fix to a bats helper fails with the base's own helper, though it passes with the head's (ar-10906)" {
+  # The helper holds the bug, it subtracts. The fix also splits a helper out, which the base lacks.
+  helper_base 'add_up() { echo $(($1 - $2)); }'
+  printf 'add_up() { echo $(($1 + $2)); }\n' >"$FIX/tests/helpers/summing.bash"
+  printf 'want() { [ "$output" = "$1" ]; }\n' >"$FIX/tests/helpers/want.bash"
+  printf "load '../helpers/summing'\nload '../helpers/want'\n\n@test \"the helper adds\" {\n  run add_up 1 2\n  want 3\n}\n" >"$FIX/tests/unit/sum.bats"
+  commit fix
+  run fail_before
+  assert_success
+  assert_output --partial 'fail-before: tests/unit/sum.bats: "the helper adds": fails on base for the bug'"'"'s reason with the base'"'"'s own helpers'
+  assert_output --partial 'fail-before: ok, 1 of 1 new or changed tests fail on base'
+  # The case passes at the head, helper and all.
+  run env -u BATS_TEST_FILENAME -u BATS_TEST_DIRNAME -u BATS_TEST_NAME -u BATS_TMPDIR -u BATS_RUN_TMPDIR "$FIX/tests/vendor/bats-core/bin/bats" --tap "$FIX/tests/unit/sum.bats"
+  assert_success
+  assert_line 'ok 1 the helper adds'
+  # Outside the test image the base's helper is never run, and the output names the command that does.
+  unset COCKPIT_TEST_DISPOSABLE
+  run fail_before
+  assert_failure 1
+  assert_output --partial 'needs the test image: tests/docker.sh --run tests/fail-before.sh base'
+  refute_output --partial "with the base's own helpers"
+}
+
+@test "each changed file meets the base's own helper first, and a case that passes with both fails the check (ar-10906)" {
+  helper_base 'old() { :; }'
+  printf 'old() { :; }\nadd_up() { echo $(($1 + $2)); }\n' >"$FIX/tests/helpers/summing.bash"
+  # a_first.bats ends on the head's helper; b_next.bats must not see it in its first run.
+  printf "load '../helpers/summing'\n\n@test \"a first\" {\n  old\n}\n" >"$FIX/tests/unit/a_first.bats"
+  printf "load '../helpers/summing'\n\n@test \"b next\" {\n  run add_up 1 2\n  [ \"\$output\" = 3 ]\n}\n" >"$FIX/tests/unit/b_next.bats"
+  commit fix
+  run fail_before
+  assert_failure 1
+  assert_output --partial '"a first": passed on base with the base'"'"'s own helpers'
+  assert_line --partial '"b next": fails on base from a missing piece with the base'"'"'s own helpers, which does not count:'
+  assert_line 'fail-before: tests/unit/b_next.bats: "b next": passed on base'
+  assert_output --partial 'fail-before: none of the 2 new or changed tests fails on base'
+}
+
+@test "a fixture the head adds to a helper is no proof of a fix to code: that diff runs with the head's helpers alone (ar-10906)" {
+  helper_base 'WANT='
+  printf 'WANT=ok\n' >"$FIX/tests/helpers/summing.bash"
+  printf "load '../helpers/summing'\n\n@test \"the fixture is set\" {\n  [ \"\$WANT\" = ok ]\n}\n" >"$FIX/tests/unit/sum.bats"
+  printf '#!/bin/sh\necho $(($1 + $2))\n' >"$FIX/bin/sum.sh"
+  commit fix
+  run fail_before
+  assert_failure 1
+  assert_output --partial '"the fixture is set": passed on base'
+  refute_output --partial "with the base's own helpers"
+  # Negative control: with the code change gone the helper is the fix, and the same case counts.
+  git -C "$FIX" checkout -q base -- bin/sum.sh
+  commit "helper only"
+  run fail_before
+  assert_success
+  assert_output --partial '"the fixture is set": fails on base for the bug'"'"'s reason with the base'"'"'s own helpers'
 }

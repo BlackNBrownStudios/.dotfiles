@@ -30,7 +30,7 @@ SO_FORGEJO_PAGE=50
 so_forgejo_pr() { fleet_forge pr "$1" "$2"; }
 
 # so_forgejo_checks HOST/OWNER/REPO SHA - the commit's statuses as gh's statusCheckRollup, [{state, name,
-# context, detailsUrl}], so pr-ci.sh CI_JQ reads them unchanged: a warning is a pass, and of each context
+# context, detailsUrl}], so pr_ci (pr-ci.sh) reads them unchanged: a warning is a pass, and of each context
 # and Actions run only the newest post is kept (agent-core forge/api.rs checks, ar-5884). A failed page
 # fails the read, which callers retry as a lost one.
 so_forgejo_checks() { fleet_forge checks "$1" "$2"; }
@@ -197,6 +197,25 @@ so_repo_remote() {
 # so_repo_here <checkout> <owner/repo> -- a remote of <checkout> is that repo (so_repo_remote).
 so_repo_here() { so_repo_remote "$@" >/dev/null; }
 
+# so_pr_files <owner/repo> <N> [checkout] [remote] -> every path PR <N> changes, a rename's old path too, one a line,
+# read on the PR's own forge (so_ref_forgejo, over the checkout given or so_pr_dir's): Forgejo's API when its repo
+# there is exactly <owner/repo>, else so_gh_pr_files. so_ref_forgejo answers a ref no remote names with the repo the
+# checkout lands on, where the same number is another PR, whose files would lock the wrong paths. Asked of GitHub
+# alone, a home-config PR was a 404 and its item locked by task text (ar-11166).
+# A failure's reason is on stderr for Forgejo, on stdout for GitHub (so_gh_pr_files). One try at a proxy refusal:
+# fleet-dispatch reads a list per open PR in one pass and keeps the last one it had (fleet src/dispatch/locks.rs).
+# Callers, through forge-pr files: fleet-dispatch's file locks and workflow-scope (src/dispatch/scope.rs).
+so_pr_files() {
+  local repo rc=0 SO_FORGEJO_GATE_TRIES=1
+  repo=$(so_ref_forgejo "$1#$2" "${3:-$(so_pr_dir "$1#$2" "")}") || rc=$?
+  [ "$rc" != 0 ] || [ "${repo#*/}" = "$1" ] || rc=1
+  case $rc in
+    0) fleet_forge pr-files "$repo" "$2" ;;
+    1) so_gh_pr_files "$@" ;;
+    *) echo "the forge of $1#$2 could not be told (so_ref_forgejo rc $rc)" >&2; return 1 ;;
+  esac
+}
+
 # so_gh_pr_files <owner/repo> <N> [checkout] [remote] -> every path GitHub PR <N> changes, a rename's old path too,
 # one a line. GitHub answers 422 "diff is taking too long to generate" (code not_available) for every page of a
 # diff too big to render, so that one answer reads the same list from git in <checkout>: the base...head diff
@@ -205,7 +224,7 @@ so_repo_here() { so_repo_remote "$@" >/dev/null; }
 # with a one-line reason on stdout, so a caller that logs the last line never logs an empty one. Why: a train
 # carrying two rebuilt 1M-line scenes never landed (unity-core-playground #3231, 2026-11-24), a large workflows PR
 # went unstamped (ar-8572), and its log line read "()" (ar-9057).
-# Callers: agent-land (pr_files), fleet-dispatch's workflow-scope store op (forge-pr files, fleet src/dispatch/scope.rs).
+# Callers: so_pr_files, agent-land's gates (forge-pr gh-files), which know the PR's forge.
 so_gh_pr_files() {
   local out oids base head diff err why cause
   # stdout only: gh's stderr carries a hint even on success, and on a failure the API's error body is on stdout.

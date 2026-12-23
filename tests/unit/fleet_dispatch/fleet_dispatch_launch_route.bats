@@ -71,7 +71,7 @@ load 'main'
   cmd_start --item closed >/dev/null || fail "start"
   run cat "$NOTES_FIXTURE/cmds.log"
   assert_output --partial 'AGENT_QUEUE_ITEM=closed '
-  assert_output --partial "env -u GH_TOKEN -u GITHUB_TOKEN $(printf %q "$REPO_ROOT/.local/src/agent-run/sandbox-hold") claude --model opus"
+  assert_output --partial "env -u GH_TOKEN -u GITHUB_TOKEN '$AGENT_CORE' sandbox hold claude --model opus"
   common="$(cd "$SANDBOX/repos/game/.git" && pwd -P)"
   run jq -c '[.sandbox.enabled, .sandbox.failIfUnavailable, .sandbox.allowUnsandboxedCommands, .sandbox.network.strictAllowlist, .sandbox.filesystem.allowWrite]' <<<"$(launch_settings)"
   assert_output "[true,true,false,true,[\"~/.agent\",\"$common\"]]"
@@ -90,7 +90,7 @@ load 'main'
   agent-queue add --project game --slug tok "fix the menu"
   cmd_start --item tok >/dev/null || fail "start"
   run cat "$NOTES_FIXTURE/cmds.log"
-  assert_output --partial "GH_TOKEN=\"\$(tr -d '[:space:]' < ${SANDBOX// /\\ }/lane.token)\" env -u GITHUB_TOKEN $(printf %q "$REPO_ROOT/.local/src/agent-run/sandbox-hold") claude --model opus"
+  assert_output --partial "GH_TOKEN=\"\$(tr -d '[:space:]' < '$SANDBOX/lane.token')\" env -u GITHUB_TOKEN '$AGENT_CORE' sandbox hold claude --model opus"
   refute_output --partial 'scoped-token'
   # The pane's shell can read it that way.
   run sh -c "$(grep -om1 'GH_TOKEN=.* env -u GITHUB_TOKEN' "$NOTES_FIXTURE/cmds.log") printenv GH_TOKEN"
@@ -119,18 +119,6 @@ load 'main'
   assert_output --partial 'not a valid profile'
   [ ! -e "$NOTES_FIXTURE/cmds.log" ] || fail "a session started without the sandbox it asked for"
   [ -n "$(qitem queued nope)" ] || fail "the item left the queue"
-}
-
-
-@test "a sandboxed start where sandbox-hold's lock tool is missing is refused: wt never runs and the item stays queued (ar-8869)" {
-  sandbox_ready
-  agent-queue add --project game --slug nolock "fix the menu"
-  DISPATCH_SANDBOX_PROFILE=lane SANDBOX_HOLD_NEEDS=no-such-flock
-  run cmd_start --item nolock
-  assert_failure
-  assert_output --partial 'needs no-such-flock on PATH (sandbox-hold); nothing started'
-  [ ! -e "$NOTES_FIXTURE/cmds.log" ] || fail "a session started that sandbox-hold would refuse"
-  [ -n "$(qitem queued nolock)" ] || fail "the item left the queue"
 }
 
 
@@ -312,4 +300,14 @@ load 'main'
   MATRIX="$SANDBOX/bad-match.json"
   refused '{"slug":"x","project":"game","mode":"oneshot","title":"fix the menu sides"}' \
     "codex: runs headless, and the exclusion list $SANDBOX/bad-match.json is unreadable or has a bad match; claude: no account has room"
+}
+
+@test "a jail whose env cannot be cleared prints no line, so no run starts with the pane's env" {
+  mkdir -p "$SANDBOX/core"
+  printf '#!/bin/sh\nexit 64\n' > "$SANDBOX/core/agent-core"; chmod +x "$SANDBOX/core/agent-core"
+  jailed() { run bash -c '. "$0"; SPLIT_BIN="$1" gateway_jail /run s1' "$REPO_ROOT/.local/src/fleet-dispatch/lib/launch.sh" "$SANDBOX/core"; }
+  jailed; assert_failure; assert_output ''
+  # NEGATIVE CONTROL: an agent-core that answers gets both lines
+  printf '#!/bin/sh\necho env -i\n' > "$SANDBOX/core/agent-core"
+  jailed; assert_success; assert_output --partial 'env -i TMPDIR=/run/tmp'
 }

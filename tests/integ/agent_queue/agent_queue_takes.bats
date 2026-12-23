@@ -106,6 +106,96 @@ taken_board() {
   ! grep -qE 'ptask level( --owner agent)? (run|start) lv-4' "$NOTES_FIXTURE/calls.log" || fail "a queued phase started its taken row: $(cat "$NOTES_FIXTURE/calls.log")"
 }
 
+@test "add --plan holds a phase on the gates of a row it takes in Waiting: filed as that row with its brief, never queued beside it (ar-11151)" {
+  story_notes; echo 7 > "$NOTES_FIXTURE/story.seq"
+  jq -n '{rows: [{project: "level", id: "lv-1", state: "open", owner: "agent", section: "tasks", priority: "low"},
+                 {project: "level", id: "lv-9", state: "open", owner: "agent", section: "tasks", priority: "low"}],
+          waiting: [{project: "level", id: "lv-2", state: "open", owner: "agent", section: "waiting", priority: "low", text: "the held work", details: ["its own words"], tags: ["after/lv-9"]}]}' > "$NOTES_FIXTURE/board.json"
+  printf '## Phases\n\n- [ ] P1 First (independent): takes lv-1\n- [ ] P2 Second (independent): takes lv-2\n- [ ] P3 Third (independent): takes lv-2\n' > "$SANDBOX/wt.md"
+  run "$AQ" add --plan "$SANDBOX/wt.md" --project level --priority high --dry-run
+  assert_success
+  assert_line --regexp '^would queue wt-p2	phases 2	after -	takes lv-2	priority high	held after/lv-9$'
+  assert_line --regexp '^would queue wt-p1	phases 1	after -	takes lv-1	priority high$'
+  : > "$NOTES_FIXTURE/calls.log"
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/wt.md" --project level --priority high
+  assert_success
+  assert_output --partial "held wt-p2 -> level:lv-2"
+  refute_output --partial "lv-2, which is not an open row"
+  run "$AQ" show wt-p2 --json
+  assert_failure
+  assert_called "ptask level --owner agent edit lv-2 --detail=taken by a plan phase, which runs on this row: --detail=Phase 2 of the plan $SANDBOX/wt.md"
+  # Promote reads the priority off the row, so the row takes the phase's.
+  assert_called 'tag --add after/lv-9 lv-2'
+  assert_called 'tag --add high lv-2'
+  ! grep -q 'start lv-2' "$NOTES_FIXTURE/calls.log" || fail "the held row was started: $(cat "$NOTES_FIXTURE/calls.log")"
+  # A second phase that takes the held row waits on the same gate, on the one row filed here.
+  run "$AQ" show wt-p3 --json
+  assert_failure
+  run grep -c 'ptask level --owner agent add ' "$NOTES_FIXTURE/calls.log"
+  assert_output 1
+  assert_called '-- Third: takes lv-2 (P3) #high #after/lv-9'
+  # NEGATIVE CONTROL: the phase whose row is on Tasks is queued on it.
+  [ "$(field "$(item queued wt-p1)" row)" = level:lv-1 ]
+}
+
+@test "add --plan raises the row in Waiting an (urgent) phase is held on to #urgent #interrupt, and no other (ar-11151)" {
+  story_notes; echo 7 > "$NOTES_FIXTURE/story.seq"
+  jq -n '{rows: [{project: "level", id: "lv-9", state: "open", owner: "agent", section: "tasks"}],
+          waiting: [{project: "level", id: "lv-2", state: "open", owner: "agent", section: "waiting", text: "the held work", tags: ["after/lv-9"]},
+                    {project: "level", id: "lv-3", state: "open", owner: "agent", section: "waiting", text: "more held work", tags: ["after/lv-9"]}]}' > "$NOTES_FIXTURE/board.json"
+  printf '## Phases\n\n- [ ] P1 First (urgent) (independent): takes lv-2\n- [ ] P2 Second (independent): takes lv-3\n' > "$SANDBOX/ur.md"
+  run "$AQ" add --plan "$SANDBOX/ur.md" --project level --priority high --from auto:plans
+  assert_success
+  assert_output --partial "held ur-p1 -> level:lv-2"
+  assert_output --partial "raised row level:lv-2 (ur-p1) to #urgent #interrupt"
+  # NEGATIVE CONTROL: the unmarked phase's held row takes the plan's priority alone.
+  assert_output --partial "held ur-p2 -> level:lv-3"
+  refute_output --partial "raised row level:lv-3"
+}
+
+@test "add --plan: a plan whose one phase takes a row in Waiting is held on it, exit 0, and --keep on that phase is refused (ar-11151)" {
+  story_notes; echo 7 > "$NOTES_FIXTURE/story.seq"
+  jq -n '{rows: [{project: "level", id: "lv-9", state: "open", owner: "agent", section: "tasks"}, {project: "level", id: "lv-4", state: "open", owner: "agent", section: "tasks"}],
+          waiting: [{project: "level", id: "lv-2", state: "open", owner: "agent", section: "waiting", text: "the held work", tags: ["after/lv-9"]}]}' > "$NOTES_FIXTURE/board.json"
+  printf '## Phases\n\n- [ ] P1 Only: takes lv-2 and takes lv-4\n' > "$SANDBOX/on.md"
+  run "$AQ" add --plan "$SANDBOX/on.md" --project level --priority high --keep 1
+  assert_failure
+  assert_output --partial "--keep 1: that phase takes a row held in Waiting on after/lv-9 (nothing was added)"
+  assert_not_called ' tag --add '
+  run "$AQ" add --plan "$SANDBOX/on.md" --project level --priority high
+  assert_success
+  # The phase goes on the taken row that waits on nothing, held as the other is, and the other waits on it.
+  assert_output --partial "held on-p1 -> level:lv-4"
+  assert_called 'tag --add after/lv-9 lv-4'
+  assert_called 'tag --add high lv-4'
+  assert_called 'edit lv-4 --detail=taken by a plan phase, which runs on this row and closes lv-2: '
+  assert_called 'tag --add after/lv-4 lv-2'
+  assert_not_called ' add --'
+  # Promoted once the gate clears, the phase's item records the other row it takes, as one add --plan queues does,
+  # and starts though that row waits on its own, which promote has started by then.
+  jq -n '{rows: [{project: "level", id: "lv-4", state: "doing", owner: "agent", section: "tasks"}],
+          waiting: [{project: "level", id: "lv-2", state: "open", owner: "agent", section: "waiting", text: "the held work", tags: ["after/lv-4"]}]}' > "$NOTES_FIXTURE/board.json"
+  AGENT_QUEUE_START=0 run "$AQ" add --project level --from board:level:lv-4 --slug lv-4 -- "the free work
+taken by a plan phase, which runs on this row and closes lv-2:
+Phase 1 of the plan $SANDBOX/on.md: Only. Read the plan whole, then do ONLY this phase, to merged."
+  assert_success
+  local f; f=$(item queued lv-4)
+  [[ " $(field "$f" takes) " == *" level:lv-2 "* ]] || fail "lv-2 is not on takes: $(field "$f" takes)"
+  [ "$("$AQ" next --json | jq -r .slug)" = lv-4 ]
+}
+
+@test "add --plan: a taken row in Waiting that waits only on the phase's other row is on the queued item's takes: (ar-11151)" {
+  story_notes
+  jq -n '{rows: [{project: "level", id: "lv-4", state: "open", owner: "agent", section: "tasks"}],
+          waiting: [{project: "level", id: "lv-2", state: "open", owner: "agent", section: "waiting", tags: ["after/lv-4"]}]}' > "$NOTES_FIXTURE/board.json"
+  printf '## Phases\n\n- [ ] P1 First (independent): takes lv-2 and takes lv-4\n- [ ] P2 Second (independent)\n' > "$SANDBOX/ow.md"
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/ow.md" --project level --priority high
+  assert_success
+  local f; f=$(item queued ow-p1)
+  [ "$(field "$f" row)" = level:lv-4 ]
+  [[ " $(field "$f" takes) " == *" level:lv-2 "* ]] || fail "lv-2 is not on takes: $(field "$f" takes)"
+}
+
 @test "add --plan tags a phase needs:<x> for each #needs/<x> on an open row it takes, once, beside the plan's own tags (ar-10314)" {
   story_notes; echo 7 > "$NOTES_FIXTURE/story.seq"
   jq -n '{rows: [{project: "level", id: "lv-1", state: "open", priority: "low", tags: ["of/lv-0", "needs/cluster"], tags_cased: ["of/lv-0", "needs/cluster"]},
