@@ -1434,8 +1434,8 @@ print(s["run"] if ok else "echo \"%s: the first step is %s, not the merge group 
   run python3 -I -c 'import sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
 print(" ".join(n for n, j in jobs.items() if any(s.get("name") == "The merge group is still in the queue" for s in j.get("steps", []))))' "$WF"
-  assert_output 'fast fast-again ui rust notes-bin notes lint'
-  for job in fast fast-again ui rust notes-bin notes lint; do
+  assert_output 'fast fast-again ui rust queue-bin-save notes-bin notes lint'
+  for job in fast fast-again ui rust queue-bin-save notes-bin notes lint; do
     run run_group_alive "$job" 2
     assert_failure 1
     assert_output --partial 'refs/heads/gh-readonly-queue/main/pr-42-abc123 is gone'

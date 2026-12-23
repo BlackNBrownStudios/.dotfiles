@@ -920,7 +920,7 @@ jobs:
       # left, or the group passed the ruleset's check timeout and was rebuilt under a new ref): the ref
       # is deleted and the run's queued jobs still take the pool (ci.md, the merge queue; ar-9105).
       # queue-guard fails a run already dead when it starts; this step, first in each job that starts
-      # late (fast, ui, rust, notes-bin, notes, lint), fails one that died since. git ls-remote, not REST: no rate
+      # late (fast, ui, rust, queue-bin-save, notes-bin, notes, lint), fails one that died since. git ls-remote, not REST: no rate
       # limit and no token on this public repo. Exit 2 (no such ref) fails the job at once; any other
       # answer, a timeout included, runs it, so a git or network fault never fails a live group.
       - &group-alive
@@ -1655,6 +1655,7 @@ jobs:
     runs-on: *pool
     timeout-minutes: 10
     steps:
+      - *group-alive
       # Text only, capped and run once more, as in weights: the merge queue waits for this job, and a
       # full checkout on this pool has taken 325 to 1496 s when the home WAN was slow (ar-10597,
       # ar-10713). The key reads git ids, which blob:none keeps, so the files left out do not move it.
