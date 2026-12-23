@@ -63,15 +63,6 @@ load 'fleet_dispatch_run_harness'
   # The 2 points live on the board row alone: show --points joins them, plain show does not.
   run trainee_why "$(agent-queue show t2-row --json)" gotrain
   assert_failure; assert_output 'it carries no #pts/N'
-  tier_why() { ACCT_ROWS='{}' trainee_store route --verdict '{"candidates":[{"harness":"gotrain","model":"glm","fit":0}]}' <<<"$1"; }
-  run tier_why "$(agent-queue show t2-row --json --points)"
-  refute_output --partial 'it takes tier 1 work at most'
-  # Out of a lane sandbox no run is stamped a trainee's, so max_tier holds the same row off.
-  sbx=$(jq -c '.harnesses.gotrain.sandbox' "$DISPATCH_HARNESSES")
-  harness_set 'del(.harnesses.gotrain.sandbox)'
-  run tier_why "$(agent-queue show t2-row --json --points)"
-  assert_failure 1; assert_output --partial 'it takes tier 1 work at most'
-  harness_set --argjson s "$sbx" '.harnesses.gotrain.sandbox = $s'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item t2-row on gotrain (glm), a trainee run'
   assert_equal "$(qfield "$(qitem running t2-row)" trainee)" gotrain:glm
@@ -82,8 +73,6 @@ load 'fleet_dispatch_run_harness'
   agent-queue add --project game --slug t2-big --priority low --tags tier2 "Fix the save footer #pts/3" >/dev/null
   run trainee_why "$(agent-queue show t2-big --json)" gotrain
   assert_failure; assert_output 'it is 3 points, and a trainee takes 2 at most'
-  run tier_why "$(agent-queue show t2-big --json)"
-  assert_failure 1; assert_output --partial 'it takes tier 1 work at most'
   # Tier 3 (a cleanup project's untagged row): only a row cleanup_row accepts, and one in tier3_share by slug.
   export DISPATCH_CLEANUP_PROJECTS=game
   agent-queue add --project game --slug t3-feat --priority low "feat(menu): add a save label #pts/1" >/dev/null

@@ -1,5 +1,5 @@
 //! `fleet-bench pipeline`'s text and three of its `--check` kinds, over the snapshot `json` builds
-//! (chain.sh's `cmd_pipeline` and `pipeline_check`). A field is shown as jq's string
+//! (native/chain_verbs.rs). A field is shown as jq's string
 //! interpolation shows it, and a padded column never cuts its value.
 
 use crate::bench::kpi::dash;

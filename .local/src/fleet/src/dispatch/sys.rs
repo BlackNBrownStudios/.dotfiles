@@ -272,6 +272,12 @@ pub fn map_path() -> PathBuf {
         })
 }
 
+/// The project map (project-map.json), null when unreadable.
+pub(crate) fn project_map() -> crate::json::Value {
+    let text = std::fs::read_to_string(map_path()).unwrap_or_default();
+    crate::json::parse(&text).unwrap_or(crate::json::Value::Null)
+}
+
 /// `forge-pr <words>`: one function of the shared forge-pr.sh, read over dispatch's map, as the
 /// entry's `PROJECT_MAP_FILE=$DISPATCH_PROJECT_MAP` made every registry lookup read it.
 /// `loud` keeps its stderr, which only the files read passed through in the bash.

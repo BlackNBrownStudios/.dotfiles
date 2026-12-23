@@ -150,8 +150,7 @@ load 'fleet_dispatch_reap_pr'
   fix_ended "$h1" PASS
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   # One placed worker that takes a session; the reap's HOST_PROBE starts empty, as in a real pass.
-  probe_hosts() { touch "$NOTES_FIXTURE/probed"; HOST_PROBE[w1]=x; }
-  host_why() { :; }
+  probe_hosts() { touch "$NOTES_FIXTURE/probed"; HOST_PROBE[w1]="0.5 16 1 50"; HOST_ROOM[w1]='9 0 50 1 room' HOST_KIT[w1]=claude; }
   run cmd_reap
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
   assert [ -e "$NOTES_FIXTURE/probed" ]

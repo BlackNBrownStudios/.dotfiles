@@ -586,7 +586,6 @@ main() {
     headroom) shift; cmd_headroom "$@" ;;
     trainee-pool) shift; cmd_trainee_pool "$@" ;;
     hosts) shift; cmd_hosts "$@" ;;
-    mem) cmd_mem ;;
     -h | --help) usage ;;
     *) usage 19 >&2; return 2 ;;
   esac

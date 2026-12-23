@@ -61,6 +61,7 @@
 .local/src/fleet       .local/src/judge-eval/
 .local/src/fleet       .local/src/release-state/
 .local/src/fleet       .local/lib/end-reasons.conf
+.local/src/fleet       .local/lib/chain-kpis.conf
 .local/src/fleet       .local/lib/board-keys.sh
 .local/src/fleet       .local/lib/test-pick.sh
 .local/src/fleet       .local/lib/triage-routes.sh

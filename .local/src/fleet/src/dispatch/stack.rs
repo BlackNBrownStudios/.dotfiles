@@ -3,7 +3,6 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! stack-base --cwd D [--host H] SLUG PROJECT < item   `<sha>\x1f<cwd>` a stacked item's worktree is cut from, or nothing; exit 1 its head is unreadable, 2 no checkout here holds the PR's repo (start.sh start_fresh)
-//! stack-dir --cwd D REF PROJECT   the checkout of the PR's repo, or nothing when --cwd is to hold it; exit 1 when neither does (hosts.sh own_checkout_why)
 //! start-host-checks --host H --harness X --cwd D --hjson J --harnesses F --codex-sessions DIR [--lacks 1] SLUG < item   exit 2, said, when the worker cannot take the start (start.sh start_fresh)
 
 use super::op::{item, json_of, text_out, Ops};
@@ -31,15 +30,6 @@ pub(crate) const OPS: &Ops = &[
                 said(&why);
                 rc
             }
-        })
-    }),
-    ("stack-dir", &["--cwd"], 2, |c| {
-        let pr = c.word(0, "the PR")?;
-        let project = c.word(1, "the item's project")?;
-        Ok(match stack_dir(pr, project, need(c, "--cwd")?) {
-            None => 1,
-            Some(dir) if dir.is_empty() => 0,
-            Some(dir) => text_out(&dir),
         })
     }),
     (
@@ -139,7 +129,7 @@ fn stack_base(
 /// Why: validate-ar-8622-27e53e17 (agent-runtime) stacked on unity-core-harness#49, which no machine
 /// has cloned, was cut in ~/.dotfiles, where wt found no such commit, and failed every pass
 /// (2026-12-11, ar-9037).
-fn stack_dir(pr: &str, project: &str, cwd: &str) -> Option<String> {
+pub(super) fn stack_dir(pr: &str, project: &str, cwd: &str) -> Option<String> {
     let dir = sys::pr_dir(pr, project);
     if !dir.is_empty() {
         return Some(dir);

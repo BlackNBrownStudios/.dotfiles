@@ -26,7 +26,7 @@ BENCH_BIN=\$(dirname "\$0")
 say() { printf '%s\n' "\$*" >&2; }
 . "$REPO_ROOT/.local/src/fleet-bench/kept.sh"
 . "$REPO_ROOT/.local/lib/fleet-hosts.sh"   # fleet_ssh_why, the one reader of ssh's failure text
-holder_remote() { [ -s "$SANDBOX/holder" ] && cat "$SANDBOX/holder"; }
+bench_store() { if [ "\$1" != holder-remote ]; then echo "\$1"; else [ -s "$SANDBOX/holder" ] && cat "$SANDBOX/holder"; fi; }
 fleet_host_run() {
   echo "\$FLEET_SSH_TIMEOUT \$*" >> "$SANDBOX/hop.log"
   [ ! -e "$SANDBOX/refused" ] || { echo "kblack0610@192.0.2.1: Permission denied (publickey)." >&2; return 255; }
@@ -35,7 +35,6 @@ fleet_host_run() {
 set -u
 cmd_kpi() { echo "\$*" >> "\$KEPT_RUNS"; [ ! -e "\$KEPT_FAIL" ] || { echo broken; exit 3; }; cat "\$KEPT_SRC"; }
 ledger_now() { echo ledger; }
-bench_store() { echo "\$1"; }
 if [ "\$1" = step ]; then kept_step; else verb=\$1; shift; kept "\$verb" "\$@"; fi
 EOF
   printf '#!/usr/bin/env bash\necho "$*" >> "%s"\n[ "$1" != -f ] || shift\nexec "$@"\n' "$SANDBOX/setsid.log" > "$SANDBOX/bin/setsid"

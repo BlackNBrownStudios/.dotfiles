@@ -7,7 +7,7 @@
 //! the row shape); this file only lists the tables, so a port adding an op touches it by at most
 //! one `TABLES` line.
 
-use super::op::route;
+use super::op::{route, Ops};
 use crate::call::{front, Call};
 
 mod bash_fns;
@@ -15,13 +15,13 @@ mod bash_fns;
 // The walk reads the verdicts through the dispatch conf, which only the fronts carry.
 use super::candidates::OPS as WALK_OPS;
 
-const CONSTANT_OPS: &super::op::Ops = &[("constants", &["--name"], 0, |c| {
+const CONSTANT_OPS: &Ops = &[("constants", &["--name"], 0, |c| {
     crate::call::emit(crate::dispatch_constants::output(c.flag("--name"))?);
     Ok(0)
 })];
 
 /// Every op table, asked in this order.
-const TABLES: &[&super::op::Ops] = &[
+const TABLES: &[&Ops] = &[
     CONSTANT_OPS,
     super::launch::OPS,
     super::restore::OPS,
@@ -43,6 +43,10 @@ const TABLES: &[&super::op::Ops] = &[
     super::held::OPS,
     super::heldrows::OPS,
     super::hosts::OPS,
+    super::place::OPS,
+    super::route::OPS,
+    super::hostrows::OPS,
+    super::grants::OPS,
     super::hostlive::OPS,
     super::probe::OPS,
     super::board::OPS,
@@ -85,7 +89,6 @@ const TABLES: &[&super::op::Ops] = &[
     crate::dispatch::validate::OPS,
     crate::dispatch::scope::OPS,
     super::queued::OPS,
-    super::worker::OPS,
 ];
 
 fn dispatch(c: &Call) -> Result<i32, String> {
@@ -124,23 +127,6 @@ mod tests {
         assert_eq!(run(&args(&["claude-pin", "--x", "1"])), 64);
         assert_eq!(run(&args(&["claude-pin", "extra"])), 64);
         assert_eq!(run(&args(&["start-routed"])), 64);
-    }
-
-    #[test]
-    fn over_pace_answers_by_exit_code_and_needs_its_max_and_load() {
-        assert_eq!(run(&args(&["over-pace", "--max", "0.8", "9", "10"])), 0);
-        assert_eq!(
-            run(&args(&["over-pace", "--max", "0.8", "6", "10", "3"])),
-            0
-        );
-        // NEGATIVE CONTROL: under the pace is 1; no --max, no cores and a fourth word are refused
-        assert_eq!(run(&args(&["over-pace", "--max", "0.8", "7", "10"])), 1);
-        assert_eq!(run(&args(&["over-pace", "9", "10"])), 64);
-        assert_eq!(run(&args(&["over-pace", "--max", "0.8", "9"])), 64);
-        assert_eq!(
-            run(&args(&["over-pace", "--max", "0.8", "9", "10", "0", "1"])),
-            64
-        );
     }
 
     #[test]

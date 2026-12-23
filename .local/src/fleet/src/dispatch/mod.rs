@@ -6,6 +6,9 @@
 //! tag a requeue stamps (scope); the ladder's verbs (ladder, canary, runend, rollup_pass, direct).
 //! Reap's row closers are closers, its orphan sweep orphans and its asks' holds askhome; the gates that
 //! follow a dropped row's work are movedgates, and the Inbox lines to shape inboxplan.
+//! Where an item runs: which repos the forge bot may push to (grants), the memory and thread room of a
+//! machine (mem), the table of them the pass probed (place) with the rows made from it (hostrows),
+//! and the machine a start is placed on (route); which harness may take it is routing.
 //! Whether a run on a worker still lives is hostlive, the workers' readiness probe probe.
 //! What the verbs reach outside the crate is sys.
 
@@ -24,10 +27,12 @@ pub mod covered;
 pub mod direct;
 pub mod events;
 pub mod feed;
+pub(crate) mod grants;
 pub mod held;
 pub mod heldrows;
 pub mod hop;
 pub mod hostlive;
+mod hostrows;
 pub mod hosts;
 pub mod inboxplan;
 pub mod jobs;
@@ -45,6 +50,7 @@ pub mod orphans;
 pub mod pace;
 pub mod pass_log;
 pub mod picks;
+pub(crate) mod place;
 pub mod probe;
 pub mod promote;
 mod promote_tags;
@@ -59,6 +65,7 @@ pub mod resume;
 pub mod rollup;
 pub mod rollup_pass;
 pub mod roundnext;
+mod route;
 pub mod rowfacts;
 pub mod rowstate;
 mod rowstate_contract;
@@ -96,6 +103,7 @@ pub mod gateway;
 pub mod lease;
 pub mod load;
 pub mod marks;
+pub(crate) mod mem;
 pub mod routing;
 pub mod snap;
 pub mod source_gate;
