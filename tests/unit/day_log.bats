@@ -58,7 +58,7 @@ EOF
   fleet_cost 10 2.5 game:5:1000000 game:5:500000 game:2.5:500000
   printf '#!/usr/bin/env bash\nprintf "unity\\t2026-10-28T15:49:30-0700\\tshepherd\\thot\\n"\n' > "$SANDBOX/bin/hold-stub"
   local f; for f in headline working need_you stalled ready_to_close chat other; do echo 0 > "$SANDBOX/sessions.$f"; done
-  for f in shipped checks; do echo 0 > "$SANDBOX/done.$f"; done
+  for f in headline checks; do echo 0 > "$SANDBOX/done.$f"; done
   # needs-stub: hub-figure. needs_question serves $SANDBOX/needq (0 when none), "?" and exit 1 when it holds "?";
   # sessions_<part> and done_<part> serve $SANDBOX/sessions.<part> and $SANDBOX/done.<part>, "?" and exit 1 when
   # the file is absent
@@ -75,7 +75,7 @@ EOF
   echo '{"stages":{"NEEDS":{"minutes":90},"NEEDS:ask":{"minutes":60}},"ci":{"rerun_after_red":2},"ended_no_pr":3,"prs":{"open_to_merged":{"p50":16}}}' > "$SANDBOX/stages"
   # cif-stub: ci-failures --json serves $SANDBOX/cif and exits $SANDBOX/cif-rc
   export DAYLOG_CI_FAILURES_CMD=cif-stub DAYLOG_CI_CACHE="$SANDBOX/ci-cache"
-  printf '#!/usr/bin/env bash\necho "$*" >> "%s"\ncat "%s"\nexit "$(cat "%s" 2>/dev/null || echo 0)"\n' "$SANDBOX/cif-args" "$SANDBOX/cif" "$SANDBOX/cif-rc" > "$SANDBOX/bin/cif-stub"
+  printf '#!/usr/bin/env bash\necho "$*" >> "%s"\necho "${GH_APP_WAIT_UNTIL:-}" > "%s"\ncat "%s"\nexit "$(cat "%s" 2>/dev/null || echo 0)"\n' "$SANDBOX/cif-args" "$SANDBOX/cif-wait" "$SANDBOX/cif" "$SANDBOX/cif-rc" > "$SANDBOX/bin/cif-stub"
   echo '{"runs":10,"red_runs":2,"pending_runs":1,"cancelled":0,"partial":false,"buckets":{"test":2},"by_workflow":{"Tests":[8,2],"Lint":[2,0]}}' > "$SANDBOX/cif"
   echo '[{"forge":"github","repo":"O/game","base":"trunk","host":null,"clone":null}]' > "$SANDBOX/ci-repos"
   # hub-stub: hub ci pass serves $SANDBOX/pass (with --branch B: $SANDBOX/pass-B), hub ci hosts
@@ -388,14 +388,14 @@ fleet_cost() {
 @test "Shipped and Checks are hub-core's Done today figures, not the PRs day-log counts merged" {
   # two PRs merged; the Done today card closed 7 items with a merge and 3 without
   { pr game 1 'feat(a): x' 2026-10-28T17:00:00Z; pr game 2 'feat(b): y' 2026-10-28T18:00:00Z; } | merged
-  echo 7 > "$SANDBOX/done.shipped"; echo 3 > "$SANDBOX/done.checks"
+  echo 7 > "$SANDBOX/done.headline"; echo 3 > "$SANDBOX/done.checks"
   run "$SUBJECT" show
   assert_success
   assert_line --partial '2 PRs merged in 1 repos; 7 shipped and 3 checks (queue items, hub-core Done today); '
   run rec -c '[.done, .unreadable]' 2026-10-28
   assert_output '[{"shipped":7,"checks":3},[]]'
   # Negative control: a Done figure hub-core cannot give reads ?, never the PR count, and is named
-  rm "$SANDBOX/done.shipped"
+  rm "$SANDBOX/done.headline"
   run "$SUBJECT" show
   assert_line --partial '2 PRs merged in 1 repos; ? shipped and 3 checks'
   run rec -c '[.done, .unreadable]' 2026-10-28
@@ -887,11 +887,15 @@ EOF
            {forge: "prs-only", repo: "o/work", base: "main", host: null, clone: null}]' "$SANDBOX/ci-repos" > "$SANDBOX/ci-repos.new"
   mv "$SANDBOX/ci-repos.new" "$SANDBOX/ci-repos"   # never handed to the GitHub CI readers
   mkdir -p "$PROM_TEXTFILE_DIR"
+  local before; before=$(date +%s)
   run "$SUBJECT" nightly
   assert_success
   run rec -c '.ci.repos["O/game"] | [.runs, .red, .pass, .main, .workflows.Tests, .workflows.Lint.pass, .cost.hours.pool, .cost.quarantine.open]' 2026-10-27
   assert_output '[10,2,{"runs":9,"green":7,"pass":0.7778},{"runs":4,"red":1},{"runs":8,"green":6,"pass":0.75},1.0,3.5,6]'
   assert_equal "$(cat "$SANDBOX/cif-args")" "--repo O/game --base trunk --days 1.000000 --until 2026-10-28T07:00:00Z --json"
+  # one refused read makes the night's CI partial (ar-11280): the readers get a deadline to wait to
+  [ "$(cat "$SANDBOX/cif-wait")" -ge $((before + 2700)) ]
+  [ "$(cat "$SANDBOX/cif-wait")" -le $(($(date +%s) + 2700)) ]
   local since until; since=$(date -d '2026-10-27 00:00' +%s) until=$(date -d '2026-10-28 00:00' +%s)
   assert_equal "$(cat "$SANDBOX/hub-args")" "ci pass --since $since --until $until
 ci hosts --since $((until - 7 * 86400)) --until $until --last 50

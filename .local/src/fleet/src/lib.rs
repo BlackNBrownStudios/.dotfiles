@@ -5,6 +5,7 @@
 #![warn(unused_crate_dependencies)]
 
 pub mod acct;
+pub mod ancestry;
 pub mod ask;
 pub mod bench;
 pub mod bench_store;
@@ -39,6 +40,7 @@ pub mod plans;
 pub mod promtext;
 pub mod proof;
 pub mod queue;
+pub mod release_state;
 pub mod row_tags;
 pub mod runtypes;
 pub mod schedules;
@@ -156,6 +158,7 @@ pub mod front {
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
             "fleet-dispatch" => Some(env!("FLEET_BASH_HASH_FLEET_DISPATCH")),
             "fleet-sessions" => Some(env!("FLEET_BASH_HASH_FLEET_SESSIONS")),
+            "release-state" => Some(env!("FLEET_BASH_HASH_RELEASE_STATE")),
             _ => None,
         }
     }
