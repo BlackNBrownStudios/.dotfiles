@@ -440,7 +440,7 @@ fixture_notices() {
   assert_output "2 2 2 0"
 }
 
-@test "home jobs that only wait for their pod to start are no line, and another runner set's backlog is none either" {
+@test "home jobs that only wait for their pod to start count as planned, not as a line, and another runner set's backlog is none either" {
   local list="$API/actions_runs_1_jobs_filter_latest_per_page_100"
   fixture_runs 1
   # home <seconds queued>: one shard running, one queued that long, and a rust job queued for an hour
@@ -454,7 +454,7 @@ fixture_notices() {
   home 30
   run --separate-stderr "$SUBJECT"
   assert_success
-  assert_output "0 0 1 0"
+  assert_output "0 0 1 1"
   home 600
   run --separate-stderr "$SUBJECT"
   assert_output "0 1 1 0"
@@ -472,8 +472,8 @@ fixture_notices() {
   fixture_notices 21 4 51
   run --separate-stderr "$SUBJECT"
   assert_success
-  # Apart from the waiting jobs: tests/shard.sh reads waiting jobs with none running as a pool that is not moving.
-  assert_output "4 0 0 51"
+  # The starting job counts with them, none as waiting: tests/shard.sh reads waiting jobs with none running as a pool that is not moving.
+  assert_output "4 0 0 52"
   # A listed job past STUCK_S: it is a line, and the planned shards stay their own number.
   jq -cn '{jobs: [{status: "queued", created_at: (now - 600 | todate), labels: ["self-hosted", "job-pod"]}]}' >"$API/actions_runs_1_jobs_filter_latest_per_page_100"
   run --separate-stderr "$SUBJECT"

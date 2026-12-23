@@ -251,15 +251,18 @@ lpt() {
         load[best] += $1; printf "%d\t%s\t%s\n", best, $1, $2 }'
 }
 
+# What the pool runs at once, for pool_seats to weigh a line by; it limits nothing.
+# measured: 65 of these job pods at once, the 24 h peak to 2026-12-22 (arc-repo-dotfiles-pods*-workflow).
+readonly POOL_AT_ONCE=65
+
 # pool_seats <run> -> how many of the pick's <run> shards go to the pool; a fork's run has none. Hosted's
 # free slots ($SHARD_HOSTED_FREE) fill first. Each shard past them goes to the side with the shorter line,
 # the jobs waiting there over the jobs that side runs at once ($SHARD_LINES), hosted on a tie.
 # - Pool jobs waiting: its line is those, the shards other runs planned for it and this pick's own, over the
 #   jobs it runs. With none running it is not moving, so it gets none.
 # - None waiting: the pool starts what it is given, so this pick's own shards are no line, and the planned ones are
-#   only past what it runs at once. No job says how many that is until one waits, so it is taken as hosted's
-#   slots, or the jobs running there when more. A pool within that has no line and wins a tie.
-#   measured: the pool ran 65 of these job pods at once at its 24 h peak to 2026-12-22, hosted has 60 slots.
+#   only past what it runs at once. No job says how many that is until one waits, so it is $POOL_AT_ONCE, or the
+#   jobs running there when more. A pool within that has no line and wins a tie.
 # Without $SHARD_LINES they all go to the pool. A shard takes about as long on either side (median 106 s hosted,
 # 99 s pool, 2026-12-22), so the lines need no speed factor.
 pool_seats() {
@@ -271,7 +274,7 @@ pool_seats() {
   if ((waiting > 0)); then
     line=$((waiting + planned)) rate=$running own=1
   else
-    rate=$((running > hosted_slots ? running : hosted_slots)) own=0
+    rate=$((running > POOL_AT_ONCE ? running : POOL_AT_ONCE)) own=0
     line=$((running + planned - rate))
   fi
   while ((h + k < over)); do

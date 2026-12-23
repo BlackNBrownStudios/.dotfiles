@@ -13,7 +13,8 @@
 #                                   runner set $HOME_LABELS names (a JSON list, the set the fast shards
 #                                   take; unset, any runner but hosted), so a backlog on the rust set
 #                                   is no line for a shard. home waiting: the jobs on it not started,
-#                                   0 when none has waited past STUCK_S (pods starting). home planned:
+#                                   0 when none has waited past STUCK_S (pods starting,
+#                                   which count as planned instead). home planned:
 #                                   the shards planned for that set whose fast jobs do not exist yet (a
 #                                   run's "pool shards" notice, read also while queue-bin waits: they
 #                                   queue at home; its "home set" notice names their set, and a run with
@@ -252,6 +253,7 @@ if ((unread * 2 > ${#pids[@]})); then
   echo "hosted-busy.sh: $unread of the ${#pids[@]} live runs could not be read" >&2
   exit 1
 fi
-# Nothing stuck: the pool starts what it is given, so what it lists as waiting is pods starting, no line.
-if ((stuck == 0)); then waiting=0; fi
+# Nothing stuck: what it lists as waiting is pods starting. They count with the planned shards, so a run's
+# shards weigh the same just before and just after their jobs are created.
+if ((stuck == 0)); then planned=$((planned + waiting)) waiting=0; fi
 echo "$busy $waiting $running $planned"
