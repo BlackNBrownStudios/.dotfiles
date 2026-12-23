@@ -259,6 +259,11 @@ fn new_state(
 }
 
 fn main() -> Result<()> {
+    // Its clicks are the human's: started from an agent session's shell, an answer it applies in this
+    // process would run `settings` as that session, which refuses it. Before any thread reads the env.
+    for v in agent_core::settings::AGENT_ENV {
+        std::env::remove_var(v);
+    }
     heap::runtime()?.block_on(serve())
 }
 

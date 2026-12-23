@@ -2,20 +2,19 @@
 //! repo holds, the sprint rows, the gate states, the idle-pool join and the focus projects. Each
 //! that reads rows takes a whole pass's on stdin, so the bash caller makes one store call per pass,
 //! never one per row. P215 adds the tier-3 skips, cleanup verdict and scope hold: `row-holds` answers
-//! the first two to the shell (row_holds_load), and the walk (candidates.rs, P265) reads all three in
+//! the first two to the shell (cleanup_row), and the walk (candidates.rs, P265) reads all three in
 //! process, as it does the pure row facts (walk.rs).
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! sig                                    the 12-hex sha256 of all of stdin (row-facts.sh)
 //! game-areas < candidates                `{project: [game...]}` for each candidate repo with an Assets/Games (trainee.sh)
-//! sprint-rows < board                    `row TAB p TAB id TAB 1|2` per sprint row, then `project TAB p` per sprint project (row-facts.sh)
 //! focus-projects < prios                 the projects on #prio/focus, space-separated (row-facts.sh)
 //! asker-map --ingest F                  {row id: "human" | "agent"}, whose words a #requested row is (row-facts.sh)
 //! row-holds --skip S --skip-words W --cleanup-not N [--kinds F] < rows
 //!                                        `kind US tags US full US cleanup` per `kind US text` row, RS-ended; a kind "?" is
 //!                                        unread, parsed (walkload row_kinds) when --kinds or a kind/ skip reads it (row-facts.sh, P215, P257)
 
-use super::op::{lines, text_out, Ops};
+use super::op::{text_out, Ops};
 use super::suggest::word;
 use super::walkload::{row_kinds, Kinds};
 use crate::call::{emit, need, Call};
@@ -88,9 +87,11 @@ fn games_in(dir: &Path) -> Vec<String> {
     games
 }
 
-/// `load_sprints`: from the board (`notes board --json`), `row TAB project TAB id TAB 1|2` for
-/// each row an unqueued sprint holds (2 when only its window's uncommitted list names it), then
-/// `project TAB project` for each project with an open or uncommitted sprint row.
+/// From the board (`notes board --json`), `row TAB project TAB id TAB 1|2` for each row an unqueued sprint
+/// holds, then `project TAB project` for each project with an open or uncommitted sprint row. 1 is a row its
+/// window holds (`tasks`), 2 one only its `uncommitted` list names (notes-cli window::open_window), so a row that
+/// unblocks mid-sprint ranks as sprint at once, after the committed ones, with no relock. While only the snapshot
+/// counted, 20 open v0.5.5 rows waited on a human relock (2026-11-21, ar-4331).
 pub fn sprint_rows(board: &str) -> Vec<String> {
     let mut rows: Vec<(String, String, u8)> = Vec::new();
     let mut projects: Vec<String> = Vec::new();
@@ -239,7 +240,7 @@ fn ere_literal(s: &str) -> String {
     out
 }
 
-/// `t3_skip_into`: what holds the row off tier 3 by its kind (`kind/<kind>`, when the skip list
+/// What holds the row off tier 3 by its kind (`kind/<kind>`, when the skip list
 /// names a kind) or the first tag the skip list matches, then, failing those, the whole match of
 /// the skip words in its text. Both matched case-blind; a tag is a word opening on `#` with a `/`.
 pub fn t3_skips(text: &str, kind: &str, h: &Holds) -> (String, String) {
@@ -266,7 +267,7 @@ pub fn t3_skips(text: &str, kind: &str, h: &Holds) -> (String, String) {
     (tag, full)
 }
 
-/// `cleanup_row_set`'s verdict on a row of a cleanup project: 0 when its kind's `cleanup` (`true`,
+/// The verdict on a row of a cleanup project: 0 when its kind's `cleanup` (`true`,
 /// or a pattern its text matches case-blind) takes it and cleanup_not does not name it, else 1.
 pub fn cleanup_of(text: &str, cleanup: &str, h: &Holds) -> u8 {
     let body = said(text);
@@ -394,7 +395,7 @@ fn hold_rows(input: &str, need: bool) -> Vec<HoldRow<'_>> {
 /// own hand. agent: the row was added or filed and none of those (a session's or item's `--want
 /// human` follow-up, the outbox, the machine channels). A row the record does not reach is in
 /// neither, so its #requested keeps its word.
-fn askers(record: &str) -> BTreeMap<String, &'static str> {
+pub(super) fn askers(record: &str) -> BTreeMap<String, &'static str> {
     let mut out = BTreeMap::new();
     // The record is tens of MB, and only these lines can say either word: parsing the rest is waste.
     let said_who = |l: &&str| {
@@ -452,9 +453,6 @@ pub(crate) const OPS: &Ops = &[
         let cands: Vec<Value> = keyed_values(&c.stdin_text()?).collect();
         emit(game_areas(&cands).to_json());
         Ok(0)
-    }),
-    ("sprint-rows", &[], 0, |c| {
-        lines(sprint_rows(&c.stdin_text()?))
     }),
     ("focus-projects", &[], 0, |c| {
         Ok(text_out(&focus_projects(&c.stdin_text()?)))

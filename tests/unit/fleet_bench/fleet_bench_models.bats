@@ -144,7 +144,7 @@ bats_require_minimum_version 1.5.0
     '["r","build","unrecorded","requested",null,false,null]' '["s","revert","human","requested",null,false,null]' \
     '["t","docs","unrecorded","requested",null,false,null]' '["u","bench","unrecorded","requested",null,false,null]' '["v","deploy","from: item or session","why/runtime-fault",null,false,null]')"
   run "$SUBJECT" landed --json
-  assert_equal "$(jq -c '.by_kind[] | [.kind, .landed, .share, .cost_usd, .cost_share, .held]' <<<"$output" | head -1)" '["fix",2,0.111,3.5,0.467,1]'
+  assert_equal "$(jq -c '.by_kind[] | [.kind, .landed, .share, .cost_usd, .cost_share, .held]' <<<"$output" | awk 'NR<=1')" '["fix",2,0.111,3.5,0.467,1]'
   assert_equal "$(jq -c '.by_target[] | select(.target == "kpi") | [.kpi_claims, .kpi_pending]' <<<"$output")" '[1,1]'
   assert_equal "$(jq -c '.by_target[] | select(.target == "red") | [.reds, .reds_fixed, .reds_back]' <<<"$output")" '[1,1,0]'
   run "$SUBJECT" landed

@@ -307,7 +307,7 @@ pub(super) fn record_merged(slug: &str, it: &Value, oid: &str) -> bool {
 
 /// The merge proof of `oid`, on the remote the checkout lands on as agent-land proves it
 /// (home-config's only remote is forgejo), or why there is none.
-fn proven(pr: &str, dir: &str, oid: &str) -> Result<String, String> {
+pub(super) fn proven(pr: &str, dir: &str, oid: &str) -> Result<String, String> {
     use agent_core::forge::remote::{forge_remote, state_dir, Hosts, NotForgejo};
     if oid.is_empty() {
         return Err("no merged commit".into());

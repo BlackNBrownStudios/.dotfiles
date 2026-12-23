@@ -39,6 +39,11 @@ fn state_home_from(xdg: Option<PathBuf>, home: Option<PathBuf>) -> PathBuf {
 }
 
 /// A state directory or file whose writer follows XDG: what `$var` names when it is set, else
+/// The cache home: `$XDG_CACHE_HOME`, else `~/.cache`.
+pub fn cache_home() -> PathBuf {
+    env_path("XDG_CACHE_HOME").unwrap_or_else(|| crate::session::home().join(".cache"))
+}
+
 /// `rel` under `state_home()`. The env override a writer reads goes here as `var`, never as a
 /// second join at the call site.
 pub fn state_dir(var: &str, rel: &str) -> PathBuf {

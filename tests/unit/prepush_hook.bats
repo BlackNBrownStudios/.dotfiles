@@ -377,6 +377,19 @@ PY
   [ ! -s "$CALLS" ]
 }
 
+@test "lint.sh reads the bats files for a pipe into grep -q or head, which a sourced pipefail makes a false no (ar-11554)" {
+  realrepo
+  stub sc 'exit 0'
+  printf '@test "x" {\n  %s\n}\n' 'sed -n 1,9p f | grep -q "^- (external) " || false' >"$W/tests/unit/piped.bats"
+  LINT_SHELLCHECK_BIN="$W/sc" run --separate-stderr "$W/tests/lint.sh" --only "$W/tests/lint.sh"
+  assert_failure
+  [[ "$stderr" == *"  tests/unit/piped.bats:2:"*"grep -q"* ]] || fail "$stderr"
+  # the here-string form passes the same rule
+  printf '@test "x" {\n  %s\n}\n' 'grep -q "^- (external) " <<<"$(sed -n 1,9p f)" || false' >"$W/tests/unit/piped.bats"
+  LINT_SHELLCHECK_BIN="$W/sc" run --separate-stderr "$W/tests/lint.sh" --only "$W/tests/lint.sh"
+  [[ "$output" == *"no command piped into head or grep -q under pipefail"* ]] || fail "$stderr"
+}
+
 @test "a shellcheck error is refused" {
   command -v shellcheck >/dev/null || skip "shellcheck is not installed on this host; CI runs it"
   realrepo
