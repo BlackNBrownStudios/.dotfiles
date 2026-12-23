@@ -101,6 +101,11 @@ lease renew	row
 lease show	tool
 lessons archive	tool
 lessons list	tool
+memory add	tool
+memory drop	tool
+memory search	tool
+memory set	tool
+memory show	tool
 note backlog-file	row
 note focus-ingest	row
 note focus-move	row

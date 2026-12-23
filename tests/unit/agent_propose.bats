@@ -247,7 +247,7 @@ cat > "$CALLS.curl-stdin"
 printf '%s\n' "$@" > "$CALLS.curl-argv"
 echo "curl" >> "$CALLS"
 ok='{"results":[{"id":"m1","memory":"x","event":"ADD"}]}'
-echo "${CURL_OUT:-$ok}"
+printf '%s\n200 ' "${CURL_OUT:-$ok}"
 C
   chmod +x "$BATS_TEST_TMPDIR/bin/sops" "$BATS_TEST_TMPDIR/bin/curl"
 }
