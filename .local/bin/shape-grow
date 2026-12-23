@@ -1001,7 +1001,9 @@ def upper_writes(texts, conf):
             for name, line, length, _ in indent_funcs(text, SH_DEF, 'sh'):
                 if name in conf['conf_load'] or raw[line - 1][:1].isspace():
                     continue
-                body = lines[line - 1:line] if length == 1 else lines[line:line + length - 2]
+                # To its closing brace: length leaves out each `# bounded:` line, so a slice by it drops the last lines.
+                end = next(i for i in range(line, len(raw)) if raw[i].startswith('}')) if length > 1 else line
+                body = lines[line:end] if length > 1 else lines[line - 1:line]
                 declared, written = body_writes('\n'.join(body))
                 n += sum(w not in declared for w in written)
         out[tool] = n
