@@ -316,8 +316,8 @@ host_down() {
   lost=$(with_roster dispatch_store host-down --answer "${REAP_HOST[$1]:-}" -- "$@") || :
 }
 
-# host_live_mark <slug> <host> -- a reap read the item's run live on its worker, whose answer host_lost holds.
-host_live_mark() { dispatch_store host-live-mark --answer "${REAP_HOST[$2]:-}" -- "$1"; }
+# host_live_mark <slug> <host> [<started> <sids>] -- a reap read the item's run live on its worker, whose answer host_lost holds, or on this machine, by its Claudes (hostlive.rs).
+host_live_mark() { dispatch_store host-live-mark --answer "${REAP_HOST[$2]:-}" -- "$1" "${@:3}"; }
 
 # host_session_live <slug> <tmux session> <server> [host] -- session_live, and a live read on a worker marks the run
 # (host_live_mark). The worker is asked first (host_lost): session_live reads one that does not answer as live, and a
@@ -1129,7 +1129,7 @@ reap_once() {
     elif claude_gone "$server" "$sess" "$agent" "$started" "$sids"; then reap_confirm "$slug" || continue; gone=1
     elif process_gone "$slug" "$agent" "$started"; then reap_confirm "$slug" "$(run_label "$agent") run is not live" || continue; gone=1
     # Left as it is; a run here that a restore reopened after a reboot is marked by its Claude (hostlive.rs).
-    else reap_seen "$slug"; [ -z "$sids" ] || dispatch_store claude-live-mark -- "$slug" "$started" "$sids" || :
+    else reap_seen "$slug"; [ -z "$sids" ] || host_live_mark "$slug" "${FLEET_HOST:-here}" "$started" "$sids" || :
     fi
     if [ -n "$gone" ]; then
       # A peer host's item is closed by its session in that host's clone: read origin before reading it

@@ -6,8 +6,7 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! host-lost HOST                             the answer for one worker, its miss streak in DIR/host-miss (settle.sh host_lost)
 //! host-down --answer A HOST SLUG STARTED     how the item's run went with its machine (this one: A empty, a reboot or an OOM kill), `cause<TAB>said<TAB>was`; exit 1 for a run that did not (settle.sh host_down)
-//! host-live-mark --answer A SLUG             a reap read the run live on a worker that gave its boot time: touch DIR/host-live/SLUG (settle.sh)
-//! claude-live-mark SLUG STARTED SIDS         that mark for a run on this machine, once it booted after the run started and one of the run's Claudes is live (settle.sh reap_once)
+//! host-live-mark --answer A SLUG [STARTED SIDS]  a reap read the run live: touch DIR/host-live/SLUG; on a worker, once it gave its boot time; on this machine (STARTED SIDS), once claude_seen (settle.sh host_live_mark)
 //! session-live SESSION SERVER [HOST]         exit 1 only on evidence the tmux session is gone (core.sh session_live)
 //! replay-mark SERVER SESSION [HOST]          the slug a headless run's replay tagged its session with (settle.sh)
 //! reap-replays                               close each headless run's replay once its item has left the run (settle.sh)
@@ -50,24 +49,14 @@ pub(crate) const OPS: &Ops = &[
         };
         Ok(text_out(&down.why(run.host)))
     }),
-    ("host-live-mark", &["--answer"], 1, |c| {
+    ("host-live-mark", &["--answer"], 3, |c| {
         let slug = c.word(0, "the item's slug")?;
-        if btime(need(c, "--answer")?).is_some() {
-            touch(&state_file("host-live", slug));
-        }
-        Ok(0)
-    }),
-    ("claude-live-mark", &[], 3, |c| {
-        let slug = c.word(0, "the item's slug")?;
-        let started = clock::epoch_of(c.word(1, "the run's start")?);
-        let sids: Vec<&str> = c.word(2, "its sessions")?.split_whitespace().collect();
         let file = state_file("host-live", slug);
-        let owed = here_btime()
-            .zip(started)
-            .is_some_and(|(boot, at)| booted_since(boot, at, mtime(&file)));
-        // Its Claude's process, never its tmux session, whose name comes back after a reboot without it.
-        // A registry that will not read is live, as core.sh claude_pid_live has it.
-        if owed && live::rows().map_or(true, |rows| live::alive(&rows, &sids)) {
+        let seen = match c.words.get(1) {
+            None => btime(need(c, "--answer")?).is_some(),
+            Some(started) => claude_seen(started, c.word(2, "its sessions")?, mtime(&file)),
+        };
+        if seen {
             touch(&file);
         }
         Ok(0)
@@ -250,6 +239,17 @@ fn here_btime() -> Option<i64> {
     let stat = crate::var("DISPATCH_PROC_STAT");
     let stat = if stat.is_empty() { "/proc/stat" } else { &stat };
     stat_btime(&std::fs::read_to_string(stat).ok()?)
+}
+
+/// Whether a run here that this machine's boot would read as lost (booted_since) has a live Claude: its
+/// process, never its tmux session, whose name comes back after a reboot without it. A registry that
+/// will not read is live, as core.sh claude_pid_live has it.
+fn claude_seen(started: &str, sids: &str, seen: i64) -> bool {
+    let sids: Vec<&str> = sids.split_whitespace().collect();
+    here_btime()
+        .zip(clock::epoch_of(started))
+        .is_some_and(|(boot, at)| booted_since(boot, at, seen))
+        && live::rows().map_or(true, |rows| live::alive(&rows, &sids))
 }
 
 fn stat_btime(stat: &str) -> Option<i64> {
