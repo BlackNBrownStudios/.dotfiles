@@ -165,7 +165,7 @@ DISPATCH_CONF_KEYS=(
 # mechanism, and a worker carries no private overlay, so they load no conf. One that read a tuning key
 # would still stop loud: an unbound variable under set -u.
 case "$([ "${BASH_SOURCE[0]}" = "$0" ] && echo "${1:-} ${2:-}")" in
-  "mem "* | "harness-ready "* | "lane-sandbox "* | "harness-prep "* | "restore --here") DISPATCH_WORKER_VERB=1 ;;
+  "mem "* | "restore --here") DISPATCH_WORKER_VERB=1 ;;
   *) DISPATCH_WORKER_VERB=''; dispatch_conf_load ;;
 esac
 
@@ -222,8 +222,6 @@ HERE=$SPLIT_BIN
 BOARD_KEY_JQ=$(jq -rn --arg e "$BOARD_KEY_ERE" '$e | tojson')   # that ERE as a jq string literal, for ROW_JQ's bench_keyed
 BOARD_TAGS_JQ=$(jq -rn --arg e "$BOARD_TAGS_ERE" '$e | tojson')   # a row's leading #tags, for ROW_JQ's row_key
 WATCH_KEY_JQ=$(jq -rn --arg e "$WATCH_KEY_ERE" '$e | tojson')   # a watch red's key, either shape, for ROW_JQ's triage_red
-# shellcheck source=../src/agent-run/lib/sandbox.sh
-. "$HERE/../src/agent-run/lib/sandbox.sh"
 # The fleet worker roster (home-config's `fleet_workers` group) and the one ssh path to a worker.
 # shellcheck source=../lib/fleet-hosts.sh
 . "${FLEET_HOSTS_LIB:-$HERE/../lib/fleet-hosts.sh}"

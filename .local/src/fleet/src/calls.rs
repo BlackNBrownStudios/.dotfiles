@@ -48,20 +48,22 @@ pub fn new_id() -> String {
 /// is said; the call it records has already run.
 pub fn append(line: &str) {
     let p = path();
-    if let Some(d) = p.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    let r = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&p)
-        .and_then(|f| {
-            f.lock()?;
-            (&f).write_all(format!("{line}\n").as_bytes())
-        });
-    if let Err(e) = r {
+    if let Err(e) = append_locked(&p, line) {
         eprintln!("calls: cannot append to {}: {e}", p.display());
     }
+}
+
+/// `line` appended to `path` under the file's flock, its directory made first.
+pub(crate) fn append_locked(path: &std::path::Path, line: &str) -> std::io::Result<()> {
+    if let Some(d) = path.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    f.lock()?;
+    (&f).write_all(format!("{line}\n").as_bytes())
 }
 
 /// The reply's text, as a plain run prints it, and the result object the line reads (`{}` when

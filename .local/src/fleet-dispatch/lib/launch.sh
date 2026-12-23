@@ -115,46 +115,23 @@ dropped_tools() {
   printf ' --disallowedTools %s' "$drop"
 }
 
-# lane_sandbox <cwd> -- set the caller's sbx_env and sbx_flags for a claude start under
-# DISPATCH_SANDBOX_PROFILE, both empty when the knob is empty (the lane runs as before). The profile
-# and the lane's GitHub token go through lib/sandbox.sh, the code agentctl-run runs a lane under, so a
-# session and a runner cannot drift: the hard gates are forced on, the git common dir of <cwd> is
-# writable. The token reaches the pane as a file read by its shell, never on the launch line. rc 1 and
-# no start when the profile is missing, malformed or unreadable (the item stays queued). With a
-# worker <host>, that worker builds both (`fleet-dispatch lane-sandbox` there), from its own HOME,
-# repo and token file, since the session runs there.
+# lane_sandbox <cwd> [host] -- set the caller's sbx_env and sbx_flags for a claude start under
+# DISPATCH_SANDBOX_PROFILE, both empty when the knob is empty (the lane runs as before). The verb
+# `lane-sandbox` builds both (dispatch/ready.rs): here, or with a worker <host> on that worker, from
+# its own HOME, repo and token file, since the session runs there. rc 1 and no start when the profile
+# cannot be applied (the item stays queued).
 lane_sandbox() {
-  local json out b
+  local out knobs=(DISPATCH_SANDBOX_PROFILE="$DISPATCH_SANDBOX_PROFILE" DISPATCH_SANDBOX_GH_TOKEN_FILE="$DISPATCH_SANDBOX_GH_TOKEN_FILE")
   sbx_env='' sbx_flags=''
   [ -n "$DISPATCH_SANDBOX_PROFILE" ] || return 0
   if [ -n "${2:-}" ]; then
-    out=$(fleet_host_run "$2" env DISPATCH_SANDBOX_PROFILE="$DISPATCH_SANDBOX_PROFILE" DISPATCH_SANDBOX_GH_TOKEN_FILE="$DISPATCH_SANDBOX_GH_TOKEN_FILE" fleet-dispatch lane-sandbox "$1") && [ -n "$out" ] ||
+    out=$(fleet_host_run "$2" env "${knobs[@]}" fleet-dispatch lane-sandbox "$1") && [ -n "$out" ] ||
       { say "start: $2 cannot apply lane sandbox '$DISPATCH_SANDBOX_PROFILE' (fleet-dispatch lane-sandbox there); nothing started"; return 1; }
-    { IFS= read -r sbx_env; IFS= read -r sbx_flags; } <<<"$out"
-    return 0
-  fi
-  # lib/sandbox.sh refuses through role_die (agentctl-run's, which exits). It is defined inside this
-  # subshell so the exit ends the load and never the dispatcher, and no global copy of it can drift.
-  json=$(role_die() { say "$*"; exit "$EX_CONFIG"; }
-    cd "$1" && SANDBOX_PROFILE=$DISPATCH_SANDBOX_PROFILE GH_TOKEN_FILE=$DISPATCH_SANDBOX_GH_TOKEN_FILE && sandbox_load && sandbox_claude_settings) && [ -n "$json" ] ||
-    { say "start: lane sandbox '$DISPATCH_SANDBOX_PROFILE' cannot be applied; nothing started"; return 1; }
-  for b in $SANDBOX_HOLD_NEEDS; do
-    command -v "$b" >/dev/null || { say "start: lane sandbox '$DISPATCH_SANDBOX_PROFILE' needs $b on PATH (sandbox-hold); nothing started"; return 1; }
-  done
-  sbx_flags=" --settings $(printf '%q' "$json")"
-  if [ -n "$DISPATCH_SANDBOX_GH_TOKEN_FILE" ]; then
-    sbx_env="GH_TOKEN=\"\$(tr -d '[:space:]' < $(printf '%q' "$DISPATCH_SANDBOX_GH_TOKEN_FILE"))\" env -u GITHUB_TOKEN "
   else
-    sbx_env='env -u GH_TOKEN -u GITHUB_TOKEN '
+    out=$(env "${knobs[@]}" "$SPLIT_BIN/fleet-dispatch" lane-sandbox "$1") && [ -n "$out" ] || return 1
   fi
-  # claude runs under sandbox-hold, which keeps a plain clone's .git/commondir (denied in the
-  # settings) in place only while the session runs (agent-run lib/sandbox.sh).
-  sbx_env+="$(printf '%q' "$SANDBOX_HOLD") "
+  { IFS= read -r sbx_env; IFS= read -r sbx_flags; } <<<"$out"
 }
-
-# cmd_lane_sandbox <cwd> -- lane_sandbox here for a dispatcher's start --host: its sbx_env, then its
-# sbx_flags, one line each.
-cmd_lane_sandbox() { local sbx_env sbx_flags; lane_sandbox "$1" || return 1; printf '%s\n%s\n' "$sbx_env" "$sbx_flags"; }
 
 # last_mode <id> -> the permission mode it last ran in, from the transcript on any account, which
 # outlives its server: a permission-mode line, or the mode on a user turn, whichever is last.
@@ -266,9 +243,12 @@ sandbox_wrap() {
 # gateway_jail <run dir> <sid> -> two lines for a sandboxed run: the jail, the cleared env plus the run's
 # tmp for srt's sockets (TMPDIR) and for the child, which srt hands CLAUDE_CODE_TMPDIR as its TMPDIR
 # (else /tmp/claude, masked here); and srt on this run's settings. Both the run and the oracle its score
-# runs (BENCH_CANARY_WRAP) go inside them.
+# runs (BENCH_CANARY_WRAP) go inside them. rc 1 and no line when the env cannot be cleared: a jail without its
+# `env -i` would hand the run every variable of the pane.
 gateway_jail() {
-  printf '%s TMPDIR=%q CLAUDE_CODE_TMPDIR=%q\n' "$(sandbox_env_clear)" "$1/tmp" "$1/tmp"
+  local clear
+  clear=$("$SPLIT_BIN/agent-core" sandbox env-clear) && [ -n "$clear" ] || return 1
+  printf '%s TMPDIR=%q CLAUDE_CODE_TMPDIR=%q\n' "$clear" "$1/tmp" "$1/tmp"
   printf 'srt --settings %q --\n' "$1/srt-$2.json"
 }
 
@@ -276,15 +256,23 @@ gateway_jail() {
 # agy case: the jail (env -i, the run's tmp), the srt prefix, the run env, agy's print-mode args and the
 # replay's viewer (agy's TUI on the run's conversation). agy has no switch for its global rules or its
 # subagent tools, so the jail is what holds it: the shell it gives the model sees the worktree, agy's
-# binary and state (~/.gemini/antigravity-cli) and the run's tmp (sandbox_agy_settings). agent-agy,
+# binary and state (~/.gemini/antigravity-cli) and the run's tmp (`agent-core sandbox agy-settings`). agent-agy,
 # outside the jail, keeps the run's log in the masked run dir for item_end and agentctl-session-outcomes.
 # Print mode takes the brief as -p's value, so every flag goes ahead of it.
 agy_parts() {
   local jail srtc
-  { read -r jail; read -r srtc; } < <(gateway_jail "$1" "$2")
+  { read -r jail && read -r srtc; } < <(gateway_jail "$1" "$2") || return 1
   printf '%s\n%s\n%s AGENT_QUEUE_ITEM=%q AGENT_RUN_PAIR=%q\n' "$jail" "$srtc" "$jail" "$3" "$4"
   printf 'agy --output-format stream-json --dangerously-skip-permissions --model %q -p %q\n' "$5" "$6"
   printf '%s\n' "agy \$(jq -rR 'fromjson? | select(.event == \"init\") | \"--conversation \" + .conversation_id' $(printf '%q' "$1/$2.jsonl") 2>/dev/null | head -n 1)"
+}
+
+# harness_prep <harness> <session id> <cwd> -- `fleet-dispatch harness-prep` where the run runs: on
+# the start's ${host}, else here with this dispatcher's maps.
+harness_prep() {
+  if [ -n "${host:-}" ]; then fleet_host_run "$host" fleet-dispatch harness-prep "$@"; return; fi
+  DISPATCH_HARNESSES="$HARNESSES" DISPATCH_RUN_TYPES="$DISPATCH_RUN_TYPES" DISPATCH_AGY_RUNS="$AGY_RUNS" \
+    "$SPLIT_BIN/fleet-dispatch" harness-prep "$@"
 }
 
 # gateway_launch <harness> <model> <item json> <brief> [direct pair] -- past every refusal, set cmd to the launch
@@ -311,7 +299,7 @@ gateway_launch() {
   # cannot take it elsewhere. Without the sandbox its shell could read every private path and the pane env.
   if harness_has_allowlist "$HARNESSES" "$harness"; then
     { [ "$(harness_launcher "$harness")" = opencode ] && [ -n "$(jq -r --arg h "$harness" '.harnesses[$h].config_dir // empty' "$HARNESSES")" ]; } ||
-      { [ "$(harness_launcher "$harness")" = agy ] && sandbox_masks_home "$(harness_sandbox "$harness")"; } ||
+      { [ "$(harness_launcher "$harness")" = agy ] && "$SPLIT_BIN/agent-core" sandbox masks-home "$(harness_sandbox "$harness")"; } ||
       { say "start: $harness has a projects allowlist, so it must be an opencode harness with a config_dir, or an agy one whose lane sandbox masks ~/, or its run would load the private rules"; return 2; }
     in_repo_dir "$cwd" "$(project_repo_path "$proj")" ||
       { say "start: $harness runs only in $proj's own repo, not $cwd"; return 2; }
@@ -357,23 +345,23 @@ gateway_launch() {
       # nor an AGENTS.md found above the worktree (~/AGENTS.md is the private overlay's).
       cdir=$(jq -r --arg h "$harness" '.harnesses[$h].config_dir // empty | sub("^~"; env.HOME)' "$HARNESSES")
       if [ -n "$cdir" ]; then
-        # A sandboxed run's harness_prep makes it, on the machine the run runs on.
+        # A sandboxed run's harness-prep makes it, on the machine the run runs on.
         [ -n "$sbx" ] || mkdir -p "$cdir" || { say "start: no config_dir $cdir for $harness"; return 1; }
         cmd="$cmd OPENCODE_CONFIG_DIR=$(printf '%q' "$cdir") OPENCODE_DISABLE_CLAUDE_CODE=1 OPENCODE_DISABLE_PROJECT_CONFIG=1"
       fi
       if [ -n "$sbx" ]; then
-        # The lane sandbox (lib/sandbox.sh, srt): the shell opencode gives the model sees the worktree,
+        # The lane sandbox (srt): the shell opencode gives the model sees the worktree,
         # the harness's config and key, and its config_dir (the run dir inside it); its network is the
         # profile's hosts alone (no host loopback, where the unsandboxed opencode service listens) and its
-        # env SANDBOX_ENV_KEEP. Data, cache, state and srt's sockets live in the run dir, so the shared
+        # env the sandbox's env-keep list. Data, cache, state and srt's sockets live in the run dir, so the shared
         # opencode.db (other harnesses' sessions) and auth.json stay masked. No srt refuses the start.
-        # harness_prep builds all of it where the run runs: a fleet worker's (cmd_start --host) over ssh.
+        # harness-prep builds all of it where the run runs: a fleet worker's (cmd_start --host) over ssh.
         [ -n "$cdir" ] || { say "start: $harness names lane sandbox '$sbx' but no config_dir to keep its runs in; nothing started"; return 2; }
-        if [ -n "${host:-}" ]; then prep=$(fleet_host_run "$host" fleet-dispatch harness-prep "$harness" "$sid" "$cwd")
-        else prep=$(harness_prep "$harness" "$sid" "$cwd"); fi &&
+        prep=$(harness_prep "$harness" "$sid" "$cwd") &&
           IFS=$'\t' read -r cfg run cdir <<<"$prep" && [ -n "$cdir" ] && srt_out="$run/srt-$sid.json" ||
           { say "start: lane sandbox '$sbx' cannot be applied to $harness${host:+ on $host}; nothing started"; return 1; }
-        { read -r jail; read -r srtc; } < <(gateway_jail "$run" "$sid")
+        { read -r jail && read -r srtc; } < <(gateway_jail "$run" "$sid") ||
+          { say "start: lane sandbox '$sbx' cannot clear the env for $harness (agent-core sandbox env-clear); nothing started"; return 1; }
         runenv=$(gateway_runenv "$jail" "$slug" "$cfg" "$cdir" "$run" "$harness:$model")
         cmd="$runenv $srtc"
         sandbox_wrap "$harness" "$it" "$sid" "$jail $srtc" "$drc" "$model"
@@ -388,10 +376,10 @@ gateway_launch() {
       # The Antigravity CLI, on the human's Google login (AI Pro), only inside its lane sandbox (agy_parts says why).
       [ -n "$sbx" ] || { say "start: $harness runs agy, which runs only in a lane sandbox (sandbox: in $HARNESSES); nothing started"; return 2; }
       sid="agy_$(date +%s%N)"
-      if [ -n "${host:-}" ]; then prep=$(fleet_host_run "$host" fleet-dispatch harness-prep "$harness" "$sid" "$cwd")
-      else prep=$(harness_prep "$harness" "$sid" "$cwd"); fi && run=$prep && [ -n "$run" ] && srt_out="$run/srt-$sid.json" ||
+      prep=$(harness_prep "$harness" "$sid" "$cwd") && run=$prep && [ -n "$run" ] && srt_out="$run/srt-$sid.json" ||
         { say "start: lane sandbox '$sbx' cannot be applied to $harness${host:+ on $host}; nothing started"; return 1; }
-      { read -r jail; read -r srtc; read -r runenv; read -r argv; read -r viewer; } < <(agy_parts "$run" "$sid" "$slug" "$harness:$model" "$id" "$brief")
+      { read -r jail && read -r srtc && read -r runenv && read -r argv && read -r viewer; } < <(agy_parts "$run" "$sid" "$slug" "$harness:$model" "$id" "$brief") ||
+        { say "start: lane sandbox '$sbx' cannot clear the env for $harness (agent-core sandbox env-clear); nothing started"; return 1; }
       cmd="agent-agy run --log $(printf '%q' "$run/$sid.jsonl") -- $runenv $srtc"
       sandbox_wrap "$harness" "$it" "$sid" "$jail $srtc" "$drc" "$model"
       cmd=$(gateway_replay "$cmd $argv" "$tail" "$runenv" "$srtc" "$slug" "$viewer" "$run/srt-$sid.json")
