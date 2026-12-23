@@ -44,6 +44,7 @@ impl App {
     /// a project named at launch waited for it to open.
     pub(super) fn read_queue_joins(&mut self) {
         self.open_wanted();
+        self.want_proj_page();
         if self.tab == Tab::Releases {
             self.read_releases();
         }

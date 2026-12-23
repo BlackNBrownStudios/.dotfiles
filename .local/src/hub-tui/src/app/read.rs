@@ -1115,6 +1115,7 @@ impl App {
             self.read_tasks();
         }
         self.open_wanted();
+        self.want_proj_page();
         self.read_sprint_due();
     }
 
@@ -1346,7 +1347,8 @@ impl App {
     }
 
     /// Open the project a `hub tab projects <name>` named, once the cards, the queue that orders
-    /// them and the feed that lists the sprint windows have all answered.
+    /// them and the feed that lists the sprint windows have all answered. The caller asks for the
+    /// project's page (`want_proj_page`): `--once` has read it already.
     pub(super) fn open_wanted(&mut self) {
         if self.projects.is_none() || self.queue.is_none() || self.tasks.is_none() {
             return;
@@ -1364,7 +1366,6 @@ impl App {
             self.read_ladder_due();
             self.read_coverage_due();
             self.read_sprint_due();
-            self.want_proj_page();
         }
     }
 

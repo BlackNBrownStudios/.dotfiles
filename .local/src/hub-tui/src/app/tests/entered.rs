@@ -80,14 +80,13 @@ fn a_sprint_named_at_launch_opens_once_the_cards_the_feed_and_the_queue_are_read
 
 #[test]
 fn a_project_named_at_launch_stays_shut_once_the_reader_has_moved_on() {
-    let key = |c| Msg::Input(Event::Key(KeyEvent::from(c)));
     // The cards are in and the feed and the queue are not: a key, then the late reads.
-    let after = |k: KeyCode| {
+    let after = |k: KeyEvent| {
         let (tx, _rx) = std::sync::mpsc::channel();
         let mut a = with_tx(Tab::Projects, tx);
         a.open_query(Some("garden".into()));
         a.handle(Msg::Projects(Box::new(loaded())));
-        a.handle(key(k));
+        a.handle(Msg::Input(Event::Key(k)));
         let tab = a.tab;
         a.scroll = 7;
         a.handle(Msg::Tasks(Box::new(Ok(crate::tasktab::tests::fixture()))));
@@ -95,8 +94,31 @@ fn a_project_named_at_launch_stays_shut_once_the_reader_has_moved_on() {
         assert_eq!((a.tab, a.scroll), (tab, 7), "{k:?}: the page moved");
         a.tv.project
     };
-    assert_eq!(after(KeyCode::Tab), None, "another tab");
-    assert_eq!(after(KeyCode::Down), None, "a move in the list");
+    assert_eq!(after(KeyCode::Tab.into()), None, "another tab");
+    assert_eq!(after(KeyCode::Down.into()), None, "a move in the list");
+    assert_eq!(after(KeyCode::PageDown.into()), None, "a scroll");
+    let half = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL);
+    assert_eq!(after(half), None, "half a page");
+}
+
+#[test]
+fn a_named_projects_page_is_read_by_the_live_hub_and_not_again_by_once() {
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let mut a = with_tx(Tab::Projects, tx);
+    // `--once` holds every read, the page too, by the time it opens the project.
+    a.projects = Some(loaded());
+    a.tasks = Some(Ok(crate::tasktab::tests::fixture()));
+    a.queue = Some(long_queue(1));
+    a.open_project(Some("garden".into()));
+    assert!(a.pv.open && !a.proj_page_read.busy, "no second page read");
+    // The live hub opens it on the last read to land, and asks for its page then.
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let mut a = with_tx(Tab::Projects, tx);
+    a.open_query(Some("garden".into()));
+    a.handle(Msg::Projects(Box::new(loaded())));
+    a.handle(Msg::Tasks(Box::new(Ok(crate::tasktab::tests::fixture()))));
+    a.handle(Msg::Queue(Box::new(long_queue(1))));
+    assert!(a.pv.open && a.proj_page_read.busy, "its page is asked for");
 }
 
 #[test]

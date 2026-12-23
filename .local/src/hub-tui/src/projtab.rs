@@ -65,7 +65,7 @@ pub struct ProjView {
     /// The rows are open (tasktab), for one project or for every project.
     pub open: bool,
     /// A `hub tab projects <name>` that came before its reads: opened when they arrive, unless a
-    /// tab change or a key on the list came first.
+    /// tab change or a key came first.
     pub want: Option<String>,
     /// The opened project's inner tab (`layout::project_page`), Left/Right switch it.
     pub inner: &'static str,

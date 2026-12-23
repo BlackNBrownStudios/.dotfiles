@@ -546,6 +546,11 @@ impl App {
             self.quit = true;
             return;
         }
+        // The reader is using the page, so a project named at launch no longer opens over it. `r`
+        // only asks for the reads that open is waiting on.
+        if k.code != KeyCode::Char('r') {
+            self.pv.want = None;
+        }
         if self.half_page_key(k) || self.tab_key(k) {
             return;
         }
@@ -616,8 +621,6 @@ impl App {
             return true;
         }
         if self.tab == Tab::Projects && self.projects_key(k) {
-            // The reader is using the list: a project named at launch no longer opens over it.
-            self.pv.want = None;
             self.want_proj_page();
             self.read_deliverables_due();
             self.read_ladder_due();
