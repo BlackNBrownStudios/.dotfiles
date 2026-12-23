@@ -394,7 +394,8 @@ workers_free() {
 host_runs() {
   host_has "${HOST_KIT[$1]:-}" "$(harness_launcher "$2")" || return 1
   [ -z "$DISPATCH_SANDBOX_PROFILE" ] || host_has "${HOST_KIT[$1]:-}" srt || return 1
-  [ "$2" = claude ] || host_has "${HOST_HARN[$1]:-}" "$2"
+  # The harnesses no worker can run have no assignment to read: on this machine's row the launcher in its kit is enough.
+  [ "$2" = claude ] || host_has "${HOST_HARN[$1]:-}" "$2" || { [ "$1" = "$FLEET_HOST" ] && [[ $2 == opencode || $(harness_launcher "$2") == claude-lazer ]]; }
 }
 
 # host_why <name> [units] -> why that machine takes no session of <units> run units (default 1) now, or
@@ -541,8 +542,7 @@ own_checkout_why() {
 }
 
 # own_runs <harness> -- the harness column of this machine's row: host_runs over its own probed kit and harness-ready, as
-# any worker's. A machine the roster does not list has no probed row and no assignment to read, so it runs what the start
-# itself does not refuse (harness_ready_why).
+# any worker's. A machine the roster does not list has no probed row and no assignment to read, so it is not refused here.
 own_runs() { [ -z "${HOST_KIT[$FLEET_HOST]+x}" ] || host_runs "$FLEET_HOST" "$1"; }
 
 # host_takers <item json> [first] -> the rows of the table provisioned for this item, one name a line, in the inventory's

@@ -98,3 +98,25 @@ case "$url" in */repos/o/game/collaborators/fleet-worker/permission) cat "$NOTES
   assert_output --partial 'started queue item unread-al on razer-laptop'
   [ "$(grep -c /permission "$NOTES_FIXTURE/fj.urls")" = 1 ] || fail "grant reads: $(cat "$NOTES_FIXTURE/fj.urls")"
 }
+
+@test "a listed holder still starts a harness no worker can run: the launcher in its kit is enough, with no assignment" {
+  route_ready
+  acct "alt:pace:/home/u/.claude-personal:4 points over its weekly pace"
+  srcs reserve:ok:5
+  stub claude-lazer 'exit 0'
+  agent-queue move fix-menu done --status ok >/dev/null
+  worker '2.0 16 1 50' true '[]' '[]'
+  both_listed '[]' '[]' 'codex'
+  # kit lists claude-lazer only with its key; both_listed's stub stands for this machine's answer after that.
+  CLAUDE_LAZER_KEY="$SANDBOX/reserve.key" run "$REPO_ROOT/.local/bin/fleet-dispatch" kit
+  assert_output --partial claude-lazer
+  CLAUDE_LAZER_KEY="$SANDBOX/no.key" run "$REPO_ROOT/.local/bin/fleet-dispatch" kit
+  refute_output --partial claude-lazer
+  stub fleet-dispatch "case \$1 in kit) echo claude codex srt claude-lazer ;; harness-ready) echo codex ;; *) exec '$REPO_ROOT/.local/bin/fleet-dispatch' \"\$@\" ;; esac"
+  agent-queue add --project game --slug lz-here --agent lazer-reserve --priority urgent "Review the menu" >/dev/null
+  agent-queue set lz-here model=sonnet >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'started queue item lz-here'
+  refute_output --partial 'started queue item lz-here on razer-laptop'
+}
