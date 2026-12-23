@@ -247,6 +247,10 @@ print([s for s in steps if s.get("id") == "jobs"][0]["run"])' "$SRC/../.github/w
   NOTES_BIN="$FIX/bin/notes" run fail_before
   assert_success
   assert_output --partial '"notes says new": fails on base for the bug'
+  # A path from the checkout's root, as tests.yml passes it, is the same notes (ar-11381).
+  NOTES_BIN=bin/notes run fail_before
+  assert_success
+  assert_output --partial '"notes says new": fails on base for the bug'
 }
 
 @test "a NOTES_BIN case that passes on the base says a notes-cli fix needs a Rust test" {
