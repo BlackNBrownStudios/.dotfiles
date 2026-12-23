@@ -8,8 +8,7 @@ agentctl-session-outcomes - nightly, model-free record of what each session did.
   agentctl-session-outcomes langfuse [--all]             push outcomes and judge verdicts to Langfuse as scores
   agentctl-session-outcomes backfill-harness YYYY-MM     give that month's rows with no harness one
   agentctl-session-outcomes rework DIR [--days N] [--until T] [--sample N]   rework over a repo's commits
-  agentctl-session-outcomes lessons [--days N] [--json] [--cached]   did each lesson with a sig change behaviour
-  agentctl-session-outcomes lesson-marks                 one JSON object: the lessons with a sig, and those the dream sweep found again
+  agentctl-session-outcomes lessons [--days N] [--json [--seen]] [--cached]   did each lesson with a sig change behaviour
   agentctl-session-outcomes headless-rows                this machine's opencode, Codex and agy rows (what `run` reads of a worker)
   agentctl-session-outcomes transcript-reads             stdin: {session_id, transcript} lines; this machine's read of each (what `run` reads of the host that wrote it)
 

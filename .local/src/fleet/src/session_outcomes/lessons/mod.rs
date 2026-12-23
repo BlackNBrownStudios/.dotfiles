@@ -6,11 +6,10 @@ pub mod effect;
 mod tests;
 
 use crate::ask::sys::{run, with, Opt};
-use crate::call;
+use crate::clock::day_shape;
 use crate::dispatch::sys::var;
 use crate::ere::Ere;
 use crate::json::{self, Value};
-use crate::outcome_rows::NAME;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -40,39 +39,11 @@ impl Lesson {
             ("since", json::text(&self.since)),
         ])
     }
-
-    fn value(&self) -> Value {
-        let mut v = self.dated();
-        v.put("file", json::text(&self.file));
-        v.put("claim", json::text(&self.claim));
-        v
-    }
 }
 
 /// The corpus; `SO_LESSONS_DIR` names another.
 pub(super) fn dir() -> PathBuf {
     agent_core::store::env_dir("SO_LESSONS_DIR", "lessons")
-}
-
-/// `lesson-marks`: `{sigs: [{sig, since, file, claim}], seen: [{title, seen, last, claim, file}]}`, what
-/// fleet-triage's retro makes the lesson guard rows from. Exit 1 when the lessons cannot be parsed.
-pub fn marks(args: &[String]) -> i32 {
-    if !args.is_empty() {
-        eprintln!("usage: {NAME} lesson-marks");
-        return 2;
-    }
-    let dir = dir();
-    let seen = match seen(&dir) {
-        Ok(rows) => rows,
-        Err(why) => {
-            eprintln!("{NAME} lesson-marks: {why}");
-            return 1;
-        }
-    };
-    let sigs = sigs(&dir).iter().map(Lesson::value).collect();
-    let marks = vec![("sigs", Value::Arr(sigs)), ("seen", Value::Arr(seen))];
-    call::emit(Value::obj(marks).to_json());
-    0
 }
 
 /// Each `*.md` of the corpus with its text, by name; none for no corpus.
@@ -119,9 +90,7 @@ fn marker(line: &str) -> Option<(&str, &str, &str)> {
     line.rmatch_indices("<!-- sig:").find_map(|(at, open)| {
         let (since, rest) = line[at + open.len()..].split_once(' ')?;
         let (sig, _) = rest.split_once(" -->")?;
-        let shape = |b: u8| if b.is_ascii_digit() { b'0' } else { b };
-        let dated = since.bytes().map(shape).eq(*b"0000-00-00");
-        (dated && !sig.is_empty()).then_some((&line[..at], since, sig))
+        (day_shape(since) && !sig.is_empty()).then_some((&line[..at], since, sig))
     })
 }
 

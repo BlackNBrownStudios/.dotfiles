@@ -9,19 +9,20 @@
 //! in `lesson-effect.jsonl` of the outcomes store: transcripts are pruned, so a window cannot be read
 //! again. `run` scans nightly; fleet-bench's KPI `lesson_held_share` reads `lessons --cached --json`.
 
+use super::super::{percent, whole_days};
 use super::{sigs, Lesson};
 use crate::ask::sys::{run, Opt};
 use crate::call;
 use crate::clock;
 use crate::dispatch::sys::var;
 use crate::json::{self, count, Value};
+use crate::jsonl;
 use crate::outcome_rows::{DAY, NAME};
 use crate::outcomes;
 use crate::session_outcomes::env::Env;
 use agent_core::files;
-use std::collections::HashMap;
-use std::io::{BufRead, BufReader};
-use std::path::Path;
+use std::ops::ControlFlow;
+use std::path::{Path, PathBuf};
 
 /// The window the nightly scan caches and `lessons` reads by default.
 const DAYS: i64 = 14; // mechanism: another length starts every lesson's cache over
@@ -34,12 +35,15 @@ const MIN_SESSIONS: f64 = 5.0; // mechanism: what the verdict word thin means; p
 /// The most characters of a claim the table shows.
 const ROW_CHARS: usize = 70; // mechanism: one table cell
 
+/// The most transcripts one jq reads: a window can hold thousands, and a batch's commands are in memory.
+const BATCH: usize = 200; // mechanism: bounds the memory of a scan, never what it counts
+
 /// How many of the transcripts after the sig, one array of commands a line, hold a command it matches.
 /// jq, since the sigs are its regexes.
 const HITS: &str =
     r#"input as $re | [inputs | select(any(.[]; try test($re) catch false))] | length"#;
 
-const USAGE: &str = "lessons [--days N] [--json] [--cached]";
+const USAGE: &str = "lessons [--days N] [--json [--seen]] [--cached]";
 
 /// The two windows of a lesson, `[from, to)`.
 fn windows(day: i64, days: i64) -> [(&'static str, i64, i64); 2] {
@@ -50,9 +54,13 @@ fn windows(day: i64, days: i64) -> [(&'static str, i64, i64); 2] {
     ]
 }
 
+fn cache_file(env: &Env) -> PathBuf {
+    env.out.join("lesson-effect.jsonl")
+}
+
 /// The cached windows of `days` days. A torn line is no window, so its scan runs again.
 fn cached(env: &Env, days: i64) -> Vec<Value> {
-    let text = std::fs::read(env.out.join("lesson-effect.jsonl")).unwrap_or_default();
+    let text = std::fs::read(cache_file(env)).unwrap_or_default();
     let rows = String::from_utf8_lossy(&text);
     let of = |r: &Value| r.at("days").as_f64() == Some(days as f64);
     rows.lines().filter_map(json::parse).filter(of).collect()
@@ -99,7 +107,7 @@ fn scan(env: &Env, lessons: &[Lesson], days: i64) -> Result<usize, String> {
             ("hits", count(hits)),
             ("at", Value::Num(env.now as f64)),
         ]);
-        let file = env.out.join("lesson-effect.jsonl");
+        let file = cache_file(env);
         std::fs::create_dir_all(&env.out)
             .and_then(|()| files::append(&file, &format!("{}\n", row.to_json())))
             .map_err(|e| format!("append to {} failed: {e}", file.display()))?;
@@ -109,24 +117,10 @@ fn scan(env: &Env, lessons: &[Lesson], days: i64) -> Result<usize, String> {
 
 /// The registry's newest row of each session.
 fn registry(env: &Env) -> Result<Vec<Value>, String> {
-    let mut newest = HashMap::<String, Value>::new();
-    let files = outcomes::files(&env.sessions)?;
-    for f in files.iter().filter(|f| f.ends_with("sessions.jsonl")) {
-        for row in json::slurp(&outcomes::read(f)?, &f.display().to_string())? {
-            let Some(updated) = row.at("updated").as_f64() else {
-                continue;
-            };
-            if !row.at("session_id").truthy() {
-                continue;
-            }
-            let kept = newest.entry(row.at("session_id").text());
-            let kept = kept.or_insert_with(|| row.clone());
-            if updated >= kept.at("updated").f() {
-                *kept = row;
-            }
-        }
-    }
-    Ok(newest.into_values().collect())
+    let mut files = outcomes::files(&env.sessions)?;
+    files.retain(|f| f.ends_with("sessions.jsonl"));
+    let rows = outcomes::newest(&files, None)?;
+    Ok(rows.values().filter_map(|t| json::parse(t)).collect())
 }
 
 /// The project's sessions that stopped in the window with a transcript on disk, and how many of them ran
@@ -144,14 +138,16 @@ fn measure(
     let paths = registry.iter().filter(inside);
     let paths = paths.filter_map(|r| r.at("transcript").as_str().map(Path::new));
     let paths: Vec<&Path> = paths.filter(|p| p.is_file()).collect();
-    if paths.is_empty() {
-        return Ok((0, 0));
-    }
-    let mut input = json::text(&lesson.sig).to_json();
-    for path in &paths {
-        let ran = commands(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let hits = paths.chunks(BATCH).map(|batch| matched(&lesson.sig, batch));
+    Ok((paths.len(), hits.sum::<Result<usize, String>>()?))
+}
+
+/// How many of the transcripts ran a command the sig matches.
+fn matched(sig: &str, transcripts: &[&Path]) -> Result<usize, String> {
+    let mut input = json::text(sig).to_json();
+    for path in transcripts {
         input.push('\n');
-        input.push_str(&Value::Arr(ran).to_json());
+        input.push_str(&Value::Arr(commands(path)?).to_json());
     }
     let opt = Opt {
         stdin: Some(&input),
@@ -159,41 +155,37 @@ fn measure(
     };
     let got = run(&["jq", "-n", HITS], &opt);
     match got.out.trim().parse() {
-        Ok(hits) if got.ok() => Ok((paths.len(), hits)),
-        _ => Err(format!("sig {} unread (jq exit {})", lesson.sig, got.code)),
+        Ok(hits) if got.ok() => Ok(hits),
+        _ => Err(format!("sig {sig} unread (jq exit {})", got.code)),
     }
 }
 
 /// Each Bash command a transcript ran.
-fn commands(transcript: &Path) -> std::io::Result<Vec<Value>> {
-    let mut file = BufReader::new(std::fs::File::open(transcript)?);
-    let (mut out, mut line) = (Vec::new(), Vec::new());
-    while file.read_until(b'\n', &mut line)? > 0 {
-        let text = String::from_utf8_lossy(&line);
+fn commands(transcript: &Path) -> Result<Vec<Value>, String> {
+    let mut out = Vec::new();
+    jsonl::lines(transcript, |line| {
         // a tool result can be megabytes; only a line that names the tool is worth a parse
-        let record = text.contains("\"Bash\"").then(|| json::parse(&text));
+        let record = line.contains("\"Bash\"").then(|| json::parse(line));
         if let Some(r) = record.flatten().filter(|r| r.str_at("type") == "assistant") {
             let bash = |b: &&Value| b.str_at("type") == "tool_use" && b.str_at("name") == "Bash";
-            let blocks = r.at("message").at("content").items();
-            out.extend(
-                blocks
-                    .iter()
-                    .filter(bash)
-                    .map(|b| b.at("input").at("command").clone()),
-            );
+            let blocks = r.at("message").at("content").items().iter().filter(bash);
+            out.extend(blocks.map(|b| b.at("input").at("command").clone()));
         }
-        line.clear();
-    }
+        ControlFlow::Continue(())
+    })?;
     Ok(out)
 }
 
-/// `lessons`: the windows' counts and a verdict per lesson, after a scan unless `--cached`.
+/// `lessons`: the windows' counts and a verdict per lesson, after a scan unless `--cached`. `--seen` adds
+/// to the JSON `seen`, the lessons the dream sweep found again (`[{title, seen, last, claim, file}]`): with the
+/// sigs, what fleet-triage's retro makes the lesson guard rows from.
 pub fn verb(args: &[String]) -> i32 {
-    let (mut days, mut as_json, mut only_cached) = (DAYS, false, false);
+    let (mut days, mut as_json, mut with_seen, mut only_cached) = (DAYS, false, false, false);
     let mut rest = args.iter();
     while let Some(a) = rest.next() {
         match a.as_str() {
             "--json" => as_json = true,
+            "--seen" => with_seen = true,
             "--cached" => only_cached = true,
             "--days" => match rest.next().and_then(|n| whole_days(n)) {
                 Some(n) => days = n,
@@ -202,7 +194,10 @@ pub fn verb(args: &[String]) -> i32 {
             _ => return usage(),
         }
     }
-    match report(days, as_json, only_cached) {
+    if with_seen && !as_json {
+        return usage();
+    }
+    match report(days, as_json, with_seen, only_cached) {
         Ok(text) => {
             call::emit(text);
             0
@@ -219,13 +214,7 @@ fn usage() -> i32 {
     2
 }
 
-/// A day count of one or more, no sign or leading zero.
-pub(in crate::session_outcomes) fn whole_days(text: &str) -> Option<i64> {
-    let plain = !text.starts_with(['0', '+', '-']);
-    text.parse().ok().filter(|_| plain)
-}
-
-fn report(days: i64, as_json: bool, only_cached: bool) -> Result<String, String> {
+fn report(days: i64, as_json: bool, with_seen: bool, only_cached: bool) -> Result<String, String> {
     let env = Env::load()?;
     let dir = super::dir();
     let lessons = sigs(&dir);
@@ -243,7 +232,13 @@ fn report(days: i64, as_json: bool, only_cached: bool) -> Result<String, String>
     let dream: Vec<&str> = lines.filter(|l| l.contains("dream sweep")).collect();
     let with_sig = dream.iter().filter(|l| l.contains("<!-- sig:")).count();
     Ok(match as_json {
-        true => document(&rows, days, dream.len(), with_sig).to_json(),
+        true => {
+            let mut out = document(&rows, days, dream.len(), with_sig);
+            if with_seen {
+                out.put("seen", Value::Arr(super::seen(&dir)?));
+            }
+            out.to_json()
+        }
         false => table(&rows, days, dream.len(), with_sig),
     })
 }
@@ -292,14 +287,6 @@ impl Side {
     fn cell(&self) -> String {
         let pct = percent(self.hits, self.sessions);
         format!("{}/{} {pct}", self.hits, self.sessions)
-    }
-}
-
-/// `a` of `b` as a percentage with one decimal, `-` of none.
-pub(in crate::session_outcomes) fn percent(a: f64, b: f64) -> String {
-    match b == 0.0 {
-        true => "-".to_string(),
-        false => format!("{}%", (a / b * 1000.0).round() / 10.0),
     }
 }
 

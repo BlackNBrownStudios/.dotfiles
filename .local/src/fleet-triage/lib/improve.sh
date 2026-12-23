@@ -231,16 +231,15 @@ cmd_improve() {
 # sweep found again in BENCH_GUARD_SEEN or more sweeps (its seen marker, keyed by its file and title; a
 # lesson with a sig is measured by its sig alone, so one lesson never has two rows):
 # a lesson the fleet keeps relearning wants a hook, test or lint, and the lesson goes once that lands.
-# Both kinds come from BENCH_LESSON_MARKS_CMD, which exits non-zero when the lessons cannot be parsed.
+# Both kinds come from BENCH_LESSONS_CMD --seen, which exits non-zero when the lessons cannot be parsed.
 # The text up to its first ", " is the row's title, the rest its detail line (upsert_split), so a
 # ", " in the claim is written "; " to keep the claim and its count in the title.
 retro_guard_rows() {
-  local marks sigs seen sig claim since file n h key title last
-  marks=$($BENCH_LESSON_MARKS_CMD) || return 1
-  sigs=$(jq -ce .sigs <<<"$marks") && seen=$(jq -ce .seen <<<"$marks") || return 1
+  local doc sig claim since file n h key title last
+  doc=$($BENCH_LESSONS_CMD --seen) && jq -e '.lessons and .seen' <<<"$doc" >/dev/null || return 1
   # bounded: a numeric setting
-  jq -r --argjson min "$BENCH_GUARD_SEEN" --slurpfile sigs <(printf '%s\n' "$sigs") '.[] | select(.seen >= $min)
-    | select(.claim as $c | all($sigs[0][]; .claim != $c)) | [.title, .claim, .file, .last, .seen] | @tsv' <<<"$seen" |
+  jq -r --argjson min "$BENCH_GUARD_SEEN" '.lessons as $sigs | .seen[] | select(.seen >= $min)
+    | select(.claim as $c | all($sigs[]; .claim != $c)) | [.title, .claim, .file, .last, .seen] | @tsv' <<<"$doc" |
   while IFS=$'\t' read -r title claim file last n; do
     h=$(printf '%s %s' "$file" "$title" | sha1sum | cut -c1-8)
     key="check(lesson): guard $h:"
@@ -249,8 +248,8 @@ retro_guard_rows() {
   done
   # bounded: a numeric setting
   jq -r --argjson min "$BENCH_GUARD_RECUR" --slurpfile o <(outcomes_newest) '
-    .[] as $s | ([$o[] | select(((.lesson_hits // {})[$s.sig] // 0) > 0)] | length) as $n
-    | select($n >= $min) | [$s.sig, $s.claim, $s.since, $s.file, $n] | @tsv' <<<"$sigs" |
+    .lessons[] as $s | ([$o[] | select(((.lesson_hits // {})[$s.sig] // 0) > 0)] | length) as $n
+    | select($n >= $min) | [$s.sig, $s.claim, $s.since, "\($s.project).md", $n] | @tsv' <<<"$doc" |
   while IFS=$'\t' read -r sig claim since file n; do
     h=$(printf '%s' "$sig" | sha1sum | cut -c1-8)
     key="check(lesson): guard $h:"

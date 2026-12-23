@@ -3,14 +3,14 @@
 //! are the base. The review's figure (54 of 195 on dotfiles, 60 days to 2026-11-06T21:38:18Z) reproduces
 //! with `rework ~/.dotfiles --until 2026-11-06T21:38:18Z`.
 
-use super::{commits, read, Commit, CANDIDATE_DAYS, FIX};
+use super::{commits, is_fix, read, Commit, CANDIDATE_DAYS, FIX};
 use crate::call;
 use crate::clock;
 use crate::ere::Ere;
-use crate::json::Value;
+use crate::json::{head, Value};
 use crate::outcome_rows::{DAY, NAME};
 use crate::session_outcomes::env::Env;
-use crate::session_outcomes::lessons::effect::{percent, whole_days};
+use crate::session_outcomes::{percent, whole_days};
 use agent_core::merge_proof::{env_branch, env_remote, merge_proof_branch};
 use std::hash::{BuildHasher, RandomState};
 
@@ -99,8 +99,7 @@ fn report(asked: &Asked, until: i64, verify_days: i64) -> Result<String, String>
 /// The commits that are no fix.
 fn changes(all: &[Commit]) -> impl Iterator<Item = &Commit> {
     let fix = Ere::new(FIX);
-    all.iter()
-        .filter(move |c| !fix.is_match(&c.subject.to_lowercase()))
+    all.iter().filter(move |c| !is_fix(&fix, &c.subject))
 }
 
 /// The candidate and the verified line. A commit is old enough by the newest commit's time.
@@ -125,16 +124,15 @@ fn counts(all: &[Commit], index: &Value, verify_days: i64) -> [String; 2] {
 
 /// Up to `n` verified pairs at random, the change and the fix that names it.
 fn sample(all: &[Commit], index: &Value, n: usize) -> Vec<String> {
-    let short = |sha: &str| sha.chars().take(10).collect::<String>();
     let mut pairs = Vec::new();
     for c in changes(all) {
         let fixes = index.at(&c.sha).items().iter();
         for f in fixes.filter(|f| f.at("named").truthy()) {
             pairs.push(format!(
                 "  - {} {} <- {} {} ({}d)",
-                short(&c.sha),
+                head(&c.sha, 10),
                 c.subject,
-                short(f.str_at("fix")),
+                head(f.str_at("fix"), 10),
                 f.str_at("subject"),
                 f.at("days").f()
             ));

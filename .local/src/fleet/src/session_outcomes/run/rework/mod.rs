@@ -33,6 +33,11 @@ struct Fix {
     intros: BTreeSet<String>,
 }
 
+/// Whether the subject is a fix commit's; `fix` is [`FIX`] compiled.
+fn is_fix(fix: &Ere, subject: &str) -> bool {
+    fix.is_match(&subject.to_lowercase())
+}
+
 struct Commit {
     sha: String,
     at: i64,
@@ -120,7 +125,7 @@ fn fixes(dir: &str, at: &str, (since, until): (i64, i64)) -> Option<Vec<Fix>> {
         let mut cells = record.splitn(4, '\x1f');
         let (sha, at) = (cells.next()?, cells.next()?.parse().ok()?);
         let (subject, msg) = (cells.next()?, cells.next()?);
-        if !fix.is_match(&subject.to_lowercase()) {
+        if !is_fix(&fix, subject) {
             return None;
         }
         let intros = intros(dir, sha, &skip);

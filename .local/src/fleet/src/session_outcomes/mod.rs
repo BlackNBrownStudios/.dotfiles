@@ -3,9 +3,9 @@
 //! and sends what follows from them, `langfuse` makes the one push by hand, and `worst`, `ran`, `ended`
 //! and `card` read the store ([`outcome_rows`], a module of its own so a caller of one read does not
 //! reach dispatch). `headless-rows` and `transcript-reads` are verbs too: one fleet host runs them on
-//! another. `lessons` says whether each lesson changed behaviour and `lesson-marks` what the corpus says
-//! of itself, `rework` counts a repo's own commits as `run` counts a merged PR, and `backfill-harness`
-//! gives a month's rows with no harness one. `usage.txt` is the `--help` text.
+//! another. `lessons` says whether each lesson changed behaviour, `rework` counts a repo's own commits
+//! as `run` counts a merged PR, and `backfill-harness` gives a month's rows with no harness one.
+//! `usage.txt` is the `--help` text.
 //!
 //! Environment, for tests and other hosts: SO_SESSIONS SO_OUT SO_NOW SO_FINAL_DAYS SO_REWORK_VERIFY_DAYS
 //! SO_PROJECT_MAP SO_HARNESSES SO_ROADMAP SO_TRANSCRIPT_ROOTS SO_QUEUE SO_BENCH SO_CURL
@@ -60,7 +60,6 @@ const VERBS: &[(&str, Verb)] = &[
     ("run", run::verb),
     ("langfuse", push::langfuse::verb),
     ("lessons", lessons::effect::verb),
-    ("lesson-marks", lessons::marks),
     ("rework", run::rework::repo::verb),
     ("backfill-harness", backfill::verb),
     ("headless-rows", headless::verb),
@@ -71,7 +70,7 @@ const VERBS: &[(&str, Verb)] = &[
     ("card", |a| outcome_rows::verb("card", a)),
 ];
 
-const HELP: &str = include_str!("usage.txt");
+const OUTCOMES_USAGE: &str = include_str!("usage.txt");
 
 /// `agentctl-session-outcomes <args>`; a bare call is `run`.
 pub fn cli(args: &[String]) -> i32 {
@@ -80,13 +79,13 @@ pub fn cli(args: &[String]) -> i32 {
         None => ("run", args),
     };
     if matches!(verb, "-h" | "--help") {
-        print!("{HELP}");
+        print!("{OUTCOMES_USAGE}");
         return 0;
     }
     match VERBS.iter().find(|(name, _)| *name == verb) {
         Some((_, run)) => run(rest),
         None => {
-            eprint!("{HELP}");
+            eprint!("{OUTCOMES_USAGE}");
             2
         }
     }
@@ -144,6 +143,20 @@ fn pr(repo: &str, number: f64) -> Value {
         ("repo", Value::Str(repo.to_string())),
         ("number", Value::Num(number)),
     ])
+}
+
+/// A day count of one or more, no sign or leading zero.
+fn whole_days(text: &str) -> Option<i64> {
+    let plain = !text.starts_with(['0', '+', '-']);
+    text.parse().ok().filter(|_| plain)
+}
+
+/// `a` of `b` as a percentage with one decimal, `-` of none.
+fn percent(a: f64, b: f64) -> String {
+    match b == 0.0 {
+        true => "-".to_string(),
+        false => format!("{}%", (a / b * 1000.0).round() / 10.0),
+    }
 }
 
 /// The words of a space-separated field.

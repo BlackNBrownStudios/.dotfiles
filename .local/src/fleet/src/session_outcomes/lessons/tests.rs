@@ -1,9 +1,15 @@
 use super::*;
 use crate::test_util::{write, Scratch};
 
-/// Each lesson as `lesson-marks` prints it, one a line.
+/// Each lesson as an object, one a line.
 fn lines(dir: &Path) -> Vec<String> {
-    sigs(dir).iter().map(|l| l.value().to_json()).collect()
+    let line = |l: &Lesson| {
+        let mut v = l.dated();
+        v.put("file", json::text(&l.file));
+        v.put("claim", json::text(&l.claim));
+        v.to_json()
+    };
+    sigs(dir).iter().map(line).collect()
 }
 
 #[test]

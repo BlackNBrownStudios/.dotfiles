@@ -923,7 +923,7 @@ STUB
   [ -z "$(mark)" ]
 }
 
-@test "lesson-marks: the sigs, and the highest seen marker of each lesson as the lessons CLI parses them; no corpus is empty, a failed parse fails" {
+@test "lessons --json --seen: the sigs, and the highest seen marker of each lesson as the lessons CLI parses them; no corpus is empty, a failed parse fails" {
   export SO_LESSONS_DIR="$SANDBOX/lessons" SO_LESSONS_CMD="$REPO_ROOT/.local/bin/lessons"
   mkdir -p "$SO_LESSONS_DIR"
   cat > "$SO_LESSONS_DIR/a.md" <<'EOF'
@@ -945,17 +945,22 @@ Text.
 EOF
   printf -- '- 2026-10-01: **No marker.** x <!-- sig:2026-10-01 bare -->\n' > "$SO_LESSONS_DIR/b.md"
   printf -- '# Lessons\n\n<!-- seen:5 2026-11-05 -->\n' > "$SO_LESSONS_DIR/c.md"
-  "$SUBJECT" lesson-marks > "$SANDBOX/marks"
-  run jq -c '.sigs[], (.seen | sort_by(.seen)[])' "$SANDBOX/marks"
+  "$SUBJECT" lessons --cached --json --seen > "$SANDBOX/lessons.json"
+  run jq -c '(.lessons[] | {sig, since, project, claim}), (.seen | sort_by(.seen)[])' "$SANDBOX/lessons.json"
   assert_output - <<'EOF'
-{"sig":"bare","since":"2026-10-01","file":"b.md","claim":"No marker."}
+{"sig":"bare","since":"2026-10-01","project":"b","claim":"No marker."}
 {"title":"A titled lesson","seen":1,"last":"2026-11-02","claim":"A titled lesson","file":"a.md"}
 {"title":"**Marker on the title line.** why","seen":2,"last":"2026-11-03","claim":"Marker on the title line.","file":"a.md"}
 {"title":"**Never killall node.** It took the dev server down.","seen":3,"last":"2026-11-07","claim":"Never killall node.","file":"a.md"}
 EOF
-  SO_LESSONS_CMD=false run "$SUBJECT" lesson-marks
+  SO_LESSONS_CMD=false run "$SUBJECT" lessons --cached --json --seen
   assert_failure 1
-  SO_LESSONS_DIR="$SANDBOX/none" run "$SUBJECT" lesson-marks
-  assert_success
-  assert_output '{"sigs":[],"seen":[]}'
+  SO_LESSONS_CMD=false "$SUBJECT" lessons --cached --json > "$SANDBOX/lessons.json"
+  run jq -c 'has("seen")' "$SANDBOX/lessons.json"
+  assert_output false
+  run "$SUBJECT" lessons --cached --seen
+  assert_failure 2
+  SO_LESSONS_DIR="$SANDBOX/none" "$SUBJECT" lessons --cached --json --seen > "$SANDBOX/lessons.json"
+  run jq -c '[.lessons, .seen]' "$SANDBOX/lessons.json"
+  assert_output '[[],[]]'
 }
