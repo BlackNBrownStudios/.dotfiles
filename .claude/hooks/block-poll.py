@@ -38,7 +38,7 @@ KEYWORD = re.compile(SEP + r"(until|while|for)\s")
 LOOP = re.compile(r"(until|while|for)\s+(.*?)" + SEP + r"do" + END + r"(.*)" + SEP + r"done" + END, re.S)
 SLEEP = re.compile(SEP + r"sleep" + END)
 BREAK = re.compile(SEP + r"(break|exit)" + END)
-SHELL_C = re.compile(SEP + r"(?:ba|z|da|k)?sh(?:\s+-\S+)*\s+-[a-z]*c\s*$")
+SHELL_C = re.compile(SEP + r"(?:[^\s;&|(){}]*/)?(?:ba|z|da|k)?sh(?:\s+-[a-z]*o\s+\w+|\s+-\S+)*\s+-[a-z]*c\s*$")
 TASK_OUTPUT = re.compile(r"""([^\s'"]*/tasks/([\w.-]+)\.output)""")
 WRAPPER = re.compile(SEP + r"(?:eval|ssh|watch|xargs|su|parallel|pkexec)(?:\s[^;&|(\n]*)?$")
 # a pgrep or pidwait on the full command line (-f, --full), unless -x/--exact pins it to one whole line
@@ -126,7 +126,7 @@ def strip_heredocs(cmd):
 PLAIN_WORD = re.compile(r"[A-Za-z0-9_.,:@%+=-]+")
 
 
-def code_texts(cmd, guard=False, keep_words=False):
+def code_texts(cmd, guard=False, keep_words=False, inline=False):
     """The command with quoted text blanked, plus each `-c '<payload>'`, recursively.
 
     guard=True is for a guard that must not miss a search: the quoted string after eval, ssh,
@@ -136,6 +136,9 @@ def code_texts(cmd, guard=False, keep_words=False):
     keep_words=True also leaves a quoted string that is one plain word as that bare word, which
     is what the shell passes (a quoted kill target is the bare one); a row sees it. A string with
     a space, `/`, `$`, a backtick or a backslash stays blanked.
+
+    inline=True leaves each payload's own parse where it stood, between \\x02 and \\x03, so one
+    regex can read the command around a payload together with it.
     """
     texts, out, i, n = [], [], 0, len(cmd)
     while i < n:
@@ -159,8 +162,9 @@ def code_texts(cmd, guard=False, keep_words=False):
                 continue
             prefix = "".join(out)
             if SHELL_C.search(prefix) or (guard and WRAPPER.search(prefix)):
-                texts.extend(code_texts("".join(body), guard, keep_words))
-                out.append(" Q ")
+                inner = code_texts("".join(body), guard, keep_words, inline)
+                texts.extend(inner)
+                out.append(f" \x02{inner[0]}\x03 " if inline else " Q ")
             elif keep_words and PLAIN_WORD.fullmatch(cmd[i + 1 : j]):
                 out.append(cmd[i + 1 : j])
             else:

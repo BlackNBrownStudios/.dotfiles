@@ -62,6 +62,16 @@ STATS_KINDS = DEFAULT_KINDS + USE_KINDS + HAND_KINDS
 DENIED = "PreToolUse:Bash hook error:"
 
 
+def pickaxe(match):
+    """The git log flags that find a row's match in its SKILL.md. A block scalar's lines are indented
+    in the file and not in the parsed match, so those are matched with any space between them."""
+    lines = [line.strip() for line in match.splitlines() if line.strip()]
+    if len(lines) < 2:
+        return ["-S", match]
+    literal = (re.sub(r"[][\\.^$*+?(){}|]", r"\\\g<0>", line) for line in lines)
+    return ["--pickaxe-regex", "-S", "[[:space:]]+".join(literal)]
+
+
 def row_since(mod, rule):
     """When a replaces row's match took its current form, in UTC: the last commit that changed how
     often its SKILL.md holds that text. A call made before then was judged by a row that did not
@@ -69,13 +79,13 @@ def row_since(mod, rule):
     f = (mod.skills_dir() / rule["skill"] / "SKILL.md").resolve()
     try:
         out = subprocess.run(["git", "-C", str(f.parent), "log", "-1", "--format=%cd",
-                              "--date=format-local:%Y-%m-%dT%H:%M:%S", "-S", rule["match"], "--", f.name],
+                              "--date=format-local:%Y-%m-%dT%H:%M:%S", *pickaxe(rule["match"]), "--", f.name],
                              capture_output=True, text=True, timeout=30, env={**os.environ, "TZ": "UTC"})
     except (subprocess.TimeoutExpired, OSError):
         return ""
     since = out.stdout.strip() if out.returncode == 0 else ""
     if out.returncode == 0 and not since:
-        # In git, yet no commit holds the text (a multi-line or escaped match): say so, never silently.
+        # In git, yet no commit holds the text (an escaped match): say so, never silently.
         print(f"claude-recall stats: no commit in {f} holds row {rule['id']}'s match, so every call counts",
               file=sys.stderr)
     return since

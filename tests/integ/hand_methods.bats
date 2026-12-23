@@ -411,3 +411,47 @@ EOS
   run run_guard 'let x=1; -executeMethod ' /tmp
   allowed
 }
+
+@test "a row with inline: true reads a shell payload together with the command that runs it" {
+  cat >"$CLAUDE_SKILLS/fixture/SKILL.md" <<'EOS'
+---
+name: fixture
+description: test fixture
+metadata:
+  replaces:
+    - match: 'box-run\s[^;&|\n]*?(?:sh -c\s+\x02(?:[^\x03]*[;&|(\x02])?\s*)?crunch\b'
+      inline: true
+      use: x
+    - match: 'plain-run\s[^;&|\n]*sh -c [^;&|\n]*crunch'
+      use: x
+    - match: 'old-run'
+      inline: yes please
+      use: x
+---
+body
+EOS
+  run run_guard 'box-run crunch'
+  denied
+  run run_guard "box-run sh -c 'cd /x && crunch y'"
+  denied
+  run run_guard "bash -c \"box-run sh -c 'crunch y'\""
+  denied
+  run run_guard "box-run /bin/sh -c 'crunch y'"
+  denied
+  run run_guard "bash -euo pipefail -c 'box-run crunch'"
+  denied
+  # the payload ends at its quote: the same word after it, in another command, is not in the box
+  run run_guard "box-run sh -c 'ls' | crunch"
+  allowed
+  run run_guard "box-run sh -c 'ls'; sh -c 'crunch'"
+  allowed
+  run run_guard "box-run sh -c 'echo crunched'"
+  allowed
+  # a row without the key still reads each payload only on its own
+  run run_guard "plain-run sh -c 'crunch y'"
+  allowed
+  run run_guard 'old-run now'
+  allowed
+  run python3 "$GUARD" --check "$CLAUDE_SKILLS/fixture/SKILL.md"
+  assert_output --partial 'replaces inline must be true, or left out'
+}
