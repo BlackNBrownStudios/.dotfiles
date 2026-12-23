@@ -564,7 +564,7 @@ fn mirror_in(map: &Value, repo: &str) -> Option<String> {
 }
 
 /// mirror-of: the project map SO_PROJECT_MAP names, else the stowed one.
-fn mirror_of(repo: &str) -> Option<String> {
+pub(super) fn mirror_of(repo: &str) -> Option<String> {
     let path = std::env::var("SO_PROJECT_MAP")
         .ok()
         .filter(|p| !p.is_empty())

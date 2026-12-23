@@ -25,6 +25,8 @@ struct Step {
     label: &'static str,
     slug: String,
     tags: String,
+    /// "" for a deploy step's own.
+    title: String,
     step: String,
     body: String,
     /// `deploy-step <slug>` when the step is one command, which the runner runs with no session.
@@ -208,8 +210,17 @@ impl Land {
             }
             let tags = format!("needs:cluster{}", crate::land::gate::ctx::opt(" ", &at));
             let slug = deploy_slug(pr, &key, self.c.repo_named());
-            self.add_step(&project, Step { label: "deploy", slug, tags, step, body, job });
+            self.add_step(&project, Step { label: "deploy", slug, tags, title: String::new(), step, body, job });
         }
+    }
+
+    /// `--outage` merged past the gate, so the workflow it went past runs once GitHub is back.
+    pub(super) fn outage_record(&self) {
+        let mut said = self.outage_steps(&self.oid).into_iter();
+        let mut next = || said.next().unwrap_or_default();
+        let (slug, tags, step, title) = (next(), next(), next(), next());
+        let body = said.collect::<Vec<_>>().join("\n");
+        self.add_step(&self.c.of("project"), Step { label: "outage", slug, tags, title, step, body, job: false });
     }
 
     /// AFTER_MERGE_FILE on the base: each step whose paths the merged PR changed is added as an item on the repo's
@@ -230,7 +241,7 @@ impl Land {
         if text.is_empty() {
             return;
         }
-        let files = match self.c.files() {
+        let files = match self.c.files_kept() {
             Ok(f) => f,
             Err(e) => return eprintln!("after-merge: no step added, {} could not list #{pr}'s files ({}); re-run agent-land {pr}", self.api(), lastline(&e)),
         };
@@ -315,7 +326,7 @@ impl Land {
         body += &format!("\nRun it at the base's tip when you start, so it carries every merge since, and prove what it changed.\nIf it carries a cause: tag (a red handed to it), close it ok only after `agent-queue set {slug} proves_at=<UTC the red's probe next reads the hosts>`, or triage queues a retry first (ar-8336).");
         let plain = !role.is_empty() && role.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b));
         let job = if cmd.is_empty() { role.is_empty() && body::is_cmd(step) } else { plain && body::is_cmd(cmd) };
-        self.add_step(project, Step { label: "after-merge", slug, tags: "needs:cluster".into(), step: step.into(), body, job });
+        self.add_step(project, Step { label: "after-merge", slug, tags: "needs:cluster".into(), title: String::new(), step: step.into(), body, job });
     }
 
     /// Add S at high priority from the landed item, and say what became of it. Its title's kind is check, whose exit is
@@ -324,8 +335,10 @@ impl Land {
     /// runner (this host's stowed confs lag a runner conf that just merged) goes in again as a session, which runs any
     /// step: #6480 landed on hp-victus 13 minutes after deploy-step.conf merged and its step was lost (ar-10744).
     fn add_step(&self, project: &str, s: Step) {
-        let Step { label, slug, tags, step, body, mut job } = s;
-        let title = format!("check(deploy): {step} (left by {})", self.c.pr_ref);
+        let Step { label, slug, tags, mut title, step, body, mut job } = s;
+        if title.is_empty() {
+            title = format!("check(deploy): {step} (left by {})", self.c.pr_ref);
+        }
         let (from, run) = (format!("item:{}", self.c.item), format!("deploy-step {slug}"));
         let text = format!("{title}\n\n{body}");
         let mut why = String::new();

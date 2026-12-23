@@ -464,7 +464,7 @@ impl Land {
         if self.c.nwo().is_none() {
             return format!(", not credited (no repo on #{})", self.c.pr);
         }
-        let files = match self.c.files() {
+        let files = match self.c.files_kept() {
             Ok(f) => f,
             Err(e) => return format!(", not credited ({} api: {})", self.api(), lastline(&e)),
         };

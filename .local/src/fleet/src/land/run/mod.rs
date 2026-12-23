@@ -6,14 +6,19 @@ mod after;
 mod args;
 mod base;
 mod checks;
+mod dry;
+mod finish;
 mod handoff;
 mod head;
 mod item;
+mod main;
 mod outage;
 mod place;
 mod record;
 mod runs;
 mod submodules;
+
+pub use main::main;
 
 use std::collections::HashMap;
 use std::process::Command;
@@ -147,6 +152,8 @@ struct Land {
     turn_spent: bool,
     outage: outage::Outage,
     handoff_off: bool,
+    /// The PR is proven the item's, so an unmerged end takes its auto-merge off.
+    armed: bool,
     /// The checkout agent-land cut a worktree from, and its own clone: the landing sits in one it made.
     cut_from: String,
     clone_dir: String,
@@ -165,6 +172,7 @@ struct Land {
     implied: String,
     /// The PR's state as the forge last read it.
     state: String,
+    url: String,
     /// The merge commit, once the forge names it.
     oid: String,
     /// The `open_pr:` this landing's own replaced.
@@ -341,5 +349,17 @@ impl Land {
             self.nap(self.k.queue_poll);
             left = deadline.saturating_sub(self.secs());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A landing of PR 42 before its first step.
+    pub fn landing() -> Land {
+        let a = args::Args { pr: "42".into(), ..args::Args::default() };
+        let c = Ctx { pr: a.pr.clone(), remote: "origin".into(), base: "main".into(), ..Ctx::default() };
+        Land::of(c, Knobs::new(), &a, vec![a.pr.clone()])
     }
 }

@@ -1,6 +1,8 @@
-//! `agent-land store <op> ...`: the reads the bash entry calls (its `land_store`) until the steps
-//! that call them are ported. Not a user verb. Exit 1 is the replaced bash function's own "no"
-//! or "no answer"; EX_USAGE is a call the op does not know.
+//! agent-land's command line: `store <op> ...`, else a landing (`run`).
+//!
+//! An op is one read or write of the forge. A landing calls it in its own process (`gate::ctx`), a fleet worker
+//! runs `store outage-worker` over ssh, and a test puts a stub in its place. Not a user verb. Exit 1 is an op's own
+//! "no" or "no answer"; EX_USAGE is a call the op does not know.
 //! - `net-error`: exit 0 when the API error on stdin ends on a network error, else 1.
 //! - `push-why`: the line saying why the `git push` whose output is on stdin was refused (stdin,
 //!   since a push's output can pass the per-argument limit).
@@ -20,13 +22,10 @@
 //!   `checks`, whose doc lists each.
 //! - agent-land `--outage`, its gate, worker run and record (outage-*): `outage`, whose doc lists each.
 //! - The PR body reads of the steps after the merge (body-*, step-is-cmd): `body`, whose doc lists each.
-//! - The landing's gates (gate-*), each over the landing the entry's `gate_op` hands it: `gate`, whose doc
-//!   lists each.
 //! - The human's yes on a protected file (protected-gate): `protected`.
 
 use super::body;
 use super::checks;
-use super::gate;
 use super::outage;
 use super::plumb::{self, Forge};
 use super::pr;
@@ -81,7 +80,6 @@ const FAMILIES: &[Family] = &[
     (&checks::OPS, checks::dispatch),
     (&body::OPS, body::dispatch),
     (&outage::OPS, outage::dispatch),
-    (&gate::OPS, gate::dispatch),
 ];
 
 fn head_worktree(c: &Call) -> Result<i32, String> {
@@ -149,6 +147,14 @@ fn iso_epoch(c: &Call) -> Result<i32, String> {
 
 /// The flags that take no value.
 const SWITCHES: &[&str] = &["--queue", "--cross", "--admin"];
+
+/// `agent-land <args>`.
+pub fn main(args: &[String]) -> i32 {
+    match args.split_first() {
+        Some((op, rest)) if op == "store" => run(rest),
+        _ => super::run::main(args),
+    }
+}
 
 pub fn run(args: &[String]) -> i32 {
     front("agent-land", args, SWITCHES, dispatch)

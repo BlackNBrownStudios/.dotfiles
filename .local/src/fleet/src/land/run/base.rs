@@ -10,7 +10,7 @@ use crate::land::plumb::lastline;
 
 /// The commit message trailer of a merge-up pushed for a base that changed lines near the head's own: this head's
 /// landing is in flight, so another waits its turn (landing_blocker).
-const TRAILER: &str = "Landing: agent-land";
+pub(super) const TRAILER: &str = "Landing: agent-land";
 /// Checks runs a land may wait on for a moved base, before a clean move lands behind it.
 pub(super) const CATCHUP_WAITS: u32 = 1; // mechanism: the first merged-up head's own run
 /// Checks runs a base that keeps changing the head's own files may cost before the land stops.
@@ -31,6 +31,8 @@ pub(super) struct Policy {
     pub required: bool,
     pub names: Vec<String>,
     pub queue: bool,
+    /// The base's rules could not be read, so it may have a queue.
+    pub unread: bool,
 }
 
 /// `<key> <value>` lines, a key left out keeping its default.
@@ -46,6 +48,7 @@ fn policy_of(lines: &str) -> Policy {
         required: of("required") == Some("yes"),
         names: names.iter().map(Value::text).collect(),
         queue: of("queue") == Some("yes"),
+        unread: of("queue") == Some("unread"),
     }
 }
 
@@ -104,6 +107,11 @@ impl Land {
     /// run enqueued may sit in its queue.
     pub(super) fn queue_on(&mut self) -> bool {
         self.c.fj.is_empty() && self.policy().queue
+    }
+
+    /// Whether the PR may sit in a merge queue: the base has one, or its rules could not be read.
+    pub(super) fn may_queue(&mut self) -> bool {
+        self.c.fj.is_empty() && (self.policy().queue || self.policy().unread)
     }
 
     /// Whether the merge goes through the base's merge queue. Its merge_group run tests the head merged with the base
@@ -429,7 +437,7 @@ mod tests {
         let p = policy_of("strict no\nrequired yes\nrequired_names [\"a b\",\"c\"]\nqueue yes\n");
         assert!(!p.strict && p.required && p.queue);
         assert_eq!(p.names, ["a b", "c"]);
-        assert!(!policy_of("queue unread").queue);
+        assert!(!policy_of("queue unread").queue && policy_of("queue unread").unread);
     }
 
     #[test]

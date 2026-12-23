@@ -180,7 +180,6 @@ pub mod front {
     #[cfg(feature = "front")]
     pub fn bash_hash(tool: &str) -> Option<&'static str> {
         match tool {
-            "agent-land" => Some(env!("FLEET_BASH_HASH_AGENT_LAND")),
             "agent-usage" => Some(env!("FLEET_BASH_HASH_AGENT_USAGE")),
             "agentctl-session-outcomes" => Some(env!("FLEET_BASH_HASH_AGENTCTL_SESSION_OUTCOMES")),
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
@@ -607,7 +606,7 @@ mod tests {
         assert!(v.ends_with(&format!(" bash {bash}")), "{v}");
         assert_eq!(front::SRC_HASH.len(), 16);
         assert_eq!(bash.len(), 16);
-        for other in ["agent-land", "fleet-dispatch", "fleet-sessions"] {
+        for other in ["fleet-dispatch", "fleet-sessions"] {
             assert_ne!(Some(bash), front::bash_hash(other), "one hash a tool");
         }
         assert_eq!(front::bash_hash("fleet-forge"), None);
@@ -622,6 +621,7 @@ mod tests {
         );
         assert!(front::version_line("fleet-shepherd").ends_with(" bash none"));
         assert!(front::version_line("claude-acct").ends_with(" bash none"));
+        assert!(front::version_line("agent-land").ends_with(" bash none"));
     }
 
     /// ar-10684: fleet's release profile stays incremental, or a fleet edit rebuilds the whole lib past

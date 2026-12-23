@@ -1,6 +1,4 @@
-//! The landing a gate runs for, as the bash entry's globals: `gate_op` (agent-land) exports each one
-//! a gate reads as `LAND_CTX_<name>`, and passes the three that can pass one argument's limit on
-//! stdin, each ended by a NUL: the held Forgejo token, the queue item's record and the PR body.
+//! The landing a gate runs for, and what every step runs its programs with.
 
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -16,8 +14,7 @@ pub(crate) use crate::queue::hold::has_word;
 use crate::queue::itemevent::chain_event;
 use crate::rc_of;
 
-/// This crate's own `agent-land store` ops, run in this process: a gate reads the PR through the op
-/// the bash steps call, with its token, its retries and its words.
+/// This crate's own `agent-land store` ops, run in this process, each with its token, its retries and its words.
 const STORE: Tool = Tool::new("agent-land-store", crate::land::cli::run);
 
 /// The land steps whose failure is no landing that stopped: a wrong checkout, an unfinished body and
@@ -73,7 +70,7 @@ pub struct Ctx {
     pub review: String,
     /// One tier-3 item in this many waits on a fresh review; `review` reads the number.
     pub review_share: String,
-    /// How often agent-queue is tried while its lock is busy: once when the entry names no count.
+    /// How often agent-queue is tried while its lock is busy: `Knobs::queue_tries`.
     pub tries: u32,
     /// Seconds between two reads of a red base.
     pub poll: String,
@@ -84,73 +81,7 @@ pub struct Ctx {
     pub body: String,
 }
 
-/// STDIN's three NUL-ended fields: the held token, the item's record (null when none) and the PR body.
-fn handed(stdin: &str) -> Result<(String, Value, String), String> {
-    let mut fields = stdin.split('\0').map(str::to_string);
-    let mut field = |what: &str| {
-        fields
-            .next()
-            .ok_or_else(|| format!("stdin has no {what} field"))
-    };
-    let (token, it, body) = (field("token")?, field("item")?, field("body")?);
-    let it = match it.trim() {
-        "" => Value::Null,
-        t => json::parse(t).ok_or("the item's record is not JSON")?,
-    };
-    Ok((token, it, body))
-}
-
 impl Ctx {
-    /// The landing `gate_op` handed over: its environment, and STDIN's NUL-ended fields.
-    pub fn new(get: impl Fn(&str) -> String, stdin: &str) -> Result<Ctx, String> {
-        let get = |k: &str| get(&format!("LAND_CTX_{k}"));
-        let on = |k: &str| !matches!(get(k).as_str(), "" | "0" | "false");
-        let (token, it, body) = handed(stdin)?;
-        Ok(Ctx {
-            pr: get("pr"),
-            pr_ref: get("pr_ref"),
-            repo: get("repo"),
-            fj: get("fj"),
-            item: get("item"),
-            project: get("project"),
-            base: get("base"),
-            remote: get("remote"),
-            head: get("head"),
-            head_ref: get("head_ref"),
-            verdict: get("verdict"),
-            vnote: get("vnote"),
-            body_only: on("bodyonly"),
-            plan: get("plan"),
-            phase: get("phase"),
-            stub: get("stub"),
-            done_as: get("done_as"),
-            method: get("method"),
-            tier: get("tier"),
-            cross: on("cross"),
-            partial: on("partial"),
-            dry: on("dry"),
-            outage: on("outage"),
-            clone: on("clone_dir") | on("cut_from"), // `|`: every name is read, as the drift test counts them
-            implied: on("implied"),
-            landed: on("pr_landed"),
-            merged: on("merged"),
-            land_bin: get("LAND_BIN"),
-            hold_bin: get("HOLD_BIN"),
-            plan_store: get("PLAN_STORE"),
-            pub_dir: get("PUB"),
-            priv_dir: get("OVERLAY_PRIVATE"),
-            stowed: [get("PUB_STOWED"), get("PRIV_STOWED")],
-            review: get("REVIEW_CONTEXT"),
-            review_share: get("REVIEW_SHARE"),
-            tries: get("QUEUE_TRIES").parse().unwrap_or(1),
-            poll: get("QUEUE_POLL"),
-            scratch: get("SCRATCH"),
-            token,
-            it,
-            body,
-        })
-    }
-
     /// `<remote>/<base>`, the base's tracking ref.
     pub fn onto(&self) -> String {
         format!("{}/{}", self.remote, self.base)
@@ -178,7 +109,7 @@ impl Ctx {
         }
     }
 
-    /// `agent-queue <args>`, again while the queue's lock is busy. AQ_PR_PROVEN: the entry's own_item proved the PR is
+    /// `agent-queue <args>`, again while the queue's lock is busy. AQ_PR_PROVEN: own_item proved the PR is
     /// the item's before any pr= this writes (agent-queue set's PR claim, src/queue/setlink.rs pr_claim).
     pub fn aq(&self, args: &[&str]) -> Ran {
         self.aq_with(args, &[])
@@ -231,7 +162,7 @@ impl Ctx {
         }
     }
 
-    /// The store op OP with the landing's PR: `$(pr_op OP WORDS 2>&1)`.
+    /// The store op OP with the landing's PR: its stdout, or the last line saying why not.
     pub fn op(&self, op: &str, flags: &[&str], words: &[&str]) -> Result<String, String> {
         let r = self.op_ran(op, flags, words);
         if r.rc == 0 {
@@ -251,6 +182,13 @@ impl Ctx {
     /// [`Ctx::op_ran`] with the op's stderr shown as it goes.
     pub fn op_shown(&self, op: &str, flags: &[&str], words: &[&str]) -> Ran {
         let r = self.op_call(op, flags, words).run_shown();
+        crate::signals::stop_if_caught();
+        r
+    }
+
+    /// [`Ctx::op_ran`] with the op's stdout shown as it goes: a wait's progress.
+    pub fn op_live(&self, op: &str, flags: &[&str], words: &[&str]) -> Ran {
+        let r = self.op_call(op, flags, words).run_live();
         crate::signals::stop_if_caught();
         r
     }
@@ -527,114 +465,6 @@ mod tests {
         assert_eq!(rc("exit 1"), 1);
         assert_eq!(rc("kill -9 $$"), 137);
         assert_eq!(run(&mut Command::new("/no/such/program")).0, 127);
-    }
-
-    fn new(vars: &[(&str, &str)], stdin: &str) -> Result<Ctx, String> {
-        let get = |k: &str| {
-            let k = k.strip_prefix("LAND_CTX_").unwrap();
-            vars.iter()
-                .find(|(n, _)| *n == k)
-                .map_or(String::new(), |(_, v)| v.to_string())
-        };
-        Ctx::new(get, stdin)
-    }
-
-    /// The entry's GATE_CTX and the names read here are one list, and the shell assigns each: a rename on one side
-    /// would otherwise read as an empty fact.
-    #[test]
-    fn the_entry_hands_over_every_name_read_here() {
-        // Read as the test runs, never embedded: an embed keys every binary that builds this crate on the bash.
-        let read = |f: &str| std::fs::read_to_string(f).unwrap();
-        let entry = read(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../agent-land/agent-land"
-        ));
-        let list = entry
-            .lines()
-            .find_map(|l| l.strip_prefix("GATE_CTX='")?.strip_suffix('\''))
-            .unwrap();
-        let mut sent: Vec<&str> = list.split_whitespace().collect();
-        let asked = std::cell::RefCell::new(Vec::new());
-        let get = |k: &str| {
-            asked.borrow_mut().push(k["LAND_CTX_".len()..].to_string());
-            "1".to_string()
-        };
-        Ctx::new(get, "\0\0\0").unwrap();
-        let mut asked = asked.into_inner();
-        asked.sort();
-        sent.sort();
-        assert_eq!(asked, sent);
-        let libs = [
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../agent-land/lib/checks.sh"),
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../agent-land/lib/item.sh"),
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../agent-land/lib/overlay.sh"),
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/dotfiles-repos.sh"),
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/plan-phases.sh"),
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/pr-ci.sh"),
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/scratch.sh"),
-        ];
-        let shell = entry.clone() + &libs.map(read).concat();
-        let word = |c: char| c.is_alphanumeric() || c == '_';
-        for v in sent {
-            let set = shell.lines().any(|l| {
-                l.match_indices(v).any(|(i, _)| {
-                    let after = &l[i + v.len()..];
-                    let assigned = after.starts_with('=') || after.starts_with(":=");
-                    let read = l.trim_start().starts_with("read -r ") && !after.starts_with(word);
-                    !l[..i].ends_with(word) && (assigned || read)
-                })
-            });
-            assert!(set, "agent-land never assigns {v}");
-        }
-    }
-
-    #[test]
-    fn the_landing_is_the_environment_and_three_fields_of_stdin() {
-        let c = new(
-            &[
-                ("pr", "7"),
-                ("dry", "0"),
-                ("partial", "1"),
-                ("cross", "false"),
-                ("clone_dir", "/c"),
-            ],
-            "tok\0{\"slug\":\"i\"}\nItem: i\0",
-        );
-        assert!(c.is_err(), "a stdin short of a field is no landing");
-        let c = new(
-            &[
-                ("pr", "7"),
-                ("dry", "0"),
-                ("partial", "1"),
-                ("cross", "false"),
-                ("clone_dir", "/c"),
-            ],
-            "tok\0{\"slug\":\"i\"}\0Item: i\n\0",
-        )
-        .unwrap();
-        assert_eq!((c.pr.as_str(), c.token.as_str()), ("7", "tok"));
-        assert_eq!((c.of("slug"), c.body.as_str()), ("i".into(), "Item: i\n"));
-        assert!(c.partial && c.clone && !c.dry && !c.cross && !c.landed);
-        let own = |k| new(&[(k, "/c")], "\0\0\0").unwrap().clone;
-        assert!(own("cut_from") && own("clone_dir") && !own("pr"));
-        assert!(new(&[], "\0not json\0\0").is_err());
-        assert_eq!(c.tries, 1);
-        assert_eq!(new(&[("QUEUE_TRIES", "3")], "\0\0\0").unwrap().tries, 3);
-    }
-
-    /// `fail` needs land_failed when the store itself cannot answer, so the entry keeps its own until P17 deletes it:
-    /// both skip the same steps and word the cause alike.
-    #[test]
-    fn the_entrys_land_failed_skips_the_steps_this_one_does() {
-        let entry = concat!(env!("CARGO_MANIFEST_DIR"), "/../agent-land/agent-land");
-        let entry = std::fs::read_to_string(entry).unwrap();
-        let body = entry.split("\nland_failed() {\n").nth(1).unwrap();
-        let body = body.split("\n}\n").next().unwrap();
-        assert!(body.contains(&format!(
-            "case \"$1\" in {}) return 0 ;;",
-            NOT_BEGUN.join(" | ")
-        )));
-        assert!(body.contains("--why \"${merged:+merged, but }$1: $2\""));
     }
 
     #[test]

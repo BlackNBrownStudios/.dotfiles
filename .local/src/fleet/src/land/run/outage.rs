@@ -147,7 +147,7 @@ impl Land {
         Ok(())
     }
 
-    /// The after-merge step that runs the workflow the merge went past: its slug, title and command.
+    /// The step that runs the workflow the merge went past: its slug, tags, label, title and detail.
     pub(super) fn outage_steps(&self, merged: &str) -> Vec<String> {
         let got = self.queue_op("outage-record", &["--merged", merged, "--line", &self.outage.line]);
         eprint!("{}", got.err);

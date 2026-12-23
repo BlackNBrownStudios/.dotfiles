@@ -10,7 +10,7 @@ use crate::land::gate::fail;
 use crate::land::plumb::lastline;
 use crate::queue::owners::task_plan_phases;
 use crate::queue::planscan::{expand_home, realpath_m};
-use crate::{clock, plans};
+use crate::plans;
 
 /// How far back a returned item of a row is looked for.
 const RETURNED_DAYS: &str = "30d"; // mechanism: a stranded PR is adopted within days of its item's return
@@ -152,7 +152,7 @@ fn open_phases(plan: &str) -> Vec<String> {
 }
 
 /// The set arguments that name ROW's lane and profile on an item.
-fn lane_words(r: &Row) -> Vec<String> {
+pub(super) fn lane_words(r: &Row) -> Vec<String> {
     [("owner=", &r.lane), ("profile=", &r.prof)].iter().map(|(k, v)| opt(k, v)).filter(|w| !w.is_empty()).collect()
 }
 
@@ -286,7 +286,7 @@ impl Land {
         Ok(())
     }
 
-    fn set_item_row(&self, row: &Row) -> Result<(), String> {
+    pub(super) fn set_item_row(&self, row: &Row) -> Result<(), String> {
         let (at, words) = (format!("row={}", row.id()), lane_words(row));
         let mut args = vec!["set", self.c.item.as_str(), &at];
         args.extend(words.iter().map(String::as_str));

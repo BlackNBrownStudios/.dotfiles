@@ -583,7 +583,7 @@ fn record(pr: &Pr, base: &str, merged: &str, line: &str, now: i64) -> [String; 5
 }
 
 /// The `--dry-run` line.
-fn plan(pr: &str) -> String {
+pub(super) fn plan(pr: &str) -> String {
     let quiet = env_secs("AGENT_LAND_OUTAGE_QUIET", QUIET_S);
     let limit = env_secs("AGENT_LAND_OUTAGE_RUN_TIMEOUT", RUN_TIMEOUT_S);
     let given = crate::var("AGENT_LAND_OUTAGE_WORKERS");

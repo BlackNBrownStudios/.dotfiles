@@ -334,11 +334,6 @@ impl Land {
             _ => None,
         }
     }
-
-    /// The head's first eight characters, for a line.
-    pub(super) fn here8(&self) -> String {
-        cut(&self.here()).to_string()
-    }
 }
 
 #[cfg(test)]

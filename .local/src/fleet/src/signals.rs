@@ -3,7 +3,7 @@
 //! running child dies and this process lives. A child in its own group is not signalled with it:
 //! `end_on_signal` names that group, and it gets TERM.
 
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 /// The same numbers on Linux and macOS.
 pub const SIGHUP: i32 = 1; // mechanism: the signal number
@@ -11,6 +11,8 @@ pub const SIGINT: i32 = 2; // mechanism: the signal number
 pub const SIGTERM: i32 = 15; // mechanism: the signal number
 
 static CAUGHT: AtomicI32 = AtomicI32::new(0);
+/// The run is cleaning up: a further signal does not cut that short.
+static ENDING: AtomicBool = AtomicBool::new(false);
 /// The process group to end when a signal arrives, or 0.
 static GROUP: AtomicI32 = AtomicI32::new(0);
 
@@ -30,7 +32,9 @@ fn end_group() {
 }
 
 extern "C" fn record(n: i32) {
-    CAUGHT.store(n, Ordering::SeqCst);
+    if !ENDING.load(Ordering::SeqCst) {
+        CAUGHT.store(n, Ordering::SeqCst);
+    }
     end_group();
 }
 
@@ -47,6 +51,12 @@ pub fn caught() -> Option<i32> {
         0 => None,
         n => Some(n),
     }
+}
+
+/// The run ends here, and what follows is its cleanup: no signal stops a step of it, one already caught included.
+pub fn ending() {
+    ENDING.store(true, Ordering::SeqCst);
+    CAUGHT.store(0, Ordering::SeqCst);
 }
 
 /// Whether a process PID runs, whoever owns it.
