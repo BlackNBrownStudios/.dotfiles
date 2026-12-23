@@ -21,7 +21,6 @@ use super::git::pass_fill;
 use super::handed::joined;
 use super::own_prs::inflight_done;
 use super::pass::Pass;
-use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::links_rules::{gated_rows, open_rows, row_plan};
 use crate::queue::owners::{strip_icase, token, Item};
