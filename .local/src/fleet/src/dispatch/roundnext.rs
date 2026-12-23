@@ -8,9 +8,9 @@
 //! round-next --of SHELL --wake FILE --served MTIME PID...   block until a child of the shell SHELL has ended or FILE's mtime is not MTIME (as `stat -c %y` prints it, empty for no file), and print `wake` and each ended PID, one a line; nothing when SHELL itself ended (queue.sh round_next)
 
 use super::op::{text_out, Ops};
-use crate::acct::park::sys::ppid_of;
 use crate::call::{need, say, Call};
 use crate::clock::local_iso;
+use crate::procs::ppid_of;
 use std::ffi::{c_char, CString, OsStr};
 use std::fs::File;
 use std::io::{self, Read};
@@ -198,7 +198,9 @@ fn mtime(file: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
     use std::process::{Child, Command, Stdio};
+    use std::time::{Duration, UNIX_EPOCH};
 
     /// A child of this process that ends when its stdin closes.
     fn child() -> Child {
@@ -217,6 +219,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir.join(".wake")
+    }
+    /// Write the file with an mtime of its own: two writes in one clock tick may get the same one.
+    fn write(file: &Path, at: u64) {
+        let mut f = File::create(file).unwrap();
+        f.write_all(b"x").unwrap();
+        f.set_modified(UNIX_EPOCH + Duration::from_secs(at))
+            .unwrap();
     }
     fn done(wake: &Path) {
         std::fs::remove_dir_all(wake.parent().unwrap()).unwrap();
@@ -253,13 +262,13 @@ mod tests {
         let w = wake("moved");
         let mut live = child();
         let pids = [id(&live)];
-        std::fs::write(&w, "one").unwrap();
+        write(&w, 1);
         assert_eq!(next(me(), &pids, &w, "").unwrap(), ["wake"]);
         let served = mtime(&w);
         let mut watching = watch(&w).unwrap();
-        std::fs::write(w.with_file_name("other"), "x").unwrap();
+        write(&w.with_file_name("other"), 2);
         assert!(!written(&mut watching, &w).unwrap());
-        std::fs::write(&w, "two").unwrap();
+        write(&w, 3);
         assert!(written(&mut watching, &w).unwrap());
         std::fs::rename(w.with_file_name("other"), &w).unwrap();
         assert!(written(&mut watching, &w).unwrap());
@@ -268,7 +277,7 @@ mod tests {
         std::thread::scope(|s| {
             let call = s.spawn(|| next(me(), &pids, &w, &served_now).unwrap());
             // Before the call's watch or after it, the write is seen: the mtime is read with the watch armed.
-            std::fs::write(&w, "three").unwrap();
+            write(&w, 4);
             assert_eq!(call.join().unwrap(), ["wake"]);
         });
         live.wait().unwrap();
