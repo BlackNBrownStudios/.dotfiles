@@ -8,7 +8,7 @@
 # this file for them), and the gh reads it needs beside the rollup.
 #
 # pr_ci <verb> -> that reading of the PR JSON on stdin; the verbs are agent-core's core_cli/pr_ci.rs (ci, red,
-# red-runs, red-list, infra, line, list). Any rc but infra's 1 is no verdict, with nothing printed: a caller
+# red-runs, red-list, live, infra, line, list). Any rc but infra's 1 is no verdict, with nothing printed: a caller
 # never reads it as a green, a red or "no checks".
 pr_ci() {
   command -v agent-core >/dev/null || { echo "pr-ci: agent-core is not on PATH; build it: cargo build --release --features front --manifest-path ~/.dotfiles/.local/src/fleet/Cargo.toml" >&2; return 127; }

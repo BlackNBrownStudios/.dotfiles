@@ -201,6 +201,12 @@ impl<'a> Checks<'a> {
         self.checks.iter().copied().filter(|c| is_red(c))
     }
 
+    /// The head has checks and none is red, one still running beside them or not ([`Checks::ci`]
+    /// says red only once every check has finished): its run is worth waiting on (ar-10899).
+    pub fn live(&self) -> bool {
+        !self.checks.is_empty() && self.reds().next().is_none()
+    }
+
     /// The red checks' Actions job ids, comma-separated, `-` for one that is not a job
     /// (fleet-sessions' gate_ci reads their steps for a gate-line-only red); `-` for no red.
     pub fn red(&self) -> String {

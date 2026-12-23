@@ -835,18 +835,6 @@ pr_await_mergeable() {
   done
 }
 
-# fj_head_reads -> "merge" when the Forgejo head's statuses are none or hold a red one, finished run or not, else
-# "live"; a read that gives no verdict is live too (fj_wait_checks makes it again and reports).
-fj_head_reads() {
-  local st ci red
-  if st=$(pr_op pr-head-checks "$(git rev-parse HEAD)" 2>/dev/null) && st="{\"statusCheckRollup\":$st}" &&
-    ci=$(pr_ci ci <<<"$st") && red=$(pr_ci red-list <<<"$st") && { [ "$ci" = NONE ] || [ "$red" != '[]' ]; }; then
-    echo merge
-  else
-    echo live
-  fi
-}
-
 # head_checks_live: the head is behind <base>, merges with it cleanly, and already has checks, each
 # pending, passed or skipped (a gh read that a network error lost counts as pending), or its run is
 # still to come: none listed but a run open on the head, or each failed or cancelled check replaced
@@ -863,7 +851,7 @@ head_checks_live() {
   repo_fetch . 0 "$remote" >/dev/null 2>&1 || return 1
   ! git merge-base --is-ancestor "$remote/$base" HEAD 2>/dev/null || return 1
   git merge-tree --write-tree --quiet HEAD "$remote/$base" >/dev/null 2>&1 || return 1
-  [ -z "$fj" ] || strict_checks || live=$(fj_head_reads)
+  [ -z "$fj" ] || strict_checks || live=$(pr_op pr-head-checks "$(git rev-parse HEAD)" 2>/dev/null | jq -c '{statusCheckRollup: .}' | pr_ci live) || live=live
   [ -n "$fj" ] || gh_read live pr checks "$pr" "${R[@]}" --json bucket -q 'if length == 0 then "none" elif all(.[]; .bucket == "pass" or .bucket == "pending" or .bucket == "skipping") then "live" else "stale" end' || true  # gh exits 8 while a check is pending
   if [ "$live" != live ] && ! { [ -z "$live" ] && net_error "$gh_err"; }; then
     why=$(head_run_replaces "$live") || return 1
