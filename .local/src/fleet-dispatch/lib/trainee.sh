@@ -3,7 +3,7 @@
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # trainee_load -- the trainee block of lanes.yaml (`model-lane trainee`) in TRAINEE_CONF, read once in
-# this shell so the checks route() runs in subshells reuse it; {} (no trainee lane) when it cannot be read.
+# this shell so the store ops that read TRAINEE_CONF reuse it; {} (no trainee lane) when it cannot be read.
 trainee_load() {
   [ -z "${TRAINEE_CONF:-}" ] || return 0
   TRAINEE_CONF=$(model-lane trainee 2>/dev/null) && jq -e 'type == "object"' <<<"$TRAINEE_CONF" >/dev/null 2>&1 || TRAINEE_CONF='{}'
@@ -19,15 +19,19 @@ trainee_harnesses() {
   { cat "$LANE_RUNS" 2>/dev/null || :; } | dispatch_store trainee-harnesses --conf "$TRAINEE_CONF"
 }
 
-# route_store <store op> [args] -- an op of the harness route, the ladder gates or a launch (fleet src/dispatch: routing.rs,
-# source_gate.rs, gateway.rs, claude_start.rs) under the settings and the pass's room reads it goes by. The exports
+# route_store <store op> [args] -- an op of the harness route, the ladder gates, a launch, a lease or a placement (fleet
+# src/dispatch: routing.rs, source_gate.rs, gateway.rs, claude_start.rs, lease.rs, grants.rs, place.rs, mem.rs, route.rs,
+# hostrows.rs) under the settings and the pass's room reads it goes by. The exports
 # stay in the subshell. trainee_store is the same for an op that reads the trainee block (TRAINEE_CONF), which
 # trainee_load reads in this shell first.
 route_store() {
   (export DISPATCH_KINDS DISPATCH_TRAINEE_REPOS DISPATCH_CLEANUP_PROJECTS DISPATCH_CLEANUP_NOT DISPATCH_PROJECT_MAP PROJECT_MAP_FILE \
      DISPATCH_RUN_TYPES DISPATCH_SANDBOX_PROFILE DISPATCH_SANDBOX_GH_TOKEN_FILE FLEET_DISPATCH_STATE SCRATCH PICK_SHARE \
      ACCT_ROWS ACCT_RC ACCT_DIR CLAUDE_FULL GATEWAY_DOWN TRAINEE_CONF TRAINEE_PASS TRAINEE_HARNESS \
-     DISPATCH_HARNESSES="$HARNESSES" DISPATCH_LANE_RUNS="$LANE_RUNS" DISPATCH_AGY_RUNS="$AGY_RUNS" \
+     FLEET_HOST FLEET_HOSTS_GROUP FLEET_HOSTS_JSON FLEET_SSH_WEDGED_DIR FLEET_SSH_DEADLINE FLEET_CRIT_TCTL MAX_LOAD WAKE_SETTLE_MIN \
+     DISPATCH_START_LOAD DISPATCH_HOST_MEM_MIN_PCT DISPATCH_SLICE_BURST_MIB ALERTS_WATCH TRIAGE_WATCH_STATE \
+     DISPATCH_CLUSTER_PROJECTS DISPATCH_CLUSTER_WORDS DISPATCH_FLEET_SSH_WORDS DISPATCH_FORGE_BOT DISPATCH_GRANT_CACHE DISPATCH_GRANT_READ_S \
+     LANE_CACHE LANE_FALLBACK_TTL DISPATCH_HARNESSES="$HARNESSES" DISPATCH_LANE_RUNS="$LANE_RUNS" DISPATCH_AGY_RUNS="$AGY_RUNS" \
      DISPATCH_CODEX_SESSIONS="$CODEX_SESSIONS" BENCH_MATRIX="$MATRIX"
    dispatch_store "$@")
 }

@@ -20,6 +20,10 @@ type Read = fn(&[String]) -> Answer;
 const READS: &[(&str, Read)] = &[
     ("queue_view", queue_view),
     ("queue_stats", |a| queue_read(&["stats", "--json"], a)),
+    ("queue_mix", |_| match queue::tallies::mix_now() {
+        Ok(mix) => (0, mix.to_json() + "\n"),
+        Err(rc) => (rc, String::new()),
+    }),
     ("ask_list", |_| {
         ask::cli::list_all().map_or((1, String::new()), |t| (0, t))
     }),
@@ -68,7 +72,7 @@ fn queue_read(verb: &[&str], args: &[String]) -> Answer {
     }
 }
 
-/// core.sh queue_view with no chain count's listing to cut from: the queue's listing of `args`.
+/// core.sh queue_view: the queue's listing of `args`.
 fn queue_view(args: &[String]) -> Answer {
     queue_read(&LISTING, args)
 }

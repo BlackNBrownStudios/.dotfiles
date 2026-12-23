@@ -21,7 +21,7 @@ load 'fleet_dispatch_run_harness_part2'
   # The same rows `hosts --json` prints, so a reader of the file and of the verb agree.
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
   assert_equal "$(jq -c '[.name, .max_live]' <<<"$output")" "$(jq -c '.[0] | [.name, .max_live]' "$snap")"
-  # stuck_on is one ssh per worker and the bar reads no stuck, so the snapshot leaves it null.
+  # the stuck count (hostrows.rs) is one ssh per worker and the bar reads no stuck, so the snapshot leaves it null.
   jq -e '.[0].stuck == null' "$snap" >/dev/null || fail "the snapshot counted stuck items: $(cat "$snap")"
   [ -z "$(ls "${snap%/*}" | grep '^hosts\.json\.')" ] || fail "a temp file was left behind: $(ls "${snap%/*}")"
 }

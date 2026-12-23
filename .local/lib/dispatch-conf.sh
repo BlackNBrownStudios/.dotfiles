@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # dispatch-conf.sh - the one reading of fleet-dispatch.conf, so every tool agrees on what a key holds:
 # fleet-dispatch's dispatch_conf_load reads live `dispatch.*` settings ahead of their conf lines through
-# dispatch_conf_pairs. The off list is the project
+# dispatch_conf_pairs (fleet's dispatch_conf.rs reads the same for the native verbs). The off list is the project
 # pages' #dispatch/off tags (dispatch_switches, dispatch_switches_off), which fleet-dispatch, agentctl-release-cut and fleet-bench read; dispatch_off_project is the one match on it.
 
 

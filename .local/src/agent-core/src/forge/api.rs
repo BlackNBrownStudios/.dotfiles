@@ -189,7 +189,7 @@ pub struct Client<N: Net> {
 }
 
 /// `SO_FORGEJO_GATE_TRIES`, else [`GATE_TRIES`] (also for a value that is not a count of 1 or more).
-/// A caller that must not wait sets it to 1: agent-land's mirror_sync and fleet-dispatch's bot_grants.
+/// A caller that must not wait sets it to 1: agent-land's mirror_sync and fleet-dispatch's grant probe (grants.rs).
 pub fn gate_tries_from_env() -> u32 {
     std::env::var("SO_FORGEJO_GATE_TRIES")
         .ok()

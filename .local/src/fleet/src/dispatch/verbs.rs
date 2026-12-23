@@ -29,6 +29,8 @@ pub const VERBS: &[(&str, Verb)] = &[
     // kit, which a fleet worker answers for the dispatching machine (worker), and hosts, whose
     // read of the last probe's snapshot is native and whose live read is the bash entry's.
     ("kit", crate::dispatch::worker::kit),
+    // This machine's memory as a start reads it, which the probe asks each worker for (mem).
+    ("mem", crate::dispatch::mem::verb),
     ("harness-ready", crate::dispatch::ready::harness_ready),
     ("harness-prep", crate::dispatch::ready::harness_prep),
     ("lane-sandbox", crate::dispatch::ready::lane_sandbox),

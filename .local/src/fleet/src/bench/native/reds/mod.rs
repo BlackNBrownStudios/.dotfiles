@@ -16,8 +16,6 @@
 //!   a lone `*` for all of them (settle.rs); exits 1 when it cannot tell.
 //! - `watch-keys STATE`, `triage-alerts`, `alert-trip KEY`, `runner-verdicts STATE_DIR` and
 //!   `failed-units` (exits 1 when systemctl cannot list them).
-//! - `reds-counts --now T [--read-cache DIR [--share DAY]]`: the reds KPI lines. DAY is a chain
-//!   count's BENCH_QUEUE_SINCE: the queue read is cut from its one listing (io.rs Cache::read).
 //! - `ci-moved`: the moved-repo map of the PR ledger.
 
 pub(super) mod gather;
@@ -43,7 +41,7 @@ pub(super) fn state() -> PathBuf {
     PathBuf::from(set("TRIAGE_WATCH_STATE"))
 }
 
-const OPS: [&str; 16] = [
+const OPS: [&str; 15] = [
     "triage-rows",
     "log-lines",
     "log-rows",
@@ -58,7 +56,6 @@ const OPS: [&str; 16] = [
     "alert-trip",
     "runner-verdicts",
     "failed-units",
-    "reds-counts",
     "ci-moved",
 ];
 
@@ -92,9 +89,7 @@ fn printed(text: Option<String>) -> i32 {
 
 fn run(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
-        "red-items" | "reds-queue" | "hold-reds" | "reds-live" | "reds-counts" | "ci-moved" => {
-            run_reds(c)
-        }
+        "red-items" | "reds-queue" | "hold-reds" | "reds-live" | "ci-moved" => run_reds(c),
         _ => run_live(c),
     }
 }
@@ -177,7 +172,6 @@ fn run_reds(c: &Call) -> Result<i32, String> {
                 .collect();
             shown(&lines(live::reds_live(now()?, &holds, watch().as_ref())))
         }
-        "reds-counts" => shown(&gather::counts(&super::ops::cache(c)?, now()?)),
         _ => shown(&(hold::ci_moved(&hold::Ledger::read()).to_json() + "\n")),
     })
 }

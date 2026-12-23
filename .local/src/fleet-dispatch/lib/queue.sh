@@ -32,11 +32,7 @@ pass_order() {
 # runs_now_label <item json> -> "urgent" or "ask", the word the run log names it by.
 runs_now_label() { if [ "$(jq -r .priority <<<"$1")" = urgent ]; then echo urgent; else echo ask; fi; }
 
-lane_cached() {
-  awk -F'\t' -v d="$(date +%F)" -v s="$1" '$1 == d && $2 == s { print $3; exit }' "$LANE_CACHE" 2>/dev/null |
-    # bounded: a numeric setting
-    jq -c --argjson ttl "$LANE_FALLBACK_TTL" 'select(.by != "fallback" or now - (.cached_at // 0) < $ttl)' 2>/dev/null
-}
+lane_cached() { route_store lane-cached "$1"; }   # <slug> (held.rs lane_cached)
 
 # lane_cache <slug> <verdict json> [claude only 0|1] -- cache the verdict of an item no source could take for the rest of
 # the day; claude_only marks one whose route had claude alone to try (route rc 2), which claude_only_skip drops
@@ -549,7 +545,7 @@ start_failed_end() {
 # and kind and counts the hold in chit (bash scope is dynamic), and reads the cluster once a pick (cread).
 pick_holds() {
   why=$(lease_why "$1" "$host")
-  [ -z "$why" ] || { kind=login; cause=$(lease_causes "$1") || cause='bot grant'; cause=${cause%%$'\n'*}; return; }
+  [ -z "$why" ] || { kind=login; cause=$(lease_causes "$1"); cause=${cause%%$'\n'*}; return; }
   why=$(workflow_scope_why "$1" "$host")
   [ -z "$why" ] || { cause='workflow scope' kind=scope; return; }
   # Cluster work waits while the cluster (`fleet-shepherd infra`) is red or unreadable; nothing else does.
@@ -614,7 +610,7 @@ pick_item() {
     need=$(dispatch_store item-units <<<"$it")
     host='' why='' uwait=0 cause='run units' kind=units HOST_AGENT_IT=''
     HOST_AGENT_IS=$(host_agent "$it"); HOST_AGENT_IT=$it   # read once: each place_host and pick_holds ask it
-    if host=$(place_host "$it" first || place_host "$it"); then
+    if host=$(place_host "$it"); then
       [ "$host" != "$FLEET_HOST" ] || host=''
     elif oom_here "$it"; then why="its run was OOM-killed on $FLEET_HOST, and no other fleet worker takes it (agent-queue set $(jq -r .slug <<<"$it") oom= clears it)" cause='oom-killed here' kind=oom
     elif why=$(units_why "$it" "$need" "$free"); then uwait=$(( need > free ? 1 : 2 ))   # 2: this machine's memory, which no unit reserved for it frees
