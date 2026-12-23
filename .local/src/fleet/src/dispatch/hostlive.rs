@@ -328,10 +328,11 @@ fn oom_killed(run: &Run, started: i64) -> bool {
 /// systemd-oomd killed the item's scope whole, all a killed tmux pane scope logs (ar-9368), or the kernel
 /// killed the run's own process in it, which only the kernel log names. A scope is OOMPolicy=continue
 /// (acct/launch.rs), so a kill of a child (hp-victus's rustc) leaves the run going and is no witness,
-/// though the unit logs one line for both (ar-11284).
+/// though the unit logs one line for both (ar-11284). opencode's npm package names its binary opencode.exe
+/// on Linux too; the leading dot is allowed for a wrapper that renames it.
 fn oom_line(journal: &str, unit: &str) -> bool {
     let unit = unit.replace('\\', r"\\");
-    Ere::new(&format!(r"systemd-oomd killed [1-9][0-9]* process|task_memcg=[^,]*/agent-[^/,]*-{unit}-[0-9]+\.scope,task=(claude|opencode|agy),"))
+    Ere::new(&format!(r"systemd-oomd killed [1-9][0-9]* process|task_memcg=[^,]*/agent-[^/,]*-{unit}-[0-9]+\.scope,task=(claude|\.?opencode(\.exe)?|agy),"))
         .is_match(journal)
 }
 
@@ -546,7 +547,7 @@ mod tests {
         assert!(killed(
             "Started x\nsystemd-oomd killed 12 process(es) in this unit.\nConsumed 1s"
         ));
-        for task in ["claude", "opencode", "agy"] {
+        for task in ["claude", "opencode", "opencode.exe", ".opencode", "agy"] {
             assert!(killed(&kernel(unit, task)), "{task}");
         }
         // NEGATIVE CONTROL: a child alone, another item, a longer slug's tail, the line the unit logs for

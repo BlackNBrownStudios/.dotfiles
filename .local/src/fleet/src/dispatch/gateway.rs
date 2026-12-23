@@ -300,14 +300,15 @@ impl Start<'_> {
     /// (bash's job could not undo an ignore it was started with), so a Ctrl-C ends the job and the shell
     /// outlives it to run its EXIT trap.
     ///
-    /// The tail is outside the run's agent scope, so it outlives an OOM kill: it runs only when run-oomed
-    /// (hostlive.rs) finds none since this line was composed. A killed run stays running for reap, which
-    /// requeues it with oom: (ar-11292).
+    /// The tail is outside the run's agent scope, so it outlives an OOM kill: after a run that did not end
+    /// clean, it runs only when run-oomed (hostlive.rs) finds none since this line was composed. A run that
+    /// ended clean survived any kill in its scope (a claude its tests started), so its tail always runs. A
+    /// killed run stays running for reap, which requeues it with oom: (ar-11292).
     fn replay(&self, cmd: &str, tail: &str, env: &str, viewer: &str, jail: &Jail) -> String {
         let (slug, srt) = (q(&self.slug), &jail.srt);
         let rm = q(&format!("rm -f {}", q(&jail.settings)));
         let replay = format!("tmux set-option -t \"$TMUX_PANE\" @headless {slug} 2>/dev/null; {env} AGENT_RUN_RESULT=\"$(fleet-dispatch run-result {slug} 2>/dev/null)\" {srt} {viewer}");
-        format!("trap {rm} EXIT; trap 'trap \"\" HUP TERM; pkill -HUP -s $$; exit 129' HUP TERM; [ -z \"${{ZSH_VERSION:-}}\" ] || setopt no_bg_nice; exec 3<&0; {{ trap - INT QUIT; {cmd}; rc=$?; fleet-dispatch run-oomed {slug} @{} || {{ {tail}; }}; {replay}; }}; }} <&3 3<&- & trap '' INT QUIT; wait $!", clock::now())
+        format!("trap {rm} EXIT; trap 'trap \"\" HUP TERM; pkill -HUP -s $$; exit 129' HUP TERM; [ -z \"${{ZSH_VERSION:-}}\" ] || setopt no_bg_nice; exec 3<&0; {{ trap - INT QUIT; {cmd}; rc=$?; {{ [ $rc != 0 ] && fleet-dispatch run-oomed {slug} @{}; }} || {{ {tail}; }}; {replay}; }}; }} <&3 3<&- & trap '' INT QUIT; wait $!", clock::now())
     }
 
     fn lazer(&self) -> Result<Launch, i32> {
@@ -724,8 +725,8 @@ mod tests {
         );
         let (_, run) = line.split_once("; { CMD; ").expect(&line);
         let (since, then) = run
-            .strip_prefix("rc=$?; fleet-dispatch run-oomed x @")
-            .and_then(|l| l.split_once(' '))
+            .strip_prefix("rc=$?; { [ $rc != 0 ] && fleet-dispatch run-oomed x @")
+            .and_then(|l| l.split_once("; } "))
             .expect(&line);
         assert!(since.parse::<i64>().is_ok(), "{line}");
         // The replay opens whether or not the tail ran.

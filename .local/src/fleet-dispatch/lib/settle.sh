@@ -601,7 +601,9 @@ settle_item() {
       reap_move "$1" queued --cause lost --if "$st" >/dev/null || return 0
       br=$(jq -r 'select((.pr // "") == "") | .branch // empty' <<<"$it")
       sids=$(jq -r '.sessions // ""' <<<"$it")
-      agent-queue set "$1" "lost=$3${sids:+ $sids}" ${br:+"salvage=$br"} ${oom:+"oom=$oom"} >/dev/null ||
+      # A trainee or direct run's row goes to claude, as its tail sends it back: the ladder takes a row once, so one still pinned to its harness never starts (ar-11292).
+      local -a back=(); [ -z "$(jq -r '(.trainee // "") + (.direct // "")' <<<"$it")" ] || back=(agent=claude model= pin= routed=)
+      agent-queue set "$1" "lost=$3${sids:+ $sids}" ${br:+"salvage=$br"} ${oom:+"oom=$oom"} ${back[@]+"${back[@]}"} >/dev/null ||
         logline "reaped $2: queue item $1 requeued, but lost: and salvage: did not record: its next brief starts from the trunk"
       note_add "$1" "$it" "session $2 $was; requeued from ${br:-${pr:-the trunk}}"
       dispatch_event reaped "$(jq -r '.project // empty' <<<"$it")" "$cause" --item "$1" --id "$(chain_row_key "$it")" --why "item was $st"
@@ -1137,7 +1139,8 @@ reap_once() {
       [ -z "$host" ] || stores_fresh queue || { logline "reaped $sess: queue item $slug left for the next pass: this store could not be brought up to origin"; continue; }
       # Asked here, for every way a run reads gone, of its worker or of this machine (no host: item_sessions), which
       # reboots and OOM-kills too: razer-laptop held the lease and reap closed its own killed runs failed (ar-11264).
-      [ "$state" = review ] || host_down "${host:-${FLEET_HOST:-}}" "$slug" "$started"
+      # A cloud session runs on Anthropic's VM: its pane's machine going down did not end it, and a requeue would start a second one.
+      [ "$state" = review ] || [ "$(harness_launcher "$agent")" = claude-cloud ] || host_down "${host:-${FLEET_HOST:-}}" "$slug" "$started"
       reap_settle "$slug" "$server" "$sess" "$started" "${sess:-${sids##* }}" "$lost" "$host"
     fi
   done < <([ -z "${REAP_SNAP+x}" ] || local ACTIVE_SNAP=$REAP_SNAP; item_sessions)

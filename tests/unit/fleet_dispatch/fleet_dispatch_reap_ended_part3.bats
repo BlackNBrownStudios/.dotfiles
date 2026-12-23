@@ -239,6 +239,16 @@ load 'fleet_dispatch_reap_ended'
 }
 
 
+@test "a cloud session's item is not re-queued by a reboot of the lease holder, whose pane only watched it" {
+  gone_local_item
+  sed -i 's/^agent: claude/agent: claude-cloud/' "$(qitem running fix-crash)"
+  echo "btime $(date -ud 2026-11-03T11:00:00Z +%s)" >> "$DISPATCH_PROC_STAT"
+  run cmd_reap
+  assert_success
+  refute_output --partial 'lost to a reboot'
+  [ -z "$(qitem queued fix-crash)" ] || fail "a second cloud session would start: $output"
+}
+
 @test "negative control: a lease holder run a reap read live after the boot ends as any gone run does" {
   gone_local_item
   echo "btime $(date -ud 2026-11-03T11:00:00Z +%s)" >> "$DISPATCH_PROC_STAT"
@@ -380,7 +390,7 @@ load 'fleet_dispatch_reap_ended'
 @test "reap re-queues the lease holder's OOM-killed trainee run whose replay is open, with oom: and no review" {
   gone_local_item
   sed -i 's/^agent: claude/agent: paid/' "$(qitem running fix-crash)"
-  agent-queue set fix-crash trainee=paid:glm >/dev/null
+  agent-queue set fix-crash trainee=paid:glm model=glm pin=glm >/dev/null
   mkdir -p "$FLEET_DISPATCH_DIR/replay"
   printf 'lab\tgame-agent-1\t\n' > "$FLEET_DISPATCH_DIR/replay/fix-crash@game-agent-1"
   printf 'game-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
@@ -391,4 +401,6 @@ load 'fleet_dispatch_reap_ended'
   assert_output --partial 'requeued queue item fix-crash (oom-killed on state)'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .oom] | join("|")')" 'queued|state'
   [ -z "$(agent-queue show review-fix-crash --json 2>/dev/null)" ] || fail "a review item for an OOM-killed run"
+  # On claude, as its tail would send it back: the ladder refuses a row it took, so one pinned to its harness never starts.
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.agent, .model // "", .pin // "", .trainee] | join("|")')" 'claude|||paid:glm'
 }

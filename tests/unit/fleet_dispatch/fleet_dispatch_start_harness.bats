@@ -172,7 +172,7 @@ trainee_start_ready() {
   # The score is told the harness and model the start launched (a run ending in seconds scores before the item records them).
   # Why the session ended is written once to the item, read once the run is over where it ran; the score reads it from the item,
   # and keeps the run's own lines of the harness's log beside its canary log (run-log, ar-4133).
-  [[ "$line" == *"; rc=\$?; fleet-dispatch run-oomed fix-menu @"*" || { fleet-dispatch record-end fix-menu paid ses_eval"*"; BENCH_CANARY_WRAP="*" BENCH_CANARY_HARNESS=paid BENCH_CANARY_MODEL=glm AGENT_QUEUE_ITEM=fix-menu BENCH_CANARY_RUN_LOG=fleet-dispatch\\ run-log\\ paid\\ ses_eval"*" fleet-bench canary score c-7 && fleet-dispatch canary-close fix-menu; }; tmux set-option -t \"\$TMUX_PANE\" @headless fix-menu 2>/dev/null; env -i "* ]] || fail "no canary score, then the replay, after: $line"
+  [[ "$line" == *"; rc=\$?; { [ \$rc != 0 ] && fleet-dispatch run-oomed fix-menu @"*"; } || { fleet-dispatch record-end fix-menu paid ses_eval"*"; BENCH_CANARY_WRAP="*" BENCH_CANARY_HARNESS=paid BENCH_CANARY_MODEL=glm AGENT_QUEUE_ITEM=fix-menu BENCH_CANARY_RUN_LOG=fleet-dispatch\\ run-log\\ paid\\ ses_eval"*" fleet-bench canary score c-7 && fleet-dispatch canary-close fix-menu; }; tmux set-option -t \"\$TMUX_PANE\" @headless fix-menu 2>/dev/null; env -i "* ]] || fail "no canary score, then the replay, after: $line"
   [[ "$line" == *"TMPDIR=$qr/tmp CLAUDE_CODE_TMPDIR=$qr/tmp AGENT_QUEUE_ITEM=fix-menu "*"XDG_DATA_HOME=$qr/data "*" srt --settings $qr/srt-ses_eval"*".json -- opencode run --standalone"* ]] || fail "opencode is not inside srt: $line"
   # The config is named by its target, which the sandbox re-allows; a link inside a masked dir would not resolve.
   [[ "$line" == *"OPENCODE_CONFIG=$(printf %q "$SANDBOX/eval-paid.json") "* ]] || fail "config not by its target: $line"
@@ -305,7 +305,7 @@ trainee_start_ready() {
   qr=$(printf %q "$SANDBOX/oc-public/run")
   line=$(grep -m1 'opencode run' "$NOTES_FIXTURE/calls.log")
   [[ "$line" == *"{ trap - INT QUIT; { AGENT_QUEUE_ITEM=t-one claude-acct scope timeout 180m env -i "*" srt --settings $qr/srt-ses_eval"*".json -- opencode run --standalone"* ]] || fail "the run is not inside srt: $line"
-  [[ "$line" == *" </dev/null; rc=\$?; fleet-dispatch run-oomed t-one @"*" || { fleet-dispatch trainee-review t-one; }; tmux set-option -t \"\$TMUX_PANE\" @headless t-one 2>/dev/null; "* ]] || fail "no review hand-off after the run: $line"
+  [[ "$line" == *" </dev/null; rc=\$?; { [ \$rc != 0 ] && fleet-dispatch run-oomed t-one @"*"; } || { fleet-dispatch trainee-review t-one; }; tmux set-option -t \"\$TMUX_PANE\" @headless t-one 2>/dev/null; "* ]] || fail "no review hand-off after the run: $line"
   [[ "$line" != *"fleet-bench canary"* ]] || fail "a trainee run carries canary steps: $line"
   # The brief: the task, and that the run leaves its edits uncommitted.
   [[ "$line" == *"Fix the menu title"* && "$line" == *"Do not commit, push or open a pull request"* ]] || fail "no trainee brief: $line"
@@ -318,8 +318,8 @@ trainee_start_ready() {
   assert_equal "$(cat "$pane/log")" "$(printf '%s\n' 'timeout 180m' 'fleet-dispatch trainee-review t-one' 'fleet-dispatch run-result t-one')"
 }
 
-# trainee_killed -- start t-one and run its pane line as a shell does, in a linked worktree (w) that holds the half
-# diff a run killed with 137 left, with the real fleet-dispatch as the tail.
+# trainee_killed [rc] -- start t-one and run its pane line as a shell does, in a linked worktree (w) that holds the half
+# diff a run that ended with rc (137, a kill) left, with the real fleet-dispatch as the tail.
 trainee_killed() {
   local line m="$SANDBOX/main" pane="$SANDBOX/pane"
   trainee_start_ready
@@ -329,7 +329,7 @@ trainee_killed() {
   w="$SANDBOX/wt" && git -C "$m" worktree add -q "$w" 2>/dev/null
   printf 'half\n' > "$w/menu.md"
   mkdir -p "$pane"
-  printf '#!/usr/bin/env bash\nexit 137\n' > "$pane/timeout"
+  printf '#!/usr/bin/env bash\nexit %s\n' "${1:-137}" > "$pane/timeout"
   printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$REPO_ROOT/.local/bin/fleet-dispatch" > "$pane/fleet-dispatch"
   chmod +x "$pane"/*
   run env PATH="$pane:$PATH" bash -c "cd $(printf %q "$w") && ${line#* :: }"
@@ -344,6 +344,13 @@ trainee_killed() {
   [ ! -e "$HOME/.local/state/agentctl/dispatch/trainee/t-one.patch" ] || fail "the half diff was saved for review"
   assert_equal "$(jq -r .state <<<"$(agent-queue show t-one --json)")" running
   assert_equal "$(cat "$w/menu.md")" half   # left for reap's wt archive
+}
+
+@test "negative control: a trainee run that ended clean is judged by its tail, whatever its scope lost to an OOM kill" {
+  kernel_oom opencode 't\x2done'
+  trainee_killed 0
+  refute_output --partial 'run-oomed: an OOM kill'
+  assert_output --partial 'trainee-review: t-one'
 }
 
 @test "negative control: a killed trainee run with no OOM kill on record is judged by its tail" {
@@ -771,7 +778,7 @@ echo pass'
   assert_equal "$(qfield "$f" direct)" paid:glm
   assert_equal "$(qfield "$f" trainee)" ''
   line=$(grep -m1 'opencode run' "$NOTES_FIXTURE/calls.log")
-  [[ "$line" == *" srt --settings "*" </dev/null; rc=\$?; fleet-dispatch run-oomed d-one @"*" || { fleet-dispatch direct-land d-one --rc \$rc; }; tmux set-option -t \"\$TMUX_PANE\" @headless d-one 2>/dev/null; "* ]] || fail "no direct landing after the sandboxed run: $line"
+  [[ "$line" == *" srt --settings "*" </dev/null; rc=\$?; { [ \$rc != 0 ] && fleet-dispatch run-oomed d-one @"*"; } || { fleet-dispatch direct-land d-one --rc \$rc; }; tmux set-option -t \"\$TMUX_PANE\" @headless d-one 2>/dev/null; "* ]] || fail "no direct landing after the sandboxed run: $line"
   [[ "$line" != *"trainee-review"* ]] || fail "a direct run hands off to review: $line"
   assert_called 'model-lane log --item d-one --task Fix the menu border #pts/3 --lane trainee --by rule --picked glm --ran glm --harness paid --class fix/s'
 }
