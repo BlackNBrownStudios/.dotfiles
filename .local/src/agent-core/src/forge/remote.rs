@@ -334,7 +334,7 @@ pub fn store_key(key: &str, store: &str, hosts: &Hosts) -> String {
     format!("{store}/{}/{}", parts[1], parts[2])
 }
 
-/// The PR-store key of the repo `dir` lands on (session-outcomes.sh so_checkout_store_key, now a
+/// The PR-store key of the repo `dir` lands on (origin-repo.sh so_checkout_store_key, a
 /// wrapper over `fleet-forge checkout-key`): its Forgejo repo ([`forge_remote`]) under the store's
 /// host ([`store_key`] over `map`'s [`store_host`]), else origin's ([`store_name`]). None for no
 /// `dir`, no origin, or a Forgejo-canonical clone with no remote on a listed host (a mirror-only

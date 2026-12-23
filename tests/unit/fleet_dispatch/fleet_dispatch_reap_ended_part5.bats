@@ -30,8 +30,8 @@ pull_read() { WORKER_RECORD_DIR="$1" run "$REPO_ROOT/.local/bin/fleet-dispatch" 
   # Unanswered again, but the last miss before this one is older than the window: no reap saw it
   # down in between, so the count starts over instead of re-queueing.
   echo 255 > "$NOTES_FIXTURE/ssh.rc"
-  echo $(( $(date +%s) - 2000 )) > "$MISS"
-  touch -d '-1000 seconds' "$MISS"
+  echo $(( $(date +%s) - 2 * DISPATCH_HOST_DEAD )) > "$MISS"
+  touch -d "-$(( DISPATCH_HOST_DEAD + 100 )) seconds" "$MISS"
   run cmd_reap
   assert_success
   [ -n "$(qitem running fix-crash)" ] || fail "a gap in the misses re-queued the item"
@@ -46,7 +46,7 @@ pull_read() { WORKER_RECORD_DIR="$1" run "$REPO_ROOT/.local/bin/fleet-dispatch" 
   printf "OPEN -\n" > "$NOTES_FIXTURE/pr.state"
   gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; cat "$NOTES_FIXTURE/pr.state"'
   run cmd_reap
-  echo $(( $(date +%s) - 700 )) > "$MISS"
+  echo $(( $(date +%s) - DISPATCH_HOST_DEAD - 100 )) > "$MISS"
   run cmd_reap
   assert_output --partial 'requeued queue item fix-crash (its host razer-laptop is lost)'
   it=$(agent-queue show fix-crash --json)
@@ -66,7 +66,7 @@ pull_read() { WORKER_RECORD_DIR="$1" run "$REPO_ROOT/.local/bin/fleet-dispatch" 
   agent-queue move fix-crash review >/dev/null
   sed -i 's/^session: .*/&\nhost: razer-laptop/' "$(qitem review fix-crash)"
   run cmd_reap
-  echo $(( $(date +%s) - 700 )) > "$MISS"
+  echo $(( $(date +%s) - DISPATCH_HOST_DEAD - 100 )) > "$MISS"
   run cmd_reap
   assert_success
   refute_output --partial 'requeued queue item fix-crash'
@@ -77,7 +77,7 @@ pull_read() { WORKER_RECORD_DIR="$1" run "$REPO_ROOT/.local/bin/fleet-dispatch" 
 @test "reap counts no miss for a worker while this machine itself has not reached the store: the fault may be here" {
   lost_host_item
   stub store-sync-age 'exit 1'
-  mkdir -p "${MISS%/*}"; echo $(( $(date +%s) - 700 )) > "$MISS"; touch -d '-100 seconds' "$MISS"
+  mkdir -p "${MISS%/*}"; echo $(( $(date +%s) - DISPATCH_HOST_DEAD - 100 )) > "$MISS"; touch -d '-100 seconds' "$MISS"
   run cmd_reap
   assert_success
   refute_output --partial 'requeued queue item fix-crash'
@@ -91,20 +91,20 @@ pull_read() { WORKER_RECORD_DIR="$1" run "$REPO_ROOT/.local/bin/fleet-dispatch" 
 @test "reap re-queues no item of a worker only this machine cannot reach: a lease home that reaches it keeps it running (ar-10186)" {
   lost_host_item
   stub fleet-host-run 'exit 0'   # ctl-hel1's own ssh to razer-laptop answers
-  mkdir -p "${MISS%/*}"; echo $(( $(date +%s) - 700 )) > "$MISS"; touch -d '-100 seconds' "$MISS"
+  mkdir -p "${MISS%/*}"; echo $(( $(date +%s) - DISPATCH_HOST_DEAD - 100 )) > "$MISS"; touch -d '-100 seconds' "$MISS"
   run cmd_reap
   assert_success
   refute_output --partial 'requeued queue item fix-crash'
   [ -n "$(qitem running fix-crash)" ] || fail "re-queued a live item its host's other lease home still reaches"
   grep -q 'ssh .*kb@192.0.2.27' "$NOTES_FIXTURE/calls.log" || fail 'ctl-hel1 was never asked'
-  grep -q "razer-laptop has not answered here for 600s but answers ctl-hel1, so this machine's link to it is the fault" "$FLEET_DISPATCH_JOURNAL" || fail 'no log line naming the peer that reaches it'
+  grep -q "razer-laptop has not answered here for ${DISPATCH_HOST_DEAD}s but answers ctl-hel1, so this machine's link to it is the fault" "$FLEET_DISPATCH_JOURNAL" || fail 'no log line naming the peer that reaches it'
 }
 
 
 @test "reap re-queues no item of a lost-looking worker while no other lease home answers to confirm it (ar-10186)" {
   lost_host_item
   rm "$NOTES_FIXTURE/ssh.up"   # ctl-hel1 does not answer this machine either
-  mkdir -p "${MISS%/*}"; echo $(( $(date +%s) - 700 )) > "$MISS"; touch -d '-100 seconds' "$MISS"
+  mkdir -p "${MISS%/*}"; echo $(( $(date +%s) - DISPATCH_HOST_DEAD - 100 )) > "$MISS"; touch -d '-100 seconds' "$MISS"
   run cmd_reap
   assert_success
   refute_output --partial 'requeued queue item fix-crash'
@@ -116,7 +116,7 @@ pull_read() { WORKER_RECORD_DIR="$1" run "$REPO_ROOT/.local/bin/fleet-dispatch" 
 @test "reap takes no second lease home's miss as a witness when that home cannot resolve the worker's name either (ar-10186 review)" {
   lost_host_item
   stub fleet-host-run 'echo "ssh: Could not resolve hostname pc-home.lan: Name or service not known" >&2; exit 255'
-  mkdir -p "${MISS%/*}"; echo $(( $(date +%s) - 700 )) > "$MISS"; touch -d '-100 seconds' "$MISS"
+  mkdir -p "${MISS%/*}"; echo $(( $(date +%s) - DISPATCH_HOST_DEAD - 100 )) > "$MISS"; touch -d '-100 seconds' "$MISS"
   run cmd_reap
   assert_success
   [ -n "$(qitem running fix-crash)" ] || fail "a home that shares this machine's resolver fault confirmed a live worker lost"

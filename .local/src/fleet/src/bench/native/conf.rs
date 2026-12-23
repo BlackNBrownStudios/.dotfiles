@@ -111,6 +111,10 @@ pub const LIB_DEFAULTS: &[(&str, &str)] = &[
         "TRIAGE_SPENT_FILE",
         "${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-spent",
     ),
+    (
+        "TRIAGE_REDS_FILE",
+        "${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-reds",
+    ),
     ("TRIAGE_SPENT_STALE_MIN", "60"),
     ("MAIN_STALE_HOURS", "72"),
     ("MAIN_CACHE", "${XDG_CACHE_HOME:-$HOME/.cache}/fleet"),

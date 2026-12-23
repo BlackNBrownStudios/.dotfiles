@@ -189,7 +189,6 @@ pub mod front {
     pub fn bash_hash(tool: &str) -> Option<&'static str> {
         match tool {
             "agent-usage" => Some(env!("FLEET_BASH_HASH_AGENT_USAGE")),
-            "agentctl-session-outcomes" => Some(env!("FLEET_BASH_HASH_AGENTCTL_SESSION_OUTCOMES")),
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
             "fleet-dispatch" => Some(env!("FLEET_BASH_HASH_FLEET_DISPATCH")),
             "judge-eval" => Some(env!("FLEET_BASH_HASH_JUDGE_EVAL")),

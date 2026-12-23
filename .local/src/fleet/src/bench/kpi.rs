@@ -11,7 +11,7 @@
 //! hand_*_to_compact one median over every session they list), so a token lever gets the same kpi,
 //! improve and effect verdicts as a process one. A canary session is an eval, not work: it leaves
 //! the human KPIs and makes the canary ones, scored by the oracle and costed from its outcome row.
-//! The rework KPIs are shares of merged PRs (session-outcomes.sh "rework") that a fix rewrote within
+//! The rework KPIs are shares of merged PRs (session_outcomes `run::rework`) that a fix rewrote within
 //! 7 days (candidate) or within 30 days and named (verified). Each reads the cohort that has had its
 //! whole window: sessions that ended the lag before the window, counting only PRs observed that long
 //! after their merge. A candidate is a lead, not a defect.

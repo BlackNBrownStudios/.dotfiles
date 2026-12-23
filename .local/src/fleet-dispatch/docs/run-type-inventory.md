@@ -121,7 +121,6 @@ These files read a run type too. Their rows are checked for existence only, so a
 | `.local/src/fleet/src/queue/setlink.rs` | `(top)` | name | SETTABLE lists agent, model and routed as plain item fields | - | keep |
 | `.local/bin/agentctl` | `cmd_help` | name | the help text names claude, codex, opencode and binks | - | keep |
 | `.local/bin/agentctl` | `cmd_list_json` | branch | a codex harness with no source takes the codex source | harnesses | keep |
-| `.local/src/agentctl-session-outcomes/agentctl-session-outcomes` | `(top)` | name | the opencode, Codex and agy record paths | end_classifier | ar-3981 |
 | `.local/src/fleet/src/session_outcomes/inputs/metrics.rs` | `row_metrics` | branch | codex and agy rows keep their metrics | end_classifier | ar-3981 |
 | `.local/src/fleet/src/session_outcomes/push/gateway.rs` | `on_gateway` | branch | prices a non-claude item at the gateway | harnesses | keep |
 | `.local/src/fleet/src/session_outcomes/headless/mod.rs` | `rows` | branch | reads an opencode db, then Codex and agy records | end_classifier | ar-3981 |

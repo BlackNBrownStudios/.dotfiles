@@ -144,15 +144,15 @@ load 'fleet_dispatch_reap_ended'
   assert_success
   [ -n "$(qitem running fix-crash)" ] || fail "one miss re-queued the item"
   [ -s "$MISS" ] || fail "no mark for the host that did not answer"
-  # The first miss was 700s ago and the last one a pass ago: unanswered on every reap since.
-  echo $(( $(date +%s) - 700 )) > "$MISS"
+  # The first miss is older than DISPATCH_HOST_DEAD and the last one a pass ago: unanswered on every reap since.
+  echo $(( $(date +%s) - DISPATCH_HOST_DEAD - 100 )) > "$MISS"
   touch -d '-100 seconds' "$MISS"
   run cmd_reap
   assert_success
   assert_output --partial 'requeued queue item fix-crash (its host razer-laptop is lost)'
   it=$(agent-queue show fix-crash --json)
   assert_equal "$(jq -r '[.state, .salvage, .lost] | join("|")' <<<"$it")" 'queued|feat/fix@abc123|razer-laptop sid-a'
-  [[ "$(jq -r .note <<<"$it")" == "session game-agent-1 lost with its host razer-laptop, unanswered for 600s; requeued from feat/fix@abc123; was: patched the parser, tests next" ]] || fail "note: $(jq -r .note <<<"$it")"
+  [[ "$(jq -r .note <<<"$it")" == "session game-agent-1 lost with its host razer-laptop, unanswered for ${DISPATCH_HOST_DEAD}s; requeued from feat/fix@abc123; was: patched the parser, tests next" ]] || fail "note: $(jq -r .note <<<"$it")"
   grep -q 'host razer-laptop lost, queue item fix-crash requeued from feat/fix@abc123' "$FLEET_DISPATCH_JOURNAL" || fail 'no log line for the lost host'
   grep -q 'razer-laptop does not answer ctl-hel1 either' "$FLEET_DISPATCH_JOURNAL" || fail 'requeued with no second lease home confirming the host is down'
   run item_brief "$it"
@@ -168,7 +168,7 @@ load 'fleet_dispatch_reap_ended'
   run cmd_reap
   assert_success
   [ -n "$(qitem running fix-crash)" ] || fail "one miss re-queued the item"
-  echo $(( $(date +%s) - 700 )) > "$MISS"
+  echo $(( $(date +%s) - DISPATCH_HOST_DEAD - 100 )) > "$MISS"
   touch -d '-100 seconds' "$MISS"
   run cmd_reap
   assert_output --partial 'requeued queue item fix-crash (its host razer-laptop is lost)'

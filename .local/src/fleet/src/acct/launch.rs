@@ -3,10 +3,11 @@
 //! verbs (`park`, `unpark`, `move`, `cancel-ci`, `trust`, in `park`). Usage is the tool's help
 //! (usage.txt): pick ranks the usage rows fetch.rs reads (`accounts-json`).
 
-use super::accounts::{stdout_of, Ctx};
+use super::accounts::Ctx;
 use super::{cli, link, park, setup, token};
 use crate::json::{self, Value};
 use crate::{env_set, which};
+use agent_core::cmd::unit_part;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
@@ -231,19 +232,6 @@ fn ppid(pid: u32) -> Option<u32> {
 /// The tmux server's pid, the second field of `TMUX` (`<socket>,<server pid>,<session>`).
 fn tmux_server(tmux: &str) -> Option<String> {
     tmux.split(',').nth(1).map(str::to_string)
-}
-
-/// `systemd-escape -- <s>`, one unit-name part, so a literal `-` only separates the parts.
-fn unit_part(s: &str) -> String {
-    if s.is_empty() {
-        return String::new();
-    }
-    stdout_of(
-        Command::new("systemd-escape")
-            .args(["--", s])
-            .stderr(Stdio::null()),
-    )
-    .unwrap_or_default()
 }
 
 /// The project the working dir belongs to: project-map's `project_for_path`, the Rust twin of the

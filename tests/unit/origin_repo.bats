@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # origin-repo.sh: the one origin URL -> <owner>/<repo> parse. Before it, agent-land, fleet-sessions,
-# session-outcomes.sh and tmux/worktree.sh each had their own, and they disagreed
+# forge-pr.sh and tmux/worktree.sh each had their own, and they disagreed
 # on a trailing slash, an ssh:// URL and which host counts. Each URL form gets a case.
 
 bats_require_minimum_version 1.5.0
@@ -318,7 +318,7 @@ checkout_fixture() {
   git -C "$CLONE" remote add origin https://github.com/o/r.git
   printf 'tok\n' > "$BATS_TEST_TMPDIR/token"
   # A GitHub PR ref on a GitHub clone, then a token file, as autopull's fetch of the private repo has.
-  local ref_rc='. "$1/session-outcomes.sh"; rc=0; so_ref_forgejo o/r#5 "$2" >/dev/null || rc=$?; echo "ref rc=$rc"'
+  local ref_rc='. "$1/forge-pr.sh"; rc=0; so_ref_forgejo o/r#5 "$2" >/dev/null || rc=$?; echo "ref rc=$rc"'
   local env_rc='. "$1/origin-repo.sh"; rc=0; FORGEJO_TOKEN_FILE=$3 so_forgejo_git_env || rc=$?; echo "env rc=$rc keys=${GIT_CONFIG_COUNT:-none}"'
   # NEGATIVE CONTROL: the built lib reads the ref as gh (rc 1) and lists the host's helper keys
   SO_FORGEJO_HOSTS=git.example.test run bash -c "$ref_rc; $env_rc" _ "$REPO_ROOT/.local/lib" "$CLONE" "$BATS_TEST_TMPDIR/token"
