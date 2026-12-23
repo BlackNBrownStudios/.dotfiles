@@ -45,6 +45,9 @@ use proposed::*;
 mod similar;
 pub use similar::*;
 
+mod closest;
+use closest::*;
+
 mod overlap;
 pub(crate) use overlap::*;
 
