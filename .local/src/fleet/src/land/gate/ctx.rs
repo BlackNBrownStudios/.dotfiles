@@ -255,6 +255,13 @@ impl Ctx {
         r
     }
 
+    /// [`Ctx::op_ran`] of an op that reads TEXT after the token's line.
+    pub fn op_fed(&self, op: &str, text: &str) -> Ran {
+        let r = self.op_call(op, &[], &[]).stdin(&format!("{}\n{text}", self.token)).run();
+        crate::signals::stop_if_caught();
+        r
+    }
+
     fn op_call(&self, op: &str, flags: &[&str], words: &[&str]) -> Call {
         let mut args = vec![op, "--pr", &self.pr, "--repo", &self.repo, "--fj", &self.fj];
         args.extend(["--pr-ref", &self.pr_ref]);

@@ -2,14 +2,20 @@
 //! forge. `Land` is one landing's state; each step is a method in the file of its subject, and a step that stops the
 //! landing returns a [`Stop`], which [`main`] prints, records and turns into the exit.
 
+mod after;
+mod args;
 mod base;
 mod checks;
 mod handoff;
 mod head;
+mod item;
 mod outage;
+mod place;
+mod record;
 mod runs;
 mod submodules;
 
+use std::collections::HashMap;
 use std::process::Command;
 use std::time::Instant;
 
@@ -144,9 +150,34 @@ struct Land {
     /// The checkout agent-land cut a worktree from, and its own clone: the landing sits in one it made.
     cut_from: String,
     clone_dir: String,
-    /// The PR `--supersedes` names, and how the repo was told when no `--repo` was given.
+    /// The clone the project map named, and the worktree cut from it at the PR's head.
+    home_dir: String,
+    cut_tree: String,
+    /// The worktree this run locked, and git's lock file for it.
+    locked: Option<(String, String)>,
+    /// The checksum of the code this run came from.
+    code: String,
+    /// The PR `--supersedes` names, that PR as a ref once it is proven the item's, and what told the repo.
     sup: String,
+    sup_ref: String,
     repo_from: String,
+    /// What named the item when `--item` did not.
+    implied: String,
+    /// The PR's state as the forge last read it.
+    state: String,
+    /// The merge commit, once the forge names it.
+    oid: String,
+    /// The `open_pr:` this landing's own replaced.
+    prior_open: String,
+    /// The merge commit of each other PR the item records.
+    prior_oid: HashMap<String, String>,
+    /// The name the forge gives each repo the item's refs name.
+    canon_seen: HashMap<String, String>,
+    /// The item's row, and one an item returned unfinished left started.
+    row: Option<record::Row>,
+    part_row: Option<record::PartRow>,
+    /// Each plan phase this landing finishes, as (plan, N).
+    land_phases: Vec<(String, String)>,
 }
 
 /// SECS as a refusal says it: seconds under two minutes, else whole minutes.
