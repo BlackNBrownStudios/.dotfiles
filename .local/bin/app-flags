@@ -121,7 +121,8 @@ cmd_set() {
     [[ "$old" != "$value" ]] || { echo "$app $name is already $value on $REF"; return 0; }
     # shellcheck disable=SC2001 # a whole-line replace by anchored pattern, not a substring
     new=$(sed "s/^$name=.*/$name=$value/" <<< "$cur")
-    if [[ "${AGENT_AUDITED:-}" == "$PPID" && -z "${KBLAB_AGENT_SESSION:-}" ]]; then by=agent-web; else by=hand; fi
+    # the test `settings` makes (its actor)
+    if [[ "${AGENT_AUDITED:-}" == "$PPID" ]] && ! agent-core settings agent-session > /dev/null; then by=agent-web; else by=hand; fi
     local body
     body=$(jq -nc --arg c "$(printf '%s\n' "$new" | base64 -w0)" --arg sha "$sha" --arg ref "$REF" \
         --arg msg "flags($app): $name $old -> $value (by $by)" '{content: $c, sha: $sha, branch: $ref, message: $msg}')

@@ -7,14 +7,9 @@ use super::{conf_line, num, path_of, Conf, Form, Paths, Settings};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-/// Set by `kblab` to `agent_session`'s answer. Its rows run on the hub's runner, which marks them
-/// audited and drops the session's ids; without this, `settings` takes an agent's run for the human
-/// on agent-web (ar-11144).
-pub const KBLAB_SESSION_ENV: &str = "KBLAB_AGENT_SESSION";
-
 /// The env a session's harness sets in its shell, one place for every CLI: Claude Code, Codex,
-/// Gemini, opencode, and a dispatched queue item; and what `kblab` carries of them. Any one of them
-/// set makes the run an agent session's (`agent-core settings shell` prints it as SETTINGS_AGENT_ENV).
+/// Gemini, opencode, and a dispatched queue item. Any one of them set makes the run an agent
+/// session's (`agent-core settings shell` prints it as SETTINGS_AGENT_ENV).
 pub const AGENT_ENV: &[&str] = &[
     "CLAUDE_CODE_SESSION_ID",
     "CLAUDECODE",
@@ -22,7 +17,6 @@ pub const AGENT_ENV: &[&str] = &[
     "GEMINI_CLI",
     "OPENCODE",
     "AGENT_QUEUE_ITEM",
-    KBLAB_SESSION_ENV,
 ];
 
 /// `NAME=value` of the first AGENT_ENV variable set in this run; None for a hand run, or a unit's.

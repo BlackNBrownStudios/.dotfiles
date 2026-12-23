@@ -1,7 +1,7 @@
 {"call":["now"],"rc":0,"out":"1800000000","err":"","files":""}
 {"call":["eval","eval \"$(agent-core settings shell)\" && printf \"%s\\n\" \"$SETTINGS_OVERRIDES\" \"$SETTINGS_HISTORY\""],"rc":0,"out":"<sandbox>/overrides\n<sandbox>/history.jsonl\n","err":"","files":""}
 {"call":["eval","unset SETTINGS_OVERRIDES SETTINGS_HISTORY; eval \"$(agent-core settings shell)\" && printf \"%s\\n\" \"$SETTINGS_OVERRIDES\" \"$SETTINGS_HISTORY\""],"rc":0,"out":"<home>/.agent/settings/overrides\n<home>/.agent/settings/history.jsonl\n","err":"","files":""}
-{"call":["eval","eval \"$(agent-core settings shell)\" && printf \"%s\\n\" $SETTINGS_AGENT_ENV"],"rc":0,"out":"CLAUDE_CODE_SESSION_ID\nCLAUDECODE\nCODEX_THREAD_ID\nGEMINI_CLI\nOPENCODE\nAGENT_QUEUE_ITEM\nKBLAB_AGENT_SESSION\n","err":"","files":""}
+{"call":["eval","eval \"$(agent-core settings shell)\" && printf \"%s\\n\" $SETTINGS_AGENT_ENV"],"rc":0,"out":"CLAUDE_CODE_SESSION_ID\nCLAUDECODE\nCODEX_THREAD_ID\nGEMINI_CLI\nOPENCODE\nAGENT_QUEUE_ITEM\n","err":"","files":""}
 {"call":["keys","pace"],"rc":0,"out":"pace.PACE_SLACK_PCT\npace.RESERVE_PCT\npace.SESSION_RATE\npace.CLAUDE_SESSION_RATE\npace.ACTIVE_MIN\npace.MODEL_WEIGHT_SONNET\npace.MODEL_WEIGHT_HAIKU\npace.BURN_OVER_PCT\npace.UNDERUSE_HOURS\npace.UNDERUSE_GAP_PCT\npace.TOKEN_WARN_DAYS\npace.WAKE_BUDGET\npace.WAKE_SETTLE_MIN\n","err":"","files":""}
 {"call":["keys","nope"],"rc":0,"out":"","err":"","files":""}
 {"call":["keys"],"env":{"SETTINGS_REGISTRY":"/nonexistent/settings.json"},"rc":1,"out":"","err":"settings-answers: cannot read the settings registry /nonexistent/settings.json","files":""}

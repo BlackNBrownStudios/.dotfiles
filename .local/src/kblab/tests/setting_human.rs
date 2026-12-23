@@ -63,7 +63,7 @@ impl Sandbox {
 fn an_agent_session_cannot_set_or_end_a_human_key() {
     let b = Sandbox::new("refused");
     let set = ["set", "cap.HUMAN", "value=5", "--yes"];
-    // the two ids the hub's runner drops, and one it keeps
+    // kblab runs `settings` on the hub's audited runner, which must leave each of these on the command
     for name in ["AGENT_QUEUE_ITEM", "CLAUDE_CODE_SESSION_ID", "CLAUDECODE"] {
         let out = b.setting(&set, Some((name, "x1")));
         let err = String::from_utf8_lossy(&out.stderr);
