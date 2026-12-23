@@ -12,43 +12,17 @@ candidates_drop() {
     && mv -f "$CANDIDATES.$$" "$CANDIDATES" || rm -f "$CANDIDATES.$$"
 }
 
-# picks <candidates> <room> -> the rows to launch: the row's latest verdict is a dispatch made
-# under a policy that still defines its rule, for its current text, S or M, clear, agent-only, naming one area, and
-# judged no higher a tier than the row counts as (all checked here too, so a lax verdict cannot
-# launch anything); never two on an area, held by an active item or picked now; in RANK_JQ order.
-# A triage_queued red is triage_promote's, so neither picks nor t3_ready takes one.
-# A `gated` row (cmd_candidates: its gates all cleared) is committed work: no verdict or size
-# is asked of it, only the tier ceiling; a `failed` verdict (its session died) still holds it, and so does a
-# compliance skip no sign-off on it lifts (compliance_held, ar-10537). It
-# keeps the area a verdict named, so the area rule still holds it; with none it is its own (area_key).
-picks() {
-  local cands="$1" room="$2" ranked
-  [ "$room" -gt 0 ] && [ -n "$cands" ] || return 0
-  ranked=$(picks_ranked "$cands") || return
-  # The cut loads RANK_JQ alone (area_key, rank): a ROW_JQ def it needs goes in picks_ranked.
-  # bounded: room is one integer
-  jq -c --argjson room "$room" "$RANK_JQ"'unique_by([.project, area_key]) | rank | .[:$room] | .[]' <<<"$ranked"
+# picks_store <op> [<candidates>] -> one `store` op of picks.rs over the pass's gates and idle pools: the rows a session
+# may take by the verdicts in force, or those the judge has yet to read. Status 1 when a read failed.
+picks_store() {
+  load_gates
+  (walk_env; export TRIAGE_ROUTES; printf '%s\x1d\x1d%s\x1d%s' "${GATES_OUT:-}" "${POOL_IDLE:-}" "${2:-}" | dispatch_store "$1")
 }
 
-# picks_ranked <candidates> -> one JSON array: every row picks may take, its area set, in RANK_JQ order, before
-# its one-row-an-area cut, so the first of an area is the one picks takes; day_ranked adds the tier-3 rows to it.
-picks_ranked() {
-  # bounded: each project's game names, the policy's rule names and one integer
-  jq -sc --slurpfile triage_queued <(triage_queued_json "$1") --argjson games "$(dispatch_store game-areas <<<"$1")" --argjson prules "$(policy_rules)" --argjson max "$UNATTENDED_TIER_CEILING" \
-    --slurpfile v <(latest_verdicts) "$RANK_JQ$ROW_JQ"'
-    ($v | map({key: ([.project, .owner, .key] | tostring), value: .}) | from_entries) as $by
-    | map(select(triage_queued | not) | . as $c | $by[[.project, .owner, .key] | tostring] as $d
-      | if $c.gated == true then
-          select(($d == null or $d.verdict != "failed") and ($d | compliance_held($c) | not) and ($c.tier | type) == "number" and $c.tier <= $max) | . + {area: row_area($d; $games)}
-        else
-          ($c | triage_red) as $red
-          | select($d != null and ($d.verdict == "dispatch" or ($d | red_unclear($c)))
-              and (eff_size($d) | IN("S", "M"))
-              and ($d.clear == true or $red) and $d.agent_only == true and ($d | usable($prules)) and ($d | holds($c))
-              and ($d.tier | type) == "number" and $d.tier <= $c.tier and $c.tier <= $max
-              and ($d.area | type) == "string" and ($d.area != "" or $red))
-          | . + {area: row_area($d; $games)} end)
-    | rank' <<<"$1"
+# picks <candidates> <room> -> the day rows to launch, one an area, at most <room>, in rank order.
+picks() {
+  [ "$2" -gt 0 ] && [ -n "$1" ] || return 0
+  (walk_env; export TRIAGE_ROUTES; dispatch_store picks --room "$2" <<<"$1")
 }
 
 # fill_held_record -- after a real pass, under its lock: FILL_HELD_REC counts the passes in a row whose fill held on
@@ -72,11 +46,8 @@ fill_held_record() {
   return 0
 }
 
-# unjudged_rows ->the open rows no verdict covers yet, tier-3 rows and day candidates, once each. A
-# row both list goes to the judge as its tier-3 copy (tier 3, the highest the gate allows it), so the
-# judge may `dispatch` it at any tier: picks takes a tier 1 or 2 dispatch, t3_ready a tier 3 one.
-# A gated row (cmd_candidates) is never judged: its gates cleared, so it is committed work.
-unjudged_rows() { { t3_rows "$(judged_keys)" judging; cmd_candidates; } | jq -sc 'map(select(.gated | not)) | unique_by([.project, .owner, .key])[]'; }
+# unjudged_rows -> the open rows no verdict covers yet, tier-3 rows and day candidates, once each.
+unjudged_rows() { picks_store unjudged; }
 
 # judge_once -- judge the open rows no verdict covers, once a pass, however many fills ask: one batch before the
 # pass's starts (JUDGE_ONE), so no start waits on a backlog, and the rest on the ask after them (JUDGE_RC stays empty while rows are left). A dry
@@ -99,24 +70,14 @@ judge_once() {
   [ "$rc" = "$EX_BUDGET" ] || return "$rc"
 }
 
-# day_ranked <candidates> -> one JSON array: every row picks may take (picks_ranked) and the tier-3 rows (t3_picks,
-# which merge behind the red-fix gate), in RANK_JQ order, before day_picks' one-row-an-area cut, so the first of an
-# area is the one day_picks starts. row_state_facts reads it to name the row ahead of each other one (ar-10337).
-# Status 1 when a read failed, with the rows the other reads gave still printed.
-day_ranked() {
-  local day t3 rc=0
-  day=$(picks_ranked "$1") || { day='[]'; rc=1; }
-  t3=$(t3_rows '') && t3=$(t3_picks "$t3") || rc=1
-  { printf '%s\n' "$day"; jq -sc . <<<"$t3"; } | jq -sc "$RANK_JQ"'add | rank' && return "$rc"
-}
+# day_ranked <candidates> -> one JSON array: every row picks may take and the tier-3 rows (which merge behind the red-fix
+# gate), in rank order before day_picks' one-row-an-area cut, so the first of an area is the one day_picks starts.
+# row_state_facts reads it to name the row ahead of each other one (ar-10337).
+day_ranked() { picks_store day-ranked "$1"; }
 
-# day_picks -> the rows a session may take: day_ranked over every open row, judged ones included (a row
-# judged on an earlier pass can be picked now), one row an area. Both its reads take the held areas
-# from one queue read (ACTIVE_SNAP, active_items): picking moves no item. A failed read drops only its own rows.
-day_picks() {
-  local ACTIVE_SNAP; ACTIVE_SNAP=$(active_items) || unset ACTIVE_SNAP
-  day_ranked "$(all_open)" | jq -c "$RANK_JQ"'unique_by([.project, area_key]) | rank | .[]'
-}
+# day_picks -> the rows a session may take: every open row, judged ones included (a row judged on an earlier pass can
+# be picked now), one row an area.
+day_picks() { picks_store day-picks; }
 
 # row_task <candidate row> -> the task promote gives its item: the row's own words, its checkbox and its leading
 # #tags cut (BOARD_TAGS_ERE, as row_words cuts them), so a row filed as written (`#from/fleet-bench check(alert): ...`)
@@ -875,43 +836,4 @@ cmd_fill() {
   [ -n "$ready$unj" ] || { echo "fill: no open row to promote"; return 0; }
   [ -z "$ready" ] || jq -r '"ready     \(.project) (\(.stage)) \(.owner), \(.worker), \(.area), \(.priority): \(.key) [\(.why // "")]"' <<<"$ready"
   [ -z "$unj" ] || jq -r '"unjudged  \(.project) (\(.stage)) \(.owner): \(.key)"' <<<"$unj"
-}
-
-# t3_rows <judged> [judging] -> the open agent-owned rows on the agent board of every DISPATCH_PROFILES project at
-# stage dev or later (a draft: its stage rollup row and the rows under it) that a worker may not take because of tier
-# alone: no tier tag below 3 and not on the human-merge list, save an auth row the auth-pr rule lets through (judging:
-# unjudged_rows, so the judge sees it). `order` is the row's place on its board, newest first; `rank` puts what the
-# human asked for, then observer rows, first (cleanup rows rank by kinds.json like any other, in t3_picks). A row with
-# a gate not yet clear is left out, as a #plan row is, and one whose gates all cleared is `gated` (cmd_candidates);
-# none when the gates could not be read (GATES_FAILED). The walk is candidates.rs.
-t3_rows() { walk_store t3 "$1" "${2:-}"; }
-
-# t3_ready <rows> -> the t3_rows whose verdict, under a policy that still defines its rule and for the row's current
-# text, is a `dispatch` the judge read as tier 3, S or M, clear, agent-only and in one area, with that
-# area on the row. A dispatch it read as tier 1 or 2 is a day worker's (picks), unless the row's own tier
-# (`row_tier`: a #tier/3 tag, a ci/infra type, or untagged where no untagged worker reads the lane) is 3: no day worker takes that row, and policy.md "Tier"
-# sends a tier 3 row the judge dispatches to this gate (ar-6987: ar-4224, nc-30, ar-2869 sat 189-645h).
-# A `gated` row needs no verdict, as in picks: only a `failed` one (its session died) or a compliance_held skip holds it.
-t3_ready() {
-  [ -n "$1" ] || return 0
-  # bounded: one line per dispatch policy rule; project area names, one per project
-  jq -sc --slurpfile triage_queued <(triage_queued_json "$1") --argjson prules "$(policy_rules)" --argjson games "$(dispatch_store game-areas <<<"$1")" --slurpfile v <(latest_verdicts) "$ROW_JQ"'
-    ($v | map({key: ([.project, .owner, .key] | tostring), value: .}) | from_entries) as $by
-    | .[] | select(triage_queued | not) | . as $c | $by[[.project, .owner, .key] | tostring] as $d
-    | if $c.gated == true then select(($d == null or $d.verdict != "failed") and ($d | compliance_held($c) | not)) | . + {area: row_area($d; $games)}
-      else
-        select($d != null and $d.verdict == "dispatch" and ($d.tier == 3 or $c.row_tier == 3)
-          and (eff_size($d) | IN("S", "M")) and $d.clear == true and $d.agent_only == true
-          and ($d | usable($prules)) and ($d | holds($c))
-          and ($d.area | type) == "string" and $d.area != "")
-        | . + {area: row_area($d; $games)} end' <<<"$1"
-}
-
-# t3_picks <rows> -> the t3_ready rows a session may take, in RANK_JQ order, as picks ranks the day
-# rows they merge with (cleanup first). Each (worker
-# tier3) merges behind the red-fix gate (policy.md "Tier"), which item_brief names and agent-land
-# enforces.
-t3_picks() {
-  t3_ready "$1" | jq -c '. + {worker: "tier3", t3rank: [.rank, .prio, (0 - .order)]}' |
-    dispatch_store rank-fields --today "${DISPATCH_TODAY:-$(date +%F)}" | jq -sc "$RANK_JQ"'rank | .[]'
 }

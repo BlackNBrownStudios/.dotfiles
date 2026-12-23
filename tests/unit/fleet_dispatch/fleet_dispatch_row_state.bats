@@ -31,7 +31,7 @@ contract_board() {
   # gm-13 was skipped on its old text: the edit is judged afresh, so that skip no longer holds it.
   row game agent gm-13 "- [ ] fix(game): skipped before its edit $T <!-- id:gm-13 -->"
   row game agent gm-10 "- [ ] feat(game): split me first $T #plan <!-- id:gm-10 -->"
-  # gm-11 is tier 3 with no worker tag: the tier-3 gate takes it (t3_picks), so dispatch owns it (mighty-dawn P5).
+  # gm-11 is tier 3 with no worker tag: the tier-3 gate takes it (day_picks), so dispatch owns it (mighty-dawn P5).
   row game agent gm-11 "- [ ] fix(game): a tier-3 row #tier/3 <!-- id:gm-11 -->"
   # gm-12 needs shaping but already waits on an ask, whose answer decides it.
   row game agent gm-12 "- [ ] feat(game): split me, asked already $T #plan #ask/a1 <!-- id:gm-12 -->"

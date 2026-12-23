@@ -6,6 +6,7 @@
 //! cluster-item --projects LIST           exit 0 when the item's project is one of the words of LIST (pace.sh)
 //! short-item                             exit 0 when the item is marked `short` (pace.sh)
 //! over-pace --max M LOAD CORES [PEND]    exit 0 when LOAD plus PEND, per core, is over M (pace.sh)
+//! pace-load --max M --cpus N --loadavg F BUSY   `<load> <load1> <busy> <load15>`, exit 0 when load is BUSY (pace.sh)
 //! other-room --harnesses F < rows        exit 0 when a source a harness of F spends has room in the `claude-acct room --json` rows (pace.sh)
 //! gate-id WHY                            the gates.tsv id of a gate's hold text: hold, restore, room, usage or machine (pace.sh)
 //! cluster-login --projects L --words RE  exit 0 when the item on stdin needs the cluster login: its tag, a research item of a cluster project, or a title or task RE names (pace.sh)
@@ -38,6 +39,35 @@ fn num(s: &str) -> f64 {
 pub fn over_pace(load: &str, cores: &str, pending: &str, max: &str) -> bool {
     let c = num(cores);
     c != 0.0 && (num(load) + num(pending)) / c > num(max)
+}
+
+/// The readings of this machine's load pace (`pace_load`), `<load> <load1> <busy> <load15>` with `-`
+/// for one unread, and whether `load` is the cores busy rather than the 1-min load. Busy is judged when
+/// it is the lower reading and the 15-min load is within `max` per CPU of `cpus`, every CPU the machine
+/// has, as NodeLoadHigh judges it.
+///
+/// Why busy at all: load average lags a spike by minutes and counts threads blocked in the kernel, which
+/// use no CPU; on 2026-11-17 the 0.9 pace held 150+ runnable items for an hour with the CPU 66% idle
+/// (ar-2851). A CPU at the pace, or waiting on its disks, reads busy too (`cpu_jiffies`). Why only while
+/// the 15-min load is within the pace: over it there is no spike, and starts admitted on the busy
+/// reading's dips between build bursts held razer-laptop over the alert line (ar-11107, 2026-12-22: 39
+/// sessions started there in 80 min). A longer hold of blocked threads therefore holds this machine,
+/// where NodeLoadHigh reports it too, and the workers take the items. fleet-assess's HOLD still judges
+/// load average alone.
+pub fn pace_load(loadavg: &str, busy: &str, cpus: &str, max: &str) -> (String, bool) {
+    let f: Vec<&str> = loadavg.split_whitespace().collect();
+    let (load1, load15) = (f.first().copied(), f.get(2).copied());
+    let reads_busy = !busy.is_empty()
+        && load1.is_some_and(|l| num(busy) < num(l))
+        && load15.is_some_and(|l| num(l) <= num(max) * num(cpus));
+    let load = if reads_busy {
+        busy
+    } else {
+        load1.unwrap_or("0")
+    };
+    let busy = if busy.is_empty() { "-" } else { busy };
+    let (load1, load15) = (load1.unwrap_or("-"), load15.unwrap_or("-"));
+    (format!("{load} {load1} {busy} {load15}"), reads_busy)
 }
 
 /// Whether the item's `tags` (one space-separated string) name `tag`, as `[[ " $tags " == *" $tag "* ]]`
@@ -286,6 +316,12 @@ pub(crate) const OPS: &Ops = &[
         Ok(verdict(item_is(c, short_item)?))
     }),
     ("over-pace", &["--max"], 3, over_pace_op),
+    (
+        "pace-load",
+        &["--max", "--cpus", "--loadavg"],
+        1,
+        pace_load_op,
+    ),
     ("other-room", &["--harnesses"], 0, other_room_op),
     ("gate-id", &[], 1, |c| {
         emit(gate_id(c.word(0, "a hold text")?));
@@ -371,6 +407,15 @@ fn over_pace_op(c: &Call) -> Result<i32, String> {
     Ok(verdict(over_pace(load, cores, pending, need(c, "--max")?)))
 }
 
+fn pace_load_op(c: &Call) -> Result<i32, String> {
+    // a loadavg that cannot be read is no reading, never an error: the pace then reads 0, as it did
+    let loadavg = std::fs::read_to_string(need(c, "--loadavg")?).unwrap_or_default();
+    let busy = c.words.first().map_or("", String::as_str);
+    let (line, reads_busy) = pace_load(&loadavg, busy, need(c, "--cpus")?, need(c, "--max")?);
+    emit(line);
+    Ok(verdict(reads_busy))
+}
+
 fn other_room_op(c: &Call) -> Result<i32, String> {
     // a map that cannot be read, or an empty answer, is no room, as `[ -r ] && [ -n ]` and jq -e read it
     let Ok(map) = std::fs::read_to_string(need(c, "--harnesses")?) else {
@@ -389,6 +434,25 @@ mod tests {
 
     fn v(s: &str) -> Value {
         parse(s).unwrap()
+    }
+
+    #[test]
+    fn busy_is_judged_when_lower_and_the_15_min_load_is_within_the_pace_of_every_cpu() {
+        let read = |loadavg: &str, busy: &str| pace_load(loadavg, busy, "16", "0.9");
+        assert_eq!(
+            read("18 16 14.4 1/1 1", "2.0"),
+            ("2.0 18 2.0 14.4".to_string(), true)
+        );
+        // the 15-min load over the pace is no spike: the 1-min load is judged, busy still reported
+        assert_eq!(
+            read("18 16 14.5 1/1 1", "2.0"),
+            ("18 18 2.0 14.5".to_string(), false)
+        );
+        // NEGATIVE CONTROL: busy at or over the 1-min load, or unread, is never the reading
+        assert_eq!(read("8 8 8", "9"), ("8 8 9 8".to_string(), false));
+        assert_eq!(read("8 8 8", "8"), ("8 8 8 8".to_string(), false));
+        assert_eq!(read("8 8 8", ""), ("8 8 - 8".to_string(), false));
+        assert_eq!(read("", "2.0"), ("0 - 2.0 -".to_string(), false));
     }
 
     #[test]
