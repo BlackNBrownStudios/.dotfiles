@@ -442,8 +442,6 @@ agent_conf_seed() {
   while read -r a k v; do
     grep -q "^$k=" "$AGENTCTL_CONF_DIR/$a.conf" 2>/dev/null || printf '%s=%s\n' "$k" "$v" >> "$AGENTCTL_CONF_DIR/$a.conf"
   done <<'SEED'
-inbox-plan INBOX_PLAN_MAX 3
-inbox-plan INBOX_PLAN_REVIEW_MAX 3
 inbox-triage INBOX_SWEEP_QUIET 30
 inbox-triage INBOX_TRIAGE_MAX 40
 inbox-triage INBOX_VAGUE_ASK_DAYS 3

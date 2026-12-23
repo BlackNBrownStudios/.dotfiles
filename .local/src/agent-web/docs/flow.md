@@ -80,9 +80,9 @@ Read from the lease holder's MQTT topics (`summary_dispatch`, `runner_fleet_disp
 
 The inbox panel has Inbox and Dropped views. Edit changes a waiting line's words and preserves its details. Drop moves it into its store's `## Dropped` section with a reason. Dropped shows that saved section, including drops synced from another host; Restore returns a line to its original store. The selected view and its filters stay in the URL.
 
-`GET /api/intake/dropped` reads `notes outbox dropped --json` and each project's `inbox dropped --json` verb with its profile. The shared table uses the `d` query prefix. The read is cached for 60 seconds and cleared by outbox/settings events and intake writes. Failed sources show errors beside the rows that could be read.
+`GET /api/intake/dropped` reads `notes outbox dropped --json`, `notes inbox dropped --json` (the captures) and each project's `inbox dropped --json` verb with its profile. The shared table uses the `d` query prefix. The read is cached for 60 seconds and cleared by outbox/settings events and intake writes. Failed sources show errors beside the rows that could be read.
 
-Every write uses the existing action table: `outbox-edit`, `inbox-edit`, `outbox-drop`, `inbox-drop`, `outbox-restore` and `inbox-restore`. These run the store's CLI with `--exact` and the displayed raw line. Project actions also carry profile and sheet owner. A changed line is refused instead of selecting a different line by a saved position.
+Every write uses the existing action table: `outbox-edit`, `inbox-edit`, `outbox-drop`, `inbox-drop`, `outbox-restore`, `inbox-restore` and `captures-restore`. These run the store's CLI with `--exact` and the displayed raw line. Project actions also carry profile and sheet owner. A changed line is refused instead of selecting a different line by a saved position.
 
 | Symptom | Check | Action |
 |---|---|---|

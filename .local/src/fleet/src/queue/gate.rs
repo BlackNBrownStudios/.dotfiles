@@ -5,6 +5,7 @@
 //! listing serve every tag; `--all` also reads the open board for its tags.
 
 use super::board::{self, Board, DUP_HOPS, NOTES};
+use super::hold::redgreen::Red;
 use super::hold::{self, Eval, World};
 use super::{asks, cli, store, tags};
 use crate::json::quote;
@@ -269,6 +270,8 @@ pub struct Engine<'a> {
     bad: HashMap<String, String>,
     holds: HashMap<String, (String, bool)>,
     rows: HashMap<String, String>,
+    /// The open rows among `rows`, whose text says whether they fix a red main.
+    open: HashMap<String, board::Row>,
     unread: bool,
 }
 
@@ -284,6 +287,7 @@ impl<'a> Engine<'a> {
             bad: HashMap::new(),
             holds: HashMap::new(),
             rows: HashMap::new(),
+            open: HashMap::new(),
             unread: false,
         }
     }
@@ -351,15 +355,17 @@ impl<'a> Engine<'a> {
             .map(String::from)
             .collect();
         if !ids.is_empty() {
-            let (rows, unread) = board::rows_state(NOTES, &ids);
-            self.rows.extend(rows);
-            self.unread |= unread;
+            let r = board::rows_state(NOTES, &ids);
+            self.rows.extend(r.states);
+            self.open.extend(r.open);
+            self.unread |= r.unread;
         }
     }
 
     /// An `after/<row>` gate: clear once that row closed done, dead once it was dropped or when no row
     /// has that id, pending while it is open or the board cannot be read; a dup-closed row reads as the
-    /// row it was folded into.
+    /// row it was folded into. An open row that fixes a red main is clear, with why, once main passes the
+    /// test it names (hold/redgreen.rs).
     fn after_line(&mut self, row: &str) -> (State, String) {
         let (mut id, mut via) = (row.to_string(), String::new());
         let mut r = self.rows.get(&id).cloned().unwrap_or_default();
@@ -384,7 +390,13 @@ impl<'a> Engine<'a> {
             ),
             // Open: pending whatever PR its item has open. A plan phase too waits for the row to close
             // done, never building on unmerged code (ar-10426; any other row, ar-4537).
-            "open" => (State::Pending, format!("after {what}{via} (open)")),
+            "open" => {
+                let red = self.open.get(&id).and_then(Red::of_row);
+                match red.and_then(|r| self.e.green(&r)) {
+                    Some(why) => (State::Clear, format!("after {what}{via} (open), but {why}")),
+                    None => (State::Pending, format!("after {what}{via} (open)")),
+                }
+            }
             _ if self.unread => (
                 State::Pending,
                 format!("after {what} (notes board --json failed)"),
@@ -407,7 +419,7 @@ impl<'a> Engine<'a> {
     }
 
     /// row_state of each of these rows, in one board read.
-    pub(crate) fn row_states(w: &'a World, mut ids: Vec<String>) -> Vec<(String, State)> {
+    pub(crate) fn row_states(w: &'a World, mut ids: Vec<String>) -> Vec<(String, (State, String))> {
         let mut g = Engine::new(w);
         g.prepare(
             &ids.iter()
@@ -416,8 +428,8 @@ impl<'a> Engine<'a> {
         );
         ids.drain(..)
             .map(|id| {
-                let st = g.after_line(&id).0;
-                (id, st)
+                let line = g.after_line(&id);
+                (id, line)
             })
             .collect()
     }
@@ -839,6 +851,46 @@ mod tests {
         assert_eq!(g.line("outbox/").unwrap().state.word(), "none");
         g.all = true;
         assert_eq!(line(&mut g, "after/ar-4"), open);
+    }
+
+    // ar-11365: a landing waited 20 hours on an open row whose red test another PR had fixed.
+    #[test]
+    fn an_open_row_whose_red_test_passes_on_main_again_is_clear_and_says_why() {
+        use crate::queue::writers::fixture::{script, world};
+        let s = crate::test_util::Scratch::new("gate-red");
+        let mut w = world(&s);
+        w.cases = script(
+            &s.0.join("bin/hub-cases"),
+            "case \"$*\" in *fixed.bats*) echo 'fixed.bats passes on main since run 9 (5e0ca856)';; *) exit 1;; esac",
+        );
+        let mut g = Engine::new(&w);
+        for (id, title) in [
+            ("a", "fix(tests): fixed.bats fails #why/red-main"),
+            ("b", "fix(tests): still.bats fails #why/red-main"),
+            ("c", "fix(tests): fixed.bats is slow #why/ci-time"),
+        ] {
+            g.rows.insert(id.into(), "open".into());
+            let row = board::Row {
+                title: title.into(),
+                brief: title.into(),
+                project: "runtime".into(),
+                filed: "2026-12-21".into(),
+                ..board::Row::default()
+            };
+            g.open.insert(id.into(), row);
+        }
+        g.rows.insert("d".into(), "dup:a".into());
+        let mut line = |t: &str| {
+            let l = g.line(t).unwrap();
+            (l.state.word(), l.why)
+        };
+        let why = "(open), but fixed.bats passes on main since run 9 (5e0ca856)";
+        assert_eq!(line("after/a"), ("clear", format!("after a {why}")));
+        let d = line("after/d");
+        assert_eq!(d.0, "clear");
+        assert!(d.1.ends_with(why), "{}", d.1);
+        assert_eq!(line("after/b"), ("pending", "after b (open)".into()));
+        assert_eq!(line("after/c"), ("pending", "after c (open)".into()));
     }
 
     // ar-10219: a plan phase item that took ar-10166 started past its open #after/ar-10159.

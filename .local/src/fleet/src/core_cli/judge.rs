@@ -5,8 +5,6 @@
 //! - `work-level POLICY ASKS ITEM`: the PR's paths on stdin; `<level>\t<evidence>`, exit 2 when
 //!   the policy cannot be read or lists no Judge authority
 //! - `ask-docs ROOT`: each ask file as one JSON object a line
-//! - `verdicts ASKS VERDICTS`: each judged verdict, one JSON line
-//! - `langfuse-events CALLS SINCE MARK`: verdict lines on stdin; one score event a line
 
 use super::{stdin, usage};
 use crate::judge;
@@ -37,16 +35,6 @@ pub fn run(args: &[String]) -> i32 {
                 .iter()
                 .map(crate::json::Value::to_json),
         ),
-        ("verdicts", [asks, verdicts]) => {
-            super::print_lines(judge::verdicts(Path::new(asks), Path::new(verdicts)))
-        }
-        ("langfuse-events", [calls, since, mark]) => {
-            let (Ok(since), Ok(mark)) = (since.parse(), mark.parse()) else {
-                return usage("judge langfuse-events: SINCE and MARK are numbers");
-            };
-            let calls = std::fs::read_to_string(calls).unwrap_or_default();
-            super::print_lines(judge::langfuse_events(&calls, since, mark, &stdin()))
-        }
         (v, _) => usage(&format!("judge: bad verb or arguments: {v}")),
     }
 }

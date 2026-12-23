@@ -322,7 +322,7 @@ plan_phase_append() {
   [ -f "$1" ] || return 1
   local tmp
   tmp="$(mktemp "${1}.XXXXXX")" || return 1
-  # The read and the write hold a lock on the plan file itself, as agent-land's phase tick does: a box ticked between
+  # The read and the write hold a lock on the plan file itself, as `agent-queue plan-tick` does: a box ticked between
   # them would be written back open (ar-9122). The text goes by environment: awk -v reads a backslash in it as an escape.
   if ( flock -w 10 9 || exit 1
     ADD="- [ ] $2" awk '
@@ -353,6 +353,7 @@ plan_next_label() {
 # plans_loose [<plan file>] -> one JSON line {plan, row, project, title} for each open agent-lane board row an
 # approved plan owns no phase for (crate::planlinks `loose`, the rule; the store op plans-loose): found work a
 # plan has not taken, which dispatch files it a phase (reconcile_plans) and fleet-bench counts (plan_rows_loose).
+# A plan with no `## Phases` section owns none: there is no checklist to add the phase to (ar-11056).
 # The plans are the newest approval of each file name within PLAN_LEDGER_DAYS and since PLAN_CUTOVER_EPOCH; with
 # a plan file, that plan alone, ledger or not. Nothing, and success, when no plan has an epic or an item. Fails
 # when the board, the chain event log or the queue cannot be read: a blind pass finds none.

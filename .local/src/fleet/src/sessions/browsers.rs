@@ -11,6 +11,7 @@
 //! window does: the MCP opens a new one on its next call. Only processes of this user whose profile
 //! is under the Playwright root match, so the human's own browser never does.
 
+use agent_core::procmap::euid;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -81,11 +82,6 @@ fn mtime(p: &Path) -> Option<i64> {
         Ok(d) => d.as_secs() as i64,
         Err(e) => -(e.duration().as_secs() as i64),
     })
-}
-
-/// This process's effective uid, read as the owner of `/proc/self`.
-fn euid() -> u32 {
-    std::fs::metadata("/proc/self").map_or(u32::MAX, |m| m.uid())
 }
 
 /// Each agent browser under `proc`: a process of `uid` whose profile is under `root/mcp-*`, with
