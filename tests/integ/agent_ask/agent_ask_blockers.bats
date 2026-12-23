@@ -476,6 +476,7 @@ loop_ask() {
 # the row the first answer filed was open, so ar-11407 repeated its work.
 @test "a loop question answered on one machine is not asked again from another while the row its answer filed is open (ar-11439)" {
   fake_judge "$(score ship_deploy "" "a fix that can be reverted.")"
+  queue_stub   # a queue that reads, with no work of the human's: unread, it holds an ask with a drop option for them
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0
   local first
   first="$(loop_ask razer)"
