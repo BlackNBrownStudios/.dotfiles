@@ -228,7 +228,7 @@ pub(crate) mod tests {
             slot_label: "landing-slot",
             queue_label: "landing-queue",
             map: "",
-            panel_lib: "",
+            lib_dir: "",
             ttl: 300,
             gated_re: "^(after|pr)/",
         }
