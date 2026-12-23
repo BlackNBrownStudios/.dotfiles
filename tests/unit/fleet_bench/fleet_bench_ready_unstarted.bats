@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench, ready_unstarted_h (lib/chain.sh chain_ready, src/bench/ready.rs): the hours the oldest ready row has waited while live sat under the pace target, and its RED lines naming the row and the reason dispatch gave.
+# fleet-bench, ready_unstarted_h (src/bench/native/chain_run.rs ready_unstarted, src/bench/ready.rs): the hours the oldest ready row has waited while live sat under the pace target, and its RED lines naming the row and the reason dispatch gave.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 # shard-seconds: 6 (estimated at 0.9 s a test plus the chain counts)
 
@@ -26,7 +26,7 @@ ready_fixture() {
 # room <live> <target> -> the dispatch pass's room line, 5 minutes before T0
 room() {
   jq -cn --arg ts "$(date -d "@$((T0 - 300))" +%FT%T%z)" --argjson l "$1" --argjson g "$2" \
-    '{ts: $ts, runnable: 4, room: ($g - $l), live: $l, target: $g, wake: null}' >> "$BENCH_ROOM_LOG"
+    '{ts: $ts, live: $l, target: $g}' > "$BENCH_ROOM_LOG"
 }
 
 @test "chain: ready_unstarted_h trips past its bound with a RED line naming the oldest ready row and dispatch's reason, and reads 0 once live reaches the target (negative control)" {

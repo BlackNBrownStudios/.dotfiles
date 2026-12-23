@@ -18,7 +18,6 @@
 //!   --progress FILE`: one evaluation, from the three snapshots, merge-rows' text and the progress
 //!   samples: the rows firing, stamped, appended to DIR/findings.jsonl, and the pass, when it read
 //!   Prometheus, written to DIR/findings.last. It never fails the sample that calls it.
-//! - `loop-episodes --now EPOCH --since EPOCH --kpi FILE --findings FILE --responses FILE`.
 //! - sample.sh's readers over the progress, estimates and scores files (missing estimates or scores
 //!   read as empty, missing progress fails), one JSON line a value: `new-estimates --now EPOCH
 //!   --default-min M --basis-min N --cal-min-n N --cal-lo X --cal-hi X --progress F --estimates F
@@ -48,11 +47,10 @@
 //! that cannot be read leaves the KPIs null), and `--merges FILE`, the dotfiles merge dates;
 //! `--no-merges` says that input could not be read, which leaves its KPIs null.
 //!
-//! - `kpi-live <churn> --at EPOCH --comms FILE --judge FILE --owners FILE --unrecorded FILE --close FILE
+//! - `kpi-live <churn> --at EPOCH --comms FILE --judge FILE --owners FILE --unrecorded FILE
 //!   --asks FILE [--no-asks] --calls FILE --pool FILE`: kpi_live's object, compact.
-//!   comms, judge, owners, unrecorded and close are what those readers printed, asks `agent-ask list --all`'s
+//!   comms, judge, owners and unrecorded are what those readers printed, asks `agent-ask list --all`'s
 //!   lines, calls calls.jsonl, pool the 7d then the 28d VictoriaMetrics answer (nothing with no pool knob).
-//! - `worktrees`: cli/worktrees_cmd.rs.
 //! - The models report's ops (`models-json`, `models-table`, `trainee-pool`, `nearest-promotion`,
 //!   `trainee-pairs`, `unrecorded-kpi`): their flags and inputs are in `cli/models_cmd.rs`.
 //! - `churn <churn> --now EPOCH --days N --run-days K [--json|--check]`: churn's table, or its rows;
@@ -82,15 +80,14 @@
 //!   what the fleet did since, compact JSON or with `--text` its lines.
 //! - `forecast-scores --rows FILE --todo FILE --now EPOCH --horizon HOURS`: one compact score a
 //!   line for each frozen forecast in FILE that resolved.
-//! - `pipeline-json --now EPOCH --registry FILE --limits FILE --profile P --intake-dir DIR
+//! - `pipeline-json --now EPOCH --registry FILE --profile P --intake-dir DIR
 //!   --intake-tail N [--ingest FILE] [--conf-dir DIR] [--stopped FILE] [--items FILE] [--done FILE]
 //!   [--feed FILE] [--record FILE] [--verdicts FILE] [--headroom FILE] [--passes FILE]
-//!   [--holder HOST]`: chain.sh's pipeline snapshot, compact, over the reads it
+//!   [--holder HOST]`: the pipeline snapshot, compact, over the reads its caller
 //!   gathered; a source with no flag is one it could not read, so its numbers are null. Exits 1
 //!   when the stage registry cannot be read.
 
 mod band2;
-mod band4;
 mod bash_fns;
 mod eta;
 use super::{board, churn, flow, kpi, live, pipeline, prom, queue, requests, routes, sample};
@@ -107,7 +104,6 @@ mod leadops;
 mod models_cmd;
 mod report;
 mod sources_cmd;
-mod worktrees_cmd;
 
 pub use crate::call::EX_USAGE;
 
@@ -295,11 +291,10 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
             print(&board::tree(&feed, &items, t))?;
         }
         _ if findings_cmd::op(c)? || forecast_verbs_cmd::op(c)? => {}
-        _ if sample_op(c)? || eta::op(c)? || prom_op(c)? || bash_fns::op(c)? || band4::ops(c)? => {}
-        _ if super::reds_ops::op(c)? || report::op(c)? || super::rules_ops::op(c)? => {}
+        _ if sample_op(c)? || eta::op(c)? || prom_op(c)? || bash_fns::op(c)? || band2::op(c)? => {}
+        _ if super::reds_ops::op(c)? || report::op(c)? => {}
         op if op.starts_with("kpi-") => kpi_op(c)?,
-        "canary-dream" | "canary-shepherd" | "canary-ablate" => return bash_fns::canary(c),
-        "worktrees" => return worktrees_cmd::op(c),
+        "canary-ablate" => return bash_fns::canary(c),
         "churn" | "inflow" => return events_cmd::op(c),
         "source-attr" | "sources-brief" | "sources-table" | "sizes" => return sources_cmd::op(c),
         _ if queue_requests_op(c)? || flow_op(c)? || chain::op(c)? || super::scorecard::op(c)? => {}
@@ -340,15 +335,9 @@ fn routes_op(c: &Call) -> Result<(), Fail> {
             print(&ctx.triage_lookup(keys))?;
         }
         "triage-coverage" => {
-            let (mut ctx, _) = routes_ctx(c, Some(0), &["--agents", "--skill-cmd", "--count"])?;
+            let (mut ctx, _) = routes_ctx(c, Some(0), &["--agents", "--skill-cmd"])?;
             let lines = ctx.coverage(need(c, "--agents")?, need(c, "--skill-cmd")?);
-            match c.flag("--count") {
-                Some(_) => print(&format!(
-                    "routes_unresolved={}\n",
-                    lines.lines().filter(|l| !l.is_empty()).count()
-                ))?,
-                None => print(&lines)?,
-            }
+            print(&lines)?;
         }
         op => return Err(Fail::Usage(format!("no op {op}"))),
     }
@@ -568,7 +557,6 @@ fn kpi_live(c: &Call) -> Result<(), Fail> {
         "--asks",
         "--calls",
         "--pool",
-        "--close",
     ];
     flags_only(
         c,
@@ -586,7 +574,6 @@ fn kpi_live(c: &Call) -> Result<(), Fail> {
         asks: text_flag(c, "--asks")?,
         calls,
         pool: board::values(Path::new(need(c, "--pool")?)).ok(),
-        close: objects_flag(c, "--close")?,
         churn: events_cmd::churn_in(c)?,
         owners: objects_flag(c, "--owners")?,
         unrecorded: objects_flag(c, "--unrecorded")?,
@@ -766,7 +753,7 @@ fn scores_cmd(c: &Call) -> Result<(), Fail> {
     print(&out)
 }
 
-/// pipeline-json: the pipeline snapshot over the sources chain.sh gathered.
+/// pipeline-json: the pipeline snapshot over the sources its caller gathered.
 fn pipeline_cmd(c: &Call) -> Result<(), Fail> {
     const OPTIONAL: [&str; 12] = [
         "--ingest",
@@ -782,19 +769,12 @@ fn pipeline_cmd(c: &Call) -> Result<(), Fail> {
         "--holder",
         "--intake-dir",
     ];
-    let required = [
-        "--now",
-        "--registry",
-        "--limits",
-        "--profile",
-        "--intake-tail",
-    ];
+    let required = ["--now", "--registry", "--profile", "--intake-tail"];
     flags_only(c, &[&OPTIONAL[..], &required].concat())?;
     let path = |f: &str| c.flag(f).map(Path::new);
     let src = pipeline::Sources {
         t: whole(c, "--now")?,
         registry: Path::new(need(c, "--registry")?),
-        limits: Path::new(need(c, "--limits")?),
         profile: need(c, "--profile")?,
         ingest: path("--ingest"),
         conf_dir: path("--conf-dir"),

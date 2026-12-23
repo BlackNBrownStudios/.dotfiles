@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# gh-run-wait [--started] <run-id> [label] - wait for one Actions run to finish, print its result, exit by
+# gh-run-wait [--started] [--attempt <n>] <run-id> [label] - wait for one Actions run to finish, print its result, exit by
 # its conclusion. Another repo: GH_REPO=<owner>/<repo> gh-run-wait <run-id>. --started waits only until the
 # run leaves the queue (a runner took its first job, or it is done) and exits 0 then, whatever its
 # result, so a caller can bound the run apart from its wait for a runner (release-cut, ar-8613).
+# --attempt <n>, for a wait after `gh run rerun`: GitHub can still answer with the attempt before, completed,
+# for some seconds after it took the rerun, so a read below attempt <n> counts as still queued, never as the
+# result. <n> is one more than the attempt read before the rerun: read after it, nothing tells the old
+# attempt from the new one (run 51139315297, ar-11432). GitHub only.
 #
 # The forge is the one the repo lands on, as agent-land picks it (so_forgejo_repo): a checkout that lands on
 # Forgejo, or GH_REPO in gh's HOST/OWNER/REPO form, is read from Forgejo's API, where <run-id> is the
@@ -31,16 +35,28 @@ MAX_SECS=$((12 * 3600)) # guard, not a cadence: a run still open after 12h is no
 MAX_ERRORS=15           # consecutive failed reads after a good one (network, rate limit): 15 min of outage
 FIRST_READS=3           # a run `gh workflow run` just started can 404 for seconds; a wrong id still fails in 2 min
 
-STARTED=0
-[ "${1:-}" != --started ] || { STARTED=1; shift; }
+# Flags go before or after the id, as gh takes them: one read as the label would be ignored unseen.
+STARTED=0 ATTEMPT=1 args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --started) STARTED=1; shift ;;
+    --attempt)
+      [[ "${2:-}" =~ ^[1-9][0-9]*$ ]] || { echo "gh-run-wait: --attempt takes the attempt's number, got '${2:-}'" >&2; exit 2; }
+      ATTEMPT=$2; shift 2 ;;
+    -h | --help) args=(); break ;;
+    -*) echo "gh-run-wait: unknown option '$1'" >&2; exit 2 ;;
+    *) args+=("$1"); shift ;;
+  esac
+done
+set -- "${args[@]}"
 case "${1:-}" in
-  '' | -h | --help) echo "usage: [GH_REPO=<owner>/<repo>|<host>/<owner>/<repo>] gh-run-wait [--started] <run-id: a run page number or API id> [label]" >&2; exit 2 ;;
+  '') echo "usage: [GH_REPO=<owner>/<repo>|<host>/<owner>/<repo>] gh-run-wait [--started] [--attempt <n>: after gh run rerun] <run-id: a run page number or API id> [label]" >&2; exit 2 ;;
 esac
 [[ "$1" =~ ^[0-9]+$ ]] || { echo "gh-run-wait: run id must be a number, got '$1'" >&2; exit 2; }
 id="$1" label="${2:-run $1}"
 
-# shellcheck source=../lib/session-outcomes.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/session-outcomes.sh" || exit 2
+# shellcheck source=../lib/forge-pr.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/forge-pr.sh" || exit 2
 # A HOST/OWNER/REPO on a listed Forgejo host is read there; any other GH_REPO (owner/repo, github.com/...) is gh's.
 FJ_REPO='' rc=0
 if [[ "${GH_REPO:-}" == */*/* ]]; then
@@ -52,6 +68,7 @@ elif [ -z "${GH_REPO:-}" ]; then
   [ "$rc" -le 2 ] || { echo "gh-run-wait: which forge this checkout lands on could not be read (so_forgejo_repo rc $rc)" >&2; exit 3; }
 fi
 if [ -n "$FJ_REPO" ]; then
+  [ "$ATTEMPT" = 1 ] || { echo "gh-run-wait: --attempt reads GitHub's run attempts, and $FJ_REPO is on Forgejo" >&2; exit 2; }
   so_forgejo_auth "$FJ_REPO" || { echo "gh-run-wait: $SO_FORGEJO_ERR" >&2; exit 3; }
 fi
 
@@ -68,7 +85,10 @@ fj_run_fmt='if (.status | IN("success", "failure", "cancelled", "skipped")) then
 run_read() {
   out=
   if [ -z "$FJ_REPO" ]; then
-    out=$(gh run view "$id" --json status,conclusion,url --jq '"\(.status) \(.url) \(.conclusion)"')
+    # An attempt before the one asked for reads as requested, a queued status, with that attempt and its
+    # status (never its conclusion, which is not the answer) in the conclusion's place.
+    local result='\(.status) \(.url) \(.conclusion)' before='requested \(.url) attempt \(.attempt // 1), \(.status)'
+    out=$(gh run view "$id" --json attempt,status,conclusion,url --jq "if (.attempt // 1) < $ATTEMPT then \"$before\" else \"$result\" end")
     return
   fi
   # The reply must be for the run asked: the run_number filter is the server's, so index_in_repo (the
@@ -95,12 +115,21 @@ run_read() {
   return 1
 }
 
-echo "$label: waiting on run $id$([ "$STARTED" = 0 ] || echo ' to start'), one read every ${POLL_SECS}s"
-errors=0 status=unread read_ok=
+from=''
+[ "$ATTEMPT" = 1 ] || from=" attempt $ATTEMPT"
+echo "$label: waiting on run $id$from$([ "$STARTED" = 0 ] || echo ' to start'), one read every ${POLL_SECS}s"
+errors=0 status=unread read_ok= old=''
 while :; do
   if run_read; then
     errors=0 read_ok=1
     read -r status url conclusion <<<"$out"   # an open run's conclusion is "", so it goes last
+    # Say once which attempt is there, so a wrong --attempt or a rerun GitHub refused shows before the guard.
+    if [ "$status" = requested ] && [ -n "$conclusion" ]; then
+      [ -n "$old" ] || echo "$label: run $id is still at $conclusion; waiting for$from"
+      old=$conclusion
+    else
+      old=''
+    fi
     # Still queued: GitHub's queued, waiting, pending and requested, Forgejo's waiting and blocked. Any
     # other status has started, so one the forge adds starts the caller's budget, not an endless queue.
     if [ "$STARTED" = 1 ] && [[ ! "$status" =~ ^(queued|waiting|pending|requested|blocked)$ ]]; then
@@ -123,7 +152,7 @@ while :; do
     fi
   fi
   if [ "$SECONDS" -ge "$MAX_SECS" ]; then
-    echo "gh-run-wait: run $id still $status after $((MAX_SECS / 3600))h" >&2
+    echo "gh-run-wait: run $id$from still $status after $((MAX_SECS / 3600))h${old:+ (the run is at $old)}" >&2
     exit 4
   fi
   sleep "$POLL_SECS"

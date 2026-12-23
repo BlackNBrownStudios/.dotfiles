@@ -635,7 +635,7 @@ case "${@: -1}" in *awk*) eval "${@: -1}" ;; *dotfiles-autopull*) echo "pulled o
   assert_equal "$(grep -c 'restore\\ reopened' "$NOTES_FIXTURE/calls.log")" 3
   assert_output --partial 'hub:dotfiles:w4: waits for the wake budget (queue item item-4)'
   assert_output --partial 'hub: 2 wait for a wake batch'
-  assert_output --partial 'restore: 2 wait for a wake batch of at most 3'
+  assert_output --partial 'restore: 2 wait for the wake budget'
   assert_not_called 'holds the restore lock'
   run agent-hold show restore
   assert_output --partial 'kind: load'
@@ -647,12 +647,12 @@ case "${@: -1}" in *awk*) eval "${@: -1}" ;; *dotfiles-autopull*) echo "pulled o
   printf '{"pid":%s,"sessionId":"conv-%s"}' "$$" 2 > "$HOME/.claude/sessions/2.json"
   printf '{"pid":%s,"sessionId":"conv-%s"}' "$$" 3 > "$HOME/.claude/sessions/3.json"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" restore
-  assert_output --partial 'restore: 2 wait for a wake batch'
+  assert_output --partial 'restore: 2 wait for the wake budget'
   assert_equal "$(grep -c 'restore\\ reopened' "$NOTES_FIXTURE/calls.log")" 3
   # One wake ages out: the next walk wakes one, and the hold's roster follows what still waits.
   sed -i '1s/^[0-9]*/1/' "$XDG_STATE_HOME/wake-pace/wakes"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" restore
-  assert_output --partial 'restore: 1 wait for a wake batch'
+  assert_output --partial 'restore: 1 wait for the wake budget'
   run agent-hold show restore
   assert_output --partial 'roster: conv-5'
   printf '{"pid":%s,"sessionId":"conv-%s"}' "$$" 4 > "$HOME/.claude/sessions/4.json"
@@ -701,7 +701,7 @@ minute_tick() {
 @test "the minute record says an unreadable wake budget each tick and starts no batch on it" {
   paced_restore 0
   echo 2 > "$FLEET_DISPATCH_DIR/panes/.restore-owed"
-  stub agent-core 'echo "agent-core: wake: pace.WAKE_BUDGET is not set" >&2; exit 2'
+  stub agent-core 'echo "agent-core: wake: pace.WAKE_SETTLE_MIN is not set" >&2; exit 2'
   minute_tick
   assert_success
   assert_output --partial 'restore: the wake budget is unreadable (agent-core wake room exit 2), so 2 still wait'

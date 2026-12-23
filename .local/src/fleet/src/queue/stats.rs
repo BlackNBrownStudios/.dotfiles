@@ -24,6 +24,7 @@ use super::reads::{print, setting};
 use super::store::ACTIVE;
 use crate::clock;
 use crate::json::{self, Value};
+use crate::text::or_none;
 use agent_core::priority;
 use std::fs;
 use std::process::{Command, Stdio};
@@ -702,14 +703,6 @@ fn pairs(v: &Value) -> String {
     }
 }
 
-fn or_none(s: String) -> String {
-    if s.is_empty() {
-        "none".into()
-    } else {
-        s
-    }
-}
-
 /// `chain_line`: each priority's p50/p90 (n), in priority rank order, or none.
 fn chain_line(v: &Value) -> String {
     let Value::Obj(kv) = v else {
@@ -779,8 +772,8 @@ fn lines(v: &Value) -> Result<Vec<String>, String> {
     }
     let mut out = vec![
         format!("since {}", v.at("since").text()),
-        format!("active:  {}", or_none(pairs(v.at("active")))),
-        format!("done:    {}", or_none(pairs(v.at("done")))),
+        format!("active:  {}", or_none(&pairs(v.at("active")))),
+        format!("done:    {}", or_none(&pairs(v.at("done")))),
         format!(
             "wait:    median {} min, p90 {} min from ready to started, {} started at once and not counted",
             json::or_dash(v.at("wait_minutes_median")),

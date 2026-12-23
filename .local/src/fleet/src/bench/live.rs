@@ -31,7 +31,6 @@ pub(super) fn windows(w: impl Fn(i64) -> Obj) -> Obj {
 struct Ask {
     status: Option<String>,
     by: String,
-    c: Option<i64>,
     a: Option<i64>,
     x: Option<i64>,
     chat: bool,
@@ -42,11 +41,9 @@ fn ask(line: &str) -> Option<Ask> {
     let f: Vec<&str> = line.split('\t').collect();
     let at = |i: usize| f.get(i).copied();
     let or = |i: usize| at(i).unwrap_or("");
-    let c = or(11);
-    (!c.is_empty()).then(|| Ask {
+    (!or(11).is_empty()).then(|| Ask {
         status: at(3).map(String::from),
         by: or(17).into(),
-        c: epoch(c),
         a: epoch(or(8)),
         x: epoch(or(13)),
         chat: or(23).starts_with("in session") || or(14).contains("replied in session"),
@@ -58,9 +55,7 @@ fn ask(line: &str) -> Option<Ask> {
 
 /// ask_kpi: human_answered_per_day, the human's touches a day on the asks that reach them one at
 /// a time (answered by the human or in the asking session, outside the daily Decisions batch),
-/// dated by answered_at, else closed_at; ask_wait_p90_min, the p90 minutes from post to answer or
-/// close over the asks posted in the window, a pending one counted to now. A cancelled ask waited
-/// on no one.
+/// dated by answered_at, else closed_at.
 fn asks(text: &str, t: i64) -> Obj {
     let r: Vec<Ask> = text
         .split('\n')
@@ -75,23 +70,10 @@ fn asks(text: &str, t: i64) -> Obj {
             .filter_map(|a| a.a.or(a.x))
             .filter(|&e| e > s && e <= t)
             .count();
-        let mut wait: Vec<f64> = (r.iter())
-            .filter(|a| a.status.as_deref() != Some("cancelled"))
-            .filter_map(|a| Some((a, a.c.filter(|&c| c > s && c <= t)?)))
-            .map(|(a, c)| (a.a.or(a.x).unwrap_or(t).min(t) - c) as f64 / 60.0)
-            .collect();
-        wait.sort_by(f64::total_cmp);
-        let p90 = match wait.len() {
-            0 => Value::Null,
-            n => Value::Num(wait[(n as f64 * 0.9).ceil() as usize - 1].round()),
-        };
-        vec![
-            (
-                "human_answered_per_day".into(),
-                round_to(touch as f64 / d as f64, 1),
-            ),
-            ("ask_wait_p90_min".into(), p90),
-        ]
+        vec![(
+            "human_answered_per_day".into(),
+            round_to(touch as f64 / d as f64, 1),
+        )]
     })
 }
 
@@ -162,7 +144,6 @@ pub struct Inputs {
     pub asks: Option<String>,
     pub calls: Option<Vec<Value>>,
     pub pool: Option<Vec<Value>>,
-    pub close: Vec<Value>,
     pub churn: Option<Churn>,
     pub owners: Vec<Value>,
     pub unrecorded: Vec<Value>,
@@ -197,7 +178,6 @@ pub fn report(i: &Inputs, t: i64) -> Value {
     for (k, v) in parts.into_iter().flatten() {
         put(&mut o, &k, v);
     }
-    merge(&mut o, &i.close, false);
     for (k, v) in churn::live(i.churn.as_ref(), t) {
         put(&mut o, &k, v);
     }
@@ -211,7 +191,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn asks_count_the_human_touches_and_the_wait() {
+    fn asks_count_the_human_touches() {
         let t = 1_796_741_527;
         let row = |status: &str, c: &str, a: &str, by: &str| {
             let mut f = vec![""; 34];
@@ -232,11 +212,7 @@ mod tests {
         let o = Value::Obj(asks(&text, t));
         assert_eq!(
             o.to_json(),
-            r#"{"human_answered_per_day":{"7d":0.1,"28d":0},"ask_wait_p90_min":{"7d":120,"28d":120}}"#
-        );
-        assert_eq!(
-            Value::Obj(asks("", t)).at("ask_wait_p90_min").to_json(),
-            r#"{"7d":null,"28d":null}"#
+            r#"{"human_answered_per_day":{"7d":0.1,"28d":0}}"#
         );
     }
 
@@ -298,7 +274,6 @@ mod tests {
             asks: None,
             calls: None,
             pool: Some(vec![obj(r#"{"-":0.12345}"#), obj("{}")]),
-            close: Vec::new(),
             churn: None,
             owners: vec![obj(r#"{"owner_debt":2,"note":"x"}"#)],
             unrecorded: vec![obj(r#"{"comms_x":3}"#)],

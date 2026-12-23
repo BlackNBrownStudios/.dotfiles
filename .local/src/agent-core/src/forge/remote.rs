@@ -316,8 +316,7 @@ pub fn store_host_read(map: &Path) -> Option<String> {
     })
 }
 
-/// One PR-store key with a Forgejo alias host mapped to the store's (session-outcomes.sh
-/// so_store_key): a transcript prints the host that serves html_url, so every host `hosts` lists is
+/// One PR-store key with a Forgejo alias host mapped to the store's: a transcript prints the host that serves html_url, so every host `hosts` lists is
 /// an alias of `store`, and a `host/owner/repo` key on one gets `store` for its host. Any other key,
 /// or no store host, comes back as given. fleet-sessions' session_prs and
 /// agentctl-session-outcomes' run map a transcript's claims by it.
@@ -335,7 +334,7 @@ pub fn store_key(key: &str, store: &str, hosts: &Hosts) -> String {
     format!("{store}/{}/{}", parts[1], parts[2])
 }
 
-/// The PR-store key of the repo `dir` lands on (session-outcomes.sh so_checkout_store_key, now a
+/// The PR-store key of the repo `dir` lands on (origin-repo.sh so_checkout_store_key, a
 /// wrapper over `fleet-forge checkout-key`): its Forgejo repo ([`forge_remote`]) under the store's
 /// host ([`store_key`] over `map`'s [`store_host`]), else origin's ([`store_name`]). None for no
 /// `dir`, no origin, or a Forgejo-canonical clone with no remote on a listed host (a mirror-only

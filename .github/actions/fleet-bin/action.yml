@@ -1,7 +1,7 @@
 name: fleet fronts
 description: >-
   Put the prebuilt fleet fronts (agent-queue, fleet-bench and the rest) into a checkout of this
-  repo, from the LAN registry where tests.yml's queue-bin saves them, keyed on the checkout HEAD's
+  repo, from the LAN registry where tests.yml's queue-bin-save puts them, keyed on the checkout HEAD's
   git ids (fleet-bin.sh). For a job that cannot build them: the private repo's gate-guard and ledger
   on light runners (ar-9054), and fail-before here for the merge base's (ar-11348), each of which must reach the LAN registry (home-config
   check-runner-seat-routes.py, ar-10617). It never builds; a key the registry lacks, or a registry

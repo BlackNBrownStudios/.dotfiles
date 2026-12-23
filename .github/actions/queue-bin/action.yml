@@ -1,6 +1,6 @@
 name: fleet fronts
 description: >-
-  Put the queue-bin job's binaries (agent-queue, agent-land, agent-usage, claude-acct, agent-ask, day-log, fleet-bench, fleet-dispatch, fleet-sessions, fleet-shepherd, agentctl-session-outcomes, fleet-forge, the Forgejo client the bash libs call, and agent-core, the shared verbs the bash libs call: proof, live sessions, transcripts, the state doc, the roster) where the tracked .local/bin links
+  Put the queue-bin job's binaries (agent-queue, agent-land, agent-usage, claude-acct, agent-ask, day-log, fleet-bench, fleet-dispatch, fleet-sessions, judge-eval, fleet-shepherd, agentctl-session-outcomes, release-state, fleet-forge, the Forgejo client the bash libs call, and agent-core, the shared verbs the bash libs call: proof, live sessions, transcripts, the state doc, the roster) where the tracked .local/bin links
   point (.local/src/target/release), so a bats file that runs one of those paths reaches the
   bash entry through the front, as a node does. Every job that runs bats uses this after the
   checkout, and its job needs queue-bin. fail-before takes the merge base's build instead
@@ -24,4 +24,4 @@ runs:
     - shell: bash
       env:
         DIR: ${{ inputs.path }}
-      run: chmod +x "$DIR/agent-queue" "$DIR/agent-land" "$DIR/agent-usage" "$DIR/claude-acct" "$DIR/agent-ask" "$DIR/day-log" "$DIR/fleet-bench" "$DIR/fleet-dispatch" "$DIR/fleet-sessions" "$DIR/fleet-forge" "$DIR/fleet-shepherd" "$DIR/agent-core" "$DIR/agentctl-session-outcomes"
+      run: chmod +x "$DIR/agent-queue" "$DIR/agent-land" "$DIR/agent-usage" "$DIR/claude-acct" "$DIR/agent-ask" "$DIR/day-log" "$DIR/fleet-bench" "$DIR/fleet-dispatch" "$DIR/fleet-sessions" "$DIR/judge-eval" "$DIR/fleet-forge" "$DIR/fleet-shepherd" "$DIR/agent-core" "$DIR/agentctl-session-outcomes" "$DIR/release-state"

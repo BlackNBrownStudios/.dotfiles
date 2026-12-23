@@ -11,7 +11,6 @@ pub(super) struct Reads {
     pub(super) runners: HashSet<String>,
     pub(super) ingest: Option<Ingest>,
     pub(super) intake: Value,
-    pub(super) limits: Value,
     pub(super) stop: Value,
     pub(super) items: Option<Vec<Value>>,
     pub(super) done: Option<Vec<Value>>,
@@ -184,8 +183,7 @@ fn backlog_step(r: &Reads) -> Option<Step> {
         .iter()
         .filter(|x| {
             x.at("profile").as_str() == Some(r.profile.as_str())
-                && x.at("owner").as_str() == Some("agent")
-                && x.at("automation") != &Value::Bool(false)
+                && crate::bench::board::agent_row(x)
                 && matches!(x.at("state").as_str(), Some("open" | "doing"))
                 && !live.contains(&key2(x, "project", "id"))
         })

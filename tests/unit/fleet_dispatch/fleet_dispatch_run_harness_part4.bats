@@ -78,9 +78,9 @@ load 'fleet_dispatch_run_harness'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   refute_output --partial 'started queue item mm-log on razer-laptop'
   [ -n "$(qitem queued mm-log)" ] || fail "the item that ssh-es to the mac-mini left the queue: $output"
-  assert_output --partial 'it ssh-es to a host that trusts only fleet clients, such as the mac-mini (needs:fleet-ssh), which only this machine, the tools lease holder, may log in to'
+  assert_output --partial 'it needs a host that trusts only fleet clients, such as the mac-mini or the Android emulator host (needs:fleet-ssh), which only this machine, the tools lease holder, may log in to'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item mm-log --host razer-laptop
-  assert_output --partial 'mm-log stays queued: it ssh-es to a host that trusts only fleet clients'
+  assert_output --partial 'mm-log stays queued: it needs a host that trusts only fleet clients'
   [ -n "$(qitem queued mm-log)" ] || fail "the refused hand start moved the item: $output"
   # The tag alone holds it the same.
   agent-queue move mm-log done --status ok >/dev/null
@@ -92,6 +92,27 @@ load 'fleet_dispatch_run_harness'
   export FLEET_LEASE_TOOLS_HOLDER=razer-laptop
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item tag-fs on razer-laptop'
+}
+
+
+# 2026-12-22: pmp-528 started on razer-laptop, installed its own Android SDK there, and the emulator beside Gradle filled
+# the user slice until oomd killed the session (ar-11404).
+@test "needs:fleet-ssh: an item that asks for an Android emulator run stays off a worker; a CI row about the emulator job does not" {
+  route_ready
+  acct main:ok
+  agent-queue move fix-menu done --status ok >/dev/null   # route_ready's claude item would take the worker's one session
+  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  worker '2.0 16 1 50' true '[]' '[]'
+  agent-queue add --project game --slug emu-run --priority urgent "Walk the sign-in flow on the Android Emulator" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  refute_output --partial 'started queue item emu-run on razer-laptop'
+  [ -n "$(qitem queued emu-run)" ] || fail "the emulator item left the queue: $output"
+  assert_output --partial 'the Android emulator host (needs:fleet-ssh), which only this machine, the tools lease holder'
+  # Control: a CI row about the emulator job runs no emulator here, so the same worker takes it.
+  agent-queue move emu-run done --status ok >/dev/null
+  agent-queue add --project game --slug emu-ci --priority urgent "Android emulator SDK download fails on the runner, so the emulator job never boots the emulator" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'started queue item emu-ci on razer-laptop'
 }
 
 

@@ -79,7 +79,7 @@ bats_require_minimum_version 1.5.0
   assert_success
   assert_output --partial 'held by load (load 30.00 on'
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
-  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
+  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; exit 0'
   run cmd_starved
   assert_success
   assert_output --partial 'held by load (fleet-assess says HOLD)'
@@ -90,7 +90,7 @@ bats_require_minimum_version 1.5.0
   assert_failure
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
   acct main:ok
-  stub fleet-assess '[ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
+  stub fleet-assess 'exit 0'
   acct main:pace
   run cmd_starved
   assert_failure
@@ -321,7 +321,7 @@ bats_require_minimum_version 1.5.0
   route_ready
   srcs codex:ok:5
   HARNESSES=$DISPATCH_HARNESSES   # the sourced script read it before route_ready set it
-  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
+  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; exit 0'
   hold_for 125 'no account has room; alt is the closest, 4 points over its weekly pace'
   run gate
   assert_output 'fleet-assess says HOLD'
@@ -465,6 +465,16 @@ bats_require_minimum_version 1.5.0
   verdict game human 'fix crash on load' skip
   run cmd_starved
   assert_success
+  # The rows it would count could not be read: unreadable, never healthy (ar-10975).
+  run store_fails walk cmd_starved
+  assert_failure 2
+  assert_output --partial 'unreadable: the walk of the open rows failed'
+  # An item over the limit trips whatever the walk did: rc 1 and no `unreadable:` line, which Sentinel would read first and page nobody.
+  queued_item stuck urgent "$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)"
+  run store_fails walk cmd_starved
+  assert_failure 1
+  assert_output --partial 'stuck (urgent'
+  refute_output --partial 'unreadable:'
 }
 
 @test "stats: moves that follow a session, a start or the session's own park are not a flap; reap making one move twice is" {
@@ -593,7 +603,6 @@ SH
   queued_item high-b high "$old"
   queued_item urgent-gateway urgent "$old"
   sed -i 's/^agent: claude$/agent: opencode/' "$AGENT_QUEUE_DIR"/queued/*-urgent-gateway.md
-  export DISPATCH_STARVED_MIN=100000
   mkdir -p "$FLEET_DISPATCH_DIR"
   run dispatch_stats
   assert_success
@@ -849,28 +858,30 @@ SH
 @test "starved: a row-state record that fails to write two passes in a row trips at the pass, under a dispatch hold too; one failure, a stale count or a written record do not (ar-9357)" {
   queued_item ok-one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
   local rec="${ROW_STATE%.json}.fail.json"
-  cmd_row_state() { printf 'row-state: reading the boards\nunreadable: notes ptask failed (exit 3)\n'; return 2; }
-  run row_state_write
+  project game beta "$SANDBOX/repos/game"
+  local why="unreadable: no key in the human-only table of $SANDBOX/gone.md"
+  unread() { DISPATCH_CAPABILITIES_DOC="$SANDBOX/gone.md" run row_state_write; }
+  unread
   assert_failure
-  assert_output --partial 'row-state: unreadable: notes ptask failed (exit 3)'
+  assert_output --partial "row-state: $why"
   # NEGATIVE CONTROL: one failed pass is no page; the next may write.
   run starved_run
   assert_success
   jq -e '.starve_rowstate == 0' "$STARVED_REC"
-  run row_state_write
+  unread
   assert_failure
-  assert_equal "$(jq -c '[.n, .why]' "$rec")" '[2,"unreadable: notes ptask failed (exit 3)"]'
+  assert_equal "$(jq -c '[.n, .why]' "$rec")" "[2,\"$why\"]"
   run starved_run
   assert_failure
   assert_line --index 0 --regexp '^reason: .*the row-state record failed to write on every pass, so no stuck row can be named'
-  assert_line --regexp '^row-state: the record failed to write on 2 passes in a row since [0-9-]{10} [0-9:]{5}, the latest: unreadable: notes ptask failed \(exit 3\)$'
+  assert_line --regexp '^row-state: the record failed to write on 2 passes in a row since [0-9-]{10} [0-9:]{5}, the latest: unreadable: no key in the human-only table of .*/gone\.md$'
   # The probe alone said nothing starved, so this replaces that body, and its last line reads the same every pass of the run.
   refute_output --partial 'nothing is starved'
   assert_equal "${lines[-1]}" 'the pass row-state record fails to write on every pass, so starved cannot name stuck or unowned board rows (fleet-dispatch row-state --dry-run says why)'
   jq -e '.starve_rowstate == 1' "$STARVED_REC"
   # The run keeps its first pass's time as more passes fail.
   local since; since=$(jq .since "$rec")
-  run row_state_write
+  unread
   assert_equal "$(jq -c "[.n, .since == $since]" "$rec")" '[3,true]'
   # A dispatch hold writes no record either.
   stub agent-hold 'exit 1'
@@ -881,18 +892,17 @@ SH
   touch -d "-$(( DISPATCH_STARVED_MIN + 1 )) min" "$rec"
   run starved_run
   refute_output --partial 'failed to write'
-  run row_state_write
+  unread
   assert_equal "$(jq .n "$rec")" 1
-  # A file the record cannot be written to fails the pass the same way, and keeps the record before.
+  # A record that cannot be kept as the one before fails the pass the same way, and stays.
   echo '{"rows":[]}' > "$ROW_STATE"
-  cmd_row_state() { echo '{"rows":[],"board_unowned_rows":0}'; }
-  mkdir "$ROW_STATE.$$"
+  mkdir -p "$ROW_STATE_PREV/full"
   run row_state_write
   assert_failure
-  assert_output --partial "row-state: could not write $ROW_STATE"
+  assert_output --partial "row-state: could not keep $ROW_STATE as $ROW_STATE_PREV"
   assert_equal "$(jq .n "$rec")" 2
   assert_equal "$(cat "$ROW_STATE")" '{"rows":[]}'
-  rmdir "$ROW_STATE.$$"
+  rm -r "$ROW_STATE_PREV"
   # A record written ends the run.
   run row_state_write
   assert_success

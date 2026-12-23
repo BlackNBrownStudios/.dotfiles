@@ -15,8 +15,8 @@ load 'fleet_dispatch_run_holds'
   assert_output --partial 'on razer-laptop'
   # The worker links its own account dirs first, so its pane opens on the prompt, not a first-run screen.
   local link wtnew
-  link=$(grep -n "exec env 'claude-acct' 'link'" "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)
-  wtnew=$(grep -n '^wt new --host razer-laptop' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)
+  link=$(grep -n "exec env 'claude-acct' 'link'" "$NOTES_FIXTURE/calls.log" | awk 'NR<=1' | cut -d: -f1)
+  wtnew=$(grep -n '^wt new --host razer-laptop' "$NOTES_FIXTURE/calls.log" | awk 'NR<=1' | cut -d: -f1)
   [ -n "$link" ] && [ "$link" -lt "$wtnew" ] || fail "claude-acct link did not run on the worker before wt new (link=$link wt=$wtnew)"
   # Its trust prompt is answered on the worker, whose tmux holds the pane, not on this machine.
   grep -qF "exec env 'claude-acct' 'trust' 'lab' '=game-agent-1:' 'bypass permissions on'" "$NOTES_FIXTURE/calls.log" || fail "claude-acct trust did not run on the worker"
@@ -42,8 +42,8 @@ load 'fleet_dispatch_run_holds'
   # The first bare sync after wt new is the round's push of its starts.
   assert_output --regexp 'start: store push for fix-menu after their starts: [0-9]+s'
   push=$(awk -v w="$wtnew" 'NR > w && /^store-sync *$/ { print NR; exit }' "$NOTES_FIXTURE/calls.log")
-  pull=$(grep -n '^systemd-run --user --wait --quiet --collect store-sync$' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)
-  check=$(grep -nF "exec env 'agent-queue' 'show' 'fix-menu'" "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)
+  pull=$(grep -n '^systemd-run --user --wait --quiet --collect store-sync$' "$NOTES_FIXTURE/calls.log" | awk 'NR<=1' | cut -d: -f1)
+  check=$(grep -nF "exec env 'agent-queue' 'show' 'fix-menu'" "$NOTES_FIXTURE/calls.log" | awk 'NR<=1' | cut -d: -f1)
   [ -n "$push" ] && [ -n "$pull" ] && [ -n "$check" ] && [ "$wtnew" -lt "$push" ] && [ "$push" -lt "$pull" ] && [ "$pull" -lt "$check" ] ||
     fail "the start was not pushed, pulled on the worker and read back there in that order (wt=$wtnew push=$push pull=$pull check=$check)"
   refute_output --partial 'a close there before its next sync conflicts'
@@ -95,21 +95,22 @@ load 'fleet_dispatch_run_holds'
   assert_equal "$(last_pass | jq -r '[.gate, .started, .floor] | @tsv')" "$(printf 'at the pace target\t0\tfalse')"
 }
 
-# ar-8065: each real room read leaves one room.jsonl line beside passes.jsonl, {ts, runnable, room, live, target, wake},
-# which fleet-bench close_to_start_p90_s joins to the queue's closes and starts.
-@test "room record: a pass writes the runnable items it saw, its room, live and the target; a held item is not runnable and a dry run writes none (ar-8065)" {
-  local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
+# ar-8065: each real room read leaves room.jsonl beside passes.jsonl as one line, {ts, live, target}, which fleet-bench
+# ready_unstarted_h reads.
+@test "room record: a pass writes live and the target, the next pass replaces the line, and a dry run writes none (ar-8065)" {
+  local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl" was
   six_of_six_units
   export ACCT_FLEET_CAP=10
   fleet_state 10
   agent-queue add --project game --slug later-one --priority high "later one" >/dev/null
-  agent-queue add --project game --slug held-one --tags "at:2099-01-01T00:00" "held one" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   [ -s "$f" ] || fail "no room record"
-  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room, .live >= .target, .wake, (.ts | test("^20[0-9]{2}-"))]')" '[1,0,true,null,true]'
-  local n; n=$(wc -l < "$f")
-  # NEGATIVE CONTROL: a dry run reads the room but writes no record
+  assert_equal "$(jq -c '[keys_unsorted, .live >= .target, (.ts | test("^20[0-9]{2}-"))]' "$f")" '[["ts","live","target"],true,true]'
+  # NEGATIVE CONTROL: a dry run reads the room but leaves the record as it was
+  echo '{"mark":1}' > "$f"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-  assert_equal "$(wc -l < "$f")" "$n"
+  assert_equal "$(cat "$f")" '{"mark":1}'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_equal "$(jq -c 'keys_unsorted' "$f")" '["ts","live","target"]'
 }
