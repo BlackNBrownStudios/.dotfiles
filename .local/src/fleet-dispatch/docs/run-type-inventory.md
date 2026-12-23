@@ -43,11 +43,8 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet/src/dispatch/place.rs` | `unfit` | name | the sentence lists the kit: claude, codex | host_tool | keep |
 | `.local/src/fleet/src/dispatch/route.rs` | `route_place` | branch | a trainee pass keeps its place, as its route reads only the floor's harness; any other start goes on the first harness route allows that its place runs, else moves to a worker that runs it (ar-10376, ar-11070) | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `probe_hosts` | name | calls trainee_load once a probe, for the per-item routes that follow it (place_store) | item_match | keep |
-| `.local/src/fleet-dispatch/lib/hosts.sh` | `host_agent` | name | loads the trainee conf for its store op, which decides | item_match | keep |
-| `.local/src/fleet-dispatch/lib/hosts.sh` | `host_takers` | name | loads the trainee conf for its store op, which decides | item_match | keep |
-| `.local/src/fleet-dispatch/lib/hosts.sh` | `place_host` | name | loads the trainee conf for its store op, which decides | item_match | keep |
+| `.local/src/fleet-dispatch/lib/hosts.sh` | `place_routed` | name | loads the trainee conf for the store ops that route an item (host_agent, host_takers, place_host, unplaced), which decide | item_match | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `route_place` | name | loads the trainee conf for its store op, which decides | item_match | keep |
-| `.local/src/fleet-dispatch/lib/hosts.sh` | `unplaced` | name | loads the trainee conf for its store op, which decides | item_match | keep |
 | `.local/src/fleet/src/dispatch/hostrows.rs` | `stuck` | branch | a stuck run is a claude one with a session | liveness | keep |
 | `.local/src/fleet/src/dispatch/canary.rs` | `canary_close_verb` | owner | closes a canary item by fleet-bench's verdict, or requeues an end its profile lists in outside_ends | judged_by | done |
 | `.local/src/fleet/src/dispatch/ladder.rs` | `item_rollout` | branch | finds a Codex rollout, only for a codex launcher | end_classifier | ar-3981 |

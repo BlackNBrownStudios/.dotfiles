@@ -985,12 +985,6 @@ oc_session() {
       json_object('finish', nullif('${finish:--}', '-'), 'error', CASE WHEN '${etype:--}' = '-' THEN NULL ELSE json_object('type', '$etype') END));"
 }
 
-# source_hold <source> -> why it takes no start, rc 0, or rc 1 (source_held_why) with the source's own room open, so a
-# why is its provider hold.
-source_hold() {
-  ACCT_ROWS=$(jq -nc --arg s "$1" '{accounts: [], sources: [{name: $s, rank: 1, room: {ok: true, why: "it has room"}}]}') source_held_why "$1" '' "$1"
-}
-
 # oc_end_item <session> <last assistant row: finish|error type|-> [elapsed seconds] -- an opencode item (harness
 # go, timeout 7200s) on a gone session with no PR, its session as oc_session writes it, and a model-lane run for it.
 oc_end_item() {
