@@ -54,27 +54,42 @@ fn suites(text: &str) -> BTreeSet<String> {
 
 /// The cases of one suite's TAP that failed or skipped (the workflow fails a skip too), or why it did not run.
 fn cases(suite: &str, tap: &str) -> Vec<String> {
-    let plan = |l: &str| l.strip_prefix("1..").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    let plan = |l: &str| {
+        l.strip_prefix("1..")
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    };
     if !tap.lines().any(plan) {
         return vec![format!("{suite}: did not run ({})", lastline(tap))];
     }
     let name = |l: &str| {
         let (n, rest) = l.split_once(' ')?;
-        n.bytes().all(|b| b.is_ascii_digit()).then(|| rest.to_string())
+        n.bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| rest.to_string())
     };
     let red = |l: &str| match (l.strip_prefix("not ok "), l.strip_prefix("ok ")) {
         (Some(l), _) => name(l),
-        (_, Some(l)) => name(l)?.rsplit_once(" # skip").map(|(case, _)| format!("{case} (skipped)")),
+        (_, Some(l)) => name(l)?
+            .rsplit_once(" # skip")
+            .map(|(case, _)| format!("{case} (skipped)")),
         _ => None,
     };
-    tap.lines().filter_map(red).map(|case| format!("{suite}: {case}")).collect()
+    tap.lines()
+        .filter_map(red)
+        .map(|case| format!("{suite}: {case}"))
+        .collect()
 }
 
 /// The reds of the head that the base does not have. A suite that skips, did not run or is missing at the head is never
 /// the base's: it ran nothing, so it counts.
 fn new_reds(base: &BTreeSet<String>, head: &BTreeSet<String>) -> Vec<String> {
-    let ran_nothing = |l: &str| l.ends_with(" (skipped)") || l.ends_with(": missing") || l.contains(": did not run ");
-    head.iter().filter(|l| ran_nothing(l) || !base.contains(*l)).cloned().collect()
+    let ran_nothing = |l: &str| {
+        l.ends_with(" (skipped)") || l.ends_with(": missing") || l.contains(": did not run ")
+    };
+    head.iter()
+        .filter(|l| ran_nothing(l) || !base.contains(*l))
+        .cloned()
+        .collect()
 }
 
 /// Two clones that share their repo's objects (no worktree to register or reap) under the cache, and the bats the suites
@@ -113,21 +128,46 @@ fn sweep(root: &Path) {
 
 fn has_bats(v: &Path) -> bool {
     let bats = v.join("bats-core/bin/bats");
-    bats.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-        && ["bats-support", "bats-assert"].iter().all(|d| v.join(d).is_dir())
+    bats.metadata()
+        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        && ["bats-support", "bats-assert"]
+            .iter()
+            .all(|d| v.join(d).is_dir())
 }
 
 impl<'a> Trees<'a> {
     // gate: none
     fn new(c: &'a Ctx, private: String, suites: BTreeSet<String>) -> Gate<Trees<'a>> {
-        let root = PathBuf::from(crate::var_or("XDG_CACHE_HOME", &format!("{}/.cache", crate::var("HOME")))).join("agent-land");
+        let root = PathBuf::from(crate::var_or(
+            "XDG_CACHE_HOME",
+            &format!("{}/.cache", crate::var("HOME")),
+        ))
+        .join("agent-land");
         let dir = root.join(format!("overlay.{}", std::process::id()));
         sweep(&root);
-        if dir.exists() && std::fs::remove_dir_all(&dir).is_err() || std::fs::create_dir_all(&dir).is_err() {
+        if dir.exists() && std::fs::remove_dir_all(&dir).is_err()
+            || std::fs::create_dir_all(&dir).is_err()
+        {
             return fail("overlay", format!("making {}", dir.display()));
         }
-        let mut t = Trees { c, private, dir, vendor: PathBuf::new(), suites, seen: HashMap::new() };
-        let clone = |from: &str, to: &str| git(&["clone", "-q", "--shared", "--no-checkout", from, &t.path(to)]);
+        let mut t = Trees {
+            c,
+            private,
+            dir,
+            vendor: PathBuf::new(),
+            suites,
+            seen: HashMap::new(),
+        };
+        let clone = |from: &str, to: &str| {
+            git(&[
+                "clone",
+                "-q",
+                "--shared",
+                "--no-checkout",
+                from,
+                &t.path(to),
+            ])
+        };
         git(&["rev-parse", "--path-format=absolute", "--git-common-dir"])
             .and_then(|own| clone(&own, "pub"))
             .and_then(|_| clone(&t.private, "priv"))
@@ -146,14 +186,26 @@ impl<'a> Trees<'a> {
     fn bats(&self) -> Gate<PathBuf> {
         let top = git(&["rev-parse", "--show-toplevel"]).unwrap_or_default();
         let named = crate::var("AGENT_LAND_OVERLAY_VENDOR");
-        let known = [named, format!("{top}/tests/vendor"), format!("{}/tests/vendor", self.c.pub_dir)];
-        if let Some(v) = known.iter().filter(|v| !v.is_empty()).map(PathBuf::from).find(|v| has_bats(v)) {
+        let known = [
+            named,
+            format!("{top}/tests/vendor"),
+            format!("{}/tests/vendor", self.c.pub_dir),
+        ];
+        if let Some(v) = known
+            .iter()
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .find(|v| has_bats(v))
+        {
             return Ok(v);
         }
         let (public, vendor) = (self.path("pub"), self.dir.join("vendor"));
         git(&["-C", &public, "checkout", "-q", "--detach", &self.c.head])
             .and_then(|_| out_or_why(Command::new("tests/bootstrap.sh").current_dir(&public)))
-            .and_then(|_| std::fs::rename(self.dir.join("pub/tests/vendor"), &vendor).map_err(|e| e.to_string()))
+            .and_then(|_| {
+                std::fs::rename(self.dir.join("pub/tests/vendor"), &vendor)
+                    .map_err(|e| e.to_string())
+            })
             // gate: none
             .or_else(|e| fail("overlay", format!("vendoring bats: {e}")))?;
         Ok(vendor)
@@ -162,7 +214,8 @@ impl<'a> Trees<'a> {
     /// The commit REF is on the private checkout's origin, fetched into its objects (a fetch of main also moves its
     /// origin/main).
     fn fetch(&self, r: &str) -> Result<String, String> {
-        self.c.forge_pr(&["fetch", &self.private, &fetch_timeout(), "origin", r])?;
+        self.c
+            .forge_pr(&["fetch", &self.private, &fetch_timeout(), "origin", r])?;
         git(&["-C", &self.private, "rev-parse", "FETCH_HEAD"])
     }
 
@@ -176,12 +229,20 @@ impl<'a> Trees<'a> {
             Err(why) => why,
         };
         let own = &self.private;
-        let Ok(sha) = git(&["-C", own, "rev-parse", "-q", "--verify", "refs/remotes/origin/main^{commit}"]) else {
+        let Ok(sha) = git(&[
+            "-C",
+            own,
+            "rev-parse",
+            "-q",
+            "--verify",
+            "refs/remotes/origin/main^{commit}",
+        ]) else {
             hold::pair_held(self.c, "fetching private main", "")?;
             // gate: al-overlay-gate
             return die(format!("overlay: fetching private main failed and {own} has no cached origin/main, nothing touched: {why}; re-run"));
         };
-        let date = git(&["-C", own, "log", "-1", "--format=%cI", &sha]).unwrap_or_else(|_| "unknown".into());
+        let date = git(&["-C", own, "log", "-1", "--format=%cI", &sha])
+            .unwrap_or_else(|_| "unknown".into());
         println!("overlay: fetching private main failed ({why}), so the gate reads the cached origin/main {}, committed {date}", cut(&sha));
         Ok(sha)
     }
@@ -203,13 +264,22 @@ impl<'a> Trees<'a> {
         git(&["-C", &rows, "checkout", "-qf", "--detach", private])
             .and_then(|_| git(&["-C", &rows, "clean", "-qfd"]))
             // gate: none
-            .or_else(|e| fail("overlay", format!("checking out private {}: {e}", cut(private))))?;
+            .or_else(|e| {
+                fail(
+                    "overlay",
+                    format!("checking out private {}: {e}", cut(private)),
+                )
+            })?;
         let link = self.dir.join("pub/tests/vendor");
         if !link.exists() {
             // With no link no suite runs, which reads as red.
             let _ = std::os::unix::fs::symlink(&self.vendor, &link);
         }
-        let reds: BTreeSet<String> = self.suites.iter().flat_map(|s| self.suite(s, &rows)).collect();
+        let reds: BTreeSet<String> = self
+            .suites
+            .iter()
+            .flat_map(|s| self.suite(s, &rows))
+            .collect();
         self.seen.insert(key, reds.clone());
         Ok(reds)
     }
@@ -220,9 +290,17 @@ impl<'a> Trees<'a> {
             return vec![format!("{suite}: missing")];
         }
         let mut cmd = Command::new("timeout");
-        cmd.arg(crate::var_or("AGENT_LAND_OVERLAY_SUITE_TIMEOUT", SUITE_TIMEOUT));
-        cmd.args(["nice", "tests/vendor/bats-core/bin/bats", "--tap", suite]).current_dir(public);
-        for key in ["QUEUE_DOC_PRIVATE_REPO", "SETTINGS_PRIVATE_REPO", "DOTFILES_PRIVATE"] {
+        cmd.arg(crate::var_or(
+            "AGENT_LAND_OVERLAY_SUITE_TIMEOUT",
+            SUITE_TIMEOUT,
+        ));
+        cmd.args(["nice", "tests/vendor/bats-core/bin/bats", "--tap", suite])
+            .current_dir(public);
+        for key in [
+            "QUEUE_DOC_PRIVATE_REPO",
+            "SETTINGS_PRIVATE_REPO",
+            "DOTFILES_PRIVATE",
+        ] {
             cmd.env(key, rows);
         }
         let (_, out, err) = run(&mut cmd);
@@ -242,7 +320,10 @@ impl<'a> Trees<'a> {
             .or_else(|e| fail("overlay", format!("checking out {}: {e}", cut(rev))))?;
         // Read after the checkout: the link is REV's own, and a REV from before the one workspace points elsewhere.
         let bin = self.dir.join("pub/.local/bin");
-        let into = bin.join(std::fs::read_link(bin.join("agent-core")).unwrap_or_else(|_| "../src/target/release/agent-core".into()));
+        let into = bin.join(
+            std::fs::read_link(bin.join("agent-core"))
+                .unwrap_or_else(|_| "../src/target/release/agent-core".into()),
+        );
         // The copy an earlier REV left outlives the clean (target/ is ignored), and must not run as this one's.
         let _ = std::fs::remove_file(&into);
         let manifest = format!("{public}/.local/src/fleet/Cargo.toml");
@@ -254,12 +335,22 @@ impl<'a> Trees<'a> {
             self.build(rev, &manifest)?;
             std::fs::rename(self.dir.join("target/debug/agent-core"), &kept)
                 // gate: none
-                .or_else(|e| fail("overlay", format!("building agent-core at {}: {e}", cut(rev))))?;
+                .or_else(|e| {
+                    fail(
+                        "overlay",
+                        format!("building agent-core at {}: {e}", cut(rev)),
+                    )
+                })?;
         }
         std::fs::create_dir_all(into.parent().unwrap_or(&bin))
             .and_then(|()| std::fs::copy(&kept, &into).map(|_| ()))
             // gate: none
-            .or_else(|e| fail("overlay", format!("copying agent-core into the clone at {}: {e}", cut(rev))))
+            .or_else(|e| {
+                fail(
+                    "overlay",
+                    format!("copying agent-core into the clone at {}: {e}", cut(rev)),
+                )
+            })
     }
 
     /// The build, in the host's one build slot and scope (build-scope.sh), whose waiting line shows as it waits; cargo's
@@ -269,11 +360,29 @@ impl<'a> Trees<'a> {
         let mut cmd = Command::new("bash");
         cmd.arg(format!("{}/../lib/build-scope.sh", self.c.land_bin));
         let room = crate::var("AGENT_LAND_OVERLAY_ROOM_SECS"); // "" is build-scope.sh's own wait
-        cmd.args([&room, &limit, "sh", "-c", "exec \"$@\" 2>&1", "sh", "cargo", "build", "--profile", "dev", "--locked", "--quiet"]);
+        cmd.args([
+            &room,
+            &limit,
+            "sh",
+            "-c",
+            "exec \"$@\" 2>&1",
+            "sh",
+            "cargo",
+            "build",
+            "--profile",
+            "dev",
+            "--locked",
+            "--quiet",
+        ]);
         cmd.args(["--manifest-path", manifest, "--bin", "agent-core"]);
-        cmd.env("CARGO_TARGET_DIR", self.dir.join("target")).stdin(Stdio::null()).stderr(Stdio::inherit());
+        cmd.env("CARGO_TARGET_DIR", self.dir.join("target"))
+            .stdin(Stdio::null())
+            .stderr(Stdio::inherit());
         let (rc, out) = match crate::output(&mut cmd) {
-            Ok(o) => (crate::rc_of(o.status), String::from_utf8_lossy(&o.stdout).into_owned()),
+            Ok(o) => (
+                crate::rc_of(o.status),
+                String::from_utf8_lossy(&o.stdout).into_owned(),
+            ),
             Err(e) => (127, e.to_string()), // mechanism: the shell's exit for a command that did not start
         };
         crate::signals::stop_if_caught();
@@ -281,13 +390,22 @@ impl<'a> Trees<'a> {
             0 => return Ok(()),
             // build-scope.sh's two: the slot or the room never came, so cargo did not run.
             // gate: al-overlay-gate
-            75 | 76 => return die(format!("overlay: {}, so agent-core at {} was not built, nothing touched; re-run", lastline(&out), cut(rev))),
+            75 | 76 => {
+                return die(format!(
+                    "overlay: {}, so agent-core at {} was not built, nothing touched; re-run",
+                    lastline(&out),
+                    cut(rev)
+                ))
+            }
             124 => format!("timed out after {limit}s"),
             _ if out.trim().is_empty() => format!("exit {rc}"),
             _ => lastline(&out).to_string(),
         };
         // gate: none
-        fail("overlay", format!("building agent-core at {}: {why}", cut(rev)))
+        fail(
+            "overlay",
+            format!("building agent-core at {}: {why}", cut(rev)),
+        )
     }
 }
 
@@ -297,7 +415,11 @@ impl<'a> Trees<'a> {
 /// the two land back to back and the line says so. A gate that cannot run (no private checkout, no cached main, a clone or
 /// a fetch of the private PR that failed) refuses with nothing recorded and never passes unchecked.
 pub fn gate(c: &Ctx) -> Gate {
-    if !c.pr_ref.rsplit_once('#').is_some_and(|(me, _)| me.eq_ignore_ascii_case(&repo())) {
+    if !c
+        .pr_ref
+        .rsplit_once('#')
+        .is_some_and(|(me, _)| me.eq_ignore_ascii_case(&repo()))
+    {
         return Ok(());
     }
     let (pr, private) = (&c.pr, private(c));
@@ -306,14 +428,18 @@ pub fn gate(c: &Ctx) -> Gate {
         // gate: al-overlay-gate
         return die(format!("overlay: {WORKFLOW} at {} names no public/tests/*.bats suite to run against private main", cut(&c.head)));
     }
-    let real = std::fs::canonicalize(&private).map(|p| p.display().to_string()).unwrap_or_default();
-    if real.is_empty() || git(&["-C", &private, "rev-parse", "--show-toplevel"]).ok() != Some(real) {
+    let real = std::fs::canonicalize(&private)
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    if real.is_empty() || git(&["-C", &private, "rev-parse", "--show-toplevel"]).ok() != Some(real)
+    {
         // gate: al-overlay-gate
         return die(format!("overlay: no private checkout at {private}, so #{pr} cannot be checked against private main; land it from a machine that has one"));
     }
     let onto = c.onto();
     // gate: none
-    let mb = git(&["merge-base", "HEAD", &onto]).or_else(|e| fail("overlay", format!("the merge base of HEAD and {onto}: {e}")))?;
+    let mb = git(&["merge-base", "HEAD", &onto])
+        .or_else(|e| fail("overlay", format!("the merge base of HEAD and {onto}: {e}")))?;
     let mut t = Trees::new(c, private, suites)?;
     // Both builds, and any wait for the build slot, come before private main is read, so a row that lands meanwhile counts.
     t.core(&mb)?;
@@ -321,7 +447,10 @@ pub fn gate(c: &Ctx) -> Gate {
     let main = t.private_main()?;
     let new = t.new_in((&mb, &main), (&c.head, &main))?;
     if new.is_empty() {
-        println!("overlay: the queue doc suites pass with #{pr} against private main {}", cut(&main));
+        println!(
+            "overlay: the queue doc suites pass with #{pr} against private main {}",
+            cut(&main)
+        );
         return Ok(());
     }
     private_first(&mut t, &mb, &main, &new)
@@ -337,7 +466,10 @@ fn private_first(t: &mut Trees, mb: &str, main: &str, new: &[String]) -> Gate {
     let found = found.or_else(|why| {
         hold::pair_held(c, &format!("the search for private PRs naming {item}"), "")?;
         // gate: al-overlay-gate
-        die(format!("overlay: the search for open PRs naming {item} failed, nothing touched: {}; re-run", lastline(&why)))
+        die(format!(
+            "overlay: the search for open PRs naming {item} failed, nothing touched: {}; re-run",
+            lastline(&why)
+        ))
     })?;
     let Some(ppr) = found else {
         // gate: al-overlay-gate
@@ -347,7 +479,9 @@ fn private_first(t: &mut Trees, mb: &str, main: &str, new: &[String]) -> Gate {
     let theirs = t.fetch(&format!("refs/pull/{n}/head")).or_else(|why| {
         hold::pair_held(c, &format!("fetching {ppr}'s head"), "")?;
         // gate: al-overlay-gate
-        die(format!("overlay: fetching {ppr}'s head failed, nothing touched: {why}; re-run"))
+        die(format!(
+            "overlay: fetching {ppr}'s head failed, nothing touched: {why}; re-run"
+        ))
     })?;
     let still = t.new_in((mb, main), (&c.head, &theirs))?;
     if !still.is_empty() {
@@ -380,14 +514,20 @@ mod tests {
     fn a_tap_gives_its_red_and_skipped_cases() {
         let tap = "1..4\nok 1 fine\nnot ok 2 a row\n# why\nok 3 later # skip no jq\nok 4 x";
         assert_eq!(cases("s", tap), ["s: a row", "s: later (skipped)"]);
-        assert_eq!(cases("s", "bats: no such file"), ["s: did not run (bats: no such file)"]);
+        assert_eq!(
+            cases("s", "bats: no such file"),
+            ["s: did not run (bats: no such file)"]
+        );
     }
 
     #[test]
     fn a_suite_that_ran_nothing_is_never_the_bases() {
         let both = set(&["s: old", "s: later (skipped)", "t: missing"]);
         let head = set(&["s: old", "s: new", "s: later (skipped)", "t: missing"]);
-        assert_eq!(new_reds(&both, &head), ["s: later (skipped)", "s: new", "t: missing"]);
+        assert_eq!(
+            new_reds(&both, &head),
+            ["s: later (skipped)", "s: new", "t: missing"]
+        );
         assert!(new_reds(&set(&["s: old"]), &set(&["s: old"])).is_empty());
     }
 }

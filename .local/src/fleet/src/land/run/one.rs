@@ -8,7 +8,15 @@ use crate::json::{self, Value};
 use crate::land::gate::{ctx::Ctx, ledger, overlay, pin, quarantine, tree, Gate};
 
 /// The gates it runs, with the words each takes after its name.
-const GATES: &[(&str, usize)] = &[("dups", 0), ("ledger", 2), ("merge-method", 0), ("overlay", 0), ("pin", 0), ("quarantine", 0), ("submodules", 1)];
+const GATES: &[(&str, usize)] = &[
+    ("dups", 0),
+    ("ledger", 2),
+    ("merge-method", 0),
+    ("overlay", 0),
+    ("pin", 0),
+    ("quarantine", 0),
+    ("submodules", 1),
+];
 
 /// The landing fields of WANT over C.
 fn over(c: &mut Ctx, want: &Value) {
@@ -39,7 +47,9 @@ fn gate(c: &Ctx, words: &[String]) -> Gate {
         "pin" => pin::gate(c),
         "quarantine" => quarantine::gate(c),
         "submodules" => {
-            submodules::follow(&words[1]).iter().for_each(|l| println!("{l}"));
+            submodules::follow(&words[1])
+                .iter()
+                .for_each(|l| println!("{l}"));
             Ok(())
         }
         _ => {
@@ -50,14 +60,22 @@ fn gate(c: &Ctx, words: &[String]) -> Gate {
 }
 
 pub fn dispatch(call: &Call) -> Result<i32, String> {
-    let known = call.words.split_first().is_some_and(|(name, rest)| GATES.contains(&(name.as_str(), rest.len())));
+    let known = call
+        .words
+        .split_first()
+        .is_some_and(|(name, rest)| GATES.contains(&(name.as_str(), rest.len())));
     let ledger = call.words.first().is_some_and(|w| w == "ledger");
     if !known || (ledger && !["listed", "unlisted"].contains(&call.words[1].as_str())) {
         return Err(format!("no gate {:?}", call.words.join(" ")));
     }
     let said = call.stdin_text()?;
     let want = json::parse(&said).filter(|v| matches!(v, Value::Obj(_)));
-    let want = want.ok_or_else(|| format!("gate {}: the landing on stdin is no JSON object", call.words[0]))?;
+    let want = want.ok_or_else(|| {
+        format!(
+            "gate {}: the landing on stdin is no JSON object",
+            call.words[0]
+        )
+    })?;
     let k = Knobs::new();
     let mut c = args::places(&args::Args::default(), k.queue_tries, k.queue_poll)?;
     over(&mut c, &want);
@@ -73,9 +91,19 @@ mod tests {
 
     #[test]
     fn a_landing_on_stdin_fills_the_fields_it_names_and_is_dry_unless_told() {
-        let mut c = Ctx { base: "main".into(), ..Ctx::default() };
-        over(&mut c, &json::parse(r#"{"pr":"42","partial":true,"it":{"row":"a:b-1"},"stowed":"/s"}"#).unwrap());
-        assert_eq!((c.pr.as_str(), c.base.as_str(), c.stowed[0].as_str()), ("42", "main", "/s"));
+        let mut c = Ctx {
+            base: "main".into(),
+            ..Ctx::default()
+        };
+        over(
+            &mut c,
+            &json::parse(r#"{"pr":"42","partial":true,"it":{"row":"a:b-1"},"stowed":"/s"}"#)
+                .unwrap(),
+        );
+        assert_eq!(
+            (c.pr.as_str(), c.base.as_str(), c.stowed[0].as_str()),
+            ("42", "main", "/s")
+        );
         assert!(c.partial && c.dry);
         assert_eq!(c.of("row"), "a:b-1");
         over(&mut c, &json::parse(r#"{"dry":false}"#).unwrap());
@@ -84,7 +112,12 @@ mod tests {
 
     #[test]
     fn a_gate_it_does_not_know_never_passes() {
-        for words in [&["gate", "--", "bogus"][..], &["gate", "--", "pin", "x"], &["gate", "--", "ledger", "maybe", "k"], &["gate"]] {
+        for words in [
+            &["gate", "--", "bogus"][..],
+            &["gate", "--", "pin", "x"],
+            &["gate", "--", "ledger", "maybe", "k"],
+            &["gate"],
+        ] {
             let call = Call::parse(&crate::call::strs(words), &[]).unwrap();
             assert!(dispatch(&call).is_err(), "{words:?}");
         }

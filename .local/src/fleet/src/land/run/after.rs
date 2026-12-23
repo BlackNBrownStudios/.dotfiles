@@ -95,7 +95,10 @@ fn ssh_quote(step: &str) -> bool {
 /// A role's own doc, a `.md` at the role's top: no host reads it, so it asks for no apply.
 fn role_doc(path: &str, file: &str) -> bool {
     let f = file.to_lowercase();
-    let Some(under) = f.strip_prefix("roles/").or_else(|| f.split_once("/roles/").map(|(_, u)| u)) else {
+    let Some(under) = f
+        .strip_prefix("roles/")
+        .or_else(|| f.split_once("/roles/").map(|(_, u)| u))
+    else {
         return false;
     };
     path.ends_with('/') && f.ends_with(".md") && under.matches('/').count() <= 1
@@ -145,7 +148,9 @@ enum Target {
 /// `# <role>: <why>` for a role that reaches no host, `<command>  # <role>` for one that does.
 fn targets(out: &str) -> Vec<(String, Target)> {
     let line = |l: &str| match l.strip_prefix("# ") {
-        Some(rest) if rest.contains(": ") => rest.split_once(": ").map(|(r, w)| (r.to_string(), Target::NoHost(w.to_string()))),
+        Some(rest) if rest.contains(": ") => rest
+            .split_once(": ")
+            .map(|(r, w)| (r.to_string(), Target::NoHost(w.to_string()))),
         _ => l
             .rsplit_once("  # ")
             .filter(|(_, r)| !r.is_empty() && !r.contains(' '))
@@ -155,11 +160,17 @@ fn targets(out: &str) -> Vec<(String, Target)> {
 }
 
 /// The roles ROLES names that no still-queued apply of the step covers, and the items that cover the rest.
-fn uncovered(roles: &[String], queued: &[(String, String)], sha: &str) -> (Vec<String>, Vec<String>) {
+fn uncovered(
+    roles: &[String],
+    queued: &[(String, String)],
+    sha: &str,
+) -> (Vec<String>, Vec<String>) {
     let (mut left, mut by) = (roles.to_vec(), Vec::new());
     let head = format!("after-merge-{sha}-");
     let of_step = |q: &str| {
-        q.strip_prefix(&head).and_then(|r| r.split_once('-')).is_some_and(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        q.strip_prefix(&head)
+            .and_then(|r| r.split_once('-'))
+            .is_some_and(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
     };
     for (q, have) in queued.iter().filter(|(q, _)| of_step(q)) {
         if have == "all" {
@@ -197,7 +208,10 @@ impl Land {
             let mut parts = line.splitn(3, '\x1f');
             let mut part = || parts.next().unwrap_or("").to_string();
             let (at, key, step) = (part(), part(), part());
-            let mut body = format!("{pr_ref} (merge {}) left this step for once its change is live: {step}\n", json::head(&self.oid, 12));
+            let mut body = format!(
+                "{pr_ref} (merge {}) left this step for once its change is live: {step}\n",
+                json::head(&self.oid, 12)
+            );
             let job = body::is_cmd(&step);
             if job {
                 body += "deploy-step runs it as soon as the checkout of the repo on the tools host holds the merge, before any rollout: a step that needs one waits on it in its own command. ";
@@ -210,7 +224,18 @@ impl Land {
             }
             let tags = format!("needs:cluster{}", crate::land::gate::ctx::opt(" ", &at));
             let slug = deploy_slug(pr, &key, self.c.repo_named());
-            self.add_step(&project, Step { label: "deploy", slug, tags, title: String::new(), step, body, job });
+            self.add_step(
+                &project,
+                Step {
+                    label: "deploy",
+                    slug,
+                    tags,
+                    title: String::new(),
+                    step,
+                    body,
+                    job,
+                },
+            );
         }
     }
 
@@ -220,7 +245,18 @@ impl Land {
         let mut next = || said.next().unwrap_or_default();
         let (slug, tags, step, title) = (next(), next(), next(), next());
         let body = said.collect::<Vec<_>>().join("\n");
-        self.add_step(&self.c.of("project"), Step { label: "outage", slug, tags, title, step, body, job: false });
+        self.add_step(
+            &self.c.of("project"),
+            Step {
+                label: "outage",
+                slug,
+                tags,
+                title,
+                step,
+                body,
+                job: false,
+            },
+        );
     }
 
     /// AFTER_MERGE_FILE on the base: each step whose paths the merged PR changed is added as an item on the repo's
@@ -236,8 +272,17 @@ impl Land {
     /// gets its own item, with the command role-targets gives it, so each apply names its hosts and tags and closes on
     /// its own (hc-1185); "all" stays one item.
     pub(super) fn after_merge_steps(&self) {
-        let (pr, repo) = (&self.c.pr, self.c.repo_named().rsplit('/').next().unwrap_or("").to_string());
-        let text = git(&["show", &format!("{}:{AFTER_MERGE_FILE}", self.c.onto())]).unwrap_or_default();
+        let (pr, repo) = (
+            &self.c.pr,
+            self.c
+                .repo_named()
+                .rsplit('/')
+                .next()
+                .unwrap_or("")
+                .to_string(),
+        );
+        let text =
+            git(&["show", &format!("{}:{AFTER_MERGE_FILE}", self.c.onto())]).unwrap_or_default();
         if text.is_empty() {
             return;
         }
@@ -253,34 +298,55 @@ impl Land {
             if said.is_empty() || said.starts_with('#') {
                 continue;
             }
-            let Some((paths, step)) = said.split_once(char::is_whitespace).map(|(p, s)| (p, s.trim_start())) else {
+            let Some((paths, step)) = said
+                .split_once(char::is_whitespace)
+                .map(|(p, s)| (p, s.trim_start()))
+            else {
                 eprintln!("after-merge: {AFTER_MERGE_FILE} line '{line}' names no step, skipped");
                 continue;
             };
             let ps: Vec<&str> = paths.split(',').collect();
-            let hit = ps.iter().find_map(|p| files.lines().find(|f| !role_doc(p, f) && covers(p, f)));
+            let hit = ps
+                .iter()
+                .find_map(|p| files.lines().find(|f| !role_doc(p, f) && covers(p, f)));
             let Some(hit) = hit else { continue };
             let sha = hash(step, 7);
             let task = format!("{} (merge {}) changed {hit}, and {repo}'s {AFTER_MERGE_FILE} leaves this step for every merge that changes {paths}:", self.c.pr_ref, json::head(&self.oid, 12));
             let mut roles = Vec::new();
             if step.contains(ROLE) {
-                let changed = Some(roles_of(&files, &ps)).filter(|r| !r.is_empty()).unwrap_or_else(|| vec!["all".into()]);
+                let changed = Some(roles_of(&files, &ps))
+                    .filter(|r| !r.is_empty())
+                    .unwrap_or_else(|| vec!["all".into()]);
                 let (left, by) = uncovered(&changed, &queued, &sha);
                 if left.is_empty() {
                     let all = changed.join(" ");
-                    println!("after-merge: {} still queued, applying {all}, so it carries #{pr} too: {}", by.join(" "), step.replace(ROLE, &all));
+                    println!(
+                        "after-merge: {} still queued, applying {all}, so it carries #{pr} too: {}",
+                        by.join(" "),
+                        step.replace(ROLE, &all)
+                    );
                     continue;
                 }
                 roles = left;
             }
             if roles.is_empty() || roles == ["all"] {
                 let role = roles.join(" ");
-                self.add_after_merge(&project, format!("after-merge-{sha}-{pr}-{repo}"), &step.replace(ROLE, &role), &task, &role, "");
+                self.add_after_merge(
+                    &project,
+                    format!("after-merge-{sha}-{pr}-{repo}"),
+                    &step.replace(ROLE, &role),
+                    &task,
+                    &role,
+                    "",
+                );
                 continue;
             }
             for r in &roles {
                 let slug = format!("after-merge-{sha}-{pr}-{}-{repo}", hash(r, 5));
-                let of = known.get_or_insert_with(|| self.role_targets(&files)).iter().find(|(n, _)| n == r);
+                let of = known
+                    .get_or_insert_with(|| self.role_targets(&files))
+                    .iter()
+                    .find(|(n, _)| n == r);
                 let cmd = match of {
                     Some((_, Target::NoHost(why))) => {
                         println!("after-merge: {r} reaches no host ({why}), so #{pr} adds no item for it");
@@ -307,7 +373,11 @@ impl Land {
         };
         let items = json::values(&r.out);
         let of = items.iter().filter(|i| fresh(i)).map(|i| {
-            let roles = i.str_at("task").lines().find_map(|l| l.strip_prefix("Roles: ")).unwrap_or("");
+            let roles = i
+                .str_at("task")
+                .lines()
+                .find_map(|l| l.strip_prefix("Roles: "))
+                .unwrap_or("");
             (i.str_at("slug").to_string(), roles.to_string())
         });
         of.collect()
@@ -318,15 +388,44 @@ impl Land {
     /// its output. With no command and no roles, a step that is itself one command line is a job too, run once as
     /// written, so it carries its own check. Any other stays a session, which works out what to apply (ar-10524,
     /// ar-10657).
-    fn add_after_merge(&self, project: &str, slug: String, step: &str, task: &str, role: &str, cmd: &str) {
-        let mut body = format!("{task} {step}{}", crate::land::gate::ctx::opt("\nRoles: ", role));
+    fn add_after_merge(
+        &self,
+        project: &str,
+        slug: String,
+        step: &str,
+        task: &str,
+        role: &str,
+        cmd: &str,
+    ) {
+        let mut body = format!(
+            "{task} {step}{}",
+            crate::land::gate::ctx::opt("\nRoles: ", role)
+        );
         if !cmd.is_empty() {
             body += &format!("\nCommand: {cmd}\n({ROLE_TARGETS_FILE} at {} printed it; run it with --check --diff first, and again at the base's tip if site.yml or the inventory moved since)", json::head(&self.oid, 12));
         }
         body += &format!("\nRun it at the base's tip when you start, so it carries every merge since, and prove what it changed.\nIf it carries a cause: tag (a red handed to it), close it ok only after `agent-queue set {slug} proves_at=<UTC the red's probe next reads the hosts>`, or triage queues a retry first (ar-8336).");
-        let plain = !role.is_empty() && role.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b));
-        let job = if cmd.is_empty() { role.is_empty() && body::is_cmd(step) } else { plain && body::is_cmd(cmd) };
-        self.add_step(project, Step { label: "after-merge", slug, tags: "needs:cluster".into(), title: String::new(), step: step.into(), body, job });
+        let plain = !role.is_empty()
+            && role
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b));
+        let job = if cmd.is_empty() {
+            role.is_empty() && body::is_cmd(step)
+        } else {
+            plain && body::is_cmd(cmd)
+        };
+        self.add_step(
+            project,
+            Step {
+                label: "after-merge",
+                slug,
+                tags: "needs:cluster".into(),
+                title: String::new(),
+                step: step.into(),
+                body,
+                job,
+            },
+        );
     }
 
     /// Add S at high priority from the landed item, and say what became of it. Its title's kind is check, whose exit is
@@ -335,15 +434,38 @@ impl Land {
     /// runner (this host's stowed confs lag a runner conf that just merged) goes in again as a session, which runs any
     /// step: #6480 landed on hp-victus 13 minutes after deploy-step.conf merged and its step was lost (ar-10744).
     fn add_step(&self, project: &str, s: Step) {
-        let Step { label, slug, tags, mut title, step, body, mut job } = s;
+        let Step {
+            label,
+            slug,
+            tags,
+            mut title,
+            step,
+            body,
+            mut job,
+        } = s;
         if title.is_empty() {
             title = format!("check(deploy): {step} (left by {})", self.c.pr_ref);
         }
-        let (from, run) = (format!("item:{}", self.c.item), format!("deploy-step {slug}"));
+        let (from, run) = (
+            format!("item:{}", self.c.item),
+            format!("deploy-step {slug}"),
+        );
         let text = format!("{title}\n\n{body}");
         let mut why = String::new();
         let r = loop {
-            let mut args = vec!["add", "--project", project, "--priority", "high", "--from", &from, "--slug", &slug, "--tags", &tags];
+            let mut args = vec![
+                "add",
+                "--project",
+                project,
+                "--priority",
+                "high",
+                "--from",
+                &from,
+                "--slug",
+                &slug,
+                "--tags",
+                &tags,
+            ];
             if job {
                 args.extend(["--mode", "job", "--run", &run]);
             }
@@ -355,7 +477,11 @@ impl Land {
             (why, job) = (last(&r), false);
             eprintln!("{label}: warning: {slug} goes in as a session, not a job: {why}");
         };
-        let form = if job { format!(" as a job ({run})") } else { ["", " as a session"][usize::from(!why.is_empty())].into() };
+        let form = if job {
+            format!(" as a job ({run})")
+        } else {
+            ["", " as a session"][usize::from(!why.is_empty())].into()
+        };
         match r.rc {
             0 => println!("{label}: added {slug}{form}: {step}"),
             5 => println!("{label}: {slug} filed on the {project} board, the queue takes it from there: {step}"),
@@ -373,7 +499,10 @@ impl Land {
     fn role_targets(&self, files: &str) -> Vec<(String, Target)> {
         let merged = &self.oid;
         let text = git(&["show", &format!("{merged}:{ROLE_TARGETS_FILE}")]).unwrap_or_default();
-        let Some(cmd) = text.lines().find(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#')) else {
+        let Some(cmd) = text
+            .lines()
+            .find(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+        else {
             return Vec::new();
         };
         let dir = format!("{}/role-targets", self.c.scratch);
@@ -387,13 +516,21 @@ impl Land {
         if unpacked {
             let limit = crate::var_or("AGENT_LAND_ROLE_TARGETS_TIMEOUT", "120"); // mechanism: a read of an inventory, seconds
             let mut call = Command::new("timeout");
-            call.args([&limit, "bash", "-c", cmd]).current_dir(&dir).env("PWD", &dir);
+            call.args([&limit, "bash", "-c", cmd])
+                .current_dir(&dir)
+                .env("PWD", &dir);
             match piped(&mut call, &format!("{files}\n")) {
                 (0, said, _) => out = targets(&said),
-                (rc, _, err) => eprintln!("after-merge: {ROLE_TARGETS_FILE} exited {rc} ({}), {lost}", lastline(&err)),
+                (rc, _, err) => eprintln!(
+                    "after-merge: {ROLE_TARGETS_FILE} exited {rc} ({}), {lost}",
+                    lastline(&err)
+                ),
             }
         } else {
-            eprintln!("after-merge: could not unpack {} for {ROLE_TARGETS_FILE}, {lost}", json::head(merged, 12));
+            eprintln!(
+                "after-merge: could not unpack {} for {ROLE_TARGETS_FILE}, {lost}",
+                json::head(merged, 12)
+            );
         }
         let _ = std::fs::remove_dir_all(&dir);
         out
@@ -420,7 +557,13 @@ mod tests {
         ] {
             assert!(ssh_quote(bad), "{bad}");
         }
-        for ok in ["ssh h 'curl x'", "ssh h ls | grep 'x'", "ssh h uptime", "echo ssh h ls 'x'", "ssh -i h"] {
+        for ok in [
+            "ssh h 'curl x'",
+            "ssh h ls | grep 'x'",
+            "ssh h uptime",
+            "echo ssh h ls 'x'",
+            "ssh -i h",
+        ] {
             assert!(!ssh_quote(ok), "{ok}");
         }
     }
@@ -428,11 +571,20 @@ mod tests {
     #[test]
     fn the_roles_are_the_changed_ones() {
         let r = |f: &str, p: &[&str]| roles_of(f, p).join(" ");
-        assert_eq!(r("a/roles/x/t.yml\na/roles/w/u.yml\na/roles/x/v.yml", &["a/roles/"]), "w x");
+        assert_eq!(
+            r(
+                "a/roles/x/t.yml\na/roles/w/u.yml\na/roles/x/v.yml",
+                &["a/roles/"]
+            ),
+            "w x"
+        );
         assert_eq!(r("a/roles/x/README.md", &["a/roles/"]), "");
         assert_eq!(r("a/roles/site.yml", &["a/roles/"]), "all");
         assert_eq!(r("a/roles/x/t.yml", &["a/roles/x/"]), "x");
-        assert_eq!(r("site.yml\na/roles/x/t.yml", &["a/roles/", "site.yml"]), "all");
+        assert_eq!(
+            r("site.yml\na/roles/x/t.yml", &["a/roles/", "site.yml"]),
+            "all"
+        );
         assert_eq!(r("site.yml.bak", &["site.yml"]), "");
     }
 
@@ -440,10 +592,30 @@ mod tests {
     fn a_queued_apply_covers_its_roles() {
         let q = |s: &str, r: &str| (s.to_string(), r.to_string());
         let roles = crate::call::strs(&["a", "b"]);
-        let (left, by) = uncovered(&roles, &[q("after-merge-abc-12-r", "a"), q("after-merge-abc-x-r", "b")], "abc");
-        assert_eq!((left.join(" "), by.join(" ")), ("b".into(), "after-merge-abc-12-r".into()));
-        assert!(uncovered(&roles, &[q("after-merge-abc-3-r", "all")], "abc").0.is_empty());
-        assert_eq!(uncovered(&crate::call::strs(&["all"]), &[q("after-merge-abc-3-r", "a")], "abc").0, ["all"]);
+        let (left, by) = uncovered(
+            &roles,
+            &[
+                q("after-merge-abc-12-r", "a"),
+                q("after-merge-abc-x-r", "b"),
+            ],
+            "abc",
+        );
+        assert_eq!(
+            (left.join(" "), by.join(" ")),
+            ("b".into(), "after-merge-abc-12-r".into())
+        );
+        assert!(uncovered(&roles, &[q("after-merge-abc-3-r", "all")], "abc")
+            .0
+            .is_empty());
+        assert_eq!(
+            uncovered(
+                &crate::call::strs(&["all"]),
+                &[q("after-merge-abc-3-r", "a")],
+                "abc"
+            )
+            .0,
+            ["all"]
+        );
     }
 
     #[test]

@@ -80,7 +80,10 @@ impl Land {
             // gate: none
             return fail("checks", got.out.trim_end());
         }
-        println!("outage: closed and reopened #{}, which starts the head's run", self.c.pr);
+        println!(
+            "outage: closed and reopened #{}, which starts the head's run",
+            self.c.pr
+        );
         Ok(())
     }
 
@@ -92,7 +95,14 @@ impl Land {
             return Ok(out.to_string());
         }
         // gate: none
-        fail(step, if out.is_empty() { last(&got) } else { out.to_string() })
+        fail(
+            step,
+            if out.is_empty() {
+                last(&got)
+            } else {
+                out.to_string()
+            },
+        )
     }
 
     /// `--outage`'s gate: an open incident, on a GitHub head whose own checks it holds up.
@@ -100,7 +110,10 @@ impl Land {
         let pr = self.c.pr.clone();
         if !self.c.fj.is_empty() {
             // gate: none
-            return fail("outage", format!("#{pr} is on Forgejo; --outage stands in for GitHub Actions only"));
+            return fail(
+                "outage",
+                format!("#{pr} is on Forgejo; --outage stands in for GitHub Actions only"),
+            );
         }
         if !self.has_workflows(&super::WORKFLOWS) {
             // gate: none
@@ -108,10 +121,21 @@ impl Land {
         }
         let remote = self.c.remote.clone();
         // gate: none
-        self.c.fetch(".", &[&remote]).or_else(|e| fail("outage", format!("git fetch {remote}: {e}")))?;
+        self.c
+            .fetch(".", &[&remote])
+            .or_else(|e| fail("outage", format!("git fetch {remote}: {e}")))?;
         // gate: none
-        let runs = self.head_open_runs().or_else(|e| fail("outage", format!("reading the head's runs: {e}")))?;
-        let args = ["--remote", &remote, "--head-ref", &self.c.head_ref, "--open-runs", &runs.to_string()];
+        let runs = self
+            .head_open_runs()
+            .or_else(|e| fail("outage", format!("reading the head's runs: {e}")))?;
+        let args = [
+            "--remote",
+            &remote,
+            "--head-ref",
+            &self.c.head_ref,
+            "--open-runs",
+            &runs.to_string(),
+        ];
         let out = self.outage_op("outage", "outage-gate", &args)?;
         (self.outage.files, self.outage.inc) = split(&out);
         println!("outage: GitHub: {}", self.outage.inc);
@@ -126,13 +150,29 @@ impl Land {
         let tip = || git(&["rev-parse", &onto]);
         // gate: none
         let bsha = tip().or_else(|_| fail(STEP, format!("git rev-parse {onto} failed")))?;
-        let args = ["--head", &self.here(), "--base-sha", &bsha, "--files", &self.outage.files];
+        let args = [
+            "--head",
+            &self.here(),
+            "--base-sha",
+            &bsha,
+            "--files",
+            &self.outage.files,
+        ];
         let out = self.outage_op(STEP, "outage-run", &args)?;
         (self.outage.tests, self.outage.worker) = split(&out);
-        let tests = if self.outage.tests.is_empty() { "?" } else { &self.outage.tests };
-        println!("outage: green on {}: lint and {tests} tests", self.outage.worker);
+        let tests = if self.outage.tests.is_empty() {
+            "?"
+        } else {
+            &self.outage.tests
+        };
+        println!(
+            "outage: green on {}: lint and {tests} tests",
+            self.outage.worker
+        );
         // gate: none
-        self.c.fetch(".", &[&remote]).or_else(|e| fail(STEP, format!("git fetch {remote} after the run: {e}")))?;
+        self.c
+            .fetch(".", &[&remote])
+            .or_else(|e| fail(STEP, format!("git fetch {remote} after the run: {e}")))?;
         if tip().is_ok_and(|now| now == bsha) {
             return Ok(());
         }
@@ -143,7 +183,14 @@ impl Land {
 
     pub(super) fn outage_note(&mut self) -> Gate {
         let o = &self.outage;
-        let args = ["--incident", &o.inc, "--worker", &o.worker, "--tests", &o.tests];
+        let args = [
+            "--incident",
+            &o.inc,
+            "--worker",
+            &o.worker,
+            "--tests",
+            &o.tests,
+        ];
         self.outage.line = self.outage_op("outage-run", "outage-note", &args)?;
         println!("outage: {}", self.outage.line);
         Ok(())
@@ -151,7 +198,10 @@ impl Land {
 
     /// The step that runs the workflow the merge went past: its slug, tags, label, title and detail.
     pub(super) fn outage_steps(&self, merged: &str) -> Vec<String> {
-        let got = self.queue_op("outage-record", &["--merged", merged, "--line", &self.outage.line]);
+        let got = self.queue_op(
+            "outage-record",
+            &["--merged", merged, "--line", &self.outage.line],
+        );
         eprint!("{}", got.err);
         got.out.lines().map(str::to_string).collect()
     }

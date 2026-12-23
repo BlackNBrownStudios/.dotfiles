@@ -37,7 +37,11 @@ const EX_CONFLICT: i32 = 3; // mechanism: the exit the landing's callers read
 /// The red-main gate's own "still red: read again".
 const STILL_RED: i32 = 4; // mechanism: as redmain::WAIT
 /// The directories a forge reads workflows from.
-const WORKFLOWS: [&str; 3] = [".github/workflows", ".forgejo/workflows", ".gitea/workflows"];
+const WORKFLOWS: [&str; 3] = [
+    ".github/workflows",
+    ".forgejo/workflows",
+    ".gitea/workflows",
+];
 /// The statuses a repo's own runner posts on a queued PR: a run waiting only on these is not in flight.
 const QUEUE_STATUSES: &str = ".agent-land/queue-statuses";
 /// Lines of a refused push's output shown.
@@ -86,7 +90,9 @@ struct Knobs {
 
 /// `AGENT_LAND_<name>` as a number, else `default`: a value that is no number is not one.
 fn knob<T: std::str::FromStr>(name: &str, default: T) -> T {
-    crate::var(&format!("AGENT_LAND_{name}")).parse().unwrap_or(default)
+    crate::var(&format!("AGENT_LAND_{name}"))
+        .parse()
+        .unwrap_or(default)
 }
 
 impl Knobs {
@@ -200,7 +206,11 @@ fn since(secs: i64) -> String {
 
 /// The checks' names, comma-separated.
 fn names(checks: &[Value]) -> String {
-    checks.iter().map(|c| c.or("name", c.at("context")).text()).collect::<Vec<_>>().join(", ")
+    checks
+        .iter()
+        .map(|c| c.or("name", c.at("context")).text())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 impl Land {
@@ -212,7 +222,9 @@ impl Land {
         }
         let said = std::fs::read_to_string(&clock).unwrap_or_default();
         // gate: none
-        said.trim().parse().or_else(|_| gate::die(format!("AGENT_LAND_CLOCK {clock} holds no seconds")))
+        said.trim()
+            .parse()
+            .or_else(|_| gate::die(format!("AGENT_LAND_CLOCK {clock} holds no seconds")))
     }
 
     fn secs(&self) -> u64 {
@@ -249,15 +261,30 @@ impl Land {
 
     fn gh(&self, args: &[&str]) -> Got {
         match pr::gh(&crate::call::strs(args), None, &self.c.as_pr()) {
-            Ok(out) => Got { ok: true, out: String::from_utf8_lossy(&out).trim_end_matches('\n').into(), err: String::new() },
-            Err(f) => Got { ok: false, out: String::from_utf8_lossy(&f.out).trim_end_matches('\n').into(), err: f.err },
+            Ok(out) => Got {
+                ok: true,
+                out: String::from_utf8_lossy(&out).trim_end_matches('\n').into(),
+                err: String::new(),
+            },
+            Err(f) => Got {
+                ok: false,
+                out: String::from_utf8_lossy(&f.out)
+                    .trim_end_matches('\n')
+                    .into(),
+                err: f.err,
+            },
         }
     }
 
     /// `gh HEAD.. [-R REPO] TAIL..`.
     fn gh_r(&self, head: &[&str], tail: &[&str]) -> Got {
         let r = self.c.as_pr().r();
-        let args: Vec<&str> = head.iter().copied().chain(r.iter().map(String::as_str)).chain(tail.iter().copied()).collect();
+        let args: Vec<&str> = head
+            .iter()
+            .copied()
+            .chain(r.iter().map(String::as_str))
+            .chain(tail.iter().copied())
+            .collect();
         self.gh(&args)
     }
 
@@ -271,7 +298,10 @@ impl Land {
     }
 
     fn rollup(&self) -> Got {
-        self.gh_r(&["pr", "view", &self.c.pr], &["--json", "statusCheckRollup"])
+        self.gh_r(
+            &["pr", "view", &self.c.pr],
+            &["--json", "statusCheckRollup"],
+        )
     }
 
     /// pr-ci.sh's reading of ROLLUP, `{"statusCheckRollup": [...]}`.
@@ -297,7 +327,11 @@ impl Land {
 
     /// Whether HEAD holds one of PATHS.
     fn has_workflows(&self, paths: &[&str]) -> bool {
-        let args: Vec<&str> = ["ls-tree", "-d", "--name-only", "HEAD"].iter().chain(paths).copied().collect();
+        let args: Vec<&str> = ["ls-tree", "-d", "--name-only", "HEAD"]
+            .iter()
+            .chain(paths)
+            .copied()
+            .collect();
         git(&args).is_ok_and(|out| !out.is_empty())
     }
 
@@ -325,7 +359,13 @@ impl Land {
         let (n, max) = (self.net, self.k.net_tries);
         if n > max {
             // gate: none
-            return fail("checks", format!("lost the connection to the API {n} times: {}", lastline(text)));
+            return fail(
+                "checks",
+                format!(
+                    "lost the connection to the API {n} times: {}",
+                    lastline(text)
+                ),
+            );
         }
         println!("checks: lost the connection to the API ({n} of {max} retries), reading again");
         self.nap(self.k.poll);
@@ -360,8 +400,16 @@ mod tests {
 
     /// A landing of PR 42 before its first step.
     pub fn landing() -> Land {
-        let a = args::Args { pr: "42".into(), ..args::Args::default() };
-        let c = Ctx { pr: a.pr.clone(), remote: "origin".into(), base: "main".into(), ..Ctx::default() };
+        let a = args::Args {
+            pr: "42".into(),
+            ..args::Args::default()
+        };
+        let c = Ctx {
+            pr: a.pr.clone(),
+            remote: "origin".into(),
+            base: "main".into(),
+            ..Ctx::default()
+        };
         Land::of(c, Knobs::new(), &a, vec![a.pr.clone()])
     }
 }

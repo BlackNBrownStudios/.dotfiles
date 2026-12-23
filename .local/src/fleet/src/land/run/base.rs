@@ -92,7 +92,11 @@ impl Land {
         if self.policy.is_none() {
             let lines = match self.c.nwo() {
                 None => String::new(),
-                Some(repo) => self.c.op_shown("branch-policy", &[], &[repo, &self.c.base]).out,
+                Some(repo) => {
+                    self.c
+                        .op_shown("branch-policy", &[], &[repo, &self.c.base])
+                        .out
+                }
             };
             self.policy = Some(policy_of(&lines));
         }
@@ -124,7 +128,9 @@ impl Land {
     /// Fetch the remote, and how many commits HEAD is behind the base.
     fn behind(&self) -> Gate<u64> {
         // gate: none
-        self.c.fetch(".", &[&self.c.remote]).or_else(|e| fail("fetch", e))?;
+        self.c
+            .fetch(".", &[&self.c.remote])
+            .or_else(|e| fail("fetch", e))?;
         let n = git(&["rev-list", "--count", &format!("HEAD..{}", self.c.onto())]);
         match n.map(|n| n.parse()) {
             Ok(Ok(n)) => Ok(n),
@@ -137,7 +143,13 @@ impl Land {
 
     /// Whether HEAD merges with the base cleanly.
     fn merges(&self) -> bool {
-        git_ok(&["merge-tree", "--write-tree", "--quiet", "HEAD", &self.c.onto()])
+        git_ok(&[
+            "merge-tree",
+            "--write-tree",
+            "--quiet",
+            "HEAD",
+            &self.c.onto(),
+        ])
     }
 
     /// On a queue base, a head whose merge with the base conflicts stops with exit 3, nothing merged or pushed: GitHub
@@ -157,9 +169,19 @@ impl Land {
                 println!("fetch: {onto} moved on by {behind}; {}'s merge queue tests the head merged with it, so no merge-up", self.c.base);
                 Ok(())
             }
-            1 => self.base_exit("conflict", &format!("behind {onto} by {behind} and merging it conflicts"), ""),
+            1 => self.base_exit(
+                "conflict",
+                &format!("behind {onto} by {behind} and merging it conflicts"),
+                "",
+            ),
             // gate: none
-            _ => fail("fetch", format!("git merge-tree HEAD {onto}: {}", lastline(if err.is_empty() { &out } else { &err }))),
+            _ => fail(
+                "fetch",
+                format!(
+                    "git merge-tree HEAD {onto}: {}",
+                    lastline(if err.is_empty() { &out } else { &err })
+                ),
+            ),
         }
     }
 
@@ -171,7 +193,10 @@ impl Land {
             let _ = self.dequeue();
         }
         let resolve = format!("{cause}: resolve the merge and re-run");
-        eprintln!("agent-land: {}", if said.is_empty() { &resolve } else { said });
+        eprintln!(
+            "agent-land: {}",
+            if said.is_empty() { &resolve } else { said }
+        );
         self.c.land_failed(step, cause);
         Err(Stop::Exit(super::EX_CONFLICT))
     }
@@ -219,7 +244,14 @@ impl Land {
             }
             own = own_files("HEAD", &onto).filter(|f| !f.is_empty())?;
         }
-        let list = self.c.op("pr-open-pending", &[], &[&self.c.base, &self.c.remote, super::QUEUE_STATUSES]).ok()?;
+        let list = self
+            .c
+            .op(
+                "pr-open-pending",
+                &[],
+                &[&self.c.base, &self.c.remote, super::QUEUE_STATUSES],
+            )
+            .ok()?;
         for line in list.lines() {
             let (n, oid) = (word(line, 0), word(line, 1));
             let here = git_ok(&["cat-file", "-e", &format!("{oid}^{{commit}}")]);
@@ -228,7 +260,9 @@ impl Land {
             }
             if strict {
                 if git_ok(&["merge-base", "--is-ancestor", &onto, oid]) {
-                    return Some(format!("#{n}, up to date with {onto} with its checks pending,"));
+                    return Some(format!(
+                        "#{n}, up to date with {onto} with its checks pending,"
+                    ));
                 }
                 continue;
             }
@@ -236,7 +270,11 @@ impl Land {
                 continue;
             }
             let theirs = own_files(oid, &onto).unwrap_or_default();
-            let shared: Vec<&str> = own.intersection(&theirs).take(3).map(String::as_str).collect();
+            let shared: Vec<&str> = own
+                .intersection(&theirs)
+                .take(3)
+                .map(String::as_str)
+                .collect();
             if !shared.is_empty() {
                 return Some(format!("#{n}, a merged-up head in its checks that changes files this head changes ({}),", shared.join(", ")));
             }
@@ -266,7 +304,10 @@ impl Land {
             }
             let now = self.secs();
             if now - *self.turn_t0.get_or_insert(now) >= self.k.wait_timeout {
-                println!("fetch: still in flight after {}s of waits for a turn; going on without it", self.k.wait_timeout);
+                println!(
+                    "fetch: still in flight after {}s of waits for a turn; going on without it",
+                    self.k.wait_timeout
+                );
                 self.turn_spent = true;
                 break;
             }
@@ -282,9 +323,16 @@ impl Land {
     fn await_mergeable(&self) {
         let head = self.here();
         for _ in 0..self.k.tries {
-            let view = self.c.op("pr-view", &[], &["headRefOid,mergeable", r#".headRefOid + " " + .mergeable"#]);
+            let view = self.c.op(
+                "pr-view",
+                &[],
+                &["headRefOid,mergeable", r#".headRefOid + " " + .mergeable"#],
+            );
             let view = view.unwrap_or_default();
-            if view.strip_prefix(&head).is_some_and(|m| m.starts_with(' ') && m != " UNKNOWN") {
+            if view
+                .strip_prefix(&head)
+                .is_some_and(|m| m.starts_with(' ') && m != " UNKNOWN")
+            {
                 break;
             }
             self.nap(self.k.poll);
@@ -299,7 +347,8 @@ impl Land {
     /// a strict base, which refuses a head behind it, takes the merge-up (ar-10899).
     pub(super) fn head_checks_live(&mut self) -> bool {
         let onto = self.c.onto();
-        let behind = self.c.fetch(".", &[&self.c.remote]).is_ok() && !git_ok(&["merge-base", "--is-ancestor", &onto, "HEAD"]);
+        let behind = self.c.fetch(".", &[&self.c.remote]).is_ok()
+            && !git_ok(&["merge-base", "--is-ancestor", &onto, "HEAD"]);
         if !behind || !self.merges() {
             return false;
         }
@@ -312,7 +361,9 @@ impl Land {
         }
         // A head that is itself a merge-up of the base is waiting on the merged-up head's re-check, so the catch-up after
         // counts it as one: else every re-run merged the base up once more.
-        if git_ok(&["rev-parse", "-q", "--verify", "HEAD^2"]) && git_ok(&["merge-base", "--is-ancestor", "HEAD^2", &onto]) {
+        if git_ok(&["rev-parse", "-q", "--verify", "HEAD^2"])
+            && git_ok(&["merge-base", "--is-ancestor", "HEAD^2", &onto])
+        {
             self.before_waits = CATCHUP_WAITS;
         }
         match why {
@@ -338,7 +389,8 @@ impl Land {
         let query = r#"if length == 0 then "none" elif all(.[]; .bucket == "pass" or .bucket == "pending" or .bucket == "skipping") then "live" else "stale" end"#;
         let got = self.pr_checks("bucket", query); // gh exits 8 while a check is pending
         self.live_said = got.out;
-        self.live_said == "live" || (self.live_said.is_empty() && crate::land::plumb::net_error(&got.err))
+        self.live_said == "live"
+            || (self.live_said.is_empty() && crate::land::plumb::net_error(&got.err))
     }
 
     /// The head can take a merge-up push: it is not a fork head (that is the fork's branch), and it is out of any merge
@@ -346,7 +398,13 @@ impl Land {
     fn push_ready(&mut self) -> Gate {
         if self.c.cross {
             // gate: none
-            return fail("push", format!("the PR head is on a fork: git push HEAD to that fork's {}, then re-run", self.c.head_ref));
+            return fail(
+                "push",
+                format!(
+                    "the PR head is on a fork: git push HEAD to that fork's {}, then re-run",
+                    self.c.head_ref
+                ),
+            );
         }
         if self.queue_on() && !self.dequeue() {
             // gate: none
@@ -374,14 +432,24 @@ impl Land {
             let mut marked = false;
             if let Up::After(waits) = when {
                 if !self.strict_checks() && self.merges() {
-                    let merged_up = if waits >= CATCHUP_WAITS { " on the merged-up head" } else { "" };
-                    let moved = format!("fetch: {onto} moved on by {behind} during the checks{merged_up}");
+                    let merged_up = if waits >= CATCHUP_WAITS {
+                        " on the merged-up head"
+                    } else {
+                        ""
+                    };
+                    let moved =
+                        format!("fetch: {onto} moved on by {behind} during the checks{merged_up}");
                     let Some(shared) = self.base_touches_head() else {
-                        println!("{moved}; landing that green head behind it (no strict checks on {})", self.c.base);
+                        println!(
+                            "{moved}; landing that green head behind it (no strict checks on {})",
+                            self.c.base
+                        );
                         return Ok(false);
                     };
                     if waits >= CATCHUP_OVERLAP_WAITS {
-                        let cause = format!("behind {onto} by {behind} after {waits} checks runs, and {shared}");
+                        let cause = format!(
+                            "behind {onto} by {behind} after {waits} checks runs, and {shared}"
+                        );
                         return self.base_exit("behind", &cause, &format!("{onto} moved on by {behind} after {waits} checks runs, and {shared}: merge it, push and re-run once it settles"));
                     }
                     println!("{moved}, but {shared}; merging it up and re-checking");
@@ -408,7 +476,11 @@ impl Land {
         args.push(&onto);
         if git(&args).is_err() {
             let _ = git(&["merge", "--abort"]); // a merge that never began has nothing to abort
-            return self.base_exit("conflict", &format!("behind {onto} by {behind} and merging it conflicts"), "");
+            return self.base_exit(
+                "conflict",
+                &format!("behind {onto} by {behind} and merging it conflicts"),
+                "",
+            );
         }
         // The merge moved the gitlinks, not the submodule checkouts: a clean one on its old pin follows, so the next
         // local build compiles the merged code (ucp-671 #2506). Before the push, so a failed push still leaves the

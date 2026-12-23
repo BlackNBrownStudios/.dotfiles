@@ -100,7 +100,10 @@ mod tests {
 
     #[test]
     fn a_call_the_op_does_not_know_is_refused() {
-        assert!(dispatch(&call(&["pr-view", "--forge", "gl", "--", "state", ".state"])).is_err());
+        assert!(dispatch(&call(&[
+            "pr-view", "--forge", "gl", "--", "state", ".state"
+        ]))
+        .is_err());
         assert!(dispatch(&call(&["bogus"])).is_err());
     }
 }

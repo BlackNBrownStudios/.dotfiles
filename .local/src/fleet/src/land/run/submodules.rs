@@ -13,11 +13,29 @@ pub(super) fn follow(old: &str) -> Vec<String> {
     let Ok(top) = git(&["rev-parse", "--show-toplevel"]) else {
         return vec![];
     };
-    if !git_ok(&["-C", &top, "rev-parse", "-q", "--verify", &format!("{old}^{{commit}}")]) {
+    if !git_ok(&[
+        "-C",
+        &top,
+        "rev-parse",
+        "-q",
+        "--verify",
+        &format!("{old}^{{commit}}"),
+    ]) {
         return vec![format!("submodule: no pins compared, {old} is not a commit: check the submodules by hand (git submodule status)")];
     }
     // The diff's paths are relative to the toplevel, so every read and update runs from there.
-    let args = ["-C", &top, "diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--diff-filter=M", old, "HEAD"];
+    let args = [
+        "-C",
+        &top,
+        "diff",
+        "--raw",
+        "-z",
+        "--no-abbrev",
+        "--no-renames",
+        "--diff-filter=M",
+        old,
+        "HEAD",
+    ];
     let raw = git(&args).unwrap_or_default();
     let mut fields = raw.split('\0');
     let mut said = vec![];
@@ -36,7 +54,8 @@ fn moved(top: &str, path: &str, was: &str, now: &str) -> Option<String> {
     if !std::path::Path::new(&sub).join(".git").exists() {
         return None;
     }
-    let at = git(&["-C", &sub, "rev-parse", "-q", "--verify", "HEAD"]).unwrap_or_else(|_| "unknown".into());
+    let at = git(&["-C", &sub, "rev-parse", "-q", "--verify", "HEAD"])
+        .unwrap_or_else(|_| "unknown".into());
     if at == now {
         return None;
     }
@@ -47,11 +66,27 @@ fn moved(top: &str, path: &str, was: &str, now: &str) -> Option<String> {
     if let Ok(branch) = git(&["-C", &sub, "symbolic-ref", "-q", "--short", "HEAD"]) {
         return Some(format!("submodule: left {path} on branch {branch} at the old pin {old}: move it by hand to the new pin {new}"));
     }
-    if git(&["-C", &sub, "status", "--porcelain", "--untracked-files=no"]).is_ok_and(|s| !s.is_empty()) {
+    if git(&["-C", &sub, "status", "--porcelain", "--untracked-files=no"])
+        .is_ok_and(|s| !s.is_empty())
+    {
         return Some(format!("submodule: left {path} on the old pin {old}: it has uncommitted changes (git -C {path} status); the new pin is {new}"));
     }
-    Some(match git(&["-C", top, "submodule", "update", "--quiet", "--checkout", "--recursive", "--", path]) {
-        Ok(_) => format!("submodule: moved {path} from {old} to the new pin {new}"),
-        Err(e) => format!("submodule: left {path} on the old pin {old}: git submodule update failed: {e}"),
-    })
+    Some(
+        match git(&[
+            "-C",
+            top,
+            "submodule",
+            "update",
+            "--quiet",
+            "--checkout",
+            "--recursive",
+            "--",
+            path,
+        ]) {
+            Ok(_) => format!("submodule: moved {path} from {old} to the new pin {new}"),
+            Err(e) => format!(
+                "submodule: left {path} on the old pin {old}: git submodule update failed: {e}"
+            ),
+        },
+    )
 }

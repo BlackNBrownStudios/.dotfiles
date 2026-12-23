@@ -331,7 +331,11 @@ mod tests {
         assert!(out.contains("the process's own stdout"), "{out}");
         assert!(err.contains("the process's own stderr"), "{err}");
         // run_live's one call wrote its stdout here; the kept ones did not.
-        assert_eq!(out.matches("own live\nchild\nno newline").count(), 1, "{out}");
+        assert_eq!(
+            out.matches("own live\nchild\nno newline").count(),
+            1,
+            "{out}"
+        );
         assert_eq!(out.matches("child").count(), 1, "{out}");
         // run_shown's one call wrote its stderr here; the kept ones did not.
         assert_eq!(err.matches("own err\nchild err\n").count(), 1, "{err}");

@@ -8,9 +8,9 @@ use crate::json::{self, Value};
 use crate::land::gate::ctx::{opt, run};
 use crate::land::gate::fail;
 use crate::land::plumb::lastline;
+use crate::plans;
 use crate::queue::owners::task_plan_phases;
 use crate::queue::planscan::{expand_home, realpath_m};
-use crate::plans;
 
 /// How far back a returned item of a row is looked for.
 const RETURNED_DAYS: &str = "30d"; // mechanism: a stranded PR is adopted within days of its item's return
@@ -52,7 +52,13 @@ impl Row {
     /// The row of a `notes board --json` feed's record.
     fn of(v: &Value) -> Row {
         let s = |k: &str| v.str_at(k).to_string();
-        Row { prof: s("profile"), board: s("project"), lane: s("owner"), key: s("id"), moved: String::new() }
+        Row {
+            prof: s("profile"),
+            board: s("project"),
+            lane: s("owner"),
+            key: s("id"),
+            moved: String::new(),
+        }
     }
 }
 
@@ -68,7 +74,11 @@ pub(super) struct PartRow {
 /// `notes <args>`: its exit and both streams.
 pub(super) fn notes(args: &[&str]) -> (i32, String) {
     let (rc, out, err) = run(Command::new("notes").args(args));
-    let both = [out, err].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
+    let both = [out, err]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
     (rc, both)
 }
 
@@ -89,7 +99,9 @@ fn one(feed: &Value, keep: impl Fn(&Value) -> bool) -> Option<&Value> {
 fn is_row_id(s: &str) -> bool {
     s.rsplit_once('-').is_some_and(|(code, n)| {
         code.starts_with(|c: char| c.is_ascii_alphabetic())
-            && code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            && code
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
             && !n.is_empty()
             && n.bytes().all(|b| b.is_ascii_digit())
     })
@@ -104,7 +116,10 @@ fn row_id(r: &str) -> &str {
 fn marker_id(out: &str) -> Option<&str> {
     out.lines().find_map(|l| {
         let mark = &l[l.rfind("<!--")? + 4..];
-        mark.split_whitespace().rev().find_map(|w| w.strip_prefix("id:")).filter(|id| !id.is_empty())
+        mark.split_whitespace()
+            .rev()
+            .find_map(|w| w.strip_prefix("id:"))
+            .filter(|id| !id.is_empty())
     })
 }
 
@@ -115,31 +130,53 @@ fn plan_for_row(store: &str, id: &str, item: &str, home: &str) -> Option<String>
     let live = format!("{store}/_live");
     let plain = |s: &&String| {
         s.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
-            && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
+            && s.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
     };
-    let mut found: Vec<String> = [&id, &item].into_iter().filter(plain).map(|n| format!("{live}/{n}.md")).collect();
+    let mut found: Vec<String> = [&id, &item]
+        .into_iter()
+        .filter(plain)
+        .map(|n| format!("{live}/{n}.md"))
+        .collect();
     let code = id.split_once('-').is_some_and(|(c, n)| {
-        !c.is_empty() && c.bytes().all(|b| b.is_ascii_alphanumeric()) && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+        !c.is_empty()
+            && c.bytes().all(|b| b.is_ascii_alphanumeric())
+            && !n.is_empty()
+            && n.bytes().all(|b| b.is_ascii_digit())
     });
     if code {
         let ledger = crate::var_or("PLAN_LEDGER", &format!("{store}/approved.jsonl"));
         let head = format!("# {id}");
         let titled = |f: &String| {
-            let title = plans::read(f).and_then(|t| t.lines().find(|l| l.starts_with("# ")).map(str::to_lowercase));
+            let title = plans::read(f).and_then(|t| {
+                t.lines()
+                    .find(|l| l.starts_with("# "))
+                    .map(str::to_lowercase)
+            });
             title.is_some_and(|t| {
                 let rest = t.strip_prefix(&head).map(|r| r.chars().next());
-                rest.is_some_and(|c| c.is_none_or(|c| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')))
+                rest.is_some_and(|c| {
+                    c.is_none_or(|c| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
+                })
             })
         };
         let named = json::values(&std::fs::read_to_string(ledger).unwrap_or_default());
-        let named = named.iter().filter_map(|v| v.str_at("plan").rsplit('/').next()).filter(|b| !b.is_empty());
+        let named = named
+            .iter()
+            .filter_map(|v| v.str_at("plan").rsplit('/').next())
+            .filter(|b| !b.is_empty());
         found.extend(named.map(|b| format!("{live}/{b}")).filter(titled));
     }
-    let real = found.iter().filter_map(|f| std::fs::canonicalize(f).ok()).filter(|p| p.is_file());
+    let real = found
+        .iter()
+        .filter_map(|f| std::fs::canonicalize(f).ok())
+        .filter(|p| p.is_file());
     let mut real: Vec<String> = real.map(|p| p.display().to_string()).collect();
     real.sort();
     real.dedup();
-    real.retain(|f| plans::pointer(f, home).is_none() && !plans::superseded(f) && !open_phases(f).is_empty());
+    real.retain(|f| {
+        plans::pointer(f, home).is_none() && !plans::superseded(f) && !open_phases(f).is_empty()
+    });
     match &real[..] {
         [f] => Some(f.clone()),
         _ => None,
@@ -148,12 +185,19 @@ fn plan_for_row(store: &str, id: &str, item: &str, home: &str) -> Option<String>
 
 fn open_phases(plan: &str) -> Vec<String> {
     let list = plans::phase_list(plan);
-    list.iter().filter(|p| p.str_at("state") == "open").map(|p| p.str_at("name").to_string()).collect()
+    list.iter()
+        .filter(|p| p.str_at("state") == "open")
+        .map(|p| p.str_at("name").to_string())
+        .collect()
 }
 
 /// The set arguments that name ROW's lane and profile on an item.
 pub(super) fn lane_words(r: &Row) -> Vec<String> {
-    [("owner=", &r.lane), ("profile=", &r.prof)].iter().map(|(k, v)| opt(k, v)).filter(|w| !w.is_empty()).collect()
+    [("owner=", &r.lane), ("profile=", &r.prof)]
+        .iter()
+        .map(|(k, v)| opt(k, v))
+        .filter(|w| !w.is_empty())
+        .collect()
 }
 
 impl Land {
@@ -165,7 +209,11 @@ impl Land {
         self.row = (!row.is_empty()).then(|| Row {
             prof: self.c.of("profile"),
             board: board.into(),
-            lane: if lane.is_empty() { "agent".into() } else { lane },
+            lane: if lane.is_empty() {
+                "agent".into()
+            } else {
+                lane
+            },
             key: key.into(),
             moved: String::new(),
         });
@@ -186,7 +234,9 @@ impl Land {
         let row = self.row.as_ref()?;
         let merged = opt(" commit:", json::head(&self.oid, 12));
         let proof = format!("pr:{}{merged}", self.pr_name());
-        Some(crate::call::strs(&[&row.sheet()[..], &["done", &row.key, "--proof", &proof]].concat()))
+        Some(crate::call::strs(
+            &[&row.sheet()[..], &["done", &row.key, "--proof", &proof]].concat(),
+        ))
     }
 
     fn part_note(&self) -> String {
@@ -197,11 +247,23 @@ impl Land {
     /// read that fails is none: the row is linked as before.
     fn returned_last(&self, row: &str) -> Option<String> {
         let keys = "slug,row,status,end_reason,finished";
-        let r = self.c.aq(&["list", "--json", "--keys", keys, "--state", "done", "--since", RETURNED_DAYS]);
+        let r = self.c.aq(&[
+            "list",
+            "--json",
+            "--keys",
+            keys,
+            "--state",
+            "done",
+            "--since",
+            RETURNED_DAYS,
+        ]);
         let items = json::values(&r.out);
-        let of_row = items.iter().filter(|i| i.str_at("row").eq_ignore_ascii_case(row));
+        let of_row = items
+            .iter()
+            .filter(|i| i.str_at("row").eq_ignore_ascii_case(row));
         let last = of_row.max_by(|a, b| a.str_at("finished").cmp(b.str_at("finished")))?;
-        let returned = last.str_at("status") == "cancelled" && last.str_at("end_reason") == "returned";
+        let returned =
+            last.str_at("status") == "cancelled" && last.str_at("end_reason") == "returned";
         (returned && last.str_at("slug") != self.c.item).then(|| last.str_at("slug").to_string())
     }
 
@@ -221,7 +283,10 @@ impl Land {
             return Ok(());
         }
         let body = self.c.body.replace('\r', "");
-        let task = body.lines().find_map(|l| l.trim_start().strip_prefix("Task:")).unwrap_or("");
+        let task = body
+            .lines()
+            .find_map(|l| l.trim_start().strip_prefix("Task:"))
+            .unwrap_or("");
         let id = task.split_whitespace().next().unwrap_or("").to_string();
         if id.is_empty() || id == row_id(&self.c.of("row")) {
             return Ok(());
@@ -233,13 +298,21 @@ impl Land {
             return Ok(());
         };
         let Some(hit) = one(&feed, |r| r.str_at("id") == id) else {
-            return if self.row.is_none() { self.record_closed_row(&id) } else { Ok(()) };
+            return if self.row.is_none() {
+                self.record_closed_row(&id)
+            } else {
+                Ok(())
+            };
         };
         let row = Row::of(hit);
         if let Some(back) = sweep.then(|| row.id()).and_then(|r| self.returned_last(&r)) {
             let note = self.part_note();
             println!("item-row: Task: {id} is the row of {back}, returned unfinished, so it is not linked: once #{} merges it goes back to open with \"{note}\"", self.c.pr);
-            let noted = hit.at("details").items().iter().any(|d| d.as_str() == Some(&note));
+            let noted = hit
+                .at("details")
+                .items()
+                .iter()
+                .any(|d| d.as_str() == Some(&note));
             self.part_row = Some(PartRow { row, back, noted });
             return Ok(());
         }
@@ -253,7 +326,9 @@ impl Land {
         let mut args = vec!["link", self.c.item.as_str(), &id];
         args.extend(words.iter().map(String::as_str));
         // gate: none
-        self.c.aq_do(&args).or_else(|e| fail("item", format!("linking row {id}: {e}")))?;
+        self.c
+            .aq_do(&args)
+            .or_else(|e| fail("item", format!("linking row {id}: {e}")))?;
         self.item_again()?;
         self.set_row();
         println!("item-row: linked {id} from the body's Task: line");
@@ -267,15 +342,23 @@ impl Land {
     fn record_closed_row(&mut self, id: &str) -> Gate {
         let (rc, text) = notes(&["board", "--json", "--id", id]);
         if rc != 0 {
-            println!("item-row: notes board --json --id {id} failed ({}), so Task: {id} is not linked", lastline(&text));
+            println!(
+                "item-row: notes board --json --id {id} failed ({}), so Task: {id} is not linked",
+                lastline(&text)
+            );
             return Ok(());
         }
         let feed = json::parse(&text).unwrap_or(Value::Null);
-        let Some(hit) = one(&feed, |r| r.str_at("state") != "open" && r.str_at("dup").is_empty()) else {
+        let Some(hit) = one(&feed, |r| {
+            r.str_at("state") != "open" && r.str_at("dup").is_empty()
+        }) else {
             println!("item-row: Task: {id} is not one open row, nor one done or dropped row, on any board, left unlinked");
             return Ok(());
         };
-        let row = Row { key: id.to_string(), ..Row::of(hit) };
+        let row = Row {
+            key: id.to_string(),
+            ..Row::of(hit)
+        };
         let (item, at) = (self.c.item.clone(), row.id());
         if let Err(e) = self.set_item_row(&row) {
             println!("item-row: Task: {id} is a closed row, not recorded ({e}): agent-queue set {item} row={at}");
@@ -344,30 +427,67 @@ impl Land {
         if self.row.is_some() || apart {
             return Ok(());
         }
-        let prof = reg.tracker(&board).and_then(|t| t.get("lab")).and_then(|v| v.as_str()).unwrap_or("").to_string();
-        let mut row = Row { prof, board, lane: "agent".into(), ..Row::default() };
+        let prof = reg
+            .tracker(&board)
+            .and_then(|t| t.get("lab"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let mut row = Row {
+            prof,
+            board,
+            lane: "agent".into(),
+            ..Row::default()
+        };
         let (item, pr) = (self.c.item.clone(), self.c.pr.clone());
         let task = of("task");
         let title = Some(of("title")).filter(|t| !t.is_empty());
-        let Some(text) = title.or_else(|| task.lines().find(|l| !l.trim().is_empty()).map(str::to_string)) else {
-            println!("item-row: {item} has no title or task to name a row by, so #{pr} gets no row");
+        let Some(text) = title.or_else(|| {
+            task.lines()
+                .find(|l| !l.trim().is_empty())
+                .map(str::to_string)
+        }) else {
+            println!(
+                "item-row: {item} has no title or task to name a row by, so #{pr} gets no row"
+            );
             return Ok(());
         };
         let sheet = crate::call::strs(&row.sheet());
-        let call = |tail: &[&str]| notes(&sheet.iter().map(String::as_str).chain(tail.iter().copied()).collect::<Vec<_>>());
+        let call = |tail: &[&str]| {
+            notes(
+                &sheet
+                    .iter()
+                    .map(String::as_str)
+                    .chain(tail.iter().copied())
+                    .collect::<Vec<_>>(),
+            )
+        };
         let text = match call(&["propose", "--", &text]) {
             (0, t) if t.is_empty() => {
-                println!("item-row: notes proposed an empty title for {item}, so #{pr} gets no row");
+                println!(
+                    "item-row: notes proposed an empty title for {item}, so #{pr} gets no row"
+                );
                 return Ok(());
             }
             (0, t) => t,
             (_, e) => {
-                println!("item-row: no row proposed for {item} ({}), so #{pr} gets no row", lastline(&e));
+                println!(
+                    "item-row: no row proposed for {item} ({}), so #{pr} gets no row",
+                    lastline(&e)
+                );
                 return Ok(());
             }
         };
         let full = format!("{text} {}", row_tags(&of("priority"), &of("tags")));
-        let (rc, out) = call(&["add", "--origin", "agent-land", "--detail", &format!("item: {item}"), "--", &full]);
+        let (rc, out) = call(&[
+            "add",
+            "--origin",
+            "agent-land",
+            "--detail",
+            &format!("item: {item}"),
+            "--",
+            &full,
+        ]);
         let id = marker_id(&out);
         let board = &row.board;
         match (rc, id) {
@@ -394,14 +514,22 @@ impl Land {
             return;
         };
         let feed = board(&[]).unwrap_or(Value::Null);
-        let live = |r: &Value| r.str_at("id") == row.key && ["open", "doing"].contains(&r.str_at("state"));
+        let live =
+            |r: &Value| r.str_at("id") == row.key && ["open", "doing"].contains(&r.str_at("state"));
         let Some(hit) = one(&feed, live).map(Row::of) else {
             return;
         };
         let known = !hit.board.is_empty() && ["agent", "human"].contains(&hit.lane.as_str());
-        let same = hit.board == row.board && hit.lane == row.lane && (row.prof.is_empty() || hit.prof == row.prof);
+        let same = hit.board == row.board
+            && hit.lane == row.lane
+            && (row.prof.is_empty() || hit.prof == row.prof);
         if known && !same {
-            let moved = format!("{}, {} lane{}", row.board, row.lane, opt(", profile ", &row.prof));
+            let moved = format!(
+                "{}, {} lane{}",
+                row.board,
+                row.lane,
+                opt(", profile ", &row.prof)
+            );
             *row = Row { moved, ..hit };
         }
     }
@@ -410,7 +538,10 @@ impl Land {
     /// one source of them for a oneshot's --takes and a plan phase's `takes <row-id>`, which add --plan copies there.
     pub(super) fn taken_rows(&self) -> Vec<String> {
         let (own, takes) = (self.c.of("row"), self.c.of("takes"));
-        let ids = takes.split_whitespace().map(row_id).filter(|id| *id != row_id(&own));
+        let ids = takes
+            .split_whitespace()
+            .map(row_id)
+            .filter(|id| *id != row_id(&own));
         ids.map(str::to_string).collect()
     }
 
@@ -433,7 +564,11 @@ impl Land {
         print!("{}", r.out);
         eprint!("{}", r.err);
         if r.rc > ROW_EXITS {
-            println!("rows: agent-queue close-merged failed (exit {}); close by hand: {}", r.rc, ids.join(" "));
+            println!(
+                "rows: agent-queue close-merged failed (exit {}); close by hand: {}",
+                r.rc,
+                ids.join(" ")
+            );
         }
     }
 
@@ -459,7 +594,12 @@ impl Land {
     /// (ar-7074, plans_unqueued).
     pub(super) fn hand_plan(&mut self) {
         let c = &self.c;
-        if !c.plan.is_empty() || !c.phase.is_empty() || c.partial || self.failing() || !c.of("plan").is_empty() {
+        if !c.plan.is_empty()
+            || !c.phase.is_empty()
+            || c.partial
+            || self.failing()
+            || !c.of("plan").is_empty()
+        {
             return;
         }
         let row = c.of("row");
@@ -467,7 +607,10 @@ impl Land {
         let Some(plan) = plan_for_row(&c.plan_store, key, &c.item, &crate::var("HOME")) else {
             return;
         };
-        let open: Vec<String> = open_phases(&plan).into_iter().filter(|p| !p.is_empty()).collect();
+        let open: Vec<String> = open_phases(&plan)
+            .into_iter()
+            .filter(|p| !p.is_empty())
+            .collect();
         let [phase] = &open[..] else { return };
         let whose = if key.is_empty() { &c.item } else { key };
         println!("plan: no plan named, {plan} is the approved plan for {whose}; its one open phase is ticked");
@@ -486,15 +629,33 @@ impl Land {
         let of = |k: &str| self.c.of(k);
         let (plan, phases, row, takes) = (of("plan"), of("phases"), of("row"), of("takes"));
         let own = row.split_once(':').map_or("", |(_, k)| k);
-        let mut ids: Vec<&str> = takes.split_whitespace().map(row_id).chain([own]).filter(|id| is_row_id(id)).collect();
+        let mut ids: Vec<&str> = takes
+            .split_whitespace()
+            .map(row_id)
+            .chain([own])
+            .filter(|id| is_row_id(id))
+            .collect();
         ids.sort_unstable();
         ids.dedup();
-        let mut named = if plan.is_empty() || phases.is_empty() { task_plan_phases(&of("task")) } else { vec![(plan, phases)] };
+        let mut named = if plan.is_empty() || phases.is_empty() {
+            task_plan_phases(&of("task"))
+        } else {
+            vec![(plan, phases)]
+        };
         if !ids.is_empty() {
             let args: Vec<&str> = ids.iter().flat_map(|id| ["--id", id]).collect();
             for r in board(&args).unwrap_or(Value::Null).at("rows").items() {
                 let d = r.at("details");
-                let brief = d.as_str().map_or_else(|| d.items().iter().map(Value::text).collect::<Vec<_>>().join("\n"), str::to_string);
+                let brief = d.as_str().map_or_else(
+                    || {
+                        d.items()
+                            .iter()
+                            .map(Value::text)
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    },
+                    str::to_string,
+                );
                 named.extend(task_plan_phases(&brief));
             }
         }
@@ -502,7 +663,8 @@ impl Land {
         for (plan, phases) in named {
             let plan = realpath_m(&expand_home(&plan));
             // A pointer stub is one phase of its canonical plan, whatever number named the stub.
-            let (plan, phases) = plans::pointer(&plan, &crate::var("HOME")).map_or((plan, phases), |(p, n)| (p, n.to_string()));
+            let (plan, phases) = plans::pointer(&plan, &crate::var("HOME"))
+                .map_or((plan, phases), |(p, n)| (p, n.to_string()));
             for n in phases.split([',', ' ']).filter(|n| !n.is_empty()) {
                 let one = (plan.clone(), n.to_string());
                 if !self.land_phases.contains(&one) {
@@ -522,7 +684,10 @@ impl Land {
 pub(super) fn row_closed(row: &Row) -> bool {
     let feed = board(&["--done-days", DONE_DAYS]).unwrap_or(Value::Null);
     let hit = |r: &Value| {
-        let gone = r.str_at("marker").split(' ').any(|w| w.starts_with("dropped:") || w.starts_with("dup:"));
+        let gone = r
+            .str_at("marker")
+            .split(' ')
+            .any(|w| w.starts_with("dropped:") || w.starts_with("dup:"));
         r.str_at("project") == row.board && r.str_at("id") == row.key && !gone
     };
     feed.at("done").items().iter().any(hit)
@@ -530,10 +695,16 @@ pub(super) fn row_closed(row: &Row) -> bool {
 
 /// The priority and size tags of a landed item's row.
 fn row_tags(priority: &str, tags: &str) -> String {
-    let prio = if ["urgent", "high", "normal", "low"].contains(&priority) { priority } else { "normal" };
+    let prio = if ["urgent", "high", "normal", "low"].contains(&priority) {
+        priority
+    } else {
+        "normal"
+    };
     let size = tags.match_indices("#size/").find_map(|(i, m)| {
         let rest = &tags[i + m.len()..];
-        let end = rest.find(|c: char| !c.is_ascii_lowercase()).unwrap_or(rest.len());
+        let end = rest
+            .find(|c: char| !c.is_ascii_lowercase())
+            .unwrap_or(rest.len());
         (end > 0).then(|| &rest[..end])
     });
     format!("#{prio} #size/{}", size.unwrap_or("s"))
@@ -545,7 +716,10 @@ mod tests {
 
     #[test]
     fn a_marker_gives_the_rows_id() {
-        assert_eq!(marker_id("added\n- [ ] x #high <!-- filed:2026 id:ar-12 by:x -->"), Some("ar-12"));
+        assert_eq!(
+            marker_id("added\n- [ ] x #high <!-- filed:2026 id:ar-12 by:x -->"),
+            Some("ar-12")
+        );
         assert_eq!(marker_id("- [ ] x <!--id:ar-9-->\n"), Some("ar-9-->"));
         assert_eq!(marker_id("id:ar-1 with no marker"), None);
     }
@@ -564,9 +738,24 @@ mod tests {
 
     #[test]
     fn a_row_names_its_sheet() {
-        let r = Row { prof: "p".into(), board: "b".into(), lane: "agent".into(), key: "b-1".into(), moved: String::new() };
+        let r = Row {
+            prof: "p".into(),
+            board: "b".into(),
+            lane: "agent".into(),
+            key: "b-1".into(),
+            moved: String::new(),
+        };
         assert_eq!(r.sheet().join(" "), "--profile p ptask b --owner agent");
-        assert_eq!(Row { lane: "human".into(), prof: String::new(), ..r }.sheet().join(" "), "ptask b");
+        assert_eq!(
+            Row {
+                lane: "human".into(),
+                prof: String::new(),
+                ..r
+            }
+            .sheet()
+            .join(" "),
+            "ptask b"
+        );
     }
 
     #[test]
@@ -577,9 +766,15 @@ mod tests {
         let put = |n: &str, t: &str| std::fs::write(live.join(n), t).unwrap();
         put("titled.md", "# AR-7: do it\n## Phases\n- [ ] one\n");
         put("other.md", "# ar-70: no\n## Phases\n- [ ] one\n");
-        std::fs::write(store.join("approved.jsonl"), "{\"plan\":\"/x/titled.md\"}\n{\"plan\":\"/x/other.md\"}\n").unwrap();
+        std::fs::write(
+            store.join("approved.jsonl"),
+            "{\"plan\":\"/x/titled.md\"}\n{\"plan\":\"/x/other.md\"}\n",
+        )
+        .unwrap();
         let s = store.display().to_string();
-        let got = |id: &str, item: &str| plan_for_row(&s, id, item, "/h").map(|p| p.rsplit('/').next().unwrap().to_string());
+        let got = |id: &str, item: &str| {
+            plan_for_row(&s, id, item, "/h").map(|p| p.rsplit('/').next().unwrap().to_string())
+        };
         assert_eq!(got("ar-7", "x"), Some("titled.md".into()));
         assert_eq!(got("ar-8", "other"), Some("other.md".into()));
         assert_eq!(got("ar-7", "other"), None); // two

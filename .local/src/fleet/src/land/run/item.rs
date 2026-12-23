@@ -17,19 +17,30 @@ const REF_KEYS: [&str; 3] = ["pr", "open_pr", "closing_pr"];
 pub(super) fn split_ref(r: &str) -> Option<(&str, &str)> {
     let (repo, n) = r.rsplit_once('#')?;
     let (owner, name) = repo.split_once('/')?;
-    let ok = !owner.is_empty() && !name.is_empty() && !name.contains(['/', '#']) && n.parse::<u64>().is_ok();
+    let ok = !owner.is_empty()
+        && !name.is_empty()
+        && !name.contains(['/', '#'])
+        && n.parse::<u64>().is_ok();
     ok.then_some((repo, n))
 }
 
 /// The slug on BODY's first `Item:` line; "" for none, and for a line that names nothing.
 fn named_item(body: &str) -> String {
-    let line = body.lines().find_map(|l| l.strip_prefix("Item:")).unwrap_or("");
+    let line = body
+        .lines()
+        .find_map(|l| l.strip_prefix("Item:"))
+        .unwrap_or("");
     let line = line.trim_start_matches(' ');
-    line.split(char::is_whitespace).next().unwrap_or("").to_string()
+    line.split(char::is_whitespace)
+        .next()
+        .unwrap_or("")
+        .to_string()
 }
 
 fn has_item(body: &str, item: &str) -> bool {
-    body.replace('\r', "").lines().any(|l| l == format!("Item: {item}"))
+    body.replace('\r', "")
+        .lines()
+        .any(|l| l == format!("Item: {item}"))
 }
 
 /// HEAD holds the commit.
@@ -40,14 +51,24 @@ fn in_head(sha: &str) -> bool {
 /// IT without the superseded PR in `pr:`, and its merge commit out of `merged:` at the same place. Lists out of step (a
 /// `merged:` neither empty nor as long as `pr:`) are left as they are, for settle_prior to refuse.
 fn without(it: &mut Value, refs: [&str; 2]) {
-    let words = |k: &str| it.str_at(k).split(' ').filter(|w| !w.is_empty()).map(str::to_string).collect::<Vec<_>>();
+    let words = |k: &str| {
+        it.str_at(k)
+            .split(' ')
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
     let (prs, merged) = (words("pr"), words("merged"));
     let gone = |p: &String| refs.contains(&p.as_str());
     if !prs.iter().any(gone) || (!merged.is_empty() && merged.len() != prs.len()) {
         return;
     }
     let keep = |of: &[String]| {
-        let kept = prs.iter().zip(of).filter(|(p, _)| !gone(p)).map(|(_, v)| v.as_str());
+        let kept = prs
+            .iter()
+            .zip(of)
+            .filter(|(p, _)| !gone(p))
+            .map(|(_, v)| v.as_str());
         Value::Str(kept.collect::<Vec<_>>().join(" "))
     };
     let (prs_left, merged_left) = (keep(&prs), keep(&merged));
@@ -84,7 +105,11 @@ impl Land {
 
     /// The item's `pr:` refs.
     pub(super) fn item_prs(&self) -> Vec<String> {
-        self.c.of("pr").split_whitespace().map(str::to_string).collect()
+        self.c
+            .of("pr")
+            .split_whitespace()
+            .map(str::to_string)
+            .collect()
     }
 
     /// R is this PR; a bare ref (a PR whose URL did not parse, or an old item) matches on its number alone.
@@ -150,17 +175,30 @@ impl Land {
         if self.implied.is_empty() {
             return Ok(());
         }
-        let (pr, pr_ref, item, from) = (self.c.pr.clone(), self.c.pr_ref.clone(), self.c.item.clone(), self.implied.clone());
+        let (pr, pr_ref, item, from) = (
+            self.c.pr.clone(),
+            self.c.pr_ref.clone(),
+            self.c.item.clone(),
+            self.implied.clone(),
+        );
         let project = self.c.of("project");
         let reg = super::place::registry();
-        if let (Some((_, name)), Some(reg), false) = (self.c.nwo().and_then(|r| r.split_once('/')), reg, project.is_empty()) {
+        if let (Some((_, name)), Some(reg), false) = (
+            self.c.nwo().and_then(|r| r.split_once('/')),
+            reg,
+            project.is_empty(),
+        ) {
             let (want, got) = (repo_name(&reg, &project), reg.canonical(name));
             if !got.eq_ignore_ascii_case(&want) {
                 // gate: al-own-item
                 return die(format!("#{pr} is in {} ({got}), and {item}, taken from {from}, is a {project} item in {want}: a PR outside the item's repo names its item. Pass --item {item} if this PR is that item's work (with --partial while its own PR is still to land), or give it its own item (agent-queue add --running --project {got} \"<type(area): title>\") and pass --item <that slug>", self.c.repo_named()));
             }
         }
-        let recorded = self.item_prs().iter().chain([&self.c.of("open_pr")]).any(|r| !r.is_empty() && self.same_pr(r));
+        let recorded = self
+            .item_prs()
+            .iter()
+            .chain([&self.c.of("open_pr")])
+            .any(|r| !r.is_empty() && self.same_pr(r));
         if !self.sup_ref.is_empty() || recorded {
             return Ok(());
         }
@@ -170,7 +208,11 @@ impl Land {
             return Ok(());
         }
         // A placeholder ("Item: <slug>", "Item: n/a") names no item, as no line does.
-        let rc = if named.is_empty() { 1 } else { self.c.aq(&["show", &named]).rc };
+        let rc = if named.is_empty() {
+            1
+        } else {
+            self.c.aq(&["show", &named]).rc
+        };
         // gate: al-own-item
         match rc {
             crate::EX_TEMPFAIL => die("the queue is locked by another writer: nothing touched, re-run"),
@@ -194,7 +236,11 @@ impl Land {
         if has_item(&c.body, &c.item) || in_head(&c.head) || !self.sup_ref.is_empty() {
             return Ok(());
         }
-        let has = if refs.is_empty() { "no PR".to_string() } else { refs.join(" ") };
+        let has = if refs.is_empty() {
+            "no PR".to_string()
+        } else {
+            refs.join(" ")
+        };
         // gate: none
         fail("match", format!("#{} ({}, from {}) is merged, and nothing ties it to {item}: its body has no \"Item: {item}\" line, its head {} is not in this checkout's HEAD, and the item records {has}. A PR in another repo: run from a checkout of it, with --repo <owner>/<repo>. If #{} replaced {item}'s own PR and you closed that one: --supersedes <its number>", c.pr, c.pr_ref, c.head_ref, cut(&c.head), c.pr, item = c.item))
     }
@@ -208,20 +254,38 @@ impl Land {
     /// #2276 to its item, so the item stayed open and the session read closed without merging (bk-3).
     // gate: none
     pub(super) fn supersedes_mine(&mut self) -> Gate {
-        let (pr, sup, item, api) = (self.c.pr.clone(), self.sup.clone(), self.c.item.clone(), self.api());
+        let (pr, sup, item, api) = (
+            self.c.pr.clone(),
+            self.sup.clone(),
+            self.c.item.clone(),
+            self.api(),
+        );
         if self.state != "MERGED" {
             return die(format!("--supersedes takes a merged PR, and #{pr} is {}: let the session that made it land it, then re-run", self.state));
         }
-        let repo = self.c.pr_ref.rsplit_once('#').map_or(self.c.pr_ref.clone(), |(r, _)| r.to_string());
-        let own = self.c.nwo().map_or_else(|| sup.clone(), |r| format!("{r}#{sup}"));
+        let repo = self
+            .c
+            .pr_ref
+            .rsplit_once('#')
+            .map_or(self.c.pr_ref.clone(), |(r, _)| r.to_string());
+        let own = self
+            .c
+            .nwo()
+            .map_or_else(|| sup.clone(), |r| format!("{r}#{sup}"));
         self.c.pr.clone_from(&sup);
         let query = "{state, headRefOid, body, createdAt} | tojson";
-        let read = self.c.op("pr-view", &[], &["state,headRefOid,body,createdAt", query]);
+        let read = self
+            .c
+            .op("pr-view", &[], &["state,headRefOid,body,createdAt", query]);
         self.c.pr.clone_from(&pr);
         let old = match read.map(|t| json::parse(&t).unwrap_or(Value::Null)) {
             Ok(v) => v,
             // gate: none
-            Err(e) => return die(format!("--supersedes {sup}: {api} pr view {sup} in {repo}: {e}")),
+            Err(e) => {
+                return die(format!(
+                    "--supersedes {sup}: {api} pr view {sup} in {repo}: {e}"
+                ))
+            }
         };
         match old.str_at("state") {
             "CLOSED" => {}
@@ -241,7 +305,9 @@ impl Land {
         let stamp = |s: &str| crate::clock::epoch_of(s);
         let (Some(opened), Some(merged)) = (stamp(old.str_at("createdAt")), stamp(&merged)) else {
             // gate: none
-            return die(format!("--supersedes {sup}: cannot read when #{sup} opened or #{pr} merged"));
+            return die(format!(
+                "--supersedes {sup}: cannot read when #{sup} opened or #{pr} merged"
+            ));
         };
         if merged < opened {
             // gate: none
@@ -249,7 +315,11 @@ impl Land {
         }
         let head = old.str_at("headRefOid");
         let open_pr = self.c.of("open_pr");
-        let recorded = self.item_prs().iter().chain([&open_pr]).any(|r| *r == own || *r == sup);
+        let recorded = self
+            .item_prs()
+            .iter()
+            .chain([&open_pr])
+            .any(|r| *r == own || *r == sup);
         if !has_item(old.str_at("body"), &item) && !in_head(head) && !recorded {
             // gate: none
             return die(format!("--supersedes {sup}: nothing ties #{sup} to {item}: its body has no \"Item: {item}\" line, its head {} is not in this checkout's HEAD, and the item does not record it", cut(head)));
@@ -278,7 +348,16 @@ impl Land {
         let pair = format!("{sid}={}", self.c.pr_ref);
         let cur = self.c.of("landed_by");
         let has = cur.split(' ').any(|p| p == pair);
-        let all = if has { cur } else { [cur, pair].iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" ") };
+        let all = if has {
+            cur
+        } else {
+            [cur, pair]
+                .iter()
+                .filter(|s| !s.is_empty())
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
         Some(format!("landed_by={all}"))
     }
 
@@ -327,13 +406,20 @@ impl Land {
         }
         let Some(own) = c.nwo() else {
             // gate: al-item-pr-gate
-            return die(format!("queue item {item} is done, and #{pr} names no repo to add it under"));
+            return die(format!(
+                "queue item {item} is done, and #{pr} names no repo to add it under"
+            ));
         };
         // An open item can still say it carries more PRs; a done one cannot.
         let (state, out) = if c.of("state") == "done" {
             ("done", String::new())
         } else {
-            ("open", format!("; if both are this item's work, agent-queue set {item} partial=yes and re-run"))
+            (
+                "open",
+                format!(
+                    "; if both are this item's work, agent-queue set {item} partial=yes and re-run"
+                ),
+            )
         };
         for r in &refs {
             match r.rsplit_once('#').filter(|(repo, _)| repo.contains('/')) {
@@ -370,22 +456,46 @@ impl Land {
         if !self.c.fj.is_empty() || !want.contains('/') {
             return;
         }
-        let refs: Vec<String> = REF_KEYS.iter().flat_map(|k| self.c.of(k).split(' ').map(str::to_string).collect::<Vec<_>>()).collect();
-        let mut repos: Vec<&str> = refs.iter().filter_map(|r| split_ref(r)).map(|(repo, _)| repo).filter(|r| *r != want).collect();
+        let refs: Vec<String> = REF_KEYS
+            .iter()
+            .flat_map(|k| {
+                self.c
+                    .of(k)
+                    .split(' ')
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let mut repos: Vec<&str> = refs
+            .iter()
+            .filter_map(|r| split_ref(r))
+            .map(|(repo, _)| repo)
+            .filter(|r| *r != want)
+            .collect();
         repos.sort_unstable();
         repos.dedup();
         for old in repos {
             if !self.canon_seen.contains_key(old) {
-                let now = if old.eq_ignore_ascii_case(want) { want.to_string() } else { named_now(old) };
+                let now = if old.eq_ignore_ascii_case(want) {
+                    want.to_string()
+                } else {
+                    named_now(old)
+                };
                 if now.eq_ignore_ascii_case(want) {
-                    println!("item: {old} in the item's refs is {want}, which the forge now names it");
+                    println!(
+                        "item: {old} in the item's refs is {want}, which the forge now names it"
+                    );
                 }
                 self.canon_seen.insert(old.to_string(), now);
             }
             if !self.canon_seen[old].eq_ignore_ascii_case(want) {
                 continue;
             }
-            for k in REF_KEYS.iter().filter(|k| self.c.it.get(k).is_some()).collect::<Vec<_>>() {
+            for k in REF_KEYS
+                .iter()
+                .filter(|k| self.c.it.get(k).is_some())
+                .collect::<Vec<_>>()
+            {
                 let moved = |r: &str| match r.rsplit_once('#') {
                     Some((repo, n)) if repo == old => format!("{want}#{n}"),
                     _ => r.to_string(),
@@ -400,12 +510,21 @@ impl Land {
     // gate: none
     pub(super) fn settle_prior(&mut self) -> Gate {
         let (refs, item, pr) = (self.item_prs(), self.c.item.clone(), self.c.pr.clone());
-        let oids: Vec<String> = self.c.of("merged").split_whitespace().map(str::to_string).collect();
+        let oids: Vec<String> = self
+            .c
+            .of("merged")
+            .split_whitespace()
+            .map(str::to_string)
+            .collect();
         // Space-split lists lose an empty slot, so a shorter merged: cannot say which PR lacks its merge.
         if !oids.is_empty() && oids.len() < refs.len() {
             return die(format!("queue item {item} records pr:{} with merged:{}, out of step: set both lists (agent-queue set {item} pr=... merged=...), then re-run", refs.join(" "), oids.join(" ")));
         }
-        for (i, r) in refs.iter().enumerate().filter(|(_, r)| **r != self.c.pr_ref && **r != pr) {
+        for (i, r) in refs
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| **r != self.c.pr_ref && **r != pr)
+        {
             // A merge recorded now is kept too: a writer that sets a new pr: during the checks drops merged:, and the
             // record step's re-read would find none (ar-9003: private #418's first landing failed on #5558).
             if let Some(oid) = oids.get(i) {
@@ -417,7 +536,13 @@ impl Land {
                 return die(format!("queue item {item} records pr:{r} with no merge, and a bare number names no repo to look it up in"));
             };
             let dir = self.c.forge_pr(&["dir", r]).unwrap_or_default();
-            let (rc, out, err) = run(&mut self.c.forge_cmd(&["view", r, &dir, "state,mergeCommit", ".mergeCommit.oid // .state"]));
+            let (rc, out, err) = run(&mut self.c.forge_cmd(&[
+                "view",
+                r,
+                &dir,
+                "state,mergeCommit",
+                ".mergeCommit.oid // .state",
+            ]));
             if !err.is_empty() {
                 eprintln!("{err}");
             }
@@ -425,7 +550,11 @@ impl Land {
                 0 => out,
                 3 => "CLOSED".into(),
                 // gate: none
-                _ => return die(format!("reading {r} from its forge failed (so_pr_view rc {rc}): re-run")),
+                _ => {
+                    return die(format!(
+                        "reading {r} from its forge failed (so_pr_view rc {rc}): re-run"
+                    ))
+                }
             };
             match out.as_str() {
                 // gate: none
@@ -451,7 +580,9 @@ impl Land {
         if !self.c.partial {
             return Ok(());
         }
-        self.c.aq_do(&["set", &self.c.item, "partial=yes"]).or_else(|e| fail("item", e))
+        self.c
+            .aq_do(&["set", &self.c.item, "partial=yes"])
+            .or_else(|e| fail("item", e))
     }
 
     /// The merged body's score against comms-standard, after each ~/.cache copy of it is deleted; on a re-run of a
@@ -467,11 +598,23 @@ impl Land {
         if crate::which("comms-lint").is_none() {
             return println!("body: not scored (no comms-lint on PATH)");
         }
-        let (rc, out, err) = crate::land::gate::ctx::piped(Command::new("comms-lint").args(["--channel", "pr-body", "-"]), &body);
-        let out = [out, err].iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join("\n");
+        let (rc, out, err) = crate::land::gate::ctx::piped(
+            Command::new("comms-lint").args(["--channel", "pr-body", "-"]),
+            &body,
+        );
+        let out = [out, err]
+            .iter()
+            .filter(|s| !s.is_empty())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n");
         match rc {
             0 => println!("body: passes comms-lint --channel pr-body"),
-            1 => println!("body: {} First: {}", lastline(&out), out.lines().next().unwrap_or("").trim_start_matches(' ')),
+            1 => println!(
+                "body: {} First: {}",
+                lastline(&out),
+                out.lines().next().unwrap_or("").trim_start_matches(' ')
+            ),
             _ => println!("body: not scored ({})", lastline(&out)),
         }
     }
@@ -487,13 +630,20 @@ impl Land {
             Ok(f) => f,
             Err(e) => return format!(", not credited ({} api: {})", self.api(), lastline(&e)),
         };
-        let r = crate::queue::TOOL.call(&["attribute", &self.c.item]).stdin(&format!("{files}\n")).run();
+        let r = crate::queue::TOOL
+            .call(&["attribute", &self.c.item])
+            .stdin(&format!("{files}\n"))
+            .run();
         crate::signals::stop_if_caught();
-        let out = format!("{}{}", r.out, r.err).trim_end_matches('\n').to_string();
+        let out = format!("{}{}", r.out, r.err)
+            .trim_end_matches('\n')
+            .to_string();
         match (r.rc, out.as_str()) {
             (0, "") => String::new(),
             (0, out) => format!(", {out}"),
-            (rc, "") => format!(", not credited (agent-queue attribute exited {rc} with no output)"),
+            (rc, "") => {
+                format!(", not credited (agent-queue attribute exited {rc} with no output)")
+            }
             (_, out) => format!(", not credited ({})", lastline(out)),
         }
     }
@@ -502,7 +652,17 @@ impl Land {
 /// The name the forge gives REPO now, "" when it cannot say.
 fn named_now(repo: &str) -> String {
     let mut gh = Command::new("timeout");
-    gh.args(["30", "gh", "repo", "view", repo, "--json", "nameWithOwner", "-q", ".nameWithOwner"]);
+    gh.args([
+        "30",
+        "gh",
+        "repo",
+        "view",
+        repo,
+        "--json",
+        "nameWithOwner",
+        "-q",
+        ".nameWithOwner",
+    ]);
     match run(&mut gh) {
         (0, out, _) => word(&out, 0).to_string(),
         _ => String::new(),

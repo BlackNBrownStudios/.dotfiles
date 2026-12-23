@@ -12,7 +12,9 @@ use super::args::{self, Args};
 use super::base::Up;
 use super::{outage, place, Gate, Knobs, Land};
 use crate::land::gate::ctx::{cut, last, run, Ctx};
-use crate::land::gate::{die, fail, handoff, hold, item, overlay, pin, quarantine, review, split, tree, validate};
+use crate::land::gate::{
+    die, fail, handoff, hold, item, overlay, pin, quarantine, review, split, tree, validate,
+};
 use crate::land::plumb::lastline;
 use crate::queue::planscan::realpath_m;
 use crate::{plans, signals};
@@ -28,7 +30,11 @@ const CONFLICTED: i32 = 3; // mechanism: as queue.rs CONFLICT
 const BY_SIGNAL: i32 = 128; // mechanism: the shell's convention
 /// `https://github.com/` for each way a remote names GitHub over ssh: a dispatched session has no ssh-agent key, and
 /// git asks gh for the token over HTTPS.
-const GITHUB_SSH: [&str; 3] = ["git@github.com:", "ssh://git@github.com/", "ssh://git@github.com:22/"];
+const GITHUB_SSH: [&str; 3] = [
+    "git@github.com:",
+    "ssh://git@github.com/",
+    "ssh://git@github.com:22/",
+];
 
 /// Set git's config KEY to VALUE for this run and every git it starts, beside what the caller set.
 fn git_config(pairs: &[(&str, &str)]) {
@@ -79,7 +85,12 @@ impl Land {
         let k = Knobs::new();
         let mut c = args::places(a, k.queue_tries, k.queue_poll)?;
         if !a.dry {
-            c.scratch = place::scratch().ok_or_else(|| format!("no scratch dir in {}, so nothing was landed", crate::var_or("TMPDIR", "/tmp")))?;
+            c.scratch = place::scratch().ok_or_else(|| {
+                format!(
+                    "no scratch dir in {}, so nothing was landed",
+                    crate::var_or("TMPDIR", "/tmp")
+                )
+            })?;
         }
         Ok(Land::of(c, k, a, argv))
     }
@@ -171,7 +182,9 @@ impl Land {
             let item = &self.c.item;
             if self.c.partial {
                 // gate: none
-                return die(format!("--partial needs an open item; {item} is already done"));
+                return die(format!(
+                    "--partial needs an open item; {item} is already done"
+                ));
             }
             if self.failing() {
                 // gate: none
@@ -230,7 +243,9 @@ impl Land {
         git_config(&[("fetch.recurseSubmodules", "false")]);
         if !self.c.fj.is_empty() && !self.c.dry {
             // gate: none
-            self.c.token = crate::forge::client_for(&self.c.fj, "").or_else(|f| die(f.err))?.token;
+            self.c.token = crate::forge::client_for(&self.c.fj, "")
+                .or_else(|f| die(f.err))?
+                .token;
         }
         Ok(())
     }
@@ -252,13 +267,19 @@ impl Land {
         }
         if let Some((canon, _)) = plans::pointer(&c.plan, &crate::var("HOME")) {
             c.stub = std::mem::replace(&mut c.plan, realpath_m(&canon));
-            println!("plan: {} is a pointer stub; its phases are in {}", c.stub, c.plan);
+            println!(
+                "plan: {} is a pointer stub; its phases are in {}",
+                c.stub, c.plan
+            );
         }
         let pr = format!("#{}", c.pr);
         let r = c.aq(&["plan-tick", &c.plan, &pr, "--phase", &c.phase, "--dry-run"]);
         if r.rc != 0 {
             // gate: none
-            return die(format!("plan: {}", format!("{}{}", r.out, r.err).trim_end()));
+            return die(format!(
+                "plan: {}",
+                format!("{}{}", r.out, r.err).trim_end()
+            ));
         }
         Ok(())
     }
@@ -267,7 +288,10 @@ impl Land {
     // gate: none
     fn read_pr(&mut self) -> Gate {
         let api = self.api();
-        let read = self.c.op("pr-view", &[], &[PR_FIELDS, PR_QUERY]).or_else(|e| fail("fetch", format!("{api} pr view {}: {e}", self.c.pr)))?;
+        let read = self
+            .c
+            .op("pr-view", &[], &[PR_FIELDS, PR_QUERY])
+            .or_else(|e| fail("fetch", format!("{api} pr view {}: {e}", self.c.pr)))?;
         let mut words = read.splitn(6, ' ').map(str::to_string);
         let mut next = || words.next().unwrap_or_default();
         self.state = next();
@@ -298,7 +322,10 @@ impl Land {
         if !self.c.verdict.is_empty() {
             if merged {
                 // gate: none
-                return die(format!("#{} is merged already, so --verdict has nothing to gate", self.c.pr));
+                return die(format!(
+                    "#{} is merged already, so --verdict has nothing to gate",
+                    self.c.pr
+                ));
             }
             self.own_head()?;
             review::verdict(&mut self.c)?;
@@ -380,11 +407,26 @@ impl Land {
     fn merge(&mut self) -> Gate {
         let queue = self.queue_base();
         let (c, k) = (&self.c, &self.k);
-        let (wait, poll, tries) = (k.wait_timeout.to_string(), k.queue_poll.to_string(), k.queue_tries.to_string());
+        let (wait, poll, tries) = (
+            k.wait_timeout.to_string(),
+            k.queue_poll.to_string(),
+            k.queue_tries.to_string(),
+        );
         let busy = crate::EX_TEMPFAIL.to_string();
-        let mut flags = vec!["--base", &c.base, "--method", &c.method, "--wait", &wait, "--poll", &poll];
+        let mut flags = vec![
+            "--base", &c.base, "--method", &c.method, "--wait", &wait, "--poll", &poll,
+        ];
         flags.extend(["--item", &c.item, "--busy", &busy, "--tries", &tries]);
-        flags.extend([("--queue", queue), ("--cross", c.cross), ("--admin", self.admin)].iter().filter(|(_, on)| *on).map(|(f, _)| *f));
+        flags.extend(
+            [
+                ("--queue", queue),
+                ("--cross", c.cross),
+                ("--admin", self.admin),
+            ]
+            .iter()
+            .filter(|(_, on)| *on)
+            .map(|(f, _)| *f),
+        );
         let r = c.op_live("pr-merge", &flags, &[&c.head]);
         match r.rc {
             0 => {}
@@ -394,7 +436,9 @@ impl Land {
         self.mark_partial()?;
         match self.c.op("pr-view", &[], &["state", ".state"]) {
             Ok(s) if s == "MERGED" => {}
-            Ok(s) => return handoff::failed(&self.c, &format!("#{} reads {s}, not MERGED", self.c.pr)),
+            Ok(s) => {
+                return handoff::failed(&self.c, &format!("#{} reads {s}, not MERGED", self.c.pr))
+            }
             Err(e) => return handoff::failed(&self.c, &format!("{} pr view: {e}", self.api())),
         }
         self.c.landed = true;
@@ -416,10 +460,13 @@ impl Land {
 /// `O/R#N` of a PR's URL on either forge.
 fn pr_ref(url: &str) -> Option<String> {
     let (repo_url, n) = url.rsplit_once('/')?;
-    let base = repo_url.strip_suffix("/pull").or_else(|| repo_url.strip_suffix("/pulls"))?;
+    let base = repo_url
+        .strip_suffix("/pull")
+        .or_else(|| repo_url.strip_suffix("/pulls"))?;
     let repo = url_repo(base);
     let numbered = !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
-    (numbered && !url_host(url).is_empty() && repo.split('/').count() == 2).then(|| format!("{repo}#{n}"))
+    (numbered && !url_host(url).is_empty() && repo.split('/').count() == 2)
+        .then(|| format!("{repo}#{n}"))
 }
 
 #[cfg(test)]
@@ -428,9 +475,20 @@ mod tests {
 
     #[test]
     fn a_pr_url_names_its_repo_on_either_forge() {
-        assert_eq!(pr_ref("https://github.com/o/r/pull/12").as_deref(), Some("o/r#12"));
-        assert_eq!(pr_ref("https://git.example.dev/o/.r/pulls/3").as_deref(), Some("o/.r#3"));
-        for url in ["", "https://github.com/o/r", "https://github.com/o/r/issues/3", "https://github.com/o/r/pull/x"] {
+        assert_eq!(
+            pr_ref("https://github.com/o/r/pull/12").as_deref(),
+            Some("o/r#12")
+        );
+        assert_eq!(
+            pr_ref("https://git.example.dev/o/.r/pulls/3").as_deref(),
+            Some("o/.r#3")
+        );
+        for url in [
+            "",
+            "https://github.com/o/r",
+            "https://github.com/o/r/issues/3",
+            "https://github.com/o/r/pull/x",
+        ] {
             assert_eq!(pr_ref(url), None, "{url}");
         }
     }

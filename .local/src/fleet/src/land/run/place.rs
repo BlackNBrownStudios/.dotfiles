@@ -26,8 +26,14 @@ pub(super) fn enter(dir: &str) -> std::io::Result<()> {
 }
 
 fn map_file() -> String {
-    let home = format!("{}/.config/shared-hooks/project-map.json", crate::var("HOME"));
-    crate::var_or("AGENT_QUEUE_PROJECT_MAP", &crate::var_or("PROJECT_MAP_FILE", &home))
+    let home = format!(
+        "{}/.config/shared-hooks/project-map.json",
+        crate::var("HOME")
+    );
+    crate::var_or(
+        "AGENT_QUEUE_PROJECT_MAP",
+        &crate::var_or("PROJECT_MAP_FILE", &home),
+    )
 }
 
 /// The project registry, None when it cannot be read.
@@ -39,7 +45,11 @@ pub(super) fn registry() -> Option<project_map::Registry> {
 /// forge's mark.
 fn on_forgejo(map: &Value, repo: &str, hosts: &Hosts) -> Option<String> {
     let host = map.at("forges").str_at("forgejo").to_string();
-    let named = map.at("trackers").entries().iter().any(|(_, t)| t.str_at("forgejo") == repo);
+    let named = map
+        .at("trackers")
+        .entries()
+        .iter()
+        .any(|(_, t)| t.str_at("forgejo") == repo);
     (named && !host.is_empty() && hosts.listed(&host)).then(|| format!("{host}/{repo}"))
 }
 
@@ -60,7 +70,8 @@ fn is_repo(name: &str) -> bool {
 fn sweep(root: &str, keep: &str) {
     let old = |p: &Path| {
         let at = std::fs::metadata(p).and_then(|m| m.modified()).ok();
-        at.and_then(|t| SystemTime::now().duration_since(t).ok()).is_some_and(|d| d >= CLONE_KEEP)
+        at.and_then(|t| SystemTime::now().duration_since(t).ok())
+            .is_some_and(|d| d >= CLONE_KEEP)
     };
     for e in std::fs::read_dir(root).into_iter().flatten().flatten() {
         let p = e.path();
@@ -74,7 +85,12 @@ fn sweep(root: &str, keep: &str) {
 /// change relinks. A file that cannot be read mid-replace reads as changed code.
 pub(super) fn code_sum() -> String {
     fn walk(dir: PathBuf, ext: &str, all: &mut Vec<PathBuf>) {
-        for p in std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()) {
+        for p in std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+        {
             if p.is_dir() {
                 walk(p, ext, all);
             } else if p.extension().is_some_and(|e| e == ext) {
@@ -86,7 +102,9 @@ pub(super) fn code_sum() -> String {
         return String::new();
     };
     let src = local.join("src/fleet/src");
-    let mut files: Vec<PathBuf> = ["call", "clock", "ancestry", "sha1"].map(|m| src.join(format!("{m}.rs"))).into();
+    let mut files: Vec<PathBuf> = ["call", "clock", "ancestry", "sha1"]
+        .map(|m| src.join(format!("{m}.rs")))
+        .into();
     walk(src.join("land"), "rs", &mut files);
     walk(local.join("lib"), "sh", &mut files);
     files.sort();
@@ -105,17 +123,33 @@ pub(super) fn scratch() -> Option<String> {
     let me = std::process::id();
     let made = (0..100u32).find_map(|n| {
         let seed = format!("{me} {n} {}", crate::clock::now_f64());
-        let dir = format!("{tmp}/agent-land.{}", &crate::sha1::hex(seed.as_bytes())[..6]);
-        std::fs::DirBuilder::new().mode(0o700).create(&dir).ok().map(|()| dir)
+        let dir = format!(
+            "{tmp}/agent-land.{}",
+            &crate::sha1::hex(seed.as_bytes())[..6]
+        );
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&dir)
+            .ok()
+            .map(|()| dir)
     })?;
     if std::fs::write(format!("{made}/pid"), format!("{me}\n")).is_err() {
         let _ = std::fs::remove_dir_all(&made);
         return None;
     }
     for e in std::fs::read_dir(&tmp).into_iter().flatten().flatten() {
-        let named = e.file_name().to_str().and_then(|n| n.strip_prefix("agent-land.")).is_some_and(|x| x.len() == 6);
+        let named = e
+            .file_name()
+            .to_str()
+            .and_then(|n| n.strip_prefix("agent-land."))
+            .is_some_and(|x| x.len() == 6);
         let pid = std::fs::read_to_string(e.path().join("pid")).unwrap_or_default();
-        if named && pid.trim().parse().is_ok_and(|p| !crate::signals::running(p)) {
+        if named
+            && pid
+                .trim()
+                .parse()
+                .is_ok_and(|p| !crate::signals::running(p))
+        {
             let _ = std::fs::remove_dir_all(e.path());
         }
     }
@@ -127,7 +161,10 @@ pub(super) fn scratch() -> Option<String> {
 fn lock(dir: &str, pr: &str) -> Option<(String, String)> {
     let at = |ask: &[&str]| git(&[&["-C", dir, "rev-parse"], ask].concat());
     let top = at(&["--show-toplevel"]).ok()?;
-    let file = format!("{}/locked", at(&["--path-format=absolute", "--git-dir"]).unwrap_or_default());
+    let file = format!(
+        "{}/locked",
+        at(&["--path-format=absolute", "--git-dir"]).unwrap_or_default()
+    );
     if std::fs::read_to_string(&file).is_ok_and(|t| t.starts_with("agent-land pid ")) {
         let _ = git(&["-C", &top, "worktree", "unlock", &top]);
     }
@@ -156,10 +193,19 @@ impl Land {
             return Ok(true);
         }
         let here = std::env::current_dir().map_or(String::new(), |d| d.display().to_string());
-        let lead = why.map_or_else(|| format!("{here} is not a checkout of {repo}"), str::to_string);
-        let dir = self.c.forge_pr(&["dir", &format!("{repo}#{pr}")]).unwrap_or_default();
+        let lead = why.map_or_else(
+            || format!("{here} is not a checkout of {repo}"),
+            str::to_string,
+        );
+        let dir = self
+            .c
+            .forge_pr(&["dir", &format!("{repo}#{pr}")])
+            .unwrap_or_default();
         if dir.is_empty() {
-            let map = std::fs::read_to_string(map_file()).ok().and_then(|t| json::parse(&t)).unwrap_or(Value::Null);
+            let map = std::fs::read_to_string(map_file())
+                .ok()
+                .and_then(|t| json::parse(&t))
+                .unwrap_or(Value::Null);
             if on_forgejo(&map, &repo, &Hosts::from_env()).is_some() {
                 // gate: none
                 return die(format!("{lead}; and {repo} lands on Forgejo, and the project map names no clone of it here, so nothing was read: run it from a checkout of {repo}"));
@@ -170,7 +216,9 @@ impl Land {
             // gate: none
             return die(format!("{lead}; and its clone {dir} cannot be entered"));
         }
-        println!("home: this is no checkout of {repo}; working from its clone {dir} (the project map)");
+        println!(
+            "home: this is no checkout of {repo}; working from its clone {dir} (the project map)"
+        );
         self.home_dir = dir;
         Ok(true)
     }
@@ -193,20 +241,36 @@ impl Land {
         sweep(&root, &dir);
         if !Path::new(&dir).join(".git").exists() {
             let url = format!("https://github.com/{repo}.git");
-            let (rc, out, err) =
-                run(&mut self.c.forge_cmd(&["creds", "git", "clone", "-q", "--filter=blob:none", "--sparse", &url, &dir]));
+            let (rc, out, err) = run(&mut self.c.forge_cmd(&[
+                "creds",
+                "git",
+                "clone",
+                "-q",
+                "--filter=blob:none",
+                "--sparse",
+                &url,
+                &dir,
+            ]));
             if rc != 0 {
                 let _ = std::fs::remove_dir_all(&dir);
                 // gate: none
-                return die(format!("{why}; and cloning {repo} for it failed: {}", lastline(&format!("{out}{err}"))));
+                return die(format!(
+                    "{why}; and cloning {repo} for it failed: {}",
+                    lastline(&format!("{out}{err}"))
+                ));
             }
         }
         // Every run, so a clone cut short before this line gets its cone on the re-run.
         let cone = crate::var_or("AGENT_LAND_CONE", CONE);
-        let set: Vec<&str> = ["-C", &dir, "sparse-checkout", "set"].into_iter().chain(cone.split_whitespace()).collect();
+        let set: Vec<&str> = ["-C", &dir, "sparse-checkout", "set"]
+            .into_iter()
+            .chain(cone.split_whitespace())
+            .collect();
         if let Err(e) = git(&set) {
             // gate: none
-            return die(format!("{why}; and sparse-checkout in the clone failed: {e}"));
+            return die(format!(
+                "{why}; and sparse-checkout in the clone failed: {e}"
+            ));
         }
         if enter(&dir).is_err() {
             // gate: none
@@ -214,19 +278,44 @@ impl Land {
         }
         let said = format!("clone: no checkout of {repo} here; working from {dir}");
         let query = "select(.isCrossRepository | not) | .headRefName";
-        let read = self.gh(&["pr", "view", &pr, "-R", &repo, "--json", "baseRefName,headRefName,isCrossRepository", "-q", query]);
+        let read = self.gh(&[
+            "pr",
+            "view",
+            &pr,
+            "-R",
+            &repo,
+            "--json",
+            "baseRefName,headRefName,isCrossRepository",
+            "-q",
+            query,
+        ]);
         let head = read.out;
         if !read.ok || head.is_empty() {
             println!("{said} on its default branch (the PR has no same-repo branch to enter)");
             return Ok(());
         }
-        if let Err(e) = self.c.fetch(".", &["origin", &format!("+refs/heads/{head}:refs/remotes/origin/{head}")]) {
+        if let Err(e) = self.c.fetch(
+            ".",
+            &[
+                "origin",
+                &format!("+refs/heads/{head}:refs/remotes/origin/{head}"),
+            ],
+        ) {
             println!("{said} on its default branch: fetching {head} failed ({e})");
             return Ok(());
         }
-        if let Err(e) = git(&["checkout", "-q", "-B", &head, "--track", &format!("origin/{head}")]) {
+        if let Err(e) = git(&[
+            "checkout",
+            "-q",
+            "-B",
+            &head,
+            "--track",
+            &format!("origin/{head}"),
+        ]) {
             // gate: none
-            return die(format!("{why}; and entering {head} in the clone failed: {e}"));
+            return die(format!(
+                "{why}; and entering {head} in the clone failed: {e}"
+            ));
         }
         println!("{said} on {head}");
         Ok(())
@@ -244,7 +333,13 @@ impl Land {
         let root = crate::var_or("WT_ROOT", &format!("{}/.worktrees", crate::var("HOME")));
         let tree = format!("{root}/{name}-land-{}-{}", self.c.pr, std::process::id());
         let remote = self.c.remote.clone();
-        if let Err(e) = self.c.fetch(".", &[&remote, &format!("+refs/heads/{branch}:refs/remotes/{remote}/{branch}")]) {
+        if let Err(e) = self.c.fetch(
+            ".",
+            &[
+                &remote,
+                &format!("+refs/heads/{branch}:refs/remotes/{remote}/{branch}"),
+            ],
+        ) {
             println!("{e}"); // a commit already here still cuts
         }
         // Before the cut, so a run stopped inside it leaves none.
@@ -261,7 +356,11 @@ impl Land {
             self.c.clone = true;
         }
         // gate: none
-        enter(&wt).or_else(|_| die(format!("the worktree for {branch}, {wt}, cannot be entered")))
+        enter(&wt).or_else(|_| {
+            die(format!(
+                "the worktree for {branch}, {wt}, cannot be entered"
+            ))
+        })
     }
 
     /// Lock the linked worktree this run works in until it ends. git looks at no process, so a clean tree goes under a
@@ -304,9 +403,13 @@ impl Land {
         }
         let pr = &self.c.pr;
         println!("merge: agent-land's code changed on disk during this run, so a fresh run records #{pr}");
-        let bin = crate::front::local().map(|l| l.join("bin/agent-land")).unwrap_or_else(|_| "agent-land".into());
+        let bin = crate::front::local()
+            .map(|l| l.join("bin/agent-land"))
+            .unwrap_or_else(|_| "agent-land".into());
         let mut cmd = Command::new(bin);
-        cmd.args(self.record_args()).env("AGENT_LAND_RERUN", "1").env("AGENT_LAND_PRIOR_OPEN", &self.prior_open);
+        cmd.args(self.record_args())
+            .env("AGENT_LAND_RERUN", "1")
+            .env("AGENT_LAND_PRIOR_OPEN", &self.prior_open);
         // Outside a tree this run cut, which goes when it ends.
         if !self.cut_from.is_empty() {
             cmd.current_dir(&self.cut_from).env("PWD", &self.cut_from);
@@ -354,7 +457,13 @@ mod tests {
         let [main, wt] = ["main", "wt"].map(|d| s.0.join(d).display().to_string());
         let who = ["-c", "user.name=t", "-c", "user.email=t@t"];
         git(&["init", "-q", &main]).unwrap();
-        git(&[&["-C", &main][..], &who, &["commit", "-q", "--allow-empty", "-m", "init"]].concat()).unwrap();
+        git(&[
+            &["-C", &main][..],
+            &who,
+            &["commit", "-q", "--allow-empty", "-m", "init"],
+        ]
+        .concat())
+        .unwrap();
         git(&["-C", &main, "worktree", "add", "-q", "--detach", &wt]).unwrap();
         (main, wt)
     }
@@ -364,12 +473,29 @@ mod tests {
         let s = Scratch::new("land-lock");
         let (main, wt) = trees(&s);
         // A run a SIGKILL ended leaves its lock, which this one takes over.
-        git(&["-C", &main, "worktree", "lock", "--reason", "agent-land pid 1: #42 is landing in it", &wt]).unwrap();
+        git(&[
+            "-C",
+            &main,
+            "worktree",
+            "lock",
+            "--reason",
+            "agent-land pid 1: #42 is landing in it",
+            &wt,
+        ])
+        .unwrap();
         let held = lock(&wt, "42").unwrap();
         let reason = std::fs::read_to_string(&held.1).unwrap();
-        assert!(reason.starts_with(&format!("agent-land pid {}: #42 is landing", std::process::id())), "{reason}");
+        assert!(
+            reason.starts_with(&format!(
+                "agent-land pid {}: #42 is landing",
+                std::process::id()
+            )),
+            "{reason}"
+        );
         // The 2026-12-15 fault: a clean tree with a landing in it, removed by a hand `git worktree remove`.
-        assert!(!git_ok(&["-C", &main, "worktree", "remove", "--force", &wt]));
+        assert!(!git_ok(&[
+            "-C", &main, "worktree", "remove", "--force", &wt
+        ]));
         // A later run took it over: this one's end leaves it.
         std::fs::write(&held.1, "agent-land pid 1: #42 is landing in it").unwrap();
         unlock(&held);
@@ -383,7 +509,16 @@ mod tests {
         let s = Scratch::new("land-lock-other");
         let (main, wt) = trees(&s);
         assert_eq!(lock(&main, "42"), None);
-        git(&["-C", &main, "worktree", "lock", "--reason", "the train reuses it", &wt]).unwrap();
+        git(&[
+            "-C",
+            &main,
+            "worktree",
+            "lock",
+            "--reason",
+            "the train reuses it",
+            &wt,
+        ])
+        .unwrap();
         assert_eq!(lock(&wt, "42"), None);
         let list = git(&["-C", &main, "worktree", "list", "--porcelain"]).unwrap();
         assert!(list.contains("locked the train reuses it"), "{list}");

@@ -39,8 +39,15 @@ fn bucket<'a>(checks: &'a [Value], want: &'a str) -> impl Iterator<Item = &'a Va
 /// A rollup's red check in the shape of a `gh pr checks` row, as `newer_runs` reads one.
 fn as_row(red: &Value) -> Value {
     let end = red.or("conclusion", red.at("state")).as_str().unwrap_or("");
-    let bucket = if end.contains("CANCEL") { "cancel" } else { "fail" };
-    let name = red.or("name", red.at("context")).as_str().unwrap_or("check");
+    let bucket = if end.contains("CANCEL") {
+        "cancel"
+    } else {
+        "fail"
+    };
+    let name = red
+        .or("name", red.at("context"))
+        .as_str()
+        .unwrap_or("check");
     Value::obj(vec![
         ("name", json::text(name)),
         ("workflow", json::text(red.str_at("workflowName"))),
@@ -53,7 +60,9 @@ fn as_row(red: &Value) -> Value {
 /// Whether ROLLUP lists every one of CHECKS by name.
 fn lists_all(rollup: &Value, checks: &[Value]) -> bool {
     let rolled = rollup.at("statusCheckRollup").items();
-    checks.iter().all(|c| rolled.iter().any(|r| r.str_at("name") == c.str_at("name")))
+    checks
+        .iter()
+        .all(|c| rolled.iter().any(|r| r.str_at("name") == c.str_at("name")))
 }
 
 impl Land {
@@ -67,9 +76,19 @@ impl Land {
             self.wait_handoff()?;
             if self.secs() >= w.deadline {
                 // gate: none
-                return fail("checks", format!("timed out waiting for checks after {}s", self.k.wait_timeout));
+                return fail(
+                    "checks",
+                    format!(
+                        "timed out waiting for checks after {}s",
+                        self.k.wait_timeout
+                    ),
+                );
             }
-            let read = if self.c.fj.is_empty() { self.gh_checks(&w)? } else { self.fj_checks()? };
+            let read = if self.c.fj.is_empty() {
+                self.gh_checks(&w)?
+            } else {
+                self.fj_checks()?
+            };
             match read {
                 Read::Green => {
                     self.had_checks = true;
@@ -137,8 +156,15 @@ impl Land {
 
     /// One watch of a GitHub PR's checks, and what it ended on.
     fn gh_checks(&mut self, w: &Wait) -> Gate<Read> {
-        let left = w.deadline.saturating_sub(self.secs()).min(self.k.watch_timeout);
-        let got = self.c.op_shown("pr-checks-watch", &[], &[&left.to_string(), &self.k.pending_poll.to_string()]);
+        let left = w
+            .deadline
+            .saturating_sub(self.secs())
+            .min(self.k.watch_timeout);
+        let got = self.c.op_shown(
+            "pr-checks-watch",
+            &[],
+            &[&left.to_string(), &self.k.pending_poll.to_string()],
+        );
         let out = got.out.trim_end_matches('\n').to_string();
         let read = match got.rc {
             0 => return self.after_watch(w),
@@ -156,7 +182,9 @@ impl Land {
                 self.nap(self.k.queued_poll);
                 Ok(Read::Fresh)
             }
-            Err(why) => self.reread("reading the runs on the head", &why).map(|()| Read::Fresh),
+            Err(why) => self
+                .reread("reading the runs on the head", &why)
+                .map(|()| Read::Fresh),
         }
     }
 
@@ -178,12 +206,28 @@ impl Land {
         let got = self.pr_checks("name,bucket,workflow", "");
         let listed = match json::parse(&got.out) {
             Some(Value::Arr(l)) => l,
-            _ if !got.ok => return self.reread("reading the checks after the watch", &got.err).map(|()| Read::Again),
+            _ if !got.ok => {
+                return self
+                    .reread("reading the checks after the watch", &got.err)
+                    .map(|()| Read::Again)
+            }
             // gate: none
-            _ => return fail("checks", format!("reading the checks after the watch: not a check list: {}", lastline(&got.out))),
+            _ => {
+                return fail(
+                    "checks",
+                    format!(
+                        "reading the checks after the watch: not a check list: {}",
+                        lastline(&got.out)
+                    ),
+                )
+            }
         };
         // A check that registered after the watch ended is watched, never green.
-        if bucket(&listed, "pending").chain(bucket(&listed, "fail")).next().is_some() {
+        if bucket(&listed, "pending")
+            .chain(bucket(&listed, "fail"))
+            .next()
+            .is_some()
+        {
             return Ok(Read::Fresh);
         }
         let cancelled: Vec<Value> = bucket(&listed, "cancel").cloned().collect();
@@ -196,7 +240,11 @@ impl Land {
         }
         let named = names(&cancelled);
         match self.newer_runs(&cancelled) {
-            Err(why) => return self.reread("reading the runs on the head", &why).map(|()| Read::Again),
+            Err(why) => {
+                return self
+                    .reread("reading the runs on the head", &why)
+                    .map(|()| Read::Again)
+            }
             Ok(0) => {}
             Ok(_) => {
                 println!("checks: cancelled: {named}; waiting on the newer run of its workflow on the head");
@@ -266,7 +314,10 @@ impl Land {
             "NONE" => Ok(Read::None),
             "FAIL" => self.red_or_replaced(&ci, &rollup),
             // gate: none
-            _ => fail("checks", "reading the checks after the watch timed out: the rollup gave no verdict"),
+            _ => fail(
+                "checks",
+                "reading the checks after the watch timed out: the rollup gave no verdict",
+            ),
         }
     }
 
@@ -277,11 +328,23 @@ impl Land {
         match self.newer_runs(&red) {
             Err(why) if net_error(&why) => self.net_retry(&why)?,
             // gate: none
-            Err(why) => return fail("checks", format!("{named} (reading the runs on the head: {})", lastline(&why))),
+            Err(why) => {
+                return fail(
+                    "checks",
+                    format!("{named} (reading the runs on the head: {})", lastline(&why)),
+                )
+            }
             // gate: none
-            Ok(0) => return fail("checks", format!("{named}{}", self.lost_runner_note(rollup))),
+            Ok(0) => {
+                return fail(
+                    "checks",
+                    format!("{named}{}", self.lost_runner_note(rollup)),
+                )
+            }
             Ok(_) => {
-                println!("checks: red: {named}; waiting on the newer run of its workflow on the head");
+                println!(
+                    "checks: red: {named}; waiting on the newer run of its workflow on the head"
+                );
                 self.nap(self.k.queued_poll);
             }
         }
@@ -291,7 +354,8 @@ impl Land {
     /// The verdict of a watch that ended non-zero with OUT. One that died on a 403, or a names read that failed, names
     /// no red check: it stops as a read error, so nobody goes to fix CI that is green.
     fn after_red_watch(&mut self, out: &str) -> Gate<Read> {
-        let query = r#"[.[] | select(.bucket == "fail" or .bucket == "cancel") | .name] | join(", ")"#;
+        let query =
+            r#"[.[] | select(.bucket == "fail" or .bucket == "cancel") | .name] | join(", ")"#;
         let got = self.pr_checks("name,bucket", query);
         let failed = got.out;
         if !failed.is_empty() {
@@ -304,17 +368,28 @@ impl Land {
         }
         if !read_err.is_empty() {
             // gate: none
-            return fail("checks", format!("reading the failed checks: {}", lastline(read_err)));
+            return fail(
+                "checks",
+                format!("reading the failed checks: {}", lastline(read_err)),
+            );
         }
         // Only skipping checks is no verdict: the run that reports the real check may not have a check yet (playground
         // #2682). Read as none reported, so the open-runs count waits on it.
         let got = self.pr_checks("bucket", r#"length > 0 and all(.bucket == "skipping")"#);
         if !got.ok && got.out.is_empty() {
-            return self.reread("reading the checks", &got.err).map(|()| Read::Fresh);
+            return self
+                .reread("reading the checks", &got.err)
+                .map(|()| Read::Fresh);
         }
         if got.out != "true" {
             // gate: none
-            return fail("checks", format!("the watch ended with no failed check to name: {}", lastline(out)));
+            return fail(
+                "checks",
+                format!(
+                    "the watch ended with no failed check to name: {}",
+                    lastline(out)
+                ),
+            );
         }
         println!("checks: only skipping reported; waiting");
         Ok(Read::None)
@@ -326,7 +401,11 @@ impl Land {
     fn failed_or_replaced(&mut self, failed: &str) -> Gate<Read> {
         // gh exits non-zero while a check fails, so a read that printed JSON still has its answer.
         let query = r#"map(select(.bucket == "fail"))"#;
-        let stale = json::parse(&self.pr_checks("name,bucket,workflow,event,completedAt,link", query).out);
+        let stale = json::parse(
+            &self
+                .pr_checks("name,bucket,workflow,event,completedAt,link", query)
+                .out,
+        );
         let stale = stale.as_ref().map_or(&[][..], Value::items);
         if !stale.is_empty() {
             match self.newer_runs(stale) {
@@ -335,10 +414,21 @@ impl Land {
                     return Ok(Read::Again);
                 }
                 // gate: none
-                Err(why) => return fail("checks", format!("{failed} (reading the runs on the head: {})", lastline(&why))),
+                Err(why) => {
+                    return fail(
+                        "checks",
+                        format!(
+                            "{failed} (reading the runs on the head: {})",
+                            lastline(&why)
+                        ),
+                    )
+                }
                 Ok(0) => {}
                 Ok(_) => {
-                    println!("checks: failed: {}; waiting on the newer run of its workflow on the head", names(stale));
+                    println!(
+                        "checks: failed: {}; waiting on the newer run of its workflow on the head",
+                        names(stale)
+                    );
                     self.nap(self.k.queued_poll);
                     return Ok(Read::Fresh);
                 }
@@ -365,10 +455,23 @@ impl Land {
     fn dead_required(&mut self, missing: &[String]) -> bool {
         if self.dead_seen.is_none() {
             let (base, n) = (self.c.base.clone(), self.k.dead_prs.to_string());
-            let tail = ["--base", &base, "--search", "is:merged", "--limit", &n, "--json", "statusCheckRollup"];
+            let tail = [
+                "--base",
+                &base,
+                "--search",
+                "is:merged",
+                "--limit",
+                &n,
+                "--json",
+                "statusCheckRollup",
+            ];
             let got = self.gh_r(&["pr", "list"], &tail);
             if !got.ok {
-                println!("checks: reading {}'s last merged PRs for a dead check failed: {}", self.c.onto(), lastline(&got.both()));
+                println!(
+                    "checks: reading {}'s last merged PRs for a dead check failed: {}",
+                    self.c.onto(),
+                    lastline(&got.both())
+                );
                 return false;
             }
             self.dead_seen = json::parse(&got.out);
@@ -383,8 +486,18 @@ impl Land {
 
     /// Whether the head has not registered a check the base requires, after its wait.
     fn required_unlisted(&mut self, listed: &[Value]) -> Gate<bool> {
-        let have = |n: &String| listed.iter().any(|c| c.or("name", c.at("context")).as_str() == Some(n));
-        let missing: Vec<String> = self.policy().names.iter().filter(|n| !have(n)).cloned().collect();
+        let have = |n: &String| {
+            listed
+                .iter()
+                .any(|c| c.or("name", c.at("context")).as_str() == Some(n))
+        };
+        let missing: Vec<String> = self
+            .policy()
+            .names
+            .iter()
+            .filter(|n| !have(n))
+            .cloned()
+            .collect();
         if missing.is_empty() {
             return Ok(false);
         }
@@ -420,9 +533,13 @@ impl Land {
         if ids.is_empty() || ids == "-" {
             return String::new();
         }
-        let bin = crate::var_or("LOST_RUNNER_BIN", &format!("{}/ci-lost-runner", self.c.land_bin));
+        let bin = crate::var_or(
+            "LOST_RUNNER_BIN",
+            &format!("{}/ci-lost-runner", self.c.land_bin),
+        );
         let repo = self.c.nwo().unwrap_or("{owner}/{repo}");
-        let (_, out, _) = crate::land::gate::ctx::run(std::process::Command::new(bin).args([repo, &ids]));
+        let (_, out, _) =
+            crate::land::gate::ctx::run(std::process::Command::new(bin).args([repo, &ids]));
         out.lines().map(|l| format!("; {l}")).collect()
     }
 
@@ -430,10 +547,14 @@ impl Land {
     /// the local gate.
     pub(super) fn no_checks_refusal(&mut self) -> Option<String> {
         if self.c.tier == "3" {
-            return Some("none reported, and a tier-3 item lands only on checks that ran green".into());
+            return Some(
+                "none reported, and a tier-3 item lands only on checks that ran green".into(),
+            );
         }
         if self.ran_checks {
-            return Some("none reported, and --ran-checks lands only on checks that ran green".into());
+            return Some(
+                "none reported, and --ran-checks lands only on checks that ran green".into(),
+            );
         }
         if self.had_checks {
             // A head pushed by catch_up gets the runs the gate's head had; none yet means they have not started, and
@@ -448,7 +569,10 @@ impl Land {
         let runs = if self.c.fj.is_empty() {
             format!("gh run list --commit {} shows whether a run exists (none yet: re-run once it does; one that ended with no job never started: gh run rerun it)", self.here())
         } else {
-            format!("the repo's Actions page shows whether a run exists for {}", self.short())
+            format!(
+                "the repo's Actions page shows whether a run exists for {}",
+                self.short()
+            )
         };
         // gate: al-no-checks
         Some(format!("none reported on the head, and {} requires checks, so {} would refuse the merge: {runs}, then re-run", self.c.onto(), self.forge()))
@@ -459,7 +583,10 @@ impl Land {
     /// coming.
     fn first_run_wait(&mut self, tries: u32) -> bool {
         let extra = tries.saturating_sub(self.k.tries);
-        if extra >= self.k.first_run_tries || self.no_checks_refusal().is_none() || !self.has_workflows(&super::WORKFLOWS) {
+        if extra >= self.k.first_run_tries
+            || self.no_checks_refusal().is_none()
+            || !self.has_workflows(&super::WORKFLOWS)
+        {
             return false;
         }
         if extra == 0 {
@@ -476,9 +603,13 @@ mod tests {
 
     #[test]
     fn a_rollups_red_reads_as_a_check_row() {
-        let red = json::parse(r#"{"context":"lint","state":"CANCELLED","detailsUrl":"u"}"#).unwrap();
+        let red =
+            json::parse(r#"{"context":"lint","state":"CANCELLED","detailsUrl":"u"}"#).unwrap();
         let row = as_row(&red);
-        assert_eq!((row.str_at("name"), row.str_at("bucket"), row.str_at("link")), ("lint", "cancel", "u"));
+        assert_eq!(
+            (row.str_at("name"), row.str_at("bucket"), row.str_at("link")),
+            ("lint", "cancel", "u")
+        );
         assert_eq!(row.at("completedAt"), &Value::Null);
     }
 

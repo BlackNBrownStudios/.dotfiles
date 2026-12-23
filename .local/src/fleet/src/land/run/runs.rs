@@ -63,7 +63,8 @@ fn holds_green(run: &Value, listed: &[Value]) -> bool {
         return false;
     }
     let name = run.str_at("workflowName");
-    run.at("attempt").as_f64().unwrap_or(1.0) > 1.0 || !listed.iter().any(|c| c.str_at("workflow") == name)
+    run.at("attempt").as_f64().unwrap_or(1.0) > 1.0
+        || !listed.iter().any(|c| c.str_at("workflow") == name)
 }
 
 /// A re-run GitHub took but never started.
@@ -107,7 +108,9 @@ fn oldest_queued(jobs: &Value, made: i64, now: i64) -> Option<(i64, String)> {
     };
     let queued = |j: &&Value| matches!(j.str_at("status"), "queued" | "pending" | "requested");
     let waits = jobs.at("jobs").items().iter().filter(queued);
-    waits.map(|j| (now - from(j), j.str_at("name").to_string())).max_by_key(|(age, _)| *age)
+    waits
+        .map(|j| (now - from(j), j.str_at("name").to_string()))
+        .max_by_key(|(age, _)| *age)
 }
 
 /// The local actions and workflows a workflow's text calls: each `uses: ./<path>`.
@@ -117,7 +120,10 @@ fn called(text: &str) -> Vec<String> {
         .filter_map(|l| {
             let l = l.trim_start_matches([' ', '\t', '-']);
             let l = l.strip_prefix("uses:")?.trim_start();
-            let l = l.strip_prefix(['\'', '"']).unwrap_or(l).strip_prefix("./")?;
+            let l = l
+                .strip_prefix(['\'', '"'])
+                .unwrap_or(l)
+                .strip_prefix("./")?;
             let end = l.find(|c: char| "'\"@".contains(c) || c.is_whitespace());
             Some(l[..end.unwrap_or(l.len())].to_string())
         })
@@ -139,7 +145,10 @@ impl Land {
     /// How many runs on HEAD that replace one of CHECKS are open; Err is why the runs cannot be read.
     pub(super) fn newer_runs(&self, checks: &[Value]) -> Result<usize, String> {
         let fields = "databaseId,status,conclusion,workflowName,event,createdAt,startedAt";
-        let got = self.gh_r(&["run", "list"], &["--commit", &self.here(), "--json", fields]);
+        let got = self.gh_r(
+            &["run", "list"],
+            &["--commit", &self.here(), "--json", fields],
+        );
         if !got.ok {
             return Err(got.both());
         }
@@ -153,11 +162,17 @@ impl Land {
     /// checks.
     pub(super) fn head_runs(&mut self) -> Gate<Option<Value>> {
         let fields = "databaseId,status,conclusion,workflowName,attempt,startedAt,createdAt";
-        let got = self.gh_r(&["run", "list"], &["--commit", &self.here(), "--limit", "100", "--json", fields]);
+        let got = self.gh_r(
+            &["run", "list"],
+            &["--commit", &self.here(), "--limit", "100", "--json", fields],
+        );
         if !got.ok {
             if !net_error(&got.err) {
                 // gate: none
-                return fail("checks", format!("reading the runs on the head: {}", lastline(&got.err)));
+                return fail(
+                    "checks",
+                    format!("reading the runs on the head: {}", lastline(&got.err)),
+                );
             }
             self.net_retry(&got.err)?;
             return Ok(None);
@@ -165,18 +180,37 @@ impl Land {
         match json::parse(&got.out) {
             Some(runs) if matches!(runs, Value::Arr(_)) => Ok(Some(runs)),
             // gate: none
-            _ => fail("checks", format!("reading the runs on the head: not a run list: {}", lastline(&got.out))),
+            _ => fail(
+                "checks",
+                format!(
+                    "reading the runs on the head: not a run list: {}",
+                    lastline(&got.out)
+                ),
+            ),
         }
     }
 
     /// How many runs on HEAD are open: what the wait waits on while no check is listed. Err is why it cannot be read.
     pub(super) fn head_open_runs(&self) -> Result<usize, String> {
-        let query = r#"[.[] | select(.status != "completed" and (.conclusion // "") == "")] | length"#;
-        let got = self.gh_r(&["run", "list"], &["--commit", &self.here(), "--json", "status,conclusion", "-q", query]);
+        let query =
+            r#"[.[] | select(.status != "completed" and (.conclusion // "") == "")] | length"#;
+        let got = self.gh_r(
+            &["run", "list"],
+            &[
+                "--commit",
+                &self.here(),
+                "--json",
+                "status,conclusion",
+                "-q",
+                query,
+            ],
+        );
         if !got.ok {
             return Err(got.err);
         }
-        got.out.parse().map_err(|_| format!("not a count: {}", got.out))
+        got.out
+            .parse()
+            .map_err(|_| format!("not a count: {}", got.out))
     }
 
     /// Whether a green read waited, on an open run on HEAD whose jobs have no check yet. `gh run rerun --failed` drops
@@ -206,7 +240,8 @@ impl Land {
     pub(super) fn rerun_stuck(&mut self, runs: &Value) -> Gate<bool> {
         let now = now();
         let queued = |r: &&Value| {
-            matches!(r.str_at("status"), "queued" | "requested" | "pending") && r.at("databaseId").f() > 0.0
+            matches!(r.str_at("status"), "queued" | "requested" | "pending")
+                && r.at("databaseId").f() > 0.0
         };
         let oldest = runs.items().iter().filter(queued).filter_map(|r| {
             let id = r.at("databaseId").text();
@@ -217,10 +252,19 @@ impl Land {
             return Ok(false);
         };
         let cap = self.start_cap();
-        let what = format!("the re-run of {} run {}, asked for {} ago", s.workflow, s.id, since(s.age));
+        let what = format!(
+            "the re-run of {} run {}, asked for {} ago",
+            s.workflow,
+            s.id,
+            since(s.age)
+        );
         if s.age >= self.k.start_budget as i64 {
             let r = self.r_words();
-            let failed = if s.failed.is_empty() { "none named" } else { &s.failed };
+            let failed = if s.failed.is_empty() {
+                "none named"
+            } else {
+                &s.failed
+            };
             let (id, att) = (&s.id, &s.attempt);
             // gate: none
             return fail("checks", format!("{what}, never started: it is still attempt {att} with no new job, past the {cap} CI budget, so its failed jobs stand: {failed}. gh run cancel {id}{r}, then gh run rerun {id}{r} --failed (or push), and re-run"));
@@ -243,7 +287,12 @@ impl Land {
     /// head is pushed again (ar-8382). A queued job whose workflow the base has not touched holds nothing, and a base
     /// edit to it that fixed nothing costs one push to the back of the pool, so this fires once per land.
     pub(super) fn stale_workflow_run(&mut self, runs: &Value) -> Gate<bool> {
-        let Some(repo) = self.c.nwo().map(str::to_string).filter(|_| !self.stale_done) else {
+        let Some(repo) = self
+            .c
+            .nwo()
+            .map(str::to_string)
+            .filter(|_| !self.stale_done)
+        else {
             return Ok(false);
         };
         let (now, budget) = (now(), self.k.start_budget as i64);
@@ -266,8 +315,14 @@ impl Land {
             } else {
                 format!("its cancel failed ({})", lastline(&got.both()))
             };
-            let (head, onto) = (git(&["rev-parse", "--short", "HEAD"]).unwrap_or_default(), self.c.onto());
-            println!("checks: pushed the merge {head} of {onto} for {} run {}, and {end}", s.workflow, s.id);
+            let (head, onto) = (
+                git(&["rev-parse", "--short", "HEAD"]).unwrap_or_default(),
+                self.c.onto(),
+            );
+            println!(
+                "checks: pushed the merge {head} of {onto} for {} run {}, and {end}",
+                s.workflow, s.id
+            );
             return Ok(true);
         }
         Ok(false)
@@ -280,16 +335,27 @@ impl Land {
         let wf = json::or_dash(run.at("workflowName"));
         let jobs = self.gh_r(&["run", "view", &id], &["--json", "jobs"]);
         if !jobs.ok {
-            println!("checks: reading the jobs of {wf} run {id} for a stale workflow failed: {}", lastline(&jobs.err));
+            println!(
+                "checks: reading the jobs of {wf} run {id} for a stale workflow failed: {}",
+                lastline(&jobs.err)
+            );
             return None;
         }
         let (age, job) = oldest_queued(&json::parse(&jobs.out)?, made, now())?;
         if age < self.k.start_budget as i64 {
             return None;
         }
-        let got = self.gh(&["api", &format!("repos/{repo}/actions/runs/{id}"), "--jq", ".path"]);
+        let got = self.gh(&[
+            "api",
+            &format!("repos/{repo}/actions/runs/{id}"),
+            "--jq",
+            ".path",
+        ]);
         if !got.ok {
-            println!("checks: reading the workflow file of {wf} run {id} failed: {}", lastline(&got.err));
+            println!(
+                "checks: reading the workflow file of {wf} run {id} failed: {}",
+                lastline(&got.err)
+            );
             return None;
         }
         let path = got.out.split('@').next().unwrap_or("");
@@ -298,7 +364,10 @@ impl Land {
         }
         // The wait may have outlived the land's own fetch, and the fix may be newer.
         if let Err(e) = self.c.fetch(".", &[&self.c.remote]) {
-            println!("checks: fetching {} for a stale workflow failed: {e}", self.c.remote);
+            println!(
+                "checks: fetching {} for a stale workflow failed: {e}",
+                self.c.remote
+            );
         }
         let onto = self.c.onto();
         let calls = called(&git(&["show", &format!("{onto}:{path}")]).unwrap_or_default());
@@ -307,11 +376,21 @@ impl Land {
         args.extend(calls.iter().map(String::as_str));
         args.push(path);
         let log = git(&args).ok()?;
-        let fix = log.lines().find(|l| word(l, 1).parse::<i64>().is_ok_and(|t| t > made))?;
+        let fix = log
+            .lines()
+            .find(|l| word(l, 1).parse::<i64>().is_ok_and(|t| t > made))?;
         let (sha, subject) = (json::head(fix, 10), fix.splitn(3, ' ').nth(2).unwrap_or(""));
-        let or = if calls.is_empty() { "" } else { " or what it calls" };
+        let or = if calls.is_empty() {
+            ""
+        } else {
+            " or what it calls"
+        };
         let line = format!("checks: {wf} run {id} on the head has had its job {job} queued {}, past the {} CI budget, and {onto} changed {path}{or} after the run was created ({sha} {subject}): merging {onto} up for a run on the fixed workflow", since(age), self.start_cap());
-        Some(Stale { id, line, workflow: wf })
+        Some(Stale {
+            id,
+            line,
+            workflow: wf,
+        })
     }
 
     /// Why a head whose checks read `none`, or failed or cancelled (`stale`), still has its run coming: an open run on
@@ -326,9 +405,16 @@ impl Land {
             "stale" => {
                 let query = r#"map(select(.bucket == "cancel")) + map(select(.bucket == "fail"))"#;
                 // gh exits 1 while a check fails, so the answer is what it printed.
-                let bad = json::parse(&self.pr_checks("name,bucket,workflow,event,completedAt,link", query).out)?;
+                let bad = json::parse(
+                    &self
+                        .pr_checks("name,bucket,workflow,event,completedAt,link", query)
+                        .out,
+                )?;
                 let bad = bad.items();
-                let replaced = |c: &Value| self.newer_runs(std::slice::from_ref(c)).is_ok_and(|n| n > 0);
+                let replaced = |c: &Value| {
+                    self.newer_runs(std::slice::from_ref(c))
+                        .is_ok_and(|n| n > 0)
+                };
                 (!bad.is_empty() && bad.iter().all(replaced)).then(|| {
                     format!("{} failed or cancelled, and a newer run of its workflow is open on the head", super::names(bad))
                 })
@@ -350,17 +436,47 @@ mod tests {
     fn a_red_gives_way_only_to_a_later_run_of_its_own_event() {
         let red = r#"{"workflow":"CI","bucket":"fail","event":"pull_request","completedAt":"2026-01-01T00:10:00Z","link":"https://x/actions/runs/50/job/1"}"#;
         let n = |run: &str| replacing(&v(&format!("[{run}]")), &[v(red)]);
-        assert_eq!(n(r#"{"status":"queued","workflowName":"CI","event":"pull_request","createdAt":"2026-01-01T00:11:00Z","databaseId":1}"#), 1);
-        assert_eq!(n(r#"{"status":"queued","workflowName":"CI","event":"push","createdAt":"2026-01-01T00:11:00Z","databaseId":99}"#), 0);
-        assert_eq!(n(r#"{"status":"queued","workflowName":"CI","event":"pull_request","createdAt":"2026-01-01T00:09:00Z","databaseId":51}"#), 1);
-        assert_eq!(n(r#"{"status":"in_progress","workflowName":"CI","event":"pull_request","createdAt":"2026-01-01T00:09:00Z","databaseId":50}"#), 0);
-        assert_eq!(n(r#"{"status":"in_progress","conclusion":"success","workflowName":"CI","createdAt":"2027-01-01T00:00:00Z"}"#), 0);
+        assert_eq!(
+            n(
+                r#"{"status":"queued","workflowName":"CI","event":"pull_request","createdAt":"2026-01-01T00:11:00Z","databaseId":1}"#
+            ),
+            1
+        );
+        assert_eq!(
+            n(
+                r#"{"status":"queued","workflowName":"CI","event":"push","createdAt":"2026-01-01T00:11:00Z","databaseId":99}"#
+            ),
+            0
+        );
+        assert_eq!(
+            n(
+                r#"{"status":"queued","workflowName":"CI","event":"pull_request","createdAt":"2026-01-01T00:09:00Z","databaseId":51}"#
+            ),
+            1
+        );
+        assert_eq!(
+            n(
+                r#"{"status":"in_progress","workflowName":"CI","event":"pull_request","createdAt":"2026-01-01T00:09:00Z","databaseId":50}"#
+            ),
+            0
+        );
+        assert_eq!(
+            n(
+                r#"{"status":"in_progress","conclusion":"success","workflowName":"CI","createdAt":"2027-01-01T00:00:00Z"}"#
+            ),
+            0
+        );
     }
 
     #[test]
     fn a_cancelled_check_gives_way_to_any_open_run_of_its_workflow() {
-        let runs = v(r#"[{"status":"pending","workflowName":"CI","createdAt":"2020-01-01T00:00:00Z"},{"status":"pending","workflowName":"Lint"}]"#);
-        assert_eq!(replacing(&runs, &[v(r#"{"workflow":"CI","bucket":"cancel"}"#)]), 1);
+        let runs = v(
+            r#"[{"status":"pending","workflowName":"CI","createdAt":"2020-01-01T00:00:00Z"},{"status":"pending","workflowName":"Lint"}]"#,
+        );
+        assert_eq!(
+            replacing(&runs, &[v(r#"{"workflow":"CI","bucket":"cancel"}"#)]),
+            1
+        );
     }
 
     #[test]
@@ -371,16 +487,27 @@ mod tests {
         assert!(h(r#"{"status":"pending","workflowName":"Shell tests"}"#));
         assert!(!h(r#"{"status":"queued","workflowName":"CI","attempt":1}"#));
         assert!(!h(r#"{"status":"waiting","workflowName":"Deploy"}"#));
-        assert!(!h(r#"{"status":"completed","workflowName":"Deploy","conclusion":"success"}"#));
+        assert!(!h(
+            r#"{"status":"completed","workflowName":"Deploy","conclusion":"success"}"#
+        ));
     }
 
     #[test]
     fn a_rerun_is_stuck_when_every_job_it_lists_ended_before_it_was_asked_for() {
-        let run = v(r#"{"databaseId":7,"workflowName":"CI","attempt":1,"startedAt":"2026-01-01T00:10:00Z"}"#);
-        let jobs = |end: &str| v(&format!(r#"{{"jobs":[{{"name":"a","status":"completed","conclusion":"failure","completedAt":"{end}"}},{{"name":"b","status":"completed","conclusion":"success","completedAt":"2026-01-01T00:01:00Z"}}]}}"#));
+        let run = v(
+            r#"{"databaseId":7,"workflowName":"CI","attempt":1,"startedAt":"2026-01-01T00:10:00Z"}"#,
+        );
+        let jobs = |end: &str| {
+            v(&format!(
+                r#"{{"jobs":[{{"name":"a","status":"completed","conclusion":"failure","completedAt":"{end}"}},{{"name":"b","status":"completed","conclusion":"success","completedAt":"2026-01-01T00:01:00Z"}}]}}"#
+            ))
+        };
         let now = epoch_of("2026-01-01T00:11:00Z").unwrap();
         let s = stuck(&run, &jobs("2026-01-01T00:09:00Z"), now).unwrap();
-        assert_eq!((s.age, s.id.as_str(), s.failed.as_str(), s.attempt.as_str()), (60, "7", "a", "1"));
+        assert_eq!(
+            (s.age, s.id.as_str(), s.failed.as_str(), s.attempt.as_str()),
+            (60, "7", "a", "1")
+        );
         assert!(stuck(&run, &jobs("2026-01-01T00:10:30Z"), now).is_none());
         assert!(stuck(&run, &v(r#"{"jobs":[]}"#), now).is_none());
     }
@@ -388,12 +515,17 @@ mod tests {
     #[test]
     fn a_workflows_local_calls_are_its_uses_lines() {
         let text = "jobs:\n  a:\n    uses: ./.github/workflows/b.yml\n    steps:\n      - uses: './.github/actions/x'\n      - uses: actions/checkout@v4\n";
-        assert_eq!(called(text), [".github/actions/x", ".github/workflows/b.yml"]);
+        assert_eq!(
+            called(text),
+            [".github/actions/x", ".github/workflows/b.yml"]
+        );
     }
 
     #[test]
     fn a_queued_job_with_no_start_waits_from_its_runs_creation() {
-        let jobs = v(r#"{"jobs":[{"name":"a","status":"queued","startedAt":"0001-01-01T00:00:00Z"},{"name":"b","status":"completed"}]}"#);
+        let jobs = v(
+            r#"{"jobs":[{"name":"a","status":"queued","startedAt":"0001-01-01T00:00:00Z"},{"name":"b","status":"completed"}]}"#,
+        );
         assert_eq!(oldest_queued(&jobs, 100, 700), Some((600, "a".into())));
     }
 }

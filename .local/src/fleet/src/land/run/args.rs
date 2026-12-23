@@ -35,7 +35,8 @@ fn number(s: &str) -> bool {
 /// `<owner>/<repo>`: one slash, no `#`, no space.
 fn slug(s: &str) -> bool {
     let bad = |p: &str| p.is_empty() || p.contains(|c: char| c == '/' || c.is_whitespace());
-    s.split_once('/').is_some_and(|(o, r)| !bad(o) && !bad(r) && !r.contains('#'))
+    s.split_once('/')
+        .is_some_and(|(o, r)| !bad(o) && !bad(r) && !r.contains('#'))
 }
 
 impl Args {
@@ -128,7 +129,9 @@ impl Args {
         }
         // A fail verdict lands nothing, so a phase has nothing to protect on it.
         if self.failing() && phased {
-            eprintln!("verdict: --plan and --phase are ignored on a fail verdict, which lands nothing");
+            eprintln!(
+                "verdict: --plan and --phase are ignored on a fail verdict, which lands nothing"
+            );
             (self.plan, self.phase) = Default::default();
         }
         Ok(())
@@ -172,11 +175,18 @@ impl Land {
         // A landed item takes more PRs: its `pr:` holds one <owner>/<repo>#<N> for each repo and `merged:` their merge
         // commits in step, so a task split across repos lands each on its one item.
         let c = &self.c;
-        match (c.of("state").as_str(), c.of("outcome").as_str(), c.of("end_reason").as_str()) {
+        match (
+            c.of("state").as_str(),
+            c.of("outcome").as_str(),
+            c.of("end_reason").as_str(),
+        ) {
             ("running" | "review" | "queued", ..) | ("done", "landed", _) => Ok(false),
             ("done", _, "returned") => Ok(true),
             // gate: none
-            (state, ..) => die(format!("queue item {item} is {state} {}, not open", c.of("status"))),
+            (state, ..) => die(format!(
+                "queue item {item} is {state} {}, not open",
+                c.of("status")
+            )),
         }
     }
 
@@ -191,14 +201,24 @@ impl Land {
         }
         let tail = format!("#{}", self.c.pr);
         let refs = self.c.of("pr");
-        let mut hits: Vec<&str> = refs.split(' ').filter_map(|r| r.strip_suffix(&tail)).filter(|r| slug(r)).collect();
+        let mut hits: Vec<&str> = refs
+            .split(' ')
+            .filter_map(|r| r.strip_suffix(&tail))
+            .filter(|r| slug(r))
+            .collect();
         hits.sort_by_key(|r| r.to_lowercase());
         hits.dedup_by_key(|r| r.to_lowercase());
         match hits[..] {
             [] => {}
             [one] => (self.c.repo, self.repo_from) = (one.to_string(), "the item's pr:".into()),
             // gate: none
-            _ => return die(format!("queue item {} records {tail} in {}: pass --repo <owner>/<repo>", self.c.item, hits.join(" "))),
+            _ => {
+                return die(format!(
+                    "queue item {} records {tail} in {}: pass --repo <owner>/<repo>",
+                    self.c.item,
+                    hits.join(" ")
+                ))
+            }
         }
         Ok(())
     }
@@ -212,7 +232,9 @@ impl Land {
         }
         let origin = self.c.of("origin");
         let kind = agent_core::caller::current().kind;
-        if kind == agent_core::caller::Kind::Human && ["", "hand", "resume"].contains(&origin.as_str()) {
+        if kind == agent_core::caller::Kind::Human
+            && ["", "hand", "resume"].contains(&origin.as_str())
+        {
             return Ok(());
         }
         // gate: al-admin-human
@@ -234,27 +256,37 @@ impl Land {
         if self.c.dry {
             println!("item: {item} was returned to its board row; a landing reopens it (agent-queue reopen {item})");
             // The preview reads on as past a reopened item.
-            let kept = self.c.it.entries().iter().filter(|(k, _)| !["status", "end_reason", "outcome", "state"].contains(&k.as_str()));
+            let kept = self.c.it.entries().iter().filter(|(k, _)| {
+                !["status", "end_reason", "outcome", "state"].contains(&k.as_str())
+            });
             let mut it: Vec<_> = kept.cloned().collect();
             it.push(("state".into(), json::Value::Str("running".into())));
             self.c.it = json::Value::Obj(it);
             return Ok(());
         }
-        let why = format!("agent-land #{pr} lands it: the session that returned it ended on its ask");
+        let why =
+            format!("agent-land #{pr} lands it: the session that returned it ended on its ask");
         if let Err(e) = self.c.aq_do(&["reopen", &item, "--why", &why]) {
-            if self.c.show(&item).is_none_or(|it| it.str_at("state") != "running") {
+            if self
+                .c
+                .show(&item)
+                .is_none_or(|it| it.str_at("state") != "running")
+            {
                 // gate: none
                 return die(format!("queue item {item} was returned to its board row and could not be reopened, so nothing merged: {e}"));
             }
             eprintln!("item: {item} reopened, but: {e}");
         }
         println!("item: reopened {item}, returned to its board row, to land #{pr} under it");
-        if !crate::var("CLAUDE_CODE_SESSION_ID").is_empty() && self.c.aq(&["claim", &item]).rc != 0 {
+        if !crate::var("CLAUDE_CODE_SESSION_ID").is_empty() && self.c.aq(&["claim", &item]).rc != 0
+        {
             eprintln!("item: could not record this session on {item} (agent-queue claim)");
         }
         let Some(it) = self.c.show(&item) else {
             // gate: none
-            return die(format!("queue item {item} was reopened but could not be read again: re-run"));
+            return die(format!(
+                "queue item {item} was reopened but could not be read again: re-run"
+            ));
         };
         self.c.it = it;
         Ok(())
@@ -265,7 +297,10 @@ impl Land {
 pub(super) fn places(a: &Args, tries: u32, poll: u64) -> Result<Ctx, String> {
     let bin = crate::front::local()?.join("bin").display().to_string();
     let home = crate::var("HOME");
-    let stowed = [format!("{home}/.dotfiles"), format!("{home}/.dotfiles-private")];
+    let stowed = [
+        format!("{home}/.dotfiles"),
+        format!("{home}/.dotfiles-private"),
+    ];
     let share = match crate::var("AGENT_LAND_REVIEW_SHARE") {
         s if s.is_empty() => crate::front::settings()?.get("land.REVIEW_SHARE")?,
         s => s,
@@ -317,16 +352,32 @@ mod tests {
 
     #[test]
     fn the_words_are_read_and_a_plan_made_absolute() {
-        let mut argv = crate::call::strs(&["42", "--plan", "/a/../b.md", "--phase", "P1", "--admin"]);
+        let mut argv =
+            crate::call::strs(&["42", "--plan", "/a/../b.md", "--phase", "P1", "--admin"]);
         let a = Args::read(&mut argv).ok().unwrap();
-        assert_eq!((a.pr.as_str(), a.plan.as_str(), a.phase.as_str(), a.admin), ("42", "/b.md", "P1", true));
+        assert_eq!(
+            (a.pr.as_str(), a.plan.as_str(), a.phase.as_str(), a.admin),
+            ("42", "/b.md", "P1", true)
+        );
         assert_eq!(argv[2], "/b.md");
         assert!(read(&["42", "--outage"]).is_ok_and(|a| a.admin && a.outage));
     }
 
     #[test]
     fn a_fail_verdict_drops_the_phase() {
-        let a = read(&["42", "--verdict", "fail", "--note", "x", "--plan", "/p.md", "--phase", "P1"]).ok().unwrap();
+        let a = read(&[
+            "42",
+            "--verdict",
+            "fail",
+            "--note",
+            "x",
+            "--plan",
+            "/p.md",
+            "--phase",
+            "P1",
+        ])
+        .ok()
+        .unwrap();
         assert!(a.failing() && a.plan.is_empty() && a.phase.is_empty());
     }
 
@@ -339,8 +390,14 @@ mod tests {
             (&["1", "--item"], "--item needs a value"),
             (&["1", "--verdict"], "--verdict needs pass or fail"),
             (&["1", "--note", "x"], "--note goes with --verdict"),
-            (&["1", "--repo", "a/b/c"], "--repo takes <owner>/<repo>, not a/b/c"),
-            (&["1", "--body-only"], "--body-only goes with --verdict fail"),
+            (
+                &["1", "--repo", "a/b/c"],
+                "--repo takes <owner>/<repo>, not a/b/c",
+            ),
+            (
+                &["1", "--body-only"],
+                "--body-only goes with --verdict fail",
+            ),
         ] {
             assert_eq!(stop_of(words), why);
         }

@@ -28,17 +28,29 @@ struct Merges(Vec<(String, Option<String>)>);
 
 impl Merges {
     fn refs(&self) -> String {
-        self.0.iter().map(|(r, _)| r.as_str()).collect::<Vec<_>>().join(" ")
+        self.0
+            .iter()
+            .map(|(r, _)| r.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     fn open(&self) -> Vec<&str> {
-        self.0.iter().filter(|(_, o)| o.is_none()).map(|(r, _)| r.as_str()).collect()
+        self.0
+            .iter()
+            .filter(|(_, o)| o.is_none())
+            .map(|(r, _)| r.as_str())
+            .collect()
     }
 
     /// Empty while one PR is open: space-split lists lose an empty slot, so the final landing reads each from its forge.
     fn oids(&self) -> String {
         if self.open().is_empty() {
-            self.0.iter().filter_map(|(_, o)| o.as_deref()).collect::<Vec<_>>().join(" ")
+            self.0
+                .iter()
+                .filter_map(|(_, o)| o.as_deref())
+                .collect::<Vec<_>>()
+                .join(" ")
         } else {
             String::new()
         }
@@ -63,9 +75,22 @@ impl Land {
         self.stores();
         let c = &self.c;
         let task = c.of("task");
-        let title = Some(c.of("title")).filter(|t| !t.is_empty()).unwrap_or_else(|| task.lines().next().unwrap_or("").into());
+        let title = Some(c.of("title"))
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| task.lines().next().unwrap_or("").into());
         let row = row_key(&c.it);
-        chain_event("land", "merged", &c.project, &title, &[("--item", &c.item), ("--id", &row), ("--pr", &c.pr_ref), ("--sha", &self.oid)]);
+        chain_event(
+            "land",
+            "merged",
+            &c.project,
+            &title,
+            &[
+                ("--item", &c.item),
+                ("--id", &row),
+                ("--pr", &c.pr_ref),
+                ("--sha", &self.oid),
+            ],
+        );
         self.deploy_steps();
         self.after_merge_steps();
         if !self.outage.line.is_empty() {
@@ -74,7 +99,10 @@ impl Land {
         let credited = self.record_item()?;
         let how = if self.c.partial { "partial" } else { "done" };
         let left = ["", ", left open for the final landing"][usize::from(self.c.partial)];
-        println!("item: {} {how} with pr:{}{credited}{left}", self.c.item, self.c.pr_ref);
+        println!(
+            "item: {} {how} with pr:{}{credited}{left}",
+            self.c.item, self.c.pr_ref
+        );
         if self.closes() {
             self.landed_row()?;
         }
@@ -99,7 +127,8 @@ impl Land {
             .or_else(|e| fail("proof", format!("{} pr view: {e}", self.api())))?;
         self.c.merged = true;
         // gate: none
-        let proof = evidence_proof(".", &self.c.remote, &self.c.base, &self.oid).or_else(|e| fail("proof", e))?;
+        let proof = evidence_proof(".", &self.c.remote, &self.c.base, &self.oid)
+            .or_else(|e| fail("proof", e))?;
         println!("proof: {proof}");
         Ok(())
     }
@@ -108,8 +137,15 @@ impl Land {
     /// the background, as builds hold the pass lock for minutes. It says nothing for any other repo. The detached pass
     /// outlives this run, so it is handed the clone a cut tree came from, never the tree.
     fn go_live(&self) {
-        let tool = crate::var_or("DOTFILES_AUTOPULL", &format!("{}/dotfiles-autopull", self.c.land_bin));
-        let from = if self.cut_from.is_empty() { "." } else { &self.cut_from };
+        let tool = crate::var_or(
+            "DOTFILES_AUTOPULL",
+            &format!("{}/dotfiles-autopull", self.c.land_bin),
+        );
+        let from = if self.cut_from.is_empty() {
+            "."
+        } else {
+            &self.cut_from
+        };
         let (_, out, _) = run(Command::new(tool).args(["--now", from, "--bg"]));
         for l in out.lines() {
             println!("live: {l}");
@@ -120,18 +156,38 @@ impl Land {
     /// is filed once as a map entry to add, not this landing's fault.
     fn stores(&self) {
         let Some(repo) = self.c.nwo() else { return };
-        let map = crate::var_or("SO_PROJECT_MAP", &format!("{}/.config/shared-hooks/project-map.json", crate::var("HOME")));
+        let map = crate::var_or(
+            "SO_PROJECT_MAP",
+            &format!(
+                "{}/.config/shared-hooks/project-map.json",
+                crate::var("HOME")
+            ),
+        );
         // The PR's URL carries the public host; the store keys a Forgejo repo by its own (ar-4530).
-        let key = store_key(&store_name(&url_host(&self.url), repo), &store_host(&PathBuf::from(map)), &Hosts::from_env());
-        let (rc, out, err) = run(Command::new(crate::var_or("SCHEDULES_SYNC", "schedules-sync")).args(["sync-prs", &key]));
+        let key = store_key(
+            &store_name(&url_host(&self.url), repo),
+            &store_host(&PathBuf::from(map)),
+            &Hosts::from_env(),
+        );
+        let (rc, out, err) = run(
+            Command::new(crate::var_or("SCHEDULES_SYNC", "schedules-sync"))
+                .args(["sync-prs", &key]),
+        );
         match rc {
             0 => ledger::listed(&key),
             UNLISTED => ledger::unlisted(&key),
-            _ => eprintln!("prs: {key} not refreshed ({}); its next poll reads the merge", lastline(&format!("{out}\n{err}"))),
+            _ => eprintln!(
+                "prs: {key} not refreshed ({}); its next poll reads the merge",
+                lastline(&format!("{out}\n{err}"))
+            ),
         }
         if self.c.fj.is_empty() {
             let (tries, poll) = (dry::MIRROR_TRIES.to_string(), dry::MIRROR_POLL.to_string());
-            let r = self.c.op_live("mirror-sync", &["--tries", &tries, "--poll", &poll], &[repo, &self.oid, &self.c.base]);
+            let r = self.c.op_live(
+                "mirror-sync",
+                &["--tries", &tries, "--poll", &poll],
+                &[repo, &self.oid, &self.c.base],
+            );
             eprint!("{}", r.err);
         }
     }
@@ -145,14 +201,22 @@ impl Land {
             "" => {
                 // The validate session that landed it, and any lander that is not the item's worker, are in landed_by,
                 // never in the item's sessions: a coordinator listed there would park the item on its own ask.
-                let validates = crate::var("AGENT_QUEUE_ITEM").starts_with(&validate_slug(&item, ""));
-                if !sid.is_empty() && !validates && !self.c.other_session() && self.c.aq(&["claim", &item]).rc != 0 {
+                let validates =
+                    crate::var("AGENT_QUEUE_ITEM").starts_with(&validate_slug(&item, ""));
+                if !sid.is_empty()
+                    && !validates
+                    && !self.c.other_session()
+                    && self.c.aq(&["claim", &item]).rc != 0
+                {
                     eprintln!("item: could not record this session on {item} (agent-queue claim)");
                 }
                 self.record_merge()
             }
             "more" => {
-                if let Some(why) = (!sid.is_empty()).then(|| self.c.aq_do(&["claim", &item]).err()).flatten() {
+                if let Some(why) = (!sid.is_empty())
+                    .then(|| self.c.aq_do(&["claim", &item]).err())
+                    .flatten()
+                {
                     eprintln!("item: could not record this session on {item}: {why}");
                 }
                 self.record_more()
@@ -169,7 +233,11 @@ impl Land {
         self.canon_refs();
         let c = &self.c;
         let had = c.of("pr");
-        let mut args = vec!["set".to_string(), c.item.clone(), format!("pr={had} {}", c.pr_ref)];
+        let mut args = vec![
+            "set".to_string(),
+            c.item.clone(),
+            format!("pr={had} {}", c.pr_ref),
+        ];
         args.push(format!("merged={} {}", c.of("merged"), self.oid));
         args.extend(self.landed_by());
         self.set_item(&args)?;
@@ -183,7 +251,9 @@ impl Land {
 
     // gate: none
     fn set_item(&self, args: &[String]) -> Gate {
-        self.c.aq_do(&args.iter().map(String::as_str).collect::<Vec<_>>()).or_else(|e| fail("item", e))
+        self.c
+            .aq_do(&args.iter().map(String::as_str).collect::<Vec<_>>())
+            .or_else(|e| fail("item", e))
     }
 
     /// Read again first, so earlier partial landings survive, and the row inbox-triage linked during the checks is the
@@ -197,7 +267,12 @@ impl Land {
         let merges = self.lists()?;
         let c = &self.c;
         let marker = ["", "yes"][usize::from(c.partial)];
-        let mut args = vec!["set".to_string(), c.item.clone(), format!("pr={}", merges.refs()), format!("merged={}", merges.oids())];
+        let mut args = vec![
+            "set".to_string(),
+            c.item.clone(),
+            format!("pr={}", merges.refs()),
+            format!("merged={}", merges.oids()),
+        ];
         args.push(format!("partial={marker}"));
         args.extend(self.next_open(&merges).map(|n| format!("open_pr={n}")));
         if !c.partial {
@@ -212,7 +287,13 @@ impl Land {
         }
         if !self.c.partial {
             item::watch(&self.c)?;
-            self.set_item(&crate::call::strs(&["move", &self.c.item, "done", "--status", "ok"]))?;
+            self.set_item(&crate::call::strs(&[
+                "move",
+                &self.c.item,
+                "done",
+                "--status",
+                "ok",
+            ]))?;
         }
         Ok(credited)
     }
@@ -234,7 +315,13 @@ impl Land {
             let oid = had.or_else(|| self.prior_oid.get(&r).cloned());
             if oid.is_none() && !c.partial {
                 // gate: none
-                return fail("item", format!("no merge recorded for {r}; land it before finishing {}", c.item));
+                return fail(
+                    "item",
+                    format!(
+                        "no merge recorded for {r}; land it before finishing {}",
+                        c.item
+                    ),
+                );
             }
             all.push((r, oid));
         }
@@ -262,12 +349,19 @@ impl Land {
         let merged = |r: &str| merges.0.iter().any(|(m, oid)| m == r && oid.is_some());
         let live = |r: &str| {
             let dir = c.forge_pr(&["dir", r]).unwrap_or_default();
-            c.forge_pr(&["view", r, &dir, "state,mergeCommit", ".state"]).is_ok_and(|s| s == "OPEN")
+            c.forge_pr(&["view", r, &dir, "state,mergeCommit", ".state"])
+                .is_ok_and(|s| s == "OPEN")
         };
         if !next.is_empty() && !own(next) && !merged(next) && live(next) {
             return Some(next.clone());
         }
-        Some(merges.open().first().map(|r| r.to_string()).unwrap_or_default())
+        Some(
+            merges
+                .open()
+                .first()
+                .map(|r| r.to_string())
+                .unwrap_or_default(),
+        )
     }
 
     /// The item's row closes with this PR as proof, unless another open item works it.
@@ -277,9 +371,13 @@ impl Land {
             println!("board: left open until the final landing");
             return Ok(());
         }
-        let Some(words) = self.board_cmd() else { return Ok(()) };
+        let Some(words) = self.board_cmd() else {
+            return Ok(());
+        };
         if self.beside() {
-            let closing = Some(self.c.of("closing_pr")).filter(|p| !p.is_empty()).or_else(|| self.item_prs().into_iter().next());
+            let closing = Some(self.c.of("closing_pr"))
+                .filter(|p| !p.is_empty())
+                .or_else(|| self.item_prs().into_iter().next());
             println!("board: left to its closing PR, {} (agent-land on that one closes the row if its board step failed)", closing.unwrap_or_default());
             return Ok(());
         }
@@ -298,7 +396,9 @@ impl Land {
     // gate: none
     fn close_row(&mut self) -> Gate {
         self.locate_row();
-        let (Some(words), Some(row)) = (self.board_cmd(), self.row.clone()) else { return Ok(()) };
+        let (Some(words), Some(row)) = (self.board_cmd(), self.row.clone()) else {
+            return Ok(());
+        };
         let args: Vec<&str> = words.iter().map(String::as_str).collect();
         let (key, proof) = (&row.key, args.last().copied().unwrap_or(""));
         let (rc, out) = notes(&args);
@@ -307,12 +407,19 @@ impl Land {
                 println!("board: closed \"{key}\" with {proof}");
                 return Ok(());
             }
-            println!("board: closed \"{key}\" with {proof}, on {}, {} lane (recorded on {})", row.board, row.lane, row.moved);
+            println!(
+                "board: closed \"{key}\" with {proof}, on {}, {} lane (recorded on {})",
+                row.board, row.lane, row.moved
+            );
             // The item follows its row, so each later reader of its row finds it.
             let item = &self.c.item;
             match self.set_item_row(&row) {
                 Ok(()) => println!("item: {item} row: {}", row.id()),
-                Err(e) => println!("item: {item} row not re-pointed ({e}): agent-queue set {item} row={} {}", row.id(), lane_words(&row).join(" ")),
+                Err(e) => println!(
+                    "item: {item} row not re-pointed ({e}): agent-queue set {item} row={} {}",
+                    row.id(),
+                    lane_words(&row).join(" ")
+                ),
             }
             return Ok(());
         }
@@ -322,12 +429,25 @@ impl Land {
             if row_closed(&row) {
                 println!("board: \"{key}\" was already closed, left as is");
             } else {
-                println!("board: \"{key}\" is neither open nor done on {} ({why}), left as is", row.board);
+                println!(
+                    "board: \"{key}\" is neither open nor done on {} ({why}), left as is",
+                    row.board
+                );
             }
             return Ok(());
         }
         // Refused for open children: un-started, it closes with the last of them (ar-7955).
-        let mut unstart = vec!["store", "row-parent-unstart", "--slug", &self.c.item, "--key", key, "--error", &out, "--"];
+        let mut unstart = vec![
+            "store",
+            "row-parent-unstart",
+            "--slug",
+            &self.c.item,
+            "--key",
+            key,
+            "--error",
+            &out,
+            "--",
+        ];
         unstart.extend(row.sheet());
         let r = self.c.aq(&unstart);
         print!("{}", r.out);
@@ -341,7 +461,9 @@ impl Land {
 
     /// Tick phase PHASE of PLAN, a flag and its value; plan-tick's own lines are shown.
     fn plan_tick(&self, plan: &str, phase: [&str; 2]) -> i32 {
-        let r = self.c.aq(&["plan-tick", plan, &self.c.pr_ref, phase[0], phase[1]]);
+        let r = self
+            .c
+            .aq(&["plan-tick", plan, &self.c.pr_ref, phase[0], phase[1]]);
         print!("{}", r.out);
         eprint!("{}", r.err);
         r.rc
@@ -349,7 +471,11 @@ impl Land {
 
     /// The boxes this PR ticks, each by the one writer. The PR is merged, so one that cannot be ticked is a line.
     fn tick(&mut self) {
-        let (plan, phase, pr_ref) = (self.c.plan.clone(), self.c.phase.clone(), self.c.pr_ref.clone());
+        let (plan, phase, pr_ref) = (
+            self.c.plan.clone(),
+            self.c.phase.clone(),
+            self.c.pr_ref.clone(),
+        );
         if !plan.is_empty() {
             match self.plan_tick(&plan, ["--phase", &phase]) {
                 0 => {
@@ -396,7 +522,10 @@ mod tests {
     fn the_lists_stay_in_step() {
         let one = |r: &str, o: Option<&str>| (r.to_string(), o.map(str::to_string));
         let all = Merges(vec![one("o/a#1", Some("aa")), one("o/b#2", Some("bb"))]);
-        assert_eq!((all.refs().as_str(), all.oids().as_str()), ("o/a#1 o/b#2", "aa bb"));
+        assert_eq!(
+            (all.refs().as_str(), all.oids().as_str()),
+            ("o/a#1 o/b#2", "aa bb")
+        );
         let some = Merges(vec![one("o/a#1", None), one("o/b#2", Some("bb"))]);
         assert_eq!((some.open(), some.oids().as_str()), (vec!["o/a#1"], ""));
     }

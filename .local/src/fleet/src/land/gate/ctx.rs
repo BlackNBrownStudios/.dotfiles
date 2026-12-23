@@ -195,7 +195,10 @@ impl Ctx {
 
     /// [`Ctx::op_ran`] of an op that reads TEXT after the token's line.
     pub fn op_fed(&self, op: &str, text: &str) -> Ran {
-        let r = self.op_call(op, &[], &[]).stdin(&format!("{}\n{text}", self.token)).run();
+        let r = self
+            .op_call(op, &[], &[])
+            .stdin(&format!("{}\n{text}", self.token))
+            .run();
         crate::signals::stop_if_caught();
         r
     }
@@ -475,7 +478,10 @@ mod tests {
     #[test]
     fn a_dry_run_and_a_refusal_before_the_landing_began_are_not_recorded() {
         let mut c = Ctx::default();
-        assert_eq!(["repo", "match", "head", "review", "outage"].map(|s| c.recorded(s)), [false; 5]);
+        assert_eq!(
+            ["repo", "match", "head", "review", "outage"].map(|s| c.recorded(s)),
+            [false; 5]
+        );
         assert!(c.recorded("merge") && c.recorded("checks"));
         c.dry = true;
         assert!(!c.recorded("merge"));

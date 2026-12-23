@@ -15,8 +15,13 @@ pub(super) const MIRROR_POLL: u64 = 5; // mechanism: the one cadence of that wai
 
 /// KEY's line, each `%name%` of it filled from VALUES.
 fn line(key: &str, values: &HashMap<&str, String>) -> String {
-    let text = LINES.lines().find_map(|l| l.split_once('\t').filter(|(k, _)| *k == key)).map_or("", |(_, t)| t);
-    values.iter().fold(text.to_string(), |t, (name, v)| t.replace(&format!("%{name}%"), v))
+    let text = LINES
+        .lines()
+        .find_map(|l| l.split_once('\t').filter(|(k, _)| *k == key))
+        .map_or("", |(_, t)| t);
+    values.iter().fold(text.to_string(), |t, (name, v)| {
+        t.replace(&format!("%{name}%"), v)
+    })
 }
 
 impl Land {
@@ -29,14 +34,20 @@ impl Land {
             return Ok(String::new());
         }
         let own = self.c.fj.split_once('/').map(|(_, repo)| repo.to_string());
-        let mut repo = own.filter(|_| self.c.repo.is_empty()).unwrap_or_else(|| self.c.repo.clone());
+        let mut repo = own
+            .filter(|_| self.c.repo.is_empty())
+            .unwrap_or_else(|| self.c.repo.clone());
         if repo.is_empty() {
             repo = agent_core::forge::remote::origin_repo(".");
         }
         if repo.is_empty() {
             return Ok(repo);
         }
-        let kept = (self.c.pr_ref.clone(), self.c.it.clone(), self.sup_ref.clone());
+        let kept = (
+            self.c.pr_ref.clone(),
+            self.c.it.clone(),
+            self.sup_ref.clone(),
+        );
         self.c.pr_ref = format!("{repo}#{}", self.c.pr);
         self.canon_item_refs(&repo);
         if !self.sup.is_empty() {
@@ -63,7 +74,10 @@ impl Land {
             ("sup", sup),
             ("review", c.review.clone()),
             ("itemplan", c.of("plan")),
-            ("dups", crate::var_or("AGENT_LAND_DUPS_REPOS", tree::DUPS_REPOS)),
+            (
+                "dups",
+                crate::var_or("AGENT_LAND_DUPS_REPOS", tree::DUPS_REPOS),
+            ),
             ("pending", k.pending_poll.to_string()),
             ("firsttries", k.first_run_tries.to_string()),
             ("queued", k.queued_poll.to_string()),
@@ -122,16 +136,47 @@ impl Land {
         if c.outage {
             println!("{}", outage::plan(&c.pr));
         }
-        say(&["fetch", "overlay", "protected", "validate", "red-main", "merge", "body", "proof", "live", "prs"].map(|k| (k, true)), &values);
+        say(
+            &[
+                "fetch",
+                "overlay",
+                "protected",
+                "validate",
+                "red-main",
+                "merge",
+                "body",
+                "proof",
+                "live",
+                "prs",
+            ]
+            .map(|k| (k, true)),
+            &values,
+        );
         // The repo is known only from --repo or the item's PR (a dry run reads no remote for it): unknown, the line says
         // when the step runs.
         let named = if c.repo.is_empty() { &repo } else { &c.repo };
         let mirror = match named.as_str() {
-            "" => Some("<the forgejo_mirror the project map names for <owner>/<repo>; none, no step>".into()),
+            "" => Some(
+                "<the forgejo_mirror the project map names for <owner>/<repo>; none, no step>"
+                    .into(),
+            ),
             named => pr::mirror_of(named),
         };
-        say(&[("mirror", on_gh && mirror.is_some())], &HashMap::from([("mirror", mirror.unwrap_or_default())]).into_iter().chain(values.clone()).collect());
-        say(&[("item-part", !whole), ("board-part", !whole), ("split", whole)], &values);
+        say(
+            &[("mirror", on_gh && mirror.is_some())],
+            &HashMap::from([("mirror", mirror.unwrap_or_default())])
+                .into_iter()
+                .chain(values.clone())
+                .collect(),
+        );
+        say(
+            &[
+                ("item-part", !whole),
+                ("board-part", !whole),
+                ("split", whole),
+            ],
+            &values,
+        );
         if whole {
             self.dry_whole(&mut values);
         }
@@ -141,7 +186,10 @@ impl Land {
 
     /// The record of a landing that closes its item.
     fn dry_whole(&self, values: &mut HashMap<&'static str, String>) {
-        let watch = crate::queue::TOOL.call(&["store", "json-watch"]).stdin(&self.c.it.to_json()).run();
+        let watch = crate::queue::TOOL
+            .call(&["store", "json-watch"])
+            .stdin(&self.c.it.to_json())
+            .run();
         let watch = watch.out.trim().to_string();
         if !watch.is_empty() {
             values.insert("watch", watch);
@@ -164,7 +212,10 @@ impl Land {
         if self.c.partial {
             return;
         }
-        for (key, rows) in [("rows", self.taken_rows()), ("last-rows", item::last_phase_rows(&self.c))] {
+        for (key, rows) in [
+            ("rows", self.taken_rows()),
+            ("last-rows", item::last_phase_rows(&self.c)),
+        ] {
             if !rows.is_empty() {
                 values.insert("rows", rows.iter().map(|r| format!("{r} ")).collect());
                 println!("{}", line(key, values));
@@ -185,7 +236,11 @@ mod tests {
             values.insert(late, "x".into());
         }
         for (key, _) in LINES.lines().filter_map(|l| l.split_once('\t')) {
-            assert!(!line(key, &values).contains('%'), "{key}: {}", line(key, &values));
+            assert!(
+                !line(key, &values).contains('%'),
+                "{key}: {}",
+                line(key, &values)
+            );
         }
     }
 }
