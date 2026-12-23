@@ -592,7 +592,7 @@ start_failed_end() {
 # and kind and counts the hold in chit (bash scope is dynamic), and reads the cluster once a pick (cread).
 pick_holds() {
   why=$(lease_why "$1" "$host")
-  [ -z "$why" ] || { kind=login; cause=$(lease_causes "$1") || cause='bot grant'; cause=${cause%%$'\n'*}; return; }
+  [ -z "$why" ] || { kind=login; cause=$(lease_causes "$1"); cause=${cause%%$'\n'*}; return; }
   why=$(workflow_scope_why "$1" "$host")
   [ -z "$why" ] || { cause='workflow scope' kind=scope; return; }
   # Cluster work waits while the cluster (`fleet-shepherd infra`) is red or unreadable; nothing else does.
@@ -866,7 +866,7 @@ start_item_prep() {
   cached=$(lane_cached "$slug")
   [ -z "$cached" ] || PLACE_HOST=${r_host[i]} route_place "$it" "$cached" || rrc=$?
   if [ "$rrc" != 0 ]; then
-    # The trainee floor's route reads only the floor's harness (store claude-only), so it leaves the flag as it is.
+    # The trainee floor's route reads only the floor's harness (launch.rs claude_only), so it leaves the flag as it is.
     [ "${TRAINEE_PASS:-0}" = 1 ] || [ "$(jq -r '.claude_only // false' <<<"$cached")" = "$([ "$rrc" = 2 ] && echo true || echo false)" ] || lane_cache "$slug" "$cached" "$(( rrc == 2 ))"   # mechanism: the trainee floor's own mark
   else
     item_pinned "$it" || cloud_routed "$slug" || verdict=$(lane_pick "$slug" claude)

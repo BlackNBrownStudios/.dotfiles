@@ -14,9 +14,7 @@ bats_require_minimum_version 1.5.0
   ACCT_ROWS='{"accounts":[],"sources":[{"name":"codex","rank":1,"room":{"ok":true,"why":"it has room"}}]}'
   route_place "$it" "$v" || fail "nothing set: codex with room did not take it ($ROUTE_WHY)"
   assert_equal "$ROUTE_HARNESS $ROUTE_MODEL" 'codex sol'
-  # route weighs cost alone and places nothing: the worker it was placed on is route_place's to check.
   PLACE_HOST=razer-laptop HOST_KIT[razer-laptop]=claude   # the worker has claude, and lists no codex
-  route "$it" "$v" || fail "route checked the machine ($ROUTE_WHY)"
   ! route_place "$it" "$v" || fail "a worker's item routed to $ROUTE_HARNESS"
   assert_equal "$ROUTE_WHY" 'claude: no account has room; codex: placed on razer-laptop, which does not run it (its kit and fleet_harnesses, fleet-dispatch hosts)'
   # With an account's room the worker takes the claude pick; a worker whose kit has no claude takes neither.
@@ -32,7 +30,7 @@ bats_require_minimum_version 1.5.0
 }
 
 
-# A capability the map declares gates what route() hands a harness: a stack-bound one (unity_gate) gates the
+# A capability the map declares gates what a route hands a harness: a stack-bound one (unity_gate) gates the
 # PR-opening kinds of that stack's projects, so a harness lacking it is refused and one listing it is not;
 # adding a harness or a capability is a map entry, never code.
 @test "route refuses a PR item of a capability's stack to a harness that lacks it, and takes it once the map lists it" {
@@ -44,29 +42,23 @@ bats_require_minimum_version 1.5.0
   route_place "$it" "$v" || fail "lazer-reserve lists unity_gate and was refused ($ROUTE_WHY)"
   assert_equal "$ROUTE_HARNESS" lazer-reserve
   # codex lists none: it is refused with the map's why, and lazer-reserve takes it.
-  assert_equal "$(harness_needs_why codex "$it" 1 0 || true)" "it lacks the unity_gate capability (capabilities in $HARNESSES): a unity PR needs the CI gate line"
+  assert_equal "$ROUTE_WHY" "codex: it lacks the unity_gate capability (capabilities in $HARNESSES): a unity PR needs the CI gate line"
   # A harness map entry is all it takes: listing it there lets codex take the item.
   harness_set '.harnesses.codex.capabilities = ["unity_gate"]'
   route_place "$it" "$v" || fail "codex lists unity_gate and was refused ($ROUTE_WHY)"
   assert_equal "$ROUTE_HARNESS" codex
-  # A project outside the stack needs nothing.
-  harness_set '.harnesses.codex.capabilities = []'
-  harness_needs_why codex '{"slug":"x","project":"game","mode":"oneshot","title":"fix the menu"}' 1 0
-  # A verify row only reports (kinds.json does not register it), so it needs no gate either.
-  harness_needs_why codex '{"slug":"x","project":"arena","type":"verify","mode":"oneshot","title":"verify the arena menu"}' 1 0
-  # A canary replays a merged PR and opens none, so it needs no gate.
-  harness_needs_why codex '{"slug":"x","project":"arena","mode":"oneshot","title":"canary","from":"canary","tags":"canary","canary":"c1"}' 1 0
 }
 
 
-@test "an unreadable stack list fails the capability check closed" {
+@test "an unreadable matrix.json keeps every item off a headless harness" {
   route_ready
   HARNESSES=$DISPATCH_HARNESSES
-  local it='{"slug":"x","project":"arena","mode":"oneshot","title":"fix the arena menu"}' rc=0 out
+  local it='{"slug":"x","project":"arena","mode":"oneshot","title":"fix the arena menu"}' v ACCT_RC=1 ACCT_DIR='' DISPATCH_SANDBOX_PROFILE='' PLACE_HOST=''
+  v='{"candidates":[{"harness":"codex","model":"sol","fit":0}]}'
+  ACCT_ROWS='{"accounts":[],"sources":[{"name":"codex","rank":1,"room":{"ok":true,"why":"it has room"}}]}'
   printf 'not json\n' > "$HOME/.config/fleet-bench/matrix.json"
-  out=$(harness_needs_why codex "$it" 1 0) || rc=$?
-  assert_equal "$rc" 2
-  assert_equal "$out" "the stack list $MATRIX is unreadable, so what arena needs is unknown"
+  ! route_place "$it" "$v" || fail "an unread matrix.json let codex take it"
+  assert_equal "$ROUTE_WHY" "codex: runs headless, and the exclusion list $MATRIX is unreadable or has a bad match"
 }
 
 

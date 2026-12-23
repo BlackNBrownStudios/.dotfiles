@@ -38,9 +38,6 @@ item_end() {
     --agy-runs "$AGY_RUNS" --agy-jq "$AGY_RESULT_JQ" --me "${FLEET_HOST:-}" <<<"$1"
 }
 
-# item_rollout <item json> -> "<thread id> <rollout file>" of the newest thread its last run, on a Codex
-# launcher, claimed in `sessions:` whose rollout is on disk; nothing for another launcher or no rollout (ladder.rs).
-item_rollout() { dispatch_store item-rollout --harnesses "$HARNESSES" --dir "$CODEX_SESSIONS" <<<"$1" 2>/dev/null; }
 SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
 # shellcheck source=../../../lib/dispatch-conf.sh
 . "$SPLIT_BIN/../lib/dispatch-conf.sh"   # dispatch_conf_pairs, dispatch_switches, dispatch_off_project (dispatch_conf_load, off_project)
@@ -664,7 +661,6 @@ main() {
     headroom) shift; cmd_headroom "$@" ;;
     trainee-pool) shift; cmd_trainee_pool "$@" ;;
     hosts) shift; cmd_hosts "$@" ;;
-    mem) cmd_mem ;;
     -h | --help) usage ;;
     *) usage 19 >&2; return 2 ;;
   esac

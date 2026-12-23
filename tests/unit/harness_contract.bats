@@ -132,7 +132,7 @@ problems() {
     jq -r --arg h "$h" --arg keys "$KEYS" '.harnesses[$h] as $e | (($e.reports // {}) | (keys - ($keys | split(" ")))[] | "\($h) reports.\(.): not a contract fact"),
       (($e.why_not // {}) | keys[] | select((if . == "resume" then $e.resume else $e.reports[.] end) != false) | "\($h) why_not.\(.): the fact is not false"),
       ($e | select(has("max_tier") and ([1, 2, 3] | index($e.max_tier) | not)) | "\($h) max_tier: \(.max_tier | tojson) is not 1, 2 or 3")' "$map"
-    # route() reads `capabilities` (fleet-dispatch harness_needs_why): a harness lists, from the map's vocabulary, each one it has.
+    # a route reads `capabilities` (fleet src/dispatch/refuse.rs needs_why): a harness lists, from the map's vocabulary, each one it has.
     jq -r --arg h "$h" '.harnesses[$h].capabilities as $c | (.capabilities // {}) as $voc
       | (select($c | type != "array") | "\($h) capabilities: not a list (\($c | tojson))"),
         (select($c | type == "array") | $c[] | select(. as $n | ($voc | has($n | tostring)) | not) | "\($h) capabilities: \(. | tojson) is not in the map'"'"'s capabilities")' "$map"

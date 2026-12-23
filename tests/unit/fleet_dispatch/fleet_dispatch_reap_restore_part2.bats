@@ -117,7 +117,7 @@ DISPATCH_CODEX_SESSIONS='$SANDBOX/worker/codex/sessions' DISPATCH_HARNESSES='$HA
   assert_output 'model-lane outcome r-oc unrated --cause provider'
   # The requeued run holds its source, so the next start waits out the window instead of meeting the same refusal.
   provider_hold_scan
-  run provider_hold_why go
+  run source_hold go
   assert_success
   # At the cap the same end fails: a provider that refuses every run does not loop.
   rm -f "$f"

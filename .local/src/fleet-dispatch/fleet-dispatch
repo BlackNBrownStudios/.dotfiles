@@ -174,7 +174,7 @@ esac
 : "${DISPATCH_CPUS_ALLOWED:=}"   # the CPUs the CPU busy sums ("2-11,18-27"); empty reads this process's Cpus_allowed_list
 : "${DISPATCH_CPU_SAMPLES:=$HOME/.cache/fleet-dispatch/cpu-samples}"   # this machine's, never the agent store, which syncs: the minute record's /proc/stat samples (record.rs)
 : "${DISPATCH_FEED_CACHE:=$HOME/.cache/fleet-dispatch/promote-feed.json}"   # promote_feed: the board feed a loop of promotes shares, this machine's
-: "${DISPATCH_GRANT_CACHE:=$HOME/.cache/fleet-dispatch/bot-grants}"   # the forge bot's grant on each checkout, as the last probe read them (bot_grants_keep), this machine's
+: "${DISPATCH_GRANT_CACHE:=$HOME/.cache/fleet-dispatch/bot-grants}"   # the forge bot's grant on each checkout, as the last probe read them (grants.rs), this machine's
 : "${DISPATCH_FEED_TTL:=20}"   # mechanism: how long a loop of promotes reuses one board read, a cache bound; 0 reads every time (the tests)
 : "${DISPATCH_CANARY_IDLE_MIN:=60}"   # mechanism: how long a canary top-up that queued nothing holds in its week (canary_idle), a cache bound; 0 asks every pass (the tests)
 . "$SPLIT_BIN/../lib/dotfiles-repos.sh"
@@ -188,7 +188,7 @@ esac
 # unreadable (`fleet-shepherd infra`: its nodes and components, not its watches; `store cluster-item`, pick_item). On 2026-11-23 a failing cluster-janitor watch turned the k3s domain red
 # twice for 15 minutes and the machine-wide gate held every start, Unity included.
 : "${DISPATCH_CLUSTER_PROJECTS:=home-config}"
-: "${DISPATCH_GRANT_READ_S:=10}"   # mechanism: how long one read of the forge bot's grant on a repo may take (bot_grants, one try); a forge that misses it skips the rest of the probe's reads
+: "${DISPATCH_GRANT_READ_S:=10}"   # mechanism: how long one read of the forge bot's grant on a repo may take (one try); a forge that misses it skips the rest of the probe's reads
 : "${DISPATCH_FORGE_BOT:=fleet-worker}"   # the Forgejo user whose token fleet workers push and merge with: a repo granting it less than write starts only on the tools lease holder (lease_item)
 : "${DISPATCH_CLUSTER_WORDS:=kubectl|home-k3s|port-forward|trader-db|rbw (get|add|list|unlock)}"   # ERE, case-blind: an item whose title or task names one needs the cluster login (rbw lives only where the login is) with no needs:cluster tag (store lease-why, fleet src/dispatch/lease.rs)
 : "${DISPATCH_FLEET_SSH_WORDS:=mac[- ]?mini|agent-machine|\b(on|an|use)( an| the)?( android)? emulator|emulator (run|screenshots?|bench)\b|device or emulator}"   # ERE, case-blind: an item whose title or task names one needs a host that trusts only fleet_clients (a run on the Android emulator too, not a CI row about its job: no fleet worker has the SDK, and pmp-528 filled razer-laptop's slice with its own, ar-11404), so it starts on the tools lease holder with no needs:fleet-ssh tag (store lease-why, fleet src/dispatch/lease.rs)
@@ -285,7 +285,7 @@ AGY_RUNS="${DISPATCH_AGY_RUNS:-$(store_dir agy)/runs}" || exit 2   # each agy ru
 AGY_RESULT_JQ="${DISPATCH_AGY_RESULT_JQ:-$HOME/.local/lib/agy-result.jq}"
 HARNESSES="${DISPATCH_HARNESSES:-$HOME/.config/agentctl/harnesses.json}"   # the gateway harnesses: model map, timeout, key files
 KPI_THRESHOLDS="${KPI_THRESHOLDS:-$HOME/.config/agentctl/kpi-thresholds}"   # the KPI bars, as fleet-bench reads them: row-state trips above board_unowned_rows_max
-MATRIX="${BENCH_MATRIX:-$HOME/.config/fleet-bench/matrix.json}"   # fleet-bench's canary matrix: its `excluded` kinds with a match are the work route() keeps off a headless harness
+MATRIX="${BENCH_MATRIX:-$HOME/.config/fleet-bench/matrix.json}"   # fleet-bench's canary matrix: its `excluded` kinds with a match are the work the router keeps off a headless harness (refuse.rs)
 HEADROOM="$DIR/headroom.json"   # the last real pass's `headroom --json`, which stats publishes
 HEADROOM_PUSH=agentctl/dispatch/headroom.json   # where each pass pushes HEADROOM on every peer, under its state root (headroom_push, fleet_put)
 PASS_STEPS_LOG="$DIR/pass-steps.jsonl"   # each real pass's step times, a stopped one's too (pass_steps_record), in the synced store so a worker reads them
@@ -308,7 +308,7 @@ ITEM_SKIPS="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/item-s
 PASS_HELD="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/pass-held.tsv"   # <slug> TAB <gate id> TAB <cause>: each item the last real pass (and the kicks since) held, every pass (item_skip, pass_held); the pass's own headroom counts it as held_by, and the pass steps line carries that; derived
 FLOOR_SHORTS="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/floor-shorts.tsv"   # <project> TAB <short> TAB <epoch>: the shortfall each project under its class min_live last had a floor-short event for (floor_short_event); derived
 HOSTS_SNAP="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/hosts.json"   # the newest probe's `hosts --json` as one array, a pass's or a kick's (hosts_write), which the hub bar's Machines roll-up reads (hub_core::bar)
-ALERTS_WATCH=alertmanager-fleet   # the Sentinel watch whose evidence lists each firing alert and its label (host_alerts, the hosts snapshot)
+ALERTS_WATCH=alertmanager-fleet   # the Sentinel watch whose evidence lists each firing alert and its label (hostrows.rs, the hosts snapshot)
 : "${HOST_FAIL_DAYS:=7}"   # the window of a worker's session failure rate in the hosts snapshot (host_fails) # mechanism: the window the bar line names (7d), not an operator choice
 TRAINEE_DIR="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/trainee"   # <slug>.patch and <slug>.base: the diff a trainee run left and its base, which a batch review applies (the trainee-review verb, trainee_batch_start)
 TRAINEE_DRY="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/trainee-dry"   # <harness> TAB <epoch> a line: since when each trainee harness with a slot has found no queued or board row it takes (trainee_floor_start), which starved reads
@@ -534,12 +534,6 @@ IN_FORCE_JQ="$JQ_EPOCH"'
 
 # --- launch --------------------------------------------------------------------------
 
-# The launchers whose runs go through the LiteLLM gateway (gateway_launch): codex, claude-cloud and claude do not.
-# SPENDS_GATEWAY_JQ: true for an item (or {agent: <harness>}) whose harness, by its launcher, spends it.
-GATEWAY_LAUNCHERS='["opencode","claude-lazer"]'
-SPENDS_GATEWAY_JQ='(.agent // "claude") as $a | ($map[0].harnesses[$a].launcher // $a) as $l | $gl | index($l) != null'
-
-
 # worker_store_pull <host> <item>... -- push the start of each <item> (store_push) and have <host>'s store pull them,
 # then check that store reads each running (worker_pull): a hand start's. A pass's round runs the two halves itself
 # (START_PULL, start_round_run): one push for all its worker starts (round_push), then one pull a worker. One sync
@@ -618,21 +612,21 @@ FLOOR_SHUT=10
 # there cannot push its queue writes), whether ~/.notes is a clone there (without it every notes and
 # board command fails and git-sync-notes.service fails CHDIR: razer-laptop, 2026-11-19, ar-3784), its CPU temperature from
 # its own cpu-temp.sh read_tctl ("-" with no sensor or no lib), its last boot (/proc/stat btime, "-" when unread; the hosts snapshot's boot), after a "mem" line its
-# `fleet-dispatch mem` (host_room, none from an older fleet-dispatch there, which takes nothing), and after a "kit" line its
+# `fleet-dispatch mem` (HOST_MEM, none from an older fleet-dispatch there, which takes nothing), and after a "kit" line its
 # `fleet-dispatch kit` (claude, codex, opencode, srt), so a worker with no claude still takes an item
 # on a harness it has: HOST_PROBE[<name>] is "<load> <cores> <ready 0|1> <mem %> <conflict 0|1> <notes 0|1> <tctl C|-> <boot epoch|-> <probed epoch>", or "unreachable",
 # the last the worker's clock when it answered (the hosts snapshot's `probed`, which the bar ages a worker's reason by, ar-7915),
 # and HOST_KIT[<name>] the kit, empty from an older fleet-dispatch there (no kit verb); a kick's later rounds keep HOST_KIT and HOST_HARN from its first full probe of the worker and skip those asks (KICK, ar-7539). HOST_ROOM[<name>] is the sessions its measured
-# memory and pace hold (host_room), and HOST_TAKEN what start_items took there since (host_free). After the kit, a "missing" line lists each roster repo (fleet_repos, fleet_repos_extra, passed as
+# memory and pace hold (place.rs), and HOST_TAKEN what start_items took there since (host_free). After the kit, a "missing" line lists each roster repo (fleet_repos, fleet_repos_extra, passed as
 # FLEET_PROBE_REPOS) with no checkout on the worker: HOST_MISSING[<name>], which host_takers and start_host_checks read, so an item
 # in a repo the play has not cloned there goes elsewhere instead of failing in the worker's wt each pass (ar-5245). For a worker that lists fleet_harnesses, the same ssh runs
 # `fleet-dispatch harness-ready` on them after a "harnesses" line: HOST_HARN[<name>] is the ones it
 # runs, space-separated, and HOST_HARN_WHY[<name>] why each other one is not, "; "-joined. Read once a
 # pass, before the gates, so every gate and pick in it reads the same numbers: a gate runs in a
 # subshell and cannot write back.
-# HOST_BOOKED is what every k3s node's pods book, or why the cluster was unread (read_booked), which a worker's room keeps out.
+# HOST_BOOKED is what every k3s node's pods book, or why the cluster was unread (`store booked`), which a worker's room keeps out.
 HOST_BOOKED=''
-declare -gA HOST_PROBE=() HOST_TAKEN=() HOST_ROOM=() HOST_HARN=() HOST_HARN_WHY=() HOST_KIT=() HOST_MISSING=()   # -g: global when a test sources this inside a function
+declare -gA HOST_PROBE=() HOST_TAKEN=() HOST_ROOM=() HOST_HARN=() HOST_HARN_WHY=() HOST_KIT=() HOST_MISSING=() HOST_MEM=()   # -g: global when a test sources this inside a function
 
 # --- verbs ---------------------------------------------------------------------------
 

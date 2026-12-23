@@ -113,23 +113,6 @@ mod tests {
     }
 
     #[test]
-    fn over_pace_answers_by_exit_code_and_needs_its_max_and_load() {
-        assert_eq!(run(&args(&["over-pace", "--max", "0.8", "9", "10"])), 0);
-        assert_eq!(
-            run(&args(&["over-pace", "--max", "0.8", "6", "10", "3"])),
-            0
-        );
-        // NEGATIVE CONTROL: under the pace is 1; no --max, no cores and a fourth word are refused
-        assert_eq!(run(&args(&["over-pace", "--max", "0.8", "7", "10"])), 1);
-        assert_eq!(run(&args(&["over-pace", "9", "10"])), 64);
-        assert_eq!(run(&args(&["over-pace", "--max", "0.8", "9"])), 64);
-        assert_eq!(
-            run(&args(&["over-pace", "--max", "0.8", "9", "10", "0", "1"])),
-            64
-        );
-    }
-
-    #[test]
     fn an_op_refuses_a_value_it_needs_before_it_reads_stdin() {
         let call = |a: &[&str]| dispatch(&Call::parse(&args(a), &[]).unwrap());
         assert_eq!(
@@ -206,13 +189,6 @@ mod tests {
             run(&args(&["canary-idle", "--stamp", st, "--min", "x"])),
             64
         );
-        let ends = s.0.join("ends.tsv");
-        write(&ends, &format!("r\tgo\t{}\n", crate::clock::now() + 600));
-        let e = ends.to_str().unwrap();
-        assert_eq!(run(&args(&["provider-hold", "--ends", e, "go"])), 0);
-        assert_eq!(run(&args(&["provider-hold", "--ends", e, "nim"])), 1);
-        assert_eq!(run(&args(&["provider-hold", "--ends", &none, "go"])), 1);
-        assert_eq!(run(&args(&["provider-hold", "--ends", e, "--", ""])), 1);
     }
 
     #[test]

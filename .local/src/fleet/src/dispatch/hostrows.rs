@@ -6,9 +6,8 @@
 //! writes it, with `var queue`, `var own` and `var fails` for host-rows):
 //! host-rows    a JSON row a machine: each worker, then this one while it holds the fleet lease
 //! host-sizes   `{"<worker>": <size>}` for each worker the last probe read
-//! host-alerts  the alerts firing with this machine as their label, a line each
 
-use super::op::{lines, Ops};
+use super::op::Ops;
 use super::place::Table;
 use super::sys;
 use crate::ask::sys::{run, Opt};
@@ -106,7 +105,7 @@ fn transcripts(host: &str, names: &[String]) -> Option<String> {
 /// The alerts firing with that machine as their label: the evidence of the alertmanager watch lists
 /// one `<alert> <label>` line for each while the watch reads TRIP. Nothing while it reads OK, whose
 /// file may still hold the last trip's lines, or when it is unread.
-fn alerts(name: &str) -> Vec<String> {
+pub(crate) fn alerts(name: &str) -> Vec<String> {
     let dir = sys::var("TRIAGE_WATCH_STATE")
         .filter(|d| !d.is_empty())
         .unwrap_or_else(|| {
@@ -240,9 +239,6 @@ pub(crate) const OPS: &Ops = &[
     ("host-sizes", &[], 0, |c| {
         emit(sizes(&Table::load(c)?).to_json());
         Ok(0)
-    }),
-    ("host-alerts", &[], 0, |c| {
-        lines(alerts(&Table::load(c)?.me))
     }),
 ];
 

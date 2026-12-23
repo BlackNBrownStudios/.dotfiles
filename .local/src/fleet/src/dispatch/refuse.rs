@@ -28,7 +28,7 @@ use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 
 /// The launchers whose runs go through the LiteLLM gateway.
-const GATEWAY_LAUNCHERS: [&str; 2] = ["opencode", "claude-lazer"]; // mechanism: launcher names, as SPENDS_GATEWAY_JQ's in the entry
+const GATEWAY_LAUNCHERS: [&str; 2] = ["opencode", "claude-lazer"]; // mechanism: launcher names
 
 type Ask = Box<dyn Fn(&[&str]) -> Ran>;
 type Active = Box<dyn Fn() -> Option<Vec<Value>>>;

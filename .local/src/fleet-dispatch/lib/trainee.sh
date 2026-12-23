@@ -3,7 +3,7 @@
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # trainee_load -- the trainee block of lanes.yaml (`model-lane trainee`) in TRAINEE_CONF, read once in
-# this shell so the checks route() runs in subshells reuse it; {} (no trainee lane) when it cannot be read.
+# this shell so the store ops that read TRAINEE_CONF reuse it; {} (no trainee lane) when it cannot be read.
 trainee_load() {
   [ -z "${TRAINEE_CONF:-}" ] || return 0
   TRAINEE_CONF=$(model-lane trainee 2>/dev/null) && jq -e 'type == "object"' <<<"$TRAINEE_CONF" >/dev/null 2>&1 || TRAINEE_CONF='{}'
@@ -19,21 +19,13 @@ trainee_harnesses() {
   { cat "$LANE_RUNS" 2>/dev/null || :; } | dispatch_store trainee-harnesses --conf "$TRAINEE_CONF"
 }
 
-# trainee_store <store op> [args] -- a trainee store op (fleet src/dispatch/trainee_gate.rs, trainee_pool.rs)
-# under what its gate reads. trainee_load runs in this shell first; the exports stay in the subshell.
-trainee_store() {
-  trainee_load
-  (export DISPATCH_KINDS DISPATCH_TRAINEE_REPOS DISPATCH_CLEANUP_PROJECTS DISPATCH_CLEANUP_NOT DISPATCH_PROJECT_MAP PROJECT_MAP_FILE \
-     TRAINEE_CONF DISPATCH_HARNESSES="$HARNESSES" DISPATCH_LANE_RUNS="$LANE_RUNS"
-   dispatch_store "$@")
-}
+# trainee_store <store op> [args] -- a store op that reads the trainee block (fleet src/dispatch/trainee_gate.rs,
+# trainee_pool.rs, refuse.rs), loaded in this shell first.
+trainee_store() { trainee_load; env_store "$@"; }
 
 # trainee_why <item json> [harness] -> why no trainee takes the item, rc 1, or nothing: the row's own tests
-# (`store trainee-why`, trainee_gate.rs), and with a harness, a ladder slot open on it (ladder_open_why).
-trainee_why() {
-  trainee_store trainee-why ${2:+--harness "$2"} <<<"$1" || return 1
-  [ -z "${2:-}" ] || ladder_open_why "$2"
-}
+# (trainee_gate.rs), and with a harness, a ladder slot open on it (refuse.rs).
+trainee_why() { trainee_store trainee-why ${2:+--harness "$2"} <<<"$1"; }
 
 # trainee_brief <item json> -- a trainee's run: the task, done in its worktree and left there, naming
 # the trees its edits stay out of (`store trainee-brief`, trainee_gate.rs).
@@ -499,19 +491,9 @@ trainee_dry() {
   done <"$TRAINEE_DRY"
 }
 
-# direct_why <item json> <harness> <model> <verdict> -> why the pair cannot run the item directly, rc 1,
-# or nothing. A trainee pair that model-lane score promoted for a class (the ladder's third rung) is in
-# the verdict's `direct` for that class, apart from a lane's `promoted`, which is no licence to land
-# unreviewed; it runs a row `store ladder-row-why` (trainee_gate.rs) lets through, of any #pts, still in its sandbox, tier-capped
-# and inside the harness's ladder slots (ladder_open_why), and its diff lands on CI with no review (the direct-land verb, fleet src/dispatch/direct.rs).
-direct_why() {
-  local it="$1" pair="$2:$3" verdict="${4:-}"
-  [ -n "$(harness_sandbox "$2")" ] || { echo "$2 runs in no lane sandbox"; return 1; }
-  jq -e --arg p "$pair" 'any(.direct[]?; . == $p)' <<<"${verdict:-null}" >/dev/null 2>&1 ||
-    { echo "model-lane promoted $pair for no class of this item"; return 1; }
-  trainee_store ladder-row-why --who "a direct run" <<<"$it" || return 1
-  ladder_open_why "$2"
-}
+# direct_why <item json> <harness> <model> <verdict> -> why the pair cannot run the item directly, its diff landing on CI
+# with no review (the direct-land verb, dispatch/direct.rs), rc 1, or nothing (refuse.rs direct_why).
+direct_why() { trainee_store direct-why --harness "$2" --model "$3" --verdict "${4:-}" <<<"$1"; }
 
 # ladder_counts <harness> -> the rows a ladder run took on the harness (trainee: or direct:) whose run has
 # ended and that wait, in review or on an ask, to be landed or sent back; rc 1 when the queue is unreadable.
@@ -521,56 +503,8 @@ ladder_counts() {
   shared_read active-queue active_items | dispatch_store ladder-counts --harness "$1"
 }
 
-# provider_hold_why <source> -> why the source takes no start, rc 0, or nothing, rc 1: a run on it ended
-# on a provider refusal (end_reason provider) and its window has not reset (provider_hold_scan). It holds
-# route and the ladder floors only; a hand `start --harness` ignores it, like every room check. The
-# 11-19 canary lane sent 8 runs into one spent 5h budget, each dying at its first message. The ledger
-# read is the store op's (fleet/src/dispatch/ladder.rs); only its rc 1 is "no hold", so an op that
-# fails (a build without it answers 64) holds the source instead of sending runs into a refusal.
-provider_hold_why() {
-  local rc=0
-  dispatch_store provider-hold --ends "$PROVIDER_ENDS" -- "${1:-}" || rc=$?
-  [ "$rc" != 1 ] || return 1
-  [ "$rc" = 0 ] || echo "the provider-hold check of ${1:-} failed (exit $rc), so it takes no start"
-}
+# ladder_open_why <harness> -> why the harness takes no more ladder rows, rc 1, or nothing (refuse.rs ladder_open_why).
+ladder_open_why() { trainee_store ladder-open-why "$1"; }
 
-# ladder_open_why <harness> -> why the harness takes no more ladder rows, rc 1, or nothing. It is open when:
-#  - lanes.yaml has a trainee block (model-lane prints {} when it is off or malformed), so the off switch,
-#    `candidates: []`, stops a direct run too, which lands with no review,
-#  - its source is not held (provider_hold_why),
-#  - its source has room (`claude-acct room --source`): the source's cap, computed in the sources file from
-#    the provider's published limit, less every item live on it, canaries and other harnesses included,
-#    so a trainee's slots are what the canaries leave (trainee-steady-queue P3); a source with no such cap
-#    takes trainees while its pace and budget have room (no hand-set count, ar-8419),
-#  - no route of its trainee models is refused (ladder_route_why),
-#  - it holds fewer waiting diffs than the block's `max_waiting` (2 when unset), so a review that waits on
-#    claude stops a harness only once that many of its diffs wait, never at its first.
-ladder_open_why() {
-  local h="$1" waiting max src hold why row rc
-  jq -e '[.candidates[]?] | length > 0' <<<"${TRAINEE_CONF:-null}" >/dev/null 2>&1 ||
-    { echo "lanes.yaml has no trainee: lane (model-lane trainee)"; return 1; }
-  src=$(harness_source "$h")
-  [ -n "$src" ] || { echo "$h has no source in $HARNESSES"; return 1; }
-  hold=$(provider_hold_why "$src") && { echo "$h: $hold"; return 1; }
-  row=$(claude-acct room --source "$src" --json 2>/dev/null); rc=$?
-  why=$(jq -r 'if .room.ok | not then .room.why // empty else empty end' <<<"$row" 2>/dev/null) || why=''
-  [ "$rc" = 0 ] && [ -z "$why" ] || { echo "$h: $src: ${why:-claude-acct room --source gave no answer}"; return 1; }
-  why=$(ladder_route_why "$h") || { echo "$h: $why"; return 1; }
-  waiting=$(ladder_counts "$h") || { echo "the queue is unreadable, so $h's ladder rows are unknown"; return 1; }
-  max=$(jq -r '.max_waiting // 2' <<<"$TRAINEE_CONF")
-  [ "$waiting" -lt "$max" ] || { echo "$h holds $waiting waiting diffs, its max_waiting in lanes.yaml"; return 1; }
-}
-
-# ladder_route_why <harness> -> the first refusal of a route among the harness's trainee models (lanes.yaml
-# candidates), route_held_why's answer, the one gateway_launch and the canary top-up read, rc 1, or nothing.
-# One refused route shuts the harness: route picks its model by the slug, so a row the floor promoted
-# could draw the refused one and wait in the queue. Go's monthly limit refused every go route while
-# trainee-pool read go open (ar-7867).
-ladder_route_why() {
-  local m src why
-  src=$(harness_source "$1")
-  while IFS= read -r m; do
-    why=$(route_held_why "$1" "$m" "$src") && { echo "$why"; return 1; }
-  done < <(jq -r --arg h "$1" '.candidates[]? | select(.harness == $h) | .model // empty' <<<"$TRAINEE_CONF" 2>/dev/null)
-  return 0
-}
+# ladder_route_why <harness> -> the first refusal of a route among its trainee models, rc 1, or nothing (refuse.rs).
+ladder_route_why() { trainee_store ladder-route-why "$1"; }

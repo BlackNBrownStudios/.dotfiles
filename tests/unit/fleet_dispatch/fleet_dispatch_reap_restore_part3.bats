@@ -52,7 +52,7 @@ LOG
   harness_set '.harnesses.go.provider_hold_min = 300 | .harnesses.nim = {launcher: "opencode", source: "nim", end_classifier: "opencode", timeout_min: 120, models: {glm: "nim (glm)"}}'
   run cmd_reap
   run provider_hold_scan
-  run provider_hold_why go
+  run source_hold go
   assert_success
   assert_output --partial 'a run on go ended on a provider refusal, so it takes no start until'
   # The window is the harness's own: 300 minutes after the end, not the 60 of the default.
@@ -60,12 +60,12 @@ LOG
   [ "$until" -gt $(( $(date +%s) + 290 * 60 )) ] || fail "the hold ends at $until, short of the 300 minutes the harness names"
   # One row a run, not a slug: a requeued item runs under a new session id and is read again.
   assert_equal "$(awk -F'\t' '$2 == "go" { print $1 }' "$PROVIDER_ENDS")" "oc@ses_evalh"
-  run provider_hold_why nim
+  run source_hold nim
   assert_failure
   # The ledger already knows the run: a scan reads its end once.
   rm -f "$HOME/.local/share/opencode/opencode.db"
   provider_hold_scan
-  run provider_hold_why go
+  run source_hold go
   assert_success
 }
 
@@ -73,22 +73,16 @@ LOG
   oc_end_item ses_evals 'stop'
   run cmd_reap
   provider_hold_scan
-  run provider_hold_why go
+  run source_hold go
   assert_failure
   assert_equal "$(awk -F'\t' '{ print $2 " " $3 }' "$PROVIDER_ENDS")" "go 0"
   mkdir -p "${PROVIDER_ENDS%/*}"
   printf 'old-run\tgo\t%s\n' "$(( $(date +%s) - 60 ))" > "$PROVIDER_ENDS"
-  run provider_hold_why go
+  run source_hold go
   assert_failure
   printf 'old-run\tgo\t%s\n' "$(( $(date +%s) + 600 ))" > "$PROVIDER_ENDS"
-  run provider_hold_why go
+  run source_hold go
   assert_success
-  # A store op that fails (a build without it answers 64) holds the source; only its rc 1 is no hold.
-  rm -f "$PROVIDER_ENDS"
-  dispatch_store() { return 64; }
-  run provider_hold_why go
-  assert_success
-  assert_output 'the provider-hold check of go failed (exit 64), so it takes no start'
 }
 
 # 2026-11-26: 9 ocfree trainee runs ended on a provider refusal with no hold: a reject puts the item on claude, so the scan never read it (ar-4264).
@@ -100,7 +94,7 @@ LOG
   tr_sessions() { f=$(qitem queued tr); sed -i '/^sessions: /d' "$f"; sed -i "s/^agent: .*\$/&\nsessions: $1/" "$f"; }
   agent-queue set tr trainee=go:glm end_reason=provider >/dev/null; tr_sessions ses_evalt
   provider_hold_scan
-  run provider_hold_why go
+  run source_hold go
   assert_success
   assert_output --partial 'a run on go ended on a provider refusal, so it takes no start until'
   until=$(awk -F'\t' '$2 == "go" { print $3 }' "$PROVIDER_ENDS")
@@ -112,25 +106,25 @@ LOG
   rm -f "$PROVIDER_ENDS"
   tr_sessions "ses_evalt 6943f7d6-0cd9-409e-83ca-054eab88f04a"
   provider_hold_scan
-  run provider_hold_why go
+  run source_hold go
   assert_failure
   # A claude run alone (no ladder session, a uuid one) after a trainee that claimed none holds nothing either.
   rm -f "$PROVIDER_ENDS"
   tr_sessions 6943f7d6-0cd9-409e-83ca-054eab88f04a
   provider_hold_scan
-  run provider_hold_why go
+  run source_hold go
   assert_failure
   # A direct run sent back on a provider end (the direct-land verb) holds its source like a trainee's.
   rm -f "$PROVIDER_ENDS"
   agent-queue set tr trainee= direct=go:glm end_reason=provider >/dev/null; tr_sessions ses_evald
   provider_hold_scan
-  run provider_hold_why go
+  run source_hold go
   assert_success
   # A trainee item sent back on a non-provider end holds nothing.
   rm -f "$PROVIDER_ENDS"
   agent-queue set tr end_reason=timeout >/dev/null; tr_sessions ses_evalt
   provider_hold_scan
-  run provider_hold_why go
+  run source_hold go
   assert_failure
 }
 
@@ -141,7 +135,7 @@ LOG
   HARNESSES="$SANDBOX/harnesses.json"
   stub agent-queue 'exit 1'
   provider_hold_scan
-  run provider_hold_why go
+  run source_hold go
   assert_success
   TRAINEE_CONF='{"candidates":[{"harness":"go","model":"glm"}]}' run ladder_open_why go
   assert_failure

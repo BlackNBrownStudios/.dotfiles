@@ -5,7 +5,6 @@
 //! claude-effort                          ` --effort <level>` of an item, or nothing; exit 2 refuses an unknown level (launch.sh)
 //! claude-context [--sandbox P]           the launch flags of an item's `context:`; exit 2 refuses an unknown one, or any under lane sandbox P (launch.sh)
 //! claude-pin                             the model a claude item no start ran names, or one a start ran as its pin (pin:), or nothing (launch.sh, ladder.sh)
-//! claude-only                            exit 0 when every start candidate on stdin is claude, else 1 (launch.sh)
 //! harness-key-file --harnesses F H       the key file harness H spends, from the harness map F; exit 1 for none (launch.sh, hosts.sh)
 //! harness-route --harnesses F H M        the route id model M of harness H runs on, from the harness map F, or nothing (launch.sh, canary-return.sh; depth 1, P216)
 
@@ -129,7 +128,6 @@ pub(crate) const OPS: &Ops = &[
         )))
     }),
     ("claude-pin", &[], 0, |c| Ok(text_out(&pin(&item(c)?)))),
-    ("claude-only", &[], 0, claude_only_op),
     ("harness-key-file", &["--harnesses"], 1, harness_key_file),
     ("harness-route", &["--harnesses"], 2, harness_route),
 ];
@@ -144,13 +142,6 @@ fn harness_route(c: &Call) -> Result<i32, String> {
 pub(crate) fn harness_map(c: &Call) -> Result<Value, String> {
     let text = std::fs::read_to_string(need(c, "--harnesses")?).unwrap_or_default();
     Ok(json::parse(text.trim()).unwrap_or(Value::Null))
-}
-
-fn claude_only_op(c: &Call) -> Result<i32, String> {
-    // jq -e read a text that is no JSON, or none, as false
-    let text = c.stdin_text()?;
-    let only = json::parse(text.trim()).is_some_and(|v| claude_only(&v));
-    Ok(if only { 0 } else { 1 })
 }
 
 fn harness_key_file(c: &Call) -> Result<i32, String> {

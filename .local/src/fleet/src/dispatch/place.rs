@@ -8,6 +8,7 @@
 //! holder-room                      this machine's row's room, from its own memory now
 //! host-why NAME [--need N]         why that machine takes no session of N run units now, or nothing
 //! host-start-why NAME ITEM HARNESS why `start --host` cannot open the item there, exit 1; nothing, exit 0, when it can
+//! own-runs HARNESS                 exit 0 when this machine runs the harness
 //! workers-free                     the run units free on the workers that take a session now
 //! remote-open                      exit 0 when some worker takes a session now
 //! store-split-why                  why no worker can see what this machine writes to the store now, or nothing
@@ -17,7 +18,7 @@ use super::ladder::{harness_map, launcher_of};
 use super::mem::{cpu_slots, mem_room, plural, this_machine, Knobs};
 use super::op::{int, line, text_out, verdict, Ops};
 use super::pace::{num, over_pace};
-use crate::ask::sys::{run, Opt};
+use crate::ask::sys::{run, Opt, Ran};
 use crate::call::{emit, Call};
 use crate::hosts;
 use crate::json::{self, Value};
@@ -213,12 +214,13 @@ impl Table {
     pub fn split_why(&self) -> Option<&str> {
         let ask = || {
             let o = Opt {
-                err_out: true,
-                ..Opt::quiet()
+                capture_err: true,
+                ..Opt::default()
             };
             let r = run(&["store-sync-age", "--origin"], &o);
             (!r.ok()).then(|| {
-                let last = r.out.trim_end().lines().last().unwrap_or("").to_string();
+                let said = if r.out.trim().is_empty() { &r.err } else { &r.out };
+                let last = said.trim_end().lines().last().unwrap_or("");
                 format!("the dispatcher {}'s store has not reached origin ({last}), so a worker's clone would not hold the item it starts", self.me)
             })
         };
@@ -412,14 +414,18 @@ fn sessions(mem: &str) -> usize {
 /// machine running the pass: a worker's ssh shell has no cluster login.
 fn read_booked() -> String {
     let o = Opt {
-        err_out: true,
-        ..Opt::quiet()
+        capture_err: true,
+        ..Opt::default()
     };
-    let r = run(&["hub", "booked", "--json"], &o);
-    let doc = r.out.lines().find(|l| l.starts_with('{'));
+    booked_of(&run(&["hub", "booked", "--json"], &o))
+}
+
+fn booked_of(r: &Ran) -> String {
+    let said = format!("{}\n{}", r.out, r.err);
+    let doc = said.lines().find(|l| l.starts_with('{'));
     match doc.filter(|l| matches!(json::parse(l), Some(Value::Obj(_)))) {
-        Some(doc) if r.ok() => doc.to_string(),
-        _ => match r.out.trim_end().lines().last() {
+        Some(doc) if r.code == 0 => doc.to_string(),
+        _ => match said.trim_end().lines().last() {
             Some(l) if !l.is_empty() => l.to_string(),
             _ => "hub booked gave no answer".into(),
         },
@@ -463,6 +469,9 @@ pub(crate) const OPS: &Ops = &[
         let item = c.word(1, "an item")?;
         let why = t.start_why(c.word(0, "a machine")?, item, c.word(2, "a harness")?);
         Ok(verdict(why.is_none()).max(line(why)))
+    }),
+    ("own-runs", &[], 1, |c| {
+        Ok(verdict(Table::load(c)?.own_runs(c.word(0, "a harness")?)))
     }),
     ("workers-free", &[], 0, |c| {
         emit(Table::load(c)?.workers_free().to_string());
@@ -576,6 +585,23 @@ pub(crate) mod tests {
         assert!(t.remote_open());
         t.set("taken", "w1", "4");
         assert!(!t.remote_open());
+    }
+
+    #[test]
+    fn the_booking_is_hub_s_one_json_line_or_the_last_line_saying_why_not() {
+        let of = |code: i32, out: &str, err: &str| {
+            booked_of(&Ran {
+                code,
+                out: out.into(),
+                err: err.into(),
+            })
+        };
+        assert_eq!(of(0, "{\"w1\":{}}\n", "a warning\n"), "{\"w1\":{}}");
+        // NEGATIVE CONTROL: a failed read, one that is no JSON and a silent one are each no booking
+        let why = "hub booked: http://prom did not answer";
+        assert_eq!(of(3, "", &format!("trying\n{why}\n")), why);
+        assert_eq!(of(0, "{broken\n", ""), "{broken");
+        assert_eq!(of(0, "", ""), "hub booked gave no answer");
     }
 
     #[test]

@@ -48,29 +48,6 @@ telemetry_env() {
   printf '%s' "$env"
 }
 
-# excluded_kind <item json> -> the first `excluded` kind of MATRIX whose `match` (a case-insensitive ERE)
-# hits the item's headline (item_headline) or one of its tags written `#tag`, counting only an entry
-# whose `stack`, when it names one, holds the item's project (fleet-bench's scoping of an excluded cell).
-# rc 1 when none does; rc 2, failing closed, when MATRIX or the item is unreadable or a `match` is not a
-# valid ERE. It reads only the entries with a kind and a match, for every headless harness (a `harness`
-# there scopes nothing); fleet-bench's matrix prints these beside the mode entries a `harness` scopes and
-# the refusals it reads from the harness's map entry, so every excluded kind it shows is one route() refuses.
-excluded_kind() {
-  local text tags rows kind re rc
-  tags=$(jq -r '.tags // "" | if type == "array" then join(" ") else . end | split(" ") | map(select(. != "") | "#" + .) | join(" ")' <<<"$1") || return 2
-  text="$(item_headline "$1") $tags"
-  rows=$(jq -r --arg p "$(jq -r '.project // ""' <<<"$1")" '.stacks as $s | .excluded[]? | select(.kind and .match)
-      | select(.stack == null or (($s[.stack].projects // []) | index($p)))
-      | "\(.kind)\t\(.match)"' "$MATRIX" 2>/dev/null) || return 2
-  while IFS=$'\t' read -r kind re; do
-    [ -n "$kind" ] || continue
-    grep -qiE -- "$re" <<<"$text"; rc=$?
-    [ "$rc" = 0 ] && { echo "$kind"; return 0; }
-    [ "$rc" = 1 ] || return 2
-  done <<<"$rows"
-  return 1
-}
-
 # new_sid -> a fresh session id for `claude --session-id`, so the item claims it before the pane
 # starts and the session's preflight never takes the queue lock.
 new_sid() {
@@ -161,12 +138,6 @@ start_ready() {
   fi
   command -v claude-acct >/dev/null 2>&1 || return 0
   claude-acct trust "$1" "$3" "$4" >/dev/null || say "$2: claude did not show \"$4\"; look at its pane"
-}
-
-# harness_spends_gateway <harness> -- rc 0 when its runs go through the LiteLLM gateway.
-harness_spends_gateway() {
-  # bounded: the gateway launcher names, a handful
-  jq -ne --arg h "$1" --slurpfile map "$HARNESSES" --argjson gl "$GATEWAY_LAUNCHERS" "{agent: \$h} | $SPENDS_GATEWAY_JQ" >/dev/null 2>&1
 }
 
 # harness_route <harness> <model> -> the gateway's name of the model's route, whose deployment budget
@@ -289,7 +260,7 @@ gateway_launch() {
   [ -n "$model" ] || { say "start: harness $harness needs --model, or a model: on the item"; return 2; }
   id=$(jq -r --arg h "$harness" --arg m "$model" '.harnesses[$h].models[$m] // empty' "$HARNESSES")
   [ -n "$id" ] || { say "start: harness $harness has no model $model"; return 2; }; [ "$(harness_launcher "$harness")" = claude-lazer ] || set_ready "$harness" ''   # claude-lazer's launch_mode states its own
-  # The backstop to route(): a hand --harness start reaches here without it.
+  # The backstop to route_place: a hand --harness start reaches here without it.
   proj=$(jq -r '.project // ""' <<<"$it")
   pwhy=$(harness_project_why "$HARNESSES" "$harness" "$proj") ||
     { say "start: $harness refuses $(jq -r .slug <<<"$it"): $pwhy"; return 2; }
@@ -314,7 +285,7 @@ gateway_launch() {
   else
     src=$(harness_source "$harness")
     [ -n "$src" ] || { say "start: harness $harness has no source in $HARNESSES"; return 2; }
-    # --model: the model's own route (harness_route), which route() asks the same verdict of.
+    # --model: the model's own route (harness_route), which route_place asks the same verdict of.
     left=$(claude-acct room --source "$src" --model "$(harness_route "$harness" "$model")" 2>&1) || { say "start: $harness has no room: $left"; return 1; }
   fi
   slug=$(jq -r .slug <<<"$it")
@@ -435,185 +406,14 @@ cloud_routed() {
     jq -e '((.agent // "claude") | . == "claude" or . == "claude-cloud") and ((.model // "") | . == "" or . == "cloud") and ((" " + (.tags // "") + " ") | contains(" cloud-ok "))' >/dev/null 2>&1
 }
 
-# harness_tier_why <harness> <item json> -> why the harness may not take the item, rc 1: the item's tier
-# (item_tier) is over the harness's `max_tier` in the map, its trust ceiling until its runs score beside
-# claude's (raising it is the human's promotion step). Nothing and rc 0 when the harness names no
-# max_tier, the item is a canary (it replays a merged PR and opens no PR: an eval, not work), or the
-# harness takes it as a trainee row (trainee_why), whose diff an Opus review lands or rejects. rc 2,
-# failing closed, when max_tier is not 1, 2 or 3. Why: the human held unscored harnesses off anything
-# critical (2026-11-12).
-harness_tier_why() {
-  local max tier
-  max=$(jq -r --arg h "$1" '.harnesses[$h] // {} | if has("max_tier") then .max_tier | tojson else "none" end' "$HARNESSES" 2>/dev/null) ||
-    { echo "$HARNESSES is unreadable, so its max_tier is unknown"; return 2; }
-  [ "$max" != none ] || return 0
-  [[ "$max" =~ ^[123]$ ]] || { echo "its max_tier in $HARNESSES is not 1, 2 or 3"; return 2; }
-  ! is_canary "$2" || return 0
-  tier=$(item_tier "$2")
-  [ "$tier" -gt "$max" ] || return 0
-  # A trainee row is held to the trainee block's tiers instead: an Opus review lands its diff or not.
-  # Only in a lane sandbox, where every run but a canary or a direct one is stamped a trainee's.
-  [ -z "$(harness_sandbox "$1")" ] || ! trainee_why "$2" "$1" >/dev/null || return 0
-  echo "it takes tier $max work at most (max_tier in $HARNESSES, until its runs score beside claude), and this is tier $tier"
-  return 1
-}
-
-# kind_opens_pr <item json> [unregistered: pr|no] -> rc 0 when the item's kind opens a PR (its kind's `exit` in kinds.json
-# is pr or empty), or it has no kind. A kind kinds.json does not register opens one only when `unregistered` is pr, the
-# default (the ladder's: a title it cannot class is an ordinary row); the capability gate says no, so a verify row,
-# which only reports, needs no CI gate. The caller has run load_kinds.
-kind_opens_pr() {
-  local kind
-  kind=$(item_kind "$1")
-  [ -n "$kind" ] || return 0
-  if [ -v 'KIND_EXIT[$kind]' ]; then [ -z "${KIND_EXIT[$kind]}" ] || [ "${KIND_EXIT[$kind]}" = pr ]
-  else [ "${2:-pr}" = pr ]; fi
-}
-
-# harness_needs_why <harness> <item json> <tier> <pinned 0|1> -> why the harness lacks a capability the item needs,
-# rc 1; rc 2, failing closed, when the map or the stack list cannot say; nothing and rc 0 when it has them all.
-# The one place a harness is refused for what it cannot do, from its `capabilities` list in the map (the
-# vocabulary and each one's why are the map's top-level `capabilities`): adding a harness is a map entry, never
-# new code here. A row needs lane_sandbox under DISPATCH_SANDBOX_PROFILE, code_review when routed (not pinned) as
-# a tier-3 red (the red-fix gate: agent-land wants a Review line on tier 3, and a red starts with no --pr-only), and each stack-bound capability (`stack` in the
-# vocabulary: unity_gate) when the item's project is in that stack of MATRIX and its kind opens a PR (a canary
-# replays a merged PR and opens none; kind_opens_pr). Claude, which route() takes before this, has them all.
-harness_needs_why() {
-  local h="$1" it="$2" tier="$3" pinned="$4" project cap stack why rc needs=() rows
-  [ -z "$DISPATCH_SANDBOX_PROFILE" ] || needs+=(lane_sandbox)
-  [ "$pinned" = 1 ] || [ "$tier" != 3 ] || ! is_red "$it" || needs+=(code_review)
-  if ! is_canary "$it"; then
-    load_kinds
-    if kind_opens_pr "$it" no; then
-      rows=$(jq -r --arg h "$h" '(.harnesses[$h].capabilities // []) as $has | (.capabilities // {}) | to_entries[]
-        | select(.value.stack != null) | . as $c | select($has | index($c.key) | not) | "\($c.key)\t\($c.value.stack)"' "$HARNESSES" 2>/dev/null) ||
-        { echo "$HARNESSES is unreadable, so its capabilities are unknown"; return 2; }
-      project=$(jq -r '.project // ""' <<<"$it")
-      while IFS=$'\t' read -r cap stack; do
-        [ -n "$cap" ] || continue
-        rc=0; jq -e --arg s "$stack" --arg p "$project" '.stacks[$s].projects // [] | index([$p])' "$MATRIX" >/dev/null 2>&1 || rc=$?   # 1: not in the stack, which set -e must not take for a failure
-        [ "$rc" = 0 ] && needs+=("$cap")
-        [ "$rc" = 0 ] || [ "$rc" = 1 ] || { echo "the stack list $MATRIX is unreadable, so what $project needs is unknown"; return 2; }
-      done <<<"$rows"
-    fi
-  fi
-  for cap in "${needs[@]}"; do
-    jq -e --arg h "$h" --arg c "$cap" '.harnesses[$h].capabilities // [] | any(. == $c)' "$HARNESSES" >/dev/null 2>&1 && continue
-    why=$(jq -r --arg c "$cap" '.capabilities[$c].why // empty' "$HARNESSES" 2>/dev/null)
-    echo "it lacks the $cap capability (capabilities in $HARNESSES)${why:+: $why}"
-    return 1
-  done
-}
-
-# sandbox_item_why <item json> <harness> [model] [verdict] -> why a sandboxed harness cannot run the
-# item, or nothing. Its run sees its worktree alone (no skills, queue, gh or push), so it takes a canary
-# item that names its task (`canary`, fleet-triage canary queue sets it), a row of a class model-lane
-# promoted the pair for (direct_why), or a trainee row (trainee_why): fleet-dispatch runs the canary
-# steps, the direct landing, or the trainee's review hand-off, around the run (gateway_launch).
-sandbox_item_why() {
-  local why
-  is_canary "$1" && [ -n "$(jq -r '.canary // empty' <<<"$1")" ] && return 0
-  [ -n "${3:-}" ] && direct_why "$1" "$2" "$3" "${4:-}" >/dev/null && return 0
-  why=$(trainee_why "$1" "$2") && return 0
-  echo "runs in a sandbox that sees its worktree alone, so it takes only a canary item with its task id (canary:), a class promoted for it or a trainee row, and $why"
-  return 1
-}
+# sandbox_item_why <item json> <harness> -> why a sandboxed harness cannot run the item, rc 1, or nothing: it takes a
+# canary item that names its task or a trainee row (refuse.rs sandbox_why).
+sandbox_item_why() { trainee_store sandbox-item-why --harness "$2" <<<"$1"; }
 
 # takes_plan <harness> -- it can run a plan item: a pane that waits on the human at its plan, or a
 # headless run that resumes, which posts the plan as an ask and is resumed on the answer (item_brief).
 takes_plan() { ! headless "$1" || resumes "$1"; }
 
-# resume_thread <item json> <harness> -> "<thread id> <rollout file>" when a start of the item on that
-# harness takes up its last run's thread instead of starting cold: the harness resumes, the last run was
-# on it, its rollout is on disk, and the item has no PR (fix_ci_brief owns a PR's red) and is no canary,
-# which is scored fresh. The cases it covers: a requeue at the usage limit, an answered ask, a plan's approval.
-resume_thread() {
-  resumes "$2" && [ "$(jq -r '.agent // "claude"' <<<"$1")" = "$2" ] || return 0
-  [ -z "$(jq -r '.pr // ""' <<<"$1")" ] && ! is_canary "$1" || return 0
-  item_rollout "$1"
-}
-
-# route <item json> <verdict json, or empty> -- the candidate a run start takes: ROUTE_HARNESS and
-# ROUTE_MODEL (empty for claude, which runs the verdict's model), or rc 1 with every refusal in
-# ROUTE_WHY. A pinned item's harness is its one candidate; an item with no verdict candidates runs on
-# claude. Candidates go in fit order and, within a fit, by their source's rank, lowest first (use it or
-# lose it): claude's is the rank of the account acct_room picked (its rc in the caller's ACCT_RC), every
-# other's the rank of its source in ACCT_ROWS. Claude needs an account with room. Another harness needs
-# its source's room, an item it can
-# hold (takes_plan: a headless one that cannot resume takes no plan item), on a headless one never an
-# excluded kind of work (excluded_kind: deploy, prod, secrets and the rest, pinned or not, and none at
-# all while that list is unreadable), an item of a project its `projects` allowlist names when it has
-# one (harness_project_why, pinned or not: ocfree carries public input only), an item no higher than
-# its `max_tier` unless a canary or a trainee row (harness_tier_why, pinned or not), only a canary or trainee item when
-# it runs in its own lane sandbox (sandbox_item_why; a trainee row offers the trainees first), and takes any tier:
-# a headless harness starts a tier-3 item --pr-only and a claude lander reviews and merges its PR (item_brief,
-# own_parked_pr; the human, 2026-12-21: "raise it"). It also needs every capability the item calls for in
-# the harness's `capabilities` (harness_needs_why: the lane sandbox, the red-fix gate's code_review, a stack's
-# unity_gate), pinned or not except the red-fix gate. A `metered`
-# harness (pay-per-use, GLM) is overflow: routed, it takes only a class it was promoted for or its trial
-# pick, only while no account has room, and only tier-1 work, so an unscored lane never spends on spare work.
-# It checks no machine: which machine runs the harness is route_place's, the one placement step (ar-11070).
-# ROUTE_CANDS lists every harness it allows, "<harness> <model>" a line in its order, set when it returns 0; ROUTE_HARNESS and ROUTE_MODEL are route_place's.
-# Refused, it returns 2 rather than 1 when claude was its one candidate (store claude-only), never on the trainee floor, whose candidates are its harness alone.
-route() {
-  local it="$1" verdict="$2" cands h m src tier pinned=0 overflow excl='' erc='' hl pwhy project trn why=() ok=''
-  ROUTE_WHY=''
-  project=$(jq -r '.project // ""' <<<"$it")
-  item_pinned "$it" && pinned=1
-  if [ "$pinned" = 1 ]; then cands=$(jq -c '[{harness: .agent, model: (.model // ""), fit: 0}]' <<<"$it")
-  else cands=$(jq -c '.candidates // empty | select(length > 0)' <<<"${verdict:-null}" 2>/dev/null); fi
-  [ -n "$cands" ] || cands='[{"harness": "claude", "model": "", "fit": 0}]'
-  # A trainee row (trainee_why) offers the trainees ahead of every other fit, one model per harness (store
-  # trainee-offer: the pair nearest the promotion bar's sample in the row's class, ar-10652), so a trainee
-  # takes it whenever its source has room, the Claude hold or not; a trainee past its cap or with no room
-  # falls to the verdict's own candidates. Only a harness in a lane sandbox trains (sandbox_item_why,
-  # gateway_launch), and no pair the verdict runs direct for the class or holds.
-  if [ "$pinned" = 0 ] && trainee_why "$it" >/dev/null &&
-    trn=$(dispatch_store trainee-offer --conf "$TRAINEE_CONF" --harnesses "$HARNESSES" --verdict "${verdict:-null}" --runs "$LANE_RUNS" \
-      --n "$(cksum <<<"$(jq -r .slug <<<"$it")" | cut -d' ' -f1)" <<<"$cands"); then
-    cands=$trn
-  fi
-  # A trainee-floor start (trainee_floor_start) takes the floor's harness as a trainee, nothing else.
-  if [ "${TRAINEE_PASS:-0}" = 1 ]; then
-    cands=$(jq -c --arg h "${TRAINEE_HARNESS:-}" '[.[] | select(.fit == -1 and .harness == $h)]' <<<"$cands")
-    [ "$cands" != '[]' ] || { ROUTE_WHY="the trainee floor starts ${TRAINEE_HARNESS:-a trainee} as a trainee only, and it is none for this item"; return 1; }
-  fi
-  tier=$(item_tier "$it")
-  load_kinds   # once here: harness_needs_why runs in a subshell per candidate, which inherits it (its own load_kinds is then a no-op)
-  while read -r h m; do
-    if [ "$h" = claude ]; then
-      [ "${CLAUDE_FULL:-0}" = 0 ] || { why+=("claude: the Claude pace target is full"); continue; }
-      [ "${ACCT_RC:-1}" = 0 ] && { ok+="claude "$'\n'; continue; }
-      why+=("claude: no account has room"); continue
-    fi
-    src=$(harness_source "$h") hl=0
-    headless "$h" && hl=1
-    [ "$hl" = 0 ] || [ -n "$erc" ] || { excl=$(excluded_kind "$it"); erc=$?; }   # once, and only for a headless one
-    overflow=0; [ "$pinned" = 0 ] && harness_flag "$h" metered && overflow=1
-    if [ -z "$src" ]; then why+=("$h: no source in $HARNESSES")
-    elif harness_spends_gateway "$h" && { load_gateway_down; [ -n "$GATEWAY_DOWN" ]; }; then why+=("$h: $GATEWAY_DOWN")
-    elif ! pwhy=$(harness_project_why "$HARNESSES" "$h" "$project"); then why+=("$h: $pwhy")
-    elif ! pwhy=$(harness_tier_why "$h" "$it"); then why+=("$h: $pwhy")
-    elif [ -n "$(harness_sandbox "$h")" ] && ! pwhy=$(sandbox_item_why "$it" "$h" "$m" "$verdict"); then why+=("$h: $pwhy")
-    elif [ -z "$m" ]; then why+=("$h: the item names no model: for it")
-    elif ! takes_plan "$h" && [ "$(jq -r .mode <<<"$it")" = plan ]; then why+=("$h: runs headless and cannot resume, and this is a plan item")
-    elif [ "$hl" = 1 ] && [ "$erc" = 0 ]; then why+=("$h: runs headless, and this is $excl work (excluded in $MATRIX)")
-    elif [ "$hl" = 1 ] && [ "$erc" = 2 ]; then why+=("$h: runs headless, and the exclusion list $MATRIX is unreadable or has a bad match")
-    elif ! pwhy=$(harness_needs_why "$h" "$it" "$tier" "$pinned"); then why+=("$h: $pwhy")
-    elif [ "$overflow" = 1 ] && ! jq -e --arg c "$h:$m" '.trial == $c or any(.promoted[]?, .direct[]?; . == $c)' <<<"${verdict:-null}" >/dev/null 2>&1; then
-      why+=("$h: pay-per-use, so it takes only a class it was promoted for or its trial pick")
-    elif [ "$overflow" = 1 ] && [ "${ACCT_RC:-1}" = 0 ]; then why+=("$h: pay-per-use, and an account has room")
-    elif [ "$overflow" = 1 ] && [ "$tier" -gt 1 ]; then why+=("$h: pay-per-use takes tier-1 work only, and this is tier $tier")
-    elif pwhy=$(source_held_why "$h" "$m" "$src"); then why+=("$h: $pwhy")
-    else ok+="$h $m"$'\n'
-    fi
-  done < <(jq -r --slurpfile c <(printf '%s\n' "$cands") --arg d "${ACCT_DIR:-}" --slurpfile map "$HARNESSES" '. as $r | ($map[0].harnesses // {}) as $hs
-      | $c[0] | map(.rank = (if .harness == "claude" then ([$r.accounts[]? | select(.dir == $d) | .rank] | first)
-          else ($hs[.harness].source // "") as $s | ([$r.sources[]? | select(.name == $s) | .rank] | first) end // 1e9))
-      | sort_by(.fit, .rank)[] | "\(.harness) \(.model)"' <<<"$ACCT_ROWS" 2>/dev/null ||
-    # No readable map: claude is the one harness a start could launch.
-    jq -r '.[] | select(.harness == "claude") | "claude "' <<<"$cands")
-  ROUTE_WHY=$(printf '%s; ' "${why[@]}"); ROUTE_WHY=${ROUTE_WHY%; }
-  [ -z "$ok" ] || { ROUTE_CANDS=$ok; return 0; }
-  [ "${TRAINEE_PASS:-0}" = 0 ] && dispatch_store claude-only <<<"$cands" && return 2; return 1   # mechanism: the trainee floor's own mark
-}
+# resume_thread <item json> <harness> -> "<thread id> <rollout file>" when a start of the item on that harness takes up
+# its last run's thread instead of starting cold, or nothing (refuse.rs resume_thread).
+resume_thread() { env_store resume-thread "$2" <<<"$1"; }

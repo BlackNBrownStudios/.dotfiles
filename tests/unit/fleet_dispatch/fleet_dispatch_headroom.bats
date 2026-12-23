@@ -228,14 +228,6 @@ load 'main'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
   assert_equal "$(jq -r .agent_cores <<<"$output")" 12
   assert_output --partial 'razer-laptop: load 9.0 on 12 agent cores is over the'
-  # room_share takes the same booking out: 2 + 4 of 11.2 leaves 46.
-  export MAX_LOAD=0.7
-  run room_share 100 2 16 4
-  assert_output 46
-  run dispatch_store cpuset-count 0-5,8-13
-  assert_output 12
-  run dispatch_store cpuset-count 'x'
-  assert_output ''
 }
 
 @test "headroom counts sessions started in the last few minutes against the load room, though the load has not moved" {

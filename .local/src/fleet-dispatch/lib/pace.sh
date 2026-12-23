@@ -30,18 +30,9 @@ units_on() { dispatch_store units-on --host "$1"; }
 live_units() { live_runs | units_on ''; }
 
 # holder_room -> this machine's row's room, "<slots> <young> <share %> <sessions> <why>" as HOST_ROOM holds a worker's: the
-# light sessions its own memory holds now (mem_room over its cmd_mem, less what its own k3s pods book but do not use).
-# While it holds the fleet lease, cmd_mem keeps room for agent-web and the fleet singletons to double: razer-laptop held
-# the lease with 15 session units on 30 GB and no swap, and agent-web was OOM-killed 20 times in a day (2026-12-07,
-# ar-7433). Measured, so a session waiting on the human, a hand start and a freed one hold what they hold, which a count of
-# units (DISPATCH_HOLDER_MAX_LIVE, ar-7433 P6) had to guess.
-holder_room() {
-  local bk mem k y sh why
-  read -r _ bk <<<"$(host_booking "$FLEET_HOST")"
-  mem=$(cmd_mem)
-  read -r k y sh why <<<"$(mem_room "$mem" "$bk")"
-  echo "$k $y $sh $(grep -c '^s ' <<<"$mem" || true) $why"
-}
+# light sessions its own memory holds now, less what its own k3s pods book but do not use and, while it holds the fleet
+# lease, room for the singletons to double (place.rs own_room).
+holder_room() { place_store holder-room; }
 
 # fill_own_row [<holder room>] -- fill this machine's row's room in the table (HOST_ROOM), from holder_room unless the caller
 # read it. Its one writer.
@@ -324,103 +315,19 @@ floor_gate() {
 # cluster_words -> why cluster work waits (`fleet-shepherd infra`): nothing while the k3s cluster reads green.
 cluster_words() { fleet-shepherd infra 2>/dev/null; }
 
-# bot_grants [dir...] -> one "<dir>|<host/owner/repo> <permission>|<why unread>" line a checkout: the grant the forge bot
-# DISPATCH_FORGE_BOT (fleet-worker, whose token every fleet worker pushes and merges with) holds on the Forgejo repo the
-# checkout at <dir> lands on (GET collaborators/<bot>/permission: none, read, write, admin or owner). The repo is the
-# checkout's (so_forgejo_repo) or, with no checkout here, the map's forgejo slug of the repo named for <dir> in .paths
-# when it has no github slug. The grant is empty for a repo that lands on GitHub or that no forge names, and for a read
-# that failed, whose reason is the third field: no grant holds such an item (fail open: an unread grant is one more
-# failed push, as before this check). One try of DISPATCH_GRANT_READ_S seconds a repo, never so_forgejo_get's proxy
-# retries; once the forge did not answer, or no token was found, the later dirs are skipped, so a forge that is down
-# costs a probe one timeout. With no dir, every .paths checkout of the project map: probe_hosts reads them all once a
-# probe, beside its ssh (bot_grants_keep).
-bot_grants() {
-  local dir repo rc slug perm out why down='' SO_FORGEJO_GATE_TRIES=1
-  local -a dirs=("$@")
-  [ $# -gt 0 ] || mapfile -t dirs < <(jq -r '.paths // {} | keys[]' "$(project_map_file)" 2>/dev/null)
-  for dir in "${dirs[@]}"; do
-    repo='' rc=0 perm='' why=''
-    if [ -d "$dir" ]; then repo=$(so_forgejo_repo "$dir") || rc=$?; fi
-    if [ "$rc" = 1 ]; then repo=''   # it lands on GitHub, which the bot's grant does not touch
-    elif [ -z "$repo" ]; then
-      slug=$(jq -r --arg d "$dir" '(.paths[$d] // "") as $n | (.trackers[$n] // {}) | select(type == "object" and (.github // "") == "") | .forgejo // empty' "$(project_map_file)" 2>/dev/null)
-      [ -z "$slug" ] || repo=$(so_map_forgejo "$slug") || repo=''
-    fi
-    if [ -z "$repo" ]; then :
-    elif [ -n "$down" ]; then why="$repo: skipped, $down"
-    else
-      rc=0; so_forgejo_auth "$repo" 2>/dev/null || rc=$?
-      if [ "$rc" != 0 ]; then
-        why="$repo: ${SO_FORGEJO_ERR:-no forge token}"; [ "$rc" = 2 ] || down=$why
-      elif out=$(so_forgejo_get "$repo" "collaborators/$DISPATCH_FORGE_BOT/permission" --max-time "$DISPATCH_GRANT_READ_S" 2>/dev/null); then
-        perm=$(jq -r '.permission // empty' <<<"$out" 2>/dev/null) || perm=''
-        [ -n "$perm" ] || why="$repo: no permission in the forge's answer"
-      elif jq -e '.message' <<<"$out" >/dev/null 2>&1; then why="$repo: the forge refused the read: $(jq -r .message <<<"$out" | tr '|\n' '  ')"
-      else why="$repo: the forge did not answer in ${DISPATCH_GRANT_READ_S}s"; down=$why
-      fi
-    fi
-    printf '%s|%s|%s\n' "$dir" "${perm:+$repo $perm}" "$why"
-  done
-}
-
-# bot_grants_keep <pid> <file> -- waits for probe_hosts' bot_grants run <pid>, keeps its <file> as DISPATCH_GRANT_CACHE
-# (this machine's, read by bot_read_item until the next read and by a hand start here) and logs the repos whose grant
-# it could not read, once a read: those hold no item.
-bot_grants_keep() {
-  local unread
-  [ -n "$1" ] || return 0
-  wait "$1" || :
-  unread=$(cut -d'|' -f3 "$2" | sed '/^$/d' | paste -sd ';' | sed 's/;/; /g')
-  [ -z "$unread" ] || logline "probe: the forge bot's grant is unread on: $unread (no worker is kept from those repos this pass)"
-  mkdir -p "$(dirname "$DISPATCH_GRANT_CACHE")" && cp "$2" "$DISPATCH_GRANT_CACHE.$$" && mv -f "$DISPATCH_GRANT_CACHE.$$" "$DISPATCH_GRANT_CACHE"
-}
-
-# bot_read_item <item json> -> "<repo> <permission>" and rc 0 when the item's repo grants the forge bot less than write
-# (read or none): a fleet worker's push and merge there are refused (ar-8450 on hp-victus in asset-library, 2026-12-09,
-# ar-8912), so only the tools lease holder, whose forge token is the human's, starts it. It reads the last probe's
-# grants (DISPATCH_GRANT_CACHE), where a checkout that probe did not read holds nothing; with no probe ever kept on this
-# machine it reads its one repo live.
-bot_read_item() {
-  local dir g
-  dir=$(project_repo_path "$(jq -r .project <<<"$1")"); [ -n "$dir" ] || return 1
-  if [ -f "$DISPATCH_GRANT_CACHE" ]; then
-    g=$(awk -F'|' -v d="$dir" '$1 == d { print $2; exit }' "$DISPATCH_GRANT_CACHE")
-  else g=$(bot_grants "$dir" | cut -d'|' -f2)
-  fi
-  case ${g##* } in none|read) echo "$g" ;; *) return 1 ;; esac
-}
-
 # The lease each item's start needs (fleet src/dispatch/lease.rs): the fleet lease holder for a needs:lease item, the
 # tools lease holder for one that needs the cluster login, ssh-es to a fleet-client-only host (no fleet worker is one:
-# hc-2068 got Permission denied on hp-victus, ar-10773) or lands on a repo the forge bot cannot push to (bot_read_item).
-# lease_causes <item json> -> the first three that tie it, a line each; rc 1 with none.
-lease_causes() {
-  dispatch_store lease-causes --projects "$DISPATCH_CLUSTER_PROJECTS" --words "${DISPATCH_CLUSTER_WORDS:-}" \
-    --ssh-words "${DISPATCH_FLEET_SSH_WORDS:-}" <<<"$1"
-}
-lease_item() { lease_causes "$1" >/dev/null || bot_read_item "$1" >/dev/null; }   # <item json>
-lease_host() { dispatch_store lease-host <<<"$1"; }   # <item json> -> the holder it needs, nothing for here; rc 1 unknown
+# hc-2068 got Permission denied on hp-victus, ar-10773) or lands on a repo the forge bot cannot push to (grants.rs).
+# lease_causes <item json> -> the causes that tie it, a line each; rc 1 with none.
+lease_causes() { env_store lease-causes <<<"$1"; }
+lease_item() { lease_causes "$1" >/dev/null; }   # <item json>
+lease_host() { env_store lease-host <<<"$1"; }   # <item json> -> the holder it needs, nothing for here; rc 1 unknown
 # lease_why <item json> <host, empty for here> -> why that machine cannot start the item, or nothing when it can.
-lease_why() {
-  local grant=''   # the forge is asked only when no lease word already ties the item to the tools holder
-  case $(lease_causes "$1") in *"cluster login"*|*"fleet ssh"*) ;; *) grant=$(bot_read_item "$1") ;; esac
-  held_on dispatch_store lease-why --host "${2:-}" --projects "$DISPATCH_CLUSTER_PROJECTS" --words "${DISPATCH_CLUSTER_WORDS:-}" \
-    --ssh-words "${DISPATCH_FLEET_SSH_WORDS:-}" --bot "$DISPATCH_FORGE_BOT" --grant "$grant" <<<"$1"
-}
+lease_why() { held_on env_store lease-why --host "${2:-}" <<<"$1"; }
 
-# workflow_scope_why <item json> <host, empty for here> -> why that machine cannot start this item, or nothing
-# when it can (it has no needs:workflow-scope tag, or its gh token holds the scope: here the store op workflow-scope-held (dispatch/worker.rs), a worker
-# `ghwf` in its kit).
-workflow_scope_why() {
-  local kit
-  dispatch_store item-tag needs:workflow-scope <<<"$1" || return 0
-  if [ -z "${2:-}" ]; then dispatch_store workflow-scope-held && return 0
-  else
-    if [ -n "${HOST_KIT[$2]+set}" ]; then kit=${HOST_KIT[$2]}; else kit=$(fleet_host_run "$2" fleet-dispatch kit 2>/dev/null) || kit=''; fi
-    host_has "$kit" ghwf && return 0
-  fi
-  echo "its work may change .github/workflows (needs:workflow-scope), which only a host whose gh token holds the workflow scope can push to, and ${2:-this machine} has none"
-}
+# workflow_scope_why <item json> <host, empty for here> -> why that machine cannot push the item's workflow change, or
+# nothing (route.rs scope_why).
+workflow_scope_why() { PLACE_ITEM=$1 held_on place_store workflow-scope-why --host "${2:-}"; }
 
 # load_gateway_down -- GATEWAY_DOWN, read once a pass (cmd_run clears GATEWAY_READ): why the gateway cannot serve a
 # run while the cluster is red or unreadable, else nothing (fleet src/dispatch/marks.rs). A start that spends the
