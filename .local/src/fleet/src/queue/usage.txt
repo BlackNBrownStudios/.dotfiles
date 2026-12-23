@@ -127,6 +127,8 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       set title= retitles an item, a done one too, on one line as add --title writes it
       set writes the slug's active item, else its newest finished one; --file names one finished item of the slug by its file
       (list --json's .file), so an older run of a reused slug takes its own fields (an end_reason written after a later run)
+      a session or script does not set pr= or open_pr= so as to take off a live item a PR still open that no other live item lists,
+      nor merged= with no pr:, or while the forge reads a pr: ref open (ar-11262)
       --why and --ask are drop's: with --status cancelled they record and guard as drop does. --why also goes with --status failed (close-stamp)
       and with a move to queued, one line, as the reason in its item-moved event (fleet-dispatch queue_on_ask's "on ask <id>"),
       and with --status ok, one line: a close that stamps no-pr records it as close_why: and in the item-moved event, and a session or script

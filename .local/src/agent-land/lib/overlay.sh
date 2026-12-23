@@ -13,8 +13,10 @@ OVERLAY_SUITE_TIMEOUT="${AGENT_LAND_OVERLAY_SUITE_TIMEOUT:-300}" # mechanism: a 
 # A guard on one fetch from the private forge, so an unreachable host falls back to the cached main (overlay_main) at
 # once instead of waiting out a dead connection. measured: about 1.1s a fetch of private main (6 runs, 2026-12-16).
 OVERLAY_FETCH_TIMEOUT="${AGENT_LAND_OVERLAY_FETCH_TIMEOUT:-30}" # mechanism: a guard on a hung fetch
-# One deadline on an agent-core build, its wait for the host's build slot included, so a hung or held slot never holds the
-# landing past minutes. measured: a cold dev build took 22s, a no-op one 0s (workstation at load 4, 2026-12-19).
+# A guard on one agent-core build, counted from when it holds the host's build slot. The wait for the slot has no limit: it
+# ends when the holder exits, and a limit on it failed a passed PR behind another session's 27 minute job (ar-11171). The
+# wait for room in the user slice ends after BUILD_ROOM_SECS, and the landing is then refused, to be re-run (ar-11029).
+# measured: a cold dev build took 22s, a no-op one 0s (workstation at load 4, 2026-12-19).
 OVERLAY_BUILD_TIMEOUT="${AGENT_LAND_OVERLAY_BUILD_TIMEOUT:-600}" # mechanism: a guard on a hung build, about 27x the cold build
 
 # overlay_gate: the private queue doc job runs this repo's main against private main, so a public PR that
@@ -29,15 +31,17 @@ OVERLAY_BUILD_TIMEOUT="${AGENT_LAND_OVERLAY_BUILD_TIMEOUT:-600}" # mechanism: a 
 # A gate that cannot run (no private checkout, no cached main, a clone or private PR fetch that failed) refuses
 # (die, nothing recorded) and never passes unchecked; the refusal says to re-run, or to land from a machine with the private checkout.
 overlay_gate() {
-  local me=${pr_ref%#*} new ppr ov_main ov_ppr mb private_red
+  local me=${pr_ref%#*} new ppr ov_main ov_ppr mb rev
   [ "${me,,}" = "${OVERLAY_REPO,,}" ] || return 0
   ov_suites=$(git show "$head:$OVERLAY_WORKFLOW" 2>/dev/null | grep -oE 'public/tests/[A-Za-z0-9_/.-]+\.bats' | sed 's#^public/##' | sort -u) || true
   [ -n "$ov_suites" ] || die "overlay: $OVERLAY_WORKFLOW at ${head:0:8} names no public/tests/*.bats suite to run against private main"
   [ -d "$OVERLAY_PRIVATE" ] && [ "$(git -C "$OVERLAY_PRIVATE" rev-parse --show-toplevel 2>/dev/null)" = "$(realpath -q "$OVERLAY_PRIVATE")" ] ||
     die "overlay: no private checkout at $OVERLAY_PRIVATE, so #$pr cannot be checked against private main; land it from a machine that has one"
-  overlay_main
   mb=$(git merge-base HEAD "$remote/$base" 2>&1) || fail overlay "the merge base of HEAD and $remote/$base: $(lastline "$mb")"
   overlay_setup
+  # Both builds, and any wait for the build slot, come before private main is read, so a row that lands meanwhile counts.
+  for rev in "$mb" "$head"; do overlay_core "$rev"; done
+  overlay_main
   overlay_new "$mb" "$ov_main" "$head" "$ov_main"
   new=$ov_new
   if [ -z "$new" ]; then
@@ -53,8 +57,7 @@ overlay_gate() {
   # gate: al-overlay-gate
   [ -z "$ov_new" ] || { overlay_done; die "overlay: #$pr is red against private main ${ov_main:0:8} and still red with $ppr applied: $(overlay_list "$ov_new"); fix $ppr or this head so the two pass together, then re-run"; }
   overlay_new "$mb" "$ov_main" "$mb" "$ov_ppr"
-  private_red=$ov_new
-  if [ -n "$private_red" ]; then
+  if [ -n "$ov_new" ]; then
     echo "overlay: #$pr and $ppr each need the other (a fact checked both ways), so private main is red from this merge until $ppr lands: land it next (agent-land ${ppr##*#} --repo ${ppr%#*} --item $item), once its queue doc check has run again against the new public main (dotfiles-land: sync the mirror, push a new head)"
     overlay_done
     return 0
@@ -131,11 +134,10 @@ overlay_new() {
 overlay_reds() {
   local key="$1 $2" s tap out
   [ -z "${ov_memo[$key]+x}" ] || return 0
-  out=$(git -C "$ov_dir/pub" checkout -qf --detach "$1" 2>&1 && git -C "$ov_dir/pub" clean -qfd -e tests/vendor 2>&1 &&
-    git -C "$ov_dir/priv" checkout -qf --detach "$2" 2>&1 && git -C "$ov_dir/priv" clean -qfd 2>&1) ||
-    fail overlay "checking out ${1:0:8} and private ${2:0:8}: $(lastline "$out")"
-  [ -e "$ov_dir/pub/tests/vendor" ] || ln -s "$ov_vendor" "$ov_dir/pub/tests/vendor"
   overlay_core "$1"
+  out=$(git -C "$ov_dir/priv" checkout -qf --detach "$2" 2>&1 && git -C "$ov_dir/priv" clean -qfd 2>&1) ||
+    fail overlay "checking out private ${2:0:8}: $(lastline "$out")"
+  [ -e "$ov_dir/pub/tests/vendor" ] || ln -s "$ov_vendor" "$ov_dir/pub/tests/vendor"
   ov_memo[$key]=$(for s in $ov_suites; do
     [ -f "$ov_dir/pub/$s" ] || { echo "$s: missing"; continue; }
     tap=$(cd "$ov_dir/pub" && QUEUE_DOC_PRIVATE_REPO="$ov_dir/priv" SETTINGS_PRIVATE_REPO="$ov_dir/priv" DOTFILES_PRIVATE="$ov_dir/priv" \
@@ -145,7 +147,7 @@ overlay_reds() {
   done | sort -u)
 }
 
-# overlay_core REV: the public clone, checked out at REV, gets REV's agent-core where its .local/bin/agent-core link
+# overlay_core REV: the public clone is checked out at REV and gets REV's agent-core where its .local/bin/agent-core link
 # points, built in the dev profile as queue-doc.yml builds it. Why: the tests' sandbox runs that link (P170, P187), the clone
 # has no build, and every `agent-core settings` call there exited 127, so settings_registry.bats read red on both sides (ar-10754).
 # The build runs in the host's one build slot and scope (build-scope.sh) into $ov_dir/target, which goes with the clones,
@@ -156,17 +158,20 @@ overlay_reds() {
 # deps (../agent-core) sat outside its workspace before the one workspace (ar-10965; into is where the REV's own agent-core link points), so cargo hashes their absolute path and no landing reused another's
 # build; each left about 1G nothing removed, 80G on hp-victus and 206G on razer-laptop in two days (ar-10933).
 overlay_core() {
-  local crate="$ov_dir/pub/.local/src/fleet" kept="$ov_dir/core.$1" out start left into
+  local crate="$ov_dir/pub/.local/src/fleet" kept="$ov_dir/core.$1" out rc=0 into
+  out=$(git -C "$ov_dir/pub" checkout -qf --detach "$1" 2>&1 && git -C "$ov_dir/pub" clean -qfd -e tests/vendor 2>&1) ||
+    fail overlay "checking out ${1:0:8}: $(lastline "$out")"
+  # Read after the checkout: the link is REV's own, and a REV from before the one workspace points elsewhere.
   into="$ov_dir/pub/.local/bin/$(readlink "$ov_dir/pub/.local/bin/agent-core" 2>/dev/null || echo ../src/target/release/agent-core)" && rm -f "$into"
   [ -f "$crate/Cargo.toml" ] || return 0
   if [ ! -x "$kept" ]; then
-    build_argv '' cargo build --profile dev --locked --quiet --manifest-path "$crate/Cargo.toml" --bin agent-core
-    out=$( (start=$SECONDS
-      build_slot "$OVERLAY_BUILD_TIMEOUT" || { echo "no build slot within ${OVERLAY_BUILD_TIMEOUT}s"; exit 75; }
-      left=$((OVERLAY_BUILD_TIMEOUT - SECONDS + start)) # never 0, which `timeout` reads as no limit
-      CARGO_TARGET_DIR="$ov_dir/target" timeout "$((left > 0 ? left : 1))" "${BUILD_ARGV[@]}" 7>&- &&
-        cp "$ov_dir/target/debug/agent-core" "$kept.new" && mv -f "$kept.new" "$kept") 2>&1) ||
-      fail overlay "building agent-core at ${1:0:8}: $(lastline "${out:-exit $?}")"
+    # cargo's stderr is kept for fail; build_run's own is the landing's, so its waiting line shows while it waits.
+    out=$(CARGO_TARGET_DIR="$ov_dir/target" build_run '' "$OVERLAY_BUILD_TIMEOUT" sh -c 'exec "$@" 2>&1' sh \
+      cargo build --profile dev --locked --quiet --manifest-path "$crate/Cargo.toml" --bin agent-core &&
+      cp "$ov_dir/target/debug/agent-core" "$kept.new" 2>&1 && mv -f "$kept.new" "$kept" 2>&1) || rc=$?
+    [[ $rc != 7[56] ]] || { overlay_done; die "overlay: $(build_slot_why "$rc") past ${BUILD_ROOM_SECS}s, so agent-core at ${1:0:8} was not built, nothing touched; re-run"; }
+    [ "$rc" -ne 124 ] || out="timed out after ${OVERLAY_BUILD_TIMEOUT}s"
+    [ "$rc" -eq 0 ] || fail overlay "building agent-core at ${1:0:8}: $(lastline "${out:-exit $rc}")"
   fi
   out=$(mkdir -p "${into%/*}" 2>&1 && cp "$kept" "$into" 2>&1) ||
     fail overlay "copying agent-core into the clone at ${1:0:8}: $(lastline "$out")"

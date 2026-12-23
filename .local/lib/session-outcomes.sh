@@ -85,22 +85,3 @@ so_lesson_seen() {
 # `rework` prints its counts over.
 SO_REWORK_DAYS=7
 : "${SO_REWORK_VERIFY_DAYS:=30}"
-
-# so_newest - stdin: outcome rows. stdout: the newest observation of each session, one JSON line
-# each: the one ranking every so_latest reader shares. It streams and keeps one row per session, so
-# its memory follows the sessions, not the store: a slurp of the whole store was the largest process
-# in the morning briefing that systemd-oomd killed (ar-9309). On a tie the later row wins, and the
-# sessions come out in session_id order, as the slurp's max_by and group_by gave them.
-so_newest() {
-  jq -cn 'reduce inputs as $r ({}; ($r.session_id | tojson) as $k
-            | if .[$k] == null or [$r.observed, $r.updated] >= [.[$k].observed, .[$k].updated]
-              then .[$k] = $r else . end)
-          | [.[]] | sort_by(.session_id) | .[]'
-}
-
-# so_latest OUT_DIR - the newest observation of every session, one JSON line each. Prints nothing
-# (and succeeds) when no outcome has been written yet.
-so_latest() {
-  compgen -G "$1/*/*.jsonl" >/dev/null || return 0
-  cat "$1"/*/*.jsonl | so_newest
-}

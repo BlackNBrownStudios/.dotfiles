@@ -9,7 +9,7 @@ use super::gate;
 use super::hold;
 use super::plan;
 use super::planfile;
-use super::planrun::{Run, R};
+use super::planrun::{By, Run, R};
 use super::planscan;
 use super::store;
 use super::story;
@@ -233,7 +233,7 @@ impl Run<'_> {
                 .collect();
             for d in was.split_whitespace() {
                 if word_in(phases, d)
-                    || self.landed.get(d).is_some_and(|s| !s.is_empty())
+                    || self.landed.contains_key(d)
                     || ticked.iter().any(|t| t == d)
                     || self.rowph.iter().any(|(r, ph)| r != id && word_in(ph, d))
                 {
@@ -310,11 +310,13 @@ impl Run<'_> {
             &planf,
             &add::env("AGENT_QUEUE_ITEM").unwrap_or_default(),
         )?;
-        self.scan_board()?;
+        let pepic = planfile::epic(self.n, &planf).unwrap_or_default();
+        self.scan_board(&pepic)?;
         if !self.a.repeat {
             for (n, slug) in planscan::plan_landed(&self.s.dir, &planf) {
-                self.landed.entry(n.to_string()).or_insert(slug);
+                self.landed.entry(n.to_string()).or_insert(By::Item(slug));
             }
+            self.landed_rows(&pepic);
         }
         self.place_moved()?;
         for p in self.picked.clone() {
@@ -344,17 +346,27 @@ impl Run<'_> {
         Ok(())
     }
 
+    /// The phases a done board row landed. One an open or started row holds, or a queued one whose words moved
+    /// onto it, is left to that row or item, since it was filed again on purpose (--repeat).
+    fn landed_rows(&mut self, pepic: &str) {
+        let Some(b) = &self.board else { return };
+        for (n, id) in planscan::rows_landed(b, &self.planf, pepic, &self.list) {
+            if !self.rowph.values().any(|ph| word_in(ph, &n)) && !self.moved_onto(&n) {
+                self.landed.entry(n).or_insert(By::Row(id));
+            }
+        }
+    }
+
     /// The board rows that stand for this plan's phases, sorted into open (`rowof`) and started
     /// (`rowup`); one whose phase the plan lost is in neither (`lost_row`).
-    fn scan_board(&mut self) -> R<()> {
+    fn scan_board(&mut self, pepic: &str) -> R<()> {
         let planf = self.planf.clone();
-        self.board = story::board_waiting(self.n);
-        let pepic = planfile::epic(self.n, &planf).unwrap_or_default();
+        self.board = story::board_of_plans(self.n);
         let mut plain: Vec<String> = Vec::new();
         let found = self
             .board
             .as_ref()
-            .map(|b| planscan::phase_rows(b, &planf, &pepic))
+            .map(|b| planscan::phase_rows(b, &planf, pepic))
             .unwrap_or_default();
         for r in found {
             if r.id.is_empty() || self.lost_row(&r)? {
@@ -585,11 +597,7 @@ impl Run<'_> {
 /// with it, so a narrowed row's goal names its phases now; a goal or check written by hand stays,
 /// and then the brief's line of that key is left out.
 fn narrowed(d: &Value, p: &str, brief: &str) -> Option<String> {
-    let lines: Vec<String> = match d {
-        Value::Arr(v) => v.iter().map(|l| l.text()).collect(),
-        Value::Null => Vec::new(),
-        o => vec![o.text()],
-    };
+    let lines = planscan::detail_lines(d);
     let hand = |k: &str| {
         lines
             .iter()

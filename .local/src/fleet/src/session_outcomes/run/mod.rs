@@ -9,6 +9,7 @@
 //! run's one line, never a stall. A session whose PRs or transcript could not be read whole gets no
 //! line, so the next run finds it due again and never records a lasting UNKNOWN.
 
+mod agents;
 mod credit;
 mod lines;
 mod rework;
@@ -81,7 +82,8 @@ fn run(env: &Env, all: bool) -> Result<i32, String> {
     append(env, &lines)?;
 
     let n = &inputs.notes;
-    let hosts = measured.bench.iter().chain(&unread).chain(&n.host);
+    let hosts = measured.bench.iter().chain(&measured.agents);
+    let hosts = hosts.chain(&unread).chain(&n.host);
     let forge = queue_note.iter().chain(&n.forge).chain(&measured.rework);
     let rest = measured.credit.iter().chain(&n.cloud).chain(&n.list);
     let notes = clauses(hosts.chain(forge).chain(rest));
@@ -112,9 +114,10 @@ fn join_queue(env: &Env, due: &mut [Value]) -> Result<Option<String>, String> {
     Ok(note)
 }
 
-/// What the bench, the rework blame and the credit could not read.
+/// What the bench, the call ledger, the rework blame and the credit could not read.
 struct Measured {
     bench: Option<String>,
+    agents: Option<String>,
     rework: Vec<String>,
     credit: Option<String>,
 }
@@ -127,7 +130,8 @@ fn observe(env: &Env, inputs: &mut Inputs) -> Result<(Vec<Value>, Measured), Str
     let mut facts = Facts::new(env.now, index, inputs.prs.gone.clone(), rework, credit);
     let (bench, bench_note) = credit::bench(&inputs.due);
     facts.bench = bench;
-    facts.agents = credit::agents();
+    let (agents, agents_note) = agents::read(&inputs.due);
+    facts.agents = agents;
     let (lines, held) = hold(lines(&facts, inputs)?, inputs);
     if !inputs.held_repos.is_empty() {
         let note = format!("{held} session(s) held for the next run");
@@ -135,6 +139,7 @@ fn observe(env: &Env, inputs: &mut Inputs) -> Result<(Vec<Value>, Measured), Str
     }
     let measured = Measured {
         bench: bench_note,
+        agents: agents_note,
         rework: rework_notes,
         credit: credit_note,
     };

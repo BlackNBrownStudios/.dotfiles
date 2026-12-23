@@ -2,17 +2,6 @@
 # fleet-dispatch lib/core.sh: The shared vocabulary every other concern uses: the conf load, say and logline, repo and item lookups, the harness and canary predicates, runnable and next_items, the lease guard and the main verb dispatch (item-tier).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# scratch_run <dir> <fn> -- run <fn> (it sees the caller's locals), then remove the scratch <dir> however it ended, with <fn>'s
-# status. Not a RETURN trap: a traced test run (tests/run-bats.sh FN_TRACE) owns that trap, and under its functrace one
-# would fire on every nested return (tests/lint.sh rule 8). The `||` turns set -e off inside <fn>; fleet-dispatch runs
-# without it (set -uo pipefail), so <fn> runs as it did under the trap.
-scratch_run() {
-  local _scratch_rc=0
-  "$2" || _scratch_rc=$?
-  rm -rf "$1"
-  return "$_scratch_rc"
-}
-
 # dispatch_conf_load -- set each DISPATCH_* the environment does not from its live dispatch.* setting, else the
 # conf line (dispatch_conf_pairs), then exit 78 (EX_CONFIG) when any of DISPATCH_CONF_KEYS is still unset or an
 # override row is malformed
@@ -103,14 +92,6 @@ stage_of() {
 # dispatch), and no stage is a question for the human, so it gets no session.
 dispatchable() { lab_stage_at_least "$1" dev; }
 
-# stage_scope <stage> -> rc 0 when the project dispatches, printing 1 for a stage below dev (a draft), which takes only its stage
-# rollup row and the rows under it (draft_scope, fleet/src/dispatch/board.rs) and nothing for the rest. The stage gate refuses a move up while that row's gaps
-# stand, so a draft that dispatched nothing could never reach dev (ar-7190). No stage is not on the ladder: still the human's.
-stage_scope() {
-  dispatchable "$1" && return 0
-  lab_stage_at_least "$1" "${LAB_STAGES%% *}" && echo 1
-}
-
 # off_project <project> -> why the project dispatches nothing whatever its stage, nothing when it may:
 # it is on DISPATCH_OFF_PROJECTS. The board walk and take_epic read it, as covered reads the same list (covered.rs).
 off_project() {
@@ -180,14 +161,13 @@ promote_event() { chain_event promote "$@" --by fleet-dispatch; }
 # (merged -> done), which the registry folds into the land stage.
 settle_event() { chain_event land settled "$@" --by fleet-dispatch; }
 
-# skip_event <project> <text> --id <row> | --item <slug> <gate id> [judge_call] -> the row or item waits on <gate id>,
-# one `skipped` event with the why "gate=<id>[ judge_call=<hex>]". Its callers write it on a change of gate only:
-# row_skips for rows, item_skip for items. An id not in DISPATCH_GATES, the closed list, is said and writes nothing.
+# skip_event <project> <text> --item <slug> <gate id> -> the item waits on <gate id>, one `skipped` event with the why
+# "gate=<id>", written on a change of gate only (item_skip; a row's are rowstate.rs's). An id not in DISPATCH_GATES, the closed list, is said and writes nothing.
 skip_event() {
-  local gate=$5 call=${6:-}
+  local gate=$5
   awk -F'\t' -v g="$gate" '!/^#/ && $1 == g { f = 1 } END { exit !f }' "$DISPATCH_GATES" 2>/dev/null ||
     { say "skipped: gate $gate is not in $DISPATCH_GATES, no event for $4"; return 1; }
-  dispatch_event skipped "$1" "$2" "$3" "$4" --why "gate=$gate${call:+ judge_call=$call}"
+  dispatch_event skipped "$1" "$2" "$3" "$4" --why "gate=$gate"
 }
 
 # item_skip <item json> <gate id> [text] [cause] -- the queued item waits on <gate id>: recorded in PASS_HELD with <cause>
@@ -404,7 +384,7 @@ is_red() { [[ " $(jq -r '.tags // ""' <<<"$1") " == *" red "* ]]; }
 item_tier() { local t; t=$(dispatch_store item-tier --cleanup "$DISPATCH_CLEANUP_PROJECTS" <<<"$1") && [ -n "$t" ] || { warn "item-tier: store item-tier failed, so the item counts as tier 3"; echo 3; return 1; }; echo "$t"; }
 
 # rows <profile> <project> <lane> [all] -> "<key>\t<raw line>" for each OPEN row on the open version, or with
-# `all` on every release (notes' fifth column, the version, cut). The key is the row's id, which outlives an
+# `all` on every release and in `## Waiting` (notes' fifth column, the version, cut). The key is the row's id, which outlives an
 # edit to its text; a row with no id yet goes by its text until promote starts it, which stamps one.
 rows() {
   local flag=() all=()
@@ -416,20 +396,11 @@ rows() {
 
 # row_line <profile> <project> <lane> <key> -> that row's raw line, nothing when it is not on the
 # board. awk reads the board whole: stopping early, a large board dies of SIGPIPE and pipefail reads
-# the 141 as "not there". It reads every release, as fleet-triage's
-# board_key_rows does: a row is found by its key wherever it is aimed. Read on the open release alone,
+# the 141 as "not there". It reads every release and `## Waiting`, as fleet-triage's
+# board_key_rows does: a row is found by its key wherever it is, so a gated row's own gates answer a start by id (ar-10764). Read on the open release alone,
 # triage found a watch red's row aimed at v0.3.1 and promote refused it as "not on the board as given"
 # every pass, so store-sync-fresh sat 7h paged with no item (2026-12-01, ar-7282).
 row_line() { rows "$1" "$2" "$3" all | K="$4" awk -F'\t' '$1 == ENVIRON["K"] && !n++ { print substr($0, length($1) + 2) }'; }
-
-# start_line <profile> <project> <lane> <key> -> row_line, else the raw line of the open row with that id in the
-# sheet's `## Waiting`, which `ptask list` leaves out. A promote or start by id asks here, so the row's gates answer:
-# one still pending refuses by its name, and a clear one is not "not on the board" until the next pass moves the row
-# to Tasks (release-waiting; ar-10666 on 2026-12-20, ar-10764). `ptask start` moves it there itself.
-start_line() {
-  row_line "$@" | grep . || notes board --json --id "$4" 2>/dev/null |
-    feed_row "$2" "$4" "select(.section == \"waiting\" and .state == \"open\" and .owner == \"$3\") | .raw"
-}
 
 # harness_launcher <harness> -> the wrapper that runs it: its `launcher` in the map, else its own name.
 harness_launcher() { jq -er --arg h "$1" '.harnesses[$h].launcher // $h' "$HARNESSES" 2>/dev/null || echo "$1"; }
@@ -528,7 +499,7 @@ item_board_row() {
 
 # next_items -> the queued items a pass may try, in agent-queue's order (red, urgent, sprint, the human's asks, priority, then the class mix and age),
 # one JSON object a line, whatever harness each runs on: start_item routes it to a source with room.
-# With --points each carries its board row's points, which a trainee reads (store item-points): every caller
+# With --points each carries its board row's points, which the trainee gate reads (dispatch/trainee.rs `points`): every caller
 # that feeds a start passes it, and a count does not, so it pays no board read.
 # A failed read fails with runnable's error on stderr: a kick that hid it read every pass as "nothing queued to start" for hours.
 next_items() { runnable "$@"; }
@@ -563,7 +534,7 @@ lease_guard() {
 # passes wrote; this machine's copy is its last tenure's, so off the holder they read days-old numbers as
 # current (the workstation, 2026-12-07, ar-7982). No holder known (rc 2) answers here, as fleet-bench's
 # pipeline-read does (chain_run.rs steps_record): no machine has fresher numbers to read. row-state hops for another reason: which projects dispatch lists
-# rests on this machine's checkouts (unlisted_projects), so hp-victus read 73 unowned rows of projects it never cloned
+# rests on this machine's checkouts (covered.rs unlisted_projects), so hp-victus read 73 unowned rows of projects it never cloned
 # against the holder's 1 (2026-12-11, ar-9000). It reads the holder's board copy, so a notes edit here shows once notes sync
 # carries it there.
 reads_here() {
@@ -685,7 +656,7 @@ main() {
       if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then beside_reopen && past=1; fi
       # The judge after the pass, so no start waits on a model call: inside the fill alone it ran only on
       # passes that reached the board, and on 2026-11-23 a flapping k3s red and the load gate left 1,855
-      # rows unjudged. A pass whose fill judged every row does not judge again, and a backlog past its first batch is judged here (judge_once). Whatever held its starts, every row the board offers is promoted first (promote_ready).
+      # rows unjudged. A pass whose fill judged every row does not judge again; a backlog past its first batch is fleet-promote's (judge_once). Whatever held its starts, every row the board offers is promoted first (promote_ready).
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || { load_pool_idle; promote_ready; judge_once; } || true
       pass_mark judge
       # After the pass, so it counts what the pass left: stats (stats.rs) reads this, never the gates itself.
@@ -712,14 +683,11 @@ main() {
     restore) shift; cmd_restore "$@" ;;
     headroom) shift; cmd_headroom "$@" ;;
     trainee-pool) shift; cmd_trainee_pool "$@" ;;
-    trainee-review) shift; cmd_trainee_review "$@" ;;
-    trainee-reject) shift; cmd_trainee_reject "$@" ;;
     hosts) shift; cmd_hosts "$@" ;;
     harness-ready) shift; cmd_harness_ready "$@" ;;
     mem) cmd_mem ;;
     lane-sandbox) shift; cmd_lane_sandbox "$@" ;;
     harness-prep) shift; harness_prep "$@" ;;
-    trainee-patch) shift; cmd_trainee_patch "$@" ;;
     -h | --help) usage ;;
     *) usage 19 >&2; return 2 ;;
   esac

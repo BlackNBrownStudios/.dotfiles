@@ -380,9 +380,9 @@ pub fn lines(l: &Links) -> Result<Vec<String>, String> {
     Ok(rows.iter().map(|(k, v)| format!("{k}={v}")).collect())
 }
 
-/// chain_release's two lines from release_kpis' `{overdue, drift}`.
-pub fn release_lines(rel: &Value) -> Vec<String> {
-    let n = |k: &str| json::num(rel.at(k).len());
+/// The release link's two lines from its `{overdue, drift}` (native/release.rs), `?` when it was not read.
+pub fn release_lines(rel: Option<&Value>) -> Vec<String> {
+    let n = |k: &str| rel.map_or("?".into(), |r| json::num(r.at(k).len()));
     vec![
         format!("release_overdue={}", n("overdue")),
         format!("version_tag_drift={}", n("drift")),
@@ -632,7 +632,7 @@ mod tests {
     fn release_lines_count_the_overdue_and_the_drift() {
         let r = v(r#"{"overdue":[{"project":"a"},{"project":"b"}],"drift":[]}"#);
         assert_eq!(
-            release_lines(&r),
+            release_lines(Some(&r)),
             ["release_overdue=2", "version_tag_drift=0"]
         );
     }

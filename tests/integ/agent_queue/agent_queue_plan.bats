@@ -452,7 +452,7 @@ EOF2
   printf '## Phases\n\n- [ ] P1 First (independent): takes board row lv-1\n' > "$SANDBOX/takes.md"
   run "$AQ" add --plan "$SANDBOX/takes.md" --project level --priority high --dry-run
   assert_failure
-  assert_output --partial "notes board --json failed"
+  assert_output --partial "notes board --json --waiting failed"
 }
 
 @test "add --plan: an (after) must name the result it consumes; a shared file, no needs or no parse is refused" {
@@ -1077,6 +1077,61 @@ recut_brief() { printf 'Phase %s of the plan %s: %s. Read the plan whole, then d
   assert_failure 1
 }
 
+@test "add --plan gives a row a phase took its own words back when the re-cut plan lost that phase, and never drops it (ar-11151)" {
+  story_notes
+  P="$SANDBOX/recut.md"
+  recut_plan "$P" "port the writer"
+  # lv-6 is a later phase that waited on lv-5, lv-7 other work that does, on another board, and lv-8 a row the
+  # same lost phase of an older cut runs on.
+  jq -n --arg d "$(recut_brief "$P" 3 "flip every remote over")" --arg same "$(recut_brief "$P" 4 "measure the queue lag")" '
+    def row($id; $gate; $d): {project: "level", owner: "agent", id: $id, state: "open", section: "waiting", tags: [$gate], text: $id, details: $d};
+    {rows: [], done: [], waiting: [
+      row("lv-5"; "after/lv-1"; ["its own words", "taken by a plan phase, which runs on this row:", $d, "a note since"]),
+      row("lv-6"; "after/lv-5"; [$same]), row("lv-7"; "after/lv-5"; ["other work"]) + {project: "hall", owner: "human"},
+      row("lv-8"; "after/lv-5"; ["more words", "taken by a plan phase, which runs on this row:", $d])]}' > "$NOTES_FIXTURE/board.json"
+  run "$AQ" add --plan "$P" --project level --priority normal --dry-run
+  assert_success
+  assert_line "would give back row lv-5: recut.md was re-cut and no longer has phase 3 under these words"
+  run "$AQ" add --plan "$P" --project level --priority normal
+  assert_success
+  assert_output --partial "gave back row lv-5: recut.md was re-cut"
+  assert_output --partial "row lv-5 is open for its own work and keeps its tags (#after/lv-1)"
+  assert_called 'ptask level --owner agent edit lv-5 --allow-unbriefed --brief=its own words'
+  assert_called 'a note since'
+  assert_called 'ptask level --owner agent unstart lv-5'
+  assert_called 'ptask level --owner agent tag --remove after/lv-5 lv-6'
+  # Only the phase's own rows are let go; one that waits on lv-5 for another reason is said.
+  assert_not_called 'after/lv-5 lv-7'
+  assert_not_called 'after/lv-5 lv-8'
+  assert_line --regexp '^agent-queue: row lv-7 still waits on row lv-5; .*: notes ptask hall +tag --remove after/lv-5 lv-7$'
+  assert_line --partial 'row lv-8 still waits on row lv-5; if only the phase made it wait: notes ptask level --owner agent tag --remove after/lv-5 lv-8'
+  assert_not_called ' drop '
+  [ "$("$AQ" show recut-p3 --json | jq -r .state)" = queued ]
+}
+
+@test "add --plan un-starts the row a queued phase took when the re-cut plan lost that phase, and never drops it (ar-11151)" {
+  story_notes
+  P="$SANDBOX/recut.md"
+  board() { jq -n --arg s "$1" '{rows: [{project: "level", owner: "agent", id: "lv-5", state: $s, section: "tasks", tags: [], text: "lv-5", details: ["its own words"]}], done: [], waiting: []}' > "$NOTES_FIXTURE/board.json"; }
+  board open
+  printf '## Phases\n\n- [ ] port the writer: takes lv-5\n' > "$P"
+  AGENT_QUEUE_START=0 "$AQ" add --plan "$P" --project level --priority normal
+  [ "$(field "$(item queued recut-p1)" row)" = level:lv-5 ]
+  board doing
+  printf '## Phases\n\n- [ ] draw the hub page\n' > "$P"
+  : > "$NOTES_FIXTURE/calls.log"
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$P" --project level --priority normal
+  assert_success
+  assert_output --partial "dropped item recut-p1: recut.md was re-cut"
+  assert_called 'ptask level --owner agent unstart lv-5'
+  assert_not_called ' drop '
+  assert_not_called ' edit lv-5 '
+  # The new item of the slug files its own row: the dropped one no longer names lv-5.
+  [ "$(field "$(item queued recut-p1)" row)" != level:lv-5 ]
+  run grep -rlx 'row: level:lv-5' "$AGENT_QUEUE_DIR/done"
+  assert_failure
+}
+
 @test "add --plan moves a row to the line its words sit on when the plan has nothing else to queue (ar-11114)" {
   story_notes
   P="$SANDBOX/recut.md"
@@ -1122,6 +1177,55 @@ recut_brief() { printf 'Phase %s of the plan %s: %s. Read the plan whole, then d
   # The new P2 is other work, so it is on a row of its own.
   [ "$("$AQ" show recut-p2 --json | jq -r .row)" != "$row" ]
   for n in 2 3 4; do [ "$("$AQ" show "recut-p$n" --json | jq -r .state)" = queued ]; done
+}
+
+@test "add --plan files no item or row for a phase whose board row is done, its box open and its item failed; a phase after it starts at once (ar-11112)" {
+  story_notes
+  echo 20 > "$NOTES_FIXTURE/story.seq"
+  P="$SANDBOX/merged.md"
+  printf '# Merged\n\n## Phases\n\n- [x] one (#1)\n- [ ] port the reader\n- [ ] port the writer (after 2; needs the reader)\n- [ ] flip every remote over\n' > "$P"
+  # P2 merged from another host, whose ok close never reached this store: the item here reads failed.
+  d="$AGENT_QUEUE_DIR/done/2026-12-21"; mkdir -p "$d"
+  printf 'slug: merged-p2\nproject: level\nmode: oneshot\nrow: level:lv-5\nplan: %s\nphases: 2\nphase_keys: ["port the reader"]\nstatus: failed\nend_reason: stopped\nfinished: 2026-12-21T22:17:12Z\n---\n%s\n' \
+    "$P" "$(recut_brief "$P" 2 "port the reader")" > "$d/20261221-140000-merged-p2.md"
+  # lv-6 is done too, but for words the plan has lost: it says nothing of the P4 there now.
+  done_board() { # <open rows, a JSON list>
+    jq -n --argjson rows "$1" --arg two "$(recut_brief "$P" 2 "port the reader")" --arg lost "$(recut_brief "$P" 4 "measure the queue lag")" '
+      def row($id; $d): {project: "level", owner: "agent", id: $id, state: "done", section: "done", tags: [], prs: ["BNB/x#2"], text: $id, details: [$d]};
+      {rows: $rows, done: [row("lv-5"; $two), row("lv-6"; $lost)], waiting: []}' > "$NOTES_FIXTURE/board.json"
+  }
+  done_board '[]'
+  # NEGATIVE CONTROLS: --repeat files it again, and so does an add on a board with no done row.
+  run "$AQ" add --plan "$P" --project level --priority normal --repeat --dry-run
+  assert_success
+  assert_line --partial 'would queue merged-p2	phases 2'
+  jq '.done = []' "$NOTES_FIXTURE/board.json" > "$SANDBOX/b.json" && mv "$SANDBOX/b.json" "$NOTES_FIXTURE/board.json"
+  run "$AQ" add --plan "$P" --project level --priority normal --dry-run
+  assert_success
+  assert_line --partial 'would queue merged-p2	phases 2'
+  # An open row filed again for the phase outranks its done one: it is kept, not skipped.
+  done_board "$(jq -nc --arg d "$(recut_brief "$P" 2 "port the reader")" '[{project: "level", owner: "agent", id: "lv-8", state: "open", section: "tasks", tags: [], text: "lv-8", details: [$d]}]')"
+  run "$AQ" add --plan "$P" --project level --priority normal --dry-run
+  assert_success
+  assert_output --partial "kept merged-p2 on its board row lv-8"
+  # So does one whose words moved onto the phase when a line went in above: it takes the line, not dropped.
+  done_board "$(jq -nc --arg d "$(recut_brief "$P" 1 "port the reader")" '[{project: "level", owner: "agent", id: "lv-8", state: "open", section: "tasks", tags: [], text: "lv-8", details: [$d]}]')"
+  run "$AQ" add --plan "$P" --project level --priority normal --dry-run
+  assert_success
+  assert_output --partial "kept merged-p2 on its board row lv-8"
+  refute_output --partial "would drop row lv-8"
+  done_board '[]'
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" add --plan "$P" --project level --priority normal
+  assert_success
+  assert_output --partial "skipped phase 2 of merged.md already landed on row lv-5; tick its box in $P"
+  # One row each for P3 and P4, none for P2.
+  run grep -c ' ptask level --owner agent add ' "$NOTES_FIXTURE/calls.log"
+  assert_output 2
+  [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-merged-p2*.md 2>/dev/null)" ] || fail "the merged phase was queued again"
+  for n in 3 4; do
+    [ "$("$AQ" show "merged-p$n" --json | jq -r '.state + " " + (.after // "")')" = "queued " ] || fail "merged-p$n is held or not queued"
+  done
 }
 
 @test "a plan phase after a live item with an open PR waits for it to close ok, a check or build phase alike; closed failed it is a dead hold (ar-10426)" {
