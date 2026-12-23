@@ -380,7 +380,7 @@ pub fn lines(l: &Links) -> Result<Vec<String>, String> {
     Ok(rows.iter().map(|(k, v)| format!("{k}={v}")).collect())
 }
 
-/// chain_release's two lines from release_kpis' `{overdue, drift}`.
+/// The release link's two lines from its `{overdue, drift}` (native/release.rs).
 pub fn release_lines(rel: &Value) -> Vec<String> {
     let n = |k: &str| json::num(rel.at(k).len());
     vec![

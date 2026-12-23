@@ -1,0 +1,85 @@
+//! What a project shipped and what owns its version number: project-name.sh's
+//! `project_release_version`, `project_version_owner` and `project_checkout_missing`. The shell keeps
+//! its own for agentctl-wave-roll, notes-roll and fleet-node: a change to one rule there changes it
+//! here in the same PR (tests/unit/project_name.bats pins the shell's).
+
+use super::{scope, tags};
+use crate::json::Value;
+use project_map::Registry;
+use std::path::Path;
+
+/// What owns a project's version number (`.local/src/docs/stages.md`, "Versions").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Owner {
+    /// A release tag ships it, and the sheet follows the tag.
+    Tag,
+    /// No tag of its own, and notes reads its version from another project (`version_parent`).
+    Parent,
+    /// release-cut cuts it but no checkout of it is here, so its tags cannot be read: neither the
+    /// sheet nor "no tag" may be taken to own it (ar-10536).
+    Unread,
+    /// No release tag: the sheet's counter, cut on its stage's cadence.
+    Sheet,
+}
+
+/// `project_release_version`: `v<version>` of the project's newest shipped tag, empty when it has
+/// shipped nothing or has no checkout here.
+pub fn shipped(reg: &Registry, proj: &str) -> String {
+    let Some(s) = scope::tag_scope(reg, proj) else {
+        return String::new();
+    };
+    match tags::latest_tag(&s.repo, proj, s.scoped, &s.glob).as_str() {
+        "" => String::new(),
+        t => format!("v{}", tags::tag_version(t)),
+    }
+}
+
+/// `project_version_owner`: `shipped` is [`shipped`]'s answer, `parent` the project's
+/// `version_parent` (empty for none), `cuts` the release-cut registry ([`super::prov::cut_rows`]).
+pub fn owner(reg: &Registry, cuts: &Value, proj: &str, shipped: &str, parent: &str) -> Owner {
+    if !shipped.is_empty() {
+        Owner::Tag
+    } else if !parent.is_empty() {
+        Owner::Parent
+    } else if cuts.get(proj).is_some() && checkout_missing(reg, proj) {
+        Owner::Unread
+    } else {
+        Owner::Sheet
+    }
+}
+
+/// `project_checkout_missing`: no git checkout of the project at its registry path. A worktree's
+/// `.git` file is a checkout.
+fn checkout_missing(reg: &Registry, proj: &str) -> bool {
+    let d = scope::repo_path(reg, proj);
+    d.is_empty() || !Path::new(&d).join(".git").exists()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_owner_is_the_tag_then_the_parent_then_a_cut_with_no_checkout() {
+        let s = crate::test_util::Scratch::new("version-owner");
+        let here = s.0.join("here");
+        std::fs::create_dir_all(&here).unwrap();
+        std::fs::write(here.join(".git"), "gitdir: x\n").unwrap();
+        let reg = Registry::parse(&format!(
+            r#"{{"paths": {{"{}": "here", "{}": "gone"}}, "trackers": {{}}}}"#,
+            here.display(),
+            s.0.join("gone").display()
+        ))
+        .unwrap();
+        let cuts = crate::json::parse(r#"{"here": {}, "gone": {}, "unmapped": {}}"#).unwrap();
+        let own = |p: &str, shipped: &str, parent: &str| owner(&reg, &cuts, p, shipped, parent);
+        assert_eq!(own("gone", "v1.0.0", "up"), Owner::Tag);
+        assert_eq!(own("gone", "", "up"), Owner::Parent);
+        assert_eq!(own("gone", "", ""), Owner::Unread);
+        assert_eq!(own("unmapped", "", ""), Owner::Unread);
+        // NEGATIVE CONTROL: a checkout (a worktree's .git file too), or no cut lane, is the sheet's
+        assert_eq!(own("here", "", ""), Owner::Sheet);
+        assert_eq!(own("notes-only", "", ""), Owner::Sheet);
+        assert_eq!(owner(&reg, &Value::Null, "gone", "", ""), Owner::Sheet);
+    }
+}
