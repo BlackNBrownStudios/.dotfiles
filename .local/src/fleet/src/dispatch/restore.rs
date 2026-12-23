@@ -69,7 +69,11 @@ fn restore_defer_op(_: &Call) -> Result<i32, String> {
     }
     // a record that does not read adds none here; the walk says why it does not
     let n: usize = counts.iter().flatten().sum();
-    std::fs::write(owed_file(), format!("{n}\n")).map_err(|e| format!("restore-defer: {e}"))?;
+    // an unwritten marker costs the retry, never the walk itself
+    let marked = std::fs::write(owed_file(), format!("{n}\n"));
+    if let Err(e) = &marked {
+        say(TOOL, &format!("restore: the owed marker cannot be written ({e}), so a walk cut short is not retried"));
+    }
     if start_walk() != 0 {
         emit(format!("restore: could not start fleet-restore.service; {n} conversation(s) still wait (fleet-dispatch restore)"));
         return Ok(1);
@@ -78,7 +82,7 @@ fn restore_defer_op(_: &Call) -> Result<i32, String> {
     emit(format!(
         "restore: handed {n} conversation(s) on {records} lost record(s) to fleet-restore.service"
     ));
-    Ok(0)
+    Ok(i32::from(marked.is_err()))
 }
 
 /// The page of a restore walk that did not finish its work: its title, its `-d` key and its body.

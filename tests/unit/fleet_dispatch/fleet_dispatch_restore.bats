@@ -440,6 +440,13 @@ paced_restore() {
   assert_not_called 'tmx ensure'
   assert_equal "$(cat "$FLEET_DISPATCH_DIR/panes/.restore-owed")" 23
   [ -f "$FLEET_DISPATCH_DIR/panes/hub.lost.json" ] || fail "a handed-over walk consumed the record"
+  # A marker that cannot be written is said and fails the verb, and the walk still starts.
+  rm "$FLEET_DISPATCH_DIR/panes/.restore-owed"; mkdir "$FLEET_DISPATCH_DIR/panes/.restore-owed"; : > "$NOTES_FIXTURE/calls.log"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" restore --defer
+  assert_failure 1
+  assert_output --partial 'the owed marker cannot be written'
+  assert_called 'systemctl --user start --no-block fleet-restore.service'
+  rmdir "$FLEET_DISPATCH_DIR/panes/.restore-owed"
   # A unit that will not start is said, and owed still, so a hand restore finishes it.
   stub systemctl 'exit 1'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" restore --defer
