@@ -80,14 +80,17 @@ pub(super) fn feed_text() -> Option<String> {
     if let Some(t) = fresh(&file, ttl) {
         return Some(t);
     }
-    let r = sys::read(&["notes", "board", "--json", "--waiting"], None);
-    if !r.ok() {
-        return None;
-    }
+    let text = read_feed()?;
     if ttl > 0 {
-        let _ = keep(&file, &r.out);
+        let _ = keep(&file, &text);
     }
-    Some(r.out)
+    Some(text)
+}
+
+/// The board feed as it reads now, no copy of it used or kept.
+pub(super) fn read_feed() -> Option<String> {
+    let r = sys::read(&["notes", "board", "--json", "--waiting"], None);
+    r.ok().then_some(r.out)
 }
 
 /// A row's string field; "" for none.

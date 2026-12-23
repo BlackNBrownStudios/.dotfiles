@@ -865,7 +865,9 @@ fn promote(r: &Row, ask: &Ask, rules: &Rules) -> Option<Took> {
         Some((id, status)) => (id, Some(status)),
         None => (claim(r, &line)?, None),
     };
-    if board.is_none() {
+    // The claim gives a row with no id its id, and a feed read before that has no row under it.
+    let feed = if id == *key { feed } else { feed::read_feed() };
+    if feed.is_none() {
         let why = "notes board --json failed, so the item has no brief from its row";
         say(sys::TOOL, &format!("promote {id}: {why}"));
     }
