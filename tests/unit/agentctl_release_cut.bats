@@ -75,7 +75,7 @@ case "$*" in
   *compare/*) [ -e "$FX/defer.compare" ] && exit 75; [ -e "$FX/nocommit" ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
     j="$(cat "$FX/compare" 2>/dev/null || echo '{"status":"behind"}')" ;;
   "run list"*cut.yml*) j="$(cat "$FX/cutruns" 2>/dev/null || echo '[]')" ;;
-  "run list"*test.yml*) [ -e "$FX/defer.runs" ] && exit 75; [ -e "$FX/fail.runs" ] && exit 1; j='[{"databaseId":7,"displayTitle":"Tests (affected)","headSha":"bbb"},{"databaseId":5,"displayTitle":"Tests (all)","headSha":"aaa"}]' ;;
+  "run list"*test.yml*) echo "$*" >> "$FX/runlist"; [ -e "$FX/defer.runs" ] && exit 75; [ -e "$FX/fail.runs" ] && exit 1; j='[{"databaseId":7,"displayTitle":"Tests (affected)","headSha":"bbb"},{"databaseId":5,"displayTitle":"Tests (all)","headSha":"aaa"}]' ;;
   # Each tag's deployments, newest first: the version's beta (41) behind a newer non-beta one, and
   # the dodge2 game's beta ($FX/dodgeid, default 42; a game name that ends in a digit).
   *"deployments?ref=v1.2.0&"*) j='[{"id":40,"environment":"steam"},{"id":41,"environment":"game-steam-beta","payload":{"build":"777"}}]' ;;
@@ -439,16 +439,16 @@ develop_owner() {
   echo '[{"status":"completed","conclusion":"failure","databaseId":98}]' > "$F/cutruns"
   run "$BIN"
   assert_success
-  assert_output --partial 'game v1.2.0: ready to cut, but main is at 1.1.9: it waits on the release PR from develop'
+  assert_output --partial 'game v1.2.0: ready to cut, but main is at 1.1.9: filed the row for its release PR from develop'
   refute_output --partial FAILED
   [ ! -e "$F/dispatched" ]
-  assert_equal "$(wc -l < "$F/paged")" 1
-  # The next pass still holds, and neither logs nor notifies again.
+  assert_equal "$(cat "$F/ptask")" "--profile p ptask game add prepare game v1.2.0: open and land its release PR from develop to main, up to the owner's ship command; main is at 1.1.9 --owner agent --origin release-cut --cause release-cut:prepare:game@v1.2.0"
+  # The next pass still holds, and neither logs nor files again.
   run "$BIN"
   assert_success
   assert_output --partial 'main is at 1.1.9, waiting on the release PR'
   assert_equal "$(grep -c 'ready to cut' "$AGENTCTL_INBOX/activity.log")" 1
-  assert_equal "$(wc -l < "$F/paged")" 1
+  assert_equal "$(wc -l < "$F/ptask")" 1
   [ ! -e "$F/dispatched" ]
   # The release PR merges, and develop is already a green commit (bbb) ahead: the cut goes at aaa.
   echo '{"version":"1.2.0"}' > "$F/mainver"
@@ -456,6 +456,47 @@ develop_owner() {
   assert_success
   assert_equal "$(cat "$F/dispatched")" 'workflow run cut.yml -R acme/game --ref develop -f version=1.2.0 -f sha=aaa'
   assert_output --partial 'filed the ship row: ship game v1.2.0: ship'
+}
+
+@test "an early or patch cut of an owner-tagged project waits until main has the rows it is made for; at its cut time none hold it (ar-11373)" {
+  develop_owner
+  echo '{"version":"1.2.0"}' > "$F/mainver"
+  echo bbb2222bbb > "$F/unpromoted"
+  board - g-1:done::aaa1111 g-2:done::bbb2222
+  run "$BIN"
+  assert_success
+  assert_output --partial 'game v1.2.0: ready to cut, but main lacks g-2: filed the row'
+  board - g-1:open g-5:done:urgent:bbb2222:i
+  echo '{"status":"ahead"}' > "$F/compare"
+  run "$BIN"
+  assert_success
+  assert_output --partial 'ready to cut, but main lacks g-5'
+  [ ! -e "$F/dispatched" ]
+  RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
+  assert_success
+  assert_output --partial 'dispatched cut.yml for game v1.2.0 at bbb (on time'
+}
+
+@test "main past an owner-tagged project's open version fails: no wait mends it (ar-11373)" {
+  develop_owner
+  board - g-1:done
+  echo '{"version":"1.10.0"}' > "$F/mainver"
+  run "$BIN"
+  assert_failure
+  assert_output --partial 'FAILED game v1.2.0: main is already at 1.10.0, past the open version'
+  [ ! -e "$F/ptask" ]
+}
+
+@test "a head-tested green run is a push run, never a release PR's check, and with none main has the failure says so (ar-11373)" {
+  develop_owner
+  board - g-1:done
+  echo '{"version":"1.2.0"}' > "$F/mainver"
+  printf 'bbb\naaa\n' > "$F/unpromoted"
+  run "$BIN"
+  assert_failure
+  assert_output --partial 'no green test.yml run on develop to cut at among the commits main has'
+  grep -q 'a new release PR brings it one' "$F/paged"
+  grep -q -- '--event push' "$F/runlist"
 }
 
 @test "whether main holds an owner-tagged version is never guessed: no version_file or no version in it fails, a deferred read is DEFERRED, a dry run writes nothing (ar-11373)" {
