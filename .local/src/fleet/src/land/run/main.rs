@@ -96,7 +96,7 @@ fn by_signal(payload: Box<dyn Any + Send>) -> i32 {
 impl Land {
     pub(super) fn new(a: &Args, argv: Vec<String>) -> Result<Land, String> {
         let k = Knobs::new();
-        let mut c = args::places(a, k.queue_tries, k.queue_poll)?;
+        let mut c = args::places(a, k.queue_tries)?;
         if !a.dry {
             c.scratch = place::scratch().ok_or_else(|| {
                 format!(
@@ -323,8 +323,7 @@ impl Land {
     /// it unmerged disarms its auto-merge.
     // gate: none
     fn own(&mut self) -> Gate {
-        let repo = self.c.nwo().unwrap_or("").to_string();
-        self.canon_item_refs(&repo);
+        self.canon_item_refs();
         self.own_repo()?;
         if !self.sup.is_empty() {
             self.supersedes_mine()?;

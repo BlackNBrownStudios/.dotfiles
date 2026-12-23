@@ -16,8 +16,8 @@
 //! cancels the older (dotfiles#2437 runs 44346646978 and 44346649779, 2026-11-18, ar-3095). It can
 //! also cancel the run with the higher id, so ids do not order such twins: [`outweighed`].
 //!
-//! What it leaves out: the workflows `PR_CI_NO_VERDICT` names, which have no say on the PR, and
-//! [`REVIEW_CONTEXT`], a review and not CI.
+//! What it leaves out is set in `.local/lib/pr-ci.sh`, which says why:
+//! `PR_CI_NO_VERDICT` (workflows with no say on the PR) and `REVIEW_CONTEXT` (a review, not CI).
 
 use crate::clock::jq_epoch;
 use crate::ere::{re_quote, Ere};
@@ -34,22 +34,14 @@ fn has(text: &str, words: &[&str]) -> bool {
     words.iter().any(|w| text.contains(w))
 }
 
-/// The commit status a second agent's verdict is (`agent-land --verdict` posts it, the validate gate reads it). It is a
-/// review, not CI, so the readings leave it out: a fail verdict would read as red Checks and draw a fix-ci session that
-/// has nothing to fix (ar-5450). `.local/lib/pr-ci.sh` spells it for the hooks, held to this one by a test here.
-pub const REVIEW_CONTEXT: &str = "review";
-/// unity-core-playground's Drop closed gates runs on a PR's close or unlabel event and runs Checks again on the PRs the
-/// landing slot refused. Its jobs attach to the PR's head, and its concurrency group cancels the older run still queued,
-/// so PR #2870 (Checks SUCCESS @bcdee033) read CI FAIL and drew a false nudge (2026-11-18, ar-3499).
-const NO_VERDICT: &str = "^Drop closed gates$";
-const HOOK_CUT_S: &str = "600"; // mechanism: tests.yml's SHARD_GUARD, the guard a cut job ran into
-
-/// What the reading leaves out or counts as a cut. An empty one leaves its rule off.
+/// `.local/lib/pr-ci.sh`'s settings for the reading: from the environment, where a bash caller exports them, else the
+/// file's own values, embedded by build.rs, for a caller with no bash (fleet-sessions, agent-land). An empty one turns
+/// its rule off.
 #[derive(Default)]
 pub struct Settings {
     /// PR_CI_NO_VERDICT: an ERE over the workflow names whose checks are left out.
     pub no_verdict: String,
-    /// The commit status that is a review and no check.
+    /// REVIEW_CONTEXT: the commit status that is a review and no check.
     pub review: Option<String>,
     /// PR_CI_HOOK_CUT_S: the seconds a job ran for a `pullCut: "hook"` to count as a cut.
     pub hook_cut_s: String,
@@ -57,11 +49,15 @@ pub struct Settings {
 
 impl Settings {
     pub fn from_env() -> Settings {
-        let var = |k: &str, unset: &str| std::env::var(k).unwrap_or_else(|_| unset.to_string());
+        Settings::of(|k| std::env::var(k).ok())
+    }
+
+    fn of(var: impl Fn(&str) -> Option<String>) -> Settings {
+        let set = |k: &str, own: &str| var(k).unwrap_or_else(|| own.to_string());
         Settings {
-            no_verdict: var("PR_CI_NO_VERDICT", NO_VERDICT),
-            review: Some(REVIEW_CONTEXT.to_string()),
-            hook_cut_s: var("PR_CI_HOOK_CUT_S", HOOK_CUT_S),
+            no_verdict: set("PR_CI_NO_VERDICT", env!("FLEET_PR_CI_NO_VERDICT")),
+            review: Some(set("REVIEW_CONTEXT", env!("FLEET_REVIEW_CONTEXT"))),
+            hook_cut_s: set("PR_CI_HOOK_CUT_S", env!("FLEET_PR_CI_HOOK_CUT_S")),
         }
     }
 }
@@ -433,22 +429,20 @@ pub fn list_with_ci(prs: &Value, set: &Settings) -> Result<Value, String> {
 mod tests {
     use super::*;
 
-    /// The lib's own settings, as its bash readers export them.
-    #[test]
-    fn the_libs_review_context_is_this_one() {
-        let lib = include_str!("../../../lib/pr-ci.sh");
-        let theirs = lib
-            .lines()
-            .find_map(|l| l.strip_prefix("export REVIEW_CONTEXT="));
-        assert_eq!(theirs, Some(REVIEW_CONTEXT));
+    /// pr-ci.sh's own settings, which a caller with nothing in its environment reads (fleet-sessions).
+    fn settings() -> Settings {
+        Settings::of(|_| None)
     }
 
-    fn settings() -> Settings {
-        Settings {
-            no_verdict: "^Drop closed gates$".into(),
-            review: Some("review".into()),
-            hook_cut_s: "600".into(),
-        }
+    #[test]
+    fn with_none_set_the_libs_own_settings_hold_and_a_set_one_wins_even_empty() {
+        let own = settings();
+        assert_eq!(own.no_verdict, "^Drop closed gates$");
+        assert_eq!(own.review.as_deref(), Some("review"));
+        assert_eq!(own.hook_cut_s, "600");
+        let off = Settings::of(|k| (k == "PR_CI_NO_VERDICT").then(String::new));
+        assert_eq!(off.no_verdict, "");
+        assert_eq!(off.review.as_deref(), Some("review"));
     }
 
     fn pr(checks: &[String]) -> Value {

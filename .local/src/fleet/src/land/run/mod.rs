@@ -34,8 +34,6 @@ use crate::kept::Ran;
 
 /// The base conflicts with the head, or moved under it in the head's own files.
 const EX_CONFLICT: i32 = 3; // mechanism: the exit the landing's callers read
-/// The red-main gate's own "still red: read again".
-const STILL_RED: i32 = 4; // mechanism: as redmain::WAIT
 /// The directories a forge reads workflows from.
 const WORKFLOWS: [&str; 3] = [
     ".github/workflows",
@@ -246,12 +244,20 @@ impl Land {
     }
 
     fn forge(&self) -> &'static str {
-        ["Forgejo", "GitHub"][usize::from(self.c.fj.is_empty())]
+        if self.c.fj.is_empty() {
+            "GitHub"
+        } else {
+            "Forgejo"
+        }
     }
 
     /// The forge as a failed read names it.
     fn api(&self) -> &'static str {
-        ["Forgejo", "gh"][usize::from(self.c.fj.is_empty())]
+        if self.c.fj.is_empty() {
+            "gh"
+        } else {
+            "Forgejo"
+        }
     }
 
     /// gh's `-R`, with a leading space when it names a repo.
@@ -365,13 +371,13 @@ impl Land {
         }
         let files = format!("{}/red-main-files", self.c.scratch);
         let deadline = self.secs() + self.k.red_main_wait;
-        let (mut said, mut left) = ("0", self.k.red_main_wait);
+        let (mut again, mut left) = (false, self.k.red_main_wait);
         loop {
-            match gate::redmain::gate(&self.c, said, &left.to_string(), &files) {
-                Err(Stop::Exit(STILL_RED)) => {}
+            match gate::redmain::gate(&self.c, again, left, self.k.queue_poll, &files) {
+                Err(Stop::Exit(gate::redmain::WAIT)) => {}
                 done => return done,
             }
-            said = "1";
+            again = true;
             self.wait_handoff()?;
             // The ledger has no event: hub-cases ingest rewrites it on a timer.
             self.nap(self.k.queue_poll);

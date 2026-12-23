@@ -14,13 +14,13 @@ use super::{Gate, Stop};
 use crate::land::plumb::lastline;
 
 /// The base is still red with time left: the landing waits and asks again.
-const WAIT: i32 = 4; // mechanism: read by the landing's red-main wait alone
+pub const WAIT: i32 = 4; // mechanism: read by the landing's red-main wait alone
 
-/// One read. SAID is 1 once an earlier read said the base is red, LEFT the seconds the wait has, and FILES the scratch
-/// file that keeps the PR's changed files between the reads, so a wait asks the forge once.
+/// One read. AGAIN once an earlier read said the base is red, LEFT the seconds the wait has, POLL the seconds between
+/// reads, and FILES the scratch file that keeps the PR's changed files between them, so a wait asks the forge once.
 // gate: al-red-main
-pub fn gate(c: &Ctx, said: &str, left: &str, files: &str) -> Gate {
-    let (pr, base, again) = (&c.pr, &c.base, said == "1");
+pub fn gate(c: &Ctx, again: bool, left: u64, poll: u64, files: &str) -> Gate {
+    let (pr, base) = (&c.pr, &c.base);
     let open = |why: String| {
         eprintln!("red-main: {why}, so no red main is read; enqueueing");
         Ok(())
@@ -54,7 +54,7 @@ pub fn gate(c: &Ctx, said: &str, left: &str, files: &str) -> Gate {
             }
             Ok(())
         }
-        1 => red(c, again, left, &format!("{out}{err}")),
+        1 => red(c, again, left, poll, &format!("{out}{err}")),
         _ => {
             let why = lastline(if err.is_empty() { &out } else { &err });
             open(format!(
@@ -64,7 +64,7 @@ pub fn gate(c: &Ctx, said: &str, left: &str, files: &str) -> Gate {
     }
 }
 
-fn red(c: &Ctx, again: bool, left: &str, tests: &str) -> Gate {
+fn red(c: &Ctx, again: bool, left: u64, poll: u64, tests: &str) -> Gate {
     let (pr, base) = (&c.pr, &c.base);
     // A re-run of a PR already queued holds nothing: the entry is in, and "not enqueued" would be false.
     let queued = || {
@@ -75,7 +75,7 @@ fn red(c: &Ctx, again: bool, left: &str, tests: &str) -> Gate {
         println!("red-main: {base} reads red, but #{pr} is already in its merge queue, so nothing is held");
         return Ok(());
     }
-    if left.parse::<i64>().unwrap_or(0) <= 0 {
+    if left == 0 {
         eprintln!("{tests}");
         eprintln!("agent-land: red-main: {base} is red on the test above and #{pr} changes neither its file nor its subject, and its own run has not passed that test since, so it is not enqueued (it would fail the same way and cancel the entries behind it). Nothing merged: re-run once a fix lands, or put the fix in this PR");
         return Err(Stop::Exit(crate::EX_TEMPFAIL));
@@ -83,8 +83,7 @@ fn red(c: &Ctx, again: bool, left: &str, tests: &str) -> Gate {
     if !again {
         println!("{tests}");
         println!(
-            "red-main: {base} is red; #{pr} waits for a pass, a read per {}s, up to {left}s",
-            c.poll
+            "red-main: {base} is red; #{pr} waits for a pass, a read per {poll}s, up to {left}s"
         );
     }
     Err(Stop::Exit(WAIT))

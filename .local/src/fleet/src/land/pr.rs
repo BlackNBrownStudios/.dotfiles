@@ -558,18 +558,18 @@ fn mirror_in(map: &Value, repo: &str) -> Option<String> {
     Some(format!("{host}/{}", m.at("forgejo_mirror").text()))
 }
 
-/// `HOST/OWNER/REPO` of the repo's Forgejo pull mirror: the project map SO_PROJECT_MAP names, else the stowed one.
+/// The project map the forge reads use: SO_PROJECT_MAP, else the stowed one.
+pub(super) fn so_map() -> String {
+    let home = crate::var("HOME");
+    crate::var_or(
+        "SO_PROJECT_MAP",
+        &format!("{home}/.config/shared-hooks/project-map.json"),
+    )
+}
+
+/// `HOST/OWNER/REPO` of the repo's Forgejo pull mirror, by [`so_map`].
 pub(super) fn mirror_of(repo: &str) -> Option<String> {
-    let path = std::env::var("SO_PROJECT_MAP")
-        .ok()
-        .filter(|p| !p.is_empty())
-        .unwrap_or_else(|| {
-            format!(
-                "{}/.config/shared-hooks/project-map.json",
-                std::env::var("HOME").unwrap_or_default()
-            )
-        });
-    let map = json::parse(&std::fs::read_to_string(path).ok()?)?;
+    let map = json::parse(&std::fs::read_to_string(so_map()).ok()?)?;
     mirror_in(&map, repo)
 }
 

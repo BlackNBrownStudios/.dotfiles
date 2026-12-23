@@ -72,8 +72,6 @@ pub struct Ctx {
     pub review_share: String,
     /// How often agent-queue is tried while its lock is busy: `Knobs::queue_tries`.
     pub tries: u32,
-    /// Seconds between two reads of a red base.
-    pub poll: String,
     /// The run's scratch directory, removed when the landing ends.
     pub scratch: String,
     pub token: String,
@@ -304,7 +302,11 @@ impl Ctx {
     /// The repo a re-run's checkout is of: `--repo`, else the Forgejo PR's `OWNER/REPO`.
     pub fn repo_named(&self) -> &str {
         let path = self.fj.split_once('/').map_or("", |(_, r)| r);
-        [path, &self.repo][usize::from(!self.repo.is_empty())]
+        if self.repo.is_empty() {
+            path
+        } else {
+            &self.repo
+        }
     }
 
     /// What a refusal of a merged PR adds: only the record is left, and how to finish it. `--repo` only
@@ -337,7 +339,11 @@ impl Ctx {
             return;
         }
         let number = format!("#{}", self.pr);
-        let what = [&number, &self.pr_ref][usize::from(!self.pr_ref.is_empty())];
+        let what = if self.pr_ref.is_empty() {
+            &number
+        } else {
+            &self.pr_ref
+        };
         let why = format!(
             "{}{step}: {cause}",
             if self.merged { "merged, but " } else { "" }

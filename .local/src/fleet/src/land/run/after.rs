@@ -512,7 +512,7 @@ impl Land {
         let form = if job {
             format!(" as a job ({run})")
         } else {
-            ["", " as a session"][usize::from(!why.is_empty())].into()
+            (if why.is_empty() { "" } else { " as a session" }).into()
         };
         match r.rc {
             0 => println!("{label}: added {slug}{form}: {step}"),

@@ -112,7 +112,7 @@ impl Land {
                 format!(" {name} {}", word_of(v))
             }
         };
-        let partial = [" --partial", ""][usize::from(!c.partial)];
+        let partial = if c.partial { " --partial" } else { "" };
         let flags = format!(
             " --item {}{}{}{partial}",
             word_of(&c.item),

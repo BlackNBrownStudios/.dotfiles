@@ -11,6 +11,7 @@ use crate::land::plumb::lastline;
 use crate::plans;
 use crate::queue::owners::task_plan_phases;
 use crate::queue::planscan::{expand_home, realpath_m};
+use crate::queue::rowverbs::row_id as is_row_id;
 use crate::queue::writers::row_id;
 
 /// How far back a returned item of a row is looked for.
@@ -99,18 +100,6 @@ pub(super) fn board(args: &[&str]) -> Option<Value> {
 fn one(feed: &Value, keep: impl Fn(&Value) -> bool) -> Option<&Value> {
     let mut hits = feed.at("rows").items().iter().filter(|r| keep(r));
     hits.next().filter(|_| hits.next().is_none())
-}
-
-/// `<code>-<N>`, the form of a row's id.
-fn is_row_id(s: &str) -> bool {
-    s.rsplit_once('-').is_some_and(|(code, n)| {
-        code.starts_with(|c: char| c.is_ascii_alphabetic())
-            && code
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-            && !n.is_empty()
-            && n.bytes().all(|b| b.is_ascii_digit())
-    })
 }
 
 /// The id token of the marker that ends a row's line, on the first line of OUT that has one.

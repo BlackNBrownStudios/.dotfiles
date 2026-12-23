@@ -30,10 +30,10 @@ inputs() {
   printf '%s\n' tests/rust-toolchain tests/Dockerfile tests/cargo-ci.env \
     .local/src/Cargo.toml .local/src/Cargo.lock \
     .local/src/agent-core .local/src/project-map .local/src/fleet .local/src/agent-usage \
-    .local/src/fleet-bench .local/src/fleet-dispatch .local/src/fleet-sessions .local/src/agentctl-session-outcomes .local/src/release-state \
+    .local/src/fleet-bench .local/src/fleet-dispatch .local/src/agentctl-session-outcomes .local/src/release-state \
     .config/agent-stores/stores.json .local/lib/board-keys.sh .local/lib/plan-phases.sh .local/lib/human-ask.sh .local/lib/end-reasons.conf .local/lib/agent-proof.sh .local/lib/judge.sh \
     .local/src/agent-run/lib/budget.sh .local/src/agent-run/lib/calls.sh .local/src/tmux/panel-palette.sh \
-    .local/lib/test-pick.sh .local/lib/triage-routes.sh .local/lib/main-state.sh .local/lib/fleet-worker-panel.sh \
+    .local/lib/test-pick.sh .local/lib/triage-routes.sh .local/lib/fleet-hosts.sh .local/lib/main-state.sh .local/lib/fleet-worker-panel.sh \
     .local/lib/dotfiles-repos.sh .local/lib/pr-ci.sh .local/lib/scratch.sh \
     .config/agent-panel .config/machine-mode/modes .config/machine-mode/levels .local/src/docs/capabilities.md \
     .config/priority/priorities.json tests/fixtures/flow/flow.json .config/fleet-bench/canary-harvest.json \

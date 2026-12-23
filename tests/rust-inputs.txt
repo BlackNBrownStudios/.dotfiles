@@ -57,13 +57,13 @@
 .local/src/fleet       .local/src/agent-usage/
 .local/src/fleet       .local/src/fleet-bench/
 .local/src/fleet       .local/src/fleet-dispatch/
-.local/src/fleet       .local/src/fleet-sessions/
 .local/src/fleet       .local/src/agentctl-session-outcomes/
 .local/src/fleet       .local/src/release-state/
 .local/src/fleet       .local/lib/end-reasons.conf
 .local/src/fleet       .local/lib/board-keys.sh
 .local/src/fleet       .local/lib/test-pick.sh
 .local/src/fleet       .local/lib/triage-routes.sh
+.local/src/fleet       .local/lib/fleet-hosts.sh
 .local/src/fleet       .local/lib/main-state.sh
 .local/src/fleet       .local/lib/fleet-worker-panel.sh
 .local/src/fleet       .local/lib/plan-phases.sh

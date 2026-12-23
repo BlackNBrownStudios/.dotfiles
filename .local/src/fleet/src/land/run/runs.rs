@@ -2,15 +2,11 @@
 //! never started, and a run held on a workflow the base has since fixed.
 
 use super::{since, Gate, Land};
-use crate::clock::{epoch_of, now_f64};
+use crate::clock::{epoch_of, now};
 use crate::json::{self, Value};
 use crate::land::gate::ctx::{git, word};
 use crate::land::gate::fail;
 use crate::land::plumb::{lastline, net_error};
-
-fn now() -> i64 {
-    now_f64() as i64
-}
 
 /// An open run: not completed, no conclusion. A pass left "in progress" with a conclusion set is done.
 fn open(run: &Value) -> bool {
@@ -144,6 +140,10 @@ struct Stale {
 impl Land {
     /// How many runs on HEAD that replace one of CHECKS are open; Err is why the runs cannot be read.
     pub(super) fn newer_runs(&self, checks: &[Value]) -> Result<usize, String> {
+        Ok(replacing(&self.runs_here()?, checks))
+    }
+
+    fn runs_here(&self) -> Result<Value, String> {
         let fields = "databaseId,status,conclusion,workflowName,event,createdAt,startedAt";
         let got = self.gh_r(
             &["run", "list"],
@@ -152,10 +152,7 @@ impl Land {
         if !got.ok {
             return Err(got.both());
         }
-        match json::parse(&got.out) {
-            Some(runs) => Ok(replacing(&runs, checks)),
-            None => Err(format!("not a run list: {}", lastline(&got.out))),
-        }
+        json::parse(&got.out).ok_or_else(|| format!("not a run list: {}", lastline(&got.out)))
     }
 
     /// The runs on HEAD, None after a read that lost its connection and its retry wait; any other failed read stops at
@@ -410,11 +407,12 @@ impl Land {
                         .out,
                 )?;
                 let bad = bad.items();
-                let replaced = |c: &Value| {
-                    self.newer_runs(std::slice::from_ref(c))
-                        .is_ok_and(|n| n > 0)
-                };
-                (!bad.is_empty() && bad.iter().all(replaced)).then(|| {
+                if bad.is_empty() {
+                    return None;
+                }
+                let runs = self.runs_here().ok()?;
+                let replaced = |c: &Value| replacing(&runs, std::slice::from_ref(c)) > 0;
+                bad.iter().all(replaced).then(|| {
                     format!("{} failed or cancelled, and a newer run of its workflow is open on the head", super::names(bad))
                 })
             }

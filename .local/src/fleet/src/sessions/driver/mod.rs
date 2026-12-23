@@ -12,20 +12,21 @@ mod write;
 use super::board::{self, Joins};
 use super::collect::{append, cpu_ms, text_of, Cpu, Prof};
 use super::ledger::Ledger;
-use super::{browsers, close, health, tick};
+use super::{browsers, close, health, tick, views};
 use crate::ask::sys::{self, Opt};
 use crate::clock::now;
-use crate::hosts::lease_tool;
+use crate::hosts::{self, lease_tool};
 use crate::json::Value;
 use crate::signals;
-use child::Scratch;
+pub(super) use child::Scratch;
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Instant;
 
 /// What to do with the pass's rows.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Mode {
-    /// The rows on stdout, for the table.
+    /// The table, straight from the rows.
     Rows,
     /// The rows as `--json` objects.
     Json,
@@ -33,21 +34,8 @@ pub enum Mode {
     Write,
     /// The scheduled pass: fetch, log what moved, prune, write, reap browsers.
     Tick,
-    /// The `--json` row of the session that asks to close.
+    /// The close report of the session that asks to close.
     Close,
-}
-
-impl Mode {
-    pub fn of(word: &str) -> Result<Mode, String> {
-        match word {
-            "rows" => Ok(Mode::Rows),
-            "json" => Ok(Mode::Json),
-            "write" => Ok(Mode::Write),
-            "tick" => Ok(Mode::Tick),
-            "close" => Ok(Mode::Close),
-            w => Err(format!("pass: no mode {w:?}")),
-        }
-    }
 }
 
 /// The agent browsers a tick closes.
@@ -57,10 +45,8 @@ pub struct Browsers<'a> {
     pub rule: browsers::Rule,
 }
 
-/// The entry's settings a pass reads beside collect's own.
+/// The settings a pass reads beside collect's own.
 pub struct Cfg<'a> {
-    /// `store collect`'s flags, `--cache` among them (its value is the scratch dir's).
-    pub collect: Vec<(String, String)>,
     pub ledger: Ledger<'a>,
     pub takeovers: &'a str,
     pub bench: &'a str,
@@ -90,6 +76,13 @@ fn unreadable(scratch: &Path, source: &str) {
     let _ = append(&scratch.join("unreadable"), source);
 }
 
+/// The line that waits on the sources `named` (one a line) that `who` could not read, `what` for.
+pub(super) fn unread(who: &str, named: &str, what: &str) -> String {
+    let named: BTreeSet<&str> = named.lines().collect();
+    let named = named.into_iter().collect::<Vec<_>>().join(",");
+    format!("after: this {who} could not read {named}{what}; ask again once it reads")
+}
+
 /// Run one pass and `mode` over its rows; the exit code.
 pub fn run(cfg: &Cfg, mode: Mode) -> Result<i32, String> {
     // The unit's ExecCondition gates the scheduled tick; this gates a hand run. The ledger is the
@@ -115,8 +108,10 @@ pub fn run(cfg: &Cfg, mode: Mode) -> Result<i32, String> {
 
 fn pass(cfg: &Cfg, mode: Mode, scratch: &Path, started: i64) -> Result<i32, String> {
     let prof = Prof::from_env();
+    // Read once and handed on: the collect child, the workers' push and each of its ssh calls read it.
+    let roster = hosts::roster_text();
     let rows = prof.step("collect", Cpu::Process, || {
-        child::collect(&cfg.collect, scratch, mode == Mode::Tick)
+        child::collect(cfg.close_self, scratch, &roster, mode == Mode::Tick)
     });
     if signals::caught().is_some() {
         return Ok(0);
@@ -130,7 +125,7 @@ fn pass(cfg: &Cfg, mode: Mode, scratch: &Path, started: i64) -> Result<i32, Stri
         String::new()
     });
     match mode {
-        Mode::Rows => print_lines(&rows),
+        Mode::Rows => print_lines(&views::fresh_table(&rows, cfg.order).join("\n")),
         Mode::Json => match json_rows(cfg, scratch, &rows) {
             Some(json) => print_lines(&json),
             None => return Ok(1),
@@ -138,9 +133,11 @@ fn pass(cfg: &Cfg, mode: Mode, scratch: &Path, started: i64) -> Result<i32, Stri
         Mode::Close => return Ok(close_row(cfg, scratch, &rows)),
         Mode::Write => {
             let eta = eta(cfg, scratch);
-            return Ok(write::state(cfg, scratch, started, &rows, &eta, true));
+            return Ok(write::state(
+                cfg, scratch, started, &rows, &eta, &roster, true,
+            ));
         }
-        Mode::Tick => return Ok(tick_rows(cfg, scratch, started, &rows, &prof)),
+        Mode::Tick => return Ok(tick_rows(cfg, scratch, started, &rows, &roster, &prof)),
     }
     Ok(0)
 }
@@ -194,8 +191,8 @@ fn verdicts(objects: Vec<String>, verdict: &Result<close::Cfg, String>) -> Optio
     Some(out.join("\n"))
 }
 
-/// `close --self`: the asking session's own `--json` row, which the entry's close_report reads. No
-/// such session exits 2; a source it reads failed this pass, which `after:` says, exits 1.
+/// `close --self`: the asking session's own row and its verdict (views::close_report). No such session
+/// exits 2; a source it reads failed this pass, which `after:` says, exits 1.
 fn close_row(cfg: &Cfg, scratch: &Path, rows: &str) -> i32 {
     let me = cfg.close_self;
     let Some(row) = rows.lines().find(|r| r.split('\t').nth(2) == Some(me)) else {
@@ -206,21 +203,16 @@ fn close_row(cfg: &Cfg, scratch: &Path, rows: &str) -> i32 {
         .lines()
         .any(|l| l == me || l == "*")
     {
-        let named = text_of(&scratch.join("unreadable"));
-        let mut named: Vec<&str> = named.lines().collect();
-        named.sort_unstable();
-        named.dedup();
-        crate::call::emit(format!(
-            "after: this pass could not read {}; ask again once it reads",
-            named.join(",")
-        ));
+        crate::call::emit(unread("pass", &text_of(&scratch.join("unreadable")), ""));
         return 1;
     }
-    let Some(json) = json_rows(cfg, scratch, row) else {
+    let json = json_rows(cfg, scratch, row).and_then(|j| crate::json::parse(&j));
+    let Some(row) = json else {
         return 1;
     };
-    print_lines(&json);
-    0
+    let report = views::close_report(&row);
+    print_lines(&report.out.join("\n"));
+    report.code
 }
 
 /// fleet-bench's `eta --json` lines (kept for the overdue rule) and the eta cells of them
@@ -247,7 +239,14 @@ fn eta(cfg: &Cfg, scratch: &Path) -> Eta {
 /// for the next compare, writes the state document, and closes the agent's idle and surplus
 /// Playwright browsers (browsers.rs; ar-6856). git, gh and the transcripts have no change event to
 /// await, so fleet-state.timer runs it every minute; a pass costs about 12s of gh and git.
-fn tick_rows(cfg: &Cfg, scratch: &Path, started: i64, rows: &str, prof: &Prof) -> i32 {
+fn tick_rows(
+    cfg: &Cfg,
+    scratch: &Path,
+    started: i64,
+    rows: &str,
+    roster: &str,
+    prof: &Prof,
+) -> i32 {
     let eta = prof.step("eta", Cpu::Process, || eta(cfg, scratch));
     let cells = scratch.join("cells");
     let wrote = prof.step("cells", Cpu::Process, || {
@@ -276,7 +275,7 @@ fn tick_rows(cfg: &Cfg, scratch: &Path, started: i64, rows: &str, prof: &Prof) -
     });
     // A write that failed has said so, and the next tick writes again; the browsers still close.
     prof.step("write_state", Cpu::Process, || {
-        write::state(cfg, scratch, started, rows, &eta, false)
+        write::state(cfg, scratch, started, rows, &eta, roster, false)
     });
     if signals::caught().is_some() {
         return 0;

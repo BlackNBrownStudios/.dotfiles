@@ -5,6 +5,7 @@ use crate::json;
 use crate::land::gate::ctx::Ctx;
 use crate::land::gate::{die, Stop};
 use crate::queue::planscan::realpath_m;
+use agent_core::digits;
 
 const USAGE: &str = include_str!("../usage.txt");
 
@@ -26,10 +27,6 @@ pub(super) struct Args {
     pub note: String,
     pub body_only: bool,
     pub dry: bool,
-}
-
-fn number(s: &str) -> bool {
-    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// `<owner>/<repo>`: one slash, no `#`, no space.
@@ -105,9 +102,9 @@ impl Args {
     fn check(&mut self) -> Gate {
         let phased = !self.plan.is_empty() || !self.phase.is_empty();
         let rules = [
-            (number(&self.pr), "a PR number is required (try --help)".to_string()),
+            (digits(&self.pr), "a PR number is required (try --help)".to_string()),
             (
-                self.sup.is_empty() || number(&self.sup) && self.sup != self.pr,
+                self.sup.is_empty() || digits(&self.sup) && self.sup != self.pr,
                 format!("--supersedes takes the number of the closed PR #{} replaced, in its repo, not {}", self.pr, self.sup),
             ),
             (self.repo.is_empty() || slug(&self.repo), format!("--repo takes <owner>/<repo>, not {}", self.repo)),
@@ -240,7 +237,7 @@ impl Land {
         // gate: al-admin-human
         die(format!(
             "{} is the human's: queue item {}{}, caller kind {}; only a session the human opened may skip a review, so nothing merged. A PR waiting on a required review waits for the human: agent-ask post, then stop",
-            ["--admin", "--outage"][usize::from(self.c.outage)],
+            if self.c.outage { "--outage" } else { "--admin" },
             self.c.item,
             crate::land::gate::ctx::opt(" is origin ", &origin),
             kind.as_str()
@@ -294,7 +291,7 @@ impl Land {
 }
 
 /// The landing's fixed facts: where its tools, its plans and the two dotfiles repos are.
-pub(super) fn places(a: &Args, tries: u32, poll: u64) -> Result<Ctx, String> {
+pub(super) fn places(a: &Args, tries: u32) -> Result<Ctx, String> {
     let bin = crate::front::local()?.join("bin").display().to_string();
     let home = crate::var("HOME");
     let stowed = [
@@ -305,7 +302,7 @@ pub(super) fn places(a: &Args, tries: u32, poll: u64) -> Result<Ctx, String> {
         s if s.is_empty() => crate::front::settings()?.get("land.REVIEW_SHARE")?,
         s => s,
     };
-    if !number(&share) || share.starts_with('0') {
+    if !digits(&share) || share.starts_with('0') {
         return Err(format!("the tier-3 review share '{share}' is not a whole number above 0 (AGENT_LAND_REVIEW_SHARE, else settings get land.REVIEW_SHARE)"));
     }
     Ok(Ctx {
@@ -316,7 +313,12 @@ pub(super) fn places(a: &Args, tries: u32, poll: u64) -> Result<Ctx, String> {
         body_only: a.body_only,
         plan: a.plan.clone(),
         phase: a.phase.clone(),
-        method: ["--squash", "--merge"][usize::from(a.merge_commit)].into(),
+        method: (if a.merge_commit {
+            "--merge"
+        } else {
+            "--squash"
+        })
+        .into(),
         partial: a.partial,
         dry: a.dry,
         outage: a.outage,
@@ -326,10 +328,11 @@ pub(super) fn places(a: &Args, tries: u32, poll: u64) -> Result<Ctx, String> {
         pub_dir: crate::var_or("DOTFILES", &stowed[0]),
         priv_dir: crate::var_or("DOTFILES_PRIVATE", &stowed[1]),
         stowed,
-        review: crate::pr_ci::REVIEW_CONTEXT.into(),
+        review: crate::pr_ci::Settings::from_env()
+            .review
+            .unwrap_or_default(),
         review_share: share,
         tries,
-        poll: poll.to_string(),
         ..Ctx::default()
     })
 }

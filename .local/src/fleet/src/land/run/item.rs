@@ -411,7 +411,7 @@ impl Land {
         if let Some(i) = refs.iter().position(|r| self.same_pr(r)) {
             let closing = c.of("closing_pr");
             let closed = closing == c.pr_ref || closing.is_empty() && i == 0;
-            return Ok(["again", "rerun"][usize::from(closed)]);
+            return Ok(if closed { "rerun" } else { "again" });
         }
         let Some(own) = c.nwo() else {
             // gate: al-item-pr-gate
@@ -458,10 +458,11 @@ impl Land {
     }
 
     /// The item's refs name a repo by the name it had when they were recorded, and a moved repo answers to both, so
-    /// every comparison read the item's own PR as another one. A repo other than WANT is asked once per run (`gh repo
+    /// every comparison read the item's own PR as another one. A repo other than the landing's own is asked once per run (`gh repo
     /// view` follows the redirect; the answer is kept, so the record step's re-read is rewritten the same way even if gh
     /// then fails). GitHub only: a Forgejo landing, or a ref the forge cannot resolve, keeps its ref.
-    pub(super) fn canon_item_refs(&mut self, want: &str) {
+    pub(super) fn canon_item_refs(&mut self) {
+        let want = &self.c.nwo().unwrap_or("").to_string();
         if !self.c.fj.is_empty() || !want.contains('/') {
             return;
         }

@@ -25,20 +25,9 @@ pub(super) fn enter(dir: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-fn map_file() -> String {
-    let home = format!(
-        "{}/.config/shared-hooks/project-map.json",
-        crate::var("HOME")
-    );
-    crate::var_or(
-        "AGENT_QUEUE_PROJECT_MAP",
-        &crate::var_or("PROJECT_MAP_FILE", &home),
-    )
-}
-
 /// The project registry, None when it cannot be read.
 pub(super) fn registry() -> Option<project_map::Registry> {
-    project_map::Registry::from_path(Path::new(&map_file()))
+    project_map::Registry::from_path(&project_map::map_path())
 }
 
 /// `HOST/O/R` when a tracker of MAP has REPO as its `forgejo` slug and that forge is a listed host. Exact: case is the
@@ -81,8 +70,8 @@ fn sweep(root: &str, keep: &str) {
     }
 }
 
-/// One checksum over the code a landing runs: its sources and the shared libs, never the binary, which every crate
-/// change relinks. A file that cannot be read mid-replace reads as changed code.
+/// One checksum over the code a landing runs: the crates its steps are compiled from and the shared libs, never the
+/// binary, whose bytes a relink changes. A file that cannot be read mid-replace reads as changed code.
 pub(super) fn code_sum() -> String {
     fn walk(dir: PathBuf, ext: &str, all: &mut Vec<PathBuf>) {
         for p in std::fs::read_dir(dir)
@@ -101,11 +90,10 @@ pub(super) fn code_sum() -> String {
     let Ok(local) = crate::front::local() else {
         return String::new();
     };
-    let src = local.join("src/fleet/src");
-    let mut files: Vec<PathBuf> = ["call", "clock", "ancestry", "sha1"]
-        .map(|m| src.join(format!("{m}.rs")))
-        .into();
-    walk(src.join("land"), "rs", &mut files);
+    let mut files = Vec::new();
+    for krate in ["fleet", "agent-core", "project-map"] {
+        walk(local.join("src").join(krate).join("src"), "rs", &mut files);
+    }
     walk(local.join("lib"), "sh", &mut files);
     files.sort();
     let mut all = Vec::new();
@@ -235,7 +223,7 @@ impl Land {
             .forge_pr(&["dir", &format!("{repo}#{pr}")])
             .unwrap_or_default();
         if dir.is_empty() {
-            let map = std::fs::read_to_string(map_file())
+            let map = std::fs::read_to_string(project_map::map_path())
                 .ok()
                 .and_then(|t| json::parse(&t))
                 .unwrap_or(Value::Null);

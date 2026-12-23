@@ -63,8 +63,11 @@ gone() { ! _tm has-session 2>/dev/null; }
 }
 
 @test "Enter runs the selected chip's click and closes the menu" {
+  # The bar texts have landed before Enter: an Enter landing the instant the live read ends can lose
+  # its search in fzf and hang (control-menu's settle comment). Enter during the load: next test.
   open_menu
   wait_until 'screen_has "Good hover"'
+  wait_until 'screen_matches "A good chip +OK 3"'
   tmux_keys Enter
   wait_until gone
   wait_until '[ -s "$FX/clicked" ]'

@@ -9,7 +9,7 @@ load 'common'
 # land_copy: a copy of agent-land's binary and source, which a test may change, beside the real bin and lib, so the
 # repo's files stay untouched. LAND runs the copy.
 land_copy() {
-  mkdir -p "$SANDBOX/land/src/fleet/src" "$SANDBOX/land/src/target/release"
+  mkdir -p "$SANDBOX/land/src/fleet/src/queue" "$SANDBOX/land/src/target/release"
   cp -r "$REPO_ROOT/.local/src/fleet/src/land" "$SANDBOX/land/src/fleet/src/"
   LAND="$SANDBOX/land/src/target/release/agent-land"
   cp "$(realpath "$REPO_ROOT/.local/bin/agent-land")" "$LAND"
@@ -17,11 +17,12 @@ land_copy() {
   ln -s "$REPO_ROOT/.local/lib" "$SANDBOX/land/lib"
 }
 
-# moved_at_merge: `gh pr merge` also changes the copy's source, as an autopull during the merge queue would.
+# moved_at_merge: `gh pr merge` also changes the copy's source, as an autopull during the merge queue would. The file is
+# the queue's: every crate the landing runs in process counts, not its own folder alone.
 moved_at_merge() {
   mv "$NOTES_FIXTURE/gh.script" "$NOTES_FIXTURE/gh.main"
   gh_script <<EOF
-[ "\$1 \$2" != 'pr merge' ] || echo '// moved' >>"$SANDBOX/land/src/fleet/src/land/plumb.rs"
+[ "\$1 \$2" != 'pr merge' ] || echo '// moved' >>"$SANDBOX/land/src/fleet/src/queue/moved.rs"
 . "\$NOTES_FIXTURE/gh.main"
 EOF
 }

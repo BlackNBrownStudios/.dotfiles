@@ -81,7 +81,7 @@ impl Land {
             self.sup_ref.clone(),
         );
         self.c.pr_ref = format!("{repo}#{}", self.c.pr);
-        self.canon_item_refs(&repo);
+        self.canon_item_refs();
         if !self.sup.is_empty() {
             self.sup_ref = format!("{repo}#{}", self.sup);
             self.drop_sup();
@@ -124,7 +124,7 @@ impl Land {
             ("redwait", k.red_main_wait.to_string()),
             ("tempfail", crate::EX_TEMPFAIL.to_string()),
             ("method", c.method.clone()),
-            ("admin", ["", " --admin"][usize::from(self.admin)].into()),
+            ("admin", (if self.admin { " --admin" } else { "" }).into()),
             ("mtries", MIRROR_TRIES.to_string()),
             ("mpoll", MIRROR_POLL.to_string()),
             ("store", c.plan_store.clone()),

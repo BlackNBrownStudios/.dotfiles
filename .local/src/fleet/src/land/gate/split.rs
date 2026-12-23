@@ -98,7 +98,7 @@ fn full(pr: &Value) -> String {
 
 /// PR is the one this landing merges.
 fn mine(c: &Ctx, pr: &Value) -> bool {
-    let forge = ["fj", "gh"][usize::from(c.fj.is_empty())];
+    let forge = if c.fj.is_empty() { "gh" } else { "fj" };
     text(pr, "forge") == forge && full(pr).eq_ignore_ascii_case(&c.pr_ref)
 }
 

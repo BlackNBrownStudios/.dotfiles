@@ -98,7 +98,11 @@ impl Land {
         }
         let credited = self.record_item()?;
         let how = if self.c.partial { "partial" } else { "done" };
-        let left = ["", ", left open for the final landing"][usize::from(self.c.partial)];
+        let left = if self.c.partial {
+            ", left open for the final landing"
+        } else {
+            ""
+        };
         println!(
             "item: {} {how} with pr:{}{credited}{left}",
             self.c.item, self.c.pr_ref
@@ -156,13 +160,7 @@ impl Land {
     /// is filed once as a map entry to add, not this landing's fault.
     fn stores(&self) {
         let Some(repo) = self.c.nwo() else { return };
-        let map = crate::var_or(
-            "SO_PROJECT_MAP",
-            &format!(
-                "{}/.config/shared-hooks/project-map.json",
-                crate::var("HOME")
-            ),
-        );
+        let map = crate::land::pr::so_map();
         // The PR's URL carries the public host; the store keys a Forgejo repo by its own (ar-4530).
         let key = store_key(
             &store_name(&url_host(&self.url), repo),
@@ -230,7 +228,7 @@ impl Land {
     // gate: none
     fn record_more(&mut self) -> Gate<String> {
         self.item_again()?;
-        self.canon_refs();
+        self.canon_item_refs();
         let c = &self.c;
         let had = c.of("pr");
         let mut args = vec![
@@ -242,11 +240,6 @@ impl Land {
         args.extend(self.landed_by());
         self.set_item(&args)?;
         Ok(format!(", beside {had}"))
-    }
-
-    fn canon_refs(&mut self) {
-        let repo = self.c.nwo().unwrap_or("").to_string();
-        self.canon_item_refs(&repo);
     }
 
     // gate: none
@@ -263,10 +256,10 @@ impl Land {
         self.item_again()?;
         self.drop_sup();
         self.set_row();
-        self.canon_refs();
+        self.canon_item_refs();
         let merges = self.lists()?;
         let c = &self.c;
-        let marker = ["", "yes"][usize::from(c.partial)];
+        let marker = if c.partial { "yes" } else { "" };
         let mut args = vec![
             "set".to_string(),
             c.item.clone(),

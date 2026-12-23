@@ -53,7 +53,11 @@ fn gate(c: &Ctx, words: &[String]) -> Gate {
             Ok(())
         }
         _ => {
-            [ledger::unlisted, ledger::listed][usize::from(words[1] == "listed")](&words[2]);
+            (if words[1] == "listed" {
+                ledger::listed
+            } else {
+                ledger::unlisted
+            })(&words[2]);
             Ok(())
         }
     }
@@ -77,7 +81,7 @@ pub fn dispatch(call: &Call) -> Result<i32, String> {
         )
     })?;
     let k = Knobs::new();
-    let mut c = args::places(&args::Args::default(), k.queue_tries, k.queue_poll)?;
+    let mut c = args::places(&args::Args::default(), k.queue_tries)?;
     over(&mut c, &want);
     c.scratch = place::scratch().ok_or("no scratch dir")?;
     let done = gate(&c, &call.words);

@@ -82,7 +82,7 @@ pub fn why(c: &Ctx, files: &str) -> Result<Option<String>, String> {
         let mut cmd = Command::new(format!("{}/gate-guard", c.land_bin));
         let (rc, out, err) = run(cmd.arg("label").stdin(Stdio::null()));
         if rc != 0 || out.is_empty() {
-            let said = [&err, &out][usize::from(err.is_empty())];
+            let said = if err.is_empty() { &out } else { &err };
             return Err(format!("gate-guard label: {}", lastline(said)));
         }
         if has_word(&labels.to_lowercase(), &out.to_lowercase()) {
@@ -258,7 +258,7 @@ fn reviewer(c: &mut Ctx, head: &str) -> Gate<String> {
     let mine = |c: &Ctx| {
         own_validate(c).map_or_else(
             || {
-                let who = [me.as_str(), "this session"][usize::from(me.is_empty())];
+                let who = if me.is_empty() { "this session" } else { me.as_str() };
                 // gate: none
                 die(format!("could not read {}'s validate items, so whether {who} is #{}'s is unknown; re-run", c.item, c.pr))
             },
@@ -273,8 +273,16 @@ fn reviewer(c: &mut Ctx, head: &str) -> Gate<String> {
     }
     let item = &c.item;
     if vslug.is_empty() || me != vslug {
-        let want = [vslug.as_str(), "none filed"][usize::from(vslug.is_empty())];
-        let who = [me.as_str(), "a session with no queue item"][usize::from(me.is_empty())];
+        let want = if vslug.is_empty() {
+            "none filed"
+        } else {
+            vslug.as_str()
+        };
+        let who = if me.is_empty() {
+            "a session with no queue item"
+        } else {
+            me.as_str()
+        };
         // gate: al-verdict-gate
         return die(format!(
             "--verdict comes from the session of {item}'s validate item ({want}), not {who}"
@@ -340,7 +348,11 @@ pub fn verdict(c: &mut Ctx) -> Gate {
     let vslug = reviewer(c, &head)?;
     let sha = verdict_sha(c, &vslug, &head)?;
     let (at, review, verdict) = (cut(&sha), &c.review, &c.verdict);
-    let state = ["failure", "success"][usize::from(verdict == "pass")];
+    let state = if verdict == "pass" {
+        "success"
+    } else {
+        "failure"
+    };
     // The description keeps its "<vslug>: " prefix, which validate matches.
     if vslug.chars().count() + 3 > DESC_MAX {
         // gate: none
