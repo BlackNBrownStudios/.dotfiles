@@ -16,8 +16,6 @@ hosted_faults() {
   grep -qF -- "runs-on: &job-pod \${{ fromJSON(matrix.runner == 'hosted' && '\"ubuntu-24.04\"' || " "$1" || echo "runs-on: a hosted shard is not sent to ubuntu-24.04"
   grep -qF -- "image: \${{ matrix.runner != 'hosted' && (matrix.kind == 'editors' && needs.image.outputs.editors-image || needs.image.outputs.job-image) || '' }}" "$1" || echo "container: a hosted shard keeps the job image"
   grep -qF -- "(needs.image.outputs.job-image == '' || matrix.runner == 'hosted')" "$1" || echo "test-image: a hosted shard loads no image"
-  # The fork rule: the queue-bin job asks the same fork question as the &pool anchor, and a fork
-  # sends every shard hosted whatever the hosted-free count says.
   grep -qF 'counts=$(tests/hosted-busy.sh "$GITHUB_RUN_ID")' "$1" || echo "queue-bin: the hosted-free count does not read the live hosted load"
   grep -qF '::notice title=pool shards::' "$1" || echo "queue-bin: no pool shards notice for other runs' home line"
   grep -qF '::notice title=home set::$HOME_LABELS' "$1" || echo "queue-bin: no home set notice, so other runs cannot tell whose line its shards join"
@@ -30,6 +28,8 @@ holders = [n for n, j in jobs.items() if any("title=hosted shards" in str(s.get(
 q = jobs["queue-bin"]
 # The step's env over the job's: a setting left on another job reaches the split empty.
 env = {**q.get("env", {}), **(q["steps"][-1].get("env") or {})}
+# The fork rule: the queue-bin job asks the same fork question as the &pool anchor, and a fork
+# sends every shard hosted whatever the hosted-free count says.
 if "head.repo.full_name != github.repository" not in str(env.get("SHARD_FORK")): print("queue-bin: no fork test on SHARD_FORK")
 if env.get("HOME_LABELS") != "${{ needs.image.outputs.job-pod != '' && needs.image.outputs.job-pod || vars.LINUX_RUNNER_LIGHT }}": print("queue-bin: HOME_LABELS is not the set the pool shards take")
 if env.get("HOSTED_CAP") != "${{ vars.CI_HOSTED_CAP }}": print("queue-bin: HOSTED_CAP is not the CI_HOSTED_CAP variable")

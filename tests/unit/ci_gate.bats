@@ -856,15 +856,14 @@ sys.exit(0 if "picks" in needs and "needs.picks.outputs.ui == '"'"'true'"'"'" in
   STUB_TABLE=$(printf '# header\n22.0\tunit/a.bats\n33.0\tunit/b.bats') SAVED=77 run run_step "$WF" weights table pull_request
   assert_success
   assert_output --partial 'Shard weights: 2 files from the table saved as 77'
-  run grep -v '^#' "$BATS_TEST_TMPDIR/w/weights.tsv"
-  assert_output "$(printf '22.0\tunit/a.bats\n33.0\tunit/b.bats')"
-  run grep -c 'unit/b.bats' "$BATS_TEST_TMPDIR/w/out"
-  assert_output 1
-  # No artifact ever saved: a warning, an empty table and no weights file, so the shards weigh by @test count.
+  run sed -n '/^table<<EOF_TABLE$/,/^EOF_TABLE$/p' "$BATS_TEST_TMPDIR/w/out"
+  assert_output "$(printf 'table<<EOF_TABLE\n# header\n22.0\tunit/a.bats\n33.0\tunit/b.bats\nEOF_TABLE')"
+  # No artifact ever saved: a warning and an empty table, so the shards weigh by @test count.
   run run_step "$WF" weights table pull_request
   assert_success
   assert_output --partial '::warning::no shard-weights artifact'
-  [ ! -e "$BATS_TEST_TMPDIR/w/weights.tsv" ] || fail "a cold cache wrote a weights file"
+  run sed -n '/^table<<EOF_TABLE$/,/^EOF_TABLE$/p' "$BATS_TEST_TMPDIR/w/out"
+  assert_output "$(printf 'table<<EOF_TABLE\nEOF_TABLE')"
   # The table comes from the artifact API, which every runner kind reads; the Actions cache is not
   # used for it (its version hashes the compression, so a hosted runner missed a pool pod's entry,
   # run 46734186680), and a failed lookup or download fails the job (no continue-on-error).

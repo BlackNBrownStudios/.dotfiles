@@ -468,7 +468,6 @@ jobs:
             echo "Shard weights: none, so every shard weighs its files by @test count" >>"$GITHUB_STEP_SUMMARY"
           fi
           { echo 'table<<EOF_TABLE'; [ -z "$table" ] || printf '%s\n' "$table"; echo EOF_TABLE; } >>"$GITHUB_OUTPUT"
-          [ -z "$table" ] || printf '%s\n' "$table" >"$RUNNER_TEMP/weights.tsv"
       # The one base every pick reads, here and in the picks job (which runs this step by its anchor):
       # a pull request's first parent (the base tip its merge commit sits on); a merge queue run's group
       # base, the main tip its entries sit on, fetched here (depth 1, no blobs) since the checkout
