@@ -129,6 +129,28 @@ EOF
   assert_equal "$(holder "$ORIGIN")" b
 }
 
+@test "renew removes a lease cache whose shallow list outgrew the limit, and the next fetch makes it again" {
+  local list="$SANDBOX/b/.sync/lease.git/shallow"
+  # a writes a new tip each round and b fetches it, so b's list gains a line a round.
+  rounds() {
+    local round
+    for round in $(seq "$1" "$2"); do
+      FLEET_LEASE_NOW=$((T0 + round * 200)) on a renew >/dev/null 2>&1
+      FLEET_LEASE_NOW=$((T0 + round * 200)) on b renew >/dev/null 2>&1
+    done
+  }
+  export FLEET_LEASE_SHALLOW_MAX=100
+  rounds 1 6
+  # The negative control: under the limit the list is kept, and it grew with the writes.
+  [ "$(wc -l < "$list")" -ge 4 ] || fail "the shallow list did not grow: $(cat "$list")"
+  export FLEET_LEASE_SHALLOW_MAX=2
+  rounds 7 12
+  [ ! -e "$list" ] || [ "$(wc -l < "$list")" -le 3 ] || fail "the shallow list was not reset: $(wc -l < "$list") lines"
+  [ ! -e "$SANDBOX/b/.sync/lease.git.old" ] || fail "the removed cache was left behind"
+  FLEET_LEASE_NOW=$((T0 + 2400)) run -0 on b holder
+  assert_output a
+}
+
 # notified <machine> -> the agent-notify calls that machine made, one a line, without its name.
 notified() { sed -n "s/^$1 //p" "$SANDBOX/notify.log" 2>/dev/null; }
 
@@ -305,6 +327,16 @@ notified() { sed -n "s/^$1 //p" "$SANDBOX/notify.log" 2>/dev/null; }
   assert_equal "$(holder "$ORIGIN")" b
 }
 
+@test "pin saves this machine's record before it writes backup, so a hung write leaves none stale (ar-11143)" {
+  systemctl_stub
+  on a fleet-dispatch 2>/dev/null
+  ready b b
+  printf '#!/bin/sh\ncp "%s" "%s"\n' "$SANDBOX/b/.sync/lease-fleet" "$SANDBOX/at-backup" > "$BACKUP/hooks/pre-receive"
+  chmod +x "$BACKUP/hooks/pre-receive"
+  human b pin b >/dev/null 2>&1
+  assert_equal "$(cat "$SANDBOX/at-backup")" "b $((T0 + 300)) origin"
+}
+
 @test "a pin to the machine it runs on starts its tenure, and a re-pin to the holder keeps it" {
   on a fleet-dispatch 2>/dev/null
   ready b b
@@ -323,7 +355,7 @@ notified() { sed -n "s/^$1 //p" "$SANDBOX/notify.log" 2>/dev/null; }
   run on a fleet-dispatch
   assert_success
   run -2 on b fleet-dispatch
-  assert_output --partial "no remote of the store answered, so b cannot tell"
+  assert_output --partial "no remote of the store answered with a current lease, so b cannot tell"
   # Inside the margin the holder must reach a remote, so it stops too.
   export FLEET_LEASE_NOW=$((T0 + 250))
   run -2 on a fleet-dispatch
@@ -343,6 +375,44 @@ notified() { sed -n "s/^$1 //p" "$SANDBOX/notify.log" 2>/dev/null; }
   assert_output --partial "on origin"
   assert_equal "$(holder "$BACKUP")" b
   run -1 on a fleet-dispatch
+}
+
+# 2026-12-21: backup missed origin's 20:03 write, so a read of it named a lease lapsed at 20:00 while origin's ran to 20:08 (ar-11143).
+@test "a backup read older than this machine's record never replaces it, so a live holder stays known" {
+  systemctl_stub
+  on a fleet-dispatch 2>/dev/null
+  printf '#!/bin/sh\nexit 1\n' > "$BACKUP/hooks/pre-receive"; chmod +x "$BACKUP/hooks/pre-receive"
+  export FLEET_LEASE_NOW=$((T0 + 200))
+  # renew, not a gate: a gate passes on the record until MARGIN_S is left and would write nothing.
+  on a renew >/dev/null 2>&1
+  assert_equal "$(git -C "$BACKUP" show lease/fleet:lease | sed -n 's/^expires=//p')" "$((T0 + 300))"
+  run -1 on b fleet-dispatch
+  # A no-lease machine that reads only backup, still live, keeps the newer record too.
+  : > "$SANDBOX/b/.sync/no-lease"
+  conf "$R/gone.git"
+  export FLEET_LEASE_NOW=$((T0 + 250))
+  on b renew >/dev/null 2>&1
+  assert_equal "$(cat "$SANDBOX/b/.sync/lease-fleet")" "a $((T0 + 500)) origin"
+  rm "$SANDBOX/b/.sync/no-lease"
+  # origin stops answering b past backup's expiry, inside origin's.
+  export FLEET_LEASE_NOW=$((T0 + 301))
+  run -1 on b fleet-dispatch
+  assert_output --partial "a holds the fleet lease until"
+  run -1 on b held
+  assert_output --partial "a holds the fleet lease until"
+  # Past origin's expiry too, the pinned holder is still the one b names.
+  export FLEET_LEASE_NOW=$((T0 + 501))
+  run -1 on b fleet-dispatch
+  assert_output --partial "pinned to a"
+  # The holder, near its expiry and cut off the same way, meets a backup that names b as of long ago.
+  local blob tree
+  blob=$(printf 'holder=b\nexpires=%s\n' $((T0 + 100)) | git -C "$BACKUP" hash-object -w --stdin)
+  tree=$(printf '100644 blob %s\tlease\n' "$blob" | git -C "$BACKUP" mktree)
+  git -C "$BACKUP" update-ref refs/heads/lease/fleet "$(git -C "$BACKUP" -c user.name=t -c user.email=t@t commit-tree "$tree" -m stale)"
+  export FLEET_LEASE_NOW=$((T0 + 450))
+  run -2 on a fleet-dispatch
+  run on a held
+  assert_success
 }
 
 @test "a machine that is not a peer of the store never takes the lease" {

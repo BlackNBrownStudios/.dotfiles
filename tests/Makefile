@@ -153,7 +153,7 @@ test-docker:
 # The actual ui run. Guarded twice: here for a readable message, and again per-test in
 # require_disposable_host() so `bats ui/` typed by hand cannot slip past this Makefile.
 test-ui-inner: $(BATS)
-	@if [ -z "$$COCKPIT_TEST_DISPOSABLE" ] || [ ! -f /.dockerenv ]; then \
+	@if [ -z "$$COCKPIT_TEST_DISPOSABLE" ] || [ ! -f /etc/cockpit-test-image ]; then \
 	  echo "REFUSING: the ui tier starts real tmux servers and must not run on this machine."; \
 	  echo "          Run 'make -C tests test-ui', which runs it inside the test container."; \
 	  exit 1; \

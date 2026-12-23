@@ -47,7 +47,7 @@
 #   fleet-dispatch rollup [--dry]  each cause of a run that did not land (a trainee reject, a failed or no-PR item, a model-lane demote or retire) seen DISPATCH_ROLLUP_MIN times in DISPATCH_ROLLUP_DAYS: one fix row on the board, joined night to night by its cause (nightly-measure runs it)
 #   fleet-dispatch direct-land SLUG [--rc N]  a direct run's tail, in its worktree: a clean run's diff committed, a PR opened and landed on CI
 #   fleet-dispatch start --project P [--profile X] [--agent] [--model M] [--harness H]
-#       (--item SLUG | --brief FILE --row KEY [--mode plan] [--now] [--cwd REPO]
+#       (--item SLUG | --brief FILE --row KEY [--mode plan] [--queue-only] [--now] [--cwd REPO]
 #        | --resume ID --session NAME --cwd DIR [--server S] [--window NAME] [--item SLUG] [--prompt TEXT])
 #       [--host W]                   start ONE session the way every agent must: see cmd_start
 #   fleet-dispatch hosts [--json] [--live]  each fleet worker, then this machine while it holds the fleet lease, from the newest probe's snapshot (HOSTS_SNAP, a pass's or a kick's) while it is under DISPATCH_KEPT_MIN old: placed or not, run units, load, and why it takes no session; --live reads now, with who holds the fleet lease, stuck starts, and (text only) each project with queued items no worker can take, and why; off the fleet lease holder it runs on the holder
@@ -146,9 +146,9 @@ DISPATCH_CONF_KEYS=(
   DISPATCH_ROLLUP_DAYS DISPATCH_ROLLUP_MIN DISPATCH_ROLLUP_BOARD
   DISPATCH_ROLLUP_TAGS DISPATCH_PROVIDER_HOLD_MIN
   DISPATCH_STARVED_MIN
-  DISPATCH_FLAP_MOVES DISPATCH_JUDGE_MAX DISPATCH_TWIN_DAYS DISPATCH_TWIN_MIN DISPATCH_TWIN_TOP
+  DISPATCH_FLAP_MOVES DISPATCH_TWIN_DAYS DISPATCH_TWIN_MIN DISPATCH_TWIN_TOP
   DISPATCH_TWIN_CHARS
-  DISPATCH_DETAIL_CHARS DISPATCH_EXIT_MAX DISPATCH_START_WAIT
+  DISPATCH_DETAIL_CHARS DISPATCH_START_WAIT
   DISPATCH_REAP_GRACE DISPATCH_REAP_CONFIRM DISPATCH_HOST_DEAD DISPATCH_PREEMPT
   DISPATCH_CLEANUP_PROJECTS DISPATCH_PLAN_RULES
   DISPATCH_ASK_FRESH_H DISPATCH_PREEMPT_REST
