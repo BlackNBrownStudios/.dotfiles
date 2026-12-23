@@ -202,7 +202,7 @@ watch_labels_json() {
 }
 
 # hand_fired <conf> -> 0 when nothing starts the runner on a clock: no SCHEDULE and no
-# AUTOSTART=yes, the SCHEDULE/AUTOSTART test of fleet-bench's scheduled_runner. Its last
+# AUTOSTART=yes, the SCHEDULE/AUTOSTART test of fleet-bench's ledger (ledger_run.rs scheduled). Its last
 # verdict is one old run's, so it is not a fault the Overview row can clear.
 hand_fired() {
     ! grep -qE '^(SCHEDULE=["'"'"']?[^"'"'"' ]|AUTOSTART=["'"'"']?yes)' "$1"
