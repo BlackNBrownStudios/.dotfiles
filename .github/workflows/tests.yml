@@ -125,7 +125,7 @@ env:
 # repo; the shell-test-harness skill, section 5). A fork's pull request always runs hosted, so a stranger's code
 # never runs on the home LAN, and its shards all go hosted (SHARD_FORK). No label routes a run:
 # every other job of a same-repo PR takes &pool (ci.md, Runners), or &job-pod when it runs in the
-# test image, but rust, which takes the &pool choice with LINUX_RUNNER_RUST, its 4-core set.
+# test image, but rust, which takes its 4-core set (LINUX_RUNNER_RUST) or runs hosted.
 # fleet-agent.yml's image job copies the &pool
 # choice (ci_gate.bats pins it, ci_rust_runner.bats the rust job).
 # tests/unit/ci_gate.bats fails on a job with any other runs-on. The other exception is the fast
@@ -1420,13 +1420,11 @@ jobs:
     name: rust crates (test + fmt + clippy)
     needs: [image, picks]
     if: ${{ !cancelled() && needs.image.result == 'success' && needs.picks.outputs.rust == 'true' }}
-    # The &pool choice with the repo variable LINUX_RUNNER_RUST in place of the pool: the home set
-    # whose pods book 4 cores (home-config arc-repo-dotfiles-rust, label rust-4core, ar-9047). Cargo
-    # sizes its jobs from the pod's booking (tests/cpus.sh), and a light-pool pod books 1 core. With
-    # the variable unset, the pool off or a fork, it runs GitHub-hosted (4 cores). The set starts a
-    # job only in a job container, so with no image in the registry the job takes the pool, which
-    # loads it. ci_rust_runner.bats pins it.
-    runs-on: ${{ fromJSON(needs.image.outputs.rust-pod != '' && needs.image.outputs.rust-pod || ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT && vars.LINUX_RUNNER_RUST && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"')) }}
+    # The home set in LINUX_RUNNER_RUST, whose pods book 4 cores (home-config arc-repo-dotfiles-rust,
+    # label rust-4core, ar-9047), else GitHub-hosted (4 cores): the variable unset, the pool off, or no
+    # image in the registry, which a fork's run never has. Never the pool: cargo sizes its jobs from the
+    # pod's booking (tests/cpus.sh), and a pool pod books 1 core. ci_rust_runner.bats pins it.
+    runs-on: ${{ fromJSON(needs.image.outputs.rust-pod || '"ubuntu-24.04"') }}
     container:
       image: ${{ needs.image.outputs.full-image }}
       credentials: *registry-login
