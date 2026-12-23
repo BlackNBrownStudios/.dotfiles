@@ -204,7 +204,7 @@ fn tmux_server(tmux: &str) -> Option<String> {
 }
 
 /// `systemd-escape -- <s>`, one unit-name part, so a literal `-` only separates the parts.
-fn unit_part(s: &str) -> String {
+pub(crate) fn unit_part(s: &str) -> String {
     if s.is_empty() {
         return String::new();
     }

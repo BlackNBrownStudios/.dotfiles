@@ -26,6 +26,8 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         .or_else(|| route(c, super::held::OPS))
         .or_else(|| route(c, super::heldrows::OPS))
         .or_else(|| route(c, super::hosts::OPS))
+        .or_else(|| route(c, super::hostlive::OPS))
+        .or_else(|| route(c, super::probe::OPS))
         .or_else(|| route(c, super::board::OPS))
         .or_else(|| route(c, super::runend::OPS))
         .or_else(|| route(c, super::closers::OPS))

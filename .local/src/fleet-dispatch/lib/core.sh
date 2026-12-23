@@ -313,11 +313,8 @@ declare -gA SESSION_SNAP=()
 # PR_SNAP: the PR state lines a reap read at its start (reap_prs); settle_item alone reads them (pr_snap_line), every other reader reads live.
 declare -gA PR_SNAP=()
 session_live() {
-  [ -n "${3:-}" ] && [ "$3" != "${FLEET_HOST:-}" ] || { tmux -L "$2" has-session -t "=$1" 2>/dev/null; return; }
-  [ -z "${SESSION_SNAP["$3|$2|$1"]+x}" ] || return "${SESSION_SNAP["$3|$2|$1"]}"
-  fleet_hosts >/dev/null
-  fleet_host "$3" >/dev/null || return 1
-  fleet_host_run "$3" tmux -L "$2" has-session -t "=$1" 2>/dev/null
+  if [ -n "${3:-}" ] && [ "$3" != "${FLEET_HOST:-}" ] && [ -n "${SESSION_SNAP["$3|$2|$1"]+x}" ]; then return "${SESSION_SNAP["$3|$2|$1"]}"; fi
+  dispatch_store session-live -- "$1" "$2" "${3:-}"
   [ $? -ne 1 ]
 }
 
