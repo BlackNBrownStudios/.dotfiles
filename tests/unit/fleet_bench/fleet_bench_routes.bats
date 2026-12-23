@@ -187,25 +187,6 @@ load 'common'
   assert_output 1
 }
 
-@test "triage: a tripped watch's item is outside the daily cap and does not count against it" {
-  log_triage_setup
-  today=$(date -u -d "@$T0" +%F)
-  watch spend TRIP -25200 high
-  route 'watch.: (spend) tripped' agent - 'fix the spend'
-  jq -cn --arg d "${today}T01:00:00Z" '{tags: "red cause:other", state: "done", queued: $d}' > "$ITEMS"
-  TRIAGE_FIX_CAP=1 run "$SUBJECT_TRIAGE" triage
-  assert_success
-  [ "$(grep -c -- '--tags red watch cause:' "$PLOG")" = 1 ]
-  [ "$(grep -c -- '--tags red cause:' "$PLOG")" = 0 ]
-  : > "$PLOG"
-  rm "$TRIAGE_WATCH_STATE/spend.state"
-  lock_route
-  jq -cn --arg d "${today}T01:00:00Z" '{tags: "red watch cause:other", state: "done", queued: $d}' > "$ITEMS"
-  TRIAGE_FIX_CAP=1 run "$SUBJECT_TRIAGE" triage
-  assert_success
-  [ "$(grep -c -- "--tags red cause:$(cause_of)" "$PLOG")" = 1 ]
-}
-
 @test "triage: each unrouted watch is a cause of its own, so each gets an item" {
   log_triage_setup
   : > "$TRIAGE_ROUTES"

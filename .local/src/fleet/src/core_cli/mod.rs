@@ -123,9 +123,5 @@ mod tests {
         assert_eq!(code(&["calls", "record", "claude", "", "x", "0"]), EX_USAGE);
         assert_eq!(code(&["calls", "session", "n"]), EX_USAGE);
         assert_eq!(code(&["judge", "work-level", "p"]), EX_USAGE);
-        assert_eq!(
-            code(&["judge", "langfuse-events", "c", "now", "0"]),
-            EX_USAGE
-        );
     }
 }

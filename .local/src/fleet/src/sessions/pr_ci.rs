@@ -244,7 +244,8 @@ impl<'a> Checks<'a> {
     /// test step cut at its own timeout-minutes, its tests' guard since the job's stopped counting
     /// the pod's start and stop (ar-10263); or `"hook"`, the same cut on an ARC pod, which ends with
     /// PR_CI_HOOK_CUT's line alone and no runner "timed out" line, and only when the job ran
-    /// PR_CI_HOOK_CUT_S or longer (ar-10623: #6377 run 50461303789, shards 16/64 and 20/64 at 600 s).
+    /// PR_CI_HOOK_CUT_S or longer (ar-10623: #6377 run 50461303789, shards 16/64 and 20/64 at 600 s);
+    /// one whose failed step ran whole minutes comes in as true (ar-11188, PR_CI_HOOK_CUT_SLACK).
     fn pull_cut(&self, check: &Value) -> Result<bool, String> {
         if outcome(check) != "FAILURE" {
             return Ok(false);

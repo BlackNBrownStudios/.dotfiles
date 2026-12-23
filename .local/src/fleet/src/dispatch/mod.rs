@@ -4,6 +4,7 @@
 //! native, listed in verbs. Two PR verbs: adopt-prs, the owner item of a stranded or blocked PR
 //! (adopt), and validate, a second agent's review of a PR head (validate), with the workflow-scope
 //! tag a requeue stamps (scope); the ladder's verbs (ladder, canary, runend, rollup_pass, direct).
+//! Reap's row closers are closers.
 //! What the verbs reach outside the crate is sys.
 
 pub mod active;
@@ -12,10 +13,12 @@ pub mod board;
 pub mod canary;
 pub mod candidates;
 pub mod cli;
+pub mod closers;
 pub mod covered;
 pub mod direct;
 pub mod events;
 pub mod held;
+pub mod heldrows;
 pub mod hop;
 pub mod hosts;
 pub mod kick;
@@ -28,6 +31,7 @@ pub mod lost;
 pub(crate) mod op;
 pub mod pace;
 pub mod pass_log;
+pub mod picks;
 pub mod rank;
 pub mod reads;
 pub mod record;
@@ -45,6 +49,7 @@ pub mod startrows;
 pub mod starve;
 pub mod stats;
 pub mod status;
+pub mod suggest;
 pub mod sys;
 pub mod trainee;
 pub mod validate;
