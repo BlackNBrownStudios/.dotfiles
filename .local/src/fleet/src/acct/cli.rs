@@ -14,8 +14,9 @@ use super::usage;
 use super::{accounts::env_set, launch};
 use crate::call::emit;
 use crate::json::{self, Value};
+use crate::promtext;
+use agent_core::files::replace_mode;
 use agent_core::settings::{say, Settings};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -52,10 +53,9 @@ const PACE: [&str; 9] = [
     "source.ALERT",
 ];
 
-/// The settings layer of the checkout whose `.local/lib` is `lib`, read in process; None having
+/// The settings layer of the checkout whose `.local` is `local`, read in process; None having
 /// said why.
-fn settings_of(lib: &Path) -> Option<Settings> {
-    let local = lib.parent().unwrap_or(lib);
+fn settings_of(local: &Path) -> Option<Settings> {
     Settings::from_env(&agent_core::settings::checkout(local))
         .map_err(|e| say("claude-acct", &e))
         .ok()
@@ -127,8 +127,8 @@ fn xdg(kind: &str, dot: &str, home: &Path) -> PathBuf {
 /// The pace settings in PACE's order (each but the last readable, else exit 1), where
 /// BURN_OVER_PCT comes from, and the live source.* overrides as key=value lines (sources.rs reads
 /// them so).
-fn pace_settings(lib: &Path) -> Result<(Vec<String>, String, String), i32> {
-    let s = settings_of(lib).ok_or(1)?;
+fn pace_settings(local: &Path) -> Result<(Vec<String>, String, String), i32> {
+    let s = settings_of(local).ok_or(1)?;
     let v = values(&s, &PACE);
     if v[..PACE.len() - 1].iter().any(String::is_empty) {
         return Err(1);
@@ -153,7 +153,7 @@ pub struct Env {
     pub me: String,
     pub proc: PathBuf,
     pub home: PathBuf,
-    pub lib: PathBuf,
+    pub local: PathBuf,
     /// The pace settings in PACE's order.
     pace: Vec<String>,
     /// The model weights and the active window, parsed once at load.
@@ -166,14 +166,13 @@ pub struct Env {
 
 impl Env {
     /// The environment and the settings, or exit 1 having said why. `local` is
-    /// `<checkout>/.local`, whose `lib/` holds the bash bridges (the settings are read in process).
+    /// `<checkout>/.local` (the settings are read in process).
     pub fn load(local: &Path) -> Result<Env, i32> {
         let fail = |e: String| {
             eprintln!("claude-acct: {e}");
             1
         };
         let home = PathBuf::from(env_set("HOME").unwrap_or_default());
-        let lib = local.join("lib");
         let accounts_file = agent_core::account::accounts_file();
         let sources = env_set("CLAUDE_ACCT_SOURCES").unwrap_or_else(|| {
             let dir = accounts_file.parent().unwrap_or(Path::new("."));
@@ -198,12 +197,12 @@ impl Env {
                 || xdg("CONFIG", ".config", &home).join("agentctl/harnesses.json"),
                 PathBuf::from,
             ),
-            lib: lib.clone(),
+            host_run: crate::hosts::host_run().into(),
             prom: Box::new(agent_core::prom::q_within),
             now,
         };
         let rate_ttl = seconds("CLAUDE_ACCT_RATE_TTL", RATE_TTL).map_err(fail)?;
-        let (v, burn_over_src, overrides) = pace_settings(&lib)?;
+        let (v, burn_over_src, overrides) = pace_settings(local)?;
         let weights = weights(&v).map_err(fail)?;
         Ok(Env {
             probe,
@@ -212,7 +211,7 @@ impl Env {
             me: me().map_err(fail)?,
             proc: PathBuf::from(env_set("CLAUDE_ACCT_PROC").unwrap_or_else(|| "/proc".into())),
             home,
-            lib,
+            local: local.to_path_buf(),
             pace: v,
             weights,
             burn_over_src,
@@ -380,45 +379,6 @@ fn exit_of(s: std::process::ExitStatus) -> i32 {
     s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0))
 }
 
-/// `body` written to a new temp file beside `dest` (`.<name>.<pid>.<ns>`) with `mode`, then renamed
-/// over it, so a reader never sees half. The file is made with `mode`, so it is never wider while
-/// it fills; the chmod after restores any bit the umask took.
-pub(crate) fn replace(dest: &Path, body: &[u8], mode: u32) -> std::io::Result<()> {
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    let dir = dest.parent().unwrap_or(Path::new("."));
-    let name = dest.file_name().unwrap_or_default().to_string_lossy();
-    let ns = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.subsec_nanos());
-    let tmp = dir.join(format!(".{name}.{}.{ns}", std::process::id()));
-    let wrote = std::fs::File::options()
-        .write(true)
-        .create_new(true)
-        .mode(mode)
-        .open(&tmp)
-        .and_then(|mut f| f.write_all(body))
-        .and_then(|_| std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode)))
-        .and_then(|_| std::fs::rename(&tmp, dest));
-    if wrote.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    wrote
-}
-
-/// The collector's directory as prom-textfile.sh's `prom_textfile_target` finds it with no dir
-/// given: PROM_TEXTFILE_DIR, else the first of PROM_TEXTFILE_DIRS (a PATH-style list) that exists,
-/// else the list's first; None when that is no directory, a machine with no collector.
-pub(crate) fn textfile_dir() -> Option<String> {
-    const DIRS: &str = "/var/lib/node_exporter/textfile:/var/lib/node-exporter-textfile";
-    let dir = env_set("PROM_TEXTFILE_DIR").unwrap_or_else(|| {
-        let list = env_set("PROM_TEXTFILE_DIRS").unwrap_or_else(|| DIRS.into());
-        let dirs: Vec<&str> = list.split(':').collect();
-        let pick = dirs.iter().find(|d| Path::new(d).is_dir()).or(dirs.first());
-        pick.map_or_else(String::new, |d| d.to_string())
-    });
-    Path::new(&dir).is_dir().then_some(dir)
-}
-
 /// `textfile [dir]`: `<dir>/claude_acct.prom` for node_exporter, written whole. With no dir it is
 /// the machine's collector dir (`textfile_dir`), a machine with none is skipped, and it is a
 /// fleet singleton: the file holds every source and the fleet sum, and the hub merges the series
@@ -427,7 +387,7 @@ pub(crate) fn textfile_dir() -> Option<String> {
 /// read every source unread and blanked every Burn row, 2026-11-18).
 fn textfile(env: &Env, given: &str) -> i32 {
     let dir = if given.is_empty() {
-        match textfile_dir() {
+        match promtext::textfile_dir() {
             Some(d) => d,
             None => return 0,
         }
@@ -464,7 +424,7 @@ fn textfile(env: &Env, given: &str) -> i32 {
     };
     let fleet = usage::fleet(&rows, env.probe.now, over);
     let body = textfile::textfile(&rows, &fleet);
-    match replace(
+    match replace_mode(
         &Path::new(&dir).join("claude_acct.prom"),
         body.as_bytes(),
         0o644,
@@ -623,7 +583,7 @@ fn gateway(env: &Env, args: &[String]) -> i32 {
     };
     let body = format!("{}\n", snap.to_pretty());
     let dir = out.parent().unwrap_or(Path::new("."));
-    match std::fs::create_dir_all(dir).and_then(|_| replace(&out, body.as_bytes(), 0o600)) {
+    match std::fs::create_dir_all(dir).and_then(|_| replace_mode(&out, body.as_bytes(), 0o600)) {
         Ok(()) => 0,
         Err(e) => {
             eprintln!("claude-acct: gateway: cannot write {}: {e}", out.display());
@@ -773,7 +733,7 @@ fn check(env: &mut Env, what: &str, names: &[String]) -> i32 {
         }
         "underuse" => {
             const KEYS: [&str; 2] = ["pace.UNDERUSE_HOURS", "pace.UNDERUSE_GAP_PCT"];
-            let v = settings_of(&env.lib)
+            let v = settings_of(&env.local)
                 .map(|s| values(&s, &KEYS))
                 .unwrap_or_default();
             let num = |i: usize| v.get(i).and_then(|s| s.trim().parse::<f64>().ok());
@@ -927,20 +887,5 @@ mod tests {
         assert_eq!(reader_key(Some(&abs), home).as_deref(), Some("/etc/k"));
         assert_eq!(reader_key(Some(&h(r#"{"gateway":{}}"#)), home), None);
         assert_eq!(reader_key(None, home), None);
-    }
-
-    #[test]
-    fn replace_writes_whole_with_its_mode_and_leaves_no_temp() {
-        use std::os::unix::fs::PermissionsExt;
-        let s = crate::test_util::Scratch::new("replace");
-        let f = s.0.join("claude_acct.prom");
-        std::fs::write(&f, "old\n").unwrap();
-        replace(&f, b"new\n", 0o644).unwrap();
-        assert_eq!(std::fs::read_to_string(&f).unwrap(), "new\n");
-        let mode = std::fs::metadata(&f).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o644);
-        let left: Vec<_> = std::fs::read_dir(&s.0).unwrap().collect();
-        assert_eq!(left.len(), 1, "only the file itself");
-        assert!(replace(&s.0.join("no/such/dir/f"), b"x", 0o644).is_err());
     }
 }

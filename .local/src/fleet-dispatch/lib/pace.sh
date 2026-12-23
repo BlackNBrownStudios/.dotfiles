@@ -668,7 +668,8 @@ cluster_login_item() { dispatch_store cluster-login --projects "$DISPATCH_CLUSTE
 # or whose title or task names such a host (DISPATCH_FLEET_SSH_WORDS). No fleet worker is a fleet client, so it starts
 # only on the tools lease holder, where the fleet ssh aliases and a key those hosts trust are (lease_item): hc-2068,
 # "grep the mac-mini accelerator log", started on hp-victus and got Permission denied (publickey) from the mac-mini
-# and the workstation (ar-10773).
+# and the workstation (ar-10773). An Android emulator item is one too: the SDK and the phones are on those two hosts, and
+# pmp-528 put its own SDK on razer-laptop, whose slice qemu and Gradle filled until oomd killed it (ar-11404).
 fleet_ssh_item() {
   [[ " $(jq -r '.tags // ""' <<<"$1") " == *" needs:fleet-ssh "* ]] && return 0
   local words   # a here-string, not a pipe into grep -q: pipefail reads its SIGPIPE as no match
@@ -764,7 +765,7 @@ lease_why() {
     [ "${2:-}" = "$login" ] || { printf "%s, $tail\n" "$need" "${login:-this machine}"; return 0; }
   fi
   if cluster_login_item "$1"; then need='it needs the cluster login (needs:cluster)' tail='which only %s, the tools lease holder, has'
-  elif fleet_ssh_item "$1"; then need='it ssh-es to a host that trusts only fleet clients, such as the mac-mini (needs:fleet-ssh)' tail='which only %s, the tools lease holder, may log in to'
+  elif fleet_ssh_item "$1"; then need='it needs a host that trusts only fleet clients, such as the mac-mini or the Android emulator host (needs:fleet-ssh)' tail='which only %s, the tools lease holder, may log in to'
   elif g=$(bot_read_item "$1"); then need="it lands on ${g% *}, where the forge bot $DISPATCH_FORGE_BOT has $([ "${g##* }" = read ] && echo 'read access only' || echo 'no access')" tail='so only %s, the tools lease holder, may push there'
   else return 0
   fi

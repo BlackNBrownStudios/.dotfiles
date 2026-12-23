@@ -29,7 +29,7 @@ inputs() {
   # tests/rust-inputs.txt lists for them (unit/ci_front_inputs.bats).
   printf '%s\n' tests/rust-toolchain tests/Dockerfile tests/cargo-ci.env \
     .local/src/Cargo.toml .local/src/Cargo.lock \
-    .local/src/agent-core .local/src/project-map .local/src/fleet .local/src/agent-land .local/src/agent-usage .local/src/day-log \
+    .local/src/agent-core .local/src/project-map .local/src/fleet .local/src/agent-land .local/src/agent-usage \
     .local/src/fleet-bench .local/src/fleet-dispatch .local/src/fleet-sessions .local/src/agentctl-session-outcomes .local/src/release-state \
     .config/agent-stores/stores.json .local/lib/board-keys.sh .local/lib/plan-phases.sh .local/lib/human-ask.sh .local/lib/end-reasons.conf .local/src/agent-run/lib/sandbox.sh .local/lib/agent-proof.sh .local/lib/judge.sh \
     .local/src/agent-run/lib/budget.sh .local/src/agent-run/lib/calls.sh .local/src/tmux/panel-palette.sh \

@@ -62,10 +62,9 @@ build_side() {
     tree="$tmp/$2"
     mkdir -p "$tree" && git -C "$repo" archive "$1" | tar -x -C "$tree" || return 2
   fi
-  build_argv "" "${CARGO:-cargo}" build --quiet --locked --manifest-path "$tree/.local/src/fleet/Cargo.toml" \
-    --bin fleet-sessions --target-dir "$tree/.local/src/target"
   # in the host's one build slot and a memory-capped scope, as every build on a shared host runs
-  (build_slot && CARGO_PROFILE_DEV_DEBUG=0 "${BUILD_ARGV[@]}" 7>&-) >&2 ||
+  CARGO_PROFILE_DEV_DEBUG=0 build_run '' '' "${CARGO:-cargo}" build --quiet --locked --manifest-path "$tree/.local/src/fleet/Cargo.toml" \
+    --bin fleet-sessions --target-dir "$tree/.local/src/target" >&2 ||
     { echo "fleet-close-diff: cannot build $1" >&2; return 2; }
   echo "$tree/.local/src/target/debug/fleet-sessions"
 }

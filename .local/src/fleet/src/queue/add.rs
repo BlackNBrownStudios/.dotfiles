@@ -313,8 +313,8 @@ pub(super) fn prio_list() -> String {
 }
 
 /// The plan context of a phase add, which add --plan (planadd.rs) hands each add it runs in this
-/// process: the plan, the phases the item holds, their keys, the rows filed so far and the rows the
-/// phase takes.
+/// process: the plan, the phases the item holds, their keys, the rows filed so far, the rows the
+/// phase takes and the gates holding one of those in Waiting.
 #[derive(Default)]
 pub(super) struct Phase {
     pub(super) plan: String,
@@ -322,6 +322,7 @@ pub(super) struct Phase {
     pub(super) keys: String,
     pub(super) rows: String,
     pub(super) takes: String,
+    pub(super) held: String,
 }
 
 /// The environment add --plan sets for the notes calls a phase's add makes (filing.rs reads it).
@@ -830,6 +831,7 @@ fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> 
         ("--phases", phase.phases.clone()),
         ("--phase-keys", phase.keys.clone()),
         ("--item-takes", phase.takes.clone()),
+        ("--item-held", phase.held.clone()),
         ("--why", a.why.clone()),
         ("--rows-filed", phase.rows.clone()),
         (

@@ -349,15 +349,15 @@ wait_checks() {
         sleep "$CHECKS_QUEUED_POLL"
         continue
       fi
-      # A cancelled matrix job of an older run of its workflow on the head, which never expanded and kept
-      # its template name, stays listed after the newer run went green; pr-ci.sh's reading of the rollup
+      # A cancelled matrix job of another run of its workflow on the head, which never expanded and kept
+      # its template name, stays listed after that run went green; pr-ci.sh's reading of the rollup
       # drops it (dotfiles#2437, ar-3095). Green only when the rollup lists every cancelled name; a lost
       # connection reads again, and any other failed read leaves the cancelled check as the verdict.
       if gh_read rollup pr view "$pr" "${R[@]}" --json statusCheckRollup; then
         if [ "$(jq -r --slurpfile c <(printf '%s\n' "$cancelled") "$CI_JQ"' if ([.statusCheckRollup[]?.name] as $n | $c[0] | all(.name as $k | $n | index([$k])))
             then ci else "MISSING" end' <<<"$rollup" 2>/dev/null)" = PASS ]; then
           ! green_held "$listed" || { try=0; continue; }
-          echo "checks: green (cancelled: $names, a matrix job of an older run of its workflow on the head)"
+          echo "checks: green (cancelled: $names, another run of its workflow on the head passed for it)"
           had_checks=yes
           return 0
         fi

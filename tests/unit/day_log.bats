@@ -75,7 +75,7 @@ EOF
   echo '{"stages":{"NEEDS":{"minutes":90},"NEEDS:ask":{"minutes":60}},"ci":{"rerun_after_red":2},"ended_no_pr":3,"prs":{"open_to_merged":{"p50":16}}}' > "$SANDBOX/stages"
   # cif-stub: ci-failures --json serves $SANDBOX/cif and exits $SANDBOX/cif-rc
   export DAYLOG_CI_FAILURES_CMD=cif-stub DAYLOG_CI_CACHE="$SANDBOX/ci-cache"
-  printf '#!/usr/bin/env bash\necho "$*" >> "%s"\ncat "%s"\nexit "$(cat "%s" 2>/dev/null || echo 0)"\n' "$SANDBOX/cif-args" "$SANDBOX/cif" "$SANDBOX/cif-rc" > "$SANDBOX/bin/cif-stub"
+  printf '#!/usr/bin/env bash\necho "$*" >> "%s"\necho "${GH_APP_WAIT_UNTIL:-}" > "%s"\ncat "%s"\nexit "$(cat "%s" 2>/dev/null || echo 0)"\n' "$SANDBOX/cif-args" "$SANDBOX/cif-wait" "$SANDBOX/cif" "$SANDBOX/cif-rc" > "$SANDBOX/bin/cif-stub"
   echo '{"runs":10,"red_runs":2,"pending_runs":1,"cancelled":0,"partial":false,"buckets":{"test":2},"by_workflow":{"Tests":[8,2],"Lint":[2,0]}}' > "$SANDBOX/cif"
   echo '[{"forge":"github","repo":"O/game","base":"trunk","host":null,"clone":null}]' > "$SANDBOX/ci-repos"
   # hub-stub: hub ci pass serves $SANDBOX/pass (with --branch B: $SANDBOX/pass-B), hub ci hosts
@@ -426,11 +426,11 @@ fleet_cost() {
   fleet_cost 4 12 game:5:1000000 game:5:500000 game:2.5:500000 tools:2.5:1000000
   run "$SUBJECT" show
   assert_success
-  assert_output --partial '4 sessions spent about $16.'
-  assert_output --partial '- The fleet cost, about $16: $4 API cash, $12 subscription burn (agent-usage fleet-cost).'
-  assert_output --partial '| game | 3 | 2M | $12.5 |'
-  assert_output --partial '| (no session) | 0 | 0 | $1 |'
-  assert_output --partial '| TOTAL | 4 | 3M | $16 |'
+  assert_output --partial '4 sessions spent about $16.00.'
+  assert_output --partial '- The fleet cost, about $16.00: $4.00 API cash, $12.00 subscription burn (agent-usage fleet-cost).'
+  assert_output --partial '| game | 3 | 2.0M | $12.50 |'
+  assert_output --partial '| (no session) | 0 | 0 | $1.00 |'
+  assert_output --partial '| TOTAL | 4 | 3.0M | $16.00 |'
   # the live day is read from its midnight up to now, never to a midnight still to come
   run cat "$SANDBOX/fleet-cost-args"
   assert_output --partial "--since $(date -d '2026-10-28 00:00' -Iseconds) --json"
@@ -887,11 +887,15 @@ EOF
            {forge: "prs-only", repo: "o/work", base: "main", host: null, clone: null}]' "$SANDBOX/ci-repos" > "$SANDBOX/ci-repos.new"
   mv "$SANDBOX/ci-repos.new" "$SANDBOX/ci-repos"   # never handed to the GitHub CI readers
   mkdir -p "$PROM_TEXTFILE_DIR"
+  local before; before=$(date +%s)
   run "$SUBJECT" nightly
   assert_success
   run rec -c '.ci.repos["O/game"] | [.runs, .red, .pass, .main, .workflows.Tests, .workflows.Lint.pass, .cost.hours.pool, .cost.quarantine.open]' 2026-10-27
   assert_output '[10,2,{"runs":9,"green":7,"pass":0.7778},{"runs":4,"red":1},{"runs":8,"green":6,"pass":0.75},1.0,3.5,6]'
   assert_equal "$(cat "$SANDBOX/cif-args")" "--repo O/game --base trunk --days 1.000000 --until 2026-10-28T07:00:00Z --json"
+  # one refused read makes the night's CI partial (ar-11280): the readers get a deadline to wait to
+  [ "$(cat "$SANDBOX/cif-wait")" -ge $((before + 2700)) ]
+  [ "$(cat "$SANDBOX/cif-wait")" -le $(($(date +%s) + 2700)) ]
   local since until; since=$(date -d '2026-10-27 00:00' +%s) until=$(date -d '2026-10-28 00:00' +%s)
   assert_equal "$(cat "$SANDBOX/hub-args")" "ci pass --since $since --until $until
 ci hosts --since $((until - 7 * 86400)) --until $until --last 50
@@ -1016,7 +1020,7 @@ EOF
   run "$SUBJECT" nightly
   assert_failure 1
   assert_output --partial 'day-log: nightly 2026-10-27 failed: ci'
-  assert_output --partial 'day-log-snapshots: ci: O/game ci-failures'   # the runner's stderr log says why
+  assert_output --partial 'day-log: ci: O/game ci-failures'   # the runner's stderr log says why
   run rec -r '.unreadable[]' 2026-10-27
   assert_output --partial 'ci O/game ci-failures'
   [ -s "$DAYLOG_DIR/weeks/2026-10-27.json" ]
@@ -1027,7 +1031,7 @@ EOF
   jq '.partial = true | .partial_why = "gh run view -R: HTTP 502: Bad Gateway"' "$SANDBOX/cif" > "$SANDBOX/cif2"; mv "$SANDBOX/cif2" "$SANDBOX/cif"
   run "$SUBJECT" nightly
   assert_failure 1
-  assert_output --partial 'day-log-snapshots: ci: O/game ci-failures: partial: gh run view -R: HTTP 502: Bad Gateway'
+  assert_output --partial 'day-log: ci: O/game ci-failures: partial: gh run view -R: HTTP 502: Bad Gateway'
   run rec -c '.ci.repos["O/game"].runs' 2026-10-27
   assert_output '10'
   run rec -r '.unreadable[]' 2026-10-27
@@ -1039,7 +1043,7 @@ EOF
   jq '.partial = true' "$SANDBOX/cif" > "$SANDBOX/cif2"; mv "$SANDBOX/cif2" "$SANDBOX/cif"
   run "$SUBJECT" nightly
   assert_failure 1
-  assert_output --partial 'day-log-snapshots: ci: O/game ci-failures: partial'
+  assert_output --partial 'day-log: ci: O/game ci-failures: partial'
   refute_output --partial 'partial: '
 }
 
@@ -1295,10 +1299,9 @@ who_items() {
   "$SUBJECT" snapshot --date 2026-10-28
   jq '.work.by_agent = {"nim:glm": {merged: 2, waiting_review: 3, sent_back: 1, failed: 0}}' "$DAYLOG_DIR/2026-10-28.json" > "$SANDBOX/r"
   cp "$SANDBOX/r" "$DAYLOG_DIR/2026-10-27.json"
-  run "$REPO_ROOT/.local/lib/day-log-snapshots.py" agents --date 2026-10-28
+  run "$SUBJECT" show --date 2026-10-28
   assert_success
-  run jq -c '.["nim:glm"]' <<<"$output"
-  assert_output '{"merged":3,"waiting_review":0,"sent_back":1,"failed":1}'
+  assert_line '| nim:glm | 1 (3) | 0 (0) | 0 (1) | 1 (1) |'
 }
 
 @test "who: the week metrics carry each agent's counts, a day with no tally is not read and not zero" {
@@ -1306,7 +1309,7 @@ who_items() {
   "$SUBJECT" snapshot --date 2026-10-28
   jq 'del(.work.by_agent)' "$DAYLOG_DIR/2026-10-28.json" > "$SANDBOX/r"
   cp "$SANDBOX/r" "$DAYLOG_DIR/2026-10-27.json"
-  run "$REPO_ROOT/.local/lib/day-log-snapshots.py" week --date 2026-10-28 --json
+  run "$SUBJECT" week --date 2026-10-28 --json
   assert_success
   run jq -c '[.metrics["agent.ocfree:beam.merged"].value, .metrics["agent.ocfree:beam.merged"].days]' <<<"$output"
   assert_output '[1,1]'
@@ -1361,40 +1364,4 @@ who_items() {
   run "$SUBJECT" week --date 2026-10-27 --line
   assert_output --partial 'board +14 (21 pts), 7 done (14 pts), 0 dropped (0 pts)'
   refute_output --partial 'board +14/-7'
-}
-
-@test "a failed snapshot names the step that failed and gather's stderr, leaves no record and does not exit 0 (ar-7948)" {
-  printf '#!/usr/bin/env bash\ncat >/dev/null; echo "boom: enrich could not read x" >&2; exit 3\n' > "$SANDBOX/bin/enrich-fail"
-  chmod +x "$SANDBOX/bin/enrich-fail"
-  DAYLOG_SNAPSHOTS="$SANDBOX/bin/enrich-fail" run "$SUBJECT" snapshot --date 2026-10-28
-  assert_failure
-  assert_output --partial 'gather: snapshots enrich'
-  assert_output --partial 'exited 3'
-  assert_output --partial 'snapshot step gather failed'
-  assert_output --partial 'boom: enrich could not read x'
-  assert_output --partial 'could not write'
-  [ ! -e "$DAYLOG_DIR/2026-10-28.json" ]
-  [ -z "$(ls "$DAYLOG_DIR"/*.tmp 2>/dev/null)" ]
-  [ -s "$DAYLOG_DIR/2026-10-28.json.err" ]
-}
-
-@test "a gather that writes no schema names the schema check, and the next good snapshot clears the stderr file (ar-7948)" {
-  printf '#!/usr/bin/env bash\ncat >/dev/null; echo "{}"\n' > "$SANDBOX/bin/enrich-empty"
-  chmod +x "$SANDBOX/bin/enrich-empty"
-  DAYLOG_SNAPSHOTS="$SANDBOX/bin/enrich-empty" run "$SUBJECT" snapshot --date 2026-10-28
-  assert_failure
-  assert_output --partial 'snapshot step schema check failed'
-  assert_output --partial 'could not write'
-  run "$SUBJECT" snapshot --date 2026-10-28
-  assert_success
-  [ ! -e "$DAYLOG_DIR/2026-10-28.json.err" ]
-}
-
-@test "an enrich that dies before reading its input is named, not the jq stage it leaves at SIGPIPE (ar-7948)" {
-  printf '#!/usr/bin/env bash\necho "import error" >&2; exit 1\n' > "$SANDBOX/bin/enrich-early"
-  chmod +x "$SANDBOX/bin/enrich-early"
-  DAYLOG_SNAPSHOTS="$SANDBOX/bin/enrich-early" run "$SUBJECT" snapshot --date 2026-10-28
-  assert_failure
-  assert_output --partial 'snapshots enrich'
-  assert_output --partial 'import error'
 }

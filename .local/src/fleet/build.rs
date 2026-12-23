@@ -11,6 +11,17 @@ mod hash;
 
 use std::path::{Path, PathBuf};
 
+/// Has cargo run this again when `p` changes, and fails the build when there is no `p`: cargo reads a missing path as
+/// changed on every build. Why: agent-usage lost its lib/, so every autopull pass compiled this crate anew at 961 MiB (ar-11029).
+fn watch(p: &Path) {
+    assert!(
+        p.exists(),
+        "build.rs watches {}, which is not there",
+        p.display()
+    );
+    println!("cargo:rerun-if-changed={}", p.display());
+}
+
 /// Every file under `dir`: the `.rs` files and the data they `include_str!` (ask/defaults.conf,
 /// ask/usage.txt, queue/usage.txt), so an edit to either changes FLEET_SRC_HASH.
 fn src_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -28,11 +39,10 @@ fn src_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-const TOOLS: [&str; 8] = [
+const TOOLS: [&str; 7] = [
     "agent-land",
     "agent-usage",
     "agentctl-session-outcomes",
-    "day-log",
     "fleet-bench",
     "fleet-dispatch",
     "fleet-sessions",
@@ -50,7 +60,7 @@ fn watch_eres(keys: &Path) {
         "BOARD_KEY_ERE",
         "BOARD_TAGS_ERE",
     ];
-    println!("cargo:rerun-if-changed={}", keys.display());
+    watch(keys);
     let out = std::process::Command::new("bash")
         .args(["--noprofile", "--norc", "-c"])
         .arg(r#". "$1" && shift && for n; do printf '%s\n' "${!n}"; done"#)
@@ -76,7 +86,7 @@ fn watch_eres(keys: &Path) {
 /// them, so that file stays their one home (bench::native::reds::hold's picks).
 #[allow(clippy::disallowed_methods)]
 fn test_pick_vals(lib: &Path) {
-    println!("cargo:rerun-if-changed={}", lib.display());
+    watch(lib);
     let out = std::process::Command::new("bash")
         .args(["--noprofile", "--norc", "-c"])
         .arg(r#"unset _TEST_PICK_HOT _TEST_PICK_HOP_MAX; . "$1" && printf '%s\n' "$TEST_PICK_HARNESS_RE" "$_TEST_PICK_ENTRY_RE" "$_TEST_PICK_HOT" "$_TEST_PICK_HOP_MAX""#)
@@ -127,14 +137,13 @@ fn front_hashes(crate_dir: &Path) {
         .iter()
         .chain(bash_dirs.iter().flat_map(|(_, _, files)| files))
     {
-        println!("cargo:rerun-if-changed={}", f.display());
+        watch(f);
     }
-    // A source added to or removed from a bash tool changes the set, not only a file in it.
+    // A source added to a bash tool changes the set, not only a file in it; cargo reads a directory with all below it.
     for (_, dir, _) in &bash_dirs {
-        println!("cargo:rerun-if-changed={}", dir.display());
-        println!("cargo:rerun-if-changed={}", dir.join("lib").display());
+        watch(dir);
     }
-    println!("cargo:rerun-if-changed={}", crate_dir.join("src").display());
+    watch(&crate_dir.join("src"));
 
     let src_hash = hash::tree_hash(crate_dir, &src).expect("hash the crate sources");
     println!("cargo:rustc-env=FLEET_SRC_HASH={src_hash}");

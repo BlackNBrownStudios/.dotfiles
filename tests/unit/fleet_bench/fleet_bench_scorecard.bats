@@ -792,7 +792,7 @@ scorecard_with_data() {
 @test "scorecard: the nearest pair to promotion skips a class whose kind no trainee is offered" {
   kpi_setup; kpi_fixture
   export BENCH_SCORECARD_DIR="$HOME/lab/bench"
-  # dispatch's own rule (fleet-dispatch store trainee-kind-ok) reads this registry: check is human_only, fix is open
+  # dispatch's own rule (kinds::kind_ok) reads this registry: check is human_only, fix is open
   echo '{"fix":{"enabled":true},"check":{"human_only":true,"enabled":true}}' > "$SANDBOX/kinds.json"
   export BENCH_KINDS="$SANDBOX/kinds.json" BENCH_PROMOTE_CMD=promote-stub
   # a barred class at 2 held bars does not beat the open class at 3

@@ -596,11 +596,7 @@ impl Run<'_> {
 /// with it, so a narrowed row's goal names its phases now; a goal or check written by hand stays,
 /// and then the brief's line of that key is left out.
 fn narrowed(d: &Value, p: &str, brief: &str) -> Option<String> {
-    let lines: Vec<String> = match d {
-        Value::Arr(v) => v.iter().map(|l| l.text()).collect(),
-        Value::Null => Vec::new(),
-        o => vec![o.text()],
-    };
+    let lines = planscan::detail_lines(d);
     let hand = |k: &str| {
         lines
             .iter()
