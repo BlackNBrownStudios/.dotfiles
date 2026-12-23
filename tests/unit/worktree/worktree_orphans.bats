@@ -493,6 +493,18 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
   [ ! -d "$WT_ROOT/repo-agent-1" ]
 }
 
+@test "done closes a session that is on ANOTHER tmux server" {
+  make_repo
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b agent-1 origin/main
+  tmux_live_servers() { printf 'hub\nlab\n'; }
+  : > "$NOTES_FIXTURE/tmux.sessions.hub"
+  printf 'repo-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
+  TMUX=/tmp/tmux-1000/hub,1,0 run cmd_done repo-agent-1
+  assert_success
+  run cat "$NOTES_FIXTURE/tmux.jobs"
+  assert_output --partial "close.sh -L 'lab' session 'repo-agent-1'"
+}
+
 @test "done from a Claude session arms the wind-down for its Stop hook, no timed kill" {
   # ar-152: the `sleep 1; kill-session` job landed mid-turn, before the session's Stop hooks
   # ran. The Stop pipeline's own fire (95-wind-down.sh) kills last and reaps after.

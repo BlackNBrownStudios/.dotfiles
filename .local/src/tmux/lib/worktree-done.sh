@@ -90,7 +90,10 @@ cmd_done() {
     return
   fi
 
-  local me logf
+  # The session is often on another server than the caller's: agents run in `lab`, and a close with
+  # no -L there found nothing and left the window, and so the tree, for good.
+  local me logf srv on=''
+  srv=$(wt_session_server "$name") && [ "$srv" != "$(wt_current_server)" ] && on="-L '$srv' "
   me="$(printf '%q' "$SELF")"
   logf="$WT_LOG"
   mkdir -p "$(dirname "$logf")" 2>/dev/null
@@ -106,7 +109,7 @@ cmd_done() {
   # The whole chain writes to $logf and exits 0. A refused reap exits 1, and tmux shows any
   # run-shell output or non-zero status in the active pane, even with -b: the refusal reason
   # is in done.log already, so nothing else may reach the pane.
-  tmux run-shell -b -c / "{ sleep 1; $(printf '%q' "${SELF%/*}/close.sh") session '$name'; $me reap --after-kill '$path'; } >> '$logf' 2>&1; true" 2>/dev/null ||
+  tmux run-shell -b -c / "{ sleep 1; $(printf '%q' "${SELF%/*}/close.sh") ${on}session '$name'; $me reap --after-kill '$path'; } >> '$logf' 2>&1; true" 2>/dev/null ||
     panel_die "could not schedule the teardown on the tmux server"
 
   printf 'done: killing %s, then reaping its worktree unless something still holds it (log: %s)\n' "$name" "$logf"
