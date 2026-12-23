@@ -685,9 +685,6 @@ async fn transcript_page(Query(q): Query<PageQuery>) -> ApiResult<Response> {
     page_of(at, &q).await
 }
 
-/// `hub transcript`'s exit for a file that is gone.
-const HUB_GONE: i32 = 3; // mechanism: the exit code `hub transcript` sets, a contract between the two
-
 /// One page of a recorded transcript: from this disk when the file is here, else from the host
 /// that wrote it, whose own `hub transcript` prints the same page. Its JSON is the body as it came.
 async fn page_of(at: session_table::Recorded, q: &PageQuery) -> ApiResult<Response> {
@@ -723,7 +720,7 @@ async fn page_of(at: session_table::Recorded, q: &PageQuery) -> ApiResult<Respon
     argv.extend(["--limit", &limit]);
     match remote::run(Some(host), &argv, &[]).await {
         Ok(page) => Ok(([(header::CONTENT_TYPE, "application/json")], page).into_response()),
-        Err(remote::Failed::Exit(HUB_GONE, _)) => Err(purged(&format!(" on {host}"))),
+        Err(remote::Failed::Exit(transcript::GONE_EXIT, _)) => Err(purged(&format!(" on {host}"))),
         // A hub without the verb prints its whole usage, so only the first line is shown.
         Err(remote::Failed::Exit(c, why)) => {
             let why = why.lines().next().unwrap_or_default().to_string();
