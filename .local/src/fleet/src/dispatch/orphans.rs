@@ -17,9 +17,8 @@ use crate::call::{emit, need, say};
 use crate::clock;
 use crate::ere::Ere;
 use crate::json::{self, Value};
-use crate::links_rules::{row_key, row_owned};
+use crate::links_rules::{gated_rows, row_key, row_owned};
 use crate::queue::itemevent::chain_event;
-use crate::sessions::plan_items::gated_rows;
 use agent_core::{files, paths};
 use std::collections::HashMap;
 
