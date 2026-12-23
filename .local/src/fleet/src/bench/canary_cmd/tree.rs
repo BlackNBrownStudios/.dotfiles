@@ -779,8 +779,8 @@ fn run_types_path() -> PathBuf {
         .join(".config/fleet-dispatch/run-types.json")
 }
 
-/// run_type_outside_end over the run type fleet-bench judges: whether `end` (none: "none") is one of
-/// its outside_ends, an end outside the model.
+/// Whether `end` (none: "none") is one of the
+/// outside_ends of the run type fleet-bench judges: an end outside the model.
 fn outside_end(end: &str) -> Result<bool, String> {
     let f = run_types_path();
     let doc = fs::read_to_string(&f)

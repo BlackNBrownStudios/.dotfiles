@@ -484,7 +484,7 @@ project() {
 row() { printf '%s\t%s\n' "$3" "$4" >> "$NOTES_FIXTURE/rows.$1.$2"; }
 
 # trainee_repo <dir> -- a git repo a trainee may see (DISPATCH_TRAINEE_REPOS) with a sensitive-tokens
-# list (`secretword`), as trainee_public_why reads it.
+# list (`secretword`), as the trainee gate (trainee_gate.rs) reads it.
 trainee_repo() {
   [ -d "$1/.git" ] || git init -q "$1"
   mkdir -p "$1/.githooks"

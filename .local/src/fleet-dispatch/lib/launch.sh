@@ -220,7 +220,7 @@ replay_record() {
 # fails skips the run and the score: the tree was never put at base, so a score there would grade the
 # merged code. It closes the item cancelled with what the start printed (canary-close --no-start), so the
 # run is filed unrated with its reason; before, the pane closed, reap read "session gone, no PR", and 40
-# runs of 2026-11-30 left no reason at all (ar-7427). A trainee's run is followed by its review hand-off (cmd_trainee_review), which reads the
+# runs of 2026-11-30 left no reason at all (ar-7427). A trainee's run is followed by its review hand-off (the trainee-review verb), which reads the
 # diff the run left whatever way the run ended; a direct run's by its landing (the direct-land verb), given
 # the run's exit status, so a run that did not end clean lands nothing. The score is given why the
 # session ended: the tail writes it to the item (the record-end verb, read here where the run ran), which the score

@@ -47,6 +47,17 @@ test("the waiting badge draws the kept count at once, a failed re-read keeps it,
   assert.match(cold.el("ask-badge").innerHTML, />\?</);
 });
 
+test("Log Day's waiting tile takes its link when the waiting read lands after the day's record", async () => {
+  const p = page();
+  const rec = { date: "2026-11-05", live: true, merged: [], open: [], waiting: {}, waiting_total: 2, counts: { merged: 0, repos: 0, open: 0, nightly: 0, asks: 2 } };
+  p.run(`st.tab = "log"; st.arg = "day"; lst.rec = ${JSON.stringify(rec)}; renderLog()`);
+  const linked = /<a class="kb-tile" href="#home"/;
+  assert.doesNotMatch(p.el("log-day").innerHTML, linked, "not read yet, so it links nowhere");
+  p.run("refreshWaiting()");
+  await p.answer({ "/api/home/waiting": { count: 2, sessions: 0, href: "#home" } });
+  assert.match(p.el("log-day").innerHTML, linked);
+});
+
 test("the sidebar's sessions come from the kept /api/agents at once, and a refresh during a read reads once more after it", async () => {
   const p = page({ kept: { "/api/agents": [{ target: "lab:k-1", short: "k-1", session: "s1", items: [] }] } });
   assert.equal(p.run("st.agents.map((a) => a.target).join()"), "lab:k-1");
@@ -249,4 +260,16 @@ test("the tab-open counter sends one hit per tab or inner tab shown, and none fo
   p.run(`innerGo("sessions", "runners")`);
   assert.equal(p.hits.length, 4);
   assert.ok(!p.sent.some((x) => x.startsWith("/api/tab-hit")), "a hit is no read of the tab's");
+});
+
+test("an automated browser's page view sends no hit to the tab-open counter", async () => {
+  const p = page({ webdriver: true });
+  await p.show("projects");
+  p.run(`innerGo("projects", "sprints")`);
+  await p.show("home");
+  assert.deepEqual(p.hits, []);
+  // NEGATIVE CONTROL: the same page in a browser a person drives counts the next open.
+  p.ctx.navigator.webdriver = false;
+  await p.show("projects", "list");
+  assert.deepEqual(p.hits, ["/api/tab-hit?tab=projects&inner=list"]);
 });

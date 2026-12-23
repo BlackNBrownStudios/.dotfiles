@@ -877,6 +877,23 @@ lost_why() {
   fi
 }
 
+# peer_ahead <slug> <host> <state> <item json> -- exit 0 when that fleet worker's own store may hold a newer state of the
+# item than <state>, so reap leaves it for a later pass (dispatch/ahead.rs); a lost worker (host_lost), or one off the roster, is not asked, and
+# its items go on as before. The wait is reap_stuck's; once over, its mark and its ask go, or settle_item would hold the item on it.
+PEER_AHEAD_TITLE='chore(review): the worker store holding this item'
+peer_ahead() {
+  local why=''
+  [ -z "$2" ] || [ "$2" = "${FLEET_HOST:-}" ] || ! fleet_host "$2" >/dev/null || host_lost "$2" ||
+    why=$(dispatch_store peer-ahead --host "$2" --state "$3" --secs "$_FH_PANEL_SECS" "$1") || why="$2 could not be asked what its store holds"
+  if [ -z "$why" ]; then
+    [[ "$(cat "$DIR/stuck/$1" 2>/dev/null)" =~ ^[0-9]+\ ([01])$'\n'"$PEER_AHEAD_TITLE" ]] || return 1
+    [ "${BASH_REMATCH[1]}" = 0 ] || ask_drop "$(jq -r '.ask // ""' <<<"$4")" "the wait on $2's store is over"   # 1: the item's ask: is this wait's
+    reap_unstuck "$1"; return 1
+  fi
+  reap_stuck "$1" "$4" "$DISPATCH_ORPHAN_HOURS" "reap: queue item $1 left for a later pass: $why" \
+    "$PEER_AHEAD_TITLE, $2, has been ahead of origin or silent for ${DISPATCH_ORPHAN_HOURS}h; fix its sync (store-sync-age there) or close the item" stay
+}
+
 # peer_lost <host> -- exit 0 when a second lease home (fleet-lease homes, this machine and <host> skipped) answers
 # that it cannot reach that fleet worker either (its own fleet-host-run there exits 255): only then does host_lost
 # read the worker as lost. The first home that answers decides. One that reaches the worker means the fault is this

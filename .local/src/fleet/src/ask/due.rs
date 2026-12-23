@@ -5,8 +5,8 @@
 
 use super::sys::{self, fm_drop, fm_set, Env, Opt};
 use super::{
-    answer, board, check, consent, delay, err, floor, judge, learn, list, options, relay, route,
-    session, Say,
+    answer, batch_plans, board, check, consent, delay, err, floor, judge, learn, list, options,
+    relay, route, session, Say,
 };
 use crate::store::set;
 use crate::store::text::oneline;
@@ -1207,8 +1207,8 @@ fn rows_of(text: &str) -> String {
 
 /// The day's batch of what is waiting on the human: the pending asks the judge could answer at
 /// self, repo or fleet reach. A batch from today prints as it is; otherwise today's is cut, and an
-/// ask stays in each day's batch until answered. `--take` answers each pending pick with its
-/// recommendation.
+/// ask stays in each day's batch until answered. The oldest unqueued plans follow the asks
+/// ([`batch_plans`]). `--take` answers each pending pick with its recommendation, and no plan.
 pub fn batch(env: &Env, words: &[String]) -> Out {
     let file = env.ctx.s("AGENT_ASK_BATCH");
     let today = clock::local_day(env.now());
@@ -1241,7 +1241,7 @@ pub fn batch(env: &Env, words: &[String]) -> Out {
             return (String::new(), 1);
         }
     }
-    let text = batch_cut(env, &today);
+    let text = batch_cut(env, &today) + &batch_plans::rows(env, &today);
     let tmp = format!("{file}.{}.tmp", std::process::id());
     if std::fs::write(&tmp, text)
         .and_then(|_| std::fs::rename(&tmp, file))
@@ -1259,8 +1259,8 @@ pub fn batch(env: &Env, words: &[String]) -> Out {
 fn batch_take(env: &Env, file: &str) {
     // The caller is one for the whole batch: read it once, at the first pick taken.
     let mut caller = None;
-    for id in batch_ids(file) {
-        let Some(f) = env.find(&id) else { continue };
+    for id in batch_ids(file).iter().filter(|id| *id != batch_plans::ID) {
+        let Some(f) = env.find(id) else { continue };
         let a = env.ask(&f);
         if a.get("status") != "pending" {
             continue;

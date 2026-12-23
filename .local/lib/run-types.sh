@@ -109,36 +109,3 @@ run_type_of_harness() {
   jq -er --arg h "$h" '[.run_types | to_entries[] | select(.value.kind == "harness") | select(if $h == "" then .value.default else (.value.harnesses | index($h)) != null end) | .key] | first // empty' \
     "$DISPATCH_RUN_TYPES" || { echo "run-types: no run type takes harness '$h'" >&2; return 1; }
 }
-
-# run_type_item_mode <item json> -> the mode run type (kind mode) whose item_match the item satisfies, first in file
-# order, or nothing for an item that is no mode's. A harness is no mode: the item's harness is run_type_of_harness's.
-run_type_item_mode() {
-  run_types_ok || return 1
-  "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/agent-core" run-types item-mode "$DISPATCH_RUN_TYPES" <<<"$1"
-}
-
-# run_type_by_judge <judged_by> -> the first run type that value names, for a reader that knows who judges, not
-# which type that is (fleet-bench scores the type it judges). None: rc 1 with a message.
-run_type_by_judge() {
-  run_types_ok || return 1
-  jq -er --arg j "$1" '[.run_types | to_entries[] | select(.value.judged_by == $j) | .key] | first // empty' "$DISPATCH_RUN_TYPES" ||
-    { echo "run-types: no run type is judged by '$1'" >&2; return 1; }
-}
-
-# run_type_outside_end <run type> <end reason> -> rc 0 when a run of that type that ended so is queued again
-# unscored: the end says nothing about the model for that type (its `outside_ends`).
-# rc 1: it does not. rc 2: it cannot tell (a bad profile file or an unknown run type), never read as "not outside".
-run_type_outside_end() {
-  run_types_ok || return 2
-  jq -e --arg t "$1" '.run_types | has($t)' "$DISPATCH_RUN_TYPES" >/dev/null || { echo "run-types: unknown run type '$1'" >&2; return 2; }
-  jq -e --arg t "$1" --arg e "${2:-none}" '.run_types[$t].outside_ends | index($e) != null' "$DISPATCH_RUN_TYPES" >/dev/null
-}
-
-# run_type_item_outside_end <item json> <end reason> -> rc 0 when the item is a mode's and its type lists that end
-# as outside the model. An item that is no mode's has no such end: rc 1.
-run_type_item_outside_end() {
-  local t
-  t=$(run_type_item_mode "$1") || return 2
-  [ -n "$t" ] || return 1
-  run_type_outside_end "$t" "$2"
-}

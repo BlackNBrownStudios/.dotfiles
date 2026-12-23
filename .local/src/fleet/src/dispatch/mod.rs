@@ -9,6 +9,7 @@
 
 pub mod active;
 pub mod adopt;
+pub mod ahead;
 pub mod board;
 pub mod canary;
 pub mod candidates;
@@ -45,6 +46,7 @@ pub mod rowfacts;
 pub mod runend;
 pub mod runnow;
 pub mod scope;
+pub mod stalled;
 pub mod start;
 pub mod startrows;
 pub mod starve;
@@ -53,6 +55,9 @@ pub mod status;
 pub mod suggest;
 pub mod sys;
 pub mod trainee;
+pub mod trainee_gate;
+pub mod trainee_pool;
+pub mod trainee_verbs;
 pub mod validate;
 pub mod verbs;
 pub mod verdicts;

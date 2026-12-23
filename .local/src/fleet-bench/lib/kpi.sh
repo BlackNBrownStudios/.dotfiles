@@ -242,12 +242,12 @@ models_items() {
 }
 
 # models_json <now> [by]: the counting is the store op models-json (src/bench/models.rs, which also folds
-# model-lane's run log as lib/lane-runs.jq does) over models_items' cut, the outcome rows, the run log and its
+# model-lane's run log as lib/lane-runs.jq does) over models_items' cut, the runner call ledger, the outcome rows, the run log and its
 # voids, the pr-ci rows, the ci-moved map and source_attr's sessions.
 models_json() {
   local since qday eday by="${2:-}" mv; since=$(( $1 - BENCH_QUEUE_DAYS * 86400 )) eday=$(date -d "@$(( $1 - BENCH_ESCAPE_DAYS * 86400 ))" +%F); qday=$(date -d "@$since" +%F); run_types_ok || return 1; mv=$(bench_read bench_store ci-moved) || mv='{}'
   bench_store models-json --now "$1" --days "$BENCH_QUEUE_DAYS" --escape-days "$BENCH_ESCAPE_DAYS" --qday "$(date -d "$qday" +%s)" --eday "$(date -d "$eday" +%s)" \
-    --by "$by" --run-types "$DISPATCH_RUN_TYPES" --items <(models_items "$1" "$by") --outcomes <(outcomes_latest) --moved "$mv" \
+    --by "$by" --run-types "$DISPATCH_RUN_TYPES" --items <(models_items "$1" "$by") --outcomes <(outcomes_latest) --calls "$BENCH_CALLS" --moved "$mv" \
     --lane-log "$BENCH_LANE_LOG" --voids "$BENCH_LANE_VOIDS" --ci "$CI" --sessions <(source_attr "$1" | jq -c '.sessions')
 }
 
@@ -267,7 +267,7 @@ models_section() {
     cols="Class | " ;;
   esac
   case ",$by," in *,role,*)
-    echo "Role is the system the item's board row is scoped to (\`fix(ci)\` is ci), stamped on its sessions' outcome rows by \`agentctl-session-outcomes\`, else the role \`model-lane log --role\` recorded on its run (a subagent's agent type, a runner's conf); _unscoped is an item with neither. Redo counts the runs of that role: a run of an item in the window takes the item's role, any other the role it logged."
+    echo "Role is the system the item's board row is scoped to (\`fix(ci)\` is ci), stamped on its sessions' outcome rows by \`agentctl-session-outcomes\`, else the role \`model-lane log --role\` recorded on its run (a subagent's agent type, a runner's conf); _unscoped is an item with neither. Redo counts the runs of that role: a run of an item in the window takes the item's role, any other the role it logged. A runner is a role of its own, its conf name. Runs adds its calls in the window from this machine's ledger, and from other machines' outcome rows, which name a runner only for a headless session the nightly writer's own ledger holds, so some of their calls are missing. Cost adds the priced calls; Per PR leaves them out. A call inside an item's session (ask-resume) is in that item's Cost too, so rows do not add to a total."
     echo
     cols="${cols}Role | " ;;
   esac
@@ -282,9 +282,9 @@ models_section() {
   echo
   echo "Escaped per landed is the quality after merge, charged to the pairing that wrote the PR, over the landed items of the last ${BENCH_ESCAPE_DAYS} days: of those one of whose PRs a session-outcomes row read merged once its revert window had passed (n), the share with a PR later reverted, or rewritten by a fix that names it (session-outcomes' verified \`rework\`), with its Wilson 95% interval. It is a floor: a fix that names no PR, a revert pushed without a PR, or a repo with no clone is unseen, an item landed in the last week is not judged yet, and a fix named after the first week shows once session-outcomes re-reads the row at 30 days."
   echo
-  local redo_h="Redo | " hdr
-  case ",$by," in *,class,*) redo_h="" ;; esac
-  hdr="${cols}Model | Run type | Done | Canary | Returned | Landed | No PR | Unrated | Rate | Failed | ${redo_h}First attempt | Escaped per landed | Cost | Per PR | Source | CI red | First pass | Points | Points per PR"
+  local redo_h="Redo | " runs_h="" hdr
+  case ",$by," in *,class,*) redo_h="" ;; *,role,*) runs_h="Runs | " ;; esac
+  hdr="${cols}Model | Run type | ${runs_h}Done | Canary | Returned | Landed | No PR | Unrated | Rate | Failed | ${redo_h}First attempt | Escaped per landed | Cost | Per PR | Source | CI red | First pass | Points | Points per PR"
   echo "| $hdr |"
   echo "|$(sed 's/[^|][^|]*/---/g' <<<"$hdr")|"
   bench_store models-table --by "$by" <<<"$j"

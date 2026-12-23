@@ -141,14 +141,14 @@ gates_reread() {
   [ -z "$GATE_ERR" ]
 }
 
-# load_sprints <board json> -- SPRINT_ROW (1, or 2 for a row only its window's uncommitted list names) and
-# SPRINT_PROJECT (a project with an open or uncommitted sprint row) from one `store sprint-rows`.
+# load_sprints <board json> -- SPRINT_ROW (1, or 2 for a row only its window's uncommitted list names) from one
+# `store sprint-rows`.
 load_sprints() {
   local k p i v
   [ -n "$1" ] || return 0   # an empty read (exit 0, no output) is a failed one: sync_sprint_tags must not strip on it
-  SPRINT_ROW=() SPRINT_PROJECT=() SPRINT_LOADED=1
+  SPRINT_ROW=() SPRINT_LOADED=1
   while IFS=$'\t' read -r k p i v; do
-    if [ "$k" = row ]; then SPRINT_ROW["$p"$'\t'"$i"]=$v; else SPRINT_PROJECT["$p"]=1; fi
+    [ "$k" != row ] || SPRINT_ROW["$p"$'\t'"$i"]=$v
   done < <(dispatch_store sprint-rows <<<"$1")
 }
 
@@ -157,7 +157,7 @@ load_sprints() {
 # (one per row) each read it again: 237 items added in an hour while `notes board --json` held a core at 100%
 # (2026-12-01, ar-7228). The facts a promote takes from the feed, a row's brief and `since`, its parent count
 # and the sprints, do not move in seconds; a row started meanwhile is refused by the claim, not by this read.
-# A failed read returns 1 and caches nothing. `waiting` is the rows in `## Waiting`, which a promote by id can take (start_line).
+# A failed read returns 1 and caches nothing. `waiting` is the rows in `## Waiting`, which a promote by id can take (row_line).
 promote_feed() {
   local f=$DISPATCH_FEED_CACHE ttl=$DISPATCH_FEED_TTL out age
   # A file dated in the future (a clock stepped back) is no fresh copy.
@@ -202,29 +202,12 @@ load_focus() {
   FOCUS_PROJECTS=$(notes projects --prios 2>/dev/null | dispatch_store focus-projects)
 }
 
-# asker_map -- ASKER_MAP, read once a process: {<row id>: "human" | "agent"} for each row notes' ingest
-# record ($NOTES_INGEST) holds. human: an event in the human's words, a `want` of focus, voice, request or
-# meeting (their own surfaces, whoever relays them), `--want human` added outside any agent session by
-# no named tool (a terminal, the human's Start; fleet-dispatch writes sessionless rows too), or
-# #requested written by the human's own hand. agent: the row was added or
-# filed and none of those: a session's or queue item's `--want human` (its follow-up: wind-down files
-# leftovers that way), one filed from the outbox, or the machine channels notes names (outbox, ask). A row
-# the record does not reach is in neither, so its #requested keeps its word. Unreadable, the map is empty.
-# Call it in the pass's own shell, not a $( ): a subshell's read is lost.
+# asker_map -- ASKER_MAP, read once a process: {<row id>: "human" | "agent"}, whose words a row's #requested is, from
+# notes' ingest record $NOTES_INGEST (`store asker-map`, rowfacts.rs). Unreadable, the map is empty. Call it in the
+# pass's own shell, not a $( ): a subshell's read is lost.
 asker_map() {
   [ -z "${ASKER_MAP:-}" ] || return 0
-  ASKER_MAP='{}'
-  [ -r "$NOTES_INGEST" ] || return 0
-  # shellcheck disable=SC2016
-  ASKER_MAP=$({ grep -E '"action":"(added|filed)"|"want":"|"by":"human"' "$NOTES_INGEST" || true; } | jq -sc '
-    def human_words: (.want // "") as $w | ((.session_id // "") == "" and ((.by // "") | IN("", "human"))) as $hand
-      | ($w | IN("focus", "voice", "request", "meeting")) or ($w == "human" and (.action | IN("added", "dup")) and $hand)
-        or ((.by // "") == "human" and $hand and ((.text // .row // .why // "") | test("#requested")));
-    [.[] | select((.id // "") != "")] | group_by(.id)
-    | map({key: .[0].id, value: (if any(.[]; human_words) then "human"
-        elif any(.[]; .action | IN("added", "filed")) then "agent" else empty end)}) | from_entries' 2>/dev/null) ||
-    ASKER_MAP='{}'
-  [ -n "$ASKER_MAP" ] || ASKER_MAP='{}'
+  ASKER_MAP=$(dispatch_store asker-map --ingest "$NOTES_INGEST") && [ -n "$ASKER_MAP" ] || ASKER_MAP='{}'
 }
 
 # row_asker <row id> -> human or agent, whose words the row's #requested is (asker_map), or nothing
@@ -237,8 +220,8 @@ row_asker() { asker_map; jq -r --arg k "$1" '.[$k] // empty' <<<"$ASKER_MAP"; }
 row_lane() {
   local other=agent
   [ "$3" = human ] || other=human
-  if [ -n "$(start_line "$1" "$2" "$3" "$4")" ]; then echo "$3"
-  elif [ -n "$(start_line "$1" "$2" "$other" "$4")" ]; then say "start: $4 is on the $other board, so it starts from there"; echo "$other"
+  if [ -n "$(row_line "$1" "$2" "$3" "$4")" ]; then echo "$3"
+  elif [ -n "$(row_line "$1" "$2" "$other" "$4")" ]; then say "start: $4 is on the $other board, so it starts from there"; echo "$other"
   else return 1
   fi
 }
@@ -265,9 +248,11 @@ judged_keys() { (walk_env; dispatch_store judged-keys); }
 # stdin. load_gates runs in this shell, so a caller reads GATE_ST after a redirected walk.
 walk_store() {
   load_gates
-  (walk_env; printf '%s\x1d%s\x1d%s' "${GATES_OUT:-}" "$2" "${POOL_IDLE:-}" |
-    dispatch_store walk --mode "$1" ${3:+--judging "$3"})
+  (walk_env; walk_frame "$2" | dispatch_store walk --mode "$1" ${3:+--judging "$3"})
 }
+
+# walk_frame <judged> -> a walk's stdin: the pass's gates, <judged> and the idle pools, \x1d between them.
+walk_frame() { printf '%s\x1d%s\x1d%s' "${GATES_OUT:-}" "$1" "${POOL_IDLE:-}"; }
 
 # cmd_candidates -> one JSON line per open row a worker takes (with SUGGEST=1, every agent row too)
 # that no verdict holds, with its details. A #plan row waits for inbox-plan and is left out; suggest
@@ -289,26 +274,4 @@ all_open() { VERDICTS=/dev/null cmd_candidates; }
 # checkout here, or a draft, which lists only its stage rollup rows and the rows under them. A project
 # listed in full prints nothing, so a row it still leaves out (a hold, a plan) is no project's question. row_state
 # reads it: each such row goes on its project's one decision-sheet line (route_rows, plan mighty-dawn P14).
-unlisted_projects() {
-  local prof name sheet _v stage draft repo w list
-  local -A why=()
-  # A project read failed is no unlisted project: rc 1, so row-state reads unreadable, never a sheet line for each.
-  [ -n "$LAB_STAGES" ] || { say "unlisted_projects: no lab stages (notes projects --stages)" >&2; return 1; }
-  for name in "$@"; do why[$name]="it is no lab project of profile $DISPATCH_PROFILES (notes projects)"; done
-  for prof in $DISPATCH_PROFILES; do
-    list=$(notes --profile "$prof" projects 2>/dev/null) || { say "unlisted_projects: notes --profile $prof projects failed" >&2; return 1; }
-    while IFS=$'\t' read -r name sheet _v _; do
-      [ -n "$name" ] && [ -n "${why[$name]:-}" ] || continue
-      # A stage read that failed is no "no lab stage": rc 1 as above, or a healthy project's rows would join the sheet.
-      stage=$(stage_of "$sheet") || { say "unlisted_projects: the lab stage of $name could not be read" >&2; return 1; }
-      repo=$(project_repo_path "$name")
-      if ! draft=$(stage_scope "$stage"); then w="it has no lab stage (${LAB_STAGES// /, })"
-      elif [ -z "$repo" ]; then w="its project map names no repo"
-      elif [ ! -d "$repo" ]; then w="no checkout of $repo on ${HOSTNAME%%.*}"
-      elif [ -n "$draft" ]; then w="it is a draft (stage $stage): only its stage rollup rows and the rows under them dispatch"
-      else w=''; fi
-      why[$name]=$w
-    done <<<"$list"
-  done
-  for name in "$@"; do [ -z "${why[$name]}" ] || printf '%s\t%s\n' "$name" "${why[$name]}"; done
-}
+unlisted_projects() { (walk_env; dispatch_store unlisted-projects -- "$@"); }

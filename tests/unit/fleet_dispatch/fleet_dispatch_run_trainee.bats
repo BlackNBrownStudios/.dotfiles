@@ -52,8 +52,8 @@ load 'fleet_dispatch_run_trainee'
   for k in rs crate gone word; do
     refute_output --partial "started queue item tr-$k on gotrain"
   done
-  # Each refusal is the public check's own.
-  pub() { run trainee_public_why "{\"project\":\"game\",\"title\":\"fix $1\",\"task\":\"fix $1\"}"; }
+  # Each refusal here is the public check's: the item passes every row test before it.
+  pub() { run trainee_why "{\"project\":\"game\",\"tags\":\"tier1\",\"points\":1,\"title\":\"fix $1\",\"task\":\"fix $1\"}"; }
   pub crate/src/main.rs; assert_failure; assert_output 'it names crate/src/main.rs, which is no markdown file, nor a shell or bats file outside a cargo or npm tree'
   pub crate/build.sh; assert_failure; assert_output 'it names crate/build.sh, which is no markdown file, nor a shell or bats file outside a cargo or npm tree'
   # Editing markdown needs no cargo or npm, so a crate's or a package's README passes, and naming it
