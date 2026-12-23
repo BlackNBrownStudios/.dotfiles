@@ -561,12 +561,29 @@ fn uses_of(runner: &dyn Runner, registry: &Path, session: &str) -> Result<Option
     }
 }
 
+// mechanism: the bound agent-web gives the same host's page of the same file (remote::CALL_TIMEOUT)
+const HOST_READ_SECS: u64 = 30;
+
 /// The counts `host` reads with its own `hub transcript PATH --uses`, over the one ssh path, which
-/// runs it here when `host` is this machine.
+/// runs it here when `host` is this machine. The ssh has a deadline: a host that answers and then
+/// hangs would hold the page, and every page opened after it, for as long as the runner waits.
 fn uses_on(runner: &dyn Runner, host: &str, path: &Path) -> Result<Option<Uses>, String> {
     let path = path.to_string_lossy();
-    let call = argv(&["fleet-host-run", host, "hub", "transcript", &path, "--uses"]);
-    let said = runner.run_ok(&call, &[GONE_EXIT])?;
+    let deadline = format!("FLEET_SSH_DEADLINE={HOST_READ_SECS}");
+    let call = argv(&[
+        "env",
+        &deadline,
+        "fleet-host-run",
+        host,
+        "hub",
+        "transcript",
+        &path,
+        "--uses",
+    ]);
+    // The first line only: a `hub` without the flag answers with its whole usage.
+    let said = runner
+        .run_ok(&call, &[GONE_EXIT])
+        .map_err(|e| e.lines().next().unwrap_or_default().to_string())?;
     // The gone exit prints no counts, and counts are never empty text.
     if said.trim().is_empty() {
         return Ok(None);
@@ -871,7 +888,7 @@ mod tests {
         // Only this call answers: the counts verb, on the row's host, for the row's path.
         let path = reg.join("t.jsonl");
         let call: &'static str = format!(
-            "fleet-host-run far hub transcript {} --uses",
+            "env FLEET_SSH_DEADLINE=30 fleet-host-run far hub transcript {} --uses",
             path.display()
         )
         .leak();
@@ -893,8 +910,8 @@ mod tests {
         assert_eq!(text(&p, "Model"), "no transcript");
         assert!(p.errors.is_empty(), "{:?}", p.errors);
 
-        // A host that does not answer is not a purged file.
-        let p = page(Err("far did not answer".into()));
+        // A host that does not answer is not a purged file, and only its first line is shown.
+        let p = page(Err("far did not answer\nusage: hub".into()));
         assert_eq!(text(&p, "Model"), "could not be read from far");
         assert_eq!(text(&p, "Skills"), "could not be read from far");
         assert!(
@@ -902,6 +919,7 @@ mod tests {
             "{:?}",
             p.errors
         );
+        assert!(!p.errors.iter().any(|e| e.full().contains("usage")));
     }
 
     const USES: &str = concat!(
