@@ -169,12 +169,9 @@ overlay_core() {
     out=$(CARGO_TARGET_DIR="$ov_dir/target" build_run '' "$OVERLAY_BUILD_TIMEOUT" sh -c 'exec "$@" 2>&1' sh \
       cargo build --profile dev --locked --quiet --manifest-path "$crate/Cargo.toml" --bin agent-core &&
       cp "$ov_dir/target/debug/agent-core" "$kept.new" 2>&1 && mv -f "$kept.new" "$kept" 2>&1) || rc=$?
-    case $rc in
-      0) ;;
-      75 | 76) overlay_done; die "overlay: $(build_slot_why "$rc") past ${BUILD_ROOM_SECS}s, so agent-core at ${1:0:8} was not built, nothing touched; re-run" ;;
-      124) fail overlay "building agent-core at ${1:0:8}: timed out after ${OVERLAY_BUILD_TIMEOUT}s" ;;
-      *) fail overlay "building agent-core at ${1:0:8}: $(lastline "${out:-exit $rc}")" ;;
-    esac
+    [[ $rc != 7[56] ]] || { overlay_done; die "overlay: $(build_slot_why "$rc") past ${BUILD_ROOM_SECS}s, so agent-core at ${1:0:8} was not built, nothing touched; re-run"; }
+    [ "$rc" -ne 124 ] || out="timed out after ${OVERLAY_BUILD_TIMEOUT}s"
+    [ "$rc" -eq 0 ] || fail overlay "building agent-core at ${1:0:8}: $(lastline "${out:-exit $rc}")"
   fi
   out=$(mkdir -p "${into%/*}" 2>&1 && cp "$kept" "$into" 2>&1) ||
     fail overlay "copying agent-core into the clone at ${1:0:8}: $(lastline "$out")"
