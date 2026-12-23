@@ -1,7 +1,8 @@
 //! The machines a pass can start on, as the last probe left them: the room each one has, why it
 //! takes no session now, and which harnesses it runs. The probe's answers are the bash entry's maps
 //! (HOST_PROBE and its siblings, probe_hosts); it hands them to each op as `Table` reads them, so no
-//! op probes a worker itself. Which machine an item goes to is route.rs, over this table.
+//! op probes a worker itself, but for a kit the pass did not read (kit_now).
+//! Which machine an item goes to is route.rs, over this table.
 //!
 //! Its `fleet-dispatch store` ops, each with the table on stdin (place_store in hosts.sh writes it):
 //! host-rooms [--own 1]             `<name> NUL <room> NUL` for each probed worker, and this machine's own row with --own
@@ -15,7 +16,7 @@
 //! booked                           `hub booked --json` as one line, or the line saying why it is unread
 
 use super::ladder::{harness_map, launcher_of};
-use super::mem::{cpu_slots, mem_room, plural, this_machine, Knobs};
+use super::mem::{cpu_slots, mem_room, plural, this_machine, Knobs, Room};
 use super::op::{int, line, text_out, verdict, Ops};
 use super::pace::{num, over_pace};
 use crate::ask::sys::{run, Opt, Ran};
@@ -23,6 +24,7 @@ use crate::call::{emit, Call};
 use crate::hosts::{self, SSH_LOST};
 use crate::json::{self, Value};
 use crate::queue::hold::has_word;
+use crate::var;
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -63,7 +65,6 @@ pub(crate) fn maps(text: &str) -> BTreeMap<String, BTreeMap<String, String>> {
 
 impl Table {
     pub fn load(c: &Call) -> Result<Table, String> {
-        let var = |k: &str| super::sys::var(k).unwrap_or_default();
         Ok(Table {
             me: var("FLEET_HOST"),
             group: var("FLEET_HOSTS_GROUP"),
@@ -152,12 +153,8 @@ impl Table {
                 cpu.text(), plural(y), k.start_load, k.max_load, plural(slots)
             );
         }
-        let held = if mem.is_empty() {
-            "-".to_string()
-        } else {
-            sessions(mem).to_string()
-        };
-        format!("{} {} {} {held} {}", r.slots, r.young, r.share, r.why)
+        let held = (!mem.is_empty()).then(|| sessions(mem));
+        room_text(&r, held)
     }
 
     /// This machine's row's room, from its own memory now. While it holds the fleet lease, the
@@ -166,14 +163,33 @@ impl Table {
     pub fn own_room(&self) -> String {
         let mem = this_machine();
         let r = mem_room(&mem, self.booking(&self.me).1, None, &self.knobs);
-        let held = sessions(&mem);
-        format!("{} {} {} {held} {}", r.slots, r.young, r.share, r.why)
+        room_text(&r, Some(sessions(&mem)))
     }
 
     /// The nth word of a machine's room.
     pub fn room_word(&self, name: &str, n: usize) -> &str {
         let room = self.get("room", name).unwrap_or("0 0 0 -");
         room.split(' ').nth(n).unwrap_or("")
+    }
+
+    /// What bounds a machine's room, the text after its four words.
+    pub fn room_why(&self, name: &str) -> &str {
+        let room = self.get("room", name).unwrap_or("");
+        room.splitn(5, ' ').nth(4).unwrap_or("")
+    }
+
+    /// The machine's kit, from this pass's probe or else asked now (a hand start); none when ssh
+    /// could not reach it. Any other failure (an older fleet-dispatch, no kit verb) is an empty kit.
+    pub fn kit_now(&self, name: &str) -> Option<String> {
+        if let Some(kit) = self.get("kit", name) {
+            return Some(kit.into());
+        }
+        let r = run(
+            &[&hosts::host_run(), name, "fleet-dispatch", "kit"],
+            &Opt::quiet(),
+        );
+        let said = |r: &Ran| r.out.trim_end().replace('\n', " ");
+        (r.code != SSH_LOST).then(|| if r.ok() { said(&r) } else { String::new() })
     }
 
     /// The run units free there: its room's slots less what this pass's starts took since.
@@ -224,7 +240,6 @@ impl Table {
 
     /// Whether a call to it ran past the ssh deadline earlier in this run, which marks it (_fh_ssh).
     fn wedged(&self, name: &str) -> bool {
-        let var = |k: &str| super::sys::var(k).unwrap_or_default();
         let marks = var("FLEET_SSH_WEDGED_DIR");
         let dest = self.row(name).map_or("", |r| r.str_at("dest"));
         num(&var("FLEET_SSH_DEADLINE")) > 0.0
@@ -251,11 +266,10 @@ impl Table {
                 } else {
                     format!(", and a heavy item takes {need}")
                 };
-                let why = self.get("room", name).unwrap_or("");
                 format!(
                     "{name} has room for {free} more session{}{heavy} ({})",
                     plural(free),
-                    why.splitn(5, ' ').nth(4).unwrap_or("")
+                    self.room_why(name)
                 )
             })
         })
@@ -337,12 +351,13 @@ impl Table {
         let (start, max) = (&self.knobs.start_load, &self.knobs.max_load);
         let young: i64 = self.room_word(name, 1).parse().unwrap_or(0);
         let (cpu, _) = self.booking(name);
-        let on = self
-            .agent_cores(name)
-            .map_or(format!("{cores} cores"), |n| format!("{n} agent cores"));
-        let count = on.split(' ').next().unwrap_or("1");
+        let (count, kind) = match self.agent_cores(name) {
+            Some(n) => (n.to_string(), "agent cores"),
+            None => (cores.to_string(), "cores"),
+        };
+        let on = format!("{count} {kind}");
         let pending = (cpu.f() + young as f64 * num(start)).to_string();
-        over_pace(load, count, &pending, max).then(|| {
+        over_pace(load, &count, &pending, max).then(|| {
             if cpu.f() > 0.0 {
                 format!("{name}: load {load} plus the {} cores its k3s pods book (hub booked), on {on}, is over the {max} pace", cpu.text())
             } else if young > 0 {
@@ -365,29 +380,16 @@ impl Table {
         self.workers().any(|h| self.why(h, 1).is_none())
     }
 
-    /// Why `start --host` cannot open the item on that worker: its kit, from this pass's probe or
-    /// else asked now (a hand start), lacks the harness's launcher or the lane sandbox's srt.
+    /// Why `start --host` cannot open the item on that worker: its kit lacks the
+    /// harness's launcher or the lane sandbox's srt.
     fn start_why(&self, name: &str, item: &str, harness: &str) -> Option<String> {
         if let Some(split) = self.split_why() {
             return Some(format!("{name}: {split}; {item} stays queued"));
         }
-        let kit = match self.get("kit", name) {
-            Some(k) => k.to_string(),
-            None => {
-                let words = [&hosts::host_run(), name, "fleet-dispatch", "kit"];
-                let r = run(&words, &Opt::quiet());
-                if r.code == SSH_LOST {
-                    return Some(format!(
-                        "{name} did not answer (fleet-dispatch kit there); {item} stays queued"
-                    ));
-                }
-                // Any other failure (an older fleet-dispatch, no kit verb) is an empty kit.
-                if r.ok() {
-                    r.out.trim_end().replace('\n', " ")
-                } else {
-                    String::new()
-                }
-            }
+        let Some(kit) = self.kit_now(name) else {
+            return Some(format!(
+                "{name} did not answer (fleet-dispatch kit there); {item} stays queued"
+            ));
         };
         let launcher = launcher_of(&self.harnesses, harness);
         let has = if kit.is_empty() { "nothing" } else { &kit };
@@ -398,6 +400,12 @@ impl Table {
             format!("{name} has no srt (fleet-dispatch kit there: {has}), so it cannot hold lane sandbox '{}'; {item} stays queued", self.sandbox)
         })
     }
+}
+
+/// `<slots> <young> <memory share %> <sessions|-> <why>`, as room_word and room_why read it.
+fn room_text(r: &Room, held: Option<usize>) -> String {
+    let held = held.map_or("-".into(), |n| n.to_string());
+    format!("{} {} {} {held} {}", r.slots, r.young, r.share, r.why)
 }
 
 fn sessions(mem: &str) -> usize {

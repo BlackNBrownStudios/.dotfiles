@@ -321,13 +321,12 @@ cluster_words() { fleet-shepherd infra 2>/dev/null; }
 # lease_causes <item json> -> the causes that tie it, a line each; rc 1 with none.
 lease_causes() { route_store lease-causes <<<"$1"; }
 lease_item() { lease_causes "$1" >/dev/null; }   # <item json>
-lease_host() { route_store lease-host <<<"$1"; }   # <item json> -> the holder it needs, nothing for here; rc 1 unknown
 # lease_why <item json> <host, empty for here> -> why that machine cannot start the item, or nothing when it can.
 lease_why() { held_on route_store lease-why --host "${2:-}" <<<"$1"; }
 
 # workflow_scope_why <item json> <host, empty for here> -> why that machine cannot push the item's workflow change, or
-# nothing (route.rs scope_why).
-workflow_scope_why() { PLACE_ITEM=$1 held_on place_store workflow-scope-why --host "${2:-}"; }
+# nothing (route.rs workflow_scope_why). Most items name no such tag, so one is not asked about.
+workflow_scope_why() { [[ $1 != *needs:workflow-scope* ]] || PLACE_ITEM=$1 held_on place_store workflow-scope-why --host "${2:-}"; }
 
 # load_gateway_down -- GATEWAY_DOWN, read once a pass (cmd_run clears GATEWAY_READ): why the gateway cannot serve a
 # run while the cluster is red or unreadable, else nothing (fleet src/dispatch/marks.rs). A start that spends the

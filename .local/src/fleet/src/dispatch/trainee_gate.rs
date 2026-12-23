@@ -266,10 +266,7 @@ impl Gate {
             .unwrap_or(Value::Obj(Vec::new()));
         let kinds_file = sys::var("DISPATCH_KINDS").unwrap_or_default();
         let harnesses_file = sys::harnesses();
-        let projects = std::fs::read_to_string(sys::map_path())
-            .ok()
-            .and_then(|t| json::parse(&t))
-            .unwrap_or(Value::Null);
+        let projects = sys::project_map();
         // model-lane's run log: an item a trainee ran once is taken by no ladder run again.
         let runs = std::fs::read_to_string(sys::lane_log("DISPATCH_LANE_RUNS", "runs.jsonl"))
             .unwrap_or_default();

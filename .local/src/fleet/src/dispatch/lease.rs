@@ -4,7 +4,6 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table), each reading the item on stdin
 //! and its settings from what route_store exports (trainee.sh):
 //! lease-causes        what ties the item to a holder, a line each: fleet lease, cluster login, fleet ssh, bot grant; exit 1 with none
-//! lease-host          the holder of the lease the item needs, nothing for this machine; exit 1 when none is known
 //! lease-why --host H  why machine H (empty: here) cannot start the item, nothing when it can
 
 use super::op::{item, line, lines, Ops};
@@ -14,13 +13,7 @@ use super::{grants, key_text, sys};
 use crate::call::need;
 use crate::hosts::lease_holder;
 use crate::json::Value;
-
-/// The settings that name the items only the tools lease holder starts.
-pub struct Names<'a> {
-    pub projects: &'a str,
-    pub cluster_words: &'a str,
-    pub ssh_words: &'a str,
-}
+use crate::var;
 
 const FLEET: &str = "fleet lease";
 const CLUSTER: &str = "cluster login";
@@ -30,26 +23,14 @@ const GRANT: &str = "bot grant";
 /// Whether the item needs a host that trusts only fleet clients, such as the mac-mini or the Android
 /// emulator host: the `needs:fleet-ssh` tag, or a title or task `words` names. No fleet worker is a
 /// fleet client, and none has the Android SDK (ar-11404).
-pub fn fleet_ssh(it: &Value, words: &str) -> bool {
+fn fleet_ssh(it: &Value, words: &str) -> bool {
     has_tag(it, "needs:fleet-ssh") || words_name(it, words)
-}
-
-/// What ties the item to a lease's holder, the fleet lease first; a bot grant is not read here.
-pub fn causes(it: &Value, n: &Names) -> Vec<&'static str> {
-    [
-        (has_tag(it, "needs:lease"), FLEET),
-        (cluster_login(it, n.projects, n.cluster_words), CLUSTER),
-        (fleet_ssh(it, n.ssh_words), SSH),
-    ]
-    .into_iter()
-    .filter_map(|(is, cause)| is.then_some(cause))
-    .collect()
 }
 
 /// Why `host` (empty: this machine) cannot start an item with `causes` and the forge bot's `grant` on
 /// its repo, or nothing when it holds each lease the item needs. `holder` answers a lease's holder:
 /// empty for this machine, none when no holder is known.
-pub fn why(
+fn why(
     causes: &[&str],
     host: &str,
     grant: &str,
@@ -143,27 +124,36 @@ impl Lease {
 
 impl Lease {
     pub fn load() -> Lease {
-        let var = |k: &str| sys::var(k).unwrap_or_default();
         Lease {
             projects: var("DISPATCH_CLUSTER_PROJECTS"),
             cluster_words: var("DISPATCH_CLUSTER_WORDS"),
             ssh_words: var("DISPATCH_FLEET_SSH_WORDS"),
             bot: var("DISPATCH_FORGE_BOT"),
-            map: grants::project_map(),
+            map: sys::project_map(),
             holder: Box::new(lease_holder),
             grant: Box::new(grants::below_write),
         }
     }
 
+    /// What a tag or a word ties the item to, the fleet lease first.
+    fn named(&self, it: &Value) -> Vec<&'static str> {
+        [
+            (has_tag(it, "needs:lease"), FLEET),
+            (
+                cluster_login(it, &self.projects, &self.cluster_words),
+                CLUSTER,
+            ),
+            (fleet_ssh(it, &self.ssh_words), SSH),
+        ]
+        .into_iter()
+        .filter_map(|(is, cause)| is.then_some(cause))
+        .collect()
+    }
+
     /// The item's causes. The forge bot's grant on its repo is read only when no word already ties
     /// it to the tools lease holder: a worker pushes and merges as that bot (ar-8450).
     pub fn ties(&self, it: &Value) -> Ties {
-        let names = Names {
-            projects: &self.projects,
-            cluster_words: &self.cluster_words,
-            ssh_words: &self.ssh_words,
-        };
-        let mut causes = causes(it, &names);
+        let mut causes = self.named(it);
         let mut grant = String::new();
         if !causes.contains(&CLUSTER) && !causes.contains(&SSH) {
             let dir = repo_path(&self.map, &key_text(it, "project"));
@@ -193,12 +183,6 @@ pub(crate) const OPS: &Ops = &[
         lines(causes.into_iter().map(String::from).collect())?;
         Ok(i32::from(!tied))
     }),
-    ("lease-host", &[], 0, |c| {
-        let host = Lease::load().host(&item(c)?);
-        let known = host.is_some();
-        line(host.filter(|h| !h.is_empty()));
-        Ok(i32::from(!known))
-    }),
     ("lease-why", &["--host"], 0, |c| {
         let (l, host) = (Lease::load(), need(c, "--host")?);
         Ok(line(l.why(&l.ties(&item(c)?), host)))
@@ -214,24 +198,19 @@ mod tests {
         json::parse(s).unwrap()
     }
 
-    const NAMES: Names = Names {
-        projects: "home-config",
-        cluster_words: "kubectl",
-        ssh_words: "mac[- ]?mini",
-    };
-
     #[test]
     fn a_tag_or_a_word_ties_an_item_to_a_holder() {
-        assert!(causes(&v(r#"{"title":"Set the secret"}"#), &NAMES).is_empty());
+        let l = Lease {
+            ssh_words: "mac[- ]?mini".into(),
+            ..Lease::held_by(None)
+        };
+        assert!(l.named(&v(r#"{"title":"Set the secret"}"#)).is_empty());
         assert_eq!(
-            causes(&v(r#"{"tags":"needs:lease needs:fleet-ssh"}"#), &NAMES),
+            l.named(&v(r#"{"tags":"needs:lease needs:fleet-ssh"}"#)),
             [FLEET, SSH]
         );
         assert_eq!(
-            causes(
-                &v(r#"{"task":"grep the Mac-Mini log with kubectl"}"#),
-                &NAMES
-            ),
+            l.named(&v(r#"{"task":"grep the Mac-Mini log with kubectl"}"#)),
             [CLUSTER, SSH]
         );
         // An empty ERE would match every title, so no words is no match.

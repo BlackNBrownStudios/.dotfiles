@@ -5,8 +5,9 @@
 //! Its `fleet-dispatch store` ops, each with the machine table and the item (`var item`) on stdin and
 //! the pass's settings in the environment (place_store in hosts.sh, route_store in trainee.sh):
 //! host-agent                   the harness a start of the item runs, which a worker must run; nothing when it stays here by design
-//! host-takers [--first 1]      the machines provisioned for the item, a line each, in the inventory's order
-//! place-host [--first 1]       the one of them with the most free room that takes it now; exit 1 with none
+//! host-takers                  the machines provisioned for the item, a line each, in the inventory's order
+//! place-host                   the one of them with the most free room that takes it now, one whose `first`
+//!                              names a class of the item ahead of the rest; exit 1 with none
 //! own-checkout-why             why this machine cannot cut the item's worktree, or nothing
 //! workflow-scope-why --host H  why machine H (empty: here) cannot push the item's workflow change, or nothing
 //! route-place [--verdict V] [--host H]
@@ -14,7 +15,7 @@
 //!     H (where the pick put it, empty for here) or moved off it; rc 1 for none, 2 when claude was the one to try
 //! unplaced                     a line for each project and reason no worker could take its queued items (`var queue`, not `var item`)
 
-use super::held::lane_cached;
+use super::held::lanes;
 use super::lease::{Lease, Ties};
 use super::mem::plural;
 use super::op::{line, lines, Ops};
@@ -22,10 +23,9 @@ use super::pace::{has_tag, num};
 use super::place::Table;
 use super::routing::{agent, is_canary, Pass, Router};
 use super::{key_text, sys, worker};
-use crate::ask::sys::{run, Opt};
 use crate::call::{say, Call};
-use crate::clock;
 use crate::json::{self, Value};
+use crate::queue::glue::ref_repo;
 use crate::queue::hold::has_word;
 use agent_core::forge::remote;
 use std::collections::BTreeMap;
@@ -71,12 +71,7 @@ fn holds_pr(pr: &str, project: &str, dir: &str) -> bool {
     if !sys::pr_dir(pr, project).is_empty() {
         return true;
     }
-    let named = pr.split_once('/').and_then(|(owner, rest)| {
-        let (repo, n) = rest.split_once('#')?;
-        let whole = !owner.is_empty() && !repo.is_empty() && !repo.contains('/');
-        (whole && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).then_some(repo)
-    });
-    let Some(repo) = named else {
+    let Some((_, repo)) = ref_repo(pr).and_then(|r| r.split_once('/')) else {
         return true;
     };
     let names = remote::git(dir, &["remote"]).unwrap_or_default();
@@ -128,16 +123,10 @@ fn host_share(t: &Table, name: &str) -> i64 {
 
 impl Placer {
     fn load(c: &Call) -> Result<Placer, String> {
-        let var = |k: &str| sys::var(k).unwrap_or_default();
-        let read = |p: &str| std::fs::read(p).map(|b| String::from_utf8_lossy(&b).into_owned());
         let (router, t) = (Router::load()?, Table::load(c)?);
         let it = json::parse(t.var("item").trim()).unwrap_or(Value::Null);
-        let now = clock::now();
-        let day = clock::local_day(now);
-        let lanes = read(&var("LANE_CACHE")).unwrap_or_default();
-        let ttl = num(&var("LANE_FALLBACK_TTL"));
         let mut p = Placer {
-            lanes: Box::new(move |slug| lane_cached(&lanes, slug, (&day, now as f64, ttl))),
+            lanes: Box::new(lanes()),
             lease: Lease::load(),
             scope: Box::new(worker::workflow_scope_held),
             holds_pr: Box::new(holds_pr),
@@ -232,12 +221,8 @@ impl Placer {
         }
         let holds = if host.is_empty() {
             (self.scope)()
-        } else if let Some(kit) = self.t.get("kit", host) {
-            has_word(kit, "ghwf")
         } else {
-            let ssh = crate::hosts::host_run();
-            let r = run(&[&ssh, host, "fleet-dispatch", "kit"], &Opt::quiet());
-            r.ok() && has_word(&r.out, "ghwf")
+            self.t.kit_now(host).is_some_and(|k| has_word(&k, "ghwf"))
         };
         let at = if host.is_empty() {
             "this machine"
@@ -245,6 +230,17 @@ impl Placer {
             host
         };
         (!holds).then(|| format!("its work may change .github/workflows (needs:workflow-scope), which only a host whose gh token holds the workflow scope can push to, and {at} has none"))
+    }
+
+    /// Whether the worker's probed kit says its gh token holds the workflow scope.
+    fn pushes_workflows(&self, name: &str) -> bool {
+        has_word(self.t.get("kit", name).unwrap_or(""), "ghwf")
+    }
+
+    /// Whether that roster row lists the item's repo.
+    fn lists_repo(&self, row: &Value) -> bool {
+        let repos = row.at("repos").items();
+        repos.iter().any(|d| d.as_str() == Some(&self.dir))
     }
 
     /// Whether the worker's probe found no checkout at the item's repo though the roster lists it:
@@ -315,13 +311,11 @@ impl Placer {
     /// the harness, and its token holds the scope the item needs.
     fn worker_takes(&self, row: &Value, agent: &str) -> bool {
         let name = row.str_at("name");
-        let repos = row.at("repos").items();
         !self.dir.is_empty()
-            && repos.iter().any(|d| d.as_str() == Some(&self.dir))
+            && self.lists_repo(row)
             && self.t.runs(name, agent)
             && !self.lacks_clone(name)
-            && (!has_tag(&self.it, "needs:workflow-scope")
-                || has_word(self.t.get("kit", name).unwrap_or(""), "ghwf"))
+            && (!has_tag(&self.it, "needs:workflow-scope") || self.pushes_workflows(name))
     }
 
     /// The taker with the most free room that takes the item's run units now, the first in the
@@ -432,18 +426,11 @@ impl Placer {
             return None;
         }
         let dir = &self.dir;
-        let lists = |r: &&Value| {
-            r.at("repos")
-                .items()
-                .iter()
-                .any(|d| d.as_str() == Some(dir))
-        };
-        let rows = self.t.roster.iter().filter(lists);
+        let rows = self.t.roster.iter().filter(|r| self.lists_repo(r));
         let on: Vec<String> = rows
             .map(|r| r.str_at("name").to_string())
             .filter(|n| *n != self.t.me)
             .collect();
-        let ghwf = |n: &String| has_word(self.t.get("kit", n).unwrap_or(""), "ghwf");
         Some(if on.is_empty() {
             format!("no worker clones {dir}")
         } else if on.iter().all(|n| self.lacks_clone(n)) {
@@ -451,7 +438,9 @@ impl Placer {
                 "{} lists {dir} but has no checkout there (its probe); run the fleet-worker play",
                 on.join(" ")
             )
-        } else if has_tag(&self.it, "needs:workflow-scope") && !on.iter().any(ghwf) {
+        } else if has_tag(&self.it, "needs:workflow-scope")
+            && !on.iter().any(|n| self.pushes_workflows(n))
+        {
             format!("held for the workflow scope (needs:workflow-scope): no worker lists ghwf in its kit; run gh auth refresh -s workflow on a worker that takes {}", project(&self.it))
         } else {
             format!("no worker runs {agent} ready")
@@ -478,21 +467,19 @@ fn project(it: &Value) -> String {
     key_text(it, "project")
 }
 
-fn first(c: &Call) -> bool {
-    c.flag("--first") == Some("1")
-}
-
 pub(crate) const OPS: &Ops = &[
     ("host-agent", &[], 0, |c| {
         Ok(line(Placer::load(c)?.host_agent()))
     }),
-    ("host-takers", &["--first"], 0, |c| {
+    ("host-takers", &[], 0, |c| {
         let p = Placer::load(c)?;
-        lines(p.takers(p.host_agent().as_deref(), first(c)))
+        lines(p.takers(p.host_agent().as_deref(), false))
     }),
-    ("place-host", &["--first"], 0, |c| {
+    ("place-host", &[], 0, |c| {
         let p = Placer::load(c)?;
-        let host = p.place(p.host_agent().as_deref(), first(c));
+        let agent = p.host_agent();
+        let of = |first| p.place(agent.as_deref(), first);
+        let host = of(true).or_else(|| of(false));
         let rc = i32::from(host.is_none());
         line(host);
         Ok(rc)

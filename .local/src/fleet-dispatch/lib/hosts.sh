@@ -177,13 +177,13 @@ own_checkout_why() { PLACE_ITEM=$1 held_on place_store own-checkout-why; }
 # roster does not list it, for it has no probed row then (place.rs own_runs).
 own_runs() { place_store own-runs "$1"; }
 
-# host_takers <item json> [first] -> the machines provisioned for the item, one a line, in the inventory's order, this
-# machine last when the roster does not list it; with "first", only those whose fleet_first names a class of it (route.rs takers).
-host_takers() { PLACE_ITEM=$1 place_routed host-takers ${2:+--first 1}; }
+# host_takers <item json> -> the machines provisioned for the item, one a line, in the inventory's order, this
+# machine last when the roster does not list it (route.rs takers).
+host_takers() { PLACE_ITEM=$1 place_routed host-takers; }
 
-# place_host <item json> [first] -> the machine host_takers names that takes the item now and has the most free room, a
-# `local` one last; rc 1 with none (route.rs place).
-place_host() { PLACE_ITEM=$1 place_routed place-host ${2:+--first 1}; }
+# place_host <item json> -> the machine host_takers names that takes the item now and has the most free room, one whose
+# fleet_first names a class of the item ahead of the rest and a `local` one last; rc 1 with none (route.rs place).
+place_host() { PLACE_ITEM=$1 place_routed place-host; }
 
 # route_place <item json> <verdict json, or empty> -- the one step that puts a start on a machine (route.rs route_place):
 # the first harness the item may take that a machine runs, cheapest first, on the pick's place (PLACE_HOST, '' for here) or

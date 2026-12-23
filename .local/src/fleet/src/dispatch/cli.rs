@@ -82,7 +82,6 @@ const TABLES: &[&Ops] = &[
     crate::dispatch::validate::OPS,
     crate::dispatch::scope::OPS,
     super::queued::OPS,
-    super::worker::OPS,
 ];
 
 fn dispatch(c: &Call) -> Result<i32, String> {

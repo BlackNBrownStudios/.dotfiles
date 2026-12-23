@@ -8,9 +8,10 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! pass-held --file PASS_HELD             the runnable items' JSON lines -> `[{kind, cause, n}]`, what the pass held each for (headroom.sh)
 //! claude-only-items --cache LANE_CACHE --ttl S --short-pass 0|1  items' JSON lines -> those claude alone may run (queue.sh claude_only_of)
+//! lane-cached SLUG                       the verdict LANE_CACHE keeps today for the item no source could take, or nothing (queue.sh lane_cached)
 //! could-start --slots N --runnable N     pass-held's answer -> the count pick_item would start (headroom.sh)
 
-use super::op::{int, lines, Ops};
+use super::op::{int, line, lines, Ops};
 use crate::call::{emit, need, Call};
 use crate::clock;
 use crate::json::{self, Value};
@@ -61,12 +62,24 @@ fn lane_fresh(v: &Value, now: f64, ttl: f64) -> bool {
 }
 
 /// The verdict LANE_CACHE holds for the item today, null for none that counts (lane_cached).
-pub(crate) fn lane_cached(cache: &str, slug: &str, (day, now, ttl): (&str, f64, f64)) -> Value {
+fn lane_cached(cache: &str, slug: &str, (day, now, ttl): (&str, f64, f64)) -> Value {
     let mine = |l| lane_line(l, day).filter(|(s, _)| *s == slug);
     let found = cache.lines().find_map(mine).map(|(_, v)| v);
     found
         .filter(|v| lane_fresh(v, now, ttl))
         .unwrap_or(Value::Null)
+}
+
+/// lane_cached over this machine's LANE_CACHE, for today.
+pub(crate) fn lanes() -> impl Fn(&str) -> Value {
+    let cache = std::fs::read(crate::var("LANE_CACHE")).unwrap_or_default();
+    let cache = String::from_utf8_lossy(&cache).into_owned();
+    let (now, ttl) = (
+        crate::clock::now(),
+        super::pace::num(&crate::var("LANE_FALLBACK_TTL")),
+    );
+    let day = crate::clock::local_day(now);
+    move |slug| lane_cached(&cache, slug, (&day, now as f64, ttl))
 }
 
 /// `claude-only-items`: the items claude alone may run, by the verdicts LANE_CACHE (`cache`, lines of
@@ -264,6 +277,10 @@ pub(crate) const OPS: &Ops = &[
         0,
         claude_only_items_op,
     ),
+    ("lane-cached", &[], 1, |c| {
+        let verdict = lanes()(&c.words[0]);
+        Ok(line((verdict != Value::Null).then(|| verdict.to_json())))
+    }),
     ("could-start", &["--slots", "--runnable"], 0, could_start_op),
 ];
 

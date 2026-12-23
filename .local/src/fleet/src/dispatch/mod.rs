@@ -6,7 +6,7 @@
 //! tag a requeue stamps (scope); the ladder's verbs (ladder, canary, runend, rollup_pass, direct).
 //! Reap's row closers are closers, its orphan sweep orphans and its asks' holds askhome; the gates that
 //! follow a dropped row's work are movedgates, and the Inbox lines to shape inboxplan.
-//! Where an item runs: what the workflow bot may write (grants), the memory and thread room of a
+//! Where an item runs: which repos the forge bot may push to (grants), the memory and thread room of a
 //! machine (mem), the table of them the pass probed (place) with the rows made from it (hostrows),
 //! and the machine a start is placed on (route); which harness may take it is routing.
 //! What the verbs reach outside the crate is sys.

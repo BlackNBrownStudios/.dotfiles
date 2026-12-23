@@ -5,6 +5,7 @@
 use super::hosts::mem_figure;
 use crate::ask::sys::{run, Opt};
 use crate::clock;
+use crate::hosts::{lease_held, lease_tool};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -62,9 +63,7 @@ fn cg_kb(dir: &Path, ws: bool) -> Option<i64> {
 }
 
 fn whole(s: &str) -> Option<i64> {
-    (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| s.parse().ok())
-        .flatten()
+    agent_core::whole(s).and_then(|n| n.try_into().ok())
 }
 
 fn stat_of(stat: &str, key: &str) -> i64 {
@@ -152,16 +151,16 @@ pub(crate) fn this_machine() -> String {
         |k: &str, dflt: &str| PathBuf::from(super::sys::var(k).unwrap_or_else(|| dflt.to_string()));
     let cg = at("DISPATCH_CGROUP", "/sys/fs/cgroup");
     let meminfo = fs::read_to_string(at("DISPATCH_MEMINFO", "/proc/meminfo")).unwrap_or_default();
-    let uid = run(&["id", "-u"], &Opt::quiet()).out.trim().to_string();
+    let uid = agent_core::procmap::euid().to_string();
     section(&cg, &meminfo, &uid, clock::now(), reserve(&cg))
 }
 
 /// What the lease's singleton units hold here, kB; 0 on a machine that does not hold the lease.
 fn reserve(cg: &Path) -> i64 {
-    if !run(&["fleet-lease", "held"], &Opt::silent()).ok() {
+    if !lease_held() {
         return 0;
     }
-    let units = run(&["fleet-lease", "units"], &Opt::quiet()).out;
+    let units = run(&[&lease_tool(), "units"], &Opt::quiet()).out;
     units
         .lines()
         .filter_map(|unit| {

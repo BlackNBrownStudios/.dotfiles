@@ -110,14 +110,9 @@ fn repo_of(map: &Value, hosts: &Hosts, dir: &str) -> Option<String> {
     .then(|| format!("{host}/{slug}"))
 }
 
-pub(crate) fn project_map() -> Value {
-    let text = std::fs::read_to_string(sys::map_path()).unwrap_or_default();
-    json::parse(&text).unwrap_or(Value::Null)
-}
-
 /// The live read of `dirs`, or of every checkout the map lists when there are none.
 fn read(dirs: &[String]) -> Vec<Grant> {
-    let map = project_map();
+    let map = sys::project_map();
     let hosts = Hosts::from_env();
     let secs = sys::var("DISPATCH_GRANT_READ_S").unwrap_or_default();
     let bot = sys::var("DISPATCH_FORGE_BOT").unwrap_or_default();

@@ -13,8 +13,10 @@ use super::sys;
 use crate::ask::sys::{run, Opt};
 use crate::call::emit;
 use crate::clock;
-use crate::hosts::{self, SSH_LOST};
+use crate::dispatch_constants::DISPATCH_REAP_GRACE;
+use crate::hosts::{self, lease_held, SSH_LOST};
 use crate::json::{self, Value};
+use crate::triage_files;
 use std::collections::BTreeSet;
 
 /// Where main's transcripts are, under HOME. `claude-acct link` shares it into every account, so a
@@ -105,11 +107,9 @@ fn transcripts(host: &str, names: &[String]) -> Option<String> {
 /// one `<alert> <label>` line for each while the watch reads TRIP. Nothing while it reads OK, whose
 /// file may still hold the last trip's lines, or when it is unread.
 pub(crate) fn alerts(name: &str) -> Vec<String> {
-    let dir = sys::var("TRIAGE_WATCH_STATE")
-        .filter(|d| !d.is_empty())
-        .unwrap_or_else(|| {
-            std::env::var("HOME").unwrap_or_default() + "/.local/state/watch-companion"
-        });
+    let Ok(dir) = triage_files::setting("TRIAGE_WATCH_STATE", &sys::var) else {
+        return vec![];
+    };
     let watch = sys::var("ALERTS_WATCH").unwrap_or_default();
     let read = |ext: &str| std::fs::read_to_string(format!("{dir}/{watch}.{ext}"));
     match read("state") {
@@ -156,14 +156,13 @@ fn row(t: &Table, inv: &Value, stuck: Value, alerts: &[String], fails: &Value) -
     let or_none = |k: &str| inv.or(k, &Value::Arr(vec![])).clone();
     let (cpu, mem) = t.booking(name);
     let why = t.why(name, 1).unwrap_or_default();
-    let room_why = get("room").splitn(5, ' ').nth(4).unwrap_or("");
     Value::obj(vec![
         ("name", inv.at("name").clone()),
         ("dest", inv.at("dest").clone()),
         ("place", inv.at("place").clone()),
         ("max_live", count(size(t, name))),
         ("free", count(t.get("room", name).map(|_| t.free(name)))),
-        ("room_why", Value::Str(room_why.into())),
+        ("room_why", Value::Str(t.room_why(name).into())),
         ("stuck", stuck),
         ("probe", Value::Str(probe.into())),
         ("kit", texts(get("kit").split(' '))),
@@ -219,17 +218,15 @@ fn rows(
 pub(crate) const OPS: &Ops = &[
     ("host-rows", &[], 0, |c| {
         let t = Table::load(c)?;
-        let grace = sys::var("DISPATCH_REAP_GRACE").and_then(|g| g.parse().ok());
-        let grace: i64 = grace.ok_or("host-rows: DISPATCH_REAP_GRACE is no number")?;
         let (items, now) = (queue(&t), clock::now());
         let count = |name: &str| {
             if t.var("queue").trim().is_empty() {
                 return Value::Null;
             }
-            let past = past_start(&items, name, now, grace);
+            let past = past_start(&items, name, now, DISPATCH_REAP_GRACE);
             stuck(&past, |names| transcripts(name, names)).map_or(Value::Null, json::count)
         };
-        let holds = run(&["fleet-lease", "held"], &Opt::quiet()).ok();
+        let holds = lease_held();
         for r in rows(&t, holds, count, alerts) {
             emit(r.to_json());
         }
