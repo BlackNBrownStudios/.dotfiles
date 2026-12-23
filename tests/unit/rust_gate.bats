@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
-# tests/rust.sh's crate pool (RUST_JOBS): crates gate at once up to the pool size, print in crate
-# order, and one crate's failure reds the gate while the others still run. Over a stub cargo; the
-# real toolchain path is prepush_hook.bats.
+# tests/rust.sh's crate pool (RUST_JOBS): build units gate at once up to the pool size, print in crate
+# order, and one crate's failure reds the gate while the others still run; the members of one
+# workspace are one unit. Over a stub cargo; the real toolchain path is prepush_hook.bats.
 
 bats_require_minimum_version 1.5.0
 
@@ -23,7 +23,8 @@ setup() {
 #!/usr/bin/env bash
 [ "$1" = test ] || [ "$1" = clippy ] || [ "$1" = fmt ] || exit 0
 for a; do case $prev in --manifest-path) crate=$(basename "$(dirname "$a")") ;; esac; prev=$a; done
-echo "stub $1 $crate"
+case " $* " in *" --all "*) all=' --all' ;; esac
+echo "stub $1 $crate${all:-}"
 [ "$1" = test ] || exit 0
 [ "$crate" = "${STUB_FAIL:-}" ] && exit 1
 [ -n "${STUB_FAIL:-}" ] && exit 0
@@ -70,4 +71,24 @@ gate() { (cd "$W" && tests/rust.sh c/a c/b); }
   assert_failure 1
   assert_output --partial "RUST_JOBS must be a positive integer"
   refute_output --partial "stub test"
+}
+
+# The .local/src workspace (ar-10965): its members share one target/, so they gate one after the
+# other in one job, and fmt checks each member alone (--all on a member formats the whole workspace).
+@test "two members of one workspace gate as one unit, one after the other, fmt without --all" {
+  printf '[workspace]\nmembers = ["a", "b"]\n' >"$W/c/Cargo.toml"
+  printf '[package]\nname = "a"\n' >"$W/c/a/Cargo.toml"
+  printf '[package]\nname = "b"\n' >"$W/c/b/Cargo.toml"
+  STUB_FAIL=none RUST_JOBS=2 run gate
+  assert_success
+  assert_output --partial "[a+b] stub fmt a"
+  assert_output --partial "[a+b] stub fmt b"
+  refute_output --partial -- "--all"
+  assert_output --partial "ran test:a,clippy:a,fmt:a,test:b,clippy:b,fmt:b"
+}
+
+@test "negative control: a crate that is no workspace member is its own root, and fmt takes --all" {
+  STUB_FAIL=none run gate
+  assert_success
+  assert_output --partial "stub fmt a --all"
 }

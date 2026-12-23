@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_reap_settle.bats (see its header): the reap steps and the starved branch of lib/held-rows.sh, which keep a held item out of the queue (ar-10197), and settle_queued_merged, which closes a held item whose PR merged (ar-10522).
+# A part of fleet_dispatch_reap_settle.bats (see its header): the reap steps and the starved branch of dispatch/heldrows.rs, which keep a held item out of the queue (ar-10197), and settle_queued_merged, which closes a held item whose PR merged (ar-10522).
 # shard-seconds: 40 (estimated from part3's per-test times for its after-rows test, plus one reap test for ar-10522; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
@@ -38,32 +38,6 @@ load 'common'
   for s in soon norow owned redi step shared; do [ -n "$(qitem queued "$s")" ] || fail "$s left the queue"; done
 }
 
-
-# ar-10554: two writers still left a held item in queued/ after add: auto:plans' phase item held `takes <row>, whose gate
-# ... waits` (its hold has no `after <slugs>` form, so deps read null), and a session requeue held `rbw:<f>/<n> (not in rbw yet)`.
-# The reap's selection is HELD_JQ, so the case reads it on the hold strings agent-queue prints (hold.rs taken_wait, rbw_pending).
-# NEGATIVE CONTROLS: a gate that never clears, one that cannot be read, an rbw listing that could not be read, no row, a
-# PR of its own, and a row another item shares stay queued.
-@test "reap: held-rows selects a takes-gate hold and an rbw entry not yet added, and no other hold (ar-10554)" {
-  items=$(jq -nc '
-    def it($s; $hold; $o): {slug: $s, state: "queued", row: "ar:\($s)", tags: "needs:cluster", from: "auto:plans", hold: $hold} + $o;
-    [ it("takes"; "takes ar-1, whose gate #after/ar-2 waits: after ar-2 (open)"; {}),
-      it("rbw"; "rbw:infra/hetzner_forge_s3 (not in rbw yet)"; {from: "board:ar:rbw"}),
-      it("dead"; "takes ar-3, whose gate #after/ar-4 never clears: after ar-4: that row was dropped"; {}),
-      it("unread"; "takes ar-5, whose gates cannot be read (notes board --json failed)"; {}),
-      it("locked"; "rbw:infra/k (rbw locked or missing)"; {}),
-      it("norow"; "takes ar-6, whose gate #after/ar-7 waits: after ar-7 (open)"; {row: ""}),
-      it("owned"; "rbw:infra/k (not in rbw yet)"; {open_pr: "o/r#4"}),
-      it("shared"; "rbw:infra/k (not in rbw yet)"; {row: "ar:sh"}),
-      it("sharer"; ""; {row: "ar:sh"}) ] | .[]')
-  run jq -rs --argjson h "$HELD_AT_NEAR_H" "$HELD_JQ"'
-    gates as $g | shared as $sh | map(select(.state == "queued")) as $q
-    | $q[] | select(returnable($g; $sh)) | [.slug, returnable_why] | @tsv' <<<"$items"
-  assert_success
-  assert_line "takes	takes ar-1, whose gate #after/ar-2 waits: after ar-2 (open)"
-  assert_line "rbw	rbw:infra/hetzner_forge_s3 (not in rbw yet)"
-  assert_equal "${#lines[@]}" 2
-}
 
 # ar-10197: the queue holds only work that can start now, so starved trips on a held item a row could carry.
 @test "starved: a queued item with a row held over the window trips the held branch; a near at:, a wait on a PR or no row does not (ar-10197)" {

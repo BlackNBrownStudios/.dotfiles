@@ -879,7 +879,7 @@ sg() {
 
 @test "coupling: a Bash: line naming a tool whose .local/bin entry at the base is a Rust front fails, grown or not" {
   real; fn .local/src/agent-land/lib/gates.sh gate 'true'; mkdir -p "$R/.local/bin"
-  ln -s ../src/fleet/target/release/agent-land "$R/.local/bin/agent-land"; a=$(commit)
+  ln -s ../src/target/release/agent-land "$R/.local/bin/agent-land"; a=$(commit)
   fn .local/src/agent-land/lib/gates.sh gate 'true' 'echo more'; b=$(commit)
   run --separate-stderr "$SG" -C "$R" --body - "$a" "$b" <<<'Bash: ar-8090 agent-land'
   assert_failure 1
