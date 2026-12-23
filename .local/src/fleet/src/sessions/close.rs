@@ -15,7 +15,7 @@
 //! Each branch carries a `// step:<id>` tag, which fleet_states_doc.bats holds to the table's rows
 //! and order.
 
-use super::tail::{HELD, RUNS};
+use super::tail::{ASKED, HELD, RUNS};
 use crate::ere::Ere;
 use crate::json::{self, Value};
 
@@ -195,9 +195,22 @@ impl<'a> Facts<'a> {
     }
 }
 
-/// The only-item step: every blocker that is not an ask is an own item with nothing left but its
-/// move (`close`) or its watch (`probe`); the why, and the item slugs.
+/// The slug and ask of an own item that waits on the session's own ask.
+pub(super) fn ask_item(b: &str) -> Option<(&str, &str)> {
+    b.strip_prefix("its item ")?
+        .split_once(ASKED)
+        .filter(|(s, a)| name(s) && name(a))
+}
+
+/// The only-item step: every blocker that is not an ask, nor an item that waits on one, is an own item with
+/// nothing left but its move (`close`) or its watch (`probe`); the why, and the item slugs. An item beside one
+/// that waits on an ask is moved first: closed over, reap would fail it.
 fn only_item(other: &[&str]) -> Option<(String, Value)> {
+    let other: Vec<&str> = other
+        .iter()
+        .copied()
+        .filter(|b| ask_item(b).is_none())
+        .collect();
     let closes: Vec<&str> = other.iter().filter_map(|b| close_item(b)).collect();
     let probes: Vec<(&str, &str)> = other.iter().filter_map(|b| probe_item(b)).collect();
     let n = closes.len() + probes.len();
@@ -284,7 +297,8 @@ fn verdict(row: &Value, cfg: &Cfg) -> Value {
     }
     // step:only-item
     if let Some((why, items)) = only_item(&f.other) {
-        let mut v = left(after(why), f.other[0]);
+        let b = f.other.iter().find(|b| ask_item(b).is_none());
+        let mut v = left(after(why), b.unwrap_or(&f.other[0]));
         v.put("items", items);
         return v;
     }
@@ -421,6 +435,13 @@ mod tests {
         assert_eq!(v, "now");
         assert_eq!(why, "quiet 7241m, its ask reopens it on an answer");
         assert_eq!(of(asked, 20).0, "after", "not quiet yet");
+        // an item beside it with nothing left but its move is moved first, the asked one is not
+        let two = r#""its item s waits on ask A1","its item t is still open with every phase done or queued""#;
+        let (v, why) = of(two, 7241);
+        assert_eq!(v, "after");
+        assert!(why.starts_with("close its item t ("), "{why}");
+        let probe = r#""its item s waits on ask A1","its item t waits until watch w reads OK, every phase done or queued""#;
+        assert_eq!(of(probe, 7241).0, "after");
         // negative controls: an item no ask of its own holds, a second one beside it, and unlanded work
         for (b, why) in [
             (r#""its item s is running here""#, "work left here: "),

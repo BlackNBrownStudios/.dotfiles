@@ -267,7 +267,11 @@ fn an_item_waiting_on_the_sessions_own_ask_is_named_so_and_no_work_left() {
         };
         let mut w = vec![("asks", "1"), ("askids", "A1"), ("bitem", "own:it-1")];
         w.extend(over);
-        let q = r#"{"slug":"it-1","state":"running","pr":"o/r#7"}"#;
+        let q = if prs.is_empty() {
+            r#"{"slug":"it-1","state":"running"}"#
+        } else {
+            r#"{"slug":"it-1","state":"running","pr":"o/r#7"}"#
+        };
         bucket_step(&Cells::parse(&words(&w)).unwrap(), q, &tail(&r), &f).blk
     };
     let asked = "open ask A1; its item it-1 waits on ask A1";
@@ -285,6 +289,51 @@ fn an_item_waiting_on_the_sessions_own_ask_is_named_so_and_no_work_left() {
     assert!(blk(&[left, ("askfor", "it-10=A1")], "").ends_with("its item it-1 is running here"));
     let closed = r#"[{"number":7,"state":"CLOSED"}]"#;
     assert!(blk(&[("askfor", "it-1=A1")], closed).contains("its item it-1 failed: "));
+    // with phases left too: reap fails it on the closed PR, the ask unread
+    assert!(blk(&[left, ("askfor", "it-1=A1")], closed).ends_with("its item it-1 is running here"));
+}
+
+/// The window closes on an ask only where reap reads the ask (settle.sh settle_item).
+#[test]
+fn reap_holds_an_item_on_its_ask_only_with_its_work_unfinished() {
+    let store = r#"[{"number":5,"state":"OPEN"},{"number":6,"state":"MERGED"},{"number":7,"state":"CLOSED"}]"#;
+    let f = Fake {
+        prs: [("o/r".to_string(), store.to_string())].into(),
+        ..Fake::default()
+    };
+    let holds = |fields: &str, over: &[(&str, &str)]| {
+        let q = format!(r#"{{"slug":"s","state":"running"{fields}}}"#);
+        reap_holds(&Cells::parse(&words(over)).unwrap(), &q, "s", &f)
+    };
+    let merged = [("branch", "b"), ("state", "MERGED")];
+    assert!(holds("", &[]), "no PR");
+    assert!(holds(r#","pr":"o/r#5""#, &[]), "an open PR");
+    assert!(holds(
+        r#","pr":"o/r#6","merged":"abc","partial":"yes""#,
+        &[]
+    ));
+    assert!(
+        holds(r#","branch":"other@abc""#, &merged),
+        "not this branch's PR"
+    );
+    // negative controls
+    for x in [
+        r#","pr":"o/r#6""#,
+        r#","pr":"o/r#7""#,
+        r#","pr":"o/r#5 o/r#6""#,
+        r#","pr":"o/r#8""#,
+        r#","open_pr":"o/r#7""#,
+        r#","merged":"abc""#,
+        r#","report":"/r.md""#,
+    ] {
+        assert!(!holds(x, &[]), "{x}");
+    }
+    assert!(!holds(r#","branch":"b@abc""#, &merged), "its branch merged");
+    let c = words(&[]);
+    assert!(
+        !reap_holds(&Cells::parse(&c).unwrap(), "", "s", &f),
+        "an item the queue lines do not list"
+    );
 }
 
 /// 2026-12-08: dotfiles-agent-49's land item read STALLED "every phase done or queued" with its PR

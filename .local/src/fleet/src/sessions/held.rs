@@ -5,7 +5,7 @@
 use super::bucket;
 use super::conf::Conf;
 use super::driver::{self, Scratch};
-use super::tail::{ASKED, RUNS};
+use super::tail::RUNS;
 use super::views::{self, str_val, Shown};
 use super::{close, git, gitfacts, probes, prs, wakes};
 use crate::clock::now;
@@ -231,12 +231,11 @@ fn item_of(b: &str) -> Option<&str> {
         let (slug, pr) = of(" closed without merging")?.split_once(" failed: its PR ")?;
         (!pr.is_empty() && !pr.contains(' ')).then_some(slug)
     };
-    let asked = || Some(b.strip_prefix("its item ")?.split_once(ASKED)?.0);
     close::close_item(b)
         .or_else(|| close::probe_item(b).map(|(slug, _)| slug))
         .or_else(|| of(RUNS)?.strip_suffix(' '))
         .or_else(failed)
-        .or_else(asked)
+        .or_else(|| close::ask_item(b).map(|(slug, _)| slug))
         .filter(|s| !s.is_empty() && !s.contains(' '))
 }
 
@@ -246,7 +245,7 @@ fn item_of(b: &str) -> Option<&str> {
 /// row still held the session on the item it had just closed (hc-1550: hc-1547 after home-config#1996),
 /// requeued (ar-8986: ar-8865) or parked on an ask (ar-8936: verify-tr-605-3-t2 moved its item off running
 /// and close --self still read it running here). The slug alone decides: slugs are unique queue ids. A read
-/// that fails keeps the blocker.
+/// that fails keeps the blocker. An item that waited on an ask is read against the ask store here too (asks_now).
 fn items_now(mut row: Value, me: &str) -> Value {
     let host = hosts::this_host();
     let mut b = blockers(&row);
@@ -255,8 +254,22 @@ fn items_now(mut row: Value, me: &str) -> Value {
         let shown = crate::queue::TOOL.call(&["show", slug, "--json"]).run();
         json::parse(&shown.out).is_none_or(|item| runs_here(&item, &host, me))
     });
+    if b.iter().any(|b| close::ask_item(b).is_some()) {
+        let open = agent_core::asks::pending_all(&agent_core::asks::root(), now() as u64);
+        asks_now(&mut b, &open.into_iter().map(|a| a.id).collect::<Vec<_>>());
+    }
     set_blockers(&mut row, &b);
     row
+}
+
+/// Each item that waited on an ask no longer in `open` runs here again: the answer came after the row's tick, so
+/// its work is this session's, and with no pending ask reap would fail it.
+fn asks_now(b: &mut [String], open: &[String]) {
+    for b in b {
+        if let Some((slug, _)) = close::ask_item(b).filter(|(_, a)| !open.iter().any(|o| o == a)) {
+            *b = format!("its item {slug} {RUNS}");
+        }
+    }
 }
 
 /// `item` is this run's: running, and its host: unset or this one, or this session the newest in its
@@ -365,6 +378,18 @@ mod tests {
         ] {
             assert_eq!(item_of(b), None, "{b}");
         }
+    }
+
+    #[test]
+    fn an_item_whose_ask_was_answered_since_the_tick_runs_here_again() {
+        let had = [
+            "open ask A1",
+            "its item s waits on ask A1",
+            "its item t waits on ask B2",
+        ];
+        let mut b = crate::call::strs(&had);
+        asks_now(&mut b, &crate::call::strs(&["B2"]));
+        assert_eq!(b, [had[0], "its item s is running here", had[2]]);
     }
 
     #[test]

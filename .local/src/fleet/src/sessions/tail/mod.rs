@@ -286,7 +286,12 @@ pub fn bucket_step(c: &Cells, qrow: &str, t: &Tail, r: &dyn Reads) -> Verdict {
         }
     }
     let (blk, bucket) = held_open(c, qrow, blk, bucket, r);
-    let blk = asks_text(c.v("askfor"), &blk);
+    let waits: Vec<&str> = c
+        .v("askfor")
+        .split_whitespace()
+        .filter(|w| reap_holds(c, qrow, w.split('=').next().unwrap_or(""), r))
+        .collect();
+    let blk = asks_text(&waits.join(" "), &blk);
     Verdict {
         bucket,
         fin,
@@ -393,17 +398,42 @@ pub fn asks_text(askfor: &str, text: &str) -> String {
         .join("; ")
 }
 
-/// item_closed_pr: the comma list of the running item `slug`'s recorded PRs (`open_pr:` or `pr:`,
-/// "<repo>#<n>") when the PR store lists every one and each is CLOSED; else None. A store that
-/// cannot answer or does not list a recorded PR yet, or a PR replaced by a merged one the item
-/// also records (a landing train's), names none.
-pub fn item_closed_pr(qrow: &str, slug: &str, r: &dyn Reads) -> Option<String> {
-    let mut refs: Vec<String> = qrow
-        .lines()
-        .filter_map(json::parse)
-        .filter(|v| {
-            v.at("state").as_str() == Some("running") && v.at("slug").as_str() == Some(slug)
-        })
+/// Reap holds the running item `slug` on its ask once this window closes, by what settle.sh settle_item reads before
+/// item_ask: a partial landing, or an item with no report, no merge and no PR but open ones. Any other settles on
+/// its PR or report with the ask unread (a closed PR fails it, a merged one or a report ends it ok, phases left or not).
+/// A recorded PR the store does not list counts as settled, and so does a merged PR of this checkout's branch the item
+/// names in `branch:` alone (branch_pr records it): both keep the window.
+fn reap_holds(c: &Cells, qrow: &str, slug: &str, r: &dyn Reads) -> bool {
+    let Some(item) = running(qrow, slug).next() else {
+        return false;
+    };
+    let field = |k: &str| item.at(k).as_str().unwrap_or("").to_string();
+    if field("partial") == "yes" {
+        return true;
+    }
+    let refs = item_prs(qrow, slug);
+    let pushed = field("branch");
+    let pushed = pushed.rsplit_once('@').map_or("", |(b, _)| b);
+    let landed = !pushed.is_empty() && pushed == c.v("branch") && c.v("state") == "MERGED";
+    let open = pr_states(&refs, r);
+    field("report").is_empty()
+        && field("merged").is_empty()
+        && !(refs.is_empty() && landed)
+        && refs
+            .iter()
+            .all(|p| open.iter().any(|(at, s)| at == p && s == "OPEN"))
+}
+
+/// The running items named `slug` in the row's queue lines.
+fn running<'a>(qrow: &'a str, slug: &'a str) -> impl Iterator<Item = json::Value> + 'a {
+    qrow.lines().filter_map(json::parse).filter(move |v| {
+        v.at("state").as_str() == Some("running") && v.at("slug").as_str() == Some(slug)
+    })
+}
+
+/// The PRs the running item `slug` records (`open_pr:` or `pr:`), each "<repo>#<n>" once.
+fn item_prs(qrow: &str, slug: &str) -> Vec<String> {
+    let mut refs: Vec<String> = running(qrow, slug)
         .flat_map(|v| {
             let open = v.at("open_pr").as_str().unwrap_or("").to_string();
             let pr = match v.at("pr") {
@@ -419,9 +449,11 @@ pub fn item_closed_pr(qrow: &str, slug: &str, r: &dyn Reads) -> Option<String> {
         .collect();
     refs.sort();
     refs.dedup();
-    if refs.is_empty() {
-        return None;
-    }
+    refs
+}
+
+/// (PR, state) of each of `refs` the PR store lists.
+fn pr_states(refs: &[String], r: &dyn Reads) -> Vec<(String, String)> {
     let mut repos: Vec<&str> = refs.iter().map(|s| ref_repo(s)).collect();
     repos.sort();
     repos.dedup();
@@ -437,6 +469,19 @@ pub fn item_closed_pr(qrow: &str, slug: &str, r: &dyn Reads) -> Option<String> {
             }
         }
     }
+    seen
+}
+
+/// item_closed_pr: the comma list of the running item `slug`'s recorded PRs (item_prs) when the PR
+/// store lists every one and each is CLOSED; else None. A store that
+/// cannot answer or does not list a recorded PR yet, or a PR replaced by a merged one the item
+/// also records (a landing train's), names none.
+pub fn item_closed_pr(qrow: &str, slug: &str, r: &dyn Reads) -> Option<String> {
+    let refs = item_prs(qrow, slug);
+    if refs.is_empty() {
+        return None;
+    }
+    let seen = pr_states(&refs, r);
     let mut named: Vec<&str> = seen.iter().map(|(r, _)| r.as_str()).collect();
     named.sort();
     named.dedup();
