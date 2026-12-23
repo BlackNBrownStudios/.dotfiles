@@ -223,6 +223,11 @@ run_args=(
   --volume "$REPO:/work"
   --workdir /work
 )
+# CI checks out with filter: blob:none, so a read of a blob the checkout left out (a PR's base version of a
+# changed file) starts a fetch. With no network that fetch cannot succeed, and git 2.47 spent 0.6 s on each:
+# tests/lint.sh over a PR of 472 changed files ran about 5 minutes in a shard cut at 10 (ar-11461). Told not
+# to fetch, git fails the read at once, with the same answer.
+[ "$DOCKER_NETWORK" = none ] && run_args+=(--env GIT_NO_LAZY_FETCH=1)
 # In CI the cargo registry goes in the checkout, so it outlives the container and actions/cache
 # keeps it. A local run leaves it in the container, so no worktree grows a registry of its own.
 [ -n "${CI:-}" ] && run_args+=(--env CARGO_HOME=/work/.cargo-ci)
@@ -249,6 +254,7 @@ fi
 # TILECAST_READ_TOKEN the Tilecast schema check's (tests/agent-web/tilecast-schema.sh). CI_CPU_MILLI
 # is the runner pod's CPU request: the container sees the host's cores, so tests/cpus.sh needs it.
 # SHARD_DEADLINE is the epoch second a main fast shard stops its bats run (tests/Makefile test-files),
+# SHARD_TREE_AT the one a fast shard still running prints its process tree at (tests/run-bats.sh),
 # LINT_DEADLINE the one the lint job's shellcheck pass stops at (tests/lint.sh shellcheck_pass), LINT_PR_TITLE
 # the pull request's title rule 16 reads,
 # FN_TRACE=1 the sweep run's function trace (tests/run-bats.sh).
@@ -256,7 +262,7 @@ fi
 # No path goes through: the checkout is /work in here, so a path is passed as /work/...
 # Each goes by name alone, so docker reads the value from this environment and a token never
 # sits in the docker command line.
-for v in BATS_FLAGS CI CI_CPU_MILLI FN_TRACE JUNIT RUST_JOBS CARGO_BUILD_JOBS LINT_DEADLINE LINT_PR_TITLE SHARD_DEADLINE TILECAST_READ_TOKEN UI_FILES "${CARGO_CI_VARS[@]}"; do
+for v in BATS_FLAGS CI CI_CPU_MILLI FN_TRACE JUNIT RUST_JOBS CARGO_BUILD_JOBS LINT_DEADLINE LINT_PR_TITLE SHARD_DEADLINE SHARD_TREE_AT TILECAST_READ_TOKEN UI_FILES "${CARGO_CI_VARS[@]}"; do
   [ -n "${!v:-}" ] && export "${v?}" && run_args+=(--env "$v")
 done
 

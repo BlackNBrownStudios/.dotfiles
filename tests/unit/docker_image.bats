@@ -172,6 +172,30 @@ FAKE
   done
 }
 
+# CI's checkout leaves blobs out (blob:none), and git's fetch of one cannot succeed with no network: 0.6 s
+# each, which ran a shard into its guard (ar-11461). A run with a network keeps the fetch.
+@test "a container with no network tells git not to fetch a missing blob, and one with a network does not" {
+  touch "$BATS_TEST_TMPDIR/present"
+  run "$T/tests/docker.sh" --run x
+  assert_success
+  run grep -cE '^run .*--network none .*--env GIT_NO_LAZY_FETCH=1 ' "$LOG"
+  assert_output 1
+  : >"$LOG"
+  DOCKER_NETWORK=bridge run "$T/tests/docker.sh" --run x
+  assert_success
+  run grep -E '^run ' "$LOG"
+  assert_output --partial '--network bridge'
+  refute_output --partial GIT_NO_LAZY_FETCH
+}
+
+@test "the shard's tree time reaches the container by name" {
+  touch "$BATS_TEST_TMPDIR/present"
+  SHARD_TREE_AT=1 run "$T/tests/docker.sh" --run x
+  assert_success
+  run grep -cE '^run .*--env SHARD_TREE_AT ' "$LOG"
+  assert_output 1
+}
+
 # In a GitHub job the command runs by docker exec in a detached container, so the step never
 # waits on the container's exit and removal (ar-5740); anywhere else, CI set or not, it is one docker run.
 @test "in a GitHub job a command runs by docker exec in a detached container and keeps its exit status" {

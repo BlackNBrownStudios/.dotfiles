@@ -1008,6 +1008,8 @@ jobs:
       # cut at the guard instead held its pod the full 10 minutes and uploaded nothing (ar-9105).
       # A PR shard is still cut at the guard, which reads as infra and gets its one rerun
       # (.local/lib/pr-ci.sh, its step-timeout line).
+      # Every shard still running SHARD_TREE_MARGIN seconds before the guard prints its process tree to this log
+      # (tests/run-bats.sh), so one that hangs names what it hung on, a PR shard's included (ar-11461).
       - name: Fast tier shard
         timeout-minutes: 10
         env:
@@ -1017,6 +1019,7 @@ jobs:
           SHARD_STOP: ${{ github.event_name == 'merge_group' || (github.ref == 'refs/heads/main' && github.event_name != 'pull_request') }}
           SHARD_GUARD: 600        # this step's timeout-minutes, in seconds
           SHARD_STOP_MARGIN: 45   # bats' stop, the cut report and the JUnit upload
+          SHARD_TREE_MARGIN: 60   # the process tree, before that stop
           # The sweep run records which functions each test's run called (tests/run-bats.sh), and the gate builds
           # the function trace map a PR's pick reads from them (tests/fn-trace.sh, tests/pick.sh PICK_FN_MAP).
           # Once a day only: tracing slows a shard by a measured 18% of test time (run 49774759492).
@@ -1028,12 +1031,13 @@ jobs:
             [ "$PICKED_FILES" != true ] || { echo "::error::the split gave $TAG files, but this step read none from $RUNNER_TEMP/files (shell: ${BASH_VERSION:+bash }${BASH_VERSION:-not bash})"; exit 1; }
             echo "nothing picked for $TAG"; exit 0
           fi
+          now=$(date +%s)
+          # Not the event file's mtime: the runner rewrites it for each step, so it read "began 0s ago"
+          # and three hosted queue shards ran into the guard at 617-619 s (ar-9045).
+          began=${SHARD_START_S:?the clock step did not run}
+          ((began <= now && began > now - SHARD_GUARD)) || began=$now
+          export SHARD_TREE_AT=$((began + SHARD_GUARD - SHARD_TREE_MARGIN))
           if [ "$SHARD_STOP" = true ]; then
-            now=$(date +%s)
-            # Not the event file's mtime: the runner rewrites it for each step, so it read "began 0s ago"
-            # and three hosted queue shards ran into the guard at 617-619 s (ar-9045).
-            began=${SHARD_START_S:?the clock step did not run}
-            ((began <= now && began > now - SHARD_GUARD)) || began=$now
             export SHARD_DEADLINE=$((began + SHARD_GUARD - SHARD_STOP_MARGIN))
             echo "bats stops at $(date -u -d "@$SHARD_DEADLINE" +%TZ), $((SHARD_DEADLINE - now))s from now; the job began $((now - began))s ago"
           fi
