@@ -5,6 +5,7 @@
 #![warn(unused_crate_dependencies)]
 
 pub mod acct;
+pub mod ancestry;
 pub mod ask;
 pub mod bench;
 pub mod board_keys;
@@ -15,6 +16,7 @@ pub mod claude_end;
 pub mod clock;
 pub mod core_cli;
 pub mod day_log;
+pub mod defaults;
 pub mod dispatch;
 pub mod dispatch_conf;
 pub mod ere;
@@ -38,8 +40,10 @@ pub mod plans;
 pub mod promtext;
 pub mod proof;
 pub mod queue;
+pub mod release_state;
 pub mod row_tags;
 pub mod runtypes;
+pub mod sandbox;
 pub mod schedules;
 pub mod session_outcomes;
 pub mod sessions;
@@ -122,12 +126,41 @@ pub(crate) fn status(cmd: &mut std::process::Command) -> std::io::Result<std::pr
     busy_retry(BUSY_BUDGET, || cmd.status())
 }
 
-/// Field `i` of a tab-separated row, as awk -F'\t' reads it (empty past the last).
 /// `$k`, empty when unset or not unicode.
 pub(crate) fn var(k: &str) -> String {
     std::env::var(k).unwrap_or_default()
 }
 
+/// An exit status as bash reads it: the code, or 128 + the signal that killed it.
+pub(crate) fn rc_of(s: std::process::ExitStatus) -> i32 {
+    use std::os::unix::process::ExitStatusExt;
+    s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0))
+}
+
+/// `${K:-default}`.
+pub(crate) fn var_or(k: &str, default: &str) -> String {
+    env_set(k).unwrap_or_else(|| default.into())
+}
+
+/// A variable as bash's `${NAME:-}` reads it: empty is unset.
+pub(crate) fn env_set(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.is_empty())
+}
+
+/// The first executable `name` on PATH, as `command -v` finds it.
+pub(crate) fn which(name: &str) -> Option<std::path::PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|d| d.join(name))
+        .find(|p| agent_core::paths::executable(p))
+}
+
+/// A shell word in single quotes, one word to bash and zsh.
+pub(crate) fn quoted(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+/// Field `i` of a tab-separated row, as awk -F'\t' reads it (empty past the last).
 pub(crate) fn field(row: &str, i: usize) -> &str {
     row.split('\t').nth(i).unwrap_or("")
 }
@@ -151,10 +184,9 @@ pub mod front {
             "agent-land" => Some(env!("FLEET_BASH_HASH_AGENT_LAND")),
             "agent-usage" => Some(env!("FLEET_BASH_HASH_AGENT_USAGE")),
             "agentctl-session-outcomes" => Some(env!("FLEET_BASH_HASH_AGENTCTL_SESSION_OUTCOMES")),
-            "day-log" => Some(env!("FLEET_BASH_HASH_DAY_LOG")),
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
             "fleet-dispatch" => Some(env!("FLEET_BASH_HASH_FLEET_DISPATCH")),
-            "fleet-sessions" => Some(env!("FLEET_BASH_HASH_FLEET_SESSIONS")),
+            "release-state" => Some(env!("FLEET_BASH_HASH_RELEASE_STATE")),
             _ => None,
         }
     }
@@ -561,8 +593,8 @@ mod tests {
     }
 
     #[test]
-    fn skew_is_none_for_the_fleet_sessions_it_was_built_against() {
-        let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fleet-sessions");
+    fn skew_is_none_for_the_fleet_bench_it_was_built_against() {
+        let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fleet-bench");
         assert_eq!(front::skew(&here).unwrap(), None);
     }
 
@@ -575,7 +607,7 @@ mod tests {
         assert!(v.ends_with(&format!(" bash {bash}")), "{v}");
         assert_eq!(front::SRC_HASH.len(), 16);
         assert_eq!(bash.len(), 16);
-        for other in ["agent-land", "fleet-dispatch", "fleet-sessions"] {
+        for other in ["agent-land", "fleet-dispatch"] {
             assert_ne!(Some(bash), front::bash_hash(other), "one hash a tool");
         }
         assert_eq!(front::bash_hash("fleet-forge"), None);
@@ -590,6 +622,7 @@ mod tests {
         );
         assert!(front::version_line("fleet-shepherd").ends_with(" bash none"));
         assert!(front::version_line("claude-acct").ends_with(" bash none"));
+        assert!(front::version_line("fleet-sessions").ends_with(" bash none"));
     }
 
     /// ar-10684: fleet's release profile stays incremental, or a fleet edit rebuilds the whole lib past

@@ -37,7 +37,7 @@ tier_needers() {
   assert_success
   assert_output stalled
   run sed -n '/^  stalled:$/,/^    if:/{s/^    if: //p}' "$WF"
-  assert_output "\${{ !cancelled() && github.event_name == 'merge_group' && needs.weights.result == 'success' && needs.fast.result == 'failure' }}"
+  assert_output "\${{ !cancelled() && github.event_name == 'merge_group' && needs.queue-bin.result == 'success' && needs.fast.result == 'failure' }}"
   # Negative control: a standalone report job brought back is named.
   awk '/^  rust:$/ { print "  report:"; print "    needs: [fast, ui]"; print "    runs-on: *pool"; print "" } { print }' "$WF" >"$BATS_TEST_TMPDIR/report.yml"
   run tier_needers "$BATS_TEST_TMPDIR/report.yml"
@@ -156,81 +156,12 @@ rust_job() { sed -n '/^  rust:$/,/^  [a-z][a-z-]*:$/p' "$1"; }
   # Only a merge_group run reads the queue set's variable, and unset it falls back to the PR set's (ar-11442).
   run grep -cxF -- "      job-pod: \${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref != '' && (github.event_name == 'merge_group' && vars.LINUX_RUNNER_JOB_POD_QUEUE || vars.LINUX_RUNNER_JOB_POD) || '' }}" "$WF"
   assert_output 1
-  # The second reader is the weights job's HOME_LABELS, which hosted_faults pins.
   run grep -cE '^[^#]*LINUX_RUNNER_JOB_POD_QUEUE' "$WF"
-  assert_output 2
+  assert_output 1
   # Negative control: a fallback that drifted from the &pool choice is not the anchor's.
   sed "/^    runs-on: &job-pod /s/ubuntu-24.04/ubuntu-22.04/" "$WF" >"$BATS_TEST_TMPDIR/drift.yml"
   run grep -cxF -- "$want" "$BATS_TEST_TMPDIR/drift.yml"
   assert_output 0
-}
-
-# hosted_faults <wf>: what a fast shard the matrix names hosted still gets wrong: a runner other than
-# GitHub-hosted, a job container (the registry is the home LAN's), or no image load of its own
-hosted_faults() {
-  grep -qF -- "runs-on: &job-pod \${{ fromJSON(matrix.runner == 'hosted' && '\"ubuntu-24.04\"' || " "$1" || echo "runs-on: a hosted shard is not sent to ubuntu-24.04"
-  grep -qF -- "image: \${{ matrix.runner != 'hosted' && (matrix.kind == 'editors' && needs.image.outputs.editors-image || needs.image.outputs.job-image) || '' }}" "$1" || echo "container: a hosted shard keeps the job image"
-  grep -qF -- "(needs.image.outputs.job-image == '' || matrix.runner == 'hosted')" "$1" || echo "test-image: a hosted shard loads no image"
-  # The fork rule: the weights job asks the same fork question as the &pool anchor, and a fork
-  # sends every shard hosted whatever the hosted-free count says.
-  grep -qE "^      SHARD_FORK: .*head\.repo\.full_name != github\.repository" "$1" || echo "weights: no fork test on SHARD_FORK"
-  grep -qxF "      HOME_LABELS: \${{ vars.LINUX_RUNNER_JOB_POD != '' && (github.event_name == 'merge_group' && vars.LINUX_RUNNER_JOB_POD_QUEUE || vars.LINUX_RUNNER_JOB_POD) || vars.LINUX_RUNNER_LIGHT }}" "$1" || echo "weights: HOME_LABELS is not the set the pool shards take"
-  grep -qxF '      HOSTED_CAP: ${{ vars.CI_HOSTED_CAP }}' "$1" || echo "weights: HOSTED_CAP is not the CI_HOSTED_CAP variable"
-  grep -qF 'counts=$(tests/hosted-busy.sh "$GITHUB_RUN_ID")' "$1" || echo "weights: the hosted-free count does not read the live hosted load"
-  grep -qF '::notice title=pool shards::' "$1" || echo "weights: no pool shards notice for other runs' home line"
-  grep -qF '::notice title=home set::$HOME_LABELS' "$1" || echo "weights: no home set notice, so other runs cannot tell whose line its shards join"
-  # Other runs read this run's "hosted shards" notice only once its job ends, so the count follows
-  # the slow pick and no step follows the notice (run 48355239007, 2026-12-09: 29 waited up to 293 s).
-  awk '/tests\/pick\.sh unit \$base/ && !p { p = NR }
-    /counts=\$\(tests\/hosted-busy\.sh/ && !c { c = NR }
-    /::notice title=hosted shards::/ { k++; if (!n) n = NR }
-    n && NR > n && /^      - / && !s { s = NR }
-    n && NR > n && /^  [A-Za-z0-9_-]+:$/ && !e { e = NR }
-    END {
-      if (k != 1) print "weights: not one hosted shards notice"
-      if (!(p && c && p < c)) print "weights: the hosted-free count is read before the pick"
-      if (s && (!e || s < e)) print "weights: a step follows the hosted shards notice"
-    }' "$1"
-}
-
-@test "a fast shard the matrix names hosted runs on ubuntu-24.04 with no job container, and a fork's shards all do" {
-  run hosted_faults "$WF"
-  assert_success
-  assert_output ''
-  # Negative controls: each part dropped is named.
-  sed "s/matrix.runner == 'hosted' && '\"ubuntu-24.04\"' || //" "$WF" >"$BATS_TEST_TMPDIR/pool-only.yml"
-  run hosted_faults "$BATS_TEST_TMPDIR/pool-only.yml"
-  assert_output --partial "runs-on: a hosted shard"
-  sed "s/image: \${{ matrix.runner != 'hosted' \&\& (matrix.kind/image: \${{ (matrix.kind/" "$WF" >"$BATS_TEST_TMPDIR/container.yml"
-  run hosted_faults "$BATS_TEST_TMPDIR/container.yml"
-  assert_output --partial "container: a hosted shard keeps"
-  sed "s/ || matrix.runner == 'hosted')/)/" "$WF" >"$BATS_TEST_TMPDIR/noload.yml"
-  run hosted_faults "$BATS_TEST_TMPDIR/noload.yml"
-  assert_output --partial "test-image: a hosted shard loads no image"
-  sed "s/head.repo.full_name != github.repository/head.repo.fork == true/" "$WF" >"$BATS_TEST_TMPDIR/fork.yml"
-  run hosted_faults "$BATS_TEST_TMPDIR/fork.yml"
-  assert_output --partial "weights: no fork test"
-  sed '/tests\/hosted-busy.sh/d' "$WF" >"$BATS_TEST_TMPDIR/nolive.yml"
-  run hosted_faults "$BATS_TEST_TMPDIR/nolive.yml"
-  assert_output --partial "weights: the hosted-free count does not read the live hosted load"
-  sed '/title=pool shards/d' "$WF" >"$BATS_TEST_TMPDIR/nopool.yml"
-  run hosted_faults "$BATS_TEST_TMPDIR/nopool.yml"
-  assert_output --partial "weights: no pool shards notice"
-  sed '/title=home set/d' "$WF" >"$BATS_TEST_TMPDIR/noset.yml"
-  run hosted_faults "$BATS_TEST_TMPDIR/noset.yml"
-  assert_output --partial "weights: no home set notice"
-  sed "/^      HOME_LABELS:/s/github.event_name == 'merge_group' && vars.LINUX_RUNNER_JOB_POD_QUEUE || //" "$WF" >"$BATS_TEST_TMPDIR/prset.yml"
-  run hosted_faults "$BATS_TEST_TMPDIR/prset.yml"
-  assert_output --partial "weights: HOME_LABELS is not the set"
-  sed '/tests\/pick\.sh unit \$base/{h;d}; /::notice title=hosted shards::/G' "$WF" >"$BATS_TEST_TMPDIR/early.yml"
-  run hosted_faults "$BATS_TEST_TMPDIR/early.yml"
-  assert_output --partial "weights: the hosted-free count is read before the pick"
-  sed '/EOF_PICKED; } >>"\$GITHUB_OUTPUT"/a\      - run: echo late' "$WF" >"$BATS_TEST_TMPDIR/late.yml"
-  run hosted_faults "$BATS_TEST_TMPDIR/late.yml"
-  assert_output --partial "weights: a step follows the hosted shards notice"
-  sed '/::notice title=hosted shards::/p' "$WF" >"$BATS_TEST_TMPDIR/twice.yml"
-  run hosted_faults "$BATS_TEST_TMPDIR/twice.yml"
-  assert_output --partial "weights: not one hosted shards notice"
 }
 
 # pool_cap_reads <dir>: each line of the CI code under <dir> that reads a count limiting how many jobs go to
@@ -305,31 +236,6 @@ route_faults() {
   sed "/^    runs-on: /s/head.repo.full_name == github.repository/head.repo.fork == false/" "$fa" >"$BATS_TEST_TMPDIR/drift.yml"
   run grep -cxF -- "    runs-on: $pool" "$BATS_TEST_TMPDIR/drift.yml"
   assert_output 0
-}
-
-# fa_paths <wf> <trigger>: that trigger's path lines, one a line
-fa_paths() { awk -v t="  $2:" '$0 == t {p=1; next} /^  [a-z_]+:/ {p=0} p && /^      - / {sub(/^      - /, ""); print}' "$1"; }
-
-@test "fleet-agent.yml's PR trigger is the image, its build and the smoke's inputs, a subset of the push list (ar-7176)" {
-  local fa="$BATS_TEST_DIRNAME/../../.github/workflows/fleet-agent.yml" p
-  run fa_paths "$fa" pull_request
-  set -f # the paths are literal globs
-  for p in containers/fleet-agent/** .local/src/installation_scripts/** .local/bin/claude-acct tests/fleet-agent-smoke.sh .github/workflows/fleet-agent.yml; do
-    assert_line -- "$p"
-  done
-  # The tools the image only carries run on main's push, not on a PR.
-  for p in .local/src/fleet-dispatch/** .local/src/agent-web/** .local/src/agent-panel/** .local/bin/skill-deploy .local/bin/wt; do
-    refute_line -- "$p"
-  done
-  # Every PR path is also a push path, so a merge that changes one still runs the smoke.
-  run bash -c 'comm -23 <(sort <<<"$1") <(sort <<<"$2")' _ "$(fa_paths "$fa" pull_request)" "$(fa_paths "$fa" push)"
-  assert_output ""
-  run fa_paths "$fa" push
-  assert_line -- ".local/src/fleet-dispatch/**"
-  # Negative control: a PR list that regrew a hot path is caught by the same read.
-  awk '{print} $0 == "      - .local/bin/fleet-node" && !d {print "      - .local/src/agent-web/**"; d=1}' "$fa" >"$BATS_TEST_TMPDIR/grown.yml"
-  run fa_paths "$BATS_TEST_TMPDIR/grown.yml" pull_request
-  assert_line -- ".local/src/agent-web/**"
 }
 
 # image_faults <wf>: "<job>: <fault>" for a job that takes or loads the test image wrongly. Every job
@@ -490,7 +396,7 @@ kinds() {
     /^( {6}| {10})TEST_IMAGE_KIND:/ { v = ($2 == "${{" ? "matrix" : $2); kind = (kind == "" ? v : kind "," v) }
     /uses: \.\/\.github\/actions\/test-image/ { uses = 1 }
     END { if (job != "" && uses) print job, (kind == "" ? "-" : kind) }
-  ' "$1" | sort
+  ' "$1" | LC_ALL=C sort
 }
 
 @test "every job that loads the test image names its stage, and the stage has what the job runs" {
@@ -726,11 +632,11 @@ jq --arg e "$e" --arg s "$s" \
 EOF
   printf '%s\n' '#!/bin/bash' 'echo "git $*" >>"$W/calls.log"; exit "${STUB_FETCH_RC:-0}"' >"$d/bin/git"
   printf '%s\n' '#!/bin/bash' 'echo "pick $*" >>"$W/calls.log"; [ -z "${PICK_DEADLINE_S+x}" ] || echo "pick-deadline=$PICK_DEADLINE_S" >>"$W/calls.log"; [ "$1" = "${STUB_EMPTY_PICK:-}" ] || echo "$1/a.bats"' >"$d/tests/pick.sh"
-  printf '%s\n' '#!/bin/bash' 'echo "shard hosted-free=${SHARD_HOSTED_FREE-unset}" >>"$W/calls.log"; echo "shard lines=${SHARD_LINES-unset}" >>"$W/calls.log"; echo "[]"' >"$d/tests/shard.sh"
-  printf '%s\n' '#!/bin/bash' 'echo "busy deadline=$HOSTED_BUSY_DEADLINE_S" >>"$W/calls.log"; echo "${STUB_BUSY_OUT:-}"; exit "${STUB_BUSY_RC:-0}"' >"$d/tests/hosted-busy.sh"
+  printf '%s\n' '#!/bin/bash' 'echo "shard hosted-free=${SHARD_HOSTED_FREE-unset}" >>"$W/calls.log"; echo "shard lines=${SHARD_LINES-unset}" >>"$W/calls.log"; [ -z "${SHARD_WEIGHTS-}" ] || sed "s/^/table /" "$SHARD_WEIGHTS" >>"$W/calls.log"; echo "[]"' >"$d/tests/shard.sh"
+  printf '%s\n' '#!/bin/bash' 'echo "${STUB_BUSY_OUT:-}"; exit "${STUB_BUSY_RC:-0}"' >"$d/tests/hosted-busy.sh"
   printf '%s\n' '#!/bin/bash' 'echo "weights-run" >>"$W/calls.log"; echo "${STUB_WR_OUT:-}"; exit "${STUB_WR_RC:-0}"' >"$d/tests/weights-run.sh"
   chmod +x "$d/bin/"* "$d/tests/"*
-  # Only weights starts a clock (its plan step's hosted count reads it, ar-8947); another job runs none.
+  # Only weights starts a clock (its picks' deadline reads it, ar-10627); another job runs none.
   : >"$d/clock.sh"
   [ "$2" != weights ] || job_step "$1" weights clock >"$d/clock.sh" || fail "no clock step read from $1"
   # The job's own WEIGHTS_TIMEOUT_MIN, as its env gives the plan step, unless the test sets one.
@@ -739,7 +645,8 @@ EOF
     min=$(python3 -I -c 'import sys, yaml
 print(yaml.safe_load(open(sys.argv[1]))["jobs"]["weights"]["env"]["WEIGHTS_TIMEOUT_MIN"])' "$1") || fail "no WEIGHTS_TIMEOUT_MIN read from $1"
   fi
-  job_step "$1" "$2" base >"$d/base.sh"
+  : >"$d/base.sh"
+  [ "$2" = queue-bin ] || job_step "$1" "$2" base >"$d/base.sh"
   job_step "$1" "$2" "$3" >"$d/step.sh"
   [ -s "$d/step.sh" ] || fail "no $3 step read from $1"
   : >"$d/calls.log"
@@ -800,53 +707,65 @@ print(sorted(on))' "$BATS_TEST_TMPDIR/pushy.yml"
   assert_output "['merge_group', 'pull_request', 'push', 'schedule', 'workflow_dispatch']"
 }
 
-# busy_deadline_faults <wf>: what is wrong with the hosted count's deadline in the plan step, run
-# under a count stub that gives up. The deadline is what timeout-minutes leaves after the clock step
-# less 30 s, so the fallback runs before the guard cuts the job (runs 48730403368, 48732841926, ar-8947).
-busy_deadline_faults() {
+# pick_deadline_faults <wf>: what is wrong with the picks' deadline in the plan step: each pick stops by what
+# timeout-minutes leaves after the clock step less 30 s, so a slow one runs the whole tier before the guard
+# cuts the job (ar-10627).
+pick_deadline_faults() {
   local min want got picks
   min=$(python3 -I -c 'import sys, yaml
 j = yaml.safe_load(open(sys.argv[1]))["jobs"]["weights"]
 print(j["timeout-minutes"] if j["env"].get("WEIGHTS_TIMEOUT_MIN") == j["timeout-minutes"] else "")' "$1")
   [ -n "$min" ] || { echo "weights: WEIGHTS_TIMEOUT_MIN is not timeout-minutes"; return; }
-  HOSTED_CAP=60 WEIGHTS_TIMEOUT_MIN=$min STUB_BUSY_RC=1 run_step "$1" weights plan pull_request >"$BATS_TEST_TMPDIR/busy.out" 2>&1 ||
-    { echo "weights: the plan step failed when the count gave up"; return; }
-  grep -q 'could not read the load' "$BATS_TEST_TMPDIR/busy.out" || echo "weights: no warning when the count gave up"
-  grep -qx 'shard hosted-free=0' "$BATS_TEST_TMPDIR/w/calls.log" || echo "weights: a count that gave up left hosted room"
-  grep -qx 'shard lines=unset' "$BATS_TEST_TMPDIR/w/calls.log" || echo "weights: a count that gave up handed over lines"
-  want=$((min * 60 - 30)) got=$(sed -n 's/^busy deadline=//p' "$BATS_TEST_TMPDIR/w/calls.log")
-  # The clock step ran a moment before the plan step; 15 s covers a loaded pod and still tells it from 90.
-  [[ $got =~ ^[0-9]+$ ]] && ((got <= want && got >= want - 15)) || echo "weights: the count's deadline is '$got', not about $want"
-  # Each pick stops by the guard less 90 s, so a slow one runs the whole tier before the guard cuts the job (ar-10627).
-  want=$((min * 60 - 90)) picks=$(sed -n 's/^pick-deadline=//p' "$BATS_TEST_TMPDIR/w/calls.log")
+  WEIGHTS_TIMEOUT_MIN=$min run_step "$1" weights plan pull_request >"$BATS_TEST_TMPDIR/plan.out" 2>&1 || { echo "weights: the plan step failed"; return; }
+  want=$((min * 60 - 30)) picks=$(sed -n 's/^pick-deadline=//p' "$BATS_TEST_TMPDIR/w/calls.log")
   [ "$(grep -c . <<<"$picks")" -eq 2 ] || echo "weights: $(grep -c . <<<"$picks") of the 2 picks got a deadline"
+  # The clock step ran a moment before the plan step; 15 s covers a loaded pod.
   for got in $picks; do
     [[ $got =~ ^[0-9]+$ ]] && ((got <= want && got >= want - 15)) || echo "weights: a pick's deadline is '$got', not about $want"
   done
 }
 
-@test "the hosted count gives up by what the weights job's guard leaves, and a count that gave up still ends the step green on the pool (ar-8947)" {
-  run busy_deadline_faults "$WF"
+@test "each pick gives up by what the weights job's guard leaves (ar-10627)" {
+  run pick_deadline_faults "$WF"
   assert_success
   assert_output ''
-  # A count that reads sizes hosted from it, and hands over both sides' lines.
-  HOSTED_CAP=60 WEIGHTS_TIMEOUT_MIN=5 STUB_BUSY_OUT='10 138 52 7' run run_step "$WF" weights plan pull_request
+  # Negative controls: a fixed deadline, and an env that is not the guard, are each named.
+  sed 's/^\( *export PICK_DEADLINE_S=\).*/\1600/' "$WF" >"$BATS_TEST_TMPDIR/fixed-pick.yml"
+  run pick_deadline_faults "$BATS_TEST_TMPDIR/fixed-pick.yml"
+  assert_output --partial "weights: a pick's deadline is '600', not about"
+  sed 's/^      WEIGHTS_TIMEOUT_MIN: \*weights-timeout$/      WEIGHTS_TIMEOUT_MIN: 3/' "$WF" >"$BATS_TEST_TMPDIR/unequal.yml"
+  run pick_deadline_faults "$BATS_TEST_TMPDIR/unequal.yml"
+  assert_output 'weights: WEIGHTS_TIMEOUT_MIN is not timeout-minutes'
+}
+
+@test "the split reads both sides' lines, and a count that gave up ends the step green with the shards on the pool (ar-8947)" {
+  export PICKED=unit/a.bats WEIGHTS_TABLE= FAST_SHARDS=unit=1 HOME_LABELS=set SHARD_FORK= HOSTED_CAP=60
+  STUB_BUSY_OUT='10 138 52 7' run run_step "$WF" queue-bin split pull_request
   assert_success
   run grep '^shard ' "$BATS_TEST_TMPDIR/w/calls.log"
   assert_output "$(printf 'shard hosted-free=50\nshard lines=0 60 138 52 7')"
-  HOSTED_CAP=60 WEIGHTS_TIMEOUT_MIN=5 STUB_BUSY_OUT='75 0 9 0' run run_step "$WF" weights plan pull_request
+  run cat "$BATS_TEST_TMPDIR/w/picked"
+  assert_output unit/a.bats
+  STUB_BUSY_OUT='75 0 9 0' run run_step "$WF" queue-bin split pull_request
   run grep '^shard ' "$BATS_TEST_TMPDIR/w/calls.log"
   assert_output "$(printf 'shard hosted-free=0\nshard lines=15 60 0 9 0')"
-  # Negative controls: a fixed deadline, and an env that is not the guard, are each named.
-  sed 's/^\( *export HOSTED_BUSY_DEADLINE_S=\).*/\190/' "$WF" >"$BATS_TEST_TMPDIR/fixed.yml"
-  run busy_deadline_faults "$BATS_TEST_TMPDIR/fixed.yml"
-  assert_output --partial "weights: the count's deadline is '90', not about"
-  sed 's/^\( *export PICK_DEADLINE_S=\).*/\1600/' "$WF" >"$BATS_TEST_TMPDIR/fixed-pick.yml"
-  run busy_deadline_faults "$BATS_TEST_TMPDIR/fixed-pick.yml"
-  assert_output --partial "weights: a pick's deadline is '600', not about"
-  sed 's/^      WEIGHTS_TIMEOUT_MIN: \*weights-timeout$/      WEIGHTS_TIMEOUT_MIN: 3/' "$WF" >"$BATS_TEST_TMPDIR/unequal.yml"
-  run busy_deadline_faults "$BATS_TEST_TMPDIR/unequal.yml"
-  assert_output 'weights: WEIGHTS_TIMEOUT_MIN is not timeout-minutes'
+  STUB_BUSY_RC=1 run run_step "$WF" queue-bin split pull_request
+  assert_success
+  assert_output --partial 'could not read the load'
+  run grep '^shard ' "$BATS_TEST_TMPDIR/w/calls.log"
+  assert_output "$(printf 'shard hosted-free=0\nshard lines=unset')"
+  # A fork's run, and one with no cap set, count nothing.
+  SHARD_FORK=1 run run_step "$WF" queue-bin split pull_request
+  run grep '^shard ' "$BATS_TEST_TMPDIR/w/calls.log"
+  assert_output "$(printf 'shard hosted-free=unset\nshard lines=unset')"
+  HOSTED_CAP='' run run_step "$WF" queue-bin split pull_request
+  run grep '^shard ' "$BATS_TEST_TMPDIR/w/calls.log"
+  assert_output "$(printf 'shard hosted-free=unset\nshard lines=unset')"
+  # The weights table reaches the split; without it every picked tier starts its most shards.
+  WEIGHTS_TABLE=$'unit/a.bats\t9' run run_step "$WF" queue-bin split pull_request
+  assert_success
+  run grep '^table ' "$BATS_TEST_TMPDIR/w/calls.log"
+  assert_output "$(printf 'table unit/a.bats\t9')"
 }
 
 @test "the picks job names a job idle exactly when its pick is empty (a schedule run has no fix check), and the ui job skips on its pick" {
@@ -912,15 +831,14 @@ sys.exit(0 if "picks" in needs and "needs.picks.outputs.ui == '"'"'true'"'"'" in
   STUB_TABLE=$(printf '# header\n22.0\tunit/a.bats\n33.0\tunit/b.bats') SAVED=77 run run_step "$WF" weights table pull_request
   assert_success
   assert_output --partial 'Shard weights: 2 files from the table saved as 77'
-  run grep -v '^#' "$BATS_TEST_TMPDIR/w/weights.tsv"
-  assert_output "$(printf '22.0\tunit/a.bats\n33.0\tunit/b.bats')"
-  run grep -c 'unit/b.bats' "$BATS_TEST_TMPDIR/w/out"
-  assert_output 1
-  # No artifact ever saved: a warning, an empty table and no weights file, so the shards weigh by @test count.
+  run sed -n '/^table<<EOF_TABLE$/,/^EOF_TABLE$/p' "$BATS_TEST_TMPDIR/w/out"
+  assert_output "$(printf 'table<<EOF_TABLE\n# header\n22.0\tunit/a.bats\n33.0\tunit/b.bats\nEOF_TABLE')"
+  # No artifact ever saved: a warning and an empty table, so the shards weigh by @test count.
   run run_step "$WF" weights table pull_request
   assert_success
   assert_output --partial '::warning::no shard-weights artifact'
-  [ ! -e "$BATS_TEST_TMPDIR/w/weights.tsv" ] || fail "a cold cache wrote a weights file"
+  run sed -n '/^table<<EOF_TABLE$/,/^EOF_TABLE$/p' "$BATS_TEST_TMPDIR/w/out"
+  assert_output "$(printf 'table<<EOF_TABLE\nEOF_TABLE')"
   # The table comes from the artifact API, which every runner kind reads; the Actions cache is not
   # used for it (its version hashes the compression, so a hosted runner missed a pool pod's entry,
   # run 46734186680), and a failed lookup or download fails the job (no continue-on-error).

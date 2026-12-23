@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # CI's binary caches, the notes-bin action's (the notes-bin job builds the notes binary through it) and
 # tests.yml's queue-bin-save job's: each key hashes every file outside its crates that the build reads, so a
-# change to one cannot restore a stale binary (ar-8588). The notes crate list: unit/ci_notes.bats.
+# change to one cannot restore a stale binary (ar-8588); and the guards of the jobs that build them on the pool. The notes crate list: unit/ci_notes.bats.
 
 bats_require_minimum_version 1.5.0
 
@@ -93,4 +93,41 @@ PY
   assert_output "$(printf '.config/agent-panel/%s\n' edit-tools.conf harness-prefixes.conf time-use.conf typed-prefixes.conf)"
   run embed_misses "$WF" queue-bin-save .local/src/fleet "$BATS_TEST_TMPDIR/build.sh"
   assert_output '.local/lib/board-keys.sh'
+}
+
+# bin_guard_faults <wf>: what lets a pool pod's start and stop cut a binary job whose steps are all green
+# (ar-11447): a build step with no 10-minute guard of its own, no such step found, or a job guard
+# that is not that 10 plus the 13 minutes measured for the rest of the job (tests.yml, queue-bin-base).
+# queue-bin runs hosted, with no pod to start or stop; unit/ci_tier_uploads.bats holds it there, and holds
+# the two jobs' saves to their 2 minutes.
+bin_guard_faults() {
+  python3 -I - "$1" <<'PY'
+import sys, yaml
+jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
+for n in ("queue-bin-base", "notes-bin"):
+    found = [s for s in jobs[n]["steps"] if any(m in s.get("run", "") + s.get("uses", "") for m in ("cargo build", "actions/notes-bin"))]
+    if len(found) != 1:
+        print(f"{n}: {len(found)} build steps, not 1")
+    for s in found:
+        if s.get("timeout-minutes") != 10:
+            print(f"{n}: the build step's timeout-minutes is {s.get('timeout-minutes')}, not 10")
+    if jobs[n].get("timeout-minutes") != 23:
+        print(f"{n}: the job's timeout-minutes is {jobs[n].get('timeout-minutes')}, not 23")
+PY
+}
+
+@test "a pool binary job guards its build step, and its own guard leaves room for the pod's start and stop (ar-11447)" {
+  run bin_guard_faults "$WF"
+  assert_success
+  assert_output ''
+  # Negative controls: the old job guard, and a build with no guard in either job.
+  sed '/^  queue-bin-base:$/,/^  notes-bin:$/ s/^    timeout-minutes: 23$/    timeout-minutes: 10/' "$WF" >"$BATS_TEST_TMPDIR/job.yml"
+  run bin_guard_faults "$BATS_TEST_TMPDIR/job.yml"
+  assert_output "queue-bin-base: the job's timeout-minutes is 10, not 23"
+  sed "/^      - name: Build the merge base's fronts\$/,/^        run:/ {/timeout-minutes/d}" "$WF" >"$BATS_TEST_TMPDIR/build.yml"
+  run bin_guard_faults "$BATS_TEST_TMPDIR/build.yml"
+  assert_output "queue-bin-base: the build step's timeout-minutes is None, not 10"
+  sed '/^      - name: Restore or build the notes binary$/,/^        with:/ {/timeout-minutes/d}' "$WF" >"$BATS_TEST_TMPDIR/notes.yml"
+  run bin_guard_faults "$BATS_TEST_TMPDIR/notes.yml"
+  assert_output "notes-bin: the build step's timeout-minutes is None, not 10"
 }

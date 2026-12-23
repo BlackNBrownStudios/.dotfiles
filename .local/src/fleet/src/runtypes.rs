@@ -1,8 +1,8 @@
 //! The shared run-mode reader (`DISPATCH_RUN_TYPES`, run-types.json): a
 //! harness's end classifier and liveness witness, the mode an item is, the type a judge owns, and
-//! whether a mode lists an end as outside the model. The readers are lib/run-types.sh's
-//! run_type_of_harness, run_type_item_mode, run_type_by_judge and run_type_item_outside_end, and
-//! dispatch's run_liveness and process_run_live read the witness here; its run_types_check stays the
+//! whether a mode lists an end as outside the model. lib/run-types.sh reads the same file for the
+//! bash callers (run_type_of_harness and the ready probe), and dispatch's run_liveness and
+//! process_run_live read the witness here; its run_types_check stays the
 //! schema's one check (CI holds the checked-in file to it), and a file these readers cannot use is
 //! refused here as it is there.
 
@@ -42,7 +42,7 @@ impl RunTypes {
     }
 
     /// The harness type that lists `h`, the default type for none; None for one no profile takes.
-    fn harness_type(&self, h: &str) -> Option<&Value> {
+    pub fn harness_type(&self, h: &str) -> Option<&Value> {
         self.kind("harness")
             .find(|(_, t)| {
                 if h.is_empty() {
@@ -95,7 +95,7 @@ impl RunTypes {
         (c != "none").then_some(c)
     }
 
-    /// run_type_item_mode: the first mode whose `item_match` filter jq finds true of the item, in
+    /// The first mode whose `item_match` filter jq finds true of the item, in
     /// file order; None for an item that is no mode's. The filter runs in parentheses, the position
     /// run_types_check compiled it in.
     pub fn item_mode(&self, item: &str) -> Option<&str> {
@@ -112,22 +112,29 @@ impl RunTypes {
             .map(|(k, _)| k.as_str())
     }
 
-    /// run_type_item_outside_end: the item is a mode's and that mode lists `end` in `outside_ends`.
+    /// The item is a mode's and that mode lists `end` in `outside_ends`.
     pub fn item_outside_end(&self, item: &str, end: &str) -> bool {
         let Some(k) = self.item_mode(item) else {
             return false;
         };
         let end = if end.is_empty() { "none" } else { end };
-        self.types.iter().any(|(n, t)| {
-            n == k
-                && t.at("outside_ends")
-                    .items()
-                    .iter()
-                    .any(|x| x.as_str() == Some(end))
-        })
+        self.outside_ends(k).contains(&end)
     }
 
-    /// run_type_by_judge: the first run type whose `judged_by` is `judge`.
+    /// A run type's `outside_ends`: the ends that say nothing about its model.
+    pub fn outside_ends(&self, run_type: &str) -> Vec<&str> {
+        let t = self.types.iter().find(|(k, _)| k == run_type);
+        t.map(|(_, t)| {
+            t.at("outside_ends")
+                .items()
+                .iter()
+                .filter_map(Value::as_str)
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+
+    /// The first run type whose `judged_by` is `judge`.
     pub fn by_judge(&self, judge: &str) -> Option<&str> {
         let mut types = self.types.iter();
         types

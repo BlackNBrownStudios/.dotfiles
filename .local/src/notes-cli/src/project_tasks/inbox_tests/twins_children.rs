@@ -1010,6 +1010,68 @@ fn a_parent_with_work_of_its_own_stays_open_when_its_last_child_closes() {
     }
 }
 
+// ar-11104: the row of a red stays open when the rows split off it all close, done or dropped,
+// and closes when its writer reads the red clear. The retro's row and another writer's caused
+// row are no red's, so they close as any parent does.
+#[test]
+fn a_reds_row_outlives_its_split_rows_and_closes_when_the_red_clears() {
+    let v = vault(
+        "red-row",
+        "",
+        "- [ ] check(watch): drift tripped #high <!-- id:sc-1 cause:check.watch:drift origin:fleet-bench -->\n\
+             - [ ] fix(ci): match phases by key #high #of/sc-1 <!-- id:sc-2 -->\n\
+             - [ ] check(watch): lag tripped #high <!-- id:sc-3 cause:check.watch:lag origin:fleet-bench -->\n\
+             - [ ] fix(ci): read the lag once #high #of/sc-3 <!-- id:sc-4 -->\n\
+             - [ ] fix(ui): the pause screen #normal <!-- id:sc-5 -->\n\
+             - [ ] fix(ui): pause blinks #normal #of/sc-5 <!-- id:sc-6 -->\n\
+             - [ ] fix(ui): a gap in the menu #normal <!-- id:sc-7 cause:scout:gap origin:scout -->\n\
+             - [ ] fix(ui): menu flicker #normal #of/sc-7 <!-- id:sc-8 -->\n\
+             - [ ] fix(kpi): find why it regressed #high <!-- id:sc-9 cause:kpi:cost origin:fleet-bench -->\n\
+             - [ ] fix(ci): cache the build #high #of/sc-9 <!-- id:sc-10 -->\n",
+    );
+    for kid in ["sc-2", "sc-6", "sc-8", "sc-10"] {
+        done(
+            &v.p,
+            &v.log,
+            "scratch",
+            &Pick::Id(kid.to_string()),
+            Some("pr:7"),
+            None,
+            None,
+            Lane::Human,
+            None,
+        )
+        .unwrap();
+    }
+    cut(&v, "sc-4", Some("not the cause"), None);
+    for red in ["sc-1", "sc-3"] {
+        let row = row_of(&v, red);
+        assert!(
+            row.starts_with("- [ ]"),
+            "{red} closed on a live red: {row}"
+        );
+    }
+    for (parent, kid) in [("sc-5", "sc-6"), ("sc-7", "sc-8"), ("sc-9", "sc-10")] {
+        let row = row_of(&v, parent);
+        assert!(
+            row.starts_with("- [x]") && row.contains(&format!("children: {kid}")),
+            "{parent} is no red's row: {row}"
+        );
+    }
+
+    let cleared = RetireArgs {
+        origin: "fleet-bench".into(),
+        keep: vec!["check.watch:lag".into()],
+        proof: Some("run:fleet-bench-test".into()),
+        within: None,
+        dry_run: false,
+    };
+    let triage = Writer::of(None, None, Some("fleet-bench".into()), None, &[], false);
+    retire(&v.p, &v.log, "scratch", Lane::Human, &cleared, &triage).unwrap();
+    assert!(row_of(&v, "sc-1").starts_with("- [x]"), "its red cleared");
+    assert!(row_of(&v, "sc-3").starts_with("- [ ]"), "its red is live");
+}
+
 // From review: an open grandchild under a closed child holds the row open too, a running
 // child is its session's to close, and a parent is no surer than its children's proof.
 #[test]

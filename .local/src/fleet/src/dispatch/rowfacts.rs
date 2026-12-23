@@ -10,17 +10,20 @@
 //! game-areas < candidates                `{project: [game...]}` for each candidate repo with an Assets/Games (trainee.sh)
 //! sprint-rows < board                    `row TAB p TAB id TAB 1|2` per sprint row, then `project TAB p` per sprint project (row-facts.sh)
 //! focus-projects < prios                 the projects on #prio/focus, space-separated (row-facts.sh)
+//! asker-map --ingest F                  {row id: "human" | "agent"}, whose words a #requested row is (row-facts.sh)
 //! row-holds --skip S --skip-words W --cleanup-not N [--kinds F] < rows
 //!                                        `kind US tags US full US cleanup` per `kind US text` row, RS-ended; a kind "?" is
 //!                                        unread, parsed (walkload row_kinds) when --kinds or a kind/ skip reads it (row-facts.sh, P215, P257)
 
 use super::op::{lines, text_out, Ops};
+use super::suggest::word;
 use super::walkload::{row_kinds, Kinds};
-use crate::call::emit;
+use crate::call::{emit, need, Call};
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::row_tags::said;
 use crate::sha256;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// `sig`: the first 12 hex digits of the SHA-256 of `data`, as `sha256sum | cut -c1-12` printed.
@@ -284,7 +287,7 @@ pub fn cleanup_of(text: &str, cleanup: &str, h: &Holds) -> u8 {
 /// any project; a whole repo, or a path's last segment alone, holds only a row of that repo's
 /// project or one whose text names the repo. Text and words compare in lower case, as whole words
 /// (no letter, digit, `_` or `-` beside them). It reads only the row's text, all a row says before the
-/// work, so agent-land's hold_gate, on the PR's changed files, refuses the rest. Why: home-config #1333,
+/// work, so agent-land's hold gate, on the PR's changed files, refuses the rest. Why: home-config #1333,
 /// a unity-core-playground row's work, changed apps/ci-runner-governor 40 minutes after the human locked
 /// home-config by #hold/ tags on its own rows (2026-11-20, ar-4187).
 pub fn scope_off(key: &str, text: &str, h: &Holds) -> String {
@@ -385,7 +388,66 @@ fn hold_rows(input: &str, need: bool) -> Vec<HoldRow<'_>> {
     rows
 }
 
+/// {row id: "human" | "agent"} of notes' ingest record. human: an event in the human's words, a
+/// `want` of focus, voice, request or meeting (their own surfaces, whoever relays them), `--want
+/// human` added outside any agent session by no named tool, or #requested written by the human's
+/// own hand. agent: the row was added or filed and none of those (a session's or item's `--want
+/// human` follow-up, the outbox, the machine channels). A row the record does not reach is in
+/// neither, so its #requested keeps its word.
+fn askers(record: &str) -> BTreeMap<String, &'static str> {
+    let mut out = BTreeMap::new();
+    // The record is tens of MB, and only these lines can say either word: parsing the rest is waste.
+    let said_who = |l: &&str| {
+        [
+            r#""action":"added""#,
+            r#""action":"filed""#,
+            r#""want":""#,
+            r#""by":"human""#,
+        ]
+        .iter()
+        .any(|w| l.contains(w))
+    };
+    for e in record.lines().filter(said_who).filter_map(json::parse) {
+        let id = word(&e, "id");
+        if id.is_empty() {
+            continue;
+        }
+        let (want, by, action) = (word(&e, "want"), word(&e, "by"), word(&e, "action"));
+        let hand = word(&e, "session_id").is_empty() && matches!(by, "" | "human");
+        let said = ["text", "row", "why"]
+            .iter()
+            .map(|k| word(&e, k))
+            .find(|s| !s.is_empty())
+            .unwrap_or("");
+        let human = matches!(want, "focus" | "voice" | "request" | "meeting")
+            || (hand && want == "human" && matches!(action, "added" | "dup"))
+            || (hand && by == "human" && said.contains("#requested"));
+        if human {
+            out.insert(id.to_string(), "human");
+        } else if matches!(action, "added" | "filed") {
+            out.entry(id.to_string()).or_insert("agent");
+        }
+    }
+    out
+}
+
+pub(super) fn asker_record(ingest: &str) -> BTreeMap<String, &'static str> {
+    askers(&String::from_utf8_lossy(
+        &std::fs::read(ingest).unwrap_or_default(),
+    ))
+}
+
+fn asker_map(c: &Call) -> Result<i32, String> {
+    let map = asker_record(need(c, "--ingest")?)
+        .into_iter()
+        .map(|(id, who)| (id, Value::Str(who.into())))
+        .collect();
+    emit(Value::Obj(map).to_json());
+    Ok(0)
+}
+
 pub(crate) const OPS: &Ops = &[
+    ("asker-map", &["--ingest"], 0, asker_map),
     ("game-areas", &[], 0, |c| {
         let cands: Vec<Value> = keyed_values(&c.stdin_text()?).collect();
         emit(game_areas(&cands).to_json());
@@ -428,6 +490,31 @@ pub(crate) const OPS: &Ops = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_row_is_the_humans_by_their_words_and_an_agents_by_its_filing() {
+        let record = [
+            r#"{"id":"a","action":"added","want":"human","by":"agent","session_id":"s"}"#,
+            r#"{"id":"b","action":"added","want":"human"}"#,
+            r##"{"id":"c","action":"edited","by":"human","text":"fix #requested"}"##,
+            r#"{"id":"d","action":"added","want":"voice","session_id":"s"}"#,
+            r#"{"id":"e","action":"moved"}"#,
+            r#"{"id":"b","action":"filed","by":"outbox"}"#,
+            "torn",
+        ]
+        .join("\n");
+        let who = askers(&record);
+        let got: Vec<(&str, &str)> = who.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+        assert_eq!(
+            got,
+            [
+                ("a", "agent"),
+                ("b", "human"),
+                ("c", "human"),
+                ("d", "human")
+            ]
+        );
+    }
     use crate::test_util::Scratch;
 
     #[test]

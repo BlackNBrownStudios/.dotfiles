@@ -25,7 +25,7 @@ infra_rerun() {
   echo "rerun queue item $1 (PR $pr red at ${3:0:12} on runner timeouts, run${ran})"
 }
 
-# unstarted_cut <slug> <item json> <head> <red jobs> -- own_parked_pr's second read of a FAIL: true when CI_JQ
+# unstarted_cut <slug> <item json> <head> <red jobs> -- own_parked_pr's second read of a FAIL: true when pr_ci
 # infra reads the PR's checks as the runners' once each failed job carries its step count and pull
 # verdict (pr-ci.sh pr_ci_steps). A job GitHub failed having run no step lost its runner before it
 # began, and the rollup has no steps, so it read as a code red and spent a fix-ci try (ar-8164); so did
@@ -45,8 +45,8 @@ unstarted_cut() {
   else repo='{owner}/{repo}' dir=$(project_repo_path "$project") || return 1; fi
   json=$(so_pr_view "$pr" "$dir" headRefOid,statusCheckRollup . 2>/dev/null) &&
     jq -e --arg h "$3" '.headRefOid == $h' <<<"$json" >/dev/null 2>&1 || return 1
-  # jq -e: 0 infra, 1 a code red, 4 or 5 when pr_ci_steps printed nothing (gh could not read a job).
-  printf '%s\n' "$json" | (cd "${dir:-.}" && pr_ci_steps "$repo") | jq -e "$CI_JQ"' infra' >/dev/null 2>&1
+  # 0 infra, 1 a code red, anything else no verdict: pr_ci_steps printed nothing (gh could not read a job).
+  printf '%s\n' "$json" | (cd "${dir:-.}" && pr_ci_steps "$repo") | pr_ci infra 2>/dev/null
   rc=$?
   [ "$rc" != 0 ] || return 0
   [ "$rc" != 1 ] || agent-queue set "$1" "steps_read=$3 $4" >/dev/null
@@ -90,36 +90,26 @@ regate_wait() {
   [[ "$t" =~ ^[0-9]+$ ]] && [ $((now - t)) -lt $((DISPATCH_REGATE_HOURS * 3600)) ]
 }
 
-# queue_stall_held <slug> <item var> <head> -- whether own_parked_pr leaves a green PR parked for its merge queue:
-# true while the item's last land try timed out in a stalled queue (agent-land store queue-stall-stamp:
-# `queue_stall: <head> <base> <tip> <epoch>`), the base tip has not moved and the stamp is younger than
-# DISPATCH_REGATE_HOURS (a PR that left the queue with nothing else merging is not held for good). Once the tip
-# moves, the stamp clears and the try it spent is given back, once per head (`queue_stall_given: <head>`), so a
-# slow queue that times a PR out again still counts toward its escalation. False with no stamp for this head, an
-# expired one, or a tip read that fails: the try counts as before. A stall is the queue's red (ar-9179), never
-# one land try and one board row per PR: on 2026-12-12 it filed 12 "land it or close it" rows for one cause.
-queue_stall_held() {
-  local -n qit=$2
-  local h b t e pr project dir now n=1 rest="" give=()
-  read -r h b t e < <(jq -r '.queue_stall // ""' <<<"$qit")
-  [ -n "$t" ] && [ "$h" = "$3" ] || return 1
-  IFS=$'\x1f' read -r pr project < <(jq -r '[(.pr // "" | split(" ")[0]), .project // ""] | join("\u001f")' <<<"$qit")
-  if [[ "$pr" == */*#* ]]; then dir=$(so_pr_dir "$pr" "$project"); else dir=$(project_repo_path "$project"); fi || return 1
-  # measured: 20 ls-remote reads of the GitHub origin from the workstation, 2026-12-15, p99 1.3s
-  now=$(timeout 10 git -C "$dir" ls-remote origin "refs/heads/$b" 2>/dev/null | awk -v r="refs/heads/$b" '$2 == r { print $1 }')
-  [ -n "$now" ] || return 1
-  if [ "$now" = "$t" ]; then
-    [[ "$e" =~ ^[0-9]+$ ]] && [ $(($(date +%s) - e)) -lt $((DISPATCH_REGATE_HOURS * 3600)) ] && return 0
-  elif [ "$(jq -r '.queue_stall_given // ""' <<<"$qit")" != "$3" ]; then
-    read -r n rest < <(jq -r '.land_tries // ""' <<<"$qit")
-    [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -gt 0 ] || n=1
-    give=("land_tries=$((n - 1))${rest:+ $rest}" "queue_stall_given=$3")
-  fi
-  agent-queue set "$1" queue_stall= "${give[@]}" >/dev/null || return 1
-  qit=$(jq -c --arg v "$((n - 1))${rest:+ $rest}" --arg h "$3" --arg g "${#give[@]}" \
-    'del(.queue_stall) | if $g != "0" then .land_tries = $v | .queue_stall_given = $h else . end' <<<"$qit")
-  logline "queue item $1: PR $pr's queue stall at ${t:0:12} ended (${#give[@]} fields given back)"
-  return 1
+# merge_queue_parked <slug> <item json> <pr> <head> -- whether own_parked_pr leaves a green PR to the merge queue GitHub lists
+# it in now (fleet-dispatch store pr-queued): no lander, no land try and no ask, however far the base moves (ar-11441:
+# #6735, 96 deep at 7 merges an hour, spent both tries and was asked about). Its one headless agent-land per head still
+# starts, for the After deploy: steps it files. A GitHub read that fails parks it for this pass; false once the PR is out.
+merge_queue_parked() {
+  dispatch_store pr-queued <<<"$2" || return 1
+  [ "$(jq -r '.headless_land // "" | split(" ")[0] // ""' <<<"$2")" = "$4" ] || ! pr_snap_live "$1" "$2" || headless_land "$@" ||
+    logline "queue item $1: PR $3 at ${4:0:12} waits in its merge queue, or that read failed: it stays parked, no lander and no land try"
+}
+
+# stall_try_back <item json> <head> <tries var> <clear var> -- gives back, once per head (`queue_stall_given: <head>`), the land
+# try that only waited out the merge queue (`queue_stall: <head>`, agent-land store queue-stall-stamp), now that the PR is
+# out of it: a stall is the queue's red (ar-9179). The stamp clears with or without a try to give, so it never pays for a
+# later try that failed for a reason of its own. The requeue that <clear> goes into records both.
+stall_try_back() {
+  local -n left=$3 fields=$4
+  [ "$(jq -r '.queue_stall // "" | split(" ")[0] // ""' <<<"$1")" = "$2" ] || return 0
+  fields+=(queue_stall=)
+  [ "$left" -gt 0 ] && [ "$(jq -r '.queue_stall_given // ""' <<<"$1")" != "$2" ] || return 0
+  left=$((left - 1)) fields+=("queue_stall_given=$2")
 }
 
 # pr_twin_owner <slug> <item json> -> the other live queue item that owns this one's PR, by agent-queue's one owner
@@ -214,12 +204,12 @@ stack_held() {
 
 # base_red_only <item json> -> the PR's base branch, when every check red on the item's GitHub PR (one pr:) is
 # red by name at that branch's tip too: its latest check runs that failed or timed out, and its failed
-# commit statuses. One read of the PR (baseRefName and its rollup, CI_JQ checks) and one of the base tip; a PR
+# commit statuses. One read of the PR (baseRefName and its rollup, pr_ci red-list) and one of the base tip; a PR
 # with a red of its own, a Forgejo PR, a pr: of several PRs, or a read that fails is no verdict (1), so the red
 # gets its fix-ci try as before. Checks match by name, so a new failure inside a job the base fails too waits with them;
 # that wait ends with the after: item and spends no try, and until then no try could show that check green anyway.
 base_red_only() {
-  local pr project dir repo rc=0 out base names red
+  local pr project dir repo rc=0 view base names red
   IFS=$'\x1f' read -r pr project < <(jq -r '[.pr // "", .project // ""] | join("\u001f")' <<<"$1")
   [ -n "$pr" ] && [[ "$pr" != *" "* ]] || return 1
   if [[ "$pr" == */*#* ]]; then repo=${pr%#*} dir=$(so_pr_dir "$pr" "$project" 2>/dev/null) || dir=''
@@ -227,10 +217,10 @@ base_red_only() {
   # rc 1: gh reads it; 0 is a Forgejo PR and anything else a forge that could not be read.
   so_ref_forgejo "$pr" "$dir" >/dev/null 2>&1 || rc=$?
   [ "$rc" = 1 ] || return 1
-  out=$(so_pr_view "$pr" "$dir" baseRefName,statusCheckRollup "$CI_JQ"' .baseRefName, ([checks[]
-    | select((.conclusion // .state // "") | test(red_re)) | .name // .context // "" | select(. != "")] | unique | .[])' 2>/dev/null) || return 1
-  base=${out%%$'\n'*} names=${out#*$'\n'}
-  [ -n "$base" ] && [ "$names" != "$out" ] && [ -n "$names" ] || return 1
+  view=$(so_pr_view "$pr" "$dir" baseRefName,statusCheckRollup . 2>/dev/null) &&
+    base=$(jq -r '.baseRefName // ""' <<<"$view" 2>/dev/null) &&
+    names=$(set -o pipefail; pr_ci red-list <<<"$view" 2>/dev/null | jq -r '.[].name') || return 1
+  [ -n "$base" ] && [ -n "$names" ] || return 1
   red=$(cd "${dir:-.}" && set -o pipefail &&
     gh api "repos/$repo/commits/$base/check-runs?filter=latest&per_page=100" --paginate \
       --jq '.check_runs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name' &&
@@ -291,8 +281,9 @@ reap_prs() {
 # pr_snap_ref "<ref>\t<project>" -> pr_snap_read of that pair, one reap_prs job.
 pr_snap_ref() { pr_snap_read "${1%%$'\t'*}" "${1#*$'\t'}"; }
 
-# pr_live_line <ref> <project> -> the PR_STATE line of one owner/repo#N, read live as item_pr_state reads a single ref.
-pr_live_line() { so_pr_view "$1" "$(so_pr_dir "$1" "$2")" "$PR_STATE_JSON" "$PR_STATE_JQ"; }
+# pr_live_line <ref> <project> -> the PR_STATE line of one owner/repo#N, read live as item_pr_state reads a single ref,
+# nothing when the read prints none; its rc when the forge does not answer, else pr_ci's.
+pr_live_line() { local view; view=$(so_pr_view "$1" "$(so_pr_dir "$1" "$2")" "$PR_STATE_JSON" .) && { [ -z "$view" ] || pr_ci line <<<"$view"; }; }
 
 # pr_snap_read <ref> <project> -> "<ref>\t<PR_STATE line>"; prints nothing when the read fails, or reads an open PR's
 # mergeable UNKNOWN: GitHub reads that while it recomputes after each push to the base, so the item reads live and
@@ -354,7 +345,7 @@ pr_snap_live() {
 # The ask is posted only when pr_open_at_filing's live gh read still finds the PR open at that head.
 own_parked_pr() {
   local slug=$1 it=$3 head=$4 kind=gate owner verb color cause tries human howners esc open pr project note where why='' clear=()
-  # INFRA (PR_STATE_JQ, or a FAIL of jobs that ran no step or stopped at the image pull, unstarted_cut):
+  # INFRA (pr_ci line, or a FAIL of jobs that ran no step or stopped at the image pull, unstarted_cut):
   # the runners' red, where fix-ci finds nothing to fix (2026-11-25: #3516, #3538 and #3576 spent two
   # tries each, every job cancelled at ~617s). Its failed jobs are rerun once per head (infra_rerun); a
   # head already rerun reads FAIL, so a job the code hangs still reaches fix-ci.
@@ -374,13 +365,12 @@ own_parked_pr() {
   # pr_owner: human); a red one still gets fix-ci and a conflicting one a lander, whose landing merges the base in and parks it here again, except a
   # legal-pr or auth-pr one, whose conflict fix-ci owns above: it lands nothing, and the human cannot merge a conflict either (ar-9893: platform#1896 sat with no owner); green, it gets a merge ask (merge_ask, ar-10621).
   ! human_merges_pr "$it" "$owner" "$color" "$head" || { merge_ask "$slug" "$it" "$head" "$color" "$2"; return 0; }
-  # A green critical PR waiting on its validate item has a lander: that item's session (agent-land validate_gate).
+  # A green critical PR waiting on its validate item has a lander: that item's session (agent-land validate gate).
   [ "$color" != green ] || [ -z "$(live_validate "$slug" "$it")" ] || return 0
   [ -n "$head" ] && [ "$2" != unrecorded ] && { [ "$cause" != fix-ci ] || ! stack_held "$slug" "$it"; } || return 0
-  case $cause in fix-ci) ! regate_wait "$slug" "$it" "$head" "${8:--}" || return 0 ;; land) ! queue_stall_held "$slug" it "$head" || return 0 ;; esac
+  [ "$cause" != fix-ci ] || ! regate_wait "$slug" "$it" "$head" "${8:--}" || return 0
   IFS=$'\x1f' read -r tries human pr project note < <(jq -r --arg f "${owner}_tries" '[.[$f] // "", .fix_human // "", .pr, .project // "", .note // ""] | join("\u001f")' <<<"$it")
-  tries=${tries%% *}
-  [[ "$tries" =~ ^[0-9]+$ ]] || tries=0
+  if [[ "$tries" =~ ^([0-9]+)(\ |$) ]]; then tries=${BASH_REMATCH[1]}; else tries=0; fi
   # Owners printed: the stamp is for this head, whether or not it names $owner; none: no stamp, or another head's. Stamped and out of tries, it waits while an ask for it is open (or unread); with none it asks again, as an approval, when it recorded one, else a first ask: ask_stuck records each ask it posts, so a stamp with none is a row's from before ar-9811, which nothing ever released (ar-9901).
   howners=$(fix_human_escalated "$human" "$owner" "$head") && esc=1 || esc=''
   if [ -n "$howners" ]; then
@@ -389,8 +379,9 @@ own_parked_pr() {
     clear=("fix_human=$head $howners")
   elif [ -n "$human" ]; then tries=0 howners='' clear=(fix_human= fix_tries= land_tries= queue_stall= queue_stall_given=)
   fi
-  # One owner per PR (parked_twin); a reading from the reap's prefetch is confirmed live before it acts (pr_snap_live).
-  parked_twin "$slug" "$it" "$pr" "$note" "$color" "$head" && return 0
+  # One owner per PR (parked_twin), and none while its merge queue holds it (merge_queue_parked); a reading from the reap's prefetch is confirmed live before it acts (pr_snap_live).
+  ! parked_twin "$slug" "$it" "$pr" "$note" "$color" "$head" && { [ "$color" != green ] || ! merge_queue_parked "$slug" "$it" "$pr" "$head"; } || return 0
+  [ "$owner" != land ] || stall_try_back "$it" "$head" tries clear
   pr_snap_live "$slug" "$it" || return 0
   if [ "$tries" -lt "$DISPATCH_FIX_TRIES" ]; then
     [ "$color" != green ] || ! headless_land "$slug" "$it" "$pr" "$head" || return 0
@@ -575,7 +566,7 @@ partial_own_open_pr() {
 }
 
 # partial_validate_held <slug> <session> <item json> <state> <merged> -- settle_partial's wait on a live validate
-# item (agent-land validate_gate), whose session makes the final landing: a requeue starts a session with nothing
+# item (agent-land validate gate), whose session makes the final landing: a requeue starts a session with nothing
 # to do, and a second end files a stuck row (ar-5237, ar-5334). Succeeds when the item waits on it (moved to review
 # once). With the rest of its PRs merged (<merged>, partial_rest_merged's), a verdict has nothing left to merge and the
 # validate item, held on the author by its after:, never starts: it is cancelled as moot and this fails, so the

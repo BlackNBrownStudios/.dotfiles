@@ -6,7 +6,7 @@
 //! Its `fleet-dispatch store` op (candidates.rs OPS):
 //! suggest [-- --json | -- --write F]   stdin `gates GS GS idle`; a line a row, JSON lines under --json, or those lines written whole to F (the candidates snapshot)
 
-use super::{board, candidates, rowfacts, sys, verbs};
+use super::{board, candidates, picks, rowfacts, sys, verbs};
 use crate::board_keys::{BOARD_KEY_ERE, BOARD_TAGS_ERE, WATCH_KEY_ERE};
 use crate::call::{emit, say, Call};
 use crate::ere::{has_word, Ere};
@@ -77,7 +77,7 @@ fn json_lines(rows: &[Value]) -> String {
 
 /// The listing's exit (not 0 for a walk or a read that could not list) and its rows, ranked.
 fn listing(c: &Call) -> Result<(i32, Vec<Value>), String> {
-    let (rc, rows) = candidates::listing(c)?;
+    let (rc, rows) = candidates::listing(&c.stdin_text()?)?;
     if rc != 0 || rows.is_empty() {
         return Ok((rc, rows));
     }
@@ -91,6 +91,11 @@ fn listing(c: &Call) -> Result<(i32, Vec<Value>), String> {
         facts.judged(r, d)
     });
     Ok((0, rank(judged.collect())))
+}
+
+/// ROW_JQ's holds: verdict `d` still covers row `c`'s text and, when it recorded them, its details.
+fn covers(d: &Value, c: &Value) -> bool {
+    d.at("line") == c.at("line") && (d.at("dsig") == &Value::Null || d.at("dsig") == c.at("dsig"))
 }
 
 /// Each verdict by its row.
@@ -108,14 +113,14 @@ pub(super) fn word<'a>(v: &'a Value, key: &str) -> &'a str {
 }
 
 /// The row-key regexes of lib/board-keys.sh.
-struct Keys {
+pub(super) struct Keys {
     key: Ere,
     tags: Ere,
     watch: Ere,
 }
 
 impl Keys {
-    fn new() -> Keys {
+    pub(super) fn new() -> Keys {
         Keys {
             key: Ere::new(BOARD_KEY_ERE),
             tags: Ere::new(BOARD_TAGS_ERE),
@@ -128,6 +133,11 @@ impl Keys {
         let text = board::strip_box(text);
         let tags = self.tags.captures(text).and_then(|g| g.first().copied()?);
         tags.and_then(|(_, end)| text.get(end..)).unwrap_or(text)
+    }
+
+    /// ROW_JQ's bench_keyed: a row fleet-triage triage filed by key.
+    pub(super) fn keyed(&self, text: &str) -> bool {
+        self.key.is_match(self.title(text))
     }
 
     /// ROW_JQ's triage_red: a keyed row of a watch or an alert.
@@ -213,9 +223,7 @@ impl Facts {
         }
         let rule = word(d, "rule");
         let usable = candidates::usable(said, rule, &self.rules);
-        let holds = d.at("line") == c.at("line")
-            && (d.at("dsig") == &Value::Null || d.at("dsig") == c.at("dsig"));
-        if !usable || !holds {
+        if !usable || !covers(d, c) {
             return "unjudged";
         }
         // red_unclear: an unclear agent-only skip of a triage red at no higher tier
@@ -247,6 +255,19 @@ impl Facts {
 
     pub(super) fn triage_queued(&self, row: &Value) -> bool {
         self.triage_title(row).is_some()
+    }
+
+    /// Whether the verdict `d` in force keeps row `c` from the trainee floor: a failure, a gated
+    /// row's compliance skip no sign-off lifts, or another row's skip that still covers its text.
+    pub(super) fn holds_back(&self, c: &Value, d: &Value) -> bool {
+        let said = word(d, "verdict");
+        if said == "failed" {
+            return true;
+        }
+        if c.at("gated") == &Value::Bool(true) {
+            return picks::unsigned(c, d);
+        }
+        said == "skip" && candidates::usable(said, word(d, "rule"), &self.rules) && covers(d, c)
     }
 
     /// ROW_JQ's row_area: the first game of its project the row's text names before the trailing

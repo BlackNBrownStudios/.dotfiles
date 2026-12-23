@@ -18,7 +18,8 @@ pub(super) struct When {
 }
 
 /// The registry-shaped lines of `text` due an observation, with `final`, `rework_settled`, what the
-/// last row said (prior_class, prior_system, prior_harness, prior_landed) and `queue_landed`, the PRs
+/// last row said (prior_class, prior_system, prior_harness, prior_landed, prior_agent,
+/// prior_cost_usd) and `queue_landed`, the PRs
 /// the queue credits the session with. A session id on two lines (it moved project mid-life) takes the
 /// newest Stop. A line that is no JSON is skipped.
 pub(super) fn due_rows(
@@ -60,6 +61,8 @@ pub(super) fn due_rows(
                 ("prior_system", "system"),
                 ("prior_harness", "harness"),
                 ("prior_landed", "landed"),
+                ("prior_agent", "agent"),
+                ("prior_cost_usd", "cost_usd"),
             ] {
                 row.put(key, last.at(from).clone());
             }

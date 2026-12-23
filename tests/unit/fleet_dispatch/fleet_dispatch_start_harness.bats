@@ -444,10 +444,11 @@ trainee_start_ready() {
   assert_equal "$(git -C "$w" status --porcelain)" ''
   # A row that cannot move to review stays running, the diff in the worktree as well as the patch.
   printf 'b\n' > "$w/menu.md"; printf 'new\n' > "$w/title.md"
-  mkdir -p "$SANDBOX/aqfail"
-  printf '#!/usr/bin/env bash\n[ "$1 $3" != "move review" ] || exit 1\nexec %q "$@"\n' "$SANDBOX/bin/agent-queue" > "$SANDBOX/aqfail/agent-queue"
-  chmod +x "$SANDBOX/aqfail/agent-queue"
-  PATH="$SANDBOX/aqfail:$PATH" run bash -c "cd $(printf %q "$w") && $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") trainee-review t-one"
+  # The verb moves the row in process: a file where the queue's review directory goes is what refuses it.
+  [ ! -d "$AGENT_QUEUE_DIR/review" ] || rmdir "$AGENT_QUEUE_DIR/review"
+  : > "$AGENT_QUEUE_DIR/review"
+  run bash -c "cd $(printf %q "$w") && $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") trainee-review t-one"
+  rm "$AGENT_QUEUE_DIR/review"
   assert_failure 1; assert_output --partial 'could not move t-one to review; it stays running'
   assert_equal "$(cat "$w/menu.md")" b
   assert_equal "$(jq -r .state <<<"$(agent-queue show t-one --json)")" running

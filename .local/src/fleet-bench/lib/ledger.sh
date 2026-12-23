@@ -2,50 +2,27 @@
 # fleet-bench lib/ledger.sh: The runner and launch ledger and the rule register: the ledger, asks, room and rules subcommands, with launch-table checks and each rule re-measured.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# ask_rows -> a JSON array of pending asks in the order hub Home ranks them
-# (hub_core::home::needs: what each holds times how long it waited), with the facts that score
-# counted. Fails when hub could not read agent-ask, rather than report no asks.
-ask_rows() {
-  local needs
-  needs=$($BENCH_NEEDS_CMD) || return 1
-  jq -ce 'if any(.errors[]; test("agent-ask")) then error("agent-ask unreadable") else . end
-    | [.needs[] | select(.kind == "ask")
-       | {id, project, question: .text, recommend: (.recommend // ""), target,
-          live: .score.session, phases_left: .score.phases, holds: .score.holds,
-          age_h: (.score.age_min / 60)}]' <<<"$needs" 2>/dev/null
-}
-
-# asks_md <rows> -> the digest page, the same text in the terminal and in asks.md
+# asks_md <hub needs document> -> the digest page, the same text in the terminal and in asks.md
 asks_md() {
   local last="never"
   has_progress && last=$(jq -rs "$JQ_LIB"'max_by(.epoch) | .epoch | hm' <(progress_cat))
   bench_store asks-page --last "$last" <<<"$1"
 }
 
-# asks_line <rows> <top-n> <max-chars> -> one plain line (comms-standard): the count, the top
-# few questions with their age and recommendation, as many as fit in max-chars (the first
-# always), and where to see them all. Ids and session targets stay in asks.md; the line is
-# read on a lock screen and in the briefing.
-asks_line() {
-  bench_store asks-line --top "$2" --max "$3" <<<"$1"
-}
-
+# The asks verb. fleet's bench::ledger reads the hub's document, in the order hub Home ranks
+# them, and fails when hub could not read agent-ask, rather than report no asks.
 # The page for these asks is hub's (`hub needs --page` in hub-needs-page.service, after every fleet-state pass).
 cmd_asks() {
-  local mode="${1:-}" rows out
+  local mode="${1:-}" needs out
   case "$mode" in ""|--write) ;; *) say "usage: fleet-bench asks [--write]"; return 2 ;; esac
-  if ! rows=$(ask_rows); then
-    say "hub needs failed or could not read agent-ask"
-    return 1
-  fi
-  [ -n "$mode" ] || { asks_md "$rows"; return 0; }
+  needs=$($BENCH_NEEDS_CMD) || { say "hub needs failed"; return 1; }
+  [ -n "$mode" ] || { asks_md "$needs"; return; }
   mkdir -p "$BENCH_SCORECARD_DIR" || return 1
   out="$BENCH_SCORECARD_DIR/asks.md"
-  asks_md "$rows" > "$out.tmp" && mv "$out.tmp" "$out" || return 1
-  [ "$(jq length <<<"$rows")" = 0 ] && return 0
-  # --write is the morning briefing's step: one item of at most 160 chars, so the top one
-  # (channels.toml: a briefing item is 160).
-  asks_line "$rows" 1 160
+  asks_md "$needs" > "$out.tmp" && mv "$out.tmp" "$out" || return 1
+  # --write is the morning briefing's step: one plain line of at most 160 chars, so the top ask
+  # (channels.toml: a briefing item is 160). Ids and session targets stay in asks.md.
+  bench_store asks-line --top 1 --max 160 <<<"$needs"
 }
 
 # headless_launches DIR... -> file:line of every executable line that starts a headless
@@ -200,14 +177,12 @@ ledger_proof() {
   fi
 }
 
-# ledger_asks -> asks_pending and asks_stale
+# ledger_asks -> asks_pending and asks_stale, ? when the hub's asks could not be read
 ledger_asks() {
-  local rows
-  if rows=$(ask_rows 2>/dev/null); then
-    bench_store asks-counts --stale-days "$ASK_STALE_DAYS" <<<"$rows"
-  else
-    echo "asks_pending=?"; echo "asks_stale=?"
-  fi
+  local needs
+  needs=$($BENCH_NEEDS_CMD 2>/dev/null) \
+    && bench_store asks-counts --stale-days "$ASK_STALE_DAYS" <<<"$needs" 2>/dev/null \
+    || { echo "asks_pending=?"; echo "asks_stale=?"; }
 }
 
 # ledger_board -> board_open and board_days
@@ -493,18 +468,18 @@ rc_diff() {
 # rules_gates [<base>] -> one line per problem the code has against the register, 1 when any: a marker
 # naming a row that does not exist, a hook that denies or blocks and names no row, and, against the merge
 # base with <base> (default origin/main; no base, no diff check), an added refusal in a gate tool with no
-# marker within GATE_NEAR lines above it, and a GATE_TOOLS entry that is no script file (gone, or a link to a built binary), whose refusals the scan would drop unseen. A gate cannot merge without a row, and a row says who asked.
+# marker within GATE_NEAR lines above it, and a GATE_TOOLS entry that is no script file (gone, or a link to a built binary), whose refusals the scan would drop unseen (a directory entry stands for the Rust sources in it, and fails when it holds none). A gate cannot merge without a row, and a row says who asked.
 rules_gates() {
   local base="${1:-origin/main}" root="$GATE_ROOT" ids f n id mb out="" line files=() legacy=()
   ids=$(jq -r 'select(.id != null) | .id' "$RULES_REGISTER" 2>/dev/null)
-  for f in $GATE_TOOLS; do [ -f "$root/$f" ] && [ ! -L "$root/$f" ] && files+=("$f") || out+="missing gate tool: $f: GATE_TOOLS names no script file at this path; list the bash file that holds the refusals"$'\n'; done
+  for f in $(cd "$root" && for d in $GATE_TOOLS; do { [ -d "$d" ] && find "$d" -type f -name '*.rs' | sort | grep .; } || printf '%s\n' "$d"; done); do [ -f "$root/$f" ] && [ ! -L "$root/$f" ] && files+=("$f") || out+="missing gate tool: $f: GATE_TOOLS names no script file at this path; list the bash or Rust source that holds the refusals"$'\n'; done
   # a split tool's old single file, .local/bin/<tool>, is where its libs' refusals came from
   for f in "${files[@]}"; do [[ $f =~ ^\.local/src/([^/]+)/ ]] && legacy+=(".local/bin/${BASH_REMATCH[1]}"); done
   while IFS= read -r f; do files+=("$f"); done < <(cd "$root" 2>/dev/null && find "$GATE_HOOKS_DIR" -type f \( -name '*.py' -o -name '*.sh' \) 2>/dev/null | sort)
   [ "${#files[@]}" -gt 0 ] || { say "rules --gates: no gate code under $root"; return 1; }
   for f in "${files[@]}"; do
     while IFS=: read -r n line; do
-      id=$(sed -nE "s/${GATE_MARKER_ERE}/\\1/p" <<<"$line" | awk 'NR==1')
+      id=$(sed -nE "s,${GATE_MARKER_ERE},\\2,p" <<<"$line" | awk 'NR==1')
       [ "$n" -le 1 ] || ! grep -qE '\\$' <<<"$(sed -n "$((n - 1))p" "$root/$f")" ||
         out+="misplaced gate: $f:$n: the marker sits inside a continued command, which it would swallow; put it above the command"$'\n'
       [ "$id" = none ] || grep -qxF -- "$id" <<<"$ids" || out+="unregistered gate: $f:$n: gate: $id has no row in the register"$'\n'

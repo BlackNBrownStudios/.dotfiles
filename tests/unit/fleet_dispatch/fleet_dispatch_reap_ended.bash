@@ -38,3 +38,24 @@ gone_remote_item() {
 # the flag goes first: agent-queue syncs after a write, which would run this stub again
 rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merged=abc123" >/dev/null && agent-queue move fix-crash done --status ok >/dev/null'
 }
+
+
+# blocked_worker <state> [<agent-queue set field>...] -- gone_remote_item, where razer-laptop has a store of its own that
+# holds fix-crash in <state> with those fields, and its sync sits in a merge conflict ($NOTES_FIXTURE/worker-stuck):
+# origin answers this machine and holds nothing newer than its running copy.
+blocked_worker() {
+  local state="$1"; shift
+  gone_remote_item
+  WORKER_QUEUE="$SANDBOX/worker/.agent/queue"
+  mkdir -p "${WORKER_QUEUE%/*}"; cp -a "$AGENT_QUEUE_DIR" "$WORKER_QUEUE"
+  [ $# -eq 0 ] || AGENT_QUEUE_DIR="$WORKER_QUEUE" agent-queue set fix-crash "$@" >/dev/null
+  case "$state" in
+    done) AGENT_QUEUE_DIR="$WORKER_QUEUE" agent-queue move fix-crash done --status ok >/dev/null ;;
+    review) AGENT_QUEUE_DIR="$WORKER_QUEUE" agent-queue move fix-crash review >/dev/null ;;
+  esac
+  : > "$NOTES_FIXTURE/worker-stuck"
+  stub store-sync-age '[ -n "${ON_WORKER:-}" ] && [ -e "$NOTES_FIXTURE/worker-stuck" ] || exit 0
+echo "store sync stuck: a merge conflict with origin has stopped every sync"; exit 1'
+  mv "$SANDBOX/bin/ssh" "$SANDBOX/ssh.worker"
+  stub ssh "ON_WORKER=1 AGENT_QUEUE_DIR='$WORKER_QUEUE' exec '$SANDBOX/ssh.worker' \"\$@\""
+}
