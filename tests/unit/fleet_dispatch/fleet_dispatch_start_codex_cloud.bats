@@ -227,12 +227,11 @@ load 'common'
   [ -n "$(qitem running planned)" ] || fail "the plan item did not start"
   # A decided plan item that cannot resume (no rollout) builds on the decision, never plans again.
   : > "$NOTES_FIXTURE/calls.log"
-  stub agent-ask '[ "$1" = decision ] && echo "Approve the plan for decided? -> approve"; exit 0'
   agent-queue add --project game --slug decided --mode plan --priority high "Think it through" >/dev/null
   sed -i '1a tags: ask:pl1' "$(qitem queued decided)"
   # The ask the item waited on is answered, so its hold is clear (start refuses a held item).
   mkdir -p "$HOME/.agent/asks/game"
-  printf 'id: pl1\nstatus: answered\nanswer: approve\nanswered_by: human\n' > "$HOME/.agent/asks/game/pl1.md"
+  printf 'id: pl1\nquestion: Approve the plan for decided?\nstatus: answered\nanswer: approve\nanswered_by: human\n' > "$HOME/.agent/asks/game/pl1.md"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item decided --harness codex --model sol
   assert_success
   assert_called 'whose plan, ~/.claude/plans/decided.md, the human has decided on below: build it if they approved it'
@@ -264,15 +263,14 @@ load 'common'
 
 @test "an answered ask resumes the codex thread with the decision; a PR, a canary or a lost rollout starts cold" {
   harness_ready
-  stub agent-ask '[ "$1" = decision ] && echo "Ship it? -> a: ship it"; exit 0'
   codex_ran fix-menu th-2
   sed -i '1a tags: ask:abc' "$(qitem queued fix-menu)"   # requeued behind ask abc, now answered
   mkdir -p "$HOME/.agent/asks/game"
-  printf 'id: abc\nstatus: answered\nanswer: a\nanswered_by: human\n' > "$HOME/.agent/asks/game/abc.md"
+  printf 'id: abc\nquestion: Ship it?\nstatus: answered\nanswer: a\nanswered_by: human\noptions: a|b\noption_notes: ship it|wait\n' > "$HOME/.agent/asks/game/abc.md"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --harness codex --model sol
   assert_success
   assert_called 'agent-codex resume th-2 -m gpt-6.1-sol'
-  assert_called 'The human already decided this in ask abc, so follow it: Ship it? -> a: ship it'
+  assert_called 'The human already decided this in ask abc, so follow it: Ship it? Answer: a (ship it)'
   assert_called 'stopped before the item closed, and this run takes it up'
   assert_called 'Your last run left no work the trunk lacks: start from the current directory'
   # Negative controls: an item with a PR goes to fix-ci, a canary is scored fresh, a lost rollout has nothing to resume.

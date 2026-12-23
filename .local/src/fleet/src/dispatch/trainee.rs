@@ -41,7 +41,7 @@ pub fn points(it: &Value) -> Option<String> {
 }
 
 /// The kind of no-diff a trainee declared on the first line of its worktree's .no-diff (`first`,
-/// that line's bytes; trainee_brief): already-fixed, blocked, or other for a line whose first word
+/// that line's bytes; the trainee brief): already-fixed, blocked, or other for a line whose first word
 /// is neither. Its first word reads in lower case with `_` as `-`, and "already fixed" as
 /// already-fixed. The kind is a word the run chose from the brief, never read out of its message.
 pub fn no_diff_kind(first: &[u8]) -> &'static str {

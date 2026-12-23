@@ -525,7 +525,7 @@ takes_plan() { ! headless "$1" || resumes "$1"; }
 
 # resume_thread <item json> <harness> -> "<thread id> <rollout file>" when a start of the item on that
 # harness takes up its last run's thread instead of starting cold: the harness resumes, the last run was
-# on it, its rollout is on disk, and the item has no PR (fix_ci_brief owns a PR's red) and is no canary,
+# on it, its rollout is on disk, and the item has no PR (the fix-ci brief owns a PR's red) and is no canary,
 # which is scored fresh. The cases it covers: a requeue at the usage limit, an answered ask, a plan's approval.
 resume_thread() {
   resumes "$2" && [ "$(jq -r '.agent // "claude"' <<<"$1")" = "$2" ] || return 0

@@ -1,0 +1,506 @@
+//! What `start --item` reads before it launches (plan P233): the queue item, whether it may start or
+//! resume, and the close of one whose PR has already merged.
+//!
+//! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
+//! start-load --watch-wait S --harnesses F --run-types F --codex-sessions DIR --proc DIR [--resume SID] [--session S] [--row K] SLUG   the item to start; exit 1 it may not, 2 a bad call, 4 its PR had merged (closed, or its close waits), 6 a run of its own is live, 7 a hold is pending (start.sh start_load_item)
+//! start-merged --watch-wait S SLUG [PR-LINE] < item   close a queued item whose PR merged; exit 0 closed, 1 the start goes on, 3 its close found a lock busy (settle.sh settle_queued_merged)
+//!
+//! Both print what the closer did with the row as `closers::tell` does, so the bash calls them through
+//! settle.sh `settled`.
+
+use super::closers::{self, close_row, tell, Did};
+use super::op::{item, text_out, Ops};
+use super::sys::{self, TOOL};
+use super::{brief, key_text, ladder, locks, shell_text};
+use crate::call::{need, say, Call};
+use crate::json::{self, Value};
+use crate::runtypes::RunTypes;
+use std::path::Path;
+
+const BUSY: i32 = 3; // mechanism: the close waits, and no session starts on the merged PR
+const MERGED: i32 = 4; // mechanism: cmd_start's exits, which start_item_done reads
+const LIVE: i32 = 6;
+const HELD: i32 = 7;
+
+pub(crate) const OPS: &Ops = &[
+    (
+        "start-load",
+        &[
+            "--watch-wait",
+            "--harnesses",
+            "--run-types",
+            "--codex-sessions",
+            "--proc",
+            "--resume",
+            "--session",
+            "--row",
+        ],
+        1,
+        start_load,
+    ),
+    ("start-merged", &["--watch-wait"], 2, |c| {
+        let slug = c.word(0, "the item's slug")?;
+        let it = item(c)?;
+        let line = c.words.get(1).map(String::as_str);
+        let merged = start_merged(slug, &it, line, need(c, "--watch-wait")?);
+        Ok(match merged {
+            Merged::GoOn => 1,
+            Merged::Busy => BUSY,
+            Merged::Closed(done, did) => tell(slug, &done, did),
+        })
+    }),
+];
+
+/// Where a run's own records and process are read.
+struct Runs<'a> {
+    harnesses: &'a str,
+    run_types: &'a str,
+    threads: &'a Path,
+    proc: &'a Path,
+}
+
+/// Say why a start stops, and its exit.
+fn stop(rc: i32, why: &str) -> i32 {
+    say(TOOL, &format!("start: {why}"));
+    rc
+}
+
+/// The item with its points: a trainee row's may live on its board row alone.
+fn show_points(slug: &str) -> Option<Value> {
+    let r = sys::queue_read(&["show", slug, "--json", "--points"]);
+    json::parse(&r.out).filter(|_| r.ok())
+}
+
+fn start_load(c: &Call) -> Result<i32, String> {
+    let slug = c.word(0, "the item's slug")?;
+    let wait = need(c, "--watch-wait")?;
+    let runs = Runs {
+        harnesses: need(c, "--harnesses")?,
+        run_types: need(c, "--run-types")?,
+        threads: Path::new(need(c, "--codex-sessions")?),
+        proc: Path::new(need(c, "--proc")?),
+    };
+    let flag = |name: &str| c.flag(name).unwrap_or("");
+    let (resume, session) = (flag("--resume"), flag("--session"));
+    let Some(mut it) = show_points(slug) else {
+        return Ok(stop(2, &format!("no queue item: {slug}")));
+    };
+    if let Some(why) = self_why(&it, resume, session, sys::show) {
+        return Ok(stop(2, &format!("{slug} {why}")));
+    }
+    if !resume.is_empty() {
+        if let Err((rc, why)) = resume_check(slug, &it, resume, &runs) {
+            return Ok(stop(rc, &why));
+        }
+        return Ok(text_out(&it.to_json()));
+    }
+    if !flag("--row").is_empty() || !session.is_empty() {
+        let why = "--item is a launch of its own: no --row or --session";
+        return Ok(stop(2, why));
+    }
+    let state = key_text(&it, "state");
+    if state != "queued" {
+        return Ok(stop(1, &format!("{slug} is {state}, not queued")));
+    }
+    // agent-queue refuses to move a held item to running (ar-3260): asked before the launch, so a
+    // refused start leaves no session working an item still queued. Its own exit: a pass that picked
+    // it before the hold went pending reads a planned wait there, not a failed launch (ar-8741).
+    let hold = key_text(&it, "hold");
+    if !hold.is_empty() {
+        let why = format!("{slug} waits on {hold}; it starts once that clears");
+        return Ok(stop(HELD, &why));
+    }
+    match start_merged(slug, &it, None, wait) {
+        Merged::GoOn => {}
+        Merged::Busy => return Ok(MERGED),
+        Merged::Closed(done, did) => {
+            tell(slug, &done, did);
+            return Ok(MERGED);
+        }
+    }
+    // start_merged drops a partial's fix or land try on a PR that merged (ar-10647), so the brief
+    // reads the item it left.
+    if stale_try(&it) {
+        match show_points(slug) {
+            Some(fresh) => it = fresh,
+            None => return Ok(stop(2, &format!("no queue item: {slug}"))),
+        }
+    }
+    if let Some(why) = runs.live_why(&it) {
+        let why = format!("{slug} {why}; it stays queued until that run ends");
+        return Ok(stop(LIVE, &why));
+    }
+    Ok(text_out(&it.to_json()))
+}
+
+/// Why a validate item (validate.rs) would run as its author: no author item (`after:`) or itself, or
+/// a resume of a conversation, or into a tmux session, that worked the author item. A fresh start is a
+/// new conversation. agent-land checks the same on the verdict (validate gate: no shared session).
+fn self_why(
+    it: &Value,
+    resume: &str,
+    session: &str,
+    show: impl Fn(&str) -> Option<Value>,
+) -> Option<String> {
+    if !tagged(it, "validate") {
+        return None;
+    }
+    let author = key_text(it, "after");
+    if author.is_empty() || author == key_text(it, "slug") {
+        return Some("is a validate item whose after: names no author item but itself, so it validates nothing".into());
+    }
+    if resume.is_empty() && session.is_empty() {
+        return None;
+    }
+    let a = show(&author).unwrap_or(Value::Null);
+    let worked = key_text(&a, "sessions");
+    if !resume.is_empty() && worked.split(' ').any(|s| s == resume) {
+        return Some(format!("validates {author}, which conversation {resume} worked: a second agent validates it, never its author"));
+    }
+    let theirs = key_text(&a, "session"); // <server>:<session>
+    let name = theirs.split_once(':').map_or(theirs.as_str(), |(_, s)| s);
+    (!session.is_empty() && !theirs.is_empty() && (session == theirs || session == name)).then(|| {
+        format!("validates {author}, whose session is {theirs}: a second agent validates it, never its author")
+    })
+}
+
+fn tagged(it: &Value, tag: &str) -> bool {
+    key_text(it, "tags").split(' ').any(|t| t == tag)
+}
+
+/// The harness an item ran on, claude when it names none.
+fn agent_of(it: &Value) -> String {
+    match key_text(it, "agent") {
+        a if a.is_empty() => "claude".into(),
+        a => a,
+    }
+}
+
+/// A `--resume` of a queue item re-attaches one already started: the exit and why it may not.
+fn resume_check(slug: &str, it: &Value, resume: &str, runs: &Runs) -> Result<(), (i32, String)> {
+    let state = key_text(it, "state");
+    if !matches!(state.as_str(), "running" | "review") {
+        return Err((
+            1,
+            format!("{slug} is {state}; --resume re-attaches an item already started"),
+        ));
+    }
+    let agent = agent_of(it);
+    if agent == "claude" {
+        // resume_item refused `resume` itself running; another conversation of the item running is a
+        // second session on it.
+        return match runs.live_why(it) {
+            Some(why) => Err((1, format!("{slug} {why}; end it before resuming {resume}"))),
+            None => Ok(()),
+        };
+    }
+    let map = ladder::harness_map(runs.harnesses);
+    if !brief::harness_flag(&map, &agent, "resume") {
+        return Err((2, format!("{slug} ran on {agent}, which cannot resume; --resume is for claude or a harness that resumes")));
+    }
+    // A harness that resumes takes up its last thread, the one id resume_thread names.
+    if brief::last_thread(it, &agent, &map, runs.threads).as_deref() != Some(resume) {
+        return Err((1, format!("{resume} is not the last {agent} thread of {slug} with a rollout, and no PR on the item; nothing to resume")));
+    }
+    let live = match RunTypes::load(runs.run_types) {
+        Ok(rt) => runs.holds(slug, &agent, &rt),
+        // Run types that do not read tell nothing, and cannot-tell is live.
+        Err(why) => {
+            say(TOOL, &why);
+            true
+        }
+    };
+    match live {
+        true => Err((
+            1,
+            format!("the {agent} run of {slug} is still live; end it before resuming it"),
+        )),
+        false => Ok(()),
+    }
+}
+
+impl Runs<'_> {
+    /// Whether the item's run on `agent` holds a process here (closers.rs process_holds).
+    fn holds(&self, slug: &str, agent: &str, rt: &RunTypes) -> bool {
+        let launcher = ladder::harness_launcher(self.harnesses, agent);
+        rt.process_match(agent, &launcher)
+            .is_some_and(|pat| closers::process_holds(slug, &pat, self.proc))
+    }
+
+    /// Why the item is still live in a run of its own: a Claude process holds one of the conversations its
+    /// `sessions:` lists, or, for a run type reap watches by its process (codex), that run is live. A
+    /// requeue drops `session:` but keeps `sessions:`, so a session that went idle on the item still reads
+    /// here: shoudl-we-put-some-resilient-dif-p7 sat idle in agent-19 while a pass started agent-24 on it,
+    /// which landed #3693 (2026-12-08, ar-8533). It reads this machine's processes only; an item that ran
+    /// on a fleet worker is reap's to settle there (host_item_gone) before it is queued again.
+    fn live_why(&self, it: &Value) -> Option<String> {
+        let rows = match agent_core::live::rows() {
+            Ok(r) => r,
+            Err(e) => {
+                say(TOOL, &format!("live sessions: {e}"));
+                return Some(
+                    "may still be live: this machine's live sessions are unreadable".into(),
+                );
+            }
+        };
+        if let Some(sid) = live_sid(it, &agent_core::live::ids(&rows)) {
+            return Some(format!("is still live in Claude conversation {sid}"));
+        }
+        let agent = agent_of(it);
+        if agent == "claude" {
+            return None;
+        }
+        // Run types that do not read name no witness, so the agent is watched by none.
+        let rt = RunTypes::load(self.run_types)
+            .map_err(|why| say(TOOL, &why))
+            .ok()?;
+        let launcher = ladder::harness_launcher(self.harnesses, &agent);
+        (rt.liveness(&agent, &launcher) == "process"
+            && self.holds(&key_text(it, "slug"), &agent, &rt))
+        .then(|| format!("is still live in its {agent} run"))
+    }
+}
+
+/// The first, in sort order, of the conversations the item lists that is live.
+fn live_sid(it: &Value, live: &[String]) -> Option<String> {
+    let sessions = key_text(it, "sessions");
+    let mine = sessions.split(' ').filter(|s| !s.is_empty());
+    mine.filter(|s| live.iter().any(|l| l == s))
+        .min()
+        .map(str::to_string)
+}
+
+/// What a start does with an item whose `pr:` may have merged.
+enum Merged {
+    /// No PR merged that ends the item, so the start goes on.
+    GoOn,
+    /// Closed done: the item as closed, and what came of its row.
+    Closed(Value, Did),
+    /// Its close found a lock busy: it stays queued for the next pass.
+    Busy,
+}
+
+/// A partial that holds a fix or land try, own_parked_pr's stamp on a PR while it was open.
+fn stale_try(it: &Value) -> bool {
+    let set = |k: &str| !key_text(it, k).is_empty();
+    set("partial") && (set("fix_tries") || set("land_tries"))
+}
+
+/// The item its PR state is read for: a partial goes by every PR it still waits on (partial_rest), as
+/// its open one may be in `open_pr:` alone. Read from `pr:` alone, a still open PR's try was dropped
+/// at each start and never reached its limit (ar-11355).
+fn waited(it: &Value) -> Value {
+    let mut it = it.clone();
+    let rest = locks::partial_rest(&it);
+    if key_text(&it, "partial") == "yes" && !rest.is_empty() {
+        it.put("pr", Value::Str(rest.join(" ")));
+    }
+    it
+}
+
+/// A queued item whose `pr:` its forge reads MERGED, with a merge commit (`line` is its PR_STATE when
+/// the caller already read it), is done ok with that PR and merge recorded, and its row closes on
+/// merge proof, a row handed back while the item was held too. The reap calls it for a queued item held
+/// from starting, its `pr:` the union of `pr:` and `open_pr:`. A validate item, which reviews its
+/// author's PR, is never closed by it. Why: an item on a PR another session had already merged started a session that
+/// found nothing to do (#2539).
+///
+/// A PR that is open, closed unmerged, unreadable or has no merge commit lets the start go on, and so
+/// does a close agent-queue refuses (a start that won the race), with `merged:` put back as it was. A
+/// partial waits on its final landing and is never closed here: once every PR it waits on merged, its
+/// fix or land stamp is dropped, since that named the PR while it was open. Why: p158's #6342 merged at
+/// a3f450f1 as a partial, and two starts briefed "in conflict at 6df3beb69c" from its stale land_tries
+/// (ar-10647).
+///
+/// The close of a red watch item rechecks its watch under the Sentinel pass lock, so it waits `wait`
+/// seconds for that lock, not the loop's 600: a kick held the dispatch lock 10 min per close while a
+/// 22 min Sentinel pass ran, and every dispatch pass beside it was a NOOP (2026-11-29).
+fn start_merged(slug: &str, it: &Value, line: Option<&str>, wait: &str) -> Merged {
+    let pr = key_text(it, "pr");
+    if pr.is_empty() || tagged(it, "validate") {
+        return Merged::GoOn;
+    }
+    let read = match line {
+        Some(l) => Ok(closers::state_of(l)),
+        None => closers::merge_state(slug, &waited(it)),
+    };
+    let oid = match read {
+        Ok((state, oid)) if state == "MERGED" && !oid.is_empty() => oid,
+        _ => return Merged::GoOn,
+    };
+    if !closers::own_record(slug, it) {
+        return Merged::GoOn;
+    }
+    if key_text(it, "partial") == "yes" {
+        if stale_try(it) {
+            drop_try(slug, it);
+        }
+        return Merged::GoOn;
+    }
+    // Proven: the forge read each of these PRs merged just now.
+    let set = ["set", slug, &format!("pr={pr}"), &format!("merged={oid}")];
+    if sys::queue_quiet(sys::queue(&set).env("AQ_PR_PROVEN", "1")) != 0 {
+        return Merged::GoOn;
+    }
+    let close = ["move", slug, "done", "--status", "ok", "--if", "queued"];
+    let rc = sys::queue_quiet(sys::queue(&close).env("SENTINEL_LOCK_WAIT", wait));
+    if rc != 0 {
+        let was = format!("merged={}", key_text(it, "merged"));
+        sys::queue_quiet(sys::queue(&["set", slug, &was]));
+        if rc != crate::EX_TEMPFAIL {
+            return Merged::GoOn;
+        }
+        sys::logline(&format!("start: queue item {slug} not started: its PR {pr} merged, and its close found a lock busy (exit 75, waited {wait}s); it stays queued for the next pass"));
+        stop(0, &format!("{slug} not started: its PR {pr} merged but its close found a lock busy; it stays queued"));
+        return Merged::Busy;
+    }
+    sys::logline(&format!(
+        "start: queue item {slug} not started: its PR {pr} merged; closed done"
+    ));
+    stop(
+        0,
+        &format!("{slug} not started: its PR {pr} already merged; closed done"),
+    );
+    // The close reads the item as it is now: the caller's copy has no merge commit.
+    let done = sys::show(slug).unwrap_or(Value::Null);
+    let did = close_row(slug, &done, true);
+    Merged::Closed(done, did)
+}
+
+/// Drop what own_parked_pr stamped on a partial whose PR merged, as adopt.sh pr_owner_drop does.
+fn drop_try(slug: &str, it: &Value) {
+    let mut words = vec!["set", slug];
+    words.extend([
+        "fix_tries=",
+        "land_tries=",
+        "fix_human=",
+        "queue_stall=",
+        "queue_stall_given=",
+    ]);
+    if matches!(key_text(it, "pr_owner").as_str(), "fix" | "land") {
+        words.push("pr_owner=");
+    }
+    let what = match sys::queue_quiet(sys::queue(&words)) {
+        0 => "dropped, so its run does the rest",
+        _ => "did not drop (agent-queue set failed): its brief may name a merged PR",
+    };
+    let pr = shell_text(it.or("own_pr", it.at("pr")));
+    sys::logline(&format!("start: queue item {slug}: its PR {pr} merged but it does not close yet (a partial); its fix or land try on that PR {what}"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::json::parse;
+
+    fn v(s: &str) -> Value {
+        parse(s).unwrap()
+    }
+
+    const VALIDATE: &str = r#"{"slug":"validate-a-1","tags":"validate tier1","after":"a"}"#;
+
+    fn author(_: &str) -> Option<Value> {
+        Some(v(r#"{"sessions":"s1 s2","session":"main:game-agent-1"}"#))
+    }
+
+    #[test]
+    fn a_validate_item_never_runs_as_its_author() {
+        let it = v(VALIDATE);
+        // a fresh start is a new conversation, and so is another one than the author's
+        assert_eq!(self_why(&it, "", "", author), None);
+        assert_eq!(self_why(&it, "s3", "", author), None);
+        assert_eq!(self_why(&it, "", "game-agent-2", author), None);
+        let why = self_why(&it, "s2", "", author).unwrap();
+        assert!(why.starts_with("validates a, which conversation s2 worked"));
+        for session in ["game-agent-1", "main:game-agent-1"] {
+            let why = self_why(&it, "", session, author).unwrap();
+            assert!(why.starts_with("validates a, whose session is main:game-agent-1"));
+        }
+        // an author item that cannot be read, or records no session, bars none
+        assert_eq!(self_why(&it, "s1", "x", |_| None), None);
+    }
+
+    #[test]
+    fn a_validate_item_with_no_author_but_itself_is_refused_and_another_kind_is_not() {
+        for it in [
+            r#"{"slug":"x","tags":"validate"}"#,
+            r#"{"slug":"x","tags":"validate","after":"x"}"#,
+        ] {
+            let why = self_why(&v(it), "", "", author).unwrap();
+            assert!(why.contains("names no author item but itself"));
+        }
+        // `validated` is another tag
+        let it = v(r#"{"slug":"x","tags":"validated","after":"a"}"#);
+        assert_eq!(self_why(&it, "s1", "", author), None);
+    }
+
+    #[test]
+    fn the_live_conversation_is_the_first_in_order_that_the_item_lists() {
+        let live = ["c".to_string(), "b".to_string(), "z".to_string()];
+        let of = |s: &str| live_sid(&v(&format!(r#"{{"sessions":"{s}"}}"#)), &live);
+        assert_eq!(of("c a  b"), Some("b".into()));
+        assert_eq!(of("a"), None);
+        assert_eq!(of(""), None);
+        assert_eq!(live_sid(&v("{}"), &live), None);
+    }
+
+    #[test]
+    fn only_a_partial_with_a_try_has_a_stale_one() {
+        assert!(stale_try(&v(r#"{"partial":"yes","land_tries":"1 abc"}"#)));
+        assert!(stale_try(&v(r#"{"partial":"yes","fix_tries":"1 abc"}"#)));
+        assert!(!stale_try(&v(r#"{"partial":"yes"}"#)));
+        assert!(!stale_try(&v(r#"{"fix_tries":"1 abc"}"#)));
+    }
+
+    #[test]
+    fn a_partial_is_read_by_every_pr_it_waits_on_and_a_whole_item_by_its_pr() {
+        let partial = v(r#"{"partial":"yes","pr":"o/a#1","open_pr":"o/b#2"}"#);
+        assert_eq!(
+            key_text(&waited(&partial), "pr"),
+            locks::partial_rest(&partial).join(" ")
+        );
+        assert!(key_text(&waited(&partial), "pr").contains("o/b#2"));
+        let whole = v(r#"{"pr":"o/a#1","open_pr":"o/b#2"}"#);
+        assert_eq!(key_text(&waited(&whole), "pr"), "o/a#1");
+    }
+
+    #[test]
+    fn an_item_with_no_pr_and_a_validate_item_are_never_closed_by_their_pr() {
+        let merged = Some("MERGED abc");
+        for it in ["{}", r#"{"pr":"o/a#1","tags":"validate"}"#] {
+            assert!(matches!(
+                start_merged("x", &v(it), merged, "0"),
+                Merged::GoOn
+            ));
+        }
+        // a PR its caller read open, or merged with no commit, lets the start go on
+        for line in ["OPEN", "MERGED", ""] {
+            let it = v(r#"{"slug":"x","pr":"o/a#1"}"#);
+            assert!(matches!(
+                start_merged("x", &it, Some(line), "0"),
+                Merged::GoOn
+            ));
+        }
+    }
+
+    #[test]
+    fn a_resume_re_attaches_a_started_item_on_a_harness_that_resumes() {
+        let d = crate::test_util::Scratch::new("startload");
+        let map = d.0.join("h.json");
+        crate::test_util::write(&map, r#"{"harnesses":{"codex":{"resume":true},"oc":{}}}"#);
+        let runs = Runs {
+            harnesses: map.to_str().unwrap(),
+            run_types: "",
+            threads: &d.0,
+            proc: &d.0,
+        };
+        let why = |it: &str| resume_check("x", &v(it), "th-1", &runs).unwrap_err();
+        let (rc, said) = why(r#"{"state":"queued"}"#);
+        assert_eq!((rc, said.starts_with("x is queued;")), (1, true));
+        let (rc, said) = why(r#"{"state":"running","agent":"oc"}"#);
+        assert_eq!((rc, said.contains("which cannot resume")), (2, true));
+        // no rollout of the thread is here
+        let (rc, said) = why(r#"{"state":"running","agent":"codex","sessions":"th-1"}"#);
+        assert_eq!((rc, said.contains("nothing to resume")), (1, true));
+    }
+}

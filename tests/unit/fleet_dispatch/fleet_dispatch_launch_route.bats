@@ -173,14 +173,17 @@ load 'main'
 }
 
 
-@test "pr_line: an item with no PR names none, so its session is never told to check out PR null" {
-  run pr_line '{"slug": "a", "pr": null}'
-  assert_output ''
-  run pr_line '{"slug": "a"}'
-  assert_output ''
-  run pr_line '{"slug": "a", "pr": "o/game#12"}'
+@test "item_brief: an item with no PR names none, so its session is never told to check out PR null" {
+  it() { jq -cn --argjson x "$1" '{slug: "a", mode: "oneshot", title: "plain task", task: "plain task"} + $x'; }
+  run item_brief "$(it '{"pr": null}')"
+  assert_success
+  refute_output --partial 'already opened'
+  refute_output --partial 'null'
+  run item_brief "$(it '{}')"
+  refute_output --partial 'already opened'
+  run item_brief "$(it '{"pr": "o/game#12"}')"
   assert_output --partial 'already opened o/game#12'
-  run pr_line '{"slug": "a", "open_pr": "o/.dotfiles#7"}'
+  run item_brief "$(it '{"open_pr": "o/.dotfiles#7"}')"
   assert_output --partial 'already opened o/.dotfiles#7'
 }
 

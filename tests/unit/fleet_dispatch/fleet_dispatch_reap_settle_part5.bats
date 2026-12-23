@@ -115,7 +115,7 @@ load 'common'
 
 # #6372 and #6632 left main's merge queue after their lander sessions ended, dispatch closed both items itself, and
 # both plan boxes stayed open (ar-10505). Both of its closes tick: a gone session's (settle_item), and a queued item's
-# (start_merged), whose plan its task brief alone names, so that plan's rows: close must find it too.
+# (store start-merged), whose plan its task brief alone names, so that plan's rows: close must find it too.
 @test "reap: an item dispatch closes on its merged PR ticks its plan's phase box and closes a finished plan's row (ar-10505)" {
   pr_item MERGED
   q="$AGENT_QUEUE_DIR/queued"; mkdir -p "$q"

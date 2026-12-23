@@ -7,13 +7,12 @@
 //! trainee.sh exports (trainee_store) and answers 0 for a row a run takes, else 1 with the reason:
 //! trainee-why [--harness H]            why no trainee takes the item on stdin, with H no candidate on that harness
 //! ladder-row-why --who W               why no ladder run of W takes the item on stdin, at tier 1 (direct_why)
-//! trainee-brief                        a trainee run's brief for the item on stdin, naming the trees it stays out of
 //!
 //! `fleet-dispatch trainee-files <repo>`: of the files on stdin, those a sandbox run may change. A
 //! verb, not a store op: another tool asks it (lint-scout).
 
 use super::ladder::{harness_map, project_ok};
-use super::op::{item, text_out, Ops};
+use super::op::{item, Ops};
 use super::sys::{self, TOOL};
 use super::walkload::{row_kinds, Kinds};
 use crate::ask::sys::{run, Opt};
@@ -31,6 +30,17 @@ fn first_text(it: &Value, keys: &[&str]) -> String {
         .find(|v| v.truthy())
         .map(super::shell_text)
         .unwrap_or_default()
+}
+
+/// The item's own `type:` (promote copies it from the board row), else what `parse` reads its title,
+/// or its task when it has none, as.
+pub(super) fn kind_or(it: &Value, parse: impl FnOnce(&str) -> String) -> String {
+    let own = first_text(it, &["type"]);
+    if own.is_empty() {
+        parse(&first_text(it, &["title", "task"]))
+    } else {
+        own
+    }
 }
 
 /// Whether `repo` is one of the space-separated `list`. It is matched whole between spaces, never by
@@ -226,7 +236,7 @@ pub(crate) struct Gate {
     pub conf: Value,
     pub(crate) harnesses: Value,
     harnesses_file: String,
-    kinds: Kinds,
+    pub(super) kinds: Kinds,
     kinds_text: Option<String>,
     /// DISPATCH_TRAINEE_REPOS, the checkouts a trainee may work in (`listed`).
     repos: String,
@@ -324,14 +334,9 @@ impl Gate {
         self.cache().kinds.get(text).cloned().unwrap_or_default()
     }
 
-    /// The item's row type: its `type:` (promote copies it from the board row), else its title's.
-    fn item_kind(&self, it: &Value) -> String {
-        let own = first_text(it, &["type"]);
-        if own.is_empty() {
-            self.row_kind(&first_text(it, &["title", "task"]))
-        } else {
-            own
-        }
+    /// The item's row type (kind_or).
+    pub(super) fn item_kind(&self, it: &Value) -> String {
+        kind_or(it, |text| self.row_kind(text))
     }
 
     /// Whether a ladder run takes a tier-3 row: share is above 0, the row is a cleanup row (a fix,
@@ -387,7 +392,7 @@ impl Gate {
     ) -> Option<String> {
         let tags = format!(" {} ", first_text(it, &["tags"]));
         let reviewed = [" trainee-review ", " verify ", " validate "];
-        if it.at("from").as_str() == Some("canary") || reviewed.iter().any(|t| tags.contains(t)) {
+        if super::canary::is(it) || reviewed.iter().any(|t| tags.contains(t)) {
             return Some("it is a canary, verify, validate or review item".into());
         }
         let prev = first_text(it, &["trainee", "direct"]);
@@ -421,7 +426,7 @@ impl Gate {
             ));
         }
         let kind = self.item_kind(it);
-        let opens = match self.kinds.exit_of(&kind) {
+        let opens = match self.kinds.get(&kind).map(|k| k.exit.as_str()) {
             _ if kind.is_empty() => true,
             None => true,
             Some(exit) => matches!(exit, "" | "pr" | "report"),
@@ -597,7 +602,7 @@ impl Gate {
     }
 
     /// The trees a trainee's edits to this item stay out of, comma-joined.
-    fn trees(&self, it: &Value) -> String {
+    pub(super) fn trees(&self, it: &Value) -> String {
         let repo = self.repo_path(&first_text(it, &["project"]));
         if repo.is_empty() {
             return String::new();
@@ -631,11 +636,6 @@ pub(crate) const OPS: &Ops = &[
             &["1".to_string()],
             0,
         )))
-    }),
-    ("trainee-brief", &[], 0, |c| {
-        let it = item(c)?;
-        let trees = Gate::load()?.trees(&it);
-        Ok(text_out(&super::trainee::brief(&it, &trees)))
     }),
 ];
 

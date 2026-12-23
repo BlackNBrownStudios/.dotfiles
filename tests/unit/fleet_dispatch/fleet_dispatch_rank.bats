@@ -818,7 +818,6 @@ not json'
 @test "item_brief: an item held on an ask is told the human's answer, in the cloud brief too" {
   export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/game"
   printf 'id: d1\nquestion: which label?\nstatus: answered\nanswer: a\nanswered_by: human\noptions: a|b\noption_notes: accept it|write by hand\n' > "$AGENT_ASK_ROOT/game/d1.md"
-  agent-ask() { "$REPO_ROOT/.local/bin/agent-ask" "$@"; }
   it() { jq -cn --arg t "$1" '{slug: "s", mode: "oneshot", title: "plain task", task: "plain task", tags: $t}'; }
   local line='The human already decided this in ask d1, so follow it: which label? Answer: a (accept it)'
   run item_brief "$(it 'ask:d1=a+b')"
@@ -830,8 +829,14 @@ not json'
   refute_output --partial 'already decided'
 }
 
-@test "item_brief and resume_brief: the item's comments since its last run start reach turn 1, five at most" {
-  agent-ask() { :; }
+# resumable: codex resumes, and thread th-1 has its rollout here, so a codex item naming it gets the resume brief.
+resumable() {
+  echo '{"harnesses": {"codex": {"headless": true, "resume": true}}}' > "$SANDBOX/resume.json"; HARNESSES=$SANDBOX/resume.json
+  CODEX_SESSIONS=$SANDBOX/threads; mkdir -p "$CODEX_SESSIONS"; : > "$CODEX_SESSIONS/rollout-1-th-1.jsonl"
+}
+
+@test "item_brief, fresh and resumed: the item's comments since its last run start reach turn 1, five at most" {
+  resumable
   local c='[{"at":"2026-12-10T01:00:00Z","by":"human","text":"old"},{"at":"2026-12-10T03:00:00Z","by":"human","text":"keep the old flag"}]'
   it() { jq -cn --argjson c "$c" --arg x "$1" '{slug: "s", mode: "oneshot", title: "t", task: "plain task", tags: "", comments: $c} + ($x | fromjson)'; }
   # Never run: every comment.
@@ -844,14 +849,17 @@ not json'
   refute_output --partial 'human: old'
   run item_brief "$(it '{"first_started":"2026-12-10T02:00:00Z"}')" claude-cloud
   assert_line '  2026-12-10T03:00:00Z human: keep the old flag'
-  run resume_brief "$(it '{"started":"2026-12-10T02:00:00Z"}')"
+  run item_brief "$(it '{"started":"2026-12-10T02:00:00Z","agent":"codex","sessions":"th-1"}')" codex
+  assert_line --index 0 --partial 'Your last run on it'
   assert_line '  2026-12-10T03:00:00Z human: keep the old flag'
   refute_output --partial 'human: old'
   # A comment filed in the second the run started is kept (the cutoff is inclusive: a repeat beats a lost direction).
-  run resume_brief "$(it '{"started":"2026-12-10T03:00:00.500Z"}')"
+  run item_brief "$(it '{"started":"2026-12-10T03:00:00.500Z","agent":"codex","sessions":"th-1"}')" codex
+  assert_line --index 0 --partial 'Your last run on it'
   assert_line '  2026-12-10T03:00:00Z human: keep the old flag'
   # Negative control: no comment after the start, or none at all, prints no heading.
-  run resume_brief "$(it '{"started":"2026-12-10T04:00:00Z"}')"
+  run item_brief "$(it '{"started":"2026-12-10T04:00:00Z","agent":"codex","sessions":"th-1"}')" codex
+  assert_line --index 0 --partial 'Your last run on it'
   refute_output --partial 'Comments left'
   run item_brief "$(jq -c 'del(.comments)' <<<"$(it '{}')")"
   refute_output --partial 'Comments left'
@@ -913,8 +921,11 @@ not json'
     '{"slug": "rel", "mode": "oneshot", "project": "game", "title": "ship the games", "task": "ship the games", "type": "release"}'; do
     marked "$(item_brief "$b")"
   done
-  marked "$(resume_brief '{"slug": "s", "end_reason": "limit"}')"
-  marked "$(resume_brief '{"slug": "s"}')"
+  resumable
+  b=$(item_brief '{"slug": "s", "agent": "codex", "sessions": "th-1", "end_reason": "limit"}' codex)
+  [[ "$b" == *'Your last run on it'* ]] || fail "not the resume brief: $b"
+  marked "$b"
+  marked "$(item_brief '{"slug": "s", "agent": "codex", "sessions": "th-1"}' codex)"
   marked "$(trainee_batch_task trainee-batch-1 '{"slug": "s", "task": "x", "trainee": "trn"}')"
   # Negative control: the raw task alone is the human's words, unmarked.
   run marked "plain task"

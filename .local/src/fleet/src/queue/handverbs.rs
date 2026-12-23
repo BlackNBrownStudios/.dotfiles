@@ -416,7 +416,7 @@ fn await_prs(pr: &str, merged: &str, wait: &str, partial: bool) -> (String, bool
 /// carries (lever 2 of plan lets-do-a-thoruoghou-abundant-teapot, P4). The work must be on origin first: a
 /// checkout with uncommitted changes, or a head with work the trunk lacks that origin does not have, is
 /// refused, so nothing is lost with the old window (`glue handoff-head`). That head becomes `salvage:`
-/// (salvage_line in the next brief), unless the item has a PR, which the next brief continues (pr_line). The
+/// (salvage_line in the next brief), unless the item has a PR, which the next brief continues (brief.rs pr_line). The
 /// note becomes `handoff:`, which the next brief names first (handoff_line). The item goes back to queued with
 /// end_reason: handoff, an unrated end (lib/end-reasons.conf), and `handoffs:` counts them: AGENT_HANDOFF_MAX (2)
 /// per item, so a run that keeps handing off finishes where it is instead.

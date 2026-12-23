@@ -146,10 +146,10 @@ impl Kinds {
         k.map_or("1", |(_, k)| k.rank.as_str())
     }
 
-    /// The kind's exit ("" for one that opens a PR as any does), None for a kind not registered.
-    pub fn exit_of(&self, kind: &str) -> Option<&str> {
-        let k = self.0.iter().find(|(n, _)| n == kind);
-        k.map(|(_, k)| k.exit.as_str())
+    /// The kind as registered, None for one the registry does not name. Its `exit` is "" for one that
+    /// opens a PR as any does.
+    pub fn get(&self, kind: &str) -> Option<&Kind> {
+        self.0.iter().find(|(n, _)| n == kind).map(|(_, k)| k)
     }
 
     /// The kind's cleanup value: "true", a pattern, or "" for a kind with none or none known.
@@ -159,31 +159,47 @@ impl Kinds {
     }
 }
 
-/// Each text's type from one `notes row parse` (a line in, a line out, the type its first field; "-"
-/// is none), a newline in a text read as a space. None, said once, when the parse fails or answers
-/// short: the caller then knows no kind, and parses a row again when it reads its kind.
+/// Each text's type (row_heads), for a caller that parses many rows at once.
 pub fn row_kinds(texts: &[&str]) -> Option<Vec<String>> {
+    Some(row_heads(texts)?.into_iter().map(|h| h.kind).collect())
+}
+
+/// A row's type and its area, each empty for none.
+pub struct RowHead {
+    pub kind: String,
+    pub area: String,
+}
+
+/// Each text's head from one `notes row parse` (a line in, a line out, the type its first field and
+/// the area its second; "-" is none), a newline in a text read as a space. None, said once, when the
+/// parse fails or answers short: the caller then knows no kind, and parses a row again when it reads
+/// its kind.
+pub fn row_heads(texts: &[&str]) -> Option<Vec<RowHead>> {
     if texts.is_empty() {
         return Some(Vec::new());
     }
     let input: String = texts.iter().map(|t| t.replace('\n', " ") + "\n").collect();
     let r = sys::read(&["notes", "row", "parse"], Some(&input));
-    let kinds: Vec<String> = r
+    let field = |f: Option<&str>| f.filter(|k| *k != "-").unwrap_or("").to_string();
+    let heads: Vec<RowHead> = r
         .out
         .split('\n')
-        .map(|l| match l.split('\t').next().unwrap_or("") {
-            "-" => String::new(),
-            k => k.to_string(),
+        .map(|l| {
+            let mut fields = l.split('\t');
+            RowHead {
+                kind: field(fields.next()),
+                area: field(fields.next()),
+            }
         })
         .collect();
-    if !r.ok() || r.out.is_empty() || kinds.len() != texts.len() {
+    if !r.ok() || r.out.is_empty() || heads.len() != texts.len() {
         say(
             sys::TOOL,
             "notes row parse failed or answered short (an old notes? notes-bootstrap --build-only)",
         );
         return None;
     }
-    Some(kinds)
+    Some(heads)
 }
 
 #[cfg(test)]

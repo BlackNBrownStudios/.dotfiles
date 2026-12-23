@@ -12,10 +12,16 @@
 use super::sys::{self, TOOL};
 use crate::ask::sys::{run, Opt};
 use crate::call::say;
+use crate::json::Value;
 use crate::queue::moveverbs::Ends;
 use crate::runtypes::RunTypes;
 
 const WHY_MAX: usize = 200; // mechanism: the bash's `cut -c1-200`, one line of a note
+
+/// Whether the item is a fleet-bench canary: it replays a merged PR and is scored fresh.
+pub(super) fn is(it: &Value) -> bool {
+    it.at("from").as_str() == Some("canary")
+}
 
 /// A failed start's output as one line: every run of newlines and blanks one blank, the ends
 /// trimmed, at most WHY_MAX bytes cut at a character's edge.

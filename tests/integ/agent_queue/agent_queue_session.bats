@@ -530,7 +530,7 @@ load 'common'
 }
 
 @test "a start at add sets, moves, claims and records its run on one file in running, the new session's show between (plan cheerful-stardust P12)" {
-  # fleet-dispatch start's queue writes in its order (start_record's set and move, the claim, lane_log's
+  # fleet-dispatch start's queue writes in its order (start_record's set and move, the claim, store log-lane's
   # lane_run), the launched session's preflight show first, as wt new starts it before the record.
   run "$AQ" add --project game --mode plan --slug p1 "plan this"
   assert_success

@@ -171,19 +171,8 @@ human_merges_pr() {
   [ "$3" = green ] && [ "$(jq -r '.pr_owner // ""' <<<"$1")" = human ]
 }
 
-# merge_approved <item json> <head> -- rc 0 when the merge ask the item records for <head> (`merge_ask: <id> <head>`,
-# merge_ask) was answered approve by the human: agent-ask decision prints nothing for an ask the judge or an agent answered.
-# The answer must be approve (or approved) and nothing else but case and closing punctuation ("Approve."): answer-names
-# finds the word anywhere in free text, so "do not approve, fix the contact address" would read as approve and merge a
-# PR the human declined (validate-ar-10621-08f723bf).
-merge_approved() {
-  local id at answer
-  read -r id at <<<"$(jq -r '.merge_ask // ""' <<<"$1")"
-  [ -n "$id" ] && [ -n "$2" ] && [ "$at" = "$2" ] && [ -n "$(ask_read decision "$id")" ] || return 1
-  answer=$(sed -n 's/^answer: //p' <<<"$(ask_show "$id")")
-  answer=${answer#in session: }
-  [[ ${answer,,} =~ ^[[:space:]]*approved?[[:space:][:punct:]]*$ ]]
-}
+# merge_approved <item json> <head> -- rc 0 when the human answered approve on the merge ask the item records for <head> (fleet src/dispatch/brief.rs).
+merge_approved() { [ -n "$2" ] && dispatch_store merge-approved --head "$2" <<<"$1"; }
 
 # stack_held <slug> <item json> -- own_parked_pr's fix-ci try waits: the item is after: a live item or an
 # open board row (agent-queue after-open), which its own session set to wait on the item fixing its base (fix-ci step 3), and the PR is
@@ -323,7 +312,7 @@ pr_snap_live() {
 # gets an owner once its PR checks finish, since nothing else restarts a parked PR. Red (ci FAIL): a
 # fix-ci session (16 of 20 parked PRs were red on 2026-11-09). Green (ci PASS): a GitHub PR first gets a headless
 # agent-land with no session (headless_land), then, once that ends without landing it, a lander that lands
-# or closes it (land_brief), since a headless tier-3 run is --pr-only and fix-ci moves its
+# or closes it (brief.rs land_brief), since a headless tier-3 run is --pr-only and fix-ci moves its
 # item back here without merging: 26 sat in review on 2026-11-12, 11 of them green. In conflict with
 # its base (CONFLICTING), whatever its checks read: the lander too, told to merge the base in first,
 # since GitHub runs no pull_request checks on a PR it cannot merge, so it would wait with no owner
@@ -428,7 +417,7 @@ own_parked_pr() {
 headless_land() {
   local slug=$1 it=$2 pr=$3 head=$4 unit="fleet-land-$1" stamp host why fj plan=()
   [[ "$pr" == */*#* ]] && [ -z "$(jq -r '.partial // ""' <<<"$it")" ] || return 1
-  # A forge pr_fj cannot read (its rc past 2) is never read as GitHub (pr_fj_unread): the lander's brief says so.
+  # A forge pr_fj cannot read (its rc past 2) is never read as GitHub (brief.rs): the lander's brief says so.
   fj=$(pr_fj "$it" "$pr") && [ -z "$fj" ] || return 1
   host=$(hostname -s 2>/dev/null) || host=$(hostname)
   stamp=$(jq -r '.headless_land // ""' <<<"$it")
@@ -546,7 +535,7 @@ unpark_pr_waits() {
 # --partial keeps the unmerged ones in pr:, and a landing that ended unmerged leaves its PR in open_pr:).
 # own_parked_pr rewrites the note, so partial_parked (that list, partial_owned) is what holds the item parked.
 # own_parked_pr reads pr: from the item it is given, so it gets a view with pr: set to the open ref; the
-# stored item records that ref as own_pr, which fix_ci_brief and land_brief read. A pending PR waits for its
+# stored item records that ref as own_pr, which the fix-ci and land briefs read. A pending PR waits for its
 # checks, as any parked PR does. An unreadable ref is skipped. Fails (1) when no PR of the list reads OPEN,
 # for settle_partial's park note and row.
 partial_own_open_pr() {
@@ -599,7 +588,7 @@ partial_owned() {
 
 # pr_owner_drop <slug> <item json> [<field>= ...] -- drop what own_parked_pr stamped on an item whose PR merged, and any
 # field given: item_brief reads pr_owner with its tries first, so its next run would be briefed to fix or land a
-# merged PR (land_brief: "in conflict at <head>") instead of its rest. pr_owner: human (a `legal-pr` or `auth-pr`
+# merged PR (the land brief: "in conflict at <head>") instead of its rest. pr_owner: human (a `legal-pr` or `auth-pr`
 # item's) stays. Returns agent-queue set's status, for the caller to log or ignore. settle_partial, before it requeues
 # a parked partial for its final landing, also drops its park (partial_parked= own_pr=).
 pr_owner_drop() {
@@ -622,21 +611,10 @@ partial_waits_on() {
   echo "$refs"
 }
 
-# partial_landed <item json> -> the PRs a partial has merged, space-joined, for what reap and the next brief say of
-# it: each pr: with its merged: commit while the two lists are in step, then those landed_by records (agent-land
-# writes each landing there), a ref matched by repo name and number as agent-queue set's drops_landed does, since
-# agent-land writes a renamed repo's refs under the new owner. partial_left -> partial_waits_on's refs that list leaves
-# out: the part still to land. Never
-# the raw pr:, which also holds the PRs still open: ar-10626's brief and requeue note said
-# kblack0610/.dotfiles-private#583 "merged as a partial" while that Forgejo PR was still open (ar-10646).
-PARTIAL_LANDED_JQ='def rid: ascii_downcase | sub("^[^#]*/"; ""); def partial_landed: [(.pr // "") | split(" ")[] | select(. != "")] as $p | [(.merged // "") | split(" ")[] | select(. != "")] as $m
-    | (if ($p | length) == ($m | length) then $p else [] end) + [(.landed_by // "") | split(" ")[] | sub("^[^=]*="; "") | select(. != "")]
-    | reduce .[] as $x ([]; if (map(rid) | index($x | rid)) then . else . + [$x] end);'
-partial_landed() { jq -r "$PARTIAL_LANDED_JQ"' partial_landed | join(" ")' <<<"$1" 2>/dev/null; }
-partial_left() {
-  jq -r "$PARTIAL_REST_JQ$PARTIAL_LANDED_JQ"' (partial_landed | map(rid)) as $done
-    | partial_rest | map(select((rid | IN($done[])) | not)) | join(" ")' <<<"$1" 2>/dev/null
-}
+# partial_landed <item json> -> the PRs a partial has merged, space-joined; partial_left -> partial_waits_on's refs that list
+# leaves out, the part still to land (fleet src/dispatch/brief.rs).
+partial_landed() { dispatch_store partial-landed <<<"$1"; }
+partial_left() { dispatch_store partial-left <<<"$1"; }
 
 # partial_said <item json> [rest] -> "<landed> merged as a partial" for reap's notes, rows and asks; with rest, the
 # PRs still to land after it.

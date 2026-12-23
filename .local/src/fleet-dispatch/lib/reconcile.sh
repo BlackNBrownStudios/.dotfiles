@@ -603,7 +603,7 @@ inbox_plan_items() { dispatch_store inbox-plan-items --shape "$SHAPE_TAG_ERE" --
 
 # epic_verify_task <profile> <project> <epic id> <title> <evidence dir> -> the task of a verify item
 # (reconcile_epics): what the epic promised, proof of it seen live, and the epic closed on that proof.
-# item_brief gives a `verify` item proof_brief's close (its own story row and the item), never a PR.
+# item_brief gives a `verify` item the proof brief's close (its own story row and the item), never a PR.
 # <evidence dir> is the evidence store reconcile_epics made, where the session keeps a file it cites as proof (ar-9787).
 epic_verify_task() {
   local pf=''

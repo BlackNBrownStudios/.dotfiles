@@ -360,7 +360,7 @@ remote_open() {
 # when the item stays on this machine by design (only this machine's row takes it, host_takers): a red (see below), a cloud-ok or trainee-batch tag, a lease_item (needs:lease, needs:cluster,
 # needs:fleet-ssh or bot-read) when this machine holds the lease it needs or no machine is known to (lease_host; host_takers names
 # only that holder for one), a thread it resumes here, or
-# a stack on an open PR (stacked_on: only a worktree here builds on it, stack_base, so a --host start refuses it).
+# a stack on an open PR (stacked_on: only a worktree here builds on it, stack.rs, so a --host start refuses it).
 # A heavy item and a plan item go too: a worker runs no Unity editor (tests run on the runner pool),
 # and it reads the plan file from its store peer clone, which carries ~/.agent/plans (ar-2891).
 # host_takers and unplaced both read it, so the gap report never drifts from placement. A caller that asks it for one
@@ -407,7 +407,7 @@ slot_full() {
 }
 
 # own_checkout_why <item json> -> the checkout column of this machine's row: why it cannot cut the item's worktree (no
-# checkout at the repo its project maps, or, for an item stacked on one open PR, none of that PR's repo: stack_dir), or
+# checkout at the repo its project maps, or, for an item stacked on one open PR, none of that PR's repo: store stack-dir), or
 # nothing; a project that maps none is start_fresh's to refuse. The disk, not the roster's repos: razer-laptop held the
 # lease with no unity-core clone and each pass started one there, 60 FAILED runs on 2026-12-03 and 12-04 (ar-7614); a
 # validate item stacked on unity-core-harness#49 failed in wt every pass the same way (ar-9037).
@@ -419,7 +419,7 @@ own_checkout_why() {
   on=$(jq -r '.stacked_on // empty' <<<"$1")
   [ -n "$on" ] || return 0
   ref=${on#*=}
-  stack_dir "$ref" "$p" "$dir" >/dev/null || echo "this machine has no checkout of ${ref%#*}, whose open PR #${ref##*#} it is stacked on"
+  dispatch_store stack-dir --cwd "$dir" -- "$ref" "$p" >/dev/null || echo "this machine has no checkout of ${ref%#*}, whose open PR #${ref##*#} it is stacked on"
 }
 
 # own_runs <harness> -- the harness column of this machine's row: host_runs over its own probed kit and harness-ready, as

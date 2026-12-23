@@ -421,7 +421,7 @@ restart_human_item() {
 
 # settle_partial <slug> <session> -- settle_item for an item merged as a partial. A partial merge proves only
 # one repo landed, and with its session gone nobody makes the final landing (ucp-162 sat in review from
-# 2026-11-08): the next start finishes it (pr_line), once. A second run that also ends without it parks in
+# 2026-11-08): the next start finishes it (brief.rs pr_line), once. A second run that also ends without it parks in
 # review instead of looping: with its last PR open, own_parked_pr owns that PR from there (stamped partial_parked),
 # as it does at once for a run that handed off awaiting that PR's checks (awaits_checks),
 # else with its own note (PARTIAL_PARKED) and, after DISPATCH_ORPHAN_HOURS unreleased, one ask (reap_stuck); "second" is read from
@@ -591,7 +591,7 @@ settle_item() {
     # Its host is lost (host_down: the third argument, and the fourth says how, lost_why): the run went with the machine, or its memory, so a running
     # item with its work unfinished goes back to queued/, and the next pass starts it on a node
     # that answers. `salvage:` takes the branch the run's Stop hook last pushed (`branch:`), unless a PR
-    # holds the work (pr_line), and `lost:` names the host and the run's Claude sessions: the new brief
+    # holds the work (brief.rs pr_line), and `lost:` names the host and the run's Claude sessions: the new brief
     # says where the run was (store lost-line), and a session it names that wakes with its host is told to stop
     # (10-git-workflow.sh). An OOM kill adds the host to `oom:`, the hosts place_host never sends the item back to (ar-9741). A review item is parked, not running: own_parked_pr owns its PR; one unread goes on below.
     if [ -n "${3:-}" ] && [ "$st" = running ] && [[ -n $state || -z $pr ]]; then
@@ -648,7 +648,7 @@ settle_item() {
       close_row "$1" ;;
     OPEN)
       set_end
-      # Stopped at the usage limit with its PR open: the next start continues on that PR (pr_line).
+      # Stopped at the usage limit with its PR open: the next start continues on that PR (brief.rs pr_line).
       [ "$why" != limit ] || { requeue_blocked "$1" "$2" "the plan's usage limit, with PR $pr open"; return 0; }
       reap_move "$1" "review" ${end[@]+"${end[@]}"} --if "$st" >/dev/null || return 0
       note_add "$1" "$it" "session $2 ended with PR $pr open${why:+ (end_reason: $why)}"
@@ -943,15 +943,15 @@ settle_landed() {
   return 0
 }
 
-# settle_queued_merged -- a queued item whose own PRs all merged closes as a start would close it (start_merged). Its
+# settle_queued_merged -- a queued item whose own PRs all merged closes as a start would close it (startload.rs). Its
 # PRs are the union of pr: and open_pr:, each owner/repo#N, read REAP_PR_JOBS at a time (fan_out), and all must read
 # MERGED: ar-10195-settings-fixture kept an old merged pr: beside an open open_pr:. A job item, a partial (one PR of a
 # split landed) and one already recording merged: stay where they are. Why: item_sessions lists no queued item, reap_prs
-# reads only review ones and start_merged runs only on a start, so an item requeued onto its PR and then held by a
+# reads only review ones and that check runs only on a start, so an item requeued onto its PR and then held by a
 # start gate never read the merge: ucp-4534 sat behind a start gate for 6 days after unity-core-playground#3821 merged
 # (ar-10522).
 settle_queued_merged() {
-  local items lines line it
+  local items lines line it rc
   local -a arr
   items=$(agent-queue list --json --state queued 2>/dev/null | jq -c 'select((.mode // "") != "job" and (.partial // "") != "yes" and (.merged // "") == "")
     | ([.pr, .open_pr | strings | splits(" +") | select(. != "")] | unique) as $p
@@ -960,9 +960,10 @@ settle_queued_merged() {
   mapfile -t arr <<<"$items"
   lines=$(fan_out "$REAP_PR_JOBS" queued_pr_line -- "${arr[@]}" 2>/dev/null) || :
   [ -n "$lines" ] || return 0
-  # On fd 9: agent-queue and close_row in start_merged may read stdin.
+  # On fd 9: agent-queue and close_row in the store op may read stdin.
   while IFS=$'\t' read -r -u 9 line it; do
-    start_merged "$(jq -r .slug <<<"$it")" "$it" "$line" || :
+    rc=0; settled start-merged --watch-wait "${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S}" -- "$(jq -r .slug <<<"$it")" "$line" <<<"$it" || rc=$?
+    [ "$rc" != 3 ] || REAP_WATCH_BUSY=0   # its close found a lock busy: the reap's next close waits for none
   done 9<<<"$lines"
   return 0
 }
