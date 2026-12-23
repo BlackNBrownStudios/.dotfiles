@@ -97,18 +97,20 @@ fi
 # fail-before step runs bats through --run, and rust_gate.bats expects the default pool of 1).
 # Set before the in-place branch below, which passes nothing through. A caller's own value stays,
 # if it is a positive integer without a leading zero (the shell reads 08 as octal).
-# The crate gate gates as many crates at once as the run has CPUs, never more than it picked
-# (its CRATES= argument; none means every crate), and gives each cargo its share of the CPUs, so
-# one picked crate on a 4-CPU pod builds with 4 rustc. The CI rust job runs on a set that books
+# The crate gate gates as many build units at once as the run has CPUs, never more than its picked
+# crates make (its CRATES= argument; none means every crate; tests/rust.sh --units: the .local/src
+# workspace is one, timebox another), and gives each cargo its share of the CPUs, so one unit on a
+# 4-CPU pod builds with 4 rustc. The CI rust job runs on a set that books
 # 4 cores (tests.yml, LINUX_RUNNER_RUST), so cpus.sh reads 4 there (ar-9048, after ar-8963's
 # floor of 4 crates on a pod that booked 1).
 if [ -n "${CI:-}" ] && { [ "${1:-}" = "--run" ] || [ "${1:-}" = "test-rust" ]; }; then
   cpus="$("$HERE/cpus.sh")"
   if [ "$1" = "test-rust" ]; then
-    picked=0
+    c=()
     for a in "$@"; do
-      case $a in CRATES=*) read -ra c <<<"${a#CRATES=}"; picked=${#c[@]} ;; esac
+      case $a in CRATES=*) read -ra c <<<"${a#CRATES=}" ;; esac
     done
+    picked=$("$HERE/rust.sh" --units ${c[@]+"${c[@]}"} | grep -c .) || picked=0
     [[ "${RUST_JOBS:-}" =~ ^[1-9][0-9]*$ ]] || RUST_JOBS=$((picked > 0 && picked < cpus ? picked : cpus))
     [[ "${CARGO_BUILD_JOBS:-}" =~ ^[1-9][0-9]*$ ]] || CARGO_BUILD_JOBS=$(((cpus + RUST_JOBS - 1) / RUST_JOBS))
     export RUST_JOBS

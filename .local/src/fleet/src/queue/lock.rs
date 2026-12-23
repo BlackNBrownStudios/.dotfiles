@@ -238,8 +238,14 @@ mod tests {
             .map(|k| v.get(k).unwrap().text())
             .collect();
         assert_eq!(got, ["shared", "lock", "1"]);
+        // Not an empty list: a child another test thread forked holds these fds until it execs.
+        let skipped = [t.cmd_pid, t.caller_pid].map(|p| p.to_string());
         assert!(
-            v.get("procs").unwrap().items().is_empty(),
+            v.get("procs")
+                .unwrap()
+                .items()
+                .iter()
+                .all(|p| !skipped.contains(&p.get("pid").unwrap().text())),
             "this test process is the taker: {log}"
         );
     }

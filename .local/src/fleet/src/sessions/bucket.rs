@@ -837,6 +837,16 @@ mod tests {
     }
 
     #[test]
+    fn a_wait_on_its_own_background_agent_is_no_needs() {
+        // ar-11109: Claude writes busy (2.1.355, probed 2026-12-21) or idle for this wait, never waiting.
+        let r = rule();
+        let busy = f("busy 0 0 0 0 1 0 0");
+        assert_eq!(session_bucket(&busy, &r), "WORKING busy");
+        let idle = busy.with(1, "idle").with(5, "20").with(17, "agent");
+        assert_eq!(session_bucket(&idle, &r), "WORKING subagent running");
+    }
+
+    #[test]
     fn an_ask_reads_needs_and_says_when_the_session_carries_on() {
         let r = rule();
         assert_eq!(
