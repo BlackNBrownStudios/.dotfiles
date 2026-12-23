@@ -143,15 +143,13 @@ impl Env {
 
     /// The config files and stores the verbs read, each from its variable else its default.
     fn files(h: &dyn Fn(&str) -> String) -> Env {
-        let pubr = or("DOTFILES", || h(".dotfiles"));
-        let privr = or("DOTFILES_PRIVATE", || h(".dotfiles-private"));
         let path = |k: &str, rel: &str| PathBuf::from(or(k, || h(rel)));
         Env {
             harvest_cfg: path(
                 "BENCH_CANARY_HARVEST",
                 ".config/fleet-bench/canary-harvest.json",
             ),
-            config_repos: or("BENCH_CANARY_CONFIG_REPOS", || format!("{pubr}:{privr}")),
+            config_repos: crate::bench::native::conf::get("BENCH_CANARY_CONFIG_REPOS"),
             ablation: path(
                 "BENCH_CANARY_ABLATION",
                 ".config/fleet-bench/canary-ablation",

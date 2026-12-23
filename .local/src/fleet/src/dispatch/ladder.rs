@@ -14,6 +14,7 @@ use super::sys::{self, TOOL};
 use crate::call::{emit, need, say, Call};
 use crate::clock;
 use crate::json::{self, Value};
+use crate::text::find;
 use std::path::{Path, PathBuf};
 
 /// canary_idle: the stamp `<ISO week> <epoch>` the last top-up that queued nothing wrote is this
@@ -181,10 +182,6 @@ fn run_id(line: &[u8]) -> Option<&[u8]> {
         from = i + 1;
     }
     None
-}
-
-fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    hay.windows(needle.len()).position(|w| w == needle)
 }
 
 /// cmd_run_log: the lines of an opencode log that the runs claiming `ids` wrote. A run claims an id

@@ -136,8 +136,8 @@ fi
 
 # ledger: a launch outside agentctl-run needs its row in the private PIPELINES.md, which public CI
 # cannot read (the private repo's ledger.yml holds it only after the merge). A launch and its row
-# land as two PRs: point DOTFILES_PRIVATE at the private worktree that carries the row. The scan runs
-# no fleet build, so a reused worktree's stale one cannot refuse the push (ar-10760). A work machine
+# land as two PRs: point DOTFILES_PRIVATE at the private worktree that carries the row. The scan is
+# the deployed fleet-bench's (PATH), never this worktree's build, which may be stale or missing (ar-10760). A work machine
 # skips it; the private ledger.yml checks it on merge.
 # shellcheck source=../.local/lib/machine-role.sh
 . .local/lib/machine-role.sh
@@ -146,7 +146,7 @@ if ! is_work_machine && [ -r "$priv/.config/agentctl/PIPELINES.md" ] \
   && grep -qE '^(\.local|\.config|\.claude/skills)/' <<<"$changed"; then
   step "ledger (launch table: $priv)" env LEDGER_PIPELINES="$priv/.config/agentctl/PIPELINES.md" \
     LEDGER_SRC="$ROOT/.local:$ROOT/.config:$ROOT/.claude/skills:$priv/.local:$priv/.config:$priv/.claude/skills" \
-    .local/src/fleet-bench/fleet-bench ledger --unlisted
+    fleet-bench ledger --unlisted
 fi
 
 if [ "$rc" -ne 0 ]; then
