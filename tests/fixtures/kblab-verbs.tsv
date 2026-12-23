@@ -96,6 +96,7 @@ item set	tool
 item show	tool
 item start	row
 land merge	tool
+land unjam	tool
 lease log	tool
 lease renew	row
 lease show	tool
