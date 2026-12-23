@@ -303,6 +303,23 @@ aged() {
   assert_equal "$(windows)" 1
 }
 
+@test "a pass whose status cannot be read holds its handed lines only under the working limit; past it they are owed and page" {
+  doc "[$(row a STALLED false false)]"
+  "$SH" run
+  mkdir -p "$HOME/.claude-x"; ln -s sessions "$HOME/.claude-x/sessions"
+  aged 1000 .handed
+  aged 29
+  run "$SH" check
+  assert_output --partial 'nudge STALLED: a'
+  refute_output --partial 'unhandled:'
+  run grep -c unhandled "$HOME/pages"
+  refute_output 1
+  aged 31
+  run "$SH" check
+  assert_output --partial 'unhandled: nudge STALLED: a'
+  assert_equal "$(grep -c unhandled "$HOME/pages")" 1
+}
+
 @test "check prints the skill and section under each due line; the prompt gives the path to read" {
   doc "[$(row a STALLED false false)]"
   STUB_HOLDS=$'unity\t2026\tme\twhy' run "$SH" check

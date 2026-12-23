@@ -114,8 +114,8 @@ impl Reader {
     }
 
     /// The pass session's claude status (idle, busy, shell, waiting), `gone` when no live claude
-    /// holds it, `unknown` when the registry cannot be read (readers take it for a pass still working, but
-    /// `replace_pass` leaves its live pane alone), empty when its registry file reads as no object.
+    /// holds it, `unknown` when the registry cannot be read (readers take it for a pass still working
+    /// until PASS_MAX_MIN, and `replace_pass` leaves its live pane alone), empty when its registry file reads as no object.
     pub fn status(&self, id: &str) -> String {
         match self.entry(id) {
             Err(_) => "unknown".into(),

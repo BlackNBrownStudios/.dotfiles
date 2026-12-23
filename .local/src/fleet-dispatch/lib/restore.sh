@@ -55,13 +55,12 @@ tree_note() {
 # (restore_pace reads it). Consumed only when every reopen worked and none is owed, so a rerun finishes, and only as
 # read at the start, under record's lock: a death world_lost adds to it meanwhile stays owed. Each reopened pane is
 # tagged @fleet_restored with the record's time, when its server was last seen alive, so fleet-sessions runs its close
-# timer on from the quiet it had then.
+# timer on from the quiet it had then. rc 1 when a reopen failed, 2 when the walk could not be finished because the
+# running sessions or the spin-down store do not read: that record is not in RESTORE_WALKED, so it stays owed
+# (unwalked_lost) and the minute record walks it again.
 restore_world() {
-  local f=$1 dry=$2 srv sess win cwd id mode project item it prompt said gone failed=0 opened=0 owed=0 walked alive spin
+  local f=$1 dry=$2 srv sess win cwd id mode project item it prompt said gone failed=0 opened=0 owed=0 walked alive spin rc unread=''
   spin=$(store_dir spin-down) || return 2   # wound_down's, once a pass
-  # claude_pid_live reads a failed read as live, so the walk would skip every pane and consume the record.
-  live_ids >/dev/null || { say "restore: the running sessions cannot be read, so nothing is reopened and $f is kept; rerun fleet-dispatch restore once they read"; return 1; }
-  RESTORE_WALKED+=("$f")   # only now, so a record not read stays owed (unwalked_lost) and the minute record walks it again
   walked=$(sha256sum < "$f")
   srv=$(jq -r .server "$f")
   alive=$(date -d "$(jq -r '.at // empty' "$f")" +%s 2>/dev/null) || alive=
@@ -69,7 +68,14 @@ restore_world() {
   while IFS=$'\037' read -r sess win cwd id; do
     if [ -z "$id" ]; then echo "$srv:$sess:$win: no conversation, not reopened ($cwd)"; continue; fi
     if wound_down "$id" "$spin"; then echo "$srv:$sess:$win: wound down on purpose, skipped"; continue; fi
-    if claude_pid_live "$id"; then echo "$srv:$sess:$win: already running, skipped"; continue; fi
+    # Not claude_pid_live, which reads a failed read as live: the pane would be skipped and the record consumed.
+    rc=0; "$HERE/agent-core" live alive "$id" || rc=$?
+    case $rc in
+      0) echo "$srv:$sess:$win: already running, skipped"; continue ;;
+      1) ;;
+      *) say "restore: the running sessions cannot be read (agent-core live alive: rc $rc), so $srv:$sess:$win and the panes after it are not reopened and $f is kept"
+         unread=1; break ;;
+    esac
     gone=''; [ -d "$cwd" ] || gone=1
     item=$(agent-queue mine --sid "$id" --newest 2>/dev/null) || item=''
     it=''; [ -z "$item" ] || it=$(agent-queue show "$item" --json 2>/dev/null) || it=''
@@ -100,6 +106,8 @@ restore_world() {
       failed=$((failed + 1))
     fi
   done < <(jq -r '.panes[] | [.session, .window, .cwd, .claude] | join("\u001f")' "$f")
+  if [ -n "$unread" ]; then echo "$srv: reopened $opened, failed $failed, stopped early"; return 2; fi
+  RESTORE_WALKED+=("$f")
   [ "$dry" = 1 ] && return 0
   echo "$srv: reopened $opened, failed $failed"
   [ "$owed" = 0 ] || { echo "$srv: $owed wait for a wake batch"; return $((failed > 0)); }
@@ -179,24 +187,32 @@ restore_walking() {
 # restore_here <dry run 0|1> [<server>] -- walk this machine's lost records (that server's alone when
 # named), then pace what they still owe (restore_pace). The caller holds the restore lock.
 restore_here() {
-  local dry=$1 server=${2:-} f rc=0 left
+  local dry=$1 server=${2:-} f rc failed='' unread=''
   RESTORE_OWED=() RESTORE_WALKED=()
   compgen -G "$PANES/${server:-*}.lost.json" >/dev/null || echo "restore: no lost server on record"
   for f in "$PANES"/${server:-*}.lost.json; do
     [ -r "$f" ] || continue
-    restore_world "$f" "$dry" || rc=1
+    rc=0; restore_world "$f" "$dry" || rc=$?
+    case $rc in 0) ;; 2) unread=1 ;; *) failed=1 ;; esac
   done
   [ "$dry" = 1 ] || restore_pace "$server"
-  # A walk in fleet-restore.service (the boot hand-over or a batch) has nobody reading its output, so a
-  # failed reopen pages once. A failed start is not retried each minute: it would fail again. A walk that
-  # could not read the running sessions is, so the page is keyed by the lost records it is about.
-  if [ "$dry" = 0 ] && [ "$rc" = 1 ] && [ -n "${FLEET_RESTORE_PAGE:-}" ]; then
-    left=$(jq -s '[.[].panes[]? | select(.claude != "")] | length' "$PANES"/*.lost.json 2>/dev/null) || left='?'
-    agent-notify -p normal -t "restore: a reopen failed on $(hostname -s)" -d "restore:$(hostname -s):$(cat "$PANES"/*.lost.json 2>/dev/null | sha256sum | cut -c1-12)" \
-      "${left:-?} conversation(s) are still on lost pane records. Reopen them: fleet-dispatch restore (journalctl --user -u fleet-restore says why)" ||
-      say "restore: could not page the failed reopen"
+  # A walk in fleet-restore.service (the boot hand-over or a batch) has nobody reading its output, so it
+  # pages. A failed start is not retried each minute: it would fail again. A walk that could not be
+  # finished is, and pages as what it is, under its own key, so it never mutes a failed reopen.
+  if [ "$dry" = 0 ] && [ -n "${FLEET_RESTORE_PAGE:-}" ]; then
+    [ -z "$failed" ] || restore_page failed "a reopen failed" "Reopen them: fleet-dispatch restore"
+    [ -z "$unread" ] || restore_page unread "the walk could not finish" "The running sessions or the spin-down store do not read; it is retried each minute until they do"
   fi
-  return "$rc"
+  [ -z "$failed$unread" ]
+}
+
+# restore_page <kind> <what> <next step> -- page once per kind while the lost records stay the same.
+restore_page() {
+  local host left; host=$(hostname -s)
+  left=$(jq -s '[.[].panes[]? | select(.claude != "")] | length' "$PANES"/*.lost.json 2>/dev/null) || left='?'
+  agent-notify -p normal -t "restore: $2 on $host" -d "restore-$1:$host:$(cat "$PANES"/*.lost.json 2>/dev/null | sha256sum | cut -c1-12)" \
+    "${left:-?} conversation(s) are still on lost pane records. $3 (journalctl --user -u fleet-restore says why)" ||
+    say "restore: could not page: $2"
 }
 
 # restore_pace [<server>] -- after a walk: while a conversation waits for a wake batch, the load hold

@@ -138,20 +138,43 @@ paced_restore() {
   mkdir -p "$HOME/.claude-x"; ln -s sessions "$HOME/.claude-x/sessions"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" restore
   assert_failure
-  assert_output --partial 'the running sessions cannot be read, so nothing is reopened'
+  assert_output --partial 'the running sessions cannot be read'
+  refute_output --partial 'already running'
   assert_not_called '--resume conv-1'
   [ -f "$FLEET_DISPATCH_DIR/panes/hub.lost.json" ] || fail "the record was consumed"
   [ -e "$FLEET_DISPATCH_DIR/panes/.restore-owed" ] || fail "a record it could not walk lost its retry"
   # The unit's walk is retried each minute, so its page carries one key while the records are the same.
   FLEET_RESTORE_PAGE=1 run "$REPO_ROOT/.local/bin/fleet-dispatch" restore
   FLEET_RESTORE_PAGE=1 run "$REPO_ROOT/.local/bin/fleet-dispatch" restore
-  assert_equal "$(grep -o -- '-d restore:[^ ]*' "$NOTES_FIXTURE/calls.log" | uniq -c | awk '{print $1}')" 2
+  assert_equal "$(grep -o -- '-d restore-unread:[^ ]*' "$NOTES_FIXTURE/calls.log" | uniq -c | awk '{print $1}')" 2
+  # No reopen was tried, so none is said to have failed, and the key a failed reopen pages under is unspent.
+  assert_not_called 'a reopen failed'
+  assert_not_called 'restore-failed:'
   # Negative control: once the registry reads, the same record reopens and nothing is owed.
   rm "$HOME/.claude-x/sessions"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" restore
   assert_success
   assert_called '--resume conv-1'
   [ ! -e "$FLEET_DISPATCH_DIR/panes/.restore-owed" ] || fail "the owed marker outlived the restore"
+}
+
+@test "a restore whose running sessions stop reading mid-walk keeps the record and its retry, and calls no pane running" {
+  restore_setup
+  lost_pane one "$SANDBOX/repos/game" conv-1
+  lost_pane two "$SANDBOX/repos/game" conv-2
+  f="$FLEET_DISPATCH_DIR/panes/hub.lost.json"
+  jq '.at = "2026-11-20T14:36:00-08:00"' "$f" > "$f.new" && mv "$f.new" "$f"
+  echo %42 > "$NOTES_FIXTURE/tmux.new_pane"
+  # The registry breaks once the first pane is back (its tag is the last call of its reopen).
+  tmux_script 'case " $* " in *" @fleet_restored "*) mkdir -p "$HOME/.claude-x"; ln -s sessions "$HOME/.claude-x/sessions" ;; esac; STUB_FALLTHROUGH=1'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" restore
+  assert_failure
+  assert_called '--resume conv-1'
+  assert_not_called '--resume conv-2'
+  refute_output --partial 'already running'
+  assert_output --partial 'hub: reopened 1, failed 0, stopped early'
+  [ -f "$f" ] || fail "the record was consumed with conv-2 not reopened"
+  [ -e "$FLEET_DISPATCH_DIR/panes/.restore-owed" ] || fail "the pane it did not reach lost its retry"
 }
 
 @test "restore reopens each conversation in its last mode and skips what must not come back" {
@@ -372,6 +395,7 @@ paced_restore() {
   assert_failure
   assert_called 'agent-notify -p normal -t restore: a reopen failed on'
   assert_called '1 conversation(s) are still on lost pane records'
+  assert_called '-d restore-failed:'
 }
 
 @test "a walk keeps the owed marker for a lost record it never read, and clears it once every record was walked (ar-3601)" {

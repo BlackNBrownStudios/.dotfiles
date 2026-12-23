@@ -95,16 +95,21 @@ fn filter_rows(p: &Path, keep: impl Fn(&str) -> bool) {
 }
 
 /// Whether the pass running now is still at it: `.pass` names one and its claude is neither idle
-/// nor gone (a status it cannot read counts as working).
+/// nor gone. While the session registry cannot be read (`unknown`) it counts as working only under
+/// PASS_MAX_MIN, as in a run: past that, the lines it was handed are owed and page.
 pub fn last_working(ctx: &Ctx) -> bool {
-    let id = stats::read_pass(&ctx.ledger).id;
-    if id.is_empty() {
+    let pass = stats::read_pass(&ctx.ledger);
+    if pass.id.is_empty() {
         return false;
     }
     let st = crate::front::local()
-        .map(|l| stats::Reader::new(l, ctx.ledger.clone()).status(&id))
+        .map(|l| stats::Reader::new(l, ctx.ledger.clone()).status(&pass.id))
         .unwrap_or_default();
-    st != "idle" && st != "gone"
+    match st.as_str() {
+        "idle" | "gone" => false,
+        "unknown" => (sys::now() - pass.start.parse().unwrap_or(0)) / 60 < ctx.pass_max_min,
+        _ => true,
+    }
 }
 
 /// Minutes a handed urgent line may go unanswered before it pages.
