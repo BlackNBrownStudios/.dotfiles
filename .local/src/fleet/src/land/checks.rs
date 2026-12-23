@@ -1,5 +1,5 @@
 //! agent-land's gh calls and check reads, as `agent-land store` ops: the gh wrappers and
-//! check reads the bash once held, which its callers (the entry, checks.sh, gates.sh, outage.rs) call
+//! check reads the bash once held, which its callers (the entry, checks.sh, the gates, outage.rs) call
 //! through `land_store` and `gh_read`. GitHub only: Forgejo has no run list or check watch a script reads
 //! here (its checks are `pr-head-checks`, op of `pr`).
 //!

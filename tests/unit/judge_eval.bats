@@ -133,7 +133,7 @@ ask_fixture() {
   ask old_fn judge=human judge_type= judge_rule= answer=yes
   # a hard-stop rule names the cause even with no type: a gate the judge saw
   ask gate_c1 judge=human judge_type= judge_rule=gate answer=yes
-  ask live_fn judge=human judge_type=ci_capacity_ops answer=yes
+  ask live_fn judge=human judge_type=engineering_design answer=yes
   ask live_tn judge=human judge_type=agent_policy answer=no
   run "$JUDGE_EVAL" ask-judge --json
   assert_success

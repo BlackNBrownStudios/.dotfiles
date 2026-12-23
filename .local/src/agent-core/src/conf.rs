@@ -52,8 +52,29 @@ pub fn shell_quote(s: &str) -> String {
     out
 }
 
-/// A conf's (or a role's) `KEY=value` lines as agentctl sources them, in file order. Quotes are
-/// stripped and `$HOME` expanded; nothing fancier is. A comment or a line whose left side is not
+/// `v` less the comment a shell drops from it: from a `#` that follows a blank, outside quotes. A
+/// character after a backslash is plain text, except in single quotes, where the backslash is.
+fn uncomment(v: &str) -> &str {
+    let (mut quote, mut prev) = (None, 'x');
+    let mut chars = v.char_indices();
+    while let Some((i, c)) = chars.next() {
+        match quote {
+            q if c == '\\' && q != Some('\'') => {
+                chars.next();
+            }
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None if c == '"' || c == '\'' => quote = Some(c),
+            None if c == '#' && prev.is_whitespace() => return &v[..i],
+            None => {}
+        }
+        prev = c;
+    }
+    v
+}
+
+/// A conf's (or a role's) `KEY=value` lines as agentctl sources them, in file order. Quotes and a
+/// trailing comment are stripped and `$HOME` expanded; nothing fancier is. A comment or a line whose left side is not
 /// a shell name is skipped.
 pub fn assignments(text: &str, home: &str) -> Vec<(String, String)> {
     let mut out = vec![];
@@ -68,7 +89,9 @@ pub fn assignments(text: &str, home: &str) -> Vec<(String, String)> {
         }
         out.push((
             k.to_string(),
-            unquote(v).replace("${HOME}", home).replace("$HOME", home),
+            unquote(uncomment(v))
+                .replace("${HOME}", home)
+                .replace("$HOME", home),
         ));
     }
     out
@@ -107,6 +130,24 @@ mod tests {
         assert_eq!(kv["A"], "/h/z");
         assert_eq!(kv["B"], "y");
         assert_eq!(assignments(t, "/h").len(), 3);
+    }
+
+    #[test]
+    fn a_trailing_comment_is_no_part_of_the_value() {
+        let t = "A=24  # one day\nB=\"x=1 # y\" # note\nC=o/r#1\nD= # none\nE='it # s'\nF=\"5\\\" disk #2\" # c\nG='a\\' # c\n";
+        let got: Vec<String> = assignments(t, "/h").into_iter().map(|(_, v)| v).collect();
+        assert_eq!(
+            got,
+            [
+                "24",
+                "x=1 # y",
+                "o/r#1",
+                "",
+                "it # s",
+                "5\\\" disk #2",
+                "a\\"
+            ]
+        );
     }
 
     #[test]

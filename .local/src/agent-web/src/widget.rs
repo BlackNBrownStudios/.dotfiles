@@ -169,8 +169,9 @@ pub(crate) fn key_refused(s: &Shared, headers: &HeaderMap, t: Option<&str>) -> O
 const WAIT: std::time::Duration = std::time::Duration::from_secs(5); // mechanism: a widget answers in about this
 
 /// The cards `names` lists, in its order (None: every card, in `cards::ORDER`), the names no card
-/// has, and when they were read. Past `WAIT` they are the last full read, or reading cards before
-/// one has landed, as of when that read was; the read goes on and keeps its answer for the next.
+/// has, and when they were read. Past `WAIT` they are the last full read, or before one has landed
+/// what Home alone draws (`cards::last`), as of when that was; the read goes on and keeps its
+/// answer for the next.
 async fn read<'a>(s: &Shared, names: Option<&[&'a str]>) -> (Vec<Card>, Vec<&'a str>, i64) {
     let s = s.clone();
     // The read outlives a request that gave up, and keeps its answer for the next (`cards::read`).

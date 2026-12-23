@@ -145,10 +145,10 @@ seed_anchor() {
 @test "regen-anchor: preserves the hand-curated sections byte-for-byte" {
   seed_anchor
   local before
-  before=$(awk '/^## Key URLs/,/^<!-- AUTO:START/' "$ANCHOR" | head -n -1)
+  before=$(awk '/^## Key URLs/,/^<!-- AUTO:START/' "$ANCHOR" | sed '$d')
   bash "$REGEN" proj >/dev/null
   local after
-  after=$(awk '/^## Key URLs/,/^<!-- AUTO:START/' "$ANCHOR" | head -n -1)
+  after=$(awk '/^## Key URLs/,/^<!-- AUTO:START/' "$ANCHOR" | sed '$d')
   assert_equal "$after" "$before"
 }
 

@@ -64,6 +64,15 @@ fn the_first_queue_rereads_the_releases_and_runs_that_join_it() {
 }
 
 #[test]
+fn the_first_queue_rereads_the_releases_a_hub_opened_on_the_overview_read_without_it() {
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let mut a = with_tx(Tab::Overview, tx);
+    a.releases_read.busy = true;
+    a.handle(Msg::Queue(Box::new(long_queue(1))));
+    assert!(a.releases_read.again, "Releases would open on '-' ROWS");
+}
+
+#[test]
 fn a_sprint_named_at_launch_opens_once_the_cards_the_feed_and_the_queue_are_read() {
     let (tx, _rx) = std::sync::mpsc::channel();
     let mut a = with_tx(Tab::Projects, tx);

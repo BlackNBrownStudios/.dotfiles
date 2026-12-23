@@ -45,7 +45,8 @@ impl App {
     pub(super) fn read_queue_joins(&mut self) {
         self.open_wanted();
         self.want_proj_page();
-        if self.tab == Tab::Releases {
+        // The Overview's cards read the releases too, and the Releases tab opens on that read.
+        if self.tab == Tab::Releases || self.tab.cards() {
             self.read_releases();
         }
         if reads_runs(self.tab) {

@@ -334,14 +334,14 @@ const needsHead = (t) => secHead("needs", "Needs you", tblCount(t)) +
 
 // Since last night: the briefing's areas that are not ok, each linking to the tab that owns
 // its fact, a bad one with Queue a fix; the ok ones are one line (dashboards rule 4). An area's line
-// and details are display::Shown notes, each cut at the cap, a detail clamped to two lines.
+// and details are display::Shown notes, each cut at the cap and a feed row (app.css .pr), whole on hover.
 function nightRow(r) {
-  const f = hst.fix[r.name];
+  const f = hst.fix[r.name], said = (s) => `<span class="pt" title="${esc(shownFull(s))}">${esc(s.text)}</span>`;
   const act = !r.fix ? "" : !f && r.fix.queued ? `<span class="muted">queued ${esc(r.fix.queued)}</span>`
     : f ? `<span class="${f.ok ? "muted" : "warn"}">${esc(f.text)}</span>`
     : `<button class="btn sm" data-fix="${esc(r.name)}"${pendingAttrs(`fix:${r.name}`)}>Queue a fix</button>`;
-  const det = r.details.map((d) => `<div class="cline muted">${clamp2(esc(d.text), shownFull(d))}</div>`).join("");
-  return `<div class="cline"><a href="${esc(r.link)}">${esc(r.name)}</a> ${cchip(r.level, r.level)} <span title="${esc(shownFull(r.line))}">${esc(r.line.text)}</span> ${act}</div>${det}`;
+  const det = r.details.map((d) => `<div class="pr">${said(d)}</div>`).join("");
+  return `<div class="pr"><a href="${esc(r.link)}">${esc(r.name)}</a> ${cchip(r.level, r.level)} ${said(r.line)} ${act}</div>${det}`;
 }
 
 // A bad area or a read error hues the title; the window's start is the last line.

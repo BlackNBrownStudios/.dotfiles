@@ -750,7 +750,7 @@ fn head(c: &Card, p: Palette, w: usize) -> Line<'static> {
 /// The window's bar and the open version's numbers, wrapped under the bar when they do not fit
 /// beside it. With no window there is no bar, only the words, which say `no window`.
 fn bar_lines(c: &Card, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let numbers = projects::summary(c);
+    let numbers = projects::summary(c).join(", ");
     let Some(share) = projects::window_share(c) else {
         return wrapped("  ", &numbers, Default::default(), p, w);
     };
@@ -1091,6 +1091,13 @@ const DHEADER: [&str; 10] = [
     "PROJECT", "EPIC", "SYS", "STEP", "BRIEF", "PLAN", "DONE", "PRS", "ETA", "TRACK",
 ];
 
+/// The coverage line: the count, the projects with no feature epic when some lack one, the legend.
+fn coverage_words(d: &Deliverables) -> String {
+    let none = d.no_epic_says.as_ref();
+    let none = none.map_or(String::new(), |l| format!("; {}", l.full()));
+    format!("{}{none}; {}", d.coverage_says, d.legend)
+}
+
 /// The Deliverables section: its head, the chips, the table, the coverage line, a blank line;
 /// and the line the selected row is on when `d` has the keys. A failed read says so, never an
 /// empty table.
@@ -1159,10 +1166,7 @@ fn deliverables(
                 let (before, after) = (top, shown.len() - top - seen.len());
                 out.extend(rows_beyond(before, after, p));
             }
-            out.push(clip_line(
-                Line::styled(format!("{}; {}", d.coverage_says, d.legend), p.dim()),
-                w,
-            ));
+            out.push(clip_line(Line::styled(coverage_words(d), p.dim()), w));
         }
     }
     out.push(Line::raw(""));

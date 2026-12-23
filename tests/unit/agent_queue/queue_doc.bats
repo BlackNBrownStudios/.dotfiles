@@ -30,7 +30,7 @@ section() {
 
 # default_of <file> <var>: N from `VAR="${ENV:-N}"` or `: "${VAR:=N}"`.
 default_of() {
-  sed -nE "s/^$2=\"\\\$\{[A-Z_]+:-([0-9]+)\}\".*/\1/p; s/^: \"\\\$\{$2:=([0-9]+)\}\".*/\1/p" "$1" | head -n 1
+  sed -nE "s/^$2=\"\\\$\{[A-Z_]+:-([0-9]+)\}\".*/\1/p; s/^: \"\\\$\{$2:=([0-9]+)\}\".*/\1/p" "$1" | awk 'NR<=1'
 }
 
 # The States table's first column, as bare names (`done/<date>/` is done).
@@ -56,11 +56,12 @@ doc_states() {
   [ "$(grep -oE 'exit [0-9]+, `why: board-only`' <<<"$body" | grep -oE '[0-9]+')" = "$(sed -nE 's/^pub const EX_HELD: i32 = ([0-9]+);.*/\1/p' "$AQ_ADMIT")" ]
 }
 
-# native_lease_verbs -- each native fleet-dispatch verb whose module runs `fleet-lease held`.
+# native_lease_verbs -- each native fleet-dispatch verb whose module runs `fleet-lease held`, itself or by the shared
+# guard (dispatch/adopt.rs `ready`, called with the verb's name).
 native_lease_verbs() {
   local v m
   sed -nE 's/^ *\("([a-z-]+)", crate::dispatch::([a-z_]+)::verb\),?$/\1 \2/p' "$PUB/.local/src/fleet/src/dispatch/verbs.rs" |
-    while read -r v m; do if grep -qF '&["fleet-lease", "held"]' "$PUB/.local/src/fleet/src/dispatch/$m.rs"; then echo "$v"; fi; done
+    while read -r v m; do if grep -qF -e '&["fleet-lease", "held"]' -e "ready(\"$v\")" "$PUB/.local/src/fleet/src/dispatch/$m.rs"; then echo "$v"; fi; done
 }
 
 @test "Fleet lease: the fleet-dispatch verbs it names are the ones lease_guard or a native verb covers" {
@@ -132,7 +133,7 @@ intake_files() {
   found=$({ perl "$PUB/tests/helpers/intake_callers.pl" "$PUB"; perl "$PUB/tests/helpers/intake_callers.pl" "$PRIV"; } | sort -u)
   [ -n "$found" ]
   for f in $found; do
-    intake_files | grep -qxF "$f" || { echo "not in QUEUE.md Doors: $f (add its row: entry, writer, from or origin, owner, checked by)"; return 1; }
+    grep -qxF "$f" <<<"$(intake_files)" || { echo "not in QUEUE.md Doors: $f (add its row: entry, writer, from or origin, owner, checked by)"; return 1; }
   done
 }
 
@@ -213,12 +214,12 @@ triage_named() {
 alert_named() {
   local body ref file head w
   body=$(subsection 'Alert ownership' "$1")
-  ref=$(grep -oE '`[A-Z]+\.md` "[^"]+"' <<<"$body" | head -n 1)
+  ref=$(grep -oE '`[A-Z]+\.md` "[^"]+"' <<<"$body" | awk 'NR<=1')
   [ -n "$ref" ] || { echo "Alert ownership names no runbook heading"; return 1; }
   file=$(sed -E 's/^`([^`]+)`.*/\1/' <<<"$ref"); head=$(sed -E 's/^[^"]*"([^"]+)"$/\1/' <<<"$ref")
-  awk -v h="## $head" '$0 == h {f=1; next} f && /^## / {exit} f' "$2/.config/agentctl/$file" | grep -q '| Reaches an agent |' ||
+  grep -q '| Reaches an agent |' <<<"$(awk -v h="## $head" '$0 == h {f=1; next} f && /^## / {exit} f' "$2/.config/agentctl/$file")" ||
     { echo "$file has no \"$head\" section with a Reaches an agent column"; return 1; }
-  w=$(grep -oE 'the `[a-z0-9-]+` watch' <<<"$body" | head -n 1 | sed -E 's/^the `([^`]+)`.*/\1/')
+  w=$(grep -oE 'the `[a-z0-9-]+` watch' <<<"$body" | awk 'NR<=1' | sed -E 's/^the `([^`]+)`.*/\1/')
   [ -n "$w" ] || { echo "Alert ownership names no watch"; return 1; }
   grep -qF "): $w " "$2/.config/agentctl/triage-routes" || { echo "triage-routes has no line for the $w watch"; return 1; }
 }
@@ -233,7 +234,7 @@ alert_named() {
 @test "Red triage: the routes file is tracked and the fleet crate's TRIAGE_ROUTES default, --coverage is a triage flag, routes_unresolved a KPI" {
   run triage_named "$DOC" "$PRIV"
   assert_success
-  grep -qF '("TRIAGE_ROUTES", "$HOME/.config/agentctl/triage-routes")' "$PUB/.local/src/fleet/src/bench/routes.rs" || { echo "routes::SETTINGS (fleet-bench, fleet-dispatch and hub-core read it) no longer defaults TRIAGE_ROUTES to the file Red triage names"; return 1; }
+  grep -qF '("TRIAGE_ROUTES", "$HOME/.config/agentctl/triage-routes")' "$PUB/.local/src/fleet/src/triage_files.rs" || { echo "triage_files::SETTINGS (fleet-bench, fleet-dispatch and hub-core read it) no longer defaults TRIAGE_ROUTES to the file Red triage names"; return 1; }
   grep -qE '^ +--coverage\)' "$PUB/.local/src/fleet-triage/lib/triage.sh" || { echo "fleet-triage triage has no --coverage"; return 1; }
   grep -qF -- '--routes <(triage_coverage --count)' "$PUB/.local/src/fleet-bench/lib/chain.sh" && grep -qF '"routes_unresolved={}' "$PUB/.local/src/fleet/src/bench/cli.rs" || { echo "fleet-bench no longer reports routes_unresolved"; return 1; }
 }
