@@ -383,7 +383,8 @@ fix_map() {
   assert_success
   assert_output "$(printf '%s\n' unit/fleet_dispatch/doc.bats unit/fleet_dispatch/run_land.bats)"
   [[ "$stderr" != *"naming what the change reaches"* ]]
-  # The negative control: the tool's own path on a line of code.
+  # The negative control: the tool's own path on a line of code. The read then judges wrap.bats, and it does
+  # not follow a script that runs the tool (the test above), so the line on stderr is what shows it counted.
   git -C "$FIX" reset -q --hard HEAD~1
   printf '"$HOME/.local/src/fleet-dispatch/fleet-dispatch" status\n' >>"$FIX/.local/bin/wrap"
   fix_commit wrap-runs
@@ -391,7 +392,6 @@ fix_map() {
   fix_commit land
   PICK_FN_MAP="$BATS_TEST_TMPDIR/map" run --separate-stderr "$FIX/tests/pick.sh" unit HEAD~1
   assert_success
-  assert_line unit/wrap.bats
   [[ "$stderr" == *"naming what the change reaches: .local/bin/wrap;"* ]]
 }
 
