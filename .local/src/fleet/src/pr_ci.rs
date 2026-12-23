@@ -19,9 +19,8 @@
 //! What it leaves out: the workflows `PR_CI_NO_VERDICT` names, which have no say on the PR, and
 //! [`REVIEW_CONTEXT`], a review and not CI.
 
-use super::prs::re_quote;
 use crate::clock::jq_epoch;
-use crate::ere::Ere;
+use crate::ere::{re_quote, Ere};
 use crate::json::{self, field, Value};
 
 /// The words of a finished check that is red.
@@ -437,7 +436,7 @@ mod tests {
     /// The lib's own settings, as its bash readers export them.
     #[test]
     fn the_libs_review_context_is_this_one() {
-        let lib = include_str!("../../../../lib/pr-ci.sh");
+        let lib = include_str!("../../../lib/pr-ci.sh");
         let theirs = lib
             .lines()
             .find_map(|l| l.strip_prefix("export REVIEW_CONTEXT="));

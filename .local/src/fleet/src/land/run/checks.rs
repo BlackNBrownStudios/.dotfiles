@@ -6,7 +6,7 @@ use crate::land::checks::TIMED_OUT;
 use crate::land::gate::ctx::last;
 use crate::land::gate::fail;
 use crate::land::plumb::{lastline, net_error};
-use crate::sessions::pr_ci::{Checks, Settings};
+use crate::pr_ci::{Checks, Settings};
 
 /// The wait: its tries at a head with no check, and the second it gives up at.
 pub(super) struct Wait {
@@ -25,7 +25,7 @@ enum Read {
     None,
 }
 
-/// The one reading of a rollup (`sessions::pr_ci`).
+/// The one reading of a rollup (`pr_ci`).
 #[derive(Default)]
 pub(super) struct Ci {
     /// PASS, PENDING, FAIL or NONE; empty when the rollup does not read, which is no verdict and never "no checks".

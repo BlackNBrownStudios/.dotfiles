@@ -36,6 +36,7 @@ pub mod outcome_rows;
 pub mod outcomes;
 pub mod planlinks;
 pub mod plans;
+pub mod pr_ci;
 pub mod promtext;
 pub mod proof;
 pub mod queue;

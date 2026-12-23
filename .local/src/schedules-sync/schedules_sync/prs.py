@@ -33,7 +33,7 @@ PR_PAGES = int(os.environ.get("SCHEDULES_PR_PAGES", "100"))  # a cold read of a 
 PR_ROW = 3
 PR_STATES = ("open", "merged", "closed", "all")
 PR_OPTS = {"--state", "--since", "--branch"}
-RED = FAILED + ("cancelled", "action_required", "startup_failure")  # fleet src/sessions/pr_ci.rs RED
+RED = FAILED + ("cancelled", "action_required", "startup_failure")  # fleet src/pr_ci.rs RED
 # pr_checks' raw-line pick: every sha a ledger line names, nested ones too, so the pick is a superset.
 SHA_RE = re.compile(r'"sha":\s*"([^"]+)"')
 # A revert word: "revert-safe" is not one, and "reverted in #N" names the reverter.

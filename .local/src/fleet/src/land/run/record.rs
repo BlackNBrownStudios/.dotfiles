@@ -413,26 +413,11 @@ impl Land {
     /// match, and closing it with this PR would close an open row for other work.
     // gate: none
     pub(super) fn landed_row(&mut self) -> Gate {
-        let of = |k: &str| self.c.of(k);
-        let reg = super::place::registry();
-        // A project with no board has no row for a release to read.
-        let Some((reg, board)) = reg.and_then(|r| r.board(&of("project")).map(|b| (r, b))) else {
-            return Ok(());
-        };
         if self.row.is_some() || self.apart() {
             return Ok(());
         }
-        let prof = reg
-            .tracker(&board)
-            .and_then(|t| t.get("lab"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        let mut row = Row {
-            prof,
-            board,
-            lane: "agent".into(),
-            ..Row::default()
+        let Some(mut row) = self.agent_board() else {
+            return Ok(());
         };
         let (item, pr) = (self.c.item.clone(), self.c.pr.clone());
         let text = match self.row_text(&row) {
@@ -443,7 +428,10 @@ impl Land {
             }
         };
         let sheet = row.sheet().join(" ");
-        let full = format!("{text} {}", row_tags(&of("priority"), &of("tags")));
+        let full = format!(
+            "{text} {}",
+            row_tags(&self.c.of("priority"), &self.c.of("tags"))
+        );
         let detail = format!("item: {item}");
         let (rc, out) = row.notes(&[
             "add",
@@ -472,6 +460,20 @@ impl Land {
             _ => println!("item-row: no row added for #{pr} ({}); by hand: notes {} add -- \"{full}\", then agent-queue set {item} row={board}:<id>", lastline(&out), sheet),
         }
         Ok(())
+    }
+
+    /// A row to be on the agent board of the item's project; none for a project with no board, which has no row for a
+    /// release to read.
+    fn agent_board(&self) -> Option<Row> {
+        let reg = super::place::registry()?;
+        let board = reg.board(&self.c.of("project"))?;
+        let lab = reg.tracker(&board).and_then(|t| t.get("lab"));
+        Some(Row {
+            prof: lab.and_then(|v| v.as_str()).unwrap_or("").to_string(),
+            board,
+            lane: "agent".into(),
+            ..Row::default()
+        })
     }
 
     /// The item's work has a record of its own (landed_row's Left out).

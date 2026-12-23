@@ -3,7 +3,7 @@
 #
 # pr-ci.sh - the bash side of the one reading of a PR's statusCheckRollup, for every script that asks gh
 # whether a PR is red: fleet-dispatch (a parked review item's PR, own_parked_pr), agent-land and the PR board
-# (pr-viewer.sh). The rule is Rust, fleet's src/sessions/pr_ci.rs, which says what ci, red and infra mean; pr_ci
+# (pr-viewer.sh). The rule is Rust, fleet's src/pr_ci.rs, which says what ci, red and infra mean; pr_ci
 # calls it. Here are its settings, exported because it reads them from the environment (fleet-sessions sources
 # this file for them), and the gh reads it needs beside the rollup.
 #
@@ -15,7 +15,7 @@ pr_ci() {
   agent-core pr-ci "$@"
 }
 # REVIEW_CONTEXT: the commit status that is a second agent's verdict, spelled here for the hooks and tests that read this
-# line (skip-guard). The landing and the readings hold it in sessions/pr_ci.rs, whose test fails when the two differ.
+# line (skip-guard). The landing and the readings hold it in pr_ci.rs, whose test fails when the two differ.
 export REVIEW_CONTEXT=review
 # PR_CI_REGATE: an ERE over a red job's failure annotations that marks the red as the merge gate's own
 # re-gate, which the merge gate runs and no fix of the branch's can; empty: off. unity-core-playground's
