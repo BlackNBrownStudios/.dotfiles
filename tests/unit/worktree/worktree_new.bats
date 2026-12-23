@@ -88,13 +88,13 @@ make_unfillable_submodule() {
   assert_output "2${PANEL_TAB}fresh"
 }
 
-@test "with every slot pinned, the pick exits EX_TEMPFAIL (75), which fleet-dispatch reads as a hold (ar-9531)" {
+@test "slot numbers have no ceiling: with 1 to 99 pinned the pick is 100" {
   make_repo
   rm -f "$NOTES_FIXTURE/tmux.no-session"
   seq -f 'platform-agent-%g' 1 99 > "$NOTES_FIXTURE/tmux.sessions"
   run wt_next_slot platform "$MAIN"
-  assert_equal "$status" 75
-  assert_output --partial 'no free slot'
+  assert_success
+  assert_output "100${PANEL_TAB}fresh"
   # NEGATIVE CONTROL: one slot free again, and the pick takes it.
   seq -f 'platform-agent-%g' 2 99 > "$NOTES_FIXTURE/tmux.sessions"
   run wt_next_slot platform "$MAIN"
@@ -902,18 +902,18 @@ EOF
 }
 
 @test "wt_prepare gives a fresh tree a copy of the main checkout's crate build, so its tracked link into it runs (ar-8514)" {
-  # dotfiles' .local/bin/agent-queue links into the fleet crate's git-ignored target/, so a cut tree's
+  # dotfiles' .local/bin/agent-queue links into the Cargo workspace's git-ignored target/, so a cut tree's
   # link dangled until someone ran cargo there, and local bats iteration on it failed.
   make_repo
-  mkdir -p "$MAIN/.local/bin" "$MAIN/.local/src/c/target/release"
-  ln -s ../src/c/target/release/tool "$MAIN/.local/bin/tool"
-  printf '/target\n' >"$MAIN/.local/src/c/.gitignore"
+  mkdir -p "$MAIN/.local/bin" "$MAIN/.local/src/target/release"
+  ln -s ../src/target/release/tool "$MAIN/.local/bin/tool"
+  printf '/target\n' >"$MAIN/.local/src/.gitignore"
   git -C "$MAIN" add .local
   git -C "$MAIN" commit --quiet -m crate
   git -C "$MAIN" push --quiet origin main
   # build <path> <name> <--version exit>: a front stub that prints its name and answers --version so.
   build() { printf '#!/bin/sh\n[ "$1" = --version ] && exit %s\necho %s\n' "$3" "$2" >"$1" && chmod +x "$1"; }
-  build "$MAIN/.local/src/c/target/release/tool" main-build 0
+  build "$MAIN/.local/src/target/release/tool" main-build 0
   WT="$WT_ROOT/platform-agent-1"
   run wt_prepare "$MAIN" "$WT" 1 fresh
   assert_success
@@ -923,22 +923,22 @@ EOF
   run "$WT/.local/bin/tool"
   assert_output main-build
   # A copy, never a link: the front finds its bash from its own path, so it must sit in the tree.
-  [ -f "$WT/.local/src/c/target/release/tool" ] && [ ! -L "$WT/.local/src/c/target/release/tool" ] || fail "the build is not a copy in the tree"
+  [ -f "$WT/.local/src/target/release/tool" ] && [ ! -L "$WT/.local/src/target/release/tool" ] || fail "the build is not a copy in the tree"
   assert_equal "$(git -C "$WT" status --porcelain)" ""
   # A tree's own build that runs is kept; one whose --version refuses (built against older bash) is replaced.
-  build "$WT/.local/src/c/target/release/tool" own-build 0
+  build "$WT/.local/src/target/release/tool" own-build 0
   run crate_borrow "$MAIN" "$WT"
   assert_success
   run "$WT/.local/bin/tool"
   assert_output own-build
-  build "$WT/.local/src/c/target/release/tool" stale-build 3
+  build "$WT/.local/src/target/release/tool" stale-build 3
   run crate_borrow "$MAIN" "$WT"
   assert_success
   run "$WT/.local/bin/tool"
   assert_output main-build
   # NEGATIVE CONTROL: a main build that does not fit the tree either is copied, named, and fails the call.
-  build "$MAIN/.local/src/c/target/release/tool" skewed-build 3
-  build "$WT/.local/src/c/target/release/tool" stale-build 3
+  build "$MAIN/.local/src/target/release/tool" skewed-build 3
+  build "$WT/.local/src/target/release/tool" stale-build 3
   run crate_borrow "$MAIN" "$WT"
   assert_failure
   assert_output --partial "crate_borrow: tool: the copy's --version refused"

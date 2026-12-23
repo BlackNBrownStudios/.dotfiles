@@ -1,30 +1,38 @@
 #!/usr/bin/env bash
-# hosted-busy.sh - how many GitHub-hosted job slots this repo's other runs hold right now.
+# hosted-busy.sh - how long the line is on each side of the runner split, GitHub-hosted and the home pool.
 #
-#   hosted-busy.sh [--with-pool] [<run id to skip>]
-#                                   prints one number: the jobs not yet completed, in every tests.yml run
-#                                   of $GITHUB_REPOSITORY that is not completed (queued, in_progress, waiting,
-#                                   pending, requested) but the skipped one, whose
-#                                   labels name a GitHub-hosted image (ubuntu-*, windows-*, macos-*;
-#                                   a queued one counts: it waits for the same slots), plus the
-#                                   hosted shards a run's weights job planned whose fast jobs do not
-#                                   exist yet and whose queue-bin job is not waiting for a runner (its
-#                                   "hosted shards" notice); reads the API at $GITHUB_API_URL with
+#   hosted-busy.sh [<run id to skip>]
+#                                   prints "<hosted> <home waiting> <home running> <home planned>", counted over every tests.yml
+#                                   run of $GITHUB_REPOSITORY that is not completed (queued, in_progress,
+#                                   waiting, pending, requested) but the skipped one. hosted: the jobs not
+#                                   yet completed whose labels name a GitHub-hosted image (ubuntu-*,
+#                                   windows-*, macos-*; a queued one counts: it waits for the same slots),
+#                                   plus the hosted shards a run's weights job planned whose fast jobs do
+#                                   not exist yet and whose queue-bin job is not waiting for a runner (its
+#                                   "hosted shards" notice). home running: the jobs in progress on the
+#                                   runner set $HOME_LABELS names (a JSON list, the set the fast shards
+#                                   take; unset, any runner but hosted), so a backlog on the rust set
+#                                   is no line for a shard. home waiting: the jobs on it not started,
+#                                   0 when none has waited past STUCK_S (pods starting,
+#                                   which count as planned instead). home planned:
+#                                   the shards planned for that set whose fast jobs do not exist yet (a
+#                                   run's "pool shards" notice, read also while queue-bin waits: they
+#                                   queue at home; its "home set" notice names their set, and a run with
+#                                   none counts toward every set). Apart from waiting, since tests/shard.sh
+#                                   weighs them by whether anything is stuck.
+#                                   Reads the API at $GITHUB_API_URL with
 #                                   $GH_TOKEN and says on stderr how much of that token's hourly
-#                                   budget is left; a call that still fails after its retries fails the script, never a guess of 0
-#
-# With --with-pool it prints "<hosted> <pool>" from the same calls (a second count would double what
-# every PR run spends of the token's budget). The pool number is the jobs not yet completed on any
-# other runner (the home pool; a queued one counts, it takes a pod) plus the pool shards a run's
-# weights job planned whose fast jobs do not exist yet (its "pool shards" notice, read like the
-# hosted one, and also while its queue-bin job waits for a pod: those shards will queue on the pool). tests.yml's weights job caps its pool shards at CI_POOL_CAP less that (ar-9053).
-# Why: 2026-12-08 23:30Z, 31 PR runs held 990 queued jobs on a pool of about 80 pods, 20-47 pods
-# Pending, and personal waited 637 job-hours in a night.
+#                                   budget is left; a failed run list, a refused call (401, 403, 404, 422) or more runs
+#                                   unreadable than read fails the script, never a guess of 0; a run
+#                                   GitHub cannot list is left out, with a warning naming it
 #
 # Why: GitHub's hosted cap (60 jobs on the owning org's Team plan) is shared by every run on
 # the account, so a run that sized its hosted shards as if it were alone queued behind the others:
 # 2026-12-07 18:47Z, 227 jobs waiting on hosted with the home pool 84% free. tests.yml's weights job
-# takes this from its cap and hands the rest to tests/shard.sh --matrix as SHARD_HOSTED_FREE.
+# hands the four numbers to tests/shard.sh --matrix, which sends each shard to the side that starts it
+# sooner. Why the home line: with hosted's free slots alone, a run that found hosted full sent every
+# shard home however long that line was; on 2026-12-22 at 22:40Z 114 fast shards waited at home while
+# hosted ran 6 of its 60 (ar-11395).
 # The count is a lower bound: hosted jobs of other workflows (hosted-image.yml's seeder) and of
 # the org's other repos are not read; those repos run on their own home runners, so they rarely
 # hold a hosted slot, and a slot they do hold only queues a shard of ours briefly.
@@ -51,9 +59,16 @@
 # pick ran past the guard, runs 48730403368 and 48732841926, so the job was cut before its fallback
 # ran). No attempt or retry starts past it, and the last one gets at least 5 s, so a slow API
 # cannot stretch the count either. Any other status (401, 403,
-# 404, 422), or a curl exit that is not a network failure, fails at once, and a call that is still failing at the end fails the script.
+# 404, 422), or a curl exit that is not a network failure, fails at once and fails the script.
+# A re-run (run_attempt over 1) is read RERUN_PAGE jobs at a time: GitHub took 10 to 22 s to list a
+# re-run's 71 jobs in one page, at its own time limit, and answered 502 or cut the stream (curl
+# exit 92), against 0.8 s for the 71 jobs of a first attempt and 3.8 s for 25 of a re-run's. A run
+# that still cannot be read is left out of the count, so hosted may be overfilled by that one run's
+# shards, which wait minutes. Why: on 2026-12-22 from 17:51Z two re-runs waiting on their rust
+# jobs (51115915818, 51103042548) failed the whole count of other runs, each sent its shards to the
+# pool, and hosted ran 0 to 2 jobs while 170 to 400 waited at home (hc-2328).
 # Limits: it reads the 100 newest runs (a run still waiting behind 100 newer ones is unseen; about
-# 8 start an hour) and 100 jobs per run (a tests.yml run has about 45), and a run is
+# 8 start an hour) and 100 jobs of a first attempt (a tests.yml run has about 70), and a run is
 # unseen from its count until its weights job ends (tests.yml counts after the pick, in the job's
 # last step, so that is this count's own time, about 10 s and DEADLINE_S at worst, plus a few
 # seconds), so two runs counting in that window read the same count and a burst can overfill
@@ -67,11 +82,6 @@ set -euo pipefail
 
 : "${GITHUB_REPOSITORY:?}" "${GH_TOKEN:?}"
 api=${GITHUB_API_URL:-https://api.github.com}/repos/$GITHUB_REPOSITORY
-with_pool=
-if [ "${1-}" = --with-pool ]; then
-  with_pool=1
-  shift
-fi
 skip=${1-}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -87,6 +97,8 @@ fi
 # gh_get <path> [curl option...]: one GET, its body on stdout. The URL goes last, where
 # tests/unit/hosted_busy.bats's stub reads it. A transient failure waits and retries (the header
 # comment gives the schedule and why); the sleep is a backoff delay, GitHub signals no recovery.
+# Returns 1 when the API refuses the call, UNREAD when it stayed unreadable.
+UNREAD=75
 gh_get() {
   local path=$1 out="$tmp/get.$BASHPID" code rc delay budget
   shift
@@ -96,7 +108,7 @@ gh_get() {
     # already spent when tests.yml started the count) is not made: the job has no time for it.
     if ((SECONDS >= DEADLINE_S)); then
       echo "hosted-busy.sh: GET $path not made, the ${DEADLINE_S}s deadline has passed" >&2
-      return 1
+      return "$UNREAD"
     fi
     # An attempt gets 20 s, or what is left of the deadline (at least 5 s), so a slow API cannot
     # stretch the count past the weights job's guard by a string of 20 s attempts.
@@ -114,13 +126,13 @@ gh_get() {
       echo "hosted-busy.sh: GET $path returned $code: $(jq -r '.message // empty' "$out" 2>/dev/null | cut -c1-200)" >&2
       return 1
     fi
-    if [ "$rc" != 0 ] && ! [[ " 5 6 7 18 28 35 52 55 56 " == *" $rc "* ]]; then
+    if [ "$rc" != 0 ] && ! [[ " 5 6 7 18 28 35 52 55 56 92 " == *" $rc "* ]]; then
       echo "hosted-busy.sh: GET $path failed with curl exit $rc, not retried" >&2
       return 1
     fi
     if [ "$delay" = stop ] || ((SECONDS + delay >= DEADLINE_S)); then
       echo "hosted-busy.sh: GET $path still failing (curl exit $rc, status $code), giving up" >&2
-      return 1
+      return "$UNREAD"
     fi
     echo "hosted-busy.sh: GET $path failed (curl exit $rc, status $code), retrying in ${delay}s" >&2
     sleep "$delay"
@@ -142,26 +154,55 @@ echo "hosted-busy.sh: ${left:-unknown} calls left this hour on the run's token" 
 # The list is cut at 100 runs: when it is cut and its oldest run is still live, older live runs may be unseen.
 jq -e '.total_count > (.workflow_runs | length) and (.workflow_runs | length > 0) and (.workflow_runs[-1].status != "completed")' "$tmp/runs" >/dev/null &&
   echo "hosted-busy.sh: the 100 newest runs are not all done, so an older waiting run may be unseen" >&2
+# Each line is "<run id> <attempt>".
 runs=$(jq -r --argjson fresh "$WAITING_FRESH_S" '.workflow_runs[] # bounded: a constant number of seconds
-  | select(.status != "completed" and (.status == "in_progress" or .updated_at == null or (now - (.updated_at | fromdate)) < $fresh)) | .id' "$tmp/runs" |
-  awk -v skip="$skip" '$0 != skip && !seen[$0]++')
+  | select(.status != "completed" and (.status == "in_progress" or .updated_at == null or (now - (.updated_at | fromdate)) < $fresh)) | "\(.id) \(.run_attempt // 1)"' "$tmp/runs" |
+  awk -v skip="$skip" '$1 != skip && !seen[$1]++')
 
-# count_run <run id>: "<hosted> <pool>", the slots one run holds on each side: its listed jobs plus,
-# when it planned shards it has not created yet, its weights job's notices. A job's id is its check
-# run's, whose annotations hold the notices.
+# run_jobs <run id> <attempt>: the run's jobs as {total_count, jobs}: one page of 100 for a first
+# attempt, every page of RERUN_PAGE for a re-run (the header comment says why). The loop
+# follows the newest page's total, since a run creates jobs while its pages are read.
+RERUN_PAGE=25
+run_jobs() {
+  local r=$1 page=1 total
+  if (($2 == 1)); then
+    gh_get "actions/runs/$r/jobs?filter=latest&per_page=100"
+    return
+  fi
+  gh_get "actions/runs/$r/jobs?filter=latest&per_page=$RERUN_PAGE" >"$tmp/p$r.1"
+  total=$(jq -e '.total_count' "$tmp/p$r.1")
+  while ((page * RERUN_PAGE < total)); do
+    page=$((page + 1))
+    gh_get "actions/runs/$r/jobs?filter=latest&per_page=$RERUN_PAGE&page=$page" >"$tmp/p$r.$page"
+    total=$(jq -e '.total_count' "$tmp/p$r.$page")
+  done
+  jq -s '{total_count: (map(.total_count) | max), jobs: map(.jobs) | add}' "$tmp/p$r."*
+}
+
+# A home job queued this long waits for a runner, not for its pod to start. measured: home waits before
+# the 2026-12-22 jam had a median of 20 to 71 s; in it the median age of a waiting job was 625 s.
+STUCK_S=120
+
+# count_run <run id> <attempt>: "<hosted> <home listed waiting> <home running> <home waiting past STUCK_S> <home planned>", one run's
+# share: its listed jobs plus, when it planned shards it has not created yet, its weights job's notices. Planned shards stay apart
+# from listed ones: with none stuck, the listed are pods starting and drop out, but a planned shard is a job still to come (ar-11468). A job's id is its check run's,
+# whose annotations hold the notices.
 count_run() {
-  local r=$1 n pn ids k j a
-  gh_get "actions/runs/$r/jobs?filter=latest&per_page=100" >"$tmp/$r"
+  local r=$1 n waiting running stuck planned=0 ids k j a
+  run_jobs "$r" "$2" >"$tmp/$r"
   n=$(jq -e '[.jobs[] | select(.status != "completed" and any(.labels[]; test("^(ubuntu|windows|macos)-")))] | length' "$tmp/$r")
-  pn=$(jq -e '[.jobs[] | select(.status != "completed" and (.labels | length > 0) and (any(.labels[]; test("^(ubuntu|windows|macos)-")) | not))] | length' "$tmp/$r")
+  read -r waiting running stuck < <(jq -r --arg stuck "$STUCK_S" '
+    ([env.HOME_LABELS // "" | select(. != "") | fromjson] | flatten) as $set
+    | [.jobs[] | select(.status != "completed" and (.labels | length > 0) and (any(.labels[]; test("^(ubuntu|windows|macos)-")) | not) and ($set - .labels == []))]
+    | map(select(.status != "in_progress")) as $w
+    | "\($w | length) \(length - ($w | length)) \($w | map(select(.created_at == null or now - (.created_at | fromdate) > ($stuck | tonumber))) | length)"' "$tmp/$r")
   # Planned, not created: weights done or still finishing (none yet reads 0: run 48355239007 read
   # none 6 s after the step that wrote it ended, 4 s before its job did) and no fast job listed, not even fast's skipped one. A list cut at 100
   # jobs holds fast's, unseen: nothing but fast takes a run that far. A run whose queue-bin job is
   # listed and neither running nor done (queued, waiting, pending, requested, or any status GitHub
   # adds before a runner takes it) holds no hosted slot now: its
   # shards take hosted only once queue-bin gets a pod, and from then on its notice counts. Its pool
-  # shards still count (--with-pool reads its notice for them alone): they will queue on the pool
-  # behind queue-bin, the backlog the pool cap is for (ar-9053). Why the hosted side not: with
+  # shards still count as waiting: they will queue at home behind queue-bin (ar-9053). Why the hosted side not: with
   # the pool saturated, those runs waited hours and their notices added up past the cap, so every
   # new run read hosted as full and sent its shards to the pool, deepening the wait: run
   # 48911605901 (2026-12-12 01:19Z) read 222 busy of the cap 60 with no hosted job queued or
@@ -173,28 +214,46 @@ count_run() {
       | .jobs[] | select(.name == "shard weights" and (.conclusion == "success" or .status != "completed")) | "\($k):\(.id)" end' "$tmp/$r")
   for k in $ids; do
     j=${k#*:}
-    [ "${k%%:*}" = both ] || [ -n "$with_pool" ] || continue
     gh_get "check-runs/$j/annotations?per_page=100" >"$tmp/a$j"
     if [ "${k%%:*}" = both ]; then
       a=$(jq -e '[.[] | select(.title == "hosted shards") | .message | tonumber] | last // 0' "$tmp/a$j")
       n=$((n + a))
     fi
-    a=$(jq -e '[.[] | select(.title == "pool shards") | .message | tonumber] | last // 0' "$tmp/a$j")
-    pn=$((pn + a))
+    # Another set's shards are no line here: a merge queue run's take LINUX_RUNNER_JOB_POD_QUEUE's set (ar-11442).
+    a=$(jq -e '(env.HOME_LABELS // "") as $set | ([.[] | select(.title == "home set") | .message] | last // "") as $its
+      | if $set != "" and $its != "" and $its != $set then 0
+        else [.[] | select(.title == "pool shards") | .message | tonumber] | last // 0 end' "$tmp/a$j")
+    planned=$((planned + a))
   done
-  echo "$n $pn"
+  echo "$n $waiting $running $stuck $planned"
 }
 
-# Each run's calls in one background job, all runs at once, so this stays a second or two.
-pids=()
-for r in $runs; do
-  count_run "$r" >"$tmp/n$r" &
-  pids+=("$!")
+# Each run's calls in one background job, all runs at once, so this stays a second or two. A run that
+# stayed unreadable is left out; a refused call, or more runs unreadable than read, fails the count.
+declare -A pids=()
+while read -r r attempt; do
+  [ -n "$r" ] || continue
+  count_run "$r" "$attempt" >"$tmp/n$r" &
+  pids[$r]=$!
+done <<<"$runs"
+busy=0 waiting=0 running=0 stuck=0 planned=0 unread=0
+for r in "${!pids[@]}"; do
+  rc=0
+  wait "${pids[$r]}" || rc=$?
+  if [ "$rc" = "$UNREAD" ]; then
+    echo "::warning::hosted-busy.sh: run $r could not be read, so its jobs are not in the count" >&2
+    unread=$((unread + 1))
+    continue
+  fi
+  [ "$rc" = 0 ] || exit 1
+  read -r n w g o p <"$tmp/n$r"
+  busy=$((busy + n)) waiting=$((waiting + w)) running=$((running + g)) stuck=$((stuck + o)) planned=$((planned + p))
 done
-for p in "${pids[@]}"; do wait "$p"; done
-busy=0 pool=0
-for r in $runs; do
-  read -r n pn <"$tmp/n$r"
-  busy=$((busy + n)) pool=$((pool + pn))
-done
-if [ -n "$with_pool" ]; then echo "$busy $pool"; else echo "$busy"; fi
+if ((unread * 2 > ${#pids[@]})); then
+  echo "hosted-busy.sh: $unread of the ${#pids[@]} live runs could not be read" >&2
+  exit 1
+fi
+# Nothing stuck: what it lists as waiting is pods starting. They count with the planned shards, so a run's
+# shards weigh the same just before and just after their jobs are created.
+if ((stuck == 0)); then planned=$((planned + waiting)) waiting=0; fi
+echo "$busy $waiting $running $planned"
