@@ -287,7 +287,7 @@ pub fn cleanup_of(text: &str, cleanup: &str, h: &Holds) -> u8 {
 /// any project; a whole repo, or a path's last segment alone, holds only a row of that repo's
 /// project or one whose text names the repo. Text and words compare in lower case, as whole words
 /// (no letter, digit, `_` or `-` beside them). It reads only the row's text, all a row says before the
-/// work, so agent-land's hold_gate, on the PR's changed files, refuses the rest. Why: home-config #1333,
+/// work, so agent-land's hold gate, on the PR's changed files, refuses the rest. Why: home-config #1333,
 /// a unity-core-playground row's work, changed apps/ci-runner-governor 40 minutes after the human locked
 /// home-config by #hold/ tags on its own rows (2026-11-20, ar-4187).
 pub fn scope_off(key: &str, text: &str, h: &Holds) -> String {

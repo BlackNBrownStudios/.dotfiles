@@ -1383,7 +1383,7 @@ def stock_main(argv):
 
 # --- escapes and the run -------------------------------------------------------------------------
 
-# The same grammar as agent-land's shape_gate reads, so a line one of them skips the other skips too.
+# The same grammar as agent-land's shape gate reads, so a line one of them skips the other skips too.
 ESCAPE = re.compile(r'^[ \t]*(Dup|Bash):[ \t]*([a-z]+-[0-9]+)(?![a-z0-9-])(.*)$', re.M)
 
 

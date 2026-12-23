@@ -127,9 +127,7 @@ fn incidents(status: &str) -> Option<String> {
 }
 
 fn read_incidents() -> Option<String> {
-    let bin = Some(crate::var("PROVIDER_STATUS_BIN"))
-        .filter(|b| !b.is_empty())
-        .unwrap_or_else(|| "provider-status".to_string());
+    let bin = crate::var_or("PROVIDER_STATUS_BIN", "provider-status");
     let out = crate::output(
         Command::new(bin)
             .args(["--json", "GitHub"])
