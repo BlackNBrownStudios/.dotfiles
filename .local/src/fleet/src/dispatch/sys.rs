@@ -61,12 +61,7 @@ impl EndPaths {
                 "DISPATCH_OPENCODE_SESSION_JQ",
                 ".local/lib/opencode-session.jq",
             ),
-            agy_runs: var("DISPATCH_AGY_RUNS").unwrap_or_else(|| {
-                agent_core::store::path("agy")
-                    .join("runs")
-                    .display()
-                    .to_string()
-            }),
+            agy_runs: agy_runs(),
             agy_jq: or_home("DISPATCH_AGY_RESULT_JQ", ".local/lib/agy-result.jq"),
         }
     }
@@ -75,6 +70,16 @@ impl EndPaths {
 /// HARNESSES: the gateway harness map.
 pub fn harnesses() -> String {
     or_home("DISPATCH_HARNESSES", ".config/agentctl/harnesses.json")
+}
+
+/// DISPATCH_AGY_RUNS: each agy run's log (agent-agy), srt settings and tmp.
+pub fn agy_runs() -> String {
+    var("DISPATCH_AGY_RUNS").unwrap_or_else(|| {
+        agent_core::store::path("agy")
+            .join("runs")
+            .display()
+            .to_string()
+    })
 }
 
 /// DISPATCH_RUN_TYPES: the run-type profiles, the checkout's own file by default (run-types.sh).

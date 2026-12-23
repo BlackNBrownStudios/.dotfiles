@@ -1,89 +1,6 @@
 # shellcheck shell=bash
-# fleet-dispatch lib/hosts.sh: Fleet worker probing and placement, and `hosts`' live read; the verbs a worker answers for the dispatcher are harness-ready, harness-prep and lane-sandbox here, `kit` and `hosts`' read of the last probe in the fleet crate (dispatch/worker.rs, dispatch/hosts.rs).
+# fleet-dispatch lib/hosts.sh: Fleet worker probing and placement, and `hosts`' live read; the verbs a worker answers for the dispatcher (`kit`, harness-ready, harness-prep, lane-sandbox) and `hosts`' read of the last probe are in the fleet crate (dispatch/worker.rs, dispatch/ready.rs, dispatch/hosts.rs).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
-
-# ready_probe_why <ready_probe json> [harness] -> why that profile probe fails here, rc 1, or nothing: each tool on PATH,
-# then the probe command, bounded by its timeout (it runs inside every pass's ssh probe, and a login check that hangs
-# would stall it), then, given the harness, the probe's `models` check (probe_models_why). The messages are the
-# profile's own; `{rc}` in `failed` is the command's exit code.
-ready_probe_why() {
-  local p="$1" t rc=0 cmd
-  while read -r t; do
-    command -v "$t" >/dev/null 2>&1 || { jq -r .tools_missing <<<"$p"; return 1; }
-  done < <(jq -r '.tools[]' <<<"$p")
-  mapfile -t cmd < <(jq -r '.cmd[]' <<<"$p")
-  timeout "$(jq -r .timeout <<<"$p")" "${cmd[@]}" >/dev/null 2>&1 || rc=$?
-  [ "$rc" -ne 124 ] || { jq -r .no_answer <<<"$p"; return 1; }
-  [ "$rc" -eq 0 ] || { jq -r --arg rc "$rc" '.failed | gsub("\\{rc\\}"; $rc)' <<<"$p"; return 1; }
-  [ -n "${2:-}" ] && [ "$(jq -r '.models // null | type' <<<"$p")" = object ] || return 0
-  probe_models_why "$p" "$2"
-}
-
-# probe_models_why <probe json> <harness> -> the probe's `models.unknown` message, rc 1, when its `models.cmd`
-# (bounded by the probe's timeout) lists no line for a model id the harness maps (harnesses.json `models`), or
-# nothing. A list that matches none of them says so with what the command printed, since that is more often a
-# sign-in prompt or a failed fetch than every model retired. Both sides are compared in one form (lowercased, each
-# run of other characters a dash), since agy lists "Gemini 4 Carbon (Medium)" for the id gemini-4-carbon-medium; an
-# id matches a line holding it between dashes or ends. A retired model then reads as one refused start with its
-# name, not a run per pass that agy refuses (ar-7425).
-probe_models_why() {
-  local p="$1" h="$2" cmd out rc=0 missing
-  mapfile -t cmd < <(jq -r '.models.cmd[]' <<<"$p")
-  out=$(timeout "$(jq -r .timeout <<<"$p")" "${cmd[@]}" 2>&1) || rc=$?
-  [ "$rc" -ne 124 ] || { echo "${cmd[*]} did not answer in $(jq -r .timeout <<<"$p")s"; return 1; }
-  [ "$rc" -eq 0 ] || { echo "${cmd[*]} failed here (rc $rc): $(head -c 200 <<<"$out")"; return 1; }
-  missing=$(jq -r --arg h "$h" --arg out "$out" '
-    def norm: ascii_downcase | gsub("[^a-z0-9]+"; "-") | ltrimstr("-") | rtrimstr("-");
-    [$out | split("\n")[] | norm | select(. != "")] as $listed
-    | [.harnesses[$h].models // {} | to_entries[] | .value | tostring] as $ids
-    | [$ids[] | . as $id | norm as $n | select([$listed[] | ("-" + . + "-") | contains("-" + $n + "-")] | any | not) | $id] | unique
-    | if length == 0 then empty elif length == ($ids | unique | length) then "NONE:" + join(", ") else join(", ") end' "$HARNESSES" 2>&1) ||
-    { echo "$HARNESSES: the model table for $h cannot be read: $missing"; return 1; }
-  [ "${missing#NONE:}" = "$missing" ] ||
-    { echo "${cmd[*]} lists none of the models $h maps (${missing#NONE:}): its list is empty or unreadable, or all of them are retired; it printed: $(head -c 200 <<<"$out" | tr '\n' ' ')"; return 1; }
-  [ -z "$missing" ] || { jq -r --arg m "$missing" --arg h "$h" '.models.unknown | gsub("\\{models\\}"; $m) | gsub("\\{harness\\}"; $h)' <<<"$p"; return 1; }
-}
-
-# harness_ready_why <harness> -> why this machine cannot run it as a fleet worker does, rc 1, or nothing.
-# A worker runs a harness whose run type has a ready_probe (codex on its own ChatGPT login; agy on its own Google
-# login, inside a lane sandbox), and a sandboxed opencode harness (headless, its own config_dir): those need the
-# map entry, the launcher, the lane sandbox's profile and an srt that starts under it
-# (sandbox_srt_start_refusal); opencode also its config and key file. The probe's tools, command and messages
-# are the run type's (run-types.json); a probe with `sandboxed: false` stands alone. The map, the configs and the
-# profiles come with the private overlay; the key files and srt with home-config's fleet-worker role; the
-# codex and agy logins are the human's (`codex login`, `agy` there).
-harness_ready_why() {
-  local h="$1" l sbx cfg key prof why probe
-  [ -r "$HARNESSES" ] || { echo "no harness map at $HARNESSES"; return 1; }
-  jq -e --arg h "$h" '.harnesses | has($h)' "$HARNESSES" >/dev/null 2>&1 || { echo "$HARNESSES has no $h"; return 1; }
-  l=$(harness_launcher "$h")
-  probe=$(run_type_ready_probe "$(harness_profiled "$h" || echo "$h")")
-  if [ -n "$probe" ] && [ "$(jq -r .sandboxed <<<"$probe")" = false ]; then ready_probe_why "$probe" "$h"; return; fi
-  [ -n "$probe" ] || run_types_ok || { echo "$DISPATCH_RUN_TYPES fails its check, so no run type's ready probe can be read"; return 1; }
-  [ -n "$probe" ] || { [ "$l" = opencode ] && [ -n "$(jq -r --arg h "$h" '.harnesses[$h].config_dir // empty' "$HARNESSES")" ]; } ||
-    { echo "it is neither codex, agy nor an opencode harness with a config_dir, and a worker runs only those"; return 1; }
-  sbx=$(harness_sandbox "$h"); [ -n "$sbx" ] || { echo "it names no lane sandbox, and a worker runs only a sandboxed harness"; return 1; }
-  command -v "$l" >/dev/null 2>&1 || { echo "$l is not on PATH"; return 1; }
-  prof="$SANDBOX_DIR/$sbx.json"
-  jq -e "$SANDBOX_SHAPE" "$prof" >/dev/null 2>&1 || { echo "its lane sandbox $prof is missing or not a valid profile"; return 1; }
-  why=$(sandbox_srt_start_refusal "$prof"); [ -z "$why" ] || { echo "lane sandbox '$sbx' cannot hold $h: $why"; return 1; }
-  if [ -n "$probe" ]; then ready_probe_why "$probe" "$h"; return; fi
-  cfg=$(jq -r --arg h "$h" '.harnesses[$h].config // "" | sub("^~"; env.HOME)' "$HARNESSES")
-  [ -n "$cfg" ] && [ -r "$cfg" ] || { echo "its config ${cfg:-(none in the map)} is not readable"; return 1; }
-  key=$(dispatch_store harness-key-file --harnesses "$HARNESSES" -- "$h"); [ -r "$key" ] || { echo "its key file $key is not readable"; return 1; }
-}
-
-# cmd_harness_ready <harness>... -- one line each: the name when this machine runs it (harness_ready_why),
-# else "<name>: <why>". probe_hosts runs it on each worker that lists fleet_harnesses; an older
-# fleet-dispatch there prints nothing on stdout, so none of them reads ready. The harnesses are checked at once
-# and said in the order given: in turn, six took 10.9 s of a kick's first probe (agy's ready probe about 4 s, ar-8066).
-cmd_harness_ready() { fan_out 0 harness_ready_line -- "$@"; }
-
-# harness_ready_line <harness> -- cmd_harness_ready's line for it.
-harness_ready_line() {
-  local why
-  if why=$(harness_ready_why "$1"); then echo "$1"; else echo "$1: $why"; fi
-}
 
 # cg_kb <cgroup dir> -> its non-reclaimable memory in kB: memory.current less its file LRU and reclaimable slab,
 # the part MemAvailable does not count as free. With a second argument "ws" the active file LRU stays charged (the
@@ -156,42 +73,6 @@ host_start_why() {
   host_has "$kit" "$l" || { echo "$2 would run on $3, and $1 has no $l it can run (fleet-dispatch kit there: ${kit:-nothing}); it stays queued"; return 1; }
   [ -z "$DISPATCH_SANDBOX_PROFILE" ] || host_has "$kit" srt ||
     { echo "$1 has no srt (fleet-dispatch kit there: ${kit:-nothing}), so it cannot hold lane sandbox '$DISPATCH_SANDBOX_PROFILE'; $2 stays queued"; return 1; }
-}
-
-# prep_srt <lane sandbox> <cwd> <harness> <out> <settings cmd...> -- write the srt settings the command
-# builds under the lane sandbox, loaded from the item's repo, to <out>; rc 1, said, when it cannot be applied.
-prep_srt() {
-  local sbx="$1" cwd="$2" h="$3" out="$4"; shift 4
-  (role_die() { say "$*"; exit "$EX_CONFIG"; }
-    cd "$cwd" && SANDBOX_PROFILE=$sbx GH_TOKEN_FILE='' && sandbox_load && "$@" >"$out") ||
-    { say "start: lane sandbox '$sbx' cannot be applied to $h; nothing started"; return 1; }
-}
-
-# harness_prep <harness> <session id> <cwd> -> "<config>\t<run dir>\t<config_dir>" for a sandboxed opencode run: makes
-# its config_dir and run dir and writes the srt settings (run dir/srt-<id>.json) from the lane sandbox,
-# with the item's repo as the cwd; rc 1, said, when it cannot. Run where the run will run: here, or on a
-# fleet worker (cmd_start --host, over fleet_host_run), so every path and srt's own package are that
-# machine's. An agy run gets only its run dir (AGY_RUNS: the srt settings, its tmp, and the log agent-agy
-# keeps, masked from the run), its settings from sandbox_agy_settings.
-harness_prep() {
-  local h="$1" sid="$2" cwd="$3" why sbx cdir run cfg file
-  [[ "$sid" =~ ^[A-Za-z0-9_]+$ ]] || { say "start: $sid is no session id"; return 2; }
-  why=$(harness_ready_why "$h") || { say "start: $why"; return 1; }
-  sbx=$(harness_sandbox "$h")
-  if [ "$(harness_launcher "$h")" = agy ]; then
-    mkdir -p "$AGY_RUNS/tmp" || { say "start: no run dir $AGY_RUNS for $h"; return 1; }
-    prep_srt "$sbx" "$cwd" "$h" "$AGY_RUNS/srt-$sid.json" sandbox_agy_settings "$AGY_RUNS/tmp" || return 1
-    printf '%s\n' "$AGY_RUNS"; return 0
-  fi
-  cdir=$(jq -r --arg h "$h" '.harnesses[$h].config_dir | sub("^~"; env.HOME)' "$HARNESSES")
-  cfg=$(jq -r --arg h "$h" '.harnesses[$h].config | sub("^~"; env.HOME)' "$HARNESSES")
-  file=$(dispatch_store harness-key-file --harnesses "$HARNESSES" -- "$h")
-  mkdir -p "$cdir" || { say "start: no config_dir $cdir for $h"; return 1; }
-  run=$(harness_run_dir "$HARNESSES" "$h")
-  cfg=$(realpath -e -- "$cfg") || { say "start: no config $cfg for $h"; return 1; }
-  mkdir -p "$run/data" "$run/cache" "$run/state" "$run/tmp" || { say "start: no run dir $run for $h"; return 1; }
-  prep_srt "$sbx" "$cwd" "$h" "$run/srt-$sid.json" sandbox_srt_settings --ro "$cfg" --ro "$(realpath -e -- "$file")" --rw "$cdir" || return 1
-  printf '%s\t%s\t%s\n' "$cfg" "$run" "$cdir"
 }
 
 # store_split_why -> why no worker can see what this machine writes to the store now (store-sync-age --origin's

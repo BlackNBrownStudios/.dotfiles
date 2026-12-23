@@ -36,6 +36,7 @@ pub mod picks;
 pub mod queued;
 pub mod rank;
 pub mod reads;
+pub mod ready;
 pub mod record;
 pub mod records;
 pub mod restore;

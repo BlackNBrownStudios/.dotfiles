@@ -450,8 +450,10 @@ pub fn harness_map(path: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// harness_run_dir: where harness `h`'s lane sandbox keeps its runs' data, `<config_dir>/run` with
-/// `~` for HOME and its trailing slashes cut; None for a harness with no config_dir.
+/// harness_run_dir: where a sandboxed opencode harness `h` keeps its runs' data (XDG_DATA_HOME,
+/// `<dir>/data`), cache, state and tmp: `<config_dir>/run` with `~` for HOME and its trailing slashes
+/// cut, inside the config_dir its sandbox leaves writable, so the shared opencode.db stays masked;
+/// None for a harness with no config_dir.
 pub fn harness_run_dir(map: &Value, h: &str) -> Option<String> {
     let Value::Str(d) = map.at("harnesses").at(h).at("config_dir") else {
         return None;
@@ -499,6 +501,20 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_sandboxed_harness_keeps_its_runs_under_config_dir_run() {
+        let map = json::parse(r#"{"harnesses":{"free":{"config_dir":"~/free//"},"go":{"config_dir":"/x/go"},"nodir":{}}}"#)
+            .unwrap();
+        let home = std::env::var("HOME").unwrap_or_default();
+        assert_eq!(
+            harness_run_dir(&map, "free"),
+            Some(format!("{home}/free/run"))
+        );
+        assert_eq!(harness_run_dir(&map, "go"), Some("/x/go/run".into()));
+        // NEGATIVE CONTROL: no config_dir, no run dir
+        assert_eq!(harness_run_dir(&map, "nodir"), None);
+    }
 
     #[test]
     fn canary_idle_holds_this_week_under_the_window_only() {

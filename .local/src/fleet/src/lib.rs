@@ -42,6 +42,7 @@ pub mod queue;
 pub mod release_state;
 pub mod row_tags;
 pub mod runtypes;
+pub mod sandbox;
 pub mod schedules;
 pub mod session_outcomes;
 pub mod sessions;
@@ -137,9 +138,25 @@ pub(crate) fn rc_of(s: std::process::ExitStatus) -> i32 {
 
 /// `${K:-default}`.
 pub(crate) fn var_or(k: &str, default: &str) -> String {
-    Some(var(k))
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| default.into())
+    env_set(k).unwrap_or_else(|| default.into())
+}
+
+/// A variable as bash's `${NAME:-}` reads it: empty is unset.
+pub(crate) fn env_set(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.is_empty())
+}
+
+/// The first executable `name` on PATH, as `command -v` finds it.
+pub(crate) fn which(name: &str) -> Option<std::path::PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|d| d.join(name))
+        .find(|p| agent_core::paths::executable(p))
+}
+
+/// A shell word in single quotes, one word to bash and zsh.
+pub(crate) fn quoted(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
 }
 
 /// Field `i` of a tab-separated row, as awk -F'\t' reads it (empty past the last).
