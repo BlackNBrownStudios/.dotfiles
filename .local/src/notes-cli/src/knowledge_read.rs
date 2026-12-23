@@ -23,6 +23,57 @@ pub const PAGE_MAX: usize = 16 * 1024;
 /// How many near pages an unknown name is answered with.
 const NEAR: usize = 5; // mechanism: an error message's length, no operator choice
 
+/// The read verbs of `notes knowledge`.
+#[derive(clap::Subcommand)]
+pub enum Cmd {
+    /// The domains with their page counts, or one domain's pages: name, size, summary
+    List {
+        /// A domain's id, last segment or alias (`core/ops`, `ops`)
+        domain: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Ranked lookup over the compiled pages alone (`notes find` searches the whole vault):
+    /// `name<TAB>line<TAB>score<TAB>title<TAB>snippet`, best first
+    Search {
+        /// The query, in `notes find`'s syntax; `--` goes before a `-word`
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
+        /// Most pages to print
+        #[arg(short = 'n', long, default_value_t = 5)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print a page, or for one over 16 KB its headings, to ask for one with --section
+    Show {
+        /// A page as `list` and `search` name it (`core/ops/ci`), a `[[link]]` or a path
+        page: String,
+        /// Only this section, by its heading or a part of it
+        #[arg(long)]
+        section: Option<String>,
+        /// Only the lines that hold the most of these words
+        #[arg(long = "match", value_name = "WORDS")]
+        words: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+pub fn run(p: &Profile, cmd: Cmd) -> Result<i32> {
+    match cmd {
+        Cmd::List { domain, json } => list(p, domain.as_deref(), json)?,
+        Cmd::Search { query, limit, json } => search(p, &query.join(" "), limit, json)?,
+        Cmd::Show {
+            page,
+            section,
+            words,
+            json,
+        } => show(p, &page, section.as_deref(), words.as_deref(), json)?,
+    }
+    Ok(0)
+}
+
 struct Page {
     name: String,
     path: PathBuf,
@@ -69,7 +120,7 @@ fn kb(bytes: usize) -> String {
 }
 
 /// `list`: the domains with their page counts, or one domain's pages.
-pub fn list(p: &Profile, domain: Option<&str>, as_json: bool) -> Result<()> {
+fn list(p: &Profile, domain: Option<&str>, as_json: bool) -> Result<()> {
     let Some(reg) = knowledge_registry::load(p)? else {
         bail!(
             "no domain registry: {}",
@@ -167,7 +218,7 @@ fn hits(p: &Profile, query: &str, limit: usize) -> Result<Vec<(String, find::Hit
 }
 
 /// `search`: `name<TAB>line<TAB>score<TAB>title<TAB>snippet`, or JSON.
-pub fn search(p: &Profile, query: &str, limit: usize, as_json: bool) -> Result<()> {
+fn search(p: &Profile, query: &str, limit: usize, as_json: bool) -> Result<()> {
     let found = hits(p, query, limit)?;
     if as_json {
         let rows: Vec<Value> = found
@@ -390,7 +441,7 @@ fn view(content: &str, page: &str, section: Option<&str>, words: Option<&str>) -
 }
 
 /// `show`: a page, one section of it, or the lines of either that match.
-pub fn show(
+fn show(
     p: &Profile,
     target: &str,
     section: Option<&str>,

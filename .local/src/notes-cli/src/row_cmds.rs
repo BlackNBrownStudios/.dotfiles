@@ -50,26 +50,21 @@ fn each_stdin_line(mut f: impl FnMut(&str) -> std::io::Result<()>) -> Result<()>
     Ok(())
 }
 
+/// Days one per line, or as a JSON array of strings.
+fn print_days(days: &[chrono::NaiveDate], json: bool) -> Result<()> {
+    let days: Vec<String> = days.iter().map(|d| d.to_string()).collect();
+    if json {
+        println!("{}", serde_json::to_string(&days)?);
+    } else {
+        days.iter().for_each(|d| println!("{d}"));
+    }
+    Ok(())
+}
+
 /// `notes knowledge ...`.
 pub(super) fn knowledge_cmd(prof: &Profile, log: &Logger, sub: KnowledgeCmd) -> Result<i32> {
     Ok(match sub {
-        KnowledgeCmd::List { domain, json } => {
-            knowledge_read::list(prof, domain.as_deref(), json)?;
-            0
-        }
-        KnowledgeCmd::Search { query, limit, json } => {
-            knowledge_read::search(prof, &query.join(" "), limit, json)?;
-            0
-        }
-        KnowledgeCmd::Show {
-            page,
-            section,
-            words,
-            json,
-        } => {
-            knowledge_read::show(prof, &page, section.as_deref(), words.as_deref(), json)?;
-            0
-        }
+        KnowledgeCmd::Read(cmd) => knowledge_read::run(prof, cmd)?,
         KnowledgeCmd::Init { force } => {
             knowledge::init(prof, log, force)?;
             0
@@ -107,14 +102,7 @@ pub(super) fn knowledge_cmd(prof: &Profile, log: &Logger, sub: KnowledgeCmd) -> 
             } else {
                 knowledge::pending(prof, today)
             };
-            if json {
-                let days: Vec<String> = days.iter().map(|d| d.to_string()).collect();
-                println!("{}", serde_json::to_string(&days)?);
-            } else {
-                for d in days {
-                    println!("{d}");
-                }
-            }
+            print_days(&days, json)?;
             0
         }
         KnowledgeCmd::RepoPending { limit } => {
