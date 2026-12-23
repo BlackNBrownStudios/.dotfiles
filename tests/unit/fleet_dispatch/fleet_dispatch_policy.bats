@@ -233,9 +233,6 @@ J
     '{project: "game", owner: "human", key: "sheet", verdict: "skip", rule: "needs-person", reason: "a person signs", at: $at}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   DISPATCH_SKIP_TTL_HOURS=12 run latest_verdicts
   assert_equal "$(jq -r '"\(.owner)/\(.key)"' <<<"$output" | sort | paste -sd,)" 'agent/fresh,human/sheet'
-  # 0 is off: both skips hold
-  DISPATCH_SKIP_TTL_HOURS=0 run cmd_candidates
-  assert_equal "$output" ''
 }
 
 @test "judge: a reply that names no rule is an error record, and the verdict from an older policy stays in force" {

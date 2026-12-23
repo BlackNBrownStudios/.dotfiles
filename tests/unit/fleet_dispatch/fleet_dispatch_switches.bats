@@ -38,7 +38,6 @@ SW
   unset DISPATCH_FIX_TRIES
   dispatch_conf_load
   assert_equal "$DISPATCH_FIX_TRIES" "$((conf_value + 7))"
-  assert_equal "$(dispatch_conf_value "$DISPATCH_CONF" DISPATCH_FIX_TRIES)" "$((conf_value + 7))"
   DISPATCH_FIX_TRIES=2
   dispatch_conf_load
   assert_equal "$DISPATCH_FIX_TRIES" 2

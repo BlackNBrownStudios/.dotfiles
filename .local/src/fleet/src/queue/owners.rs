@@ -7,7 +7,7 @@
 //! derives it), under the shared lock the store op takes unless the caller passes `--held`.
 
 use super::admit::land_step_refs;
-use super::store;
+use super::{board, store};
 use crate::json::Value;
 use agent_core::caller::base;
 use std::fs;
@@ -106,6 +106,12 @@ impl Item {
     /// The tag is one of its space-separated `tags:`.
     fn tagged(&self, t: &str) -> bool {
         format!(" {} ", self.tags).contains(&format!(" {t} "))
+    }
+
+    /// The item file at `path`, bytes that are no UTF-8 replaced, never dropped. None for one with no
+    /// slug or that cannot be read.
+    pub fn read(state: &str, path: &Path) -> Option<Item> {
+        Item::parse(state, &String::from_utf8_lossy(&fs::read(path).ok()?))
     }
 
     /// It works the board row `id`: its `row:` or one it `takes:`.
@@ -523,6 +529,65 @@ pub fn owners<'a>(items: &'a [Item], q: &Ask) -> Result<Vec<&'a Item>, String> {
     Ok(out)
 }
 
+/// The first board row of `mine`, its own or one it `takes:`, that `o` works too and may not share, so a
+/// row never has two items at work (ar-11242: a failed item put back after its row was promoted again ran
+/// beside the new item). Not another phase of its plan: phases may share a row, run side by side or in
+/// after: order, and the phase owner check keeps two items off one phase. None for an ask's resume item,
+/// which shares its asking item's row by design.
+pub fn shared_row(mine: &Item, o: &Item) -> Option<String> {
+    if mine.from.starts_with("ask:") || o.slug == mine.slug {
+        return None;
+    }
+    let row = std::iter::once(mine.row.clone())
+        .chain(words(&mine.takes))
+        .find(|r| !r.is_empty() && o.works_row(r))?;
+    let (phases, theirs) = (words(&mine.phases), words(&o.phases));
+    let sibling = !mine.plan.is_empty()
+        && base(&o.plan) == base(&mine.plan)
+        && !phases.is_empty()
+        && !theirs.is_empty()
+        && !theirs.iter().any(|p| phases.contains(p));
+    (!sibling).then_some(row)
+}
+
+/// The item a queued `mine` waits behind, and the row they share: a running or review one, and of two
+/// queued ones the newer. Never a queued one that waits on `mine` down its after: chain, which would hold
+/// both for ever; a started one waits on nothing, so it always holds.
+pub fn row_ahead<'a>(items: &'a [Item], mine: &Item) -> Option<(&'a Item, String)> {
+    items.iter().find_map(|o| {
+        let row = shared_row(mine, o)?;
+        let newer = || (&o.queued, &o.slug) > (&mine.queued, &mine.slug);
+        let ahead = o.state != "queued" || (newer() && !waits_on(items, o, mine));
+        ahead.then_some((o, row))
+    })
+}
+
+/// `o` waits on `mine`, by its slug or a row it works, directly or down the after: chain of the active
+/// items, a name read as waitpath reads it: the item of that slug, else the items working that board row.
+fn waits_on(items: &[Item], o: &Item, mine: &Item) -> bool {
+    let slugged = |name: &str| items.iter().any(|it| it.slug == name);
+    let rows = std::iter::once(mine.row.clone()).chain(words(&mine.takes));
+    let ids = rows.filter_map(|r| r.rsplit(':').next().map(String::from));
+    let own: Vec<String> = std::iter::once(mine.slug.clone())
+        .chain(ids.filter(|id| !id.is_empty() && !slugged(id)))
+        .collect();
+    let afters = |name: &String| -> Vec<String> {
+        let slugged = slugged(name);
+        items
+            .iter()
+            .filter(|it| match slugged {
+                true => it.slug == *name,
+                false => it.works(name),
+            })
+            .flat_map(|it| it.after.split_whitespace().map(String::from))
+            .collect()
+    };
+    board::walk(&o.slug, &own, |level| {
+        level.iter().map(|n| (n.clone(), afters(n))).collect()
+    })
+    .is_some()
+}
+
 /// overlaps: `<id><TAB><slug><TAB><state><TAB><sessions>` for each row id an item works or
 /// takes, none of `me` (the item filing) and none of their plans or `own_plan` (one plan's phases
 /// share words by design).
@@ -665,6 +730,84 @@ mod tests {
             .into_iter()
             .map(|it| it.slug.clone())
             .collect()
+    }
+
+    #[test]
+    fn a_queued_item_waits_behind_the_one_ahead_on_its_row() {
+        let head = |slug: &str, at: &str, more: &str| {
+            item(
+                &format!("slug: {slug}\nrow: a:ar-1\nqueued: {at}\n{more}"),
+                "t",
+            )
+        };
+        let ahead = |mine: &Item, other: Item| {
+            row_ahead(&[mine.clone(), other], mine).map(|(o, _)| o.slug.clone())
+        };
+        let (old, new) = (head("old", "1", ""), head("new", "2", ""));
+        assert_eq!(ahead(&old, new.clone()).as_deref(), Some("new"));
+        assert_eq!(
+            ahead(&new, old.clone()),
+            None,
+            "the older one does not hold"
+        );
+        let mut review = old.clone();
+        review.state = "review".into();
+        assert_eq!(ahead(&new, review).as_deref(), Some("old"), "at work holds");
+        let takes = head("t", "1", "row: a:ar-2\ntakes: a:ar-1");
+        assert_eq!(ahead(&takes, new.clone()).as_deref(), Some("new"));
+        let chain = [
+            old.clone(),
+            head("new", "2", "after: mid"),
+            head("mid", "0", "after: x old"),
+        ];
+        assert!(row_ahead(&chain, &old).is_none(), "it would never start");
+        let by_row = [
+            old.clone(),
+            head("new", "2", "after: ar-9"),
+            head("z", "0", "row: a:ar-9\nafter: old"),
+        ];
+        assert!(row_ahead(&by_row, &old).is_none(), "through a row's item");
+        let phase =
+            |slug: &str, at: &str, n: &str| head(slug, at, &format!("plan: p.md\nphases: {n}"));
+        let (p1, p2) = (phase("p1", "1", "1"), phase("p2", "2", "2"));
+        assert_eq!(ahead(&p1, p2), None, "phases of a plan share its row");
+        let again = phase("p1-2", "2", "1");
+        assert_eq!(
+            ahead(&p1, again).as_deref(),
+            Some("p1-2"),
+            "one phase twice"
+        );
+        let resume = head("res", "1", "from: ask:x1");
+        assert_eq!(ahead(&resume, new), None, "it shares the asker's row");
+    }
+
+    #[test]
+    fn a_newer_item_waiting_on_a_row_of_the_older_one_does_not_hold_it() {
+        let ahead = |after: &str, state: &str, third: &str| {
+            let old = item("slug: old\nrow: a:ar-1\ntakes: a:ar-2\nqueued: 1", "t");
+            let mut new = item(
+                &format!("slug: new\nrow: a:ar-1\nqueued: 2\nafter: {after}"),
+                "t",
+            );
+            new.state = state.into();
+            let items = [old.clone(), new, item(third, "t")];
+            row_ahead(&items, &old).map(|(o, _)| o.slug.clone())
+        };
+        let mid = "slug: mid\nrow: a:ar-3\nafter: ar-2";
+        assert_eq!(ahead("ar-2", "queued", mid), None, "a row old takes");
+        assert_eq!(ahead("ar-3", "queued", mid), None, "down the chain");
+        for (after, state, third, why) in [
+            ("ar-9", "queued", mid, "a row old does not work"),
+            ("ar-2", "running", mid, "a started item waits on nothing"),
+            (
+                "ar-2",
+                "queued",
+                "slug: ar-2\nrow: a:ar-4",
+                "a live slug is that item",
+            ),
+        ] {
+            assert_eq!(ahead(after, state, third).as_deref(), Some("new"), "{why}");
+        }
     }
 
     #[test]

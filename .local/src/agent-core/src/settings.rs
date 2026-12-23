@@ -770,7 +770,7 @@ mod tests {
         "dispatch": {"path": "dispatch.conf", "prefix": "DISPATCH_"}
       },
       "settings": [
-        {"key": "pace.WAKE_BUDGET", "type": "int", "min": 0, "max": 6, "conf": "pace", "who": "human"},
+        {"key": "pace.WAKE_SETTLE_MIN", "type": "int", "min": 0, "max": 6, "conf": "pace", "who": "human"},
         {"key": "pace.SLACK", "type": "float", "conf": "pace"},
         {"key": "runner.shepherd.FLEET_SHEPHERD_DEBOUNCE_MIN", "type": "int", "conf": "runner"},
         {"key": "runner.shepherd.ENABLED", "type": "enum", "values": ["yes", "no"], "conf": "runner"},
@@ -793,7 +793,7 @@ mod tests {
             "settings.json",
             &REGISTRY.replace("RUNNERS", &dir.join("runners").display().to_string()),
         );
-        w("pace.conf", "# why\nWAKE_BUDGET=3\nSLACK=\"0.5\"\n");
+        w("pace.conf", "# why\nWAKE_SETTLE_MIN=3\nSLACK=\"0.5\"\n");
         w(
             "runners/shepherd.conf",
             "FLEET_SHEPHERD_DEBOUNCE_MIN=30\nENABLED='no '\n",
@@ -833,7 +833,7 @@ mod tests {
     #[test]
     fn each_conf_form_reads_its_default() {
         let (_f, s) = fx("forms", "");
-        assert_eq!(s.get("pace.WAKE_BUDGET").unwrap(), "3");
+        assert_eq!(s.get("pace.WAKE_SETTLE_MIN").unwrap(), "3");
         assert_eq!(s.get("pace.SLACK").unwrap(), "0.5");
         assert_eq!(
             s.get("runner.shepherd.FLEET_SHEPHERD_DEBOUNCE_MIN")
@@ -846,47 +846,50 @@ mod tests {
         assert_eq!(s.get("dispatch.MAX_LOAD").unwrap(), "24");
         assert_eq!(s.get("source.ALERT").unwrap(), "a,b");
         assert_eq!(s.get("session.IDLE").unwrap(), "60");
-        assert_eq!(s.source("pace.WAKE_BUDGET").as_deref(), Some("default"));
+        assert_eq!(s.source("pace.WAKE_SETTLE_MIN").as_deref(), Some("default"));
     }
 
     #[test]
     fn a_window_beats_the_standing_override_and_an_ended_one_falls_back() {
         let (_f, s) = fx(
             "layers",
-            "pace.WAKE_BUDGET|5|1||me\npace.WAKE_BUDGET|1|900|1100|me\nsource.ALERT|c|1|999|me\n",
+            "pace.WAKE_SETTLE_MIN|5|1||me\npace.WAKE_SETTLE_MIN|1|900|1100|me\nsource.ALERT|c|1|999|me\n",
         );
-        assert_eq!(s.get("pace.WAKE_BUDGET").unwrap(), "1");
-        assert_eq!(s.source("pace.WAKE_BUDGET").as_deref(), Some("window 1100"));
+        assert_eq!(s.get("pace.WAKE_SETTLE_MIN").unwrap(), "1");
+        assert_eq!(
+            s.source("pace.WAKE_SETTLE_MIN").as_deref(),
+            Some("window 1100")
+        );
         assert_eq!(s.get("source.ALERT").unwrap(), "a,b");
         assert_eq!(
             s.overrides("pace").unwrap(),
-            vec![("pace.WAKE_BUDGET".into(), "1".into())]
+            vec![("pace.WAKE_SETTLE_MIN".into(), "1".into())]
         );
         assert_eq!(s.override_of("source.ALERT").unwrap(), None);
     }
 
     #[test]
     fn a_bad_value_or_row_is_refused_naming_its_file() {
-        let (f, s) = fx("bad", "pace.WAKE_BUDGET|08|1||me\n");
-        let e = s.get("pace.WAKE_BUDGET").unwrap_err();
+        let (f, s) = fx("bad", "pace.WAKE_SETTLE_MIN|08|1||me\n");
+        let e = s.get("pace.WAKE_SETTLE_MIN").unwrap_err();
         assert!(
-            e.starts_with("a pace.WAKE_BUDGET row in ") && e.contains("settings end"),
+            e.starts_with("a pace.WAKE_SETTLE_MIN row in ") && e.contains("settings end"),
             "{e}"
         );
         assert!(s.overrides("pace").is_err());
-        assert_eq!(s.source("pace.WAKE_BUDGET"), None);
-        let e = s.require("pace.WAKE_BUDGET").unwrap_err();
+        assert_eq!(s.source("pace.WAKE_SETTLE_MIN"), None);
+        let e = s.require("pace.WAKE_SETTLE_MIN").unwrap_err();
         assert!(
-            e.ends_with("\nno readable value for pace.WAKE_BUDGET"),
+            e.ends_with("\nno readable value for pace.WAKE_SETTLE_MIN"),
             "{e}"
         );
         std::fs::write(f.dir.join("overrides"), "").unwrap();
-        std::fs::write(f.dir.join("pace.conf"), "WAKE_BUDGET=1.5\n").unwrap();
-        let e = s.get("pace.WAKE_BUDGET").unwrap_err();
+        std::fs::write(f.dir.join("pace.conf"), "WAKE_SETTLE_MIN=1.5\n").unwrap();
+        let e = s.get("pace.WAKE_SETTLE_MIN").unwrap_err();
         assert_eq!(
             e,
             format!(
-                "pace.WAKE_BUDGET is not set to a whole number in {}/pace.conf",
+                "pace.WAKE_SETTLE_MIN is not set to a whole number in {}/pace.conf",
                 f.dir.display()
             )
         );
@@ -904,26 +907,26 @@ mod tests {
     fn a_row_of_a_locked_key_stops_nothing() {
         let (_f, s) = fx(
             "locked",
-            "safety.SWITCH|garbage|x||me\npace.WAKE_BUDGET|2|1||me\n",
+            "safety.SWITCH|garbage|x||me\npace.WAKE_SETTLE_MIN|2|1||me\n",
         );
         assert_eq!(s.overrides("pace").unwrap().len(), 1);
-        assert_eq!(s.get("pace.WAKE_BUDGET").unwrap(), "2");
+        assert_eq!(s.get("pace.WAKE_SETTLE_MIN").unwrap(), "2");
     }
 
     #[test]
     fn check_holds_types_bounds_and_the_class_pair() {
         let (_f, s) = fx("check", "");
-        assert!(s.check("pace.WAKE_BUDGET", "6").is_ok());
+        assert!(s.check("pace.WAKE_SETTLE_MIN", "6").is_ok());
         assert_eq!(
-            s.check("pace.WAKE_BUDGET", "7").unwrap_err(),
+            s.check("pace.WAKE_SETTLE_MIN", "7").unwrap_err(),
             format!(
-                "7 is over pace.WAKE_BUDGET's max of 6 (its row in {})",
+                "7 is over pace.WAKE_SETTLE_MIN's max of 6 (its row in {})",
                 s.registry()
             )
         );
         assert_eq!(
-            s.check("pace.WAKE_BUDGET", "x").unwrap_err(),
-            "pace.WAKE_BUDGET takes a whole number, not 'x'"
+            s.check("pace.WAKE_SETTLE_MIN", "x").unwrap_err(),
+            "pace.WAKE_SETTLE_MIN takes a whole number, not 'x'"
         );
         assert!(s.check("pace.SLACK", "-0.5").is_ok());
         assert!(s.check("pace.SLACK", "1.").is_err());
@@ -941,7 +944,7 @@ mod tests {
             .check("nope.KEY", "1")
             .unwrap_err()
             .starts_with("'nope.KEY' is not a setting in "));
-        assert!(s.who_human("pace.WAKE_BUDGET") && !s.who_human("pace.SLACK"));
+        assert!(s.who_human("pace.WAKE_SETTLE_MIN") && !s.who_human("pace.SLACK"));
         assert!(s.locked("safety.SWITCH") && !s.locked("pace.SLACK"));
     }
 

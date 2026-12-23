@@ -52,6 +52,7 @@ pub mod restore;
 pub mod resume;
 pub mod rollup;
 pub mod rollup_pass;
+pub mod roundnext;
 pub mod rowfacts;
 pub mod rowstate;
 mod rowstate_contract;
@@ -81,11 +82,15 @@ pub mod walkload;
 pub mod worker;
 
 // What the pass reads before a start: the gates, the leases, the load, the marks and the board snapshots.
+pub mod claude_start;
 pub mod gate;
+pub mod gateway;
 pub mod lease;
 pub mod load;
 pub mod marks;
+pub mod routing;
 pub mod snap;
+pub mod source_gate;
 
 use crate::json::Value;
 
