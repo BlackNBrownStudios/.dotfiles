@@ -125,7 +125,7 @@ def ev(expr, part=None):
     return eval(e.strip(), {"fromJSON": json.loads, "matrix": types.SimpleNamespace(part=part), "github": types.SimpleNamespace(event_name=sys.argv[2])})
 steps = {s.get("name"): s for s in job["steps"]}
 gate = steps["Rust gate"]
-for part in ev(job["strategy"]["matrix"]["part"]):
+for part in ev(job["strategy"]["matrix"]["part"]) if "strategy" in job else ["one"]:
     with tempfile.TemporaryDirectory() as d:
         os.mkdir(d + "/tests")
         with open(d + "/tests/docker.sh", "w") as f:
