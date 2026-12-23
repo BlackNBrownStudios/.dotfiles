@@ -30,7 +30,7 @@
 # mirror: a GitHub repo whose project map tracker names a forgejo_mirror gets a mirror-sync POST on that Forgejo pull mirror, then a bounded wait until the mirror has the merge commit (the mirror-sync op), so a job that reads the mirror sees the merge at once; a refusal or a slow pull is a line, never a landing failure.
 # item: the queue item gets pr:, merged:, this session (only when it is the item's worker, not a coordinator landing by hand) and landed_by, the project credited by the changed files, and moves to done (ok unless --partial); a red watch item resolves its watch first (watch_gate, its reads agent-queue store ops in fleet src/queue/redclose.rs), any item resolves the watch of each cause it took over, and an item adopt-prs filed rechecks each of ADOPT_WATCHES, never refusing on one. A done ok item with no PR in this PR's repo adds it to its lists; an open item's earlier PR with no merge recorded takes it from its forge, and one not merged refuses before the merge (settle_prior).
 # board: the item's row closes with proof "pr:<owner>/<repo>#<pr> commit:<sha>" on the final landing; an item with no row, from no board:, ask:, canary or trainee, no takes: and no job, first gets one on its project's agent board from its title (landed_row, admission row notes-admit-landed); a row with open children is un-started instead. A row another open item names stays open (row_worker). An adopt-prs item never links a PR body's Task: row whose last item was returned unfinished: once merged it is un-started (unless another open item works it) and noted "PR <ref> landed part of this; check the goal" (link_task_row, reopen_part_row).
-# plan: each phase the item runs is ticked "(#<pr>)" with no flag (landed_phases: its plan: and phases:, its task's "Phase N of the plan <file>" brief, and that brief on its row or a row it takes), as is an explicit --plan. An item and call that name no plan tick the one approved plan its board row has when it has one open phase (hand_plan). --plan ticks "- [ ] <phase>" to "- [x] <phase> (#<pr>)" (a P<N> phase by its label, so a reworded line ticks; no open match is a line to tick by hand); with no open phase left, each row on the plan's `rows:` line closes with the same proof.
+# plan: each phase the item runs is ticked "(<owner>/<repo>#<pr>)" with no flag (landed_phases: its plan: and phases:, its task's "Phase N of the plan <file>" brief, and that brief on its row or a row it takes), as is an explicit --plan. An item and call that name no plan tick the one approved plan its board row has when it has one open phase (hand_plan). --plan ticks "- [ ] <phase>" under ## Phases to "- [x] <phase> (<owner>/<repo>#<pr>)" (a P<N> phase by its label, so a reworded line ticks; no one open match is a line to tick by hand). Every tick is `agent-queue plan-tick` (fleet src/queue/plantick.rs); with no open phase left, each row on the plan's `rows:` line closes with the same proof.
 # after: one "body:" line scores the PR body (comms-lint --channel pr-body), never failing; a ~/.cache *.md or *.txt holding the merged body is deleted. Each "After deploy: <step>" line (a leading at:<time> holds it) is its own item (deploy_steps), as is each step of the repo's .agent-land/after-merge (after_merge_steps; a {role} step adds one item per role the merge changed via role_targets, and a queued item that never started carries a merge only when its Roles cover them; tagged needs:cluster because only this machine holds the keys to apply live state).
 #
 # --partial records a merged PR with partial: yes and leaves the item and row open for a final landing without it; open_pr: moves off the merged PR to the one it named before, or a pr: ref still open, else clears; on an item another session owns it records the PR without claiming the item, as does a final landing by a session that is not the item's worker. One PR per repo per item unless --partial; the next run after a session ends makes the final landing (fleet-dispatch settle_partial).
@@ -672,8 +672,7 @@ if [ -n "$plan$phase" ]; then
   [ -z "${canon:-}" ] || { stub="$plan"; plan="$canon"; echo "plan: $stub is a pointer stub; its phases are in $plan"; }
   # Checked before the merge, so a bad phase name cannot leave a merged PR half recorded. A line this PR ticked already
   # passes: the item's close ticks it, and a run that failed after the close is run again.
-  n=$(P="- [ ] $phase" awk 'index($0, ENVIRON["P"]) == 1 { n++ } END { print n + 0 }' "$plan")
-  [ "$n" -eq 1 ] || { [ "$n" -eq 0 ] && plan_ticked "$plan" "$phase"; } || die "plan: $n unchecked lines start with \"- [ ] $phase\", need exactly 1"
+  why=$(agent-queue plan-tick "$plan" "#$pr" --phase "$phase" --dry-run 2>&1) || die "plan: $why"
 fi
 landed_phases
 
@@ -749,7 +748,7 @@ if [ "$dry" -eq 1 ]; then
   fi
   mapfile -t b < <(board_cmd)
   [ "$partial" -eq 1 ] || [ "${#b[@]}" -eq 0 ] || echo "board: notes ${b[*]}"
-  [ -z "$plan" ] || echo "plan: tick \"- [ ] $phase\" -> \"- [x] ... (#$pr)\" in $plan"
+  [ -z "$plan" ] || echo "plan: tick \"- [ ] $phase\" -> \"- [x] ... (<owner>/<repo>#$pr)\" in $plan"
   [ -z "$land_phases" ] || while IFS=$'\t' read -r lp_f lp_n; do echo "plan: tick phase $lp_n of $lp_f, the item's (landed_phases), when still open"; done <<<"$land_phases"
   [ "$partial" -eq 1 ] || [ -z "$(item_taken_rows)" ] ||
     echo "rows: close $(item_taken_rows | tr '\n' ' ')with pr:$pr, the rows the item takes (takes:)"
@@ -1016,14 +1015,29 @@ elif [ "${#b[@]}" -gt 0 ]; then
 fi
 reopen_part_row
 
+# The boxes this PR ticks, each by the one writer, `agent-queue plan-tick`. The PR is merged, so a box that cannot be
+# ticked is a line, never a failed landing.
 if [ -n "$plan" ]; then
-  # The PR is merged, so a line that cannot be ticked is a line, never a failed landing (as tick_landed_phases says).
-  if plan_tick "$plan" "$phase"; then
-    { [ -z "$stub" ] || plan_tick "$stub" "$phase" || echo "plan: could not tick the stub $stub"; }; echo "plan: ticked \"$phase\""; close_plan_rows
-  else echo "plan: no open line of $plan matches \"- [ ] $phase\" (a P<N> label by its number): tick it by hand"
-  fi
+  rc=0
+  agent-queue plan-tick "$plan" "$pr_ref" --phase "$phase" || rc=$?
+  case $rc in
+    0) { [ -z "$stub" ] || agent-queue plan-tick "$stub" "$pr_ref" --phase "$phase" || echo "plan: could not tick the stub $stub"; }; echo "plan: ticked \"$phase\""; close_plan_rows ;;
+    3 | 4) echo "plan: no open line of $plan matches \"- [ ] $phase\" (a P<N> label by its number): tick it by hand" ;;
+    *) echo "plan: could not tick \"$phase\" in $plan: agent-queue plan-tick $(printf '%q ' "$plan" "$pr_ref" --phase "$phase")" ;;
+  esac
 fi
-[ "$done_as" = more ] || [ "$done_as" = again ] || tick_landed_phases
+# Then each phase landed_phases found, and its plan's rows when that was its last one. One the item's close ticked with
+# this PR answers 0 too, so a row the close could not close is said here; one ticked otherwise (3) is left.
+[ "$done_as" = more ] || [ "$done_as" = again ] || [ -z "$land_phases" ] || while IFS=$'\t' read -r lp_f lp_n; do
+  rc=0
+  agent-queue plan-tick "$lp_f" "$pr_ref" --n "$lp_n" || rc=$?
+  case $rc in
+    0) echo "plan: ticked phase $lp_n of $lp_f"; plan=$lp_f close_plan_rows ;;
+    3) ;;
+    4) echo "plan: phase $lp_n of $lp_f is not one line there, or the plan is gone; left as is" ;;
+    *) echo "plan: could not tick phase $lp_n of $lp_f: agent-queue plan-tick $lp_f $pr_ref --n $lp_n" ;;
+  esac
+done <<<"$land_phases"
 # The rows the item takes close with its own row: one path for a oneshot's --takes and a plan phase's `takes <row-id>`.
 if [ "$partial" -eq 0 ] && [ "$done_as" != more ] && [ "$done_as" != again ]; then
   taken=$(item_taken_rows)

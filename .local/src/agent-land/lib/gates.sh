@@ -768,8 +768,8 @@ pr_forge() { if [ -n "$fj" ]; then echo fj; else echo gh; fi; }
 # --plan pointer stub) names the PRs its work spans, and one still open on either forge (pr_open_listed, read
 # only when the plan names one) refuses a full landing as an "Item:" line does, unless its body's first
 # "Item:" line names another item (that one is another item's work the plan only mentions). Only a ref
-# naming its repo counts (plan_pr_refs): a bare #N is ambiguous across the repos one item spans, and the
-# phase tick writes one from any repo. The multi-phase plan an item's plan: names is not read, since its
+# naming its repo counts (plan_pr_refs): a bare #N is ambiguous across the repos one item spans, and a
+# tick by hand may write one from any repo. The multi-phase plan an item's plan: names is not read, since its
 # other phases' PRs are other items'. Why: hc-730 closed on public #3979, landed without --partial, while
 # Forgejo .dotfiles-private#1, which its plan named and whose body had no "Item:" line, was still open
 # (2026-11-30, ar-7466).
