@@ -39,7 +39,7 @@ settle() {
     proof_outcome fleet-dispatch "$1" "$2" 2>/dev/null || true
     # its line in passes.jsonl (fleet src/dispatch/pass_lines.rs): the gate the reason names unless PASS_GATE does, the starts
     # this outcome made, and whether one went past a pace floor or beside no Claude room, set where the start settles (ar-9852)
-    dispatch_store pass-record --outcome "$1" --gate "${PASS_GATE:-}" --started "${PASS_STARTED:-0}" --floor "${PASS_FLOOR:-0}" --paced "${PASS_PACED:-0}" "$2" || :
+    dispatch_store pass-record --outcome "$1" --gate "${PASS_GATE:-}" --started "${PASS_STARTED:-0}" --floor "${PASS_FLOOR:-0}" --paced "${PASS_PACED-}" "$2" || :
   else
     proof_runner_outcome "$1" "$2" 2>/dev/null || true
     [ "$1" != WORKED ] || proof_hold_end fleet-dispatch
@@ -52,22 +52,23 @@ pass_clear() { PASS_GATE='' PASS_STARTED=0 PASS_FLOOR=0 PASS_PACED=0; }
 
 # room_record <active items json> <room> <room before the launches, 0 with none> -- keep a room read (pass_room) for its line
 # in room.jsonl beside passes.jsonl (fleet src/dispatch/pass_lines.rs; its fields: docs/contract.md): the items nothing
-# holds, and room the starts that fit them (room_fits). Room is null when it is 0 only because the launches of the round a
-# kick serves beside took a room that fit items: such a read is no read of the room. fleet-bench close_to_start_p90_s reads
-# it: was a start owed after a close (ar-8065). Written once the read's picks are known (room_flush); a queue jq cannot
-# read writes nothing. Sets the caller's locals room_line and room_picks (main declares them per verb).
+# holds, and room the starts that fit them (route.rs fits, room-fits). fleet-bench close_to_start_p90_s reads
+# it: was a start owed after a close (ar-8065). Written once the read's picks are known (room_flush); a queue that does
+# not parse writes nothing. Sets the caller's locals room_line and room_picks (main declares them per verb).
 room_record() {
   room_flush
-  local fits runnable before=0
-  read -r fits runnable < <(room_fits "$1" "$2")
-  [ -n "$runnable" ] || return 0
-  [ "$fits" != 0 ] || [ "$3" = 0 ] || read -r before _ < <(room_fits "$1" "$3")
-  [ "$before" = 0 ] || fits=null
-  room_picks=0 room_line="$EPOCHSECONDS $runnable $fits $TOTAL_LIVE $TARGET ${KICK_WAKE%% *}"
+  local fits='' runnable='' wake=${KICK_WAKE:-} PLACE_QUEUE=$1 ACCT_ROWS='' ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0 ACCT_RC=0
+  # A kick reads kblab acct's room once for its room reads, kept in a file (a serve runs in a subshell): a later round's fits are telemetry, not a start.
+  local kept; kept=$(kick_cache acct-room)
+  [ -z "$kept" ] || [ ! -s "$kept" ] || ACCT_ROWS=$(<"$kept")
+  [ "$2$3" = 00 ] || acct_room || ACCT_RC=$?   # once for every item's route, as unplaced reads it
+  [ -z "$kept" ] || [ -z "$ACCT_ROWS" ] || [ -s "$kept" ] || printf '%s' "$ACCT_ROWS" >"$kept"
+  read -r fits runnable < <(place_routed room-fits --room "$2" --before "$3") || :
+  [ -z "$runnable" ] || room_picks=0 room_line="$EPOCHSECONDS $runnable $fits $TOTAL_LIVE $TARGET ${wake%% *}"
 }
 
 # room_flush [rc] -- write the pending room line (room_record), its room capped at the items the read's picks readied
-# (room_picks, round_picks: start_item_prep's rc 0, a launch that then failed included). room_fits counts the units
+# (room_picks, round_picks: start_item_prep's rc 0, a launch that then failed included). room-fits counts the units
 # free, not pick_item's and start_item_prep's holds (a red cluster, no checkout here, the run-units
 # reserve, the gate, no account room), so a read whose every runnable item was held owed no start (ar-9861: 470 such
 # reads were about half of close_to_start_p90_s's 1556 s). A read stopped by a fault or a yield
@@ -77,40 +78,7 @@ room_flush() {
   [ -n "${room_line:-}" ] || return 0
   local line=$room_line p=${room_picks:-0}; room_line=''
   [ "${1:-0}" = 0 ] || p=null   # a fault: no cap
-  dispatch_store room-log --picks "$p" --kick "${KICK:-0}" "$line" || :
-}
-
-# room_fits <active items json> <room> -> "<fits> <runnable>": the queued items nothing holds, and the starts up to room they
-# make now: each takes its run units from the first place that takes it and has them left, a worker host_takers
-# names whose host_why is clear (a worker's host_free, this machine's UNITS_FREE).
-# A worker's free unit is no start for an item that stays here by design (host_agent: stacked, red, cloud-ok) or on
-# a harness it does not run (ar-4935: room read 22 to 33 while this machine was full and every item was stacked). The places
-# are asked once per project, run units, cluster login and harness (host_agent, which says what stays here); it stops
-# at room or when no place has a unit left. A queue jq cannot read says nothing.
-room_fits() {
-  local rows key it need place n=0 left; local -A places=() budget=()
-  local ACCT_ROWS='' ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0 ACCT_RC=0 HOST_AGENT_IT='' HOST_AGENT_IS=''
-  # A kick reads kblab acct's room once for its room_fits, kept in a file (this runs in a subshell): a later round's fits are telemetry (room.jsonl), not a start.
-  local kept; kept=$(kick_cache acct-room)
-  [ -z "$kept" ] || [ ! -s "$kept" ] || ACCT_ROWS=$(<"$kept")
-  rows=$(jq -r 'select(.state == "queued" and .hold == null and (.mode // "") != "job") | (if .weight == "heavy" then 2 else 1 end) as $n |
-    "\($n)\t\(.project) \($n) \((.tags // "") | split(" ") | index("needs:workflow-scope") != null) \(.stacked_on // "")\t\(tojson)"' <<<"$1" 2>/dev/null) || return 0
-  [ -z "$rows" ] || [ "$2" = 0 ] || acct_room || ACCT_RC=$?   # once for every item's route (host_agent), as unplaced reads it: unread, each item read it, 1 s each
-  [ -z "$kept" ] || [ -z "$ACCT_ROWS" ] || [ -s "$kept" ] || printf '%s' "$ACCT_ROWS" >"$kept"
-  budget[$FLEET_HOST]=$(( UNITS_FREE > 0 ? UNITS_FREE : 0 )); left=${budget[$FLEET_HOST]}
-  for place in $(probed_workers); do budget[$place]=$(host_free "$place"); left=$(( left + ${budget[$place]} )); done
-  while IFS=$'\t' read -r need key it; do
-    [ -n "$need" ] && [ "$n" -lt "$2" ] && [ "$left" -gt 0 ] || break
-    HOST_AGENT_IT='' HOST_AGENT_IS=$(host_agent "$it"); HOST_AGENT_IT=$it   # read once: host_takers asks it again
-    key+=" $(lease_causes "$it") $HOST_AGENT_IS"
-    [ -n "${places[$key]+set}" ] || places[$key]=$(for place in $(host_takers "$it"); do
-        [ -z "$(host_why "$place" "$need")" ] && echo "$place"; done; true)
-    for place in ${places[$key]}; do
-      [ "${budget[$place]:-0}" -ge "$need" ] || continue
-      budget[$place]=$(( ${budget[$place]} - need )); left=$(( left - need )); n=$(( n + 1 )); break
-    done
-  done <<<"$rows"
-  echo "$n $(grep -c . <<<"$rows")"
+  dispatch_store room-log --picks "$p" --kick "${KICK:-0}" "$line" || :   # mechanism: KICK is cmd_kick's own mark, never a setting
 }
 
 # settle_board <outcome> <why> -- settle a pass on its board step. A pass that came here past held
@@ -155,7 +123,8 @@ room_reads_said() { awk 'NF { n++; s += $1 } END { if (n) printf ", %d room inpu
 # syncs with the store, so any machine reads why a pass ran long (ar-8757) and how the holder's last pass ended (the
 # dispatch node, hub-core pass_health, ar-10155). The second in a row stopped with nothing started pages the human (ar-10187).
 pass_steps_record() {
-  dispatch_store pass-steps --file "$PASS_STEPS_LOG" --host "${FLEET_HOST:-$(hostname -s)}" --stopped "$1" --settled "${SETTLED:-}" --started "${STARTED:-0}" \
+  local n=${STARTED:-0}   # mechanism: no start counted yet is none
+  dispatch_store pass-steps --file "$PASS_STEPS_LOG" --host "${FLEET_HOST:-$(hostname -s)}" --stopped "$1" --settled "${SETTLED:-}" --started "$n" \
     --secs "$SECONDS" --open "$(( SECONDS - PASS_MARK ))" --steps "$PASS_TIMES" "${2:-}" || :
 }
 

@@ -15,7 +15,7 @@ use super::ledger::Ledger;
 use super::{browsers, close, health, tick, views};
 use crate::ask::sys::{self, Opt};
 use crate::clock::now;
-use crate::hosts::{self, lease_tool};
+use crate::hosts::{self, lease_held};
 use crate::json::Value;
 use crate::signals;
 pub(super) use child::Scratch;
@@ -63,11 +63,6 @@ pub struct Cfg<'a> {
     /// threshold, which fails the steps that give rows their verdict.
     pub verdict: Result<close::Cfg, String>,
     pub browsers: Result<Browsers<'a>, String>,
-}
-
-/// This machine holds the fleet lease, as it last read it (no network): `fleet-lease held` exits 0.
-pub fn lease_held() -> bool {
-    sys::run(&[&lease_tool(), "held"], &Opt::silent()).ok()
 }
 
 /// A source the pass could not read, named in the state document; a note that cannot be written (the

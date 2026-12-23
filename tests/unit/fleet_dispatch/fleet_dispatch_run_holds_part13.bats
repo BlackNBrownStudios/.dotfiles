@@ -62,7 +62,7 @@ load 'fleet_dispatch_run_holds'
   assert_equal "$(last_pass)" '{"outcome":"FAILED","gate":"a start failed","started":0,"floor":false,"paced":false}'
 }
 
-# ar-9861: room_fits counts free units, not the holds a pick then applies, so a read whose every runnable item was held
+# ar-9861: room-fits counts free units, not the holds a pick then applies, so a read whose every runnable item was held
 # recorded room the pass could not start, and close_to_start_p90_s counted closes waiting on it. The line's room is
 # what the read's own picks readied (room_flush).
 @test "room record: a read whose runnable item a hold keeps from starting records room 0; one it starts records its room (ar-9861)" {

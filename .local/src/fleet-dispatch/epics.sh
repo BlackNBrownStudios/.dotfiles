@@ -17,7 +17,7 @@
 # is queued: the pass logs the held epics by reason once, and the next pass tries again. A gated board's
 # evidence gate admits the row from this runner alone (notes-gate-verify-check, ar-7586).
 # Its item carries needs:lease: the brief counts rows with `fleet-dispatch row-state --dry-run --json`, which
-# reads the fleet lease holder's live state, so lease_host starts it only there (verify-ar-8419-4 on a worker, ar-9407).
+# reads the fleet lease holder's live state, so placement (lease.rs) starts it only there (verify-ar-8419-4 on a worker, ar-9407).
 reconcile_epics() {
   local board landed prof project id done_ title slug again out rc why r ev
   local -A held=() nheld=() seen=()
