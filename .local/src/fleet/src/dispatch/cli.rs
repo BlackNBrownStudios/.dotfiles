@@ -29,6 +29,10 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         .or_else(|| route(c, super::startrows::OPS))
         .or_else(|| route(c, super::trainee::OPS))
         .or_else(|| route(c, super::trainee_gate::OPS))
+        .or_else(|| route(c, super::source_gate::OPS))
+        .or_else(|| route(c, super::routing::OPS))
+        .or_else(|| route(c, super::gateway::OPS))
+        .or_else(|| route(c, super::claude_start::OPS))
         .or_else(|| route(c, super::trainee_pool::OPS))
         .or_else(|| route(c, bash_fns::OPS))
         .or_else(|| route(c, super::held::OPS))
@@ -107,10 +111,6 @@ mod tests {
     fn an_op_refuses_a_flag_or_word_it_does_not_take() {
         assert_eq!(run(&args(&["claude-pin", "--x", "1"])), 64);
         assert_eq!(run(&args(&["claude-pin", "extra"])), 64);
-        assert_eq!(
-            run(&args(&["harness-key-file", "--harnesses", "/nonexistent"])),
-            64
-        );
         assert_eq!(run(&args(&["start-routed"])), 64);
     }
 
@@ -161,27 +161,7 @@ mod tests {
     }
 
     #[test]
-    fn harness_key_file_reads_the_map_and_answers_1_for_none() {
-        let s = Scratch::new("dispatch-keyfile");
-        let map = s.0.join("h.json");
-        write(&map, r#"{"harnesses":{"a":{"key_file":"/k/a"}}}"#);
-        let m = map.to_str().unwrap();
-        assert_eq!(run(&args(&["harness-key-file", "--harnesses", m, "a"])), 0);
-        // NEGATIVE CONTROL: a harness with no key and no gateway, a missing map
-        assert_eq!(run(&args(&["harness-key-file", "--harnesses", m, "b"])), 1);
-        assert_eq!(
-            run(&args(&[
-                "harness-key-file",
-                "--harnesses",
-                &s.0.join("no.json").to_string_lossy(),
-                "a"
-            ])),
-            64
-        );
-    }
-
-    #[test]
-    fn canary_idle_and_provider_hold_answer_by_exit() {
+    fn canary_idle_answers_by_exit() {
         let s = Scratch::new("dispatch-ladder");
         let none = s.0.join("none").to_string_lossy().into_owned();
         let stamp = s.0.join("idle");
@@ -208,13 +188,6 @@ mod tests {
             run(&args(&["canary-idle", "--stamp", st, "--min", "x"])),
             64
         );
-        let ends = s.0.join("ends.tsv");
-        write(&ends, &format!("r\tgo\t{}\n", crate::clock::now() + 600));
-        let e = ends.to_str().unwrap();
-        assert_eq!(run(&args(&["provider-hold", "--ends", e, "go"])), 0);
-        assert_eq!(run(&args(&["provider-hold", "--ends", e, "nim"])), 1);
-        assert_eq!(run(&args(&["provider-hold", "--ends", &none, "go"])), 1);
-        assert_eq!(run(&args(&["provider-hold", "--ends", e, "--", ""])), 1);
     }
 
     #[test]

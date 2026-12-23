@@ -978,7 +978,7 @@ queued_pr_line() {
 # live one's item where its session put it: a session waiting on the human is a session status, never a
 # queue state.
 # replay_mark <server> <session> [host] -> the slug a headless run's replay tagged its session with
-# (@headless, gateway_launch), empty while the run is still going or the session is gone.
+# (@headless, gateway.rs), empty while the run is still going or the session is gone.
 replay_mark() { on_host "${3:-}" tmux -L "$1" show-options -qv -t "=$2:" @headless 2>/dev/null; }
 
 # reap_replays -- close each headless run's replay once its item has left the run: cmd_start records
@@ -1138,7 +1138,7 @@ reap_once() {
     elif [ -z "$host" ] && { [ -z "$sess" ] || [ "$live" != 0 ]; } && restoring "$server" "$sess" "${sids##* }"; then reap_seen "$slug"; continue
     elif [ "$live" = 1 ]; then gone=1; [ "$state" = review ] || ! host_down "$host" "$slug" "$started" || lost=$host
     # A headless run whose replay opened: the run and its tail ended, and the replay is a viewer, not an
-    # owner. Running, the tail did not move the item, as a closed window used to say (gateway_launch). In
+    # owner. Running, the tail did not move the item, as a closed window used to say (gateway.rs). In
     # review on a PR, the run parked it there, and only a gone session gets own_parked_pr's fixer or lander:
     # read as live, a red PR sat with nobody on it (2026-11-29: ar-4101 and ar-4026 on agy 4 days,
     # control-menu-reload-sync on nim since 11-25, #3557). One in review with no PR (a report waiting

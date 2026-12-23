@@ -94,8 +94,6 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/row-facts.sh"
 # shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/launch.sh"
-# shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/settle.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/asks.sh"
@@ -363,8 +361,6 @@ PROJECT_MAP_FILE=$DISPATCH_PROJECT_MAP
 . "${MERGE_PROOF_LIB:-$HERE/../lib/agent-merge-proof.sh}"
 # shellcheck source=../lib/pr-ci.sh
 . "$HERE/../lib/pr-ci.sh"
-# shellcheck source=../lib/harness-projects.sh
-. "$HERE/../lib/harness-projects.sh"   # harness_project_why: route, gateway_launch
 # shellcheck source=../lib/chain-event.sh
 . "${CHAIN_EVENT_LIB:-$HERE/../lib/chain-event.sh}"
 # shellcheck source=../lib/stage-hold.sh
@@ -471,7 +467,7 @@ CANARY_JQ='def canary_item: (.from // "") == "canary";'
 # shellcheck source=../lib/run-types.sh
 . "$HERE/../lib/run-types.sh"   # run_type_get, run_type_of_harness
 # shellcheck source=../src/fleet-dispatch/canary-return.sh
-. "$HERE/../src/fleet-dispatch/canary-return.sh"   # canary_return, source_held_why
+. "$HERE/../src/fleet-dispatch/canary-return.sh"   # canary_return
 
 # ASK_JQ: HUMAN_ASK_JQ (fresh_ask, human_ask: lib/human-ask.sh) plus `runs_now`, what preempts and reserves
 # run units: urgent, or a fresh ask.
@@ -515,14 +511,6 @@ IN_FORCE_JQ="$JQ_EPOCH"'
       end;'
 
 # --- judgment ------------------------------------------------------------------------
-
-# --- launch --------------------------------------------------------------------------
-
-# The launchers whose runs go through the LiteLLM gateway (gateway_launch): codex, claude-cloud and claude do not.
-# SPENDS_GATEWAY_JQ: true for an item (or {agent: <harness>}) whose harness, by its launcher, spends it.
-GATEWAY_LAUNCHERS='["opencode","claude-lazer"]'
-SPENDS_GATEWAY_JQ='(.agent // "claude") as $a | ($map[0].harnesses[$a].launcher // $a) as $l | $gl | index($l) != null'
-
 
 # worker_store_pull <host> <item>... -- push the start of each <item> (store_push) and have <host>'s store pull them,
 # then check that store reads each running (worker_pull): a hand start's. A pass's round runs the two halves itself
