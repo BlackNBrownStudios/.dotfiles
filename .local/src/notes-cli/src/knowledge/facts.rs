@@ -1,17 +1,19 @@
-//! what an update drops: the facts on the old page that no page of the batch still holds
+//! what an update drops: the facts on the old page that no page of the batch takes over
 
 use super::*;
 
 /// An update that drops this many facts, and more than [`MAX_LOST_PCT`] of the page's, is refused.
-/// measured: over the 382 updates of 2026-11-20 to 2026-12-23, 337 dropped no fact and 10 crossed
-/// both lines, among them every rewrite that had cut a page by a fifth or more of its facts.
+/// measured: over the vault's 769 page updates of 2026-11-20 to 2026-12-23, 575 dropped no fact
+/// and 18 are refused, among them every rewrite known to have cut a page's claims.
 const MIN_LOST: usize = 10;
 const MAX_LOST_PCT: usize = 10;
-/// A page with fewer facts than [`MIN_LOST`] is prose, so its size is what an update may not gut:
-/// it keeps at least this share of its bytes.
+/// A shorter page that also drops over [`MAX_LOST_PCT`] of its facts, or has too few to judge by,
+/// is refused under this share of its bytes, however few facts went.
 const MIN_KEEP_PCT: usize = 60;
-/// How many dropped facts a message names.
+/// How many dropped facts a message names, and how much of each: the log is never edited, so a
+/// long value (a pasted key) is cut in it.
 const NAMED: usize = 12;
+const NAMED_CHARS: usize = 24;
 
 /// A line an update removes on purpose, and why (retired, wrong, moved to a page named here).
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -24,65 +26,137 @@ pub struct Dropped {
 }
 
 impl Dropped {
-    /// Its line in the day's log, on one line, so quoted page text never reads as a log entry.
-    pub fn log_line(&self) -> String {
-        let one = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-        format!("  - dropped: {} ({})", one(&self.text), one(&self.why))
+    /// The quote, when it is on the old page and has a why.
+    fn said<'a>(&'a self, old: &str) -> Option<&'a str> {
+        let text = self.text.trim();
+        (!text.is_empty() && !self.why.trim().is_empty() && old.contains(text)).then_some(text)
+    }
+
+    /// Its line in the day's log: where the text was on the old page, and why it went. The text
+    /// is not copied, so a secret taken off a page does not land in the log.
+    fn log_line(&self, old: &str) -> Option<String> {
+        let text = self.said(old)?;
+        let from = old[..old.find(text)?].matches('\n').count() + 1;
+        let to = from + text.matches('\n').count();
+        let why = self.why.split_whitespace().collect::<Vec<_>>().join(" ");
+        Some(if from == to {
+            format!("  - dropped old line {from}: {why}")
+        } else {
+            format!("  - dropped old lines {from}-{to}: {why}")
+        })
     }
 }
 
-/// The page without its front matter and its `## Sources` list.
-fn body(content: &str) -> &str {
+/// The log lines of what an update to `file`, not written yet, removes on purpose.
+pub(super) fn log_lines(op: &Op, file: &Path) -> Vec<String> {
+    let old = fs::read_to_string(file).unwrap_or_default();
+    op.dropped.iter().filter_map(|d| d.log_line(&old)).collect()
+}
+
+/// The lines that can hold a fact, each with whether it is in a code fence: no front matter, no
+/// `## Sources` section, no generated repo doc link (`knowledge_hubs.rs` writes those).
+fn lines(content: &str) -> Vec<(&str, bool)> {
     let text = content
         .strip_prefix("---\n")
         .and_then(|r| r.split_once("\n---"))
         .map_or(content, |(_, b)| b);
-    text.split("\n## Sources").next().unwrap_or(text)
-}
-
-/// The checkable facts of a page: code spans, `#123` refs, numbers with their unit, and
-/// all-capital names. Rewording keeps them, so one that is gone is a claim that is gone.
-fn facts(content: &str) -> BTreeSet<&str> {
-    let mut out = BTreeSet::new();
-    for line in body(content).lines() {
-        // Odd pieces of a split on backticks are inside a span; an unclosed one is no span.
-        let parts: Vec<&str> = line.split('`').collect();
-        for (i, span) in parts.iter().enumerate() {
-            let span = span.trim();
-            if i % 2 == 1 && i + 1 < parts.len() && (3..=60).contains(&span.len()) {
-                out.insert(span);
-            }
+    let (mut out, mut fence, mut sources) = (Vec::new(), false, false);
+    for line in text.lines().map(str::trim) {
+        if line.starts_with("```") {
+            fence = !fence;
+            continue;
         }
-        let word = |c: char| c.is_alphanumeric() || matches!(c, '#' | '.' | ',' | '%' | '_' | '-');
-        for w in line.split(|c: char| !word(c)) {
-            let w = w.trim_matches(|c| matches!(c, '.' | ',' | '-' | '_'));
-            let digits = w.strip_prefix('#').unwrap_or(w);
-            let number = digits.starts_with(|c: char| c.is_ascii_digit());
-            let name = w.chars().all(|c| c.is_ascii_uppercase());
-            if w.len() >= 3 && (number || name) {
-                out.insert(w);
-            }
+        if !fence && line.starts_with("## ") {
+            sources = line == "## Sources";
+        }
+        if !sources && !line.starts_with("- [[.repos/") {
+            out.push((line, fence));
         }
     }
     out
 }
 
-/// The facts of `old` that are in none of `pages`, the batch's new contents, so a fact moved to
-/// another page of the batch is kept.
-fn lost<'a>(old: &'a str, pages: &[&str]) -> Vec<&'a str> {
-    facts(old)
+/// The checkable facts of a page: lines of a code fence, code spans, `#123` refs, and words with
+/// a digit or all in capitals (numbers with their unit, versions, names, variables). Rewording
+/// keeps them, so one that is gone is a claim that is gone.
+fn facts(content: &str) -> BTreeSet<&str> {
+    let mut out = BTreeSet::new();
+    for (line, fenced) in lines(content) {
+        if fenced {
+            out.insert(line);
+            continue;
+        }
+        // Odd pieces of a split on backticks are inside a span; an unclosed one is no span.
+        let parts: Vec<&str> = line.split('`').collect();
+        for (i, span) in parts.iter().enumerate() {
+            if i % 2 == 1 && i + 1 < parts.len() {
+                out.insert(span.trim());
+            }
+        }
+        let word = |c: char| c.is_alphanumeric() || matches!(c, '#' | '.' | ',' | '%' | '_' | '-');
+        for w in line.split(|c: char| !word(c)) {
+            let w = w.trim_matches(|c| matches!(c, '.' | ',' | '-' | '_'));
+            let digit = w.contains(|c: char| c.is_ascii_digit());
+            let name = w.chars().all(|c| c.is_ascii_uppercase() || c == '_');
+            if digit || name {
+                out.insert(w);
+            }
+        }
+    }
+    out.retain(|f| f.len() >= 3);
+    out
+}
+
+/// Whether `line` states `fact` as a whole word: `300` is not in `3000`, nor `flag-1` in
+/// `flag-1-old`.
+fn states(line: &str, fact: &str) -> bool {
+    let alnum = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+    // The word goes on past `edge` when the next char is a word char, or joins one on.
+    let goes_on = |edge: Option<char>, mut rest: Box<dyn Iterator<Item = char> + '_>| {
+        let next = rest.next();
+        alnum(edge)
+            && (alnum(next)
+                || matches!(next, Some('_' | '#'))
+                || (matches!(next, Some('.' | ',' | '-')) && alnum(rest.next())))
+    };
+    line.match_indices(fact).any(|(i, _)| {
+        !goes_on(fact.chars().next(), Box::new(line[..i].chars().rev()))
+            && !goes_on(
+                fact.chars().next_back(),
+                Box::new(line[i + fact.len()..].chars()),
+            )
+    })
+}
+
+/// Whether a page states `fact`.
+fn holds(content: &str, fact: &str) -> bool {
+    lines(content).iter().any(|(l, _)| states(l, fact))
+}
+
+/// A page the batch will write: its text now (empty for a new page) and after.
+struct Page {
+    path: String,
+    old: String,
+    new: String,
+}
+
+/// The facts of `page` that its new text does not hold and no other page of the batch gains. A
+/// page that already held one says it about its own topic, so it is no new home.
+fn lost<'a>(page: &'a Page, pages: &[Page]) -> Vec<&'a str> {
+    let gains = |p: &Page, f: &str| p.path != page.path && holds(&p.new, f) && !holds(&p.old, f);
+    facts(&page.old)
         .into_iter()
-        .filter(|f| !pages.iter().any(|p| body(p).contains(f)))
+        .filter(|f| !holds(&page.new, f) && !pages.iter().any(|p| gains(p, f)))
         .collect()
 }
 
 fn named(facts: &[&str]) -> String {
-    let mut s = facts
-        .iter()
-        .take(NAMED)
-        .map(|f| format!("`{f}`"))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let cut = |f: &str| match f.char_indices().nth(NAMED_CHARS) {
+        Some((i, _)) => format!("`{}...`", &f[..i]),
+        None => format!("`{f}`"),
+    };
+    let first: Vec<String> = facts.iter().take(NAMED).map(|f| cut(f)).collect();
+    let mut s = first.join(", ");
     if facts.len() > NAMED {
         s.push_str(&format!(" and {} more", facts.len() - NAMED));
     }
@@ -91,33 +165,21 @@ fn named(facts: &[&str]) -> String {
 
 /// Check an update against the page it replaces. Err = it drops too much with no `dropped` line
 /// saying why. Ok = a warning naming the few facts it drops unsaid, if any.
-fn check_loss(
-    old: &str,
-    new: &str,
-    pages: &[&str],
-    dropped: &[Dropped],
-) -> Result<Option<String>, String> {
-    let said: Vec<&str> = dropped
-        .iter()
-        .filter(|d| !d.why.trim().is_empty())
-        .map(|d| d.text.trim())
-        .filter(|t| !t.is_empty() && old.contains(t))
-        .collect();
-    let total = facts(old).len();
-    if total < MIN_LOST {
-        let kept = new.len() + said.iter().map(|t| t.len()).sum::<usize>();
-        if kept * 100 < old.len() * MIN_KEEP_PCT {
-            return Err(format!(
-                "shrinks the article from {} to {} bytes with no `dropped` line for what went",
-                old.len(),
-                new.len()
-            ));
-        }
-    }
-    let gone: Vec<&str> = lost(old, pages)
+fn check_loss(page: &Page, pages: &[Page], dropped: &[Dropped]) -> Result<Option<String>, String> {
+    let said: Vec<&str> = dropped.iter().filter_map(|d| d.said(&page.old)).collect();
+    let total = facts(&page.old).len();
+    let gone: Vec<&str> = lost(page, pages)
         .into_iter()
-        .filter(|f| !said.iter().any(|t| t.contains(f)))
+        .filter(|f| !said.iter().any(|t| t.lines().any(|l| states(l, f))))
         .collect();
+    let many = gone.len() * 100 > total * MAX_LOST_PCT;
+    let (was, now) = (page.old.len(), page.new.len());
+    let kept = now + said.iter().map(|t| t.len()).sum::<usize>();
+    if (many || total < MIN_LOST) && kept * 100 < was * MIN_KEEP_PCT {
+        return Err(format!(
+            "shrinks the article from {was} to {now} bytes with no `dropped` line for what went"
+        ));
+    }
     if gone.is_empty() {
         return Ok(None);
     }
@@ -126,7 +188,7 @@ fn check_loss(
         gone.len(),
         named(&gone)
     );
-    if gone.len() >= MIN_LOST && gone.len() * 100 > total * MAX_LOST_PCT {
+    if many && gone.len() >= MIN_LOST {
         return Err(what);
     }
     Ok(Some(what))
@@ -136,20 +198,29 @@ fn check_loss(
 /// the rest. Only pages the batch will write count as a fact's new home, so a refusal here is
 /// checked again: a page that moved its facts to a refused one has lost them too.
 pub(super) fn refuse_losses(checked: &mut [(&Op, Result<PathBuf, String>)]) -> Vec<String> {
+    for (op, verdict) in checked.iter_mut().filter(|(op, _)| op.op == "update") {
+        if let Some(e) = verdict.as_ref().ok().and_then(|f| fs::read(f).err()) {
+            *verdict = Err(format!("cannot read `{}`: {e}", op.path));
+        }
+    }
     loop {
-        let pages: Vec<&str> = checked
+        let pages: Vec<Page> = checked
             .iter()
-            .filter(|(_, v)| v.is_ok())
-            .map(|(op, _)| op.content.as_str())
+            .filter_map(|(op, v)| {
+                Some(Page {
+                    path: op.path.clone(),
+                    old: fs::read_to_string(v.as_ref().ok()?).unwrap_or_default(),
+                    new: op.content.clone(),
+                })
+            })
             .collect();
         let mut warnings = Vec::new();
         let mut refused = false;
         for (op, verdict) in checked.iter_mut().filter(|(op, _)| op.op == "update") {
-            let Ok(file) = verdict else { continue };
-            let loss = fs::read_to_string(&file)
-                .map_err(|e| format!("cannot read the page: {e}"))
-                .and_then(|old| check_loss(&old, &op.content, &pages, &op.dropped));
-            match loss {
+            let Some(page) = pages.iter().find(|p| verdict.is_ok() && p.path == op.path) else {
+                continue;
+            };
+            match check_loss(page, &pages, &op.dropped) {
                 Ok(w) => warnings.extend(w.map(|w| format!("`{}`: {w}", op.path))),
                 Err(why) => {
                     *verdict = Err(why);

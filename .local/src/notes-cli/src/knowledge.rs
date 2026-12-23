@@ -12,7 +12,7 @@
 //!   - a core page links its canonical doc, and a project page never restates a core topic;
 //!   - an update loses to a human edit made while the engine was running (`--started`);
 //!   - an update may not drop an article's facts unsaid (`facts.rs`): it quotes what it removes and
-//!     why, and the log keeps both;
+//!     why, and the log says where it was and why it went;
 //!   - an op may not add a line that names a retired host or command as live (`--retired`,
 //!     `knowledge_retired.rs`), so a sold machine is never written back as a host;
 //!   - a hand-written article is copied to `_log/originals/` the first time it is rewritten;
@@ -762,9 +762,7 @@ pub fn apply(
             op.reason.trim(),
             cites(&op.sources)
         ));
-        for d in &op.dropped {
-            changes.push(d.log_line());
-        }
+        changes.extend(facts::log_lines(op, &file));
         if op.op == "create" {
             out.created += 1;
         } else {
