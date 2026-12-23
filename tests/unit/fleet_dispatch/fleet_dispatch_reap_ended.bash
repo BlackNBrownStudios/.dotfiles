@@ -22,6 +22,12 @@ lost_host_item() {
 }
 
 
+# gone_local_item -- gone_remote_item's run on this machine itself, which item_sessions lists with no host.
+gone_local_item() {
+  gone_remote_item
+  sed -i '/^host: /d' "$(qitem running fix-crash)"
+}
+
 # gone_remote_item -- fix-crash runs on razer-laptop, which answers: its tmux session is gone, as after
 # the session closed its item there. This machine's store still reads the item running; the stubbed
 # store-sync takes the close from origin ($NOTES_FIXTURE/origin-close, as razer-laptop's ok close) when it runs.

@@ -1,20 +1,23 @@
-//! Whether a run on a fleet worker still lives (plan P279): the worker itself (lost), what ended the
-//! run with it (down: no answer, a reboot, an OOM kill), its tmux session, and the replays headless
-//! runs leave open. One reap asks each worker once: the answer (`1` lost, else `0` and the boot time
+//! Whether a run on a fleet worker or this machine still lives (plan P279): the worker itself (lost),
+//! what ended the run with its machine (down: no answer, a reboot, an OOM kill), its tmux session, and
+//! the replays headless runs leave open. One reap asks each worker once: the answer (`1` lost, else `0` and the boot time
 //! the worker gave) is kept in the shell's REAP_HOST and handed back as `--answer`.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! host-lost HOST                             the answer for one worker, its miss streak in DIR/host-miss (settle.sh host_lost)
-//! host-down --answer A HOST SLUG STARTED     how the item's run went with its machine (this one: A empty, only an OOM kill), `cause<TAB>said<TAB>was`; exit 1 for a run that did not (settle.sh host_down)
-//! host-live-mark --answer A SLUG             a reap read the run live on a worker that gave its boot time: touch DIR/host-live/SLUG (settle.sh)
+//! host-down --answer A HOST SLUG STARTED     how the item's run went with its machine (this one: A empty, a reboot or an OOM kill), `cause<TAB>said<TAB>was`; exit 1 for a run that did not (settle.sh host_down)
+//! host-live-mark --answer A SLUG [STARTED SIDS]  a reap read the run live: touch DIR/host-live/SLUG; on a worker, once it gave its boot time; on this machine (STARTED SIDS), once claude_seen (settle.sh host_live_mark)
 //! session-live SESSION SERVER [HOST]         exit 1 only on evidence the tmux session is gone (core.sh session_live)
 //! replay-mark SERVER SESSION [HOST]          the slug a headless run's replay tagged its session with (settle.sh)
 //! reap-replays                               close each headless run's replay once its item has left the run (settle.sh)
+//!
+//! `fleet-dispatch run-oomed <slug> <since>`: a sandboxed run's pane asks it before its tail (gateway.rs):
+//! exit 0 when an OOM kill ended the run on this machine since then, so nothing judges it here.
 
 use super::op::{text_out, verdict, Ops};
 use super::{key_text, sys};
 use crate::ask::sys::{run, Opt, Ran};
-use crate::call::need;
+use crate::call::{need, say};
 use crate::clock;
 use crate::dispatch_constants::DISPATCH_HOST_DEAD as DEAD;
 use crate::ere::Ere;
@@ -22,6 +25,7 @@ use crate::hosts;
 use crate::json::Value;
 use agent_core::cmd::unit_part;
 use agent_core::files::touch;
+use agent_core::live;
 use agent_core::tmux::has_session;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -45,10 +49,15 @@ pub(crate) const OPS: &Ops = &[
         };
         Ok(text_out(&down.why(run.host)))
     }),
-    ("host-live-mark", &["--answer"], 1, |c| {
+    ("host-live-mark", &["--answer"], 3, |c| {
         let slug = c.word(0, "the item's slug")?;
-        if btime(need(c, "--answer")?).is_some() {
-            touch(&state_file("host-live", slug));
+        let file = state_file("host-live", slug);
+        let seen = match c.words.get(1) {
+            None => btime(need(c, "--answer")?).is_some(),
+            Some(started) => claude_seen(started, c.word(2, "its sessions")?, mtime(&file)),
+        };
+        if seen {
+            touch(&file);
         }
         Ok(0)
     }),
@@ -225,14 +234,38 @@ fn btime(answer: &str) -> Option<i64> {
     answer.strip_prefix("0 ").and_then(whole)
 }
 
-/// An item's run on a worker.
+/// This machine's boot time. Its answer is never asked (host_lost): it is no worker to lose.
+fn here_btime() -> Option<i64> {
+    let stat = crate::var("DISPATCH_PROC_STAT");
+    let stat = if stat.is_empty() { "/proc/stat" } else { &stat };
+    stat_btime(&std::fs::read_to_string(stat).ok()?)
+}
+
+/// Whether a run here that this machine's boot would read as lost (booted_since) has a live Claude: its
+/// process, never its tmux session, whose name comes back after a reboot without it. A registry that
+/// will not read is live, as core.sh claude_pid_live has it.
+fn claude_seen(started: &str, sids: &str, seen: i64) -> bool {
+    let sids: Vec<&str> = sids.split_whitespace().collect();
+    here_btime()
+        .zip(clock::epoch_of(started))
+        .is_some_and(|(boot, at)| booted_since(boot, at, seen))
+        && live::rows().map_or(true, |rows| live::alive(&rows, &sids))
+}
+
+fn stat_btime(stat: &str) -> Option<i64> {
+    stat.lines()
+        .find_map(|l| l.strip_prefix("btime "))
+        .and_then(|b| whole(b.trim()))
+}
+
+/// An item's run on its machine.
 struct Run<'a> {
     host: &'a str,
     slug: &'a str,
     started: &'a str,
 }
 
-/// How a run went with its worker.
+/// How a run went with its machine.
 #[derive(Debug, PartialEq)]
 enum Down {
     Lost,
@@ -259,13 +292,18 @@ fn down(run: &Run, answer: &str) -> Option<Down> {
     // A start that is empty or does not parse is no witness of either.
     let started = clock::epoch_of(run.started)?;
     let seen = mtime(&sys::dir().join("host-live").join(run.slug));
-    if let Some(boot) = btime(answer).filter(|b| booted_since(*b, started, seen)) {
+    let boot = if run.host == hosts::this_host() {
+        here_btime()
+    } else {
+        btime(answer)
+    };
+    if let Some(boot) = boot.filter(|b| booted_since(*b, started, seen)) {
         return Some(Down::Rebooted(boot));
     }
     oom_killed(run, started).then_some(Down::Oom)
 }
 
-/// Whether the worker booted after the run started and no reap has read the run live since: it answers
+/// Whether the machine booted after the run started and no reap has read the run live since: it answers
 /// again and reads its sessions as gone, as runs that ended would (hp-victus, 2026-12-10: about 11
 /// items closed failed stopped, ar-8935). `seen`, the live mark, keeps a run a restore reopened after
 /// the boot, whose `started:` is the old one.
@@ -273,23 +311,47 @@ fn booted_since(boot: i64, started: i64, seen: i64) -> bool {
     started < boot && seen < boot
 }
 
-/// Whether an OOM kill ended the item's agent scope on its machine since the run started: the run did
-/// nothing wrong (ar-9026). claude-acct names the scope agent-<project>-<item>-<pid>.scope.
+/// Whether an OOM kill ended the item's run on its machine since it started: the run did nothing wrong
+/// (ar-9026). claude-acct names its scope agent-<project>-<item>-<pid>.scope. Two journals, one trip: the
+/// scope's own, and the kernel log, which takes wheel or adm to read.
 fn oom_killed(run: &Run, started: i64) -> bool {
     let unit = unit_part(run.slug);
     if unit.is_empty() {
         return false;
     }
     let (scope, since) = (format!("agent-*-{unit}-*.scope"), format!("@{started}"));
-    let words = ["journalctl", "--user", "-u", &scope, "--since", &since];
-    let words = [&words[..], &["-q", "-o", "cat", "--no-pager"]].concat();
-    oom_line(&on_host(run.host, &words, &Opt::quiet()).out)
+    let ask = r#"journalctl --user -u "$1" --since "$2" -q -o cat --no-pager; journalctl _TRANSPORT=kernel --since "$2" -q -o cat --no-pager -g "^oom-kill:""#;
+    let words = ["bash", "-c", ask, "oom", &scope, &since];
+    oom_line(&on_host(run.host, &words, &Opt::quiet()).out, &unit)
 }
 
-/// The kernel's line, or systemd-oomd's, which is all a killed tmux pane scope logs (ar-9368).
-fn oom_line(journal: &str) -> bool {
-    Ere::new("Failed with result .oom-kill.|systemd-oomd killed [1-9][0-9]* process")
+/// systemd-oomd killed the item's scope whole, all a killed tmux pane scope logs (ar-9368), or the kernel
+/// killed the run's own process in it, which only the kernel log names. A scope is OOMPolicy=continue
+/// (acct/launch.rs), so a kill of a child (hp-victus's rustc) leaves the run going and is no witness,
+/// though the unit logs one line for both (ar-11284). opencode's npm package names its binary opencode.exe
+/// on Linux too; the leading dot is allowed for a wrapper that renames it.
+fn oom_line(journal: &str, unit: &str) -> bool {
+    let unit = unit.replace('\\', r"\\");
+    Ere::new(&format!(r"systemd-oomd killed [1-9][0-9]* process|task_memcg=[^,]*/agent-[^/,]*-{unit}-[0-9]+\.scope,task=(claude|\.?opencode(\.exe)?|agy),"))
         .is_match(journal)
+}
+
+/// `run-oomed <slug> <since>`: exit 0, said, when an OOM kill ended the item's run here since then.
+pub fn run_oomed_verb(args: &[String]) -> i32 {
+    let [slug, since] = args else {
+        say(sys::TOOL, "run-oomed: needs a slug and a time");
+        return 2;
+    };
+    let run = Run {
+        host: "",
+        slug,
+        started: since,
+    };
+    let killed = clock::epoch_of(since).is_some_and(|at| oom_killed(&run, at));
+    if killed {
+        say(sys::TOOL, &format!("run-oomed: an OOM kill ended {slug}'s run, so nothing judges it here: reap requeues it"));
+    }
+    i32::from(!killed)
 }
 
 /// A tmux session on a server, here or on a fleet worker (`host`, empty for here).
@@ -441,6 +503,11 @@ mod tests {
             (btime("0 1761000000"), btime("0"), btime("1"), btime("")),
             (Some(1_761_000_000), None, None, None)
         );
+        assert_eq!(
+            stat_btime("cpu  1 2\nbtime 1761000000\nprocesses 9\n"),
+            Some(1_761_000_000)
+        );
+        assert_eq!(stat_btime("cpu  1 2\n"), None);
     }
 
     #[test]
@@ -470,17 +537,32 @@ mod tests {
     }
 
     #[test]
-    fn either_oom_line_is_a_witness() {
-        assert!(oom_line(
+    fn an_oom_kill_of_the_scope_or_of_the_runs_own_process_is_a_witness() {
+        let unit = r"fix\x2dcrash";
+        let killed = |journal: &str| oom_line(journal, unit);
+        let kernel = |item: &str, task: &str| {
+            let scope = format!("agent-game-{item}-4242.scope");
+            format!("noise\noom-kill:constraint=CONSTRAINT_MEMCG,cpuset={scope},task_memcg=/user.slice/app.slice/{scope},task={task},pid=7,uid=1000\n")
+        };
+        assert!(killed(
             "Started x\nsystemd-oomd killed 12 process(es) in this unit.\nConsumed 1s"
         ));
-        assert!(oom_line("agent-x.scope: Failed with result 'oom-kill'."));
-        // NEGATIVE CONTROL: another failure, and an oomd line that killed nothing
-        assert!(
-            !oom_line("Failed with result 'exit-code'.")
-                && !oom_line("systemd-oomd killed 0 process(es)")
-        );
-        assert!(!oom_line(""));
+        for task in ["claude", "opencode", "opencode.exe", ".opencode", "agy"] {
+            assert!(killed(&kernel(unit, task)), "{task}");
+        }
+        // NEGATIVE CONTROL: a child alone, another item, a longer slug's tail, the line the unit logs for
+        // either, and an oomd line that killed nothing
+        for journal in [
+            kernel(unit, "rustc"),
+            kernel(r"fix\x2dother", "claude"),
+            kernel(r"fix\x2dcrash\x2dtwo", "claude"),
+            "The kernel OOM killer killed some processes in this unit.".into(),
+            "Failed with result 'oom-kill'.".into(),
+            "systemd-oomd killed 0 process(es)".into(),
+            String::new(),
+        ] {
+            assert!(!killed(&journal), "{journal}");
+        }
     }
 
     #[test]

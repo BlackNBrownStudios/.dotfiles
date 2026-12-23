@@ -307,8 +307,8 @@ host_lost() {
 }
 
 # host_down <host> <slug> <started> -- sets the caller's `lost` to how the item's run went with its machine: a fleet worker
-# lost (host_lost) or rebooted since the run started, or its scope OOM-killed, the one way asked of this machine, which
-# has no answer in REAP_HOST (fleet src/dispatch/hostlive.rs); empty for a run that did not, and for no host.
+# lost (host_lost), or it or this machine, which has no answer in REAP_HOST, rebooted since the run started or OOM-killed
+# the run (fleet src/dispatch/hostlive.rs); empty for a run that did not, and for no host.
 # Tab-separated, as settle_item says it: the reap event's cause, the console's words and the note's. It writes the variable, not prints, so the worker's answer stays in REAP_HOST for its next item.
 host_down() {
   [ -n "$1" ] || return 0
@@ -316,8 +316,8 @@ host_down() {
   lost=$(with_roster dispatch_store host-down --answer "${REAP_HOST[$1]:-}" -- "$@") || :
 }
 
-# host_live_mark <slug> <host> -- a reap read the item's run live on its worker, whose answer host_lost holds.
-host_live_mark() { dispatch_store host-live-mark --answer "${REAP_HOST[$2]:-}" -- "$1"; }
+# host_live_mark <slug> <host> [<started> <sids>] -- a reap read the item's run live on its worker, whose answer host_lost holds, or on this machine, by its Claudes (hostlive.rs).
+host_live_mark() { dispatch_store host-live-mark --answer "${REAP_HOST[$2]:-}" -- "$1" "${@:3}"; }
 
 # host_session_live <slug> <tmux session> <server> [host] -- session_live, and a live read on a worker marks the run
 # (host_live_mark). The worker is asked first (host_lost): session_live reads one that does not answer as live, and a
@@ -532,6 +532,10 @@ ask_home() { dispatch_store ask-home --tag "$3" --state "$4" --why "$5" -- "$1" 
 # reap_ask_held -- a queued item a pending ask holds goes back to its board row once that can carry the wait (askhome.rs).
 reap_ask_held() { settled reap-ask-held --hours "$DISPATCH_ORPHAN_HOURS" </dev/null; }
 
+# lost_ladder <item json> -> the fields that send a lost trainee or direct run's row back on claude, as its own tail does
+# (trainee_verbs.rs requeue), else nothing: the ladder takes a row once, so one left on its harness never starts (ar-11292).
+lost_ladder() { jq -r 'select((.trainee // "") + (.direct // "") != "") | "agent=claude model= pin= routed="' <<<"$1"; }
+
 # settle_item <slug> <session> [lost host] [why host_down gave] [item json] -- its session is gone. The item json, when given,
 # is the caller's read of it (reap_settle, settle_sessionless), so the state and fields come from that one read. Closed by the session: nothing to do.
 # Still open, it goes by its PR's state (merged: when the item has one, else item_pr_state): MERGED records merged: and is done ok (and
@@ -601,7 +605,7 @@ settle_item() {
       reap_move "$1" queued --cause lost --if "$st" >/dev/null || return 0
       br=$(jq -r 'select((.pr // "") == "") | .branch // empty' <<<"$it")
       sids=$(jq -r '.sessions // ""' <<<"$it")
-      agent-queue set "$1" "lost=$3${sids:+ $sids}" ${br:+"salvage=$br"} ${oom:+"oom=$oom"} >/dev/null ||
+      agent-queue set "$1" "lost=$3${sids:+ $sids}" ${br:+"salvage=$br"} ${oom:+"oom=$oom"} $(lost_ladder "$it") >/dev/null ||
         logline "reaped $2: queue item $1 requeued, but lost: and salvage: did not record: its next brief starts from the trunk"
       note_add "$1" "$it" "session $2 $was; requeued from ${br:-${pr:-the trunk}}"
       dispatch_event reaped "$(jq -r '.project // empty' <<<"$it")" "$cause" --item "$1" --id "$(chain_row_key "$it")" --why "item was $st"
@@ -1118,27 +1122,28 @@ reap_once() {
     gone='' lost='' live=0; [ -z "$sess" ] || if session_reused "$state" "$server" "$sess" "$host" "$started" "$sids"; then live=1; else host_session_live "$slug" "$sess" "$server" "$host"; live=$?; fi
     if handoff_ended "$slug" "$state" "$server" "$sess" "$host" "$live" "$started" "$sids"; then gone=1
     elif [ -z "$host" ] && { [ -z "$sess" ] || [ "$live" != 0 ]; } && restoring "$server" "$sess" "${sids##* }"; then reap_seen "$slug"; continue
-    elif [ "$live" = 1 ]; then gone=1; [ "$state" = review ] || host_down "$host" "$slug" "$started"
-    # A headless run whose replay opened: the run and its tail ended, and the replay is a viewer, not an
-    # owner. Running, the tail did not move the item, as a closed window used to say (gateway.rs). In
+    # Gone: its tmux session is. Or a headless run whose replay opened: the run and its tail ended, and the replay
+    # is a viewer, not an owner. Running, the tail did not move the item, as a closed window used to say (gateway.rs). In
     # review on a PR, the run parked it there, and only a gone session gets own_parked_pr's fixer or lander:
     # read as live, a red PR sat with nobody on it (2026-11-29: ar-4101 and ar-4026 on agy 4 days,
     # control-menu-reload-sync on nim since 11-25, #3557). One in review with no PR (a report waiting
     # for its batch review) keeps its replay: settle_item would close it.
-    elif [ -n "$sess" ] && [ -e "$DIR/replay/$slug@$sess" ] && [ "$(replay_mark "$server" "$sess" "$host")" = "$slug" ] &&
-      { [ "$state" = running ] || { [ "$state" = review ] && [ -n "$(reap_item "$slug" | jq -r '.pr // empty' 2>/dev/null)" ]; }; }; then gone=1
-    elif [ -n "$host" ]; then host_item_gone "$slug" "$host" "$sess" "$sids" "$started" "$agent" || continue; gone=1; [ "$state" = review ] || host_down "$host" "$slug" "$started"
+    elif [ "$live" = 1 ] || { [ -n "$sess" ] && [ -e "$DIR/replay/$slug@$sess" ] && [ "$(replay_mark "$server" "$sess" "$host")" = "$slug" ] &&
+      { [ "$state" = running ] || { [ "$state" = review ] && [ -n "$(reap_item "$slug" | jq -r '.pr // empty' 2>/dev/null)" ]; }; }; }; then gone=1
+    elif [ -n "$host" ]; then host_item_gone "$slug" "$host" "$sess" "$sids" "$started" "$agent" || continue; gone=1
     elif claude_gone "$server" "$sess" "$agent" "$started" "$sids"; then reap_confirm "$slug" || continue; gone=1
     elif process_gone "$slug" "$agent" "$started"; then reap_confirm "$slug" "$(run_label "$agent") run is not live" || continue; gone=1
-    else reap_seen "$slug"
+    # Left as it is; a run here that a restore reopened after a reboot is marked by its Claude (hostlive.rs).
+    else reap_seen "$slug"; [ -z "$sids" ] || host_live_mark "$slug" "${FLEET_HOST:-here}" "$started" "$sids" || :
     fi
     if [ -n "$gone" ]; then
       # A peer host's item is closed by its session in that host's clone: read origin before reading it
       # as unclosed, or this failed close conflicts with the peer's ok (ar-4091).
       [ -z "$host" ] || stores_fresh queue || { logline "reaped $sess: queue item $slug left for the next pass: this store could not be brought up to origin"; continue; }
-      # A run on this machine (no host: item_sessions) can be OOM-killed too.
-      # razer-laptop held the lease and reap closed four of its own OOM-killed runs failed, stopped (ar-11264).
-      [ -n "$host" ] || [ "$state" = review ] || host_down "${FLEET_HOST:-}" "$slug" "$started"
+      # Asked here, for every way a run reads gone, of its worker or of this machine (no host: item_sessions), which
+      # reboots and OOM-kills too: razer-laptop held the lease and reap closed its own killed runs failed (ar-11264).
+      # A cloud session runs on Anthropic's VM: its pane's machine going down did not end it, and a requeue would start a second one.
+      [ "$state" = review ] || [ "$(harness_launcher "$agent")" = claude-cloud ] || host_down "${host:-${FLEET_HOST:-}}" "$slug" "$started"
       reap_settle "$slug" "$server" "$sess" "$started" "${sess:-${sids##* }}" "$lost" "$host"
     fi
   done < <([ -z "${REAP_SNAP+x}" ] || local ACTIVE_SNAP=$REAP_SNAP; item_sessions)
