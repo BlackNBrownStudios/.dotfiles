@@ -927,7 +927,7 @@ settle_sessionless() {
 }
 
 # settle_landed -- an active plan item whose every phase line (its `phases:`, read by plan_phase_list) is ticked
-# with the PR that landed it, `- [x] ... (#N)` as agent-land ticks or `(<owner>/<repo>#N)`, each one merged, closes
+# with the PR that landed it, `- [x] ... (<owner>/<repo>#N)` as `agent-queue plan-tick` writes or `(#N)`, each one merged, closes
 # ok with no ask: pr: and merged: from those lines, `end_reason: landed_by_other` (an unrated end: a run it had did
 # not do the work), and its board row, started or not, closes on merge proof. A bare #N is the project's origin repo.
 # A closing parenthesis that lists more, split on `,` or `;`, counts when its first element is a bare ref: every bare

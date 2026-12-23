@@ -752,7 +752,7 @@ fn run_fields(ctx: &Ctx, p: &Pair, c: &Cells) -> Obj {
     ]
 }
 
-/// Cost, how many landed items it prices and where the prices come from.
+/// Cost with canaries and without, how many landed items it prices and where the prices come from.
 fn cost_fields(ctx: &Ctx, h: &str, ia: &[&It], it: &[&It]) -> Result<Obj, String> {
     let priced_items: Vec<(bool, bool, Option<&str>)> = ia
         .iter()
@@ -772,26 +772,28 @@ fn cost_fields(ctx: &Ctx, h: &str, ia: &[&It], it: &[&It]) -> Result<Obj, String
         })
         .collect();
     let cost = ctx.cost_of(ia, h)?;
+    let work = ctx.cost_of(it, h)?;
+    let work_unpriced = !priced_items.iter().any(|x| !x.1 && x.2.is_some());
     let src: BTreeSet<&str> = priced_items.iter().filter_map(|x| x.2).collect();
     let priced = priced_items
         .iter()
         .filter(|x| x.0 && x.2.is_some() && !x.1)
         .count();
-    let defaulted = h != ctx.rt.default;
+    let usd = |x: f64, unpriced: bool| {
+        if h != ctx.rt.default && unpriced {
+            Value::Null
+        } else {
+            cut(x, 2)
+        }
+    };
     Ok(vec![
-        (
-            "cost_usd".into(),
-            if defaulted && src.is_empty() {
-                Value::Null
-            } else {
-                cut(cost, 2)
-            },
-        ),
+        ("cost_usd".into(), usd(cost, src.is_empty())),
+        ("work_usd".into(), usd(work, work_unpriced)),
         ("priced".into(), count(priced)),
         (
             "cost_per_pr".into(),
             if priced > 0 {
-                cut(ctx.cost_of(it, h)? / nf(priced), 2)
+                cut(work / nf(priced), 2)
             } else {
                 Value::Null
             },
@@ -1245,13 +1247,14 @@ mod tests {
             r#"{"slug":"b","model":"claude-opus-4-1","outcome":"failed","finished":"2026-12-01T00:00:00Z","sessions":"s3","gateway_cost_usd":"0.5"}"#,
             r#"{"slug":"c","model":"gpt","harness":"codex","outcome":"no-pr","finished":"2026-12-02T00:00:00Z","sessions":"s4"}"#,
             r#"{"slug":"d","model":"gpt","harness":"codex","outcome":"cancelled","end_reason":"returned","finished":"2026-12-02T00:00:00Z"}"#,
-            r#"{"slug":"e","model":"opus","outcome":"landed","finished":"2026-12-02T00:00:00Z","canary":true}"#,
+            r#"{"slug":"e","model":"opus","outcome":"landed","finished":"2026-12-02T00:00:00Z","sessions":"s5","canary":true}"#,
+            r#"{"slug":"f","model":"gpt","harness":"codex","outcome":"landed","finished":"2026-12-02T00:00:00Z","sessions":"s6","canary":true}"#,
         ]
         .iter()
         .map(|s| v(s))
         .collect();
         let o = v(
-            r#"{"s1":{"cost_usd":1.25,"harness":"claude"},"s2":{"cost_usd":0.5,"harness":"claude"},"s4":{"cost_usd":2,"harness":"claude"}}"#,
+            r#"{"s1":{"cost_usd":1.25,"harness":"claude"},"s2":{"cost_usd":0.5,"harness":"claude"},"s4":{"cost_usd":2,"harness":"claude"},"s5":{"cost_usd":3,"harness":"claude"},"s6":{"cost_usd":1,"harness":"codex"}}"#,
         );
         let log = r#"{"id":"r1","ts":"2026-12-01T00:00:00Z","ran":"claude-opus-4-1","outcome":"ok","lane":"trial","item":"a"}"#;
         let days = v("28");
@@ -1261,8 +1264,8 @@ mod tests {
             j.to_json(),
             concat!(
                 r#"{"days":28,"escape_days":28,"models":["#,
-                r#"{"model":"gpt","run_type":"codex","harnesses":["codex"],"done":1,"canary":0,"returned":1,"landed":0,"no_pr":1,"landed_rate":0,"landed_n":1,"landed_ci":{"lo":0,"hi":0.79},"failed":0,"unrated":0,"fix_none":0,"fix_small":0,"runs":0,"approved":0,"rated":0,"redo":0,"redo_rate":null,"first_attempt_ok":0,"first_attempt_n":0,"first_attempt_rate":null,"first_attempt_ci":null,"cost_usd":null,"priced":0,"cost_per_pr":null,"source":"-","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":null,"points_per_pr":null,"escaped":0,"escaped_n":0,"escaped_rate":null,"escaped_ci":null,"reverts":0,"fixed":0},"#,
-                r#"{"model":"opus","run_type":"claude","harnesses":["claude","lazer"],"done":2,"canary":1,"returned":0,"landed":1,"no_pr":0,"landed_rate":0.5,"landed_n":2,"landed_ci":{"lo":0.09,"hi":0.91},"failed":1,"unrated":0,"fix_none":1,"fix_small":0,"runs":1,"approved":1,"rated":1,"redo":0,"redo_rate":0,"first_attempt_ok":1,"first_attempt_n":1,"first_attempt_rate":1,"first_attempt_ci":{"lo":0.21,"hi":1},"cost_usd":2.25,"priced":1,"cost_per_pr":2.25,"source":"mixed","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":4.5,"points_per_pr":4.5,"escaped":0,"escaped_n":0,"escaped_rate":null,"escaped_ci":null,"reverts":0,"fixed":0}]}"#
+                r#"{"model":"gpt","run_type":"codex","harnesses":["codex"],"done":1,"canary":1,"returned":1,"landed":0,"no_pr":1,"landed_rate":0,"landed_n":1,"landed_ci":{"lo":0,"hi":0.79},"failed":0,"unrated":0,"fix_none":0,"fix_small":0,"runs":0,"approved":0,"rated":0,"redo":0,"redo_rate":null,"first_attempt_ok":0,"first_attempt_n":0,"first_attempt_rate":null,"first_attempt_ci":null,"cost_usd":1,"work_usd":null,"priced":0,"cost_per_pr":null,"source":"list","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":null,"points_per_pr":null,"escaped":0,"escaped_n":0,"escaped_rate":null,"escaped_ci":null,"reverts":0,"fixed":0},"#,
+                r#"{"model":"opus","run_type":"claude","harnesses":["claude","lazer"],"done":2,"canary":1,"returned":0,"landed":1,"no_pr":0,"landed_rate":0.5,"landed_n":2,"landed_ci":{"lo":0.09,"hi":0.91},"failed":1,"unrated":0,"fix_none":1,"fix_small":0,"runs":1,"approved":1,"rated":1,"redo":0,"redo_rate":0,"first_attempt_ok":1,"first_attempt_n":1,"first_attempt_rate":1,"first_attempt_ci":{"lo":0.21,"hi":1},"cost_usd":5.25,"work_usd":2.25,"priced":1,"cost_per_pr":2.25,"source":"mixed","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":4.5,"points_per_pr":4.5,"escaped":0,"escaped_n":0,"escaped_rate":null,"escaped_ci":null,"reverts":0,"fixed":0}]}"#
             )
         );
     }
