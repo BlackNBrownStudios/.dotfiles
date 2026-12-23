@@ -1129,19 +1129,22 @@ p6 "
 
 @test "a failed background refresh keeps the stale open-PR list and renews its date (negative control: a plain list caches unread)" {
   export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
-  gh_script "echo \"gh \$*\" >> \"$SANDBOX/gh.log\"; [ \"\$2\" != list ] || exit 1; echo MERGED"
+  mkfifo "$SANDBOX/go"
+  gh_script "echo \"gh \$*\" >> \"$SANDBOX/gh.log\"; [ \"\$2\" != list ] || { read -r _ < \"$SANDBOX/go\"; exit 1; }; echo MERGED"
   legacy held "tags: pr:Org/game#1" --project game "a"
   mkdir -p "$AGENT_QUEUE_PR_CACHE"; echo 1 > "$AGENT_QUEUE_PR_CACHE/_open_Org_game"
   touch -d '-1 hour' "$AGENT_QUEUE_PR_CACHE/_open_Org_game"
   "$AQ" list --json --cached >/dev/null
+  # the detached refresh takes the lock before it runs gh: once gh has read the fifo it holds it, so flock cannot win first
+  echo go > "$SANDBOX/go"
   flock "$AGENT_QUEUE_PR_CACHE/_open_Org_game.lock" true
   assert_equal "$(cat "$AGENT_QUEUE_PR_CACHE/_open_Org_game")" 1
   [ $(( $(date +%s) - $(stat -c %Y "$AGENT_QUEUE_PR_CACHE/_open_Org_game") )) -lt 60 ] || fail "the date was not renewed"
-  # NEGATIVE CONTROL: a plain list reads in the foreground and caches the failure as unread. The PR's own entry is
-  # aged too: hold.rs dates it by the list's mtime at its read, fresh when the background refresh won that race,
-  # and a fresh entry answers OPEN with no read (merge-queue run 50170607663).
-  touch -d '-1 hour' "$AGENT_QUEUE_PR_CACHE/_open_Org_game" "$AGENT_QUEUE_PR_CACHE/Org_game_1"
+  # NEGATIVE CONTROL: a plain list reads in the foreground and caches the failure as unread
+  touch -d '-1 hour' "$AGENT_QUEUE_PR_CACHE/_open_Org_game"
+  ( echo go > "$SANDBOX/go" ) &
   "$AQ" list --json >/dev/null
+  wait
   assert_equal "$(cat "$AGENT_QUEUE_PR_CACHE/_open_Org_game")" unread
 }
 

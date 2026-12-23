@@ -17,12 +17,28 @@ const NO_BRIEF: &str = "no brief (a `goal:` and a `check:` detail line, README \
 /// before `#size/`): a row this large is split into rows sized S or M first.
 const SPLIT_SIZES: [&str; 2] = ["l", "xl"];
 
+/// `line`, with its own detail lines `details`, is a row dispatch never picks: an epic, or the
+/// story row of the queue item its `item:` detail names.
+pub(super) fn is_epic_or_story(line: &str, details: &[String]) -> bool {
+    crate::epics::is_epic(line) || projects::is_story(details)
+}
+
+/// The open rows of a stamped `block`, as a writer is about to write it, each with its own detail
+/// lines.
+pub(super) fn open_rows(block: &[String]) -> Vec<(String, Vec<String>)> {
+    let text = block.join("\n");
+    let lines: Vec<&str> = text.lines().collect();
+    let open = |&(_, l): &(usize, &&str)| md::is_open_task(l);
+    let row = |(i, l): (usize, &&str)| (l.trim().to_string(), md::brief_details(&lines, i));
+    lines.iter().enumerate().filter(open).map(row).collect()
+}
+
 /// Why `line`, with its own detail lines `details`, may not wait on an agent board: one reason per
-/// rule it fails, empty when it is ready. A row with an `item:` detail is its queue item's story
-/// row, owned by that item, so it is ready whatever it says. An epic is held to its own rules
-/// instead ([`refuse_epic_on_board`], a session's epic goes to the human sheet).
+/// rule it fails, empty when it is ready. A story row is owned by its item, so it is ready whatever
+/// it says. An epic is held to its own rules instead ([`refuse_epic_on_board`], a session's epic
+/// goes to the human sheet).
 pub(super) fn unready(line: &str, details: &[String]) -> Vec<String> {
-    if crate::epics::is_epic(line) || details.iter().any(|d| d.starts_with("item: ")) {
+    if is_epic_or_story(line, details) {
         return Vec::new();
     }
     let mut why = Vec::new();
@@ -48,34 +64,36 @@ pub(super) fn unready_block(lane: Lane, block: &[String]) -> Option<(String, Str
     if lane != Lane::Agent {
         return None;
     }
-    let text = block.join("\n");
-    let lines: Vec<&str> = text.lines().collect();
-    lines.iter().enumerate().find_map(|(i, l)| {
-        if !md::is_open_task(l) {
-            return None;
-        }
-        let why = unready(l.trim_start(), &md::brief_details(&lines, i));
-        (!why.is_empty()).then(|| (l.trim().to_string(), why.join("; ")))
+    open_rows(block).into_iter().find_map(|(row, details)| {
+        let why = unready(&row, &details);
+        (!why.is_empty()).then(|| (row, why.join("; ")))
     })
 }
 
-/// The first row of `content`'s `## Tasks` that `hits`, as `edit --brief` just rewrote it, when
-/// it is an open row the agent owns ([`crate::agent_sheet::owner`]) and its new brief
-/// leaves it unbriefed ([`projects::needs_brief`]): its text and why, so the edit writes nothing
-/// (ar-9989). The brief alone is checked, as the doctor's `no brief` count does: a row already on
-/// the board is not refused for its size or tags.
-pub(super) fn left_unbriefed(
+/// The first row of `content` that `hits`, as an edit just rewrote it, when it is an open row the
+/// agent owns ([`crate::agent_sheet::owner`]), and its brief.
+pub(super) fn edited_agent_row(
     content: &str,
     hits: impl Fn(&str) -> bool,
-) -> Option<(String, &'static str)> {
+) -> Option<(String, Vec<String>)> {
     let lines: Vec<&str> = content.lines().collect();
     let from = sheet::section_of(content, &hits);
     let i = md::section_span(&lines, from)?.find(|&i| hits(lines[i]))?;
     let l = lines[i].trim_start();
-    (md::is_open_task(l)
-        && crate::agent_sheet::owner(l) == Lane::Agent
-        && projects::needs_brief(l, &md::brief_details(&lines, i)))
-    .then(|| (md::task_text(l), NO_BRIEF))
+    (md::is_open_task(l) && crate::agent_sheet::owner(l) == Lane::Agent)
+        .then(|| (l.to_string(), md::brief_details(&lines, i)))
+}
+
+/// The row an `edit --brief` just rewrote ([`edited_agent_row`]) when its new brief leaves it
+/// unbriefed ([`projects::needs_brief`]): its text and why, so the edit writes nothing (ar-9989).
+/// The brief alone is checked, as the doctor's `no brief` count does: a row already on the board
+/// is not refused for its size or tags.
+pub(super) fn left_unbriefed(
+    content: &str,
+    hits: impl Fn(&str) -> bool,
+) -> Option<(String, &'static str)> {
+    let (row, details) = edited_agent_row(content, hits)?;
+    projects::needs_brief(&row, &details).then(|| (md::task_text(&row), NO_BRIEF))
 }
 
 /// The row with id `id` in `content`'s `## Tasks` (open or closed), else in `## Waiting`, and

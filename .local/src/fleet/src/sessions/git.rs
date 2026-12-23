@@ -4,6 +4,7 @@
 //! main cache (`$MAIN_CACHE`) for a TTL. The file names are the bash libs' own (`slug_`, `canon_`,
 //! `base_`, `fetched_` and the `.lock` of a fill), so a pass cache a bash step started is read here.
 
+pub(super) use crate::ancestry::{git_ok_env, NO_LAZY_FETCH};
 use agent_core::forge::remote::{self, forge_remote, state_dir, Hosts};
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -12,25 +13,6 @@ use std::process::{Command, Stdio};
 /// `git -C dir <args>` succeeded, its output dropped.
 pub(super) fn git_ok(dir: &str, args: &[&str]) -> bool {
     git_ok_env(dir, args, &[])
-}
-
-/// The env that reads a commit a blob:none clone lacks as absent (see `git_ok_env`).
-pub(super) const NO_LAZY_FETCH: &[(&str, &str)] = &[("GIT_NO_LAZY_FETCH", "1")];
-
-/// `git_ok` with `env` set: `GIT_NO_LAZY_FETCH=1` reads a commit a blob:none clone lacks as
-/// absent instead of lazy-fetching a pack (ar-8487).
-pub(super) fn git_ok_env(dir: &str, args: &[&str], env: &[(&str, &str)]) -> bool {
-    crate::status(
-        Command::new("git")
-            .envs(env.iter().copied())
-            .arg("-C")
-            .arg(dir)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null()),
-    )
-    .is_ok_and(|s| s.success())
 }
 
 /// A pass cache file of `dir`: `<cache>/<prefix><dir with / as %>`; None with no cache dir.
