@@ -3,7 +3,7 @@
 use super::{account_dir, doc, harness_map, pr, pr_ref, print, stdin_rows, words};
 use crate::dispatch::ladder;
 use agent_core::forge::remote::store_host_read;
-use fleet_base::call::{need, Call};
+use fleet_base::call::Call;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
 use std::path::Path;
@@ -31,19 +31,20 @@ pub fn harness_op(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
-/// `queue-join QUEUE ROADMAP --map FILE`: stdin's due rows joined, `FILE` the project map.
-pub fn queue_op(c: &Call) -> Result<i32, String> {
-    let queue = doc(c, 0, "QUEUE")?;
-    let roadmap = doc(c, 1, "ROADMAP")?;
-    let keys = StoreKeys::load(Path::new(need(c, "--map")?))?;
+/// The due rows joined to the queue and the roadmap, `map` the project map.
+pub(super) fn rows(
+    due: &mut [Value],
+    queue: &Value,
+    roadmap: &Value,
+    map: &Path,
+) -> Result<(), String> {
+    let keys = StoreKeys::load(map)?;
     let names = Harnesses::load();
-    let mut rows = stdin_rows(c)?;
-    for r in &mut rows {
-        let i = entry(&queue, r).clone();
-        join(r, &i, &roadmap, &keys, &names);
+    for r in due {
+        let i = entry(queue, r).clone();
+        join(r, &i, roadmap, &keys, &names);
     }
-    print(&rows);
-    Ok(0)
+    Ok(())
 }
 
 fn entry<'a>(queue: &'a Value, row: &Value) -> &'a Value {
@@ -164,7 +165,7 @@ fn said(v: &Value) -> Option<Value> {
 /// `r` with what the queue entry `i` and the roadmap say of it. `class` is the first item's row that
 /// has a size or a kind (the item's own type stands in for a missing kind), `system` the first with
 /// an area; with none, what the session's last row said. `landed` keeps the refs earlier rows were
-/// observed with (`due-rows` reads it back).
+/// observed with (`due` reads it back).
 fn join(r: &mut Value, i: &Value, roadmap: &Value, keys: &StoreKeys, names: &Harnesses) {
     let list = |v: &Value| Value::Arr(v.items().to_vec());
     let refs = i.at("refs").items();

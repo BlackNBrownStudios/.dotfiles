@@ -7,7 +7,7 @@ use crate::moved::repo_moved;
 use crate::schedules;
 use agent_core::forge::remote::{git, store_key, url_host, url_repo};
 use fleet_base::clock::from_utc_iso;
-use fleet_base::json::{self, tsv_escape, Value};
+use fleet_base::json::{self, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// schedules-sync's exit for a repo its store does not list.
@@ -16,6 +16,15 @@ const EX_UNLISTED: i32 = 3; // mechanism: the store's own code
 /// The most of a failed store read's error a note and the stall reason repeat.
 const NOTE_CHARS: usize = 160; // mechanism: one clause of the run's line, never a cut of a row
 const STALL_CHARS: usize = 200; // mechanism: as NOTE_CHARS
+
+/// A merged PR a due session names: what rework and attribution read of it.
+#[derive(Debug, PartialEq)]
+pub struct Merged {
+    pub repo: String,
+    pub number: String,
+    pub commit: String,
+    pub at: i64,
+}
 
 #[derive(Default)]
 pub struct Prs {
@@ -32,10 +41,10 @@ pub struct Prs {
 }
 
 impl Prs {
-    /// `repo<TAB>dir` rows, for the stages that look a repo's clone up.
-    pub fn clone_rows(&self) -> Vec<String> {
-        let all = self.clones.iter();
-        all.map(|(repo, dir)| format!("{repo}\t{dir}")).collect()
+    /// The checkout of `repo`, whatever case its slug is written in.
+    pub fn clone_of(&self, repo: &str) -> Option<&str> {
+        let hit = |(r, _): &&(String, String)| r.eq_ignore_ascii_case(repo);
+        self.clones.iter().find(hit).map(|(_, dir)| dir.as_str())
     }
 
     /// PR `number` of `repo`, null when the store holds no such one.
@@ -168,9 +177,8 @@ impl Inputs {
         }
     }
 
-    /// The PRs the due sessions name, `{repo: {number: PR}}`, and `repo, number, commit, epoch` rows of
-    /// the merged ones, which rework and attribution read.
-    pub fn named(&self) -> Result<(Value, Vec<String>), String> {
+    /// The PRs the due sessions name, `{repo: {number: PR}}`, and the merged ones of them.
+    pub fn named(&self) -> Result<(Value, Vec<Merged>), String> {
         let mut named = Value::Obj(vec![]);
         let mut merged = Vec::new();
         for claim in self.claims() {
@@ -187,8 +195,13 @@ impl Inputs {
             named.put(&repo, of);
             let commit = pr.at("merge_oid");
             if let (Some(at), true) = (merged_epoch(pr)?, commit.truthy()) {
-                let cells = [&repo, &number, &commit.text()].map(|c| tsv_escape(c));
-                merged.push(format!("{}\t{at}", cells.join("\t")));
+                let commit = commit.text();
+                merged.push(Merged {
+                    repo,
+                    number,
+                    commit,
+                    at,
+                });
             }
         }
         Ok((named, merged))
@@ -211,7 +224,7 @@ pub fn merged_epoch(pr: &Value) -> Result<Option<i64>, String> {
 /// Each project-map checkout whose origin is on GitHub (`owner/repo`) or on a Forgejo alias host
 /// (`host/owner/repo` under the store's host), so a PR's repo finds the clone blame and attribution run
 /// in. Any other host is left out. Why: GitHub alone left every Forgejo PR's project null (ar-883).
-pub fn clones(repos: &Repos) -> Vec<(String, String)> {
+pub(super) fn clones(repos: &Repos) -> Vec<(String, String)> {
     let Value::Obj(paths) = repos.map.at("paths") else {
         return vec![];
     };
@@ -238,7 +251,7 @@ pub fn clones(repos: &Repos) -> Vec<(String, String)> {
 /// The PR-store keys of the repos the project map lists, lower-cased: a tracker's Forgejo slug on the
 /// store's host, else its GitHub slug. A tracker with both is Forgejo-canonical, so its GitHub slug is
 /// the mirror and is not expected in the store.
-pub fn mapped(repos: &Repos) -> BTreeSet<String> {
+pub(super) fn mapped(repos: &Repos) -> BTreeSet<String> {
     let Value::Obj(trackers) = repos.map.at("trackers") else {
         return BTreeSet::new();
     };

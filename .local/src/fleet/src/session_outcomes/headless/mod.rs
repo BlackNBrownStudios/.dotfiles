@@ -79,16 +79,11 @@ pub fn verb(_: &[String]) -> i32 {
     0
 }
 
-/// `store headless-rows NOTES`: this machine's rows and every fleet worker's.
-pub fn op(c: &Call) -> Result<i32, String> {
-    let file = c.word(0, "NOTES")?;
-    let mut notes = Vec::new();
-    let mut rows = Sources::load().rows(&mut notes);
-    rows.extend(workers::rows(&mut notes));
-    print(&rows);
-    let text: String = notes.iter().map(|n| format!("{n}\n")).collect();
-    std::fs::write(file, text).map_err(|e| format!("headless-rows: {file}: {e}"))?;
-    Ok(0)
+/// This machine's rows and every fleet worker's, for `run`; what went unread is added to `notes`.
+pub(super) fn all(notes: &mut Vec<String>) -> Vec<Value> {
+    let mut rows = Sources::load().rows(notes);
+    rows.extend(workers::rows(notes));
+    rows
 }
 
 /// What went unread, for the run's own line and for stderr.

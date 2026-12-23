@@ -392,15 +392,8 @@ fn plain(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
-/// `owner/repo#n` as its repo and number; None for a Forgejo ref, whose host leads it.
-fn github_ref(r: &str) -> Option<(&str, &str)> {
-    let (repo, n) = r.split_once('#')?;
-    let (owner, name) = repo.split_once('/')?;
-    (plain(owner) && plain(name) && fleet_base::ere::digits(n)).then_some((repo, n))
-}
-
 /// The repo paths an active item changes: its worktree's diff while that worktree is here, else the
-/// file list of each GitHub PR it has open.
+/// file list of each PR it has open, read on the PR's own forge.
 fn item_files(it: &Value, lists: &Lists) -> Vec<String> {
     let session = super::key_text(it, "session");
     let name = session.split_once(':').map_or(&*session, |(_, n)| n);
@@ -415,8 +408,9 @@ fn item_files(it: &Value, lists: &Lists) -> Vec<String> {
         refs.extend(words(it, "pr"));
     }
     refs.iter()
-        .filter_map(|r| github_ref(r))
-        .flat_map(|(repo, n)| {
+        .filter(|r| agent_core::forge::pr_ref(r))
+        .flat_map(|r| {
+            let (repo, n) = sys::split_ref(r);
             let key = format!("pr-{}_{n}", repo.replace('/', "_"));
             lists.get(&key, PR_TTL, || {
                 let got = sys::forge_pr(&["files", repo, n], false);

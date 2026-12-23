@@ -1,0 +1,585 @@
+//! The human's yes to one change: the ask for it, and what their answer to that ask means. An ask
+//! ends in a token of the files' content before and after, so a yes covers that content alone and an
+//! edited change is asked again, its old ask dropped. agent-land's protected files (land/protected.rs) ask through it.
+
+use agent_core::asks::{self, Ask, Scope};
+
+use super::post::{HOLDS_ONE, QUESTION_MAX};
+use crate::land::body::git;
+use crate::land::plumb::lastline;
+use crate::row_tags::human_approves;
+use crate::store::text::oneline;
+use fleet_base::json::Value;
+
+/// How much of a change the ask shows.
+const SHOWN_LINES: usize = 12; // mechanism: an ask is read on a phone
+const SHOWN_CHARS: usize = 120; // mechanism: as SHOWN_LINES
+
+/// A change that merges only on the human's yes: WHAT it does (`#7 changes x`), the question, the
+/// queue item and project the ask is for.
+pub struct Change<'a> {
+    pub what: &'a str,
+    /// The PR it is of, `owner/repo#7`.
+    pub of: &'a str,
+    pub question: &'a str,
+    pub item: &'a str,
+    pub project: &'a str,
+    /// What git prints for it with `DIFF`.
+    pub diff: &'a str,
+}
+
+/// What the human reads first. A file name too long for an ask's question stays in its context alone.
+pub fn question(pr: &str, name: &str) -> String {
+    let full = format!("Merge {pr}, which changes the protected file {name}?");
+    if full.chars().count() <= QUESTION_MAX {
+        full
+    } else {
+        format!("Merge {pr}, which changes a protected file?")
+    }
+}
+
+/// Where the human stands on a change.
+#[derive(Debug, PartialEq)]
+enum Stand {
+    /// Ask id.
+    Yes(String),
+    /// Ask id, answer.
+    No(String, String),
+    Waiting(String),
+    Unasked,
+}
+
+/// The `paths` (as `NAMES` prints them, each ended by a NUL) a name in `list`'s "Protected files" matches. None when the list cannot be
+/// read or names nothing: a failed read must not open the door.
+pub fn protected<'a>(list: &str, paths: &'a str) -> Option<Vec<&'a str>> {
+    let names = crate::judge::floor(list, "Protected files");
+    let hit = |p: &&str| names.iter().any(|n| p.contains(n.as_str()));
+    (!names.is_empty()).then(|| paths.split_terminator('\0').filter(hit).collect())
+}
+
+/// The git words that print every path a change touches, a rename's old one too. `-z` or git quotes
+/// a path that is not ASCII, which then names no file; a repo's `ignore = all` hides no submodule.
+pub const NAMES: [&str; 6] = [
+    "diff",
+    "--name-only",
+    "-z",
+    "--no-renames",
+    "--no-relative",
+    "--ignore-submodules=none",
+];
+
+/// The range HEAD's change on BASE is read over, and the protected paths in it. When a history has
+/// several merge bases `BASE...HEAD` reads from one of them and can miss a change, so a protected path
+/// seen from any of them is refused until the base is merged in.
+pub fn touched(list: &str, base: &str) -> Result<(String, Vec<String>), String> {
+    let range = format!("{base}...HEAD");
+    let hits = |of: &[&str]| -> Result<Vec<String>, String> {
+        let paths = git(&[&NAMES[..], of].concat())?;
+        let found = protected(list, &paths)
+            .ok_or_else(|| format!("{list} cannot be read or names no file"))?;
+        Ok(found.into_iter().map(String::from).collect())
+    };
+    let bases = git(&["merge-base", "--all", base, "HEAD"])?;
+    if bases.lines().count() > 1 {
+        for b in bases.lines() {
+            if let Some(p) = hits(&[b, "HEAD"])?.first() {
+                return Err(format!("this branch and {base} have several merge bases, and from {b} it changes the protected file {p}: merge {base} into the branch, then run this landing again"));
+            }
+        }
+    }
+    let found = hits(&[&range])?;
+    Ok((range, found))
+}
+
+/// What git prints with `DIFF` for the protected PATHS over RANGE, a `:` line for each of them.
+pub fn change(range: &str, paths: &[String]) -> Result<String, String> {
+    let files: Vec<String> = paths.iter().map(|p| format!(":(top,literal){p}")).collect();
+    let mut args = DIFF.to_vec();
+    args.extend([range, "--"]);
+    args.extend(files.iter().map(String::as_str));
+    let diff = git(&args)?;
+    if diff.lines().filter(|l| l.starts_with(':')).count() == paths.len() {
+        Ok(diff)
+    } else {
+        Err("git did not print a change for each of those files, so the human would not see all of it (a file name that is not UTF-8 does this: rename it)".to_string())
+    }
+}
+
+/// The git words that print a change for a `Change`: a `:` line per file with its blob before and
+/// after, then its lines. No attribute, textconv, rename read or git config can hide a line or
+/// change the token.
+const DIFF: [&str; 18] = [
+    "-c",
+    "core.quotePath=false",
+    "diff",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "--raw",
+    "--patch",
+    "--unified=0",
+    "--no-abbrev",
+    "--no-renames",
+    "--text",
+    "--no-textconv",
+    "--no-ext-diff",
+    "--no-color",
+    "--no-relative",
+    "--ignore-submodules=none",
+    "--submodule=short",
+    "--diff-algorithm=myers",
+];
+
+/// The end of every token of the PR `of`.
+fn mark(of: &str) -> String {
+    format!(" of {of})")
+}
+
+/// The token of a change to the PR `of`: each file's path and its content before and after.
+fn token(diff: &str, of: &str) -> String {
+    let files: Vec<&str> = diff.lines().filter(|l| l.starts_with(':')).collect();
+    let hex = fleet_base::sha256::hex(files.join("\n").as_bytes());
+    format!("(change {}{}", &hex[..12], mark(of))
+}
+
+/// Whether an ask is one `post` made. No standing order answers it or is proposed from it: a yes
+/// covers one change, and the order would answer as the judge.
+pub fn asks_for_one(a: &Ask) -> bool {
+    let tail = a.get("context").rsplit_once("(change ").map(|(_, t)| t);
+    a.get("kind") == "approval"
+        && tail.is_some_and(|t| t.get(12..16) == Some(" of ") && t.ends_with(')'))
+}
+
+/// A changed line's text with what a reader would not see spelled out: blanks at an end, tabs and runs
+/// of blanks (an ask is stored with them squeezed), control characters and any that is not ASCII.
+fn visible(l: &str) -> String {
+    let mut out = String::new();
+    let mut rest = l;
+    while let Some(c) = rest.chars().next() {
+        let run = rest.len() - rest.trim_start_matches(c).len();
+        let edge = out.is_empty() || run == rest.len();
+        match c {
+            ' ' if edge || run > 1 => out += &format!("[{run} spaces]"),
+            '\t' => out += &format!("[{run} tabs]"),
+            ' '..='~' => out += &rest[..run],
+            _ => out += &c.escape_default().to_string().repeat(run / c.len_utf8()),
+        }
+        rest = &rest[run..];
+    }
+    out
+}
+
+/// A changed line as the ask shows it: cut, it says how much is missing.
+fn line(l: &str) -> String {
+    let l = &format!("{}{}", &l[..1], visible(&l[1..]));
+    match l.char_indices().nth(SHOWN_CHARS) {
+        Some((at, _)) => format!(
+            "{} [CUT, {} more characters, read them in the PR]",
+            &l[..at],
+            l[at..].chars().count()
+        ),
+        None => l.to_string(),
+    }
+}
+
+/// The first changed lines of a change under their files, and how many more there are.
+fn shown(diff: &str) -> String {
+    let (mut out, mut lines, mut hunk) = (Vec::new(), 0, false);
+    // Not `lines()`, which would drop the carriage return a change adds or removes.
+    for l in diff.split('\n') {
+        if let Some(names) = l.strip_prefix("diff --git ") {
+            hunk = false;
+            // `a/x b/x`: the same path twice, whatever it holds.
+            let name = names.get(names.len() / 2 + 1..).unwrap_or(names);
+            out.push(format!(
+                "[{}]",
+                visible(name.strip_prefix("b/").unwrap_or(name))
+            ));
+        } else if l.starts_with("@@") {
+            hunk = true;
+        } else if hunk && l.starts_with(['+', '-']) {
+            lines += 1;
+            if lines <= SHOWN_LINES {
+                out.push(line(l));
+            }
+        } else if (hunk && l.starts_with('\\') && lines <= SHOWN_LINES)
+            || (!hunk && l.contains(" mode "))
+        {
+            out.push(l.to_string());
+        }
+    }
+    if lines == 0 {
+        out.push("no line, only the file's name or mode".to_string());
+    }
+    if lines > SHOWN_LINES {
+        out.push(format!(
+            "and {} MORE LINES, read them in the PR",
+            lines - SHOWN_LINES
+        ));
+    }
+    out.join(" ; ")
+}
+
+/// Whether an answer is a yes: approve and nothing else but case and closing punctuation, as
+/// fleet-dispatch's merge_approved reads one ("do not approve" names the word too).
+fn is_yes(answer: &str) -> bool {
+    let a = answer.trim().to_lowercase();
+    let a = a.trim_end_matches(|c: char| c.is_ascii_punctuation() || c.is_whitespace());
+    a == "approve" || a == "approved"
+}
+
+/// Why no word of an ask `post` made is changed: the gate takes the human's answer only to the ask as
+/// it posted it, so a reworded one would void their yes or no.
+pub fn fixed(ask: &Ask) -> Option<String> {
+    asks_for_one(ask).then(|| {
+        let id = ask.get("id");
+        format!("ask {id} is for one protected change, and its words stay as they were posted")
+    })
+}
+
+/// The human's stand on a change among the asks whose question is QUESTION and whose context is
+/// CONTEXT. A no outranks a yes; a judge's or an agent's answer, and an ask closed with none, is no
+/// stand. The whole ask must be what `post` writes: one that words the change another way is no yes to it.
+fn stand_in(asks: &[Ask], question: &str, context: &str) -> Stand {
+    let ours = |a: &Ask| {
+        a.get("question") == question
+            && a.get("context") == context
+            && a.get("option_notes") == format!("{APPROVE}|{HOLD}")
+            && ["recommend", "recommend_why", "previews"]
+                .iter()
+                .all(|k| a.get(k).is_empty())
+    };
+    let mut at = Stand::Unasked;
+    for a in asks {
+        if !ours(a) {
+            continue;
+        }
+        let id = a.get("id").to_string();
+        match (a.get("status"), a.get("answered_by"), a.get("answer")) {
+            ("answered", "human", said) if is_yes(said) => at = Stand::Yes(id),
+            ("answered", "human", said) => return Stand::No(id, said.to_string()),
+            ("pending", _, _) if at == Stand::Unasked => at = Stand::Waiting(id),
+            _ => {}
+        }
+    }
+    at
+}
+
+/// Every ask on file.
+fn all() -> Vec<Ask> {
+    let files = asks::files(&asks::root(), Scope::All);
+    files.iter().filter_map(|f| Ask::read(f)).collect()
+}
+
+/// The PR `of` changes no protected file now: an ask an earlier content of it left is dropped, and
+/// its hold comes off the item.
+pub fn settled(of: &str, item: &str) {
+    let held = all();
+    if held.iter().any(|a| a.get("context").ends_with(&mark(of))) {
+        drop_older(&held, of);
+        lift(item, of);
+    }
+}
+
+/// Why a change does not go ahead: it is the human's turn, or the gate itself could not run.
+#[derive(Debug)]
+pub enum Refused {
+    /// They have not answered yet, or said no.
+    Human(String),
+    Broken(String),
+}
+
+impl From<String> for Refused {
+    fn from(why: String) -> Self {
+        Refused::Broken(why)
+    }
+}
+
+/// The ask the human said yes to C in, else why nothing goes ahead: their no, the ask still open,
+/// or the one this call posted.
+pub fn approved(c: &Change) -> Result<String, Refused> {
+    let held = all();
+    const THEN: &str = "Nothing merged; re-run once they answer";
+    let needs = format!("{}, which only the human may approve", c.what);
+    match stand_in(&held, &oneline(c.question), &context(c)) {
+        Stand::Yes(id) => {
+            lift(c.item, c.of);
+            Ok(id)
+        }
+        Stand::No(id, said) => {
+            hold(c.item, c.of);
+            Err(Refused::Human(format!("{needs}: they answered ask {id} with \"{said}\", so it does not merge unless they change that answer (agent-ask answer {id} approve) and this landing is run again")))
+        }
+        Stand::Waiting(id) => Err(Refused::Human(format!(
+            "{needs}: ask {id} is waiting on them. {THEN}"
+        ))),
+        Stand::Unasked => {
+            // A no covered the older content, so it holds this one no more.
+            drop_older(&held, c.of);
+            lift(c.item, c.of);
+            Err(match post(c) {
+                Ok(id) => Refused::Human(format!("{needs}: posted ask {id}. {THEN}")),
+                Err(why) => {
+                    Refused::Broken(format!("{needs}, and the ask could not be posted: {why}"))
+                }
+            })
+        }
+    }
+}
+
+/// The queue item, Null when it cannot be read.
+fn shown_item(item: &str) -> Value {
+    let shown = crate::queue::TOOL.call(&["show", item, "--json"]).run();
+    fleet_base::json::parse(&shown.out).unwrap_or(Value::Null)
+}
+
+/// The PRs an item's `held_prs:` names: those the human said no to.
+fn held_prs(item: &Value) -> Vec<&str> {
+    let prs = item.at("held_prs").as_str().unwrap_or_default();
+    prs.split_whitespace().collect()
+}
+
+/// The human said no to the PR `of`: it is theirs to merge, so dispatch starts no lander on the item
+/// (human_merges_pr).
+fn hold(item: &str, of: &str) {
+    let it = shown_item(item);
+    let mut prs = held_prs(&it);
+    if !prs.contains(&of) {
+        prs.push(of);
+    }
+    let prs = format!("held_prs={}", prs.join(" "));
+    let _ = crate::queue::TOOL
+        .call(&["set", item, "pr_owner=human", &prs])
+        .run();
+}
+
+/// What `lift` sets on the item, nothing when no hold of `of` is on it. The stamp goes with the last
+/// hold, but an item tagged legal-pr or auth-pr carries its own.
+fn lifted(item: &Value, of: &str) -> Vec<String> {
+    let text = |k: &str| item.at(k).as_str().unwrap_or_default();
+    let mut prs = held_prs(item);
+    if !prs.contains(&of) {
+        return Vec::new();
+    }
+    prs.retain(|p| *p != of);
+    let mut set = vec![format!("held_prs={}", prs.join(" "))];
+    if prs.is_empty() && text("pr_owner") == "human" && !human_approves(text("tags")) {
+        set.push("pr_owner=".to_string());
+    }
+    set
+}
+
+/// Take the hold of the PR `of` off the item, so dispatch lands it again.
+fn lift(item: &str, of: &str) {
+    let set = lifted(&shown_item(item), of);
+    if !set.is_empty() {
+        let mut words = vec!["set", item];
+        words.extend(set.iter().map(String::as_str));
+        let _ = crate::queue::TOOL.call(&words).run();
+    }
+}
+
+/// Drop the PR's open asks for content it no longer has: a yes to one would approve nothing, and a
+/// session holds one open ask, so it would refuse the new one.
+fn drop_older(held: &[Ask], of: &str) {
+    for a in held {
+        if a.get("status") == "pending" && a.get("context").ends_with(&mark(of)) {
+            let why = "superseded: the PR changed";
+            let _ = super::TOOL.call(&["drop", a.get("id"), why]).run();
+        }
+    }
+}
+
+/// What each option of the ask does.
+const APPROVE: &str = "this change merges";
+const HOLD: &str = "nothing merges and the PR stays open";
+
+/// The ask's context, as it is stored.
+fn context(c: &Change) -> String {
+    oneline(&format!(
+        "A protected file is one an agent may change only with your yes, because a wrong edit stops shared work. Its lines (- old, + new): {}. {}",
+        shown(c.diff),
+        token(c.diff, c.of)
+    ))
+}
+
+/// Post the ask for C: its id, or the line saying why there is none.
+fn post(c: &Change) -> Result<String, String> {
+    let (context, options) = (context(c), format!("approve={APPROVE}|hold={HOLD}"));
+    let mut args = vec!["post", "--kind", "approval", "--options", &options];
+    args.extend(["--task", c.item, "--project", c.project]);
+    args.extend(["--context", &context, "--", c.question]);
+    let r = super::TOOL.call(&args).run();
+    if r.rc == 0 {
+        return Ok(lastline(&r.out).to_string());
+    }
+    // agent-ask's own advice there, one ask that covers both, would leave this change with no token.
+    Err(match r.err.lines().find_map(|l| l.strip_prefix(HOLDS_ONE)) {
+        Some(other) => format!("this session may hold one open ask, and it holds {other}. Leave that ask as it is and run this landing again once it is answered"),
+        None => lastline(&r.err).to_string(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SLOTS: &str = ":100644 100644 aaa bbb M\ts\n\ndiff --git a/s b/s\nindex aaa..bbb 100644\n--- a/s\n+++ b/s\n@@ -1 +1 @@\n-slots: 46\n+slots: 19\n";
+
+    #[test]
+    fn a_protected_path_is_one_the_list_names_and_an_unread_list_is_none() {
+        let d = fleet_base::test_util::Scratch::new("protected");
+        let list = d.0.join("protected-files.md");
+        std::fs::write(&list, "### Protected files\n- `ci/pool/`\n- `list.md`\n").unwrap();
+        let at = |paths| protected(list.to_str().unwrap(), paths);
+        assert_eq!(
+            at("x/ci/pool/\u{e9}.yaml\0a.sh\0list.md\0"),
+            Some(vec!["x/ci/pool/\u{e9}.yaml", "list.md"])
+        );
+        assert_eq!(at("a.sh\0"), Some(vec![]));
+        std::fs::write(&list, "### Protected files\n").unwrap();
+        assert_eq!(at("list.md"), None);
+        std::fs::remove_file(&list).unwrap();
+        assert_eq!(at("list.md"), None);
+    }
+
+    #[test]
+    fn a_token_is_the_content_and_the_ask_says_what_it_leaves_out() {
+        let at = |diff: &str| token(diff, "o/r#7");
+        assert_eq!(at(SLOTS), at(&SLOTS.replace("@@ -1 +1", "@@ -9 +9")));
+        assert_ne!(at(SLOTS), at(&SLOTS.replace("bbb", "ccc")));
+        assert_ne!(at(SLOTS), token(SLOTS, "o/r#70"));
+        assert!(at(SLOTS).ends_with(" of o/r#7)"));
+        assert_eq!(shown(SLOTS), "[s] ; -slots: 46 ; +slots: 19");
+        // A changed line that reads like a header is still a line.
+        let odd = SLOTS.replace("-slots: 46", "--- slots: 46");
+        assert_eq!(shown(&odd), "[s] ; --- slots: 46 ; +slots: 19");
+        let long = format!("{SLOTS}{}", "+x\n".repeat(SHOWN_LINES));
+        assert!(shown(&long).ends_with("and 2 MORE LINES, read them in the PR"));
+        let wide = SLOTS.replace("+slots: 19", &format!("+{}", "x".repeat(SHOWN_CHARS + 4)));
+        assert!(shown(&wide).ends_with("x [CUT, 5 more characters, read them in the PR]"));
+        let mode = "diff --git a/s b/s\nold mode 1\nnew mode 2\n";
+        assert_eq!(
+            shown(mode),
+            "[s] ; old mode 1 ; new mode 2 ; no line, only the file's name or mode"
+        );
+        let gone = SLOTS.replace("+slots: 19\n", "\\ No newline at end of file\n");
+        assert_eq!(
+            shown(&gone),
+            "[s] ; -slots: 46 ; \\ No newline at end of file"
+        );
+    }
+
+    #[test]
+    fn a_change_no_reader_would_see_is_spelled_out() {
+        let at = |old: &str, new: &str| {
+            shown(&SLOTS.replace("-slots: 46", old).replace("+slots: 19", new))
+        };
+        assert_eq!(
+            at("-  a: 1", "+    a: 1"),
+            "[s] ; -[2 spaces]a: 1 ; +[4 spaces]a: 1"
+        );
+        assert_eq!(at("-a b", "+a  b\t"), "[s] ; -a b ; +a[2 spaces]b[1 tabs]");
+        assert_eq!(at("-a", "+a \r"), "[s] ; -a ; +a \\r");
+        assert_eq!(at("-a", "+\u{430}"), "[s] ; -a ; +\\u{430}");
+        assert_eq!(at("-a", "+a "), "[s] ; -a ; +a[1 spaces]");
+    }
+
+    #[test]
+    fn a_consent_ask_is_told_from_any_other_approval() {
+        let ask = |kind: &str, end: &str| {
+            asks_for_one(&Ask::parse(&format!("kind: {kind}\ncontext: x. {end}\n")))
+        };
+        let end = token(SLOTS, "o/r#7");
+        assert!(ask("approval", &end));
+        assert!(!ask("question", &end));
+        assert!(!ask("approval", &format!("{end} and more")));
+        assert!(!ask("approval", "it lands (change of plan)"));
+    }
+
+    #[test]
+    fn a_yes_lifts_its_own_prs_hold_and_the_stamp_goes_with_the_last_one() {
+        let at = |s: &str| lifted(&fleet_base::json::parse(s).unwrap(), "o/r#4").join(",");
+        let held = |prs: &str, tags: &str| {
+            at(&format!(
+                r#"{{"pr_owner":"human","held_prs":"{prs}","tags":"{tags}"}}"#
+            ))
+        };
+        assert_eq!(held("o/r#4", "agent"), "held_prs=,pr_owner=");
+        assert_eq!(held("o/r#42 o/r#4", "agent"), "held_prs=o/r#42");
+        assert_eq!(held("o/r#42", "agent"), "");
+        assert_eq!(held("o/r#4", "agent legal-pr"), "held_prs=");
+        assert_eq!(at(r#"{"pr_owner":"human"}"#), "");
+        assert_eq!(at(r#"{"pr_owner":"fix","held_prs":"o/r#4"}"#), "held_prs=");
+    }
+
+    #[test]
+    fn a_file_name_too_long_for_the_question_is_left_out_of_it() {
+        assert_eq!(
+            question("o/r#7", "a.yaml"),
+            "Merge o/r#7, which changes the protected file a.yaml?"
+        );
+        assert_eq!(
+            question("o/r#7", &"x".repeat(QUESTION_MAX)),
+            "Merge o/r#7, which changes a protected file?"
+        );
+    }
+
+    #[test]
+    fn only_a_plain_approve_is_a_yes() {
+        for a in ["approve", "Approve.", " approved! "] {
+            assert!(is_yes(a), "{a}");
+        }
+        for a in ["do not approve", "approve - but watch CI", "hold", ""] {
+            assert!(!is_yes(a), "{a}");
+        }
+    }
+
+    #[test]
+    fn only_the_humans_own_answer_is_a_stand() {
+        let ask = |id: &str, status: &str, by: &str, said: &str| {
+            Ask::parse(&format!("id: {id}\nstatus: {status}\nquestion: q?\noption_notes: {APPROVE}|{HOLD}\ncontext: x (change abc)\nanswer: {said}\nanswered_by: {by}\n"))
+        };
+        let at = |asks: &[Ask]| stand_in(asks, "q?", "x (change abc)");
+        let yes = ask("Y", "answered", "human", "approve");
+        assert_eq!(at(std::slice::from_ref(&yes)), Stand::Yes("Y".into()));
+        assert_eq!(
+            stand_in(std::slice::from_ref(&yes), "q?", "x (change abd)"),
+            Stand::Unasked
+        );
+        assert_eq!(
+            stand_in(std::slice::from_ref(&yes), "other?", "x (change abc)"),
+            Stand::Unasked
+        );
+        // An ask with the right token but other words is not the one `post` writes.
+        for more in [
+            "context: harmless (change abc)",
+            "option_notes: a|b",
+            "previews: p",
+            "recommend: approve",
+        ] {
+            let said = "status: answered\nquestion: q?\nanswer: approve\nanswered_by: human";
+            let rest = [
+                "context: x (change abc)".to_string(),
+                format!("option_notes: {APPROVE}|{HOLD}"),
+            ];
+            let key = more.split(':').next().unwrap();
+            let kept: Vec<String> = rest.into_iter().filter(|r| !r.starts_with(key)).collect();
+            let odd = Ask::parse(&format!("id: Z\n{said}\n{more}\n{}\n", kept.join("\n")));
+            assert_eq!(at(&[odd]), Stand::Unasked, "{more}");
+        }
+        for by in ["judge", "agent", ""] {
+            assert_eq!(
+                at(&[ask("J", "answered", by, "approve")]),
+                Stand::Unasked,
+                "{by}"
+            );
+        }
+        assert_eq!(at(&[ask("X", "cancelled", "", "")]), Stand::Unasked);
+        assert_eq!(
+            at(&[ask("P", "pending", "", "")]),
+            Stand::Waiting("P".into())
+        );
+        let no = ask("N", "answered", "human", "hold");
+        assert_eq!(at(&[no, yes]), Stand::No("N".into(), "hold".into()));
+    }
+}

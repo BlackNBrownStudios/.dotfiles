@@ -300,7 +300,7 @@ impl Feed {
 
 /// `notes ptask`'s `list` as `key TAB row` lines: columns 3 and 4, the key the row's `id:` (which
 /// outlives an edit to its text) when the row carries one.
-fn keyed_rows(list: &str) -> String {
+pub(super) fn keyed_rows(list: &str) -> String {
     let mut out = Vec::new();
     for line in list.lines() {
         let f: Vec<&str> = line.split('\t').collect();
@@ -339,7 +339,7 @@ fn pushed_as(dir: &str) -> String {
 }
 
 /// The `notes` call of a profile; the CLI's own default when it is empty.
-fn notes(profile: &str, words: &[&str]) -> String {
+pub(super) fn notes(profile: &str, words: &[&str]) -> String {
     let mut w = vec!["notes"];
     if !profile.is_empty() {
         w.extend(["--profile", profile]);

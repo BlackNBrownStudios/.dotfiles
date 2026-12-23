@@ -1,7 +1,6 @@
 //! Which sessions `run` observes tonight.
 
-use super::{doc, file_rows, pr_ref, print};
-use fleet_base::call::{whole, Call};
+use super::pr_ref;
 use fleet_base::json::{self, Value};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -16,21 +15,6 @@ pub(super) struct When {
     pub now: f64,
     pub days: f64,
     pub verify_days: f64,
-}
-
-/// `due-rows SEEN ALL LANDED --now N --days N --vdays N`: SEEN is the newest outcome row of each
-/// session, ALL `true` for every row, LANDED a `queue-index` file.
-pub fn op(c: &Call) -> Result<i32, String> {
-    let seen = file_rows(c, 0, "SEEN")?;
-    let all = c.word(1, "ALL")? == "true";
-    let landed = doc(c, 2, "LANDED")?;
-    let when = When {
-        now: whole(c, "--now")?,
-        days: whole(c, "--days")?,
-        verify_days: whole(c, "--vdays")?,
-    };
-    print(&due_rows(&c.stdin_text()?, &seen, all, &landed, &when));
-    Ok(0)
 }
 
 /// The registry-shaped lines of `text` due an observation, with `final`, `rework_settled`, what the

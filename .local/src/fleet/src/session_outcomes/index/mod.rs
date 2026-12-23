@@ -1,9 +1,9 @@
 //! What the queue and the roadmap know of each session: the join every other row field hangs on.
 
-use super::{doc, file_rows, pr_ref, warn, words};
+use super::{pr_ref, queue, warn, words};
 use crate::ask::sys::{run, with, Opt};
 use crate::runtypes::RunTypes;
-use fleet_base::call::{emit, whole, Call};
+use fleet_base::call::{emit, Call};
 use fleet_base::clock::utc_iso;
 use fleet_base::json::{self, Value};
 use std::collections::{HashMap, HashSet};
@@ -17,15 +17,8 @@ const TRAINEE_JUDGE: &str = "trainee-review";
 /// after, so the queue is read from this long before the oldest due session's last update.
 const BACK_SECS: f64 = 7.0 * 86_400.0; // mechanism: a week's slack on the read, never a cut of a row
 
-/// `queue-since DUE --now N`: the day `queue-index` reads from for those rows.
-pub fn since_op(c: &Call) -> Result<i32, String> {
-    let now: i64 = whole(c, "--now")?;
-    let due = file_rows(c, 0, "DUE")?;
-    emit(queue_since(&due, now));
-    Ok(0)
-}
-
-fn queue_since(due: &[Value], now: i64) -> String {
+/// The day the queue is read from for the due rows.
+pub(super) fn queue_since(due: &[Value], now: i64) -> String {
     let oldest = due
         .iter()
         .filter_map(|r| r.at("updated").as_f64())
@@ -34,28 +27,24 @@ fn queue_since(due: &[Value], now: i64) -> String {
     utc_iso((oldest - BACK_SECS) as i64)[..10].to_string()
 }
 
-/// `queue-index [--since DAY]`: DAY is the oldest done day read, since `list --state all` alone reads
-/// today's done items only. An unreadable queue prints `{}` and exits 1.
+/// `queue-index [--since DAY]`: [`read`], printed; an unreadable queue prints `{}` and exits 1.
 pub fn queue_op(c: &Call) -> Result<i32, String> {
-    match read_queue(c.flag("--since").unwrap_or_default()) {
-        Ok(v) => {
-            emit(v.to_json());
-            Ok(0)
-        }
-        Err(e) => {
-            warn(&format!("queue unread: {e}"));
-            emit("{}");
-            Ok(1)
-        }
-    }
+    let got = read(c.flag("--since").unwrap_or_default());
+    emit(got.as_ref().map_or("{}".to_string(), Value::to_json));
+    Ok(i32::from(got.is_none()))
 }
 
-fn read_queue(since: &str) -> Result<Value, String> {
-    let types = RunTypes::load(&crate::dispatch::sys::run_types())?;
-    let mode = types
-        .by_judge(TRAINEE_JUDGE)
-        .ok_or_else(|| format!("{} names no run type {TRAINEE_JUDGE} judges", types.file()))?;
-    let queue = crate::dispatch::sys::var("SO_QUEUE").unwrap_or_else(|| "agent-queue".into());
+/// The queue's index from the day `since`, the oldest done day read, since `list --state all` alone
+/// reads today's done items only. None, and why on stderr, when the queue cannot be read.
+pub(super) fn read(since: &str) -> Option<Value> {
+    read_queue(since)
+        .map_err(|e| warn(&format!("queue unread: {e}")))
+        .ok()
+}
+
+/// Every queue item, the done ones from the day `since`.
+pub(super) fn items(since: &str) -> Result<Vec<Value>, String> {
+    let queue = queue();
     let mut cmd = vec![queue.as_str(), "list", "--json", "--state", "all"];
     if !since.is_empty() {
         cmd.extend(["--since", since]);
@@ -64,7 +53,15 @@ fn read_queue(since: &str) -> Result<Value, String> {
     if !got.ok() {
         return Err(format!("{queue} list exited {}", got.code));
     }
-    let items = json::slurp(&got.out, &format!("{queue} list"))?;
+    json::slurp(&got.out, &format!("{queue} list"))
+}
+
+fn read_queue(since: &str) -> Result<Value, String> {
+    let types = RunTypes::load(&crate::dispatch::sys::run_types())?;
+    let mode = types
+        .by_judge(TRAINEE_JUDGE)
+        .ok_or_else(|| format!("{} names no run type {TRAINEE_JUDGE} judges", types.file()))?;
+    let items = items(since)?;
     let maybe = items.iter().filter(|i| second_to_last(i).is_some());
     let maybe = Value::Arr(maybe.cloned().collect());
     let trainee: HashSet<String> = if maybe.items().is_empty() {
@@ -162,24 +159,21 @@ fn append(row: &mut Value, key: &str, more: impl IntoIterator<Item = Value>) {
     row.put(key, Value::Arr(v));
 }
 
-/// `roadmap-index QUEUE DUE`: `{"<project>:<id>": {size, kind, area}}` for every row the due
+/// `{"<project>:<id>": {size, kind, area}}` for every row the due
 /// sessions' items name, one roadmap read per project. An unreadable roadmap leaves its rows out (the
 /// row's last class, else the item's type, then stands in): a class is a label, not a gate.
-pub fn roadmap_op(c: &Call) -> Result<i32, String> {
-    let queue = doc(c, 0, "QUEUE")?;
-    let due = file_rows(c, 1, "DUE")?;
+pub(super) fn roadmap(queue: &Value, due: &[Value]) -> Value {
     let command = crate::dispatch::sys::var("SO_ROADMAP")
         .unwrap_or_else(|| "notes projects --roadmap".into());
     let mut rows: Vec<(String, Value)> = Vec::new();
-    for project in projects(&queue, &due) {
+    for project in projects(queue, due) {
         let got = run(&with(&command, &[&project, "--json"]), &Opt::quiet());
         rows.extend(roadmap_rows(&project, &json::values(&got.out)));
     }
     if !rows.is_empty() && rows.iter().all(|(_, r)| *r.at("area") == Value::Null) {
         warn("the roadmap rows carry no area (notes is older than the system stamp), so no session gets a system until it is rebuilt");
     }
-    emit(Value::Obj(rows).to_json());
-    Ok(0)
+    Value::Obj(rows)
 }
 
 /// The projects of the rows the due sessions' items name.
