@@ -42,6 +42,7 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `host_start_why` | branch | a worker runs an item only when its launcher is in the kit | host_tool | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `host_takers` | branch | classes a host takes: canary and trainee | item_match | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `host_why` | name | the sentence lists the kit: claude, codex | host_tool | keep |
+| `.local/src/fleet-dispatch/lib/hosts.sh` | `route` | name | hands the trainee block to `store route` (routing.rs), whose rows are below | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `route_place` | branch | a trainee pass keeps its place, as its route reads only the floor's harness; any other start goes on the first harness route allows that its place runs, else moves to a worker that runs it (ar-10376, ar-11070) | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `probe_hosts` | name | calls trainee_load once a probe, for the per-item routes that follow it (host_agent) | item_match | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `stuck_on` | branch | a stuck run is a claude one with a session | liveness | keep |
@@ -99,6 +100,7 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/start.sh` | `start_resume_check` | branch | a resume takes the harness the item last ran on, refused for one that cannot resume | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/start.sh` | `start_fresh` | branch | chooses the harness (claude by default) and builds a claude or other command; a sandboxed non-claude run is a trainee's | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/start.sh` | `start_other_cmd` | branch | a harness other than claude: no lane sandbox, its launcher, a direct run, its billing source | harnesses | keep |
+| `.local/src/fleet-dispatch/lib/start.sh` | `start_launch` | branch | a sandboxed harness's launch reads the trainee block, any other does not | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/start.sh` | `start_log_lane` | branch | claude logs its lane, a trainee or direct run lane trainee, a routed one its lane, claude-cloud nothing | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/start.sh` | `item_brief` | branch | a canary, trainee-review or validate item gets its own brief | item_match | keep |
 | `.local/src/fleet-dispatch/lib/start.sh` | `lane_pick` | branch | the model lane picks only for a queued claude item | default | keep |

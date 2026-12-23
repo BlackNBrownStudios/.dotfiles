@@ -315,8 +315,9 @@ cloud_routed() { dispatch_store cloud-routed "$1"; }
 # start_launch <claude-start | gateway-launch> [flags] -- the launch of cmd_start's it (fleet src/dispatch/claude_start.rs,
 # gateway.rs): sets its cmd, sid, acct, ready and srt_out, or returns the refusal's rc, said.
 start_launch() {
-  local out store=trainee_store
-  [ "$1" != claude-start ] || store=route_store   # it reads no trainee block
+  local out store=route_store
+  # Only a sandboxed harness's launch reads the trainee block (gateway.rs sandbox_why).
+  [ "$2" != --harness ] || [ -z "$(harness_sandbox "$3")" ] || store=trainee_store
   out=$("$store" "$@" --cwd "$cwd" --host "$host" ${RUN_ACCOUNT+--account "$RUN_ACCOUNT"} <<<"$it") || return
   { read -r cmd; read -r sid; read -r acct; read -r ready; read -r srt_out; } <<<"$out"
   return 0
