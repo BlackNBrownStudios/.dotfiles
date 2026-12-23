@@ -20,7 +20,7 @@ const FLOW_KEYS: [&str; 6] = [
 ];
 
 /// The minutes the intake runner may sit stopped.
-const INTAKE_STOPPED_MAX_MIN: f64 = 360.0; // mechanism: three of the runner's two-hourly passes
+const INTAKE_STOPPED_MAX_MIN: f64 = 360.0; // limit(size): bounds what the watch names, three of the runner's two-hourly passes; no work waits on it
 
 /// The minutes a step's age p90 may reach before it scores over, 1.5 times the p90 it ran at. They
 /// rank the Flow page's rows and its bottleneck; what is red is each item's own watch (pr-stranded,

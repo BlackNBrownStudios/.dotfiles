@@ -318,7 +318,7 @@ pub fn check_mix(x: &Value) -> Option<String> {
 }
 
 /// The minutes the chain may take to hand an urgent or high row from one step to the next, at p90.
-const HANDOFF_P90_MAX_MIN: f64 = 60.0; // mechanism: a locked bar, moved by a PR (P12, ar-11042)
+const HANDOFF_P90_MAX_MIN: f64 = 60.0; // limit(size): bounds what the watch names, moved by a PR (P12, ar-11042); no work waits on it
 
 /// `--check chain-lag`: the urgent and high classes whose handoff p90 over 24h is past
 /// HANDOFF_P90_MAX_MIN, "" when none is; none without `chain.h24`.
