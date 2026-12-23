@@ -221,7 +221,7 @@ IDLE='control> '
 OPENING='control opening> '
 LOADING='control loading> '
 
-# on <load|ctrl-r|enter|alt-enter>: the fzf actions for that event, by the state in FZF_PROMPT.
+# event_actions <load|ctrl-r|enter|alt-enter>: the fzf actions for that event, by the state in FZF_PROMPT.
 #
 # fzf (0.74.1 and 0.76.0) drops the final result of a read when a search asked for during the read
 # is queued beside it: matcher.go Loop keeps one of the two requests. A `wait` on the lost one
@@ -230,7 +230,7 @@ LOADING='control loading> '
 # it on the first result of any kind after the read ended, and handles it and the keys one at a
 # time, so an Enter is either before it (marked, run by it) or after it (no read in flight, where
 # every search ends final). Hence ctrl-r starts no second read during one.
-on() {
+event_actions() {
     local state="${FZF_PROMPT:-$IDLE}" side=
     # Two toggle-sorts leave the order as it was and start a search. The Enter's own: typed right
     # behind a query, it would act on the unfiltered first row (ui control_menu.bats, dotfiles#4030).
@@ -285,7 +285,7 @@ case "${1:-menu}" in
     preview) scratch_open control-menu && preview "${2:?usage: control-menu preview <key> [arg]}" "${3:-}" ;;
     click) click "${2:?usage: control-menu click <key> [left|right] [arg]}" "${3:-}" "${4:-}" ;;
     action) action "${2:?usage: control-menu action <key> [left|right] [arg]}" "${3:-}" "${4:-}" ;;
-    on) on "${2:?usage: control-menu on <load|ctrl-r|enter|alt-enter>}" ;;
+    on) event_actions "${2:?usage: control-menu on <load|ctrl-r|enter|alt-enter>}" ;;
     -h | --help) sed -n '2,25p' "$SELF" | sed 's/^# \{0,1\}//' ;;
     *) echo "usage: control-menu [rows [--live] | preview <key> [arg] | click|action <key> [left|right] [arg] | on <event>]" >&2; exit 2 ;;
 esac
