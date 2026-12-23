@@ -551,21 +551,28 @@ pub fn shared_row(mine: &Item, o: &Item) -> Option<String> {
 }
 
 /// The item a queued `mine` waits behind, and the row they share: a running or review one, and of two
-/// queued ones the newer. Never one that waits on `mine` down its after: chain, which would hold both
-/// for ever.
+/// queued ones the newer. Never a queued one that waits on `mine` down its after: chain, which would hold
+/// both for ever; a started one waits on nothing, so it always holds.
 pub fn row_ahead<'a>(items: &'a [Item], mine: &Item) -> Option<(&'a Item, String)> {
     items.iter().find_map(|o| {
         let row = shared_row(mine, o)?;
-        let ahead = o.state != "queued" || (&o.queued, &o.slug) > (&mine.queued, &mine.slug);
-        (ahead && !waits_on(items, o, &mine.slug)).then_some((o, row))
+        let newer = || (&o.queued, &o.slug) > (&mine.queued, &mine.slug);
+        let ahead = o.state != "queued" || (newer() && !waits_on(items, o, mine));
+        ahead.then_some((o, row))
     })
 }
 
-/// `o` waits on `slug`, directly or down the after: chain of the active items, a name read as waitpath
-/// reads it: the item of that slug, else the items working that board row.
-fn waits_on(items: &[Item], o: &Item, slug: &str) -> bool {
+/// `o` waits on `mine`, by its slug or a row it works, directly or down the after: chain of the active
+/// items, a name read as waitpath reads it: the item of that slug, else the items working that board row.
+fn waits_on(items: &[Item], o: &Item, mine: &Item) -> bool {
+    let slugged = |name: &str| items.iter().any(|it| it.slug == name);
+    let rows = std::iter::once(mine.row.clone()).chain(words(&mine.takes));
+    let ids = rows.filter_map(|r| r.rsplit(':').next().map(String::from));
+    let own: Vec<String> = std::iter::once(mine.slug.clone())
+        .chain(ids.filter(|id| !id.is_empty() && !slugged(id)))
+        .collect();
     let afters = |name: &String| -> Vec<String> {
-        let slugged = items.iter().any(|it| it.slug == *name);
+        let slugged = slugged(name);
         items
             .iter()
             .filter(|it| match slugged {
@@ -575,7 +582,7 @@ fn waits_on(items: &[Item], o: &Item, slug: &str) -> bool {
             .flat_map(|it| it.after.split_whitespace().map(String::from))
             .collect()
     };
-    board::walk(&o.slug, &[slug.to_string()], |level| {
+    board::walk(&o.slug, &own, |level| {
         level.iter().map(|n| (n.clone(), afters(n))).collect()
     })
     .is_some()
@@ -772,6 +779,35 @@ mod tests {
         );
         let resume = head("res", "1", "from: ask:x1");
         assert_eq!(ahead(&resume, new), None, "it shares the asker's row");
+    }
+
+    #[test]
+    fn a_newer_item_waiting_on_a_row_of_the_older_one_does_not_hold_it() {
+        let ahead = |after: &str, state: &str, third: &str| {
+            let old = item("slug: old\nrow: a:ar-1\ntakes: a:ar-2\nqueued: 1", "t");
+            let mut new = item(
+                &format!("slug: new\nrow: a:ar-1\nqueued: 2\nafter: {after}"),
+                "t",
+            );
+            new.state = state.into();
+            let items = [old.clone(), new, item(third, "t")];
+            row_ahead(&items, &old).map(|(o, _)| o.slug.clone())
+        };
+        let mid = "slug: mid\nrow: a:ar-3\nafter: ar-2";
+        assert_eq!(ahead("ar-2", "queued", mid), None, "a row old takes");
+        assert_eq!(ahead("ar-3", "queued", mid), None, "down the chain");
+        for (after, state, third, why) in [
+            ("ar-9", "queued", mid, "a row old does not work"),
+            ("ar-2", "running", mid, "a started item waits on nothing"),
+            (
+                "ar-2",
+                "queued",
+                "slug: ar-2\nrow: a:ar-4",
+                "a live slug is that item",
+            ),
+        ] {
+            assert_eq!(ahead(after, state, third).as_deref(), Some("new"), "{why}");
+        }
     }
 
     #[test]
