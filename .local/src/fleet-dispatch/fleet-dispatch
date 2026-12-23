@@ -80,7 +80,7 @@
 # to agent-queue under its id, at its own priority (`from: board:<project>:<id>`); its item gets a detached `wt new` session on the agent world
 # running its kind's entry skill (kinds.json; /one-shot for code), tagged @dispatch; the item records that session. Pause starts: `agent-hold set dispatch`; the fill: `agent-hold set promote` (stage-hold.sh).
 # `start` is that same launch for a session an agent starts by hand or restores after a reboot.
-# Tier 3 runs unattended through one gate in every project (policy.md "Tier"): a tier-3 row (t3_rows)
+# Tier 3 runs unattended through one gate in every project (policy.md "Tier"): a tier-3 row (the t3 walk)
 # merges at any hour behind the red-fix gate, which agent-land checks on the item (item_tier). The
 # human-merge list (DISPATCH_T3_SKIP, a row's kind and tags: #needs/human-merge) never starts.
 # Tuning is DISPATCH_CONF_KEYS in the agentctl conf; fixed values come from the native constants operation.
@@ -96,8 +96,6 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 . "$SPLIT_DIR/lib/launch.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/settle.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/held-rows.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/asks.sh"
 # shellcheck source=/dev/null
@@ -305,7 +303,7 @@ PROVIDER_ENDS="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/pro
 # worker, whatever workers.json says: the human's decision of 2026-10-27, after a dispatched session
 # spent 50 minutes on a `ci:` row. Raising this is a conversation, not a config edit. Tier 3 runs
 # unattended only through its own gate (policy.md "Tier"): a red item and a tier-3 row of any project
-# (t3_picks, in day_picks) merge behind the red-fix gate, which agent-land enforces. The ceiling holds
+# (in day_picks) merge behind the red-fix gate, which agent-land enforces. The ceiling holds
 # board fill (picks, workers, walk facts), not the harness: any harness takes a queued tier-3 item since
 # 2026-12-21 (the human: "raise it"), a headless one --pr-only, so a claude lander still holds its merge (route).
 UNATTENDED_TIER_CEILING=2
@@ -416,7 +414,7 @@ def row_key: (.raw // .text // "") | sub("^- \\[.\\] "; "") | sub('"$BOARD_TAGS_
 # triage_red: a red row fleet-triage triage filed for a watch (WATCH_KEY_ERE: `check(watch): `, or for one with a
 # `row:` key, `<row>: <name> flipped red <day>`) or an alert (`check(alert): `). Its route skill
 # defines its scope and the expect line of its watch its done state, so it is never unclear (policy.md
-# `clear`): an `unclear` skip of one takes no plan exit and picks reads past it (ar-5240). Only a keyed row
+# `clear`): an `unclear` skip of one takes no plan exit and the fill reads past it (dispatch/picks.rs, ar-5240). Only a keyed row
 # (bench_keyed) is one: a hand-filed `check(watch): no watch names ...` matched the loose watch key, so triage_queued
 # hid it from the fill while triage, which reads keyed rows only, never queued it (ar-10559, ar-10761).
 # bench_keyed: a row fleet-triage triage filed by key (lib/board-keys.sh BOARD_KEY_ERE). The route triage gives it is
@@ -434,14 +432,6 @@ def triage_red: bench_keyed and (row_key | test("^check\\(alert\\): ") or test('
 # unrouted runner red, a lesson guard) the fill may take.
 def triage_queued: .project == $ENV.KPI_BOARD and (triage_red
   or (row_key as $t | any(($ARGS.named.triage_queued[0] // [])[]; . == $t)));
-# red_skip($c): this verdict is an `unclear` skip of triage red row $c that an agent may take, so picks
-# (on any board but KPI_BOARD, whose reds are triage_queued)
-# reads past it (row-state gives a keyed triage row no move at all). One that picks then passes over
-# (a tier above the row, size L, a hold) stays on the board under its skip: fleet-triage triage owns it.
-def red_skip($c): .verdict == "skip" and .rule == "unclear" and .agent_only == true and ($c | triage_red);
-# red_unclear($c): red_skip of a candidate whose tier is no higher than that of the row, a dispatch were
-# it clear, so picks starts it and suggest lists it as dispatch.
-def red_unclear($c): red_skip($c) and (.tier | type) == "number" and ($c.tier | type) == "number" and .tier <= $c.tier;
 def holds($c): .line == $c.line and (.dsig == null or .dsig == $c.dsig);
 # compliance_held($c): this verdict, the latest in force on gated $c, is a compliance skip no sign-off on $c lifts
 # (`signed`, candidates.rs). It holds whatever the text since: adding the gate tag changed the row sig, and a gated row is
@@ -449,7 +439,6 @@ def holds($c): .line == $c.line and (.dsig == null or .dsig == $c.dsig);
 def compliance_held($c): . != null and .verdict == "skip" and .rule == "compliance" and $c.signed != true;
 # usable($rs): a judged verdict (not error or failed) naming a rule the policy still defines, whatever policy it was made under
 def usable($rs): (.verdict == "dispatch" or .verdict == "skip") and (.rule as $r | $rs | index($r) != null);
-def eff_size($d): if (.row_size // "") != "" then .row_size else ($d.size // "") end;
 # row_area($d; $games): the area a row holds: the first game of its project ($games, `store game-areas`) its text
 # names before the trailing comment, else the area verdict $d named, lowercased; "" with neither.
 def row_area($d; $games): ((.text // "") | split("<!--") | .[0] // "" | ascii_downcase) as $t

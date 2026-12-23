@@ -30,8 +30,3 @@ agent-core = { path = "../agent-core", features = ["fixtures"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-
-[profile.release]
-strip = true
-opt-level = "z"
-lto = true

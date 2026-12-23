@@ -73,7 +73,7 @@ load 'main'
   for k in 'requested row' 'decide(app): fold it' 'typed decide' 'pad run' 'waybar row' 'tier two' 'started' 'untagged'; do pr_lane_verdict "$k"; done
   pr_lane_verdict unclear unclear false
 
-  run t3_rows ''
+  run walk_store t3 ''
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'requested row,unclear,untagged'
   fill
   assert_success
@@ -424,20 +424,20 @@ J
   pr_lane_verdict 'auth judged' web; pr_lane_verdict 'auth fits' web2; pr_lane_verdict 'auth secret' web3
   jq -c 'if .key == "auth judged" or .key == "auth secret" then .rule = "auth-pr" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
 
-  run t3_rows ''
+  run walk_store t3 ''
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'auth judged'
   # The judge's walk sees the unjudged auth row too, so it can name auth-pr; a secret word beside auth keeps it out.
-  run t3_rows '' judging
+  run walk_store t3 '' judging
   assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'auth fits,auth judged,auth unjudged'
   # NEGATIVE CONTROL: the row with no auth-pr verdict still reads as the human's to merge
-  # (the walk names the auth-pr line for a row a word holds; t3_rows above takes it only under the verdict)
+  # (the walk names the auth-pr line for a row a word holds; the t3 walk above takes it only under the verdict)
   assert_equal "$(walk_of '- [ ] feat(web): a read-only login page in src/auth.rs #tier/3')" '|tier3 skip: auth|tier3 only: the tier-3 gate takes it under auth-pr, as a PR the human merges'
   assert_equal "$(walk_of '- [ ] feat(web): show the user name after auth #tier/3')" '|tier3 skip: auth|tier3 only: the tier-3 gate takes it under auth-pr, as a PR the human merges'
   # auth-pr lets through words alone: the same auth-pr row tagged #needs/human-merge stays the human's (P5, ar-10077)
   assert_equal "$(walk_of '- [ ] feat(web): a read-only login page in src/auth.rs #tier/3 #needs/human-merge')" '|tier3 skip: #needs/human-merge|'
   sed -i 's|src/auth.rs #tier/3$|& #needs/human-merge|' "$NOTES_FIXTURE/rows.agent-runtime.agent"
-  run t3_rows ''
+  run walk_store t3 ''
   assert_success
   assert_output ''
   sed -i 's| #needs/human-merge$||' "$NOTES_FIXTURE/rows.agent-runtime.agent"
@@ -465,7 +465,7 @@ J
     row agent-runtime agent "no $((i += 1))" "- [ ] feat(web): fix $w #tier/3"
   done
   # The judge's walk passes any row that names auth words alone, so it lists those and no other.
-  run t3_rows '' judging
+  run walk_store t3 '' judging
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'auth 1,auth 2,auth 3,auth 4,auth 5,auth 6,auth 7'
 }

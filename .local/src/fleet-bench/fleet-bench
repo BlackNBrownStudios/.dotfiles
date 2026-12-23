@@ -139,7 +139,7 @@
 #                                each windowed KPI over N days before a change landed against N after,
 #                                beside the same split at C (default N days earlier) as a control
 #   fleet-bench canary list [--by harness,model[,pts]] [--json] | verify [id...] | release <slug> --why <text> | start <id> | score <id> | verdict <run> [--json] | matrix [--harness h] [--days N] [--json]
-#                                | ablate [--json] | shepherd [--days N] [--json] | dream [--days N] [--json] | harvest [--days N] [--dry-run]
+#                                | ablate [--json] | harvest [--days N] [--dry-run]
 #                                the fixed eval set: tasks from merged PRs, the pre-merge commit and
 #                                the PR's own tests as the oracle. fleet-triage canary queue adds one canary item per task a week (retro runs it) and retire cancels
 #                                an earlier week's queued ones; release sends a queued one its lane cannot
@@ -147,7 +147,6 @@
 #                                task's base, score lays the oracle over it, records pass or fail once
 #                                per run and puts the tree back where start found it, clean (its diff kept as <run>.patch); verdict prints a scored run's
 #                                pass, fail, not-run or instrument (fleet-dispatch canary-close closes the item by it); verify proves each oracle fails at base, passes at merge;
-#                                shepherd compares the shepherd's pass lanes (its CANARY_MODEL) by model, over the span every lane ran;
 #                                list --by sets each lane beside the claude lane on their shared tasks;
 #                                harvest (nightly-measure) turns merged PRs that added their own tests into tasks verify passes, a few a week, each run once a lane;
 #                                matrix is BENCH_MATRIX's kind by stack grid and run modes for one
@@ -539,8 +538,6 @@ FORECASTS="$DIR/forecasts.jsonl"
 FORECAST_SCORES="$DIR/forecast-scores.jsonl"
 SHEPHERD_STORE="${FLEET_SHEPHERD_DIR:-$(store_dir shepherd)}" || exit 2
 RUNDOWNS="$SHEPHERD_STORE/rundowns"   # the newest one is the last summary
-SHEPHERD_PASSES="$SHEPHERD_STORE/passes.tsv"   # one scored pass a row, fleet-shepherd the writer
-DREAM_TRIAL="${DREAM_TRIAL_FILE:-$(store_dir dreams)/trial.tsv}" || exit 2   # one counted sweep a row, agentctl-dream the writer
 NAME="${AGENTCTL_NAME:-fleet-bench}"   # each agentctl runner publishes under its own name
 SAY_PREFIX='fleet-bench'; . "$BENCH_BIN/../lib/say.sh"   # say
 # shellcheck source=../src/fleet-bench/progress.sh

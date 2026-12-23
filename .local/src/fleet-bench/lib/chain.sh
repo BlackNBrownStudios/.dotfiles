@@ -226,7 +226,7 @@ pipeline_json() {
 # pipeline_check <age|mix|held|owner|ask-hold|chain-lag> -- one line and exit 1 when the queue's flow is off: the queued
 # step's age p90 past its bound (an empty step passes), or, while the mix
 # is on, a class of service starved (agent-queue mix; off, nothing balances the classes), or a queued item a reap step would return to its board row
-# (fleet-dispatch held-rows.sh held_items, the one selection the reap and starved read, so the watch never counts a hold no
+# (the fleet crate's dispatch/heldrows.rs, the one selection the reap and starved read, so the watch never counts a hold no
 # reap step moves: an item with its own PR, one stacked after a PR, one with no row; QUEUE.md "Admission"), or an urgent or high chain whose handoff p90 over 24h is past chain_handoff_p90_max
 # (counting only handoffs whose successor started after the watch's fix watermark, FIX_SINCE, so a merged fix clears it at once; ar-9864), or an active item no session owns (ownerless, the
 # ownerless_running KPI, which reap flags), or a queued item a pending ask names as its task with no ask:<id> tag holding it
@@ -240,10 +240,7 @@ pipeline_check() {
   case "$1" in
     age) out=$(pipeline_json "$(now)" | bench_store pipeline-check --kind age) ;;
     mix) out=$($BENCH_MIX_CMD 2>/dev/null | bench_store pipeline-check --kind mix) ;;
-    held) . "$SPLIT_DIR/../fleet-dispatch/lib/held-rows.sh" # the reap's own selection, HELD_JQ held_items
-      # bounded: an hour count; an epoch second
-      out=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) && out=$(jq -rs --argjson h "$HELD_AT_NEAR_H" --argjson now "$(now)" "$HELD_JQ"'[held_items[] | "\(.slug) (\(held_why))"]
-        | if length == 0 then "" else "\(length) queued on a gate its board row can carry: \(.[:5] | join(", "))" end' <<<"$out") ;;
+    held) out=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) && out=$(bench_store held <<<"$out") ;;
     ask-hold) local asks; asks=$(bench_read $BENCH_ASKS_ALL_CMD 2>/dev/null) || { echo "unreadable: agent-ask list --all"; return 2; }
       out=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) && out=$(bench_store ask-hold --asks <(printf '%s\n' "$asks") <<<"$out") || { echo "unreadable: the active queue items"; return 2; } ;;
     owner) out=$(items_owned 2>/dev/null) && out=$(bench_store ownerless --check <<<"$out") ;;

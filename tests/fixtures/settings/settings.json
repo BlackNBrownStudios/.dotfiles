@@ -204,8 +204,6 @@
     "runner.*.BACKFILL_FROM",
     "runner.*.CALL_CONTEXT",
     "runner.*.CALLER",
-    "runner.*.CANARY_EVERY",
-    "runner.*.CANARY_MODEL",
     "runner.*.COMMAND",
     "runner.*.COMMS_ACCOUNTS",
     "runner.*.CRITICAL",
@@ -252,8 +250,6 @@
     "runner.*.STORE_TRIM_LOGS",
     "runner.*.TEMPERATURE",
     "runner.*.TIER",
-    "runner.*.TRIAL_EVERY",
-    "runner.*.TRIAL_MODEL",
     "dispatch.CLEANUP_PROJECTS",
     "dispatch.PLAN_RULES",
     "dispatch.PROFILES"
