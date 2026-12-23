@@ -224,13 +224,12 @@ wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
 
 @test "say leaves the tmux mode of a worker's unwatched pane on that worker, then nudges and marks it; a shown or stuck one is left (ar-11566)" {
   worker_ssh
-  mkdir -p "$HOME/.local/lib"; ln -s "$REPO_ROOT/.local/lib/tmux-pane.sh" "$HOME/.local/lib/tmux-pane.sh"
   doc "[$(wrow 12 STALLED)]"
   # cachyos hub/dotfiles:5, 2026-12-23: copy mode on a window nobody showed read busy on every pass for 5h
   STUB_IN_MODE=1 STUB_PANE="$IDLE" run "$SH" say razer-laptop@lab/%12 "Open the PR."
   assert_success
   assert_output 'said: razer-laptop@lab/dotfiles-agent-12:1'
-  grep -q '^razer-laptop sh -c .*tmux-pane leave-mode lab %12$' "$HOME/ssh.calls"
+  grep -q '^razer-laptop tmux -L lab copy-mode -q -t %12$' "$HOME/ssh.calls"
   grep -q 'copy-mode -q -t %12' "$HOME/tmux.calls"
   grep -qx 'mark 12 STALLED f-12' "$HOME/sessions.calls"
   grep -q 'mode-left: razer-laptop@lab/%12: left its tmux mode on an unwatched pane' "$FLEET_SHEPHERD_DIR/log.md"
