@@ -88,7 +88,7 @@ defaults:
   run:
     shell: bash -e {0}
 
-# The fast split's two speeds, read by the weights job's --matrix and each shard's split, so both
+# The fast split's two speeds, read by the queue-bin job's --matrix and each shard's split, so both
 # size from one value (tests/shard.sh). A hosted shard runs bats on four cores and a pool shard on
 # one: SHARD_HOSTED_SPEED gives a pool shard a third of a hosted one's load. SHARD_POOL_SECONDS is
 # a pool shard's predicted bats seconds at most, sized for the slowest pool node, not the average:
@@ -129,7 +129,7 @@ env:
 # fleet-agent.yml's image job copies the &pool
 # choice (ci_gate.bats pins it, ci_rust_runner.bats the rust job).
 # tests/unit/ci_gate.bats fails on a job with any other runs-on. The other exception is the fast
-# shards: the weights job counts the GitHub-hosted slots free right now (the repo variable
+# shards: the queue-bin job, as it ends, counts the GitHub-hosted slots free right now (the repo variable
 # CI_HOSTED_CAP less what tests/hosted-busy.sh finds in flight, since the cap is the account's,
 # not a run's), sends that many shards hosted and each one past them to the side with the shorter
 # line, the pool taking the last ones of the tiers with the most shards (tests/shard.sh --matrix); no
@@ -315,7 +315,8 @@ jobs:
   # No table (never saved: run the workflow on main by hand to fill it) means every shard weighs
   # its files by @test count, said on the Summary page: that costs balance, never coverage. The pick also sizes the matrix: a tier gets one
   # shard per SHARD_SECONDS of predicted bats time, at most its FAST_SHARDS count (all of them
-  # with no table), so a small pick no longer holds 16 runners (ar-3036, tests/shard.sh --matrix).
+  # with no table), so a small pick no longer holds 16 runners (ar-3036, tests/shard.sh --matrix, which
+  # the queue-bin job runs over this pick right before the shards start).
   # 170 s of bats time is about 100 s of shard wall, which ends before lint, ui and notes do.
   # A pick that fails fails this job, and fast, which needs it, skips, so the gate reads red.
   weights:
@@ -324,40 +325,20 @@ jobs:
     if: &queue-clear ${{ !cancelled() && needs.queue-guard.result != 'failure' }}
     runs-on: *pool
     # Hang guard sized by ci.md, about 2x the job's p90 (ar-9094): 169 green jobs since 2026-12-10 read
-    # p50 76 s, p90 131 s, p99 169 s, so the old 3 sat 11 s above p99 and a loaded pod's 136 s pick plus
-    # hosted-busy.sh's count (then its own 90 s deadline) did not fit (run 48819512266, cut at 180 s).
-    # The count's deadline is now what this guard leaves (WEIGHTS_TIMEOUT_MIN, read by the plan step).
+    # p50 76 s, p90 131 s, p99 169 s, so the old 3 sat 11 s above p99. Each pick stops by what it leaves.
     timeout-minutes: &weights-timeout 5
     permissions:
       contents: read
       actions: read
-      checks: read        # tests/hosted-busy.sh reads other runs' "hosted shards" notices
     env:
-      # unit 24 -> 32 (2026-12-02): a 159-file pick, 17333 s predicted, put pool shards at the 10-minute cap on
-      # three tries of PR #4389: 7 pool shards at 1.3-2x their predicted seconds and 17 hosted at 0.6x held less
-      # than the pick's 17333 s inside the cap. 32 shards put the pick's load on 25 hosted and 7 pool.
-      # unit 32 -> 48 (2026-12-10): a pick of 205+ files cut pool unit shards at the 10-minute guard (run 47930902910,
-      # PR #4915 on two tries; PR #4987 run 47944795477 had 10 of 32 unit shards cancelled, each predicted about 503 s).
-      # A replay at 48 puts the heaviest pool shard at 480 s. The guard stays a hang guard, never a lever.
-      FAST_SHARDS: unit=48 integ=6 editors=2
-      # The account's GitHub-hosted job cap, the hosted side's ceiling (tests/shard.sh --matrix,
-      # tests/hosted-busy.sh): empty = every shard runs where &job-pod says. The pool has no cap: a
-      # shard goes there when it starts sooner there, and the scheduler places it by size (ci.md, Runners).
-      HOSTED_CAP: ${{ vars.CI_HOSTED_CAP }}
-      # The runner set the pool shards take (&job-pod, the image job's job-pod), whose line tests/hosted-busy.sh reads.
-      # This job cannot see whether that job found an image: with none, the shards take LINUX_RUNNER_LIGHT instead.
-      HOME_LABELS: ${{ vars.LINUX_RUNNER_JOB_POD != '' && (github.event_name == 'merge_group' && vars.LINUX_RUNNER_JOB_POD_QUEUE || vars.LINUX_RUNNER_JOB_POD) || vars.LINUX_RUNNER_LIGHT }}
-      SHARD_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '1' || '' }}
-      SHARD_SECONDS: 170
-      # timeout-minutes, so the hosted count gives up by what the guard leaves (the plan step).
+      # timeout-minutes, so a pick gives up by what the guard leaves (the plan step).
       WEIGHTS_TIMEOUT_MIN: *weights-timeout
     outputs:
       table: ${{ steps.table.outputs.table }}
       picked: ${{ steps.plan.outputs.picked }}
-      matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       # The job's clock: timeout-minutes counts from the job's start, about 2 s before this step
-      # (Set up job), and the plan step gives the hosted count what that leaves.
+      # (Set up job), and the plan step gives each pick what that leaves.
       - name: Start the job's clock
         id: clock
         run: echo "WEIGHTS_START_S=$(date +%s)" >>"$GITHUB_ENV"
@@ -536,19 +517,10 @@ jobs:
           key: ${{ steps.core-key.outputs.key }}
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
-      # The pick line ("picked N of M" or "full: <why>") and each tier's shard count go on the
-      # run's Summary page. The base is the pick base step's (PICK_BASE). A
+      # The pick line ("picked N of M" or "full: <why>") goes on the run's Summary page. The base is the pick base step's (PICK_BASE). A
       # file the picker misses stays untested on main until the three-hourly schedule runs every
       # file: that run is the net.
-      # The hosted slots free: the cap less every other run's hosted jobs, queued ones too. A count
-      # that fails (rate limit, stall) never turns the gate red: it puts this run wholly on the pool
-      # with a warning in the run's annotations.
-      # The count is read after the pick and this is the job's last step, so the "hosted shards"
-      # notice, which other runs read only once this job ends, follows the count by seconds. Why: the
-      # count ran before the pick (about 50 s), then the jobs step; on 2026-12-09 run 48355239007
-      # read 0 busy at 16:56:16, while 48354855326 had planned 39 hosted at 16:55:31 and its job
-      # ended at 16:56:20, so 75 went hosted against the cap of 60 and 29 waited up to 293 s.
-      - name: Pick the files and size the matrix
+      - name: Pick the files
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
@@ -556,12 +528,10 @@ jobs:
           TRACE_OUTCOME: ${{ steps.trace.outcome }}
         run: |
           base=$PICK_BASE
-          [ ! -s "$RUNNER_TEMP/weights.tsv" ] || export SHARD_WEIGHTS=$RUNNER_TEMP/weights.tsv
           [ "$TRACE_OUTCOME" != success ] || [ ! -s "$RUNNER_TEMP/fn-trace/fn-trace.tsv" ] || export PICK_FN_MAP=$RUNNER_TEMP/fn-trace/fn-trace.tsv
-          # Each pick stops by what the guard leaves less 90 s (the hosted count's 60 and the matrix's 30) and
-          # then runs the whole tier (tests/pick.sh PICK_DEADLINE_S): a 227 s pick on a loaded pod was cut by
-          # the guard and turned the gate red, where the same diff picked in 78 s on another run (ar-10627).
-          export PICK_DEADLINE_S=$((${WEIGHTS_START_S:?the clock step did not run} + ${WEIGHTS_TIMEOUT_MIN:?} * 60 - 90 - $(date +%s)))
+          # Each pick stops by what the guard leaves less 30 s and then runs the whole tier
+          # (tests/pick.sh PICK_DEADLINE_S): a 227 s pick on a loaded pod was cut by the guard and turned the gate red, where the same diff picked in 78 s on another run (ar-10627).
+          export PICK_DEADLINE_S=$((${WEIGHTS_START_S:?the clock step did not run} + ${WEIGHTS_TIMEOUT_MIN:?} * 60 - 30 - $(date +%s)))
           # unit and integ pick side by side, each into its own files: a pick walks its tier's files with forks, so the two in series took the sum of their times (unit about 4 times integ's) and used one core (ar-9359). Either one failing fails the step.
           tests/pick.sh unit $base >"$RUNNER_TEMP/picked.unit" 2>"$RUNNER_TEMP/why.unit" & unit_pid=$!
           tests/pick.sh integ $base >"$RUNNER_TEMP/picked.integ" 2>"$RUNNER_TEMP/why.integ" & integ_pid=$!
@@ -570,37 +540,8 @@ jobs:
           wait "$integ_pid" || pick_ok=false
           cat "$RUNNER_TEMP/why.unit" "$RUNNER_TEMP/why.integ" >"$RUNNER_TEMP/why"
           $pick_ok || { cat "$RUNNER_TEMP/why"; exit 1; }
-          cat "$RUNNER_TEMP/picked.unit" "$RUNNER_TEMP/picked.integ" >"$RUNNER_TEMP/picked"
-          if [ -n "$HOSTED_CAP" ] && [ -z "$SHARD_FORK" ]; then
-            [[ $HOSTED_CAP =~ ^[0-9]+$ ]] || { echo "::error::HOSTED_CAP '$HOSTED_CAP' is not a whole number of jobs"; exit 1; }
-            # The count gives up by its own 90 s, or sooner when the job's guard leaves less: what is
-            # left less 30 s for the matrix below, the Set up job before the clock step, and a 5 s last
-            # attempt past the deadline. 90 s alone ran past the guard after a slow pick (runs
-            # 48730403368, 48732841926: cut at 180 s), so the fallback below never ran (ar-8947).
-            export HOSTED_BUSY_DEADLINE_S=$((${WEIGHTS_START_S:?the clock step did not run} + ${WEIGHTS_TIMEOUT_MIN:?} * 60 - 30 - $(date +%s)))
-            if counts=$(tests/hosted-busy.sh "$GITHUB_RUN_ID"); then
-              read -r busy waiting running planned <<<"$counts"
-              cap=$((10#$HOSTED_CAP))
-              export SHARD_HOSTED_FREE=$((cap > busy ? cap - busy : 0))
-              echo "Hosted: $busy of the cap $cap in other runs, so $SHARD_HOSTED_FREE free; home: $waiting waiting, $running running, $planned planned" | tee -a "$GITHUB_STEP_SUMMARY"
-              # Each shard past the free slots goes to the side with the shorter line (tests/shard.sh pool_seats).
-              ((cap == 0)) || export SHARD_LINES="$((busy > cap ? busy - cap : 0)) $cap $waiting $running $planned"
-            else
-              # The pool is the default and hosted the overflow, so an unread count sends nothing hosted.
-              export SHARD_HOSTED_FREE=0
-              echo "::warning::tests/hosted-busy.sh could not read the load (above), so this run sends every shard it can to the pool"
-            fi
-          fi
-          matrix=$(tests/shard.sh --matrix "$RUNNER_TEMP/picked" $FAST_SHARDS 2>>"$RUNNER_TEMP/why") ||
-            { cat "$RUNNER_TEMP/why"; exit 1; }
           tee -a "$GITHUB_STEP_SUMMARY" <"$RUNNER_TEMP/why"
-          # Other runs' tests/hosted-busy.sh count both until this run's fast jobs exist, the pool ones only on the same home set.
-          hosted=$(jq '[.[] | select(.runner == "hosted")] | length' <<<"$matrix")
-          echo "::notice title=hosted shards::$hosted"
-          echo "::notice title=pool shards::$(jq '[.[] | select(.runner != "hosted")] | length' <<<"$matrix")"
-          echo "::notice title=home set::$HOME_LABELS"
-          echo "matrix=$matrix" >>"$GITHUB_OUTPUT"
-          { echo 'picked<<EOF_PICKED'; cat "$RUNNER_TEMP/picked"; echo EOF_PICKED; } >>"$GITHUB_OUTPUT"
+          { echo 'picked<<EOF_PICKED'; cat "$RUNNER_TEMP/picked.unit" "$RUNNER_TEMP/picked.integ"; echo EOF_PICKED; } >>"$GITHUB_OUTPUT"
 
   # The rust, notes, ui and fail-before jobs' picks, apart from weights so rust (the critical chain
   # of most slow runs) does not wait on the shard matrix step (ar-8325). The price is one short pool
@@ -916,7 +857,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.weights.outputs.matrix) }}
+        include: ${{ fromJSON(needs.queue-bin.outputs.matrix) }}
     steps: &fast-steps
       # A merge queue run is not cancelled when the queue drops its group (an entry ahead went red or
       # left, or the group passed the ruleset's check timeout and was rebuilt under a new ref): the ref
@@ -1080,8 +1021,8 @@ jobs:
   # were the same (50350905799, 50438710156); ten more were the home WAN (ar-10713). ar-10716.
   stalled:
     name: shards whose checkout stalled twice
-    needs: [weights, fast]
-    if: ${{ !cancelled() && github.event_name == 'merge_group' && needs.weights.result == 'success' && needs.fast.result == 'failure' }}
+    needs: [queue-bin, fast]
+    if: ${{ !cancelled() && github.event_name == 'merge_group' && needs.queue-bin.result == 'success' && needs.fast.result == 'failure' }}
     runs-on: *pool
     # Above the step's own worst case, three 15 s reads and 15 s of waits. measured: 5 to 6 s on all 3
     # runs that ran it (50930719044, 50935089372, 50939391307); one jobs read took 2 s.
@@ -1095,7 +1036,7 @@ jobs:
         id: find
         env:
           GH_TOKEN: ${{ github.token }}
-          SHARDS: ${{ needs.weights.outputs.matrix }}
+          SHARDS: ${{ needs.queue-bin.outputs.matrix }}
         run: |
           # Three tries, 5 then 10 s apart, as queue-guard reads, each cut at 15 s so a hung read leaves
           # room for the next: no answer leaves the shard's red standing.
@@ -1309,7 +1250,7 @@ jobs:
         continue-on-error: true
         env:
           SAVED: ${{ steps.find.outputs.run || steps.bridge.outputs.cache-matched-key }}
-          SHARDS: ${{ needs.weights.outputs.matrix }}
+          SHARDS: ${{ needs.queue-bin.outputs.matrix }}
         run: |
           for t in unit integ editors; do
             ! compgen -G "junit/junit-$t-*" >/dev/null || tests/shard.sh --junit "$t" junit/junit-$t-*
@@ -1573,15 +1514,38 @@ jobs:
   # same registry copy is what the private repo's jobs fetch (.github/actions/fleet-bin).
   queue-bin:
     name: fleet front binaries
-    needs: image
-    if: ${{ !cancelled() && needs.image.result == 'success' }}
+    # weights, for the split its last step makes. measured: the wait for it adds a median 0 s and p90 26 s
+    # to this job's start (102 runs, 2026-12-22 18:16-19:16 PST).
+    needs: [image, weights]
+    if: ${{ !cancelled() && needs.image.result == 'success' && needs.weights.result == 'success' }}
     runs-on: *job-pod
     container:
       image: ${{ needs.image.outputs.rust-image }}
       credentials: *registry-login
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      checks: read        # tests/hosted-busy.sh reads other runs' "hosted shards" notices
     env:
       TEST_IMAGE_KIND: rust   # cargo, nothing else
+      # unit 24 -> 32 (2026-12-02): a 159-file pick, 17333 s predicted, put pool shards at the 10-minute cap on
+      # three tries of PR #4389: 7 pool shards at 1.3-2x their predicted seconds and 17 hosted at 0.6x held less
+      # than the pick's 17333 s inside the cap. 32 shards put the pick's load on 25 hosted and 7 pool.
+      # unit 32 -> 48 (2026-12-10): a pick of 205+ files cut pool unit shards at the 10-minute guard (run 47930902910,
+      # PR #4915 on two tries; PR #4987 run 47944795477 had 10 of 32 unit shards cancelled, each predicted about 503 s).
+      # A replay at 48 puts the heaviest pool shard at 480 s. The guard stays a hang guard, never a lever.
+      FAST_SHARDS: unit=48 integ=6 editors=2
+      # The account's GitHub-hosted job cap, the hosted side's ceiling (tests/shard.sh --matrix,
+      # tests/hosted-busy.sh): empty = every shard runs where &job-pod says. The pool has no cap: a
+      # shard goes there when it starts sooner there, and the scheduler places it by size (ci.md, Runners).
+      HOSTED_CAP: ${{ vars.CI_HOSTED_CAP }}
+      # The runner set the pool shards take (&job-pod), whose line tests/hosted-busy.sh reads.
+      HOME_LABELS: ${{ needs.image.outputs.job-pod != '' && needs.image.outputs.job-pod || vars.LINUX_RUNNER_LIGHT }}
+      SHARD_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '1' || '' }}
+      SHARD_SECONDS: 170
+    outputs:
+      matrix: ${{ steps.split.outputs.matrix }}
     steps:
       # A stalled checkout fails at this step in 2 minutes instead of holding the pod until the job's
       # 10-minute cap cancels it with no output (run 49605918967, job 152763339601, ar-10235). No retry:
@@ -1658,6 +1622,50 @@ jobs:
           key: ${{ steps.key.outputs.key }}
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
+      # Which side each fast shard runs on, chosen here because this job is the last thing they wait for.
+      # The hosted slots free: the cap less every other run's hosted jobs, queued ones too. A count that
+      # fails (rate limit, stall) never turns the gate red: it puts this run wholly on the pool with a
+      # warning in the run's annotations. This is the job's last step, so the "hosted shards" notice, which
+      # other runs read until the shards exist, stands for seconds. Why: the weights job chose, a median 169 s
+      # (p90 470 s) before the shards existed, and runs planned together added up each other's plans: run
+      # 51228814002 (2026-12-23 02:32Z) read 186 of the cap 60 and sent all 59 home, where they waited up
+      # to 499 s, and hosted had room when they were created (ci-place-shards-late).
+      - name: Split the test shards between hosted and the pool
+        id: split
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PICKED: ${{ needs.weights.outputs.picked }}
+          WEIGHTS_TABLE: ${{ needs.weights.outputs.table }}
+        run: |
+          printf '%s\n' "$PICKED" >"$RUNNER_TEMP/picked"
+          if [ -n "$WEIGHTS_TABLE" ]; then
+            printf '%s\n' "$WEIGHTS_TABLE" >"$RUNNER_TEMP/weights.tsv"
+            export SHARD_WEIGHTS=$RUNNER_TEMP/weights.tsv
+          fi
+          if [ -n "$HOSTED_CAP" ] && [ -z "$SHARD_FORK" ]; then
+            [[ $HOSTED_CAP =~ ^[0-9]+$ ]] || { echo "::error::HOSTED_CAP '$HOSTED_CAP' is not a whole number of jobs"; exit 1; }
+            if counts=$(tests/hosted-busy.sh "$GITHUB_RUN_ID"); then
+              read -r busy waiting running planned <<<"$counts"
+              cap=$((10#$HOSTED_CAP))
+              export SHARD_HOSTED_FREE=$((cap > busy ? cap - busy : 0))
+              echo "Hosted: $busy of the cap $cap in other runs, so $SHARD_HOSTED_FREE free; home: $waiting waiting, $running running, $planned planned" | tee -a "$GITHUB_STEP_SUMMARY"
+              # Each shard past the free slots goes to the side with the shorter line (tests/shard.sh pool_seats).
+              ((cap == 0)) || export SHARD_LINES="$((busy > cap ? busy - cap : 0)) $cap $waiting $running $planned"
+            else
+              # The pool is the default and hosted the overflow, so an unread count sends nothing hosted.
+              export SHARD_HOSTED_FREE=0
+              echo "::warning::tests/hosted-busy.sh could not read the load (above), so this run sends every shard it can to the pool"
+            fi
+          fi
+          matrix=$(tests/shard.sh --matrix "$RUNNER_TEMP/picked" $FAST_SHARDS 2>"$RUNNER_TEMP/why") ||
+            { cat "$RUNNER_TEMP/why"; exit 1; }
+          tee -a "$GITHUB_STEP_SUMMARY" <"$RUNNER_TEMP/why"
+          echo "matrix=$matrix" >>"$GITHUB_OUTPUT"
+          # Other runs' tests/hosted-busy.sh count both until this run's fast jobs exist, the pool ones only on the same home set.
+          hosted=$(jq '[.[] | select(.runner == "hosted")] | length' <<<"$matrix")
+          echo "::notice title=hosted shards::$hosted"
+          echo "::notice title=pool shards::$(jq '[.[] | select(.runner != "hosted")] | length' <<<"$matrix")"
+          echo "::notice title=home set::$HOME_LABELS"
 
   # The merge base's own fleet fronts, for fail-before (ar-8489): its worktree of the base has the
   # tracked links into the crate's build and no build, and this checkout's build would run a fix to
