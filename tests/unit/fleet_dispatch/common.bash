@@ -97,6 +97,12 @@ setup() {
   agent_conf_seed
   # This machine is state, as in sandbox_fleet and fleet_sessions/common.bash, never the host it runs on: unpinned, fleet-hosts.sh sets FLEET_HOST to the hostname, so on razer-laptop the fixture's worker of that name read as this machine and `hosts` listed none (ar-10174). A test that plays the worker exports FLEET_HOST=razer-laptop itself.
   export FLEET_HOST=state
+  # The user journal reap's oom_killed reads, a worker's or this machine's, is ssh.journal, one "<unit>: <message>" line each as -o cat prints them, and journalctl
+  # prints the lines whose unit matches its -u glob: none without the file, never this machine's own journal.
+  stub journalctl 'echo "journalctl $*" >> "$NOTES_FIXTURE/calls.log"; u=
+while [ $# -gt 0 ]; do [ "$1" != -u ] || u=$2; shift; done
+[ -n "$u" ] && [ -e "$NOTES_FIXTURE/ssh.journal" ] || exit 0
+while IFS= read -r l; do [[ ${l%%: *} != ${u//\\/\\\\} ]] || printf "%s\n" "$l"; done < "$NOTES_FIXTURE/ssh.journal"'
   export FLEET_DISPATCH_DIR="$HOME/.agent/dispatch"
   export PLAN_CUTOVER_EPOCH=0   # every approval is after the cutover unless a test is about it, so no test reads the wall clock against the shipped moment (merry-wondering-gizmo P9)
   sandbox_worlds
@@ -482,7 +488,7 @@ project() {
 row() { printf '%s\t%s\n' "$3" "$4" >> "$NOTES_FIXTURE/rows.$1.$2"; }
 
 # trainee_repo <dir> -- a git repo a trainee may see (DISPATCH_TRAINEE_REPOS) with a sensitive-tokens
-# list (`secretword`), as trainee_public_why reads it.
+# list (`secretword`), as the trainee gate (trainee_gate.rs) reads it.
 trainee_repo() {
   [ -d "$1/.git" ] || git init -q "$1"
   mkdir -p "$1/.githooks"
@@ -1277,12 +1283,6 @@ case "$1 ${2:-}" in "sh -c") cat "$NOTES_FIXTURE/ssh.probe"; cat "$NOTES_FIXTURE
   # the ssh stub runs sees it as $HOME, so the worker's store clone is a directory apart from this one's.
   stub store-sync 'echo "store-sync $*" >> "$NOTES_FIXTURE/calls.log"'
   stub systemd-run "$LAND_UNIT_STUB"'echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; exit "$(cat "$NOTES_FIXTURE/systemd-run.rc" 2>/dev/null || echo 0)"'
-  # The worker's user journal (reap's oom_killed) is ssh.journal, one "<unit>: <message>" line each as -o cat prints them, and journalctl
-  # prints the lines whose unit matches its -u glob: none without the file, never this machine's own journal.
-  stub journalctl 'echo "journalctl $*" >> "$NOTES_FIXTURE/calls.log"; u=
-while [ $# -gt 0 ]; do [ "$1" != -u ] || u=$2; shift; done
-[ -n "$u" ] && [ -e "$NOTES_FIXTURE/ssh.journal" ] || exit 0
-while IFS= read -r l; do [[ ${l%%: *} != ${u//\\/\\\\} ]] || printf "%s\n" "$l"; done < "$NOTES_FIXTURE/ssh.journal"'
   unset FLEET_HOSTS_JSON
 }
 

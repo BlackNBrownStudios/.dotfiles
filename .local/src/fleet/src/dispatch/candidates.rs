@@ -64,6 +64,14 @@ pub(super) fn listing(input: &str) -> Result<(i32, Vec<Value>), String> {
     Ok((rc, rows.into_iter().map(|(_, r)| r).collect()))
 }
 
+/// The trainee floor's walk (trainee_pool.rs): a project's tier-3 rows, then its open ones.
+pub(super) fn t3_open(input: &str) -> Result<(i32, Vec<Value>), String> {
+    let suggest = var("SUGGEST") == "1";
+    let modes = [Mode::T3, Mode::Open];
+    let (rc, rows) = Input::parse(input).walk(&modes, false, suggest, OnceCell::new())?;
+    Ok((rc, rows.into_iter().map(|(_, r)| r).collect()))
+}
+
 /// What a pass hands a walk on stdin, `gates GS judged GS idle`, and what a caller adds after a
 /// third GS.
 pub(super) struct Input<'a> {

@@ -11,6 +11,7 @@ use crate::call::say;
 use crate::json::{self, Value};
 use crate::kept::Call;
 use crate::planlinks::{Commands, Feeds};
+use crate::queue::moveverbs::Ends;
 use std::path::PathBuf;
 
 pub const TOOL: &str = "fleet-dispatch";
@@ -86,6 +87,14 @@ pub fn run_types() -> String {
             .display()
             .to_string()
     })
+}
+
+/// lib/end-reasons.conf, the one copy of the end lists, beside this checkout's bash.
+pub(crate) fn end_lists() -> Result<Ends, String> {
+    let p = crate::front::local()?.join("lib/end-reasons.conf");
+    std::fs::read_to_string(&p)
+        .map(|t| Ends::parse(&t))
+        .map_err(|e| format!("cannot read {}: {e}", p.display()))
 }
 
 pub use crate::dispatch_conf::dir;
