@@ -616,6 +616,8 @@ impl App {
             return true;
         }
         if self.tab == Tab::Projects && self.projects_key(k) {
+            // The reader is using the list: a project named at launch no longer opens over it.
+            self.pv.want = None;
             self.want_proj_page();
             self.read_deliverables_due();
             self.read_ladder_due();

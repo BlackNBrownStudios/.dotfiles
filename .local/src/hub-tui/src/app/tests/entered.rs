@@ -79,6 +79,27 @@ fn a_sprint_named_at_launch_opens_once_the_cards_the_feed_and_the_queue_are_read
 }
 
 #[test]
+fn a_project_named_at_launch_stays_shut_once_the_reader_has_moved_on() {
+    let key = |c| Msg::Input(Event::Key(KeyEvent::from(c)));
+    // The cards are in and the feed and the queue are not: a key, then the late reads.
+    let after = |k: KeyCode| {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut a = with_tx(Tab::Projects, tx);
+        a.open_query(Some("garden".into()));
+        a.handle(Msg::Projects(Box::new(loaded())));
+        a.handle(key(k));
+        let tab = a.tab;
+        a.scroll = 7;
+        a.handle(Msg::Tasks(Box::new(Ok(crate::tasktab::tests::fixture()))));
+        a.handle(Msg::Queue(Box::new(long_queue(1))));
+        assert_eq!((a.tab, a.scroll), (tab, 7), "{k:?}: the page moved");
+        a.tv.project
+    };
+    assert_eq!(after(KeyCode::Tab), None, "another tab");
+    assert_eq!(after(KeyCode::Down), None, "a move in the list");
+}
+
+#[test]
 fn hub_tab_projects_with_a_name_opens_that_projects_rows() {
     let mut a = app(Tab::Home);
     a.handle(Msg::Tasks(Box::new(Ok(crate::tasktab::tests::fixture()))));

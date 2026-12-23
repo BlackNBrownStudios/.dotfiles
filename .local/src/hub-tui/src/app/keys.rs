@@ -13,6 +13,8 @@ impl App {
         self.seek = None;
         self.run_want = None;
         self.session_want = None;
+        // A project named at launch no longer opens over the tab the reader moved to.
+        self.pv.want = None;
         self.boards_catch_up();
         if t == Tab::Daily {
             self.daily_outbox = false;

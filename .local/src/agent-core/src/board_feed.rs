@@ -57,7 +57,7 @@ pub struct Project {
 /// The board's one count, the feed's `totals`: every open row, open or doing, on the human and
 /// agent sheets of every profile, never a Focus, closed or held row (an open row whose `#at/`
 /// date is ahead counts from that date), an epic, nor a parked agent row: `open == agent + human`.
-/// Home's Board card and the waybar hover's `all lanes` line show `open`; the tiers line's Today,
+/// The Overview's Board card and the waybar hover's `all lanes` line show `open`; the tiers line's Today,
 /// waybar's `T` and the hub and agent-web Projects strip show `agent`, the agent board dispatch
 /// pulls from (the AGENTS chip's count, never a held row), so no reader counts for itself.
 /// `sprint` is the windows of the projects that run sprints summed (the tiers line's Sprint and

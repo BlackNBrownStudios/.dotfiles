@@ -103,8 +103,8 @@ pub(crate) fn read_home_once(a: &mut App, tab: Option<Tab>) {
         ));
         // The rail and the Queue card's bottleneck are the snapshot's.
         a.line.pipeline = Some(hub_core::pipeline::read());
-        // RUNNING joins each item to its session (phase, ETA, PR, CI) through the fleet state,
-        // which the live app reads in a worker.
+        // NEEDS YOU and the Projects card read the sessions in the fleet state, which the live app
+        // reads in a worker.
         a.boards = Some(app::Boards::read(&a.files, None));
     } else if tab == Some(Tab::Flow) {
         // Done's detail on the rail draws today's merges by hour from the day record.
