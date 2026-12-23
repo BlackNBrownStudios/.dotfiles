@@ -2,7 +2,7 @@
 //! line a headless run's replay shows, a direct run's PR body, the provider holds, the opencode log
 //! lines of one run and a harness's lane-sandbox run dir. The verbs run-result, run-log and
 //! provider-holds are native (src/bin/fleet-dispatch.rs); the ladder glue the pass still calls
-//! (provider_hold_scan, ladder_back, canary_top_up) stays bash in lib/trainee.sh and lib/pass.sh.
+//! (provider_hold_scan, canary_top_up) stays bash in lib/trainee.sh and lib/pass.sh.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! canary-idle --stamp F --min N          exit 0 while stamp F says the last canary top-up queued nothing, this ISO week, under N minutes ago, else 1 (pass.sh)
@@ -425,6 +425,22 @@ pub fn provider_holds() -> String {
         .map(|b| String::from_utf8_lossy(&b).into_owned())
         .unwrap_or_default();
     holds(&ledger, &sources.join("\n"), clock::now())
+}
+
+/// harness_project_why's verdict on `p` for an entry with a `projects` key: whether it may run the
+/// project; why not, when its list is not a list of names.
+pub(crate) fn project_ok(entry: &Value, p: &str, file: &str) -> Result<bool, String> {
+    let Value::Arr(ps) = entry.at("projects") else {
+        return Err(format!(
+            "its projects in {file} is not a list of project names"
+        ));
+    };
+    if ps.iter().any(|x| x.as_str().is_none_or(str::is_empty)) {
+        return Err(format!(
+            "its projects in {file} is not a list of project names"
+        ));
+    }
+    Ok(ps.iter().any(|x| x.as_str() == Some(p)))
 }
 
 /// The harness map at `path`, Null when it cannot be read or is no JSON.
