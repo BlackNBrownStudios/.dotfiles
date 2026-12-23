@@ -71,6 +71,58 @@ load 'run'
 }
 
 
+@test "a backlog: the pass makes one judge call and wakes fleet-promote for the rest; another judge's lock holds no start" {
+  local i
+  export DISPATCH_PROMOTE_WAKE="$BATS_TEST_TMPDIR/state/board.changed"
+  game_ready
+  for i in $(seq 45); do row game human "k$i" "- [ ] k$i $T"; done
+  stub judge-stub 'keys=$(grep -oE "\"key\":\"k[0-9]+\"" <<<"$2" | cut -d"\"" -f4 | sort -u)
+    echo "judge $(wc -l <<<"$keys")" >> "$NOTES_FIXTURE/calls.log"
+    jq -Rnc "{verdicts: [inputs | {project: \"game\", owner: \"human\", key: ., verdict: \"skip\", rule: \"unclear\", reason: \"r\"}]}" <<<"$keys"'
+  cp "$FLEET_DISPATCH_DIR/verdicts.jsonl" "$SANDBOX/verdicts.before"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_equal "$(grep -oE '^(judge [0-9]+|wt new)' "$NOTES_FIXTURE/calls.log" | paste -sd,)" 'judge 40,wt new'
+  [ -e "$DISPATCH_PROMOTE_WAKE" ] || fail "nothing was woken for the 5 rows left"
+  run cmd_fill --wake
+  assert_success
+  assert_equal "$(jq -r 'select(.key | test("^k")).verdict' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | sort | uniq -c | xargs)" '45 skip'
+  # a promote on a board save is judging: the pass neither waits for it nor asks for its rows
+  cp "$SANDBOX/verdicts.before" "$FLEET_DISPATCH_DIR/verdicts.jsonl"; : > "$NOTES_FIXTURE/calls.log"
+  exec 8>"$FLEET_DISPATCH_DIR/.judge"; flock 8
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run 8>&-
+  exec 8>&-
+  assert_success
+  assert_output --partial 'is judging, so this pass goes on'
+  assert_not_called 'judge '
+}
+
+
+@test "negative control: a pass whose one judge call covered every row, or stopped at its budget, wakes nothing" {
+  local i
+  export DISPATCH_PROMOTE_WAKE="$BATS_TEST_TMPDIR/board.changed"
+  game_ready
+  row game human 'fix the new crash' "- [ ] fix the new crash $T"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  [ ! -e "$DISPATCH_PROMOTE_WAKE" ] || fail "woke fleet-promote with no row left to judge"
+  for i in $(seq 45); do row game human "k$i" "- [ ] k$i $T"; done
+  stub judge-stub 'exit 75'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'judge stopped at its budget'
+  [ ! -e "$DISPATCH_PROMOTE_WAKE" ] || fail "woke fleet-promote for a judge with no budget"
+}
+
+
+@test "a failed judge call costs its own rows alone: a row the cache already judged is still promoted" {
+  game_ready
+  row game human 'fix the new crash' "- [ ] fix the new crash $T"
+  stub judge-stub 'exit 7'
+  run cmd_fill --wake
+  assert_failure
+  assert_output --partial 'promote: 1 row(s) queued, but the judge failed on others'
+}
+
+
 @test "run starts nothing once the live cap is reached" {
   game_ready
   export ACCT_FLEET_CAP=1

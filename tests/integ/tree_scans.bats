@@ -97,7 +97,7 @@ setup() {
 # writer, the writers past each store's first and the stores with none number exactly
 # extra_writers_pinned and no_writer_pinned, and the files that still spell a store path by hand
 # number exactly its paths_pinned; each pin only falls (agent-store-check; its negative controls
-# are unit/agent_store.bats). The live store is not here, so --dirs is not run.
+# are unit/agent_store.bats). The live store is not here, so --dirs and --merges are not run.
 @test "agent-store-check passes on the real tree: the registry, the store names, the writers and the pins" {
   run "$REPO_ROOT/.local/bin/agent-store-check" check --registry --names --writes --writers --paths
   assert_success

@@ -49,6 +49,9 @@ triage_watch_now() {
 # firing on 5 hosts) share one ask, each red joining it as a line of its context. An ask the human closed is
 # not posted again while the cause stays: its answer went to a board row, its owner. A cause that clears
 # leaves the file, so its next spell of red is asked again, unless its last ask still holds it (ar-6233).
+# Both files are this machine's; that a family's question was answered is in the ask store, which every machine
+# reads: post files none and prints no id while the row that answer filed is open, so none is recorded and a later
+# pass asks once it closes (agent-ask README, "One ask per blocker").
 # An ask agent-ask cannot show is kept, never posted twice. A post agent-ask routes instead of filing (an
 # action becomes a sheet row) keeps the id "ask <id> stands for it" names, so no pass routes it twice.
 triage_spent_ask() {
@@ -88,7 +91,7 @@ What the watch says now: $(triage_watch_now "$2")" \
         "$q a step only you can take ($5): do it, wait or drop?" 2>"$err" </dev/null | tail -n 1)
     fi
     [[ "$id" =~ ^[A-Za-z0-9]+$ ]] || id=$(sed -nE '/[Aa]sk [A-Za-z0-9]+ stands for it/{s/.*[Aa]sk ([A-Za-z0-9]+) stands for it.*/\1/p;q;}' "$err")
-    [[ "$id" =~ ^[A-Za-z0-9]+$ ]] || { say "triage: could not ask about the spent red $2"; id=''; }
+    [[ "$id" =~ ^[A-Za-z0-9]+$ ]] || { say "triage: could not ask about the spent red $2: $(tail -n 1 "$err")"; id=''; }
   fi
   printf '%s' "$id"
 }

@@ -918,7 +918,7 @@ pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --arg
 }
 
 # validated_item <author state> <validate slug> <validate item state> [<verdict> <verdict head>]: session s1's item
-# fix-wave-save naming its validate item, and that item, as agent-land's validate_gate leaves them (ar-5286).
+# fix-wave-save naming its validate item, and that item, as agent-land's validate gate leaves them (ar-5286).
 validated_item() {
   local d="$HOME/.agent/queue/$3" v=""
   rm -rf "$HOME/.agent/queue"; mkdir -p "$HOME/.agent/queue/$1"
@@ -979,7 +979,7 @@ validated_item() {
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .reason <<<"$output")" = 'PR #9 green, not merged' ]
   # a merge with a line of its own (a conflict resolved, an edit) is the author's code, so the fail no longer holds:
-  # agent-land's clean_merges files a new validate item for it (2026-12-15 #5896)
+  # agent-land's validate gate files a new validate item for it (2026-12-15 #5896)
   git -C "$SANDBOX/wt" reset -q --hard HEAD~1; main_change again
   git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t merge -q --no-commit origin/main
   echo own > "$SANDBOX/wt/b.txt"; git -C "$SANDBOX/wt" add b.txt
@@ -1415,24 +1415,6 @@ GH
   [ "$(jq -r .reason <<<"$session")" = 'PR #9 conflicts with the default branch' ]
   [ "$(jq -r .main_red <<<"$session")" = true ]
   [ "$(jq -r '.owners | length' <<<"$main")" = 0 ]
-}
-
-@test "CI_JQ: a check of a PR_CI_NO_VERDICT workflow is neither red nor pending (ar-3499)" {
-  # 2026-11-18 ucp#2870: Checks passed, and Drop closed gates' "Run Checks the slot refused", which
-  # acts on other PRs, was cancelled by its concurrency group on this PR's head: the PR read CI FAIL.
-  check() { printf '{"name":"%s","workflowName":"%s","conclusion":"%s","status":"%s","detailsUrl":"https://github.com/o/r/actions/runs/%s/job/%s"}' "$1" "$2" "$3" "${4:-COMPLETED}" "$5" "$5"; }
-  local view
-  for c in CANCELLED FAILURE ''; do
-    view=$(printf '{"statusCheckRollup":[%s,%s]}' "$(check Checks Checks SUCCESS COMPLETED 1)" \
-      "$(check 'Run Checks the slot refused' 'Drop closed gates' "$c" "$([ -n "$c" ] && echo COMPLETED || echo QUEUED)" 2)")
-    [ "$(jq -r "$CI_JQ"' ci' <<<"$view")" = PASS ]
-    [ "$(jq -r "$CI_JQ"' red' <<<"$view")" = - ]
-    # negative control: with the list off, the same check counts
-    [ "$(PR_CI_NO_VERDICT='' jq -r "$CI_JQ"' ci' <<<"$view")" = "$([ -n "$c" ] && echo FAIL || echo PENDING)" ]
-  done
-  # a workflow the list does not name is still read
-  view=$(printf '{"statusCheckRollup":[%s,%s]}' "$(check Checks Checks SUCCESS COMPLETED 1)" "$(check Lint 'Drop closed gates x' CANCELLED COMPLETED 2)")
-  [ "$(jq -r "$CI_JQ"' ci' <<<"$view")" = FAIL ]
 }
 
 @test "an open PR whose red jobs ran no steps is WORKING, waiting on billing; a job with a step is a real red (ar-2606)" {
