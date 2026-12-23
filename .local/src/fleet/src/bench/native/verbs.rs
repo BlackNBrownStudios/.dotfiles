@@ -28,6 +28,9 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("forecast", super::epics_run::forecast_verb),
     ("epics", super::epics_run::epics_verb),
     ("throughput", super::throughput_run::throughput),
+    ("chain", super::chain_verbs::chain),
+    ("pipeline", super::chain_verbs::pipeline),
+    ("prio-defaults", super::chain_verbs::prio_defaults),
     ("ledger", super::ledger_run::verb),
     ("rules", super::rules_run::verb),
     ("asks", super::asks::verb),
@@ -36,7 +39,7 @@ pub const VERBS: &[(&str, Verb)] = &[
 ];
 
 /// The run's read cache, or the refusal that ends the verb.
-fn cache() -> Result<Cache, i32> {
+pub(super) fn cache() -> Result<Cache, i32> {
     Cache::open().map_err(|e| {
         io::say(&e);
         1

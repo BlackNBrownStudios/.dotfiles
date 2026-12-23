@@ -240,11 +240,11 @@ fn lines_of(vs: &[Value]) -> String {
 /// The reds KPI lines: merged fixes whose red is back or never went (reds_unfixed), and the median
 /// minutes from queued to merged (red_fix_min_p50), `?` when the queue cannot be read; reds_unfixed
 /// alone is `?` on a partial read, since it reads what is red now and who owns it.
-pub fn counts(cache: &Cache, now: i64) -> String {
+pub fn counts(cache: &Cache, now: i64, fix: i64) -> String {
     let Ok((rows, partial)) = reds_json(cache, now) else {
         return "reds_unfixed=?\nred_fix_min_p50=?\n".into();
     };
-    reds::counts(&rows, conf::fix_since() as f64, partial).unwrap_or_else(|e| {
+    reds::counts(&rows, fix as f64, partial).unwrap_or_else(|e| {
         io::say(&format!("reds: {e}"));
         "reds_unfixed=?\nred_fix_min_p50=?\n".into()
     })
