@@ -96,6 +96,18 @@ pub(crate) fn kv_json(text: &str) -> Value {
     out
 }
 
+/// The value of the last `key=` line, when it is a plain decimal
+/// (`^[0-9]+(\.[0-9]+)?$`); none when the key is unset or its value is anything else.
+pub(crate) fn kv_last<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    let v = text
+        .split('\n')
+        .rev()
+        .find_map(|l| l.strip_prefix(key)?.strip_prefix('='))?;
+    let (whole, frac) = v.split_once('.').unwrap_or((v, "0"));
+    let digits = |d: &str| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit());
+    (digits(whole) && digits(frac)).then_some(v)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,5 +120,16 @@ mod tests {
             "{\n  \"a\": 2.50,\n  \"b\": null,\n  \"c\": null,\n  \"d\": 3,\n  \"e\": null\n}"
         );
         assert_eq!(kv_json("").to_pretty(), "{}");
+    }
+
+    #[test]
+    fn kv_last_takes_the_last_plain_number() {
+        let t = "a_max=3\nb_max=2.5\na_max=4\nab_max=9\nc_max=1.\nd_max=x\n";
+        assert_eq!(kv_last(t, "a_max"), Some("4"));
+        assert_eq!(kv_last(t, "b_max"), Some("2.5"));
+        assert_eq!(kv_last(t, "c_max"), None);
+        assert_eq!(kv_last(t, "d_max"), None);
+        assert_eq!(kv_last(t, "e_max"), None);
+        assert_eq!(kv_last("a_max=5\na_max=no\n", "a_max"), None);
     }
 }
