@@ -120,6 +120,8 @@ fi
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-merge-proof.sh"
 # shellcheck source=../lib/crate-links.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/crate-links.sh"
+# shellcheck source=../lib/gone-units.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/gone-units.sh"
 # Anchored to $HOME, deliberately NOT to $XDG_STATE_HOME. This tool's whole subject is one
 # particular $HOME, so its backups have to land in the same one it is rewriting. Honouring
 # XDG_STATE_HOME would let a run pointed at $HOME=X drop the only surviving copy of X's
@@ -271,7 +273,7 @@ SKIPPED_REPOS=()
 
 # add_repo <name> <dir>
 add_repo() {
-  local name="$1" dir="$2" mode rest path up crate n=0
+  local name="$1" dir="$2" mode rest path up n=0
   if ! is_repo_root "$dir"; then
     SKIPPED_REPOS+=("$name${SEP}$dir")
     return 0
@@ -294,9 +296,8 @@ add_repo() {
     # A tracked symlink that dangles in its own repo (a submodule not checked out, a crate not
     # built yet) has nothing to attach, so it is no deploy path.
     if [ "$mode" = 120000 ] && [ ! -e "$dir/$path" ]; then
-      if is_crate_link "$dir" "$path"; then
-        crate="$(readlink -- "$dir/$path")"; crate="${crate#../src/}"
-        [ -f "$dir/.local/src/${crate%%/*}/Cargo.toml" ] && UNBUILT["$path"]="$dir"
+      if is_crate_link "$dir" "$path" && bin_crate "$dir" "${path##*/}" >/dev/null; then
+        UNBUILT["$path"]="$dir"
       fi
       continue
     fi
@@ -945,9 +946,11 @@ unfold() {
   APPLIED=$((APPLIED + 1)); return 0
 }
 
-# prune <link> <path> - the STALE case: a dangling link into a checkout serves nothing.
+# prune <link> <path> - the STALE case: a dangling link into a checkout serves nothing. A timer or path
+# unit is stopped first, so the reload that follows the prune does not fail it.
 prune() {
   [ -L "$1" ] && [ ! -e "$1" ] || return 0
+  stop_gone_unit "$2" | sed 's/^/  /'
   if rm -f -- "$1"; then
     printf '  pruned    ~/%s (dangling)\n' "$2"
     APPLIED=$((APPLIED + 1)); return 0
