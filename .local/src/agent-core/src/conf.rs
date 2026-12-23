@@ -52,11 +52,16 @@ pub fn shell_quote(s: &str) -> String {
     out
 }
 
-/// `v` less the comment a shell drops from it: from a `#` that follows a blank, outside quotes.
+/// `v` less the comment a shell drops from it: from a `#` that follows a blank, outside quotes. A
+/// character after a backslash is plain text, except in single quotes, where the backslash is.
 fn uncomment(v: &str) -> &str {
     let (mut quote, mut prev) = (None, 'x');
-    for (i, c) in v.char_indices() {
+    let mut chars = v.char_indices();
+    while let Some((i, c)) = chars.next() {
         match quote {
+            q if c == '\\' && q != Some('\'') => {
+                chars.next();
+            }
             Some(q) if c == q => quote = None,
             Some(_) => {}
             None if c == '"' || c == '\'' => quote = Some(c),
@@ -129,9 +134,20 @@ mod tests {
 
     #[test]
     fn a_trailing_comment_is_no_part_of_the_value() {
-        let t = "A=24  # one day\nB=\"x=1 # y\" # note\nC=o/r#1\nD= # none\nE='it # s'\n";
+        let t = "A=24  # one day\nB=\"x=1 # y\" # note\nC=o/r#1\nD= # none\nE='it # s'\nF=\"5\\\" disk #2\" # c\nG='a\\' # c\n";
         let got: Vec<String> = assignments(t, "/h").into_iter().map(|(_, v)| v).collect();
-        assert_eq!(got, ["24", "x=1 # y", "o/r#1", "", "it # s"]);
+        assert_eq!(
+            got,
+            [
+                "24",
+                "x=1 # y",
+                "o/r#1",
+                "",
+                "it # s",
+                "5\\\" disk #2",
+                "a\\"
+            ]
+        );
     }
 
     #[test]
