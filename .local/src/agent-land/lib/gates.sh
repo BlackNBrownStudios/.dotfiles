@@ -143,8 +143,28 @@ own_validate() {
     'map(select((.slug | startswith($p)) and (((.review_pr // "") | ascii_downcase) as $v | $v == $r or ($r | test("^[0-9]+$") and ($v | endswith("#" + $r)))))) | sort_by(.queued // "") | (last // {}).slug // empty' <<<"$all"
 }
 
+# rule_fail: whether the fail on validate_gate's $vsha still holds (agent-land store fail-holds), in its st, cov and
+# fix. A fail that no longer holds clears st, and cov when a new validate item replaces the one that ruled.
+rule_fail() {
+  local hold body=''
+  [[ "$desc" != "$vslug: [body "* ]] || body=$(pr_op pr-view body .body) || fail validate "could not read #$pr's body, which $vslug's fail judged; re-run"
+  hold=$(land_store fail-holds -- "$vsha" "$remote/$base" "$desc" <<<"$body" 2>&1) ||
+    fail validate "could not tell whether $vslug's fail on ${vsha:0:8} still holds ($(lastline "$hold")); re-run"
+  case "$hold" in
+  holds-body) fix='an edit of the PR body (or a new head)' ;;
+  merged)
+    echo "validate: $vslug failed ${vsha:0:8}; HEAD ${head:0:8} merged $base with changes of its own, so a new validate item reviews it"
+    st='' cov=0 ;;
+  edited)
+    echo "validate: #$pr's body changed since $vslug failed it, so a new validate item reviews it"
+    st=''
+    # A reviewer that has ruled will not look again: its item, when not closed yet, is dropped like an older head's.
+    [ "$(jq -r '.verdict // ""' <<<"$vit")" != fail ] || cov=0 ;;
+  esac
+}
+
 validate_gate() {
-  local lv ev why vslug vhead vit vsha st desc vses s out cov=0 pa=''
+  local lv ev why vslug vhead vit vsha st desc vses s out cov=0 pa='' fix='a new head'
   # While this run is partial another open PR names the item (split_gate refuses a full landing then),
   # so its validate session lands its PR partial too.
   [ "$partial" -eq 0 ] || pa=1
@@ -174,15 +194,15 @@ validate_gate() {
     vsha=$(git rev-parse --verify -q "$vhead^{commit}") || fail validate "$vslug names $vhead, a commit this checkout cannot read"
     out=$(review_status "$vsha" 2>&1) || fail validate "could not read the $REVIEW_CONTEXT status on ${vsha:0:8} ($(lastline "$out")); re-run"
     IFS=$'\t' read -r st desc <<<"$out"
-    [ "$st" != failure ] || fail_holds "$vslug" "$vhead" || { st='' cov=0; }
   fi
+  [ "$st" != failure ] || rule_fail
   if [[ "$st" =~ ^(success|failure)$ ]]; then
     [[ "$desc" == "$vslug: "* ]] || fail validate "the $REVIEW_CONTEXT status on ${vsha:0:8} names no $vslug (\"$desc\"): a verdict comes from $vslug's session, by agent-land --verdict"
     vses=$(jq -r '.sessions // ""' <<<"$vit")
     [ -n "$vses" ] || fail validate "$vslug posted a $st status, but no session worked it: a verdict comes from a second agent's session"
     # shellcheck disable=SC2086 # the session ids, one word each
     ! s=$(worked_item $vses) || fail validate "$vslug was worked by session $s, which also worked $item: the verdict must come from another agent"
-    [ "$st" = success ] || fail validate "$vslug failed #$pr on ${vsha:0:8} (${desc#"$vslug: "}): a fix is a new head, which a new validate item reviews"
+    [ "$st" = success ] || fail validate "$vslug failed #$pr on ${vsha:0:8} (${desc#"$vslug: "}): a fix is $fix, which a new validate item reviews"
     echo "validate: pass from $vslug on ${vsha:0:8} ($why)"
     return 0
   fi
@@ -190,7 +210,7 @@ validate_gate() {
     if [ "$cov" = 1 ]; then
       validate_wait "$(printf '#%s needs a second agent'"'"'s review (%s), so it waits on %s; that session lands it on a pass' "$pr" "$why" "$vslug")"
     fi
-    aq_retry drop "$vslug" --as duplicate --why "#$pr moved on to ${head:0:8}, which a new validate item reviews" >/dev/null 2>&1 ||
+    aq_retry drop "$vslug" --as duplicate --why "#$pr moved on (head ${head:0:8}), which a new validate item reviews" >/dev/null 2>&1 ||
       echo "validate: could not drop $vslug, which reviews an older head of #$pr" >&2
   fi
   vslug=$(validate_item_slug "$item" "$head")
@@ -280,7 +300,7 @@ repoint_validate() {
 # validate_gate reads the status back. skip-guard denies posting that status any other way.
 review_verdict() {
   [ -n "$verdict" ] || return 0
-  local vslug vhead sha head state desc out
+  local vslug vhead sha head state desc out mark='' body
   vslug=$(own_validate "$(jq -r '.validate // ""' <<<"$it")") || die "could not read $item's validate items, so whether ${AGENT_QUEUE_ITEM:-this session} is #$pr's is unknown; re-run"
   # Not this PR's own item by review_pr: the field may still name an older head's item of this PR.
   if [ "${AGENT_QUEUE_ITEM:-}" != "$vslug" ]; then
@@ -306,13 +326,14 @@ review_verdict() {
   state=success; [ "$verdict" = pass ] || state=failure
   # GitHub keeps 140 characters of a description, and validate_gate matches its "<vslug>: " prefix.
   [ $((${#vslug} + 3)) -le 140 ] || die "$vslug is too long for the $REVIEW_CONTEXT status's 140-character description"
-  desc="$vslug: $vnote"; desc=${desc:0:140}
+  [ -z "$bodyonly" ] || { body=$(pr_op pr-view body .body) && mark="$(land_store body-mark <<<"$body") "; } || die "could not read #$pr's body, which a --body-only fail records; re-run"
+  desc="$vslug: $mark$vnote"; desc=${desc:0:140}
   out=$(pr_op pr-post-status "$sha" "$state" "$REVIEW_CONTEXT" "$desc" 2>&1) || fail validate "could not post the $REVIEW_CONTEXT status on ${sha:0:8}: $(lastline "$out")"
   # The item keeps the verdict too, the record fleet-sessions' pr_wait reads (src/sessions/proof.rs validate_hold); the gate reads only the status.
   aq_retry set "$vslug" "verdict=$verdict" "verdict_head=$sha" "note=$vnote" >/dev/null 2>&1 || echo "validate: could not record the verdict on $vslug" >&2
   echo "validate: posted $REVIEW_CONTEXT $verdict on ${sha:0:8} for $vslug"
   [ "$verdict" = fail ] || return 0
-  out=$(aq_retry set "$item" "note=validation failed on #$pr at ${sha:0:8} ($vslug): $vnote" 2>&1) &&
+  out=$(aq_retry set "$item" "note=validation failed on #$pr at ${sha:0:8} ($vslug): $vnote${mark:+ (the PR body alone: edit it and re-run agent-land, no new head needed)}" 2>&1) &&
     out=$(aq_retry move "$item" queued 2>&1) || fail validate "$vslug failed #$pr, and $item could not go back to the queue: $(lastline "$out")"
   printf 'agent-land: validate failed: %s failed #%s on %s; #%s stays open and %s is back in the queue with its findings\n' "$vslug" "$pr" "${sha:0:8}" "$pr" "$item" >&2
   land_failed validate "$vslug failed it"
@@ -379,34 +400,7 @@ EOF
 
 # covers <sha>: the head that would merge is <sha>, or adds to it nothing but merges of <base>
 # (catch_up's clean merges), so a verdict on <sha> still reads its diff.
-covers() {
-  [ -n "$1" ] || return 1
-  [[ "$head" == "$1"* ]] && return 0
-  git merge-base --is-ancestor "$1" HEAD 2>/dev/null &&
-    [ "$(git rev-list --count --no-merges HEAD "^$1" "^$remote/$base" 2>/dev/null)" = 0 ]
-}
-
-# fail_holds <vslug> <sha>: a fail <vslug> posted on <sha> holds on HEAD only across git's own merges of <base>: a
-# merge that resolved a conflict (often the very fix the verdict asked for) is the author's own code, which a new
-# validate item reviews.
-fail_holds() {
-  clean_merges "$2" && return 0
-  echo "validate: $1 failed ${2:0:8}; HEAD ${head:0:8} merged $base with changes of its own, so a new validate item reviews it"
-  return 1
-}
-
-# clean_merges <sha>: every merge HEAD adds to <sha> outside <base> is git's own merge of its two parents (the
-# tree `git merge-tree --write-tree` makes), so it carries no line of its own: no conflict resolution, no edit.
-# A history it cannot read, or an octopus merge, is not clean.
-clean_merges() {
-  local out m p1 p2 more t
-  out=$(git rev-list --merges --parents HEAD "^$1" "^$remote/$base" 2>/dev/null) || return 1
-  while read -r m p1 p2 more; do
-    [ -n "$m" ] || continue
-    [ -z "$more" ] && t=$(git merge-tree --write-tree "$p1" "$p2" 2>/dev/null) || return 1
-    [ "${t%%$'\n'*}" = "$(git rev-parse "$m^{tree}")" ] || return 1
-  done <<<"$out"
-}
+covers() { land_store covers -- "$head" "$1" "$remote/$base"; }
 
 # pin_gate: a PR whose submodule pin does not contain its base's pin stops before the checks, since merged
 # it would take back the submodule commits the base landed (submodule_pins_back, which says why: #4432).

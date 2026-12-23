@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # agent-land - land a gated PR and record it in one call, so a green gate costs no model call.
 #
-#   agent-land <pr> [--repo <owner>/<repo>] [--item <slug>] [--supersedes <n>] [--plan <file> --phase "<text>"] [--partial] [--merge-commit] [--admin] [--outage] [--ran-checks] [--verdict pass|fail --note "<text>"] [--dry-run]
+#   agent-land <pr> [--repo <owner>/<repo>] [--item <slug>] [--supersedes <n>] [--plan <file> --phase "<text>"] [--partial] [--merge-commit] [--admin] [--outage] [--ran-checks] [--verdict pass|fail --note "<text>" [--body-only]] [--dry-run]
 #
 # Repo: --repo, else the item's own pr:<owner>/<repo>#<pr>, else gh's default for this checkout. The PR must be in this checkout's origin repo (git, the merge proof and autopull read it); with the repo known and this cwd no checkout of it, agent-land works from the clone the project map names (land_home) and the worktree on the PR's branch, or one it cuts at the PR head and removes on exit when none holds the branch (land_head_wt); outside any checkout with no clone named, it clones the repo (GitHub only, a Forgejo repo is refused: land_clone, blobless and sparse to the AGENT_LAND_CONE dirs, one per PR under AGENT_LAND_CLONES, default ~/.cache/agent-land/clones; removed once landed, and any older than 7 days swept; the pin gate fills a submodule there on demand, since a fetch reads the superproject only) and enters the PR's branch; a MERGED PR, which skips head, must be the item's: "Item: <slug>" in its body, its head commit in this HEAD, or recorded on the item.
 # --supersedes <n>: #<n>, same repo, is the item's own PR, closed unmerged because the merged <pr> another session made replaced it (supersedes_mine); the item drops #<n> and records <pr>.
@@ -21,7 +21,7 @@
 # dups: a .dotfiles or .dotfiles-private PR adds no line restating another home's instruction (skill-drift --dups over its changed docs, dups_gate).
 # checks: the PR's checks pass (pr-ci.sh). A cancelled check is no pass; a failed or cancelled one waits while a newer run of its workflow goes on. A green watch waits while a required check is unlisted (required_unlisted) or an open run has no check yet (rerun_pending), and holds after a timed-out watch (green_held). A re-run GitHub took but never started stops at checks after RERUN_START_BUDGET (rerun_stuck). A first run with a job queued past RERUN_START_BUDGET, whose workflow (or one it calls) the base changed after the run was created, is cancelled and the base merged up, so a new run reads the fix (stale_workflow_run). A tier-3 item, or --ran-checks, needs checks that ran. A red names each job whose runner GitHub lost (ci-lost-runner). No checks during a GitHub Actions or Webhooks incident: wait OUTAGE_WAIT, then re-trigger CI (outage_wait).
 # overlay: a public dotfiles PR red against private main in no queue doc suite it is green in at <base> waits for the private PR it needs (overlay_gate, lib/overlay.sh); private main is fetched, or read from the cached origin/main when the private forge is down; each public tree the suites run in gets its own agent-core, built in dev under the host's build slot and copied in (overlay_core), and a failed build fails.
-# validate: a PR that changes a file .config/agent-ask/protected-files.md names merges only on the human's yes, an ask this step posts (op protected-gate), whatever else holds it. Critical work (judge.sh judge_work_level), a PR with gate-guard's label, and one tier-3 item in REVIEW_SHARE merge only on a second agent's success `review` status on this head (validate_gate); that agent posts it with --verdict from its validate item's session (review_verdict). When that pass fails to merge while the author item is held on an ask, it queues land-<item>-<head8> to re-land the PR (merge_failed).
+# validate: a PR that changes a file .config/agent-ask/protected-files.md names merges only on the human's yes, an ask this step posts (op protected-gate), whatever else holds it. Critical work (judge.sh judge_work_level), a PR with gate-guard's label, and one tier-3 item in REVIEW_SHARE merge only on a second agent's success `review` status on this head (validate_gate); that agent posts it with --verdict from its validate item's session (review_verdict). A fail whose findings are all in the PR body's text (--body-only) holds only until the body changes, when a new validate item reviews it. When that pass fails to merge while the author item is held on an ask, it queues land-<item>-<head8> to re-land the PR (merge_failed).
 # red-main: on a queue base, a test red on the merge_group runs of two PRs built on one base sha, with no later pass, holds the enqueue unless the PR changes that test's file or subject, its own run passed the test since, or it is already queued: a ledger read per QUEUE_POLL up to RED_MAIN_WAIT, then exit 75 naming the test (red_main_gate, lib/redmain.sh).
 # merge: --squash, or --merge-commit for a train or a head that merges foreign history (foreign_merge); --match-head-commit HEAD, then gh pr view must say MERGED. --admin skips a required approving review on a repo whose owner allows it, from a session the human opened only (refused from a dispatched or headless one), never the checks, save a required check no recent PR reported (dead_required).
 # fresh code: when this tool's own code changed on disk while the PR waited (dotfiles-autopull pulled), a fresh run of the merged path does the steps below, so the record never runs old libs against a rebuilt notes (rerun_if_moved).
@@ -327,11 +327,11 @@ land_clone_reap() {
 }
 
 # land_src_sum: one checksum over the code this run runs: the entry, its libs, ../lib and the sources of the store ops
-# it calls (fleet src/land/, and the call and clock modules they use), never the binary, which every fleet crate change
+# it calls (fleet src/land/, and the call, clock, ancestry and sha1 modules they use), never the binary, which every fleet crate change
 # relinks. Never a failure: a file mid-replace by an autopull reads as changed code, not a silent exit under set -e
 # and pipefail.
 LAND_STORE_SRC=$SPLIT_DIR/../fleet/src
-land_src_sum() { { cat -- "$SPLIT_DIR/agent-land" "$SPLIT_DIR"/lib/*.sh "$LAND_BIN"/../lib/*.sh "$LAND_STORE_SRC"/land/*.rs "$LAND_STORE_SRC"/call.rs "$LAND_STORE_SRC"/clock.rs || true; } 2>/dev/null | cksum; }
+land_src_sum() { { cat -- "$SPLIT_DIR/agent-land" "$SPLIT_DIR"/lib/*.sh "$LAND_BIN"/../lib/*.sh "$LAND_STORE_SRC"/land/*.rs "$LAND_STORE_SRC"/{call,clock,ancestry,sha1}.rs || true; } 2>/dev/null | cksum; }
 
 # rerun_if_moved: called once the PR merged. A landing waits minutes in its checks and the merge queue, and
 # dotfiles-autopull may move the checkout this run's code came from meanwhile, rebuilding notes beside it, so
@@ -345,7 +345,7 @@ rerun_if_moved() {
   while [ "$i" -lt "${#LAND_ARGV[@]}" ]; do
     case "${LAND_ARGV[i]}" in
     --verdict | --note) i=$((i + 2)) && continue ;;
-    --admin | --outage | --ran-checks | --merge-commit) i=$((i + 1)) && continue ;;
+    --admin | --outage | --ran-checks | --merge-commit | --body-only) i=$((i + 1)) && continue ;;
     esac
     a+=("${LAND_ARGV[i]}") && i=$((i + 1))
   done
@@ -487,7 +487,7 @@ CATCHUP_WAITS=1 CATCHUP_OVERLAP_WAITS=3 before_waits=0
 LANDING_TRAILER='Landing: agent-land'
 
 LAND_ARGV=("$@") LAND_T0=$SECONDS LAND_SRC=$(land_src_sum)
-stub='' canon='' pr='' sup='' sup_ref='' repo='' repo_from='' merged='' plan='' phase='' item="${AGENT_QUEUE_ITEM:-}" prior_open=${AGENT_LAND_PRIOR_OPEN:-} dry=0 partial=0 method=--squash admin=() outage=0 ran_checks='' verdict='' vnote=''
+stub='' canon='' pr='' sup='' sup_ref='' repo='' repo_from='' merged='' plan='' phase='' item="${AGENT_QUEUE_ITEM:-}" prior_open=${AGENT_LAND_PRIOR_OPEN:-} dry=0 partial=0 method=--squash admin=() outage=0 ran_checks='' verdict='' vnote='' bodyonly=''
 implied=${item:+'$AGENT_QUEUE_ITEM'}
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -504,6 +504,7 @@ while [ $# -gt 0 ]; do
   --ran-checks) ran_checks=1 ;;
   --verdict) verdict="${2:?--verdict needs pass or fail}" && shift ;;
   --note) vnote="${2:?--note needs a value}" && shift ;;
+  --body-only) bodyonly=1 ;;
   --dry-run) dry=1 ;;
   -h | --help) usage ;;
   -*) die "unknown flag: $1" ;;
@@ -523,6 +524,7 @@ fi
 [ "$partial" -eq 0 ] || [ -z "$plan$phase" ] || die "--partial cannot finish a plan phase; pass --plan and --phase on the final landing"
 [ -z "$verdict" ] || { [[ "$verdict" =~ ^(pass|fail)$ ]] && [ -n "$vnote" ]; } || die "--verdict takes pass or fail, with --note \"<what you checked, or the findings>\""
 [ -z "$vnote" ] || [ -n "$verdict" ] || die "--note goes with --verdict"
+[ -z "$bodyonly" ] || [ "$verdict" = fail ] || die "--body-only goes with --verdict fail"
 [ "$outage" -eq 0 ] || [ -z "$verdict" ] || die "--outage merges past the gate from the human's session; a validate item's --verdict waits for the checks"
 # A fail verdict lands nothing, so the plan phase has nothing to protect on it. The other landing-only gates run after review_verdict, where a fail stops.
 failing=0
@@ -652,7 +654,7 @@ HOLD_BIN="${AGENT_LAND_HOLD:-$LAND_BIN/agent-hold}"
 # review_gate: a tier-3 item (`fleet-dispatch item-tier`: harness or tooling) merges only behind the red-fix gate, fix-red step 5: a "Review: /code-review <level>, <what it found and what you did>" line in the body (n/a or empty is refused), and checks that ran (pr_wait_checks refuses "none reported"). The line is a claim, not proof: CI and the post-merge hold check are the backstops. Checked on the item, not where it was queued; an unreadable tier counts as 3.
 tier='' body=''
 
-# validate_gate: a protected file waits on the human first (op protected-gate). Then a second agent reviews before the merge: critical work (judge_work_level, judge.sh and the policy's floor lists), a PR with gate-guard's label, and one tier-3 item in REVIEW_SHARE (review_why). Checked once the checks are green and the head caught up. The author item's `validate:` names the latest validate item filed, validate-<item>-<head> (validate_item_slug), and a split item has one per PR, so a run finds its own PR's by review_pr (own_validate); that session reviews and runs this landing again with --verdict (review_verdict), which posts the REVIEW_CONTEXT commit status on the head. A success status on this head (or one this head only merged <base> into), naming the validate item, from an item none of the author's sessions worked, merges; a failure refuses (the author item goes back to the queue with the findings), past a merge only when git made it (fail_holds: a merge that resolved a conflict gets a new validate item); anything else files or names the validate item and exits 5, the author's item in review (validate_wait). Unreadable files, labels, policy or status refuse the same way. A status on the commit, not a line the author writes, is the proof.
+# validate_gate: a protected file waits on the human first (op protected-gate). Then a second agent reviews before the merge: critical work (judge_work_level, judge.sh and the policy's floor lists), a PR with gate-guard's label, and one tier-3 item in REVIEW_SHARE (review_why). Checked once the checks are green and the head caught up. The author item's `validate:` names the latest validate item filed, validate-<item>-<head> (validate_item_slug), and a split item has one per PR, so a run finds its own PR's by review_pr (own_validate); that session reviews and runs this landing again with --verdict (review_verdict), which posts the REVIEW_CONTEXT commit status on the head. A success status on this head (or one this head only merged <base> into), naming the validate item, from an item none of the author's sessions worked, merges; a failure refuses (the author item goes back to the queue with the findings), past a merge only when git made it (rule_fail: a merge that resolved a conflict gets a new validate item, and so does an edit of the body under a --body-only fail); anything else files or names the validate item and exits 5, the author's item in review (validate_wait). Unreadable files, labels, policy or status refuse the same way. A status on the commit, not a line the author writes, is the proof.
 VALIDATE_WAIT=5
 # REVIEW_SHARE: the setting land.REVIEW_SHARE in the settings registry; the env wins, for a test.
 REVIEW_SHARE="${AGENT_LAND_REVIEW_SHARE:-$(agent-core settings get land.REVIEW_SHARE)}"

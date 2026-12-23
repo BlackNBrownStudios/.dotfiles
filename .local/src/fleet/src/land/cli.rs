@@ -25,6 +25,8 @@
 //! - agent-land `--outage`, its gate, worker run and record (outage-*): `outage`, whose doc lists each.
 //! - The PR body lines the gates hold a landing to (body-review, body-removed): `body`, whose doc
 //!   lists each.
+//! - What a second agent's verdict covers and whether its fail still holds (covers, body-mark,
+//!   fail-holds): `verdict`, whose doc lists each.
 //! - The human's yes on a protected file (protected-gate): `protected`.
 
 use super::body;
@@ -35,6 +37,7 @@ use super::plumb::{self, Forge};
 use super::pr;
 use super::protected;
 use super::queue;
+use super::verdict;
 use crate::call::{emit, front, Call};
 
 /// The op's answer is "no": the bash function it replaced returned 1.
@@ -113,6 +116,21 @@ fn open_prs(c: &Call) -> Result<i32, String> {
     }
 }
 
+type Module = (
+    &'static [(&'static str, usize)],
+    fn(&Call) -> Result<i32, String>,
+);
+
+/// The modules that answer their own ops.
+const MODULES: [Module; 6] = [
+    (&pr::OPS, pr::dispatch),
+    (&queue::OPS, queue::dispatch),
+    (&checks::OPS, checks::dispatch),
+    (&body::OPS, body::dispatch),
+    (&outage::OPS, outage::dispatch),
+    (&verdict::OPS, verdict::dispatch),
+];
+
 fn head_worktree(c: &Call) -> Result<i32, String> {
     words(c, 3)?;
     match plumb::head_worktree(&c.words[0], &c.words[1], &c.words[2]) {
@@ -129,20 +147,8 @@ fn head_worktree(c: &Call) -> Result<i32, String> {
 
 fn dispatch(c: &Call) -> Result<i32, String> {
     c.refuse_unless(|k| takes(&c.op, k))?;
-    if arity(&pr::OPS, &c.op).is_some() {
-        return pr::dispatch(c);
-    }
-    if arity(&queue::OPS, &c.op).is_some() {
-        return queue::dispatch(c);
-    }
-    if arity(&checks::OPS, &c.op).is_some() {
-        return checks::dispatch(c);
-    }
-    if arity(&body::OPS, &c.op).is_some() {
-        return body::dispatch(c);
-    }
-    if arity(&outage::OPS, &c.op).is_some() {
-        return outage::dispatch(c);
+    if let Some((_, run)) = MODULES.iter().find(|(ops, _)| arity(ops, &c.op).is_some()) {
+        return run(c);
     }
     match c.op.as_str() {
         "open-prs-naming" | "open-prs-listed" => open_prs(c),
