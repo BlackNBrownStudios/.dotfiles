@@ -202,10 +202,9 @@ probe_hosts() {
   # fleet_place is about taking a holder's items, so the holder's own row is probed whatever it says.
   # '|', not a tab: IFS collapses a run of tabs, so an empty listed would shift bad into it.
   done < <(if [ -n "${1:-}" ]; then fleet_peer_rows; else table_rows; fi | jq -r '(.harnesses // [] | map(tostring)) as $h | [.name, (.place == true or .holder == true), ($h | map(select(test("^[a-z0-9][a-z0-9-]*$"))) | join(" ")), ($h | map(select(test("^[a-z0-9][a-z0-9-]*$") | not) | gsub("[|\n]"; "?")) | join(", ")), (.repos // [] | map(tostring | select(test("^/[^ |]+$"))) | join(" "))] | map(tostring) | join("|")')
-  # The trainee lane every item's route reads (host_agent), in this shell while the ssh runs: the per-item loops after
+  # The trainee lane and gateway state every item's route reads (host_agent), in this shell while the ssh runs: the per-item loops after
   # a probe (pick_item, room_fits, unplaced) call host_agent in a subshell, so unread here each ran `model-lane trainee`,
   # 2 s an item, and held passes at the 30m RuntimeMaxSec from 2026-12-09 (ar-8959). A one-worker probe (hand_host_why) routes nothing.
-  # route reads the gateway's state for every item too (load_gateway_down).
   [ -n "${1:-}" ] || { trainee_load; load_gateway_down; }
   for i in "${!p_name[@]}"; do
     name=${p_name[i]} mode=${p_mode[i]} listed=${p_listed[i]} bad=${p_bad[i]}
