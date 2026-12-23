@@ -318,9 +318,7 @@ review_verdict() {
   [ -n "$fj" ] || queue_op pr-dequeue --failed-by "$vslug" || left="; #$pr can still merge: take it out of the merge queue by hand, as said above"
   out=$(aq_retry set "$item" "note=validation failed on #$pr at ${sha:0:8} ($vslug): $vnote" 2>&1) &&
     out=$(aq_retry move "$item" queued 2>&1) || fail validate "$vslug failed #$pr, and $item could not go back to the queue: $(lastline "$out")"
-  printf 'agent-land: validate failed: %s failed #%s on %s; #%s stays open and %s is back in the queue with its findings%s\n' "$vslug" "$pr" "${sha:0:8}" "$pr" "$item" "$left" >&2
-  land_failed validate "$vslug failed it"
-  exit 1
+  fail validate "$vslug failed #$pr on ${sha:0:8}; #$pr stays open and $item is back in the queue with its findings$left"
 }
 
 # merge_failed <err>: the merge step failed (`agent-land store pr-merge`, or the PR does not read MERGED after it). On a validate
