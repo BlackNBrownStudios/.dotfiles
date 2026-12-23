@@ -48,7 +48,7 @@ pub(super) fn realpath_m(p: &str) -> String {
 }
 
 /// A path with a leading `~` made the home directory.
-pub(super) fn expand_home(p: &str) -> String {
+pub(crate) fn expand_home(p: &str) -> String {
     match p.strip_prefix('~') {
         Some(rest) => format!("{}{rest}", std::env::var("HOME").unwrap_or_default()),
         None => p.to_string(),

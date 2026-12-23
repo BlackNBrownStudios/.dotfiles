@@ -689,10 +689,7 @@ main() {
     headroom) shift; cmd_headroom "$@" ;;
     trainee-pool) shift; cmd_trainee_pool "$@" ;;
     hosts) shift; cmd_hosts "$@" ;;
-    harness-ready) shift; cmd_harness_ready "$@" ;;
     mem) cmd_mem ;;
-    lane-sandbox) shift; cmd_lane_sandbox "$@" ;;
-    harness-prep) shift; harness_prep "$@" ;;
     -h | --help) usage ;;
     *) usage 19 >&2; return 2 ;;
   esac

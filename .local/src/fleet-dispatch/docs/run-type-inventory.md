@@ -37,8 +37,6 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/core.sh` | `item_end` | branch | passes the Codex, opencode, agy and Claude record paths to the item-end store op, which decides (runend.rs) | end_classifier | done |
 | `.local/src/fleet-dispatch/lib/core.sh` | `item_rollout` | branch | passes the Codex sessions dir to the item-rollout store op, which finds the rollout (ladder.rs item_rollout) | end_classifier | ar-3981 |
 | `.local/src/fleet-dispatch/lib/core.sh` | `main` | name | the verb trainee-pool | item_match | keep |
-| `.local/src/fleet-dispatch/lib/hosts.sh` | `harness_prep` | branch | agy prepares its srt settings, the others a lane sandbox | harnesses | keep |
-| `.local/src/fleet-dispatch/lib/hosts.sh` | `harness_ready_why` | branch | a worker runs a run type with a ready_probe (its tools, command, timeout and messages are the profile's: codex login, agy usage and its model list), or a sandboxed opencode harness with a config_dir (read from the map) | ready_probe | done |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `here_source_why` | branch | claude spends an account, not a source, so only another harness's source pins it to the host its login is on (claude-acct source-host); here_harness_why asks it at the pick, route_place at a start here | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `host_agent` | branch | a cloud-ok or trainee-batch item has no agent pin; a trainee pass places on TRAINEE_HARNESS; any other on route's pick from its cached verdict, else the item's own agent, claude when it names none | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `host_runs` | branch | a worker takes a launcher in its kit, and a non-claude harness by assignment | host_tool | keep |
@@ -68,6 +66,7 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet/src/dispatch/launch.rs` | `route` | branch | an opencode launcher strips its provider prefix off the model id (harness_route's store op) | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/launch.sh` | `harness_spends_gateway` | branch | GATEWAY_LAUNCHERS (opencode, claude-lazer) decide which harness spends the gateway | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/launch.sh` | `harness_tier_why` | branch | a canary item is exempt from a harness's trust ceiling | item_match | keep |
+| `.local/src/fleet-dispatch/lib/launch.sh` | `harness_prep` | name | passes this dispatcher's agy runs dir to the `harness-prep` verb | - | keep |
 | `.local/src/fleet-dispatch/lib/launch.sh` | `replay_record` | branch | a non-claude run with a lane sandbox records a replay | holds_claude_room | keep |
 | `.local/src/fleet-dispatch/lib/launch.sh` | `resume_thread` | branch | a resume takes the item's agent, claude when none | default | keep |
 | `.local/src/fleet-dispatch/lib/launch.sh` | `route` | branch | routes an item to a harness: the trainee ladder, pinned runs, claude by default | harnesses | keep |
@@ -167,10 +166,11 @@ These files read a run type too. Their rows are checked for existence only, so a
 | `.local/src/agent-run/lib/route.sh` | `route_apply` | branch | an openai-native route is the Codex CLI's own login | harnesses | keep |
 | `.local/src/agent-run/lib/route.sh` | `route_load` | name | the route fields name the claude, raw and opencode models | - | keep |
 | `.local/src/agent-run/lib/route.sh` | `route_resolve` | branch | a codex harness defaults to the chatgpt route, agy to antigravity | harnesses | keep |
-| `.local/src/agent-run/lib/sandbox.sh` | `(top)` | name | the Codex permission profile name | - | keep |
-| `.local/src/agent-run/lib/sandbox.sh` | `sandbox_agy_settings` | owner | the agy settings for a lane sandbox | - | keep |
-| `.local/src/agent-run/lib/sandbox.sh` | `sandbox_codex_flags` | owner | the codex flags for a lane sandbox | - | keep |
-| `.local/src/agent-run/lib/sandbox.sh` | `sandbox_codex_refusal` | owner | what a codex sandbox cannot hold | - | keep |
+| `.local/src/fleet/src/sandbox.rs` | `codex_flags` | owner | the codex flags and permission profile for a lane sandbox | - | keep |
+| `.local/src/fleet/src/sandbox.rs` | `codex_refusal` | owner | what a codex sandbox cannot hold | - | keep |
+| `.local/src/fleet/src/sandbox.rs` | `agy_settings` | owner | the agy settings for a lane sandbox | - | keep |
+| `.local/src/fleet/src/dispatch/ready.rs` | `prep` | branch | agy prepares its srt settings, the others a lane sandbox | harnesses | keep |
+| `.local/src/fleet/src/dispatch/ready.rs` | `why` | branch | a worker runs a run type with a ready_probe (its tools, command, timeout and messages are the profile's: codex login, agy usage and its model list), or a sandboxed opencode harness | harnesses | done |
 | `.local/src/fleet/src/bench/canary_cmd/mod.rs` | `source_why` | owner | the canary lanes: which harness and model take a canary task | item_match | open |
 | `.local/src/fleet/src/dispatch/held.rs` | `claude_only_items` | branch | the items claude alone may run, those pinned to another harness left out (`store claude-only-items`, queue.sh `claude_only_of`) (ar-8640) | harnesses | keep |
 | `.local/src/fleet/src/dispatch/launch.rs` | `claude_only` | branch | an item whose one candidate is claude (`store claude-only`); launch.sh `route` keeps it off the trainee floor (ar-8640) | harnesses | keep |
