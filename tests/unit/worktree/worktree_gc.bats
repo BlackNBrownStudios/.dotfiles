@@ -927,13 +927,22 @@ assert_session_kept() {
   assert_session_kept
 }
 
-@test "gc keeps a parked pane, and an old park of another pane does not count" {
+@test "gc keeps a parked pane, whichever of its two names the ledger has" {
+  local key
   idle_slot 90000
   mkdir -p "$WT_PARKED_DIR"
-  : > "$WT_PARKED_DIR/repo-agent-1:%5"
-  run cmd_gc
-  assert_session_kept
-  mv "$WT_PARKED_DIR/repo-agent-1:%5" "$WT_PARKED_DIR/repo-agent-1:%4"
+  for key in repo-agent-1 repo-agent-1:%5; do
+    printf 'server=lab\npane=%%5\n' > "$WT_PARKED_DIR/$key"
+    run cmd_gc
+    assert_session_kept
+    rm "$WT_PARKED_DIR/$key"
+  done
+}
+
+@test "a park of an older session's pane does not keep an idle prompt" {
+  idle_slot 90000
+  mkdir -p "$WT_PARKED_DIR"
+  printf 'server=lab\npane=%%4\n' > "$WT_PARKED_DIR/repo-agent-1"
   run cmd_gc
   assert_line --regexp '^reaped +repo-agent-1 '
 }
