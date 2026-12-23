@@ -2,7 +2,7 @@
 # fleet-dispatch lib/verdicts.sh: The judge's model call and its verdict cache, and what a skip does next: route_rows moves each unowned row to its owner, the decision sheet among them (report, verdicts, suggest, route).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-JUDGE_BATCH=40   # rows one model call carries: a size, not a limit, since judge calls until every row is asked
+JUDGE_BATCH=40   # rows one model call carries: a size, not a limit, since every row is asked: a pass's rest by fleet-promote (judge_once)
 
 # judge <candidates> -- a verdict for every unjudged row, JUDGE_BATCH rows a model call; each verdict lands in the cache. Each
 # names the policy rule that decided it (`rule`, an id judge_rules reads from the policy) and its
@@ -10,10 +10,10 @@ JUDGE_BATCH=40   # rows one model call carries: a size, not a limit, since judge
 # call of their own: on 2026-11-11 ucp-469 was left out at 07:18 and judged at 07:33, but its error
 # verdict held runner-score red for 24h. A row the calls could not judge gets an `error` verdict
 # saying why: the call failed, the reply named no rule of the policy, or both calls left it out. A failed
-# call fails its own rows alone; a budget stop ends the calls, and the rows not asked keep no line.
-# Under JUDGE_ONE (early_promote) it makes one batch's call; judge_once asks for the rest after the starts.
+# call fails its own rows alone; a second one in a row is a judge that is down, which ends the calls as a budget
+# stop does, and the rows not asked keep no line. A pass (JUDGE_NOWAIT) makes one batch's call (judge_once).
 judge() {
-  local cands="$1" rc=0 brc rules caps psig batch
+  local cands="$1" rc=0 brc down='' rules caps psig batch
   [ -n "$cands" ] || return 0
   # Each project's best-ranked row (RANK_JQ) in turn, then each one's second, and so on, so a budget stop
   # leaves no project unread. Within a round a cleanup row goes first, and rank already puts it first in its
@@ -32,9 +32,12 @@ judge() {
   while [ -n "$cands" ]; do
     batch=$(head -n "$JUDGE_BATCH" <<<"$cands"); cands=$(tail -n +"$((JUDGE_BATCH + 1))" <<<"$cands")
     judge_batch "$batch" "$rules" "$caps" "$psig"; brc=$?
-    [ "$brc" != "$EX_BUDGET" ] || return "$brc"
-    [ "$brc" = 0 ] || rc=$brc
-    [ -z "${JUDGE_ONE:-}" ] || break
+    case $brc in
+      0) down='' ;;
+      "$EX_BUDGET") return "$brc" ;;
+      *) rc=$brc; [ -z "$down" ] || break; down=1 ;;
+    esac
+    [ -z "${JUDGE_NOWAIT:-}" ] || break
   done
   return "$rc"
 }
