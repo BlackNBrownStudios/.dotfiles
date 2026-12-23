@@ -88,13 +88,13 @@ make_unfillable_submodule() {
   assert_output "2${PANEL_TAB}fresh"
 }
 
-@test "with every slot pinned, the pick exits EX_TEMPFAIL (75), which fleet-dispatch reads as a hold (ar-9531)" {
+@test "slot numbers have no ceiling: with 1 to 99 pinned the pick is 100" {
   make_repo
   rm -f "$NOTES_FIXTURE/tmux.no-session"
   seq -f 'platform-agent-%g' 1 99 > "$NOTES_FIXTURE/tmux.sessions"
   run wt_next_slot platform "$MAIN"
-  assert_equal "$status" 75
-  assert_output --partial 'no free slot'
+  assert_success
+  assert_output "100${PANEL_TAB}fresh"
   # NEGATIVE CONTROL: one slot free again, and the pick takes it.
   seq -f 'platform-agent-%g' 2 99 > "$NOTES_FIXTURE/tmux.sessions"
   run wt_next_slot platform "$MAIN"
@@ -502,7 +502,7 @@ make_unfillable_submodule() {
   git -C "$MAIN" fetch --quiet origin
   tip=$(git -C "$ORIGIN" rev-parse main)
   blob=$(git -C "$ORIGIN" rev-parse main:file.txt)
-  git -C "$MAIN" rev-list --objects --missing=print origin/main | grep -qx "?$blob" || fail "the fixture already holds the new blob"
+  grep -qx "?$blob" <<<"$(git -C "$MAIN" rev-list --objects --missing=print origin/main)" || fail "the fixture already holds the new blob"
   git -C "$MAIN" remote set-url origin gh.invalid:o/repo.git
   export GIT_SSH_COMMAND=false # a broken wiring fails here, never on the network
   github_over_https() {
@@ -576,7 +576,7 @@ STUB
   so_forgejo_git_env() { :; }
   gh_has_token() { true; }
   wt_fetch_pruned "$MAIN"
-  printf '%s\n' "$WT_PRUNED_REPOS" | grep -qxF "$MAIN" || fail "the fetch did not go over the host's credentials"
+  grep -qxF "$MAIN" <<<"$(printf '%s\n' "$WT_PRUNED_REPOS")" || fail "the fetch did not go over the host's credentials"
   # NEGATIVE CONTROL: with no gh token the URL stays on ssh, which refuses, and the warning says why
   unset WT_FETCHED_REPOS WT_PRUNED_REPOS
   gh_has_token() { false; }

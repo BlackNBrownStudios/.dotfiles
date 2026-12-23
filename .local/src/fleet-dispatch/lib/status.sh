@@ -24,7 +24,7 @@ stopped_line() { local rc=0; dispatch_store stopped-line --min "$DISPATCH_STARVE
 # origin on every pass for over DISPATCH_STARVED_MIN with rows to pick trips on every return, starts or not
 # (fill_held_streak): 2026-12-08, 33 held passes drained the queue while its last items still started.
 cmd_starved() {
-  local items board last cut started why stopped dead kpi dry queue qrc human mine fill failing
+  local items board last cut started why stopped dead kpi dry queue qrc human mine fill failing unread=0
   load_gates   # once, for the picks and unjudged rows it counts
   cut=$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 ))
   queue=$(runnable); qrc=$?
@@ -58,7 +58,7 @@ cmd_starved() {
   ACCT_ROWS=$(claude-acct room --json 2>/dev/null)
   local TARGET TOTAL_LIVE NEEDS_LIVE NEEDS_NOTE
   pace_target
-  dead=$(stuck_rows) kpi=$(unowned_streak) fill=$(fill_held_streak "$cut") failing=$(starts_failing "$cut")
+  dead=$(stuck_rows) kpi=$(unowned_streak) failing=$(starts_failing "$cut"); fill=$(fill_held_streak "$cut") || unread=2
   # A run start in the window proves the passes move the queue, which clears the high items they work
   # through in order. It does not clear an urgent item they passed over: that one sits first in the
   # order, so a pass that started others and not it is held by something specific to it (2026-11-10:
@@ -68,10 +68,10 @@ cmd_starved() {
     ! jq -e --argjson cut "$cut" --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'select(runs_now($now; $h) and .t != null and .t < $cut)' <<<"$queue" >/dev/null 2>&1; then
     starved_side "$dead" "$kpi" "$fill" "$failing"; return
   fi
-  [ "$qrc" = 0 ] || { starved_side "$dead" "$kpi" "$fill" "$failing" || :; echo "agent-queue unreadable"; return 1; }
-  starved_items "$cut" "$queue" || { starved_side "$dead" "$kpi" "$fill" "$failing" || :; echo "agent-queue unreadable"; return 1; }
+  [ "$qrc" = 0 ] || { unread=0 starved_side "$dead" "$kpi" "$fill" "$failing" || :; echo "agent-queue unreadable"; return 1; }
+  starved_items "$cut" "$queue" || { unread=0 starved_side "$dead" "$kpi" "$fill" "$failing" || :; echo "agent-queue unreadable"; return 1; }
   # A fleet at its pace target never reaches the fill, so its unjudged rows wait (below): no scan.
-  board=''; [ -n "$TOTAL_LIVE" ] && [ "$TOTAL_LIVE" -ge "$TARGET" ] || board=$(board_starved "$cut")
+  board=''; [ -n "$TOTAL_LIVE" ] && [ "$TOTAL_LIVE" -ge "$TARGET" ] || board=$(board_starved "$cut") || unread=2
   [ -n "$stopped$items$board" ] || { starved_side "$dead" "$kpi" "$fill" "$failing"; return; }
   # A full fleet is working, not blocked (cmd_run): at its pace target no pass starts a high item,
   # so one waits on sessions finishing, and no pass reaches the fill there, so unjudged board rows
@@ -99,7 +99,7 @@ cmd_starved() {
   # shellcheck source=/dev/null
   . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null &&
     last=$(tail -n 1 "$(proof_state_dir)/fleet-dispatch/activity.log" 2>/dev/null)
-  starved_side "$dead" "$kpi" "$fill" "$failing" || :
+  unread=0 starved_side "$dead" "$kpi" "$fill" "$failing" || :
   [ -z "$stopped" ] || { starve_mark hold; echo "$stopped"; }
   if [ -n "$items" ]; then
     starve_mark item; echo "runnable over ${DISPATCH_STARVED_MIN} min and not started:"
@@ -123,14 +123,14 @@ starved_run() {
   # A twin trips whatever else holds or moves the queue: no hold, load or run start clears it, since no
   # pass can start that item until one copy goes. So does a row-state record that fails to write every pass
   # (row_state_failing): no hold or start writes it. On a trip they go before the probe's own lines, whose last
-  # one triage files the red under; on a clean probe they replace the body, which said nothing starved.
+  # one triage files the red under; on a clean or a failed probe they replace the body, which named no trip.
   local lead rsf
   lead=$(q=${AGENT_QUEUE_DIR:-$(store_dir queue 2>/dev/null)} && dispatch_store queue-twins --dir "$q")   # twins: fleet src/dispatch/starve.rs
   [ -z "$lead" ] || starve_mark twin
   rsf=$(row_state_failing)
   [ -z "$rsf" ] || { starve_mark rowstate; lead+="${lead:+$'\n'}$rsf"; }
   if [ -n "$lead" ]; then
-    if [ "$rc" = 0 ]; then
+    if [ "$rc" != 1 ]; then
       rc=1; printf '%s\n' "$lead" >"$out"
     else
       printf '%s\n' "$lead" | cat - "$out" >"$out.t" && mv "$out.t" "$out"
@@ -172,10 +172,13 @@ starved_items() {
   items=$(dispatch_store starved-items --cut "$1" --now "$(date +%s)" --fresh-h "$DISPATCH_ASK_FRESH_H" <<<"$2") || return 1
 }
 
+# held_queued <cut epoch> -> the queued items reap_held_rows returns that were already held at <cut> (heldrows.rs).
+held_queued() { dispatch_store held-queued --cut "$1"; }
+
 # starved_side <stuck_rows lines> [<unowned_streak lines>] [<fill_held_streak line>] [<starts_failing line>] -> the
 # stalled_full and failing lines, the held fill's line, the held queue items (held_queued over DISPATCH_STARVED_MIN),
 # those rows under their header, then the KPI lines, and rc 1 when there is any: what trips cmd_starved on a return
-# nothing else trips. Marks each of those branches (stalled, failing, fill, held) and each of those rows `row:<key>`
+# nothing else trips. With none and a failed walk (cmd_starved's `unread`), rc 2 `unreadable:`, never healthy. A return that trips anyway passes unread=0: Sentinel reads an `unreadable:` line before the trip, and would page nobody. Marks each of those branches (stalled, failing, fill, held) and each of those rows `row:<key>`
 # in the starved_run's marks file (starve_mark). A held item trips on any return: the queue holds only work that can
 # start now, so one a row could carry that a pass left queued is a fault whatever else moves (plan
 # pasted-content-id-65a2-ng-the-misty-pancake P4, ar-10197).
@@ -183,7 +186,7 @@ starved_side() {
   local stalled held
   stalled=$(stalled_full)
   held=$(held_queued "$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 ))")
-  [ -n "$1${2:-}${3:-}${4:-}$stalled$held" ] || return 0
+  [ -n "$1${2:-}${3:-}${4:-}$stalled$held" ] || { [ "${unread:-0}" = 0 ] || echo "unreadable: the walk of the open rows failed"; return "${unread:-0}"; }
   [ -z "$stalled" ] || { starve_mark stalled; echo "$stalled"; }
   [ -z "$held" ] || { starve_mark held; echo "queue items held over $DISPATCH_STARVED_MIN min on what their board row could carry (reap returns them; agentctl logs fleet-dispatch, grep \"held item\", says why one stayed):"; sed 's/^/  /' <<<"$held"; }
   [ -z "${4:-}" ] || { starve_mark failing; echo "$4"; }
@@ -218,8 +221,8 @@ unowned_both() {
 # (verify-ar-4364 on hp-victus, ar-9268).
 unowned_last() { dispatch_store unowned-last --file "$UNOWNED_LOG" --stale "$DISPATCH_STARVED_MIN"; }
 
-# unowned_streak -> two lines when the last two pass records of UNOWNED_LOG (unowned_record) both read
-# board_unowned_rows above its bar, route ran after the first (promote not held), the latest is under
+# unowned_streak -> two lines when the last two pass records of UNOWNED_LOG (rowstate.rs unowned_record) both read
+# board_unowned_rows above 0, route ran after the first (promote not held), the latest is under
 # DISPATCH_STARVED_MIN old, and some row is unowned with no move on both: those rows, then the KPI line. Else nothing.
 # The Board contract's KPI must read 0 (QUEUE.md). A row with a move is route's, and stuck_rows trips on one route had
 # room to move and did not; a row no move takes and still unowned a pass later is the miss nothing else names (plan
@@ -235,7 +238,7 @@ unowned_streak() {
   # bounded: an epoch
   tail -n 2 "$UNOWNED_LOG" | jq -rs --argjson cut "$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 ))" "$UNOWNED_BOTH_JQ"'
     | "rows unowned with no move on two passes in a row: \($both | .[:20] | join(", "))\(if ($both | length) > 20 then ", ..." else "" end)",
-      "board_unowned_rows read \(.[0].board_unowned_rows) then \(.[1].board_unowned_rows), above its kpi-thresholds bar board_unowned_rows_max, with rows no route moves unowned on both passes (fleet-dispatch row-state --dry-run says why)"' 2>/dev/null
+      "board_unowned_rows read \(.[0].board_unowned_rows) then \(.[1].board_unowned_rows), above 0, with rows no route moves unowned on both passes (fleet-dispatch row-state --dry-run says why)"' 2>/dev/null
   return 0
 }
 
@@ -243,10 +246,9 @@ unowned_streak() {
 # ($ROW_STATE, row_state_write) reads as unowned and that nothing will move: a row behind a gate `agent-queue gate`
 # calls dead (load_gates: an #ask/ cancelled, gone or answered with another option, an #after/ whose why names the gate
 # it should be), which nothing promotes, and a row carrying a move (an #after/ on a row dropped or never filed is
-# route's ungate) that was unowned in the record before ($ROW_STATE_PREV) too, when route had room to take that move
-# (no promote hold, and for any move but a link, which is never capped, no more capped moves than DISPATCH_EXIT_MAX),
-# so it tried and did not move it. A settle row is no trip: reap's sweeps hold a row for DISPATCH_REAP_GRACE, or until
-# its orphan timer, on purpose, and that timer bounds it (ar-8999). A backlog route drains over several passes is not a trip, nor is a row no route moves (no worker, a project dispatch does not list): that is the row-state report's. Nothing with no
+# route's ungate) that was unowned in the record before ($ROW_STATE_PREV) too, when no promote hold kept
+# route from it, so it tried and did not move it. A settle row is no trip: reap's sweeps hold a row for DISPATCH_REAP_GRACE, or until
+# its orphan timer, on purpose, and that timer bounds it (ar-8999). Nor is a row no route moves a trip (no worker, a project dispatch does not list): that is the row-state report's. Nothing with no
 # record younger than DISPATCH_STARVED_MIN, and no record before unless it is younger than twice that: a host that
 # retakes the fleet lease keeps its last tenure's record until its first pass, and on 2026-12-11 razer's three-day-old
 # one named four rows dropped or re-asked since (ar-5747); a dispatch that stopped is stopped_line's. On 2026-11-07 trader's Kalshi phases sat behind cancelled ask ybXZIM and nothing named them; reap now settles
@@ -255,13 +257,10 @@ stuck_rows() {
   local room=1
   kept_read "$ROW_STATE" "$DISPATCH_STARVED_MIN" '.rows | length' >/dev/null || return 0
   ! stage_held promote >/dev/null || room=''   # route_rows does not run while promote is held (exits_pass)
-  # bounded: a number or flag with a null or zero default
-  jq -r --slurpfile prev <(kept_read "$ROW_STATE_PREV" "$(( DISPATCH_STARVED_MIN * 2 ))" || echo '{}') --arg room "$room" --argjson max "${DISPATCH_EXIT_MAX:-0}" '
-    ($prev[0].rows // [] | map(select((.live | not) and .move != null))) as $pm
-    | ($room != "" and ($max == 0 or ($pm | map(select(.move | IN("link", "settle") | not)) | length) <= $max)) as $tried
-    | ($pm | map({key: "\(.project)\t\(.key)", value: true}) | from_entries) as $was
+  jq -r --slurpfile prev <(kept_read "$ROW_STATE_PREV" "$(( DISPATCH_STARVED_MIN * 2 ))" || echo '{}') --arg room "$room" '
+    ($prev[0].rows // [] | map(select((.live | not) and .move != null) | {key: "\(.project)\t\(.key)", value: true}) | from_entries) as $was
     | .rows[]? | select((.live | not) and ((.why | contains(" never clears: "))
-        or (.move != null and .move != "settle" and ($tried or (.move == "link" and $room != "")) and $was["\(.project)\t\(.key)"])))
+        or (.move != null and .move != "settle" and $room != "" and $was["\(.project)\t\(.key)"])))
     | "\(.key) (\(.project), \(.state)): \(.why)"' "$ROW_STATE" 2>/dev/null
   return 0
 }
@@ -301,544 +300,58 @@ stalled_full() {
 
 # fill_held_streak <cut epoch> -> one line when every real pass since before <cut> held its fill on a board behind
 # origin (FILL_HELD_REC, fill_held_record: the run's first held pass before <cut>, its last at or after it), and the
-# board has rows a pass would pick (picks); else nothing. A run start does not clear it:
+# board has rows a pass would pick (picks); else nothing, status 1 when those rows could not be read. A run start does not clear it:
 # the queue's own items still start while no row reaches it (the 2026-12-08 drain).
 fill_held_streak() {
   local n first last rows
   read -r n first last 2>/dev/null <"$FILL_HELD_REC" || return 0
   [[ "${n:-}" =~ ^[1-9][0-9]*$ && "${first:-}" =~ ^[0-9]+$ && "${last:-}" =~ ^[0-9]+$ ]] || return 0
   [ "$first" -lt "$1" ] && [ "$last" -ge "$1" ] || return 0
-  rows=$(picks "$(all_open)" 999 | grep -c . || true)
-  [ "$rows" -gt 0 ] || return 0
-  echo "the fill held on $n passes in a row since $(date -d "@$first" +%H:%M): this store could not be brought up to origin, so $rows board row(s) a pass would pick wait unpromoted (the fill held lines: agentctl logs fleet-dispatch; the sync's: $(store_root)/.sync/sync.log)"
+  rows=$(all_open) && rows=$(picks "$rows" 999) || return 1
+  [ -n "$rows" ] || return 0
+  echo "the fill held on $n passes in a row since $(date -d "@$first" +%H:%M): this store could not be brought up to origin, so $(wc -l <<<"$rows") board row(s) a pass would pick wait unpromoted (the fill held lines: agentctl logs fleet-dispatch; the sync's: $(store_root)/.sync/sync.log)"
 }
 
 # board_starved <cut epoch> -> a line naming the unjudged rows when the board has some and no verdict
-# was written since <cut>, the human here or away (a pass judges either way); else nothing. An `error`
+# was written since <cut>, the human here or away (a pass judges either way); else nothing, status 1 when the rows could not be read. An `error`
 # verdict counts as written, and so does a budget stop's touch: a pass whose judge fails or stops
 # already publishes FAILED or BLOCKED (settle), which fleet-liveness reads.
 board_starved() {
-  local judged n
+  local judged rows
   judged=$(stat -c %Y "$VERDICTS" 2>/dev/null || echo 0)
   [ "$judged" -lt "$1" ] || return 0
-  n=$(unjudged_rows | grep -c . || true)
-  [ "$n" -gt 0 ] || return 0
+  rows=$(unjudged_rows) || return 1
+  [ -n "$rows" ] || return 0
   if [ "$judged" = 0 ]; then judged=never; else judged=$(date -d "@$judged" -Iminutes); fi
-  echo "$n board rows unjudged, none judged since $judged"
+  echo "$(wc -l <<<"$rows") board rows unjudged, none judged since $judged"
 }
 
-# sprint-stalled -- rc 1 naming each agent-lane row of an open sprint (SPRINT_ROW) left DISPATCH_STARVED_MIN
-# minutes or longer unstarted (so no session holds it), with no active queue item on it and nothing it waits on:
-# no gate pending or dead (a dead one is queue-starved's, stuck_rows) and nothing that turns it off (the walk's `off`). A verdict
-# holding the row, or no worker taking it, is the stall itself, so rows are read as suggest reads them, verdicts
-# ignored, and each line names the row's last verdict. First sightings live in $DIR/sprint-stalled.tsv, as
-# unstart_orphans keeps its own; a row that stops being one counts again from its next sighting. A promote or
-# dispatch hold (agent-hold) is deliberate: nothing trips and the sightings restart. A failed read is rc 2 `unreadable:`
-# (Sentinel's UNKNOWN). Event-free by necessity: an unowned row has no event, so the watch sprint-stalled
-# samples it. Why: on 2026-11-21 v0.5.5 held 25 open rows, none queued, and nothing paged (ar-4333).
-cmd_sprint_stalled() {
-  local seen_f="$DIR/sprint-stalled.tsv" verdicts="$VERDICTS" cands linked board now first key project seen='' out='' keys='[]' last stopped n=0 pw
-  mkdir -p "$DIR"
-  if stage_held promote >/dev/null || stage_held dispatch >/dev/null; then
-    rm -f "$seen_f"
-    echo "promote or dispatch is held (agent-hold), so no sprint row is stalled"; return 0
-  fi
-  stall_reads linked board || return 2
-  # cmd_candidates reads an empty board or worker table as no rows, which would wipe the sightings.
-  jq -e 'has("sprints")' >/dev/null <<<"$board" || { echo "unreadable: notes board --json failed or has no sprints"; return 2; }
-  # The walk reads every row, so with no open sprint row nobody has started it is skipped: no row holds a sprint then.
-  load_sprints "$board"; cands=''
-  [ "${#SPRINT_PROJECT[@]}" = 0 ] || cands=$(VERDICTS=/dev/null SUGGEST=1 cmd_candidates | jq -c 'select(.sprint == 0 and .owner == "agent"
-    and (.gate_wait // "") == "" and (.off // "") == "")') || { echo "unreadable: the candidates walk failed"; return 2; }
-  now=$(date +%s)
-  while IFS=$'\t' read -r project key; do
-    [ -n "$key" ] || continue
-    grep -qxF "$project"$'\t'"$key" <<<"$linked" && continue
-    first=$(K="$project"$'\t'"$key" awk -F'\t' '$1"\t"$2 == ENVIRON["K"] { print $3; exit }' "$seen_f" 2>/dev/null)
-    first=${first:-$now}
-    seen+="$project"$'\t'"$key"$'\t'"$first"$'\n'
-    [ $(( now - first )) -ge $(( DISPATCH_STARVED_MIN * 60 )) ] || continue
-    keys=$(jq -c --arg k "$project"$'\t'"$key" '. + [$k]' <<<"$keys")
-  done < <(jq -r '"\(.project)\t\(.key)"' <<<"$cands")
-  printf '%s' "$seen" > "$seen_f.new" && mv "$seen_f.new" "$seen_f"
-  [ "$keys" != '[]' ] || { echo "no open sprint row has gone ${DISPATCH_STARVED_MIN} min with no queue item, session or gate ($(grep -c . <<<"$seen" || true) unowned for less)"; return 0; }
-  # The last verdict of each stalled row: one read of the cache, the one judged_keys reads.
-  last=$(jq -rn --slurpfile k <(printf '%s\n' "$keys") 'reduce (inputs | select(.owner == "agent")) as $v ({};
-      "\($v.project)\t\($v.key)" as $x | if ($k[0] | index($x)) != null then .[$x] = "\($v.verdict)\(if ($v.reason // "") != "" then ": \($v.reason)" else "" end)" else . end)
-    | to_entries[] | "\(.key)\t\(.value)"' "$verdicts" 2>/dev/null)
-  pw=$(plan_wait)
-  echo "open sprint rows with no queue item, no session and nothing they wait on for ${DISPATCH_STARVED_MIN}+ min:"
-  while IFS=$'\t' read -r project key first; do
-    jq -e --arg k "$project"$'\t'"$key" 'index($k) != null' <<<"$keys" >/dev/null || continue
-    n=$(( n + 1 )) out+="${out:+, }$key"
-    jq -r --arg pw "$pw" --arg min "$(( (now - first) / 60 ))" --arg v "$(K="$project"$'\t'"$key" awk -F'\t' '$1"\t"$2 == ENVIRON["K"] { print substr($0, length($1) + length($2) + 3); exit }' <<<"$last")" \
-      --arg p "$project" --arg k "$key" 'select(.project == $p and .key == $k)
-      | "  \(.key) (\(.project)\(if (.uncommitted // 0) == 1 then ", uncommitted" else "" end), \($min) min)"
-        + (if (.nobody // "") != "" then "; no worker takes it: \(.nobody)" else "" end)
-        + (if .plan == true then "; \($pw)" else "" end)
-        + (if $v != "" then "; last verdict \($v)" else "; never judged" end)' <<<"$cands"
-  done <<<"$seen"
-  stopped=$(stopped_line)
-  [ -z "$stopped" ] || echo "$stopped"
-  echo "$n open sprint row(s) stalled: $out (fleet-dispatch suggest says why each waits)"
-  return 1
-}
+# sprint-stalled and requested-stalled -- rc 1 naming each open sprint row, or each old #requested row, that nothing
+# holds and no queue item has started (stalled.rs, `store sprint-stalled`, `store requested-stalled`; the Sentinel watches
+# of the same names sample them). stalled_read <op> [args] sends the walk's env and stdin, the pass's gates and idle pools.
+stalled_read() { load_gates; (walk_env; walk_frame '' | dispatch_store "$@"); }
+cmd_sprint_stalled() { stalled_read sprint-stalled; }
+cmd_requested_stalled() { stalled_read requested-stalled --ingest "$NOTES_INGEST"; }
 
-# plan_wait -> why a #plan row waits, for the stalled probes: inbox-plan splits it, and when that runner is
-# off or its override is malformed (`agentctl enabled` rc 1) the line adds agentctl's own words for it, since
-# nothing splits the row until it is fixed (ar-6987: three bnb-studios rows read "waits on inbox-plan" while
-# the human had it off since 2026-11-29). Any other failure (no agentctl) keeps the plain line.
-plan_wait() {
-  local s='#plan, waits on inbox-plan' why rc=0
-  why=$(agentctl enabled inbox-plan 2>&1 >/dev/null) || rc=$?
-  [ "$rc" != 1 ] || s+=", but ${why//;/,}"
-  printf '%s' "$s"
-}
-
-# stall_reads <linked var> <board var> [story var] [items var] -- loads the gates, then sets the caller's named locals: <linked var> to one
-# "<project>\t<key>" line per row a live queue item names in row: or takes:, <board var> to notes board --json,
-# [story var] to the slug of each live item with no row, one a line (a story row names it, ROW_STATE_JQ), and [items var]
-# to the `agent-queue list --json` lines those came from (owned_started reads them); the reads every
-# probe of open rows starts from. rc 2 with an `unreadable:` line when one fails, or when no worker is configured (every row would read as no worker's).
-stall_reads() {
-  local -n sr_linked=$1 sr_board=$2
+# row_state_read <op> [words] -- stalled_read with what the row-state ops read besides (rowstate.rs, their one home: the
+# Board contract, its records and the exits). The gates load in this shell first, so a pass reads them once.
+row_state_read() {
   load_gates
-  [ -z "${GATES_FAILED:-}" ] || { echo "unreadable: $GATES_FAILED"; return 2; }
-  sr_linked=$(agent-queue list --json 2>/dev/null) || { echo "unreadable: agent-queue list --json failed"; return 2; }
-  if [ -n "${3:-}" ]; then
-    local -n sr_story=$3
-    sr_story=$(jq -r 'select(.state != "done" and ((.row // "") == "")) | .slug' <<<"$sr_linked")
-  fi
-  if [ -n "${4:-}" ]; then
-    local -n sr_items=$4
-    sr_items=$sr_linked
-  fi
-  sr_linked=$(jq -r 'select(.state != "done") | ([(.row // "") | select(. != "")] + [(.takes // "") | split(" ")[] | select(. != "")]) | .[] | sub(":"; "\t")' <<<"$sr_linked")
-  sr_board=$(notes board --json 2>/dev/null) && jq -e 'has("rows")' >/dev/null <<<"$sr_board" || { echo "unreadable: notes board --json failed or has no rows"; return 2; }
-  [ -n "$(workers)" ] || { echo "unreadable: no workers in $DISPATCH_WORKERS"; return 2; }
+  (export DISPATCH_PLAN_RULES DISPATCH_HUMAN_RULES DISPATCH_GATES DISPATCH_UNOWNED_KEEP \
+    BOARD_GATED_RE TRIAGE_ROUTES ROW_STATE ROW_STATE_PREV ROW_STATE_FAIL UNOWNED_LOG
+  stalled_read "$@")
 }
 
-# requested-stalled -- rc 1 naming each open #requested agent row the human asked for (asker_map: an agent's
-# own #requested is not a want) that has sat 72 hours or longer since its board date with no active
-# queue item. A row dispatch holds on purpose is not a stall: a dispatch hold (agent-hold), an open gate or
-# child (gate_wait, gated, off), nor is a row of a project the human turned off (off_project, ar-7109). Everything else is: a verdict that never became a start, a project or tier
-# no worker takes (`nobody`), a row dispatch does not list. Each line names the reason and the row's last
-# verdict, so the row is started or reported, never silent (ar-6888). A row candidates does not list has its gates read
-# from its board tags as candidates reads them, and its project's reason (unlisted_projects): al-12 and
-# mkt-42 tripped on asks still pending, and five rows read only "dispatch does not list it" (ar-9843). The age is the row's own
-# date, so nothing is stored between runs. A failed read is rc 2 `unreadable:` (Sentinel's UNKNOWN). Event-free
-# by necessity: an unowned row has no event, so the watch requested-stalled samples it.
-cmd_requested_stalled() {
-  local linked board facts stalled now n out='' max_h=72 project key h listed tags why w p r   # max_h: hours a human-asked row may sit unstarted before it is reported (priority.md: urgent means this week)
-  local -a rows=()
-  local -A unl=()
-  if stage_held promote >/dev/null || stage_held dispatch >/dev/null; then
-    echo "promote or dispatch is held (agent-hold), so no requested row is stalled"; return 0
-  fi
-  stall_reads linked board || return 2
-  asker_map
-  now=$(date +%s)
-  # Only the profiles the candidates walk (DISPATCH_PROFILES); a malformed date is skipped, not fatal to the read.
-  # bounded: one entry per asking role; a number, flag or timestamp
-  stalled=$(jq -c --argjson askers "$ASKER_MAP" --argjson now "$now" --argjson max "$max_h" --arg profs " $DISPATCH_PROFILES " '
-      .rows[] | select((.profile as $pf | $profs | contains(" \($pf) ")) and .owner == "agent" and .state == "open" and (.requested == true or ((.tags // []) | index("requested")) != null)
-        and (($askers[.id // ""] // "") != "agent") and ((.since // "") | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")))
-      | {project, key: .id, since, tags: ((.tags_cased // .tags // []) | join(" ")), h: (($now - (.since + "T00:00:00Z" | try fromdate catch $now)) / 3600 | floor)} | select(.h >= $max)' <<<"$board") || { echo "unreadable: the board feed could not be read for requested rows"; return 2; }
-  [ -n "$stalled" ] || { echo "no open requested row has sat ${max_h}h unstarted"; return 0; }
-  # The candidate and verdict maps are too big for an argument (the verdict cache is tens of thousands of lines), so they go in files.
-  facts=$(scratch_mktemp -d) || { echo "unreadable: no scratch dir"; return 2; }
-  scratch_run "$facts" requested_stalled_rows
-}
+# row-state --dry-run [--json] -- each open agent row with its Board contract state and the owner that moves it. rc 1
+# above 0, 2 with an `unreadable:` line when a read fails.
+cmd_row_state() { row_state_read row-state -- "$@"; }
 
-# requested_stalled_rows -- cmd_requested_stalled's read past its scratch dir $facts, in cmd_requested_stalled's locals.
-requested_stalled_rows() {
-  SUGGEST=1 VERDICTS=/dev/null cmd_candidates > "$facts/cands.jsonl" || { echo "unreadable: fleet-dispatch candidates failed"; return 2; }
-  jq -sc 'map({key: "\(.project)\t\(.key)", value: {gate_wait, off, gated, gates, nobody, plan}}) | from_entries' "$facts/cands.jsonl" > "$facts/cands.json" ||
-    { echo "unreadable: fleet-dispatch candidates did not parse"; return 2; }
-  jq -c 'select(.owner == "agent") | {key: "\(.project)\t\(.key)", value: "\(.verdict)\(if (.reason // "") != "" then ": \(.reason)" else "" end)"}' \
-    "$VERDICTS" 2>/dev/null | jq -sc 'from_entries' > "$facts/last.json" || echo '{}' > "$facts/last.json"
-  readarray -t rows < <(jq -r --arg pw "$(plan_wait)" --slurpfile c "$facts/cands.json" --slurpfile l "$facts/last.json" '
-      "\(.project)\t\(.key)" as $k | ($c[0][$k] // null) as $r
-      | select($r == null or ((($r.gate_wait // "") == "") and ($r.off // "") == "" and (($r.gated // false) != true or (($r.gates // "") | test("hold/") | not))))
-      # A unit separator, not a tab: a tab is IFS whitespace, and read folds an empty field into the next.
-      | "\(.project)\u001f\(.key)\u001f\(.h)\u001f\(if $r == null then 0 else 1 end)\u001f\(.tags)\u001f"
-        + (if $r == null then "" elif ($r.nobody // "") != "" then "no worker takes it: \($r.nobody)"
-           elif $r.plan == true then $pw
-           else "listed and runnable, no pass started it" end)
-        + (if $l[0][$k] != null then "; last verdict \($l[0][$k])" else "; never judged" end)' <<<"$stalled")
-  r=$(unlisted_reasons "${rows[@]}") || { echo "unreadable: notes projects failed, so which projects dispatch lists is unknown"; return 2; }
-  while IFS=$'\t' read -r p why; do [ -z "$p" ] || unl[$p]=$why; done <<<"$r"
-  for r in "${rows[@]}"; do
-    IFS=$'\x1f' read -r project key h listed tags why <<<"$r"
-    grep -qxF "$project"$'\t'"$key" <<<"$linked" && continue
-    [ -z "$(off_project "$project")" ] || continue
-    if [ "$listed" = 0 ]; then w=$(unlisted_row_why "$tags" "$key" "$project" "${unl[$project]:-}") || continue; why=$w$why; fi
-    n=$(( ${n:-0} + 1 )) out+="${out:+, }$key"
-    echo "  $key ($project, ${h}h): $why"
-  done
-  [ "${n:-0}" -gt 0 ] || { echo "every requested row past ${max_h}h is started, queued, held on purpose or on an off project"; return 0; }
-  echo "$n requested row(s) unstarted past ${max_h}h: $out (fleet-dispatch suggest says why each waits)"
-  return 1
-}
+# row_state_write [--no-record] -- the pass's row-state record in $ROW_STATE, the skipped events of its changes and,
+# without --no-record, its KPI line. rc 1 when it is unreadable or not written, said and counted in $ROW_STATE_FAIL.
+row_state_write() { row_state_read row-state-write -- "$@"; }
 
-# unlisted_reasons <row lines> -> "<project>\t<why dispatch does not list it>" for each project with a row candidates
-# left out (field 4 is 0), read once for them all; nothing when there is none.
-unlisted_reasons() {
-  local r p listed; local -a ps=()
-  for r in "$@"; do IFS=$'\x1f' read -r p _ _ listed _ <<<"$r"; [ "$listed" = 1 ] || ps+=("$p"); done
-  [ "${#ps[@]}" -gt 0 ] || return 0
-  readarray -t ps < <(printf '%s\n' "${ps[@]}" | sort -u)
-  unlisted_projects "${ps[@]}"
-}
-
-# unlisted_row_why <tags> <key> <project> <its unlisted reason> -> why dispatch does not list the row, or rc 1 when a gate
-# holds it on purpose: its gates as candidates reads them (the row's tags that are gates), one not clear or a #hold/.
-unlisted_row_why() {
-  local g gates='' gw=''
-  for g in $1; do [ -z "${GATE_ST[$g]+x}" ] || gates+="${gates:+ }$g"; done
-  [ -z "$gates" ] || gw=$(gate_wait "$gates" "$2")
-  [ -z "$gw" ] && [[ " $gates" != *" hold/"* ]] || return 1
-  if [ -n "$4" ]; then echo "dispatch does not list project $3: $4"; else echo "dispatch does not list it, though it lists its project"; fi
-}
-
-# ROW_STATE_JQ: the Board contract (QUEUE.md "Board contract"; plan mighty-dawn P1, ar-7751) over `notes board --json`,
-# run after $ROW_JQ, with $linked, $asks, $story, $c, $jv, $g and $offp from row_state_facts, $unl (unlisted_projects) and $sheets
-# (the decision sheets the human answered among those rows' #ask/<id> gates), $profs the profiles read,
-# $pw plan_wait's words, $prules and $hrules (DISPATCH_PLAN_RULES, DISPATCH_HUMAN_RULES) and $capkeys (the capabilities.md
-# keys, capability_keys). `row_state` gives one open
-# agent row its state, the owner that moves it, whether that owner is live, and why: the first fit of started (a started row
-# no live item names takes move settle: its item ended during the pass, and route runs reap's settle on it, ar-8999; one
-# row_owned counts owned, $owned from owned_started, reads its owner instead, since the orphan pass never settles it, and
-# one only gated phase rows own carries `after_any` on them, so chain reads it unowned with no move, the streak's, once
-# no one of them is live (an id outside these rows counts as live, as row_owned would): ar-9104), parent,
-# project off, a row its project's sheet line decides (on_line: an off project's, or one of a project dispatch does not list), waits with move ungate (an #after/ on a row dropped or never filed, as
-# agent-queue gate reads it, with no fix its why names: route takes the gate off and the judge reads the row again;
-# plan mighty-dawn P13, ar-7842; or a dead #outbox/, whose why says to take it off, route gating it on any open row filed
-# #from/ that item instead, as agent-queue outbox-filed would: ar-8441; or a #pr/ on a PR closed unmerged, which agent-queue
-# gate reads dead, route taking it off with nothing to follow: ar-8175 waited on .dotfiles#4872 for good, ar-8776), human (a row that needs shaping and already waits on an #ask/, since its answer decides the row), waits
-# (an #after/ on a row that can still clear, ahead of shaping: bk-315 read shaping while promote waited on bk-308),
-# human-merge (a gated one reads its gate), the judge's skip where it names the sheet or a gate, a kind off, shaping, waits (a gate or a scope
-# hold), human (a failed-run hold), the judge's other skips, waits on the row ahead (`ahead`: another row of its free
-# area ranks first in the day_picks ranking, ar-8230; ar-10337 builds it over day_picks so tier-3 rows rank too)
-# and ready. A row no worker or judge reads (a DISPATCH_T3_SKIP
-# word, a kind off, no worker takes it) goes to the human by to_sheet; a row no state fits has state and owner none,
-# and a tier-3 row (t3_rows) is dispatch's, never "no worker". The judge's skip is a raw fact here: its latest
-# in-force verdict, mapped by its rule (skip_move), and nothing reads an exit stamp. A row route_rows moves carries
-# `move` (shape, sheet, project, gate, ungate, link or settle) and reads not live until it has moved. An open row that is an
-# open item's unlinked story row (its last `item: <slug>` line, $story), and that no live item names, is linked to it
-# in place in any state, since until then that line is the only link and a rebrief or a drop loses it (ar-7563,
-# ar-6518). It keeps its state and why and only carries the move, so a link that fails never takes a live row off
-# dispatch or hides why a dead one is held; a shape or sheet row reads story instead, so it is neither shaped nor
-# sheeted, and a gate, ungate or project move runs first, the link following on a later pass. A doing row keeps its
-# state (route moves open rows only). A row
-# fleet-triage triage filed by key, and check(epics), is its own writer's (bench_keyed, ar-6265): no move. A
-# gate that never clears, or a human row no ask puts to the human, is not live, but #ask/<sheet>/left (the human's
-# leave on a decision sheet, plan naur P4) is the human's and live; an #rbw/ gate is asked when an open
-# ask names its entry as a whole word (an open sheet does: its line names it) or the human answered an ask on the row
-# (its #ask/<id> cleared, as a sheet's start leaves it, or #ask/<id>/left), and a movable row whose only fault is an
-# unasked #rbw/ gate joins the decision sheet (rule rbw, mighty-dawn P12), its line naming the secret. Shaping by size or brief skips an epic, and a shaping row behind a gate of its own reads that gate, since promote refuses it until the gate clears. `chain` is the least fixpoint over
-# #after/ links between agent rows: a row waiting on one whose owner is not live is not live either, a cycle
-# included. The output is {board_unowned_rows, counts, rows}: the rows with no live owner, the count per state and
-# owner, and every row, those with no live owner first.
-ROW_STATE_JQ='
-($linked | split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries) as $l
-| ($owned | split("\n") | map(select(. != "") | split("\t") | {key: "\(.[0])\t\(.[1])", value: {by: .[2], after: (.[3] // "" | split(" ") | map(select(. != "")))}}) | from_entries) as $ow
-| ($story | split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries) as $sl
-| ($sheets | split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries) as $sh
-| ($asks | [scan("[A-Za-z0-9_.-]+") | sub("[.]+$"; "") | {key: ., value: true}] | from_entries) as $aw | $c[0] as $c | $jv[0] as $jv | $g[0] as $g | $offp[0] as $offp | $unl[0] as $unl
-| ($prules | split(" ") | map(select(. != ""))) as $plan_rules | ($hrules | split(" ") | map(select(. != ""))) as $human_rules
-| ($capkeys | split("\n") | map(select(. != ""))) as $keys
-| ([.rows[]? | .id // empty | {key: ., value: true}] | from_entries) as $ids
-| .open_of as $oo
-| def st($s; $o; $live; $why): {state: $s, owner: $o, live: $live, why: $why};
-def human($live; $why): st("human"; "the human, by one ask"; $live; $why);
-# sheet: the recommendation on its line is the human sheet only for an act the human must do: a capabilities.md key, or
-# rule rbw, a secret only the human adds. Any other row (a kind off, a human-merge row) recommends leave: ar-5891 (kind
-# design off) and hc-1028 (auth, human-merge) reached the human sheet with no key (ar-7830).
-def sheet($why; $rule; $cap):
-  st("human"; "the decision sheet, by route"; false; $why)
-  + {move: "sheet", rule: $rule, cap: $cap,
-     rec: (if $cap != "" then "sheet, capability: \($cap)" elif $rule == "rbw" then "sheet" else "leave" end)};
-def shape($why): st("shaping"; "a shaping item, by route"; false; $why) + {move: "shape"};
-# waits_gate($own; $texts): the gate a waits skip names: pr/<owner>/<repo>/<N> for the first <owner>/<repo>#<N>, else
-# after/<id> for the first row id not $own, searching each text in turn with its #of/ and #after/ links cut; null with none.
-def waits_gate($own; $texts):
-  first($texts[] | gsub("(^|\\s)#(of|after)/\\S*"; "") as $t
-    | ([$t | match("\\b[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+\\b"; "g").string] | first) as $pr
-    | if $pr != null then "pr/\($pr | split("#")[0])/\($pr | split("#")[1])"
-      else first($t | match("\\b[a-z]{2,4}-[0-9]+\\b"; "g").string | select(. != $own) | "after/\(.)") end) // null;
-# skip_move($s): the state the judge skip $s gives this row, by its rule (policy.md "Always skip"): waits on the gate it
-# names when the judge read the rest as one it would start (S or M, clear, agent-only, one area) and an #after/ names a
-# row on the board, else shaping; a plan rule is shaping; a human rule is the sheet when its capability is a
-# capabilities.md key ($keys) or when the rule is compliance with an empty capability on a row the judge did not
-# read as agent-only ($s.ao; the cache blanks cap on an agent-only verdict); a non-key (a decision class)
-# is a choice, an ask and never a sheet row: shaping with rec ask, whose brief posts it (shape_brief; 30 lines asked
-# the sheet for `external`, show-me-all-347 P4); any other empty capability is shaping.
-# Any other rule is skipped, which no route moves.
-def skip_move($s):
-  (.raw // .text // "" | sub("^- \\[.\\] "; "") | sub("<!--.*$"; "")) as $body
-  | if $s.rule == "waits" then
-      waits_gate(.id; [$s.reason // "", $body]) as $gate
-      | if $gate != null and $s.fits and (($gate | startswith("after/") | not) or $ids[$gate[6:]] == true) then
-          st("waits"; "the clearer of its gate, by route"; false; "\($s.why), to be gated #\($gate)") + {move: "gate", gate: $gate}
-        else shape("\($s.why), and it names no gate it can wait on") end
-    elif ($plan_rules | index($s.rule)) != null then shape($s.why)
-    elif ($human_rules | index($s.rule)) != null then
-      (if any($keys[]; . == $s.cap) then sheet("\($s.why) (\($s.cap))"; $s.rule; $s.cap)
-       elif $s.cap != "" then shape("\($s.why), and its human step is a \($s.cap) decision, which is an ask, not a sheet line") + {rec: "ask", cap: $s.cap}
-       elif $s.rule == "compliance" and ($s.ao // false | not) then sheet($s.why; $s.rule; "")
-       else shape("\($s.why), and it names no person") end)
-    else st("skipped"; "none"; false; "\($s.why): a rule no route maps") end
-  | . + {judge_rule: $s.rule, judge_call: $s.judge_call};
-def row_state:
-  . as $row | .id as $id | "\(.project)\t\(.id)" as $k | ($c[$k] // null) as $r | ($r.off // "") as $off
-  | [(.tags_cased // .tags // [])[] | . as $t | ($g["\($t)@\($id)"] // $g[$t]) | select(. != null and .st != "clear") | . + {t: $t}] as $open
-  | (first($jv[$k] // empty | select($r != null and (.line == "*" or .line == $r.line) and (.dsig == "*" or .dsig == $r.dsig))) // null) as $v
-  # A gated row is committed work, so its skip is dropped, save a compliance skip, of any text since, no sign-off lifts (compliance_held, ar-10537).
-  | ($jv[$k] // null) as $jk
-  | (if ($r.gated // false) != true then (if $v.skip == true then $v else null end)
-     elif $jk.skip == true and $jk.rule == "compliance" and $r.signed != true then $jk
-     else null end) as $skip
-  | ((.type // "") != "epic" and (bench_keyed | not) and "\(.type)(\(.area))" != "check(epics)") as $movable
-  | (if $skip != null and $movable then skip_move($skip) else null end) as $sm
-  | [if $r.plan == true or any((.tags_cased // .tags // [])[]; . == "plan") then "#plan" else empty end,
-     if (.type // "") != "epic" and ((.size // "" | ascii_downcase) | IN("l", "xl")) then "size \(.size | ascii_upcase)" else empty end,
-     if (.type // "") != "epic" and .unbriefed == true then "no brief" else empty end] as $shape
-  | any((.tags_cased // .tags // [])[]; . as $t | test("^ask/[^/]+(/left)?$")
-      and (endswith("/left") or ((($g["\($t)@\($id)"] // $g[$t]) // {}).st == "clear"))) as $asked
-  | [$open[] | select((.t | startswith("rbw/")) and .st != "dead" and ($asked | not) and ($aw[.t | split("/") | last] | not)) | .t] as $unasked
-  | [$open[] | if (.t | test("^ask/[^/]+/left$")) then empty
-      elif .st == "dead" then "#\(.t) never clears: \(.why)"
-      elif (.t | startswith("hold/row-")) then "#\(.t) holds this one row, and no ask puts it to the human"
-      elif IN(.t; $unasked[]) then "#\(.t) has no open ask for the human to add it"
-      else empty end] as $bad
-  | [$open[] | select(.st == "dead" and (((.t | startswith("after/")) and (.why | test(": that row was dropped, |: no board row has that id$")))
-      or (.t | startswith("outbox/")) or ((.t | startswith("pr/")) and (.why | test(" closed unmerged, "))))) | .t] as $ungate
-  | def gated_state:
-      (if ($unasked | length) > 0 and ($bad | length) == ($unasked | length) and $movable then
-        sheet("no ask puts its secret to the human: \($unasked | map(sub("^rbw/+"; "")) | join(", ")) not in rbw yet"
-          + ([if ($shape | length) > 0 then "it also needs shaping (\($shape | join(", ")))" else empty end,
-              if ($off | startswith("kind ")) then $off else empty end] | map("; " + .) | join("")); "rbw"; "")
-      else
-        (if any($open[]; .t | test("^(ask|rbw|hold/(row|human)-)")) then human(true; "") else st("waits"; "the clearer of its gate"; true; "") end)
-        + (if ($bad | length) > 0 then {live: false, why: ($bad | join("; "))} else {why: ([$open[] | "#\(.t)"] | join(", "))} end)
-      end)
-      + {after: [$open[] | .t | select(startswith("after/")) | .[6:]]};
-  # on_line($s; $why; $then): a row the one line of its project on the decision sheet decides (move project): a project
-  # dispatch lists none or only part of (unlisted_projects, state human) or one on DISPATCH_OFF_PROJECTS (project off). The line asks the human to start the project or send its
-  # rows to its Inbox, recommending leave for a row with a brief and inbox otherwise (rec; never start, which only the
-  # human can carry out), so recs settles it. Gated on that line, or any other gate, it reads that gate; a leave
-  # (#ask/<sheet>/left) or a start (#ask/<sheet>, cleared, on a sheet the human answered: $sh) is the answer of the human
-  # and live, and $then says what follows a start. Any other cleared #ask/<id> is no start: the row goes on the line.
-  def on_line($s; $why; $then):
-    [(.tags_cased // .tags // [])[] | select(test("^ask/[^/]+(/left)?$"))] as $said
-    | if any($said[]; endswith("/left")) then st($s; "the human, by one ask"; true; "\($why); the human left its rows on the agent board")
-      elif ($open | length) > 0 then gated_state
-      elif any($said[]; $sh[.[4:]]) then st($s; "the human, by one ask"; true; "\($why); the human answered start, so \($then)")
-      else st($s; "its project line on the decision sheet, by route"; false; $why)
-        + {move: "project", rec: (if .unbriefed == true then "inbox" else "leave" end)} end;
-  # to_sheet($why; $rule): a row of a listed project no worker or judge reads (the human-merge list, a kind off, no
-  # worker takes it, ar-7864) goes to the human: its gates first, an answer the human gave on its sheet line is theirs (a
-  # start that cannot start does not sheet it again), else the decision sheet when route can move it; $why names a tag without its # (sheet_text drops #words).
-  def to_sheet($why; $rule):
-    if ($open | length) > 0 then gated_state
-    elif $asked then human(true; "\($why); the human answered its decision sheet line")
-    elif $movable then sheet($why; $rule; "")
-    else human(false; "\($why), and no ask puts it to the human") end;
-  if $l[$k] then st("started"; "its queue item"; true; "")
-    elif ($oo[$id] // 0) > 0 then st("parent"; "its child rows"; true; "\($oo[$id]) open child row(s)")
-    elif .state == "doing" and $ow[$k].by == "item" then st("started"; "the queue item that holds it or its plan"; true; "")
-    elif .state == "doing" and $ow[$k].by == "gated" then st("started"; "the gated phase row of its plan"; true; "") + {after_any: $ow[$k].after}
-    elif .state == "doing" then st("started"; "reap, by route"; false; "started with no live queue item") + {move: "settle"}
-    elif $offp[.project] != null then on_line("project off"; $offp[.project]; "dispatch takes it once the project is back on")
-    elif $r == null and $unl[.project] != null then on_line("human"; "dispatch does not list project \(.project): \($unl[.project])"; "dispatch lists it once the project starts")
-    elif $r == null then st("none"; "none"; false; "dispatch does not list it, though it lists its project")
-    elif ($ungate | length) > 0 then
-      ([$ungate[] | select(startswith("after/")) | "#\(.)"] | if length > 0 then [join(", ") + " waits on a row dropped or never filed"] else [] end)
-        + [$ungate[] | select(startswith("outbox/")) | "#\(.) waits on an outbox line no longer there (triage filed it and the rewrite missed, or it was dropped)"]
-        + [$ungate[] | select(startswith("pr/")) | "#\(.) waits on a PR closed unmerged"]
-      | join("; ") as $dead
-      | st("waits"; "the judge, by route"; false; "\($dead): route takes the gate off, and the judge reads the row again (or gates it on the open rows that took over that work)") + {move: "ungate", gate: ($ungate | join(" "))}
-    elif ($shape | length) > 0 and any($open[]; .t | startswith("ask/")) then
-      human(($bad | length) == 0; if ($bad | length) > 0 then $bad | join("; ")
-        else "needs shaping (\($shape | join(", "))), which its open ask decides: \([$open[] | "#\(.t)"] | join(", "))" end)
-      + {after: [$open[] | .t | select(startswith("after/")) | .[6:]]}
-    elif any($open[]; (.t | startswith("after/")) and .st != "dead") then gated_state
-    elif ($r.nobody // "" | startswith("tier3 skip: ")) then
-      to_sheet(($r.nobody | ltrimstr("tier3 skip: ")) as $m | "\(if ($m | startswith("#")) then "its row is tagged \($m[1:])" elif ($m | startswith("kind/")) then "its row is kind \($m[5:])" else "its text names \($m)" end), on the human-merge list (DISPATCH_T3_SKIP)"; "human-merge")
-    elif $sm != null and ($sm.move | IN("sheet", "gate")) and ($open | length) == 0 then $sm
-    elif ($off | startswith("kind ")) then to_sheet("\($off), so no worker or judge reads it on the lane"; "kind")
-    elif $shape == ["#plan"] and ($pw | contains(", but") | not) then st("shaping"; "the planner"; true; $pw)
-    elif ($shape | length) > 0 and ($open | length) > 0 then gated_state
-    elif ($shape | length) > 0 and $movable then shape(if $shape == ["#plan"] then $pw else "needs shaping (\($shape | join(", ")))" end)
-    elif ($shape | length) > 0 then st("shaping"; "the planner"; false; "needs shaping (\($shape | join(", "))), and no route moves this row")
-    elif $off != "" and ($off | startswith("held by the ") | not) then st("none"; "none"; false; $off)
-    elif ($r.nobody // "") != "" and ($r.nobody | startswith("tier3 only:") | not) then to_sheet("no worker takes it: \($r.nobody)"; "nobody")
-    elif ($open | length) > 0 then gated_state
-    elif $off != "" then st("waits"; "the clearer of its gate"; true; $off)
-    elif $v.failed == true then human(false; "\($v.why), and no ask puts it to the human")
-    elif $sm != null then $sm
-    elif $skip != null and bench_keyed then st("skipped"; "fleet-triage triage, its route"; true; $skip.why) + {judge_rule: $skip.rule, judge_call: $skip.judge_call}
-    elif $skip != null then st("skipped"; "none"; false; "\($skip.why), and no route moves an epic") + {judge_rule: $skip.rule, judge_call: $skip.judge_call}
-    elif ($r.ahead // "") != "" then
-      st("waits"; "the row ahead in its area"; true; "\($r.ahead) ranks ahead of it in area \(.project | ascii_downcase)/\($r.ahead_area), and fill starts one row an area")
-      + {ahead: $r.ahead}
-    else st("ready"; "dispatch"; true; "") end
-  | (last($row.details[]? | select(startswith("item: ")) | ltrimstr("item: ")) // "") as $item
-  | if $row.state != "open" or ($sl[$item] | not) or $l[$k] then .
-    elif .move == null then . + {move: "link", item: $item}
-    elif .move | IN("shape", "sheet") | not then .
-    else st("story"; "its queue item, by a link"; false; "the story row of open item \($item), which has no row") + {move: "link", item: $item} end
-  | {project: $row.project, key: $id, profile: ($row.profile // ""),
-     text: ($row.text // $row.raw // "" | sub("^- \\[.\\] "; "") | sub("\\s*<!--.*$"; ""))} + .;
-def chain:
-  (reduce .[] as $x ({}; .[$x.key] = $x)) as $by
-  | def deps: [.after[]? | select($by[.] != null)];
-    def anydeps: [.after_any[]? | select($by[.] != null)];
-    def held($ok): (.after_any == null) or ((anydeps | length) < (.after_any | length)) or any(anydeps[]; $ok[.] == true);
-    def grow: . as $ok | [$by[] | select(.live and ($ok[.key] | not) and all(deps[]; $ok[.] == true) and held($ok)) | .key] as $new
-      | if ($new | length) == 0 then $ok else (reduce $new[] as $n ($ok; .[$n] = true) | grow) end;
-  ({} | grow) as $ok
-  | map(if ($ok[.key] // false) or (.live | not) then . else .live = false | .why = ([deps[], anydeps[] | select($ok[.] | not) | "#after/\(.)"] | join(", ") + ", whose owner is not live") end);
-[.rows[] | select(.owner == "agent" and (.state == "open" or .state == "doing") and .id != null and (.profile as $pf | $profs | contains(" \($pf) "))) | row_state]
-| chain | map(del(.after, .after_any))
-| {board_unowned_rows: (map(select(.live | not)) | length),
-   counts: (group_by([.state, .owner]) | map({state: .[0].state, owner: .[0].owner, rows: length, unowned: (map(select(.live | not)) | length)})),
-   rows: sort_by(.live, .state, .project, .key)}'
-
-# owned_started <items> <board json> -> "<project>\t<id>\t<by>\t<gated row ids>" per started agent row that row_owned
-# (fleet src/links_rules.rs, the orphan pass's rule, ar-6517) counts owned: by `item` when an item of <items> (`agent-queue list
-# --json` lines) owns it, else `gated` with the space-separated ids of the gated phase rows (plan_gated_rows) that do.
-# A row the two rules disagreed on read settle in row-state, which unstart_orphans never acts on (ar-9104).
-owned_started() {
-  dispatch_store row-owners --items <(printf '%s\n' "$1") --gated <(plan_gated_rows "$2") --form owned-started <<<"$2"
-}
-
-# tsv_object -- `<key>\t<value>` lines on stdin -> one JSON object {key: value}
-tsv_object() { jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {key: .[0], value: .[1]}) | from_entries'; }
-
-# unowned_bar -> the kpi-thresholds bar board_unowned_rows_max (KPI_THRESHOLDS, a settings store override on top), or
-# rc 2 and an `unreadable:` line when it is missing, malformed or not a whole number.
-unowned_bar() {
-  local bar
-  bar=$(agent-core settings kpi-lines "$KPI_THRESHOLDS") || { echo "unreadable: a kpi override in the settings store is malformed"; return 2; }
-  bar=$(sed -n 's/^board_unowned_rows_max=//p' <<<"$bar")
-  [ -n "$bar" ] || { echo "unreadable: no board_unowned_rows_max in $KPI_THRESHOLDS or the settings store"; return 2; }
-  [[ "$bar" =~ ^[0-9]+$ ]] || { echo "unreadable: board_unowned_rows_max in $KPI_THRESHOLDS is not a whole number ($bar)"; return 2; }
-  echo "$bar"
-}
-
-# row-state --dry-run [--json] -- each open agent-lane row of DISPATCH_PROFILES with its Board contract state and the owner
-# that moves it (ROW_STATE_JQ), one `  <key> (<project>): <state>, owner <owner>[: <why>]` line each, `[unowned]` on a row
-# whose owner is not live (those first), then the count per state and owner and `board_unowned_rows=N`; --json prints
-# {board_unowned_rows, counts, rows} alone, which the KPI reads and dispatch and the hub will. rc 1 above the
-# kpi-thresholds bar board_unowned_rows_max, 0 at or under it, 2 with an `unreadable:` line when a read fails. A report:
-# `route` moves the rows (cmd_route), so the verb takes --dry-run alone.
-cmd_row_state() {
-  local linked board story items facts out bar a p r capkeys dry='' json=''
-  for a in "$@"; do
-    case "$a" in --dry-run) dry=1 ;; --json) json=1 ;; *) dry=''; break ;; esac
-  done
-  [ -n "$dry" ] || { echo "usage: fleet-dispatch row-state --dry-run [--json] (a report: fleet-dispatch route moves the rows)"; return 2; }
-  stall_reads linked board story items || return 2
-  jq -e 'has("open_of")' >/dev/null <<<"$board" || { echo "unreadable: notes board --json has no open_of, so no parent row is known"; return 2; }
-  bar=$(unowned_bar) || { echo "$bar"; return 2; }
-  facts=$(scratch_mktemp -d) || { echo "unreadable: no scratch dir"; return 2; }
-  scratch_run "$facts" row_state_report
-}
-
-# row_state_report -- cmd_row_state's read past its scratch dir $facts, in cmd_row_state's locals.
-row_state_report() {
-  printf '%s\n' "$linked" > "$facts/linked.txt"
-  printf '%s\n' "$story" > "$facts/story.txt"
-  owned_started "$items" "$board" > "$facts/owned.txt" || { echo "unreadable: the started rows' owners could not be read"; return 2; }
-  # Each project with an agent row, and why dispatch is off it (offp) or does not list it (unl), as {project: why}.
-  jq -r '[.rows[] | select(.owner == "agent") | .project] | unique[]' <<<"$board" > "$facts/projects.txt"
-  while read -r p; do
-    r=$(off_project "$p"); [ -z "$r" ] || printf '%s\t%s\n' "$p" "$r"
-  done < "$facts/projects.txt" | tsv_object > "$facts/offp.json"
-  # shellcheck disable=SC2046 # one project a word: a project name has no space
-  unlisted_projects $(cat "$facts/projects.txt") > "$facts/unl.tsv" ||
-    { echo "unreadable: notes projects failed, so which projects dispatch lists is unknown"; return 2; }
-  tsv_object < "$facts/unl.tsv" > "$facts/unl.json"
-  # The decision sheets the human answered among the bare #ask/<id> gates of the rows a project line decides (an unlisted,
-  # off project's; human_decision prints only the human's answer, its question first): a cleared one is the
-  # human's start (ROW_STATE_JQ on_line).
-  jq -r --slurpfile unl "$facts/unl.json" --slurpfile offp "$facts/offp.json" '[.rows[]
-    | select(.owner == "agent" and .state == "open")
-    | .project as $p | select($unl[0][$p] != null or $offp[0][$p] != null)
-    | (.tags_cased // .tags // [])[] | select(test("^ask/[A-Za-z0-9_-]+$")) | .[4:]] | unique[]' <<<"$board" |
-    while read -r a; do
-      if grep -q "^$SHEET_Q" <<<"$(human_decision "$a")"; then printf '%s\n' "$a"; fi
-    done > "$facts/sheets.txt"
-  row_state_facts "$facts" || return 2
-  # No key read is no fact: with none, every keyed skip would read as a decision and go to an ask (skip_move).
-  capkeys=$(capability_keys "$DISPATCH_CAPABILITIES_DOC")
-  [ -n "$capkeys" ] || { echo "unreadable: no key in the human-only table of $DISPATCH_CAPABILITIES_DOC"; return 2; }
-  out=$(jq -c --arg profs " $DISPATCH_PROFILES " --arg pw "$(plan_wait)" --rawfile linked "$facts/linked.txt" --rawfile owned "$facts/owned.txt" --rawfile asks "$facts/asks.txt" \
-    --rawfile story "$facts/story.txt" --arg prules "$DISPATCH_PLAN_RULES" --arg hrules "$DISPATCH_HUMAN_RULES" \
-    --arg capkeys "$capkeys" --slurpfile c "$facts/cands.json" --slurpfile jv "$facts/judged.json" --slurpfile g "$facts/gates.json" --slurpfile offp "$facts/offp.json" \
-    --slurpfile unl "$facts/unl.json" --rawfile sheets "$facts/sheets.txt" "$ROW_JQ$ROW_STATE_JQ" <<<"$board") ||
-    { echo "unreadable: the board feed could not be read for the contract"; return 2; }
-  if [ -n "$json" ]; then
-    printf '%s\n' "$out"
-  else
-    jq -r '"\(.board_unowned_rows) of \(.rows | length) open agent row(s) have no live owner (QUEUE.md, Board contract); a report, nothing moved:",
-      (.rows[] | "  \(.key) (\(.project)): \(.state), owner \(.owner)\(if .why != "" then ": \(.why)" else "" end)\(if .live then "" else " [unowned]" end)"),
-      "by state and owner:", (.counts[] | "  \(.state), \(.owner): \(.rows)\(if .unowned > 0 then " (\(.unowned) unowned)" else "" end)"),
-      "board_unowned_rows=\(.board_unowned_rows)"' <<<"$out"
-  fi
-  [ "$(jq -r .board_unowned_rows <<<"$out")" -le "$bar" ] || return 1
-}
-
-# row_state_write [--no-record] -- the pass's row-state record: `row-state --dry-run --json` to $ROW_STATE, the record before kept as
-# $ROW_STATE_PREV, which starved reads (stuck_rows) and route moves rows from (route_rows), and a skipped event for each
-# row whose gate the two records differ on (row_skips), then the KPI record (unowned_record), unless --no-record:
-# exits_pass records after route instead (routed_record). rc 1 when the report is unreadable or the record cannot be
-# written: the records stay as they were, and row_state_failed counts the pass, so starved pages a write that fails
-# every pass (row_state_failing) where stuck_rows and unowned_streak, reading only fresh records, go quiet (ar-9357).
-row_state_write() {
-  local out rc=0
-  out=$(cmd_row_state --dry-run --json) || rc=$?
-  [ "$rc" != 2 ] || { row_state_failed "${out##*$'\n'}"; return 1; }
-  mkdir -p "${ROW_STATE%/*}" && printf '%s\n' "$out" > "$ROW_STATE.$$" ||
-    { rm -f "$ROW_STATE.$$"; row_state_failed "could not write $ROW_STATE"; return 1; }
-  # A link, not a move: the record stays in place until the new one replaces it, so a failed rename keeps it.
-  [ ! -f "$ROW_STATE" ] || ln -f "$ROW_STATE" "$ROW_STATE_PREV" ||
-    { rm -f "$ROW_STATE.$$"; row_state_failed "could not keep $ROW_STATE as $ROW_STATE_PREV"; return 1; }
-  mv -f "$ROW_STATE.$$" "$ROW_STATE" || { rm -f "$ROW_STATE.$$"; row_state_failed "could not write $ROW_STATE"; return 1; }
-  rm -f "$ROW_STATE_FAIL"
-  row_skips "$ROW_STATE_PREV" "$ROW_STATE"
-  [ "${1:-}" = --no-record ] || unowned_record "$out" "$rc"
-}
-
-# routed_record -- the KPI record of a pass that routed (exits_pass), read after route_rows: a fresh row-state read when
-# the record route moved from has an unowned row with a move, since each row it moved (and each row gated #after/ on
-# one) now reads its owner; else that record as it stands. Read before route, every row a pass moved counted against
-# it, and board_unowned_rows read 0 on none of 27 passes (2026-12-10 to 11, ar-8999). A fresh read that fails records
-# the record route moved from, said, over the bar as unowned_bar reads it now.
-routed_record() {
-  local out='' rc=0 bar n
-  if jq -e 'any(.rows[]?; (.live | not) and .move != null)' "$ROW_STATE" >/dev/null 2>&1; then
-    out=$(cmd_row_state --dry-run --json) || rc=$?
-    [ "$rc" != 2 ] || { say "row-state after route: ${out##*$'\n'}, so the pass records the row-state route moved from"; out=''; }
-  fi
-  if [ -z "$out" ]; then
-    out=$(cat "$ROW_STATE" 2>/dev/null) && [ -n "$out" ] || { say "row-state: $ROW_STATE is unreadable, so this pass has no KPI record"; return 0; }
-    bar=$(unowned_bar) || { say "row-state: $bar, so this pass has no KPI record"; return 0; }
-    n=$(jq -er '.board_unowned_rows | numbers' <<<"$out" 2>/dev/null) || { say "row-state: $ROW_STATE has no board_unowned_rows, so this pass has no KPI record"; return 0; }
-    rc=0; [ "$n" -le "$bar" ] || rc=1
-  fi
-  unowned_record "$out" "$rc"
-}
-
-# row_state_failed <why> -- say a pass's failed row_state_write and count it in ROW_STATE_FAIL, {since (epoch of the
-# first failed pass of the run), n (the failed passes in a row), why (the latest's)}. A count older than
-# DISPATCH_STARVED_MIN starts over: a pass between would have written a record or been stopped_line's (status.rs).
-row_state_failed() {
-  say "row-state: $1"
-  dispatch_store row-state-fail --file "$ROW_STATE_FAIL" --min "$DISPATCH_STARVED_MIN" --why "$1" 2>/dev/null || true
-}
+# routed_record -- the KPI line of a pass that routed (exits_pass), read after route_rows.
+routed_record() { row_state_read routed-record; }
 
 # row_state_failing -> two lines when row_state_write failed on the last two passes or more and the latest is under
 # DISPATCH_STARVED_MIN old: the count and why, then a line that reads the same for the whole run, the last of the
@@ -848,98 +361,6 @@ row_state_failed() {
 row_state_failing() {
   dispatch_store row-state-failing --file "$ROW_STATE_FAIL" --min "$DISPATCH_STARVED_MIN" 2>/dev/null
   return 0
-}
-
-# ROW_GATE_JQ: skip_gate, the gate id (DISPATCH_GATES) a row-state row waits on, null for a row that waits on none
-# (ready, started, a story row). A row the judge skipped is judge, whatever state its rule moved it to.
-ROW_GATE_JQ='def skip_gate: if (.judge_rule // null) != null then "judge"
-  else {"waits": "waits", "human": "human", "shaping": "shaping", "parent": "parent", "project off": "project-off",
-        "none": "unlisted", "skipped": "judge"}[.state] end;'
-
-# row_skips <record before> <record now> -- a skipped event for each row of the record now with a gate whose gate or
-# judge rule differs from the record before's (or which that record lacks): the row_state record is the state, so a row
-# held pass after pass writes one event. A judge skip links its verdict by judge_call, never its reason.
-row_skips() {
-  local p k t g c
-  jq -r --slurpfile was <(cat "$1" 2>/dev/null || echo '{}') "$ROW_GATE_JQ"'
-    ([$was[0].rows[]? | {key: "\(.project)\t\(.key)", value: [skip_gate, .judge_rule]}] | from_entries) as $w
-    | .rows[]? | select(skip_gate != null and $w["\(.project)\t\(.key)"] != [skip_gate, .judge_rule])
-    | [.project, .key, (.text // ""), skip_gate, (.judge_call // "")] | join("\u001f")' "$2" 2>/dev/null |
-    while IFS=$'\x1f' read -r p k t g c; do skip_event "$p" "${t:-$k}" --id "$k" "$g" "$c" </dev/null; done
-}
-
-# unowned_record <row-state json> <its rc> -- append the pass's KPI line to UNOWNED_LOG: {ts (UTC), board_unowned_rows,
-# over (rc 1: above the kpi-thresholds bar board_unowned_rows_max when the pass read it), routed (promote not held, so
-# route_rows ran and the line was read after it: exits_pass, routed_record), unowned: the unowned rows' keys, nomove: those of them with no move}, so the
-# count has a history and starved can page on rows it leaves unowned (unowned_streak; plan mighty-dawn P16: P7 found
-# "0 on every pass" unprovable with only the last two snapshots). Past twice DISPATCH_UNOWNED_KEEP lines it keeps the
-# newest DISPATCH_UNOWNED_KEEP; the pass lock (exits_pass) keeps a second writer out. A failed write is said, never
-# fails the pass.
-unowned_record() {
-  local n routed=true
-  ! stage_held promote >/dev/null || routed=false
-  mkdir -p "${UNOWNED_LOG%/*}" &&
-    # bounded: a number, flag or timestamp
-    jq -c --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson over "$([ "$2" = 1 ] && echo true || echo false)" --slurpfile routed <(printf '%s\n' "$routed") \
-      '[.rows[]? | select(.live == false)] as $u
-      | {ts: $ts, board_unowned_rows, over: $over, routed: $routed[0], unowned: [$u[].key], nomove: [$u[] | select(.move == null) | .key]}' <<<"$1" >> "$UNOWNED_LOG" ||
-    { say "row-state: could not append the KPI record to $UNOWNED_LOG"; return 0; }
-  n=$(wc -l < "$UNOWNED_LOG")
-  [ "$n" -le $(( DISPATCH_UNOWNED_KEEP * 2 )) ] ||
-    { tail -n "$DISPATCH_UNOWNED_KEEP" "$UNOWNED_LOG" > "$UNOWNED_LOG.$$" && mv -f "$UNOWNED_LOG.$$" "$UNOWNED_LOG"; } || rm -f "$UNOWNED_LOG.$$"
-}
-
-# row_state_facts <dir> -- what cmd_row_state reads besides the board, as files (the candidate and verdict maps are too
-# big for an argument), beside the linked.txt, story.txt and offp.json its caller writes: cands.json ({"<project>\t<key>":
-# {off, nobody, plan, gated, signed, line, dsig, ahead, ahead_area}}, every row suggest lists, verdicts aside but for the area), judged.json (per row, its latest
-# in-force verdict as latest_verdicts reads it, when that holds the row: failed runs held at DISPATCH_FIX_TRIES or by
-# hold, `failed: true`; or a judge's skip under a rule the policy still has, `skip: true` with its rule, the capability
-# it names when not agent-only (cap), whether the rest of it reads as one the judge would start (fits: S or M, clear,
-# agent-only, one area) and its reason), gates.json (load_gates
-# by tag, and <tag>@<row> for a grant) and asks.txt (the open asks, read only when an #rbw/ gate waits, since that
-# gate's clearer is an ask the human answers). rc 2 with an `unreadable:` line when one fails.
-row_state_facts() {
-  local t rbw='' pin ranked
-  SUGGEST=1 VERDICTS=/dev/null cmd_candidates > "$1/cands.jsonl" || { echo "unreadable: fleet-dispatch candidates failed"; return 2; }
-  # ahead: picks takes one row a free area, the first in rank, so each other row of it names that one (ar-8230:
-  # two rows of one free area both read ready on 2026-12-06, and fill promoted only the first). It reads day_ranked,
-  # the ranking day_picks cuts, tier-3 rows included, so the row day_picks starts heads its free area (ar-10337: two
-  # tier-3 rows of one area both read ready while day_picks starts only one). A requested or sprint row ranks first
-  # (RANK_JQ), so it heads its area and needs no exception; the floors read here are gated and cleanup.
-  pin=$(jq -c 'select(.plan != true and (.off // "") == "" and (.gate_wait // "") == "" and (.nobody // "") == "")' "$1/cands.jsonl") &&
-    ranked=$(day_ranked "$pin") ||
-    { echo "unreadable: picks over the candidates failed"; return 2; }
-  jq -c "$RANK_JQ"'def floors: [if .gated == true then "gated" else empty end, if .cleanup == 0 then "cleanup" else empty end];
-      group_by([.project, area_key])
-      | map(.[0] as $h | ($h | floors) as $hf | .[1:][] | select(floors - $hf == [])
-          | {key: "\(.project)\t\(.key)", value: {ahead: $h.key, ahead_area: .area}}) | from_entries' <<<"$ranked" > "$1/ahead.json" ||
-    { echo "unreadable: picks over the candidates did not parse"; return 2; }
-  jq -sc --slurpfile ahead "$1/ahead.json" '
-    map("\(.project)\t\(.key)" as $k
-      | {key: $k, value: ({off, nobody, plan, gated, signed, line, dsig}
-          + ($ahead[0][$k] // {}))})
-    | from_entries' "$1/cands.jsonl" > "$1/cands.json" ||
-    { echo "unreadable: fleet-dispatch candidates did not parse"; return 2; }
-  echo '{}' > "$1/judged.json"
-  # bounded: one line per policy rule. The verdict picks reads (latest_verdicts), so this card and picks agree (ar-10761).
-  latest_verdicts | jq -sc --arg sig "$(policy_sig)" --argjson rules "$(policy_rules)" "$ROW_JQ"'[.[] | select(.owner == "agent") | "\(.project)\t\(.key)" as $k
-          | if .verdict == "failed" then {key: $k, value: {line: "*", dsig: "*", failed: true, why: "held by its failed runs (DISPATCH_FIX_TRIES, or one marked hold)"}}
-            elif .verdict == "skip" and (.policy == $sig or usable($rules)) then
-              {key: $k, value: {line: (.line // ""), dsig: (.dsig // "*"), skip: true, rule: (.rule // "skip"),
-                cap: (if .agent_only == true then "" else (.capability // "") end),
-                ao: (.agent_only == true),
-                fits: ((.size | IN("S", "M")) and .clear == true and .agent_only == true and ((.area // "") != "")),
-                reason: (.reason // ""), why: "judge: \(.rule // "skip"): \(.reason // "no reason")", judge_call: (.judge_call // "")}}
-            else empty end]
-      | from_entries' > "$1/judged.json" ||
-    { echo "unreadable: the verdict cache $VERDICTS did not parse"; return 2; }
-  for t in "${!GATE_ST[@]}"; do
-    [[ "$t" != rbw/* || "${GATE_ST[$t]}" != pending ]] || rbw=1
-    printf '%s\x1f%s\x1f%s\n' "$t" "${GATE_ST[$t]}" "${GATE_WHY[$t]}"
-  done > "$1/gates.tsv"   # a redirect, not a pipe: the loop sets rbw in this shell
-  jq -Rsc 'split("\n") | map(select(. != "") | split("\u001f") | {key: .[0], value: {st: .[1], why: .[2]}}) | from_entries' "$1/gates.tsv" > "$1/gates.json"
-  : > "$1/asks.txt"
-  [ -z "$rbw" ] || open_asks > "$1/asks.txt" || { echo "unreadable: agent-ask list --all --open failed"; return 2; }
 }
 
 # kept_read <snapshot> <minutes> [jq filter] -> a snapshot the last pass wrote, through the filter, while it is

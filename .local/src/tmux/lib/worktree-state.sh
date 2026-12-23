@@ -265,7 +265,7 @@ wt_occupied_reason() {
 # item whose `session:` (`<server>:<name>`, or a bare name) is <path>'s session and whose `host:`
 # is this machine (WT_HOST) or empty; rc 1 when none. Every host cuts the same slot names, so an
 # item on a fleet worker names a session on THAT machine: matched by name alone, hp-victus and
-# razer-laptop items held 54 of 99 dotfiles slots here and `new` found no free slot (ar-9173).
+# razer-laptop items held 54 dotfiles slots here, none of them recycled (ar-9173).
 # An item with no host stays a claim everywhere. Frontmatter only: the body is the task text,
 # which may quote any session line. A queue it cannot read claims the tree too: a reaper that
 # fails open is the bug this check exists for. A review item claims nothing: its PR head is pushed,
@@ -296,7 +296,7 @@ wt_queue_claim() {
 # wt_foreign_lock <path> -- print the reason of a git lock on linked worktree <path> that is not
 # wt's own hold; rc 1 when it has no lock or only wt's. wt's is told by the prefix of
 # WT_HOLD_REASON, so rewording the rest of it, or a slot an older wt locked, still reads as wt's.
-# agent-land's lock (land_hold) names its run, `agent-land pid <N>: ...`: one whose pid is gone was left by a
+# agent-land's lock (hold in fleet's land/run/place.rs) names its run, `agent-land pid <N>: ...`: one whose pid is gone was left by a
 # run killed past its trap, so it reads as no lock and reap takes it off, never a tree held for good (ar-9822).
 wt_foreign_lock() {
   local gd reason

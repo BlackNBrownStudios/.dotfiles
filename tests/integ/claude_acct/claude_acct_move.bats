@@ -754,7 +754,7 @@ trust_prompt() {
   [ "$(grep -c 'send-keys -t =new-1: Down' "$FIX/calls.log")" -eq 1 ]
   [ "$(grep -c 'send-keys -t =new-1: Enter' "$FIX/calls.log")" -eq 1 ]
   # Enter only after the redraw put the cursor on Yes
-  [ "$(grep -n 'send-keys' "$FIX/calls.log" | head -1 | grep -c Down)" -eq 1 ]
+  [ "$(grep -n 'send-keys' "$FIX/calls.log" | awk 'NR<=1' | grep -c Down)" -eq 1 ]
   grep -qF 'plan the thing' "$FIX/started"
 }
 
@@ -1145,11 +1145,12 @@ store_open1() {
   "$ACCT" park a1 --server lab
   session lab a2 %6 110 111 idle ""
   "$ACCT" park a2 --server lab
-  sed "s/^WAKE_BUDGET=.*/WAKE_BUDGET=1/" "$REPO_ROOT/.config/claude-acct/pace.conf" > "$BATS_TEST_TMPDIR/pace.conf"
-  CLAUDE_ACCT_PACE_CONF="$BATS_TEST_TMPDIR/pace.conf" run "$ACCT" unpark --all
+  export WAKE_PACE_LEDGER="$BATS_TEST_TMPDIR/wakes"
+  printf '%s\tprior\twake\n' "$(date +%s)" "$(date +%s)" > "$WAKE_PACE_LEDGER"
+  run "$ACCT" unpark --all
   assert_success
   assert_line --partial 'claude-acct: unparked a1 on alt'
-  assert_output --partial 'claude-acct: unpark: 1 stay parked: the wake budget is 1 per 5 min'
+  assert_output --partial 'claude-acct: unpark: 1 stay parked: the wake budget is 3 per 5 min'
   [ -e "$(PARKED_LEDGER a2)" ] || fail "a2 woke past the budget"
   touch "$FIX/hot"
   run "$ACCT" unpark a2

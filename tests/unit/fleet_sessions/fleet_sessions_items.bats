@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-sessions queue items (lib/core.sh): the item a session runs, carried_by, the asks an item holds and
+# fleet-sessions queue items (src/sessions/items.rs, facts.rs): the item a session runs, carried_by, the asks an item holds and
 # the rows an item hands off, joined to a session by id.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
 # shard-seconds: 39 (share of fleet_sessions.bats and fleet_sessions_part2.bats, 313.1 s and 150.7 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
@@ -374,7 +374,7 @@ load 'common'
 @test "end to end: a pending ask pages once across a branch switch and a push, and the next ask pages again (ar-233)" {
   landed_fixture
   CLAUDE_CODE_SESSION_ID=sid-9 "$AGENT_ASK" post --project demo --session s1 'ship it?' >/dev/null
-  id="$(basename "$(find "${AGENT_ASK_ROOT:-$HOME/.agent/asks}" -name '*.md' | head -1)" .md)"
+  id="$(basename "$(find "${AGENT_ASK_ROOT:-$HOME/.agent/asks}" -name '*.md' | awk 'NR<=1')" .md)"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .bucket <<<"$output")" = NEEDS ]
   "$REPO_ROOT/.local/bin/fleet-sessions" escalate sid-9 "$(jq -r .fact <<<"$output")"
@@ -686,7 +686,7 @@ load 'common'
 
 @test "end to end: a session whose own ask the human parked waits on the human's later step: NEEDS, never STALLED, and its window reopens on the answer (ar-7872)" {
   # 2026-11-29 06:55: parks moved dotfiles-agent-29, -55 and platform-agent-3 to STALLED for about an hour, so they
-  # counted in the fleet-bottleneck KPI (fleet-bench counts STALLED samples only): pending_asks dropped a parked ask.
+  # counted as stalled time (fleet-bench counts STALLED samples only): pending_asks dropped a parked ask.
   landed_fixture
   export ASK_ROOT="$HOME/.agent/asks"
   mkdir -p "$ASK_ROOT/demo"
