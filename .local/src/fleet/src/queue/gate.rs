@@ -625,13 +625,15 @@ impl<'a> Taken<'a> {
 
     /// Why an item taking the rows `keys` waits, and whether it never clears (a dead gate wins): none
     /// when each row is closed, gone or carries no gate that holds. An `after/` gate naming another row
-    /// the item takes is the item's own work, so it does not hold it, and a held `hold/<res>` gate the
-    /// hold grants to the row (its id, epic or plan, as `gate --all` reads it for promote) is clear.
-    pub fn wait(&mut self, keys: &[String]) -> Option<(String, bool)> {
+    /// the item takes, or the row `on` it runs on, is the item's own work, so it does not hold it, and a held
+    /// `hold/<res>` gate the hold grants to the row (its id, epic or plan, as `gate --all` reads it for
+    /// promote) is clear.
+    pub fn wait(&mut self, keys: &[String], on: &str) -> Option<(String, bool)> {
         self.read(keys);
         let mut pending = None;
         for k in keys {
-            let own = |t: &str| after_id(t).is_some_and(|id| keys.iter().any(|x| x == id));
+            let own =
+                |t: &str| after_id(t).is_some_and(|id| id == on || keys.iter().any(|x| x == id));
             let Some(lines) = self.held(k, &own) else {
                 pending.get_or_insert_with(|| {
                     format!("takes {k}, whose gates cannot be read (notes board --json failed)")
@@ -914,17 +916,19 @@ mod tests {
         );
         let keys = |k: &[&str]| k.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(
-            t.wait(&keys(&["ar-1"])),
+            t.wait(&keys(&["ar-1"]), ""),
             Some((
                 "takes ar-1, whose gate #after/ar-2 waits: after ar-2 (open)".into(),
                 false
             ))
         );
         // No gate among its tags, a closed or missing row, and an after/ on a row the item also takes.
-        assert_eq!(t.wait(&keys(&["ar-3"])), None);
-        assert_eq!(t.wait(&keys(&["ar-7"])), None);
-        assert_eq!(t.wait(&keys(&["ar-6", "ar-1", "ar-2"])), None);
-        let (why, dead) = t.wait(&keys(&["ar-3", "ar-4"])).unwrap();
+        assert_eq!(t.wait(&keys(&["ar-3"]), ""), None);
+        assert_eq!(t.wait(&keys(&["ar-7"]), ""), None);
+        assert_eq!(t.wait(&keys(&["ar-6", "ar-1", "ar-2"]), ""), None);
+        // Nor one on the row the item runs on, which its takes: may leave out (ar-11151).
+        assert_eq!(t.wait(&keys(&["ar-1"]), "ar-2"), None);
+        let (why, dead) = t.wait(&keys(&["ar-3", "ar-4"]), "").unwrap();
         assert!(dead, "{why}");
         assert!(
             why.starts_with(
@@ -934,7 +938,7 @@ mod tests {
         );
         // A row the board could not be read for waits.
         assert_eq!(
-            t.wait(&keys(&["ar-8"])),
+            t.wait(&keys(&["ar-8"]), ""),
             Some((
                 "takes ar-8, whose gates cannot be read (notes board --json failed)".into(),
                 false
@@ -965,9 +969,9 @@ mod tests {
         t.g.qtags.insert("hold/gpu".into(), "hold:gpu".into());
         let held = ("hold:gpu (by plan-x)".to_string(), false);
         t.g.holds.insert("hold/gpu".into(), held);
-        assert_eq!(t.wait(&["ar-10".to_string()]), None);
+        assert_eq!(t.wait(&["ar-10".to_string()], ""), None);
         assert_eq!(
-            t.wait(&["ar-11".to_string()]),
+            t.wait(&["ar-11".to_string()], ""),
             Some((
                 "takes ar-11, whose gate #hold/gpu waits: hold gpu (by plan-x)".into(),
                 false
