@@ -154,7 +154,9 @@ function dumpIndex() {
   mkdirSync(SCRATCH, { recursive: true });
   const dir = mkdtempSync(join(SCRATCH, "dump-"));
   const path = join(dir, "index.html");
-  const r = spawnSync("cargo", ["test", "--quiet", "assets::tests::dump_index_for_phone_harness", "--", "--ignored", "--exact"], { cwd: WEB, env: { ...process.env, AGENT_WEB_INDEX_OUT: path, CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR || join(WEB, "..", "target") }, encoding: "utf8" });
+  // CI names the packages its Rust gate built agent-web with (tests/rust.sh --packages), so nothing builds again.
+  const packages = (process.env.GATE_PACKAGES || "-p agent-web").trim().split(/\s+/);
+  const r = spawnSync("cargo", ["test", "--quiet", ...packages, "--bin", "agent-web", "assets::tests::dump_index_for_phone_harness", "--", "--ignored", "--exact"], { cwd: WEB, env: { ...process.env, AGENT_WEB_INDEX_OUT: path, CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR || join(WEB, "..", "target") }, encoding: "utf8" });
   try {
     if (r.status !== 0) throw new Error(`dumping assets::index() failed:\n${r.stdout}\n${r.stderr}`);
     return { index: readFileSync(path, "utf8"), site: readFileSync(`${path}.site`, "utf8"), csp: readFileSync(`${path}.csp`, "utf8"), roles: JSON.parse(readFileSync(`${path}.roles`, "utf8")) };

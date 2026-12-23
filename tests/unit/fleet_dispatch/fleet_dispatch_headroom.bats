@@ -459,7 +459,7 @@ load 'main'
   pr_lane_verdict 'cut it' release true S unity-core-playground
   pr_lane_verdict 'oauth' runners true S unity-core-playground
 
-  run t3_rows ''
+  run walk_store t3 ''
   assert_equal "$(jq -r '"\(.project) \(.key)"' <<<"$output" | paste -sd,)" 'unity-core-playground retry probe'
   fill
   assert_success
@@ -487,7 +487,7 @@ load 'main'
   row unity-core-playground agent pg-3 '- [ ] feat(tools): then its timeout #tier/3 #after/pg-1 <!-- id:pg-3 -->'
   notes ptask unity-core-playground --owner agent done pg-1
 
-  run t3_rows ''
+  run walk_store t3 ''
   assert_equal "$(jq -r '"\(.key) \(.gated)"' <<<"$output" | sort | paste -sd,)" 'pg-3 true,skill null'
   run off_project finance
   assert_output 'no worker covers finance: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human'
