@@ -1135,6 +1135,7 @@ pub(super) mod tests {
             &[
                 ("ar-1", Some(&["of/ar-9", "after/ar-2"])),
                 ("ar-3", Some(&["size/s"])),
+                ("ar-4", Some(&["after/ar-2"])),
             ],
             &[("ar-2", "open")],
         )));
@@ -1151,7 +1152,7 @@ pub(super) mod tests {
         // Its own after: and tags still answer first.
         assert_eq!(e.hold("a", "", &f, "", false).why, "after a");
         // An item promoted from a row waits on no taken row for that row, which it is doing (ar-11151).
-        let own = item(&w, "queued", "o", "from: board:ar:ar-2\ntakes: ar:ar-1\n");
+        let own = item(&w, "queued", "o", "from: board:ar:ar-2\ntakes: ar:ar-4\n");
         assert_eq!(e.hold("", "", &own, "", false), Hold::default());
     }
 
