@@ -6,7 +6,7 @@
 # it. Given no head, it prints the prefix every head's name shares, ending in "-". Past 40, the item part is cut and
 # a hash of the whole item keeps two items apart; the head stays whole at the end, where agent-land reads it back
 # (vslug##*-). Why: an uncapped name pointed validate: at no item, so a long item's verdict could not post (ar-6952).
-# The native verb names it by fleet src/dispatch/validate.rs validate_slug, a port kept until agent-land's gates are
+# The gates and the native verb name it by fleet src/dispatch/validate.rs validate_slug, a port kept until agent-land's entry is
 # native: tests/unit/pr_slug.bats and that file's tests pin the same names.
 validate_item_slug() {
   local pre="validate-$1" head=${2:-}

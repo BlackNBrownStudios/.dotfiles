@@ -22,8 +22,9 @@
 //! starts by dropping those three reasons: the features above, a nan stand-in, and its own diff
 //! against the jq outputs the ports' tests pin.
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub enum Value {
+    #[default]
     Null,
     Bool(bool),
     Num(f64),

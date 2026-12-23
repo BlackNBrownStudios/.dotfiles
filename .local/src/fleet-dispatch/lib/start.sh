@@ -5,7 +5,7 @@
 # validate_self_why <item json> <resume sid> <session> -> rc 1 and why, when a validate item (fleet-dispatch validate, src/dispatch/validate.rs)
 # would run as its author: no author item (`after:`) or itself, or a resume of a conversation, or into
 # a tmux session, that worked the author item. A fresh start is a new conversation. agent-land checks
-# the same on the verdict (validate_gate: no shared session).
+# the same on the verdict (validate gate: no shared session).
 validate_self_why() {
   local slug author a as
   [[ " $(jq -r '.tags // ""' <<<"$1") " == *" validate "* ]] || return 0
@@ -795,7 +795,7 @@ plan_stage() {
 # pr: ref, which may be the open one: ar-10626's brief said Forgejo .dotfiles-private#583 merged while it was open (ar-10646).
 pr_line() {
   # `// ""` again: "" splits to [], whose [0] is null, which -r prints as "null" (ar-1583's brief)
-  # open_pr: when no pr: is recorded: an item requeued with its PR still open (agent-land pair_held_requeue) continues it.
+  # open_pr: when no pr: is recorded: an item requeued with its PR still open (agent-land's gate pair-held) continues it.
   local pr landed left; pr=$(jq -r '(if (.pr // "") != "" then .pr else (.open_pr // "") end) | split(" ")[0] // ""' <<<"$1")
   [ -n "$pr" ] || return 0
   if [ "$(jq -r '.partial // ""' <<<"$1")" = yes ]; then

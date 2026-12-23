@@ -364,7 +364,7 @@ own_parked_pr() {
   # pr_owner: human); a red one still gets fix-ci and a conflicting one a lander, whose landing merges the base in and parks it here again, except a
   # legal-pr or auth-pr one, whose conflict fix-ci owns above: it lands nothing, and the human cannot merge a conflict either (ar-9893: platform#1896 sat with no owner); green, it gets a merge ask (merge_ask, ar-10621).
   ! human_merges_pr "$it" "$owner" "$color" "$head" || { merge_ask "$slug" "$it" "$head" "$color" "$2"; return 0; }
-  # A green critical PR waiting on its validate item has a lander: that item's session (agent-land validate_gate).
+  # A green critical PR waiting on its validate item has a lander: that item's session (agent-land validate gate).
   [ "$color" != green ] || [ -z "$(live_validate "$slug" "$it")" ] || return 0
   [ -n "$head" ] && [ "$2" != unrecorded ] && { [ "$cause" != fix-ci ] || ! stack_held "$slug" "$it"; } || return 0
   [ "$cause" != fix-ci ] || ! regate_wait "$slug" "$it" "$head" "${8:--}" || return 0
@@ -565,7 +565,7 @@ partial_own_open_pr() {
 }
 
 # partial_validate_held <slug> <session> <item json> <state> <merged> -- settle_partial's wait on a live validate
-# item (agent-land validate_gate), whose session makes the final landing: a requeue starts a session with nothing
+# item (agent-land validate gate), whose session makes the final landing: a requeue starts a session with nothing
 # to do, and a second end files a stuck row (ar-5237, ar-5334). Succeeds when the item waits on it (moved to review
 # once). With the rest of its PRs merged (<merged>, partial_rest_merged's), a verdict has nothing left to merge and the
 # validate item, held on the author by its after:, never starts: it is cancelled as moot and this fails, so the

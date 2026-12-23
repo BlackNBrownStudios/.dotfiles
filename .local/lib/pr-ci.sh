@@ -52,7 +52,7 @@
 # head, and its concurrency group cancels the older run still queued, so PR #2870 (Checks SUCCESS
 # @bcdee033) read CI FAIL and drew a false nudge (2026-11-18, ar-3499). CI_JQ reads it as $ENV.
 export PR_CI_NO_VERDICT="${PR_CI_NO_VERDICT-^Drop closed gates\$}"
-# REVIEW_CONTEXT: the commit status a second agent's verdict is (agent-land --verdict, validate_gate reads it), its one
+# REVIEW_CONTEXT: the commit status a second agent's verdict is (agent-land --verdict, validate gate reads it), its one
 # home (skip-guard reads it here too). It is a review, not CI, so ci, red and infra leave it out: a fail verdict
 # would read as red Checks and draw a fix-ci session that has nothing to fix (ar-5450). CI_JQ reads it as $ENV.
 export REVIEW_CONTEXT=review

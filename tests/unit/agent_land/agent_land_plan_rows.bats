@@ -99,7 +99,7 @@ EOF2
   run grep -c 'pr merge' "$LOG"
   assert_output 0
   run "$LAND" 42 --item ship --dry-run
-  assert_line --partial "loose: plan_loose_rows $PLAN ship"
+  assert_line --partial "loose: the rows ship left loose of $PLAN"
   run "$LAND" 42 --item ship --partial --dry-run
   refute_line --partial 'loose: '
 }
@@ -234,8 +234,8 @@ EOF2
   assert_line --index 9 --partial 'fetch: git fetch origin'
   assert_line --index 10 --partial 'overlay: on a BlackNBrownStudios/.dotfiles PR, the suites .github/workflows/queue-doc.yml names, run with the head against private main'
   assert_line --index 11 --partial 'protected: git diff --name-only -z --no-renames --no-relative --ignore-submodules=none origin/<base>...HEAD against .config/agent-ask/protected-files.md'
-  assert_line --index 12 --partial 'validate: gh api repos/<owner>/<repo>/pulls/42/files | judge_work_level'
-  assert_line --index 13 --partial 'red-main: on a GitHub base with a merge_queue rule and no --admin, pr_files | hub-cases red-main'
+  assert_line --index 12 --partial 'validate: gh api repos/<owner>/<repo>/pulls/42/files | judge::work_level'
+  assert_line --index 13 --partial 'red-main: on a GitHub base with a merge_queue rule and no --admin, its changed files | hub-cases red-main'
   assert_line --index 14 --partial 'merge: gh pr merge 42 --squash --match-head-commit'
   assert_line --index 15 --partial 'body: gh pr view 42 --json body | comms-lint --channel pr-body -'
   assert_line --index 16 --partial 'proof: gh pr view 42 --json mergeCommit'
@@ -694,17 +694,14 @@ EOF
   assert_output --partial 'submodule: no pins compared, deadbeef is not a commit'
 }
 
-# pin_gate (ar-8166): #4432, a stale branch, put .local/src/muxpoon back from b335dfa to 40c0d50. In
+# pin gate (ar-8166): #4432, a stale branch, put .local/src/muxpoon back from b335dfa to 40c0d50. In
 # sub_fixture main pins sub at C2 and the PR branch at C1, the stale checkout a merge leaves behind.
 # pins_back runs the shipped gate, with origin/main at main, from the current directory.
 pins_back() {
-  . "$REPO_ROOT/.local/lib/submodule-follow.sh"
   source_untraced "$REPO_ROOT/.local/src/agent-land/agent-land"
-  remote=origin base=main pr=42
-  # The failure line as the entry prints it, without its record on the pipeline.
-  fail() { printf 'agent-land: %s failed: %s\n' "$1" "$2" >&2; exit 1; }
+  remote=origin base=main pr=42 dry=1   # dry: a refusal here writes no land-failed event
   git update-ref refs/remotes/origin/main main
-  pin_gate
+  gate_op pin
 }
 
 # stale_pin: the PR merges main, then commits the stale checkout it left on C1, as `git add -A` would.
@@ -763,6 +760,16 @@ stale_pin() { git merge -q --no-edit main && git add sub && git commit -q -m 'st
   stale_pin
   git submodule deinit -q -f sub
   clone_dir=$SANDBOX/clone run pins_back
+  assert_failure 1
+  assert_output --partial "pin failed: sub pins ${C1:0:8}, an ancestor of origin/main's ${C2:0:8}"
+  [ -e sub/.git ]
+}
+
+@test "pin: in a worktree agent-land cut an uninitialised submodule is initialised, then compared (ar-11102)" {
+  sub_fixture
+  stale_pin
+  git submodule deinit -q -f sub
+  cut_from=$SANDBOX/home run pins_back
   assert_failure 1
   assert_output --partial "pin failed: sub pins ${C1:0:8}, an ancestor of origin/main's ${C2:0:8}"
   [ -e sub/.git ]

@@ -212,25 +212,6 @@ landed_by() {
   lb=("landed_by=$cur")
 }
 
-# other_session: exit 0 when another session owns this queue item (its session: names another
-# tmux session, or it has none and sessions: lists only other Claude sessions), so a landing does not
-# claim it and tie this session to it: a --partial one while the item still runs (tilecast 2026-11-18, ar-3368), a final one by a coordinator that is not its worker (ar-8585).
-other_session() {
-  local sid="${CLAUDE_CODE_SESSION_ID:-}" cur tsess n
-  [ -n "$sid" ] || return 1
-  [ -z "${AGENT_QUEUE_ITEM:-}" ] || [ "$item" != "$AGENT_QUEUE_ITEM" ] || return 1
-  [ -z "$implied" ] || return 1
-  cur=$(jq -r '.sessions // ""' <<<"$it")
-  [[ " $cur " != *" $sid "* ]] || return 1
-  # session: is <server>:<session>, the form agent-queue's own_session records. Its own tmux
-  # session is this one (a resumed session has a new id), and one this landing cannot name
-  # (no tmux) is not known to be another's, so it claims as before.
-  tsess=$(jq -r '.session // ""' <<<"$it")
-  [ -n "$tsess" ] || { [ -n "$cur" ]; return; }
-  [ -n "${TMUX:-}" ] && n=$(tmux display-message -p '#{session_name}' 2>/dev/null) && [ -n "$n" ] || return 1
-  [ "$tsess" != "$(basename "${TMUX%%,*}"):$n" ]
-}
-
 # stamp_item: the PR body names its work item on one "Item: <slug>" line. A body that already has it
 # is left alone; any other "Item:" line is replaced, else the line is appended. Before the checks,
 # so a CI job that reads the body runs on the stamped one. On a MERGED PR an "Item:" line naming another
@@ -467,7 +448,7 @@ after_merge_steps() {
   local text files line paths step p f hit project queued repo=${pr_ref%#*} sha ps=() roles left q have r task by words=() ph='{role}' targets='' kind cmd
   text=$(git show "$remote/$base:$AFTER_MERGE_FILE" 2>/dev/null) || return 0
   [ -n "$text" ] || return 0
-  files=${PR_FILES-$(pr_files 2>&1)} || { echo "after-merge: no step added, $api could not list #$pr's files ($(lastline "$files")); re-run agent-land $pr" >&2; return 0; }
+  files=$(gate_op files 2>&1) || { echo "after-merge: no step added, $api could not list #$pr's files ($(lastline "$files")); re-run agent-land $pr" >&2; return 0; }
   project=$(project_canonical "${repo##*/}")
   # a {role} step's cover: this project's never-started queued items only (another repo's, or a requeued one, carries no merge).
   # One "<slug><TAB><its Roles: line>" a line; an item with no Roles line covers no role: it was filed by hand.
@@ -626,8 +607,7 @@ after_merge_roles() {
 credit() {
   local files out rc
   [[ "$pr_ref" == */*#* ]] || { echo ", not credited (no repo on #$pr)"; return 0; }
-  # validate_gate read them already on a merge this run made (PR_FILES), the same files squashed.
-  files=${PR_FILES-$(pr_files 2>&1)} || { echo ", not credited ($api api: $(lastline "$files"))"; return 0; }
+  files=$(gate_op files 2>&1) || { echo ", not credited ($api api: $(lastline "$files"))"; return 0; }
   out=$(agent-queue attribute "$item" <<<"$files" 2>&1) || { rc=$?; echo ", not credited ($([ -n "$out" ] && lastline "$out" || echo "agent-queue attribute exited $rc with no output"))"; return 0; }
   [ -z "$out" ] || echo ", $out"
 }

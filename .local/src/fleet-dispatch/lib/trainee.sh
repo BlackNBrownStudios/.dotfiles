@@ -137,7 +137,7 @@ trainee_review_task() {
   local slug repo t3=''
   slug=$(jq -r .slug <<<"$1")
   repo=$(project_repo_path "$(jq -r '.project // ""' <<<"$1")")
-  # A tier-3 row lands behind agent-land's review_gate, so its review says so up front.
+  # A tier-3 row lands behind agent-land's review gate, so its review says so up front.
   [ "$(item_tier "$1")" != 3 ] || t3=" This row is tier 3: before landing, run /code-review high on the PR, fix or answer each finding, and add the PR body line \"Review: /code-review high, <what it found and what you did>\", which agent-land requires."
   cat <<EOF
 ## Queue item $slug
@@ -172,7 +172,7 @@ EOF
 
 # trainee_batch_headless <batch slug> -> what a batch review on a headless harness (the reviewer_fallback,
 # trainee_reviewer_pin) adds to its brief: no slash commands, so the one-shot skill is read, and a tier-3
-# row stops at its open PR, since agent-land's review_gate wants the Review line /code-review high writes.
+# row stops at its open PR, since agent-land's review gate wants the Review line /code-review high writes.
 # own_parked_pr gives that green PR a claude lander, as it does any headless tier-3 run's (item_brief --pr-only).
 trainee_batch_headless() {
   cat <<EOF

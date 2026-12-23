@@ -1,6 +1,6 @@
 //! `fleet-dispatch validate <slug> --pr <owner>/<repo>#<N> --head <sha> --why <text> [--forgejo
 //! <host/owner/repo>] [--partial]`, native: agent-land's hand-off of a landing that needs a second
-//! agent (validate_gate: critical, gate-change or a tier-3 sample). It files `validate_slug`'s
+//! agent (validate gate: critical, gate-change or a tier-3 sample). It files `validate_slug`'s
 //! item, a second agent's review of that head, whose session posts its verdict as the `review`
 //! commit status by agent-land --verdict, which lands the PR on a pass. The item is `after:` the
 //! author item and records that PR (--pr, its review_pr:), so while the PR is open its worktree is
@@ -26,7 +26,7 @@ use crate::dispatch::{key_text, shell_text};
 use crate::json::Value;
 
 /// The bash verb's refusal of a call it cannot read: a shell's usage exit.
-const EX_ARGS: i32 = 2; // mechanism: cmd_validate's `return 2`, which agent-land's validate_gate reads
+const EX_ARGS: i32 = 2; // mechanism: cmd_validate's `return 2`, which agent-land's validate gate reads
 
 /// validate's arguments.
 #[derive(Default)]
@@ -129,8 +129,8 @@ fn file(a: &Ask) -> i32 {
         "--title",
         &title,
     ];
-    // A review that ruled is asked for again only once its fail stopped holding (validate_gate's
-    // rule_fail): on an unchanged head that is new work under a finished slug.
+    // A review that ruled is asked for again only once its fail stopped holding (the validate
+    // gate's `ruled`): on an unchanged head that is new work under a finished slug.
     words.extend((was("verdict") == "fail").then_some("--repeat"));
     let add = queue(&words).stdin(&task).env("AGENT_QUEUE_START", "0");
     let r = queue_ran(add);

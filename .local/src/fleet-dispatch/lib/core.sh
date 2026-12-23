@@ -380,7 +380,7 @@ parked() { park_ledger "$@" >/dev/null; }
 is_red() { [[ " $(jq -r '.tags // ""' <<<"$1") " == *" red "* ]]; }
 
 # item_tier <item json> -> the item's tier: its title or task, else its `tier<N>` tag, else 3 on a DISPATCH_CLEANUP_PROJECTS project, else 1 (the item-tier store op, reads.rs).
-# An unreadable tier warns, prints 3 and returns 1, as agent-land's gates.sh reads it: the store door skips the skew check, so a stale binary prints nothing.
+# An unreadable tier warns, prints 3 and returns 1, as agent-land's review gate reads it: the store door skips the skew check, so a stale binary prints nothing.
 item_tier() { local t; t=$(dispatch_store item-tier --cleanup "$DISPATCH_CLEANUP_PROJECTS" <<<"$1") && [ -n "$t" ] || { warn "item-tier: store item-tier failed, so the item counts as tier 3"; echo 3; return 1; }; echo "$t"; }
 
 # rows <profile> <project> <lane> [all] -> "<key>\t<raw line>" for each OPEN row on the open version, or with
@@ -456,7 +456,7 @@ reap_item() {
 LIVE_STATES='^(queued|running|review)$'
 VALIDATE_AFTER_JQ='map(select(((.tags // "") | split(" ") | index("validate")) and .after == $a)) | (first // {}).slug // empty'
 # live_validate <author slug> <author item json>: a live validate item of the author, printed. Its one validate:
-# field names the latest filed, and a split item (two PRs) files one per PR (agent-land own_validate), so the
+# field names the latest filed, and a split item (two PRs) files one per PR (agent-land's review.rs own_validate), so the
 # field's item may be closed while the other PR's is live: any validate item after the author counts (ar-8740).
 # Within a reap the candidate comes from its one read of the queue (REAP_SNAP) and a hit is confirmed live: a
 # validate item a split item files mid-reap is seen on the next pass, while the validate: field is always read live.
