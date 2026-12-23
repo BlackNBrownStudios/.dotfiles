@@ -729,7 +729,9 @@ jobs:
   # they are empty together and job-image alone gates the loads.
   # job-pod is that variable when job-image is set, else empty, so &job-pod reads its pool and its
   # image from this one job and a --failed rerun, which reuses these outputs, cannot put the image on
-  # a &pool runner.
+  # a &pool runner. A merge queue run takes LINUX_RUNNER_JOB_POD_QUEUE instead when it is set: the same
+  # pod in a set whose pods start ahead of PR pods, since a run past the queue's 60 min check limit
+  # leaves the queue and rebuilds every group behind it (ar-11442).
   image:
     name: test image in the registry
     needs: queue-guard
@@ -740,7 +742,7 @@ jobs:
       job-image: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref || '' }}
       editors-image: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.editors.outputs.ref || '' }}
       rust-image: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.rust.outputs.ref || '' }}
-      job-pod: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref != '' && vars.LINUX_RUNNER_JOB_POD || '' }}
+      job-pod: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref != '' && (github.event_name == 'merge_group' && vars.LINUX_RUNNER_JOB_POD_QUEUE || vars.LINUX_RUNNER_JOB_POD) || '' }}
       sweep: ${{ env.SWEEP }}
       week: ${{ steps.week.outputs.week }}
     # The one place that decides a drift sweep: the 04:17 schedule run and a manual run. The seed
