@@ -1369,7 +1369,6 @@ fn gather_from(since: i64, now: i64, home: impl FnOnce() -> (Value, Queue, Home)
         .filter_map(|d| crate::boards::record(&dir, Some(d)).map(|r| (d.clone(), r)))
         .collect();
 
-    let comms = crate::signals::Paths::from_env().comms;
     Inputs {
         now,
         since,
@@ -1388,7 +1387,7 @@ fn gather_from(since: i64, now: i64, home: impl FnOnce() -> (Value, Queue, Home)
         releases,
         drill: drill_links(&home_dir),
         sources,
-        mail_stats: mail_stats(&comms),
+        mail_stats: mail_stats(&crate::signals::Paths::from_env().comms),
         plans: vec![],
         sales: None,
         trader: None,

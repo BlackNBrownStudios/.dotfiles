@@ -6,6 +6,7 @@
 //! stays bash in a shared `.local/lib` file is called through `sys::bash`, so it keeps one home.
 
 pub mod answer;
+pub mod batch_plans;
 pub mod board;
 pub mod check;
 pub mod cli;

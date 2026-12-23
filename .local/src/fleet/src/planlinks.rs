@@ -75,7 +75,7 @@ pub const QUIET_MIN: i64 = 60; // mechanism: the bash lib's number
 pub const CUTOVER_EPOCH: &str = "1796781600";
 
 /// `$KEY` when set and not empty.
-fn set(key: &str) -> Option<String> {
+pub(crate) fn set(key: &str) -> Option<String> {
     std::env::var(key).ok().filter(|v| !v.is_empty())
 }
 

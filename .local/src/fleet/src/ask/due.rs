@@ -5,8 +5,8 @@
 
 use super::sys::{self, fm_drop, fm_set, Env, Opt};
 use super::{
-    answer, board, check, delay, err, floor, judge, learn, list, options, relay, route, session,
-    Say,
+    answer, batch_plans, board, check, delay, err, floor, judge, learn, list, options, relay,
+    route, session, Say,
 };
 use crate::store::set;
 use crate::store::text::oneline;
@@ -1199,7 +1199,7 @@ fn rows_of(text: &str) -> String {
 /// The day's batch of what is waiting on the human: the pending asks the judge could answer at
 /// self, repo or fleet reach. A batch from today prints as it is; otherwise today's is cut, and an
 /// ask stays in each day's batch until answered. The oldest unqueued plans follow the asks
-/// ([`plan_rows`]). `--take` answers each pending pick with its recommendation, and no plan.
+/// ([`batch_plans`]). `--take` answers each pending pick with its recommendation, and no plan.
 pub fn batch(env: &Env, words: &[String]) -> Out {
     let file = env.ctx.s("AGENT_ASK_BATCH");
     let today = clock::local_day(env.now());
@@ -1232,7 +1232,7 @@ pub fn batch(env: &Env, words: &[String]) -> Out {
             return (String::new(), 1);
         }
     }
-    let text = batch_cut(env, &today) + &plan_rows(env, &today);
+    let text = batch_cut(env, &today) + &batch_plans::rows(env, &today);
     let tmp = format!("{file}.{}.tmp", std::process::id());
     if std::fs::write(&tmp, text)
         .and_then(|_| std::fs::rename(&tmp, file))
@@ -1250,7 +1250,7 @@ pub fn batch(env: &Env, words: &[String]) -> Out {
 fn batch_take(env: &Env, file: &str) {
     // The caller is one for the whole batch: read it once, at the first pick taken.
     let mut caller = None;
-    for id in batch_ids(file).iter().filter(|id| *id != PLAN) {
+    for id in batch_ids(file).iter().filter(|id| *id != batch_plans::ID) {
         let Some(f) = env.find(id) else { continue };
         let a = env.ask(&f);
         if a.get("status") != "pending" {
@@ -1304,85 +1304,9 @@ fn batch_cut(env: &Env, today: &str) -> String {
     text
 }
 
-/// The id column of a batch row that is a plan, not an ask (an ask's id is six characters).
-const PLAN: &str = "plan";
-
-/// The batch's plan rows, `<day> TAB plan TAB project TAB TAB text`: the oldest plans approved before
-/// the cutover that nothing has queued, which only the human files or drops. A failed read is a row
-/// that says so, never a day with no plans.
-fn plan_rows(env: &Env, today: &str) -> String {
-    let n = env.ctx.n("AGENT_ASK_BATCH_PLANS", 5).max(0) as usize;
-    let Some(plans) = crate::planlinks::oldest_old(n) else {
-        return format!(
-            "{today}\t{PLAN}\t\t\tThe unqueued plans could not be read: run fleet-bench chain.\n"
-        );
-    };
-    let home = agent_core::session::home().display().to_string();
-    plans
-        .iter()
-        .map(|p| {
-            let age = agent_core::fmt::age(env.now() - p.approved);
-            let text = plan_text(&p.plan, &p.project, &age, &home);
-            format!("{today}\t{PLAN}\t{}\t\t{text}\n", p.project)
-        })
-        .collect()
-}
-
-/// One plan's line, with the command that files it and the edit that drops it. The path is never
-/// cut, since the command is pasted.
-fn plan_text(plan: &str, project: &str, age: &str, home: &str) -> String {
-    let path = plan
-        .strip_prefix(home)
-        .filter(|rest| rest.starts_with('/'))
-        .map_or_else(|| plan.to_string(), |rest| format!("~{rest}"));
-    let place = if project.is_empty() {
-        age.to_string()
-    } else {
-        format!("{project}, {age}")
-    };
-    format!("File this plan: kblab item plan {path} (or drop it: mark its phases - [-]; {place}).")
-}
-
-/// The plan lines of today's batch, for the briefing's Decisions; none when today's is not cut.
-pub(super) fn batch_plans(env: &Env) -> Vec<String> {
-    let text = std::fs::read_to_string(env.ctx.s("AGENT_ASK_BATCH")).unwrap_or_default();
-    plans_of(&text, &clock::local_day(env.now()))
-}
-
-fn plans_of(batch: &str, today: &str) -> Vec<String> {
-    batch
-        .lines()
-        .filter_map(|l| {
-            let c: Vec<&str> = l.splitn(5, '\t').collect();
-            (c.len() == 5 && c[0] == today && c[1] == PLAN).then(|| c[4].to_string())
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_plan_line_carries_its_file_verb_and_its_drop_verb() {
-        assert_eq!(
-            plan_text("/home/k/.claude/plans/a-b.md", "demo", "29d", "/home/k"),
-            "File this plan: kblab item plan ~/.claude/plans/a-b.md (or drop it: mark its phases - [-]; demo, 29d)."
-        );
-        // a path outside the home, and one that only starts with its letters, stay whole
-        assert!(
-            plan_text("/home/kb/p.md", "", "3d", "/home/k").contains("item plan /home/kb/p.md (")
-        );
-        assert!(plan_text("/p.md", "", "3d", "/home/k").ends_with("; 3d)."));
-    }
-
-    #[test]
-    fn the_briefing_takes_only_todays_plan_rows() {
-        let batch = "2026-12-22\tabc123\tdemo\tyes\tShip it?\n2026-12-22\tplan\tdemo\t\tFile a.\n";
-        assert_eq!(plans_of(batch, "2026-12-22"), ["File a."]);
-        assert!(plans_of(batch, "2026-12-23").is_empty());
-        assert!(plans_of("", "2026-12-22").is_empty());
-    }
 
     fn codes() -> Vec<String> {
         vec!["ar".into(), "hc".into()]

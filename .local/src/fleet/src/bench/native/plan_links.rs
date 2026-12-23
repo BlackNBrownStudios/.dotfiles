@@ -48,18 +48,6 @@ impl Feeds for Reads<'_> {
     }
 }
 
-/// `$KEY` when set and not empty.
-fn set(key: &str) -> Option<String> {
-    std::env::var(key).ok().filter(|v| !v.is_empty())
-}
-
-fn unfiled(cache: &Cache) -> Option<Vec<Unfiled>> {
-    planlinks::backlog(&Reads {
-        cache,
-        board: io::words(&conf::get("BENCH_BOARD_CMD")),
-    })
-}
-
 /// The loose rows of every plan approved since the cutover, a plan with a session too.
 fn loose(cache: &Cache) -> Option<Vec<Value>> {
     let (ledger, cutover) = planlinks::window()?;
@@ -121,7 +109,7 @@ pub fn plan_notes(c: &Call) -> (String, Vec<Value>) {
 /// unreadable is 0, the strict count: an over-count, never a hidden one (ar-6517). lib/chain.sh
 /// `reap_grace` is the same reading for the bash orphan_held.
 pub(super) fn reap_grace() -> i64 {
-    let file = set("BENCH_DISPATCH_CONF").map_or_else(DispatchConf::path, PathBuf::from);
+    let file = planlinks::set("BENCH_DISPATCH_CONF").map_or_else(DispatchConf::path, PathBuf::from);
     DispatchConf::load_at(&file)
         .ok()
         .and_then(|c| {
