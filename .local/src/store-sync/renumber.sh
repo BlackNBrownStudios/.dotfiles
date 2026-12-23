@@ -33,6 +33,7 @@ renumbered_rows() {
         # `git grep --heading` names each file of the second parent before its lines. A box with no id under a row is a step of it.
         index($0, head) == 1 { cur = ""; next }
         /^[ \t]*- \[.\] / { if (match($0, re)) cur = substr($0, RSTART + 8, RLENGTH - 8); else if (/^-/) cur = "" }
+        cur != "" && /^[ \t]+(- )?taken by a plan phase, which runs on this row/ { delete brief[FILENAME, cur] }
         cur != "" && /^[ \t]/ && !((FILENAME, cur) in brief) && match($0, /Phases? [0-9]+( and [0-9]+)* of the plan /) { brief[FILENAME, cur] = substr($0, RSTART) }
         match($0, re) {
           id = substr($0, RSTART + 8, RLENGTH - 8)

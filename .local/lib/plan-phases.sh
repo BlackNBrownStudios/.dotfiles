@@ -238,7 +238,7 @@ plan_row_follow() {
   mapfile -d '' -t fs < <({
     for slug in $3; do find "$PLAN_STORE" -type f -name "$slug.md" -print0; done
     # The new id too: a plan an earlier run already moved says this side's row has its line.
-    grep -rlF --null --include='*.md' -e "<!-- row:$1 -->" "$PLAN_STORE"
+    grep -rlF --null --include='*.md' -e "<!-- row:$1 -->" -e "<!-- row:$2 -->" "$PLAN_STORE"
   } 2>/dev/null | sort -zu)
   [ "${#fs[@]}" -eq 0 ] || _pp_store plan-row-follow --epics "$3" --ours "$4" --theirs "$5" -- "$1" "$2" "${fs[@]}"
 }
