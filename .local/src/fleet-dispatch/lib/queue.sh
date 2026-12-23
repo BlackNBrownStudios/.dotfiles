@@ -647,7 +647,7 @@ pick_item() {
   workers=$(probed_workers)
   # In this shell: the account room each item's route reads (host_agent), once a pick, wherever a row's harness column is read.
   [ -z "$workers" ] && [ -z "${HOST_KIT[$FLEET_HOST]+x}" ] || acct_room || ACCT_RC=$?
-  [ -n "${HOST_ROOM[$FLEET_HOST]+x}" ] || own_row
+  [ -n "${HOST_ROOM[$FLEET_HOST]+x}" ] || fill_own_row
   [ -z "$workers" ] && [ "${TRAINEE_PASS:-0}" = 0 ] || SELF_PACE=$(machine_why)
   if [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}" != 00 ]; then waits="the trainee floor's item waits"; fi
   PICKED='' PICK_WHY='' PICK_FULL=1 PLACE_HOST='' PICK_RESERVED=''

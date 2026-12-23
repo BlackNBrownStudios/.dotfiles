@@ -55,9 +55,9 @@ holder_room() {
   echo "$k $y $sh $(grep -c '^s ' <<<"$mem" || true) $why"
 }
 
-# own_row [<holder room>] -- fill this machine's row's room in the table (HOST_ROOM), from holder_room unless the caller
+# fill_own_row [<holder room>] -- fill this machine's row's room in the table (HOST_ROOM), from holder_room unless the caller
 # read it. Its one writer.
-own_row() { HOST_ROOM[$FLEET_HOST]=${1:-$(holder_room)}; }
+fill_own_row() { HOST_ROOM[$FLEET_HOST]=${1:-$(holder_room)}; }
 
 # own_room <live units> [<gap>] [<holder room>] -- UNITS_FREE, the run units this machine's own starts may take: the pace target less
 # <live units>, at most what its measured memory holds (holder_room, or <holder room> when the caller read it), which its row
@@ -66,7 +66,7 @@ own_row() { HOST_ROOM[$FLEET_HOST]=${1:-$(holder_room)}; }
 # UNITS_FREE, never its row's memory, which each start here takes from (start_units, host_why).
 own_room() {
   local free=$(( TARGET - $1 )) mem
-  own_row "${3:-}"; HOST_TAKEN[$FLEET_HOST]=0
+  fill_own_row "${3:-}"; HOST_TAKEN[$FLEET_HOST]=0
   mem=$(host_free "$FLEET_HOST")
   [ "$free" -le "$mem" ] || free=$mem
   [ "${2:-1}" -gt 0 ] || free=0

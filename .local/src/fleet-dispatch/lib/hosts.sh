@@ -351,7 +351,7 @@ probe_hosts() {
   fig=$(for name in $(probed_workers); do printf '%s\n' "${mem[$name]:-}"; done | dispatch_store mem-figure --settle "$(( WAKE_SETTLE_MIN * 60 ))")
   for name in "${!HOST_PROBE[@]}"; do HOST_ROOM[$name]=$(host_room "$name" "${mem[$name]:-}" "$fig"); done
   # This machine's row holds its own memory's room, read as a start here reads it (holder_room), whether the roster lists it or not.
-  [ -n "${1:-}" ] || own_row
+  [ -n "${1:-}" ] || fill_own_row
 }
 
 # host_room <name> <mem section> <fleet kB> -> "<slots> <young> <memory share %> <sessions|-> <why>" after a probe
