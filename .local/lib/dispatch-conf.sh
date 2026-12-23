@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # dispatch-conf.sh - the one reading of fleet-dispatch.conf, so every tool agrees on what a key holds:
-# fleet-dispatch's dispatch_conf_load sets its keys from dispatch_conf_pairs, and fleet-bench reads a switch with
-# dispatch_conf_value; both see a live `dispatch.*` setting ahead of the conf line. The off list is the project
+# fleet-dispatch's dispatch_conf_load sets its keys from dispatch_conf_pairs, which puts a live `dispatch.*`
+# setting ahead of the conf line (fleet's dispatch_conf.rs reads the same for the native verbs). The off list is the project
 # pages' #dispatch/off tags (dispatch_switches, dispatch_switches_off), which fleet-dispatch, agentctl-release-cut and fleet-bench read; dispatch_off_project is the one match on it.
 
 
@@ -18,14 +18,6 @@ dispatch_conf_pairs() {
   done <<<"$ov"
   sed -n "s/^\(DISPATCH_[A-Z0-9_]*\)=[\"']\{0,1\}\([^\"']*\)[\"']\{0,1\}[[:space:]]*$/\1=\2/p" "$1" 2>/dev/null
   return 0
-}
-
-# dispatch_conf_value <conf> <key> -> the value in force for <key>: its override, else <conf>'s first line, as
-# dispatch_conf_load keeps the first; exit 1 when nothing sets it or the override layer cannot be read
-dispatch_conf_value() {
-  local pairs
-  pairs=$(dispatch_conf_pairs "$1") || return 1
-  printf '%s\n' "$pairs" | awk -v k="$2" 'index($0, k "=") == 1 { print substr($0, length(k) + 2); f = 1; exit } END { exit !f }'
 }
 
 # dispatch_switches -- the project pages' tags as `notes projects --switches` prints them (`<project> <field>

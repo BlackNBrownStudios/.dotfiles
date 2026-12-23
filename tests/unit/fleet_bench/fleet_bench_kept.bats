@@ -26,7 +26,7 @@ BENCH_BIN=\$(dirname "\$0")
 say() { printf '%s\n' "\$*" >&2; }
 . "$REPO_ROOT/.local/src/fleet-bench/kept.sh"
 . "$REPO_ROOT/.local/lib/fleet-hosts.sh"   # fleet_ssh_why, the one reader of ssh's failure text
-holder_remote() { [ -s "$SANDBOX/holder" ] && cat "$SANDBOX/holder"; }
+bench_store() { [ "\$1" = holder-remote ] && [ -s "$SANDBOX/holder" ] && cat "$SANDBOX/holder"; }
 fleet_host_run() {
   echo "\$FLEET_SSH_TIMEOUT \$*" >> "$SANDBOX/hop.log"
   [ ! -e "$SANDBOX/refused" ] || { echo "kblack0610@192.0.2.1: Permission denied (publickey)." >&2; return 255; }

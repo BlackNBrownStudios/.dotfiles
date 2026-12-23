@@ -85,12 +85,11 @@
 //! - `pipeline-json --now EPOCH --registry FILE --limits FILE --profile P --intake-dir DIR
 //!   --intake-tail N [--ingest FILE] [--conf-dir DIR] [--stopped FILE] [--items FILE] [--done FILE]
 //!   [--feed FILE] [--record FILE] [--verdicts FILE] [--headroom FILE] [--passes FILE]
-//!   [--holder HOST]`: chain.sh's pipeline snapshot, compact, over the reads it
+//!   [--holder HOST]`: the pipeline snapshot, compact, over the reads its caller
 //!   gathered; a source with no flag is one it could not read, so its numbers are null. Exits 1
 //!   when the stage registry cannot be read.
 
 mod band2;
-mod band4;
 mod bash_fns;
 mod eta;
 use super::{board, churn, flow, kpi, live, pipeline, prom, queue, requests, routes, sample};
@@ -295,7 +294,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
             print(&board::tree(&feed, &items, t))?;
         }
         _ if findings_cmd::op(c)? || forecast_verbs_cmd::op(c)? => {}
-        _ if sample_op(c)? || eta::op(c)? || prom_op(c)? || bash_fns::op(c)? || band4::ops(c)? => {}
+        _ if sample_op(c)? || eta::op(c)? || prom_op(c)? || bash_fns::op(c)? || band2::op(c)? => {}
         _ if super::reds_ops::op(c)? || report::op(c)? || super::rules_ops::op(c)? => {}
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "canary-ablate" => return bash_fns::canary(c),
@@ -340,15 +339,9 @@ fn routes_op(c: &Call) -> Result<(), Fail> {
             print(&ctx.triage_lookup(keys))?;
         }
         "triage-coverage" => {
-            let (mut ctx, _) = routes_ctx(c, Some(0), &["--agents", "--skill-cmd", "--count"])?;
+            let (mut ctx, _) = routes_ctx(c, Some(0), &["--agents", "--skill-cmd"])?;
             let lines = ctx.coverage(need(c, "--agents")?, need(c, "--skill-cmd")?);
-            match c.flag("--count") {
-                Some(_) => print(&format!(
-                    "routes_unresolved={}\n",
-                    lines.lines().filter(|l| !l.is_empty()).count()
-                ))?,
-                None => print(&lines)?,
-            }
+            print(&lines)?;
         }
         op => return Err(Fail::Usage(format!("no op {op}"))),
     }
@@ -766,7 +759,7 @@ fn scores_cmd(c: &Call) -> Result<(), Fail> {
     print(&out)
 }
 
-/// pipeline-json: the pipeline snapshot over the sources chain.sh gathered.
+/// pipeline-json: the pipeline snapshot over the sources its caller gathered.
 fn pipeline_cmd(c: &Call) -> Result<(), Fail> {
     const OPTIONAL: [&str; 12] = [
         "--ingest",

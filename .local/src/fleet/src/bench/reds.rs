@@ -1,5 +1,5 @@
 //! The reds math: each red fix's outcome and due time and each cleanup merge's (reds_json), the
-//! KPI lines (reds_counts) and the reds table (cmd_reds). native/reds makes the reads: the queue
+//! KPI lines (counts) and the reds table (cmd_reds). native/reds makes the reads: the queue
 //! items, the live reds, the holds, the parsed and routed titles, the watches.
 //! A value jq could not have read the same way (a title or tags that are not text, a time that is
 //! not a string) fails the call, as it failed the jq.
@@ -496,7 +496,7 @@ pub fn rows(items: &Value, f: &Facts) -> R<Vec<Value>> {
     Ok(out)
 }
 
-/// reds_counts' KPI lines over `rows`: merged fixes whose red is back or never went and that
+/// The reds KPI lines over `rows`: merged fixes whose red is back or never went and that
 /// nothing owns (owners), finished since `fix` (`?` when `partial`, a hold or the board unread),
 /// and the median minutes from queued to merged.
 pub fn counts(rows: &[Value], fix: f64, partial: bool) -> R<String> {

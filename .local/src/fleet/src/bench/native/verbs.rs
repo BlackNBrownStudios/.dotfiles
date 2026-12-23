@@ -1,5 +1,5 @@
 //! fleet-bench's native verbs: queue, requests, sources, sizes, churn and inflow (review,
-//! sections and prs live in review.rs and prs.rs). Each parses
+//! sections and prs live in review.rs and prs.rs, the chain verbs in chain_verbs.rs). Each parses
 //! its arguments as the bash `cmd_*` did (the same usage line, exit 2), gathers its inputs here (reads.rs)
 //! and has a store op shape them. `fleet-bench --help`-style text stays in the bash entry's header.
 
@@ -28,10 +28,13 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("forecast", super::epics_run::forecast_verb),
     ("epics", super::epics_run::epics_verb),
     ("throughput", super::throughput_run::throughput),
+    ("chain", super::chain_verbs::chain),
+    ("pipeline", super::chain_verbs::pipeline),
+    ("prio-defaults", super::chain_verbs::prio_defaults),
 ];
 
 /// The run's read cache, or the refusal that ends the verb.
-fn cache() -> Result<Cache, i32> {
+pub(super) fn cache() -> Result<Cache, i32> {
     Cache::open().map_err(|e| {
         io::say(&e);
         1

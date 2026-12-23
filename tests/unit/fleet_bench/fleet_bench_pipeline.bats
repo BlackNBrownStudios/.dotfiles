@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench, the pipeline (lib/chain.sh): WIP, age, flows and drift per step, its --check names, the dispatch why and the snapshot.
+# fleet-bench, the pipeline (fleet src/bench/pipeline/): WIP, age, flows and drift per step, its --check names, the dispatch why and the snapshot.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 # shard-seconds: 21 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
@@ -840,9 +840,9 @@ $(r asked 'ask:k2=a+b (pending)')"
   run "$SUBJECT" pipeline --json
   assert_failure 1
   source "$SUBJECT_SRC"
-  run chain_counts "$T0"
+  run bench_store chain-counts --now "$T0"
   assert_output --partial 'cannot be read'
-  run --separate-stderr chain_counts "$T0"
+  run --separate-stderr bench_store chain-counts --now "$T0"
   local k
   for k in chain_drift chain_inbox_drift step_age_p90_{queued,running,review} queue_net_24h; do assert_line "$k=?"; done
 }
@@ -925,7 +925,7 @@ SH
   source "$SUBJECT_SRC"
   publish_window "$T0"
   before=$(cat "$PIPELINE_SNAPSHOT")
-  pipeline_json() { return 1; }
+  bench_store() { [ "$1" != pipeline-read ] && "$SPLIT_BIN/fleet-bench" store "$@"; }
   run publish_window "$((T0 + 600))"
   assert_success
   assert_output --partial "the rollup failed"
@@ -936,7 +936,7 @@ SH
   pipeline_fixture
   jq -cn '{runnable: 5, held: null, held_kind: null, starved_min: 60}' > "$BENCH_HEADROOM"
   source "$SUBJECT_SRC"
-  run bench_prom "$T0" "$(pipeline_json "$T0")"
+  run bench_prom "$T0" "$(bench_store pipeline-read --now "$T0")"
   assert_success
   assert_line 'agent_chain_wip{step="backlog"} 2'
   assert_line 'agent_chain_age_ratio{step="running"} 0.5'

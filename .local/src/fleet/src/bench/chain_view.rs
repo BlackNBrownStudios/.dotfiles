@@ -1,6 +1,5 @@
-//! chain.sh's and the old reds.sh's depth-4 to depth-6 key lines that were jq over reads the bash already
-//! made (plan P150): the ownerless items' note and check, the pipeline's chain keys, the KPI
-//! table cut to some keys, and each hold's row key. The bash keeps the reads: the queue, the pipeline record, the KPI bars.
+//! The chain's and the reds' key lines over reads their caller made (plan P150): the ownerless items'
+//! note and check, the pipeline's chain keys, the KPI table cut to some keys, and each hold's row key.
 
 use super::chain::ownerless;
 use super::reds::key as idx;
@@ -36,7 +35,7 @@ pub fn ownerless_check(items: &[Value]) -> String {
     )
 }
 
-/// chain_pipeline's lines of a pipeline_json answer: the drifts, each step's age p90 measure and
+/// The chain count's lines of a `pipeline-json` answer: the drifts, each step's age p90 measure and
 /// the queued step's 24h net, `?` for each one unread.
 pub fn pipeline_kv(pl: &Value) -> String {
     let n = |v: &Value| match v {
@@ -64,20 +63,6 @@ pub fn pipeline_kv(pl: &Value) -> String {
     };
     out.push(format!("queue_net_24h={net}"));
     out.join("\n") + "\n"
-}
-
-/// chain_json's cut: the KPI table's entries whose key is one of `keys` (space-separated).
-pub fn pick_keys(table: &Value, keys: &str) -> Value {
-    let ks: Vec<&str> = super::kpi::split(keys).collect();
-    match table {
-        Value::Obj(kv) => Value::Obj(
-            kv.iter()
-                .filter(|(k, _)| ks.contains(&k.as_str()))
-                .cloned()
-                .collect(),
-        ),
-        other => other.clone(),
-    }
 }
 
 /// reds_live's row key of one hold_reds record.
@@ -133,9 +118,7 @@ mod tests {
     }
 
     #[test]
-    fn keys_and_holds() {
-        let t = v(r#"{"a":{"7d":1},"b":2,"c":3}"#);
-        assert_eq!(pick_keys(&t, "c a").to_json(), r#"{"a":{"7d":1},"c":3}"#);
+    fn hold_keys() {
         assert_eq!(
             hold_key(&v(r#"{"name":"x"}"#)).unwrap(),
             "fix(hold): x went red"

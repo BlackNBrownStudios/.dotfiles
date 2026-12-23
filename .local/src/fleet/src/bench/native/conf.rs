@@ -9,7 +9,6 @@ use std::path::PathBuf;
 /// `KEY`, its default as the entry writes it (`$HOME`, `$PUB` and `$BOARD_SHIP_DAYS` expand in [`get`]).
 pub const DEFAULTS: &[(&str, &str)] = &[
     ("BENCH_WINDOW_H", "24"),
-    ("BENCH_QUEUE_STATS_CMD", "queue_stats"),
     ("BENCH_QUEUE_DAYS", "7"),
     ("BENCH_POINTS_STEP_MIN", "15"),
     ("BENCH_SIZES_DAYS", "28"),
@@ -85,18 +84,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("BENCH_PROJECTS_CMD", "notes projects --stats --json"),
     ("BENCH_DISPATCH_STATS_CMD", "dispatch_room"),
     ("BENCH_ALL_ITEMS_CMD", "queue_view --state all"),
-    ("CHAIN_DAYS", "7"),
-    ("BENCH_LEAD_DAYS", "28"),
-    ("BENCH_RELEASES_CMD", "hub releases --json"),
-    ("BENCH_RELEASED_CMD", "release-state released"),
-    ("BENCH_VERDICTS_CMD", "dispatch_verdicts"),
     ("BENCH_BOARD_IDS_CMD", "notes board --json"),
-    ("BENCH_SYNC_CMD", "timeout 30 store-sync-age --peers --notes"),
-    ("BENCH_DUPS_CMD", "timeout 60 skill-drift --dups --json"),
-    ("BENCH_STEPS_CMD", "notes log --steps --json"),
     ("BENCH_STOPPED_CMD", "dispatch_stopped"),
-    ("BENCH_INTAKE_TAIL", "1000"),
-    ("PRIO_SAMPLE", "3"),
 ];
 
 /// The settings the reds read whose `: "${KEY:=default}"` line is a shared lib's under `.local/lib`
@@ -116,6 +105,131 @@ pub const LIB_DEFAULTS: &[(&str, &str)] = &[
     ),
     ("PLAN_CUTOVER_EPOCH", planlinks::CUTOVER_EPOCH),
 ];
+
+/// The settings the entry has no line for, as nothing in bash reads them.
+pub const OWN_DEFAULTS: &[(&str, &str)] = &[
+    ("BENCH_QUEUE_STATS_CMD", "queue_stats"),
+    ("BENCH_MIX_CMD", "queue_mix"),
+    ("BENCH_LEAD_DAYS", "28"),
+    ("BENCH_RELEASES_CMD", "hub releases --json"),
+    ("BENCH_RELEASED_CMD", "release-state released"),
+    ("BENCH_VERDICTS_CMD", "dispatch_verdicts"),
+    (
+        "BENCH_SYNC_CMD",
+        "timeout 30 store-sync-age --peers --notes",
+    ),
+    ("BENCH_DUPS_CMD", "timeout 60 skill-drift --dups --json"),
+    ("BENCH_STEPS_CMD", "notes log --steps --json"),
+    ("BENCH_INTAKE_TAIL", "1000"),
+    ("PRIO_SAMPLE", "3"),
+    ("CHAIN_DAYS", "7"),
+    ("CHAIN_LOCK_WAIT_S", "600"),
+];
+
+/// How old a chain count `chain --kpi` reuses: under the chain-<key> watches' 1h interval.
+// limit(fact): a count older than this is taken again, ahead of the watch's next hour
+pub const CHAIN_SNAPSHOT_MAX_S: i64 = 3300;
+/// A board_orphan_started sighting written this long before a count restarts there (orphan-held).
+// mechanism: twice the reuse age, the longest two counts that follow each other sit apart
+pub const CHAIN_ORPHAN_GAP_S: i64 = 2 * CHAIN_SNAPSHOT_MAX_S;
+/// The chain KPIs whose count reads the fix watermark: only these read a count per watermark
+/// (chain_verbs.rs snapshot); a new reader of it in a count must be named here.
+pub const CHAIN_FIX_KEYS: &str = "untracked_merged_prs merged_open_rows reds_unfixed";
+/// The KPI table rows `chain` prints and grades; the entry's KPI_CHAIN, which says what each counts.
+pub const KPI_CHAIN: &str = "untracked_merged_prs board_orphan_started merged_open_rows ownerless_running landed_unverified epic_idle_h release_overdue version_tag_drift doctor_fail dup_pairs copy_stock_over fn_over_cap plans_unqueued plan_rows_loose routes_unresolved reds_unfixed reds_spent requested_unstarted_h ready_unstarted_h orphan_request_rows next_up_blocked done_inline_old prio_default request_to_live_h chain_drift chain_inbox_drift step_age_p90_queued step_age_p90_running step_age_p90_review queue_net_24h";
+/// plan-phases.sh's BOARD_GATED_RE: the tags that gate an open row.
+pub const BOARD_GATED_RE: &str = "^(after|at|ask|pr|hold|rbw|nightly|outbox)/";
+/// The nightly copy scan reads `?` once it is this old: one missed night still reads.
+// limit(fact): the scan is nightly, so a second missed night means the figure is not current
+pub const BENCH_STOCK_MAX_AGE_H: i64 = 48;
+/// The dispatch record's lines the pipeline reads: more than a day of passes (about 1000, 2026-11-23).
+// mechanism: the read bound of the dispatch record, past a day of passes
+pub const BENCH_RECORD_TAIL: usize = 5000;
+
+/// `$KEY` when set and not empty, else what `or` gives.
+fn env_or(key: &str, or: impl FnOnce() -> String) -> String {
+    crate::env_set(key).unwrap_or_else(or)
+}
+
+/// `$<over>`, else `<agent store>/<store>/<file>`; empty when the store cannot be named.
+fn in_store(over: &str, store: &str, file: &str) -> String {
+    env_or(over, || {
+        agent_core::store::dir(store)
+            .map(|d| d.join(file).display().to_string())
+            .unwrap_or_default()
+    })
+}
+
+/// `${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}/<rel>`.
+fn agentctl_state(rel: &str) -> String {
+    agent_core::paths::home_state_dir("AGENTCTL_STATE_DIR", "agentctl")
+        .join(rel)
+        .display()
+        .to_string()
+}
+
+/// The last nightly notes doctor, which agentctl-project-index writes to the synced store (ar-6518).
+pub fn doctor_last() -> String {
+    in_store("BENCH_DOCTOR_LAST", "bench", "doctor.last")
+}
+
+/// The last night's copy stock, which agentctl-docs-cleanup writes to the synced store.
+pub fn stock_last() -> String {
+    in_store("BENCH_STOCK_LAST", "bench", "stock.last")
+}
+
+/// The last dispatch pass's gate and its standing hold.
+pub fn headroom() -> String {
+    env_or("BENCH_HEADROOM", || {
+        crate::dispatch_conf::dir()
+            .join("headroom.json")
+            .display()
+            .to_string()
+    })
+}
+
+/// One JSON line per dispatch pass (fleet-dispatch pass_record).
+pub fn passes() -> String {
+    env_or("BENCH_PASSES", || {
+        agentctl_state("fleet-dispatch/passes.jsonl")
+    })
+}
+
+/// One JSON line per dispatch room read, beside the passes (fleet-dispatch room_record).
+pub fn room_log() -> String {
+    env_or("BENCH_ROOM_LOG", || {
+        std::path::Path::new(&passes())
+            .with_file_name("room.jsonl")
+            .display()
+            .to_string()
+    })
+}
+
+/// The intake runner's agent-proof state: its hold and activity.log (pipeline/ingest.rs `intake`).
+pub fn intake_dir() -> String {
+    env_or("BENCH_INTAKE_DIR", || agentctl_state("inbox-triage"))
+}
+
+/// `${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}`: this machine's dispatch state.
+pub fn dispatch_state() -> String {
+    agent_core::paths::home_state_dir("FLEET_DISPATCH_STATE", "agentctl/dispatch")
+        .display()
+        .to_string()
+}
+
+/// A recheck's start (`SENTINEL_RECHECK_AT`) when it is an epoch, else 0: a count from before it is
+/// not reused.
+pub fn recheck_at() -> i64 {
+    env_epoch("SENTINEL_RECHECK_AT")
+}
+
+fn env_epoch(key: &str) -> i64 {
+    std::env::var(key)
+        .ok()
+        .filter(|v| agent_core::digits(v))
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
+}
 
 /// The entry's `BOARD_SHIP_DAYS=7` (a plain assignment, so no env override).
 pub const BOARD_SHIP_DAYS: &str = "7";
@@ -151,6 +265,7 @@ pub fn get(key: &str) -> String {
     }
     DEFAULTS
         .iter()
+        .chain(OWN_DEFAULTS)
         .chain(LIB_DEFAULTS)
         .find(|(k, _)| *k == key)
         .map(|(_, d)| *d)
@@ -184,11 +299,7 @@ pub fn whole(key: &str) -> Result<i64, String> {
 
 /// The entry's FIX_SINCE: Sentinel's fix watermark (`SENTINEL_SINCE`) when it is an epoch, else 0.
 pub fn fix_since() -> i64 {
-    std::env::var("SENTINEL_SINCE")
-        .ok()
-        .filter(|v| agent_core::digits(v))
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0)
+    env_epoch("SENTINEL_SINCE")
 }
 
 /// The bench store (`FLEET_BENCH_DIR`, else `<store>/bench`): the progress samples and the estimates.
@@ -236,7 +347,6 @@ mod tests {
     /// The settings made in this process that bash still reads too, each with the command it runs:
     /// the same read as the name in DEFAULTS. A setting not here has no line in the entry.
     const BASH_READS: &[(&str, &str)] = &[
-        ("BENCH_QUEUE_STATS_CMD", "agent-queue stats --json"),
         (
             "BENCH_HOLDS_CMD",
             "timeout 30 fleet-dispatch provider-holds",
@@ -264,6 +374,13 @@ mod tests {
                 "{key} differs from the bash entry's line"
             );
         }
+        for (key, _) in OWN_DEFAULTS {
+            assert!(
+                !text.contains(&format!("{{{key}:")) && !text.contains(&format!("\n{key}=")),
+                "{key}: a bash line sets it too"
+            );
+        }
+        assert!(text.contains(&format!("\nKPI_CHAIN=\"{KPI_CHAIN}\"\n")));
         assert!(text.contains(&format!("\nBOARD_SHIP_DAYS={BOARD_SHIP_DAYS} ")));
         let crate_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let libs: Vec<String> = [
@@ -284,6 +401,7 @@ mod tests {
             );
         }
         let plans = &libs[3];
+        assert!(plans.contains(&format!("\nBOARD_GATED_RE='{BOARD_GATED_RE}'\n")));
         assert!(plans.contains(&format!("\nPLAN_LEDGER_DAYS={}\n", planlinks::LEDGER_DAYS)));
         assert!(plans.contains(&format!("\nPLAN_QUIET_MIN={} ", planlinks::QUIET_MIN)));
         assert!(text.contains(&format!("\nDONE_KEYS_SIZES={DONE_KEYS_SIZES}\n")));

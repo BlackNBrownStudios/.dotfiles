@@ -142,7 +142,7 @@ ledger_roster() {
 # their own, so they run at once in one read cache and print in this order (ar-4590: serial, the
 # kpi call took 345 s at load 13).
 # The chain section counts now, except under `kpi --check` (KPI_CHECK_CHAIN set): that probe read the pass's
-# chain count itself (KPI_CHECK_COUNTS, from chain_snapshot) so it can say when it could not, and its
+# chain count itself (KPI_CHECK_COUNTS, from store chain-snapshot) so it can say when it could not, and its
 # section prints that, or nothing for an ERE that names no chain KPI (ar-7464).
 ledger_counts() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads ledger_counts; return; }
@@ -155,7 +155,7 @@ ledger_counts() {
   par_go 4 ledger_points "$t"
   par_go 5 ledger_local "$t"
   par_go 6 ledger_systems
-  if [ -n "${KPI_CHECK_CHAIN+x}" ]; then par_go 7 printf '%s' "${KPI_CHECK_COUNTS:+$KPI_CHECK_COUNTS$'\n'}"; else par_go 7 chain_counts "$t"; fi
+  if [ -n "${KPI_CHECK_CHAIN+x}" ]; then par_go 7 printf '%s' "${KPI_CHECK_COUNTS:+$KPI_CHECK_COUNTS$'\n'}"; else par_go 7 bench_store chain-counts --now "$t" --read-cache "${BENCH_READ_CACHE:-}"; fi
   par_wait
   for s in 1 2 3 4 5 6 7; do cat "$PAR/$s"; done
 }

@@ -21,7 +21,7 @@ kept_holder() {
   [ -z "${BENCH_HOLDER_HOP:-}${BENCH_KEPT_BEHIND:-}" ] || return 1
   [[ " $BENCH_HOP_VERBS " == *" $verb "* ]] || return 1
   for a in "$@"; do [ "$a" = --json ] || return 1; done
-  holder_remote
+  bench_store holder-remote
 }
 
 # kept_hop <holder> <verb> [option...] -> the read as the holder answers it, from its own kept result, with its status.

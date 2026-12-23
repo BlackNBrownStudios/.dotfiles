@@ -1,26 +1,16 @@
-//! chain.sh's chain counts as store ops, each section on its own thread:
+//! The chain counts, each section on its own thread, and the pipeline snapshot's reads:
 //!
-//! - `chain-counts --now T ...`: one `key=value` line per KPI_CHAIN entry, `?` when its source cannot
-//!   be read, in the order chain.sh printed them. The link, board, lead time and pipeline sections
-//!   read here, as do the plan counts (plan_links.rs) and the release link (release.rs); the route section
-//!   is still bash's and comes in as a file (`--routes`, read on a thread of its own while bash writes it).
-//! - `chain-fix-counts --now T ...`: only the lines that read the fix watermark (`--fix-since`): the
-//!   links and reds_unfixed (chain_snapshot).
-//! - `board-links --now T`: the rows behind the board chain KPIs ([`super::board_links`]).
-//! - `lead-read --now T`: request to live over the done items (lead.rs computes it).
-//! - `pipeline-read --now T ...`: the pipeline snapshot (pipeline/ computes it).
+//! - `chain-counts --now T [--read-cache DIR]`: one `key=value` line per KPI_CHAIN entry, `?` when its
+//!   source cannot be read, in KPI_CHAIN's order. [`counts_now`] is the same count in process.
+//! - `pipeline-read --now T [--read-cache DIR]`: the pipeline snapshot (pipeline/ computes it).
 //!
-//! Each takes `--read-cache DIR` and `--share DAY` (with_reads and chain_share), else opens a cache of
-//! its own. What bash works out before the call comes as flags: `--dir` (the bench store), `--gap`
-//! (CHAIN_ORPHAN_GAP_S), `--lock-wait` (CHAIN_LOCK_WAIT_S), `--gated-re` (BOARD_GATED_RE), `--map`
-//! (BENCH_PROJECT_MAP), `--fix-since` (FIX_SINCE), the local files (`--doctor`, `--stock`,
-//! `--stock-max-s`, `--headroom`, `--passes`, `--room`, `--record-tail`, `--intake-dir`,
-//! `--dispatch-state`). The rest are settings (conf.rs).
+//! Every setting is conf.rs's; the fix watermark ([`counts_at`]'s `fix`) starts the links and
+//! reds_unfixed at a watch's fix.
 
 use super::conf;
 use super::io::{self, Cache, Temp};
 use super::reads;
-use crate::bench::sources_read;
+use crate::bench::{routes, sources_read};
 use crate::call::strs;
 use crate::call::Call;
 use crate::clock;
@@ -28,13 +18,7 @@ use crate::json::{self, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const OPS: [&str; 5] = [
-    "chain-counts",
-    "chain-fix-counts",
-    "board-links",
-    "lead-read",
-    "pipeline-read",
-];
+const OPS: [&str; 2] = ["chain-counts", "pipeline-read"];
 
 const BOARD_KEYS: [&str; 3] = ["orphan_request_rows", "next_up_blocked", "done_inline_old"];
 
@@ -44,20 +28,10 @@ pub(super) fn op(c: &Call) -> Option<i32> {
     }
     let result = (|| -> Result<i32, String> {
         let cache = super::ops::cache(c)?;
-        let r = Run {
-            c,
-            t: crate::call::whole(c, "--now")?,
-            cache: &cache,
-            grace: super::plan_links::reap_grace().to_string(),
-        };
+        let t = crate::call::whole(c, "--now")?;
         let (rc, out) = match c.op.as_str() {
-            "chain-counts" => (0, counts(&r, false)),
-            "chain-fix-counts" => (0, counts(&r, true)),
-            "board-links" => {
-                super::board_links::read(r.t, r.cache).map_or((1, String::new()), |bl| (0, bl))
-            }
-            "lead-read" => lead(&r),
-            "pipeline-read" => pipeline(&r),
+            "chain-counts" => (0, counts_now(t, &cache)),
+            "pipeline-read" => pipeline_read(t, &cache),
             op => return Err(format!("{op}: no such op")),
         };
         io::out(&out);
@@ -69,17 +43,50 @@ pub(super) fn op(c: &Call) -> Option<i32> {
     }))
 }
 
+/// Every KPI_CHAIN line counted at `t` under the fix watermark SENTINEL_SINCE names, over the
+/// reads of `cache`.
+pub(super) fn counts_now(t: i64, cache: &Cache) -> String {
+    counts_at(t, cache, conf::fix_since(), false)
+}
+
+/// The count under the fix watermark `fix`; `fix_only` counts only the lines that read it (the links
+/// and reds_unfixed), a few reads and a filter. Every queue view is cut from one listing, back to the
+/// oldest day a count reads but lead's keyed read: the reds (REDS_DAYS) or the done links
+/// (CHAIN_DAYS + 1). A reader that asks further back lists on its own, so a longer window costs a
+/// listing, never a count.
+pub(super) fn counts_at(t: i64, cache: &Cache, fix: i64, fix_only: bool) -> String {
+    let days = conf::whole("REDS_DAYS")
+        .unwrap_or(7)
+        .max(conf::whole("CHAIN_DAYS").unwrap_or(7) + 1);
+    let share = clock::local_day(t - days * 86400);
+    let shared = Cache::at(&cache.dir.display().to_string(), &share);
+    let mut r = Run::new(t, &shared);
+    r.fix = fix;
+    counts(&r, fix_only)
+}
+
+/// `pipeline-read`: the status and stdout of `store pipeline-json` over its sources.
+pub(super) fn pipeline_read(t: i64, cache: &Cache) -> (i32, String) {
+    pipeline(&Run::new(t, cache))
+}
+
 struct Run<'a> {
-    c: &'a Call,
     t: i64,
     cache: &'a Cache,
+    /// The fix watermark, 0 for none.
+    fix: i64,
     /// DISPATCH_REAP_GRACE, which both link reads wait out.
     grace: String,
 }
 
-impl Run<'_> {
-    fn flag(&self, f: &str) -> String {
-        self.c.flag(f).unwrap_or("").to_string()
+impl<'a> Run<'a> {
+    fn new(t: i64, cache: &'a Cache) -> Run<'a> {
+        Run {
+            t,
+            cache,
+            fix: 0,
+            grace: super::plan_links::reap_grace().to_string(),
+        }
     }
 
     fn days(&self) -> i64 {
@@ -98,26 +105,37 @@ impl Run<'_> {
             "--read-cache".into(),
             self.cache.dir.display().to_string(),
             "--share".into(),
-            self.flag("--share"),
+            self.cache.share().to_string(),
         ]
-    }
-
-    /// `<op> --dir D --now T --gap G`: the argv head of the ops that age orphaned rows.
-    fn gap_args(&self, op: &str) -> Vec<String> {
-        strs(&[
-            op,
-            "--dir",
-            &self.flag("--dir"),
-            "--now",
-            &self.t.to_string(),
-            "--gap",
-            &self.flag("--gap"),
-        ])
     }
 
     fn ingest(&self) -> String {
         reads::ingest_path(self.cache).display().to_string()
     }
+}
+
+/// `<op> --dir D --now T --gap G`: the argv head of the ops that age orphaned rows.
+pub(super) fn gap_args(op: &str, t: i64) -> Vec<String> {
+    strs(&[
+        op,
+        "--dir",
+        &bench_dir(),
+        "--now",
+        &t.to_string(),
+        "--gap",
+        &conf::CHAIN_ORPHAN_GAP_S.to_string(),
+    ])
+}
+
+/// The bench store as an argument; empty when it cannot be named, which fails the op that reads it.
+pub(super) fn bench_dir() -> String {
+    conf::bench_dir().map_or_else(
+        |e| {
+            io::say(&e);
+            String::new()
+        },
+        |d| d.display().to_string(),
+    )
 }
 
 type Section<'a> = (&'static str, Box<dyn FnOnce() -> String + Send + 'a>);
@@ -147,7 +165,7 @@ const ORDER: [&str; 13] = [
     "spent", "pipeline", "ready",
 ];
 
-/// The sections `chain-fix-counts` runs.
+/// The sections that read the fix watermark.
 const FIX: [&str; 2] = ["links", "reds"];
 
 fn counts(r: &Run, fix_only: bool) -> String {
@@ -162,12 +180,15 @@ fn counts(r: &Run, fix_only: bool) -> String {
             sec("request", || request_line(&lead(r).1)),
             sec("board", || board(r)),
             sec("local", || local(r)),
-            sec("prio", || prio(r)),
+            sec("prio", || prio_defaults(r.cache, "kv").1),
             sec("plans", || super::plan_links::count_lines(r.cache)),
-            sec("routes", || bash_file(r, "--routes")),
+            sec("routes", routes_line),
             sec("spent", spent),
             sec("pipeline", || chain_pipeline(r)),
-            sec("ready", || ready(r)),
+            sec("ready", || {
+                let wait = conf::get("CHAIN_LOCK_WAIT_S");
+                ready_unstarted(r.t, &["--wait", &wait, "--count"]).1
+            }),
         ]);
     }
     let done = run_all(sections);
@@ -183,11 +204,23 @@ fn counts(r: &Run, fix_only: bool) -> String {
         .collect()
 }
 
-/// A section bash still owns: the file its process substitution writes, read whole.
-fn bash_file(r: &Run, flag: &str) -> String {
-    r.c.flag(flag)
-        .and_then(|f| fs::read_to_string(f).ok())
-        .unwrap_or_default()
+/// routes_unresolved: the watches, runners and owned rows no triage-routes line resolves
+/// ([`routes::Ctx::coverage`]), `?` when the routes settings cannot be read.
+fn routes_line() -> String {
+    let watches = agent_core::store::dir("watches")
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    match routes::Ctx::from_env(&routes::process_env, &watches) {
+        Ok(mut ctx) => {
+            let lines = ctx.coverage(&conf::get("LEDGER_CONF_DIR"), &conf::get("BENCH_SKILL_CMD"));
+            let n = lines.lines().filter(|l| !l.is_empty()).count();
+            format!("routes_unresolved={n}\n")
+        }
+        Err(e) => {
+            io::say(&e);
+            "routes_unresolved=?\n".into()
+        }
+    }
 }
 
 /// request_to_live_h: the lead time's p50, `?` with no lead time read.
@@ -233,15 +266,15 @@ impl Sources {
 }
 
 /// `jq -sc .`: every JSON value of a read as one array; none when it does not parse.
-fn array(text: &str) -> Option<String> {
+pub(super) fn array(text: &str) -> Option<String> {
     json::slurp(text, "a read")
         .ok()
         .map(|v| Value::Arr(v).to_json() + "\n")
 }
 
 /// The board feed (`.rows` an array), none when it has none.
-fn feed_text(r: &Run) -> Option<String> {
-    let (rc, out) = r.read("BENCH_BOARD_CMD", &[]);
+pub(super) fn feed_text(cache: &Cache) -> Option<String> {
+    let (rc, out) = cache.read(&io::words(&conf::get("BENCH_BOARD_CMD")));
     if rc != 0 {
         return None;
     }
@@ -254,14 +287,14 @@ fn feed_text(r: &Run) -> Option<String> {
     (!kept.is_empty()).then_some(kept)
 }
 
-/// The active items each session owns (`store items-owned`), as one array.
-fn items_owned(r: &Run) -> Option<String> {
-    let (rc, items) = r.read("BENCH_ITEMS_CMD", &[]);
+/// The active items (chain_local's items_owned), none when they cannot be read, so a caller reads ?
+/// and never a false ownerless count off a transient fault.
+pub(super) fn owned(cache: &Cache) -> Option<Vec<Value>> {
+    let (rc, items) = cache.read(&io::words(&conf::get("BENCH_ITEMS_CMD")));
     if rc != 0 {
         return None;
     }
-    let rows = crate::bench::chain_local::items_owned(&json::slurp(&items, "a read").ok()?).ok()?;
-    Some(Value::Arr(rows).to_json() + "\n")
+    crate::bench::chain_local::items_owned(&json::slurp(&items, "a read").ok()?).ok()
 }
 
 /// The projects rollup as text, one array a line, none when it cannot be read.
@@ -296,7 +329,7 @@ fn links(r: &Run) -> Option<String> {
         "--days",
         &days.to_string(),
         "--fix",
-        &r.flag("--fix-since"),
+        &r.fix.to_string(),
         "--grace",
         &r.grace,
     ]);
@@ -316,10 +349,11 @@ fn links(r: &Run) -> Option<String> {
 fn links_sources(r: &Run) -> (Sources, Option<Temp>) {
     let since = clock::local_day(r.t - (r.days() + 1) * 86400);
     let mut src = Sources { files: Vec::new() };
-    src.add("--items", items_owned(r));
+    let owned = owned(r.cache).map(|rows| Value::Arr(rows).to_json() + "\n");
+    src.add("--items", owned);
     let (rc, done) = r.read("BENCH_DONE_ITEMS_CMD", &["--since".into(), since]);
     src.add("--done", (rc == 0).then(|| array(&done)).flatten());
-    src.add("--feed", feed_text(r));
+    src.add("--feed", feed_text(r.cache));
     let (rc, reopens) = io::store(
         &strs(&["row-last", "--ingest", &r.ingest(), "--actions", "reopened"]),
         b"",
@@ -327,7 +361,7 @@ fn links_sources(r: &Run) -> (Sources, Option<Temp>) {
     let reopens = (rc == 0)
         .then(|| Temp::new(reopens.as_bytes()).ok())
         .flatten();
-    let ci = PathBuf::from(r.flag("--dir")).join("pr-ci.jsonl");
+    let ci = PathBuf::from(bench_dir()).join("pr-ci.jsonl");
     if agent_core::paths::readable(&ci) {
         src.add("--ci", ci_claimed(&ci));
     }
@@ -342,17 +376,20 @@ fn link_rules(r: &Run, src: &Sources) -> Option<Vec<(String, Temp)>> {
         return Some(rules);
     };
     if let Some(items) = src.text("--items") {
-        rules.push(("--orphans".into(), orphan_ids(r, &items, &feed)?));
+        let ids = orphan_ids(&items, &feed)?;
+        rules.push(("--orphans".into(), Temp::new(ids.as_bytes()).ok()?));
     }
     if let Some(projects) = projects(r) {
         let (_, board) = src.files.iter().find(|(k, _)| k == "--feed")?;
-        rules.push(("--epics".into(), landed_epics(r, board, &projects)?));
+        rules.push(("--epics".into(), landed_epics(board, &projects)?));
     }
     Some(rules)
 }
 
-fn orphan_ids(r: &Run, items: &str, feed: &str) -> Option<Temp> {
-    let gated = gated(feed, &r.flag("--gated-re"));
+/// The `<project>:<id>` rows no active item or gated row owns (`store row-owners --form
+/// orphan-ids`), one a line; None when the op failed.
+pub(super) fn orphan_ids(items: &str, feed: &str) -> Option<String> {
+    let gated = gated(feed, conf::BOARD_GATED_RE);
     let (i, g) = (
         Temp::new(items.as_bytes()).ok()?,
         Temp::new(gated.as_bytes()).ok()?,
@@ -369,18 +406,17 @@ fn orphan_ids(r: &Run, items: &str, feed: &str) -> Option<Temp> {
         ]),
         feed.as_bytes(),
     );
-    (rc == 0).then_some(())?;
-    Temp::new(out.as_bytes()).ok()
+    (rc == 0).then_some(out)
 }
 
-fn landed_epics(r: &Run, board: &Temp, projects: &str) -> Option<Temp> {
+fn landed_epics(board: &Temp, projects: &str) -> Option<Temp> {
     let (rc, out) = io::store(
         &strs(&[
             "landed-epics",
             "--board",
             &board.arg(),
             "--map",
-            &r.flag("--map"),
+            &super::review::map_file().display().to_string(),
         ]),
         projects.as_bytes(),
     );
@@ -394,12 +430,12 @@ fn landed_epics(r: &Run, board: &Temp, projects: &str) -> Option<Temp> {
 
 /// orphan_held over the links: the started-orphan lines a session still holds dropped.
 fn held(r: &Run, links: &str) -> String {
-    let mut held = r.gap_args("orphan-held");
+    let mut held = gap_args("orphan-held", r.t);
     held.extend(strs(&[
         "--grace",
         &r.grace,
         "--wait",
-        &r.flag("--lock-wait"),
+        &conf::get("CHAIN_LOCK_WAIT_S"),
         "--sync-probe",
         &conf::get("BENCH_SYNC_CMD"),
     ]));
@@ -442,7 +478,7 @@ fn epics(r: &Run) -> String {
 
 /// reds_unfixed (`store reds-counts`).
 fn reds(r: &Run) -> String {
-    super::reds::gather::counts(r.cache, r.t)
+    super::reds::gather::counts(r.cache, r.t, r.fix)
 }
 
 /// reds_spent (`store reds-spent`).
@@ -468,11 +504,11 @@ fn local(r: &Run) -> String {
             "--now",
             &r.t.to_string(),
             "--doctor",
-            &r.flag("--doctor"),
+            &conf::doctor_last(),
             "--stock",
-            &r.flag("--stock"),
+            &conf::stock_last(),
             "--stock-max-s",
-            &r.flag("--stock-max-s"),
+            &(conf::BENCH_STOCK_MAX_AGE_H * 3600).to_string(),
             "--dups-cmd",
             &conf::get("BENCH_DUPS_CMD"),
         ]),
@@ -486,9 +522,11 @@ fn tz_now() -> String {
     clock::offset(clock::now(), "")
 }
 
-/// prio_default (prio-defaults.sh prio_defaults kv).
-fn prio(r: &Run) -> String {
-    let (_, board) = r.read("BENCH_BOARD_CMD", &[]);
+/// The board rows still at a default priority (`store prio-defaults`) as `form`: json, text or kv
+/// (the chain count's prio_default=). Status 1 and nothing when a source cannot be read, but kv prints
+/// prio_default=?.
+pub(super) fn prio_defaults(cache: &Cache, form: &str) -> (i32, String) {
+    let (_, board) = cache.read(&io::words(&conf::get("BENCH_BOARD_CMD")));
     let gap = std::env::var("PRIO_PASS_GAP")
         .ok()
         .filter(|v| !v.is_empty())
@@ -497,9 +535,9 @@ fn prio(r: &Run) -> String {
         &strs(&[
             "prio-defaults",
             "--form",
-            "kv",
+            form,
             "--ingest",
-            &r.ingest(),
+            &reads::ingest_path(cache).display().to_string(),
             "--gap",
             &gap,
             "--sample",
@@ -509,25 +547,23 @@ fn prio(r: &Run) -> String {
         ]),
         board.as_bytes(),
     )
-    .1
 }
 
-/// ready_unstarted_h (`store ready-unstarted --count`), over the last dispatch pass's row state.
-fn ready(r: &Run) -> String {
-    let d = PathBuf::from(r.flag("--dispatch-state"));
-    let mut args = r.gap_args("ready-unstarted");
+/// `store ready-unstarted` over the last dispatch pass's row state, its room line and its candidates,
+/// with `tail` saying what to print: the count's `--wait S --count` or the evidence's `--reds H`.
+pub(super) fn ready_unstarted(t: i64, tail: &[&str]) -> (i32, String) {
+    let d = PathBuf::from(conf::dispatch_state());
+    let mut args = gap_args("ready-unstarted", t);
     args.extend(strs(&[
         "--state",
         &d.join("row-state.json").display().to_string(),
         "--room",
-        &r.flag("--room"),
+        &conf::room_log(),
         "--candidates",
         &d.join("candidates.jsonl").display().to_string(),
-        "--wait",
-        &r.flag("--lock-wait"),
-        "--count",
     ]));
-    io::store(&args, b"").1
+    args.extend(strs(tail));
+    io::store(&args, b"")
 }
 
 /// A scratch directory under the read cache, removed when it drops.
@@ -553,11 +589,16 @@ impl Drop for Scratch {
     }
 }
 
-/// chain.sh lead_time_json: request to live for the items the human asked for, finished in the last
+/// Request to live for the items the human asked for, finished in the last
 /// BENCH_LEAD_DAYS (`store lead-time-json`, lead.rs, says what it counts); status 1 and nothing when
 /// the queue cannot be read. `store lead-queries` names the projects release-state is asked about.
 fn lead(r: &Run) -> (i32, String) {
     lead_read(r).unwrap_or((1, String::new()))
+}
+
+/// Request to live at `t` (`store lead-time-json`), status 1 and nothing when it cannot be read.
+pub(super) fn lead_at(t: i64, cache: &Cache) -> (i32, String) {
+    lead(&Run::new(t, cache))
 }
 
 fn lead_read(r: &Run) -> Option<(i32, String)> {
@@ -625,8 +666,8 @@ fn released_reads(dir: &Path, queries: &str) -> Option<()> {
     Some(())
 }
 
-/// chain_drift, chain_inbox_drift, each step's step_age_p90 and queue_net_24h (`store
-/// chain-pipeline`), every key `?` when the rollup failed.
+/// chain_drift, chain_inbox_drift, each step's step_age_p90 and queue_net_24h, every key `?` when
+/// the rollup failed.
 fn chain_pipeline(r: &Run) -> String {
     let (rc, pl) = pipeline(r);
     let pl = if rc == 0 { pl.trim() } else { "{}" };
@@ -719,15 +760,14 @@ fn pipeline_sources(r: &Run) -> Vec<(String, Temp)> {
     add("--feed", ok(r.read("BENCH_BOARD_CMD", &[])));
     add("--record", steps_record());
     add("--verdicts", ok(r.read("BENCH_VERDICTS_CMD", &[])));
-    let passes = PathBuf::from(r.flag("--passes"));
+    let passes = PathBuf::from(conf::passes());
     if agent_core::paths::readable(&passes) {
-        let n = r.flag("--record-tail").parse().unwrap_or(5000);
-        add("--passes", tail(&passes, n));
+        add("--passes", tail(&passes, conf::BENCH_RECORD_TAIL));
     }
     files
 }
 
-/// chain.sh pipeline_json's reads: where every item sits and how each step scores, computed by
+/// The pipeline snapshot's reads: where every item sits and how each step scores, computed by
 /// `store pipeline-json` (src/bench/pipeline/). Each source goes in as a file only when its command
 /// answered, so one that did not leaves its numbers null.
 fn pipeline(r: &Run) -> (i32, String) {
@@ -750,7 +790,7 @@ fn pipeline(r: &Run) -> (i32, String) {
         "--conf-dir",
         &conf::get("LEDGER_CONF_DIR"),
         "--intake-dir",
-        &r.flag("--intake-dir"),
+        &conf::intake_dir(),
         "--intake-tail",
         &conf::get("BENCH_INTAKE_TAIL"),
         "--holder",
@@ -763,7 +803,7 @@ fn pipeline(r: &Run) -> (i32, String) {
     if agent_core::paths::readable(&ingest) {
         args.extend(["--ingest".into(), ingest.display().to_string()]);
     }
-    let headroom = PathBuf::from(r.flag("--headroom"));
+    let headroom = PathBuf::from(conf::headroom());
     if fresh(&headroom) {
         args.extend(["--headroom".into(), headroom.display().to_string()]);
     }

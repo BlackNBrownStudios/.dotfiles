@@ -6,13 +6,14 @@
 //! - `sizes-run --now T [--read-cache DIR] [--json|--check]`: `sizes_run`'s print; exits 70 when the
 //!   done queue items are unreadable.
 //! - `kpi-limits`: core.sh `kpi_limits`'s object.
-//! - `holder-remote`: chain.sh `holder_remote`: the lease holder's name, exit 1 when this machine holds it or none is known.
-//! - `ingest-path --read-cache DIR`: chain.sh `ingest_path`: a file holding the chain record as the holder holds it.
+//! - `holder-remote`: the lease holder's name, exit 1 when this machine holds it or none is known.
+//! - `ingest-path --read-cache DIR`: a file holding the chain record as the holder holds it.
 //! - `live-now`: the newest progress samples as `store live` shapes them (sample.sh `live_now`).
 //! - `epics-read` and `epics-sample`: epics_run.rs.
 //! - `prom-snapshot`, `merge-rows` and `runs-between`: throughput_run.rs.
 //! - `sections-section --now T`: the scorecard's sections line (review.rs `op`).
-//! - `chain-counts`, `chain-fix-counts`, `board-links`, `lead-read` and `pipeline-read`: chain_run.rs.
+//! - `chain-counts` and `pipeline-read`: chain_run.rs.
+//! - `chain-snapshot` and `chain-unread`: chain_verbs.rs.
 
 use super::io::{self, Cache};
 use super::reads;
@@ -35,6 +36,7 @@ pub fn answer(c: &Call) -> Option<i32> {
         .or_else(|| super::review::op(c))
         .or_else(|| super::epics_run::op(c))
         .or_else(|| super::chain_run::op(c))
+        .or_else(|| super::chain_verbs::op(c))
         .or_else(|| super::reds::answer(c))
         .or_else(|| super::throughput_run::op(c))
 }

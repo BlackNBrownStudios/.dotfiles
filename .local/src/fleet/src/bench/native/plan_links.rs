@@ -114,8 +114,7 @@ pub fn plan_notes(c: &Call) -> (String, Vec<Value>) {
 
 /// The seconds the reap leaves a landing's two writes alone: DISPATCH_REAP_GRACE's live override or
 /// its line in the dispatch conf (the environment's `DISPATCH_REAP_GRACE` is not read). Unset or
-/// unreadable is 0, the strict count: an over-count, never a hidden one (ar-6517). lib/chain.sh
-/// `reap_grace` is the same reading for the bash orphan_held.
+/// unreadable is 0, the strict count: an over-count, never a hidden one (ar-6517).
 pub(super) fn reap_grace() -> i64 {
     let file = planlinks::set("BENCH_DISPATCH_CONF").map_or_else(DispatchConf::path, PathBuf::from);
     DispatchConf::load_at(&file)

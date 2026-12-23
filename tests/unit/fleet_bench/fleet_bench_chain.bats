@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench, the work chain (lib/chain.sh): every link's KPI and bound, chain --check and --kpi, request_to_live_h, prio_default, inflow and merged_open_rows.
+# fleet-bench, the work chain (fleet src/bench/native/chain_run.rs, chain_verbs.rs): every link's KPI and bound, chain --check and --kpi, request_to_live_h, prio_default, inflow and merged_open_rows.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 
 load 'common'

@@ -14,7 +14,7 @@ use super::{
 use crate::bench::canary_cmd::{read_tasks, retire, source_why, task_files, Queue};
 use crate::bench::chain_local::{self as chain, Local};
 use crate::bench::kpi_logs::{self, CloseStart};
-use crate::bench::{canary as can, items, kpi, prio, prom, sample, scorecard};
+use crate::bench::{canary as can, kpi, prio, prom, sample, scorecard};
 use crate::bench::{vals, waits};
 use crate::json::{self, Value};
 
@@ -66,7 +66,7 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
 }
 
 /// prio-defaults: the board feed on stdin against the chain record in `--ingest`, as `--form` json
-/// (the counts), text (them for a human) or kv (chain_counts' `prio_default=`, `?` when the feed or
+/// (the counts), text (them for a human) or kv (the chain count's `prio_default=`, `?` when the feed or
 /// the record cannot be read). json and text fail when they cannot be read.
 fn prio_defaults(c: &Call) -> Result<(), Fail> {
     flags_only(c, &["--form", "--ingest", "--gap", "--sample", "--tz"])?;
@@ -97,22 +97,8 @@ fn prio_defaults(c: &Call) -> Result<(), Fail> {
 /// P146's ops, each the jq, awk or sed of one band-1 function whose reads stay bash.
 fn band1(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
-        "items-owned" => {
-            flags_only(c, &[])?;
-            print_lines(&chain::items_owned(&stdin_values()?).map_err(Fail::Read)?)?;
-        }
         "prio-defaults" => prio_defaults(c)?,
         "local-figures" => local_figures(c)?,
-        "doctor-fails" => doctor_fails(c)?,
-        "kv-overlay" => {
-            flags_only(c, &["--keys", "--over", "--base"])?;
-            let (over, base) = (
-                text_of(Some(need(c, "--over")?))?,
-                text_of(Some(need(c, "--base")?))?,
-            );
-            print(&chain::kv_overlay(need(c, "--keys")?, &over, &base))?;
-        }
-        "queue-view" => queue_view(c)?,
         "canary-tasks" => canary_tasks(c)?,
         "canary-source-why" => canary_source_why(c)?,
         "canary-retire" => canary_retire(c)?,
@@ -166,16 +152,6 @@ fn form<'a>(c: &'a Call, forms: &[&str]) -> Result<&'a str, Fail> {
     }
 }
 
-/// queue-view: the `agent-queue list --state all` lines on stdin cut to --states, done ones to
-/// those finished on or after --since; the lines kept print even when an item fails the read.
-fn queue_view(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--states", "--since"])?;
-    let rows = stdin_values()?;
-    let (kept, err) = items::queue_view(&rows, need(c, "--states")?, need(c, "--since")?);
-    print_lines(&kept)?;
-    err.map_or(Ok(()), |e| Err(Fail::Read(e)))
-}
-
 /// local-figures: chain_local's lines, from the doctor's last run in --doctor, the dups command
 /// --dups-cmd run now (words split on blanks; one that fails reads `?`) and the stock file; a file
 /// that cannot be read reads `?`.
@@ -198,19 +174,6 @@ fn local_figures(c: &Call) -> Result<(), Fail> {
         stock: stock.as_deref(),
         stock_max_s: whole(c, "--stock-max-s")?,
     }))
-}
-
-/// doctor-fails: the --file doctor run's FAIL lines that doctor_fail counts, as written; exit 1
-/// when it cannot be read.
-fn doctor_fails(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--file"])?;
-    let text = lossy(need(c, "--file")?).ok_or(Fail::No)?;
-    print(
-        &chain::doctor_fails(&text)
-            .iter()
-            .map(|l| format!("{l}\n"))
-            .collect::<String>(),
-    )
 }
 
 /// canary-tasks --dir D [--harvest-dir H] -- [id...]: canary_tasks for fleet-triage, the tasks by

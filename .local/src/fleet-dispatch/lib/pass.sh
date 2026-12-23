@@ -74,7 +74,7 @@ settle() {
 # for a start, "a start failed" for a failed one: PASS_GATE names it), started the starts that outcome made (0 or 1),
 # floor whether a start went past a pace floor and paced whether Claude had no room beside a start (a start routed off
 # Claude while no account had room, or one past an account's pace: PASS_STARTED, PASS_FLOOR, PASS_PACED, set where the start settles).
-# fleet-bench pipeline_json reads this, never the log's words (ar-5022). Cleared for the next pass.
+# fleet-bench store pipeline-json reads this, never the log's words (ar-5022). Cleared for the next pass.
 pass_record() {
   local dir gate
   dir="$(proof_state_dir)/fleet-dispatch"

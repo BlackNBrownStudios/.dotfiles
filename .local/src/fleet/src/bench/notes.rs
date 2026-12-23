@@ -1,6 +1,6 @@
 //! The lines under `fleet-bench chain`'s table that say which rows sit behind its numbers
-//! (`store chain-notes`): chain.sh's chain_notes gathers each source into a file, this lays them
-//! out as the jq it replaced did. A source that could not be read is `None`; each says what it
+//! (`store chain-notes`): native/chain_verbs.rs `notes` gathers each source into a file, this lays
+//! them out. A source that could not be read is `None`; each says what it
 //! skips and what it prints in its place.
 
 use crate::json::{self, Value};
