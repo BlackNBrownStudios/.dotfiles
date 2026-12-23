@@ -86,11 +86,11 @@ merge_ask() {
 # merge_ask_drop <item json> <why> -- cancels the item's merge ask (`merge_ask: <id> <head>`) while it is still pending:
 # its PR moved on to another head (merge_ask), or merged or closed without it (reap_close_ok, settle_closed). Nothing
 # for an item with none or an ask already settled.
-merge_ask_drop() {
-  local id
-  read -r id _ <<<"$(jq -r '.merge_ask // ""' <<<"$1")"
-  [ -n "$id" ] && [ "$(sed -n 's/^status: //p' <<<"$(ask_show "$id")")" = pending ] || return 0
-  ask_read drop "$id" "$2" >/dev/null || logline "merge ask $id: not cancelled ($2)"
+merge_ask_drop() { local id; read -r id _ <<<"$(jq -r '.merge_ask // ""' <<<"$1")"; ask_drop "$id" "$2"; }
+# ask_drop <id> <why> -- cancels that ask while it is still pending.
+ask_drop() {
+  [ -n "$1" ] && [ "$(sed -n 's/^status: //p' <<<"$(ask_show "$1")")" = pending ] || return 0
+  ask_read drop "$1" "$2" >/dev/null || logline "ask $1: not cancelled ($2)"
 }
 
 # park_on_ask <slug> <why> [states] -> what ask_home did, once the item, read live and in one of <states> (default:

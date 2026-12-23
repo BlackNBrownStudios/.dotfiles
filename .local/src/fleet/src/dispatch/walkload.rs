@@ -140,6 +140,12 @@ impl Kinds {
         k.map_or("1", |(_, k)| k.rank.as_str())
     }
 
+    /// The kind's exit ("" for one that opens a PR as any does), None for a kind not registered.
+    pub fn exit_of(&self, kind: &str) -> Option<&str> {
+        let k = self.0.iter().find(|(n, _)| n == kind);
+        k.map(|(_, k)| k.exit.as_str())
+    }
+
     /// The kind's cleanup value: "true", a pattern, or "" for a kind with none or none known.
     pub fn cleanup(&self, kind: &str) -> String {
         let k = self.0.iter().find(|(n, _)| n == kind);

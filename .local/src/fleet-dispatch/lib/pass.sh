@@ -808,7 +808,7 @@ live_canaries() {
 # an opencode harness with a source, each classified once by item_end into PROVIDER_ENDS. A run that
 # ended `provider` holds its source until its end plus the harness's provider_hold_min
 # (DISPATCH_PROVIDER_HOLD_MIN when it names none). One ledger row a run, dropped once the run is older
-# than the window; a queued item a trainee or direct run was sent back from (ladder_back, agent claude) is read as a run on its
+# than the window; a queued item a trainee or direct run was sent back from (`trainee-reject`, agent claude) is read as a run on its
 # `trainee:`/`direct:` harness, its hold counted from the requeue that follows the end within minutes; a run item_end cannot read (a worker that does not answer) is asked again next pass.
 # The scan is the dispatcher's, so a hold covers runs on every fleet worker, which a worker's own tail could not.
 provider_hold_scan() {
@@ -842,7 +842,7 @@ provider_hold_scan() {
   done < <({ agent-queue list --json --state done --since "$(date -d "-$win minutes" +%F)" 2>/dev/null; agent-queue list --json --state review 2>/dev/null
     agent-queue list --json --state queued 2>/dev/null | jq -c 'select(.end_reason == "provider")'; } |
     jq -c --slurpfile H "$HARNESSES" '
-      # A ladder run sent back (ladder_back) is on claude, its harness the `trainee:` or `direct:` stamp: with that stamp, one
+      # A ladder run sent back (`trainee-reject`) is on claude, its harness the `trainee:` or `direct:` stamp: with that stamp, one
       # session (only the ladder run has run, its id no claude uuid) and the end recorded provider, the run on the stamp'"'"'s harness is what ended. A
       # second session is a claude run, whose own end is no refusal of the ladder'"'"'s source (ar-4264: 9 ocfree trainee runs
       # ended on a refusal with no hold, since the scan read the claude item).

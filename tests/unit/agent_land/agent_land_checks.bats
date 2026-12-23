@@ -386,7 +386,7 @@ GATE_LISTED='[{"name":"gate guard","bucket":"pass","workflow":"gate guard"},{"na
   fake_sleep
   run "$LAND" 42 --item ship
   assert_success
-  assert_line 'checks: green (cancelled: fast tier (${{ matrix.tier }} ${{ matrix.shard }}), a matrix job of an older run of its workflow on the head)'
+  assert_line 'checks: green (cancelled: fast tier (${{ matrix.tier }} ${{ matrix.shard }}), another run of its workflow on the head passed for it)'
   assert_line 'landed #42'
   run grep -c 'pr checks 42$' "$LOG"
   assert_output 1
@@ -430,6 +430,18 @@ GATE_LISTED='[{"name":"gate guard","bucket":"pass","workflow":"gate guard"},{"na
 
 @test "after a watch timeout, the older twin run's cancelled jobs and failed gate are no verdict (ar-3095)" {
   twin_rollup "$TWIN_TEMPLATE" "$TWIN_OLD_GATE" "$TWIN_NEW_GATE" "$TWIN_NEW_FAST"
+  printf '#!/usr/bin/env bash\nexit 124\n' >"$SANDBOX/bin/timeout"
+  chmod +x "$SANDBOX/bin/timeout"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'checks: green'
+  assert_line 'landed #42'
+}
+
+@test "after a watch timeout, #6713's cancelled gate guard with the higher run id beside its passed twin lands (ar-11108)" {
+  twin_rollup '{"name":"gate guard","workflowName":"gate guard","status":"COMPLETED","conclusion":"CANCELLED","startedAt":"2026-12-21T22:38:49Z","completedAt":"2026-12-21T22:38:50Z","detailsUrl":"https://github.com/o/r/actions/runs/50916521236/job/157174239551"}' \
+    '{"name":"gate guard","workflowName":"gate guard","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-21T22:40:00Z","completedAt":"2026-12-21T22:40:10Z","detailsUrl":"https://github.com/o/r/actions/runs/50916519708/job/157174242291"}'
   printf '#!/usr/bin/env bash\nexit 124\n' >"$SANDBOX/bin/timeout"
   chmod +x "$SANDBOX/bin/timeout"
   fake_sleep

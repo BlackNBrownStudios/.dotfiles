@@ -103,14 +103,6 @@ stage_of() {
 # dispatch), and no stage is a question for the human, so it gets no session.
 dispatchable() { lab_stage_at_least "$1" dev; }
 
-# stage_scope <stage> -> rc 0 when the project dispatches, printing 1 for a stage below dev (a draft), which takes only its stage
-# rollup row and the rows under it (draft_scope, fleet/src/dispatch/board.rs) and nothing for the rest. The stage gate refuses a move up while that row's gaps
-# stand, so a draft that dispatched nothing could never reach dev (ar-7190). No stage is not on the ladder: still the human's.
-stage_scope() {
-  dispatchable "$1" && return 0
-  lab_stage_at_least "$1" "${LAB_STAGES%% *}" && echo 1
-}
-
 # off_project <project> -> why the project dispatches nothing whatever its stage, nothing when it may:
 # it is on DISPATCH_OFF_PROJECTS. The board walk and take_epic read it, as covered reads the same list (covered.rs).
 off_project() {
@@ -519,7 +511,7 @@ item_board_row() {
 
 # next_items -> the queued items a pass may try, in agent-queue's order (red, urgent, sprint, the human's asks, priority, then the class mix and age),
 # one JSON object a line, whatever harness each runs on: start_item routes it to a source with room.
-# With --points each carries its board row's points, which a trainee reads (store item-points): every caller
+# With --points each carries its board row's points, which the trainee gate reads (dispatch/trainee.rs `points`): every caller
 # that feeds a start passes it, and a count does not, so it pays no board read.
 # A failed read fails with runnable's error on stderr: a kick that hid it read every pass as "nothing queued to start" for hours.
 next_items() { runnable "$@"; }
@@ -703,14 +695,11 @@ main() {
     restore) shift; cmd_restore "$@" ;;
     headroom) shift; cmd_headroom "$@" ;;
     trainee-pool) shift; cmd_trainee_pool "$@" ;;
-    trainee-review) shift; cmd_trainee_review "$@" ;;
-    trainee-reject) shift; cmd_trainee_reject "$@" ;;
     hosts) shift; cmd_hosts "$@" ;;
     harness-ready) shift; cmd_harness_ready "$@" ;;
     mem) cmd_mem ;;
     lane-sandbox) shift; cmd_lane_sandbox "$@" ;;
     harness-prep) shift; harness_prep "$@" ;;
-    trainee-patch) shift; cmd_trainee_patch "$@" ;;
     -h | --help) usage ;;
     *) usage 19 >&2; return 2 ;;
   esac

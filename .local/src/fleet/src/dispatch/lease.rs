@@ -25,8 +25,9 @@ const FLEET: &str = "fleet lease";
 const CLUSTER: &str = "cluster login";
 const SSH: &str = "fleet ssh";
 
-/// Whether the item's run ssh-es to a host that trusts only fleet clients, such as the mac-mini: the
-/// `needs:fleet-ssh` tag, or a title or task `words` names. No fleet worker is a fleet client.
+/// Whether the item needs a host that trusts only fleet clients, such as the mac-mini or the Android
+/// emulator host: the `needs:fleet-ssh` tag, or a title or task `words` names. No fleet worker is a
+/// fleet client, and none has the Android SDK (ar-11404).
 pub fn fleet_ssh(it: &Value, words: &str) -> bool {
     has_tag(it, "needs:fleet-ssh") || words_name(it, words)
 }
@@ -78,7 +79,7 @@ pub fn why(
         )
     } else if causes.contains(&SSH) {
         (
-            "it ssh-es to a host that trusts only fleet clients, such as the mac-mini (needs:fleet-ssh)"
+            "it needs a host that trusts only fleet clients, such as the mac-mini or the Android emulator host (needs:fleet-ssh)"
                 .into(),
             ["which only ", ", the tools lease holder, may log in to"],
         )
