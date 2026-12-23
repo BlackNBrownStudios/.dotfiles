@@ -8,7 +8,7 @@ use crate::call::{strs, Call};
 use crate::clock;
 use crate::dispatch_conf::Conf as DispatchConf;
 use crate::json::Value;
-use crate::planlinks::{self, Feeds, Ledger, Plans};
+use crate::planlinks::{self, set, Feeds, Ledger, Plans};
 use agent_core::names::basename;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -55,7 +55,7 @@ fn window() -> Option<(Ledger, i64)> {
 
 /// reconcile_plans' filing record.
 fn filed() -> String {
-    planlinks::set("PLANS_FILED").unwrap_or_else(|| {
+    set("PLANS_FILED").unwrap_or_else(|| {
         crate::dispatch_conf::dir()
             .join("plans-filed")
             .display()

@@ -728,7 +728,11 @@ impl NewItem {
             add_tag(&mut tags, "sprint");
         }
         let requested = tags.split(' ').any(|t| t == "requested");
-        let (asked, asker) = requested.then(|| feed::asked(row, id)).unwrap_or_default();
+        let (asked, asker) = if requested {
+            feed::asked(row, id)
+        } else {
+            Default::default()
+        };
         let plan = ask
             .mode
             .is_empty()
