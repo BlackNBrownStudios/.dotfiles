@@ -6,13 +6,13 @@
 //! - `ownerless [--check]`: the items_owned items on stdin, chain_notes' note or pipeline's check.
 //! - `chain-json --keys WORDS`: each KPI table on stdin cut to those keys, compact.
 //! - `keep`: the stdin values that are objects, compact; exit 1 for none.
-//! - `pipeline-check --kind age|mix|chain-lag [--limits JSON]`: pipeline --check's line over its
-//!   read on stdin; exit 1 when the read gives none, as `jq -e` did.
+//! - `pipeline-check --kind mix|chain-lag`: pipeline --check's line over its read on stdin;
+//!   exit 1 when the read gives none, as `jq -e` did.
 //! - `pipeline-text --mix FILE [--json]`: the pipeline answer on stdin with its mix, as the table
 //!   or as compact JSON.
 
 use super::band2::each_text;
-use super::{first_at, flags_only, json_flag, print, print_lines, stdin_values, Call, Fail};
+use super::{first_at, flags_only, print, print_lines, stdin_values, Call, Fail};
 use crate::bench::chain_view;
 use crate::bench::pipeline::view;
 use crate::call::need;
@@ -89,20 +89,16 @@ fn keep(c: &Call) -> Result<(), Fail> {
 
 /// pipeline-check: each line its kind gives over each value on stdin; exit 1 when they give none.
 fn pipeline_check(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--kind", "--limits"])?;
+    flags_only(c, &["--kind"])?;
     let kind = need(c, "--kind")?;
-    let lim = match kind {
-        "chain-lag" => json_flag(c, "--limits")?,
-        "age" | "mix" => Value::Null,
+    let check: fn(&Value) -> Option<String> = match kind {
+        "chain-lag" => view::check_lag,
+        "mix" => view::check_mix,
         k => return Err(Fail::Usage(format!("pipeline-check: no kind {k}"))),
     };
     let mut lines = Vec::new();
     for v in stdin_values()? {
-        match kind {
-            "age" => lines.extend(view::check_age(&v)),
-            "mix" => lines.extend(view::check_mix(&v)),
-            _ => lines.extend(view::check_lag(&v, &lim)),
-        }
+        lines.extend(check(&v));
     }
     if lines.is_empty() {
         return Err(Fail::No);

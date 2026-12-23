@@ -858,7 +858,6 @@ SH
 @test "starved: a row-state record that fails to write two passes in a row trips at the pass, under a dispatch hold too; one failure, a stale count or a written record do not (ar-9357)" {
   queued_item ok-one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
   local rec="${ROW_STATE%.json}.fail.json"
-  kpi_bar 99
   project game beta "$SANDBOX/repos/game"
   local why="unreadable: no key in the human-only table of $SANDBOX/gone.md"
   unread() { DISPATCH_CAPABILITIES_DOC="$SANDBOX/gone.md" run row_state_write; }

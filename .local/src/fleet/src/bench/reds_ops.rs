@@ -1,6 +1,6 @@
-//! The reds-spent, triage and watch store ops (`fleet-bench store reds-spent`, `triage-*`,
-//! `watch-*`): the flags of fleet-triage's and sentinel-watch.sh's calls read into triage.rs and
-//! watch.rs, and their text printed. Each reads its flags before
+//! The triage and watch store ops (`fleet-bench store triage-*`, `watch-*`): the flags of
+//! fleet-triage's and sentinel-watch.sh's calls read into triage.rs and watch.rs, and their text
+//! printed. Each reads its flags before
 //! stdin, so a wrong call fails at once. What is red now and the cleanup holds are native
 //! (bench/native/reds).
 //!
@@ -13,7 +13,6 @@
 //!   run of log_lines' lines on stdin that logged its signature; nothing for any other row or unread.
 //! - `triage-unit-gone`: of failed_units' lines on stdin, `<unit> TAB <Result> TAB <why>` for each
 //!   unit with nothing left to fix but its failed state.
-//! - `reds-spent --file FILE --stale-min M`: the reds_spent KPI line.
 //! - `triage-watch-since --watch-state DIR --watch W`: the epoch W's `.since` holds when its first
 //!   line is all digits, else nothing (a missing file too); exits 1 when the file cannot be read.
 //! - `triage-routed [--routes FILE] [--unrouted R]`: `<route> TAB <text>` for each text on stdin, one
@@ -34,12 +33,12 @@ use super::{routes, triage, watch};
 use crate::call::{need, Call};
 use std::path::Path;
 
-/// Runs reds-spent or one of triage.rs's or watch.rs's ops; false for any other op.
+/// Runs one of triage.rs's or watch.rs's ops; false for any other op.
 pub(super) fn op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
         // by name: the other triage-* and watch-* ops (triage-route, watch-row, ...) are routes.rs's
-        "reds-spent" | "triage-log-recent" | "triage-verdict-at" | "triage-unit-gone"
-        | "triage-watch-since" | "triage-routed" | "triage-settings" => triage_op(c)?,
+        "triage-log-recent" | "triage-verdict-at" | "triage-unit-gone" | "triage-watch-since"
+        | "triage-routed" | "triage-settings" => triage_op(c)?,
         "watch-level" | "watch-stale" | "watch-uncovered" | "watch-quarantined" => watch_op(c)?,
         _ => return Ok(false),
     }
@@ -147,11 +146,6 @@ pub fn red_rows(
 
 fn triage_op(c: &Call) -> Result<(), Fail> {
     let text = match c.op.as_str() {
-        "reds-spent" => {
-            flags_only(c, &["--file", "--stale-min"])?;
-            let (file, m) = (need(c, "--file")?, whole::<u64>(c, "--stale-min")?);
-            triage::reds_spent(Path::new(file), m, std::time::SystemTime::now())
-        }
         "triage-log-recent" => {
             flags_only(c, &["--recur"])?;
             let recur = whole::<usize>(c, "--recur")?;
@@ -210,11 +204,6 @@ mod tests {
 
     #[test]
     fn a_kept_op_checks_its_flags_before_it_reads_stdin() {
-        assert_eq!(
-            run_args(&["reds-spent", "--file", "/f"]),
-            EX_USAGE,
-            "needs --stale-min"
-        );
         assert_eq!(
             run_args(&["triage-log-recent", "--recur", "2", "--state-dir", "/d"]),
             EX_USAGE
