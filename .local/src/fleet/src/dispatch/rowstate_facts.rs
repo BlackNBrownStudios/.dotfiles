@@ -31,6 +31,7 @@ pub(super) fn report(input: &str) -> Result<Report, String> {
         return Err("notes board --json has no open_of, so no parent row is known".into());
     }
     let bar = bar()?;
+    let list = |name| var(name).split_whitespace().map(String::from).collect();
     let mut facts = Facts {
         gated: gated_rows(&r.board, &var("BOARD_GATED_RE")),
         story: story(&r.items),
@@ -38,9 +39,9 @@ pub(super) fn report(input: &str) -> Result<Report, String> {
         items: r.items,
         gates: r.gates,
         plan_wait: plan_wait(),
-        profiles: words("DISPATCH_PROFILES"),
-        plan_rules: words("DISPATCH_PLAN_RULES"),
-        human_rules: words("DISPATCH_HUMAN_RULES"),
+        profiles: list("DISPATCH_PROFILES"),
+        plan_rules: list("DISPATCH_PLAN_RULES"),
+        human_rules: list("DISPATCH_HUMAN_RULES"),
         ..Facts::default()
     };
     projects(&mut facts, &r.board)?;
@@ -76,10 +77,6 @@ pub(super) fn bar() -> Result<f64, String> {
     let whole = bar.bytes().all(|b| b.is_ascii_digit());
     let n = whole.then(|| bar.parse().ok()).flatten();
     n.ok_or_else(|| format!("{name} in {file} is not a whole number ({bar})"))
-}
-
-fn words(name: &str) -> Vec<String> {
-    var(name).split_whitespace().map(str::to_string).collect()
 }
 
 /// The live items with no row.
