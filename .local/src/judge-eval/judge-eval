@@ -109,6 +109,7 @@ WATERMARK=0; [[ "${SENTINEL_SINCE:-}" =~ ^[0-9]+$ ]] && WATERMARK="$SENTINEL_SIN
 MISSES=10
 # Verdicts one read carries to the dashboards: about a week of asks, so a filter still has rows.
 VERDICTS=200
+# limit(size): the rows `judge-eval log` prints when no --limit is given
 LOG_LIMIT=50
 # How long an answered promotion ask keeps its cell from being asked again: four Monday briefings, so
 # a hold stands for a month and the cell comes back with a month more answers behind it.
