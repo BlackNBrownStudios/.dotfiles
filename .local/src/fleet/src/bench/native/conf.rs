@@ -133,8 +133,7 @@ pub const CHAIN_ORPHAN_GAP_S: i64 = 2 * CHAIN_SNAPSHOT_MAX_S;
 pub const CHAIN_FIX_KEYS: &str = "untracked_merged_prs merged_open_rows reds_unfixed";
 /// The KPI table rows `chain` prints and grades; the entry reads the same file and says what each counts.
 pub const KPI_CHAIN: &str = include_str!("../../../../../lib/chain-kpis.conf").trim_ascii();
-/// plan-phases.sh's BOARD_GATED_RE: the tags that gate an open row.
-pub const BOARD_GATED_RE: &str = "^(after|at|ask|pr|hold|rbw|nightly|outbox)/";
+pub use crate::planlinks::BOARD_GATED_RE;
 /// The nightly copy scan reads `?` once it is this old: one missed night still reads.
 // limit(fact): the scan is nightly, so a second missed night means the figure is not current
 pub const BENCH_STOCK_MAX_AGE_H: i64 = 48;
@@ -392,7 +391,6 @@ mod tests {
             );
         }
         let plans = &libs[3];
-        assert!(plans.contains(&format!("\nBOARD_GATED_RE='{BOARD_GATED_RE}'\n")));
         assert!(plans.contains(&format!("\nPLAN_LEDGER_DAYS={}\n", planlinks::LEDGER_DAYS)));
         assert!(plans.contains(&format!("\nPLAN_QUIET_MIN={} ", planlinks::QUIET_MIN)));
         assert!(text.contains(&format!("\nDONE_KEYS_SIZES={DONE_KEYS_SIZES}\n")));
