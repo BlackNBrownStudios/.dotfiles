@@ -39,6 +39,8 @@ pub(super) struct Row {
     pub title: String,
     pub names: String,
     pub at: String,
+    /// A line of it carries `(urgent)`.
+    pub urgent: bool,
 }
 
 impl Row {
@@ -54,6 +56,7 @@ impl Row {
             title: next(),
             names: next(),
             at: next(),
+            urgent: next() == "urgent",
         }
     }
 
@@ -260,7 +263,26 @@ impl<'a> Run<'a> {
             .map(|r| (r.slug.clone(), r.names.clone()))
             .collect();
         self.ranked = plantakes::rank(self.n, &items, &self.a.priority, &planf)?;
+        self.mark_urgent();
         self.check_keep()
+    }
+
+    /// Each `(urgent)` item at urgent, or at high for a filer that may not say urgent.
+    fn mark_urgent(&mut self) {
+        let marked: Vec<&Row> = self.rows.iter().filter(|r| r.urgent).collect();
+        if marked.is_empty() {
+            return;
+        }
+        let in_session = self.caller.in_session();
+        let to = if additem::may_mark_urgent(&self.from, &self.a.tags, in_session) {
+            "urgent"
+        } else {
+            eprintln!("agent-queue: a plan's (urgent) phase files at urgent only from an approved plan (--from auto:plans), an add by hand or a red; it files at high");
+            "high"
+        };
+        for r in marked {
+            plantakes::mark(&mut self.ranked, &r.slug, to, &self.a.priority);
+        }
     }
 
     /// The item a phase starting at `first` is filed under: its row's slug, else `<prefix>-p<first>`.
@@ -632,10 +654,58 @@ impl<'a> Run<'a> {
         for r in &rows {
             self.queue_row(r, &mut t, &pepic, heading.as_deref())?;
         }
+        self.raise_rows();
         if t.skipped >= t.total {
             return Err(addrun::EX_FINISHED);
         }
         Ok(())
+    }
+
+    /// Each `(urgent)` phase's row at #urgent #interrupt, which a patch cut reads: a row the phase takes,
+    /// or one filed before the mark, does not carry them. notes refuses a session on a locked sprint's row.
+    pub(super) fn raise_rows(&self) {
+        let prio = &self.a.priority;
+        for r in self.rows.iter().filter(|r| r.urgent) {
+            let slug = r.slug.as_str();
+            if plantakes::prio(&self.ranked, slug, prio) != "urgent" {
+                continue;
+            }
+            let Some((row, prof, lane)) = self.row_of_phase(slug) else {
+                continue;
+            };
+            if self.a.dry {
+                println!("would raise row {row} ({slug}) to #urgent #interrupt");
+                continue;
+            }
+            let tags = ["urgent".to_string(), "interrupt".to_string()];
+            let (hint, ok) = self.n.gate(&row, &prof, &lane, &tags);
+            if ok {
+                println!(
+                    "raised row {row} ({slug}) to #urgent #interrupt, as its (urgent) phase says"
+                );
+            } else {
+                eprintln!("agent-queue: row {row} ({slug}) is not raised to #urgent, so a patch cut skips it; a locked sprint's row is only the human's to reprioritize, from their own terminal: {hint}");
+            }
+        }
+    }
+
+    /// `(<board>:<id>, profile, lane)` of the open row a phase already has: its kept board row, else the
+    /// row of the item that works it, else the taken row this add left it on, held (ar-11151).
+    fn row_of_phase(&self, slug: &str) -> Option<(String, String, String)> {
+        let on = |id: &String| {
+            let (proj, prof, lane) = self.row_where(id);
+            (!proj.is_empty()).then(|| (format!("{proj}:{id}"), prof, lane))
+        };
+        if let Some(id) = self.rowof.get(slug) {
+            return on(id);
+        }
+        let item = self.holder.get(slug).map_or(slug, String::as_str);
+        let Some(f) = gate::find_item(&self.s.dir, item).ok()? else {
+            return self.key.get(slug).and_then(on);
+        };
+        let f = f.to_string_lossy();
+        let row = hold::item_row(&f);
+        (!row.is_empty()).then(|| (row, hold::head(&f, "profile"), hold::head(&f, "owner")))
     }
 
     /// The row's priority and tags: the plan's own, the rank's needs, and a time hold.

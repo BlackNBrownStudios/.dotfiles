@@ -926,7 +926,7 @@ mod tests {
     fn the_add_run_call_holds_every_flag_the_steps_read() {
         let s = Setting {
             dir: "/q".into(),
-            entry: "/src/fleet/target/release/agent-queue".into(),
+            entry: "/src/target/release/agent-queue".into(),
             bin: "/bin".into(),
             map: "/map.json".into(),
             stale_pr: false,

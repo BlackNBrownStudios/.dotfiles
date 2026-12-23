@@ -16,6 +16,15 @@ setup() {
   assert_output true
 }
 
+# A context edit that drops old history rewrites the cached conversation from that point on each
+# new turn: clear_thinking keep 3 made messages_changed cache misses ten times as frequent and
+# raised cost_per_pr (ar-10996).
+@test "neither settings env overrides context_management" {
+  run jq -r 'select(.env.CLAUDE_CODE_EXTRA_BODY // "" | contains("context_management")) | input_filename' "$CORE" "$FULL"
+  assert_success
+  assert_output ''
+}
+
 @test "every core deny rule is in the personal deny list" {
   run jq -rn --slurpfile c "$CORE" --slurpfile f "$FULL" '$c[0].permissions.deny - $f[0].permissions.deny | .[]'
   assert_success

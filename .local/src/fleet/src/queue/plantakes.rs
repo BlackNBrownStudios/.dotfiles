@@ -9,8 +9,9 @@ use crate::plans;
 use agent_core::priority;
 use std::collections::{HashMap, HashSet};
 
-/// One phase item that takes board rows: the ids, the priority it carries, the tags it inherits, and the
-/// gates that hold any of those rows in Waiting (`held`), which hold the phase too (ar-11151).
+/// One phase item that takes board rows or is marked `(urgent)`: the ids, the priority it carries, the
+/// tags it inherits, and the gates that hold any of those rows in Waiting (`held`), which hold the phase
+/// too (ar-11151).
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Rank {
     pub slug: String,
@@ -84,11 +85,7 @@ fn inherit(rows: &[Value], slug: &str, ids: Vec<String>, plan_prio: &str) -> Ran
                 held.push(t);
             }
         }
-        let rp = row.at("priority").as_str().unwrap_or("");
-        let rk = |w: &str| priority::rank(w).unwrap_or(9);
-        if !rp.is_empty() && rk(rp) < rk(&p0) {
-            p0 = rp.to_string();
-        }
+        raise(&mut p0, row.at("priority").as_str().unwrap_or(""));
     }
     Rank {
         slug: slug.to_string(),
@@ -96,6 +93,14 @@ fn inherit(rows: &[Value], slug: &str, ids: Vec<String>, plan_prio: &str) -> Ran
         prio: p0,
         needs: needs.trim_start().to_string(),
         held: held.join(" "),
+    }
+}
+
+/// `prio` lifted to `to` when `to` names a more urgent one.
+fn raise(prio: &mut String, to: &str) {
+    let rk = |w: &str| priority::rank(w).unwrap_or(9);
+    if !to.is_empty() && rk(to) < rk(prio) {
+        *prio = to.to_string();
     }
 }
 
@@ -121,22 +126,39 @@ pub(super) fn prio(ranked: &[Rank], slug: &str, default: &str) -> String {
         .map_or_else(|| default.to_string(), |r| r.prio.clone())
 }
 
-/// takes_suffix: the --dry-run tail of a phase that takes rows.
+/// The phase of `slug` marked `(urgent)` goes to `to`, never below a taken row's.
+pub(super) fn mark(ranked: &mut Vec<Rank>, slug: &str, to: &str, plan_prio: &str) {
+    let i = ranked
+        .iter()
+        .position(|r| r.slug == slug)
+        .unwrap_or_else(|| {
+            ranked.push(Rank {
+                slug: slug.to_string(),
+                ids: String::new(),
+                prio: plan_prio.to_string(),
+                needs: String::new(),
+                held: String::new(),
+            });
+            ranked.len() - 1
+        });
+    raise(&mut ranked[i].prio, to);
+}
+
+/// takes_suffix: the --dry-run tail of a phase that takes rows, or that its mark raised.
 pub(super) fn suffix(ranked: &[Rank], slug: &str, default: &str) -> String {
-    let t = ids(ranked, slug);
-    if t.is_empty() {
-        String::new()
-    } else {
+    let (t, p) = (ids(ranked, slug), prio(ranked, slug, default));
+    if !t.is_empty() {
         let g = held(ranked, slug);
         let sep = if g.is_empty() { "" } else { "\theld " };
-        format!(
-            "\ttakes {t}\tpriority {}{sep}{g}",
-            prio(ranked, slug, default)
-        )
+        format!("\ttakes {t}\tpriority {p}{sep}{g}")
+    } else if p != default {
+        format!("\tpriority {p}")
+    } else {
+        String::new()
     }
 }
 
-/// takes_raised: a taken row put some phase at a priority other than the plan's.
+/// takes_raised: a taken row or a mark put some phase at a priority other than the plan's.
 pub(super) fn raised(ranked: &[Rank], plan_prio: &str) -> bool {
     ranked.iter().any(|r| r.prio != plan_prio)
 }
@@ -286,6 +308,24 @@ mod tests {
             held(&rank(&n, &items, "normal", "/p.md").unwrap(), "p-p1"),
             ""
         );
+    }
+
+    #[test]
+    fn a_mark_raises_its_phase_and_never_lowers_one() {
+        let mut r = Vec::new();
+        mark(&mut r, "p-p1", "urgent", "normal");
+        assert_eq!(prio(&r, "p-p1", "normal"), "urgent");
+        assert_eq!(prio(&r, "p-p2", "normal"), "normal");
+        assert_eq!(ids(&r, "p-p1"), "");
+        assert_eq!(suffix(&r, "p-p1", "normal"), "\tpriority urgent");
+        assert!(raised(&r, "normal"));
+        mark(&mut r, "p-p1", "high", "normal");
+        assert_eq!(prio(&r, "p-p1", "normal"), "urgent");
+        let mut r = Vec::new();
+        mark(&mut r, "p-p1", "high", "urgent");
+        assert_eq!(prio(&r, "p-p1", "urgent"), "urgent");
+        assert_eq!(suffix(&r, "p-p1", "urgent"), "");
+        assert!(!raised(&r, "urgent"));
     }
 
     #[test]

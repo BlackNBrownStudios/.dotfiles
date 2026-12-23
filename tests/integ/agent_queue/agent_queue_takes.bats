@@ -138,6 +138,21 @@ taken_board() {
   [ "$(field "$(item queued wt-p1)" row)" = level:lv-1 ]
 }
 
+@test "add --plan raises the row in Waiting an (urgent) phase is held on to #urgent #interrupt, and no other (ar-11151)" {
+  story_notes; echo 7 > "$NOTES_FIXTURE/story.seq"
+  jq -n '{rows: [{project: "level", id: "lv-9", state: "open", owner: "agent", section: "tasks"}],
+          waiting: [{project: "level", id: "lv-2", state: "open", owner: "agent", section: "waiting", text: "the held work", tags: ["after/lv-9"]},
+                    {project: "level", id: "lv-3", state: "open", owner: "agent", section: "waiting", text: "more held work", tags: ["after/lv-9"]}]}' > "$NOTES_FIXTURE/board.json"
+  printf '## Phases\n\n- [ ] P1 First (urgent) (independent): takes lv-2\n- [ ] P2 Second (independent): takes lv-3\n' > "$SANDBOX/ur.md"
+  run "$AQ" add --plan "$SANDBOX/ur.md" --project level --priority high --from auto:plans
+  assert_success
+  assert_output --partial "held ur-p1 -> level:lv-2"
+  assert_output --partial "raised row level:lv-2 (ur-p1) to #urgent #interrupt"
+  # NEGATIVE CONTROL: the unmarked phase's held row takes the plan's priority alone.
+  assert_output --partial "held ur-p2 -> level:lv-3"
+  refute_output --partial "raised row level:lv-3"
+}
+
 @test "add --plan: a plan whose one phase takes a row in Waiting is held on it, exit 0, and --keep on that phase is refused (ar-11151)" {
   story_notes; echo 7 > "$NOTES_FIXTURE/story.seq"
   jq -n '{rows: [{project: "level", id: "lv-9", state: "open", owner: "agent", section: "tasks"}, {project: "level", id: "lv-4", state: "open", owner: "agent", section: "tasks"}],
