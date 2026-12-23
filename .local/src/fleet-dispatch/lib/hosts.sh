@@ -309,7 +309,7 @@ probe_hosts() {
     while IFS= read -r -d '' map && IFS= read -r -d '' name && IFS= read -r -d '' value; do
       printf -v "${map}[$name]" %s "$value"
     done
-  } < <(if [ -n "${1:-}" ]; then fleet_peer_rows; else table_rows; fi | dispatch_store probe-hosts --kept "${!HOST_KIT[*]}" ${1:+--worker "$1"})
+  } < <(if [ -n "${1:-}" ]; then fleet_peer_rows; else table_rows; fi | with_roster dispatch_store probe-hosts --kept "${!HOST_KIT[*]}" ${1:+--worker "$1"})
   [ -z "$gpid" ] || { bot_grants_keep "$gpid" "$grants"; rm -f "$grants"; }
   # The fleet's figure is the workers' alone: the holder's sessions are the ones no worker may run, so not a worker's size.
   fig=$(for name in $(probed_workers); do printf '%s\n' "${mem[$name]:-}"; done | dispatch_store mem-figure --settle "$(( WAKE_SETTLE_MIN * 60 ))")

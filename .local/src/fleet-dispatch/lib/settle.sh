@@ -46,7 +46,7 @@ reap_settle() {
   [ "$(item_state "$1" "$it")" != "done" ] || reap_seen "$1"
   # Only a host that does not answer (host_lost) keeps its tree: a reboot or OOM kill leaves the worker up, and the trees
   # left there held slots every wt new scanned, 18 s of an hp-victus launch (ar-10366).
-  [ "${why%%$'\t'*}" = "host ${7:-} lost" ] || reap_archive "$1" "$2" "$3" "${7:-}" "$it"
+  { [ -n "$why" ] && [ "${REAP_HOST[$7]:-}" = 1 ]; } || reap_archive "$1" "$2" "$3" "${7:-}" "$it"
 }
 
 # run_liveness <agent> <var> -- sets <var> to the witness a run of this agent is judged gone by: its run type's
@@ -307,7 +307,7 @@ host_item_gone() {
 }
 
 host_lost() {
-  [ -n "${REAP_HOST[$1]+x}" ] || REAP_HOST[$1]=$(dispatch_store host-lost -- "$1")
+  [ -n "${REAP_HOST[$1]+x}" ] || REAP_HOST[$1]=$(with_roster dispatch_store host-lost -- "$1")
   [ "${REAP_HOST[$1]}" = 1 ]
 }
 
@@ -318,7 +318,7 @@ host_lost() {
 host_down() {
   [ -n "$1" ] || return 0
   host_lost "$1" || :
-  lost=$(dispatch_store host-down --answer "${REAP_HOST[$1]}" -- "$@") || :
+  lost=$(with_roster dispatch_store host-down --answer "${REAP_HOST[$1]}" -- "$@") || :
 }
 
 # host_live_mark <slug> <host> -- a reap read the item's run live on its worker, whose answer host_lost holds.
@@ -328,9 +328,10 @@ host_live_mark() { dispatch_store host-live-mark --answer "${REAP_HOST[$2]:-}" -
 # (host_live_mark). The worker is asked first (host_lost): session_live reads one that does not answer as live, and a
 # mark stamped as a rebooted worker comes up would postdate the boot and hide it.
 host_session_live() {
-  [ -z "${4:-}" ] || host_lost "$4" || :
-  session_live "$2" "$3" "${4:-}" || return
-  [ -z "${4:-}" ] || host_live_mark "$1" "$4" || :
+  [ -n "${4:-}" ] || { session_live "$2" "$3"; return; }
+  host_lost "$4" || :
+  session_live "$2" "$3" "$4" || return
+  host_live_mark "$1" "$4" || :
 }
 
 # restoring <server> <tmux session> <session id> -- exit 0 when a lost pane record (world_lost) still
@@ -1056,10 +1057,10 @@ queued_pr_line() {
 # queue state.
 # replay_mark <server> <session> [host] -> the slug a headless run's replay tagged its session with
 # (@headless, gateway_launch), empty while the run is still going or the session is gone.
-replay_mark() { dispatch_store replay-mark -- "$1" "$2" "${3:-}"; }
+replay_mark() { with_roster dispatch_store replay-mark -- "$1" "$2" "${3:-}"; }
 
 # reap_replays -- close each headless run's replay once its item has left the run (fleet src/dispatch/hostlive.rs).
-reap_replays() { dispatch_store reap-replays; }
+reap_replays() { with_roster dispatch_store reap-replays; }
 
 # cmd_reap -- reap_once under $DIR/.reap, so one reap runs at a time: a pass reaps under its own lock,
 # but the shepherd runs `fleet-dispatch reap` beside it, and two reapers each posed a cancelled ask
@@ -1179,7 +1180,7 @@ reap_once() {
   local s slug server sess _by project area state _weight agent started sids host gone live lost active=()
   local REAP_SNAP q key rc; local -A SESSION_SNAP=() PR_SNAP=() REAP_ITEM=()
   reap_reset
-  fleet_hosts >/dev/null   # once, so each session_live subshell inherits the roster
+  fleet_hosts >/dev/null   # once, so each subshell and with_roster has the roster
   reap_steps
   ! q=$(active_items) || { REAP_SNAP=$q; while read -r key rc; do SESSION_SNAP[$key]=$rc; done < <(room_sessions "$q"); }
   [ -z "${REAP_SNAP+x}" ] || while IFS=$'\t' read -r key rc; do PR_SNAP[$key]=$rc; done < <(reap_prs "$REAP_SNAP")

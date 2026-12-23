@@ -83,8 +83,10 @@ impl Ask {
         };
         let lines: Vec<&str> = out.trim_end_matches('\n').split('\n').collect();
         let mem = between(&lines, "mem", "kit");
-        let sized = |l: &&&str| l.starts_with("mem ") || l.starts_with("s ");
-        let mem: Vec<&str> = mem.iter().filter(sized).copied().collect();
+        let mem = mem.iter().copied();
+        let mem: Vec<&str> = mem
+            .filter(|l| l.starts_with("mem ") || l.starts_with("s "))
+            .collect();
         let mut facts = vec![
             ("HOST_PROBE", spaced(until(&lines, "mem"))),
             ("mem", mem.join("\n")),

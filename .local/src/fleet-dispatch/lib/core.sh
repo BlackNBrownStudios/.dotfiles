@@ -40,6 +40,14 @@ dispatch_conf_load() {
 # The Rust front's store door: one op per call, rows on stdin (docs/architecture.md "Fleet code").
 dispatch_store() { "$SPLIT_BIN/fleet-dispatch" store "$@"; }
 
+# with_roster <command> [args...] -- run it with this shell's roster (fleet_hosts) in its environment: each
+# fleet-host-run under an op read its own, 20 ms a call. A roster never read stays unset, since an empty one lists
+# no worker and their sessions read gone. For the call alone: a pane started with it would keep an old roster.
+with_roster() {
+  [ -z "${FLEET_HOSTS_JSON+x}" ] || local -x FLEET_HOSTS_JSON=$FLEET_HOSTS_JSON
+  "$@"
+}
+
 # item_end <item json> -> why an item's run ended (end_reason), from its harness's own record, by the classifier its
 # harness map entry or run type names (fleet src/dispatch/runend.rs); nothing when there is none or no record is found.
 # The paths are passed, so a caller's (a test's) shell value is the one read.
@@ -315,7 +323,7 @@ declare -gA SESSION_SNAP=()
 declare -gA PR_SNAP=()
 session_live() {
   if [ -n "${3:-}" ] && [ "$3" != "${FLEET_HOST:-}" ] && [ -n "${SESSION_SNAP["$3|$2|$1"]+x}" ]; then return "${SESSION_SNAP["$3|$2|$1"]}"; fi
-  dispatch_store session-live -- "$1" "$2" "${3:-}"
+  with_roster dispatch_store session-live -- "$1" "$2" "${3:-}"
   [ $? -ne 1 ]
 }
 

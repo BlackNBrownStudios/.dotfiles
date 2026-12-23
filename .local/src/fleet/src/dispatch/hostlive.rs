@@ -21,6 +21,7 @@ use crate::ere::Ere;
 use crate::hosts;
 use crate::json::Value;
 use agent_core::files::touch;
+use agent_core::tmux::has_session;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
@@ -265,7 +266,7 @@ fn down(run: &Run, answer: &str) -> Option<Down> {
     }
     // A start that is empty or does not parse is no witness of either.
     let started = clock::epoch_of(run.started)?;
-    let seen = mtime(&state_file("host-live", run.slug));
+    let seen = mtime(&sys::dir().join("host-live").join(run.slug));
     if let Some(boot) = btime(answer).filter(|b| booted_since(*b, started, seen)) {
         return Some(Down::Rebooted(boot));
     }
@@ -310,11 +311,11 @@ impl Tmux<'_> {
     /// False only on evidence: tmux says the session is gone, or its worker left the roster, so nothing
     /// could ever answer for it. A worker that does not answer cannot tell, and cannot-tell is live.
     fn live(&self) -> bool {
+        if self.host.is_empty() || self.host == hosts::this_host() {
+            return has_session(self.server, self.session, crate::status);
+        }
         let target = format!("={}", self.session);
         let words = ["tmux", "-L", self.server, "has-session", "-t", &target];
-        if self.host.is_empty() || self.host == hosts::this_host() {
-            return run(&words, &Opt::silent()).ok();
-        }
         let kept = Opt {
             capture_err: true,
             ..Opt::default()
