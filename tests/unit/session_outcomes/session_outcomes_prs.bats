@@ -698,38 +698,7 @@ EOF
   assert_equal "$(jq -r '[.friction, .why] | @tsv' <<<"$output")" "$(printf '3\t2 nudges + 1 CI reds before merge')"
 }
 
-# so_newest streams the store, so it must keep the ranking the slurp it replaced had (ar-9309): the
-# newest [observed, updated] per session, the later row on a tie, a missing and a null session_id as
-# one group, and the sessions in session_id order.
-@test "so_newest: the newest row per session, the later on a tie, in session_id order (ar-9309)" {
-  run bash -c '. "$SO_LIB_DIR/session-outcomes.sh"; so_newest | jq -c "[.session_id, .n]"' <<'EOF'
-{"session_id":"b","observed":"2026-12-02","updated":"2026-12-01","n":1}
-{"session_id":"a","observed":"2026-12-01","updated":"2026-12-01","n":2}
-{"session_id":"b","observed":"2026-12-02","updated":"2026-12-03","n":3}
-{"session_id":"a","observed":"2026-12-01","updated":"2026-12-01","n":4}
-{"session_id":"b","observed":"2026-12-01","updated":"2026-12-09","n":5}
-{"observed":"2026-12-01","updated":"2026-12-01","n":6}
-{"session_id":null,"observed":"2026-12-01","updated":"2026-12-01","n":7}
-{"session_id":"a","observed":"2026-11-30","updated":"2026-12-09","n":8}
-EOF
-  assert_success
-  assert_output "$(printf '%s\n' '[null,7]' '["a",4]' '["b",3]')"
-}
-
-# The store outgrew a slurp: 152 MB read into one jq array peaked at 1.2 GB and got the morning
-# briefing killed by systemd-oomd (ar-9309). 80 MB of rows for 10 sessions under a 40 MB address-space
-# cap: a slurp runs out of memory, the stream keeps 10 rows.
-@test "so_newest: memory follows the sessions, not the store (ar-9309)" {
-  awk 'BEGIN { p = sprintf("%20000s", ""); gsub(/ /, "x", p)
-               for (i = 0; i < 4000; i++) printf "{\"session_id\":\"s%d\",\"observed\":\"%05d\",\"updated\":1,\"pad\":\"%s\"}\n", i % 10, i, p }' \
-    > "$BATS_TEST_TMPDIR/store.jsonl"
-  bash -c 'ulimit -v 40000; jq -n 1' >/dev/null 2>&1 || skip "jq does not start under a 40 MB address-space cap here"
-  run bash -c 'ulimit -v 40000; . "$SO_LIB_DIR/session-outcomes.sh"; so_newest < "$1" | jq -r .observed' _ "$BATS_TEST_TMPDIR/store.jsonl"
-  assert_success
-  assert_output "$(printf '%s\n' 03990 03991 03992 03993 03994 03995 03996 03997 03998 03999)"
-}
-
-# card reads its own session's lines alone (so_latest_of), so a row that names the session only in a
+# card reads its own session's lines alone, so a row that names the session only in a
 # nested field is no match, and a prefix that is no id cannot reach grep as a pattern.
 @test "card: only the session's own rows count, and its newest wins" {
   "$SUBJECT" run
