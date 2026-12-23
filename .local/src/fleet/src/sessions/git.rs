@@ -4,7 +4,6 @@
 //! main cache (`$MAIN_CACHE`) for a TTL. The file names are the bash libs' own (`slug_`, `canon_`,
 //! `base_`, `fetched_` and the `.lock` of a fill), so a pass cache a bash step started is read here.
 
-use agent_core::files::nonempty;
 use agent_core::forge::remote::{self, forge_remote, state_dir, Hosts};
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -90,7 +89,7 @@ pub use agent_core::forge::remote::origin_repo;
 /// answer per directory per pass (`cache`), because a pass asks 700 times. None for no origin.
 pub fn repo_slug(dir: &str, cache: &str) -> Option<String> {
     let f = keyed(cache, "slug_", dir);
-    if let Some(f) = f.as_ref().filter(|f| nonempty(f)) {
+    if let Some(f) = f.as_ref().filter(|f| agent_core::files::nonempty(f)) {
         let s = std::fs::read_to_string(f).unwrap_or_default();
         return Some(s.lines().next().unwrap_or_default().to_string());
     }
@@ -116,7 +115,7 @@ pub fn repo_slug(dir: &str, cache: &str) -> Option<String> {
 /// One answer per directory per pass.
 pub fn forge_of(dir: &str, cache: &str) -> String {
     let f = keyed(cache, "canon_", dir);
-    if let Some(f) = f.as_ref().filter(|f| nonempty(f)) {
+    if let Some(f) = f.as_ref().filter(|f| agent_core::files::nonempty(f)) {
         let s = std::fs::read_to_string(f).unwrap_or_default();
         return s.trim_end_matches('\n').to_string();
     }
@@ -167,7 +166,7 @@ pub fn default_base(dir: &str, b: &Base) -> String {
     let rem = canonical_remote(dir, b.cache);
     let name = format!("base_{slug}_{rem}");
     let key = Path::new(b.main_cache).join(&name);
-    if nonempty(&key) && age_secs(&key).is_some_and(|a| a < b.ttl) {
+    if agent_core::files::nonempty(&key) && age_secs(&key).is_some_and(|a| a < b.ttl) {
         return std::fs::read_to_string(&key)
             .unwrap_or_default()
             .trim_end_matches('\n')
