@@ -87,6 +87,9 @@ fn why(
     (host != login).then(|| format!("{need}, {}{}{}", tail[0], named(&login), tail[1]))
 }
 
+/// A read of one lease or repo by name, none when it has no answer.
+type Ask = Box<dyn Fn(&str) -> Option<String>>;
+
 /// The settings and reads that say which machine an item is tied to.
 pub(crate) struct Lease {
     projects: String,
@@ -95,9 +98,9 @@ pub(crate) struct Lease {
     bot: String,
     map: Value,
     /// A lease's holder: empty for this machine, none when no holder is known.
-    pub holder: Box<dyn Fn(&str) -> Option<String>>,
+    pub holder: Ask,
     /// The forge bot's grant on the repo a checkout lands on, when it is less than write.
-    pub grant: Box<dyn Fn(&str) -> Option<String>>,
+    pub grant: Ask,
 }
 
 /// What ties one item to a holder.

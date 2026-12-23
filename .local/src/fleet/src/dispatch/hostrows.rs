@@ -283,7 +283,7 @@ mod tests {
         let me = &got[2];
         assert_eq!(
             (me.str_at("name"), me.str_at("why")),
-            ("here".into(), "run units full".into())
+            ("here", "run units full")
         );
         assert_eq!(*me.at("max_live"), Value::Null);
         assert_eq!(me.at("free").as_f64(), Some(0.0));

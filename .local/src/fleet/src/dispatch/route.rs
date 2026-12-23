@@ -34,6 +34,9 @@ use std::path::Path;
 /// What a `local` machine's share loses, so it ranks below every other.
 const LOCAL_LAST: i64 = 1000; // mechanism: a share is at most 100
 
+/// Whether a checkout holds a PR's repo: the PR, the item's project and the checkout.
+type HoldsPr = Box<dyn Fn(&str, &str, &str) -> bool>;
+
 /// Everything a placement reads.
 struct Placer {
     router: Router,
@@ -49,7 +52,7 @@ struct Placer {
     /// Whether this machine's gh token holds the workflow scope.
     scope: Box<dyn Fn() -> bool>,
     /// Whether this machine holds a checkout an open PR's worktree can be cut from.
-    holds_pr: Box<dyn Fn(&str, &str, &str) -> bool>,
+    holds_pr: HoldsPr,
 }
 
 /// route_place's answer.
