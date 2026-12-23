@@ -1,7 +1,6 @@
-//! What a store op takes from the pass (the entry's `pass_store` passes it all, whichever the op
-//! reads): its caches, the row shard's mark, the PR store's and run ledger's reader, the landing
+//! What a read takes from the pass (Conf::pass fills it): its caches, the row shard's mark, the PR store's and run ledger's reader, the landing
 //! and gate settings, and the shared bash lib a rule still lives in. `unreadable` and
-//! `blind_row<shard>` are the pass's marks (collect/), which core.sh's unreadable and tick read.
+//! `blind_row<shard>` are the pass's marks (collect/), which the driver and tick read.
 
 use super::git::Base;
 use super::prs_store::Labels;
@@ -23,7 +22,7 @@ pub struct Pass<'a> {
     pub shard: &'a str,
     /// schedules-sync, the PR store's and run ledger's reader.
     pub sync: &'a str,
-    /// A close --self pass (CLOSE_SELF set): the store catches up before each repo's read.
+    /// A close --self pass : the store catches up before each repo's read.
     pub close_self: bool,
     pub gate_workflows: &'a str,
     pub gate_steps: &'a str,
@@ -32,8 +31,9 @@ pub struct Pass<'a> {
     pub queue_label: &'a str,
     /// The project map remote::checkout_store_key reads for the store's Forgejo host (SO_PROJECT_MAP).
     pub map: &'a str,
-    /// fleet-worker-panel.sh, the one home of a branch's ahead paths (ahead_paths).
-    pub panel_lib: &'a str,
+    /// Where the shared bash libs are. One rule is still read from them: a branch's dirty and ahead
+    /// paths (fleet-worker-panel.sh).
+    pub lib_dir: &'a str,
     /// Seconds a gh answer is reused across passes (FLEET_MAIN_TTL).
     pub ttl: u64,
     /// The tag ERE of a board row that waits on a gate (plan-phases.sh BOARD_GATED_RE).
@@ -41,7 +41,7 @@ pub struct Pass<'a> {
 }
 
 impl Pass<'_> {
-    /// This pass could not read `what`, so the state document names it (core.sh unreadable).
+    /// This pass could not read `what`, so the state document names it.
     pub fn unreadable(&self, what: &str) {
         let _ = std::fs::OpenOptions::new()
             .create(true)

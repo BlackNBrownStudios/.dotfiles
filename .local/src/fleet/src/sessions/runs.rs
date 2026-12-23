@@ -23,7 +23,7 @@ fn base_name(dir: &str) -> &str {
         .unwrap_or(dir)
 }
 
-/// The pass cache file of `dir`'s PRs (lib/core.sh prs_key): it names the forge remote as well as
+/// The pass cache file of `dir`'s PRs : it names the forge remote as well as
 /// origin, since clones of one origin URL may not land on one forge. None for no origin.
 pub fn prs_key(dir: &str, cache: &str) -> Option<String> {
     let slug = git::repo_slug(dir, cache)?;

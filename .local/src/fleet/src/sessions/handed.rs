@@ -162,14 +162,14 @@ pub fn superseded_here(q: &str, slug: &str, dir: &str, paths: &str, head_at: &st
 
 /// fleet-worker-panel.sh's `ahead_paths <dir> <base>`: the files `dir`'s branch holds ahead of the
 /// base. A bridge until that lib is ported: one home for the rule the panel and the row share.
-fn ahead_paths(lib: &str, dir: &str, base: &str) -> String {
+fn ahead_paths(lib_dir: &str, dir: &str, base: &str) -> String {
     crate::output(
         Command::new("bash")
             .args([
                 "-c",
-                r#". "$1" && ahead_paths "$2" "$3""#,
+                r#". "$1/fleet-worker-panel.sh" && ahead_paths "$2" "$3""#,
                 "_",
-                lib,
+                lib_dir,
                 dir,
                 base,
             ])
@@ -191,7 +191,7 @@ pub fn handed_on(p: &Pass, q: &str, w: [&str; 5]) -> bool {
             return true;
         }
         let base = git::default_base(cwd, &p.base());
-        let paths = ahead_paths(p.panel_lib, cwd, &base);
+        let paths = ahead_paths(p.lib_dir, cwd, &base);
         let head_at = remote::git(cwd, &["log", "-1", "--format=%ct", "HEAD"]).unwrap_or_default();
         return superseded_here(q, slug, cwd, &paths, head_at.trim());
     }
