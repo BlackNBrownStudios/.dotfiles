@@ -720,6 +720,27 @@ load 'common'
   [ "$(jq -r .bucket <<<"$output")" = STALLED ]
 }
 
+@test "end to end: a quiet session whose running item waits on its own ask closes; an ask for another item keeps it" {
+  # 2026-12-23: 12 sessions sat open up to 6 days. The item read running here, which kept the window, and it leaves
+  # running/ only once the window closes.
+  PANEL_IDLE_S=9000 clean_fixture
+  export ASK_ROOT="$HOME/.agent/asks"
+  mkdir -p "$ASK_ROOT/apociseum"
+  queue_item running lab:s1
+  local a="$ASK_ROOT/apociseum/Wa1.md"
+  printf 'id: Wa1\nstatus: pending\ntask: fix-wave-save\nsession: s1\nclaude_session: sid-9\n' > "$a"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ "$(jq -r .bucket <<<"$output")" = NEEDS ]
+  [ "$(jq -r '.blockers[-1]' <<<"$output")" = 'its item fix-wave-save waits on ask Wa1' ]
+  [ "$(jq -r .close.verdict <<<"$output")" = now ]
+  # negative control: filed for another item, reap would end this one as failed, so the window stays
+  sed -i 's/^task: .*/task: other-item/' "$a"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r '.blockers[-1]' <<<"$output")" = 'its item fix-wave-save is running here' ]
+  [ "$(jq -r .close.verdict <<<"$output")" = keep ]
+}
+
 @test "end to end: a session that joined an ask a queued item holds still waits on it; the hand-over leaves only a joiner its ask (ar-5878)" {
   # 2026-12-02: razer ucp-3993 joined Qk1a5F (agent-ask attach_session), which home-config-agent-2 posted and its queued
   # item held through ask:Qk1a5F=ssh+token; the ar-764 hand-over took the ask from every waiter, so it read STALLED 4.5h.
