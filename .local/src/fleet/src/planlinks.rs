@@ -489,7 +489,7 @@ fn filed_by(log: &str) -> Option<HashMap<String, Vec<String>>> {
     Some(out)
 }
 
-/// plan_loose_rows: each row `item` filed still open on the agent lane that no phase of the plan
+/// The loose gate's rows (`land::gate::item`): each row `item` filed still open on the agent lane that no phase of the plan
 /// takes, not a plan's phase row, and not `own`, the row the item works: a found blocker the plan does
 /// not own. None when the record or the board cannot be read.
 pub fn loose_rows(plan: &str, item: &str, own: &str, f: &dyn Feeds) -> Option<Vec<String>> {

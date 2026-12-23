@@ -97,7 +97,7 @@ load 'fleet_dispatch_run_harness'
   agent-queue add --project game --slug t3-fix --priority low "fix(menu): drop the dead load label #pts/1" >/dev/null
   run trainee_why "$(agent-queue show t3-fix --json)" gotrain
   assert_success
-  # Past the unattended ceiling too: the review lands it, behind review_gate, as its brief says.
+  # Past the unattended ceiling too: the review lands it, behind review gate, as its brief says.
   agent-queue bump t3-fix urgent >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item t3-fix on gotrain (glm), a trainee run'

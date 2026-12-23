@@ -277,13 +277,6 @@ plan_rows() { _pp_store plan-rows -- "$1"; }
 # rc 0 with the ids; 1 with a phase open or no rows: line; 2 superseded; 3 a deferred phase (its rows wait).
 plan_rows_due() { _pp_store plan-rows-due -- "$1"; }
 
-# plan_loose_rows <plan file> <item> [<own row id>] -> each agent-lane row <item> filed in the record's week (it
-# added it, or inbox-triage filed it from its `#from/<item>` outbox line, as the chain event log says) that is
-# still open, that no phase of the plan takes (crate::planlinks taken_rows), that is no plan's phase row, and that is not
-# <own row id>, the row the item works: a found blocker the plan does not own (the store op plan-loose-rows).
-# Fails when the record or the board cannot be read.
-plan_loose_rows() { _pp_store plan-loose-rows -- "$1" "$2" "${3:-}"; }
-
 # plan_for_row <row id> [<item>] -> the one approved plan a hand session worked for a board row, else nothing: the
 # plan file named for the row or the item (_live/<id>.md), or one in the approved ledger whose `# ` title opens with
 # the row id (`# ar-7074: ...`, not a title that merely mentions it). Only a plan with an open phase counts, and a

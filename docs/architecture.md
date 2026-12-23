@@ -107,8 +107,7 @@ Every bash file of the agent system has one verdict here and an owner (ar-8548, 
 <!-- inventory -->
 | Tool or dir | Files | Verdict | Carried by | System |
 | --- | --- | --- | --- | --- |
-| `agent-land` | `gates.sh`, `redmain.sh` | Rust, `fleet` crate, `src/land/`; forge calls through agent-core `forge`; forge.sh (P181) and outage.sh (P118) are gone | plesa-wlak-me-through-expressive-hamster P117, P118, P119, P179, P180, P181 | dispatch |
-| `agent-land` | `checks.sh`, `item.sh` | Rust, `src/land/` | ar-8091 (P17) | dispatch |
+| `agent-land` | `checks.sh`, `item.sh` | Rust, `fleet` crate, `src/land/`; forge calls through agent-core `forge`; forge.sh (P181), outage.sh (P118), gates.sh and redmain.sh (P119, `src/land/gate/`) are gone | ar-8091 (P17) | dispatch |
 | `agent-land` | `overlay.sh` | Bash: git glue for the private overlay (fetch, worktree, push), run as a program once the entry goes | ar-8091 (P17) | dispatch |
 | `fleet-bench` | `board.sh`, `chain.sh`, `core.sh`, `kpi.sh`, `sample.sh`, `scorecard.sh` | Rust, `src/bench/`: the compute is there, and the gathering that stayed bash goes with the entry | ar-8112 (P38) | telemetry |
 | `fleet-bench` | `ledger.sh` | Rust, `src/bench/` | outbox P59 (its item closed failed 2026-12-15; ar-8112 waits on it) | telemetry |

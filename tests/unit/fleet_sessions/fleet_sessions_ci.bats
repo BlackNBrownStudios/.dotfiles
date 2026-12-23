@@ -918,7 +918,7 @@ pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --arg
 }
 
 # validated_item <author state> <validate slug> <validate item state> [<verdict> <verdict head>]: session s1's item
-# fix-wave-save naming its validate item, and that item, as agent-land's validate_gate leaves them (ar-5286).
+# fix-wave-save naming its validate item, and that item, as agent-land's validate gate leaves them (ar-5286).
 validated_item() {
   local d="$HOME/.agent/queue/$3" v=""
   rm -rf "$HOME/.agent/queue"; mkdir -p "$HOME/.agent/queue/$1"
@@ -979,7 +979,7 @@ validated_item() {
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .reason <<<"$output")" = 'PR #9 green, not merged' ]
   # a merge with a line of its own (a conflict resolved, an edit) is the author's code, so the fail no longer holds:
-  # agent-land's fail-holds files a new validate item for it (2026-12-15 #5896)
+  # agent-land's validate gate files a new validate item for it (2026-12-15 #5896)
   git -C "$SANDBOX/wt" reset -q --hard HEAD~1; main_change again
   git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t merge -q --no-commit origin/main
   echo own > "$SANDBOX/wt/b.txt"; git -C "$SANDBOX/wt" add b.txt

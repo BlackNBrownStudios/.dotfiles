@@ -131,6 +131,17 @@ pub(crate) fn var(k: &str) -> String {
     std::env::var(k).unwrap_or_default()
 }
 
+/// An exit status as bash reads it: the code, or 128 + the signal that killed it.
+pub(crate) fn rc_of(s: std::process::ExitStatus) -> i32 {
+    use std::os::unix::process::ExitStatusExt;
+    s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0))
+}
+
+/// `${K:-default}`.
+pub(crate) fn var_or(k: &str, default: &str) -> String {
+    env_set(k).unwrap_or_else(|| default.into())
+}
+
 /// A variable as bash's `${NAME:-}` reads it: empty is unset.
 pub(crate) fn env_set(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())

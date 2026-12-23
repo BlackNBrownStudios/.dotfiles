@@ -30,7 +30,7 @@
 //! - A refusal ends stderr with Forgejo's reason (a protected branch, a 409 stale head), or the
 //!   client's line naming the proxy that refused it before Forgejo saw it, which fail prints last.
 //! - A rename's old path is listed: moving a file out of a Judge authority name is critical
-//!   (validate_gate).
+//!   (validate gate).
 //! - Statuses are read on every page, since CI statuses posted after a verdict would push it off the
 //!   first one; Forgejo's own list, not pr-head-checks, which reads a warning as a pass.
 //! - gh from a checkout reaped under a running landing runs from /, with the PR's repo in GH_REPO, as
