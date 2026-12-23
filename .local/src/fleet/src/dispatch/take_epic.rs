@@ -2,8 +2,8 @@
 //! and no session holds the whole epic.
 
 use super::covered;
-use super::feed::text;
 use super::promote::{skip, Row, Rules};
+use super::suggest::word;
 use super::sys;
 use crate::call::say;
 use crate::json::{self, Value};
@@ -32,16 +32,16 @@ pub(super) fn take_epic(r: &Row, rules: &Rules, repeat: bool) -> Option<String> 
         .items()
         .iter()
         .filter(|l| {
-            text(l, "project") == project
-                && text(l, "parent") == id
+            word(l, "project") == project
+                && word(l, "parent") == id
                 && *l.at("id") != Value::Null
-                && text(l, "state") != "done"
+                && word(l, "state") != "done"
         })
         .collect();
     let decide: Vec<&str> = leaves
         .iter()
-        .filter(|l| text(l, "type") == "decide")
-        .map(|l| text(l, "id"))
+        .filter(|l| word(l, "type") == "decide")
+        .map(|l| word(l, "id"))
         .collect();
     if !decide.is_empty() {
         return no(&format!(
@@ -71,8 +71,8 @@ fn plans_of(id: &str) -> Vec<String> {
     epicplans::read(&story::Real, &planlinks::plan_dirs())
         .iter()
         .filter(|p| {
-            let open = |f: &Value| text(f, "state") == "open";
-            text(p, "epic") == id && p.at("phases").items().iter().any(open)
+            let open = |f: &Value| word(f, "state") == "open";
+            word(p, "epic") == id && p.at("phases").items().iter().any(open)
         })
         .map(|p| p.at("file").text())
         .collect()
@@ -137,7 +137,7 @@ fn chains(project: &str, id: &str, board: &Value) -> Chains {
         let name = base(f).to_string();
         if items.iter().any(|i| i.names_plan(f)) {
             flight.push(name);
-        } else if orphans.iter().any(|o| base(text(o, "plan")) == name) {
+        } else if orphans.iter().any(|o| base(word(o, "plan")) == name) {
             queue.push(f);
         } else {
             wait.push(name);
@@ -185,20 +185,20 @@ fn may_dispatch(r: &Row, rules: &Rules) -> Option<()> {
 fn leaves_on(r: &Row, rules: &Rules, leaves: &[&Value], repeat: bool) -> Option<String> {
     let (project, id) = (r.project.as_str(), r.key.as_str());
     let no = |why: &str| skip(project, &format!("epic {id}{why}"));
-    let story = |l: &&&Value| text(l, "owner") == "agent" && text(l, "type") != "epic";
+    let story = |l: &&&Value| word(l, "owner") == "agent" && word(l, "type") != "epic";
     if !leaves.iter().any(|l| story(&l)) {
         return no(" has nothing to take: no story on the agent board and no plan (lifecycle.md, Writing an epic's stories)");
     }
     may_dispatch(r, rules)?;
     let (mut big, mut taggable) = (Vec::new(), Vec::new());
     for l in leaves.iter().filter(story) {
-        if text(l, "state") != "open" || *l.at("requested") == Value::Bool(true) {
+        if word(l, "state") != "open" || *l.at("requested") == Value::Bool(true) {
             continue;
         }
-        match text(l, "size").to_ascii_lowercase().as_str() {
-            "l" | "xl" => big.push(text(l, "id")),
-            _ if rules.kinds.off(text(l, "type")) => {}
-            _ => taggable.push(text(l, "id")),
+        match word(l, "size").to_ascii_lowercase().as_str() {
+            "l" | "xl" => big.push(word(l, "id")),
+            _ if rules.kinds.off(word(l, "type")) => {}
+            _ => taggable.push(word(l, "id")),
         }
     }
     let mut took =
