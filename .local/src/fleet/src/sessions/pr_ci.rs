@@ -13,7 +13,8 @@
 //! matrix job that never expanded keeps its template name (`fast (${{ matrix.n }})`), which no newer
 //! entry shares: it goes once an entry of a newer run of its workflow matches the template. A PR
 //! opened and pushed to in the same second gets two pull_request runs on one head and concurrency
-//! cancels the older (dotfiles#2437 runs 44346646978 and 44346649779, 2026-11-18, ar-3095).
+//! cancels the older (dotfiles#2437 runs 44346646978 and 44346649779, 2026-11-18, ar-3095). It can
+//! also cancel the run with the higher id, so ids do not order such twins: [`outweighed`].
 //!
 //! What it leaves out is set in the environment by `.local/lib/pr-ci.sh`, which says why:
 //! `PR_CI_NO_VERDICT` (workflows with no say on the PR) and `REVIEW_CONTEXT` (a review, not CI).
@@ -92,16 +93,76 @@ fn is_red(check: &Value) -> bool {
     has(outcome(check), &RED)
 }
 
-/// What a cancelled job's unexpanded template name matches once the matrix expands; None for a
-/// check that is no such job.
-fn template(check: &Value) -> Option<Ere> {
-    let name = field(check, "name");
-    if !field(check, "conclusion").contains("CANCEL") || !name.contains("${{") {
-        return None;
+fn cancelled(check: &Value) -> bool {
+    field(check, "conclusion").contains("CANCEL")
+}
+
+/// A matrix job that never expanded kept its template name.
+fn unexpanded(check: &Value) -> bool {
+    field(check, "name").contains("${{")
+}
+
+/// Whether a check is the job `of`: of its workflow and by its name, or by a name that an
+/// unexpanded one's template matches once the matrix expands.
+fn same_job(of: &Value) -> impl Fn(&Value) -> bool + '_ {
+    let name = field(of, "name");
+    let template = unexpanded(of).then(|| {
+        let held = Ere::new("[$][{][{][^}]*[}][}]").replace(name, "\u{1}", true);
+        let pat = re_quote(&held).replace('\u{1}', ".+");
+        Ere::new(&format!("^{pat}$"))
+    });
+    move |c| {
+        c.at("workflowName") == of.at("workflowName")
+            && match &template {
+                Some(t) => t.is_match(field(c, "name")),
+                None => field(c, "name") == name,
+            }
     }
-    let held = Ere::new("[$][{][{][^}]*[}][}]").replace(name, "\u{1}", true);
-    let pat = re_quote(&held).replace('\u{1}', ".+");
-    Some(Ere::new(&format!("^{pat}$")))
+}
+
+/// A red that is no verdict of its own, since a twin run of its workflow on the head has the say
+/// (#6713's gate guard runs 50916519708 success, 50916521236 cancelled, ar-11108). Such a red is a
+/// cancelled job, or a failure that started once its run's cuts were over (an aggregate); a failure
+/// beside the cuts stands. It goes while another run has that job unfinished, and once another run
+/// passed whole (every job green or skipped) with that job, started no earlier than the red. An
+/// aggregate that run skipped counts (an `if: failure()` one). Without real start times the id
+/// order decides.
+fn outweighed(check: &Value, all: &[&Value]) -> bool {
+    let failed = field(check, "conclusion") == "FAILURE";
+    let Some(run) = run_of(check).filter(|_| failed || cancelled(check)) else {
+        return false;
+    };
+    let cuts = all
+        .iter()
+        .filter(|o| cancelled(o) && run_of(o) == Some(run))
+        .map(|o| o.at("completedAt").as_str().unwrap_or("~"));
+    let from = field(check, "startedAt");
+    if !cuts.max().is_some_and(|cut| !failed || from >= cut) {
+        return false;
+    }
+    let twins: Vec<(u64, &Value)> = all
+        .iter()
+        .filter(|o| o.at("workflowName") == check.at("workflowName"))
+        .filter_map(|o| Some((run_of(o)?, *o)))
+        .filter(|(r, _)| *r != run)
+        .collect();
+    let same = same_job(check);
+    let end = |c: &Value| field(c, "conclusion").to_string();
+    if twins.iter().any(|(_, o)| end(o).is_empty() && same(o)) {
+        return true;
+    }
+    let passed_whole = |run: u64| {
+        let mut ends = twins.iter().filter(|(r, _)| *r == run).map(|(_, o)| end(o));
+        ends.clone().any(|e| e == "SUCCESS")
+            && ends.all(|e| ["SUCCESS", "SKIPPED", "NEUTRAL"].contains(&e.as_str()))
+    };
+    let speaks = |o: &Value| {
+        let end = end(o);
+        same(o)
+            && field(o, "startedAt") >= from
+            && (end == "SUCCESS" || (failed && end == "SKIPPED") || unexpanded(check))
+    };
+    from > "2000" && twins.iter().any(|(r, o)| speaks(o) && passed_whole(*r))
 }
 
 /// A FAILURE of a job that ran no step (`stepCount` 0, which pr_ci_steps adds; the rollup itself
@@ -154,7 +215,12 @@ impl<'a> Checks<'a> {
                 && c.at("context").as_str() == set.review.as_deref();
             !muted && !review
         });
-        let (ran, plain): (Vec<&Value>, Vec<&Value>) = counted.partition(|c| run_of(c).is_some());
+        let every: Vec<&Value> = counted.collect();
+        let (ran, plain): (Vec<&Value>, Vec<&Value>) = every
+            .iter()
+            .copied()
+            .filter(|c| !outweighed(c, &every))
+            .partition(|c| run_of(c).is_some());
         let same = |c: &&Value| {
             Value::Arr(vec![
                 Value::Str(field(c, "workflowName").into()),
@@ -168,14 +234,12 @@ impl<'a> Checks<'a> {
         }
         all.extend(plain);
         let expanded = |c: &Value| {
-            let (Some(run), Some(name)) = (run_of(c), template(c)) else {
+            let Some(run) = run_of(c).filter(|_| cancelled(c) && unexpanded(c)) else {
                 return false;
             };
-            all.iter().any(|o| {
-                o.at("workflowName") == c.at("workflowName")
-                    && run_of(o).is_some_and(|r| r > run)
-                    && name.is_match(field(o, "name"))
-            })
+            let same = same_job(c);
+            all.iter()
+                .any(|o| run_of(o).is_some_and(|r| r > run) && same(o))
         };
         Ok(Checks {
             checks: all.iter().copied().filter(|c| !expanded(c)).collect(),
@@ -247,8 +311,8 @@ impl<'a> Checks<'a> {
     /// A FAILURE that carries pullCut (pr_ci_steps adds it): every failure annotation of the job is
     /// PR_CI_PULL_CUT's, the test image the registry did not serve, so the job stopped before any
     /// test ran (PR 5268 run 48233639630 spent fix-ci tries on it, ar-8724), or the fast shard's
-    /// test step cut at its own timeout-minutes, its tests' guard since the job's stopped counting
-    /// the pod's start and stop (ar-10263); or `"hook"`, the same cut on an ARC pod, which ends with
+    /// or a notes part's test step, or a binary job's build or upload step (ar-11447), cut at its own
+    /// timeout-minutes, the guard since the job's stopped counting the pod's start and stop (ar-10263); or `"hook"`, the same cut on an ARC pod, which ends with
     /// PR_CI_HOOK_CUT's line alone and no runner "timed out" line, and only when the job ran
     /// PR_CI_HOOK_CUT_S or longer (ar-10623: #6377 run 50461303789, shards 16/64 and 20/64 at 600 s);
     /// one whose failed step ran whole minutes comes in as true (ar-11188, PR_CI_HOOK_CUT_SLACK).
@@ -605,11 +669,10 @@ mod tests {
             ci_red(&[ci(template, "CANCELLED", 30), ci("fast (1)", "SUCCESS", 40)]),
             "PASS -"
         );
-        // NEGATIVE CONTROL: one of the newest run, and one no newer entry matches, still count
-        assert_eq!(
-            ci_red(&[ci(template, "CANCELLED", 40), ci("fast (1)", "SUCCESS", 30)]),
-            "FAIL 41"
-        );
+        // NEGATIVE CONTROL: one of the newest run, cancelled after the older run's job started, and one
+        // no newer entry matches, still count (one the older id's pass started after: unit/pr_ci.bats)
+        let before = check("CI", "fast (1)", "SUCCESS", 30, 31, "17:26:00", "17:26:30");
+        assert_eq!(ci_red(&[ci(template, "CANCELLED", 40), before]), "FAIL 41");
         assert_eq!(
             ci_red(&[ci(template, "CANCELLED", 30), ci("fast 1", "SUCCESS", 40)]),
             "FAIL 31"

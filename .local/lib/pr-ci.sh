@@ -32,15 +32,17 @@ export REVIEW_CONTEXT=review
 export PR_CI_REGATE="${PR_CI_REGATE-^re-gate: }"
 # PR_CI_PULL_CUT: an ERE over a red job's failure annotations that marks the red as the runners': the
 # test-image action's (.github/actions/test-image) line when a pool pod's pull of the image ran out its cap,
-# or the runner's line (actions/runner StepsRunner.cs) for tests.yml's `Fast tier shard` step cut at its
-# timeout-minutes, that step alone: a checkout stall's line stays beside a bats red, which adds no line of
-# its own (unit/pr_ci.bats pins the name). Empty: off.
-export PR_CI_PULL_CUT="${PR_CI_PULL_CUT-^(registry did not serve .* [(]cap [0-9]+ s[)]|The action 'Fast tier shard' has timed out after [0-9]+ minutes[.]\$)}"
+# or the runner's line (actions/runner StepsRunner.cs) for tests.yml's `Fast tier shard` step or a notes
+# part's `Notes bats (<part>)` step (ar-11427), or the build or upload step of queue-bin-base or notes-bin or the
+# upload of queue-bin, whose build has its job's guard alone (ar-11447; notes-bin's build is a composite action, whose cut the runner logs with no name) cut at its timeout-minutes (`base.s`: a third quote would break this line), those steps alone: a checkout
+# stall's line stays beside a bats red, which adds no line of its own (unit/pr_ci.bats pins the names). Empty: off.
+export PR_CI_PULL_CUT="${PR_CI_PULL_CUT-^(registry did not serve .* [(]cap [0-9]+ s[)]|The action '(Fast tier shard|Notes bats [(](plan|triage)[)]|Build the merge base.s fronts|Upload the (fronts|base fronts|notes binary))' has timed out after [0-9]+ minutes[.]\$|The action has timed out[.]\$)}"
 # PR_CI_HOOK_CUT: an ERE over a red job's failure annotations, the k8s container hook's line when the exec into the
 # job pod is cut. It names no step and any failed exec of a pod can produce it, so alone it is no verdict: it counts
-# as a cut (pullCut "hook") for a job that ran PR_CI_HOOK_CUT_S seconds or more, the fast shard step's guard
-# (tests.yml SHARD_GUARD, 600), and (pullCut true) for one whose failed step ran whole minutes (PR_CI_HOOK_CUT_SLACK).
-# A script that exits non-zero is neither: the hook adds its "failed to run script step" line beside this one. Empty: off.
+# as a cut (pullCut "hook") for a job that ran PR_CI_HOOK_CUT_S seconds or more, the guard of the fast shard's
+# (tests.yml SHARD_GUARD, 600) and the notes parts' test steps and of the pool binary jobs' build and upload steps,
+# and (pullCut true) for one whose failed step ran whole minutes (PR_CI_HOOK_CUT_SLACK). A script that exits non-zero is
+# neither, however long its job: the hook adds its "failed to run script step" line beside this one (ar-11427). Empty: off.
 export PR_CI_HOOK_CUT="${PR_CI_HOOK_CUT-^Executing the custom container implementation failed[.]( Please contact your self hosted runner administrator[.])?\$}"
 export PR_CI_HOOK_CUT_S="${PR_CI_HOOK_CUT_S-600}"
 # PR_CI_HOOK_CUT_SLACK: how many seconds past a whole minute the failed step of a hook-only job may have run and still

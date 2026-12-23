@@ -17,27 +17,20 @@ item_sessions() {
   return 0
 }
 
-# item_restarted <item json> <server> <tmux session> <started> -- the item now names a different start than the one
-# item_sessions listed: its `session:` or `started:` changed (requeued and started again). Moving to queued/ drops
-# `started:` and moving to running sets it again, so a new start never matches the old one. An item that could not
-# be read (empty json) returns false, and settle_item handles it as before.
-item_restarted() {
-  jq -e --arg sv "$2" --arg ss "$3" --arg t "$4" '
-    ((.session // "") | index(":")) as $i
-    | [(if $i then .session[:$i] else "" end), (if $i then .session[$i + 1:] else "" end), (.started // "")] != [$sv, $ss, $t]' <<<"$1" >/dev/null 2>&1
-}
-
-# reap_settle <slug> <server> <tmux session> <started> <session label> [lost host] -- reap_once's settle of an item
+# reap_settle <slug> <server> <tmux session> <started> <session label> [lost host] [host] -- reap_once's settle of an item
 # whose listed session is gone: settle_item, then settle_row. The list was read at the start of the pass, which can
 # run for minutes: an item requeued and started again since then belongs to its new session, so it is left with
 # its miss mark cleared (ar-8374: nc-157 failed on its ended trainee session while its next run was live). This
 # narrows the window to the moment between this read and settle_item's move, whose --if checks only the state.
-# The item is read twice, before the settle (item_restarted, settle_item) and after (settle_row, the closed check), not 5 times (ar-9667).
+# The item is read twice, before the settle (store op item-restarted, settle_item) and after (settle_row, the closed check), not 5 times (ar-9667).
 reap_settle() {
-  local it why
-  why=$(lost_why "${6:-}" "$1" "$4")
+  local it why; why=$(lost_why "${6:-}" "$1" "$4")
   it=$(agent-queue show "$1" --json 2>/dev/null)
-  if item_restarted "$it" "$2" "$3" "$4"; then
+  # Its worker is asked about this read, not the pass's list: stores_fresh may have pulled the close since. The ssh takes
+  # time, so the item is read again. A review item is asked in settle_closed alone: its PR is read every pass, with no ssh.
+  if [ "$(item_state "$1" "$it")" = running ] && peer_ahead "$1" "${7:-}" running "$it"; then return 0; fi
+  [ -z "${7:-}" ] || it=$(agent-queue show "$1" --json 2>/dev/null)
+  if dispatch_store item-restarted --session "$2:$3" --started "$4" <<<"$it" 2>/dev/null; then
     reap_seen "$1"; logline "reaped $5: queue item $1 left: it was started again during this pass"; return 0
   fi
   settle_item "$1" "$5" "${6:-}" "$why" "$it"
@@ -423,21 +416,6 @@ restart_human_item() {
   [ "$3" = limit ] || [ "$3" = provider ] || [ "$(jq -r '.from // ""' <<<"$2")" != human ] || agent-queue start "$1" </dev/null 3<&- || true
 }
 
-# after_cleared_since <item json> <time> -> the item's after: item that closed last, when every one closed ok (a cancelled one holds it, hold_for)
-# and that one finished after <time> (both UTC ISO stamps, so they compare as text); fails otherwise,
-# and on an after: word that is no item, a board row's id too: a row's close carries a date and no time to compare.
-after_cleared_since() {
-  local a j st fin last='' lastfin=''
-  for a in $(jq -r '.after // ""' <<<"$1"); do
-    j=$(agent-queue show "$a" --json 2>/dev/null) || return 1
-    IFS=$'\x1f' read -r st fin < <(jq -r '[(.state // "") + "/" + (.status // ""), .finished // ""] | join("\u001f")' <<<"$j")
-    [ "$st" = done/ok ] || return 1
-    [[ ! "$fin" > "$lastfin" ]] || last=$a lastfin=$fin
-  done
-  [ -n "$last" ] && [ -n "$2" ] && [[ "$lastfin" > "$2" ]] || return 1
-  echo "$last"
-}
-
 # settle_partial <slug> <session> -- settle_item for an item merged as a partial. A partial merge proves only
 # one repo landed, and with its session gone nobody makes the final landing (ucp-162 sat in review from
 # 2026-11-08): the next start finishes it (pr_line), once. A second run that also ends without it parks in
@@ -456,7 +434,7 @@ settle_partial() {
   local cleared='' merged='' since head a said
   if [ "$st" = review ]; then
     since=$(jq -r '.review // ""' <<<"$it")
-    cleared=$(after_cleared_since "$it" "$since") || cleared=''
+    cleared=$(dispatch_store after-cleared --since "$since" <<<"$it") || cleared=''
     [ -n "$cleared" ] || merged=$(partial_rest_merged "$it" "$since") || merged=''
   fi
   # A live validate item lands it, or is cancelled once its rest merged (partial_validate_held).
@@ -782,6 +760,8 @@ failed_end() { echo "${1:-stopped}"; }
 # closed on ask ywriLY).
 settle_closed() {
   local end=() decision
+  # Before reap_unstuck below, which would start its wait over each pass. A running item was asked in reap_settle.
+  [ "$5" = running ] || ! peer_ahead "$1" "$(jq -r '.host // ""' <<<"$3")" "$5" "$3" || return 0
   [ -z "${6:-}" ] || end=(--end "$6")
   merge_ask_drop "$3" "PR $4 closed"
   local rc=0

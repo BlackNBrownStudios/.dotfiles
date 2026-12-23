@@ -662,8 +662,8 @@ esac'
     '[["_unscoped",2,2,2,1,1],["ci",2,1,10,2,2],["deploy",1,1,8,1,0]]'
   run env BENCH_NOW=$T0 "$SUBJECT" models --by role
   assert_success
-  assert_line --partial '| Role | Model | Run type | Done |'
-  assert_line --partial '| ci | sonnet | claude | 2 |'
+  assert_line --partial '| Role | Model | Run type | Runs | Done |'
+  assert_line --partial '| ci | sonnet | claude | 2 | 2 |'
   # role with class: redo is left out as for class alone; with lane the pairings split by lane too
   run env BENCH_NOW=$T0 "$SUBJECT" models --by lane,role,class --json
   assert_success
@@ -695,6 +695,33 @@ esac'
   run env BENCH_NOW=$T0 "$SUBJECT" models --json
   assert_success
   assert_equal "$(jq -c '[.models[] | [.model, .done, .failed, .redo]]' <<<"$output")" '[["sonnet",0,0,1]]'
+}
+
+@test "models --by role: each runner's calls are a row under its conf name, from the ledger, its rotations and other machines' outcome rows (ar-11084)" {
+  export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes" BENCH_LANE_LOG="$SANDBOX/runs.jsonl" BENCH_CALLS="$SANDBOX/calls.jsonl"
+  export BENCH_DONE_ITEMS_CMD=true
+  : > "$BENCH_LANE_LOG"
+  at=$(date -u -d "@$T0" +%FT%T+00:00) up=$(date -u -d "@$T0" +%FT%TZ)
+  call() { echo "{\"agent\":\"$1\",\"harness\":\"claude\",\"at\":\"$at\",\"session_id\":\"$2\",\"cost_usd\":$3,\"gen_ai.response.model\":\"claude-sonnet-5-5\"}"; }
+  { call dispatch-judge c1 0.25; echo 'torn {'; } > "$BENCH_CALLS"
+  call dispatch-judge c2 0.5 | gzip > "$BENCH_CALLS.1.gz"
+  mkdir -p "$BENCH_OUTCOMES_DIR/_runner"
+  # c1 is in the ledger, so its row is not counted again; far is a call made on another machine
+  {
+    echo "{\"session_id\":\"c1\",\"agent\":\"dispatch-judge\",\"updated\":\"$up\",\"cost_usd\":0.25}"
+    echo "{\"session_id\":\"far\",\"agent\":\"inbox-plan\",\"harness\":\"claude\",\"updated\":\"$up\",\"cost_usd\":2,\"models\":[\"claude-opus-4-1\"]}"
+  } > "$BENCH_OUTCOMES_DIR/_runner/2026-10.jsonl"
+  run env BENCH_NOW=$T0 "$SUBJECT" models --by role --json
+  assert_success
+  assert_equal "$(jq -c '[.models[] | [.role, .model, .runs, .cost_usd, .work_usd]] | sort' <<<"$output")" \
+    '[["dispatch-judge","sonnet",2,0.75,null],["inbox-plan","opus",1,2,null]]'
+  run env BENCH_NOW=$T0 "$SUBJECT" models --by role
+  assert_success
+  assert_line --partial '| Role | Model | Run type | Runs | Done |'
+  assert_line --partial '| dispatch-judge | sonnet | claude | 2 | 0 |'
+  # the default view counts no runner call
+  run env BENCH_NOW=$T0 "$SUBJECT" models --json
+  assert_equal "$(jq -c '.models' <<<"$output")" '[]'
 }
 
 @test "models: an item with no model= takes the model its sessions spent most on, then the one their rows name; no row is unrecorded" {

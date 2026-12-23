@@ -9,7 +9,7 @@ load 'common'
 # queue_base: the base's ruleset has a merge_queue rule, the head lists its required gate, and the
 # queue's reads go on top of common.bash's gh stub, which this wraps: queue.seq, the merge queue reads,
 # one JSON pullRequest answer per read (pr-dequeue's read too), popped as read, then {"state":"MERGED"}; a dequeue
-# mutation answers ok, or fails with queue.dequeue.err as gh's error; queue.runs, the
+# mutation answers ok, or fails with queue.dequeue.err as gh's error, and a disarm mutation with queue.disarm.err; queue.runs, the
 # merge_group runs ([] when absent), or queue.runs.err, gh's error for a failed run list read; queue.jobs, a run's failed job names as gh run view -q prints them; queue.jobs.err, gh's errors for failed gh run view reads, one a line, popped as read.
 queue_base() {
   echo "${1:-$QUEUE_RULES}" >"$NOTES_FIXTURE/rules.json"
@@ -20,7 +20,10 @@ case "$1 $2" in
 'api graphql') printf 'gh %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
   case "$*" in *dequeuePullRequest*)
     if [ -s "$NOTES_FIXTURE/queue.dequeue.err" ]; then cat "$NOTES_FIXTURE/queue.dequeue.err" >&2; exit 1; fi
-    echo '{"data":{"dequeuePullRequest":{"clientMutationId":null}}}'; exit 0 ;; esac
+    echo '{"data":{"dequeuePullRequest":{"clientMutationId":null}}}'; exit 0 ;;
+  *disablePullRequestAutoMerge*)
+    if [ -s "$NOTES_FIXTURE/queue.disarm.err" ]; then cat "$NOTES_FIXTURE/queue.disarm.err" >&2; exit 1; fi
+    echo '{"data":{"disablePullRequestAutoMerge":{"clientMutationId":null}}}'; exit 0 ;; esac
   q="$NOTES_FIXTURE/queue.seq" r='{"state":"MERGED"}'
   if [ -s "$q" ]; then r=$(head -1 "$q"); sed -i 1d "$q"; fi
   printf '{"data":{"repository":{"pullRequest":%s}}}\n' "$r"; exit 0 ;;
@@ -41,6 +44,7 @@ IN_QUEUE='{"state":"OPEN","isInMergeQueue":true,"autoMergeRequest":{"enabledAt":
 GATE_RULE='[{"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":false,"required_status_checks":[{"context":"gate"}]}}]'
 GATE_LISTED='[{"name":"gate","bucket":"pass","workflow":"shell tests"}]'
 REMOVED='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelineItems":{"nodes":[{"reason":"failed status checks"}]}}'
+CONFLICTING_READ='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":{"enabledAt":"2026-12-08T00:00:00Z"},"mergeable":"CONFLICTING","timelineItems":{"nodes":[]}}'
 
 @test "a base with a merge queue: the PR is enqueued pinned to HEAD with --auto, and the land waits for MERGED, one read a QUEUE_POLL" {
   queue_base
@@ -143,12 +147,11 @@ REMOVED='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelin
 @test "a CONFLICTING PR with auto-merge requested was never enqueued: agent-land exits 3 at once and says merge main in (ar-10351, ar-10224)" {
   queue_base
   printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
-  conflicting='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":{"enabledAt":"2026-12-08T00:00:00Z"},"mergeable":"CONFLICTING","timelineItems":{"nodes":[]}}'
-  printf '%s\n' "$conflicting" "$conflicting" >"$NOTES_FIXTURE/queue.seq"
+  printf '%s\n' "$CONFLICTING_READ" "$CONFLICTING_READ" >"$NOTES_FIXTURE/queue.seq"
   fake_sleep
   run "$LAND" 42 --item ship
   assert_failure 3
-  assert_output --partial "#42 never entered main's merge queue: its head conflicts with main (mergeable CONFLICTING), and GitHub never enqueues a conflicting PR, though its auto-merge stays set; merge origin/main in, resolve, push, then re-run agent-land"
+  assert_output --partial "#42 never entered main's merge queue: its head conflicts with main (mergeable CONFLICTING), and GitHub never enqueues a conflicting PR; merge origin/main in, resolve, push, then re-run agent-land"
   refute_output --partial 'merge failed'
   refute_output --partial 'still in main'
   refute_output --partial 'fix the red'
@@ -356,6 +359,97 @@ EOF
 }
 
 QUEUED_READ='{"id":"PR_kw42","isInMergeQueue":true}'
+ARMED_READ='{"id":"PR_kw42","state":"OPEN","isInMergeQueue":false,"autoMergeRequest":{"enabledAt":"2026-12-21T23:20:05Z"}}'
+DISARM='^gh api graphql -f id=PR_kw42 .*disablePullRequestAutoMerge'
+DISARMED="merge: disarmed #42's auto-merge into main, so nothing merges it before the next agent-land run"
+
+# ar-11115 (#6708): a run armed auto-merge at 23:20Z and exited 3; the pushed conflict fix was queued at 23:48Z with no
+# agent-land gate run on it. So a run that ends with the PR unmerged leaves no auto-merge armed.
+@test "a run whose own enqueue ends in a conflict (exit 3) disarms the auto-merge it set (ar-11115)" {
+  queue_base
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  printf '%s\n' "$CONFLICTING_READ" "$CONFLICTING_READ" "$ARMED_READ" >"$NOTES_FIXTURE/queue.seq"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_failure 3
+  assert_line "$DISARMED"
+  run grep -c "$DISARM" "$LOG"
+  assert_output 1
+}
+
+@test "a run that fails before its own enqueue (exit 1) disarms the auto-merge an earlier run left (ar-11115)" {
+  queue_base
+  printf '%s\n' "$ARMED_READ" >"$NOTES_FIXTURE/queue.seq"
+  run "$LAND" 42 --item ship --merge-commit
+  assert_failure 1
+  assert_line "$DISARMED"
+  run grep -c "$DISARM" "$LOG"
+  assert_output 1
+  run merges
+  assert_output 0
+}
+
+@test "a conflict's exit 3 disarms a PR armed but not queued yet, after its dequeue finds no entry (ar-11115)" {
+  queue_base
+  printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
+  : >"$NOTES_FIXTURE/tree.conflicts"
+  printf '%s\n' "$ARMED_READ" "$ARMED_READ" >"$NOTES_FIXTURE/queue.seq"
+  run "$LAND" 42 --item ship
+  assert_failure 3
+  assert_line "$DISARMED"
+  assert_output --partial 'agent-land: behind origin/main by 1 and merging it conflicts: resolve the merge and re-run'
+  run grep -c "$DISARM" "$LOG"
+  assert_output 1
+}
+
+@test "a disarm GitHub refuses keeps the run's exit and names the step by hand; one refused because the auto-merge is gone says nothing (ar-11115)" {
+  queue_base
+  echo 'HTTP 403: Resource not accessible by integration' >"$NOTES_FIXTURE/queue.disarm.err"
+  printf '%s\n' "$ARMED_READ" "$ARMED_READ" >"$NOTES_FIXTURE/queue.seq"
+  run "$LAND" 42 --item ship --merge-commit
+  assert_failure 1
+  assert_output --partial "agent-land: #42's auto-merge is armed and the disarm failed (HTTP 403: Resource not accessible by integration), so GitHub can merge it with no agent-land run: gh pr merge 42 -R o/r --disable-auto"
+  printf '%s\n' "$ARMED_READ" '{"id":"PR_kw42","state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null}' >"$NOTES_FIXTURE/queue.seq"
+  run "$LAND" 42 --item ship --merge-commit
+  assert_failure 1
+  refute_output --partial 'the disarm failed'
+}
+
+@test "negative control: a failed run leaves a PR that is in the merge queue there, a landed one disarms nothing (ar-11115)" {
+  queue_base
+  printf '%s\n' '{"id":"PR_kw42","state":"OPEN","isInMergeQueue":true,"autoMergeRequest":{"enabledAt":"2026-12-21T23:20:05Z"}}' >"$NOTES_FIXTURE/queue.seq"
+  run "$LAND" 42 --item ship --merge-commit
+  assert_failure 1
+  refute_output --partial 'disarm'
+  run grep -c '^gh api graphql' "$LOG"
+  assert_output 1
+  : >"$LOG"
+  echo "$GATE_LISTED" >"$NOTES_FIXTURE/checks.cancelled" # the first run's read popped it
+  run "$LAND" 42 --item ship
+  assert_success
+  run grep -c 'disablePullRequestAutoMerge\|dequeuePullRequest' "$LOG"
+  assert_output 0
+}
+
+@test "negative control: a failed run on a base with no merge_queue rule reads no auto-merge (ar-11115)" {
+  queue_base "$GATE_RULE"
+  touch "$NOTES_FIXTURE/merge.fail"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  run grep -c '^gh api graphql' "$LOG"
+  assert_output 0
+}
+
+@test "a failed run whose read of the base's rules failed still disarms: the base may have a queue (ar-11115)" {
+  queue_base
+  touch "$NOTES_FIXTURE/rules.fail" "$NOTES_FIXTURE/merge.fail"
+  printf '%s\n' "$ARMED_READ" >"$NOTES_FIXTURE/queue.seq"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_line "$DISARMED"
+  run grep -c "$DISARM" "$LOG"
+  assert_output 1
+}
 
 @test "a queued PR whose head conflicts with its moved base leaves the merge queue before exit 3, so the lander's push of the resolution is not refused (GH006, ar-9376)" {
   queue_base

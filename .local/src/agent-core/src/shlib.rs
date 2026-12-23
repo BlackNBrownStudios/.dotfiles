@@ -118,7 +118,10 @@ mod tests {
             stops.contains(" reversible gate grounded other "),
             "{stops}"
         );
-        assert!(stops.ends_with("credential_or_account"), "{stops}");
+        assert!(
+            stops.ends_with(" credential_or_account ci_capacity_ops"),
+            "{stops}"
+        );
     }
 
     #[test]

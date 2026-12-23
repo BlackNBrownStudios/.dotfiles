@@ -1733,7 +1733,13 @@ jobs:
     container:
       image: ${{ needs.image.outputs.rust-image }}
       credentials: *registry-login
-    timeout-minutes: 10
+    # The build's 10-minute guard is its step's own, in this job and notes-bin; the job's adds 13 minutes
+    # for the rest, which GitHub counts too: the pod's container start and stop, the setup steps and the
+    # upload. measured: 6,638 green pool jobs of the two and queue-bin, on the pool then (2026-12-15..22), spent p99 279 to 339 s and at
+    # most 567 s outside the build, and those cut with every step green at most 764 s (run 50407551180, start
+    # 230 s, stop 463 s). Green builds took p99 318 s, max 495 s. Why: run 51149709595 restored its fronts, built
+    # nothing and was cut at 668 s, its container stop 522 s of that (ar-11447).
+    timeout-minutes: 23
     env:
       TEST_IMAGE_KIND: rust   # cargo, nothing else
     steps:
@@ -1774,13 +1780,18 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       # No cargo cache for the build, as in queue-bin: a --release build reuses none of its debug artifacts.
+      # A base that does not build is noted in `built` and leaves the job green; no continue-on-error, so a
+      # build cut at its guard fails the job, which pr-ci.sh reads as the runners' and not the code's (ar-11447).
       - name: Build the merge base's fronts
         id: build
         if: steps.bin.outputs.cache-hit != 'true'
-        continue-on-error: true
+        timeout-minutes: 10
         env:
           DOCKER_NETWORK: bridge
-        run: tests/docker.sh --run cargo build --release --locked --manifest-path base/.local/src/fleet/Cargo.toml --target-dir .local/src/target --bins
+        run: |
+          built=true
+          tests/docker.sh --run cargo build --release --locked --manifest-path base/.local/src/fleet/Cargo.toml --target-dir .local/src/target --bins || built=false
+          echo "built=$built" >>"$GITHUB_OUTPUT"
       # A front finds its bash from its own path, so each runs from the base's tree, against its bash.
       # A front the PR adds has no [[bin]] on the base, so the base has none to build or check.
       # Each front is copied and checked on its own (ar-10175): one that does not copy is named in a
@@ -1788,7 +1799,7 @@ jobs:
       # a warning of its own and still uploaded, since fail-before's crate_borrow runs its exec'd verbs.
       - name: The base's fronts match its bash
         id: match
-        if: steps.build.outcome == 'success' || steps.bin.outputs.cache-hit == 'true'
+        if: steps.build.outputs.built == 'true' || steps.bin.outputs.cache-hit == 'true'
         continue-on-error: true
         run: |
           fronts=$(.github/actions/fleet-bin/fleet-bin.sh fronts)
@@ -1811,8 +1822,12 @@ jobs:
         if: steps.match.outcome != 'success'
         run: |
           names=$(.github/actions/fleet-bin/fleet-bin.sh fronts | sed 's#.*/##' | xargs)
-          echo "::warning::queue-bin-base did not copy: $names (build ${{ steps.build.outcome }}, match ${{ steps.match.outcome }})"
-      - if: steps.match.outcome == 'success' && steps.match.outputs.paths != ''
+          echo "::warning::queue-bin-base did not copy: $names (built: ${{ steps.build.outputs.built || steps.build.outcome }}, match ${{ steps.match.outcome }})"
+      # A stalled upload ends here, not at the job's 23 minutes. measured: green pool uploads of
+      # this job, notes-bin and queue-bin took p99 76 to 276 s, max 477 s (2026-12-15..22).
+      - name: Upload the base fronts
+        if: steps.match.outcome == 'success' && steps.match.outputs.paths != ''
+        timeout-minutes: 10
         uses: actions/upload-artifact@v4
         with:
           name: fleet-bin-base
@@ -1842,7 +1857,7 @@ jobs:
     container:
       image: ${{ needs.image.outputs.rust-image }}
       credentials: *registry-login
-    timeout-minutes: 10
+    timeout-minutes: 23   # the build's 10 plus 13 for the rest of the job (measured at queue-bin-base)
     env:
       TEST_IMAGE_KIND: rust   # cargo, nothing else
     steps:
@@ -1858,6 +1873,7 @@ jobs:
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - name: Restore or build the notes binary
         id: bin
+        timeout-minutes: 10
         uses: ./.github/actions/notes-bin
         with:
           registry: ${{ vars.CI_REGISTRY }}
@@ -1869,7 +1885,9 @@ jobs:
         with:
           path: .local/src/target/debug/notes
           key: ${{ steps.bin.outputs.key }}
-      - uses: actions/upload-artifact@v4
+      - name: Upload the notes binary
+        timeout-minutes: 10   # as queue-bin-base's upload
+        uses: actions/upload-artifact@v4
         with:
           name: notes-bin
           path: .local/src/target/debug/notes
@@ -1881,7 +1899,7 @@ jobs:
   # Its own job, because they need only the built notes and not the Rust gate's output:
   # behind the gate they added 42 s to the rust job, the critical path of most pull requests
   # (274-296 s of a 5.0-6.0 min run, 2026-11-19), and here they run beside it.
-  # This job's own target (not the gate's budget): p90 under 5 minutes, so a runner 2x slower still ends inside the 10-minute guard, which
+  # This job's own target (not the gate's budget): p90 under 5 minutes, so a runner 2x slower still ends inside the tests' 10-minute guard, which
   # stays a hang guard and never a lever. Before ar-5836, 64 green jobs (2026-11-25/26) read p50
   # 285 s, p90 420 s, max 537 s, and slow runners cut it at 616 s: Restore cargo (the shared 921 MB
   # cache, p50 113 s, p90 175 s) and Build notes (p50 13 s, p90 54 s) were most of what was not a
@@ -1900,7 +1918,7 @@ jobs:
   # and cpus.sh gives --jobs 1. It was cut at the guard by that step (run 46810584959 at 442 s after
   # 66 s of setup; PR #4856's runs 47877499285 and 47882059011 under load). So it runs as two pods,
   # each with its own setup and guard: `plan` the inbox session and planner files and the board join,
-  # `triage` the inbox sweep and outbox files and the rest. Each step's FILES stays literal, because
+  # `triage` the inbox sweep and outbox files and the rest. Each FILES stays literal, because
   # pick.sh reads them from this job, and ci_notes.bats checks each test step runs on one part.
   # With no rust-image (hosted, a fork) it runs on the runner and docker.sh starts
   # a container per step as before. NOTES_BIN is repo-relative: /work exists only in a docker run,
@@ -1917,7 +1935,11 @@ jobs:
     container:
       image: ${{ needs.image.outputs.rust-image }}
       credentials: *registry-login
-    timeout-minutes: 10
+    # The tests' 10-minute guard is each part's test step's own, as fast's is; this one adds 11 minutes for
+    # the rest of the job. measured: 4,187 green parts (2026-12-18..22) spent p99 256 s and at most 437 s
+    # outside the tests, and the three cut with every test green spent 536, 545 and 653 s there. Why: both
+    # parts of run 51159617277 passed and were cut, container start 235 s and stop 202 s (ar-11427).
+    timeout-minutes: 21
     env:
       TEST_IMAGE_KIND: rust   # the pre-push case's clippy needs the toolchain, nothing else heavy
     steps:
@@ -1943,29 +1965,31 @@ jobs:
           name: notes-bin
           path: .local/src/target/debug
       - run: chmod +x .local/src/target/debug/notes
-      - name: Board to queue join, on the real notes
+      # One test step a part, so one guard bounds the part's tests and pr-ci.sh reads its cut by name; the
+      # shell's -e stops it at the first file set that fails. Each FILES stays on one line: pick.sh reads it.
+      - name: Notes bats (plan)
         if: matrix.part == 'plan'
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="unit/agent_land/agent_land_plan_rows.bats unit/fleet_dispatch/fleet_dispatch_reap.bats integ/research_pick.bats integ/agent_queue/agent_queue_story_row.bats" BATS_FLAGS="--print-output-on-failure --filter 'end to end'"
-      - name: Inbox triager sweep and outbox, on the real notes
+        timeout-minutes: 10
+        run: |
+          # Board to queue join
+          tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="unit/agent_land/agent_land_plan_rows.bats unit/fleet_dispatch/fleet_dispatch_reap.bats integ/research_pick.bats integ/agent_queue/agent_queue_story_row.bats" BATS_FLAGS="--print-output-on-failure --filter 'end to end'"
+          # Inbox triager session and planner
+          tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="integ/inbox_triage/inbox_triage_session.bats integ/inbox_plan.bats" BATS_FLAGS="--print-output-on-failure"
+          # List store verbs, on the fleet fronts too
+          tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="integ/store_verbs_live.bats" BATS_FLAGS="--print-output-on-failure"
+      - name: Notes bats (triage)
         if: matrix.part == 'triage'
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="integ/inbox_triage/inbox_triage_sweep.bats integ/inbox_triage/inbox_triage_outbox.bats" BATS_FLAGS="--print-output-on-failure"
-      - name: Inbox triager session and planner, on the real notes
-        if: matrix.part == 'plan'
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="integ/inbox_triage/inbox_triage_session.bats integ/inbox_plan.bats" BATS_FLAGS="--print-output-on-failure"
-      - name: List store verbs, on the real notes and fleet fronts
-        if: matrix.part == 'plan'
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="integ/store_verbs_live.bats" BATS_FLAGS="--print-output-on-failure"
-      # The pre-push hook's tests that build a crate need the pinned toolchain, which the fast tier's
-      # lean image lacks (they skip there), so they run here, in the rust image.
-      - name: Pre-push hook, rust fmt and clippy refusals, each worktree's own build script
-        if: matrix.part == 'triage'
-        run: tests/docker.sh test-files FILES="unit/prepush_hook.bats" BATS_FLAGS="--print-output-on-failure --filter 'clippy sort_by|own build script'"
-      - name: Brief backfill, on the real notes
-        if: matrix.part == 'triage'
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="integ/agent_queue/agent_queue_backfill.bats" BATS_FLAGS="--print-output-on-failure"
-      - name: Day-log board flow, on the real notes weigh
-        if: matrix.part == 'triage'
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="unit/day_log.bats" BATS_FLAGS="--print-output-on-failure --filter 'board:'"
+        timeout-minutes: 10
+        run: |
+          # Inbox triager sweep and outbox
+          tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="integ/inbox_triage/inbox_triage_sweep.bats integ/inbox_triage/inbox_triage_outbox.bats" BATS_FLAGS="--print-output-on-failure"
+          # The pre-push hook's tests that build a crate (fmt and clippy refusals, each worktree's own build
+          # script) need the pinned toolchain, which the fast tier's lean image lacks (they skip there).
+          tests/docker.sh test-files FILES="unit/prepush_hook.bats" BATS_FLAGS="--print-output-on-failure --filter 'clippy sort_by|own build script'"
+          # Brief backfill
+          tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="integ/agent_queue/agent_queue_backfill.bats" BATS_FLAGS="--print-output-on-failure"
+          # Day-log board flow, on the real notes weigh
+          tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="unit/day_log.bats" BATS_FLAGS="--print-output-on-failure --filter 'board:'"
 
   skills:
     name: skill lint (frontmatter + house rules)
