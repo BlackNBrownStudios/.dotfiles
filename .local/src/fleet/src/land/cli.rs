@@ -9,6 +9,8 @@
 //!   nothing for none.
 //! - `branch-worktree -- BRANCH`: the worktree of the current repo that has BRANCH checked out,
 //!   nothing for none.
+//! - `head-worktree -- BRANCH OID PATH`: the worktree that has BRANCH checked out, else a detached
+//!   one cut at OID in PATH; its path, or exit 1 when none could be cut.
 //! - `open-prs-naming [--owner O] -- ITEM` and `open-prs-listed`: the open PRs a landing's gates
 //!   read (`open_prs`), a JSON list on stdout or the line saying why not with exit 1. Both take the
 //!   landing as `--pr-ref --fj --pub --priv`; naming reads a held Forgejo token on stdin and takes
@@ -110,6 +112,20 @@ fn open_prs(c: &Call) -> Result<i32, String> {
     }
 }
 
+fn head_worktree(c: &Call) -> Result<i32, String> {
+    words(c, 3)?;
+    match plumb::head_worktree(&c.words[0], &c.words[1], &c.words[2]) {
+        Ok(p) => {
+            emit(p);
+            Ok(0)
+        }
+        Err(why) => {
+            eprintln!("home: {why}");
+            Ok(NO_ANSWER)
+        }
+    }
+}
+
 fn dispatch(c: &Call) -> Result<i32, String> {
     c.refuse_unless(|k| takes(&c.op, k))?;
     if arity(&pr::OPS, &c.op).is_some() {
@@ -158,6 +174,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
             }
             Ok(0)
         }
+        "head-worktree" => head_worktree(c),
         op => Err(format!("no op {op}")),
     }
 }

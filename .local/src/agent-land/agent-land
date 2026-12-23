@@ -3,7 +3,7 @@
 #
 #   agent-land <pr> [--repo <owner>/<repo>] [--item <slug>] [--supersedes <n>] [--plan <file> --phase "<text>"] [--partial] [--merge-commit] [--admin] [--outage] [--ran-checks] [--verdict pass|fail --note "<text>"] [--dry-run]
 #
-# Repo: --repo, else the item's own pr:<owner>/<repo>#<pr>, else gh's default for this checkout. The PR must be in this checkout's origin repo (git, the merge proof and autopull read it); with the repo known and this cwd no checkout of it, agent-land works from the clone the project map names (land_home) and the worktree on the PR's branch (land_head_wt); outside any checkout with no clone named, it clones the repo (GitHub only, a Forgejo repo is refused: land_clone, blobless and sparse to the AGENT_LAND_CONE dirs, one per PR under AGENT_LAND_CLONES, default ~/.cache/agent-land/clones; removed once landed, and any older than 7 days swept; the pin gate fills a submodule there on demand, since a fetch reads the superproject only) and enters the PR's branch; a MERGED PR, which skips head, must be the item's: "Item: <slug>" in its body, its head commit in this HEAD, or recorded on the item.
+# Repo: --repo, else the item's own pr:<owner>/<repo>#<pr>, else gh's default for this checkout. The PR must be in this checkout's origin repo (git, the merge proof and autopull read it); with the repo known and this cwd no checkout of it, agent-land works from the clone the project map names (land_home) and the worktree on the PR's branch, or one it cuts at the PR head and removes on exit when none holds the branch (land_head_wt); outside any checkout with no clone named, it clones the repo (GitHub only, a Forgejo repo is refused: land_clone, blobless and sparse to the AGENT_LAND_CONE dirs, one per PR under AGENT_LAND_CLONES, default ~/.cache/agent-land/clones; removed once landed, and any older than 7 days swept; the pin gate fills a submodule there on demand, since a fetch reads the superproject only) and enters the PR's branch; a MERGED PR, which skips head, must be the item's: "Item: <slug>" in its body, its head commit in this HEAD, or recorded on the item.
 # --supersedes <n>: #<n>, same repo, is the item's own PR, closed unmerged because the merged <pr> another session made replaced it (supersedes_mine); the item drops #<n> and records <pr>.
 # Item: --item, else $AGENT_QUEUE_ITEM, else the one this session added or claimed (`agent-queue mine`). No item, no landing: `agent-queue add --running` first. A session-taken item takes only a PR in its project's repo that it records or names on an "Item: <slug>" line (own_item).
 # --dry-run prints the commands and runs none. No reap: wind-down releases the worktree.
@@ -137,8 +137,6 @@ net_error() { printf '%s' "$1" | land_store net-error; }
 # other forge's mirror names an owner the forge asked has no PRs under.
 checkout_origin_owner() { land_store origin-owner ${2:+--forge "$2"} -- "$1"; }
 
-# branch_worktree BRANCH -> the first worktree of this repo on BRANCH; nothing when none is (own_head, land_head_wt).
-branch_worktree() { land_store branch-worktree -- "$1"; }
 
 usage() {
   sed -n '2,/^$/{s/^# \{0,1\}//;p}' "$0" >&2
@@ -288,16 +286,18 @@ land_home() {
   echo "home: this is no checkout of $repo; working from its clone $dir (the project map)"
 }
 
-# land_head_wt: after land_home, the clone is seldom on the PR's branch, which an agent worktree of it holds:
-# enter that worktree, so HEAD is the PR head (own_head). A fork head, a merged PR or a branch no worktree holds
-# stays in the clone, where own_head names what is wrong.
+# land_head_wt: after land_home, the clone is seldom on the PR's branch: enter the worktree that holds it, else one cut
+# at the PR head (`store head-worktree`), so HEAD is the PR head (own_head). A tree cut here is this run's own: its
+# removal is trapped before the cut, so a run stopped mid-cut leaves none, and cut_from names the clone it came from. A
+# fork head, a merged PR or a tree that could not be cut stays in the clone, where own_head names what is wrong.
 land_head_wt() {
-  local wt
+  local wt tree=${repo##*/}; tree=${tree#.}; tree=$(wt_root)/${tree//./_}-land-$pr-$$
   [ -n "$home_dir" ] && [ "$state" != MERGED ] && [ "$cross" != true ] && [ "$(git rev-parse HEAD 2>/dev/null)" != "$head_oid" ] || return 0
-  wt=$(branch_worktree "$head_ref")
-  [ -n "$wt" ] || return 0
-  cd "$wt" || die "the worktree on $head_ref, $wt, cannot be entered"
-  echo "home: entered $wt, the worktree on $head_ref"
+  repo_fetch . 0 "$remote" "+refs/heads/$head_ref:refs/remotes/$remote/$head_ref" || : # it printed why; a commit already here still cuts
+  exit_trap_add "[ ! -e $(printf %q "$tree") ] || git -C $(printf %q "$home_dir") worktree remove --force $(printf %q "$tree") >/dev/null 2>&1 || echo agent-land: $(printf %q "$tree") was not removed >&2"
+  wt=$(land_store head-worktree -- "$head_ref" "$head_oid" "$tree") || return 0
+  [ "$wt" != "$tree" ] || cut_from=$home_dir
+  cd "$wt" || die "the worktree for $head_ref, $wt, cannot be entered"
 }
 
 # land_hold: git-lock the linked worktree this run works in, until it exits (the entry shell calls it, once its cwd is
@@ -351,7 +351,8 @@ rerun_if_moved() {
   [ -z "$item" ] || a+=(--item "$item")
   [ -n "${fj:-}" ] || [ -z "$repo" ] || a+=(--repo "$repo")
   echo "merge: agent-land's code changed on disk during this run, so a fresh run records #$pr"
-  AGENT_LAND_RERUN=1 AGENT_LAND_PRIOR_OPEN=${prior_open:-} "$SPLIT_DIR/agent-land" "${a[@]}" || rc=$?
+  # Outside a tree this run cut (cut_from), which goes when it exits: the fresh run's live step would be handed it.
+  (cd "${cut_from:-.}" && AGENT_LAND_RERUN=1 AGENT_LAND_PRIOR_OPEN=${prior_open:-} "$SPLIT_DIR/agent-land" "${a[@]}") || rc=$?
   # The fresh run starts inside this run's clone, so it never set clone_dir: a landing reaps it here, as the entry point's end would.
   [ "$rc" -ne 0 ] || land_clone_reap
   # Exit 2 is a stop before its record (its startup store probe, a refusal), which wrote none: this merged run writes it.
@@ -479,7 +480,7 @@ case $HUNK_NEAR in '' | *[!0-9]*) HUNK_NEAR=5 ;; esac
 # - No head lands behind a base whose new commits change a file the head changes near its own hunks (base_touches_head): that base is merged up and re-checked like a strict one. A clean merge is no proof, so the test is by file; a hunk more than HUNK_NEAR lines from every hunk of the head's is code the head's run saw as it will be.
 # - That loop is bounded: past CATCHUP_OVERLAP_WAITS checks runs, a base that still changes the head's files exits 3. A strict base has no bound, since it refuses a head that is behind. A conflict is aborted and exits 3.
 # - A PR an earlier run put in a merge queue leaves it (`agent-land store pr-dequeue`) before any merge-up, on that bounded exit 3 and on queue_conflict's, since GitHub refuses a push to a queued PR's head (GH006), the lander's push of a resolved conflict included.
-# - A Forgejo head takes the same test: its pull_request run checks out the head alone, but the head already holds the base catch_up before merged in, so what its run did not see is HEAD...<base>, the move base_touches_head reads. Merging up on every move instead looped home-config#2590 through four green runs on a busy master (ar-10593); ar-6115's #1534 behind #1533 shared a file and is still merged up.
+# - A Forgejo head takes the same test, before the checks too (head_checks_live): its pull_request run checks out the head alone, so what a green run did not see is HEAD...<base>, the move base_touches_head reads. Merging up on every move instead looped home-config#2590 through four green runs on a busy master (ar-10593); ar-6115's #1534 behind #1533 shared a file and is still merged up.
 # - On GitHub, landers on one base take turns (landing_turn): on a strict base no merge-up is pushed while another PR up to date with it has checks pending; on any other, a merge-up after green checks for a base that changed lines near the head's own carries LANDING_TRAILER, and no other lander lands or merges up while such a head that shares a file with it is in its checks. Auto-merge cannot stand in: GitHub never updates a branch a strict base outran, and the strict base allows none.
 CATCHUP_WAITS=1 CATCHUP_OVERLAP_WAITS=3 before_waits=0
 LANDING_TRAILER='Landing: agent-land'
@@ -602,9 +603,9 @@ if [ "${#admin[@]}" -gt 0 ]; then
 fi
 # Every real step reads this checkout (head, forge remote, merge proof). With the repo known and this cwd no checkout
 # of it, land_home enters the clone the project map names, and land_head_wt (once the PR is read) the worktree on its
-# branch; outside any checkout with no clone named, land_clone makes one (GitHub; a Forgejo repo is refused); with
+# branch, cut for this run when none holds it; outside any checkout with no clone named, land_clone makes one (GitHub; a Forgejo repo is refused); with
 # no repo known outside a checkout it refuses. A dry run reads no PR and stays the way to preview from anywhere.
-clone_dir='' home_dir=''
+clone_dir='' home_dir='' cut_from=''
 if [ "$dry" -eq 0 ]; then
   if git_err=$(git rev-parse --show-toplevel 2>&1 >/dev/null); then
     [ -z "$repo" ] || land_home "$repo" "$pr" || true
@@ -868,7 +869,8 @@ merged=$(pr_op pr-view mergeCommit .mergeCommit.oid 2>&1) || fail proof "$api pr
 out=$(MERGE_PROOF_REMOTE=$remote merge_proof . "$pr" "$base" "$merged" 2>&1) || fail proof "$(lastline "$out")"
 echo "proof: $out"
 # Stow serves the main checkouts, so a merged dotfiles PR is live only once its checkout moves: fast-forward it now, in the background (builds can hold the pass lock for minutes). Prints nothing for any other repo, never fails the landing.
-live=$("${DOTFILES_AUTOPULL:-$LAND_BIN/dotfiles-autopull}" --now . --bg 2>/dev/null) || true
+# The detached pass outlives this run, so it is never handed a tree the run cut and removes (cut_from).
+live=$("${DOTFILES_AUTOPULL:-$LAND_BIN/dotfiles-autopull}" --now "${cut_from:-.}" --bg 2>/dev/null) || true
 [ -z "$live" ] || printf '%s\n' "$live" | sed 's/^/live: /'
 # The PR store reads this merge now, not at its next poll. A repo the store does not list (exit 3) is said and filed on the outbox once, as a map entry to add, not this landing's fault; any other failure is said and the next poll reads the merge.
 if [[ "$pr_ref" == */*#* ]]; then
