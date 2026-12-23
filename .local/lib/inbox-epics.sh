@@ -205,18 +205,20 @@ line_words() {
 # reason's own: notes refuses a row whose reason is another priority's, and the model types a session
 # line #normal whatever reason the line gave, so a #why/red-main line was refused at every sweep and
 # its fault never reached the board (ar-10096, about 30 lines from 2026-12-10). A row with no priority
-# gets the reason's too: notes refuses a reason on a row with none. A slug the list does not have gets
-# the reason alone.
+# gets the reason's too, as notes gives a new row (reasons.rs `priced`). A slug the list does not have
+# gets the reason alone. So does an epic (a row that starts `epic(` after its tags), which loses a typed
+# priority too: notes refuses one on an epic.
 with_reason() {
-  local r="$1" prio='' t
+  local r="$1" prio='' t epic=''
   local -a words out=()
-  [ ! -r "$REASONS_TSV" ] || prio="$(reason_priority "${2#'#why/'}")"
-  [ -n "$prio" ] || { printf '%s %s\n' "$r" "$2"; return 0; }
+  [[ "$r" =~ ^[[:space:]]*(#[^[:space:]]+[[:space:]]+)*epic\( ]] && epic=1
+  [ -n "$epic" ] || [ ! -r "$REASONS_TSV" ] || prio="$(reason_priority "${2#'#why/'}")"
+  [ -n "$prio$epic" ] || { printf '%s %s\n' "$r" "$2"; return 0; }
   read -r -d '' -a words <<<"$r" || true
   for t in "${words[@]}"; do
     case "${t,,}" in '#urgent' | '#high' | '#normal' | '#low') ;; *) out+=("$t") ;; esac
   done
-  ( IFS=' '; printf '%s\n' "${out[*]} $2 #$prio" )   # joined by a space, whatever the caller's IFS
+  ( IFS=' '; printf '%s\n' "${out[*]} $2${prio:+ #$prio}" )   # joined by a space, whatever the caller's IFS
 }
 
 # unparented <row>...: does any row name no `#of/` parent? A model's new epic is filed only when a row

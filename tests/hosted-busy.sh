@@ -2,7 +2,7 @@
 # hosted-busy.sh - how long the line is on each side of the runner split, GitHub-hosted and the home pool.
 #
 #   hosted-busy.sh [<run id to skip>]
-#                                   prints "<hosted> <home waiting> <home running>", counted over every tests.yml
+#                                   prints "<hosted> <home waiting> <home running> <home planned>", counted over every tests.yml
 #                                   run of $GITHUB_REPOSITORY that is not completed (queued, in_progress,
 #                                   waiting, pending, requested) but the skipped one. hosted: the jobs not
 #                                   yet completed whose labels name a GitHub-hosted image (ubuntu-*,
@@ -13,9 +13,13 @@
 #                                   runner set $HOME_LABELS names (a JSON list, the set the fast shards
 #                                   take; unset, any runner but hosted), so a backlog on the rust set
 #                                   is no line for a shard. home waiting: the jobs on it not started,
-#                                   0 when none has waited past STUCK_S (pods starting), plus the
-#                                   shards planned for home whose fast jobs do not exist yet (its "pool
-#                                   shards" notice, read also while queue-bin waits: they queue at home).
+#                                   0 when none has waited past STUCK_S (pods starting,
+#                                   which count as planned instead). home planned:
+#                                   the shards planned for that set whose fast jobs do not exist yet (a
+#                                   run's "pool shards" notice, read also while queue-bin waits: they
+#                                   queue at home; its "home set" notice names their set, and a run with
+#                                   none counts toward every set). Apart from waiting, since tests/shard.sh
+#                                   weighs them by whether anything is stuck.
 #                                   Reads the API at $GITHUB_API_URL with
 #                                   $GH_TOKEN and says on stderr how much of that token's hourly
 #                                   budget is left; a failed run list, a refused call (401, 403, 404, 422) or more runs
@@ -25,7 +29,7 @@
 # Why: GitHub's hosted cap (60 jobs on the owning org's Team plan) is shared by every run on
 # the account, so a run that sized its hosted shards as if it were alone queued behind the others:
 # 2026-12-07 18:47Z, 227 jobs waiting on hosted with the home pool 84% free. tests.yml's weights job
-# hands the three numbers to tests/shard.sh --matrix, which sends each shard to the side that starts it
+# hands the four numbers to tests/shard.sh --matrix, which sends each shard to the side that starts it
 # sooner. Why the home line: with hosted's free slots alone, a run that found hosted full sent every
 # shard home however long that line was; on 2026-12-22 at 22:40Z 114 fast shards waited at home while
 # hosted ran 6 of its 60 (ar-11395).
@@ -179,11 +183,12 @@ run_jobs() {
 # the 2026-12-22 jam had a median of 20 to 71 s; in it the median age of a waiting job was 625 s.
 STUCK_S=120
 
-# count_run <run id> <attempt>: one run's share of the three numbers, and its home jobs waiting past STUCK_S: its listed jobs plus, when it
-# planned shards it has not created yet, its weights job's notices. A job's id is its check run's,
+# count_run <run id> <attempt>: "<hosted> <home listed waiting> <home running> <home waiting past STUCK_S> <home planned>", one run's
+# share: its listed jobs plus, when it planned shards it has not created yet, its weights job's notices. Planned shards stay apart
+# from listed ones: with none stuck, the listed are pods starting and drop out, but a planned shard is a job still to come (ar-11468). A job's id is its check run's,
 # whose annotations hold the notices.
 count_run() {
-  local r=$1 n waiting running stuck ids k j a
+  local r=$1 n waiting running stuck planned=0 ids k j a
   run_jobs "$r" "$2" >"$tmp/$r"
   n=$(jq -e '[.jobs[] | select(.status != "completed" and any(.labels[]; test("^(ubuntu|windows|macos)-")))] | length' "$tmp/$r")
   read -r waiting running stuck < <(jq -r --arg stuck "$STUCK_S" '
@@ -214,10 +219,13 @@ count_run() {
       a=$(jq -e '[.[] | select(.title == "hosted shards") | .message | tonumber] | last // 0' "$tmp/a$j")
       n=$((n + a))
     fi
-    a=$(jq -e '[.[] | select(.title == "pool shards") | .message | tonumber] | last // 0' "$tmp/a$j")
-    waiting=$((waiting + a))
+    # Another set's shards are no line here: a merge queue run's take LINUX_RUNNER_JOB_POD_QUEUE's set (ar-11442).
+    a=$(jq -e '(env.HOME_LABELS // "") as $set | ([.[] | select(.title == "home set") | .message] | last // "") as $its
+      | if $set != "" and $its != "" and $its != $set then 0
+        else [.[] | select(.title == "pool shards") | .message | tonumber] | last // 0 end' "$tmp/a$j")
+    planned=$((planned + a))
   done
-  echo "$n $waiting $running $stuck"
+  echo "$n $waiting $running $stuck $planned"
 }
 
 # Each run's calls in one background job, all runs at once, so this stays a second or two. A run that
@@ -228,7 +236,7 @@ while read -r r attempt; do
   count_run "$r" "$attempt" >"$tmp/n$r" &
   pids[$r]=$!
 done <<<"$runs"
-busy=0 waiting=0 running=0 stuck=0 unread=0
+busy=0 waiting=0 running=0 stuck=0 planned=0 unread=0
 for r in "${!pids[@]}"; do
   rc=0
   wait "${pids[$r]}" || rc=$?
@@ -238,13 +246,14 @@ for r in "${!pids[@]}"; do
     continue
   fi
   [ "$rc" = 0 ] || exit 1
-  read -r n w g o <"$tmp/n$r"
-  busy=$((busy + n)) waiting=$((waiting + w)) running=$((running + g)) stuck=$((stuck + o))
+  read -r n w g o p <"$tmp/n$r"
+  busy=$((busy + n)) waiting=$((waiting + w)) running=$((running + g)) stuck=$((stuck + o)) planned=$((planned + p))
 done
 if ((unread * 2 > ${#pids[@]})); then
   echo "hosted-busy.sh: $unread of the ${#pids[@]} live runs could not be read" >&2
   exit 1
 fi
-# Nothing stuck: the pool starts what it is given, so what it lists as waiting is pods starting, no line.
-if ((stuck == 0)); then waiting=0; fi
-echo "$busy $waiting $running"
+# Nothing stuck: what it lists as waiting is pods starting. They count with the planned shards, so a run's
+# shards weigh the same just before and just after their jobs are created.
+if ((stuck == 0)); then planned=$((planned + waiting)) waiting=0; fi
+echo "$busy $waiting $running $planned"

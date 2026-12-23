@@ -91,8 +91,8 @@ close_start_kpi() {
 }
 
 # close_tenure -- rc 0 when this machine's BENCH_ROOM_LOG is the one close_to_start_p90_s counts: it holds the
-# fleet lease, or no holder is known (fleet-lease tenure exits 0 or 2, as held does for fleet-hosts.sh
-# fleet_lease_here), and on the holder prints the epoch its tenure began (nothing when unread). Off the holder the
+# fleet lease, or no holder is known (fleet-lease tenure exits 0 or 2; it exits 1 when the last holder read
+# was another machine, lapsed or not), and on the holder prints the epoch its tenure began (nothing when unread). Off the holder the
 # log is this machine's last tenure's, or none, and a worker cannot reach the holder's over ssh (hp-victus holds no
 # login there, ar-9136), so kpi --check says unreadable (close_unreadable) and never reads a stale or empty log as clear.
 close_tenure() {
