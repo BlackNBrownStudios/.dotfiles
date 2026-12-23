@@ -1040,6 +1040,85 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   assert_equal "$(jq -r .validate <<<"$output")" validate-crit-01234567
 }
 
+@test "validate: a --body-only fail clears on a body edit and a merge of main, with no hand-filed validate (ar-10980)" {
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'
+  vitem validate-crit-aaaaaaaa crit 'sessions: s-validator'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf 'Item: crit\nThe merge note names moved_map.\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-aaaaaaaa run "$LAND" 42 --item crit --verdict fail --body-only --note 'reword the merge note'
+  assert_failure 1
+  assert_regex "$(jq -r '.[0].description' "$NOTES_FIXTURE/review.json")" '^validate-crit-aaaaaaaa: \[body [0-9a-f]{12}\] reword the merge note$'
+  run agent-queue show crit --json
+  assert_regex "$(jq -r .note <<<"$output")" '\(the PR body alone: edit it and re-run agent-land, no new head needed\)$'
+  # the reviewer's session closes, and HEAD 01234567 is aaaaaaaa plus git's own merge of main
+  run agent-queue move validate-crit-aaaaaaaa done --status ok --why 'review verdict posted'
+  assert_success
+  mv "$AGENT_QUEUE_DIR"/queued/*-crit.md "$AGENT_QUEUE_DIR/running/"
+  printf 'm1 aaaaaaaa b1\n' >"$NOTES_FIXTURE/merges.parents"
+  # the body still reads as judged, so the fail holds across the merge
+  run "$LAND" 42 --item crit
+  assert_failure 1
+  assert_output --partial 'reword the merge note): a fix is an edit of the PR body (or a new head)'
+  printf 'Item: crit\nThe merge note names moved.map.\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item crit
+  assert_failure 5
+  assert_output --partial "validate: #42's body changed since validate-crit-aaaaaaaa failed it, so a new validate item reviews it"
+  assert_output --partial 'queued validate-crit-01234567'
+  assert_equal "$(merges)" 0
+  run agent-queue show crit --json
+  assert_equal "$(jq -r .validate <<<"$output")" validate-crit-01234567
+}
+
+@test "validate: a body edit under a --body-only fail on this head drops its ruled item and files the review again (ar-10980)" {
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
+  vitem validate-crit-01234567 crit 'sessions: s-validator'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf 'Item: crit\nbefore\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict fail --body-only --note 'reword'
+  assert_failure 1
+  mv "$AGENT_QUEUE_DIR"/queued/*-crit.md "$AGENT_QUEUE_DIR/running/"
+  printf 'Item: crit\nafter\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item crit
+  assert_failure 5
+  assert_output --partial 'queued validate-crit-01234567'
+  run agent-queue show validate-crit-01234567 --json
+  assert_equal "$(jq -r '"\(.state) \(.verdict // "")"' <<<"$output")" 'queued '
+  # the refiled review is live with no verdict: the next run waits on it
+  run "$LAND" 42 --item crit
+  assert_failure 5
+  assert_output --partial 'so it waits on validate-crit-01234567'
+  assert_equal "$(merges)" 0
+}
+
+@test "validate: a body edit on an unchanged head files the review again under the slug its reviewer closed ok (ar-10980)" {
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
+  vitem validate-crit-01234567 crit 'sessions: s-validator'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf 'Item: crit\nbefore\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict fail --body-only --note 'reword'
+  assert_failure 1
+  run agent-queue move validate-crit-01234567 done --status ok --why 'review verdict posted'
+  assert_success
+  mv "$AGENT_QUEUE_DIR"/queued/*-crit.md "$AGENT_QUEUE_DIR/running/"
+  printf 'Item: crit\nafter\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item crit
+  assert_failure 5
+  assert_output --partial 'queued validate-crit-01234567'
+  run agent-queue show validate-crit-01234567 --json
+  assert_equal "$(jq -r '"\(.state) \(.verdict // "")"' <<<"$output")" 'queued '
+  assert_equal "$(merges)" 0
+}
+
+@test "validate: --body-only goes with --verdict fail alone" {
+  item crit
+  run "$LAND" 42 --item crit --verdict pass --note ok --body-only
+  assert_failure 2
+  assert_output --partial '--body-only goes with --verdict fail'
+}
+
 @test "validate: a --verdict re-run after its own merge of main posts on the reviewed head and lands (ucp-4257)" {
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'
@@ -1249,6 +1328,34 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   run "$LAND" 42 --item ship
   assert_success
   assert_output --partial 'landed #42'
+}
+
+# The overlay gate can wait long for the host's build slot, so the last hold read comes after it. Its one suite here
+# sets the hold, as the human would during that wait.
+@test "a land hold set while the overlay gate runs stops the merge (ar-11171)" {
+  export AGENT_HOLD_DIR="$HOME/.agent/holds" HOLD="$REPO_ROOT/.local/bin/agent-hold"
+  export AGENT_LAND_OVERLAY_REPO=o/r AGENT_LAND_OVERLAY_VENDOR="$REPO_ROOT/tests/vendor" AGENT_LAND_OVERLAY_PRIVATE
+  mkdir -p "$SANDBOX/priv"
+  AGENT_LAND_OVERLAY_PRIVATE=$(realpath "$SANDBOX/priv")
+  printf '@test "sets the hold" {\n  "$HOLD" set land --kind resource --by coordinator "release freeze"\n}\n' >"$SANDBOX/hold.suite"
+  mv "$SANDBOX/bin/git" "$SANDBOX/bin/git.stub"
+  cat >"$SANDBOX/bin/git" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  'show '*:.github/workflows/queue-doc.yml) echo 'run: bats public/tests/unit/hold.bats'; exit 0 ;;
+  'clone '*/pub) mkdir -p "${*: -1}/tests/unit" && cp "$SANDBOX/hold.suite" "${*: -1}/tests/unit/hold.bats" ;;
+esac
+exec "$SANDBOX/bin/git.stub" "$@"
+EOF
+  chmod +x "$SANDBOX/bin/git"
+  export SANDBOX
+  item ship
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'overlay: the queue doc suites pass with #42'
+  assert_output --partial 'agent-land: hold failed: land is held: land since'
+  run grep -c 'pr merge' "$LOG"
+  assert_output 0
 }
 
 @test "a hold scoped to another repo or path costs no file read and does not stop a landing (ar-4187)" {

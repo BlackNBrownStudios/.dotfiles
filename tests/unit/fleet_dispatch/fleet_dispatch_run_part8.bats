@@ -12,7 +12,7 @@ load 'run'
   stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_called 'model-lane classify fix(menu): sides overlap --floor sonnet --size s --kind fix'
+  assert_called 'model-lane classify fix(menu): sides overlap --floor sonnet --size s --kind fix --role menu'
   assert_called 'model-lane log --item fix-menu --task fix(menu): sides overlap --lane opus --by rule --picked opus --ran opus --class fix/s'
 }
 

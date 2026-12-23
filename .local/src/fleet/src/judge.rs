@@ -573,6 +573,7 @@ mod tests {
             "unclear-ask",
             "against-precedent",
             "fleet-scope",
+            "ci-capacity",
             "grounded",
         ]
         .iter()

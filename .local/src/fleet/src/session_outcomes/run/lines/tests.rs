@@ -110,7 +110,8 @@ fn a_measured_pr_says_whether_a_fix_came_soon_and_whether_one_named_it() {
 #[test]
 fn a_runner_files_under_its_own_project_with_its_name_and_no_corrections() {
     let mut f = facts(INDEX, "{}");
-    f.agents.insert("s".into(), v(r#""dream""#));
+    f.agents
+        .insert("s".into(), v(r#"{"agent":"dream","cost_usd":0.75}"#));
     let m = |entry: &str| {
         v(&format!(
             r#"{{"entrypoint":"{entry}","corrections":{{"interrupts":1}}}}"#
@@ -129,6 +130,18 @@ fn a_runner_files_under_its_own_project_with_its_name_and_no_corrections() {
             .fields(&["project", "runner", "agent", "corrections"])
             .to_json(),
         r#"{"project":"p","runner":false,"agent":null,"corrections":{"interrupts":1}}"#
+    );
+    let spent = |due: &str, m: &Value| {
+        let line = f.line(&row(due), m, &Value::Null).unwrap();
+        line.fields(&["agent", "cost_usd", "cost_src"]).to_json()
+    };
+    let unpriced = r#"{"agent":"dream","cost_usd":0.75,"cost_src":"harness"}"#;
+    assert_eq!(spent("", &m("sdk-cli")), unpriced);
+    // its transcript gone, only its last row says it was headless
+    assert_eq!(spent(r#","prior_agent":"dream""#, &Value::Null), unpriced);
+    assert_eq!(
+        spent(r#","cost_usd":2,"cost_src":"usage""#, &m("sdk-cli")),
+        r#"{"agent":"dream","cost_usd":2,"cost_src":"usage"}"#
     );
 }
 

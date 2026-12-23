@@ -127,11 +127,11 @@ ASK-JUDGE-END'
   assert_line 'answered_by: judge'
   assert_line 'judge_met: reversible'
   # negative control: the same score on a type that is not live stays with the human
-  fake_judge "$(SCORE_TYPE=ci_capacity_ops score not-grounded)"
+  fake_judge "$(SCORE_TYPE=engineering_design score not-grounded)"
   id="$("$AGENT_ASK" post --project demo --options 'yes=do it|no=leave it' --recommend yes 'quarantine it?' 2>/dev/null)"
   run "$AGENT_ASK" show "$id"
   assert_line 'status: pending'
-  assert_line 'judge_rule: ci_capacity_ops'
+  assert_line 'judge_rule: engineering_design'
 }
 
 @test "judge: a reply with no type is no verdict" {
@@ -172,7 +172,7 @@ ASK-JUDGE-END'
   local id; for id in $(judge_rules "$REPO_ROOT/.config/agent-ask/policy.md"); do
     [[ " $JUDGE_HARD_STOPS " == *" $id "* ]] || fail "$id is not in JUDGE_HARD_STOPS"
   done
-  local t; for t in product_taste human_fact human_physical_action credential_or_account other; do
+  local t; for t in product_taste human_fact human_physical_action credential_or_account ci_capacity_ops other; do
     [[ " $JUDGE_HARD_STOPS " == *" $t "* ]] || fail "$t is not in JUDGE_HARD_STOPS"
   done
 }

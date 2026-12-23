@@ -503,17 +503,15 @@ reconcile_plans() {
 # reconcile_loose <plans_unheld lines> -- hand each of those plans its loose rows (plans_loose, read once) to
 # plan_file_loose, an open plan or a finished one, its chain in flight or not, the newest plan first: a row a plan's
 # epic or items found is that plan's work until a phase takes it (2026-12-11: 12 loose rows, all under plans with an
-# open phase, which only a finished plan's rows ever reached, ar-9122). A plan file gone since its approval, or one
-# with no `## Phases` section, is left to the KPI (plan_rows_loose), not retried every pass: plan_phase_append has
-# no checklist to add to. Loose rows that cannot be read file nothing. Each plan handed on is added to the caller's
-# loose_filed, one path a line.
+# open phase, which only a finished plan's rows ever reached, ar-9122). plans_loose names only plans
+# with a `## Phases` section to add to, so this can file every row the KPI (plan_rows_loose) counts. Loose rows that
+# cannot be read file nothing. Each plan handed on is added to the caller's loose_filed, one path a line.
 reconcile_loose() {
   local loose plan project rows
   loose=$(plans_loose 2>/dev/null) && [ -n "$loose" ] || return 0
   # three lines for each plan with loose rows: its path, its project, its rows as one JSON array (@tsv would escape
   # the backslashes in a title), so a plan with none costs no fork
   while IFS= read -r plan && IFS= read -r project && IFS= read -r rows; do
-    [ -f "$plan" ] && grep -Eq '^## Phases([[:space:]]|$)' "$plan" || continue
     plan_file_loose "$plan" "$project" "$(jq -c '.[]' <<<"$rows")"
     loose_filed+="$plan"$'\n'
   done < <(jq -rn --slurpfile u <(printf '%s\n' "$1") --slurpfile l <(printf '%s\n' "$loose") '
@@ -540,7 +538,7 @@ plan_file_loose() {
   while IFS= read -r row; do
     n=$(plan_next_label "$plan") && [ -n "$n" ] || { say "could not number a phase of $plan for loose row $(jq -r .row <<<"$row")"; return 0; }
     text=$(plan_loose_phase_text "$row" "$n")
-    plan_phase_append "$plan" "$text" || { say "could not add the phase for loose row $(jq -r .row <<<"$row") to $plan: it has no ## Phases checklist"; return 0; }
+    plan_phase_append "$plan" "$text" || { say "could not add the phase for loose row $(jq -r .row <<<"$row") to $plan"; return 0; }
     rows+=("$(jq -r .row <<<"$row")")
   done <<<"$3"
   open=$(plan_phase_list "$plan" | jq -r '[.[] | select(.state == "open") | .n | tostring] | join(",")')
@@ -640,9 +638,7 @@ reap_archive() {
     mark="$DIR/archived/${slug//\//_}@${host:+$host:}$sess@$(jq -r '.started // "" | gsub("[^0-9A-Za-z]"; "")' <<<"$5" 2>/dev/null)"
     [ ! -e "$mark" ] || return 0 ;;
   esac
-  out=$(active_items |
-    jq -rs --arg me "$slug" --arg s "$2:$sess" --arg h "$host" \
-      'first(.[] | select(.slug != $me and .state != "queued" and .session == $s and (.host // "") == $h) | .slug) // ""') ||
+  out=$(active_items | dispatch_store slot-holder --me "${FLEET_HOST:-}" --slug "$slug" --session "$2:$sess" --host "$host") ||
     { logline "reaped $sess: queue item $slug's tree not archived: the queue did not read"; return 0; }
   [ -z "$out" ] || { archive_mark "$mark"; logline "reaped $sess: queue item $slug's tree not archived: queue item $out holds that slot now"; return 0; }
   out=$(on_host "$host" wt archive "$sess" 2>&1); rc=$?
