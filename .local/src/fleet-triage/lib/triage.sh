@@ -640,7 +640,7 @@ triage_promote() {
       if last=$(cause_final "$citems" "$cause" "$trip" "$route"); then
         [[ $'\n'"$spent" != *$'\n'"$cause"$'\t'* ]] || continue   # one line a cause, however many rows it has
         hkey=$(triage_human_key "$(cut -f2 <<<"$last")") || hkey=''
-        ask=$(triage_spent_ask "$cause" "$key" "$(cause_slugs "$citems" "$cause" "$trip" "$route")" "$items" "$hkey" "$(cut -f1 <<<"$last")" "$(cut -f3 <<<"$last")")
+        ask=$(triage_spent_ask "$cause" "$key" "$(cause_slugs "$citems" "$cause" "$trip" "$route")" "$items" "$hkey" "$(cut -f1 <<<"$last")" "$(cut -f3 <<<"$last")" '' "$route")
         spent+="$cause"$'\t'"$key"$'\t'"$ask"$'\n'
         continue
       fi

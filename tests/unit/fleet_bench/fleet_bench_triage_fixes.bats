@@ -743,6 +743,8 @@ EOS
   done
   run grep -c '^post ' "$ASKLOG"
   assert_output 1
+  run grep -c '|wait=leave it red: triage asks no more, and its fix items start again only once it clears and trips again|drop=' "$ASKLOG"
+  assert_output 1
   run grep -c '^drop ' "$ASKLOG"
   assert_output 0
 }

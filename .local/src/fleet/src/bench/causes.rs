@@ -89,7 +89,8 @@ impl Cause {
     /// TRIAGE_FIX_TRIES (ar-4064); else every item read. A trip's tries age out together, `window` past the end of the
     /// last one's patience: counted from its close, a job that runs every 10 days would get a first try each run and
     /// never an escalation, and never aged out, a spent alert would stay red with nothing queued or asked (ar-10954).
-    /// An alert or owned route's never do: its ask or its owner has the red, and a fresh first item would drop that ask.
+    /// An alert or owned route's never do: a fresh first item would drop the ask the human still has, and work a red whose
+    /// item was only to ask or to wait on its owner. Spent with no ask, it stays counted by the reds_spent KPI.
     fn tried<'a>(&self, items: &[&'a Value]) -> Vec<&'a Value> {
         let mut tries: Vec<_> = items.iter().copied().filter(|i| self.is_try(i)).collect();
         tries.sort_by_key(|i| at(i, "queued"));
