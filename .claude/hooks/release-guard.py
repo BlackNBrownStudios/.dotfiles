@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PreToolUse(Bash) guard: no agent session cuts a release.
+"""PreToolUse(Bash) guard: no agent session cuts a release or changes a GitHub Actions variable.
 
 The human, 2026-11-19 (epic ucp-2709, plan pure-dreaming-kernighan): a release must be impossible
 for an agent to cut. The system cuts it (the playground's `cut.yml`, started by the
@@ -15,7 +15,9 @@ carries one, deletes one, pushes a tag glob, or pushes `--tags`, `--follow-tags`
 or by a release-like display name, and an API dispatch of a cut or release workflow or of one named by id; a run of a cut script (`scripts/release/{ship,release,publish}.sh`,
 or a repo's `scripts/release.sh`, `scripts/publish.sh`); a `gh api` or curl write to `rulesets`,
 `environments` or `keys`, and an environment's `gh secret`/`gh variable` write (the ruleset
-bypass, the environments, the deploy key); and the untested override (`RELEASE_UNTESTED=`, a
+bypass, the environments, the deploy key); a `gh variable set` or `delete`, or an API write to
+`actions/variables` (every run reads one at once, with no PR or review: `CI_POOL_SHARDS` on
+2026-12-08); and the untested override (`RELEASE_UNTESTED=`, a
 workflow's `untested-reason` input). Wrappers (`timeout`, `nice`, `setsid`, `stdbuf`, `xargs`) are
 walked through.
 Allowed: a re-send, `gh workflow run <release workflow> -f tag=<t>` (or `--ref <t>`) when every
@@ -47,6 +49,7 @@ TAG_REF_WORKFLOWS = {"phone-release.yml", "ios-release.yml"}
 CUT_WORKFLOW = re.compile(r"cut(?:-[\w.-]+)?\.ya?ml")
 CUT_SCRIPTS = {("release", "ship.sh"), ("release", "release.sh"), ("release", "publish.sh"), ("scripts", "release.sh"), ("scripts", "publish.sh")}
 GUARDED_API = re.compile(r"/(rulesets|environments|keys)(?:/|$)")
+VARIABLE_API = re.compile(r"/(?:actions|dependabot|codespaces)/variables(?:/|$)")
 DISPATCH_API = re.compile(r"/actions/workflows/([^/]+)/dispatches$")
 TAG_API = re.compile(r"/(?:git/refs|git/tags|releases)(?:/|$)")
 BODY_TAG = re.compile(r"(?:refs/tags/|tag_name\W+|\btag\W+)([\w.+-]+)")
@@ -55,7 +58,7 @@ WRAP_OPT_ARG = {"timeout": {"-s", "--signal", "-k", "--kill-after"}, "nice": {"-
                 "setsid": set(), "stdbuf": {"-i", "-o", "-e"},
                 "xargs": {"-I", "-n", "-P", "-L", "-d", "-E", "-s", "-a", "--max-args", "--max-procs",
                           "--delimiter", "--arg-file"}}
-API_PATH = re.compile(r"^(?:https?://api\.github\.com)?/?(?:repos|orgs|user|enterprises)/")
+API_PATH = re.compile(r"^(?:https?://api\.github\.com)?/?(?:repos|repositories|orgs|organizations|user|enterprises)/")
 LOCKS = "change a ruleset, an environment or a key, the locks that keep the cut in cut.yml"
 OVERRIDE_ENV = "RELEASE_UNTESTED"
 OVERRIDE_INPUT = "untested-reason"
@@ -74,6 +77,9 @@ WHY = ("No agent cuts a release: the repo's own cut does (release.md: the playgr
        "fault) or `gh workflow run release.yml --ref <tag> -f tag=<tag>`; "
        "a workflow fix on main rides the next cut. The `release` skill says how.")
 MSG = "release-guard: {what} would {does}. " + WHY
+VARIABLE_MSG = ("release-guard: `{what}` would change a GitHub Actions variable, which every run reads at once "
+                "with no PR or review. Only the human changes one: file an ask naming `capability: github-lock` "
+                "with this exact command (kblab ask add), or move the value into a file a PR can change.")
 
 
 FORGE = None  # loaded past decide's prefilter, or set by walker-guards.py: it runs on every Bash call
@@ -274,6 +280,8 @@ def check_api(head, argv, cwd):
     shown = "%s ... %s" % ("gh api" if head == "gh" else head, path)
     if GUARDED_API.search(path):
         return deny(shown, LOCKS)
+    if VARIABLE_API.search(path):
+        return VARIABLE_MSG.format(what=shown)
     wf = DISPATCH_API.search(path)
     # the segment as GitHub may resolve it: decoded, its last part, any case (review, ar-4040)
     name = wf and os.path.basename(urllib.parse.unquote(wf.group(1))).lower()
@@ -349,6 +357,8 @@ def check(head, argv, env, cwd):
     if words[:1] in (["secret"], ["variable"]) and words[1:2] in (["set"], ["delete"], ["remove"]) \
             and any(a in ("-e", "--env") or a.startswith("--env=") for a in argv):
         return deny("gh %s %s --env" % tuple(words[:2]), LOCKS)
+    if words[:1] == ["variable"] and words[1:2] in (["set"], ["delete"], ["remove"]):
+        return VARIABLE_MSG.format(what="gh variable %s" % words[1])
     if words[:2] == ["workflow", "run"]:
         return check_workflow_run(argv, env, cwd)
     if words[:2] == ["release", "create"]:

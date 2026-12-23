@@ -156,8 +156,9 @@ rust_job() { sed -n '/^  rust:$/,/^  [a-z][a-z-]*:$/p' "$1"; }
   # Only a merge_group run reads the queue set's variable, and unset it falls back to the PR set's (ar-11442).
   run grep -cxF -- "      job-pod: \${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref != '' && (github.event_name == 'merge_group' && vars.LINUX_RUNNER_JOB_POD_QUEUE || vars.LINUX_RUNNER_JOB_POD) || '' }}" "$WF"
   assert_output 1
+  # The second reader is the weights job's HOME_LABELS, which hosted_faults pins.
   run grep -cE '^[^#]*LINUX_RUNNER_JOB_POD_QUEUE' "$WF"
-  assert_output 1
+  assert_output 2
   # Negative control: a fallback that drifted from the &pool choice is not the anchor's.
   sed "/^    runs-on: &job-pod /s/ubuntu-24.04/ubuntu-22.04/" "$WF" >"$BATS_TEST_TMPDIR/drift.yml"
   run grep -cxF -- "$want" "$BATS_TEST_TMPDIR/drift.yml"
@@ -173,9 +174,11 @@ hosted_faults() {
   # The fork rule: the weights job asks the same fork question as the &pool anchor, and a fork
   # sends every shard hosted whatever the hosted-free count says.
   grep -qE "^      SHARD_FORK: .*head\.repo\.full_name != github\.repository" "$1" || echo "weights: no fork test on SHARD_FORK"
-  grep -qxF '      HOME_LABELS: ${{ vars.LINUX_RUNNER_JOB_POD || vars.LINUX_RUNNER_LIGHT }}' "$1" || echo "weights: HOME_LABELS is not the set the pool shards take"
+  grep -qxF "      HOME_LABELS: \${{ vars.LINUX_RUNNER_JOB_POD != '' && (github.event_name == 'merge_group' && vars.LINUX_RUNNER_JOB_POD_QUEUE || vars.LINUX_RUNNER_JOB_POD) || vars.LINUX_RUNNER_LIGHT }}" "$1" || echo "weights: HOME_LABELS is not the set the pool shards take"
   grep -qxF '      HOSTED_CAP: ${{ vars.CI_HOSTED_CAP }}' "$1" || echo "weights: HOSTED_CAP is not the CI_HOSTED_CAP variable"
   grep -qF 'counts=$(tests/hosted-busy.sh "$GITHUB_RUN_ID")' "$1" || echo "weights: the hosted-free count does not read the live hosted load"
+  grep -qF '::notice title=pool shards::' "$1" || echo "weights: no pool shards notice for other runs' home line"
+  grep -qF '::notice title=home set::$HOME_LABELS' "$1" || echo "weights: no home set notice, so other runs cannot tell whose line its shards join"
   # Other runs read this run's "hosted shards" notice only once its job ends, so the count follows
   # the slow pick and no step follows the notice (run 48355239007, 2026-12-09: 29 waited up to 293 s).
   awk '/tests\/pick\.sh unit \$base/ && !p { p = NR }
@@ -210,6 +213,15 @@ hosted_faults() {
   sed '/tests\/hosted-busy.sh/d' "$WF" >"$BATS_TEST_TMPDIR/nolive.yml"
   run hosted_faults "$BATS_TEST_TMPDIR/nolive.yml"
   assert_output --partial "weights: the hosted-free count does not read the live hosted load"
+  sed '/title=pool shards/d' "$WF" >"$BATS_TEST_TMPDIR/nopool.yml"
+  run hosted_faults "$BATS_TEST_TMPDIR/nopool.yml"
+  assert_output --partial "weights: no pool shards notice"
+  sed '/title=home set/d' "$WF" >"$BATS_TEST_TMPDIR/noset.yml"
+  run hosted_faults "$BATS_TEST_TMPDIR/noset.yml"
+  assert_output --partial "weights: no home set notice"
+  sed "/^      HOME_LABELS:/s/github.event_name == 'merge_group' && vars.LINUX_RUNNER_JOB_POD_QUEUE || //" "$WF" >"$BATS_TEST_TMPDIR/prset.yml"
+  run hosted_faults "$BATS_TEST_TMPDIR/prset.yml"
+  assert_output --partial "weights: HOME_LABELS is not the set"
   sed '/tests\/pick\.sh unit \$base/{h;d}; /::notice title=hosted shards::/G' "$WF" >"$BATS_TEST_TMPDIR/early.yml"
   run hosted_faults "$BATS_TEST_TMPDIR/early.yml"
   assert_output --partial "weights: the hosted-free count is read before the pick"
@@ -818,13 +830,13 @@ print(j["timeout-minutes"] if j["env"].get("WEIGHTS_TIMEOUT_MIN") == j["timeout-
   assert_success
   assert_output ''
   # A count that reads sizes hosted from it, and hands over both sides' lines.
-  HOSTED_CAP=60 WEIGHTS_TIMEOUT_MIN=5 STUB_BUSY_OUT='10 138 52' run run_step "$WF" weights plan pull_request
+  HOSTED_CAP=60 WEIGHTS_TIMEOUT_MIN=5 STUB_BUSY_OUT='10 138 52 7' run run_step "$WF" weights plan pull_request
   assert_success
   run grep '^shard ' "$BATS_TEST_TMPDIR/w/calls.log"
-  assert_output "$(printf 'shard hosted-free=50\nshard lines=0 60 138 52')"
-  HOSTED_CAP=60 WEIGHTS_TIMEOUT_MIN=5 STUB_BUSY_OUT='75 0 9' run run_step "$WF" weights plan pull_request
+  assert_output "$(printf 'shard hosted-free=50\nshard lines=0 60 138 52 7')"
+  HOSTED_CAP=60 WEIGHTS_TIMEOUT_MIN=5 STUB_BUSY_OUT='75 0 9 0' run run_step "$WF" weights plan pull_request
   run grep '^shard ' "$BATS_TEST_TMPDIR/w/calls.log"
-  assert_output "$(printf 'shard hosted-free=0\nshard lines=15 60 0 9')"
+  assert_output "$(printf 'shard hosted-free=0\nshard lines=15 60 0 9 0')"
   # Negative controls: a fixed deadline, and an env that is not the guard, are each named.
   sed 's/^\( *export HOSTED_BUSY_DEADLINE_S=\).*/\190/' "$WF" >"$BATS_TEST_TMPDIR/fixed.yml"
   run busy_deadline_faults "$BATS_TEST_TMPDIR/fixed.yml"

@@ -68,7 +68,7 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       a drop of a slug with no file but still active in the chain record closes it in the record
   drop <slug> (--dup-of <live item slug> | --done-by <owner/repo#N | pull URL>) --why <text>    close an item its evidence says needs no run, with no ask:
       --dup-of needs the twin live (queued, running or in review) and of the same project, --done-by a PR gh says merged; --why says what is the same or what the PR did.
-      It closes as cancelled with cancel_as: duplicate or done and cancel_why: "duplicate of <twin>: <why>" or "done by <PR>: <why>", so reap drops its board row (cancel_drop).
+      It closes as cancelled with cancel_as: duplicate or done and cancel_why: "duplicate of <twin>: <why>" or "done by <PR>: <why>", so reap drops its board row (drop_cancelled).
       The check is the proof, so work the human asked for needs no --ask or --quote (the drop guard, fleet src/queue/cancelverbs.rs), and agent-ask post refuses an approval whose item has this evidence (ar-8459)
   restore <slug> [--why <text>]    a dropped item (the newest done one closed cancelled, not returned) back to queued as a fresh run, pos: kept;
       its drop and launch stamps come off, note: says what was restored, and its board row is reopened when reap dropped it and started again.
