@@ -6,9 +6,9 @@
 use super::ledger::Ledger;
 use super::pass::Pass;
 use super::{browsers, bucket, close, collect, driver, facts, health};
-use crate::{env_set, which};
 use crate::defaults::{whole, Defaults};
 use crate::json::{self, Value};
+use crate::{env_set, which};
 use agent_core::settings::{checkout, Settings};
 use agent_core::store;
 use std::path::PathBuf;
