@@ -1,51 +1,39 @@
-//! day-log's gather, the sections of a day's record that join other tools' numbers: `store enrich`
-//! adds `work`, `agents` and `ci` to the record the bash entry built, and `store ci` reads a finished
-//! day's CI, minutes of GitHub reads that only `day-log nightly` makes, outside the record's lock.
+//! day-log: what a day merged and the fleet's telemetry, one record a day (`verbs`).
 //!
-//! No counter of its own: each number comes from the tool that owns it (agent-queue, fleet-bench,
-//! fleet-sessions, `notes board --weigh`, agent-usage, judge-eval, hub, ci-failures.py, a repo's
-//! ci-cost.py), so this only joins them. A source it cannot read keeps the previous record's value
-//! and is named in `.unreadable`. The entry sets and exports every `DAYLOG_*` seam read here.
+//! `gather` reads the record's own sections and `enrich`, here, adds `work`, `agents` and `ci`.
+//! No counter of its own: each of those numbers comes from the tool that owns it (agent-queue,
+//! fleet-bench, fleet-sessions, `notes board --weigh`, agent-usage, judge-eval, hub, ci-failures.py,
+//! a repo's ci-cost.py), so this only joins them. A source it cannot read keeps the previous record's
+//! value and is named in `.unreadable`.
 
 mod agents;
 mod board;
 mod ci;
 mod credits;
+mod gather;
+mod settings;
+mod show;
 #[cfg(test)]
 mod tests;
+mod verbs;
+mod week;
 
-use crate::call::{emit, front, whole, Call};
+pub use verbs::cli;
+
 use crate::json::{self, Value};
 use std::process::{Command, Stdio};
-
-const TOOL: &str = "day-log";
 
 /// A guard, so a hung read fails its section instead of stalling the nightly.
 const CALL_TIMEOUT_S: &str = "3600"; // mechanism: far past the slowest read, a busy repo's ci-failures
 
-/// The ops the bash entry calls.
-pub fn store(args: &[String]) -> i32 {
-    front(TOOL, args, &[], |c| match c.op.as_str() {
-        "enrich" => {
-            c.refuse_unless(|f| matches!(f, "--start" | "--end" | "--prev" | "--ci-file"))?;
-            enrich(c)
-        }
-        "ci" => {
-            c.refuse_unless(|f| f == "--day")?;
-            ci::run_day(crate::call::need(c, "--day")?)
-        }
-        op => Err(format!("no op '{op}'")),
-    })
-}
-
 // --- the reads every section shares ------------------------------------------
 
-/// A command seam's words: the variable, else `default`, split on blanks as the entry's unquoted
-/// expansion of the same variable splits it.
-fn words(var: &str, default: &str) -> Result<Vec<String>, String> {
-    let set = crate::var(var);
-    let text = if set.is_empty() { default } else { &set };
-    let w: Vec<String> = text.split_whitespace().map(String::from).collect();
+/// A command seam's words: the setting, split on blanks.
+fn words(var: &str) -> Result<Vec<String>, String> {
+    let w: Vec<String> = settings::get(var)
+        .split_whitespace()
+        .map(String::from)
+        .collect();
     if w.is_empty() {
         return Err(format!("{var} is not set"));
     }
@@ -54,7 +42,7 @@ fn words(var: &str, default: &str) -> Result<Vec<String>, String> {
 
 /// `var`'s command with `args` after it.
 fn seam(var: &str, args: &[&str]) -> Result<Vec<String>, String> {
-    let mut w = words(var, "")?;
+    let mut w = words(var)?;
     w.extend(args.iter().map(|a| a.to_string()));
     Ok(w)
 }
@@ -130,11 +118,16 @@ fn run_lines(argv: &[String]) -> Result<Vec<Value>, String> {
 }
 
 /// A file's JSON value, null when it is missing or not JSON.
-fn load(path: &str) -> Value {
+fn load(path: impl AsRef<std::path::Path>) -> Value {
     std::fs::read(path)
         .ok()
         .and_then(|b| json::parse(&String::from_utf8_lossy(&b)))
         .unwrap_or(Value::Null)
+}
+
+/// `.[k]` as an object's text, empty for null.
+fn field_str<'a>(v: &'a Value, key: &str) -> &'a str {
+    v.at(key).as_str().unwrap_or("")
 }
 
 /// `v` says something: not null, false, zero, or an empty text, list or object. The sources write
@@ -337,9 +330,7 @@ fn agents(record: &Value, g: &mut Gather, w: &credits::Window) -> Value {
     };
     out.put("outcomes", outcomes);
     let asks = if w.live && filled(record.at("waiting")) {
-        let now = crate::var("DAYLOG_NOW")
-            .parse()
-            .unwrap_or_else(|_| crate::clock::now_f64());
+        let now = settings::now() as f64;
         let got = agents::ask_ages(record.dig(&["waiting", "asks"]), now);
         g.read("asks", ["agents", "asks"], got)
     } else {
@@ -351,33 +342,23 @@ fn agents(record: &Value, g: &mut Gather, w: &credits::Window) -> Value {
     out
 }
 
-/// The record on stdin with its `work`, `agents` and `ci` sections added.
-fn enrich(c: &Call) -> Result<i32, String> {
-    let (start, end): (i64, i64) = (whole(c, "--start")?, whole(c, "--end")?);
-    let prev = c.flag("--prev").map_or(Value::Null, load);
-    let Some(mut record @ Value::Obj(_)) = json::parse(&c.stdin_text()?) else {
-        eprintln!("{TOOL}: store: enrich: stdin is not a JSON object");
-        return Ok(1);
-    };
+/// Add the `work`, `agents` and `ci` sections to the day's `record`. `prev` is the record last
+/// written and `ci` a finished day's CI read; without one the record keeps the read it had.
+fn enrich(record: &mut Value, start: i64, end: i64, prev: &Value, ci: Option<Value>) {
     let live = filled(record.at("live"));
     let window = credits::Window { start, end, live };
     let mut g = Gather {
-        prev: &prev,
+        prev,
         bad: record.at("unreadable").items().to_vec(),
     };
-    let work = work(&mut record, &mut g, &window);
+    let work = work(record, &mut g, &window);
     record.put("work", work);
-    let agents = agents(&record, &mut g, &window);
+    let agents = agents(record, &mut g, &window);
     record.put("agents", agents);
-    let ci = match c.flag("--ci-file") {
-        Some(f) => load(f),
-        None => prev.at("ci").clone(),
-    };
+    let ci = ci.unwrap_or_else(|| prev.at("ci").clone());
     for name in ci.at("unreadable").items() {
         g.name(format!("ci {}", name.text()));
     }
     record.put("ci", ci);
     record.put("unreadable", Value::Arr(g.bad));
-    emit(record.to_json());
-    Ok(0)
 }

@@ -56,11 +56,12 @@ doc_states() {
   [ "$(grep -oE 'exit [0-9]+, `why: board-only`' <<<"$body" | grep -oE '[0-9]+')" = "$(sed -nE 's/^pub const EX_HELD: i32 = ([0-9]+);.*/\1/p' "$AQ_ADMIT")" ]
 }
 
-# native_lease_verbs -- each native fleet-dispatch verb whose module runs `fleet-lease held`.
+# native_lease_verbs -- each native fleet-dispatch verb whose module runs `fleet-lease held`, itself or by the shared
+# guard (dispatch/adopt.rs `ready`, called with the verb's name).
 native_lease_verbs() {
   local v m
   sed -nE 's/^ *\("([a-z-]+)", crate::dispatch::([a-z_]+)::verb\),?$/\1 \2/p' "$PUB/.local/src/fleet/src/dispatch/verbs.rs" |
-    while read -r v m; do if grep -qF '&["fleet-lease", "held"]' "$PUB/.local/src/fleet/src/dispatch/$m.rs"; then echo "$v"; fi; done
+    while read -r v m; do if grep -qF -e '&["fleet-lease", "held"]' -e "ready(\"$v\")" "$PUB/.local/src/fleet/src/dispatch/$m.rs"; then echo "$v"; fi; done
 }
 
 @test "Fleet lease: the fleet-dispatch verbs it names are the ones lease_guard or a native verb covers" {
@@ -233,7 +234,7 @@ alert_named() {
 @test "Red triage: the routes file is tracked and the fleet crate's TRIAGE_ROUTES default, --coverage is a triage flag, routes_unresolved a KPI" {
   run triage_named "$DOC" "$PRIV"
   assert_success
-  grep -qF '("TRIAGE_ROUTES", "$HOME/.config/agentctl/triage-routes")' "$PUB/.local/src/fleet/src/bench/routes.rs" || { echo "routes::SETTINGS (fleet-bench, fleet-dispatch and hub-core read it) no longer defaults TRIAGE_ROUTES to the file Red triage names"; return 1; }
+  grep -qF '("TRIAGE_ROUTES", "$HOME/.config/agentctl/triage-routes")' "$PUB/.local/src/fleet/src/triage_files.rs" || { echo "triage_files::SETTINGS (fleet-bench, fleet-dispatch and hub-core read it) no longer defaults TRIAGE_ROUTES to the file Red triage names"; return 1; }
   grep -qE '^ +--coverage\)' "$PUB/.local/src/fleet-triage/lib/triage.sh" || { echo "fleet-triage triage has no --coverage"; return 1; }
   grep -qF -- '--routes <(triage_coverage --count)' "$PUB/.local/src/fleet-bench/lib/chain.sh" && grep -qF '"routes_unresolved={}' "$PUB/.local/src/fleet/src/bench/cli.rs" || { echo "fleet-bench no longer reports routes_unresolved"; return 1; }
 }

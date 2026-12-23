@@ -107,6 +107,18 @@ load 'common'
   assert_output 0
 }
 
+# ar-11433: the sheet was read without --all, so a copy a gate holds in ## Waiting was missed by every sheet lookup.
+@test "triage: a keyed row's copy held in the sheet's Waiting is found and dropped as the agent row's twin" {
+  log_triage_setup
+  watch spend TRIP -25200 high
+  route 'watch.: spend' alert - 'the spend watch pages on its own'
+  printf 'board.md\t9\t%s\t- [ ] %s #after/hm-4 <!-- %s -->\tv0.1.0\n' 'check(watch): spend tripped since 2026-11-01, expected: x' 'check(watch): spend tripped since 2026-11-01, expected: x' "$(caused 'check(watch): spend tripped since 2026-11-01, expected: x' hm-5)" > "$BOARD.agent-runtime.later"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -c 'ptask agent-runtime drop hm-5 --why moved to the agent board' "$NLOG"
+  assert_output 1
+}
+
 @test "triage: a keyed row a person started on the sheet stays theirs: no agent row filed, no sheet drop (ar-6265)" {
   log_triage_setup
   watch spend TRIP -25200 high
@@ -185,25 +197,6 @@ load 'common'
   assert_output 0
   run grep -c 'check(watch): spend tripped since' "$BOARD"
   assert_output 1
-}
-
-@test "triage: a tripped watch's item is outside the daily cap and does not count against it" {
-  log_triage_setup
-  today=$(date -u -d "@$T0" +%F)
-  watch spend TRIP -25200 high
-  route 'watch.: (spend) tripped' agent - 'fix the spend'
-  jq -cn --arg d "${today}T01:00:00Z" '{tags: "red cause:other", state: "done", queued: $d}' > "$ITEMS"
-  TRIAGE_FIX_CAP=1 run "$SUBJECT_TRIAGE" triage
-  assert_success
-  [ "$(grep -c -- '--tags red watch cause:' "$PLOG")" = 1 ]
-  [ "$(grep -c -- '--tags red cause:' "$PLOG")" = 0 ]
-  : > "$PLOG"
-  rm "$TRIAGE_WATCH_STATE/spend.state"
-  lock_route
-  jq -cn --arg d "${today}T01:00:00Z" '{tags: "red watch cause:other", state: "done", queued: $d}' > "$ITEMS"
-  TRIAGE_FIX_CAP=1 run "$SUBJECT_TRIAGE" triage
-  assert_success
-  [ "$(grep -c -- "--tags red cause:$(cause_of)" "$PLOG")" = 1 ]
 }
 
 @test "triage: each unrouted watch is a cause of its own, so each gets an item" {

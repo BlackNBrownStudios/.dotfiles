@@ -7,7 +7,12 @@
 # The files are tests/unit/*.bats and tests/integ/*.bats that HEAD adds or changes against the merge
 # base. The cases are the @test blocks whose lines the diff touches; a file whose diff touches no case
 # but adds or changes a line other than a comment outside them (a setup or helper change) counts every case in it. Each file, as HEAD has it and until one settles the check, runs in a worktree of
-# the merge base, with the bats helpers (tests/**/*.bash) HEAD adds or changes, so the test meets the code before the fix. At least one case must fail there, and
+# the merge base, so the test meets the code before the fix. A file runs there with the bats helpers (tests/**/*.bash) HEAD adds or
+# changes. When the diff changes a helper the base has and otherwise only tests, tests/fixtures and docs, the fix is
+# in the helper, so the file runs first with the base's own copy of it: with HEAD's the case meets the fixed helper and
+# passes (PR #6609, ar-10906). A diff that changes any other file gets no such run, since a case that only wants a
+# fixture HEAD's helper sets up would fail there and prove nothing about that file. Nor does a run outside the test
+# image, where the base's helper may lack the isolation the new case counts on. At least one case must fail there, and
 # not from a structural cause: a failure whose output matches a line of fail-before.patterns (a
 # missing command, file or helper, a syntax error) shows that the base lacks what the test calls,
 # not that it has the bug. A case that passes, skips, or never runs on the base does not count. The
@@ -37,6 +42,11 @@ list=
 [ "${1-}" != --files ] || { list=1; shift; }
 [ $# -eq 1 ] && [ -n "$1" ] || usage
 ROOT=$(git -C "$TESTS" rev-parse --show-toplevel) || exit 2
+# Either path may be named from the checkout's root, which is /work in a docker run and the workspace
+# in a job container. bats runs in the base's worktree, so both are made absolute here.
+for v in NOTES_BIN FAIL_BEFORE_BASE_BUILD; do
+  case ${!v:-} in '' | /*) ;; *) export "$v=$ROOT/${!v}" ;; esac
+done
 mb=$(git -C "$ROOT" merge-base "$1" HEAD) || { echo "fail-before: no merge base of $1 and HEAD" >&2; exit 2; }
 short=$(git -C "$ROOT" rev-parse --short "$mb")
 files=$(git -C "$ROOT" diff --no-renames --name-only --diff-filter=AM "$mb" HEAD -- 'tests/unit/*.bats' 'tests/integ/*.bats') || exit 2
@@ -96,7 +106,7 @@ trap 'git -C "$ROOT" worktree remove --force "$tree/base" >/dev/null 2>&1; rm -r
 git -C "$ROOT" worktree add -q --detach "$tree/base" "$mb" || exit 2
 # The vendored bats helpers are git-ignored, so the base tree has none: it borrows this one's.
 [ -e "$tree/base/tests/vendor" ] || [ ! -d "$TESTS/vendor" ] || ln -s "$TESTS/vendor" "$tree/base/tests/vendor"
-# A tracked link into a crate's build (.local/bin/agent-queue -> ../src/fleet/target/release/) dangles in
+# A tracked link into a crate's build (.local/bin/agent-queue -> ../src/target/release/) dangles in
 # a fresh worktree. The base runs its own build of each, never this checkout's, which would run a fix
 # to the crate on the base: FAIL_BEFORE_BASE_BUILD names a directory laid out as a checkout that holds
 # the base's builds (tests.yml's fail-before job downloads them there, ar-8489), and crate_borrow copies
@@ -112,32 +122,57 @@ fi
 
 # A bats helper (tests/**/*.bash) is part of the tests that load it: one HEAD adds or changes runs with
 # them, or a case that loads a helper the fix split out never runs on the base (PR #6419, ar-10550).
-git -C "$ROOT" diff --no-renames --name-only --diff-filter=AM "$mb" HEAD -- 'tests/*.bash' |
-  while read -r h; do mkdir -p "$tree/base/${h%/*}" && git -C "$ROOT" show "HEAD:$h" >"$tree/base/$h"; done
+while read -r h; do
+  mkdir -p "$tree/base/${h%/*}"
+  git -C "$ROOT" show "HEAD:$h" >"$tree/base/$h"
+done < <(git -C "$ROOT" diff --no-renames --name-only --diff-filter=A "$mb" HEAD -- 'tests/*.bash')
+changed=$(git -C "$ROOT" diff --no-renames --name-only --diff-filter=M "$mb" HEAD -- 'tests/*.bash')
+
+# lay_changed <rev>: the base tree holds each helper HEAD changes as <rev> has it
+lay_changed() {
+  local h
+  while read -r h; do
+    [ -z "$h" ] || git -C "$ROOT" show "$1:$h" >"$tree/base/$h"
+  done <<<"$changed"
+}
+
+# The run with the base's own copies (the header says when). COCKPIT_TEST_DISPOSABLE is the test image's marker.
+runs=head
+if [ -n "$changed" ] && git -C "$ROOT" diff --quiet "$mb" HEAD -- . ':!tests/*.bats' ':!tests/*.bash' ':!tests/fixtures/*' ':!*.md'; then
+  if [ -n "${COCKPIT_TEST_DISPOSABLE:-}" ]; then
+    runs="own head"
+  else
+    echo "fail-before: the fix is in a bats helper, and a run with the base's own needs the test image: tests/docker.sh --run tests/fail-before.sh $1"
+  fi
+fi
 
 total=0 real=0 ran=0
 while read -r f; do
   ran=$((ran + 1))
   cases "$f" >"$tree/names"
   [ -s "$tree/names" ] || { echo "fail-before: $f: no new or changed case"; continue; }
+  total=$((total + $(wc -l <"$tree/names")))
   mkdir -p "$tree/base/${f%/*}"
   git -C "$ROOT" show "HEAD:$f" >"$tree/base/$f"
-  # One bats run per file over its cases, matched by exact name.
+  # One bats run per file and helper set over its cases, matched by exact name.
   re=$(cut -f1 "$tree/names" | sed 's/[][\.*^$+?(){}|]/\\&/g' | paste -sd'|')
-  (cd "$tree/base/tests" && "$BATS" --tap --print-output-on-failure --filter "^($re)\$" "${f#tests/}") >"$tree/tap" 2>&1 || true
-  echo "--- $f on $short" >&2
-  cat "$tree/tap" >&2
-  while IFS=$'\t' read -r verdict name why; do
-    total=$((total + 1))
-    case $verdict in
-      real) real=$((real + 1)); say="fails on base for the bug's reason" ;;
-      structural) say="fails on base from a missing piece, which does not count: $why" ;;
-      passed) say="passed on base" ;;
-      skipped) say="skipped on base" ;;
-      *) say="did not run on base" ;;
-    esac
-    echo "fail-before: $f: \"$name\": $say"
-  done < <(case_verdicts "$tree/names" "$tree/tap")
+  for run in $runs; do
+    if [ "$run" = own ]; then lay_changed "$mb"; with=" with the base's own helpers"; else lay_changed HEAD; with=; fi
+    (cd "$tree/base/tests" && "$BATS" --tap --print-output-on-failure --filter "^($re)\$" "${f#tests/}") >"$tree/tap" 2>&1 || true
+    echo "--- $f on $short$with" >&2
+    cat "$tree/tap" >&2
+    while IFS=$'\t' read -r verdict name why; do
+      case $verdict in
+        real) real=$((real + 1)); say="fails on base for the bug's reason$with" ;;
+        structural) say="fails on base from a missing piece$with, which does not count: $why" ;;
+        passed) say="passed on base$with" ;;
+        skipped) say="skipped on base$with" ;;
+        *) say="did not run on base$with" ;;
+      esac
+      echo "fail-before: $f: \"$name\": $say"
+    done < <(case_verdicts "$tree/names" "$tree/tap")
+    [ "$real" -eq 0 ] || break
+  done
   [ "$real" -eq 0 ] || { echo "fail-before: $f settles the check, so the files after it are not run"; break; }
 done <<<"$files"
 
