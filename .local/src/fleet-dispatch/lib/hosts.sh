@@ -112,7 +112,9 @@ host_booking() {
 # mem_room <mem section> [booked kB] [fleet kB] -> "<slots> <young> <share %> <why>": the sessions one machine's memory holds now,
 # from its cmd_mem section. Its room is the lesser of MemAvailable above the DISPATCH_HOST_MEM_MIN_PCT floor of
 # MemTotal less what its k3s pods book but do not use (the booking less the pods' own memory; all of it when that is
-# unread), and its user slice's MemoryMax (a fleet-agent container's own cgroup memory.max, which cmd_mem reads in its place) above the same floor less what the slice holds. From either the young
+# unread), and its user slice's MemoryMax (a fleet-agent container's own cgroup memory.max, which cmd_mem reads in its place) above its own floor less what the slice holds. That floor is the larger of the same percent and
+# DISPATCH_SLICE_BURST_MIB, what live sessions grow by together: the growth does not shrink with the slice, so 20% of hp-victus's
+# 6G kept 1.2 GiB for bursts of 4 and systemd-oomd killed its sessions (ar-11356). From either the young
 # sessions (started within WAKE_SETTLE_MIN) are charged the per-session figure (`store mem-figure`) less what each holds yet,
 # as pending_load charges a start's CPU, and the reserve (the lease's singletons, room for each to double) comes off.
 # slots is that room over the figure, young how many sessions are young, share the room over its bound's capacity
@@ -122,7 +124,7 @@ host_booking() {
 # holds, the why names that tmpfs, so a starved pass says what holds the room (ar-10135); a worker on an older
 # fleet-dispatch sends no shmem field and reads as before.
 mem_room() {
-  awk -v f="$(dispatch_store mem-figure --settle "$(( WAKE_SETTLE_MIN * 60 ))" --default "${3:-1048576}" <<<"$1")" -v b="${2:-0}" -v fl="$DISPATCH_HOST_MEM_MIN_PCT" -v settle="$(( WAKE_SETTLE_MIN * 60 ))" '
+  awk -v f="$(dispatch_store mem-figure --settle "$(( WAKE_SETTLE_MIN * 60 ))" --default "${3:-1048576}" <<<"$1")" -v b="${2:-0}" -v fl="$DISPATCH_HOST_MEM_MIN_PCT" -v burst="$DISPATCH_SLICE_BURST_MIB" -v settle="$(( WAKE_SETTLE_MIN * 60 ))" '
     function g(k) { return sprintf("%.1f", k / 1048576) }
     $1 == "mem" { t = $2; a = $3; p = $4; m = $5; s = $6; r = $7; h = $8 }
     $1 == "s" && $3 < settle { n++; if (f > $2) y += f - $2 }
@@ -132,8 +134,8 @@ mem_room() {
       cap = t * (100 - fl) / 100; room = a - t * fl / 100 - u - y - r
       why = g(a) " GiB available less the " fl "% floor (" g(t * fl / 100) ")"
       if (u > 0) why = why ", the " g(u) " its k3s pods book but do not use"
-      if (m != "-") { sc = m * (100 - fl) / 100; sr = sc - s - y - r
-        if (sr < room) { room = sr; cap = sc; why = "its slice MemoryMax " g(m) " GiB less the " fl "% floor and the " g(s) " it holds"
+      if (m != "-") { sf = m * fl / 100; if (sf < burst * 1024) sf = burst * 1024; sc = m - sf; sr = sc - s - y - r
+        if (sr < room) { room = sr; cap = sc; why = "its slice MemoryMax " g(m) " GiB less the " g(sf) " floor and the " g(s) " it holds"
           if (h ~ /^[0-9]+$/ && h * 4 > s) why = why ", " g(h) " of it tmpfs (/tmp, /dev/shm)" } }
       if (y > 0) why = why ", " g(y) " charged to " n " young session" (n == 1 ? "" : "s")
       if (r > 0) why = why ", " g(r) " kept for the lease singletons"

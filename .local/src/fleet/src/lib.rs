@@ -306,8 +306,8 @@ pub mod front {
     /// skew: a stale build fails its `--version`, which fleet-node ready and CI read, not every
     /// call); `--version` prints the version line and exits 3 on skew; a verb in `verbs` runs
     /// natively, after the skew check (its port matches the bash it was built beside and no other,
-    /// so a stale binary refuses with exit 3 and the rebuild command, never answers from old logic);
-    /// every other call execs the bash entry with the same arguments, so the bash tool runs exactly
+    /// so a stale binary refuses with exit 3 and the rebuild command, never answers from old logic),
+    /// the one named `""` for a bare call; every other call execs the bash entry with the same arguments, so the bash tool runs exactly
     /// as it did when the link pointed at it.
     #[cfg(feature = "front")]
     pub fn main_with(tool: &str, store: fn(&[String]) -> i32, verbs: &[(&str, Verb)]) -> ! {
@@ -346,12 +346,10 @@ pub mod front {
             }
         }
 
-        if let Some((_, verb)) = args
-            .first()
-            .and_then(|a| verbs.iter().find(|(name, _)| a == name))
-        {
+        let word = args.first().cloned().unwrap_or_default();
+        if let Some((_, verb)) = verbs.iter().find(|(name, _)| word == *name) {
             match skew(&dir) {
-                Ok(None) => std::process::exit(verb(&text(&args[1..]))),
+                Ok(None) => std::process::exit(verb(&text(args.get(1..).unwrap_or_default()))),
                 Ok(Some(now)) => stale(now),
                 Err(e) => die(tool, EX_CONFIG, &e),
             }

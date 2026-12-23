@@ -10,11 +10,14 @@
 #   --srt:   a harness that names `sandbox:` in harnesses.json (fleet-dispatch's opencode launch):
 #            the real srt-settings and env-clear of this checkout, with the
 #            launch's --ro config and key and --rw config_dir; its negative control turns the
-#            profile's denyRead and the env clear off.
+#            profile's denyRead and the env clear off. The listed host may be a LAN name the
+#            container cannot reach: its unsandboxed control then fails, the sandbox check prints
+#            SKIP, and neither fails the proof. The allow path is still proven, on a public host
+#            added to a copy of the settings.
 #
 # Usage: tests/container/sandbox-proof.sh [profile.json]   (default ~/.config/agentctl/sandbox/lane.json)
 #        tests/container/sandbox-proof.sh --srt <profile.json>
-# Needs docker and network. Exit 0 when every check holds.
+# Needs docker and network. Exit 0 when every check that ran holds.
 set -euo pipefail
 
 MODE=claude
@@ -96,6 +99,9 @@ if [ "$MODE" = srt ]; then
   ident=(-c user.name=lane -c user.email=lane@example.invalid)
   jq --arg c "$common" '.filesystem.allowWrite += [$c]' ~/srt.json > ~/srt-rw.json
   sb_rw() { eval "$jail"' srt --settings ~/srt-rw.json -- "$@"'; }
+  # The allow path, proven on a host the container reaches even when the listed host is a LAN name.
+  jq '.network.allowedDomains += ["example.com"]' ~/srt.json > ~/srt-net.json
+  sb_net() { eval "$jail"' srt --settings ~/srt-net.json -- "$@"'; }
 
   check ok     "sandbox: runs a command at all"              sb cat /etc/hostname
   [ "$fail" = 0 ] || { echo "the sandbox itself does not start; the denials below would prove nothing"; exit 1; }
@@ -110,6 +116,7 @@ if [ "$MODE" = srt ]; then
   check ok     "profile off: read the fake ssh key"          sb_open cat ~/.ssh/id_fake
   check ok     "env clear off: the master key reaches srt"   sb_open printenv LITELLM_MASTER_KEY
   check ok     "common dir writable: git commit"             sb_rw git "${ident[@]}" commit -q --allow-empty -m rw
+  check ok     "host listed: reach it from the sandbox"      sb_net curl -sf --max-time 15 -o /dev/null https://example.com
   check denied "sandbox: read the private repo"              sb cat ~/.dotfiles-private/AGENTS.md
   check denied "sandbox: read the fake ssh key"              sb cat ~/.ssh/id_fake
   check denied "sandbox: read the fake gh token"             sb cat ~/.config/gh/hosts.yml
@@ -131,7 +138,13 @@ if [ "$MODE" = srt ]; then
   check denied "sandbox: reach an unlisted host"             sb curl -sf --max-time 15 -o /dev/null https://example.com
   check denied "sandbox: reach GitHub (no gh, no push)"      sb curl -sf --max-time 15 -o /dev/null https://api.github.com/zen
   # Any HTTP answer counts: the gateway wants a key the proof does not have.
-  check ok     "sandbox: reach the listed host ($LISTED)"    sb curl -s --max-time 15 -o /dev/null "https://$LISTED/"
+  # The control runs in a subshell, so its failure picks the SKIP and never sets this run's fail.
+  reach=(curl -s --max-time 15 -o /dev/null "https://$LISTED/")
+  if (fail=0; check ok "control: reach the listed host ($LISTED)" "${reach[@]}"; exit "$fail"); then
+    check ok   "sandbox: reach the listed host ($LISTED)"    sb "${reach[@]}"
+  else
+    echo "SKIP  sandbox: reach the listed host ($LISTED): the container cannot reach it unsandboxed, so the check would prove nothing"
+  fi
   exit "$fail"
 fi
 

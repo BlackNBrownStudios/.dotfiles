@@ -805,7 +805,10 @@ codex_run() {
   stub pgrep "[ \"\$*\" = \"-u $(id -u) -f agent-codex (run|resume)\" ] || exit 2; for p in $pids; do echo \$p; done"
 }
 
-# --- tier 3 behind the red-fix gate (t3_picks) ---
+# --- tier 3 behind the red-fix gate (dispatch/picks.rs) ---
+
+# t3_taken -> the tier-3 rows a session may take, a JSON line each, in rank order.
+t3_taken() { day_ranked '' | jq -c '.[]'; }
 
 # pr_lane_ready: the agent-runtime board, every gate passing.
 pr_lane_ready() {

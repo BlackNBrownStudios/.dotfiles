@@ -142,19 +142,3 @@ run_type_item_outside_end() {
   [ -n "$t" ] || return 1
   run_type_outside_end "$t" "$2"
 }
-
-# run_type_liveness <harness> -> `panel`, `process` or `none`: the witness that a run of that harness is gone (its
-# run type's `liveness`). A harness no profile takes has none: nothing, rc 1.
-run_type_liveness() {
-  local t
-  t=$(run_type_of_harness "$1" 2>/dev/null) && [ -n "$t" ] || return 1
-  run_type_get "$t" liveness
-}
-
-# run_type_process_match <harness> -> the pgrep pattern of the processes a run of that harness leaves while live
-# (its type's `process_match`; empty unless its liveness is `process`). Unknown harness: nothing, rc 1.
-run_type_process_match() {
-  local t
-  t=$(run_type_of_harness "$1" 2>/dev/null) && [ -n "$t" ] || return 1
-  run_type_get "$t" process_match
-}
