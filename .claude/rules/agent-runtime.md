@@ -3,7 +3,6 @@ paths:
   - ".local/bin/agentctl*"
   - ".local/bin/agent-queue"
   - ".local/src/agent-queue/**"
-  - ".local/src/agent-land/**"
   - ".local/bin/fleet-*"
   - ".local/bin/claude-acct"
   - ".local/src/fleet-*/**"

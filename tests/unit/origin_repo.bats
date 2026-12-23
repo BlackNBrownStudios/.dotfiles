@@ -429,14 +429,22 @@ STUB
 }
 
 # The fix holds only while no fetch in agent-land or a lib goes around repo_fetch: a raw `git fetch` in code
-# (not in a comment or a message) fails here.
+# (not in a comment or a message) fails here. agent-land is Rust, so its fetches are `forge-pr fetch` (repo_fetch as a
+# program), and a git argument list there that opens with "fetch" is the raw one.
 @test "every git fetch of agent-land and the libs is repo_fetch (ar-9875)" {
   local raw='(^|[;&|({]|\$\()[[:space:]]*([A-Z_]+=[^[:space:]]+[[:space:]]+)*(host_creds[[:space:]]+)?(timeout[[:space:]]+[^[:space:]]+[[:space:]]+|"\$\{[a-z_]+\[@\]\}"[[:space:]]+)?git([[:space:]]+-[Cc][[:space:]]+[^[:space:]]+)*[[:space:]]+fetch([[:space:]]|$)'
   # Left out: repo_fetch's own git run, and fleet_roster_fetch, a roster read whose failure keeps the last roster
   # and never fails a landing (fleet-hosts.sh, which workers source alone).
-  run grep -rnE "$raw" "$REPO_ROOT/.local/src/agent-land/" "$REPO_ROOT/.local/lib/" --exclude=fleet-hosts.sh
+  run grep -rnE "$raw" "$REPO_ROOT/.local/lib/" --exclude=fleet-hosts.sh
   assert_output --regexp '^[^[:space:]]*/\.local/lib/origin-repo\.sh:[0-9]+: +err=\$\("\$\{bound\[@\]\}" git -C "\$dir" fetch '
   assert_equal "${#lines[@]}" 1
+  # Rust: outage.rs fetches a head into private refs of its own, which no other run's fetch races on.
+  local rust='(\bgit|args)\(\s*&?\[\s*("-C",[^,]+,\s*)?"fetch"'
+  run grep -rlPz "$rust" "$REPO_ROOT/.local/src/fleet/src/land/"
+  assert_output "$REPO_ROOT/.local/src/fleet/src/land/outage.rs"
+  printf '%s\n' 'git(&["fetch", "-q", &remote])?;' 'Command::new("git").args(["-C", dir, "fetch"])' >"$BATS_TEST_TMPDIR/old.rs"
+  run grep -cP "$rust" "$BATS_TEST_TMPDIR/old.rs"
+  assert_output 2
   # NEGATIVE CONTROL: each shape the old code had matches; a message naming the command does not
   printf '%s\n' '  out=$(git fetch -q "$remote" 2>&1) || fail fetch' '  host_creds git fetch -q origin x' \
     '  git -C "$d" fetch -q origin' '  git cat-file -e x || git fetch -q "$remote" "$oid"' \

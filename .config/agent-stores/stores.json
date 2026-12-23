@@ -22,7 +22,7 @@
     "evals": {"writers": ["skill:stack-review", "skill:ui-audit", "skill:manual-test"], "holds": "review reports and screenshots per project"},
     "evidence": {"writer": ".local/src/fleet-dispatch/epics.sh", "holds": "files a verify session keeps as an epic's proof (screenshots, a saved feed), named <epic>-<what>-<date>-<time>; reconcile_epics makes it and its brief names it, so the session saves there by hand", "lazy": true},
     "event-catalogue": {"writer": ".local/bin/event-catalogue", "holds": "the generated event catalogue"},
-    "handoffs": {"writer": ".local/src/agent-land/lib/checks.sh", "holds": "agent-land's land-wait handoff notes"},
+    "handoffs": {"writer": ".local/src/fleet/src/land/run/handoff.rs", "holds": "agent-land's land-wait handoff notes"},
     "holds": {"writer": ".local/bin/agent-hold", "holds": "one file per hold on a shared resource"},
     "intake": {"writers": [".local/src/notes-cli/src/gate.rs", ".local/src/notes-cli/src/config.rs"], "holds": "each host's daily intake cap ledger"},
     "lease-ready": {"writer": ".local/bin/fleet-node", "holds": "each host's lease-readiness record"},

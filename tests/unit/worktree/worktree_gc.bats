@@ -683,7 +683,7 @@ held_slot() {
 }
 
 @test "gc keeps a landed tree an agent-land run holds, and reaps one whose run is gone" {
-  # agent-land locks the worktree it lands in (land_hold, ar-9822). Its reason names its pid: a live run keeps the tree,
+  # agent-land locks the worktree it lands in (ar-9822). Its reason names its pid: a live run keeps the tree,
   # and a run killed past its trap leaves a lock that wt takes off, not a tree held for good.
   make_repo
   git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-land-1" origin/main

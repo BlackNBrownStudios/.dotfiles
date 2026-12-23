@@ -96,7 +96,7 @@ origin_on_github() {
 # store_name <host> <owner/repo> -> the PR store's key of a repo (`schedules-sync repos`): owner/repo on
 # GitHub (host_is_github), host/owner/repo anywhere else. The one host rule: git-release.sh,
 # fleet-sessions and agent-land all build the key through it. A Forgejo host that is
-# an alias of the store's is mapped by so_store_key, the caller's step.
+# an alias of the store's is mapped by agent-core forge::remote store_key, the caller's step.
 store_name() { if host_is_github "$1"; then printf '%s\n' "$2"; else printf '%s/%s\n' "${1,,}" "$2"; fi; }
 
 # origin_store_name <dir> -> store_name of <dir>'s origin remote; nothing and rc 1 with no origin.
@@ -180,16 +180,6 @@ github_over_https() {
     n=$((n + 1))
   done
   export GIT_CONFIG_COUNT=$n GIT_TERMINAL_PROMPT=0
-}
-
-# fetch_no_recurse -- every git fetch of this process reads the superproject only (agent-land). A clone that registers a submodule it never
-# populated (a sparse or blobless one) made `git fetch` die with "Could not access submodule" (ar-7889, hp-victus,
-# unity-core-playground); the one place agent-land reads a submodule, pin gate, fetches inside it itself. Appends to
-# GIT_CONFIG_COUNT, as github_over_https does, so it is set once for every fetch instead of a flag on each.
-fetch_no_recurse() {
-  local n=${GIT_CONFIG_COUNT:-0} # mechanism: git's env-config index, appended to
-  export "GIT_CONFIG_KEY_$n=fetch.recurseSubmodules" "GIT_CONFIG_VALUE_$n=false"
-  export GIT_CONFIG_COUNT=$((n + 1))
 }
 
 # gh_has_token -- true when gh holds a GitHub token here, so git can go over HTTPS with it.
@@ -291,11 +281,6 @@ so_forgejo_git_env() {
   done
   export GIT_CONFIG_COUNT=$n GIT_TERMINAL_PROMPT=0
 }
-
-# so_store_key MAP KEY - one PR-store key (host/owner/repo, or owner/repo) with a Forgejo alias host
-# mapped to MAP's store host (agent-core forge::remote store_key). A key it
-# cannot map is printed as given.
-so_store_key() { fleet_forge store-key "$1" "$2"; }
 
 # so_checkout_store_key CHECKOUT - the PR-store key of the repo CHECKOUT lands on (so_forgejo_repo, the rule
 # agent-land shares): its Forgejo repo under the store's host, else origin's (store_name). rc 1, and nothing,

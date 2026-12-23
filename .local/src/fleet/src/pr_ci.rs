@@ -1,6 +1,6 @@
 //! The one reading of a PR's `statusCheckRollup`, for everything that asks whether a PR is red:
 //! this module's callers in Rust, and `agent-core pr-ci <verb>` (core_cli/pr_ci.rs) for the bash
-//! (agent-land, fleet-dispatch and the PR board, through `pr_ci` in `.local/lib/pr-ci.sh`).
+//! (fleet-dispatch and the PR board, through `pr_ci` in `.local/lib/pr-ci.sh`).
 //!
 //! [`Checks::read`] is the rollup with each check's older runs dropped. A new run of a workflow on
 //! the same commit (a pull_request edit or a manual run, not a re-run attempt) is a new check suite,
@@ -19,9 +19,8 @@
 //! What it leaves out is set in `.local/lib/pr-ci.sh`, which says why:
 //! `PR_CI_NO_VERDICT` (workflows with no say on the PR) and `REVIEW_CONTEXT` (a review, not CI).
 
-use super::prs::re_quote;
 use crate::clock::jq_epoch;
-use crate::ere::Ere;
+use crate::ere::{re_quote, Ere};
 use crate::json::{self, field, Value};
 
 /// The words of a finished check that is red.
@@ -36,7 +35,8 @@ fn has(text: &str, words: &[&str]) -> bool {
 }
 
 /// `.local/lib/pr-ci.sh`'s settings for the reading: from the environment, where a bash caller exports them, else the
-/// file's own values, embedded by build.rs, for a caller with no bash (fleet-sessions). An empty one turns its rule off.
+/// file's own values, embedded by build.rs, for a caller with no bash (fleet-sessions, agent-land). An empty one turns
+/// its rule off.
 #[derive(Default)]
 pub struct Settings {
     /// PR_CI_NO_VERDICT: an ERE over the workflow names whose checks are left out.
