@@ -67,6 +67,13 @@ pub mod walk;
 pub mod walkload;
 pub mod worker;
 
+// What the pass reads before a start: the gates, the leases, the load, the marks and the board snapshots.
+pub mod gate;
+pub mod lease;
+pub mod load;
+pub mod marks;
+pub mod snap;
+
 use crate::json::Value;
 
 /// A value as `$(jq -r ...)` hands it to bash: a string raw, anything else as compact JSON, with

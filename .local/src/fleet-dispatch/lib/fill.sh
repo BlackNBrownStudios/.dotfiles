@@ -356,7 +356,7 @@ promote_refused() {
 
 # row_item_tags <tags> <row line> [task] -> the tags with the item tag of each row hashtag that carries one, each
 # once; a tag in the row's id comment is not the row's. #requested puts the item in the requested class
-# (classes.json); #needs/cluster gives it needs:cluster, which cluster_login_item routes to the machine
+# (classes.json); #needs/cluster gives it needs:cluster, which lease_why routes to the machine
 # with the cluster login and rbw; #needs/workflow-scope, #needs/fleet-ssh and #needs/lease give their needs: tags the same way.
 # An add writes each needs: tag on the row it files (agent-queue file_story), so a row inboxed through the
 # outbox keeps it (ar-9651). A `check(alert): ` row is a `red alert` item whichever path promotes it, as
