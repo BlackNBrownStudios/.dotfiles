@@ -265,7 +265,7 @@ wt_occupied_reason() {
 # item whose `session:` (`<server>:<name>`, or a bare name) is <path>'s session and whose `host:`
 # is this machine (WT_HOST) or empty; rc 1 when none. Every host cuts the same slot names, so an
 # item on a fleet worker names a session on THAT machine: matched by name alone, hp-victus and
-# razer-laptop items held 54 of 99 dotfiles slots here and `new` found no free slot (ar-9173).
+# razer-laptop items held 54 dotfiles slots here, none of them recycled (ar-9173).
 # An item with no host stays a claim everywhere. Frontmatter only: the body is the task text,
 # which may quote any session line. A queue it cannot read claims the tree too: a reaper that
 # fails open is the bug this check exists for. A review item claims nothing: its PR head is pushed,

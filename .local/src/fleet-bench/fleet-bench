@@ -380,7 +380,6 @@ export RULES_CHANGED_ERE RULES_CHANGED_SKIP_ERE RULES_CHANGED_NOISE_ERE
 : "${KPI_THRESHOLDS:=$HOME/.config/agentctl/kpi-thresholds}"
 : "${BENCH_EFFECT_DAYS:=14}"        # effect: the window on each side of a change
 : "${BENCH_EFFECT_FLAT:=0.1}"       # effect: a relative move inside this is flat
-: "${BENCH_IMPROVE_MAX:=3}"         # improve: live claims at which the pick and file go quiet (the WIP cap)
 : "${BENCH_LOG_CMD:=notes log --json}"   # improve: the row and item record, given --days N
 : "${TRIAGE_SYSTEMCTL:=systemctl}"     # triage: failed user units
 # The triage settings (TRIAGE_ROUTES, TRIAGE_WATCH_STATE, BENCH_SKILLS_DIR, TRIAGE_SYSTEM_SKILLS,
@@ -396,7 +395,6 @@ TRIAGE_WATCHES="${TRIAGE_WATCHES:-$(store_dir watches)}" || exit 2   # triage: e
 : "${TRIAGE_LOG_HOURS:=24}"        # triage: the runs whose stderr is read for error signatures
 : "${TRIAGE_ERR_RE:=error|fatal|traceback|failed|argument list too long|command not found|no such file|: line [0-9]+: }"   # triage: a stderr line that may be an error (case-blind); bash prints an exec failure as "<script>: line N: <cmd>: <why>" with none of the first four words (ar-9897)
 : "${TRIAGE_INFO_RE:=^([^ :]+: (kick: )?started [0-9]+ queue item|inbox-triage: [^:]+: left in [^:]+: .*#from/fleet-bench |HEAD is now at |[^ :]+: line [0-9]+: warning: )}"   # triage: an error-looking stderr line that is info, never a row (case-blind): a start count that repeats the launch failure said on its own line, inbox-triage echoing a fleet-bench row it left (a refusal of any other row stays an error), git naming the commit it reset to, a bash warning the script ran past
-: "${TRIAGE_FIX_CAP:=4}"            # triage: red fixes queued a day, every route together but a tripped watch's (one item a watch at a time bounds those)
 : "${TRIAGE_FIX_DAYS:=7}"           # triage: the window a cause's fix items are counted in
 : "${TRIAGE_FIX_TRIES:=2}"          # triage: fix items a cause gets in the window; past them one escalation, then it is spent (reds_spent)
 : "${TRIAGE_ESCALATE_MODEL:=opus}"  # triage: the model the escalation item, a fix-red root-cause pass, is pinned to

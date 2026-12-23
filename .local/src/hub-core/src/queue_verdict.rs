@@ -166,7 +166,6 @@ fn act(key: &str) -> &'static str {
         "fill" => "Run store-sync, which says why the store cannot reach origin",
         "unnamed" | "twin" | "held" => "Run fleet-dispatch starved",
         "machine" => "See the fleet-pace skill",
-        "github" => "Run fleet-assess --github",
         "room" | "usage" => "Run claude-acct status",
         "hold" => "Run agent-hold list",
         "restore" => "Run systemctl --user status fleet-restore.service",
@@ -205,8 +204,8 @@ pub const BACKLOG: &str = "#flow/candidates";
 /// promote did not move, the runner that failed, the shepherd. Content, like `act`.
 fn to(key: &str) -> &'static str {
     match key {
-        "pace" | "units" | "machine" | "room" | "usage" | "github" | "hold" | "restore"
-        | "state" | "cut" | "blocked" | "starved" | "unnamed" | "twin" | "held" => UP_NEXT,
+        "pace" | "units" | "machine" | "room" | "usage" | "hold" | "restore" | "state" | "cut"
+        | "blocked" | "starved" | "unnamed" | "twin" | "held" => UP_NEXT,
         "rows" | "rowstate" | "unjudged" | "fill" => BACKLOG,
         "flapping" | "failed" | "failing" | "stopped" | "late" | "nofeed" => "#sessions/runners",
         "shepherd" | "stalled" => "#sessions/shepherd",
@@ -466,7 +465,6 @@ impl Verdict {
             },
             "room" => "no account has room".into(),
             "usage" => "account usage cannot be read".into(),
-            "github" => "the GitHub API budget is low or unreadable".into(),
             "hold" => "dispatch is held (agent-hold dispatch)".into(),
             "restore" => "a restore walk is reopening sessions".into(),
             "state" => {

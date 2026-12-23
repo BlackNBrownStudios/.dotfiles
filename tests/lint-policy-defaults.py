@@ -35,7 +35,15 @@ carries `# measured: <evidence> p99 <N>s` on its line or in the comment block ab
 twice that p99. A mechanism: marker or a settings row does not pass it: #5454 set an assumed 90 s on `wt new
 --host` under a mechanism: marker, and starts that took 81 to 90 s failed 264 times (2026-12-11..13). The ones in
 the tree when the rule landed are in tests/start-path-limits.baseline, which only shrinks: a line no limit
-needs fails, and with --base so does a line the baseline at REV did not have. Exit 0
+needs fails, and with --base so does a line the baseline at REV did not have.
+
+The limit rule (the human's ask, 2026-12-22): work waits only for load or cost, for its own order, or for a fact.
+So a default whose NAME says it is a limit (LIMIT_NAME: MAX, CAP, LIMIT, QUOTA, RESERVE, SLOTS), and a plain
+`NAME=<n>` of such a NAME too, says which of those it is: `# limit(<class>): <reason>` on its line or the comment
+line right above, <class> one of LIMIT_CLASSES. `size` bounds one read, batch or display, and no work waits on it.
+A settings row or a mechanism: marker does not pass it, since both let a cap back in. The ones with no class are
+counted against --base REV like the uncovered defaults, so they only shrink. Each gate dispatch can hold a row or
+an item on (.config/fleet-dispatch/gates.tsv) carries one of GATE_CLASSES in its class column. Exit 0
 clean, 1 on a finding, 2 on a usage or read error. Usage: settings.md, "Hard-coded
 policy lint". Why: a number an operator would tune, hidden in code, is a switch no page shows and no
 `who` guards (the plan's Context).
@@ -57,6 +65,13 @@ SHELL_ASSIGN = re.compile(r"^\s*(?:(?:local|export|readonly|declare(?:\s+-[a-zA-
 MARKER = re.compile(r"(?:#|//)\s*mechanism:\s*\S")
 # On the start path a measured: marker stands in for mechanism:, because scan_start_path holds it to its p99.
 START_MARKER = re.compile(r"(?:#|//)\s*(?:mechanism|measured):\s*\S")
+# The limit rule: a NAME that reads as a limit, and the closed list of what a limit may be for.
+LIMIT_NAME = re.compile(r"(?:^|_)(?:MAX|CAP|LIMIT|QUOTA|RESERVE|SLOTS)(?:_|$)")
+GATE_CLASSES = ("load", "cost", "order", "fact")
+LIMIT_CLASSES = GATE_CLASSES + ("size",)
+LIMIT_MARKER = re.compile(r"(?:#|//)\s*limit\((?:" + "|".join(LIMIT_CLASSES) + r")\):\s*\S")
+LIMIT_LITERAL = re.compile(r"^\s*(?:(?:local|export|readonly|declare(?:\s+-[a-zA-Z]+)?)\s+)?([A-Z_][A-Z0-9_]*)\s*=\s*[0-9][0-9_]*(?:\.[0-9]+)?(?![\w.])")
+GATES = ".config/fleet-dispatch/gates.tsv"
 RUST_TESTS = re.compile(r"^\s*#\[cfg\(test\)\]")
 # The start-path rule's files: fleet-dispatch, the ssh layer under it, and wt, which a start runs on a worker.
 START_PATH = ("/.local/src/fleet-dispatch/", "/.local/lib/fleet-hosts.sh", "/.local/src/tmux/worktree.sh", "/.local/src/tmux/lib/worktree-")
@@ -117,9 +132,9 @@ def opens_test_mod(lines, i):
 
 
 def hits(path, text):
-    """(NAME, alias, line number, marked) for each policy-shaped default in one file's text. alias is the
-    shell variable the default is assigned to and marked a mechanism: comment, each only for a line that
-    holds one default."""
+    """(NAME, alias, line number, marked, limit) for each policy-shaped default in one file's text. alias is
+    the shell variable the default is assigned to and marked a mechanism: comment (a limit(<class>): one for a
+    limit), each only for a line that holds one default. limit is whether NAME or alias reads as a limit."""
     rust = path.endswith(".rs")
     if rust and ("/tests/" in "/" + path or re.search(r"(^|/|_)tests\.rs$", path)):
         return
@@ -137,9 +152,15 @@ def hits(path, text):
             found = SHELL_DEFAULT.findall(line)
             m = SHELL_ASSIGN.match(line)
             alias = m.group(1) if m and len(found) == 1 else None
-        marked = len(found) == 1 and (bool(marker.search(line)) or any(marker.search(c) for c in (above if start else above[-1:])))
+            if not found:
+                m = LIMIT_LITERAL.match(line)
+                found = [m.group(1)] if m and LIMIT_NAME.search(m.group(1)) else []
+        near = [line, *(above if start else above[-1:])]
+        marked = len(found) == 1 and any(marker.search(c) for c in near)
+        classed = len(found) == 1 and any(LIMIT_MARKER.search(c) for c in near)
         for name in found:
-            yield name, alias, n, marked
+            limit = bool(LIMIT_NAME.search(name) or (alias and LIMIT_NAME.search(alias)))
+            yield name, alias, n, (classed if limit else marked), limit
         above = above + [line] if line.lstrip().startswith(("#", "//")) else []
 
 
@@ -203,20 +224,37 @@ def base_texts(root, base, head):
 
 
 def scan_defaults(texts, rows):
-    """(uncovered, first line, counts): uncovered counts each (file, NAME) default with no row and no marker."""
-    open_hits, first = collections.Counter(), {}
+    """(uncovered, unclassed, first line, counts): uncovered counts each (file, NAME) default with no row and no
+    marker, unclassed each limit with no class."""
+    open_hits, unclassed, first = collections.Counter(), collections.Counter(), {}
     counts = collections.Counter()
     for path, rel, text in texts:
-        for name, alias, n, marked in hits(rel, text):
+        for name, alias, n, marked, limit in hits(rel, text):
             counts["total"] += 1
-            if has_row(rows, name, rel) or (alias and has_row(rows, alias, rel)):
+            if limit:
+                counts["classed" if marked else "unclassed"] += 1
+                if not marked:
+                    unclassed[(path, name)] += 1
+                    first.setdefault((path, name), n)
+            elif has_row(rows, name, rel) or (alias and has_row(rows, alias, rel)):
                 counts["rows"] += 1
             elif marked:
                 counts["marked"] += 1
             else:
                 open_hits[(path, name)] += 1
                 first.setdefault((path, name), n)
-    return open_hits, first, counts
+    return open_hits, unclassed, first, counts
+
+
+def bad_gates(path):
+    """Each gate row whose class column is not one of GATE_CLASSES."""
+    out = []
+    with open(path, encoding="utf-8") as f:
+        for n, line in enumerate(f, 1):
+            cols = line.rstrip("\n").split("\t")
+            if line.strip() and not line.startswith("#") and (len(cols) != 4 or cols[2] not in GATE_CLASSES):
+                out.append(f"{path}:{n}: {cols[0]}: class {cols[2] if len(cols) == 4 else 'missing'}")
+    return out
 
 
 def grown_since(root, base, baseline_path, baseline):
@@ -289,6 +327,7 @@ def main():
     ap.add_argument("--base")
     ap.add_argument("--no-base", action="store_true")
     ap.add_argument("--start-baseline")
+    ap.add_argument("--gates", help=f"the gates table to check (the whole tree reads {GATES})")
     ap.add_argument("--write-start-baseline", action="store_true")
     ap.add_argument("files", nargs="*")
     a = ap.parse_args()
@@ -309,8 +348,10 @@ def main():
         if whole and not files:
             raise ValueError(f"no file listed under {', '.join(SCOPE)}")
         head = list(head_texts(root, files, whole))
-        open_hits, first, counts = scan_defaults(head, rows)
-        base_open = collections.Counter()
+        open_hits, unclassed, first, counts = scan_defaults(head, rows)
+        gates = a.gates or (os.path.join(root, GATES) if whole else None)
+        s_gates = bad_gates(gates) if gates else []
+        base_open, base_unclassed = collections.Counter(), collections.Counter()
         if whole and a.base:
             git_stdout(root, "rev-parse", "--verify", "--quiet", f"{a.base}^{{commit}}")
             base_rows = rows
@@ -319,7 +360,7 @@ def main():
                     base_rows = registry_rows(git_stdout(root, "show", f"{a.base}:{reg_rel}"))
                 except subprocess.CalledProcessError:
                     pass  # a base older than the registry: its rows are the work tree's
-            base_open, _, _ = scan_defaults(base_texts(root, a.base, head), base_rows)
+            base_open, base_unclassed, _, _ = scan_defaults(base_texts(root, a.base, head), base_rows)
         start_path = a.start_baseline or os.path.join(root, "tests/start-path-limits.baseline")
         # No start baseline is an empty one: every start-path limit then needs its measured: marker.
         start_base = collections.Counter()
@@ -341,11 +382,19 @@ def main():
         return 0
 
     scanned = set(files)
-    new = collections.Counter() if a.no_base and whole else open_hits - base_open
+    uncounted = a.no_base and whole
+    new = collections.Counter() if uncounted else open_hits - base_open
+    new_limits = collections.Counter() if uncounted else unclassed - base_unclassed
     if new:
         report_failure("a hard-coded policy default with no settings row of its tool and no mechanism: marker" + (f", more than {a.base} had" if whole else ""),
              [f"{f}:{first[(f, name)]}: {name}" + (f": {open_hits[(f, name)]} uncovered here, {base_open[(f, name)]} at {a.base}" if whole else "") for (f, name) in sorted(new)])
         print("  Read it from a settings row (agent-core settings get), or mark it '# mechanism: <why it is no operator choice>'. See tests/lint-policy-defaults.py.", file=sys.stderr)
+    if new_limits:
+        report_failure("a limit with no class (a settings row or a mechanism: marker does not pass it)" + (f", more than {a.base} had" if whole else ""),
+             [f"{f}:{first[(f, name)]}: {name}" + (f": {unclassed[(f, name)]} with no class here, {base_unclassed[(f, name)]} at {a.base}" if whole else "") for (f, name) in sorted(new_limits)])
+        print(f"  Work waits only for load, cost, its order or a fact. Delete the limit, or mark it '# limit(<{'|'.join(LIMIT_CLASSES)}>): <why>'.", file=sys.stderr)
+    if s_gates:
+        report_failure(f"a dispatch gate whose class is not one of {', '.join(GATE_CLASSES)} (delete the gate)", s_gates)
     s_new = s_open - start_base
     s_stale = collections.Counter({k: v for k, v in (start_base - s_open).items() if whole or k[0] in scanned})
     if s_new:
@@ -358,10 +407,10 @@ def main():
         report_failure("a start-path baseline line no limit needs any more (delete it)", [f"{f} {name}" for (f, name) in sorted(s_stale.elements())])
     if s_grown:
         report_failure(f"the start-path baseline grew against {a.base} (a new limit is measured instead)", [f"{f} {name}" for (f, name) in sorted(s_grown.elements())])
-    if new or s_new or s_short or s_stale or s_grown:
+    if new or new_limits or s_gates or s_new or s_short or s_stale or s_grown:
         return 1
     print(f"policy-defaults: {counts['total']} defaults, {counts['rows']} settings rows, {counts['marked']} marked mechanism, "
-          f"{sum(open_hits.values())} uncovered" + (f", none new against {a.base}" if a.base else "; no base, so the count against it skipped" if whole else ""))
+          f"{counts['classed']} limits with a class, {counts['unclassed']} without, {sum(open_hits.values())} uncovered" + (f", none new against {a.base}" if a.base else "; no base, so the count against it skipped" if whole else ""))
     return 0
 
 

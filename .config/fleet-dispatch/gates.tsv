@@ -1,29 +1,31 @@
 # The closed list of gate ids a dispatch `skipped` event names (fleet-dispatch skip_event, its why "gate=<id>[ judge_call=<hex>]").
-# id	subject	meaning
-judge	row	the judge skipped the row by a policy rule; judge_call links its verdict in verdicts.jsonl
-waits	row	the row waits on a gate tag (#after/, #pr/, a check)
-human	row	the row waits on the human: an open ask, rbw, or its line on the decision sheet
-shaping	row	the row needs shaping first (#plan, size L or XL, no brief)
-parent	row	the row has open child rows
-project-off	row	the row's project is off for dispatch (DISPATCH_OFF_PROJECTS, #dispatch/off)
-unlisted	row	dispatch lists no candidate for the row: its project is unlisted, or its kind, tier or worker is off
-hold	item	the dispatch stage is held (agent-hold dispatch)
-restore	item	a restore walk is reopening sessions
-room	item	no account has room and no other source has room either
-usage	item	account usage is unreadable
-machine	item	this machine's load or pace holds starts here, and no fleet worker takes the item
-github	item	the GitHub API budget is low or unreadable
-units	item	the item needs more run units than are free
-login	item	the item needs a cluster login where it would be placed
-scope	item	the item's PR changes .github/workflows and no host whose gh token holds the workflow scope takes it
-cluster	item	cluster work waits while the cluster is red or unreadable
-files	item	another queue item holds a repo file the item's task names, or an earlier queued item naming it goes first (an item that names no path starts)
-live	item	a run of the item's own is still live (a Claude conversation its sessions: lists, or its codex run), so a second start is refused
-checkout	item	no checkout of the item's repo here, and no fleet worker with one takes it
-harness	item	the item's harness is not logged in here, and no fleet worker that runs it takes it
-slot	item	every worktree slot of the item's repo is taken here (wt new exited 75 this pass), and no fleet worker with a free one takes it
-oom	item	an earlier run of the item was OOM-killed on this machine (its oom:), and no other fleet worker takes it
-pace	item	the fleet is at its pace target
-no-route	item	no source with room may run the item
-hidden	item	the item's project is a client's work project hidden on this machine
-state	item	the live session count is unreadable (the fleet state document or the run types check), so the pace target cannot be read
+# class: load (the machine is full), cost (an account or a budget is), order (another piece of work goes first), fact (the start
+# would fail now, the row is not ready, or the human ruled it out). No other class exists: a gate that only counts work is deleted
+# (tests/lint-policy-defaults.py).
+# id	subject	class	meaning
+judge	row	fact	the judge skipped the row by a policy rule; judge_call links its verdict in verdicts.jsonl
+waits	row	order	the row waits on a gate tag (#after/, #pr/, a check)
+human	row	fact	the row waits on the human: an open ask, rbw, or its line on the decision sheet
+shaping	row	fact	the row needs shaping first (#plan, size L or XL, no brief)
+parent	row	order	the row has open child rows
+project-off	row	fact	the row's project is off for dispatch (DISPATCH_OFF_PROJECTS, #dispatch/off)
+unlisted	row	fact	dispatch lists no candidate for the row: its project is unlisted, or its kind, tier or worker is off
+hold	item	fact	the dispatch stage is held (agent-hold dispatch)
+restore	item	order	a restore walk is reopening sessions
+room	item	cost	no account has room and no other source has room either
+usage	item	cost	account usage is unreadable
+machine	item	load	this machine's load or pace holds starts here, and no fleet worker takes the item
+units	item	cost	the item needs more run units than are free
+login	item	fact	the item needs a cluster login where it would be placed
+scope	item	fact	the item's PR changes .github/workflows and no host whose gh token holds the workflow scope takes it
+cluster	item	fact	cluster work waits while the cluster is red or unreadable
+files	item	order	another queue item holds a repo file the item's task names, or an earlier queued item naming it goes first (an item that names no path starts)
+live	item	fact	a run of the item's own is still live (a Claude conversation its sessions: lists, or its codex run), so a second start is refused
+checkout	item	fact	no checkout of the item's repo here, and no fleet worker with one takes it
+harness	item	fact	the item's harness is not logged in here, and no fleet worker that runs it takes it
+slot	item	fact	every worktree slot of the item's repo is taken here (wt new exited 75 this pass), and no fleet worker with a free one takes it
+oom	item	fact	an earlier run of the item was OOM-killed on this machine (its oom:), and no other fleet worker takes it
+pace	item	cost	the fleet is at its pace target
+no-route	item	cost	no source with room may run the item
+hidden	item	fact	the item's project is a client's work project hidden on this machine
+state	item	cost	the live session count is unreadable (the fleet state document or the run types check), so the pace target cannot be read

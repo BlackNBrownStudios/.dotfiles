@@ -123,12 +123,7 @@ wt_prune_branches() {
   base=$(wt_base_ref "$main" "$def") || return 0
   while IFS=' ' read -r b wtpath; do
     [ -z "$wtpath" ] || continue
-    case "$b" in
-    agent-[0-9] | agent-[0-9][0-9] | worktree-agent-*) ;;
-    agent-[0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]*) ;;
-    agent-[0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]*) ;;
-    *) continue ;;
-    esac
+    [[ "$b" == worktree-agent-* || "$b" =~ ^agent-[0-9]+(-[0-9]{6}-[0-9]{6}.*)?$ ]] || continue
     if [ "$dry" -eq 1 ]; then
       printf 'would delete %s\n' "$b"
     elif git -C "$main" branch -d "$b" >/dev/null 2>&1; then

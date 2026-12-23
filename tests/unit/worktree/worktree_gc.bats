@@ -781,9 +781,9 @@ held_slot() {
   assert_output 'queue item here-too (running) names its session'
 }
 
-@test "with all 99 slots held, the ones only another host's items name are freed for new and gc (ar-9173)" {
-  # 2026-12-11: hp-victus and razer-laptop items held 54 of the 99 dotfiles slots on the
-  # workstation, so every start there failed with 'no free slot'. Here every slot has a tree
+@test "with 99 slots held, the ones only another host's items name are freed for new and gc (ar-9173)" {
+  # 2026-12-11: hp-victus and razer-laptop items held 54 dotfiles slots on the
+  # workstation, and none was recycled. Here every slot has a tree
   # and an item naming its session, and two of those items run on another host.
   make_repo
   local n on
@@ -969,7 +969,10 @@ held_slot() {
   held_slot
   rm -rf "$SLOT"
   rm "$NOTES_FIXTURE/tmux.no-session"
+  printf 'repo-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions"
   run wt_next_slot repo "$MAIN"
+  assert_success
+  assert_output "2${PANEL_TAB}fresh"
   git -C "$MAIN" worktree list --porcelain | grep -q '^locked'
 }
 

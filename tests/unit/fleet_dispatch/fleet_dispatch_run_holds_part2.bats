@@ -18,7 +18,7 @@ load 'fleet_dispatch_run_holds'
   assert_not_called 'wt new'
   # The machine clear and the account under its pace, the red starts here, still not on the worker.
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
-  stub fleet-assess '[ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
+  stub fleet-assess 'exit 0'
   acct alt:ok:/home/u/.claude-personal
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
@@ -109,7 +109,7 @@ load 'fleet_dispatch_run_holds'
 # at load 1.3 with 3 free slots. fleet-assess reads only this machine, so it holds only a start here.
 @test "a fleet-assess HOLD here places a light item on an open worker; with no worker open it holds the pass" {
   game_ready
-  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
+  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; exit 0'
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
   # Negative control: the worker is under its memory floor, so nothing takes the item and the HOLD stands.
   WORKER_MEM='mem 67108864 8053063 - - - 0' worker '2.0 16 1 12'

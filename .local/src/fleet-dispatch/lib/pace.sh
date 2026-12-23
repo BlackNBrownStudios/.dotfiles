@@ -267,8 +267,8 @@ live_where() {
 
 # short_floor_open -- SHORT_PASS says the start is a short item (`store short-item`; start_item sets it per item,
 # short_floor_start for its pass): an account refused for its weekly pace alone takes it, as on the run
-# floor (acct_room). The reserve, the 5h window, committed burn, load, fleet-assess, agent-hold and
-# the github budget still hold it (ar-4890: unity at 1 of its min_live 6 while the pace held every start).
+# floor (acct_room). The reserve, the 5h window, committed burn, load, fleet-assess and
+# agent-hold still hold it (ar-4890: unity at 1 of its min_live 6 while the pace held every start).
 short_floor_open() { [ "${SHORT_PASS:-0}" = 1 ]; }
 
 # human_urgent <item json lines> -> the human's own work among them, which their standing rule keeps
@@ -342,7 +342,7 @@ sync_sprint_tags() {
 
 # human_floor_open -- HUMAN_PASS says the start is the human's urgent item or fresh ask (human_floor_start): an account
 # refused for its weekly pace alone takes it, as on a floor (acct_room). The reserve, the 5h window,
-# committed burn, load, fleet-assess, agent-hold and the github budget still hold it.
+# committed burn, load, fleet-assess and agent-hold still hold it.
 human_floor_open() { [ "${HUMAN_PASS:-0}" = 1 ]; }
 
 # human_floor_start <item json lines> <room> <why> -- start the human's urgent items and fresh asks among them past
@@ -370,7 +370,7 @@ acct_rows() { printf '%s\n' "${ACCT_ROWS:-${PICK_ACCT_ROWS:-$(claude-acct room -
 # round replays them, a failed read too (a route's refusal is its nonzero rc); with no round open, it runs now.
 # Its callers read in $(...), which can fill no variable of the round's, so the answer is kept in a file. Only a read no pick of the round changes goes through it:
 # nothing launches until the round's picks end (start_round_run). Why: a 13-start queue step spent about 45 s
-# reading the same github budget, started events, ladder rows and routes once a pick (ar-9334, ar-9444); the started
+# reading the same started events, ladder rows and routes once a pick (ar-9334, ar-9444); the started
 # events are the command's one record read now (record_read).
 shared_read() {
   local f
@@ -812,7 +812,7 @@ load_gateway_down() {
 # host it places on. The dispatcher's own load and an unreadable Claude usage shut it on 11-18 while
 # every trainee run went to razer-laptop at load 4 (ar-3507).
 gate() {
-  local load github rc out hold why=()
+  local load rc out hold why=()
   # The dispatch stage's hold (stage_held) names who set it and why ("by <who>: <reason>"), which the Stopped line shows.
   if hold=$(stage_held dispatch); then
     hold=$(sed -nE '1s/^held: [^ ]+ since [^ ]+ //p' <<<"$hold"); echo "held (agent-hold dispatch)${hold:+ $hold}"; return
@@ -836,11 +836,6 @@ gate() {
   fi
   # The cluster is no gate here: a red or unreadable cluster (`fleet-shepherd infra`) holds only cluster work (`store cluster-item`, in pick_item)
   # and starts that spend the gateway (load_gateway_down, in route and floor_gate).
-  github=$(shared_read github fleet-assess --github 2>/dev/null)
-  case "$github" in
-    '' | *unreadable*) why+=("github budget unreadable") ;;
-    *LOW*) why+=("$github") ;;
-  esac
   [ "${#why[@]}" -eq 0 ] && return
   out=$(printf '%s; ' "${why[@]}"); echo "${out%; }"
 }
