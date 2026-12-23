@@ -534,8 +534,8 @@ else
 fi
 
 # RULE 18: a fleet tool's Rust module imports no tool in a higher layer of .config/shape-grow/coupling.conf, runs no
-# tool built from the crate as a program and sources no bash lib, and no file of the crate runs sleep, date, uname,
-# hostname or a fixed jq filter, which std and the crate's own modules do. The first three hold past the `upward`,
+# tool built from the crate as a program and sources no bash lib, and no file of fleet or fleet-base runs sleep, date, uname,
+# hostname or a fixed jq filter, which std and the fleet and fleet-base modules do. The first three hold past the `upward`,
 # `spawn` and `sourced` debt lines there; the max on such a line is read at rule 5's base too, so a PR cannot raise
 # its own. Once each tool is its own
 # crate an upward import is a cycle Cargo cannot build, and a spawn or sourced lib is that coupling by another road

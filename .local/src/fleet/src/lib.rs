@@ -53,7 +53,7 @@ pub mod front {
     /// Whether this build has the `front` feature: hub-core's build asserts it off.
     pub const FRONT: bool = cfg!(feature = "front");
 
-    /// FNV-1a of this crate's sources at build time.
+    /// FNV-1a of this crate's and fleet-base's sources at build time.
     #[cfg(feature = "front")]
     pub const SRC_HASH: &str = env!("FLEET_SRC_HASH");
     /// FNV-1a of a tool's bash (entry, then every `*.sh` beside it and in `lib/`) that this crate

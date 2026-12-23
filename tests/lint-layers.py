@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """A fleet tool's Rust imports no tool in a higher layer, runs no fleet tool's binary and sources no bash lib, and
-the crate runs no program for what std and its own modules do: tests/lint.sh rule 18.
+fleet and fleet-base run no program for what std and their own modules do: tests/lint.sh rule 18.
 
 The layers are .config/shape-grow/coupling.conf's (stores < actors < observers), the same table shape-grow holds the
 bash call edges to. A tool's Rust is the module its `module <tool> <dir>...` line names under .local/src/fleet/src/
