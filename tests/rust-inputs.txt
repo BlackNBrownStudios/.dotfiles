@@ -84,6 +84,7 @@
 .local/src/project-map tests/fixtures/project-visibility.tsv
 .local/src/notes-cli   .config/priority/priorities.json
 .local/src/kblab       .local/bin/agentctl
+.local/src/kblab       .local/bin/settings
 .local/src/kblab       tests/fixtures/kblab-routes.tsv
 .local/src/kblab       tests/fixtures/kblab-verbs.tsv
 # The workspace's manifest and lock (ar-10965): every member builds from them.
