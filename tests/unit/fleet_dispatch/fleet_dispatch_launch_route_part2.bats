@@ -227,7 +227,7 @@ echo in > "$NOTES_FIXTURE/in.wt"
 wait'
   local kpid wt_pid child_pid srv_pid
   # Its own session, so a kick that never returns (the base, unbounded) dies whole: an orphaned child of it
-  # (the wake inotifywait) holds bats's output open and the run hangs until its job guard.
+  # (a launch) holds bats's output open and the run hangs until its job guard.
   INVOCATION_ID=kick1 DISPATCH_START_WT_S=1 setsid "$REPO_ROOT/.local/bin/fleet-dispatch" kick > "$SANDBOX/kick.out" 2>&1 &
   kpid=$!
   timeout 30 cat "$NOTES_FIXTURE/in.wt" >/dev/null || { kill -9 -- -"$kpid" 2>/dev/null || true; wait "$kpid" 2>/dev/null || true; fail "kick never reached wt new: $(cat "$SANDBOX/kick.out")"; }
