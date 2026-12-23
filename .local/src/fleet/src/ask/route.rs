@@ -501,6 +501,7 @@ pub fn standing_order_for(env: &Env, ask: &Ask, file: &Path) -> Option<(String, 
         || !ask.get("resume").is_empty()
         || ask.get("judge_level") == "critical"
         || ask.get("judge_human_only") == "true"
+        || super::consent::asks_for_one(ask)
         || matches!(ask.get("judge_rule"), "external" | "knowledge")
         || delay::has_check(ask)
     {

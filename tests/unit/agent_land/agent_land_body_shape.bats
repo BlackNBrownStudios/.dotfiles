@@ -32,6 +32,7 @@ shape: clean
 subtract: none, a test body
 checks: green
 fetch: current with origin/main
+protected: no protected file changed
 validate: repo work, no second agent needed
 merge: #42 MERGED at 01234567
 body: passes comms-lint --channel pr-body
@@ -83,6 +84,8 @@ git merge-base origin/main HEAD
 git diff --raw -z --no-abbrev --no-renames origin/main...HEAD
 git ls-tree --full-tree --name-only HEAD -- scripts/test/quarantine.py config/ci/quarantine.txt
 gh api repos/o/r/pulls/42/files --paginate --jq .[] | .filename, (.previous_filename // empty)
+git merge-base --all origin/main HEAD
+git diff --name-only -z --no-renames --no-relative --ignore-submodules=none origin/main...HEAD
 gh pr view 42 --json labels -q [.labels[].name] | join(" ")
 git rev-list --first-parent --merges origin/main..HEAD
 gh pr merge 42 --squash --match-head-commit 0123456789abcdef

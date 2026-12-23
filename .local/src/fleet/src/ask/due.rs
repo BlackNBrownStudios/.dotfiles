@@ -5,8 +5,8 @@
 
 use super::sys::{self, fm_drop, fm_set, Env, Opt};
 use super::{
-    answer, board, check, delay, err, floor, judge, learn, list, options, relay, route, session,
-    Say,
+    answer, board, check, consent, delay, err, floor, judge, learn, list, options, relay, route,
+    session, Say,
 };
 use crate::store::set;
 use crate::store::text::oneline;
@@ -1109,7 +1109,12 @@ pub fn recommend(env: &Env, words: &[String]) -> Out {
         eprintln!("agent-ask: no ask '{id}'");
         return (String::new(), 1);
     };
-    let options = env.ask(&f).get("options").to_string();
+    let ask = env.ask(&f);
+    if let Some(why) = consent::fixed(&ask) {
+        eprintln!("agent-ask recommend: {why}");
+        return (String::new(), 2);
+    }
+    let options = ask.get("options").to_string();
     if !format!("|{options}|").contains(&format!("|{opt}|")) {
         eprintln!("agent-ask recommend: '{opt}' is not one of '{options}'");
         return (String::new(), 2);
@@ -1147,6 +1152,10 @@ pub fn line(env: &Env, words: &[String]) -> Out {
         eprintln!("agent-ask: no ask '{id}'");
         return (String::new(), 1);
     };
+    if let Some(why) = consent::fixed(&env.ask(&f)) {
+        eprintln!("agent-ask line: {why}");
+        return (String::new(), 2);
+    }
     let rc = set::locked(&f, false, || {
         let a = env.ask(&f);
         if a.get("status") != "pending" {

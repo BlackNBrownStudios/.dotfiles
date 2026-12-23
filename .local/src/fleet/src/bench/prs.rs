@@ -137,9 +137,7 @@ fn owners(items: &[Value], forgejo: &[String]) -> Result<HashMap<String, (u8, Va
         // the human merges it: stamped pr_owner human, or a legal-pr or auth-pr item whatever its pr_owner, as
         // fleet-dispatch's human_merges_pr (adopt.sh) reads it, so no watch asks an agent to land it
         if str_or_empty(i, "pr_owner") == "human"
-            || str_or_empty(i, "tags")
-                .split_whitespace()
-                .any(|t| t == "legal-pr" || t == "auth-pr")
+            || crate::row_tags::human_approves(str_or_empty(i, "tags"))
         {
             who.put("human_merges", Value::Bool(true));
         }

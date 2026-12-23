@@ -80,7 +80,7 @@ pub fn human_words(c: &Caller, quote: &str, since: &str) -> Result<Vec<Hit>, Str
 /// Why an attended session may record the human's answer to `id` (Ok: the note's lead, empty
 /// unless the session read which option their words mean), or what is missing. The quote passes
 /// `human_words` since the ask was posted, so a go typed before the ask was shown counts; only an
-/// ask at the human floor also needs its id in that entry's words or in what they were shown. The
+/// ask at the human floor, or for one protected change (`consent::asks_for_one`), also needs its id in that entry's words or in what they were shown. The
 /// answer is one of the ask's options when it has any (on a decision sheet, one per line:
 /// `answer_picks`), and the words do not contradict it: neither the quote nor the human's whole
 /// entry names another option ("don't keep them, drop them" does not pick keep). Words that name no
@@ -112,11 +112,11 @@ fn relay_proof(env: &Env, c: &Caller, id: &str, quote: &str, said: &str) -> Resu
     if !opts.is_empty() && entries_pick(opts, notes, &picked, id, &hits)? {
         reading = false;
     }
-    // Only an ask at the human floor needs its id in what the human was shown or typed: an "okay,
+    // Only an ask that is the human's alone needs its id in what the human was shown or typed: an "okay,
     // do it" given before the session showed it is no yes to a decision the human reserved.
     let text = format!("{} {opts}", ask.get("question"));
     let floor = floor::human_floor(env, &text, Some(&f), Some(said));
-    if floor.is_some() {
+    if floor.is_some() || super::consent::asks_for_one(&ask) {
         let n = norm(id);
         if !hits
             .iter()
