@@ -146,6 +146,9 @@ fj() {
   assert_failure 2
   assert_line 'UNREACHABLE Claude: status.claude.com'
   assert_line 'UNREACHABLE Cloudflare: www.cloudflarestatus.com'
+  # Sentinel reads this line as UNKNOWN; without it an unread page paged as an incident (ar-11574)
+  assert_line 'unreadable: status of Claude, Cloudflare'
+  refute_line --partial 'page:'
 
   # the same rows in --json read unreachable, never ok, and keep the exit code
   run "$REPO_ROOT/.local/bin/provider-status" --json
@@ -157,6 +160,8 @@ fj() {
   run "$REPO_ROOT/.local/bin/provider-status"
   assert_failure 1
   assert_line 'GitHub: Git down (critical)'
+  # the line would hide the incident's trip
+  refute_line --partial 'unreadable:'
 }
 
 @test "an unknown argument is refused, never read as a verdict" {
@@ -280,7 +285,7 @@ fj() {
   refute_line --partial 'UNREACHABLE GitHub'
 }
 
-@test "the page line ranks a trip: urgent for a major outage, high for a partial one, normal for less or a dead page" {
+@test "the page line ranks a trip: urgent for a major outage, high for a partial one, normal for less, none for a dead page" {
   # a degradation (minor) or an incident with no impact pages normal, as before this level existed
   feed www.githubstatus.com "[$(inc 'Actions delayed' minor '{"name":"Actions"}'),$(inc 'Webhooks note' none '{"name":"Webhooks"}')]"
   run "$REPO_ROOT/.local/bin/provider-status"
@@ -302,7 +307,8 @@ fj() {
   rm "$SANDBOX/feeds/www.cloudflarestatus.com.json"
   run "$REPO_ROOT/.local/bin/provider-status"
   assert_failure 2
-  assert_line 'page: normal'
+  assert_line 'unreadable: status of Cloudflare'
+  refute_line --partial 'page:'
 
   # operational everywhere pages nothing, and --json never carries the line
   feed www.cloudflarestatus.com '[]'
@@ -398,7 +404,7 @@ fj() {
     run "$REPO_ROOT/.local/bin/provider-status"
     assert_failure 2
     assert_line 'UNREACHABLE Forgejo: forge.test'
-    assert_line 'page: normal'
+    assert_line 'unreadable: status of Forgejo'
     refute_line --partial 'Forgejo: forge.test health'
   done
   # a status string that is not the health+json fail, on a 4xx, is no outage either

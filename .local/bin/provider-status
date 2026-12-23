@@ -22,11 +22,13 @@
 # not be read.
 # Impact is always Statuspage's word (minor, major, critical: degraded, partial outage, major
 # outage); every other kind maps its feed onto it, so the hub and this page level read one scale.
-# Page level: on a nonzero exit the text form ends with one `page: <level>` line, which Sentinel
-# pages the trip at (~/.config/agentctl/SENTINEL.md, "A trip's level"): urgent when an incident is
-# critical (a major outage), high when one is major (a partial outage), normal for a minor one or
-# one with no impact (frequent degradations, as before), or when a feed or the roster could not
-# be read.
+# Page level: on exit 1 the text form ends with one `page: <level>` line, which Sentinel pages the
+# trip at (~/.config/agentctl/SENTINEL.md, "A trip's level"): urgent when an incident is critical (a
+# major outage), high when one is major (a partial outage), normal for a minor one or one with no
+# impact (frequent degradations, as before).
+# On exit 2 it ends with one `unreadable: <names>` line instead, which Sentinel reads as UNKNOWN: the
+# watch keeps its state, and reads ERROR once that lasts. A page that did not answer once paged as
+# an open incident (SambaNova, 2026-12-23, ar-11574). Never beside an incident: it would hide the trip.
 # Env: PROVIDER_STATUS_ROSTER, the roster file (default under $XDG_CONFIG_HOME).
 set -uo pipefail
 
@@ -193,9 +195,10 @@ if [ "$json" = 1 ]; then
 else
   jq -r 'if .state == "unreachable" then "UNREACHABLE \(.name): \(.page | ltrimstr("https://"))"
     else .incidents[] as $i | "\(.name): \($i.name) (\($i.impact))" end' "$tmp/rows"
-  [ "$rc" = 0 ] || jq -rs 'map(if .state == "unreachable" then 1
-      elif .state != "incident" then 0
-      else [.incidents[].impact | {critical: 3, major: 2}[.] // 1] | max end)
-    | max | "page: \(["", "normal", "high", "urgent"][.])"' "$tmp/rows"
+  case "$rc" in
+    1) jq -rs '[.[].incidents[].impact | {critical: 3, major: 2}[.] // 1] | max
+         | "page: \(["", "normal", "high", "urgent"][.])"' "$tmp/rows" ;;
+    2) jq -rs '"unreadable: status of \(map(select(.state == "unreachable").name) | join(", "))"' "$tmp/rows" ;;
+  esac
 fi
 exit "$rc"
