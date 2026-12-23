@@ -275,11 +275,12 @@ fixture_page() {
   assert_success
 }
 
-# fixture_named <run id> <name:status:conclusion:id>...: that run's jobs by name, on the pool
+# fixture_named <run id> <name:status:conclusion:id>...: that run's jobs by name, each on the runner
+# tests.yml gives it: queue-bin (fleet front binaries) hosted, the rest on the pool
 fixture_named() {
   local r=$1
   shift
-  jq -cn '{jobs: [$ARGS.positional[] | split(":") | {name: .[0], status: .[1], conclusion: (.[2] | if . == "" then null else . end), id: (.[3] | tonumber), labels: ["self-hosted"]}]}' --args "$@" >"$API/actions_runs_${r}_jobs_filter_latest_per_page_100"
+  jq -cn '{jobs: [$ARGS.positional[] | split(":") | {name: .[0], status: .[1], conclusion: (.[2] | if . == "" then null else . end), id: (.[3] | tonumber), labels: [if .[0] == "fleet front binaries" then "ubuntu-24.04" else "self-hosted" end]}]}' --args "$@" >"$API/actions_runs_${r}_jobs_filter_latest_per_page_100"
 }
 
 # fixture_notice <job id> <hosted count>: that queue-bin job's "hosted shards" annotation
@@ -305,14 +306,15 @@ fixture_notice() {
   # Run 5's list is cut at 100 jobs, so its fast jobs are past the page: its notice is not read.
   fixture_named 5 "fleet front binaries:completed:success:51"
   jq '.total_count = 101' "$API/actions_runs_5_jobs_filter_latest_per_page_100" >"$BATS_TEST_TMPDIR/j" && mv "$BATS_TEST_TMPDIR/j" "$API/actions_runs_5_jobs_filter_latest_per_page_100"
+  # Run 1's 33, run 2's two, run 3's five and its queue-bin, run 6's queue-bin.
   run --separate-stderr "$SUBJECT"
   assert_success
-  assert_hosted 40
+  assert_hosted 42
   # Negative control: before the notice (a workflow from before it), the run plans unseen.
   jq -cn '[]' >"$API/check-runs_11_annotations_per_page_100"
   run --separate-stderr "$SUBJECT"
   assert_success
-  assert_hosted 7
+  assert_hosted 9
   # A failed annotations read fails the count, as any call does.
   rm "$API/check-runs_11_annotations_per_page_100"
   run --separate-stderr "$SUBJECT"
@@ -352,7 +354,7 @@ fixture_notice() {
   assert_failure
 }
 
-@test "a run whose queue-bin job is not done planning holds no hosted slot and no place in the home line" {
+@test "a run whose queue-bin job is not done planning holds only that job's hosted slot and no place in the home line" {
   # A plan made minutes before the shards exist is not load: run 51228814002 (2026-12-23 02:32Z) read 186
   # busy of the cap 60 from other runs' plans and sent all 59 shards home while hosted emptied; run
   # 48911605901 (2026-12-12) read 222 the same way (ar-9179).
@@ -366,7 +368,7 @@ fixture_notice() {
     fixture_named 2 "shard weights:completed:success:21" ${s:+"fleet front binaries:$s"}
     run --separate-stderr "$SUBJECT"
     assert_success
-    assert_hosted 1
+    case $s in "" | completed:*) assert_hosted 1 ;; *) assert_hosted 2 ;; esac
     [[ $output == *" 0" || $s == *::22 ]] || fail "$s: a home shard is planned: $output"
   done
   # Negative control: once queue-bin planned, both of its counts are read, while it ends and when it is done.
@@ -375,7 +377,7 @@ fixture_notice() {
     fixture_named 2 "shard weights:completed:success:21" "fleet front binaries:$s"
     run --separate-stderr "$SUBJECT"
     assert_success
-    assert_hosted 40
+    case $s in completed:*) assert_hosted 40 ;; *) assert_hosted 41 ;; esac
     [[ $output == *" 20" ]] || fail "$s: want 20 planned at home, got $output"
   done
 }
@@ -477,7 +479,7 @@ fixture_notices() {
   fixture_notice 21 37
   run --separate-stderr "$SUBJECT"
   assert_success
-  assert_hosted 38
+  assert_hosted 39
   [ "$(grep -c '^actions_workflows_tests.yml_runs' "$BATS_TEST_TMPDIR/calls")" = 1 ]
   [ "$(grep -c '^actions_workflows_tests.yml_runs_per_page_100$' "$BATS_TEST_TMPDIR/calls")" = 1 ]
   [ ! -e "$API/actions_runs_900_jobs_filter_latest_per_page_100" ]

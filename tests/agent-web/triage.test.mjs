@@ -265,5 +265,10 @@ test("Dropped offers Restore with the exact stamped line and profile", async () 
   const result = JSON.parse(run(`JSON.stringify(TRI_ACTS.restore(triDropped.data.rows[0]))`));
   assert.deepEqual(result.slice(0, 2), ["inbox-restore", { target: gone.raw, project: "game", owner: "agent", profile: "work" }]);
   assert.match(result[2], /Restore "jump"/);
+  // A captures line has no owner either, and goes back to the captures, not the outbox.
+  const capture = { ...gone, from: "captures", profile: "", owner: null };
+  const back = JSON.parse(run(`JSON.stringify(TRI_ACTS.restore(${JSON.stringify(capture)}))`));
+  assert.deepEqual(back.slice(0, 2), ["captures-restore", { target: gone.raw }]);
+  assert.match(back[2], /to the captures\?/);
   run('triSelect("waiting")');
 });

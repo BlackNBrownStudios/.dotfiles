@@ -423,6 +423,7 @@ load 'common'
 @test "a partial landed, then handed off --await on the final PR, lands that PR with both merges in step (ar-9229)" {
   # NEGATIVE CONTROL: before ar-9229 the handoff added o/p#43 to pr: beside #42's merged: sha, so the lists
   # read two refs and one merge and the final landing died "out of step" in settle_prior (ar-9096's #5683).
+  # Before ar-11355 it added o/p#43 and dropped merged:, and a store merge with an older copy brought merged: back.
   run "$LAND" 42 --item ship --partial
   assert_success
   run agent-queue show ship --json
@@ -431,9 +432,10 @@ load 'common'
   MERGE_PROOF_BRANCH=main run agent-queue handoff ship --note "$HOME/handoff-note.md" --dir "$SANDBOX" --await o/p#43
   assert_success
   run agent-queue show ship --json
-  assert_equal "$(jq -r '[.state, .partial, .awaiting, .pr, (.merged // "")] | join("|")' <<<"$output")" 'review|yes|o/p#43|o/r#42 o/p#43|'
-  # The lander dispatch starts for the green PR: the final landing reads #42's merge from gh and records both.
-  echo '{"state":"MERGED","mergeCommit":{"oid":"fedcba9876543210fedcba9876543210fedcba98"}}' >"$NOTES_FIXTURE/prior.json"
+  assert_equal "$(jq -r '[.state, .partial, .awaiting, .pr, (.merged // ""), .open_pr] | join("|")' <<<"$output")" \
+    'review|yes|o/p#43|o/r#42|fedcba9876543210fedcba9876543210fedcba98|o/p#43'
+  # The lander dispatch starts for the green PR: the final landing adds #43 beside #42's recorded merge, which it
+  # reads from no forge (gh answers OPEN for an earlier PR here, and settle_prior would refuse that).
   echo OPEN >"$NOTES_FIXTURE/state"
   echo https://github.com/o/p/pull/43 >"$NOTES_FIXTURE/url"
   echo git@github.com:o/p.git >"$NOTES_FIXTURE/origin.url"

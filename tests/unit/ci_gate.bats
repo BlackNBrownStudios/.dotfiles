@@ -126,7 +126,7 @@ rust_job() { sed -n '/^  rust:$/,/^  [a-z][a-z-]*:$/p' "$1"; }
   [[ "$output" == *CLIPPY* ]]
 }
 
-@test "every tests.yml job runs where the one &pool or &job-pod anchor says" {
+@test "every tests.yml job but the hosted queue-bin runs where the one &pool or &job-pod anchor says" {
   run runs_on "$WF"
   assert_success
   [[ "$output" == *"&pool "* ]] || fail "no job defines the &pool anchor: $output"
@@ -266,12 +266,14 @@ fa_paths() { awk -v t="  $2:" '$0 == t {p=1; next} /^  [a-z_]+:/ {p=0} p && /^  
 # image_faults <wf>: "<job>: <fault>" for a job that takes or loads the test image wrongly. Every job
 # on the job-pod anchor, and every job with a test-image step but the image job that seeds the
 # registry, takes an image job output as its job container (the *job-image anchor, or an image line
-# naming needs.image.outputs.*), needs the image job, and loads the image only when that output is ''
+# naming needs.image.outputs.*), needs the image job, and loads the image only when that output is ''.
+# A job GitHub-hosted by name is no pod of ours and cannot reach the registry, so it loads the image itself.
 image_faults() {
   awk -v q="'" '
-    function done() { if (job != "image" && (jp || loads)) { if (outs == "") print job ": no job container from the image job"; if (!waits) print job ": does not need the image job" } }
-    /^  [A-Za-z0-9_-]+:$/ { done(); job = $1; sub(/:$/, "", job); jp = 0; loads = 0; outs = ""; waits = 0; next }
+    function done() { if (job != "image" && (jp || loads)) { if (outs == "" && !hosted) print job ": no job container from the image job"; if (!waits) print job ": does not need the image job" } }
+    /^  [A-Za-z0-9_-]+:$/ { done(); job = $1; sub(/:$/, "", job); jp = 0; hosted = 0; loads = 0; outs = ""; waits = 0; next }
     /^    runs-on: [&*]job-pod( |$)/ { jp = 1 }
+    /^    runs-on: ubuntu-[0-9.]+$/ { hosted = 1 }
     /^    container: [&*]job-image$/ { outs = "job-image " }
     /^      image: \$\{\{ .*needs\.image\.outputs\./ { s = $0; while (match(s, /needs\.image\.outputs\.[a-z0-9-]+/)) { outs = outs substr(s, RSTART + 20, RLENGTH - 20) " "; s = substr(s, RSTART + RLENGTH) } }
     /^    needs:.*(\[|[ ,])image([],]|$)/ { waits = 1 }
@@ -288,7 +290,7 @@ image_faults() {
 @test "no job loads the test image inside its own pod, and a job on the job pod runs in the image job's image (ar-11381)" {
   run runs_on "$WF"
   run awk '$2 ~ /^[&*]job-pod$/ { print $1 }' <<<"$output"
-  assert_output "$(printf '%s\n' fast fast-again ui queue-bin queue-bin-base notes-bin notes lint fail-before)"
+  assert_output "$(printf '%s\n' fast fast-again ui queue-bin-base notes-bin notes lint fail-before)"
   run image_faults "$WF"
   assert_success
   assert_output ''
@@ -315,6 +317,10 @@ image_faults() {
   sed '/^  rust:$/,/^  [a-z]/{/^      image: /d}' "$WF" >"$BATS_TEST_TMPDIR/dind.yml"
   run image_faults "$BATS_TEST_TMPDIR/dind.yml"
   assert_output 'rust: no job container from the image job'
+  # queue-bin loads the image itself only because it is GitHub-hosted: moved to a pod, it is named.
+  sed '/^  queue-bin:$/,/^  [a-z]/ s/^    runs-on: .*/    runs-on: *pool/' "$WF" >"$BATS_TEST_TMPDIR/podbin.yml"
+  run image_faults "$BATS_TEST_TMPDIR/podbin.yml"
+  assert_output 'queue-bin: no job container from the image job'
 }
 
 # shard_step <wf>: the Fast tier shard step's run script
@@ -439,7 +445,7 @@ kinds() {
 
 @test "every test-image and cargo-cache step passes the registry address and secret, and the action hardcodes no address" {
   uses=$(grep -cE "uses: \./\.github/actions/(test-image|cargo-cache|notes-bin)\$" "$WF")
-  [ "$(grep -c "uses: \./\.github/actions/cargo-cache\$" "$WF")" -eq 6 ] || fail "want the rust restore and save, queue-bin's fleet-bin restore and save, queue-bin-base's fleet-bin restore, and the pick jobs' (one step, anchored)"
+  [ "$(grep -c "uses: \./\.github/actions/cargo-cache\$" "$WF")" -eq 6 ] || fail "want the rust restore and save, queue-bin-save's fleet-bin restore and save, queue-bin-base's fleet-bin restore, and the pick jobs' (one step, anchored)"
   [ "$uses" -ge 12 ] || fail "want every job loading the image or the cargo cache counted, got $uses"
   run grep -c '^          registry: \${{ vars\.CI_REGISTRY }}$' "$WF"
   assert_output "$uses"
@@ -1038,9 +1044,9 @@ cancels_by() {
 }
 
 # queue_safe <file>...: tests.yml never cancels a merge queue run, and every cache save there and
-# in the bats-vendor action that skips a pull request skips a merge queue run too, but queue-bin's
-# fleet-bin save (FLEET_BIN_SAVE): the registry keys it by tree content, so other runs read it (ar-9054).
-FLEET_BIN_SAVE="        if: steps.bin.outputs.cache-hit != 'true' && github.event_name != 'pull_request'"
+# in the bats-vendor action that skips a pull request skips a merge queue run too, but the job
+# queue-bin-save (FLEET_BIN_SAVE, its if:): the registry keys the fleet fronts by tree content, so other runs read them (ar-9054).
+FLEET_BIN_SAVE="    if: \${{ !cancelled() && needs.queue-bin.result == 'success' && github.event_name != 'pull_request' }}"
 queue_safe() {
   grep -qF "cancel-in-progress: \${{ github.ref != 'refs/heads/main' && github.event_name != 'merge_group' }}" "$1" || return 1
   ! grep -h "github.event_name != 'pull_request'" "$@" | grep -E '^ +(- )?if:' | grep -vF "github.event_name != 'merge_group'" | grep -vxF "$FLEET_BIN_SAVE"
@@ -1245,11 +1251,12 @@ print(s["name"], s.get("continue-on-error"), s.get("if"), s.get("timeout-minutes
   assert_output --partial 'types: [checks_requested]'
   run queue_safe "$wf" "$act"
   assert_success
-  # The one queue save it allows is queue-bin's fleet-bin save.
+  # The one queue save it allows is queue-bin-save's fleet-bin save.
   run python3 -I -c 'import sys, yaml
-steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["queue-bin"]["steps"]
-print([(s["name"], s["with"]["name"]) for s in steps if s.get("if") == sys.argv[2].split("if: ", 1)[1]])' "$wf" "$FLEET_BIN_SAVE"
-  assert_output "[('Save the front binaries', 'fleet-bin')]"
+jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
+print([(j, s["name"], s["with"]["name"]) for j, v in jobs.items() if v.get("if") == sys.argv[2].split("if: ", 1)[1]
+       for s in v["steps"] if s.get("with", {}).get("mode") == "save"])' "$wf" "$FLEET_BIN_SAVE"
+  assert_output "[('queue-bin-save', 'Save the front binaries', 'fleet-bin')]"
   run grep -cxF "$FLEET_BIN_SAVE" "$wf"
   assert_output 1
   # &pool sends every event but a fork's pull request to vars.LINUX_RUNNER_LIGHT; SHARD_FORK is set for a pull request alone, so a queue run's fast shards take the CI_HOSTED_CAP split.
@@ -1285,11 +1292,11 @@ own_triggers() { sed -n '/^on:$/,/^[a-z]/{s/^  \([a-z_]*\):.*/\1/p}' "$1"; }
   refute_line pull_request
 }
 
-@test "the hosted image seeder builds every image kind the fast matrix names, on main, never on a pull request" {
+@test "the hosted image seeder builds every image kind the fast matrix names and queue-bin's rust, on main, never on a pull request" {
   local seed="$BATS_TEST_DIRNAME/../../.github/workflows/hosted-image.yml" want got
-  # The kinds the fast matrix names are the ones its hosted shards restore; a seeder on another set saves keys no shard asks for.
+  # The kinds the fast matrix names are the ones its hosted shards restore, and rust is the hosted queue-bin's (ar-11145); a seeder on another set saves keys no job asks for.
   grep -vE '^#|^$' "$BATS_TEST_DIRNAME/../editors.txt" >"$BATS_TEST_TMPDIR/none"   # a pick of the editors files: an editors shard exists only for one
-  want=$(SHARD_SECONDS=100 "$BATS_TEST_DIRNAME/../shard.sh" --matrix "$BATS_TEST_TMPDIR/none" unit=1 integ=1 editors=1 2>/dev/null | jq -r 'map(.kind) | unique[]' | tr '\n' ' ')
+  want=$(SHARD_SECONDS=100 "$BATS_TEST_DIRNAME/../shard.sh" --matrix "$BATS_TEST_TMPDIR/none" unit=1 integ=1 editors=1 2>/dev/null | jq -r 'map(.kind) + ["rust"] | unique[]' | tr '\n' ' ')
   got=$(sed -nE 's/^ *kind: \[(.*)\]$/\1/p' "$seed" | tr -d ' ' | tr ',' '\n' | sort -u | tr '\n' ' ')
   [ -n "$want" ] && [ "$got" = "$want" ] || { echo "seeder kinds '$got', matrix kinds '$want'"; return 1; }
   grep -qx '      TEST_IMAGE_KIND: ${{ matrix.kind }}' "$seed" || { echo "seeder env is not the matrix kind"; return 1; }
@@ -1302,9 +1309,9 @@ own_triggers() { sed -n '/^on:$/,/^[a-z]/{s/^  \([a-z_]*\):.*/\1/p}' "$1"; }
   run grep -nE 'cancel-in-progress: true' "$seed"
   assert_failure
   # Negative control: a seeder that leaves the editors kind out is not the matrix's set.
-  sed 's/kind: \[lean, editors\]/kind: [lean]/' "$seed" >"$BATS_TEST_TMPDIR/lean-only.yml"
-  got=$(sed -nE 's/^ *kind: \[(.*)\]$/\1/p' "$BATS_TEST_TMPDIR/lean-only.yml" | tr -d ' ' | tr ',' '\n' | sort -u | tr '\n' ' ')
-  [ "$got" != "$want" ] || fail "a lean-only seeder passed"
+  sed 's/kind: \[lean, editors, rust\]/kind: [lean, rust]/' "$seed" >"$BATS_TEST_TMPDIR/no-editors.yml"
+  got=$(sed -nE 's/^ *kind: \[(.*)\]$/\1/p' "$BATS_TEST_TMPDIR/no-editors.yml" | tr -d ' ' | tr ',' '\n' | sort -u | tr '\n' ' ')
+  [ "$got" != "$want" ] || fail "a seeder without the editors kind passed"
 }
 
 # needs_editors <tests dir>: the fast-tier files that run bun or nvim: a skip-on-missing guard, a headless nvim or a bun run (this file names the pattern, so it is left out).
@@ -1333,7 +1340,7 @@ needs_editors() {
   assert_output 0
   run grep -cE '^ +credentials: &registry-login$' "$WF"
   assert_output 1
-  [ "$(grep -cE '^ +credentials: \*registry-login$' "$WF")" -ge 2 ] || fail "want the other job containers (queue-bin, notes, ui, rust, fail-before) on the anchor"
+  [ "$(grep -cE '^ +credentials: \*registry-login$' "$WF")" -ge 2 ] || fail "want the other job containers (queue-bin-base, notes, ui, rust, fail-before) on the anchor"
   # An empty password is "Unexpected value" at template time; the fallback keeps it non-empty.
   run grep -cE '^ +password: ' "$WF"
   assert_output 1
@@ -1363,8 +1370,8 @@ print(s["run"] if ok else "echo \"%s: the first step is %s, not the merge group 
   run python3 -I -c 'import sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
 print(" ".join(n for n, j in jobs.items() if any(s.get("name") == "The merge group is still in the queue" for s in j.get("steps", []))))' "$WF"
-  assert_output 'fast fast-again ui rust notes-bin notes lint'
-  for job in fast fast-again ui rust notes-bin notes lint; do
+  assert_output 'fast fast-again ui rust queue-bin-save notes-bin notes lint'
+  for job in fast fast-again ui rust queue-bin-save notes-bin notes lint; do
     run run_group_alive "$job" 2
     assert_failure 1
     assert_output --partial 'refs/heads/gh-readonly-queue/main/pr-42-abc123 is gone'
