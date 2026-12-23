@@ -979,7 +979,7 @@ validated_item() {
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .reason <<<"$output")" = 'PR #9 green, not merged' ]
   # a merge with a line of its own (a conflict resolved, an edit) is the author's code, so the fail no longer holds:
-  # agent-land's clean_merges files a new validate item for it (2026-12-15 #5896)
+  # agent-land's fail-holds files a new validate item for it (2026-12-15 #5896)
   git -C "$SANDBOX/wt" reset -q --hard HEAD~1; main_change again
   git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t merge -q --no-commit origin/main
   echo own > "$SANDBOX/wt/b.txt"; git -C "$SANDBOX/wt" add b.txt

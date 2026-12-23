@@ -13,6 +13,7 @@ use super::sys::{self, Env, Opt};
 use crate::store::text::oneline;
 use agent_core::asks::{files, Ask, Scope};
 use agent_core::send::BUSY_EXIT;
+use agent_core::sheet_rows::{answer_row_tag, ANSWER_ROW_LEAD};
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -99,9 +100,9 @@ fn file_board_row(ask: &Ask, text: &str, want: &str) -> Result<(), String> {
     }
     let board = board_of(ask);
     let row = format!(
-        "chore(ask): {} (ask {}) #size/s",
+        "{ANSWER_ROW_LEAD}{} {} #size/s",
         board_text(text),
-        ask.get("id")
+        answer_row_tag(ask.get("id"))
     );
     let mut w = vec!["notes", "ptask"];
     let profile = ask.get("profile");

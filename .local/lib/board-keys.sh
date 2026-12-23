@@ -37,12 +37,12 @@
 #                   so it reads the name from here; exported for jq's $ENV.
 #
 #   board_key_rows <board> [--sheet]   the board's open agent rows (with --sheet, its human sheet's open
-#                   rows, the same columns) on every version (path, line, text, raw,
+#                   rows, the same columns) on every version and in `## Waiting` (path, line, text, raw,
 #                   cause, origin; the version column cut, the text's leading #tags, as a writer's
 #                   `#from/<writer>`, cut, and the cause and origin read off the row's marker, both empty on a
-#                   row without both), so a keyed row aimed at a later release is still its key's row. Read
-#                   without --all it was missing, board_upsert's add of the key was refused as its twin,
-#                   and every triage pass read FAILED (2026-11-29, ar-5747). Fails as the read does;
+#                   row without both), so a keyed row aimed at a later release or held by a gate is still its
+#                   key's row. A row this read misses is refused as a twin when board_upsert adds its key,
+#                   and every triage pass reads FAILED (ar-5747, ar-11433). Fails as the read does;
 #                   ${BENCH_NOTES_CMD:-notes} is the notes command.
 #   key_cause <key> / cause_key <cause>   a key's row identity: the cause fleet-bench files its row
 #                   with (`notes ptask add --cause`), and back. The row is found by that marker, never by
@@ -87,9 +87,9 @@ key_watch() {
 }
 
 board_key_rows() {
-  local rows lane=(--owner agent list --all)
-  [ "${2:-}" != --sheet ] || lane=(list)
-  rows=$(${BENCH_NOTES_CMD:-notes} ptask "$1" "${lane[@]}") || return
+  local rows lane=(--owner agent)
+  [ "${2:-}" != --sheet ] || lane=()
+  rows=$(${BENCH_NOTES_CMD:-notes} ptask "$1" "${lane[@]}" list --all) || return
   # A writer's keyed row is filed as written, so its text opens with `#from/fleet-bench` (ar-8344):
   # the leading #tags are cut from the text column, so a reader of its title sees its words (ar-8618: 11 twins).
   cut -f1-4 <<<"$rows" | awk -F'\t' -v OFS='\t' -v tags="$BOARD_TAGS_ERE" '

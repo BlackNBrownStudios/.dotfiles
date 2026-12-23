@@ -111,14 +111,6 @@ stage_of() {
 # dispatch), and no stage is a question for the human, so it gets no session.
 dispatchable() { lab_stage_at_least "$1" dev; }
 
-# stage_scope <stage> -> rc 0 when the project dispatches, printing 1 for a stage below dev (a draft), which takes only its stage
-# rollup row and the rows under it (draft_scope, fleet/src/dispatch/board.rs) and nothing for the rest. The stage gate refuses a move up while that row's gaps
-# stand, so a draft that dispatched nothing could never reach dev (ar-7190). No stage is not on the ladder: still the human's.
-stage_scope() {
-  dispatchable "$1" && return 0
-  lab_stage_at_least "$1" "${LAB_STAGES%% *}" && echo 1
-}
-
 # off_project <project> -> why the project dispatches nothing whatever its stage, nothing when it may:
 # it is on DISPATCH_OFF_PROJECTS. The board walk and take_epic read it, as covered reads the same list (covered.rs).
 off_project() {
@@ -409,7 +401,7 @@ is_red() { [[ " $(jq -r '.tags // ""' <<<"$1") " == *" red "* ]]; }
 item_tier() { local t; t=$(dispatch_store item-tier --cleanup "$DISPATCH_CLEANUP_PROJECTS" <<<"$1") && [ -n "$t" ] || { warn "item-tier: store item-tier failed, so the item counts as tier 3"; echo 3; return 1; }; echo "$t"; }
 
 # rows <profile> <project> <lane> [all] -> "<key>\t<raw line>" for each OPEN row on the open version, or with
-# `all` on every release (notes' fifth column, the version, cut). The key is the row's id, which outlives an
+# `all` on every release and in `## Waiting` (notes' fifth column, the version, cut). The key is the row's id, which outlives an
 # edit to its text; a row with no id yet goes by its text until promote starts it, which stamps one.
 rows() {
   local flag=() all=()
@@ -421,20 +413,11 @@ rows() {
 
 # row_line <profile> <project> <lane> <key> -> that row's raw line, nothing when it is not on the
 # board. awk reads the board whole: stopping early, a large board dies of SIGPIPE and pipefail reads
-# the 141 as "not there". It reads every release, as fleet-triage's
-# board_key_rows does: a row is found by its key wherever it is aimed. Read on the open release alone,
+# the 141 as "not there". It reads every release and `## Waiting`, as fleet-triage's
+# board_key_rows does: a row is found by its key wherever it is, so a gated row's own gates answer a start by id (ar-10764). Read on the open release alone,
 # triage found a watch red's row aimed at v0.3.1 and promote refused it as "not on the board as given"
 # every pass, so store-sync-fresh sat 7h paged with no item (2026-12-01, ar-7282).
 row_line() { rows "$1" "$2" "$3" all | K="$4" awk -F'\t' '$1 == ENVIRON["K"] && !n++ { print substr($0, length($1) + 2) }'; }
-
-# start_line <profile> <project> <lane> <key> -> row_line, else the raw line of the open row with that id in the
-# sheet's `## Waiting`, which `ptask list` leaves out. A promote or start by id asks here, so the row's gates answer:
-# one still pending refuses by its name, and a clear one is not "not on the board" until the next pass moves the row
-# to Tasks (release-waiting; ar-10666 on 2026-12-20, ar-10764). `ptask start` moves it there itself.
-start_line() {
-  row_line "$@" | grep . || notes board --json --id "$4" 2>/dev/null |
-    feed_row "$2" "$4" "select(.section == \"waiting\" and .state == \"open\" and .owner == \"$3\") | .raw"
-}
 
 # harness_launcher <harness> -> the wrapper that runs it: its `launcher` in the map, else its own name.
 harness_launcher() { jq -er --arg h "$1" '.harnesses[$h].launcher // $h' "$HARNESSES" 2>/dev/null || echo "$1"; }

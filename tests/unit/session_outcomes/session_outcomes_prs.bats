@@ -251,6 +251,33 @@ EOF2
   assert_equal "$(field a .agent)" null
 }
 
+@test "a runner's name and price come from a rotated ledger too, and stay once written (ar-11084)" {
+  mkdir -p "$AGENTCTL_STATE_DIR"
+  export AGENTCTL_CALLS="$AGENTCTL_STATE_DIR/calls.jsonl"
+  : > "$AGENTCTL_CALLS"
+  printf '%s\n' '{"id":"c1","agent":"dream","session_id":"sess-d","cost_usd":0.25}' \
+    '{"id":"c2","agent":"dream","session_id":"sess-d","cost_usd":0.5}' | gzip > "$AGENTCTL_CALLS.1.gz"
+  # the usage store has no price for sess-d
+  jq -c 'if .session_id == "sess-d" then del(.cost_usd) else . end' "$SO_SESSIONS/proj/sessions.jsonl" > "$SANDBOX/s.jsonl"
+  mv "$SANDBOX/s.jsonl" "$SO_SESSIONS/proj/sessions.jsonl"
+  "$SUBJECT" run
+  assert_equal "$(field d .agent)" dream
+  assert_equal "$(field d .cost_usd)" 0.75
+  assert_equal "$(field d .cost_src)" harness
+  # the line rotates out of the ledger before the session is observed again
+  rm "$AGENTCTL_CALLS.1.gz"
+  "$SUBJECT" run --all
+  assert_equal "$(field d .agent)" dream
+  assert_equal "$(field d .cost_usd)" 0.75
+  # and the transcript, which alone said it was a headless session
+  rm "$(jq -r 'select(.session_id == "sess-d") | .transcript' "$SO_SESSIONS/proj/sessions.jsonl")"
+  "$SUBJECT" run --all
+  assert_equal "$(field d .transcript)" false
+  assert_equal "$(field d .runner)" true
+  assert_equal "$(field d .agent)" dream
+  assert_equal "$(field d .cost_usd)" 0.75
+}
+
 @test "second run is NOOP and writes nothing" {
   "$SUBJECT" run
   run "$SUBJECT" run

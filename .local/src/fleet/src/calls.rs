@@ -8,7 +8,8 @@
 use crate::json::{self, Value};
 use crate::var;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// `AGENTCTL_CALLS`, else `${XDG_STATE_HOME:-~/.local/state}/agentctl/calls.jsonl`.
 pub fn path() -> PathBuf {
@@ -274,9 +275,88 @@ pub fn session(name: &str, at: i64, ms: i64, usage: &Value) {
     }
 }
 
+/// The ledger at `ledger` and its rotations, sorted by name.
+pub fn files(ledger: &str) -> Vec<PathBuf> {
+    let p = Path::new(ledger);
+    let (Some(dir), Some(base)) = (p.parent(), p.file_name().and_then(|b| b.to_str())) else {
+        return Vec::new();
+    };
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    };
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|d| {
+            d.flatten()
+                .filter(|e| e.file_name().to_str().is_some_and(|n| rotation(n, base)))
+                .map(|e| e.path())
+                .collect()
+        })
+        .unwrap_or_default();
+    files.sort();
+    files
+}
+
+/// `base` itself or a rotation logrotate made of it (`.N`, `.N.gz`): a copy left beside it is not.
+fn rotation(name: &str, base: &str) -> bool {
+    let number = |r: &str| {
+        let n = r.strip_suffix(".gz").unwrap_or(r);
+        !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+    };
+    name.strip_prefix(base)
+        .is_some_and(|r| r.is_empty() || r.strip_prefix('.').is_some_and(number))
+}
+
+/// The text of the ledger at `ledger` and its rotations, and why it is not all of it when a file
+/// could not be read. A machine with no ledger has none.
+pub fn text(ledger: &str) -> (String, Option<String>) {
+    let files = files(ledger);
+    if files.is_empty() {
+        return (String::new(), None);
+    }
+    match crate::output(Command::new("zcat").args(["-f", "--"]).args(&files)) {
+        Ok(out) => {
+            let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            let text = String::from_utf8_lossy(&out.stdout).into_owned();
+            (text, (!out.status.success()).then_some(why))
+        }
+        Err(e) => (String::new(), Some(format!("zcat: {e}"))),
+    }
+}
+
+/// The model that served a call: what answered, else what was asked for.
+pub fn model(call: &Value) -> &Value {
+    call.or("gen_ai.response.model", call.at("gen_ai.request.model"))
+}
+
+/// Who made each call of the ledger, and for what: `agent`, `harness`, `at`, `session_id`,
+/// `cost_usd` and `model`. A torn line is skipped. With them, why they are not all of them.
+pub fn made(ledger: &str) -> (Vec<Value>, Option<String>) {
+    let (text, why) = text(ledger);
+    let made = text.lines().filter_map(json::parse).map(cut).collect();
+    (made, why)
+}
+
+fn cut(call: Value) -> Value {
+    let mut kv: Vec<(&str, Value)> = ["agent", "harness", "at", "session_id", "cost_usd"]
+        .map(|k| (k, call.at(k).clone()))
+        .to_vec();
+    kv.push(("model", model(&call).clone()));
+    Value::obj(kv)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rotation_is_numbered_and_a_copy_is_not_one() {
+        let base = "calls.jsonl";
+        let of = |n: &str| rotation(n, base);
+        assert!(of("calls.jsonl") && of("calls.jsonl.1") && of("calls.jsonl.12.gz"));
+        assert!(!of("calls.jsonl.bak") && !of("calls.jsonl~") && !of("calls.jsonl.gz"));
+    }
 
     #[test]
     fn a_reply_reads_as_each_harness_writes_it() {

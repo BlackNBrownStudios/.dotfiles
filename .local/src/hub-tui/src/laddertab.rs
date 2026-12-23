@@ -344,7 +344,7 @@ mod tests {
             }],
             gate_says: Shown::note("report only until 2026-11-19 (in 6 days)"),
             gate_level: Level::Warn,
-            filer_says: Shown::note("nightly, last 04:30 today: 2 filed"),
+            filer_says: Shown::note("last 04:30 today: 2 filed"),
             kinds_says: Shown::note("on fix feat; off legal"),
             failing: 2,
             ..Default::default()

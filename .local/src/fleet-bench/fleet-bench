@@ -220,7 +220,7 @@
 #                                share and window points per PR by model over BENCH_QUEUE_DAYS: queue
 #                                model= joined to outcomes, model-lane runs, pr-ci.jsonl and sources;
 #                                --by class splits each pairing by the task class on its outcome rows,
-#                                --by role by the system of the item's board row (fix(ci) is ci; _unscoped when none),
+#                                --by role by the system of the item's board row (fix(ci) is ci; _unscoped when none), and each runner's calls under its conf name,
 #                                --by lane by the model-lane lane its run logged under, or any of them together
 #   fleet-bench skills [--days N] [--json]
 #                                per skill, the queue items finished in the last N days (BENCH_QUEUE_DAYS)
@@ -655,7 +655,7 @@ def kind: sub("\\(.*"; "");
 # chain_drift, chain_inbox_drift and step_age_p90_<step>: pipeline_json's drift and inbox_drift and each step's age p90 in minutes, 0 for an empty step (its measure; pipeline --json keeps age_p90_min null there).
 # plans_unqueued: approved plans with open phases and no session, item, open row or filing record (crate::planlinks); one approved before PLAN_CUTOVER_EPOCH, which only a hand add files, counts too and is named under the chain table (bench/native/plan_links.rs).
 # plan_rows_loose: open agent rows an approved plan owns no phase for, an open #of/<its epic> row (only while the plan has an open phase) or one its items filed that no
-# phase takes (planlinks::loose); the lines under the chain table name each as project:row. Each reconcile_plans pass files a `takes` phase for
+# phase takes (planlinks::loose), of a plan with a `## Phases` section, the only kind a phase can be added to (ar-11056); the lines under the chain table name each as project:row. Each reconcile_plans pass files a `takes` phase for
 # every one of a plan no live session holds, approved since PLAN_CUTOVER_EPOCH (reconcile_loose): those of a plan its session still holds stay
 # here for that session, and an older plan is left out here, its rows plain board rows (ar-9112); ? when the board, the chain event log or the queue cannot be read.
 # requested_unstarted_h: hours the oldest #requested agent row has sat open and unstarted.

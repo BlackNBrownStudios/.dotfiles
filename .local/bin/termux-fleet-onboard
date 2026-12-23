@@ -2,11 +2,12 @@
 # Runs on a phone before the dotfiles clone exists, so it cannot source lib/dotfiles-repos.sh (allowlisted in tests/unit/dotfiles_repos_owner.bats).
 # termux-fleet-onboard - put an Android phone on the fleet, from Termux, in one run.
 #
-# Tier A (light touch, NO Headwind MDM). Chains four opt-in pieces:
+# Tier A (light touch, NO Headwind MDM). Chains five opt-in pieces:
 #   1. fleet-pulse heartbeat  -> the phone shows on your gatus fleet board (Termux:Boot + cron)
 #   2. sshd over the tailnet   -> `ssh -p 8022 <phone>` from any fleet machine (key-based)
 #   3. notes-on-phone          -> the notes CLI + sync + widget (delegates to notes-bootstrap)
 #   4. terminal profile        -> theme + row-saving layout (delegates to termux-style)
+#   5. fleet lease shortcuts   -> lease-status and lease-pin widgets (delegates to termux-lease)
 #
 # Prereqs on the phone (the irreducible manual bit):
 #   - Termux + Termux:Boot installed from the SAME source (F-Droid).
@@ -31,12 +32,14 @@ ok()  { printf '  \033[32mok\033[0m %s\n' "$*"; }
 
 # Read a prompt from the controlling terminal so prompts work even under `curl | bash`
 # (where plain stdin is the piped script, not the keyboard).
+# /dev/tty passes -r with no controlling terminal and then fails to open, so open it to know.
+has_tty() { { : < /dev/tty; } 2>/dev/null; }
 ask() {
-    if [ -r /dev/tty ]; then read -r "$1" < /dev/tty || true; else read -r "$1" || true; fi
+    if has_tty; then read -r "$1" < /dev/tty || true; else read -r "$1" || true; fi
 }
 ask_hidden() {
     printf '%s' "$2" >&2
-    if [ -r /dev/tty ]; then
+    if has_tty; then
         stty -echo 2>/dev/null < /dev/tty || true
         read -r "$1" < /dev/tty || true
         stty echo 2>/dev/null < /dev/tty || true
@@ -156,6 +159,23 @@ case "${STYLE_ANS:-N}" in
         fi
         ;;
     *) say "skipping terminal profile" ;;
+esac
+
+# --- optional: fleet lease shortcuts ---------------------------------------
+printf '\nAdd the fleet lease shortcuts (lease-status, lease-pin)? [y/N]: ' >&2
+ask LEASE_ANS
+case "${LEASE_ANS:-N}" in
+    [yY]*)
+        # termux-lease asks for the ssh hosts only when stdin is a terminal.
+        if [ ! -x "$HOME/.dotfiles/.local/bin/termux-lease" ]; then
+            say "needs the dotfiles clone: git clone --depth 1 https://github.com/BlackNBrownStudios/.dotfiles ~/.dotfiles && ~/.dotfiles/.local/bin/termux-lease install"
+        elif has_tty; then
+            "$HOME/.dotfiles/.local/bin/termux-lease" install < /dev/tty || say "no lease shortcuts yet - re-run ~/.dotfiles/.local/bin/termux-lease install"
+        else
+            "$HOME/.dotfiles/.local/bin/termux-lease" install || say "no lease shortcuts yet - re-run ~/.dotfiles/.local/bin/termux-lease install"
+        fi
+        ;;
+    *) say "skipping lease shortcuts" ;;
 esac
 
 printf '\n\033[32mDone.\033[0m This phone is on the fleet (%s). Termux:Boot keeps it wired across reboots.\n' "$GATUS"

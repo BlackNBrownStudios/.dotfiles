@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # What the fleet fronts build from (ar-8489, ar-9054): .github/actions/fleet-bin/fleet-bin.sh inputs is
-# the one list. queue-bin keys its registry copy on it, and picks reads it to decide whether a fix's
+# the one list. queue-bin-save keys the registry copy on it, and picks reads it to decide whether a fix's
 # fail-before job gets the merge base's own fronts (queue-bin-base) or this run's.
 
 bats_require_minimum_version 1.5.0
@@ -22,22 +22,22 @@ if "FRONT_INPUTS" in pick.get("env", {}):
     print("picks keeps its own FRONT_INPUTS list")
 if ".github/actions/fleet-bin/fleet-bin.sh inputs" not in pick["run"]:
     print("picks does not read fleet-bin.sh inputs")
-steps = jobs["queue-bin"]["steps"]
+steps = jobs["queue-bin-save"]["steps"]
 key = next((s for s in steps if s.get("id") == "key"), {}).get("run", "")
 for m in ("key", "fronts"):
     if f".github/actions/fleet-bin/fleet-bin.sh {m}" not in key:
-        print(f"queue-bin's key step does not run fleet-bin.sh {m}")
+        print(f"queue-bin-save's key step does not run fleet-bin.sh {m}")
 cache = [s for s in steps if s.get("uses") == "./.github/actions/cargo-cache" and s.get("with", {}).get("name") == "fleet-bin"]
 if [s.get("with", {}).get("mode", "restore") for s in cache] != ["restore", "save"]:
-    print("queue-bin does not restore then save fleet-bin through cargo-cache")
+    print("queue-bin-save does not restore then save fleet-bin through cargo-cache")
 for s in cache:
     w = s["with"]
     if w.get("key") != "${{ steps.key.outputs.key }}" or w.get("paths") != "${{ steps.key.outputs.paths }}":
-        print(f"queue-bin's {w.get('mode', 'restore')} is not keyed by the key step: {w}")
+        print(f"queue-bin-save's {w.get('mode', 'restore')} is not keyed by the key step: {w}")
 PY
 }
 
-@test "picks and queue-bin read what the fronts build from off fleet-bin.sh, no copy (ar-8489, ar-9054)" {
+@test "picks and queue-bin-save read what the fronts build from off fleet-bin.sh, no copy (ar-8489, ar-9054)" {
   run wiring "$WF"
   assert_success
   assert_output ''
@@ -47,7 +47,7 @@ PY
   assert_output --partial 'picks does not read fleet-bin.sh inputs'
   awk '/name: Save the front binaries/ { s = 1 } s && /key: \$\{\{ steps.key.outputs.key \}\}/ { sub(/steps.key.outputs.key/, "github.sha"); s = 0 } 1' "$WF" >"$BATS_TEST_TMPDIR/save.yml"
   run wiring "$BATS_TEST_TMPDIR/save.yml"
-  assert_output --partial "queue-bin's save is not keyed by the key step"
+  assert_output --partial "queue-bin-save's save is not keyed by the key step"
 }
 
 # outside_inputs <fleet-bin.sh> <rust-inputs>: each path tests/rust-inputs.txt lists for the fronts'
@@ -85,7 +85,7 @@ PY
 }
 
 # fronts_named <wf> <action> <fleet-bin.sh>: queue-bin's uploaded binaries (fleet-bin.sh fronts, by
-# its key step's output), queue-bin-base's uploaded and --version-checked ones (its match step reads
+# its fronts step's output), queue-bin-base's uploaded and --version-checked ones (its match step reads
 # fleet-bin.sh fronts and the upload takes what that step copied), the action's chmod list and
 # fleet-bin.sh fronts, each sorted on one line
 fronts_named() {
@@ -102,7 +102,8 @@ else:
 def up(job):
     s = next(s for s in jobs[job]["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact"))
     path = s["with"]["path"].strip()
-    if path == "${{ steps.key.outputs.paths }}":
+    step = next((s for s in jobs[job]["steps"] if s.get("id") == "fronts"), {}).get("run", "")
+    if path == "${{ steps.fronts.outputs.paths }}" and ".github/actions/fleet-bin/fleet-bin.sh fronts;" in step:
         return fronts
     if path == "${{ steps.match.outputs.paths }}":
         return checked

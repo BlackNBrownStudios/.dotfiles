@@ -112,8 +112,8 @@ check_probe signed-in 1 yes
 
 # Every local Rust tool the installer lists (local_rust_tools), read from it, not copied.
 rust_tools=$(bash -c '. "$1/.local/src/installation_scripts/base_functions.sh" && local_rust_tools' _ "$(cd "$(dirname "$0")/.." && pwd)" | cut -d: -f1 | tr '\n' ' ')
-on_node sh -c 'for t in claude tmux codex opencode pnpm uv kubectl '"$rust_tools"' wt fleet-dispatch agent-queue agent-land agent-usage claude-acct agent-ask day-log fleet-bench fleet-sessions fleet-forge fleet-shepherd agent-core agentctl-session-outcomes; do
+on_node sh -c 'for t in claude tmux codex opencode pnpm uv kubectl '"$rust_tools"' wt fleet-dispatch agent-queue agent-land agent-usage claude-acct agent-ask day-log fleet-bench fleet-sessions fleet-forge fleet-shepherd agent-core agentctl-session-outcomes release-state; do
   command -v "$t" >/dev/null || { echo "smoke: $t is not on PATH in the image" >&2; exit 1; }; done
   claude --version; tmux -V; pnpm --version; uv --version; kubectl version --client
-  agent-queue --version; agent-land --version; agent-usage --version; claude-acct --version; agent-ask --version; day-log --version; fleet-bench --version; fleet-dispatch --version; fleet-sessions --version; fleet-forge --version; fleet-shepherd --version; agent-core --version; agentctl-session-outcomes --version'
+  agent-queue --version; agent-land --version; agent-usage --version; claude-acct --version; agent-ask --version; day-log --version; fleet-bench --version; fleet-dispatch --version; fleet-sessions --version; fleet-forge --version; fleet-shepherd --version; agent-core --version; agentctl-session-outcomes --version; release-state --version'
 echo "smoke: ok"
