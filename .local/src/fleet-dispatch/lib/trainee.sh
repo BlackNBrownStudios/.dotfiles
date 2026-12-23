@@ -643,7 +643,7 @@ trainee_reason_key() {
 # trainee_rows -> the board rows the trainee floor weighs, in RANK_JQ order: every open agent-lane row a
 # worker takes and the tier-3 rows (walk_store t3,open), judged or not, since trainee_row_why is the trainee's rule and the promoted item still meets
 # item_tier and trainee_public_why. The judged rows alone (day_picks) were about 9 a day of 653 open
-# #pts/1-3 rows (2026-11-19). A verdict still holds a row as picks and t3_ready read it: `failed` (its
+# #pts/1-3 rows (2026-11-19). A verdict still holds a row as picks read it: `failed` (its
 # session died), a `skip` the policy still defines for the row's current text on an ungated row, and on a
 # gated row only a compliance_held skip (ar-10537).
 # A triage_queued red is triage_promote's, as in picks.
@@ -657,7 +657,7 @@ trainee_rows() {
   # One walk, a project's tier-3 rows first: unique_by keeps a row's first copy, and a tier-3 row's copy carries its worker.
   walk_store t3,open '' | jq -c 'if has("row_tier") then . + {worker: "tier3", t3rank: [.rank, .prio, (0 - .order)]} else . end' >"$d/rows" ||
     { echo "fleet-dispatch: trainee_rows: the board walk failed" >&2; rm -rf "$d"; return 1; }
-  # a tier-3 row carries no why yet: the store ranks it, as it does t3_picks' rows
+  # a tier-3 row carries no why yet: the store ranks it, as picks.rs does day_ranked's
   dispatch_store rank-fields --today "${DISPATCH_TODAY:-$(date +%F)}" --missing 1 <"$d/rows" >"$d/ranked" || { echo "fleet-dispatch: trainee_rows: rank-fields failed" >&2; rm -rf "$d"; return 1; }
   # bounded: one line per dispatch policy rule; project area names, one per project
   jq -sc --slurpfile triage_queued <(triage_queued_json "$(cat "$d/rows")") --argjson prules "$(policy_rules)" --argjson games "$(dispatch_store game-areas <"$d/rows")" \
