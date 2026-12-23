@@ -103,14 +103,6 @@ stage_of() {
 # dispatch), and no stage is a question for the human, so it gets no session.
 dispatchable() { lab_stage_at_least "$1" dev; }
 
-# stage_scope <stage> -> rc 0 when the project dispatches, printing 1 for a stage below dev (a draft), which takes only its stage
-# rollup row and the rows under it (draft_scope, fleet/src/dispatch/board.rs) and nothing for the rest. The stage gate refuses a move up while that row's gaps
-# stand, so a draft that dispatched nothing could never reach dev (ar-7190). No stage is not on the ladder: still the human's.
-stage_scope() {
-  dispatchable "$1" && return 0
-  lab_stage_at_least "$1" "${LAB_STAGES%% *}" && echo 1
-}
-
 # off_project <project> -> why the project dispatches nothing whatever its stage, nothing when it may:
 # it is on DISPATCH_OFF_PROJECTS. The board walk and take_epic read it, as covered reads the same list (covered.rs).
 off_project() {
