@@ -214,7 +214,7 @@ sheet_row() {
 # the human drops a row (notes ptask drop). SHEET_Q opens its question, which is how a reader tells a sheet from any
 # other ask. A row on it is gated #ask/<sheet>/line, a gate no answer clears (line is no option), so every answer is
 # settled line by line (settle_sheet_line), never by ask_pending's one answer for every row. A project dispatch does
-# not list (unlisted_projects), or is off (DISPATCH_OFF_PROJECTS)
+# not list (covered.rs unlisted_projects), or is off (DISPATCH_OFF_PROJECTS)
 # is one line for all those rows, each gated #ask/<sheet>/project (project_join): start the project, or its rows go to
 # its Inbox, recommending leave, or inbox when no row has a brief (plan mighty-dawn P14, show-me-all-347 P6).
 # agent-ask reads SHEET_Q too, to tell an answer to a sheet (fleet src/ask/due.rs; agent_ask_standing_batch.bats fails when the two drift).
@@ -238,7 +238,7 @@ sheet_join() {
 }
 
 # project_join <profile> <project> <why> <board json> <recommendation> <row id>... -- the rows a project line decides
-# (ROW_STATE_JQ on_line), one line on its board's open decision sheet (sheet_put, gate #ask/<sheet>/project): start the
+# (rowstate_contract.rs on_line), one line on its board's open decision sheet (sheet_put, gate #ask/<sheet>/project): start the
 # project or send its rows to its Inbox. <recommendation> is leave or inbox, which recs takes (sheet_pick).
 project_join() {
   local prof=$1 p=$2 why=$3 board=$4 rec=$5 ids
@@ -361,7 +361,7 @@ exits_pass() {
   return "$rc"
 }
 
-# route_rows <row-state json file> [--dry-run] -- take the move ROW_STATE_JQ gave each unowned row of the record, and
+# route_rows <row-state json file> [--dry-run] -- take the move row-state (rowstate_contract.rs) gave each unowned row of the record, and
 # each live one's link
 # (QUEUE.md, Board contract), so its owner is live on the next record: `shape` promotes the row as a shaping item
 # (promote, its slug the row id, tagged `shaping`: the row stays on the board, started, and the item's session splits it into rows S or
@@ -375,7 +375,7 @@ exits_pass() {
 # unmerged, which no merge can clear and no copy carries (ar-8776),
 # `link` links an open item's story row to that item (agent-queue link, ar-7563), `settle` runs reap's settle on the
 # started rows no live item names, once a run (route_settle, ar-8999), and `project` puts every row a
-# project line decides (ROW_STATE_JQ on_line) on one line of its board's sheet (project_join, plan mighty-dawn P14). It posts no
+# project line decides (rowstate_contract.rs on_line) on one line of its board's sheet (project_join, plan mighty-dawn P14). It posts no
 # ask of its own per row: a start-or-drop ask per row held every start of a pass and let the judge of asks drop rows (2026-12-06). A row the board no longer has open on the agent lane is left. A run
 # moves every row that has a move; a link has its own `linked N` line, and the `project` rows of a
 # project gather in proj_ids and go on one line once the loop has them all (project_lines). --dry-run prints `<move> TAB <project> TAB <id> TAB <why>` per row and
@@ -468,7 +468,7 @@ outbox_copy() {
         and any((.raw // "") | ascii_downcase | splits("\\s+"); . == $f)) | .id] | unique | join(" ")' <<<"$board")
 }
 
-# route_settle " <project>:<id> ..." -- route's settle move: the started rows no live item names (ROW_STATE_JQ) go by
+# route_settle " <project>:<id> ..." -- route's settle move: the started rows no live item names (rowstate_contract.rs) go by
 # reap's own rules once now, not at the next pass's reap: reap_done_rows un-starts or drops the row of an item that
 # ended failed or cancelled, and unstart_orphans closes one whose item landed (land_orphan) or, past
 # DISPATCH_REAP_GRACE, closed ok with no PR (orphan_settle), leaving the rest to the orphan timer. Such an item ended

@@ -113,11 +113,19 @@ fn line_set(lines: impl Iterator<Item = String>) -> HashSet<String> {
     lines.filter(|l| !l.is_empty()).collect()
 }
 
-/// The gates of the pass (load_gates): the scope holds in force and, by gate tag (`tag@row id` for a
-/// grant), its state and gate_wait's clause.
+/// What a pass read of one gate: its state, why it is not clear, and gate_wait's clause.
+struct Gate {
+    state: String,
+    why: String,
+    clause: String,
+}
+
+/// The gates of the pass (load_gates): the scope holds in force and each gate by its tag (`tag@row id`
+/// for a grant).
+#[derive(Default)]
 pub(super) struct Gates {
     scopes: String,
-    by_tag: HashMap<String, (String, String)>,
+    by_tag: HashMap<String, Gate>,
 }
 
 impl Gates {
@@ -129,7 +137,12 @@ impl Gates {
             .filter_map(|l| {
                 let f: Vec<&str> = l.splitn(5, '\x1f').collect();
                 let at = |i: usize| f.get(i).copied().unwrap_or("").to_string();
-                (!at(0).is_empty()).then(|| (at(0), (at(1), at(4))))
+                let gate = Gate {
+                    state: at(1),
+                    why: at(2),
+                    clause: at(4),
+                };
+                (!at(0).is_empty()).then(|| (at(0), gate))
             })
             .collect();
         Gates {
@@ -143,18 +156,32 @@ impl Gates {
         self.by_tag.contains_key(tag)
     }
 
-    /// gate_wait: why the row may not start yet, a clause a gate that is not clear; a line for the
-    /// row's own id (a grant) is read before the tag's.
+    /// The gate `tag` is for row `id`: a line for the row's own id (a grant) is read before the tag's.
+    fn gate(&self, tag: &str, id: &str) -> Option<&Gate> {
+        let own = (!id.is_empty())
+            .then(|| self.by_tag.get(&format!("{tag}@{id}")))
+            .flatten();
+        own.or_else(|| self.by_tag.get(tag))
+    }
+
+    /// The state of the gate `tag` is for row `id`, and why it is not clear.
+    pub(super) fn of(&self, tag: &str, id: &str) -> Option<(&str, &str)> {
+        self.gate(tag, id)
+            .map(|g| (g.state.as_str(), g.why.as_str()))
+    }
+
+    /// Whether an #rbw/ gate is pending.
+    pub(super) fn secret_waits(&self) -> bool {
+        let mut gates = self.by_tag.iter();
+        gates.any(|(t, g)| t.starts_with("rbw/") && g.state == "pending")
+    }
+
+    /// gate_wait: why the row may not start yet, a clause a gate that is not clear.
     pub(super) fn wait(&self, gates: &str, id: &str) -> String {
-        let clause = |g: &str| {
-            let own = (!id.is_empty())
-                .then(|| self.by_tag.get(&format!("{g}@{id}")))
-                .flatten();
-            match own.or_else(|| self.by_tag.get(g)) {
-                Some((state, _)) if state == "clear" => None,
-                Some((_, say)) if !say.is_empty() => Some(say.clone()),
-                _ => Some(format!("waits on {g}")),
-            }
+        let clause = |g: &str| match self.gate(g, id) {
+            Some(gate) if gate.state == "clear" => None,
+            Some(gate) if !gate.clause.is_empty() => Some(gate.clause.clone()),
+            _ => Some(format!("waits on {g}")),
         };
         gates
             .split_whitespace()
@@ -1178,6 +1205,11 @@ mod tests {
         assert_eq!(g.wait("hold/a at/x", "gm-2"), "waits for a");
         assert_eq!(g.wait("hold/a", "gm-1"), "");
         assert_eq!(g.wait("ask/q at/x", "gm-2"), "waits on ask/q");
+        assert_eq!(g.of("hold/a", "gm-2"), Some(("pending", "w")));
+        assert_eq!(g.of("hold/a", "gm-1"), Some(("clear", "")));
+        assert_eq!(g.of("ask/q", "gm-1"), None);
+        assert!(!g.secret_waits());
+        assert!(Gates::parse("\x1erbw/k\x1fpending\x1f\x1f\x1f").secret_waits());
     }
 
     #[test]

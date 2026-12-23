@@ -1,9 +1,50 @@
 //! Shared ownership and landed-epic rules for dispatch and bench.
 
 use crate::call::{emit, need, Call};
+use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::queue::owners::Item;
 use std::collections::BTreeMap;
+
+/// A row field as jq's `. // ""` reads it, joined by `sep` when it is an array.
+pub(crate) fn joined(v: &Value, sep: &str) -> String {
+    match v {
+        Value::Arr(a) => a.iter().map(Value::text).collect::<Vec<_>>().join(sep),
+        v if v.truthy() => v.text(),
+        _ => String::new(),
+    }
+}
+
+/// The open rows of a `notes board --json` feed.
+pub(crate) fn open_rows(board: &Value) -> impl Iterator<Item = &Value> {
+    board
+        .at("rows")
+        .items()
+        .iter()
+        .filter(|r| r.at("state").as_str() == Some("open"))
+}
+
+/// plan-phases.sh plan_gated_rows: each open board row with a gate tag (`gated_re`, BOARD_GATED_RE),
+/// shaped as a queue item (`{slug: <row id>, task: <its brief>}`). agent-queue add --plan files a
+/// phase whose wait is not met on its row, its brief naming the plan, so the row holds that phase as
+/// a queued item did (ar-3121).
+pub fn gated_rows(board: &Value, gated_re: &str) -> Vec<Value> {
+    let gated = Ere::new(gated_re);
+    open_rows(board)
+        .filter(|r| {
+            r.at("tags")
+                .items()
+                .iter()
+                .any(|t| t.as_str().is_some_and(|t| gated.is_match(t)))
+        })
+        .map(|r| {
+            Value::obj(vec![
+                ("slug", r.at("id").clone()),
+                ("task", Value::Str(joined(r.at("details"), "\n"))),
+            ])
+        })
+        .collect()
+}
 
 /// The words that open a whole-plan row's brief, before the plan's path.
 pub(crate) const LEAD: &str = "Run the open phases of the approved plan ";
@@ -167,24 +208,25 @@ fn items(path: &str) -> Result<Vec<Value>, String> {
     Ok(vals)
 }
 
-fn owned_line(row: &Value, own: &[Value], gated: &[Value]) -> String {
-    let item = row_owned(row, own);
-    let ids = if item {
-        Vec::new()
-    } else {
-        gated
-            .iter()
-            .filter(|g| row_owned(row, std::slice::from_ref(g)))
-            .map(|g| g.at("slug").text())
-            .collect()
-    };
-    format!(
-        "{}\t{}\t{}\t{}",
-        row.at("project").text(),
-        row.at("id").text(),
-        if item { "item" } else { "gated" },
-        ids.join(" ")
-    )
+/// What owns a started row: an item, else the gated phase rows of its plan, by id.
+#[derive(Debug, PartialEq)]
+pub enum Started {
+    Item,
+    Gated(Vec<String>),
+}
+
+/// The owner of a started row by the orphan pass's own rule (row_owned, ar-6517), so row-state never
+/// says settle of a row the orphan pass leaves alone (ar-9104); None when nothing owns it.
+pub fn started_owner(row: &Value, items: &[Value], gated: &[Value]) -> Option<Started> {
+    if row_owned(row, items) {
+        return Some(Started::Item);
+    }
+    let ids: Vec<String> = gated
+        .iter()
+        .filter(|g| row_owned(row, std::slice::from_ref(g)))
+        .map(|g| g.at("slug").text())
+        .collect();
+    (!ids.is_empty()).then_some(Started::Gated(ids))
 }
 
 /// row-owners --items FILE [--gated FILE] --form FORM; board feed on stdin.
@@ -196,7 +238,7 @@ fn owners_op(c: &Call) -> Result<i32, String> {
         .transpose()?
         .unwrap_or_default();
     let form = need(c, "--form")?;
-    if !["unowned", "orphan-ids", "owned-indices", "owned-started"].contains(&form) {
+    if !["unowned", "orphan-ids", "owned-indices"].contains(&form) {
         return Err(format!("row-owners: unknown form {form}"));
     }
     let board = stdin(c)?;
@@ -205,7 +247,6 @@ fn owners_op(c: &Call) -> Result<i32, String> {
     }
     let all: Vec<_> = own.iter().chain(&gated).cloned().collect();
     let mut result = Vec::new();
-    let mut lines = Vec::new();
     for (n, row) in board.at("rows").items().iter().enumerate() {
         let doing = row.at("state").as_str() == Some("doing");
         let agent = row.at("owner").as_str() == Some("agent");
@@ -218,25 +259,16 @@ fn owners_op(c: &Call) -> Result<i32, String> {
                 row.at("id").text()
             ))),
             "owned-indices" if doing && owned => result.push(Value::Num(n as f64)),
-            "owned-started" if doing && agent && row.at("id") != &Value::Null && owned => {
-                lines.push(owned_line(row, &own, &gated));
-            }
-            "unowned" | "orphan-ids" | "owned-indices" | "owned-started" => (),
+            "unowned" | "orphan-ids" | "owned-indices" => (),
             _ => return Err(format!("row-owners: unknown form {form}")),
         }
     }
-    if form == "owned-started" {
-        if !lines.is_empty() {
-            emit(lines.join("\n"));
-        }
+    let output = if form == "owned-indices" && own == [Value::Null] {
+        Value::Null
     } else {
-        let output = if form == "owned-indices" && own == [Value::Null] {
-            Value::Null
-        } else {
-            Value::Arr(result)
-        };
-        emit(output.to_json());
-    }
+        Value::Arr(result)
+    };
+    emit(output.to_json());
     Ok(0)
 }
 
@@ -332,14 +364,12 @@ mod tests {
             j(r#"{"slug":"gm-2","task":"Phase 1 of /p.md"}"#),
             j(r#"{"slug":"gm-3","task":"Phase 2 of /p.md"}"#),
         ];
-        assert_eq!(
-            owned_line(&row, &[], &gated),
-            "game\tgm-1\tgated\tgm-2 gm-3"
-        );
-        assert_eq!(
-            owned_line(&row, &[j(r#"{"row":"game:gm-1"}"#)], &gated),
-            "game\tgm-1\titem\t"
-        );
+        let owners = Started::Gated(vec!["gm-2".into(), "gm-3".into()]);
+        assert_eq!(started_owner(&row, &[], &gated), Some(owners));
+        let item = [j(r#"{"row":"game:gm-1"}"#)];
+        assert_eq!(started_owner(&row, &item, &gated), Some(Started::Item));
+        // NEGATIVE CONTROL: nothing names the row or its plan
+        assert_eq!(started_owner(&row, &[], &[]), None);
     }
 
     #[test]

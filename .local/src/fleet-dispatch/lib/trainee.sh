@@ -657,7 +657,7 @@ trainee_rows() {
   # One walk, a project's tier-3 rows first: unique_by keeps a row's first copy, and a tier-3 row's copy carries its worker.
   walk_store t3,open '' | jq -c 'if has("row_tier") then . + {worker: "tier3", t3rank: [.rank, .prio, (0 - .order)]} else . end' >"$d/rows" ||
     { echo "fleet-dispatch: trainee_rows: the board walk failed" >&2; rm -rf "$d"; return 1; }
-  # a tier-3 row carries no why yet: the store ranks it, as picks.rs does day_ranked's
+  # a tier-3 row carries no why yet: the store ranks it, as picks.rs day_ranked does
   dispatch_store rank-fields --today "${DISPATCH_TODAY:-$(date +%F)}" --missing 1 <"$d/rows" >"$d/ranked" || { echo "fleet-dispatch: trainee_rows: rank-fields failed" >&2; rm -rf "$d"; return 1; }
   # bounded: one line per dispatch policy rule; project area names, one per project
   jq -sc --slurpfile triage_queued <(triage_queued_json "$(cat "$d/rows")") --argjson prules "$(policy_rules)" --argjson games "$(dispatch_store game-areas <"$d/rows")" \

@@ -70,11 +70,6 @@ judge_once() {
   [ "$rc" = "$EX_BUDGET" ] || return "$rc"
 }
 
-# day_ranked <candidates> -> one JSON array: every row picks may take and the tier-3 rows (which merge behind the red-fix
-# gate), in rank order before day_picks' one-row-an-area cut, so the first of an area is the one day_picks starts.
-# row_state_facts reads it to name the row ahead of each other one (ar-10337).
-day_ranked() { picks_store day-ranked "$1"; }
-
 # day_picks -> the rows a session may take: every open row, judged ones included (a row judged on an earlier pass can
 # be picked now), one row an area.
 day_picks() { picks_store day-picks; }
