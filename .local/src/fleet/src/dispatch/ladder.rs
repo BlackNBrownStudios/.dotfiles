@@ -6,11 +6,9 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! canary-idle --stamp F --min N          exit 0 while stamp F says the last canary top-up queued nothing, this ISO week, under N minutes ago, else 1 (pass.sh)
-//! provider-hold --ends F SRC             why SRC takes no start under the provider-ends ledger F, exit 0, or nothing and exit 1 (trainee.sh, canary-return.sh)
-//! item-rollout --harnesses F --dir D < item   `<thread id> <rollout file>` of the newest thread the item's Codex run claimed whose rollout is under D, else nothing (core.sh, launch.sh)
 //! ladder-counts --harness H < items  how many of the items are trainee or direct runs on harness H (trainee.sh)
 
-use super::op::{self, int, item, text_out, Ops};
+use super::op::{self, int, text_out, Ops};
 use super::runnow::slurp;
 use super::sys::{self, TOOL};
 use crate::call::{emit, need, say, Call};
@@ -141,7 +139,7 @@ pub fn hold_until(ledger: &str, src: &str) -> i64 {
         .fold(0, i64::max)
 }
 
-/// provider_hold_why: why `src` takes no start at `now` (a run on it ended on a provider refusal
+/// Why `src` takes no start at `now` (a run on it ended on a provider refusal
 /// and its hold stands), or `None`.
 pub fn hold_why(ledger: &str, src: &str, now: i64) -> Option<String> {
     if src.is_empty() {
@@ -256,21 +254,6 @@ pub fn ladder_counts(items: &[Value], harness: &str) -> Result<usize, String> {
 
 pub(crate) const OPS: &Ops = &[
     ("canary-idle", &["--stamp", "--min"], 0, canary_idle_op),
-    ("provider-hold", &["--ends"], 1, |c| {
-        let src = c.words.first().map_or("", String::as_str);
-        let why = ledger(c)?.and_then(|l| hold_why(&l, src, clock::now()));
-        Ok(why.map_or(1, |w| text_out(&w)))
-    }),
-    ("item-rollout", &["--harnesses", "--dir"], 0, |c| {
-        let (map, dir) = (need(c, "--harnesses")?, need(c, "--dir")?);
-        let it = item(c)?;
-        let agent = match it.at("agent") {
-            a if a.truthy() => super::shell_text(a),
-            _ => "claude".to_string(),
-        };
-        let found = item_rollout(&it, harness_launcher(map, &agent), Path::new(dir));
-        Ok(found.map_or(0, |(id, f)| text_out(&format!("{id} {}", f.display()))))
-    }),
     ("ladder-counts", &["--harness"], 0, |c| {
         let n = ladder_counts(&slurp(&c.stdin_text()?)?, need(c, "--harness")?)?;
         emit(n.to_string());
@@ -339,10 +322,6 @@ fn first_file(dir: &Path, is: &dyn Fn(&str) -> bool) -> Option<PathBuf> {
 /// A file the bash tested with `[ -r ]`: its text, or None when it cannot be read.
 fn readable(path: &str) -> Option<Vec<u8>> {
     std::fs::read(path).ok()
-}
-
-fn ledger(c: &Call) -> Result<Option<String>, String> {
-    Ok(readable(need(c, "--ends")?).map(|b| String::from_utf8_lossy(&b).into_owned()))
 }
 
 fn canary_idle_op(c: &Call) -> Result<i32, String> {
@@ -441,6 +420,39 @@ pub(crate) fn project_ok(entry: &Value, p: &str, file: &str) -> Result<bool, Str
         ));
     }
     Ok(ps.iter().any(|x| x.as_str() == Some(p)))
+}
+
+/// Why the harness of this map entry may not run the project's work (its `projects` allowlist), or that
+/// the list cannot be read, which refuses too. A harness with no list takes every project.
+pub(super) fn project_why(entry: &Value, project: &str, file: &str) -> Option<String> {
+    if !matches!(entry, Value::Obj(_)) {
+        return Some(format!("its project allowlist cannot be read from {file}"));
+    }
+    entry.get("projects")?;
+    match project_ok(entry, project, file) {
+        Ok(true) => None,
+        Err(why) => Some(why),
+        Ok(false) => {
+            let ps: Vec<_> = entry
+                .at("projects")
+                .items()
+                .iter()
+                .map(Value::text)
+                .collect();
+            if ps.is_empty() {
+                return Some(format!("its projects in {file} allows no project"));
+            }
+            let this = if project.is_empty() {
+                "an item with no project"
+            } else {
+                project
+            };
+            Some(format!(
+                "it takes only {} work (projects in {file}), and this is {this}",
+                ps.join(",")
+            ))
+        }
+    }
 }
 
 /// The harness map at `path`, Null when it cannot be read or is no JSON.

@@ -102,12 +102,14 @@ load 'fleet_dispatch_run_trainee'
 
 @test "trainee floor: a row is judged with its full brief, as promote queues it; one whose detail lines name a path outside the repo is not promoted (ar-2488)" {
   trainee_ready
-  export ACCT_FLEET_CAP=6 DISPATCH_DETAIL_CHARS=20
+  export ACCT_FLEET_CAP=6
   fleet_state 8
   row game agent tr-brief "- [ ] fix(menu): tidy the pause menu #pts/1 #high $T <!-- id:tr-brief -->"
   row game agent tr-plain "- [ ] fix(menu): fix the pause title #pts/1 #low $T <!-- id:tr-plain -->"
   # The path sits past DISPATCH_DETAIL_CHARS, so only the full brief from the board read shows it.
-  board_row game agent tr-brief '[]' '["goal: compare the last two runs", "approach: read the report under ~/.agent/outcomes"]'
+  local details
+  details=$(jq -cn --arg pad "$(printf '%*s' "$DISPATCH_DETAIL_CHARS" '' | tr ' ' x)" '["goal: compare the last two runs " + $pad, "approach: read the report under ~/.agent/outcomes"]')
+  board_row game agent tr-brief '[]' "$details"
   board_row game agent tr-plain '[]' '["goal: fix the title"]'
   verdict game agent tr-brief dispatch
   verdict game agent tr-plain dispatch

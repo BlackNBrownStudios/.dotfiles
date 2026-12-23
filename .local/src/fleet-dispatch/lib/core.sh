@@ -2,11 +2,14 @@
 # fleet-dispatch lib/core.sh: The shared vocabulary every other concern uses: the conf load, say and logline, repo and item lookups, the harness and canary predicates, runnable and next_items, the lease guard and the main verb dispatch (item-tier).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# dispatch_conf_load -- set each DISPATCH_* the environment does not from its live dispatch.* setting, else the
-# conf line (dispatch_conf_pairs), then exit 78 (EX_CONFIG) when any of DISPATCH_CONF_KEYS is still unset or an
-# override row is malformed
+# dispatch_conf_load -- load compiled constants, then retained tuning from its environment, live setting or
+# conf line (dispatch_conf_pairs). Exit 78 when any DISPATCH_CONF_KEYS key is unset or an override is malformed.
 dispatch_conf_load() {
   local k v pairs missing=()
+  pairs=$(dispatch_store constants) || exit "$EX_CONFIG"
+  while IFS=$'\t' read -r k v; do
+    [ -z "$k" ] || printf -v "$k" '%s' "$v"
+  done <<<"$pairs"
   pairs=$(dispatch_conf_pairs "$DISPATCH_CONF") || exit "$EX_CONFIG"
   while IFS='=' read -r k v; do
     [ -z "$k" ] || [ -n "${!k+x}" ] || printf -v "$k" '%s' "$v"
@@ -46,17 +49,12 @@ item_end() {
     --agy-runs "$AGY_RUNS" --agy-jq "$AGY_RESULT_JQ" --me "${FLEET_HOST:-}" <<<"$1"
 }
 
-# item_rollout <item json> -> "<thread id> <rollout file>" of the newest thread its last run, on a Codex
-# launcher, claimed in `sessions:` whose rollout is on disk; nothing for another launcher or no rollout (ladder.rs).
-item_rollout() { dispatch_store item-rollout --harnesses "$HARNESSES" --dir "$CODEX_SESSIONS" <<<"$1" 2>/dev/null; }
 SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
 # shellcheck source=../../../lib/dispatch-conf.sh
 . "$SPLIT_BIN/../lib/dispatch-conf.sh"   # dispatch_conf_pairs, dispatch_switches, dispatch_off_project (dispatch_conf_load, off_project)
-# The Claude accounts file, read by agent-core's account.rs through the one tool dispatch may call:
-# accounts -> "name US dir" per account (dir empty for the main one); name_of <dir> -> the account= a start
-# records (the dir itself, `default` for none).
+# The Claude accounts file, read by agent-core's account.rs through the one tool dispatch may call: "name US dir"
+# per account (dir empty for the main one).
 accounts() { agent-queue store accounts; }
-name_of() { agent-queue store account-name "$1"; }
 
 # logline <text> -- an operational line to the journal (`journalctl --user -t fleet-dispatch`). A decision with a
 # reader is a chain event (dispatch_event, skip_event), never a logline.
@@ -94,23 +92,6 @@ off_project() {
   if dispatch_off_project "$DISPATCH_OFF_PROJECTS" "$1"; then
     echo "no worker covers $1: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human"
   fi
-}
-
-# in_repo_dir <cwd> <repo> -- rc 0 when cwd is that checkout or the root of one of its git worktrees, so
-# a start (cwd is the repo, wt new cuts the worktree) and a resume (cwd is the worktree the run left) pass
-# the same check. A subdirectory, another repo and an unreadable path are rc 1. The git probe only runs
-# when the paths differ, so a repo that is no git checkout still matches itself; an empty path (an unmapped
-# project) never matches, and the probes drop an inherited GIT_DIR so -C is what they answer for.
-in_repo_dir() {
-  local c r cc rc ct
-  [ -n "$1" ] && [ -n "$2" ] || return 1
-  c=$(realpath -m -- "$1") r=$(realpath -m -- "$2")
-  [ "$c" != "$r" ] || return 0
-  [ -d "$c" ] && [ -d "$r" ] || return 1
-  ct=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git -C "$c" rev-parse --show-toplevel 2>/dev/null) && [ "$(realpath -m -- "$ct")" = "$c" ] || return 1
-  cc=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git -C "$c" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&
-    rc=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git -C "$r" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
-  [ "$(realpath -m -- "$cc")" = "$(realpath -m -- "$rc")" ]
 }
 
 # pr_fj <item json> <pr ref> -> host/owner/repo when <pr ref> is a Forgejo PR, read as reap reads it (so_ref_forgejo

@@ -305,7 +305,25 @@ start_load_item() {
   return 0
 }
 
-# start_resumed: --resume re-opens the conversation of a started item in a session or a window; sets cmd_start's joined, origin, agent_work, cmd, eff, ctx, model and target, and START_PANE. Returns 1 or 2 with the reason
+# resume_thread <item json> <harness> -> "<thread> <rollout>" the item's next run on the harness takes up, or nothing
+# (`store resume-thread`, fleet src/dispatch/routing.rs).
+resume_thread() { route_store resume-thread "$2" <<<"$1"; }
+
+# cloud_routed <item> -- the item is one a Claude cloud session takes (`store cloud-routed`, routing.rs).
+cloud_routed() { dispatch_store cloud-routed "$1"; }
+
+# start_launch <claude-start | gateway-launch> [flags] -- the launch of cmd_start's it (fleet src/dispatch/claude_start.rs,
+# gateway.rs): sets its cmd, sid, acct, ready and srt_out, or returns the refusal's rc, said.
+start_launch() {
+  local out store=route_store
+  # Only a sandboxed harness's launch reads the trainee block (gateway.rs sandbox_why).
+  [ "$2" != --harness ] || [ -z "$(harness_sandbox "$3")" ] || store=trainee_store
+  out=$("$store" "$@" --cwd "$cwd" --host "$host" ${RUN_ACCOUNT+--account "$RUN_ACCOUNT"} <<<"$it") || return
+  { read -r cmd; read -r sid; read -r acct; read -r ready; read -r srt_out; } <<<"$out"
+  return 0
+}
+
+# start_resumed: --resume re-opens the conversation of a started item in a session or a window; sets cmd_start's joined, origin, agent_work, cmd, model and target, and START_PANE. Returns 1 or 2 with the reason
 start_resumed() {
   [ -z "$key" ] || { say "start: --resume takes the --item it was working, not --row"; return 2; }
   [ -n "$session" ] && [ -n "$cwd" ] || { say "start: --resume needs --session and --cwd"; return 2; }
@@ -326,14 +344,10 @@ start_resumed() {
   if [ -n "$rh" ]; then
     [ -z "$prompt" ] || { say "start: --prompt resumes a claude conversation, not a $rh thread"; return 2; }
     [ -z "$DISPATCH_SANDBOX_PROFILE" ] || { say "start: $item runs on $rh, which cannot enforce lane sandbox '$DISPATCH_SANDBOX_PROFILE'; nothing started"; return 2; }
-    gateway_launch "$rh" "$(jq -r '.model // empty' <<<"$it")" "$it" "$(item_brief "$it" "$rh")" || return
+    start_launch gateway-launch --harness "$rh" --model "$(jq -r '.model // empty' <<<"$it")" --brief "$(item_brief "$it" "$rh")" || return
   else
-    launch_mode claude "$(resume_mode "$resume" "$(jq -r '.mode // empty' <<<"${it:-null}")")"
-    eff=$(dispatch_store claude-effort <<<"$it") || return 2
-    ctx=$(dispatch_store claude-context --sandbox "$DISPATCH_SANDBOX_PROFILE" <<<"$it") || return 2
     [ -n "$model" ] || model=$(jq -r '.model // empty' <<<"${it:-null}")   # a resume keeps the model its start ran
-    lane_sandbox "$cwd" || return 1
-    cmd="${item:+AGENT_QUEUE_ITEM=$(printf '%q' "$item") AGENT_QUEUE_SID=$(printf '%q' "$resume") }$(telemetry_env "$cwd" "$item")$(token_env)$(account_env)${sbx_env}claude${model:+ --model $(printf '%q' "$model")}$eff$ctx${item:+$(dropped_tools "$it")}$sbx_flags $flags --resume $(printf '%q' "$resume")${prompt:+ $(printf '%q' "$prompt")}"
+    start_launch claude-start --model "$model" --resume "$resume" --mode "$(jq -r '.mode // empty' <<<"${it:-null}")" --brief "$prompt" || return
   fi
   if [ -n "$joined" ]; then
     target=$(tmux -L "$server" new-window -d -P -F '#{pane_id}' -t "=$session:" -n "$window" -c "$cwd" "$cmd") && START_PANE=$target ||
@@ -355,7 +369,7 @@ start_resumed() {
   return 0
 }
 
-# start_claude_cmd: the claude launch of a fresh start; sets cmd_start's model, eff, ctx, acct, mode, sid, cmd and on (and clears verdict and sets pin on a pin). Returns 1 or 2 with the reason
+# start_claude_cmd: the claude launch of a fresh start; sets cmd_start's model, acct, sid, cmd, ready and on (and clears verdict and sets pin on a pin). Returns 1 or 2 with the reason
 start_claude_cmd() {
   # A pin is not the lane's pick, so like --model it logs no lane run. Either one makes start_record write pin=1, so the
   # model the start records stays a pin when the item is requeued (store claude-pin; P240 lost sonnet to opus, ar-10913);
@@ -363,18 +377,8 @@ start_claude_cmd() {
   if [ -n "$model" ]; then pin=1; else model=$(dispatch_store claude-pin <<<"$it"); [ -z "$model" ] || { verdict=''; pin=1; }; fi
   [ -n "$model" ] || model=$(jq -r '.dispatch_model // empty' <<<"$verdict" 2>/dev/null)
   model=${model:-opus}
-  eff=$(dispatch_store claude-effort <<<"$it") || return 2
-  ctx=$(dispatch_store claude-context --sandbox "$DISPATCH_SANDBOX_PROFILE" <<<"$it") || return 2
-  acct=$(account_dir); mode=$(jq -r .mode <<<"$it")
-  sid=$(new_sid) || { say "start: no session id for queue item $item; it stays queued"; return 1; }
-  lane_sandbox "$cwd" "$host" || return 1
-  # AGENT_QUEUE_SID names this run's own id, which start_record claims only once the pane is open and the round
-  # pushes later: the Stop hooks read the item with show --sid, so a copy not naming it is an older run's (ar-9389).
-  cmd="AGENT_QUEUE_ITEM=$(printf '%q' "$item") AGENT_QUEUE_SID=$sid $(telemetry_env "$cwd" "$item")$(token_env "$acct")$(account_env "$acct")${sbx_env}claude --model $(printf '%q' "$model")$eff$ctx$(dropped_tools "$it") --session-id $sid$sbx_flags"
-  [ "$mode" = plan ] || mode=bypassPermissions
-  launch_mode claude "$mode"
-  cmd="$cmd $flags $(printf '%q' "$(item_brief "$it")")"
-  acct=$(name_of "$acct"); on=$acct${DISPATCH_SANDBOX_PROFILE:+, sandbox $DISPATCH_SANDBOX_PROFILE}${host:+, host $host}
+  start_launch claude-start --model "$model" --mode "$(jq -r .mode <<<"$it")" --brief "$(item_brief "$it")" || return
+  on=$acct${DISPATCH_SANDBOX_PROFILE:+, sandbox $DISPATCH_SANDBOX_PROFILE}${host:+, host $host}
   return 0
 }
 
@@ -388,9 +392,9 @@ start_other_cmd() {
   [ "$(harness_launcher "$harness")" != claude-cloud ] || model=${model:-cloud}
   # A sandboxed pair model-lane promoted for the item's class runs it directly (direct_why); its tail lands it.
   [ -z "$(harness_sandbox "$harness")" ] || is_canary "$it" || ! direct_why "$it" "$harness" "$model" "$verdict" >/dev/null || drc="$harness:$model"
-  gateway_launch "$harness" "$model" "$it" "$(item_brief "$it" "$harness")" "$drc" || return
+  start_launch gateway-launch --harness "$harness" --model "$model" --direct "$drc" --brief "$(item_brief "$it" "$harness")" || return
   # What the run bills: the source the map names for the harness; a cloud session bills the claude
-  # account gateway_launch chose (acct).
+  # account the launch chose (acct).
   [ "$(harness_launcher "$harness")" = claude-cloud ] || acct=$(harness_source "$harness")
   on=$harness
   return 0
@@ -448,7 +452,7 @@ start_wt_new() {
   { [ -n "$host" ] || cd "$cwd"; } && WT_NEW_CMD="$cmd" no_inherit "${lim[@]}" wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1
 }
 
-# start_srt_drop [wt exit] -- remove the srt settings gateway_launch wrote (srt_out) for a start that opens no pane, here or on
+# start_srt_drop [wt exit] -- remove the srt settings gateway-launch wrote (srt_out) for a start that opens no pane, here or on
 # its host: only the pane's trap removes them otherwise, so each failed sandboxed start left one (ar-10061). A wt new cut off
 # (124 or 137 here, 255 a worker past its ssh deadline) may still open the pane, so its settings stay for that pane's trap.
 start_srt_drop() { case "${1:-0}:$srt_out" in 124:* | 137:* | 255:* | *:) ;; *) ${host:+fleet_host_run "$host"} rm -f -- "$srt_out" >/dev/null 2>&1 || say "start: could not remove $srt_out${host:+ on $host}" ;; esac; }
@@ -491,7 +495,7 @@ start_fresh() {
   [ -n "$session" ] && { [ "$wrc" -eq 0 ] || session_live "$session" "$server" "$host"; } || { exec 7>&- 8>&-; start_srt_drop "$wrc"; start_wt_failed "$item" "$cwd" "$host" "$wrc"; return; }
   start_mark wt
   size=$(item_size "$it")
-  # A sandboxed run of anything but a canary or a direct one is a trainee's (sandbox_item_why): `trainee:`
+  # A sandboxed run of anything but a canary or a direct one is a trainee's (routing.rs sandbox_why): `trainee:`
   # marks the row as trained once, counts toward its harness's cap, and its review hand-off reads it;
   # `direct:` marks a direct run the same way, for its landing.
   trn=''; [ -n "$drc" ] || [ "$harness" = claude ] || [ -z "$(harness_sandbox "$harness")" ] || is_canary "$it" || trn="$harness:$model"
@@ -502,7 +506,7 @@ start_fresh() {
   # The id was chosen above, so the claim is made here and not in the session's own start, where
   # it waited on the queue lock (up to 2.9 s, 2026-11-06). Both outcome joins go through `sessions:`.
   [ -z "$sid" ] || agent-queue claim "$item" --sid "$sid" >/dev/null || say "could not claim $sid on queue item $item"
-  replay_record "$harness" "$item" "$server" "$session" "$host"
+  route_store replay-record --host "$host" -- "$harness" "$item" "$server" "$session"
   start_log_lane "$item" "$it" "$harness" "$model" "$trn$drc" "$verdict"
   dispatch_event started "$project" "$(item_headline "$it")" --item "$item" --id "$(chain_row_key "$it")" --to "$server:$session" --why "origin=$origin $model on $on"
   item_skip_clear "$item"
@@ -548,7 +552,7 @@ start_mark() { st_times+="${st_times:+, }$1 $(( SECONDS - ${st_mark:-$SECONDS} )
 #                           It leaves the pane it opened in START_PANE, which its caller clears (restore_world tags it).
 cmd_start() {
   local base='' start_now='' queue_only='' START_NOW='' PROMOTE_RESTART='' PROMOTE_HAND=1 project='' prof='' lane=human agent_work=1 key='' server='' model='' pin='' brief_file='' trn='' drc='' \
-    resume='' cwd='' session='' window='' joined='' target='' area='' item='' it='' st='' flags='' ready='' harness='' prompt='' sid='' srt_out='' on='' verdict='' sbx_env='' sbx_flags='' host='' hjson='' hwhy='' rh='' qmode='' eff='' ctx='' hold='' brief cmd label origin acct mode rec size
+    resume='' cwd='' session='' window='' joined='' target='' area='' item='' it='' st='' ready='' harness='' prompt='' sid='' srt_out='' on='' verdict='' host='' hjson='' hwhy='' rh='' qmode='' hold='' brief cmd label origin acct rec size
   local st_times='' st_mark=$SECONDS st_t0=$SECONDS
   start_parse_args "$@" || return
   START_NOW=$start_now   # the parse sets the lowercase local: START_NOW is a global others read
@@ -578,7 +582,7 @@ cmd_start() {
   else
     start_fresh || return
   fi
-  [ -z "$ready" ] || { start_ready "$server" "$session" "${target:-=$session:}" "$ready" "$host"; start_mark ready; }
+  [ -z "$ready" ] || { dispatch_store start-ready --host "$host" -- "$server" "$session" "${target:-=$session:}" "$ready"; start_mark ready; }
   # Each step's seconds, as a kick says its own: a slow start names its slow step (ar-8066).
   [ -z "$st_times" ] || say "start steps for ${item:-$resume}${host:+ on $host}: $st_times; $(( SECONDS - st_t0 ))s in all"
 

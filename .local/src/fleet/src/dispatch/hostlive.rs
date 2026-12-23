@@ -16,6 +16,7 @@ use super::{key_text, sys};
 use crate::ask::sys::{run, Opt, Ran};
 use crate::call::need;
 use crate::clock;
+use crate::dispatch_constants::DISPATCH_HOST_DEAD as DEAD;
 use crate::ere::Ere;
 use crate::hosts;
 use crate::json::Value;
@@ -31,10 +32,7 @@ const OFF_ROSTER: &str = "is not in "; // mechanism: what fleet_host_run says of
 
 pub(crate) const OPS: &Ops = &[
     ("host-lost", &[], 1, |c| {
-        Ok(match host_lost(c.word(0, "the worker")?) {
-            Ok(answer) => text_out(&answer),
-            Err(rc) => rc,
-        })
+        Ok(text_out(&host_lost(c.word(0, "the worker")?)))
     }),
     ("host-down", &["--answer"], 3, |c| {
         let run = Run {
@@ -45,11 +43,7 @@ pub(crate) const OPS: &Ops = &[
         let Some(down) = down(&run, need(c, "--answer")?) else {
             return Ok(1);
         };
-        let dead = match dead_secs() {
-            Ok(dead) => dead,
-            Err(rc) => return Ok(rc),
-        };
-        Ok(text_out(&down.why(run.host, dead)))
+        Ok(text_out(&down.why(run.host)))
     }),
     ("host-live-mark", &["--answer"], 1, |c| {
         let slug = c.word(0, "the item's slug")?;
@@ -91,11 +85,6 @@ fn on_host(host: &str, words: &[&str], o: &Opt) -> Ran {
     run(&argv, o)
 }
 
-/// DISPATCH_HOST_DEAD: how long a worker goes unanswered before its items are another's to run.
-fn dead_secs() -> Result<i64, i32> {
-    whole(&sys::conf(&["DISPATCH_HOST_DEAD"])?[0]).ok_or(sys::EX_CONFIG)
-}
-
 fn whole(s: &str) -> Option<i64> {
     s.parse().ok()
 }
@@ -135,8 +124,7 @@ fn miss(first: Option<i64>, last: i64, now: i64, dead: i64) -> Miss {
 
 /// The answer for one worker. Only a streak of misses DISPATCH_HOST_DEAD long that a peer confirms is
 /// lost: an item started twice costs more than one that waits.
-fn host_lost(host: &str) -> Result<String, i32> {
-    let dead = dead_secs()?;
+fn host_lost(host: &str) -> String {
     let r = on_host(
         host,
         &["awk", "/^btime / {print $2}", "/proc/stat"],
@@ -146,28 +134,32 @@ fn host_lost(host: &str) -> Result<String, i32> {
     let file = state_file("host-miss", host);
     if r.code != NO_ANSWER {
         let _ = std::fs::remove_file(&file);
-        return Ok(answer);
+        return answer;
     }
     // No witness of our own link: with the store 30 minutes from origin, this machine may be the one cut
     // off (2026-09-08: 21h of link loss), and one miss past DISPATCH_HOST_DEAD starts the run again.
     if !run(&["store-sync-age", "--origin"], &Opt::silent()).ok() {
         sys::logline(&format!("reap: fleet worker {host} did not answer, and this machine has not synced the store in 30 minutes either: no miss counted"));
-        return Ok(answer);
+        return answer;
     }
     let first = std::fs::read_to_string(&file).unwrap_or_default();
     let now = clock::now();
-    let streak = miss(whole(first.trim()), mtime(&file), now, dead);
+    let streak = miss(whole(first.trim()), mtime(&file), now, DEAD);
     match streak {
         Miss::First => {
             let _ = std::fs::write(&file, format!("{now}\n"));
-            sys::logline(&format!("reap: fleet worker {host} did not answer; a reap {dead}s or more from now re-queues its items if it still has not"));
+            sys::logline(&format!("reap: fleet worker {host} did not answer; a reap {DEAD}s or more from now re-queues its items if it still has not"));
         }
         Miss::Again | Miss::PastDead => {
             touch(&file);
         }
     }
-    let lost = streak == Miss::PastDead && peer_lost(host, dead);
-    Ok(if lost { LOST.into() } else { answer })
+    let lost = streak == Miss::PastDead && peer_lost(host);
+    if lost {
+        LOST.into()
+    } else {
+        answer
+    }
 }
 
 /// What a second lease home said of a worker this machine cannot reach.
@@ -202,7 +194,7 @@ fn peer_says(host: &str, out: &str, group: &str) -> Peer {
 /// that reaches it means the fault is this machine's own link: ctl-hel1 holding the lease could not
 /// resolve the workstation's .lan name, and its reap would have run every live item there twice
 /// (2026-12-17, ar-10186). With no witness nothing is re-queued.
-fn peer_lost(host: &str, dead: i64) -> bool {
+fn peer_lost(host: &str) -> bool {
     let me = hosts::this_host();
     let homes = sys::read(&[&hosts::lease_tool(), "homes"], None).out;
     let group = hosts::Cfg::from_env().group;
@@ -219,12 +211,12 @@ fn peer_lost(host: &str, dead: i64) -> bool {
                 return true;
             }
             Peer::Reached => {
-                sys::logline(&format!("reap: fleet worker {host} has not answered here for {dead}s but answers {p}, so this machine's link to it is the fault (fleet-node ready names it): its items stay"));
+                sys::logline(&format!("reap: fleet worker {host} has not answered here for {DEAD}s but answers {p}, so this machine's link to it is the fault (fleet-node ready names it): its items stay"));
                 return false;
             }
         }
     }
-    sys::logline(&format!("reap: fleet worker {host} has not answered for {dead}s, and no other lease home answered to confirm it is down: its items stay"));
+    sys::logline(&format!("reap: fleet worker {host} has not answered for {DEAD}s, and no other lease home answered to confirm it is down: its items stay"));
     false
 }
 
@@ -251,9 +243,9 @@ enum Down {
 
 impl Down {
     /// How settle_item says it: the reap event's cause, the console's words and the note's.
-    fn why(&self, h: &str, dead: i64) -> String {
+    fn why(&self, h: &str) -> String {
         match self {
-            Down::Lost => format!("host {h} lost\tits host {h} is lost\tlost with its host {h}, unanswered for {dead}s"),
+            Down::Lost => format!("host {h} lost\tits host {h} is lost\tlost with its host {h}, unanswered for {DEAD}s"),
             Down::Rebooted(at) => format!("host {h} lost to a reboot\tits host {h} is lost to a reboot\tlost with its host {h}, which booted at {} after the run started", clock::utc_z(*at)),
             Down::Oom => format!("oom-killed on {h}\toom-killed on {h}\toom-killed on {h}: an OOM kill ended its agent scope"),
         }
@@ -323,7 +315,7 @@ impl Tmux<'_> {
         !gone(&on_host(self.host, &words, &kept))
     }
 
-    /// The slug a headless run's replay tagged the session with (@headless, gateway_launch): empty
+    /// The slug a headless run's replay tagged the session with (@headless, gateway.rs): empty
     /// while the run is going, or the session is gone.
     fn replay_of(&self) -> String {
         let target = format!("={}:", self.session);
@@ -467,12 +459,12 @@ mod tests {
     #[test]
     fn each_way_down_says_its_cause_its_words_and_its_note() {
         assert_eq!(
-            Down::Lost.why("w", 600),
-            "host w lost\tits host w is lost\tlost with its host w, unanswered for 600s"
+            Down::Lost.why("w"),
+            "host w lost\tits host w is lost\tlost with its host w, unanswered for 1800s"
         );
-        assert_eq!(Down::Rebooted(0).why("w", 600), "host w lost to a reboot\tits host w is lost to a reboot\tlost with its host w, which booted at 1970-01-01T00:00:00Z after the run started");
+        assert_eq!(Down::Rebooted(0).why("w"), "host w lost to a reboot\tits host w is lost to a reboot\tlost with its host w, which booted at 1970-01-01T00:00:00Z after the run started");
         assert_eq!(
-            Down::Oom.why("w", 600),
+            Down::Oom.why("w"),
             "oom-killed on w\toom-killed on w\toom-killed on w: an OOM kill ended its agent scope"
         );
     }

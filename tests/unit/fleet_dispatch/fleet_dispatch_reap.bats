@@ -844,12 +844,8 @@ echo "agent-queue: something else broke" >&2; exit 1'
   assert_success
 }
 
-@test "reap queues no verify item when it is off or the epics, the board or the queue cannot be read" {
+@test "reap queues no verify item when the epics, the board or the queue cannot be read" {
   project game beta "$SANDBOX/repos/game"
-  epics_fixture '[{"name": "game", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "open": 0, "done": 3}]}]'
-  DISPATCH_EPIC_VERIFY=0 run reconcile_epics
-  assert_success
-  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
   epics_fixture 'not json'
   run reconcile_epics
   assert_success
