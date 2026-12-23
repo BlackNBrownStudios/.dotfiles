@@ -195,6 +195,21 @@ pub fn capture(ctx: &Ctx, host: &str, server: &str, pane: &str) -> Option<String
     (out.rc == 0).then_some(out.out)
 }
 
+/// Take the pane out of every tmux mode on its machine, by tmux there: `copy-mode -q` cancels all of
+/// them. Left means a read 0: tmux counts the stacked modes (ar-3942), and a pane it cannot read, or
+/// a worker that did not answer, is not known to be out of one.
+pub fn leave_mode(ctx: &Ctx, host: &str, server: &str, pane: &str) -> bool {
+    quiet(pane_tmux(
+        ctx,
+        host,
+        server,
+        &["copy-mode", "-q", "-t", pane],
+    ));
+    let read = ["display-message", "-p", "-t", pane, "#{pane_in_mode}"];
+    let mode = run(pane_tmux(ctx, host, server, &read));
+    mode.rc == 0 && mode.out.trim() == "0"
+}
+
 /// wind-down.sh's `close` of the pane: this checkout's, or on a worker its own stowed one (not
 /// on PATH there either).
 pub fn wind_down_close(ctx: &Ctx, host: &str, server: &str, pane: &str, sid: &str) -> Command {
