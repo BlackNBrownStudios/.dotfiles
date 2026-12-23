@@ -112,18 +112,59 @@ unknown() { comm -13 <(jobs "$1") <(gate_needs "$1"); }
   assert_output "\${{ needs.picks.result == 'success' && needs.picks.outputs.idle || '[]' }}"
 }
 
-# rust_job <wf>: the whole rust job's text, to the next job
-rust_job() { sed -n '/^  rust:$/,/^  [a-z][a-z-]*:$/p' "$1"; }
+# rust_parts <wf> <event>: what each part of the rust job does on <event>, one a line: "<part>: <what its Rust gate
+# step hands tests/docker.sh after the crates> [<step that runs in it>...]", with each later step that reads the
+# part. The expressions are the workflow's own, read as Python (&&, || and == mean the same on these strings).
+rust_parts() {
+  python3 -I - "$1" "$2" <<'EOF'
+import json, os, re, subprocess, sys, tempfile, types, yaml
+job = yaml.safe_load(open(sys.argv[1]))["jobs"]["rust"]
+def ev(expr, part=None):
+    e = re.sub(r"^\$\{\{|\}\}$", "", str(expr).strip()).replace("&&", " and ").replace("||", " or ")
+    e = e.replace("!cancelled()", "True").replace("steps.cargo.outputs.cache-hit", "'false'").replace("steps.cargo.outcome", "'success'")
+    return eval(e.strip(), {"fromJSON": json.loads, "matrix": types.SimpleNamespace(part=part), "github": types.SimpleNamespace(event_name=sys.argv[2])})
+steps = {s.get("name"): s for s in job["steps"]}
+gate = steps["Rust gate"]
+for part in ev(job["strategy"]["matrix"]["part"]):
+    with tempfile.TemporaryDirectory() as d:
+        os.mkdir(d + "/tests")
+        with open(d + "/tests/docker.sh", "w") as f:
+            f.write('#!/bin/bash\nshift 2; echo "${*:-everything}"\n')
+        os.chmod(d + "/tests/docker.sh", 0o755)
+        open(d + "/crates", "w").write("a\nb\n")
+        env = {"PATH": os.environ["PATH"], "RUNNER_TEMP": d, **{k: ev(v, part) for k, v in gate.get("env", {}).items()}}
+        does = subprocess.run(["bash", "-ec", gate["run"]], cwd=d, env=env, capture_output=True, text=True, check=True).stdout.strip()
+    also = [n for n in ("Phone render harness", "Tilecast schema", "Save cargo") if ev(steps[n].get("if", "True"), part)]
+    print(f"{part}: {does}" + "".join(f" [{n}]" for n in also))
+EOF
+}
 
-@test "the Rust gate runs clippy on a pull request: nothing in the rust job sets CLIPPY" {
-  run rust_job "$WF"
-  assert_success
-  [[ "$output" == *"needs.picks.outputs.crates"* ]] || fail "the rust job was not found: $output"
-  [[ "$output" != *CLIPPY* ]] || fail "the rust job sets CLIPPY, so a pull request skips or forces clippy: $output"
-  # Negative control: a pull-request-only CLIPPY=0 is named.
-  sed "s/^          CRATES: /          CLIPPY: \${{ github.event_name == 'pull_request' \&\& '0' || '1' }}\n          CRATES: /" "$WF" >"$BATS_TEST_TMPDIR/skip.yml"
-  run rust_job "$BATS_TEST_TMPDIR/skip.yml"
-  [[ "$output" == *CLIPPY* ]]
+# #6691 put every crate on one target/, so clippy of each member waited for the tests in one pod: p90 12 min of a
+# 9.5 min budget (ar-10888). Clippy stays on every pull request: a lint only main checked reached main red.
+@test "a pull request's rust job tests and lints in two parts at once, and main's one part does both and saves the cache (ar-10888)" {
+  local ev want
+  want=$(printf '%s\n' 'tests: CLIPPY=0 [Phone render harness] [Tilecast schema]' 'lint: RUST_TESTS=0')
+  for ev in pull_request merge_group; do
+    run rust_parts "$WF" "$ev"
+    assert_success
+    assert_output "$want"
+  done
+  # Only a part that builds for both saves: the other's dependencies would be missing from every later restore.
+  for ev in schedule workflow_dispatch; do
+    run rust_parts "$WF" "$ev"
+    assert_success
+    assert_output 'all: everything [Phone render harness] [Tilecast schema] [Save cargo]'
+  done
+  # Negative controls: one serial part on a pull request, no clippy in any part, and a save from a part are each seen.
+  sed "s/'\[\"tests\", \"lint\"\]'/'[\"all\"]'/" "$WF" >"$BATS_TEST_TMPDIR/serial.yml"
+  run rust_parts "$BATS_TEST_TMPDIR/serial.yml" pull_request
+  assert_output 'all: everything [Phone render harness] [Tilecast schema]'
+  sed "s/'\[\"tests\", \"lint\"\]'/'[\"tests\"]'/" "$WF" >"$BATS_TEST_TMPDIR/nolint.yml"
+  run rust_parts "$BATS_TEST_TMPDIR/nolint.yml" pull_request
+  assert_output 'tests: CLIPPY=0 [Phone render harness] [Tilecast schema]'
+  sed "s/'\[\"all\"\]'/'[\"tests\", \"lint\"]'/; s/ && matrix.part == 'all'//" "$WF" >"$BATS_TEST_TMPDIR/partsave.yml"
+  run rust_parts "$BATS_TEST_TMPDIR/partsave.yml" schedule
+  assert_line 'lint: RUST_TESTS=0 [Save cargo]'
 }
 
 @test "every tests.yml job but the hosted queue-bin runs where the one &pool or &job-pod anchor says" {

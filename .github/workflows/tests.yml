@@ -14,7 +14,7 @@ name: shell tests
 #          The 04:17 UTC schedule run and a manual run sweep five tmux versions (the drift sweep).
 #   rust   the tracked crates (tests/rust-crates.sh), in the test image, which pins the toolchain
 #          (tests/rust-toolchain). On a pull request only the crates the change can
-#          affect (tests/pick.sh rust). Testing and linting all six took 212-248 s cold, the critical
+#          affect (tests/pick.sh rust), as two parallel parts, tests and lint. Testing and linting all six took 212-248 s cold, the critical
 #          path of most PRs, so the job restores main's build output (Restore cargo).
 #          Added 2026-08-09:
 #          those crates carried 188 in-tree tests that had never run anywhere, and the
@@ -1361,11 +1361,20 @@ jobs:
           [ "$GITHUB_EVENT_NAME" != pull_request ] || IDLE=$(jq -c '. + ["queue-bin-save"]' <<<"$IDLE")
           jq -e --argjson idle "${IDLE:-[]}" '(.["fast-again"].result == "success") as $again | length > 0 and all(to_entries[]; .value.result == (.key | if IN($idle[]) then "skipped" elif IN("stalled", "fast-again") then (if $again then "success" else "skipped" end) elif . == "fast" and $again then "failure" else "success" end))' <<<"$NEEDS" >/dev/null
 
+  # On a pull request and in the merge queue it runs as two pods at once: `tests` (cargo test and the two
+  # steps that reuse its build) and `lint` (clippy of each member alone, and fmt). One target/ runs one
+  # cargo at a time, so in one pod clippy waited for the tests, and the job's p90 of 12 min passed the
+  # gate's 9.5 min budget (ar-10888). Main runs one part, `all`: only main saves the cargo cache, and
+  # a save from one part would lack what the other builds.
   rust:
-    name: rust crates (test + fmt + clippy)
+    name: rust crates (${{ matrix.part }})
     needs: [image, picks]
     if: ${{ !cancelled() && needs.image.result == 'success' && needs.picks.outputs.rust == 'true' }}
-    # The home set in LINUX_RUNNER_RUST, whose pods book 4 cores (home-config arc-repo-dotfiles-rust,
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["tests", "lint"]' || '["all"]') }}
+    # The home set in LINUX_RUNNER_RUST, sized for cargo (home-config arc-repo-dotfiles-rust,
     # label rust-4core, ar-9047), else GitHub-hosted (4 cores): the variable unset, the pool off, or no
     # image in the registry, which a fork's run never has. Never the pool: cargo sizes its jobs from the
     # pod's booking (tests/cpus.sh), and a pool pod books 1 core. ci_rust_runner.bats pins it.
@@ -1421,7 +1430,7 @@ jobs:
         with: *rust-checkout
       # The crates the picks job picked (its line, "picked N of M crates" or "full: <why>", is on
       # the Summary page); with none this job skips. The schedule still runs every crate: this job
-      # is on its own 4-core set, not the job-pod pool the fast shards wait on, and its restored build
+      # is on its own runner set, not the job-pod pool the fast shards wait on, and its restored build
       # output keeps a full run short.
       - name: The picked crates
         env:
@@ -1454,9 +1463,12 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       # Clippy runs on every run, pull requests included: a lint that only main checked reached main
-      # red first (2026-11-13 #2086, 2026-11-20 sort_by_key and WAITING_JS).
+      # red first (2026-11-13 #2086, 2026-11-20 sort_by_key and WAITING_JS). SKIP is a make variable, since
+      # tests/docker.sh passes its arguments into a `docker run` and not this environment.
       - name: Rust gate
-        run: tests/docker.sh test-rust CRATES="$(tr '\n' ' ' <"$RUNNER_TEMP/crates")"
+        env:
+          SKIP: ${{ matrix.part == 'tests' && 'CLIPPY=0' || matrix.part == 'lint' && 'RUST_TESTS=0' || '' }}
+        run: tests/docker.sh test-rust CRATES="$(tr '\n' ' ' <"$RUNNER_TEMP/crates")" ${SKIP:+"$SKIP"}
       # agent-web's tabs drawn at phone width from fixtures (tests/agent-web/phone/render.mjs): a lead
       # cell off screen, a pageerror, an "undefined" cell, a fixture table that no longer matches
       # hub-core's columns, or a tab, inner tab or project inner tab taller than three screens at
@@ -1464,6 +1476,7 @@ jobs:
       # does the harness, tests/rust-inputs.txt). playwright-core and its chromium are the image's
       # (tests/docker.sh pins the version); the dump selects the gate's own packages, so it reuses the target the gate just built. About 30 s.
       - name: Phone render harness
+        if: matrix.part != 'lint'
         run: |
           grep -qx '.local/src/agent-web' "$RUNNER_TEMP/crates" || { echo "phone render harness: skipped, agent-web not picked" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; }
           mapfile -t crates <"$RUNNER_TEMP/crates"
@@ -1474,6 +1487,7 @@ jobs:
       # at the commit the script pins, with that repo's own checker. Runs when hub-core is picked
       # (the script picks it, tests/rust-inputs.txt). About 10 s.
       - name: Tilecast schema
+        if: matrix.part != 'lint'
         env:
           TILECAST_READ_TOKEN: ${{ secrets.TILECAST_READ_TOKEN }}
         run: |
@@ -1491,14 +1505,14 @@ jobs:
           retention-days: 7
       # Right after the gate and on a red too: a red main must not leave every later run cold.
       # Only the schedule and a manual run on main save; a pull request never queues its own
-      # copy of a GB-sized cache. Before the save, our own crates' artifacts (every run rebuilds them)
+      # copy of a GB-sized cache. And only part `all`, which built what both parts restore. Before the save, our own crates' artifacts (every run rebuilds them)
       # and the unpacked registry sources leave it, so a pull request restores less (ar-4235).
       - name: Prune cargo
-        if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'merge_group' && steps.cargo.outcome == 'success' && steps.cargo.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && matrix.part == 'all' && steps.cargo.outcome == 'success' && steps.cargo.outputs.cache-hit != 'true' }}
         shell: bash -eo pipefail {0}  # a failed prune fails the step, so no unpruned cache is saved
         run: tests/cargo-prune.sh | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Save cargo
-        if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'merge_group' && steps.cargo.outcome == 'success' && steps.cargo.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && matrix.part == 'all' && steps.cargo.outcome == 'success' && steps.cargo.outputs.cache-hit != 'true' }}
         uses: ./.github/actions/cargo-cache
         with:
           mode: save
