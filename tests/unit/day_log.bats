@@ -58,7 +58,7 @@ EOF
   fleet_cost 10 2.5 game:5:1000000 game:5:500000 game:2.5:500000
   printf '#!/usr/bin/env bash\nprintf "unity\\t2026-10-28T15:49:30-0700\\tshepherd\\thot\\n"\n' > "$SANDBOX/bin/hold-stub"
   local f; for f in headline working need_you stalled ready_to_close chat other; do echo 0 > "$SANDBOX/sessions.$f"; done
-  for f in shipped checks; do echo 0 > "$SANDBOX/done.$f"; done
+  for f in headline checks; do echo 0 > "$SANDBOX/done.$f"; done
   # needs-stub: hub-figure. needs_question serves $SANDBOX/needq (0 when none), "?" and exit 1 when it holds "?";
   # sessions_<part> and done_<part> serve $SANDBOX/sessions.<part> and $SANDBOX/done.<part>, "?" and exit 1 when
   # the file is absent
@@ -388,14 +388,14 @@ fleet_cost() {
 @test "Shipped and Checks are hub-core's Done today figures, not the PRs day-log counts merged" {
   # two PRs merged; the Done today card closed 7 items with a merge and 3 without
   { pr game 1 'feat(a): x' 2026-10-28T17:00:00Z; pr game 2 'feat(b): y' 2026-10-28T18:00:00Z; } | merged
-  echo 7 > "$SANDBOX/done.shipped"; echo 3 > "$SANDBOX/done.checks"
+  echo 7 > "$SANDBOX/done.headline"; echo 3 > "$SANDBOX/done.checks"
   run "$SUBJECT" show
   assert_success
   assert_line --partial '2 PRs merged in 1 repos; 7 shipped and 3 checks (queue items, hub-core Done today); '
   run rec -c '[.done, .unreadable]' 2026-10-28
   assert_output '[{"shipped":7,"checks":3},[]]'
   # Negative control: a Done figure hub-core cannot give reads ?, never the PR count, and is named
-  rm "$SANDBOX/done.shipped"
+  rm "$SANDBOX/done.headline"
   run "$SUBJECT" show
   assert_line --partial '2 PRs merged in 1 repos; ? shipped and 3 checks'
   run rec -c '[.done, .unreadable]' 2026-10-28

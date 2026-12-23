@@ -235,31 +235,33 @@ pub(super) struct Live {
     done: Value,
 }
 
-const SESSION_FIGURES: [&str; 7] = [
-    "headline",
-    "working",
-    "need_you",
-    "stalled",
-    "ready_to_close",
-    "chat",
-    "other",
+/// A record's field and the hub-core figure it is read from.
+type Figure = (&'static str, &'static str);
+const SESSION_FIGURES: [Figure; 7] = [
+    ("headline", "sessions_headline"),
+    ("working", "sessions_working"),
+    ("need_you", "sessions_need_you"),
+    ("stalled", "sessions_stalled"),
+    ("ready_to_close", "sessions_ready_to_close"),
+    ("chat", "sessions_chat"),
+    ("other", "sessions_other"),
 ];
-const DONE_FIGURES: [&str; 2] = ["shipped", "checks"];
+const DONE_FIGURES: [Figure; 2] = [("shipped", "done_headline"), ("checks", "done_checks")];
 
-/// The figures `<prefix>_<name>` that could be read, as an object: one that cannot be is left out,
+/// The figures that could be read, as an object by field: one that cannot be is left out,
 /// never counted from the state document here.
-fn figures(prefix: &str, names: &[&str]) -> Value {
+fn figures(of: &[Figure]) -> Value {
     let mut out = Value::Obj(Vec::new());
-    for name in names {
-        let Some(got) = answered("DAYLOG_NEEDS_CMD", &[&format!("{prefix}_{name}")]) else {
+    for (field, figure) in of {
+        let Some(got) = answered("DAYLOG_NEEDS_CMD", &[figure]) else {
             continue;
         };
         // A command that answers with nothing has said null, not failed.
         match got.trim() {
-            "" => out.put(name, Value::Null),
+            "" => out.put(field, Value::Null),
             t => {
                 if let Some(v) = json::parse(t) {
-                    out.put(name, v);
+                    out.put(field, v);
                 }
             }
         }
@@ -297,10 +299,10 @@ impl Live {
             "" => "?".to_string(),
             q => q.to_string(),
         };
-        let sessions = figures("sessions", &SESSION_FIGURES);
-        // Shipped and Checks are the Done today card's (queue items closed today), never this tool's
+        let sessions = figures(&SESSION_FIGURES);
+        // Shipped (the headline) and Checks are the Done today card's (queue items closed today), never this tool's
         // merged PRs; one that cannot be read is left out and prints "?".
-        let done = figures("done", &DONE_FIGURES);
+        let done = figures(&DONE_FIGURES);
         Live {
             open,
             state,
