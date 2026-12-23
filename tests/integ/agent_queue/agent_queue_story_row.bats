@@ -184,8 +184,7 @@ notes --profile bnb ptask level --owner agent start lv-4'
   story_notes
   "$AQ" add --project game --epic lv-3 --slug ours "feat(menu): ours" >/dev/null
   "$AQ" add --project game --epic lv-3 --slug theirs "feat(menu): theirs" >/dev/null
-  # ours started before the sync brought theirs onto its id: a queued item on a row at work cannot start (ar-11242).
-  "$AQ" move ours running >/dev/null
+  "$AQ" move ours running >/dev/null  # before theirs is on its row, which would hold it (ar-11242)
   "$AQ" set theirs row=level:lv-9 >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" rehome lv-9 --from level --board level --to lv-12 --slug ours
