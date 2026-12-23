@@ -249,7 +249,7 @@ batch_ask() {
   assert_success
   assert_equal "$(cut -f1 <<<"$output")" "$(printf '%s\n' "$q" plan plan plan plan plan)"
   assert_equal "$(grep -o 'plans/[a-z0-9]*' <<<"$output")" "$(printf 'plans/%s\n' p1 p2 p3 p4 p5)"
-  assert_line --partial 'File this plan: kblab item plan ~/.claude/plans/p1.md (or drop it: mark its phases - [-]; game, 19d).'
+  assert_line --partial 'File this plan: kblab item plan ~/.claude/plans/p1.md --project game (or drop it: mark its phases - [-]; 19d).'
   run "$AGENT_ASK" batch --take
   assert_success
   assert_equal "$("$AGENT_ASK" show "$q" | sed -n 's/^status: //p')" answered

@@ -35,12 +35,14 @@ fn line(plan: &str, project: &str, age: &str, home: &str) -> String {
         .strip_prefix(home)
         .filter(|rest| rest.starts_with('/'))
         .map_or_else(|| plan.to_string(), |rest| format!("~{rest}"));
-    let place = if project.is_empty() {
-        age.to_string()
-    } else {
-        format!("{project}, {age}")
+    // Without --project the command files the phases under the directory it is pasted in.
+    let project = match project {
+        "" => String::new(),
+        p => format!(" --project {p}"),
     };
-    format!("File this plan: kblab item plan {path} (or drop it: mark its phases - [-]; {place}).")
+    format!(
+        "File this plan: kblab item plan {path}{project} (or drop it: mark its phases - [-]; {age})."
+    )
 }
 
 /// The plan lines of today's batch, for the briefing's Decisions; none when today's is not cut.
@@ -67,7 +69,7 @@ mod tests {
     fn a_plan_line_carries_its_file_verb_and_its_drop_verb() {
         assert_eq!(
             line("/home/k/.claude/plans/a-b.md", "demo", "29d", "/home/k"),
-            "File this plan: kblab item plan ~/.claude/plans/a-b.md (or drop it: mark its phases - [-]; demo, 29d)."
+            "File this plan: kblab item plan ~/.claude/plans/a-b.md --project demo (or drop it: mark its phases - [-]; 29d)."
         );
         // a path outside the home, and one that only starts with its letters, stay whole
         assert!(line("/home/kb/p.md", "", "3d", "/home/k").contains("item plan /home/kb/p.md ("));
