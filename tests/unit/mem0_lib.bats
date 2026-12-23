@@ -192,3 +192,26 @@ reply() { printf '%s\n%s\n' "$2" "$3" > "$REPLIES/$1"; }
   done
   [ ! -s "$CURL_LOG" ]
 }
+
+@test "mem0 add and set keep an option inside the fact, and refuse a blank one" {
+  mem0_home
+  reply POST 200 "{\"results\":[{\"event\":\"ADD\",\"id\":\"$ID\"}]}"
+  reply GET 200 "{\"id\":\"$ID\",\"memory\":\"likes tea\"}"
+  reply PUT 200 '{}'
+  run "$LIB" add Always pass --json to gh
+  assert_success
+  grep -qF 'Always pass --json to gh' "$CURL_LOG"
+  run "$LIB" set "$ID" head -n 5 is the default
+  assert_success
+  grep -qF 'head -n 5 is the default' "$CURL_LOG"
+  : > "$CURL_LOG"
+  for blank in "" "  "; do
+    run "$LIB" set "$ID" "$blank"
+    assert_failure 2
+    run "$LIB" add "$blank"
+    assert_failure 2
+  done
+  run "$LIB" drop --json "$ID"
+  assert_failure 2
+  [ ! -s "$CURL_LOG" ]
+}

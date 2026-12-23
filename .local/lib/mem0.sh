@@ -135,15 +135,17 @@ mem0_main() {
   shift || mem0_usage
   while [ $# -gt 0 ]; do
     case "$1" in
-      -n) [[ "${2:-}" =~ ^[1-9][0-9]*$ ]] || mem0_usage; n="$2"; shift 2 ;;
-      --json) json=1; shift ;;
+      -n) [ "$verb" = search ] && [[ "${2:-}" =~ ^[1-9][0-9]*$ ]] || mem0_usage; n="$2"; shift 2 ;;
+      --json) case "$verb" in search | show) json=1; shift ;; *) mem0_usage ;; esac ;;
       --) shift; words+=("$@"); break ;;
       -*) mem0_usage ;;
-      *) words+=("$1"); shift ;;
+      *) words+=("$1"); shift
+        # A fact is text from its first word on, so an option inside it is stored, not obeyed.
+        case "$verb ${#words[@]}" in "add 1" | "set 2") words+=("$@"); break ;; esac ;;
     esac
   done
-  [ "${#words[@]}" -gt 0 ] && [ -n "${words[*]}" ] || mem0_usage
-  case "$verb" in search | add) ;; show | drop) [ "${#words[@]}" -eq 1 ] || mem0_usage ;; set) [ "${#words[@]}" -ge 2 ] || mem0_usage ;; *) mem0_usage ;; esac
+  [[ "${words[*]}" == *[![:space:]]* ]] || mem0_usage
+  case "$verb" in search | add) ;; show | drop) [ "${#words[@]}" -eq 1 ] || mem0_usage ;; set) [[ "${words[*]:1}" == *[![:space:]]* ]] || mem0_usage ;; *) mem0_usage ;; esac
   mem0_load || return 1
   case "$verb" in
     search)
