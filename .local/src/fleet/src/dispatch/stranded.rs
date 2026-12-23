@@ -1,14 +1,13 @@
 //! A row adopt-prs filed for a stranded PR that merged since: promote closes it with the merge as proof and
 //! starts nothing.
 
+use super::closers::proven;
 use super::feed::candidates_drop;
 use super::promote::Row;
 use super::promote_tags::words_of;
 use super::sys;
 use crate::ere::Ere;
 use crate::queue::itemevent::chain_event;
-use agent_core::forge::remote::{forge_remote, state_dir, Hosts, NotForgejo};
-use agent_core::merge_proof;
 
 /// The PR a row titled "land or close stranded PR <owner>/<repo>#<N>" names; the title is `notes row parse`'s,
 /// the grammar's home.
@@ -27,26 +26,6 @@ fn stranded_pr(line: &str) -> Option<String> {
     )
     .group(title, 1);
     (!pr.is_empty()).then_some(pr)
-}
-
-/// Whether the merge commit is on the default branch of the PR's checkout, as reap proves an item's; Err is why
-/// it is not proven.
-fn proven(pr: &str, dir: &str, oid: &str) -> Result<(), String> {
-    if oid.is_empty() {
-        return Err("no merge commit".into());
-    }
-    let nowhere = || format!("no checkout of {pr} to prove it on");
-    if dir.is_empty() {
-        return Err(nowhere());
-    }
-    let remote = match forge_remote(dir, &Hosts::from_env(), &state_dir()) {
-        Ok((remote, _)) => remote,
-        Err(NotForgejo::GitHub) => "origin".into(),
-        Err(NotForgejo::Unlisted) => return Err(nowhere()),
-    };
-    let branch = merge_proof::merge_proof_branch(dir, &remote, &merge_proof::env_branch())
-        .ok_or_else(|| format!("no {remote} branch to prove on in {dir}"))?;
-    merge_proof::evidence(dir, &remote, &branch, oid)
 }
 
 /// Whether the row was closed: its PR reads merged on the forge and its merge commit is proven. ar-9348 was
@@ -71,7 +50,7 @@ pub(super) fn closed(r: &Row, line: &str) -> bool {
     if state != "MERGED" {
         return false;
     }
-    let done = proven(&pr, &dir, oid).and_then(|()| {
+    let done = proven(&pr, &dir, oid).and_then(|_| {
         let proof = format!("pr:{pr} commit:{}", &oid[..oid.len().min(12)]);
         r.ptask(&["done", key, "--proof", &proof])
     });
