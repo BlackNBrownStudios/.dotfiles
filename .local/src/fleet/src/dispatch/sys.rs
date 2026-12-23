@@ -10,6 +10,7 @@ use crate::ask::sys::{run, Opt, Ran};
 use crate::call::say;
 use crate::json::{self, Value};
 use crate::kept::Call;
+use crate::planlinks::{Commands, Feeds};
 use crate::queue::moveverbs::Ends;
 use std::path::PathBuf;
 
@@ -245,6 +246,19 @@ pub fn queue_read(args: &[&str]) -> Ran {
     let mut r = queue_ran(queue(args));
     r.out.truncate(r.out.trim_end_matches('\n').len());
     r
+}
+
+/// The items of one `agent-queue list --json`, None when the list was not read whole.
+pub fn queue_items(args: &[&str]) -> Option<Vec<Value>> {
+    let r = queue_read(args);
+    json::slurp(&r.out, "agent-queue list")
+        .ok()
+        .filter(|_| r.ok())
+}
+
+/// `notes board --json`, or its rows `ids` whatever version or state they are in; None when it was not read.
+pub fn board(ids: &[String]) -> Option<Value> {
+    json::parse(&Commands.board(ids)?)
 }
 
 /// `agent-queue <args> >/dev/null`: its exit, its stderr shown.

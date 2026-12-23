@@ -16,6 +16,14 @@ use crate::ere::Ere;
 use crate::json::{self, Value};
 use std::collections::{HashMap, HashSet};
 
+/// The hold of an item a pending ask holds, group 1 the ask's tag.
+pub(super) const PENDING_ASK: &str = "^ask:([^ ]+) \\(pending\\)";
+
+/// Whether the item's `after:` names the slug.
+pub(super) fn follows(it: &Value, slug: &str) -> bool {
+    key_text(it, "after").split([' ', ',']).any(|a| a == slug)
+}
+
 pub(super) const OPS: &Ops = &[
     ("reap-held-rows", &[], 0, |_| Ok(reap())),
     ("held-queued", &["--cut"], 0, |c| {
@@ -101,7 +109,7 @@ impl<'a> Queue<'a> {
             at: Ere::new("^at:([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2})$"),
             takes: Ere::new("^takes [^ ,]+, whose gate #[^ ]+ waits: "),
             rbw: Ere::new("^rbw:[^ ]+ \\(not in rbw yet\\)$"),
-            ask: Ere::new("^ask:[^ ]+ \\(pending\\)"),
+            ask: Ere::new(PENDING_ASK),
         }
     }
 
@@ -145,12 +153,9 @@ impl<'a> Queue<'a> {
     /// Whether a queued item outside `with` waits after `slug`: a return takes an item's queued
     /// followers along, so it would move that one too.
     fn followed(&self, slug: &str, with: &HashSet<String>) -> bool {
-        self.queued.iter().any(|q| {
-            !with.contains(&key_text(q, "slug"))
-                && key_text(q, "after")
-                    .split([' ', ','])
-                    .any(|after| after == slug)
-        })
+        self.queued
+            .iter()
+            .any(|q| !with.contains(&key_text(q, "slug")) && follows(q, slug))
     }
 
     /// Each item the reap step returns with why: the returnable ones no item outside them follows.
