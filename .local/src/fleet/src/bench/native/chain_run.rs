@@ -79,11 +79,7 @@ struct Run<'a> {
 
 impl<'a> Run<'a> {
     fn new(t: i64, cache: &'a Cache) -> Run<'a> {
-        Run {
-            t,
-            cache,
-            fix: 0,
-        }
+        Run { t, cache, fix: 0 }
     }
 
     fn days(&self) -> i64 {
