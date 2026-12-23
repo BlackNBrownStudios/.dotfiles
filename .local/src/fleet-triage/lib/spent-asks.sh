@@ -118,9 +118,10 @@ triage_spent_write() {
       say "triage: could not drop the ask $id of a red that left"
   done <<<"$left"
   triage_held_write "$1" "$left"
+  # TRIAGE_REDS_FILE is the key and priority of each routed row, what this pass read red (ar-11103).
   # A failed write says so and leaves no temp file; the old file then ages past TRIAGE_SPENT_STALE_MIN.
-  awk -F'\t' -v OFS='\t' 'NR == FNR { if ($5 != "" && $5 != "-" && !s[$5 SUBSEP $1]++) m[$5] = ($5 in m ? m[$5] "\037" : "") $1; next } NF && !seen[$1]++ { print $1, $2, $3, ($1 in m ? m[$1] : $2) }' <(printf '%s\n' "${2:-}") <(printf '%s' "$1") > "$TRIAGE_SPENT_FILE.$$" && mv "$TRIAGE_SPENT_FILE.$$" "$TRIAGE_SPENT_FILE" \
-    || { rm -f "$TRIAGE_SPENT_FILE.$$"; say "triage: could not write $TRIAGE_SPENT_FILE"; }
+  awk -F'\t' -v OFS='\t' 'NR == FNR { if ($5 != "" && $5 != "-" && !s[$5 SUBSEP $1]++) m[$5] = ($5 in m ? m[$5] "\037" : "") $1; next } NF && !seen[$1]++ { print $1, $2, $3, ($1 in m ? m[$1] : $2) }' <(printf '%s\n' "${2:-}") <(printf '%s' "$1") > "$TRIAGE_SPENT_FILE.$$" && mv "$TRIAGE_SPENT_FILE.$$" "$TRIAGE_SPENT_FILE" && cut -f1,3 <<<"${2:-}" > "$TRIAGE_REDS_FILE.$$" && mv "$TRIAGE_REDS_FILE.$$" "$TRIAGE_REDS_FILE" \
+    || { rm -f "$TRIAGE_SPENT_FILE.$$" "$TRIAGE_REDS_FILE.$$"; say "triage: could not write $TRIAGE_SPENT_FILE or $TRIAGE_REDS_FILE"; }
 }
 
 # triage_held_write <spent lines> <left: cause TAB ask lines>: TRIAGE_HELD_FILE keeps the ask of each cause

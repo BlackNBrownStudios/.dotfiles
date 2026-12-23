@@ -207,6 +207,10 @@ load 'common'
   f gm-2 'queue item gm-2 ended failed'
   f gm-3 'x'; f gm-3 'y'
   sheet_asks
+  # Verdicts that cannot be read are said and fail, never read as no held row (ar-10975); the next call asks.
+  run store_fails judged-keys ask_failed_rows
+  assert_failure 1
+  grep -q 'ask_failed_rows: the verdicts could not be read' "$FLEET_DISPATCH_JOURNAL" || fail "no log line"
   run ask_failed_rows
   assert_success
   assert_output 'asked about game: gm-1 (failed 2 times, decision sheet sheet1)'

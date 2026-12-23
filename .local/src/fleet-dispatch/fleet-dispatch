@@ -22,7 +22,8 @@
 #                                    or a fill held on a board behind origin on every pass for that long with rows to pick, starts or not,
 #                                    or a queue item with a board row held that long on what the row could carry (held_queued), starts or not,
 #                                    (a trainee pool dry that long is printed, and trips nothing); a trip leads with a
-#                                    `reason:` line naming its branches, and each run records them for stats (STARVED_REC)
+#                                    `reason:` line naming its branches, and each run records them for stats (STARVED_REC);
+#                                    rc 2 `unreadable:` when the open rows could not be read and nothing else trips
 #   fleet-dispatch sprint-stalled    rc 1 naming each agent row of an open sprint with no queue item, session or open gate
 #                                    for DISPATCH_STARVED_MIN (watch sprint-stalled); rc 2 when a read fails
 #   fleet-dispatch requested-stalled rc 1 naming each human-asked #requested agent row 72h or more old with no queue item
@@ -353,8 +354,8 @@ def rank: any(.[]; (.pool_idle // "") != "") as $pi
 PROJECT_MAP_FILE=$DISPATCH_PROJECT_MAP
 # shellcheck source=../lib/plan-phases.sh
 . "$HERE/../lib/plan-phases.sh"
-# shellcheck source=../lib/session-outcomes.sh
-. "$HERE/../lib/session-outcomes.sh"   # forge_canonical (origin-repo.sh), so_forgejo_*
+# shellcheck source=../lib/forge-pr.sh
+. "$HERE/../lib/forge-pr.sh"   # forge_canonical (origin-repo.sh), so_forgejo_*
 # shellcheck source=../lib/agent-merge-proof.sh
 . "${MERGE_PROOF_LIB:-$HERE/../lib/agent-merge-proof.sh}"
 # shellcheck source=../lib/pr-ci.sh

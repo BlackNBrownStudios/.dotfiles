@@ -104,9 +104,14 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 ];
 
 /// The settings the reds read whose `: "${KEY:=default}"` line is a shared lib's under `.local/lib`
-/// (board-keys, main-state, plan-phases): `KEY` and its default as written there.
+/// (board-keys, triage-routes, main-state, plan-phases): `KEY` and its default as written there.
 pub const LIB_DEFAULTS: &[(&str, &str)] = &[
     ("KPI_BOARD", "agent-runtime"),
+    (
+        "TRIAGE_REDS_FILE",
+        "${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-reds",
+    ),
+    ("TRIAGE_SPENT_STALE_MIN", "60"),
     ("MAIN_STALE_HOURS", "72"),
     ("MAIN_CACHE", "${XDG_CACHE_HOME:-$HOME/.cache}/fleet"),
     ("PLAN_CUTOVER_EPOCH", planlinks::CUTOVER_EPOCH),

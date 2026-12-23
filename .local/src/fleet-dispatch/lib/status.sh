@@ -24,7 +24,7 @@ stopped_line() { local rc=0; dispatch_store stopped-line --min "$DISPATCH_STARVE
 # origin on every pass for over DISPATCH_STARVED_MIN with rows to pick trips on every return, starts or not
 # (fill_held_streak): 2026-12-08, 33 held passes drained the queue while its last items still started.
 cmd_starved() {
-  local items board last cut started why stopped dead kpi dry queue qrc human mine fill failing
+  local items board last cut started why stopped dead kpi dry queue qrc human mine fill failing unread=0
   load_gates   # once, for the picks and unjudged rows it counts
   cut=$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 ))
   queue=$(runnable); qrc=$?
@@ -58,7 +58,7 @@ cmd_starved() {
   ACCT_ROWS=$(claude-acct room --json 2>/dev/null)
   local TARGET TOTAL_LIVE NEEDS_LIVE NEEDS_NOTE
   pace_target
-  dead=$(stuck_rows) kpi=$(unowned_streak) fill=$(fill_held_streak "$cut") failing=$(starts_failing "$cut")
+  dead=$(stuck_rows) kpi=$(unowned_streak) failing=$(starts_failing "$cut"); fill=$(fill_held_streak "$cut") || unread=2
   # A run start in the window proves the passes move the queue, which clears the high items they work
   # through in order. It does not clear an urgent item they passed over: that one sits first in the
   # order, so a pass that started others and not it is held by something specific to it (2026-11-10:
@@ -68,10 +68,10 @@ cmd_starved() {
     ! jq -e --argjson cut "$cut" --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'select(runs_now($now; $h) and .t != null and .t < $cut)' <<<"$queue" >/dev/null 2>&1; then
     starved_side "$dead" "$kpi" "$fill" "$failing"; return
   fi
-  [ "$qrc" = 0 ] || { starved_side "$dead" "$kpi" "$fill" "$failing" || :; echo "agent-queue unreadable"; return 1; }
-  starved_items "$cut" "$queue" || { starved_side "$dead" "$kpi" "$fill" "$failing" || :; echo "agent-queue unreadable"; return 1; }
+  [ "$qrc" = 0 ] || { unread=0 starved_side "$dead" "$kpi" "$fill" "$failing" || :; echo "agent-queue unreadable"; return 1; }
+  starved_items "$cut" "$queue" || { unread=0 starved_side "$dead" "$kpi" "$fill" "$failing" || :; echo "agent-queue unreadable"; return 1; }
   # A fleet at its pace target never reaches the fill, so its unjudged rows wait (below): no scan.
-  board=''; [ -n "$TOTAL_LIVE" ] && [ "$TOTAL_LIVE" -ge "$TARGET" ] || board=$(board_starved "$cut")
+  board=''; [ -n "$TOTAL_LIVE" ] && [ "$TOTAL_LIVE" -ge "$TARGET" ] || board=$(board_starved "$cut") || unread=2
   [ -n "$stopped$items$board" ] || { starved_side "$dead" "$kpi" "$fill" "$failing"; return; }
   # A full fleet is working, not blocked (cmd_run): at its pace target no pass starts a high item,
   # so one waits on sessions finishing, and no pass reaches the fill there, so unjudged board rows
@@ -99,7 +99,7 @@ cmd_starved() {
   # shellcheck source=/dev/null
   . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null &&
     last=$(tail -n 1 "$(proof_state_dir)/fleet-dispatch/activity.log" 2>/dev/null)
-  starved_side "$dead" "$kpi" "$fill" "$failing" || :
+  unread=0 starved_side "$dead" "$kpi" "$fill" "$failing" || :
   [ -z "$stopped" ] || { starve_mark hold; echo "$stopped"; }
   if [ -n "$items" ]; then
     starve_mark item; echo "runnable over ${DISPATCH_STARVED_MIN} min and not started:"
@@ -123,14 +123,14 @@ starved_run() {
   # A twin trips whatever else holds or moves the queue: no hold, load or run start clears it, since no
   # pass can start that item until one copy goes. So does a row-state record that fails to write every pass
   # (row_state_failing): no hold or start writes it. On a trip they go before the probe's own lines, whose last
-  # one triage files the red under; on a clean probe they replace the body, which said nothing starved.
+  # one triage files the red under; on a clean or a failed probe they replace the body, which named no trip.
   local lead rsf
   lead=$(q=${AGENT_QUEUE_DIR:-$(store_dir queue 2>/dev/null)} && dispatch_store queue-twins --dir "$q")   # twins: fleet src/dispatch/starve.rs
   [ -z "$lead" ] || starve_mark twin
   rsf=$(row_state_failing)
   [ -z "$rsf" ] || { starve_mark rowstate; lead+="${lead:+$'\n'}$rsf"; }
   if [ -n "$lead" ]; then
-    if [ "$rc" = 0 ]; then
+    if [ "$rc" != 1 ]; then
       rc=1; printf '%s\n' "$lead" >"$out"
     else
       printf '%s\n' "$lead" | cat - "$out" >"$out.t" && mv "$out.t" "$out"
@@ -178,7 +178,7 @@ held_queued() { dispatch_store held-queued --cut "$1"; }
 # starved_side <stuck_rows lines> [<unowned_streak lines>] [<fill_held_streak line>] [<starts_failing line>] -> the
 # stalled_full and failing lines, the held fill's line, the held queue items (held_queued over DISPATCH_STARVED_MIN),
 # those rows under their header, then the KPI lines, and rc 1 when there is any: what trips cmd_starved on a return
-# nothing else trips. Marks each of those branches (stalled, failing, fill, held) and each of those rows `row:<key>`
+# nothing else trips. With none and a failed walk (cmd_starved's `unread`), rc 2 `unreadable:`, never healthy. A return that trips anyway passes unread=0: Sentinel reads an `unreadable:` line before the trip, and would page nobody. Marks each of those branches (stalled, failing, fill, held) and each of those rows `row:<key>`
 # in the starved_run's marks file (starve_mark). A held item trips on any return: the queue holds only work that can
 # start now, so one a row could carry that a pass left queued is a fault whatever else moves (plan
 # pasted-content-id-65a2-ng-the-misty-pancake P4, ar-10197).
@@ -186,7 +186,7 @@ starved_side() {
   local stalled held
   stalled=$(stalled_full)
   held=$(held_queued "$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 ))")
-  [ -n "$1${2:-}${3:-}${4:-}$stalled$held" ] || return 0
+  [ -n "$1${2:-}${3:-}${4:-}$stalled$held" ] || { [ "${unread:-0}" = 0 ] || echo "unreadable: the walk of the open rows failed"; return "${unread:-0}"; }
   [ -z "$stalled" ] || { starve_mark stalled; echo "$stalled"; }
   [ -z "$held" ] || { starve_mark held; echo "queue items held over $DISPATCH_STARVED_MIN min on what their board row could carry (reap returns them; agentctl logs fleet-dispatch, grep \"held item\", says why one stayed):"; sed 's/^/  /' <<<"$held"; }
   [ -z "${4:-}" ] || { starve_mark failing; echo "$4"; }
@@ -300,30 +300,30 @@ stalled_full() {
 
 # fill_held_streak <cut epoch> -> one line when every real pass since before <cut> held its fill on a board behind
 # origin (FILL_HELD_REC, fill_held_record: the run's first held pass before <cut>, its last at or after it), and the
-# board has rows a pass would pick (picks); else nothing. A run start does not clear it:
+# board has rows a pass would pick (picks); else nothing, status 1 when those rows could not be read. A run start does not clear it:
 # the queue's own items still start while no row reaches it (the 2026-12-08 drain).
 fill_held_streak() {
   local n first last rows
   read -r n first last 2>/dev/null <"$FILL_HELD_REC" || return 0
   [[ "${n:-}" =~ ^[1-9][0-9]*$ && "${first:-}" =~ ^[0-9]+$ && "${last:-}" =~ ^[0-9]+$ ]] || return 0
   [ "$first" -lt "$1" ] && [ "$last" -ge "$1" ] || return 0
-  rows=$(picks "$(all_open)" 999 | grep -c . || true)
-  [ "$rows" -gt 0 ] || return 0
-  echo "the fill held on $n passes in a row since $(date -d "@$first" +%H:%M): this store could not be brought up to origin, so $rows board row(s) a pass would pick wait unpromoted (the fill held lines: agentctl logs fleet-dispatch; the sync's: $(store_root)/.sync/sync.log)"
+  rows=$(all_open) && rows=$(picks "$rows" 999) || return 1
+  [ -n "$rows" ] || return 0
+  echo "the fill held on $n passes in a row since $(date -d "@$first" +%H:%M): this store could not be brought up to origin, so $(wc -l <<<"$rows") board row(s) a pass would pick wait unpromoted (the fill held lines: agentctl logs fleet-dispatch; the sync's: $(store_root)/.sync/sync.log)"
 }
 
 # board_starved <cut epoch> -> a line naming the unjudged rows when the board has some and no verdict
-# was written since <cut>, the human here or away (a pass judges either way); else nothing. An `error`
+# was written since <cut>, the human here or away (a pass judges either way); else nothing, status 1 when the rows could not be read. An `error`
 # verdict counts as written, and so does a budget stop's touch: a pass whose judge fails or stops
 # already publishes FAILED or BLOCKED (settle), which fleet-liveness reads.
 board_starved() {
-  local judged n
+  local judged rows
   judged=$(stat -c %Y "$VERDICTS" 2>/dev/null || echo 0)
   [ "$judged" -lt "$1" ] || return 0
-  n=$(unjudged_rows | grep -c . || true)
-  [ "$n" -gt 0 ] || return 0
+  rows=$(unjudged_rows) || return 1
+  [ -n "$rows" ] || return 0
   if [ "$judged" = 0 ]; then judged=never; else judged=$(date -d "@$judged" -Iminutes); fi
-  echo "$n board rows unjudged, none judged since $judged"
+  echo "$(wc -l <<<"$rows") board rows unjudged, none judged since $judged"
 }
 
 # sprint-stalled and requested-stalled -- rc 1 naming each open sprint row, or each old #requested row, that nothing

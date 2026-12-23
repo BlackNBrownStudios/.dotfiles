@@ -9,7 +9,9 @@ use super::{hold, live};
 use crate::bench::{board, reds, routes, watch};
 use crate::ere::Ere;
 use crate::json::Value;
+use crate::triage_files::fresh;
 use std::path::Path;
+use std::time::{Duration, UNIX_EPOCH};
 
 /// The queue items of the last REDS_DAYS, one value each (TRIAGE_ITEMS_CMD under the read cache).
 pub fn queue_items(cache: &Cache, now: i64) -> Result<Vec<Value>, String> {
@@ -137,6 +139,21 @@ fn rowed(rows: &str) -> Vec<String> {
         .collect()
 }
 
+/// What the last triage pass read red (TRIAGE_REDS_FILE); None when none finished in the last
+/// TRIAGE_SPENT_STALE_MIN minutes, so a stopped triage holds no red back from reds_unfixed.
+fn seen(now: i64) -> Option<reds::Seen> {
+    let file = conf::get("TRIAGE_REDS_FILE");
+    let stale = conf::whole("TRIAGE_SPENT_STALE_MIN")
+        .ok()?
+        .try_into()
+        .ok()?;
+    let now = UNIX_EPOCH + Duration::from_secs(now.try_into().ok()?);
+    let text = fresh(Path::new(&file), stale, now)?;
+    let at = std::fs::metadata(&file).and_then(|m| m.modified()).ok()?;
+    let at = at.duration_since(UNIX_EPOCH).ok()?.as_secs_f64();
+    Some(reds::seen(&String::from_utf8_lossy(&text), at))
+}
+
 /// The open rows of the KPI_BOARD board fleet-bench keyed; Err after saying so when unread.
 fn board_rows(cache: &Cache) -> Result<Vec<String>, ()> {
     let mut argv = io::words(&super::set("BENCH_NOTES_CMD"));
@@ -207,6 +224,8 @@ pub fn reds_json(cache: &Cache, now: i64) -> Result<(Vec<Value>, bool), ()> {
         merged_at: reds::merged_at(&ledger, &moved),
         moved,
         rowed: reds::rowed(&rowed),
+        seen: seen(now),
+        patience: conf::whole("TRIAGE_WATCH_AFTER").map_err(fail)? as f64,
         now: now as f64,
         hold_s: (conf::whole("HOLD_HOURS").map_err(fail)? * 3600) as f64,
         samples: conf::whole("REDS_ETA_SAMPLES").map_err(fail)? as f64,

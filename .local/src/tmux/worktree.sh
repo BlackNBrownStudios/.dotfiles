@@ -94,8 +94,8 @@ SELF="$(realpath "${BASH_SOURCE[0]}")"
 . "${SELF%/*}/panel-lib.sh" || exit 1
 . "${SELF%/*}/worlds.sh" || exit 1
 # origin-repo.sh (main_checkout, is_linked_checkout), and the one Forgejo client (so_forge_remote, so_forgejo_*).
-# shellcheck source=../../lib/session-outcomes.sh
-. "${SELF%/*}/../../lib/session-outcomes.sh" || exit 1
+# shellcheck source=../../lib/forge-pr.sh
+. "${SELF%/*}/../../lib/forge-pr.sh" || exit 1
 # shellcheck source=../../lib/agent-merge-proof.sh
 . "${SELF%/*}/../../lib/agent-merge-proof.sh" || exit 1   # merge_proof_branch, for wt_default_branch
 # shellcheck source=../../lib/agent-units.sh
