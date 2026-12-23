@@ -9,6 +9,7 @@
 
 pub mod active;
 pub mod adopt;
+pub mod ahead;
 pub mod board;
 pub mod canary;
 pub mod candidates;

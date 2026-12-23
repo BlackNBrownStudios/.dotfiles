@@ -41,6 +41,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         .or_else(|| route(c, super::runnow::OPS))
         .or_else(|| route(c, super::records::OPS))
         .or_else(|| route(c, super::active::OPS))
+        .or_else(|| route(c, super::ahead::OPS))
         .or_else(|| route(c, super::lost::OPS))
         .or_else(|| route(c, super::live::OPS))
         .or_else(|| route(c, super::locks::OPS))
