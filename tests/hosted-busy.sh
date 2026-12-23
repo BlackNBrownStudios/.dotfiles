@@ -41,7 +41,7 @@
 # A planned run's shards: fast needs queue-bin, which waits for a hosted slot and builds the fronts, so its jobs are
 # created up to minutes after its weights job counted, and until then the jobs list shows none of
 # them. Its weights job puts its hosted count in a notice annotation, "hosted shards", read here
-# from then until they exist, also while queue-bin waits for its slot (count_run says why).
+# from then until they exist, also while queue-bin waits for its hosted slot (count_run says why).
 # Why: run 48212092763 (2026-12-09) planned in the same minute as 48212213827, both read 15-16
 # slots free, and 9 of its hosted shards waited over two minutes.
 # A transient failure is retried, never guessed: a 5xx, 408 or 429 from the API, or a call curl
@@ -180,7 +180,7 @@ STUCK_S=120
 # planned shards it has not created yet, its weights job's notices. A job's id is its check run's,
 # whose annotations hold the notices.
 count_run() {
-  local r=$1 n waiting running stuck ids j a
+  local r=$1 n waiting running stuck ids k j a
   run_jobs "$r" "$2" >"$tmp/$r"
   n=$(jq -e '[.jobs[] | select(.status != "completed" and any(.labels[]; test("^(ubuntu|windows|macos)-")))] | length' "$tmp/$r")
   read -r waiting running stuck < <(jq -r --arg stuck "$STUCK_S" '
@@ -191,18 +191,24 @@ count_run() {
   # Planned, not created: weights done or still finishing (none yet reads 0: run 48355239007 read
   # none 6 s after the step that wrote it ended, 4 s before its job did) and no fast job listed, not even fast's skipped one. A list cut at 100
   # jobs holds fast's, unseen: nothing but fast takes a run that far. Both notices count while the
-  # run's queue-bin still waits for a runner. Its hosted shards wait behind it for the same slots:
-  # queue-bin runs hosted alone (unit/ci_tier_uploads.bats), so it waits only when hosted is full.
-  # On the pool, where it ran until ar-11145, it could wait hours with hosted idle, and counting them
-  # then read a false full (run 48911605901, ar-9179). Its pool shards join the home line minutes
-  # later (the hosted wait's p99 is 520 s), so they count as waiting there now (ar-9053). The job
-  # names are tests.yml's (tests/unit/hosted_busy.bats pins all three).
+  # run's queue-bin still waits for a hosted runner: its hosted shards wait behind it for the same slots.
+  # A queue-bin that waits at home (a run planned before ar-11145 moved the job) keeps its run's hosted
+  # shards out: it can wait hours with hosted idle, and counting them reads a false full (run
+  # 48911605901 read 222 busy of the cap 60 with no hosted job queued or running, ar-9179). Its pool
+  # shards count either way, as they join the home line minutes later (ar-9053). The job names are
+  # tests.yml's (tests/unit/hosted_busy.bats pins all three).
+  # Each id comes as "both:<id>" or, for a run whose queue-bin waits at home, "pool:<id>".
   ids=$(jq -r 'if .total_count > (.jobs | length) or any(.jobs[]; (.name // "") | startswith("fast tier (")) then empty
-    else .jobs[] | select(.name == "shard weights" and (.conclusion == "success" or .status != "completed")) | .id end' "$tmp/$r")
-  for j in $ids; do
+    else (if any(.jobs[]; .name == "fleet front binaries" and .status != "in_progress" and .status != "completed"
+        and (any(.labels[]; test("^(ubuntu|windows|macos)-")) | not)) then "pool" else "both" end) as $k
+      | .jobs[] | select(.name == "shard weights" and (.conclusion == "success" or .status != "completed")) | "\($k):\(.id)" end' "$tmp/$r")
+  for k in $ids; do
+    j=${k#*:}
     gh_get "check-runs/$j/annotations?per_page=100" >"$tmp/a$j"
-    a=$(jq -e '[.[] | select(.title == "hosted shards") | .message | tonumber] | last // 0' "$tmp/a$j")
-    n=$((n + a))
+    if [ "${k%%:*}" = both ]; then
+      a=$(jq -e '[.[] | select(.title == "hosted shards") | .message | tonumber] | last // 0' "$tmp/a$j")
+      n=$((n + a))
+    fi
     a=$(jq -e '[.[] | select(.title == "pool shards") | .message | tonumber] | last // 0' "$tmp/a$j")
     waiting=$((waiting + a))
   done

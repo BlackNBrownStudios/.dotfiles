@@ -287,11 +287,12 @@ fixture_page() {
 }
 
 # fixture_named <run id> <name:status:conclusion:id>...: that run's jobs by name, each on the runner
-# tests.yml gives it: queue-bin (fleet front binaries) hosted, the rest on the pool
+# tests.yml gives it: queue-bin (fleet front binaries) on $FRONTS_ON, hosted unless a test says
+# otherwise, the rest on the pool
 fixture_named() {
   local r=$1
   shift
-  jq -cn '{jobs: [$ARGS.positional[] | split(":") | {name: .[0], status: .[1], conclusion: (.[2] | if . == "" then null else . end), id: (.[3] | tonumber), labels: [if .[0] == "fleet front binaries" then "ubuntu-24.04" else "self-hosted" end]}]}' --args "$@" >"$API/actions_runs_${r}_jobs_filter_latest_per_page_100"
+  jq -cn '{jobs: [$ARGS.positional[] | split(":") | {name: .[0], status: .[1], conclusion: (.[2] | if . == "" then null else . end), id: (.[3] | tonumber), labels: [if .[0] == "fleet front binaries" then (env.FRONTS_ON // "ubuntu-24.04") else "self-hosted" end]}]}' --args "$@" >"$API/actions_runs_${r}_jobs_filter_latest_per_page_100"
 }
 
 # fixture_notice <job id> <hosted count>: that weights job's "hosted shards" annotation
@@ -405,6 +406,28 @@ fixture_notice() {
   run --separate-stderr "$SUBJECT"
   assert_success
   assert_hosted 78
+}
+
+@test "a run whose queue-bin job waits at home holds no hosted slot until queue-bin runs" {
+  # A run planned before ar-11145 moved the job. At 2026-12-23 00:25Z seven such runs had planned 175
+  # hosted shards that held none of the cap's 60 slots.
+  fixture_runs 1
+  fixture_jobs 1 in_progress:ubuntu-24.04
+  fixture_queued 2@60
+  fixture_notice 21 39
+  for s in queued waiting pending requested blocked; do
+    FRONTS_ON=job-pod fixture_named 2 "shard weights:completed:success:21" "fleet front binaries:$s::22"
+    run --separate-stderr "$SUBJECT"
+    assert_success
+    assert_hosted 1
+  done
+  # Negative control: once it runs, or is done, its run's planned shards count.
+  for s in in_progress:: completed:success:; do
+    FRONTS_ON=job-pod fixture_named 2 "shard weights:completed:success:21" "fleet front binaries:${s}22"
+    run --separate-stderr "$SUBJECT"
+    assert_success
+    assert_hosted 40
+  done
 }
 
 # fixture_notices <job id> <hosted count> <pool count>: that weights job's two shard notices
