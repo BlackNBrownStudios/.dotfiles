@@ -11,6 +11,7 @@
 use super::op::{lines, Ops};
 use super::pace::has_tag;
 use super::rank::{open_row, rank_fields, t3_row, Board, Regs, Today};
+use super::rollup::or_text;
 use super::rowfacts::{self, cleanup_of, scope_off, t3_skips, Holds};
 use super::walkload::{row_kinds, Kinds};
 use super::{board, covered, sys, verbs, walk};
@@ -1117,15 +1118,6 @@ pub(super) fn judged_keys() -> Result<Vec<String>, i32> {
     let sig = verbs::sig()?;
     let rules = crate::judge::rules(Path::new(&var("DISPATCH_POLICY")));
     Ok(judged_lines(&verdicts, &sig, &rules))
-}
-
-fn or_text(v: &Value, k: &str, unset: &str) -> String {
-    let c = v.at(k);
-    if c.truthy() {
-        c.text()
-    } else {
-        unset.to_string()
-    }
 }
 
 /// The row line and details verdict `v` covers while it is in force ("*" is any), the one rule of
