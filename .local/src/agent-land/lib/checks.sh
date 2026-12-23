@@ -175,7 +175,7 @@ lost_runner_note() {
   local rollup=${1-} ids repo="${pr_ref%#*}"
   [ -z "$fj" ] || return 0
   [ -n "$rollup" ] || gh_read rollup pr view "$pr" "${R[@]}" --json statusCheckRollup || return 0
-  ids=$(jq -r "$CI_JQ"' red' <<<"$rollup" 2>/dev/null) || return 0
+  ids=$(pr_ci red <<<"$rollup" 2>/dev/null) || return 0
   [ -n "$ids" ] && [ "$ids" != - ] || return 0
   [ "$repo" != "$pr_ref" ] || repo='{owner}/{repo}'
   "${LOST_RUNNER_BIN:-$LAND_BIN/ci-lost-runner}" "$repo" "$ids" 2>/dev/null | sed 's/^/; /' | tr -d '\n'
@@ -193,7 +193,7 @@ checks_by_conclusion() {
     net_error "$gh_err" || fail checks "reading the checks after the watch timed out: $(lastline "$gh_err")"
     net_retry "$gh_err"
   done
-  case "$(jq -r "$CI_JQ"' ci' <<<"$rollup")" in
+  case "$(pr_ci ci <<<"$rollup")" in
   PASS)
     head_runs_read runs && ! rerun_stuck "$runs" && ! required_unlisted "$(jq -c '[.statusCheckRollup[]? | {name: (.name // .context)}]' <<<"$rollup")" || return 1
     echo "checks: green"
@@ -210,9 +210,7 @@ checks_by_conclusion() {
     return 2
     ;;
   FAIL)
-    red=$(jq -c "$CI_JQ"' [checks | .[] | select((.conclusion // .state // "") | test(red_re))
-      | {name: (.name // .context // "check"), workflow: (.workflowName // ""), completedAt, link: .detailsUrl,
-         bucket: (if (.conclusion // .state // "") | test("CANCEL") then "cancel" else "fail" end)}]' <<<"$rollup")
+    red=$(pr_ci red-list <<<"$rollup")
     queued=$(newer_runs "$red") || {
       net_error "$queued" || fail checks "$(jq -r 'map(.name) | join(", ")' <<<"$red") (reading the runs on the head: $(lastline "$queued"))"
       net_retry "$queued"
@@ -356,8 +354,8 @@ wait_checks() {
       # drops it (dotfiles#2437, ar-3095). Green only when the rollup lists every cancelled name; a lost
       # connection reads again, and any other failed read leaves the cancelled check as the verdict.
       if gh_read rollup pr view "$pr" "${R[@]}" --json statusCheckRollup; then
-        if [ "$(jq -r --slurpfile c <(printf '%s\n' "$cancelled") "$CI_JQ"' if ([.statusCheckRollup[]?.name] as $n | $c[0] | all(.name as $k | $n | index([$k])))
-            then ci else "MISSING" end' <<<"$rollup" 2>/dev/null)" = PASS ]; then
+        if jq -e --slurpfile c <(printf '%s\n' "$cancelled") '[.statusCheckRollup[]?.name] as $n | $c[0] | all(.name as $k | $n | index([$k]))' \
+          <<<"$rollup" >/dev/null 2>&1 && [ "$(pr_ci ci <<<"$rollup")" = PASS ]; then
           ! green_held "$listed" || { try=0; continue; }
           echo "checks: green (cancelled: $names, another run of its workflow on the head passed for it)"
           had_checks=yes
@@ -599,7 +597,7 @@ head_has_workflows() {
 # read once per CHECKS_PENDING_POLL while a status is pending, and CHECKS_POLL apart while none is
 # reported yet, through the pr-head-checks op and pr-ci.sh's ci (warning passes, each context by its newest run).
 fj_wait_checks() {
-  local try st head deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT))
+  local try st head rollup deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT))
   head=$(git rev-parse HEAD)
   for ((try = 1; ; try++)); do
     wait_handoff
@@ -611,21 +609,23 @@ fj_wait_checks() {
       continue
     }
     net=0 # a read that answered ends the run of lost ones: a long wait meets several separate bursts
-    case "$(jq -r "$CI_JQ"' {statusCheckRollup: .} | ci' <<<"$st")" in
+    rollup="{\"statusCheckRollup\":$st}"
+    case "$(pr_ci ci <<<"$rollup")" in
     PASS)
       echo "checks: green"
       had_checks=yes
       return 0
       ;;
-    FAIL) fail checks "$(jq -r "$CI_JQ"' {statusCheckRollup: .} | [checks[] | select((.conclusion // .state // "") | test(red_re)) | .name] | join(", ")' <<<"$st")" ;;
+    FAIL) fail checks "$(pr_ci red-list <<<"$rollup" | jq -r 'map(.name) | join(", ")')" ;;
     PENDING)
       try=0
       sleep "$CHECKS_PENDING_POLL"
       ;;
-    *)
+    NONE)
       [ "$try" -lt "$CHECKS_TRIES" ] || { first_run_wait "$try" || { no_checks; return 0; }; continue; }
       sleep "$CHECKS_POLL"
       ;;
+    *) fail checks "Forgejo status read: the statuses gave no verdict: $(lastline "$st")" ;;
     esac
   done
 }
@@ -860,7 +860,7 @@ head_checks_live() {
   repo_fetch . 0 "$remote" >/dev/null 2>&1 || return 1
   ! git merge-base --is-ancestor "$remote/$base" HEAD 2>/dev/null || return 1
   git merge-tree --write-tree --quiet HEAD "$remote/$base" >/dev/null 2>&1 || return 1
-  [ -z "$fj" ] || strict_checks || live=$(pr_op pr-head-checks "$(git rev-parse HEAD)" 2>/dev/null | jq -r "$CI_JQ"' {statusCheckRollup: .} | if ci == "NONE" or any(checks[]; .conclusion // .state // "" | test(red_re)) then "merge" else "live" end') || live=live
+  [ -z "$fj" ] || strict_checks || live=$(pr_op pr-head-checks "$(git rev-parse HEAD)" 2>/dev/null | jq -c '{statusCheckRollup: .}' | pr_ci live) || live=live
   [ -n "$fj" ] || gh_read live pr checks "$pr" "${R[@]}" --json bucket -q 'if length == 0 then "none" elif all(.[]; .bucket == "pass" or .bucket == "pending" or .bucket == "skipping") then "live" else "stale" end' || true  # gh exits 8 while a check is pending
   if [ "$live" != live ] && ! { [ -z "$live" ] && net_error "$gh_err"; }; then
     why=$(head_run_replaces "$live") || return 1

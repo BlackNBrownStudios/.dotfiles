@@ -1,60 +1,28 @@
 # shellcheck shell=bash
 # Sourced, never executed (SC2148).
 #
-# pr-ci.sh - the one reading of a PR's statusCheckRollup, for every script that asks gh whether a
-# PR is red: fleet-sessions (a live session's PR), fleet-dispatch (a parked review item's PR,
-# own_parked_pr), agent-land and the PR board (pr-viewer.sh). Prefix it to a jq filter
-# over a PR's JSON: ci and red are defs.
+# pr-ci.sh - the bash side of the one reading of a PR's statusCheckRollup, for every script that asks gh
+# whether a PR is red: fleet-dispatch (a parked review item's PR, own_parked_pr), agent-land and the PR board
+# (pr-viewer.sh). The rule is Rust, fleet's src/sessions/pr_ci.rs, which says what ci, red and infra mean; pr_ci
+# calls it. Here are its settings, exported because it reads them from the environment (the fleet crate embeds the three
+# it reads, build.rs PR_CI, for fleet-sessions, which runs no bash), and the gh reads it needs beside the rollup.
 #
-# checks -> the rollup with each check's older runs dropped. A new run of a workflow on the same commit (a
-# pull_request edit or a manual run, not a re-run attempt) is a new check suite, and the rollup keeps
-# the old one beside it: platform#1551's failed `Task line` stayed next to the passing one 40s later and
-# read CI red while `gh pr checks` was all green (2026-11-14). A check is its workflow plus its name, and
-# only its entries from the newest Actions run (the run id in detailsUrl) count, so matrix shards that
-# share a name all stay; a status or an entry with no run id is kept as it is. A Forgejo status (so_forgejo_checks) comes
-# with its run id in detailsUrl and its context as its name, so each context counts only its newest run (ar-5884). A cancelled matrix job
-# that never expanded keeps its template name (`fast (${{ matrix.n }})`), which no newer entry shares: it
-# goes once an entry of a newer run of its workflow matches the template. A PR opened and pushed to in the
-# same second gets two pull_request runs on one head and concurrency cancels the older (dotfiles#2437
-# runs 44346646978 and 44346649779, 2026-11-18, ar-3095). Concurrency can also cancel the run with the higher
-# id (#6713's gate guard runs 50916519708 success, 50916521236 cancelled, ar-11108), so ids do not order such
-# twins. So a red that is no verdict of its own (a cancelled job, or a failure that started once its run's cuts
-# were over: an aggregate) goes while another run has that job unfinished, and once another run of the workflow
-# passed whole (every job green or skipped) with that job, started no earlier than the red (an aggregate that
-# run skipped counts, an `if: failure()` one). A failure beside the cuts stands, and without real start times
-# the id order does.
-# ci -> NONE, PENDING, FAIL or PASS: red only once every check has finished.
-# red -> the red checks' Actions job ids, comma-separated, - for one that is not a job (fleet-sessions'
-# gate_ci reads their steps for a gate-line-only red).
-# infra -> true for a FAIL that is the runners' and not the code's: every red check concluded CANCELLED
-# or TIMED_OUT (a job cut at its timeout-minutes on a starved node) or is a cut below, apart from a FAILURE that started
-# only after every such check of its own run had finished, which is an aggregate reading its cancelled
-# needs (dotfiles `gate`, needs: all). One other red beside them is a code red. On 2026-11-25 #3516,
-# #3538 and #3576 read red with every job cancelled at ~617s on starved ARC runners, spent two fix-ci
-# tries each and sat escalated with nothing to fix (fleet-dispatch own_parked_pr reruns them now).
-# A FAILURE that carries stepCount 0 (pr_ci_steps adds it; the rollup itself has no steps) is a cut too:
-# GitHub failed the job having run no step, most often a runner lost before the job began (ar-8164); a
-# container or services image that cannot start looks the same and costs its head's one rerun first.
-# no_step is that reading, the one home of the rule; job_unstarted applies it to an Actions job's own facts
-# ({conclusion, steps}, as fleet-sessions' job_facts keeps them), which carry no rollup stepCount.
-# A FAILURE that carries pullCut (pr_ci_steps adds it) is a cut too: every failure annotation of the job is
-# PR_CI_PULL_CUT's, the test image the registry did not serve, so the job stopped before any test ran (PR 5268
-# run 48233639630 spent fix-ci tries on it, ar-8724), or the fast shard's or a notes part's test step, or a binary job's build or
-# upload step (ar-11447), cut at its own timeout-minutes, the guard since the job's stopped counting the pod's start and stop (ar-10263), or
-# the same cut on an ARC pod, which ends with PR_CI_HOOK_CUT's line alone and no runner "timed out" line, and only
-# when the job ran PR_CI_HOOK_CUT_S or longer (ar-10623: #6377 run 50461303789, shards 16/64 and 20/64 at 600 s) or
-# its failed step ran whole minutes, its own timeout-minutes (ar-11188, PR_CI_HOOK_CUT_SLACK).
-# pull_cut is that reading.
-# red_runs -> the Actions run ids of the red checks, comma-separated, - for none (what a rerun reruns).
+# pr_ci <verb> -> that reading of the PR JSON on stdin; the verbs are agent-core's core_cli/pr_ci.rs (ci, red,
+# red-runs, red-list, live, infra, line, list). Any rc but infra's 1 is no verdict, with nothing printed: a caller
+# never reads it as a green, a red or "no checks".
+pr_ci() {
+  command -v agent-core >/dev/null || { echo "pr-ci: agent-core is not on PATH; build it: cargo build --release --features front --manifest-path ~/.dotfiles/.local/src/fleet/Cargo.toml" >&2; return 127; }
+  agent-core pr-ci "$@"
+}
 # PR_CI_NO_VERDICT: an ERE over workflow names whose checks say nothing about the PR's own branch, left
 # out of ci and red; empty: off. unity-core-playground's Drop closed gates runs on a PR's close or
 # unlabel event and runs Checks again on the PRs the landing slot refused. Its jobs attach to the PR's
 # head, and its concurrency group cancels the older run still queued, so PR #2870 (Checks SUCCESS
-# @bcdee033) read CI FAIL and drew a false nudge (2026-11-18, ar-3499). CI_JQ reads it as $ENV.
+# @bcdee033) read CI FAIL and drew a false nudge (2026-11-18, ar-3499).
 export PR_CI_NO_VERDICT="${PR_CI_NO_VERDICT-^Drop closed gates\$}"
 # REVIEW_CONTEXT: the commit status a second agent's verdict is (agent-land --verdict, validate gate reads it), its one
 # home (skip-guard reads it here too). It is a review, not CI, so ci, red and infra leave it out: a fail verdict
-# would read as red Checks and draw a fix-ci session that has nothing to fix (ar-5450). CI_JQ reads it as $ENV.
+# would read as red Checks and draw a fix-ci session that has nothing to fix (ar-5450).
 export REVIEW_CONTEXT=review
 # PR_CI_REGATE: an ERE over a red job's failure annotations that marks the red as the merge gate's own
 # re-gate, which the merge gate runs and no fix of the branch's can; empty: off. unity-core-playground's
@@ -106,7 +74,7 @@ pr_ci_failures() {
 }
 # pr_ci_steps <owner/repo> -> the PR JSON on stdin, each FAILURE check that is a GitHub Actions job given
 # stepCount, the steps the jobs API lists for it, and pullCut: true when it ran steps and every failure
-# annotation is one line of PR_CI_PULL_CUT's (pr_ci_failures), so CI_JQ infra can read one that ran none, or
+# annotation is one line of PR_CI_PULL_CUT's (pr_ci_failures), so pr_ci infra can read one that ran none, or
 # stopped at the image pull, as a cut. A Forgejo status (its URL is no github.com job) and every other check
 # pass unchanged. rc 1, printing nothing, when stdin is not a PR's JSON or gh cannot read a job, or cannot
 # read the annotations of a job whose pull verdict decides infra; one that decides nothing reads as no cut.
@@ -140,62 +108,9 @@ pr_ci_steps() {
   [ -n "$unread" ] || { printf '%s\n' "$out"; return 0; }
   # An unread job decides the verdict when the red reads infra with it a pull cut and not without it (ar-8724 review:
   # a lost runner's red beside its gate, whose annotations gh failed to read, must still read infra).
-  if ! jq -e "$CI_JQ"' infra' <<<"$out" >/dev/null &&
-    jq -e "$CI_JQ"' .statusCheckRollup |= map(if .pullCut == "unread" then .pullCut = true else . end) | infra' <<<"$out" >/dev/null; then
+  if ! pr_ci infra <<<"$out" &&
+    jq -c '.statusCheckRollup |= map(if .pullCut == "unread" then .pullCut = true else . end)' <<<"$out" | pr_ci infra; then
     return 1
   fi
   jq -c '.statusCheckRollup |= map(if .pullCut == "unread" then del(.pullCut) else . end)' <<<"$out"
 }
-# shellcheck disable=SC2034  # read by the scripts that source it
-CI_JQ='def red_re: "FAIL|ERROR|CANCEL|TIMED_OUT|ACTION_REQUIRED";
-  def run_of: (.detailsUrl // "") | ((capture("/actions/runs/(?<r>[0-9]+)") | .r | tonumber) // null);
-  def same_job($e): .workflowName == $e.workflowName and ((.name // "") as $n | ($e.name // "") as $en
-    | if $en | test("[$][{][{]")
-      then $n | test("^" + ($en | gsub("[$][{][{][^}]*[}][}]"; "\u0001") | gsub("(?<c>[.*+?()\\[\\]{}|^$\\\\])"; "\\\(.c)")
-        | gsub("\u0001"; ".+")) + "$")
-      else $n == $en end);
-  def checks: ($ENV.PR_CI_NO_VERDICT // "") as $nv | .statusCheckRollup // []
-    | map(select($nv == "" or ((.workflowName // "") | test($nv) | not)) | select(.context == null or .context != $ENV.REVIEW_CONTEXT)
-      | . + {_run: run_of})
-    | . as $every
-    | ([$every[] | select(._run != null and ((.conclusion // "") | test("CANCEL")))] | group_by(._run)
-       | map({key: (.[0]._run | tostring), value: (map(.completedAt // "~") | max)}) | from_entries) as $cut_at
-    | map(select(. as $e | ($cut_at[$e._run | tostring] as $cut | $cut != null
-        and (($e.conclusion // "" | test("CANCEL")) or ($e.conclusion == "FAILURE" and ($e.startedAt // "") >= $cut))
-        and (any($every[]; ._run != null and ._run != $e._run and same_job($e) and (.conclusion // "") == "")
-          or (($e.startedAt // "") > "2000"
-            and any([$every[] | select(._run != null and ._run != $e._run and .workflowName == $e.workflowName)] | group_by(._run)[];
-              all(.[]; .conclusion | IN("SUCCESS", "SKIPPED", "NEUTRAL")) and any(.[]; .conclusion == "SUCCESS")
-              and any(.[]; same_job($e) and (.startedAt // "") >= $e.startedAt
-                and (.conclusion == "SUCCESS" or ($e.conclusion == "FAILURE" and .conclusion == "SKIPPED")
-                  or ($e.name // "" | test("[$][{][{]")))))))) | not))
-    | (map(select(._run != null)) | group_by([.workflowName // "", .name // ""])
-       | map(map(._run) as $r | .[] | select(._run == ($r | max))))
-      + map(select(._run == null))
-    | . as $all
-    | map(select(. as $e | if $e._run != null and ($e.conclusion // "" | test("CANCEL")) and ($e.name // "" | test("[$][{][{]"))
-        then $all | any((._run // 0) > $e._run and same_job($e)) | not
-        else true end))
-    | map(del(._run));
-  def ci: checks | map(.conclusion // .state // "") as $c
-  | if ($c | length) == 0 then "NONE"
-    elif any($c[]; test("^$|PENDING|QUEUED|IN_PROGRESS|EXPECTED")) then "PENDING"
-    elif any($c[]; test(red_re)) then "FAIL"
-    else "PASS" end;
-  def red: [checks | .[] | select((.conclusion // .state // "") | test(red_re))
-            | ((.detailsUrl // "") | capture("/job/(?<j>[0-9]+)") | .j) // "-"]
-          | if length == 0 then "-" else join(",") end;
-  def no_step: (.conclusion // .state // "") == "FAILURE" and .stepCount == 0;
-  def job_unstarted: {conclusion: ((.conclusion // "") | ascii_upcase), stepCount: ((.steps // []) | length)} | no_step;
-  def ran_s: ((.completedAt | fromdateiso8601) - (.startedAt | fromdateiso8601)) // 0;
-  def pull_cut: (.conclusion // .state // "") == "FAILURE"
-    and (.pullCut == true or (.pullCut == "hook" and (try ran_s catch 0) >= ($ENV.PR_CI_HOOK_CUT_S | tonumber)));
-  def infra: ci == "FAIL" and ([checks[] | . + {_run: run_of, _c: (.conclusion // .state // "")} | select(._c | test(red_re))
-      | ._cut = ((._c | test("CANCEL|TIMED_OUT")) or no_step or pull_cut)] as $r
-    | ($r | map(select(._cut))) as $cut
-    | ($cut | length) > 0
-      and all($r[] | select(._cut | not); . as $f
-        | ($cut | map(select($f._run != null and ._run == $f._run))) as $mine
-        | ($mine | length) > 0 and ($f.startedAt // "") >= ($mine | map(.completedAt // "~") | max)));
-  def red_runs: [checks[] | select((.conclusion // .state // "") | test(red_re)) | run_of | select(. != null) | tostring]
-          | unique | if length == 0 then "-" else join(",") end;'

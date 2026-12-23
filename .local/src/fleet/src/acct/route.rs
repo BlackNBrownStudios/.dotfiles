@@ -1,5 +1,5 @@
-//! The gateway and route probes `claude-acct room` and the source readers ask, and the
-//! `source-host` verb (cli.rs). The pure parts (which host reads a row, what a refusal says, how long it
+//! The gateway and route probes `claude-acct room` and the source readers ask. The pure parts
+//! (which host reads a row, what a refusal says, how long it
 //! holds, how many runs a window took) are functions of text; `Probe` does the IO: the gateway by
 //! curl with the key on stdin, Prometheus through `agent_core::prom`, another host through the
 //! `fleet-host-run` program, and the verdict caches under `--cache`.

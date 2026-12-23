@@ -1,5 +1,5 @@
 //! What a read takes from the pass (Conf::pass fills it): its caches, the row shard's mark, the PR store's and run ledger's reader, the landing
-//! and gate settings, and the shared bash libs a rule still lives in. `unreadable` and
+//! and gate settings, and the shared bash lib a rule still lives in. `unreadable` and
 //! `blind_row<shard>` are the pass's marks (collect/), which the driver and tick read.
 
 use super::git::Base;
@@ -31,8 +31,8 @@ pub struct Pass<'a> {
     pub queue_label: &'a str,
     /// The project map remote::checkout_store_key reads for the store's Forgejo host (SO_PROJECT_MAP).
     pub map: &'a str,
-    /// Where the shared bash libs are. Two rules are still read from them: the CI verdict and the
-    /// unstarted job (pr-ci.sh), and a branch's dirty and ahead paths (fleet-worker-panel.sh).
+    /// Where the shared bash libs are. One rule is still read from them: a branch's dirty and ahead
+    /// paths (fleet-worker-panel.sh).
     pub lib_dir: &'a str,
     /// Seconds a gh answer is reused across passes (FLEET_MAIN_TTL).
     pub ttl: u64,

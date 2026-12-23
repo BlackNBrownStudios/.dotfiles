@@ -1025,6 +1025,58 @@ recut_brief() { printf 'Phase %s of the plan %s: %s. Read the plan whole, then d
   done
 }
 
+# ar-11367: a phase line names its board row, so nothing has to match its words.
+@test "add --plan ends each phase line in its board row's id, puts back one a rewrite lost, and writes none on --dry-run (ar-11367)" {
+  story_notes
+  echo 20 > "$NOTES_FIXTURE/story.seq"
+  P="$SANDBOX/recut.md"
+  recut_plan "$P" "port the writer"
+  cp "$P" "$SANDBOX/before.md"
+  run "$AQ" add --plan "$P" --project level --priority normal --dry-run
+  assert_success
+  cmp "$P" "$SANDBOX/before.md"
+  touch -d '2026-01-02 03:04:05' "$P"
+  run "$AQ" add --plan "$P" --project level --priority normal
+  assert_success
+  run cat "$P"
+  assert_line -- "- [x] one (#1)"
+  assert_line -- "- [ ] draw the hub page <!-- row:lv-20 -->"
+  assert_line -- "- [ ] port the writer <!-- row:lv-21 -->"
+  assert_line -- "- [ ] measure the queue lag again <!-- row:lv-22 -->"
+  assert_equal "$(date -r "$P" +%F)" 2026-01-02
+  # A rewrite that lost one id: the same add has nothing to file and writes it again.
+  cp "$P" "$SANDBOX/after.md"
+  sed -i 's/ <!-- row:lv-21 -->//' "$P"
+  run "$AQ" add --plan "$P" --project level --priority normal
+  assert_failure
+  assert_output --partial "already queued or filed"
+  cmp "$P" "$SANDBOX/after.md"
+}
+
+@test "phase-rows writes the row ids on a plan filed before add --plan did, and files nothing (ar-11367)" {
+  story_notes
+  P="$SANDBOX/recut.md"
+  recut_plan "$P" "port the writer"
+  jq -n --arg two "$(recut_brief "$P" 2 "port the writer")" --arg four "$(recut_brief "$P" 4 "measure the queue lag again")" '
+    def row($id; $d): {project: "level", owner: "agent", id: $id, state: "open", section: "tasks", tags: [], text: $id, details: [$d]};
+    {rows: [row("lv-5"; $two), row("lv-6"; $four), row("lv-7"; $four)], done: [], waiting: []}' > "$NOTES_FIXTURE/board.json"
+  cp "$P" "$SANDBOX/before.md"
+  run "$AQ" phase-rows --dry-run "$P"
+  assert_success
+  assert_line "$P	P3	lv-5"
+  cmp "$P" "$SANDBOX/before.md"
+  run "$AQ" phase-rows "$P"
+  assert_success
+  assert_output --partial "phase 4 is on rows lv-6 lv-7: left as it is"
+  run diff "$SANDBOX/before.md" "$P"
+  assert_line -- "> - [ ] port the writer <!-- row:lv-5 -->"
+  assert_equal "${#lines[@]}" 4
+  run grep -cE ' (add|drop|edit) ' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  run "$AQ" phase-rows "$SANDBOX/none.md"
+  assert_failure 1
+}
+
 @test "add --plan gives a row a phase took its own words back when the re-cut plan lost that phase, and never drops it (ar-11151)" {
   story_notes
   P="$SANDBOX/recut.md"

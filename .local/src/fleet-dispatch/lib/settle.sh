@@ -407,9 +407,9 @@ settle_row() {
   return 0
 }
 
-# item_pr_state <slug> <item json> -> PR_STATE_JQ's line for the item's PR (fleet src/dispatch/closers.rs); fails when
+# item_pr_state <slug> <item json> -> the PR_STATE line of the item's PR (fleet src/dispatch/closers.rs); fails when
 # its forge cannot be read, 3 when a pr: of one PR names one its forge says does not exist.
-item_pr_state() { dispatch_store item-pr-state --fields "$PR_STATE_JSON" --filter "$PR_STATE_JQ" -- "$1" <<<"$2"; }
+item_pr_state() { dispatch_store item-pr-state --fields "$PR_STATE_JSON" -- "$1" <<<"$2"; }
 
 # restart_human_item <slug> <item json> <end reason> -- the human's own requeued item keeps its start-now
 # lane (agent-queue start: add's guards, no new bypass), except after a usage limit or a provider refusal: a hand

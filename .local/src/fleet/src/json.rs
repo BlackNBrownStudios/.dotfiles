@@ -234,6 +234,11 @@ impl Value {
     }
 }
 
+/// `.key // ""` of a string field: "" when it is missing, null or no string.
+pub fn field<'a>(v: &'a Value, key: &str) -> &'a str {
+    v.at(key).as_str().unwrap_or("")
+}
+
 /// jq's `sort_by(f)`: a stable sort by jq's order of each item's key.
 pub fn sort_by<T>(items: Vec<T>, f: impl Fn(&T) -> Value) -> Vec<T> {
     let mut keyed: Vec<(Value, T)> = items.into_iter().map(|x| (f(&x), x)).collect();

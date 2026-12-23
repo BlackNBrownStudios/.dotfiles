@@ -8,6 +8,7 @@ use super::fills::repo_prs;
 use super::git::{self, age_secs, land, pass_fill};
 use super::handoffs;
 use super::pass::Pass;
+use super::pr_ci::{Checks, Settings};
 use crate::json::{self, Value};
 use agent_core::files::nonempty;
 use agent_core::forge::remote::{self, Hosts};
@@ -165,7 +166,7 @@ pub fn sibling_pr(p: &Pass, dir: &str, prs: &str) -> Option<String> {
         .map(|v| v.at("headRefOid").clone())
         .filter(Value::truthy)
         .map_or("-".to_string(), |o| o.text());
-    Some(format!("{repo}\t{n}\t{}\t{oid}", ci_of(p.lib_dir, &view)))
+    Some(format!("{repo}\t{n}\t{}\t{oid}", ci_of(&view)))
 }
 
 /// `gh pr view N --repo R --json statusCheckRollup,headRefOid`, when it answers with a PR.
@@ -186,38 +187,12 @@ fn gh_view(repo: &str, n: &str) -> Option<String> {
     Some(view)
 }
 
-/// pr-ci.sh's CI_JQ `ci` of a `gh pr view` answer: PASS, FAIL, PENDING or NONE. A bridge until that
-/// lib is ported: the verdict rule stays in the one place every bash tool reads it from.
-fn ci_of(lib_dir: &str, view: &str) -> String {
-    let mut child = match crate::spawn(
-        Command::new("bash")
-            .args([
-                "-c",
-                r#". "$1/pr-ci.sh" && jq -r "$CI_JQ ci""#,
-                "_",
-                lib_dir,
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null()),
-    ) {
-        Ok(c) => c,
-        Err(_) => return "-".into(),
-    };
-    if let Some(mut i) = child.stdin.take() {
-        let _ = std::io::Write::write_all(&mut i, view.as_bytes());
-    }
-    child
-        .wait_with_output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .trim_end_matches('\n')
-                .to_string()
-        })
-        .filter(|c| !c.is_empty())
-        .unwrap_or_else(|| "-".into())
+/// The CI of a `gh pr view` answer: PASS, FAIL, PENDING or NONE, `-` when it does not read.
+fn ci_of(view: &str) -> &'static str {
+    let set = Settings::from_env();
+    json::parse(view)
+        .and_then(|v| Checks::read(&v, &set).ok().map(|c| c.ci()))
+        .unwrap_or("-")
 }
 
 /// `\bphases? <word> of ` in a task, case-blind: the item holds a phase of a plan.
@@ -775,22 +750,14 @@ mod tests {
         let main = s.0.join("main");
         std::fs::create_dir_all(&pass_dir).unwrap();
         std::fs::create_dir_all(&main).unwrap();
-        // a stand-in for pr-ci.sh's CI_JQ: the last check's state, so the view is what it reads
-        std::fs::write(
-            s.0.join("pr-ci.sh"),
-            "CI_JQ='def ci: .statusCheckRollup[-1].state; '\n",
-        )
-        .unwrap();
         let view = r#"{"headRefOid":"abc123","statusCheckRollup":[{"conclusion":"SUCCESS"},{"state":"PENDING"}]}"#;
         std::fs::write(main.join("view_o_three_3.json"), view).unwrap();
-        let (c, m, l) = (
+        let (c, m) = (
             pass_dir.to_string_lossy().into_owned(),
             main.to_string_lossy().into_owned(),
-            s.0.to_string_lossy().into_owned(),
         );
         let p = Pass {
             main_cache: &m,
-            lib_dir: &l,
             ..pass(&c, &ss)
         };
         let one = clone_of(&s.0, "one", "git@github.com:o/One.git");

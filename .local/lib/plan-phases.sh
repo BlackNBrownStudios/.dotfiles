@@ -225,27 +225,22 @@ plan_epic_verdicts() {
   _pp_store plan-epic-verdicts "${a[@]}" -- "$@"
 }
 
-# plan_epic_settle <plan file> <id> [<old id>]: the plan's `epic: new` line becomes `epic: <id>`, so the epic
-# reads from the plan itself once settled, not from a log that keeps a week (notes log --trace). With <old id>,
-# the id on its `epic: <old id>` line does, any words after it kept (plan_epic_follow), status 3 and the file
-# untouched when it has no such line. Rust: settle and follow in .local/src/fleet/src/queue/planfile.rs.
-plan_epic_settle() { _pp_store plan-epic-settle -- "$@"; }
-
-# plan_epic_follow <old id> <new id> <slug>: each plan of the store named <slug>.md (the `#plan/<slug>` tag
-# plan_epic_propose puts on the epic row it files) whose `epic:` line names <old id> names <new id> instead,
-# one rewritten file printed a line. store-sync runs it when a merge renumbered that epic row, since the
-# other host's row keeps the old id (ar-10171: the kblab plan pointed at a telemetry row). Status 1 when a
-# rewrite failed, 2 when this host has no plan store to read (plan_store_ready) or no agent-queue build to
-# rewrite it, which no retry mends.
-plan_epic_follow() {
-  local f rc=0
-  [[ "$3" =~ ^[a-z0-9][a-z0-9._-]*$ ]] || return 1
+# plan_row_follow <old id> <new id> <epics> <this side's row> <the other host's row>: a merge gave this side's row a new id
+# and the other host's keeps the old one (ar-10171), so each plan of the store that means this side's row names <new id>: on
+# the `epic:` line of a plan <epics> names (slugs, the `#plan/<slug>` tags of an epic row), and on each phase line marked
+# `<!-- row:<old id> -->` that stands for this side's row. A row is its words, then its brief on the next line. Prints
+# `follows\t<plan>`, `unsure\t<plan>` or `unread\t<plan> <why>`. Status 1 when a rewrite failed that a retry may mend, 2 when this host has no plan store to read
+# (plan_store_ready) or no agent-queue build to rewrite it, which no retry mends. Rust: queue/planfollow.rs.
+plan_row_follow() {
+  local fs slug
   plan_store_ready && [ -x "$_PP_AQ" ] || return 2
-  while IFS= read -r -d '' f; do
-    plan_epic_settle "$f" "$2" "$1"
-    case $? in 0) printf '%s\n' "$f" ;; 3) ;; *) rc=1 ;; esac
-  done < <(find "$PLAN_STORE" -type f -name "$3.md" -print0 2>/dev/null)
-  return "$rc"
+  # --null, never -Z: to the BSD grep of a mac that is --decompress, and the paths come one a line.
+  mapfile -d '' -t fs < <({
+    for slug in $3; do find "$PLAN_STORE" -type f -name "$slug.md" -print0; done
+    # The new id too: a plan an earlier run already moved says this side's row has its line.
+    grep -rlF --null --include='*.md' -e "<!-- row:$1 -->" -e "<!-- row:$2 -->" "$PLAN_STORE"
+  } 2>/dev/null | sort -zu)
+  [ "${#fs[@]}" -eq 0 ] || _pp_store plan-row-follow --epics "$3" --ours "$4" --theirs "$5" -- "$1" "$2" "${fs[@]}"
 }
 
 # plan_epic_propose <plan file> <project> <title>: files the plan's `epic: new` line through notes' one
