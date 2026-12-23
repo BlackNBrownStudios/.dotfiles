@@ -9,6 +9,7 @@
 //! T is item_ask's `<id>[=<option>[+<option>]]`.
 
 use super::closers::{tell, Did};
+use super::heldrows::{follows, PENDING_ASK};
 use super::key_text;
 use super::op::{int, item, text_out, verdict, Ops};
 use super::sys::{self, TOOL};
@@ -116,12 +117,6 @@ fn has_only_a_row(it: &Value) -> bool {
     row && none("pr") && none("branch") && none("salvage")
 }
 
-fn follows(queued: &Value, slug: &str) -> bool {
-    key_text(queued, "after")
-        .split([' ', ','])
-        .any(|a| a == slug)
-}
-
 /// queue_on_ask: the one writer of a wait on an ask in the queue. The tag is the hold: dispatch starts
 /// nothing held on a pending ask, and the answer releases it. False, the tag taken off again, when the
 /// move was refused (the item left its state meanwhile). Its cause is blocked, so the run files unrated:
@@ -184,7 +179,7 @@ fn reap(hours: i64) {
 
 /// The items a pending ask holds, each with that ask's tag.
 fn pending(queued: &[Value]) -> Vec<(String, String)> {
-    let hold = Ere::new("^ask:([^ ]+) \\(pending\\)");
+    let hold = Ere::new(PENDING_ASK);
     let tag = |it: &Value| hold.group(&key_text(it, "hold"), 1);
     let held = queued.iter().map(|it| (key_text(it, "slug"), tag(it)));
     held.filter(|(_, tag)| !tag.is_empty()).collect()

@@ -8,7 +8,7 @@
 //! unstart-orphans --grace S --orphan-hours H --row-hours H --gated-re RE   what it settled, a line each (reconcile.sh unstart_orphans)
 //! land-row PROJECT ID            an open agent row whose work merged while it stayed open; exit 0 closed or its PR open, 1 no PR holds it, 2 its forge did not answer, 3 the done items were not read (reconcile.sh land_row)
 
-use super::closers::{self, day, started, tell, today, BoardRow};
+use super::closers::{self, lane_of, started, tell, BoardRow};
 use super::op::{int, Ops};
 use super::sys::{self, TOOL};
 use super::{key_text, verbs};
@@ -18,7 +18,6 @@ use crate::clock;
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::links_rules::{gated_rows, row_key, row_owned};
-use crate::queue::itemevent::chain_event;
 use agent_core::{files, paths};
 use std::collections::HashMap;
 
@@ -167,11 +166,6 @@ fn promote_cut(ingest: &str, project: &str, id: &str) -> bool {
         .any(|e| is(e, "stage", &["queue", "promote", "land"]))
 }
 
-fn event(row: &BoardRow, text: &str) {
-    let flags = [("--id", row.key.as_str()), ("--by", TOOL)];
-    chain_event("land", "settled", &row.project, text, &flags);
-}
-
 /// orphan_settle: an agent orphan seen past the grace, settled before the timer; false leaves it to
 /// the timer. A row whose newest item closed ok with no PR lost the close its move wrote, so it closes
 /// on that item (agent-queue reclose). A row whose promote was cut owns no item and never will: it is
@@ -186,7 +180,7 @@ fn orphan_settle(row: &BoardRow, done: &[Value]) -> bool {
         sys::logline(&format!(
             "settled orphan {p} agent row {id}: its item closed ok with no PR ({first})"
         ));
-        event(row, &format!("orphan row settled on its item: {how}"));
+        row.event(&format!("orphan row settled on its item: {how}"), "", &[]);
         emit(format!("settled {p}: {id} ({how})"));
         return true;
     }
@@ -203,7 +197,7 @@ fn orphan_settle(row: &BoardRow, done: &[Value]) -> bool {
     }
     let why = "its promote stopped before it filed an item";
     sys::logline(&format!("un-started orphan {p} agent row {id}: {why}"));
-    event(row, &format!("orphan row un-started: {why}"));
+    row.event(&format!("orphan row un-started: {why}"), "", &[]);
     emit(format!("un-started {p}: {id} ({why})"));
     true
 }
@@ -228,26 +222,19 @@ fn orphan_item_ended(row: &BoardRow, done: &[Value]) -> bool {
     !started(&row.line())
 }
 
-/// The newest agent item of the row that ended not ok.
+/// The newest agent item of the row that ended not ok, `done` oldest first.
 fn ended_item(done: &[Value], row: &str) -> Option<String> {
-    let ended = done.iter().filter(|it| {
+    let newest = done.iter().rfind(|it| {
         key_text(it, "row") == row && lane_of(it) == "agent" && key_text(it, "status") != "ok"
     });
-    let slug = key_text(by_finished(ended.cloned().collect()).last()?, "slug");
+    let slug = key_text(newest?, "slug");
     (!slug.is_empty()).then_some(slug)
 }
 
-fn lane_of(it: &Value) -> String {
-    match key_text(it, "owner") {
-        o if o.is_empty() => "agent".into(),
-        o => o,
-    }
-}
-
-/// The items that landed, by the lane and row (`<project>:<key>`) each names, the newest winning.
+/// The items that landed, by the lane and row (`<project>:<key>`) each names, the newest winning:
+/// `done` is oldest first.
 fn landed(done: &[Value]) -> HashMap<(String, String), String> {
-    by_finished(done.to_vec())
-        .iter()
+    done.iter()
         .filter(|it| key_text(it, "outcome") == "landed" && !key_text(it, "row").is_empty())
         .map(|it| ((lane_of(it), key_text(it, "row")), key_text(it, "slug")))
         .collect()
@@ -315,7 +302,7 @@ fn unstart_orphans(limits: &Limits, gated_re: &str) {
     let Some(board) = sys::board(&[]) else {
         return;
     };
-    let since = day(today() - limits.orphan_hours / 24 - 1);
+    let since = clock::day_of(clock::today_num() - limits.orphan_hours / 24 - 1);
     let done = ["list", "--json", "--state", "done", "--since", &since];
     let active = sys::queue_items(&["list", "--json"]);
     let (Some(mut owners), Some(done), Value::Arr(_)) =
@@ -324,6 +311,7 @@ fn unstart_orphans(limits: &Limits, gated_re: &str) {
         return;
     };
     owners.extend(gated_rows(&board, gated_re));
+    let done = by_finished(done);
     let landed = landed(&done);
     let file = sys::dir().join("orphans.tsv");
     let before = std::fs::read_to_string(&file).unwrap_or_default();
@@ -369,10 +357,8 @@ fn time_out(row: &BoardRow, hours: i64) {
     sys::logline(&format!(
         "un-started orphan {p} {lane} row (started {hours}h with no queue item): {key}"
     ));
-    event(
-        row,
-        &format!("orphan row un-started: {hours}h with no queue item"),
-    );
+    let what = format!("orphan row un-started: {hours}h with no queue item");
+    row.event(&what, "", &[]);
     emit(format!(
         "un-started {p}: {key} (started with no queue item)"
     ));
@@ -492,8 +478,8 @@ mod tests {
     #[test]
     fn the_newest_landed_item_names_the_row() {
         let done = all(
-            r#"{"slug":"b","row":"p:1","outcome":"landed","finished":"2026-01-02"}
-               {"slug":"a","row":"p:1","outcome":"landed","finished":"2026-01-01"}
+            r#"{"slug":"a","row":"p:1","outcome":"landed","finished":"2026-01-01"}
+               {"slug":"b","row":"p:1","outcome":"landed","finished":"2026-01-02"}
                {"slug":"h","row":"p:1","owner":"human","outcome":"landed","finished":"2026-01-03"}
                {"slug":"f","row":"p:2","outcome":"failed","finished":"2026-01-03"}"#,
         );

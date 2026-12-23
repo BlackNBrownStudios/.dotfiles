@@ -20,7 +20,7 @@ use super::sys::{self, TOOL};
 use super::{canary, candidates, key_text, verbs};
 use crate::ask::sys::{run, Opt, Ran};
 use crate::call::{need, say, Call};
-use crate::clock;
+use crate::clock::{self, day_of, today_num};
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::queue::itemevent::chain_event;
@@ -117,6 +117,14 @@ fn one_line(s: &str) -> String {
     s.replace('\n', " ")
 }
 
+/// The lane an item's row is on.
+pub(super) fn lane_of(it: &Value) -> String {
+    match key_text(it, "owner") {
+        o if o.is_empty() => "agent".into(),
+        o => o,
+    }
+}
+
 /// The board row an item names (item_board_row): `row` is `<project>:<key>`.
 pub(super) struct BoardRow {
     pub(super) profile: String,
@@ -132,14 +140,10 @@ impl BoardRow {
             return None;
         }
         let (project, key) = row.split_once(':').unwrap_or((&row, ""));
-        let lane = match key_text(it, "owner") {
-            o if o.is_empty() => "agent".to_string(),
-            o => o,
-        };
         Some(BoardRow {
             profile: key_text(it, "profile"),
             project: project.to_string(),
-            lane,
+            lane: lane_of(it),
             key: key.to_string(),
         })
     }
@@ -170,8 +174,10 @@ impl BoardRow {
             .unwrap_or_default()
     }
 
-    fn event(&self, text: &str, slug: &str, more: &[(&str, &str)]) {
+    /// Record that the row settled; `slug` is empty when no item did it.
+    pub(super) fn event(&self, text: &str, slug: &str, more: &[(&str, &str)]) {
         let mut flags = vec![("--item", slug), ("--id", self.key.as_str())];
+        flags.retain(|(_, v)| !v.is_empty());
         flags.extend_from_slice(more);
         flags.push(("--by", TOOL));
         chain_event("land", "settled", &self.project, text, &flags);
@@ -540,8 +546,8 @@ fn drop_cancelled(it: &Value, row: &BoardRow) -> Option<Did> {
 fn newer_item_holds(it: &Value) -> bool {
     let fin = key_text(it, "finished");
     let since = match fin.get(..10).and_then(clock::day_num) {
-        Some(d) => day(d - 1),
-        None => day(today() - 2),
+        Some(d) => day_of(d - 1),
+        None => day_of(today_num() - 2),
     };
     let active = sys::queue_read(&["list", "--json"]).out;
     let done = sys::queue_read(&["list", "--json", "--state", "done", "--since", &since]).out;
@@ -564,15 +570,6 @@ fn holds_after(other: &Value, it: &Value, fin: &str) -> bool {
         || drops_row(other) && theirs.as_str() >= fin
 }
 
-/// Today's local date as a day number, and a day number's date.
-pub(super) fn today() -> i64 {
-    clock::day_num(&clock::local_day(clock::now())).unwrap_or_default()
-}
-
-pub(super) fn day(n: i64) -> String {
-    clock::utc_z(n * 86400)[..10].to_string()
-}
-
 /// The items reap_done_rows settles: cancelled or failed with no session of its own (cancelled while
 /// queued, say). Each board is read once: one settle_row per done item, each a queue read and a
 /// whole-board read, took reap rows from 5 s to 101 s on 2026-12-08 (ar-8430). A board that reads empty
@@ -580,7 +577,7 @@ pub(super) fn day(n: i64) -> String {
 fn done_rows() -> Vec<String> {
     let mut boards: HashMap<(String, String, String), Vec<String>> = HashMap::new();
     let mut out = vec![];
-    for d in [day(today()), day(today() - 1)] {
+    for d in [today_num(), today_num() - 1].map(day_of) {
         let done = sys::queue_read(&["list", "--json", "--state", "done", "--date", &d]).out;
         for it in json::values(&done) {
             if key_text(&it, "status") == "ok" {
@@ -846,6 +843,9 @@ mod tests {
 
     #[test]
     fn a_day_steps_back_over_a_month() {
-        assert_eq!(day(clock::day_num("2026-12-01").unwrap() - 1), "2026-11-30");
+        assert_eq!(
+            day_of(clock::day_num("2026-12-01").unwrap() - 1),
+            "2026-11-30"
+        );
     }
 }

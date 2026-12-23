@@ -964,7 +964,7 @@ doc_ask_brief() {
 # merged at a3f450f1 as a partial, and two starts briefed "in conflict at 6df3beb69c" from its stale land_tries (ar-10647).
 STALE_TRY_JQ='(.partial // "") != "" and ((.fix_tries // "") + (.land_tries // "")) != ""'
 # own_record <slug> <item json> -- the slug names this record: agent-queue show and set read a reused
-# slug's newest item, so a write by slug for an older record would land on another item (land_row).
+# slug's newest item, so a write by slug for an older record would land on another item.
 own_record() { [ "$(agent-queue show "$1" --json 2>/dev/null | jq -r '.file // ""')" = "$(jq -r '.file // ""' <<<"$2")" ]; }
 
 # The close of a red watch item rechecks its watch under the Sentinel pass lock, so it waits REAP_WATCH_WAIT_S for

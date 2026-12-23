@@ -16,6 +16,7 @@ use crate::call::{need, say};
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::queue::admit::EX_HELD;
+use crate::switches::{self, off_of};
 use std::path::Path;
 
 pub(crate) const OPS: &Ops = &[("inbox-plan-items", &["--shape", "--off"], 0, |c| {
@@ -96,11 +97,12 @@ Line: {text}
 /// Queue each line, and say how many. A project switched `inbox off` (no sweep reads its Inbox) or off
 /// dispatch is left; a switch read that fails reads no Inbox, never every one.
 fn plan_items(shape: &Ere, off: &str) -> Result<(), String> {
-    let switches = crate::switches::lines()
+    let switches = switches::lines()
         .map_err(|_| "the project switches could not be read, so no Inbox is read".to_string())?;
     let board = sys::board(&[]).ok_or("notes board --json failed")?;
     let mut queued = 0;
-    for page in open_inboxes(&board, &switches, off) {
+    let shut = format!("{off} {}", off_of(&switches, "inbox"));
+    for page in open_inboxes(&board, &shut) {
         let inbox = closers::notes(&page, &["inbox", "--json"], &Opt::quiet());
         let lines = json::parse(&inbox.out).unwrap_or(Value::Null);
         for line in lines.items().iter().map(|l| line_of(&page, l)) {
@@ -118,12 +120,8 @@ fn plan_items(shape: &Ere, off: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The projects whose Inbox has a line and is read, each as its human sheet.
-fn open_inboxes(board: &Value, switches: &str, off: &str) -> Vec<BoardRow> {
-    let closed = |p: &str| {
-        switches.lines().any(|l| l == format!("{p}\tinbox\toff"))
-            || off.split_whitespace().any(|o| o == p)
-    };
+/// The projects whose Inbox has a line, but for the `shut` ones, each as its human sheet.
+fn open_inboxes(board: &Value, shut: &str) -> Vec<BoardRow> {
     let pages = board.at("projects").items().iter();
     pages
         .filter(|p| p.at("inbox").as_f64().unwrap_or(0.0) > 0.0)
@@ -133,7 +131,7 @@ fn open_inboxes(board: &Value, switches: &str, off: &str) -> Vec<BoardRow> {
             lane: "human".into(),
             key: String::new(),
         })
-        .filter(|page| !closed(&page.project))
+        .filter(|page| !shut.split_whitespace().any(|p| p == page.project))
         .collect()
 }
 
@@ -260,7 +258,7 @@ mod tests {
             {"project":"none"},{"project":"shut","inbox":1},{"project":"offd","inbox":1}]}"#,
         )
         .unwrap();
-        let open = open_inboxes(&board, "shut\tinbox\toff\ngame\tprio\tfocus\n", "x offd");
+        let open = open_inboxes(&board, "x offd shut");
         let open: Vec<_> = open.iter().map(|p| (&*p.profile, &*p.project)).collect();
         assert_eq!(open, [("bnb", "game")]);
     }

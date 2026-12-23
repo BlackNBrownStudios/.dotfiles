@@ -17,6 +17,7 @@ use crate::ask::sys::Opt;
 use crate::call::{need, say};
 use crate::ere::Ere;
 use crate::json::{self, Value};
+use crate::links_rules::open_rows;
 use std::collections::{HashMap, HashSet};
 
 pub(crate) const OPS: &Ops = &[
@@ -27,7 +28,7 @@ pub(crate) const OPS: &Ops = &[
     ("moved-copies", &["--self"], usize::MAX, |c| {
         let gated = need(c, "--self")?;
         let board = json::parse(&c.stdin_text()?).ok_or("moved-copies: the board is no JSON")?;
-        let Some(copies) = Copies::load(&c.words) else {
+        let Some(copies) = Copies::load(&c.words, rows_by_id) else {
             return Ok(1);
         };
         let to = |dead: &String| format!("{dead}\t{}", copies.of(dead, gated, &board).1.join(" "));
@@ -48,15 +49,15 @@ struct Copies {
 
 impl Copies {
     /// None when a read failed: an empty read would look like a closed copy, so the caller moves nothing.
-    fn load(ids: &[String]) -> Option<Copies> {
-        let dead = dead_rows(ids, rows_by_id)?;
+    fn load(ids: &[String], rows: impl Fn(&[String]) -> Option<Vec<Value>>) -> Option<Copies> {
+        let dead = dead_rows(ids, &rows)?;
         let named: HashMap<_, _> = dead
             .iter()
             .map(|r| (key_text(r, "id"), named_copies(&key_text(r, "marker"))))
             .filter(|(id, copies)| !id.is_empty() && !copies.is_empty())
             .collect();
         let ids: Vec<String> = named.values().flatten().cloned().collect();
-        let read = rows_by_id(&ids)?;
+        let read = rows(&ids)?;
         Some(Copies { dead, named, read })
     }
 
@@ -82,10 +83,9 @@ impl Copies {
                 return (end, to);
             }
             let from = format!("(agent row {end})");
-            let sheet = board.at("rows").items().iter().find(|r| {
+            let sheet = open_rows(board).find(|r| {
                 let id = key_text(r, "id");
                 key_text(r, "owner") == "human"
-                    && key_text(r, "state") == "open"
                     && !id.is_empty()
                     && id != gated
                     && key_text(r, "raw").contains(&from)
@@ -156,16 +156,13 @@ fn follow(dead: &[String]) {
     let Some(board) = sys::board(&[]) else {
         return;
     };
-    let Some(copies) = Copies::load(dead) else {
+    let Some(copies) = Copies::load(dead, rows_by_id) else {
         return;
     };
-    for row in board.at("rows").items() {
+    for row in open_rows(&board) {
         let lane = key_text(row, "owner");
         let id = key_text(row, "id");
-        if key_text(row, "state") != "open"
-            || id.is_empty()
-            || !["agent", "human"].contains(&&*lane)
-        {
+        if id.is_empty() || !["agent", "human"].contains(&&*lane) {
             continue;
         }
         for gate in row.or("tags_cased", row.at("tags")).items() {
@@ -228,18 +225,14 @@ mod tests {
         a.iter().map(|s| s.to_string()).collect()
     }
 
-    fn copies(dead: &str, read: &str) -> Copies {
-        let dead = rows(dead);
-        let named = dead
-            .iter()
-            .map(|r| (key_text(r, "id"), named_copies(&key_text(r, "marker"))))
-            .filter(|(_, c)| !c.is_empty())
-            .collect();
-        Copies {
-            dead,
-            named,
-            read: rows(read),
-        }
+    /// The copies of dead row a-1, read from these rows.
+    fn copies(all: &str) -> Copies {
+        let all = rows(all);
+        let read = |want: &[String]| {
+            let named = all.iter().filter(|r| want.contains(&key_text(r, "id")));
+            Some(named.cloned().collect())
+        };
+        Copies::load(&ids(&["a-1"]), read).unwrap()
     }
 
     #[test]
@@ -279,10 +272,8 @@ mod tests {
     fn work_went_to_the_open_copies_the_chain_names() {
         let c = copies(
             r#"{"id":"a-1","dup":"a-2"}
-               {"id":"a-2","marker":"dropped: moved: rows b-1, b-2, b-3"}"#
-                .replace("b-", "bb-")
-                .as_str(),
-            r#"{"id":"bb-2","state":"doing"}{"id":"bb-1","state":"open"}{"id":"bb-3","state":"done"}"#,
+               {"id":"a-2","marker":"dropped: moved: rows bb-1, bb-2, bb-3"}
+               {"id":"bb-2","state":"doing"}{"id":"bb-1","state":"open"}{"id":"bb-3","state":"done"}"#,
         );
         let none = json::parse(r#"{"rows":[]}"#).unwrap();
         assert_eq!(
@@ -296,7 +287,7 @@ mod tests {
 
     #[test]
     fn a_drop_that_names_no_copy_is_found_by_the_open_sheet_rows_text() {
-        let c = copies(r#"{"id":"a-1","marker":"dropped: moot"}"#, "");
+        let c = copies(r#"{"id":"a-1","marker":"dropped: moot"}"#);
         let board = json::parse(
             r#"{"rows":[
             {"id":"h-0","owner":"agent","state":"open","raw":"x (agent row a-1)"},

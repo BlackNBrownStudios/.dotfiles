@@ -10,6 +10,7 @@ use crate::ask::sys::{run, Opt, Ran};
 use crate::call::say;
 use crate::json::{self, Value};
 use crate::kept::Call;
+use crate::planlinks::{Commands, Feeds};
 use std::path::PathBuf;
 
 pub const TOOL: &str = "fleet-dispatch";
@@ -243,12 +244,7 @@ pub fn queue_items(args: &[&str]) -> Option<Vec<Value>> {
 
 /// `notes board --json`, or its rows `ids` whatever version or state they are in; None when it was not read.
 pub fn board(ids: &[String]) -> Option<Value> {
-    let mut words = crate::planlinks::BOARD_ARGV.to_vec();
-    for id in ids {
-        words.extend(["--id", id]);
-    }
-    let r = run(&words, &Opt::quiet());
-    json::parse(&r.out).filter(|_| r.ok())
+    json::parse(&Commands.board(ids)?)
 }
 
 /// `agent-queue <args> >/dev/null`: its exit, its stderr shown.
