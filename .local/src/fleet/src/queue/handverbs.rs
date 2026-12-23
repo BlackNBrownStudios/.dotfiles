@@ -8,7 +8,8 @@ use super::add::Setting;
 use super::addcheck::{self, Checks};
 use super::addops::die;
 use super::moveverbs::{
-    event, fatal, flag_values, move_locked, report, start_refusal, world, write, Ends, Move, Moved,
+    event, fatal, flag_values, judge_start, move_locked, report, start_held, world, write, Ends,
+    Judged, Move, Moved,
 };
 use super::setverbs::{env, exclusive, find, item_set, transition};
 use super::{gate, hold, owners, ownstamps, store};
@@ -99,11 +100,11 @@ pub fn claim(args: &[String]) -> i32 {
             Err(rc) => return rc,
         };
         // Only an own claim starts an item; its gate reads notes, so it is judged before the lock.
-        let refused = match own.then(|| start_refusal(s, slug)).transpose() {
-            Ok(r) => r.flatten(),
+        let judged = match own.then(|| judge_start(s, slug)).transpose() {
+            Ok(j) => j.flatten(),
             Err(rc) => return rc,
         };
-        match claim_locked(s, slug, &sid, own, refused, &ends) {
+        match claim_locked(s, slug, &sid, own, judged, &ends) {
             Ok(Some((m, mv))) => {
                 report(s, &m, &mv, &ends);
                 0
@@ -121,12 +122,20 @@ fn claim_locked(
     slug: &str,
     sid: &str,
     own: bool,
-    refused: Option<String>,
+    judged: Option<Judged>,
     ends: &Ends,
 ) -> Result<Option<(Move, Moved)>, i32> {
     let _lock = exclusive(s)?;
     // `any`: a task split across repos lands its second PR on a done item, from another session.
     let f = find(s, slug, true)?.ok_or_else(|| die(format!("no item: {slug}")))?;
+    // Before any write: a session a refused claim recorded would read as the item's live one.
+    let state = store::state_of(&s.dir, &f.to_string_lossy());
+    if let Some(e) = own
+        .then(|| start_held(&f, &state, judged.as_ref()))
+        .flatten()
+    {
+        return Err(die(e));
+    }
     // The caller's own session names its account and model (read off its transcript) when the item has
     // none (`store own-stamps`, which skips an item another harness worked); a --sid caller (fleet-dispatch
     // start) records the account and model it launched on itself. fleet-bench sources and models read both
@@ -157,7 +166,7 @@ fn claim_locked(
     if !own {
         return Ok(None);
     }
-    own_start(s, &f, slug, refused, ends)
+    own_start(s, &f, slug, judged, ends)
 }
 
 /// An own claim's start, under the lock: a queued item starts (running, with the caller's tmux session,
@@ -166,7 +175,7 @@ fn own_start(
     s: &Setting,
     f: &Path,
     slug: &str,
-    refused: Option<String>,
+    judged: Option<Judged>,
     ends: &Ends,
 ) -> Result<Option<(Move, Moved)>, i32> {
     match store::state_of(&s.dir, &f.to_string_lossy()).as_str() {
@@ -182,7 +191,7 @@ fn own_start(
     let m = Move {
         slug: slug.to_string(),
         to: "running".into(),
-        refused,
+        judged,
         ..Move::default()
     };
     let Some(mv) = move_locked(s, &m, ends)? else {

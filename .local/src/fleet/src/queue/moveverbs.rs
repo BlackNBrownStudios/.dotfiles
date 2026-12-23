@@ -191,8 +191,32 @@ pub(super) struct Move {
     pub(super) why: String,
     pub(super) ask: String,
     pub(super) as_: String,
-    /// Why a start by hand is refused (start_refusal), judged before the lock.
-    pub(super) refused: Option<String>,
+    /// A start's gates, judged before the lock (judge_start).
+    pub(super) judged: Option<Judged>,
+}
+
+/// judge_start's verdict on a queued item, with the headers it read.
+#[derive(Debug, PartialEq)]
+pub(super) struct Judged {
+    after: String,
+    tags: String,
+    refused: Option<String>,
+}
+
+/// Why the item `f`, found under the lock in state `from`, may not start: judge_start's refusal, or an item that
+/// was not the one judged. None for one no start gate reads (judge_start).
+pub(super) fn start_held(f: &Path, from: &str, judged: Option<&Judged>) -> Option<String> {
+    let field = |k: &str| store::field(f, k);
+    if from != "queued" || !field("session").is_empty() {
+        return None;
+    }
+    match judged {
+        Some(j) if j.after == field("after") && j.tags == field("tags") => j.refused.clone(),
+        _ => Some(format!(
+            "{} changed while its gates were read: run it again",
+            field("slug")
+        )),
+    }
 }
 
 /// move's words, each checked as the bash parsed them. Err is the refusal.
@@ -488,10 +512,9 @@ pub(super) fn move_locked(s: &Setting, m: &Move, ends: &Ends) -> Result<Option<M
 /// a close ok's partial landing and close-check. Ok is the why the move records (a cancel's names its ask).
 fn move_gates(s: &Setting, m: &Move, f: &Path, from: &str, ends: &Ends) -> Result<String, i32> {
     let (slug, fs) = (&m.slug, f.to_string_lossy().into_owned());
-    // start_refusal's verdict, for an item still the queued, sessionless one it judged.
-    if from == "queued" && store::field(f, "session").is_empty() {
-        if let Some(e) = &m.refused {
-            return Err(die(e.clone()));
+    if m.to == "running" {
+        if let Some(e) = start_held(f, from, m.judged.as_ref()) {
+            return Err(die(e));
         }
     }
     let mut why = m.why.clone();
@@ -765,7 +788,7 @@ pub fn move_(args: &[String]) -> i32 {
             }
         }
         if m.to == "running" {
-            m.refused = match start_refusal(s, &m.slug) {
+            m.judged = match judge_start(s, &m.slug) {
                 Ok(r) => r,
                 Err(rc) => return rc,
             };
@@ -817,12 +840,12 @@ fn read_item(s: &Setting, slug: &str) -> Result<Option<PathBuf>, i32> {
 }
 
 /// A start by hand waits on what holds it, as the queue does: a queued item whose after: is live or dead, or
-/// whose tag or row gate is not clear, is not started ahead of it (ar-3260). Some is the refusal. A review
-/// item already started, so its move back to running is a resume and reads no gate. Nor does a queued item
+/// whose tag or row gate is not clear, is not started ahead of it (ar-3260). None is an item no gate holds: a review
+/// item already started, so its move back to running is a resume. Nor is a queued item judged
 /// that records a session: fleet-dispatch start set it after the launch, and judged the hold before it, so a
 /// gh or rbw blip read here would leave that live session on an item still queued. Judged before the queue
-/// lock: the row gates come from notes, which is never run under it (ar-3025).
-pub(super) fn start_refusal(s: &Setting, slug: &str) -> Result<Option<String>, i32> {
+/// lock: the row gates come from notes, which is never run under it (ar-3025); start_held applies it there.
+pub(super) fn judge_start(s: &Setting, slug: &str) -> Result<Option<Judged>, i32> {
     let Some(f) = read_item(s, slug)? else {
         return Ok(None);
     };
@@ -831,16 +854,13 @@ pub(super) fn start_refusal(s: &Setting, slug: &str) -> Result<Option<String>, i
         return Ok(None);
     }
     let fix = format!("dispatch starts it once that clears, or clear it first (agent-queue set {slug} after= or tags= without it; a `takes <row>` gate comes off that row's tags)");
-    Ok(writers::start_gate(
-        &world(s)?,
-        slug,
-        &store::field(&f, "after"),
-        &store::field(&f, "tags"),
-        "start",
-        &fix,
-        &fs,
-    )
-    .err())
+    let (after, tags) = (store::field(&f, "after"), store::field(&f, "tags"));
+    let refused = writers::start_gate(&world(s)?, slug, &after, &tags, "start", &fix, &fs).err();
+    Ok(Some(Judged {
+        after,
+        tags,
+        refused,
+    }))
 }
 
 /// A close ok's reads before the lock: the --if compare, the landed_by_other PR's merge (the forge), and
@@ -1115,5 +1135,34 @@ mod tests {
         assert_eq!(of("queued", "running", "", "", "", ""), None);
         assert_eq!(of("running", "review", "", "handoff", "", ""), None);
         assert_eq!(of("queued", "queued", "", "", "", ""), None);
+    }
+
+    // ar-11125: the gates are read before the lock, so the lock holds a start to the headers they were read for.
+    #[test]
+    fn a_start_is_held_by_its_verdict_and_by_headers_changed_since_it() {
+        let s = crate::test_util::Scratch::new("start-held");
+        let item = |head: &str| {
+            let f = s.0.join("queued/1-a.md");
+            crate::test_util::write(&f, &format!("slug: a\n{head}---\nb\n"));
+            f
+        };
+        let judged = |refused: Option<&str>| Judged {
+            after: "b".into(),
+            tags: "x".into(),
+            refused: refused.map(String::from),
+        };
+        let f = item("after: b\ntags: x\n");
+        assert_eq!(start_held(&f, "queued", Some(&judged(None))), None);
+        let no = start_held(&f, "queued", Some(&judged(Some("no"))));
+        assert_eq!(no.as_deref(), Some("no"));
+        assert_eq!(start_held(&f, "review", None), None);
+        let changed = Some("a changed while its gates were read: run it again");
+        assert_eq!(start_held(&f, "queued", None).as_deref(), changed);
+        for head in ["after: b\ntags: x hold:gpu\n", "after: b c\ntags: x\n"] {
+            let held = start_held(&item(head), "queued", Some(&judged(None)));
+            assert_eq!(held.as_deref(), changed, "{head}");
+        }
+        let launched = item("after: c\nsession: lab\n");
+        assert_eq!(start_held(&launched, "queued", None), None);
     }
 }
