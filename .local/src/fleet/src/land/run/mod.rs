@@ -310,11 +310,12 @@ impl Land {
         )
     }
 
-    /// The store op OP with the PR's base, for the merge queue and the outage.
+    /// The store op OP with the PR's base, for the merge queue and the outage, its stderr shown as it goes: a worker
+    /// run's progress and the end of a failing test are there.
     fn queue_op(&self, op: &str, args: &[&str]) -> Ran {
         let mut flags = vec!["--base", self.c.base.as_str()];
         flags.extend(args);
-        self.c.op_ran(op, &flags, &[])
+        self.c.op_shown(op, &flags, &[])
     }
 
     /// Whether HEAD holds one of PATHS.

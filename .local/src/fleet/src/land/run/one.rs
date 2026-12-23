@@ -35,6 +35,7 @@ fn over(c: &mut Ctx, want: &Value) {
     set("stowed", &mut c.stowed[0]);
     set("stowed_private", &mut c.stowed[1]);
     c.partial = want.at("partial") == &Value::Bool(true);
+    c.clone = want.at("clone") == &Value::Bool(true);
     c.it = want.at("it").clone();
     c.dry = want.at("dry") != &Value::Bool(false);
 }

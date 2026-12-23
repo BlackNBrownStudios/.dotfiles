@@ -300,7 +300,7 @@ impl Land {
                 body += &format!("\n{warn}");
             }
             let tags = format!("needs:cluster{}", crate::land::gate::ctx::opt(" ", &at));
-            let slug = deploy_slug(pr, &key, self.c.repo_named());
+            let slug = deploy_slug(pr, &key, self.c.nwo().unwrap_or(""));
             self.add_step(
                 &project,
                 Step {
@@ -352,7 +352,8 @@ impl Land {
         let (pr, repo) = (
             &self.c.pr,
             self.c
-                .repo_named()
+                .nwo()
+                .unwrap_or("")
                 .rsplit('/')
                 .next()
                 .unwrap_or("")

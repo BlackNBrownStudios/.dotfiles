@@ -191,7 +191,7 @@ impl Land {
             let (want, got) = (repo_name(&reg, &project), reg.canonical(name));
             if !got.eq_ignore_ascii_case(&want) {
                 // gate: al-own-item
-                return die(format!("#{pr} is in {} ({got}), and {item}, taken from {from}, is a {project} item in {want}: a PR outside the item's repo names its item. Pass --item {item} if this PR is that item's work (with --partial while its own PR is still to land), or give it its own item (agent-queue add --running --project {got} \"<type(area): title>\") and pass --item <that slug>", self.c.repo_named()));
+                return die(format!("#{pr} is in {} ({got}), and {item}, taken from {from}, is a {project} item in {want}: a PR outside the item's repo names its item. Pass --item {item} if this PR is that item's work (with --partial while its own PR is still to land), or give it its own item (agent-queue add --running --project {got} \"<type(area): title>\") and pass --item <that slug>", self.c.nwo().unwrap_or("")));
             }
         }
         let recorded = self

@@ -228,10 +228,8 @@ impl Land {
             return Ok(());
         }
         let origin = self.c.of("origin");
-        let kind = agent_core::caller::current().kind;
-        if kind == agent_core::caller::Kind::Human
-            && ["", "hand", "resume"].contains(&origin.as_str())
-        {
+        let caller = crate::store::caller::Caller::load();
+        if caller.human() && ["", "hand", "resume"].contains(&origin.as_str()) {
             return Ok(());
         }
         // gate: al-admin-human
@@ -240,7 +238,7 @@ impl Land {
             if self.c.outage { "--outage" } else { "--admin" },
             self.c.item,
             crate::land::gate::ctx::opt(" is origin ", &origin),
-            kind.as_str()
+            caller.kind
         ))
     }
 
@@ -290,6 +288,19 @@ impl Land {
     }
 }
 
+/// One tier-3 item in how many waits on a fresh review: `land.REVIEW_SHARE`, or the env's for a test. Only a landing
+/// reads it, so one gate on its own needs no settings registry.
+pub(super) fn review_share() -> Result<String, String> {
+    let share = match crate::var("AGENT_LAND_REVIEW_SHARE") {
+        s if s.is_empty() => crate::front::settings()?.get("land.REVIEW_SHARE")?,
+        s => s,
+    };
+    if !digits(&share) || share.starts_with('0') {
+        return Err(format!("the tier-3 review share '{share}' is not a whole number above 0 (AGENT_LAND_REVIEW_SHARE, else settings get land.REVIEW_SHARE)"));
+    }
+    Ok(share)
+}
+
 /// The landing's fixed facts: where its tools, its plans and the two dotfiles repos are.
 pub(super) fn places(a: &Args, tries: u32) -> Result<Ctx, String> {
     let bin = crate::front::local()?.join("bin").display().to_string();
@@ -298,13 +309,6 @@ pub(super) fn places(a: &Args, tries: u32) -> Result<Ctx, String> {
         format!("{home}/.dotfiles"),
         format!("{home}/.dotfiles-private"),
     ];
-    let share = match crate::var("AGENT_LAND_REVIEW_SHARE") {
-        s if s.is_empty() => crate::front::settings()?.get("land.REVIEW_SHARE")?,
-        s => s,
-    };
-    if !digits(&share) || share.starts_with('0') {
-        return Err(format!("the tier-3 review share '{share}' is not a whole number above 0 (AGENT_LAND_REVIEW_SHARE, else settings get land.REVIEW_SHARE)"));
-    }
     Ok(Ctx {
         pr: a.pr.clone(),
         remote: "origin".into(),
@@ -331,7 +335,6 @@ pub(super) fn places(a: &Args, tries: u32) -> Result<Ctx, String> {
         review: crate::pr_ci::Settings::from_env()
             .review
             .unwrap_or_default(),
-        review_share: share,
         tries,
         ..Ctx::default()
     })

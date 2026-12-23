@@ -97,6 +97,7 @@ impl Land {
     pub(super) fn new(a: &Args, argv: Vec<String>) -> Result<Land, String> {
         let k = Knobs::new();
         let mut c = args::places(a, k.queue_tries)?;
+        c.review_share = args::review_share()?;
         if !a.dry {
             c.scratch = place::scratch().ok_or_else(|| {
                 format!(
@@ -159,7 +160,6 @@ impl Land {
         if self.state == "MERGED" {
             self.mark_partial()?;
             let recall = self.queue_op("outage-recall", &[]);
-            eprint!("{}", recall.err);
             self.outage.line = recall.out.trim_end_matches('\n').into();
             println!("merge: #{} already MERGED, recording it", self.c.pr);
         } else {
@@ -394,7 +394,7 @@ impl Land {
                 self.queue_conflict()?;
             } else {
                 let mut waits = self.before_waits;
-                while !self.catch_up(Up::After(waits))? {
+                while self.catch_up(Up::After(waits))? {
                     self.wait_checks()?;
                     waits += 1;
                 }
@@ -465,7 +465,6 @@ impl Land {
         }
         let r = self.queue_op("pr-disarm", &[]);
         print!("{}", r.out);
-        eprint!("{}", r.err);
     }
 }
 

@@ -697,7 +697,7 @@ EOF
 # pins_back runs the shipped gate, with origin/main at main, from the current directory.
 pins_back() {
   git update-ref refs/remotes/origin/main main
-  gate_alone '{"base":"main","pr":"42"}' pin
+  gate_alone '{"base":"main","pr":"42","clone":'"${clone:-false}"'}' pin
 }
 
 # stale_pin: the PR merges main, then commits the stale checkout it left on C1, as `git add -A` would.
@@ -751,21 +751,11 @@ stale_pin() { git merge -q --no-edit main && git add sub && git commit -q -m 'st
   [ ! -e sub/.git ]
 }
 
-@test "pin: in agent-land's own clone an uninitialised submodule is initialised, then compared (ar-8499)" {
+@test "pin: in a clone or worktree agent-land made an uninitialised submodule is initialised, then compared (ar-8499, ar-11102)" {
   sub_fixture
   stale_pin
   git submodule deinit -q -f sub
-  clone_dir=$SANDBOX/clone run pins_back
-  assert_failure 1
-  assert_output --partial "pin failed: sub pins ${C1:0:8}, an ancestor of origin/main's ${C2:0:8}"
-  [ -e sub/.git ]
-}
-
-@test "pin: in a worktree agent-land cut an uninitialised submodule is initialised, then compared (ar-11102)" {
-  sub_fixture
-  stale_pin
-  git submodule deinit -q -f sub
-  cut_from=$SANDBOX/home run pins_back
+  clone=true run pins_back
   assert_failure 1
   assert_output --partial "pin failed: sub pins ${C1:0:8}, an ancestor of origin/main's ${C2:0:8}"
   [ -e sub/.git ]
@@ -777,7 +767,7 @@ stale_pin() { git merge -q --no-edit main && git add sub && git commit -q -m 'st
   git submodule deinit -q -f sub
   rm -rf .git/modules/sub
   sed -i "s#url = .*#url = $SANDBOX/missing.git#" .gitmodules
-  clone_dir=$SANDBOX/clone run pins_back
+  clone=true run pins_back
   assert_failure 1
   assert_output --partial "its checkout cannot compare them (git submodule update --init -- sub)"
 }

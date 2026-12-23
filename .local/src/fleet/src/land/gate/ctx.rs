@@ -9,7 +9,7 @@ pub(crate) use crate::dispatch::key_text as text;
 use crate::json::{self, Value};
 use crate::kept::{Call, Ran, Tool};
 use crate::land::plumb::lastline;
-use crate::land::pr::Pr;
+use crate::land::pr::{Pr, PR_FLAGS};
 pub(crate) use crate::queue::hold::has_word;
 use crate::queue::itemevent::chain_event;
 use crate::rc_of;
@@ -201,9 +201,15 @@ impl Ctx {
         r
     }
 
+    /// OP's call, with those of the landing's own flags it takes: fj-detect runs before the PR's repo is known.
     fn op_call(&self, op: &str, flags: &[&str], words: &[&str]) -> Call {
-        let mut args = vec![op, "--pr", &self.pr, "--repo", &self.repo, "--fj", &self.fj];
-        args.extend(["--pr-ref", &self.pr_ref]);
+        let own = [&self.pr, &self.repo, &self.fj, &self.pr_ref];
+        let mut args = vec![op];
+        for (flag, value) in PR_FLAGS.iter().zip(own) {
+            if crate::land::cli::takes(op, flag) {
+                args.extend([*flag, value.as_str()]);
+            }
+        }
         args.extend(flags);
         args.push("--");
         args.extend(words);

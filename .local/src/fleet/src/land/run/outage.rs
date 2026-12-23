@@ -5,7 +5,7 @@
 use super::base::Up;
 use super::checks::Wait;
 use super::{Gate, Land};
-use crate::land::gate::ctx::{git, last};
+use crate::land::gate::ctx::git;
 use crate::land::gate::fail;
 
 /// What a land knows of an outage.
@@ -95,14 +95,7 @@ impl Land {
             return Ok(out.to_string());
         }
         // gate: none
-        fail(
-            step,
-            if out.is_empty() {
-                last(&got)
-            } else {
-                out.to_string()
-            },
-        )
+        fail(step, out)
     }
 
     /// `--outage`'s gate: an open incident, on a GitHub head whose own checks it holds up.
@@ -202,7 +195,6 @@ impl Land {
             "outage-record",
             &["--merged", merged, "--line", &self.outage.line],
         );
-        eprint!("{}", got.err);
         got.out.lines().map(str::to_string).collect()
     }
 }

@@ -38,7 +38,7 @@ pub(super) fn words(c: &Call, n: usize) -> Result<(), String> {
 }
 
 /// The flags OP takes.
-fn takes(op: &str, k: &str) -> bool {
+pub(super) fn takes(op: &str, k: &str) -> bool {
     match op {
         _ if arity(&outage::OPS, op).is_some() => outage::takes(op, k),
         "protected-gate" => protected::takes(k),
