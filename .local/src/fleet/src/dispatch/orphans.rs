@@ -12,7 +12,7 @@ use super::closers::{self, day, started, tell, today, BoardRow};
 use super::op::{int, Ops};
 use super::sys::{self, TOOL};
 use super::{key_text, verbs};
-use crate::ask::sys::{run, Opt};
+use crate::ask::sys::Opt;
 use crate::call::{emit, need, say};
 use crate::clock;
 use crate::ere::Ere;
@@ -110,10 +110,9 @@ fn land_orphan(slug: &str, it: &Value, open: bool) -> Land {
 /// record, so a later run under the same slug (the queue shows the newest) does not hide the one that
 /// landed (ar-225 and ar-3634, 2026-11-22). A partial landing is not the row's work (ar-1270).
 fn land_row(project: &str, id: &str) -> i32 {
-    let done = sys::queue_read(&["list", "--json", "--state", "done", "--since", "3650d"]);
-    let items = match json::slurp(&done.out, "agent-queue list") {
-        Ok(items) if done.ok() => items,
-        _ => return 3,
+    let done = ["list", "--json", "--state", "done", "--since", "3650d"];
+    let Some(items) = sys::queue_items(&done) else {
+        return 3;
     };
     for it in row_items(items, &format!("{project}:{id}")) {
         match land_orphan(&key_text(&it, "slug"), &it, true) {
@@ -313,14 +312,14 @@ fn unstart_orphans(limits: &Limits, gated_re: &str) {
     if verbs::held("land") {
         return;
     }
-    let feed = run(&["notes", "board", "--json"], &Opt::quiet());
-    let Some(board) = json::parse(&feed.out).filter(|_| feed.ok()) else {
+    let Some(board) = sys::board(&[]) else {
         return;
     };
     let since = day(today() - limits.orphan_hours / 24 - 1);
     let done = ["list", "--json", "--state", "done", "--since", &since];
+    let active = sys::queue_items(&["list", "--json"]);
     let (Some(mut owners), Some(done), Value::Arr(_)) =
-        (queued(&["list", "--json"]), queued(&done), board.at("rows"))
+        (active, sys::queue_items(&done), board.at("rows"))
     else {
         return;
     };
@@ -352,14 +351,6 @@ fn unstart_orphans(limits: &Limits, gated_re: &str) {
     if let Err(e) = wrote {
         say(TOOL, &format!("unstart_orphans: {}: {e}", file.display()));
     }
-}
-
-/// The queue's items of one list, None when it was not read whole.
-fn queued(list: &[&str]) -> Option<Vec<Value>> {
-    let r = sys::queue_read(list);
-    json::slurp(&r.out, "agent-queue list")
-        .ok()
-        .filter(|_| r.ok())
 }
 
 /// A row orphaned for the whole timer: un-started, and the failed verdict the judge reads.

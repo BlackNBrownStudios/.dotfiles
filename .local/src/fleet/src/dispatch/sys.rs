@@ -233,6 +233,24 @@ pub fn queue_read(args: &[&str]) -> Ran {
     r
 }
 
+/// The items of one `agent-queue list --json`, None when the list was not read whole.
+pub fn queue_items(args: &[&str]) -> Option<Vec<Value>> {
+    let r = queue_read(args);
+    json::slurp(&r.out, "agent-queue list")
+        .ok()
+        .filter(|_| r.ok())
+}
+
+/// `notes board --json`, or its rows `ids` whatever version or state they are in; None when it was not read.
+pub fn board(ids: &[String]) -> Option<Value> {
+    let mut words = crate::planlinks::BOARD_ARGV.to_vec();
+    for id in ids {
+        words.extend(["--id", id]);
+    }
+    let r = run(&words, &Opt::quiet());
+    json::parse(&r.out).filter(|_| r.ok())
+}
+
 /// `agent-queue <args> >/dev/null`: its exit, its stderr shown.
 pub fn queue_quiet(call: Call) -> i32 {
     call.run_shown().rc

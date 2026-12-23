@@ -13,7 +13,7 @@ use super::closers::{self, BoardRow};
 use super::key_text;
 use super::op::{lines, Ops};
 use super::sys::{self, TOOL};
-use crate::ask::sys::{run, Opt};
+use crate::ask::sys::Opt;
 use crate::call::{need, say};
 use crate::ere::Ere;
 use crate::json::{self, Value};
@@ -56,10 +56,7 @@ impl Copies {
             .filter(|(id, copies)| !id.is_empty() && !copies.is_empty())
             .collect();
         let ids: Vec<String> = named.values().flatten().cloned().collect();
-        let read = match ids.is_empty() {
-            true => vec![],
-            false => rows_by_id(&ids)?,
-        };
+        let read = rows_by_id(&ids)?;
         Some(Copies { dead, named, read })
     }
 
@@ -129,15 +126,12 @@ fn dead_rows(ids: &[String], read: impl Fn(&[String]) -> Option<Vec<Value>>) -> 
     Some(rows)
 }
 
-/// `notes board --json --id <id>...`: the rows, whatever version or state they are in.
+/// The rows `ids`; with none asked for, none, since the feed with no id is the whole open board.
 fn rows_by_id(ids: &[String]) -> Option<Vec<Value>> {
-    let mut words = vec!["notes", "board", "--json"];
-    for id in ids {
-        words.extend(["--id", id]);
+    if ids.is_empty() {
+        return Some(vec![]);
     }
-    let r = run(&words, &Opt::quiet());
-    let board = json::parse(&r.out).filter(|_| r.ok())?;
-    Some(board.at("rows").items().to_vec())
+    Some(sys::board(ids)?.at("rows").items().to_vec())
 }
 
 /// The copies a drop's marker names. An id later in its free text is not one.
@@ -159,8 +153,7 @@ fn named_copies(marker: &str) -> Vec<String> {
 /// ungate move); a human row's gate stays for the human. On 2026-11-22 ucp-2693 waited on ucp-2691, sent
 /// to the sheet as ucp-2983, and queue-starved paged (ar-3172).
 fn follow(dead: &[String]) {
-    let feed = run(&["notes", "board", "--json"], &Opt::quiet());
-    let Some(board) = json::parse(&feed.out).filter(|_| feed.ok()) else {
+    let Some(board) = sys::board(&[]) else {
         return;
     };
     let Some(copies) = Copies::load(dead) else {

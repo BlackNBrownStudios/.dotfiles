@@ -14,7 +14,7 @@ use super::op::{int, item, text_out, verdict, Ops};
 use super::sys::{self, TOOL};
 use crate::call::{need, say};
 use crate::ere::Ere;
-use crate::json::{self, Value};
+use crate::json::Value;
 use crate::queue::close::note_over;
 
 pub(crate) const OPS: &Ops = &[
@@ -46,6 +46,8 @@ pub(crate) const OPS: &Ops = &[
     }),
 ];
 
+const QUEUED: [&str; 4] = ["list", "--json", "--state", "queued"];
+
 /// The ask an item waits on, and the state the item was read in: a move is made only from that state.
 struct Wait<'a> {
     tag: &'a str,
@@ -70,20 +72,16 @@ fn ask_home(slug: &str, it: &Value, wait: &Wait, why: &str) -> Option<String> {
             format!("{why}: its board row waits on that ask, and the answer starts it again");
         // A queued item is returned only while still queued.
         let queued = if wait.state == "queued" { "1" } else { "" };
-        let ran = sys::queue(&["return", slug, "--gate", &gate, "--why", &back])
-            .env("AQ_RETURN_QUEUED", queued)
-            .run();
-        if ran.rc == 0 {
+        let back = sys::queue(&["return", slug, "--gate", &gate, "--why", &back]);
+        let ran = sys::queue_ran(back.env("AQ_RETURN_QUEUED", queued));
+        if ran.ok() {
             return Some(format!("returned to its board row behind ask {ask}"));
         }
         let state = sys::item_state(slug);
         if state == "done" {
             // The item closed with its row unfinished, and leaves no item to park.
-            let last = ran.err.trim_end_matches('\n').rsplit('\n').next();
-            return Some(format!(
-                "returned behind ask {ask}, but: {}",
-                last.unwrap_or("")
-            ));
+            let but = sys::last_line(&ran);
+            return Some(format!("returned behind ask {ask}, but: {but}"));
         }
         let settled = ["already clear", "can never clear"];
         if state != wait.state || settled.iter().any(|s| ran.err.contains(s)) {
@@ -108,11 +106,8 @@ fn row_carries(it: &Value) -> bool {
     }
     // Fail closed: no slug or an unread queue counts as followers, so the item is never returned blind.
     let slug = key_text(it, "slug");
-    let list = sys::queue_read(&["list", "--json", "--state", "queued"]);
     !slug.is_empty()
-        && list.ok()
-        && json::slurp(&list.out, "agent-queue list")
-            .is_ok_and(|queued| !queued.iter().any(|q| follows(q, &slug)))
+        && sys::queue_items(&QUEUED).is_some_and(|queued| !queued.iter().any(|q| follows(q, &slug)))
 }
 
 fn has_only_a_row(it: &Value) -> bool {
@@ -167,8 +162,7 @@ fn holds_ask(tags: &str, ask: &str) -> bool {
 /// (its followers closed, say). An answered ask releases its item, and a cancelled one is a dead hold
 /// (settle-after).
 fn reap(hours: i64) {
-    let list = sys::queue_read(&["list", "--json", "--state", "queued"]);
-    for (slug, tag) in pending(&json::values(&list.out)) {
+    for (slug, tag) in pending(&sys::queue_items(&QUEUED).unwrap_or_default()) {
         let Some(it) = sys::show(&slug).filter(row_carries) else {
             continue;
         };
@@ -199,6 +193,7 @@ fn pending(queued: &[Value]) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::json;
 
     fn v(text: &str) -> Value {
         json::parse(text).unwrap()

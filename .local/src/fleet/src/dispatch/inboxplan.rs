@@ -11,7 +11,7 @@ use super::closers::{self, BoardRow};
 use super::key_text;
 use super::op::Ops;
 use super::sys::{self, TOOL};
-use crate::ask::sys::{run, Opt};
+use crate::ask::sys::Opt;
 use crate::call::{need, say};
 use crate::ere::Ere;
 use crate::json::{self, Value};
@@ -98,10 +98,7 @@ Line: {text}
 fn plan_items(shape: &Ere, off: &str) -> Result<(), String> {
     let switches = crate::switches::lines()
         .map_err(|_| "the project switches could not be read, so no Inbox is read".to_string())?;
-    let feed = run(&["notes", "board", "--json"], &Opt::quiet());
-    let board = json::parse(&feed.out)
-        .filter(|_| feed.ok())
-        .ok_or("notes board --json failed")?;
+    let board = sys::board(&[]).ok_or("notes board --json failed")?;
     let mut queued = 0;
     for page in open_inboxes(&board, &switches, off) {
         let inbox = closers::notes(&page, &["inbox", "--json"], &Opt::quiet());
