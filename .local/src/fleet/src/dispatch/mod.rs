@@ -37,6 +37,7 @@ pub(crate) mod op;
 pub mod orphans;
 pub mod pace;
 pub mod pass_log;
+pub(crate) mod place;
 pub mod picks;
 pub mod queued;
 pub mod rank;
@@ -79,6 +80,7 @@ pub mod gate;
 pub mod lease;
 pub mod load;
 pub mod marks;
+pub(crate) mod mem;
 pub mod snap;
 
 use crate::json::Value;

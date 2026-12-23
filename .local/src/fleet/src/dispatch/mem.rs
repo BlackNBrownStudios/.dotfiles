@@ -1,0 +1,500 @@
+//! How many sessions a machine's memory and pace hold: its memory as `fleet-dispatch mem` prints it
+//! (each worker's probe runs that verb there), the room above its floors, and the starts its load
+//! still takes. place.rs reads the room of every machine in a pass's table from here.
+
+use super::hosts::mem_figure;
+use crate::ask::sys::{run, Opt};
+use crate::clock;
+use std::fs;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+
+/// One settled session, kB, before any was measured on the fleet: 1 GiB.
+const SESSION_KB: i64 = 1_048_576; // mechanism: the guess a machine with no settled session is divided by
+
+/// What a machine keeps free and what a start is charged, from the conf the bash entry read.
+#[derive(Clone, Debug)]
+pub(crate) struct Knobs {
+    /// Percent of memory kept free, as the conf writes it (the why names it).
+    pub floor_pct: String,
+    /// What live sessions may grow by together, MiB: the least floor of a slice.
+    pub burst_mib: f64,
+    pub settle_s: f64,
+    /// Load per core the pace holds, and what one start adds to the load.
+    pub max_load: String,
+    pub start_load: String,
+}
+
+impl Knobs {
+    /// From the environment place_store exports; a figure that is missing or no number refuses.
+    pub fn load() -> Result<Knobs, String> {
+        let figure = |k: &str| {
+            let v = super::sys::var(k).unwrap_or_default();
+            v.parse::<f64>()
+                .map(|_| v.clone())
+                .map_err(|_| format!("{k} is no number ({v:?})"))
+        };
+        let of = |k: &str| figure(k).map(|v| super::pace::num(&v));
+        Ok(Knobs {
+            floor_pct: figure("DISPATCH_HOST_MEM_MIN_PCT")?,
+            burst_mib: of("DISPATCH_SLICE_BURST_MIB")?,
+            settle_s: of("WAKE_SETTLE_MIN")? * 60.0,
+            max_load: figure("MAX_LOAD")?,
+            start_load: figure("DISPATCH_START_LOAD")?,
+        })
+    }
+}
+
+// ---- the `mem` verb ----
+
+/// A cgroup's non-reclaimable memory in kB: memory.current less its file LRU and reclaimable slab,
+/// the part MemAvailable does not count as free. With `ws` the active file LRU stays charged (the
+/// working set: the binaries a full slice re-reads, so evicting it is the thrash, not room). None
+/// when the cgroup has no memory controller.
+fn cg_kb(dir: &Path, ws: bool) -> Option<i64> {
+    let current = whole(fs::read_to_string(dir.join("memory.current")).ok()?.trim())?;
+    let stat = fs::read_to_string(dir.join("memory.stat")).unwrap_or_default();
+    let mut free = stat_of(&stat, "inactive_file") + stat_of(&stat, "slab_reclaimable");
+    if !ws {
+        free += stat_of(&stat, "active_file");
+    }
+    Some((current - free).max(0) / 1024)
+}
+
+fn whole(s: &str) -> Option<i64> {
+    (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| s.parse().ok())
+        .flatten()
+}
+
+fn stat_of(stat: &str, key: &str) -> i64 {
+    stat.lines()
+        .filter_map(|l| l.split_once(' '))
+        .find(|(k, _)| *k == key)
+        .and_then(|(_, v)| whole(v.trim()))
+        .unwrap_or(0)
+}
+
+/// The dispatched sessions' cgroups: each agent-*.scope under the user manager's app.slice.
+fn scopes(app: &Path) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = fs::read_dir(app)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            name.starts_with("agent-") && name.ends_with(".scope") && p.is_dir()
+        })
+        .collect();
+    dirs.sort();
+    dirs
+}
+
+/// This machine's memory as a start reads it: one line `mem <MemTotal kB> <MemAvailable kB>
+/// <pods kB|-> <slice max kB|-> <slice kB|-> <reserve kB> <slice shmem kB|->`, then
+/// `s <kB> <age s>` for each dispatched session.
+///
+/// Every kB is non-reclaimable (`cg_kb`). pods is the k3s pods' cgroup (kubepods.slice, or kubepods
+/// under the cgroupfs driver), `-` on a machine that is no node. slice is the login user's slice,
+/// whose MemoryMax holds every pane and session; a fleet-agent container has none, so there it is
+/// the container's own cgroup, whose memory.max is the limit and not the host's MemAvailable. With a
+/// session live the slice's active file pages stay charged: hp-victus's 9G slice read 6 free with
+/// them netted off, then thrashed to load 175 (ar-8758); with none live an idle build cache must not
+/// stall dispatch. A session is an agent-*.scope, aged by its cgroup's mtime, which is its start.
+/// reserve is what the fleet lease's singleton units hold on the machine holding it, room for each
+/// to double: sessions filled razer-laptop and agent-web was OOM-killed 20 times on 2026-12-07
+/// (ar-7433). shmem is tmpfs already counted in the slice: with no swap it never pages out, and a
+/// leaked /tmp held 11 of razer's 20 GiB while every pass read 0 room (ar-10135).
+fn section(cg: &Path, meminfo: &str, uid: &str, now: i64, reserve: i64) -> String {
+    let mut slice = cg.join(format!("user.slice/user-{uid}.slice"));
+    let app = slice.join(format!("user@{uid}.service/app.slice"));
+    let dash = |v: Option<i64>| v.map_or("-".to_string(), |n| n.to_string());
+    let live = scopes(&app);
+    let pods = ["kubepods.slice", "kubepods"]
+        .iter()
+        .find_map(|d| cg_kb(&cg.join(d), false));
+    let mut held = cg_kb(&slice, !live.is_empty());
+    if held.is_none() {
+        slice = cg.to_path_buf();
+        held = cg_kb(&slice, !live.is_empty());
+    }
+    let read = |f: &str| fs::read_to_string(slice.join(f)).unwrap_or_default();
+    let max = held.and_then(|_| whole(read("memory.max").trim()).map(|b| b / 1024));
+    let shmem = held.map(|_| stat_of(&read("memory.stat"), "shmem") / 1024);
+    let kb = |key: &str| {
+        let l = meminfo.lines().find_map(|l| l.strip_prefix(key))?;
+        whole(l.split_whitespace().next()?)
+    };
+    let mut out = String::new();
+    if let Some(total) = kb("MemTotal:").filter(|t| *t > 0) {
+        out = format!(
+            "mem {total} {} {} {} {} {reserve} {}\n",
+            kb("MemAvailable:").map_or(String::new(), |a| a.to_string()),
+            dash(pods),
+            dash(max),
+            dash(held),
+            dash(shmem)
+        );
+    }
+    for dir in &live {
+        let born = fs::metadata(dir).map(|m| m.mtime());
+        if let (Some(kb), Ok(born)) = (cg_kb(dir, false), born) {
+            out += &format!("s {kb} {}\n", now - born);
+        }
+    }
+    out
+}
+
+/// This machine's section, now. DISPATCH_CGROUP and DISPATCH_MEMINFO point it at another tree (tests).
+pub(crate) fn this_machine() -> String {
+    let at = |k: &str, dflt: &str| {
+        PathBuf::from(super::sys::var(k).unwrap_or_else(|| dflt.to_string()))
+    };
+    let cg = at("DISPATCH_CGROUP", "/sys/fs/cgroup");
+    let meminfo = fs::read_to_string(at("DISPATCH_MEMINFO", "/proc/meminfo")).unwrap_or_default();
+    let uid = run(&["id", "-u"], &Opt::quiet()).out.trim().to_string();
+    section(&cg, &meminfo, &uid, clock::now(), reserve(&cg))
+}
+
+/// What the lease's singleton units hold here, kB; 0 on a machine that does not hold the lease.
+fn reserve(cg: &Path) -> i64 {
+    if !run(&["fleet-lease", "held"], &Opt::silent()).ok() {
+        return 0;
+    }
+    let units = run(&["fleet-lease", "units"], &Opt::quiet()).out;
+    units
+        .lines()
+        .filter_map(|unit| {
+            let show = ["systemctl", "--user", "show", "-p", "ControlGroup", "--value", unit];
+            let group = run(&show, &Opt::quiet()).out;
+            let group = group.trim().trim_start_matches('/');
+            (!group.is_empty()).then(|| cg_kb(&cg.join(group), false))?
+        })
+        .sum()
+}
+
+/// `fleet-dispatch mem`: `section` of this machine, which the dispatching machine's probe reads.
+pub fn verb(_: &[String]) -> i32 {
+    print!("{}", this_machine());
+    0
+}
+
+// ---- the room ----
+
+/// The sessions one machine's memory holds now.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Room {
+    pub slots: i64,
+    /// How many of its sessions are young (started within the settle window).
+    pub young: i64,
+    /// The room left, percent of its bound's capacity above the floor.
+    pub share: i64,
+    pub why: String,
+}
+
+fn gib(kb: f64) -> String {
+    format!("{:.1}", kb / 1_048_576.0)
+}
+
+pub(crate) fn plural(n: i64) -> &'static str {
+    if n == 1 {
+        ""
+    } else {
+        "s"
+    }
+}
+
+/// The room in one `fleet-dispatch mem` section, `booked` kB of requests its k3s pods book there and
+/// `fleet` the fleet's figure for one settled session when it has none of its own.
+///
+/// It is the lesser of MemAvailable above the percent floor of MemTotal, less what the pods book but
+/// do not use (the booking less their own memory, all of it when that is unread), and the slice's
+/// MemoryMax above its own floor less what the slice holds. A slice's floor is the larger of the same
+/// percent and the burst, what live sessions grow by together: that growth does not shrink with the
+/// slice, so 20% of hp-victus's 6G kept 1.2 GiB for bursts of 4 and systemd-oomd killed its sessions
+/// (ar-11356). From either, each young session is charged the figure less what it holds yet, and the
+/// lease singletons' reserve comes off. A booking taken whole off a MemAvailable that already counts
+/// what the pods use read hp-victus's 52% free as under the floor (2026-12-08). When the slice bounds
+/// it and tmpfs is over a quarter of what it holds, the why names the tmpfs (ar-10135); an older
+/// worker sends no shmem field and reads as before.
+pub(crate) fn mem_room(mem: &str, booked: f64, fleet: Option<i64>, k: &Knobs) -> Room {
+    let figure = mem_figure(mem, k.settle_s).or(fleet).unwrap_or(SESSION_KB) as f64;
+    let (mut head, mut young, mut owed) = (None, 0, 0.0);
+    for l in mem.lines() {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        match f[..] {
+            ["mem", ..] => head = Some(f),
+            ["s", kb, age, ..] if super::pace::num(age) < k.settle_s => {
+                young += 1;
+                owed += (figure - super::pace::num(kb)).max(0.0);
+            }
+            _ => {}
+        }
+    }
+    let head = head.unwrap_or_default();
+    let field = |i: usize| head.get(i).copied().unwrap_or("");
+    let n = |i: usize| super::pace::num(field(i));
+    let total = n(1);
+    if total == 0.0 {
+        return Room {
+            slots: 0,
+            young: 0,
+            share: 0,
+            why: "reported no memory (fleet-dispatch mem; an older fleet-dispatch there: pull its ~/.dotfiles)".into(),
+        };
+    }
+    let floor = super::pace::num(&k.floor_pct);
+    let unused = if field(3) == "-" {
+        booked
+    } else {
+        (booked - n(3)).max(0.0)
+    };
+    let (held, reserve) = (n(5), n(6));
+    let mut cap = total * (100.0 - floor) / 100.0;
+    let mut room = n(2) - total * floor / 100.0 - unused - owed - reserve;
+    let mut why = format!(
+        "{} GiB available less the {}% floor ({})",
+        gib(n(2)),
+        k.floor_pct,
+        gib(total * floor / 100.0)
+    );
+    if unused > 0.0 {
+        why += &format!(", the {} its k3s pods book but do not use", gib(unused));
+    }
+    if field(4) != "-" {
+        let keep = (n(4) * floor / 100.0).max(k.burst_mib * 1024.0);
+        let slice = n(4) - keep - held - owed - reserve;
+        if slice < room {
+            (room, cap) = (slice, n(4) - keep);
+            why = format!(
+                "its slice MemoryMax {} GiB less the {} floor and the {} it holds",
+                gib(n(4)),
+                gib(keep),
+                gib(held)
+            );
+            if whole(field(7)).is_some_and(|h| h as f64 * 4.0 > held) {
+                why += &format!(", {} of it tmpfs (/tmp, /dev/shm)", gib(n(7)));
+            }
+        }
+    }
+    if owed > 0.0 {
+        why += &format!(
+            ", {} charged to {young} young session{}",
+            gib(owed),
+            plural(young)
+        );
+    }
+    if reserve > 0.0 {
+        why += &format!(", {} kept for the lease singletons", gib(reserve));
+    }
+    let room = room.max(0.0);
+    let slots = (room / figure) as i64;
+    why += &format!(
+        ": {} GiB, {slots} session{} of {} MiB",
+        gib(room),
+        plural(slots),
+        (figure / 1024.0) as i64
+    );
+    Room {
+        slots,
+        young,
+        share: if room > 0.0 {
+            (room * 100.0 / cap) as i64
+        } else {
+            0
+        },
+        why,
+    }
+}
+
+/// The sessions the pace holds on a machine now, each start charged the start load and each young
+/// session counted as one not yet in its load. None when a start is charged nothing, so memory alone
+/// bounds it: nothing else bounds a burst onto one worker.
+pub(crate) fn cpu_slots(load: f64, cores: f64, booked: f64, young: f64, k: &Knobs) -> Option<i64> {
+    let start = super::pace::num(&k.start_load);
+    let room = super::pace::num(&k.max_load) * cores - load - booked - young * start;
+    (start > 0.0).then(|| ((room / start) as i64).max(0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_util::{write, Scratch};
+
+    fn knobs() -> Knobs {
+        Knobs {
+            floor_pct: "20".into(),
+            burst_mib: 1024.0, // under every slice's 20% here; the burst case sets its own
+            settle_s: 300.0,
+            max_load: "0.7".into(),
+            start_load: "2".into(),
+        }
+    }
+
+    fn room(mem: &str, booked: f64) -> Room {
+        mem_room(mem, booked, None, &knobs())
+    }
+
+    // hp-victus 2026-12-08, kB: 52% available, its pods booking 15.34 GB and holding 12.57 GB.
+    const HPV: &str = "mem 32536540 17162760 12275390";
+    const HPV_BOOKED: f64 = 14_980_468.0;
+
+    #[test]
+    fn a_node_s_pods_take_only_what_they_book_and_do_not_hold() {
+        let r = room(&format!("{HPV} - - 0"), HPV_BOOKED);
+        assert_eq!((r.slots, r.young, r.share), (7, 0, 30));
+        assert_eq!(r.why, "16.4 GiB available less the 20% floor (6.2), the 2.6 its k3s pods book but do not use: 7.6 GiB, 7 sessions of 1024 MiB");
+        // Its agent_mem slice (9 GiB MemoryMax, 2 GiB held) is the tighter bound.
+        let r = room(&format!("{HPV} 9437184 2097152 0"), HPV_BOOKED);
+        assert_eq!((r.slots, r.young, r.share), (5, 0, 72));
+        assert_eq!(r.why, "its slice MemoryMax 9.0 GiB less the 1.8 floor and the 2.0 it holds: 5.2 GiB, 5 sessions of 1024 MiB");
+    }
+
+    #[test]
+    fn a_booking_no_pod_holds_or_unread_comes_off_whole() {
+        // NEGATIVE CONTROL: the same booking with the pods holding none of it, on 25% free.
+        let r = room("mem 32536540 8134135 0 - - 0", HPV_BOOKED);
+        assert_eq!((r.slots, r.share), (0, 0));
+        assert!(r.why.starts_with("7.8 GiB available less the 20% floor (6.2), the 14.3 its k3s pods book but do not use: 0.0 GiB, 0 sessions"), "{}", r.why);
+        assert_eq!(room("mem 32536540 8134135 - - - 0", HPV_BOOKED).slots, 0);
+        assert_eq!(room("mem 32536540 8134135 - - - 0", 0.0).slots, 1);
+    }
+
+    #[test]
+    fn a_slice_keeps_what_its_sessions_grow_by_together_not_a_percent_of_a_small_slice() {
+        let at = |mem: &str, burst: f64| {
+            let k = Knobs {
+                burst_mib: burst,
+                ..knobs()
+            };
+            mem_room(mem, 0.0, None, &k)
+        };
+        // hp-victus 2026-12-22 08:57: a 6 GiB slice holding 4.1, its settled sessions at 97 MiB.
+        let full = "mem 32536540 23341452 2793647 6291456 4327327 0 109996\ns 99328 3600";
+        let r = at(full, 4096.0);
+        assert_eq!((r.slots, r.share), (0, 0));
+        assert!(r.why.starts_with("its slice MemoryMax 6.0 GiB less the 4.0 floor and the 4.1 it holds: 0.0 GiB, 0 sessions"), "{}", r.why);
+        let r = at(
+            "mem 32536540 23341452 2793647 6291456 1048576 0 0\ns 99328 3600",
+            4096.0,
+        );
+        assert_eq!((r.slots, r.share), (10, 50));
+        // NEGATIVE CONTROL: with no burst kept, the 29 sessions' slice read room for 7 more.
+        assert_eq!(at(full, 0.0).slots, 7);
+        // razer-laptop's 20 GiB slice: its 20% is the burst already, so its room does not move.
+        let razer = "mem 32113908 25381116 180595 20971520 8374529 1360399 889320\ns 91136 3600";
+        assert_eq!(at(razer, 4096.0), at(razer, 0.0));
+        assert!(at(razer, 4096.0)
+            .why
+            .contains("its slice MemoryMax 20.0 GiB less the 4.0 floor"));
+    }
+
+    #[test]
+    fn a_young_session_is_charged_the_settled_mean_less_what_it_holds() {
+        let one = "mem 10485760 8388608 - - - 0\ns 524288 3600";
+        assert_eq!(room(one, 0.0).slots, 12);
+        let r = room(&format!("{one}\ns 102400 30\ns 102400 30"), 0.0);
+        assert_eq!((r.slots, r.young), (10, 2));
+        assert!(
+            r.why
+                .contains(", 0.8 charged to 2 young sessions: 5.2 GiB, 10 sessions of 512 MiB"),
+            "{}",
+            r.why
+        );
+        // One already past the mean is charged nothing.
+        let r = room(&format!("{one}\ns 900000 30"), 0.0);
+        assert_eq!((r.slots, r.young), (12, 1));
+    }
+
+    #[test]
+    fn the_reserve_comes_off_and_a_machine_with_no_memory_line_has_no_room() {
+        let want = "8.0 GiB available less the 20% floor (2.0), 2.0 kept for the lease singletons: 4.0 GiB, 4 sessions of 1024 MiB";
+        // Settled sessions reading 0 kB are no figure: the 1 GiB guess, never a division by 0.
+        for mem in [
+            "mem 10485760 8388608 - - - 2097152",
+            "mem 10485760 8388608 - - - 2097152\ns 0 3600",
+        ] {
+            let r = room(mem, 0.0);
+            assert_eq!((r.slots, r.share, r.why.as_str()), (4, 50, want));
+        }
+        let r = room("", 0.0);
+        assert_eq!((r.slots, r.young, r.share), (0, 0, 0));
+        assert!(r.why.starts_with("reported no memory ("));
+    }
+
+    #[test]
+    fn tmpfs_over_a_quarter_of_a_full_slice_is_named() {
+        let slice = |shm: &str| {
+            room(
+                &format!("mem 32113908 25381116 - 20971520 16777216 0{shm}"),
+                0.0,
+            )
+            .why
+        };
+        assert!(slice(" 11534336").contains("it holds, 11.0 of it tmpfs (/tmp, /dev/shm)"));
+        // NEGATIVE CONTROL: a small tmpfs, and an older worker that sends no shmem field.
+        assert!(!slice(" 1048576").contains("tmpfs"));
+        assert!(!slice("").contains("tmpfs"));
+    }
+
+    #[test]
+    fn the_pace_holds_the_starts_its_load_leaves_each_young_one_counted() {
+        let k = knobs();
+        assert_eq!(cpu_slots(2.0, 20.0, 0.0, 0.0, &k), Some(6));
+        assert_eq!(cpu_slots(2.0, 20.0, 4.0, 2.0, &k), Some(2));
+        assert_eq!(cpu_slots(30.0, 20.0, 0.0, 0.0, &k), Some(0));
+        let free = Knobs {
+            start_load: "0".into(),
+            ..k
+        };
+        assert_eq!(cpu_slots(2.0, 20.0, 0.0, 0.0, &free), None);
+    }
+
+    const MEMINFO: &str = "MemTotal:       32536540 kB\nMemFree: 1 kB\nMemAvailable:   17162760 kB\n";
+
+    fn group(dir: &Path, current: u64, stat: &str, max: &str) {
+        write(&dir.join("memory.current"), &format!("{current}\n"));
+        write(&dir.join("memory.stat"), stat);
+        write(&dir.join("memory.max"), &format!("{max}\n"));
+    }
+
+    #[test]
+    fn the_verb_reads_the_pods_the_slice_and_each_session_from_the_cgroup_tree() {
+        let t = Scratch::new("dispatch-mem");
+        let cg = t.0.clone();
+        let slice = cg.join("user.slice/user-7.slice");
+        let stat = "active_file 1048576\ninactive_file 1048576\nslab_reclaimable 1024\nshmem 2048\n";
+        group(&cg.join("kubepods"), 10_485_760, stat, "max");
+        group(&slice, 20_971_520, stat, "1073741824");
+        // None live: the active file cache nets off the slice.
+        assert_eq!(
+            section(&cg, MEMINFO, "7", 0, 5),
+            "mem 32536540 17162760 8191 1048576 18431 5 2\n"
+        );
+        // A session live keeps the slice's working set charged, and is a line of its own.
+        let scope = slice.join("user@7.service/app.slice/agent-a.scope");
+        group(&scope, 4_194_304, "", "max");
+        let now = fs::metadata(&scope).unwrap().mtime() + 40;
+        assert_eq!(
+            section(&cg, MEMINFO, "7", now, 0),
+            "mem 32536540 17162760 8191 1048576 19455 0 2\ns 4096 40\n"
+        );
+    }
+
+    #[test]
+    fn a_container_with_no_user_slice_reads_its_own_cgroup_s_limit() {
+        let t = Scratch::new("dispatch-mem-container");
+        group(&t.0, 2_097_152, "", "4294967296");
+        assert_eq!(
+            section(&t.0, MEMINFO, "7", 0, 0),
+            "mem 32536540 17162760 - 4194304 2048 0 0\n"
+        );
+        // NEGATIVE CONTROL: a root with no memory controller (the host's) reads no slice at all.
+        let host = Scratch::new("dispatch-mem-host");
+        assert_eq!(
+            section(&host.0, MEMINFO, "7", 0, 0),
+            "mem 32536540 17162760 - - - 0 -\n"
+        );
+    }
+}
