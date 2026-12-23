@@ -57,6 +57,7 @@
 .local/src/fleet       .local/src/agent-usage/
 .local/src/fleet       .local/src/fleet-bench/
 .local/src/fleet       .local/src/fleet-dispatch/
+.local/src/fleet       .local/src/judge-eval/
 .local/src/fleet       .local/src/agentctl-session-outcomes/
 .local/src/fleet       .local/src/release-state/
 .local/src/fleet       .local/lib/end-reasons.conf

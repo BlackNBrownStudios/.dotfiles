@@ -18,7 +18,7 @@
 //!
 //! `validate_slug` is the one name of a validate item, which a landing (`land::gate::review`) names it by too.
 
-use super::sys::{last_line, logline, queue, queue_ran, show, split_ref, TOOL};
+use super::sys::{call_ran, last_line, logline, queue, show, split_ref, TOOL};
 use crate::call::say;
 use crate::dispatch::op::{item, text_out, Ops};
 use crate::dispatch::{key_text, shell_text};
@@ -132,7 +132,7 @@ fn file(a: &Ask) -> i32 {
     // gate's `ruled`): on an unchanged head that is new work under a finished slug.
     words.extend((was("verdict") == "fail").then_some("--repeat"));
     let add = queue(&words).stdin(&task).env("AGENT_QUEUE_START", "0");
-    let r = queue_ran(add);
+    let r = call_ran(add);
     if !r.ok() {
         let why = last_line(&r);
         say(TOOL, &format!("validate: could not queue {vslug}: {why}"));

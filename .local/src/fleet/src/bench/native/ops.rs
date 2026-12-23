@@ -12,13 +12,15 @@
 //! - `epics-read` and `epics-sample`: epics_run.rs.
 //! - `prom-snapshot`, `merge-rows` and `runs-between`: throughput_run.rs.
 //! - `sections-section --now T`: the scorecard's sections line (review.rs `op`).
+//! - `ledger-counts`, `ledger-grown` and `worktrees-unreadable`: ledger_run.rs; `rules`: rules_run.rs.
+//! - `room-read`: the board's `<open> <days>`, then the room line (room.rs).
 //! - `chain-counts`, `chain-fix-counts`, `board-links`, `lead-read` and `pipeline-read`: chain_run.rs.
 
 use super::io::{self, Cache};
 use super::reads;
 use crate::call::Call;
 
-const OPS: [&str; 7] = [
+const OPS: [&str; 8] = [
     "queue-read",
     "source-read",
     "sizes-run",
@@ -26,6 +28,7 @@ const OPS: [&str; 7] = [
     "kpi-limits",
     "holder-remote",
     "ingest-path",
+    "room-read",
 ];
 
 /// The op's exit code, or None for an op that is not one of these.
@@ -37,6 +40,8 @@ pub fn answer(c: &Call) -> Option<i32> {
         .or_else(|| super::chain_run::op(c))
         .or_else(|| super::reds::answer(c))
         .or_else(|| super::throughput_run::op(c))
+        .or_else(|| super::ledger_run::op(c))
+        .or_else(|| super::rules_run::op(c))
 }
 
 pub(super) fn cache(c: &Call) -> Result<Cache, String> {
@@ -74,6 +79,10 @@ fn run(c: &Call) -> i32 {
             }
             "kpi-limits" => {
                 io::out(&(reads::kpi_limits().trim_end().to_string() + "\n"));
+                Ok(0)
+            }
+            "room-read" => {
+                io::out(&super::room::lines(&cache(c)?));
                 Ok(0)
             }
             "holder-remote" => Ok(match reads::holder_remote() {

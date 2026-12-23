@@ -43,13 +43,6 @@ setup() {
   run agent-core wake take restore a; assert_success
 }
 
-@test "the batch is data: WAKE_BUDGET in pace.conf moves it" {
-  sed 's/^WAKE_BUDGET=.*/WAKE_BUDGET=1/' "$REPO_ROOT/.config/claude-acct/pace.conf" > "$BATS_TEST_TMPDIR/pace.conf"
-  export CLAUDE_ACCT_PACE_CONF="$BATS_TEST_TMPDIR/pace.conf"
-  run agent-core wake take restore a; assert_success
-  run -1 agent-core wake take restore b
-}
-
 @test "a number missing from pace.conf is a fault (exit 2) that names the file, never a default batch or a wait" {
   sed "/^WAKE_SETTLE_MIN=/d" "$REPO_ROOT/.config/claude-acct/pace.conf" > "$BATS_TEST_TMPDIR/pace.conf"
   export CLAUDE_ACCT_PACE_CONF="$BATS_TEST_TMPDIR/pace.conf"
@@ -60,10 +53,10 @@ setup() {
 }
 
 @test "a wake number that is not whole is a fault (exit 2) instead of breaking the arithmetic" {
-  sed 's/^WAKE_BUDGET=.*/WAKE_BUDGET=1.5/' "$REPO_ROOT/.config/claude-acct/pace.conf" > "$BATS_TEST_TMPDIR/pace.conf"
+  sed 's/^WAKE_SETTLE_MIN=.*/WAKE_SETTLE_MIN=1.5/' "$REPO_ROOT/.config/claude-acct/pace.conf" > "$BATS_TEST_TMPDIR/pace.conf"
   export CLAUDE_ACCT_PACE_CONF="$BATS_TEST_TMPDIR/pace.conf"
   run --separate-stderr agent-core wake room; assert_failure 2
-  [[ "$stderr" == *"pace.WAKE_BUDGET is not set to a whole number in $BATS_TEST_TMPDIR/pace.conf"* ]] || fail "$stderr"
+  [[ "$stderr" == *"pace.WAKE_SETTLE_MIN is not set to a whole number in $BATS_TEST_TMPDIR/pace.conf"* ]] || fail "$stderr"
   run -2 agent-core wake take restore a
 }
 

@@ -5,7 +5,7 @@
 bats_require_minimum_version 1.5.0
 load 'pick'
 
-@test "a change to the fleet crate's own modules rebuilds only the fronts whose module closure reaches it: bench, ask, acct, forge (bench reaches sessions and dispatch since P247, agent-ask dispatch::resume since ar-11088; agent-queue links agent-ask's side of its ask port, agent-land dispatch's holds and validate verbs since P119)" {
+@test "a change to the fleet crate's own modules rebuilds only the fronts whose module closure reaches it: bench, ask, acct, forge (bench reaches sessions and dispatch since P247, agent-ask dispatch::resume since ar-11088; agent-queue links agent-ask's side of its ask port, agent-land dispatch's holds and validate verbs since P119, and dispatch acct since P232, so each front that links dispatch)" {
   assert_fleet_fronts <<'EOF2'
 .local/src/fleet/src/bench/reds.rs|.local/bin/fleet-bench
 .local/src/fleet/src/ask/due.rs|.local/bin/agent-ask .local/bin/agent-land .local/bin/agent-queue .local/bin/agentctl-session-outcomes .local/bin/fleet-bench .local/bin/fleet-dispatch .local/bin/fleet-sessions .local/bin/fleet-shepherd

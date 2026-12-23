@@ -16,6 +16,7 @@ use super::{adopt, feed, key_text, startrows, stranded, sys, take_epic, verbs, w
 use crate::ask::sys::{run, Opt};
 use crate::call::{emit, say, Call};
 use crate::clock;
+use crate::dispatch_conf::Conf;
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::planlinks::BOARD_GATED_RE;
@@ -187,7 +188,9 @@ impl Rules {
         });
         Ok(Rules {
             off: crate::switches::off_list().map_err(|why| bad(&why))?,
-            cleanup: sys::conf(&["DISPATCH_CLEANUP_PROJECTS"])?.concat(),
+            cleanup: Conf::load()
+                .and_then(|c| c.need("DISPATCH_CLEANUP_PROJECTS"))
+                .map_err(|why| bad(&why))?,
             // an empty pattern matches every row, so a registry without one stops the promote
             cleanup_not: cleanup_not
                 .ok_or_else(|| bad(&format!("tier3 cleanup_not is not set in {classes}")))?,
