@@ -72,11 +72,14 @@ _outcome_standing() {
     [ "$s" -ge "$LIVENESS_BAD_STREAK" ]
 }
 
-# _job_owned NAME SCHEDULE AUTOSTART - NAME runs only when started, and its conf says a failed job files a session
-# (JOB_FAIL=session, fleet-dispatch job_fail_session), so its FAILED is that item's, or the failed unit's when no item
-# ran it. Nothing fires it again to clear the verdict: a red release held fleet-liveness red with no pass due (ar-2940).
-_job_owned() {
-    [ -z "$2" ] && [ "$3" != yes ] && grep -qsxE "JOB_FAIL=[\"']?session[\"']?" "$CONFIG_DIR/$1.conf"
+# _fail_filed NAME - fleet-dispatch filed a session item for NAME's latest run: fail_filed, which job_fail_session writes
+# once that item is on the queue, names the invocation of NAME's last ledger line. Any other failed run (a hand or
+# nightly start, a refused filing) has no such record and stays a fault. Why: a red release held fleet-liveness red
+# until the next release, though a session item owned it (ar-2940).
+_fail_filed() {
+    local filed
+    filed=$(cat "$STATE_DIR/$1/fail_filed" 2>/dev/null) && [ -n "$filed" ] || return 1
+    [ "$filed" = "$(jq -rn --arg n "$1" 'last(inputs | select(.name == $n)) | .invocation // ""' "$STATE_DIR/runs.jsonl" 2>/dev/null)" ]
 }
 
 # Every liveness line pages only when the same fault shows on this many liveness passes in a row (fault_streak

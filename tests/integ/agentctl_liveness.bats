@@ -162,11 +162,19 @@ outcome() {
   assert_output 'alpha: FAILED'
 }
 
+# ledger <name> <invocation> - a finished FAILED run, as agentctl's stop report writes it.
+ledger() {
+  printf '{"name":"%s","invocation":"%s","started":%s,"finished":%s,"outcome":"FAILED"}\n' "$1" "$2" "$NOW" "$NOW" >> "$AGENTCTL_STATE_DIR/runs.jsonl"
+}
+
 # ar-2940: game-build has no schedule, so a red release's FAILED stood until the next release.
-@test "an on-demand runner whose failed job files a session: its FAILED is the item's, its STALLED a fault" {
-  runner release 'JOB_FAIL=session'
-  outcome release FAILED 0
+@test "a FAILED run a session item was filed for is that item's; the same run STALLED is a fault" {
+  runner release
   streak release 3
+  ledger release run1
+  ledger alpha other
+  echo run1 > "$AGENTCTL_STATE_DIR/release/fail_filed"
+  outcome release FAILED 0
   liveness_run
   assert_success
   assert_output ''
@@ -176,13 +184,17 @@ outcome() {
   assert_output 'release: STALLED'
 }
 
-@test "FAILED is still a fault on a scheduled JOB_FAIL=session runner, and on an on-demand one without it" {
-  runner beta 'SCHEDULE=hourly' 'JOB_FAIL=session'
-  runner gamma
+@test "a FAILED run with no session item filed is a fault: a later run than the filed one, or a JOB_FAIL=session runner with none" {
+  runner beta 'JOB_FAIL=session'
+  runner gamma 'JOB_FAIL=session'
   outcome beta FAILED 0
   streak beta 2
+  ledger beta run1
+  ledger beta run2
+  echo run1 > "$AGENTCTL_STATE_DIR/beta/fail_filed"
   outcome gamma FAILED 0
   streak gamma 2
+  ledger gamma run1
   liveness_run
   assert_failure
   assert_line 'beta: FAILED'

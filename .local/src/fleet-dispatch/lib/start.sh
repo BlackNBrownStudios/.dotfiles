@@ -994,12 +994,13 @@ job_runner() { local w; read -ra w <<<"$1"; printf '%s' "${w[0]:-}"; }
 
 # job_ledger <runner> <since epoch> -> the outcome word of the first run of <runner> that started at or after <since> and
 # has finished (NONE when it declared none), from the ledger agentctl writes; nothing while no such run has.
+# job_ledger <runner> <since epoch> invocation -> that run's systemd invocation id instead.
 job_ledger() {
   local d
   d=$( . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null && proof_state_dir) || return 0
   # bounded: one since-epoch, an empty one makes jq fail (no finished run) instead of matching every run
-  jq -rn --arg n "$1" --argjson s "$2" \
-    'first(inputs | select(.name == $n and (.started // 0) >= $s) | (.outcome // "") | if . == "" then "NONE" else . end)' \
+  jq -rn --arg n "$1" --argjson s "$2" --arg f "${3:-outcome}" \
+    'first(inputs | select(.name == $n and (.started // 0) >= $s) | (.[$f] // "") | if . == "" and $f == "outcome" then "NONE" else . end)' \
     "$d/runs.jsonl" 2>/dev/null || :   # no ledger yet (jq exits 2) is no finished run
 }
 
@@ -1021,15 +1022,19 @@ job_run_output() {
 # files one oneshot item from it: the job's own title and task, its tags less at: (that hold was the job's), and the
 # run's output, queued for a session (AGENT_QUEUE_START=0: the pass starts it under its gates). Only a close that moved
 # the item calls it, so a later pass files none again. Why: an After deploy: step runs as a job with no session, and only
-# a failed one needs a model to read why (deploy-step, ar-10195).
+# a failed one needs a model to read why (deploy-step, ar-10195). Once the item is filed, the run's invocation id goes in
+# the runner's fail_filed, so agentctl liveness leaves that run's FAILED to the item (_fail_filed, ar-2940).
 job_fail_session() {
-  local conf project prio slug tags task
+  local conf project prio slug tags task inv d
   conf="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/$2.conf"
   grep -qsxE "JOB_FAIL=[\"']?session[\"']?" "$conf" || return 0
   { IFS=$'\x1f' read -r project prio slug tags; task=$(cat); } < <(dispatch_store job-fail-item --runner "$2" --ended "$4" --output "$(job_run_output "$2" "$3")" <<<"$1")
   if AGENT_QUEUE_START=0 agent-queue add --project "$project" --priority "$prio" \
     --from "item:$slug" --slug "${slug:0:36}-fix" ${tags:+--tags "$tags"} -- "$task" >/dev/null 2>&1; then
     logline "reaped job $slug: failed, filed ${slug:0:36}-fix for a session with its output"
+    inv=$(job_ledger "$2" "$3" invocation); d=$( . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null && proof_state_dir) || return 0
+    [ -z "$inv" ] || { mkdir -p "$d/$2" && printf '%s\n' "$inv" > "$d/$2/fail_filed"; } ||
+      logline "reaped job $slug: could not record $d/$2/fail_filed, so fleet-liveness still pages the run"
   else
     logline "reaped job $slug: failed, and filing its session item ${slug:0:36}-fix was refused; file it by hand"
   fi
