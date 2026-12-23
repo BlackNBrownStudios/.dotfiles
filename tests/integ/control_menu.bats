@@ -246,6 +246,7 @@ EOF
 # these pin what rules it out: no wait and no search while a read is in flight.
 @test "an Enter during a read only marks the prompt; the load runs it, and no key waits on a read" {
   local p k
+  export CONTROL_MENU_MARK="$FX/mark" FZF_POS=1 FZF_QUERY=
   for p in 'control opening' 'control loading'; do
     for k in enter alt-enter; do
       FZF_PROMPT="$p> " run "$MENU" on "$k"
@@ -269,6 +270,12 @@ EOF
   assert_output "$idle+wait+transform($MENU action {1} left {3})"
   FZF_PROMPT='control loading, then alt-enter> ' run "$MENU" on load
   assert_output "$idle+wait+transform($MENU action {1} right {3})"
+
+  # A cursor move or an edit after the Enter drops it: the click never runs on another row.
+  FZF_POS=2 FZF_PROMPT='control loading, then enter> ' run "$MENU" on load
+  assert_output "$idle"
+  FZF_QUERY=x FZF_PROMPT='control loading, then enter> ' run "$MENU" on load
+  assert_output "$idle"
 
   # Negative control: with no read in flight the keys act at once.
   FZF_PROMPT='control> ' run "$MENU" on enter

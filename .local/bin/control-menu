@@ -231,8 +231,11 @@ LOADING='control loading> '
 # it on the first result of any kind after the read ended, and handles it and the keys one at a
 # time, so an Enter is either before it (marked, run by it) or after it (no read in flight, where
 # every search ends final). Hence ctrl-r starts no second read during one.
+# The mark keeps the cursor's position and the query in $CONTROL_MENU_MARK, a file of menu()'s: a
+# cursor move or an edit after the Enter drops it, so a click never runs on another row. Not the
+# row itself: behind a query just typed that is still the unfiltered list's.
 event_actions() {
-    local state="${FZF_PROMPT:-$IDLE}" side=
+    local state="${FZF_PROMPT:-$IDLE}" side= at="${FZF_POS:-} ${FZF_QUERY:-}"
     # Two toggle-sorts leave the order as it was and start a search. The Enter's own: typed right
     # behind a query, it would act on the unfiltered first row (ui control_menu.bats, dotfiles#4030).
     # The load's: the list lands even when the read's own result was the one dropped.
@@ -248,10 +251,12 @@ event_actions() {
     alt-enter:"$IDLE" | load:*", then alt-enter> ") side=right ;;
     load:*) ;;
     *)
+        printf '%s' "$at" >"${CONTROL_MENU_MARK:?set by the menu}"
         printf 'change-prompt(%s, then %s> )\n' "${state%%[,>]*}" "$1"
         return
         ;;
     esac
+    [ -z "$side" ] || [ "$1" != load ] || [ "$at" = "$(cat "${CONTROL_MENU_MARK:?set by the menu}")" ] || side=
     printf 'change-prompt(%s)+%s' "$IDLE" "$search"
     [ -z "$side" ] || printf '+wait+transform(%q action {1} %s {3})' "$SELF" "$side"
     echo
@@ -267,6 +272,7 @@ menu() {
     # on the first list's load and is reload-sync, so that list stays on screen until then: a
     # start:reload dropped it, and an Enter meanwhile closed the menu and ran nothing (ui tier,
     # control_menu.bats, 2026-11-25).
+    export CONTROL_MENU_MARK="$SCRATCH/mark"   # what a marked Enter was pressed on (event_actions)
     rows | fzf --ansi --no-sort --layout=reverse --height=100% \
         --delimiter=$'\t' --with-nth=2 \
         --prompt="$OPENING" \
