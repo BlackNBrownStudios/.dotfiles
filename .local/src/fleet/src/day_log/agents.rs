@@ -1,7 +1,7 @@
 //! `agents`: the day's token usage, its sessions' outcomes, the asks open and their age, and last
 //! night's runner passes.
 
-use super::{epoch, filled, local, round, run_json, seam};
+use super::{epoch, filled, local, round, run_json, seam, settings};
 use crate::json::{self, count, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -43,8 +43,8 @@ pub(super) fn usage(snap: &Value) -> Value {
 }
 
 /// The sessions last active in `[start, end)`, each by its newest outcomes row.
-pub(super) fn outcomes(start: i64, end: i64) -> Result<Value, String> {
-    let dir = crate::var("DAYLOG_OUTCOMES_DIR");
+pub(super) fn outcome_rows(start: i64, end: i64) -> Result<Vec<Value>, String> {
+    let dir = settings::get("DAYLOG_OUTCOMES_DIR");
     if dir.is_empty() {
         return Err("DAYLOG_OUTCOMES_DIR is not set".into());
     }
@@ -57,7 +57,11 @@ pub(super) fn outcomes(start: i64, end: i64) -> Result<Value, String> {
             start as f64 <= t && t < end as f64
         })
         .collect();
-    Ok(tally(&rows))
+    Ok(rows)
+}
+
+pub(super) fn outcomes(start: i64, end: i64) -> Result<Value, String> {
+    Ok(tally(&outcome_rows(start, end)?))
 }
 
 pub(super) fn tally(rows: &[Value]) -> Value {
@@ -160,7 +164,7 @@ fn confs(dir: &str) -> Result<Confs, String> {
 
 /// A log's rows; a missing log is empty, as on a fresh install.
 fn log(var: &str) -> Result<Vec<Value>, String> {
-    let path = crate::var(var);
+    let path = settings::get(var);
     if path.is_empty() {
         return Err(format!("{var} is not set"));
     }
@@ -243,7 +247,7 @@ pub(super) fn runners(day: &str) -> Result<Value, String> {
     runs.retain(|r| began(r).is_some_and(|t| t.fract() == 0.0 && from <= t && t < to));
     runs.sort_by(|a, b| a.at("started").f().total_cmp(&b.at("started").f()));
 
-    let confs = confs(&crate::var("DAYLOG_AGENTS_DIR"))?;
+    let confs = confs(&settings::get("DAYLOG_AGENTS_DIR"))?;
     let calls = calls_since(from)?;
     let judged = seam("DAYLOG_JUDGE_CMD", &["--all", "--json"])
         .and_then(|argv| run_json(&argv, &[0]))

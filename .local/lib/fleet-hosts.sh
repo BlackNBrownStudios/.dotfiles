@@ -1,7 +1,8 @@
 # shellcheck shell=bash
-# Sourced, never executed (SC2148).
-#
 # fleet-hosts.sh - the fleet worker roster and the one ssh path to a worker.
+#
+#   . fleet-hosts.sh                                   sourced by the bash tools
+#   bash fleet-hosts.sh put <name> <path> [<stale>...] fleet_put, for a caller that is no shell (fleet-sessions)
 #
 # The roster is the home-config Ansible inventory group `fleet_workers` (FLEET_HOSTS_GROUP), the
 # same file that provisions them (roles/fleet-worker): no second hosts file. fleet-dispatch places
@@ -349,3 +350,11 @@ _fh_sq() {
   for a in "$@"; do out+="'${a//$q/$q\\$q$q}' "; done
   printf '%s' "$out"
 }
+
+# Run as a program, not sourced.
+if [ "${BASH_SOURCE[0]:-}" = "$0" ]; then
+  case "${1:-}:$#" in
+    put:[3-9]) fleet_put "${@:2}" ;;
+    *) echo "usage: fleet-hosts.sh put <name> <path> [<stale path>...]" >&2; exit 2 ;;
+  esac
+fi

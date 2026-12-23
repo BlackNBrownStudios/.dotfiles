@@ -1,8 +1,8 @@
 //! What park, unpark and move read and run: /proc, the session registry, tmux, the park lock, the
 //! usage ranking and the audit and chain records. The audit line goes through `agent_core::audit`
 //! and the chain record through `queue::itemevent`; the bash libs other tools share (tmux-pane,
-//! tmux-servers, claude-telemetry) are called through `bridge`, so each stays the one home of its
-//! own logic; the wake budget is agent_core::wake.
+//! tmux-servers, claude-telemetry) are run as programs, so each stays the one home of its own
+//! logic; the wake budget is agent_core::wake.
 
 use super::text::{dialog_choice, Dest, Shell};
 use crate::acct::accounts::{env_set, stdout_of, Ctx};
@@ -14,7 +14,7 @@ use agent_core::account::env_of;
 use agent_core::files::{flock_within, Mode};
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 /// Seconds between two looks at a pane or the registry: the default of `CLAUDE_ACCT_POLL`.
@@ -141,62 +141,28 @@ pub fn has_window(server: &str, session: &str, window: &str) -> bool {
     })
 }
 
-// --- bash bridges -----------------------------------------------------------------------
+// --- the shared bash libs, each run as a program ---------------------------------------
 
-fn bridge_cmd(lib: &Path, func: &str, args: &[&str]) -> Command {
+/// `bash <lib> <args>...`, its stdin closed and its stderr the caller's.
+fn program(lib: &Path, args: &[&str]) -> Command {
     let mut c = Command::new("bash");
-    c.args(["-c", r#". "$1" >/dev/null && shift && "$@""#, "_"])
-        .arg(lib)
-        .arg(func)
+    c.arg(lib)
         .args(args)
-        .stdin(Stdio::null());
+        .stdin(Stdio::null())
+        .stderr(Stdio::inherit());
     c
-}
-
-/// `func args...` of the bash lib, its stdout read: `None` when the lib or the function fails.
-pub fn bridge_out(lib: &Path, func: &str, args: &[&str], envs: &[(&str, &str)]) -> Option<String> {
-    bridge_rc_out(lib, func, args, envs).and_then(|(rc, text)| (rc == 0).then_some(text))
-}
-
-/// `func args...` of the bash lib: its exit code (128 + the signal that killed it) and its stdout
-/// less trailing newlines; `None` when bash could not be started.
-pub fn bridge_rc_out(
-    lib: &Path,
-    func: &str,
-    args: &[&str],
-    envs: &[(&str, &str)],
-) -> Option<(i32, String)> {
-    use std::os::unix::process::ExitStatusExt;
-    let out: Output = crate::output(
-        bridge_cmd(lib, func, args)
-            .envs(envs.iter().copied())
-            .stderr(Stdio::inherit()),
-    )
-    .ok()?;
-    let text = String::from_utf8_lossy(&out.stdout)
-        .trim_end_matches('\n')
-        .to_string();
-    let rc = out
-        .status
-        .code()
-        .unwrap_or_else(|| 128 + out.status.signal().unwrap_or(0));
-    Some((rc, text))
-}
-
-/// `func args...` of the bash lib, its output the caller's; whether it succeeded.
-pub fn bridge_run(lib: &Path, func: &str, args: &[&str]) -> bool {
-    crate::status(&mut bridge_cmd(lib, func, args)).is_ok_and(|s| s.success())
 }
 
 /// Take the pane out of any tmux mode before keys are typed into it (tmux-pane.sh in the shared
 /// bash `libs` dir, which the fleet's park and shepherd each find their own way).
 pub fn leave_mode(libs: &Path, server: &str, pane: &str) -> bool {
-    bridge_run(&libs.join("tmux-pane.sh"), "leave_mode", &[server, pane])
+    let mut c = program(&libs.join("tmux-pane.sh"), &["leave-mode", server, pane]);
+    crate::status(&mut c).is_ok_and(|s| s.success())
 }
 
 /// Every tmux server there is, one name a line (tmux-servers.sh in the shared bash `libs` dir).
 pub fn tmux_servers(libs: &Path) -> Vec<String> {
-    bridge_out(&libs.join("tmux-servers.sh"), "tmux_servers_all", &[], &[])
+    stdout_of(&mut program(&libs.join("tmux-servers.sh"), &["all"]))
         .map(|o| o.lines().map(str::to_string).collect())
         .unwrap_or_default()
 }
@@ -216,25 +182,19 @@ pub fn wake(env: &Env) -> agent_core::wake::Wake {
 }
 
 /// The launch-line prefix for a claude that is its pane's own process, which runs no rc file: its
-/// queue item, then claude-telemetry.sh's `claude_launch_env`. Says so on stderr when it cannot
+/// queue item, then claude-telemetry.sh's `launch-env`. Says so on stderr when it cannot
 /// build one.
 pub fn launch_env(env: &Env, cwd: &str, item: &str) -> String {
-    let f = env.home.join(".config/shared-hooks/claude-telemetry.sh");
+    let f = launch::telemetry(&env.home);
     let mut out = String::new();
     if !item.is_empty() {
         out = format!("AGENT_QUEUE_ITEM={} ", agent_core::conf::shell_quote(item));
     }
     let got = f
         .is_file()
-        .then(|| {
-            bridge_out(
-                &f,
-                "claude_launch_env",
-                &[cwd],
-                &[("AGENT_QUEUE_ITEM", item)],
-            )
-        })
-        .flatten();
+        .then(|| stdout_of(program(&f, &["launch-env", cwd]).env("AGENT_QUEUE_ITEM", item)))
+        .flatten()
+        .filter(|e| !e.is_empty());
     match got {
         Some(e) => out.push_str(&e),
         None => eprintln!(
