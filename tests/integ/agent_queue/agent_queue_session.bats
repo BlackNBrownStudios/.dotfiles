@@ -373,7 +373,7 @@ load 'common'
   run "$AQ" add --project game --mode plan --priority urgent --slug up "plan, urgent"
   assert_asked 'start up'
   # 2026-11-12: an urgent plan item started under the human's dispatch hold.
-  "$REPO_ROOT/.local/bin/agent-hold" set dispatch --by human --until "+12 hours" "next queue" >/dev/null
+  AGENT_CALLER_FAKE='{"kind":"human"}' "$REPO_ROOT/.local/bin/agent-hold" set dispatch --by human --until "+12 hours" "next queue" >/dev/null
   run "$AQ" add --project game --mode plan --priority urgent --slug held "plan, held"
   assert_success
   assert_output --partial 'so held stays queued for the next dispatch pass'

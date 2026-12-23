@@ -160,13 +160,13 @@ PY
 
 @test "the fail-before job builds the notes binary through the notes-bin action, and its flag and stage come from picks" {
   # The build runs only on a miss and in the rust stage; the job builds only for a flagged pull request,
-  # and passes the binary to the run as a path inside the container.
+  # and passes the binary to the run as a path from the checkout's root.
   run python3 -I -c 'import sys, yaml
 job = yaml.safe_load(open(sys.argv[1]))["jobs"]["fail-before"]
 build = [s for s in job["steps"] if s.get("uses") == "./.github/actions/notes-bin"]
 print(len(build), build[0]["if"] if build else "-")
 run = [s for s in job["steps"] if "fail-before.sh" in s.get("run", "")][0]["run"]
-print("NOTES_BIN=/work/.local/src/target/debug/notes" in run, job["timeout-minutes"])
+print("NOTES_BIN=.local/src/target/debug/notes" in run, job["timeout-minutes"])
 act = yaml.safe_load(open(sys.argv[2]))["runs"]["steps"]
 print([s["if"] for s in act if "cargo build" in s.get("run", "")][0])' "$WF" "$ACT"
   assert_output "$(printf '%s\n' "1 needs.picks.outputs.fail-before-notes == 'true'" 'True 10' "steps.bin.outputs.cache-hit != 'true'")"

@@ -774,17 +774,15 @@ reconcile_plans() {
 # reconcile_loose <plans_unheld lines> -- hand each of those plans its loose rows (plans_loose, read once) to
 # plan_file_loose, an open plan or a finished one, its chain in flight or not, the newest plan first: a row a plan's
 # epic or items found is that plan's work until a phase takes it (2026-12-11: 12 loose rows, all under plans with an
-# open phase, which only a finished plan's rows ever reached, ar-9122). A plan file gone since its approval, or one
-# with no `## Phases` section, is left to the KPI (plan_rows_loose), not retried every pass: plan_phase_append has
-# no checklist to add to. Loose rows that cannot be read file nothing. Each plan handed on is added to the caller's
-# loose_filed, one path a line.
+# open phase, which only a finished plan's rows ever reached, ar-9122). plans_loose names only plans
+# with a `## Phases` section to add to, so this can file every row the KPI (plan_rows_loose) counts. Loose rows that
+# cannot be read file nothing. Each plan handed on is added to the caller's loose_filed, one path a line.
 reconcile_loose() {
   local loose plan project rows
   loose=$(plans_loose 2>/dev/null) && [ -n "$loose" ] || return 0
   # three lines for each plan with loose rows: its path, its project, its rows as one JSON array (@tsv would escape
   # the backslashes in a title), so a plan with none costs no fork
   while IFS= read -r plan && IFS= read -r project && IFS= read -r rows; do
-    [ -f "$plan" ] && grep -Eq '^## Phases([[:space:]]|$)' "$plan" || continue
     plan_file_loose "$plan" "$project" "$(jq -c '.[]' <<<"$rows")"
     loose_filed+="$plan"$'\n'
   done < <(jq -rn --slurpfile u <(printf '%s\n' "$1") --slurpfile l <(printf '%s\n' "$loose") '
@@ -811,7 +809,7 @@ plan_file_loose() {
   while IFS= read -r row; do
     n=$(plan_next_label "$plan") && [ -n "$n" ] || { say "could not number a phase of $plan for loose row $(jq -r .row <<<"$row")"; return 0; }
     text=$(plan_loose_phase_text "$row" "$n")
-    plan_phase_append "$plan" "$text" || { say "could not add the phase for loose row $(jq -r .row <<<"$row") to $plan: it has no ## Phases checklist"; return 0; }
+    plan_phase_append "$plan" "$text" || { say "could not add the phase for loose row $(jq -r .row <<<"$row") to $plan"; return 0; }
     rows+=("$(jq -r .row <<<"$row")")
   done <<<"$3"
   open=$(plan_phase_list "$plan" | jq -r '[.[] | select(.state == "open") | .n | tostring] | join(",")')
@@ -886,13 +884,12 @@ INBOX_SHAPE_JQ='.[]? | select(.text | test($shape; "i"))
 # inbox-shape-<key>.md in the project's directory of the plans store (store_dir plans), whose session plans the line in S or M phases, queues that plan and
 # takes the line off the Inbox. <key> hashes the project and the line's words without its tags, so a tag triage or a
 # person adds keeps the key, and the item is the plan's phase 1 (inbox-shape-<key>-p1): a line with one, open or
-# closed, gets none. At most DISPATCH_EXIT_MAX adds a pass (0 is no cap), as route_rows' moves; the rest wait for the
-# next. An add agent-queue refuses is logged, its plan removed so no other filer reads it, and tried again next pass.
+# closed, gets none. An add agent-queue refuses is logged, its plan removed so no other filer reads it, and tried again next pass.
 # A project switched `inbox off` (no sweep reads its Inbox) or off dispatch (DISPATCH_OFF_PROJECTS) is left; a
 # switch read that fails reads no Inbox, never every one. Whoever files the line first (inbox-plan, once intake
 # runs, or this item's session) takes it off the Inbox; the other finds it gone and files nothing.
 inbox_plan_items() {
-  local board sw lines line prof p text words slug plan out rc n=0 tries=0
+  local board sw lines line prof p text words slug plan out rc n=0
   sw=$(dispatch_switches 2>/dev/null) || { say "inbox plan: the project switches could not be read, so no Inbox is read"; return 0; }
   board=$(notes board --json 2>/dev/null) && [ -n "$board" ] || { say "inbox plan: notes board --json failed"; return 0; }
   lines=$(while IFS=$'\x1f' read -r prof p; do
@@ -901,11 +898,9 @@ inbox_plan_items() {
     done < <(jq -r '.projects[]? | select((.inbox // 0) > 0) | [(.profile // ""), .project] | join("\u001f")' <<<"$board"))
   while IFS= read -r line; do
     [ -n "$line" ] || continue
-    [ "$DISPATCH_EXIT_MAX" = 0 ] || [ "$tries" -lt "$DISPATCH_EXIT_MAX" ] || break
     IFS=$'\x1f' read -r p text words < <(jq -r '[.project, .text, .words] | join("\u001f")' <<<"$line")
     slug="inbox-shape-$(printf '%s\t%s' "$p" "$words" | sha1sum | cut -c1-10)"
     ! agent-queue show "$slug-p1" --json </dev/null >/dev/null 2>&1 || continue
-    tries=$((tries + 1))
     plan="$(store_dir plans --write)/$p/$slug.md" || { say "inbox plan: the plans store did not resolve"; return 0; }
     mkdir -p "${plan%/*}" && inbox_shape_plan "$line" > "$plan" || { say "inbox plan: could not write $plan"; continue; }
     out=$(AGENT_QUEUE_START=0 agent-queue add --plan "$plan" --project "$p" --slug "$slug" --from auto:inbox-shape </dev/null 2>&1); rc=$?
