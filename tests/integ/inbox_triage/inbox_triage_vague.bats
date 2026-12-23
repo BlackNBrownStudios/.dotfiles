@@ -101,8 +101,7 @@ vague_setup() {
 
 @test "vague: the reply option picked with no words keeps a one-line ask's line" {
   ask_setup
-  sheet '' ''
-  outbox '- [ ] do the stuff\n'
+  sheet '- the thing with the other thing\n' ''
   answer '{"n": 1, "action": "skip", "class": "vague", "why": "no object"}'
   run "$TRIAGE"
   assert_success
@@ -110,7 +109,8 @@ vague_setup() {
   agent-ask answer "$id" reply
   run "$TRIAGE" --answer "$id"
   assert_success
-  notes outbox list | grep -q 'do the stuff' || fail "the line was reworded: $(notes outbox list)"
+  run inbox
+  assert_output --partial 'the thing with the other thing'
   record left | grep -q "ask $id named no entry 1" || fail "$(record left)"
 }
 
