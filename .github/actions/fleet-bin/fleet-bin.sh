@@ -6,18 +6,18 @@
 #   fleet-bin.sh inputs              what the fronts build from, one path a line (files and folders)
 #   fleet-bin.sh fronts              the front binaries, one path a line
 #   fleet-bin.sh key [rev]           the cache key of rev's fronts (default HEAD), from git object ids
-#   fleet-bin.sh base-key <rev>      the key rev's own fleet-bin.sh gives rev, the one queue-bin saved
+#   fleet-bin.sh base-key <rev>      the key rev's own fleet-bin.sh gives rev, the one queue-bin-save saved
 #                                    rev's fronts under even when this checkout edits the inputs
 #   fleet-bin.sh fetch <checkout> <front>...
 #                                    env REGISTRY, PASSWORD: restore the checkout HEAD's fronts from
 #                                    the registry and check each named front's --version against it
 #
 # The key hashes the git ids of the inputs, not their bytes, so a blob:none sparse checkout (the
-# private jobs' view of this repo) computes the same key as queue-bin's full one. queue-bin saves
+# private jobs' view of this repo) computes the same key as queue-bin-save's text-only one. That job saves
 # under it on every run that is not a pull request, merge_group included, so the tree that lands on
 # main is in the registry before the Forgejo mirror shows it. A fetch takes the exact key or fails:
 # a nearby build would carry other bash than the checkout's, and the front's --version refuses that.
-# Callers: tests.yml (queue-bin's key and save, picks' fail-before-base, queue-bin-base's and the pick jobs' base-key) and action.yml beside this.
+# Callers: tests.yml (queue-bin's paths, queue-bin-save's key and save, picks' fail-before-base, queue-bin-base's and the pick jobs' base-key) and action.yml beside this.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -55,7 +55,7 @@ fronts_key() {
   echo "fleet-bin-$sum"
 }
 
-# base_key <rev>: rev's own script over rev's own inputs, as queue-bin keyed rev when it ran.
+# base_key <rev>: rev's own script over rev's own inputs, as queue-bin-save keyed rev when it ran.
 base_key() {
   local rev=$1 own rc=0
   own=$(mktemp "${RUNNER_TEMP:-/tmp}/fleet-bin-base.XXXXXX")
@@ -80,7 +80,7 @@ fetch_fronts() {
       echo "::error::fleet-bin: runner ${RUNNER_NAME:-?} could not read the fronts for $(git -C "$dir" rev-parse --short HEAD) from the LAN registry $REGISTRY: $why. A runner that cannot reach the registry cannot run this job (ar-10617)."
       exit 1
     fi
-    echo "::error::fleet-bin: the registry holds no fronts for $(git -C "$dir" rev-parse --short HEAD) ($k). queue-bin saves them on every tests.yml run that is not a pull request (merge_group, the schedule); a workflow_dispatch run on main puts them back now."
+    echo "::error::fleet-bin: the registry holds no fronts for $(git -C "$dir" rev-parse --short HEAD) ($k). queue-bin-save puts them there on every tests.yml run that is not a pull request (merge_group, the schedule); a workflow_dispatch run on main does it now."
     exit 1
   fi
   rm -f "$out"

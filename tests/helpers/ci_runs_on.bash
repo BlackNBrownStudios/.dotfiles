@@ -15,8 +15,10 @@ RUST_RUNNER='${{ fromJSON(needs.image.outputs.rust-pod || '\''"ubuntu-24.04"'\''
 
 # off_pool <wf>: jobs whose runner is not the pool or job-pod anchor, one a line (a literal label, a
 # second definition of an anchor, a pasted expression); the rust job may carry RUST_RUNNER
+# and queue-bin is GitHub-hosted by name: the hosted shards download what it uploads (ar-11145)
 off_pool() {
   runs_on "$1" | awk -v rust="$RUST_RUNNER" '$2 == "*pool" || $2 == "*job-pod" || $2 == "-" { next }
     $2 == "&pool" && !p++ { next } $2 == "&job-pod" && !j++ { next }
+    $0 == "queue-bin ubuntu-24.04" { next }
     $1 == "rust" && substr($0, 6) == rust { next } { print $1 }'
 }
