@@ -685,7 +685,7 @@ build_key() {
 # nothing to compile, so it asks only for BUILD_LIGHT_MB: with a build's room asked on every pass and every docs merge, a full
 # slice would hold the pass lock and the checkout for a no-op. A staged build's wait comes out of its budget; returns 75 when the wait leaves it none.
 build_crate() {
-  local left=$AFTER_SECS need=$BUILD_LIGHT_MB built="$2/built-key.${1##*/}" bin rc out args=()
+  local left=$AFTER_SECS need=$BUILD_LIGHT_MB built="$2/built-key.${1##*/}" bin rc args=()
   cd "$1" || return 1
   [ "$(cat "$built" 2>/dev/null)" = "$5 $6" ] || need=$BUILD_NEED_MB
   [ "$3" != staged ] || left=$(($4 - $(date +%s)))
@@ -694,32 +694,10 @@ build_crate() {
   [ "$left" -gt 0 ] || return 75
   rm -f "$built"
   for bin in $6; do args+=(--bin "$bin"); done
-  out=$(building "$left" env CARGO_TARGET_DIR="$2" cargo build --release --quiet "${args[@]}" 2>&1 7>&-)
+  building "$left" env CARGO_TARGET_DIR="$2" cargo build --release --quiet "${args[@]}" 2>&1 7>&-
   rc=$?
-  if [ "$rc" -ne 0 ] && clear_stale "$2" "$out"; then
-    [ "$3" != staged ] || left=$(($4 - $(date +%s)))
-    [ "$left" -gt 0 ] || return 124 # cut: the next pass builds it from the cleared state
-    out=$(building "$left" env CARGO_TARGET_DIR="$2" cargo build --release --quiet "${args[@]}" 2>&1 7>&-)
-    rc=$?
-  fi
-  [ -z "$out" ] || printf '%s\n' "$out"
   [ "$rc" -ne 0 ] || { mkdir -p "$2" && printf '%s\n' "$5 $6" >"$built"; }
   return "$rc"
-}
-
-# clear_stale <target dir> <build output> -> clears the built output of each crate whose library failed to link on a symbol
-# its own objects lack; fails when the output names none. An incremental build can leave a library whose objects do not
-# match each other, and cargo takes it as built, so each pass fails on it until an edit happens to replace the object
-# (razer, the lease holder, ran the 11:32 binaries past #6999 on 2026-12-23; the workstation failed three passes that
-# night). The crate is the archive the linker names, not the one being built: kblab failed on fleet's library.
-clear_stale() {
-  local crates c
-  crates=$(sed -n '/undefined hidden symbol/,/^[[:space:]]*$/s|.*/lib\([a-z0-9_]*\)-[0-9a-f]*\.rlib.*|\1|p' <<<"$2" | sort -u)
-  [ -n "$crates" ] || return 1
-  for c in $crates; do
-    CARGO_TARGET_DIR="$1" cargo clean --release --quiet -p "${c//_/-}" >/dev/null 2>&1 7>&- || return 1
-    log "cleared the built output of ${c//_/-}: its library's objects do not match (undefined hidden symbol); building it again"
-  done
 }
 
 # install_built <rev> -> one line per tool whose binary it replaced, setting REBUILT. For each binary

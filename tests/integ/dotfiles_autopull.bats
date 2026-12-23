@@ -1157,53 +1157,6 @@ STUB
   chmod +x "$SANDBOX/bin/cargo"
 }
 
-@test "a build that fails to link a library's own objects clears the crate the linker names and builds again in the pass" {
-  # 2026-12-23: razer, the lease holder, failed every pass on fleet's library and kept running the binaries of 11:32.
-  q_upstream
-  # The linker's words, as rust-lld wrote them; cargo takes the library as built until its crate is cleaned.
-  cat >"$SANDBOX/bin/cargo" <<'STUB'
-#!/bin/sh
-printf 'cargo %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
-[ "$1" != clean ] || { [ -e "$SANDBOX/stuck" ] || : >"$SANDBOX/cleaned"; exit 0; }
-if [ ! -e "$SANDBOX/cleaned" ]; then
-  cat "$SANDBOX/said"
-  exit 101
-fi
-mkdir -p "$CARGO_TARGET_DIR/release" && printf '#!/bin/sh\necho q runs\n' >"$CARGO_TARGET_DIR/release/q" && chmod +x "$CARGO_TARGET_DIR/release/q"
-STUB
-  export SANDBOX
-  cat >"$SANDBOX/said" <<'SAID'
-              rust-lld: error: undefined hidden symbol: anon.12609e81.12.llvm.5695405682602690303
-              >>> referenced by 360u6yfsw26rydj5honomm22m
-              >>>               agent_core-1.rcgu.o:(line) in archive /b/release/deps/libagent_core-159bf42d7a695ebf.rlib
-
-error: could not compile `fleet` (bin "q") due to 1 previous error
-SAID
-  touch "$SANDBOX/stuck"
-  # Negative control: output still broken after the clear is a failed build, said once, never a loop.
-  run "$PULL" --now "$PUB"
-  assert_line --partial '~: cargo build of q failed (exit 101)'
-  [ "$(grep -c '^cargo clean' "$NOTES_FIXTURE/calls.log")" -le 2 ] || fail 'it cleared more than once a build'
-  rm "$SANDBOX/stuck"
-  : >"$NOTES_FIXTURE/calls.log"
-  run "$PULL" --now "$PUB"
-  assert_success
-  assert_line '~: rebuilt q (cargo build --release)'
-  run cat "$NOTES_FIXTURE/calls.log"
-  assert_line 'cargo clean --release --quiet -p agent-core'
-  run "$HOME/.local/bin/q"
-  assert_output 'q runs'
-}
-
-@test "negative control: a build that fails on its source clears nothing" {
-  q_upstream
-  sed -i "2i printf 'cargo %s\\\\n' \"\$*\" >>\"\$NOTES_FIXTURE/calls.log\"; echo 'error[E0425]: stub'; exit 101" "$SANDBOX/bin/cargo"
-  run "$PULL" --now "$PUB"
-  assert_line --partial '~: cargo build of q failed (exit 101)'
-  run grep -c '^cargo clean' "$NOTES_FIXTURE/calls.log"
-  assert_output 0
-}
-
 @test "a crate link a pull adds is built before the fast-forward and put in place right after it, so it never dangles (ar-8495, ar-9873)" {
   q_upstream
   run "$PULL" --now "$PUB"
