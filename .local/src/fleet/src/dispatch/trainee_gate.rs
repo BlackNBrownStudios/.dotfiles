@@ -1,7 +1,6 @@
 //! Whether a trainee or a direct run takes a row: the gate the floor, `trainee-pool` and launch.sh's
 //! route ask (row_why and, for a trainee, its points, kind, project and the files its words
-//! name). Whether a harness is open is not asked here: the ladder gate is bash's (ladder_open_why),
-//! shared with routing and the canary return.
+//! name). Whether a harness is open is not asked here: that is the ladder gate, refuse.rs.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table). Each reads the settings
 //! trainee.sh exports (trainee_store) and answers 0 for a row a run takes, else 1 with the reason:
@@ -226,7 +225,7 @@ pub(crate) struct Gate {
     pub conf: Value,
     pub(crate) harnesses: Value,
     harnesses_file: String,
-    kinds: Kinds,
+    pub(crate) kinds: Kinds,
     kinds_text: Option<String>,
     /// DISPATCH_TRAINEE_REPOS, the checkouts a trainee may work in (`listed`).
     repos: String,
@@ -327,7 +326,7 @@ impl Gate {
     }
 
     /// The item's row type: its `type:` (promote copies it from the board row), else its title's.
-    fn item_kind(&self, it: &Value) -> String {
+    pub(crate) fn item_kind(&self, it: &Value) -> String {
         let own = first_text(it, &["type"]);
         if own.is_empty() {
             self.row_kind(&first_text(it, &["title", "task"]))
