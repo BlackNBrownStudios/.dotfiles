@@ -65,7 +65,8 @@ QUESTIONS_KEYS='1-9 pick . enter send . t type . g go . d drop . p unpark . P pa
 # the panel). LIVE is a running session waiting (agent-ask live-sessions, or an open dialog), dead an
 # ask whose session has ended, none an ask no session filed (intake, headless), as its card says
 # "no session is waiting" (human, 2026-11-10), unknown an ask whose session cannot be told live from
-# ended, as the running sessions cannot be read. none and unknown sort with LIVE: an answer still acts.
+# ended, as the running sessions cannot be read. none and unknown sort with LIVE: an answer still acts
+# (cmd_rows' live is "?" then, so no session is called dead).
 # park is an ask parked until a revisit date (agent-web's Park button), shown last with that date in the
 # age column, so it is in reach but not in the count. sending is an answer agent-ask deliver has
 # not sent yet and failed one it could not, its why under the question; both sort after the open
@@ -111,7 +112,6 @@ cmd_rows() {
   prompts="$(prompt_list)"
   [ -n "$list$prompts" ] || return 0
   here="$(panel_in_tmux && tmux display-message -p '#{session_name}' 2>/dev/null)"
-  # "?" when the running sessions cannot be read: no ask's session is then called dead.
   if live="$("$QUESTIONS_KBLAB" ask live 2>/dev/null)"; then live="${live//$'\n'/ } "; else live='?'; fi
   titles="$(cut -f16 <<<"$list" | sort -u | "$QUESTIONS_KBLAB" ask titles 2>/dev/null)"
   # Every created stamp to epoch seconds in one date call; on a line date cannot read, the

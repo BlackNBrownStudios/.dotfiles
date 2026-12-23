@@ -162,13 +162,8 @@ cmd_restore() {
 # killed and left dispatch held and agentctl paused (2026-11-19, ar-3601). While the walk runs, gate
 # reads closed (restore_walking), so no pass starts new work beside what it reopens.
 restore_defer() {
-  local f n=0 c records=0
-  for f in "$PANES"/*.lost.json; do
-    [ -r "$f" ] || continue
-    records=$((records + 1))
-    c=$(jq '[.panes[]? | select(.claude != "")] | length' "$f" 2>/dev/null) || c=0
-    n=$((n + c))
-  done
+  local n records
+  read -r records n < <(dispatch_store lost-count --dir "$PANES") || { say "restore: the lost records cannot be counted"; return 1; }
   [ "$records" -gt 0 ] || { echo "restore: no lost server on record"; return 0; }
   printf '%s\n' "$n" > "$RESTORE_OWED_FILE"
   systemctl --user start --no-block fleet-restore.service ||
@@ -198,21 +193,12 @@ restore_here() {
   [ "$dry" = 1 ] || restore_pace "$server"
   # A walk in fleet-restore.service (the boot hand-over or a batch) has nobody reading its output, so it
   # pages. A failed start is not retried each minute: it would fail again. A walk that could not be
-  # finished is, and pages as what it is, under its own key, so it never mutes a failed reopen.
+  # finished is, and pages as what it is (lost.rs restore_page).
   if [ "$dry" = 0 ] && [ -n "${FLEET_RESTORE_PAGE:-}" ]; then
-    [ -z "$failed" ] || restore_page failed "a reopen failed" "Reopen them: fleet-dispatch restore"
-    [ -z "$unread" ] || restore_page unread "the walk could not finish" "The running sessions or the spin-down store do not read; it is retried each minute until they do"
+    [ -z "$failed" ] || dispatch_store restore-page --dir "$PANES" failed
+    [ -z "$unread" ] || dispatch_store restore-page --dir "$PANES" unread
   fi
   [ -z "$failed$unread" ]
-}
-
-# restore_page <kind> <what> <next step> -- page once per kind while the lost records stay the same.
-restore_page() {
-  local host left; host=$(hostname -s)
-  left=$(jq -s '[.[].panes[]? | select(.claude != "")] | length' "$PANES"/*.lost.json 2>/dev/null) || left='?'
-  agent-notify -p normal -t "restore: $2 on $host" -d "restore-$1:$host:$(cat "$PANES"/*.lost.json 2>/dev/null | sha256sum | cut -c1-12)" \
-    "${left:-?} conversation(s) are still on lost pane records. $3 (journalctl --user -u fleet-restore says why)" ||
-    say "restore: could not page: $2"
 }
 
 # restore_pace [<server>] -- after a walk: while a conversation waits for a wake batch, the load hold
