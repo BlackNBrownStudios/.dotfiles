@@ -72,6 +72,7 @@
 .local/src/fleet       .local/lib/human-ask.sh
 .local/src/fleet       tests/fixtures/project-relations.json
 .local/src/fleet       tests/fixtures/project-relations.tsv
+.local/src/fleet       tests/fixtures/version-next-ok.tsv
 .local/src/fleet       .config/fleet-bench/canary-harvest.json
 .local/src/project-map tests/fixtures/project-names.json
 .local/src/project-map tests/fixtures/project-names.tsv
