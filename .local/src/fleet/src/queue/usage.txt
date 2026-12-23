@@ -56,7 +56,7 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       bump (and set priority=) of an item with a board row retags the row, which the order reads (ar-3011)
       place writes pos: on queued items, the human's place (a drag in agent-web's queued table, the action row item-place): the order puts placed items first, after red ones only, by pos; a drop after an unplaced row places the items above it too; --up and --down move one step in the order list gives, never past a red row; --clear takes the place back; a start ends it (ar-8246, ar-8544)
   drop <slug> [--why <text>] [--as done|duplicate|moot] [--ask <id> | --quote <words>]    close an active item undelivered, as cancelled (cancel folded in, ar-10821):
-      records cancelled_by: (the session id, else the item slug the caller works) and cancel_why:; --why is required from a session or script ($CLAUDE_CODE_SESSION_ID or $AGENT_QUEUE_ITEM set)
+      records cancelled_by: (the session id, else the item slug the caller works) and cancel_why:; --why is required from a session or script (a claude above the caller in the process tree, or, with none, $CLAUDE_CODE_SESSION_ID or $AGENT_QUEUE_ITEM set)
       --as done (other work did it), --as duplicate or --as moot (no longer needed) records cancel_as:, and fleet-dispatch reap drops the item's board row with the cancel_why instead of handing it back (ar-7884)
       from a session or script, a drop of an item with a board row needs --as, --ask or --quote: a plain one would hand the row back to run again, so it is refused and points at return --gate (ar-8161)
       work the human asked for (from: human, or a #requested row) drops, returns with --drop, or returns with no
@@ -126,7 +126,7 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       --why and --ask are drop's: with --status cancelled they record and guard as drop does. --why also goes with --status failed (close-stamp)
       and with a move to queued, one line, as the reason in its item-moved event (fleet-dispatch queue_on_ask's "on ask <id>"),
       and with --status ok, one line: a close that stamps no-pr records it as close_why: and in the item-moved event, and a session or script
-      (CLAUDE_CODE_SESSION_ID or AGENT_QUEUE_ITEM set, as drop's who) closing ok with no PR is refused without it; the human at a terminal owes
+      (as drop's --why reads one) closing ok with no PR is refused without it; the human at a terminal owes
       none (ar-9097). done --status ok --end landed_by_other --why "landed by <owner>/<repo>#N", the close of an item whose work another
       PR landed, names that PR (required with no pr:) on the item's note and reads unrated, not no-pr (fleet src/queue/moveverbs.rs, ar-8838)
       An untyped plan item closed ok with no PR whose plan ticks each of its phases "no PR" or "board only" is stamped

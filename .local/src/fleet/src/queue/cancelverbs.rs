@@ -19,7 +19,7 @@ use super::hold::{self, Eval, World, ROW_DROPPED};
 use super::itemevent::{self, chain_event, Event};
 use super::moveverbs::{fatal, op_call, owned, stamp_outcome, world, Ends};
 use super::owners::{self, Ask};
-use super::setverbs::{env, exclusive, find, set_header, transition, who};
+use super::setverbs::{caller, env, exclusive, find, guarded, set_header, transition, who};
 use super::{reads, store};
 use crate::clock;
 use crate::ere::{self, Ere};
@@ -583,7 +583,7 @@ pub(super) fn dead_cause(w: &World, f: &Path) -> String {
 /// it; the state is read now (a MERGED one stays cached), as the retry after closing or landing the PR must see
 /// it, and only an item with such a PR asks. The human at a terminal or the Queue tab is not held, as in guard.
 fn pr_guard(w: &World, f: &Path) -> Result<(), i32> {
-    if who().is_empty() {
+    if !guarded() {
         return Ok(());
     }
     let field = |k: &str| store::field(f, k);
@@ -631,7 +631,7 @@ fn pr_guard(w: &World, f: &Path) -> Result<(), i32> {
         let (repo, n) = r.split_once('#').unwrap_or((r, ""));
         let st = if st.is_empty() { "unreadable" } else { &st };
         // gate: aq-cancel-guard
-        return Err(die(format!("{slug} lists PR {r}, {st} here, and no other live item owns it, so closing {slug} strands it: land it (agent-land {n} --item {slug}), close it (gh pr close {n} -R {repo}) and drop again, hand it to the live item that takes it over (agent-queue set <that item> open_pr={r}, its PR body naming that item), or move {slug} to review until it merges (fleet-dispatch reap closes it then)")));
+        return Err(die(format!("{slug} lists PR {r}, {st} here, and no other live item owns it, so closing {slug} strands it: land it (agent-land {n} --item {slug}), close it (gh pr close {n} -R {repo}) and drop again, hand it to the live item that takes it over (agent-queue set <that item> open_pr={r}, its PR body naming that item), or move {slug} to review until it merges (fleet-dispatch reap closes it then){}", underived())));
     }
     Ok(())
 }
@@ -703,8 +703,9 @@ fn ask_guard(w: &World, slug: &str, ask: &str) -> Result<(), i32> {
 /// records it as the decision. The judge never gives such an ask a cancel or drop: agent-ask reads `human-work
 /// --answer` and holds that answer for the human (ar-5962). A judge answer stays accepted (ar-4765), since an ask
 /// answered before that is a ruling already given; a session's or shepherd's own answer is no ruling, so only the
-/// judge's or the human's counts. The human at a terminal or the Queue tab's button is not held. 2026-11-12: two
-/// cleanups cancelled 220 from: human items, one by looping a dead chain.
+/// judge's or the human's counts. The human at a terminal or the Queue tab's button is not held, and a caller
+/// nothing could derive is (`guarded`). 2026-11-12: two cleanups cancelled 220 from: human items, one by looping
+/// a dead chain.
 pub(super) fn guard(w: &World, f: &Path, ask: &str, quote: &str) -> Result<(), i32> {
     pr_guard(w, f)?;
     let slug = store::field(f, "slug");
@@ -712,7 +713,7 @@ pub(super) fn guard(w: &World, f: &Path, ask: &str, quote: &str) -> Result<(), i
         return ask_guard(w, &slug, ask);
     }
     // gate: aq-cancel-guard
-    if who().is_empty() || !hold::human_work(&store::field(f, "from"), &store::field(f, "tags")) {
+    if !guarded() || !hold::human_work(&store::field(f, "from"), &store::field(f, "tags")) {
         return Ok(());
     }
     // --quote, checked by quote_check before the lock: the human's own words are the decision. One quote cancels
@@ -720,7 +721,16 @@ pub(super) fn guard(w: &World, f: &Path, ask: &str, quote: &str) -> Result<(), i
     if !quote.is_empty() {
         return quote_claim(&w.dir, &slug, quote);
     }
-    Err(die(format!("{slug} is work the human asked for: a session or script drops it only with --ask <id>, an ask naming it that the human or the judge answered cancel or drop (agent-ask post --options 'drop|keep'), --dup-of <live twin> or --done-by <merged PR> --why <what is the same> when it is a duplicate or already done (no ask), --quote '<the human's words>' that say cancel or drop in this session, or the human drops it from a terminal or the Queue tab")))
+    Err(die(format!("{slug} is work the human asked for: a session or script drops it only with --ask <id>, an ask naming it that the human or the judge answered cancel or drop (agent-ask post --options 'drop|keep'), --dup-of <live twin> or --done-by <merged PR> --why <what is the same> when it is a duplicate or already done (no ask), --quote '<the human's words>' that say cancel or drop in this session, or the human drops it from a terminal or the Queue tab{}", underived())))
+}
+
+/// What a guard's refusal adds for a caller nothing could derive, who may be the human at a terminal.
+fn underived() -> &'static str {
+    if caller().unknown() && who().is_empty() {
+        ". Held because agent-panel caller could not tell who runs this (it reads /proc, so never on macOS): the human drops it from a Linux terminal or the Queue tab"
+    } else {
+        ""
+    }
 }
 
 /// Refuse unless the quote is the human's words asking for a cancel: two words or more, a cancel word

@@ -535,7 +535,10 @@ pub trait Runner {
 /// The real runner: the command with no shell, marked as audited by its caller
 /// (`crate::audit::AUDITED_ENV`), answered at the `answer_within` limit when one is set. A hub action is the human's, so it drops
 /// the session and item ids a hub started from a Claude session inherits: with them, agent-queue
-/// read the Queue tab's cancel as a session's and refused it for want of --why (ar-2717).
+/// read the Queue tab's cancel as a session's and refused it for want of --why (ar-2717). A
+/// Claude session that runs a row (`kblab item cancel`) still has its claude above it, which is what
+/// agent-queue's cancel guards read (agent_core::caller, ar-11243), and so has a hub that is a
+/// claude's own child: its Cancel is refused as that session's.
 pub struct System;
 
 impl System {
@@ -872,6 +875,55 @@ mod tests {
         let raise = argv(&["sh", "-c", "ulimit -S -d unlimited 2>&1 || echo refused"]);
         let out = exec_capped(&raise, None, None, Some(3 << 30)).unwrap();
         assert!(!String::from_utf8_lossy(&out.stdout).contains("refused"));
+    }
+
+    /// What `a_row_a_session_runs_still_reads_as_that_session` runs in two processes of this binary.
+    #[test]
+    #[ignore = "a process of the test below"]
+    #[cfg(target_os = "linux")]
+    fn caller_probe() {
+        const ME: &str = "session_actions::tests::caller_probe";
+        let id = |k: &str| std::env::var(k).unwrap_or_default();
+        if id("CALLER_PROBE") == "claude" {
+            // The claude: its row, run as `kblab item cancel` runs one.
+            let me = std::env::current_exe().unwrap();
+            let me = me.to_str().unwrap();
+            let row = argv(&[
+                "env",
+                "CALLER_PROBE=row",
+                me,
+                "--exact",
+                ME,
+                "--ignored",
+                "--nocapture",
+            ]);
+            print!("{}", System.run(&row).unwrap());
+        } else {
+            // The row's command, agent-queue's place.
+            let ids = id("CLAUDE_CODE_SESSION_ID") + &id("AGENT_QUEUE_ITEM");
+            let c = agent_core::caller::current();
+            println!("\nprobe ids=[{ids}] {} {} {}", c.claude, c.session, c.item);
+        }
+    }
+
+    // ar-11243: the runner clears the ids, so what holds a session's cancel is that its claude is
+    // still found above the command (fleet store/caller.rs, agent_queue_settle.bats).
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_row_a_session_runs_still_reads_as_that_session() {
+        use std::os::unix::process::CommandExt;
+        let out = Command::new(std::env::current_exe().unwrap())
+            .arg0("claude")
+            .args(["--exact", "session_actions::tests::caller_probe"])
+            .args(["--ignored", "--nocapture"])
+            .env("CALLER_PROBE", "claude")
+            .env("CLAUDE_CODE_SESSION_ID", "sess-9")
+            .env("AGENT_QUEUE_ITEM", "x-p1")
+            .env_remove("AGENT_CALLER_FAKE")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(said.contains("probe ids=[] true sess-9 x-p1"), "{said}");
     }
 
     #[test]

@@ -1165,6 +1165,50 @@ already"
   assert_failure
 }
 
+# ar-11243: hub-core's row runner (`kblab item cancel`) clears both ids, so a session's drop through it read as the human's.
+# hub-core session_actions.rs "a_row_a_session_runs_still_reads_as_that_session" covers the runner's half.
+@test "a session whose ids a runner cleared, or a caller nothing could derive, is held as a session; the human and a timer are not" {
+  export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
+  gh_script "echo OPEN"
+  unset AGENT_QUEUE_ITEM CLAUDE_CODE_SESSION_ID
+  for s in w1 w2 w3; do "$AQ" add --project game --slug "$s" "$s" >/dev/null; done
+  "$AQ" add --project game --running --from shepherd --slug own "own work" >/dev/null
+  "$AQ" set own open_pr=Org/game#7 >/dev/null
+  # An agent's session, the human's own attended claude, one whose id no file names, and no answer at all.
+  for c in '{"kind":"session","claude":true,"session":"sess-9","item":"x-p1"}' '{"kind":"human","claude":true,"session":"sess-9"}' \
+    '{"kind":"machine","claude":true,"headless":true}' '{"kind":"unknown"}'; do
+    AGENT_CALLER_FAKE="$c" run "$AQ" drop w1 --why "dead chain"
+    assert_failure; assert_output --partial "w1 is work the human asked for"
+    AGENT_CALLER_FAKE="$c" run "$AQ" move w1 done --status cancelled --why "dead chain"
+    assert_failure; assert_output --partial "w1 is work the human asked for"
+    AGENT_CALLER_FAKE="$c" run "$AQ" drop own --why "moot"
+    assert_failure; assert_output --partial "own lists PR Org/game#7, OPEN here"
+  done
+  # A caller nothing could derive may be the human, so its refusal says why it is held; a session's does not.
+  AGENT_CALLER_FAKE='{"kind":"unknown"}' run "$AQ" drop w1
+  assert_failure; assert_output --partial "could not tell who runs this"
+  AGENT_CALLER_FAKE='{"kind":"unknown"}' CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop w1 --why "dead chain"
+  assert_failure; refute_output --partial "could not tell who runs this"
+  # The row's own argv names no reason, which a session owes.
+  AGENT_CALLER_FAKE='{"kind":"session","claude":true,"session":"sess-9"}' run "$AQ" drop w1
+  assert_failure; assert_output --partial 'needs --why'
+  [ -n "$(item queued w1)" ] && [ -n "$(item running own)" ]
+  # The derived session signs its cancel, whatever id it exports.
+  "$AQ" add --project game --from shepherd --slug chore "chore" >/dev/null
+  AGENT_CALLER_FAKE='{"kind":"session","claude":true,"session":"sess-9"}' CLAUDE_CODE_SESSION_ID=other run "$AQ" drop chore --why "moot"
+  assert_success
+  [ "$(field "$(done_item chore)" cancelled_by)" = sess-9 ]
+  # No claude above it: the ids ssh forwards still name a session, and with none it is the human or a timer.
+  AGENT_CALLER_FAKE='{"kind":"human"}' CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop w1 --why "dead chain"
+  assert_failure; assert_output --partial "w1 is work the human asked for"
+  AGENT_CALLER_FAKE='{"kind":"human"}' run "$AQ" drop w1
+  assert_success
+  AGENT_CALLER_FAKE='{"kind":"machine"}' run "$AQ" drop w2
+  assert_success
+  AGENT_CALLER_FAKE='{"kind":"human"}' run "$AQ" drop own
+  assert_success
+}
+
 # ar-9849: sessions cancelled items whose PRs were still open, and nothing owned those PRs after (private #302,
 # #453, bnb-game-servers#67, tilecast#47).
 @test "a session's cancel, move --status cancelled or drop of an item with an open PR no other item owns is held; a handed-off, closed or merged PR is not" {

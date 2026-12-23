@@ -11,12 +11,14 @@ use super::itemevent::{self, Event};
 use super::reads::setting;
 use super::{cli, gate, hold, setops, story, storyprio, writers};
 use crate::clock;
+use crate::store::caller::Caller;
 use crate::store::set::{pair, rewrite, write_header};
 use crate::store::text::oneline;
 use project_map::Registry;
 use std::fs::File;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 pub(super) fn env(k: &str) -> String {
     std::env::var(k).unwrap_or_default()
@@ -96,12 +98,22 @@ fn words_or_stdin(words: &[String]) -> String {
     }
 }
 
-/// who: the calling session's id, else the item it works; nothing at a terminal.
+/// The derived caller, read once: it cannot change while a verb runs, and a verb asks several times.
+pub(super) fn caller() -> &'static Caller {
+    static CALLER: OnceLock<Caller> = OnceLock::new();
+    CALLER.get_or_init(Caller::load)
+}
+
+/// who: the calling session's id, else the item it works; nothing at a terminal or in a timer
+/// (`Caller::who`). Derived, since hub-core's row runner clears both ids from what it runs (ar-11243).
 pub(crate) fn who() -> String {
-    match env("CLAUDE_CODE_SESSION_ID") {
-        s if !s.is_empty() => s,
-        _ => env("AGENT_QUEUE_ITEM"),
-    }
+    caller().who(&env("CLAUDE_CODE_SESSION_ID"), &env("AGENT_QUEUE_ITEM"))
+}
+
+/// Whether a cancel guard holds this caller: a session or script, or a caller nothing could derive,
+/// which may be one.
+pub(super) fn guarded() -> bool {
+    caller().unknown() || !who().is_empty()
 }
 
 /// An author --by names: one word of letters, digits and `._@/:-`, a letter or digit first, no colon last.
