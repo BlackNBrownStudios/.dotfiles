@@ -95,6 +95,9 @@ item return	row
 item set	tool
 item show	tool
 item start	row
+knowledge list	tool
+knowledge search	tool
+knowledge show	tool
 land merge	tool
 lease log	tool
 lease renew	row

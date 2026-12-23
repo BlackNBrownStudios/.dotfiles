@@ -53,6 +53,23 @@ fn each_stdin_line(mut f: impl FnMut(&str) -> std::io::Result<()>) -> Result<()>
 /// `notes knowledge ...`.
 pub(super) fn knowledge_cmd(prof: &Profile, log: &Logger, sub: KnowledgeCmd) -> Result<i32> {
     Ok(match sub {
+        KnowledgeCmd::List { domain, json } => {
+            knowledge_read::list(prof, domain.as_deref(), json)?;
+            0
+        }
+        KnowledgeCmd::Search { query, limit, json } => {
+            knowledge_read::search(prof, &query.join(" "), limit, json)?;
+            0
+        }
+        KnowledgeCmd::Show {
+            page,
+            section,
+            words,
+            json,
+        } => {
+            knowledge_read::show(prof, &page, section.as_deref(), words.as_deref(), json)?;
+            0
+        }
         KnowledgeCmd::Init { force } => {
             knowledge::init(prof, log, force)?;
             0

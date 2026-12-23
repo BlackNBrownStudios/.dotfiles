@@ -245,7 +245,7 @@ struct Doc {
     first_line: usize,
 }
 
-fn front_matter(content: &str) -> (&str, &str) {
+pub(crate) fn front_matter(content: &str) -> (&str, &str) {
     if let Some(body) = content.strip_prefix("---\n") {
         if let Some(end) = body.find("\n---") {
             let after = &body[end + 4..];
@@ -270,20 +270,46 @@ fn add(tf: &mut TermMap, text: &str, w: f64) -> usize {
     n
 }
 
-/// The `## ` section starts of a page, as (line index, byte offset) pairs, outside code fences
-/// and after the front matter. A page with fewer than two gets none: it is scored whole.
-fn sections(content: &str, body_at: usize) -> Vec<(usize, usize)> {
+/// One markdown heading: its level, text, 0-based line and byte offset.
+pub(crate) struct Heading {
+    pub level: usize,
+    pub text: String,
+    pub line: usize,
+    pub at: usize,
+}
+
+/// The headings of a page at or after byte `body_at`, outside code fences.
+pub(crate) fn headings(content: &str, body_at: usize) -> Vec<Heading> {
     let mut out = Vec::new();
     let (mut at, mut fence) = (0usize, false);
     for (i, line) in content.split_inclusive('\n').enumerate() {
         let t = line.trim_start();
         if t.starts_with("```") || t.starts_with("~~~") {
             fence = !fence;
-        } else if !fence && at >= body_at && line.starts_with("## ") {
-            out.push((i, at));
+        } else if !fence && at >= body_at {
+            let level = line.bytes().take_while(|b| *b == b'#').count();
+            if (1..=6).contains(&level) && line[level..].starts_with(' ') {
+                out.push(Heading {
+                    level,
+                    text: line[level..].trim().to_string(),
+                    line: i,
+                    at,
+                });
+            }
         }
         at += line.len();
     }
+    out
+}
+
+/// The `## ` section starts of a page, as (line index, byte offset) pairs, outside code fences
+/// and after the front matter. A page with fewer than two gets none: it is scored whole.
+fn sections(content: &str, body_at: usize) -> Vec<(usize, usize)> {
+    let mut out: Vec<(usize, usize)> = headings(content, body_at)
+        .iter()
+        .filter(|h| h.level == 2)
+        .map(|h| (h.line, h.at))
+        .collect();
     if out.len() < 2 {
         out.clear();
     }
@@ -405,7 +431,7 @@ fn parse_docs(path: &Path, content: &str, roots: &Roots) -> Vec<Doc> {
 }
 
 /// Every `.md` under the search dirs, minus [`SKIP_DIRS`] and hidden dirs, each read once.
-fn files(dirs: &[PathBuf]) -> Vec<PathBuf> {
+pub(crate) fn files(dirs: &[PathBuf]) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for d in dirs {
         let mut found = Vec::new();
@@ -801,7 +827,17 @@ fn rank(docs: &[Doc], q: &Query, aliases: &HashMap<String, Vec<String>>, limit: 
 
 /// Search the profile's `search_dirs` for `query`; at most `limit` hits.
 pub fn search(p: &Profile, query: &str, limit: usize) -> Result<Vec<Hit>> {
-    let docs = load(&p.search_dirs, &Roots::of(p));
+    search_in(p, &p.search_dirs, query, limit)
+}
+
+/// [`search`] over `dirs` alone, by the same ranking and aliases.
+pub(crate) fn search_in(
+    p: &Profile,
+    dirs: &[PathBuf],
+    query: &str,
+    limit: usize,
+) -> Result<Vec<Hit>> {
+    let docs = load(dirs, &Roots::of(p));
     let aliases = load_aliases(&aliases_path(p))?;
     let hits = rank(&docs, &parse_query(query), &aliases, limit);
     // The process exits right after printing: freeing millions of term strings one by one

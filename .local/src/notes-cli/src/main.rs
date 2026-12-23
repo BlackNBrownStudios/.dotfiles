@@ -40,6 +40,7 @@ mod knowledge_gate;
 mod knowledge_hubs;
 mod knowledge_lint;
 mod knowledge_mv;
+mod knowledge_read;
 mod knowledge_registry;
 mod knowledge_repo;
 mod knowledge_retired;
@@ -1273,6 +1274,38 @@ struct RecordArgs {
 
 #[derive(Subcommand)]
 enum KnowledgeCmd {
+    /// The domains with their page counts, or one domain's pages: name, size, summary
+    List {
+        /// A domain's id, last segment or alias (`core/ops`, `ops`)
+        domain: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Ranked lookup over the compiled pages alone (`notes find` searches the whole vault):
+    /// `name<TAB>line<TAB>score<TAB>title<TAB>snippet`, best first
+    Search {
+        /// The query, in `notes find`'s syntax; `--` goes before a `-word`
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
+        /// Most pages to print
+        #[arg(short = 'n', long, default_value_t = 5)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print a page, or for one over 16 KB its headings, to ask for one with --section
+    Show {
+        /// A page as `list` and `search` name it (`core/ops/ci`), a `[[link]]` or a path
+        page: String,
+        /// Only this section, by its heading or a part of it
+        #[arg(long)]
+        section: Option<String>,
+        /// Only the lines that hold the most of these words
+        #[arg(long = "match", value_name = "WORDS")]
+        words: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Write knowledge/SCHEMA.md, the article contract, from the built-in template, and
     /// regenerate knowledge/README.md, the hub's front door
     Init {

@@ -811,7 +811,7 @@ mod tests {
     #[test]
     fn the_lab_nouns_are_the_plans() {
         let t = Tree::build();
-        for noun in ["board", "inbox", "work", "ops", "site"] {
+        for noun in ["board", "inbox", "knowledge", "work", "ops", "site"] {
             assert!(t.noun(noun).is_some(), "kblab {noun}: {:?}", t.words());
         }
         let power = t.noun("ops").unwrap().verb("power").unwrap();
