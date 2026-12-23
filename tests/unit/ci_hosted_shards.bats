@@ -38,6 +38,10 @@ if q.get("permissions", {}).get("checks") != "read": print("queue-bin: it cannot
 if holders != ["queue-bin"]: print("queue-bin: the hosted shards notice is in", holders)
 if "::notice title=hosted shards::" not in str(q["steps"][-1].get("run")): print("queue-bin: a step follows the split")
 if str(q["steps"][-1].get("run")).count("::notice title=hosted shards::") > 1: print("queue-bin: not one hosted shards notice")
+if "weights" in str(q.get("if")): print("queue-bin: a failed pick takes the fronts from ui, notes and fail-before too")
+if q["steps"][-1].get("if") != "${{ needs.weights.result == 'success' }}": print("queue-bin: the split does not skip on a failed pick")
+up = next(s for s in q["steps"] if (s.get("with") or {}).get("name") == "fleet-bin")
+if up["with"].get("overwrite") is not True: print("queue-bin: a rerun after a failed split cannot upload the fronts again")
 if "weights" not in q["needs"]: print("queue-bin: it does not wait for the pick")
 if "queue-bin" not in jobs["fast"]["needs"]: print("fast: it does not wait for the split")
 for n in jobs["fast"]["needs"]:
@@ -78,6 +82,15 @@ EOF
   run hosted_faults "$BATS_TEST_TMPDIR/early.yml"
   assert_output --partial "queue-bin: it does not wait for the pick"
   assert_output --partial "fast: it waits for weights, which may end after the split"
+  sed "/^        id: split$/,/^        env:$/{/^        if:/d}" "$WF" >"$BATS_TEST_TMPDIR/noskip.yml"
+  run hosted_faults "$BATS_TEST_TMPDIR/noskip.yml"
+  assert_output "queue-bin: the split does not skip on a failed pick"
+  sed "/^  queue-bin:$/,/^    runs-on:/s/needs.image.result == 'success' }}/needs.image.result == 'success' \&\& needs.weights.result == 'success' }}/" "$WF" >"$BATS_TEST_TMPDIR/whole.yml"
+  run hosted_faults "$BATS_TEST_TMPDIR/whole.yml"
+  assert_output "queue-bin: a failed pick takes the fronts from ui, notes and fail-before too"
+  sed '/The split after this can fail the job/{n;d}' "$WF" >"$BATS_TEST_TMPDIR/once.yml"
+  run hosted_faults "$BATS_TEST_TMPDIR/once.yml"
+  assert_output "queue-bin: a rerun after a failed split cannot upload the fronts again"
   # A setting moved to the weights job, where the split does not run, is named.
   python3 -I - "$WF" "$BATS_TEST_TMPDIR" <<'EOF'
 import sys, yaml

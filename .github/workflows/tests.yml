@@ -544,7 +544,8 @@ jobs:
           { echo 'picked<<EOF_PICKED'; cat "$RUNNER_TEMP/picked.unit" "$RUNNER_TEMP/picked.integ"; echo EOF_PICKED; } >>"$GITHUB_OUTPUT"
 
   # The rust, notes, ui and fail-before jobs' picks, apart from weights so rust (the critical chain
-  # of most slow runs) does not wait on the shard matrix step (ar-8325). The price is one short pool
+  # of most slow runs) does not wait on the fast tiers' pick (ar-8325); the other three wait for
+  # queue-bin, and so for weights, anyway. The price is one short pool
   # pod per run beside weights. The timeout is weights' (a loaded pod, ar-9094), a hang guard.
   picks:
     name: job picks
@@ -1522,9 +1523,10 @@ jobs:
   queue-bin:
     name: fleet front binaries
     # weights, for the split its last step makes. measured: the wait for it adds a median 0 s and p90 26 s
-    # to this job's start (102 runs, 2026-12-22 18:16-19:16 PST).
+    # to this job's start (102 runs, 2026-12-22 18:16-19:16 PST). A failed weights job skips that step
+    # alone: ui, notes and fail-before use the fronts and still report.
     needs: [image, weights]
-    if: ${{ !cancelled() && needs.image.result == 'success' && needs.weights.result == 'success' }}
+    if: ${{ !cancelled() && needs.image.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -1599,6 +1601,8 @@ jobs:
           name: fleet-bin
           path: ${{ steps.fronts.outputs.paths }}
           if-no-files-found: error
+          # The split after this can fail the job, and its rerun uploads the name again.
+          overwrite: true
           # A failed-jobs rerun does not rebuild this job, so its consumers download this run's artifact: it
           # must outlive a PR parked over a day (ar-8803). 14 days matches the junit and screens artifacts;
           # a rerun past it needs a fresh push.
@@ -1613,6 +1617,7 @@ jobs:
       # to 499 s, and hosted had room when they were created (ci-place-shards-late).
       - name: Split the test shards between hosted and the pool
         id: split
+        if: ${{ needs.weights.result == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
           PICKED: ${{ needs.weights.outputs.picked }}
