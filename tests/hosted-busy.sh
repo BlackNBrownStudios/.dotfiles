@@ -14,7 +14,7 @@
 #                                   is no line for a shard. home waiting: the jobs on it not started,
 #                                   0 when none has waited past STUCK_S (pods starting), plus the
 #                                   shards planned for home whose fast jobs do not exist yet (its "pool
-#                                   shards" notice).
+#                                   shards" notice, read also while queue-bin waits: they queue at home).
 #                                   Reads the API at $GITHUB_API_URL with
 #                                   $GH_TOKEN and says on stderr how much of that token's hourly
 #                                   budget is left; a failed run list, a refused call (401, 403, 404, 422) or more runs

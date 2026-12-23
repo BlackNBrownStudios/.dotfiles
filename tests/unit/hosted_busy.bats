@@ -438,8 +438,9 @@ fixture_notices() {
 @test "the home line: jobs waiting and jobs running on any runner but hosted, planned pool shards waiting too" {
   fixture_runs 1 2 3
   fixture_jobs 1 in_progress:ubuntu-24.04 queued:ubuntu-24.04 completed:self-hosted,light in_progress:self-hosted,light queued:self-hosted,light
-  # Run 2 planned 30 hosted and 18 pool shards, none created yet, with its queue-bin queued on
-  # hosted: 31 hosted, and its 18 pool shards wait at home.
+  export FRONTS_ON=self-hosted
+  # Run 2 planned 30 hosted and 18 pool shards, none created yet, with its queue-bin queued: its 18
+  # pool shards wait at home and its 30 hosted ones hold no slot (ar-9179).
   fixture_named 2 "shard weights:completed:success:21" "fleet front binaries:queued::22"
   fixture_notices 21 30 18
   # Run 3's fast jobs exist: their labels count, its notices are not read.
@@ -447,11 +448,11 @@ fixture_notices() {
   fixture_notices 31 99 99
   run --separate-stderr "$SUBJECT"
   assert_success
-  assert_output "33 20 2"
-  # Queue-bin running holds the same slot it waited for.
+  assert_output "2 21 2"
+  # Queue-bin running: run 2's hosted shards hold slots, and queue-bin itself runs instead of waiting.
   fixture_named 2 "shard weights:completed:success:21" "fleet front binaries:in_progress::22"
   run --separate-stderr "$SUBJECT"
-  assert_output "33 20 2"
+  assert_output "32 20 3"
   # The skipped run is skipped on both sides.
   run --separate-stderr "$SUBJECT" 2
   assert_output "2 2 2"
