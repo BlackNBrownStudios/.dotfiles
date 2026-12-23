@@ -414,18 +414,12 @@ impl Land {
     // gate: none
     pub(super) fn landed_row(&mut self) -> Gate {
         let of = |k: &str| self.c.of(k);
-        let from = of("from");
-        let apart = of("mode") == "job"
-            || ["board:", "ask:"].iter().any(|p| from.starts_with(p))
-            || ["canary", "trainee"].contains(&from.as_str())
-            || !of("takes").is_empty()
-            || !of("intake").is_empty();
         let reg = super::place::registry();
         // A project with no board has no row for a release to read.
         let Some((reg, board)) = reg.and_then(|r| r.board(&of("project")).map(|b| (r, b))) else {
             return Ok(());
         };
-        if self.row.is_some() || apart {
+        if self.row.is_some() || self.apart() {
             return Ok(());
         }
         let prof = reg
@@ -478,6 +472,17 @@ impl Land {
             _ => println!("item-row: no row added for #{pr} ({}); by hand: notes {} add -- \"{full}\", then agent-queue set {item} row={board}:<id>", lastline(&out), sheet),
         }
         Ok(())
+    }
+
+    /// The item's work has a record of its own (landed_row's Left out).
+    fn apart(&self) -> bool {
+        let of = |k: &str| self.c.of(k);
+        let from = of("from");
+        of("mode") == "job"
+            || ["board:", "ask:"].iter().any(|p| from.starts_with(p))
+            || ["canary", "trainee"].contains(&from.as_str())
+            || !of("takes").is_empty()
+            || !of("intake").is_empty()
     }
 
     /// The words of a new row for the item, as `ptask propose` types its title, else its task's first line; or why not.

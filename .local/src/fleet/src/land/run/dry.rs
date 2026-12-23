@@ -35,6 +35,20 @@ fn mirror_line(named: &str) -> Option<String> {
     }
 }
 
+/// The lines every landing's dry run has once the checks are read, in its order.
+const EACH_RUN: [&str; 10] = [
+    "fetch",
+    "overlay",
+    "protected",
+    "validate",
+    "red-main",
+    "merge",
+    "body",
+    "proof",
+    "live",
+    "prs",
+];
+
 /// The lines of KEYS that are on.
 fn say(keys: &[(&str, bool)], values: &HashMap<&'static str, String>) {
     for (key, _) in keys.iter().filter(|(_, on)| *on) {
@@ -149,22 +163,7 @@ impl Land {
         if c.outage {
             println!("{}", outage::plan(&c.pr));
         }
-        say(
-            &[
-                "fetch",
-                "overlay",
-                "protected",
-                "validate",
-                "red-main",
-                "merge",
-                "body",
-                "proof",
-                "live",
-                "prs",
-            ]
-            .map(|k| (k, true)),
-            &values,
-        );
+        say(&EACH_RUN.map(|k| (k, true)), &values);
         let mirror = mirror_line(if c.repo.is_empty() { &repo } else { &c.repo });
         values.insert("mirror", mirror.clone().unwrap_or_default());
         say(&[("mirror", on_gh && mirror.is_some())], &values);
