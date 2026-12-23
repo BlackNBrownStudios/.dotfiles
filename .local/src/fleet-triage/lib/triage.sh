@@ -66,7 +66,7 @@ say_rowless() {
 # never filed. A key with no open row but one with its cause closed in the board
 # feed's window (upsert_closed) has that row reopened and its text refreshed, never a new row: a
 # cause that is red again is the same work (alertmanager-fleet was filed 27 times in 7 days,
-# 2026-11-18); the reopen's own `reopened:` stamp is the trip's history, so it writes no detail line
+# 2026-11-18), less any #at/ hold it was closed with, which was set for the last trip; the reopen's own `reopened:` stamp is the trip's history, so it writes no detail line
 # of its own. A row whose condition cleared is triage_retire's. Every row is #size/s. A key
 # upsert_split finds no title for, or too long for a cause, is a failed write. A reopen that fails is
 # said and the key is filed as a new row, and a row whose add or edit fails is said and skipped, so
@@ -116,7 +116,7 @@ board_upsert() {
     fi
     id=; [ -n "$have" ] || id=$(awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" '$2 == c && $3 == w { print $1; exit }' <<<"$closed")
     if [ -n "$id" ]; then
-      if $BENCH_NOTES_CMD ptask "$KPI_BOARD" reopen "$id" --why "fleet-bench: $p red again" >/dev/null; then
+      if $BENCH_NOTES_CMD ptask "$KPI_BOARD" reopen "$id" --why "fleet-bench: $p red again" --drop-hold >/dev/null; then
         if $BENCH_NOTES_CMD ptask "$KPI_BOARD" --owner agent edit "$id" --text "$text$(upsert_reason "$p" "$id" "$bare")" "${detail[@]}" "${sym[@]}" >/dev/null; then
           reopened=$((reopened + 1))
         else
