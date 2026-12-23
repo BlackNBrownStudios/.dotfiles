@@ -48,11 +48,6 @@ impl Feeds for Reads<'_> {
     }
 }
 
-/// `$KEY` when set and not empty.
-fn set(key: &str) -> Option<String> {
-    std::env::var(key).ok().filter(|v| !v.is_empty())
-}
-
 /// The ledger and its cutover; None when that is no number.
 fn window() -> Option<(Ledger, i64)> {
     Some((Ledger::live(), conf::whole("PLAN_CUTOVER_EPOCH").ok()?))
@@ -60,7 +55,7 @@ fn window() -> Option<(Ledger, i64)> {
 
 /// reconcile_plans' filing record.
 fn filed() -> String {
-    set("PLANS_FILED").unwrap_or_else(|| {
+    planlinks::set("PLANS_FILED").unwrap_or_else(|| {
         crate::dispatch_conf::dir()
             .join("plans-filed")
             .display()

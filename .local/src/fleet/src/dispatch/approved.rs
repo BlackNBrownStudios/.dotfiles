@@ -4,6 +4,7 @@
 //! take-approved   stdin `gates GS ...`; retags each answered human row #owner/agent, whatever the queue's room (pass.sh)
 
 use super::candidates::{latest, Gates, Input};
+use super::feed::text;
 use super::op::Ops;
 use super::promote::{to_agent_lane, Rules};
 use super::rowfacts::{sig, t3_skips, Holds};
@@ -18,10 +19,6 @@ pub(super) const OPS: &Ops = &[("take-approved", &[], 0, |c| {
     take(&Gates::parse(Input::parse(&text).gates));
     Ok(0)
 })];
-
-fn text<'a>(row: &'a Value, key: &str) -> &'a str {
-    row.at(key).as_str().unwrap_or("")
-}
 
 /// The projects at dev or past it that are not off, as their agent rows would need.
 fn eligible(rules: &Rules) -> HashSet<String> {

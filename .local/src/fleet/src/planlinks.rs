@@ -23,7 +23,8 @@ pub const BOARD_GATED_RE: &str = "^(after|at|ask|pr|hold|rbw|nightly|outbox)/";
 /// plan-phases.sh's default `PLAN_DIRS`, a dir a line, before the plan store.
 const PLAN_HOMES: [&str; 2] = [".claude/plans", ".claude-personal/plans"];
 
-fn set(key: &str) -> Option<String> {
+/// `$KEY` when set and not empty.
+pub(crate) fn set(key: &str) -> Option<String> {
     std::env::var(key).ok().filter(|v| !v.is_empty())
 }
 

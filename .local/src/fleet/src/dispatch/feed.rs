@@ -90,6 +90,11 @@ pub(super) fn feed_text() -> Option<String> {
     Some(r.out)
 }
 
+/// A row's string field; "" for none.
+pub(super) fn text<'a>(row: &'a Value, key: &str) -> &'a str {
+    row.at(key).as_str().unwrap_or("")
+}
+
 /// The feed's row of that project and id, on Tasks or in Waiting.
 pub(super) fn row_of<'a>(feed: &'a Value, project: &str, id: &str) -> Option<&'a Value> {
     let rows = feed.at("rows").items().iter();

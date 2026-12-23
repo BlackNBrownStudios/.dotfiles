@@ -14,66 +14,66 @@ use super::rowfacts::{cleanup_of, sprint_rows, Holds};
 use super::walkload::{self, row_kinds, Kinds};
 use super::{adopt, feed, key_text, startrows, stranded, sys, take_epic, verbs, walk};
 use crate::ask::sys::{run, Opt};
-use crate::call::{emit, say};
+use crate::call::{emit, say, Call};
 use crate::clock;
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::planlinks::BOARD_GATED_RE;
 use crate::queue::{addcheck, addrun, itemevent::chain_event};
 use crate::store::caller::Caller;
+use agent_core::caller::base;
 use std::io::Write;
 use std::path::Path;
 
-pub(super) const OPS: &Ops = &[(
-    "promote-row",
-    &[
-        "--tags",
-        "--task",
-        "--repeat",
-        "--mode",
-        "--now",
-        "--restart",
-        "--hand",
-        "--model",
-        "--type",
-        "--clear",
-    ],
-    0,
-    |c| {
-        let text = c.stdin_text()?;
-        let (pass, row) = text.rsplit_once('\x1d').unwrap_or(("", &text));
-        let row = json::parse(row).ok_or("promote-row: no candidate on stdin")?;
-        let row = Row::of(&row);
-        let (on, word) = (
-            |f| c.flag(f) == Some("1"),
-            |f| c.flag(f).unwrap_or("").to_string(),
-        );
-        let ask = Ask {
-            tags: word("--tags"),
-            task: c
-                .flag("--task")
-                .map_or_else(|| row_task(&row.text), String::from),
-            repeat: on("--repeat"),
-            mode: word("--mode"),
-            now: on("--now"),
-            restart: on("--restart"),
-            hand: on("--hand"),
-            model: word("--model"),
-            kind: word("--type"),
-            clear: word("--clear"),
-            pass_gates: pass.to_string(),
-        };
-        let rules = match Rules::load() {
-            Ok(r) => r,
-            Err(rc) => return Ok(rc),
-        };
-        Ok(promote(&row, &ask, &rules).map_or(1, |t| {
-            let epic = if t.epic { t.said.as_str() } else { "" };
-            emit(format!("{}\x1f{epic}\n{}\n", t.item, t.said));
-            0
-        }))
-    },
-)];
+pub(super) const OPS: &Ops = &[("promote-row", FLAGS, 0, promote_row)];
+
+const FLAGS: &[&str] = &[
+    "--tags",
+    "--task",
+    "--repeat",
+    "--mode",
+    "--now",
+    "--restart",
+    "--hand",
+    "--model",
+    "--type",
+    "--clear",
+];
+
+fn promote_row(c: &Call) -> Result<i32, String> {
+    let text = c.stdin_text()?;
+    let (pass, row) = text.rsplit_once('\x1d').unwrap_or(("", &text));
+    let row = json::parse(row).ok_or("promote-row: no candidate on stdin")?;
+    let row = Row::of(&row);
+    let (on, word) = (
+        |f| c.flag(f) == Some("1"),
+        |f| c.flag(f).unwrap_or("").to_string(),
+    );
+    let ask = Ask {
+        tags: word("--tags"),
+        task: c
+            .flag("--task")
+            .map_or_else(|| row_task(&row.text), String::from),
+        repeat: on("--repeat"),
+        mode: word("--mode"),
+        now: on("--now"),
+        restart: on("--restart"),
+        hand: on("--hand"),
+        model: word("--model"),
+        kind: word("--type"),
+        clear: word("--clear"),
+        pass_gates: pass.to_string(),
+    };
+    let rules = match Rules::load() {
+        Ok(r) => r,
+        Err(rc) => return Ok(rc),
+    };
+    Ok(promote(&row, &ask, &rules).map_or(1, |t| {
+        let epic = if t.epic { t.said.as_str() } else { "" };
+        emit(format!("{}\x1f{epic}\n{}\n", t.item, t.said));
+        0
+    }))
+}
 
 /// The row promote is asked for, as a pass's candidate names it; `text` is empty on a hand promote.
 #[derive(Clone, Default)]
@@ -523,12 +523,10 @@ fn in_sprint(board: &str, r: &Row) -> bool {
 /// A row agent-queue add refused.
 struct Refused<'a> {
     r: &'a Row,
-    id: &'a str,
-    title: &'a str,
+    item: &'a NewItem,
     /// The add's exit; None for a plan row whose plan is gone, which was never added.
     rc: Option<i32>,
     out: &'a str,
-    plan: bool,
     /// The closed status of the item a restart follows.
     closed: Option<&'a str>,
 }
@@ -536,13 +534,13 @@ struct Refused<'a> {
 impl Refused<'_> {
     /// The row stays started, goes back un-started, or goes back with a failed verdict, each said.
     fn settle(&self) {
-        let (r, id, out) = (self.r, self.id, self.out);
+        let (r, id, out) = (self.r, self.item.id.as_str(), self.out);
         let project = &r.project;
         let why = out.strip_prefix("agent-queue: ").unwrap_or(out);
         event(
             "refused",
             project,
-            self.title,
+            self.item.name(r),
             &[("--id", id), ("--why", why)],
         );
         if self.rc.is_none() || self.rc == Some(addrun::EX_FINISHED) {
@@ -571,8 +569,8 @@ impl Refused<'_> {
     /// plan row (whose phases all landed, or whose plan is gone, so no item can close it), go back with a failed verdict
     /// marked `hold`, since a retry cannot change it, so neither is queued again every pass.
     fn finished(&self, why: &str) {
-        let (r, id) = (self.r, self.id);
-        if r.lane == "agent" && !self.plan {
+        let (r, id) = (self.r, self.item.id.as_str());
+        if r.lane == "agent" && self.item.plan.is_none() {
             say(
                 sys::TOOL,
                 &format!(
@@ -647,16 +645,16 @@ pub(super) fn to_agent_lane(prof: &str, project: &str, id: &str, what: &str, own
 
 /// A promoted row's two records: the promote stage's step on the chain log (flow.json; the pipeline view counts
 /// promotions there) and the activity line. A chain that filed every phase on its own row promoted nothing here.
-fn record(r: &Row, lane: &str, id: &str, slug: &str, title: &str, tags: &str, plan: Option<&str>) {
-    let project = &r.project;
-    let chain = plan.map(|p| p.rsplit('/').next().unwrap_or(p));
+fn record(r: &Row, lane: &str, slug: &str, item: &NewItem) {
+    let (project, id) = (&r.project, item.id.as_str());
+    let chain = item.plan.as_deref().map(base);
     let why = chain.map(|c| format!("the chain of {c}"));
     if !slug.is_empty() {
         let mut flags = vec![("--id", id), ("--item", slug), ("--to", "queued")];
         flags.extend(why.as_deref().map(|w| ("--why", w)));
-        event("promoted", project, title, &flags);
+        event("promoted", project, item.name(r), &flags);
     }
-    let tags = match tags {
+    let tags = match item.tags.as_str() {
         "" => String::new(),
         t => format!(" ({t})"),
     };
@@ -672,27 +670,174 @@ fn record(r: &Row, lane: &str, id: &str, slug: &str, title: &str, tags: &str, pl
     });
 }
 
+/// The row's line on its board, and, for a restart of one left started by its own closed item, that item's id and
+/// closed status.
+fn open_line(r: &Row, ask: &Ask) -> Option<(String, Option<(String, String)>)> {
+    let (project, key) = (&r.project, &r.key);
+    let Some(line) = feed::start_line(&r.prof, project, &r.lane, key) else {
+        return skip(project, &format!("{key} is not on the {} board", r.lane));
+    };
+    if line.starts_with("- [ ]") {
+        return Some((line, None));
+    }
+    let left = ask.restart && line.starts_with("- [/]");
+    let tried = left.then(|| restarted(project, &line, ask.repeat));
+    match tried.unwrap_or(Err(None)) {
+        Ok(again) => Some((line, Some(again))),
+        Err(why) => skip(
+            project,
+            &why.unwrap_or_else(|| format!("row no longer open: {key}")),
+        ),
+    }
+}
+
+/// What a claimed row's item is added with.
+struct NewItem {
+    id: String,
+    /// The row's words; empty for a row of only tags.
+    title: String,
+    task: String,
+    tags: String,
+    /// The plan a plan row's brief names. It is queued as the plan's chain, one session a phase, never one
+    /// session for all of them, and the row stays started until its last phase lands.
+    plan: Option<String>,
+    /// A requested row's ask: its date and whose words it is.
+    asked: String,
+    asker: &'static str,
+}
+
+impl NewItem {
+    /// What the records call it: its title, else its row's key.
+    fn name<'a>(&'a self, r: &'a Row) -> &'a str {
+        Some(self.title.as_str())
+            .filter(|t| !t.is_empty())
+            .unwrap_or(&r.key)
+    }
+
+    fn of(r: &Row, ask: &Ask, line: &str, id: &str, cleared: &Cleared, feed: Option<&str>) -> Self {
+        let board = feed.and_then(json::parse);
+        let row = board.as_ref().and_then(|b| feed::row_of(b, &r.project, id));
+        let brief = feed::details(row);
+        let task = with_brief(&ask.task, &brief);
+        let mut tags = ask.tags.clone();
+        cleared.tags.iter().for_each(|t| push_tag(&mut tags, t));
+        let mut tags = row_item_tags(&tags, line, &task);
+        pr_rules(r, &mut tags);
+        // whichever path promotes it: the queue order reads the tag
+        if feed.is_some_and(|t| in_sprint(t, r)) {
+            add_tag(&mut tags, "sprint");
+        }
+        let requested = tags.split(' ').any(|t| t == "requested");
+        let (asked, asker) = requested.then(|| feed::asked(row, id)).unwrap_or_default();
+        let plan = ask
+            .mode
+            .is_empty()
+            .then(|| crate::links_rules::row_plan(&brief));
+        NewItem {
+            id: id.to_string(),
+            title: title_of(line),
+            task,
+            tags,
+            plan: plan.flatten().map(String::from),
+            asked,
+            asker,
+        }
+    }
+
+    /// The add's exit and what it said; None for a plan that is gone, which is never added.
+    fn add(&self, r: &Row, ask: &Ask, priority: &str) -> (Option<i32>, String) {
+        if let Some(p) = self.plan.as_ref().filter(|p| !Path::new(p).is_file()) {
+            return (
+                None,
+                format!("agent-queue: its plan {p} is gone, so its phases cannot be queued"),
+            );
+        }
+        let from = format!("board:{}:{}", r.project, self.id);
+        let mut add = vec![
+            "add",
+            "--project",
+            &r.project,
+            "--priority",
+            priority,
+            "--from",
+            &from,
+        ];
+        match &self.plan {
+            Some(p) => add.extend(["--plan", p]),
+            None => {
+                add.extend(["--slug", &self.id]);
+                for (flag, v) in [("--mode", &ask.mode), ("--title", &self.title)] {
+                    add.extend([flag, v].into_iter().filter(|_| !v.is_empty()));
+                }
+            }
+        }
+        if !self.tags.is_empty() {
+            add.extend(["--tags", &self.tags]);
+        }
+        add.extend(ask.repeat.then_some("--repeat"));
+        if self.plan.is_none() {
+            add.extend(["--", &self.task]);
+        }
+        // add starts a plan item itself, and each caller starts what it promoted or leaves it for a pass
+        let ran = sys::queue(&add).env("AGENT_QUEUE_START", "0").run_both();
+        (Some(ran.rc), ran.out.trim_end().to_string())
+    }
+
+    /// The row's facts on the items queued from it. A chain's phases each carry the row's tags, #requested
+    /// included, so each carries its asker too.
+    fn set(&self, r: &Row, ask: &Ask, slugs: &[&str]) {
+        if self.plan.is_some() {
+            for s in slugs.iter().filter(|_| !self.asker.is_empty()) {
+                let asker = format!("asker={}", self.asker);
+                sys::queue_quiet(sys::queue(&["set", s, &asker]));
+            }
+            return;
+        }
+        let sets: Vec<String> = [
+            ("owner", r.lane.as_str()),
+            ("profile", &r.prof),
+            ("area", &r.area),
+            ("asked", &self.asked),
+            ("asker", self.asker),
+            ("model", &ask.model),
+            ("type", &ask.kind),
+        ]
+        .iter()
+        .filter(|(_, v)| !v.is_empty())
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect();
+        let mut w = vec!["set", slugs.first().copied().unwrap_or("")];
+        w.extend(sets.iter().map(String::as_str));
+        sys::queue_quiet(sys::queue(&w));
+    }
+
+    /// The row's own side once its item is queued: off the candidates, its cleared gates gone, on the agent's
+    /// lane, both records written.
+    fn queued(&self, r: &Row, ask: &Ask, cleared: &Cleared, out: &str) -> Took {
+        let (project, id) = (&r.project, &self.id);
+        let slugs = queued(out);
+        let slug = slugs.first().copied().unwrap_or("");
+        feed::candidates_drop(project, &r.lane, &r.key);
+        self.set(r, ask, &slugs);
+        let what = format!("promote {id}: queued");
+        cleared.untag(r, id, &what);
+        let moved = to_agent_lane(&r.prof, project, id, &what, &r.lane);
+        record(r, if moved { "agent" } else { &r.lane }, slug, self);
+        Took {
+            item: slug.to_string(),
+            said: format!("queued {project}: {id}"),
+            epic: false,
+        }
+    }
+}
+
 /// Claim the open row on its board, then add it to the queue under its id at the row's priority; a row that
 /// cannot be added is settled by `Refused`. An epic is never one item: it is taken on by its path (take_epic).
 /// None is a row not promoted, its why said.
 fn promote(r: &Row, ask: &Ask, rules: &Rules) -> Option<Took> {
     let (project, key) = (&r.project, &r.key);
     past_hold(r, ask.hand)?;
-    let Some(line) = feed::start_line(&r.prof, project, &r.lane, key) else {
-        return skip(project, &format!("{key} is not on the {} board", r.lane));
-    };
-    let mut again = None;
-    if !line.starts_with("- [ ]") {
-        let tried = (ask.restart && line.starts_with("- [/]"))
-            .then(|| restarted(project, &line, ask.repeat));
-        match tried.unwrap_or(Err(None)) {
-            Ok(a) => again = Some(a),
-            Err(why) => {
-                let why = why.unwrap_or_else(|| format!("row no longer open: {key}"));
-                return skip(project, &why);
-            }
-        }
-    }
+    let (line, again) = open_line(r, ask)?;
     if stranded::closed(r, &line) {
         return None;
     }
@@ -709,141 +854,35 @@ fn promote(r: &Row, ask: &Ask, rules: &Rules) -> Option<Took> {
             epic: true,
         });
     }
-    let text = feed::feed_text();
-    let board = text.as_deref().and_then(json::parse);
+    let feed = feed::feed_text();
+    let board = feed.as_deref().and_then(json::parse);
     past_start(r, board.as_ref(), rules, ask.now)?;
-    let id = match &again {
-        Some((id, _)) => id.clone(),
-        None => claim(r, &line)?,
+    let (id, closed) = match again {
+        Some((id, status)) => (id, Some(status)),
+        None => (claim(r, &line)?, None),
     };
     if board.is_none() {
-        say(
-            sys::TOOL,
-            &format!(
-                "promote {id}: notes board --json failed, so the item has no brief from its row"
-            ),
-        );
+        let why = "notes board --json failed, so the item has no brief from its row";
+        say(sys::TOOL, &format!("promote {id}: {why}"));
     }
-    let row = board.as_ref().and_then(|b| feed::row_of(b, project, &id));
-    let brief = feed::details(row);
-    let task = with_brief(&ask.task, &brief);
-    let mut tags = ask.tags.clone();
-    cleared.tags.iter().for_each(|t| push_tag(&mut tags, t));
-    let mut tags = row_item_tags(&tags, &line, &task);
-    pr_rules(r, &mut tags);
-    // whichever path promotes it: the queue order reads the tag
-    if text.is_some_and(|t| in_sprint(&t, r)) {
-        add_tag(&mut tags, "sprint");
+    let item = NewItem::of(r, ask, &line, &id, &cleared, feed.as_deref());
+    if item.plan.is_some() && closed.as_deref() == Some("ok") {
+        let why = format!("{key} is a plan row whose item {id} closed ok, so it is not restarted");
+        return skip(project, &why);
     }
-    let requested = tags.split(' ').any(|t| t == "requested");
-    let (asked, asker) = if requested {
-        feed::asked(row, &id)
-    } else {
-        Default::default()
+    let (rc, out) = item.add(r, ask, rules.priority(project, &line, &kind));
+    if rc == Some(0) {
+        return Some(item.queued(r, ask, &cleared, &out));
+    }
+    let refused = Refused {
+        r,
+        item: &item,
+        rc,
+        out: &out,
+        closed: closed.as_deref(),
     };
-    // A plan row (its brief names the plan) is queued as the plan's chain, one session a phase, never one
-    // session for all of them: it stays started until its last phase lands.
-    let plan = ask
-        .mode
-        .is_empty()
-        .then(|| crate::links_rules::row_plan(&brief))
-        .flatten();
-    let closed = again.as_ref().map(|(_, status)| status.as_str());
-    if plan.is_some() && closed == Some("ok") {
-        return skip(
-            project,
-            &format!("{key} is a plan row whose item {id} closed ok, so it is not restarted"),
-        );
-    }
-    let title = title_of(&line);
-    let from = format!("board:{project}:{id}");
-    let pri = rules.priority(project, &line, &kind);
-    let mut add = vec![
-        "add",
-        "--project",
-        project,
-        "--priority",
-        pri,
-        "--from",
-        &from,
-    ];
-    match plan {
-        Some(p) => add.extend(["--plan", p]),
-        None => {
-            add.extend(["--slug", &id]);
-            for (flag, v) in [("--mode", ask.mode.as_str()), ("--title", &title)] {
-                add.extend([flag, v].into_iter().filter(|_| !v.is_empty()));
-            }
-        }
-    }
-    add.extend(["--tags", &tags].into_iter().filter(|_| !tags.is_empty()));
-    add.extend(ask.repeat.then_some("--repeat"));
-    if plan.is_none() {
-        add.extend(["--", &task]);
-    }
-    let gone = plan.filter(|p| !Path::new(p).is_file());
-    let (rc, out) = match gone {
-        Some(p) => (
-            None,
-            format!("agent-queue: its plan {p} is gone, so its phases cannot be queued"),
-        ),
-        // add starts a plan item itself, and each caller starts what it promoted or leaves it for a pass
-        None => {
-            let ran = sys::queue(&add).env("AGENT_QUEUE_START", "0").run_both();
-            (Some(ran.rc), ran.out.trim_end().to_string())
-        }
-    };
-    let title = if title.is_empty() { key } else { &title };
-    if rc != Some(0) {
-        let refused = Refused {
-            r,
-            id: &id,
-            title,
-            rc,
-            out: &out,
-            plan: plan.is_some(),
-            closed,
-        };
-        refused.settle();
-        return None;
-    }
-    let slugs = queued(&out);
-    let slug = slugs.first().copied().unwrap_or("");
-    feed::candidates_drop(project, &r.lane, key);
-    if plan.is_some() {
-        // a chain's phases each carry the row's tags, #requested included, so each carries its asker too
-        for s in slugs.iter().filter(|_| !asker.is_empty()) {
-            sys::queue_quiet(sys::queue(&["set", s, &format!("asker={asker}")]));
-        }
-    } else {
-        let sets = [
-            ("owner", r.lane.as_str()),
-            ("profile", &r.prof),
-            ("area", &r.area),
-            ("asked", &asked),
-            ("asker", asker),
-            ("model", &ask.model),
-            ("type", &ask.kind),
-        ];
-        let sets: Vec<String> = sets
-            .iter()
-            .filter(|(_, v)| !v.is_empty())
-            .map(|(k, v)| format!("{k}={v}"))
-            .collect();
-        let mut w = vec!["set", slug];
-        w.extend(sets.iter().map(String::as_str));
-        sys::queue_quiet(sys::queue(&w));
-    }
-    let what = format!("promote {id}: queued");
-    cleared.untag(r, &id, &what);
-    let moved = to_agent_lane(&r.prof, project, &id, &what, &r.lane);
-    let lane = if moved { "agent" } else { &r.lane };
-    record(r, lane, &id, slug, title, &tags, plan);
-    Some(Took {
-        item: slug.to_string(),
-        said: format!("queued {project}: {id}"),
-        epic: false,
-    })
+    refused.settle();
+    None
 }
 
 /// The verb's words: the row as asked, and `--raw`'s line.

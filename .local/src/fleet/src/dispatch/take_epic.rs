@@ -2,6 +2,7 @@
 //! and no session holds the whole epic.
 
 use super::covered;
+use super::feed::text;
 use super::promote::{skip, Row, Rules};
 use super::sys;
 use crate::call::say;
@@ -9,15 +10,8 @@ use crate::json::{self, Value};
 use crate::planlinks::{self, gated_rows, BOARD_GATED_RE};
 use crate::queue::owners::Item;
 use crate::queue::{admit, epicplans, story};
+use agent_core::caller::base;
 use std::path::Path;
-
-fn base(plan: &str) -> &str {
-    plan.rsplit('/').next().unwrap_or(plan)
-}
-
-fn text<'a>(row: &'a Value, key: &str) -> &'a str {
-    row.at(key).as_str().unwrap_or("")
-}
 
 /// Take the epic `r` names on, the first path that fits:
 /// 1. the human first: an open `decide(` leaf holds it, and nothing is taken.
@@ -71,7 +65,50 @@ enum Chains {
     Took(Vec<String>),
 }
 
-/// The plans whose `epic:` line names it and that have an open phase. One whose chain is in the queue, or a
+/// The plans whose `epic:` line names it and that have an open phase.
+fn plans_of(id: &str) -> Vec<String> {
+    epicplans::read(&story::Real, &planlinks::plan_dirs())
+        .iter()
+        .filter(|p| {
+            let open = |f: &Value| text(f, "state") == "open";
+            text(p, "epic") == id && p.at("phases").items().iter().any(open)
+        })
+        .map(|p| p.at("file").text())
+        .collect()
+}
+
+/// A plan queued as its chain, said when it could not be.
+fn queue_chain(project: &str, id: &str, f: &str) -> bool {
+    let add = [
+        "add",
+        "--plan",
+        f,
+        "--project",
+        project,
+        "--priority",
+        "low",
+        "--from",
+        "auto:epics",
+    ];
+    let out = sys::queue(&add).env("AGENT_QUEUE_START", "0").run_both();
+    // held: its phases filed on their gated board rows, which dispatch pulls as each gate clears
+    let took = out.rc == 0 || out.rc == admit::EX_HELD;
+    if took {
+        let name = base(f);
+        sys::logline(&format!(
+            "took epic {id} on {project} as the chain of {name}"
+        ));
+    } else {
+        let why = out.out.trim_end_matches('\n');
+        say(
+            sys::TOOL,
+            &format!("epic {id}: could not queue the chain of {f}: {why}"),
+        );
+    }
+    took
+}
+
+/// What became of the epic's plans (`plans_of`). One whose chain is in the queue, or a
 /// phase of which waits on its board row, is in flight; one the human approved whose session is gone is queued as
 /// its chain; any other (not approved, or its own session still holds it) holds the epic for the human.
 fn chains(project: &str, id: &str, board: &Value) -> Chains {
@@ -79,14 +116,7 @@ fn chains(project: &str, id: &str, board: &Value) -> Chains {
         skip::<()>(project, &format!("epic {id}{why}"));
         Chains::Refused
     };
-    let plans: Vec<String> = epicplans::read(&story::Real, &planlinks::plan_dirs())
-        .iter()
-        .filter(|p| {
-            let open = |f: &Value| text(f, "state") == "open";
-            text(p, "epic") == id && p.at("phases").items().iter().any(open)
-        })
-        .map(|p| p.at("file").text())
-        .collect();
+    let plans = plans_of(id);
     if plans.is_empty() {
         return Chains::None;
     }
@@ -118,49 +148,18 @@ fn chains(project: &str, id: &str, board: &Value) -> Chains {
     if !wait.is_empty() {
         return no(&format!(" waits on the human: its plan {} has no approval in the last {} days (plan-approved.sh), or the session that approved it is still live", wait.join(" "), planlinks::PLAN_LEDGER_DAYS));
     }
-    for f in queue {
-        let add = [
-            "add",
-            "--plan",
-            f,
-            "--project",
-            project,
-            "--priority",
-            "low",
-            "--from",
-            "auto:epics",
-        ];
-        let out = sys::queue(&add).env("AGENT_QUEUE_START", "0").run_both();
-        // held: its phases filed on their gated board rows, which dispatch pulls as each gate clears
-        if out.rc == 0 || out.rc == admit::EX_HELD {
-            flight.push(base(f).to_string());
-            sys::logline(&format!(
-                "took epic {id} on {project} as the chain of {}",
-                base(f)
-            ));
-        } else {
-            let why = out.out.trim_end_matches('\n');
-            say(
-                sys::TOOL,
-                &format!("epic {id}: could not queue the chain of {f}: {why}"),
-            );
-        }
-    }
+    let queued = queue.into_iter().filter(|f| queue_chain(project, id, f));
+    flight.extend(queued.map(|f| base(f).to_string()));
     if flight.is_empty() {
         return no(": no chain of its plans could be queued");
     }
     Chains::Took(flight)
 }
 
-/// The leaves on the board. The human's own Start (`repeat`) tags each open s or m one whose kind dispatches
-/// #requested, so the promote ranks them first; an l or xl leaf is named as needing a plan.
-fn leaves_on(r: &Row, rules: &Rules, leaves: &[&Value], repeat: bool) -> Option<String> {
+/// Whether the project's stories dispatch at all: it is on, at dev or past it.
+fn may_dispatch(r: &Row, rules: &Rules) -> Option<()> {
     let (project, id) = (r.project.as_str(), r.key.as_str());
     let no = |why: &str| skip(project, &format!("epic {id}{why}"));
-    let story = |l: &&&Value| text(l, "owner") == "agent" && text(l, "type") != "epic";
-    if !leaves.iter().any(|l| story(&l)) {
-        return no(" has nothing to take: no story on the agent board and no plan (lifecycle.md, Writing an epic's stories)");
-    }
     let sheets = covered::projects(&r.prof);
     let sheet = sheets.iter().find(|(p, _)| p == project);
     let sheet = sheet.map_or("", |(_, s)| s);
@@ -180,6 +179,19 @@ fn leaves_on(r: &Row, rules: &Rules, leaves: &[&Value], repeat: bool) -> Option<
     if let Some(off) = rules.off(project) {
         return no(&format!(": {off}"));
     }
+    Some(())
+}
+
+/// The leaves on the board. The human's own Start (`repeat`) tags each open s or m one whose kind dispatches
+/// #requested, so the promote ranks them first; an l or xl leaf is named as needing a plan.
+fn leaves_on(r: &Row, rules: &Rules, leaves: &[&Value], repeat: bool) -> Option<String> {
+    let (project, id) = (r.project.as_str(), r.key.as_str());
+    let no = |why: &str| skip(project, &format!("epic {id}{why}"));
+    let story = |l: &&&Value| text(l, "owner") == "agent" && text(l, "type") != "epic";
+    if !leaves.iter().any(|l| story(&l)) {
+        return no(" has nothing to take: no story on the agent board and no plan (lifecycle.md, Writing an epic's stories)");
+    }
+    may_dispatch(r, rules)?;
     let (mut big, mut taggable) = (Vec::new(), Vec::new());
     for l in leaves.iter().filter(story) {
         if text(l, "state") != "open" || *l.at("requested") == Value::Bool(true) {
