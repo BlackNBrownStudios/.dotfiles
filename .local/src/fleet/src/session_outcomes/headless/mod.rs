@@ -13,7 +13,6 @@ mod workers;
 use super::{harness_map, print, reads::time_use_row, warn};
 use crate::dispatch::{ladder, sys};
 use agent_core::transcript::{prs, Commands};
-use fleet_base::call::Call;
 use fleet_base::json::{self, count, Value};
 use std::path::{Path, PathBuf};
 
