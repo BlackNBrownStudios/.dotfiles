@@ -1,0 +1,295 @@
+//! The lines a pass or a kick leaves behind, written once each: the outcome it settled
+//! (`passes.jsonl`), the room it read (`room.jsonl`), both beside `activity.log`, and its step times
+//! (`pass-steps.jsonl` in the synced store), with the page a second stopped pass in a row sends.
+//! docs/contract.md says what each field means and who reads it.
+//!
+//! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
+//! pass-record --outcome O --gate G --started N --floor 0|1 --paced 0|1 WHY   an outcome a pass published (pass.sh settle)
+//! room-log --picks N|null --kick 0|1 LINE   a room read, `<epoch> <runnable> <room|null> <live> <target> [<wake>]`, once its picks are known (pass.sh room_flush)
+//! pass-steps --file F --host H --stopped 0|1 --settled O --started N --secs S --open S --steps T [HELD]   a pass's step times (pass.sh pass_steps_record)
+
+use super::op::{int, Ops};
+use super::rowstate::append;
+use super::{pass_log, sys};
+use crate::ask::sys::{run, Opt};
+use crate::call::{need, say, Call};
+use crate::calls::append_locked;
+use crate::clock;
+use crate::hosts::lease_tool;
+use crate::json::{self, text, Value};
+use crate::stopped_line::held_short;
+use agent_core::files;
+use std::path::{Path, PathBuf};
+
+/// The lines `room.jsonl` keeps: 28 days of kick rounds and passes at up to 2000 a day.
+const ROOM_KEEP: usize = 60000; // mechanism: a bound on an append-only log, not an operator choice
+/// The lines `pass-steps.jsonl` keeps: about two days of passes at the 15-minute timer, some 60 KB.
+const STEPS_KEEP: usize = 200; // mechanism: a bound on a synced log, not an operator choice
+
+pub(super) const OPS: &Ops = &[
+    (
+        "pass-record",
+        &["--outcome", "--gate", "--started", "--floor", "--paced"],
+        1,
+        pass_record,
+    ),
+    ("room-log", &["--picks", "--kick"], 1, room_log),
+    (
+        "pass-steps",
+        &[
+            "--file",
+            "--host",
+            "--stopped",
+            "--settled",
+            "--started",
+            "--secs",
+            "--open",
+            "--steps",
+        ],
+        1,
+        pass_steps,
+    ),
+];
+
+/// A file of the runner's own state, beside `activity.log`.
+fn state_file(name: &str) -> PathBuf {
+    let dir = crate::proof::Env::from_env().state_dir;
+    dir.join("fleet-dispatch").join(name)
+}
+
+/// The exit of a write: a log line that did not land is said and never stops the pass.
+fn said(c: &Call, file: &Path, wrote: std::io::Result<()>) -> i32 {
+    let Err(e) = wrote else { return 0 };
+    say(sys::TOOL, &format!("{}: {}: {e}", c.op, file.display()));
+    1
+}
+
+/// A pass's gate in a few words, the form fleet-bench tallies: the reason without its notes
+/// (`held_short`), then its first clause with each number as N. The two named gates match on the
+/// whole reason, as `held_short` would cut their parentheses.
+pub fn gate(why: &str) -> String {
+    if why.contains("pace target is") {
+        return "at the pace target".into();
+    }
+    if why.contains("held (agent-hold") {
+        return "held by agent-hold".into();
+    }
+    // a reason that is all notes stays whole: an empty gate reads as a start
+    let short = Some(held_short(why)).filter(|s| !s.is_empty());
+    let short = short.unwrap_or_else(|| why.to_string());
+    let waits = short
+        .strip_prefix("queue item ")
+        .and_then(|r| r.split_once(' '));
+    let lead = match waits.and_then(|(_, r)| r.strip_prefix("waits: ")) {
+        Some(rest) => rest,
+        None => &short,
+    };
+    let lead = lead.split([';', ':']).next().unwrap_or("");
+    // `cluster for <projects>` is one gate, whatever projects it names
+    let lead = match lead.strip_prefix("cluster for ") {
+        Some(_) => "cluster",
+        None => lead,
+    };
+    let mut out = String::new();
+    for ch in lead.chars() {
+        match ch.is_ascii_digit() {
+            true if out.ends_with('\u{0}') => {}
+            true => out.push('\u{0}'),
+            false => out.push(ch),
+        }
+    }
+    out.replace('\u{0}', "N").chars().take(60).collect()
+}
+
+fn pass_record(c: &Call) -> Result<i32, String> {
+    let (outcome, named) = (need(c, "--outcome")?, need(c, "--gate")?);
+    let gate = match (outcome, named) {
+        ("WORKED", _) => String::new(),
+        (_, "") => gate(c.word(0, "a reason")?),
+        _ => named.to_string(),
+    };
+    let line = Value::obj(vec![
+        ("ts", text(&clock::local_is(clock::now()))),
+        ("outcome", text(outcome)),
+        ("gate", text(&gate)),
+        ("started", Value::Num(int(c, "--started")? as f64)),
+        ("floor", Value::Bool(need(c, "--floor")? == "1")),
+        ("paced", Value::Bool(need(c, "--paced")? == "1")),
+    ]);
+    let file = state_file("passes.jsonl");
+    let wrote = append_locked(&file, &line.to_json());
+    Ok(said(c, &file, wrote))
+}
+
+/// The room.jsonl line of a read, its room capped at `picks`, the items the read's own picks
+/// readied; None caps nothing (a read a fault or a yield stopped owes what fit).
+fn room_line(read: &str, picks: Option<f64>) -> Option<Value> {
+    let f: Vec<&str> = read.split_whitespace().collect();
+    let num = |i: usize| f.get(i)?.parse::<u32>().ok().map(f64::from);
+    let room = match *f.get(2)? {
+        "null" => Value::Null,
+        _ => Value::Num(num(2)?.min(picks.unwrap_or(f64::INFINITY))),
+    };
+    Some(Value::obj(vec![
+        ("ts", text(&clock::local_iso(f.first()?.parse().ok()?))),
+        ("runnable", Value::Num(num(1)?)),
+        ("room", room),
+        ("live", Value::Num(num(3)?)),
+        ("target", Value::Num(num(4)?)),
+        ("wake", num(5).map_or(Value::Null, Value::Num)),
+    ]))
+}
+
+fn room_log(c: &Call) -> Result<i32, String> {
+    let picks = match need(c, "--picks")? {
+        "null" => None,
+        _ => Some(int(c, "--picks")? as f64),
+    };
+    let read = c.word(0, "a room read")?;
+    let line = room_line(read, picks).ok_or_else(|| format!("{}: no room read {read}", c.op))?;
+    let file = state_file("room.jsonl");
+    let wrote = match need(c, "--kick")? {
+        // the trim runs on timed passes, off the kick path
+        "1" => append_locked(&file, &line.to_json()),
+        _ => append(&file, &line.to_json(), ROOM_KEEP),
+    };
+    Ok(said(c, &file, wrote))
+}
+
+fn pass_steps(c: &Call) -> Result<i32, String> {
+    let (stopped, host) = (need(c, "--stopped")? == "1", need(c, "--host")?);
+    let (steps, open, secs) = (need(c, "--steps")?, int(c, "--open")?, int(c, "--secs")?);
+    // a run is one pass a process, so an outcome settled says this pass wrote the newest line
+    let last = match stopped || need(c, "--settled")?.is_empty() {
+        true => Value::Null,
+        false => std::fs::read_to_string(state_file("passes.jsonl"))
+            .ok()
+            .and_then(|t| json::parse(t.lines().last()?))
+            .unwrap_or(Value::Null),
+    };
+    let held = c.words.first().and_then(|h| json::parse(h));
+    let line = Value::obj(vec![
+        ("ts", text(&clock::local_is(clock::now()))),
+        ("host", text(host)),
+        ("secs", Value::Num(secs as f64)),
+        ("stopped", Value::Bool(stopped)),
+        ("steps", text(steps)),
+        ("open", Value::Num(open as f64)),
+        ("outcome", last.at("outcome").clone()),
+        ("gate", last.at("gate").clone()),
+        ("started", Value::Num(int(c, "--started")? as f64)),
+        (
+            "held",
+            held.filter(|h| matches!(h, Value::Arr(_)))
+                .unwrap_or(Value::Null),
+        ),
+    ]);
+    let file = Path::new(need(c, "--file")?);
+    let old = std::fs::read_to_string(file).unwrap_or_default();
+    let log = newest(&old, &line.to_json(), STEPS_KEEP);
+    let rc = said(c, file, files::replace(file, &log));
+    // the second in a row only, once a streak: the third and later page nothing
+    if rc == 0 && stopped && pass_log::steps_cut(&log) == 2 {
+        cut_page(host, &log, &pass_log::slowest(steps, open), secs);
+    }
+    Ok(rc)
+}
+
+/// `log` and `line` after it, its newest `keep` lines.
+fn newest(log: &str, line: &str, keep: usize) -> String {
+    let mut all: Vec<&str> = log.lines().collect();
+    all.push(line);
+    all[all.len().saturating_sub(keep)..].join("\n") + "\n"
+}
+
+/// The second pass in a row stopped having started nothing pages the human high: two such passes are
+/// about an hour in which the queue did not move, and the hub's red line alone reached nobody
+/// (ctl-hel1, 2026-12-17: 205 items queued, 0 started for hours, ar-10187). It names the holder, its
+/// slowest step and the pin back to another lease home, the one move only the human makes.
+fn cut_page(host: &str, log: &str, slowest: &str, secs: i64) {
+    // the first pass of the streak
+    let since = log.lines().rev().nth(1).and_then(json::parse);
+    let since = since.and_then(|v| clock::iso_epoch(v.str_at("ts")));
+    let since = since.map_or(String::new(), |t| {
+        format!(" since {}", clock::local_clock(t))
+    });
+    let homes = sys::read(&[&lease_tool(), "homes"], None).out;
+    // the usual pin first, this holder left out
+    let home = homes.lines().find(|h| *h != host && !h.is_empty());
+    let pin = home.map_or(String::new(), |h| {
+        format!(" Move the lease: fleet-lease pin {h}")
+    });
+    let title = format!("Dispatch is stuck on {host}: 2 passes in a row stopped");
+    let body = format!(
+        "Nothing has started{since}: each pass hit its deadline. This one ran {secs}s, slowest step {slowest}.{pin}"
+    );
+    // unbounded here: the record is already written, and the unit's stop timeout ends a hung send
+    let page = [
+        "agent-notify",
+        "-p",
+        "high",
+        "-d",
+        "dispatch-passes-cut",
+        "-t",
+    ];
+    let paged = run(&[&page[..], &[&title, &body]].concat(), &Opt::default());
+    if paged.code != 0 {
+        say(sys::TOOL, &format!("could not page: {title}"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_gate_is_the_first_clause_without_its_notes_projects_or_numbers() {
+        let long = "cluster for home-config: hc-1 (infra: k3s nodes red, and this is cluster work), no item waits on run units or machine pace";
+        for (why, want) in [
+            (long, "cluster"),
+            (
+                "cluster for game, app: fix-game (x), every queue item waits",
+                "cluster",
+            ),
+            ("45 live, the pace target is 45", "at the pace target"),
+            ("held (agent-hold dispatch: a reboot)", "held by agent-hold"),
+            (
+                "queue item a-1 waits: load 91.2 over 64; more",
+                "load N.N over N",
+            ),
+            ("budget: out (until 09:00)", "budget"),
+            ("no account has room", "no account has room"),
+            ("", ""),
+        ] {
+            assert_eq!(gate(why), want, "{why}");
+        }
+        assert_eq!(gate(&"x".repeat(80)).len(), 60);
+        // NEGATIVE CONTROL: a reason that is all notes is never an empty gate, which reads as a start
+        assert_eq!(gate("(until late)"), "(until late)");
+    }
+
+    #[test]
+    fn a_room_read_owes_no_more_than_its_picks_readied() {
+        let line = |read: &str, picks| {
+            let v = room_line(read, picks).unwrap();
+            v.fields(&["runnable", "room", "live", "target", "wake"])
+                .to_json()
+        };
+        let want = |room: &str, wake: &str| {
+            format!(r#"{{"runnable":4,"room":{room},"live":7,"target":9,"wake":{wake}}}"#)
+        };
+        assert_eq!(line("1000 4 3 7 9", Some(1.0)), want("1", "null"));
+        assert_eq!(line("1000 4 3 7 9 990", Some(5.0)), want("3", "990"));
+        assert_eq!(line("1000 4 3 7 9 990", Some(0.0)), want("0", "990"));
+        // NEGATIVE CONTROL: a read a fault stopped owes what fit, and one its launches emptied stays null
+        assert_eq!(line("1000 4 3 7 9", None), want("3", "null"));
+        assert_eq!(line("1000 4 null 7 9", Some(0.0)), want("null", "null"));
+        assert!(room_line("1000 4 x 7 9", None).is_none() && room_line("1000 4 3", None).is_none());
+    }
+
+    #[test]
+    fn the_steps_log_keeps_its_newest_lines_the_new_one_last() {
+        assert_eq!(newest("a\nb\nc\n", "d", 3), "b\nc\nd\n");
+        assert_eq!(newest("", "d", 3), "d\n");
+    }
+}

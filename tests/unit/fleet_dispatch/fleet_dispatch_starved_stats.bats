@@ -258,12 +258,8 @@ bats_require_minimum_version 1.5.0
 }
 
 # ar-7280: a project-scoped hold names its projects in the lead and no longer ends "every queue item waits".
-@test "held_short and pass_gate: a lead naming projects keeps them in the Stopped line, the gate tally drops them" {
-  local why='cluster for home-config: hc-1 (infra: k3s nodes red, and this is cluster work), no item waits on run units or machine pace'
-  assert_equal "$(held_short "$why")" 'cluster for home-config: hc-1'
-  assert_equal "$(held_short 'cluster for game: fix-game (infra: k3s nodes red), 3 other items wait on run units or machine pace')" 'cluster for game: fix-game'
-  assert_equal "$(held_short 'cluster for game: fix-game (x), 1 other item waits on run units or machine pace')" 'cluster for game: fix-game'
-  assert_equal "$(pass_gate "$why")" 'cluster'
+# The Stopped line and the pass record drop them from it: fleet src/stopped_line.rs and src/dispatch/pass_lines.rs, their own tests.
+@test "held-why: a lead names three projects and a count, and units alone end every queue item waits" {
   # More than three projects are cut to three and a count.
   local c; c=$(printf 'cluster\tinfra red\ta\ncluster\tinfra red\tb\ncluster\tinfra red\tc\ncluster\tinfra red\td\ncluster\tinfra red\te\n')
   run dispatch_store held-why --full 0 --chit 5 --mhit 0 --head 'x, ' --waits 'every queue item waits' <<<"$c"
@@ -271,7 +267,6 @@ bats_require_minimum_version 1.5.0
   # Units alone: the lead is run units and "every queue item waits" stands.
   run dispatch_store held-why --full 1 --chit 0 --mhit 0 --head 'x, ' --waits 'every queue item waits' <<<"$(printf 'units\trun units\tx\n')"
   assert_output 'run units: x, every queue item waits'
-  assert_equal "$(pass_gate 'cluster for game, app: fix-game (x), every queue item waits')" 'cluster'
 }
 
 @test "stopped: a hold names its items without their causes, a long reason is cut at a clause, --json carries the line and the whole reason" {

@@ -32,7 +32,7 @@ use std::process::{Command, Stdio};
 /// The tags whose gate is an event, not a predecessor: such an item's ready time is not its handoff.
 const EVENT_GATES: [&str; 5] = ["ask:", "pr:", "nightly:", "rbw:", "hold:"];
 
-/// The passes.jsonl gate of a pass the weekly pace held: claude-acct's verdict, cut by pass_gate
+/// The passes.jsonl gate of a pass the weekly pace held: claude-acct's verdict, cut by dispatch/pass_lines.rs
 /// (fleet-dispatch lib/pass.sh) to its first clause.
 const PACE_GATE: &str = "no account has room";
 
@@ -338,7 +338,7 @@ fn pace_record() -> Vec<(i64, i64)> {
 }
 
 /// The spans `[from, to)` the weekly pace held dispatch: each pass whose gate is PACE_GATE or whose
-/// start is marked `paced` (pass_record), to the next pass (any outcome) or `now`, at most
+/// start is marked `paced` (dispatch/pass_lines.rs), to the next pass (any outcome) or `now`, at most
 /// PACE_SPAN_MAX_S. A line with no readable `ts` is skipped.
 fn pace_spans(passes: &str, now: i64) -> Vec<(i64, i64)> {
     let mut at: Vec<(i64, bool)> = passes

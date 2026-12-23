@@ -306,7 +306,7 @@ fn kpi_line(r: &Report, routed: bool, now: i64) -> String {
 }
 
 /// Past twice `keep` lines the log keeps its newest `keep`.
-fn append(file: &Path, line: &str, keep: usize) -> std::io::Result<()> {
+pub(super) fn append(file: &Path, line: &str, keep: usize) -> std::io::Result<()> {
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
     }

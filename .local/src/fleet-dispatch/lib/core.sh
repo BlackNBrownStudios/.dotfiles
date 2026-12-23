@@ -577,8 +577,6 @@ item_pinned() {
 # Work waits only on work that changes the same files (lock_holders, the rule and its why: fleet/src/dispatch/locks.rs), and each
 # item left out for it is named with its gate once a pass (runnable_held, held_mark; ar-9880).
 # A job item is no session: it takes no run unit and no pace, so start_jobs starts it and no pick or count sees it.
-# RUNNABLE_JQ is that rule once for the jq that reads a queued item (room_record).
-RUNNABLE_JQ='def runnable: .hold == null and (.mode // "") != "job";'
 runnable() { runnable_read kept "$@"; }
 # runnable_held -> the queued items runnable leaves out, one JSON object a line, each with held: {gate, by}: gate live
 # (by: its live session) or files (by: the item that holds a lock it names, and lock: that key). held_mark names each.

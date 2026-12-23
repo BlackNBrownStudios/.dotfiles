@@ -838,7 +838,7 @@ start_item_prep() {
   harness=$ROUTE_HARNESS r_host[i]=$ROUTE_HOST
   prep_floor "$it"
   # paced: Claude had no room for a start with no floor (no account had room, or this one went past its pace), so a
-  # Claude item waited on the weekly pace beside it (pass_record, agent-queue stats; ar-9852).
+  # Claude item waited on the weekly pace beside it (passes.jsonl, agent-queue stats; ar-9852).
   r_harness[i]=$harness r_floor[i]=$floor r_verdict[i]=$verdict r_acct[i]=$ACCT_DIR r_model[i]=${ROUTE_MODEL:-} r_paced[i]=$(( ACCT_RC == 1 || ACCT_PAST_PACE == 1 ))
 }
 
