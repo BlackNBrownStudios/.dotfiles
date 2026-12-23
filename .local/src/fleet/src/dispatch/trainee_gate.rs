@@ -6,13 +6,13 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table). Each reads the settings
 //! trainee.sh exports (trainee_store) and answers 0 for a row a run takes, else 1 with the reason:
 //! trainee-why [--harness H]            why no trainee takes the item on stdin, with H none on that harness, or no ladder slot open on it
-//! trainee-brief                        a trainee run's brief for the item on stdin, naming the trees it stays out of
 //!
 //! `fleet-dispatch trainee-files <repo>`: of the files on stdin, those a sandbox run may change. A
 //! verb, not a store op: another tool asks it (lint-scout).
 
 use super::ladder::{harness_map, project_why};
-use super::op::{answer, item, text_out, Ops};
+use super::op::{answer, item, Ops};
+use super::routing::is_canary;
 use super::source_gate::Sources;
 use super::sys::{self, TOOL};
 use super::walkload::{row_kinds, Kinds};
@@ -31,6 +31,17 @@ fn first_text(it: &Value, keys: &[&str]) -> String {
         .find(|v| v.truthy())
         .map(super::shell_text)
         .unwrap_or_default()
+}
+
+/// The item's own `type:` (promote copies it from the board row), else what `parse` reads its title,
+/// or its task when it has none, as.
+pub(super) fn kind_or(it: &Value, parse: impl FnOnce(&str) -> String) -> String {
+    let own = first_text(it, &["type"]);
+    if own.is_empty() {
+        parse(&first_text(it, &["title", "task"]))
+    } else {
+        own
+    }
 }
 
 /// Whether `repo` is one of the space-separated `list`. It is matched whole between spaces, never by
@@ -324,14 +335,9 @@ impl Gate {
         self.cache().kinds.get(text).cloned().unwrap_or_default()
     }
 
-    /// The item's row type: its `type:` (promote copies it from the board row), else its title's.
+    /// The item's row type (kind_or).
     pub(super) fn item_kind(&self, it: &Value) -> String {
-        let own = first_text(it, &["type"]);
-        if own.is_empty() {
-            self.row_kind(&first_text(it, &["title", "task"]))
-        } else {
-            own
-        }
+        kind_or(it, |text| self.row_kind(text))
     }
 
     /// Whether a ladder run takes a tier-3 row: share is above 0, the row is a cleanup row (a fix,
@@ -378,7 +384,7 @@ impl Gate {
     ) -> Option<String> {
         let tags = format!(" {} ", first_text(it, &["tags"]));
         let reviewed = [" trainee-review ", " verify ", " validate "];
-        if it.at("from").as_str() == Some("canary") || reviewed.iter().any(|t| tags.contains(t)) {
+        if is_canary(it) || reviewed.iter().any(|t| tags.contains(t)) {
             return Some("it is a canary, verify, validate or review item".into());
         }
         let prev = first_text(it, &["trainee", "direct"]);
@@ -412,7 +418,7 @@ impl Gate {
             ));
         }
         let kind = self.item_kind(it);
-        let opens = match self.kinds.exit_of(&kind) {
+        let opens = match self.kinds.get(&kind).map(|k| k.exit.as_str()) {
             _ if kind.is_empty() => true,
             None => true,
             Some(exit) => matches!(exit, "" | "pr" | "report"),
@@ -588,7 +594,7 @@ impl Gate {
     }
 
     /// The trees a trainee's edits to this item stay out of, comma-joined.
-    fn trees(&self, it: &Value) -> String {
+    pub(super) fn trees(&self, it: &Value) -> String {
         let repo = self.repo_path(&first_text(it, &["project"]));
         if repo.is_empty() {
             return String::new();
@@ -597,20 +603,13 @@ impl Gate {
     }
 }
 
-pub(crate) const OPS: &Ops = &[
-    ("trainee-why", &["--harness"], 0, |c| {
-        let (it, gate) = (item(c)?, Gate::load()?);
-        Ok(answer(match c.flag("--harness") {
-            Some(h) => Sources::load().trainee_why(&gate, &it, h),
-            None => gate.why(&it, None),
-        }))
-    }),
-    ("trainee-brief", &[], 0, |c| {
-        let it = item(c)?;
-        let trees = Gate::load()?.trees(&it);
-        Ok(text_out(&super::trainee::brief(&it, &trees)))
-    }),
-];
+pub(crate) const OPS: &Ops = &[("trainee-why", &["--harness"], 0, |c| {
+    let (it, gate) = (item(c)?, Gate::load()?);
+    Ok(answer(match c.flag("--harness") {
+        Some(h) => Sources::load().trainee_why(&gate, &it, h),
+        None => gate.why(&it, None),
+    }))
+})];
 
 pub fn files_verb(args: &[String]) -> i32 {
     let Some(repo) = args.first().filter(|r| !r.is_empty()) else {

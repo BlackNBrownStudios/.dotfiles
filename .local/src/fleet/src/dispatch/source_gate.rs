@@ -84,7 +84,7 @@ impl Sources {
     }
 
     pub(super) fn is(&self, h: &str, key: &str) -> bool {
-        matches!(self.entry(h).at(key), Value::Bool(true))
+        ladder::harness_flag(&self.map, h, key)
     }
 
     /// Why the source takes no start: a run on it ended on a provider refusal and its window has not

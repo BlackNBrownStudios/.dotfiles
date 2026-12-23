@@ -272,6 +272,11 @@ pub fn launcher_of(map: &Value, h: &str) -> String {
     }
 }
 
+/// harnesses.json's flag `key` of a harness: true, and nothing else, is on.
+pub(super) fn harness_flag(map: &Value, h: &str, key: &str) -> bool {
+    matches!(map.at("harnesses").at(h).at(key), Value::Bool(true))
+}
+
 /// item_rollout: on a Codex launcher, the newest thread id the item's `sessions:` names (its last
 /// word first) with a rollout file `rollout-*-<id>.jsonl` under `dir`, and that file as `find -type f
 /// -print -quit` meets it first; None for another launcher, sessions that are no text, or no

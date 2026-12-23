@@ -422,6 +422,20 @@ load 'common'
   [ -n "$(qitem running fix-game)" ] || fail "fix-game is not running"
 }
 
+@test "a start whose brief cannot be built opens no session and leaves its item queued" {
+  two_items
+  # NEGATIVE CONTROL: with the brief's exit dropped, this opened a session with no task and marked the item running.
+  echo '[]' > "$SANDBOX/kinds.json"
+  DISPATCH_KINDS="$SANDBOX/kinds.json" run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
+  assert_failure 1
+  assert_output --partial 'could not build the brief of fix-app; it stays queued'
+  assert_not_called 'new-session'
+  [ -n "$(qitem queued fix-app)" ] || fail "fix-app stays queued"
+  # With its registry back, the same item starts.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
+  assert_success
+  [ -n "$(qitem running fix-app)" ] || fail "fix-app is not running"
+}
 
 # --- start: the one launch path for every agent-started session --------------------------
 # 2026-10-28: only `run` tagged @dispatch and kept a record, so restored and hand-launched

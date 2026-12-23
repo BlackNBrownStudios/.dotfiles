@@ -522,7 +522,7 @@ def family_items: ($key | alert_of) as $k | [.[] | select(((" " + (.tags // "") 
 # that closed ok in the last TRIAGE_FIX_DAYS and finished before <trip>, oldest first, one `<slug> TAB <pr or ->
 # TAB <finished>` line each, a merged fix by its PR and one that closed with no merge (the red cleared on its own, or a fix
 # with no PR such as an ansible apply) by `-`. A PR several items record (one landing closing them all) is one fix, at its oldest. `triage --backs`
-# prints them for a cause item's brief (fleet-dispatch cause_line), and triage_promote reads TRIAGE_CAUSE_BACKS
+# prints them for a cause item's brief (brief.rs cause_line), and triage_promote reads TRIAGE_CAUSE_BACKS
 # of them as a loop. Counted over the window, not the trip, since each trip starts its tries again (watch_trip):
 # a watch whose fixes kept merging and not holding got a fresh item every trip (fleet-liveness 12 and
 # dotfiles-gate-budget 11 came-back fixes, 2026-11-27, ar-6018; one watch 9 and ConvergenceDrift 23
@@ -586,7 +586,7 @@ triage_kind() { if key_watch "$1" >/dev/null; then echo ' watch'; elif [[ "$1" =
 # (triage_ask_stands) queues nothing: that ask owns the trip.
 # A tripped watch or firing alert whose red came back after TRIAGE_CAUSE_BACKS or more closes of its family in
 # the window (cause_backs) is a loop, and a loop gets one owner, never an item a trip: one item tagged `cause`,
-# pinned to TRIAGE_ESCALATE_MODEL, its retry: naming those items, its brief (fleet-dispatch cause_line) every
+# pinned to TRIAGE_ESCALATE_MODEL, its retry: naming those items, its brief (brief.rs cause_line) every
 # close with its PR. While it is open it stands for the whole family (an alert's other hosts firing with it). Once it closed
 # and the red is back, the cause is spent at once and asks the human one question (triage_spent_ask's loop ask):
 # a red that returns after every fix and a root-cause pass has a bound, window or cause no fix reaches. The

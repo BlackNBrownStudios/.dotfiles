@@ -6,7 +6,7 @@ load 'fleet_dispatch_run_harness'
 load 'fleet_dispatch_run_harness_part2'
 
 
-# A validate item's worktree is cut here from the open PR it reviews (stack_base), and a --host start
+# A validate item's worktree is cut here from the open PR it reviews (store stack-base), and a --host start
 # refuses it with rc 2, which would fail the pass, so it stays here.
 @test "a validate item stacked on the PR it reviews stays here; the same item unstacked goes to a worker" {
   run host_agent '{"slug": "validate-p2", "plan": "p.md", "weight": "heavy", "stacked_on": "p1=o/r#7"}'

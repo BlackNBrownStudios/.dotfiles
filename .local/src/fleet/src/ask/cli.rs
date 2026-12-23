@@ -169,8 +169,7 @@ fn show_in(root: &Path, args: &[String]) -> Result<String, (i32, String)> {
 /// The human's answer on one line, empty for an ask they have not answered.
 fn decision_in(root: &Path, args: &[String]) -> Result<String, (i32, String)> {
     let (_, ask) = ask_named(root, args, "decision")?;
-    let human = matches!(ask.get("answered_by"), "" | "human");
-    Ok(if ask.get("status") == "answered" && human {
+    Ok(if by_human(&ask) {
         format!("{}\n", ask.decision_line(ask.get("answer")))
     } else {
         String::new()
@@ -181,6 +180,16 @@ fn decision_in(root: &Path, args: &[String]) -> Result<String, (i32, String)> {
 /// or one that cannot be read.
 pub(crate) fn human_decision(root: &Path, id: &str) -> String {
     decision_in(root, &[id.to_string()]).unwrap_or_default()
+}
+
+/// The human's own words on ask `id`, None for one they have not answered or one that cannot be read.
+pub(crate) fn human_answer(root: &Path, id: &str) -> Option<String> {
+    let (_, ask) = ask_named(root, &[id.to_string()], "decision").ok()?;
+    by_human(&ask).then(|| ask.get("answer").to_string())
+}
+
+fn by_human(ask: &Ask) -> bool {
+    ask.get("status") == "answered" && matches!(ask.get("answered_by"), "" | "human")
 }
 
 /// Each option the answer names, one a line; nothing for an ask with no options or no answer.
