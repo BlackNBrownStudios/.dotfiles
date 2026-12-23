@@ -48,6 +48,14 @@ impl Feeds for Reads<'_> {
     }
 }
 
+/// The backlog over the run's cache.
+fn unfiled(cache: &Cache) -> Option<Vec<Unfiled>> {
+    planlinks::backlog(&Reads {
+        cache,
+        board: io::words(&conf::get("BENCH_BOARD_CMD")),
+    })
+}
+
 /// The loose rows of every plan approved since the cutover, a plan with a session too.
 fn loose(cache: &Cache) -> Option<Vec<Value>> {
     let (ledger, cutover) = planlinks::window()?;
