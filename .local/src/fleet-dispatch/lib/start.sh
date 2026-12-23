@@ -994,13 +994,13 @@ job_runner() { local w; read -ra w <<<"$1"; printf '%s' "${w[0]:-}"; }
 
 # job_ledger <runner> <since epoch> -> the outcome word of the first run of <runner> that started at or after <since> and
 # has finished (NONE when it declared none), from the ledger agentctl writes; nothing while no such run has.
-# job_ledger <runner> <since epoch> invocation -> that run's systemd invocation id instead.
+# job_ledger <runner> <since epoch> <jq filter> -> what the filter reads from that run's line instead.
 job_ledger() {
   local d
   d=$( . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null && proof_state_dir) || return 0
   # bounded: one since-epoch, an empty one makes jq fail (no finished run) instead of matching every run
-  jq -rn --arg n "$1" --argjson s "$2" --arg f "${3:-outcome}" \
-    'first(inputs | select(.name == $n and (.started // 0) >= $s) | (.[$f] // "") | if . == "" and $f == "outcome" then "NONE" else . end)' \
+  jq -rn --arg n "$1" --argjson s "$2" \
+    "first(inputs | select(.name == \$n and (.started // 0) >= \$s)) | ${3:-(.outcome // \"\") | if . == \"\" then \"NONE\" else . end}" \
     "$d/runs.jsonl" 2>/dev/null || :   # no ledger yet (jq exits 2) is no finished run
 }
 
@@ -1009,10 +1009,7 @@ job_ledger() {
 job_run_output() {
   local d r so eo se ee
   d=$( . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null && proof_state_dir) || return 0
-  # bounded: one since-epoch, as in job_ledger
-  r=$(jq -rn --arg n "$1" --argjson s "$2" \
-    'first(inputs | select(.name == $n and (.started // 0) >= $s) | [.out[0], .out[1], .err[0], .err[1]] | map(. // 0 | tostring) | join(" "))' \
-    "$d/runs.jsonl" 2>/dev/null) || return 0
+  r=$(job_ledger "$1" "$2" '[.out[0], .out[1], .err[0], .err[1]] | map(. // 0 | tostring) | join(" ")')
   read -r so eo se ee <<<"$r"
   { [ "${eo:-0}" -le "${so:-0}" ] || dd if="$d/$1.stdout.log" iflag=skip_bytes,count_bytes skip="$so" count="$((eo - so))" status=none 2>/dev/null
     [ "${ee:-0}" -le "${se:-0}" ] || dd if="$d/$1.stderr.log" iflag=skip_bytes,count_bytes skip="$se" count="$((ee - se))" status=none 2>/dev/null; } | tail -n "${3:-40}"
@@ -1025,16 +1022,15 @@ job_run_output() {
 # a failed one needs a model to read why (deploy-step, ar-10195). Once the item is filed, the run's invocation id goes in
 # the runner's fail_filed, so agentctl liveness leaves that run's FAILED to the item (_fail_filed, ar-2940).
 job_fail_session() {
-  local conf project prio slug tags task inv d
+  local conf project prio slug tags task
   conf="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/$2.conf"
   grep -qsxE "JOB_FAIL=[\"']?session[\"']?" "$conf" || return 0
   { IFS=$'\x1f' read -r project prio slug tags; task=$(cat); } < <(dispatch_store job-fail-item --runner "$2" --ended "$4" --output "$(job_run_output "$2" "$3")" <<<"$1")
   if AGENT_QUEUE_START=0 agent-queue add --project "$project" --priority "$prio" \
     --from "item:$slug" --slug "${slug:0:36}-fix" ${tags:+--tags "$tags"} -- "$task" >/dev/null 2>&1; then
     logline "reaped job $slug: failed, filed ${slug:0:36}-fix for a session with its output"
-    inv=$(job_ledger "$2" "$3" invocation); d=$( . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null && proof_state_dir) || return 0
-    [ -z "$inv" ] || { mkdir -p "$d/$2" && printf '%s\n' "$inv" > "$d/$2/fail_filed"; } ||
-      logline "reaped job $slug: could not record $d/$2/fail_filed, so fleet-liveness still pages the run"
+    job_ledger "$2" "$3" '.invocation // ""' > "$( . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null && proof_state_dir)/$2/fail_filed" ||
+      logline "reaped job $slug: no fail_filed recorded for $2's run, so fleet-liveness still pages a FAILED"
   else
     logline "reaped job $slug: failed, and filing its session item ${slug:0:36}-fix was refused; file it by hand"
   fi
