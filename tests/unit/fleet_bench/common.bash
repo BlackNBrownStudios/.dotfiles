@@ -139,7 +139,8 @@ echo "$*" >> "$L"
 if [ "$1" = ptask ] && [ "$3" != --owner ]; then   # a human sheet: home-config's in $B.home, another's in $B.<project>
   H="$B.home"; [ "$2" = home-config ] || H="$B.$2"
   # an add with --cause writes its marker as the agent lane's does; drop, done and edit name a row by id or title prefix
-  case "$3" in list) cat "$H" 2>/dev/null ;;
+  # a row in ## Waiting or aimed at a later release ($H.later) lists only with --all, as notes does
+  case "$3" in list) cat "$H" 2>/dev/null; [ "$4" != --all ] || cat "$H.later" 2>/dev/null || : ;;
     add) k=$(tr '[:upper:]' '[:lower:]' <<<"$4") m= o=; a=("$@")
        for i in "${!a[@]}"; do case ${a[i]} in --cause) m+=" cause:${a[i+1]}" ;; --origin) o=" origin:${a[i+1]}" ;; esac; done
        [ -z "$m" ] || m=" <!-- id:ar-8$(( $(cat "$H" 2>/dev/null | wc -l) + 1 ))$m$o -->"
@@ -156,7 +157,7 @@ if [ "$1 $2" = "board --json" ]; then cat "$B.feed" 2>/dev/null || echo '{"rows"
 [ "$1 $2 $3 $4" = "ptask agent-runtime --owner agent" ] || exit 9
 set -- "$1" "$2" "$3" "${@:5}"   # the owner as one word, so the verb stays $4
 case "$4" in
-  # rows aimed at a later release ($B.later, with the fifth version column) list only with --all, as notes does
+  # rows in ## Waiting or aimed at a later release ($B.later, with the fifth version column) list only with --all, as notes does
   list) cat "$B"; [ "$5" != --all ] || cat "$B.later" 2>/dev/null || : ;;
   # the row `ptask propose` gives a typed text: its words as given (the cut to the board's 80 is notes-cli's, tested there)
   propose) [ "$5" = -- ] || exit 8; printf '%s\n' "$6" ;;
