@@ -112,7 +112,7 @@ stage_scope() {
 }
 
 # off_project <project> -> why the project dispatches nothing whatever its stage, nothing when it may:
-# it is on DISPATCH_OFF_PROJECTS. candidates, t3_rows and take_epic read it, as covered reads the same list (covered.rs).
+# it is on DISPATCH_OFF_PROJECTS. The board walk and take_epic read it, as covered reads the same list (covered.rs).
 off_project() {
   if dispatch_off_project "$DISPATCH_OFF_PROJECTS" "$1"; then
     echo "no worker covers $1: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human"
@@ -670,7 +670,7 @@ main() {
   case "${1:-}" in
     run)
       PASS_TIMES='' PASS_MARK=$SECONDS
-      shift; local room_line='' room_picks=0 room_reads=''; cmd_run "$@"; start_failed_end $?; local rc=$?; room_flush "$rc"   # the pass's last room read (room_record), once its picks are known; a failed pass held none
+      shift; local room_line='' room_picks=0 room_reads='' JUDGE_NOWAIT=1; cmd_run "$@"; start_failed_end $?; local rc=$?; room_flush "$rc"   # the pass's last room read (room_record), once its picks are known; a failed pass held none
       local ran=$PASS_TIMES   # empty when the pass lost the lock (a NOOP) or left before the gates
       pass_mark "rest (${STARTED:-0} started)"
       # After the pass, under its lock: a canary its source holds goes back to its lane (held_return). What stays queued behind another red says so (outside_mark), and what runnable holds is named on the chain log (held_mark).
@@ -684,7 +684,7 @@ main() {
       if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then beside_reopen && past=1; fi
       # The judge after the pass, so no start waits on a model call: inside the fill alone it ran only on
       # passes that reached the board, and on 2026-11-23 a flapping k3s red and the load gate left 1,855
-      # rows unjudged. A pass whose fill judged already does not judge again (judge_once). Whatever held its starts, every row the board offers is promoted first (promote_ready).
+      # rows unjudged. A pass whose fill judged every row does not judge again, and a backlog past its first batch is judged here (judge_once). Whatever held its starts, every row the board offers is promoted first (promote_ready).
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || { load_pool_idle; promote_ready; judge_once; } || true
       pass_mark judge
       # After the pass, so it counts what the pass left: stats (stats.rs) reads this, never the gates itself.

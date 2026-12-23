@@ -1332,6 +1332,9 @@ reap_done_rows() {
 # reap, and route's settle after it (route_settle), reads the queue, panel and hosts as of now.
 reap_reset() { unset REAP_PANEL REAP_LOST FRESH_QUEUE REAP_WATCH_BUSY; REAP_HOST=(); }
 
+# reap_held_rows -- return each queued item held on what its board row can carry to that row (heldrows.rs).
+reap_held_rows() { dispatch_store reap-held-rows; }
+
 # reap_steps -- the reap's steps before its sessions, each timed (pass_mark).
 reap_steps() {
   reap_done_rows; pass_mark "reap rows"
