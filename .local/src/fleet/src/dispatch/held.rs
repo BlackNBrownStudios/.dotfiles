@@ -7,10 +7,12 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! pass-held --file PASS_HELD             the runnable items' JSON lines -> `[{kind, cause, n}]`, what the pass held each for (headroom.sh)
+//! claude-only-items --cache LANE_CACHE --ttl S --short-pass 0|1  items' JSON lines -> those claude alone may run (queue.sh claude_only_of)
 //! could-start --slots N --runnable N     pass-held's answer -> the count pick_item would start (headroom.sh)
 
-use super::op::{int, Ops};
+use super::op::{int, lines, Ops};
 use fleet_base::call::{emit, need, Call};
+use fleet_base::clock;
 use fleet_base::json::{self, Value};
 
 /// `pass-held`: the last record of each runnable item in PASS_HELD (`<slug>\t<gate id>[\t<cause>]`
@@ -45,6 +47,40 @@ pub fn pass_held(rec: &str, items: &[Value]) -> Value {
             })
             .collect(),
     )
+}
+
+/// `claude-only-items`: the items claude alone may run, by the verdicts LANE_CACHE (`cache`, lines of
+/// `<day>\t<slug>\t<verdict>`) holds for `day`. A verdict marks one with `claude_only`, and a
+/// fallback's counts for `ttl` seconds, as lane_cached reads one. An item pinned to another harness
+/// is not one, nor a short item unless the class floor is open (`short_pass`), as its own start may
+/// lift an account refused for its pace alone.
+pub fn claude_only_items<'a>(
+    items: &'a [Value],
+    cache: &str,
+    (day, now, ttl): (&str, f64, f64),
+    short_pass: bool,
+) -> Vec<&'a Value> {
+    let only: Vec<&str> = cache
+        .lines()
+        .filter_map(|l| {
+            let (slug, verdict) = l.strip_prefix(day)?.strip_prefix('\t')?.split_once('\t')?;
+            let v = json::parse(verdict)?;
+            let fresh = v.at("by").as_str() != Some("fallback")
+                || now - v.at("cached_at").as_f64().unwrap_or(0.0) < ttl;
+            (*v.at("claude_only") == Value::Bool(true) && fresh).then_some(slug)
+        })
+        .collect();
+    items
+        .iter()
+        .filter(|i| {
+            let agent = i.at("agent").as_str().unwrap_or("claude");
+            let unpinned = matches!(agent, "claude" | "claude-cloud")
+                || i.at("routed").as_str().unwrap_or("") == agent;
+            let short = *i.at("short") == Value::Bool(true);
+            let marked = i.at("slug").as_str().is_some_and(|s| only.contains(&s));
+            unpinned && marked && (!short || short_pass)
+        })
+        .collect()
 }
 
 /// `could-start`: the room (`slots`) over the runnable items the last pass did not hold (`held`,
@@ -205,6 +241,12 @@ pub fn waits(text: &str, causes: &str) -> String {
 
 pub(crate) const OPS: &Ops = &[
     ("pass-held", &["--file"], 0, pass_held_op),
+    (
+        "claude-only-items",
+        &["--cache", "--ttl", "--short-pass"],
+        0,
+        claude_only_items_op,
+    ),
     ("could-start", &["--slots", "--runnable"], 0, could_start_op),
 ];
 
@@ -214,6 +256,18 @@ fn pass_held_op(c: &Call) -> Result<i32, String> {
     let items = json::values(&c.stdin_text()?);
     emit(pass_held(&String::from_utf8_lossy(&rec), &items).to_json());
     Ok(0)
+}
+
+fn claude_only_items_op(c: &Call) -> Result<i32, String> {
+    // no cache yet is an empty one, as the bash's `awk 2>/dev/null` read it
+    let cache = std::fs::read(need(c, "--cache")?).unwrap_or_default();
+    let items = json::values(&c.stdin_text()?);
+    let now = clock::now_f64();
+    let day = clock::local_day(now as i64);
+    let short_pass = need(c, "--short-pass")? == "1";
+    let at = (day.as_str(), now, int(c, "--ttl")? as f64);
+    let only = claude_only_items(&items, &String::from_utf8_lossy(&cache), at, short_pass);
+    lines(only.into_iter().map(Value::to_json).collect())
 }
 
 fn could_start_op(c: &Call) -> Result<i32, String> {
@@ -248,6 +302,34 @@ mod tests {
             "[]"
         );
         assert_eq!(pass_held("", &[]).to_json(), "[]");
+    }
+
+    #[test]
+    fn claude_only_items_are_the_unpinned_ones_a_live_verdict_of_the_day_marks() {
+        let cache = "2026-12-21\ta\t{\"claude_only\":true}\n2026-12-21\tb\t{\"claude_only\":true,\"by\":\"fallback\",\"cached_at\":100}\n2026-12-21\tc\t{}\n2026-12-20\td\t{\"claude_only\":true}\n2026-12-21\te\tnot json\n";
+        let pick = |items: &str, now: f64, short_pass: bool| {
+            let items = json::values(items);
+            claude_only_items(&items, cache, ("2026-12-21", now, 900.0), short_pass)
+                .into_iter()
+                .map(|i| i.at("slug").text())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let all =
+            r#"{"slug":"a"} {"slug":"b"} {"slug":"c"} {"slug":"d"} {"slug":"e"} {"slug":"f"}"#;
+        assert_eq!(pick(all, 500.0, false), "a b");
+        // a fallback's verdict lapses at its TTL
+        assert_eq!(pick(all, 1000.0, false), "a");
+        let a = |rest: &str| format!(r#"{{"slug":"a",{rest}}}"#);
+        assert_eq!(pick(&a(r#""agent":"claude-cloud""#), 0.0, false), "a");
+        assert_eq!(pick(&a(r#""agent":"codex""#), 0.0, false), "");
+        // a harness the item was routed to is a pick, not a pin
+        assert_eq!(
+            pick(&a(r#""agent":"codex","routed":"codex""#), 0.0, false),
+            "a"
+        );
+        assert_eq!(pick(&a(r#""short":true"#), 0.0, false), "");
+        assert_eq!(pick(&a(r#""short":true"#), 0.0, true), "a");
     }
 
     #[test]
