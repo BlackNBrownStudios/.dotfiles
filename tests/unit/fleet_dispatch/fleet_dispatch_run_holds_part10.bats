@@ -95,22 +95,21 @@ load 'fleet_dispatch_run_holds'
   assert_equal "$(last_pass | jq -r '[.gate, .started, .floor] | @tsv')" "$(printf 'at the pace target\t0\tfalse')"
 }
 
-# ar-8065: each real room read leaves room.jsonl beside passes.jsonl as one line, {ts, live, target}, which fleet-bench
-# ready_unstarted_h reads.
-@test "room record: a pass writes live and the target, the next pass replaces the line, and a dry run writes none (ar-8065)" {
-  local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl" was
+# ar-8065: each real room read leaves one room.jsonl line beside passes.jsonl, {ts, runnable, room, live, target, wake},
+# which fleet-bench close_to_start_p90_s joins to the queue's closes and starts.
+@test "room record: a pass writes the runnable items it saw, its room, live and the target; a held item is not runnable and a dry run writes none (ar-8065)" {
+  local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
   six_of_six_units
   export ACCT_FLEET_CAP=10
   fleet_state 10
   agent-queue add --project game --slug later-one --priority high "later one" >/dev/null
+  agent-queue add --project game --slug held-one --tags "at:2099-01-01T00:00" "held one" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   [ -s "$f" ] || fail "no room record"
-  assert_equal "$(jq -c '[keys_unsorted, .live >= .target, (.ts | test("^20[0-9]{2}-"))]' "$f")" '[["ts","live","target"],true,true]'
-  # NEGATIVE CONTROL: a dry run reads the room but leaves the record as it was
-  echo '{"mark":1}' > "$f"
+  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room, .live >= .target, .wake, (.ts | test("^20[0-9]{2}-"))]')" '[1,0,true,null,true]'
+  local n; n=$(wc -l < "$f")
+  # NEGATIVE CONTROL: a dry run reads the room but writes no record
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-  assert_equal "$(cat "$f")" '{"mark":1}'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_equal "$(jq -c 'keys_unsorted' "$f")" '["ts","live","target"]'
+  assert_equal "$(wc -l < "$f")" "$n"
 }

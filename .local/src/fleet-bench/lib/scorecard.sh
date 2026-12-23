@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-bench lib/scorecard.sh: The daily scorecard and its own sections: the scorecard, headline, sessions, stats and bottleneck subcommands, with time, depth, session-time, ledger and wakes sections.
+# fleet-bench lib/scorecard.sh: The daily scorecard and its own sections: the scorecard, headline, sessions and stats subcommands, with time, depth, session-time, ledger and wakes sections.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # in_window <file> <epoch field> <now> [since] -> the file's rows whose field falls since
@@ -18,30 +18,6 @@ cmd_headline() {
   has_progress || { echo "bench: no samples yet"; return 0; }
   bench_store headline --win "$BENCH_WINDOW_H" --stats <(window_stats "$t") --scores <(in_window "$SCORES" done_epoch "$t") \
     --ci <(ci_window "$t")
-}
-
-
-# prom_map <label> <promql> <epoch> -> {label value: number}; rc 1 when unreadable. A recorded
-# series can only answer instant lookups, so a replay has no answer to these.
-prom_map() {
-  [ -z "${BENCH_PROM_TSV:-}" ] || return 1
-  prom_q "$2" "$3" | jq -c --arg l "$1" '[.data.result[] | {key: (.metric[$l] // "-"), value: (.value[1] | tonumber)}] | from_entries'
-}
-
-# A job GitHub's own runners took keeps the kind it would have on ours (the exporter's hosted_kind), so
-# its wait would read as that pool's: on 2026-12-15, 561 of personal's 715 job-hours were GitHub's
-# queue at the Team plan's 60 concurrent jobs. hosted="true" series are their own pool, github-hosted
-# (ar-9841): the exporter's hosted label, "true" or "false" as on github_jobs_finished (home-config
-# apps/github-runner-exporter). It stays in the Bottlenecks rows: GitHub's queue slows merges too,
-# and a plan or routing change is the human's capacity call. label_replace's arguments, for every pool query.
-POOL_HOSTED='"pool", "github-hosted", "hosted", "true"'
-
-# pool_top <epoch> -> {pool: {what: "<repo> <workflow>", h}}: each pool's workflow whose finished jobs
-# waited the most job-hours over the last 24h; rc 1 when unreadable, as prom_map.
-pool_top() {
-  [ -z "${BENCH_PROM_TSV:-}" ] || return 1
-  prom_q "topk by (pool) (1, label_replace($W (github_job_queue_seconds_sum{workflow!=\"\"}), $POOL_HOSTED))" "$1" |
-    jq -c '[.data.result[] | select(.metric.pool and .metric.repo) | {key: .metric.pool, value: {what: "\(.metric.repo) \(.metric.workflow)", h: (.value[1] | tonumber / 3600)}}] | from_entries'
 }
 
 # spend_by_session <now> -> {session id: dollars in the window}, the fleet cost's session rows (billed
@@ -140,7 +116,7 @@ cmd_scorecard() {
     report_line "$BENCH_WEEK_CMD" week
     report_line "$BENCH_COMMS_CMD line" comms
     echo
-    bottleneck_section "$t"
+    bench_store bottleneck-section --now "$t"
     echo
     time_section "$t"
     echo
@@ -244,50 +220,6 @@ epics_section() {
     return 0
   fi
   bench_store epics --data <(printf '%s\n' "$ej") --now "$t" --win "$BENCH_WINDOW_H"
-}
-
-# bottleneck_data <now>: the Bottlenecks rows as one JSON object, {rows, branches}. A row is {key, what,
-# h, unit, detail} (a session row also carries `top`: its three biggest sessions as {target, h}); h is
-# null when its source is unreadable. A pool's job-hours are the full queue waits of the jobs of completed
-# runs created in the last 24h whatever the window, from the runner exporter's job records
-# (github_job_queue_seconds_sum, the list fleet-bench throughput's quantiles come from). A run created
-# earlier or still going is not in it, so it is not the wait inside a day, which is the sampled
-# cc:pool_waiting gauge's job-hours: on 2026-12-12 the gauge read 6,979 personal job-hours (within 3% of
-# GitHub's job records) and the archive 4,298, short an overnight backlog created before its window
-# (ar-9454, ar-9470). Waits on GitHub's runners are pool github-hosted (POOL_HOSTED). Its detail counts those jobs and names the workflow whose jobs waited
-# the most of those hours.
-# A pool answer with no series ({}) is zero waited hours, not an unreadable
-# source: the exporter lists only the jobs of completed runs created in the last 24h, so a restart or a pool idle that long
-# leaves it empty (ar-9658). Only a failed query (Prometheus down or an error reply) leaves the rows null.
-bottleneck_data() {
-  local t="$1" pool jobs top
-  pool=$(prom_map pool "sum by (pool) (label_replace($W (github_job_queue_seconds_sum), $POOL_HOSTED)) / 3600" "$t") || pool=null
-  jobs=$(prom_map pool "sum by (pool) (label_replace($W (github_job_queue_seconds_count), $POOL_HOSTED))" "$t") || jobs=null
-  top=$(pool_top "$t") || top=null
-  bench_store bottleneck-json --pool <(printf '%s\n' "$pool") --jobs <(printf '%s\n' "$jobs") \
-    --top <(printf '%s\n' "$top") \
-    --stats <(window_stats "$t") \
-    --runs <(bench_store runs-between --from $((t - BENCH_WINDOW_H * 3600)) --to "$t")
-}
-
-# bottleneck_section <now>: the hours lost in the window, biggest first, and the branches behind the
-# failed runs, from bottleneck_data.
-bottleneck_section() {
-  local t="$1" win="${BENCH_WINDOW_H}h"
-  echo "## Bottlenecks"
-  echo
-  echo "Hours lost over the last $win, from counts. The units differ, so the order says where to look first and the rows do not add up."
-  echo
-  bottleneck_data "$t" | bench_store bottleneck-table --data /dev/stdin
-}
-
-# bottleneck [--json] -- the Bottlenecks section, or the data behind it as JSON.
-cmd_bottleneck() {
-  case "${1:-}" in
-    '') bottleneck_section "$(now)" ;;
-    --json) bottleneck_data "$(now)" ;;
-    *) say "usage: fleet-bench bottleneck [--json]"; return 2 ;;
-  esac
 }
 
 # time_section <now>: where the window went per project and per plan, for reading against what the

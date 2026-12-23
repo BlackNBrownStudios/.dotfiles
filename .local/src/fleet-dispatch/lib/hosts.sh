@@ -185,7 +185,7 @@ probe_hosts() {
   [ "${KICK:-0}" = 1 ] && [ -n "$HOST_BOOKED" ] || HOST_BOOKED=$(read_booked)   # mechanism: KICK is cmd_kick's own mark, never a setting
   grants=$(scratch_mktemp) && { bot_grants > "$grants" & gpid=$!; }   # the forge bot's grants beside the ssh (bot_grants_keep)
   # The trainee lane and gateway state every item's route reads (host_agent), in this shell while the ssh runs: the per-item loops after
-  # a probe (pick_item, unplaced) call host_agent in a subshell, so unread here each ran `model-lane trainee`,
+  # a probe (pick_item, room_fits, unplaced) call host_agent in a subshell, so unread here each ran `model-lane trainee`,
   # 2 s an item, and held passes at the 30m RuntimeMaxSec from 2026-12-09 (ar-8959). A one-worker probe (hand_host_why) routes nothing.
   {
     [ -n "${1:-}" ] || { trainee_load; load_gateway_down; } </dev/null

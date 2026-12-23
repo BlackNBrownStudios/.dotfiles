@@ -47,10 +47,11 @@
 //! that cannot be read leaves the KPIs null), and `--merges FILE`, the dotfiles merge dates;
 //! `--no-merges` says that input could not be read, which leaves its KPIs null.
 //!
-//! - `kpi-live <churn> --at EPOCH --comms FILE --judge FILE --owners FILE --unrecorded FILE
-//!   --asks FILE [--no-asks] --calls FILE --pool FILE`: kpi_live's object, compact.
+//! - `kpi-live <churn> --at EPOCH --comms FILE --judge FILE --owners FILE --unrecorded FILE --room FILE
+//!   --asks FILE [--no-asks] --calls FILE --pool FILE --read-cache DIR`: kpi_live's object, compact.
 //!   comms, judge, owners and unrecorded are what those readers printed, asks `agent-ask list --all`'s
-//!   lines, calls calls.jsonl, pool the 7d then the 28d VictoriaMetrics answer (nothing with no pool knob).
+//!   lines, calls calls.jsonl, pool the 7d then the 28d VictoriaMetrics answer (nothing with no pool knob),
+//!   room the dispatch room log close_to_start_p90_s counts with the queue (native/close.rs).
 //! - The models report's ops (`models-json`, `models-table`, `trainee-pool`, `nearest-promotion`,
 //!   `trainee-pairs`, `unrecorded-kpi`): their flags and inputs are in `cli/models_cmd.rs`.
 //! - `churn <churn> --now EPOCH --days N --run-days K [--json|--check]`: churn's table, or its rows;
@@ -91,7 +92,9 @@ mod band2;
 mod band4;
 mod bash_fns;
 mod eta;
-use super::{board, churn, flow, kpi, live, pipeline, prom, queue, requests, routes, sample};
+use super::{
+    board, churn, flow, kpi, live, native, pipeline, prom, queue, requests, routes, sample,
+};
 use crate::call::Call;
 use crate::json;
 use std::io::{Read, Write};
@@ -564,6 +567,8 @@ fn kpi_live(c: &Call) -> Result<(), Fail> {
         "--asks",
         "--calls",
         "--pool",
+        "--room",
+        "--read-cache",
     ];
     flags_only(
         c,
@@ -581,6 +586,7 @@ fn kpi_live(c: &Call) -> Result<(), Fail> {
         asks: text_flag(c, "--asks")?,
         calls,
         pool: board::values(Path::new(need(c, "--pool")?)).ok(),
+        close: native::close_to_start(c, t).into_iter().collect(),
         churn: events_cmd::churn_in(c)?,
         owners: objects_flag(c, "--owners")?,
         unrecorded: objects_flag(c, "--unrecorded")?,

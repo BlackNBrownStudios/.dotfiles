@@ -144,6 +144,7 @@ pub struct Inputs {
     pub asks: Option<String>,
     pub calls: Option<Vec<Value>>,
     pub pool: Option<Vec<Value>>,
+    pub close: Vec<Value>,
     pub churn: Option<Churn>,
     pub owners: Vec<Value>,
     pub unrecorded: Vec<Value>,
@@ -178,6 +179,7 @@ pub fn report(i: &Inputs, t: i64) -> Value {
     for (k, v) in parts.into_iter().flatten() {
         put(&mut o, &k, v);
     }
+    merge(&mut o, &i.close, false);
     for (k, v) in churn::live(i.churn.as_ref(), t) {
         put(&mut o, &k, v);
     }
@@ -274,6 +276,7 @@ mod tests {
             asks: None,
             calls: None,
             pool: Some(vec![obj(r#"{"-":0.12345}"#), obj("{}")]),
+            close: Vec::new(),
             churn: None,
             owners: vec![obj(r#"{"owner_debt":2,"note":"x"}"#)],
             unrecorded: vec![obj(r#"{"comms_x":3}"#)],

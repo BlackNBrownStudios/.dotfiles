@@ -2,7 +2,7 @@
 # fleet-bench lib/kpi.sh: KPI values and their breakdowns: the kpi, effect and models subcommands; queue, requests, inflow, churn, sources, sizes, skills and landed are native (src/fleet/src/bench/native).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# kpi_live <now> -> the comms, judge, ask, sandbox, pool, churn and owners KPIs and unrecorded_model_share as one
+# kpi_live <now> -> the comms, judge, ask, sandbox, pool, close-to-start, churn and owners KPIs and unrecorded_model_share as one
 # object (store kpi-live, src/bench/live.rs, says what each is). comms and judge are their snapshot's KPI
 # object, none when there is none or it is stale, so both KPIs show - rather than an old number. owners is
 # `fact-owners count --json`'s {owner_debt, unowned}, counted there and never here, read as now rows. An
@@ -22,7 +22,7 @@ kpi_live() {
   mapfile -t no < <(par_failed asks merges)
   bench_store kpi-live --at "$1" "${no[@]}" --ingest "$(ingest_path)" --merges "$PAR/merges" \
     --asks "$PAR/asks" --comms "$PAR/comms" --judge "$PAR/judge" --owners "$PAR/owners" --unrecorded "$PAR/unrecorded" \
-    --calls "$BENCH_CALLS" --pool "$PAR/pool"
+    --calls "$BENCH_CALLS" --pool "$PAR/pool" --room "$BENCH_ROOM_LOG" --read-cache "$BENCH_READ_CACHE"
 }
 
 # no_stderr <cmd>... -> cmd with its stderr dropped: a reader whose failure the store op reports itself.
@@ -62,8 +62,8 @@ churn_reads() {
   "$@" "${no[@]}" --ingest "$(ingest_path)" --merges "$PAR/merges"
 }
 
-# worktrees_unreadable <kpi json> -- rc 2 and an unreadable: line when it holds a worktrees_held KPI and a roster host's worktree-gc is dark or the roster unread
-worktrees_unreadable() { ! jq -e 'has("worktrees_held") or has("worktrees_held_over_7d")' <<<"$1" >/dev/null 2>&1 || bench_store worktrees-unreadable --now "$(now)"; }
+# kpi_unreadable <kpi json> -- rc 2 and an unreadable: line for each KPI in it this machine cannot count now (native/ledger_run.rs)
+kpi_unreadable() { bench_store kpi-unreadable --now "$(now)" <<<"$1"; }
 
 # kpi_canary -> the canary score rows file, or /dev/null when there are none
 kpi_canary() { [ -s "$CANARY" ] && printf '%s' "$CANARY" || printf /dev/null; }
@@ -97,7 +97,7 @@ kpi_json() {
   [ -n "$cm" ] || cm=$(kpi_live "$1")
   kpi_store kpi-json --at "$1" \
     --counts <(bench_store kv-json <<<"$2") --limits <(kpi_limits) --live <(printf '%s\n' "$cm") --counted-keys "$KPI_NOW" \
-    --live-keys "$KPI_COMMS $KPI_JUDGE $KPI_ASKS $KPI_SANDBOX $KPI_POOL unrecorded_model_share $KPI_CHURN" --owner-keys "$KPI_OWNERS"
+    --live-keys "$KPI_COMMS $KPI_JUDGE $KPI_ASKS $KPI_SANDBOX $KPI_POOL $KPI_CLOSE unrecorded_model_share $KPI_CHURN" --owner-keys "$KPI_OWNERS"
 }
 
 # kpi_trend <now> <days> -> one object a day, oldest first: {date, <kpi>: its 7d value as of that
@@ -402,8 +402,9 @@ cmd_kpi() {
     # A scope that names no KPI is a typo, not a pass: a watch on it would never trip.
     t=$(jq -c --arg re "$re" 'with_entries(select(.key | test($re)))' <<<"$t") || { say "kpi: --check takes an ERE"; return 2; }
     [ "$t" != "{}" ] || { say "kpi: no KPI matches $re"; return 2; }
-    bench_store kpi-past <<<"$t" || { worktrees_unreadable "$t"; return 1; }
-    worktrees_unreadable "$t" || return 2
+    # a KPI this machine cannot count is UNKNOWN too; a breach of another it matched still reads 1, and names it as well
+    bench_store kpi-past <<<"$t" || { kpi_unreadable "$t"; return 1; }
+    kpi_unreadable "$t" || return 2
     # a chain KPI it could not count is UNKNOWN to Sentinel, never clear (chain_check)
     [ -z "${KPI_CHECK_CHAIN:-}" ] || chain_check "$(jq -c --arg k "$KPI_CHECK_CHAIN" 'with_entries(select(.key | IN($k | splits(" "))))' <<<"$t")" "$KPI_CHECK_COUNTS"
     return

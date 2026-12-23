@@ -9,6 +9,7 @@ use std::path::PathBuf;
 /// `KEY`, its default as the entry writes it (`$HOME`, `$PUB`, `$PRIV` and `$BOARD_SHIP_DAYS` expand in [`get`]).
 pub const DEFAULTS: &[(&str, &str)] = &[
     ("BENCH_WINDOW_H", "24"),
+    ("BENCH_GAP_CAP_MIN", "20"),
     ("BENCH_QUEUE_STATS_CMD", "queue_stats"),
     ("BENCH_QUEUE_DAYS", "7"),
     ("BENCH_POINTS_STEP_MIN", "15"),

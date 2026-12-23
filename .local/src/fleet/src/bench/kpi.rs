@@ -634,8 +634,10 @@ impl Grade {
         let empty = Value::Obj(Vec::new());
         let c = self.live.or(k, &empty);
         let mut v = row(number(c.at("7d")), number(c.at("28d")), false);
-        if c.at("n") != &Value::Null {
-            v.push(("n".into(), c.at("n").clone()));
+        for x in ["n", "unserved"] {
+            if c.at(x) != &Value::Null {
+                v.push((x.into(), c.at(x).clone()));
+            }
         }
         v
     }
@@ -1198,7 +1200,7 @@ mod tests {
 
     fn grade(limits: &str, counts: &str) -> Grade {
         Grade {
-            live: v(r#"{"buzzes":{"7d":3,"28d":"x","n":4},"owner_debt":2}"#),
+            live: v(r#"{"buzzes":{"7d":3,"28d":"x","n":4,"unserved":1},"owner_debt":2}"#),
             limits: v(limits),
             counts: v(counts),
             live_keys: "buzzes".into(),
@@ -1230,7 +1232,7 @@ mod tests {
         );
         assert_eq!(
             r.at("buzzes").to_json(),
-            r#"{"7d":3,"28d":null,"now":false,"n":4,"threshold":2.0,"bound":"max","status":"past"}"#
+            r#"{"7d":3,"28d":null,"now":false,"n":4,"unserved":1,"threshold":2.0,"bound":"max","status":"past"}"#
         );
         assert_eq!(
             r.at("board_open").to_json(),

@@ -3,7 +3,9 @@
 
 mod asks;
 mod board_links;
+mod bottleneck;
 mod chain_run;
+mod close;
 pub mod conf;
 mod epics_run;
 mod gate_rows;
@@ -24,6 +26,7 @@ mod rules_run;
 mod throughput_run;
 mod verbs;
 
+pub use close::close_to_start;
 pub(super) use io::{now, time_arg};
 pub use ops::answer;
 pub use plan_links::plan_notes;

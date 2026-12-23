@@ -146,8 +146,8 @@ outcomes_latest() {
 # PR, and only `sections` and the review itself read those
 ci_claimed() { [ ! -s "$CI" ] || jq -c "$JQ_LIB"'select(claimed)' "$CI"; }
 
-# vm_map <label> <promql> <epoch> -> prom_map read from VictoriaMetrics (vm_q), for a window of days that
-# Prometheus no longer holds
+# vm_map <label> <promql> <epoch> -> {label value: number} from VictoriaMetrics (vm_q), for a window of days that
+# Prometheus no longer holds; rc 1 when unreadable or a recorded series replays (BENCH_PROM_TSV)
 vm_map() {
   [ -z "${BENCH_PROM_TSV:-}" ] || return 1
   vm_q "$2" "$3" | jq -ce --arg l "$1" '[.data.result[] | {key: (.metric[$l] // "-"), value: (.value[1] | tonumber)}] | from_entries'
@@ -265,7 +265,6 @@ main() {
     prio-defaults) shift; cmd_prio_defaults "$@" ;;
     board) shift; cmd_board "$@" ;;
     pipeline) shift; cmd_pipeline "$@" ;;
-    bottleneck) shift; cmd_bottleneck "$@" ;;
     effect) shift; cmd_effect "$@" ;;
     models) shift; cmd_models "$@" ;;
     -h | --help) usage ;;

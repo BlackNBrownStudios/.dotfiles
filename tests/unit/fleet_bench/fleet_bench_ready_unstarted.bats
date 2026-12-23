@@ -26,7 +26,7 @@ ready_fixture() {
 # room <live> <target> -> the dispatch pass's room line, 5 minutes before T0
 room() {
   jq -cn --arg ts "$(date -d "@$((T0 - 300))" +%FT%T%z)" --argjson l "$1" --argjson g "$2" \
-    '{ts: $ts, live: $l, target: $g}' > "$BENCH_ROOM_LOG"
+    '{ts: $ts, runnable: 4, room: ($g - $l), live: $l, target: $g, wake: null}' >> "$BENCH_ROOM_LOG"
 }
 
 @test "chain: ready_unstarted_h trips past its bound with a RED line naming the oldest ready row and dispatch's reason, and reads 0 once live reaches the target (negative control)" {

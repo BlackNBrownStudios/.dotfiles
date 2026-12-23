@@ -8,7 +8,7 @@
 # row named dotfiles-agent-14, labelled manual by the human, at 23.7h). A row a failed source fed
 # (fleet-sessions `blind`) is sampled blind: true and counted BLIND, not STALLED (ar-5878). A row the shepherd
 # paged the human about after a failed takeover (`takeover_paged`) is sampled paged: true: it waits on the
-# human, so its stall now (stalled_now_min) leaves it out (ar-8560). A STALLED row
+# human, so the fleet-bottleneck watch's stall now (stalled_now_min) leaves it out (ar-8560). A STALLED row
 # parked on an active hold (session_holds) is sampled held: true, hold: <resource>: it waits on the hold, not
 # on itself (ar-9602).
 # Status 2 when the reader says the state document is stale or missing (its status 1, `agent-core state rows`'
@@ -50,7 +50,7 @@ carry_runs() {
 # --hold's tag, or one a session sets on its running item while it waits out the hold: start strips the queued tag) and agent-hold check --no-caller --for the item's grant names
 # says held, so the hold is in force and grants it none. Only STALLED rows are asked, so a pass with none reads
 # no queue. A row, queue or check that cannot be read adds nothing: a failed read leaves the stall
-# counted, never hides one. Why: on 2026-12-13 a stall watch tripped on a session waiting out the forgejo
+# counted, never hides one. Why: on 2026-12-13 fleet-bottleneck tripped on a session waiting out the forgejo
 # hold (the forge answered 403), which only the hold's end could move (ar-9602).
 session_holds() {
   local pairs items sid slug res names rc out='{}'

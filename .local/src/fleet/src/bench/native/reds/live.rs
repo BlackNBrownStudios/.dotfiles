@@ -264,7 +264,7 @@ pub fn runner_verdicts(sd: &Path) -> String {
         let Some(name) = scheduled_runner(&c, &text) else {
             continue;
         };
-        let (rc, tenure) = lease_tenure(&lane);
+        let (rc, tenure) = lease_tenure(&["--lane", &lane]);
         if rc == 1 {
             continue;
         }
@@ -277,12 +277,13 @@ pub fn runner_verdicts(sd: &Path) -> String {
     out
 }
 
-/// `fleet-lease tenure --lane <lane>`: its exit (127 with no fleet-lease) and the epoch this
+/// `fleet-lease tenure` of the fleet lease, or with `--lane <lane>` of the lease that lane's conf names: its exit (127 with no fleet-lease) and the epoch this
 /// machine's tenure began, when it printed one.
-fn lease_tenure(lane: &str) -> (i32, Option<i64>) {
+pub fn lease_tenure(of: &[&str]) -> (i32, Option<i64>) {
     let ten = crate::output(
-        std::process::Command::new("fleet-lease")
-            .args(["tenure", "--lane", lane])
+        std::process::Command::new(crate::hosts::lease_tool())
+            .arg("tenure")
+            .args(of)
             .env("AGENTCTL_CONF_DIR", conf::get("LEDGER_CONF_DIR"))
             .stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::null()),
