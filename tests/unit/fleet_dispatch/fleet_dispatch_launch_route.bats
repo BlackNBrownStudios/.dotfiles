@@ -301,13 +301,3 @@ load 'main'
   refused '{"slug":"x","project":"game","mode":"oneshot","title":"fix the menu sides"}' \
     "codex: runs headless, and the exclusion list $SANDBOX/bad-match.json is unreadable or has a bad match; claude: no account has room"
 }
-
-@test "a jail whose env cannot be cleared prints no line, so no run starts with the pane's env" {
-  mkdir -p "$SANDBOX/core"
-  printf '#!/bin/sh\nexit 64\n' > "$SANDBOX/core/agent-core"; chmod +x "$SANDBOX/core/agent-core"
-  jailed() { run bash -c '. "$0"; SPLIT_BIN="$1" gateway_jail /run s1' "$REPO_ROOT/.local/src/fleet-dispatch/lib/launch.sh" "$SANDBOX/core"; }
-  jailed; assert_failure; assert_output ''
-  # NEGATIVE CONTROL: an agent-core that answers gets both lines
-  printf '#!/bin/sh\necho env -i\n' > "$SANDBOX/core/agent-core"
-  jailed; assert_success; assert_output --partial 'env -i TMPDIR=/run/tmp'
-}

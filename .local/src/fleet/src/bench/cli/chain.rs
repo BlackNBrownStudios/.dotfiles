@@ -1,13 +1,13 @@
 //! The chain ops read what chain.sh gathered:
 //!
-//! - `chain-links --now EPOCH --days N --fix EPOCH --grace SECONDS [--items FILE] [--done FILE]
+//! - `chain-links --now EPOCH --days N --fix EPOCH [--items FILE] [--done FILE]
 //!   [--feed FILE] [--ci FILE] [--reopens FILE] [--orphans FILE] [--epics FILE]`: chain_links'
 //!   seven `key=value` lines over the reads it gathered; a source with no flag is one it could not
 //!   read, so its KPIs print `?`. `--orphans` and `--epics` are the answers of the shared
 //!   links_rules readers.
 //! - `row-last --ingest FILE --actions A|B`: `{"<from>:<id>": <epoch of its newest event>}`, compact,
 //!   over the record's events of those actions (literal words); `{}` when the record cannot be read.
-//! - `orphan-held --dir DIR --now EPOCH --gap SECS --grace SECS --rows JSON [--wait SECS] [--count]`:
+//! - `orphan-held --dir DIR --now EPOCH --gap SECS --rows JSON [--wait SECS] [--count]`:
 //!   the rows of the JSON array first seen orphaned `grace` or more before now, one a line, or with
 //!   `--count` how many, from `DIR/chain.orphans.tsv`; with `--wait` the file is rewritten to hold just
 //!   these rows, under its lock, waiting that long for it. Exits 1 when it cannot be. With no
@@ -82,7 +82,6 @@ fn links_cmd(c: &Call) -> Result<(), Fail> {
             "--now",
             "--days",
             "--fix",
-            "--grace",
             "--items",
             "--done",
             "--feed",
@@ -101,7 +100,7 @@ fn links_cmd(c: &Call) -> Result<(), Fail> {
         t: whole(c, "--now")?,
         days: whole(c, "--days")?,
         fix: whole(c, "--fix")?,
-        grace: whole(c, "--grace")?,
+        grace: crate::dispatch_constants::DISPATCH_REAP_GRACE,
         items: read("--items")?,
         done: read("--done")?,
         feed: read("--feed")?,
@@ -128,7 +127,6 @@ fn orphan_cmd(c: &Call) -> Result<(), Fail> {
             "--dir",
             "--now",
             "--gap",
-            "--grace",
             "--rows",
             "--wait",
             "--count",
@@ -141,7 +139,7 @@ fn orphan_cmd(c: &Call) -> Result<(), Fail> {
         name: "orphans",
         now: whole(c, "--now")?,
         gap: whole(c, "--gap")?,
-        grace: whole(c, "--grace")?,
+        grace: crate::dispatch_constants::DISPATCH_REAP_GRACE,
     };
     let wait = match c.flag("--wait") {
         Some(_) => Some(whole::<u64>(c, "--wait")?),

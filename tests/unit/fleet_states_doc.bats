@@ -239,7 +239,7 @@ check_owner_copies() { # <doc> <file>...
 @test "negative controls: a planted copy, a missing writer, a lock a writer skips, a bad pattern and a dead pin all fail" {
   local t="$BATS_TEST_TMPDIR"
   mapfile -t files < <(owned_files)
-  printf ': "${WAKE_BUDGET:=3}"\n' > "$t/wake-pace.sh"
+  printf ': "${WAKE_SETTLE_MIN:=3}"\n' > "$t/wake-pace.sh"
   printf 'c="$HOME/.config/claude-acct/pace.conf"\n' > "$t/reader"
   printf 'if grep -q %s "$plan"; then :; fi\n' "'^- \\[-\\]'" > "$t/agent-land"
   # the copies P5 deleted: hub capacity's own origin test and Home's own ETA clock

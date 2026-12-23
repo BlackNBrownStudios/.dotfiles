@@ -26,6 +26,57 @@ pub fn path() -> PathBuf {
     state.join("agentctl/calls.jsonl")
 }
 
+/// The call log at `calls` and its rotations (`calls.jsonl.N`, the older ones gzipped), sorted by name;
+/// none when its directory does not exist.
+pub fn files(calls: &Path) -> Result<Vec<PathBuf>, String> {
+    let (Some(dir), Some(base)) = (calls.parent(), calls.file_name().and_then(|b| b.to_str()))
+    else {
+        return Ok(Vec::new());
+    };
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    };
+    let entries = match std::fs::read_dir(dir) {
+        Ok(d) => d,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("{}: {e}", dir.display())),
+    };
+    let mut files: Vec<PathBuf> = entries
+        .flatten()
+        .filter(|e| e.file_name().to_str().is_some_and(|n| rotation(n, base)))
+        .map(|e| e.path())
+        .collect();
+    files.sort();
+    Ok(files)
+}
+
+/// Every line of the call log and its rotations, the gzipped ones read through `zcat -f`, and why
+/// that is not all of them when one did not read; empty when there is no log.
+pub fn text(calls: &Path) -> (String, Option<String>) {
+    let files = match files(calls) {
+        Ok(f) if f.is_empty() => return Default::default(),
+        Ok(f) => f,
+        Err(e) => return (String::new(), Some(e)),
+    };
+    let mut cmd = Command::new("zcat");
+    cmd.arg("-f")
+        .arg("--")
+        .args(&files)
+        .stdin(std::process::Stdio::null());
+    match crate::output(&mut cmd) {
+        Ok(o) => {
+            let said = String::from_utf8_lossy(&o.stderr);
+            let why = said.lines().find(|l| !l.trim().is_empty());
+            let why = (!o.status.success())
+                .then(|| why.map_or_else(|| format!("zcat: {}", o.status), |l| l.trim().into()));
+            (String::from_utf8_lossy(&o.stdout).into_owned(), why)
+        }
+        Err(e) => (String::new(), Some(format!("zcat: {e}"))),
+    }
+}
+
 /// The name a call is recorded (and budgeted) under: AGENTCTL_AGENT, else AGENTCTL_NAME; empty
 /// for a hand run.
 pub fn name() -> String {
@@ -277,29 +328,6 @@ pub fn session(name: &str, at: i64, ms: i64, usage: &Value) {
     }
 }
 
-/// The ledger at `ledger` and its rotations, sorted by name.
-pub fn files(ledger: &str) -> Vec<PathBuf> {
-    let p = Path::new(ledger);
-    let (Some(dir), Some(base)) = (p.parent(), p.file_name().and_then(|b| b.to_str())) else {
-        return Vec::new();
-    };
-    let dir = if dir.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        dir
-    };
-    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map(|d| {
-            d.flatten()
-                .filter(|e| e.file_name().to_str().is_some_and(|n| rotation(n, base)))
-                .map(|e| e.path())
-                .collect()
-        })
-        .unwrap_or_default();
-    files.sort();
-    files
-}
-
 /// `base` itself or a rotation logrotate made of it (`.N`, `.N.gz`): a copy left beside it is not.
 fn rotation(name: &str, base: &str) -> bool {
     let number = |r: &str| {
@@ -310,23 +338,6 @@ fn rotation(name: &str, base: &str) -> bool {
         .is_some_and(|r| r.is_empty() || r.strip_prefix('.').is_some_and(number))
 }
 
-/// The text of the ledger at `ledger` and its rotations, and why it is not all of it when a file
-/// could not be read. A machine with no ledger has none.
-pub fn text(ledger: &str) -> (String, Option<String>) {
-    let files = files(ledger);
-    if files.is_empty() {
-        return (String::new(), None);
-    }
-    match crate::output(Command::new("zcat").args(["-f", "--"]).args(&files)) {
-        Ok(out) => {
-            let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            let text = String::from_utf8_lossy(&out.stdout).into_owned();
-            (text, (!out.status.success()).then_some(why))
-        }
-        Err(e) => (String::new(), Some(format!("zcat: {e}"))),
-    }
-}
-
 /// The model that served a call: what answered, else what was asked for.
 pub fn model(call: &Value) -> &Value {
     call.or("gen_ai.response.model", call.at("gen_ai.request.model"))
@@ -334,7 +345,7 @@ pub fn model(call: &Value) -> &Value {
 
 /// Who made each call of the ledger, and for what: `agent`, `harness`, `at`, `session_id`,
 /// `cost_usd` and `model`. A torn line is skipped. With them, why they are not all of them.
-pub fn made(ledger: &str) -> (Vec<Value>, Option<String>) {
+pub fn made(ledger: &Path) -> (Vec<Value>, Option<String>) {
     let (text, why) = text(ledger);
     let made = text.lines().filter_map(json::parse).map(cut).collect();
     (made, why)
@@ -398,6 +409,22 @@ mod tests {
         assert!(line.get("gen_ai.usage.output_tokens").is_none());
         let free = json::parse(r#"{"cost_usd":0}"#).unwrap();
         assert!(session_line("shep", 0, 1, &free).is_none());
+    }
+
+    #[test]
+    fn a_log_that_does_not_read_whole_says_why_with_what_it_has() {
+        let t = crate::test_util::Scratch::new("calls-text");
+        let log = t.0.join("calls.jsonl");
+        // negative control: no log, no directory and a plain log are each whole
+        assert_eq!(text(&log), (String::new(), None));
+        assert_eq!(text(&t.0.join("gone/calls.jsonl")), (String::new(), None));
+        crate::test_util::write(&log, "{\"id\":\"a\"}\n");
+        assert_eq!(text(&log), ("{\"id\":\"a\"}\n".into(), None));
+        // a rotation cut off inside its gzip header
+        std::fs::write(t.0.join("calls.jsonl.2.gz"), [0x1f, 0x8b, 8, 0, 0]).unwrap();
+        let (got, why) = text(&log);
+        assert_eq!(got, "{\"id\":\"a\"}\n");
+        assert!(why.is_some_and(|w| w.contains("calls.jsonl.2.gz")));
     }
 
     #[test]
