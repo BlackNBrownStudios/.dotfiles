@@ -22,7 +22,7 @@ const HOST_IDLE_S: i64 = 7 * 86_400; // mechanism: a week, the window the record
 pub(super) const GH_WAIT_S: i64 = 3600; // mechanism: GitHub's budget window
 /// What the wait leaves of the runner step's STEP_TIMEOUT (agentctl-steps exports it) for the reads and
 /// the record after them: a step killed mid-wait loses the whole night, a refused read only one repo's CI.
-const READS_S: i64 = 3000; // measured: 42 min, the longest of 24 nights (2026-12-12)
+const READS_S: i64 = 3000; // mechanism: measured, 42 min was the longest of 24 nights (2026-12-12)
 
 pub(super) struct Repo {
     pub name: String,
