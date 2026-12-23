@@ -960,7 +960,7 @@ booted_since() {
   [ "$(stat -c %Y "$DIR/host-live/$2" 2>/dev/null || echo 0)" -lt "$b" ]
 }
 
-# oom_killed <host> <slug> <started> -- exit 0 when an OOM kill ended the item's agent scope on that fleet worker since
+# oom_killed <host> <slug> <started> -- exit 0 when an OOM kill ended the item's agent scope on that machine since
 # the run started: systemd-oomd ("systemd-oomd killed N process(es) in this unit.") or the kernel ("Failed with result
 # 'oom-kill'") killed the session for the host's memory, and the run did nothing wrong. An oomd kill of a tmux pane
 # scope logs only the first line, so either line is a witness (ar-9137 on razer-laptop, 2026-12-12; ar-9368).
@@ -979,7 +979,8 @@ oom_killed() {
 }
 
 # host_down <host> <slug> <started> -- exit 0 when the item's run went with its fleet worker: lost (host_lost),
-# rebooted since the run started (booted_since), or its scope OOM-killed (oom_killed). An item with no host has no worker to lose.
+# rebooted since the run started (booted_since), or its scope OOM-killed (oom_killed). An item with no host has no worker to
+# lose: reap_once asks oom_killed alone about this machine for one (ar-11264).
 host_down() { [ -n "$1" ] && { host_lost "$1" || booted_since "$1" "$2" "$3" || oom_killed "$1" "$2" "$3"; }; }
 
 # lost_why <host> <slug> <started> -> how settle_item says a run host_down took went, tab-separated: the reap event's
