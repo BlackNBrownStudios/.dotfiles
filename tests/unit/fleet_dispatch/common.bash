@@ -137,7 +137,6 @@ while IFS= read -r l; do [[ ${l%%: *} != ${u//\\/\\\\} ]] || printf "%s\n" "$l";
   # No live run unless a test is about it (codex_run): process_run_live reads this empty /proc, so a sibling test's
   # agent-codex stub on the CI runner is not a live run here (run 49658115630 read one as cx's and failed a start).
   export DISPATCH_PROC="$SANDBOX/proc"
-  export DISPATCH_CANARY_KEEP=0   # off unless a test is about it ("canary top-up:"), so no pass asks fleet-bench for canaries
   export DISPATCH_CANARY_IDLE_MIN=0   # every pass asks unless a test is about canary_idle, so one run's stamp holds no later run
   export DISPATCH_GRANT_CACHE="$SANDBOX/bot-grants"
   export DISPATCH_FEED_TTL=0 DISPATCH_FEED_CACHE="$SANDBOX/promote-feed.json"   # promote reads the board every time unless a test is about promote_feed
@@ -1369,4 +1368,12 @@ gateway_up() { stub curl 'echo "curl $*" >> "$NOTES_FIXTURE/calls.log"; echo "{\
 kpi_bar() {
   export KPI_THRESHOLDS="$SANDBOX/kpi-thresholds"
   printf 'board_unowned_rows_max=%s\n' "$1" > "$KPI_THRESHOLDS"
+}
+
+# Use real lock contention without spending the production wait in a test.
+start_locks_now() {
+  local real_flock
+  printf -v real_flock '%q' "$(command -v flock)"
+  stub flock 'if [ "${1-}" = -w ]; then shift 2; set -- -n "$@"; fi
+exec '"$real_flock"' "$@"'
 }

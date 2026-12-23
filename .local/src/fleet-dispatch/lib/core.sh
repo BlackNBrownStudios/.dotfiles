@@ -2,11 +2,14 @@
 # fleet-dispatch lib/core.sh: The shared vocabulary every other concern uses: the conf load, say and logline, repo and item lookups, the harness and canary predicates, runnable and next_items, the lease guard and the main verb dispatch (item-tier).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# dispatch_conf_load -- set each DISPATCH_* the environment does not from its live dispatch.* setting, else the
-# conf line (dispatch_conf_pairs), then exit 78 (EX_CONFIG) when any of DISPATCH_CONF_KEYS is still unset or an
-# override row is malformed
+# dispatch_conf_load -- load compiled constants, then retained tuning from its environment, live setting or
+# conf line (dispatch_conf_pairs). Exit 78 when any DISPATCH_CONF_KEYS key is unset or an override is malformed.
 dispatch_conf_load() {
   local k v pairs missing=()
+  pairs=$(dispatch_store constants) || exit "$EX_CONFIG"
+  while IFS=$'\t' read -r k v; do
+    [ -z "$k" ] || printf -v "$k" '%s' "$v"
+  done <<<"$pairs"
   pairs=$(dispatch_conf_pairs "$DISPATCH_CONF") || exit "$EX_CONFIG"
   while IFS='=' read -r k v; do
     [ -z "$k" ] || [ -n "${!k+x}" ] || printf -v "$k" '%s' "$v"

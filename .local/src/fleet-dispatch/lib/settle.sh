@@ -1089,7 +1089,7 @@ reap_sweep() {
   # A stuck marker no pass has rewritten in a day is an item that settled (reap_stuck).
   [ ! -d "$DIR/stuck" ] || find "$DIR/stuck" -type f -mmin +1440 -delete 2>/dev/null
   # A preempt marker past the rest window no longer spares its session (preempted_lately).
-  [ ! -d "$DIR/preempted" ] || find "$DIR/preempted" -type f -mmin +"${DISPATCH_PREEMPT_REST:-0}" -delete 2>/dev/null
+  [ ! -d "$DIR/preempted" ] || find "$DIR/preempted" -type f -mmin +"${DISPATCH_PREEMPT_REST}" -delete 2>/dev/null
   # A re-post's record outlives any pass that could still find a row on its cancelled ask, an archive try any review its item sits in (reap_archive).
   find "$DIR/reposed" "$DIR/archived" -type f -mtime +30 -delete 2>/dev/null
   return 0

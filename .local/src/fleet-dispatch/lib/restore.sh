@@ -204,11 +204,11 @@ restore_pace() {
     if [ -z "$hold" ] || { [ "$(sed -n 's/^by: //p' <<<"$hold")" = "$RESTORE_BY" ] &&
                            [ "$(sed -n 's/^roster: //p' <<<"$hold")" != "$roster" ]; }; then
       agent-hold set restore --kind load --by "$RESTORE_BY" --roster "$roster" \
-        "a restore wakes its reopened sessions $WAKE_BUDGET at a time, on CLEAR; $owed wait for a batch" >/dev/null ||
+        "a restore wakes its reopened sessions within the wake budget, on CLEAR; $owed wait for a batch" >/dev/null ||
         say "restore: could not set the restore hold"
     fi
     printf '%s\n' "$owed" > "$RESTORE_OWED_FILE"
-    echo "restore: $owed wait for a wake batch of at most $WAKE_BUDGET; the minute record wakes the next on CLEAR"
+    echo "restore: $owed wait for the wake budget; the minute record wakes the next on CLEAR"
   elif [ -z "${1:-}" ] && unwalked_lost; then
     # A lost record this walk never read (restore_defer handed it over while the walk ran) is still owed.
     printf '%s\n' 0 > "$RESTORE_OWED_FILE"

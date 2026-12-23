@@ -15,8 +15,14 @@ mod bash_fns;
 // The walk reads the verdicts through the dispatch conf, which only the fronts carry.
 use super::candidates::OPS as WALK_OPS;
 
+const CONSTANT_OPS: &super::op::Ops = &[("constants", &["--name"], 0, |c| {
+    crate::call::emit(crate::dispatch_constants::output(c.flag("--name"))?);
+    Ok(0)
+})];
+
 fn dispatch(c: &Call) -> Result<i32, String> {
     crate::links_rules::op(c)
+        .or_else(|| route(c, CONSTANT_OPS))
         .or_else(|| route(c, super::launch::OPS))
         .or_else(|| route(c, super::restore::OPS))
         .or_else(|| route(c, super::start::OPS))

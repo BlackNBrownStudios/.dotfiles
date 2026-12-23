@@ -234,3 +234,5 @@ The same tiers as the cockpit (`tests/Makefile`, `.github/workflows/tests.yml`),
 
 - Invariants, each with its why and the test that holds it: `.local/src/docs/standards.md` (a headless run goes through `agentctl-run`, one `last-outcome` word per pass, one state document per plane, runners only shrink, no model scores a transcript).
 - Stage and system criteria: `.local/src/docs/stages.md`, `.local/src/docs/systems.md`.
+
+Dispatch constants live in `.local/src/fleet/src/dispatch_constants.rs`. The `fleet-dispatch store constants` operation exposes those compiled values to the remaining shell readers; mutable tuning continues through the settings layer.
