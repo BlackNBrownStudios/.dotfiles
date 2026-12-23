@@ -5,7 +5,7 @@
 //! - `chain-pipeline`: the text lines of each pipeline answer on stdin.
 //! - `ownerless [--check]`: the items_owned items on stdin, chain_notes' note or pipeline's check.
 //! - `chain-json --keys WORDS`: each KPI table on stdin cut to those keys, compact.
-//! - `keep --type object`: the stdin values that are objects, compact; exit 1 for none.
+//! - `keep`: the stdin values that are objects, compact; exit 1 for none.
 //! - `pipeline-check --kind age|mix|chain-lag [--limits JSON]`: pipeline --check's line over its
 //!   read on stdin; exit 1 when the read gives none, as `jq -e` did.
 //! - `pipeline-text --mix FILE [--json]`: the pipeline answer on stdin with its mix, as the table
@@ -78,11 +78,7 @@ fn pipeline_text(c: &Call) -> Result<(), Fail> {
 
 /// keep: the stdin values that are objects, compact, as `jq -ce 'objects'`.
 fn keep(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--type"])?;
-    let t = need(c, "--type")?;
-    if t != "object" {
-        return Err(Fail::Usage(format!("keep: --type is object, not {t}")));
-    }
+    flags_only(c, &[])?;
     let mut kept = stdin_values()?;
     kept.retain(|v| matches!(v, Value::Obj(_)));
     if kept.is_empty() {

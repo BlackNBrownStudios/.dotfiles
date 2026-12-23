@@ -57,32 +57,16 @@ pub fn core(v: &str) -> String {
     v[..i].to_string()
 }
 
-/// The release-cut lane's registry: `$RELEASE_CUT_CONF`, else `~/.config/release-cut/projects.json`.
-fn cut_conf() -> String {
-    match crate::var("RELEASE_CUT_CONF") {
-        c if !c.is_empty() => c,
-        _ => format!("{}/.config/release-cut/projects.json", crate::var("HOME")),
-    }
-}
-
-/// The release-cut registry's rows, null when it is missing or does not parse.
-pub fn cut_rows() -> Value {
-    std::fs::read_to_string(cut_conf())
-        .ok()
-        .and_then(|t| crate::json::parse(&t))
-        .unwrap_or(Value::Null)
-}
-
 impl Line {
     pub fn load(reg: &Registry, proj: &str) -> Line {
         let from = scope::field(reg, proj, "releaseFrom");
         let repo = scope::repo_name(reg, proj);
-        let cutter = match cut_rows().get(&repo).map(|r| r.at("cut_workflow")) {
+        let cutter = match scope::cut_rows().get(&repo).map(|r| r.at("cut_workflow")) {
             Some(w) if w.truthy() => w.text(),
             _ => String::new(),
         };
         let note = if !from.is_empty() && cutter.is_empty() {
-            format!("no cut_workflow for {repo} in {}", cut_conf())
+            format!("no cut_workflow for {repo} in {}", scope::cut_conf())
         } else {
             String::new()
         };

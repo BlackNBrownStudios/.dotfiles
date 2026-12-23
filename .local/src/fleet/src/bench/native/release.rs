@@ -18,43 +18,29 @@
 //! unless it has a target, as the parent is the one cut; nor does a project whose tags cannot be read
 //! here ([`Owner::Unread`]). A profile with `automation = false` counts in neither, target or not.
 
-use super::conf;
 use super::io::{self, Cache};
+use super::reads;
 use crate::bench::chain::release_lines;
 use crate::call::Call;
 use crate::clock;
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::release_state::version::{self, Owner};
-use crate::release_state::{prov, scope, tags};
+use crate::release_state::{scope, tags};
 use project_map::Registry;
-
-/// The projects rollup, each array the read printed; None when it cannot be read or prints none.
-pub(super) fn rollup(cache: &Cache) -> Option<Vec<Value>> {
-    let (rc, out) = cache.read(&io::words(&conf::get("BENCH_PROJECTS_CMD")));
-    if rc != 0 {
-        return None;
-    }
-    let mut kept = json::slurp(&out, "the projects").ok()?;
-    kept.retain(|v| matches!(v, Value::Arr(_)));
-    (!kept.is_empty()).then_some(kept)
-}
 
 /// `{overdue: [{project, version, due_on, by}], drift: [{project, sheet, tag}]}` at `now`; None when
 /// the rollup cannot be read.
 fn read(now: i64, cache: &Cache) -> Option<Value> {
-    let rows = rollup(cache)?;
+    let rows = reads::projects(cache)?;
     let rows: Vec<&Value> = rows.iter().flat_map(|a| a.items()).collect();
     let today = clock::local_day(now);
-    Some(kpis(&today, &rows, &scope::registry(), &prov::cut_rows()))
+    Some(kpis(&today, &rows, &scope::registry(), &scope::cut_rows()))
 }
 
 /// The two count lines, `?` when the rollup cannot be read.
 pub(super) fn count_lines(now: i64, cache: &Cache) -> String {
-    match read(now, cache) {
-        Some(rel) => release_lines(&rel).join("\n") + "\n",
-        None => "release_overdue=?\nversion_tag_drift=?\n".into(),
-    }
+    release_lines(read(now, cache).as_ref()).join("\n") + "\n"
 }
 
 /// What `store chain-notes` names of the release link, over the cache `--read-cache` names. A read
@@ -74,12 +60,14 @@ fn kpis(today: &str, rows: &[&Value], reg: &Registry, cuts: &Value) -> Value {
         let name = row.at("name").text();
         let project = format!("{}/{name}", row.at("profile").text());
         let ver = json::or_dash(row.at("version"));
-        let parent = match row.at("version_parent") {
-            p if p.truthy() => p.text(),
-            _ => String::new(),
-        };
         let shipped = version::shipped(reg, &name);
-        let owner = version::owner(reg, cuts, &name, &shipped, &parent);
+        let owner = version::owner(
+            reg,
+            cuts,
+            &name,
+            &shipped,
+            row.at("version_parent").truthy(),
+        );
         if let Some((by, version, due_on)) = due(row, &ver, &shipped, owner, reg) {
             if due_on.as_str() < today {
                 overdue.push(Value::obj(vec![
@@ -144,6 +132,7 @@ fn due(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sessions::git::tests::sh;
 
     const TODAY: &str = "2026-12-22";
     const PAST: &str = "2026-12-21";
@@ -155,24 +144,9 @@ mod tests {
         for d in ["shop", "duel"] {
             let r = s.0.join(d);
             std::fs::create_dir_all(&r).unwrap();
-            let r = r.to_str().unwrap();
-            for args in [
-                &["init", "-q"][..],
-                &[
-                    "-c",
-                    "user.email=t@t",
-                    "-c",
-                    "user.name=t",
-                    "commit",
-                    "-q",
-                    "--allow-empty",
-                    "-m",
-                    "a",
-                ],
-                &["tag", "v1.2.3"],
-            ] {
-                assert!(tags::git(r, args).0, "git {args:?}");
-            }
+            sh(&r, &["init", "-q"]);
+            sh(&r, &["commit", "-q", "--allow-empty", "-m", "a"]);
+            sh(&r, &["tag", "v1.2.3"]);
         }
         let p = s.0.display();
         let reg = Registry::parse(&format!(

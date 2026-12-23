@@ -280,11 +280,12 @@ pub fn latest_tag(repo: &str, name: &str, scoped: bool, given: &str) -> String {
         return out.trim_end_matches('\n').to_string();
     }
     let all = tags(repo, name, scoped, &g);
-    all.iter()
-        .find(|t| !prerelease(t))
-        .or(all.first())
-        .cloned()
-        .unwrap_or_default()
+    newest(&all).cloned().unwrap_or_default()
+}
+
+/// The newest release of a project's [`tags`]: the first that is no prerelease, else the first.
+pub fn newest(all: &[String]) -> Option<&String> {
+    all.iter().find(|t| !prerelease(t)).or(all.first())
 }
 
 /// `git_prev_tag`: the newest of the project's tags merged into `tag`'s parent, a prerelease
@@ -659,16 +660,21 @@ mod tests {
 
     #[test]
     fn version_next_ok_is_a_patch_a_minor_or_the_next_major() {
-        for v in ["v1.2.4", "v1.2.9", "v1.3.0", "v2.0.0", "v1.3"] {
-            assert!(version_next_ok("v1.2.3", v), "{v}");
+        // the table tests/unit/git_release.bats holds the shell's git_version_next_ok to
+        let table = include_str!("../../../../../tests/fixtures/version-next-ok.tsv");
+        let rows: Vec<Vec<&str>> = table
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .map(|l| l.split('\t').collect())
+            .collect();
+        for want in ["yes", "no"] {
+            assert!(rows.iter().any(|r| r[0] == want), "no {want} row");
         }
-        assert!(version_next_ok("app-v1.2.3", "v1.2.4"));
-        // NEGATIVE CONTROL: the same, one behind, two minors up, a major past minor 0, no version
-        for v in [
-            "v1.2.3", "v1.2.2", "v1.4.0", "v2.1.0", "v3.0.0", "-", "", "v1.x",
-        ] {
-            assert!(!version_next_ok("v1.2.3", v), "{v}");
+        for r in rows {
+            assert_eq!(version_next_ok(r[1], r[2]), r[0] == "yes", "{r:?}");
         }
+        // NEGATIVE CONTROL: a sheet with no version
+        assert!(!version_next_ok("v1.2.3", ""));
     }
 
     #[test]

@@ -227,7 +227,7 @@ cmd_pipeline() {
     *) say "usage: fleet-bench pipeline [--json | --check age|mix|held|owner|ask-hold|chain-lag]"; return 2 ;;
   esac
   json=$(pipeline_json "$(now)") || return 1
-  mix=$($BENCH_MIX_CMD 2>/dev/null | bench_store keep --type object) || mix=null
+  mix=$($BENCH_MIX_CMD 2>/dev/null | bench_store keep) || mix=null
   bench_store pipeline-text --mix <(printf '%s\n' "$mix") ${1:+--json} <<<"$json"
 }
 

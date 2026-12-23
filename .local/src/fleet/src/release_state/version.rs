@@ -34,12 +34,12 @@ pub fn shipped(reg: &Registry, proj: &str) -> String {
     }
 }
 
-/// `project_version_owner`: `shipped` is [`shipped`]'s answer, `parent` the project's
-/// `version_parent` (empty for none), `cuts` the release-cut registry ([`super::prov::cut_rows`]).
-pub fn owner(reg: &Registry, cuts: &Value, proj: &str, shipped: &str, parent: &str) -> Owner {
+/// `project_version_owner`: `shipped` is [`shipped`]'s answer, `parented` whether the
+/// project has a `version_parent`, `cuts` the release-cut registry ([`scope::cut_rows`]).
+pub fn owner(reg: &Registry, cuts: &Value, proj: &str, shipped: &str, parented: bool) -> Owner {
     if !shipped.is_empty() {
         Owner::Tag
-    } else if !parent.is_empty() {
+    } else if parented {
         Owner::Parent
     } else if cuts.get(proj).is_some() && checkout_missing(reg, proj) {
         Owner::Unread
@@ -72,14 +72,14 @@ mod tests {
         ))
         .unwrap();
         let cuts = crate::json::parse(r#"{"here": {}, "gone": {}, "unmapped": {}}"#).unwrap();
-        let own = |p: &str, shipped: &str, parent: &str| owner(&reg, &cuts, p, shipped, parent);
-        assert_eq!(own("gone", "v1.0.0", "up"), Owner::Tag);
-        assert_eq!(own("gone", "", "up"), Owner::Parent);
-        assert_eq!(own("gone", "", ""), Owner::Unread);
-        assert_eq!(own("unmapped", "", ""), Owner::Unread);
+        let own = |p: &str, shipped: &str, parented: bool| owner(&reg, &cuts, p, shipped, parented);
+        assert_eq!(own("gone", "v1.0.0", true), Owner::Tag);
+        assert_eq!(own("gone", "", true), Owner::Parent);
+        assert_eq!(own("gone", "", false), Owner::Unread);
+        assert_eq!(own("unmapped", "", false), Owner::Unread);
         // NEGATIVE CONTROL: a checkout (a worktree's .git file too), or no cut lane, is the sheet's
-        assert_eq!(own("here", "", ""), Owner::Sheet);
-        assert_eq!(own("notes-only", "", ""), Owner::Sheet);
-        assert_eq!(owner(&reg, &Value::Null, "gone", "", ""), Owner::Sheet);
+        assert_eq!(own("here", "", false), Owner::Sheet);
+        assert_eq!(own("notes-only", "", false), Owner::Sheet);
+        assert_eq!(owner(&reg, &Value::Null, "gone", "", false), Owner::Sheet);
     }
 }

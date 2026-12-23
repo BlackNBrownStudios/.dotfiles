@@ -266,7 +266,7 @@ fn items_owned(r: &Run) -> Option<String> {
 
 /// The projects rollup as text, one array a line, none when it cannot be read.
 fn projects(r: &Run) -> Option<String> {
-    let kept = super::release::rollup(r.cache)?;
+    let kept = super::reads::projects(r.cache)?;
     Some(kept.iter().map(|v| v.to_json() + "\n").collect())
 }
 
