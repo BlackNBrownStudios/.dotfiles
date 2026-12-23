@@ -49,22 +49,25 @@ fill_held_record() {
 # unjudged_rows -> the open rows no verdict covers yet, tier-3 rows and day candidates, once each.
 unjudged_rows() { picks_store unjudged; }
 
-# judge_once -- judge the open rows no verdict covers, once a pass, however many fills ask. A dry
+# judge_once -- judge the open rows no verdict covers, once a pass, however many fills ask: one batch before the
+# pass's starts (JUDGE_ONE), so no start waits on a backlog, and the rest on the ask after them (JUDGE_RC stays empty while rows are left). A dry
 # run never judges: it names what the cache says, and verdicts.jsonl stays as it was. A budget stop
 # is not a failed fill: the cached verdicts still pick, and settle names the stop.
 # One judge at a time across the pass and a promote on a board save (fill_wake), under $DIR/.judge: the rows are read
-# after the wait, so a row the other just judged is not asked about twice.
+# after the wait, so a row the other just judged is not asked about twice. A pass (JUDGE_NOWAIT, main) never waits:
+# the other judge has the rows, however many, and promotes them itself.
 judge_once() {
-  local fd
-  if [ -z "${JUDGE_RC:-}" ]; then
-    JUDGE_RC=0
-    if [ "$DRY" != 1 ]; then
-      mkdir -p "$DIR"; exec {fd}>"$DIR/.judge"; flock "$fd"
-      judge "$(OFF_SAY=1 unjudged_rows)"; JUDGE_RC=$?
-      exec {fd}>&-
-    fi
+  local fd rows more='' rc=${JUDGE_RC:-}
+  if [ -z "$rc" ] && { rc=0; [ "$DRY" != 1 ]; }; then
+    mkdir -p "$DIR"; exec {fd}>"$DIR/.judge"
+    if flock ${JUDGE_NOWAIT:+-n} "$fd"; then
+      rows=$(OFF_SAY=1 unjudged_rows); judge "$rows"; rc=$?
+      [ "$rc" = "$EX_BUDGET" ] || [ -z "${JUDGE_ONE:-}" ] || [ "$(wc -l <<<"$rows")" -le "$JUDGE_BATCH" ] || more=1
+    else more=1; say "judge: a promote on a board save is judging, so this pass goes on with the verdicts it has"; fi
+    exec {fd}>&-
+    [ -n "$more" ] || JUDGE_RC=$rc
   fi
-  [ "$JUDGE_RC" = "$EX_BUDGET" ] || return "$JUDGE_RC"
+  [ "$rc" = "$EX_BUDGET" ] || return "$rc"
 }
 
 # day_ranked <candidates> -> one JSON array: every row picks may take and the tier-3 rows (which merge behind the red-fix
@@ -92,7 +95,7 @@ row_task() {
 # board -> queue): promote never reads how deep the queue is.
 # The run verb calls it after the pass, under its lock, just before the judge (main). A pass that started sessions walks again: the early fill ran before them.
 promote_ready() {
-  # The pass's own fill already took every row the board offered, and the judge ran once a pass: a second
+  # The pass's own fill already took every row the board offered, and left none to judge: a second
   # walk this pass would find the same rows (a sibling picks left out for a promoted row's area waits for the next pass), about 20s for none (ar-7459).
   if [ -n "${FILL_DRAINED:-}" ] && [[ "${STARTED:-}" != [1-9]* ]]; then say "promote: this pass's fill took every row the board offers, so the board is not walked again"; return 0; fi
   fill_day
@@ -109,18 +112,19 @@ fill_promote_held() {
 # fill_day -- promote every row day_picks offers into the queue, `from: board:`: no count, so promote never
 # reads how deep the queue is. The pass calls it once, early, so a requested or sprint row (RANK_JQ ranks them first)
 # is queued before the preempt and the queue pass read the queue. A cleanup row's item is tagged `cleanup`, and
-# every item `tier<N>` (item_tier). FILL_DRAINED is set when a real fill ran, which promote_ready reads.
+# every item `tier<N>` (item_tier). FILL_DRAINED is set when a real fill ran, which promote_ready reads. A failed
+# judge call costs its own rows alone: the rows with a verdict are promoted, then it returns 1.
 fill_day() {
-  local picked c tags pl
+  local picked c tags pl rc=0
   local filled_projects=''
   FILLED=0 FLOOR_SHORT='' FILL_DRAINED=''
   # The promote hold stops a fill; then a real fill wants its board up to origin.
   FILL_HELD=$(fill_promote_held) || [ "$DRY" = 1 ] || stores_fresh board 'fill held: this store could not be brought up to origin, so its board may be behind' || FILL_HELD="this store could not be brought up to origin, so no row is promoted from a board that may be behind"
   [ -z "$FILL_HELD" ] || { say "fill: $FILL_HELD"; return 0; }
   load_pool_idle   # once, before the judge's and the picks' subshells
-  judge_once || return 1
+  judge_once || rc=1
   picked=$(day_picks)
-  [ "$DRY" = 1 ] || FILL_DRAINED=1
+  [ "$DRY" = 1 ] || FILL_DRAINED=${JUDGE_RC:+1}   # empty while rows are left to judge
   while IFS= read -r c; do
     [ -n "$c" ] || continue
     FILLED=$(( FILLED + 1 )); filled_projects+="$(jq -r '.project // ""' <<<"$c") "
@@ -135,7 +139,7 @@ fill_day() {
   done <<<"$picked"
   [ "$FILLED" = 0 ] || [ "$DRY" = 1 ] || unset NEXT_QUEUED   # promoted rows changed the queue (pass_queue)
   floor_shortfall "$filled_projects"   # say what a project class lacks
-  return 0
+  return "$rc"
 }
 
 # project_gaps -> one `<gap> <project>...` line per classes.json class that names `projects` and sets a
@@ -479,7 +483,7 @@ promote() {
   prof=$(jq -r .profile <<<"$c"); project=$(jq -r .project <<<"$c"); lane=$(jq -r .owner <<<"$c")
   key=$(jq -r .key <<<"$c"); area=$(jq -r '.area // empty' <<<"$c")
   ! promote_held "$project" "$key" "$(jq -r '.text // empty' <<<"$c")" || return 1; [ "$lane" = agent ] && flag=(--owner agent)
-  line=$(start_line "$prof" "$project" "$lane" "$key")
+  line=$(row_line "$prof" "$project" "$lane" "$key")
   [ -n "$line" ] || { say "skip $project: $key is not on the $lane board"; return 1; }
   # A hand start (cmd_start, PROMOTE_RESTART) of a row left started after its item closed cancelled or
   # failed, before reap's settle_row hands it back, files a fresh item for it (ar-5932).
@@ -642,7 +646,7 @@ cmd_promote() {
   [ -n "$project" ] && [ -n "$raw$id" ] || { say "promote: --project and one of --raw or --row are required"; return 2; }
   [ -z "$raw" ] || [ -z "$id" ] || { say "promote: give --raw or --row, not both"; return 2; }
   if [ -n "$id" ]; then
-    raw=$(start_line "$prof" "$project" "$lane" "$id") key=$id
+    raw=$(row_line "$prof" "$project" "$lane" "$id") key=$id
     [ -n "$raw" ] || { say "promote: $id is not on the $project $lane board"; return 1; }
   else
     board=$(rows "$prof" "$project" "$lane" all)   # every release, as row_line and the triage board read
@@ -781,9 +785,9 @@ fill_wake() {
   fi
   while [ "$round" -lt "$DISPATCH_PROMOTE_ROUNDS" ]; do
     round=$((round + 1)) seen=$(fill_wake_mtime)
-    local JUDGE_RC='' FILLED=0 FILL_DRAINED='' FILL_HELD=''   # this round's, read by the fill it calls
-    promote_ready || { fill_wake_outcome FAILED "promote: the judge failed (${JUDGE_WHY:-no reason given}), so no row was promoted"; return 1; }
-    promoted=$((promoted + FILLED))
+    local JUDGE_RC='' FILLED=0 FILL_DRAINED='' FILL_HELD='' rc   # this round's, read by the fill it calls
+    promote_ready; rc=$? promoted=$((promoted + FILLED))
+    [ "$rc" = 0 ] || { fill_wake_outcome FAILED "promote: $promoted row(s) queued, but the judge failed on others (${JUDGE_WHY:-no reason given})"; return 1; }
     [ -z "$FILL_HELD" ] || { fill_wake_outcome NOOP "promote: $FILL_HELD"; return 0; }
     [ "$(fill_wake_mtime)" != "$seen" ] || break
   done

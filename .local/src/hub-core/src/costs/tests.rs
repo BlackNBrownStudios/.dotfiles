@@ -305,7 +305,7 @@ fn costs() -> Costs {
             landed: 9,
             landed_n: 10,
             redo: 1,
-            cost_usd: Some(45.0),
+            work_usd: Some(45.0),
             priced: 9,
             source: "list".into(),
             ..Eval::default()
@@ -1012,14 +1012,15 @@ fn the_board_carries_direct_lazer_beside_the_live_tile() {
 
 #[test]
 fn the_models_read_takes_a_row_fleet_bench_could_not_price() {
-    // fleet-bench writes `"cost_usd": null` for a run type with no cost source (kpi.sh cmd_models).
+    // fleet-bench writes `"work_usd": null` for a run type with no cost source (kpi.sh cmd_models).
     let doc = r#"{"days":30,"models":[
-        {"model":"opus","run_type":"oneshot","landed":4,"landed_n":5,"cost_usd":20.0,"priced":4,"source":"list"},
-        {"model":"opus","run_type":"review","landed":2,"landed_n":2,"cost_usd":null,"priced":0,"source":"-"}]}"#;
+        {"model":"opus","run_type":"oneshot","landed":4,"landed_n":5,"cost_usd":26.0,"work_usd":20.0,"priced":4,"source":"list"},
+        {"model":"opus","run_type":"review","landed":2,"landed_n":2,"cost_usd":null,"work_usd":null,"priced":0,"source":"-"}]}"#;
     let e: Evals = serde_json::from_str(doc).expect("a null cost is a row, not a failed read");
-    assert_eq!(e.models[1].cost_usd, None, "unpriced is not $0");
+    assert_eq!(e.models[1].work_usd, None, "unpriced is not $0");
     let mut l = Line::default();
     evaluate(&mut l, &e.models.iter().collect::<Vec<_>>());
+    // $20 of work over 4 PRs: the row's other $6 is canary spend.
     assert_eq!((l.landed, l.per_pr), (Some(6.0 / 7.0), Some(5.0)));
     // Negative control: the unpriced row alone gives no $/PR.
     let mut l = Line::default();

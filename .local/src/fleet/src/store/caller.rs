@@ -1,7 +1,7 @@
 //! Caller identity shared by queue admission and ask authorization.
 
 use crate::json;
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 
 /// The caller as `agent-panel caller --json` derives it (agent-core caller.rs): the process's
 /// cgroup, its claude ancestor and the fleet tool above it, never a variable a caller sets. With no
@@ -25,12 +25,12 @@ impl Caller {
                 .stdin(Stdio::null())
                 .stderr(Stdio::null()),
         );
-        let text = out
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-            .unwrap_or_default();
-        Caller::parse(&text)
+        // An `unknown` exits 3 and still says whether an agent is above the caller.
+        out.map_or_else(|_| Caller::parse(""), |o| Caller::answer(&o))
+    }
+
+    fn answer(out: &Output) -> Caller {
+        Caller::parse(&String::from_utf8_lossy(&out.stdout))
     }
 
     pub fn parse(out: &str) -> Caller {
@@ -72,5 +72,18 @@ mod tests {
         assert_eq!(none.kind, "unknown");
         assert!(!none.in_session());
         assert!(Caller::parse(r#"{"kind":"session","item":"x-p1"}"#).in_session());
+    }
+
+    #[test]
+    fn an_unknown_caller_keeps_the_agent_above_it() {
+        use std::os::unix::process::ExitStatusExt;
+        let out = |json: &str| Output {
+            status: std::process::ExitStatus::from_raw(3 << 8),
+            stdout: json.into(),
+            stderr: Vec::new(),
+        };
+        let c = Caller::answer(&out(r#"{"kind":"unknown","item":"","claude":true}"#));
+        assert!(c.in_session() && !c.human());
+        assert!(!Caller::answer(&out(r#"{"kind":"unknown","claude":false}"#)).in_session());
     }
 }

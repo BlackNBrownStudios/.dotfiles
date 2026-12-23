@@ -532,7 +532,8 @@ fn uses_of(registry: &Path, session: &str) -> Result<Option<Uses>, String> {
     if session.is_empty() {
         return Ok(None);
     }
-    let Some(path) = session_table::transcript(registry, session) else {
+    let Some(session_table::Recorded { path, .. }) = session_table::transcript(registry, session)
+    else {
         return Ok(None);
     };
     match transcript::uses(&path) {

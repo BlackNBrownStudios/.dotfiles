@@ -380,7 +380,6 @@ export RULES_CHANGED_ERE RULES_CHANGED_SKIP_ERE RULES_CHANGED_NOISE_ERE
 : "${KPI_THRESHOLDS:=$HOME/.config/agentctl/kpi-thresholds}"
 : "${BENCH_EFFECT_DAYS:=14}"        # effect: the window on each side of a change
 : "${BENCH_EFFECT_FLAT:=0.1}"       # effect: a relative move inside this is flat
-: "${BENCH_IMPROVE_MAX:=3}"         # improve: live claims at which the pick and file go quiet (the WIP cap)
 : "${BENCH_LOG_CMD:=notes log --json}"   # improve: the row and item record, given --days N
 : "${TRIAGE_SYSTEMCTL:=systemctl}"     # triage: failed user units
 # The triage settings (TRIAGE_ROUTES, TRIAGE_WATCH_STATE, BENCH_SKILLS_DIR, TRIAGE_SYSTEM_SKILLS,
@@ -396,7 +395,6 @@ TRIAGE_WATCHES="${TRIAGE_WATCHES:-$(store_dir watches)}" || exit 2   # triage: e
 : "${TRIAGE_LOG_HOURS:=24}"        # triage: the runs whose stderr is read for error signatures
 : "${TRIAGE_ERR_RE:=error|fatal|traceback|failed|argument list too long|command not found|no such file|: line [0-9]+: }"   # triage: a stderr line that may be an error (case-blind); bash prints an exec failure as "<script>: line N: <cmd>: <why>" with none of the first four words (ar-9897)
 : "${TRIAGE_INFO_RE:=^([^ :]+: (kick: )?started [0-9]+ queue item|inbox-triage: [^:]+: left in [^:]+: .*#from/fleet-bench |HEAD is now at |[^ :]+: line [0-9]+: warning: )}"   # triage: an error-looking stderr line that is info, never a row (case-blind): a start count that repeats the launch failure said on its own line, inbox-triage echoing a fleet-bench row it left (a refusal of any other row stays an error), git naming the commit it reset to, a bash warning the script ran past
-: "${TRIAGE_FIX_CAP:=4}"            # triage: red fixes queued a day, every route together but a tripped watch's (one item a watch at a time bounds those)
 : "${TRIAGE_FIX_DAYS:=7}"           # triage: the window a cause's fix items are counted in
 : "${TRIAGE_FIX_TRIES:=2}"          # triage: fix items a cause gets in the window; past them one escalation, then it is spent (reds_spent)
 : "${TRIAGE_ESCALATE_MODEL:=opus}"  # triage: the model the escalation item, a fix-red root-cause pass, is pinned to
@@ -657,7 +655,7 @@ def kind: sub("\\(.*"; "");
 # chain_drift, chain_inbox_drift and step_age_p90_<step>: pipeline_json's drift and inbox_drift and each step's age p90 in minutes, 0 for an empty step (its measure; pipeline --json keeps age_p90_min null there).
 # plans_unqueued: approved plans with open phases and no session, item, open row or filing record (crate::planlinks); one approved before PLAN_CUTOVER_EPOCH, which only a hand add files, counts too and is named under the chain table (bench/native/plan_links.rs).
 # plan_rows_loose: open agent rows an approved plan owns no phase for, an open #of/<its epic> row (only while the plan has an open phase) or one its items filed that no
-# phase takes (planlinks::loose); the lines under the chain table name each as project:row. Each reconcile_plans pass files a `takes` phase for
+# phase takes (planlinks::loose), of a plan with a `## Phases` section, the only kind a phase can be added to (ar-11056); the lines under the chain table name each as project:row. Each reconcile_plans pass files a `takes` phase for
 # every one of a plan no live session holds, approved since PLAN_CUTOVER_EPOCH (reconcile_loose): those of a plan its session still holds stay
 # here for that session, and an older plan is left out here, its rows plain board rows (ar-9112); ? when the board, the chain event log or the queue cannot be read.
 # requested_unstarted_h: hours the oldest #requested agent row has sat open and unstarted.
@@ -721,10 +719,11 @@ KPI_CHAIN="untracked_merged_prs board_orphan_started merged_open_rows ownerless_
 # Stack read and it read fine minutes later (ar-3274). Any other tool's failure, a local service
 # down or a measure's own syntax error, stays dead.
 # `anchored` is the rule's text still being in its source; null when the source is not on this
-# machine, and then its measure is not run (rules_states). A source tracked in a git checkout is read at that repo's tip (rules_src_tip: origin/HEAD, or
+# machine, and then its measure is not run (rules_states). A source deleted from a checkout that is
+# here is not that case: it reads false, so `stale` (rules_source.rs). A source tracked in a git checkout is read at that repo's tip (origin/HEAD, or
 # the HEAD of its one remote), as of its last fetch (nothing here fetches), never its working tree: a main checkout sits weeks behind (the bnb
 # platform one was detached 57 commits back, so the anchors #1644 dropped read as present, ar-6241);
-# rules_source says which file stands in for it. `state` is the one verdict, first of stale, absent
+# rules_source.rs says what is read for it. `state` is the one verdict, first of stale, absent
 # (source not here, or limited), dead, restates, moved, layer, else ok: --check fails all but absent and ok, and Stack shows it as is. A row's optional `scenario` is the hard
 # situation the rule decides: the must-keep list a context trim is checked against (context-trim skill).
 # `form` says whether a row is a rule (text a session reads, a .md source) or a mechanism (a hook,

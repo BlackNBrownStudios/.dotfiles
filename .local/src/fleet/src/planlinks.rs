@@ -480,15 +480,19 @@ struct Candidate {
     base: String,
     epic: String,
     open: bool,
+    /// It has a `## Phases` section, so a phase can be added to it.
+    phases: bool,
 }
 
 /// plans_loose: `{plan, row, project, title}` for each open agent-lane row a plan owns no phase for: a
 /// row of its `epic:` while the plan is still open (plans::open), or one a queue item naming the plan
 /// filed, that no plan's phase takes. A finished plan claims no row of its epic: that row is the epic's
 /// own work and already waits on the board (2026-11-29: 96 filed, 92 dropped as dups). A row goes to
-/// the first plan that claims it. Not rows of a plan's own chain, an epic, a check(epics) verify row,
-/// or the row an item of the plan works. None, never empty, when the ledger, board, chain event log or
-/// queue cannot be read: a blind pass finds none.
+/// the first plan that claims it and has a `## Phases` section: no phase can be added to a plan with
+/// none, so its claim was a red nothing could clear, and hid the row from a plan that could take it
+/// (ar-11056). Not rows of a plan's own chain, an epic, a check(epics) verify row, or the row an item
+/// of the plan works. None, never empty, when the ledger, board, chain event log or queue cannot be
+/// read: a blind pass finds none.
 pub fn loose(which: Plans, f: &dyn Feeds, home: &str) -> Option<Vec<Value>> {
     let files = plan_files(which)?;
     if files.is_empty() {
@@ -504,7 +508,7 @@ pub fn loose(which: Plans, f: &dyn Feeds, home: &str) -> Option<Vec<Value>> {
     let standing = standing_epics(&rows);
     let rows = claimable(&rows);
     let filed = filed_by(&f.log()?)?;
-    let mut found: Vec<(&str, &Value)> = Vec::new();
+    let mut found: Vec<(&Candidate, &Value)> = Vec::new();
     for c in &candidates {
         let items = slugs.get(&c.base).map(Vec::as_slice).unwrap_or_default();
         let own: HashSet<&String> = items.iter().filter_map(|s| own_row.get(s)).collect();
@@ -518,7 +522,7 @@ pub fn loose(which: Plans, f: &dyn Feeds, home: &str) -> Option<Vec<Value>> {
             let id = field(r, "id");
             let linked = (claims && field(r, "parent") == c.epic) || by_items.contains(&id);
             if linked && !own.contains(&id) {
-                found.push((&c.plan, r));
+                found.push((c, r));
             }
         }
     }
@@ -556,6 +560,7 @@ fn candidates(
             let named = !epic.is_empty() || slugs.contains_key(&name);
             (named && !plans::superseded(&plan)).then(|| Candidate {
                 open: plans::open(&plan, home),
+                phases: plans::has_phases(&text),
                 base: name,
                 epic,
                 plan,
@@ -574,21 +579,21 @@ fn claimable(rows: &[Value]) -> Vec<&Value> {
         .collect()
 }
 
-/// plans_loose's answer: each found row once, under the first plan that found it, a row any of these
-/// plans takes being owned whichever plan found it loose.
-fn untaken(found: Vec<(&str, &Value)>) -> Vec<Value> {
-    let finders: BTreeSet<&str> = found.iter().map(|(p, _)| *p).collect();
+/// plans_loose's answer: each found row once, under the first plan that found it and can be given a
+/// phase, a row any of these plans takes (its `rows:` line too) being owned whichever plan found it loose.
+fn untaken(found: Vec<(&Candidate, &Value)>) -> Vec<Value> {
+    let finders: BTreeSet<&str> = found.iter().map(|(c, _)| c.plan.as_str()).collect();
     let taken: HashSet<String> = finders.into_iter().flat_map(taken_rows).collect();
     let mut seen = HashSet::new();
     found
         .into_iter()
-        .filter(|(_, r)| {
+        .filter(|(c, r)| {
             let id = field(r, "id");
-            !taken.contains(&id) && seen.insert(id)
+            c.phases && !taken.contains(&id) && seen.insert(id)
         })
-        .map(|(plan, r)| {
+        .map(|(c, r)| {
             Value::Obj(vec![
-                ("plan".into(), Value::Str(plan.into())),
+                ("plan".into(), Value::Str(c.plan.clone())),
                 ("row".into(), r.at("id").clone()),
                 ("project".into(), r.at("project").clone()),
                 ("title".into(), Value::Str(title(&field(r, "text")))),
@@ -765,6 +770,29 @@ mod tests {
         );
         // NEGATIVE CONTROL: a board that cannot be read is no answer
         assert_eq!(loose(Plans::One(&plan), &fake(""), "/h"), None);
+    }
+
+    #[test]
+    fn a_plan_with_no_phases_section_leaves_its_epics_row_to_one_that_can_take_it() {
+        let s = Scratch::new("planlinks-no-phases");
+        let bare = s.0.join("bare.md");
+        write(&bare, "# B\n\nepic: ar-9\n\n## Changes\n\n- one\n");
+        let taker = s.0.join("taker.md");
+        write(&taker, PLAN);
+        let (bare, taker) = (bare.to_string_lossy(), taker.to_string_lossy());
+        let f = fake(&format!(r#"{{"rows":[{}]}}"#, row("ar-91", "")));
+        let claimed_by = |lines: &[String]| -> Vec<String> {
+            let got = loose(Plans::Approved(&ledger(&s, lines), 0), &f, "/h").unwrap();
+            got.iter().map(|v| field(v, "plan")).collect()
+        };
+        let newer = entry(9_900_000, &bare, "a");
+        assert!(claimed_by(std::slice::from_ref(&newer)).is_empty());
+        // the bare plan is the newer approval, and the older plan still gets the row
+        let both = [newer, entry(9_800_000, &taker, "b")];
+        assert_eq!(claimed_by(&both), [taker.to_string()]);
+        // a row its `rows:` line names is owned, so the older plan is not handed it
+        write(Path::new(&*bare), "# B\n\nepic: ar-9\nrows: ar-91\n");
+        assert!(claimed_by(&both).is_empty());
     }
 
     #[test]
