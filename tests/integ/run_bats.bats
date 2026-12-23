@@ -203,11 +203,13 @@ EOT
   assert_failure
   assert_output --partial "File size limit exceeded"
   no_leftovers
-  # A child process printing without end also fails on SIGXFSZ (128 + 25 = 153).
+  # So does a child process that prints without end. Its status is not checked: bash 5.2 (the CI
+  # image) cannot write its own notice to the full output file, so bats reads 1 there, not 153.
   fixture runaway_child 'dd if=/dev/zero bs=65536 2>/dev/null'
   run inner "$BATS_TEST_TMPDIR/runaway_child.bats"
   assert_failure
-  assert_output --partial "failed with status 153"
+  assert_output --partial "not ok 1 runaway_child"
+  assert_output --partial "File size limit exceeded"
   no_leftovers
   # A caller's tighter soft cap is kept rather than raised, and a tighter hard cap causes no error.
   tighter_soft() { ulimit -S -f 2048; inner "$@"; }
