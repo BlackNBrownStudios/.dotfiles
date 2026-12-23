@@ -282,7 +282,7 @@ start_resume_check() {
 
 # start_load_item: reads the queue item into cmd_start's it, st and hwhy, and its project and area; returns 1, 2, 4 (the item was merged), 6 (a run of its own is still live, item_live_why) or 7 (a hold of its own is pending) with the reason
 start_load_item() {
-  # --points: a trainee row's points may live on its board row alone (store item-points), as in runnable.
+  # --points: a trainee row's points may live on its board row alone, so --points, as in runnable.
   it=$(agent-queue show "$item" --json --points 2>/dev/null) || { say "start: no queue item: $item"; return 2; }
   st=$(jq -r .state <<<"$it"); hwhy=$(validate_self_why "$it" "$resume" "$session") || { say "start: $item $hwhy"; return 2; }
   if [ -n "$resume" ]; then
@@ -666,7 +666,7 @@ measure_item() {
 # resume_brief instead, and one that does not, of an item with salvaged work, is told where it is
 # (store salvage-line), and one an earlier run handed off reads that run's note first (store handoff-line). A Forgejo repo lands with agent-land too, which merges through that forge's API.
 # A `canary` item (fleet-triage canary queue) opens no PR: its task is the whole brief, as is a trainee's
-# review item's (cmd_trainee_review writes it). A trainee's run (a sandboxed harness on anything but a
+# review item's (trainee_batch_start writes it). A trainee's run (a sandboxed harness on anything but a
 # canary) gets trainee_brief: it cannot commit, so it leaves its change in the worktree. A clean close with no PR
 # reads as a missed one (no-pr), so an item whose work a merged PR already did is told to close landed_by_other
 # (ar-8838); a plan phase ticks its box with that PR instead (plan_item_rows).

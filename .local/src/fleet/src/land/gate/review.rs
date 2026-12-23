@@ -104,8 +104,8 @@ pub fn why(c: &Ctx, files: &str) -> Result<Option<String>, String> {
     Ok(sampled.then(|| format!("tier 3, one item in {share} sampled for a fresh review")))
 }
 
-/// The item's draw, `cksum <<<"review:<item>"`: salted, apart from dispatch's own samples of the slug (tier3_pick,
-/// route's model pick).
+/// The item's draw, `cksum <<<"review:<item>"`: salted, apart from dispatch's own samples of the slug (the trainee
+/// gate's tier-3 share, route's model pick).
 fn sample(item: &str) -> Result<u32, String> {
     let (_, out, err) = piped(&mut Command::new("cksum"), &format!("review:{item}\n"));
     word(&out, 0)
