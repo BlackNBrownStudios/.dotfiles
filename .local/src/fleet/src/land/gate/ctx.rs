@@ -248,13 +248,13 @@ impl Ctx {
     }
 
     /// The PR's changed paths, one a line, a rename's old path too; Err says why they cannot be read.
-    /// GitHub's reads a diff too big for GitHub from this checkout (forge-pr files).
+    /// GitHub's reads a diff too big for GitHub from this checkout (forge-pr gh-files).
     pub fn files(&self) -> Result<String, String> {
         if !self.fj.is_empty() {
             return self.op("pr-files", &[], &[]);
         }
         let repo = self.nwo().unwrap_or(&self.pr_ref);
-        self.forge_pr(&["files", repo, &self.pr, ".", &self.remote])
+        self.forge_pr(&["gh-files", repo, &self.pr, ".", &self.remote])
     }
 
     /// `files`, kept in the run's scratch: the validate gate's, on the head that merges.

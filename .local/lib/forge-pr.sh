@@ -224,7 +224,7 @@ so_pr_files() {
 # with a one-line reason on stdout, so a caller that logs the last line never logs an empty one. Why: a train
 # carrying two rebuilt 1M-line scenes never landed (unity-core-playground #3231, 2026-11-24), a large workflows PR
 # went unstamped (ar-8572), and its log line read "()" (ar-9057).
-# Callers: so_pr_files, fleet-dispatch's workflow-scope store op (fleet src/dispatch/scope.rs).
+# Callers: so_pr_files, agent-land's gates (forge-pr gh-files), which know the PR's forge.
 so_gh_pr_files() {
   local out oids base head diff err why cause
   # stdout only: gh's stderr carries a hint even on success, and on a failure the API's error body is on stdout.

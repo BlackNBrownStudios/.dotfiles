@@ -101,7 +101,6 @@ fn why(c: &Ctx) -> Gate<Option<String>> {
 
 /// A PR that changes a file `.config/agent-ask/protected-files.md` names merges only on the human's own yes, whatever
 /// else holds it (`land/protected.rs`, which posts the ask).
-// gate: al-protected-gate
 fn protected(c: &Ctx) -> Gate {
     let list = format!("{}/../../.config/agent-ask/protected-files.md", c.land_bin);
     let project = c.of("project");
@@ -119,6 +118,7 @@ fn protected(c: &Ctx) -> Gate {
             println!("{why}");
             Ok(())
         }
+        // gate: al-protected-gate
         HUMANS_TURN => fail("protected", why),
         _ => fail("protected-gate", why),
     }

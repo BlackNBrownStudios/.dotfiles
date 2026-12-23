@@ -8,6 +8,7 @@
 #   view <ref> <checkout> <fields> <jq>    so_pr_view: exit 3 when there is no such PR
 #   ref-forge <ref> <checkout>             so_ref_forgejo: HOST/OWNER/REPO on Forgejo, exit 1 for gh
 #   files <owner/repo> <N> [checkout] [remote]  so_pr_files: every path PR <N> changes, one a line
+#   gh-files <owner/repo> <N> <checkout> <remote>  so_gh_pr_files: the same of a PR the caller knows is GitHub's
 #   branch-prs <checkout> <branch>         so_branch_prs: the PRs whose head is <branch>, a JSON array
 #   fetch <dir> <secs> [args...]           repo_fetch: one git fetch in its turn, on a failure its cause on stdout
 #   repo-remote <checkout> <owner/repo>    so_repo_remote: the remote of <checkout> that is that repo, exit 1 for none
@@ -20,7 +21,7 @@ HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 # shellcheck source=../lib/forge-pr.sh
 . "$HERE/../lib/forge-pr.sh"
 
-usage() { echo "usage: forge-pr dir <ref> [<project>] | view <ref> <checkout> <fields> <jq> | ref-forge <ref> <checkout> | files <owner/repo> <N> [checkout] [remote] | branch-prs <checkout> <branch> | fetch <dir> <secs> [args...] | repo-remote <checkout> <owner/repo> | creds <command> [args...]" >&2; exit 2; }
+usage() { echo "usage: forge-pr dir <ref> [<project>] | view <ref> <checkout> <fields> <jq> | ref-forge <ref> <checkout> | files <owner/repo> <N> [checkout] [remote] | gh-files <owner/repo> <N> <checkout> <remote> | branch-prs <checkout> <branch> | fetch <dir> <secs> [args...] | repo-remote <checkout> <owner/repo> | creds <command> [args...]" >&2; exit 2; }
 verb=${1:-}
 shift || usage
 case $verb:$# in
@@ -29,6 +30,7 @@ case $verb:$# in
   view:4) so_pr_view "$@" ;;
   ref-forge:2) so_ref_forgejo "$@" ;;
   files:2 | files:3 | files:4) so_pr_files "$@" ;;
+  gh-files:4) so_gh_pr_files "$@" ;;
   branch-prs:2) so_branch_prs "$@" ;;
   fetch:0 | fetch:1) usage ;;
   fetch:*) repo_fetch "$@" ;;
