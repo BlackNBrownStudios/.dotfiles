@@ -516,7 +516,7 @@ item_board_row() {
 
 # next_items -> the queued items a pass may try, in agent-queue's order (red, urgent, sprint, the human's asks, priority, then the class mix and age),
 # one JSON object a line, whatever harness each runs on: start_item routes it to a source with room.
-# With --points each carries its board row's points, which a trainee reads (store item-points): every caller
+# With --points each carries its board row's points, which the trainee gate reads (dispatch/trainee.rs `points`): every caller
 # that feeds a start passes it, and a count does not, so it pays no board read.
 # A failed read fails with runnable's error on stderr: a kick that hid it read every pass as "nothing queued to start" for hours.
 next_items() { runnable "$@"; }
@@ -700,14 +700,11 @@ main() {
     restore) shift; cmd_restore "$@" ;;
     headroom) shift; cmd_headroom "$@" ;;
     trainee-pool) shift; cmd_trainee_pool "$@" ;;
-    trainee-review) shift; cmd_trainee_review "$@" ;;
-    trainee-reject) shift; cmd_trainee_reject "$@" ;;
     hosts) shift; cmd_hosts "$@" ;;
     harness-ready) shift; cmd_harness_ready "$@" ;;
     mem) cmd_mem ;;
     lane-sandbox) shift; cmd_lane_sandbox "$@" ;;
     harness-prep) shift; harness_prep "$@" ;;
-    trainee-patch) shift; cmd_trainee_patch "$@" ;;
     -h | --help) usage ;;
     *) usage 19 >&2; return 2 ;;
   esac

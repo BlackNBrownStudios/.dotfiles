@@ -25,7 +25,7 @@
 //! The watch reader ops (sentinel-watch.sh's rules, watch.rs); a test exits 0 or 1:
 //!
 //! - `watch-level MANIFEST STATE_DIR`: the trip's level, no newline; `watch-stale MANIFEST
-//!   [LASTRUN [NOW]]`: stale past three intervals; `watch-paused W --watches DIR`.
+//!   [LASTRUN [NOW]]`: stale past three intervals.
 //! - `watch-uncovered STATE_DIR W --quarantine DIR`: each red line no quarantine cover has;
 //!   `watch-quarantined STATE_DIR W [NOW] --quarantine DIR`: an open quarantine covers every red.
 //!
@@ -50,8 +50,7 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
         // by name: the other triage-* and watch-* ops (triage-route, watch-row, ...) are routes.rs's
         "reds-spent" | "triage-log-recent" | "triage-verdict-at" | "triage-unit-gone"
         | "triage-watch-since" | "triage-routed" | "triage-settings" => triage_op(c)?,
-        "watch-level" | "watch-stale" | "watch-uncovered" | "watch-quarantined"
-        | "watch-paused" => watch_op(c)?,
+        "watch-level" | "watch-stale" | "watch-uncovered" | "watch-quarantined" => watch_op(c)?,
         _ => return Ok(false),
     }
     Ok(true)
@@ -109,16 +108,12 @@ fn watch_op(c: &Call) -> Result<(), Fail> {
                 now_word(c, 2)?,
             ))
         }
-        "watch-paused" => {
-            let w = words(c, 1, 1, &["--watches"])?;
-            status(watch::paused(need(c, "--watches")?, &w[0]))
-        }
         op => Err(Fail::Usage(format!("no op {op}"))),
     }
 }
 
-/// Replace the red since file whole (a temp file renamed over it), so a reader never sees half.
-fn keep_since(file: &str, text: &str) -> std::io::Result<()> {
+/// Replace a triage pass's since file whole (a temp file renamed over it), so a reader never sees half.
+pub fn keep_since(file: &str, text: &str) -> std::io::Result<()> {
     if let Some(dir) = Path::new(file).parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -263,24 +258,6 @@ mod tests {
     fn the_watch_tests_answer_by_status_and_refuse_a_wrong_call() {
         let s = Scratch::new("cli-watch-ops");
         let d = s.0.display().to_string();
-        write(&s.0.join("w/a.yaml.paused"), "");
-        assert_eq!(
-            run_args(&["watch-paused", "a", "--watches", &format!("{d}/w")]),
-            0
-        );
-        assert_eq!(
-            run_args(&["watch-paused", "b", "--watches", &format!("{d}/w")]),
-            1
-        );
-        assert_eq!(
-            run_args(&["watch-paused", "a"]),
-            EX_USAGE,
-            "needs --watches"
-        );
-        assert_eq!(
-            run_args(&["watch-paused", "a", "b", "--watches", "/w"]),
-            EX_USAGE
-        );
         write(&s.0.join("w/s.yaml"), "interval: 1m\n");
         let m = format!("{d}/w/s.yaml");
         assert_eq!(run_args(&["watch-stale", &m, "1000", "1181"]), 0);

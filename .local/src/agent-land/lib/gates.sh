@@ -247,7 +247,7 @@ review_why() {
     if [[ " ${labels,,} " == *" ${label,,} "* ]]; then echo "the human applied $label, so it loosens a gate"; return 0; fi
   fi
   [ "$tier" = 3 ] || return 0
-  # Salted, apart from dispatch's own samples of the slug (tier3_pick, route's model pick).
+  # Salted, apart from dispatch's own samples of the slug (the trainee gate's tier-3 share, route's model pick).
   n=$(cksum <<<"review:$item" | cut -d' ' -f1)
   [ $((n % REVIEW_SHARE)) != 0 ] || echo "tier 3, one item in $REVIEW_SHARE sampled for a fresh review"
 }

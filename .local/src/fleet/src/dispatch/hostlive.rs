@@ -5,7 +5,7 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! host-lost HOST                             the answer for one worker, its miss streak in DIR/host-miss (settle.sh host_lost)
-//! host-down --answer A HOST SLUG STARTED     how the item's run went with its worker, `cause<TAB>said<TAB>was`; exit 1 for a run that did not (settle.sh host_down)
+//! host-down --answer A HOST SLUG STARTED     how the item's run went with its machine (this one: A empty, only an OOM kill), `cause<TAB>said<TAB>was`; exit 1 for a run that did not (settle.sh host_down)
 //! host-live-mark --answer A SLUG             a reap read the run live on a worker that gave its boot time: touch DIR/host-live/SLUG (settle.sh)
 //! session-live SESSION SERVER [HOST]         exit 1 only on evidence the tmux session is gone (core.sh session_live)
 //! replay-mark SERVER SESSION [HOST]          the slug a headless run's replay tagged its session with (settle.sh)
@@ -281,7 +281,7 @@ fn booted_since(boot: i64, started: i64, seen: i64) -> bool {
     started < boot && seen < boot
 }
 
-/// Whether an OOM kill ended the item's agent scope on its worker since the run started: the run did
+/// Whether an OOM kill ended the item's agent scope on its machine since the run started: the run did
 /// nothing wrong (ar-9026). claude-acct names the scope agent-<project>-<item>-<pid>.scope.
 fn oom_killed(run: &Run, started: i64) -> bool {
     let unit = unit_part(run.slug);

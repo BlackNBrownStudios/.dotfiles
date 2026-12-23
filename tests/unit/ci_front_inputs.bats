@@ -194,10 +194,29 @@ fake_fronts() {
   refute_output --partial '::warning::'
   [ "$(grep -c "^base/$rel/" out)" -eq "$("$FB" fronts | wc -l)" ] || fail "want every front uploaded: $(cat out)"
   # A failed build: the warning step names every front.
-  base_step "$WF" warn | sed 's/\${{ steps\.\([a-z]*\)\.outcome }}/\1-out/g' >"$BATS_TEST_TMPDIR/warn.sh"
+  base_step "$WF" warn | sed 's/\${{ steps\.\([a-z]*\)\.[^}]* }}/\1-out/g' >"$BATS_TEST_TMPDIR/warn.sh"
   run bash -e "$BATS_TEST_TMPDIR/warn.sh"
   assert_success
-  assert_output "::warning::queue-bin-base did not copy: $("$FB" fronts | sed 's#.*/##' | paste -sd' ') (build build-out, match match-out)"
+  assert_output "::warning::queue-bin-base did not copy: $("$FB" fronts | sed 's#.*/##' | paste -sd' ') (built: build-out, match match-out)"
+}
+
+# ar-11447: continue-on-error hid a build cut at the step's guard, and fail-before's red then read as the PR's.
+@test "queue-bin-base notes a base that does not build and stays green, with no continue-on-error to hide a cut" {
+  local d="$BATS_TEST_TMPDIR/co" rc
+  mkdir -p "$d/tests"
+  base_step "$WF" build >"$BATS_TEST_TMPDIR/build.sh"
+  cd "$d"
+  for rc in 0 101; do
+    printf '#!/bin/sh\nexit %s\n' "$rc" >tests/docker.sh
+    chmod +x tests/docker.sh
+    GITHUB_OUTPUT="$d/out.$rc" run bash -e "$BATS_TEST_TMPDIR/build.sh"
+    assert_success
+  done
+  assert_equal "$(cat out.0)" built=true
+  assert_equal "$(cat out.101)" built=false
+  run python3 -I -c 'import sys, yaml
+print([s.get("continue-on-error") for s in yaml.safe_load(open(sys.argv[1]))["jobs"]["queue-bin-base"]["steps"] if s.get("id") == "build"])' "$WF"
+  assert_output '[None]'
 }
 
 # base_cache <wf>: one line per way queue-bin-base fails to reuse the base tip's fleet-bin cache (ar-10062)
@@ -227,7 +246,7 @@ if w.get("key") != "${{ steps.key.outputs.key }}" or w.get("paths") != "${{ step
     print(f"the restore is not keyed by the key step: {w}")
 if str(by.get("build", {}).get("if")) != "steps.bin.outputs.cache-hit != 'true'":
     print("the build does not skip on a cache hit")
-if str(by.get("match", {}).get("if")) != "steps.build.outcome == 'success' || steps.bin.outputs.cache-hit == 'true'":
+if str(by.get("match", {}).get("if")) != "steps.build.outputs.built == 'true' || steps.bin.outputs.cache-hit == 'true'":
     print("the match step does not run on a cache hit or a cold build, and only then")
 PY
 }
@@ -243,8 +262,8 @@ PY
   python3 -I - "$WF" >"$BATS_TEST_TMPDIR/b.yml" <<'PY'
 import sys
 s = open(sys.argv[1]).read()
-s = s.replace("        if: steps.bin.outputs.cache-hit != 'true'\n        continue-on-error: true", "        continue-on-error: true", 1)
-s = s.replace("if: steps.build.outcome == 'success' || steps.bin.outputs.cache-hit == 'true'", "if: steps.build.outcome == 'success'", 1)
+s = s.replace("        if: steps.bin.outputs.cache-hit != 'true'\n        timeout-minutes: 10\n        env:", "        timeout-minutes: 10\n        env:")
+s = s.replace("if: steps.build.outputs.built == 'true' || steps.bin.outputs.cache-hit == 'true'", "if: steps.build.outputs.built == 'true'", 1)
 print(s, end="")
 PY
   run base_cache "$BATS_TEST_TMPDIR/b.yml"

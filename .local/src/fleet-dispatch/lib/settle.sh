@@ -17,14 +17,14 @@ item_sessions() {
   return 0
 }
 
-# reap_settle <slug> <server> <tmux session> <started> <session label> [why its host lost it] [host] -- reap_once's settle of an item
+# reap_settle <slug> <server> <tmux session> <started> <session label> [why its host lost it] [host, none for this machine] -- reap_once's settle of an item
 # whose listed session is gone: settle_item, then settle_row. The list was read at the start of the pass, which can
 # run for minutes: an item requeued and started again since then belongs to its new session, so it is left with
 # its miss mark cleared (ar-8374: nc-157 failed on its ended trainee session while its next run was live). This
 # narrows the window to the moment between this read and settle_item's move, whose --if checks only the state.
 # The item is read twice, before the settle (store op item-restarted, settle_item) and after (settle_row, the closed check), not 5 times (ar-9667).
 reap_settle() {
-  local it why=${6:-}
+  local it why=${6:-} at=${7:-${FLEET_HOST:-}}
   it=$(agent-queue show "$1" --json 2>/dev/null)
   # Its worker is asked about this read, not the pass's list: stores_fresh may have pulled the close since. The ssh takes
   # time, so the item is read again. A review item is asked in settle_closed alone: its PR is read every pass, with no ssh.
@@ -33,14 +33,14 @@ reap_settle() {
   if dispatch_store item-restarted --session "$2:$3" --started "$4" <<<"$it" 2>/dev/null; then
     reap_seen "$1"; logline "reaped $5: queue item $1 left: it was started again during this pass"; return 0
   fi
-  settle_item "$1" "$5" "${why:+$7}" "$why" "$it"
+  settle_item "$1" "$5" "${why:+$at}" "$why" "$it"
   it=$(agent-queue show "$1" --json 2>/dev/null)
   settle_row "$1" "$it"
   # Closed, its mark goes at once: an item put back (agent-queue reopen) starts with no miss on record.
   [ "$(item_state "$1" "$it")" != "done" ] || reap_seen "$1"
   # Only a host that does not answer (host_lost) keeps its tree: a reboot or OOM kill leaves the worker up, and the trees
   # left there held slots every wt new scanned, 18 s of an hp-victus launch (ar-10366).
-  { [ -n "$why" ] && [ "${REAP_HOST[$7]:-}" = 1 ]; } || reap_archive "$1" "$2" "$3" "${7:-}" "$it"
+  { [ -n "$why" ] && [ "${REAP_HOST[$at]:-}" = 1 ]; } || reap_archive "$1" "$2" "$3" "${7:-}" "$it"
 }
 
 # run_liveness <agent> <var> -- sets <var> to the witness a run of this agent is judged gone by: its run type's
@@ -301,18 +301,19 @@ host_item_gone() {
 }
 
 host_lost() {
+  [ "$1" != "${FLEET_HOST:-}" ] || return 1   # this machine is no worker to lose
   [ -n "${REAP_HOST[$1]+x}" ] || REAP_HOST[$1]=$(with_roster dispatch_store host-lost -- "$1")
   [ "${REAP_HOST[$1]}" = 1 ]
 }
 
-# host_down <host> <slug> <started> -- sets the caller's `lost` to how the item's run went with its fleet worker: lost
-# (host_lost), rebooted since the run started, or its scope OOM-killed (fleet src/dispatch/hostlive.rs); empty for a run
-# that did not, and for no host. Tab-separated, as settle_item says it: the reap event's cause, the console's words and
-# the note's. It writes the variable, not prints, so the worker's answer stays in REAP_HOST for its next item.
+# host_down <host> <slug> <started> -- sets the caller's `lost` to how the item's run went with its machine: a fleet worker
+# lost (host_lost) or rebooted since the run started, or its scope OOM-killed, the one way asked of this machine, which
+# has no answer in REAP_HOST (fleet src/dispatch/hostlive.rs); empty for a run that did not, and for no host.
+# Tab-separated, as settle_item says it: the reap event's cause, the console's words and the note's. It writes the variable, not prints, so the worker's answer stays in REAP_HOST for its next item.
 host_down() {
   [ -n "$1" ] || return 0
   host_lost "$1" || :
-  lost=$(with_roster dispatch_store host-down --answer "${REAP_HOST[$1]}" -- "$@") || :
+  lost=$(with_roster dispatch_store host-down --answer "${REAP_HOST[$1]:-}" -- "$@") || :
 }
 
 # host_live_mark <slug> <host> -- a reap read the item's run live on its worker, whose answer host_lost holds.
@@ -1138,10 +1139,6 @@ reap_sweep() {
   return 0
 }
 
-# reap_items -- item_sessions over the reap's one read of the queue (REAP_SNAP), when it has one. Set here,
-# never as a prefix: a prefix exports it, and 600 KB in jq's environment fails its exec (E2BIG).
-reap_items() { [ -z "${REAP_SNAP+x}" ] || local ACTIVE_SNAP=$REAP_SNAP; item_sessions; }
-
 # session_reused <state> <server> <tmux session> <host> <started> <claude sessions> [<starting>] -- exit 0 for a review item
 # whose tmux session another run holds, per REAP_SNAP, 1 for none, else the check failed (the rule: fleet dispatch/active.rs).
 session_reused() {
@@ -1150,7 +1147,9 @@ session_reused() {
 }
 
 # reap_once reads the active queue once for its loop, as pass_room reads one for its counts (ar-7539): the items
-# listed (reap_items), their worker sessions asked one ssh a host (SESSION_SNAP), and the candidates live_validate
+# listed (item_sessions over REAP_SNAP, a local of the loop's own subshell, never a prefix: a prefix exports it, and
+# 600 KB in jq's environment fails its exec, E2BIG), their worker sessions asked one ssh a host (SESSION_SNAP), and the
+# candidates live_validate
 # picks from (REAP_SNAP). Each item read the whole queue again and asked its session on its own
 # ssh: 355 s of a 468 s reap on razer-laptop with 58 items in review (2026-12-12, ar-9334). A read that fails lists
 # live. host_down is asked only for an item listed running, the only one settle_item reads it for: its
@@ -1199,9 +1198,12 @@ reap_once() {
       # A peer host's item is closed by its session in that host's clone: read origin before reading it
       # as unclosed, or this failed close conflicts with the peer's ok (ar-4091).
       [ -z "$host" ] || stores_fresh queue || { logline "reaped $sess: queue item $slug left for the next pass: this store could not be brought up to origin"; continue; }
+      # A run on this machine (no host: item_sessions) can be OOM-killed too.
+      # razer-laptop held the lease and reap closed four of its own OOM-killed runs failed, stopped (ar-11264).
+      [ -n "$host" ] || [ "$state" = review ] || host_down "${FLEET_HOST:-}" "$slug" "$started"
       reap_settle "$slug" "$server" "$sess" "$started" "${sess:-${sids##* }}" "$lost" "$host"
     fi
-  done < <(reap_items)
+  done < <([ -z "${REAP_SNAP+x}" ] || local ACTIVE_SNAP=$REAP_SNAP; item_sessions)
   # A mark whose item is no longer active (closed by its session, cancelled) would count for a later
   # item under the slug. No active item at all may be a queue that could not be read: keep them then.
   [ ${#active[@]} -eq 0 ] || for s in "$DIR"/reap-miss/* "$DIR"/host-live/*; do
