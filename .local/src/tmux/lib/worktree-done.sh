@@ -134,6 +134,47 @@ wt_prune_branches() {
   done < <(git -C "$main" branch --merged "$base" --format='%(refname:short) %(worktreepath)' 2>/dev/null)
 }
 
+# wt_gc_all_trees -- every entry under WT_ROOT gc judges, one path a line.
+wt_gc_all_trees() {
+  # A submodule's worktree goes first: it pins the superproject tree its git dir lives in,
+  # so reaping it first frees that tree in this pass rather than the next night's.
+  local d
+  local -a later=()
+  for d in "$WT_ROOT"/* "$WT_ROOT"/.[!.]*; do
+    [ -d "$d" ] || continue
+    # A dot dir is a tool's (.preview, .xdg-agent18) unless it is a linked worktree (.git
+    # FILE): judged by wt_work_reason alone, a git-less one with only caches would read as a
+    # reapable husk, and one holding a clone would be listed as kept every night.
+    case "${d##*/}" in .*) [ -f "$d/.git" ] || continue ;; esac
+    if [ -f "$d/.git" ] && [[ "$(<"$d/.git")" == 'gitdir: '*/modules/*/worktrees/* ]]; then
+      printf '%s\n' "$d"
+    else
+      later+=("$d")
+    fi
+  done
+  [ "${#later[@]}" -eq 0 ] || printf '%s\n' "${later[@]}"
+}
+
+# wt_gc_idle <path> <reason> <dry> -- for a claimed tree whose session is only an idle prompt, close
+# the session and print the tree's new `<state><TAB><action><TAB><reason>`: landed work is then
+# reaped, unlanded work is held like any other. rc 1, printing nothing, when somebody is there.
+wt_gc_idle() {
+  local idle out line why
+  local -a words
+  idle=$(wt_idle_prompt "$1") || return 1
+  if [ "$3" -eq 1 ]; then
+    printf 'claimed\twould close\tan idle prompt, then %s\n' "${2/#its tmux session is live/reaped if nothing else is in it}"
+    return 0
+  fi
+  read -ra words <<<"$idle"
+  if ! out=$(wt_close_idle "$1" "${words[@]}" 2>&1); then
+    printf 'claimed\tkept\t%s\n' "${out//$'\n'/ }"
+    return 0
+  fi
+  line=$(wt_state "$1") why=${line#*$'\t'}
+  printf '%s\tkept\t%s(idle prompt closed)\n' "${line%%$'\t'*}" "${why:+$why }"
+}
+
 cmd_gc() {
   local dry=0 tsv=0 repo='' arg
   for arg in "$@"; do
@@ -146,7 +187,7 @@ cmd_gc() {
   done
 
   local -a candidates=() mains=()
-  local d line path
+  local line path
   if [ -n "$repo" ]; then
     [ -d "$repo" ] || panel_die "not a directory: $repo"
     repo=$(wt_main_repo "$repo") || panel_die "not inside a git repository: $repo"
@@ -154,22 +195,9 @@ cmd_gc() {
       candidates+=("${line%%$PANEL_TAB*}")
     done < <(wt_worktrees_of "$repo")
   else
-    # A submodule's worktree goes first: it pins the superproject tree its git dir lives in,
-    # so reaping it first frees that tree in this pass rather than the next night's.
-    local -a later=()
-    for d in "$WT_ROOT"/* "$WT_ROOT"/.[!.]*; do
-      [ -d "$d" ] || continue
-      # A dot dir is a tool's (.preview, .xdg-agent18) unless it is a linked worktree (.git
-      # FILE): judged by wt_work_reason alone, a git-less one with only caches would read as a
-      # reapable husk, and one holding a clone would be listed as kept every night.
-      case "${d##*/}" in .*) [ -f "$d/.git" ] || continue ;; esac
-      if [ -f "$d/.git" ] && [[ "$(<"$d/.git")" == 'gitdir: '*/modules/*/worktrees/* ]]; then
-        candidates+=("$d")
-      else
-        later+=("$d")
-      fi
-    done
-    candidates+=(${later[@]+"${later[@]}"})
+    while IFS= read -r line; do
+      candidates+=("$line")
+    done < <(wt_gc_all_trees)
   fi
 
   # An empty candidate list is a RESULT, not a success. Every silent-success bug in this
@@ -213,6 +241,9 @@ cmd_gc() {
       [[ " ${mains[*]-} " == *" $main "* ]] || mains+=("$main")
     fi
     action=kept hue=$C_INP
+    if [ "$state" = claimed ] && line=$(wt_gc_idle "$path" "$reason" "$dry"); then
+      IFS=$'\t' read -r state action reason <<<"$line"
+    fi
     case "$state" in
     landed | husk)
       # gc runs unattended, so a daemon it ends goes in the log by pid.
