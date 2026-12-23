@@ -169,7 +169,7 @@ job_running() {
   job_fixture
   echo 'JOB_FAIL="session"' >> "$SANDBOX/agents/game-build.conf"
   . "$HOME/.local/lib/agent-proof.sh"
-  local d; d=$(proof_state_dir); mkdir -p "$d"
+  local d; d=$(proof_state_dir); mkdir -p "$d/game-build"
   printf 'an earlier run\n' > "$d/game-build.stdout.log"
   printf 'step one ran\n' >> "$d/game-build.stdout.log"
   printf 'boom: exit 3\n' > "$d/game-build.stderr.log"
@@ -192,6 +192,23 @@ job_running() {
   : > "$NOTES_FIXTURE/calls.log"
   reap_jobs
   assert_not_called "filed"
+  # The run's finish time and its item are on file, so agentctl liveness leaves its FAILED to the item (ar-2940).
+  local filed; filed=$(cat "$d/game-build/fail_filed")
+  [[ "$filed" =~ ^[0-9]+\ .+-fix$ ]] || fail "fail_filed does not name the run and its item: $filed"
+}
+
+@test "reap: a refused session item leaves no fail_filed, so fleet-liveness still pages the failed run" {
+  job_fixture
+  echo 'JOB_FAIL=session' >> "$SANDBOX/agents/game-build.conf"
+  job_add refused; job_running refused 600
+  job_run_line FAILED "$(date -d '-300 seconds' +%s)"
+  local real="$SANDBOX/bin/agent-queue.real"
+  mv "$SANDBOX/bin/agent-queue" "$real"   # the stub takes its path, so it would exec itself
+  stub agent-queue '[ "$1" != add ] || exit 1; exec "'"$real"'" "$@"'
+  stub logger 'echo "logger $*" >> "$NOTES_FIXTURE/calls.log"'
+  reap_jobs
+  assert_called "was refused; file it by hand"
+  [ ! -e "$HOME/.local/state/agentctl/game-build/fail_filed" ] || fail "a refused filing was recorded as filed"
 }
 
 @test "negative control: an ok job, and a failed one whose runner conf has no JOB_FAIL=session, file no session item" {

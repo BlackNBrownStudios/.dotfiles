@@ -1027,7 +1027,8 @@ _leases_held() {
 #     LastTriggerUSec systemd read back from the stamp of its first arming is not a fire)
 #   - last-outcome STALLED or FAILED for LIVENESS_BAD_STREAK passes in a row (a bad verdict
 #     with no bad_streak file was not counted by proof_report, so it pages: fails closed; the
-#     next start's proof_streak_carry records it as one pass), or
+#     next start's proof_streak_carry records it as one pass), but not the FAILED of a run a
+#     session item was filed for (_fail_filed), or
 #     PENDING with the unit not running
 #   - a timer fire with no run recorded after it: the start was refused or died before
 #     ExecStartPost, so the verdict on file is an older run's and reads green
@@ -1133,7 +1134,7 @@ cmd_liveness() {
         case "$outcome" in
             # FAILED is a pass that ran and failed (game-build, playground-night). bad_streak counts runs, so a
             # runner firing every few minutes stands inside one pass: the pass count still applies (ar-8865).
-            STALLED|FAILED) if _outcome_standing "$n"; then _fault "$n" "${outcome,,}" "$now" '%s: %s' "$n" "$outcome" && rc=1; continue; fi ;;
+            STALLED|FAILED) if ! { [ "$outcome" = FAILED ] && _fail_filed "$n"; } && _outcome_standing "$n"; then _fault "$n" "${outcome,,}" "$now" '%s: %s' "$n" "$outcome" && rc=1; continue; fi ;;
             # PENDING is seeded in ExecStartPost and promoted to STALLED by a stop, so one
             # seen with the unit down means the stop hook never ran.
             PENDING) [ "$running" = 1 ] || { _fault "$n" pending "$now" '%s: PENDING but not running' "$n" && rc=1; }; continue ;;

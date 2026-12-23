@@ -72,6 +72,17 @@ _outcome_standing() {
     [ "$s" -ge "$LIVENESS_BAD_STREAK" ]
 }
 
+# _fail_filed NAME - a session item owns NAME's FAILED: fail_filed, which job_fail_session writes once that item is on the
+# queue, holds "<epoch the failed run finished> <item slug>". Not when last-outcome was written after that run (a later
+# start, or the runner's command run by hand), nor when the item ended other than ok or does not read: then the FAILED is
+# a fault again. Why: a red release held fleet-liveness red until the next release, though an item owned it (ar-2940).
+_fail_filed() {
+    local at slug
+    read -r at slug 2>/dev/null < "$STATE_DIR/$1/fail_filed" && [[ "$at" =~ ^[0-9]+$ ]] || return 1
+    [ "$(stat -c %Y "$(_outcome_file "$1")")" -le "$at" ] || return 1
+    agent-queue show "$slug" --json 2>/dev/null | jq -e '.state != "done" or .status == "ok"' >/dev/null
+}
+
 # Every liveness line pages only when the same fault shows on this many liveness passes in a row (fault_streak
 # in the runner's state dir; a fleet-level line's under $STATE_DIR/.liveness/<key>). A run slow to start or a unit
 # between restarts looks like one for a single 15-minute pass: ar-7120 counted 6 urgent trips in 7 hours, each back
