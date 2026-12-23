@@ -592,6 +592,42 @@ fn a_long_batch_names_six_then_counts_the_rest_inside_the_section_cap() {
     );
 }
 
+/// The day's unqueued plans follow the asks and the reply line, whole, and a full section passes the
+/// channel's caps.
+#[test]
+fn the_decisions_end_with_the_days_plans_inside_the_channel_caps() {
+    let plan = |k: usize| {
+        format!(
+            "File this plan: agent-queue add --plan ~/.claude/plans/{}-{k}.md (or drop it: mark its phases - [-]; unity-core-playground, 29d).",
+            "a".repeat(55)
+        )
+    };
+    let mut i = green();
+    i.plans = (0..5).map(plan).collect();
+    let b = build(&i);
+    // no ask waits: the plans are the whole section
+    assert_eq!(fulls(&b.decisions), i.plans);
+    i.home.decisions = (0..9)
+        .map(|k| {
+            let mut n = need(Kind::Ask, &format!("bat{k:03}"), &format!("Question {k}?"));
+            n.ask = Some(levelled("self"));
+            n
+        })
+        .collect();
+    let b = build(&i);
+    let d = fulls(&b.decisions);
+    assert_eq!(d.len(), DECISIONS_SHOWN + 2 + 5, "{d:?}");
+    assert!(d[DECISIONS_SHOWN + 1].starts_with("Reply once"), "{d:?}");
+    assert_eq!(d[DECISIONS_SHOWN + 2..], i.plans);
+    for (channel, md) in [
+        ("briefing", b.markdown()),
+        ("briefing-agents", b.agents_markdown()),
+    ] {
+        let f = grader::grade(&["--channel", channel], &md);
+        assert!(f.is_empty(), "{channel}: {f:?}\n{md}");
+    }
+}
+
 /// A folded group still names the place of its top row, and a sheet row with no project
 /// has no empty bracket.
 #[test]

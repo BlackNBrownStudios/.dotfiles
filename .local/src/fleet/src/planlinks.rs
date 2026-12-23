@@ -314,16 +314,24 @@ pub fn carried(plan: &str, rows: &[String], filed: &str) -> bool {
         || std::fs::read(filed).is_ok_and(|b| filed_covers(&String::from_utf8_lossy(&b), plan))
 }
 
-/// plans_unqueued's plans: each orphan the board and the filing record do not carry, with whether it
-/// was approved before `cutover`, which reconcile_plans never files (only a hand `add --plan` does).
-/// None when the plans or, with an orphan, the board cannot be read.
+/// A plan [`unfiled`] counts, by its newest approval.
+pub struct Unfiled {
+    pub plan: String,
+    pub project: String,
+    /// When it was approved, in unix seconds.
+    pub approved: i64,
+    /// Approved before the cutover: reconcile_plans never files it, only a hand `add --plan` does.
+    pub old: bool,
+}
+
+/// plans_unqueued's plans: each orphan the board and the filing record do not carry. None when the plans or, with an orphan, the board cannot be read.
 pub fn unfiled(
     l: &Ledger,
     f: &dyn Feeds,
     recent: &HashSet<String>,
     filed: &str,
     cutover: i64,
-) -> Option<Vec<(bool, String)>> {
+) -> Option<Vec<Unfiled>> {
     let orphans = orphaned(unheld(l, f, recent)?, f)?;
     if orphans.is_empty() {
         return Some(Vec::new());
@@ -332,8 +340,16 @@ pub fn unfiled(
     Some(
         orphans
             .iter()
-            .map(|o| (epoch(o).floor() < cutover as f64, field(o, "plan")))
-            .filter(|(_, plan)| !carried(plan, &rows, filed))
+            .map(|o| {
+                let approved = epoch(o).floor() as i64;
+                Unfiled {
+                    plan: field(o, "plan"),
+                    project: field(o, "project"),
+                    approved,
+                    old: approved < cutover,
+                }
+            })
+            .filter(|u| !carried(&u.plan, &rows, filed))
             .collect(),
     )
 }

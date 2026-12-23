@@ -60,6 +60,11 @@ pub fn park(id: &str, unpark: bool) -> Result<String, String> {
     })
 }
 
+/// The plans today's Decisions batch lists, a line each (`due::batch_plans`).
+pub fn batch_plans() -> Result<Vec<String>, String> {
+    Ok(due::batch_plans(&env()?))
+}
+
 /// The ask's trace as `agent-ask trace <id> --json` prints it.
 pub fn trace_json(id: &str) -> Result<String, String> {
     let env = env()?;

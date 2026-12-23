@@ -8,7 +8,7 @@ use crate::call::{strs, Call};
 use crate::clock;
 use crate::dispatch_conf::Conf as DispatchConf;
 use crate::json::Value;
-use crate::planlinks::{self, Feeds, Ledger, Plans};
+use crate::planlinks::{self, Commands, Feeds, Ledger, Plans, Unfiled};
 use agent_core::names::basename;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -74,15 +74,31 @@ fn filed() -> String {
     })
 }
 
-/// Each orphaned plan with an open phase that nothing carries, with whether it is older than the cutover.
-fn unfiled(cache: &Cache) -> Option<Vec<(bool, String)>> {
+/// Each orphaned plan with an open phase that nothing carries, over `reads`.
+fn unfiled_over(reads: &dyn Feeds) -> Option<Vec<Unfiled>> {
     let (ledger, cutover) = window()?;
-    let reads = Reads {
+    let recent = planlinks::recent_transcripts(&conf::home(), conf::PLAN_QUIET_MIN);
+    planlinks::unfiled(&ledger, reads, &recent, &filed(), cutover)
+}
+
+fn unfiled(cache: &Cache) -> Option<Vec<Unfiled>> {
+    unfiled_over(&Reads {
         cache,
         board: io::words(&conf::get("BENCH_BOARD_CMD")),
-    };
-    let recent = planlinks::recent_transcripts(&conf::home(), conf::PLAN_QUIET_MIN);
-    planlinks::unfiled(&ledger, &reads, &recent, &filed(), cutover)
+    })
+}
+
+/// The `n` longest-waiting plans of [`old_line`], oldest approval first, read live: the ones the
+/// daily Decisions batch puts to the human (ask/due.rs). None when a read failed.
+pub fn oldest_old(n: usize) -> Option<Vec<Unfiled>> {
+    unfiled_over(&Commands).map(|plans| oldest(plans, n))
+}
+
+fn oldest(mut plans: Vec<Unfiled>, n: usize) -> Vec<Unfiled> {
+    plans.retain(|p| p.old);
+    plans.sort_by(|a, b| (a.approved, &a.plan).cmp(&(b.approved, &b.plan)));
+    plans.truncate(n);
+    plans
 }
 
 /// The loose rows of every plan approved since the cutover, a plan with a session too.
@@ -113,11 +129,11 @@ pub(super) fn count_lines(cache: &Cache) -> String {
 
 /// One line naming up to 8 of the counted plans approved before `day`, which wait on the human's pick
 /// (the plan's "never auto-filed": its 11-30 run filed 53 phases at once, ar-7060); "" for none.
-fn old_line(plans: &[(bool, String)], day: &str) -> String {
+fn old_line(plans: &[Unfiled], day: &str) -> String {
     let old: Vec<&str> = plans
         .iter()
-        .filter(|(old, _)| *old)
-        .map(|(_, p)| basename(p))
+        .filter(|p| p.old)
+        .map(|p| basename(&p.plan))
         .collect();
     if old.is_empty() {
         return String::new();
@@ -161,9 +177,32 @@ pub(super) fn reap_grace() -> i64 {
 mod tests {
     use super::*;
 
+    fn plan(name: i64, approved: i64, old: bool) -> Unfiled {
+        Unfiled {
+            plan: format!("/p/{name}.md"),
+            project: "demo".into(),
+            approved,
+            old,
+        }
+    }
+
+    #[test]
+    fn the_batch_takes_the_oldest_plans_before_the_cutover() {
+        // 1 is the oldest of all but no pick of the human's: approved since the cutover
+        let plans = vec![
+            plan(4, 40, true),
+            plan(1, 10, false),
+            plan(3, 30, true),
+            plan(2, 20, true),
+        ];
+        let got: Vec<String> = oldest(plans, 2).into_iter().map(|p| p.plan).collect();
+        assert_eq!(got, ["/p/2.md", "/p/3.md"]);
+        assert_eq!(oldest(vec![plan(2, 20, true)], 5).len(), 1);
+    }
+
     #[test]
     fn the_old_plans_line_names_eight_and_counts_the_rest() {
-        let plans: Vec<(bool, String)> = (1..=10).map(|i| (i != 1, format!("/p/{i}.md"))).collect();
+        let plans: Vec<Unfiled> = (1..=10).map(|i| plan(i, i, i != 1)).collect();
         let line = old_line(&plans, "2026-12-01");
         assert!(line.starts_with("plans_unqueued: 9 plans approved before 2026-12-01 wait"));
         assert!(line.ends_with(

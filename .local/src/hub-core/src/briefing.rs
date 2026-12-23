@@ -41,7 +41,7 @@ use shipped::*;
 /// (`channels.toml [channel.briefing]`).
 pub const NEEDS_SHOWN: usize = 5;
 /// Decisions names at most this many, then a "more" line, then the one-reply line
-/// (`channels.toml [channel.briefing]` caps the section at 8).
+/// (`channels.toml [channel.briefing]` caps the section at 13, with the day's 5 plans).
 pub const DECISIONS_SHOWN: usize = 6;
 /// How long one line of Landed, Builds, Overnight and Money may be (the same channel's cap). A
 /// Needs you item takes the `next` role's cap instead.
@@ -120,7 +120,7 @@ pub struct Briefing {
     /// One `next` per line of Needs you.
     pub needs: Vec<Shown>,
     /// The daily batch: each ask below critical (an approval too) and each plan approval, with its pick, then the
-    /// one-reply line. Empty when none waits. The overview only (`markdown`).
+    /// one-reply line, then the day's unqueued plans. Empty when none waits. The overview only (`markdown`).
     pub decisions: Vec<Shown>,
     /// Overview sections, one note per markdown bullet body.
     pub landed: Vec<Shown>,
@@ -171,6 +171,9 @@ pub struct Inputs {
     pub sources: Option<Vec<Account>>,
     /// comms' one-line inbox summary.
     pub mail_stats: Option<Shown>,
+    /// The unqueued plans today's Decisions batch lists, one line each with its verbs; empty for a
+    /// caller that renders no Decisions section.
+    pub plans: Vec<String>,
     /// What the app stores and Steam made yesterday (`store-sales`); None when it could not run, or for
     /// a caller that renders no Money section.
     pub sales: Option<Vec<crate::money::Source>>,
@@ -929,7 +932,9 @@ pub fn build(i: &Inputs) -> Briefing {
     let waits: Vec<Need> = rows.iter().filter(|r| !r.is_decision()).cloned().collect();
     let n = waits.len();
     let needs = needs(&waits, i.now);
-    let decisions = decisions(&rows, i.now);
+    let mut decisions = decisions(&rows, i.now);
+    // After the one-reply line: taking every pick files no plan.
+    decisions.extend(i.plans.iter().cloned());
     let areas = vec![
         infra(i),
         sessions(i),
@@ -1251,6 +1256,10 @@ pub fn gather(since: i64, now: i64) -> Inputs {
         );
         (state, queue, home)
     });
+    match fleet_tools::ask::hub::batch_plans() {
+        Ok(p) => i.plans = p,
+        Err(e) => i.errors.note(&e),
+    }
     match money.join() {
         Ok(m) => {
             i.errors.extend(Shown::notes(m.unread()));
@@ -1380,6 +1389,7 @@ fn gather_from(since: i64, now: i64, home: impl FnOnce() -> (Value, Queue, Home)
         drill: drill_links(&home_dir),
         sources,
         mail_stats: mail_stats(&comms),
+        plans: vec![],
         sales: None,
         trader: None,
         errors: Shown::notes(errors),

@@ -146,7 +146,8 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
                                       --propose files each as one agent-propose, which on accept
                                       queues the standing-orders.conf row. assume-due runs it hourly
   agent-ask batch [--take]            the daily Decisions batch: list today's (an ask stays in each day's
-                                      batch until answered), or with --take answer it with its recommendations
+                                      batch until answered) and the oldest unqueued plans, or with --take
+                                      answer its asks with their recommendations (a plan is never taken)
                                       (ask/due.rs batch; README, "The daily Decisions batch")
   agent-ask trace <id> [--json]       the ask's Full log: its timeline, the judge's call line
                                       (model, time, cost, prompt sha, raw) and Langfuse link
