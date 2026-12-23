@@ -532,6 +532,10 @@ ask_home() { dispatch_store ask-home --tag "$3" --state "$4" --why "$5" -- "$1" 
 # reap_ask_held -- a queued item a pending ask holds goes back to its board row once that can carry the wait (askhome.rs).
 reap_ask_held() { settled reap-ask-held --hours "$DISPATCH_ORPHAN_HOURS" </dev/null; }
 
+# lost_ladder <item json> -> the fields that send a lost trainee or direct run's row back on claude, as its own tail does
+# (trainee_verbs.rs requeue), else nothing: the ladder takes a row once, so one left on its harness never starts (ar-11292).
+lost_ladder() { jq -r 'select((.trainee // "") + (.direct // "") != "") | "agent=claude model= pin= routed="' <<<"$1"; }
+
 # settle_item <slug> <session> [lost host] [why host_down gave] [item json] -- its session is gone. The item json, when given,
 # is the caller's read of it (reap_settle, settle_sessionless), so the state and fields come from that one read. Closed by the session: nothing to do.
 # Still open, it goes by its PR's state (merged: when the item has one, else item_pr_state): MERGED records merged: and is done ok (and
@@ -601,9 +605,7 @@ settle_item() {
       reap_move "$1" queued --cause lost --if "$st" >/dev/null || return 0
       br=$(jq -r 'select((.pr // "") == "") | .branch // empty' <<<"$it")
       sids=$(jq -r '.sessions // ""' <<<"$it")
-      # A trainee or direct run's row goes to claude, as its tail sends it back: the ladder takes a row once, so one still pinned to its harness never starts (ar-11292).
-      local -a back=(); [ -z "$(jq -r '(.trainee // "") + (.direct // "")' <<<"$it")" ] || back=(agent=claude model= pin= routed=)
-      agent-queue set "$1" "lost=$3${sids:+ $sids}" ${br:+"salvage=$br"} ${oom:+"oom=$oom"} ${back[@]+"${back[@]}"} >/dev/null ||
+      agent-queue set "$1" "lost=$3${sids:+ $sids}" ${br:+"salvage=$br"} ${oom:+"oom=$oom"} $(lost_ladder "$it") >/dev/null ||
         logline "reaped $2: queue item $1 requeued, but lost: and salvage: did not record: its next brief starts from the trunk"
       note_add "$1" "$it" "session $2 $was; requeued from ${br:-${pr:-the trunk}}"
       dispatch_event reaped "$(jq -r '.project // empty' <<<"$it")" "$cause" --item "$1" --id "$(chain_row_key "$it")" --why "item was $st"
