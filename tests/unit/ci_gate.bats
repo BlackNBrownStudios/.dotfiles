@@ -172,9 +172,6 @@ hosted_faults() {
   grep -qF -- "(needs.image.outputs.job-image == '' || matrix.runner == 'hosted')" "$1" || echo "test-image: a hosted shard loads no image"
   # The fork rule: the queue-bin job asks the same fork question as the &pool anchor, and a fork
   # sends every shard hosted whatever the hosted-free count says.
-  grep -qE "^      SHARD_FORK: .*head\.repo\.full_name != github\.repository" "$1" || echo "queue-bin: no fork test on SHARD_FORK"
-  grep -qxF "      HOME_LABELS: \${{ needs.image.outputs.job-pod != '' && needs.image.outputs.job-pod || vars.LINUX_RUNNER_LIGHT }}" "$1" || echo "queue-bin: HOME_LABELS is not the set the pool shards take"
-  grep -qxF '      HOSTED_CAP: ${{ vars.CI_HOSTED_CAP }}' "$1" || echo "queue-bin: HOSTED_CAP is not the CI_HOSTED_CAP variable"
   grep -qF 'counts=$(tests/hosted-busy.sh "$GITHUB_RUN_ID")' "$1" || echo "queue-bin: the hosted-free count does not read the live hosted load"
   grep -qF '::notice title=pool shards::' "$1" || echo "queue-bin: no pool shards notice for other runs' home line"
   grep -qF '::notice title=home set::$HOME_LABELS' "$1" || echo "queue-bin: no home set notice, so other runs cannot tell whose line its shards join"
@@ -185,6 +182,13 @@ import sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
 holders = [n for n, j in jobs.items() if any("title=hosted shards" in str(s.get("run")) for s in j.get("steps", []))]
 q = jobs["queue-bin"]
+# The step's env over the job's: a setting left on another job reaches the split empty.
+env = {**q.get("env", {}), **(q["steps"][-1].get("env") or {})}
+if "head.repo.full_name != github.repository" not in str(env.get("SHARD_FORK")): print("queue-bin: no fork test on SHARD_FORK")
+if env.get("HOME_LABELS") != "${{ needs.image.outputs.job-pod != '' && needs.image.outputs.job-pod || vars.LINUX_RUNNER_LIGHT }}": print("queue-bin: HOME_LABELS is not the set the pool shards take")
+if env.get("HOSTED_CAP") != "${{ vars.CI_HOSTED_CAP }}": print("queue-bin: HOSTED_CAP is not the CI_HOSTED_CAP variable")
+if env.get("WEIGHTS_TABLE") != "${{ needs.weights.outputs.table }}": print("queue-bin: the split gets no weights table")
+if q.get("permissions", {}).get("checks") != "read": print("queue-bin: it cannot read other runs' notices (checks: read)")
 if holders != ["queue-bin"]: print("queue-bin: the hosted shards notice is in", holders)
 if "::notice title=hosted shards::" not in str(q["steps"][-1].get("run")): print("queue-bin: a step follows the split")
 if str(q["steps"][-1].get("run")).count("::notice title=hosted shards::") > 1: print("queue-bin: not one hosted shards notice")
@@ -228,6 +232,21 @@ EOF
   run hosted_faults "$BATS_TEST_TMPDIR/early.yml"
   assert_output --partial "queue-bin: it does not wait for the pick"
   assert_output --partial "fast: it waits for weights, which may end after the split"
+  # A setting moved to the weights job, where the split does not run, is named.
+  python3 -I - "$WF" "$BATS_TEST_TMPDIR" <<'EOF'
+import sys, yaml
+for key in ("HOSTED_CAP", "HOME_LABELS", "SHARD_FORK", "checks"):
+    wf = yaml.safe_load(open(sys.argv[1]))
+    kind = "permissions" if key == "checks" else "env"
+    q, w = wf["jobs"]["queue-bin"], wf["jobs"]["weights"]
+    w.setdefault(kind, {})[key] = q[kind].pop(key)
+    yaml.safe_dump(wf, open(f"{sys.argv[2]}/moved-{key}.yml", "w"), width=100000)
+EOF
+  local key
+  for key in HOSTED_CAP HOME_LABELS SHARD_FORK checks; do
+    run hosted_faults "$BATS_TEST_TMPDIR/moved-$key.yml"
+    assert_output --regexp "queue-bin: .*$key"
+  done
   sed '/::notice title=home set::/a\      - run: echo late' "$WF" >"$BATS_TEST_TMPDIR/late.yml"
   run hosted_faults "$BATS_TEST_TMPDIR/late.yml"
   assert_output --partial "queue-bin: a step follows the split"
@@ -723,7 +742,7 @@ jq --arg e "$e" --arg s "$s" \
 EOF
   printf '%s\n' '#!/bin/bash' 'echo "git $*" >>"$W/calls.log"; exit "${STUB_FETCH_RC:-0}"' >"$d/bin/git"
   printf '%s\n' '#!/bin/bash' 'echo "pick $*" >>"$W/calls.log"; [ -z "${PICK_DEADLINE_S+x}" ] || echo "pick-deadline=$PICK_DEADLINE_S" >>"$W/calls.log"; [ "$1" = "${STUB_EMPTY_PICK:-}" ] || echo "$1/a.bats"' >"$d/tests/pick.sh"
-  printf '%s\n' '#!/bin/bash' 'echo "shard hosted-free=${SHARD_HOSTED_FREE-unset}" >>"$W/calls.log"; echo "shard lines=${SHARD_LINES-unset}" >>"$W/calls.log"; echo "[]"' >"$d/tests/shard.sh"
+  printf '%s\n' '#!/bin/bash' 'echo "shard hosted-free=${SHARD_HOSTED_FREE-unset}" >>"$W/calls.log"; echo "shard lines=${SHARD_LINES-unset}" >>"$W/calls.log"; [ -z "${SHARD_WEIGHTS-}" ] || sed "s/^/table /" "$SHARD_WEIGHTS" >>"$W/calls.log"; echo "[]"' >"$d/tests/shard.sh"
   printf '%s\n' '#!/bin/bash' 'echo "${STUB_BUSY_OUT:-}"; exit "${STUB_BUSY_RC:-0}"' >"$d/tests/hosted-busy.sh"
   printf '%s\n' '#!/bin/bash' 'echo "weights-run" >>"$W/calls.log"; echo "${STUB_WR_OUT:-}"; exit "${STUB_WR_RC:-0}"' >"$d/tests/weights-run.sh"
   chmod +x "$d/bin/"* "$d/tests/"*
@@ -849,6 +868,14 @@ print(j["timeout-minutes"] if j["env"].get("WEIGHTS_TIMEOUT_MIN") == j["timeout-
   SHARD_FORK=1 run run_step "$WF" queue-bin split pull_request
   run grep '^shard ' "$BATS_TEST_TMPDIR/w/calls.log"
   assert_output "$(printf 'shard hosted-free=unset\nshard lines=unset')"
+  HOSTED_CAP='' run run_step "$WF" queue-bin split pull_request
+  run grep '^shard ' "$BATS_TEST_TMPDIR/w/calls.log"
+  assert_output "$(printf 'shard hosted-free=unset\nshard lines=unset')"
+  # The weights table reaches the split; without it every picked tier starts its most shards.
+  WEIGHTS_TABLE=$'unit/a.bats\t9' run run_step "$WF" queue-bin split pull_request
+  assert_success
+  run grep '^table ' "$BATS_TEST_TMPDIR/w/calls.log"
+  assert_output "$(printf 'table unit/a.bats\t9')"
 }
 
 @test "the picks job names a job idle exactly when its pick is empty (a schedule run has no fix check), and the ui job skips on its pick" {

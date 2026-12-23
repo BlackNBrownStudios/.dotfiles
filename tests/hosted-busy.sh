@@ -98,7 +98,9 @@ gh_get() {
     budget=$((DEADLINE_S - SECONDS))
     ((budget < 5)) && budget=5
     ((budget > 20)) && budget=20
-    code=$(curl -sS --max-time "$budget" -o "$out" -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$@" "$api/$path") || rc=$?
+    # -q (first) skips a ~/.curlrc: the test image's (tests/Dockerfile) retries each GET 8 times, 15 s
+    # apart, inside one attempt, where the deadline above cannot stop it.
+    code=$(curl -q -sS --max-time "$budget" -o "$out" -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$@" "$api/$path") || rc=$?
     if [ "$rc" = 0 ] && [[ $code == 2* ]]; then
       cat "$out"
       return 0

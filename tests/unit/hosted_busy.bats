@@ -18,6 +18,8 @@ setup() {
   mkdir -p "$API/flaky"
   cat >"$BATS_TEST_TMPDIR/bin/curl" <<EOF
 #!/usr/bin/env bash
+# Without a leading -q the test image's ~/.curlrc retries inside the call, past the count's deadline.
+[ "\$1" = -q ] || { echo "curl: called without -q first" >&2; exit 2; }
 url=\${!#}
 out=/dev/stdout
 while [ \$# -gt 1 ]; do
@@ -501,5 +503,4 @@ fixture_notices() {
   grep -qF '::notice title=hosted shards::' "$wf" || fail "the queue-bin job puts no 'hosted shards' notice"
   grep -qF '::notice title=pool shards::' "$wf" || fail "the queue-bin job puts no 'pool shards' notice"
   grep -qF '::notice title=home set::' "$wf" || fail "the queue-bin job puts no 'home set' notice"
-  grep -qE '^ +checks: read' "$wf" || fail "the queue-bin job cannot read check-run annotations"
 }

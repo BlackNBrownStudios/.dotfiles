@@ -1509,8 +1509,8 @@ jobs:
   # .local/bin/agent-land, .local/bin/claude-acct, .local/bin/agent-ask, .local/bin/fleet-bench, .local/bin/fleet-dispatch and .local/bin/fleet-sessions link to its built binaries, which a fresh checkout lacks, and the lean and
   # editors images have no toolchain. This job builds them once in the rust stage, or restores them
   # from a cache keyed on the crate and the bash whose hashes they embed, and hands them to every bats
-  # job as an artifact (.github/actions/queue-bin). It runs beside weights, both after image, so a bats
-  # job waits on it only when weights is done first. Only a run that is not a pull request saves; the
+  # job as an artifact (.github/actions/queue-bin). It runs after image and weights,
+  # and every bats job waits on it. Only a run that is not a pull request saves; the
   # same registry copy is what the private repo's jobs fetch (.github/actions/fleet-bin).
   queue-bin:
     name: fleet front binaries
