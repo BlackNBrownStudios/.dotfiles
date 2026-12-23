@@ -75,7 +75,6 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/launch.sh` | `sandbox_wrap` | branch | a canary item wraps in canary start and record-end, a trainee in trainee-review | judged_by | ar-3981 |
 | `.local/src/fleet-dispatch/lib/pace.sh` | `gate` | branch | a trainee pass skips the gate that holds the others | item_match | keep |
 | `.local/src/fleet-dispatch/lib/pace.sh` | `held_return` | name | sources canary-return.sh and returns a held canary to its lane | item_match | keep |
-| `.local/src/fleet-dispatch/lib/pace.sh` | `live_runs` | branch | counts panel runs, or with --gateway the runs that are not claude, per worker | holds_claude_room | ar-3981 |
 | `.local/src/fleet-dispatch/lib/pace.sh` | `other_source_start` | branch | a trainee candidate other than claude takes the free source's room first | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/pass.sh` | `cmd_run` | branch | a pass tops up the canary lane, then runs the trainee floor | item_match | keep |
 | `.local/src/fleet-dispatch/lib/pass.sh` | `canary_top_up` | owner | tops the queue up with canary items for the lanes that have room | item_match | ar-3981 |
@@ -151,6 +150,7 @@ These files read a run type too. Their rows are checked for existence only, so a
 | `.local/src/fleet/src/bench/live.rs` | `sandbox` | branch | the sandbox KPI covers claude and codex runs | default | open |
 | `.local/src/fleet/src/live_sessions.rs` | `eligible` | branch | a live account that is codex or opencode is no claude session | holds_claude_room | open |
 | `.local/src/fleet/src/dispatch/ladder.rs` | `harness_run_dbs` | owner | the opencode.db of each lane-sandboxed harness | end_classifier | ar-3981 |
+| `.local/src/fleet/src/dispatch/live.rs` | `on_panel` | branch | the runner's own run holds units only when its run type, or its launcher's, is watched on the panel | liveness | done |
 | `.local/src/fleet/src/session_outcomes/headless/agy.rs` | `rows` | owner | the outcome rows of agy runs | end_classifier | ar-3981 |
 | `.local/src/fleet/src/session_outcomes/headless/codex.rs` | `rows` | owner | the outcome rows of Codex rollouts | end_classifier | ar-3981 |
 | `.local/src/fleet/src/session_outcomes/headless/opencode.rs` | `rows` | owner | the outcome rows of opencode sessions, read from session_v2 | end_classifier | ar-3981 |

@@ -274,9 +274,14 @@ pub(crate) fn stage_line(bin: &str, stage: &str, flags: &[&str]) -> Option<Strin
     stage_held(bin, stage, res.map(|(_, r)| r.as_str()), flags)
 }
 
+/// STAGE's hold line while it is held, read by the dispatcher's own hold tool; None while free.
+pub(crate) fn held_line(stage: &str) -> Option<String> {
+    stage_line(&hold_bin(), stage, &[])
+}
+
 /// Whether the stage's hold is set, for a native step that stops while it is.
 pub(super) fn held(stage: &str) -> bool {
-    stage_line(&hold_bin(), stage, &[]).is_some()
+    held_line(stage).is_some()
 }
 
 /// stage-hold.sh `stage_held`: the stage's hold line while it is held (a registry that names no hold for

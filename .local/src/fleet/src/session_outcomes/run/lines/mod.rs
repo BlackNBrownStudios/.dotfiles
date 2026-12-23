@@ -4,7 +4,7 @@ use super::credit::Credit;
 use super::rework::CANDIDATE_DAYS;
 use crate::clock::utc_z;
 use crate::ere::Ere;
-use crate::json::{self, count, Value};
+use crate::json::{self, count, text, Value};
 use crate::outcome_rows::{account_dir, DAY};
 use crate::session_outcomes::inputs::prs::merged_epoch;
 use std::collections::HashMap;
@@ -43,10 +43,6 @@ fn or(v: &Value, alt: Value) -> Value {
 
 fn list(v: &Value) -> Value {
     or(v, Value::Arr(vec![]))
-}
-
-fn text(s: &str) -> Value {
-    Value::Str(s.to_string())
 }
 
 fn state(pr: &Value, is: &str) -> bool {

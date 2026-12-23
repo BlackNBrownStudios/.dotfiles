@@ -39,6 +39,11 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         .or_else(|| route(c, super::picks::OPS))
         .or_else(|| route(c, super::walkload::OPS))
         .or_else(|| route(c, super::pace::OPS))
+        .or_else(|| route(c, super::lease::OPS))
+        .or_else(|| route(c, super::load::OPS))
+        .or_else(|| route(c, super::gate::OPS))
+        .or_else(|| route(c, super::marks::OPS))
+        .or_else(|| route(c, super::snap::OPS))
         .or_else(|| route(c, super::ladder::OPS))
         .or_else(|| route(c, super::runnow::OPS))
         .or_else(|| route(c, super::records::OPS))
@@ -47,8 +52,8 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         .or_else(|| route(c, super::lost::OPS))
         .or_else(|| route(c, super::live::OPS))
         .or_else(|| route(c, super::locks::OPS))
-        .or_else(|| route(c, super::covered::OPS))
         .or_else(|| route(c, super::stalled::OPS))
+        .or_else(|| route(c, super::rowstate::OPS))
         .or_else(|| route(c, super::status::OPS))
         .or_else(|| route(c, super::reads::OPS))
         .or_else(|| route(c, super::record::OPS))
@@ -138,13 +143,6 @@ mod tests {
         assert_eq!(run(&args(&["item-tag", "a", "b"])), 64);
         assert_eq!(run(&args(&["cluster-item"])), 64);
         assert_eq!(run(&args(&["short-item", "extra"])), 64);
-    }
-
-    #[test]
-    fn other_room_with_no_readable_map_is_no_room_not_a_refusal() {
-        let none = "/nonexistent/harnesses.json";
-        assert_eq!(run(&args(&["other-room", "--harnesses", none])), 1);
-        assert_eq!(run(&args(&["other-room"])), 64);
     }
 
     #[test]
