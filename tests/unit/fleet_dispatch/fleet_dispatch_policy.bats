@@ -73,7 +73,7 @@ load 'main'
   for k in 'requested row' 'decide(app): fold it' 'typed decide' 'pad run' 'waybar row' 'tier two' 'started' 'untagged'; do pr_lane_verdict "$k"; done
   pr_lane_verdict unclear unclear false
 
-  run t3_rows ''
+  run walk_store t3 ''
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'requested row,unclear,untagged'
   fill
   assert_success
@@ -249,30 +249,30 @@ J
   assert_equal "$(latest_verdicts | jq -r 'select(.key == "olddisp") | .verdict')" dispatch
 }
 
-@test "judge shares a capped batch across projects: each project's best row, then each one's next" {
+@test "judge asks across projects: each project's best row, then each one's next" {
   # the first call's prompt: the rows it leaves out are asked for again in a second one
   stub judge-stub '[ -e "$NOTES_FIXTURE/prompt" ] || printf "%s" "$2" > "$NOTES_FIXTURE/prompt"
     printf "%s\n" "{\"verdicts\":[{\"project\":\"p\",\"owner\":\"human\",\"key\":\"p1\",\"verdict\":\"skip\",\"rule\":\"unclear\"}]}"'
-  DISPATCH_JUDGE_MAX=3 run judge '{"project":"p","stage":"prod","owner":"human","key":"p1","text":"- [ ] p1","prio":1}
+  run judge '{"project":"p","stage":"prod","owner":"human","key":"p1","text":"- [ ] p1","prio":1}
 {"project":"p","stage":"prod","owner":"human","key":"p2","text":"- [ ] p2","prio":1}
 {"project":"p","stage":"prod","owner":"human","key":"p3","text":"- [ ] p3","prio":1}
 {"project":"a","stage":"alpha","owner":"human","key":"a1","text":"- [ ] a1","prio":2}'
   assert_success
-  # Rank alone would send p1, p2, p3 and never a1.
-  assert_equal "$(grep -o '"key":"[a-z0-9]*"' "$NOTES_FIXTURE/prompt" | cut -d'"' -f4 | paste -sd, -)" 'p1,a1,p2'
+  # Rank alone would send p1, p2, p3 and a1 last.
+  assert_equal "$(grep -o '"key":"[a-z0-9]*"' "$NOTES_FIXTURE/prompt" | cut -d'"' -f4 | paste -sd, -)" 'p1,a1,p2,p3'
 }
 
-@test "judge: a cleanup row goes first within a round, never ahead of it; a project with no cleanup row still gets its slot" {
+@test "judge: a cleanup row goes first within a round, never ahead of it" {
   # the first call's prompt: the rows it leaves out are asked for again in a second one
   stub judge-stub '[ -e "$NOTES_FIXTURE/prompt" ] || printf "%s" "$2" > "$NOTES_FIXTURE/prompt"
     printf "%s\n" "{\"verdicts\":[{\"project\":\"p\",\"owner\":\"human\",\"key\":\"p1\",\"verdict\":\"skip\",\"rule\":\"unclear\"}]}"'
-  DISPATCH_JUDGE_MAX=3 run judge '{"project":"p","stage":"prod","owner":"human","key":"p1","text":"- [ ] p1","prio":1,"cleanup":0}
+  run judge '{"project":"p","stage":"prod","owner":"human","key":"p1","text":"- [ ] p1","prio":1,"cleanup":0}
 {"project":"p","stage":"prod","owner":"human","key":"p2","text":"- [ ] p2","prio":1,"cleanup":0}
 {"project":"p","stage":"prod","owner":"human","key":"p3","text":"- [ ] p3","prio":1,"cleanup":0}
 {"project":"a","stage":"alpha","owner":"human","key":"a1","text":"- [ ] a1","prio":0}'
   assert_success
-  # Cleanup ahead of the rounds sent p1, p2, p3 and never a1.
-  assert_equal "$(grep -o '"key":"[a-z0-9]*"' "$NOTES_FIXTURE/prompt" | cut -d'"' -f4 | paste -sd, -)" 'p1,a1,p2'
+  # Cleanup ahead of the rounds sent p1, p2, p3 and a1 last.
+  assert_equal "$(grep -o '"key":"[a-z0-9]*"' "$NOTES_FIXTURE/prompt" | cut -d'"' -f4 | paste -sd, -)" 'p1,a1,p2,p3'
 }
 
 @test "gate names every closed gate, room's own reason included; a dispatch hold is the only answer when it holds" {
@@ -427,20 +427,20 @@ J
   pr_lane_verdict 'auth judged' web; pr_lane_verdict 'auth fits' web2; pr_lane_verdict 'auth secret' web3
   jq -c 'if .key == "auth judged" or .key == "auth secret" then .rule = "auth-pr" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
 
-  run t3_rows ''
+  run walk_store t3 ''
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'auth judged'
   # The judge's walk sees the unjudged auth row too, so it can name auth-pr; a secret word beside auth keeps it out.
-  run t3_rows '' judging
+  run walk_store t3 '' judging
   assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'auth fits,auth judged,auth unjudged'
   # NEGATIVE CONTROL: the row with no auth-pr verdict still reads as the human's to merge
-  # (the walk names the auth-pr line for a row a word holds; t3_rows above takes it only under the verdict)
+  # (the walk names the auth-pr line for a row a word holds; the t3 walk above takes it only under the verdict)
   assert_equal "$(walk_of '- [ ] feat(web): a read-only login page in src/auth.rs #tier/3')" '|tier3 skip: auth|tier3 only: the tier-3 gate takes it under auth-pr, as a PR the human merges'
   assert_equal "$(walk_of '- [ ] feat(web): show the user name after auth #tier/3')" '|tier3 skip: auth|tier3 only: the tier-3 gate takes it under auth-pr, as a PR the human merges'
   # auth-pr lets through words alone: the same auth-pr row tagged #needs/human-merge stays the human's (P5, ar-10077)
   assert_equal "$(walk_of '- [ ] feat(web): a read-only login page in src/auth.rs #tier/3 #needs/human-merge')" '|tier3 skip: #needs/human-merge|'
   sed -i 's|src/auth.rs #tier/3$|& #needs/human-merge|' "$NOTES_FIXTURE/rows.agent-runtime.agent"
-  run t3_rows ''
+  run walk_store t3 ''
   assert_success
   assert_output ''
   sed -i 's| #needs/human-merge$||' "$NOTES_FIXTURE/rows.agent-runtime.agent"
@@ -468,7 +468,7 @@ J
     row agent-runtime agent "no $((i += 1))" "- [ ] feat(web): fix $w #tier/3"
   done
   # The judge's walk passes any row that names auth words alone, so it lists those and no other.
-  run t3_rows '' judging
+  run walk_store t3 '' judging
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'auth 1,auth 2,auth 3,auth 4,auth 5,auth 6,auth 7'
 }

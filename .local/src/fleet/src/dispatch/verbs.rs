@@ -243,21 +243,18 @@ fn stage_rows() -> Vec<String> {
         all.iter().map(|(s, _)| s.as_str()).collect()
     };
     ids.into_iter()
-        .filter_map(|s| stage_held(s, arrow(&all, s)).map(|out| format!("{s}\t{out}")))
+        .filter_map(|s| {
+            let res = all.iter().find(|(id, _)| id == s).map(|(_, r)| r.as_str());
+            stage_held(s, res).map(|out| format!("{s}\t{out}"))
+        })
         .collect()
 }
 
-/// stage-hold.sh `stage_free`, negated: whether `stage` is held.
+/// Whether the stage's hold is set, for a native step that stops while it is.
 pub(super) fn held(stage: &str) -> bool {
     let all = arrows().unwrap_or_default();
-    stage_held(stage, arrow(&all, stage)).is_some()
-}
-
-/// The hold the registry's arrows name for `stage`.
-fn arrow<'a>(all: &'a [(String, String)], stage: &str) -> Option<&'a str> {
-    all.iter()
-        .find(|(id, _)| id == stage)
-        .map(|(_, r)| r.as_str())
+    let res = all.iter().find(|(id, _)| id == stage);
+    stage_held(stage, res.map(|(_, r)| r.as_str())).is_some()
 }
 
 /// stage-hold.sh `stage_held`: the stage's hold line while it is held (a registry that names no hold for

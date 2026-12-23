@@ -172,6 +172,9 @@ starved_items() {
   items=$(dispatch_store starved-items --cut "$1" --now "$(date +%s)" --fresh-h "$DISPATCH_ASK_FRESH_H" <<<"$2") || return 1
 }
 
+# held_queued <cut epoch> -> the queued items reap_held_rows returns that were already held at <cut> (heldrows.rs).
+held_queued() { dispatch_store held-queued --cut "$1"; }
+
 # starved_side <stuck_rows lines> [<unowned_streak lines>] [<fill_held_streak line>] [<starts_failing line>] -> the
 # stalled_full and failing lines, the held fill's line, the held queue items (held_queued over DISPATCH_STARVED_MIN),
 # those rows under their header, then the KPI lines, and rc 1 when there is any: what trips cmd_starved on a return
@@ -243,10 +246,9 @@ unowned_streak() {
 # ($ROW_STATE, row_state_write) reads as unowned and that nothing will move: a row behind a gate `agent-queue gate`
 # calls dead (load_gates: an #ask/ cancelled, gone or answered with another option, an #after/ whose why names the gate
 # it should be), which nothing promotes, and a row carrying a move (an #after/ on a row dropped or never filed is
-# route's ungate) that was unowned in the record before ($ROW_STATE_PREV) too, when route had room to take that move
-# (no promote hold, and for any move but a link, which is never capped, no more capped moves than DISPATCH_EXIT_MAX),
-# so it tried and did not move it. A settle row is no trip: reap's sweeps hold a row for DISPATCH_REAP_GRACE, or until
-# its orphan timer, on purpose, and that timer bounds it (ar-8999). A backlog route drains over several passes is not a trip, nor is a row no route moves (no worker, a project dispatch does not list): that is the row-state report's. Nothing with no
+# route's ungate) that was unowned in the record before ($ROW_STATE_PREV) too, when no promote hold kept
+# route from it, so it tried and did not move it. A settle row is no trip: reap's sweeps hold a row for DISPATCH_REAP_GRACE, or until
+# its orphan timer, on purpose, and that timer bounds it (ar-8999). Nor is a row no route moves a trip (no worker, a project dispatch does not list): that is the row-state report's. Nothing with no
 # record younger than DISPATCH_STARVED_MIN, and no record before unless it is younger than twice that: a host that
 # retakes the fleet lease keeps its last tenure's record until its first pass, and on 2026-12-11 razer's three-day-old
 # one named four rows dropped or re-asked since (ar-5747); a dispatch that stopped is stopped_line's. On 2026-11-07 trader's Kalshi phases sat behind cancelled ask ybXZIM and nothing named them; reap now settles
@@ -255,13 +257,10 @@ stuck_rows() {
   local room=1
   kept_read "$ROW_STATE" "$DISPATCH_STARVED_MIN" '.rows | length' >/dev/null || return 0
   ! stage_held promote >/dev/null || room=''   # route_rows does not run while promote is held (exits_pass)
-  # bounded: a number or flag with a null or zero default
-  jq -r --slurpfile prev <(kept_read "$ROW_STATE_PREV" "$(( DISPATCH_STARVED_MIN * 2 ))" || echo '{}') --arg room "$room" --argjson max "${DISPATCH_EXIT_MAX:-0}" '
-    ($prev[0].rows // [] | map(select((.live | not) and .move != null))) as $pm
-    | ($room != "" and ($max == 0 or ($pm | map(select(.move | IN("link", "settle") | not)) | length) <= $max)) as $tried
-    | ($pm | map({key: "\(.project)\t\(.key)", value: true}) | from_entries) as $was
+  jq -r --slurpfile prev <(kept_read "$ROW_STATE_PREV" "$(( DISPATCH_STARVED_MIN * 2 ))" || echo '{}') --arg room "$room" '
+    ($prev[0].rows // [] | map(select((.live | not) and .move != null) | {key: "\(.project)\t\(.key)", value: true}) | from_entries) as $was
     | .rows[]? | select((.live | not) and ((.why | contains(" never clears: "))
-        or (.move != null and .move != "settle" and ($tried or (.move == "link" and $room != "")) and $was["\(.project)\t\(.key)"])))
+        or (.move != null and .move != "settle" and $room != "" and $was["\(.project)\t\(.key)"])))
     | "\(.key) (\(.project), \(.state)): \(.why)"' "$ROW_STATE" 2>/dev/null
   return 0
 }
@@ -381,7 +380,7 @@ stall_reads() {
 # area ranks first in the day_picks ranking, ar-8230; ar-10337 builds it over day_picks so tier-3 rows rank too)
 # and ready. A row no worker or judge reads (a DISPATCH_T3_SKIP
 # word, a kind off, no worker takes it) goes to the human by to_sheet; a row no state fits has state and owner none,
-# and a tier-3 row (t3_rows) is dispatch's, never "no worker". The judge's skip is a raw fact here: its latest
+# and a tier-3 row (the t3 walk) is dispatch's, never "no worker". The judge's skip is a raw fact here: its latest
 # in-force verdict, mapped by its rule (skip_move), and nothing reads an exit stamp. A row route_rows moves carries
 # `move` (shape, sheet, project, gate, ungate, link or settle) and reads not live until it has moved. An open row that is an
 # open item's unlinked story row (its last `item: <slug>` line, $story), and that no live item names, is linked to it
