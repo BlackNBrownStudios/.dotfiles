@@ -225,6 +225,7 @@ pub fn reds_json(cache: &Cache, now: i64) -> Result<(Vec<Value>, bool), ()> {
         moved,
         rowed: reds::rowed(&rowed),
         seen: seen(now),
+        patience: conf::whole("TRIAGE_WATCH_AFTER").map_err(fail)? as f64,
         now: now as f64,
         hold_s: (conf::whole("HOLD_HOURS").map_err(fail)? * 3600) as f64,
         samples: conf::whole("REDS_ETA_SAMPLES").map_err(fail)? as f64,

@@ -121,16 +121,21 @@ load 'common'
   parses 'check(watch): stuck tripped since 2026-11-01, expected: stuck' check watch 'stuck tripped since 2026-11-01, expected: stuck'
   owner() { "$SUBJECT" reds --json | jq -r '"\(.outcome) \(.owner)"'; }
   probe() { rm -f "$FLEET_BENCH_DIR"/chain.*.counts; run "$SUBJECT" chain --check --kpi reds_unfixed; }
+  # the pass runs at the fixture's T0, so its record is stamped then, not at the wall clock
+  pass() { run "$SUBJECT_TRIAGE" triage; touch -d "@$T0" "$reds"; }
   # tripped ten minutes ago: the pass leaves it out, and the miss waits for one that reads it
   watch stuck TRIP -600 high
-  run "$SUBJECT_TRIAGE" triage
+  pass
   assert_success
   assert_equal "$(cat "$reds")" ''
   assert_equal "$(owner)" 'came back triage'
   probe; assert_success
-  # held past its patience, the next pass reads it and files the row that owns it
+  # NEGATIVE CONTROL: a pass past its patience still left it out, so none will file it and it counts
   watch stuck TRIP -3000 high
-  run "$SUBJECT_TRIAGE" triage
+  assert_equal "$(owner)" 'came back null'
+  probe; assert_failure 1
+  # the next pass reads it and files the row that owns it
+  pass
   assert_equal "$(cat "$reds")" $'check(watch): stuck tripped since\t#high'
   [[ "$(owner)" == 'came back row:'* ]]
   # NEGATIVE CONTROL: that row gone, a pass has read the red and nothing owns it, so it counts
@@ -139,7 +144,7 @@ load 'common'
   probe; assert_failure 1; assert_output 'reds_unfixed 1 (max 0)'
   # below high triage files no row and keeps it in improvements.md (ar-10988)
   watch stuck TRIP -3000 normal
-  run "$SUBJECT_TRIAGE" triage
+  pass
   : > "$BOARD"; : > "$BOARD.agent-runtime"   # the stub's add has no intake gate, so it filed a row notes refuses
   assert_equal "$(owner)" 'came back improvements'
   probe; assert_success

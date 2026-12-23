@@ -35,6 +35,8 @@ pub struct Facts {
     pub rowed: Vec<(String, String)>,
     /// What the last triage pass read red; None when no pass finished lately (`seen`).
     pub seen: Option<Seen>,
+    /// How long a watch stays tripped before triage files it (TRIAGE_WATCH_AFTER).
+    pub patience: f64,
     pub now: f64,
     /// How long a merged cleanup holds before it reads held.
     pub hold_s: f64,
@@ -455,28 +457,32 @@ fn owner(n: usize, reds: &[Value], titles: &[&str], f: &Facts) -> R<Value> {
     }
 }
 
-/// Who holds a live miss no item and no row owns: `triage` until a pass that finished after the
-/// fix has read its red, since triage files a red's row only past its patience and at its next
-/// pass (ar-11103: three new reds in three hours each read unowned minutes after they tripped);
+/// Who holds a live miss no item and no row owns: `triage` while a pass is still due to file it
+/// (ar-11103: three new reds in three hours each read unowned minutes after they tripped);
 /// `improvements` for a watch or alert below #high, which the intake gate keeps in improvements.md
-/// and off the board (ar-10988). Null, so it counts, when a pass read the red and it still has no
-/// row, when no pass finished lately, and for a quarantined watch, which no pass files.
+/// and off the board (ar-10988). Null, so it counts, when no pass finished lately, and when one that
+/// finished after the fix read the red and it still has no row, or left it out: a watch already past
+/// its patience (quarantined, stale or off) or a hold, whose row triage drops once a fix landed.
 fn triage_owner(miss: &Value, red: &str, f: &Facts) -> R<Value> {
     let Some(seen) = &f.seen else {
         return Ok(Value::Null);
     };
     let watch = key_watch(&Ere::new(WATCH_KEY_ERE), red);
-    let who = match seen.keys.iter().find(|(k, _)| k == red) {
-        Some((_, pri))
-            if pri != "#high" && (watch.is_some() || red.starts_with("check(alert): ")) =>
-        {
-            s("improvements")
-        }
-        Some(_) if ep0(miss, "finished")? <= seen.at => Value::Null,
-        None if watch.is_some_and(|w| *f.quarantined.at(&w) != Value::Null) => Value::Null,
-        _ => s("triage"),
+    let row = seen.keys.iter().find(|(k, _)| k == red);
+    let alarm = watch.is_some() || red.starts_with("check(alert): ");
+    if alarm && row.is_some_and(|(_, pri)| pri != "#high") {
+        return Ok(s("improvements"));
+    }
+    let due = match (row, watch) {
+        (Some(_), _) => true,
+        (None, Some(w)) => f.watches.at(&w).as_f64().unwrap_or(0.0) + f.patience <= seen.at,
+        (None, None) => red.starts_with("fix(hold): "),
     };
-    Ok(who)
+    Ok(if due && ep0(miss, "finished")? <= seen.at {
+        Value::Null
+    } else {
+        s("triage")
+    })
 }
 
 /// `id TAB key` lines (native/reds/gather.rs's board read, the key off each row's cause) as Facts' rowed, the key lowercased, as a key is
@@ -848,6 +854,7 @@ mod tests {
             moved: v("{}"),
             rowed: vec![],
             seen: None,
+            patience: 1800.0,
             now: 1_796_741_527.0,
             hold_s: 86_400.0,
             samples: 2.0,
@@ -1090,9 +1097,16 @@ not json
         };
         // no pass finished lately (triage stopped): nothing is about to file it
         assert_eq!(read(&f), Value::Null);
-        // the last pass did not read it red yet, or read it before the fix finished
-        f.seen = Some(seen("check(watch): w2 tripped since\t#high\n", fin + 60.0));
+        // the last pass left it out: inside its patience the next one files it, past it none does
+        f.seen = Some(seen(
+            "check(watch): w2 tripped since\t#high\n",
+            fin + 3600.0,
+        ));
+        f.watches = Value::Obj(vec![("w1".into(), Value::Num(fin + 1801.0))]);
         assert_eq!(read(&f), s("triage"));
+        f.watches = Value::Obj(vec![("w1".into(), Value::Num(fin + 1800.0))]);
+        assert_eq!(read(&f), Value::Null);
+        // the last pass read it before the fix finished
         f.seen = Some(seen(&format!("{W}\t#high\n"), fin - 60.0));
         assert_eq!(read(&f), s("triage"));
         // a pass after the fix read it and it has no row
@@ -1101,10 +1115,17 @@ not json
         // triage keeps an alarm below high in improvements.md, never as a row
         f.seen = Some(seen(&format!("{W}\t#normal\n"), fin + 60.0));
         assert_eq!(read(&f), s("improvements"));
-        // no pass files a quarantined watch, so none is awaited
-        f.seen = Some(seen("", fin + 60.0));
-        f.quarantined = v(r#"{"w1":1}"#);
-        assert_eq!(read(&f), Value::Null);
+        // triage drops the row of a ci hold whose fix landed, so a pass that left it out is no wait;
+        // an alert it left out is new, and the next pass files it
+        for (red, after, owner) in [
+            ("fix(hold): ci-x", 60.0, Value::Null),
+            ("fix(hold): ci-x", -60.0, s("triage")),
+            ("check(alert): Down h1", 60.0, s("triage")),
+        ] {
+            f.seen = Some(seen("", fin + after));
+            let miss = v(r#"{"finished":"2026-12-08T11:00:00Z"}"#);
+            assert_eq!(triage_owner(&miss, red, &f).unwrap(), owner, "{red}");
+        }
     }
 
     // ar-9156's read (2026-12-11): 46 misses, 42 with a later item for the same red and the
