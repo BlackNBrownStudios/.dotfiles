@@ -56,6 +56,8 @@ pub mod validate;
 pub mod verbs;
 pub mod verdicts;
 pub mod walk;
+pub mod walkload;
+pub mod worker;
 
 // What the pass reads before a start: the gates, the leases, the load, the marks and the board snapshots.
 pub mod gate;
@@ -63,8 +65,6 @@ pub mod lease;
 pub mod load;
 pub mod marks;
 pub mod snap;
-pub mod walkload;
-pub mod worker;
 
 use crate::json::Value;
 
