@@ -383,8 +383,7 @@ impl Land {
             let Ok(all) = self.c.op("pr-head-checks", &[], &[&self.here()]) else {
                 return true;
             };
-            let ci = self.ci(&format!("{{\"statusCheckRollup\":{}}}", all.trim()));
-            return ci.verdict.is_empty() || (ci.verdict != "NONE" && ci.reds.is_empty());
+            return super::checks::Ci::of_statuses(&all).live;
         }
         let query = r#"if length == 0 then "none" elif all(.[]; .bucket == "pass" or .bucket == "pending" or .bucket == "skipping") then "live" else "stale" end"#;
         let got = self.pr_checks("bucket", query); // gh exits 8 while a check is pending

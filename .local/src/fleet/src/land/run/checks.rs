@@ -6,6 +6,7 @@ use crate::land::checks::TIMED_OUT;
 use crate::land::gate::ctx::last;
 use crate::land::gate::fail;
 use crate::land::plumb::{lastline, net_error};
+use crate::sessions::pr_ci::{Checks, Settings};
 
 /// The wait: its tries at a head with no check, and the second it gives up at.
 pub(super) struct Wait {
@@ -24,37 +25,50 @@ enum Read {
     None,
 }
 
-/// pr-ci.sh's reading of a rollup: PASS, PENDING, FAIL or NONE, the red checks and the job ids of the red ones.
+/// The one reading of a rollup (`sessions::pr_ci`).
 #[derive(Default)]
 pub(super) struct Ci {
-    pub verdict: String,
+    /// PASS, PENDING, FAIL or NONE; empty when the rollup does not read, which is no verdict and never "no checks".
+    pub verdict: &'static str,
+    /// The red checks as `gh pr checks` rows.
     pub reds: Vec<Value>,
+    /// The job ids of the red ones, `-` for none.
     pub red_ids: String,
+    /// It has checks and none is red; a rollup that does not read counts as live.
+    pub live: bool,
+}
+
+impl Ci {
+    /// The reading of ROLLUP, `{"statusCheckRollup": [...]}`.
+    pub(super) fn of(rollup: &str) -> Ci {
+        let set = Settings::from_env();
+        let read = json::parse(rollup)
+            .ok_or_else(|| "the rollup is not JSON".to_string())
+            .and_then(|v| {
+                Checks::read(&v, &set).map(|c| Ci {
+                    verdict: c.ci(),
+                    reds: c.red_list().items().to_vec(),
+                    red_ids: c.red(),
+                    live: c.live(),
+                })
+            });
+        read.unwrap_or_else(|why| {
+            eprintln!("checks: {why}");
+            Ci {
+                live: true,
+                ..Ci::default()
+            }
+        })
+    }
+
+    /// The reading of a Forgejo head's statuses, `pr-head-checks`' array.
+    pub(super) fn of_statuses(statuses: &str) -> Ci {
+        Ci::of(&format!("{{\"statusCheckRollup\":{}}}", statuses.trim()))
+    }
 }
 
 fn bucket<'a>(checks: &'a [Value], want: &'a str) -> impl Iterator<Item = &'a Value> {
     checks.iter().filter(move |c| c.str_at("bucket") == want)
-}
-
-/// A rollup's red check in the shape of a `gh pr checks` row, as `newer_runs` reads one.
-fn as_row(red: &Value) -> Value {
-    let end = red.or("conclusion", red.at("state")).as_str().unwrap_or("");
-    let bucket = if end.contains("CANCEL") {
-        "cancel"
-    } else {
-        "fail"
-    };
-    let name = red
-        .or("name", red.at("context"))
-        .as_str()
-        .unwrap_or("check");
-    Value::obj(vec![
-        ("name", json::text(name)),
-        ("workflow", json::text(red.str_at("workflowName"))),
-        ("completedAt", red.at("completedAt").clone()),
-        ("link", red.at("detailsUrl").clone()),
-        ("bucket", json::text(bucket)),
-    ])
 }
 
 /// Whether ROLLUP lists every one of CHECKS by name.
@@ -125,7 +139,7 @@ impl Land {
     }
 
     /// One read of a Forgejo head's statuses. Forgejo has no watch, and no event a script can await, so the head is read
-    /// once a pending poll while a status is pending. A warning passes, each context by its newest run (pr-ci.sh).
+    /// once a pending poll while a status is pending. A warning passes, each context by its newest run.
     fn fj_checks(&mut self) -> Gate<Read> {
         let got = self.c.op_ran("pr-head-checks", &[], &[&self.here()]);
         if got.rc != 0 {
@@ -138,8 +152,8 @@ impl Land {
             return Ok(Read::Fresh);
         }
         self.net = 0; // a read that answered ends the run of lost ones: a long wait meets several separate bursts
-        let ci = self.ci(&format!("{{\"statusCheckRollup\":{}}}", got.out.trim()));
-        Ok(match ci.verdict.as_str() {
+        let ci = Ci::of_statuses(&got.out);
+        Ok(match ci.verdict {
             "PASS" => {
                 println!("checks: green");
                 Read::Green
@@ -150,7 +164,17 @@ impl Land {
                 self.nap(self.k.pending_poll);
                 Read::Fresh
             }
-            _ => Read::None,
+            "NONE" => Read::None,
+            // gate: none
+            _ => {
+                return fail(
+                    "checks",
+                    format!(
+                        "Forgejo status read: the statuses gave no verdict: {}",
+                        lastline(got.out.trim_end())
+                    ),
+                )
+            }
         })
     }
 
@@ -258,8 +282,8 @@ impl Land {
     }
 
     /// The verdict on CANCELLED checks with no newer run open. A cancelled matrix job of another run of its workflow on
-    /// the head, which never expanded and kept its template name, stays listed after that run went green; pr-ci.sh's
-    /// reading of the rollup drops it (dotfiles#2437, ar-3095). Green only when the rollup lists every cancelled name; a
+    /// the head, which never expanded and kept its template name, stays listed after that run went green; the reading
+    /// of the rollup drops it (dotfiles#2437, ar-3095). Green only when the rollup lists every cancelled name; a
     /// lost connection reads again, and any other failed read leaves the cancelled check as the verdict.
     fn other_run(&mut self, listed: &[Value], cancelled: &[Value], w: &Wait) -> Gate<Read> {
         let named = names(cancelled);
@@ -268,7 +292,7 @@ impl Land {
             return self.net_retry(&got.err).map(|()| Read::Again);
         }
         let all = got.ok && json::parse(&got.out).is_some_and(|r| lists_all(&r, cancelled));
-        if all && self.ci(&got.out).verdict == "PASS" {
+        if all && Ci::of(&got.out).verdict == "PASS" {
             if self.green_held(listed)? {
                 return Ok(Read::Fresh);
             }
@@ -284,7 +308,7 @@ impl Land {
     }
 
     /// The verdict of a watch that timed out, e.g. on a check run left IN_PROGRESS with a conclusion set
-    /// (unity-core-playground#3115): each check by its conclusion in the PR's rollup, as pr-ci.sh reads it.
+    /// (unity-core-playground#3115): each check by its conclusion in the PR's rollup.
     fn by_conclusion(&mut self) -> Gate<Read> {
         let rollup = loop {
             let got = self.rollup();
@@ -293,8 +317,8 @@ impl Land {
             }
             self.reread("reading the checks after the watch timed out", &got.err)?;
         };
-        let ci = self.ci(&rollup);
-        match ci.verdict.as_str() {
+        let ci = Ci::of(&rollup);
+        match ci.verdict {
             "PASS" => {
                 let Some(runs) = self.head_runs()? else {
                     return Ok(Read::Fresh);
@@ -330,9 +354,9 @@ impl Land {
 
     /// CI's reds: superseded by a newer run on HEAD, else the verdict.
     fn red_or_replaced(&mut self, ci: &Ci, rollup: &str) -> Gate<Read> {
-        let red: Vec<Value> = ci.reds.iter().map(as_row).collect();
-        let named = names(&red);
-        match self.newer_runs(&red) {
+        let red = &ci.reds;
+        let named = names(red);
+        match self.newer_runs(red) {
             Err(why) if net_error(&why) => self.net_retry(&why)?,
             // gate: none
             Err(why) => {
@@ -536,7 +560,7 @@ impl Land {
             }
             rollup = got.out;
         }
-        let ids = self.ci(&rollup).red_ids;
+        let ids = Ci::of(&rollup).red_ids;
         if ids.is_empty() || ids == "-" {
             return String::new();
         }
@@ -609,15 +633,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_rollups_red_reads_as_a_check_row() {
-        let red =
-            json::parse(r#"{"context":"lint","state":"CANCELLED","detailsUrl":"u"}"#).unwrap();
-        let row = as_row(&red);
+    fn statuses_that_do_not_read_are_no_verdict_and_never_no_checks() {
+        let of = |s: &str| {
+            let ci = Ci::of_statuses(s);
+            (ci.verdict, ci.live)
+        };
+        assert_eq!(of("[]"), ("NONE", false));
+        assert_eq!(of("<html>"), ("", true));
         assert_eq!(
-            (row.str_at("name"), row.str_at("bucket"), row.str_at("link")),
-            ("lint", "cancel", "u")
+            of(r#"[{"context":"a","state":"FAILURE"}]"#),
+            ("FAIL", false)
         );
-        assert_eq!(row.at("completedAt"), &Value::Null);
+        // a second agent's fail verdict is a review and no red check
+        assert_eq!(of(r#"[{"context":"review","state":"FAILURE"}]"#).0, "NONE");
     }
 
     #[test]

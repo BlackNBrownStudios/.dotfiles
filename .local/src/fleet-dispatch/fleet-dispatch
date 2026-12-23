@@ -603,13 +603,9 @@ RESTORE_OWED_FILE="$PANES/.restore-owed"   # a walk left wakes owed: the minute 
 
 # --- queue items: agent-queue owns the record, this runner only starts and settles them ----
 
-# PR_STATE_JSON, PR_STATE_JQ -- what one read of an item's PR asks for, and the line it prints:
-# "<state> <merge oid> <head oid> <ci> <mergeable> <red runs> <red jobs>", - for a missing oid or mergeable, ci as
-# CI_JQ reads the checks except that a FAIL the runners caused (CI_JQ infra) reads INFRA, mergeable as gh
-# reads it (MERGEABLE, CONFLICTING, UNKNOWN), red runs as CI_JQ red_runs, red jobs as CI_JQ red.
+# PR_STATE_JSON -- what one read of an item's PR asks for; `pr_ci line` (pr-ci.sh) prints its PR_STATE line of it:
+# "<state> <merge oid> <head oid> <ci> <mergeable> <red runs> <red jobs>" (fleet src/sessions/pr_ci.rs state_line).
 PR_STATE_JSON=state,mergeCommit,headRefOid,statusCheckRollup,mergeable
-PR_STATE_JQ="$CI_JQ"' [.state, (.mergeCommit.oid // "-"), (.headRefOid // "-"),
-  (if infra then "INFRA" else ci end), (.mergeable // "-"), red_runs, red] | join(" ")'
 
 # Where Sentinel keeps the state of ADOPT_WATCHES (agent-queue store adopt-watches): the pass runs adopt-prs once for each probe
 # of one while it reads TRIP (adopt_due).
@@ -631,8 +627,8 @@ FLOOR_SHUT=10
 # --- fleet workers (fleet-hosts.sh): where a pass may place a session besides this machine --------
 
 # The roster is fleet_hosts (home-config's inventory, or FLEET_INVENTORY), and a pass places on every
-# host in it but this machine (fleet_peer_rows), whose own room it already counts and whose row in the maps below is read by `hosts` alone (probed_workers). With none,
-# every pass runs as it does with no workers.
+# host in it, this machine's row among them (host_takers); the counts over workers leave it out (probed_workers). With no
+# worker, every pass runs as it does with no workers.
 
 # probe_hosts [worker] -- one ssh to each placed worker (fleet_place), and the same probe run here for the lease holder's own row, for its load, its cores,
 # whether wt is on its PATH and its agent-queue forwards (an older one would write the queue on the

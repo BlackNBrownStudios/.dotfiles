@@ -29,7 +29,7 @@ use super::gate::ctx::{cut, git, run, Ctx};
 use super::gate::{self, fail, Gate, Stop};
 use super::plumb::{lastline, push_why};
 use super::pr;
-use crate::json::{self, Value};
+use crate::json::Value;
 use crate::kept::Ran;
 
 /// The base conflicts with the head, or moved under it in the head's own files.
@@ -302,20 +302,6 @@ impl Land {
             &["pr", "view", &self.c.pr],
             &["--json", "statusCheckRollup"],
         )
-    }
-
-    /// pr-ci.sh's reading of ROLLUP, `{"statusCheckRollup": [...]}`.
-    fn ci(&self, rollup: &str) -> checks::Ci {
-        let (_, out, err) = gate::ctx::piped(&mut self.c.forge_cmd(&["ci"]), rollup);
-        let Some(read) = json::parse(&out) else {
-            eprint!("{err}");
-            return checks::Ci::default();
-        };
-        checks::Ci {
-            verdict: read.str_at("ci").to_string(),
-            reds: read.at("reds").items().to_vec(),
-            red_ids: read.str_at("red").to_string(),
-        }
     }
 
     /// The store op OP with the PR's base, for the merge queue and the outage.

@@ -87,7 +87,7 @@ CANARY_SLUG_RE='^canary-[a-z0-9-]+-20[0-9]{2}w[0-9]{2}(-[a-z0-9-]+)?$'
 . "$SESSIONS_BIN/../lib/main-state.sh"
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/origin-repo.sh"
-# A PR's check rollup as NONE, PENDING, FAIL or PASS (ci), and its red job ids (red): CI_JQ.
+# The settings the Rust reads a PR's checks by (src/sessions/pr_ci.rs), exported.
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/pr-ci.sh"
 # FLEET_MAIN_TTL: seconds a gh answer (sibling_pr's PR view) is reused across passes: every caller

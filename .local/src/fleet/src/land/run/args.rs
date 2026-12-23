@@ -326,7 +326,7 @@ pub(super) fn places(a: &Args, tries: u32, poll: u64) -> Result<Ctx, String> {
         pub_dir: crate::var_or("DOTFILES", &stowed[0]),
         priv_dir: crate::var_or("DOTFILES_PRIVATE", &stowed[1]),
         stowed,
-        review: "review".into(),
+        review: crate::sessions::pr_ci::REVIEW_CONTEXT.into(),
         review_share: share,
         tries,
         poll: poll.to_string(),

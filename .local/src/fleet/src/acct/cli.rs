@@ -1,5 +1,5 @@
 //! claude-acct's verbs past the launch ones (launch.rs takes those first): the read-only reports
-//! `status`, `textfile`, `gateway`, `room`, `check`, `models`, `usage-source`, `source-host`, `cost`
+//! `status`, `textfile`, `gateway`, `room`, `check`, `models`, `usage-source`, `cost`
 //! and `accounts-json`. The numbers and words of each are report.rs's and the usage rows fetch.rs's;
 //! what is here is each verb's arguments, the environment and settings they read (`Env`), the
 //! Prometheus query, the gateway's lists and config yaml, and the files the verbs write.
@@ -8,7 +8,7 @@ use super::fetch::Reader;
 use super::launch;
 use super::lives::Weights;
 use super::report::{self, Refused};
-use super::route::{self, Probe};
+use super::route::Probe;
 use super::sources::{self, Source};
 use super::textfile;
 use super::usage;
@@ -29,7 +29,7 @@ const TTL: i64 = 300; // mechanism: the cache lifetime a probe call is worth, no
 const RATE_TTL: i64 = 3600; // mechanism: Prometheus's 6 h rate moves slowly, no operator choice
 
 /// The report verbs, so an unknown one is refused before any setting is read.
-const VERBS: [&str; 10] = [
+const VERBS: [&str; 9] = [
     "accounts-json",
     "status",
     "textfile",
@@ -38,7 +38,6 @@ const VERBS: [&str; 10] = [
     "check",
     "models",
     "usage-source",
-    "source-host",
     "cost",
 ];
 
@@ -328,17 +327,6 @@ pub fn run(args: &[String]) -> i32 {
         "check" => check(&mut env, word, rest.get(1..).unwrap_or_default()),
         "models" => models(&env, rest),
         "usage-source" => usage_source(&env, word),
-        "source-host" => match rest.first() {
-            None => need("claude-acct source-host <name>"),
-            Some(name) => {
-                let conf = std::fs::read(&env.sources).unwrap_or_default();
-                if let Some(h) = route::source_host(&String::from_utf8_lossy(&conf), &env.me, name)
-                {
-                    line(&h);
-                }
-                0
-            }
-        },
         _ => cost(&env),
     }
 }

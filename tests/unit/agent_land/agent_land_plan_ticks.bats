@@ -36,6 +36,24 @@ phase_item() {
   assert_output 1
 }
 
+# ar-11367: validate.rs passes the parsed name, which has no mark, so a mark before the line's last words is no mismatch.
+@test "--phase finds its line past a row mark in the middle of it, and still wants exactly one (ar-11367)" {
+  tick_fixture
+  printf '%s\n' '# port' '' '## Phases' '' '- [ ] port it <!-- row:ab-1 --> (after 2)' '- [ ] second <!-- row:ab-2 -->' >"$TP"
+  phase_item p1 'do the first'
+  run "$LAND" 42 --item p1 --plan "$TP" --phase 'port it (after 2)'
+  assert_success
+  run cat "$TP"
+  assert_line -- '- [x] port it <!-- row:ab-1 --> (after 2) (o/r#42)'
+  assert_line -- '- [ ] second <!-- row:ab-2 -->'
+  # NEGATIVE CONTROL: words no open line has stop the landing before the merge
+  printf 'OPEN\n' >"$NOTES_FIXTURE/state"
+  phase_item p2 'do the second'
+  run "$LAND" 42 --item p2 --plan "$TP" --phase 'other words'
+  assert_failure
+  assert_output --partial 'plan: 0 unchecked lines start with'
+}
+
 @test "landed_phases: an item with no plan: ticks the phase its task brief names, and the dry run says so (ar-10389)" {
   tick_fixture
   phase_item p3 "Phase 3 of the plan $TP: the third one"

@@ -61,11 +61,16 @@ pub(super) fn same_plan(p: &str, plan: &str) -> bool {
     p == plan || realpath_m(&expand_home(p)) == plan
 }
 
-/// Whether a brief, `rest` its text after `of the plan `, names another plan file that is there: one of the
-/// same name elsewhere. A path that is gone may be this plan before it moved.
-fn other_file(rest: &str, plan: &str) -> bool {
-    let path = expand_home(rest.split(": ").next().unwrap_or_default());
+/// Whether the path `p` is another plan file that is there: one of the same name elsewhere. A path that is
+/// gone may be this plan before it moved.
+pub(super) fn other_plan(p: &str, plan: &str) -> bool {
+    let path = expand_home(p);
     path.starts_with('/') && Path::new(&path).is_file() && !same_plan(&path, plan)
+}
+
+/// [`other_plan`] for a brief, `rest` its text after `of the plan `.
+fn other_file(rest: &str, plan: &str) -> bool {
+    other_plan(rest.split(": ").next().unwrap_or_default(), plan)
 }
 
 /// One phase a done item closed ok landed.
@@ -162,7 +167,7 @@ fn list_of<'a>(lists: &'a mut Lists, canon: &str) -> Option<&'a [plan::Phase]> {
 /// finds no line, or two, keeps the number it was filed with, as phases-resolve keeps `phases:`, marked
 /// kept (true). None when the item has no keys, they are not a list of strings, or the plan cannot be
 /// read: its `phases:` numbers stand.
-fn keyed_phases(
+pub(super) fn keyed_phases(
     keys: &str,
     list: Option<&[plan::Phase]>,
     filed: &str,
@@ -187,7 +192,7 @@ fn keyed_phases(
 /// [`keyed_phases`] for a promoted row's item, which has no keys: the brief add --plan wrote for it
 /// carries its phase titles. One title on another line now lands that line, and titles the plan lost
 /// keep the numbers they were filed with, marked kept. None for a brief worded by hand.
-fn titled_phases(
+pub(super) fn titled_phases(
     task: &str,
     path: &str,
     list: Option<&[plan::Phase]>,
@@ -423,6 +428,8 @@ pub(super) struct PhaseRow {
     pub phases: String,
     /// The phase titles in the brief add --plan wrote, none for a row filed or worded by hand.
     pub titles: Option<String>,
+    /// The titles in a brief whose plan path is gone: they place the row, never say the plan lost it.
+    pub moved: Option<String>,
     pub project: String,
 }
 
@@ -611,6 +618,15 @@ fn is_gated(tags: &[String]) -> bool {
     })
 }
 
+/// The titles in a brief add --plan wrote, `rest` its text after `of the plan `: of `plan`, else of a path
+/// that is not it (`PhaseRow`'s `titles` and `moved`).
+fn brief_names(rest: &str, plan: &str) -> (Option<String>, Option<String>) {
+    match plan::brief_titles(rest, plan) {
+        Some(t) => (Some(t), None),
+        None => (None, plan::written_titles(rest).map(|(_, t)| t)),
+    }
+}
+
 /// plan_phase_rows: each open or started board row that stands for phases of `plan`.
 pub(super) fn phase_rows(board: &Value, plan: &str, epic: &str) -> Vec<PhaseRow> {
     let live = |r: &&Value| matches!(r.at("state").as_str(), Some("open" | "doing"));
@@ -663,12 +679,12 @@ fn rows_for<'a>(rows: impl Iterator<Item = &'a Value>, plan: &str, epic: &str) -
             ..owners::Item::default()
         };
         let d = &holder.task;
-        let mut titles = None;
+        let (mut titles, mut moved) = (None, None);
         let phases = if holder.names_plan(plan) {
             match brief_at(briefed(d)) {
                 Some((_, rest)) if other_file(rest, plan) => continue,
                 Some((p, rest)) => {
-                    titles = plan::brief_titles(rest, plan);
+                    (titles, moved) = brief_names(rest, plan);
                     p
                 }
                 // A row held in Waiting that only cites the plan is other work, not a phase of it.
@@ -689,13 +705,13 @@ fn rows_for<'a>(rows: impl Iterator<Item = &'a Value>, plan: &str, epic: &str) -
         } else {
             continue;
         };
-        let gated = is_gated(&tags);
         out.push(PhaseRow {
             id,
             state,
-            gated,
+            gated: is_gated(&tags),
             phases,
             titles,
+            moved,
             project: r.at("project").text(),
         });
     }

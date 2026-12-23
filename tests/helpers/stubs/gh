@@ -17,7 +17,38 @@
 #
 # A repo with no fixture returns `[]`, which is the real gh's answer for "no open PRs" --
 # so "this repo has none" and "this repo is not set up" stay distinguishable in a test.
+#
+# fleet-dispatch's state read (its --json fields hold statusCheckRollup,mergeable, or are state,mergeCommit whole) wants a PR's JSON. A gh.script
+# may answer it with the PR_STATE line that JSON reads as, `<state> [oid] [head] [ci] [mergeable] [red runs] [red jobs]`,
+# and _pr_json turns the line into it; any other answer passes as it is.
 set -uo pipefail
+
+# _pr_json <PR_STATE field>... -> the PR JSON `agent-core pr-ci line` reads back as that line: a red ci is one
+# check per red run or job, each under its own name so the rule keeps them all, in order.
+_pr_json() {
+  local oid=${2:--} head=${3:--} merge=${5:--} end='' n=1 i r j url checks='' runs jobs
+  IFS=, read -ra runs <<<"${6:--}"
+  IFS=, read -ra jobs <<<"${7:--}"
+  case "${4:-NONE}" in
+  NONE) n=0 ;;
+  PASS) end=SUCCESS ;;
+  PENDING) ;;
+  FAIL) end=FAILURE ;;
+  INFRA) end=CANCELLED ;;
+  *) echo "gh stub: no such ci in a PR_STATE line: $*" >&2; return 1 ;;
+  esac
+  [ "$n" = 0 ] || n=$((${#runs[@]} > ${#jobs[@]} ? ${#runs[@]} : ${#jobs[@]}))
+  for ((i = 0; i < n; i++)); do
+    r=${runs[i]:-${runs[-1]}} j=${jobs[i]:--} url=https://github.com/o/r
+    [ "$r" = - ] || url+=/actions/runs/$r
+    [ "$j" = - ] || url+=/job/$j
+    checks+=$(printf '%s{"name":"check %03d","workflowName":"CI","conclusion":"%s","detailsUrl":"%s"}' "${checks:+,}" "$i" "$end" "$url")
+  done
+  [ "$oid" = - ] && oid=null || oid="{\"oid\":\"$oid\"}"
+  [ "$head" = - ] && head=null || head="\"$head\""
+  [ "$merge" = - ] && merge=null || merge="\"$merge\""
+  printf '{"state":"%s","mergeCommit":%s,"headRefOid":%s,"mergeable":%s,"statusCheckRollup":[%s]}\n' "$1" "$oid" "$head" "$merge" "$checks"
+}
 
 _dir="${GH_FIXTURE:?GH_FIXTURE unset - stub used outside the sandbox}"
 if [ -f "$_dir/gh.queue" ] && [[ "$*" == *isInMergeQueue* ]]; then
@@ -30,6 +61,16 @@ fi
 if [ -f "$_dir/gh.script" ]; then
   if [ "$(head -c2 "$_dir/gh.script")" = '#!' ]; then exec "$_dir/gh.script" "$@"; fi
   set +u +o pipefail
+  if [[ "$*" == *statusCheckRollup,mergeable* || "$*" == *'--json state,mergeCommit -q .' ]]; then
+    _out=$(. "$_dir/gh.script")
+    rc=$?
+    read -ra _line <<<"$_out" || :
+    case "${_line[0]:-}" in
+    OPEN | MERGED | CLOSED) _pr_json "${_line[@]}" || rc=$? ;;
+    *) [ -z "$_out" ] || printf '%s\n' "$_out" ;;
+    esac
+    exit "$rc"
+  fi
   . "$_dir/gh.script"
   rc=$?
   [ -n "${STUB_FALLTHROUGH:-}" ] || exit "$rc"   # a body that sets STUB_FALLTHROUGH adds to the canned answers, not replaces them

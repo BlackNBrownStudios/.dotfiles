@@ -895,7 +895,7 @@ fj_pr() {
 }
 
 # fix_ended <head> <ci> [mergeable red-runs red-jobs] -- the fix-crash item's PR now reads OPEN at <head> with
-# checks <ci> (and, given, PR_STATE_JQ's last three fields), and the item is back in review/ with a session
+# checks <ci> (and, given, the PR_STATE line's last three fields), and the item is back in review/ with a session
 # that is gone, as a fix-ci session leaves it when it ends.
 fix_ended() {
   printf 'OPEN - %s %s%s\n' "$1" "$2" "${3:+ $3 ${4:--} ${5:--}}" > "$NOTES_FIXTURE/pr.state"
@@ -1229,6 +1229,32 @@ case "$1" in log) echo run-9 ;; trainee) printf "%s\n" "${TRAINEE_LANE:-}" ;; cl
   echo "{\"lane\":\"$l\",\"by\":\"rule\",\"model\":\"$l\",\"dispatch_model\":\"$l\",\"candidates\":$c,\"promoted\":[],\"direct\":$p,\"held\":$h}" ;; esac'; }
 
 # --- fleet workers -----------------------------------------------------------------------
+
+# both_listed <state's fleet_harnesses> <razer-laptop's> <harness-ready line> [state's host vars] -- after worker(): list
+# both machines in fleet_workers, so this one's row (FLEET_HOST) has a harness column, read by its own probe here: kit
+# claude, codex and srt, and harness-ready answering <line>. The other's probe is worker()'s ssh answer.
+both_listed() {
+  cat > "$FLEET_INVENTORY" <<EOF
+all:
+  children:
+    desktops:
+      hosts:
+        state: {${4:-}}
+    laptops:
+      hosts:
+        razer-laptop: {ansible_host: 192.0.2.26, ansible_user: kb}
+    fleet_workers:
+      vars:
+        fleet_place: true
+        fleet_repos:
+          - dest: "$SANDBOX/repos/game"
+            repo: game
+      hosts:
+        state: {fleet_harnesses: $1}
+        razer-laptop: {fleet_harnesses: $2}
+EOF
+  stub fleet-dispatch "case \$1 in kit) echo claude codex srt ;; harness-ready) echo '$3' ;; *) exec '$REPO_ROOT/.local/bin/fleet-dispatch' \"\$@\" ;; esac"
+}
 
 # worker <load cores ready mem% [conflict [notes]]> [place] [first] [harnesses] [kit] -- one fleet worker, razer-laptop, in an inventory whose
 # ansible_host sits in another group and that lists the workstation, state, with the game repo cloned. ssh answers its probe with those
