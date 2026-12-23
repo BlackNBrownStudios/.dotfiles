@@ -1108,7 +1108,9 @@ gz-1 skipped none -"
   assert_success
   refute_output --partial 'after route'
   assert_equal "$(last '[.board_unowned_rows, .routed, .nomove]')" '[0,true,[]]'
-  # a fresh read that fails records the record route moved from, over the bar as it reads now (2 > 1)
+  # a fresh read that fails records the record route moved from, over the bar as it reads now (2 > 1);
+  # the pass read its gates before that
+  load_gates
   stub agent-queue 'exit 1'
   run routed_record
   assert_success
