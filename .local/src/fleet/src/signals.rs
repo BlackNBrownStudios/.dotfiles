@@ -17,6 +17,7 @@ static GROUP: AtomicI32 = AtomicI32::new(0);
 extern "C" {
     fn signal(signum: i32, handler: extern "C" fn(i32)) -> usize;
     fn kill(pid: i32, sig: i32) -> i32;
+    fn poll(fds: *mut u8, n: usize, ms: i32) -> i32;
 }
 
 /// End the group with TERM, not KILL, so a git in it removes its lock files.
@@ -45,6 +46,28 @@ pub fn caught() -> Option<i32> {
     match CAUGHT.load(Ordering::SeqCst) {
         0 => None,
         n => Some(n),
+    }
+}
+
+/// Wait `d`, less when a signal is caught. `std::thread::sleep` goes on after one; poll(2) returns.
+pub fn sleep(d: std::time::Duration) {
+    let end = std::time::Instant::now() + d;
+    while caught().is_none() {
+        let left = end.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return;
+        }
+        let ms = left.as_micros().div_ceil(1000).min(i32::MAX as u128) as i32;
+        // SAFETY: no descriptors are passed, so poll(2) only waits.
+        unsafe { poll(std::ptr::null_mut(), 0, ms) };
+    }
+}
+
+/// Unwind to the caller's `catch_unwind` once a signal was caught, so the frames between drop and nothing after this
+/// step runs. No message: a stop asked for is no panic.
+pub fn stop_if_caught() {
+    if let Some(n) = caught() {
+        std::panic::resume_unwind(Box::new(n));
     }
 }
 

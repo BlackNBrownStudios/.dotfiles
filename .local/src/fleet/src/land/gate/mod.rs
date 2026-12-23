@@ -18,19 +18,19 @@
 //! - `gate-last-phase-rows`: the rows the plan's last phase closes, one a line, for a dry run (`item`).
 //! - `gate-other-session`: exit 0 when another session owns the item, else 1 (`Ctx::other_session`).
 
-mod ctx;
-mod handoff;
-mod hold;
-mod item;
-mod ledger;
+pub(super) mod ctx;
+pub(super) mod handoff;
+pub(super) mod hold;
+pub(super) mod item;
+pub(super) mod ledger;
 mod pair;
-mod pin;
-mod quarantine;
-mod redmain;
-mod review;
-mod split;
-mod tree;
-mod validate;
+pub(super) mod pin;
+pub(super) mod quarantine;
+pub(super) mod redmain;
+pub(super) mod review;
+pub(super) mod split;
+pub(super) mod tree;
+pub(super) mod validate;
 
 use super::cli::{arity, words};
 use crate::call::{emit, Call};
@@ -66,7 +66,7 @@ pub(super) const OPS: [(&str, usize); 24] = [
 
 /// How a gate ends a landing.
 #[derive(Debug, PartialEq)]
-enum Stop {
+pub(crate) enum Stop {
     /// Step and cause: said, recorded, exit 1.
     Fail(&'static str, String),
     /// A refusal that changed nothing: said, exit 2.
@@ -75,13 +75,13 @@ enum Stop {
     Exit(i32),
 }
 
-type Gate<T = ()> = Result<T, Stop>;
+pub(crate) type Gate<T = ()> = Result<T, Stop>;
 
-fn fail<T>(step: &'static str, cause: impl Into<String>) -> Gate<T> {
+pub(crate) fn fail<T>(step: &'static str, cause: impl Into<String>) -> Gate<T> {
     Err(Stop::Fail(step, cause.into()))
 }
 
-fn die<T>(why: impl Into<String>) -> Gate<T> {
+pub(crate) fn die<T>(why: impl Into<String>) -> Gate<T> {
     Err(Stop::Die(why.into()))
 }
 

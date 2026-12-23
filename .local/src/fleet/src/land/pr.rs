@@ -131,8 +131,8 @@ fn no(f: Fail) -> i32 {
 
 /// A failed gh: its stdout and its stderr, each for its own stream.
 pub(super) struct GhFail {
-    out: Vec<u8>,
-    err: String,
+    pub(super) out: Vec<u8>,
+    pub(super) err: String,
 }
 
 impl GhFail {
@@ -781,14 +781,15 @@ fn head_checks(pr: &Pr, sha: &str) -> i32 {
 }
 
 /// Wait `secs`: agent-land's one sleep. `AGENT_LAND_SLEEP` is a test's program run with them in its place, so a
-/// suite reads the waits and moves AGENT_LAND_CLOCK without spending them.
+/// suite reads the waits and moves AGENT_LAND_CLOCK without spending them. A signal the landing catches ends it.
 pub(super) fn pause(secs: u64) {
     match crate::var("AGENT_LAND_SLEEP") {
-        stand_in if stand_in.is_empty() => std::thread::sleep(Duration::from_secs(secs)),
+        stand_in if stand_in.is_empty() => crate::signals::sleep(Duration::from_secs(secs)),
         stand_in => {
             let _ = crate::status(Command::new(stand_in).arg(secs.to_string()));
         }
     }
+    crate::signals::stop_if_caught();
 }
 
 /// mirror-sync REPO SHA BASE: wait for the tracker's mirror to hold the merge.

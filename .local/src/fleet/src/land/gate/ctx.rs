@@ -9,7 +9,7 @@ use super::Stop;
 use crate::dispatch::adopt::row_key;
 pub(crate) use crate::dispatch::key_text as text;
 use crate::json::{self, Value};
-use crate::kept::{Ran, Tool};
+use crate::kept::{Call, Ran, Tool};
 use crate::land::plumb::lastline;
 use crate::land::pr::Pr;
 pub(crate) use crate::queue::hold::has_word;
@@ -192,6 +192,7 @@ impl Ctx {
                 |c, (k, v)| c.env(k, v),
             );
             let r = call.run();
+            crate::signals::stop_if_caught();
             if r.rc != crate::EX_TEMPFAIL || n >= self.tries {
                 return r;
             }
@@ -242,12 +243,25 @@ impl Ctx {
 
     /// [`Ctx::op`] with its exit, for an op whose exits differ.
     pub fn op_ran(&self, op: &str, flags: &[&str], words: &[&str]) -> Ran {
+        let r = self.op_call(op, flags, words).run();
+        crate::signals::stop_if_caught();
+        r
+    }
+
+    /// [`Ctx::op_ran`] with the op's stderr shown as it goes.
+    pub fn op_shown(&self, op: &str, flags: &[&str], words: &[&str]) -> Ran {
+        let r = self.op_call(op, flags, words).run_shown();
+        crate::signals::stop_if_caught();
+        r
+    }
+
+    fn op_call(&self, op: &str, flags: &[&str], words: &[&str]) -> Call {
         let mut args = vec![op, "--pr", &self.pr, "--repo", &self.repo, "--fj", &self.fj];
         args.extend(["--pr-ref", &self.pr_ref]);
         args.extend(flags);
         args.push("--");
         args.extend(words);
-        STORE.call(&args).stdin(&format!("{}\n", self.token)).run()
+        STORE.call(&args).stdin(&format!("{}\n", self.token))
     }
 
     /// The PR's changed paths, one a line, a rename's old path too; Err says why they cannot be read.

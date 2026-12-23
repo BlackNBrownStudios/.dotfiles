@@ -1,0 +1,61 @@
+//! The head the landing reads: the checkout must be on the commit the PR would merge.
+
+use super::{Gate, Land};
+use crate::land::gate::ctx::{cut, git, word};
+use crate::land::gate::fail;
+use crate::land::plumb::{branch_worktree, lastline};
+
+impl Land {
+    /// The gates and the merge-up read this checkout's HEAD, so it must be the PR's head. A HEAD the head branch
+    /// already has is a push the forge has not caught up with, read again until it has.
+    // gate: al-own-head
+    pub(super) fn own_head(&mut self) -> Gate {
+        // gate: al-own-head
+        let here = git(&["rev-parse", "HEAD"]).or_else(|e| fail("head", format!("git rev-parse: {e}")))?;
+        if here == self.c.head {
+            return Ok(());
+        }
+        let (pr, head_ref) = (self.c.pr.clone(), self.c.head_ref.clone());
+        let not = format!("HEAD {} is not the PR's head {}", cut(&here), cut(&self.c.head));
+        if self.c.cross {
+            // gate: al-own-head
+            return fail("head", format!("{not}, and that head is on a fork: gh pr checkout {pr} in a checkout of this repo, then re-run"));
+        }
+        let branch = format!("refs/heads/{head_ref}");
+        let tips = git(&["ls-remote", &self.c.remote, &branch]).unwrap_or_default();
+        if tips.lines().any(|l| word(l, 0) == here && word(l, 1) == branch) {
+            return self.head_caught_up(here);
+        }
+        let top = git(&["rev-parse", "--show-toplevel"]).unwrap_or_default();
+        // gate: al-own-head
+        fail(
+            "head",
+            match branch_worktree(&head_ref) {
+                Some(wt) if wt == top => format!("{not} though this checkout has {head_ref}: push your commits, or pull the branch, then re-run"),
+                Some(wt) => format!("{not}: run from the PR's checkout: {wt}"),
+                None => format!("{not}, and no checkout of {head_ref} is listed: git switch {head_ref} (pushed and current) in a checkout of this repo, then re-run"),
+            },
+        )
+    }
+
+    /// The branch has HERE; the PR reads it seconds later, and no forge sends an event for that.
+    fn head_caught_up(&mut self, here: String) -> Gate {
+        let mut seen = String::new();
+        for tried in 1..=self.k.tries.max(1) {
+            if tried > 1 {
+                self.nap(self.k.poll);
+            }
+            let got = self.c.op_ran("pr-view", &[], &["headRefOid", ".headRefOid"]);
+            let oid = got.out.trim();
+            if got.rc == 0 && oid == here {
+                println!("head: the PR read the pushed head {} after {tried} polls", cut(&here));
+                self.c.head = here;
+                return Ok(());
+            }
+            seen = if got.rc == 0 { cut(oid).to_string() } else { format!("nothing ({}: {})", self.api(), lastline(&got.err)) };
+        }
+        let (tries, forge) = (self.k.tries, self.forge());
+        // gate: al-own-head
+        fail("head", format!("HEAD {} is {}'s {}, but the PR still reads {seen} after {tries} polls: re-run once {forge} catches up", cut(&here), self.c.remote, self.c.head_ref))
+    }
+}
