@@ -59,6 +59,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         .or_else(|| route(c, super::record::OPS))
         .or_else(|| route(c, crate::dispatch::validate::OPS))
         .or_else(|| route(c, crate::dispatch::scope::OPS))
+        .or_else(|| route(c, super::queued::OPS))
         .or_else(|| route(c, super::worker::OPS))
         .unwrap_or_else(|| Err(format!("no op {}", c.op)))
 }
