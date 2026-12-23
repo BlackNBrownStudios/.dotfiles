@@ -43,8 +43,6 @@ pub(crate) const OPS: &Ops = &[
     }),
 ];
 
-const HOUR: i64 = 3600;
-
 /// How long a row is seen orphaned before each settling: `grace` seconds before what its item or
 /// promote says of it (a session files its item a moment after it starts the row), `row_hours`
 /// before the timer. `orphan_hours` is how far back a landed item is looked for, plus a day.
@@ -326,7 +324,7 @@ fn unstart_orphans(limits: &Limits, gated_re: &str) {
         if row.lane == "agent" && age >= limits.grace && orphan_settle(&row, &done) {
             continue;
         }
-        if age < limits.row_hours * HOUR {
+        if age < limits.row_hours * 3600 {
             seen += &sighting(&row, first);
         } else {
             time_out(&row, limits.row_hours);
