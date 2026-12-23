@@ -895,7 +895,7 @@ fj_pr() {
 }
 
 # fix_ended <head> <ci> [mergeable red-runs red-jobs] -- the fix-crash item's PR now reads OPEN at <head> with
-# checks <ci> (and, given, PR_STATE_JQ's last three fields), and the item is back in review/ with a session
+# checks <ci> (and, given, the PR_STATE line's last three fields), and the item is back in review/ with a session
 # that is gone, as a fix-ci session leaves it when it ends.
 fix_ended() {
   printf 'OPEN - %s %s%s\n' "$1" "$2" "${3:+ $3 ${4:--} ${5:--}}" > "$NOTES_FIXTURE/pr.state"

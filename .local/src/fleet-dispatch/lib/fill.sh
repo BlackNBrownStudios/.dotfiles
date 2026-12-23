@@ -394,7 +394,7 @@ stranded_merged() {
   IFS=$'\t' read -r _ _ title ok < <(r=${5%%<!--*} && printf '%s\n' "${r//$'\n'/ }" | notes row parse 2>/dev/null)
   [ "$ok" = 1 ] && [[ "$title" =~ $ere ]] || return 1
   ref=${BASH_REMATCH[1]} dir=$(so_pr_dir "$ref" "$project")
-  info=$(so_pr_view "$ref" "$dir" "$PR_STATE_JSON" "$PR_STATE_JQ" 2>/dev/null) && [ -n "$info" ] ||
+  info=$(pr_live_line "$ref" "$project" 2>/dev/null) && [ -n "$info" ] ||
     { logline "promote $project $key: its stranded PR $ref could not be read, so it promotes"; return 1; }
   read -r state oid _ <<<"$info"; oid=${oid#-}
   [ "$state" = MERGED ] || return 1
