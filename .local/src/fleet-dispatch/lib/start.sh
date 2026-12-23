@@ -112,7 +112,7 @@ start_host_checks() {
   local host=$1 harness=$2 hjson=$3 it=$4 cwd=$5 item=$6
   [ "$harness" = claude ] || jq -e --arg h "$harness" '.harnesses | index($h)' <<<"$hjson" >/dev/null ||
     { say "start: $item would run on $harness, which $host does not list in fleet_harnesses"; return 2; }
-  # A codex thread to take up lives in this machine's ~/.codex (item_rollout), so its resume runs here.
+  # A codex thread to take up lives in this machine's ~/.codex (ladder.rs item_rollout), so its resume runs here.
   [ -z "$(resume_thread "$it" "$harness")" ] ||
     { say "start: $item resumes its last $harness thread, which is on this machine; start it here, without --host"; return 2; }
   jq -e --arg d "$cwd" '.repos | index($d)' <<<"$hjson" >/dev/null ||

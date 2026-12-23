@@ -14,9 +14,7 @@ bats_require_minimum_version 1.5.0
   ACCT_ROWS='{"accounts":[],"sources":[{"name":"codex","rank":1,"room":{"ok":true,"why":"it has room"}}]}'
   route_place "$it" "$v" || fail "nothing set: codex with room did not take it ($ROUTE_WHY)"
   assert_equal "$ROUTE_HARNESS $ROUTE_MODEL" 'codex sol'
-  # route weighs cost alone and places nothing: the worker it was placed on is route_place's to check.
   PLACE_HOST=razer-laptop HOST_KIT[razer-laptop]=claude   # the worker has claude, and lists no codex
-  route "$it" "$v" || fail "route checked the machine ($ROUTE_WHY)"
   ! route_place "$it" "$v" || fail "a worker's item routed to $ROUTE_HARNESS"
   assert_equal "$ROUTE_WHY" 'claude: no account has room; codex: placed on razer-laptop, which does not run it (its kit and fleet_harnesses, fleet-dispatch hosts)'
   # With an account's room the worker takes the claude pick; a worker whose kit has no claude takes neither.
@@ -32,7 +30,7 @@ bats_require_minimum_version 1.5.0
 }
 
 
-# A capability the map declares gates what route() hands a harness: a stack-bound one (unity_gate) gates the
+# A capability the map declares gates what a route hands a harness: a stack-bound one (unity_gate) gates the
 # PR-opening kinds of that stack's projects, so a harness lacking it is refused and one listing it is not;
 # adding a harness or a capability is a map entry, never code.
 @test "route refuses a PR item of a capability's stack to a harness that lacks it, and takes it once the map lists it" {

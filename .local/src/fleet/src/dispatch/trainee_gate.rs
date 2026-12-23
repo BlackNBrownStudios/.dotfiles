@@ -242,6 +242,22 @@ pub(crate) struct Gate {
     cache: Mutex<Cache>,
 }
 
+/// The checkout of the repo that owns a project, in the project map (project_repo_path): the
+/// project's tracker repo, else its own name, then the first path listed for it.
+pub(crate) fn repo_path(map: &Value, project: &str) -> String {
+    let tracked = map.at("trackers").at(project).at("repo");
+    let name = if tracked.truthy() {
+        super::shell_text(tracked)
+    } else {
+        project.to_string()
+    };
+    let paths = map.at("paths").entries();
+    let listed = paths
+        .iter()
+        .find(|(_, v)| v.as_str() == Some(name.as_str()));
+    listed.map(|(k, _)| k.clone()).unwrap_or_default()
+}
+
 impl Gate {
     pub(crate) fn load() -> Result<Gate, String> {
         let conf = sys::var("TRAINEE_CONF")
@@ -250,10 +266,7 @@ impl Gate {
             .unwrap_or(Value::Obj(Vec::new()));
         let kinds_file = sys::var("DISPATCH_KINDS").unwrap_or_default();
         let harnesses_file = sys::harnesses();
-        let projects = std::fs::read_to_string(sys::map_path())
-            .ok()
-            .and_then(|t| json::parse(&t))
-            .unwrap_or(Value::Null);
+        let projects = sys::project_map();
         // model-lane's run log: an item a trainee ran once is taken by no ladder run again.
         let runs = std::fs::read_to_string(sys::lane_log("DISPATCH_LANE_RUNS", "runs.jsonl"))
             .unwrap_or_default();
@@ -283,22 +296,8 @@ impl Gate {
         self.cache.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// The checkout of the repo that owns a project (project_repo_path): the project map's tracker
-    /// repo, else the project's own name, then the first path listed for it.
-    pub(super) fn repo_path(&self, project: &str) -> String {
-        let tracked = self.projects.at("trackers").at(project).at("repo");
-        let name = if tracked.truthy() {
-            super::shell_text(tracked)
-        } else {
-            project.to_string()
-        };
-        self.projects
-            .at("paths")
-            .entries()
-            .iter()
-            .find(|(_, v)| v.as_str() == Some(name.as_str()))
-            .map(|(k, _)| k.clone())
-            .unwrap_or_default()
+    pub(crate) fn repo_path(&self, project: &str) -> String {
+        repo_path(&self.projects, project)
     }
 
     /// Whether harness `h` may run a row of `project` (`ladder::project_why`).
