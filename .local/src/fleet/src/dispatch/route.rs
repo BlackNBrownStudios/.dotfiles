@@ -17,7 +17,6 @@
 
 use super::held::lanes;
 use super::lease::{Lease, Ties};
-use super::mem::plural;
 use super::op::{line, lines, Ops};
 use super::pace::{has_tag, num};
 use super::place::Table;
@@ -27,6 +26,7 @@ use crate::call::{say, Call};
 use crate::json::{self, Value};
 use crate::queue::glue::ref_repo;
 use crate::queue::hold::has_word;
+use agent_core::fmt::noun;
 use agent_core::forge::remote;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -452,15 +452,18 @@ impl Placer {
 
     /// `gap` over the queued items, one line for each project and reason.
     fn unplaced(&mut self, queue: Vec<Value>) -> Vec<String> {
-        let mut gaps: BTreeMap<(String, String), i64> = BTreeMap::new();
+        let mut gaps: BTreeMap<(String, String), usize> = BTreeMap::new();
         for it in queue.into_iter().filter(|i| i.str_at("state") == "queued") {
             self.take(it);
             if let Some(why) = self.gap() {
                 *gaps.entry((project(&self.it), why)).or_default() += 1;
             }
         }
-        let one = |((p, why), n): (&(String, String), &i64)| {
-            format!("unplaceable: {p}, {n} queued item{}: {why}", plural(*n))
+        let one = |((p, why), n): (&(String, String), &usize)| {
+            format!(
+                "unplaceable: {p}, {n} {}: {why}",
+                noun(*n, "queued item", "queued items")
+            )
         };
         gaps.iter().map(one).collect()
     }

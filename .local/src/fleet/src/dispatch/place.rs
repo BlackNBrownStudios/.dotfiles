@@ -16,7 +16,7 @@
 //! booked                           `hub booked --json` as one line, or the line saying why it is unread
 
 use super::ladder::{harness_map, launcher_of};
-use super::mem::{cpu_slots, mem_room, plural, this_machine, Knobs, Room};
+use super::mem::{cpu_slots, mem_room, session_noun, this_machine, Knobs, Room};
 use super::op::{int, line, text_out, verdict, Ops};
 use super::pace::{num, over_pace};
 use crate::ask::sys::{run, Opt, Ran};
@@ -149,8 +149,8 @@ impl Table {
         {
             r.slots = slots;
             r.why = format!(
-                "load {load}, {} cores its k3s pods book and {y} young session{} at {} each, under the {} pace on {cores} cores: {slots} session{}",
-                cpu.text(), plural(y), k.start_load, k.max_load, plural(slots)
+                "load {load}, {} cores its k3s pods book and {y} young {} at {} each, under the {} pace on {cores} cores: {slots} {}",
+                cpu.text(), session_noun(y), k.start_load, k.max_load, session_noun(slots)
             );
         }
         let held = (!mem.is_empty()).then(|| sessions(mem));
@@ -267,8 +267,8 @@ impl Table {
                     format!(", and a heavy item takes {need}")
                 };
                 format!(
-                    "{name} has room for {free} more session{}{heavy} ({})",
-                    plural(free),
+                    "{name} has room for {free} more {}{heavy} ({})",
+                    session_noun(free),
                     self.room_why(name)
                 )
             })
@@ -361,7 +361,7 @@ impl Table {
             if cpu.f() > 0.0 {
                 format!("{name}: load {load} plus the {} cores its k3s pods book (hub booked), on {on}, is over the {max} pace", cpu.text())
             } else if young > 0 {
-                format!("{name}: load {load} plus {young} young session{} at {start} each, on {on}, is over the {max} pace", plural(young))
+                format!("{name}: load {load} plus {young} young {} at {start} each, on {on}, is over the {max} pace", session_noun(young))
             } else {
                 format!("{name}: load {load} on {on} is over the {max} pace")
             }

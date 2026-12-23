@@ -6,6 +6,7 @@ use super::hosts::mem_figure;
 use crate::ask::sys::{run, Opt};
 use crate::clock;
 use crate::hosts::{lease_held, lease_tool};
+use agent_core::fmt::noun;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -203,12 +204,9 @@ fn gib(kb: f64) -> String {
     format!("{:.1}", kb / 1_048_576.0)
 }
 
-pub(crate) fn plural(n: i64) -> &'static str {
-    if n == 1 {
-        ""
-    } else {
-        "s"
-    }
+/// `session` for one, `sessions` for any other count, a room below 0 among them.
+pub(crate) fn session_noun(n: i64) -> &'static str {
+    noun(n.try_into().unwrap_or(0), "session", "sessions")
 }
 
 /// One `fleet-dispatch mem` section's `mem` line, its figures in kB.
@@ -344,8 +342,8 @@ pub(crate) fn mem_room(mem: &str, booked: f64, fleet: Option<i64>, k: &Knobs) ->
         _ => machine,
     };
     if owed > 0.0 {
-        let s = plural(young);
-        why += &format!(", {} charged to {young} young session{s}", gib(owed));
+        let s = session_noun(young);
+        why += &format!(", {} charged to {young} young {s}", gib(owed));
     }
     if h.reserve() > 0.0 {
         why += &format!(", {} kept for the lease singletons", gib(h.reserve()));
@@ -353,9 +351,9 @@ pub(crate) fn mem_room(mem: &str, booked: f64, fleet: Option<i64>, k: &Knobs) ->
     let room = (room - owed - h.reserve()).max(0.0);
     let slots = (room / figure) as i64;
     why += &format!(
-        ": {} GiB, {slots} session{} of {} MiB",
+        ": {} GiB, {slots} {} of {} MiB",
         gib(room),
-        plural(slots),
+        session_noun(slots),
         (figure / 1024.0) as i64
     );
     let share = if room > 0.0 {
