@@ -74,7 +74,7 @@ cancel_shaped_away() {
 ask_failed_rows() {
   local held board prof p key text fails n hold why rec aid rc
   local -A sheet_of=()
-  held=$(judged_keys | awk -F'\t' '$2 == "agent" && $4 == "*" && $5 == "*"')
+  held=$(judged_keys | awk -F'\t' '$2 == "agent" && $4 == "*" && $5 == "*"') || { logline "ask_failed_rows: the verdicts could not be read, so the next reap asks"; return 1; }
   [ -n "$held" ] || return 0
   board=$(notes board --json 2>/dev/null) || return 0
   while IFS=$'\x1f' read -r prof p key text; do

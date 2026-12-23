@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashMap};
 /// The due sessions that are a runner's, and why the ledger was read in part: what it did read and the
 /// written rows hold.
 pub fn read(due: &[Value]) -> (HashMap<String, Value>, Option<String>) {
-    let (made, why) = calls::made(&calls::path().display().to_string());
+    let (made, why) = calls::made(&calls::path());
     let note = why.map(|why| format!("call ledger partly unreadable: {why}"));
     (named(due, &made), note)
 }

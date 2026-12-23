@@ -110,6 +110,49 @@ load 'common'
   assert_line 'unreadable: reds_unfixed could not be counted'
 }
 
+# ar-11103 (2026-12-23): three reds, each 11 to 25 minutes old and so not yet triage's to file, read
+# unowned in three hourly probes, so chain-reds_unfixed tripped and queued a fix with nothing to fix.
+@test "reds: a fix that came back is triage's until a pass reads its red, then counts unless triage keeps it in improvements.md" {
+  log_triage_setup
+  local reds="$HOME/.local/state/agentctl/triage-reds"
+  : > "$AGENTCTL_STATE_DIR/runs.jsonl"
+  printf '%s\n' reds_unfixed_max=0 >> "$KPI_THRESHOLDS"
+  red_item c done 'check(watch): stuck tripped since 2026-11-01, expected: stuck' -7200 -3600 r#3 sha3
+  parses 'check(watch): stuck tripped since 2026-11-01, expected: stuck' check watch 'stuck tripped since 2026-11-01, expected: stuck'
+  owner() { "$SUBJECT" reds --json | jq -r '"\(.outcome) \(.owner)"'; }
+  probe() { rm -f "$FLEET_BENCH_DIR"/chain.*.counts; run "$SUBJECT" chain --check --kpi reds_unfixed; }
+  # the pass runs at the fixture's T0, so its record is stamped then, not at the wall clock
+  pass() { run "$SUBJECT_TRIAGE" triage; touch -d "@$T0" "$reds"; }
+  # tripped ten minutes ago: the pass leaves it out, and the miss waits for one that reads it
+  watch stuck TRIP -600 high
+  pass
+  assert_success
+  assert_equal "$(cat "$reds")" ''
+  assert_equal "$(owner)" 'came back triage'
+  probe; assert_success
+  # NEGATIVE CONTROL: a pass past its patience still left it out, so none will file it and it counts
+  watch stuck TRIP -3000 high
+  assert_equal "$(owner)" 'came back null'
+  probe; assert_failure 1
+  # the next pass reads it and files the row that owns it
+  pass
+  assert_equal "$(cat "$reds")" $'check(watch): stuck tripped since\t#high'
+  [[ "$(owner)" == 'came back row:'* ]]
+  # NEGATIVE CONTROL: that row gone, a pass has read the red and nothing owns it, so it counts
+  : > "$BOARD"; : > "$BOARD.agent-runtime"
+  assert_equal "$(owner)" 'came back null'
+  probe; assert_failure 1; assert_output 'reds_unfixed 1 (max 0)'
+  # below high triage files no row and keeps it in improvements.md (ar-10988)
+  watch stuck TRIP -3000 normal
+  pass
+  : > "$BOARD"; : > "$BOARD.agent-runtime"   # the stub's add has no intake gate, so it filed a row notes refuses
+  assert_equal "$(owner)" 'came back improvements'
+  probe; assert_success
+  # NEGATIVE CONTROL: triage stopped, so its last pass is no evidence
+  touch -d "@$((T0 - 7200))" "$reds"
+  probe; assert_failure 1
+}
+
 @test "reds: a fix in hand names its session and is due at the p90 of the window's merged fix times" {
   log_triage_setup
   : > "$AGENTCTL_STATE_DIR/runs.jsonl"

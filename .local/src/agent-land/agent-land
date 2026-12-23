@@ -254,8 +254,8 @@ net_retry() {
 CLONE_KEEP_DAYS=7
 land_clone() {
   local repo=$1 pr=$2 why=$3 out ref cone root
-  # shellcheck source=../../../lib/session-outcomes.sh
-  . "$LAND_BIN/../lib/session-outcomes.sh"
+  # shellcheck source=../../../lib/forge-pr.sh
+  . "$LAND_BIN/../lib/forge-pr.sh"
   # shellcheck source=../../../../.config/shared-hooks/project-name.sh
   . "${PROJECT_NAME_LIB:-$LAND_BIN/../../.config/shared-hooks/project-name.sh}"
   root=${AGENT_LAND_CLONES:-${XDG_CACHE_HOME:-$HOME/.cache}/agent-land/clones}
@@ -295,8 +295,8 @@ land_clone() {
 # named is refused here, before any forge read. WHY, when set, leads the refusal.
 land_home() {
   local repo=$1 pr=$2 why=${3:-} dir rc=0 name=${1##*/}
-  # shellcheck source=../../../lib/session-outcomes.sh
-  . "$LAND_BIN/../lib/session-outcomes.sh"
+  # shellcheck source=../../../lib/forge-pr.sh
+  . "$LAND_BIN/../lib/forge-pr.sh"
   # shellcheck source=../../../../.config/shared-hooks/project-name.sh
   . "${PROJECT_NAME_LIB:-$LAND_BIN/../../.config/shared-hooks/project-name.sh}"
   # In a checkout, one whose remotes have no URL (rc 2) is left to own_repo, as before.
@@ -642,12 +642,12 @@ if [ "$dry" -eq 0 ]; then
 fi
 [ "$returned" -eq 0 ] || reopen_returned
 
-# The forge the PR is on: gh's, or Forgejo's API through so_forgejo_* (session-outcomes.sh, which
+# The forge the PR is on: gh's, or Forgejo's API through so_forgejo_* (forge-pr.sh, which
 # also brings origin-repo.sh). fj is its host/owner/repo and remote the git remote that carries it;
 # on GitHub fj is empty and remote is origin. A Forgejo-canonical checkout with no remote on a
 # listed host stops here: gh would land on its GitHub mirror, which the next mirror push erases.
-# shellcheck source=../lib/session-outcomes.sh
-. "$LAND_BIN/../lib/session-outcomes.sh"
+# shellcheck source=../lib/forge-pr.sh
+. "$LAND_BIN/../lib/forge-pr.sh"
 # shellcheck source=../lib/pr-ci.sh
 . "$LAND_BIN/../lib/pr-ci.sh"
 fj='' remote=origin api=gh forge=GitHub

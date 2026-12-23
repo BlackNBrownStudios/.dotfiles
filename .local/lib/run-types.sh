@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # run-types.sh - the run-type profiles: one entry per kind of run, as data in DISPATCH_RUN_TYPES
-# (.config/fleet-dispatch/run-types.json). The one reader: fleet-dispatch,
-# fleet-bench and agentctl-session-outcomes source it, so no second parser exists. Schema and the inventory of branches the
+# (.config/fleet-dispatch/run-types.json). Bash's one reader: fleet-dispatch and
+# fleet-bench source it, and the fleet crate reads the same file (dispatch RunTypes). Schema and the inventory of branches the
 # profiles replace: .local/src/fleet-dispatch/docs/run-type-inventory.md.
 # Every function fails loudly: a missing file, an unknown run type, a key outside the schema, or a value
 # outside its enum is a message on stderr and rc 1, never an empty answer. The default file is the one beside

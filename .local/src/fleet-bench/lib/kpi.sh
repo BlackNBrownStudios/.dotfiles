@@ -114,7 +114,7 @@ close_unreadable() {
 }
 
 # worktrees_unreadable <kpi json> -- rc 2 and an unreadable: line when it holds a worktrees_held KPI and a roster host's worktree-gc is dark or the roster unread
-worktrees_unreadable() { ! jq -e 'has("worktrees_held") or has("worktrees_held_over_7d")' <<<"$1" >/dev/null 2>&1 || worktrees_store "$(now)" --check; }
+worktrees_unreadable() { ! jq -e 'has("worktrees_held") or has("worktrees_held_over_7d")' <<<"$1" >/dev/null 2>&1 || bench_store worktrees-unreadable --now "$(now)"; }
 
 # kpi_canary -> the canary score rows file, or /dev/null when there are none
 kpi_canary() { [ -s "$CANARY" ] && printf '%s' "$CANARY" || printf /dev/null; }
@@ -414,7 +414,7 @@ sizes_section() {
 
 cmd_kpi() {
   local json=0 vitals=0 at='' trend='' check='' re='' t
-  local KPI_CHECK_CHAIN   # unset: kpi_now counts the chain now (ledger_counts)
+  local KPI_CHECK_CHAIN   # unset: kpi_now counts the chain now (ledger_now)
   local KPI_CHECK_COUNTS   # the chain count a --check read for its KPI_CHECK_CHAIN keys
   local usage="usage: fleet-bench kpi [--json] [--vitals | --at T | --trend DAYS | --check [ERE]]"
   while [ $# -gt 0 ]; do
@@ -441,7 +441,7 @@ cmd_kpi() {
     return 0
   fi
   # a --check is a Sentinel probe: the chain KPIs its ERE names read the pass's chain count (store chain-snapshot), which
-  # ledger_counts prints under kpi_now; one that failed (a lock wait past CHAIN_LOCK_WAIT_S) is no reading, so the
+  # ledger_now prints under kpi_now; one that failed (a lock wait past CHAIN_LOCK_WAIT_S) is no reading, so the
   # check below says unreadable. An ERE jq cannot read counts now and fails at the filter below.
   if [ -n "$check" ]; then
     KPI_CHECK_CHAIN=$(jq -rn --arg re "$re" --arg k "$KPI_CHAIN" '[$k | splits(" ") | select(test($re))] | join(" ")' 2>/dev/null) || unset KPI_CHECK_CHAIN

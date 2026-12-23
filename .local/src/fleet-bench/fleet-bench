@@ -262,7 +262,6 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/scorecard.sh"
 # shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/ledger.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/kpi.sh"
 # shellcheck source=/dev/null
@@ -322,7 +321,6 @@ bench_state_rows() { "$BENCH_BIN/agent-core" state rows "$@"; }
 : "${BENCH_CAL_MAX:=4}"              # nor stretch it to days
 : "${BENCH_SESSIONS_CMD:=bench_state_rows}"   # <state file> <now>: the live session rows, not a --write pass of its own (ar-6797)
 : "${BENCH_CI_MATCH_CMD:=hub ci --pool-match}"   # given the wait (s) a job must have waited; hub_core::ci's pool match rows
-: "${BENCH_NEEDS_CMD:=hub needs --json}"   # hub Home's ranked NEEDS YOU (hub_core::home::needs)
 : "${BENCH_ASKS_ALL_CMD:=agent-ask list --all}"   # every ask, for the ask KPIs
 : "${BENCH_WINDOW_H:=24}"            # what a scorecard and the headline cover, and review's first window
 : "${BENCH_REVIEW_MAX_DAYS:=7}"      # review: how far back a held cursor reaches, so a PR that never counts drops out
@@ -336,52 +334,23 @@ BENCH_OUTCOMES_DIR="${BENCH_OUTCOMES_DIR:-$(store_dir outcomes)}" || exit 2
 : "${BENCH_KINDS:=${DISPATCH_KINDS:-$HOME/.config/fleet-dispatch/kinds.json}}"   # fleet-dispatch's kinds: canary matrix reads which kinds open a PR
 : "${BENCH_TRAINEE_CMD:=timeout 120 fleet-dispatch trainee-pool --json}"   # the trainee pool and the floor's state, as dispatch reads them
 : "${BENCH_PROMOTE_CMD:=timeout 120 model-lane score --dry}"   # the promotion verdict of every trainee pair and class, whose bars are model-lane's; the scorecard names the nearest
+: "${BENCH_LESSONS_CMD:=agentctl-session-outcomes lessons --cached --json}"   # each lesson with a sig: did it hold; retro adds --seen
 : "${BENCH_SIZES_DAYS:=28}"          # the done items fleet-bench sizes calibrates on
 : "${BENCH_SECTIONS_DAYS:=7}"        # the merged PRs fleet-bench sections covers
 : "${BENCH_SECTIONS_TOP:=15}"        # sections the scorecard prints, by gate hours
 : "${BENCH_SIZES_MIN:=10}"           # items with work_min a size needs before it is calibrated
 : "${BENCH_BANDS_DAYS:=7}"           # the closes sizes --check orders the #pts bands over
 : "${LEDGER_CONF_DIR:=$HOME/.config/agentctl/agents}"
-: "${LEDGER_SRC:=$PUB/.local:$PUB/.config:$PUB/.claude/skills:$PRIV/.local:$PRIV/.config:$PRIV/.claude/skills}"   # colon-separated
-: "${LEDGER_BASELINE:=$HOME/.config/agentctl/ledger-baseline}"
-: "${LEDGER_PIPELINES:=$HOME/.config/agentctl/PIPELINES.md}"   # its "Model calls outside agentctl-run" table: the files allowed to launch a model outside agentctl-run
-: "${RULES_REGISTER:=$HOME/.config/agentctl/rules.jsonl}"
-: "${RULES_PROSE_BASELINE:=$HOME/.config/agentctl/rules-prose-baseline}"   # review=N: the most rule rows that may name no check but review; lower it when rows gain one
-: "${RULES_LESSON_SEEN:=2}"   # a lesson the dream sweep found again this many times must name its enforced_by (lessons seen)
-: "${RULES_MEASURE_TIMEOUT:=20}"      # seconds one rule's measure may run
-: "${RULES_GLOBAL_SOURCES:=~/.claude/CLAUDE.md:~/.dotfiles-private/.claude/CLAUDE.md}"   # the global rule files (colon list): a row sourced here must say where it applies (rules_states, `layer`)
-# a transport failure on a stderr line naming github.com: GitHub did not answer a rule's measure (rules_states)
-: "${RULES_UNANSWERED_RE:=HTTP 5[0-9][0-9]|connection (refused|reset)|i/o timeout|TLS handshake timeout|context deadline exceeded|unexpected EOF}"
-# rules --changed: the files a session reads as rules (instruction-homes.json kinds global, repo, skill,
-# role, shared-docs), as repo paths, and the generated copies of them that would list a change twice.
-: "${RULES_CHANGED_ERE:=(^|/)(CLAUDE|AGENTS)\.md$|(^|/)SKILL\.md$|^\.claude/rules/|^\.config/rulesync-global/|^\.local/src/docs/|^\.config/agentctl/(roles|prompts)/|(^|/)docs/([^/]+/)*[^/]*standards\.md$}"
-: "${RULES_CHANGED_SKIP_ERE:=^\.config/opencode/}"
-# rules --gates: the code that holds a gate (a refusal, a deny, a block or a route to the human). Each
-# one names its register row beside the refusal with `# gate: <id>` (`// gate: <id>` in Rust); `# gate:
-# none` says an added refusal is a usage error, not a gate. GATE_ROOT is the repo they live in.
-: "${GATE_ROOT:=$(cd "$BENCH_BIN/../.." && pwd)}"
-: "${GATE_TOOLS:=.local/bin/agent-propose .local/bin/agent-hold .local/src/agent-land/agent-land .local/src/agent-land/lib/checks.sh .local/src/agent-land/lib/item.sh .local/src/fleet-dispatch/fleet-dispatch .local/src/fleet/src/land/gate}"
-: "${GATE_HOOKS_DIR:=.claude/hooks}"
-: "${GATE_MARKER_ERE:=^[[:space:]]*(#|//)[[:space:]]*gate:[[:space:]]*([a-z0-9][a-z0-9-]*)[[:space:]]*$}"   # a line of its own, bash or Rust
-: "${GATE_DENY_ERE:=permissionDecision.+deny|\"?decision\"?[: ]+\"block\"|exit 2}"   # a hook file that holds one needs a marker
-: "${GATE_REFUSE_ERE:=(^|[^[:alnum:]_.-])(die|refuse|deny|denied)[ (]|(^|[^[:alnum:]_.])fail[(]|refuses |refused|permissionDecision|exit 2}"   # an added line in a tool that holds one needs a marker within GATE_NEAR lines above
-: "${GATE_NEAR:=6}"
-: "${RULES_CHANGED_NOISE_ERE:=^(reviewed|last_reviewed): }"   # frontmatter dates, not rule text
-export RULES_CHANGED_ERE RULES_CHANGED_SKIP_ERE RULES_CHANGED_NOISE_ERE
-: "${RULES_CHANGED_BATCH:=50}"       # mechanism: merged PRs one GraphQL read of their files names, kept under its node limit
-: "${RULES_CHANGED_GH_TIMEOUT:=60}"  # seconds per gh call (a Forgejo diff has so_forgejo_get's own); the briefing waits on it
-: "${ASK_STALE_DAYS:=14}"            # a pending ask older than this is stale
 : "${KPI_THRESHOLDS:=$HOME/.config/agentctl/kpi-thresholds}"
 : "${BENCH_EFFECT_DAYS:=14}"        # effect: the window on each side of a change
 : "${BENCH_EFFECT_FLAT:=0.1}"       # effect: a relative move inside this is flat
 : "${BENCH_LOG_CMD:=notes log --json}"   # improve: the row and item record, given --days N
 : "${TRIAGE_SYSTEMCTL:=systemctl}"     # triage: failed user units
 # The triage settings (TRIAGE_ROUTES, TRIAGE_WATCH_STATE, BENCH_SKILLS_DIR, TRIAGE_SYSTEM_SKILLS,
-# TRIAGE_ALERT_WATCH, BENCH_NOTES_CMD) and their defaults live in the binary (routes::SETTINGS). `ledger --check`,
-# `ledger --unlisted` and rules read none, so they skip them (plain ledger does, through its chain counts). --unlisted
-# runs no build at all: pre-push runs it in a worktree whose build may be stale or missing (ar-10760).
+# TRIAGE_ALERT_WATCH, BENCH_NOTES_CMD) and their defaults live in the binary (routes::SETTINGS). `ledger --check`
+# and rules read none, so they skip them (plain ledger does, through its chain counts).
 case "${BASH_SOURCE[0]}:${1-}:${2-}" in
-  "$0:ledger:--check" | "$0:ledger:--unlisted" | "$0:rules:"*) ;;
+  "$0:ledger:--check" | "$0:rules:"*) ;;
   *) triage_settings=$(bench_store triage-settings) || { echo "fleet-bench: the fleet build gave no triage settings; build it: cargo build --release --locked --manifest-path ${SPLIT_DIR}/../fleet/Cargo.toml" >&2; exit 2; }
      eval "$triage_settings"; unset triage_settings ;;
 esac
@@ -411,7 +380,7 @@ TRIAGE_WATCHES="${TRIAGE_WATCHES:-$(store_dir watches)}" || exit 2   # triage: e
 : "${TRIAGE_WATCH_HIGH_AFTER:=900}" # triage: the same for a high or urgent watch: one dispatch pass, so one flap is not a row
 : "${BENCH_GUARD_RECUR:=2}"         # retro: sessions a lesson must recur in before it wants a guard
 : "${BENCH_GUARD_SEEN:=3}"          # retro: dream sweeps that found a lesson again (its seen marker) before it wants a guard (provisional, rules.jsonl)
-: "${BENCH_SO_LIB:=$HOME/.local/lib/session-outcomes.sh}"   # so_lesson_sigs, so_lesson_seen, so_forgejo_pr, so_checkout_store_key
+: "${BENCH_SO_LIB:=$HOME/.local/lib/forge-pr.sh}"   # so_pr_view, so_pr_dir
 : "${BENCH_CANARY_DIR:=$HOME/.config/fleet-bench/canary}"   # canary: one <id>.json per task (content as data)
 : "${BENCH_CANARY_ORACLES:=$BENCH_CANARY_DIR/../canary-oracles}"   # canary: the answer-key scripts a task's oracle.script and oracle.answer.script name (content as data)
 : "${BENCH_CANARY_QUEUE_CMD:=agent-queue}"   # canary queue: show and add
@@ -421,7 +390,6 @@ TRIAGE_WATCHES="${TRIAGE_WATCHES:-$(store_dir watches)}" || exit 2   # triage: e
 : "${BENCH_CANARY_HARNESS:=}"   # canary score: the harness and model the launcher started (fleet-dispatch's tail), read before the item records them
 : "${BENCH_CANARY_MODEL:=}"
 : "${BENCH_CANARY_RUN_LOG:=}"   # canary score: a command printing the harness's own log of the run (fleet-dispatch run-log), kept as <run>.harness.log
-: "${BENCH_CANARY_CONFIG_REPOS:=$PUB:$PRIV}"   # canary score: the config a run ran under, by HEAD (colon-separated)
 : "${BENCH_CANARY_HARVEST:=$HOME/.config/fleet-bench/canary-harvest.json}"   # canary harvest: which projects' merged PRs become tasks, how many a week, and each stack's test files and oracle argv (content as data)
 : "${BENCH_CANARY_LANES:=$HOME/.config/fleet-bench/canary-lanes}"   # the lanes canary_queue_top_up fills beside claude, `harness model [effort]` a line (content as data)
 : "${BENCH_CANARY_ABLATION:=$HOME/.config/fleet-bench/canary-ablation}"   # canary ablate: the context ablation's tasks, reps and registered prune gain (content as data)
@@ -431,8 +399,6 @@ TRIAGE_WATCHES="${TRIAGE_WATCHES:-$(store_dir watches)}" || exit 2   # triage: e
 : "${BENCH_HOLDS_CMD:=timeout 30 fleet-dispatch provider-holds}"   # canary queue: {source: why} for each source a provider refusal holds (the ledger's one reader)
 : "${BENCH_WAKES_CMD:=agent-usage wakes}"   # given --since <window>h --json
 : "${BENCH_TOKENS_CMD:=agent-usage tokens line}"   # the newest nightly token-usage snapshot's row
-WORKTREE_GC_LOG="${WORKTREE_GC_LOG:-$(store_dir telemetry)/worktree-gc.jsonl}" || exit 2   # one row a night: trees by state (agentctl-worktree-gc is its writer)
-: "${WORKTREE_GC_STALE_H:=48}"                                   # a roster host whose newest row is older reads dark, a dead runner is not a flat count
 : "${BENCH_CALLS:=${AGENTCTL_CALLS:-${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/calls.jsonl}}"   # one row per agent call (agent-run lib/calls.sh)
 : "${BENCH_CLASSES:=${DISPATCH_CLASSES:-$HOME/.config/fleet-dispatch/classes.json}}"   # the file fleet-dispatch reads; its idle_pool.pools: the pools pool_busy_share reads (pool_reads)
 BENCH_TOKENS_DIR="${BENCH_TOKENS_DIR:-$(store_dir token-usage)}" || exit 2  # the nightly token-usage snapshots: the token KPIs' days
@@ -446,7 +412,6 @@ BENCH_TOKENS_DIR="${BENCH_TOKENS_DIR:-$(store_dir token-usage)}" || exit 2  # th
 : "${BENCH_GRANT_NAMES_CMD:=agent-queue grant-names}"   # an item's names an agent-hold grant can give (session_holds)
 : "${BENCH_HOLD_CHECK_CMD:=agent-hold check}"   # exit 1 while a hold in force holds the names given (session_holds)
 : "${BENCH_VITALS:=you=human_answered_per_day,buzzes_per_day outcome=requested_unstarted_h,landed_unverified quality=rework_candidate_7d,first_pass_share cost=cost_per_merged_item}"   # the front page: question=kpi,kpi in order; every view reads this list. Only what the human acts on: flow lives in the FLOW strip, trust in kpi --check
-: "${BENCH_LESSONS_CMD:=agentctl-session-outcomes lessons --cached --json}"   # each lesson with a sig: did it hold
 : "${BENCH_DONE_ITEMS_CMD:=queue_view --state done --brief}"   # given --since <day>: each item's task cut to its first line, no reader of done items reads a body (ar-9435)
 # The done items the 28-30 day readers read are cut to the keys each reads (`agent-queue list --keys`, given after the command):
 # a month of done items is 14k records of 50 keys, 126M of jq with the body cut and 52M with these. A key a reader
@@ -466,7 +431,7 @@ BENCH_LANE_LOG="${BENCH_LANE_LOG:-$(store_dir model-lane)/runs.jsonl}" || exit 2
 : "${BENCH_INGEST:=$HOME/.local/state/notes/ingest.jsonl}"   # the notes CLI's record of every row it wrote: who, from where
 : "${BENCH_PROFILE:=}"                             # the profile board_open and board_days read; empty asks `notes config`
 BOARD_SHIP_DAYS=7                                    # days of shipped weight board_days reads: the notes sweep's BUDGET_WINDOW_DAYS
-: "${BENCH_BOARD_CMD:=notes board --json --done-days $BOARD_SHIP_DAYS}"  # every open row, both lanes, every profile, and the rows closed in the window (board_reading reads one profile)
+: "${BENCH_BOARD_CMD:=notes board --json --done-days $BOARD_SHIP_DAYS}"  # every open row, both lanes, every profile, and the rows closed in the window (room reads one profile)
 : "${BENCH_BOARD_IDS_CMD:=notes board --json}"     # + `--id <id>`...: those rows wherever each sits, a later release's open rows included
 : "${BENCH_PROJECTS_CMD:=notes projects --stats --json}"   # each project's open epics with their rollups
 : "${BENCH_HUB_PROJECTS_CMD:=hub projects --json}"   # each project's card: its state and open window, joined once in hub-core
@@ -484,7 +449,6 @@ BENCH_TRAINEE_FLOOR_LOG="${BENCH_TRAINEE_FLOOR_LOG:-${FLEET_DISPATCH_DIR:-$(stor
 : "${BENCH_FLEET_COST_TIMEOUT:=240}"
 : "${BENCH_HUB_FIGURE_CMD:=hub-figure}"   # the hub Costs card's figures (costs_headline, costs_api_cash, costs_sub_burn): the fleet's 24h dollars
 : "${BENCH_SKILL_CMD:=agentctl skill --dangling}"   # each runner whose SKILL= names no skill, as "<runner> SKILL=<name>"
-: "${BENCH_SYSTEMS_CMD:=timeout 60 skill-drift --systems --json}"   # each system with its skills: systems_no_skill
 : "${BENCH_RUNS_TSV:=${XDG_STATE_HOME:-$HOME/.local/state}/unity-test-runs/runs.tsv}"
 : "${BENCH_ROADMAP_CMD:=notes projects --roadmap}"   # given <project> --json: open and closed epics, leaf rows
 : "${BENCH_ALL_ITEMS_CMD:=queue_view --state all}"   # every item, done included: an epic's items and PRs
@@ -558,11 +522,6 @@ def key: "\(.repo)#\(.number)";
 def finished_since($t): .finished == null or (.finished | epoch) >= $t;
 # the "<project>:<id>" board row a queue item works: its row, else the board: it came from
 def rowkey: .row // ((.from // "") | select(startswith("board:")) | ltrimstr("board:"));
-# a board feed row on the agent boards of profile $p in a project with automation on: the unit
-# dispatch pulls from. on_board is the open or started one. board_open (board_reading) and the pipeline
-# backlog step (pipeline/steps.rs steps_now, the same rule in Rust until board_reading is ported) both count these.
-def agent_row($p): .profile == $p and .owner == "agent" and .automation != false;
-def on_board($p): agent_row($p) and (.state == "open" or .state == "doing");
 # board rows -> the oldest open #requested agent row as {project, id, since, h}, ties by key so the
 # named row is stable; the one source of requested_unstarted_h and the row it names
 def oldest_request($t): [.[] | select(.owner == "agent" and .requested and .state == "open" and ((.since // "") | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")))]
@@ -573,16 +532,6 @@ def kind: sub("\\(.*"; "");
 # the ETA helpers (shown_eta, phase_s, basis_label, accuracy, pace_pick, phase_minutes) are
 # fleet/src/bench/sample.rs, the forecast schedule (schedule, fleet_finish, qplace) forecast.rs: store ops
 '
-
-# ---------------------------------------------------------------- ledger
-#
-# The consolidation ledger. Every new need used to become a new runner, timer or launch
-# path, so the fleet grew while it was being consolidated. These are counts, never a
-# grade. --check holds the two that may only shrink to the committed baseline: to add
-# one, retire one or raise the baseline in the same PR with a why. A direct launch is held
-# per file instead (launches_unlisted): launches_direct is a reading, never a gate.
-
-: "${LEDGER_GATED:=runners timers}"
 
 # The work chain, intake -> board row -> queue item -> session -> PR -> merge -> closed row, as
 # counts taken now; each is 0 when every link holds. A backlog size or age here
@@ -638,7 +587,7 @@ def kind: sub("\\(.*"; "");
 # reds_spent: causes red now whose TRIAGE_FIX_TRIES and escalation are spent (triage_spent_write), each carried by one ask, so a red no try is left for shows on the scorecard.
 # reds_unfixed: red fixes merged in the last REDS_DAYS whose red is still or again red (src/bench/native/reds) and nothing owns:
 # it leaves out a red TRIAGE_ROUTES sends to alert or owned:<row> or a live quarantine covers, and a miss a later item
-# re-queued or an open agent-board row keys (owner, ar-9159); ? when a cleanup hold or that board cannot be read.
+# re-queued, an open agent-board row keys (owner, ar-9159), or triage has yet to read or keeps in improvements.md (ar-11103); ? when a cleanup hold or that board cannot be read.
 # cost_per_merged_item rides the same read but is not a link: the work ledger's spend per landed
 # item, cost_usd (the nightly outcomes pass sums it over the item's sessions) plus gateway_cost_usd,
 # over the done items with merge proof that finished in the last CHAIN_DAYS and carry a cost. An
@@ -648,8 +597,6 @@ def kind: sub("\\(.*"; "");
 # its cadence due date with done rows and no cut; and a tagged project whose sheet is neither its tag nor a next version above it.
 KPI_CHAIN=$(<"$BENCH_BIN/../lib/chain-kpis.conf")   # the chain KPIs, a list `fleet-bench chain` compiles in too
 
-# shellcheck source=../src/fleet-bench/gates.sh
-. "$BENCH_BIN/../src/fleet-bench/gates.sh"   # rules_new, cmd_gates
 # shellcheck source=../src/fleet-bench/upsert-rows.sh
 . "$BENCH_BIN/../src/fleet-bench/upsert-rows.sh"   # upsert_closed, upsert_unreasoned, upsert_reason: board_upsert's reads
 # shellcheck source=../src/fleet-bench/kept.sh
@@ -660,50 +607,6 @@ KPI_CHAIN=$(<"$BENCH_BIN/../lib/chain-kpis.conf")   # the chain KPIs, a list `fl
 # BENCH_BRANCHES_CMD and BENCH_MERGEABLE_CMD (unset or empty reads the real thing).
 : "${BENCH_PRS_QUERY:=is:pr is:open author:@me archived:false}"
 : "${BENCH_MERGEABLE_BUDGET_S:=30}"   # mechanism: prs starts no mergeable read past this many seconds (measured: one read's p99 0.7s)
-
-# ---------------------------------------------------------------- rules
-
-# The rule register: one JSON row per rule, its kind, the number it rests on, a confidence and a
-# revisit trigger (~/.local/src/docs/standards.md, the last rule). A row with `measure` re-measures
-# itself here: `measure` prints a number (`value`), and with `max` or `min`, `holds` says it is inside
-# the bound. A measure without a bound is a reading: a knob set in its own source (a cap, a share)
-# is read there, so its number has one home; a bound copied from the file the measure reads can
-# never move, and --check fails it (`restates`: a bounded measure naming its own source, ~ or $HOME,
-# that is not a size or count, i.e. no wc, grep -c, stat or find). A size or count is a real bound.
-# confidence low records a number known not to hold, so `moved` is a change from what the register
-# says, never a number merely being past its line. `dead` is a measure that printed no number, with
-# the last line of its stderr, or that it timed out, as `err`. A measure whose stderr says GitHub did
-# not answer is `limited`, not dead: nothing was measured, so it reads `absent` and no gate goes red
-# until it answers again. That is a rate limit (HTTP 403 "API rate limit exceeded"; the core budget
-# is shared by every session) or a transport failure on a line naming github.com
-# (RULES_UNANSWERED_RE): one failed gh run list turned the tests.yml budget rule dead on a 2026-11-18
-# Stack read and it read fine minutes later (ar-3274). Any other tool's failure, a local service
-# down or a measure's own syntax error, stays dead.
-# `anchored` is the rule's text still being in its source; null when the source is not on this
-# machine, and then its measure is not run (rules_states). A source deleted from a checkout that is
-# here is not that case: it reads false, so `stale` (rules_source.rs). A source tracked in a git checkout is read at that repo's tip (origin/HEAD, or
-# the HEAD of its one remote), as of its last fetch (nothing here fetches), never its working tree: a main checkout sits weeks behind (the bnb
-# platform one was detached 57 commits back, so the anchors #1644 dropped read as present, ar-6241);
-# rules_source.rs says what is read for it. `state` is the one verdict, first of stale, absent
-# (source not here, or limited), dead, restates, moved, layer, else ok: --check fails all but absent and ok, and Stack shows it as is. A row's optional `scenario` is the hard
-# situation the rule decides: the must-keep list a context trim is checked against (context-trim skill).
-# `form` says whether a row is a rule (text a session reads, a .md source) or a mechanism (a hook,
-# script or config that enforces one); the source decides it, and a row's own `form` overrides that.
-# `enforced_by` names what holds a rule row to its text: `test:<path>` (a bats or Rust test file, optionally
-# `test:<path>::<test name>`, an `@test` name or a `.rs` fn name; an absolute or ~ path), `hook:<path>`, `ci:<path>`, or `review` (nothing but a reader, the prose-only
-# row). A mechanism row is its own enforcer and needs none. `enforcer` is the verdict: ok, review, missing (a
-# rule row names none), bad (not that grammar) or dead (the path, or the test name in it, is not there; a
-# source on another machine is absent first, as for every row). --check fails a missing, bad or dead one, and
-# fails when the `review` rows outnumber RULES_PROSE_BASELINE (`review=N`), which may only shrink: a new
-# rule row names a check, or it is one more prose-only row and the count has to be argued for.
-
-# `layer` holds "narrowest layer that covers every repo a rule applies to" (global CLAUDE.md, Memory
-# Routing) to a test. A row sourced in a global file (RULES_GLOBAL_SOURCES) carries `applies`: "all"
-# (a rule about how a session works anywhere) or the list of repos that need it, two or more; one repo
-# means the rule belongs in that repo's own file. A rule row sourced anywhere else whose anchor is a
-# global row's anchor (or contains it, 20 characters or more, ignoring case and punctuation) restates
-# the wider layer; a row that must stand alone says why in `layer_waiver` (fleet-platform: teammates
-# read its AGENTS.md without ours).
 
 # KPIs: ratios over the human sessions session-outcomes saw in the last 7 and 28 days, the comms
 # standard's 7d and 28d numbers from the nightly comms snapshot (comms-lint owns the formulas), the
@@ -785,13 +688,6 @@ def closed_ok: any(.[]; .state == "done" and .status == "ok");'
 # included. fleet-assess decides for this box alone; these read the pool and the other hosts too.
 # On 2026-10-29 the pool queue was an hour old at 09:30, local runs starved from 13:00 and merges
 # collapsed at 14:20; the human found it at 19:59, because nothing read any of these for a decision.
-
-# The loop: what answered each finding. A finding of class human goes on the human's page once (the
-# ledger's escalate records it as paged); what the fleet did about it is a response: asked,
-# filed-row, cancelled or fixed. An episode that reached class human with nothing but pages is dark:
-# the loop saw it and nothing acted. On 2026-11-05 starved pools paged from 23:31 to 06:07 and no
-# pass did anything else, which no number showed.
-LOOP_WINDOW_S=$((7 * 86400))   # the KPI table's 7d
 
 # --- canary: the verb is native (src/fleet/src/bench/canary_cmd, P248), which documents the task and score row formats.
 # What stays here is what fleet-triage's canary queue reads from this entry until it is ported (P23).

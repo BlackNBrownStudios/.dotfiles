@@ -540,8 +540,8 @@ cmd_promote() {
     slug=$(tr 'A-Z._' 'a-z--' <<< "$key")
     branch="settings-promote-$slug"
     title="feat(settings): $key $val, was $cur (settings promote)"
-    # shellcheck source=../lib/session-outcomes.sh
-    . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/session-outcomes.sh"   # so_forge_remote, so_forgejo_auth, so_forgejo_get
+    # shellcheck source=../lib/forge-pr.sh
+    . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/forge-pr.sh"   # so_forge_remote, so_forgejo_auth, so_forgejo_get
     local -A FJ=() REMOTE=() BASE=()
     promote_forges "$dry"
     if ((dry)); then promote_dry_run; return 0; fi

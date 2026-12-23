@@ -184,8 +184,7 @@ fn backlog_step(r: &Reads) -> Option<Step> {
         .iter()
         .filter(|x| {
             x.at("profile").as_str() == Some(r.profile.as_str())
-                && x.at("owner").as_str() == Some("agent")
-                && x.at("automation") != &Value::Bool(false)
+                && crate::bench::board::agent_row(x)
                 && matches!(x.at("state").as_str(), Some("open" | "doing"))
                 && !live.contains(&key2(x, "project", "id"))
         })

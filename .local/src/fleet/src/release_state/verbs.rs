@@ -5,6 +5,7 @@ use super::prov::{epoch_value, Line};
 use super::scope;
 use super::tags;
 use super::view;
+use crate::call::emit;
 use crate::front::Verb;
 use crate::json::{str_or_null, Value};
 
@@ -34,7 +35,8 @@ pub(super) fn usage(code: i32) -> i32 {
         .and_then(|exe| crate::front::bash_dir(&exe, "release-state").ok())
         .and_then(|d| std::fs::read_to_string(d.join("release-state")).ok())
         .unwrap_or_default();
-    print!("{}", header(&text));
+    let text = header(&text);
+    emit(text.strip_suffix('\n').unwrap_or(&text));
     code
 }
 
@@ -88,13 +90,13 @@ fn provenance(args: &[String]) -> i32 {
     }
     let line = Line::load(&reg, proj);
     match mode {
-        "--line" => println!("{}", line.facts().to_json()),
+        "--line" => emit(line.facts().to_json()),
         _ if !vals.is_empty() || !mode.is_empty() => match placed(&line, mode, vals) {
-            Ok(rows) => rows.iter().for_each(|r| println!("{}", r.to_json())),
+            Ok(rows) => rows.iter().for_each(|r| emit(r.to_json())),
             Err(what) => return die(&format!("provenance {mode} takes <value> <{what}> pairs")),
         },
         _ => match line.tags() {
-            Some(rows) => rows.iter().for_each(|r| println!("{}", r.to_json())),
+            Some(rows) => rows.iter().for_each(|r| emit(r.to_json())),
             None => return die(&format!("{proj} has no checkout, so no tags to read")),
         },
     }
@@ -198,7 +200,7 @@ fn changelog(args: &[String]) -> i32 {
         Err(msg) => return die(&msg),
     };
     if list {
-        all.iter().for_each(|t| println!("{t}"));
+        all.iter().for_each(emit);
         return 0;
     }
     if tag.is_empty() {
@@ -242,14 +244,14 @@ fn show_changelog(
                 Value::Arr(all.into_iter().map(Value::Str).collect()),
             ),
         ]);
-        println!("{}", v.to_pretty());
+        emit(v.to_pretty());
     } else {
         let text = if text.is_empty() {
             format!("no merged PRs in {range}")
         } else {
             text
         };
-        println!("{proj} {tag} ({range}, from {source})\n\n{text}");
+        emit(format!("{proj} {tag} ({range}, from {source})\n\n{text}"));
     }
 }
 
@@ -382,7 +384,7 @@ fn merged(args: &[String]) -> i32 {
         ALL_SUBJECTS,
         Some(&format!("{days} days ago")),
     ) {
-        println!("{}", pr_first(&subj));
+        emit(pr_first(&subj));
     }
     0
 }
@@ -444,7 +446,7 @@ fn released(args: &[String]) -> i32 {
         if !err.is_empty() {
             v.put("error", Value::Str(err.into()));
         }
-        println!("{}", v.to_json());
+        emit(v.to_json());
     }
     0
 }

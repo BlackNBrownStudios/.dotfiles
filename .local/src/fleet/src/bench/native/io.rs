@@ -5,9 +5,14 @@
 use crate::bench::{board, items, sources_read};
 use crate::clock;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// A file's text, empty when it does not read.
+pub fn text(p: &Path) -> String {
+    crate::outcomes::read(p).unwrap_or_default()
+}
 
 /// core.sh `now`: `$BENCH_NOW`, else the clock.
 pub fn now() -> i64 {
@@ -24,12 +29,17 @@ pub fn now() -> i64 {
 
 pub(super) use crate::bench::routes::say;
 
-/// A `--since`, `--from` or `--to` time: a count of seconds as it is, else what the clock reads.
-pub fn time_arg(s: &str) -> Option<i64> {
-    let epoch = match s.parse() {
+/// A count of seconds as it is, else what the clock reads.
+pub fn epoch(s: &str) -> Option<i64> {
+    match s.parse() {
         Ok(n) if s.bytes().all(|b| b.is_ascii_digit()) => Some(n),
         _ => clock::epoch_of(s),
-    };
+    }
+}
+
+/// A `--since`, `--from` or `--to` time: a count of seconds as it is, else what the clock reads.
+pub fn time_arg(s: &str) -> Option<i64> {
+    let epoch = epoch(s);
     if epoch.is_none() {
         say(&format!("cannot read the time {s}"));
     }

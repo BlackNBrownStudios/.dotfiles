@@ -8,8 +8,6 @@ paths:
   - ".local/bin/claude-acct"
   - ".local/src/fleet-*/**"
   - ".local/src/fleet/**"
-  - ".local/lib/session-outcomes.sh"
-  - ".local/src/agentctl-session-outcomes/**"
   - ".local/src/agent-run/**"
   - ".config/systemd/user/**"
   - ".config/fleet-bench/**"
