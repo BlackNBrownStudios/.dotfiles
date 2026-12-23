@@ -311,7 +311,7 @@ if ! grep -qE "$su_re" <<<'  . "$REPO_ROOT/.local/bin/skill-drift"'; then
 elif ! grep -qE "$su_re" <<<'  . "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch"'; then
   echo "house-rules: FAILED - the bare-source match missed its planted fleet-dispatch entry line (tests/lint.sh rule 9 is broken)" >&2
   rc=1
-elif ! grep -qE "$su_re" <<<'  (source "$REPO_ROOT/.local/src/fleet-sessions/fleet-sessions" && x)'; then
+elif ! grep -qE "$su_re" <<<'  (source "$REPO_ROOT/.local/src/fleet-bench/fleet-bench" && x)'; then
   echo "house-rules: FAILED - the bare-source match missed its planted .local/src line (tests/lint.sh rule 9 is broken)" >&2
   rc=1
 elif grep -qE "$su_re" <<<'  source "$REPO_ROOT/.local/src/tmux/servers.sh"'; then

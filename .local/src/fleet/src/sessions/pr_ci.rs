@@ -16,7 +16,7 @@
 //! cancels the older (dotfiles#2437 runs 44346646978 and 44346649779, 2026-11-18, ar-3095). It can
 //! also cancel the run with the higher id, so ids do not order such twins: [`outweighed`].
 //!
-//! What it leaves out is set in the environment by `.local/lib/pr-ci.sh`, which says why:
+//! What it leaves out is set in `.local/lib/pr-ci.sh`, which says why:
 //! `PR_CI_NO_VERDICT` (workflows with no say on the PR) and `REVIEW_CONTEXT` (a review, not CI).
 
 use super::prs::re_quote;
@@ -35,7 +35,8 @@ fn has(text: &str, words: &[&str]) -> bool {
     words.iter().any(|w| text.contains(w))
 }
 
-/// What `.local/lib/pr-ci.sh` exports for the reading. An unset one leaves its rule off.
+/// `.local/lib/pr-ci.sh`'s settings for the reading: from the environment, where a bash caller exports them, else the
+/// file's own values, embedded by build.rs, for a caller with no bash (fleet-sessions). An empty one turns its rule off.
 #[derive(Default)]
 pub struct Settings {
     /// PR_CI_NO_VERDICT: an ERE over the workflow names whose checks are left out.
@@ -48,11 +49,15 @@ pub struct Settings {
 
 impl Settings {
     pub fn from_env() -> Settings {
-        let var = |k: &str| std::env::var(k).ok();
+        Settings::of(|k| std::env::var(k).ok())
+    }
+
+    fn of(var: impl Fn(&str) -> Option<String>) -> Settings {
+        let set = |k: &str, own: &str| var(k).unwrap_or_else(|| own.to_string());
         Settings {
-            no_verdict: var("PR_CI_NO_VERDICT").unwrap_or_default(),
-            review: var("REVIEW_CONTEXT"),
-            hook_cut_s: var("PR_CI_HOOK_CUT_S").unwrap_or_default(),
+            no_verdict: set("PR_CI_NO_VERDICT", env!("FLEET_PR_CI_NO_VERDICT")),
+            review: Some(set("REVIEW_CONTEXT", env!("FLEET_REVIEW_CONTEXT"))),
+            hook_cut_s: set("PR_CI_HOOK_CUT_S", env!("FLEET_PR_CI_HOOK_CUT_S")),
         }
     }
 }
@@ -424,13 +429,20 @@ pub fn list_with_ci(prs: &Value, set: &Settings) -> Result<Value, String> {
 mod tests {
     use super::*;
 
-    /// The lib's own settings, as its bash readers export them.
+    /// pr-ci.sh's own settings, which a caller with nothing in its environment reads (fleet-sessions).
     fn settings() -> Settings {
-        Settings {
-            no_verdict: "^Drop closed gates$".into(),
-            review: Some("review".into()),
-            hook_cut_s: "600".into(),
-        }
+        Settings::of(|_| None)
+    }
+
+    #[test]
+    fn with_none_set_the_libs_own_settings_hold_and_a_set_one_wins_even_empty() {
+        let own = settings();
+        assert_eq!(own.no_verdict, "^Drop closed gates$");
+        assert_eq!(own.review.as_deref(), Some("review"));
+        assert_eq!(own.hook_cut_s, "600");
+        let off = Settings::of(|k| (k == "PR_CI_NO_VERDICT").then(String::new));
+        assert_eq!(off.no_verdict, "");
+        assert_eq!(off.review.as_deref(), Some("review"));
     }
 
     fn pr(checks: &[String]) -> Value {
