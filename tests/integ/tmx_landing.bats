@@ -113,8 +113,8 @@ in_landing() {
   assert_success
   run bash -c "grep -n 'send-keys' '$NOTES_FIXTURE/calls.log'"
   # Escape has to be the first send-keys, before the one carrying `:e`.
-  esc=$(printf '%s\n' "$output" | grep -n 'Escape' | head -1 | cut -d: -f1)
-  edit=$(printf '%s\n' "$output" | grep -n ':e ' | head -1 | cut -d: -f1)
+  esc=$(printf '%s\n' "$output" | grep -n 'Escape' | awk 'NR<=1' | cut -d: -f1)
+  edit=$(printf '%s\n' "$output" | grep -n ':e ' | awk 'NR<=1' | cut -d: -f1)
   [ -n "$esc" ] && [ -n "$edit" ] && [ "$esc" -lt "$edit" ]
 }
 
@@ -124,8 +124,8 @@ in_landing() {
 left_mode_first() {
   local log quit keys
   log=$(grep -E 'copy-mode|send-keys' "$NOTES_FIXTURE/calls.log")
-  quit=$(grep -n 'copy-mode -q' <<<"$log" | head -1 | cut -d: -f1)
-  keys=$(grep -n 'send-keys' <<<"$log" | head -1 | cut -d: -f1)
+  quit=$(grep -n 'copy-mode -q' <<<"$log" | awk 'NR<=1' | cut -d: -f1)
+  keys=$(grep -n 'send-keys' <<<"$log" | awk 'NR<=1' | cut -d: -f1)
   [ -n "$quit" ] && [ -n "$keys" ] && [ "$quit" -lt "$keys" ]
 }
 
@@ -259,8 +259,8 @@ boards_declared() {
   STUB_PANE_CMD=bash run "$TMX" land hub root
   assert_success
   run bash -c "grep -n 'select-window\|send-keys' '$NOTES_FIXTURE/calls.log'"
-  sel=$(printf '%s\n' "$output" | grep -n 'select-window' | head -1 | cut -d: -f1)
-  send=$(printf '%s\n' "$output" | grep -n 'send-keys -t hub:' | head -1 | cut -d: -f1)
+  sel=$(printf '%s\n' "$output" | grep -n 'select-window' | awk 'NR<=1' | cut -d: -f1)
+  send=$(printf '%s\n' "$output" | grep -n 'send-keys -t hub:' | awk 'NR<=1' | cut -d: -f1)
   [ -n "$sel" ] && [ -n "$send" ] && [ "$sel" -lt "$send" ]
 }
 

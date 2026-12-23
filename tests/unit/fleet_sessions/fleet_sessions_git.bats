@@ -442,7 +442,7 @@ SH
   [ "$(jq -r .target <<<"$row")" = dots ]
   [ "$(jq -r .escalated <<<"$row")" = true ]
   [ "$(jq -r .fact <<<"$row")" = "CHECKOUT dots @$(git -C "$DOTFILES" rev-parse --short=12 HEAD)" ]
-  jq -r .reason <<<"$row" | grep -q "dots checkout on origin/fix/x since .*, moved by session abcdef01 git<-claude: stowed scripts run it, git -C $DOTFILES switch main"
+  grep -q "dots checkout on origin/fix/x since .*, moved by session abcdef01 git<-claude: stowed scripts run it, git -C $DOTFILES switch main" <<<"$(jq -r .reason <<<"$row")"
   [ "$(jq -r .ahead <<<"$session")" = 0 ]
   [[ "$(jq -r .reason <<<"$session")" != *"not on the default branch"* ]]
 

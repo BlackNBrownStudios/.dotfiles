@@ -60,7 +60,7 @@ EOF
   # removed afterwards, and this machine from its own.
   run grep -c 'names=drill pinned=drill tools=fleet-lease-page-drill.none ' "$SANDBOX/calls.log"
   assert_output "$(wc -l <"$SANDBOX/calls.log")"
-  scratch=$(sed -n 's/^drill-holder renew .*store=//p' "$SANDBOX/calls.log" | head -n 1)
+  scratch=$(sed -n 's/^drill-holder renew .*store=//p' "$SANDBOX/calls.log" | awk 'NR<=1')
   [ -n "$scratch" ] && [ "$scratch" != "$AGENT_STORE_DIR" ] || fail "the holder ran from the real store: $scratch"
   [ ! -e "$scratch" ] || fail "the scratch store $scratch was left behind"
   assert_equal "$(grep -c "^node1 renew .*store=$AGENT_STORE_DIR\$" "$SANDBOX/calls.log")" 3

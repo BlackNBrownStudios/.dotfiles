@@ -318,7 +318,7 @@ bats_require_minimum_version 1.5.0
   triage_setup
   watch drift TRIP -25200 normal
   watch load TRIP -25200 normal
-  watch spend TRIP -25200 normal
+  watch spend TRIP -25200 high   # below high, its closed row is not reopened (ar-10988)
   watch heat TRIP -25200 normal
   watch cold TRIP -25200 normal
   board_row ' ' 'check(watch): drift tripped since 2026-11-01, expected: old <!-- id:ar-91 -->'
