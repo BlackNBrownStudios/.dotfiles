@@ -238,7 +238,7 @@ pub fn headroom() -> String {
     })
 }
 
-/// One JSON line per dispatch pass (fleet-dispatch pass_record).
+/// One JSON line per dispatch pass (dispatch/pass_lines.rs, pass-record).
 pub fn passes() -> String {
     env_or("BENCH_PASSES", || {
         agentctl_state("fleet-dispatch/passes.jsonl")

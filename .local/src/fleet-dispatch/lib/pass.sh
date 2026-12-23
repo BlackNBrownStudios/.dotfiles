@@ -65,6 +65,7 @@ room_record() {
   [ -z "$kept" ] || [ -z "$ACCT_ROWS" ] || [ -s "$kept" ] || printf '%s' "$ACCT_ROWS" >"$kept"
   read -r fits runnable < <(place_routed room-fits --room "$2" --before "$3") || :
   [ -z "$runnable" ] || room_picks=0 room_line="$EPOCHSECONDS $runnable $fits $TOTAL_LIVE $TARGET ${wake%% *}"
+  [ "$3" = 0 ] || room_picks=''   # beside launches: no pick yet is no read of the room (room_flush)
 }
 
 # room_flush [rc] -- write the pending room line (room_record), its room capped at the items the read's picks readied
@@ -73,10 +74,11 @@ room_record() {
 # reserve, the gate, no account room), so a read whose every runnable item was held owed no start (ar-9861: 470 such
 # reads were about half of close_to_start_p90_s's 1556 s). A read stopped by a fault or a yield
 # (a nonzero rc: usage unreadable, a run of failed launches, a kick yielding to a pass, a stopped pass) owed what fit.
-# Called by the next room read, the end of a run or kick (main) and a stopped pass (pass_stopped).
+# A kick serve's read that readied nothing beside its round's launches (picks none) is no read of the room: a 0 there
+# would end the closes the round's own read still owes. Called by the next room read, the end of a run or kick (main) and a stopped pass (pass_stopped).
 room_flush() {
   [ -n "${room_line:-}" ] || return 0
-  local line=$room_line p=${room_picks:-0}; room_line=''
+  local line=$room_line p=${room_picks:-none}; room_line=''
   [ "${1:-0}" = 0 ] || p=null   # a fault: no cap
   dispatch_store room-log --picks "$p" --kick "${KICK:-0}" "$line" || :   # mechanism: KICK is cmd_kick's own mark, never a setting
 }
@@ -659,7 +661,7 @@ cmd_run() {
     [ "$DRY" = 1 ] || return 0
   fi
   room=$(( room > STARTED ? room - STARTED : 0 ))
-  [ "$JUDGE_RC" != 1 ] || { settle FAILED "$(judge_failed)"; return 1; }; pass_mark fill
+  [ "$JUDGE_RC" != 1 ] || { room_flush; settle FAILED "$(judge_failed)"; return 1; }; pass_mark fill   # the queue's picks are known: a judge fault owes no held item's start
   if [ "$DRY" = 1 ]; then [ "$FILLED" -gt 0 ] || settle_board NOOP "no row qualifies this pass${FLOOR_SHORT:+; $FLOOR_SHORT}"; return 0; fi
   [ "$room" -gt 0 ] || return 0
   # Rows the early promote queued were in the queue pass above; a pass whose early promote queued none, or a held queue pass, goes on to settle or start what is left.

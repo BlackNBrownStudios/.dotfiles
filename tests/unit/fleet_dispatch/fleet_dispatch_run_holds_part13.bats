@@ -81,6 +81,23 @@ load 'fleet_dispatch_run_holds'
   assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room]')" '[1,1]'
 }
 
+# ar-11042: a judge that failed ends the pass FAILED, but after its queue pass: the picks were known, so an item they held
+# is no start the room owed. The fault's rc uncapped the line and it read room 1.
+@test "room record: a held item is no room owed when the pass then fails on its judge (ar-11042)" {
+  local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
+  project game beta "$SANDBOX/repos/game"
+  row game human 'fix crash' "- [ ] fix crash $T"
+  echo 'not the schema object' > "$NOTES_FIXTURE/judge.out"
+  project home-config beta "$SANDBOX/repos/home-config"; mkdir -p "$SANDBOX/repos/home-config"
+  stub fleet-shepherd 'echo "infra: k3s nodes red"'   # holds cluster work at its pick, past every gate
+  agent-queue add --project home-config --slug fix-hc --priority high "fix the cluster janitor" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'could not judge the new rows'
+  assert_equal "$(outcome)" FAILED
+  assert_not_called 'wt new'
+  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room]')" '[1,0]'
+}
+
 # /code-review high on ar-9861: the room line waits for its read's picks, and only a timed pass arms pass_stopped, so a
 # kick its unit stopped mid-start lost the read it had made. main's kick arm writes it on TERM, owing what fit.
 @test "room record: a kick stopped by TERM in its start still writes its room read, owing what fit (ar-9861)" {

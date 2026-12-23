@@ -5,7 +5,7 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! pass-record --outcome O --gate G --started N --floor 0|1 --paced 0|1 WHY   an outcome a pass published (pass.sh settle)
-//! room-log --picks N|null --kick 0|1 LINE   a room read, `<epoch> <runnable> <room|null> <live> <target> [<wake>]`, once its picks are known (pass.sh room_flush)
+//! room-log --picks N|null|none --kick 0|1 LINE   a room read, `<epoch> <runnable> <room|null> <live> <target> [<wake>]`, once its picks are known (pass.sh room_flush)
 //! pass-steps --file F --host H --stopped 0|1 --settled O --started N --secs S --open S --steps T [HELD]   a pass's step times (pass.sh pass_steps_record)
 
 use super::op::{int, Ops};
@@ -122,13 +122,20 @@ fn pass_record(c: &Call) -> Result<i32, String> {
 }
 
 /// The room.jsonl line of a read, its room capped at `picks`, the items the read's own picks
-/// readied; None caps nothing (a read a fault or a yield stopped owes what fit).
-fn room_line(read: &str, picks: Option<f64>) -> Option<Value> {
+/// readied. "null" caps nothing: a read a fault or a yield stopped owes what fit. "none" is a kick
+/// serve's read that readied nothing beside its round's launches: room above 0 is null there, as a 0
+/// would end the closes the round's own read still owes (close_start).
+fn room_line(read: &str, picks: &str) -> Option<Value> {
     let f: Vec<&str> = read.split_whitespace().collect();
     let num = |i: usize| f.get(i)?.parse::<u32>().ok().map(f64::from);
     let room = match *f.get(2)? {
         "null" => Value::Null,
-        _ => Value::Num(num(2)?.min(picks.unwrap_or(f64::INFINITY))),
+        _ => match (num(2)?, picks) {
+            (fits, "null") => Value::Num(fits),
+            (fits, "none") if fits > 0.0 => Value::Null,
+            (_, "none") => Value::Num(0.0),
+            (fits, n) => Value::Num(fits.min(f64::from(n.parse::<u32>().ok()?))),
+        },
     };
     Some(Value::obj(vec![
         ("ts", text(&clock::local_iso(f.first()?.parse().ok()?))),
@@ -141,12 +148,10 @@ fn room_line(read: &str, picks: Option<f64>) -> Option<Value> {
 }
 
 fn room_log(c: &Call) -> Result<i32, String> {
-    let picks = match need(c, "--picks")? {
-        "null" => None,
-        _ => Some(int(c, "--picks")? as f64),
-    };
+    let picks = need(c, "--picks")?;
     let read = c.word(0, "a room read")?;
-    let line = room_line(read, picks).ok_or_else(|| format!("{}: no room read {read}", c.op))?;
+    let line = room_line(read, picks)
+        .ok_or_else(|| format!("{}: no room read {read} --picks {picks}", c.op))?;
     let file = state_file("room.jsonl");
     let wrote = match need(c, "--kick")? {
         // the trim runs on timed passes, off the kick path
@@ -278,13 +283,22 @@ mod tests {
         let want = |room: &str, wake: &str| {
             format!(r#"{{"runnable":4,"room":{room},"live":7,"target":9,"wake":{wake}}}"#)
         };
-        assert_eq!(line("1000 4 3 7 9", Some(1.0)), want("1", "null"));
-        assert_eq!(line("1000 4 3 7 9 990", Some(5.0)), want("3", "990"));
-        assert_eq!(line("1000 4 3 7 9 990", Some(0.0)), want("0", "990"));
+        assert_eq!(line("1000 4 3 7 9", "1"), want("1", "null"));
+        assert_eq!(line("1000 4 3 7 9 990", "5"), want("3", "990"));
+        assert_eq!(line("1000 4 3 7 9 990", "0"), want("0", "990"));
         // NEGATIVE CONTROL: a read a fault stopped owes what fit, and one its launches emptied stays null
-        assert_eq!(line("1000 4 3 7 9", None), want("3", "null"));
-        assert_eq!(line("1000 4 null 7 9", Some(0.0)), want("null", "null"));
-        assert!(room_line("1000 4 x 7 9", None).is_none() && room_line("1000 4 3", None).is_none());
+        assert_eq!(line("1000 4 3 7 9", "null"), want("3", "null"));
+        assert_eq!(line("1000 4 null 7 9", "0"), want("null", "null"));
+        // a serve that readied nothing beside its launches is no read of the room; one with no room is
+        assert_eq!(line("1000 4 3 7 9", "none"), want("null", "null"));
+        assert_eq!(line("1000 4 0 7 9", "none"), want("0", "null"));
+        for (read, picks) in [
+            ("1000 4 x 7 9", "null"),
+            ("1000 4 3", "null"),
+            ("1000 4 3 7 9", "x"),
+        ] {
+            assert!(room_line(read, picks).is_none(), "{read} {picks}");
+        }
     }
 
     #[test]
