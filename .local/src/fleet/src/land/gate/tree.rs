@@ -88,7 +88,7 @@ pub fn subtract(c: &Ctx) -> Gate {
 pub const DUPS_REPOS: &str = ".dotfiles .dotfiles-private";
 
 /// A dotfiles PR (a repo AGENT_LAND_DUPS_REPOS names) adds no line that restates another home's instruction, the pairs
-/// fleet-bench's dup_pairs KPI counts against dup_pairs_max=0. Why: every chain-dup_pairs red since ar-6519 was a
+/// fleet-bench's dup_pairs KPI counts against a bar of 0. Why: every chain-dup_pairs red since ar-6519 was a
 /// restated line an agent PR merged (#5594 wrote one line into five skills, private #429 one into release-coordinator),
 /// and the edit-time warning (context-budget-guard) is advisory and saw one file at a time (ar-9115). skill-drift --dups
 /// reads each changed doc of this checkout in place of its stowed twin; a pair stops the landing only when its line on

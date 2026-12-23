@@ -222,7 +222,7 @@ unowned_both() {
 unowned_last() { dispatch_store unowned-last --file "$UNOWNED_LOG" --stale "$DISPATCH_STARVED_MIN"; }
 
 # unowned_streak -> two lines when the last two pass records of UNOWNED_LOG (rowstate.rs unowned_record) both read
-# board_unowned_rows above its bar, route ran after the first (promote not held), the latest is under
+# board_unowned_rows above 0, route ran after the first (promote not held), the latest is under
 # DISPATCH_STARVED_MIN old, and some row is unowned with no move on both: those rows, then the KPI line. Else nothing.
 # The Board contract's KPI must read 0 (QUEUE.md). A row with a move is route's, and stuck_rows trips on one route had
 # room to move and did not; a row no move takes and still unowned a pass later is the miss nothing else names (plan
@@ -238,7 +238,7 @@ unowned_streak() {
   # bounded: an epoch
   tail -n 2 "$UNOWNED_LOG" | jq -rs --argjson cut "$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 ))" "$UNOWNED_BOTH_JQ"'
     | "rows unowned with no move on two passes in a row: \($both | .[:20] | join(", "))\(if ($both | length) > 20 then ", ..." else "" end)",
-      "board_unowned_rows read \(.[0].board_unowned_rows) then \(.[1].board_unowned_rows), above its kpi-thresholds bar board_unowned_rows_max, with rows no route moves unowned on both passes (fleet-dispatch row-state --dry-run says why)"' 2>/dev/null
+      "board_unowned_rows read \(.[0].board_unowned_rows) then \(.[1].board_unowned_rows), above 0, with rows no route moves unowned on both passes (fleet-dispatch row-state --dry-run says why)"' 2>/dev/null
   return 0
 }
 
@@ -337,13 +337,13 @@ cmd_requested_stalled() { stalled_read requested-stalled --ingest "$NOTES_INGEST
 # Board contract, its records and the exits). The gates load in this shell first, so a pass reads them once.
 row_state_read() {
   load_gates
-  (export DISPATCH_PLAN_RULES DISPATCH_HUMAN_RULES DISPATCH_GATES DISPATCH_UNOWNED_KEEP KPI_THRESHOLDS \
+  (export DISPATCH_PLAN_RULES DISPATCH_HUMAN_RULES DISPATCH_GATES DISPATCH_UNOWNED_KEEP \
     BOARD_GATED_RE TRIAGE_ROUTES ROW_STATE ROW_STATE_PREV ROW_STATE_FAIL UNOWNED_LOG
   stalled_read "$@")
 }
 
 # row-state --dry-run [--json] -- each open agent row with its Board contract state and the owner that moves it. rc 1
-# above the kpi-thresholds bar board_unowned_rows_max, 2 with an `unreadable:` line when a read fails.
+# above 0, 2 with an `unreadable:` line when a read fails.
 cmd_row_state() { row_state_read row-state -- "$@"; }
 
 # row_state_write [--no-record] -- the pass's row-state record in $ROW_STATE, the skipped events of its changes and,

@@ -7,8 +7,8 @@
 . "$(dirname "${BASH_SOURCE[0]}")/board-keys.sh"   # key_watch: the one parser of a watch red's key
 
 # TRIAGE_SPENT_FILE: the causes triage spent (triage_spent_write), cause TAB row key TAB ask id TAB every key of the
-# cause (\037 between them), rewritten every pass; fleet-bench counts it (reds_spent) and fleet-dispatch names the ask a
-# spent row waits on (suggest.rs). Both read it as unknown past TRIAGE_SPENT_STALE_MIN.
+# cause (\037 between them), rewritten every pass; fleet-dispatch names the ask a spent row waits on
+# (suggest.rs), and reads it as unknown past TRIAGE_SPENT_STALE_MIN.
 : "${TRIAGE_SPENT_FILE:=${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-spent}"
 # TRIAGE_REDS_FILE: every key the last finished pass read red, key TAB priority, rewritten
 # with TRIAGE_SPENT_FILE and stale with it; the reds_unfixed KPI leaves out a red no pass has seen yet (ar-11103).

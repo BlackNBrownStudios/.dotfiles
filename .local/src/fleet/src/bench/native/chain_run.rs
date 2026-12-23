@@ -139,9 +139,9 @@ fn run_all(sections: Vec<Section>) -> Vec<(&'static str, String)> {
 }
 
 /// The count's sections in the order the bash printed them.
-const ORDER: [&str; 13] = [
+const ORDER: [&str; 12] = [
     "links", "epics", "rel", "request", "board", "prio", "local", "plans", "routes", "reds",
-    "spent", "pipeline", "ready",
+    "pipeline", "ready",
 ];
 
 /// The sections `chain-fix-counts` runs.
@@ -162,7 +162,6 @@ fn counts(r: &Run, fix_only: bool) -> String {
             sec("prio", || prio(r)),
             sec("plans", || super::plan_links::count_lines(r.cache)),
             sec("routes", || bash_file(r, "--routes")),
-            sec("spent", spent),
             sec("pipeline", || chain_pipeline(r)),
             sec("ready", || ready(r)),
         ]);
@@ -438,21 +437,6 @@ fn reds(r: &Run) -> String {
     super::reds::gather::counts(r.cache, r.t)
 }
 
-/// reds_spent (`store reds-spent`).
-fn spent() -> String {
-    io::store(
-        &strs(&[
-            "reds-spent",
-            "--file",
-            &conf::get("TRIAGE_SPENT_FILE"),
-            "--stale-min",
-            &conf::get("TRIAGE_SPENT_STALE_MIN"),
-        ]),
-        b"",
-    )
-    .1
-}
-
 /// doctor_fail, copy_stock_over, fn_over_cap and dup_pairs (`store local-figures`).
 fn local(r: &Run) -> String {
     io::store(
@@ -618,8 +602,7 @@ fn released_reads(dir: &Path, queries: &str) -> Option<()> {
     Some(())
 }
 
-/// chain_drift, chain_inbox_drift, each step's step_age_p90 and queue_net_24h (`store
-/// chain-pipeline`), every key `?` when the rollup failed.
+/// chain_drift and queue_net_24h (`store chain-pipeline`), every key `?` when the rollup failed.
 fn chain_pipeline(r: &Run) -> String {
     let (rc, pl) = pipeline(r);
     let pl = if rc == 0 { pl.trim() } else { "{}" };
@@ -726,18 +709,12 @@ fn pipeline_sources(r: &Run) -> Vec<(String, Temp)> {
 fn pipeline(r: &Run) -> (i32, String) {
     let t = r.t;
     let files = pipeline_sources(r);
-    let limits = Temp::new(reads::kpi_limits().trim_end().as_bytes());
-    let Ok(limits) = limits else {
-        return (1, String::new());
-    };
     let mut args = strs(&[
         "pipeline-json",
         "--now",
         &t.to_string(),
         "--registry",
         &agent_core::stages::file().display().to_string(),
-        "--limits",
-        &limits.arg(),
         "--profile",
         &profile(),
         "--conf-dir",

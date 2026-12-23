@@ -145,7 +145,6 @@ roster_of() {
   kpi_setup
   export WORKTREE_GC_LOG="$SANDBOX/worktree-gc.jsonl"; roster_of a b c
   export BENCH_NOW=$(date +%s); now=$BENCH_NOW
-  printf '%s\n' worktrees_held_max=40 >> "$KPI_THRESHOLDS"
   # b wrote 3 days ago and stopped; a and c write each night; a row with no host or off the roster stands for none
   printf '%s\n' "{\"epoch\":$((now - 3 * 86400)),\"host\":\"b\",\"held\":49,\"held_over_7d\":30}" \
     "{\"epoch\":$((now - 600)),\"host\":\"a\",\"held\":12,\"held_over_7d\":2}" \
@@ -176,15 +175,14 @@ roster_of() {
   assert_output --partial 'fleet_hosts read no roster'
 }
 
-@test "kpi: worktrees_held_over_7d trips past its --check bound" {
+@test "kpi: worktrees_held_over_7d trips --check past its fixed bar" {
   kpi_setup
   export BENCH_NOW=$(date +%s)
   export WORKTREE_GC_LOG="$SANDBOX/worktree-gc.jsonl"; roster_of a
-  printf '%s\n' worktrees_held_over_7d_max=10 >> "$KPI_THRESHOLDS"
-  printf '%s\n' "{\"host\":\"a\",\"epoch\":$BENCH_NOW,\"held\":36,\"held_over_7d\":17}" > "$WORKTREE_GC_LOG"
+  printf '%s\n' "{\"host\":\"a\",\"epoch\":$BENCH_NOW,\"held\":36,\"held_over_7d\":21}" > "$WORKTREE_GC_LOG"
   run "$SUBJECT" kpi --check worktrees_held
   assert_failure
-  assert_output --partial 'worktrees_held_over_7d 17 (max 10)'
+  assert_output --partial 'worktrees_held_over_7d 21 (max 20)'
   printf '%s\n' "{\"host\":\"a\",\"epoch\":$BENCH_NOW,\"held\":9,\"held_over_7d\":2}" > "$WORKTREE_GC_LOG"
   run "$SUBJECT" kpi --check worktrees_held
   assert_success
