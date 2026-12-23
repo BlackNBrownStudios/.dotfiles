@@ -33,14 +33,7 @@ impl Held<'_> {
         let Some(types) = &self.types else {
             return false;
         };
-        let lv = if agent.is_empty() {
-            types.liveness("")
-        } else {
-            types
-                .liveness(agent)
-                .or_else(|| types.liveness(&launcher_of(&self.harnesses, agent)))
-        };
-        lv == Some("panel")
+        types.liveness(agent, &launcher_of(&self.harnesses, agent)) == "panel"
     }
 
     /// The row of one item_sessions line that holds units or load, or nothing. A hand launch or a

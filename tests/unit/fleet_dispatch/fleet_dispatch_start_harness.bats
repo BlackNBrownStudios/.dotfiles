@@ -741,7 +741,7 @@ echo pass'
 
 @test "direct-land: the diff is committed, pushed, opened as a PR and landed by agent-land; a failed run, no diff, a hook or CI path, or a failed landing sends the row back on claude, and a merged one stays" {
   trainee_start_ready
-  for s in d-one d-empty d-rc d-hook d-fail d-merged d-crit; do
+  for s in d-one d-empty d-rc d-hook d-held d-fail d-merged d-crit; do
     agent-queue add --project game --slug "$s" --priority high --tags tier1 "Fix the menu for $s #pts/3" >/dev/null
     agent-queue set "$s" agent=paid model=glm direct=paid:glm row=game:ar-9 >/dev/null; agent-queue move "$s" running >/dev/null
   done
@@ -769,6 +769,10 @@ echo pass'
   mkdir -p "$w/.githooks" && printf 'exit 0\n' > "$w/.githooks/pre-commit"
   land d-hook
   assert_success; assert_output --partial 'its diff touches hook or CI paths (.githooks/pre-commit)'
+  # A protected file waits on the human, whom no direct run can wait for (its PR was closed under the ask).
+  mkdir -p "$w/.claude/hooks" && printf 'x\n' > "$w/.claude/hooks/release-guard.py"
+  land d-held
+  assert_success; assert_output --partial 'd-held is back in the queue, on claude: its diff changes a protected file (.claude/hooks/release-guard.py)'
   assert_equal "$(git -C "$w" status --porcelain)" ''
   assert_not_called 'gh pr create'
   # A diff: committed on the worktree's branch, pushed, a PR with the item's lines, landed by agent-land.

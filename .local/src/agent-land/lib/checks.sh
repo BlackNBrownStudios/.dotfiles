@@ -258,7 +258,9 @@ wait_handoff() {
   note="$(store_dir handoffs --write)" || { handoff_off=1; echo "wait: not handed off (no handoffs store, store_dir says why above), waiting on" >&2; return 0; }
   note="$note/$item-land-${pr_ref//[\/#]/-}.md"
   { mkdir -p "${note%/*}" && handoff_note >"$note"; } 2>/dev/null || { handoff_off=1; return 0; }
-  out=$(agent-queue handoff "$item" --note "$note" --await "$pr_ref" --dir "$PWD" 2>&1) || {
+  # --dir is only handoff's clean-and-pushed check, which refuses a detached head: a cut tree (land_head_wt) has one,
+  # so the clone it was cut from answers, the PR head being pushed already (own_head).
+  out=$(agent-queue handoff "$item" --note "$note" --await "$pr_ref" --dir "${cut_from:-$PWD}" 2>&1) || {
     handoff_off=1
     echo "wait: not handed off ($(lastline "$out")), waiting on" >&2
     return 0
@@ -293,7 +295,7 @@ handoff_note() {
 # $item: landing #$pr (${pr_ref}) handed off while its checks ran
 
 The session that opened ${pr_ref} waited ${HANDOFF_AFTER}s on its checks, which is the prompt cache's lifetime, and handed the item off (agent-land exit 6) instead of waking after the cache lapsed.
-The work is done and pushed. Re-run, from the checkout of the PR's branch ($PWD, when it still exists), $how:
+The work is done and pushed. Re-run, from the checkout of the PR's branch (${cut_from:+none was on this host, so add one from }${cut_from:-$PWD, when it still exists}), $how:
 
     $cmd
 
@@ -661,7 +663,7 @@ own_head() {
     done
     fail head "HEAD ${here:0:8} is $remote's $head_ref, but the PR still reads $seen after $try polls: re-run once $forge catches up"
   fi
-  wt=$(branch_worktree "$head_ref")
+  wt=$(land_store branch-worktree -- "$head_ref")
   top=$(git rev-parse --show-toplevel 2>/dev/null || true)
   if [ -n "$wt" ] && [ "$wt" = "$top" ]; then
     fail head "HEAD ${here:0:8} is not the PR's head ${head_oid:0:8} though this checkout has $head_ref: push your commits, or pull the branch, then re-run"
@@ -699,7 +701,7 @@ queue_base() { queue_on && [ "${#admin[@]}" -eq 0 ]; }
 # pushed: GitHub builds no pull_request run for it and the queue cannot take it. Called before the checks
 # and again after them, since the base can move into a conflict while they run. The session resolves
 # that merge (one-shot step 5), the one merge of the base a queue base asks for, so a queued PR leaves the
-# queue first (queue_op pr-dequeue, GH006). Only merge-tree's status 1 is a conflict; any other failure (an old git,
+# queue first (base_exit, GH006). Only merge-tree's status 1 is a conflict; any other failure (an old git,
 # a missing merge base) fails the fetch step.
 queue_conflict() {
   local out behind rc=0
@@ -713,9 +715,16 @@ queue_conflict() {
   1) ;;
   *) fail fetch "git merge-tree HEAD $remote/$base: $(lastline "$out")" ;;
   esac
+  base_exit conflict "behind $remote/$base by $behind and merging it conflicts"
+}
+
+# base_exit <conflict|behind> <cause> [<said>]: exit 3 for a base the lander has to merge in: the cause goes on the
+# record, <said> ("<cause>: resolve the merge and re-run" when absent) to the lander. The lander pushes that merge, so
+# a queued PR leaves the queue first (queue_op pr-dequeue).
+base_exit() {
   ! queue_on || queue_op pr-dequeue || true
-  printf 'agent-land: behind %s/%s by %s and merging it conflicts: resolve the merge and re-run\n' "$remote" "$base" "$behind" >&2
-  land_failed conflict "behind $remote/$base by $behind and merging it conflicts"
+  printf 'agent-land: %s\n' "${3:-$2: resolve the merge and re-run}" >&2
+  land_failed "$1" "$2"
   exit 3
 }
 
@@ -840,13 +849,17 @@ pr_await_mergeable() {
 # count its run starts at. A re-run after a checks timeout merged a moved base before the gate every
 # time, so a run slower than the wait never finished (ar-5865: #3800 merged main up three times in
 # three hours on a saturated runner pool; dotfiles#3778 three times on 2026-11-27, ar-7348).
+# A Forgejo head's checks are its statuses (fj_wait_checks): pending or green is live, as is a read that
+# failed, which fj_wait_checks makes again and reports; none, any red one, or a strict base, which
+# refuses a head behind it, takes the merge-up (ar-10899: home-config#2571, green, was merged up by 61
+# commits that touched none of its files).
 head_checks_live() {
-  [ -z "$fj" ] || return 1
-  local live why=''
+  local live='' why=''
   repo_fetch . 0 "$remote" >/dev/null 2>&1 || return 1
   ! git merge-base --is-ancestor "$remote/$base" HEAD 2>/dev/null || return 1
   git merge-tree --write-tree --quiet HEAD "$remote/$base" >/dev/null 2>&1 || return 1
-  gh_read live pr checks "$pr" "${R[@]}" --json bucket -q 'if length == 0 then "none" elif all(.[]; .bucket == "pass" or .bucket == "pending" or .bucket == "skipping") then "live" else "stale" end' || true  # gh exits 8 while a check is pending
+  [ -z "$fj" ] || strict_checks || live=$(pr_op pr-head-checks "$(git rev-parse HEAD)" 2>/dev/null | jq -r "$CI_JQ"' {statusCheckRollup: .} | if ci == "NONE" or any(checks[]; .conclusion // .state // "" | test(red_re)) then "merge" else "live" end') || live=live
+  [ -n "$fj" ] || gh_read live pr checks "$pr" "${R[@]}" --json bucket -q 'if length == 0 then "none" elif all(.[]; .bucket == "pass" or .bucket == "pending" or .bucket == "skipping") then "live" else "stale" end' || true  # gh exits 8 while a check is pending
   if [ "$live" != live ] && ! { [ -z "$live" ] && net_error "$gh_err"; }; then
     why=$(head_run_replaces "$live") || return 1
   fi
@@ -887,12 +900,9 @@ head_run_replaces() {
 }
 
 # overlap_exit <behind> <waits> <shared>: catch_up's bounded exit 3 for a base that still changes the
-# head's files after <waits> checks runs; the lander merges and pushes, so a queued PR leaves the queue first.
+# head's files after <waits> checks runs.
 overlap_exit() {
-  ! queue_on || queue_op pr-dequeue || true
-  printf 'agent-land: %s/%s moved on by %s after %s checks runs, and %s: merge it, push and re-run once it settles\n' "$remote" "$base" "$1" "$2" "$3" >&2
-  land_failed behind "behind $remote/$base by $1 after $2 checks runs, and $3"
-  exit 3
+  base_exit behind "behind $remote/$base by $1 after $2 checks runs, and $3" "$remote/$base moved on by $1 after $2 checks runs, and $3: merge it, push and re-run once it settles"
 }
 
 # push_ready: the head can take catch_up's merge-up push, or the lander's after a conflict: it is
@@ -941,9 +951,7 @@ catch_up() {
   pre=$(git rev-parse HEAD)
   if ! out=$(git merge -q --no-edit ${mark[@]+"${mark[@]}"} "$remote/$base" 2>&1); then
     git merge --abort >/dev/null 2>&1 || true
-    printf 'agent-land: behind %s/%s by %s and merging it conflicts: resolve the merge and re-run\n' "$remote" "$base" "$behind" >&2
-    land_failed conflict "behind $remote/$base by $behind and merging it conflicts"
-    exit 3
+    base_exit conflict "behind $remote/$base by $behind and merging it conflicts"
   fi
   # The merge moved the gitlinks, not the submodule checkouts: a clean one on its old pin follows,
   # so the next local build compiles the merged code (ucp-671 #2506). Before the push, so a failed

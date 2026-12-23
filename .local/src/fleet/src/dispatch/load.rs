@@ -2,7 +2,7 @@
 //!
 //! Its `fleet-dispatch store` ops, each taking the flags of `load_read` (the caller's own settings, so
 //! a shell's or a test's value is the one read):
-//! pace-load                  `<load> <load1> <busy>`: the lower of the 1-min load average and the cores busy now, then each reading (`-` for one unread)
+//! pace-load                  `<load> <load1> <busy> <load15>`: the load judged (Reading::busy_judged), then each reading (`-` for one unread)
 //! pending-load < record      `<starts> <load>`: the sessions started in the last settle window and the load not yet on that reading; exit 1, said, on a record it cannot read
 //! load-why < record          why the load holds a start, or nothing
 //! machine-why < record       fleet-assess's hold and load-why's, `; `-joined, or nothing
@@ -64,24 +64,38 @@ fn cpu_busy(samples: &str, jiffies: &str, now: i64, cores: f64) -> Option<(Strin
     })
 }
 
-/// The two readings the pace judges: the 1-min load average, and the cores busy now with the age of
-/// the sample they were read against.
+/// The readings the pace judges: the 1-min and 15-min load averages, and the cores busy now with the
+/// age of the sample they were read against.
 struct Reading {
     load1: Option<String>,
+    load15: Option<String>,
     busy: Option<(String, i64)>,
+    /// The 15-min load the pace allows: `--max` for each CPU the machine has, as NodeLoadHigh judges it.
+    limit15: f64,
 }
 
 impl Reading {
-    /// Load average lags a spike by minutes and counts threads blocked in the kernel, which use no
-    /// CPU: on 2026-11-17 the 0.9 pace held 150+ runnable items for an hour with the CPU 66% idle
-    /// (ar-2851). So the busy cores are the load when they are the lower.
-    fn busy_lower(&self) -> Option<&(String, i64)> {
+    /// The busy cores, when they are the load judged: they are the lower reading and the 15-min load is
+    /// within the pace.
+    ///
+    /// Why busy at all: load average lags a spike by minutes and counts threads blocked in the kernel,
+    /// which use no CPU; on 2026-11-17 the 0.9 pace held 150+ runnable items for an hour with the CPU
+    /// 66% idle (ar-2851). Why only while the 15-min load is within the pace: over it there is no spike,
+    /// and starts admitted on the busy reading's dips between build bursts held razer-laptop over the
+    /// alert line (ar-11107, 2026-12-22: 39 sessions started there in 80 min). A longer hold of blocked
+    /// threads therefore holds this machine, where NodeLoadHigh reports it too, and the workers take the
+    /// items. fleet-assess's HOLD still judges load average alone.
+    fn busy_judged(&self) -> Option<&(String, i64)> {
         let load1 = self.load1.as_deref().map_or(0.0, num);
-        self.busy.as_ref().filter(|(b, _)| num(b) < load1)
+        let spike = self
+            .load15
+            .as_deref()
+            .is_some_and(|l| num(l) <= self.limit15);
+        self.busy.as_ref().filter(|(b, _)| spike && num(b) < load1)
     }
 
     fn load(&self) -> &str {
-        match self.busy_lower() {
+        match self.busy_judged() {
             Some((b, _)) => b,
             None => self.load1.as_deref().unwrap_or("0"),
         }
@@ -94,23 +108,32 @@ impl Reading {
     fn load1(&self) -> &str {
         self.load1.as_deref().unwrap_or("-")
     }
+
+    fn load15(&self) -> &str {
+        self.load15.as_deref().unwrap_or("-")
+    }
 }
 
 fn reading(c: &Call) -> Result<Reading, String> {
     let read = |flag| Ok::<_, String>(std::fs::read_to_string(need(c, flag)?).unwrap_or_default());
-    let load1 = read("--loadavg")?
-        .split_whitespace()
-        .next()
-        .map(str::to_string);
+    let avg = read("--loadavg")?;
+    let mut avg = avg.split_whitespace().map(str::to_string);
+    let (load1, load15) = (avg.next(), avg.nth(1));
     let cores = num(need(c, "--cores")?);
     let samples = read("--samples")?;
     let busy = cpu_jiffies(&read("--proc-stat")?, &cpu_set(need(c, "--cpus")?))
         .and_then(|j| cpu_busy(&samples, &j, clock::now(), cores));
-    Ok(Reading { load1, busy })
+    let limit15 = num(need(c, "--max")?) * num(need(c, "--all-cpus")?);
+    Ok(Reading {
+        load1,
+        load15,
+        busy,
+        limit15,
+    })
 }
 
 /// The starts still to count: those of `epochs` inside the window of `win` seconds, each whole, or,
-/// with the busy reading the lower (`decay`, its span), by the part of it that reading has not
+/// with the busy reading the one judged (`decay`, its span), by the part of it that reading has not
 /// averaged yet (a start `age` s old is in it for age/span of its load); plus `fresh`, the starts no
 /// event records yet. Counted whole on top of the busy reading a start was counted twice, and the
 /// double count capped starts at 28 of 35 on an idle machine (2026-12-01, ar-7228).
@@ -152,7 +175,7 @@ fn pending_load(c: &Call, r: &Reading) -> Result<Option<(i64, String)>, String> 
     };
     let now = clock::now();
     let epochs = started_epochs(&rows, now, now - win);
-    let decay = r.busy_lower().map(|(_, span)| *span);
+    let decay = r.busy_judged().map(|(_, span)| *span);
     let (n, sum) = pending(&epochs, now, win, decay, fresh);
     Ok(Some((n, format!("{:.1}", sum * num(per_start)))))
 }
@@ -176,8 +199,9 @@ fn load_why(c: &Call) -> Result<Option<String>, String> {
     }
     let lower = match r.busy.as_ref() {
         Some((busy, _)) => format!(
-            " (1-min load {}, {busy} cores busy; the pace reads the lower)",
-            r.load1()
+            " (1-min load {}, 15-min {}, {busy} cores busy; the pace reads the lower while the 15-min load is within it)",
+            r.load1(),
+            r.load15()
         ),
         None => String::new(),
     };
@@ -226,13 +250,20 @@ const FLAGS: &[&str] = &[
     "--loadavg",
     "--proc-stat",
     "--cpus",
+    "--all-cpus",
     "--samples",
 ];
 
 pub(crate) const OPS: &Ops = &[
     ("pace-load", FLAGS, 0, |c| {
         let r = reading(c)?;
-        emit(format!("{} {} {}", r.load(), r.load1(), r.busy()));
+        emit(format!(
+            "{} {} {} {}",
+            r.load(),
+            r.load1(),
+            r.busy(),
+            r.load15()
+        ));
         Ok(0)
     }),
     ("pending-load", FLAGS, 0, |c| {
@@ -278,20 +309,30 @@ mod tests {
     }
 
     #[test]
-    fn the_pace_reads_the_lower_of_the_load_and_the_busy_cores() {
-        let r = |load1: Option<&str>, busy: Option<&str>| Reading {
-            load1: load1.map(str::to_string),
-            busy: busy.map(|b| (b.to_string(), 60)),
+    fn the_pace_reads_the_busy_cores_when_lower_and_the_15_min_load_is_within_it() {
+        let read = |load1: Option<&str>, load15: Option<&str>, busy: Option<&str>| {
+            Reading {
+                load1: load1.map(str::to_string),
+                load15: load15.map(str::to_string),
+                busy: busy.map(|b| (b.to_string(), 60)),
+                limit15: 0.9 * 16.0,
+            }
+            .load()
+            .to_string()
         };
-        assert_eq!(r(Some("9.00"), Some("2.0")).load(), "2.0");
-        assert_eq!(r(Some("1.00"), Some("2.0")).load(), "1.00");
-        assert_eq!(r(None, Some("2.0")).load(), "0");
-        assert_eq!(r(Some("1.00"), None).load(), "1.00");
-        assert_eq!(r(None, None).load1(), "-");
+        assert_eq!(read(Some("18"), Some("14.4"), Some("2.0")), "2.0");
+        // the 15-min load over the pace, or unread, is no spike: the 1-min load is judged
+        assert_eq!(read(Some("18"), Some("14.5"), Some("2.0")), "18");
+        assert_eq!(read(Some("18"), None, Some("2.0")), "18");
+        // NEGATIVE CONTROL: busy at or over the 1-min load, or unread, is never the reading
+        assert_eq!(read(Some("8"), Some("8"), Some("9")), "8");
+        assert_eq!(read(Some("8"), Some("8"), Some("8")), "8");
+        assert_eq!(read(Some("8"), Some("8"), None), "8");
+        assert_eq!(read(None, None, Some("2.0")), "0");
     }
 
     #[test]
-    fn a_start_counts_whole_until_the_lower_busy_reading_has_averaged_it() {
+    fn a_start_counts_whole_until_the_judged_busy_reading_has_averaged_it() {
         assert_eq!(pending(&[1000, 970, 100], 1000, 600, None, 0), (2, 2.0));
         assert_eq!(pending(&[1000, 970], 1000, 600, Some(60), 0), (2, 1.5));
         // a start older than the span is all in the reading; fresh picks count whole

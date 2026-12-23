@@ -6,7 +6,7 @@
 //! cluster-item --projects LIST           exit 0 when the item's project is one of the words of LIST (pace.sh)
 //! short-item                             exit 0 when the item is marked `short` (pace.sh)
 //! over-pace --max M LOAD CORES [PEND]    exit 0 when LOAD plus PEND, per core, is over M (pace.sh)
-//! gate-id WHY                            the gates.tsv id of a gate's hold text: hold, restore, room, usage, github or machine (pace.sh)
+//! gate-id WHY                            the gates.tsv id of a gate's hold text: hold, restore, room, usage or machine (pace.sh)
 //! last-run-start < record                the epoch of the newest dispatch start whose why opens `origin=run `, nothing with none (headroom.sh)
 //! units-on --host H < live_runs          the run units the `<item> <weight> [host]` lines hold on H, empty for this machine (pace.sh)
 //! acct-pick [--floor NAME] < rows        the account a start spends from `claude-acct room --json`: `<past pace 0|1> <dir>`, else rc 1 and `<unread>\x1f<why>`, rc 2 when the rows have no accounts (pace.sh)
@@ -90,8 +90,6 @@ pub fn gate_id(why: &str) -> &'static str {
         "room"
     } else if head.starts_with("account usage unreadable") {
         "usage"
-    } else if head.starts_with("github") {
-        "github"
     } else {
         "machine"
     }
@@ -422,12 +420,11 @@ mod tests {
             "room"
         );
         assert_eq!(gate_id("account usage unreadable (no answer)"), "usage");
-        assert_eq!(gate_id("github budget 90%"), "github");
         assert_eq!(gate_id("load 9 is over the pace"), "machine");
         // NEGATIVE CONTROL: only the text before the first `; ` counts, and a word inside it is no gate
-        assert_eq!(gate_id("load 9; github budget"), "machine");
+        assert_eq!(gate_id("load 9; no account answered"), "machine");
         assert_eq!(gate_id("load 9, and no other source has room; x"), "room");
-        assert_eq!(gate_id("the github gate"), "machine");
+        assert_eq!(gate_id("the lock is taken"), "machine");
         assert_eq!(gate_id(""), "machine");
     }
 

@@ -2,13 +2,15 @@
 //! inherits from it, the why and hold of one phase, and what a phase waits on.
 
 use super::addops::die;
+use super::planrun::By;
 use super::story::{self, Notes};
 use crate::json::{self, Value};
 use crate::plans;
 use agent_core::priority;
 use std::collections::{HashMap, HashSet};
 
-/// One phase item that takes board rows: the ids, the priority it carries and the tags it inherits.
+/// One phase item that takes board rows or is marked `(urgent)`: the ids, the priority it carries and
+/// the tags it inherits.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Rank {
     pub slug: String,
@@ -74,17 +76,21 @@ fn inherit(rows: &[Value], slug: &str, ids: Vec<String>, plan_prio: &str) -> Ran
                 needs.push_str(&format!(" needs:{x}"));
             }
         }
-        let rp = row.at("priority").as_str().unwrap_or("");
-        let rk = |w: &str| priority::rank(w).unwrap_or(9);
-        if !rp.is_empty() && rk(rp) < rk(&p0) {
-            p0 = rp.to_string();
-        }
+        raise(&mut p0, row.at("priority").as_str().unwrap_or(""));
     }
     Rank {
         slug: slug.to_string(),
         ids: ids.join(" "),
         prio: p0,
         needs: needs.trim_start().to_string(),
+    }
+}
+
+/// `prio` lifted to `to` when `to` names a more urgent one.
+fn raise(prio: &mut String, to: &str) {
+    let rk = |w: &str| priority::rank(w).unwrap_or(9);
+    if !to.is_empty() && rk(to) < rk(prio) {
+        *prio = to.to_string();
     }
 }
 
@@ -105,17 +111,36 @@ pub(super) fn prio(ranked: &[Rank], slug: &str, default: &str) -> String {
         .map_or_else(|| default.to_string(), |r| r.prio.clone())
 }
 
-/// takes_suffix: the --dry-run tail of a phase that takes rows.
+/// The phase of `slug` marked `(urgent)` goes to `to`, never below a taken row's.
+pub(super) fn mark(ranked: &mut Vec<Rank>, slug: &str, to: &str, plan_prio: &str) {
+    let i = ranked
+        .iter()
+        .position(|r| r.slug == slug)
+        .unwrap_or_else(|| {
+            ranked.push(Rank {
+                slug: slug.to_string(),
+                ids: String::new(),
+                prio: plan_prio.to_string(),
+                needs: String::new(),
+            });
+            ranked.len() - 1
+        });
+    raise(&mut ranked[i].prio, to);
+}
+
+/// takes_suffix: the --dry-run tail of a phase that takes rows, or that its mark raised.
 pub(super) fn suffix(ranked: &[Rank], slug: &str, default: &str) -> String {
-    let t = ids(ranked, slug);
-    if t.is_empty() {
-        String::new()
+    let (t, p) = (ids(ranked, slug), prio(ranked, slug, default));
+    if !t.is_empty() {
+        format!("\ttakes {t}\tpriority {p}")
+    } else if p != default {
+        format!("\tpriority {p}")
     } else {
-        format!("\ttakes {t}\tpriority {}", prio(ranked, slug, default))
+        String::new()
     }
 }
 
-/// takes_raised: a taken row put some phase at a priority other than the plan's.
+/// takes_raised: a taken row or a mark put some phase at a priority other than the plan's.
 pub(super) fn raised(ranked: &[Rank], plan_prio: &str) -> bool {
     ranked.iter().any(|r| r.prio != plan_prio)
 }
@@ -154,7 +179,7 @@ pub(super) struct Waits<'a> {
     pub key: &'a HashMap<String, String>,
     pub item_key: &'a HashSet<String>,
     pub holder: &'a HashMap<String, String>,
-    pub landed_as: &'a HashMap<String, String>,
+    pub landed_as: &'a HashMap<String, By>,
     pub filed: &'a [String],
 }
 
@@ -163,25 +188,34 @@ impl Waits<'_> {
         if dep == "base" {
             return (self.after.to_string(), Vec::new());
         }
-        let (mut wait, mut pend) = (Vec::new(), Vec::new());
+        let (mut wait, mut pend, mut met) = (Vec::new(), Vec::new(), false);
         for d in dep.split(',').filter(|d| !d.is_empty()) {
             let s = (self.chain)(d);
+            let landed = match self.landed_as.get(&s) {
+                // Its row is closed, so the wait is met; its item may read failed, which never releases one.
+                Some(By::Row(_)) => {
+                    met = true;
+                    continue;
+                }
+                Some(By::Item(slug)) => slug.clone(),
+                None => String::new(),
+            };
             let mut k = self.key.get(&s).cloned().unwrap_or_default();
             if !takes.is_empty() && self.item_key.contains(&s) {
                 k.clear();
             }
-            let by = [
-                k,
-                self.holder.get(&s).cloned().unwrap_or_default(),
-                self.landed_as.get(&s).cloned().unwrap_or_default(),
-            ]
-            .into_iter()
-            .find(|v| !v.is_empty())
-            .unwrap_or_else(|| s.clone());
+            let by = [k, self.holder.get(&s).cloned().unwrap_or_default(), landed]
+                .into_iter()
+                .find(|v| !v.is_empty())
+                .unwrap_or_else(|| s.clone());
             wait.push(by);
             if self.filed.contains(&s) {
                 pend.push(s);
             }
+        }
+        // With every phase before it met by a row, it is the first of the chain, so it takes --after.
+        if met && wait.is_empty() {
+            return (self.after.to_string(), pend);
         }
         (wait.join(","), pend)
     }
@@ -234,6 +268,24 @@ mod tests {
     }
 
     #[test]
+    fn a_mark_raises_its_phase_and_never_lowers_one() {
+        let mut r = Vec::new();
+        mark(&mut r, "p-p1", "urgent", "normal");
+        assert_eq!(prio(&r, "p-p1", "normal"), "urgent");
+        assert_eq!(prio(&r, "p-p2", "normal"), "normal");
+        assert_eq!(ids(&r, "p-p1"), "");
+        assert_eq!(suffix(&r, "p-p1", "normal"), "\tpriority urgent");
+        assert!(raised(&r, "normal"));
+        mark(&mut r, "p-p1", "high", "normal");
+        assert_eq!(prio(&r, "p-p1", "normal"), "urgent");
+        let mut r = Vec::new();
+        mark(&mut r, "p-p1", "high", "urgent");
+        assert_eq!(prio(&r, "p-p1", "urgent"), "urgent");
+        assert_eq!(suffix(&r, "p-p1", "urgent"), "");
+        assert!(!raised(&r, "urgent"));
+    }
+
+    #[test]
     fn why_and_hold_follow_the_priority() {
         assert_eq!(phase_why("high", "high", "because"), "because");
         assert_eq!(phase_why("normal", "high", "because"), "epic-turn");
@@ -250,6 +302,10 @@ mod tests {
         let key = HashMap::from([("p-p1".to_string(), "ar-9".to_string())]);
         let item_key: HashSet<String> = HashSet::from(["p-p1".to_string()]);
         let none = HashMap::new();
+        let landed_as = HashMap::from([
+            ("p-p4".to_string(), By::Row("ar-4".to_string())),
+            ("p-p5".to_string(), By::Item("other".to_string())),
+        ]);
         let filed = vec!["p-p1".to_string()];
         let chain = |d: &str| {
             if d == "3" {
@@ -264,7 +320,7 @@ mod tests {
             key: &key,
             item_key: &item_key,
             holder: &none,
-            landed_as: &none,
+            landed_as: &landed_as,
             filed: &filed,
         };
         assert_eq!(w.of("base", ""), ("x".into(), vec![]));
@@ -275,5 +331,9 @@ mod tests {
         );
         // A row unclash renamed is waited on by its own slug, not the done item's `<prefix>-p<N>`.
         assert_eq!(w.of("3", ""), ("p-p3-2".into(), vec![]));
+        // A phase its done row landed is no wait, so the next one takes --after; one an item landed is
+        // waited on by that item.
+        assert_eq!(w.of("4", ""), ("x".into(), vec![]));
+        assert_eq!(w.of("4,5", ""), ("other".into(), vec![]));
     }
 }

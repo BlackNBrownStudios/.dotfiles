@@ -147,32 +147,24 @@ start_items() {
   return 0
 }
 
-# claude_only_skip -- start_items' items less those claude alone may run (lane_cache's claude_only, read as lane_cached
-# reads a verdict) while no Claude account has room (acct_room rc 1), each held as "room" (item_skip) with one say line
-# and one NO_ROUTE entry for them all. Routed, each was refused the same way, one at a time: about 3 s an item through
-# pick_item and start_item_prep, so a kick round over about 100 of them ran 47 min (ar-8640). An item pinned to a
-# harness routes as before, and a short item (`store short-item`) too unless the class floor is already open (SHORT_PASS),
-# as its own start may lift an account refused for its pace alone. Read once a call: an account a close frees mid-call
-# takes them at the next pass or kick round. Not in a dry run, which routes nothing, nor on the trainee floor. The cache
-# is the day's, so the first round of a day routes each item once more, as it asks model-lane again.
+# claude_only_of <items> -> those claude alone may run (the claude-only-items op), which wait while no Claude account has
+# room (acct_room rc 1): claude_only_skip and headroom's room_held each ask that.
+claude_only_of() { dispatch_store claude-only-items --cache "$LANE_CACHE" --ttl "$LANE_FALLBACK_TTL" --short-pass "${SHORT_PASS:-0}" <<<"$1"; }   # mechanism: the class floor's own mark
+
+# claude_only_skip -- start_items' items less those claude alone may run (claude_only_of) while no Claude account has room (acct_room rc 1), each held
+# as "room" (item_skip) with one say line and one NO_ROUTE entry for them all. Routed, each was refused the same way, about 3 s an item through
+# pick_item and start_item_prep, so a kick round over about 100 ran 47 min (ar-8640). Read once a call: an account a close frees mid-call takes them at
+# the next pass or kick round. Not in a dry run, which routes nothing, nor on the trainee floor. The cache is the day's, so the first round of a day
+# routes each item once more, as it asks model-lane again.
 claude_only_skip() {
   [ "$DRY" = 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ] && [ -n "$items" ] || return 0   # mechanism: a dry run's and the trainee floor's own marks
-  local only drop sel sp k it pl e rc=0 ACCT_ROWS='' ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0
+  local drop k it pl e rc=0 ACCT_ROWS='' ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0
   local -a keep=()
-  only=$(awk -F'\t' -v d="$(date +%F)" '$1 == d { print $2 "\t" $3 }' "$LANE_CACHE" 2>/dev/null |
-    # bounded: a numeric setting
-    jq -Rsc --argjson ttl "$LANE_FALLBACK_TTL" '[split("\n")[] | select(length > 0) | index("\t") as $i
-      | {s: .[:$i], v: (.[$i + 1:] | fromjson? // {})}
-      | select(.v.claude_only == true and (.v.by != "fallback" or now - (.v.cached_at // 0) < $ttl)) | .s]' 2>/dev/null)
-  [ -n "$only" ] && [ "$only" != '[]' ] || return 0
+  drop=$(claude_only_of "$items")
+  [ -n "$drop" ] || return 0
   acct_room || rc=$?
   [ "$rc" = 1 ] || return 0
-  sel='(.agent // "claude") as $a | ($a == "claude" or $a == "claude-cloud" or $a == (.routed // ""))
-    and (.slug as $s | any($o[0][]; . == $s)) and (.short != true or $sp == "1")'
-  sp=${SHORT_PASS:-0}   # mechanism: the class floor's own mark
-  drop=$(jq -c --slurpfile o <(printf '%s\n' "$only") --arg sp "$sp" "select($sel)" <<<"$items" 2>/dev/null)
-  [ -n "$drop" ] || return 0
-  items=$(jq -c --slurpfile o <(printf '%s\n' "$only") --arg sp "$sp" "select($sel | not)" <<<"$items")
+  items=$(jq -c --slurpfile d <(printf '%s\n' "$drop") 'select(.slug as $s | any($d[]; .slug == $s) | not)' <<<"$items")
   k=$(grep -c . <<<"$drop")
   # Only the items not stamped "room" yet: item_skip's own read is a process an item.
   while IFS= read -r it; do item_skip "$it" room; done < <(
@@ -207,7 +199,7 @@ start_units() {
 # (pick_stop said or settled why). Each pick reads `claude-acct room --json` once (PICK_ACCT_ROWS, acct_rows) for its
 # gate, pick_item and start_item_prep: each read was its own, about 0.5 s on razer, and 34 of them filled 13 s of a
 # 9-pick round's 31 s (2026-12-14, ar-9668). The read is taken with the round's earlier picks pending, as theirs were, over the inputs the round's first read kept (CLAUDE_ACCT_BASE, ar-10060).
-# The round's picks share one read each of what no pick of it changes (PICK_SHARE, shared_read): the github budget,
+# The round's picks share one read each of what no pick of it changes (PICK_SHARE, shared_read):
 # the queue's ladder rows and each route's own room; the started events are the command's one record read (record_read).
 start_round_pick() {
   local PICK_SHARE rc
@@ -784,7 +776,7 @@ parked_by() { dispatch_store parked-by --dir "$PARKED_DIR" "$1"; }
 
 # unpark_preempted -- resume the sessions preempt_for parked (ledger why=preempt), oldest park first,
 # while their run units fit beside the ones the first urgent item or fresh ask that waits to preempt
-# (preempt_items) needs. An ask the gate (account room, github) or this machine's own
+# (preempt_items) needs. An ask the gate (account room) or this machine's own
 # pace (machine_why) holds keeps none, since the pass would not start it or preempt for it (cmd_run,
 # preempt_pick): any runnable ask used to hold every victim, up to DISPATCH_ASK_FRESH_H (ar-3467). A
 # budget (why=budget), agent (why=park) or human (why=human) park is never this pass's to resume, and a PR

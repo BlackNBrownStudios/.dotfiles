@@ -215,18 +215,19 @@ forge_down() { git -C "$T/priv" remote set-url origin "$T/unreachable.git"; }
 }
 
 # core_head: private main gets row b, and the head adds a fleet crate, the checkout's .local/bin/agent-core link into its
-# target/release, and a suite that runs that link, as the settings callers do since P170 (ar-10754). cargo is a stub on PATH
-# that writes a dev build into CARGO_TARGET_DIR, or fails with CARGO_FAIL set; no user bus, so no systemd scope.
+# workspace target/release, and a suite that runs that link, as the settings callers do since P170 (ar-10754). cargo is a stub
+# on PATH that writes a dev build into CARGO_TARGET_DIR, fails with CARGO_FAIL set, or never ends with CARGO_HANG set; no user
+# bus, so no systemd scope.
 core_head() {
   printf 'a\nb\n' >"$T/priv/rows"
   git -C "$T/priv" commit -qam 'row b' && git -C "$T/priv" push -q origin main 2>/dev/null
   mkdir -p "$T/pub/.local/src/fleet" "$T/pub/.local/bin" "$T/bin"
   echo '[package]' >"$T/pub/.local/src/fleet/Cargo.toml"
-  ln -s ../src/fleet/target/release/agent-core "$T/pub/.local/bin/agent-core"
+  ln -s ../src/target/release/agent-core "$T/pub/.local/bin/agent-core"
   printf 'jobs:\n  run: bats public/tests/unit/ids.bats public/tests/unit/core.bats\n' >"$T/pub/.github/workflows/queue-doc.yml"
   cat >"$T/pub/tests/unit/core.bats" <<'BATS'
 @test "the checkout's agent-core runs, a copy and not a link" {
-  core=$BATS_TEST_DIRNAME/../../.local/src/fleet/target/release/agent-core
+  core=$BATS_TEST_DIRNAME/../../.local/src/target/release/agent-core
   [ ! -L "$core" ]
   [ "$("$BATS_TEST_DIRNAME/../../.local/bin/agent-core" settings get x)" = "core settings get x" ]
 }
@@ -236,6 +237,7 @@ BATS
 #!/usr/bin/env bash
 echo "target=$CARGO_TARGET_DIR $*" >>"$CARGO_LOG"
 [ -z "${CARGO_FAIL:-}" ] || { echo 'error: could not compile `fleet` (bin "agent-core")' >&2; exit 101; }
+[ -z "${CARGO_HANG:-}" ] || exec tail -f /dev/null
 mkdir -p "$CARGO_TARGET_DIR/debug" && printf '#!/bin/sh\necho core "$@"\n' >"$CARGO_TARGET_DIR/debug/agent-core" && chmod +x "$CARGO_TARGET_DIR/debug/agent-core"
 SH
   chmod +x "$T/bin/cargo"
@@ -264,4 +266,49 @@ SH
   assert_failure 1
   assert_output --partial "overlay failed: building agent-core at ${head:0:8}: error: could not compile \`fleet\` (bin \"agent-core\")"
   refute_output --partial 'suites pass'
+}
+
+# slot_held: another job holds the host's build slot (build_slot's fd 7) longer than any limit on the wait, then exits.
+# A stub flock stands in for the clock: a try or a limited wait on fd 7 fails, a wait with no limit gets the slot. Every
+# other lock is the real one. slot_held <cmd>: <cmd> runs while the landing waits.
+slot_held() {
+  printf '#!/usr/bin/env bash\n[ "${!#}" = 7 ] || exec %q "$@"\necho "$*" >>%q\n[ $# -eq 1 ] || exit 1\n%s\n' "$(command -v flock)" "$T/flock.log" "${1:-}" >"$T/bin/flock"
+  chmod +x "$T/bin/flock"
+}
+
+@test "a build slot another job holds past the hung-build guard is waited for, said, and the head lands (ar-11171)" {
+  command -v flock >/dev/null || skip 'no flock'
+  core_head
+  slot_held
+  run land
+  assert_success
+  assert_output --partial "waiting for the host's build slot"
+  assert_output --partial 'the queue doc suites pass with #42'
+  assert_equal "$(cat "$T/flock.log")" $'-n 7\n7'
+}
+
+@test "a build that hangs once it holds the slot it waited for is cut at the guard and fails the gate (ar-11171)" {
+  command -v flock >/dev/null || skip 'no flock'
+  core_head
+  slot_held
+  export CARGO_HANG=1 AGENT_LAND_OVERLAY_BUILD_TIMEOUT=1
+  head=$(git -C "$T/pub" rev-parse HEAD)
+  run land
+  assert_failure 1
+  assert_output --partial "waiting for the host's build slot"
+  assert_output --partial "overlay failed: building agent-core at ${head:0:8}: timed out after 1s"
+  refute_output --partial 'suites pass'
+}
+
+@test "a private row that lands while the gate waits for the build slot counts: private main is read after the builds (ar-11171)" {
+  command -v flock >/dev/null || skip 'no flock'
+  core_head
+  echo a >"$T/priv/rows"
+  git -C "$T/priv" commit -qam 'no row b yet' && git -C "$T/priv" push -q origin main 2>/dev/null
+  git -C "$T/priv" checkout -q --detach && printf 'a\nb\n' >"$T/priv/rows"
+  git -C "$T/priv" commit -qam 'row b lands' && landed=$(git -C "$T/priv" rev-parse HEAD)
+  slot_held "git -C $(printf %q "$T/priv") push -q origin $landed:refs/heads/main 2>/dev/null"
+  run land
+  assert_success
+  assert_output --partial "the queue doc suites pass with #42 against private main ${landed:0:8}"
 }

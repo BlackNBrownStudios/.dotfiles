@@ -3,7 +3,7 @@
 //!
 //! Its `fleet-dispatch store` ops:
 //! hold-why                       why the dispatch stage's hold or a running restore walk stops every start, or nothing
-//! gate-why <flags> < rows        every closed gate of the Claude accounts (--room, acct_room's rc), this machine (--machine) and the github budget (--github), `; `-joined, or nothing
+//! gate-why <flags> < rows        every closed gate of the Claude accounts (--room, acct_room's rc) and this machine (--machine), `; `-joined, or nothing
 //! pace-target <flags> < rows     `TARGET TOTAL NEEDS WORKING BY NOTE`, \x1f-joined (--live, the live-counts answer; --profiles ok when the run types read)
 
 use super::ladder::harness_map;
@@ -53,13 +53,7 @@ fn hold_why() -> String {
 /// whole day. No account room (`room` 1) is no stop while another source a harness spends has room
 /// (`other`; start_item routes there); unreadable usage (2) always is. The cluster is no gate here: a
 /// red one holds only cluster work and starts that spend the gateway. What cannot be read refuses.
-fn gate_why(
-    room: &str,
-    acct: &str,
-    other: impl Fn() -> bool,
-    machine: &str,
-    github: &str,
-) -> String {
+fn gate_why(room: &str, acct: &str, other: impl Fn() -> bool, machine: &str) -> String {
     let mut why = Vec::new();
     match room {
         "0" => {}
@@ -69,11 +63,6 @@ fn gate_why(
     }
     if !machine.is_empty() {
         why.push(machine.to_string());
-    }
-    if github.is_empty() || github.contains("unreadable") {
-        why.push("github budget unreadable".to_string());
-    } else if github.contains("LOW") {
-        why.push(github.to_string());
     }
     why.join("; ")
 }
@@ -152,10 +141,10 @@ fn gate_why_op(c: &Call) -> Result<i32, String> {
         need(c, "--acct-why")?,
         need(c, "--harnesses")?,
     );
-    let (machine, github) = (need(c, "--machine")?, need(c, "--github")?);
+    let machine = need(c, "--machine")?;
     let rows = c.stdin_text()?;
     let other = || another_has_room(map, &rows);
-    Ok(text_out(&gate_why(room, acct, other, machine, github)))
+    Ok(text_out(&gate_why(room, acct, other, machine)))
 }
 
 fn pace_target_op(c: &Call) -> Result<i32, String> {
@@ -178,13 +167,7 @@ pub(crate) const OPS: &Ops = &[
     ("hold-why", &[], 0, |_| Ok(text_out(&hold_why()))),
     (
         "gate-why",
-        &[
-            "--room",
-            "--acct-why",
-            "--harnesses",
-            "--machine",
-            "--github",
-        ],
+        &["--room", "--acct-why", "--harnesses", "--machine"],
         0,
         gate_why_op,
     ),
@@ -212,19 +195,16 @@ mod tests {
     fn every_closed_gate_is_named() {
         let no = || false;
         assert_eq!(
-            gate_why("1", "all spent", no, "load 9", "github LOW 1"),
-            "all spent, and no other source has room; load 9; github LOW 1"
+            gate_why("1", "all spent", no, "load 9"),
+            "all spent, and no other source has room; load 9"
         );
         assert_eq!(
-            gate_why("2", "no answer", || true, "", ""),
-            "account usage unreadable (no answer); github budget unreadable"
+            gate_why("2", "no answer", || true, ""),
+            "account usage unreadable (no answer)"
         );
-        assert_eq!(
-            gate_why("0", "", no, "", "github unreadable: x"),
-            "github budget unreadable"
-        );
-        // NEGATIVE CONTROL: another source with room and a budget that reads hold nothing
-        assert_eq!(gate_why("1", "all spent", || true, "", "github ok"), "");
+        // NEGATIVE CONTROL: an account with room, or another source with room, holds nothing
+        assert_eq!(gate_why("0", "", no, ""), "");
+        assert_eq!(gate_why("1", "all spent", || true, ""), "");
     }
 
     #[test]

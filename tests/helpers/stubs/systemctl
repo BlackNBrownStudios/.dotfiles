@@ -12,6 +12,8 @@
 #   systemctl.show-all                   the whole output of `show '*'` (every loaded unit)
 #   systemctl.fail.<verb>                present: `<verb>` (start, ...) exits 1
 #   systemctl.start.<unit>.<Property>    on `start <unit>`, becomes systemctl.show.<unit>.<Property> (its state once started)
+#   systemctl.show.<unit>.FragmentPath   on `stop <unit>`, its ActiveState becomes inactive; on `daemon-reload`, an
+#                                        active timer or path unit whose file is gone becomes failed, as real systemd does
 # `show` with more than one -p prints a Prop=value block per unit, blank-line separated, as real show
 # does; Id is the unit's name unless its fixture says otherwise.
 # A missing file yields an empty value, which is exactly what real `show` does for a unit
@@ -39,6 +41,23 @@ done
 if [ "${args[0]:-}" = start ]; then
   for u in "${args[@]:1}"; do
     for f in "$FIX/systemctl.start.$u".*; do [ -e "$f" ] && cp "$f" "$FIX/systemctl.show.${f#"$FIX/systemctl.start."}"; done
+  done
+  exit 0
+fi
+
+if [ "${args[0]:-}" = stop ]; then
+  for u in "${args[@]:1}"; do
+    [ ! -e "$FIX/systemctl.show.$u.FragmentPath" ] || echo inactive >"$FIX/systemctl.show.$u.ActiveState"
+  done
+  exit 0
+fi
+
+if [ "${args[0]:-}" = daemon-reload ]; then
+  for f in "$FIX"/systemctl.show.*.timer.FragmentPath "$FIX"/systemctl.show.*.path.FragmentPath; do
+    [ -s "$f" ] && [ ! -e "$(cat "$f")" ] || continue
+    state=${f%FragmentPath}ActiveState
+    [ "$(cat "$state" 2>/dev/null)" != active ] || echo failed >"$state"
+    : >"$f"
   done
   exit 0
 fi

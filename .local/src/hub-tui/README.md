@@ -2,7 +2,7 @@
 
 `hub`, every hub board as one terminal app (ratatui) with a tab per board. It runs in the `hub:board` window (declared in `.config/tmux-servers/hub.conf`); tmux Prefix i lands on its Home tab, and the waybar load, CI and day chips open it on click. It reads through `hub-core`, the same crate agent-web's tabs use, so the terminal and the browser cannot disagree. Session controls, queue add and priority changes, board writes, project focus and project switches run `hub_core::action_table` rows, the same rows agent-web calls. The table owns their audit lines. `I` on Projects opens the project-switch confirmation before changing intake. Trends live in Grafana; `o` opens the dashboard for the tab you are on.
 
-Install: the installer's `build_local_rust_tools` builds it and links `~/.local/bin/hub`. By hand: `cargo build --release` here, then `ln -sf "$PWD/target/release/hub" ~/.local/bin/hub`.
+Install: the installer's `build_local_rust_tools` builds it and links `~/.local/bin/hub`. By hand: `cargo build --release --bin hub` here, then `ln -sf "$(cd .. && pwd)/target/release/hub" ~/.local/bin/hub` (the workspace's one target, `.local/src/target`).
 
 ## Usage
 
@@ -19,6 +19,7 @@ hub tab projects agent-runtime   the same, opening one project's rows under its 
 hub --once                       print Home, Alerts and Infra as plain text at $COLUMNS, then exit
 hub --once --tab 'projects NAME' print one project's opened card over its rows, what Enter shows (the tmux Prefix p preview)
 hub board --json                 print every sheet's head line and per-row hints (queue state, forecast day, epic rollup) as JSON, each `text` a `hub_core::display::Shown` (`{role, text, full}`, `hub ui-text` grades it), with the annotated rows; nvim draws them as virtual text on a README.md sheet
+hub transcript PATH [--before N|--after N] --limit N   one page of the Claude transcript at PATH on this machine as JSON ({events, start, end}); agent-web runs it on the host an ended session ran on (ar-11217); exit 3 when the file is gone
 hub cards --json                 Home's cards as the Tilecast widget document agent-web serves at /widget.json, read cold; a reader of the cards' whole numbers (agent-mqtt-publish, hub-figure) takes agent-web's `/widget.json?figures=true`, which answers from kept reads (ar-6913, ar-7576)
 hub ci [--pods|--json|--pool-match S]   the CI runners section plain (one row per CI machine, the queue by workflow; --pods adds each pod), as JSON, or the rows fleet-bench's starved-pool match reads (jobs waiting S seconds or more)
 hub booked --json                what every k3s node owes its pods, CI node or not: {node: {cpu, cpu_alloc, mem, mem_alloc}}, every pod's requests against allocatable, keyed by the cluster's node name (the inventory name); fleet-dispatch's worker room reads it once a pass; exit 1 when Prometheus or kube-state-metrics did not answer

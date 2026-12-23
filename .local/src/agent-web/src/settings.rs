@@ -222,7 +222,7 @@ pub(crate) fn written() {
 }
 
 /// The flags read, kept `APPS_SECS`. An unread page is answered and tried again on the next request.
-async fn flags() -> ApiResult<Arc<app_flags::Page>> {
+pub(crate) async fn flags() -> ApiResult<Arc<app_flags::Page>> {
     let read = off(|| app_flags::read(&System));
     APPS.get_if((), read, |p| p.error.is_none())
         .await

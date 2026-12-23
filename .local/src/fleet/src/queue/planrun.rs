@@ -39,6 +39,8 @@ pub(super) struct Row {
     pub title: String,
     pub names: String,
     pub at: String,
+    /// A line of it carries `(urgent)`.
+    pub urgent: bool,
 }
 
 impl Row {
@@ -54,6 +56,7 @@ impl Row {
             title: next(),
             names: next(),
             at: next(),
+            urgent: next() == "urgent",
         }
     }
 
@@ -103,18 +106,36 @@ pub(super) struct Run<'a> {
     pub lost: Vec<Lost>,
     /// The items of such phases that an add with --phase leaves alone.
     pub left: Vec<String>,
-    pub landed: HashMap<String, String>,
+    /// What landed each phase, by its number.
+    pub landed: HashMap<String, By>,
     pub holder: HashMap<String, String>,
     pub unpicked: HashMap<String, String>,
     pub narrow: Vec<(String, String)>,
     pub nbrief: HashMap<String, String>,
     pub key: HashMap<String, String>,
-    pub landed_as: HashMap<String, String>,
+    /// What landed each skipped chain item, by its slug.
+    pub landed_as: HashMap<String, By>,
     pub item_key: HashSet<String>,
     pub fresh: Vec<String>,
     pub filed: Vec<String>,
     pub added: Vec<String>,
     pub pend: Vec<String>,
+}
+
+/// What landed a phase: a done item, or a done board row whose item here says otherwise or is gone.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum By {
+    Item(String),
+    Row(String),
+}
+
+impl std::fmt::Display for By {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            By::Item(slug) => write!(f, "item {slug}"),
+            By::Row(id) => write!(f, "row {id}"),
+        }
+    }
 }
 
 /// plan_groups: the plan's open phases as one list and the groups the items are cut from.
@@ -205,11 +226,11 @@ impl<'a> Run<'a> {
             .map_err(addops::die)
     }
 
-    /// phases_landed_by: the item every one of `phases` landed on (the last of them), none unless all did.
-    pub(super) fn phases_landed_by(&self, phases: &str) -> Option<String> {
+    /// phases_landed_by: what every one of `phases` landed on (that of the last of them), none unless all did.
+    pub(super) fn phases_landed_by(&self, phases: &str) -> Option<By> {
         let mut by = None;
         for p in phases.split_whitespace() {
-            by = Some(self.landed.get(p).filter(|b| !b.is_empty())?.clone());
+            by = Some(self.landed.get(p)?.clone());
         }
         by
     }
@@ -260,7 +281,26 @@ impl<'a> Run<'a> {
             .map(|r| (r.slug.clone(), r.names.clone()))
             .collect();
         self.ranked = plantakes::rank(self.n, &items, &self.a.priority, &planf)?;
+        self.mark_urgent();
         self.check_keep()
+    }
+
+    /// Each `(urgent)` item at urgent, or at high for a filer that may not say urgent.
+    fn mark_urgent(&mut self) {
+        let marked: Vec<&Row> = self.rows.iter().filter(|r| r.urgent).collect();
+        if marked.is_empty() {
+            return;
+        }
+        let in_session = self.caller.in_session();
+        let to = if additem::may_mark_urgent(&self.from, &self.a.tags, in_session) {
+            "urgent"
+        } else {
+            eprintln!("agent-queue: a plan's (urgent) phase files at urgent only from an approved plan (--from auto:plans), an add by hand or a red; it files at high");
+            "high"
+        };
+        for r in marked {
+            plantakes::mark(&mut self.ranked, &r.slug, to, &self.a.priority);
+        }
     }
 
     /// The item a phase starting at `first` is filed under: its row's slug, else `<prefix>-p<first>`.
@@ -626,10 +666,53 @@ impl<'a> Run<'a> {
         for r in &rows {
             self.queue_row(r, &mut t, &pepic, heading.as_deref())?;
         }
+        self.raise_rows();
         if t.skipped >= t.total {
             return Err(addrun::EX_FINISHED);
         }
         Ok(())
+    }
+
+    /// Each `(urgent)` phase's row at #urgent #interrupt, which a patch cut reads: a row the phase takes,
+    /// or one filed before the mark, does not carry them. notes refuses a session on a locked sprint's row.
+    pub(super) fn raise_rows(&self) {
+        let prio = &self.a.priority;
+        for r in self.rows.iter().filter(|r| r.urgent) {
+            let slug = r.slug.as_str();
+            if plantakes::prio(&self.ranked, slug, prio) != "urgent" {
+                continue;
+            }
+            let Some((row, prof, lane)) = self.row_of_phase(slug) else {
+                continue;
+            };
+            if self.a.dry {
+                println!("would raise row {row} ({slug}) to #urgent #interrupt");
+                continue;
+            }
+            let tags = ["urgent".to_string(), "interrupt".to_string()];
+            let (hint, ok) = self.n.gate(&row, &prof, &lane, &tags);
+            if ok {
+                println!(
+                    "raised row {row} ({slug}) to #urgent #interrupt, as its (urgent) phase says"
+                );
+            } else {
+                eprintln!("agent-queue: row {row} ({slug}) is not raised to #urgent, so a patch cut skips it; a locked sprint's row is only the human's to reprioritize, from their own terminal: {hint}");
+            }
+        }
+    }
+
+    /// `(<board>:<id>, profile, lane)` of the open row a phase already has: its kept board row, else the
+    /// row of the item that works it.
+    fn row_of_phase(&self, slug: &str) -> Option<(String, String, String)> {
+        if let Some(id) = self.rowof.get(slug) {
+            let (proj, prof, lane) = self.row_where(id);
+            return (!proj.is_empty()).then(|| (format!("{proj}:{id}"), prof, lane));
+        }
+        let item = self.holder.get(slug).map_or(slug, String::as_str);
+        let f = gate::find_item(&self.s.dir, item).ok().flatten()?;
+        let f = f.to_string_lossy();
+        let row = hold::item_row(&f);
+        (!row.is_empty()).then(|| (row, hold::head(&f, "profile"), hold::head(&f, "owner")))
     }
 
     /// The row's priority and tags: the plan's own, the rank's needs, and a time hold.
@@ -650,7 +733,7 @@ impl<'a> Run<'a> {
         )
     }
 
-    /// Why a phase needs no item: it finished ok, or another item landed it. Empty when it does.
+    /// Why a phase needs no item: it finished ok, or another item or a done row landed it. Empty when it does.
     fn skip_why(&mut self, s: &str, ph: &str) -> String {
         if self.a.repeat {
             return String::new();
@@ -658,10 +741,7 @@ impl<'a> Run<'a> {
         let mut why = self.finished_ok(s, "", "");
         if why.is_empty() {
             if let Some(by) = self.phases_landed_by(ph) {
-                why = format!(
-                    "phase {ph} of {} already landed on item {by}",
-                    base(&self.planf)
-                );
+                why = format!("phase {ph} of {} already landed on {by}", base(&self.planf));
                 self.landed_as.insert(s.to_string(), by);
             }
         }

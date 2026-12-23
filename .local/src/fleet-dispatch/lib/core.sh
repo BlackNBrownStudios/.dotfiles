@@ -112,7 +112,7 @@ stage_scope() {
 }
 
 # off_project <project> -> why the project dispatches nothing whatever its stage, nothing when it may:
-# it is on DISPATCH_OFF_PROJECTS. candidates, t3_rows and take_epic read it, as covered reads the same list (covered.rs).
+# it is on DISPATCH_OFF_PROJECTS. The board walk and take_epic read it, as covered reads the same list (covered.rs).
 off_project() {
   if dispatch_off_project "$DISPATCH_OFF_PROJECTS" "$1"; then
     echo "no worker covers $1: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human"
@@ -163,9 +163,10 @@ fj_pr_checkout() {
   printf '%s' "git fetch <remote> <head> && git worktree add ~/.worktrees/<repo>-<head> -b <head> <remote>/<head>, where <remote> is this checkout's remote on ${1%%/*} (git remote -v) and <head> is .head.ref from $(fj_pr_read "$1" "$2")"
 }
 # fj_pr_close <fj> <N> <slug> -> how to comment on it and close it: the close waits on the comment's 201, so a
-# refused comment (a token without write:issue, ar-9994) or a refused close fails the item, never a silent one.
+# refused comment (a token without write:issue, ar-9994) or a refused close fails the item, never a silent one. Forgejo
+# answers 201 to the PATCH too, never 200 (ar-11251).
 fj_pr_close() {
-  printf '%s' "through the Forgejo API, the token on curl's stdin as in the read: POST https://${1%%/*}/api/v1/repos/${1#*/}/issues/$2/comments with {\"body\": \"<reason>\"}, reading its HTTP status (curl -w '%{http_code}'); only when that POST returns 201, PATCH https://${1%%/*}/api/v1/repos/${1#*/}/pulls/$2 with {\"state\": \"closed\"}, reading its status the same way. On any other POST status do not PATCH, and on a PATCH status other than 200: the PR is still open, so end the item naming that status, agent-queue move $3 done --status failed --why \"Forgejo <POST comment|PATCH close> on #$2 returned <status>, PR left open\""
+  printf '%s' "through the Forgejo API, the token on curl's stdin as in the read: POST https://${1%%/*}/api/v1/repos/${1#*/}/issues/$2/comments with {\"body\": \"<reason>\"}, reading its HTTP status (curl -w '%{http_code}'); only when that POST returns 201, PATCH https://${1%%/*}/api/v1/repos/${1#*/}/pulls/$2 with {\"state\": \"closed\"}, reading its status the same way. On any other POST status do not PATCH, and on a PATCH status other than 201: the PR is still open, so end the item naming that status, agent-queue move $3 done --status failed --why \"Forgejo <POST comment|PATCH close> on #$2 returned <status>, PR left open\""
 }
 
 # dispatch_event <action> <project> <text> [record flags...] -> this runner's start, reap, requeue or
@@ -403,7 +404,7 @@ is_red() { [[ " $(jq -r '.tags // ""' <<<"$1") " == *" red "* ]]; }
 item_tier() { local t; t=$(dispatch_store item-tier --cleanup "$DISPATCH_CLEANUP_PROJECTS" <<<"$1") && [ -n "$t" ] || { warn "item-tier: store item-tier failed, so the item counts as tier 3"; echo 3; return 1; }; echo "$t"; }
 
 # rows <profile> <project> <lane> [all] -> "<key>\t<raw line>" for each OPEN row on the open version, or with
-# `all` on every release (notes' fifth column, the version, cut). The key is the row's id, which outlives an
+# `all` on every release and in `## Waiting` (notes' fifth column, the version, cut). The key is the row's id, which outlives an
 # edit to its text; a row with no id yet goes by its text until promote starts it, which stamps one.
 rows() {
   local flag=() all=()
@@ -415,20 +416,11 @@ rows() {
 
 # row_line <profile> <project> <lane> <key> -> that row's raw line, nothing when it is not on the
 # board. awk reads the board whole: stopping early, a large board dies of SIGPIPE and pipefail reads
-# the 141 as "not there". It reads every release, as fleet-triage's
-# board_key_rows does: a row is found by its key wherever it is aimed. Read on the open release alone,
+# the 141 as "not there". It reads every release and `## Waiting`, as fleet-triage's
+# board_key_rows does: a row is found by its key wherever it is, so a gated row's own gates answer a start by id (ar-10764). Read on the open release alone,
 # triage found a watch red's row aimed at v0.3.1 and promote refused it as "not on the board as given"
 # every pass, so store-sync-fresh sat 7h paged with no item (2026-12-01, ar-7282).
 row_line() { rows "$1" "$2" "$3" all | K="$4" awk -F'\t' '$1 == ENVIRON["K"] && !n++ { print substr($0, length($1) + 2) }'; }
-
-# start_line <profile> <project> <lane> <key> -> row_line, else the raw line of the open row with that id in the
-# sheet's `## Waiting`, which `ptask list` leaves out. A promote or start by id asks here, so the row's gates answer:
-# one still pending refuses by its name, and a clear one is not "not on the board" until the next pass moves the row
-# to Tasks (release-waiting; ar-10666 on 2026-12-20, ar-10764). `ptask start` moves it there itself.
-start_line() {
-  row_line "$@" | grep . || notes board --json --id "$4" 2>/dev/null |
-    feed_row "$2" "$4" "select(.section == \"waiting\" and .state == \"open\" and .owner == \"$3\") | .raw"
-}
 
 # harness_launcher <harness> -> the wrapper that runs it: its `launcher` in the map, else its own name.
 harness_launcher() { jq -er --arg h "$1" '.harnesses[$h].launcher // $h' "$HARNESSES" 2>/dev/null || echo "$1"; }
@@ -521,9 +513,9 @@ REAP_DIED_NOTE=" ended before it closed the item"
 # item with a row (agent-queue's `row`: its story, or the board row it was promoted from), else
 # nothing. Not a tab: read collapses runs of tabs, so the empty profile of a default-profile row
 # would shift every field after it.
-# BOARD_ROW_JQ is its jq for one item with a row, shared with reap_done_rows, which reads many at once.
-BOARD_ROW_JQ='.row as $r | [(.profile // ""), ($r | split(":")[0]), (.owner // "agent"), ($r | split(":")[1:] | join(":"))] | join("\u001f")'
-item_board_row() { jq -r "select((.row // \"\") != \"\") | $BOARD_ROW_JQ" <<<"$1"; }
+item_board_row() {
+  jq -r 'select((.row // "") != "") | (.row | split(":")) as $r | [(.profile // ""), $r[0], (.owner // "agent"), ($r[1:] | join(":"))] | join("\u001f")' <<<"$1"
+}
 
 # next_items -> the queued items a pass may try, in agent-queue's order (red, urgent, sprint, the human's asks, priority, then the class mix and age),
 # one JSON object a line, whatever harness each runs on: start_item routes it to a source with room.
@@ -670,7 +662,7 @@ main() {
   case "${1:-}" in
     run)
       PASS_TIMES='' PASS_MARK=$SECONDS
-      shift; local room_line='' room_picks=0 room_reads=''; cmd_run "$@"; start_failed_end $?; local rc=$?; room_flush "$rc"   # the pass's last room read (room_record), once its picks are known; a failed pass held none
+      shift; local room_line='' room_picks=0 room_reads='' JUDGE_NOWAIT=1; cmd_run "$@"; start_failed_end $?; local rc=$?; room_flush "$rc"   # the pass's last room read (room_record), once its picks are known; a failed pass held none
       local ran=$PASS_TIMES   # empty when the pass lost the lock (a NOOP) or left before the gates
       pass_mark "rest (${STARTED:-0} started)"
       # After the pass, under its lock: a canary its source holds goes back to its lane (held_return). What stays queued behind another red says so (outside_mark), and what runnable holds is named on the chain log (held_mark).
@@ -684,7 +676,7 @@ main() {
       if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then beside_reopen && past=1; fi
       # The judge after the pass, so no start waits on a model call: inside the fill alone it ran only on
       # passes that reached the board, and on 2026-11-23 a flapping k3s red and the load gate left 1,855
-      # rows unjudged. A pass whose fill judged already does not judge again (judge_once). Whatever held its starts, every row the board offers is promoted first (promote_ready).
+      # rows unjudged. A pass whose fill judged every row does not judge again, and a backlog past its first batch is judged here (judge_once). Whatever held its starts, every row the board offers is promoted first (promote_ready).
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || { load_pool_idle; promote_ready; judge_once; } || true
       pass_mark judge
       # After the pass, so it counts what the pass left: stats (stats.rs) reads this, never the gates itself.

@@ -132,8 +132,8 @@ room_sessions() { dispatch_store room-sessions --me "${FLEET_HOST:-}" --keep "$(
 
 # short_floor_open -- SHORT_PASS says the start is a short item (`store short-item`; start_item sets it per item,
 # short_floor_start for its pass): an account refused for its weekly pace alone takes it, as on the run
-# floor (acct_room). The reserve, the 5h window, committed burn, load, fleet-assess, agent-hold and
-# the github budget still hold it (ar-4890: unity at 1 of its min_live 6 while the pace held every start).
+# floor (acct_room). The reserve, the 5h window, committed burn, load, fleet-assess and
+# agent-hold still hold it (ar-4890: unity at 1 of its min_live 6 while the pace held every start).
 short_floor_open() { [ "${SHORT_PASS:-0}" = 1 ]; }
 
 # human_urgent <item json lines> -> the human's own work among them, which their standing rule keeps clear of the
@@ -155,7 +155,7 @@ sync_sprint_tags() {
 
 # human_floor_open -- HUMAN_PASS says the start is the human's urgent item or fresh ask (human_floor_start): an account
 # refused for its weekly pace alone takes it, as on a floor (acct_room). The reserve, the 5h window,
-# committed burn, load, fleet-assess, agent-hold and the github budget still hold it.
+# committed burn, load, fleet-assess and agent-hold still hold it.
 human_floor_open() { [ "${HUMAN_PASS:-0}" = 1 ]; }
 
 # human_floor_start <item json lines> <room> <why> -- start the human's urgent items and fresh asks among them past
@@ -183,7 +183,7 @@ acct_rows() { printf '%s\n' "${ACCT_ROWS:-${PICK_ACCT_ROWS:-$(claude-acct room -
 # round replays them, a failed read too (a route's refusal is its nonzero rc); with no round open, it runs now.
 # Its callers read in $(...), which can fill no variable of the round's, so the answer is kept in a file. Only a read no pick of the round changes goes through it:
 # nothing launches until the round's picks end (start_round_run). Why: a 13-start queue step spent about 45 s
-# reading the same github budget, started events, ladder rows and routes once a pick (ar-9334, ar-9444); the started
+# reading the same started events, ladder rows and routes once a pick (ar-9334, ar-9444); the started
 # events are the command's one record read now (record_read).
 shared_read() {
   local f
@@ -286,11 +286,11 @@ load_read() {
   pend=$(( pend + ${LAUNCHING_N:-0} ))   # mechanism: a kick serve's launches still running (kick_serve), a count
   dispatch_store "$1" --cores "$2" --record "$record" --max "$MAX_LOAD" --start-load "$DISPATCH_START_LOAD" \
     --settle-min "$WAKE_SETTLE_MIN" --loadavg "$DISPATCH_LOADAVG" --proc-stat "$DISPATCH_PROC_STAT" \
-    --cpus "$DISPATCH_CPUS_ALLOWED" --samples "$DISPATCH_CPU_SAMPLES" \
+    --cpus "$DISPATCH_CPUS_ALLOWED" --all-cpus "$(env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc --all)" --samples "$DISPATCH_CPU_SAMPLES" \
     --fresh "$(( $([ "${DRY:-0}" != 1 ] || echo "${STARTED:-0}") + pend ))" <<<"$log"
 }
 pending_load() { load_read pending-load "${1:-$(pace_cores)}"; }   # [<cores>] -> "<starts> <load>" not yet on the reading
-pace_load() { load_read pace-load "$1"; }   # <cores> -> "<load> <load1> <busy>", the load this machine's pace judges
+pace_load() { load_read pace-load "$1"; }   # <cores> -> "<load> <load1> <busy> <load15>", the load this machine's pace judges
 # held_on <cmd> <op> [args] -- run a store read a start is held on, and say a hold when it fails: new bash over an old
 # binary exits 64 with no output (the store path skips the build check), which every caller would read as open.
 held_on() { "$@" || echo "held: store $2 failed, so this gate cannot be read"; }
@@ -452,6 +452,5 @@ gate() {
     acct_room; room=$?
     mach=$(machine_here_why)
   fi
-  held_on dispatch_store gate-why --room "$room" --acct-why "${ACCT_WHY:-}" --harnesses "$HARNESSES" --machine "$mach" \
-    --github "$(shared_read github fleet-assess --github 2>/dev/null)" <<<"${ACCT_ROWS:-}"
+  held_on dispatch_store gate-why --room "$room" --acct-why "${ACCT_WHY:-}" --harnesses "$HARNESSES" --machine "$mach" <<<"${ACCT_ROWS:-}"
 }

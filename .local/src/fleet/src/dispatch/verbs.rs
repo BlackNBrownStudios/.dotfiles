@@ -260,6 +260,11 @@ pub(crate) fn held_line(stage: &str) -> Option<String> {
     stage_held(stage, res)
 }
 
+/// Whether the stage's hold is set, for a native step that stops while it is.
+pub(super) fn held(stage: &str) -> bool {
+    held_line(stage).is_some()
+}
+
 /// stage-hold.sh `stage_held`: the stage's hold line while it is held (a registry that names no hold for
 /// it, or an agent-hold that cannot answer, reads as held), None while it is free.
 fn stage_held(stage: &str, res: Option<&str>) -> Option<String> {

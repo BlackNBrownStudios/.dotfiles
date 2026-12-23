@@ -445,6 +445,8 @@ pub(super) fn hold_world(s: &Setting) -> Vec<String> {
             env("AGENT_QUEUE_PRESENCE").unwrap_or_else(|| "fleet-presence".into()),
         ),
         ("--schedules", path(s.bin.join("schedules-sync"))),
+        // Built from hub-core and linked in ~/.local/bin alone, so it is on the PATH, never in the checkout's bin.
+        ("--cases", "hub-cases".into()),
         ("--pr-cache", path(pr_cache())),
         ("--pr-ttl", pr_ttl()),
         ("--desk-start-min", DESK_START_MIN.into()),
@@ -929,7 +931,7 @@ mod tests {
     fn the_add_run_call_holds_every_flag_the_steps_read() {
         let s = Setting {
             dir: "/q".into(),
-            entry: "/src/fleet/target/release/agent-queue".into(),
+            entry: "/src/target/release/agent-queue".into(),
             bin: "/bin".into(),
             map: "/map.json".into(),
             stale_pr: false,

@@ -76,6 +76,7 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
        hub projects --json
        hub projects --page NAME | --status NAME
        hub board --json
+       hub transcript PATH [--before N | --after N] --limit N
        hub releases --json | check
        hub quarantine soon
        hub tabs
@@ -149,6 +150,11 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
   board   the task feed as {today, heads, hints, rows, done, errors}: each open row with its
           forecast day and queue state, one head line per project and the words beside each
           sheet row (what nvim draws as virtual text over a project sheet)
+  transcript PATH
+          one page of the Claude transcript at PATH on this machine as {events, start, end}
+          (hub_core::transcript): the last LIMIT events, those before byte offset N, or those
+          after it. agent-web runs it on the host an ended session ran on, where its transcript
+          is. Exits 3 when the file is gone, 1 when it cannot be read
   releases --json
           the Releases tab's read as JSON: every app with its channels and its release history
           (each tag's PRs, board rows and the deploys it reached, hub_core::release_graph);
@@ -172,7 +178,7 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
 type Verb = fn(Vec<String>) -> i32;
 
 /// The verbs that take their own arguments and exit with their own code.
-const VERBS: [(&str, Verb); 12] = [
+const VERBS: [(&str, Verb); 13] = [
     ("actions", actions),
     ("booked", booked),
     ("cards", cards),
@@ -185,6 +191,7 @@ const VERBS: [(&str, Verb); 12] = [
     ("providers", providers),
     ("releases", releases_cmd),
     ("quarantine", quarantine_cmd),
+    ("transcript", transcript_cmd),
 ];
 
 fn main() {
@@ -811,6 +818,40 @@ fn quarantine_cmd(args: Vec<String>) -> i32 {
     soon.exit()
 }
 
+/// `hub transcript`: one page of a transcript on this machine, from the pager agent-web's own
+/// reads use. Exit 3 is a file that is gone, apart from the usage error's 2, which is also what a
+/// hub without this verb answers.
+fn transcript_cmd(args: Vec<String>) -> i32 {
+    use hub_core::transcript::{page_after, page_before};
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (path, from, limit) = match words[..] {
+        [path, "--limit", n] => (path, None, n),
+        [path, side @ ("--before" | "--after"), at, "--limit", n] => (path, Some((side, at)), n),
+        _ => die(USAGE),
+    };
+    let limit = limit.parse().unwrap_or_else(|_| die(USAGE));
+    let from = from.map(|(side, at)| (side, at.parse().unwrap_or_else(|_| die(USAGE))));
+    let file = std::path::Path::new(path);
+    let page = match from {
+        Some(("--after", at)) => page_after(file, at, limit),
+        from => page_before(file, from.map(|(_, at)| at), limit),
+    };
+    match page {
+        Ok(p) => {
+            println!("{}", serde_json::to_string(&p).unwrap_or_default());
+            0
+        }
+        Err(e) => {
+            eprintln!("hub transcript: {path}: {e}");
+            if e.kind() == std::io::ErrorKind::NotFound {
+                3
+            } else {
+                1
+            }
+        }
+    }
+}
+
 /// `hub vitals`: the one-line summary, then a row per question, for tmux, waybar and the briefing;
 /// `--json` is the same read whole. Exit 1 when Prometheus did not answer.
 fn vitals(args: Vec<String>) -> i32 {
@@ -983,7 +1024,8 @@ fn print_once(req: Option<tabreq::Req>) -> i32 {
     let (tx, _rx) = mpsc::channel();
     let mut a = App::new(tab.unwrap_or(Tab::Home), tx);
     a.p.no_color = true;
-    let mut out = std::io::stdout().lock();
+    // Never `.lock()`: the reads run on threads this one joins, and one that prints would deadlock.
+    let mut out = std::io::stdout();
     if let Some(code) = printonce::print_front_tab(&mut a, o, &mut out) {
         return code;
     }
