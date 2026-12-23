@@ -39,6 +39,7 @@ impl<'a> Machine<'a> {
         self.kept = Some(p.clone());
         p
     }
+
     /// Whether project `p` is listed on this machine. A project that names no client is listed
     /// everywhere, so notes is asked the profile only about a client's.
     pub fn sees(&mut self, reg: &Registry, p: &str) -> bool {

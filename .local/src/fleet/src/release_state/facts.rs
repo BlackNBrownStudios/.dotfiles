@@ -10,11 +10,17 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-/// `notes <args>`'s stdout, None when it did not run or exited non-zero; stderr dropped.
-pub fn notes(args: &[&str]) -> Option<String> {
-    let mut c = Command::new("notes");
+/// A program's exit and its stdout less the last newlines, stdin and stderr shut.
+fn quiet(prog: &str, args: &[&str]) -> (i32, String) {
+    let mut c = Command::new(prog);
     c.args(args).stdin(Stdio::null()).stderr(Stdio::null());
     let (code, out) = crate::code_and_out(&mut c);
+    (code, out.trim_end_matches('\n').to_string())
+}
+
+/// `notes <args>`'s stdout, None when it did not run or exited non-zero.
+pub fn notes(args: &[&str]) -> Option<String> {
+    let (code, out) = quiet("notes", args);
     (code == 0).then_some(out)
 }
 
@@ -28,13 +34,7 @@ pub struct Projects {
 impl Projects {
     fn load() -> Projects {
         let reg = super::scope::registry();
-        let run = |prog: &str, args: &[&str]| {
-            let mut c = Command::new(prog);
-            c.args(args).stdin(Stdio::null()).stderr(Stdio::null());
-            let (code, out) = crate::code_and_out(&mut c);
-            (code, out.trim_end_matches('\n').to_string())
-        };
-        let mut machine = Machine::new(Some(crate::var("PROJECT_MACHINE_PROFILE")), &run);
+        let mut machine = Machine::new(Some(crate::var("PROJECT_MACHINE_PROFILE")), &quiet);
         let names: Vec<String> = reg.trackers().map(|(p, _)| p.to_string()).collect();
         let visible = names
             .into_iter()
