@@ -262,9 +262,9 @@ await_cut() {
   return 1
 }
 
-# sheet_row PROJECT CAUSE TEXT [FLAG...]: a row on the project's sheet; else notes' exit. 0 filed, 4 waits in the
+# cut_row PROJECT CAUSE TEXT [FLAG...]: a row on the project's sheet; else notes' exit. 0 filed, 4 waits in the
 # outbox for inbox-triage, 3 an open twin holds it: each means the row exists.
-sheet_row() {
+cut_row() {
   local rc
   notes --profile "$profile" ptask "$1" add "$3" "${@:4}" --origin release-cut --cause "$2" </dev/null >/dev/null 2>&1
   rc=$?
@@ -282,7 +282,7 @@ ship_row() {
   [ -n "$SHIP_CMD" ] || { fail "$name $ver: $ran, but its config has tags_by owner and no ship_command, so no ship row is filed ($why)"; return 1; }
   text="ship $name $ver: $SHIP_CMD"
   if [ "$DRY" = 1 ]; then log "would file for $name: $text ($ran; $why)"; actions+=("would file $name $ver ship row"); return 0; fi
-  sheet_row "$name" "release-cut:ship:$name@$ver" "$text" ||
+  cut_row "$name" "release-cut:ship:$name@$ver" "$text" ||
     { fail "$name $ver: $ran, but notes ptask add of its ship row failed (exit $?) ($why)"; return 1; }
   mkdir -p "${mark%/*}" && : > "$mark"
   filed=$((filed + 1)); actions+=("filed $name $ver ship row")
@@ -310,7 +310,7 @@ hold() {
   actions+=("$1 $2 waits on its release PR")
   say "$1 $2: $3, waiting on the release PR from $BRANCH ($4)"
   [ "$DRY" = 0 ] && [ "$(cat "$mark" 2>/dev/null)" != "$3" ] || return 0
-  sheet_row "$1" "release-cut:prepare:$1@$2" "prepare $1 $2: open and land its release PR from $BRANCH to $OWNER_BRANCH, up to the owner's ship command; $3" --owner agent ||
+  cut_row "$1" "release-cut:prepare:$1@$2" "prepare $1 $2: open and land its release PR from $BRANCH to $OWNER_BRANCH, up to the owner's ship command; $3" --owner agent ||
     { fail "$1 $2: $3, and notes ptask add of its prepare row failed (exit $?) ($4)"; return 1; }
   rm -f -- "$STATE/cuts/$1@$2"
   mkdir -p "${mark%/*}" && printf '%s' "$3" > "$mark"

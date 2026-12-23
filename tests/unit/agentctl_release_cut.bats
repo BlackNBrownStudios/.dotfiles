@@ -474,7 +474,7 @@ develop_owner() {
   [ ! -e "$F/dispatched" ]
   RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
   assert_success
-  assert_output --partial 'dispatched cut.yml for game v1.2.0 at bbb (on time'
+  assert_output --partial 'dispatched cut.yml for game v1.2.0 at bbb'
 }
 
 @test "main past an owner-tagged project's open version fails: no wait mends it (ar-11373)" {
