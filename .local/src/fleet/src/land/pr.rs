@@ -461,6 +461,14 @@ fn gh_rules(out: &str) -> (Policy, bool) {
     (p, !strict)
 }
 
+/// The check names GitHub's rules on BASE require (`rules/branches/BASE`), None when OUT is no such answer.
+pub(super) fn gh_required(out: &str) -> Option<Vec<String>> {
+    let (p, _) = gh_rules(out);
+    let names = json::parse(&p.required_names?)?;
+    let names = names.items().iter().filter_map(Value::as_str);
+    (p.queue != Some("unread")).then(|| names.map(String::from).collect())
+}
+
 /// GitHub's classic protection on BASE (`branches/BASE/protection`) over the rules' policy: its
 /// contexts join the names, and a 404 (no protection) is not strict.
 fn gh_protection(mut p: Policy, read: Result<&str, &str>) -> Policy {

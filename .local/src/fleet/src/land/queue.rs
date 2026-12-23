@@ -105,9 +105,9 @@ const ENTRY_QUERY: &str = "query($o: String!, $r: String!, $n: Int!) { repositor
 /// What GitHub may merge of the PR with no agent-land run: a queue entry, or an armed auto-merge,
 /// which queues it once its checks pass. Neither for a PR not OPEN.
 #[derive(Debug, Default, PartialEq)]
-struct Entry {
-    id: String,
-    queued: bool,
+pub(super) struct Entry {
+    pub(super) id: String,
+    pub(super) queued: bool,
     armed: bool,
 }
 
@@ -131,13 +131,13 @@ fn entry_verdict(out: &str) -> Option<Entry> {
 }
 
 /// The PR's entry now; a failed read is Err with gh's error or the answer.
-fn entry(pr: &Pr) -> Result<Entry, String> {
+pub(super) fn entry(pr: &Pr) -> Result<Entry, String> {
     let out = graphql(pr, ENTRY_QUERY)?;
     entry_verdict(&out).ok_or(out)
 }
 
 /// A GraphQL mutation on the PR's node ID.
-fn mutate(pr: &Pr, id: &str, mutation: &str) -> Result<String, String> {
+pub(super) fn mutate(pr: &Pr, id: &str, mutation: &str) -> Result<String, String> {
     let args = strs(&[
         "api",
         "graphql",

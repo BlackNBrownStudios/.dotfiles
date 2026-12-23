@@ -20,6 +20,7 @@ agent-hold set	kblab hold repo
 agent-hold set	kblab hold set
 agent-hold show	kblab hold show
 agent-land	kblab land merge
+agent-land unjam	kblab land unjam
 agent-notify	kblab notify send
 agent-notify flush	kblab pager flush
 agent-notify open	kblab notify open
