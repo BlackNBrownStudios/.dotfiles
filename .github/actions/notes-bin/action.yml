@@ -34,7 +34,7 @@ runs:
     - if: steps.bin.outputs.cache-hit != 'true'
       uses: ./.github/actions/cargo-cache
       with:
-        key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh', 'tests/cargo-ci.env') }}-${{ hashFiles('.local/src/Cargo.lock', '.local/src/*/Cargo.lock') }}
+        key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh', 'tests/cargo-ci.env') }}-${{ hashFiles('.local/src/Cargo.lock', '.local/src/*/Cargo.lock', 'tests/rust.sh') }}
         restore-keys: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh', 'tests/cargo-ci.env') }}-
         registry: ${{ inputs.registry }}
         registry-password: ${{ inputs.registry-password }}

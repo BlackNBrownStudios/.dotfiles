@@ -53,6 +53,7 @@ runs:
         CACHE_PATHS: ${{ inputs.paths }}
       run: |
         { echo 'list<<EOF'; "$GITHUB_ACTION_PATH/cargo-cache.sh" paths; echo EOF; } >>"$GITHUB_OUTPUT"
+        echo "root=$("$GITHUB_ACTION_PATH/cargo-cache.sh" root)" >>"$GITHUB_OUTPUT"
     - id: reg
       if: runner.environment == 'self-hosted' && inputs.registry != '' && inputs.registry-password != ''
       shell: bash
@@ -60,8 +61,8 @@ runs:
         MODE: ${{ inputs.mode }}
         CACHE_NAME: ${{ inputs.name }}
         CACHE_PATHS: ${{ inputs.paths }}
-        KEY: ${{ inputs.key }}
-        RESTORE_KEYS: ${{ inputs.restore-keys }}
+        KEY: ${{ steps.paths.outputs.root }}${{ inputs.key }}
+        RESTORE_KEYS: ${{ inputs.restore-keys && format('{0}{1}', steps.paths.outputs.root, inputs.restore-keys) || '' }}
         REGISTRY: ${{ inputs.registry }}
         PASSWORD: ${{ inputs.registry-password }}
       run: '"$GITHUB_ACTION_PATH/cargo-cache.sh" "$MODE"'
@@ -70,14 +71,14 @@ runs:
       uses: actions/cache/restore@v4
       with:
         path: ${{ steps.paths.outputs.list }}
-        key: ${{ inputs.key }}
-        restore-keys: ${{ inputs.restore-keys }}
+        key: ${{ steps.paths.outputs.root }}${{ inputs.key }}
+        restore-keys: ${{ inputs.restore-keys && format('{0}{1}', steps.paths.outputs.root, inputs.restore-keys) || '' }}
         lookup-only: ${{ inputs.mode == 'lookup' }}
     - if: steps.reg.outcome == 'skipped' && inputs.mode == 'save'
       uses: actions/cache/save@v4
       with:
         path: ${{ steps.paths.outputs.list }}
-        key: ${{ inputs.key }}
+        key: ${{ steps.paths.outputs.root }}${{ inputs.key }}
     # actions/cache/save only warns when it fails. For a key of this run alone (a handoff) a failed save
     # fails the step here, as on the registry, so a failed-jobs rerun runs the job that saves. A shared
     # key is left out: a second run saving it meanwhile only warns too, and its copy is not there yet.
@@ -85,6 +86,6 @@ runs:
       uses: actions/cache/restore@v4
       with:
         path: ${{ steps.paths.outputs.list }}
-        key: ${{ inputs.key }}
+        key: ${{ steps.paths.outputs.root }}${{ inputs.key }}
         lookup-only: true
         fail-on-cache-miss: true

@@ -199,7 +199,7 @@ jobpod_checkouts() {
   run jobpod_checkouts "$WF/tests.yml"
   assert_success
   refute_output --partial uncapped
-  ((${#lines[@]} >= 6)) || fail "found ${#lines[@]} job-pod checkouts, expected fast's pair and queue-bin-base, notes-bin, notes and lint"
+  ((${#lines[@]} >= 8)) || fail "found ${#lines[@]} job-pod checkouts, expected fast's pair and queue-bin-base, notes-bin, notes, lint, ui and fail-before"
 }
 
 @test "jobpod_checkouts flags an uncapped checkout on a job-pod job and skips other runners" {

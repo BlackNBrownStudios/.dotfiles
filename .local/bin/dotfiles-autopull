@@ -111,6 +111,8 @@ BUILD_TREE=$BUILD_DIR
 : "${AGENTCTL_CONF_DIR:=$HOME/.config/agentctl/agents}"   # the runner confs; the env names a test's
 # shellcheck source=../lib/unit-stop-reason.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/unit-stop-reason.sh"   # restart_stale's reason
+# shellcheck source=../lib/gone-units.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/gone-units.sh"   # start_back_units, for attach_manager
 # shellcheck source=../lib/build-scope.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/build-scope.sh"   # building's scope, jobs and nice; the deploy's nice
 LOCK_SECS="${DOTFILES_AUTOPULL_LOCK_SECS:-1500}" # a --now pass waits this long for the one before it
@@ -185,6 +187,8 @@ attach_missing() {
     announce "~: $what (dotfiles-deploy --apply --missing)"
   fi
   attach_manager "$out"
+  # After the reload: a unit a pull stopped, its file back since (it moved between the checkouts).
+  while IFS= read -r n; do announce "~: $n"; done < <(start_back_units)
 }
 
 # attach_manager <deploy report> -> one line when it reloaded systemd --user or failed to. Runs every
