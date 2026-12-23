@@ -375,9 +375,10 @@ fi
 exec "$SANDBOX/bin/agent-queue.real" "\$@"
 EOS
   chmod +x "$SANDBOX/bin/agent-queue"
+  export FLEET_TOOL_STUBS="$SANDBOX/bin"   # the landing calls the queue in-process, so the stub is named to it
 }
 
-# fake_sleep: agent-land's sleeps, its bash's and its Rust's (AGENT_LAND_SLEEP), are logged as `sleep N`, not slept
+# fake_sleep: agent-land's sleeps (AGENT_LAND_SLEEP) are logged as `sleep N`, not slept
 fake_sleep() {
   printf '#!/bin/sh\necho "sleep $1" >>"$NOTES_FIXTURE/calls.log"\n' >"$SANDBOX/bin/sleep"
   chmod +x "$SANDBOX/bin/sleep"
@@ -590,7 +591,10 @@ sub_fixture() {
   export C1 C2 PRE SUP
 }
 
-follow() { git merge -q --no-edit main && . "$REPO_ROOT/.local/lib/submodule-follow.sh" && submodule_follow "$PRE"; }
+# gate_alone <landing json> <name> [word...]: one gate of the shipped agent-land over this checkout (fleet src/land/run/one.rs).
+gate_alone() { "$LAND" store gate -- "${@:2}" <<<"$1"; }
+
+follow() { git merge -q --no-edit main && gate_alone '{}' submodules "$PRE"; }
 
 # lock_busy <verb> <n>: the sandbox agent-queue answers its next <n> <verb> calls with exit 75, what
 # the real one exits when its lock wait runs out, then runs for real.

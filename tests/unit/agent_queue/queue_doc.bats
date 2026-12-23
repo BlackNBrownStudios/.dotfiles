@@ -263,7 +263,7 @@ alert_named() {
 # conf_value <conf> <KEY>: the last KEY= value, its quotes dropped, as admit.rs conf_value reads it.
 conf_value() { sed -n "s/^$2=//p" "$1" | tail -n 1 | tr -d "\"'"; }
 
-# jobs_named <doc> <priv> <pub>: every runner agent-land files a job item for (`run="<runner> ...`) is named in
+# jobs_named <doc> <priv> <pub>: every runner agent-land files a job item for (`"<runner> {slug}"`) is named in
 # Job items, and every runner Job items names (`<runner>` (`agentctl-...`) is an overlay conf that admit.rs
 # job_check takes (a KIND neither call nor persistent, EFFECT=none, RESTART unset or no) whose COMMAND is a .local/bin script of either repo.
 # Why: agent-land filed `--run "deploy-step <slug>"` from #6288 while deploy-step.conf sat on an unlanded private
@@ -271,8 +271,8 @@ conf_value() { sed -n "s/^$2=//p" "$1" | tail -n 1 | tr -d "\"'"; }
 jobs_named() {
   local body coded named r conf cmd
   body=$(awk -v h='## Job items' '$0 == h {f=1; next} f && /^## / {exit} f' "$1")
-  coded=$(grep -ohE 'run="[a-z0-9-]+ \$' "$3"/.local/src/agent-land/lib/*.sh | sed -E 's/^run="([a-z0-9-]+) .*/\1/' | sort -u)
-  [ -n "$coded" ] || { echo "agent-land files no job item (run=\"<runner> \$slug\"): the pattern this check reads moved"; return 1; }
+  coded=$(grep -ohE '"[a-z0-9-]+ \{slug\}"' "$3/.local/src/fleet/src/land/run/after.rs" | sed -E 's/^"([a-z0-9-]+) .*/\1/' | sort -u)
+  [ -n "$coded" ] || { echo "agent-land files no job item (\"<runner> {slug}\"): the pattern this check reads moved"; return 1; }
   named=$(grep -oE '`[a-z0-9-]+` \(`agentctl-[a-z0-9-]+' <<<"$body" | sed -E 's/^`([^`]+)`.*/\1/' | sort -u)
   for r in $coded; do
     grep -qxF "$r" <<<"$named" || { echo "agent-land files job items for $r, which Job items does not name as \`$r\` (\`agentctl-$r ...\`)"; return 1; }

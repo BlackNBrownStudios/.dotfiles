@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # The row id on dispatch and agent-land chain events (ar-10586): fleet-dispatch's dispatch_event (.local/src/fleet-dispatch/lib/core.sh)
-# and agent-land's land_failed and merged (.local/src/agent-land/agent-land) name a queue item's board row (--id, chain_row_key in
+# and agent-land's land_failed and merged (.local/src/fleet/src/land/) name a queue item's board row (--id, chain_row_key in
 # .local/lib/chain-event.sh) as well as the item, so a coord-watch ledger that names only the row id matches them.
 # shard-seconds: 3 (an estimate, never measured)
 
@@ -27,20 +27,24 @@ EOF
   export AGENT_QUEUE_ITEM= CLAUDE_CODE_SESSION_ID=abcdef12-0000-0000-0000-000000000000
 }
 
-# emit <slug>: one dispatch `started` event (fleet-dispatch's dispatch_event) and one agent-land `land-failed` event for the
-# item, each through the real chain_event, with `notes ingest record` writing the event as the record keeps it.
+# emit <slug>: one dispatch `started` event (fleet-dispatch's dispatch_event) and one agent-land `land-failed` event (its pin
+# gate, in a directory with no base to compare) for the item, with `notes ingest record` writing each as the record keeps it.
 emit() {
+  cat >"$STUBS/notes" <<'EOF'
+#!/usr/bin/env bash
+[ "$1 $2" = 'ingest record' ] || exit 0
+shift 2
+printf '%s\0' "$@" | jq -Rsc 'split("\u0000")[:-1] as $a | ($a | index("--")) as $e
+  | reduce range(0; $e; 2) as $i ({}; .[$a[$i] | ltrimstr("--")] = $a[$i + 1]) | .text = $a[$e + 1]' >>"$LOG"
+EOF
+  chmod +x "$STUBS/notes"
   PATH="$STUBS:$PATH" LOG=$LOG bash -c '
-    notes_record() { shift 2
-      printf "%s\\0" "$@" | jq -Rsc '\''split("\u0000")[:-1] as $a | ($a | index("--")) as $e
-        | reduce range(0; $e; 2) as $i ({}; .[$a[$i] | ltrimstr("--")] = $a[$i + 1]) | .text = $a[$e + 1]'\'' >>"$LOG"; }
     SPLIT_BIN=$1/.local/bin; . "$1/.local/lib/chain-event.sh"; . "$1/.local/src/fleet-dispatch/lib/core.sh"
-    notes() { notes_record "$@"; }
-    dispatch_event started game "fix the x" --item "$2" --to lab:game-agent-1 --why origin=run
-    . "$1/.local/src/agent-land/agent-land"
-    notes() { notes_record "$@"; }
-    project=game pr=42 item=$2 it=$(agent-queue show "$2" --json)
-    land_failed checks "red: lint"' _ "$REPO_ROOT" "$1"
+    dispatch_event started game "fix the x" --item "$2" --to lab:game-agent-1 --why origin=run' _ "$REPO_ROOT" "$1"
+  mkdir -p "$BATS_TEST_TMPDIR/bare"
+  (cd "$BATS_TEST_TMPDIR/bare" && export PATH="$STUBS:$PATH" LOG && "$REPO_ROOT/.local/bin/agent-land" store gate -- pin) <<EOF || true
+{"pr":"42","project":"game","item":"$1","base":"main","dry":false,"it":$("$STUBS/agent-queue" show "$1" --json)}
+EOF
 }
 
 @test "dispatch and land-failed events carry the item's row id, and a ledger naming only that id matches both" {

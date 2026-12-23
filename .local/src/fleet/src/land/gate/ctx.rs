@@ -323,9 +323,14 @@ impl Ctx {
         )
     }
 
+    /// Whether a stop at STEP goes on the record.
+    fn recorded(&self, step: &str) -> bool {
+        !self.dry && !NOT_BEGUN.contains(&step)
+    }
+
     /// The landing that stopped at STEP, on the record the pipeline line's done node reads.
     pub fn land_failed(&self, step: &str, cause: &str) {
-        if self.dry || NOT_BEGUN.contains(&step) {
+        if !self.recorded(step) {
             return;
         }
         let number = format!("#{}", self.pr);
@@ -465,6 +470,15 @@ mod tests {
         assert_eq!(rc("exit 1"), 1);
         assert_eq!(rc("kill -9 $$"), 137);
         assert_eq!(run(&mut Command::new("/no/such/program")).0, 127);
+    }
+
+    #[test]
+    fn a_dry_run_and_a_refusal_before_the_landing_began_are_not_recorded() {
+        let mut c = Ctx::default();
+        assert_eq!(["repo", "match", "head", "review", "outage"].map(|s| c.recorded(s)), [false; 5]);
+        assert!(c.recorded("merge") && c.recorded("checks"));
+        c.dry = true;
+        assert!(!c.recorded("merge"));
     }
 
     #[test]

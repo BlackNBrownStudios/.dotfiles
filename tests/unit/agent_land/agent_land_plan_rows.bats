@@ -670,8 +670,7 @@ EOF
 @test "submodule: run from a subdirectory, the paths are read from the toplevel and the checkout still moves" {
   sub_fixture
   mkdir deep && git merge -q --no-edit main && cd deep
-  . "$REPO_ROOT/.local/lib/submodule-follow.sh"
-  run submodule_follow "$PRE"
+  run gate_alone '{}' submodules "$PRE"
   assert_success
   assert_output "submodule: moved sub from ${C1:0:8} to the new pin ${C2:0:8}"
   [ "$(git -C ../sub rev-parse HEAD)" = "$C2" ]
@@ -688,8 +687,7 @@ EOF
 
 @test "submodule: an old rev that is not a commit says nothing was compared" {
   sub_fixture
-  . "$REPO_ROOT/.local/lib/submodule-follow.sh"
-  run submodule_follow deadbeef
+  run gate_alone '{}' submodules deadbeef
   assert_success
   assert_output --partial 'submodule: no pins compared, deadbeef is not a commit'
 }
@@ -698,10 +696,8 @@ EOF
 # sub_fixture main pins sub at C2 and the PR branch at C1, the stale checkout a merge leaves behind.
 # pins_back runs the shipped gate, with origin/main at main, from the current directory.
 pins_back() {
-  source_untraced "$REPO_ROOT/.local/src/agent-land/agent-land"
-  remote=origin base=main pr=42 dry=1   # dry: a refusal here writes no land-failed event
   git update-ref refs/remotes/origin/main main
-  gate_op pin
+  gate_alone '{"base":"main","pr":"42"}' pin
 }
 
 # stale_pin: the PR merges main, then commits the stale checkout it left on C1, as `git add -A` would.

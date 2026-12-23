@@ -122,6 +122,28 @@ pub(super) fn scratch() -> Option<String> {
     Some(made)
 }
 
+/// Lock the linked worktree DIR is in for the landing of PR: the worktree and git's lock file for it, None when git
+/// refuses the lock.
+fn lock(dir: &str, pr: &str) -> Option<(String, String)> {
+    let at = |ask: &[&str]| git(&[&["-C", dir, "rev-parse"], ask].concat());
+    let top = at(&["--show-toplevel"]).ok()?;
+    let file = format!("{}/locked", at(&["--path-format=absolute", "--git-dir"]).unwrap_or_default());
+    if std::fs::read_to_string(&file).is_ok_and(|t| t.starts_with("agent-land pid ")) {
+        let _ = git(&["-C", &top, "worktree", "unlock", &top]);
+    }
+    let me = std::process::id();
+    let reason = format!("agent-land pid {me}: #{pr} is landing in it; wt reap and gc keep it, git worktree remove refuses it");
+    git_ok(&["-C", &top, "worktree", "lock", "--reason", &reason, &top]).then_some((top, file))
+}
+
+/// Take this process's lock off; one a later run took over names that run's pid and stays.
+fn unlock((top, file): &(String, String)) {
+    let mine = format!("agent-land pid {}:", std::process::id());
+    if std::fs::read_to_string(file).is_ok_and(|t| t.starts_with(&mine)) {
+        let _ = git(&["-C", top, "worktree", "unlock", top]);
+    }
+}
+
 impl Land {
     /// Enter the clone the project map names when this is no checkout of the PR's repo; WHY says there is no checkout
     /// at all. False when the map names none and the repo is on GitHub: `clone`'s case outside a checkout, the own-repo
@@ -245,19 +267,7 @@ impl Land {
     /// raw `git worktree remove` whatever runs inside: on 2026-12-15 a cleanup took two that a peer's landing waited in
     /// (ar-9822). An earlier run's lock is taken over; another tool's stays, and git refuses one on a main checkout.
     pub(super) fn hold(&mut self) {
-        let Ok(top) = git(&["rev-parse", "--show-toplevel"]) else { return };
-        let lock = format!("{}/locked", git(&["rev-parse", "--path-format=absolute", "--git-dir"]).unwrap_or_default());
-        if std::fs::read_to_string(&lock).is_ok_and(|t| t.starts_with("agent-land pid ")) {
-            let _ = git(&["worktree", "unlock", &top]);
-        }
-        let reason = format!(
-            "agent-land pid {}: #{} is landing in it; wt reap and gc keep it, git worktree remove refuses it",
-            std::process::id(),
-            self.c.pr
-        );
-        if git_ok(&["worktree", "lock", "--reason", &reason, &top]) {
-            self.locked = Some((top, lock));
-        }
+        self.locked = lock(".", &self.c.pr);
     }
 
     /// Remove the clone `clone` made, once the PR is landed and recorded.
@@ -267,14 +277,10 @@ impl Land {
         }
     }
 
-    /// Take away what this run made: its hold on the worktree, the tree it cut, its scratch. A lock a later run took
-    /// over names that run's pid and stays.
+    /// Take away what this run made: its hold on the worktree, the tree it cut, its scratch.
     pub(super) fn leave(&self) {
-        let mine = format!("agent-land pid {}:", std::process::id());
-        if let Some((top, lock)) = &self.locked {
-            if std::fs::read_to_string(lock).is_ok_and(|t| t.starts_with(&mine)) {
-                let _ = git(&["-C", top, "worktree", "unlock", top]);
-            }
+        if let Some(held) = &self.locked {
+            unlock(held);
         }
         let tree = &self.cut_tree;
         if !tree.is_empty()
@@ -334,5 +340,51 @@ impl Land {
             args.extend(["--repo".into(), self.c.repo.clone()]);
         }
         args
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_util::Scratch;
+
+    /// A repo and a worktree of it, as `wt` cuts one.
+    fn trees(s: &Scratch) -> (String, String) {
+        let [main, wt] = ["main", "wt"].map(|d| s.0.join(d).display().to_string());
+        let who = ["-c", "user.name=t", "-c", "user.email=t@t"];
+        git(&["init", "-q", &main]).unwrap();
+        git(&[&["-C", &main][..], &who, &["commit", "-q", "--allow-empty", "-m", "init"]].concat()).unwrap();
+        git(&["-C", &main, "worktree", "add", "-q", "--detach", &wt]).unwrap();
+        (main, wt)
+    }
+
+    #[test]
+    fn a_landing_locks_its_worktree_until_it_ends() {
+        let s = Scratch::new("land-lock");
+        let (main, wt) = trees(&s);
+        // A run a SIGKILL ended leaves its lock, which this one takes over.
+        git(&["-C", &main, "worktree", "lock", "--reason", "agent-land pid 1: #42 is landing in it", &wt]).unwrap();
+        let held = lock(&wt, "42").unwrap();
+        let reason = std::fs::read_to_string(&held.1).unwrap();
+        assert!(reason.starts_with(&format!("agent-land pid {}: #42 is landing", std::process::id())), "{reason}");
+        // The 2026-12-15 fault: a clean tree with a landing in it, removed by a hand `git worktree remove`.
+        assert!(!git_ok(&["-C", &main, "worktree", "remove", "--force", &wt]));
+        // A later run took it over: this one's end leaves it.
+        std::fs::write(&held.1, "agent-land pid 1: #42 is landing in it").unwrap();
+        unlock(&held);
+        assert!(Path::new(&held.1).exists());
+        unlock(&lock(&wt, "42").unwrap());
+        assert!(git_ok(&["-C", &main, "worktree", "remove", &wt]));
+    }
+
+    #[test]
+    fn a_main_checkout_and_another_tools_lock_are_left_alone() {
+        let s = Scratch::new("land-lock-other");
+        let (main, wt) = trees(&s);
+        assert_eq!(lock(&main, "42"), None);
+        git(&["-C", &main, "worktree", "lock", "--reason", "the train reuses it", &wt]).unwrap();
+        assert_eq!(lock(&wt, "42"), None);
+        let list = git(&["-C", &main, "worktree", "list", "--porcelain"]).unwrap();
+        assert!(list.contains("locked the train reuses it"), "{list}");
     }
 }

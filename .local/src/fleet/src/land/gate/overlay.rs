@@ -268,7 +268,8 @@ impl<'a> Trees<'a> {
         let limit = crate::var_or("AGENT_LAND_OVERLAY_BUILD_TIMEOUT", BUILD_TIMEOUT);
         let mut cmd = Command::new("bash");
         cmd.arg(format!("{}/../lib/build-scope.sh", self.c.land_bin));
-        cmd.args(["", &limit, "sh", "-c", "exec \"$@\" 2>&1", "sh", "cargo", "build", "--profile", "dev", "--locked", "--quiet"]);
+        let room = crate::var("AGENT_LAND_OVERLAY_ROOM_SECS"); // "" is build-scope.sh's own wait
+        cmd.args([&room, &limit, "sh", "-c", "exec \"$@\" 2>&1", "sh", "cargo", "build", "--profile", "dev", "--locked", "--quiet"]);
         cmd.args(["--manifest-path", manifest, "--bin", "agent-core"]);
         cmd.env("CARGO_TARGET_DIR", self.dir.join("target")).stdin(Stdio::null()).stderr(Stdio::inherit());
         let (rc, out) = match crate::output(&mut cmd) {

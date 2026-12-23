@@ -1,13 +1,14 @@
 //! `store gate NAME`: one gate on its own, over a landing given as JSON on stdin. A test runs a gate through it against
-//! a real checkout, so nothing a gate decides is stubbed. It never merges and writes no `land-failed` event.
+//! a real checkout, so nothing a gate decides is stubbed. It never merges, and it records a failed gate as a landing does
+//! only when the landing says `"dry": false`.
 
-use super::{args, place, Knobs};
+use super::{args, place, submodules, Knobs};
 use crate::call::Call;
 use crate::json::{self, Value};
 use crate::land::gate::{ctx::Ctx, ledger, overlay, pin, quarantine, tree, Gate};
 
 /// The gates it runs, with the words each takes after its name.
-const GATES: &[(&str, usize)] = &[("dups", 0), ("ledger", 2), ("merge-method", 0), ("overlay", 0), ("pin", 0), ("quarantine", 0)];
+const GATES: &[(&str, usize)] = &[("dups", 0), ("ledger", 2), ("merge-method", 0), ("overlay", 0), ("pin", 0), ("quarantine", 0), ("submodules", 1)];
 
 /// The landing fields of WANT over C.
 fn over(c: &mut Ctx, want: &Value) {
@@ -18,6 +19,7 @@ fn over(c: &mut Ctx, want: &Value) {
     };
     set("pr", &mut c.pr);
     set("pr_ref", &mut c.pr_ref);
+    set("project", &mut c.project);
     set("item", &mut c.item);
     set("base", &mut c.base);
     set("head", &mut c.head);
@@ -26,7 +28,7 @@ fn over(c: &mut Ctx, want: &Value) {
     set("stowed_private", &mut c.stowed[1]);
     c.partial = want.at("partial") == &Value::Bool(true);
     c.it = want.at("it").clone();
-    c.dry = true;
+    c.dry = want.at("dry") != &Value::Bool(false);
 }
 
 fn gate(c: &Ctx, words: &[String]) -> Gate {
@@ -36,11 +38,12 @@ fn gate(c: &Ctx, words: &[String]) -> Gate {
         "overlay" => overlay::gate(c),
         "pin" => pin::gate(c),
         "quarantine" => quarantine::gate(c),
+        "submodules" => {
+            submodules::follow(&words[1]).iter().for_each(|l| println!("{l}"));
+            Ok(())
+        }
         _ => {
-            match words[1].as_str() {
-                "listed" => ledger::listed(&words[2]),
-                _ => ledger::unlisted(&words[2]),
-            }
+            [ledger::unlisted, ledger::listed][usize::from(words[1] == "listed")](&words[2]);
             Ok(())
         }
     }
@@ -48,7 +51,8 @@ fn gate(c: &Ctx, words: &[String]) -> Gate {
 
 pub fn dispatch(call: &Call) -> Result<i32, String> {
     let known = call.words.split_first().is_some_and(|(name, rest)| GATES.contains(&(name.as_str(), rest.len())));
-    if !known || call.words.get(1).is_some_and(|w| w != "listed" && w != "unlisted") {
+    let ledger = call.words.first().is_some_and(|w| w == "ledger");
+    if !known || (ledger && !["listed", "unlisted"].contains(&call.words[1].as_str())) {
         return Err(format!("no gate {:?}", call.words.join(" ")));
     }
     let said = call.stdin_text()?;
@@ -68,12 +72,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_landing_on_stdin_fills_the_fields_it_names_and_is_always_dry() {
+    fn a_landing_on_stdin_fills_the_fields_it_names_and_is_dry_unless_told() {
         let mut c = Ctx { base: "main".into(), ..Ctx::default() };
-        over(&mut c, &json::parse(r#"{"pr":"42","partial":true,"dry":false,"it":{"row":"a:b-1"},"stowed":"/s"}"#).unwrap());
+        over(&mut c, &json::parse(r#"{"pr":"42","partial":true,"it":{"row":"a:b-1"},"stowed":"/s"}"#).unwrap());
         assert_eq!((c.pr.as_str(), c.base.as_str(), c.stowed[0].as_str()), ("42", "main", "/s"));
         assert!(c.partial && c.dry);
         assert_eq!(c.of("row"), "a:b-1");
+        over(&mut c, &json::parse(r#"{"dry":false}"#).unwrap());
+        assert!(!c.dry && !c.partial);
     }
 
     #[test]

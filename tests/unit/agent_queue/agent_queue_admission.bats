@@ -60,7 +60,7 @@ classify() {
   local root="$1" f="$2" n="$3" text="$4" e kf ks kc kp base
   base="$(basename "$f")"
   case "$text" in *--running*) echo running; return ;; esac
-  case "$f" in */.local/src/fleet-dispatch/* | */.local/src/agent-land/*) echo pull; return ;; esac
+  case "$f" in */.local/src/fleet-dispatch/*) echo pull; return ;; esac
   sed -n "$n,$((n + HELD_SPAN))p" "$f" | grep -qE -- "$HELD_RE" && { echo held; return; }
   for e in "${KNOWN[@]}"; do
     IFS='|' read -r kf ks kc kp _ <<<"$e"
