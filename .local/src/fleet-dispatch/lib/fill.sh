@@ -518,7 +518,7 @@ promote() {
   prof=$(jq -r .profile <<<"$c"); project=$(jq -r .project <<<"$c"); lane=$(jq -r .owner <<<"$c")
   key=$(jq -r .key <<<"$c"); area=$(jq -r '.area // empty' <<<"$c")
   ! promote_held "$project" "$key" "$(jq -r '.text // empty' <<<"$c")" || return 1; [ "$lane" = agent ] && flag=(--owner agent)
-  line=$(start_line "$prof" "$project" "$lane" "$key")
+  line=$(row_line "$prof" "$project" "$lane" "$key")
   [ -n "$line" ] || { say "skip $project: $key is not on the $lane board"; return 1; }
   # A hand start (cmd_start, PROMOTE_RESTART) of a row left started after its item closed cancelled or
   # failed, before reap's settle_row hands it back, files a fresh item for it (ar-5932).
@@ -681,7 +681,7 @@ cmd_promote() {
   [ -n "$project" ] && [ -n "$raw$id" ] || { say "promote: --project and one of --raw or --row are required"; return 2; }
   [ -z "$raw" ] || [ -z "$id" ] || { say "promote: give --raw or --row, not both"; return 2; }
   if [ -n "$id" ]; then
-    raw=$(start_line "$prof" "$project" "$lane" "$id") key=$id
+    raw=$(row_line "$prof" "$project" "$lane" "$id") key=$id
     [ -n "$raw" ] || { say "promote: $id is not on the $project $lane board"; return 1; }
   else
     board=$(rows "$prof" "$project" "$lane" all)   # every release, as row_line and the triage board read

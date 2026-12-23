@@ -447,6 +447,10 @@ pub fn list_epics(p: &Profile, name: &str, lane: Lane) -> Result<i32> {
 /// `path<TAB>line<TAB>key<TAB>text` - because the cockpit parses it. A version SELECTOR adds a
 /// fifth column (the row's version, `-` when the sheet has none) rather than changing the
 /// first four, so a reader that only wants `$1..$4` is unaffected either way.
+///
+/// `--all` is how a machine finds a row by its id or cause, so it reads the rows `add`'s twin
+/// check reads ([`sheet::identity_rows`]), a `## Waiting` one included. Read from Tasks alone, a
+/// gated red had no row to fleet-triage and a twin to `add`, and every pass failed (ar-11433).
 pub fn list(p: &Profile, name: &str, version: Option<&str>, all: bool, lane: Lane) -> Result<i32> {
     let dir = projects::project_dir(p, name)?;
     let Some(path) = task_sheet(&dir) else {
@@ -470,7 +474,12 @@ pub fn list(p: &Profile, name: &str, version: Option<&str>, all: bool, lane: Lan
     }
 
     let want = version.map(parse_to).transpose()?;
-    for (n, l) in sheet::open_rows(&content) {
+    let open = if all {
+        sheet::identity_rows(&content)
+    } else {
+        sheet::open_rows(&content)
+    };
+    for (n, l) in open {
         if crate::epics::is_epic(l) || other(l) {
             continue;
         }
