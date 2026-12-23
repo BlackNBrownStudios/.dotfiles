@@ -388,6 +388,19 @@ struct View {
     sections: Vec<(String, usize, usize, usize)>,
 }
 
+/// The view of an ask of `bytes` whose own text is `own`, cut to fit, with `sections` below it.
+fn part(own: &str, bytes: usize, sections: Vec<(String, usize, usize, usize)>) -> View {
+    let text = cut(own).to_string();
+    let left = own.len() - text.len();
+    View {
+        text,
+        bytes,
+        whole: left == 0 && sections.is_empty(),
+        left,
+        sections,
+    }
+}
+
 fn view(content: &str, page: &str, section: Option<&str>, words: Option<&str>) -> Result<View> {
     let body_at = content.len() - find::front_matter(content).1.len();
     let heads = headings(content, body_at);
@@ -406,25 +419,11 @@ fn view(content: &str, page: &str, section: Option<&str>, words: Option<&str>) -
         if found.is_empty() {
             bail!("no line of {page} has any of '{words}'");
         }
-        let text = cut(&found).to_string();
-        let left = found.len() - text.len();
-        return Ok(View {
-            text,
-            bytes: found.len(),
-            whole: left == 0,
-            left,
-            sections: Vec::new(),
-        });
+        return Ok(part(&found, found.len(), Vec::new()));
     }
     let bytes = text.len();
     if bytes <= PAGE_MAX {
-        return Ok(View {
-            text: text.to_string(),
-            bytes,
-            whole: true,
-            left: 0,
-            sections: Vec::new(),
-        });
+        return Ok(part(text, bytes, Vec::new()));
     }
     let inner: Vec<&Section> = all
         .iter()
@@ -432,24 +431,14 @@ fn view(content: &str, page: &str, section: Option<&str>, words: Option<&str>) -
         .collect();
     // The text before the first heading below is the ask's own; it is often the point of it.
     let own = inner.first().map_or(text, |s| &content[from..s.head.at]);
-    let text = cut(own).to_string();
-    Ok(View {
-        left: own.len() - text.len(),
-        text,
-        bytes,
-        whole: false,
-        sections: inner
-            .iter()
-            .map(|s| {
-                (
-                    s.head.text.clone(),
-                    s.head.level,
-                    s.head.line + 1,
-                    s.end - s.head.at,
-                )
-            })
-            .collect(),
-    })
+    let sections = inner
+        .iter()
+        .map(|s| {
+            let h = s.head;
+            (h.text.clone(), h.level, h.line + 1, s.end - h.at)
+        })
+        .collect();
+    Ok(part(own, bytes, sections))
 }
 
 /// `show`: a page, one section of it, or the lines of either that match.
