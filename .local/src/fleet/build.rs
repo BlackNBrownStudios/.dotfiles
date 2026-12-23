@@ -28,13 +28,14 @@ fn src_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-const TOOLS: [&str; 6] = [
+const TOOLS: [&str; 7] = [
     "agent-land",
     "agent-usage",
     "agentctl-session-outcomes",
     "fleet-bench",
     "fleet-dispatch",
     "fleet-sessions",
+    "release-state",
 ];
 
 /// FLEET_<NAME> for each of board-keys.sh's EREs below, as bash expands them, so that file stays

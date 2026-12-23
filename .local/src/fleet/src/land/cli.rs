@@ -18,8 +18,8 @@
 //! - The PR reads and writes of the forge adapter (fj-detect, fj-send, pr-view, pr-edit-body,
 //!   pr-files, pr-statuses, pr-post-status, pr-head-checks, branch-policy, mirror-of, mirror-sync):
 //!   `pr`, whose doc lists each.
-//! - The merge queue ops (pr-merge, pr-queue-wait, pr-dequeue, pr-queued-id, queue-stall-stamp):
-//!   `queue`, whose doc lists each.
+//! - The merge queue ops (pr-merge, pr-queue-wait, pr-dequeue, pr-disarm, pr-queued-id,
+//!   queue-stall-stamp): `queue`, whose doc lists each.
 //! - The gh calls and check reads (gh, gh-read, pr-checks-watch, pr-reopen, pr-open-pending):
 //!   `checks`, whose doc lists each.
 //! - agent-land `--outage`, its gate, worker run and record (outage-*): `outage`, whose doc lists each.

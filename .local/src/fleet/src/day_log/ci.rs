@@ -16,6 +16,12 @@ const HOST_JOBS: &str = "50"; // mechanism: the sample every host is judged on
 /// A group with no job in the week before the day ended is a retired host, not a quiet one.
 const HOST_IDLE_S: i64 = 7 * 86_400; // mechanism: a week, the window the record's week view reads
 
+/// How long the GitHub reads of one night may wait out a rate-limit back-off (`GH_APP_WAIT_UNTIL`,
+/// .local/bin/gh), one deadline for them all: one refused read makes a repo's CI partial. 45 min covers
+/// the 23-minute limit of 2026-12-22, whose doubled pauses end at 31, and leaves a reader the rest of
+/// its own CALL_TIMEOUT_S.
+const GH_WAIT_S: i64 = 2700; // measured: the longest limit seen, above
+
 pub(super) struct Repo {
     pub name: String,
     pub base: String,
@@ -27,9 +33,17 @@ struct Day<'a> {
     day: &'a str,
     start: i64,
     end: i64,
+    /// When the GitHub reads stop waiting out a rate limit, in epoch seconds.
+    wait_until: i64,
 }
 
 impl Day<'_> {
+    /// `argv` as a reader of GitHub runs: with the deadline its gh calls wait to.
+    fn github(&self, argv: Vec<String>) -> Vec<String> {
+        let wait = format!("GH_APP_WAIT_UNTIL={}", self.wait_until);
+        [strs(&["env", &wait]), argv].concat()
+    }
+
     fn args(&self) -> Vec<String> {
         let days = format!("{:.6}", (self.end - self.start) as f64 / 86_400.0);
         let until = crate::clock::utc_z(self.end);
@@ -63,7 +77,7 @@ fn failures(repo: &Repo, day: &Day) -> Result<Value, String> {
     let mut argv = words("DAYLOG_CI_FAILURES_CMD")?;
     argv.extend(strs(&["--repo", &repo.name, "--base", &repo.base]));
     argv.extend(day.args());
-    let got = run_json(&argv, &[0, 3])?; // 3: a partial read, which it names
+    let got = run_json(&day.github(argv), &[0, 3])?; // 3: a partial read, which it names
     let keys = [
         ("runs", "runs"),
         ("red", "red_runs"),
@@ -161,7 +175,7 @@ fn cost(clone: &str, base: &str, day: &Day) -> Result<Value, String> {
     let mut argv = vec!["python3".into(), path(&script)];
     argv.extend(day.args());
     argv.extend(strs(&["--cache", &path(&cache), "--repo-dir", clone]));
-    let got = run_json(&argv, &[0])?;
+    let got = run_json(&day.github(argv), &[0])?;
     let _ = std::fs::remove_dir_all(&cache);
     Ok(got)
 }
@@ -225,7 +239,13 @@ pub(super) fn row(
 /// so a failed nightly says so.
 pub(super) fn read_day(day: &str) -> Result<(Value, bool), String> {
     let (start, end) = (local(day, 0, "00:00")?, local(day, 1, "00:00")?);
-    let at = Day { day, start, end };
+    let wait_until = crate::clock::now() + GH_WAIT_S;
+    let at = Day {
+        day,
+        start,
+        end,
+        wait_until,
+    };
     let gathered_at = crate::clock::local_is(crate::clock::now());
     let mut bad: Vec<String> = Vec::new();
     let mut named = |what: &str, got: Result<Value, String>| -> Option<Value> {

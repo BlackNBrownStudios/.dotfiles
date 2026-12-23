@@ -362,6 +362,15 @@ pub fn tsv_escape(s: &str) -> String {
         .replace('\r', "\\r")
 }
 
+/// `s` as a JSON string, null when empty (jq's `if . == "" then null end`).
+pub fn str_or_null(s: &str) -> Value {
+    if s.is_empty() {
+        Value::Null
+    } else {
+        Value::Str(s.into())
+    }
+}
+
 /// A count as a JSON number.
 pub fn count(n: usize) -> Value {
     Value::Num(n as f64)

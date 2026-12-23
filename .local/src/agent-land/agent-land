@@ -38,6 +38,7 @@
 # A Forgejo PR (a checkout with the mirror marker, forge_canonical, or an origin host in SO_FORGEJO_HOSTS) runs the same steps through that API (the pr-view, pr-edit-body, pr-merge pinned by head_commit_id, pr-files, pr-statuses, pr-post-status and branch-policy `agent-land store` ops, fleet src/land/pr.rs, with fj_wait_checks for the checks), so this is its one writer.
 # --outage: break-glass for a GitHub Actions outage, from a session the human opened only. It merges with --admin once outage_gate holds (an open incident, a bypassable ruleset, no check and no run on a head on the remote AGENT_LAND_OUTAGE_QUIET s, unit and integ picks only); outage_run runs lint, the secret scan and the picks on a fleet worker over ssh instead of the checks step; outage_note adds "Outage-land: <incident>, <worker>, <n> tests" to the body; outage_record queues tests.yml on <base> for when Actions is back (fleet src/land/outage.rs).
 #
+# On a base with a merge queue, a run that ends with the PR unmerged disarms its auto-merge (`agent-land store pr-disarm`, the exit trap after own_item), so GitHub never merges a later push no run has gated; a PR in the queue stays in it.
 # An already MERGED PR skips checks, fetch and merge, so a re-run finishes a failed record step.
 # Exit 0 landed; 1 a step failed; 2 usage; 3 a merge of origin/<base> conflicts (on a queue base also while the PR waits in the queue: mergeable CONFLICTING or a merge_conflict removal), or a base still changing lines near the head's own after CATCHUP_OVERLAP_WAITS runs (overlap_exit): resolve or merge, and re-run; 5 waits on a second agent's review (validate_gate), the author's item parked in review (validate_wait): end with /wind-down, not auto; 6 a dispatched session waited past HANDOFF_AFTER and handed the item off to review (wait_handoff), or a dotfiles landing could not read the private forge while its hold (AGENT_LAND_PAIR_HOLD, forgejo) is in force and requeued the item behind it with the PR in open_pr: (pair_held_requeue), or the hold gate refused in the item's own session and requeued it the same way behind that hold (hold_park): end with /wind-down, not auto; 75 (EX_TEMPFAIL) main stayed red past RED_MAIN_WAIT on a test this PR does not fix (red_main_gate): nothing merged, re-run once the fix lands.
 
@@ -770,6 +771,11 @@ it_pr=$(jq -r '.pr // ""' <<<"$it")
 own_repo
 [ -z "$sup" ] || supersedes_mine
 own_item
+# From here #pr is this item's, so a run that ends with it unmerged disarms its auto-merge (why: `disarm` in the
+# fleet crate's land/queue.rs, ar-11115). The store signal is a no-op there, so a store that cannot answer does not
+# cut the cleanup short. A base whose rules could not be read may have a queue, so it is not skipped.
+# shellcheck disable=SC2016 # expanded when the trap runs
+exit_trap_add '[ -n "$pr_landed" ] || { trap : "$LAND_STORE_SIG"; ! queue_on && [ "$queue" != unread ] || queue_op pr-disarm || true; }'
 # A verdict posts once the PR is proven the item's and HEAD its head, before the landing-only gates (one-PR-per-repo, settle_prior, split_gate), which refuse a full landing while another PR of the item is open. A pass goes on to them; a fail stops in review_verdict.
 if [ -n "$verdict" ]; then
   [ "$state" != MERGED ] || die "#$pr is merged already, so --verdict has nothing to gate"
@@ -832,10 +838,11 @@ else
   fi
 
   head=$(git rev-parse HEAD)
+  # Before the gates below: it may wait long for the host's build slot, and a hold set meanwhile stops the merge.
+  overlay_gate
   hold_gate
   pin_gate
   quarantine_gate
-  overlay_gate
   validate_gate
   [ "$outage" -eq 0 ] || outage_note
   red_main_gate

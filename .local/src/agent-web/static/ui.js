@@ -53,8 +53,11 @@ async function reach(path, opts) {
 }
 // One open of a tab or inner tab, to the tab-open counter (src/tab_hits.rs, README "Tab opens").
 // Not a query(): it is read by no tab and must not be cached or deduped as one. A lost hit costs
-// one count, so it is sent once, unawaited, and its answer ignored.
+// one count, so it is sent once, unawaited, and its answer ignored. A driven browser (agent-web-shot,
+// the deploy check, Playwright) says so in navigator.webdriver and is not counted: the file counts
+// what a person opens. Only the page can tell; such a browser's requests look like anyone's.
 function countOpen(tab, inner) {
+  if (globalThis.navigator?.webdriver) return;
   reach(`/api/tab-hit?tab=${encodeURIComponent(tab)}&inner=${encodeURIComponent(inner)}`, { cache: "no-store" }).catch(() => {});
 }
 

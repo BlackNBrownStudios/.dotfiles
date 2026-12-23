@@ -586,7 +586,7 @@ mod tests {
         ("fleet-lease", &["../../bin/fleet-lease"]),
         ("watch-companion-loop", &[]),
         ("agent-notify", &[]),
-        ("release-state", &["../../bin/release-state"]),
+        ("release-state", &["../release-state/release-state"]),
         ("settings", &["../../bin/settings"]),
         ("machine-mode", &["../../bin/machine-mode"]),
         ("lessons", &["../../bin/lessons"]),
