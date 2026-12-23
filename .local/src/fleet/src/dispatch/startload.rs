@@ -10,8 +10,9 @@
 
 use super::closers::{self, close_row, tell, Did};
 use super::op::{item, text_out, Ops};
+use super::routing::{agent, last_thread, tagged};
 use super::sys::{self, TOOL};
-use super::{brief, key_text, ladder, locks, shell_text};
+use super::{key_text, ladder, locks, shell_text};
 use crate::call::{need, say, Call};
 use crate::json::{self, Value};
 use crate::runtypes::RunTypes;
@@ -19,8 +20,8 @@ use std::path::Path;
 
 const BUSY: i32 = 3; // mechanism: the close waits, and no session starts on the merged PR
 const MERGED: i32 = 4; // mechanism: cmd_start's exits, which start_item_done reads
-const LIVE: i32 = 6;
-const HELD: i32 = 7;
+const LIVE: i32 = 6; // mechanism: a run of the item is still live
+const HELD: i32 = 7; // mechanism: the item is held, so it stays queued
 
 pub(crate) const OPS: &Ops = &[
     (
@@ -164,18 +165,6 @@ fn self_why(
     })
 }
 
-fn tagged(it: &Value, tag: &str) -> bool {
-    key_text(it, "tags").split(' ').any(|t| t == tag)
-}
-
-/// The harness an item ran on, claude when it names none.
-fn agent_of(it: &Value) -> String {
-    match key_text(it, "agent") {
-        a if a.is_empty() => "claude".into(),
-        a => a,
-    }
-}
-
 /// A `--resume` of a queue item re-attaches one already started: the exit and why it may not.
 fn resume_check(slug: &str, it: &Value, resume: &str, runs: &Runs) -> Result<(), (i32, String)> {
     let state = key_text(it, "state");
@@ -185,7 +174,7 @@ fn resume_check(slug: &str, it: &Value, resume: &str, runs: &Runs) -> Result<(),
             format!("{slug} is {state}; --resume re-attaches an item already started"),
         ));
     }
-    let agent = agent_of(it);
+    let agent = agent(it);
     if agent == "claude" {
         // resume_item refused `resume` itself running; another conversation of the item running is a
         // second session on it.
@@ -195,11 +184,12 @@ fn resume_check(slug: &str, it: &Value, resume: &str, runs: &Runs) -> Result<(),
         };
     }
     let map = ladder::harness_map(runs.harnesses);
-    if !brief::harness_flag(&map, &agent, "resume") {
+    if !ladder::harness_flag(&map, &agent, "resume") {
         return Err((2, format!("{slug} ran on {agent}, which cannot resume; --resume is for claude or a harness that resumes")));
     }
-    // A harness that resumes takes up its last thread, the one id resume_thread names.
-    if brief::last_thread(it, &agent, &map, runs.threads).as_deref() != Some(resume) {
+    // A harness that resumes takes up its last thread, the one id last_thread names.
+    let thread = last_thread(&map, it, &agent, runs.threads);
+    if thread.is_none_or(|(id, _)| id != resume) {
         return Err((1, format!("{resume} is not the last {agent} thread of {slug} with a rollout, and no PR on the item; nothing to resume")));
     }
     let live = match RunTypes::load(runs.run_types) {
@@ -246,7 +236,7 @@ impl Runs<'_> {
         if let Some(sid) = live_sid(it, &agent_core::live::ids(&rows)) {
             return Some(format!("is still live in Claude conversation {sid}"));
         }
-        let agent = agent_of(it);
+        let agent = agent(it);
         if agent == "claude" {
             return None;
         }

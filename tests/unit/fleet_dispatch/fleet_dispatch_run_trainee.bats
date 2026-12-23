@@ -14,10 +14,6 @@ load 'fleet_dispatch_run_trainee'
   stub fleet-shepherd 'echo "infra: k3s nodes red"'
   gateway_up
   agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #pts/1" >/dev/null
-  HARNESSES=$DISPATCH_HARNESSES   # the sourced copy read the map's path before harness_ready set it
-  run harness_spends_gateway gotrain; assert_success
-  run harness_spends_gateway codex; assert_failure
-  run harness_spends_gateway lazer-reserve; assert_success
   harness_set '.harnesses.gotrain.launcher = "codex"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   # The floor and route let t-one through to the start; what refuses it there is the launcher's own allowlist guard.

@@ -40,6 +40,52 @@ pub fn git(repo: &str, args: &[&str]) -> (bool, String) {
     }
 }
 
+/// `branch_ref <dir> <branch>`: `<remote>/<branch>`, the remote the branch tracks, else origin.
+pub fn branch_ref(repo: &str, branch: &str) -> String {
+    let (_, r) = git(
+        repo,
+        &["config", "--get", &format!("branch.{branch}.remote")],
+    );
+    let r = r.trim_end_matches('\n');
+    let r = if r.is_empty() || r == "." {
+        "origin"
+    } else {
+        r
+    };
+    format!("{r}/{branch}")
+}
+
+/// The branch of the checkout's default ref (merge_proof_branch), empty when it has none.
+pub fn default_branch(repo: &str) -> String {
+    agent_core::merge_proof::merge_proof_branch(
+        repo,
+        &agent_core::merge_proof::env_remote(),
+        &agent_core::merge_proof::env_branch(),
+    )
+    .unwrap_or_default()
+}
+
+/// How long a probe of an outside service or remote may take: RELEASE_PROBE_TIMEOUT, else this.
+const PROBE_TIMEOUT: &str = "20"; // mechanism: a guard on each external call
+
+/// `timeout <RELEASE_PROBE_TIMEOUT> <prog>`, its stdin closed and its stderr dropped.
+pub fn probe(prog: &str) -> Command {
+    let mut c = Command::new("timeout");
+    c.args([&crate::var_or("RELEASE_PROBE_TIMEOUT", PROBE_TIMEOUT), prog])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null());
+    c
+}
+
+/// Whether `git -C repo fetch -q <args>` answered inside the probe's time.
+pub fn fetch(repo: &str, args: &[&str]) -> bool {
+    let mut c = probe("git");
+    c.args(["-C", repo, "fetch", "-q"])
+        .args(args)
+        .stdout(Stdio::null());
+    crate::status(&mut c).is_ok_and(|s| s.success())
+}
+
 /// The non-empty lines of `text`.
 fn lines(text: &str) -> Vec<String> {
     text.split('\n')

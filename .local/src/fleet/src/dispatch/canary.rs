@@ -1,5 +1,5 @@
 //! `fleet-dispatch canary-close <slug> [--no-start <output>]`: a canary's item closed from its
-//! fleet-bench score, its pane's last step (fleet-triage's canary-queue.sh, launch.sh) once the run
+//! fleet-bench score, its pane's last step (fleet-triage's canary-queue.sh, gateway.rs) once the run
 //! is scored. A verdict of pass or fail closes it ok or failed, so a model's failure is a finished
 //! measurement, not a fault of the harness or instrument (the model did not fail it). A run that
 //! ended outside the model (its profile's outside_ends: a provider fault, a refusal, a limit, a cut,
@@ -12,16 +12,10 @@
 use super::sys::{self, TOOL};
 use crate::ask::sys::{run, Opt};
 use crate::call::say;
-use crate::json::Value;
 use crate::queue::moveverbs::Ends;
 use crate::runtypes::RunTypes;
 
 const WHY_MAX: usize = 200; // mechanism: the bash's `cut -c1-200`, one line of a note
-
-/// Whether the item is a fleet-bench canary: it replays a merged PR and is scored fresh.
-pub(super) fn is(it: &Value) -> bool {
-    it.at("from").as_str() == Some("canary")
-}
 
 /// A failed start's output as one line: every run of newlines and blanks one blank, the ends
 /// trimmed, at most WHY_MAX bytes cut at a character's edge.

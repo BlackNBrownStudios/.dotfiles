@@ -1,6 +1,6 @@
 //! The verbs of a trainee run after it ends, and of the batch review that reads its diff.
 //!
-//! `fleet-dispatch trainee-review <slug>`: the tail of a trainee's run (gateway_launch), outside its
+//! `fleet-dispatch trainee-review <slug>`: the tail of a trainee's run (gateway.rs), outside its
 //! sandbox, in its worktree. The diff it left becomes TRAINEE_DIR/<slug>.patch beside its base
 //! (<slug>.base), the worktree goes back to that base so wt reaps it, and the row waits in review,
 //! where reap leaves an item with a note, for the next batch review (trainee_batch_start). No diff,

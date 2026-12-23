@@ -1,22 +1,23 @@
-//! Whether a trainee or a direct run takes a row: the gate the floor, `trainee-pool` and launch.sh's
-//! route ask (row_why and, for a trainee, its points, kind, project and the files its words
-//! name). Whether a harness is open is not asked here: the ladder gate is bash's (ladder_open_why),
-//! shared with routing and the canary return.
+//! Whether a trainee or a direct run takes a row: the gate the floor, `trainee-pool` and the route
+//! (routing.rs) ask (row_why and, for a trainee, its points, kind, project and the files its words
+//! name). Whether a harness is open is the ladder gate's, source_gate.rs, which the canary return
+//! reads too.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table). Each reads the settings
 //! trainee.sh exports (trainee_store) and answers 0 for a row a run takes, else 1 with the reason:
-//! trainee-why [--harness H]            why no trainee takes the item on stdin, with H no candidate on that harness
-//! ladder-row-why --who W               why no ladder run of W takes the item on stdin, at tier 1 (direct_why)
+//! trainee-why [--harness H]            why no trainee takes the item on stdin, with H none on that harness, or no ladder slot open on it
 //!
 //! `fleet-dispatch trainee-files <repo>`: of the files on stdin, those a sandbox run may change. A
 //! verb, not a store op: another tool asks it (lint-scout).
 
-use super::ladder::{harness_map, project_ok};
-use super::op::{item, Ops};
+use super::ladder::{harness_map, project_why};
+use super::op::{answer, item, Ops};
+use super::routing::is_canary;
+use super::source_gate::Sources;
 use super::sys::{self, TOOL};
 use super::walkload::{row_kinds, Kinds};
 use crate::ask::sys::{run, Opt};
-use crate::call::{emit, need, say};
+use crate::call::{emit, say};
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::kinds::{kind_ok, read_kinds};
@@ -123,6 +124,11 @@ pub(crate) fn file_ok(repo: &str, file: &str, manifests: &[String]) -> bool {
         .filter(|b| *b != 0)
         .collect();
     Ere::new(r"^#!.*[/ ](ba|z)?sh([[:space:]]|$)").is_match(&String::from_utf8_lossy(&first))
+}
+
+/// `cksum` of the text and a newline: a number an item's slug draws the same way every time.
+pub(super) fn cksum(text: &str) -> u64 {
+    crate::sandbox::cksum(format!("{text}\n").as_bytes()).into()
 }
 
 /// The item's title and task, `sep` between them.
@@ -240,7 +246,7 @@ pub(crate) struct Gate {
     kinds_text: Option<String>,
     /// DISPATCH_TRAINEE_REPOS, the checkouts a trainee may work in (`listed`).
     repos: String,
-    cleanup_projects: String,
+    pub(super) cleanup_projects: String,
     cleanup_not: String,
     projects: Value,
     tried: HashSet<String>,
@@ -290,7 +296,7 @@ impl Gate {
 
     /// The checkout of the repo that owns a project (project_repo_path): the project map's tracker
     /// repo, else the project's own name, then the first path listed for it.
-    fn repo_path(&self, project: &str) -> String {
+    pub(super) fn repo_path(&self, project: &str) -> String {
         let tracked = self.projects.at("trackers").at(project).at("repo");
         let name = if tracked.truthy() {
             super::shell_text(tracked)
@@ -306,13 +312,9 @@ impl Gate {
             .unwrap_or_default()
     }
 
-    /// Whether harness `h` may run a row of `project` (harness_project_why): its entry has no
-    /// `projects` key, or lists the project.
+    /// Whether harness `h` may run a row of `project` (`ladder::project_why`).
     pub(crate) fn harness_takes(&self, h: &str, project: &str) -> bool {
-        let e = self.harnesses.at(h);
-        matches!(e, Value::Obj(_))
-            && (e.get("projects").is_none()
-                || project_ok(e, project, &self.harnesses_file).unwrap_or(false))
+        project_why(self.harnesses.at(h), project, &self.harnesses_file).is_none()
     }
 
     /// Parse the types of many row texts at once, so a pass over the board asks notes once.
@@ -367,17 +369,8 @@ impl Gate {
             return false;
         }
         // Salted, so the sample is apart from route's model pick, which takes the bare slug's cksum.
-        let salted = format!("tier3:{}\n", super::shell_text(it.at("slug")));
-        let o = Opt {
-            stdin: Some(&salted),
-            ..Opt::quiet()
-        };
-        let r = run(&["cksum"], &o);
-        r.out
-            .split_whitespace()
-            .next()
-            .and_then(|n| n.parse::<u64>().ok())
-            .is_some_and(|n| n % share == 0)
+        let salted = format!("tier3:{}", super::shell_text(it.at("slug")));
+        cksum(&salted).is_multiple_of(share)
     }
 
     /// Why no ladder run (`who`: a trainee or a direct run) takes the item: it is a canary, verify,
@@ -392,7 +385,7 @@ impl Gate {
     ) -> Option<String> {
         let tags = format!(" {} ", first_text(it, &["tags"]));
         let reviewed = [" trainee-review ", " verify ", " validate "];
-        if super::canary::is(it) || reviewed.iter().any(|t| tags.contains(t)) {
+        if is_canary(it) || reviewed.iter().any(|t| tags.contains(t)) {
             return Some("it is a canary, verify, validate or review item".into());
         }
         let prev = first_text(it, &["trainee", "direct"]);
@@ -611,33 +604,13 @@ impl Gate {
     }
 }
 
-/// A predicate's reason on stdout and exit 1, or nothing and exit 0.
-fn answer(why: Option<String>) -> i32 {
-    match why {
-        Some(why) => {
-            emit(why);
-            1
-        }
-        None => 0,
-    }
-}
-
-pub(crate) const OPS: &Ops = &[
-    ("trainee-why", &["--harness"], 0, |c| {
-        let it = item(c)?;
-        Ok(answer(Gate::load()?.why(&it, c.flag("--harness"))))
-    }),
-    ("ladder-row-why", &["--who"], 0, |c| {
-        let it = item(c)?;
-        let who = need(c, "--who")?;
-        Ok(answer(Gate::load()?.row_why(
-            &it,
-            who,
-            &["1".to_string()],
-            0,
-        )))
-    }),
-];
+pub(crate) const OPS: &Ops = &[("trainee-why", &["--harness"], 0, |c| {
+    let (it, gate) = (item(c)?, Gate::load()?);
+    Ok(answer(match c.flag("--harness") {
+        Some(h) => Sources::load().trainee_why(&gate, &it, h),
+        None => gate.why(&it, None),
+    }))
+})];
 
 pub fn files_verb(args: &[String]) -> i32 {
     let Some(repo) = args.first().filter(|r| !r.is_empty()) else {
@@ -658,6 +631,26 @@ pub fn files_verb(args: &[String]) -> i32 {
         }
     }
     0
+}
+
+#[cfg(test)]
+impl Gate {
+    /// A gate over kinds.json's text alone: no trainee lane, no repos, an empty run log.
+    pub(super) fn of_kinds(kinds: &str) -> Gate {
+        Gate {
+            conf: Value::Null,
+            harnesses: Value::Null,
+            harnesses_file: String::new(),
+            kinds: Kinds::parse(kinds).unwrap(),
+            kinds_text: Some(kinds.into()),
+            repos: String::new(),
+            cleanup_projects: String::new(),
+            cleanup_not: String::new(),
+            projects: Value::Null,
+            tried: HashSet::new(),
+            cache: Mutex::default(),
+        }
+    }
 }
 
 #[cfg(test)]

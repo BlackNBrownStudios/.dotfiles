@@ -2,11 +2,14 @@
 # fleet-dispatch lib/core.sh: The shared vocabulary every other concern uses: the conf load, say and logline, repo and item lookups, the harness and canary predicates, runnable and next_items, the lease guard and the main verb dispatch (item-tier).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# dispatch_conf_load -- set each DISPATCH_* the environment does not from its live dispatch.* setting, else the
-# conf line (dispatch_conf_pairs), then exit 78 (EX_CONFIG) when any of DISPATCH_CONF_KEYS is still unset or an
-# override row is malformed
+# dispatch_conf_load -- load compiled constants, then retained tuning from its environment, live setting or
+# conf line (dispatch_conf_pairs). Exit 78 when any DISPATCH_CONF_KEYS key is unset or an override is malformed.
 dispatch_conf_load() {
   local k v pairs missing=()
+  pairs=$(dispatch_store constants) || exit "$EX_CONFIG"
+  while IFS=$'\t' read -r k v; do
+    [ -z "$k" ] || printf -v "$k" '%s' "$v"
+  done <<<"$pairs"
   pairs=$(dispatch_conf_pairs "$DISPATCH_CONF") || exit "$EX_CONFIG"
   while IFS='=' read -r k v; do
     [ -z "$k" ] || [ -n "${!k+x}" ] || printf -v "$k" '%s' "$v"
@@ -38,17 +41,12 @@ item_end() {
     --agy-runs "$AGY_RUNS" --agy-jq "$AGY_RESULT_JQ" --me "${FLEET_HOST:-}" <<<"$1"
 }
 
-# item_rollout <item json> -> "<thread id> <rollout file>" of the newest thread its last run, on a Codex
-# launcher, claimed in `sessions:` whose rollout is on disk; nothing for another launcher or no rollout (ladder.rs).
-item_rollout() { dispatch_store item-rollout --harnesses "$HARNESSES" --dir "$CODEX_SESSIONS" <<<"$1" 2>/dev/null; }
 SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
 # shellcheck source=../../../lib/dispatch-conf.sh
 . "$SPLIT_BIN/../lib/dispatch-conf.sh"   # dispatch_conf_pairs, dispatch_switches, dispatch_off_project (dispatch_conf_load, off_project)
-# The Claude accounts file, read by agent-core's account.rs through the one tool dispatch may call:
-# accounts -> "name US dir" per account (dir empty for the main one); name_of <dir> -> the account= a start
-# records (the dir itself, `default` for none).
+# The Claude accounts file, read by agent-core's account.rs through the one tool dispatch may call: "name US dir"
+# per account (dir empty for the main one).
 accounts() { agent-queue store accounts; }
-name_of() { agent-queue store account-name "$1"; }
 
 # logline <text> -- an operational line to the journal (`journalctl --user -t fleet-dispatch`). A decision with a
 # reader is a chain event (dispatch_event, skip_event), never a logline.
@@ -86,23 +84,6 @@ off_project() {
   if dispatch_off_project "$DISPATCH_OFF_PROJECTS" "$1"; then
     echo "no worker covers $1: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human"
   fi
-}
-
-# in_repo_dir <cwd> <repo> -- rc 0 when cwd is that checkout or the root of one of its git worktrees, so
-# a start (cwd is the repo, wt new cuts the worktree) and a resume (cwd is the worktree the run left) pass
-# the same check. A subdirectory, another repo and an unreadable path are rc 1. The git probe only runs
-# when the paths differ, so a repo that is no git checkout still matches itself; an empty path (an unmapped
-# project) never matches, and the probes drop an inherited GIT_DIR so -C is what they answer for.
-in_repo_dir() {
-  local c r cc rc ct
-  [ -n "$1" ] && [ -n "$2" ] || return 1
-  c=$(realpath -m -- "$1") r=$(realpath -m -- "$2")
-  [ "$c" != "$r" ] || return 0
-  [ -d "$c" ] && [ -d "$r" ] || return 1
-  ct=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git -C "$c" rev-parse --show-toplevel 2>/dev/null) && [ "$(realpath -m -- "$ct")" = "$c" ] || return 1
-  cc=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git -C "$c" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&
-    rc=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git -C "$r" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
-  [ "$(realpath -m -- "$cc")" = "$(realpath -m -- "$rc")" ]
 }
 
 # pr_fj <item json> <pr ref> -> host/owner/repo when <pr ref> is a Forgejo PR, read as reap reads it (so_ref_forgejo
@@ -177,19 +158,6 @@ item_skips_put() {
   ) 9>"$ITEM_SKIPS.lock"
 }
 
-load_kinds() {
-  local k x doc
-  [ "$KINDS_LOADED" = 1 ] && return 0
-  KINDS_LOADED=1
-  [ -r "$DISPATCH_KINDS" ] || { say "no kind registry at $DISPATCH_KINDS: every kind ranks alike and dispatches"; return 0; }
-  # The file, the one home of each kind's fields (store kinds); its switch is the store's own read, as its cleanup is.
-  # "-" stands for empty: read collapses empty tab fields.
-  doc=$(dispatch_store kinds --file "$DISPATCH_KINDS") || exit "$EX_CONFIG"
-  while IFS=$'\t' read -r k _ _ _ x _; do
-    KIND_EXIT[$k]=${x#-}
-  done <<<"$doc"
-}
-
 # load_tier3_policy: DISPATCH_T3_SKIP, DISPATCH_T3_SKIP_WORDS, DISPATCH_T3_AUTHPR, DISPATCH_T3_OBSERVER and
 # DISPATCH_CLEANUP_NOT from classes.json `tier3` (skip, skip_words, authpr, observer, cleanup_not); a value already in
 # the environment wins. An empty regex matches every row, so a registry that lacks skip, observer or cleanup_not stops
@@ -217,19 +185,6 @@ load_tier3_policy() {
   [ -n "$DISPATCH_T3_SKIP" ] && [ -n "$DISPATCH_T3_OBSERVER" ] && [ -n "$DISPATCH_CLEANUP_NOT" ] ||
     { echo "fleet-dispatch: tier3 skip, observer and cleanup_not are not all set in $DISPATCH_CLASSES" >&2; exit "$EX_CONFIG"; }
 }
-
-row_kind_set() {
-  KIND=''
-  [ -n "$1" ] || return 0
-  if [ -n "${ROW_KIND[$1]+x}" ]; then KIND=${ROW_KIND[$1]}
-  elif KIND=$(printf '%s\n' "${1//$'\n'/ }" | notes row parse 2>/dev/null | cut -f1); then ROW_KIND[$1]=$KIND
-  else KIND=''
-  fi
-  [ "$KIND" != - ] || KIND=''
-  return 0
-}
-
-row_kind() { row_kind_set "$1"; [ -z "$KIND" ] || printf '%s\n' "$KIND"; }
 
 # workers -> one line per worker in registry order: rank, name, max tier capped at the ceiling, only_tag,
 # lane, untagged, "-" for empty (walk.rs);
@@ -539,15 +494,6 @@ item_size() {
   local SIZE
   row_size_set "$(jq -r '.task // ""' <<<"$1")"
   case "$SIZE" in S | M | L) echo "${SIZE,,}" ;; esac
-}
-
-# item_kind <item json> -> the item's row type: its `type:` (promote copies it from the board row),
-# else its title or task parsed as a row (row_kind); nothing for a bare one. The kind the session
-# prompt's entry skill and the model-lane class (kind/size) share.
-item_kind() {
-  local k
-  k=$(jq -r '.type // empty' <<<"$1"); [ -n "$k" ] || k=$(row_kind "$(jq -r '.title // .task // ""' <<<"$1")")
-  [ -z "$k" ] || printf '%s\n' "$k"
 }
 
 # item_pinned <item json> -- rc 0 when the human pinned the item to a harness: an `agent:` other than

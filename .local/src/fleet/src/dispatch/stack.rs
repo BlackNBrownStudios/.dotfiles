@@ -7,8 +7,9 @@
 //! start-host-checks --host H --harness X --cwd D --hjson J --harnesses F --codex-sessions DIR [--lacks 1] SLUG < item   exit 2, said, when the worker cannot take the start (start.sh start_fresh)
 
 use super::op::{item, json_of, text_out, Ops};
+use super::routing::last_thread;
 use super::sys::{self, TOOL};
-use super::{brief, key_text, ladder};
+use super::{key_text, ladder};
 use crate::call::{need, say};
 use crate::json::Value;
 use agent_core::forge::remote::{git, url_repo};
@@ -59,7 +60,7 @@ pub(crate) const OPS: &Ops = &[
             let (cwd, kit) = (need(c, "--cwd")?, json_of(c, "--hjson")?);
             let map = ladder::harness_map(need(c, "--harnesses")?);
             let threads = Path::new(need(c, "--codex-sessions")?);
-            let resumes = brief::last_thread(&item(c)?, harness, &map, threads).is_some();
+            let resumes = last_thread(&map, &item(c)?, harness, threads).is_some();
             let lacks = c.flag("--lacks").is_some();
             Ok(
                 match host_why(host, harness, cwd, &kit, resumes, lacks, slug) {

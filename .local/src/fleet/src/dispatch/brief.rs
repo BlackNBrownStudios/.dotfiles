@@ -9,14 +9,15 @@
 //! partial-left                 the PRs a partial has still to land, space-joined (adopt.sh, settle.sh)
 
 use super::closers::BoardRow;
-use super::ladder::{harness_map, item_rollout, launcher_of};
+use super::ladder::{harness_flag, harness_map};
 use super::locks::partial_rest;
 use super::op::{item, item_is, text_out, verdict, Ops};
+use super::routing::{is_canary, last_thread};
 use super::start::{comments, handoff_line, lost_line, salvage_line};
 use super::startrows::{awaiting_line, doc_ask_brief, DocAsk};
 use super::trainee_gate::Gate;
 use super::validate::{fj_pr_read, plan_land_args};
-use super::{canary, covered, key_text, reads, shell_text, sys, trainee};
+use super::{covered, key_text, reads, shell_text, sys, trainee};
 use crate::board_keys::{key_watch, WATCH_KEY_ERE};
 use crate::call::{need, say};
 use crate::clock;
@@ -484,32 +485,6 @@ struct Shape {
     human: &'static str,
 }
 
-/// harnesses.json's flag `key` of a harness: true, and nothing else, is on.
-pub(super) fn harness_flag(map: &Value, harness: &str, key: &str) -> bool {
-    *map.at("harnesses").at(harness).at(key) == Value::Bool(true)
-}
-
-/// The item's last thread a start on `harness` takes up, None for a fresh run: one harness runs both,
-/// no PR is open for it, and the thread's rollout is under `threads`. A canary replays a merged PR and
-/// is scored fresh.
-pub(super) fn last_thread(
-    it: &Value,
-    harness: &str,
-    map: &Value,
-    threads: &Path,
-) -> Option<String> {
-    let agent = key_text(it, "agent");
-    let agent = if agent.is_empty() { "claude" } else { &agent };
-    let resumes = harness_flag(map, harness, "resume")
-        && agent == harness
-        && key_text(it, "pr").is_empty()
-        && !canary::is(it);
-    if !resumes {
-        return None;
-    }
-    item_rollout(it, launcher_of(map, harness), threads).map(|(id, _)| id)
-}
-
 /// One start of an item: the item, the harness it runs on, and the settings the brief names.
 struct Start<'a> {
     it: &'a Value,
@@ -550,12 +525,12 @@ impl Start<'_> {
     }
 
     fn resumes(&self) -> bool {
-        last_thread(self.it, self.harness, self.map, self.threads).is_some()
+        last_thread(self.map, self.it, self.harness, self.threads).is_some()
     }
 
     fn brief(&self) -> Result<Vec<String>, String> {
         let it = self.it;
-        if canary::is(it) || self.tagged("trainee-review") || self.tagged("validate") {
+        if is_canary(it) || self.tagged("trainee-review") || self.tagged("validate") {
             let mut out = vec![self.task()];
             if self.tagged("trainee-batch") && self.headless() {
                 out.extend(batch_headless(&self.slug));
@@ -990,7 +965,6 @@ fn task_line(key: &str) -> String {
 mod tests {
     use super::*;
     use crate::json::parse;
-    use crate::test_util::{write, Scratch};
 
     fn v(s: &str) -> Value {
         parse(s).unwrap()
@@ -1092,21 +1066,6 @@ mod tests {
         // pr: and merged: out of step prove none of the pr: list
         let it = v(r#"{"partial":"yes","pr":"o/a#1 o/b#2","merged":"x"}"#);
         assert!(partial_landed(&it).is_empty());
-    }
-
-    #[test]
-    fn a_thread_is_taken_up_only_by_its_own_harness_with_its_rollout_here_and_no_pr() {
-        let d = Scratch::new("last-thread");
-        write(&d.0.join("2026/rollout-1-th-1.jsonl"), "");
-        let map = v(MAP);
-        let of = |it: &str, h: &str| last_thread(&v(it), h, &map, &d.0);
-        let ran = r#"{"agent":"codex","sessions":"th-0 th-1"}"#;
-        assert_eq!(of(ran, "codex"), Some("th-1".into()));
-        assert_eq!(of(ran, "claude"), None);
-        assert_eq!(of(r#"{"agent":"codex","sessions":"th-0"}"#, "codex"), None);
-        let with_pr = r#"{"agent":"codex","sessions":"th-1","pr":"o/a#1"}"#;
-        assert_eq!(of(with_pr, "codex"), None);
-        assert_eq!(of(r#"{"sessions":"th-1"}"#, "codex"), None);
     }
 
     #[test]

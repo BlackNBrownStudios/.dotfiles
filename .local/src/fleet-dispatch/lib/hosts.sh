@@ -202,10 +202,10 @@ probe_hosts() {
   # fleet_place is about taking a holder's items, so the holder's own row is probed whatever it says.
   # '|', not a tab: IFS collapses a run of tabs, so an empty listed would shift bad into it.
   done < <(if [ -n "${1:-}" ]; then fleet_peer_rows; else table_rows; fi | jq -r '(.harnesses // [] | map(tostring)) as $h | [.name, (.place == true or .holder == true), ($h | map(select(test("^[a-z0-9][a-z0-9-]*$"))) | join(" ")), ($h | map(select(test("^[a-z0-9][a-z0-9-]*$") | not) | gsub("[|\n]"; "?")) | join(", ")), (.repos // [] | map(tostring | select(test("^/[^ |]+$"))) | join(" "))] | map(tostring) | join("|")')
-  # The trainee lane every item's route reads (host_agent), in this shell while the ssh runs: the per-item loops after
+  # The trainee lane and gateway state every item's route reads (host_agent), in this shell while the ssh runs: the per-item loops after
   # a probe (pick_item, room_fits, unplaced) call host_agent in a subshell, so unread here each ran `model-lane trainee`,
   # 2 s an item, and held passes at the 30m RuntimeMaxSec from 2026-12-09 (ar-8959). A one-worker probe (hand_host_why) routes nothing.
-  [ -n "${1:-}" ] || trainee_load
+  [ -n "${1:-}" ] || { trainee_load; load_gateway_down; }
   for i in "${!p_name[@]}"; do
     name=${p_name[i]} mode=${p_mode[i]} listed=${p_listed[i]} bad=${p_bad[i]}
     if [ -n "${p_pid[i]:-}" ] && wait "${p_pid[i]}" && out=$(cat "$d/$i"); then
@@ -520,7 +520,21 @@ place_host() {
   echo "$best"
 }
 
-# route_place <item json> <verdict json, or empty> -- the one step that puts a start on a machine: route (launch.sh) picks
+# route <item json> <verdict json, or empty> -- the harnesses that may take the item now, in cost order (`store route`,
+# fleet src/dispatch/routing.rs, which says each rule): ROUTE_CANDS, "<harness> <model>" a line, when it returns 0, and
+# ROUTE_WHY, why each other one may not. It checks no machine: which one runs the harness is route_place's (ar-11070).
+# Rc 2 is a refusal whose one candidate was claude.
+route() {
+  local out rc=0
+  load_gateway_down
+  out=$(trainee_store route --verdict "${2:-null}" <<<"$1") || rc=$?
+  case $rc in 0 | 1 | 2) ;; *) ROUTE_WHY="route failed (exit $rc)"; return 1 ;; esac
+  ROUTE_WHY=${out%%$'\n'*}
+  [ "$rc" != 0 ] || ROUTE_CANDS=${out#*$'\n'}$'\n'
+  return "$rc"
+}
+
+# route_place <item json> <verdict json, or empty> -- the one step that puts a start on a machine: route picks
 # the harnesses by cost alone (ROUTE_CANDS, its order), and this takes the first a machine runs. Where the pick placed it
 # (PLACE_HOST, '' for here) keeps it when that row runs the harness (host_runs; here, own_runs); else the roomiest row that
 # runs it (place_host, the workstation last), unless the item stays here by design (host_agent names none: a cloud-ok

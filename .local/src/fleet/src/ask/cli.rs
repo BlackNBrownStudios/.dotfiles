@@ -342,7 +342,7 @@ fn harness_prefixes_verb(_args: &[String]) -> i32 {
 
 /// `launch-ready <harnesses.json> <harness> <mode>`: the text the harness's pane shows once <mode> is
 /// on (empty when it has none to wait for), rc 0; rc 2 with the reason on stdout when the map cannot
-/// say. fleet-dispatch's `set_ready` reads it; the shepherd calls `agent_core::launch_ready` itself.
+/// say. The harness contract test reads the map by it; a start calls `agent_core::launch_ready` itself.
 fn launch_ready_verb(args: &[String]) -> i32 {
     let [map, harness, mode] = args else {
         eprintln!("usage: agent-ask launch-ready <harnesses.json> <harness> <permission mode>");
