@@ -109,8 +109,7 @@ fill_promote_held() {
 # judge call costs its own rows alone, and so does a failed read of the picks or of promote's rules (its rc past 1): the
 # other picks are promoted, then it returns 1.
 fill_day() {
-  local picked c tags pl rc=0 took unread=''
-  local filled_projects=''
+  local picked c tags pl rc=0 took unread='' filled_projects=''
   FILLED=0 FLOOR_SHORT='' FILL_DRAINED=''
   # The promote hold stops a fill; then a real fill wants its board up to origin.
   FILL_HELD=$(fill_promote_held) || [ "$DRY" = 1 ] || stores_fresh board 'fill held: this store could not be brought up to origin, so its board may be behind' || FILL_HELD="this store could not be brought up to origin, so no row is promoted from a board that may be behind"
