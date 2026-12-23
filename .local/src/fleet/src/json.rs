@@ -139,6 +139,11 @@ impl Value {
         }
     }
 
+    /// The string at `.key`, empty for anything else.
+    pub fn str_at(&self, key: &str) -> &str {
+        self.at(key).as_str().unwrap_or("")
+    }
+
     /// `a // b` for a key: its value unless that is `null` or `false`.
     pub fn or<'a>(&'a self, key: &str, alt: &'a Value) -> &'a Value {
         Some(self.at(key)).filter(|v| v.truthy()).unwrap_or(alt)

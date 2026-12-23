@@ -12,6 +12,9 @@
 #                             bash, sourced here in place of everything below (a shebang first line: exec'd,
 #                             for a test that wants another language). The script logs what it needs to.
 #
+#   gh.queue                  present => answers the merge queue read (api graphql isInMergeQueue) ahead of gh.script:
+#                             true or false, or fail for a read that fails (HTTP 502)
+#
 # A repo with no fixture returns `[]`, which is the real gh's answer for "no open PRs" --
 # so "this repo has none" and "this repo is not set up" stay distinguishable in a test.
 #
@@ -48,6 +51,12 @@ _pr_json() {
 }
 
 _dir="${GH_FIXTURE:?GH_FIXTURE unset - stub used outside the sandbox}"
+if [ -f "$_dir/gh.queue" ] && [[ "$*" == *isInMergeQueue* ]]; then
+  read -r _q < "$_dir/gh.queue"
+  [ "$_q" != fail ] || { echo 'HTTP 502' >&2; exit 1; }
+  printf '{"data":{"repository":{"pullRequest":{"id":"PR_q","state":"OPEN","isInMergeQueue":%s}}}}\n' "$_q"
+  exit 0
+fi
 # $FIX is not set yet: a body is the test's own code, and a test may have a FIX of its own.
 if [ -f "$_dir/gh.script" ]; then
   if [ "$(head -c2 "$_dir/gh.script")" = '#!' ]; then exec "$_dir/gh.script" "$@"; fi

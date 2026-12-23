@@ -4,7 +4,7 @@
 use std::path::Path;
 
 /// The first `<key>=` line's value of a ledger, as `sed -n '/^key=/{s///p;q;}'` reads it.
-fn ledger_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+pub(super) fn ledger_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     text.lines()
         .find_map(|l| l.strip_prefix(key)?.strip_prefix('='))
 }

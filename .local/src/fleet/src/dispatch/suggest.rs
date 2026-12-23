@@ -113,14 +113,14 @@ pub(super) fn word<'a>(v: &'a Value, key: &str) -> &'a str {
 }
 
 /// The row-key regexes of lib/board-keys.sh.
-struct Keys {
+pub(super) struct Keys {
     key: Ere,
     tags: Ere,
     watch: Ere,
 }
 
 impl Keys {
-    fn new() -> Keys {
+    pub(super) fn new() -> Keys {
         Keys {
             key: Ere::new(BOARD_KEY_ERE),
             tags: Ere::new(BOARD_TAGS_ERE),
@@ -133,6 +133,11 @@ impl Keys {
         let text = board::strip_box(text);
         let tags = self.tags.captures(text).and_then(|g| g.first().copied()?);
         tags.and_then(|(_, end)| text.get(end..)).unwrap_or(text)
+    }
+
+    /// ROW_JQ's bench_keyed: a row fleet-triage triage filed by key.
+    pub(super) fn keyed(&self, text: &str) -> bool {
+        self.key.is_match(self.title(text))
     }
 
     /// ROW_JQ's triage_red: a keyed row of a watch or an alert.

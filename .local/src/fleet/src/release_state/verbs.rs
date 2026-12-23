@@ -242,13 +242,8 @@ fn changelog(args: &[String]) -> i32 {
         all.iter().for_each(|t| println!("{t}"));
         return 0;
     }
-    // The newest release: the first tag that is not a prerelease, else the newest of all.
     if tag.is_empty() {
-        tag = all
-            .iter()
-            .find(|t| !tags::prerelease(t))
-            .unwrap_or(&all[0])
-            .clone();
+        tag = tags::newest(&all).cloned().unwrap_or_default();
     }
     // Only a tag of this project's line: the argument reaches git, so it is never taken as typed.
     if !all.contains(&tag) {

@@ -16,6 +16,10 @@ use serde::Serialize;
 use crate::display::Shown;
 use serde_json::Value;
 
+/// `hub transcript`'s exit for a file that is gone: the contract with whoever runs it on another
+/// host.
+pub const GONE_EXIT: i32 = 3; // mechanism: an exit code two programs agree on, not a setting
+
 const CHUNK: u64 = 256 * 1024;
 /// A forward read larger than this means the client fell far behind; it gets the
 /// newest page instead and starts over.
