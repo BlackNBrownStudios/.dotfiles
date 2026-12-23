@@ -38,8 +38,7 @@ fn src_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-const TOOLS: [&str; 6] = [
-    "agent-land",
+const TOOLS: [&str; 5] = [
     "agent-usage",
     "fleet-bench",
     "fleet-dispatch",
@@ -88,7 +87,7 @@ const TEST_PICK: [(&str, &str); 4] = [
     ("_TEST_PICK_HOT", "TEST_PICK_HOT"),
     ("_TEST_PICK_HOP_MAX", "TEST_PICK_HOP_MAX"),
 ];
-/// pr-ci.sh's settings for the reading of a PR's checks (sessions/pr_ci.rs): fleet-sessions has no bash to export them.
+/// pr-ci.sh's settings for the reading of a PR's checks (pr_ci.rs): fleet-sessions and agent-land have no bash to export them.
 const PR_CI: [(&str, &str); 3] = [
     ("PR_CI_NO_VERDICT", "PR_CI_NO_VERDICT"),
     ("REVIEW_CONTEXT", "REVIEW_CONTEXT"),

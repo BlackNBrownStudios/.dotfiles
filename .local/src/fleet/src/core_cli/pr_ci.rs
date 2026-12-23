@@ -1,6 +1,6 @@
 //! `agent-core pr-ci <verb>`: a reading of the PR JSON on stdin (gh's fields, `statusCheckRollup`
-//! among them), for the bash that asks whether a PR is red. The rule is [`crate::sessions::pr_ci`];
-//! `pr_ci` in `.local/lib/pr-ci.sh` is the one bash call of it, and exports its settings.
+//! among them), for the bash that asks whether a PR is red. The rule is [`crate::pr_ci`];
+//! `pr_ci` in `.local/lib/pr-ci.sh` is the one bash call of it.
 //!
 //! - `ci`: NONE, PENDING, FAIL or PASS
 //! - `red`: the red checks' job ids; `red-runs`: their run ids; `-` for none
@@ -14,7 +14,7 @@
 
 use super::usage;
 use crate::json;
-use crate::sessions::pr_ci::{list_with_ci, state_line, Checks, Settings};
+use crate::pr_ci::{list_with_ci, state_line, Checks, Settings};
 
 const VERBS: [&str; 8] = [
     "ci", "red", "red-runs", "red-list", "live", "infra", "line", "list",

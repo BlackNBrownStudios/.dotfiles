@@ -15,6 +15,7 @@ use super::{key_text, ladder, launch, ready, sys};
 use crate::acct::park::text::account_env;
 use crate::ask::sys::{run, Opt};
 use crate::call::{need, Call};
+use crate::clock;
 use crate::json::Value;
 use crate::queue::planscan::{expand_home, realpath_m};
 use crate::sandbox;
@@ -257,10 +258,17 @@ impl Start<'_> {
     /// seconds scores before the start records them.
     ///
     /// A trainee's run is followed by its review hand-off, which reads the diff the run left whatever
-    /// way it ended; a direct run's by its landing, given the run's exit status, so a run that did not
-    /// end clean lands nothing.
+    /// way it ended; a direct run's by its landing, given the run's exit status (`rc`, which replay
+    /// keeps), so a run that did not end clean lands nothing.
+    ///
+    /// The run is in an agent scope, as a claude run is (claude-acct run): an OOM kill is logged under
+    /// the item, which reap reads (hostlive.rs), and ends the run, not the pane's tail.
     fn wrap(&self, sid: &str, jail: &Jail, cmd: &str) -> (String, String) {
-        let (slug, h, timeout) = (q(&self.slug), q(self.h), self.timeout());
+        let (slug, h) = (q(&self.slug), q(self.h));
+        let timeout = format!(
+            "AGENT_QUEUE_ITEM={slug} claude-acct scope {}",
+            self.timeout()
+        );
         if is_canary(self.it) {
             let canary = q(&key_text(self.it, "canary"));
             let wrap = q(&format!("{} {}", jail.env, jail.srt));
@@ -273,7 +281,7 @@ impl Start<'_> {
         let tail = if self.direct.is_empty() {
             format!("fleet-dispatch trainee-review {slug}")
         } else {
-            format!("fleet-dispatch direct-land {slug} --rc $?")
+            format!("fleet-dispatch direct-land {slug} --rc $rc")
         };
         (format!("{{ {timeout} {cmd}"), tail)
     }
@@ -291,11 +299,16 @@ impl Start<'_> {
     /// INT and QUIT) and zsh's niceness (bg_nice). The shell ignores Ctrl-C only once the job is forked
     /// (bash's job could not undo an ignore it was started with), so a Ctrl-C ends the job and the shell
     /// outlives it to run its EXIT trap.
+    ///
+    /// The tail is outside the run's agent scope, so it outlives an OOM kill: after a run that did not end
+    /// clean, it runs only when run-oomed (hostlive.rs) finds none since this line was composed. A run that
+    /// ended clean survived any kill in its scope (a claude its tests started), so its tail always runs. A
+    /// killed run stays running for reap, which requeues it with oom: (ar-11292).
     fn replay(&self, cmd: &str, tail: &str, env: &str, viewer: &str, jail: &Jail) -> String {
         let (slug, srt) = (q(&self.slug), &jail.srt);
         let rm = q(&format!("rm -f {}", q(&jail.settings)));
         let replay = format!("tmux set-option -t \"$TMUX_PANE\" @headless {slug} 2>/dev/null; {env} AGENT_RUN_RESULT=\"$(fleet-dispatch run-result {slug} 2>/dev/null)\" {srt} {viewer}");
-        format!("trap {rm} EXIT; trap 'trap \"\" HUP TERM; pkill -HUP -s $$; exit 129' HUP TERM; [ -z \"${{ZSH_VERSION:-}}\" ] || setopt no_bg_nice; exec 3<&0; {{ trap - INT QUIT; {cmd}; {tail}; {replay}; }}; }} <&3 3<&- & trap '' INT QUIT; wait $!")
+        format!("trap {rm} EXIT; trap 'trap \"\" HUP TERM; pkill -HUP -s $$; exit 129' HUP TERM; [ -z \"${{ZSH_VERSION:-}}\" ] || setopt no_bg_nice; exec 3<&0; {{ trap - INT QUIT; {cmd}; rc=$?; {{ [ $rc != 0 ] && fleet-dispatch run-oomed {slug} @{}; }} || {{ {tail}; }}; {replay}; }}; }} <&3 3<&- & trap '' INT QUIT; wait $!", clock::now())
     }
 
     fn lazer(&self) -> Result<Launch, i32> {
@@ -670,14 +683,14 @@ mod tests {
         let row = parse(r#"{"slug":"x"}"#).unwrap();
         let mut s = start(&r, &row, "go", "glm");
         let trainee = (
-            "{ timeout 120m CMD".to_string(),
+            "{ AGENT_QUEUE_ITEM=x claude-acct scope timeout 120m CMD".to_string(),
             "fleet-dispatch trainee-review x".to_string(),
         );
         assert_eq!(s.wrap("s1", &jail, "CMD"), trainee);
         s.direct = "go:glm";
         assert_eq!(
             s.wrap("s1", &jail, "CMD").1,
-            "fleet-dispatch direct-land x --rc $?"
+            "fleet-dispatch direct-land x --rc $rc"
         );
         let canary = parse(r#"{"slug":"x","from":"canary","canary":"c1"}"#).unwrap();
         let (cmd, tail) = start(&r, &canary, "go", "glm").wrap("s1", &jail, "CMD");
@@ -685,7 +698,10 @@ mod tests {
             cmd.starts_with("{ canary_err=$(fleet-bench canary start c1 2>&1)"),
             "{cmd}"
         );
-        assert!(cmd.ends_with("&& { timeout 120m CMD"), "{cmd}");
+        assert!(
+            cmd.ends_with("&& { AGENT_QUEUE_ITEM=x claude-acct scope timeout 120m CMD"),
+            "{cmd}"
+        );
         assert!(
             tail.starts_with("fleet-dispatch record-end x go s1; BENCH_CANARY_WRAP="),
             "{tail}"
@@ -694,6 +710,27 @@ mod tests {
             tail.ends_with("fleet-bench canary score c1 && fleet-dispatch canary-close x"),
             "{tail}"
         );
+    }
+
+    #[test]
+    fn a_tail_runs_only_when_no_oom_kill_ended_the_run() {
+        let r = Router::of(MAP, "{}");
+        let row = parse(r#"{"slug":"x"}"#).unwrap();
+        let line = start(&r, &row, "go", "glm").replay(
+            "{ CMD",
+            "TAIL",
+            "ENV",
+            "VIEW",
+            &Jail::new("/run", "s1"),
+        );
+        let (_, run) = line.split_once("; { CMD; ").expect(&line);
+        let (since, then) = run
+            .strip_prefix("rc=$?; { [ $rc != 0 ] && fleet-dispatch run-oomed x @")
+            .and_then(|l| l.split_once("; } "))
+            .expect(&line);
+        assert!(since.parse::<i64>().is_ok(), "{line}");
+        // The replay opens whether or not the tail ran.
+        assert!(then.starts_with("|| { TAIL; }; tmux set-option "), "{line}");
     }
 
     #[test]

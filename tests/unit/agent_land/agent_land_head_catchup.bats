@@ -291,7 +291,7 @@ load 'agent_land_head_catchup'
   # one read of each, the policy the checks wait takes (required_unlisted); the catch-up reads none more
   run grep -c '^gh api repos/o/r/rules/branches/main$\|^gh api repos/o/r/branches/main/protection$' "$LOG"
   assert_output 2
-  # The merge, then submodule_follow from the pre-merge head (rev-parse's stub answer), then the push.
+  # The merge, then the submodule follow from the pre-merge head (rev-parse's stub answer), then the push.
   local m d p
   m=$(grep -n '^git merge -q --no-edit .*origin/main$' "$LOG" | cut -d: -f1)
   d=$(grep -n '^git -C /nowhere diff --raw -z --no-abbrev --no-renames --diff-filter=M 0123456789abcdef HEAD$' "$LOG" | cut -d: -f1)

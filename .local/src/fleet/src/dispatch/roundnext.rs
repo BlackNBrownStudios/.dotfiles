@@ -11,6 +11,7 @@ use super::op::{text_out, Ops};
 use crate::call::{need, say, Call};
 use crate::clock::local_iso;
 use crate::procs::ppid_of;
+use crate::signals::{poll, PollFd};
 use std::ffi::{c_char, CString, OsStr};
 use std::fs::File;
 use std::io::{self, Read};
@@ -21,7 +22,6 @@ use std::path::Path;
 
 extern "C" {
     fn syscall(number: i64, ...) -> i64;
-    fn poll(fds: *mut PollFd, count: u64, timeout: i32) -> i32;
     fn inotify_init1(flags: i32) -> i32;
     fn inotify_add_watch(fd: i32, path: *const c_char, mask: u32) -> i32;
 }
@@ -34,13 +34,6 @@ const IN_FLAGS: i32 = 0o2_004_000; // mechanism: IN_CLOEXEC | IN_NONBLOCK, linux
 const IN_WRITTEN: u32 = 0x8 | 0x80; // mechanism: IN_CLOSE_WRITE | IN_MOVED_TO, linux/inotify.h
 const EVENT_HEAD: usize = 16; // mechanism: struct inotify_event before its name, linux/inotify.h
 const EVENTS: usize = 4096; // mechanism: a read's buffer, room for more than one longest event
-
-#[repr(C)]
-struct PollFd {
-    fd: i32,
-    events: i16,
-    revents: i16,
-}
 
 const FLAGS: &[&str] = &["--of", "--wake", "--served"];
 pub(crate) const OPS: &Ops = &[("round-next", FLAGS, usize::MAX, op)];

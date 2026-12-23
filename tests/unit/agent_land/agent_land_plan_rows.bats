@@ -157,6 +157,7 @@ EOF2
 @test "a queue that cannot be read past the merge leaves the rows open with the command, and the plan still ticks (ar-1793)" {
   printf '%s\n' '# plan' 'rows: ar-9' '' '## Phases' '' '- [ ] 1. only' >"$PLAN"
   jq -n '{rows: [{profile: "personal", project: "agent-runtime", owner: "agent", id: "ar-9", state: "doing"}]}' >"$NOTES_FIXTURE/board.json"
+  export FLEET_TOOL_STUBS="$SANDBOX/bin"   # the landing calls the queue in process (kept.rs)
   mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
   printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != owner-check ] || exit 1' '[ "$1" != close-merged ] || exit 75' 'exec "${0%/*}/agent-queue.real" "$@"' >"$SANDBOX/bin/agent-queue"
   chmod +x "$SANDBOX/bin/agent-queue"
@@ -670,8 +671,7 @@ EOF
 @test "submodule: run from a subdirectory, the paths are read from the toplevel and the checkout still moves" {
   sub_fixture
   mkdir deep && git merge -q --no-edit main && cd deep
-  . "$REPO_ROOT/.local/lib/submodule-follow.sh"
-  run submodule_follow "$PRE"
+  run gate_alone '{}' submodules "$PRE"
   assert_success
   assert_output "submodule: moved sub from ${C1:0:8} to the new pin ${C2:0:8}"
   [ "$(git -C ../sub rev-parse HEAD)" = "$C2" ]
@@ -688,8 +688,7 @@ EOF
 
 @test "submodule: an old rev that is not a commit says nothing was compared" {
   sub_fixture
-  . "$REPO_ROOT/.local/lib/submodule-follow.sh"
-  run submodule_follow deadbeef
+  run gate_alone '{}' submodules deadbeef
   assert_success
   assert_output --partial 'submodule: no pins compared, deadbeef is not a commit'
 }
@@ -698,10 +697,8 @@ EOF
 # sub_fixture main pins sub at C2 and the PR branch at C1, the stale checkout a merge leaves behind.
 # pins_back runs the shipped gate, with origin/main at main, from the current directory.
 pins_back() {
-  source_untraced "$REPO_ROOT/.local/src/agent-land/agent-land"
-  remote=origin base=main pr=42 dry=1   # dry: a refusal here writes no land-failed event
   git update-ref refs/remotes/origin/main main
-  gate_op pin
+  gate_alone '{"base":"main","pr":"42","clone":'"${clone:-false}"'}' pin
 }
 
 # stale_pin: the PR merges main, then commits the stale checkout it left on C1, as `git add -A` would.
@@ -755,21 +752,11 @@ stale_pin() { git merge -q --no-edit main && git add sub && git commit -q -m 'st
   [ ! -e sub/.git ]
 }
 
-@test "pin: in agent-land's own clone an uninitialised submodule is initialised, then compared (ar-8499)" {
+@test "pin: in a clone or worktree agent-land made an uninitialised submodule is initialised, then compared (ar-8499, ar-11102)" {
   sub_fixture
   stale_pin
   git submodule deinit -q -f sub
-  clone_dir=$SANDBOX/clone run pins_back
-  assert_failure 1
-  assert_output --partial "pin failed: sub pins ${C1:0:8}, an ancestor of origin/main's ${C2:0:8}"
-  [ -e sub/.git ]
-}
-
-@test "pin: in a worktree agent-land cut an uninitialised submodule is initialised, then compared (ar-11102)" {
-  sub_fixture
-  stale_pin
-  git submodule deinit -q -f sub
-  cut_from=$SANDBOX/home run pins_back
+  clone=true run pins_back
   assert_failure 1
   assert_output --partial "pin failed: sub pins ${C1:0:8}, an ancestor of origin/main's ${C2:0:8}"
   [ -e sub/.git ]
@@ -781,7 +768,7 @@ stale_pin() { git merge -q --no-edit main && git add sub && git commit -q -m 'st
   git submodule deinit -q -f sub
   rm -rf .git/modules/sub
   sed -i "s#url = .*#url = $SANDBOX/missing.git#" .gitmodules
-  clone_dir=$SANDBOX/clone run pins_back
+  clone=true run pins_back
   assert_failure 1
   assert_output --partial "its checkout cannot compare them (git submodule update --init -- sub)"
 }

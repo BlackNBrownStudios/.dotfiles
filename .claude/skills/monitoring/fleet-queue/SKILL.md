@@ -6,7 +6,7 @@ paths:
   - ".local/bin/agent-queue"
   - ".local/bin/agent-land"
   - ".local/src/agent-queue/**"
-  - ".local/src/agent-land/**"
+  - ".local/src/fleet/src/land/**"
   - ".config/agentctl/QUEUE.md"
   - ".local/src/agent-queue/docs/contract.md"
 metadata:

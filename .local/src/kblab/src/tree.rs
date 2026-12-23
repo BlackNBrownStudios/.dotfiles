@@ -582,7 +582,7 @@ mod tests {
         ("fleet-bench", &["../fleet-bench/fleet-bench"]),
         ("agent-usage", &["../agent-usage/agent-usage"]),
         ("claude-acct", &["../fleet/src/acct/usage.txt"]),
-        ("agent-land", &["../agent-land/agent-land"]),
+        ("agent-land", &["../fleet/src/land/usage.txt"]),
         ("fleet-lease", &["../../bin/fleet-lease"]),
         ("watch-companion-loop", &[]),
         ("agent-notify", &[]),

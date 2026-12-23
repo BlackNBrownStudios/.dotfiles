@@ -35,7 +35,8 @@ acct() {
              else "no account has room; \($c.name) is the closest, \($c.room.why)" end)}' <<<"$rows" > "$NOTES_FIXTURE/acct.json"
   jq -r '.[] | "\(.name) \(if .dir == "" then "-" else .dir end)"' <<<"$rows" > "$CLAUDE_ACCT_CONFIG"
   rm -f "$NOTES_FIXTURE/room.n"
-  stub claude-acct 'if [ "$1 ${2:-}" = "room --source" ]; then
+  stub claude-acct '[ "$1" != scope ] || { shift; exec "$@"; }   # a headless pane line run by a test: no user manager here
+if [ "$1 ${2:-}" = "room --source" ]; then
   echo "claude-acct $*" >> "$NOTES_FIXTURE/calls.log"
   # --json: the row, its why the src.<name> text past "<name>: ", and live.<name> (a JSON object) merged in.
   if [ "${4:-}" = --json ]; then
@@ -100,7 +101,9 @@ setup() {
   export FLEET_HOST=state
   # The user journal reap's oom_killed reads, a worker's or this machine's, is ssh.journal, one "<unit>: <message>" line each as -o cat prints them, and journalctl
   # prints the lines whose unit matches its -u glob: none without the file, never this machine's own journal.
+  # Its kernel log (_TRANSPORT=kernel) is kernel.journal, one "oom-kill:" record a line.
   stub journalctl 'echo "journalctl $*" >> "$NOTES_FIXTURE/calls.log"; u=
+case " $* " in *" _TRANSPORT=kernel "*) cat "$NOTES_FIXTURE/kernel.journal" 2>/dev/null; exit 0 ;; esac
 while [ $# -gt 0 ]; do [ "$1" != -u ] || u=$2; shift; done
 [ -n "$u" ] && [ -e "$NOTES_FIXTURE/ssh.journal" ] || exit 0
 while IFS= read -r l; do [[ ${l%%: *} != ${u//\\/\\\\} ]] || printf "%s\n" "$l"; done < "$NOTES_FIXTURE/ssh.journal"'
@@ -252,6 +255,13 @@ $1"; }
 # mask_sid <log>... -> each launch's random `--session-id <uuid>` becomes `--session-id SID` (and its
 # AGENT_QUEUE_SID=<uuid> export AGENT_QUEUE_SID=SID), so a test can assert the whole command line.
 mask_sid() { sed -i -E 's/--session-id [0-9a-f-]{36}/--session-id SID/g; s/AGENT_QUEUE_SID=[0-9a-f-]{36}/AGENT_QUEUE_SID=SID/g' "$@"; }
+
+# kernel_oom <task> <item unit> -- the kernel log's record of its kill of <task> in that item's agent scope.
+kernel_oom() {
+  local scope="agent-game-$2-4242.scope"
+  printf 'oom-kill:constraint=CONSTRAINT_MEMCG,nodemask=(null),cpuset=%s,mems_allowed=0,oom_memcg=/user.slice,task_memcg=/user.slice/user-1000.slice/user@1000.service/app.slice/%s,task=%s,pid=7,uid=1000\n' \
+    "$scope" "$scope" "$1" >> "$NOTES_FIXTURE/kernel.journal"
+}
 
 # started_item <slug> <session> [origin] [area] [from] [state] [project] -- a started queue item on
 # that session (<server>:<name>): the one record of a running session.

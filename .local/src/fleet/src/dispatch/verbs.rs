@@ -4,7 +4,7 @@
 //! computes. adopt-prs and validate (adopt.rs, validate.rs) load what their bash did from the same
 //! conf; kit and hosts are P221's (worker.rs, hosts.rs); stats
 //! and covered are P256's (stats.rs, covered.rs); serve-events is events.rs; the ladder verbs are P220's (ladder.rs,
-//! canary.rs, runend.rs, rollup_pass.rs, direct.rs); the trainee verbs are P225's (trainee_verbs.rs); promote is
+//! canary.rs, runend.rs, rollup_pass.rs, direct.rs); run-oomed is hostlive.rs; the trainee verbs are P225's (trainee_verbs.rs); promote is
 //! P270's (promote.rs).
 
 use super::reads;
@@ -44,6 +44,7 @@ pub const VERBS: &[(&str, Verb)] = &[
     ),
     ("run-log", crate::dispatch::ladder::run_log_verb),
     ("run-result", crate::dispatch::ladder::run_result_verb),
+    ("run-oomed", crate::dispatch::hostlive::run_oomed_verb),
     ("canary-close", crate::dispatch::canary::canary_close_verb),
     ("item-end", crate::dispatch::runend::item_end_verb),
     ("record-end", crate::dispatch::runend::record_end_verb),

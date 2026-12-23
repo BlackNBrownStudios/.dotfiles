@@ -1,5 +1,4 @@
-//! The reads agent-land's lib/core.sh did in bash, each the function it replaced, matched line
-//! for line against that function's bats cases (now the tests below).
+//! A landing's small reads over text and git.
 
 use std::process::{Command, Stdio};
 
@@ -10,7 +9,7 @@ pub fn lastline(s: &str) -> &str {
 }
 
 /// The last-line errors that are the connection's, not the request's: a read that hit one is
-/// read again (checks.sh, the PR ops). "the proxy in front of Forgejo refused" is agent-core's
+/// read again (the checks steps, the PR ops). "the proxy in front of Forgejo refused" is agent-core's
 /// forge/api.rs wording; reword both together.
 const NET_ERRORS: [&str; 13] = [
     "connection reset by peer",

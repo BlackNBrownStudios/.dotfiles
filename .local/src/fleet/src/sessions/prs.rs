@@ -133,18 +133,6 @@ pub fn refused_wait(key: &str, pr: &str) -> Option<String> {
     seconds(key, "refused", pr).pop().filter(|h| !h.is_empty())
 }
 
-/// `text` with the characters an extended regex reads as syntax escaped.
-pub fn re_quote(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        if "[]\\.*^$+?(){}|".contains(c) {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -256,16 +244,6 @@ mod tests {
             "the last line wins"
         );
         assert_eq!(refused_wait(&k, "7"), None);
-    }
-
-    #[test]
-    fn a_regex_metacharacter_is_escaped_and_a_word_is_not() {
-        assert_eq!(re_quote("o/r.git"), "o/r\\.git");
-        assert_eq!(
-            re_quote("a[b]c\\d*e^f$g+h?i(j)k{l}m|n"),
-            "a\\[b\\]c\\\\d\\*e\\^f\\$g\\+h\\?i\\(j\\)k\\{l\\}m\\|n"
-        );
-        assert_eq!(re_quote("feature-x_1"), "feature-x_1");
     }
 
     /// A clone with a shared commit and two stacked heads on it: (dir, shared, one, two).

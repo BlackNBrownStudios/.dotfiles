@@ -67,6 +67,18 @@ fn locale() {
 
 pub use agent_core::digits;
 
+/// `text` with the characters an extended regex reads as syntax escaped.
+pub fn re_quote(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if "[]\\.*^$+?(){}|".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// A `\w` character, one a `\b` stands beside: a letter, digit or underscore.
 pub fn word_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
@@ -417,6 +429,16 @@ impl Drop for Ere {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_regex_metacharacter_is_escaped_and_a_word_is_not() {
+        assert_eq!(re_quote("o/r.git"), "o/r\\.git");
+        assert_eq!(
+            re_quote("a[b]c\\d*e^f$g+h?i(j)k{l}m|n"),
+            "a\\[b\\]c\\\\d\\*e\\^f\\$g\\+h\\?i\\(j\\)k\\{l\\}m\\|n"
+        );
+        assert_eq!(re_quote("feature-x_1"), "feature-x_1");
+    }
 
     #[test]
     fn has_word_reads_as_grep_w() {

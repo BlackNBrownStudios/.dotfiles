@@ -316,8 +316,7 @@ pub fn store_host_read(map: &Path) -> Option<String> {
     })
 }
 
-/// One PR-store key with a Forgejo alias host mapped to the store's (origin-repo.sh
-/// so_store_key): a transcript prints the host that serves html_url, so every host `hosts` lists is
+/// One PR-store key with a Forgejo alias host mapped to the store's: a transcript prints the host that serves html_url, so every host `hosts` lists is
 /// an alias of `store`, and a `host/owner/repo` key on one gets `store` for its host. Any other key,
 /// or no store host, comes back as given. fleet-sessions' session_prs and
 /// agentctl-session-outcomes' run map a transcript's claims by it.

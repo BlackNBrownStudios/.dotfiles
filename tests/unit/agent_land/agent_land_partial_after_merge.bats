@@ -141,8 +141,7 @@ ledger_gate() {
   rm -f "$SANDBOX/bin/notes"
   printf '#!/usr/bin/env bash\necho "$*" >>"%s"\n[ %d -eq 0 ] || echo "board locked" >&2\nexit %d\n' "$SANDBOX/notes.calls" "$1" "$1" >"$SANDBOX/bin/notes"
   chmod +x "$SANDBOX/bin/notes"
-  source_untraced "$REPO_ROOT/.local/src/agent-land/agent-land"
-  gate_op ledger "${@:2}"
+  gate_alone '{}' ledger "${@:2}"
 }
 
 @test "prs: the agent store is said and filed on no board, a repo beside it still is (ar-7236)" {

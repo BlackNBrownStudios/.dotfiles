@@ -87,7 +87,8 @@ setup() {
 # set it is the empty-input guard: a scan that found no libs block at all would read as clean.
 @test "no split tool falls back from SPLIT_BIN" {
   run bash -c "grep -rlI '^SPLIT_BIN=' '$REPO_ROOT'/.local/src | wc -l"
-  [ "$output" -ge 4 ]
+  # Each port to Rust takes one away, so this asks only that the scan still finds a split tool.
+  [ "$output" -ge 1 ]
   run grep -rnIF 'SPLIT_BIN:-' "$REPO_ROOT/.local"
   assert_output ''
 }

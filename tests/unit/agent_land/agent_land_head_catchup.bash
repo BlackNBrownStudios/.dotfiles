@@ -38,14 +38,8 @@ foreign_fixture() {
 }
 
 
-# land_method: the method gate_op merge-method picks on this checkout, from the shipped libs.
-land_method() {
-  source_untraced "$REPO_ROOT/.local/src/agent-land/agent-land"
-  . "$REPO_ROOT/.local/lib/origin-repo.sh" # repo_fetch: agent-land sources it past the sourced stop
-  remote=origin base=main pr=42 method=--squash
-  method=$(gate_op merge-method)
-  echo "method $method"
-}
+# land_method: the method the merge-method gate picks on this checkout.
+land_method() { gate_alone '{"base":"main","pr":"42"}' merge-method; }
 
 
 # Turn-taking with another landing in flight on the base (ar-7346): #50 is an open PR whose checks are

@@ -61,6 +61,7 @@
 #   fleet-dispatch trainee-patch SLUG   the base, one line, then the patch a trainee run left here (a dispatcher fetches it from the worker)
 #   fleet-dispatch run-result SLUG      one line on what a headless run left (patch files and lines, else PR, note or state), for its replay's agent-panel row
 #   fleet-dispatch item-end H SID...   why the H run that claimed those ids ended, from this machine's record (a dispatcher asks the worker it ran on)
+#   fleet-dispatch run-oomed SLUG SINCE  a sandboxed run's pane asks before its tail: exit 0 when an OOM kill ended the run, so the tail judges nothing and reap requeues it
 #   fleet-dispatch record-end SLUG H SID...   item-end, written to the item's end_reason: the canary tail's one classification, which canary score reads
 #   fleet-dispatch canary-close SLUG [--no-start OUT]  the canary tail's close: the item done by the oracle verdict (failed on a fail, else ok), queued again once when its run ended outside the model (timeout, provider), or cancelled with OUT when its canary start failed
 #   fleet-dispatch run-log H SID...   the lines of this machine's H opencode log that the run claiming those ids wrote (canary score keeps them beside its log)
@@ -156,7 +157,7 @@ case "$([ "${BASH_SOURCE[0]}" = "$0" ] && echo "${1:-} ${2:-}")" in
 esac
 
 : "${FLEET_STATE_FILE:=${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"
-: "${DISPATCH_PROC_STAT:=/proc/stat}"   # the CPU busy the load pace reads (store pace-load)
+: "${DISPATCH_PROC_STAT:=/proc/stat}"   # the CPU busy the load pace reads (store pace-load), and this machine's btime (hostlive.rs)
 : "${DISPATCH_CPUS_ALLOWED:=}"   # the CPUs the CPU busy sums ("2-11,18-27"); empty reads this process's Cpus_allowed_list
 : "${DISPATCH_CPU_SAMPLES:=$HOME/.cache/fleet-dispatch/cpu-samples}"   # this machine's, never the agent store, which syncs: the minute record's /proc/stat samples (record.rs)
 : "${DISPATCH_FEED_CACHE:=$HOME/.cache/fleet-dispatch/promote-feed.json}"   # promote_feed: the board feed a loop of promotes shares, this machine's
@@ -543,7 +544,7 @@ RESTORE_OWED_FILE="$PANES/.restore-owed"   # a walk left wakes owed: the minute 
 # --- queue items: agent-queue owns the record, this runner only starts and settles them ----
 
 # PR_STATE_JSON -- what one read of an item's PR asks for; `pr_ci line` (pr-ci.sh) prints its PR_STATE line of it:
-# "<state> <merge oid> <head oid> <ci> <mergeable> <red runs> <red jobs>" (fleet src/sessions/pr_ci.rs state_line).
+# "<state> <merge oid> <head oid> <ci> <mergeable> <red runs> <red jobs>" (fleet src/pr_ci.rs state_line).
 PR_STATE_JSON=state,mergeCommit,headRefOid,statusCheckRollup,mergeable
 
 # Where Sentinel keeps the state of ADOPT_WATCHES (agent-queue store adopt-watches): the pass runs adopt-prs once for each probe
