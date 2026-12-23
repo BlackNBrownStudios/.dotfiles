@@ -340,7 +340,7 @@ EOF2
   assert_equal "$(outcome)" WORKED
   assert_equal "$(field e .session_id)" null
   assert_equal "$(field a .prs_merged)" 1
-  tail -1 "$AGENTCTL_STATE_DIR/session-outcomes/activity.log" | grep -q 'forgejo: git.example.test/o/audio: PR store last synced .*; 1 session(s) held for the next run'
+  grep -q 'forgejo: git.example.test/o/audio: PR store last synced .*; 1 session(s) held for the next run' <<<"$(tail -1 "$AGENTCTL_STATE_DIR/session-outcomes/activity.log")"
 
   rm "$GH_FIXTURE/prs.git.example.test-o-audio.fail"
   run "$SUBJECT" run
@@ -675,7 +675,7 @@ EOF
 # nested field is no match, and a prefix that is no id cannot reach grep as a pattern.
 @test "card: only the session's own rows count, and its newest wins" {
   "$SUBJECT" run
-  local f; f="$(ls "$SO_OUT"/*/*.jsonl | head -1)"
+  local f; f="$(ls "$SO_OUT"/*/*.jsonl | awk 'NR<=1')"
   printf '%s\n' '{"session_id":"other-x","project":"proj","title":"nested","parent":{"session_id":"sess-a"},"observed":"2099-01-01T00:00:00Z","updated":"2099-01-01T00:00:00Z","prs":[]}' >> "$f"
   run "$SUBJECT" card sess-a --json
   assert_success

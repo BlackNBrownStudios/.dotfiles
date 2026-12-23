@@ -184,8 +184,8 @@ notes --profile bnb ptask level --owner agent start lv-4'
   story_notes
   "$AQ" add --project game --epic lv-3 --slug ours "feat(menu): ours" >/dev/null
   "$AQ" add --project game --epic lv-3 --slug theirs "feat(menu): theirs" >/dev/null
+  "$AQ" move ours running >/dev/null  # before theirs is on its row, which would hold it (ar-11242)
   "$AQ" set theirs row=level:lv-9 >/dev/null
-  "$AQ" move ours running >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" rehome lv-9 --from level --board level --to lv-12 --slug ours
   assert_success; assert_output "ours: row level:lv-12"
@@ -1179,7 +1179,7 @@ gm_row() { notes --profile personal ptask game --owner agent list | awk -F'\t' -
   assert_success
   fix="$(notes board --json | jq -c '[.rows[] | select(.project == "game" and (.text | contains("fix the crash")))] | .[0]')"
   [ "$(jq -r .priority <<<"$fix")" = urgent ] || fail "the fix row is not #urgent: $(cat "$dir/README.md")"
-  grep -F 'release the fix' "$dir/README.md" | grep -qF ' #normal ' || fail "the unmarked phase moved off #normal: $(cat "$dir/README.md")"
+  grep -qF ' #normal ' <<<"$(grep -F 'release the fix' "$dir/README.md")" || fail "the unmarked phase moved off #normal: $(cat "$dir/README.md")"
   close_and_cut "$(jq -r .id <<<"$fix")"
 }
 
@@ -1216,7 +1216,7 @@ gm_row() { notes --profile personal ptask game --owner agent list | awk -F'\t' -
   plan_add load
   assert_success
   assert_output --partial 'row game:gm-3 (load-p1) is not raised to #urgent'
-  grep -F 'id:gm-3' "$dir/README.md" | grep -qF ' #normal ' || fail "a session reprioritized a sprint row: $(cat "$dir/README.md")"
+  grep -qF ' #normal ' <<<"$(grep -F 'id:gm-3' "$dir/README.md")" || fail "a session reprioritized a sprint row: $(cat "$dir/README.md")"
 }
 
 @test "ar-2943: a session's add names its priority; an add by hand keeps the high default" {
@@ -1398,7 +1398,7 @@ gm_ids() { notes board --json --waiting | jq -r --arg s "$1" '[.[$s][]?.id] | jo
   # The held writer's row is in Waiting with its gate and brief, and no board view lists it.
   assert_equal "$(gm_ids rows)" gm-1
   assert_equal "$(gm_ids waiting)" gm-2
-  awk '/^## Waiting/ { w = 1 } /^## Tasks/ { w = 0 } w' "$dir/README.md" | grep -q 'settings page .*#after/gm-1' || fail "gm-2 is not waiting on gm-1: $(cat "$dir/README.md")"
+  grep -q 'settings page .*#after/gm-1' <<<"$(awk '/^## Waiting/ { w = 1 } /^## Tasks/ { w = 0 } w' "$dir/README.md")" || fail "gm-2 is not waiting on gm-1: $(cat "$dir/README.md")"
   grep -qxF '  goal: feat(menu): the settings page works' "$dir/README.md" || fail "the brief was lost: $(cat "$dir/README.md")"
   run notes --profile personal ptask game --owner agent list
   refute_output --partial 'settings page'

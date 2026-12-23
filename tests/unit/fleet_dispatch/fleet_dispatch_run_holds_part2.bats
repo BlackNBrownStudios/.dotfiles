@@ -59,9 +59,9 @@ load 'fleet_dispatch_run_holds'
   assert_output --regexp 'start: store push for (fix-menu fix-sound|fix-sound fix-menu) after their starts: [0-9]+s'
   assert_output --regexp 'start: store pull on razer-laptop for (fix-menu fix-sound|fix-sound fix-menu): [0-9]+s'
   local log="$NOTES_FIXTURE/calls.log" link wtnew pull
-  link=$(grep -n "exec env 'claude-acct' 'link'" "$log" | head -1 | cut -d: -f1)
+  link=$(grep -n "exec env 'claude-acct' 'link'" "$log" | awk 'NR<=1' | cut -d: -f1)
   wtnew=$(grep -n '^wt new --host razer-laptop' "$log" | tail -1 | cut -d: -f1)
-  pull=$(grep -n '^systemd-run --user --wait --quiet --collect store-sync$' "$log" | head -1 | cut -d: -f1)
+  pull=$(grep -n '^systemd-run --user --wait --quiet --collect store-sync$' "$log" | awk 'NR<=1' | cut -d: -f1)
   [ -n "$link" ] && [ -n "$wtnew" ] && [ -n "$pull" ] || fail "no launch or pull in the calls (link=$link wt=$wtnew pull=$pull)"
   # No full sync inside either launch, one before them, and one between the launches and the worker's one pull.
   assert_equal "$(awk -v l="$link" -v w="$wtnew" 'NR > l && NR < w && /^store-sync *$/' "$log" | wc -l)" 0
@@ -122,5 +122,5 @@ load 'fleet_dispatch_run_holds'
   assert_output --partial 'on razer-laptop'
   assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-menu"
   # Nothing started on this machine while it holds.
-  ! grep '^wt new ' "$NOTES_FIXTURE/calls.log" | grep -qv -- '--host ' || fail "a start ran on this machine under a fleet-assess HOLD"
+  [ -z "$(grep '^wt new ' "$NOTES_FIXTURE/calls.log" | grep -v -- '--host ')" ] || fail "a start ran on this machine under a fleet-assess HOLD"
 }

@@ -1,5 +1,6 @@
 //! hold_for: whether a queued item may start yet, and why not. An `after:` slug still live or closed
-//! other than ok, an `after:` board row not closed done, a validate item's reviewed PR, a time, a PR, a night set, an ask, an agent-hold resource and its desk
+//! other than ok, an `after:` board row not closed done, another item at work on a board row it works, a
+//! validate item's reviewed PR, a time, a PR, a night set, an ask, an agent-hold resource and its desk
 //! turn, an rbw entry. One evaluator answers the listing, dispatch, a hand start and the gate verb
 //! (`agent-queue store hold-for`); every answer an external program gives is asked once per call, so
 //! a listing of every queued item reads agent-hold, the presence, rbw and each PR once.
@@ -7,7 +8,7 @@
 //! The forge read (so_pr_view) and the rbw host hop (fleet_host_run) are shared bash: this runs
 //! agent-queue's own `glue` verb for them (glue.rs), as one program, until the forge client is ported (P43).
 
-use super::{asks, gate, store, tags, writers};
+use super::{asks, gate, owners, store, tags, writers};
 use crate::clock;
 use std::collections::HashMap;
 use std::fs;
@@ -72,6 +73,8 @@ pub struct Eval<'a> {
     rows: HashMap<String, (gate::State, String)>,
     /// The `after:` slugs that read ok while still open, and why (Hold::cleared).
     cleared: HashMap<String, String>,
+    /// The active items, read on the first queued item row_wait asks about.
+    on_rows: Option<Vec<owners::Item>>,
 }
 
 /// A program's stdout with its trailing newlines cut, as `$(...)` reads it, and its exit: 127 when
@@ -397,6 +400,7 @@ impl<'a> Eval<'a> {
             taken: None,
             rows: HashMap::new(),
             cleared: HashMap::new(),
+            on_rows: None,
         }
     }
 
@@ -774,6 +778,7 @@ impl<'a> Eval<'a> {
         if let Some((why, dead)) = self
             .tags_hold(tags, file, dep, desk_scan)
             .or_else(|| self.taken_wait(dep))
+            .or_else(|| self.row_wait(dep))
         {
             (h.why, h.dead) = (why, dead);
         }
@@ -809,6 +814,22 @@ impl<'a> Eval<'a> {
         self.taken
             .get_or_insert_with(|| Box::new(gate::Taken::new(w)))
             .wait(&keys, item_row(file).rsplit(':').next().unwrap_or_default())
+    }
+
+    /// The queued item at `file` waits while another item is ahead of it on a board row it works
+    /// (owners::row_ahead). None for any other file, so a started item is never held by this.
+    fn row_wait(&mut self, file: &str) -> Option<(String, bool)> {
+        let dir = &self.w.dir;
+        if store::state_of(dir, file) != "queued" {
+            return None;
+        }
+        let mine = owners::Item::read("queued", Path::new(file))?;
+        let items = self
+            .on_rows
+            .get_or_insert_with(|| owners::active_items(dir));
+        let (o, row) = owners::row_ahead(items, &mine)?;
+        let why = format!("row {row}: {} is {} on it", o.slug, o.state);
+        Some((why, false))
     }
 
     /// The `after:` half of hold_for: every slug in after: must have closed ok; a dead one wins,
@@ -1114,6 +1135,7 @@ pub(super) mod tests {
             &[
                 ("ar-1", Some(&["of/ar-9", "after/ar-2"])),
                 ("ar-3", Some(&["size/s"])),
+                ("ar-4", Some(&["after/ar-2"])),
             ],
             &[("ar-2", "open")],
         )));
@@ -1130,7 +1152,7 @@ pub(super) mod tests {
         // Its own after: and tags still answer first.
         assert_eq!(e.hold("a", "", &f, "", false).why, "after a");
         // An item promoted from a row waits on no taken row for that row, which it is doing (ar-11151).
-        let own = item(&w, "queued", "o", "from: board:ar:ar-2\ntakes: ar:ar-1\n");
+        let own = item(&w, "queued", "o", "from: board:ar:ar-2\ntakes: ar:ar-4\n");
         assert_eq!(e.hold("", "", &own, "", false), Hold::default());
     }
 

@@ -157,7 +157,7 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
   [ -z "$missing" ] || { printf 'run-type branch with no inventory row (add one to %s):\n%s' "$INV" "$missing"; return 1; }
   while IFS=$'\t' read -r f fn; do
     [ "$fn" = "(top)" ] || continue
-    hits "$REPO_ROOT/$f" | grep -qxF '(top)' || { echo "$f has a (top) row and no top-level hit"; return 1; }
+    grep -qxF '(top)' <<<"$(hits "$REPO_ROOT/$f")" || { echo "$f has a (top) row and no top-level hit"; return 1; }
   done < "$t"
 }
 

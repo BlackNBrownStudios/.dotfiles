@@ -55,7 +55,7 @@ load 'common'
   grep -qx FAILED "$st/last-outcome"
   grep -q 'outcome=FAILED .*model call failed: You have hit your weekly limit - resets 7pm' "$st/activity.log"
   grep -q '"action":"sweep-stopped".*"why":"model call failed: You have hit your weekly limit - resets 7pm"' "$HOME/.local/state/notes/ingest.jsonl" || fail "$(cat "$HOME/.local/state/notes/ingest.jsonl")"
-  inbox | grep -q 'the gun sound is off'
+  grep -q 'the gun sound is off' <<<"$(inbox)"
 }
 
 @test "a failed board read names notes' own error in the log and the outcome" {
@@ -69,7 +69,7 @@ load 'common'
   assert_failure
   assert_output --partial 'notes board --json failed (exit 2): error: sheet other: bad heading'
   grep -q 'outcome=FAILED .*notes board --json failed (exit 2): error: sheet other: bad heading' "$HOME/.local/state/agentctl/inbox-triage/activity.log"
-  inbox | grep -q 'the gun sound is off'
+  grep -q 'the gun sound is off' <<<"$(inbox)"
 }
 
 @test "a budget stop ends the sweep BLOCKED with exit 75: one call, no refusal, the lines wait" {
@@ -85,7 +85,7 @@ load 'common'
   grep -qx BLOCKED "$st/last-outcome"
   grep -q 'outcome=BLOCKED budget: .*why: stopped at its budget' "$st/activity.log" || fail "$(cat "$st/activity.log")"
   grep -q '"action":"sweep-stopped"' "$HOME/.local/state/notes/ingest.jsonl" || fail "the stopped sweep was not recorded"
-  inbox | grep -q 'the gun sound is off'
+  grep -q 'the gun sound is off' <<<"$(inbox)"
 }
 
 @test "a reply with no answer block names that reason in the outcome" {
@@ -650,7 +650,7 @@ load 'common'
   refute_output --partial 'old cache'
   assert_output --partial '- [ ] stays for the model'
   grep -qx '1. \[outbox\] stays for the model' "$NOTES_FIXTURE/prompt.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.txt")"
-  page="$(find "$HOME/.notes" -path '*status/inbox.md' | head -1)"
+  page="$(find "$HOME/.notes" -path '*status/inbox.md' | awk 'NR<=1')"
   [ -n "$page" ] || fail "no inbox page"
   run cat "$page"
   # Handled today is one count line; each line and where it went is `notes log`'s.
