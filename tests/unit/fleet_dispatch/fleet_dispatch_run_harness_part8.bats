@@ -88,7 +88,7 @@ load 'fleet_dispatch_run_harness'
   agent-queue add --project game --slug t3-feat --priority low "feat(menu): add a save label #pts/1" >/dev/null
   run trainee_why "$(agent-queue show t3-feat --json)" gotrain
   assert_failure; assert_output 'it is tier 3, and a trainee takes tier 1, 2 only, and one tier-3 cleanup row in 2'
-  # The share is the salted slug cksum (tier3_pick): these two fixture slugs fall on each side of it.
+  # The share is the salted slug cksum (trainee_gate.rs): these two fixture slugs fall on each side of it.
   [ $(( $(cksum <<<"tier3:t3-fix-c" | cut -d' ' -f1) % 2 )) = 1 ] && [ $(( $(cksum <<<"tier3:t3-fix" | cut -d' ' -f1) % 2 )) = 0 ] ||
     fail "fixture: t3-fix must hit the share of 2 and t3-fix-c miss it"
   agent-queue add --project game --slug t3-fix-c --priority low "fix(menu): drop the dead save label #pts/1" >/dev/null
@@ -97,7 +97,7 @@ load 'fleet_dispatch_run_harness'
   agent-queue add --project game --slug t3-fix --priority low "fix(menu): drop the dead load label #pts/1" >/dev/null
   run trainee_why "$(agent-queue show t3-fix --json)" gotrain
   assert_success
-  # Past the unattended ceiling too: the review lands it, behind review_gate, as its brief says.
+  # Past the unattended ceiling too: the review lands it, behind review gate, as its brief says.
   agent-queue bump t3-fix urgent >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item t3-fix on gotrain (glm), a trainee run'

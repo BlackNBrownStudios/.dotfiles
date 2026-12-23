@@ -2,7 +2,7 @@
 # fleet-dispatch lib/verdicts.sh: The judge's model call and its verdict cache, and what a skip does next: route_rows moves each unowned row to its owner, the decision sheet among them (report, verdicts, suggest, route).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-JUDGE_BATCH=40   # rows one model call carries: a size, not a limit, since judge calls until every row is asked
+JUDGE_BATCH=40   # rows one model call carries: a size, not a limit, since every row is asked: a pass's rest by fleet-promote (judge_once)
 
 # judge <candidates> -- a verdict for every unjudged row, JUDGE_BATCH rows a model call; each verdict lands in the cache. Each
 # names the policy rule that decided it (`rule`, an id judge_rules reads from the policy) and its
@@ -10,10 +10,10 @@ JUDGE_BATCH=40   # rows one model call carries: a size, not a limit, since judge
 # call of their own: on 2026-11-11 ucp-469 was left out at 07:18 and judged at 07:33, but its error
 # verdict held runner-score red for 24h. A row the calls could not judge gets an `error` verdict
 # saying why: the call failed, the reply named no rule of the policy, or both calls left it out. A failed
-# call fails its own rows alone; a budget stop ends the calls, and the rows not asked keep no line.
-# Under JUDGE_ONE (early_promote) it makes one batch's call; judge_once asks for the rest after the starts.
+# call fails its own rows alone; a second one in a row is a judge that is down, which ends the calls as a budget
+# stop does, and the rows not asked keep no line. A pass (JUDGE_NOWAIT) makes one batch's call (judge_once).
 judge() {
-  local cands="$1" rc=0 brc rules caps psig batch
+  local cands="$1" rc=0 brc fails=0 rules caps psig batch
   [ -n "$cands" ] || return 0
   # Each project's best-ranked row (RANK_JQ) in turn, then each one's second, and so on, so a budget stop
   # leaves no project unread. Within a round a cleanup row goes first, and rank already puts it first in its
@@ -34,7 +34,8 @@ judge() {
     judge_batch "$batch" "$rules" "$caps" "$psig"; brc=$?
     [ "$brc" != "$EX_BUDGET" ] || return "$brc"
     [ "$brc" = 0 ] || rc=$brc
-    [ -z "${JUDGE_ONE:-}" ] || break
+    fails=$(( brc ? fails + 1 : 0 ))
+    [ -z "${JUDGE_NOWAIT:-}" ] && [ "$fails" -lt 2 ] || break
   done
   return "$rc"
 }
@@ -214,7 +215,7 @@ sheet_row() {
 # the human drops a row (notes ptask drop). SHEET_Q opens its question, which is how a reader tells a sheet from any
 # other ask. A row on it is gated #ask/<sheet>/line, a gate no answer clears (line is no option), so every answer is
 # settled line by line (settle_sheet_line), never by ask_pending's one answer for every row. A project dispatch does
-# not list (unlisted_projects), or is off (DISPATCH_OFF_PROJECTS)
+# not list (covered.rs unlisted_projects), or is off (DISPATCH_OFF_PROJECTS)
 # is one line for all those rows, each gated #ask/<sheet>/project (project_join): start the project, or its rows go to
 # its Inbox, recommending leave, or inbox when no row has a brief (plan mighty-dawn P14, show-me-all-347 P6).
 # agent-ask reads SHEET_Q too, to tell an answer to a sheet (fleet src/ask/due.rs; agent_ask_standing_batch.bats fails when the two drift).
@@ -238,7 +239,7 @@ sheet_join() {
 }
 
 # project_join <profile> <project> <why> <board json> <recommendation> <row id>... -- the rows a project line decides
-# (ROW_STATE_JQ on_line), one line on its board's open decision sheet (sheet_put, gate #ask/<sheet>/project): start the
+# (rowstate_contract.rs on_line), one line on its board's open decision sheet (sheet_put, gate #ask/<sheet>/project): start the
 # project or send its rows to its Inbox. <recommendation> is leave or inbox, which recs takes (sheet_pick).
 project_join() {
   local prof=$1 p=$2 why=$3 board=$4 rec=$5 ids
@@ -361,7 +362,7 @@ exits_pass() {
   return "$rc"
 }
 
-# route_rows <row-state json file> [--dry-run] -- take the move ROW_STATE_JQ gave each unowned row of the record, and
+# route_rows <row-state json file> [--dry-run] -- take the move row-state (rowstate_contract.rs) gave each unowned row of the record, and
 # each live one's link
 # (QUEUE.md, Board contract), so its owner is live on the next record: `shape` promotes the row as a shaping item
 # (promote, its slug the row id, tagged `shaping`: the row stays on the board, started, and the item's session splits it into rows S or
@@ -370,18 +371,18 @@ exits_pass() {
 # `rec` says: the human sheet with the capability the judge named kept on its line, leave for a kind off or a
 # human-merge row with no key, ar-7830), `gate` tags it with the gate its waits skip named, `ungate` takes off
 # each #after/ on a row dropped or never filed, so the judge reads the row again, or, where the dropped row's work moved
-# to open rows, gates it on those instead, as reap's follow_moved_gates does (moved_copy; plan mighty-dawn P13, ar-7842), and each dead
+# to open rows, gates it on those instead, as reap's follow_moved_gates does (fleet src/dispatch/movedgates.rs; plan mighty-dawn P13, ar-7842), and each dead
 # #outbox/<slug>, gating it on the open rows filed #from/<slug> (outbox_copy, ar-8441), and each #pr/ on a PR closed
 # unmerged, which no merge can clear and no copy carries (ar-8776),
 # `link` links an open item's story row to that item (agent-queue link, ar-7563), `settle` runs reap's settle on the
 # started rows no live item names, once a run (route_settle, ar-8999), and `project` puts every row a
-# project line decides (ROW_STATE_JQ on_line) on one line of its board's sheet (project_join, plan mighty-dawn P14). It posts no
+# project line decides (rowstate_contract.rs on_line) on one line of its board's sheet (project_join, plan mighty-dawn P14). It posts no
 # ask of its own per row: a start-or-drop ask per row held every start of a pass and let the judge of asks drop rows (2026-12-06). A row the board no longer has open on the agent lane is left. A run
 # moves every row that has a move; a link has its own `linked N` line, and the `project` rows of a
 # project gather in proj_ids and go on one line once the loop has them all (project_lines). --dry-run prints `<move> TAB <project> TAB <id> TAB <why>` per row and
 # moves nothing.
 route_rows() {
-  local dry='' board rows mv prof p id gate rec item gated why raw g c to end dead_json copy_json out moved=0 linked=0 settle=''
+  local dry='' board rows mv prof p id gate rec item gated why raw g c to out moved=0 linked=0 settle=''
   local -a untag dead_ids
   local -A sheet_of=() copy_of=() proj_ids=() proj_why=() proj_rec=()
   [ "${2:-}" != --dry-run ] || dry=1
@@ -405,14 +406,18 @@ route_rows() {
       gate)
         np "$prof" ptask "$p" --owner agent tag --add "$gate" "$id" </dev/null >/dev/null 2>&1 || { say "route: could not gate $p $id #$gate"; continue; } ;;
       ungate)
-        untag=() copy_of=() dead_json='' copy_json='' dead_ids=()
+        untag=() copy_of=() dead_ids=()
         for g in $gate; do [[ $g != after/* ]] || dead_ids+=("${g#after/}"); done
-        [ ${#dead_ids[@]} = 0 ] || moved_copies_load "${dead_ids[@]}" || { say "route: could not read where the rows $p $id waits on went"; continue; }
+        if [ ${#dead_ids[@]} -gt 0 ]; then
+          out=$(dispatch_store moved-copies --self "$id" -- "${dead_ids[@]}" <<<"$board") ||
+            { say "route: could not read where the rows $p $id waits on went"; continue; }
+          while IFS=$'\t' read -r g to; do copy_of[$g]=$to; done <<<"$out"
+        fi
         for g in $gate; do
           case "$g" in
             outbox/*) outbox_copy "${g#outbox/}" "$id" "$prof" ;;
             pr/*) to='' ;;
-            *) moved_copy "${g#after/}" "$id" ;;
+            *) to=${copy_of[${g#after/}]:-} ;;
           esac
           untag+=(--remove "$g")
           for c in $to; do untag+=(--add "after/$c"); done
@@ -468,7 +473,7 @@ outbox_copy() {
         and any((.raw // "") | ascii_downcase | splits("\\s+"); . == $f)) | .id] | unique | join(" ")' <<<"$board")
 }
 
-# route_settle " <project>:<id> ..." -- route's settle move: the started rows no live item names (ROW_STATE_JQ) go by
+# route_settle " <project>:<id> ..." -- route's settle move: the started rows no live item names (rowstate_contract.rs) go by
 # reap's own rules once now, not at the next pass's reap: reap_done_rows un-starts or drops the row of an item that
 # ended failed or cancelled, and unstart_orphans closes one whose item landed (land_orphan) or, past
 # DISPATCH_REAP_GRACE, closed ok with no PR (orphan_settle), leaving the rest to the orphan timer. Such an item ended

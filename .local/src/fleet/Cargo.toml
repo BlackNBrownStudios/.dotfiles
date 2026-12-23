@@ -83,6 +83,11 @@ path = "src/bin/agent-land.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "release-state"
+path = "src/bin/release-state.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "fleet-forge"
 path = "src/bin/fleet-forge.rs"
 required-features = ["front"]

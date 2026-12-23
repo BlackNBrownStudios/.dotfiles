@@ -345,14 +345,14 @@ load 'fleet_dispatch_run_harness_part2'
   project game beta "$SANDBOX/repos/game"
   mkdir -p "$SANDBOX/repos/game"; git init -q "$SANDBOX/repos/game"
   git -C "$SANDBOX/repos/game" remote add origin git@github.com:Org/game.git
-  run here_clone_why '{"slug":"v","project":"game","stacked_on":"base=Org/harness#49"}'
+  run own_checkout_why '{"slug":"v","project":"game","stacked_on":"base=Org/harness#49"}'
   assert_output "this machine has no checkout of Org/harness, whose open PR #49 it is stacked on"
   # NEGATIVE CONTROLS: stacked on its own repo's PR, or on a repo the map gives a checkout of here, it starts here.
-  run here_clone_why '{"slug":"v","project":"game","stacked_on":"base=Org/game#49"}'
+  run own_checkout_why '{"slug":"v","project":"game","stacked_on":"base=Org/game#49"}'
   assert_output ''
   project harness alpha "$SANDBOX/repos/harness"
   mkdir -p "$SANDBOX/repos/harness"; git init -q "$SANDBOX/repos/harness"
   git -C "$SANDBOX/repos/harness" remote add origin git@github.com:Org/harness.git
-  run here_clone_why '{"slug":"v","project":"game","stacked_on":"base=Org/harness#49"}'
+  run own_checkout_why '{"slug":"v","project":"game","stacked_on":"base=Org/harness#49"}'
   assert_output ''
 }

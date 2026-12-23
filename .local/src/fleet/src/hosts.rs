@@ -49,6 +49,27 @@ pub fn this_host() -> String {
         .unwrap_or_else(short_name)
 }
 
+/// The machine that holds `lease` (fleet or tools), as fleet-hosts.sh's fleet_lease_host reads it: empty
+/// for this one, the other machine's name, none when no holder is known (a holder named for this machine
+/// is its own lapsed record). Both reads are local, no network.
+pub fn lease_holder(lease: &str) -> Option<String> {
+    let ask = |verb: &str| {
+        crate::output(
+            Command::new(lease_tool())
+                .args([verb, "--lease", lease])
+                .stdin(Stdio::null())
+                .stderr(Stdio::null()),
+        )
+        .ok()
+    };
+    if ask("held").is_some_and(|o| o.status.success()) {
+        return Some(String::new());
+    }
+    let o = ask("holder").filter(|o| o.status.success())?;
+    let host = String::from_utf8_lossy(&o.stdout).trim_end().to_string();
+    (!host.is_empty() && host != this_host()).then_some(host)
+}
+
 /// The fleet lease tool: FLEET_LEASE, else `fleet-lease`.
 pub fn lease_tool() -> String {
     std::env::var("FLEET_LEASE")
@@ -801,40 +822,6 @@ pub fn panel_snapshot() -> Vec<String> {
         .map_or_else(|_| Vec::new(), |t| panel_fresh(&t, crate::clock::now_f64()))
 }
 
-/// Who holds a lease, from the lease record this machine last saw (no network).
-#[derive(Debug, PartialEq)]
-pub enum Holder {
-    /// This machine holds it.
-    Here,
-    /// The machine of this name does.
-    Other(String),
-    /// No machine is known to: no record, or this machine's own lapsed one.
-    Unknown,
-}
-
-/// fleet_lease_host (fleet-hosts.sh), ported: `fleet-lease held --lease L` exit 0 is this machine;
-/// else `fleet-lease holder --lease L` names the holder, unless it names none or this machine
-/// ([`this_host`]), whose record `held` just refused as lapsed.
-pub fn lease_holder(lease: &str) -> Holder {
-    let run = |verb: &str| {
-        let mut c = Command::new("fleet-lease");
-        c.args([verb, "--lease", lease])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null());
-        crate::code_and_out(&mut c)
-    };
-    if run("held").0 == 0 {
-        return Holder::Here;
-    }
-    let (rc, out) = run("holder");
-    let h = out.trim_end_matches('\n');
-    if rc == 0 && !h.is_empty() && h != this_host() {
-        Holder::Other(h.to_string())
-    } else {
-        Holder::Unknown
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1040,7 +1027,7 @@ all:
         assert!(due(&st, &t), "never fetched");
         touch(&st);
         assert!(!due(&st, &t), "just fetched");
-        let now = crate::clock::now();
+        let now = crate::clock::now() as i64;
         assert!(older(&st, 900, now + 900));
         assert!(!older(&st, 900, now + 899));
         std::fs::remove_file(&st).unwrap();

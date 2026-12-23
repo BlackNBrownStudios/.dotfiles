@@ -30,7 +30,7 @@
 //! - A refusal ends stderr with Forgejo's reason (a protected branch, a 409 stale head), or the
 //!   client's line naming the proxy that refused it before Forgejo saw it, which fail prints last.
 //! - A rename's old path is listed: moving a file out of a Judge authority name is critical
-//!   (validate_gate).
+//!   (validate gate).
 //! - Statuses are read on every page, since CI statuses posted after a verdict would push it off the
 //!   first one; Forgejo's own list, not pr-head-checks, which reads a warning as a pass.
 //! - gh from a checkout reaped under a running landing runs from /, with the PR's repo in GH_REPO, as
@@ -425,6 +425,7 @@ fn gh_rules(out: &str) -> (Policy, bool) {
         return (
             Policy {
                 required_names: Some("[]".into()),
+                queue: Some("unread"),
                 ..Policy::default()
             },
             false,
@@ -501,7 +502,8 @@ fn gh_protection(mut p: Policy, read: Result<&str, &str>) -> Policy {
     p
 }
 
-/// branch-policy: the base's policy on the PR's forge; a read that fails sets nothing.
+/// branch-policy: the base's policy on the PR's forge; a read that fails sets nothing but `queue unread`
+/// on GitHub, so agent-land's exit still disarms a PR there (`disarm` in queue.rs).
 fn branch_policy(pr: &Pr, repo: &str, base: &str) -> Policy {
     if !pr.fj.is_empty() {
         let Ok(mut cl) = client(&pr.fj) else {
@@ -511,7 +513,10 @@ fn branch_policy(pr: &Pr, repo: &str, base: &str) -> Policy {
     }
     let rules = format!("repos/{repo}/rules/branches/{base}");
     let Ok(out) = gh(&strs(&["api", &rules]), None, pr) else {
-        return Policy::default();
+        return Policy {
+            queue: Some("unread"),
+            ..Policy::default()
+        };
     };
     let (p, more) = gh_rules(&String::from_utf8_lossy(&out));
     if !more {

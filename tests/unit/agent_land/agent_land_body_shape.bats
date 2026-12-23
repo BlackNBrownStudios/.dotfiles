@@ -69,6 +69,8 @@ git ls-tree --full-tree --name-only HEAD -- scripts/test/quarantine.py config/ci
 git grep -qF shape-grow HEAD -- .github/workflows .forgejo/workflows
 git merge-base HEAD origin/main
 shape-grow --body - 5eedbase5eedbase HEAD
+git merge-base HEAD origin/main
+git diff --summary -M 5eedbase5eedbase HEAD
 gh pr checks 42
 gh pr checks 42 --json name,bucket,workflow
 git rev-parse HEAD

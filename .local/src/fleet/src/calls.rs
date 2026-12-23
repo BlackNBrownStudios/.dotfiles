@@ -9,6 +9,7 @@ use crate::json::{self, Value};
 use crate::var;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// `AGENTCTL_CALLS`, else `${XDG_STATE_HOME:-~/.local/state}/agentctl/calls.jsonl`.
 pub fn path() -> PathBuf {
@@ -25,7 +26,7 @@ pub fn path() -> PathBuf {
     state.join("agentctl/calls.jsonl")
 }
 
-/// The call log at `calls` and its rotations (`calls.jsonl.N`, the older ones gzipped), in name order;
+/// The call log at `calls` and its rotations (`calls.jsonl.N`, the older ones gzipped), sorted by name;
 /// none when its directory does not exist.
 pub fn files(calls: &Path) -> Result<Vec<PathBuf>, String> {
     let (Some(dir), Some(base)) = (calls.parent(), calls.file_name().and_then(|b| b.to_str()))
@@ -44,7 +45,7 @@ pub fn files(calls: &Path) -> Result<Vec<PathBuf>, String> {
     };
     let mut files: Vec<PathBuf> = entries
         .flatten()
-        .filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with(base)))
+        .filter(|e| e.file_name().to_str().is_some_and(|n| rotation(n, base)))
         .map(|e| e.path())
         .collect();
     files.sort();
@@ -59,7 +60,7 @@ pub fn text(calls: &Path) -> (String, Option<String>) {
         Ok(f) => f,
         Err(e) => return (String::new(), Some(e)),
     };
-    let mut cmd = std::process::Command::new("zcat");
+    let mut cmd = Command::new("zcat");
     cmd.arg("-f")
         .arg("--")
         .args(&files)
@@ -98,20 +99,22 @@ pub fn new_id() -> String {
 /// is said; the call it records has already run.
 pub fn append(line: &str) {
     let p = path();
-    if let Some(d) = p.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    let r = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&p)
-        .and_then(|f| {
-            f.lock()?;
-            (&f).write_all(format!("{line}\n").as_bytes())
-        });
-    if let Err(e) = r {
+    if let Err(e) = append_locked(&p, line) {
         eprintln!("calls: cannot append to {}: {e}", p.display());
     }
+}
+
+/// `line` appended to `path` under the file's flock, its directory made first.
+pub(crate) fn append_locked(path: &std::path::Path, line: &str) -> std::io::Result<()> {
+    if let Some(d) = path.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    f.lock()?;
+    (&f).write_all(format!("{line}\n").as_bytes())
 }
 
 /// The reply's text, as a plain run prints it, and the result object the line reads (`{}` when
@@ -325,9 +328,48 @@ pub fn session(name: &str, at: i64, ms: i64, usage: &Value) {
     }
 }
 
+/// `base` itself or a rotation logrotate made of it (`.N`, `.N.gz`): a copy left beside it is not.
+fn rotation(name: &str, base: &str) -> bool {
+    let number = |r: &str| {
+        let n = r.strip_suffix(".gz").unwrap_or(r);
+        !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+    };
+    name.strip_prefix(base)
+        .is_some_and(|r| r.is_empty() || r.strip_prefix('.').is_some_and(number))
+}
+
+/// The model that served a call: what answered, else what was asked for.
+pub fn model(call: &Value) -> &Value {
+    call.or("gen_ai.response.model", call.at("gen_ai.request.model"))
+}
+
+/// Who made each call of the ledger, and for what: `agent`, `harness`, `at`, `session_id`,
+/// `cost_usd` and `model`. A torn line is skipped. With them, why they are not all of them.
+pub fn made(ledger: &Path) -> (Vec<Value>, Option<String>) {
+    let (text, why) = text(ledger);
+    let made = text.lines().filter_map(json::parse).map(cut).collect();
+    (made, why)
+}
+
+fn cut(call: Value) -> Value {
+    let mut kv: Vec<(&str, Value)> = ["agent", "harness", "at", "session_id", "cost_usd"]
+        .map(|k| (k, call.at(k).clone()))
+        .to_vec();
+    kv.push(("model", model(&call).clone()));
+    Value::obj(kv)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rotation_is_numbered_and_a_copy_is_not_one() {
+        let base = "calls.jsonl";
+        let of = |n: &str| rotation(n, base);
+        assert!(of("calls.jsonl") && of("calls.jsonl.1") && of("calls.jsonl.12.gz"));
+        assert!(!of("calls.jsonl.bak") && !of("calls.jsonl~") && !of("calls.jsonl.gz"));
+    }
 
     #[test]
     fn a_reply_reads_as_each_harness_writes_it() {

@@ -41,6 +41,7 @@ SH
   # gh-app: acme has an installation, broken fails to mint, anyone else has none; the login ignores case.
   cat > "$STUB/gh-app" <<'SH'
 #!/usr/bin/env bash
+echo "${XDG_CACHE_HOME:-}" >> "$BATS_TEST_TMPDIR/app-cache"
 case "${2,,}" in acme) echo tok-acme ;; broken) echo 'gh-app: minting failed' >&2; exit 1 ;; *) exit 2 ;; esac
 SH
   # The suite's throwaway HOME (helpers/suite_home.bash) as the account's home, so the wrapper's
@@ -580,7 +581,7 @@ calls() { grep -vc '^[^|]*|api rate_limit' "$BATS_TEST_TMPDIR/real.log" || true;
   assert_equal "$(ls "$TMPDIR" | wc -l)" 0
 }
 
-# ar-6683: split_gate's `gh search prs` failed 20 agent-land runs on a spent GraphQL budget (2026-11-27).
+# ar-6683: split gate's `gh search prs` failed 20 agent-land runs on a spent GraphQL budget (2026-11-27).
 # sleep is a stub that logs its seconds, so each wait is checked without being slept.
 rate_setup() {
   printf '#!/usr/bin/env bash\necho "$1" >> "$BATS_TEST_TMPDIR/slept"\n' > "$STUB/sleep"
@@ -819,6 +820,55 @@ refused() { RATE=99 RATE_ERR="$SECONDARY" run -75 --separate-stderr as_caller fl
   assert_equal "$(token)" none
   assert_equal "$(bucket)" user:app-denied
   [ -z "$(ls "$GH_CALLS_DIR"/app-spent-* 2>/dev/null)" ]
+}
+
+# app_wait_setup: rate_setup whose sleep also lets the back-off it slept through pass.
+app_wait_setup() {
+  rate_setup
+  printf 'read -r _ p < "$GH_CALLS_DIR/app-spent-acme-core"\necho "1 $p" > "$GH_CALLS_DIR/app-spent-acme-core"\n' >> "$STUB/sleep"
+}
+
+# 2026-12-22: one refusal of a failed job's log left the nightly's `store ci` partial (ar-11280).
+@test "app budget: before GH_APP_WAIT_UNTIL a refused read waits the back-off out and is answered by the App" {
+  app_wait_setup
+  export XDG_CACHE_HOME="$BATS_TEST_TMPDIR/xdg"
+  local args
+  for args in 'run view -R acme/x --job 7 --log-failed' 'run list -R acme/x -w test.yml' 'api repos/acme/x/pulls'; do
+    rm -f "$BATS_TEST_TMPDIR/real.log" "$BATS_TEST_TMPDIR/slept" "$BATS_TEST_TMPDIR/app-cache"
+    # $args unquoted: each is a command line of plain words
+    GH_APP_WAIT_UNTIL=$(( $(date +%s) + 600 )) RATE=1 RATE_ERR="$SECONDARY" REAL_OUT=ok run --separate-stderr as_caller ci-failures.py $args
+    assert_success
+    assert_output ok
+    assert_equal "$stderr" ""
+    [ "$(slept)" -ge 58 ]
+    [ "$(slept)" -le 60 ]
+    assert_equal "$(grep -c '^none|' "$BATS_TEST_TMPDIR/real.log")" 0
+    assert_equal "$(bucket)" app:acme
+    [ ! -e "$GH_CALLS_DIR/app-spent-acme-core" ]
+    # both tokens come from the caller's cache, never a run log read's private one
+    assert_equal "$(sort -u "$BATS_TEST_TMPDIR/app-cache")" "$XDG_CACHE_HOME"
+  done
+}
+
+@test "app budget: a read held by another's back-off waits before GH_APP_WAIT_UNTIL; past it, on a spent budget or a bad value it exits 75" {
+  app_wait_setup
+  mkdir -p "$GH_CALLS_DIR" "$BATS_TEST_TMPDIR/mine"
+  local f="$GH_CALLS_DIR/app-spent-acme-core" now; now=$(date +%s)
+  echo "$((now + 300)) 480" > "$f"
+  # a caller's own exported names are not the wrapper's temps
+  out="$BATS_TEST_TMPDIR/mine" err="$BATS_TEST_TMPDIR/mine" lcache="$BATS_TEST_TMPDIR/mine" GH_APP_WAIT_UNTIL=$((now + 600)) REAL_OUT=ok \
+    run as_caller ci-failures.py run view 5 -R acme/x --json status
+  assert_success
+  assert_output ok
+  [ -d "$BATS_TEST_TMPDIR/mine" ]
+  rm "$BATS_TEST_TMPDIR/slept" "$BATS_TEST_TMPDIR/real.log"
+  local row
+  for row in "$((now + 900)) 960|$((now + 600))" "$((now + 300))|$((now + 600))" "$((now + 300)) 480|10m"; do
+    echo "${row%|*}" > "$f"
+    GH_APP_WAIT_UNTIL="${row#*|}" run -75 as_caller ci-failures.py run view 5 -R acme/x --json status
+  done
+  assert_equal "$(slept)" ""
+  [ ! -e "$BATS_TEST_TMPDIR/real.log" ]
 }
 
 # gh trusts any run-log zip in XDG_CACHE_HOME/gh and writes it non-atomically, so one interrupted

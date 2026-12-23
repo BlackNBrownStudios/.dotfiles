@@ -91,7 +91,7 @@ LOG
   assert_output 'the provider-hold check of go failed (exit 64), so it takes no start'
 }
 
-# 2026-11-26: 9 ocfree trainee runs ended on a provider refusal with no hold: ladder_back puts the item on claude, so the scan never read it (ar-4264).
+# 2026-11-26: 9 ocfree trainee runs ended on a provider refusal with no hold: a reject puts the item on claude, so the scan never read it (ar-4264).
 @test "provider hold: a trainee run sent back on a provider end holds the trainee's source, so the floor start is refused; a claude run's own end holds nothing (negative control)" {
   jq -n '{harnesses: {go: {launcher: "opencode", source: "go", end_classifier: "opencode", provider_hold_min: 300, timeout_min: 120, models: {glm: "go (glm-5.3)"}}}}' > "$SANDBOX/harnesses.json"
   HARNESSES="$SANDBOX/harnesses.json"
@@ -120,7 +120,7 @@ LOG
   provider_hold_scan
   run provider_hold_why go
   assert_failure
-  # A direct run sent back on a provider end (the direct-land verb, ladder_back) holds its source like a trainee's.
+  # A direct run sent back on a provider end (the direct-land verb) holds its source like a trainee's.
   rm -f "$PROVIDER_ENDS"
   agent-queue set tr trainee= direct=go:glm end_reason=provider >/dev/null; tr_sessions ses_evald
   provider_hold_scan

@@ -262,7 +262,7 @@ pub fn quarantined(quarantine: &str, state: &str, name: &str, now: i64) -> bool 
     quarantine_open(quarantine, name, now) && uncovered(quarantine, state, name).is_empty()
 }
 
-/// watch_paused: `<name>.yaml.paused` is there. Its state is kept for when it resumes, but it is no
+/// Whether `<name>.yaml.paused` is there. Its state is kept for when it resumes, but it is no
 /// live red.
 pub fn paused(watches: &str, name: &str) -> bool {
     std::path::Path::new(&format!("{watches}/{name}.yaml.paused")).exists()

@@ -181,12 +181,7 @@ fn langfuse_sessions() -> String {
 /// The call line: id, runner, model, time, cost, tokens, prompt, exit.
 fn call_line(call: &Value) -> String {
     let mut parts = vec![call.at("id").text(), call.at("agent").text()];
-    let model = call.at("gen_ai.response.model");
-    parts.push(if matches!(model, Value::Null) {
-        call.at("gen_ai.request.model").text()
-    } else {
-        model.text()
-    });
+    parts.push(crate::calls::model(call).text());
     if call.at("duration_ms").truthy() {
         let s = (call.at("duration_ms").f() / 100.0).round() / 10.0;
         parts.push(format!("{}s", json::num(s)));

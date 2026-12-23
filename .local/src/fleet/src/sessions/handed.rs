@@ -10,18 +10,10 @@ use super::landing::{self, Ask, Keep};
 use super::pass::Pass;
 use crate::ere::{digits, Ere};
 use crate::json::{self, Value};
+use crate::links_rules::joined;
 use agent_core::forge::remote;
 use std::collections::BTreeSet;
 use std::process::{Command, Stdio};
-
-/// A row field as jq's `. // ""` reads it, joined by `sep` when it is an array.
-pub(super) fn joined(v: &Value, sep: &str) -> String {
-    match v {
-        Value::Arr(a) => a.iter().map(Value::text).collect::<Vec<_>>().join(sep),
-        v if v.truthy() => v.text(),
-        _ => String::new(),
-    }
-}
 
 /// `row:<id>` when board row `row` (project:id) is open, waits on a gate (`gated_re`, plan-phases.sh
 /// BOARD_GATED_RE) and names PR `n` of `repo` (owner/repo, lowercased) in its text or details, as

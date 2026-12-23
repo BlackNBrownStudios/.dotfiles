@@ -648,6 +648,16 @@ mod tests {
     }
 
     #[test]
+    fn a_trailing_comment_is_no_part_of_a_shown_value() {
+        let t = "A=24  # one day\nB=\"x=1 # y\" # note\nC=o/r#1\nD= # none\nE='it # s'\nF=\"5\\\" disk #2\" # c\nG='a\\' # c\n";
+        let got: Vec<String> = assignments(t, "/h").into_iter().map(|(_, v)| v).collect();
+        assert_eq!(
+            got,
+            ["24", "x=1 # y", "o/r#1", "", "it # s", "5\" disk #2", "a\\"]
+        );
+    }
+
+    #[test]
     fn shell_quote_is_one_word() {
         assert_eq!(shell_quote("/h/.claude-b"), "/h/.claude-b");
         assert_eq!(shell_quote(""), "''");

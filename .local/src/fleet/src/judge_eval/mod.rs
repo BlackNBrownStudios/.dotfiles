@@ -8,7 +8,7 @@ pub mod cli;
 mod prompts;
 
 use crate::ere::Ere;
-use crate::hosts::{lease_holder, Holder};
+use crate::hosts::lease_holder;
 use crate::json::Value;
 use crate::text::find;
 use agent_core::conf::{Assigned, Conf};
@@ -184,7 +184,7 @@ pub(crate) type Held = (String, String, Vec<String>);
 pub(crate) fn calls_where(
     confs: &Confs,
     lanes: &[String],
-    holder: impl Fn(&str) -> Holder,
+    holder: impl Fn(&str) -> Option<String>,
     say: &mut dyn FnMut(String),
 ) -> Result<Vec<Held>, String> {
     let mut by: Vec<(String, Vec<String>)> = Vec::new();
@@ -200,12 +200,12 @@ pub(crate) fn calls_where(
     let mut out = Vec::new();
     for (l, ls) in by {
         match holder(&l) {
-            Holder::Unknown => say(format!(
+            None => say(format!(
                 "no machine is known to hold the {l} lease (fleet-lease status --lease {l}), so the calls of {} are this machine's own",
                 ls.join(" ")
             )),
-            Holder::Other(h) => out.push((h, l, ls)),
-            Holder::Here => {}
+            Some(h) if h.is_empty() => {} // this machine
+            Some(h) => out.push((h, l, ls)),
         }
     }
     Ok(out)
@@ -411,8 +411,8 @@ mod tests {
             &c,
             &lanes,
             |l| match l {
-                "fleet" => Holder::Other("box".into()),
-                _ => Holder::Unknown,
+                "fleet" => Some("box".into()),
+                _ => None,
             },
             &mut |m| said.push(m),
         );
@@ -428,7 +428,7 @@ mod tests {
         // negative control: a lease this machine holds reads here, unsaid
         let mut said = Vec::new();
         assert!(
-            calls_where(&c, &lanes, |_| Holder::Here, &mut |m| said.push(m))
+            calls_where(&c, &lanes, |_| Some(String::new()), &mut |m| said.push(m))
                 .unwrap()
                 .is_empty()
         );
@@ -521,7 +521,7 @@ mod tests {
         let bad = s(&["noted", "sub"]);
         let e = every_node(&c, &bad).unwrap_err();
         assert!(e.contains("SCOPE in sub.conf cannot be read"), "{e}");
-        assert!(calls_where(&c, &bad, |_| Holder::Here, &mut |_| ()).is_err());
+        assert!(calls_where(&c, &bad, |_| Some(String::new()), &mut |_| ()).is_err());
         let e = lane_shas(&c, &bad).unwrap_err();
         assert!(e.contains("PROMPT in sub.conf cannot be read"), "{e}");
         // a command may set any key, so the conf is refused whole

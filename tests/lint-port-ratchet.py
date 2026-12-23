@@ -17,8 +17,7 @@ merge commit's first parent in CI, else the merge base with origin/main):
   bottom-up step of a port; it is retired when the bash that calls it is ported, and the op with it.
 - lines: the shell-side lines (every tracked file but .md, tests/ and .bats) of each tool the port
   targets (TOOLS), under .local/src/<tool>, and its entry at .local/bin/<tool> while that is a file and
-  not yet a link into the tree, so moving the entry reads as a move and not as new bash;
-  plus its python under .local/lib (PYTHON).
+  not yet a link into the tree, so moving the entry reads as a move and not as new bash.
 
 The rules:
 
@@ -65,14 +64,12 @@ CRATE = ".local/src/fleet/src/"
 TOOLS = ("agent-queue", "agent-land", "fleet-dispatch", "fleet-sessions", "fleet-bench", "judge-eval",
          "fleet-triage", "claude-acct", "agent-ask", "fleet-shepherd", "agentctl-session-outcomes",
          "day-log")
-# Python a port replaces that sits outside its tool's tree: its lines are the tool's.
-PYTHON = {".local/lib/day-log-snapshots.py": "day-log"}
 # A shell -c script that sources the lib it is handed: `. "$1"`, `. \"$1\"`, `. "$0"`.
 SOURCES = re.compile(r'\.\s+\\?"\$[0-9]\\?"')
-# A bash file named in a string literal: the lib a bridge sources (`sys::bash(&["fleet-hosts.sh"], ..)`,
-# `env.lib("tmux-pane.sh")`), or a script Rust runs. Every bridge names its lib somewhere, so a new lib
-# crossed is a new literal; a new call through an existing bridge helper (pane_run, sys::ok) is not
-# counted, and the helper retires with its lib.
+# A bash file named in a string literal: a lib or script Rust runs (`sys::shared("lib/mem0.sh", ..)`,
+# `libs.join("tmux-pane.sh")`). Every call names its file somewhere, so a new lib crossed is a new
+# literal; a new call through an existing helper (pane_run, sys::ok) is not counted, and the helper
+# retires with its lib.
 LIB_LITERAL = re.compile(r'([\w./-]+\.sh)"')
 # A bash call into a Rust store op: the tool run with `store`, or a wrapper that does.
 STORE_WRAPPERS = ("aq_store", "bench_store", "acct_store", "sess_store", "_watch_store", "dispatch_store")
@@ -151,15 +148,15 @@ def storeops(root, files, rev=None):
 
 
 def tool_lines(root, files, rev=None, code=False):
-    """tool -> its lines under .local/src/<tool> and in a .local/bin/<tool> that is no link, and in PYTHON (code=True: only code lines, for rule 3)."""
+    """tool -> its lines under .local/src/<tool> and in a .local/bin/<tool> that is no link (code=True: only code lines, for rule 3)."""
     counts = collections.Counter()
     for path in files:
         parts = path.split("/")
         in_tree = len(parts) > 3 and parts[:2] == [".local", "src"]
         entry = len(parts) == 3 and parts[:2] == [".local", "bin"]
-        tool = parts[2] if in_tree or entry else PYTHON.get(path)
-        if tool not in TOOLS:
+        if not (in_tree or entry) or parts[2] not in TOOLS:
             continue
+        tool = parts[2]
         if path.endswith((".md", ".bats")) or "/tests/" in path or "/test/" in path:
             continue
         text = read_at(root, path, rev)
@@ -313,16 +310,6 @@ def self_test():
         put(".local/src/agent-ask/more.sh", "#!/usr/bin/env bash\nh() { :; }\n")
         checks.append(("a feat that moves it and adds bash fails", against("--title", "feat(ask): move") == 1))
         commit("entry moved")
-        put(".local/src/day-log/day-log", "#!/usr/bin/env bash\nf() { :; }\n")
-        put(".local/lib/day-log-snapshots.py", "a = 1\nb = 2\nc = 3\n")
-        commit("python beside the lib")
-        put(".local/src/day-log/day-log", '#!/usr/bin/env bash\nf() { :; }\ng() { "$FRONT" store op; }\n')
-        checks.append(("a store-op call that cuts nothing fails", against() == 1))
-        put(".local/lib/day-log-snapshots.py", "a = 1\n")
-        checks.append(("a store-op call that replaces the tool's python passes", against() == 0))
-        put(".local/lib/day-log-snapshots.py", "a = 1\n" * 9)
-        checks.append(("a feat that grows the tool's python fails", against("--title", "feat(d): more") == 1))
-        commit("python moved")
         dsh, drs = ".local/src/fleet-dispatch/d.sh", ".local/src/fleet/src/dispatch/m.rs"
 
         def code(n, name="f"):

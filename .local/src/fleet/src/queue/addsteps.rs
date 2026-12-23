@@ -243,6 +243,8 @@ pub struct Admit<'a> {
     pub pulled: bool,
     /// AQ_ROWS_FILED, as add_gates reads it.
     pub rows_filed: &'a str,
+    /// The gates holding a row the phase takes in Waiting: the add waits on them too, filed as that row.
+    pub held: &'a str,
     /// The caller's own machinery may queue an item still held: dispatch's adds (a validate item waits
     /// on its author) and a plan's phases (fleet-dispatch reap_held_rows returns them once rows exist).
     pub queue_holds: bool,
@@ -295,7 +297,7 @@ pub fn admit(w: &World, a: &Admit, land_pull: impl FnOnce() -> bool) -> Result<A
         let mut e = Eval::new(w);
         out.under_way = admit::land_step(a.caller_item, a.title, a.line, a.pr, |r| e.pr_state(r));
     }
-    if !a.running && (!a.pull || !a.from.starts_with("board:")) {
+    if !a.running && (!a.held.is_empty() || !a.pull || !a.from.starts_with("board:")) {
         let after = if a.after.is_empty() {
             landing_after(w, a.caller_item, a.pull, a.text)
         } else {
@@ -304,7 +306,8 @@ pub fn admit(w: &World, a: &Admit, land_pull: impl FnOnce() -> bool) -> Result<A
         let g = writers::add_gates(w, a.slug, &after, a.tags, a.rows_filed)?;
         let pulled = a.pulled || (out.under_way && land_pull());
         admit::job_keep_gates(a.mode, pulled, &g.rows)?;
-        out.held_board = a.pulled && !a.queue_holds && a.mode != "job" && !g.hold.is_empty();
+        out.held_board = !a.held.is_empty()
+            || (a.pulled && !a.queue_holds && a.mode != "job" && !g.hold.is_empty());
         if !g.rows.is_empty() || !pulled || out.held_board {
             let p = writers::Pending {
                 slug: a.slug,
@@ -315,7 +318,8 @@ pub fn admit(w: &World, a: &Admit, land_pull: impl FnOnce() -> bool) -> Result<A
                 keep_after: "",
                 own_pr_set: "",
             };
-            out.gates = writers::board_gates(w, &p, !g.hold.is_empty(), &g.rows)?;
+            let own = writers::board_gates(w, &p, !g.hold.is_empty(), &g.rows)?;
+            out.gates = word_list(&format!("{own} {}", a.held)).join(" ");
         }
         (out.after, out.rows, out.hold) = (g.items, g.rows, g.hold);
     }
@@ -545,6 +549,7 @@ mod tests {
             pull: false,
             pulled: true,
             rows_filed: "",
+            held: "",
             queue_holds: true,
         }
     }

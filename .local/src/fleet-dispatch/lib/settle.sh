@@ -17,27 +17,20 @@ item_sessions() {
   return 0
 }
 
-# item_restarted <item json> <server> <tmux session> <started> -- the item now names a different start than the one
-# item_sessions listed: its `session:` or `started:` changed (requeued and started again). Moving to queued/ drops
-# `started:` and moving to running sets it again, so a new start never matches the old one. An item that could not
-# be read (empty json) returns false, and settle_item handles it as before.
-item_restarted() {
-  jq -e --arg sv "$2" --arg ss "$3" --arg t "$4" '
-    ((.session // "") | index(":")) as $i
-    | [(if $i then .session[:$i] else "" end), (if $i then .session[$i + 1:] else "" end), (.started // "")] != [$sv, $ss, $t]' <<<"$1" >/dev/null 2>&1
-}
-
-# reap_settle <slug> <server> <tmux session> <started> <session label> [lost host] -- reap_once's settle of an item
+# reap_settle <slug> <server> <tmux session> <started> <session label> [lost host] [host] -- reap_once's settle of an item
 # whose listed session is gone: settle_item, then settle_row. The list was read at the start of the pass, which can
 # run for minutes: an item requeued and started again since then belongs to its new session, so it is left with
 # its miss mark cleared (ar-8374: nc-157 failed on its ended trainee session while its next run was live). This
 # narrows the window to the moment between this read and settle_item's move, whose --if checks only the state.
-# The item is read twice, before the settle (item_restarted, settle_item) and after (settle_row, the closed check), not 5 times (ar-9667).
+# The item is read twice, before the settle (store op item-restarted, settle_item) and after (settle_row, the closed check), not 5 times (ar-9667).
 reap_settle() {
-  local it why
-  why=$(lost_why "${6:-}" "$1" "$4")
+  local it why; why=$(lost_why "${6:-}" "$1" "$4")
   it=$(agent-queue show "$1" --json 2>/dev/null)
-  if item_restarted "$it" "$2" "$3" "$4"; then
+  # Its worker is asked about this read, not the pass's list: stores_fresh may have pulled the close since. The ssh takes
+  # time, so the item is read again. A review item is asked in settle_closed alone: its PR is read every pass, with no ssh.
+  if [ "$(item_state "$1" "$it")" = running ] && peer_ahead "$1" "${7:-}" running "$it"; then return 0; fi
+  [ -z "${7:-}" ] || it=$(agent-queue show "$1" --json 2>/dev/null)
+  if dispatch_store item-restarted --session "$2:$3" --started "$4" <<<"$it" 2>/dev/null; then
     reap_seen "$1"; logline "reaped $5: queue item $1 left: it was started again during this pass"; return 0
   fi
   settle_item "$1" "$5" "${6:-}" "$why" "$it"
@@ -309,7 +302,8 @@ host_item_gone() {
 
 host_lost() {
   local h="$1" f="$DIR/host-miss/$1" now first last b rc=0
-  if [ -z "${REAP_HOST[$h]+set}" ]; then
+  # This machine is no worker to lose: unprobed, it has no boot time either, so lost_why reads its OOM kill as one.
+  if [ "$h" != "${FLEET_HOST:-}" ] && [ -z "${REAP_HOST[$h]+set}" ]; then
     b=$(fleet_host_run "$h" awk '/^btime / {print $2}' /proc/stat 2>/dev/null) || rc=$?
     REAP_HOST[$h]="0${b:+ $b}"   # with its boot time (host_btime) when it said one
     if [ "$rc" -ne 255 ]; then rm -f "$f"
@@ -330,7 +324,7 @@ host_lost() {
       fi
     fi
   fi
-  [ "${REAP_HOST[$h]}" = 1 ]
+  [ "${REAP_HOST[$h]:-}" = 1 ]
 }
 
 # restoring <server> <tmux session> <session id> -- exit 0 when a lost pane record (world_lost) still
@@ -380,19 +374,19 @@ item_ask() {
     END { print (id != "" ? id : (mine != "" ? mine : run)) }' <<<"$asks"
 }
 
-# settle_held -> rc 0 while the land stage's hold (stage_held land) stops settling: the registry folds settle
-# (merged -> done) into land, so the one switch stops both. No row is closed or handed back, and once it is released
-# the next pass settles them (close_row, settle_row, unstart_orphans). Nothing is logged: `stopped` and Home show the hold.
-settle_held() { stage_held land >/dev/null; }
-
-# row_close <store op> <item json> <slug> [open] -- a row closer (fleet src/dispatch/closers.rs), what it did shown. One
-# that cannot settle exits 3 with the reason and the title, a line each, for reap_stuck.
-row_close() {
-  local op=$1 it=$2 out rc=0; shift 2
-  out=$(dispatch_store "$op" -- "$@" <<<"$it") || rc=$?
-  if [ "$rc" = 3 ]; then reap_stuck "$1" "$it" "$DISPATCH_ORPHAN_HOURS" "${out%%$'\n'*}" "${out#*$'\n'}"
-  elif [ -n "$out" ]; then echo "$out"; fi
-  return 0   # what it could not settle is reap_stuck's to ask about: land_orphan reads this exit
+# settled <store op and words> -- a native settler (fleet src/dispatch/closers.rs `tell`), its stdin the op's and what it
+# did shown. A row it could not settle prints as \x1f<slug>\x1f<reason>\x1f<title>\x1f<item json>: reap_stuck's.
+settled() {
+  local out rc=0 l slug why title it
+  out=$(dispatch_store "$@") || rc=$?
+  while IFS= read -r l; do
+    case "$l" in
+    $'\x1f'*) IFS=$'\x1f' read -r _ slug why title it <<<"$l"
+      reap_stuck "$slug" "$it" "$DISPATCH_ORPHAN_HOURS" "$why" "$title" </dev/null ;;
+    ?*) echo "$l" ;;
+    esac
+  done <<<"$out"
+  return "$rc"
 }
 
 # close_row <slug> [open] [item json] -- closes the started (or, with `open`, not started: land_row) row of an item
@@ -400,7 +394,8 @@ row_close() {
 close_row() {
   local it=${3:-}
   [ -n "$it" ] || it=$(agent-queue show "$1" --json 2>/dev/null) || return 0
-  row_close close-row "$it" "$1" ${2:+"$2"}
+  settled close-row -- "$1" ${2:+"$2"} <<<"$it"
+  return 0   # a refused call is said by the op, and the next pass reads the row again
 }
 
 # settle_row <slug> [item json] -- hands back the row of an item that ended failed or cancelled: un-started with a
@@ -408,12 +403,13 @@ close_row() {
 settle_row() {
   local it=${2-}
   [ $# -ge 2 ] || it=$(agent-queue show "$1" --json 2>/dev/null) || return 0
-  row_close settle-row "$it" "$1"
+  settled settle-row -- "$1" <<<"$it"
+  return 0
 }
 
-# item_pr_state <slug> <item json> -> PR_STATE_JQ's line for the item's PR (fleet src/dispatch/closers.rs); fails when
+# item_pr_state <slug> <item json> -> the PR_STATE line of the item's PR (fleet src/dispatch/closers.rs); fails when
 # its forge cannot be read, 3 when a pr: of one PR names one its forge says does not exist.
-item_pr_state() { dispatch_store item-pr-state --fields "$PR_STATE_JSON" --filter "$PR_STATE_JQ" -- "$1" <<<"$2"; }
+item_pr_state() { dispatch_store item-pr-state --fields "$PR_STATE_JSON" -- "$1" <<<"$2"; }
 
 # restart_human_item <slug> <item json> <end reason> -- the human's own requeued item keeps its start-now
 # lane (agent-queue start: add's guards, no new bypass), except after a usage limit or a provider refusal: a hand
@@ -421,21 +417,6 @@ item_pr_state() { dispatch_store item-pr-state --fields "$PR_STATE_JSON" --filte
 # launch cannot read the reap loop's pipe.
 restart_human_item() {
   [ "$3" = limit ] || [ "$3" = provider ] || [ "$(jq -r '.from // ""' <<<"$2")" != human ] || agent-queue start "$1" </dev/null 3<&- || true
-}
-
-# after_cleared_since <item json> <time> -> the item's after: item that closed last, when every one closed ok (a cancelled one holds it, hold_for)
-# and that one finished after <time> (both UTC ISO stamps, so they compare as text); fails otherwise,
-# and on an after: word that is no item, a board row's id too: a row's close carries a date and no time to compare.
-after_cleared_since() {
-  local a j st fin last='' lastfin=''
-  for a in $(jq -r '.after // ""' <<<"$1"); do
-    j=$(agent-queue show "$a" --json 2>/dev/null) || return 1
-    IFS=$'\x1f' read -r st fin < <(jq -r '[(.state // "") + "/" + (.status // ""), .finished // ""] | join("\u001f")' <<<"$j")
-    [ "$st" = done/ok ] || return 1
-    [[ ! "$fin" > "$lastfin" ]] || last=$a lastfin=$fin
-  done
-  [ -n "$last" ] && [ -n "$2" ] && [[ "$lastfin" > "$2" ]] || return 1
-  echo "$last"
 }
 
 # settle_partial <slug> <session> -- settle_item for an item merged as a partial. A partial merge proves only
@@ -456,7 +437,7 @@ settle_partial() {
   local cleared='' merged='' since head a said
   if [ "$st" = review ]; then
     since=$(jq -r '.review // ""' <<<"$it")
-    cleared=$(after_cleared_since "$it" "$since") || cleared=''
+    cleared=$(dispatch_store after-cleared --since "$since" <<<"$it") || cleared=''
     [ -n "$cleared" ] || merged=$(partial_rest_merged "$it" "$since") || merged=''
   fi
   # A live validate item lands it, or is cancelled once its rest merged (partial_validate_held).
@@ -509,18 +490,23 @@ settle_partial() {
 # PR no longer open gets the run's usual requeue or park.
 awaits_checks() { jq -e '.end_reason == "handoff" and (.awaiting // "") != ""' <<<"$1" >/dev/null; }
 
-# handoff_ended <slug> <state> <server> <session> <host> <live> -- exit 0 for an item in review on this host whose run
-# handed it off awaiting its PR's checks (awaits_checks): that run has ended whatever its pane does. Told to wind down,
+# handoff_ended <slug> <state> <server> <session> <host> <live> <started> <claude sessions> -- exit 0 for an item in
+# review on this host whose run handed it off awaiting its PR's checks (awaits_checks): that run has ended whatever its pane does. Told to wind down,
 # it may idle at its prompt for good, and reap_once leaves a live session parked on a PR to itself, so own_parked_pr
 # never owned the PR: P1 of can-we-do-a-frolicking-mitten handed off .dotfiles#4709 at 19:27 and its cancelled image
 # job sat 14h with no rerun, then behind a lost pane record that restore never consumed (ar-7748). A session still
 # open (<live> 0) is closed as its /wind-down would have, so the fix-ci or lander own_parked_pr starts is the PR's
-# only agent; one that will not close leaves the item for the next pass. A peer host's item keeps host_lost's witness.
+# only agent; one that will not close leaves the item for the next pass. A session another item now holds
+# (session_reused) is that item's: it is left open and this item's own has ended. A peer host's item keeps host_lost's witness.
 handoff_ended() {
   [ "$2" = review ] && [ -z "$5" ] && awaits_checks "$(reap_item "$1")" || return 1
   [ "$6" = 0 ] && [ -n "$4" ] || return 0
-  # Closing a live session is read again first: the snapshot is minutes old, and a run started since is not handed off.
-  awaits_checks "$(agent-queue show "$1" --json 2>/dev/null)" && tmux-close -L "$3" session "$4" >/dev/null 2>&1 || return 1
+  # Read again before closing, since the snapshot is minutes old: this item may have started again (ar-9667), or another
+  # taken the session name (ar-11265: ar-11195's 67 s old run was killed as ar-11136's leftover). A failed read closes nothing.
+  local REAP_SNAP rc=0; awaits_checks "$(agent-queue show "$1" --json 2>/dev/null)" && REAP_SNAP=$(agent-queue list --json --state active 2>/dev/null) && [ -n "$REAP_SNAP" ] || return 1
+  session_reused "$2" "$3" "$4" "$5" "$7" "$8" yes || rc=$?
+  case $rc in 0) return 0 ;; 1) ;; *) logline "left $4 open: whether another item holds it did not read (rc $rc, queue item $1)"; return 1 ;; esac
+  tmux-close -L "$3" session "$4" >/dev/null 2>&1 || return 1
   logline "closed $4: queue item $1 was handed off to review awaiting its PR's checks, and its session never wound down"
 }
 
@@ -537,77 +523,12 @@ settle_provider() {
   requeue_blocked "$1" "$2" "a provider refusal, try $((ptries + 1)) of $DISPATCH_FIX_TRIES: its source waits out the provider hold"
 }
 
-# ask_home <slug> <item json> <ask tag> <state> <why> -- an item whose work waits on a pending ask (item_ask's
-# `<id>[=<option>[+<option>]]`) is held on that ask. With a board row and no PR it goes back to that row gated
-# #ask/<id>[/<option>...] (agent-queue return --gate): dispatch promotes the row once the human answers, and
-# ask_decisions carries the answer into the new brief. One the row cannot carry goes to queued/ held on the ask
-# (queue_on_ask), as settle_partial holds a partial landing, and the answer starts it with the decision: an
-# open PR (a returned item would leave it stranded; the hold keeps open_pr:, and adopt-prs gives a live item's PR no lander), work a
-# new item would not start from (a pushed `branch:` or a `salvage:`), an item with no row (a validate, red or
-# after-deploy item, whose fields a row cannot carry), and an item with queued followers (a return takes every
-# queued item `after:` it back to its row too, and a returned root reads dead to one left behind, so only the asking
-# item moves, and its followers stay queued behind it on after:; ar-8774). A queued item (the sweep, reap_ask_held) is returned only
-# while still queued (AQ_RETURN_QUEUED).
-# Prints where it went; fails when neither took it, or when the ask's gate read clear or dead (answered or
-# closed meanwhile: the next pass settles it).
-ask_home() {
-  local err cur
-  if row_carries "$2"; then
-    if err=$(AQ_RETURN_QUEUED=$([ "$4" != queued ] || echo 1) agent-queue return "$1" --gate "ask:$3" \
-      --why "$5: its board row waits on that ask, and the answer starts it again" 2>&1 >/dev/null); then
-      echo "returned to its board row behind ask ${3%%=*}"; return 0
-    fi
-    # A return that closed the item but did not finish the row says so and leaves no item to park.
-    cur=$(item_state "$1")
-    [ "$cur" != "done" ] || { echo "returned behind ask ${3%%=*}, but: ${err##*$'\n'}"; return 0; }
-    [ "$cur" = "$4" ] || return 1
-    case "$err" in *"already clear"* | *"can never clear"*) return 1 ;; esac
-  fi
-  queue_on_ask "$1" "$(jq -r '.tags // ""' <<<"$2")" "$3" "$4" || return 1
-  note_add "$1" "$2" "$5; it waits queued on that ask, and the answer starts it again"
-  echo "queued on ask ${3%%=*}"
-}
+# ask_home <slug> <item json> <ask tag> <state> <why> -> where an item that waits on a pending ask went (item_ask's tag):
+# its board row, gated on the ask, or queued on it (fleet src/dispatch/askhome.rs). Fails when neither took it.
+ask_home() { dispatch_store ask-home --tag "$3" --state "$4" --why "$5" -- "$1" <<<"$2"; }
 
-# row_carries <item json> -- its board row can carry the item's wait on the human (ask_home): it has a row
-# (`row:` or a `from: board:`, agent-queue item_row) and no work a new item would lose (a PR, a pushed
-# `branch:`, a `salvage:`) and no queued item `after:` it. agent-queue return takes every queued follower back to
-# its own row with the root (chain_of), and a returned root closes cancelled, which reads as a dead `after:` hold
-# for any follower left behind; so an item with followers waits queued on the ask, where it stays open and touches no
-# other item (ar-8774: P83 ended on its own ask and returned P7r, P8r and P42r, whose rows only follow it).
-row_carries() {
-  local slug followers
-  jq -e '(.pr // "") == "" and (.branch // "") == "" and (.salvage // "") == ""
-    and ((.row // "") != "" or ((.from // "") | startswith("board:")))' <<<"$1" >/dev/null || return 1
-  # Fail closed: no slug or an unreadable queue reads as followers, so the item stays queued on its ask and is never returned blind.
-  slug=$(jq -r '.slug // empty' <<<"$1"); [ -n "$slug" ] || return 1
-  followers=$(queued_followers "$slug") || return 1
-  [ -z "$followers" ]
-}
-
-# queued_followers <slug> -- the slugs of the queued items whose `after:` names it (the chain `return` would take);
-# fails when the queue cannot be read.
-queued_followers() {
-  local list
-  list=$(agent-queue list --json --state queued 2>/dev/null) || return 1
-  jq -r --arg s "$1" 'select([(.after // "") | scan("[^ ,]+")] | index($s)) | .slug' <<<"$list"
-}
-
-# reap_ask_held -- a queued item a pending ask holds whose board row can carry that wait now (row_carries: its
-# followers closed, say) goes back to its row behind the ask, as ask_home sends one; any other stays queued on the
-# ask, where its answer starts it. An answered ask releases its item, and a cancelled one is a dead hold (settle-after).
-reap_ask_held() {
-  local slug ask it out
-  while IFS=$'\t' read -r slug ask; do
-    it=$(agent-queue show "$slug" --json 2>/dev/null) && [ -n "$it" ] || continue
-    row_carries "$it" || continue
-    if out=$(ask_home "$slug" "$it" "$ask" queued "queued on ask ${ask%%=*}"); then logline "reap: queue item $slug $out"
-    else
-      reap_stuck "$slug" "$it" "$DISPATCH_ORPHAN_HOURS" "reap: queue item $slug stays queued on ask ${ask%%=*}: its row did not take it" \
-        "chore(review): queue item $slug has stayed queued on ask ${ask%%=*} for ${DISPATCH_ORPHAN_HOURS}h, its row refusing it; return it or close it"
-    fi
-  done < <(agent-queue list --json --state queued 2>/dev/null |
-    jq -r '(.hold // "" | tostring | capture("^ask:(?<a>[^ ]+) \\(pending\\)").a) as $a | [.slug, $a] | @tsv' 2>/dev/null)
-}
+# reap_ask_held -- a queued item a pending ask holds goes back to its board row once that can carry the wait (askhome.rs).
+reap_ask_held() { settled reap-ask-held --hours "$DISPATCH_ORPHAN_HOURS" </dev/null; }
 
 # settle_item <slug> <session> [lost host] [lost_why] [item json] -- its session is gone. The item json, when given,
 # is the caller's read of it (reap_settle, settle_sessionless), so the state and fields come from that one read. Closed by the session: nothing to do.
@@ -777,6 +698,8 @@ failed_end() { echo "${1:-stopped}"; }
 # closed on ask ywriLY).
 settle_closed() {
   local end=() decision
+  # Before reap_unstuck below, which would start its wait over each pass. A running item was asked in reap_settle.
+  [ "$5" = running ] || ! peer_ahead "$1" "$(jq -r '.host // ""' <<<"$3")" "$5" "$3" || return 0
   [ -z "${6:-}" ] || end=(--end "$6")
   merge_ask_drop "$3" "PR $4 closed"
   local rc=0
@@ -1172,25 +1095,17 @@ reap_sweep() {
   return 0
 }
 
-# reap_items -- item_sessions over the reap's one read of the queue (REAP_SNAP), when it has one. Set here,
-# never as a prefix: a prefix exports it, and 600 KB in jq's environment fails its exec (E2BIG).
-reap_items() { [ -z "${REAP_SNAP+x}" ] || local ACTIVE_SNAP=$REAP_SNAP; item_sessions; }
-
-# session_reused <state> <server> <tmux session> <host> <started> <claude sessions> -- exit 0 for a review item whose
-# tmux session an active item started after it now holds (REAP_SNAP), run by none of its Claude sessions: a session
-# name is a worktree slot's (dotfiles-agent-17), and a later item reuses it once the slot is free, so its live pane
-# is another item's and the item has ended. Read as live, its PR got no owner: has-our-agent-dr-iridescent-spin-p3
-# and giggly-beaming-pixel-p12 parked .dotfiles#6148 and #6169 on hp-victus, a canary took lab:dotfiles-agent-17
-# there, and both PRs sat in conflict 6h (ar-9893). A later item that names one of its Claude sessions (add records
-# the caller's) is one the same live session filed itself, and still owns the PR. Only a review item.
+# session_reused <state> <server> <tmux session> <host> <started> <claude sessions> [<starting>] -- exit 0 for a review item
+# whose tmux session another run holds, per REAP_SNAP, 1 for none, else the check failed (the rule: fleet dispatch/active.rs).
 session_reused() {
-  [ "$1" = review ] && [ -n "$5" ] && [ -n "${REAP_SNAP:-}" ] && jq -n -e --arg s "$2:$3" --arg h "$4" --arg t "$5" --arg me "${FLEET_HOST:-}" \
-    --arg ids "${6:-}" '($ids | [splits(" +")] - [""]) as $mine | any(inputs; .session == $s and (.host // "" | if . == $me then "" else . end) == $h
-      and (.started // "") > $t and ([(.sessions // "") | splits(" +")] | any(IN($mine[])) | not))' <<<"$REAP_SNAP" >/dev/null 2>&1
+  [ "$1" = review ] && [ -n "$5" ] && [ -n "${REAP_SNAP:-}" ] && dispatch_store session-reused --me "${FLEET_HOST:-}" \
+    --session "$2:$3" --host "$4" --started "$5" --sessions "${6:-}" --starting "${7:-no}" <<<"$REAP_SNAP"
 }
 
 # reap_once reads the active queue once for its loop, as pass_room reads one for its counts (ar-7539): the items
-# listed (reap_items), their worker sessions asked one ssh a host (SESSION_SNAP), and the candidates live_validate
+# listed (item_sessions over REAP_SNAP, a local of the loop's own subshell, never a prefix: a prefix exports it, and
+# 600 KB in jq's environment fails its exec, E2BIG), their worker sessions asked one ssh a host (SESSION_SNAP), and the
+# candidates live_validate
 # picks from (REAP_SNAP). Each item read the whole queue again and asked its session on its own
 # ssh: 355 s of a 468 s reap on razer-laptop with 58 items in review (2026-12-12, ar-9334). A read that fails lists
 # live. host_down is asked only for an item listed running, the only one settle_item reads it for: its
@@ -1219,7 +1134,7 @@ reap_once() {
     # reopen by restore, so its absence is no witness, and clears any miss, until restore consumes the
     # record (ar-2140). One whose tmux session is back is read as usual.
     gone='' lost='' live=0; [ -z "$sess" ] || if session_reused "$state" "$server" "$sess" "$host" "$started" "$sids"; then live=1; else host_session_live "$slug" "$sess" "$server" "$host"; live=$?; fi
-    if handoff_ended "$slug" "$state" "$server" "$sess" "$host" "$live"; then gone=1
+    if handoff_ended "$slug" "$state" "$server" "$sess" "$host" "$live" "$started" "$sids"; then gone=1
     elif [ -z "$host" ] && { [ -z "$sess" ] || [ "$live" != 0 ]; } && restoring "$server" "$sess" "${sids##* }"; then reap_seen "$slug"; continue
     elif [ "$live" = 1 ]; then gone=1; [ "$state" = review ] || ! host_down "$host" "$slug" "$started" || lost=$host
     # A headless run whose replay opened: the run and its tail ended, and the replay is a viewer, not an
@@ -1239,9 +1154,12 @@ reap_once() {
       # A peer host's item is closed by its session in that host's clone: read origin before reading it
       # as unclosed, or this failed close conflicts with the peer's ok (ar-4091).
       [ -z "$host" ] || stores_fresh queue || { logline "reaped $sess: queue item $slug left for the next pass: this store could not be brought up to origin"; continue; }
+      # A run on this machine (no host: item_sessions) can be OOM-killed too, and host_down reads workers only.
+      # razer-laptop held the lease and reap closed four of its own OOM-killed runs failed, stopped (ar-11264).
+      [ -n "$host" ] || [ "$state" = review ] || ! oom_killed "${FLEET_HOST:-}" "$slug" "$started" || lost=$FLEET_HOST
       reap_settle "$slug" "$server" "$sess" "$started" "${sess:-${sids##* }}" "$lost" "$host"
     fi
-  done < <(reap_items)
+  done < <([ -z "${REAP_SNAP+x}" ] || local ACTIVE_SNAP=$REAP_SNAP; item_sessions)
   # A mark whose item is no longer active (closed by its session, cancelled) would count for a later
   # item under the slug. No active item at all may be a queue that could not be read: keep them then.
   [ ${#active[@]} -eq 0 ] || for s in "$DIR"/reap-miss/* "$DIR"/host-live/*; do

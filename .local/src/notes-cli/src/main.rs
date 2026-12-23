@@ -788,7 +788,7 @@ enum PtaskCmd {
         /// Only the rows of this release (`vX.Y.Z`), open or later
         #[arg(long, value_name = "VERSION")]
         version: Option<String>,
-        /// Every open row on the sheet, whichever release it is aimed at
+        /// Every open row on the sheet, whichever release it is aimed at, `## Waiting` included
         #[arg(long)]
         all: bool,
     },
@@ -901,6 +901,9 @@ enum PtaskCmd {
         /// What made the close false: `notes log --id <id>` shows it on the `reopened` event (the record keeps a week); the row keeps no trace of it
         #[arg(long, value_name = "WHY")]
         why: String,
+        /// Drop the row's `#at/` hold too: it was set for the work before the close
+        #[arg(long)]
+        drop_hold: bool,
         /// The row's id, as `ar-142`
         id: String,
     },
