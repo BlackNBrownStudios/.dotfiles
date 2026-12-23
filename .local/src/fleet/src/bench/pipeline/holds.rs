@@ -6,7 +6,7 @@
 use crate::ask::list::COLUMNS;
 use crate::bench::R;
 use crate::dispatch::{heldrows, key_text};
-use crate::json::Value;
+use fleet_base::json::Value;
 
 /// "<n> <what>: <the first five, comma-joined>", or None for none.
 fn line(hits: Vec<String>, what: &str) -> Option<String> {
@@ -75,7 +75,7 @@ pub fn ask_unheld(items: &[Value], asks: &str) -> R<Option<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     fn items(lines: &[&str]) -> Vec<Value> {
         lines.iter().map(|l| parse(l).unwrap()).collect()

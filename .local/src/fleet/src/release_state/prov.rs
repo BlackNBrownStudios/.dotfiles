@@ -7,7 +7,7 @@
 
 use super::scope::{self, Scope};
 use super::tags;
-use crate::json::{str_or_null, Value};
+use fleet_base::json::{str_or_null, Value};
 use project_map::Registry;
 use std::cell::OnceCell;
 
@@ -121,7 +121,7 @@ impl Line {
         if let (false, Some(s)) = (core(value).is_empty(), &self.scope) {
             let tag = tags::tag_for_version(&s.repo, &self.proj, value, self.owned_glob(s));
             let mut at = tags::tag_at(&s.repo, if tag.is_empty() { value } else { &tag });
-            let build = crate::ere::Ere::new(r"^[0-9]+\.[0-9]+\.[0-9]+-[A-Za-z0-9.]+$");
+            let build = fleet_base::ere::Ere::new(r"^[0-9]+\.[0-9]+\.[0-9]+-[A-Za-z0-9.]+$");
             if at.is_empty() && tag.is_empty() && build.is_match(value) {
                 at = tags::tag_at(&s.repo, &format!("v{value}"));
             }
@@ -204,7 +204,7 @@ impl Line {
 
 /// jq's `$x // "" | tonumber? // null` on an epoch field.
 pub fn epoch_value(s: &str) -> Value {
-    crate::json::tonumber(s).unwrap_or(Value::Null)
+    fleet_base::json::tonumber(s).unwrap_or(Value::Null)
 }
 
 #[cfg(test)]

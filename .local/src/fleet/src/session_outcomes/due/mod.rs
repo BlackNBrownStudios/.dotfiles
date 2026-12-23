@@ -1,7 +1,7 @@
 //! Which sessions `run` observes tonight.
 
 use super::pr_ref;
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 

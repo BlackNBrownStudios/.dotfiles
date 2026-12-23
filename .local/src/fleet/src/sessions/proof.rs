@@ -5,9 +5,9 @@
 use super::git::{self, Base};
 use super::prs_store::{each, field, values};
 use crate::ancestry::{adds_only_merges, merges_clean};
-use crate::ere::re_quote;
-use crate::ere::Ere;
-use crate::json::{self, Value};
+use fleet_base::ere::re_quote;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::io::{BufRead, BufReader};
 
 /// The lines of each `## Phases` section, its closing `## ` heading included (sed's
@@ -382,7 +382,7 @@ mod tests {
             Some("validate-a-abc, a second agent's review")
         );
     }
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     const PLAN: &str = "# p\n## Goal\n#7 here is not phases\n## Phases\n- [x] P1 #12 landed\n- [ ] other/repo#30\n## Results\n#40 heading line\n#41 after\n";
 

@@ -21,11 +21,11 @@
 //!   the state built once for them all; a file that does not read is not picked. With `<test>`,
 //!   stdin is that test's text, and exit 0 is picked, 1 not.
 use super::usage;
-use crate::ere::Ere;
 use crate::test_pick::{Config, Judge};
 use agent_core::pick::graph::Repo;
 use agent_core::pick::state;
 use agent_core::pick::{trace, trace_read};
+use fleet_base::ere::Ere;
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::os::unix::ffi::OsStrExt;
@@ -66,7 +66,7 @@ fn git(repo: &str, args: &[&str]) -> Option<Vec<u8>> {
 }
 
 fn git_os<'a>(repo: &str, args: impl IntoIterator<Item = &'a OsStr>) -> Option<Vec<u8>> {
-    let o = crate::output(
+    let o = fleet_base::output(
         Command::new("git")
             .arg("-C")
             .arg(repo)
@@ -219,7 +219,7 @@ fn trace_sums(repo: &str, dir: &str) -> i32 {
     if files.is_empty() {
         return 0;
     }
-    let (texts, out) = trace::sums(&files, crate::sha1::hex);
+    let (texts, out) = trace::sums(&files, fleet_base::sha1::hex);
     for (id, t) in texts {
         let p = std::path::Path::new(dir).join(id);
         if let Err(e) = std::fs::write(&p, t) {
@@ -259,20 +259,20 @@ mod tests {
 
     #[test]
     fn a_bad_call_is_the_usage_error_before_any_read() {
-        assert_eq!(code(&[]), crate::EX_USAGE);
-        assert_eq!(code(&["bogus"]), crate::EX_USAGE);
-        assert_eq!(code(&["uncomment", "x"]), crate::EX_USAGE);
-        assert_eq!(code(&["touched", "r", "b"]), crate::EX_USAGE);
-        assert_eq!(code(&["trace-sums", "r"]), crate::EX_USAGE);
-        assert_eq!(code(&["word-re", "x"]), crate::EX_USAGE);
-        assert_eq!(code(&["bash-entry", "r"]), crate::EX_USAGE);
+        assert_eq!(code(&[]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["bogus"]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["uncomment", "x"]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["touched", "r", "b"]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["trace-sums", "r"]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["word-re", "x"]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["bash-entry", "r"]), fleet_base::EX_USAGE);
         assert_eq!(
             code(&["files", "r", "b", "40", "1", "h", "e"]),
-            crate::EX_USAGE
+            fleet_base::EX_USAGE
         );
         assert_eq!(
             code(&["files", "r", "b", "40", "1", "h", "e", "c", "t", "x"]),
-            crate::EX_USAGE
+            fleet_base::EX_USAGE
         );
     }
 

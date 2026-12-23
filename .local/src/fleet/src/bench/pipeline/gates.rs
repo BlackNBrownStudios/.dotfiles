@@ -1,7 +1,7 @@
 //! The counts two stages carry: the dispatch stage's `gates` and the promote stage's `promote_24h`.
 
 use super::{counted, max_of, min_since, num, pct_index, st};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 

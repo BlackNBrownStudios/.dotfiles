@@ -40,7 +40,7 @@ fn markdown(rows: &[Row]) -> String {
         usd(sum(COST)),
     );
     for r in rows {
-        let id = crate::json::head(&r.0[ID], 8);
+        let id = fleet_base::json::head(&r.0[ID], 8);
         // `<synthetic>` is a Claude Code internal, not a model anyone chose; `-` is none.
         let models: Vec<&str> = r.0[MODELS]
             .split(',')

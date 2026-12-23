@@ -7,10 +7,10 @@
 
 use super::Tally;
 use crate::ask::sys::{run, Opt};
-use crate::json::{self, Value};
 use crate::session_outcomes::env::{day, Env};
 use crate::session_outcomes::{curl, harness_map};
 use agent_core::paths::expand_home;
+use fleet_base::json::{self, Value};
 
 pub fn push(env: &Env, items: Option<&[Value]>) -> String {
     let map = harness_map();

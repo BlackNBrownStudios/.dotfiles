@@ -10,10 +10,10 @@ use super::op::{item, line, lines, Ops};
 use super::pace::{cluster_login, has_tag, words_name};
 use super::trainee_gate::repo_path;
 use super::{grants, key_text, sys};
-use crate::call::need;
 use crate::hosts::lease_holder;
-use crate::json::Value;
-use crate::var;
+use fleet_base::call::need;
+use fleet_base::json::Value;
+use fleet_base::var;
 
 const FLEET: &str = "fleet lease";
 const CLUSTER: &str = "cluster login";
@@ -195,7 +195,7 @@ pub(crate) const OPS: &Ops = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json;
+    use fleet_base::json;
 
     fn v(s: &str) -> Value {
         json::parse(s).unwrap()

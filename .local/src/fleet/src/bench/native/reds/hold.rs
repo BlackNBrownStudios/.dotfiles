@@ -8,9 +8,9 @@
 use super::super::{conf, io};
 use super::live;
 use crate::bench::{holds, triage};
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use crate::test_pick::{Config, Judge};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -252,7 +252,7 @@ fn picks(root: &Path, paths: &str, bodies: &BTreeMap<String, String>) -> bool {
 
 /// The dotfiles checkout this binary was built in: the picker reads its graph.
 fn checkout() -> PathBuf {
-    crate::front::local()
+    fleet_base::checkout::local()
         .ok()
         .and_then(|l| l.parent().map(Path::to_path_buf))
         .unwrap_or_else(|| PathBuf::from("."))

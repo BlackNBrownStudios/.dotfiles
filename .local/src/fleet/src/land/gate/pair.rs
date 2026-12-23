@@ -14,8 +14,8 @@ use std::process::{Command, Stdio};
 
 use super::ctx::{aside, git, opt, out_or_why, run, Ctx};
 use super::{die, hold, Gate};
-use crate::json::{self, Value};
 use crate::land::plumb::lastline;
+use fleet_base::json::{self, Value};
 
 // gate: al-split-gate
 pub fn gate(c: &Ctx) -> Gate {
@@ -66,7 +66,7 @@ fn is_repo_root(dir: &str) -> bool {
 /// The branch an `ls-remote` line names, when it is named for ITEM. ls-remote matches a pattern against the tail of a
 /// ref, so wip/<item> and the like come back too.
 fn branch<'a>(line: &'a str, item: &str) -> Option<&'a str> {
-    let b = crate::field(line, 1).strip_prefix("refs/heads/")?;
+    let b = fleet_base::field(line, 1).strip_prefix("refs/heads/")?;
     let rest = b.strip_prefix(item)?;
     (rest.is_empty() || rest.starts_with('-')).then_some(b)
 }
@@ -173,7 +173,7 @@ mod tests {
 
     #[test]
     fn a_directory_inside_a_checkout_is_not_its_root() {
-        let s = crate::test_util::Scratch::new("gate-pair");
+        let s = fleet_base::test_util::Scratch::new("gate-pair");
         let top = s.0.to_string_lossy().to_string();
         assert!(!is_repo_root(&top));
         git(&["init", "-q", &top]).unwrap();

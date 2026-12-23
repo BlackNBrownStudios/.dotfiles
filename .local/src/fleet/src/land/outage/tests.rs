@@ -89,7 +89,7 @@ fn the_record_is_a_held_check_of_tests_yml_on_the_base() {
         pr_ref: "o/r#42".into(),
     };
     let [slug, tags, label, title, detail] = record(&pr, "main", "fedcba9876543210", "L", 0);
-    let at = crate::clock::local_minute(RECHECK_S);
+    let at = fleet_base::clock::local_minute(RECHECK_S);
     assert_eq!(slug, "outage-ci-42-r");
     assert_eq!(tags, format!("at:{at}"));
     assert_eq!(
@@ -127,7 +127,7 @@ fn a_repo_file_line_is_a_verb_its_env_and_words_and_anything_else_refuses() {
 
 /// git in `dir`, which must succeed: its stdout, trimmed.
 fn sh(dir: &Path, args: &[&str]) -> String {
-    let o = crate::output(
+    let o = fleet_base::output(
         Command::new("git")
             .arg("-C")
             .arg(dir)

@@ -6,8 +6,8 @@
 //! `jq -c` or this crate wrote, the only kind pr-ci.jsonl holds.
 
 use super::vals::{each, n};
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::Path;
@@ -549,7 +549,7 @@ pub fn review_start(t: i64, win: i64, days: i64, pass: &str) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn vals(s: &str) -> Vec<Value> {
         json::stream(s).map(|r| r.unwrap().0).collect()

@@ -9,10 +9,10 @@
 //! starved-items --now N --fresh-h H --cut EPOCH             `<slug> (<priority>[, red][, ask], queued <time>)` of each urgent, high or run-now item queued (`t`) before EPOCH (status.sh starved_items)
 
 use super::op::{lines, Ops};
-use crate::call::{need, whole, Call};
-use crate::clock;
-use crate::json::{self, Value};
 use crate::queue::order::{chain_high, human_ask, str_or_empty};
+use fleet_base::call::{need, whole, Call};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 
 /// The queue items on stdin, as `jq -s` reads them.
 pub(crate) fn slurp(text: &str) -> Result<Vec<Value>, String> {
@@ -255,7 +255,7 @@ pub(crate) const OPS: &Ops = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     fn items(lines: &[&str]) -> Vec<Value> {
         lines.iter().map(|l| parse(l).unwrap()).collect()

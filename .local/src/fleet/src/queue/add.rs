@@ -15,11 +15,11 @@ use super::addrun::{self, End, Record, EX_FINISHED};
 use super::cli::{self, EX_NO, SWITCHES};
 use super::{addcheck, additem, addops, admission, admit, admitops, gate, store, story};
 use super::{takes, writers};
-use crate::call::{Call, EX_TEMPFAIL};
-use crate::front;
 use crate::store::caller::Caller;
 use agent_core::admission::Table;
 use agent_core::forge::pr_ref;
+use fleet_base::call::{Call, EX_TEMPFAIL};
+use fleet_base::checkout;
 use project_map::Registry;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -172,7 +172,7 @@ fn flag(b: bool) -> String {
 /// A bash probe's stdout, its trailing newlines cut as `$(...)` cuts them; its stderr is the
 /// caller's, so a refusal it prints reaches the human.
 pub(super) fn probe(prog: &Path, args: &[&str]) -> (i32, String) {
-    match crate::output(
+    match fleet_base::output(
         Command::new(prog)
             .args(args)
             .stdin(Stdio::null())
@@ -352,8 +352,8 @@ fn drop_phase_env() {
 /// when it is agent-queue, else the one in that bin, for a verb run inside another tool (crate::kept,
 /// hub.rs). Both are found from the binary, never from a path baked in at build time.
 pub(super) fn own_entry() -> Result<(PathBuf, PathBuf), String> {
-    let exe = front::own_exe().map_err(|e| format!("cannot resolve its own path: {e}"))?;
-    let bin = front::local_of(&exe)?.join("bin");
+    let exe = checkout::own_exe().map_err(|e| format!("cannot resolve its own path: {e}"))?;
+    let bin = checkout::local_of(&exe)?.join("bin");
     let name = super::TOOL.name;
     if exe.file_name().is_some_and(|f| f == name) {
         return Ok((exe, bin));
@@ -869,7 +869,7 @@ fn overlap_settle(rec: &Record, a: &Args, s: &Setting) {
         if store::header(&f, "overlaps").is_some_and(|v| !v.is_empty()) {
             return;
         }
-        let set = crate::status(
+        let set = fleet_base::status(
             Command::new(&s.entry)
                 .args(["set", o, &format!("overlaps={slug}")])
                 .stdin(Stdio::null())
@@ -890,7 +890,7 @@ fn overlap_settle(rec: &Record, a: &Args, s: &Setting) {
         return;
     };
     let msg = format!("agent-queue: {slug} (a session started by hand) works a row like this item's ({o}): agent-queue show {slug}. Check its work before you build the same thing.");
-    let sent = crate::status(
+    let sent = fleet_base::status(
         Command::new("agent-panel")
             .args(["send", "--wait", "0", "--pane", &pane, &msg])
             .stdin(Stdio::null())
@@ -905,7 +905,7 @@ fn overlap_settle(rec: &Record, a: &Args, s: &Setting) {
 
 /// The pane of session `sid` on this machine, when it is not waiting on a dialog.
 fn pane_of(sid: &str) -> Option<String> {
-    let o = crate::output(
+    let o = fleet_base::output(
         Command::new("agent-panel")
             .args(["list", "--json"])
             .stdin(Stdio::null())
@@ -913,7 +913,7 @@ fn pane_of(sid: &str) -> Option<String> {
     )
     .ok()?;
     String::from_utf8_lossy(&o.stdout).lines().find_map(|l| {
-        let v = crate::json::parse(l)?;
+        let v = fleet_base::json::parse(l)?;
         let s = |k: &str| v.at(k).as_str().unwrap_or("").to_string();
         (s("session_id") == sid && s("status") != "waiting" && s("host").is_empty())
             .then(|| s("pane"))

@@ -4,8 +4,8 @@
 use super::facts::{notes, Projects};
 use super::prov::Line;
 use super::{scope, tags};
-use crate::ere::Ere;
-use crate::json::{self, str_or_null, text, Value};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, str_or_null, text, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
@@ -67,7 +67,7 @@ fn environments_of(slug: &str) -> Value {
     c.args(["api", "graphql", "-f", &format!("query={ENV_QUERY}"), "-F"]);
     c.args([&format!("owner={owner}"), "-F", &format!("name={name}")]);
     c.args(["--jq", ENV_NAMES]);
-    let (code, out) = crate::code_and_out(&mut c);
+    let (code, out) = fleet_base::code_and_out(&mut c);
     let names = json::parse(&out).filter(|v| code == 0 && matches!(v, Value::Arr(_)));
     let mut kv = vec![("slug", text(slug))];
     match names {

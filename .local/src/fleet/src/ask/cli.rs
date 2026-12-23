@@ -18,11 +18,11 @@
 //! A call the op does not know exits EX_USAGE; a verb's usage error exits 2 (EX_BAD_CALL).
 
 use super::{list, state, EX_BAD_CALL, EX_MISSING};
-use crate::call::{Call, EX_USAGE};
-use crate::clock;
 use crate::store::drop;
 use agent_core::asks::{self, find, named_options, Ask, Scope};
 use agent_core::now_secs;
+use fleet_base::call::{Call, EX_USAGE};
+use fleet_base::clock;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -123,7 +123,7 @@ fn pending_count(root: &Path, key: &str, now: u64) -> usize {
 
 /// Home's Question count, the one every surface shows, `?` when it cannot be read (ar-4395).
 fn fleet_figure() -> String {
-    crate::output(
+    fleet_base::output(
         std::process::Command::new("hub-figure")
             .arg("needs_question")
             .stderr(std::process::Stdio::null()),
@@ -626,7 +626,7 @@ pub fn store(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn args(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()

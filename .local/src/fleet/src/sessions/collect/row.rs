@@ -15,7 +15,7 @@ use super::super::tail::{self, first_of, Cells, Tail, CELLS};
 use super::super::{fills, git, items, ledger, own_prs, probes, runs, waits};
 use super::reads::Real;
 use super::{append, Cfg, Cpu, Prof, QueueIndex};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::path::Path;

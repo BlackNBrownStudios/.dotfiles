@@ -6,7 +6,7 @@
 
 use super::owners::{self, Ask, Item};
 use super::{hold, store};
-use crate::{clock, json};
+use fleet_base::{clock, json};
 use std::path::Path;
 
 /// An add refused for a board row another live item works (AQ_EX_OWNED).
@@ -443,7 +443,7 @@ pub fn named_row(title: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn item(head: &str) -> Item {
         Item::parse("running", &format!("{head}\n---\ntask\n")).unwrap()

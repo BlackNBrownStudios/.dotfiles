@@ -7,8 +7,8 @@
 //!   hub ci hosts                  the same verdict per runner group, from the job archive
 
 use super::{filled, local, run, run_json, seam, settings, words};
-use crate::call::strs;
-use crate::json::Value;
+use fleet_base::call::strs;
+use fleet_base::json::Value;
 use std::path::{Path, PathBuf};
 
 /// A runner group's pass is over its last jobs, so a quiet host is judged as a busy one.
@@ -44,7 +44,7 @@ impl Day<'_> {
             day,
             start: local(day, 0, "00:00")?,
             end: local(day, 1, "00:00")?,
-            wait_until: crate::clock::now() + GH_WAIT_S,
+            wait_until: fleet_base::clock::now() + GH_WAIT_S,
         })
     }
 
@@ -56,7 +56,7 @@ impl Day<'_> {
 
     fn args(&self) -> Vec<String> {
         let days = format!("{:.6}", (self.end - self.start) as f64 / 86_400.0);
-        let until = crate::clock::utc_z(self.end);
+        let until = fleet_base::clock::utc_z(self.end);
         strs(&["--days", &days, "--until", &until, "--json"])
     }
 }
@@ -249,7 +249,7 @@ pub(super) fn row(
 /// so a failed nightly says so.
 pub(super) fn read_day(day: &str) -> Result<(Value, bool), String> {
     let at = Day::of(day)?;
-    let gathered_at = crate::clock::local_is(crate::clock::now());
+    let gathered_at = fleet_base::clock::local_is(fleet_base::clock::now());
     let mut bad: Vec<String> = Vec::new();
     let mut named = |what: &str, got: Result<Value, String>| -> Option<Value> {
         got.map_err(|e| bad.push(format!("{what}: {e}"))).ok()

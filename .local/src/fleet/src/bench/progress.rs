@@ -4,7 +4,7 @@
 //! and not. The sampler's append and seal stay progress.sh's until the sample verbs are native.
 
 use super::board;
-use crate::json::Value;
+use fleet_base::json::Value;
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 

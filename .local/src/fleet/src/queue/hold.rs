@@ -9,7 +9,7 @@
 //! agent-queue's own `glue` verb for them (glue.rs), as one program, until the forge client is ported (P43).
 
 use super::{asks, gate, owners, store, tags, writers};
-use crate::clock;
+use fleet_base::clock;
 use std::collections::HashMap;
 use std::fs;
 use std::os::unix::process::ExitStatusExt;
@@ -85,7 +85,7 @@ pub(crate) fn run(prog: &str, args: &[&str], env: &[(&str, String)]) -> (i32, St
     for (k, v) in env {
         cmd.env(k, v);
     }
-    match crate::output(&mut cmd) {
+    match fleet_base::output(&mut cmd) {
         Ok(o) => (
             o.status
                 .code()
@@ -1031,7 +1031,7 @@ fn no_author_hold(after: &str, tags: &str, file: &str) -> Option<Hold> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
     use std::os::unix::fs::PermissionsExt;
 
     /// A program at `p` that runs `body` under sh.

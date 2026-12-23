@@ -2,7 +2,7 @@
 //! files (`triage_shape`), the watch readers its title, key, row and fault come from, and the
 //! `triage --route` and `--coverage` readers fleet-triage answers with. The route table
 //! (`TRIAGE_ROUTES`) and a watch's `fault:` are POSIX EREs, matched by libc's regcomp as bash's `=~`
-//! matched them (crate::ere). Each fn keeps the name of the bash function it replaced; fleet-bench's
+//! matched them (fleet_base::ere). Each fn keeps the name of the bash function it replaced; fleet-bench's
 //! lib/core.sh `routes_store` wrappers call them through `fleet-bench store` (cli), and native/reds
 //! in process.
 
@@ -10,13 +10,13 @@ mod coverage;
 
 use super::watch::{fail_subject, is_stage_red, red_lines, Sed};
 use crate::board_keys::{key_watch, WATCH_KEY_ERE, WATCH_ROW_RESERVED_ERE};
-use crate::ere::{collate, Ere};
-use crate::json::Value;
 use crate::triage_files::nonempty;
 pub use crate::triage_files::{
     process_env, read_table, routed, setting, settings_sh, tab_read, table_at, table_of, Line,
     SETTINGS,
 };
+use fleet_base::ere::{collate, Ere};
+use fleet_base::json::Value;
 use std::collections::HashMap;
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -36,7 +36,7 @@ pub(crate) fn is_ifs(c: char) -> bool {
 
 /// `say`: one line to stderr under fleet-bench's prefix, nothing under SAY_QUIET=1.
 pub(super) fn say(msg: &str) {
-    crate::call::say("fleet-bench", msg);
+    fleet_base::call::say("fleet-bench", msg);
 }
 
 /// A file's lines as awk and grep read them (a last line with no newline included); a missing or
@@ -204,7 +204,7 @@ impl Ctx {
     /// watch_row_ok's `notes row parse` of `<row>: x`: whether it reads back as that row; `None` when
     /// notes could not answer.
     fn row_parse(&self, row: &str) -> Option<bool> {
-        let mut child = crate::spawn(
+        let mut child = fleet_base::spawn(
             Command::new(&self.notes)
                 .args(["row", "parse"])
                 .stdin(Stdio::piped())
@@ -290,7 +290,7 @@ impl Ctx {
     pub fn watch_title(&self, watch: &str, since: &str) -> String {
         let day = since
             .parse::<i64>()
-            .map(crate::clock::local_day)
+            .map(fleet_base::clock::local_day)
             .unwrap_or_default();
         match self.watch_row(watch) {
             r if r.is_empty() => format!("check(watch): {watch} tripped since {day}"),
@@ -695,7 +695,7 @@ fn route_known(r: &str) -> bool {
 }
 
 fn short_sha(s: &str) -> String {
-    crate::sha256::hex(s.as_bytes())[..8].to_string()
+    fleet_base::sha256::hex(s.as_bytes())[..8].to_string()
 }
 
 /// watch_key: a title's key, `check(watch): <watch> tripped since` without the day; a row title is
@@ -710,7 +710,7 @@ pub fn watch_key(title: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     /// A Ctx from_env reads off a scratch dir: its notes command does not exist, the rest defaults.
     fn ctx(s: &Scratch) -> Ctx {

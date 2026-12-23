@@ -8,10 +8,10 @@
 //! error (exit 1), never a skipped lane.
 
 use super::{blob_sha, colon_list, expand, Confs, TOOL};
-use crate::call::say;
-use crate::ere::Ere;
 use crate::text::{cat, or_none};
 use agent_core::settings::Settings;
+use fleet_base::call::say;
+use fleet_base::ere::Ere;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -124,10 +124,10 @@ struct Ctx {
 
 impl Ctx {
     fn from_env() -> Ctx {
-        let set = crate::var("JUDGE_EVAL_CALL_DIRS");
+        let set = fleet_base::var("JUDGE_EVAL_CALL_DIRS");
         // The directories a lane is called from, colon-separated: the checkout's .local/bin and lib.
         let call_dirs = if set.is_empty() {
-            match crate::front::local() {
+            match fleet_base::checkout::local() {
                 Ok(l) => vec![l.join("bin"), l.join("lib")],
                 Err(e) => {
                     say(TOOL, &format!("no call sites are read: {e}"));
@@ -138,7 +138,7 @@ impl Ctx {
             colon_list(&set).into_iter().map(PathBuf::from).collect()
         };
         Ctx {
-            settings: crate::front::settings().ok(),
+            settings: fleet_base::checkout::settings().ok(),
             hard_stops: agent_core::shlib::judge_words("HARD_STOPS"),
             call_dirs,
         }
@@ -166,11 +166,11 @@ fn gate_files(caller: &str) -> Vec<String> {
             c => c.to_ascii_uppercase(),
         })
         .collect();
-    let mut v = crate::var(&format!("JUDGE_EVAL_GATE_FILES_{name}"));
+    let mut v = fleet_base::var(&format!("JUDGE_EVAL_GATE_FILES_{name}"));
     if v.is_empty() && name == "FLEET_DISPATCH" {
         let home = agent_core::session::home();
         let or = |k: &str, f: &str| {
-            Some(crate::var(k))
+            Some(fleet_base::var(k))
                 .filter(|x| !x.is_empty())
                 .unwrap_or_else(|| {
                     home.join(".config/fleet-dispatch")

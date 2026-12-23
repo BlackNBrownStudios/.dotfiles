@@ -4,7 +4,7 @@
 //! fallback takes null and false alike, and a number prints as `json::num` writes it (a -0 as 0).
 
 use super::vals::{each, ep, round1};
-use crate::json::{cmp, index, Value};
+use fleet_base::json::{cmp, index, Value};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -259,8 +259,8 @@ pub fn lead_time(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clock;
-    use crate::json::parse;
+    use fleet_base::clock;
+    use fleet_base::json::parse;
 
     fn vals(texts: &[&str]) -> Vec<Value> {
         texts.iter().map(|t| parse(t).expect(t)).collect()
@@ -370,11 +370,11 @@ mod tests {
 
     #[test]
     fn released_reads_each_projects_file_and_skips_one_that_is_not_json() {
-        let s = crate::test_util::Scratch::new("lead-released");
-        crate::test_util::write(&s.0.join("0001"), "{\"sha\":\"a\"}\n{\"sha\":\"b\"}\n");
-        crate::test_util::write(&s.0.join("0002"), "{\"sha\":\n");
-        crate::test_util::write(&s.0.join("0003"), "");
-        crate::test_util::write(&s.0.join("0004"), "{\"sha\":\"c\"}\n");
+        let s = fleet_base::test_util::Scratch::new("lead-released");
+        fleet_base::test_util::write(&s.0.join("0001"), "{\"sha\":\"a\"}\n{\"sha\":\"b\"}\n");
+        fleet_base::test_util::write(&s.0.join("0002"), "{\"sha\":\n");
+        fleet_base::test_util::write(&s.0.join("0003"), "");
+        fleet_base::test_util::write(&s.0.join("0004"), "{\"sha\":\"c\"}\n");
         let r = released(&s.0).unwrap();
         let shas: Vec<_> = r.iter().map(|v| v.at("sha").text()).collect();
         assert_eq!(shas, ["a", "b", "c"]);

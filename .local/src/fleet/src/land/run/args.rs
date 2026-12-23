@@ -1,11 +1,11 @@
 //! What a landing is asked: its words, and the queue item it lands. Each refusal here is exit 2 with nothing touched.
 
 use super::{Gate, Land};
-use crate::json;
 use crate::land::gate::ctx::Ctx;
 use crate::land::gate::{die, Stop};
 use crate::queue::planscan::realpath_m;
 use agent_core::digits;
+use fleet_base::json;
 
 const USAGE: &str = include_str!("../usage.txt");
 
@@ -147,14 +147,14 @@ impl Land {
     pub(super) fn find_item(&mut self, named: &str) -> Gate<bool> {
         self.c.item = named.to_string();
         if named.is_empty() {
-            self.c.item = crate::var("AGENT_QUEUE_ITEM");
+            self.c.item = fleet_base::var("AGENT_QUEUE_ITEM");
             self.implied = "$AGENT_QUEUE_ITEM".into();
         }
         if self.c.item.is_empty() {
             let mine = self.c.aq(&["mine"]);
             match mine.rc {
                 // gate: none
-                crate::EX_TEMPFAIL => return die("the queue is locked by another writer: re-run (agent-queue mine)"),
+                fleet_base::EX_TEMPFAIL => return die("the queue is locked by another writer: re-run (agent-queue mine)"),
                 // gate: none
                 2 => return die("more than one queue item records this session: pass --item <slug> (agent-queue mine)"),
                 _ => self.c.item = mine.out.trim().to_string(),
@@ -273,7 +273,8 @@ impl Land {
             eprintln!("item: {item} reopened, but: {e}");
         }
         println!("item: reopened {item}, returned to its board row, to land #{pr} under it");
-        if !crate::var("CLAUDE_CODE_SESSION_ID").is_empty() && self.c.aq(&["claim", &item]).rc != 0
+        if !fleet_base::var("CLAUDE_CODE_SESSION_ID").is_empty()
+            && self.c.aq(&["claim", &item]).rc != 0
         {
             eprintln!("item: could not record this session on {item} (agent-queue claim)");
         }
@@ -291,8 +292,8 @@ impl Land {
 /// One tier-3 item in how many waits on a fresh review: `land.REVIEW_SHARE`, or the env's for a test. Only a landing
 /// reads it, so one gate on its own needs no settings registry.
 pub(super) fn review_share() -> Result<String, String> {
-    let share = match crate::var("AGENT_LAND_REVIEW_SHARE") {
-        s if s.is_empty() => crate::front::settings()?.get("land.REVIEW_SHARE")?,
+    let share = match fleet_base::var("AGENT_LAND_REVIEW_SHARE") {
+        s if s.is_empty() => fleet_base::checkout::settings()?.get("land.REVIEW_SHARE")?,
         s => s,
     };
     if !digits(&share) || share.starts_with('0') {
@@ -303,8 +304,11 @@ pub(super) fn review_share() -> Result<String, String> {
 
 /// The landing's fixed facts: where its tools, its plans and the two dotfiles repos are.
 pub(super) fn places(a: &Args, tries: u32) -> Result<Ctx, String> {
-    let bin = crate::front::local()?.join("bin").display().to_string();
-    let home = crate::var("HOME");
+    let bin = fleet_base::checkout::local()?
+        .join("bin")
+        .display()
+        .to_string();
+    let home = fleet_base::var("HOME");
     let stowed = [
         format!("{home}/.dotfiles"),
         format!("{home}/.dotfiles-private"),
@@ -345,7 +349,7 @@ mod tests {
     use super::*;
 
     fn read(words: &[&str]) -> Gate<Args> {
-        Args::read(&mut crate::call::strs(words))
+        Args::read(&mut fleet_base::call::strs(words))
     }
 
     fn stop_of(words: &[&str]) -> String {
@@ -359,7 +363,7 @@ mod tests {
     #[test]
     fn the_words_are_read_and_a_plan_made_absolute() {
         let mut argv =
-            crate::call::strs(&["42", "--plan", "/a/../b.md", "--phase", "P1", "--admin"]);
+            fleet_base::call::strs(&["42", "--plan", "/a/../b.md", "--phase", "P1", "--admin"]);
         let a = Args::read(&mut argv).ok().unwrap();
         assert_eq!(
             (a.pr.as_str(), a.plan.as_str(), a.phase.as_str(), a.admin),

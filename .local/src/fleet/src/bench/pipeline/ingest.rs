@@ -2,8 +2,8 @@
 //! 24h flow over it, and the intake runner's passes.
 
 use super::{digits_n, epoch, num, tally};
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::collections::HashSet;
 
 /// The actions that end a wait at a dispatch gate: a start, a promotion, or the row or item

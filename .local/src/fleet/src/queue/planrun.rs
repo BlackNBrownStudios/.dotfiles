@@ -19,9 +19,9 @@ use super::planlost::Lost;
 use super::plantakes::{self, Rank, Waits};
 use super::story::Notes;
 use super::{addcheck, additem, addops, addsteps, gate, hold, planscan, store, takes, writers};
-use crate::json::{self, Value};
 use crate::plans;
 use crate::store::caller::Caller;
+use fleet_base::json::{self, Value};
 use project_map::Registry;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -881,7 +881,7 @@ impl<'a> Run<'a> {
             self.filed.push(s.to_string());
         } else if rc == admit::EX_HELD && said.starts_with(&format!("inboxed {s} -> ")) {
             return Err(addops::die(format!("{head}; {s} waits on a board row and went to the outbox, so the phases after it have no row id to wait on: once inbox-triage files it, add each with a plain add --after that row id")));
-        } else if rc == crate::call::EX_TEMPFAIL && t.held == 0 {
+        } else if rc == fleet_base::call::EX_TEMPFAIL && t.held == 0 {
             eprintln!("agent-queue: the queue stayed locked; {head}");
             return Err(rc);
         } else {

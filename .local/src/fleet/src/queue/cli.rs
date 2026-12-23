@@ -14,20 +14,20 @@ use super::{
     items, lock, miss, outcome, owners, ownstamps, phaseresolve, planfile, planlinkops, redclose,
     rowparent, setops, setrows, store, story, storyops, tags, takesops,
 };
-use crate::call::Call;
-use crate::clock;
 use agent_core::admission::Table;
 use agent_core::files::Mode;
+use fleet_base::call::Call;
+use fleet_base::clock;
 use std::fs::File;
 use std::io::{BufRead, Write};
 use std::os::fd::FromRawFd;
 use std::path::{Path, PathBuf};
 
 pub const EX_NO: i32 = 1; // mechanism: the exit contract the bash wrappers read
-pub use crate::call::EX_USAGE;
+pub use fleet_base::call::EX_USAGE;
 pub const EX_DATAERR: i32 = 65; // mechanism: sysexits
 pub const EX_IOERR: i32 = 74; // mechanism: sysexits
-pub use crate::call::EX_TEMPFAIL; // LOCK_BUSY in the bash entry
+pub use fleet_base::call::EX_TEMPFAIL; // LOCK_BUSY in the bash entry
 
 pub(crate) const SWITCHES: [&str; 9] = [
     "--shared",
@@ -59,20 +59,35 @@ pub(crate) fn only_world(c: &Call, own: &[&str]) -> Result<(), String> {
     c.only(&all)
 }
 
-impl Call {
+/// What the queue's ops read of a call: the flags its wrappers pass, the hold world, the lock taker.
+pub(super) trait QueueCall {
     /// Refuse a flag that is neither common nor one of `own`.
-    pub(crate) fn only(&self, own: &[&str]) -> Result<(), String> {
+    fn only(&self, own: &[&str]) -> Result<(), String>;
+    /// None when `ops` does not list this call's op, else the `only` check of the flags it takes.
+    fn owned(&self, ops: &[(&str, &[&str])]) -> Option<Result<(), String>>;
+    /// `owned`, then `run` once the flags pass: the whole entry of a module whose ops share one runner.
+    fn route(
+        &self,
+        ops: &[(&str, &[&str])],
+        run: fn(&Call) -> Result<i32, String>,
+    ) -> Option<Result<i32, String>>;
+    /// `owned` for ops that each say whether they read the hold world: its flags allowed too.
+    fn owned_world(&self, ops: &[(&str, bool, &[&str])]) -> Option<Result<(), String>>;
+    /// The taker a lock wait needs: the bash's dir, wait, logs and pids.
+    fn taker(&self) -> Result<lock::Taker, String>;
+}
+
+impl QueueCall for Call {
+    fn only(&self, own: &[&str]) -> Result<(), String> {
         self.refuse_unless(|k| COMMON.contains(&k) || own.contains(&k))
     }
 
-    /// None when `ops` does not list this call's op, else the `only` check of the flags it takes.
-    pub(crate) fn owned(&self, ops: &[(&str, &[&str])]) -> Option<Result<(), String>> {
+    fn owned(&self, ops: &[(&str, &[&str])]) -> Option<Result<(), String>> {
         let (_, own) = ops.iter().find(|(o, _)| *o == self.op)?;
         Some(self.only(own))
     }
 
-    /// `owned`, then `run` once the flags pass: the whole entry of a module whose ops share one runner.
-    pub(crate) fn route(
+    fn route(
         &self,
         ops: &[(&str, &[&str])],
         run: fn(&Call) -> Result<i32, String>,
@@ -80,8 +95,7 @@ impl Call {
         Some(self.owned(ops)?.and_then(|()| run(self)))
     }
 
-    /// `owned` for ops that each say whether they read the hold world: its flags allowed too.
-    pub(crate) fn owned_world(&self, ops: &[(&str, bool, &[&str])]) -> Option<Result<(), String>> {
+    fn owned_world(&self, ops: &[(&str, bool, &[&str])]) -> Option<Result<(), String>> {
         let (_, world, own) = ops.iter().find(|(o, _, _)| *o == self.op)?;
         Some(if *world {
             only_world(self, own)
@@ -90,29 +104,23 @@ impl Call {
         })
     }
 
-    pub(crate) fn need(&self, name: &str) -> Result<&str, String> {
-        self.flag(name).ok_or(format!("{} needs {name}", self.op))
-    }
-
-    fn pid(&self, name: &str) -> Result<u32, String> {
-        self.need(name)?
-            .parse()
-            .map_err(|_| format!("{name} is a pid"))
-    }
-
-    /// The taker a lock wait needs: the bash's dir, wait, logs and pids.
-    pub(super) fn taker(&self) -> Result<lock::Taker, String> {
+    fn taker(&self) -> Result<lock::Taker, String> {
         let raw = self.need("--wait")?;
         let wait = whole(raw).filter(|_| !raw.starts_with('0')).ok_or(format!(
             "AGENT_QUEUE_LOCK_WAIT is whole seconds, not '{raw}'"
         ))?;
+        let pid = |name: &str| {
+            self.need(name)?
+                .parse()
+                .map_err(|_| format!("{name} is a pid"))
+        };
         Ok(lock::Taker {
             dir: self.need("--dir")?.into(),
             wait,
             miss_log: self.need("--miss-log")?.into(),
             proc_locks: self.need("--proc-locks")?.into(),
-            cmd_pid: self.pid("--cmd-pid")?,
-            caller_pid: self.pid("--caller-pid")?,
+            cmd_pid: pid("--cmd-pid")?,
+            caller_pid: pid("--caller-pid")?,
         })
     }
 }
@@ -643,9 +651,9 @@ mod tests {
 
     #[test]
     fn the_owner_ops_keep_the_exit_contract_store_rc_reads() {
-        let s = crate::test_util::Scratch::new("cli-owners");
+        let s = fleet_base::test_util::Scratch::new("cli-owners");
         let d = &s.0;
-        crate::test_util::write(&d.join("queued/1-a.md"), "slug: a\nrow: ar:ar-1\n---\nt\n");
+        fleet_base::test_util::write(&d.join("queued/1-a.md"), "slug: a\nrow: ar:ar-1\n---\nt\n");
         let empty = ["--self", "", "--own-plan", "", "--held"];
         let owners = |kind: &str, value: &str| {
             let mut a = vec!["owners", "--kind", kind, "--value", value];

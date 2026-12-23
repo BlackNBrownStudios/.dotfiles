@@ -6,7 +6,7 @@ mod snapshot;
 mod transport;
 use transport::run_json;
 
-use crate::{
+use fleet_base::{
     clock,
     json::{self, Value},
 };
@@ -35,7 +35,7 @@ fn dispatch(argv: &[String]) -> Result<i32, String> {
         println!("usage: agent-usage tokens {{snapshot,line,json,check}} [--date YYYY-MM-DD]\ncheck [--drift] [--langfuse] [--gateway-errors]");
         return Ok(0);
     }
-    let dir = match crate::var("TOKENS_DIR") {
+    let dir = match fleet_base::var("TOKENS_DIR") {
         s if s.is_empty() => agent_core::store::path("token-usage"),
         s => PathBuf::from(s),
     };
@@ -144,7 +144,7 @@ pub(super) fn snapshots(dir: &Path) -> Vec<PathBuf> {
 }
 
 pub(super) fn today() -> Result<String, String> {
-    let day = crate::var("TOKENS_TODAY");
+    let day = fleet_base::var("TOKENS_TODAY");
     if day.is_empty() {
         return Ok(clock::local_day(clock::now()));
     }

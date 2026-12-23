@@ -1,13 +1,13 @@
 //! The views over the state document `tick` writes (driver/write.rs): `explain`, the
 //! close view, the bare list, the lease holder's row a worker's `close --self` reads, and the
-//! document a worker is pushed. Each reads the document once through crate::json, whose key
+//! document a worker is pushed. Each reads the document once through fleet_base::json, whose key
 //! order and number text are the jq outputs these replaced, and returns what it prints with its
 //! exit code; verbs.rs prints it. The close verdict on each row is close.rs.
 
 use super::ledger::{names, past_server};
-use crate::clock;
 use crate::columns::aligned;
-use crate::json::{self, Value};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 /// What a view prints: its stdout lines, its stderr lines and its exit code.
@@ -600,7 +600,7 @@ fn one_line(v: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
     use std::path::PathBuf;
 
     const NOW: i64 = 1_800_000_000;

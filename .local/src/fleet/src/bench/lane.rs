@@ -7,7 +7,7 @@
 use super::prs::{canon_ref, repo_name, PrsIn};
 use super::review::{epoch, number};
 use super::vals::{n, str_or_empty};
-use crate::json::Value;
+use fleet_base::json::Value;
 
 const LANE: &str = "Landing lane";
 
@@ -141,7 +141,7 @@ pub fn settle(p: &Value, t: i64, b: &Value, r: &PrsIn) -> Result<Value, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json;
+    use fleet_base::json;
 
     const AT: i64 = 1_796_688_000;
 

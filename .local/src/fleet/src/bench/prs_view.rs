@@ -4,8 +4,8 @@
 
 use super::reds::key;
 use super::vals::each;
-use crate::json::{self, Value};
 use agent_core::fmt::plural;
+use fleet_base::json::{self, Value};
 
 type R<T> = Result<T, String>;
 

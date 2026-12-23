@@ -8,8 +8,8 @@
 use super::git::{self, pass_fill};
 use super::pass::Pass;
 use super::{prs, prs_store, runs};
-use crate::json::{self, Value};
 use agent_core::forge::remote::{self, state_dir, Hosts};
+use fleet_base::json::{self, Value};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -36,7 +36,7 @@ pub fn store_refresh(p: &Pass, key: &str) {
     let failed = p.file(&format!("refreshed_{}.failed", file_key(key)));
     if !f.exists() {
         let _ = std::fs::write(&f, "");
-        let out = crate::output(
+        let out = fleet_base::output(
             Command::new(p.sync)
                 .args(["sync-prs", "--wait", key])
                 .stdin(Stdio::null()),
@@ -80,7 +80,7 @@ pub fn repo_prs(p: &Pass, key: &str) -> Result<String, i32> {
 
 /// repo_prs's read into `f` (empty unless it answered), and its rc as pr_store returns it.
 fn repo_prs_fill(sync: &str, key: &str, f: &Path) -> i32 {
-    let out = crate::output(
+    let out = fleet_base::output(
         Command::new(sync)
             .args(["prs", key, "--checks"])
             .stdin(Stdio::null())
@@ -104,7 +104,7 @@ pub fn prs_prefetch(p: &Pass) {
     if p.close_self {
         return;
     }
-    let Ok(o) = crate::output(
+    let Ok(o) = fleet_base::output(
         Command::new(p.sync)
             .args(["prs", "all", "--checks", "--by-repo"])
             .stdin(Stdio::null())
@@ -197,7 +197,7 @@ pub fn landing_of(p: &Pass, dir: &str, repo: &str) -> String {
 /// be read.
 pub fn board_feed(cache: &str) -> String {
     pass_fill(&Path::new(cache).join("board.json"), || {
-        crate::output(
+        fleet_base::output(
             Command::new("notes")
                 .args(["board", "--json"])
                 .stdin(Stdio::null())
@@ -213,7 +213,7 @@ pub fn board_feed(cache: &str) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     pub(crate) fn pass<'a>(cache: &'a str, sync: &'a str) -> Pass<'a> {
         Pass {
@@ -255,9 +255,9 @@ pub(crate) mod tests {
     /// A git checkout at `dir/name` whose origin is `origin`.
     pub(crate) fn clone_of(dir: &Path, name: &str, origin: &str) -> String {
         let g = dir.join(name).to_string_lossy().into_owned();
-        assert!(crate::status(Command::new("git").args(["init", "-q", &g])).is_ok());
+        assert!(fleet_base::status(Command::new("git").args(["init", "-q", &g])).is_ok());
         let add = ["-C", &g, "remote", "add", "origin", origin];
-        assert!(crate::status(Command::new("git").args(add)).is_ok());
+        assert!(fleet_base::status(Command::new("git").args(add)).is_ok());
         g
     }
 
@@ -352,8 +352,8 @@ pub(crate) mod tests {
         let gh = &s.0.join("gh");
         std::fs::create_dir_all(gh).unwrap();
         let g = gh.to_string_lossy().into_owned();
-        assert!(crate::status(Command::new("git").args(["init", "-q", &g])).is_ok());
-        assert!(crate::status(Command::new("git").args([
+        assert!(fleet_base::status(Command::new("git").args(["init", "-q", &g])).is_ok());
+        assert!(fleet_base::status(Command::new("git").args([
             "-C",
             &g,
             "remote",

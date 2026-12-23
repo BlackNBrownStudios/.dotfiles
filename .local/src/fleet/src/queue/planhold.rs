@@ -14,9 +14,9 @@ use super::planscan;
 use super::store;
 use super::story;
 use super::writers;
-use crate::ere::Ere;
-use crate::json::Value;
 use crate::plans;
+use fleet_base::ere::Ere;
+use fleet_base::json::Value;
 use std::path::Path;
 
 pub(super) fn base(p: &str) -> String {
@@ -471,7 +471,7 @@ impl Run<'_> {
         hs.dedup();
         let held: String = hs.iter().map(|h| format!(" {h}")).collect();
         let mut ids: Vec<&String> = self.rowof.values().collect();
-        ids.sort_by(|a, b| crate::ere::collate(a, b));
+        ids.sort_by(|a, b| fleet_base::ere::collate(a, b));
         ids.dedup();
         let rows = if ids.is_empty() {
             String::new()

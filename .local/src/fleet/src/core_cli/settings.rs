@@ -117,7 +117,7 @@ pub fn run(args: &[String]) -> i32 {
     let Some((verb, rest)) = args.split_first() else {
         return usage("settings: no verb");
     };
-    let repo = crate::front::local()
+    let repo = fleet_base::checkout::local()
         .map(|l| settings::checkout(&l))
         .unwrap_or_default();
     let paths = Paths::from_env(&repo);
@@ -299,9 +299,9 @@ mod tests {
 
     #[test]
     fn a_bad_call_is_the_usage_error() {
-        assert_eq!(code(&[]), crate::EX_USAGE);
-        assert_eq!(code(&["--as", "x"]), crate::EX_USAGE);
-        assert_eq!(code(&["set", "a"]), crate::EX_USAGE);
+        assert_eq!(code(&[]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["--as", "x"]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["set", "a"]), fleet_base::EX_USAGE);
     }
 
     #[test]

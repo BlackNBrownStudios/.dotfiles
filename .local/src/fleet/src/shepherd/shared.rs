@@ -16,8 +16,8 @@ use super::ledger::note;
 use super::rows::{s, tostring, tsv};
 use super::sys::{self, cmd, now};
 use super::Ctx;
-use crate::json::{values, Value};
 use crate::queue;
+use fleet_base::json::{values, Value};
 use std::path::PathBuf;
 
 fn word_byte(b: u8) -> bool {
@@ -106,11 +106,11 @@ fn owner_of(items: &str, fact: &str) -> Option<String> {
 fn quarantine(path: &std::path::Path) -> Vec<Value> {
     let Some(q) = std::fs::read_to_string(path)
         .ok()
-        .and_then(|t| crate::json::parse(&t))
+        .and_then(|t| fleet_base::json::parse(&t))
     else {
         return vec![];
     };
-    let today = crate::clock::local_day(now());
+    let today = fleet_base::clock::local_day(now());
     let repos: Vec<&Value> = match q.at("repos") {
         Value::Arr(a) => a.iter().collect(),
         Value::Obj(o) => o.iter().map(|(_, v)| v).collect(),
@@ -278,7 +278,7 @@ impl Shared<'_> {
         self.board_read = true;
         let out = sys::run(cmd(&["notes", "board", "--json"]));
         if out.rc == 0 && !out.out.is_empty() {
-            if let Some(b) = crate::json::parse(&out.out) {
+            if let Some(b) = fleet_base::json::parse(&out.out) {
                 self.board = Some(b);
             }
         }
@@ -357,7 +357,7 @@ impl Shared<'_> {
         let ctx = self.ctx;
         let line = format!(
             "Also red on several branches at once, {}: {reason}. fleet-shepherd appended it here, as one owner per test class (ar-5285).",
-            crate::clock::local_day(now())
+            fleet_base::clock::local_day(now())
         );
         let folded = |on: &str| {
             note(
@@ -579,7 +579,7 @@ pub fn shared_sample(ctx: &Ctx) -> i32 {
     }
     let Some(doc) = std::fs::read_to_string(&ctx.state)
         .ok()
-        .and_then(|t| crate::json::parse(&t))
+        .and_then(|t| fleet_base::json::parse(&t))
     else {
         return 0;
     };
@@ -604,7 +604,7 @@ pub fn shared_sample(ctx: &Ctx) -> i32 {
         let b = sys::run(cmd(&["notes", "board", "--json"]));
         if b.rc == 0 {
             sh.board_read = true;
-            sh.board = crate::json::parse(&b.out);
+            sh.board = fleet_base::json::parse(&b.out);
         }
     }
     // A queue that reads empty proves no owner gone, so it keeps every mapping and only files for

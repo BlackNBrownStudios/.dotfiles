@@ -5,7 +5,7 @@ use super::ingest::{intake, read_ingest, registry, IntakeState};
 use super::snapshot::snapshot;
 use super::steps::Reads;
 use crate::bench::board;
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::collections::HashSet;
 use std::path::Path;
 

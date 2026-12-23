@@ -16,7 +16,7 @@ use crate::bench::chain_local::{self as chain, Local};
 use crate::bench::kpi_logs;
 use crate::bench::{canary as can, kpi, prio, prom, sample, scorecard};
 use crate::bench::{vals, waits};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 /// The ops; false for an op that is not one.
 pub(super) fn op(c: &Call) -> Result<bool, Fail> {

@@ -16,8 +16,9 @@ use crate::land::gate::{
     die, fail, handoff, hold, item, overlay, pin, quarantine, review, split, tree, validate,
 };
 use crate::land::plumb::lastline;
+use crate::plans;
 use crate::queue::planscan::realpath_m;
-use crate::{plans, signals};
+use fleet_base::signals;
 
 /// The PR as the landing first reads it, the branch name last: it may hold a space.
 const PR_FIELDS: &str = "state,baseRefName,url,headRefOid,isCrossRepository,headRefName";
@@ -53,7 +54,7 @@ fn config_env(n: usize, pairs: &[(&str, &str)]) -> Vec<(String, String)> {
 
 /// Set git's config KEY to VALUE for this run and every git it starts, beside what the caller set.
 fn git_config(pairs: &[(&str, &str)]) {
-    let n = crate::var("GIT_CONFIG_COUNT").parse().unwrap_or(0);
+    let n = fleet_base::var("GIT_CONFIG_COUNT").parse().unwrap_or(0);
     for (key, value) in config_env(n, pairs) {
         std::env::set_var(key, value);
     }
@@ -144,7 +145,7 @@ impl Land {
             state: String::new(),
             url: String::new(),
             oid: String::new(),
-            prior_open: crate::var("AGENT_LAND_PRIOR_OPEN"),
+            prior_open: fleet_base::var("AGENT_LAND_PRIOR_OPEN"),
             prior_oid: HashMap::new(),
             canon_seen: HashMap::new(),
             row: None,
@@ -223,7 +224,7 @@ impl Land {
         }
         let why = format!(
             "{} is not a usable git checkout ({}): agent-land reads the checkout for the head, the forge remote and the merge proof",
-            crate::var("PWD"),
+            fleet_base::var("PWD"),
             lastline(&err)
         );
         if self.c.repo.is_empty() {
@@ -279,7 +280,7 @@ impl Land {
             // gate: none
             return die(format!("no plan file: {}", c.plan));
         }
-        if let Some((canon, _)) = plans::pointer(&c.plan, &crate::var("HOME")) {
+        if let Some((canon, _)) = plans::pointer(&c.plan, &fleet_base::var("HOME")) {
             c.stub = std::mem::replace(&mut c.plan, realpath_m(&canon));
             println!(
                 "plan: {} is a pointer stub; its phases are in {}",
@@ -425,7 +426,7 @@ impl Land {
             k.queue_poll.to_string(),
             k.queue_tries.to_string(),
         );
-        let busy = crate::EX_TEMPFAIL.to_string();
+        let busy = fleet_base::EX_TEMPFAIL.to_string();
         let mut flags = vec![
             "--base", &c.base, "--method", &c.method, "--wait", &wait, "--poll", &poll,
         ];

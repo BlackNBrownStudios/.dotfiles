@@ -619,7 +619,7 @@ mod tests {
 
     #[test]
     fn a_handoff_note_lives_under_home_and_has_words() {
-        let s = crate::test_util::Scratch::new("handoff-note");
+        let s = fleet_base::test_util::Scratch::new("handoff-note");
         let home = s.0.join("home");
         std::fs::create_dir_all(&home).unwrap();
         let (h, out) = (home.to_string_lossy(), s.0.join("out.md"));

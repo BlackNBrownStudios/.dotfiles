@@ -1,6 +1,6 @@
 use super::*;
-use crate::json;
-use crate::test_util::{write, Scratch};
+use fleet_base::json;
+use fleet_base::test_util::{write, Scratch};
 use std::os::unix::fs::PermissionsExt;
 
 fn v(text: &str) -> Value {

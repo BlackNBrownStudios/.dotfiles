@@ -8,8 +8,8 @@ mod tests;
 pub(super) use metrics::Reader;
 
 use super::{pr, print, warn};
-use crate::json::{self, Value};
 use agent_core::transcript::{prs::Claim, time_use_at, Commands};
+use fleet_base::json::{self, Value};
 use std::collections::BTreeSet;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};

@@ -5,8 +5,8 @@
 
 use super::vals::{kv_json, opt, round1};
 use super::watch;
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 
@@ -1387,7 +1387,7 @@ mod tests {
 
     #[test]
     fn pending_tags_reads_an_unread_watch_pending_only_inside_its_window_on_a_young_state() {
-        use crate::test_util::{write, Scratch};
+        use fleet_base::test_util::{write, Scratch};
         let d = Scratch::new("pending-tags");
         let (w, st) = (d.0.join("watches"), d.0.join("state"));
         let (ws, ss) = (w.to_str().unwrap(), st.to_str().unwrap());

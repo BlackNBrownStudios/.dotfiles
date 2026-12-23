@@ -10,8 +10,8 @@ use super::{
 };
 use crate::store::set;
 use crate::store::text::oneline;
-use crate::{clock, json};
 use agent_core::asks::{files, Ask, Scope};
+use fleet_base::{clock, json};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -69,7 +69,7 @@ pub fn rejudge(env: &Env, file: &Path, guard: Option<&str>) -> String {
     let rc = match guard {
         Some(reason) => judge::guarded(env, file, reason),
         None => {
-            let exe = crate::front::own_exe()
+            let exe = fleet_base::checkout::own_exe()
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_else(|_| "agent-ask".into());
             sys::run(
@@ -449,11 +449,11 @@ fn demote(env: &Env, rule: &str, level: &str, id: &str, why: &str) {
 fn park_conf(env: &Env, pairs: &[(&str, &str)]) -> Vec<String> {
     let text = std::fs::read_to_string(env.ctx.s("AGENT_ASK_PARK_CONF")).unwrap_or_default();
     let keys: Vec<&str> = pairs.iter().map(|(k, _)| *k).collect();
-    let mut kv = agent_core::conf::kv(&text, &keys, &crate::var("HOME"));
+    let mut kv = agent_core::conf::kv(&text, &keys, &fleet_base::var("HOME"));
     pairs
         .iter()
         .map(|(k, d)| {
-            let v = kv.remove(*k).unwrap_or_else(|| crate::var(k));
+            let v = kv.remove(*k).unwrap_or_else(|| fleet_base::var(k));
             if v.is_empty() {
                 d.to_string()
             } else {
@@ -1386,8 +1386,8 @@ mod tests {
     }
 
     /// An env over a scratch store holding pending ask `id` in `demo`, PARK_DAYS from `conf`.
-    fn park_env(s: &crate::test_util::Scratch, conf: &str) -> Env {
-        use crate::test_util::{logging_stub, write};
+    fn park_env(s: &fleet_base::test_util::Scratch, conf: &str) -> Env {
+        use fleet_base::test_util::{logging_stub, write};
         write(
             &s.0.join("asks/demo/A1.md"),
             "id: A1\nproject: demo\nstatus: pending\nquestion: go?\n",
@@ -1409,7 +1409,7 @@ mod tests {
 
     #[test]
     fn park_conf_reads_the_file_then_the_environment_then_the_default() {
-        let s = crate::test_util::Scratch::new("park-conf");
+        let s = fleet_base::test_util::Scratch::new("park-conf");
         let env = park_env(&s, "PARK_DAYS=\"high=3 low=9\" # days\nIDLE_DAYS=\n");
         let got = park_conf(
             &env,
@@ -1422,7 +1422,7 @@ mod tests {
 
     #[test]
     fn park_with_parks_a_pending_ask_for_its_park_days_and_refuses_the_rest() {
-        let s = crate::test_util::Scratch::new("park");
+        let s = fleet_base::test_util::Scratch::new("park");
         let env = park_env(&s, "PARK_DAYS=\"normal=3\"\n");
         let said = |id: &str, env: &Env| {
             let mut lines = Vec::new();
@@ -1450,7 +1450,7 @@ mod tests {
         assert_eq!(rc, 1);
         assert!(said_out.contains("only a pending ask parks"), "{said_out}");
         assert_eq!(said("NOPE", &env).0, 1);
-        let s2 = crate::test_util::Scratch::new("park-bad");
+        let s2 = fleet_base::test_util::Scratch::new("park-bad");
         let bad = park_env(&s2, "PARK_DAYS=\"normal=abc\"\n");
         let (rc, said_out) = said("A1", &bad);
         assert_eq!(rc, 2);

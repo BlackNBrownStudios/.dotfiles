@@ -34,8 +34,8 @@ use std::time::Instant;
 use super::cli::NO_ANSWER;
 use super::plumb::lastline;
 use super::pr::{gh, gh_out, pause, reaped, Pr, PR_FLAGS};
-use crate::call::{emit, strs, Call};
-use crate::json::{self, Value};
+use fleet_base::call::{emit, strs, Call};
+use fleet_base::json::{self, Value};
 
 /// The ops this module answers, each with the words it takes (gh takes any number).
 pub(super) const OPS: [(&str, usize); 4] = [
@@ -106,7 +106,7 @@ impl Watch for Live<'_> {
             .args(["gh", "pr", "checks", &self.pr.n]);
         cmd.args(self.pr.r()).stdin(Stdio::null());
         reaped(&mut cmd, self.pr);
-        match crate::output(&mut cmd) {
+        match fleet_base::output(&mut cmd) {
             Ok(o) => (
                 o.status.code().unwrap_or(NO_ANSWER),
                 format!(
@@ -147,7 +147,7 @@ fn watch_live(c: &Call, pr: &Pr) -> Result<i32, String> {
         .map_err(|_| format!("{}: POLL is a whole number", c.op))?;
     let mut live = Live {
         pr,
-        clock: crate::var("AGENT_LAND_CLOCK"),
+        clock: fleet_base::var("AGENT_LAND_CLOCK"),
         t0: Instant::now(),
     };
     let (rc, out) = watch(&mut live, secs, poll);
@@ -248,12 +248,13 @@ fn open_pending(pr: &Pr, base: &str, remote: &str, queue_file: &str) -> i32 {
     let Some(list) = json::parse(&String::from_utf8_lossy(&out)) else {
         return NO_ANSWER;
     };
-    let waits =
-        crate::output(Command::new("git").args(["show", &format!("{remote}/{base}:{queue_file}")]))
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| queue_waits(&String::from_utf8_lossy(&o.stdout)))
-            .unwrap_or_default();
+    let waits = fleet_base::output(
+        Command::new("git").args(["show", &format!("{remote}/{base}:{queue_file}")]),
+    )
+    .ok()
+    .filter(|o| o.status.success())
+    .map(|o| queue_waits(&String::from_utf8_lossy(&o.stdout)))
+    .unwrap_or_default();
     for row in pending_rows(&list, &pr.n, &waits) {
         emit(row);
     }

@@ -10,10 +10,10 @@
 use super::board;
 use super::items::sids;
 use super::kpi::{put, round_to, Obj};
-use crate::clock::epoch;
-use crate::json::{self, count, text, Value};
 use crate::lane_runs::lane_runs;
 use agent_core::transcript::model_alias as alias;
+use fleet_base::clock::epoch;
+use fleet_base::json::{self, count, text, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
@@ -1285,8 +1285,8 @@ mod tests {
             "claude":{"kind":"harness","harnesses":["claude","lazer"],"default":true},
             "codex":{"kind":"harness","harnesses":["codex"],"default":false},
             "canary":{"kind":"mode","harnesses":[],"default":false}}}"#;
-        let d = crate::test_util::Scratch::new("bench-models-rt");
-        crate::test_util::write(&d.0.join("rt.json"), j);
+        let d = fleet_base::test_util::Scratch::new("bench-models-rt");
+        fleet_base::test_util::write(&d.0.join("rt.json"), j);
         RunTypes::load(&d.0.join("rt.json")).unwrap()
     }
 

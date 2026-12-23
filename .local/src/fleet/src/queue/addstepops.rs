@@ -6,7 +6,8 @@
 use super::addops::map;
 use super::addsteps;
 use super::admitops::v;
-use crate::call::Call;
+use super::cli::QueueCall;
+use fleet_base::call::Call;
 
 /// The ops, each with whether it reads the hold world, and its own flags.
 const OPS: [(&str, bool, &[&str]); 1] = [(

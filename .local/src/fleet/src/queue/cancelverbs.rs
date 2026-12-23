@@ -21,11 +21,11 @@ use super::moveverbs::{fatal, op_call, owned, stamp_outcome, world, Ends};
 use super::owners::{self, Ask};
 use super::setverbs::{env, exclusive, find, set_header, transition, who};
 use super::{reads, store};
-use crate::clock;
-use crate::ere::{self, Ere};
 use crate::hosts::this_host;
-use crate::json::{self, Value};
 use crate::store::text::oneline;
+use fleet_base::clock;
+use fleet_base::ere::{self, Ere};
+use fleet_base::json::{self, Value};
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -529,7 +529,7 @@ fn close_on(s: &Setting, host: &str, args: &[&str], quiet: bool) -> bool {
     if quiet {
         cmd.stderr(Stdio::null());
     }
-    crate::status(&mut cmd).is_ok_and(|st| st.success())
+    fleet_base::status(&mut cmd).is_ok_and(|st| st.success())
 }
 
 /// `<slug> <status>`: the first slug in the item's after: that closed other than ok, else the first board row in
@@ -790,7 +790,7 @@ fn quote_claim(dir: &Path, slug: &str, quote: &str) -> Result<(), i32> {
 
 /// `notes <args>`'s stdout, None when it did not run or failed.
 fn notes(args: &[&str]) -> Option<String> {
-    let o = crate::output(
+    let o = fleet_base::output(
         Command::new(NOTES)
             .args(args)
             .stdin(Stdio::null())
@@ -879,7 +879,7 @@ fn record_only(slug: &str, why: &str, by: &str) -> Result<(), i32> {
 mod tests {
     use super::super::hold::tests::{item, pr_glue, world};
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn an_open_pr_holds_its_item_whatever_merged_says_and_a_landed_or_handed_off_one_does_not() {

@@ -29,8 +29,8 @@ use super::gate::ctx::{cut, git, run, Ctx};
 use super::gate::{self, fail, Gate, Stop};
 use super::plumb::{lastline, push_why};
 use super::pr;
-use crate::json::Value;
 use crate::kept::Ran;
+use fleet_base::json::Value;
 
 /// The base conflicts with the head, or moved under it in the head's own files.
 const EX_CONFLICT: i32 = 3; // mechanism: the exit the landing's callers read
@@ -88,7 +88,7 @@ struct Knobs {
 
 /// `AGENT_LAND_<name>` as a number, else `default`: a value that is no number is not one.
 fn knob<T: std::str::FromStr>(name: &str, default: T) -> T {
-    crate::var(&format!("AGENT_LAND_{name}"))
+    fleet_base::var(&format!("AGENT_LAND_{name}"))
         .parse()
         .unwrap_or(default)
 }
@@ -214,7 +214,7 @@ fn names(checks: &[Value]) -> String {
 impl Land {
     /// The seconds this landing has run. AGENT_LAND_CLOCK's file stands in for the clock in a test.
     fn waited(&self) -> Gate<u64> {
-        let clock = crate::var("AGENT_LAND_CLOCK");
+        let clock = fleet_base::var("AGENT_LAND_CLOCK");
         if clock.is_empty() {
             return Ok(self.secs());
         }
@@ -266,7 +266,7 @@ impl Land {
     }
 
     fn gh(&self, args: &[&str]) -> Got {
-        match pr::gh(&crate::call::strs(args), None, &self.c.as_pr()) {
+        match pr::gh(&fleet_base::call::strs(args), None, &self.c.as_pr()) {
             Ok(out) => Got {
                 ok: true,
                 out: String::from_utf8_lossy(&out).trim_end_matches('\n').into(),

@@ -92,7 +92,7 @@ fn brief(c: &Ctx, slug: &str, why: &str) -> String {
         let of = c.repo_named();
         format!("from a checkout of {of}: git fetch {} pull/{pr}/head && git checkout --detach FETCH_HEAD", c.remote)
     };
-    let me = crate::var("AGENT_QUEUE_ITEM");
+    let me = fleet_base::var("AGENT_QUEUE_ITEM");
     let me = if me.is_empty() {
         "validate"
     } else {

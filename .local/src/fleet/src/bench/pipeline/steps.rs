@@ -2,7 +2,7 @@
 
 use super::ingest::Ingest;
 use super::{digits_n, epoch, min_since, num, st, tally};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::collections::{HashMap, HashSet};
 
 /// What the snapshot reads, each None where its source could not be read.

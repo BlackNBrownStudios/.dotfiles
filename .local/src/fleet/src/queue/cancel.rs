@@ -4,7 +4,7 @@
 //! held as AQ_CANCEL_WORD, AQ_CANCEL_NOT and AQ_CANCEL_ANSWERS, run through the same POSIX ERE engine `grep -E` is, so a
 //! phrase reads as it did. human-work (humanwork.rs) reads the same matchers.
 
-use crate::ere::Ere;
+use fleet_base::ere::Ere;
 
 /// A word of the human's that asks for a cancel, case-blind: cancel or drop, and the misspellings
 /// typed in a hurry (cancle, ccancle, cnacle). 2026-12-05: 'yes ccancle it' and 'CANCLE IT NOW' both

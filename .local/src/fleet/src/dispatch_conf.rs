@@ -64,7 +64,7 @@ impl Conf {
 
     /// [`Conf::load`] over the conf at `file`.
     pub fn load_at(file: &Path) -> Result<Conf, String> {
-        let settings = crate::front::settings()?;
+        let settings = fleet_base::checkout::settings()?;
         let live = settings
             .overrides("dispatch")?
             .into_iter()

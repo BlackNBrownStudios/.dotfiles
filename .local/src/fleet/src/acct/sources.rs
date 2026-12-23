@@ -4,7 +4,7 @@
 //! and the live `source.<name>.<opt>` overrides, and prints the warnings this returns.
 
 use super::route::NUM_RE;
-use crate::ere::Ere;
+use fleet_base::ere::Ere;
 
 /// One row of the sources file as the usage loop reads it; every field is text, empty when unset.
 #[derive(Debug, Clone, PartialEq, Default)]

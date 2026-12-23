@@ -6,7 +6,7 @@ use super::forecast::max_of;
 use super::kpi::median;
 use super::pipeline::epoch;
 use super::vals::{add, cnt, entry_key, opt, s};
-use crate::json::{self, or_dash, Value};
+use fleet_base::json::{self, or_dash, Value};
 use std::collections::{BTreeSet, HashMap};
 
 /// One kind's jobs of a run: taken by a runner, still queued, cancelled before any runner, and
@@ -217,7 +217,7 @@ mod tests {
         )
         .unwrap();
         let runs = json::parse(r#"[{"id":1,"branch":"feat"},{"id":3,"branch":null}]"#).unwrap();
-        let to = crate::clock::epoch("2026-12-19T10:05:00").unwrap();
+        let to = fleet_base::clock::epoch("2026-12-19T10:05:00").unwrap();
         let d = waits(&jobs, &runs, to, "test", "o/r");
         assert_eq!(
             d.to_json(),

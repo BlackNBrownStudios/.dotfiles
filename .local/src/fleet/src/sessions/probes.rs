@@ -9,8 +9,8 @@
 
 use super::facts::lines;
 use super::{git, tasks, waits};
-use crate::json::{self, Value};
 use crate::procs::ppid_of;
+use fleet_base::json::{self, Value};
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -349,7 +349,9 @@ fn ps_ages(pids: &[&str]) -> Vec<(u64, String)> {
     let mut ps = Command::new("ps");
     ps.args(["-o", "etimes=,pid=", "-p", &pids.join(",")]);
     // ps exits 1 when one of the pids is gone, and still prints the others
-    let out = crate::output(&mut ps).map(|o| o.stdout).unwrap_or_default();
+    let out = fleet_base::output(&mut ps)
+        .map(|o| o.stdout)
+        .unwrap_or_default();
     lines(&String::from_utf8_lossy(&out))
         .filter_map(|l| {
             let mut w = l.split_whitespace();
@@ -537,7 +539,7 @@ pub fn queue_wait(gate: Option<QueueGate>, own: impl FnOnce() -> String) -> [Str
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     const GATES: &str = "gate-and-land.sh|ci-gate.sh|agent-land|gate-line.py --recheck";
 
@@ -566,7 +568,7 @@ mod tests {
     }
 
     fn git_init(dir: &std::path::Path, origin: Option<&str>) {
-        let git = |a: &[&str]| crate::status(Command::new("git").arg("-C").arg(dir).args(a));
+        let git = |a: &[&str]| fleet_base::status(Command::new("git").arg("-C").arg(dir).args(a));
         git(&["init", "-q"]).unwrap();
         if let Some(o) = origin {
             git(&["remote", "add", "origin", o]).unwrap();
@@ -933,7 +935,7 @@ mod tests {
         fs::create_dir_all(&wt).unwrap();
         // spawn can return before the kernel sets the new argv (cmdline reads empty), so wait
         // for cat to echo a line: then it runs its own code and its argv is set
-        let mut child = crate::spawn(
+        let mut child = fleet_base::spawn(
             Command::new("cat")
                 .current_dir(&wt)
                 .stdin(std::process::Stdio::piped())

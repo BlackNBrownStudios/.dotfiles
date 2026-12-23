@@ -4,7 +4,6 @@
 use std::process::Command;
 
 use super::{Gate, Land};
-use crate::json::{self, Value};
 use crate::land::gate::ctx::{opt, run};
 use crate::land::gate::fail;
 use crate::land::plumb::lastline;
@@ -13,6 +12,7 @@ use crate::queue::owners::task_plan_phases;
 use crate::queue::planscan::{expand_home, realpath_m};
 use crate::queue::rowverbs::row_id as is_row_id;
 use crate::queue::writers::row_id;
+use fleet_base::json::{self, Value};
 
 /// How far back a returned item of a row is looked for.
 const RETURNED_DAYS: &str = "30d"; // mechanism: a stranded PR is adopted within days of its item's return
@@ -224,7 +224,7 @@ impl Land {
         let row = self.row.as_ref()?;
         let merged = opt(" commit:", json::head(&self.oid, 12));
         let proof = format!("pr:{}{merged}", self.pr_name());
-        Some(crate::call::strs(
+        Some(fleet_base::call::strs(
             &[&row.sheet()[..], &["done", &row.key, "--proof", &proof]].concat(),
         ))
     }
@@ -587,7 +587,7 @@ impl Land {
         }
         let row = c.of("row");
         let key = row.split_once(':').map_or("", |(_, k)| k);
-        let Some(plan) = plan_for_row(&c.plan_store, key, &c.item, &crate::var("HOME")) else {
+        let Some(plan) = plan_for_row(&c.plan_store, key, &c.item, &fleet_base::var("HOME")) else {
             return;
         };
         let open: Vec<String> = open_phases(&plan)
@@ -646,7 +646,7 @@ impl Land {
         for (plan, phases) in named {
             let plan = realpath_m(&expand_home(&plan));
             // A pointer stub is one phase of its canonical plan, whatever number named the stub.
-            let (plan, phases) = plans::pointer(&plan, &crate::var("HOME"))
+            let (plan, phases) = plans::pointer(&plan, &fleet_base::var("HOME"))
                 .map_or((plan, phases), |(p, n)| (p, n.to_string()));
             for n in phases.split([',', ' ']).filter(|n| !n.is_empty()) {
                 let one = (plan.clone(), n.to_string());

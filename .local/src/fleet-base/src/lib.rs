@@ -1,0 +1,202 @@
+//! What the fleet's Rust tools share that holds no fleet fact: the jq value model, bash's EREs, the
+//! `date` strings, sha1 and sha256, the `store` call parser, signals, Prometheus text, and the one way
+//! to run a program. A module that names a queue, an ask, an account or a lane belongs above this
+//! crate; it depends on agent-core alone.
+#![warn(unused_crate_dependencies)]
+
+pub mod call;
+pub mod checkout;
+pub mod clock;
+pub mod ere;
+pub mod hash;
+pub mod json;
+pub mod jsonl;
+pub mod promtext;
+pub mod sha1;
+pub mod sha256;
+pub mod signals;
+
+/// The usage error (sysexits EX_USAGE), every front's.
+pub const EX_USAGE: i32 = 64; // mechanism: the sysexits code, an exit contract
+pub const EX_TEMPFAIL: i32 = 75; // mechanism: sysexits, a lock or a turn that stayed busy
+
+/// How long a spawn keeps retrying an exec that fails with ETXTBSY, and its first and longest
+/// pause: the busy window is one fork-to-exec of another thread, short unless that thread is
+/// descheduled on a loaded box, so the pauses double up to the longest until the budget is spent.
+const BUSY_BUDGET: std::time::Duration = std::time::Duration::from_secs(5); // mechanism: outlasts a descheduled fork on a loaded CI box
+const BUSY_PAUSE: std::time::Duration = std::time::Duration::from_micros(100); // mechanism: one fork-to-exec is microseconds
+const BUSY_PAUSE_MAX: std::time::Duration = std::time::Duration::from_millis(50); // mechanism: caps the doubling below a scheduler tick or two
+
+/// `spawn()` again while it fails with ETXTBSY, until `budget` is spent: a thread that forked while
+/// the program was open for writing holds it busy until its child execs, an event no API reports
+/// (notes-cli's tests retry the same race). Every spawn of a program goes through it on purpose, the
+/// shipped binaries' too: a tool being reinstalled is the same race as a test's fresh stub. Past the
+/// budget the last error is returned, so the caller reports the program as it would any failed exec.
+pub fn busy_retry<T>(
+    budget: std::time::Duration,
+    mut spawn: impl FnMut() -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    let start = std::time::Instant::now();
+    let mut pause = BUSY_PAUSE;
+    loop {
+        match spawn() {
+            Err(e)
+                if e.kind() == std::io::ErrorKind::ExecutableFileBusy
+                    && start.elapsed() < budget =>
+            {
+                std::thread::sleep(pause);
+                pause = (pause * 2).min(BUSY_PAUSE_MAX);
+            }
+            r => return r,
+        }
+    }
+}
+
+/// `cmd.output()` through `busy_retry`: the one raw call clippy.toml allows.
+#[allow(clippy::disallowed_methods)]
+pub fn output(cmd: &mut std::process::Command) -> std::io::Result<std::process::Output> {
+    busy_retry(BUSY_BUDGET, || cmd.output())
+}
+
+/// A command's exit code and stdout: 1 for one a signal ended, 127 and no output for one that
+/// could not start.
+pub fn code_and_out(cmd: &mut std::process::Command) -> (i32, String) {
+    match output(cmd) {
+        Ok(o) => (
+            o.status.code().unwrap_or(1),
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+        ),
+        Err(_) => (127, String::new()),
+    }
+}
+
+/// `cmd.spawn()` through `busy_retry`: the one raw call clippy.toml allows.
+#[allow(clippy::disallowed_methods)]
+pub fn spawn(cmd: &mut std::process::Command) -> std::io::Result<std::process::Child> {
+    busy_retry(BUSY_BUDGET, || cmd.spawn())
+}
+
+/// `cmd.status()` through `busy_retry`: the one raw call clippy.toml allows.
+#[allow(clippy::disallowed_methods)]
+pub fn status(cmd: &mut std::process::Command) -> std::io::Result<std::process::ExitStatus> {
+    busy_retry(BUSY_BUDGET, || cmd.status())
+}
+
+/// `$k`, empty when unset or not unicode.
+pub fn var(k: &str) -> String {
+    std::env::var(k).unwrap_or_default()
+}
+
+/// Field `i` of a tab-separated row, as awk -F'\t' reads it (empty past the last).
+pub fn field(row: &str, i: usize) -> &str {
+    row.split('\t').nth(i).unwrap_or("")
+}
+
+/// What the tests of this crate and of its dependents share.
+#[cfg(any(test, feature = "fixtures"))]
+pub mod test_util {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    /// A fresh scratch dir per call, removed on drop. A process-wide count makes each path its own, so a
+    /// helper that several parallel tests call with one `name` (bench::models `rt()`) never has its dir
+    /// removed by another test's drop while it reads (PR #6057's red).
+    pub struct Scratch(pub PathBuf);
+    impl Scratch {
+        pub fn new(name: &str) -> Self {
+            static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let p =
+                std::env::temp_dir().join(format!("fleet-test-{}-{n}-{name}", std::process::id()));
+            let _ = fs::remove_dir_all(&p);
+            fs::create_dir_all(&p).unwrap();
+            Scratch(p.canonicalize().unwrap())
+        }
+    }
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    pub fn write(p: &Path, body: &str) {
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, body).unwrap();
+    }
+
+    /// A command at `<dir>/stub` that appends its words to `<dir>/stub.log`, prints `out` and exits
+    /// `rc`; its path, for a setting that names a command (`AGENT_ASK_QUEUE_CMD`).
+    pub fn logging_stub(dir: &Path, rc: i32, out: &str) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        let (cmd, log, body) = (dir.join("stub"), dir.join("stub.log"), dir.join("stub.out"));
+        write(&body, out);
+        let script = format!(
+            "#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >>'{}'\ncat '{}'\nexit {rc}\n",
+            log.display(),
+            body.display()
+        );
+        write(&cmd, &script);
+        fs::set_permissions(&cmd, fs::Permissions::from_mode(0o755)).unwrap();
+        cmd.to_string_lossy().into_owned()
+    }
+
+    /// The words of the last call to [`logging_stub`] in `dir`.
+    pub fn stub_last_call(dir: &Path) -> String {
+        let log = fs::read_to_string(dir.join("stub.log")).unwrap_or_default();
+        log.lines().last().unwrap_or_default().to_string()
+    }
+
+    /// `<root>/.local/src/fleet-bench/{fleet-bench,lib/a.sh,lib/b.sh}`, and the path the binary
+    /// would have in the same checkout.
+    pub fn tool_checkout(root: &Path) -> (PathBuf, PathBuf) {
+        let dir = root.join(".local/src/fleet-bench");
+        write(&dir.join("fleet-bench"), "#!/usr/bin/env bash\n");
+        write(&dir.join("lib/b.sh"), "b\n");
+        write(&dir.join("lib/a.sh"), "a\n");
+        write(&dir.join("lib/notes.md"), "not a source\n");
+        let exe = root.join(".local/src/target/release/fleet-bench");
+        write(&exe, "");
+        (dir, exe)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::busy_retry;
+    use std::io::{Error, ErrorKind};
+    use std::time::Duration;
+
+    #[test]
+    fn a_busy_exec_is_retried_until_it_starts_and_other_errors_are_not() {
+        let mut n = 0;
+        let r = busy_retry(Duration::from_secs(5), || {
+            n += 1;
+            if n < 3 {
+                Err(Error::from(ErrorKind::ExecutableFileBusy))
+            } else {
+                Ok(n)
+            }
+        });
+        assert_eq!(r.unwrap(), 3);
+        // NEGATIVE CONTROL: a missing program fails at once, with no retry.
+        let mut n = 0;
+        let r: std::io::Result<()> = busy_retry(Duration::from_secs(5), || {
+            n += 1;
+            Err(Error::from(ErrorKind::NotFound))
+        });
+        assert_eq!((r.unwrap_err().kind(), n), (ErrorKind::NotFound, 1));
+    }
+
+    #[test]
+    fn a_program_busy_past_the_budget_returns_its_error() {
+        let mut n = 0;
+        let r: std::io::Result<()> = busy_retry(Duration::ZERO, || {
+            n += 1;
+            Err(Error::from(ErrorKind::ExecutableFileBusy))
+        });
+        assert_eq!(
+            (r.unwrap_err().kind(), n),
+            (ErrorKind::ExecutableFileBusy, 1)
+        );
+    }
+}

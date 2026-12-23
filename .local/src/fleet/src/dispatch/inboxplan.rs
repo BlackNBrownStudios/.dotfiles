@@ -12,11 +12,11 @@ use super::key_text;
 use super::op::Ops;
 use super::sys::{self, TOOL};
 use crate::ask::sys::Opt;
-use crate::call::{need, say};
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use crate::queue::admit::EX_HELD;
 use crate::switches::{self, off_of};
+use fleet_base::call::{need, say};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 pub(crate) const OPS: &Ops = &[("inbox-plan-items", &["--shape", "--off"], 0, |c| {
@@ -57,7 +57,8 @@ impl Line {
     fn slug(&self) -> String {
         let tag = |w: &&str| w.starts_with('#') && w.len() > 1;
         let words: Vec<&str> = self.text.split_whitespace().filter(|w| !tag(w)).collect();
-        let key = crate::sha1::hex(format!("{}\t{}", self.project, words.join(" ")).as_bytes());
+        let key =
+            fleet_base::sha1::hex(format!("{}\t{}", self.project, words.join(" ")).as_bytes());
         format!("inbox-shape-{}", &key[..10])
     }
 

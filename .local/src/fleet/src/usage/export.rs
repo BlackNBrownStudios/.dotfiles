@@ -4,7 +4,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 use super::check;
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 #[derive(Debug)]
 struct QueueSession {
@@ -90,7 +90,7 @@ fn last_turn(file: &Path) -> Option<i64> {
         }
         last = Some(
             json::parse(&line)
-                .and_then(|v| crate::clock::jq_epoch(v.at("timestamp").as_str()?))
+                .and_then(|v| fleet_base::clock::jq_epoch(v.at("timestamp").as_str()?))
                 .unwrap_or(0),
         );
     }
@@ -226,7 +226,7 @@ pub fn run(args: &[String]) -> i32 {
         &agent_core::session::home(),
         &proc,
         secs.unwrap(),
-        crate::clock::now(),
+        fleet_base::clock::now(),
     ) {
         Ok(rows) => rows,
         Err(e) => return check::unread(&e),
@@ -307,7 +307,7 @@ mod tests {
         std::fs::write(&file, text).unwrap();
         assert_eq!(
             last_turn(&file),
-            crate::clock::jq_epoch("2026-12-21T01:00:00Z")
+            fleet_base::clock::jq_epoch("2026-12-21T01:00:00Z")
         );
         std::fs::write(
             &file,

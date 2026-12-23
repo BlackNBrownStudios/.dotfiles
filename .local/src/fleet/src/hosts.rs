@@ -8,10 +8,10 @@
 //! two other bash tools read (FLEET_HOSTS_GROUP, FLEET_FETCH_SECS); `agent-core hosts default NAME`
 //! is what tests/unit/fleet_hosts.bats holds them to.
 
-use crate::json::Value;
 use agent_core::files::{flock_within, Mode};
 use agent_core::files::{touch, with_suffix};
 use agent_core::forge::remote::{forge_remote, git, state_dir, Hosts};
+use fleet_base::json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -52,7 +52,7 @@ pub fn this_host() -> String {
 /// Another machine holds the fleet lease: `fleet-lease held` says 1 only then, 2 with no holder known.
 pub fn lease_elsewhere() -> bool {
     const HELD_ELSEWHERE: i32 = 1; // mechanism: fleet-lease held's exit code
-    let held = crate::status(
+    let held = fleet_base::status(
         Command::new(lease_tool())
             .arg("held")
             .stdin(Stdio::null())
@@ -67,7 +67,7 @@ pub fn lease_elsewhere() -> bool {
 /// is its own lapsed record). Both reads are local, no network.
 pub fn lease_holder(lease: &str) -> Option<String> {
     let ask = |verb: &str| {
-        crate::output(
+        fleet_base::output(
             Command::new(lease_tool())
                 .args([verb, "--lease", lease])
                 .stdin(Stdio::null())
@@ -87,7 +87,7 @@ pub fn lease_holder(lease: &str) -> Option<String> {
 pub fn lease_held() -> bool {
     let mut held = Command::new(lease_tool());
     held.arg("held").stdin(Stdio::null()).stderr(Stdio::null());
-    crate::output(&mut held).is_ok_and(|o| o.status.success())
+    fleet_base::output(&mut held).is_ok_and(|o| o.status.success())
 }
 
 /// The fleet lease tool: FLEET_LEASE, else `fleet-lease`.
@@ -226,7 +226,7 @@ fn older(p: &Path, secs: u64, now: i64) -> bool {
 
 /// A fetch is due: the last good one is `max_secs` old, and the last failed one `retry_secs`.
 fn due(stamp: &Path, t: &Timing) -> bool {
-    let now = crate::clock::now() as i64;
+    let now = fleet_base::clock::now() as i64;
     older(stamp, t.max_secs, now) && older(&with_suffix(stamp, ".failed"), t.retry_secs, now)
 }
 
@@ -235,7 +235,7 @@ fn due(stamp: &Path, t: &Timing) -> bool {
 pub fn fetch_into(hc: &str, rf: &str, secs: u64) -> bool {
     let st = stamp(hc);
     let (remote, branch) = rf.split_once('/').unwrap_or((rf, rf));
-    let ok = crate::status(
+    let ok = fleet_base::status(
         Command::new("timeout")
             .arg(secs.to_string())
             .args([
@@ -336,7 +336,7 @@ pub fn text(cfg: &Cfg) -> Option<String> {
             return None;
         }
     }
-    let out = crate::output(
+    let out = fleet_base::output(
         Command::new("git")
             .args(["-C", &hc, "show", &format!("{rf}:ansible/inventory.yml")])
             .stdin(Stdio::null())
@@ -635,7 +635,7 @@ pub fn roster_text() -> String {
 
 /// [`roster_text`], parsed.
 pub fn roster() -> Vec<Value> {
-    crate::json::values(&roster_text())
+    fleet_base::json::values(&roster_text())
 }
 
 /// ssh's own exit, which `fleet-host-run` passes on, for a host that did not answer.
@@ -643,7 +643,7 @@ pub const SSH_LOST: i32 = 255; // mechanism: ssh(1), EXIT STATUS
 
 /// `fleet-host-run`, the one ssh path to a worker: the checkout's own, else the one on PATH.
 pub fn host_run() -> String {
-    crate::front::local()
+    fleet_base::checkout::local()
         .map(|l| l.join("bin/fleet-host-run").display().to_string())
         .unwrap_or_else(|_| "fleet-host-run".to_string())
 }
@@ -773,7 +773,7 @@ pub fn ssh_why(host: &str, err: &str, group: &str, agent: impl FnOnce() -> i32) 
 
 /// `ssh-add -l`'s exit status; 2 (no agent) when it cannot run.
 pub fn agent_state() -> i32 {
-    crate::status(
+    fleet_base::status(
         Command::new("ssh-add")
             .arg("-l")
             .stdin(Stdio::null())
@@ -797,9 +797,10 @@ pub fn panel_file() -> PathBuf {
 /// The panel document: `{at, ttl, rows, silent}`, each row with its `wait` dropped. Err when `ttl` or
 /// a row is not JSON.
 pub fn panel_doc(ttl: &str, rows_text: &str, silent: &[String], at: i64) -> Result<String, String> {
-    let ttl = crate::json::parse(ttl).ok_or_else(|| format!("the panel ttl {ttl} is not JSON"))?;
+    let ttl =
+        fleet_base::json::parse(ttl).ok_or_else(|| format!("the panel ttl {ttl} is not JSON"))?;
     let mut rows = Vec::new();
-    for r in crate::json::stream(rows_text) {
+    for r in fleet_base::json::stream(rows_text) {
         let (mut v, _) = r.map_err(|at| format!("panel row text is not JSON at byte {at}"))?;
         if let Value::Obj(kv) = &mut v {
             kv.retain(|(k, _)| k != "wait");
@@ -821,7 +822,7 @@ pub fn panel_doc(ttl: &str, rows_text: &str, silent: &[String], at: i64) -> Resu
 /// Write the panel file whole (a temp file renamed over it), so a reader never sees half of one.
 pub fn panel_publish(ttl: &str, rows_text: &str, silent: &[String]) -> Result<(), String> {
     let f = panel_file();
-    let doc = panel_doc(ttl, rows_text, silent, crate::clock::now())?;
+    let doc = panel_doc(ttl, rows_text, silent, fleet_base::clock::now())?;
     if let Some(d) = f.parent() {
         std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
     }
@@ -836,7 +837,7 @@ pub fn panel_publish(ttl: &str, rows_text: &str, silent: &[String]) -> Result<()
 
 /// Each panel document in `text` still within its ttl at `now`, compact.
 pub fn panel_fresh(text: &str, now: f64) -> Vec<String> {
-    crate::json::values(text)
+    fleet_base::json::values(text)
         .into_iter()
         .filter(|d| matches!((d.at("at").as_f64(), d.at("ttl").as_f64()), (Some(at), Some(ttl)) if now - at <= ttl))
         .map(|d| d.to_json())
@@ -845,18 +846,20 @@ pub fn panel_fresh(text: &str, now: f64) -> Vec<String> {
 
 /// The panel file's document while it is within its ttl.
 pub fn panel_snapshot() -> Vec<String> {
-    std::fs::read_to_string(panel_file())
-        .map_or_else(|_| Vec::new(), |t| panel_fresh(&t, crate::clock::now_f64()))
+    std::fs::read_to_string(panel_file()).map_or_else(
+        |_| Vec::new(),
+        |t| panel_fresh(&t, fleet_base::clock::now_f64()),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn host_name_is_what_uname_prints() {
-        let out = crate::output(Command::new("uname").arg("-n")).unwrap();
+        let out = fleet_base::output(Command::new("uname").arg("-n")).unwrap();
         let name = String::from_utf8_lossy(&out.stdout).trim().to_string();
         assert!(!name.is_empty());
         assert_eq!(host_name(), name);
@@ -1054,7 +1057,7 @@ all:
         assert!(due(&st, &t), "never fetched");
         touch(&st);
         assert!(!due(&st, &t), "just fetched");
-        let now = crate::clock::now() as i64;
+        let now = fleet_base::clock::now() as i64;
         assert!(older(&st, 900, now + 900));
         assert!(!older(&st, 900, now + 899));
         std::fs::remove_file(&st).unwrap();

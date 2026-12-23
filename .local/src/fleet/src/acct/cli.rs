@@ -11,12 +11,12 @@ use super::route::Probe;
 use super::sources::{self, Source};
 use super::textfile;
 use super::usage;
-use crate::call::emit;
 use crate::env_set;
-use crate::json::{self, Value};
-use crate::promtext;
 use agent_core::files::replace_mode;
 use agent_core::settings::{say, Settings};
+use fleet_base::call::emit;
+use fleet_base::json::{self, Value};
+use fleet_base::promtext;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -269,7 +269,7 @@ pub fn run(args: &[String]) -> i32 {
         eprint!("{VERBS_HELP}");
         return 1;
     }
-    let local = match crate::front::local() {
+    let local = match fleet_base::checkout::local() {
         Ok(l) => l,
         Err(e) => {
             eprintln!("claude-acct: {e}");
@@ -312,7 +312,7 @@ fn rows_json(rows: Vec<Value>) -> String {
 
 /// What `status --json` prints, for a reader in this crate; None having said why on stderr.
 pub fn status_json() -> Option<String> {
-    let local = crate::front::local()
+    let local = fleet_base::checkout::local()
         .map_err(|e| eprintln!("claude-acct: {e}"))
         .ok()?;
     let env = Env::load(&local).ok()?;
@@ -373,7 +373,7 @@ fn textfile(env: &Env, given: &str) -> i32 {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        match crate::status(&mut lease).map(exit_of).unwrap_or(127) {
+        match fleet_base::status(&mut lease).map(exit_of).unwrap_or(127) {
             0 => {}
             1 => return 0,
             rc => {

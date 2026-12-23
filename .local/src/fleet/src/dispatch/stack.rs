@@ -9,9 +9,9 @@ use super::op::{item, json_of, text_out, Ops};
 use super::routing::last_thread;
 use super::sys::{self, TOOL};
 use super::{key_text, ladder};
-use crate::call::{need, say};
-use crate::json::Value;
 use agent_core::forge::remote::{git, url_repo};
+use fleet_base::call::{need, say};
+use fleet_base::json::Value;
 use std::path::Path;
 
 pub(crate) const OPS: &Ops = &[
@@ -212,7 +212,7 @@ fn host_why(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json;
+    use fleet_base::json;
 
     #[test]
     fn a_full_ref_names_its_repo_and_a_short_one_none() {

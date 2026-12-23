@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_util::{write, Scratch};
+use fleet_base::test_util::{write, Scratch};
 
 const NOW: i64 = 1_800_000_000;
 

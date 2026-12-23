@@ -7,9 +7,9 @@ use super::super::io::{self, Cache};
 use super::super::{conf, reads};
 use super::{hold, live};
 use crate::bench::{board, reds, routes, watch};
-use crate::ere::Ere;
-use crate::json::Value;
 use crate::triage_files::fresh;
+use fleet_base::ere::Ere;
+use fleet_base::json::Value;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -19,7 +19,7 @@ pub fn queue_items(cache: &Cache, now: i64) -> Result<Vec<Value>, String> {
     let mut argv = io::words(&conf::get("TRIAGE_ITEMS_CMD"));
     argv.extend([
         "--since".into(),
-        crate::clock::local_day(now - days * 86400),
+        fleet_base::clock::local_day(now - days * 86400),
     ]);
     match cache.read(&argv) {
         (0, text) => board::values_in(&text, "the queue"),
@@ -324,7 +324,7 @@ fn done_items(cache: &Cache, now: i64, days: i64) -> Option<String> {
     let mut argv = io::words(&conf::get("BENCH_DONE_ITEMS_CMD"));
     argv.extend([
         "--since".into(),
-        crate::clock::local_day(now - days * 86400),
+        fleet_base::clock::local_day(now - days * 86400),
     ]);
     match cache.read(&argv) {
         (0, text) => Some(text),

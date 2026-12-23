@@ -14,7 +14,7 @@
 //! holder or a peer reads of this machine's calls over ssh.
 
 use super::{calls_json, calls_where_here, every_node, lane_shas, Confs, TOOL};
-use crate::call::{answer, front, Call};
+use fleet_base::call::{answer, front, Call};
 
 /// `judge-eval store <op> ...`.
 pub fn run(args: &[String]) -> i32 {

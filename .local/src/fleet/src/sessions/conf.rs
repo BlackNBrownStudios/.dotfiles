@@ -7,10 +7,10 @@ use super::ledger::Ledger;
 use super::pass::Pass;
 use super::{browsers, bucket, close, collect, driver, facts, health};
 use crate::defaults::{whole, Defaults};
-use crate::json::{self, Value};
 use crate::{env_set, which};
 use agent_core::settings::{checkout, Settings};
 use agent_core::store;
+use fleet_base::json::{self, Value};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
@@ -169,7 +169,7 @@ impl Conf {
     }
 
     fn read() -> Result<Conf, String> {
-        let local = crate::front::local()?;
+        let local = fleet_base::checkout::local()?;
         let settings = Settings::from_env(&checkout(&local))?;
         let bin = |name: &str| text(local.join("bin").join(name));
         Ok(Conf {

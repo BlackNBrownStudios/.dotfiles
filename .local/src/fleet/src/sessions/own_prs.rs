@@ -8,11 +8,11 @@ use super::fills::repo_prs;
 use super::git::{self, age_secs, land, pass_fill};
 use super::handoffs;
 use super::pass::Pass;
-use crate::json::{self, Value};
 use crate::pr_ci::{Checks, Settings};
 use agent_core::files::nonempty;
 use agent_core::forge::remote::{self, Hosts};
 use agent_core::transcript::prs::Claim;
+use fleet_base::json::{self, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -171,7 +171,7 @@ pub fn sibling_pr(p: &Pass, dir: &str, prs: &str) -> Option<String> {
 
 /// `gh pr view N --repo R --json statusCheckRollup,headRefOid`, when it answers with a PR.
 fn gh_view(repo: &str, n: &str) -> Option<String> {
-    let o = crate::output(
+    let o = fleet_base::output(
         Command::new("gh")
             .args(["pr", "view", n, "--repo", repo])
             .args(["--json", "statusCheckRollup,headRefOid"])
@@ -321,7 +321,7 @@ pub fn item_open_prs(p: &Pass, q: &str, own: &str, now: i64) -> String {
             let touched = r
                 .at("updated_at")
                 .as_str()
-                .and_then(crate::clock::epoch)
+                .and_then(fleet_base::clock::epoch)
                 .unwrap_or(now);
             let carried = r.at("state").as_str() == Some("OPEN")
                 && ci != "FAIL"
@@ -371,7 +371,7 @@ pub fn session_carried(p: &Pass, q: &str, w: [&str; 4], now: i64) -> String {
 mod tests {
     use super::super::fills::tests::{calls, clone_of, pass, sync};
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn a_phase_task_is_held_and_a_phrase_that_only_looks_like_one_is_not() {
@@ -501,7 +501,7 @@ mod tests {
         let p = pass(&c, &ss);
         let q = r#"{"slug":"a","state":"running","pr":"o/r#1 o/r#2 o/r#3 o/r#4 o/r#5"}
 {"slug":"b","state":"running","pr":"o/r#1","pr_owner":"land"}"#;
-        let now = crate::clock::epoch("2026-12-18T01:00:00Z").unwrap();
+        let now = fleet_base::clock::epoch("2026-12-18T01:00:00Z").unwrap();
         assert_eq!(item_open_prs(&p, q, "a", now), "o/r#1,o/r#3");
         assert_eq!(
             item_open_prs(&p, q, "b", now),
@@ -523,7 +523,7 @@ mod tests {
         let q = r#"{"slug":"a","state":"running","sessions":"sidA","pr":"o/r#1"}
 {"slug":"fix-1","state":"running","from":"item:a","sessions":"sidB"}
 {"slug":"l","state":"running","sessions":"sidA","pr":"o/r#1","pr_owner":"land"}"#;
-        let now = crate::clock::epoch("2026-12-18T01:00:00Z").unwrap();
+        let now = fleet_base::clock::epoch("2026-12-18T01:00:00Z").unwrap();
         assert_eq!(
             session_carried(&p, q, ["sidA", "own:a", "lab:me", "a"], now),
             "fix-1,o/r#1"

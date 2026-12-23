@@ -26,9 +26,9 @@ use super::takes::{self, Refusal};
 use super::{
     admission, admit, brief, hold, owners, planscan, store, story, tags, waitpath, writers,
 };
-use crate::call::Call;
-use crate::clock;
 use agent_core::admission::Table;
+use fleet_base::call::Call;
+use fleet_base::clock;
 use project_map::Registry;
 use std::cell::RefCell;
 use std::fs::File;

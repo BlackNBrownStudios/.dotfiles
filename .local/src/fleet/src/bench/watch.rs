@@ -3,11 +3,11 @@
 //! level of a trip, staleness, a watch's red lines and their quarantine key, log_norm, and whether a
 //! quarantine holds. watch-companion-loop writes the files read here: `<name>.state`, `.lastrun`,
 //! `.level` and `.out` in the state dir, `<name>.quarantine`, `.quarantine.covers` and `.quarantine.taken`
-//! in the store's quarantine dir. The sed rules run through libc's regex (crate::ere), the engine GNU sed runs.
+//! in the store's quarantine dir. The sed rules run through libc's regex (fleet_base::ere), the engine GNU sed runs.
 
 use super::routes::{cut_comment, is_ifs, is_space, lines_of, manifest_value};
-use crate::ere::Ere;
 use crate::text::cat;
+use fleet_base::ere::Ere;
 
 /// A slug in log_norm: a hyphenated word led by letters with a digit in a later part, or of four
 /// parts or more. A date or a number range starts with a digit, so it stays `N-N-N`. The pattern
@@ -271,7 +271,7 @@ pub fn paused(watches: &str, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn path(s: &Scratch, name: &str) -> String {
         s.0.join(name).display().to_string()

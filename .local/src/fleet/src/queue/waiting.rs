@@ -52,7 +52,7 @@ fn notes_release(notes: &str, r: &Row, id: &str) -> Option<String> {
         c.args(["--owner", "agent"]);
     }
     c.args(["release", id]).stdin(Stdio::null());
-    match crate::output(&mut c) {
+    match fleet_base::output(&mut c) {
         Ok(o) if o.status.success() => None,
         Ok(o) => Some(
             String::from_utf8_lossy(&o.stderr)
@@ -157,7 +157,7 @@ pub fn held_tasks(w: &World, notes: &str, states: &[(&str, &str)]) -> Said {
 mod tests {
     use super::*;
     use crate::queue::writers::fixture::{script, world};
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
     use std::path::Path;
 
     /// A notes that prints `board.json` for `board` and logs each other call's arguments.

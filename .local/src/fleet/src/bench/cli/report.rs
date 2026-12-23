@@ -12,7 +12,7 @@
 
 use super::{flags_only, moved, need, print, stdin_value, values_of, whole, Call, Fail};
 use crate::bench::{items, landed, live, skills};
-use crate::json::Value;
+use fleet_base::json::Value;
 use std::collections::HashMap;
 use std::path::Path;
 

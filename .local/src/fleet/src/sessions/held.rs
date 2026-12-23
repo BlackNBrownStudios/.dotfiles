@@ -7,9 +7,9 @@ use super::conf::Conf;
 use super::driver::{self, Scratch};
 use super::views::{self, str_val, Shown};
 use super::{close, git, gitfacts, probes, prs, wakes};
-use crate::clock::now;
 use crate::hosts;
-use crate::json::{self, Value};
+use fleet_base::clock::now;
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 /// Another machine holds the fleet lease and this one is a fleet worker:
@@ -176,11 +176,11 @@ fn pr_now(conf: &Conf, row: Value, cwd: &str, base: &str) -> Result<Value, Strin
         };
     }
     let cell = usize::from(by_number); // a store row's branch, then its number
-    let Some(found) = rows.iter().find(|r| crate::field(r, cell) == key) else {
+    let Some(found) = rows.iter().find(|r| fleet_base::field(r, cell) == key) else {
         return Ok(row);
     };
     // A branch name can be reused: the PR found by it is this work's only when its head is in HEAD.
-    if !by_number && !prs::is_ancestor(cwd, crate::field(found, 4), "HEAD") {
+    if !by_number && !prs::is_ancestor(cwd, fleet_base::field(found, 4), "HEAD") {
         return Ok(row);
     }
     settled(row, found, by_number, &conf.rule()?)
@@ -195,7 +195,7 @@ fn settled(
     by_number: bool,
     rule: &bucket::Rule,
 ) -> Result<Value, String> {
-    let cell = |i| Some(crate::field(found, i)).filter(|c| !c.is_empty());
+    let cell = |i| Some(fleet_base::field(found, i)).filter(|c| !c.is_empty());
     let (pr, state) = (cell(1).unwrap_or("-"), cell(2).unwrap_or("-"));
     let ci = cell(3).unwrap_or("-");
     if !matches!(state, "MERGED" | "CLOSED") {
@@ -279,7 +279,7 @@ mod tests {
 
     fn row(blockers: &[&str]) -> Value {
         let mut r = json::parse(r#"{"pr":"7","pr_state":"OPEN","ci":"PENDING"}"#).unwrap();
-        set_blockers(&mut r, &crate::call::strs(blockers));
+        set_blockers(&mut r, &fleet_base::call::strs(blockers));
         r
     }
 

@@ -5,8 +5,8 @@
 //! lost-held --dir PANES                  `<server>/<session>` and `sid:<id>` of each lost Claude (settle.sh restoring)
 
 use super::op::{lines, Ops};
-use crate::call::{need, Call};
-use crate::json::{self, Value};
+use fleet_base::call::{need, Call};
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 pub(crate) const OPS: &Ops = &[("lost-held", &["--dir"], 0, lost_held_op)];
@@ -174,7 +174,7 @@ fn lost_held_op(c: &Call) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn held_lists_each_lost_claude_or_the_whole_server_when_unreadable() {

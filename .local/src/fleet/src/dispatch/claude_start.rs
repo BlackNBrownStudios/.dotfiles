@@ -15,9 +15,9 @@ use super::sys::{self, TOOL};
 use super::{key_text, launch, ready};
 use crate::acct::park::text::account_env;
 use crate::ask::sys::{run, Opt};
-use crate::call::{emit, need, say, Call};
-use crate::json::{self, Value};
 use agent_core::conf::shell_quote as q;
+use fleet_base::call::{emit, need, say, Call};
+use fleet_base::json::{self, Value};
 
 /// A start's launch line and what its caller records of it.
 #[derive(Default)]
@@ -92,7 +92,7 @@ fn token_env(dir: &str) -> String {
 
 /// claude-telemetry.sh, the one home of a Claude start's export env and of the tools it drops.
 fn telemetry() -> String {
-    let home = std::path::PathBuf::from(crate::var("HOME"));
+    let home = std::path::PathBuf::from(fleet_base::var("HOME"));
     crate::acct::launch::telemetry(&home).display().to_string()
 }
 
@@ -138,7 +138,7 @@ fn dropped_tools(it: &Value) -> String {
 fn drop_flag(list: &str, task: &str) -> String {
     let any = task.to_lowercase();
     let asked = any.contains("ultracode") || any.contains("/loop");
-    if list.is_empty() || asked || list.split(',').any(|t| crate::ere::has_word(task, t)) {
+    if list.is_empty() || asked || list.split(',').any(|t| fleet_base::ere::has_word(task, t)) {
         return String::new();
     }
     format!(" --disallowedTools {list}")

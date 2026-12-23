@@ -8,7 +8,7 @@
 
 use super::credits::COLS;
 use super::{agents, filled, load, local, round, run, settings, words};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -41,7 +41,7 @@ fn rounded(x: f64, fractional: bool) -> Value {
 
 /// The `WINDOW` days ending `offset` days before `end`, oldest first.
 fn days(end: &str, offset: i64) -> Result<Vec<String>, String> {
-    let last = crate::clock::day_num(end).ok_or_else(|| format!("'{end}' is not a day"))?;
+    let last = fleet_base::clock::day_num(end).ok_or_else(|| format!("'{end}' is not a day"))?;
     Ok((0..WINDOW)
         .rev()
         .map(|i| settings::day_of(last - offset - i))
@@ -489,7 +489,7 @@ fn compute(dir: &Path, end: &str) -> Result<Value, String> {
     let (prev_present, was) = side(dir, &before)?;
     let metrics = compare(&now, &was);
     let line = line_of(end, present, &metrics);
-    let generated = crate::clock::local_is(crate::clock::now());
+    let generated = fleet_base::clock::local_is(fleet_base::clock::now());
     let text = |s: &str| Value::Str(s.to_string());
     Ok(Value::obj(vec![
         ("schema", Value::Num(1.0)),

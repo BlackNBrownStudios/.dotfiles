@@ -24,7 +24,7 @@ use super::rows::{self, clean, gateway_run, Doc};
 use super::say::pane_takes_keys;
 use super::sys::{self, now};
 use super::Ctx;
-use crate::json::Value;
+use fleet_base::json::Value;
 use std::path::Path;
 
 /// The worker did not answer over ssh: no verdict, the next check tries again.
@@ -249,7 +249,7 @@ fn past_nudge(ctx: &Ctx, row: &Row, start: i64) -> Option<&'static str> {
     let when = mark
         .lines()
         .find_map(|l| l.strip_prefix("at: "))
-        .and_then(crate::clock::iso_epoch)?;
+        .and_then(fleet_base::clock::iso_epoch)?;
     (start - when >= ctx.takeover_min * 60).then_some("past its nudge")
 }
 
@@ -364,7 +364,7 @@ mod tests {
 
     fn doc(sessions: &str) -> Doc {
         Doc {
-            doc: crate::json::parse(&format!(
+            doc: fleet_base::json::parse(&format!(
                 r#"{{"generated_epoch":1000,"sessions":[{sessions}]}}"#
             ))
             .unwrap(),

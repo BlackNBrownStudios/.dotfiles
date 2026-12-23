@@ -2,9 +2,9 @@
 
 use super::{account_dir, harness_map, pr, pr_ref, words};
 use crate::dispatch::ladder;
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use agent_core::forge::remote::store_host_read;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 #[cfg(test)]

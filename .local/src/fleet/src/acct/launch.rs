@@ -5,9 +5,9 @@
 
 use super::accounts::Ctx;
 use super::{cli, link, park, setup, token};
-use crate::json::{self, Value};
 use crate::{env_set, which};
 use agent_core::cmd::unit_part;
+use fleet_base::json::{self, Value};
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
@@ -20,9 +20,9 @@ pub fn main(words: &[String]) -> Option<i32> {
     let first = rest.first().map_or("", String::as_str);
     // The context, or exit 1 having said why: a binary outside its checkout has no lib or bin.
     let with = |f: &dyn Fn(&Ctx, &Path) -> i32| -> i32 {
-        let ctx = crate::front::own_exe()
+        let ctx = fleet_base::checkout::own_exe()
             .map_err(|e| format!("cannot resolve its own path: {e}"))
-            .and_then(|exe| Ok((Ctx::new(&crate::front::local()?), exe)));
+            .and_then(|exe| Ok((Ctx::new(&fleet_base::checkout::local()?), exe)));
         match ctx {
             Ok((c, exe)) => f(&c, &exe),
             Err(e) => {
@@ -152,7 +152,9 @@ pub fn telemetry_env(home: &Path, verb: &str) -> Vec<(OsString, OsString)> {
     let mut cmd = Command::new("bash");
     cmd.arg(&f).args([verb, "env", "-0"]);
     cmd.stdin(Stdio::null()).stderr(Stdio::inherit());
-    let out = crate::output(&mut cmd).ok().filter(|o| o.status.success());
+    let out = fleet_base::output(&mut cmd)
+        .ok()
+        .filter(|o| o.status.success());
     let out = out.map_or_else(Vec::new, |o| o.stdout);
     let vars: Vec<_> = out.split(|b| *b == 0).filter_map(env_pair).collect();
     if vars.is_empty() {
@@ -374,7 +376,7 @@ fn description(p: &str, item: &str, pane: Option<u32>, spid: &str) -> String {
 /// itself, and a scope it fails to start (a name a leftover scope still holds, a manager that
 /// refuses it) would then start no session at all.
 fn start_scope(unit: &str, pid: u32, d: &str) -> bool {
-    crate::status(
+    fleet_base::status(
         Command::new("busctl")
             .args(scope_args(unit, pid, d))
             .stdout(Stdio::null()),
@@ -425,7 +427,7 @@ mod tests {
 
     #[test]
     fn a_telemetry_file_that_runs_nothing_gives_no_environment_and_a_good_one_its_own() {
-        let s = crate::test_util::Scratch::new("telemetry-env");
+        let s = fleet_base::test_util::Scratch::new("telemetry-env");
         let f = telemetry(&s.0);
         assert!(telemetry_env(&s.0, "launch").is_empty(), "not deployed");
         std::fs::create_dir_all(f.parent().unwrap()).unwrap();

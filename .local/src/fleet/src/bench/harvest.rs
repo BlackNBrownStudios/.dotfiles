@@ -2,7 +2,7 @@
 //! half and its PR's text, and the line a dry run says for it. The pass that reads git and the PRs
 //! is `canary_cmd::harvest_run`.
 
-use crate::json::{self, cmp, num, tsv_cell, Value};
+use fleet_base::json::{self, cmp, num, tsv_cell, Value};
 use std::cmp::Ordering;
 
 /// canary_harvest's numbers and lists, one `key<TAB>value` line each: `days`, `kept` (this week's
@@ -209,7 +209,7 @@ pub fn dry(t: &Value) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     fn v(s: &str) -> Value {
         parse(s).unwrap()

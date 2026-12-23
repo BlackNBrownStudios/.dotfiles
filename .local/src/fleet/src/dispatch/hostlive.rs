@@ -17,16 +17,16 @@
 use super::op::{text_out, verdict, Ops};
 use super::{key_text, sys};
 use crate::ask::sys::{run, Opt, Ran};
-use crate::call::{need, say};
-use crate::clock;
 use crate::dispatch_constants::DISPATCH_HOST_DEAD as DEAD;
-use crate::ere::Ere;
 use crate::hosts;
-use crate::json::Value;
 use agent_core::cmd::unit_part;
 use agent_core::files::touch;
 use agent_core::live;
 use agent_core::tmux::has_session;
+use fleet_base::call::{need, say};
+use fleet_base::clock;
+use fleet_base::ere::Ere;
+use fleet_base::json::Value;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
@@ -236,7 +236,7 @@ fn btime(answer: &str) -> Option<i64> {
 
 /// This machine's boot time. Its answer is never asked (host_lost): it is no worker to lose.
 fn here_btime() -> Option<i64> {
-    let stat = crate::var("DISPATCH_PROC_STAT");
+    let stat = fleet_base::var("DISPATCH_PROC_STAT");
     let stat = if stat.is_empty() { "/proc/stat" } else { &stat };
     stat_btime(&std::fs::read_to_string(stat).ok()?)
 }
@@ -366,7 +366,7 @@ impl Tmux<'_> {
     /// could ever answer for it. A worker that does not answer cannot tell, and cannot-tell is live.
     fn live(&self) -> bool {
         if self.host.is_empty() || self.host == hosts::this_host() {
-            return has_session(self.server, self.session, crate::status);
+            return has_session(self.server, self.session, fleet_base::status);
         }
         let target = format!("={}", self.session);
         let words = ["tmux", "-L", self.server, "has-session", "-t", &target];
@@ -466,8 +466,8 @@ fn on_replay(it: &Value, at: &Tmux) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::json;
+    use fleet_base::test_util::{write, Scratch};
 
     #[test]
     fn a_miss_streak_is_dead_only_unbroken_and_a_dead_window_long() {

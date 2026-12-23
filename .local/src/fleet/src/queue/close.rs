@@ -32,11 +32,11 @@ use super::items::header_last;
 use super::outcome::{outcome, Rule};
 use super::plan::{self, Phase};
 use super::{board, gate, hold, setverbs, store};
-use crate::call::Call;
-use crate::clock;
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use crate::store::set::write_header;
+use fleet_base::call::Call;
+use fleet_base::clock;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 pub(crate) const OPS: [(&str, &[&str]); 2] = [
@@ -461,9 +461,10 @@ pub(super) fn cancel_why(why: &str, ask: &str, quote: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::cli::QueueCall;
     use super::super::cli::SWITCHES;
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;

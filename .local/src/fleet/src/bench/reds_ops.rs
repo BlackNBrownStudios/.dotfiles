@@ -30,7 +30,7 @@
 
 use super::cli::{flags_only, known_flags, print, stdin_bytes, text_of, whole, Fail};
 use super::{routes, triage, watch};
-use crate::call::{need, Call};
+use fleet_base::call::{need, Call};
 use std::path::Path;
 
 /// Runs one of triage.rs's or watch.rs's ops; false for any other op.
@@ -57,7 +57,7 @@ fn words<'a>(c: &'a Call, min: usize, max: usize, known: &[&str]) -> Result<&'a 
 /// An epoch word, now for an empty or missing one (`${3:-$(date +%s)}`).
 fn now_word(c: &Call, i: usize) -> Result<i64, String> {
     match c.words.get(i).map(String::as_str) {
-        None | Some("") => Ok(crate::clock::now()),
+        None | Some("") => Ok(fleet_base::clock::now()),
         Some(w) => w.parse().map_err(|_| format!("{}: {w} is no epoch", c.op)),
     }
 }
@@ -187,8 +187,8 @@ fn triage_op(c: &Call) -> Result<(), Fail> {
 #[cfg(test)]
 mod tests {
     use super::super::cli::{run, EX_USAGE};
-    use crate::call::Call;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::call::Call;
+    use fleet_base::test_util::{write, Scratch};
 
     fn run_args(a: &[&str]) -> i32 {
         run(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>())

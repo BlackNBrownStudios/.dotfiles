@@ -25,9 +25,9 @@ use std::time::Instant;
 use super::cli::{words, NO_ANSWER};
 use super::plumb::{lastline, net_error};
 use super::pr::{fj_send, gh, pause, Pr, PR_FLAGS};
-use crate::call::strs;
-use crate::call::{emit, need, whole, Call};
-use crate::json::{self, Value};
+use fleet_base::call::strs;
+use fleet_base::call::{emit, need, whole, Call};
+use fleet_base::json::{self, Value};
 
 /// A conflict with the base: agent-land exits 3 on it as queue_conflict's exit (gate_op merge-conflicted).
 const CONFLICT: i32 = 3; // mechanism: agent-land's exit for a conflict with the base
@@ -704,7 +704,7 @@ fn merge(c: &Call, pr: &Pr, head: &str) -> Result<i32, String> {
         // The enqueue time, less 2 min of clock skew: a removal event older than it is an earlier
         // entry's. A re-run on a PR already queued goes straight to the wait: gh pr merge says it is
         // queued, exit 0.
-        let since = crate::clock::utc_z(crate::clock::now_f64() as i64 - 120);
+        let since = fleet_base::clock::utc_z(fleet_base::clock::now_f64() as i64 - 120);
         a.extend(strs(&["--auto", "--match-head-commit", head]));
         if let Err(out) = gh_text(&a, pr) {
             return Ok(failed(out));

@@ -2,8 +2,8 @@
 
 use super::{flags_only, need, print_lines, text_of, values_of, whole, Fail};
 use crate::bench::{findings, verbs};
-use crate::call::Call;
-use crate::json;
+use fleet_base::call::Call;
+use fleet_base::json;
 use std::path::Path;
 
 /// The finding op `c` names, run; false for an op that is not one.
@@ -130,8 +130,8 @@ fn values_of_or_none(f: &Path) -> Result<Vec<json::Value>, String> {
 
 #[cfg(test)]
 mod tests {
-    use crate::call::EX_USAGE;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::call::EX_USAGE;
+    use fleet_base::test_util::{write, Scratch};
 
     fn run_args(a: &[&str]) -> i32 {
         super::super::run(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>())

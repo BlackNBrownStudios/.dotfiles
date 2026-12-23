@@ -1,7 +1,7 @@
 //! The scorecard's nearest-promotion line (fleet-bench store nearest-promotion), from `model-lane score --dry`.
 
-use crate::json;
 use crate::kinds::kind_ok;
+use fleet_base::json;
 
 /// One `trainee <class> <pair>: <verdict>` line of `model-lane score --dry`, as nearest_promotion reads it.
 struct Verdict<'a> {

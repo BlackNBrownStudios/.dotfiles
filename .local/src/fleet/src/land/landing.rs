@@ -2,7 +2,6 @@
 //! direct runs). [`land`] runs this checkout's agent-land, never the one on PATH, as a child: a landing moves its
 //! working directory, takes signals and ends its process.
 
-use crate::front;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
@@ -14,7 +13,7 @@ fn entry() -> Result<PathBuf, String> {
     if let Some(p) = std::env::var_os("AGENT_LAND_ENTRY").filter(|p| !p.is_empty()) {
         return Ok(p.into());
     }
-    Ok(front::local()?.join("bin/agent-land"))
+    Ok(fleet_base::checkout::local()?.join("bin/agent-land"))
 }
 
 /// Land PR `pr` for item `slug` once checks that ran are green (`--ran-checks`), with no review; what
@@ -27,7 +26,7 @@ pub fn land(pr: &str, slug: &str) -> i32 {
             return EX_CONFIG;
         }
     };
-    let ran = crate::status(
+    let ran = fleet_base::status(
         Command::new(&entry)
             .args([pr, "--item", slug, "--ran-checks"])
             .stdin(Stdio::null()),

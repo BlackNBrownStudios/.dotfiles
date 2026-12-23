@@ -9,8 +9,8 @@ mod tests;
 
 use super::due::{self, When};
 use super::lessons::{self, Lesson};
-use crate::json::{self, Value};
 use agent_core::forge::remote::{store_host_read, store_key, Hosts};
+use fleet_base::json::{self, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 

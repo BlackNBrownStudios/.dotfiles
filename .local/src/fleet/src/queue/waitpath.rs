@@ -136,7 +136,7 @@ fn item_waits(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
     use std::fs;
 
     fn item(s: &Scratch, slug: &str, header: &str) {

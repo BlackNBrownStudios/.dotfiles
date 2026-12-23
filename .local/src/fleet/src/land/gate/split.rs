@@ -12,8 +12,8 @@ use std::path::Path;
 
 use super::ctx::{opt, text, Ctx};
 use super::{die, hold, pair, Gate};
-use crate::json::Value;
 use crate::land::open_prs::{self, Live};
+use fleet_base::json::Value;
 
 // gate: al-split-gate
 pub fn gate(c: &Ctx) -> Gate {
@@ -234,7 +234,7 @@ fn line_refs(line: &str) -> Vec<String> {
 mod tests {
     use super::super::Stop;
     use super::*;
-    use crate::json;
+    use fleet_base::json;
 
     fn pr(repo: &str, n: u32, forge: &str, body: &str) -> Value {
         json::parse(&format!(r#"{{"number":{n},"repository":{{"nameWithOwner":"{repo}"}},"body":"{body}","forge":"{forge}"}}"#)).unwrap()
@@ -278,7 +278,7 @@ mod tests {
 
     #[test]
     fn a_plan_with_a_stray_byte_keeps_its_refs_and_one_unread_refuses() {
-        let s = crate::test_util::Scratch::new("gate-split");
+        let s = fleet_base::test_util::Scratch::new("gate-split");
         let plan = s.0.join("plan.md").to_string_lossy().to_string();
         std::fs::write(&plan, b"caf\xe9 log\nhome-config #1665\n").unwrap();
         assert_eq!(refs(&plan_text(&[&plan]).unwrap()), ["home-config#1665"]);

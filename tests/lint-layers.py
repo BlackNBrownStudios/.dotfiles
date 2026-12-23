@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """A fleet tool's Rust imports no tool in a higher layer, runs no fleet tool's binary and sources no bash lib, and
-the crate runs no program for what std and its own modules do: tests/lint.sh rule 18.
+fleet and fleet-base run no program for what std and their own modules do: tests/lint.sh rule 18.
 
 The layers are .config/shape-grow/coupling.conf's (stores < actors < observers), the same table shape-grow holds the
 bash call edges to. A tool's Rust is the module its `module <tool> <dir>...` line names under .local/src/fleet/src/
@@ -19,7 +19,7 @@ bash call edges to. A tool's Rust is the module its `module <tool> <dir>...` lin
   command starts (its start, a new line, after `;`, `&`, `|`, `{`, `(`, `then`, `do` or `else`): the Rust running a
   bash lib's function. A `sourced <tool> <max> <row>` line holds the known ones.
 
-A fourth check reads every file of the crate, a tool's or not: a program IN_CRATE names (`sleep`, `date`, `uname`,
+A fourth check reads every file of fleet and fleet-base, a tool's or not: a program IN_CRATE names (`sleep`, `date`, `uname`,
 `hostname`, `jq`) where a program name goes fails, with the function to call instead. `jq` stays in the files JQ_DATA
 names, whose filter is data written in jq's own language. Why: each run is an exec and a second reading of a time or a
 record the crate already reads, and `date -d` is GNU's alone, so the mac-mini read no time at all (ar-11094).
@@ -46,10 +46,12 @@ import tempfile
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, '..', '.local', 'lib')]  # python3 -I drops the script dir
+from rust_tests import CFG_TEST  # noqa: E402  (.local/lib/rust_tests.py)
 from rust_text import rust_code, rust_strings  # noqa: E402  (tests/rust_text.py, beside this script)
 from shape_conf import COUPLING_CONF, parse_coupling_conf  # noqa: E402
 
 SRC = '.local/src/fleet/src'
+BASE_SRC = '.local/src/fleet-base/src'  # what every tool's crate shares: no tool's module, so only program_runs reads it
 PATH = re.compile(r'\bcrate\s*::\s*(\w+|\{)')
 
 
@@ -86,8 +88,8 @@ def imports(code):
 
 
 # a program -> what the crate calls instead of it
-IN_CRATE = {'sleep': 'std::thread::sleep', 'date': 'crate::clock', 'uname': 'crate::hosts::host_name',
-            'hostname': 'crate::hosts::host_name', 'jq': 'crate::json'}
+IN_CRATE = {'sleep': 'std::thread::sleep', 'date': 'fleet_base::clock', 'uname': 'crate::hosts::host_name',
+            'hostname': 'crate::hosts::host_name', 'jq': 'fleet_base::json'}
 # a file under SRC that runs jq -> the data its filter is, so jq is the filter's own interpreter
 JQ_DATA = {'runtypes.rs': "a run type's item_match, from the profile",
            'session_outcomes/reads/metrics.rs': "a lesson's sig regexes, which jq's test() reads",
@@ -100,11 +102,12 @@ SOURCES = re.compile(r'(?:^|\\n|[\n;&|{(]|\b(?:then|do|else)\b)\s*(?:\.|source)\
                      r'(?:[$~/]|\{[^}]*\}\\?["\']?\s*(?:[;&|\n]|\\n))')
 CMD_KEY = re.compile(r'"[A-Z][A-Z0-9_]*_CMD"\s*,\s*$')  # the default after an env name: ("X_CMD", "<cmd>")
 TIMEOUT = re.compile(r'^timeout\s+\S+\s+')
-TEST_MOD = re.compile(r'#\[cfg\(test\)\]\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*([;{])')
+# rust_tests' test cfgs as rust_code leaves them, the feature's name blanked: test_spans reads blanked code.
+TEST_MOD = re.compile('(?:' + '|'.join(re.escape(rust_code(c)[0]) for c in CFG_TEST) + r')\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*([;{])')
 
 
 def test_spans(code):
-    """(start, end) of each `#[cfg(test)] mod x { ... }` block in the blanked code, and the names of the
+    """(start, end) of each `#[cfg(test)] mod x { ... }` block (or its `fixtures` form) in the blanked code, and the names of the
     `#[cfg(test)] mod x;` files it declares."""
     spans, files = [], set()
     for m in TEST_MOD.finditer(code):
@@ -140,8 +143,8 @@ def edges(text, bins):
 
 
 def program_runs(root):
-    """The problems as lines to print: each run of an IN_CRATE program in the crate's non-test code."""
-    files = tool_files(root, '')
+    """The problems as lines to print: each run of an IN_CRATE program in the non-test code of fleet and fleet-base."""
+    files = tool_files(root, '') + tool_files(root, '', BASE_SRC)
     skip, problems = test_files(files), []
     for path in files:
         rel = os.path.relpath(path, os.path.join(root, SRC))
@@ -155,9 +158,9 @@ def program_runs(root):
     return problems
 
 
-def tool_files(root, mod):
+def tool_files(root, mod, src=SRC):
     """The .rs files of the module dir <mod>: `<mod>.rs` and everything under `<mod>/`, sorted; the crate's for ''."""
-    base = os.path.join(root, SRC, mod).rstrip(os.sep)
+    base = os.path.join(root, src, mod).rstrip(os.sep)
     found = [base + '.rs'] if os.path.isfile(base + '.rs') else []
     for d, _, files in os.walk(base):
         found += [os.path.join(d, f) for f in files if f.endswith('.rs')]
@@ -271,7 +274,7 @@ def planted_controls():
     blanked into comments and strings, a sideways and a downward import, a tool's own name, a tool name as data, in
     a later argv slot or after an env name that is no `_CMD`, a non-tool command default, a `jq . "$1"`, a `. {age} ago`, and edges in a `#[cfg(test)] mod` block or file.
     Programs the crate replaces: a `Command::new("sleep")` in a tool, a `["date", ...]` argv in a file of no tool and a
-    `jq` outside JQ_DATA each fail; a `jq` in it, a `date` in a test, one as a record's key and a file of the name pass. Against a base, a head conf
+    `jq` outside JQ_DATA each fail, as does one in fleet-base and one in a module under a cfg that is no test's; a `jq` in it, a `date` in a test or a `fixtures` module, one as a record's key and a file of the name pass. Against a base, a head conf
     that drops the importer's module line, moves the imported tool down a layer, raises a max or drops the ratchet line
     still fails its planted edge, and a head adding the spawn kind with its debt passes over a base without it."""
     conf = ('layer 1 agent-queue fleet-store\nlayer 2 agent-ask claude-acct\nlayer 3 fleet-bench\n'
@@ -288,6 +291,9 @@ def planted_controls():
              'store/mod.rs': 'use crate::queue::item;\n',
              'runtypes.rs': 'fn m() { run(&["jq", "-e", f]); let d = r.fields(&["date"]).at("date"); p.join("jq"); }\n'
              '#[cfg(test)]\nmod tests {\n    fn t() { Command::new("date"); }\n}\n',
+             '../../fleet-base/src/lib.rs': '#[cfg(any(test, feature = "fixtures"))]\npub mod test_util {\n    fn t() { Command::new("date"); }\n}\n'
+             '#[cfg(any(test, feature = "fixtures"))]\npub mod lent;\n',
+             '../../fleet-base/src/lent.rs': 'fn t() { Command::new("sleep"); }\n',
              'acct/c.rs': 'use crate::queue::item;\nfn q() { Command::new("agent-queue"); }\n',
              'report/mod.rs': 'use crate::bench::f;\n',
              'bench.rs': 'fn f() { crate::queue::z(); crate::ask::w(); }\nconst L: &str = r#". "$1" && f"#;\n'
@@ -306,6 +312,8 @@ def planted_controls():
                'program': ({'ask/w.rs': 'fn w() { Command::new("sleep").arg("5"); }\n'}, f'{SRC}/ask/w.rs:1: runs sleep'),
                'program-argv': ({'clock.rs': 'fn d() { run(&[\n    "date",\n    "-d",\n]); }\n'}, f'{SRC}/clock.rs:2: runs date'),
                'program-jq': ({'json.rs': 'fn j() { Command::new("jq"); }\n'}, f'{SRC}/json.rs:1: runs jq'),
+               'program-base': ({'../../fleet-base/src/clock.rs': 'fn d() { Command::new("date"); }\n'}, f'{BASE_SRC}/clock.rs:1: runs date'),
+               'program-cfg': ({'../../fleet-base/src/sha1.rs': '#[cfg(unix)]\nmod x {\n    fn d() { Command::new("date"); }\n}\n'}, f'{BASE_SRC}/sha1.rs:3: runs date'),
                'sourced': ({'ask/so.rs': 'const S: &str = r#"set -u; . "$1" && f"#;\n'}, 'agent-ask sources'),
                'sourced-line': ({'ask/so.rs': 'const S: &str = "set -u\\n. \\"$1\\"";\n'}, 'agent-ask sources'),
                'sourced-then': ({'ask/so.rs': 'const S: &str = r#"if x; then . "$1"; fi"#;\n'}, 'agent-ask sources'),

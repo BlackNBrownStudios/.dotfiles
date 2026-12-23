@@ -14,10 +14,10 @@ use super::key_text;
 use super::op::{lines, Ops};
 use super::sys::{self, TOOL};
 use crate::ask::sys::Opt;
-use crate::call::{need, say};
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use crate::links_rules::open_rows;
+use fleet_base::call::{need, say};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::collections::{HashMap, HashSet};
 
 pub(crate) const OPS: &Ops = &[

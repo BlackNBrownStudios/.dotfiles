@@ -22,7 +22,7 @@ fn quiet(cmd: &mut Command) -> &mut Command {
 /// rbw is installed and unlocked, so a `get` answers without a prompt.
 pub fn rbw_unlocked() -> bool {
     which("rbw").is_some()
-        && crate::status(quiet(Command::new("rbw").arg("unlocked"))).is_ok_and(|s| s.success())
+        && fleet_base::status(quiet(Command::new("rbw").arg("unlocked"))).is_ok_and(|s| s.success())
 }
 
 /// `rbw get <entry>`: the first line holds the secret; `None` when rbw has no such entry.
@@ -121,7 +121,7 @@ pub(crate) fn run_with_stdin(
     input: &[u8],
     stdout: Stdio,
 ) -> Option<(bool, Vec<u8>)> {
-    let mut child = crate::spawn(cmd.stdin(Stdio::piped()).stdout(stdout)).ok()?;
+    let mut child = fleet_base::spawn(cmd.stdin(Stdio::piped()).stdout(stdout)).ok()?;
     let mut pipe = child.stdin.take()?;
     let wrote = pipe.write_all(input).is_ok();
     drop(pipe);
@@ -242,7 +242,7 @@ pub fn check_tokens(c: &Ctx) -> i32 {
     for (n, _) in c.accounts() {
         cmd.arg("--require").arg(format!("{TOKEN_ENTRY}{n}"));
     }
-    match crate::status(&mut cmd) {
+    match fleet_base::status(&mut cmd) {
         Ok(s) => s.code().unwrap_or(1),
         Err(e) => {
             eprintln!("claude-acct check tokens: token-expiry: {e}");

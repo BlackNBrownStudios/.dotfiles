@@ -4,7 +4,7 @@
 //! here in the same PR (tests/unit/project_name.bats pins the shell's).
 
 use super::{scope, tags};
-use crate::json::Value;
+use fleet_base::json::Value;
 use project_map::Registry;
 use std::path::Path;
 
@@ -61,7 +61,7 @@ mod tests {
 
     #[test]
     fn the_owner_is_the_tag_then_the_parent_then_a_cut_with_no_checkout() {
-        let s = crate::test_util::Scratch::new("version-owner");
+        let s = fleet_base::test_util::Scratch::new("version-owner");
         let here = s.0.join("here");
         std::fs::create_dir_all(&here).unwrap();
         std::fs::write(here.join(".git"), "gitdir: x\n").unwrap();
@@ -71,7 +71,7 @@ mod tests {
             s.0.join("gone").display()
         ))
         .unwrap();
-        let cuts = crate::json::parse(r#"{"here": {}, "gone": {}, "unmapped": {}}"#).unwrap();
+        let cuts = fleet_base::json::parse(r#"{"here": {}, "gone": {}, "unmapped": {}}"#).unwrap();
         let own = |p: &str, shipped: &str, parented: bool| owner(&reg, &cuts, p, shipped, parented);
         assert_eq!(own("gone", "v1.0.0", true), Owner::Tag);
         assert_eq!(own("gone", "", true), Owner::Parent);

@@ -59,10 +59,10 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use super::{hold, items, storyprio};
-use crate::call::Call;
-use crate::clock;
-use crate::json::{self, Value};
 use agent_core::priority;
+use fleet_base::call::Call;
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 
 /// The header keys the class window reads: class_of's (tags, from, project, type) and started.
 pub(super) const CLASS_HEADS: [&str; 5] = ["tags", "from", "project", "type", "started"];
@@ -116,7 +116,7 @@ fn age_of(c: &Call) -> Result<Age, String> {
     let step = s
         .parse::<i64>()
         .ok()
-        .filter(|_| crate::ere::digits(s))
+        .filter(|_| fleet_base::ere::digits(s))
         .ok_or_else(|| format!("item-list: --age-step must be whole minutes: {s}"))?;
     let now = match c.flag("--age-now").filter(|s| !s.is_empty()) {
         None => clock::now(),
@@ -285,7 +285,7 @@ fn placed(it: &Value) -> Result<bool, String> {
         v => v.text(),
     };
     let p = strip_nl(&pos);
-    Ok(crate::ere::digits(p))
+    Ok(fleet_base::ere::digits(p))
 }
 
 /// ORDER's `bucket`: the key an item sorts by before its queued time.
@@ -584,7 +584,7 @@ fn count_line(v: &str) -> bool {
             let Some((name, n)) = rest.split_once("\":") else {
                 return false;
             };
-            !name.is_empty() && !name.contains('"') && crate::ere::digits(n)
+            !name.is_empty() && !name.contains('"') && fleet_base::ere::digits(n)
         })
 }
 

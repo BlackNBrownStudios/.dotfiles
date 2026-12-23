@@ -94,7 +94,7 @@ pub fn url_owner(url: &str, forge: Forge) -> Option<&str> {
 
 /// The owner of DIR's origin on `forge`, None with no origin or one on another forge.
 pub fn origin_owner(dir: &str, forge: Forge) -> Option<String> {
-    let out = crate::output(
+    let out = fleet_base::output(
         Command::new("git")
             .args(["-C", dir, "config", "--get", "remote.origin.url"])
             .stdin(Stdio::null())
@@ -122,7 +122,7 @@ pub fn porcelain_worktree<'a>(porcelain: &'a str, branch: &str) -> Option<&'a st
 
 /// The worktree of the current directory's repo that has `branch` checked out.
 pub fn branch_worktree(branch: &str) -> Option<String> {
-    let out = crate::output(
+    let out = fleet_base::output(
         Command::new("git")
             .args(["worktree", "list", "--porcelain"])
             .stdin(Stdio::null())
@@ -144,7 +144,7 @@ pub fn head_worktree(branch: &str, oid: &str, path: &str) -> Result<String, Stri
         eprintln!("home: entered {p}, the worktree on {branch}");
         return Ok(p);
     }
-    let out = crate::output(
+    let out = fleet_base::output(
         Command::new("git")
             .args(["worktree", "add", "-q", "--detach", path, oid])
             .stdin(Stdio::null()),
@@ -242,10 +242,10 @@ mod tests {
 
     #[test]
     fn origin_owner_reads_the_checkouts_origin() {
-        let s = crate::test_util::Scratch::new("land-owner");
+        let s = fleet_base::test_util::Scratch::new("land-owner");
         let dir = s.0.to_str().unwrap();
         let git = |args: &[&str]| {
-            crate::status(
+            fleet_base::status(
                 Command::new("git")
                     .arg("-C")
                     .arg(dir)

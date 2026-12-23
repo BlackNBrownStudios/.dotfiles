@@ -8,9 +8,9 @@
 //! appends, so it is found again when lines move or are reworded around it (ar-3190, ar-7789).
 
 use super::planscan::same_plan;
-use crate::ere::word_char;
-use crate::json::{self, Value};
 use agent_core::lines::one_line;
+use fleet_base::ere::word_char;
+use fleet_base::json::{self, Value};
 use std::cell::OnceCell;
 use std::collections::HashSet;
 

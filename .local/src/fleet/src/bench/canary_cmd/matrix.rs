@@ -19,7 +19,7 @@ use crate::bench::kpi;
 use crate::bench::sources_read;
 use crate::bench::vals::s;
 use crate::dispatch::ladder::project_ok;
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -150,7 +150,7 @@ pub(super) fn build(env: &Env, h: &str, days: i64) -> Result<Value, (String, i32
         unreachable!()
     };
     let hn = harness(env, h, stacks)?;
-    let since = crate::clock::utc_z(env.now - days * 86400)[..10].to_string();
+    let since = fleet_base::clock::utc_z(env.now - days * 86400)[..10].to_string();
     let tasks = parsed_tasks(env)?;
     let items =
         done_items(env, &since).ok_or_else(|| unread("the done items could not be read"))?;
@@ -430,7 +430,7 @@ fn kind_of(v: &Value) -> Option<String> {
 
 /// The harness's graded canary scores since `since` on tasks the matrix knows.
 fn scores(env: &Env, cx: &Cx, tasks: &[Value], since: &str) -> Result<Vec<Ev>, (String, i32)> {
-    let since_epoch = crate::clock::from_utc_iso(&format!("{since}T00:00:00Z")).unwrap_or(0);
+    let since_epoch = fleet_base::clock::from_utc_iso(&format!("{since}T00:00:00Z")).unwrap_or(0);
     let tk: HashMap<String, (Option<String>, Option<String>)> = tasks
         .iter()
         .map(|t| (t.at("id").text(), (kind_of(t), cx.stack_of(t))))
@@ -459,7 +459,7 @@ fn scores(env: &Env, cx: &Cx, tasks: &[Value], since: &str) -> Result<Vec<Ev>, (
             stack: stack.clone(),
             modes: Vec::new(),
             v,
-            at: crate::clock::utc_z(epoch as i64),
+            at: fleet_base::clock::utc_z(epoch as i64),
             r#ref: r.at("run").clone(),
         });
     }
@@ -615,7 +615,7 @@ fn text_or_empty(v: &Value) -> String {
 /// UNRATED_ENDS from lib/end-reasons.conf beside the tools, the one copy every reader reads; an
 /// unreadable one fails the matrix, since every unrated fail would read as the model's.
 fn unrated_ends() -> Result<Vec<String>, String> {
-    let f = crate::front::local()?.join("lib/end-reasons.conf");
+    let f = fleet_base::checkout::local()?.join("lib/end-reasons.conf");
     let text = std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))?;
     let home = std::env::var("HOME").unwrap_or_default();
     let kv = agent_core::conf::kv(&text, &["UNRATED_ENDS"], &home);
@@ -653,7 +653,7 @@ fn parsed_tasks(env: &Env) -> Result<Vec<Value>, (String, i32)> {
         })
         .collect();
     let out = (|| {
-        let mut child = crate::spawn(
+        let mut child = fleet_base::spawn(
             Command::new("notes")
                 .args(["row", "parse"])
                 .stdin(Stdio::piped())

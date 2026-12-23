@@ -1,7 +1,7 @@
 //! unrecorded_model_share, a KPI read off the models report (`store unrecorded-kpi`): how much of the window ran on a model nothing recorded.
 
 use super::kpi::round_to;
-use crate::json::Value;
+use fleet_base::json::Value;
 
 /// unrecorded_model_share: the `unrecorded` pairing's done and returned items, canaries apart,
 /// over every pairing's: an item a model ran whose model no start or add stamped and no session
@@ -43,7 +43,7 @@ pub fn unrecorded_share(j: &Value, wide: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json;
+    use fleet_base::json;
 
     #[test]
     fn the_unrecorded_share_is_its_rows_done_and_returned_over_every_rows_per_window() {

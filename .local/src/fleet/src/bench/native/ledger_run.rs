@@ -17,10 +17,11 @@ use super::reds::live;
 use super::{conf, launches, reads, room};
 use crate::ask::sys::Opt;
 use crate::bench::{ledger, rules, vals, verbs, worktrees};
-use crate::call::Call;
-use crate::ere::Ere;
-use crate::json::{self, Value};
-use crate::{clock, hosts};
+use crate::hosts;
+use fleet_base::call::Call;
+use fleet_base::clock;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -40,7 +41,7 @@ fn roster(launches: usize) -> String {
     let oneshot = Ere::new(r#"^KIND=["']?oneshot"#);
     let schedule = Ere::new(r#"^SCHEDULE=["']?[^"' ]"#);
     let failed = Ere::new("^(FAILED|STALLED)");
-    let settings = crate::front::settings().ok();
+    let settings = fleet_base::checkout::settings().ok();
     for c in live::confs() {
         let body = io::text(&c);
         let any = |re: &Ere| body.lines().any(|l| re.is_match(l));
@@ -359,7 +360,7 @@ pub(super) fn op(c: &Call) -> Option<i32> {
             let f = c.words.first().ok_or("ledger-grown needs FILE")?;
             return Ok(check(&io::text(Path::new(f)), &launches::files()));
         }
-        let t = crate::call::whole(c, "--now")?;
+        let t = fleet_base::call::whole(c, "--now")?;
         if c.op == "kpi-unreadable" {
             let kpis = std::io::read_to_string(std::io::stdin()).map_err(|e| e.to_string())?;
             let kpis = json::parse(&kpis).ok_or("stdin holds no JSON")?;

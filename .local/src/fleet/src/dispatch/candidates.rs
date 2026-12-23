@@ -15,12 +15,13 @@ use super::rollup::or_text;
 use super::rowfacts::{self, cleanup_of, scope_off, t3_skips, Holds};
 use super::walkload::{row_kinds, Kinds};
 use super::{board, covered, sys, verbs, walk};
-use crate::call::{need, say, Call};
-use crate::ere::Ere;
-use crate::json::{self, Value};
+use crate::row_tags;
 use crate::switches::off_why;
-use crate::{row_tags, var};
 use agent_core::sheet_rows::row_id;
+use fleet_base::call::{need, say, Call};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
+use fleet_base::var;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -1243,11 +1244,11 @@ mod tests {
 
     #[test]
     fn only_a_named_option_or_a_human_sheet_answer_signs() {
-        let scratch = crate::test_util::Scratch::new("signed");
+        let scratch = fleet_base::test_util::Scratch::new("signed");
         let root = scratch.0.as_path();
         for (id, question) in [("bare", "q?"), ("sheet", "Decision sheet: rows")] {
             let body = format!("id: {id}\nstatus: answered\nanswered_by: human\nkind: question\nanswer: a\nquestion: {question}\noptions: a|b\n");
-            crate::test_util::write(&root.join(format!("game/{id}.md")), &body);
+            fleet_base::test_util::write(&root.join(format!("game/{id}.md")), &body);
         }
         assert!(signed("ask/a1/yes", root));
         assert!(signed("at/2026 ask/sheet", root));

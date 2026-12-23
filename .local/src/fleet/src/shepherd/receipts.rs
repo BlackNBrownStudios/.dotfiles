@@ -21,7 +21,7 @@
 
 use super::routes::Table;
 use super::{ledger, stats, sys, Ctx};
-use crate::ere::Ere;
+use fleet_base::ere::Ere;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -75,7 +75,7 @@ fn file(ctx: &Ctx, name: &str) -> PathBuf {
     ctx.ledger.join(name)
 }
 
-pub(super) use crate::field;
+pub(super) use fleet_base::field;
 
 /// Field `i` of the first row of `text` whose first field is `key`.
 fn lookup<'a>(text: &'a str, key: &str, i: usize) -> &'a str {
@@ -101,7 +101,7 @@ pub fn last_working(ctx: &Ctx) -> bool {
     if id.is_empty() {
         return false;
     }
-    let st = crate::front::local()
+    let st = fleet_base::checkout::local()
         .map(|l| stats::Reader::new(l, ctx.ledger.clone()).status(&id))
         .unwrap_or_default();
     st != "idle" && st != "gone"
@@ -342,7 +342,7 @@ fn count_unhandled(ctx: &Ctx, urgent: &Ere, t: &Tally, early: bool) {
 mod tests {
     use super::*;
     use crate::shepherd::cli::tests::ctx;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn a_key_drops_what_moves_between_checks() {

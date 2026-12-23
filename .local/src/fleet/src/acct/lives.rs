@@ -5,9 +5,9 @@
 
 use super::core;
 use crate::env_set;
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use crate::queue;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 /// A claude's state: working, or idle (waiting on its human, or silent past the active window).

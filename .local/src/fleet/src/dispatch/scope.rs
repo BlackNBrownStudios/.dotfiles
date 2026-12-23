@@ -10,12 +10,12 @@
 
 use super::sys::{forge_pr, is_repo_ref, last_line, logline, pr_dir, ref_forge, split_ref};
 use crate::ask::scope::{with_tag, TAG};
-use crate::call::need;
 use crate::dispatch::key_text;
 use crate::dispatch::op::{item, line, Ops};
 use crate::dispatch::pace::has_tag;
-use crate::json::Value;
 use agent_core::forge::remote::origin_repo;
+use fleet_base::call::need;
+use fleet_base::json::Value;
 
 /// The item's tags with `needs:workflow-scope` added when its PR changes a workflow and the tag is
 /// not there yet; None otherwise, a Forgejo PR included (the scope is a gh token's).

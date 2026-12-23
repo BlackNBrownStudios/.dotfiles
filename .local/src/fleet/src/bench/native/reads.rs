@@ -5,9 +5,9 @@
 use super::conf;
 use super::io::{self, Cache, Temp};
 use crate::bench::{sources, sources_read};
-use crate::clock;
 use crate::hosts::lease_tool;
-use crate::json::{self, Value};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -219,7 +219,7 @@ const HOLDER_SH: &str = r#"case $1 in /*) f=$1 ;; *) f=$HOME/$1 ;; esac; [ -r "$
 fn holder_ingest(holder: &str, record: &str) -> Option<Vec<u8>> {
     let home = format!("{}/", agent_core::session::home().display());
     let rel = record.strip_prefix(&home).unwrap_or(record);
-    let out = crate::output(
+    let out = fleet_base::output(
         Command::new("fleet-host-run")
             .args([holder, "sh", "-c", HOLDER_SH, "ingest-record", rel, ""])
             .stdin(Stdio::null())

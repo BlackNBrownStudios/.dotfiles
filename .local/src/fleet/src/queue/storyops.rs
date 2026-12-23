@@ -13,7 +13,7 @@ use super::owners;
 use super::story::{self, Notes, Said};
 use super::storyfile::{self, Filing};
 use super::storyprio::{self, Names};
-use crate::call::Call;
+use fleet_base::call::Call;
 use project_map::Registry;
 use std::cell::RefCell;
 use std::path::Path;
@@ -268,7 +268,7 @@ fn prio_op(c: &Call, n: &dyn Notes) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::super::cli::run;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     const MAP: &str = r#"{"trackers":{"ar":{"lab":"home","code":"ar"},"dotfiles":{"owner":"ar"},"nolab":{"code":"x"}}}"#;
 
@@ -313,7 +313,7 @@ mod tests {
         // A flag the op does not take is a bad call.
         assert_eq!(
             exit(d, &["takes-warn", "--nope", "x"]),
-            crate::call::EX_USAGE
+            fleet_base::call::EX_USAGE
         );
     }
 
@@ -322,7 +322,7 @@ mod tests {
         let s = Scratch::new("storyops-owner");
         let d = &s.0;
         write(&d.join("running/1-a.md"), "slug: a\nrow: ar:ar-1\n---\nx\n");
-        let call = crate::call::Call::parse(
+        let call = fleet_base::call::Call::parse(
             &[
                 "link-row".to_string(),
                 "--dir".into(),

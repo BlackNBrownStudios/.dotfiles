@@ -4,10 +4,10 @@
 use super::rework::git;
 use crate::ask::sys::{run, Opt};
 use crate::dispatch::sys::var;
-use crate::json::{self, Value};
 use crate::session_outcomes::env::Env;
 use crate::session_outcomes::inputs::prs::{Merged, Prs};
 use crate::session_outcomes::queue;
+use fleet_base::json::{self, Value};
 use project_map::Registry;
 use std::collections::{HashMap, HashSet};
 

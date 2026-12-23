@@ -10,9 +10,9 @@ use super::rowfacts::{sig, t3_skips, Holds};
 use super::suggest::word;
 use super::walkload::row_kinds;
 use super::{covered, feed, sys, verbs, walk};
-use crate::call::say;
 use crate::dispatch_conf::Conf;
-use crate::json::{self, Value};
+use fleet_base::call::say;
+use fleet_base::json::{self, Value};
 use std::collections::HashSet;
 
 pub(super) const OPS: &Ops = &[("take-approved", &[], 0, |c| {
@@ -131,11 +131,17 @@ fn take(gates: &Gates) {
         return;
     };
     let doc = sys::var("DISPATCH_CAPABILITIES_DOC").map(Into::into);
-    let doc = doc.or_else(|| Some(crate::front::local().ok()?.join("src/docs/capabilities.md")));
+    let doc = doc.or_else(|| {
+        Some(
+            fleet_base::checkout::local()
+                .ok()?
+                .join("src/docs/capabilities.md"),
+        )
+    });
     let keys = agent_core::capabilities::keys(&doc.unwrap_or_default());
     let (skip, words) = (
-        crate::var("DISPATCH_T3_SKIP"),
-        crate::var("DISPATCH_T3_SKIP_WORDS"),
+        fleet_base::var("DISPATCH_T3_SKIP"),
+        fleet_base::var("DISPATCH_T3_SKIP_WORDS"),
     );
     let holds = Holds {
         skip: &skip,

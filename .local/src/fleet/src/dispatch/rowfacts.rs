@@ -17,11 +17,11 @@
 use super::op::{text_out, Ops};
 use super::suggest::word;
 use super::walkload::{row_kinds, Kinds};
-use crate::call::{emit, need, Call};
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use crate::row_tags::said;
-use crate::sha256;
+use fleet_base::call::{emit, need, Call};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
+use fleet_base::sha256;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -513,7 +513,7 @@ mod tests {
             ]
         );
     }
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn sig_is_the_sha256sum_prefix() {

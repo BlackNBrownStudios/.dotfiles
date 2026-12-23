@@ -21,9 +21,9 @@ use super::io;
 use super::{conf, throughput_run};
 use crate::bench::scorecard::{self, Bottleneck, STALLED, WAITING};
 use crate::bench::{board, progress, sample, vals};
-use crate::call::{whole, Call};
-use crate::json::{self, Value};
 use agent_core::prom::{self, HOSTED, W};
+use fleet_base::call::{whole, Call};
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 const USAGE: &str = "usage: fleet-bench bottleneck [--json | --check [stalled|waiting|pools]]";
@@ -142,7 +142,7 @@ fn section(t: i64) -> Result<String, String> {
 /// The bar `name` in KPI_THRESHOLDS.
 fn bound(name: &str) -> Result<Value, String> {
     let bars = conf::get("KPI_THRESHOLDS");
-    let lines = crate::front::settings()
+    let lines = fleet_base::checkout::settings()
         .and_then(|s| s.kpi_lines(Path::new(&bars)))
         .unwrap_or_default();
     vals::kv_last(&lines, name)

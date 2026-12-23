@@ -2,8 +2,8 @@
 //! `gates`, the gate changes merged lately (gate-guard's own report).
 
 use super::{conf, io};
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::path::Path;
 use std::process::Command;
 
@@ -17,7 +17,7 @@ pub(super) fn gates(args: &[String]) -> i32 {
     let Some((prog, first)) = words.split_first() else {
         return 127;
     };
-    match crate::status(Command::new(prog).args(first).arg("report").args(args)) {
+    match fleet_base::status(Command::new(prog).args(first).arg("report").args(args)) {
         Ok(s) => s.code().unwrap_or(1),
         Err(e) => {
             io::say(&format!("gates: {prog}: {e}"));

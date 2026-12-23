@@ -22,10 +22,10 @@ use super::addops::die;
 use super::lists::{self, How, Sel};
 use super::reads::{print, setting};
 use super::store::ACTIVE;
-use crate::clock;
-use crate::json::{self, Value};
 use crate::text::or_none;
 use agent_core::priority;
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::fs;
 use std::process::{Command, Stdio};
 
@@ -69,7 +69,7 @@ fn opts(args: &[String]) -> Result<Opts, i32> {
                 i += 1;
             }
             "--fix-since" => {
-                match next.filter(|v| crate::ere::digits(v)).map(str::parse) {
+                match next.filter(|v| fleet_base::ere::digits(v)).map(str::parse) {
                     Some(Ok(n)) => o.fix = n,
                     _ => return Err(die("--fix-since takes an epoch")),
                 }
@@ -828,7 +828,7 @@ fn days_to_today(since: &str) -> Vec<(String, String)> {
 fn flow_days(since: &str) -> Result<Value, String> {
     let mut out = Value::Obj(Vec::new());
     for (d, next) in days_to_today(since) {
-        let text = crate::output(
+        let text = fleet_base::output(
             Command::new("notes")
                 .args(["log", "--steps", "--from", &d, "--to", &next, "--json"])
                 .stdin(Stdio::null())

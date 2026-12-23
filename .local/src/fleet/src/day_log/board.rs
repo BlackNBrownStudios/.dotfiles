@@ -9,7 +9,7 @@
 //! no open_end. A reader moves only when the record opens every row.
 
 use super::{run, seam, settings};
-use crate::json::{self, count, Value};
+use fleet_base::json::{self, count, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A project's sheet and the version notes a release cut rolls its closed rows into, each at its
@@ -35,8 +35,8 @@ fn git(args: &[&str]) -> Result<super::Ran, String> {
     if dir.is_empty() {
         return Err("DAYLOG_NOTES_DIR is not set".into());
     }
-    let mut argv = crate::call::strs(&["git", "-C", &dir]);
-    argv.extend(crate::call::strs(args));
+    let mut argv = fleet_base::call::strs(&["git", "-C", &dir]);
+    argv.extend(fleet_base::call::strs(args));
     run(&argv, b"")
 }
 
@@ -44,7 +44,7 @@ fn git(args: &[&str]) -> Result<super::Ran, String> {
 /// done or dropped split have one home. Every sheet at once, so a row moved between sheets counts as
 /// neither opened nor closed. A row with no id is not counted.
 fn rows_at(epoch: i64) -> Result<Rows, String> {
-    let before = format!("--before={}", crate::clock::utc_iso(epoch));
+    let before = format!("--before={}", fleet_base::clock::utc_iso(epoch));
     let commit = git(&["rev-list", "-1", &before, "HEAD"])?;
     if commit.code != 0 {
         return Err(match commit.err.trim() {

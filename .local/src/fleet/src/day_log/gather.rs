@@ -4,8 +4,8 @@
 //! record's value and is named in `.unreadable`. Deterministic, no model.
 
 use super::{epoch, field_str, local, run, settings};
-use crate::json::{self, text, Value};
 use agent_core::caller::base;
+use fleet_base::json::{self, text, Value};
 use std::collections::BTreeMap;
 
 /// The command of setting `var` with `args` after it, run to its end; `None` when it could not start.
@@ -43,9 +43,9 @@ fn window(target: &str) -> &str {
 /// authors file's. `None` when either is unreadable: the gh login alone would drop the workers' PRs
 /// unmarked.
 fn authors() -> Option<Vec<String>> {
-    let mut own = crate::var("DAYLOG_AUTHOR");
+    let mut own = fleet_base::var("DAYLOG_AUTHOR");
     if own.is_empty() {
-        let got = crate::output(std::process::Command::new("gh").args([
+        let got = fleet_base::output(std::process::Command::new("gh").args([
             "config",
             "get",
             "-h",
@@ -320,8 +320,8 @@ impl Live {
 /// The day's spend by project from `agent-usage fleet-cost`, with a TOTAL row; empty when it cannot
 /// be read.
 fn usage(start: i64, end: i64) -> Value {
-    let since = crate::clock::local_is(start);
-    let before = crate::clock::local_is(end);
+    let since = fleet_base::clock::local_is(start);
+    let before = fleet_base::clock::local_is(end);
     let mut args = vec!["fleet-cost", "--since", since.as_str()];
     if end < settings::now() {
         args.extend(["--before", before.as_str()]);
@@ -689,7 +689,7 @@ pub(super) fn record(day: &str, prev: Value) -> Result<Value, String> {
     let authors = authors();
     let authors = authors.as_deref();
     let mut stale = Vec::new();
-    let since = crate::clock::utc_z(start);
+    let since = fleet_base::clock::utc_z(start);
     let merged = store_prs(
         authors,
         &["--state", "merged", "--since", &since],
@@ -710,7 +710,7 @@ pub(super) fn record(day: &str, prev: Value) -> Result<Value, String> {
     let now = settings::now();
     let inputs = Inputs {
         day: day.to_string(),
-        gathered_at: crate::clock::local_iso(now),
+        gathered_at: fleet_base::clock::local_iso(now),
         prev,
         merged,
         live,

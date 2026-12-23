@@ -6,13 +6,13 @@ use std::process::{Command, Stdio};
 use super::Stop;
 use crate::dispatch::adopt::row_key;
 pub(crate) use crate::dispatch::key_text as text;
-use crate::json::{self, Value};
 use crate::kept::{Call, Ran, Tool};
 use crate::land::plumb::lastline;
 use crate::land::pr::{Pr, PR_FLAGS};
 pub(crate) use crate::queue::hold::has_word;
 use crate::queue::itemevent::chain_event;
 use crate::rc_of;
+use fleet_base::json::{self, Value};
 
 /// This crate's own `agent-land store` ops, run in this process, each with its token, its retries and its words.
 const STORE: Tool = Tool::new("agent-land-store", crate::land::cli::run);
@@ -121,8 +121,8 @@ impl Ctx {
                 |c, (k, v)| c.env(k, v),
             );
             let r = call.run();
-            crate::signals::stop_if_caught();
-            if r.rc != crate::EX_TEMPFAIL || n >= self.tries {
+            fleet_base::signals::stop_if_caught();
+            if r.rc != fleet_base::EX_TEMPFAIL || n >= self.tries {
                 return r;
             }
             n += 1;
@@ -155,7 +155,7 @@ impl Ctx {
         let r = self.aq(&args);
         match r.rc {
             0 => Some(String::new()),
-            3 => Some(crate::field(r.out.trim_end(), 1).to_string()),
+            3 => Some(fleet_base::field(r.out.trim_end(), 1).to_string()),
             _ => None,
         }
     }
@@ -173,21 +173,21 @@ impl Ctx {
     /// [`Ctx::op`] with its exit, for an op whose exits differ.
     pub fn op_ran(&self, op: &str, flags: &[&str], words: &[&str]) -> Ran {
         let r = self.op_call(op, flags, words).run();
-        crate::signals::stop_if_caught();
+        fleet_base::signals::stop_if_caught();
         r
     }
 
     /// [`Ctx::op_ran`] with the op's stderr shown as it goes.
     pub fn op_shown(&self, op: &str, flags: &[&str], words: &[&str]) -> Ran {
         let r = self.op_call(op, flags, words).run_shown();
-        crate::signals::stop_if_caught();
+        fleet_base::signals::stop_if_caught();
         r
     }
 
     /// [`Ctx::op_ran`] with the op's stdout shown as it goes: a wait's progress.
     pub fn op_live(&self, op: &str, flags: &[&str], words: &[&str]) -> Ran {
         let r = self.op_call(op, flags, words).run_live();
-        crate::signals::stop_if_caught();
+        fleet_base::signals::stop_if_caught();
         r
     }
 
@@ -197,7 +197,7 @@ impl Ctx {
             .op_call(op, &[], &[])
             .stdin(&format!("{}\n{text}", self.token))
             .run();
-        crate::signals::stop_if_caught();
+        fleet_base::signals::stop_if_caught();
         r
     }
 
@@ -276,8 +276,8 @@ impl Ctx {
     /// the item still runs (ar-3368), a final one by a coordinator that is not its worker (ar-8585). `session:` is
     /// `<server>:<session>`; one this landing cannot name (no tmux) is not known to be another's.
     pub fn other_session(&self) -> bool {
-        let sid = crate::var("CLAUDE_CODE_SESSION_ID");
-        if sid.is_empty() || self.implied || self.item == crate::var("AGENT_QUEUE_ITEM") {
+        let sid = fleet_base::var("CLAUDE_CODE_SESSION_ID");
+        if sid.is_empty() || self.implied || self.item == fleet_base::var("AGENT_QUEUE_ITEM") {
             return false;
         }
         let ids = self.of("sessions");
@@ -288,12 +288,13 @@ impl Ctx {
         if session.is_empty() {
             return !ids.is_empty();
         }
-        let tmux = crate::var("TMUX");
+        let tmux = fleet_base::var("TMUX");
         if tmux.is_empty() {
             return false;
         }
         let args = ["display-message", "-p", "#{session_name}"];
-        let (rc, name) = crate::code_and_out(Command::new("tmux").args(args).stderr(Stdio::null()));
+        let (rc, name) =
+            fleet_base::code_and_out(Command::new("tmux").args(args).stderr(Stdio::null()));
         let name = name.trim_end_matches('\n');
         let sock = tmux.split(',').next().unwrap_or("");
         let server = sock.rsplit('/').next().unwrap_or("");
@@ -302,7 +303,7 @@ impl Ctx {
 
     /// The item's own session, and no dry run, so it may move the item.
     pub fn own_run(&self) -> bool {
-        !self.item.is_empty() && !self.dry && crate::var("AGENT_QUEUE_ITEM") == self.item
+        !self.item.is_empty() && !self.dry && fleet_base::var("AGENT_QUEUE_ITEM") == self.item
     }
 
     /// The repo a re-run's checkout is of: `--repo`, else the Forgejo PR's `OWNER/REPO`.
@@ -406,12 +407,12 @@ pub fn last(r: &Ran) -> String {
 
 /// The first eight characters of a sha.
 pub fn cut(sha: &str) -> &str {
-    crate::json::head(sha, 8)
+    fleet_base::json::head(sha, 8)
 }
 
 /// CMD's exit code (128 + the signal that killed it, which is no program's own "no", and 127 when it could not start), stdout and stderr, less the trailing newlines.
 pub fn run(cmd: &mut Command) -> (i32, String, String) {
-    let got = crate::output(cmd);
+    let got = fleet_base::output(cmd);
     answer(cmd, got)
 }
 
@@ -437,7 +438,7 @@ pub fn piped(cmd: &mut Command, text: &str) -> (i32, String, String) {
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let got = crate::spawn(cmd).and_then(|mut child| {
+    let got = fleet_base::spawn(cmd).and_then(|mut child| {
         if let Some(mut w) = child.stdin.take() {
             let _ = w.write_all(text.as_bytes());
         }

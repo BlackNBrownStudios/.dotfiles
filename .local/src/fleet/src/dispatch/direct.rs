@@ -8,9 +8,9 @@
 
 use super::sys::{self, TOOL};
 use crate::ask::sys::{run, Opt};
-use crate::call::say;
-use crate::ere::Ere;
-use crate::json::Value;
+use fleet_base::call::say;
+use fleet_base::ere::Ere;
+use fleet_base::json::Value;
 
 /// Paths a direct run's diff may not touch, as an ERE on the repo-relative path. Its commit runs
 /// the repo's hooks outside the sandbox and lands on its CI, so a diff that edits either would run
@@ -233,7 +233,7 @@ impl Run<'_> {
         }
         let names = git_out(&[&crate::ask::consent::NAMES[..], &["--cached"]].concat());
         let hooks = git_out(&["config", "--local", "core.hooksPath"]);
-        let list = crate::front::local()
+        let list = fleet_base::checkout::local()
             .map_or(String::new(), |l| l.join(PROTECTED).display().to_string());
         if let Some(why) = refused(&names.unwrap_or_default(), hooks.as_deref(), &list) {
             return Err(self.back(&why));
@@ -321,7 +321,7 @@ impl Run<'_> {
 
 /// so_pr_view's state of the PR, read by the shared forge program (forge-pr), MERGED or not.
 fn merged(pr: &str, here: &str) -> bool {
-    let Ok(local) = crate::front::local() else {
+    let Ok(local) = fleet_base::checkout::local() else {
         return false;
     };
     let tool = local.join("bin/forge-pr").display().to_string();
@@ -362,9 +362,9 @@ mod tests {
 
     #[test]
     fn the_row_key_is_the_part_after_the_project() {
-        let it = crate::json::parse(r#"{"row":"agent-runtime:ar-1:x"}"#).unwrap();
+        let it = fleet_base::json::parse(r#"{"row":"agent-runtime:ar-1:x"}"#).unwrap();
         assert_eq!(row_key(&it), "ar-1:x");
         // NEGATIVE CONTROL: no row, no key
-        assert_eq!(row_key(&crate::json::parse("{}").unwrap()), "");
+        assert_eq!(row_key(&fleet_base::json::parse("{}").unwrap()), "");
     }
 }

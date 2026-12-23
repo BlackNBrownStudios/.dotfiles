@@ -6,10 +6,10 @@ pub mod effect;
 mod tests;
 
 use crate::ask::sys::{run, with, Opt};
-use crate::clock::day_shape;
 use crate::dispatch::sys::var;
-use crate::ere::Ere;
-use crate::json::{self, Value};
+use fleet_base::clock::day_shape;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 

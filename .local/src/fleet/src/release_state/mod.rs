@@ -16,7 +16,7 @@ mod view;
 
 pub use verbs::VERBS;
 
-use crate::call::{front, need, Call};
+use fleet_base::call::{front, need, Call};
 use std::io::Write;
 
 /// The ops refresh calls: `telemetry <target>` and `facts <snapshot-file> --since <day> --fetched

@@ -183,7 +183,7 @@ pub fn set_fields(file: &Path, pairs: &[Pair], held: bool) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
     use std::fs;
 
     fn p(kv: &[(&str, &str)]) -> Vec<Pair> {

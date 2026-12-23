@@ -11,9 +11,9 @@
 
 use super::{conf, io};
 use crate::bench::board;
-use crate::ere::Ere;
-use crate::json::Value;
 use agent_core::forge::remote::git;
+use fleet_base::ere::Ere;
+use fleet_base::json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -45,7 +45,7 @@ fn files_in(root: &Path, dir: &str, ends: &[&str]) -> Vec<String> {
             }
         }
     }
-    found.sort_by(|a, b| crate::ere::collate(a, b));
+    found.sort_by(|a, b| fleet_base::ere::collate(a, b));
     found
 }
 
@@ -206,7 +206,7 @@ fn scan(root: &Path, base: &str) -> Result<Vec<String>, String> {
 fn root() -> Result<PathBuf, String> {
     match std::env::var_os("GATE_ROOT").filter(|v| !v.is_empty()) {
         Some(r) => Ok(PathBuf::from(r)),
-        None => Ok(crate::front::local()?
+        None => Ok(fleet_base::checkout::local()?
             .parent()
             .map(PathBuf::from)
             .unwrap_or_default()),

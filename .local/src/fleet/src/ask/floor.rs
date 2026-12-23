@@ -102,9 +102,9 @@ mod tests {
     use super::*;
 
     fn ask(text: &str) -> Ask {
-        let s = crate::test_util::Scratch::new("floor");
+        let s = fleet_base::test_util::Scratch::new("floor");
         let f = s.0.join("a.md");
-        crate::test_util::write(&f, text);
+        fleet_base::test_util::write(&f, text);
         Ask::read(&f).unwrap()
     }
 
@@ -121,10 +121,10 @@ mod tests {
 
     #[test]
     fn the_human_cancel_names_the_items_the_queue_says_and_holds_when_it_cannot_read() {
-        use crate::test_util::{logging_stub, stub_last_call};
-        let s = crate::test_util::Scratch::new("cancel");
+        use fleet_base::test_util::{logging_stub, stub_last_call};
+        let s = fleet_base::test_util::Scratch::new("cancel");
         let f = s.0.join("demo/H1.md");
-        crate::test_util::write(&f, "id: H1\noptions: keep|go\n");
+        fleet_base::test_util::write(&f, "id: H1\noptions: keep|go\n");
         let go = |cmd: &str, ans| cancel_by(cmd, &s.0, &f, ans);
         let q = logging_stub(&s.0, 0, "hc-820\nhc-821\n");
         assert_eq!(go(&q, None).as_deref(), Some("hc-820, hc-821"));
@@ -145,14 +145,14 @@ mod tests {
             "options: keep|drop",
             "options: a|drop|b",
         ] {
-            crate::test_util::write(&f, &format!("id: H1\n{line}\n"));
+            fleet_base::test_util::write(&f, &format!("id: H1\n{line}\n"));
             assert_eq!(
                 go(&dead, None).as_deref(),
                 Some("an item on a queue agent-ask could not read"),
                 "{line}"
             );
         }
-        crate::test_util::write(
+        fleet_base::test_util::write(
             &f,
             "id: H1\noptions: dropped|keep\nnote: agent-queue drop\n",
         );

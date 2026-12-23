@@ -1,6 +1,6 @@
 //! fleet-bench's cut of an outcomes row; the store's reader is `crate::outcomes`.
 
-use crate::json::Value;
+use fleet_base::json::Value;
 
 /// outcomes_latest's cut of one newest row (plan P148): the session, its cost and models, and each
 /// PR with whether the row is final and whether the PR was reverted or its rework verified.
@@ -44,7 +44,7 @@ pub fn latest(row: &Value) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json;
+    use fleet_base::json;
 
     #[test]
     fn latest_cuts_a_row_to_its_session_cost_and_prs() {

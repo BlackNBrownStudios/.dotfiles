@@ -170,7 +170,7 @@ pub fn move_to(dir: &Path, file: &Path, state: &str, day: &str) -> std::io::Resu
 
 /// An item's headline as fleet-dispatch item_headline reads it: its title, else the first
 /// non-blank line of its task (`agent-queue add "<task>"` stores no title).
-pub fn headline(i: &crate::json::Value) -> String {
+pub fn headline(i: &fleet_base::json::Value) -> String {
     let title = i.at("title").as_str().unwrap_or("");
     if !title.trim().is_empty() {
         return title.to_owned();
@@ -188,7 +188,7 @@ pub fn headline(i: &crate::json::Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn item(dir: &Path, rel: &str, slug: &str, extra: &str) -> PathBuf {
         let p = dir.join(rel);

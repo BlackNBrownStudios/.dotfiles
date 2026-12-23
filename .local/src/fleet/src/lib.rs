@@ -10,10 +10,8 @@ pub mod ask;
 pub mod bench;
 pub mod board_keys;
 pub mod budget;
-pub mod call;
 pub mod calls;
 pub mod claude_end;
-pub mod clock;
 pub mod columns;
 pub mod core_cli;
 pub mod day_log;
@@ -21,12 +19,8 @@ pub mod defaults;
 pub mod dispatch;
 pub mod dispatch_conf;
 pub mod dispatch_constants;
-pub mod ere;
 pub mod forge;
-pub mod hash;
 pub mod hosts;
-pub mod json;
-pub mod jsonl;
 pub mod judge;
 pub mod judge_eval;
 pub mod kept;
@@ -43,7 +37,6 @@ pub mod planlinks;
 pub mod plans;
 pub mod pr_ci;
 pub mod procs;
-pub mod promtext;
 pub mod proof;
 pub mod queue;
 pub mod release_state;
@@ -53,10 +46,7 @@ pub mod sandbox;
 pub mod schedules;
 pub mod session_outcomes;
 pub mod sessions;
-pub mod sha1;
-pub mod sha256;
 pub mod shepherd;
-pub mod signals;
 pub mod stopped_line;
 pub mod store;
 pub mod streaks;
@@ -65,78 +55,6 @@ pub mod test_pick;
 pub mod text;
 pub mod triage_files;
 pub mod usage;
-
-/// The usage error (sysexits EX_USAGE), every front's: here at the root, which each front reaches,
-/// so naming it pulls no module into a front's build closure (tests/pick.sh crate_bins).
-pub const EX_USAGE: i32 = 64; // mechanism: the sysexits code, an exit contract
-pub const EX_TEMPFAIL: i32 = 75; // mechanism: sysexits, a lock or a turn that stayed busy
-
-/// How long a spawn keeps retrying an exec that fails with ETXTBSY, and its first and longest
-/// pause: the busy window is one fork-to-exec of another thread, short unless that thread is
-/// descheduled on a loaded box, so the pauses double up to the longest until the budget is spent.
-const BUSY_BUDGET: std::time::Duration = std::time::Duration::from_secs(5); // mechanism: outlasts a descheduled fork on a loaded CI box
-const BUSY_PAUSE: std::time::Duration = std::time::Duration::from_micros(100); // mechanism: one fork-to-exec is microseconds
-const BUSY_PAUSE_MAX: std::time::Duration = std::time::Duration::from_millis(50); // mechanism: caps the doubling below a scheduler tick or two
-
-/// `spawn()` again while it fails with ETXTBSY, until `budget` is spent: a thread that forked while
-/// the program was open for writing holds it busy until its child execs, an event no API reports
-/// (notes-cli's tests retry the same race). Every spawn of a program goes through it on purpose, the
-/// shipped binaries' too: a tool being reinstalled is the same race as a test's fresh stub. Past the
-/// budget the last error is returned, so the caller reports the program as it would any failed exec.
-pub(crate) fn busy_retry<T>(
-    budget: std::time::Duration,
-    mut spawn: impl FnMut() -> std::io::Result<T>,
-) -> std::io::Result<T> {
-    let start = std::time::Instant::now();
-    let mut pause = BUSY_PAUSE;
-    loop {
-        match spawn() {
-            Err(e)
-                if e.kind() == std::io::ErrorKind::ExecutableFileBusy
-                    && start.elapsed() < budget =>
-            {
-                std::thread::sleep(pause);
-                pause = (pause * 2).min(BUSY_PAUSE_MAX);
-            }
-            r => return r,
-        }
-    }
-}
-
-/// `cmd.output()` through `busy_retry`: the one raw call clippy.toml allows.
-#[allow(clippy::disallowed_methods)]
-pub(crate) fn output(cmd: &mut std::process::Command) -> std::io::Result<std::process::Output> {
-    busy_retry(BUSY_BUDGET, || cmd.output())
-}
-
-/// A command's exit code and stdout: 1 for one a signal ended, 127 and no output for one that
-/// could not start.
-pub(crate) fn code_and_out(cmd: &mut std::process::Command) -> (i32, String) {
-    match output(cmd) {
-        Ok(o) => (
-            o.status.code().unwrap_or(1),
-            String::from_utf8_lossy(&o.stdout).into_owned(),
-        ),
-        Err(_) => (127, String::new()),
-    }
-}
-
-/// `cmd.spawn()` through `busy_retry`: the one raw call clippy.toml allows.
-#[allow(clippy::disallowed_methods)]
-pub(crate) fn spawn(cmd: &mut std::process::Command) -> std::io::Result<std::process::Child> {
-    busy_retry(BUSY_BUDGET, || cmd.spawn())
-}
-
-/// `cmd.status()` through `busy_retry`: the one raw call clippy.toml allows.
-#[allow(clippy::disallowed_methods)]
-pub(crate) fn status(cmd: &mut std::process::Command) -> std::io::Result<std::process::ExitStatus> {
-    busy_retry(BUSY_BUDGET, || cmd.status())
-}
-
-/// `$k`, empty when unset or not unicode.
-pub(crate) fn var(k: &str) -> String {
-    std::env::var(k).unwrap_or_default()
-}
 
 /// An exit status as bash reads it: the code, or 128 + the signal that killed it.
 pub(crate) fn rc_of(s: std::process::ExitStatus) -> i32 {
@@ -167,11 +85,6 @@ pub(crate) fn quoted(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
-/// Field `i` of a tab-separated row, as awk -F'\t' reads it (empty past the last).
-pub(crate) fn field(row: &str, i: usize) -> &str {
-    row.split('\t').nth(i).unwrap_or("")
-}
-
 /// What a front needs: its own path, its bash folder and the verb type for every build; the
 /// embedded hashes, the skew check and the `main`s only with the `front` feature (Cargo.toml).
 pub mod front {
@@ -180,7 +93,7 @@ pub mod front {
     /// Whether this build has the `front` feature: hub-core's build asserts it off.
     pub const FRONT: bool = cfg!(feature = "front");
 
-    /// FNV-1a of this crate's sources at build time.
+    /// FNV-1a of this crate's and fleet-base's sources at build time.
     #[cfg(feature = "front")]
     pub const SRC_HASH: &str = env!("FLEET_SRC_HASH");
     /// FNV-1a of a tool's bash (entry, then every `*.sh` beside it and in `lib/`) that this crate
@@ -215,37 +128,6 @@ pub mod front {
         )
     }
 
-    /// This binary's own path, canonical. `/proc/self/exe` reads `<path> (deleted)` once a rebuild
-    /// replaces the file under a running process, so the suffix goes and the path names the new build.
-    #[allow(clippy::disallowed_methods)] // the one reader of current_exe, which strips the suffix
-    pub fn own_exe() -> std::io::Result<PathBuf> {
-        let exe = std::env::current_exe()?;
-        let text = exe.to_string_lossy();
-        PathBuf::from(text.strip_suffix(" (deleted)").unwrap_or(&text)).canonicalize()
-    }
-
-    /// `<checkout>/.local`, from this binary at `<checkout>/.local/src/target/release/<bin>`:
-    /// the shared bash libs sit in its `lib/`. Resolved from the binary, as `bash_dir` resolves a tool.
-    pub fn local() -> Result<PathBuf, String> {
-        local_of(&own_exe().map_err(|e| format!("cannot resolve its own path: {e}"))?)
-    }
-
-    /// [`local`] of the binary at `exe`.
-    pub fn local_of(exe: &Path) -> Result<PathBuf, String> {
-        match exe.ancestors().nth(4) {
-            Some(l) if l.join("lib").is_dir() => Ok(l.to_path_buf()),
-            _ => Err(format!(
-                "{} is not under <checkout>/.local/src/target/release, so no shared lib can be found",
-                exe.display()
-            )),
-        }
-    }
-
-    /// The settings layer of this binary's checkout; Err says why.
-    pub fn settings() -> Result<agent_core::settings::Settings, String> {
-        agent_core::settings::Settings::from_env(&agent_core::settings::checkout(&local()?))
-    }
-
     /// The bash tool's folder for a binary at `<root>/.local/src/target/release/<bin>`:
     /// `<root>/.local/src/<tool>`. Resolved from the binary itself, never from a path baked in at
     /// build time, so a CI artifact built in one checkout runs in another. `exe` is canonical.
@@ -273,9 +155,10 @@ pub mod front {
     #[cfg(feature = "front")]
     pub fn skew(dir: &Path) -> Result<Option<String>, String> {
         let built = built_against(dir)?;
-        let files = crate::hash::bash_files(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let now =
-            crate::hash::tree_hash(dir, &files).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let files =
+            fleet_base::hash::bash_files(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let now = fleet_base::hash::tree_hash(dir, &files)
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
         Ok((now != built).then_some(now))
     }
 
@@ -340,7 +223,7 @@ pub mod front {
             std::process::exit(store(&text(&args[1..])));
         }
 
-        let exe = own_exe().unwrap_or_else(|e| {
+        let exe = fleet_base::checkout::own_exe().unwrap_or_else(|e| {
             die(
                 tool,
                 EX_CONFIG,
@@ -396,169 +279,20 @@ pub mod front {
 }
 
 #[cfg(test)]
-pub(crate) mod test_util {
-    use std::fs;
-    use std::path::{Path, PathBuf};
-
-    /// A fresh scratch dir per call, removed on drop. A process-wide count makes each path its own, so a
-    /// helper that several parallel tests call with one `name` (bench::models `rt()`) never has its dir
-    /// removed by another test's drop while it reads (PR #6057's red).
-    pub struct Scratch(pub PathBuf);
-    impl Scratch {
-        pub fn new(name: &str) -> Self {
-            static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-            let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let p =
-                std::env::temp_dir().join(format!("fleet-test-{}-{n}-{name}", std::process::id()));
-            let _ = fs::remove_dir_all(&p);
-            fs::create_dir_all(&p).unwrap();
-            Scratch(p.canonicalize().unwrap())
-        }
-    }
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    pub fn write(p: &Path, body: &str) {
-        fs::create_dir_all(p.parent().unwrap()).unwrap();
-        fs::write(p, body).unwrap();
-    }
-
-    /// A command at `<dir>/stub` that appends its words to `<dir>/stub.log`, prints `out` and exits
-    /// `rc`; its path, for a setting that names a command (`AGENT_ASK_QUEUE_CMD`).
-    pub fn logging_stub(dir: &Path, rc: i32, out: &str) -> String {
-        use std::os::unix::fs::PermissionsExt;
-        let (cmd, log, body) = (dir.join("stub"), dir.join("stub.log"), dir.join("stub.out"));
-        write(&body, out);
-        let script = format!(
-            "#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >>'{}'\ncat '{}'\nexit {rc}\n",
-            log.display(),
-            body.display()
-        );
-        write(&cmd, &script);
-        fs::set_permissions(&cmd, fs::Permissions::from_mode(0o755)).unwrap();
-        cmd.to_string_lossy().into_owned()
-    }
-
-    /// The words of the last call to [`logging_stub`] in `dir`.
-    pub fn stub_last_call(dir: &Path) -> String {
-        let log = fs::read_to_string(dir.join("stub.log")).unwrap_or_default();
-        log.lines().last().unwrap_or_default().to_string()
-    }
-}
-
-#[cfg(test)]
 mod tests {
-    use super::busy_retry;
-    use std::io::{Error, ErrorKind};
-    use std::time::Duration;
-
-    #[test]
-    fn a_busy_exec_is_retried_until_it_starts_and_other_errors_are_not() {
-        let mut n = 0;
-        let r = busy_retry(Duration::from_secs(5), || {
-            n += 1;
-            if n < 3 {
-                Err(Error::from(ErrorKind::ExecutableFileBusy))
-            } else {
-                Ok(n)
-            }
-        });
-        assert_eq!(r.unwrap(), 3);
-        // NEGATIVE CONTROL: a missing program fails at once, with no retry.
-        let mut n = 0;
-        let r: std::io::Result<()> = busy_retry(Duration::from_secs(5), || {
-            n += 1;
-            Err(Error::from(ErrorKind::NotFound))
-        });
-        assert_eq!((r.unwrap_err().kind(), n), (ErrorKind::NotFound, 1));
-    }
-
-    #[test]
-    fn a_program_busy_past_the_budget_returns_its_error() {
-        let mut n = 0;
-        let r: std::io::Result<()> = busy_retry(Duration::ZERO, || {
-            n += 1;
-            Err(Error::from(ErrorKind::ExecutableFileBusy))
-        });
-        assert_eq!(
-            (r.unwrap_err().kind(), n),
-            (ErrorKind::ExecutableFileBusy, 1)
-        );
-    }
-
-    use super::test_util::{write, Scratch};
-    use super::{front, hash};
-    use std::fs;
-    use std::path::{Path, PathBuf};
-
-    /// `<root>/.local/src/fleet-bench/{fleet-bench,lib/a.sh,lib/b.sh}`, and the path the binary
-    /// would have in the same checkout.
-    fn checkout(root: &Path) -> (PathBuf, PathBuf) {
-        let dir = root.join(".local/src/fleet-bench");
-        write(&dir.join("fleet-bench"), "#!/usr/bin/env bash\n");
-        write(&dir.join("lib/b.sh"), "b\n");
-        write(&dir.join("lib/a.sh"), "a\n");
-        write(&dir.join("lib/notes.md"), "not a source\n");
-        let exe = root.join(".local/src/target/release/fleet-bench");
-        write(&exe, "");
-        (dir, exe)
-    }
+    use super::front;
+    use fleet_base::hash;
+    use fleet_base::test_util::{tool_checkout, write, Scratch};
+    use std::path::Path;
 
     fn hash_of(dir: &Path) -> String {
         hash::tree_hash(dir, &hash::bash_files(dir).unwrap()).unwrap()
     }
 
     #[test]
-    fn bash_files_is_the_entry_then_sorted_shell_libs() {
-        let s = Scratch::new("files");
-        let (dir, _) = checkout(&s.0);
-        let names: Vec<_> = hash::bash_files(&dir)
-            .unwrap()
-            .iter()
-            .map(|p| p.strip_prefix(&dir).unwrap().display().to_string())
-            .collect();
-        assert_eq!(names, ["fleet-bench", "lib/a.sh", "lib/b.sh"]);
-    }
-
-    #[test]
-    fn a_missing_entry_is_an_error_not_an_empty_tree() {
-        let s = Scratch::new("noentry");
-        fs::create_dir_all(s.0.join("lib")).unwrap();
-        assert!(hash::bash_files(&s.0).is_err());
-    }
-
-    #[test]
-    fn the_hash_moves_on_an_edit_a_rename_and_a_new_lib_and_not_on_another_file() {
-        let s = Scratch::new("hash");
-        let (dir, _) = checkout(&s.0);
-        let base = hash_of(&dir);
-        write(&dir.join("lib/notes.md"), "edited, still not a source\n");
-        assert_eq!(hash_of(&dir), base, "a non-.sh file is not a source");
-        write(&dir.join("lib/a.sh"), "a2\n");
-        let edited = hash_of(&dir);
-        assert_ne!(edited, base);
-        fs::rename(dir.join("lib/a.sh"), dir.join("lib/c.sh")).unwrap();
-        assert_ne!(hash_of(&dir), edited, "a rename changes the hash");
-        write(&dir.join("lib/d.sh"), "");
-        let four = hash_of(&dir);
-        fs::remove_file(dir.join("lib/d.sh")).unwrap();
-        assert_ne!(hash_of(&dir), four, "an empty new lib changes the hash");
-    }
-
-    #[test]
-    fn the_hash_is_the_same_in_any_checkout() {
-        let a = Scratch::new("same-a");
-        let b = Scratch::new("same-b");
-        assert_eq!(hash_of(&checkout(&a.0).0), hash_of(&checkout(&b.0).0));
-    }
-
-    #[test]
     fn bash_dir_is_found_from_the_binary_in_its_checkout() {
         let s = Scratch::new("dir");
-        let (dir, exe) = checkout(&s.0);
+        let (dir, exe) = tool_checkout(&s.0);
         assert_eq!(front::bash_dir(&exe, "fleet-bench").unwrap(), dir);
     }
 
@@ -576,24 +310,8 @@ mod tests {
         let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fleet-bench");
         assert_eq!(front::skew(&here).unwrap(), None);
         let s = Scratch::new("skew");
-        let (dir, _) = checkout(&s.0);
+        let (dir, _) = tool_checkout(&s.0);
         assert_eq!(front::skew(&dir).unwrap(), Some(hash_of(&dir)));
-    }
-
-    #[test]
-    fn a_tool_hashes_the_shell_beside_its_entry_as_well_as_its_libs() {
-        let s = Scratch::new("top");
-        let dir = s.0.join("claude-acct");
-        write(&dir.join("claude-acct"), "entry\n");
-        write(&dir.join("park-ci.sh"), "p\n");
-        write(&dir.join("lib/core.sh"), "c\n");
-        write(&dir.join("README.md"), "docs\n");
-        let names: Vec<_> = hash::bash_files(&dir)
-            .unwrap()
-            .iter()
-            .map(|p| p.strip_prefix(&dir).unwrap().display().to_string())
-            .collect();
-        assert_eq!(names, ["claude-acct", "lib/core.sh", "park-ci.sh"]);
     }
 
     #[test]
@@ -637,6 +355,11 @@ mod tests {
         assert!(front::version_line("claude-acct").ends_with(" bash none"));
         assert!(front::version_line("agent-land").ends_with(" bash none"));
         assert!(front::version_line("fleet-sessions").ends_with(" bash none"));
+    }
+
+    #[test]
+    fn this_crate_names_no_json_model_but_fleet_bases() {
+        fleet_base::json::assert_only_model(Path::new(env!("CARGO_MANIFEST_DIR")), 20);
     }
 
     /// ar-10684: fleet's release profile stays incremental, or a fleet edit rebuilds the whole lib past

@@ -4,7 +4,7 @@
 
 use super::reds::key as idx;
 use super::vals::each;
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::process::{Command, Stdio};
 
 /// items_owned: each item, a review item marked `validate_live: true` when its validator is a live
@@ -165,7 +165,7 @@ fn stock_lines(t: i64, text: Option<&str>, max_s: i64) -> String {
 pub fn dups(cmd: &str) -> Option<String> {
     let mut words = cmd.split_whitespace();
     let prog = words.next()?;
-    let out = crate::output(
+    let out = fleet_base::output(
         Command::new(prog)
             .args(words)
             .stdin(Stdio::null())

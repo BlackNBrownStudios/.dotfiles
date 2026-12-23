@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_util::{write, Scratch};
+use fleet_base::test_util::{write, Scratch};
 
 /// Each lesson as an object, one a line.
 fn lines(dir: &Path) -> Vec<String> {

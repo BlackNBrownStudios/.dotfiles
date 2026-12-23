@@ -7,10 +7,10 @@ use super::ctx::{cut, git, has_word, piped, run, text, word, Ctx};
 use super::{die, fail, Gate, Stop};
 use crate::ancestry::adds_only_merges;
 use crate::dispatch::validate::validate_slug;
-use crate::json::{self, Value};
 use crate::land::plumb::lastline;
 use crate::land::verdict::body_mark;
 use crate::queue::store::ACTIVE;
+use fleet_base::json::{self, Value};
 
 const WORKFLOW: &str = "it changes .github/workflows; check it for a leaked secret, a widened permissions grant or a pull_request_target checkout of the PR head";
 
@@ -212,14 +212,14 @@ pub fn reread(c: &mut Ctx) -> bool {
 /// verdict posts, when it reviews the head now in the PR and its session did not work the item; any other session
 /// leaves validate: as it is.
 fn repoint(c: &mut Ctx, head: &str) -> Gate {
-    let vs = crate::var("AGENT_QUEUE_ITEM");
+    let vs = fleet_base::var("AGENT_QUEUE_ITEM");
     // Only the item for the head now in the PR: an older head's live item must not take the pointer from the newer one.
     if vs.is_empty() || vs != validate_slug(&c.item, head_of(&vs)) || !covers(c, head, head_of(&vs))
     {
         return Ok(());
     }
     // A session that worked the item is refused by the verdict, which must not have moved the pointer first.
-    let sid = crate::var("CLAUDE_CODE_SESSION_ID");
+    let sid = fleet_base::var("CLAUDE_CODE_SESSION_ID");
     if sid.is_empty() || worked_item(c, &sid).is_some() {
         return Ok(());
     }
@@ -254,7 +254,7 @@ fn repoint(c: &mut Ctx, head: &str) -> Gate {
 /// The validate item this session is, or the refusal: a verdict comes from the item's validate item, in a session that
 /// did not work the author item.
 fn reviewer(c: &mut Ctx, head: &str) -> Gate<String> {
-    let me = crate::var("AGENT_QUEUE_ITEM");
+    let me = fleet_base::var("AGENT_QUEUE_ITEM");
     let mine = |c: &Ctx| {
         own_validate(c).map_or_else(
             || {
@@ -289,7 +289,7 @@ fn reviewer(c: &mut Ctx, head: &str) -> Gate<String> {
         ));
     }
     // A verdict names its session, so validate can tell it from the author's; with none it could be anyone's.
-    let sid = crate::var("CLAUDE_CODE_SESSION_ID");
+    let sid = fleet_base::var("CLAUDE_CODE_SESSION_ID");
     if sid.is_empty() {
         // gate: al-verdict-gate
         return die(format!("--verdict needs CLAUDE_CODE_SESSION_ID: the verdict must come from a session other than {item}'s"));

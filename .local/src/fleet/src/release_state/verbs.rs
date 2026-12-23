@@ -5,9 +5,9 @@ use super::prov::{epoch_value, Line};
 use super::scope;
 use super::tags;
 use super::view;
-use crate::call::emit;
 use crate::front::Verb;
-use crate::json::{str_or_null, Value};
+use fleet_base::call::emit;
+use fleet_base::json::{str_or_null, Value};
 
 pub const VERBS: &[(&str, Verb)] = &[
     ("provenance", provenance),
@@ -30,7 +30,7 @@ pub(super) fn die(msg: &str) -> i32 {
 
 /// The bash entry's header, the one home of the usage text, as its `usage` prints it, then `code`.
 pub(super) fn usage(code: i32) -> i32 {
-    let text = crate::front::own_exe()
+    let text = fleet_base::checkout::own_exe()
         .ok()
         .and_then(|exe| crate::front::bash_dir(&exe, "release-state").ok())
         .and_then(|d| std::fs::read_to_string(d.join("release-state")).ok())
@@ -424,7 +424,7 @@ fn released(args: &[String]) -> i32 {
     let Some(s) = scope::tag_scope(&reg, proj) else {
         return die(&format!("{proj} has no checkout, so no tags to read"));
     };
-    let short = crate::ere::Ere::new("^[0-9a-f]{7,40}$");
+    let short = fleet_base::ere::Ere::new("^[0-9a-f]{7,40}$");
     let (full, hits) = place(proj, &s, shas, &short);
     for sha in shas {
         let (hit, err) = if !short.is_match(sha) {
@@ -461,7 +461,7 @@ fn place<'a>(
     proj: &str,
     s: &scope::Scope,
     shas: &'a [String],
-    short: &crate::ere::Ere,
+    short: &fleet_base::ere::Ere,
 ) -> (Resolved<'a>, Option<Placed>) {
     let ok: Vec<&str> = shas
         .iter()

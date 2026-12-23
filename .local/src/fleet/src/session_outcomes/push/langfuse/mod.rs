@@ -10,12 +10,12 @@ mod ingest;
 mod tests;
 
 use crate::dispatch::sys::var;
-use crate::json::Value;
 use crate::outcome_rows::DAY;
 use crate::session_outcomes::env::{put, Env};
 use crate::session_outcomes::{all_flag, curl, warn};
 use crate::{calls, dispatch_conf, judge};
 use agent_core::paths::expand_home;
+use fleet_base::json::Value;
 use ingest::{Client, Failed, BATCH};
 use std::path::Path;
 

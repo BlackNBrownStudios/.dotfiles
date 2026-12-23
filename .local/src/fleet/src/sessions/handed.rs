@@ -8,10 +8,10 @@ use super::fills::board_feed;
 use super::git;
 use super::landing::{self, Ask, Keep};
 use super::pass::Pass;
-use crate::ere::{digits, Ere};
-use crate::json::{self, Value};
 use crate::links_rules::joined;
 use agent_core::forge::remote;
+use fleet_base::ere::{digits, Ere};
+use fleet_base::json::{self, Value};
 use std::collections::BTreeSet;
 use std::process::{Command, Stdio};
 
@@ -163,7 +163,7 @@ pub fn superseded_here(q: &str, slug: &str, dir: &str, paths: &str, head_at: &st
 /// fleet-worker-panel.sh's `ahead_paths <dir> <base>`: the files `dir`'s branch holds ahead of the
 /// base. A bridge until that lib is ported: one home for the rule the panel and the row share.
 fn ahead_paths(lib_dir: &str, dir: &str, base: &str) -> String {
-    crate::output(
+    fleet_base::output(
         Command::new("bash")
             .args([
                 "-c",
@@ -288,7 +288,7 @@ pub fn handed_item(p: &Pass, q: &str, h: &Handed) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     fn board(s: &Scratch, rows: &str) -> String {
         std::fs::write(s.0.join("board.json"), format!(r#"{{"rows":[{rows}]}}"#)).unwrap();

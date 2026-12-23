@@ -4,9 +4,9 @@
 //! the jq it replaced printed, byte for byte.
 
 use super::vals::{cnt, str_or_empty};
-use crate::clock;
-use crate::json::{self, Value};
 use crate::store::text::cut;
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;

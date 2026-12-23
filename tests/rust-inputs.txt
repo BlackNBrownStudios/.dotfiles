@@ -96,6 +96,8 @@
 .local/src/agent-web   .local/src/Cargo.lock
 .local/src/fleet       .local/src/Cargo.toml
 .local/src/fleet       .local/src/Cargo.lock
+.local/src/fleet-base  .local/src/Cargo.toml
+.local/src/fleet-base  .local/src/Cargo.lock
 .local/src/hub-core    .local/src/Cargo.toml
 .local/src/hub-core    .local/src/Cargo.lock
 .local/src/hub-tui     .local/src/Cargo.toml

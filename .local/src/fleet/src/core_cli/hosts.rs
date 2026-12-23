@@ -19,7 +19,7 @@ use crate::hosts::{self, Cfg};
 fn need<T: Clone>(v: &Result<T, String>) -> Result<T, i32> {
     v.clone().map_err(|e| {
         eprintln!("fleet-hosts: {e}");
-        crate::EX_USAGE
+        fleet_base::EX_USAGE
     })
 }
 

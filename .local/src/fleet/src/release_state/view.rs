@@ -2,10 +2,10 @@
 //! `release-drift` watch. Neither probes anything.
 
 use super::verbs::{die, usage};
-use crate::call::emit;
-use crate::clock;
 use crate::columns::aligned;
-use crate::json::{self, Value};
+use fleet_base::call::emit;
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::path::PathBuf;
 
 /// show's order: broken first, then what needs attention, then green. A status not here goes last.
@@ -283,7 +283,7 @@ fn row_fault(r: &Value, now: f64, grace: f64) -> Option<String> {
 
 /// Whether `s` holds an x.y.z anywhere.
 fn has_version(s: &str) -> bool {
-    crate::ere::Ere::new("[0-9]+[.][0-9]+[.][0-9]+").is_match(s)
+    fleet_base::ere::Ere::new("[0-9]+[.][0-9]+[.][0-9]+").is_match(s)
 }
 
 /// A tag cut by hand after the line started: one listed (newest first) before the line's newest flow

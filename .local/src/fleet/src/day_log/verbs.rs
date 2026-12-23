@@ -2,8 +2,8 @@
 //! notes ref, `nightly` closes a finished day and `week` compares it with the one before.
 
 use super::{ci, gather, load, run, settings, show, week, words};
-use crate::json::Value;
 use agent_core::files::nonempty;
+use fleet_base::json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -37,7 +37,7 @@ type Done = Result<(), Exit>;
 
 /// Say `msg` and fail with `code`.
 fn fail(code: i32, msg: &str) -> Exit {
-    crate::call::say(TOOL, msg);
+    fleet_base::call::say(TOOL, msg);
     Exit(code)
 }
 
@@ -65,7 +65,8 @@ pub fn cli(args: &[String]) -> i32 {
 }
 
 fn a_day(day: &str) -> bool {
-    crate::clock::day_num(day).is_some_and(|n| crate::clock::utc_z(n * 86_400).starts_with(day))
+    fleet_base::clock::day_num(day)
+        .is_some_and(|n| fleet_base::clock::utc_z(n * 86_400).starts_with(day))
 }
 
 fn dir() -> Result<PathBuf, Exit> {
@@ -152,14 +153,14 @@ fn lease() -> Result<Option<bool>, Exit> {
         2 => Ok(Some(false)),
         1 => {
             let why = why.strip_prefix("fleet-lease: ").unwrap_or(why);
-            crate::call::say(TOOL, &format!(
+            fleet_base::call::say(TOOL, &format!(
                 "today's record is the lease holder's to write ({why}), so this machine reads its synced copy"
             ));
             Ok(None)
         }
         // A missing or broken fleet-lease must not make every machine a writer again.
         code => {
-            let why = crate::json::head(why, 200);
+            let why = fleet_base::json::head(why, 200);
             Err(fail(
                 1,
                 &format!("could not read the fleet lease (fleet-lease held exit {code}: {why}), so today's record is not written"),
@@ -179,7 +180,7 @@ fn snapshot(dir: &Path, day: &str, ci: Option<Value>) -> Result<Option<PathBuf>,
         held => held == Some(Some(true)),
     };
     let unwritten = |why: String| {
-        crate::call::say(TOOL, &why);
+        fleet_base::call::say(TOOL, &why);
         fail(1, &format!("could not write {}", out.display()))
     };
     let lock = std::fs::File::options()
@@ -202,7 +203,7 @@ fn snapshot(dir: &Path, day: &str, ci: Option<Value>) -> Result<Option<PathBuf>,
     // agent_day gauge (razer 66 vs 77, ar-4373), and fleet-lease renew removes the copy a handover
     // leaves.
     if today && held && publish(&record).is_err() {
-        crate::call::say(TOOL, "could not write day_log.prom");
+        fleet_base::call::say(TOOL, "could not write day_log.prom");
     }
     Ok(Some(out))
 }
@@ -210,7 +211,7 @@ fn snapshot(dir: &Path, day: &str, ci: Option<Value>) -> Result<Option<PathBuf>,
 /// Today's numbers for Prometheus, in node_exporter's collector directory; nothing on a machine with
 /// none.
 fn publish(record: &Value) -> std::io::Result<()> {
-    let Some(dir) = crate::promtext::textfile_dir() else {
+    let Some(dir) = fleet_base::promtext::textfile_dir() else {
         return Ok(());
     };
     let file = Path::new(&dir).join("day_log.prom");
@@ -218,14 +219,14 @@ fn publish(record: &Value) -> std::io::Result<()> {
 }
 
 fn metrics(record: &Value) -> String {
-    use crate::promtext::gauge;
+    use fleet_base::promtext::gauge;
     let mut out = String::new();
     let merged: Vec<&Value> = record.at("merged").items().iter().collect();
-    let by_area = crate::json::group_by(merged, |m| m.at("area").clone())
+    let by_area = fleet_base::json::group_by(merged, |m| m.at("area").clone())
         .into_iter()
         .map(|g| {
             let labels = vec![("area", g[0].at("area").clone())];
-            (labels, crate::json::count(g.len()))
+            (labels, fleet_base::json::count(g.len()))
         })
         .collect();
     gauge(
@@ -288,7 +289,7 @@ fn current(dir: &Path, day: &str) -> Result<PathBuf, Exit> {
     }
     // A synced copy gathered long ago means the holder's timer or this machine's store-sync stopped.
     if let Some(a) = old.filter(|a| *a > seconds("DAYLOG_STALE_S")) {
-        crate::call::say(TOOL, &format!(
+        fleet_base::call::say(TOOL, &format!(
             "today's record was gathered {} min ago ({}): check day-log.timer on the fleet-lease holder and store-sync here",
             a / 60,
             file.display()
@@ -313,7 +314,7 @@ fn finalize(dir: &Path, day: &str, ci: Option<Value>) -> Done {
         .and_then(|()| agent_core::files::replace(&out, &body))
         .map_err(|e| fail(1, &format!("could not write {}: {e}", out.display())))?;
     let merged = record.at("merged").items();
-    let repos = crate::json::distinct(merged.iter().map(|m| m.at("repo")));
+    let repos = fleet_base::json::distinct(merged.iter().map(|m| m.at("repo")));
     let prs = if merged.len() == 1 { "PR" } else { "PRs" };
     println!("{} {prs} merged across {} repos", merged.len(), repos);
     Ok(())
@@ -332,7 +333,7 @@ fn passes(var: &str, args: &[&str], guard: Option<&str>, quiet: bool) -> bool {
     if quiet {
         command.stdout(Stdio::null());
     }
-    crate::status(&mut command).is_ok_and(|s| s.success())
+    fleet_base::status(&mut command).is_ok_and(|s| s.success())
 }
 
 fn nightly(dir: &Path, day: &str) -> Done {
@@ -358,7 +359,7 @@ fn nightly(dir: &Path, day: &str) -> Done {
             Some(read)
         }
         Err(e) => {
-            crate::call::say(TOOL, &e);
+            fleet_base::call::say(TOOL, &e);
             failed.push("ci");
             None
         }
@@ -369,12 +370,12 @@ fn nightly(dir: &Path, day: &str) -> Done {
     match week::write(dir, day) {
         Ok(file) => println!("{}", file.display()),
         Err(e) => {
-            crate::call::say(TOOL, &e);
+            fleet_base::call::say(TOOL, &e);
             failed.push("week");
         }
     }
     // Sunday closes the week: the gate changes it merged go to the inbox as one report.
-    let sunday = crate::clock::day_num(day).is_some_and(|n| (n + 3).rem_euclid(7) == 6);
+    let sunday = fleet_base::clock::day_num(day).is_some_and(|n| (n + 3).rem_euclid(7) == 6);
     let guard = settings::get("DAYLOG_GATES_TIMEOUT");
     let gates = ["gates", "--file", "--until", day];
     if sunday && !passes("DAYLOG_BENCH_CMD", &gates, Some(&guard), true) {
@@ -388,7 +389,7 @@ fn report(day: &str, failed: &[&str]) -> Done {
     let rc = i32::from(!failed.is_empty());
     let mut why = format!("day-log nightly {day} rc={rc}");
     if rc != 0 {
-        crate::call::say(TOOL, &format!("nightly {day} failed: {}", failed.join(" ")));
+        fleet_base::call::say(TOOL, &format!("nightly {day} failed: {}", failed.join(" ")));
         why += &format!(", failed: {}", failed.join(" "));
     }
     let env = crate::proof::Env::from_env();

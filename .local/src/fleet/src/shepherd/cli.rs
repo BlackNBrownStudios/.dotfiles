@@ -66,7 +66,7 @@ fn held(ctx: &Ctx, verb: &str, words: &[String]) -> i32 {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
     use std::path::Path;
 
     /// A Ctx whose ledger and state live under `dir`.

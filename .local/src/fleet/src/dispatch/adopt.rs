@@ -21,10 +21,10 @@ use super::sys::{
 };
 use super::validate::hash6;
 use crate::ask::sys::{run, Opt};
-use crate::call::say;
 use crate::dispatch::key_text;
 use crate::dispatch_conf::{Conf, EX_CONFIG};
-use crate::json::{self, Value};
+use fleet_base::call::say;
+use fleet_base::json::{self, Value};
 
 /// What the verb reads before it adopts anything: the try cap its note names, the off projects
 /// and the watches it rechecks.
@@ -91,7 +91,7 @@ pub(super) fn ready(verb: &str) -> Result<(), (String, i32)> {
     }
     // forge_ready: past the lease an unbuilt fleet-forge stops it, or ref-forge would read every
     // Forgejo repo as GitHub. The bin is this one's sibling, as lib/origin-repo.sh finds it.
-    let forge = crate::front::own_exe().map_or_else(
+    let forge = fleet_base::checkout::own_exe().map_or_else(
         |_| "fleet-forge".into(),
         |e| e.with_file_name("fleet-forge"),
     );
@@ -394,7 +394,7 @@ fn stamp(cx: &Ctx, it: &Value, slug: &str, rf: &str, owner: &str, try1: &str, cl
 /// The item's tier as `fleet-dispatch item-tier` prints it, the gate agent-land checks at land;
 /// "3" when it cannot be read, as agent-land's review gate counts an unreadable tier.
 fn tier(slug: &str) -> String {
-    let Ok(exe) = crate::front::own_exe() else {
+    let Ok(exe) = fleet_base::checkout::own_exe() else {
         return "3".into();
     };
     let exe = exe.to_string_lossy();

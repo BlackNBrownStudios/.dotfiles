@@ -8,7 +8,7 @@
 use super::board::NOTES;
 use super::cli::{hold_world, only_world as only, EX_NO};
 use super::{gate, waiting, writers};
-use crate::call::Call;
+use fleet_base::call::Call;
 use std::io::Write;
 
 /// The gate ops, each with the flags it reads beyond the hold world.

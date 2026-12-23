@@ -5,10 +5,10 @@
 use std::process::Command;
 
 use super::Land;
-use crate::json;
 use crate::land::body;
 use crate::land::gate::ctx::{git, last, piped, run};
 use crate::land::plumb::lastline;
+use fleet_base::json;
 
 /// The steps a repo leaves for every merge to some paths, one `<path>[,<path>...] <step>` a line on its base.
 const AFTER_MERGE_FILE: &str = ".agent-land/after-merge";
@@ -51,7 +51,7 @@ fn deploy_slug(pr: &str, key: &str, repo: &str) -> String {
 }
 
 fn hash(text: &str, n: usize) -> String {
-    crate::sha1::hex(text.as_bytes())[..n].to_string()
+    fleet_base::sha1::hex(text.as_bytes())[..n].to_string()
 }
 
 /// A step `ssh [opts] <host> <cmd> ... '<arg>'`, with a quote in its remote command after the first word and before any
@@ -624,7 +624,7 @@ mod tests {
     #[test]
     fn a_queued_apply_covers_its_roles() {
         let q = |s: &str, r: &str| (s.to_string(), r.to_string());
-        let roles = crate::call::strs(&["a", "b"]);
+        let roles = fleet_base::call::strs(&["a", "b"]);
         let (left, by) = uncovered(
             &roles,
             &[
@@ -642,7 +642,7 @@ mod tests {
             .is_empty());
         assert_eq!(
             uncovered(
-                &crate::call::strs(&["all"]),
+                &fleet_base::call::strs(&["all"]),
                 &[q("after-merge-abc-3-r", "a")],
                 "abc"
             )

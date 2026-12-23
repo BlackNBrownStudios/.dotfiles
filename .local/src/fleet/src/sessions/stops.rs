@@ -9,10 +9,10 @@ use super::health::{self, Rules};
 use super::pass::Pass;
 use super::{git, tasks};
 use crate::claude_end::claude_end;
-use crate::ere;
-use crate::json;
 use crate::queue::redclose::{self, Progs};
 use agent_core::cmd::stdout_of;
+use fleet_base::ere;
+use fleet_base::json;
 use std::io::Write;
 use std::path::Path;
 use std::process::Command;
@@ -518,7 +518,7 @@ mod tests {
     /// `git init` of `dir`, its toplevel as git prints it.
     fn git_init(dir: &Path) -> String {
         std::fs::create_dir_all(dir).unwrap();
-        let ok = crate::status(Command::new("git").args(["init", "-q"]).arg(dir))
+        let ok = fleet_base::status(Command::new("git").args(["init", "-q"]).arg(dir))
             .is_ok_and(|s| s.success());
         assert!(ok, "git init {}", dir.display());
         toplevel(&dir.to_string_lossy()).unwrap()
@@ -670,7 +670,7 @@ mod tests {
 
     /// git in `dir` as a test user, file-protocol submodules allowed.
     fn sh(dir: &Path, args: &[&str]) {
-        let ok = crate::status(
+        let ok = fleet_base::status(
             Command::new("git")
                 .arg("-C")
                 .arg(dir)
@@ -695,7 +695,7 @@ mod tests {
     /// whose panel lib sources the real one under that HOME without touching this process's HOME: (lib, tree,
     /// submodule).
     fn foreign_pin_worktree(
-        s: &crate::test_util::Scratch,
+        s: &fleet_base::test_util::Scratch,
     ) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
         let home = s.0.join("home");
         let (sub, bare, d) = (
@@ -745,7 +745,7 @@ mod tests {
     // own, is not its dirt; the edited file beside it, or an edit inside the submodule, is.
     #[test]
     fn edited_work_skips_a_foreign_submodule_pin_but_not_an_edit_beside_or_inside_it() {
-        let s = crate::test_util::Scratch::new("stops-foreign-pin");
+        let s = fleet_base::test_util::Scratch::new("stops-foreign-pin");
         let (lib, d, module) = foreign_pin_worktree(&s);
         let (pass_dir, main) = (s.0.join("pass"), s.0.join("main"));
         std::fs::create_dir_all(&pass_dir).unwrap();

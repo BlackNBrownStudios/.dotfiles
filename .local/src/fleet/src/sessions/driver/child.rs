@@ -9,7 +9,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::signals;
+use fleet_base::signals;
 
 /// A directory of this pass's own (mode 0700, under TMPDIR), removed with all it holds on drop.
 pub(in crate::sessions) struct Scratch(pub PathBuf);
@@ -45,7 +45,7 @@ pub(super) fn collect(
 ) -> Result<String, String> {
     let said = |e: std::io::Error| format!("collect: {e}");
     let rows = scratch.join("rows");
-    let mut cmd = Command::new(crate::front::own_exe().map_err(said)?);
+    let mut cmd = Command::new(fleet_base::checkout::own_exe().map_err(said)?);
     cmd.args(["store", "collect", "--close-self", close_self, "--cache"])
         .arg(scratch)
         .env("FLEET_HOSTS_JSON", roster);
@@ -55,7 +55,7 @@ pub(super) fn collect(
     cmd.stdin(Stdio::null())
         .stdout(File::create(&rows).map_err(said)?)
         .process_group(0);
-    let mut child = crate::spawn(&mut cmd).map_err(said)?;
+    let mut child = fleet_base::spawn(&mut cmd).map_err(said)?;
     let group = child.id();
     signals::end_on_signal(group as i32);
     let status = child.wait().map_err(said)?;

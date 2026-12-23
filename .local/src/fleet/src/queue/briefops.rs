@@ -8,13 +8,14 @@
 use super::add;
 use super::admitops::v;
 use super::brief::{self, Record};
+use super::cli::QueueCall;
 use super::cli::{active_checked, twins, EX_NO};
 use super::story::{self, Notes, Real, Said};
 use super::storyfile::Filing;
 use super::{store, storyops};
-use crate::call::Call;
-use crate::clock;
-use crate::json::Value;
+use fleet_base::call::Call;
+use fleet_base::clock;
+use fleet_base::json::Value;
 use project_map::Registry;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -67,7 +68,7 @@ impl Side for Live<'_> {
         cmd.args(["list", "--json", "--state", "all", "--since", "3650d"])
             .stdin(Stdio::null());
         cmd.stdout(Stdio::piped());
-        let out = crate::spawn(&mut cmd).ok()?.wait_with_output().ok()?;
+        let out = fleet_base::spawn(&mut cmd).ok()?.wait_with_output().ok()?;
         out.status
             .success()
             .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
@@ -131,7 +132,7 @@ impl Side for Live<'_> {
         let mut cmd = Command::new(exe);
         cmd.args(["set", slug]).args(pairs);
         cmd.stdin(Stdio::null()).stdout(Stdio::null());
-        crate::status(&mut cmd).is_ok_and(|s| s.success())
+        fleet_base::status(&mut cmd).is_ok_and(|s| s.success())
     }
 }
 
@@ -410,7 +411,7 @@ mod tests {
             (!self.no_items).then(|| r#"{"slug":"a","state":"done"}"#.into())
         }
         fn board(&self) -> Option<Value> {
-            crate::json::parse(r#"{"rows":[]}"#)
+            fleet_base::json::parse(r#"{"rows":[]}"#)
         }
         fn edit(&self, prof: &str, proj: &str, text: &str, brief: &str) -> Result<(), String> {
             self.calls

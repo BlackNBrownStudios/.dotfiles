@@ -6,9 +6,9 @@
 //! files, `read_cached`), so a bash section that asks the same command line after gets this answer.
 
 use super::{board, own_reads, sources};
-use crate::clock;
-use crate::json::{self, Value};
 use agent_core::files::with_suffix;
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::fs::{self, File};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -104,7 +104,7 @@ pub(crate) fn run(words: &[String]) -> (i32, String) {
     let Some((prog, args)) = words.split_first() else {
         return (127, String::new());
     };
-    crate::code_and_out(
+    fleet_base::code_and_out(
         Command::new(prog)
             .args(args)
             .stdin(Stdio::null())
@@ -137,7 +137,7 @@ pub(crate) fn read_keyed(dir: &Path, line: &[String], argv: &[String]) -> (i32, 
         key.extend_from_slice(w.as_bytes());
         key.push(0);
     }
-    let f = dir.join(format!("read.{}", crate::sha1::hex(&key)));
+    let f = dir.join(format!("read.{}", fleet_base::sha1::hex(&key)));
     let Ok(lock) = File::create(with_suffix(&f, ".lock")) else {
         return (1, String::new());
     };
@@ -208,7 +208,7 @@ fn vm_object(text: &str, label: &str) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn a_vm_answer_reads_as_its_label_map_and_anything_else_as_none() {
@@ -256,11 +256,11 @@ mod tests {
         assert_eq!(read_cached(None, &argv(0)).0, 0);
         assert_eq!(runs(), 4, "with no cache the command just runs");
         // bash's key: sha1 over each word and a NUL
-        let key = crate::sha1::hex(format!("sh\0-c\0{}\0", argv(0)[2]).as_bytes());
+        let key = fleet_base::sha1::hex(format!("sh\0-c\0{}\0", argv(0)[2]).as_bytes());
         assert!(s.0.join(format!("read.{key}.ok")).exists());
         // a queue_view line keys as bash wrote it: the answer bash's bench_read cached is read,
         // and nothing runs
-        let key = crate::sha1::hex(b"queue_view\0--state\0done\0");
+        let key = fleet_base::sha1::hex(b"queue_view\0--state\0done\0");
         let f = s.0.join(format!("read.{key}"));
         fs::write(with_suffix(&f, ".out"), "seeded\n").unwrap();
         fs::write(with_suffix(&f, ".ok"), "").unwrap();

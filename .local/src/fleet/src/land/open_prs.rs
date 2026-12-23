@@ -22,9 +22,9 @@
 //!   split gate sets while the forgejo hold stands for the item (ar-9975, from ar-9726).
 
 use super::plumb::{lastline, Forge};
-use crate::json::{self, Value};
 use agent_core::forge::api::{Client, Curl, Net};
 use agent_core::forge::remote::Hosts;
+use fleet_base::json::{self, Value};
 use std::process::Command;
 
 /// The most results one GitHub search returns: a list this long may be cut short, so it refuses.
@@ -403,7 +403,7 @@ impl Tools for Live {
     /// Run from /: the searches name their owner and need no checkout, and a checkout reaped under the
     /// landing leaves no cwd (ar-9819).
     fn gh(&mut self, args: &[String]) -> Result<String, String> {
-        match crate::output(Command::new("gh").args(args).current_dir("/")) {
+        match fleet_base::output(Command::new("gh").args(args).current_dir("/")) {
             Ok(o) if o.status.success() => Ok(String::from_utf8_lossy(&o.stdout).into_owned()),
             Ok(o) => Err(format!(
                 "{}{}",
@@ -443,7 +443,7 @@ impl Tools for Live {
     fn store(&mut self) -> (i32, String, String) {
         let prog = crate::var_or("SCHEDULES_SYNC", "schedules-sync");
         let args = ["prs", "all", "--state", "open", "--stale-ok", "--by-repo"];
-        match crate::output(Command::new(&prog).args(args)) {
+        match fleet_base::output(Command::new(&prog).args(args)) {
             Ok(o) => (
                 o.status.code().unwrap_or(1),
                 String::from_utf8_lossy(&o.stdout).into_owned(),

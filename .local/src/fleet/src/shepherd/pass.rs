@@ -8,8 +8,8 @@ use super::routes::{self, Table};
 use super::score::{self, short};
 use super::stats::{self, Reader};
 use super::{budget, check, close, due, ghost, launch, ledger, sys, takeover, Ctx};
-use crate::ere::Ere;
 use agent_core::files::{flock_within, Mode};
+use fleet_base::ere::Ere;
 use std::fs::{File, TryLockError};
 use std::path::PathBuf;
 

@@ -8,10 +8,10 @@
 //! passed.
 
 use super::{claims, files, of_class, project, total, Command, Did};
-use crate::clock::jq_epoch;
-use crate::ere::Ere;
-use crate::json::{self, count, head, Value};
 use agent_core::transcript::{prs::pr_cmd, Commands};
+use fleet_base::clock::jq_epoch;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, count, head, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 

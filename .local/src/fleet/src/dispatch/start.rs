@@ -5,7 +5,7 @@
 
 use super::key_text;
 use super::op::{item, text_out, Ops};
-use crate::json::Value;
+use fleet_base::json::Value;
 
 /// The comments left on the item since its last run started, oldest first and the last five at
 /// most, under their header, or none. The cutoff is `started` (a re-attach of the live run) else
@@ -125,7 +125,7 @@ pub(crate) const OPS: &Ops = &[("start-routed", &[], 1, |c| {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     fn v(s: &str) -> Value {
         parse(s).unwrap()

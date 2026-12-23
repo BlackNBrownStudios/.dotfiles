@@ -9,8 +9,8 @@
 use super::flow;
 use super::sample::{self, Cal, Pace};
 use super::vals::{add, each, opt, round2};
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 

@@ -61,8 +61,8 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
 
 #[cfg(test)]
 mod tests {
-    use crate::call::EX_USAGE;
-    use crate::test_util::Scratch;
+    use fleet_base::call::EX_USAGE;
+    use fleet_base::test_util::Scratch;
 
     fn run_args(a: &[&str]) -> i32 {
         super::super::run(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>())

@@ -19,13 +19,13 @@ use super::op::{item, lines, text_out, verdict, Ops};
 use super::sys::{self, TOOL};
 use super::{canary, candidates, key_text, verbs};
 use crate::ask::sys::{run, Opt, Ran};
-use crate::call::{need, say, Call};
-use crate::clock::{self, day_of, today_num};
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use crate::queue::itemevent::chain_event;
 use crate::runtypes::RunTypes;
 use agent_core::merge_proof;
+use fleet_base::call::{need, say, Call};
+use fleet_base::clock::{self, day_of, today_num};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -382,7 +382,7 @@ fn close_proven(
             Some(Did::Nothing)
         }
         // The queue lock was busy: the next pass closes it.
-        crate::EX_TEMPFAIL => Some(Did::Nothing),
+        fleet_base::EX_TEMPFAIL => Some(Did::Nothing),
         rc => {
             let why = refusal(rc, said);
             Some(Did::Stuck {
@@ -709,7 +709,7 @@ fn holds(slug: &str, p: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn v(text: &str) -> Value {
         json::parse(text).unwrap()

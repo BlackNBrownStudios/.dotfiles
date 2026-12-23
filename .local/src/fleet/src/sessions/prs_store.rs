@@ -2,8 +2,8 @@
 //! PR-queue reads take (prs.rs), plus the cells over a session's own PRs. Each read is the jq the
 //! bash ran, so an item of a type jq would refuse fails the read as jq did.
 
-use crate::ere::Ere;
-use crate::json::{self, Value};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 
 /// The labels and train branch prefix a fill sorts open PRs by; an empty one skips its file.
 pub struct Labels<'a> {
@@ -282,7 +282,7 @@ pub fn prs_cell(text: &str) -> (Vec<String>, Option<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     const LABELS: Labels = Labels {
         train: "train/",

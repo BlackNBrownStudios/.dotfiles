@@ -19,7 +19,7 @@ use super::churn::set;
 use super::events::{id_num, row_source};
 use super::items::{self, Outcomes};
 use super::kpi::{ratio, round_to};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
@@ -764,7 +764,7 @@ pub fn table(j: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     fn vals(lines: &[&str]) -> Vec<Value> {
         lines.iter().map(|l| json::parse(l).unwrap()).collect()

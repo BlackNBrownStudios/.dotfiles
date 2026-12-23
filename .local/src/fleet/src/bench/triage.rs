@@ -9,8 +9,8 @@
 use super::routes::{is_space, lines_of, listed, tab_read, watch_key, Ctx};
 use super::watch::{self, Sed};
 use crate::board_keys::BOARD_KEY_ERE;
-use crate::clock::c_space;
-use crate::ere::Ere;
+use fleet_base::clock::c_space;
+use fleet_base::ere::Ere;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::SystemTime;
@@ -18,7 +18,7 @@ use std::time::SystemTime;
 /// log_sig: the 8-hex signature a fix(logs) row key carries, of `<runner> TAB <normalized line>`.
 fn log_sig(runner: &[u8], norm: &[u8]) -> String {
     let text = [runner, b"\t", norm].concat();
-    crate::sha1::hex(&text)[..8].to_string()
+    fleet_base::sha1::hex(&text)[..8].to_string()
 }
 
 /// The row key of a fix(logs) row: `fix(logs): <runner> error <log_sig>:`.
@@ -279,7 +279,7 @@ fn log_last(text: &[u8], key: &[u8]) -> Option<(String, f64)> {
 /// and is not empty: the run that logged a line there, since a run with no stderr just before it
 /// shares its start.
 fn run_finished(sd: &Path, name: &str, start: f64) -> Option<f64> {
-    use crate::json::{self, Value};
+    use fleet_base::json::{self, Value};
     let ledger = std::fs::read_to_string(sd.join("runs.jsonl")).ok()?;
     json::stream(&ledger)
         .filter_map(|r| r.ok().map(|(v, _)| v))
@@ -372,7 +372,7 @@ pub fn red_rows(
         .map(|i| {
             let day = since
                 .get(i)
-                .map(|t| format!(" since {}", crate::clock::local_day(*t)))
+                .map(|t| format!(" since {}", fleet_base::clock::local_day(*t)))
                 .unwrap_or_default();
             format!("check(red): {i} is red\tcheck(red): {i} is red{day}\t#low\n")
         })
@@ -486,7 +486,7 @@ pub fn log_lines(sd: &Path, since: i64, err_re: &str, info_re: &str) -> Result<V
 /// ledger jq could not read gives none: a text that is no JSON, or a selected run that is no object
 /// or whose err is no array (`.err[0]` fails the whole read).
 fn log_runs(ledger: &str, since: i64) -> Vec<(String, String, String)> {
-    use crate::json::{self, Value};
+    use fleet_base::json::{self, Value};
     let Ok(runs) = json::stream(ledger)
         .map(|r| r.map(|(v, _)| v))
         .collect::<Result<Vec<Value>, _>>()
@@ -720,13 +720,13 @@ impl WatchReds {
     fn alert_rows(&self, alerts: &[Vec<String>], since: &str, pri: &str) -> String {
         let (w, day) = (
             &self.ctx.alert_watch,
-            crate::clock::local_day(since.parse().unwrap_or(0)),
+            fleet_base::clock::local_day(since.parse().unwrap_or(0)),
         );
         alerts
             .iter()
             .map(|f| {
                 let (name, id) = (&f[0], &f[1]);
-                let fired = f[2].parse().map_or(day.clone(), crate::clock::local_day);
+                let fired = f[2].parse().map_or(day.clone(), fleet_base::clock::local_day);
                 format!(
                     "check(alert): {name} {id} firing\tcheck(alert): {name} {id} firing since {fired}, {w} tripped since {day}, expected: no fleet=fix alert, evidence: watch-companion-loop list --long {w}\t{pri}\n"
                 )
@@ -830,7 +830,7 @@ fn what(manifest: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     #[test]
     fn log_sig_is_the_head_of_sha1sum_of_runner_tab_line() {
@@ -1009,7 +1009,7 @@ mod tests {
         write(&confs.join("dream.conf"), "NAME=dream");
         let items = "watch voice_puck\nrunner dream\nwatch kitchen_puck\n\nlone\n";
         let since = BTreeMap::from([("lone".to_string(), 1_000_000)]);
-        let day = crate::clock::local_day(1_000_000);
+        let day = fleet_base::clock::local_day(1_000_000);
         assert_eq!(
             red_rows(items, &state, &confs, &since),
             format!(
@@ -1314,7 +1314,7 @@ mod tests {
         let title = |n: &str, t: i64| {
             format!(
                 "check(watch): {n} tripped since {}",
-                crate::clock::local_day(t)
+                fleet_base::clock::local_day(t)
             )
         };
         let (dt, bt) = (title("disk", now - 700), title("bare", now - 7200));
@@ -1370,7 +1370,7 @@ mod tests {
         write(&s.0.join("state/w.out"), "RED a down\nRED c 5 down\n");
         let t = format!(
             "check(watch): w tripped since {}",
-            crate::clock::local_day(now - 7200)
+            fleet_base::clock::local_day(now - 7200)
         );
         assert_eq!(
             r.rows(now),
@@ -1398,7 +1398,7 @@ mod tests {
             "DiskFull\thost-a\t{}\nNodeDown\thost-b\t\n",
             now - 3 * 86400
         );
-        let day = crate::clock::local_day(now - 7200);
+        let day = fleet_base::clock::local_day(now - 7200);
         let row = |a: &str, id: &str, fired: &str| {
             format!("check(alert): {a} {id} firing\tcheck(alert): {a} {id} firing since {fired}, alertmanager-fleet tripped since {day}, expected: no fleet=fix alert, evidence: watch-companion-loop list --long alertmanager-fleet\t#normal\n")
         };
@@ -1407,7 +1407,7 @@ mod tests {
             row(
                 "DiskFull",
                 "host-a",
-                &crate::clock::local_day(now - 3 * 86400)
+                &fleet_base::clock::local_day(now - 3 * 86400)
             ) + &row("NodeDown", "host-b", &day)
         );
         assert_eq!(r.keys("TRIP"), "", "its alerts are its rows");

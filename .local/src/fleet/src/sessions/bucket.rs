@@ -7,7 +7,7 @@
 //! function: `Facts` documents each. A position read as a
 //! number that is not one compares false both ways, as `[ x -gt 0 ]` does in bash.
 
-use crate::ere::Ere;
+use fleet_base::ere::Ere;
 use std::ops::ControlFlow::{self, Break, Continue};
 
 /// The settings the classifier reads (conf.rs): FLEET_IDLE_MIN, FLEET_SHELL_STALE_MIN,
@@ -705,7 +705,7 @@ pub fn settled_pr_blockers(pr: &str, state: &str, ci: &str, rule: &Rule) -> Stri
     let words = [
         "idle", "0", "0", "0", "30", "1", "0", "0", pr, state, ci, "1", "-", "1/1", "-",
     ];
-    work_blockers("", &Facts::new(&crate::call::strs(&words)), rule)
+    work_blockers("", &Facts::new(&fleet_base::call::strs(&words)), rule)
 }
 
 /// work_blockers' running answer: the reasons so far, whether the work counts as merged, whether

@@ -2,7 +2,7 @@
 //! the briefing prints of them.
 
 use super::sys::Env;
-use crate::clock;
+use fleet_base::clock;
 
 /// The id column of a batch row that is a plan, not an ask (an ask's id is six characters).
 pub const ID: &str = "plan";

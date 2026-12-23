@@ -6,9 +6,9 @@
 
 use super::op::Ops;
 use crate::ask::sys::{run, Opt};
-use crate::call::{need, Call};
 use crate::hosts;
-use crate::json::{self, Value};
+use fleet_base::call::{need, Call};
+use fleet_base::json::{self, Value};
 use std::io::Write;
 
 pub(crate) const OPS: &Ops = &[("probe-hosts", &["--kept", "--worker"], 0, probe_op)];

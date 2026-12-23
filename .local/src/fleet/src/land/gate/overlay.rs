@@ -120,7 +120,7 @@ fn sweep(root: &Path) {
             continue;
         };
         let pid = rest.strip_prefix('.').and_then(|p| p.parse().ok());
-        if !pid.is_some_and(crate::signals::running) {
+        if !pid.is_some_and(fleet_base::signals::running) {
             // What cannot be removed is tried again by the next gate.
             let _ = std::fs::remove_dir_all(e.path()).or_else(|_| std::fs::remove_file(e.path()));
         }
@@ -141,7 +141,7 @@ impl<'a> Trees<'a> {
     fn new(c: &'a Ctx, private: String, suites: BTreeSet<String>) -> Gate<Trees<'a>> {
         let root = PathBuf::from(crate::var_or(
             "XDG_CACHE_HOME",
-            &format!("{}/.cache", crate::var("HOME")),
+            &format!("{}/.cache", fleet_base::var("HOME")),
         ))
         .join("agent-land");
         let dir = root.join(format!("overlay.{}", std::process::id()));
@@ -187,7 +187,7 @@ impl<'a> Trees<'a> {
     // gate: none
     fn bats(&self) -> Gate<PathBuf> {
         let top = git(&["rev-parse", "--show-toplevel"]).unwrap_or_default();
-        let named = crate::var("AGENT_LAND_OVERLAY_VENDOR");
+        let named = fleet_base::var("AGENT_LAND_OVERLAY_VENDOR");
         let known = [
             named,
             format!("{top}/tests/vendor"),
@@ -360,7 +360,7 @@ impl<'a> Trees<'a> {
     fn build(&self, rev: &str, manifest: &str) -> Gate {
         let limit = crate::var_or("AGENT_LAND_OVERLAY_BUILD_TIMEOUT", BUILD_TIMEOUT);
         let mut cmd = Command::new(format!("{}/build-scope", self.c.land_bin));
-        let room = crate::var("AGENT_LAND_OVERLAY_ROOM_SECS"); // "" is build-scope's own wait
+        let room = fleet_base::var("AGENT_LAND_OVERLAY_ROOM_SECS"); // "" is build-scope's own wait
         cmd.args([
             &room,
             &limit,
@@ -379,14 +379,14 @@ impl<'a> Trees<'a> {
         cmd.env("CARGO_TARGET_DIR", self.dir.join("target"))
             .stdin(Stdio::null())
             .stderr(Stdio::inherit());
-        let (rc, out) = match crate::output(&mut cmd) {
+        let (rc, out) = match fleet_base::output(&mut cmd) {
             Ok(o) => (
                 crate::rc_of(o.status),
                 String::from_utf8_lossy(&o.stdout).into_owned(),
             ),
             Err(e) => (127, e.to_string()), // mechanism: the shell's exit for a command that did not start
         };
-        crate::signals::stop_if_caught();
+        fleet_base::signals::stop_if_caught();
         let why = match rc {
             0 => return Ok(()),
             // build-scope's two: the slot or the room never came, so cargo did not run.

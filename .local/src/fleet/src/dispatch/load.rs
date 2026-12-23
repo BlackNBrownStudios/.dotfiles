@@ -10,9 +10,9 @@
 use super::op::{text_out, Ops};
 use super::pace::{cpu_jiffies, num, over_pace, started_epochs};
 use crate::ask::sys::{run, Opt};
-use crate::call::{emit, need, say, Call};
-use crate::clock;
-use crate::json;
+use fleet_base::call::{emit, need, say, Call};
+use fleet_base::clock;
+use fleet_base::json;
 
 /// The CPU busy reads only samples this old, in seconds. Under the low end one frame swings (a 2 s
 /// top frame read 17-41% within one busy hour, ar-975); past the high end it is no longer now.

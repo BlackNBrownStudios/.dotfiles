@@ -6,7 +6,7 @@
 //! own, which runs the pass and so is never loaded as a role. A `#` line is a comment.
 
 use super::{ledger, Ctx};
-use crate::ere;
+use fleet_base::ere;
 use std::path::Path;
 
 struct Row {
@@ -160,7 +160,7 @@ mod tests {
     use super::*;
 
     fn table(text: &str) -> Table {
-        let s = crate::test_util::Scratch::new("shep-routes");
+        let s = fleet_base::test_util::Scratch::new("shep-routes");
         let p = s.0.join("functions.tsv");
         std::fs::write(&p, text).unwrap();
         Table::read(&p).unwrap()

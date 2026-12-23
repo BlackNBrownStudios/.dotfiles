@@ -6,10 +6,10 @@
 use super::due::Out;
 use super::sys::{run, utc_z, Env, Opt};
 use super::{session, EX_BAD_CALL, EX_MISSING};
-use crate::clock;
-use crate::json::{self, Value};
 use agent_core::asks::Ask;
 use agent_core::fmt;
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::io::IsTerminal;
 
 /// The card width when neither COLUMNS nor the terminal gives one.
@@ -685,7 +685,7 @@ mod tests {
     use super::*;
 
     fn fold(s: &str, w: usize) -> String {
-        crate::spawn(
+        fleet_base::spawn(
             std::process::Command::new("fold")
                 .args(["-s", "-w", &w.to_string()])
                 .stdin(std::process::Stdio::piped())

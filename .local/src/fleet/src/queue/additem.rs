@@ -343,7 +343,7 @@ pub fn write(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
     use std::cell::Cell;
 
     fn args(s: &str) -> Vec<String> {

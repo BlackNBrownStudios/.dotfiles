@@ -7,8 +7,8 @@
 //! swaps the whole process's stdout and environment.
 
 use super::items::LISTING;
-use crate::call::strs;
 use crate::{acct, ask, dispatch, queue};
+use fleet_base::call::strs;
 use std::process::{Command, Stdio};
 
 /// What a read came to: the verb's exit status and stdout.
@@ -82,7 +82,7 @@ fn dispatch_fill() -> Answer {
     let Ok(entry) = dispatch::verbs::bash_entry() else {
         return (127, String::new());
     };
-    crate::code_and_out(
+    fleet_base::code_and_out(
         Command::new(entry)
             .args(["fill", "--dry-run", "--json"])
             .stdin(Stdio::null())

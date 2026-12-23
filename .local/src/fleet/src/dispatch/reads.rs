@@ -10,10 +10,10 @@
 //! policy-sig --policy FILE --doc FILE    the 12-hex sig of the judge policy and the capabilities doc's acts (row-facts.sh policy_sig)
 
 use super::op::{item, Ops};
-use crate::call::{emit as emit_line, need};
-use crate::ere::collate;
-use crate::json::{self, Value};
 use crate::stopped_line::stopped;
+use fleet_base::call::{emit as emit_line, need};
+use fleet_base::ere::collate;
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 pub(super) const OPS: &Ops = &[
@@ -24,7 +24,7 @@ pub(super) const OPS: &Ops = &[
         let held = crate::proof::held(&crate::proof::Env::from_env(), "fleet-dispatch");
         let json = c.words.first().is_some_and(|w| w == "json");
         Ok(
-            match stopped(held.as_deref(), crate::clock::now(), min, json) {
+            match stopped(held.as_deref(), fleet_base::clock::now(), min, json) {
                 Some(line) => {
                     emit_line(line);
                     1

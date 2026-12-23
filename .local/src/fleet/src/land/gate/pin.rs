@@ -154,7 +154,7 @@ fn compare(c: &Ctx, top: &str, path: &str, head: &str, base: &str) -> Option<Pin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
     use std::os::unix::fs::PermissionsExt;
 
     #[test]

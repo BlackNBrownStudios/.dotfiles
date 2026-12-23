@@ -4,17 +4,18 @@
 
 use super::env::Env;
 use super::{index, join, warn};
-use crate::json;
 use crate::outcome_rows::NAME;
-use crate::{jsonl, outcomes};
+use crate::outcomes;
 use agent_core::files;
+use fleet_base::json;
+use fleet_base::jsonl;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 /// `backfill-harness YYYY-MM`. An unreadable queue changes nothing, as it would read a gateway session as
 /// claude.
 pub fn verb(args: &[String]) -> i32 {
-    let first = |m: &String| crate::clock::day_shape(&format!("{m}-01"));
+    let first = |m: &String| fleet_base::clock::day_shape(&format!("{m}-01"));
     let Some(month) = args.first().filter(|m| first(m)) else {
         eprintln!("usage: {NAME} backfill-harness YYYY-MM");
         return 2;

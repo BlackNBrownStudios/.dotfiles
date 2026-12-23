@@ -1,9 +1,9 @@
 //! Shared ownership and landed-epic rules for dispatch and bench.
 
-use crate::call::{emit, need, Call};
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use crate::queue::owners::Item;
+use fleet_base::call::{emit, need, Call};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::collections::BTreeMap;
 
 /// A row field as jq's `. // ""` reads it, joined by `sep` when it is an array.
@@ -342,14 +342,14 @@ mod tests {
 
     #[test]
     fn item_inputs_accept_arrays_or_lines_and_refuse_broken_json_or_missing_files() {
-        let s = crate::test_util::Scratch::new("links-inputs");
+        let s = fleet_base::test_util::Scratch::new("links-inputs");
         let file = s.0.join("items");
         let path = file.to_str().unwrap();
-        crate::test_util::write(&file, "{\"slug\":\"one\"}\n{\"slug\":\"two\"}\n");
+        fleet_base::test_util::write(&file, "{\"slug\":\"one\"}\n{\"slug\":\"two\"}\n");
         let lines = items(path).unwrap();
-        crate::test_util::write(&file, "[{\"slug\":\"one\"},{\"slug\":\"two\"}]");
+        fleet_base::test_util::write(&file, "[{\"slug\":\"one\"},{\"slug\":\"two\"}]");
         assert_eq!(items(path).unwrap(), lines);
-        crate::test_util::write(&file, "{\"slug\":\"one\"}\n{");
+        fleet_base::test_util::write(&file, "{\"slug\":\"one\"}\n{");
         assert!(items(path).is_err());
         assert!(items(s.0.join("absent").to_str().unwrap()).is_err());
     }

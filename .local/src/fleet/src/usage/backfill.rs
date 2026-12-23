@@ -13,7 +13,7 @@ use agent_core::files::{flock_within, replace_private, with_suffix, Mode};
 
 use super::registry;
 use super::session::Usage;
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 /// How far back a row's cost is still looked for: Prometheus's week and a day of slack.
 const REPAIRABLE_S: i64 = 8 * 86_400; // mechanism: the metric store's retention plus a day
@@ -148,9 +148,9 @@ pub fn run(argv: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
     use crate::usage::session::tests::{measured, read, usage};
     use crate::usage::transcript::Transcript;
+    use fleet_base::test_util::{write, Scratch};
 
     fn parse(s: &str) -> Value {
         json::parse(s).unwrap()

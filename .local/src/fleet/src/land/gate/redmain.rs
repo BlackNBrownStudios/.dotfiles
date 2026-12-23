@@ -78,7 +78,7 @@ fn red(c: &Ctx, again: bool, left: u64, poll: u64, tests: &str) -> Gate {
     if left == 0 {
         eprintln!("{tests}");
         eprintln!("agent-land: red-main: {base} is red on the test above and #{pr} changes neither its file nor its subject, and its own run has not passed that test since, so it is not enqueued (it would fail the same way and cancel the entries behind it). Nothing merged: re-run once a fix lands, or put the fix in this PR");
-        return Err(Stop::Exit(crate::EX_TEMPFAIL));
+        return Err(Stop::Exit(fleet_base::EX_TEMPFAIL));
     }
     if !again {
         println!("{tests}");

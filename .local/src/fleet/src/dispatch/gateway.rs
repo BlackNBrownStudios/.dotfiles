@@ -14,13 +14,13 @@ use super::routing::{is_canary, Router};
 use super::{key_text, ladder, launch, ready, sys};
 use crate::acct::park::text::account_env;
 use crate::ask::sys::{run, Opt};
-use crate::call::{need, Call};
-use crate::clock;
-use crate::json::Value;
 use crate::queue::planscan::{expand_home, realpath_m};
 use crate::sandbox;
 use agent_core::conf::shell_quote as q;
 use agent_core::forge::remote;
+use fleet_base::call::{need, Call};
+use fleet_base::clock;
+use fleet_base::json::Value;
 use std::path::Path;
 
 /// Whether the harness's runs go through the LiteLLM gateway; codex, claude-cloud and claude do not.
@@ -313,7 +313,7 @@ impl Start<'_> {
 
     fn lazer(&self) -> Result<Launch, i32> {
         let mode = claude_start::open_mode(&key_text(self.it, "mode"));
-        let home = crate::var("HOME");
+        let home = fleet_base::var("HOME");
         let key = launch::key_file(&self.router.sources.map, self.h, &home).unwrap_or_default();
         let sid = claude_start::new_sid(&self.slug)?;
         let cmd = format!(
@@ -614,7 +614,7 @@ pub(crate) const OPS: &Ops = &[("gateway-launch", LAUNCH_FLAGS, 0, gateway_launc
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     const MAP: &str = r#"{"harnesses":{
         "go":{"launcher":"opencode","sandbox":"lane","timeout_min":120,"models":{"glm":"go/glm-5"}},

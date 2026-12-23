@@ -19,9 +19,9 @@ fn state() -> Value {
 }
 
 /// `hub needs --json`'s document, as fleet reads it.
-fn needs_doc(h: &Home) -> fleet_tools::json::Value {
+fn needs_doc(h: &Home) -> fleet_base::json::Value {
     let doc = json!({"needs": h.needs, "errors": h.errors});
-    fleet_tools::json::parse(&doc.to_string()).unwrap()
+    fleet_base::json::parse(&doc.to_string()).unwrap()
 }
 
 #[test]

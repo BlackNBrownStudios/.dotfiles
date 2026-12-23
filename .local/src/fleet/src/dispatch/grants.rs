@@ -8,8 +8,8 @@
 use super::op::Ops;
 use super::sys;
 use crate::forge::client_for;
-use crate::json::{self, Value};
 use agent_core::forge::remote::{self, Hosts, NotForgejo};
+use fleet_base::json::{self, Value};
 use std::path::PathBuf;
 
 /// One checkout's read: `repo` with its permission (none, read, write, admin or owner), or neither
@@ -191,7 +191,7 @@ pub(crate) const OPS: &Ops = &[("bot-grants", &[], 0, |_| keep().map(|()| 0))];
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn dirs(n: &[&str]) -> Vec<String> {
         n.iter().map(|d| d.to_string()).collect()

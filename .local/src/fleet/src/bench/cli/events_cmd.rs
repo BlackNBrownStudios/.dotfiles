@@ -3,8 +3,8 @@
 
 use super::{flags_only, need, print, text_flag, whole, Fail};
 use crate::bench::{board, churn, events, inflow};
-use crate::call::Call;
-use crate::json;
+use fleet_base::call::Call;
+use fleet_base::json;
 use std::path::Path;
 
 /// The `<churn>` flags.
@@ -104,8 +104,8 @@ fn inflow_op(c: &Call) -> Result<(), Fail> {
 
 #[cfg(test)]
 mod tests {
-    use crate::call::EX_USAGE;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::call::EX_USAGE;
+    use fleet_base::test_util::{write, Scratch};
 
     fn run_args(a: &[&str]) -> i32 {
         super::super::run(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>())

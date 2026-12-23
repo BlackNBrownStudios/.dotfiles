@@ -1,7 +1,7 @@
 //! Join the four counted readers into the nightly token-usage record.
 
 use super::allocation::{self, rounded, usage};
-use crate::{clock, json::Value};
+use fleet_base::{clock, json::Value};
 use std::path::Path;
 
 const CUTS: [&str; 5] = [
@@ -431,7 +431,12 @@ pub(super) fn line_of(s: &Value) -> String {
         ),
         format!("start median {}", human(s.at("start_context_median"))),
         pr.map_or_else(
-            || format!("{} merged PRs", crate::json::num(s.at("merged_prs").f())),
+            || {
+                format!(
+                    "{} merged PRs",
+                    fleet_base::json::num(s.at("merged_prs").f())
+                )
+            },
             |n| {
                 format!(
                     "${}/merged PR ({})",
@@ -442,7 +447,7 @@ pub(super) fn line_of(s: &Value) -> String {
         ),
         format!(
             "{} long runs without compaction",
-            crate::json::num(s.at("long_runs").at("long").f())
+            fleet_base::json::num(s.at("long_runs").at("long").f())
         ),
     ];
     if !errors.is_empty() {
@@ -454,7 +459,7 @@ pub(super) fn line_of(s: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     #[test]
     fn missing_recall_never_turns_unknown_totals_into_zero() {

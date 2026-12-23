@@ -11,8 +11,8 @@
 
 use super::planfile::verdicts;
 use super::story::Notes;
-use crate::json::Value;
 use crate::plans;
+use fleet_base::json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -120,7 +120,7 @@ pub fn read(n: &dyn Notes, dirs: &str) -> Vec<Value> {
 mod tests {
     use super::super::storytest::Fake;
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn plan(s: &Scratch, rel: &str, body: &str) {
         write(&s.0.join(rel), body);

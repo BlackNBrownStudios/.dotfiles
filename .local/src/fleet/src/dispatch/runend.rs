@@ -10,10 +10,10 @@
 use super::ladder::{harness_launcher, harness_map, harness_run_dbs, item_rollout};
 use super::op::{item, text_out, Ops};
 use super::sys::{self, EndPaths, TOOL};
-use crate::call::{need, say, Call};
-use crate::json::{self, Value};
 use crate::runtypes::RunTypes;
 use agent_core::paths::readable;
+use fleet_base::call::{need, say, Call};
+use fleet_base::json::{self, Value};
 use std::path::{Path, PathBuf};
 
 /// item_end: why the item's run ended, None for a harness that names no classifier or a run whose
@@ -360,7 +360,7 @@ pub(crate) const OPS: &Ops = &[("item-end", ITEM_END_FLAGS, 0, item_end_op)];
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn a_star_matches_any_text_and_the_rest_is_literal() {

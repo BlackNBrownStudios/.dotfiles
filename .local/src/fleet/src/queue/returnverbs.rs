@@ -36,7 +36,7 @@ use super::setops::chain_of;
 use super::setverbs::{env, exclusive, find, synced, transition, who};
 use super::story::Real;
 use super::{owners, store, tags, takes, waitpath};
-use crate::call::emit;
+use fleet_base::call::emit;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 

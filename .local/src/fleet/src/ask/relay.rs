@@ -8,11 +8,11 @@ use super::due::SHEET_Q;
 use super::reply::quote_picks;
 use super::sys::{self, Env, Opt, EX_NO_RUN};
 use super::{floor, session, EX_BAD_CALL, EX_MISSING};
-use crate::json;
 use crate::store::caller::Caller;
 use crate::store::text::oneline;
 use agent_core::asks::named_options;
 use agent_core::lines::one_line;
+use fleet_base::json;
 use std::collections::HashSet;
 
 /// An entry of the human's own in the transcript: what they typed, and what they were shown.

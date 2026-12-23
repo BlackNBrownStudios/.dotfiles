@@ -4,10 +4,10 @@ use std::process::{Command, Stdio};
 
 use super::ctx::{cut, git, git_for, git_ok, piped, run, text, word, Ctx};
 use super::{fail, item, Gate};
-use crate::json::{self, Value};
 use crate::land::body;
 use crate::land::plumb::lastline;
 use agent_core::sheet_rows;
+use fleet_base::json::{self, Value};
 
 /// shape-grow (its header holds the rules: no function or file over its cap grows, no copy is added). A repo whose CI
 /// runs it (a GitHub or Forgejo workflow at HEAD names it; dotfiles: lint, under gate; home-config: copies) gets its

@@ -4,8 +4,8 @@
 //! ledger row (`schedules-sync runs`): `workflowPath`, `workflowName`, `createdAt`, `status`,
 //! `conclusion`, `setupOnly`, `headSha`, `event`, `headBranch`, `id`.
 
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::collections::HashSet;
 
 /// The runs of each workflow that ran in the `stale_hours` before the newest run: a workflow

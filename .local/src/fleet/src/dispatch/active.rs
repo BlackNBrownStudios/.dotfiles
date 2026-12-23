@@ -10,8 +10,8 @@
 //!                                        the other item past queued on that session (reconcile.sh reap_archive)
 
 use super::op::{lines, text_out, verdict, Ops};
-use crate::call::{need, Call};
-use crate::json::{self, Value};
+use fleet_base::call::{need, Call};
+use fleet_base::json::{self, Value};
 
 pub(crate) const OPS: &Ops = &[
     ("item-sessions", &["--me"], 0, item_sessions_op),
@@ -238,7 +238,7 @@ fn slot_holder_op(c: &Call) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     fn items(text: &str) -> Vec<Value> {
         json::values(text)

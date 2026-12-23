@@ -6,7 +6,7 @@ use super::driver::{self, Mode};
 use super::ledger::{Live, Refused};
 use super::views::{self, Shown};
 use super::{cli, close as chain, conf::Conf, held};
-use crate::clock::now;
+use fleet_base::clock::now;
 use std::process::Command;
 
 /// What `fleet-sessions --help` prints.
@@ -66,7 +66,7 @@ fn shown(s: &Shown) -> i32 {
         eprintln!("{l}");
     }
     if !s.out.is_empty() {
-        crate::call::emit(s.out.join("\n"));
+        fleet_base::call::emit(s.out.join("\n"));
     }
     s.code
 }
@@ -141,7 +141,7 @@ fn close(conf: &Conf, words: &[String]) -> i32 {
 fn judge(conf: &Conf, sid: &str) -> Result<i32, String> {
     let text = std::io::read_to_string(std::io::stdin()).map_err(|e| format!("stdin: {e}"))?;
     let (rows, failed) = chain::add_all(&text, &conf.verdict(sid)?);
-    rows.iter().for_each(crate::call::emit);
+    rows.iter().for_each(fleet_base::call::emit);
     Ok(failed.map_or(0, |why| {
         eprintln!("fleet-sessions: close --judge: {why}");
         1
@@ -157,7 +157,7 @@ fn stages(conf: &Conf, words: &[String]) -> i32 {
         .arg("--state")
         .arg(&conf.state)
         .args(words);
-    match crate::status(&mut cmd) {
+    match fleet_base::status(&mut cmd) {
         Ok(s) => s.code().unwrap_or(1),
         Err(e) => {
             eprintln!("fleet-sessions: stages: {e}");
@@ -176,7 +176,7 @@ fn mark(conf: &Conf, words: &[String]) -> i32 {
 
 /// A ledger write is the shepherd acting: only the pass holding its lease may (fleet-shepherd holds).
 fn as_holder(conf: &Conf, op: &str, words: &[String]) -> i32 {
-    match crate::status(Command::new(conf.local.join("bin/fleet-shepherd")).arg("holds")) {
+    match fleet_base::status(Command::new(conf.local.join("bin/fleet-shepherd")).arg("holds")) {
         Ok(s) if s.success() => ledger(conf, op, words),
         Ok(s) => s.code().unwrap_or(1),
         Err(e) => {
@@ -195,7 +195,7 @@ pub(super) fn ledger(conf: &Conf, op: &str, words: &[String]) -> i32 {
         let live = Live::read(&conf.panel);
         return match l.label(word(0), words.get(1..).unwrap_or(&[]), &live) {
             Ok(labels) => {
-                crate::call::emit(labels);
+                fleet_base::call::emit(labels);
                 0
             }
             Err(why) => refused(why),
@@ -238,7 +238,7 @@ mod tests {
 
     #[test]
     fn a_verbs_help_is_the_usage_and_an_unknown_verb_is_refused() {
-        let run = |a: &[&str]| main(&crate::call::strs(a));
+        let run = |a: &[&str]| main(&fleet_base::call::strs(a));
         for a in [
             &["--help"][..],
             &["-h"],

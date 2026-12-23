@@ -17,10 +17,10 @@
 //! `validate_slug` is the one name of a validate item, which a landing (`land::gate::review`) names it by too.
 
 use super::sys::{call_ran, last_line, logline, queue, show, split_ref, TOOL};
-use crate::call::say;
 use crate::dispatch::op::{item, text_out, Ops};
 use crate::dispatch::{key_text, shell_text};
-use crate::json::Value;
+use fleet_base::call::say;
+use fleet_base::json::Value;
 
 /// The bash verb's refusal of a call it cannot read: a shell's usage exit.
 const EX_ARGS: i32 = 2; // mechanism: cmd_validate's `return 2`, which agent-land's validate gate reads
@@ -162,7 +162,7 @@ pub fn validate_slug(item: &str, head: &str) -> String {
 
 /// The first 6 hex of `sha1sum <<<"$1"`: the text's SHA-1 with the newline a here-string adds.
 pub fn hash6(s: &str) -> String {
-    crate::sha1::hex(format!("{s}\n").as_bytes())[..6].to_string()
+    fleet_base::sha1::hex(format!("{s}\n").as_bytes())[..6].to_string()
 }
 
 /// ` --plan <file> --phase '<line>'` when the item holds one open phase of a plan, else nothing.
@@ -239,7 +239,7 @@ pub(crate) const OPS: &Ops = &[("plan-land-args", &[], 0, |c| {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     const HEAD: &str = "0123456789abcdef";
 
@@ -320,7 +320,7 @@ mod tests {
             "# P\n\n## Phases\n- [x] one done\n- [ ] it's two\n- [ ] three\n",
         );
         let it = |ph: &str| {
-            crate::json::parse(&format!(r#"{{"plan":"{}","phases":{ph}}}"#, plan.display()))
+            fleet_base::json::parse(&format!(r#"{{"plan":"{}","phases":{ph}}}"#, plan.display()))
                 .unwrap()
         };
         assert_eq!(

@@ -6,8 +6,8 @@
 use super::super::{conf, io};
 use super::{set, state};
 use crate::bench::{routes, triage, watch};
-use crate::ere::Ere;
-use crate::json;
+use fleet_base::ere::Ere;
+use fleet_base::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -244,7 +244,7 @@ pub fn scheduled_runner(c: &Path, text: &str) -> Option<String> {
 /// run here writes a fresh one (ar-4272: nightly-measure reopened from a 12-02 FAILED after the
 /// workstation took `fleet` back on 2026-12-05).
 pub fn runner_verdicts(sd: &Path) -> String {
-    let settings = crate::front::settings().ok();
+    let settings = fleet_base::checkout::settings().ok();
     let call = Ere::new(r#"^KIND=["']?call"#);
     let mut out = String::new();
     for c in confs() {
@@ -280,7 +280,7 @@ pub fn runner_verdicts(sd: &Path) -> String {
 /// `fleet-lease tenure` of the fleet lease, or with `--lane <lane>` of the lease that lane's conf names: its exit (127 with no fleet-lease) and the epoch this
 /// machine's tenure began, when it printed one.
 pub fn lease_tenure(of: &[&str]) -> (i32, Option<i64>) {
-    let ten = crate::output(
+    let ten = fleet_base::output(
         std::process::Command::new(crate::hosts::lease_tool())
             .arg("tenure")
             .args(of)

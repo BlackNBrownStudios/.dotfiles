@@ -193,14 +193,14 @@ impl Land {
     /// The PR on its item, and what the item line says beside it.
     // gate: none
     fn record_item(&mut self) -> Gate<String> {
-        let sid = crate::var("CLAUDE_CODE_SESSION_ID");
+        let sid = fleet_base::var("CLAUDE_CODE_SESSION_ID");
         let item = self.c.item.clone();
         match self.c.done_as.as_str() {
             "" => {
                 // The validate session that landed it, and any lander that is not the item's worker, are in landed_by,
                 // never in the item's sessions: a coordinator listed there would park the item on its own ask.
                 let validates =
-                    crate::var("AGENT_QUEUE_ITEM").starts_with(&validate_slug(&item, ""));
+                    fleet_base::var("AGENT_QUEUE_ITEM").starts_with(&validate_slug(&item, ""));
                 if !sid.is_empty()
                     && !validates
                     && !self.c.other_session()
@@ -280,7 +280,7 @@ impl Land {
         }
         if !self.c.partial {
             item::watch(&self.c)?;
-            self.set_item(&crate::call::strs(&[
+            self.set_item(&fleet_base::call::strs(&[
                 "move",
                 &self.c.item,
                 "done",

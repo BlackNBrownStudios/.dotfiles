@@ -1078,7 +1078,7 @@ mod tests {
     use super::super::hold::tests::{item as item_file, pr_glue, world as hold_world};
     use super::super::moveverbs::owned;
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     fn words(s: &str) -> Vec<String> {
         s.split_whitespace().map(String::from).collect()

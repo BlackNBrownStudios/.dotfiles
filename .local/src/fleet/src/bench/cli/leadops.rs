@@ -13,8 +13,8 @@
 
 use super::{flags_only, need, print, stdin_values, whole, Fail};
 use crate::bench::{board, lead, oldest_request};
-use crate::call::Call;
-use crate::json;
+use fleet_base::call::Call;
+use fleet_base::json;
 use std::path::Path;
 
 /// Runs a lead-time op or oldest-requested; false for an op that is neither.

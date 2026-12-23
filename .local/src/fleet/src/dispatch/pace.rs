@@ -12,10 +12,10 @@
 
 use super::key_text;
 use super::op::{item_is, verdict, Ops};
-use crate::call::{emit, need, Call};
-use crate::clock;
-use crate::ere::Ere;
-use crate::json::{self, Value};
+use fleet_base::call::{emit, need, Call};
+use fleet_base::clock;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::collections::HashSet;
 
 /// A number as awk's `-v` hands it to arithmetic: its value, 0 for a text that is none (`inf` and
@@ -318,7 +318,7 @@ fn acct_pick_op(c: &Call) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     fn v(s: &str) -> Value {
         parse(s).unwrap()

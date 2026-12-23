@@ -7,8 +7,8 @@
 //! them. Each prints what the jq it replaced printed, line for line.
 
 use super::{board, flow};
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 

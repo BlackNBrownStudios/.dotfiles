@@ -1,6 +1,6 @@
 use super::metrics::Reader;
 use super::*;
-use crate::test_util::{write, Scratch};
+use fleet_base::test_util::{write, Scratch};
 
 /// The shipped command classes.
 fn shipped() -> Commands {

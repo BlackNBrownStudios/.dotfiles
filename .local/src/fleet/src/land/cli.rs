@@ -19,7 +19,7 @@ use super::outage;
 use super::pr;
 use super::protected;
 use super::queue;
-use crate::call::{front, Call};
+use fleet_base::call::{front, Call};
 
 /// The op's answer is "no".
 pub(super) const NO_ANSWER: i32 = 1; // mechanism: the exit code a caller reads as "no"

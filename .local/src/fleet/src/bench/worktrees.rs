@@ -5,7 +5,7 @@
 //! (ar-10555). A row with no host, or a host off the roster, counts for none: the fleet is the
 //! roster. No roster at all reads `?` too.
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 /// The log's rows that parse as objects, one a line (jq's `try fromjson catch null | objects`);

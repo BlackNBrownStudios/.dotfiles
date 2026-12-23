@@ -48,14 +48,14 @@ use super::pass::Pass;
 use super::runs;
 use super::{collect, driver, git, gitfacts, handed, handoffs, health, items, own_prs, proof};
 use super::{probes, tasks, tick, verbs, waits, wakes};
-use crate::call::{emit, front, need, Call};
-use crate::clock::now;
 use crate::hosts;
-use crate::json;
+use fleet_base::call::{emit, front, need, Call};
+use fleet_base::clock::now;
+use fleet_base::json;
 use std::io::Write;
 use std::path::Path;
 
-pub use crate::call::EX_USAGE;
+pub use fleet_base::call::EX_USAGE;
 
 /// The op found nothing to say.
 const NO_ANSWER: i32 = 1; // mechanism: the exit code a caller's `if` reads as no
@@ -284,7 +284,7 @@ fn items_op(c: &Call) -> Result<i32, String> {
         }
         "plan-facts" => {
             only(c, &["--store", "--cache"])?;
-            let home = crate::var("HOME");
+            let home = fleet_base::var("HOME");
             let cache = Path::new(need(c, "--cache")?);
             emit(items::plan_facts(
                 words(c)?,
@@ -439,7 +439,7 @@ fn prs_op(c: &Call, conf: &Conf) -> Result<i32, String> {
             let Some(states) = own_prs::pr_states(&p, repo) else {
                 return Ok(NO_ANSWER);
             };
-            emit(crate::json::Value::Arr(states).to_json());
+            emit(fleet_base::json::Value::Arr(states).to_json());
         }
         "item-open-prs" => {
             let [own] = words(c)?;
@@ -506,7 +506,7 @@ mod tests {
     use super::*;
 
     fn run_args(a: &[&str]) -> i32 {
-        run(&crate::call::strs(a))
+        run(&fleet_base::call::strs(a))
     }
 
     #[test]

@@ -2,7 +2,7 @@
 //! trainee_gate.rs) and by fleet-bench's nearest-promotion line, so the scorecard never names
 //! a pair the floor cannot feed.
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 /// Whether kinds.json (`kinds`, its text; None when there is none to read) lets a trainee take a
 /// row of `kind`: its `trainee` flag, or with none, the kind is not `human_only`. No kind, a kind

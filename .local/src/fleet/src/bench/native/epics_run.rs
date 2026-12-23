@@ -17,10 +17,10 @@ use crate::bench::{
     board, epic_idle, epic_projects, epics, epics_view, flow, forecast, progress, sample,
     sources_read,
 };
-use crate::call::Call;
-use crate::json::Value;
 use crate::plans;
 use crate::queue::{epicplans, story::Real};
+use fleet_base::call::Call;
+use fleet_base::json::Value;
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
@@ -371,7 +371,7 @@ pub(super) fn op(c: &Call) -> Option<i32> {
     }
     let count = c.flag("--count").is_some();
     let run = || -> Result<i32, String> {
-        let t = crate::call::whole(c, "--now")?;
+        let t = fleet_base::call::whole(c, "--now")?;
         let cache = super::ops::cache(c)?;
         let r = Run { t, cache: &cache };
         if sample {
@@ -529,7 +529,7 @@ pub fn epics_verb(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
     use std::path::Path;
 
     fn num(n: i64) -> Value {

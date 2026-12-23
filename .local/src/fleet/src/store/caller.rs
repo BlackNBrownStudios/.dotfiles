@@ -1,6 +1,6 @@
 //! Caller identity shared by queue admission and ask authorization.
 
-use crate::json;
+use fleet_base::json;
 use std::process::{Command, Output, Stdio};
 
 /// The caller as `agent-panel caller --json` derives it (agent-core caller.rs): the process's
@@ -19,7 +19,7 @@ pub struct Caller {
 
 impl Caller {
     pub fn load() -> Caller {
-        let out = crate::output(
+        let out = fleet_base::output(
             Command::new("agent-panel")
                 .args(["caller", "--json"])
                 .stdin(Stdio::null())

@@ -11,10 +11,10 @@
 
 use super::op::{lines, Ops};
 use super::sys;
-use crate::call::{need, say, Call};
-use crate::clock;
-use crate::ere::word_char;
-use crate::json::{self, Value};
+use fleet_base::call::{need, say, Call};
+use fleet_base::clock;
+use fleet_base::ere::word_char;
+use fleet_base::json::{self, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -56,7 +56,7 @@ fn tagged(it: &Value, tag: &str) -> bool {
 /// The number that leads `s`, when a `-` ends it.
 fn lead_number(s: &str) -> Option<&str> {
     let (n, _) = s.split_once('-')?;
-    crate::ere::digits(n).then_some(n)
+    fleet_base::ere::digits(n).then_some(n)
 }
 
 /// The keys of an item one merge left (agent-land's `after-deploy-<N>-...` and
@@ -150,7 +150,7 @@ fn gate_form(p: &str) -> bool {
         return day.get(..10).is_some_and(clock::day_shape);
     }
     let parts: Vec<&str> = p.split('/').collect();
-    matches!(parts[..], ["pr", _, _, n] if crate::ere::digits(n))
+    matches!(parts[..], ["pr", _, _, n] if fleet_base::ere::digits(n))
 }
 
 /// The repo paths the item's task, title and plan phase name, sorted: all the files a queued item

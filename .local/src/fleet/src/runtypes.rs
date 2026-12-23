@@ -7,7 +7,7 @@
 //! refused here as it is there.
 
 use crate::ask::sys::{run, Opt};
-use crate::json::Value;
+use fleet_base::json::Value;
 
 pub struct RunTypes {
     file: String,
@@ -23,7 +23,7 @@ impl RunTypes {
     }
 
     pub(crate) fn parse(file: &str, text: &str) -> Option<RunTypes> {
-        let Value::Obj(types) = crate::json::parse(text)?.at("run_types").clone() else {
+        let Value::Obj(types) = fleet_base::json::parse(text)?.at("run_types").clone() else {
             return None;
         };
         types
@@ -158,7 +158,7 @@ impl RunTypes {
     /// Annotate the input stream without buffering the queue in memory.
     pub fn annotate(&self, mode: &str) -> Result<i32, String> {
         let filter = format!(". + {{canary: {}}}", self.mode_filter(mode));
-        crate::status(std::process::Command::new("jq").args(["-c", &filter]))
+        fleet_base::status(std::process::Command::new("jq").args(["-c", &filter]))
             .map(|s| s.code().unwrap_or(1))
             .map_err(|e| format!("run-types: jq: {e}"))
     }
@@ -183,7 +183,8 @@ impl RunTypes {
                 answer.code
             ));
         }
-        crate::json::parse(answer.out.trim()).ok_or_else(|| "run-types: jq returned no JSON".into())
+        fleet_base::json::parse(answer.out.trim())
+            .ok_or_else(|| "run-types: jq returned no JSON".into())
     }
 
     pub fn file(&self) -> &str {
@@ -245,7 +246,7 @@ mod tests {
     fn modes_use_profile_expressions_independently_of_file_order() {
         let rt = RunTypes::parse("rt", RT).unwrap();
         let items =
-            crate::json::parse(r#"[{"from":"canary","trainee":"yes"},{"trainee":"yes"},{}]"#)
+            fleet_base::json::parse(r#"[{"from":"canary","trainee":"yes"},{"trainee":"yes"},{}]"#)
                 .unwrap();
         assert_eq!(rt.mode_indices("canary", &items).unwrap().to_json(), "[0]");
         assert_eq!(

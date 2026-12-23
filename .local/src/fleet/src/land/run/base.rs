@@ -3,10 +3,10 @@
 use std::collections::BTreeSet;
 
 use super::{Gate, Land};
-use crate::json::Value;
 use crate::land::gate::ctx::{git, git_ok, run, word};
 use crate::land::gate::{fail, Stop};
 use crate::land::plumb::lastline;
+use fleet_base::json::Value;
 
 /// The commit message trailer of a merge-up pushed for a base that changed lines near the head's own: this head's
 /// landing is in flight, so another waits its turn (landing_blocker).
@@ -41,7 +41,7 @@ fn policy_of(lines: &str) -> Policy {
         let line = lines.lines().rfind(|l| l.split(' ').next() == Some(key));
         line.map(|l| l[key.len()..].trim())
     };
-    let names = of("required_names").and_then(crate::json::parse);
+    let names = of("required_names").and_then(fleet_base::json::parse);
     let names = names.as_ref().map_or(&[][..], Value::items);
     Policy {
         strict: of("strict").is_none_or(|v| v == "yes"),

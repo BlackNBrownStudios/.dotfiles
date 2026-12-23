@@ -52,7 +52,7 @@ fn purge(dir: &Path) {
 
 /// `gh api repos/<slug> --jq .full_name`: the name, or gh's output (stdout and stderr) when it fails.
 fn ask(slug: &str) -> Result<String, String> {
-    let out = crate::output(
+    let out = fleet_base::output(
         Command::new("gh")
             .args(["api", &format!("repos/{slug}"), "--jq", ".full_name"])
             .stdin(Stdio::null()),

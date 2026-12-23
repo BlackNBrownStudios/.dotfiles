@@ -7,7 +7,7 @@
 use super::hold;
 use super::planscan;
 use super::story::{self, Notes};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 /// The cap on a slug derived from a title, slugify's default.
 pub const SLUG_TEXT_MAX: usize = 40; // mechanism: the slug length every queue tool and test reads back
@@ -363,14 +363,14 @@ pub fn shape_sig(n: &dyn Notes, project: &str, key: &str) -> Option<String> {
     let feed = story::board_feed(n, key)?;
     let row = story::feed_row(&feed, project, key)?;
     let text = shape_text(&row)?;
-    Some(crate::sha1::hex(text.as_bytes())[..12].to_string())
+    Some(fleet_base::sha1::hex(text.as_bytes())[..12].to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::queue::storytest::Fake;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     const FEED: &str = r#"{"rows":[
         {"project":"ar","id":"ar-1","state":"open","owner":"agent"},
@@ -595,7 +595,7 @@ mod tests {
         let feed = r#"{"rows":[{"project":"ar","id":"ar-1","state":"open",
             "text":"Fix the hub #area/x #size/s","details":["why: it broke","item: q-1",""]}]}"#;
         let n = Fake::new(&[("board --json --id ar-1", 0, feed)]);
-        let want = crate::sha1::hex(b"Fix the hub #size/s\nwhy: it broke")[..12].to_string();
+        let want = fleet_base::sha1::hex(b"Fix the hub #size/s\nwhy: it broke")[..12].to_string();
         assert_eq!(shape_sig(&n, "ar", "ar-1"), Some(want));
         assert_eq!(shape_sig(&n, "lab", "ar-1"), None);
         let n = Fake::new(&[("board --json", 1, feed)]);

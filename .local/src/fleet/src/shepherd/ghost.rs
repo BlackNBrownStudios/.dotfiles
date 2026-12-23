@@ -3,9 +3,9 @@
 
 use super::rows::{s, tostring};
 use super::{ledger, sys, Ctx};
-use crate::clock::epoch_of;
-use crate::ere::Ere;
-use crate::json::{group_by, Value};
+use fleet_base::clock::epoch_of;
+use fleet_base::ere::Ere;
+use fleet_base::json::{group_by, Value};
 
 const RUN_URL: &str = r"github\.com/([^/]+/[^/]+)/actions/runs/([0-9]+)";
 
@@ -25,7 +25,7 @@ fn ghost_candidates(ctx: &Ctx) -> Result<Vec<(String, String)>, ()> {
     );
     let json = agent_core::prom::q(&q, None).map_err(|_| ())?;
     let re = Ere::new(RUN_URL);
-    let doc = crate::json::parse(&json).unwrap_or(Value::Null);
+    let doc = fleet_base::json::parse(&json).unwrap_or(Value::Null);
     let mut runs: Vec<(String, String)> = doc
         .at("data")
         .at("result")
@@ -299,7 +299,7 @@ fn sweep_holder(pool: &str) -> Result<Option<Holder>, ()> {
         "github_runner_state{{state=\"running\"}} and on (name) label_replace(ci_runner_job{{kind=\"{pool}\"}}, \"name\", \"$1\", \"runner\", \"(.+)\")"
     );
     let json = agent_core::prom::q(&q, None).map_err(|_| ())?;
-    let doc = crate::json::parse(&json).ok_or(())?;
+    let doc = fleet_base::json::parse(&json).ok_or(())?;
     let Value::Arr(result) = doc.at("data").at("result") else {
         return Err(());
     };

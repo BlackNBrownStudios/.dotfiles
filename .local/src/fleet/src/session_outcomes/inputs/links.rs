@@ -7,9 +7,9 @@ use super::{
     Inputs,
 };
 use crate::dispatch::sys::var;
-use crate::json::{self, tonumber, Value};
-use crate::jsonl;
 use crate::session_outcomes::{pr, reads};
+use fleet_base::json::{self, tonumber, Value};
+use fleet_base::jsonl;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 

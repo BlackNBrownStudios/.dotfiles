@@ -1,7 +1,7 @@
 //! An outcome row as Langfuse scores.
 
-use crate::json::Value;
 use crate::outcome_rows::friction;
+use fleet_base::json::Value;
 
 /// The PR counts, null on a session with no transcript that no other record names a PR of.
 const PRS: &[&str] = &["prs_merged", "prs_closed_unmerged", "reverted_7d"];

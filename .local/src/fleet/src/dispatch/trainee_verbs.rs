@@ -18,10 +18,10 @@ use super::key_text;
 use super::sys::{self, EndPaths, TOOL};
 use super::trainee_gate::{file_ok, manifests};
 use crate::ask::sys::{run, Opt};
-use crate::call::say;
-use crate::json::Value;
 use crate::queue::moveverbs::Ends;
 use crate::runtypes::RunTypes;
+use fleet_base::call::say;
+use fleet_base::json::Value;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -310,7 +310,7 @@ fn save_diff(base: &str, patch: &Path) -> bool {
     let mut cmd = Command::new("git");
     cmd.args(["diff", "--cached", "--binary", base])
         .stdout(Stdio::from(out));
-    crate::status(&mut cmd).is_ok_and(|s| s.success())
+    fleet_base::status(&mut cmd).is_ok_and(|s| s.success())
 }
 
 /// The first file the staged diff against `base` touches that the sandbox could not build. The
@@ -367,7 +367,7 @@ fn reject_empty(slug: &str, it: &Value, nodiff: &str) -> i32 {
 /// The lanes.yaml `trainee:` block's reviewer, empty with none or no answer.
 fn reviewer() -> String {
     let r = run(&["model-lane", "trainee"], &Opt::quiet());
-    crate::json::parse(r.out.trim())
+    fleet_base::json::parse(r.out.trim())
         .map(|v| key_text(&v, "reviewer_model"))
         .unwrap_or_default()
 }

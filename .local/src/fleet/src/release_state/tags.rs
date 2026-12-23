@@ -5,7 +5,7 @@
 //! and tests/unit/release_state*.bats the verbs', each against fixtures of the same shape.
 //! [`first_tags`] has no shell twin: `released` was its one caller.
 
-use crate::ere::{glob, Ere};
+use fleet_base::ere::{glob, Ere};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -24,7 +24,7 @@ pub fn has_git(repo: &str) -> bool {
 
 /// `git -C repo <args>`'s stdout and whether it succeeded; stderr dropped, stdin closed.
 pub fn git(repo: &str, args: &[&str]) -> (bool, String) {
-    match crate::output(
+    match fleet_base::output(
         Command::new("git")
             .arg("-C")
             .arg(repo)
@@ -83,7 +83,7 @@ pub fn fetch(repo: &str, args: &[&str]) -> bool {
     c.args(["-C", repo, "fetch", "-q"])
         .args(args)
         .stdout(Stdio::null());
-    crate::status(&mut c).is_ok_and(|s| s.success())
+    fleet_base::status(&mut c).is_ok_and(|s| s.success())
 }
 
 /// The non-empty lines of `text`.
@@ -113,7 +113,7 @@ pub fn tag_version(tag: &str) -> &str {
 pub fn version_ge(a: &str, b: &str) -> bool {
     let (a, b) = (tag_version(a), tag_version(b));
     filevercmp(a.as_bytes(), b.as_bytes())
-        .then_with(|| crate::ere::collate(a, b))
+        .then_with(|| fleet_base::ere::collate(a, b))
         .is_ge()
 }
 
@@ -501,7 +501,7 @@ pub fn first_tags(
 pub fn resolve(repo: &str, shas: &[&str]) -> Vec<Option<String>> {
     use std::io::Write;
     let input: String = shas.iter().map(|s| format!("{s}^{{commit}}\n")).collect();
-    let child = crate::spawn(
+    let child = fleet_base::spawn(
         Command::new("git")
             .env("GIT_NO_LAZY_FETCH", "1")
             .arg("-C")
@@ -601,7 +601,7 @@ mod tests {
         if let Some(t) = at {
             c.env("GIT_COMMITTER_DATE", format!("@{t} +0000"));
         }
-        let out = crate::output(&mut c).unwrap();
+        let out = fleet_base::output(&mut c).unwrap();
         assert!(out.status.success(), "git {args:?}");
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     }
@@ -638,7 +638,7 @@ mod tests {
 
     #[test]
     fn first_tags_is_each_commits_oldest_tag_of_the_line_by_creation() {
-        let s = crate::test_util::Scratch::new("first-tags");
+        let s = fleet_base::test_util::Scratch::new("first-tags");
         let r = s.0.as_path();
         let (base, sha, side, late) = tag_line(r);
         let repo = r.to_str().unwrap();
@@ -730,7 +730,7 @@ mod tests {
 
     #[test]
     fn latest_tag_is_the_highest_release_of_the_projects_own_line() {
-        let s = crate::test_util::Scratch::new("latest-tag");
+        let s = fleet_base::test_util::Scratch::new("latest-tag");
         let repo = s.0.to_str().unwrap();
         sh(&s.0, None, &["init", "-q"]);
         sh(&s.0, None, &["commit", "-q", "--allow-empty", "-m", "a"]);

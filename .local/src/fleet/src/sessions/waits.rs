@@ -7,10 +7,10 @@
 
 use super::facts::lines;
 use super::tasks::{bash_command, open_tasks};
-use crate::ere::re_quote;
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use agent_core::cmd::stdout_of;
+use fleet_base::ere::re_quote;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::process::Command;
@@ -397,7 +397,7 @@ fn tail_wait(up: &HashMap<String, String>, p: &str, a: &[String], root: &str) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     const GATES: &str = "gate-and-land.sh|ci-gate.sh|gate-line.py --recheck|agent-land";
 

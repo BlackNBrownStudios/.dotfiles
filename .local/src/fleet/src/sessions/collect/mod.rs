@@ -21,9 +21,9 @@ use super::ledger::Ledger;
 use super::pass::Pass;
 use super::row::AskPass;
 use super::{facts, fills, git, gitfacts, rows};
-use crate::clock;
-use crate::json::{self, Value};
 use crate::queue;
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use row::truthy_text;
 use std::collections::HashMap;
 use std::io::Write;
@@ -94,7 +94,7 @@ pub fn run(cfg: &Cfg, out: &mut dyn Write) -> Result<(), String> {
     let now = clock::now();
     let src = prof.step("sources", Cpu::Process, || sources(cfg, now))?;
     write(p, "heavy", &facts::heavy_panes(cfg.assess))?;
-    let home = crate::var("HOME");
+    let home = fleet_base::var("HOME");
     match facts::pending_asks(Path::new(cfg.asks), now as u64) {
         Some(text) => write(p, "pending", &text)?,
         None => {
@@ -219,7 +219,7 @@ fn queue_read(to: &Path, since: &str) -> bool {
 /// is a gap, `+`, like a worker's), so tick never logs a blink as a change; the rows it printed
 /// are kept.
 fn panel_read(p: &Pass, panel: &str) -> Result<String, String> {
-    let (rc, rows) = crate::code_and_out(
+    let (rc, rows) = fleet_base::code_and_out(
         Command::new(panel)
             .args(["list", "--json"])
             .stdin(Stdio::null())
@@ -722,7 +722,7 @@ mod tests {
 
     #[test]
     fn a_row_that_panics_costs_its_own_row_and_keeps_its_last_cells() {
-        let dir = crate::test_util::Scratch::new("collect-guarded");
+        let dir = fleet_base::test_util::Scratch::new("collect-guarded");
         let cache = dir.0.to_string_lossy().into_owned();
         let p = crate::sessions::fills::tests::pass(&cache, "");
         let blind = dir.0.join("blind");

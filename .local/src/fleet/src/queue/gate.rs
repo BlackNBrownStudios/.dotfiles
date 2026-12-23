@@ -8,7 +8,7 @@ use super::board::{self, Board, DUP_HOPS, NOTES};
 use super::hold::redgreen::Red;
 use super::hold::{self, Eval, World};
 use super::{asks, cli, store, tags};
-use crate::json::quote;
+use fleet_base::json::quote;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -240,7 +240,7 @@ fn after_id(t: &str) -> Option<&str> {
 fn granted(w: &World, res: &str, names: &[&str]) -> BTreeSet<String> {
     let mut args = vec!["check", res, "--no-caller", "--for"];
     args.extend(names);
-    let Ok(out) = crate::output(
+    let Ok(out) = fleet_base::output(
         Command::new(&w.hold_bin)
             .args(&args)
             .stdin(Stdio::null())
@@ -807,7 +807,7 @@ mod tests {
     #[test]
     fn an_after_row_reads_through_its_folds_and_names_what_it_found() {
         use crate::queue::writers::fixture::{item, world};
-        let s = crate::test_util::Scratch::new("gate-after");
+        let s = fleet_base::test_util::Scratch::new("gate-after");
         let w = world(&s);
         item(&w, "running", "z", "row: ar:ar-4\nopen_pr: o/r#1\n");
         let mut g = Engine::new(&w);
@@ -861,7 +861,7 @@ mod tests {
     #[test]
     fn an_open_row_whose_red_test_passes_on_main_again_is_clear_and_says_why() {
         use crate::queue::writers::fixture::{script, world};
-        let s = crate::test_util::Scratch::new("gate-red");
+        let s = fleet_base::test_util::Scratch::new("gate-red");
         let mut w = world(&s);
         w.cases = script(
             &s.0.join("bin/hub-cases"),
@@ -901,7 +901,7 @@ mod tests {
     #[test]
     fn a_taken_row_holds_its_item_on_each_gate_that_is_not_clear() {
         use crate::queue::writers::fixture::world;
-        let s = crate::test_util::Scratch::new("gate-taken");
+        let s = fleet_base::test_util::Scratch::new("gate-taken");
         let w = world(&s);
         let mut t = Taken::with_rows(
             &w,
@@ -951,7 +951,7 @@ mod tests {
     fn a_taken_rows_hold_gate_clears_when_the_hold_grants_it_to_the_row() {
         use crate::queue::writers::fixture::script;
         use crate::queue::writers::fixture::world;
-        let s = crate::test_util::Scratch::new("gate-taken-grant");
+        let s = fleet_base::test_util::Scratch::new("gate-taken-grant");
         let mut w = world(&s);
         // gpu is held by plan-x, which grants it to epic ar-9.
         w.hold_bin = script(
@@ -982,7 +982,7 @@ mod tests {
     #[test]
     fn a_grant_reads_every_name_agent_hold_answers_for() {
         use crate::queue::writers::fixture::{script, world};
-        let s = crate::test_util::Scratch::new("gate-granted");
+        let s = fleet_base::test_util::Scratch::new("gate-granted");
         let mut w = world(&s);
         w.hold_bin = script(
             &s.0.join("bin/agent-hold2"),

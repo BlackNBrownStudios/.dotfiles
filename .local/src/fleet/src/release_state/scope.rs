@@ -2,7 +2,7 @@
 //! field (`project_field`), its repo key and checkout (`project_repo_name`, `project_repo_path`),
 //! and the tags it owns (`project_tag_scope`); and the release-cut lane's registry.
 
-use crate::json::Value;
+use fleet_base::json::Value;
 use project_map::Registry;
 
 /// The registry at `project_map::map_path()` (`$PROJECT_MAP_FILE`), an empty one when it is
@@ -15,9 +15,12 @@ pub fn registry() -> Registry {
 
 /// The release-cut lane's registry: `$RELEASE_CUT_CONF`, else `~/.config/release-cut/projects.json`.
 pub fn cut_conf() -> String {
-    match crate::var("RELEASE_CUT_CONF") {
+    match fleet_base::var("RELEASE_CUT_CONF") {
         c if !c.is_empty() => c,
-        _ => format!("{}/.config/release-cut/projects.json", crate::var("HOME")),
+        _ => format!(
+            "{}/.config/release-cut/projects.json",
+            fleet_base::var("HOME")
+        ),
     }
 }
 
@@ -25,7 +28,7 @@ pub fn cut_conf() -> String {
 pub fn cut_rows() -> Value {
     std::fs::read_to_string(cut_conf())
         .ok()
-        .and_then(|t| crate::json::parse(&t))
+        .and_then(|t| fleet_base::json::parse(&t))
         .unwrap_or(Value::Null)
 }
 

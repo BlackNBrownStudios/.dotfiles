@@ -33,8 +33,8 @@
 use super::{flags_only, need, print, stdin_values, text_of, whole, Fail};
 use crate::bench::pipeline::holds;
 use crate::bench::{board, chain, notes, orphans, ready};
-use crate::call::Call;
-use crate::json;
+use fleet_base::call::Call;
+use fleet_base::json;
 use std::path::Path;
 
 /// The chain ops (orphans.rs, notes.rs, pipeline/holds.rs); false for an op that is none of them.

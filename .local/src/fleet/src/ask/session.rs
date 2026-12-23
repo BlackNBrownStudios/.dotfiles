@@ -5,7 +5,7 @@
 //! `live`); the workers' rows stay in fleet-hosts.sh, read by `fleet-host-panel --row`.
 
 use super::sys::{self, Opt};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
@@ -211,9 +211,9 @@ mod tests {
 
     #[test]
     fn the_cwd_is_the_first_and_the_branch_the_last_top_level_value() {
-        let s = crate::test_util::Scratch::new("transcript");
+        let s = fleet_base::test_util::Scratch::new("transcript");
         let t = s.0.join("sess-1.jsonl");
-        crate::test_util::write(
+        fleet_base::test_util::write(
             &t,
             "{\"type\":\"start\"}\n{\"cwd\":\"/r/one\",\"gitBranch\":\"main\"}\n{\"cwd\":\"/r/two\",\"gitBranch\":\"feat\"}\nnot json \"gitBranch\": \"torn\"\n{\"message\":{\"gitBranch\":\"quoted\"}}\n",
         );
@@ -230,8 +230,8 @@ mod tests {
 
     #[test]
     fn titles_keep_the_newest_titled_row_of_each_asked_id() {
-        let s = crate::test_util::Scratch::new("titles");
-        crate::test_util::write(
+        let s = fleet_base::test_util::Scratch::new("titles");
+        fleet_base::test_util::write(
             &s.0.join("sessions/a/sessions.jsonl"),
             concat!(
                 "{\"session_id\":\"s1\",\"title\":\"first\"}\n",
@@ -241,7 +241,7 @@ mod tests {
                 "not json \"session_id\":\"s1\"\n",
             ),
         );
-        crate::test_util::write(
+        fleet_base::test_util::write(
             &s.0.join("sessions/b/sessions.jsonl"),
             "{\"session_id\":\"s1\",\"title\":\"newer\"}\n",
         );

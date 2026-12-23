@@ -3,7 +3,7 @@
 //! them out. A source that could not be read is `None`; each says what it
 //! skips and what it prints in its place.
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 pub struct Notes<'a> {
     /// board_orphan_started's rows, one a line; None when the board or the queue cannot be read

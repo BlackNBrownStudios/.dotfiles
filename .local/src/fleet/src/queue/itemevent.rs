@@ -40,7 +40,7 @@ pub(crate) fn wake(lib: &str, verb: &str, why: &str) {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let _ = crate::output(&mut cmd);
+    let _ = fleet_base::output(&mut cmd);
 }
 
 /// chain_event: `notes ingest record --stage <stage> --action <action> --from <from> <flags> -- <text>`,
@@ -66,7 +66,7 @@ pub fn chain_event(stage: &str, action: &str, from: &str, text: &str, flags: &[(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
-    let err = match crate::output(&mut cmd) {
+    let err = match fleet_base::output(&mut cmd) {
         Ok(o) if o.status.success() => return,
         Ok(o) => String::from_utf8_lossy(&o.stderr)
             .trim_end_matches('\n')

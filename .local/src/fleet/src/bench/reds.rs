@@ -8,8 +8,8 @@ use super::kpi::put;
 use super::vals::{self, s};
 use super::R;
 use crate::board_keys::{key_watch, WATCH_KEY_ERE};
-use crate::ere::Ere;
-use crate::json::{self, head, Value};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, head, Value};
 use std::cmp::Ordering;
 
 /// What reds_json gathered beside the queue items, and its settings.
@@ -1307,7 +1307,7 @@ not json
 
     #[test]
     fn watch_trips_read_each_since_file_as_jq_tonumber_did() {
-        let d = crate::test_util::Scratch::new("reds-watch-trips");
+        let d = fleet_base::test_util::Scratch::new("reds-watch-trips");
         for (n, body) in [
             ("a.since", "1796741527\n"),
             ("b.since", "soon"),
@@ -1316,7 +1316,7 @@ not json
             ("d.state", "TRIP"),
             ("e.since", "12 "),
         ] {
-            crate::test_util::write(&d.0.join(n), body);
+            fleet_base::test_util::write(&d.0.join(n), body);
         }
         std::fs::create_dir(d.0.join("f.since")).unwrap();
         assert_eq!(

@@ -18,8 +18,8 @@
 
 use super::board::{values, values_with};
 use super::vals::{add, cnt};
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;

@@ -68,7 +68,7 @@ impl Ctx {
     /// The context, or the exit code once it has said why: 1 for a setting it cannot read (as
     /// `agent-core settings require`), 2 for a number that is not one.
     pub fn load() -> Result<Ctx, i32> {
-        let local = crate::front::local().map_err(|e| ledger::die(&e))?;
+        let local = fleet_base::checkout::local().map_err(|e| ledger::die(&e))?;
         let bin = local.join("bin");
         let (debounce, idle) = settings(&local)?;
         let idle_close_min = idle_min(&idle)?;

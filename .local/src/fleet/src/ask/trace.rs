@@ -5,8 +5,8 @@ use super::due::Out;
 use super::sys::Env;
 use super::view::{judge_line, wrap};
 use super::{err, Say, EX_BAD_CALL, EX_MISSING};
-use crate::json::{self, Value};
 use agent_core::asks::Ask;
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 const USAGE: &str = "usage: agent-ask trace <id> [--json]";
@@ -152,7 +152,7 @@ fn call_of(calls: &str, cid: &str) -> Option<Value> {
         .filter_map(json::parse)
         .find(|v| v.at("id").as_str() == Some(cid));
     if let (None, Some(why)) = (&call, unread) {
-        crate::call::say(
+        fleet_base::call::say(
             "agent-ask",
             &format!("call {cid} was not found, and the call log does not read whole: {why}"),
         );

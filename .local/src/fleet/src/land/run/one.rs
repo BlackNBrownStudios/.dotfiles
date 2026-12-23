@@ -3,9 +3,9 @@
 //! only when the landing says `"dry": false`.
 
 use super::{args, place, submodules, Knobs};
-use crate::call::Call;
-use crate::json::{self, Value};
 use crate::land::gate::{ctx::Ctx, ledger, overlay, pin, quarantine, tree, Gate};
+use fleet_base::call::Call;
+use fleet_base::json::{self, Value};
 
 /// The gates it runs, with the words each takes after its name.
 const GATES: &[(&str, usize)] = &[
@@ -123,7 +123,7 @@ mod tests {
             &["gate", "--", "ledger", "maybe", "k"],
             &["gate"],
         ] {
-            let call = Call::parse(&crate::call::strs(words), &[]).unwrap();
+            let call = Call::parse(&fleet_base::call::strs(words), &[]).unwrap();
             assert!(dispatch(&call).is_err(), "{words:?}");
         }
     }

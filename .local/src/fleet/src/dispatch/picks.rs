@@ -11,9 +11,9 @@ use super::candidates::{self, Input, Mode};
 use super::op::{int, lines, Ops};
 use super::rank::{rank_fields, Regs, Today};
 use super::suggest::{by_row, rank, row_id, word, Facts};
-use crate::call::{emit, Call};
-use crate::json::{self, Value};
-use crate::var;
+use fleet_base::call::{emit, Call};
+use fleet_base::json::{self, Value};
+use fleet_base::var;
 use std::cell::OnceCell;
 
 pub(super) const OPS: &Ops = &[

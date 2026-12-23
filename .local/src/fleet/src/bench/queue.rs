@@ -5,7 +5,7 @@
 //! read (a count that is no number, a table that is no object) fails with nothing printed.
 
 use super::vals::each;
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::cmp::Ordering;
 
 /// Whether the stats are the answer `agent-queue stats` gives: `.done and .by_project`.

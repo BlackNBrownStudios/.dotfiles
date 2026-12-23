@@ -5,9 +5,9 @@
 
 use super::facts::{lines, values};
 use super::{git, health};
-use crate::ere::digits;
-use crate::json::{self, Value};
 use crate::plans;
+use fleet_base::ere::digits;
+use fleet_base::json::{self, Value};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
@@ -428,7 +428,7 @@ pub fn plan_facts(w: [&str; 5], home: &str, store: &str, cache: &Path) -> String
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
     use std::time::{Duration, SystemTime};
 
     /// item_of over these qitems lines for session sid-9 started at 1000.
@@ -706,14 +706,17 @@ mod tests {
         let body = |a: char, b: char| {
             format!("# P\n\n## Phases\n- [x] P1 one\n- [{a}] P2 two (#5)\n- [{b}] P3 three\n")
         };
-        crate::test_util::write(&own, &body(' ', ' '));
-        crate::test_util::write(&named, &body('x', ' '));
+        fleet_base::test_util::write(&own, &body(' ', ' '));
+        fleet_base::test_util::write(&named, &body('x', ' '));
         let qall = |plans: &[&Path]| {
             let lines: String = plans
                 .iter()
                 .map(|p| format!("{{\"plan\":\"{}\"}}\n", p.display()))
                 .collect();
-            crate::test_util::write(&cache.join("qall"), &format!("{lines}{{\"plan\":null}}\n"));
+            fleet_base::test_util::write(
+                &cache.join("qall"),
+                &format!("{lines}{{\"plan\":null}}\n"),
+            );
             let _ = fs::remove_file(cache.join("plan_keys"));
         };
         // the one named plan with the same phase names lends its ticks and its file
@@ -731,7 +734,7 @@ mod tests {
         // an item that names this plan itself, or two named copies, leave it its own
         for plans in [vec![&named, &own], vec![&named, &s.0.join("x/named.md")]] {
             if let Some(dup) = plans.get(1).filter(|p| p.ends_with("x/named.md")) {
-                crate::test_util::write(dup, &body('x', 'x'));
+                fleet_base::test_util::write(dup, &body('x', 'x'));
             }
             qall(&plans.iter().map(|p| p.as_path()).collect::<Vec<_>>());
             let f = facts_of(&own, &cache);

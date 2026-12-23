@@ -4,7 +4,7 @@
 //! has sat still and what holds it.
 
 use super::flow::hm;
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 /// `s` cut to `n` codepoints, its last three `...` when it was longer.
 fn cut(s: &str, n: usize) -> String {

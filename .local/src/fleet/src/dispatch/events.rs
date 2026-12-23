@@ -10,8 +10,8 @@ use std::process::{Child, Command, Stdio};
 
 /// This tool started with `args`, its output this one's.
 fn own(args: &[&str]) -> std::io::Result<Child> {
-    let mut cmd = Command::new(crate::front::own_exe()?);
-    crate::spawn(cmd.args(args).stdin(Stdio::null()))
+    let mut cmd = Command::new(fleet_base::checkout::own_exe()?);
+    fleet_base::spawn(cmd.args(args).stdin(Stdio::null()))
 }
 
 /// What `ask` runs, and where a failure leaves it.
@@ -35,7 +35,7 @@ pub fn verb(_: &[String]) -> i32 {
     let asks = match taken() {
         Ok(asks) => asks,
         Err(rc) => {
-            crate::call::say(
+            fleet_base::call::say(
                 "fleet-dispatch",
                 "the queue's events could not be read, so a start or pull it asked for waits for a pass",
             );

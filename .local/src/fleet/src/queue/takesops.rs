@@ -13,7 +13,7 @@ use super::cli::EX_NO;
 use super::story::Notes;
 use super::storyops::{row_owner, Unread};
 use super::takes::{self, Refusal};
-use crate::call::Call;
+use fleet_base::call::Call;
 use std::path::Path;
 
 pub(crate) const OPS: [(&str, &[&str]); 3] = [

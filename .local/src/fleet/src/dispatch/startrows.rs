@@ -12,8 +12,8 @@
 use super::op::{text_out, Ops};
 use super::start::handoff_line;
 use super::{key_text, shell_text};
-use crate::call::{emit, need, Call};
-use crate::json::{self, Value};
+use fleet_base::call::{emit, need, Call};
+use fleet_base::json::{self, Value};
 
 /// The handoff line of a start on a parked PR, only when the handoff was agent-land's (`awaiting:`,
 /// agent-queue handoff --await): a fix or land brief reads it after the comments. A plain handoff's
@@ -373,7 +373,7 @@ pub(crate) const OPS: &Ops = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     fn v(s: &str) -> Value {
         parse(s).unwrap()

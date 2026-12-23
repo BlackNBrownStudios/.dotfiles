@@ -9,10 +9,10 @@
 
 use super::op::{lines, Ops};
 use super::sys;
-use crate::call::{need, Call};
 use crate::hosts;
-use crate::json::{self, Value};
 use crate::queue::add::queue_dir;
+use fleet_base::call::{need, Call};
+use fleet_base::json::{self, Value};
 use std::cell::OnceCell;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -237,7 +237,7 @@ pub(super) const OPS: &Ops = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
     use std::cell::Cell;
 
     #[test]

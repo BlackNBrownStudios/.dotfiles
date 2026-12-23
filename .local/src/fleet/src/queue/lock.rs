@@ -7,9 +7,9 @@
 //! flock belongs to the open file description, so the lock outlives this process exactly as it
 //! outlived util-linux `flock -w N 8` before it.
 
-use crate::clock;
-use crate::json::quote;
 use agent_core::files::{flock_within, Mode};
+use fleet_base::clock;
+use fleet_base::json::quote;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::MetadataExt;
@@ -185,8 +185,8 @@ pub fn append_miss(log: &Path, line: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json;
-    use crate::test_util::Scratch;
+    use fleet_base::json;
+    use fleet_base::test_util::Scratch;
 
     const TABLE: &str = "1: FLOCK  ADVISORY  WRITE 4242 00:24:77 0 EOF\n\
         1: -> FLOCK  ADVISORY  READ 4343 00:24:77 0 EOF\n\

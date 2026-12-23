@@ -9,9 +9,9 @@
 //! sync stopped 2026-12-02 11:08 to 16:54, and rows closed on cachyos tripped it twice). The probe
 //! runs only for a count of 1 or more, as it reaches every worker.
 
-use crate::clock::epoch;
-use crate::json::{self, Value};
 use agent_core::files::{flock_within, Mode};
+use fleet_base::clock::epoch;
+use fleet_base::json::{self, Value};
 use std::fs::{self, OpenOptions};
 use std::path::Path;
 
@@ -233,7 +233,7 @@ fn behind_of(probe: &str, rc: i32, out: &str) -> (String, Option<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{logging_stub, stub_last_call, write, Scratch};
+    use fleet_base::test_util::{logging_stub, stub_last_call, write, Scratch};
 
     #[test]
     fn behind_of_reads_a_sync_behind_only_from_exit_1_with_a_red_line() {

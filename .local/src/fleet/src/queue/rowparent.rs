@@ -11,7 +11,7 @@
 use super::admitops::v;
 use super::cli::EX_NO;
 use super::story::{self, Notes};
-use crate::call::{emit, Call};
+use fleet_base::call::{emit, Call};
 
 pub(crate) const OPS: [(&str, &[&str]); 1] =
     [("row-parent-unstart", &["--slug", "--key", "--error"])];

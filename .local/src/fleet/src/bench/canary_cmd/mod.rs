@@ -35,9 +35,9 @@ mod tree;
 
 use super::native::conf;
 use super::{canary as can, sample, sources_read};
-use crate::call::strs;
-use crate::json::{self, Value};
 use crate::queue;
+use fleet_base::call::strs;
+use fleet_base::json::{self, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -115,7 +115,7 @@ impl Env {
         Ok(Env {
             now: var("BENCH_NOW")
                 .parse()
-                .unwrap_or_else(|_| crate::clock::now_f64() as i64),
+                .unwrap_or_else(|_| fleet_base::clock::now_f64() as i64),
             canary: dir.join("canary.jsonl"),
             harvest_dir: PathBuf::from(or("BENCH_CANARY_HARVEST_DIR", || {
                 dir.join("canary-harvest").to_string_lossy().into_owned()
@@ -171,7 +171,7 @@ impl Env {
 
     /// The week a run is scored in, as `date +%Gw%V` prints it.
     pub fn week(&self) -> String {
-        crate::clock::local_iso_week(self.now)
+        fleet_base::clock::local_iso_week(self.now)
     }
 
     /// kpi_canary: the score rows, none when the file is empty or missing.
@@ -280,7 +280,7 @@ pub(crate) fn cmd(line: &[String], args: &[&str]) -> Option<Command> {
 /// A command's output with its stdin closed; none when it could not start.
 fn output(c: Option<Command>) -> Option<Output> {
     let mut c = c?;
-    crate::output(c.stdin(Stdio::null())).ok()
+    fleet_base::output(c.stdin(Stdio::null())).ok()
 }
 
 /// stdout of a command that exited 0, lossy.
@@ -605,7 +605,7 @@ pub(crate) fn retire(queue: &Queue, week: &str) -> bool {
         say("canary: the queue is unreadable, so no earlier week's run is retired");
         return false;
     };
-    let title = crate::ere::Ere::new("^check\\(canary\\): [^ ]+ ([0-9]{4}w[0-9]{2})( |$)");
+    let title = fleet_base::ere::Ere::new("^check\\(canary\\): [^ ]+ ([0-9]{4}w[0-9]{2})( |$)");
     let (mut ok, mut n) = (true, 0);
     let why = format!("canary: superseded by the {week} set");
     for v in json::values(&items) {
@@ -697,7 +697,7 @@ pub(crate) fn source_why(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     #[test]
     fn task_files_take_the_hand_made_set_first_and_name_a_missing_id() {

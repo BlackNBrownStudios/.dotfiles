@@ -25,7 +25,7 @@ pub(super) fn sweep(l: &Ledger, cur: &Path, blind: &Path, grace_h: i64) -> Resul
         return Ok(false);
     }
     let t = now();
-    let stamp = crate::clock::local_minute(t).replace('T', " ");
+    let stamp = fleet_base::clock::local_minute(t).replace('T', " ");
     section(l, cur, blind, &stamp, |cells| {
         l.prune_ledger(cells, grace_h, super::super::ledger::keep_d_or_say(), t);
     })
@@ -91,7 +91,7 @@ fn log(l: &Ledger, prev: &str, cur: &str, stamp: &str) {
 mod tests {
     use super::section;
     use crate::sessions::ledger::Ledger;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
     use std::cell::Cell;
     use std::path::Path;
 

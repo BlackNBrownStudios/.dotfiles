@@ -9,10 +9,10 @@
 use super::ladder::{harness_map, launcher_of};
 use super::ledgers::ledger_value;
 use super::op::{int, lines, Ops};
-use crate::call::{need, Call};
-use crate::json::Value;
 use crate::live_sessions::{counts, document, freed_items};
 use crate::runtypes::RunTypes;
+use fleet_base::call::{need, Call};
+use fleet_base::json::Value;
 use std::path::Path;
 
 /// What decides which of the queue's running items hold this runner's units or load.
@@ -163,7 +163,7 @@ mod tests {
             dispatch,
             parked: dir,
             types: RunTypes::parse("t", TYPES),
-            harnesses: crate::json::parse(r#"{"harnesses":{"lazer":{"launcher":"claude"}}}"#)
+            harnesses: fleet_base::json::parse(r#"{"harnesses":{"lazer":{"launcher":"claude"}}}"#)
                 .unwrap(),
             freed: vec!["freed".into()],
         }

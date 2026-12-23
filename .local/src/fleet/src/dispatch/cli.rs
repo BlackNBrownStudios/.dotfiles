@@ -8,7 +8,7 @@
 //! one `TABLES` line.
 
 use super::op::{route, Ops};
-use crate::call::{front, Call};
+use fleet_base::call::{front, Call};
 
 mod bash_fns;
 
@@ -16,7 +16,7 @@ mod bash_fns;
 use super::candidates::OPS as WALK_OPS;
 
 const CONSTANT_OPS: &Ops = &[("constants", &["--name"], 0, |c| {
-    crate::call::emit(crate::dispatch_constants::output(c.flag("--name"))?);
+    fleet_base::call::emit(crate::dispatch_constants::output(c.flag("--name"))?);
     Ok(0)
 })];
 
@@ -105,7 +105,7 @@ pub fn run(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn args(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
@@ -168,8 +168,8 @@ mod tests {
             &stamp,
             &format!(
                 "{} {}\n",
-                crate::clock::local_iso_week(crate::clock::now()),
-                crate::clock::now()
+                fleet_base::clock::local_iso_week(fleet_base::clock::now()),
+                fleet_base::clock::now()
             ),
         );
         let st = stamp.to_str().unwrap();

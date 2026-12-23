@@ -14,9 +14,9 @@ use super::op::{item, text_out, Ops};
 use super::routing::{agent, last_thread, tagged};
 use super::sys::{self, TOOL};
 use super::{key_text, ladder, locks, shell_text};
-use crate::call::{need, say, Call};
-use crate::json::{self, Value};
 use crate::runtypes::RunTypes;
+use fleet_base::call::{need, say, Call};
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 const BUSY: i32 = 3; // mechanism: the close waits, and no session starts on the merged PR
@@ -348,7 +348,7 @@ fn start_merged(slug: &str, it: &Value, line: Option<&str>, wait: &str) -> Merge
     if rc != 0 {
         let was = format!("merged={}", key_text(it, "merged"));
         sys::queue_quiet(sys::queue(&["set", slug, &was]));
-        if rc != crate::EX_TEMPFAIL {
+        if rc != fleet_base::EX_TEMPFAIL {
             return Merged::GoOn;
         }
         sys::logline(&format!("start: queue item {slug} not started: its PR {pr} merged, and its close found a lock busy (exit 75, waited {wait}s); it stays queued for the next pass"));
@@ -400,7 +400,7 @@ fn drop_try(slug: &str, it: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     fn v(s: &str) -> Value {
         parse(s).unwrap()
@@ -494,9 +494,9 @@ mod tests {
 
     #[test]
     fn a_resume_re_attaches_a_started_item_on_a_harness_that_resumes() {
-        let d = crate::test_util::Scratch::new("startload");
+        let d = fleet_base::test_util::Scratch::new("startload");
         let map = d.0.join("h.json");
-        crate::test_util::write(&map, r#"{"harnesses":{"codex":{"resume":true},"oc":{}}}"#);
+        fleet_base::test_util::write(&map, r#"{"harnesses":{"codex":{"resume":true},"oc":{}}}"#);
         let runs = Runs {
             harnesses: map.to_str().unwrap(),
             run_types: "",

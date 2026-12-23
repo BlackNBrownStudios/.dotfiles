@@ -11,8 +11,8 @@ use super::planhold::{base, word_in};
 use super::planrun::Run;
 use super::planscan::{self, realpath_m, PhaseRow};
 use super::{hold, planfile, setverbs, store, story};
-use crate::json::Value;
 use crate::plans::{self, Mark};
+use fleet_base::json::Value;
 use std::collections::BTreeSet;
 use std::io;
 use std::path::Path;
@@ -307,10 +307,10 @@ mod tests {
 
     #[test]
     fn an_item_of_a_same_named_plan_elsewhere_stamps_nothing() {
-        let s = crate::test_util::Scratch::new("planstamp-twin");
+        let s = fleet_base::test_util::Scratch::new("planstamp-twin");
         let [ours, theirs] = ["a", "b"].map(|d| {
             let f = s.0.join(d).join("next.md");
-            crate::test_util::write(&f, PLAN);
+            fleet_base::test_util::write(&f, PLAN);
             f.display().to_string()
         });
         let q = s.0.join("item.q");

@@ -9,8 +9,8 @@
 //! could not read (no slug, a time that is not one) fails the whole answer with nothing printed.
 
 use super::kpi::Obj;
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::cmp::Ordering;
 
 /// What kpi.sh gathers: every item (the live ones, then the done ones), the state document's

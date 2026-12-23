@@ -19,11 +19,12 @@ use super::env::Env;
 use super::inputs::{Asked, Inputs};
 use super::lessons::effect;
 use super::{all_flag, headless, index, join, push, warn};
-use crate::json::{self, Value};
 use crate::outcome_rows::NAME;
-use crate::{jsonl, outcomes, proof};
+use crate::{outcomes, proof};
 use agent_core::files;
 use credit::Credit;
+use fleet_base::json::{self, Value};
+use fleet_base::jsonl;
 use lines::Facts;
 
 /// `run [--all]`: `--all` observes every session again.

@@ -12,11 +12,11 @@
 //! shorts-mark --file F PROJECT SHORT     stamp a floor shortfall; exit 1 when it is stamped within the day (fill.sh)
 
 use super::Call;
-use crate::call::{need, whole};
-use crate::clock;
 use crate::dispatch::held::{self, Held};
 use crate::dispatch::op::Ops;
 use crate::dispatch::{ledgers, starve};
+use fleet_base::call::{need, whole};
+use fleet_base::clock;
 use std::io::Write;
 use std::path::Path;
 
@@ -146,7 +146,7 @@ fn shorts_mark(c: &Call) -> Result<i32, String> {
     }
     .and_then(|()| replace(path, &next));
     if let Err(e) = wrote {
-        crate::call::say("fleet-dispatch", &format!("{}: {path}: {e}", c.op));
+        fleet_base::call::say("fleet-dispatch", &format!("{}: {path}: {e}", c.op));
     }
     Ok(0)
 }

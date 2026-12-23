@@ -13,8 +13,8 @@
 //! Exit 2, printing nothing, when stdin is not that JSON: no verdict, never a red or a green.
 
 use super::usage;
-use crate::json;
 use crate::pr_ci::{list_with_ci, state_line, Checks, Settings};
+use fleet_base::json;
 
 const VERBS: [&str; 8] = [
     "ci", "red", "red-runs", "red-list", "live", "infra", "line", "list",

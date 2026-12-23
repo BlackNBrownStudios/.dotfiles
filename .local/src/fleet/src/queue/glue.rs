@@ -24,9 +24,9 @@
 use super::add::{self, env, Setting};
 use super::addops::die;
 use super::reads::own_session;
-use crate::front;
 use crate::hosts::{lease_holder, this_host};
-use crate::json::{self, Value};
+use fleet_base::checkout;
+use fleet_base::json::{self, Value};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -98,7 +98,7 @@ struct Ran {
 
 fn ran(cmd: &mut Command) -> Ran {
     use std::os::unix::process::ExitStatusExt;
-    match crate::output(cmd) {
+    match fleet_base::output(cmd) {
         Ok(o) => Ran {
             code: o
                 .status
@@ -231,7 +231,7 @@ fn refresh(repo: &str, list: &Path, keep: bool) -> bool {
     let Ok(out) = File::create(&tmp) else {
         return false;
     };
-    let read = crate::status(
+    let read = fleet_base::status(
         Command::new("gh")
             .args(["pr", "list", "-R", repo, "--state", "open", "--limit"])
             .args([PR_LIST_LIMIT, "--json", "number", "-q", ".[].number"])
@@ -267,7 +267,7 @@ fn refresh_once(repo: &str, list: &Path) {
 /// `refresh_once` in a detached child, its stdio closed, so a caller reading this one's stdout
 /// through a pipe never waits on gh.
 fn refresh_bg(s: &Setting, repo: &str, list: &Path) {
-    let child = crate::spawn(
+    let child = fleet_base::spawn(
         Command::new(s.entry())
             .args(["glue", "pr-list-refresh", repo])
             .arg(list)
@@ -420,7 +420,7 @@ pub(super) fn class_cfg(mix: bool) -> Option<Value> {
         PathBuf::from,
     );
     File::open(&file).ok()?;
-    let text = match front::settings().and_then(|st| st.json_overlay("classes", &file)) {
+    let text = match checkout::settings().and_then(|st| st.json_overlay("classes", &file)) {
         Ok(t) => t,
         Err(e) => {
             super::addops::note(e);

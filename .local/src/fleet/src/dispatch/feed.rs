@@ -8,8 +8,8 @@ use super::candidates::{keyed_rows, notes};
 use super::op::{text_out, Ops};
 use super::rowfacts::askers;
 use super::sys;
-use crate::ere::Ere;
-use crate::json::{self, Value};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -178,7 +178,7 @@ pub(super) fn started_id(out: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     #[test]
     fn a_row_is_read_from_tasks_or_waiting_by_project_and_id() {

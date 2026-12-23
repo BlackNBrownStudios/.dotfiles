@@ -92,6 +92,15 @@ lint_gates() {
   assert_success
   run lint lib.rs $'fn f() {}\n#[cfg(test)]\n#[allow(dead_code)]\nmod tests {\n    const NOW: i64 = 5;\n}'
   assert_success
+  # the form that lends a crate's fixtures to its dependents is test code too; another feature's mod is not
+  run lint lib.rs $'#[cfg(any(test, feature = "fixtures"))]\npub mod test_util {\n    const NOW: i64 = 5;\n}'
+  assert_success
+  run lint lib.rs $'#[cfg(feature = "extra")]\npub mod extra {\n    const NOW: i64 = 5;\n}'
+  assert_failure 1
+  # a test mod in its own file ends nothing here: the code below its declaration is still this file's
+  run lint lib.rs $'#[cfg(test)]\nmod tests;\nconst RETRY_MS: u64 = 500;'
+  assert_failure 1
+  assert_output --partial "lib.rs:3: RETRY_MS"
   mkdir -p "$D/tests"
   run lint tests/it.rs 'const NOW: i64 = 5;'
   assert_success
@@ -118,9 +127,10 @@ lint_gates() {
 # baserepo: a scratch repo with the lint and its registry where the tree has them, one uncovered default committed.
 baserepo() {
   R="$D/repo"
-  mkdir -p "$R/tests/fixtures/settings" "$R/.local/bin" "$R/.config/fleet-dispatch"
+  mkdir -p "$R/tests/fixtures/settings" "$R/.local/bin" "$R/.local/lib" "$R/.config/fleet-dispatch"
   cp "$GATES" "$R/.config/fleet-dispatch/"
   cp "$LINT" "$R/tests/"
+  cp "$BATS_TEST_DIRNAME/../../.local/lib/rust_tests.py" "$R/.local/lib/"
   cp "$REG" "$R/tests/fixtures/settings/settings.json"
   echo 'a="${OLD_TRIES:-1}"' >"$R/.local/bin/f1"
   # a file with no default, so deleting f1 leaves a listing (an empty one is a broken gate, exit 2)

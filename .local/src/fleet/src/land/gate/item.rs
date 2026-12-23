@@ -126,7 +126,7 @@ mod tests {
     fn a_landing_closes_its_own_row_and_the_ones_it_takes() {
         let it = r#"{"row":"b:ar-9","takes":"b:ar-2 loose b:ar-9 b:ar-1"}"#;
         let c = Ctx {
-            it: crate::json::parse(it).unwrap(),
+            it: fleet_base::json::parse(it).unwrap(),
             ..Ctx::default()
         };
         assert_eq!(rows(&c), ["b:ar-1", "b:ar-2", "b:ar-9"]);
@@ -135,7 +135,7 @@ mod tests {
 
     #[test]
     fn a_plan_s_rows_close_with_its_last_phase_only() {
-        let s = crate::test_util::Scratch::new("land-last-phase");
+        let s = fleet_base::test_util::Scratch::new("land-last-phase");
         let at = |name: &str, phases: &str| {
             let plan = s.0.join(name).display().to_string();
             let text = format!("# T\nrows: AR-7 ar-8\n## Phases\n{phases}");

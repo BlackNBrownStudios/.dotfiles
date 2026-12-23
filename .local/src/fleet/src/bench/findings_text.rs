@@ -4,7 +4,7 @@
 
 use super::kpi::median;
 use super::reds::key;
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::collections::HashMap;
 
 type R<T> = Result<T, String>;

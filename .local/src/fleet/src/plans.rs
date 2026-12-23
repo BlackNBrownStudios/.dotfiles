@@ -5,8 +5,8 @@
 //! the board row that stands for it, `<!-- row:<code>-<N> -->`, which `add --plan` writes
 //! (queue/planstamp.rs); it is no part of the phase's name.
 
-use crate::ere::{self, Ere};
-use crate::json::{self, Value};
+use fleet_base::ere::{self, Ere};
+use fleet_base::json::{self, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
@@ -848,7 +848,7 @@ pub fn open(file: &str, home: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn plan(s: &Scratch, name: &str, body: &str) -> String {
         let p = s.0.join(name);

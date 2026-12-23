@@ -7,11 +7,11 @@
 pub mod cli;
 mod prompts;
 
-use crate::ere::Ere;
 use crate::hosts::lease_holder;
-use crate::json::Value;
 use crate::text::find;
 use agent_core::conf::{Assigned, Conf};
+use fleet_base::ere::Ere;
+use fleet_base::json::Value;
 use std::path::{Path, PathBuf};
 
 pub const TOOL: &str = "judge-eval";
@@ -30,7 +30,7 @@ pub(crate) struct Confs {
 impl Confs {
     pub fn from_env() -> Confs {
         let home = agent_core::session::home();
-        let set = crate::var("AGENTCTL_CONF_DIR");
+        let set = fleet_base::var("AGENTCTL_CONF_DIR");
         let dir = if set.is_empty() {
             home.join(".config/agentctl/agents")
         } else {
@@ -130,7 +130,7 @@ impl Confs {
                     .collect()
             })
             .unwrap_or_default();
-        out.sort_by(|a, b| crate::ere::collate(&format!("{a}.conf"), &format!("{b}.conf")));
+        out.sort_by(|a, b| fleet_base::ere::collate(&format!("{a}.conf"), &format!("{b}.conf")));
         out
     }
 
@@ -214,7 +214,7 @@ pub(crate) fn calls_where(
 /// `calls_where` against the lease record this machine holds.
 pub(crate) fn calls_where_here(confs: &Confs, lanes: &[String]) -> Result<Vec<Held>, String> {
     calls_where(confs, lanes, lease_holder, &mut |m| {
-        crate::call::say(TOOL, &m)
+        fleet_base::call::say(TOOL, &m)
     })
 }
 
@@ -236,7 +236,7 @@ pub(crate) fn calls_of(text: &str, lanes: &[String]) -> (Value, usize) {
     let mut bad = 0;
     let mut out = Vec::new();
     for l in text.lines().filter(|l| !l.trim().is_empty()) {
-        let Some(v @ Value::Obj(_)) = crate::json::parse(l) else {
+        let Some(v @ Value::Obj(_)) = fleet_base::json::parse(l) else {
             bad += 1;
             continue;
         };
@@ -275,7 +275,7 @@ pub(crate) fn calls_json(lanes: &[String]) -> Result<String, String> {
     }
     let (v, bad) = calls_of(&text, lanes);
     if bad > 0 {
-        crate::call::say(
+        fleet_base::call::say(
             TOOL,
             &format!(
                 "{bad} lines of {}* are not JSON objects, so they were skipped",
@@ -334,7 +334,7 @@ pub(crate) fn expand(file: &Path, depth: usize) -> Result<Vec<u8>, String> {
 pub(crate) fn blob_sha(bytes: &[u8]) -> String {
     let mut b = format!("blob {}\0", bytes.len()).into_bytes();
     b.extend_from_slice(bytes);
-    crate::sha1::hex(&b)
+    fleet_base::sha1::hex(&b)
 }
 
 /// `{lane: [the sha of each file its PROMPT names now]}`, one key per lane in `lanes`: what
@@ -357,7 +357,7 @@ pub(crate) fn lane_shas(confs: &Confs, lanes: &[String]) -> Result<Value, String
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn confs(dir: &Path) -> Confs {
         Confs {

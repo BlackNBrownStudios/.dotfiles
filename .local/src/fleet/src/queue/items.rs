@@ -53,6 +53,7 @@
 //!
 //! Exit: 0 done; 1 the op's own no (item-one: no item); 64 a call.
 
+use super::cli::QueueCall;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read};
@@ -65,10 +66,10 @@ use super::cli::{hold_world, EX_NO};
 use super::hold::{self, Eval};
 use super::owners::skip_unslugged;
 use super::store::{self, ACTIVE};
-use crate::call::Call;
-use crate::clock;
-use crate::ere::word_char;
-use crate::json::Value;
+use fleet_base::call::Call;
+use fleet_base::clock;
+use fleet_base::ere::word_char;
+use fleet_base::json::Value;
 use project_map::Registry;
 
 /// The ops, each with whether it reads the hold world, and its own flags.
@@ -569,7 +570,7 @@ fn strip_stamp(b: &str) -> &str {
 /// A done name's slug without its trailing `-<digits>`.
 fn strip_count(b: &str) -> &str {
     match b.rfind('-') {
-        Some(i) if crate::ere::digits(&b[i + 1..]) => &b[..i],
+        Some(i) if fleet_base::ere::digits(&b[i + 1..]) => &b[..i],
         _ => b,
     }
 }

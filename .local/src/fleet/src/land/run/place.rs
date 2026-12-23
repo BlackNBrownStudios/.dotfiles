@@ -9,10 +9,10 @@ use std::time::{Duration, SystemTime};
 use agent_core::forge::remote::{url_repo, Hosts};
 
 use super::{Gate, Land};
-use crate::json::{self, Value};
 use crate::land::gate::ctx::{git, git_ok, run, Ctx};
 use crate::land::gate::{die, fail};
 use crate::land::plumb::{head_worktree, lastline};
+use fleet_base::json::{self, Value};
 
 const CLONE_KEEP: Duration = Duration::from_secs(8 * 86400); // mechanism: `find -mtime +7`, a cache's sweep
 /// What the gates read of a repo: tests/pick.sh, the workflows, its CI docs.
@@ -87,11 +87,11 @@ pub(super) fn code_sum() -> String {
             }
         }
     }
-    let Ok(local) = crate::front::local() else {
+    let Ok(local) = fleet_base::checkout::local() else {
         return String::new();
     };
     let mut files = Vec::new();
-    for krate in ["fleet", "agent-core", "project-map"] {
+    for krate in ["fleet", "fleet-base", "agent-core", "project-map"] {
         walk(local.join("src").join(krate).join("src"), "rs", &mut files);
     }
     walk(local.join("lib"), "sh", &mut files);
@@ -100,7 +100,7 @@ pub(super) fn code_sum() -> String {
     for f in files {
         all.extend(std::fs::read(f).unwrap_or_default());
     }
-    crate::sha1::hex(&all)
+    fleet_base::sha1::hex(&all)
 }
 
 /// This process's scratch directory, and the ones a SIGKILL left swept: those whose pid file names a process that is
@@ -110,10 +110,10 @@ pub(super) fn scratch() -> Option<String> {
     let tmp = crate::var_or("TMPDIR", "/tmp");
     let me = std::process::id();
     let made = (0..100u32).find_map(|n| {
-        let seed = format!("{me} {n} {}", crate::clock::now_f64());
+        let seed = format!("{me} {n} {}", fleet_base::clock::now_f64());
         let dir = format!(
             "{tmp}/agent-land.{}",
-            &crate::sha1::hex(seed.as_bytes())[..6]
+            &fleet_base::sha1::hex(seed.as_bytes())[..6]
         );
         std::fs::DirBuilder::new()
             .mode(0o700)
@@ -136,7 +136,7 @@ pub(super) fn scratch() -> Option<String> {
             && pid
                 .trim()
                 .parse()
-                .is_ok_and(|p| !crate::signals::running(p))
+                .is_ok_and(|p| !fleet_base::signals::running(p))
         {
             let _ = std::fs::remove_dir_all(e.path());
         }
@@ -250,7 +250,10 @@ impl Land {
     /// branch: its merge proof needs no head.
     pub(super) fn clone(&mut self, why: &str) -> Gate {
         let (repo, pr) = (self.c.repo.clone(), self.c.pr.clone());
-        let cache = crate::var_or("XDG_CACHE_HOME", &format!("{}/.cache", crate::var("HOME")));
+        let cache = crate::var_or(
+            "XDG_CACHE_HOME",
+            &format!("{}/.cache", fleet_base::var("HOME")),
+        );
         let root = crate::var_or("AGENT_LAND_CLONES", &format!("{cache}/agent-land/clones"));
         let dir = format!("{root}/{}-{pr}", repo.replace('/', "--"));
         self.clone_dir = dir.clone();
@@ -328,7 +331,10 @@ impl Land {
         }
         let name = self.c.repo.rsplit('/').next().unwrap_or("");
         let name = name.strip_prefix('.').unwrap_or(name).replace('.', "_");
-        let root = crate::var_or("WT_ROOT", &format!("{}/.worktrees", crate::var("HOME")));
+        let root = crate::var_or(
+            "WT_ROOT",
+            &format!("{}/.worktrees", fleet_base::var("HOME")),
+        );
         let tree = format!("{root}/{name}-land-{}-{}", self.c.pr, std::process::id());
         let remote = self.c.remote.clone();
         if let Err(e) = self.c.fetch(
@@ -370,7 +376,7 @@ impl Land {
 
     /// Remove the clone `clone` made, once the PR is landed and recorded.
     pub(super) fn clone_reap(&self) {
-        if !self.clone_dir.is_empty() && enter(&crate::var("HOME")).is_ok() {
+        if !self.clone_dir.is_empty() && enter(&fleet_base::var("HOME")).is_ok() {
             let _ = std::fs::remove_dir_all(&self.clone_dir);
         }
     }
@@ -396,12 +402,12 @@ impl Land {
     /// autopull moves the checkout and rebuilds the tools beside it while a landing waits: #6158 renamed a notes flag
     /// while #6163 was queued, and its record steps failed on clap's usage error (ar-10322). Once per landing.
     pub(super) fn rerun_if_moved(&self) -> Gate {
-        if !crate::var("AGENT_LAND_RERUN").is_empty() || code_sum() == self.code {
+        if !fleet_base::var("AGENT_LAND_RERUN").is_empty() || code_sum() == self.code {
             return Ok(());
         }
         let pr = &self.c.pr;
         println!("merge: agent-land's code changed on disk during this run, so a fresh run records #{pr}");
-        let bin = crate::front::local()
+        let bin = fleet_base::checkout::local()
             .map(|l| l.join("bin/agent-land"))
             .unwrap_or_else(|_| "agent-land".into());
         let mut cmd = Command::new(bin);
@@ -412,8 +418,8 @@ impl Land {
         if !self.cut_from.is_empty() {
             cmd.current_dir(&self.cut_from).env("PWD", &self.cut_from);
         }
-        let rc = crate::status(&mut cmd).map_or(2, crate::rc_of);
-        crate::signals::stop_if_caught();
+        let rc = fleet_base::status(&mut cmd).map_or(2, crate::rc_of);
+        fleet_base::signals::stop_if_caught();
         if rc == 0 {
             self.clone_reap(); // the fresh run began inside it, so it is not that run's own
         }
@@ -448,7 +454,7 @@ impl Land {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     /// A repo and a worktree of it, as `wt` cuts one.
     fn trees(s: &Scratch) -> (String, String) {

@@ -14,15 +14,15 @@ use super::rowfacts::{cleanup_of, sprint_rows, Holds};
 use super::walkload::{self, row_kinds, Kinds};
 use super::{adopt, feed, key_text, startrows, stranded, sys, take_epic, verbs, walk};
 use crate::ask::sys::{run, Opt};
-use crate::call::{emit, say, Call};
-use crate::clock;
 use crate::dispatch_conf::Conf;
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use crate::planlinks::BOARD_GATED_RE;
 use crate::queue::{addcheck, addrun, itemevent::chain_event};
 use crate::store::caller::Caller;
 use agent_core::caller::base;
+use fleet_base::call::{emit, say, Call};
+use fleet_base::clock;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::io::Write;
 use std::path::Path;
 
@@ -316,7 +316,7 @@ fn read_gates(tags: &[String], pass: &str) -> Result<Gates, String> {
         }
     }
     let hold = sys::var("DISPATCH_AGENT_HOLD").or_else(|| {
-        let bin = crate::front::local().ok()?.join("bin/agent-hold");
+        let bin = fleet_base::checkout::local().ok()?.join("bin/agent-hold");
         Some(bin.to_string_lossy().into_owned())
     });
     let g = walkload::gates(&hold.ok_or("agent-hold is not found")?)?;

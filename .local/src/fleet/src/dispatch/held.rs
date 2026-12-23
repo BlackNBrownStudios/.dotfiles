@@ -12,9 +12,9 @@
 //! could-start --slots N --runnable N     pass-held's answer -> the count pick_item would start (headroom.sh)
 
 use super::op::{int, line, lines, Ops};
-use crate::call::{emit, need, Call};
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::call::{emit, need, Call};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 
 /// `pass-held`: the last record of each runnable item in PASS_HELD (`<slug>\t<gate id>[\t<cause>]`
 /// lines, `rec`), counted by gate id and cause as `[{kind, cause, n}]` in jq's order of
@@ -72,13 +72,13 @@ fn lane_cached(cache: &str, slug: &str, (day, now, ttl): (&str, f64, f64)) -> Va
 
 /// lane_cached over this machine's LANE_CACHE, for today.
 pub(crate) fn lanes() -> impl Fn(&str) -> Value {
-    let cache = std::fs::read(crate::var("LANE_CACHE")).unwrap_or_default();
+    let cache = std::fs::read(fleet_base::var("LANE_CACHE")).unwrap_or_default();
     let cache = String::from_utf8_lossy(&cache).into_owned();
     let (now, ttl) = (
-        crate::clock::now(),
-        super::pace::num(&crate::var("LANE_FALLBACK_TTL")),
+        fleet_base::clock::now(),
+        super::pace::num(&fleet_base::var("LANE_FALLBACK_TTL")),
     );
-    let day = crate::clock::local_day(now);
+    let day = fleet_base::clock::local_day(now);
     move |slug| lane_cached(&cache, slug, (&day, now as f64, ttl))
 }
 

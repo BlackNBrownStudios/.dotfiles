@@ -35,9 +35,9 @@ use super::lists::{self, How, Sel};
 use super::order::{self, Counts};
 use super::reads::{locked, print, setting};
 use super::{admit, items, owners};
-use crate::clock;
-use crate::json::Value;
 use agent_core::admission::Table;
+use fleet_base::clock;
+use fleet_base::json::Value;
 
 /// owner-check's exit when a live item already owns what it asks about.
 const OWNED: i32 = 3; // mechanism: the exit code agent-queue's callers branch on, not an operator choice
@@ -423,7 +423,7 @@ fn owned(items: &[owners::Item], q: &OwnerAsks) -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json;
+    use fleet_base::json;
 
     fn args(s: &str) -> Vec<String> {
         s.split(' ').map(String::from).collect()

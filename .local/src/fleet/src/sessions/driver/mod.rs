@@ -14,11 +14,11 @@ use super::collect::{append, cpu_ms, text_of, Cpu, Prof};
 use super::ledger::Ledger;
 use super::{browsers, close, health, tick, views};
 use crate::ask::sys::{self, Opt};
-use crate::clock::now;
 use crate::hosts::{self, lease_held};
-use crate::json::Value;
-use crate::signals;
 pub(super) use child::Scratch;
+use fleet_base::clock::now;
+use fleet_base::json::Value;
+use fleet_base::signals;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Instant;
@@ -139,7 +139,7 @@ fn pass(cfg: &Cfg, mode: Mode, scratch: &Path, started: i64) -> Result<i32, Stri
 
 fn print_lines(text: &str) {
     if !text.is_empty() {
-        crate::call::emit(text);
+        fleet_base::call::emit(text);
     }
 }
 
@@ -198,10 +198,10 @@ fn close_row(cfg: &Cfg, scratch: &Path, rows: &str) -> i32 {
         .lines()
         .any(|l| l == me || l == "*")
     {
-        crate::call::emit(unread("pass", &text_of(&scratch.join("unreadable")), ""));
+        fleet_base::call::emit(unread("pass", &text_of(&scratch.join("unreadable")), ""));
         return 1;
     }
-    let json = json_rows(cfg, scratch, row).and_then(|j| crate::json::parse(&j));
+    let json = json_rows(cfg, scratch, row).and_then(|j| fleet_base::json::parse(&j));
     let Some(row) = json else {
         return 1;
     };
@@ -223,7 +223,7 @@ fn eta(cfg: &Cfg, scratch: &Path) -> Eta {
         unreadable(scratch, "fleet-bench eta");
     }
     let raw = format!("{}\n", ran.out.trim_end_matches('\n'));
-    let cells = tick::eta_cells(&raw, &crate::clock::local_day(now()))
+    let cells = tick::eta_cells(&raw, &fleet_base::clock::local_day(now()))
         .into_iter()
         .map(|l| l + "\n")
         .collect();

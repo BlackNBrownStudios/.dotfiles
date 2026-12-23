@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_util::{write, Scratch};
+use fleet_base::test_util::{write, Scratch};
 use std::process::Command;
 
 /// The harness and entry patterns tests/pick.sh hands the judge (test-pick.sh).
@@ -45,7 +45,7 @@ impl Fx {
     }
 
     fn run(&self, args: &[&str]) -> Vec<u8> {
-        let o = crate::output(
+        let o = fleet_base::output(
             Command::new("git")
                 .arg("-C")
                 .arg(&self.dir.0)
@@ -111,8 +111,8 @@ impl Fx {
 
     /// Runs the sed `script` on the file in place, without a commit.
     fn edit(&self, p: &str, script: &str) {
-        let st =
-            crate::status(Command::new("sed").arg("-i").arg(script).arg(self.path(p))).unwrap();
+        let st = fleet_base::status(Command::new("sed").arg("-i").arg(script).arg(self.path(p)))
+            .unwrap();
         assert!(st.success(), "sed {script}");
     }
 

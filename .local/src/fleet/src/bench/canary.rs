@@ -6,7 +6,7 @@ use super::kpi::{self, graded, put, ratio, Canary, Obj};
 use super::models;
 use super::reds::key;
 use super::vals::{cnt, entry_key, items, round1, round2, s};
-use crate::json::{self, or_dash, Value};
+use fleet_base::json::{self, or_dash, Value};
 use std::collections::HashMap;
 
 /// The ablation settings canary ablate needs: a task list, reps of at least 1, the prune gain.

@@ -4,8 +4,8 @@
 use super::sys::{self, cmd, now};
 use super::Ctx;
 use crate::acct::park::sys::tmux_servers;
-use crate::clock::utc_iso;
 use crate::env_set;
+use fleet_base::clock::utc_iso;
 use std::io::Read;
 use std::process::Stdio;
 
@@ -325,7 +325,7 @@ pub fn settle(ctx: &Ctx) -> i32 {
         &format!("file:{}", log.display()),
         &format!("fleet settled: {n} need you; rundown in {}", log.display()),
     ]);
-    let _ = crate::status(&mut c);
+    let _ = fleet_base::status(&mut c);
     0
 }
 

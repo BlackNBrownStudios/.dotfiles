@@ -26,8 +26,8 @@
 //! last fact and watch.log is keyed by tmux window, so whether a nudge moved its session (judge-eval,
 //! judges.md) needs this. A `*.jsonl` in the store, so store-sync merges two machines' lines as a union.
 
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
@@ -39,7 +39,7 @@ pub fn keep_d() -> Result<i64, String> {
     const KEY: &str = "session.FLEET_LEDGER_KEEP_D";
     let v = match std::env::var("FLEET_LEDGER_KEEP_D") {
         Ok(v) if !v.is_empty() => v,
-        _ => crate::front::settings()?.get(KEY)?,
+        _ => fleet_base::checkout::settings()?.get(KEY)?,
     };
     v.trim().parse().ok().filter(|n| *n > 0).ok_or(format!(
         "prune-ledger: {KEY} {v:?} is not a whole number above 0 (FLEET_LEDGER_KEEP_D wins)"
@@ -50,7 +50,7 @@ pub fn keep_d() -> Result<i64, String> {
 pub(super) fn keep_d_or_say() -> Option<i64> {
     keep_d()
         .map_err(|why| {
-            crate::call::say(
+            fleet_base::call::say(
                 "fleet-sessions",
                 &format!("{why}; no nudge entry or claim pruned"),
             )
@@ -399,7 +399,7 @@ impl Ledger<'_> {
             .strip_suffix(" human")
             .filter(|_| sid.starts_with("finding-"))
         {
-            let _ = crate::status(
+            let _ = fleet_base::status(
                 Command::new(bench)
                     .args(["respond", key, "shepherd", "paged"])
                     .stdin(Stdio::null())
@@ -567,7 +567,7 @@ impl Ledger<'_> {
         } else {
             cmd.args(["set-option", "-wq", "-t", &t, "@fleet_labels", &l]);
         }
-        let _ = crate::status(
+        let _ = fleet_base::status(
             cmd.stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null()),
@@ -669,7 +669,7 @@ impl Live {
     /// The rows from `panel list --json` and the identity from the environment. A list that does
     /// not parse whole reads as none, as jq's `[inputs]` did.
     pub fn read(panel: &str) -> Live {
-        let out = crate::output(
+        let out = fleet_base::output(
             Command::new(panel)
                 .args(["list", "--json"])
                 .stdin(Stdio::null())
@@ -795,7 +795,7 @@ pub(super) fn names(r: &Value, w: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     struct Fix {
         s: Scratch,
@@ -1084,7 +1084,7 @@ mod tests {
             &bench,
             &format!("#!/bin/sh\necho \"$*\" >> {}\n", calls.display()),
         );
-        crate::status(Command::new("chmod").args(["+x"]).arg(&bench)).unwrap();
+        fleet_base::status(Command::new("chmod").args(["+x"]).arg(&bench)).unwrap();
         with(&f, |l| {
             let b = bench.to_str().unwrap();
             l.escalate("finding-starved", "starved pool:other @1 human", b, T)
