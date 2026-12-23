@@ -52,8 +52,6 @@ the report verbs in cli.rs):
   claude-acct usage-source <name>
                        # one source row's usage JSON, read on this host; exit 3 when no row has the name. Another
                        # host's claude-acct asks the host a row's host= names for it (route.rs read_remote)
-  claude-acct source-host <name>
-                       # the host that reads the source when its host= names others than this one, else nothing
   claude-acct check tokens # a line per token that is missing, expired or expiring within 30 days (token-expiry reads them), exit 1, 2 when rbw cannot be read
   claude-acct check usage  # one line, exit 1 when an account cannot be read live, cache or not (the Sentinel watch probes)
   claude-acct check pace   # one line, exit 1 when a source is past its pace line or in its reserve (one source.ALERT leaves out only when unread)

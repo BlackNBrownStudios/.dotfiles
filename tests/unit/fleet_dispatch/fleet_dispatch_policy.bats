@@ -246,30 +246,30 @@ J
   assert_equal "$(latest_verdicts | jq -r 'select(.key == "olddisp") | .verdict')" dispatch
 }
 
-@test "judge shares a capped batch across projects: each project's best row, then each one's next" {
+@test "judge asks across projects: each project's best row, then each one's next" {
   # the first call's prompt: the rows it leaves out are asked for again in a second one
   stub judge-stub '[ -e "$NOTES_FIXTURE/prompt" ] || printf "%s" "$2" > "$NOTES_FIXTURE/prompt"
     printf "%s\n" "{\"verdicts\":[{\"project\":\"p\",\"owner\":\"human\",\"key\":\"p1\",\"verdict\":\"skip\",\"rule\":\"unclear\"}]}"'
-  DISPATCH_JUDGE_MAX=3 run judge '{"project":"p","stage":"prod","owner":"human","key":"p1","text":"- [ ] p1","prio":1}
+  run judge '{"project":"p","stage":"prod","owner":"human","key":"p1","text":"- [ ] p1","prio":1}
 {"project":"p","stage":"prod","owner":"human","key":"p2","text":"- [ ] p2","prio":1}
 {"project":"p","stage":"prod","owner":"human","key":"p3","text":"- [ ] p3","prio":1}
 {"project":"a","stage":"alpha","owner":"human","key":"a1","text":"- [ ] a1","prio":2}'
   assert_success
-  # Rank alone would send p1, p2, p3 and never a1.
-  assert_equal "$(grep -o '"key":"[a-z0-9]*"' "$NOTES_FIXTURE/prompt" | cut -d'"' -f4 | paste -sd, -)" 'p1,a1,p2'
+  # Rank alone would send p1, p2, p3 and a1 last.
+  assert_equal "$(grep -o '"key":"[a-z0-9]*"' "$NOTES_FIXTURE/prompt" | cut -d'"' -f4 | paste -sd, -)" 'p1,a1,p2,p3'
 }
 
-@test "judge: a cleanup row goes first within a round, never ahead of it; a project with no cleanup row still gets its slot" {
+@test "judge: a cleanup row goes first within a round, never ahead of it" {
   # the first call's prompt: the rows it leaves out are asked for again in a second one
   stub judge-stub '[ -e "$NOTES_FIXTURE/prompt" ] || printf "%s" "$2" > "$NOTES_FIXTURE/prompt"
     printf "%s\n" "{\"verdicts\":[{\"project\":\"p\",\"owner\":\"human\",\"key\":\"p1\",\"verdict\":\"skip\",\"rule\":\"unclear\"}]}"'
-  DISPATCH_JUDGE_MAX=3 run judge '{"project":"p","stage":"prod","owner":"human","key":"p1","text":"- [ ] p1","prio":1,"cleanup":0}
+  run judge '{"project":"p","stage":"prod","owner":"human","key":"p1","text":"- [ ] p1","prio":1,"cleanup":0}
 {"project":"p","stage":"prod","owner":"human","key":"p2","text":"- [ ] p2","prio":1,"cleanup":0}
 {"project":"p","stage":"prod","owner":"human","key":"p3","text":"- [ ] p3","prio":1,"cleanup":0}
 {"project":"a","stage":"alpha","owner":"human","key":"a1","text":"- [ ] a1","prio":0}'
   assert_success
-  # Cleanup ahead of the rounds sent p1, p2, p3 and never a1.
-  assert_equal "$(grep -o '"key":"[a-z0-9]*"' "$NOTES_FIXTURE/prompt" | cut -d'"' -f4 | paste -sd, -)" 'p1,a1,p2'
+  # Cleanup ahead of the rounds sent p1, p2, p3 and a1 last.
+  assert_equal "$(grep -o '"key":"[a-z0-9]*"' "$NOTES_FIXTURE/prompt" | cut -d'"' -f4 | paste -sd, -)" 'p1,a1,p2,p3'
 }
 
 @test "gate names every closed gate, room's own reason included; a dispatch hold is the only answer when it holds" {
@@ -386,11 +386,15 @@ J
 
 @test "legal-pr: a restart with no verdict in force still reads the row's earlier item's tag" {
   project game beta "$SANDBOX/repos/game"
-  run pr_rule_verdict legal-pr game agent gm-22
-  assert_failure
-  agent-queue add --project game --slug gm-22 --tags 'legal-pr' "docs(docs): privacy pages" >/dev/null
-  run pr_rule_verdict legal-pr game agent gm-22
-  assert_success
+  local k
+  for k in 'gm-22 legal-pr' 'gm-23 docs'; do   # gm-23, whose earlier item has no such tag, is the negative control
+    agent-queue add --project game --slug "${k% *}" --from "board:game:${k% *}" --tags "${k#* }" "docs(docs): privacy pages" >/dev/null
+    agent-queue move "${k% *}" done --status ok >/dev/null 2>&1
+    row game agent "${k% *}" "- [/] docs(docs): privacy pages <!-- id:${k% *} -->"
+    run cmd_promote --agent --project game --profile bnb --restart --raw "- [/] docs(docs): privacy pages <!-- id:${k% *} -->"
+    assert_success
+  done
+  assert_equal "$(agent-queue list --state queued --json | jq -r '"\(.slug) \(.tags // "")"' | sort | paste -sd,)" 'gm-22 legal-pr,gm-23 '
 }
 
 @test "legal-pr: the brief runs --pr-only with compliance-counsel and parks the PR with pr_owner human" {
@@ -728,11 +732,9 @@ J
   assert_output --partial 'unreadable: notes board --json failed or has no rows'
   cp "$SANDBOX/notes.keep" "$SANDBOX/bin/notes"
   # A candidates read that fails is unreadable, not "dispatch does not list it" for every row.
-  cmd_candidates() { return 1; }
-  run cmd_requested_stalled
+  DISPATCH_T3_OBSERVER='(' run cmd_requested_stalled
   assert_failure 2
   assert_output --partial 'unreadable: fleet-dispatch candidates failed'
-  unset -f cmd_candidates; source "$REPO_ROOT/.local/src/fleet-dispatch/lib/row-facts.sh"
   stub agent-queue 'exit 1'
   run cmd_requested_stalled
   assert_failure 2
@@ -740,8 +742,7 @@ J
 
 @test "requested-stalled: a #plan row says inbox-plan is off when the human switched it off; on, it only waits on it (ar-6987)" {
   project game beta "$SANDBOX/repos/game"
-  row game agent gm-1 "- [ ] fix(game): old ask #requested since:$(date -u -d '-4 days' +%F) $T <!-- id:gm-1 -->"
-  cmd_candidates() { jq -cn '{project: "game", owner: "agent", key: "gm-1", plan: true}'; }
+  row game agent gm-1 "- [ ] fix(game): old ask #requested #plan since:$(date -u -d '-4 days' +%F) $T <!-- id:gm-1 -->"
   stub agentctl '[ "$1 $2" = "enabled inbox-plan" ] && { echo "inbox-plan is off (ENABLED=no); agentctl enable inbox-plan turns it on" >&2; exit 1; }; exit 0'
   run cmd_requested_stalled
   assert_failure 1
@@ -751,7 +752,6 @@ J
   run cmd_requested_stalled
   assert_failure 1
   assert_output --regexp '  gm-1 \(game, [0-9]+h\): #plan, waits on inbox-plan; never judged'
-  unset -f cmd_candidates; source "$REPO_ROOT/.local/src/fleet-dispatch/lib/row-facts.sh"
 }
 
 # 2026-12-15 (ar-9843): the probe read gates only from candidates, which omits a draft project's rows, so it named rows

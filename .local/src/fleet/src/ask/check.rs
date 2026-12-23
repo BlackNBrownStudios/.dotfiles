@@ -24,7 +24,7 @@ thread_local! {
     static RAN: RefCell<HashMap<(String, String), bool>> = RefCell::new(HashMap::new());
 }
 
-/// Whether `cmd` exits 0 on `host` (`fleet_host_run` runs it here when it names this machine),
+/// Whether `cmd` exits 0 on `host` (`fleet-host-run` runs it here when it names this machine),
 /// cut at AGENT_ASK_CHECK_TIMEOUT seconds, its output dropped.
 pub(super) fn passes(env: &Env, host: &str, cmd: &str) -> bool {
     let key = (host.to_string(), cmd.to_string());
@@ -32,9 +32,9 @@ pub(super) fn passes(env: &Env, host: &str, cmd: &str) -> bool {
         return ok;
     }
     let secs = env.ctx.n("AGENT_ASK_CHECK_TIMEOUT", 10).to_string();
-    let ok = sys::fleet_hosts(
-        "fleet_host_run \"$@\"",
-        &[host, "timeout", &secs, "bash", "-c", cmd],
+    let bin = crate::hosts::host_run();
+    let ok = sys::run(
+        &[&bin, host, "timeout", &secs, "bash", "-c", cmd],
         &Opt::silent(),
     )
     .ok();

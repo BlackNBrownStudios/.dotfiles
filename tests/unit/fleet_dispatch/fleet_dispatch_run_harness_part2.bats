@@ -134,6 +134,34 @@ load 'fleet_dispatch_run_harness_part2'
 }
 
 
+# The real fleet-lease, on a store of its own. 2026-12-21: razer-laptop's renewer wrote origin at 20:03 and its unit's timeout killed it while it
+# wrote backup, before it saved what origin took, so a hand start there read the 20:00 record and refused (ar-11143).
+@test "start: with backup's lease lapsed and origin's live, after a renewer killed writing backup, a hand start runs" {
+  project game beta "$SANDBOX/repos/game"
+  agent-queue add --project game --slug by-hand --priority high "Fix the crash on load" >/dev/null
+  local r="$SANDBOX/lease-remotes" t0=1800000000
+  git init -q --bare -b master "$r/origin.git"
+  git init -q --bare -b master "$r/backup.git"
+  mkdir -p "$SANDBOX/lease-store/.sync"
+  echo joined > "$SANDBOX/lease-store/.sync/peer"
+  printf 'STORE_PRIMARY_URL="%s"\nSTORE_BACKUP_URL="%s"\n' "$r/origin.git" "$r/backup.git" > "$SANDBOX/lease.env"
+  stub fleet-lease "AGENT_STORE_DIR='$SANDBOX/lease-store' STORE_SYNC_CONF='$SANDBOX/lease.env' STORE_SYNC_SSH_KEY=/nonexistent exec '$REPO_ROOT/.local/bin/fleet-lease' \"\$@\""
+  export FLEET_LEASE_NOW=$t0
+  fleet-lease fleet-dispatch 2>/dev/null
+  export FLEET_LEASE_NOW=$((t0 + 301))
+  printf '#!/bin/sh\nkill -TERM "$(cat "%s")"\nexit 1\n' "$SANDBOX/renewer.pid" > "$r/backup.git/hooks/pre-receive"
+  chmod +x "$r/backup.git/hooks/pre-receive"
+  run -143 bash -c 'echo $$ > "$1"; exec fleet-lease renew' _ "$SANDBOX/renewer.pid"
+  assert_equal "$(git -C "$r/origin.git" show lease/fleet:lease | sed -n 's/^expires=//p')" "$((t0 + 601))"
+  assert_equal "$(git -C "$r/backup.git" show lease/fleet:lease | sed -n 's/^expires=//p')" "$((t0 + 300))"
+
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item by-hand
+  assert_success
+  assert_output --partial 'started game-agent-1: game: by-hand'
+  [ -n "$(qitem running by-hand)" ] || fail "the hand start left the item queued: $output"
+}
+
+
 @test "a worker not placed, one with no memory room or no mem verb, or one without wt, a peer store, a notes clone, or a store free of a merge conflict takes nothing" {
   game_ready
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"

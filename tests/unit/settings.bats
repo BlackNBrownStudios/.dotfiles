@@ -887,10 +887,13 @@ ROWS
   for v in $SETTINGS_AGENT_ENV; do
     ! env "$v=x" "$ST" set $K 300 2>/dev/null || fail "$v=x set $K"
   done
-  # the hub's audited route is the human's: its set goes through from the same env, by agent-web
-  CLAUDECODE=1 AGENT_AUDITED=$BASHPID "$ST" set $K 300
+  # the hub's audited route is the human's: its runner drops the markers, so its set goes through, by agent-web
+  AGENT_AUDITED=$BASHPID "$ST" set $K 300
   run cat "$SETTINGS_OVERRIDES"
   assert_output "$K|300|$SETTINGS_NOW||agent-web"
+  # kblab uses the same runner and leaves its session's markers on: refused, the override as it was
+  ! AGENT_QUEUE_ITEM=x AGENT_AUDITED=$BASHPID "$ST" set $K 200 2> "$SANDBOX/err" || fail "kblab in a session set $K"
+  grep -q "(AGENT_QUEUE_ITEM=x)" "$SANDBOX/err"
   # an end is refused the same way, and the override stays
   CLAUDE_CODE_SESSION_ID=s1 run --separate-stderr "$ST" end $K
   assert_failure 1

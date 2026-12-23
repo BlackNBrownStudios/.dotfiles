@@ -2,7 +2,7 @@
 # fleet-dispatch, what holds a pass: headroom, the load pace, the conf and the tier3 gate.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 51 (estimated at 1.6 s a test, the rate its sibling files measured; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 53 (estimated at 1.6 s a test, the rate its sibling files measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 
@@ -112,20 +112,45 @@ load 'main'
   assert_not_called 'wt new'
 }
 
-@test "headroom counts what the last pass held by its own gate id and cause, and could_start is what it would start (ar-10156)" {
+# The pass's own snapshot does count its holds: fleet_dispatch_run_gates_part5.bats, "a real pass leaves its headroom".
+@test "headroom --live judges the room now: a stale pass-held.tsv holds no item (ar-11150)" {
   two_items
   export ACCT_FLEET_CAP=6
   mkdir -p "$HOME/.local/state/agentctl/dispatch"
-  # the pass held fix-game on memory, a kick later on hold (the last record wins); a gone item counts for nothing
-  printf 'fix-game\tunits\tmemory on razer-laptop\nfix-game\thold\t\ngone-item\tunits\trun units\n' > "$HOME/.local/state/agentctl/dispatch/pass-held.tsv"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  # The last pass held both for room, which is free now.
+  printf 'fix-game\tunits\tmemory on razer-laptop\nfix-app\tpace\tpace\n' > "$HOME/.local/state/agentctl/dispatch/pass-held.tsv"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json --live
   assert_success
-  assert_equal "$(jq -r '[.could_start, .runnable] | @tsv' <<<"$output")" $'1\t2'
-  assert_equal "$(jq -c .held_by <<<"$output")" '[{"kind":"hold","cause":"hold","n":1}]'
-  # NEGATIVE CONTROL: no record, nothing held by cause, both could start
-  rm "$HOME/.local/state/agentctl/dispatch/pass-held.tsv"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -c '[.could_start, .held_by]' <<<"$output")" '[2,[]]'
+  assert_equal "$(jq -c '[.could_start, .runnable, .held, .held_by]' <<<"$output")" '[2,2,null,[]]'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --live
+  assert_output --partial 'could start now: 2 of 2 runnable'
+  # NEGATIVE CONTROL: a gate shut now still holds both, under its own id.
+  acct main:pace
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json --live
+  assert_equal "$(jq -c '[.could_start, ([.held_by[].n] | add)]' <<<"$output")" '[0,2]'
+}
+
+# The one per-item hold a live read judges: another source's room leaves the gate open past an item claude alone may run.
+@test "headroom --live holds for room what claude alone may run, only while no account has room now (ar-11150)" {
+  route_ready
+  srcs reserve:ok:20
+  export ACCT_FLEET_CAP=6
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  printf '%s\tfix-menu\t{"claude_only":true}\n' "$(date +%F)" > "$FLEET_DISPATCH_DIR/lane-cache"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json --live
+  assert_success
+  assert_equal "$(jq -c '[.could_start, .runnable, .held, .held_by]' <<<"$output")" '[0,1,null,[{"kind":"room","cause":"room","n":1}]]'
+  # A class under its min_live starts past a weekly pace, so its item is free on a pace refusal and held on a reserve one.
+  class_floors 0 0 1
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json --live
+  assert_equal "$(jq -c '[.could_start, .runnable, .held_by]' <<<"$output")" '[1,1,[]]'
+  acct alt:reserve,pace:/home/u/.claude-personal
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json --live
+  assert_equal "$(jq -c '[.could_start, .runnable, .held_by]' <<<"$output")" '[0,1,[{"kind":"room","cause":"room","n":1}]]'
+  # NEGATIVE CONTROL: an account has room again.
+  acct alt:ok:/home/u/.claude-personal
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json --live
+  assert_equal "$(jq -c '[.could_start, .runnable, .held, .held_by]' <<<"$output")" '[1,1,null,[]]'
 }
 
 @test "this machine's own run units are what its measured memory holds under the pace target, less room for the lease singletons to double (ar-7433)" {
@@ -284,7 +309,7 @@ load 'main'
   # the load the gate judged: the pace reading plus the recent starts, never the reading alone
   assert_equal "$(jq -r '[.load_at_hold == ((.load + .load_pending) * 100 | round / 100), .load_at_hold > .load_cap] | @tsv' <<<"$output")" $'true\ttrue'
   echo '0.1 0.1 0.1 1/1 1' > "$DISPATCH_LOADAVG"
-  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
+  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; exit 0'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_equal "$(jq -r '[.held, .held_kind, .load_at_hold] | @tsv' <<<"$output")" $'fleet-assess says HOLD\tmachine\t'
 }
@@ -365,14 +390,13 @@ load 'main'
   assert_not_called 'fleet-bench findings'
 }
 
-@test "run starts nothing while the GitHub budget is low or unreadable" {
+# 2026-12-22: at load 6.7 of 12.6 a reserve of 1000 GitHub calls held all 14 ready items with 909 left.
+@test "run starts while the GitHub budget is low or unreadable" {
   game_ready
-  stub fleet-assess '[ "$1" = --github ] && echo "github: 10/5000 REST calls left, resets 13:00, LOW"; exit 0'
-  refuses 'LOW'
-  stub fleet-assess '[ "$1" = --github ] && echo "github: rate limit unreadable"; exit 0'
-  refuses 'github budget unreadable'
-  stub fleet-assess 'exit 0'
-  refuses 'github budget unreadable'
+  stub fleet-assess '[ "$1" = --github ] && echo "github: 909/5000 REST calls left, resets 13:00, LOW"; exit 0'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'started game-agent-1'
 }
 
 @test "preempt: a parked runner session holds no run unit" {

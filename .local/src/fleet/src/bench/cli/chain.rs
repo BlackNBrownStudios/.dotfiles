@@ -5,7 +5,6 @@
 //!   seven `key=value` lines over the reads it gathered; a source with no flag is one it could not
 //!   read, so its KPIs print `?`. `--orphans` and `--epics` are the answers of the shared
 //!   links_rules readers.
-//! - `chain-release`: release_kpis' `{overdue, drift}` on stdin as chain_release's two lines.
 //! - `row-last --ingest FILE --actions A|B`: `{"<from>:<id>": <epoch of its newest event>}`, compact,
 //!   over the record's events of those actions (literal words); `{}` when the record cannot be read.
 //! - `orphan-held --dir DIR --now EPOCH --gap SECS --rows JSON [--wait SECS] [--count]`:
@@ -19,9 +18,9 @@
 //!   else the probe's first red line (orphans.rs `stores_behind`; CMD is BENCH_SYNC_CMD, DIR the
 //!   pass's read cache).
 //! - `chain-notes --days N --lead-days N [--orphans FILE] [--behind TEXT] [--oldest FILE]
-//!   [--links FILE] [--prio FILE] [--release FILE] [--lead FILE] [--read-cache DIR] [--share DAY]`:
+//!   [--links FILE] [--prio FILE] [--lead FILE] [--read-cache DIR] [--share DAY]`:
 //!   the lines under the chain table; a source with no flag is one that could not be read. The plan
-//!   lines it reads itself (native/plan_links.rs).
+//!   lines and the release link's projects it reads itself (native/plan_links.rs, native/release.rs).
 //! - `pipeline --check ask-hold`'s check over the queue items on stdin (pipeline/holds.rs): `ask-hold
 //!   --asks FILE` (FILE: `agent-ask list --all`), the check's line, or nothing; `held` is the same
 //!   for `--check held`, on fleet-bench's clock.
@@ -32,7 +31,7 @@
 //!   its room.jsonl (the last line is read), `--candidates` its candidates.jsonl; a source with no
 //!   flag or no readable file is one that could not be read.
 
-use super::{flags_only, need, print, stdin_value, stdin_values, text_of, whole, Fail};
+use super::{flags_only, need, print, stdin_values, text_of, whole, Fail};
 use crate::bench::native::now;
 use crate::bench::pipeline::holds;
 use crate::bench::{board, chain, notes, orphans, ready};
@@ -48,10 +47,6 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
     }
     match c.op.as_str() {
         "chain-links" => links_cmd(c)?,
-        "chain-release" => {
-            flags_only(c, &[])?;
-            print_strs(&chain::release_lines(&stdin_value()?))?;
-        }
         "row-last" => row_last_cmd(c)?,
         "orphan-held" => orphan_cmd(c)?,
         "stores-behind" => {
@@ -275,7 +270,7 @@ fn ready_cmd(c: &Call) -> Result<(), Fail> {
 
 /// chain-notes: the lines under the chain table, over the sources chain.sh gathered.
 fn notes_cmd(c: &Call) -> Result<(), Fail> {
-    const KNOWN: [&str; 11] = [
+    const KNOWN: [&str; 10] = [
         "--days",
         "--lead-days",
         "--orphans",
@@ -285,7 +280,6 @@ fn notes_cmd(c: &Call) -> Result<(), Fail> {
         "--read-cache",
         "--share",
         "--prio",
-        "--release",
         "--lead",
     ];
     flags_only(c, &KNOWN)?;
@@ -302,7 +296,7 @@ fn notes_cmd(c: &Call) -> Result<(), Fail> {
         plans_old: &held_note,
         loose,
         prio: value("--prio"),
-        release: value("--release"),
+        release: crate::bench::native::release_notes(c),
         lead: value("--lead"),
         days: need(c, "--days")?,
         lead_days: need(c, "--lead-days")?,

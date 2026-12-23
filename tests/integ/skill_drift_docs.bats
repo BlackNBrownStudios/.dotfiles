@@ -138,18 +138,18 @@ knob_default() { grep -oE "^: \"\\\$\\{$1:=[0-9]+" "$REPO_ROOT/.local/src/fleet-
   def=$(knob_default DISPATCH_CANARY_IDLE_MIN)
   [ -n "$def" ]
   mkdir -p "$HOME/.config/agentctl/agents"
-  printf 'DISPATCH_JUDGE_MAX=30\n' > "$HOME/.config/agentctl/agents/fleet-dispatch.conf"
+  printf 'DISPATCH_FIX_TRIES=30\n' > "$HOME/.config/agentctl/agents/fleet-dispatch.conf"
   printf '%s\n' \
-    'Page at `DISPATCH_JUDGE_MAX` (50) while here.' \
+    'Page at `DISPATCH_FIX_TRIES` (50) while here.' \
     'A canary hold lasts `DISPATCH_CANARY_IDLE_MIN` ('"$def"').' \
     'A canary hold lasts DISPATCH_CANARY_IDLE_MIN (default '"$((def + 1))"').' \
-    'Present wait is DISPATCH_JUDGE_MAX is 30.' \
-    'At night `DISPATCH_JUDGE_MAX` is 40.' > "$HOME/doc.md"
+    'Present wait is DISPATCH_FIX_TRIES is 30.' \
+    'At night `DISPATCH_FIX_TRIES` is 40.' > "$HOME/doc.md"
   DRIFT_DOCS="$HOME/doc.md" run "$DRIFT" --docs --json
   run jq -r '[.findings[] | select(.type == "KNOB") | "\(.item) \(.detail)"] | join("\n")' <<< "$output"
   # a conf-only knob reads the conf (fleet-dispatch holds no default for its tuning), a default-only knob
   # uses its default, and a number that ends the sentence is still read
-  assert_output "$(printf 'DISPATCH_JUDGE_MAX states 50, the effective value is 30 (default none) (line 1)\nDISPATCH_CANARY_IDLE_MIN states %s, the effective value is %s (default %s) (line 3)\nDISPATCH_JUDGE_MAX states 40, the effective value is 30 (default none) (line 5)' "$((def + 1))" "$def" "$def")"
+  assert_output "$(printf 'DISPATCH_FIX_TRIES states 50, the effective value is 30 (default none) (line 1)\nDISPATCH_CANARY_IDLE_MIN states %s, the effective value is %s (default %s) (line 3)\nDISPATCH_FIX_TRIES states 40, the effective value is 30 (default none) (line 5)' "$((def + 1))" "$def" "$def")"
 }
 
 @test "KNOB: a bare name, a unit, a per-lane knob and a claim naming the conf pass" {

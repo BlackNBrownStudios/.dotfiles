@@ -1,6 +1,6 @@
 //! The board walk's loads that read outside the crate (P257 of the port plan): the gate states and
 //! scope holds (load_gates), the kind registry (load_kinds), and each row's
-//! kind from the grammar's one home, `notes row parse`, which row-holds reads (row_holds_load). The
+//! kind from the grammar's one home, `notes row parse`, which row-holds and promote read. The
 //! walk (candidates.rs) calls them in process, and what stays bash calls them through the ops below.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
@@ -134,10 +134,22 @@ impl Kinds {
         Some(Kinds(kinds))
     }
 
+    /// Whether the registry turns the kind off; one it does not know dispatches.
+    pub fn off(&self, kind: &str) -> bool {
+        let k = self.0.iter().find(|(n, _)| n == kind);
+        k.is_some_and(|(_, k)| k.enabled != "true")
+    }
+
     /// The kind's place in the order; 1 for a kind the registry does not know.
     pub fn rank_of(&self, kind: &str) -> &str {
         let k = self.0.iter().find(|(n, _)| n == kind);
         k.map_or("1", |(_, k)| k.rank.as_str())
+    }
+
+    /// The kind's exit ("" for one that opens a PR as any does), None for a kind not registered.
+    pub fn exit_of(&self, kind: &str) -> Option<&str> {
+        let k = self.0.iter().find(|(n, _)| n == kind);
+        k.map(|(_, k)| k.exit.as_str())
     }
 
     /// The kind's cleanup value: "true", a pattern, or "" for a kind with none or none known.

@@ -9,6 +9,8 @@
 use crate::ask::sys::{run, Opt, Ran};
 use crate::json::{self, Value};
 use crate::kept::Call;
+use crate::planlinks::{Commands, Feeds};
+use crate::queue::moveverbs::Ends;
 use std::path::PathBuf;
 
 pub const TOOL: &str = "fleet-dispatch";
@@ -23,12 +25,12 @@ fn under_home(rel: &str) -> String {
     agent_core::session::home().join(rel).display().to_string()
 }
 
-fn or_home(name: &str, rel: &str) -> String {
+pub(super) fn or_home(name: &str, rel: &str) -> String {
     var(name).unwrap_or_else(|| under_home(rel))
 }
 
 /// `${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}`: this machine's dispatch state.
-fn state() -> String {
+pub(super) fn state() -> String {
     or_home("FLEET_DISPATCH_STATE", ".local/state/agentctl/dispatch")
 }
 
@@ -59,12 +61,7 @@ impl EndPaths {
                 "DISPATCH_OPENCODE_SESSION_JQ",
                 ".local/lib/opencode-session.jq",
             ),
-            agy_runs: var("DISPATCH_AGY_RUNS").unwrap_or_else(|| {
-                agent_core::store::path("agy")
-                    .join("runs")
-                    .display()
-                    .to_string()
-            }),
+            agy_runs: agy_runs(),
             agy_jq: or_home("DISPATCH_AGY_RESULT_JQ", ".local/lib/agy-result.jq"),
         }
     }
@@ -73,6 +70,16 @@ impl EndPaths {
 /// HARNESSES: the gateway harness map.
 pub fn harnesses() -> String {
     or_home("DISPATCH_HARNESSES", ".config/agentctl/harnesses.json")
+}
+
+/// DISPATCH_AGY_RUNS: each agy run's log (agent-agy), srt settings and tmp.
+pub fn agy_runs() -> String {
+    var("DISPATCH_AGY_RUNS").unwrap_or_else(|| {
+        agent_core::store::path("agy")
+            .join("runs")
+            .display()
+            .to_string()
+    })
 }
 
 /// DISPATCH_RUN_TYPES: the run-type profiles, the checkout's own file by default (run-types.sh).
@@ -84,6 +91,14 @@ pub fn run_types() -> String {
             .display()
             .to_string()
     })
+}
+
+/// lib/end-reasons.conf, the one copy of the end lists, beside this checkout's bash.
+pub(crate) fn end_lists() -> Result<Ends, String> {
+    let p = crate::front::local()?.join("lib/end-reasons.conf");
+    std::fs::read_to_string(&p)
+        .map(|t| Ends::parse(&t))
+        .map_err(|e| format!("cannot read {}: {e}", p.display()))
 }
 
 pub use crate::dispatch_conf::dir;
@@ -169,6 +184,19 @@ pub fn queue_read(args: &[&str]) -> Ran {
     let mut r = queue_ran(queue(args));
     r.out.truncate(r.out.trim_end_matches('\n').len());
     r
+}
+
+/// The items of one `agent-queue list --json`, None when the list was not read whole.
+pub fn queue_items(args: &[&str]) -> Option<Vec<Value>> {
+    let r = queue_read(args);
+    json::slurp(&r.out, "agent-queue list")
+        .ok()
+        .filter(|_| r.ok())
+}
+
+/// `notes board --json`, or its rows `ids` whatever version or state they are in; None when it was not read.
+pub fn board(ids: &[String]) -> Option<Value> {
+    json::parse(&Commands.board(ids)?)
 }
 
 /// `agent-queue <args> >/dev/null`: its exit, its stderr shown.

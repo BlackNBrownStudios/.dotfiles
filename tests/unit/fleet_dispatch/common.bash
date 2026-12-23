@@ -95,8 +95,15 @@ setup() {
   load "$tests_dir/helpers/sandbox"
   sandbox_init basic
   agent_conf_seed
+  echo false > "${GH_FIXTURE:-$NOTES_FIXTURE}/gh.queue"   # no PR is in a merge queue unless a test says so (stubs/gh)
   # This machine is state, as in sandbox_fleet and fleet_sessions/common.bash, never the host it runs on: unpinned, fleet-hosts.sh sets FLEET_HOST to the hostname, so on razer-laptop the fixture's worker of that name read as this machine and `hosts` listed none (ar-10174). A test that plays the worker exports FLEET_HOST=razer-laptop itself.
   export FLEET_HOST=state
+  # The user journal reap's oom_killed reads, a worker's or this machine's, is ssh.journal, one "<unit>: <message>" line each as -o cat prints them, and journalctl
+  # prints the lines whose unit matches its -u glob: none without the file, never this machine's own journal.
+  stub journalctl 'echo "journalctl $*" >> "$NOTES_FIXTURE/calls.log"; u=
+while [ $# -gt 0 ]; do [ "$1" != -u ] || u=$2; shift; done
+[ -n "$u" ] && [ -e "$NOTES_FIXTURE/ssh.journal" ] || exit 0
+while IFS= read -r l; do [[ ${l%%: *} != ${u//\\/\\\\} ]] || printf "%s\n" "$l"; done < "$NOTES_FIXTURE/ssh.journal"'
   export FLEET_DISPATCH_DIR="$HOME/.agent/dispatch"
   export PLAN_CUTOVER_EPOCH=0   # every approval is after the cutover unless a test is about it, so no test reads the wall clock against the shipped moment (merry-wondering-gizmo P9)
   sandbox_worlds
@@ -123,7 +130,7 @@ setup() {
   printf 'MemTotal: 67108864 kB\nMemAvailable: 62914560 kB\n' > "$DISPATCH_MEMINFO"
   export DISPATCH_JUDGE_CMD=judge-stub   # on PATH: the command is a word list, and the sandbox path has a space
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
-  # No CPU sample unless a test is about it (cpu_busy), so the pace reads load average alone, as the
+  # No CPU sample unless a test is about it (the `cpu_busy` field), so the pace reads load average alone, as the
   # runner's own /proc/stat would otherwise decide the load cases.
   export DISPATCH_CPU_SAMPLES="$SANDBOX/cpu.samples" DISPATCH_PROC_STAT="$SANDBOX/stat"
   echo 'cpu  0 0 0 0 0 0 0 0 0 0' > "$DISPATCH_PROC_STAT"
@@ -192,11 +199,14 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   # The prefix every launch line starts with (claude_launch_env, tested in claude_telemetry.bats).
   LAUNCH_ENV=$(bash -c '. "$HOME/.config/shared-hooks/claude-telemetry.sh" && claude_launch_env' 2>/dev/null)
   source_untraced "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch"
+  # A sandboxed launch line runs claude under the built agent-core, named by its real path.
+  AGENT_CORE=$(readlink -f "$REPO_ROOT/.local/bin/agent-core")
 }
 
 # The verbs and reads that are native (fleet src/dispatch: stats.rs, covered.rs, locks.rs), by the name a case calls: each
 # runs the binary, so a stub it should meet is one on PATH and a setting it should read is exported.
 dispatch_stats() { "$REPO_ROOT/.local/bin/fleet-dispatch" stats "$@"; }
+cmd_promote() { "$REPO_ROOT/.local/bin/fleet-dispatch" promote "$@"; }
 cmd_covered() { "$REPO_ROOT/.local/bin/fleet-dispatch" covered; }
 lock_holders() { dispatch_store runnable --want holders --active <(active_items) </dev/null; }
 
@@ -481,7 +491,7 @@ project() {
 row() { printf '%s\t%s\n' "$3" "$4" >> "$NOTES_FIXTURE/rows.$1.$2"; }
 
 # trainee_repo <dir> -- a git repo a trainee may see (DISPATCH_TRAINEE_REPOS) with a sensitive-tokens
-# list (`secretword`), as trainee_public_why reads it.
+# list (`secretword`), as the trainee gate (trainee_gate.rs) reads it.
 trainee_repo() {
   [ -d "$1/.git" ] || git init -q "$1"
   mkdir -p "$1/.githooks"
@@ -563,9 +573,11 @@ line_of() {
 
 # walk_of <row text> -> "worker|nobody|authpr" for one agent-lane row, as a walk reads it (walk.rs facts).
 walk_of() {
-  local -A T3_OF=() CLEANUP_OF=(); local -a f
-  row_holds_load '' "$1"
-  IFS=$ROW_US read -r -a f <<<"$(printf '%s' "k$ROW_US$1$ROW_US${T3_OF[${1#- \[ \] }]}${ROW_US}1$ROW_US\"\"$ROW_RS" |
+  local -a f; local holds
+  holds=$(printf '%s' "?$ROW_US$1$ROW_RS" | dispatch_store row-holds --skip "$DISPATCH_T3_SKIP" \
+    --skip-words "${DISPATCH_T3_SKIP_WORDS:-}" --cleanup-not "$DISPATCH_CLEANUP_NOT")
+  IFS=$ROW_US read -r -a f <<<"${holds%"$ROW_RS"}"
+  IFS=$ROW_US read -r -a f <<<"$(printf '%s' "k$ROW_US$1$ROW_US${f[1]}$ROW_US${f[2]}${ROW_US}1$ROW_US\"\"$ROW_RS" |
     dispatch_store walk-facts --lane agent --file "$DISPATCH_WORKERS" --ceiling "$UNATTENDED_TIER_CEILING")"
   echo "${f[4]}|${f[6]}|${f[7]}"
 }
@@ -805,7 +817,7 @@ codex_run() {
 # --- tier 3 behind the red-fix gate (dispatch/picks.rs) ---
 
 # t3_taken -> the tier-3 rows a session may take, a JSON line each, in rank order.
-t3_taken() { day_ranked '' | jq -c '.[]'; }
+t3_taken() { picks_store day-ranked '' | jq -c '.[]'; }
 
 # pr_lane_ready: the agent-runtime board, every gate passing.
 pr_lane_ready() {
@@ -885,7 +897,7 @@ fj_pr() {
 }
 
 # fix_ended <head> <ci> [mergeable red-runs red-jobs] -- the fix-crash item's PR now reads OPEN at <head> with
-# checks <ci> (and, given, PR_STATE_JQ's last three fields), and the item is back in review/ with a session
+# checks <ci> (and, given, the PR_STATE line's last three fields), and the item is back in review/ with a session
 # that is gone, as a fix-ci session leaves it when it ends.
 fix_ended() {
   printf 'OPEN - %s %s%s\n' "$1" "$2" "${3:+ $3 ${4:--} ${5:--}}" > "$NOTES_FIXTURE/pr.state"
@@ -1132,7 +1144,6 @@ sandbox_ready() {
   project game beta "$SANDBOX/repos/game"
   git init -q "$SANDBOX/repos/game"
   export AGENTCTL_SANDBOX_DIR="$SANDBOX/sbx"
-  SANDBOX_DIR=$AGENTCTL_SANDBOX_DIR   # lib/sandbox.sh read it when this file was sourced
   mkdir -p "$AGENTCTL_SANDBOX_DIR"
   cat > "$AGENTCTL_SANDBOX_DIR/lane.json" <<'JSON'
 {"sandbox": {"enabled": false, "failIfUnavailable": false, "allowUnsandboxedCommands": true,
@@ -1153,7 +1164,7 @@ harness_sandboxed() {
   printf '%s\n' '{"sandbox": {"filesystem": {"denyRead": ["~/", "/tmp"], "allowWrite": []}, "network": {"allowedDomains": ["gw.test"]}}}' \
     > "$AGENTCTL_SANDBOX_DIR/pub.json"
   stub srt 'exit 0'
-  stub opencode 'exit 0'   # harness_ready_why wants it on PATH; the pane, never the start, runs it
+  stub opencode 'exit 0'   # harness-ready wants it on PATH; the pane, never the start, runs it
   harness_set --arg h "$1" '.harnesses[$h].sandbox = "pub"'
   touch "$(jq -r --arg h "$1" '.harnesses[$h].config' "$DISPATCH_HARNESSES")"
 }
@@ -1221,6 +1232,32 @@ case "$1" in log) echo run-9 ;; trainee) printf "%s\n" "${TRAINEE_LANE:-}" ;; cl
 
 # --- fleet workers -----------------------------------------------------------------------
 
+# both_listed <state's fleet_harnesses> <razer-laptop's> <harness-ready line> [state's host vars] -- after worker(): list
+# both machines in fleet_workers, so this one's row (FLEET_HOST) has a harness column, read by its own probe here: kit
+# claude, codex and srt, and harness-ready answering <line>. The other's probe is worker()'s ssh answer.
+both_listed() {
+  cat > "$FLEET_INVENTORY" <<EOF
+all:
+  children:
+    desktops:
+      hosts:
+        state: {${4:-}}
+    laptops:
+      hosts:
+        razer-laptop: {ansible_host: 192.0.2.26, ansible_user: kb}
+    fleet_workers:
+      vars:
+        fleet_place: true
+        fleet_repos:
+          - dest: "$SANDBOX/repos/game"
+            repo: game
+      hosts:
+        state: {fleet_harnesses: $1}
+        razer-laptop: {fleet_harnesses: $2}
+EOF
+  stub fleet-dispatch "case \$1 in kit) echo claude codex srt ;; harness-ready) echo '$3' ;; *) exec '$REPO_ROOT/.local/bin/fleet-dispatch' \"\$@\" ;; esac"
+}
+
 # worker <load cores ready mem% [conflict [notes]]> [place] [first] [harnesses] [kit] -- one fleet worker, razer-laptop, in an inventory whose
 # ansible_host sits in another group and that lists the workstation, state, with the game repo cloned. ssh answers its probe with those
 # four words (a fifth, 1, says its store is in a merge conflict; a sixth, 0, that it has no ~/.notes clone) and runs any other command here, so the tmux stub stands in for the worker's server.
@@ -1276,12 +1313,6 @@ case "$1 ${2:-}" in "sh -c") cat "$NOTES_FIXTURE/ssh.probe"; cat "$NOTES_FIXTURE
   # the ssh stub runs sees it as $HOME, so the worker's store clone is a directory apart from this one's.
   stub store-sync 'echo "store-sync $*" >> "$NOTES_FIXTURE/calls.log"'
   stub systemd-run "$LAND_UNIT_STUB"'echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; exit "$(cat "$NOTES_FIXTURE/systemd-run.rc" 2>/dev/null || echo 0)"'
-  # The worker's user journal (reap's oom_killed) is ssh.journal, one "<unit>: <message>" line each as -o cat prints them, and journalctl
-  # prints the lines whose unit matches its -u glob: none without the file, never this machine's own journal.
-  stub journalctl 'echo "journalctl $*" >> "$NOTES_FIXTURE/calls.log"; u=
-while [ $# -gt 0 ]; do [ "$1" != -u ] || u=$2; shift; done
-[ -n "$u" ] && [ -e "$NOTES_FIXTURE/ssh.journal" ] || exit 0
-while IFS= read -r l; do [[ ${l%%: *} != ${u//\\/\\\\} ]] || printf "%s\n" "$l"; done < "$NOTES_FIXTURE/ssh.journal"'
   unset FLEET_HOSTS_JSON
 }
 

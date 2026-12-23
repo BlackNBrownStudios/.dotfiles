@@ -243,7 +243,7 @@ unheld_branch() {
   assert_line 'item: huge done with pr:o/r#42, credited to arena (touches arena)'
   assert_line 'landed #42'
   run grep -c '^git -C [^ ]* fetch -q origin 5eedbase5eedbase 0123456789abcdef$' "$LOG"
-  assert_output 2  # workflow_gate, then validate_gate after the catch-up
+  assert_output 2  # workflow gate, then validate gate after the catch-up
   run grep -c '^git -C [^ ]* diff --name-status -M 5eedbase5eedbase...0123456789abcdef$' "$LOG"
   assert_output 2
 }
@@ -251,7 +251,7 @@ unheld_branch() {
 @test "files that cannot be read leave the item's project and never fail the landing" {
   item unread
   touch "$NOTES_FIXTURE/files.fail"
-  # Already merged: on an open PR unreadable files refuse the merge (validate_gate, its own case).
+  # Already merged: on an open PR unreadable files refuse the merge (validate gate, its own case).
   printf 'MERGED\n' >"$NOTES_FIXTURE/state"
   run "$LAND" 42 --item unread
   assert_success

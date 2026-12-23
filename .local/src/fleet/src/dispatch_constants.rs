@@ -35,8 +35,6 @@ pub const DISPATCH_TWIN_TOP: i64 = 5;
 pub const DISPATCH_TWIN_CHARS: i64 = 200;
 // mechanism: fixed detail width in the judge prompt.
 pub const DISPATCH_DETAIL_CHARS: usize = 800;
-// mechanism: fixed number of route moves per pass.
-pub const DISPATCH_EXIT_MAX: i64 = 40;
 // mechanism: fixed wait for an already-held start lock.
 pub const DISPATCH_START_WAIT: i64 = 120;
 // mechanism: fixed start grace before checking a missing session.
@@ -82,7 +80,6 @@ const EXPORTS: &[(&str, &dyn std::fmt::Display)] = &[
     (stringify!(DISPATCH_TWIN_TOP), &DISPATCH_TWIN_TOP),
     (stringify!(DISPATCH_TWIN_CHARS), &DISPATCH_TWIN_CHARS),
     (stringify!(DISPATCH_DETAIL_CHARS), &DISPATCH_DETAIL_CHARS),
-    (stringify!(DISPATCH_EXIT_MAX), &DISPATCH_EXIT_MAX),
     (stringify!(DISPATCH_START_WAIT), &DISPATCH_START_WAIT),
     (stringify!(DISPATCH_REAP_GRACE), &DISPATCH_REAP_GRACE),
     (stringify!(DISPATCH_REAP_CONFIRM), &DISPATCH_REAP_CONFIRM),

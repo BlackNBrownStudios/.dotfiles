@@ -1,0 +1,309 @@
+//! An item split over several PRs. settle_prior sees only the PRs an item records, and a full landing closes the item,
+//! which frees every item held after: it. So before it, an open PR in any repo of this PR's owner whose body names the
+//! item (its first "Item:" line, as own_item reads it) refuses the landing as a recorded one does: the item is split, so
+//! this PR lands --partial and that one closes it. A re-run that records a merged PR is refused too, since recording it in
+//! full closes the item the same way. Why: ar-2653 closed on public #2278 while private #949, naming it, was open and
+//! unrecorded, freeing an after: hold early (2026-11-17, ar-2665). The search (open_prs) reads GitHub's index (a PR opened
+//! under a minute ago may not be in it yet; on a spent GraphQL budget the gh wrapper waits for its reset, ar-6683) and
+//! lists the owner's open Forgejo PRs, which GitHub cannot see. Then the PRs the item's plan names with no "Item:" line,
+//! then the pair repo's pushed branches (`pair`).
+
+use std::path::Path;
+
+use super::ctx::{opt, text, Ctx};
+use super::{die, hold, pair, Gate, Stop};
+use crate::json::Value;
+use crate::land::open_prs::{self, Live};
+
+// gate: al-split-gate
+pub fn gate(c: &Ctx) -> Gate {
+    if c.partial || c.nwo().is_none() {
+        return Ok(());
+    }
+    let item = &c.item;
+    let hits = naming(c, None).or_else(|e| {
+        hold::pair_held(c, &format!("the search for open PRs naming {item}"), &e)?;
+        // gate: al-split-gate
+        die(format!(
+            "split: the search for open PRs naming {item} failed, nothing touched: {e}; re-run"
+        ))
+    })?;
+    let open: Vec<String> = hits
+        .iter()
+        .filter(|p| first_item(p) == *item && !mine(c, p))
+        .map(full)
+        .collect();
+    // gate: al-split-gate
+    stop(c, &open, &format!("names {item}"))?;
+    plan_prs(c, &hits)?;
+    pair::gate(c)
+}
+
+fn search(c: &Ctx, store_ok: bool) -> open_prs::Ctx {
+    open_prs::Ctx {
+        pr_ref: c.pr_ref.clone(),
+        fj: c.fj.clone(),
+        pub_dir: c.pub_dir.clone(),
+        priv_dir: c.priv_dir.clone(),
+        store_ok,
+    }
+}
+
+/// The open PRs whose body may name the item (OWNER searches that Forgejo owner alone, ar-8123). A failed read runs again
+/// with the PR store allowed only while the forgejo hold stands for this item, so its snapshot stands in for a Forgejo
+/// that is down (ar-9975); that second run repeats the GitHub searches, a cost paid only in an outage.
+fn naming(c: &Ctx, owner: Option<&str>) -> Result<Vec<Value>, String> {
+    let read = |store_ok| {
+        let mut live = Live::new(&c.fj, c.token.clone());
+        open_prs::naming(&mut live, &search(c, store_ok), &c.item, owner)
+    };
+    read(false).or_else(|e| match hold::held(c, &hold::pair(), &[]) {
+        Some(_) => read(true),
+        None => Err(e),
+    })
+}
+
+/// `<owner>/<repo>#<n>` of the open Forgejo .dotfiles-private PR whose first "Item:" line names the item, on stdout, or
+/// nothing: the overlay's other half. Forgejo only: the private repo lives there, under OWNER, its checkout's own, and
+/// GitHub's copy is a mirror whose PR numbers differ. A failed search is exit 1 with its error on stdout.
+pub fn item_pr(c: &Ctx, owner: &str) -> Gate {
+    match naming(c, Some(owner)) {
+        Ok(hits) => {
+            if let Some(p) = private_pr(&hits, &c.item) {
+                println!("{}", full(p));
+            }
+            Ok(())
+        }
+        Err(why) => {
+            println!("{why}");
+            Err(Stop::Exit(crate::land::cli::NO_ANSWER))
+        }
+    }
+}
+
+/// The first of HITS that is a Forgejo .dotfiles-private PR whose first "Item:" line names ITEM.
+fn private_pr<'a>(hits: &'a [Value], item: &str) -> Option<&'a Value> {
+    hits.iter().find(|p| {
+        first_item(p) == item
+            && text(p, "forge") == "fj"
+            && repo(p).to_lowercase().ends_with("/.dotfiles-private")
+    })
+}
+
+/// The slug on a PR body's first "Item:" line, "" with none, as own_item reads it.
+fn first_item(pr: &Value) -> String {
+    let body = text(pr, "body").replace('\r', "");
+    let line = body.lines().find_map(|l| l.strip_prefix("Item:"));
+    let rest = line.unwrap_or("").trim_start_matches(' ');
+    let slug = rest.split(char::is_whitespace).next();
+    slug.unwrap_or("").to_string()
+}
+
+fn repo(pr: &Value) -> String {
+    pr.dig(&["repository", "nameWithOwner"]).text()
+}
+
+fn full(pr: &Value) -> String {
+    format!("{}#{}", repo(pr), text(pr, "number"))
+}
+
+/// PR is the one this landing merges.
+fn mine(c: &Ctx, pr: &Value) -> bool {
+    let forge = ["fj", "gh"][usize::from(c.fj.is_empty())];
+    text(pr, "forge") == forge && full(pr).eq_ignore_ascii_case(&c.pr_ref)
+}
+
+/// Refuse a full landing while the PRs OPEN are, naming the way out: this PR --partial, then the others, the last with
+/// the full flags.
+fn stop(c: &Ctx, open: &[String], why: &str) -> Gate {
+    let Some(first) = open.first() else {
+        return Ok(());
+    };
+    let (pr, item, repo) = (&c.pr, &c.item, opt(" --repo ", &c.repo));
+    let (of, n) = first.rsplit_once('#').unwrap_or((first, ""));
+    // gate: al-split-gate
+    die(format!("{} is open and {why}, which a full landing would close: land #{pr} --partial (agent-land {pr}{repo} --item {item} --partial), then {first} with the full flags (agent-land {n} --repo {of} --item {item}), any other listed first with --partial; if {first} is not {item}'s work, drop its \"Item: {item}\" line or its mention in the plan", open.join(" ")))
+}
+
+/// The item's own plan (the session plan one-shot writes, $PLAN_STORE/_live/<item>.md, and a --plan pointer stub) names
+/// the PRs its work spans, and one still open on either forge refuses a full landing as an "Item:" line does, unless its
+/// body's first "Item:" line names another item (that one is another item's work the plan only mentions). Only a ref
+/// naming its repo counts: a bare #N is ambiguous across the repos one item spans, and the phase tick writes one from any
+/// repo. The multi-phase plan an item's plan: names is not read, since its other phases' PRs are other items'. Why:
+/// hc-730 closed on public #3979, landed without --partial, while Forgejo .dotfiles-private#1, which its plan named and
+/// whose body had no "Item:" line, was still open (2026-11-30, ar-7466).
+fn plan_prs(c: &Ctx, hits: &[Value]) -> Gate {
+    let item = &c.item;
+    let own = format!("{}/_live/{item}.md", c.plan_store);
+    let real = |p: &str| std::fs::canonicalize(p).ok();
+    let mut files: Vec<&str> = Vec::new();
+    if Path::new(&own).is_file() {
+        files.push(&own);
+    }
+    if !c.stub.is_empty() && real(&c.stub) != real(&own) {
+        files.push(&c.stub);
+    }
+    let refs = refs(&plan_text(&files)?);
+    if refs.is_empty() {
+        return Ok(());
+    }
+    let named = files.join(" ");
+    let list = Value::Arr(hits.to_vec()).to_json();
+    let mut live = Live::new(&c.fj, String::new());
+    let all = open_prs::listed(&mut live, &search(c, false), &list).or_else(|e| {
+        hold::pair_held(c, &format!("listing open PRs for the refs {named} names"), "")?;
+        // gate: al-split-gate
+        die(format!("split: listing open PRs for the refs {named} names failed, nothing touched: {e}; re-run"))
+    })?;
+    let ours = |p: &Value| matches!(first_item(p), s if s.is_empty() || s == *item);
+    let open: Vec<String> = all
+        .iter()
+        .filter(|p| !mine(c, p) && ours(p) && refs.iter().any(|r| names(r, &full(p))))
+        .map(full)
+        .collect();
+    // gate: al-split-gate
+    stop(
+        c,
+        &open,
+        &format!("named by the plan {named}, so {item}'s work is not all landed"),
+    )
+}
+
+/// The plan FILES as one text. A byte that is no UTF-8 (pasted log text) costs only itself, never the file's refs, and a
+/// file that cannot be read refuses: skipped, an open PR it names would not stop the landing that closes the item.
+fn plan_text(files: &[&str]) -> Gate<String> {
+    let mut text = String::new();
+    for f in files {
+        match std::fs::read(f) {
+            Ok(b) => text += &(String::from_utf8_lossy(&b) + "\n"),
+            // gate: al-split-gate
+            Err(e) => return die(format!("split: reading the plan {f} failed, so the PRs it names are unknown, nothing touched: {e}; re-run")),
+        }
+    }
+    Ok(text)
+}
+
+/// The plan's REF names the PR FULL: owner/repo#N, repo#N, or the repo less its leading dot.
+fn names(r: &str, full: &str) -> bool {
+    let full = full.to_lowercase();
+    let short = full.split_once('/').map_or(full.as_str(), |(_, s)| s);
+    r == full || r == short || short.strip_prefix('.') == Some(r)
+}
+
+/// The PR refs TEXT names, lower case: owner/repo#N, repo#N (also written "repo #N", which "home-config #1665" is) and a
+/// PR URL as owner/repo#N. A word before " #N" that is no repo of the owner matches no open PR, so prose ("landed as
+/// #12") costs nothing.
+fn refs(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = text.lines().flat_map(line_refs).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn line_refs(line: &str) -> Vec<String> {
+    let name = |ch: char| ch.is_ascii_alphanumeric() || "_.-".contains(ch);
+    let digits = |s: &str| {
+        let end = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+        s[..end].to_string()
+    };
+    let mut out = Vec::new();
+    for (at, _) in line.match_indices('#') {
+        let n = digits(&line[at + 1..]);
+        let before = &line[..at];
+        let before = before.strip_suffix(' ').unwrap_or(before);
+        let start = before.rfind(|c: char| !name(c) && c != '/').map_or(0, |i| {
+            i + before[i..].chars().next().map_or(1, char::len_utf8)
+        });
+        let parts: Vec<&str> = before[start..].split('/').collect();
+        let whole = parts.iter().all(|p| !p.is_empty());
+        if !n.is_empty() && whole && parts.len() <= 2 {
+            out.push(format!("{}#{n}", parts.join("/")).to_lowercase());
+        }
+    }
+    for (at, _) in line.match_indices("://") {
+        let rest = line[at + 3..]
+            .split(char::is_whitespace)
+            .next()
+            .unwrap_or("");
+        let parts: Vec<&str> = rest.splitn(5, '/').collect();
+        let [_, owner, repo, "pull" | "pulls", n] = parts[..] else {
+            continue;
+        };
+        let n = digits(n);
+        if !n.is_empty()
+            && [owner, repo]
+                .iter()
+                .all(|p| !p.is_empty() && p.chars().all(name))
+        {
+            out.push(format!("{owner}/{repo}#{n}").to_lowercase());
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::json;
+
+    fn pr(repo: &str, n: u32, forge: &str, body: &str) -> Value {
+        json::parse(&format!(r#"{{"number":{n},"repository":{{"nameWithOwner":"{repo}"}},"body":"{body}","forge":"{forge}"}}"#)).unwrap()
+    }
+
+    #[test]
+    fn a_prs_item_is_its_first_item_line() {
+        let item = |b: &str| first_item(&pr("o/r", 1, "gh", b));
+        assert_eq!(item(r"x\r\nItem:  a-1 \r\nItem: b"), "a-1");
+        assert_eq!(item(r"see Item: a"), "");
+        assert_eq!(item(r"Item:\nItem: b"), "");
+    }
+
+    #[test]
+    fn the_private_half_is_the_forgejo_private_pr_naming_the_item() {
+        let mine = pr("Me/.Dotfiles-Private", 7, "fj", "Item: a");
+        let others = [
+            pr("me/.dotfiles-private", 1, "gh", "Item: a"),
+            pr("me/.dotfiles", 2, "fj", "Item: a"),
+            pr("me/x.dotfiles-private", 3, "fj", "Item: a"),
+            pr("me/.dotfiles-private", 4, "fj", "Item: ab"),
+            pr("me/.dotfiles-private", 5, "fj", "see a"),
+        ];
+        assert!(private_pr(&others, "a").is_none());
+        let hits = [&others[..], &[mine]].concat();
+        assert_eq!(
+            full(private_pr(&hits, "a").unwrap()),
+            "Me/.Dotfiles-Private#7"
+        );
+    }
+
+    #[test]
+    fn a_same_numbered_pr_on_the_other_forge_is_not_this_one() {
+        let c = Ctx {
+            pr_ref: "O/r#7".into(),
+            ..Ctx::default()
+        };
+        assert!(mine(&c, &pr("o/r", 7, "gh", "")));
+        assert!(!mine(&c, &pr("o/r", 7, "fj", "")));
+    }
+
+    #[test]
+    fn a_plan_with_a_stray_byte_keeps_its_refs_and_one_unread_refuses() {
+        let s = crate::test_util::Scratch::new("gate-split");
+        let plan = s.0.join("plan.md").to_string_lossy().to_string();
+        std::fs::write(&plan, b"caf\xe9 log\nhome-config #1665\n").unwrap();
+        assert_eq!(refs(&plan_text(&[&plan]).unwrap()), ["home-config#1665"]);
+        let gone = format!("{plan}.gone");
+        assert!(matches!(plan_text(&[&plan, &gone]), Err(Stop::Die(why)) if why.contains(&gone)));
+    }
+
+    #[test]
+    fn a_plan_names_a_pr_by_repo_or_url_and_never_by_a_bare_number() {
+        let got = refs("home-config #1665, O/R#2 (.dotfiles-private#3) #4\nhttps://h.x/o/p/pulls/5/files and a/b/c#6");
+        assert_eq!(
+            got,
+            [".dotfiles-private#3", "home-config#1665", "o/p#5", "o/r#2"]
+        );
+        assert!(names("dotfiles#3", "Me/.dotfiles#3"));
+        assert!(names("o/r#2", "O/r#2") && !names("r#2", "o/r#22"));
+    }
+}

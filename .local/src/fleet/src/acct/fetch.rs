@@ -4,7 +4,7 @@
 //! rate Prometheus measures, the 24 h spend, and the loop that turns them into usage rows (usage.rs)
 //! for the report verbs (cli.rs). Every reading is cached under the probe's cache dir for its TTL.
 
-use super::accounts::{accounts_in, env_set, stdout_of, Ctx};
+use super::accounts::{accounts_in, stdout_of, Ctx};
 use super::base::{self, Base, RowRead};
 use super::lives;
 use super::read;
@@ -12,6 +12,7 @@ use super::route::{source_host, written_ago, Probe};
 use super::sources::{self, Conf, Source};
 use super::token;
 use super::usage::{self, Inputs};
+use crate::env_set;
 use crate::json::{self, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -25,7 +26,7 @@ const CLAUDE_SESSION_RATE: &str = "0.25";
 
 const MESSAGES_URL: &str = "https://api.anthropic.com/v1/messages";
 
-/// What the readers work from: the probe (cache, TTL, harnesses.json, the bash libs, the clock),
+/// What the readers work from: the probe (cache, TTL, harnesses.json, fleet-host-run, the Prometheus reader, the clock),
 /// the sources file and this host's name, the process table and home, and the settings cli.rs's
 /// `Env` read from pace.conf and the live overrides.
 pub struct Reader<'a> {
@@ -798,7 +799,7 @@ mod tests {
             cache: s.0.join("cache"),
             ttl: 300,
             harnesses: s.0.join("h.json"),
-            lib: s.0.join("no-lib"),
+            host_run: s.0.join("no-fleet-host-run"),
             prom: Box::new(move |q, _, secs| {
                 asked.asked.borrow_mut().push((secs.into(), q.into()));
                 asked.answer.borrow().clone().ok_or(Unread::Failed)

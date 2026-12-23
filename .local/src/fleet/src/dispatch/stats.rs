@@ -21,8 +21,8 @@ use std::path::Path;
 const REAP_BY: &str = "fleet-dispatch-reap"; // mechanism: the actor name the record's lines carry
 
 /// The pass-wide holds of gates.tsv, each published as a 0/1.
-const HOLDS: [&str; 9] = [
-    "hold", "restore", "room", "usage", "github", "machine", "pace", "units", "state",
+const HOLDS: [&str; 8] = [
+    "hold", "restore", "room", "usage", "machine", "pace", "units", "state",
 ];
 
 fn whole(n: i64) -> Value {

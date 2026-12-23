@@ -9,13 +9,11 @@ bats_require_minimum_version 1.5.0
 @test "chain: the release link counts a sheet project or a prod app its tag owns a day past its cut, and a sheet off its tag" {
   chain_fixture
   # tools ships v1.2.3 by tag; game has no tag, so its sheet counter owns it, typed game or not
-  export PROJECT_NAME_LIB="$SANDBOX/project-name.sh"
-  cat > "$PROJECT_NAME_LIB" <<LIB
-. "$REPO_ROOT/.config/shared-hooks/project-name.sh"
-project_release_version() { [ "\$1" != tools ] || cat "$SANDBOX/tag" 2>/dev/null; }
-project_field() { case "\$1 \$2" in "game type") cat "$SANDBOX/type" 2>/dev/null ;; "tools type") cat "$SANDBOX/tools-type" 2>/dev/null ;; esac; return 0; }
-LIB
-  echo v1.2.3 > "$SANDBOX/tag"
+  export PROJECT_MAP_FILE="$SANDBOX/project-map.json"
+  jq -n --arg p "$SANDBOX/tools" '{paths: {($p): "tools"}, trackers: {game: {}, tools: {}}}' > "$PROJECT_MAP_FILE"
+  typed() { jq --arg n "$1" --arg t "$2" '.trackers[$n].type = $t' "$PROJECT_MAP_FILE" > "$PROJECT_MAP_FILE.x" && mv "$PROJECT_MAP_FILE.x" "$PROJECT_MAP_FILE"; }
+  repo() { git -C "$SANDBOX/tools" -c user.email=t@t -c user.name=t "$@"; }
+  mkdir "$SANDBOX/tools"; repo init -q; repo commit -q --allow-empty -m a; repo tag v1.2.3
   cp "$PJSON" "$PJSON.ok"
   rel() { # $1=game's due_on (- for not due) $2=tools' sheet version
     jq -c --arg d "$1" --arg v "$2" '(.[] | select(.name == "game")) += {profile: "bnb", version: "v0.3.0",
@@ -25,13 +23,12 @@ LIB
   yesterday=$(date -d "@$((T0 - 86400))" +%F) today=$(date -d "@$T0" +%F)
   # due, and a pass has had all day to cut it; typed game counts the same (ar-3450: three focus
   # games sat uncut for weeks while this read skipped a game with no tag of its own)
-  echo game > "$SANDBOX/type"; rel "$yesterday" v1.2.4
+  typed game game; rel "$yesterday" v1.2.4
   run "$SUBJECT" chain --check
   assert_failure 1
   assert_output 'release_overdue 1 (max 0)'
   run "$SUBJECT" chain
   assert_line "release_overdue: bnb/game v0.3.0 due since $yesterday"
-  rm "$SANDBOX/type"
   # a profile with automation = false is no fleet debt
   jq -c '(.[] | select(.name == "game")).automation = false' "$PJSON" > "$PJSON.x" && mv "$PJSON.x" "$PJSON"
   run "$SUBJECT" chain --check
@@ -57,11 +54,11 @@ LIB
     assert_success
   done
   # a tag that is not vX.Y.Z counts as nothing
-  echo v0.0.1-dev-baseline > "$SANDBOX/tag"; rel - v1.3.0
+  repo tag -d v1.2.3; repo tag v0.0.1-dev-baseline; rel - v1.3.0
   run "$SUBJECT" chain --check
   assert_success
   # a human target wins over the cadence: past it counts for any owner, a future one quiets a due cadence
-  echo v1.2.3 > "$SANDBOX/tag"
+  repo tag v1.2.3
   target() { jq -c --arg n "$1" --arg on "$2" '(.[] | select(.name == $n)) += {target_version: "v1.3.0", target_on: $on}' "$PJSON" > "$PJSON.x" && mv "$PJSON.x" "$PJSON"; }
   rel - v1.2.4; target tools "$yesterday"
   run "$SUBJECT" chain --check
@@ -78,13 +75,13 @@ LIB
   # a prod app its tag owns, due a day past its cadence with no tag, counts; the same project at
   # another stage, or of another type, does not (wave-roll cannot cut a tag-owned version)
   tagdue() { jq -c --arg d "$yesterday" --arg s "$1" '(.[] | select(.name == "tools")) += {stage: $s, release: {due: true, due_on: $d}}' "$PJSON" > "$PJSON.x" && mv "$PJSON.x" "$PJSON"; }
-  rel - v1.2.4; tagdue beta; echo app > "$SANDBOX/tools-type"
+  rel - v1.2.4; tagdue beta; typed tools app
   run "$SUBJECT" chain --check
   assert_success
-  rel - v1.2.4; tagdue prod; echo game > "$SANDBOX/tools-type"
+  rel - v1.2.4; tagdue prod; typed tools game
   run "$SUBJECT" chain --check
   assert_success
-  rel - v1.2.4; tagdue prod; echo app > "$SANDBOX/tools-type"
+  rel - v1.2.4; tagdue prod; typed tools app
   run "$SUBJECT" chain --check
   assert_failure 1
   assert_output 'release_overdue 1 (max 0)'
@@ -101,7 +98,6 @@ LIB
   rel - v1.2.4; tagdue prod; target tools "$today"
   run "$SUBJECT" chain --check
   assert_success
-  rm "$SANDBOX/tools-type"
   # an unreadable project list reads ?, never 0
   BENCH_PROJECTS_CMD=false run "$SUBJECT" chain --json
   assert_equal "$(jq -c '[.release_overdue["7d"], .version_tag_drift["7d"]]' <<<"$output")" '[null,null]'

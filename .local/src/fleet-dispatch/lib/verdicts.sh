@@ -2,31 +2,48 @@
 # fleet-dispatch lib/verdicts.sh: The judge's model call and its verdict cache, and what a skip does next: route_rows moves each unowned row to its owner, the decision sheet among them (report, verdicts, suggest, route).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# judge <candidates> -- one model call for the unjudged rows; every verdict lands in the cache. Each
+JUDGE_BATCH=40   # rows one model call carries: a size, not a limit, since every row is asked: a pass's rest by fleet-promote (judge_once)
+
+# judge <candidates> -- a verdict for every unjudged row, JUDGE_BATCH rows a model call; each verdict lands in the cache. Each
 # names the policy rule that decided it (`rule`, an id judge_rules reads from the policy) and its
 # call (`judge_call`, its calls.jsonl line). Rows the reply left out are asked for once more in a
 # call of their own: on 2026-11-11 ucp-469 was left out at 07:18 and judged at 07:33, but its error
 # verdict held runner-score red for 24h. A row the calls could not judge gets an `error` verdict
-# saying why: the call failed, the reply named no rule of the policy, or both calls left it out.
+# saying why: the call failed, the reply named no rule of the policy, or both calls left it out. A failed
+# call fails its own rows alone; a second one in a row is a judge that is down, which ends the calls as a budget
+# stop does, and the rows not asked keep no line. A pass (JUDGE_NOWAIT) makes one batch's call (judge_once).
 judge() {
-  local cands="$1" verdicts cid rc missing left rules caps psig
+  local cands="$1" rc=0 brc fails=0 rules caps psig batch
   [ -n "$cands" ] || return 0
-  # Over the cap, each project's best-ranked row (RANK_JQ) in turn, then each one's second, and so
-  # on: in rank order alone the cap re-judged the same agent-runtime rows and never reached notes-cockpit.
-  # Within a round a cleanup row goes first, and rank already puts it first in its project; ahead of
-  # the rounds it took every slot from a project with no cleanup (review of #1222).
+  # Each project's best-ranked row (RANK_JQ) in turn, then each one's second, and so on, so a budget stop
+  # leaves no project unread. Within a round a cleanup row goes first, and rank already puts it first in its
+  # project; ahead of the rounds it went before every row of a project with no cleanup (review of #1222).
   rules=$(policy_rules)
   # shellcheck disable=SC2086 # the classes are a word list
   caps=$(dispatch_store capability-names -- $DISPATCH_HUMAN_CLASSES <<<"$(capability_keys "$DISPATCH_CAPABILITIES_DOC")")
-  # bounded: a numeric setting
-  cands=$(jq -sc --argjson max "$DISPATCH_JUDGE_MAX" "$RANK_JQ"'
+  cands=$(jq -sc "$RANK_JQ"'
       rank | to_entries | group_by(.value.project)
       | map(to_entries | map({round: .key, i: .value.key, row: .value.value})) | flatten
-      | sort_by(.round, (.row.cleanup // 1), .i) | .[:$max][].row' <<<"$cands")
+      | sort_by(.round, (.row.cleanup // 1), .i)[].row' <<<"$cands")
   [ -r "$DISPATCH_POLICY" ] && psig=$(policy_sig) || { JUDGE_WHY="no policy at $DISPATCH_POLICY, or its sig did not read"; say "$JUDGE_WHY"; return 1; }
   [ -z "$DISPATCH_SCHEMA" ] || jq -e '.properties.verdicts.type == "array"' "$DISPATCH_SCHEMA" >/dev/null 2>&1 ||
     { JUDGE_WHY="no readable schema with a verdicts array at $DISPATCH_SCHEMA"; say "$JUDGE_WHY"; return 1; }
   mkdir -p "$DIR"
+  while [ -n "$cands" ]; do
+    batch=$(head -n "$JUDGE_BATCH" <<<"$cands"); cands=$(tail -n +"$((JUDGE_BATCH + 1))" <<<"$cands")
+    judge_batch "$batch" "$rules" "$caps" "$psig"; brc=$?
+    [ "$brc" != "$EX_BUDGET" ] || return "$brc"
+    [ "$brc" = 0 ] || rc=$brc
+    fails=$(( brc ? fails + 1 : 0 ))
+    [ -z "${JUDGE_NOWAIT:-}" ] && [ "$fails" -lt 2 ] || break
+  done
+  return "$rc"
+}
+
+# judge_batch <rows> <policy rule ids> <capability names> <policy sig> -- judge's one call for <rows>, and the one
+# retry for those the reply left out.
+judge_batch() {
+  local cands="$1" rules="$2" caps="$3" psig="$4" verdicts cid rc missing left
   cid=$(judge_call_id)
   judge_ask "$cands" "$cid" "$rules" "$caps" "$psig"; rc=$?
   # A budget stop is no verdict on any row, so it leaves no error line and they are judged again.
@@ -165,19 +182,6 @@ size_back() {
     | [$r.profile, .project, .owner, .key, (.size | ascii_downcase)] | @tsv' <<<"$2")
 }
 
-# exits_eligible -> JSON array of the projects the judge covers (cmd_candidates: a stage from dev on; a draft is left out on purpose, so its plain rows keep their rows and its rollup row, sized m, takes no size exit; not on
-# DISPATCH_OFF_PROJECTS), which take_approved_rows keeps to.
-exits_eligible() {
-  local elig='' ep es ec
-  for ec in $DISPATCH_PROFILES; do
-    while IFS=$'\t' read -r ep es _; do
-      [ -n "$ep" ] || continue
-      dispatchable "$(stage_of "$es")" && [ -z "$(off_project "$ep")" ] && elig+="$ep"$'\n'
-    done < <(notes --profile "$ec" projects 2>/dev/null)
-  done
-  jq -Rsc 'split("\n") | map(select(length > 0))' <<<"$elig"
-}
-
 # sheet_row <profile> <project> <row id> <row body> [detail line]... -- hand the agent row to the human: `ptask owner`
 # retags it #owner/human in place, its id kept (so a row gated #after/ on it still is), with each detail line (the
 # capability that says why it is the human's) added to its brief, then its #worker/ tags come off, so no worker takes
@@ -198,7 +202,7 @@ sheet_row() {
 # the human drops a row (notes ptask drop). SHEET_Q opens its question, which is how a reader tells a sheet from any
 # other ask. A row on it is gated #ask/<sheet>/line, a gate no answer clears (line is no option), so every answer is
 # settled line by line (settle_sheet_line), never by ask_pending's one answer for every row. A project dispatch does
-# not list (unlisted_projects), or is off (DISPATCH_OFF_PROJECTS)
+# not list (covered.rs unlisted_projects), or is off (DISPATCH_OFF_PROJECTS)
 # is one line for all those rows, each gated #ask/<sheet>/project (project_join): start the project, or its rows go to
 # its Inbox, recommending leave, or inbox when no row has a brief (plan mighty-dawn P14, show-me-all-347 P6).
 # agent-ask reads SHEET_Q too, to tell an answer to a sheet (fleet src/ask/due.rs; agent_ask_standing_batch.bats fails when the two drift).
@@ -222,7 +226,7 @@ sheet_join() {
 }
 
 # project_join <profile> <project> <why> <board json> <recommendation> <row id>... -- the rows a project line decides
-# (ROW_STATE_JQ on_line), one line on its board's open decision sheet (sheet_put, gate #ask/<sheet>/project): start the
+# (rowstate_contract.rs on_line), one line on its board's open decision sheet (sheet_put, gate #ask/<sheet>/project): start the
 # project or send its rows to its Inbox. <recommendation> is leave or inbox, which recs takes (sheet_pick).
 project_join() {
   local prof=$1 p=$2 why=$3 board=$4 rec=$5 ids
@@ -345,7 +349,7 @@ exits_pass() {
   return "$rc"
 }
 
-# route_rows <row-state json file> [--dry-run] -- take the move ROW_STATE_JQ gave each unowned row of the record, and
+# route_rows <row-state json file> [--dry-run] -- take the move row-state (rowstate_contract.rs) gave each unowned row of the record, and
 # each live one's link
 # (QUEUE.md, Board contract), so its owner is live on the next record: `shape` promotes the row as a shaping item
 # (promote, its slug the row id, tagged `shaping`: the row stays on the board, started, and the item's session splits it into rows S or
@@ -354,18 +358,18 @@ exits_pass() {
 # `rec` says: the human sheet with the capability the judge named kept on its line, leave for a kind off or a
 # human-merge row with no key, ar-7830), `gate` tags it with the gate its waits skip named, `ungate` takes off
 # each #after/ on a row dropped or never filed, so the judge reads the row again, or, where the dropped row's work moved
-# to open rows, gates it on those instead, as reap's follow_moved_gates does (moved_copy; plan mighty-dawn P13, ar-7842), and each dead
+# to open rows, gates it on those instead, as reap's follow_moved_gates does (fleet src/dispatch/movedgates.rs; plan mighty-dawn P13, ar-7842), and each dead
 # #outbox/<slug>, gating it on the open rows filed #from/<slug> (outbox_copy, ar-8441), and each #pr/ on a PR closed
 # unmerged, which no merge can clear and no copy carries (ar-8776),
 # `link` links an open item's story row to that item (agent-queue link, ar-7563), `settle` runs reap's settle on the
 # started rows no live item names, once a run (route_settle, ar-8999), and `project` puts every row a
-# project line decides (ROW_STATE_JQ on_line) on one line of its board's sheet (project_join, plan mighty-dawn P14). It posts no
-# ask of its own per row: a start-or-drop ask per row held every start of a pass and let the judge of asks drop rows (2026-12-06). A row the board no longer has open on the agent lane is left. At most
-# DISPATCH_EXIT_MAX moves a run (0 is no cap), a link not counted (its own `linked N` line), but a project line is never split (exit_capped): the `project` rows of a
+# project line decides (rowstate_contract.rs on_line) on one line of its board's sheet (project_join, plan mighty-dawn P14). It posts no
+# ask of its own per row: a start-or-drop ask per row held every start of a pass and let the judge of asks drop rows (2026-12-06). A row the board no longer has open on the agent lane is left. A run
+# moves every row that has a move; a link has its own `linked N` line, and the `project` rows of a
 # project gather in proj_ids and go on one line once the loop has them all (project_lines). --dry-run prints `<move> TAB <project> TAB <id> TAB <why>` per row and
 # moves nothing.
 route_rows() {
-  local dry='' board rows mv prof p id gate rec item gated why raw g c to end dead_json copy_json out moved=0 linked=0 settle=''
+  local dry='' board rows mv prof p id gate rec item gated why raw g c to out moved=0 linked=0 settle=''
   local -a untag dead_ids
   local -A sheet_of=() copy_of=() proj_ids=() proj_why=() proj_rec=()
   [ "${2:-}" != --dry-run ] || dry=1
@@ -376,7 +380,6 @@ route_rows() {
   while IFS=$'\x1f' read -r mv prof p id gate rec item gated why raw; do
     [ -n "$id" ] || continue
     [ "$prof" != - ] || prof=''
-    [ "$mv" = link ] || [ "$mv" = settle ] || ! exit_capped "$mv" "${proj_ids[$prof/$p]:-}" "$moved" || continue
     [ -z "$dry" ] || { printf '%s\t%s\t%s\t%s\n' "$mv" "$p" "$id" "$why"; continue; }
     raw=${raw#- \[?\] }; raw=${raw%%<!--*}; raw=${raw%"${raw##*[![:space:]]}"}
     case "$mv" in
@@ -390,14 +393,18 @@ route_rows() {
       gate)
         np "$prof" ptask "$p" --owner agent tag --add "$gate" "$id" </dev/null >/dev/null 2>&1 || { say "route: could not gate $p $id #$gate"; continue; } ;;
       ungate)
-        untag=() copy_of=() dead_json='' copy_json='' dead_ids=()
+        untag=() copy_of=() dead_ids=()
         for g in $gate; do [[ $g != after/* ]] || dead_ids+=("${g#after/}"); done
-        [ ${#dead_ids[@]} = 0 ] || moved_copies_load "${dead_ids[@]}" || { say "route: could not read where the rows $p $id waits on went"; continue; }
+        if [ ${#dead_ids[@]} -gt 0 ]; then
+          out=$(dispatch_store moved-copies --self "$id" -- "${dead_ids[@]}" <<<"$board") ||
+            { say "route: could not read where the rows $p $id waits on went"; continue; }
+          while IFS=$'\t' read -r g to; do copy_of[$g]=$to; done <<<"$out"
+        fi
         for g in $gate; do
           case "$g" in
             outbox/*) outbox_copy "${g#outbox/}" "$id" "$prof" ;;
             pr/*) to='' ;;
-            *) moved_copy "${g#after/}" "$id" ;;
+            *) to=${copy_of[${g#after/}]:-} ;;
           esac
           untag+=(--remove "$g")
           for c in $to; do untag+=(--add "after/$c"); done
@@ -453,7 +460,7 @@ outbox_copy() {
         and any((.raw // "") | ascii_downcase | splits("\\s+"); . == $f)) | .id] | unique | join(" ")' <<<"$board")
 }
 
-# route_settle " <project>:<id> ..." -- route's settle move: the started rows no live item names (ROW_STATE_JQ) go by
+# route_settle " <project>:<id> ..." -- route's settle move: the started rows no live item names (rowstate_contract.rs) go by
 # reap's own rules once now, not at the next pass's reap: reap_done_rows un-starts or drops the row of an item that
 # ended failed or cancelled, and unstart_orphans closes one whose item landed (land_orphan) or, past
 # DISPATCH_REAP_GRACE, closed ok with no PR (orphan_settle), leaving the rest to the orphan timer. Such an item ended
@@ -472,13 +479,6 @@ route_settle() {
   [ -n "$out" ] || return 0
   logline "route: settle of the started agent rows no live item names: $(paste -sd ';' <<<"$out")"
   say "route: settled $(grep -c . <<<"$out") started row(s) no live item names"
-}
-
-# exit_capped <move> <ids of its project on this run's line> <moves so far> -- rc 0 when DISPATCH_EXIT_MAX stops this
-# move (0 is no cap; a link, one queue write, is never capped or counted); a project with a row on this run's line takes the rest of its rows past it: one project, one line.
-exit_capped() {
-  [ "$1" != project ] || [ -z "$2" ] || return 1
-  [ "$DISPATCH_EXIT_MAX" != 0 ] && [ "$3" -ge "$DISPATCH_EXIT_MAX" ]
 }
 
 # shape_brief <project> <row id> <gated: 1 or -> <why> <row text> [rec] -> the task of a row's shaping item (route_rows): the
@@ -523,7 +523,7 @@ candidates_write() { cmd_suggest --write "$CANDIDATES"; }
 # a judge call wrote none, and the bar hid the candidates rows past SNAPSHOT_STALE_SECS (2026-12-10, ar-8872). The tail
 # reads the boards again (26 s on 170 rows, 2026-12-10) only when the early write did not land (no snapshot, or one older
 # than this pass: SECONDS is its age) or the judge wrote verdicts since (the verdicts file is newer). A start leaves the
-# snapshot as it is, as candidates_drop took its row out; what the post-pass steps change shows from the next pass.
+# snapshot as it is, as promote took its row out (feed.rs); what the post-pass steps change shows from the next pass.
 candidates_end_write() {
   local now; now=$(date +%s)
   [ ! -e "$CANDIDATES" ] || [ "$VERDICTS" -nt "$CANDIDATES" ] || (( now - $(stat -c %Y "$CANDIDATES") > SECONDS )) || return 0
@@ -538,25 +538,6 @@ candidates_end_write() {
 latest_verdicts() {
   [ -f "$VERDICTS" ] || return 0
   dispatch_store latest-verdicts --file "$VERDICTS" --tries "$DISPATCH_FIX_TRIES" --skip-cut "$(skip_cut)" 2>/dev/null
-}
-
-# pr_rule_verdict <rule> <project> <lane> <key> -- rc 0 when the row's latest verdict is a dispatch under one of
-# policy.md's PR-only rules (legal-pr, auth-pr), or its earlier item (a restart after a `failed` verdict finds none in
-# force) carries the rule as a tag. promote tags its item with the rule, item_brief runs that PR-only and parks the PR
-# for the human: legal-pr a privacy or terms draft whose text the human approves (ask VrW5JU, ar-7194), auth-pr an
-# auth row of the human-merge list (candidates.rs authpr, hc-2205).
-pr_rule_verdict() {
-  agent-queue show "$4" --json 2>/dev/null | jq -e --arg r " $1 " '(" " + (.tags // "") + " ") | contains($r)' >/dev/null 2>&1 ||
-    latest_verdicts | jq -e --arg r "$1" --arg p "$2" --arg l "$3" --arg k "$4" \
-      'select(.project == $p and .owner == $l and .key == $k and .verdict == "dispatch" and .rule == $r)' >/dev/null
-}
-
-# pr_rule_tags <project> <lane> <key> <tags> -> the tags plus each PR-only rule (legal-pr, auth-pr) the row's
-# verdict names (pr_rule_verdict), each once: promote's tags for the item.
-pr_rule_tags() {
-  local r t="$4"
-  for r in legal-pr auth-pr; do ! pr_rule_verdict "$r" "$1" "$2" "$3" || [[ " $t " == *" $r "* ]] || t="${t:+$t }$r"; done
-  printf '%s' "$t"
 }
 
 # judge_failed -- the words a pass whose judge failed carries, with the judge's own reason.

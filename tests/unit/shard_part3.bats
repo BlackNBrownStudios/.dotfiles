@@ -150,24 +150,52 @@ sides() {
   # the lines, which sent 56 of the 59 home while hosted emptied.
   run sides 3 ""
   assert_output "3 56"
-  run sides 3 "0 60 170 60"
+  run sides 3 "0 60 100 60 70"
   assert_output "59 0"
-  # Hosted full, nothing waiting at home: all home (2026-12-07 18:47Z, 227 waiting on hosted).
-  run sides 0 "227 60 0 10"
+  # Hosted full with a long line, home short: all home (2026-12-07 18:47Z, 227 waiting on hosted).
+  run sides 0 "227 60 0 10 0"
   assert_output "0 59"
   # Both have a line: the shards even them out. 40 + h over 60 against 10 + k over 30 meets at 1.2 turns each.
-  run sides 0 "40 60 10 30"
+  run sides 0 "40 60 10 30 0"
   assert_output "33 26"
   # Home jobs waiting and none running: that side is not moving, so all hosted.
-  run sides 0 "20 60 5 0"
+  run sides 0 "20 60 5 0 0"
   assert_output "59 0"
+  # None waiting at home and room there for the whole pick: no line, so an idle pool wins over a full hosted
+  # side with nothing waiting (ar-11468), over one with a long line, and whatever hosted's slot count is.
+  for i in "0 60 0 0 1" "0 60 0 0 6" "0 60 0 6 0" "200 60 0 0 6" "0 10 0 0 5"; do
+    run sides 0 "$i"
+    assert_output "0 59"
+  done
+  # The pick's own shards count past what the pool runs at once, 65: 59 planned there by another run leave
+  # room for 6, and the rest even out. The rule that left them out sent all 59 home, 118 for 65 places
+  # (run 51228814002, 2026-12-23: they waited up to 499 s).
+  run sides 0 "0 60 0 0 59"
+  assert_output "25 34"
+  run sides 0 "0 60 0 1 59"
+  assert_output "26 33"
+  # 90 running is more than 65, so that is what it runs at once: every shard past it is a line.
+  run sides 0 "0 60 0 90 0"
+  assert_output "24 35"
+  # A long hosted line still sends the pick home while the pool's is shorter.
+  run sides 0 "200 60 0 0 59"
+  assert_output "0 59"
+  # Planned past what it runs at once is a line: 245 over 65 there against 100 + h over 60 on hosted.
+  run sides 0 "100 60 0 10 300"
+  assert_output "59 0"
+  # 80 running and 40 planned: 40 + k over 80 there against 1 + h over 60.
+  run sides 0 "0 60 0 80 40"
+  assert_output "42 17"
+  # The planned join a line that waits: 5 + 40 + k over 60 against 1 + h over 60 (52 of 59 hosted).
+  run sides 0 "0 60 5 60 40"
+  assert_output "52 7"
   # Free slots for the whole pick: hosted, whatever the lines say.
-  run sides 60 "0 60 0 30"
+  run sides 60 "0 60 0 30 0"
   assert_output "59 0"
   # A fork is all hosted.
-  SHARD_FORK=1 run sides 0 "227 60 0 10"
+  SHARD_FORK=1 run sides 0 "227 60 0 10 0"
   assert_output "59 0"
-  for bad in 5 "1 2 3" "0 0 1 1" "a 60 1 1" "-1 60 1 1"; do
+  for bad in 5 "1 2 3" "0 60 1 1" "0 0 1 1 0" "a 60 1 1 0" "-1 60 1 1 0"; do
     SHARD_HOSTED_FREE=0 SHARD_LINES=$bad run --separate-stderr "$SUBJECT" --matrix "$BATS_TEST_TMPDIR/list" unit=59
     assert_failure 2
   done
@@ -494,11 +522,11 @@ shard.sh: unit 2/2: over the pool budget of 150s; its heaviest file, unit/b.bats
 }
 
 
-@test "CI sizes the fast matrix with --matrix from the weights job, for each tier" {
+@test "CI sizes the fast matrix with --matrix in the queue-bin job, from the weights job's pick, for each tier" {
   local wf="$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml"
   assert_equal "$(fast_shards "$wf" | awk '{ print $1 }' | sort | tr '\n' ' ')" "editors integ unit "
-  grep -q 'include: ${{ fromJSON(needs.weights.outputs.matrix) }}' "$wf" || fail "fast does not read the weights job's matrix"
-  grep -q 'tests/shard.sh --matrix "$RUNNER_TEMP/picked" $FAST_SHARDS' "$wf" || fail "weights does not size the matrix"
+  grep -q 'include: ${{ fromJSON(needs.queue-bin.outputs.matrix) }}' "$wf" || fail "fast does not read the queue-bin job's matrix"
+  grep -q 'tests/shard.sh --matrix "$RUNNER_TEMP/picked" $FAST_SHARDS' "$wf" || fail "queue-bin does not size the matrix"
   grep -qE '^ +tests/pick\.sh unit \$base >.*& unit_pid=\$!$' "$wf" || fail "weights does not pick unit in the background"
   grep -qE '^ +tests/pick\.sh integ \$base >.*& integ_pid=\$!$' "$wf" || fail "weights does not pick integ in the background"
   grep -qxF '          wait "$unit_pid" || pick_ok=false' "$wf" || fail "weights does not wait on the unit pick"

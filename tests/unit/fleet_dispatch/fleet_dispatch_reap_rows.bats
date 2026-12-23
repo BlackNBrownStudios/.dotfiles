@@ -186,11 +186,7 @@ rerun_item() {
   printf '# pp\n\n## Phases\n\n- [ ] P1 one\n' > "$SANDBOX/pp.md"
   row game agent 'plan pp' '- [/] plan pp: run its open phases'
   jq -cn --arg d "$(plan_row_task "$SANDBOX/pp.md")" \
-    '{rows: [{profile: "bnb", project: "game", owner: "agent", id: null, text: "plan pp", state: "doing", raw: "- [/] plan pp: run its open phases", details: [$d]}]}' > "$SANDBOX/board.json"
-  notes() {
-    if [ "$*" = 'board --json' ]; then cat "$SANDBOX/board.json"
-    else command notes "$@"; fi
-  }
+    '{profile: "bnb", project: "game", owner: "agent", id: null, text: "plan pp", state: "doing", raw: "- [/] plan pp: run its open phases", details: [$d]}' > "$NOTES_FIXTURE/board.rows"
   started_item pp-p1 lab:game-agent-9 '' '' auto:plan-row queued
   sed -i "s|^mode: oneshot\$|mode: oneshot\nplan: $SANDBOX/pp.md|" "$AGENT_QUEUE_DIR"/queued/*-pp-p1.md
   orphan_seen game 'plan pp' 96
@@ -204,11 +200,7 @@ rerun_item() {
   project game beta "$SANDBOX/repos/game"
   row game human gm-7 '- [/] fix y <!-- id:gm-7 run:1109 -->'
   jq -cn --arg r '- [/] fix y <!-- id:gm-7 run:1109 -->' \
-    '{rows: [{profile: "work", project: "game", owner: "human", id: "gm-7", state: "doing", automation: false, raw: $r}]}' > "$SANDBOX/board.json"
-  notes() {
-    if [ "$*" = 'board --json' ]; then cat "$SANDBOX/board.json"
-    else command notes "$@"; fi
-  }
+    '{profile: "work", project: "game", owner: "human", id: "gm-7", state: "doing", automation: false, raw: $r}' > "$NOTES_FIXTURE/board.rows"
   mkdir -p "$FLEET_DISPATCH_DIR"
   printf 'work\tgame\tgm-7\t%s\thuman\n' "$(( $(date +%s) - 73 * 3600 ))" > "$FLEET_DISPATCH_DIR/orphans.tsv"
   run unstart_orphans
@@ -225,11 +217,7 @@ rerun_item() {
   printf '# pp\n\n## Phases\n\n- [ ] P1 one\n' > "$SANDBOX/pp.md"
   row game agent gm-9 '- [/] plan pp: run its open phases <!-- id:gm-9 -->'
   jq -cn --arg d "$(plan_row_task "$SANDBOX/pp.md")" \
-    '{rows: [{profile: "bnb", project: "game", owner: "agent", id: "gm-9", state: "doing", tags: [], details: [$d]}]}' > "$SANDBOX/board.json"
-  notes() {
-    if [ "$*" = 'board --json' ]; then cat "$SANDBOX/board.json"
-    else command notes "$@"; fi
-  }
+    '{profile: "bnb", project: "game", owner: "agent", id: "gm-9", state: "doing", tags: [], details: [$d]}' > "$NOTES_FIXTURE/board.rows"
   started_item pp-p1 lab:game-agent-9 '' '' auto:plan-row queued
   sed -i "s|^mode: oneshot\$|mode: oneshot\nplan: $SANDBOX/pp.md|" "$AGENT_QUEUE_DIR"/queued/*-pp-p1.md
   orphan_seen game gm-9 96

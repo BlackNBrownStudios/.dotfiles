@@ -6,7 +6,6 @@
 use super::super::collect::text_of;
 use super::super::tick::{self, Doc};
 use super::{json_rows, print_lines, publish, unreadable, Cfg, Eta};
-use crate::acct::cli;
 use crate::ask::list;
 use crate::ask::sys;
 use crate::clock;
@@ -32,6 +31,7 @@ pub(super) fn state(
     started: i64,
     rows: &str,
     eta: &Eta,
+    roster: &str,
     print: bool,
 ) -> i32 {
     let Some(json) = json_rows(cfg, scratch, rows) else {
@@ -42,7 +42,7 @@ pub(super) fn state(
     }
     match replace(cfg, scratch, started, &json, eta) {
         // The lock is held through the publish, so two passes never publish over each other.
-        Ok(Some(_held)) => publish::all(cfg.ledger.state),
+        Ok(Some(_held)) => publish::all(cfg.ledger.state, roster),
         Ok(None) => (),
         Err(why) => {
             eprintln!("fleet-sessions: {why}");
@@ -106,7 +106,7 @@ fn document(
         text_of(&scratch.join("unreadable")),
         text_of(&scratch.join("silent")),
     );
-    let host = std::env::var("FLEET_HOST").unwrap_or_default();
+    let host = crate::hosts::this_host();
     let d = Doc {
         now: started,
         host: &host,
@@ -163,7 +163,7 @@ fn swap(dir: &Path, file: &Path, text: &str, started: i64) -> Result<Option<File
     // the lower count (ar-5046). Here, not in the tick, so a hand or shepherd --write that lowers
     // the count wakes it too. A stale old document can add one harmless extra kick.
     let was = old.as_ref().and_then(live_count);
-    cli::replace(file, text.as_bytes(), 0o600)
+    agent_core::files::replace_private(file, text.as_bytes())
         .map_err(|e| format!("could not build {}: {e}", file.display()))?;
     match (was, json::parse(text).as_ref().and_then(live_count)) {
         (Some(was), Some(now)) if now < was => wake(was, now),
