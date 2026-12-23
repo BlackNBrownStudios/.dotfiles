@@ -93,7 +93,7 @@ fn a_null_optional_field_reads_as_absent_not_as_a_refused_batch() {
     let f = batch(
         &root,
         &format!(
-            r#"{{"date":"2026-10-13","sources":[{{"id":"s1","path":"journal/daily/2026-10-13.md","excerpt":null,"why":null}}],"ops":[{{"op":"create","path":"knowledge/software/gw.md","content":{},"reason":null,"sources":["s1"],"aliases":null,"allow_shrink":null}}]}}"#,
+            r#"{{"date":"2026-10-13","sources":[{{"id":"s1","path":"journal/daily/2026-10-13.md","excerpt":null,"why":null}}],"ops":[{{"op":"create","path":"knowledge/software/gw.md","content":{},"reason":null,"sources":["s1"],"aliases":null,"dropped":null}}]}}"#,
             serde_json_string(&article("gw", "body"))
         ),
     );
@@ -273,6 +273,116 @@ fn an_update_may_not_gut_an_article_without_a_reason() {
     assert_eq!(
         fs::read_to_string(root.join("knowledge/big.md")).unwrap(),
         long
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Twenty facts, one per line: `flag-N` spans and `#1NN` refs.
+fn fact_lines(n: std::ops::Range<usize>) -> String {
+    n.map(|i| format!("- `flag-{i}` shipped in #1{i:02}\n"))
+        .collect()
+}
+
+#[test]
+fn an_update_that_drops_facts_unsaid_is_refused_and_names_them() {
+    let root = vault("facts-lost");
+    let old = article("ci", &fact_lines(10..20));
+    fs::write(root.join("knowledge/ci.md"), &old).unwrap();
+    // Same size or bigger: the byte share alone would let it through.
+    let new = article(
+        "ci",
+        &format!("{}{}", fact_lines(10..14), "plain words. ".repeat(40)),
+    );
+    let out = run(&root, &[op("update", "knowledge/ci.md", &new)]).unwrap();
+    assert_eq!((out.updated, out.rejected), (0, 1));
+    assert_eq!(
+        fs::read_to_string(root.join("knowledge/ci.md")).unwrap(),
+        old
+    );
+    let log = fs::read_to_string(out.log).unwrap();
+    assert!(log.contains("drops 12 of 20 facts unsaid: `#114`"), "{log}");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn an_update_may_drop_the_lines_it_quotes_with_a_why_and_the_log_keeps_them() {
+    let root = vault("facts-dropped");
+    let old = article("ci", &fact_lines(10..20));
+    fs::write(root.join("knowledge/ci.md"), &old).unwrap();
+    let new = article("ci", &fact_lines(10..14));
+    let gone = fact_lines(14..20);
+    let with = |text: &str, why: &str| {
+        let base = op("update", "knowledge/ci.md", &new);
+        format!(
+            r#"{},"dropped":[{{"text":{},"why":"{why}"}}]}}"#,
+            base.strip_suffix('}').unwrap(),
+            serde_json_string(text)
+        )
+    };
+    // NEGATIVE CONTROLS: no why, and a quote that is not the old page's text
+    for bad in [with(&gone, ""), with("- `flag-14` and others", "retired")] {
+        let out = run(&root, &[bad]).unwrap();
+        assert_eq!(out.rejected, 1);
+        fs::remove_dir_all(root.join("knowledge/_log")).unwrap(); // the date was applied once
+    }
+    let out = run(&root, &[with(&gone, "the lane was retired")]).unwrap();
+    assert_eq!((out.updated, out.rejected), (1, 0));
+    let log = fs::read_to_string(out.log).unwrap();
+    assert!(log.contains("  - dropped: - `flag-14`"), "{log}");
+    assert!(log.contains("(the lane was retired)"), "{log}");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_split_keeps_its_facts_only_when_the_other_page_is_written() {
+    let root = vault("facts-split");
+    let old = article("ci", &fact_lines(10..20));
+    fs::write(root.join("knowledge/ci.md"), &old).unwrap();
+    let kept = op(
+        "update",
+        "knowledge/ci.md",
+        &article("ci", &fact_lines(10..14)),
+    );
+    let moved = article("lanes", &fact_lines(14..20));
+    let bad = moved.replace("tags: [software, reference]", "tags: [no-such-tag]");
+    let out = run(
+        &root,
+        &[
+            kept.clone(),
+            op("create", "knowledge/software/lanes.md", &bad),
+        ],
+    )
+    .unwrap();
+    assert_eq!((out.created, out.updated, out.rejected), (0, 0, 2));
+    assert_eq!(
+        fs::read_to_string(root.join("knowledge/ci.md")).unwrap(),
+        old
+    );
+    fs::remove_dir_all(root.join("knowledge/_log")).unwrap(); // the date was applied once
+    let out = run(
+        &root,
+        &[kept, op("create", "knowledge/software/lanes.md", &moved)],
+    )
+    .unwrap();
+    assert_eq!((out.created, out.updated, out.rejected), (1, 1, 0));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_small_loss_applies_with_a_warning() {
+    let root = vault("facts-few");
+    fs::write(
+        root.join("knowledge/ci.md"),
+        article("ci", &fact_lines(10..20)),
+    )
+    .unwrap();
+    let new = article("ci", &fact_lines(10..19));
+    let out = run(&root, &[op("update", "knowledge/ci.md", &new)]).unwrap();
+    assert_eq!((out.updated, out.rejected), (1, 0));
+    let log = fs::read_to_string(out.log).unwrap();
+    assert!(
+        log.contains("drops 2 of 20 facts unsaid: `#119`, `flag-19`"),
+        "{log}"
     );
     let _ = fs::remove_dir_all(&root);
 }
