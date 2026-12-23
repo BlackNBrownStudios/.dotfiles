@@ -318,3 +318,36 @@ CUT_THEN='[ "$n" -gt 1 ] || exec sleep 60; '
   refute_output --partial 'CLAUDE_CODE_CHILD_SESSION='
   assert_output --partial 'OTEL_EXPORTER_OTLP_ENDPOINT=http://hp-victus:4318'
 }
+
+# program <getent rc> <words...>: the file run as a program from a pristine env, in directory $DIR.
+program() {
+  printf '#!/bin/sh\nexit %s\n' "$1" > "$FAKEBIN/getent"; chmod +x "$FAKEBIN/getent"
+  (cd "$DIR" && env -i HOME="$HOME" PATH="$FAKEBIN:$TIMEOUT_DIR:/usr/bin:/bin" AGENT_QUEUE_ITEM=fix-menu bash "$SNIP" "${@:2}")
+}
+
+@test "run as a program, exec gives a command the file's env and launch adds the queue item label" {
+  DIR="$BATS_TEST_TMPDIR"
+  run program 0 exec sh -c 'echo "$CLAUDE_CODE_ARTIFACT $OTEL_RESOURCE_ATTRIBUTES"; exit 7'
+  assert_failure 7
+  assert_output "0 service.name=claude-code,host.name=$(uname -n)"
+  run program 0 launch printenv OTEL_RESOURCE_ATTRIBUTES
+  assert_success
+  assert_output --partial 'queue.item=fix-menu'
+  # Off the LAN the guard holds for a program too: nothing is exported, and the command still runs.
+  run program 1 launch sh -c 'echo "artifact=$CLAUDE_CODE_ARTIFACT otel=${OTEL_EXPORTER_OTLP_ENDPOINT-unset}"'
+  assert_success
+  assert_output 'artifact=0 otel=unset'
+}
+
+@test "run as a program, launch-env prints claude_launch_env's prefix, and a call with no command is a usage error" {
+  DIR="$BATS_TEST_TMPDIR"
+  run program 0 launch-env "$BATS_TEST_TMPDIR/gone/.my-app"
+  assert_success
+  assert_output --regexp '^claude-acct scope env '
+  assert_output --partial 'project=my-app'
+  for bad in '' exec launch nosuch; do
+    run program 0 $bad
+    assert_failure 2
+    assert_output --partial 'usage: claude-telemetry.sh'
+  done
+}
