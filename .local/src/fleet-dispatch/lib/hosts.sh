@@ -205,7 +205,8 @@ probe_hosts() {
   # The trainee lane every item's route reads (host_agent), in this shell while the ssh runs: the per-item loops after
   # a probe (pick_item, room_fits, unplaced) call host_agent in a subshell, so unread here each ran `model-lane trainee`,
   # 2 s an item, and held passes at the 30m RuntimeMaxSec from 2026-12-09 (ar-8959). A one-worker probe (hand_host_why) routes nothing.
-  [ -n "${1:-}" ] || trainee_load
+  # route reads the gateway's state for every item too (load_gateway_down).
+  [ -n "${1:-}" ] || { trainee_load; load_gateway_down; }
   for i in "${!p_name[@]}"; do
     name=${p_name[i]} mode=${p_mode[i]} listed=${p_listed[i]} bad=${p_bad[i]}
     if [ -n "${p_pid[i]:-}" ] && wait "${p_pid[i]}" && out=$(cat "$d/$i"); then

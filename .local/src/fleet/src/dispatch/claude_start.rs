@@ -13,6 +13,7 @@ use super::op::{item, Ops};
 use super::source_gate::Sources;
 use super::sys::{self, TOOL};
 use super::{key_text, launch, ready};
+use crate::acct::park::text::account_env;
 use crate::ask::sys::{run, Opt};
 use crate::call::{emit, need, say, Call};
 use crate::json::{self, Value};
@@ -75,16 +76,6 @@ pub(super) fn account(picked: Option<&str>) -> String {
     let r = sys::acct(&["pick"]);
     eprint!("{}", r.err);
     r.out.trim_end_matches('\n').into()
-}
-
-/// The env prefix for that account. Main unsets the dir: a pane gets the tmux server's environment,
-/// which may carry an alt account.
-pub(super) fn account_env(dir: &str) -> String {
-    if dir.is_empty() {
-        "env -u CLAUDE_CONFIG_DIR ".into()
-    } else {
-        format!("CLAUDE_CONFIG_DIR={} ", q(dir))
-    }
 }
 
 /// The prefix handing that account's long-lived token to a claude session (`claude-acct
@@ -234,10 +225,9 @@ fn last_mode(sid: &str) -> Option<String> {
 
 /// The last mode a transcript names: a permission-mode line, or the mode on a user turn.
 fn mode_in(text: &str) -> Option<String> {
-    let mut at = text.rsplit("\"permissionMode\":\"").collect::<Vec<_>>();
-    at.pop(); // what stands before the first mode
-    at.iter().find_map(|rest| {
-        let (mode, _) = rest.split_once('"')?;
+    let key = "\"permissionMode\":\"";
+    text.rmatch_indices(key).find_map(|(at, _)| {
+        let (mode, _) = text[at + key.len()..].split_once('"')?;
         mode.bytes()
             .all(|b| b.is_ascii_alphabetic())
             .then(|| mode.to_string())
@@ -251,7 +241,7 @@ fn resume_mode(sid: &str, own: &str) -> String {
     last.unwrap_or_else(|| open_mode(own))
 }
 
-fn open_mode(own: &str) -> String {
+pub(super) fn open_mode(own: &str) -> String {
     match own {
         "plan" => "plan",
         _ => "bypassPermissions",
@@ -261,17 +251,14 @@ fn open_mode(own: &str) -> String {
 
 fn claude_start(c: &Call) -> Result<i32, String> {
     let (it, cwd, model) = (item(c)?, need(c, "--cwd")?, need(c, "--model")?);
-    let of = |k: &str| c.flag(k).unwrap_or_default();
-    Ok(match start(c, &it, cwd, model, &of) {
+    Ok(match start(c, &it, cwd, model) {
         Ok(l) => l.print(),
         Err(rc) => rc,
     })
 }
 
-/// A flag of the call, empty when it is not given.
-type Of<'a> = &'a dyn Fn(&str) -> &'a str;
-
-fn start(c: &Call, it: &Value, cwd: &str, model: &str, of: Of) -> Result<Launch, i32> {
+fn start(c: &Call, it: &Value, cwd: &str, model: &str) -> Result<Launch, i32> {
+    let of = |k: &str| c.flag(k).unwrap_or_default();
     let (host, resume, brief) = (of("--host"), of("--resume"), of("--brief"));
     let slug = key_text(it, "slug");
     let sandbox = sys::var("DISPATCH_SANDBOX_PROFILE").unwrap_or_default();

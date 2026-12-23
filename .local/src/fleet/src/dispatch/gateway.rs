@@ -12,6 +12,7 @@ use super::claude_start::{self, refuse, Launch};
 use super::op::{item, Ops};
 use super::routing::{is_canary, Router};
 use super::{key_text, ladder, launch, ready, sys};
+use crate::acct::park::text::account_env;
 use crate::ask::sys::{run, Opt};
 use crate::call::{need, Call};
 use crate::json::Value;
@@ -298,11 +299,7 @@ impl Start<'_> {
     }
 
     fn lazer(&self) -> Result<Launch, i32> {
-        let mode = if self.plan_item() {
-            "plan"
-        } else {
-            "bypassPermissions"
-        };
+        let mode = claude_start::open_mode(&key_text(self.it, "mode"));
         let home = crate::var("HOME");
         let key = launch::key_file(&self.router.sources.map, self.h, &home).unwrap_or_default();
         let sid = claude_start::new_sid(&self.slug)?;
@@ -314,13 +311,13 @@ impl Start<'_> {
             q(self.h),
             q(&format!("x-litellm-tags: queue:{}", self.slug)),
             q(&self.id),
-            claude_start::mode_flags(mode),
+            claude_start::mode_flags(&mode),
             q(self.brief)
         );
         Ok(Launch {
             cmd,
             sid,
-            ready: claude_start::ready_text(self.h, mode),
+            ready: claude_start::ready_text(self.h, &mode),
             ..Launch::default()
         })
     }
@@ -504,7 +501,7 @@ impl Start<'_> {
         let cmd = format!(
             "AGENT_QUEUE_ITEM={} {}CLOUD_TIMEOUT_MIN={} claude-cloud-run {} {} {}",
             q(slug),
-            claude_start::account_env(&dir),
+            account_env(&dir),
             self.text("timeout_min"),
             q(slug),
             q(&repo),

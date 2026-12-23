@@ -1365,6 +1365,10 @@ trainee_ready() {
 # provider_hold_why <source> -- why the source takes no start (the provider-holds verb, under the map HARNESSES names); fails for none.
 provider_hold_why() { DISPATCH_HARNESSES="$HARNESSES" "$REPO_ROOT/.local/bin/fleet-dispatch" provider-holds | jq -er --arg s "$1" '.[$s] // empty'; }
 
+# trainee_why <item json> [harness] -> why no trainee takes the item, rc 1, or nothing: the row's own tests,
+# and with a harness, a ladder slot open on it (`store trainee-why`, trainee_gate.rs).
+trainee_why() { trainee_store trainee-why ${2:+--harness "$2"} <<<"$1"; }
+
 # gateway_up -- the gateway's /health/readiness answers healthy, as LiteLLM does with its db connected.
 gateway_up() { stub curl 'echo "curl $*" >> "$NOTES_FIXTURE/calls.log"; echo "{\"status\":\"healthy\",\"db\":\"connected\"}"'; }
 

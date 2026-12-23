@@ -11,7 +11,7 @@
 //! `fleet-dispatch trainee-files <repo>`: of the files on stdin, those a sandbox run may change. A
 //! verb, not a store op: another tool asks it (lint-scout).
 
-use super::ladder::{harness_map, project_ok};
+use super::ladder::{harness_map, project_why};
 use super::op::{answer, item, text_out, Ops};
 use super::source_gate::Sources;
 use super::sys::{self, TOOL};
@@ -116,14 +116,8 @@ pub(crate) fn file_ok(repo: &str, file: &str, manifests: &[String]) -> bool {
 }
 
 /// `cksum` of the text and a newline: a number an item's slug draws the same way every time.
-pub(super) fn cksum(text: &str) -> Option<u64> {
-    let line = format!("{text}\n");
-    let o = Opt {
-        stdin: Some(&line),
-        ..Opt::quiet()
-    };
-    let r = run(&["cksum"], &o);
-    r.out.split_whitespace().next()?.parse().ok()
+pub(super) fn cksum(text: &str) -> u64 {
+    crate::sandbox::cksum(format!("{text}\n").as_bytes()).into()
 }
 
 /// The item's title and task, `sep` between them.
@@ -307,13 +301,9 @@ impl Gate {
             .unwrap_or_default()
     }
 
-    /// Whether harness `h` may run a row of `project` (harness_project_why): its entry has no
-    /// `projects` key, or lists the project.
+    /// Whether harness `h` may run a row of `project` (`ladder::project_why`).
     pub(crate) fn harness_takes(&self, h: &str, project: &str) -> bool {
-        let e = self.harnesses.at(h);
-        matches!(e, Value::Obj(_))
-            && (e.get("projects").is_none()
-                || project_ok(e, project, &self.harnesses_file).unwrap_or(false))
+        project_why(self.harnesses.at(h), project, &self.harnesses_file).is_none()
     }
 
     /// Parse the types of many row texts at once, so a pass over the board asks notes once.
@@ -374,7 +364,7 @@ impl Gate {
         }
         // Salted, so the sample is apart from route's model pick, which takes the bare slug's cksum.
         let salted = format!("tier3:{}", super::shell_text(it.at("slug")));
-        cksum(&salted).is_some_and(|n| n % share == 0)
+        cksum(&salted).is_multiple_of(share)
     }
 
     /// Why no ladder run (`who`: a trainee or a direct run) takes the item: it is a canary, verify,

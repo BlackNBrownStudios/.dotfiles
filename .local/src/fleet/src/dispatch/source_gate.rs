@@ -9,8 +9,8 @@
 //! trainee-route-holds H...               a JSON object, source -> why, of each source one of whose trainee routes is refused (trainee.sh)
 //! direct-why --verdict V H M             why the pair cannot run the item on stdin directly, exit 1, or nothing and exit 0 (trainee.sh)
 
-use super::ladder::{self, project_ok};
-use super::op::{answer, item, Ops};
+use super::ladder;
+use super::op::{answer, item, text_out, Ops};
 use super::sys;
 use super::trainee_gate::Gate;
 use crate::ask::sys::Ran;
@@ -240,33 +240,9 @@ impl Sources {
             .or_else(|| self.ladder_shut(&gate.conf, h))
     }
 
-    /// Why the harness may not run the project's work (its `projects` allowlist), or that the list
-    /// cannot be read, which refuses too. A harness with no list takes every project.
+    /// Why the harness may not run the project's work (`ladder::project_why`).
     pub(super) fn project_why(&self, h: &str, project: &str) -> Option<String> {
-        let (e, f) = (self.entry(h), &self.file);
-        if !matches!(e, Value::Obj(_)) {
-            return Some(format!("its project allowlist cannot be read from {f}"));
-        }
-        e.get("projects")?;
-        match project_ok(e, project, f) {
-            Ok(true) => None,
-            Err(why) => Some(why),
-            Ok(false) => {
-                let ps: Vec<_> = e.at("projects").items().iter().map(Value::text).collect();
-                if ps.is_empty() {
-                    return Some(format!("its projects in {f} allows no project"));
-                }
-                let this = if project.is_empty() {
-                    "an item with no project"
-                } else {
-                    project
-                };
-                Some(format!(
-                    "it takes only {} work (projects in {f}), and this is {this}",
-                    ps.join(",")
-                ))
-            }
-        }
+        ladder::project_why(self.entry(h), project, &self.file)
     }
 }
 
@@ -298,7 +274,7 @@ pub(crate) const OPS: &Ops = &[
         let s = Sources::load();
         let (h, src) = (c.word(0, "a harness")?, c.word(2, "a source")?);
         let why = s.held(h, c.words.get(1).map_or("", String::as_str), src);
-        Ok(1 - answer(why))
+        Ok(why.map_or(1, |w| text_out(&w)))
     }),
     ("ladder-open", &[], 1, |c| {
         let conf = Gate::load()?.conf;

@@ -305,7 +305,7 @@ impl Router {
         }
         let runs = std::fs::read_to_string(sys::lane_log("DISPATCH_LANE_RUNS", "runs.jsonl"))
             .unwrap_or_default();
-        let n = cksum(&super::shell_text(it.at("slug"))).unwrap_or(0) as i64;
+        let n = cksum(&super::shell_text(it.at("slug"))) as i64;
         trainee::offer(
             &self.gate.conf,
             self.sources.map.at("harnesses"),
@@ -449,10 +449,12 @@ impl Router {
         let (mut ok, mut why, mut excluded) = (Vec::new(), Vec::new(), None);
         for (h, m) in self.ordered(&cands, &pass.account_dir) {
             let (no, model) = if h == "claude" {
-                let no = match () {
-                    () if pass.claude_full => Some("the Claude pace target is full".into()),
-                    () if !pass.account_room => Some("no account has room".into()),
-                    () => None,
+                let no = if pass.claude_full {
+                    Some("the Claude pace target is full".into())
+                } else if !pass.account_room {
+                    Some("no account has room".into())
+                } else {
+                    None
                 };
                 (no, "")
             } else {

@@ -6,10 +6,9 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! canary-idle --stamp F --min N          exit 0 while stamp F says the last canary top-up queued nothing, this ISO week, under N minutes ago, else 1 (pass.sh)
-//! item-rollout --harnesses F --dir D < item   `<thread id> <rollout file>` of the newest thread the item's Codex run claimed whose rollout is under D, else nothing (core.sh)
 //! ladder-counts --harness H < items  how many of the items are trainee or direct runs on harness H (trainee.sh)
 
-use super::op::{self, int, item, text_out, Ops};
+use super::op::{self, int, text_out, Ops};
 use super::runnow::slurp;
 use super::sys::{self, TOOL};
 use crate::call::{emit, need, say, Call};
@@ -255,16 +254,6 @@ pub fn ladder_counts(items: &[Value], harness: &str) -> Result<usize, String> {
 
 pub(crate) const OPS: &Ops = &[
     ("canary-idle", &["--stamp", "--min"], 0, canary_idle_op),
-    ("item-rollout", &["--harnesses", "--dir"], 0, |c| {
-        let (map, dir) = (need(c, "--harnesses")?, need(c, "--dir")?);
-        let it = item(c)?;
-        let agent = match it.at("agent") {
-            a if a.truthy() => super::shell_text(a),
-            _ => "claude".to_string(),
-        };
-        let found = item_rollout(&it, harness_launcher(map, &agent), Path::new(dir));
-        Ok(found.map_or(0, |(id, f)| text_out(&format!("{id} {}", f.display()))))
-    }),
     ("ladder-counts", &["--harness"], 0, |c| {
         let n = ladder_counts(&slurp(&c.stdin_text()?)?, need(c, "--harness")?)?;
         emit(n.to_string());
@@ -431,6 +420,39 @@ pub(crate) fn project_ok(entry: &Value, p: &str, file: &str) -> Result<bool, Str
         ));
     }
     Ok(ps.iter().any(|x| x.as_str() == Some(p)))
+}
+
+/// Why the harness of this map entry may not run the project's work (its `projects` allowlist), or that
+/// the list cannot be read, which refuses too. A harness with no list takes every project.
+pub(super) fn project_why(entry: &Value, project: &str, file: &str) -> Option<String> {
+    if !matches!(entry, Value::Obj(_)) {
+        return Some(format!("its project allowlist cannot be read from {file}"));
+    }
+    entry.get("projects")?;
+    match project_ok(entry, project, file) {
+        Ok(true) => None,
+        Err(why) => Some(why),
+        Ok(false) => {
+            let ps: Vec<_> = entry
+                .at("projects")
+                .items()
+                .iter()
+                .map(Value::text)
+                .collect();
+            if ps.is_empty() {
+                return Some(format!("its projects in {file} allows no project"));
+            }
+            let this = if project.is_empty() {
+                "an item with no project"
+            } else {
+                project
+            };
+            Some(format!(
+                "it takes only {} work (projects in {file}), and this is {this}",
+                ps.join(",")
+            ))
+        }
+    }
 }
 
 /// The harness map at `path`, Null when it cannot be read or is no JSON.

@@ -25,17 +25,13 @@ trainee_harnesses() {
 # trainee_load reads in this shell first.
 route_store() {
   (export DISPATCH_KINDS DISPATCH_TRAINEE_REPOS DISPATCH_CLEANUP_PROJECTS DISPATCH_CLEANUP_NOT DISPATCH_PROJECT_MAP PROJECT_MAP_FILE \
-     DISPATCH_RUN_TYPES DISPATCH_SANDBOX_PROFILE DISPATCH_SANDBOX_GH_TOKEN_FILE FLEET_DISPATCH_STATE SCRATCH PICK_SHARE PROVIDER_ENDS \
+     DISPATCH_RUN_TYPES DISPATCH_SANDBOX_PROFILE DISPATCH_SANDBOX_GH_TOKEN_FILE FLEET_DISPATCH_STATE SCRATCH PICK_SHARE \
      ACCT_ROWS ACCT_RC ACCT_DIR CLAUDE_FULL GATEWAY_DOWN TRAINEE_CONF TRAINEE_PASS TRAINEE_HARNESS \
      DISPATCH_HARNESSES="$HARNESSES" DISPATCH_LANE_RUNS="$LANE_RUNS" DISPATCH_AGY_RUNS="$AGY_RUNS" \
      DISPATCH_CODEX_SESSIONS="$CODEX_SESSIONS" BENCH_MATRIX="$MATRIX"
    dispatch_store "$@")
 }
 trainee_store() { trainee_load; route_store "$@"; }
-
-# trainee_why <item json> [harness] -> why no trainee takes the item, rc 1, or nothing: the row's own tests,
-# and with a harness, a ladder slot open on it (`store trainee-why`, trainee_gate.rs).
-trainee_why() { trainee_store trainee-why ${2:+--harness "$2"} <<<"$1"; }
 
 # trainee_brief <item json> -- a trainee's run: the task, done in its worktree and left there, naming
 # the trees its edits stay out of (`store trainee-brief`, trainee_gate.rs).
