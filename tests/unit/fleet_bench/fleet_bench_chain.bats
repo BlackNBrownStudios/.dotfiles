@@ -85,7 +85,7 @@ bats_require_minimum_version 1.5.0
   # with every chain KPI bounded and none past, it names each one the count could not read (this
   # fixture has no source for several), and only those
   cp "$KPI_THRESHOLDS" "$SANDBOX/thresholds"
-  sed -n 's/^KPI_CHAIN="\(.*\)"$/\1/p' "$SUBJECT_SRC" | tr ' ' '\n' > "$SANDBOX/chain.keys"
+  tr ' ' '\n' < "$REPO_ROOT/.local/lib/chain-kpis.conf" > "$SANDBOX/chain.keys"
   sed 's/$/_max=1000000/' "$SANDBOX/chain.keys" > "$KPI_THRESHOLDS"
   run "$SUBJECT" chain --check
   assert_failure 2

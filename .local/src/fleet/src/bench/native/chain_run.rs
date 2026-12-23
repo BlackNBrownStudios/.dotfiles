@@ -456,7 +456,7 @@ fn gated(feed: &str, gated_re: &str) -> String {
 fn board(r: &Run) -> String {
     match super::board_links::links_value(r.t, r.cache) {
         Some(bl) => crate::bench::chain_local::board_kv(&bl).unwrap_or_else(|e| {
-            eprintln!("chain-board: {e}");
+            eprintln!("chain: the board counts: {e}");
             String::new()
         }),
         None => BOARD_KEYS.iter().map(|k| format!("{k}=?\n")).collect(),

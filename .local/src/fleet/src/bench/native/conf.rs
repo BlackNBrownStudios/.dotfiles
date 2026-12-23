@@ -135,8 +135,8 @@ pub const CHAIN_ORPHAN_GAP_S: i64 = 2 * CHAIN_SNAPSHOT_MAX_S;
 /// The chain KPIs whose count reads the fix watermark: only these read a count per watermark
 /// (chain_verbs.rs snapshot); a new reader of it in a count must be named here.
 pub const CHAIN_FIX_KEYS: &str = "untracked_merged_prs merged_open_rows reds_unfixed";
-/// The KPI table rows `chain` prints and grades; the entry's KPI_CHAIN, which says what each counts.
-pub const KPI_CHAIN: &str = "untracked_merged_prs board_orphan_started merged_open_rows ownerless_running landed_unverified epic_idle_h release_overdue version_tag_drift doctor_fail dup_pairs copy_stock_over fn_over_cap plans_unqueued plan_rows_loose routes_unresolved reds_unfixed reds_spent requested_unstarted_h ready_unstarted_h orphan_request_rows next_up_blocked done_inline_old prio_default request_to_live_h chain_drift chain_inbox_drift step_age_p90_queued step_age_p90_running step_age_p90_review queue_net_24h";
+/// The KPI table rows `chain` prints and grades; the entry reads the same file and says what each counts.
+pub const KPI_CHAIN: &str = include_str!("../../../../../lib/chain-kpis.conf").trim_ascii();
 /// plan-phases.sh's BOARD_GATED_RE: the tags that gate an open row.
 pub const BOARD_GATED_RE: &str = "^(after|at|ask|pr|hold|rbw|nightly|outbox)/";
 /// The nightly copy scan reads `?` once it is this old: one missed night still reads.
@@ -380,7 +380,6 @@ mod tests {
                 "{key}: a bash line sets it too"
             );
         }
-        assert!(text.contains(&format!("\nKPI_CHAIN=\"{KPI_CHAIN}\"\n")));
         assert!(text.contains(&format!("\nBOARD_SHIP_DAYS={BOARD_SHIP_DAYS} ")));
         let crate_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let libs: Vec<String> = [
