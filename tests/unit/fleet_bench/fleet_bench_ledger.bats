@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench, asks and the ledger (lib/ledger.sh): asks in hub Home's order, and the worktrees_held and lesson_held_share KPIs.
+# fleet-bench, asks and the ledger (src/bench/native): asks in hub Home's order, and the worktrees_held and lesson_held_share KPIs.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 # shard-seconds: 8 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
