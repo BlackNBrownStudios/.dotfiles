@@ -525,7 +525,7 @@ def family_items: ($key | alert_of) as $k | [.[] | select(((" " + (.tags // "") 
 # prints them for a cause item's brief (brief.rs cause_line), and triage_promote reads TRIAGE_CAUSE_BACKS
 # of them as a loop. Counted over the window, not the trip, since each trip starts its tries again (watch_trip):
 # a watch whose fixes kept merging and not holding got a fresh item every trip (fleet-liveness 12 and
-# dotfiles-gate-budget 11 came-back fixes, 2026-11-27, ar-6018; fleet-bottleneck 9 and ConvergenceDrift 23
+# dotfiles-gate-budget 11 came-back fixes, 2026-11-27, ar-6018; one watch 9 and ConvergenceDrift 23
 # items in the 7 days to 2026-12-07, when a close with no merge did not count and a cause item a day was allowed).
 cause_backs() {
   # bounded: an epoch; one firing alert a line, tens
@@ -578,8 +578,8 @@ triage_kind() { if key_watch "$1" >/dev/null; then echo ' watch'; elif [[ "$1" =
 # TRIAGE_FIX_TRIES did not hold, a cause gets one escalation: an item tagged `escalate`, pinned to
 # TRIAGE_ESCALATE_MODEL, whose brief is fix-red's root-cause pass. When that did not hold either it gets
 # one last item, tagged `final` and pinned the same way, whose brief carries what each earlier item found
-# (brief.rs final_line). Only once that closed with the red still here is the cause spent: it stays
-# on its agent row, counted by the reds_spent KPI, and gets an ask only when the final item named a
+# (fleet-dispatch final_line). Only once that closed with the red still here is the cause spent: it stays
+# on its agent row, and gets an ask only when the final item named a
 # human-only action (`capability: <key>`, cause_final), so Needs you holds a red only for a step an agent
 # cannot take (ask UfRZaR, 2026-11-20, "needs me should only be what needs me"; ask j3Ukdl, 2026-11-30:
 # "what should the next fix do?" is an agent's question). An alert route's cause whose ask still stands
@@ -592,7 +592,7 @@ triage_kind() { if key_watch "$1" >/dev/null; then echo ' watch'; elif [[ "$1" =
 # a red that returns after every fix and a root-cause pass has a bound, window or cause no fix reaches. The
 # window rolls, so a cause quiet for TRIAGE_FIX_DAYS starts from nothing. Not on an alert or owned route, whose
 # owner is its ask or its row. Why: an owner allowed once a trip, as long as the last held a day, gave
-# fleet-bottleneck 9 merged "fixes" and ConvergenceDrift 23 items in the 7 days to 2026-12-07 (the human:
+# one watch 9 merged "fixes" and ConvergenceDrift 23 items in the 7 days to 2026-12-07 (the human:
 # "it triggers a loop of tasks and the reds never get fixed").
 triage_promote() {
   local board key raw route cause tags items citems trip tries more kind n=0 seen=' ' model backs restart err ask standing=' ' final last hkey

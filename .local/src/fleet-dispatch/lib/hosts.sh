@@ -185,7 +185,7 @@ probe_hosts() {
   [ "${KICK:-0}" = 1 ] && [ -n "$HOST_BOOKED" ] || HOST_BOOKED=$(read_booked)   # mechanism: KICK is cmd_kick's own mark, never a setting
   grants=$(scratch_mktemp) && { bot_grants > "$grants" & gpid=$!; }   # the forge bot's grants beside the ssh (bot_grants_keep)
   # The trainee lane and gateway state every item's route reads (host_agent), in this shell while the ssh runs: the per-item loops after
-  # a probe (pick_item, room_fits, unplaced) call host_agent in a subshell, so unread here each ran `model-lane trainee`,
+  # a probe (pick_item, unplaced) call host_agent in a subshell, so unread here each ran `model-lane trainee`,
   # 2 s an item, and held passes at the 30m RuntimeMaxSec from 2026-12-09 (ar-8959). A one-worker probe (hand_host_why) routes nothing.
   {
     [ -n "${1:-}" ] || { trainee_load; load_gateway_down; } </dev/null
@@ -337,7 +337,7 @@ host_agent() {
   if lease_item "$1"; then login=$(lease_host "$1") && [ -n "$login" ] || return 0; fi
   # A red stays here, unless it needs the cluster login another machine holds: its session found it cannot
   # fix the red here, and nowhere else may start it (lease_why). Red ar-7312, needs:cluster after its
-  # first run found no rbw on razer-laptop, sat 10h unstartable and held queue-age red (ar-4554).
+  # first run found no rbw on razer-laptop, sat 10h unstartable (ar-4554).
   [ -n "$login" ] || ! is_red "$1" || return 0
   jq -e '(.stacked_on // "") == "" and ((" " + (.tags // "") + " ") | (contains(" cloud-ok ") or contains(" trainee-batch ")) | not)' <<<"$1" >/dev/null || return 0
   # A trainee floor start runs on the harness the floor chose for it, so the worker must run that one.

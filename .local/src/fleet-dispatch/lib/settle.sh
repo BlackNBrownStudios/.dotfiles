@@ -880,7 +880,7 @@ settle_sessionless() {
 # it is a caveat that settles nothing: `(#N, #M; not deployed)` reads #N and #M, `private #M` names no repo it can
 # read, and `(#N reverted)`, `(#N, #M reverted)` or `(#N / #M)` closes nothing.
 # Why: 591 of about 6000 ticked lines read that way, and a done phase item sat queued 8.5h, the oldest
-# item when queue-age tripped on 2026-12-01 (ar-4554).
+# item on 2026-12-01 (ar-4554).
 # A line ticked with a PR not merged, or one its forge cannot read, closes nothing and is logged once a verdict
 # ($DIR/landed-wait/<slug>); so is an item recording a PR of its own, which settle_item, agent-land and, queued,
 # settle_queued_merged settle.

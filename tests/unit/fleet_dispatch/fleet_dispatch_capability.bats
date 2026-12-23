@@ -23,7 +23,6 @@ cap_fixture() {
   SKIPV_AO=true skipv gc-3 needs-person
   stub systemctl 'echo "$*" >> "$NOTES_FIXTURE/systemctl.log"'
   stub agentctl 'exit 0'
-  kpi_bar 0
 }
 
 # moves -- `<key> <move>` per game agent row, sorted: the move row-state gives each (route_rows takes it), `-` for none
@@ -255,7 +254,6 @@ approved_fixture() {
   SKIPV_CAP='' skipv gm-3 money
   stub systemctl 'echo "$*" >> "$NOTES_FIXTURE/systemctl.log"'
   stub agentctl 'exit 0'
-  kpi_bar 0
   run moves
   assert_output $'gm-1 sheet\ngm-2 sheet\ngm-3 shape'
 }
@@ -290,7 +288,6 @@ approved_fixture() {
   SKIPV_AO=true SKIPV_CAP='' skipv gm-2 compliance
   stub systemctl 'echo "$*" >> "$NOTES_FIXTURE/systemctl.log"'
   stub agentctl 'exit 0'
-  kpi_bar 0
   run moves
   assert_output $'gm-1 sheet\ngm-2 shape'
   sheet_asks
@@ -335,7 +332,6 @@ approved_fixture() {
   notes ptask game --owner agent done gm-0
   stub systemctl 'echo "$*" >> "$NOTES_FIXTURE/systemctl.log"'
   stub agentctl 'exit 0'
-  kpi_bar 0
   run moves
   assert_output $'gm-1 -\ngm-2 sheet\ngm-3 sheet\ngm-4 sheet\ngm-5 -\ngm-6 sheet'
   # the tagged rows read gated, and the tag changed their text, so no skip holds them out of the candidates; picks takes only the signed-off ones

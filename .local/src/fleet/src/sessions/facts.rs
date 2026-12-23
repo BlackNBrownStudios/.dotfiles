@@ -33,8 +33,7 @@ fn joined(set: BTreeSet<String>) -> String {
 /// line (a blocker ask names every session it stops), by path; agent-core `asks::pending_all` owns
 /// what pending and parked mean. A parked ask still holds its session: it waits on the human's later step, so the session
 /// is NEEDS with a reason that says parked, which the shepherd neither escalates nor nudges (ar-7872:
-/// with parked asks dropped, the 11-29 parks moved three sessions with work left to STALLED and into
-/// the fleet-bottleneck KPI). The third column is `parked_until` while the ask is parked, else empty.
+/// with parked asks dropped, the 11-29 parks moved three sessions with work left to STALLED). The third column is `parked_until` while the ask is parked, else empty.
 /// None when the store is there but cannot be read: collect marks its pass blind (tick keeps every
 /// last cell, as for a failed panel read) rather than drop every NEEDS. No store is no asks.
 pub fn pending_asks(root: &Path, now: u64) -> Option<String> {

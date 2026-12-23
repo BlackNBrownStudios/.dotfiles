@@ -92,8 +92,8 @@ run_queue() {
 # none started between end the pass after their wave (start_round_run), rc 1, so a fault every start hits stops at
 # one wave, not the queue. rc 3 (usage unreadable) alone ends the pass: no item behind it could be routed either. Why: from
 # 00:46 to 03:28 on 2026-11-29 every pass and kick ended on one red item tmux would not take ("command too
-# long") and started nothing, with 21 of 26 runnable, which held the queued age p90 at 667m (watch queue-age,
-# ar-4554); a second failed start still ended the pass (ar-6687).
+# long") and started nothing, with 21 of 26 runnable, which held the queued age p90 at 667m
+# (ar-4554); a second failed start still ended the pass (ar-6687).
 start_items() {
   local items="$1" room="$2" n=0 taken=0 late_held=0 slot_held=0 why fails=0 gated usage yielded fail_run=${DISPATCH_LAUNCH_FAIL_RUN:-3} rd_t rd_pick=0 unrouted=0
   # unrouted: 1 once this call itself left an item with no source with room (claude_only_skip, start_item_prep), as
@@ -106,7 +106,7 @@ start_items() {
     rd_t=$SECONDS
     start_round_pick || return 0
     rd_pick=$(( SECONDS - rd_t ))   # start_round_run's line says it
-    [ "${#r_it[@]}" -eq 0 ] || start_round_run || { room_flush 1; return 1; }   # a fault held the room read's starts (room_flush)
+    [ "${#r_it[@]}" -eq 0 ] || start_round_run || return 1
     [ "$usage" = 0 ] || return 0
     [ -z "$gated" ] || { say "$gated, the pass stops after $n started"; return 0; }
     [ -z "$yielded" ] || { kick_yield_end; return 0; }
@@ -214,7 +214,7 @@ round_picks() {
   local -x CLAUDE_ACCT_PENDING=${LAUNCHING_ACCT:-} CLAUDE_ACCT_BASE=${PICK_SHARE:+$PICK_SHARE/acct-base}   # base: the round's inputs
   r_it=() r_host=() r_slug=() r_harness=() r_floor=() r_verdict=() r_acct=() r_model=() r_paced=()
   while [ -n "$items" ] && [ $(( n + START_PENDING )) -lt "$room" ]; do
-    ! kick_yields || { yielded=1; room_flush 1; return 0; }   # the pass it yields to starts what fit (room_flush)
+    ! kick_yields || { yielded=1; return 0; }
     PICK_ACCT_ROWS=$(ACCT_ROWS='' PICK_ACCT_ROWS='' acct_rows)   # a fresh read: neither an earlier pick's nor the caller's
     if [ $(( n + START_PENDING + ${LAUNCHING_N:-0} )) -gt 0 ]; then   # mechanism: no serve is none launching
       why=$(gate)
@@ -234,11 +234,10 @@ round_picks() {
     items=$(jq -c --arg s "$(jq -r .slug <<<"$PICKED")" 'select(.slug != $s)' <<<"$items")
     i=${#r_it[@]}
     start_item_prep "$PICKED" "$i"; rc=$?
-    [ "$rc" -ne 3 ] || { usage=1; room_flush 1; return 0; }   # a fault, not a hold: what fit stays owed (room_flush)
+    [ "$rc" -ne 3 ] || { usage=1; return 0; }
     [ "$rc" -eq 0 ] || continue
     r_it[i]=$PICKED   # r_host: start_item_prep's, the pick's place or the worker route_place moved it to
     start_units "$PICKED" "${r_host[i]}" -1
-    room_picks=$(( ${room_picks:-0} + 1 ))   # the room read's starts: what it owed (room_flush) # mechanism: a count, from none
     START_PENDING=$(( START_PENDING + 1 )) CLAUDE_ACCT_PENDING+="${r_harness[i]}"$'\t'"${r_acct[i]}"$'\n'
   done
 }
