@@ -149,6 +149,7 @@ impl<'a> Trees<'a> {
         if dir.exists() && std::fs::remove_dir_all(&dir).is_err()
             || std::fs::create_dir_all(&dir).is_err()
         {
+            // gate: none
             return fail("overlay", format!("making {}", dir.display()));
         }
         let mut t = Trees {

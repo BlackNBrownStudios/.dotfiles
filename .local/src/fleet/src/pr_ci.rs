@@ -1,6 +1,6 @@
 //! The one reading of a PR's `statusCheckRollup`, for everything that asks whether a PR is red:
 //! this module's callers in Rust, and `agent-core pr-ci <verb>` (core_cli/pr_ci.rs) for the bash
-//! (agent-land, fleet-dispatch and the PR board, through `pr_ci` in `.local/lib/pr-ci.sh`).
+//! (fleet-dispatch and the PR board, through `pr_ci` in `.local/lib/pr-ci.sh`).
 //!
 //! [`Checks::read`] is the rollup with each check's older runs dropped. A new run of a workflow on
 //! the same commit (a pull_request edit or a manual run, not a re-run attempt) is a new check suite,

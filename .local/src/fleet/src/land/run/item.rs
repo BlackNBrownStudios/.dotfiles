@@ -261,6 +261,7 @@ impl Land {
             self.api(),
         );
         if self.state != "MERGED" {
+            // gate: none
             return die(format!("--supersedes takes a merged PR, and #{pr} is {}: let the session that made it land it, then re-run", self.state));
         }
         let repo = self
@@ -526,6 +527,7 @@ impl Land {
             .collect();
         // Space-split lists lose an empty slot, so a shorter merged: cannot say which PR lacks its merge.
         if !oids.is_empty() && oids.len() < refs.len() {
+            // gate: none
             return die(format!("queue item {item} records pr:{} with merged:{}, out of step: set both lists (agent-queue set {item} pr=... merged=...), then re-run", refs.join(" "), oids.join(" ")));
         }
         for (i, r) in refs
@@ -589,6 +591,7 @@ impl Land {
         }
         self.c
             .aq_do(&["set", &self.c.item, "partial=yes"])
+            // gate: none
             .or_else(|e| fail("item", e))
     }
 
