@@ -23,6 +23,14 @@ pub struct Dropped {
     pub why: String,
 }
 
+impl Dropped {
+    /// Its line in the day's log, on one line, so quoted page text never reads as a log entry.
+    pub fn log_line(&self) -> String {
+        let one = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+        format!("  - dropped: {} ({})", one(&self.text), one(&self.why))
+    }
+}
+
 /// The page without its front matter and its `## Sources` list.
 fn body(content: &str) -> &str {
     let text = content

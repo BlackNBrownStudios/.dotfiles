@@ -763,7 +763,7 @@ pub fn apply(
             cites(&op.sources)
         ));
         for d in &op.dropped {
-            changes.push(format!("  - dropped: {} ({})", d.text.trim(), d.why.trim()));
+            changes.push(d.log_line());
         }
         if op.op == "create" {
             out.created += 1;

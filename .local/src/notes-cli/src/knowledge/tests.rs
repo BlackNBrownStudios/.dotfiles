@@ -328,8 +328,14 @@ fn an_update_may_drop_the_lines_it_quotes_with_a_why_and_the_log_keeps_them() {
     let out = run(&root, &[with(&gone, "the lane was retired")]).unwrap();
     assert_eq!((out.updated, out.rejected), (1, 0));
     let log = fs::read_to_string(out.log).unwrap();
-    assert!(log.contains("  - dropped: - `flag-14`"), "{log}");
-    assert!(log.contains("(the lane was retired)"), "{log}");
+    let line = log
+        .lines()
+        .find(|l| l.starts_with("  - dropped: - `flag-14`"));
+    let line = line.unwrap_or_else(|| panic!("{log}"));
+    assert!(
+        line.ends_with("(the lane was retired)"),
+        "a quote of six lines is one line: {log}"
+    );
     let _ = fs::remove_dir_all(&root);
 }
 
