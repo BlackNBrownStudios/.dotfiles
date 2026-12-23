@@ -332,24 +332,27 @@ start_wt_new() {
 # (124 or 137 here, 255 a worker past its ssh deadline) may still open the pane, so its settings stay for that pane's trap.
 start_srt_drop() { case "${1:-0}:$srt_out" in 124:* | 137:* | 255:* | *:) ;; *) ${host:+fleet_host_run "$host"} rm -f -- "$srt_out" >/dev/null 2>&1 || say "start: could not remove $srt_out${host:+ on $host}" ;; esac; }
 
+# start_worker_checks -- whether start_fresh's worker ($host) can run the item; returns 2 with the reason said. It runs the
+# harness its kit has, and past claude only one its fleet_harnesses lists (harness_prep refuses an opencode one it cannot run there).
+start_worker_checks() {
+  local lacks=''
+  hwhy=$(host_start_why "$host" "$item" "$harness") || { say "start: $hwhy"; return 2; }
+  ! host_lacks_clone "$host" "$cwd" || lacks=1
+  dispatch_store start-host-checks --host "$host" --harness "$harness" --cwd "$cwd" --hjson "$hjson" --harnesses "$HARNESSES" \
+    --codex-sessions "$CODEX_SESSIONS" ${lacks:+--lacks 1} -- "$item" <<<"$it" || return 2
+  [ "$origin" != hand ] || start_hand_host_check || return 2
+}
+
 # start_fresh: a new worktree session for a queued item; sets cmd_start's cwd, origin, harness, session, size and trn, and records, claims and logs the start. Returns 1 or 2 with the reason, 8 when wt new found no free slot of the repo where it starts
 start_fresh() {
-  local stk lacks
+  local stk
   [ -n "$cwd" ] || cwd=$(project_repo_path "$project")
   # A placed start's checkout is the worker's (store start-host-checks), so the lease holder needs none: razer-laptop
   # held the lease with no unity-core clone, and its items failed here for 10h (ar-4554, 2026-12-03).
   [ -n "$cwd" ] && { [ -n "$host" ] || [ -d "$cwd" ]; } || { say "start: no repo to cut a worktree from for $project (--cwd)"; return 2; }
   origin=${START_ORIGIN:-hand}
   [ -n "$harness" ] || harness=$(dispatch_store start-harness <<<"$it")
-  # A worker runs the harness its kit has, and past claude only one its fleet_harnesses
-  # lists (harness_prep refuses an opencode one it cannot run there).
-  [ -z "$host" ] || hwhy=$(host_start_why "$host" "$item" "$harness") || { say "start: $hwhy"; return 2; }
-  if [ -n "$host" ]; then
-    lacks=''; ! host_lacks_clone "$host" "$cwd" || lacks=1
-    dispatch_store start-host-checks --host "$host" --harness "$harness" --cwd "$cwd" --hjson "$hjson" --harnesses "$HARNESSES" \
-      --codex-sessions "$CODEX_SESSIONS" ${lacks:+--lacks 1} -- "$item" <<<"$it" || return 2
-  fi
-  [ -z "$host" ] || [ "$origin" != hand ] || start_hand_host_check || return 2
+  [ -z "$host" ] || start_worker_checks || return 2
   # Here or on a worker, a needs:cluster or needs:fleet-ssh item, or one in a repo the forge bot only reads, starts only where the tools lease is, a needs:lease one only on the fleet lease holder (lease_why).
   hwhy=$(lease_why "$it" "$host"); [ -z "$hwhy" ] || { say "start: $item stays queued: $hwhy"; return 2; }
   hwhy=$(workflow_scope_why "$it" "$host"); [ -z "$hwhy" ] || { say "start: $item stays queued: $hwhy"; return 2; }

@@ -20,13 +20,23 @@ const CONSTANT_OPS: &super::op::Ops = &[("constants", &["--name"], 0, |c| {
     Ok(0)
 })];
 
+/// The ops of a start: its row, item, lane, base and brief.
+fn start(c: &Call) -> Option<Result<i32, String>> {
+    route(c, super::start::OPS)
+        .or_else(|| route(c, super::startrows::OPS))
+        .or_else(|| route(c, super::brief::OPS))
+        .or_else(|| route(c, super::jobs::OPS))
+        .or_else(|| route(c, super::lanepick::OPS))
+        .or_else(|| route(c, super::stack::OPS))
+        .or_else(|| route(c, super::startload::OPS))
+}
+
 fn dispatch(c: &Call) -> Result<i32, String> {
     crate::links_rules::op(c)
         .or_else(|| route(c, CONSTANT_OPS))
         .or_else(|| route(c, super::launch::OPS))
         .or_else(|| route(c, super::restore::OPS))
-        .or_else(|| route(c, super::start::OPS))
-        .or_else(|| route(c, super::startrows::OPS))
+        .or_else(|| start(c))
         .or_else(|| route(c, super::trainee::OPS))
         .or_else(|| route(c, super::trainee_gate::OPS))
         .or_else(|| route(c, super::source_gate::OPS))
@@ -68,11 +78,6 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         .or_else(|| route(c, super::active::OPS))
         .or_else(|| route(c, super::ahead::OPS))
         .or_else(|| route(c, super::lost::OPS))
-        .or_else(|| route(c, super::brief::OPS))
-        .or_else(|| route(c, super::jobs::OPS))
-        .or_else(|| route(c, super::lanepick::OPS))
-        .or_else(|| route(c, super::stack::OPS))
-        .or_else(|| route(c, super::startload::OPS))
         .or_else(|| route(c, super::live::OPS))
         .or_else(|| route(c, super::locks::OPS))
         .or_else(|| route(c, super::stalled::OPS))

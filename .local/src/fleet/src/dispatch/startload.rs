@@ -83,7 +83,7 @@ fn start_load(c: &Call) -> Result<i32, String> {
     };
     let flag = |name: &str| c.flag(name).unwrap_or("");
     let (resume, session) = (flag("--resume"), flag("--session"));
-    let Some(mut it) = show_points(slug) else {
+    let Some(it) = show_points(slug) else {
         return Ok(stop(2, &format!("no queue item: {slug}")));
     };
     if let Some(why) = self_why(&it, resume, session, sys::show) {
@@ -99,6 +99,12 @@ fn start_load(c: &Call) -> Result<i32, String> {
         let why = "--item is a launch of its own: no --row or --session";
         return Ok(stop(2, why));
     }
+    fresh_load(slug, it, wait, &runs)
+}
+
+/// The item of a start that is no resume, printed once it is queued, held by nothing, its PR unmerged
+/// and no run of its own live.
+fn fresh_load(slug: &str, mut it: Value, wait: &str, runs: &Runs) -> Result<i32, String> {
     let state = key_text(&it, "state");
     if state != "queued" {
         return Ok(stop(1, &format!("{slug} is {state}, not queued")));

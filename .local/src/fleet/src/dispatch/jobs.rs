@@ -138,9 +138,14 @@ fn start_job(it: &Value, dry: bool) {
             &format!("job {slug}: {name} is running, so it stays queued"),
         );
     }
+    claim_and_start(it, &slug, name, args);
+}
+
+/// The claim, then the runner's start; a start agentctl refuses puts the item back as it was.
+fn claim_and_start(it: &Value, slug: &str, name: &str, args: &[String]) {
     // The claim is the one start: a second pass or a hand start finds it running and stops. The move
     // strips its hold: tags (a requeue would hold it behind its own claim); a refused start puts them back.
-    let claim = sys::queue(&["move", &slug, "running", "--if", "queued"]).run();
+    let claim = sys::queue(&["move", slug, "running", "--if", "queued"]).run();
     if claim.rc != 0 {
         return say(
             TOOL,
@@ -155,11 +160,7 @@ fn start_job(it: &Value, dry: bool) {
     };
     let r = run(&start, &kept);
     if r.ok() {
-        let argv = if argv.is_empty() {
-            argv
-        } else {
-            format!(" {argv}")
-        };
+        let argv: String = args.iter().map(|a| format!(" {a}")).collect();
         sys::logline(&format!(
             "job {slug}: agentctl start {name}{argv} (no model session)"
         ));
@@ -167,10 +168,10 @@ fn start_job(it: &Value, dry: bool) {
         return;
     }
     // A runner already running, or holding an earlier start's arguments, is a wait: the item goes back as it was.
-    sys::queue(&["move", &slug, "queued", "--if", "running"]).run();
+    sys::queue(&["move", slug, "queued", "--if", "running"]).run();
     let tags = key_text(it, "tags");
     if !tags.is_empty() {
-        sys::queue(&["set", &slug, &format!("tags={tags}")]).run();
+        sys::queue(&["set", slug, &format!("tags={tags}")]).run();
     }
     let said = format!("{}{}", r.out, r.err);
     let said = said.trim_end_matches('\n').replace('\n', " ");
