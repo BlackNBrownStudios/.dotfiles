@@ -30,7 +30,7 @@ section() {
 
 # default_of <file> <var>: N from `VAR="${ENV:-N}"` or `: "${VAR:=N}"`.
 default_of() {
-  sed -nE "s/^$2=\"\\\$\{[A-Z_]+:-([0-9]+)\}\".*/\1/p; s/^: \"\\\$\{$2:=([0-9]+)\}\".*/\1/p" "$1" | head -n 1
+  sed -nE "s/^$2=\"\\\$\{[A-Z_]+:-([0-9]+)\}\".*/\1/p; s/^: \"\\\$\{$2:=([0-9]+)\}\".*/\1/p" "$1" | awk 'NR<=1'
 }
 
 # The States table's first column, as bare names (`done/<date>/` is done).
@@ -132,7 +132,7 @@ intake_files() {
   found=$({ perl "$PUB/tests/helpers/intake_callers.pl" "$PUB"; perl "$PUB/tests/helpers/intake_callers.pl" "$PRIV"; } | sort -u)
   [ -n "$found" ]
   for f in $found; do
-    intake_files | grep -qxF "$f" || { echo "not in QUEUE.md Doors: $f (add its row: entry, writer, from or origin, owner, checked by)"; return 1; }
+    grep -qxF "$f" <<<"$(intake_files)" || { echo "not in QUEUE.md Doors: $f (add its row: entry, writer, from or origin, owner, checked by)"; return 1; }
   done
 }
 
@@ -213,12 +213,12 @@ triage_named() {
 alert_named() {
   local body ref file head w
   body=$(subsection 'Alert ownership' "$1")
-  ref=$(grep -oE '`[A-Z]+\.md` "[^"]+"' <<<"$body" | head -n 1)
+  ref=$(grep -oE '`[A-Z]+\.md` "[^"]+"' <<<"$body" | awk 'NR<=1')
   [ -n "$ref" ] || { echo "Alert ownership names no runbook heading"; return 1; }
   file=$(sed -E 's/^`([^`]+)`.*/\1/' <<<"$ref"); head=$(sed -E 's/^[^"]*"([^"]+)"$/\1/' <<<"$ref")
-  awk -v h="## $head" '$0 == h {f=1; next} f && /^## / {exit} f' "$2/.config/agentctl/$file" | grep -q '| Reaches an agent |' ||
+  grep -q '| Reaches an agent |' <<<"$(awk -v h="## $head" '$0 == h {f=1; next} f && /^## / {exit} f' "$2/.config/agentctl/$file")" ||
     { echo "$file has no \"$head\" section with a Reaches an agent column"; return 1; }
-  w=$(grep -oE 'the `[a-z0-9-]+` watch' <<<"$body" | head -n 1 | sed -E 's/^the `([^`]+)`.*/\1/')
+  w=$(grep -oE 'the `[a-z0-9-]+` watch' <<<"$body" | awk 'NR<=1' | sed -E 's/^the `([^`]+)`.*/\1/')
   [ -n "$w" ] || { echo "Alert ownership names no watch"; return 1; }
   grep -qF "): $w " "$2/.config/agentctl/triage-routes" || { echo "triage-routes has no line for the $w watch"; return 1; }
 }

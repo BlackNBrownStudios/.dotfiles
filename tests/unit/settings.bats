@@ -960,7 +960,7 @@ ROWS
   run "$ST" kpi "$SANDBOX/kpi"
   assert_success
   assert_output "$(printf 'cost_per_pr_max=9\ndup_pairs_max=0\nno_such_bar_max=3')"
-  assert_equal "$(agent-core settings kpi-lines "$SANDBOX/kpi" | head -1)" cost_per_pr_max=9
+  assert_equal "$(agent-core settings kpi-lines "$SANDBOX/kpi" | awk 'NR<=1')" cost_per_pr_max=9
   # an override that is not of its type stops the read, naming the row
   printf 'kpi.cost_per_pr_max|banana|0||t\n' > "$SETTINGS_OVERRIDES"
   run --separate-stderr "$ST" kpi "$SANDBOX/kpi"

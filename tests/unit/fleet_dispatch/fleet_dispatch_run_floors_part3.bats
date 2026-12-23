@@ -56,7 +56,7 @@ load 'fleet_dispatch_run_floors'
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_equal "$(grep -o 'started queue item [a-z0-9-]*' <<<"$output" | head -n 1)" 'started queue item r'
+  assert_equal "$(grep -o 'started queue item [a-z0-9-]*' <<<"$output" | awk 'NR<=1')" 'started queue item r'
   refute_output --partial 'started queue item p '
 }
 
