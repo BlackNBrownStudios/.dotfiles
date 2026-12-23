@@ -660,8 +660,13 @@ mod tests {
 
     #[test]
     fn version_next_ok_is_a_patch_a_minor_or_the_next_major() {
-        // the table tests/unit/git_release.bats holds the shell's git_version_next_ok to
-        let table = include_str!("../../../../../tests/fixtures/version-next-ok.tsv");
+        // the table tests/unit/git_release.bats holds the shell's git_version_next_ok to, read here and
+        // not embedded, so it is no input of the release binary
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/fixtures/version-next-ok.tsv"
+        );
+        let table = std::fs::read_to_string(path).expect(path);
         let rows: Vec<Vec<&str>> = table
             .lines()
             .filter(|l| !l.starts_with('#'))
