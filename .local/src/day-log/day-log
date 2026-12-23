@@ -485,14 +485,15 @@ finalize() {
 # nightly <day>: close a finished day. The CI read takes minutes, so it runs before finalize,
 # outside the record's lock, and its result goes in as DAYLOG_CI_FILE. Everything is attempted
 # and any failure is the exit code: the runner reports it, the briefing names it. One refused gh read
-# makes a repo's CI partial, so those reads wait out a rate-limit back-off (GH_APP_WAIT_S, .local/bin/gh):
-# an hour covers the 23-minute one of 2026-12-22 and its last doubled pause, inside the runner's 4 h.
+# makes a repo's CI partial, so those reads wait out a rate-limit back-off (GH_APP_WAIT_UNTIL, .local/bin/gh) until
+# one deadline for the whole step: 45 min covers the 23-minute limit of 2026-12-22, whose doubled pauses end at
+# 31, and leaves a reader the rest of its own 3600 s timeout (CALL_TIMEOUT_S in day_log/mod.rs).
 nightly() {
   local day="$1" rc=0 tmp failed=() why
   [ "$day" = "$(today)" ] && { say "$day is not over yet"; return 2; }
   $DAYLOG_USAGE_CMD tokens snapshot --date "$day" || failed+=(tokens)
   tmp="$(mktemp)"
-  GH_APP_WAIT_S=3600 "$FRONT" store ci --day "$day" > "$tmp" || failed+=(ci)
+  GH_APP_WAIT_UNTIL=$(($(date +%s) + 2700)) "$FRONT" store ci --day "$day" > "$tmp" || failed+=(ci)
   [ -s "$tmp" ] || { rm -f "$tmp"; tmp=""; }
   DAYLOG_CI_FILE="$tmp" finalize "$day" || failed+=(finalize)
   [ -z "$tmp" ] || rm -f "$tmp"

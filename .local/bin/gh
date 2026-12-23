@@ -14,8 +14,8 @@
 # (after a secondary limit, which has no reset, a back-off that doubles while the App keeps refusing), and
 # until then a read for that owner and bucket skips the App; only the human at a terminal (stdin and
 # stdout, as defer_read) and a GH_RESERVE_CALLERS caller run it on the user's token, any other exits 75
-# (bucket deferred:app) and says when the App's budget returns. A caller that sets GH_APP_WAIT_S waits out a
-# back-off that ends inside it and reads on the App again (app_wait).
+# (bucket deferred:app) and says when the App's budget returns. A caller that sets GH_APP_WAIT_UNTIL waits out a
+# back-off that ends by then and reads on the App again (app_wait).
 # Log: GH_CALLS_DIR/<day>.tsv, epoch, bucket (user | app:<owner> | user:app-error |
 # user:app-denied | deferred:app | user:deferred | env), rc, caller script, $AGENT_QUEUE_ITEM, the command with values
 # redacted, and last the GH_RESERVE_CALLERS ancestor that let the read through under the reserve
@@ -57,7 +57,6 @@ stdout_tty=0
 : "${GH_RATE_TRIES:=3}"         # runs of a read that keeps hitting a rate limit; 1 turns the wait off
 : "${GH_RATE_PAUSE_S:=60}"      # the first wait on a secondary limit or a 429 (GitHub: at least a minute)
 : "${GH_RATE_WAIT_CAP_S:=3600}" # the furthest reset of a spent primary bucket a reserve caller waits for
-: "${GH_APP_WAIT_S:=0}"        # a caller's opt-in: seconds a read may wait for the App's back-off to pass instead of exiting 75
 : "${GH_RATE_JITTER_S:=20}"     # up to this many seconds past that reset, so the waiters spread out
 # The programs whose reads spend the reserve: a gate, a merge, the night. A read with one of them
 # anywhere above it (through timeout, bash -c or xargs) goes through; every other read waits. A list
@@ -439,17 +438,18 @@ app_answered() {
   [ ! -e "$f" ] || app_spent "$1" "$2" || rm -f -- "$f"
 }
 
-# app_wait <gh args>: under GH_APP_WAIT_S, sleeps until the App's back-off ends and starts this read over, on
-# the App; returns 1 when the caller did not opt in, the budget is spent (a reset, no back-off), or the
-# back-off ends past the caller's seconds, counted from the read's first wait. A batch job that reads for
-# minutes loses its whole result to one exit 75 (ar-11280: day-log's nightly, a 23-minute secondary limit).
+# app_wait <gh args>: for a caller that set GH_APP_WAIT_UNTIL (epoch seconds, one deadline for all its reads),
+# sleeps until the App's back-off ends and starts this read over, on the App; returns 1 when there is no such
+# deadline, the budget is spent (a reset, no back-off), or the back-off ends past the deadline. A batch job
+# that reads for minutes loses its whole result to one exit 75 (ar-11280: day-log's nightly).
 app_wait() {
-  local now="${EPOCHSECONDS:-$(date +%s)}" until
-  until="${GH_APP_WAIT_UNTIL:-$((now + GH_APP_WAIT_S))}"
-  [ "$GH_APP_WAIT_S" -gt 0 ] && [ -n "$spent_pause" ] && [ "$spent_reset" -le "$until" ] || return 1
-  rm -rf -- "${err:-}" "${out:-}" "$rtmp" "${lcache:-}" # exec skips the EXIT trap
+  local now="${EPOCHSECONDS:-$(date +%s)}"
+  [[ "${GH_APP_WAIT_UNTIL:-}" =~ ^[0-9]{1,12}$ ]] && [ -n "$spent_pause" ] && [ "$spent_reset" -le "$GH_APP_WAIT_UNTIL" ] || return 1
+  rm -rf -- "$err" "$out" "$rtmp" "$lcache" # exec skips the EXIT trap
+  # The caller's cache again: gh-app keeps its tokens there, and would write one into the removed lcache.
+  if [ -n "$xdg_was" ]; then export XDG_CACHE_HOME="$xdg_was"; else unset XDG_CACHE_HOME; fi
   [ "$spent_reset" -le "$now" ] || sleep $((spent_reset - now))
-  exec env -u GH_WRAPPED GH_APP_WAIT_UNTIL="$until" "${BASH_SOURCE[0]}" "$@"
+  exec env -u GH_WRAPPED "${BASH_SOURCE[0]}" "$@"
 }
 
 # app_overflow <owner> <gh args>: the App's budget refused this read. The human at a terminal (stdin and
@@ -477,6 +477,8 @@ app_overflow() {
 
 bucket=user
 tok=""
+# set before app_overflow can run: app_wait removes these, never a name the caller exported
+err="" out="" lcache="" xdg_was="${XDG_CACHE_HOME:-}"
 if [ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ]; then
   bucket="env"
 elif owner=$(route_owner "$@"); then
@@ -501,7 +503,6 @@ if [ -z "$tok" ] && [ "$bucket" != env ] && defer_read "$@"; then
 fi
 
 export GH_WRAPPED=1 GH_REAL="$real"
-err="" out="" lcache=""
 trap 'rm -f -- "$err" "$out"; rm -rf -- "$rtmp" "$lcache"' EXIT # a caller's timeout kills this mid-call
 # A run log read gets a gh cache of its own, removed at exit (ar-3133, ar-3387). `gh run view --log`
 # and `--log-failed` cache the whole run's log zip under XDG_CACHE_HOME/gh, write it non-atomically
