@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench, the work chain (lib/chain.sh): every link's KPI and bound, chain --check and --kpi, request_to_live_h, prio_default, inflow and merged_open_rows.
+# fleet-bench, the work chain (fleet src/bench/native/chain_run.rs, chain_verbs.rs): every link's KPI and bound, chain --check and --kpi, request_to_live_h, prio_default, inflow and merged_open_rows.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 
 load 'common'
@@ -85,7 +85,7 @@ bats_require_minimum_version 1.5.0
   # with every chain KPI bounded and none past, it names each one the count could not read (this
   # fixture has no source for several), and only those
   cp "$KPI_THRESHOLDS" "$SANDBOX/thresholds"
-  sed -n 's/^KPI_CHAIN="\(.*\)"$/\1/p' "$SUBJECT_SRC" | tr ' ' '\n' > "$SANDBOX/chain.keys"
+  tr ' ' '\n' < "$REPO_ROOT/.local/lib/chain-kpis.conf" > "$SANDBOX/chain.keys"
   sed 's/$/_max=1000000/' "$SANDBOX/chain.keys" > "$KPI_THRESHOLDS"
   run "$SUBJECT" chain --check
   assert_failure 2

@@ -678,6 +678,23 @@ impl Grade {
     }
 }
 
+/// The rows of the counted-now `keys` alone, graded as kpi_json grades them.
+pub fn counted(keys: &str, counts: Value, limits: Value, t: i64) -> Value {
+    let g = Grade {
+        live: Value::Obj(Vec::new()),
+        limits,
+        counts,
+        live_keys: String::new(),
+        owner_keys: String::new(),
+        counted_keys: String::new(),
+    };
+    let mut out = Obj::new();
+    for k in split(keys) {
+        put(&mut out, k, g.graded(k, g.counted_row(k), t));
+    }
+    Value::Obj(out)
+}
+
 /// kpi_json: one object keyed by KPI, in table order, each row graded against its threshold.
 pub fn report(rows: &Rows, t: i64, g: &Grade) -> Value {
     let (w7, w28) = (rows.win(t, 7), rows.win(t, 28));

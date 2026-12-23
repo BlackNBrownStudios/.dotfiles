@@ -89,7 +89,7 @@ impl Ask {
             .collect();
         let mut facts = vec![
             ("HOST_PROBE", spaced(until(&lines, "mem"))),
-            ("mem", mem.join("\n")),
+            ("HOST_MEM", mem.join("\n")),
             (
                 "HOST_MISSING",
                 between(&lines, "missing", "harnesses").join("\n"),
@@ -219,7 +219,7 @@ mod tests {
         let f = ask(ROW, None, &[]).unwrap().facts(Some(out));
         let get = |m| fact(&f, m).unwrap();
         assert_eq!(get("HOST_PROBE"), "0.5 16 1 ");
-        assert_eq!(get("mem"), "mem 1 2\ns 3 4");
+        assert_eq!(get("HOST_MEM"), "mem 1 2\ns 3 4");
         assert_eq!(get("HOST_KIT"), "claude srt ");
         assert_eq!(get("HOST_MISSING"), "/r/a\n/r/b");
         assert_eq!(get("HOST_HARN"), "nim");

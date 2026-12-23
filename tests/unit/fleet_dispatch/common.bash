@@ -125,7 +125,7 @@ while IFS= read -r l; do [[ ${l%%: *} != ${u//\\/\\\\} ]] || printf "%s\n" "$l";
   export DISPATCH_T3_SKIP DISPATCH_T3_SKIP_WORDS DISPATCH_T3_OBSERVER DISPATCH_CLEANUP_NOT DISPATCH_T3_AUTHPR
   echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   export DISPATCH_LOADAVG="$SANDBOX/loadavg"
-  # This machine's memory as cmd_mem reads it: 64 GiB, 60 available, no cgroups (no k3s pods, no slice cap, no sessions).
+  # This machine's memory as `fleet-dispatch mem` reads it: 64 GiB, 60 available, no cgroups (no k3s pods, no slice cap, no sessions).
   export DISPATCH_MEMINFO="$SANDBOX/meminfo" DISPATCH_CGROUP="$SANDBOX/cgroup"
   printf 'MemTotal: 67108864 kB\nMemAvailable: 62914560 kB\n' > "$DISPATCH_MEMINFO"
   export DISPATCH_JUDGE_CMD=judge-stub   # on PATH: the command is a word list, and the sandbox path has a space
@@ -166,7 +166,7 @@ exec "$@"'
   export FLEET_STATE_FILE="$SANDBOX/state.json"
   fleet_state 0
   stub fleet-bench 'exit 0'
-  # What the k3s nodes' pods book (hub booked, read_booked): $NOTES_FIXTURE/hub.booked, else nothing booked; hub.rc,
+  # What the k3s nodes' pods book (hub booked): $NOTES_FIXTURE/hub.booked, else nothing booked; hub.rc,
   # when present, is a cluster that did not answer.
   stub hub '[ "$*" = "booked --json" ] || exit 2
 [ ! -e "$NOTES_FIXTURE/hub.rc" ] || { echo "hub booked: http://prom.test did not answer (curl exit status: 7)" >&2; exit "$(cat "$NOTES_FIXTURE/hub.rc")"; }
@@ -1134,7 +1134,7 @@ harness_ready() {
       codex: {ready: $none, source: "codex", end_classifier: "codex", headless: true, resume: true, timeout_min: 120, models: {sol: "gpt-6.1-sol"}},
       "claude-cloud": {ready: $none, launcher: "claude-cloud", capabilities: ["code_review"], timeout_min: 90, models: {cloud: "cloud"}}}}' > "$SANDBOX/harnesses.json"
   export DISPATCH_HARNESSES="$SANDBOX/harnesses.json"
-  # The kinds route() keeps off a headless harness, at the path the script reads by default.
+  # The kinds a route keeps off a headless harness, at the path the script reads by default.
   mkdir -p "$HOME/.config/fleet-bench"
   jq -n '{kinds: ["fix"], stacks: {shell: {projects: ["game"]}, unity: {projects: ["arena"]}}, modes: [],
     excluded: [{kind: "deploy", match: "\\b(deploy(s|ed|ing|ment)?|kubectl)\\b", why: "human-gated"},
@@ -1328,7 +1328,7 @@ case "$1 ${2:-}" in "sh -c") cat "$NOTES_FIXTURE/ssh.probe"; cat "$NOTES_FIXTURE
   unset FLEET_HOSTS_JSON
 }
 
-# mem_slots <n> -> a cmd_mem section with room for n sessions of the 1 GiB guess (none settled to measure): 10 GiB, the
+# mem_slots <n> -> a `mem` section with room for n sessions of the 1 GiB guess (none settled to measure): 10 GiB, the
 # 20% floor's 2 GiB, then n GiB and a half free.
 mem_slots() { echo "mem 10485760 $(( 2097152 + $1 * 1048576 + 524288 )) - - - 0"; }
 

@@ -78,23 +78,6 @@ load 'fleet_dispatch_run_harness_part2'
 }
 
 
-@test "room_share is the lesser of the memory share and CPU headroom, each start not yet in the load charged" {
-  export MAX_LOAD=0.7 DISPATCH_START_LOAD=1
-  # 16 cores x 0.7 = 11.2 of capacity, load 2.8 leaves 75; the memory share 50 is less.
-  run room_share 50 2.8 16
-  assert_output 50
-  # CPU headroom is the least: load 8.4 of 11.2 leaves 25.
-  run room_share 90 8.4 16
-  assert_output 25
-  # Memory with no room leaves none, however idle the CPU.
-  run room_share 0 0 16
-  assert_output 0
-  # Two starts not yet in the load take 2 of the 8.4 load 2.8 leaves: 57.
-  run room_share 100 2.8 16 0 2
-  assert_output 57
-}
-
-
 # 2026-11-12: the classifier's key sat in an over-budget gateway team, every verdict fell back to opus,
 # and the cache kept those for the rest of the day, so free harnesses stayed off work after it was fixed.
 @test "a fallback verdict is kept only for its TTL, so a later pass asks model-lane again; a real one is kept all day" {

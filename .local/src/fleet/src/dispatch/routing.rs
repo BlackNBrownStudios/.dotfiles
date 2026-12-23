@@ -1,10 +1,9 @@
 //! Which harness a run start takes: the item's candidates in order, each with why it cannot take the
 //! item now, and what a start asks beside it (a cloud-routed item, a thread to resume). It checks no
-//! machine: which machine runs the harness is hosts.sh's route_place, the one placement step (ar-11070).
+//! machine: which machine runs the harness is route.rs's route_place, the one placement step (ar-11070).
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table), under the settings
 //! trainee.sh exports (trainee_store):
-//! route [--verdict V]                    the item on stdin: every refusal on line 1, then "<harness> <model>" a line for each one allowed; exit 0 for some, 1 for none, 2 when claude was the one candidate (hosts.sh)
 //! cloud-routed SLUG                      exit 0 when the item is claude's, names no model but cloud, and is tagged cloud-ok (start.sh, queue.sh)
 //! resume-thread H                        "<thread id> <rollout file>" when a start of the item on stdin on H resumes its last run, or nothing (start.sh, hosts.sh)
 
@@ -12,7 +11,6 @@ use super::op::{item, text_out, verdict, Ops};
 use super::source_gate::{names, Sources};
 use super::trainee_gate::{cksum, Gate};
 use super::{key_text, ladder, launch, sys, trainee};
-use crate::call::emit;
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use std::path::PathBuf;
@@ -30,17 +28,18 @@ enum Excluded {
 }
 
 /// What the start's caller settled before it routes.
-struct Pass {
-    claude_full: bool,
-    account_room: bool,
-    account_dir: String,
-    gateway_down: Option<String>,
+#[cfg_attr(test, derive(Default))]
+pub(super) struct Pass {
+    pub claude_full: bool,
+    pub account_room: bool,
+    pub account_dir: String,
+    pub gateway_down: Option<String>,
     /// The trainee floor's harness, empty when it names none; None off the floor.
-    floor: Option<String>,
+    pub floor: Option<String>,
 }
 
 impl Pass {
-    fn load() -> Pass {
+    pub(super) fn load() -> Pass {
         let is = |k: &str, v: &str| sys::var(k).is_some_and(|x| x == v);
         Pass {
             claude_full: sys::var("CLAUDE_FULL").is_some_and(|x| x != "0"),
@@ -52,11 +51,12 @@ impl Pass {
     }
 }
 
-/// The candidates a start may take, "<harness> <model>" each, or why there is none.
-struct Routed {
-    ok: Vec<String>,
-    why: String,
-    claude_only: bool,
+/// The harness and model of each candidate a start may take, and why each other one may not.
+pub(super) struct Routed {
+    pub ok: Vec<(String, String)>,
+    pub why: String,
+    /// Claude was the one harness to try.
+    pub claude_only: bool,
 }
 
 pub(super) struct Router {
@@ -84,7 +84,7 @@ pub(super) fn is_canary(it: &Value) -> bool {
     it.at("from").as_str() == Some("canary")
 }
 
-fn agent(it: &Value) -> String {
+pub(super) fn agent(it: &Value) -> String {
     let a = key_text(it, "agent");
     if a.is_empty() {
         "claude".into()
@@ -427,7 +427,9 @@ impl Router {
             .or_else(|| s.held(h, m, &src))
     }
 
-    fn route(&self, it: &Value, v: &Value, pass: &Pass) -> Routed {
+    /// The harnesses that may take the item now, in cost order. Each refused one is named in `why`, so
+    /// a skipped item says what would have to change.
+    pub(super) fn route(&self, it: &Value, v: &Value, pass: &Pass) -> Routed {
         let pinned = pinned(it);
         let mut cands = self.candidates(it, v, pinned);
         // A trainee-floor start takes the floor's harness as a trainee, nothing else.
@@ -463,7 +465,7 @@ impl Router {
             };
             match no {
                 Some(no) => why.push(format!("{h}: {no}")),
-                None => ok.push(format!("{h} {model}")),
+                None => ok.push((h, model.to_string())),
             }
         }
         Routed {
@@ -481,19 +483,6 @@ fn cloud_routed(it: &Value) -> bool {
 }
 
 pub(crate) const OPS: &Ops = &[
-    ("route", &["--verdict"], 0, |c| {
-        let it = item(c)?;
-        let v = c.flag("--verdict").and_then(json::parse);
-        let r = Router::load()?.route(&it, &v.unwrap_or(Value::Null), &Pass::load());
-        // One line for the reasons, whatever a source's answer held, so the rest are candidates.
-        emit(r.why.replace('\n', " "));
-        r.ok.iter().for_each(emit);
-        Ok(match (r.ok.is_empty(), r.claude_only) {
-            (false, _) => 0,
-            (true, true) => 2,
-            (true, false) => 1,
-        })
-    }),
     ("cloud-routed", &[], 1, |c| {
         let it = sys::show(c.word(0, "a queue item")?);
         Ok(verdict(it.is_some_and(|it| cloud_routed(&it))))
@@ -568,7 +557,8 @@ mod tests {
             .map(|(h, f)| format!(r#"{{"harness":"{h}","model":"m","fit":{f}}}"#));
         let list = list.collect::<Vec<_>>().join(",");
         let out = r.route(&v(it), &v(&format!(r#"{{"candidates":[{list}]}}"#)), p);
-        (out.ok, out.why)
+        let pair = |(h, m): (String, String)| format!("{h} {m}");
+        (out.ok.into_iter().map(pair).collect(), out.why)
     }
 
     #[test]

@@ -107,7 +107,7 @@ Every bash file of the agent system has one verdict here and an owner (ar-8548, 
 <!-- inventory -->
 | Tool or dir | Files | Verdict | Carried by | System |
 | --- | --- | --- | --- | --- |
-| `fleet-bench` | `board.sh`, `chain.sh`, `core.sh`, `kpi.sh`, `sample.sh`, `scorecard.sh` | Rust, `src/bench/`: the compute is there, and the gathering that stayed bash goes with the entry | ar-8112 (P38) | telemetry |
+| `fleet-bench` | `board.sh`, `core.sh`, `kpi.sh`, `sample.sh`, `scorecard.sh` | Rust, `src/bench/`: the compute is there, and the gathering that stayed bash goes with the entry | ar-8112 (P38) | telemetry |
 | `fleet-triage` | `canary-queue.sh`, `core.sh`, `improve.sh`, `spent-asks.sh`, `triage.sh` | Rust, `src/bench/` beside the routes and reds it acts on | outbox P23 remainder | telemetry |
 | `fleet-dispatch` | `core.sh`, `hosts.sh` | Rust, `fleet` crate, new `src/dispatch/` | ar-8098 (P24) | dispatch |
 | `fleet-dispatch` | `queue.sh`, `row-facts.sh` | Rust, `src/dispatch/` | ar-8099 (P25) | dispatch |
@@ -131,7 +131,6 @@ Every bash file of the agent system has one verdict here and an owner (ar-8548, 
 | `.local/src/agentctl` | `list.sh`, `run.sh`, `skips.sh` | Bash: glue, runs outside programs or our tools as programs, with no store logic | stays | dispatch |
 | `.local/src/claude-recall` | `warm.sh` | Bash: glue, runs outside programs or our tools as programs, with no store logic | stays | notes |
 | `.local/src/deck` | `deck` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
-| `.local/src/fleet-bench` | `chain-check.sh`, `prio-defaults.sh` | Rust, `src/bench/`: the chain verbs native | hamster P250 | telemetry |
 | `.local/src/fleet-bench` | `kept.sh`, `progress.sh` | Rust, `src/bench/`: the sample verbs native | hamster P253 | telemetry |
 | `.local/src/fleet-bench` | `fleet-bench`, `upsert-rows.sh` | Rust, `src/bench/`: the entry and the top-level scripts go once every verb is native | hamster P255 | telemetry |
 | `.local/src/fleet-dispatch` | `canary-return.sh`, `epics.sh`, `fleet-dispatch` | Rust, `src/dispatch/`: the entry goes once every verb is native | hamster P239 | dispatch |
