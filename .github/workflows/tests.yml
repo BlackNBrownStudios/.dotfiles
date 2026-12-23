@@ -99,8 +99,7 @@ defaults:
 # 600 s guard; 250 s ended near 725 s, and unit 53/60 of run 48727501883 was cut on tuf-b550 at
 # 2.4 times. SHARD_SECONDS stays under it (unit/shard_part3.bats checks).
 # --matrix adds pool shards to a tier past its FAST_SHARDS count to keep it (ar-7879), never
-# past the pool shards a full pick holds, so with CI_POOL_SHARDS set it stays the ceiling on a run's
-# pool pods (ar-6373).
+# past the pool shards a full pick holds (ar-6373).
 #
 # A checkout whose git connection goes silent never fails on its own: git has no timeout on a silent
 # HTTPS transfer, so the step sat at its 2 minute guard and actions/checkout's own fetch retry (3
@@ -111,7 +110,9 @@ defaults:
 # makes git abort a transfer under 1 byte/s for 20 s: the action then retries a fetch itself, and a
 # dead `git checkout` fails into the retry step. Three dead fetches and two 20 s waits end at 100 s,
 # inside the 2 minute guard. measured: a healthy fetch phase took 4 s at most and a hosted checkout
-# step 9 s at p99 (63 s max), and a false trip costs one retry, not the job. The other workflows
+# step 9 s at p99 (63 s max), and a false trip costs one retry, not the job. It does not cover the
+# connect: a runner with no route to github.com sits silent through both attempts, and only another
+# runner helps, which the merge queue's `fast-again` job is (ar-10716). The other workflows
 # with a blob:none checkout carry the same pair; text_only_checkout.bats checks every one.
 env:
   SHARD_HOSTED_SPEED: 3
@@ -123,20 +124,18 @@ env:
 # LINUX_RUNNER_LIGHT is the switch (set: the home pool; deleted: GitHub-hosted, free on this public
 # repo; the shell-test-harness skill, section 5). A fork's pull request always runs hosted, so a stranger's code
 # never runs on the home LAN, and its shards all go hosted (SHARD_FORK). No label routes a run:
-# every other job of a same-repo PR takes &pool (ci.md, Runners), but rust, which takes the &pool
-# choice with LINUX_RUNNER_RUST, its 4-core set, and ui, which takes it with LINUX_RUNNER_UI when that
-# is set (its fast-disk set). fleet-agent.yml's image job copies the &pool
+# every other job of a same-repo PR takes &pool (ci.md, Runners), or &job-pod when it runs in the
+# test image, but rust, which takes its 4-core set (LINUX_RUNNER_RUST) or runs hosted.
+# fleet-agent.yml's image job copies the &pool
 # choice (ci_gate.bats pins it, ci_rust_runner.bats the rust job).
 # tests/unit/ci_gate.bats fails on a job with any other runs-on. The other exception is the fast
 # shards: the weights job counts the GitHub-hosted slots free right now (the repo variable
 # CI_HOSTED_CAP less what tests/hosted-busy.sh finds in flight, since the cap is the account's,
-# not a run's), sends at most that many shards hosted and the rest to the pool, at most the repo
-# variable CI_POOL_SHARDS (N) there, and no more than the repo variable CI_POOL_CAP less the pool
-# jobs other runs hold or planned (tests/hosted-busy.sh --with-pool; a soft cap, since runs that
-# start together read the same room), and any past those hosted, the last ones of the tiers with the most
-# shards (tests/shard.sh --matrix); the split gives a pool shard a third of a hosted one's load (the
+# not a run's), sends that many shards hosted and each one past them to the side with the shorter
+# line, the pool taking the last ones of the tiers with the most shards (tests/shard.sh --matrix); no
+# count caps the pool (ci_gate.bats checks). The split gives a pool shard a third of a hosted one's load (the
 # matrix `runner` and `pool_shards` fields), and a fork's shards always go hosted; with
-# CI_HOSTED_CAP unset hosted gets what a full pick leaves it, CI_POOL_CAP unset leaves N the only pool ceiling, and with all three unset every shard runs
+# CI_HOSTED_CAP unset every shard runs
 # where &job-pod says. A hosted shard has no
 # job container and loads the test image from the Actions cache, as a fork does.
 jobs:
@@ -342,16 +341,12 @@ jobs:
       # A replay at 48 puts the heaviest pool shard at 480 s. The guard stays a hang guard, never a lever.
       FAST_SHARDS: unit=48 integ=6 editors=2
       # The account's GitHub-hosted job cap, the hosted side's ceiling (tests/shard.sh --matrix,
-      # tests/hosted-busy.sh): empty = hosted gets what a full pick leaves it (FAST_SHARDS less N).
+      # tests/hosted-busy.sh): empty = every shard runs where &job-pod says. The pool has no cap: a
+      # shard goes there when it starts sooner there, and the scheduler places it by size (ci.md, Runners).
       HOSTED_CAP: ${{ vars.CI_HOSTED_CAP }}
-      # N, the ceiling on a run's pool pods whatever hosted has free (the arc-repo-room quota,
-      # ar-6373): empty = no ceiling.
-      SHARD_POOL_MAX: ${{ vars.CI_POOL_SHARDS }}
-      # The home pool's job room (the arc-repo-room quota less what its CPU books, ar-9053): the pool
-      # shards of this run are capped at it less the pool jobs other runs hold or have planned
-      # (tests/hosted-busy.sh --with-pool), so 30 open PRs stop queueing ~990 jobs on ~80 pods.
-      # empty = no live cap, N alone is the ceiling.
-      POOL_CAP: ${{ vars.CI_POOL_CAP }}
+      # The runner set the pool shards take (&job-pod, the image job's job-pod), whose line tests/hosted-busy.sh reads.
+      # This job cannot see whether that job found an image: with none, the shards take LINUX_RUNNER_LIGHT instead.
+      HOME_LABELS: ${{ vars.LINUX_RUNNER_JOB_POD != '' && (github.event_name == 'merge_group' && vars.LINUX_RUNNER_JOB_POD_QUEUE || vars.LINUX_RUNNER_JOB_POD) || vars.LINUX_RUNNER_LIGHT }}
       SHARD_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '1' || '' }}
       SHARD_SECONDS: 170
       # timeout-minutes, so the hosted count gives up by what the guard leaves (the plan step).
@@ -576,43 +571,34 @@ jobs:
           cat "$RUNNER_TEMP/why.unit" "$RUNNER_TEMP/why.integ" >"$RUNNER_TEMP/why"
           $pick_ok || { cat "$RUNNER_TEMP/why"; exit 1; }
           cat "$RUNNER_TEMP/picked.unit" "$RUNNER_TEMP/picked.integ" >"$RUNNER_TEMP/picked"
-          if { [ -n "$HOSTED_CAP" ] || [ -n "$POOL_CAP" ]; } && [ -z "$SHARD_FORK" ]; then
-            for v in HOSTED_CAP POOL_CAP; do
-              [[ -z ${!v} || ${!v} =~ ^[0-9]+$ ]] || { echo "::error::$v '${!v}' is not a whole number of jobs"; exit 1; }
-            done
-            count_flags=; [ -z "$POOL_CAP" ] || count_flags=--with-pool
+          if [ -n "$HOSTED_CAP" ] && [ -z "$SHARD_FORK" ]; then
+            [[ $HOSTED_CAP =~ ^[0-9]+$ ]] || { echo "::error::HOSTED_CAP '$HOSTED_CAP' is not a whole number of jobs"; exit 1; }
             # The count gives up by its own 90 s, or sooner when the job's guard leaves less: what is
             # left less 30 s for the matrix below, the Set up job before the clock step, and a 5 s last
             # attempt past the deadline. 90 s alone ran past the guard after a slow pick (runs
             # 48730403368, 48732841926: cut at 180 s), so the fallback below never ran (ar-8947).
             export HOSTED_BUSY_DEADLINE_S=$((${WEIGHTS_START_S:?the clock step did not run} + ${WEIGHTS_TIMEOUT_MIN:?} * 60 - 30 - $(date +%s)))
-            if counts=$(tests/hosted-busy.sh $count_flags "$GITHUB_RUN_ID"); then
-              read -r busy poolbusy <<<"$counts"
-              if [ -n "$HOSTED_CAP" ]; then
-                cap=$((10#$HOSTED_CAP))
-                export SHARD_HOSTED_FREE=$((cap > busy ? cap - busy : 0))
-                echo "Hosted: $busy of the cap $cap in other runs, so $SHARD_HOSTED_FREE free" | tee -a "$GITHUB_STEP_SUMMARY"
-              fi
-              if [ -n "$POOL_CAP" ]; then
-                pcap=$((10#$POOL_CAP))
-                room=$((pcap > poolbusy ? pcap - poolbusy : 0))
-                # The tighter of CI_POOL_SHARDS (N) and the live room: 0 puts every shard hosted.
-                if [ -z "$SHARD_POOL_MAX" ] || [ "$room" -lt "$((10#$SHARD_POOL_MAX))" ]; then export SHARD_POOL_MAX=$room; fi
-                echo "Pool: $poolbusy of the room $pcap in other runs, so at most $SHARD_POOL_MAX pool shards here" | tee -a "$GITHUB_STEP_SUMMARY"
-              fi
+            if counts=$(tests/hosted-busy.sh "$GITHUB_RUN_ID"); then
+              read -r busy waiting running planned <<<"$counts"
+              cap=$((10#$HOSTED_CAP))
+              export SHARD_HOSTED_FREE=$((cap > busy ? cap - busy : 0))
+              echo "Hosted: $busy of the cap $cap in other runs, so $SHARD_HOSTED_FREE free; home: $waiting waiting, $running running, $planned planned" | tee -a "$GITHUB_STEP_SUMMARY"
+              # Each shard past the free slots goes to the side with the shorter line (tests/shard.sh pool_seats).
+              ((cap == 0)) || export SHARD_LINES="$((busy > cap ? busy - cap : 0)) $cap $waiting $running $planned"
             else
               # The pool is the default and hosted the overflow, so an unread count sends nothing hosted.
-              [ -z "$HOSTED_CAP" ] || export SHARD_HOSTED_FREE=0
-              echo "::warning::tests/hosted-busy.sh could not read the load (above), so this run is sized without it: no hosted room, and N alone caps its pool shards"
+              export SHARD_HOSTED_FREE=0
+              echo "::warning::tests/hosted-busy.sh could not read the load (above), so this run sends every shard it can to the pool"
             fi
           fi
           matrix=$(tests/shard.sh --matrix "$RUNNER_TEMP/picked" $FAST_SHARDS 2>>"$RUNNER_TEMP/why") ||
             { cat "$RUNNER_TEMP/why"; exit 1; }
           tee -a "$GITHUB_STEP_SUMMARY" <"$RUNNER_TEMP/why"
-          # Other runs' tests/hosted-busy.sh count these (and the pool shards) until this run's fast jobs exist.
+          # Other runs' tests/hosted-busy.sh count both until this run's fast jobs exist, the pool ones only on the same home set.
           hosted=$(jq '[.[] | select(.runner == "hosted")] | length' <<<"$matrix")
           echo "::notice title=hosted shards::$hosted"
           echo "::notice title=pool shards::$(jq '[.[] | select(.runner != "hosted")] | length' <<<"$matrix")"
+          echo "::notice title=home set::$HOME_LABELS"
           echo "matrix=$matrix" >>"$GITHUB_OUTPUT"
           { echo 'picked<<EOF_PICKED'; cat "$RUNNER_TEMP/picked"; echo EOF_PICKED; } >>"$GITHUB_OUTPUT"
 
@@ -745,7 +731,13 @@ jobs:
   # they are empty together and job-image alone gates the loads.
   # job-pod is that variable when job-image is set, else empty, so &job-pod reads its pool and its
   # image from this one job and a --failed rerun, which reuses these outputs, cannot put the image on
-  # a &pool runner.
+  # a &pool runner. full-image is the full stage's ref for the rust job's container, empty unless that
+  # job runs on its own home set, and rust-pod is that set's runs-on, set exactly when full-image is, so
+  # rust reads both from this job too; ui-images maps the ui matrix's tmux to that build's full-stage ref
+  # (only 3.8 is set outside the sweep).
+  # For job-pod, a merge queue run takes LINUX_RUNNER_JOB_POD_QUEUE instead when it is set: the same
+  # pod in a set whose pods start ahead of PR pods, since a run past the queue's 60 min check limit
+  # leaves the queue and rebuilds every group behind it (ar-11442).
   image:
     name: test image in the registry
     needs: queue-guard
@@ -756,7 +748,10 @@ jobs:
       job-image: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref || '' }}
       editors-image: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.editors.outputs.ref || '' }}
       rust-image: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.rust.outputs.ref || '' }}
-      job-pod: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref != '' && vars.LINUX_RUNNER_JOB_POD || '' }}
+      job-pod: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref != '' && (github.event_name == 'merge_group' && vars.LINUX_RUNNER_JOB_POD_QUEUE || vars.LINUX_RUNNER_JOB_POD) || '' }}
+      full-image: ${{ vars.LINUX_RUNNER_LIGHT != '' && vars.LINUX_RUNNER_RUST != '' && steps.full.outputs.ref || '' }}
+      rust-pod: ${{ vars.LINUX_RUNNER_LIGHT != '' && steps.full.outputs.ref != '' && vars.LINUX_RUNNER_RUST || '' }}
+      ui-images: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.full.outputs.ref != '' && format('{{"3.8":"{0}","3.4":"{1}","3.5a":"{2}","3.6a":"{3}","3.7b":"{4}"}}', steps.full.outputs.ref, steps.full34.outputs.ref, steps.full35.outputs.ref, steps.full36.outputs.ref, steps.full37.outputs.ref) || '' }}
       sweep: ${{ env.SWEEP }}
       week: ${{ steps.week.outputs.week }}
     # The one place that decides a drift sweep: the 04:17 schedule run and a manual run. The seed
@@ -825,6 +820,7 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - name: Seed the full stage
+        id: full
         uses: ./.github/actions/test-image
         env:
           TEST_IMAGE_KIND: full
@@ -836,6 +832,7 @@ jobs:
 
       # The drift sweep's other tmux versions (the ui matrix below; unit/ci_gate.bats keeps the lists equal).
       - name: Seed the full stage, tmux 3.4
+        id: full34
         if: ${{ env.SWEEP == 'true' }}
         uses: ./.github/actions/test-image
         env:
@@ -847,6 +844,7 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - name: Seed the full stage, tmux 3.5a
+        id: full35
         if: ${{ env.SWEEP == 'true' }}
         uses: ./.github/actions/test-image
         env:
@@ -858,6 +856,7 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - name: Seed the full stage, tmux 3.6a
+        id: full36
         if: ${{ env.SWEEP == 'true' }}
         uses: ./.github/actions/test-image
         env:
@@ -869,6 +868,7 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - name: Seed the full stage, tmux 3.7b
+        id: full37
         if: ${{ env.SWEEP == 'true' }}
         uses: ./.github/actions/test-image
         env:
@@ -885,8 +885,10 @@ jobs:
   # image the node's containerd pulls once, where a dind pod docker-loaded its own 1 GB copy and ~60
   # at once held deskslim-1/2 at 31-54% iowait. tests/docker.sh then runs in place. With no job-image
   # (the variable unset, a fork, a registry miss) they run on the pool as before. The notes job runs
-  # in the rust stage the same way (rust-image). ui stays on the pool and rust on its 4-core set: both
-  # run a docker container (tests/Makefile test-ui-inner, tests/docker.sh test-rust).
+  # in the rust stage the same way (rust-image), as do ui (ui-images) and fail-before. No job loads
+  # the image inside its own pod: a dind pod unpacks its own 1 GB copy, and on a slow disk the pull
+  # ran out its 300 s budget with no test run (ar-11381; ci_gate.bats). rust takes the full stage as
+  # its job container on its own 4-core set.
   fast:
     name: fast tier (${{ matrix.tier }} ${{ matrix.shard }})
     needs: [weights, image, queue-bin]
@@ -915,7 +917,7 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.weights.outputs.matrix) }}
-    steps:
+    steps: &fast-steps
       # A merge queue run is not cancelled when the queue drops its group (an entry ahead went red or
       # left, or the group passed the ruleset's check timeout and was rebuilt under a new ref): the ref
       # is deleted and the run's queued jobs still take the pool (ci.md, the merge queue; ar-9105).
@@ -1054,7 +1056,8 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
-          name: junit-${{ matrix.tier }}-${{ strategy.job-index }}
+          # fast-again counts its shards from 0 too, and an artifact name is taken once a run.
+          name: junit-${{ matrix.tier }}-${{ strategy.job-index }}${{ github.job == 'fast-again' && '-again' || '' }}
           path: tests/artifacts/junit/
           if-no-files-found: ignore
           retention-days: 14
@@ -1067,14 +1070,79 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # A merge queue shard whose two checkouts both failed runs once more on a fresh runner, since the gate's
+  # red drops the PR from the queue with no test run. This job names those shards and fast-again runs them;
+  # both are skipped unless a queue run's fast tier went red. One red shard that is anything else leaves
+  # the list empty, so the red stands (ci.md, Red handling, rule 4).
+  # Why a fresh runner and not a shorter cap: of 547 merge_group runs from 2026-12-19 06:35Z (the
+  # low-speed pair) to 12-21, one lost both checkouts (run 50542367195 job 155954473755), and that hosted
+  # runner failed three connections to github.com over 4.5 minutes. Two hosted runs before the pair
+  # were the same (50350905799, 50438710156); ten more were the home WAN (ar-10713). ar-10716.
+  stalled:
+    name: shards whose checkout stalled twice
+    needs: [weights, fast]
+    if: ${{ !cancelled() && github.event_name == 'merge_group' && needs.weights.result == 'success' && needs.fast.result == 'failure' }}
+    runs-on: *pool
+    # Above the step's own worst case, three 15 s reads and 15 s of waits. measured: 5 to 6 s on all 3
+    # runs that ran it (50930719044, 50935089372, 50939391307); one jobs read took 2 s.
+    timeout-minutes: 2
+    permissions:
+      actions: read
+    outputs:
+      matrix: ${{ steps.find.outputs.matrix }}
+    steps:
+      - name: Find the shards to run again
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHARDS: ${{ needs.weights.outputs.matrix }}
+        run: |
+          # Three tries, 5 then 10 s apart, as queue-guard reads, each cut at 15 s so a hung read leaves
+          # room for the next: no answer leaves the shard's red standing.
+          for try in 1 2 3; do
+            jobs=$(timeout 15 gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" --jq '.jobs[] | select(.name | startswith("fast tier ("))') && break
+            [ "$try" -lt 3 ] || { echo "::error::the run's jobs could not be read in 3 tries, so no shard runs again"; exit 1; }
+            sleep $((try * 5))
+          done
+          # A list that is not one job a shard could hide a real red, so it runs nothing again.
+          again=$(jq -sc --argjson shards "$SHARDS" '
+            length as $listed | map(select(.conclusion != "success")) as $red
+            | ($shards | map(select("fast tier (\(.tier) \(.shard))" as $n | any($red[]; .name == $n)))) as $again
+            | if $listed == ($shards | length) and ($again | length) == ($red | length)
+                and all($red[]; any(.steps[]?; .name == "Check out again after a stalled checkout" and .conclusion == "failure"))
+              then $again else [] end' <<<"$jobs")
+          echo "matrix=$again" >>"$GITHUB_OUTPUT"
+          if [ "$again" = '[]' ]; then echo "a fast shard is red for another reason, or the job list is not one a shard, so none runs again"; exit 0; fi
+          echo "::warning::both checkouts failed, so these shards run again on a fresh runner: $(jq -r 'map("\(.tier) \(.shard)") | join(", ")' <<<"$again")"
+
+  fast-again:
+    name: fast tier again (${{ matrix.tier }} ${{ matrix.shard }})
+    needs: [weights, image, queue-bin, stalled]
+    if: ${{ !cancelled() && needs.stalled.result == 'success' && needs.stalled.outputs.matrix != '[]' }}
+    runs-on: *job-pod
+    container: *job-image
+    # fast's. It starts once the whole fast tier ended, inside the queue's 60 min check timeout: measured
+    # p99 over 505 merge_group runs (2026-12-19..21), the tier ends 30.4 min in, and a shard's pool wait and run
+    # take 12.9 min, so a rerun after a 4.5 min stall ends near 48. Past 60 the PR leaves the queue, as it did.
+    timeout-minutes: 17
+    env:
+      TEST_IMAGE_KIND: ${{ matrix.kind }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.stalled.outputs.matrix) }}
+    steps: *fast-steps
+
   ui:
     name: ui tier (tmux ${{ matrix.tmux }}, container)
     needs: [image, picks, queue-bin]
     if: ${{ !cancelled() && needs.image.result == 'success' && needs.queue-bin.result == 'success' && needs.picks.outputs.ui == 'true' }}
-    # The &pool choice with the repo variable LINUX_RUNNER_UI in place of the pool when it is set: the
-    # home set held to the hosts that pull the full test image fast (home-config arc-repo-dotfiles-ui,
-    # label ui, hc-2269). Unset, it is the pool; the pool off or a fork, GitHub-hosted. ci_gate.bats pins it.
-    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT && (vars.LINUX_RUNNER_UI || vars.LINUX_RUNNER_LIGHT) || '"ubuntu-24.04"') }}
+    runs-on: *job-pod
+    # One ref per matrix tmux (the image job's ui-images); '' runs the job on the runner itself,
+    # where tests/docker.sh runs the tier in a container (a fork, no registry).
+    container:
+      image: ${{ fromJSON(needs.image.outputs.ui-images || '{}')[matrix.tmux] || '' }}
+      credentials: *registry-login
     timeout-minutes: 25
     env:
       TEST_IMAGE_KIND: full   # tmux, fzf and the agent-panel build
@@ -1090,19 +1158,22 @@ jobs:
         tmux: ${{ fromJSON(needs.image.outputs.sweep == 'true' && '["3.4", "3.5a", "3.6a", "3.7b", "3.8"]' || '["3.8"]') }}
     steps:
       - *group-alive
+      # A stalled checkout fails here. measured: 29 ui checkouts in 40 green runs, 2026-12-22: p99 and max 23 s.
       - uses: actions/checkout@v4
+        timeout-minutes: 2
       # tests/ui/muxpoon_pins.bats loads the plugin at the commit this repo pins; checkout fetches
-      # no submodule, and the container has no network to fetch it.
+      # no submodule, and a `docker run` of the tier (a fork, a local run) has no network to fetch it.
       - name: Check out the muxpoon submodule for the ui tier
         run: git submodule update --init --depth 1 .local/src/muxpoon
-      # The test-image step pulls the image from the registry (a pull that fails fails the job; a
-      # runner with no registry restores or builds it); bats-vendor puts
-      # bats on the host, where docker.sh finds it, then the tier runs inside the container. Runners have no tty; that is fine -- new-session -d, send-keys
+      # With no job container, the test-image step loads the image (a runner with no registry restores
+      # or builds it); bats-vendor puts bats in the checkout, where docker.sh finds it, then the tier
+      # runs in the image. Runners have no tty; that is fine -- new-session -d, send-keys
       # and capture-pane all work headless. Only display-popup needs an attached client, and
       # nothing here exercises one (the popup is a single .tmux.conf binding; the script is
       # the testable surface). If a future test ever needs a client, the idiom is bats-core's
       # own workflow: shell: 'script -q -e -c "bash {0}"' with TERM=linux.
-      - uses: ./.github/actions/test-image
+      - if: needs.image.outputs.ui-images == ''
+        uses: ./.github/actions/test-image
         with:
           week: ${{ needs.image.outputs.week }}
           registry: ${{ vars.CI_REGISTRY }}
@@ -1111,7 +1182,7 @@ jobs:
       - uses: ./.github/actions/bats-vendor
       - uses: ./.github/actions/queue-bin
       # tests/ui/session_send.bats drives the real agent-panel binary, built in the same image it
-      # runs in and read via the mount. Cold, with the network for its crates: about a minute.
+      # runs in and read from the checkout. Cold, with the network for its crates: about a minute.
       - name: Build agent-panel for the ui tier
         env:
           TMUX_REF: ${{ matrix.tmux }}
@@ -1146,7 +1217,8 @@ jobs:
   # passed: a job that failed, was cancelled or was skipped reads red here, so a dropped shard
   # or a job a bad `if:` skipped cannot merge. The one skip it passes is a job picks named idle,
   # whose pick found nothing (rust, notes-bin, notes, ui, fail-before), so picks is in needs and must succeed
-  # for that list to count. tests/unit/ci_gate.bats keeps `needs` complete: a new job
+  # for that list to count. stalled and fast-again must be skipped, or, when fast-again is green, fast's
+  # failure is the stalled checkouts it ran again, and that passes. tests/unit/ci_gate.bats keeps `needs` complete: a new job
   # either joins it or is named there as not a gate. always(), not !cancelled(): a skipped
   # required check counts as passed, so a cancelled run must read red.
   # It also draws the tiers' JUnit, in this job so a run's end waits on one pod, not two (a
@@ -1169,7 +1241,7 @@ jobs:
   # main run that picks those files puts them back, so a lock on the gate is not worth its wait.
   gate:
     name: gate
-    needs: [weights, picks, image, queue-bin, fast, ui, rust, notes-bin, notes, skills, lint, fail-before]
+    needs: [weights, picks, image, queue-bin, fast, stalled, fast-again, ui, rust, notes-bin, notes, skills, lint, fail-before]
     if: ${{ always() }}
     runs-on: *pool
     timeout-minutes: 5
@@ -1344,17 +1416,24 @@ jobs:
           IDLE: ${{ needs.picks.result == 'success' && needs.picks.outputs.idle || '[]' }}
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
-          jq -e --argjson idle "${IDLE:-[]}" 'length > 0 and all(to_entries[]; .value.result == (if .key | IN($idle[]) then "skipped" else "success" end))' <<<"$NEEDS" >/dev/null
+          jq -e --argjson idle "${IDLE:-[]}" '(.["fast-again"].result == "success") as $again | length > 0 and all(to_entries[]; .value.result == (.key | if IN($idle[]) then "skipped" elif IN("stalled", "fast-again") then (if $again then "success" else "skipped" end) elif . == "fast" and $again then "failure" else "success" end))' <<<"$NEEDS" >/dev/null
 
   rust:
     name: rust crates (test + fmt + clippy)
     needs: [image, picks]
     if: ${{ !cancelled() && needs.image.result == 'success' && needs.picks.outputs.rust == 'true' }}
-    # The &pool choice with the repo variable LINUX_RUNNER_RUST in place of the pool: the home set
-    # whose pods book 4 cores (home-config arc-repo-dotfiles-rust, label rust-4core, ar-9047). Cargo
-    # sizes its jobs from the pod's booking (tests/cpus.sh), and a light-pool pod books 1 core. With
-    # the variable unset, the pool off or a fork, it runs GitHub-hosted (4 cores). ci_rust_runner.bats pins it.
-    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT && vars.LINUX_RUNNER_RUST || '"ubuntu-24.04"') }}
+    # The home set in LINUX_RUNNER_RUST, whose pods book 4 cores (home-config arc-repo-dotfiles-rust,
+    # label rust-4core, ar-9047), else GitHub-hosted (4 cores): the variable unset, the pool off, or no
+    # image in the registry, which a fork's run never has. Never the pool: cargo sizes its jobs from the
+    # pod's booking (tests/cpus.sh), and a pool pod books 1 core. ci_rust_runner.bats pins it.
+    runs-on: ${{ fromJSON(needs.image.outputs.rust-pod || '"ubuntu-24.04"') }}
+    container:
+      image: ${{ needs.image.outputs.full-image }}
+      credentials: *registry-login
+      # For a docker runner, what tests/docker.sh gave its own `docker run`: the uid, an init that reaps,
+      # /dev/shm, a memory /tmp (not HOME: the runner sets it to /github/home), and the CPU count. A job pod takes none of them (the k8s hook
+      # reads no options); its set's pod template gives each.
+      options: --user 1001:1001 --init --shm-size 1g --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=1g -e CI_CPU_MILLI
     timeout-minutes: 20
     env:
       TEST_IMAGE_KIND: full  # the toolchain plus the phone harness's chromium
@@ -1407,7 +1486,8 @@ jobs:
         run: printf '%s\n' "$CRATES" >"$RUNNER_TEMP/crates"
       # The toolchain is the image's (tests/rust-toolchain), so a runner image bump cannot change
       # which clippy lints a run checks.
-      - uses: ./.github/actions/test-image
+      - if: needs.image.outputs.full-image == ''
+        uses: ./.github/actions/test-image
         with:
           week: ${{ needs.image.outputs.week }}
           registry: ${{ vars.CI_REGISTRY }}
@@ -1416,7 +1496,8 @@ jobs:
       # The registry (tests/docker.sh's CARGO_HOME, .cargo-ci in the checkout) and every crate's
       # target/ in one cache. Cold, the Rust gate compiled six crates and their dependencies from
       # scratch: 248 s of a 292 s job (43014231625). Keyed on the toolchain, the lockfiles
-      # (rust.sh passes --locked) and tests/cargo-prune.sh (what a save keeps), and a fresh
+      # (rust.sh passes --locked), tests/rust.sh (which packages share a cargo run, so the features the
+      # dependencies build with; a change restores by the prefix) and tests/cargo-prune.sh (what a save keeps), and a fresh
       # checkout's mtimes make cargo rebuild this repo's own crates, so a cache never serves stale
       # code. Only main saves it; a pull request restores main's. The notes-bin action restores the
       # same key and restore-keys (tests/unit/ci_cargo_cache.bats). A change to the prune means one cold main run, about 5 min.
@@ -1425,7 +1506,7 @@ jobs:
         id: cargo
         uses: ./.github/actions/cargo-cache
         with:
-          key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh', 'tests/cargo-ci.env') }}-${{ hashFiles('.local/src/*/Cargo.lock') }}
+          key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh', 'tests/cargo-ci.env') }}-${{ hashFiles('.local/src/Cargo.lock', '.local/src/*/Cargo.lock', 'tests/rust.sh') }}
           restore-keys: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh', 'tests/cargo-ci.env') }}-
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
@@ -1438,11 +1519,13 @@ jobs:
       # hub-core's columns, or a tab, inner tab or project inner tab taller than three screens at
       # 1400x900 fails it. It runs when agent-web is picked (hub-core and web-kit pick it, and so
       # does the harness, tests/rust-inputs.txt). playwright-core and its chromium are the image's
-      # (tests/docker.sh pins the version); the dump reuses the target the gate just built. About 30 s.
+      # (tests/docker.sh pins the version); the dump selects the gate's own packages, so it reuses the target the gate just built. About 30 s.
       - name: Phone render harness
         run: |
           grep -qx '.local/src/agent-web' "$RUNNER_TEMP/crates" || { echo "phone render harness: skipped, agent-web not picked" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; }
-          tests/docker.sh --run env CARGO_TARGET_DIR=/work/.local/src/agent-web/target \
+          mapfile -t crates <"$RUNNER_TEMP/crates"
+          packages=$(tests/rust.sh --packages .local/src/agent-web "${crates[@]}")
+          tests/docker.sh --run env GATE_PACKAGES="$packages" \
             node tests/agent-web/phone/render.mjs --out tests/artifacts/phone
       # /widget.json's document (hub_core::widget_doc) checked against the Tilecast format's schema
       # at the commit the script pins, with that repo's own checker. Runs when hub-core is picked
@@ -1452,7 +1535,9 @@ jobs:
           TILECAST_READ_TOKEN: ${{ secrets.TILECAST_READ_TOKEN }}
         run: |
           grep -qx '.local/src/hub-core' "$RUNNER_TEMP/crates" || { echo "tilecast schema: skipped, hub-core not picked" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; }
-          tests/docker.sh --run tests/agent-web/tilecast-schema.sh
+          mapfile -t crates <"$RUNNER_TEMP/crates"
+          packages=$(tests/rust.sh --packages .local/src/hub-core "${crates[@]}")
+          tests/docker.sh --run env GATE_PACKAGES="$packages" tests/agent-web/tilecast-schema.sh
       - name: Phone screenshots
         if: ${{ failure() }}
         uses: actions/upload-artifact@v4
@@ -1540,15 +1625,15 @@ jobs:
       # would test a front that a node refuses.
       - name: The fronts match this checkout's bash
         run: |
-          tests/docker.sh --run .local/src/fleet/target/release/agent-queue --version
-          tests/docker.sh --run .local/src/fleet/target/release/agent-land --version
-          tests/docker.sh --run .local/src/fleet/target/release/claude-acct --version
-          tests/docker.sh --run .local/src/fleet/target/release/agent-ask --version
-          tests/docker.sh --run .local/src/fleet/target/release/fleet-bench --version
-          tests/docker.sh --run .local/src/fleet/target/release/fleet-dispatch --version
-          tests/docker.sh --run .local/src/fleet/target/release/fleet-sessions --version
-          tests/docker.sh --run .local/src/fleet/target/release/fleet-forge --version
-          tests/docker.sh --run .local/src/fleet/target/release/fleet-shepherd --version
+          tests/docker.sh --run .local/src/target/release/agent-queue --version
+          tests/docker.sh --run .local/src/target/release/agent-land --version
+          tests/docker.sh --run .local/src/target/release/claude-acct --version
+          tests/docker.sh --run .local/src/target/release/agent-ask --version
+          tests/docker.sh --run .local/src/target/release/fleet-bench --version
+          tests/docker.sh --run .local/src/target/release/fleet-dispatch --version
+          tests/docker.sh --run .local/src/target/release/fleet-sessions --version
+          tests/docker.sh --run .local/src/target/release/fleet-forge --version
+          tests/docker.sh --run .local/src/target/release/fleet-shepherd --version
       - uses: actions/upload-artifact@v4
         with:
           name: fleet-bin
@@ -1640,7 +1725,7 @@ jobs:
         continue-on-error: true
         env:
           DOCKER_NETWORK: bridge
-        run: tests/docker.sh --run cargo build --release --locked --manifest-path base/.local/src/fleet/Cargo.toml --target-dir .local/src/fleet/target --bins
+        run: tests/docker.sh --run cargo build --release --locked --manifest-path base/.local/src/fleet/Cargo.toml --target-dir .local/src/target --bins
       # A front finds its bash from its own path, so each runs from the base's tree, against its bash.
       # A front the PR adds has no [[bin]] on the base, so the base has none to build or check.
       # Each front is copied and checked on its own (ar-10175): one that does not copy is named in a
@@ -1727,12 +1812,12 @@ jobs:
         if: steps.bin.outputs.cache-hit != 'true' && github.event_name != 'pull_request' && github.event_name != 'merge_group'
         uses: actions/cache/save@v4
         with:
-          path: .local/src/notes-cli/target/debug/notes
+          path: .local/src/target/debug/notes
           key: ${{ steps.bin.outputs.key }}
       - uses: actions/upload-artifact@v4
         with:
           name: notes-bin
-          path: .local/src/notes-cli/target/debug/notes
+          path: .local/src/target/debug/notes
           if-no-files-found: error
           # As fleet-bin: a failed-jobs rerun of a notes part downloads this run's copy (ar-8803).
           retention-days: 14
@@ -1801,20 +1886,20 @@ jobs:
         uses: ./.github/actions/artifact-download
         with:
           name: notes-bin
-          path: .local/src/notes-cli/target/debug
-      - run: chmod +x .local/src/notes-cli/target/debug/notes
+          path: .local/src/target/debug
+      - run: chmod +x .local/src/target/debug/notes
       - name: Board to queue join, on the real notes
         if: matrix.part == 'plan'
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="unit/agent_land/agent_land_plan_rows.bats unit/fleet_dispatch/fleet_dispatch_reap.bats integ/research_pick.bats integ/agent_queue/agent_queue_story_row.bats" BATS_FLAGS="--print-output-on-failure --filter 'end to end'"
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="unit/agent_land/agent_land_plan_rows.bats unit/fleet_dispatch/fleet_dispatch_reap.bats integ/research_pick.bats integ/agent_queue/agent_queue_story_row.bats" BATS_FLAGS="--print-output-on-failure --filter 'end to end'"
       - name: Inbox triager sweep and outbox, on the real notes
         if: matrix.part == 'triage'
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/inbox_triage/inbox_triage_sweep.bats integ/inbox_triage/inbox_triage_outbox.bats" BATS_FLAGS="--print-output-on-failure"
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="integ/inbox_triage/inbox_triage_sweep.bats integ/inbox_triage/inbox_triage_outbox.bats" BATS_FLAGS="--print-output-on-failure"
       - name: Inbox triager session and planner, on the real notes
         if: matrix.part == 'plan'
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/inbox_triage/inbox_triage_session.bats integ/inbox_plan.bats" BATS_FLAGS="--print-output-on-failure"
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="integ/inbox_triage/inbox_triage_session.bats integ/inbox_plan.bats" BATS_FLAGS="--print-output-on-failure"
       - name: List store verbs, on the real notes and fleet fronts
         if: matrix.part == 'plan'
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/store_verbs_live.bats" BATS_FLAGS="--print-output-on-failure"
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="integ/store_verbs_live.bats" BATS_FLAGS="--print-output-on-failure"
       # The pre-push hook's tests that build a crate need the pinned toolchain, which the fast tier's
       # lean image lacks (they skip there), so they run here, in the rust image.
       - name: Pre-push hook, rust fmt and clippy refusals, each worktree's own build script
@@ -1822,10 +1907,10 @@ jobs:
         run: tests/docker.sh test-files FILES="unit/prepush_hook.bats" BATS_FLAGS="--print-output-on-failure --filter 'clippy sort_by|own build script'"
       - name: Brief backfill, on the real notes
         if: matrix.part == 'triage'
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/agent_queue/agent_queue_backfill.bats" BATS_FLAGS="--print-output-on-failure"
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="integ/agent_queue/agent_queue_backfill.bats" BATS_FLAGS="--print-output-on-failure"
       - name: Day-log board flow, on the real notes weigh
         if: matrix.part == 'triage'
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="unit/day_log.bats" BATS_FLAGS="--print-output-on-failure --filter 'board:'"
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="unit/day_log.bats" BATS_FLAGS="--print-output-on-failure --filter 'board:'"
 
   skills:
     name: skill lint (frontmatter + house rules)
@@ -1933,12 +2018,12 @@ jobs:
   # reuses the picks job's answer.
   # A changed file that reads NOTES_BIN skips without a built notes, which reads as skipped on the
   # base and turns a real fix red (ar-7956). The picks job flags such a pull request
-  # (fail-before-notes); the job then loads the rust stage, restores or builds notes through the notes-bin
-  # action, as the notes-bin job does, and passes NOTES_BIN as its path in the container, /work being the
-  # checkout. That notes is built from the pull request's merge commit, not the base: a bug fixed in
-  # notes-cli's own source reads as passed on the base, so such a fix needs a case that drives it
-  # without NOTES_BIN. A rust-stage load is the price, paid only by a flagged pull request. The
-  # stage is the one expression below, which ci_gate.bats checks.
+  # (fail-before-notes); the job then takes the rust stage as its job container, restores or builds
+  # notes through the notes-bin action, as the notes-bin job does, and passes NOTES_BIN as its path
+  # from the checkout's root. That notes is built from the pull request's merge commit, not the base: a
+  # bug fixed in notes-cli's own source reads as passed on the base, so such a fix needs a case that
+  # drives it without NOTES_BIN. The rust stage is the price, paid only by a flagged pull request;
+  # ci_gate.bats checks the choice.
   # The base's links into the fleet crate's build get the base's own fronts (FAIL_BEFORE_BASE_BUILD,
   # ar-8489): queue-bin-base's build for a fix that touches their inputs, else queue-bin's, whose
   # inputs are the base's. A base build that is missing leaves those links dangling, which the
@@ -1950,17 +2035,23 @@ jobs:
     name: fix tests fail on the base
     needs: [image, picks, queue-bin, queue-bin-base]
     if: ${{ !cancelled() && needs.image.result == 'success' && (needs.queue-bin.result == 'success' || needs.picks.outputs.fail-before-base == 'true') && needs.picks.outputs.fail-before == 'true' }}
-    runs-on: *pool
+    runs-on: *job-pod
+    container:
+      image: ${{ (needs.picks.outputs.fail-before-notes == 'true' || needs.picks.outputs.fail-before-toolchain == 'true') && needs.image.outputs.rust-image || needs.image.outputs.editors-image }}
+      credentials: *registry-login
     timeout-minutes: 10
     env:
       # editors: bats and git, as the fast tier, plus bun and nvim, since it reruns any changed fast file, editors.txt's too, on the base; rust when a changed file reads NOTES_BIN or needs the pinned toolchain
       TEST_IMAGE_KIND: ${{ (needs.picks.outputs.fail-before-notes == 'true' || needs.picks.outputs.fail-before-toolchain == 'true') && 'rust' || 'editors' }}
     steps:
+      # A stalled checkout fails here. measured: 16 checkouts of this job in 40 green runs, 2026-12-22: p99 and max 17 s.
       - uses: actions/checkout@v4
+        timeout-minutes: 2
         with:
           # The merge commit and its first parent, the base tip; the script makes a worktree of that.
           fetch-depth: 2
-      - uses: ./.github/actions/test-image
+      - if: needs.image.outputs.editors-image == ''
+        uses: ./.github/actions/test-image
         with:
           week: ${{ needs.image.outputs.week }}
           registry: ${{ vars.CI_REGISTRY }}
@@ -1971,7 +2062,7 @@ jobs:
         with:
           name: ${{ needs.picks.outputs.fail-before-base == 'true' && 'fleet-bin-base' || 'fleet-bin' }}
           # Laid out as a checkout, which crate_borrow reads (FAIL_BEFORE_BASE_BUILD below).
-          path: .fleet-bin-base/.local/src/fleet/target/release
+          path: .fleet-bin-base/.local/src/target/release
       - name: Build notes for the changed files that read NOTES_BIN
         if: needs.picks.outputs.fail-before-notes == 'true'
         uses: ./.github/actions/notes-bin
@@ -1983,8 +2074,8 @@ jobs:
         env:
           FIX_NOTES: ${{ needs.picks.outputs.fail-before-notes }}
         run: |
-          rc=0 with=(env FAIL_BEFORE_BASE_BUILD=/work/.fleet-bin-base)
-          [ "$FIX_NOTES" != true ] || with+=(NOTES_BIN=/work/.local/src/notes-cli/target/debug/notes)
+          rc=0 with=(env FAIL_BEFORE_BASE_BUILD=.fleet-bin-base)
+          [ "$FIX_NOTES" != true ] || with+=(NOTES_BIN=.local/src/target/debug/notes)
           tests/docker.sh --run "${with[@]}" tests/fail-before.sh HEAD^1 >"$RUNNER_TEMP/verdict" || rc=$?
           cat "$RUNNER_TEMP/verdict"
           grep '^fail-before: ' "$RUNNER_TEMP/verdict" >>"$GITHUB_STEP_SUMMARY" || true

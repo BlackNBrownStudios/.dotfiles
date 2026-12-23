@@ -126,7 +126,7 @@ fn drop_args(args: &[String]) -> Result<DropArgs, i32> {
 /// --quote: 14 of 43 approvals in 7 days asked only whether to drop such an item (ar-8459). --why names what is
 /// the same or what the PR did: the evidence proves the twin is live or the PR merged, never that it is this
 /// work, so the claim is the caller's and stays on the item as cancel_why:. It closes with cancel_as: duplicate
-/// or done, so fleet-dispatch reap drops the board row with it (cancel_drop). agent-ask post refuses an approval
+/// or done, so fleet-dispatch reap drops the board row with it (drop_cancelled). agent-ask post refuses an approval
 /// for an item drop-evidence finds evidence for.
 pub fn drop(args: &[String]) -> i32 {
     transition(args, |s| drop_in(s, args).err().unwrap_or(0))

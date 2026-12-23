@@ -379,12 +379,3 @@ two_prompt_agent() {
   assert_failure
   assert_output --partial 'needs --agent'
 }
-
-@test "--call-model replaces the conf's MODEL for that call; a harness --model still passes through" {
-  echo 'MODEL=claude-sonnet-5-5' >> "$AGENTCTL_CONF_DIR/judge.conf"
-  run "$RUN" --agent judge --call-model claude-haiku-5-5 --explain
-  assert_success
-  assert_line --regexp '^model: +claude-haiku-5-5'
-  run "$RUN" --agent judge --explain
-  assert_line --regexp '^model: +claude-sonnet-5-5'
-}

@@ -81,19 +81,21 @@ load 'run'
   run cmd_suggest --json
   assert_equal "$(cat "$snap")" "$output"
   before=$(cat "$snap")
-  cmd_suggest() { echo partial; return 1; }
+  stub notes 'exit 1'   # the walk cannot read the board
   run candidates_write
   assert_failure
+  assert_output --partial 'suggest failed'
   assert_equal "$(cat "$snap")" "$before"
-  cmd_suggest() { :; }
-  notes() { return 1; }
+  # A feed with no row and no project lists nothing, which only --stats can tell from notes being down.
+  empty='case "$*" in *"board --json"*) echo "{\"rows\":[],\"done\":[],\"open_of\":{}}" ;;'
+  stub notes "$empty *--stats*) exit 1 ;; esac"
   run candidates_write
   assert_failure
   assert_output --partial 'notes did not answer'
   assert_equal "$(cat "$snap")" "$before"
   # The pass writes hosts.json beside it (hosts_write), so only a candidates temp file counts.
   [ -z "$(ls "${snap%/*}" | grep '^candidates\.jsonl\.')" ] || fail "a temp file was left behind: $(ls "${snap%/*}")"
-  unset -f notes
+  stub notes "$empty esac"
   run candidates_write
   assert_success
   [ -e "$snap" ] && [ ! -s "$snap" ] || fail "an empty list with notes up did not clear the snapshot"

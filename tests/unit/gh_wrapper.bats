@@ -38,10 +38,10 @@ fi
 [ -z "${REAL_OUT:-}" ] || echo "$REAL_OUT"
 exit "${REAL_RC:-0}"
 SH
-  # gh-app: acme has an installation, broken fails to mint, anyone else has none.
+  # gh-app: acme has an installation, broken fails to mint, anyone else has none; the login ignores case.
   cat > "$STUB/gh-app" <<'SH'
 #!/usr/bin/env bash
-case "$2" in acme) echo tok-acme ;; broken) echo 'gh-app: minting failed' >&2; exit 1 ;; *) exit 2 ;; esac
+case "${2,,}" in acme) echo tok-acme ;; broken) echo 'gh-app: minting failed' >&2; exit 1 ;; *) exit 2 ;; esac
 SH
   # The suite's throwaway HOME (helpers/suite_home.bash) as the account's home, so the wrapper's
   # sandboxed-HOME refusal lets it reach the stub real-gh above.
@@ -736,18 +736,89 @@ slept() { paste -sd' ' "$BATS_TEST_TMPDIR/slept" 2>/dev/null; }
   assert_equal "$(token)" tok-acme
 }
 
-@test "app budget: a secondary limit on the App writes no app-spent file, and a permission refusal still reruns on the user" {
+# 2026-12-22 03:08 to 03:30 PST: a secondary limit wrote no file, so every caller kept hitting the App (ar-11281).
+SECONDARY='HTTP 403: You have exceeded a secondary rate limit.'
+stamp() { cat "$GH_CALLS_DIR/app-spent-acme-core"; }
+refused() { RATE=99 RATE_ERR="$SECONDARY" run -75 --separate-stderr as_caller fleet-bench run view 5 -R "${1:-acme/x}" --json status; }
+
+@test "app budget: a secondary limit on the App writes a back-off, and the next non-reserve read exits 75 without calling the App" {
   rate_setup
   echo "4000 $(( $(date +%s) + 1800 ))" > "$BATS_TEST_TMPDIR/rate"
-  RATE=99 RATE_ERR='HTTP 403: You have exceeded a secondary rate limit.' run -75 --separate-stderr as_caller fleet-bench run view 5 -R acme/x --json status
-  [ -z "$(ls "$GH_CALLS_DIR"/app-spent-* 2>/dev/null)" ]
+  before=$(date +%s)
+  refused
+  after=$(date +%s)
+  read -r until pause <<<"$(stamp)"
+  assert_equal "$pause" 60
+  [ "$until" -ge $((before + 60)) ]
+  [ "$until" -le $((after + 60)) ]
   assert_equal "$(grep -c '^none|run view' "$BATS_TEST_TMPDIR/real.log")" 0
-  [[ "$stderr" == *"GitHub App's budget for acme is rate limited"* ]]
+  [[ "$stderr" == *"GitHub App's budget for acme is rate limited, backing off until $(date -d "@$until" +%H:%M:%S)"* ]]
   : > "$BATS_TEST_TMPDIR/real.log"
+  # any spelling of the owner, as fleet-bench writes it lowercased
+  for repo in acme/x ACME/x; do
+    REAL_OUT=ok run -75 --separate-stderr as_caller fleet-bench run view 6 -R "$repo" --json status
+    [ ! -s "$BATS_TEST_TMPDIR/real.log" ]
+    assert_equal "$(bucket)" deferred:app
+    [[ "$stderr" == *"backing off until"* ]]
+  done
+  # a reserve caller reads on the user's token meanwhile
+  REAL_OUT=ok run as_caller agent-land run view 6 -R acme/x --json status
+  assert_success
+  assert_equal "$(token)" none
+  # NEGATIVE CONTROL: the graphql bucket is not held
+  REAL_OUT=ok run as_caller fleet-bench pr list -R acme/x --json number
+  assert_success
+  assert_equal "$(token)" tok-acme
+}
+
+@test "app budget: the back-off doubles while the App keeps refusing, up to GH_RATE_WAIT_CAP_S, and an answered read ends it" {
+  rate_setup
+  mkdir -p "$GH_CALLS_DIR"
+  past=$(( $(date +%s) - 5 ))
+  echo "$past 60" > "$GH_CALLS_DIR/app-spent-acme-core"
+  refused ACME/x
+  assert_equal "$(stamp | cut -d' ' -f2)" 120
+  echo "$past 3000" > "$GH_CALLS_DIR/app-spent-acme-core"
+  refused
+  assert_equal "$(stamp | cut -d' ' -f2)" 3600
+  # a spent budget's reset that has passed is no back-off to double
+  echo "$past" > "$GH_CALLS_DIR/app-spent-acme-core"
+  refused
+  assert_equal "$(stamp | cut -d' ' -f2)" 60
+  echo "$past 480" > "$GH_CALLS_DIR/app-spent-acme-core"
+  REAL_OUT=ok run as_caller fleet-bench run view 5 -R acme/x --json status
+  assert_success
+  [ ! -e "$GH_CALLS_DIR/app-spent-acme-core" ]
+}
+
+@test "app budget: a back-off written while a read was in flight is kept, whether the App refuses or answers that read" {
+  rate_setup
+  mkdir -p "$GH_CALLS_DIR"
+  live="$(( $(date +%s) + 600 )) 120"
+  # the App call itself writes the file, as another process does between this read's check and its answer
+  printf '#!/usr/bin/env bash\necho "%s" > "$GH_CALLS_DIR/app-spent-acme-core"\nexec "%s" "$@"\n' "$live" "$STUB/real-gh" > "$STUB/racing-gh"
+  chmod +x "$STUB/racing-gh"
+  export GH_REAL="$STUB/racing-gh"
+  refused
+  assert_equal "$(stamp)" "$live"
+  rm "$GH_CALLS_DIR/app-spent-acme-core"
+  REAL_OUT=ok run as_caller fleet-bench run view 5 -R acme/x --json status
+  assert_success
+  assert_equal "$(stamp)" "$live"
+}
+
+@test "app budget: a spent-budget refusal whose probe gives no reset backs off too" {
+  rate_setup
+  RATE=99 RATE_ERR='HTTP 403: API rate limit exceeded for installation ID 1.' run -75 as_caller fleet-bench run view 5 -R acme/x --json status
+  assert_equal "$(stamp | cut -d' ' -f2)" 60
+}
+
+@test "app budget: a permission refusal writes no back-off and still reruns on the user" {
   DENY='Resource not accessible by integration' run as_caller fleet-bench run view 5 -R acme/x --json status
   assert_success
   assert_equal "$(token)" none
   assert_equal "$(bucket)" user:app-denied
+  [ -z "$(ls "$GH_CALLS_DIR"/app-spent-* 2>/dev/null)" ]
 }
 
 # gh trusts any run-log zip in XDG_CACHE_HOME/gh and writes it non-atomically, so one interrupted

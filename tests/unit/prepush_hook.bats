@@ -128,12 +128,12 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
 
 @test "ledger: the real scan passes in a worktree whose fleet build is stale or missing, and still refuses an unlisted launch (ar-10760)" {
   mkrepo; stubs
-  local rel="$W/.local/src/fleet/target/release" f state
+  local rel="$W/.local/src/target/release" f state
   mkdir -p "$W/.local/bin" "$W/.config" "$rel"
   cp -R "$REPO/.local/lib" "$W/.local/"
   cp -R "$REPO/.local/src/fleet-bench" "$W/.local/src/"
   cp -R "$REPO/.config/shared-hooks" "$REPO/.config/agent-stores" "$W/.config/"
-  for f in agent-core fleet-bench; do ln -s "../src/fleet/target/release/$f" "$W/.local/bin/$f"; done
+  for f in agent-core fleet-bench; do ln -s "../src/target/release/$f" "$W/.local/bin/$f"; done
   export DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
   mkdir -p "$DOTFILES_PRIVATE/.config/agentctl"
   printf '## Model calls outside agentctl-run\n\n| File | Pipeline |\n| --- | --- |\n' >"$DOTFILES_PRIVATE/.config/agentctl/PIPELINES.md"
@@ -141,7 +141,7 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
     rm -f "$rel"/* "$W/.local/src/launch.sh"
     # a build older than the verb asked of it (agent-core before #6444 had no `state`) exits 2 on it
     if [ "$state" = stale ]; then
-      for f in agent-core fleet-bench; do stub ".local/src/fleet/target/release/$f" 'echo "unknown verb: $*" >&2; exit 2'; done
+      for f in agent-core fleet-bench; do stub ".local/src/target/release/$f" 'echo "unknown verb: $*" >&2; exit 2'; done
     fi
     PREPUSH_CHANGED=.local/bin/x run --separate-stderr hook
     assert_success
@@ -243,7 +243,7 @@ realrepo() {
   done
   cp "$REPO/.shellcheckrc" "$W/"
   # the tree files the real lint reads: test-pick's libs, and skill-drift with its retired list (RULE 6)
-  local lib=(.local/lib/test-pick.sh .local/lib/uncomment.sh .local/bin/skill-drift .local/lib/dotfiles-repos.sh .local/lib/agent-store.sh .config/agent-stores/stores.json .local/lib/fmt.sh .local/lib/rust_tests.py .local/lib/shape_conf.py .local/src/skill-drift/lib/refs.sh .local/src/skill-drift/lib/run.sh .local/src/skill-drift/lib/static.sh .local/src/skill-drift/lib/usage.sh .config/skill-drift/retired)
+  local lib=(.config/fleet-dispatch/gates.tsv .local/lib/test-pick.sh .local/lib/uncomment.sh .local/bin/skill-drift .local/lib/dotfiles-repos.sh .local/lib/agent-store.sh .config/agent-stores/stores.json .local/lib/fmt.sh .local/lib/rust_tests.py .local/lib/shape_conf.py .local/src/skill-drift/lib/refs.sh .local/src/skill-drift/lib/run.sh .local/src/skill-drift/lib/static.sh .local/src/skill-drift/lib/usage.sh .config/skill-drift/retired)
   for f in "${lib[@]}"; do mkdir -p "$W/$(dirname "$f")"; cp "$REPO/$f" "$W/$f"; done
   : >"$W/tests/broad.txt"
   # the layer lint's conf (RULE 18): one tool and its module, so the rule reads a tree here too

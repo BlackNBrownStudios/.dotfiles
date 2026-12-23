@@ -283,7 +283,7 @@ load 'main'
   # the load the gate judged: the pace reading plus the recent starts, never the reading alone
   assert_equal "$(jq -r '[.load_at_hold == ((.load + .load_pending) * 100 | round / 100), .load_at_hold > .load_cap] | @tsv' <<<"$output")" $'true\ttrue'
   echo '0.1 0.1 0.1 1/1 1' > "$DISPATCH_LOADAVG"
-  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
+  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; exit 0'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_equal "$(jq -r '[.held, .held_kind, .load_at_hold] | @tsv' <<<"$output")" $'fleet-assess says HOLD\tmachine\t'
 }
@@ -368,14 +368,13 @@ load 'main'
   assert_not_called 'fleet-bench findings'
 }
 
-@test "run starts nothing while the GitHub budget is low or unreadable" {
+# 2026-12-22: at load 6.7 of 12.6 a reserve of 1000 GitHub calls held all 14 ready items with 909 left.
+@test "run starts while the GitHub budget is low or unreadable" {
   game_ready
-  stub fleet-assess '[ "$1" = --github ] && echo "github: 10/5000 REST calls left, resets 13:00, LOW"; exit 0'
-  refuses 'LOW'
-  stub fleet-assess '[ "$1" = --github ] && echo "github: rate limit unreadable"; exit 0'
-  refuses 'github budget unreadable'
-  stub fleet-assess 'exit 0'
-  refuses 'github budget unreadable'
+  stub fleet-assess '[ "$1" = --github ] && echo "github: 909/5000 REST calls left, resets 13:00, LOW"; exit 0'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'started game-agent-1'
 }
 
 @test "preempt: a parked runner session holds no run unit" {
@@ -459,7 +458,7 @@ load 'main'
   pr_lane_verdict 'cut it' release true S unity-core-playground
   pr_lane_verdict 'oauth' runners true S unity-core-playground
 
-  run t3_rows ''
+  run walk_store t3 ''
   assert_equal "$(jq -r '"\(.project) \(.key)"' <<<"$output" | paste -sd,)" 'unity-core-playground retry probe'
   fill
   assert_success
@@ -487,7 +486,7 @@ load 'main'
   row unity-core-playground agent pg-3 '- [ ] feat(tools): then its timeout #tier/3 #after/pg-1 <!-- id:pg-3 -->'
   notes ptask unity-core-playground --owner agent done pg-1
 
-  run t3_rows ''
+  run walk_store t3 ''
   assert_equal "$(jq -r '"\(.key) \(.gated)"' <<<"$output" | sort | paste -sd,)" 'pg-3 true,skill null'
   run off_project finance
   assert_output 'no worker covers finance: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human'

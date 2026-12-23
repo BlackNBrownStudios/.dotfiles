@@ -11,7 +11,7 @@
 //! - `body-escapes -- REF`: each `Dup:` or `Bash:` line names an open row that names what it lists, and a
 //!   `Bash:` line names no tool whose `.local/bin` entry at the merge base with REF is a Rust front
 //!   (shape_gate; shape-grow refuses the same line).
-//! - `body-steps`: the `After deploy:` steps deploy_steps files, each as `<at: hold>\x1f<step>`.
+//! - `body-steps`: the `After deploy:` steps deploy_steps files, each as `<at: hold>\x1f<slug key>\x1f<step>`.
 //! - `body-stamp -- ITEM`: the body with its one `Item: ITEM` line (stamp_item).
 //! - `body-scratch`: deletes each ~/.cache copy of the merged body (score_body), printing what went.
 //! - `step-is-cmd`: exit 0 when the step on stdin is one shell command line, not prose (deploy_steps).
@@ -181,7 +181,7 @@ pub fn not_gone<'a>(names: &'a [String], diff: &str) -> Vec<&'a str> {
         .collect()
 }
 
-fn git(args: &[&str]) -> Result<String, String> {
+pub(crate) fn git(args: &[&str]) -> Result<String, String> {
     let fail = |why: &str| format!("git {}: {why}", args.join(" "));
     let out = crate::output(Command::new("git").args(args).stdin(Stdio::null()))
         .map_err(|e| fail(&e.to_string()))?;
@@ -274,7 +274,7 @@ pub fn escapes(
 }
 
 /// Whether TOOL's `.local/bin` entry at the merge base of HEAD and BASE_REF is a Rust front: a link into a
-/// cargo target dir (`../src/fleet/target/release/agent-land`), the shape shape-grow's RUST_FRONT reads.
+/// cargo target dir (`../src/target/release/agent-land`), the shape shape-grow's RUST_FRONT reads.
 fn rust_front(base_ref: &str, tool: &str) -> Result<bool, String> {
     let mb = git(&["merge-base", "HEAD", base_ref])?;
     let path = format!(".local/bin/{tool}");
@@ -288,10 +288,15 @@ fn rust_front(base_ref: &str, tool: &str) -> Result<bool, String> {
     Ok(is_front(&git(&["cat-file", "blob", sha])?))
 }
 
-/// TARGET is `../src/<crate dir>/target/<profile>/<bin>`, one name a part.
+/// TARGET is `../src/target/<profile>/<bin>`, one name a part: the workspace's target dir. A merge base
+/// from before the workspace (ar-10965) holds `../src/<crate dir>/target/<profile>/<bin>`, read the same.
 fn is_front(target: &str) -> bool {
     let parts: Vec<&str> = target.trim().split('/').collect();
-    matches!(parts.as_slice(), ["..", "src", d, "target", p, b] if [d, p, b].iter().all(|s| !s.is_empty()))
+    match parts.as_slice() {
+        ["..", "src", "target", p, b] => [p, b].iter().all(|s| !s.is_empty()),
+        ["..", "src", d, "target", p, b] => [d, p, b].iter().all(|s| !s.is_empty()),
+        _ => false,
+    }
 }
 
 /// TEXT holds W with no word character ([A-Za-z0-9_]) on either side, as `grep -w` reads a word.
@@ -301,10 +306,11 @@ fn has_word(text: &str, w: &str) -> bool {
         .any(|(i, _)| !word(text[..i].chars().last()) && !word(text[i + w.len()..].chars().next()))
 }
 
-/// BODY's `After deploy:` steps, each as `<at>\x1f<step>`: a line in a code fence is none, and a
+/// BODY's `After deploy:` steps, each as `<at>\x1f<slug key>\x1f<step>` (keyed): a line in a code fence is none, and a
 /// placeholder (`<command>`, none, n/a, nothing, -) is none. A step that leads with an `at:` hold
-/// (`at:HH:MM` or `at:YYYY-MM-DDTHH:MM`, the shape agent-queue's check_tags takes) has it split off; one
-/// it would refuse stays in the step, ungated, so the step is never lost.
+/// (`at:HH:MM` or `at:YYYY-MM-DDTHH:MM`, the shape agent-queue's check_tags takes, or a bare
+/// `at:YYYY-MM-DD`, read as its T00:00) has it split off; any other stays in the step, ungated, so the
+/// step is never lost.
 pub fn steps(body: &str) -> Vec<String> {
     let (mut fence, mut out, body) = (false, Vec::new(), body.replace('\r', ""));
     for l in body.lines() {
@@ -324,19 +330,41 @@ pub fn steps(body: &str) -> Vec<String> {
         {
             continue;
         }
-        let (at, step) = at_hold(step).unwrap_or(("", step));
-        out.push(format!("{at}\x1f{step}"));
+        let (at, step) = at_hold(step).unwrap_or((String::new(), step));
+        out.push((at, step));
     }
-    out
+    keyed(&out)
+}
+
+/// Each (hold, step) as `<at>\x1f<slug key>\x1f<step>`. The key is what the item's slug hashes: the step
+/// alone, so moving its `at:` files nothing twice, or the hold and the step when the body has the same
+/// step under another hold first (a recheck a week on is its own item).
+fn keyed(steps: &[(String, &str)]) -> Vec<String> {
+    let first = |step: &str| steps.iter().find(|s| s.1 == step).map(|s| s.0.as_str());
+    steps
+        .iter()
+        .map(|(at, step)| {
+            if first(step) == Some(at.as_str()) {
+                format!("{at}\x1f{step}\x1f{step}")
+            } else {
+                format!("{at}\x1f{at} {step}\x1f{step}")
+            }
+        })
+        .collect()
 }
 
 const PLACEHOLDER: [&str; 4] = ["none", "n/a", "nothing", "-"];
 
-/// STEP's leading `at:` hold (one agent-queue takes, queue::tags::time_tag) and the step after it.
-fn at_hold(step: &str) -> Option<(&str, &str)> {
+/// STEP's leading `at:` hold, as a tag agent-queue takes (queue::tags::time_tag), and the step after it.
+/// A date with no time is held to its 00:00: read as no hold, trader#414's `at:2027-01-21` check started
+/// on 2026-12-18 (ar-10279).
+fn at_hold(step: &str) -> Option<(String, &str)> {
     let (tag, rest) = step.split_once(char::is_whitespace)?;
     let rest = rest.trim_start();
-    (crate::queue::tags::time_tag(tag) && !rest.is_empty()).then_some((tag, rest))
+    let at = [tag.to_string(), format!("{tag}T00:00")]
+        .into_iter()
+        .find(|t| crate::queue::tags::time_tag(t))?;
+    (!rest.is_empty()).then_some((at, rest))
 }
 
 /// Words that make a step prose, not a command line.
@@ -568,16 +596,35 @@ mod tests {
         let body = "x\r\nAfter deploy:   notes doctor  \r\n```\nAfter deploy: in a fence\n```\nAfter deploy: <command>\n\
                     After deploy: None.\nAfter deploy: n/a\nAfter deploy:\n> After deploy: quoted\n\
                     After deploy: at:2026-12-10T09:00 agent-usage burn\nAfter deploy: at:09:30   notes sync\n\
-                    After deploy: at:2026-13-01T09:00 kept\nAfter deploy: at:24:00 kept\nAfter deploy: at:09:00\n";
+                    After deploy: at:2026-13-01T09:00 kept\nAfter deploy: at:24:00 kept\nAfter deploy: at:09:00\n\
+                    After deploy: at:2027-01-21 notes check\nAfter deploy: at:2027-13-21 kept\nAfter deploy: at:2027-01-21\n";
         assert_eq!(
             steps(body),
             vec![
-                "\x1fnotes doctor",
-                "at:2026-12-10T09:00\x1fagent-usage burn",
-                "at:09:30\x1fnotes sync",
-                "\x1fat:2026-13-01T09:00 kept",
-                "\x1fat:24:00 kept",
-                "\x1fat:09:00",
+                "\x1fnotes doctor\x1fnotes doctor",
+                "at:2026-12-10T09:00\x1fagent-usage burn\x1fagent-usage burn",
+                "at:09:30\x1fnotes sync\x1fnotes sync",
+                "\x1fat:2026-13-01T09:00 kept\x1fat:2026-13-01T09:00 kept",
+                "\x1fat:24:00 kept\x1fat:24:00 kept",
+                "\x1fat:09:00\x1fat:09:00",
+                "at:2027-01-21T00:00\x1fnotes check\x1fnotes check",
+                "\x1fat:2027-13-21 kept\x1fat:2027-13-21 kept",
+                "\x1fat:2027-01-21\x1fat:2027-01-21",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_step_under_a_second_hold_has_its_own_slug_key() {
+        let body = "After deploy: at:2027-01-21 check\nAfter deploy: at:2027-01-28 check\n\
+                    After deploy: at:2027-01-21 check\nAfter deploy: other\n";
+        assert_eq!(
+            steps(body),
+            vec![
+                "at:2027-01-21T00:00\x1fcheck\x1fcheck",
+                "at:2027-01-28T00:00\x1fat:2027-01-28T00:00 check\x1fcheck",
+                "at:2027-01-21T00:00\x1fcheck\x1fcheck",
+                "\x1fother\x1fother",
             ]
         );
     }
@@ -647,7 +694,9 @@ mod tests {
 
     #[test]
     fn a_rust_front_is_a_link_into_a_cargo_target_dir() {
+        assert!(is_front("../src/target/release/agent-land\n"));
         assert!(is_front("../src/fleet/target/release/agent-land\n"));
+        assert!(!is_front("../src/target/agent-land"));
         assert!(!is_front("../src/fleet-triage/fleet-triage"));
         assert!(!is_front("../src/fleet/target/agent-land"));
         assert!(!is_front("../lib/x/target/release/y"));

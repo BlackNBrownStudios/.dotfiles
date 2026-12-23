@@ -1,28 +1,23 @@
-//! Which runner each due headless session was and what its calls cost: `agents.json`. The call ledger
-//! names the runner of every call that went through agentctl-run. It rotates, and a session observed
-//! again can outlive its lines, or run on a machine whose ledger never held it, so what its last row
-//! said (`due-rows`' prior_ fields) still holds. A session with neither (a runner still outside the
-//! contract) is no runner's.
+//! Which runner each due headless session was and what its calls cost. The call ledger names the runner
+//! of every call that went through agentctl-run. It rotates, and a session observed again can outlive
+//! its lines, or run on a machine whose ledger never held it, so what its last row said (`due_rows`'
+//! prior_ fields) still holds. A session with neither (a runner still outside the contract) is no
+//! runner's.
 
-use super::Inputs;
 use crate::calls;
 use crate::json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
-impl Inputs {
-    /// A ledger read in part is said in the run's line; what it did read and the written rows hold.
-    pub(super) fn read_agents(&mut self) {
-        let (made, why) = calls::made(&self.ledger);
-        if let Some(why) = why {
-            let note = format!("call ledger partly unreadable: {why}");
-            self.notes.list.push(note);
-        }
-        self.agents = named(&self.due, &made);
-    }
+/// The due sessions that are a runner's, and why the ledger was read in part: what it did read and the
+/// written rows hold.
+pub fn read(due: &[Value]) -> (HashMap<String, Value>, Option<String>) {
+    let (made, why) = calls::made(&calls::path().display().to_string());
+    let note = why.map(|why| format!("call ledger partly unreadable: {why}"));
+    (named(due, &made), note)
 }
 
 /// `{session_id: {agent, cost_usd}}` of the due sessions that are a runner's.
-fn named(due: &[Value], made: &[Value]) -> Value {
+fn named(due: &[Value], made: &[Value]) -> HashMap<String, Value> {
     let sid = |v: &Value| v.at("session_id").as_str().map(str::to_string);
     // oldest first, so the newest call names the session: the rotations are not read in that order
     let mut by_age: Vec<&Value> = made.iter().filter(|c| c.at("agent").truthy()).collect();
@@ -46,7 +41,7 @@ fn named(due: &[Value], made: &[Value]) -> Value {
         let call = Value::obj(vec![("agent", agent.clone()), ("cost_usd", usd)]);
         agent.truthy().then_some((id, call))
     });
-    Value::Obj(pairs.collect())
+    pairs.collect()
 }
 
 #[cfg(test)]
@@ -72,8 +67,10 @@ mod tests {
                {"session_id":"free","agent":"judge","cost_usd":1}
                {"session_id":"other","agent":"judge","cost_usd":1}"#,
         );
+        let mut named: Vec<(String, Value)> = named(&due, &made).into_iter().collect();
+        named.sort_by_key(|(id, _)| ["new", "gone", "free"].iter().position(|n| n == id));
         assert_eq!(
-            named(&due, &made).to_json(),
+            Value::Obj(named).to_json(),
             r#"{"new":{"agent":"judge","cost_usd":0.75},"gone":{"agent":"dream","cost_usd":2},"free":{"agent":"judge","cost_usd":3}}"#
         );
     }
