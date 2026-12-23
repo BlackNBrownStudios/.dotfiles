@@ -237,7 +237,8 @@ plan_row_follow() {
   # --null, never -Z: to the BSD grep of a mac that is --decompress, and the paths come one a line.
   mapfile -d '' -t fs < <({
     for slug in $3; do find "$PLAN_STORE" -type f -name "$slug.md" -print0; done
-    grep -rlF --null --include='*.md' -e "<!-- row:$1 -->" "$PLAN_STORE"
+    # The new id too: a plan an earlier run already moved says this side's row has its line.
+    grep -rlF --null --include='*.md' -e "<!-- row:$1 -->" -e "<!-- row:$2 -->" "$PLAN_STORE"
   } 2>/dev/null | sort -zu)
   [ "${#fs[@]}" -eq 0 ] || _pp_store plan-row-follow --epics "$3" --ours "$4" --theirs "$5" -- "$1" "$2" "${fs[@]}"
 }

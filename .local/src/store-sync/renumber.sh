@@ -7,7 +7,7 @@
 # `<project>\t<old>\t<new>\t<this side's words>\t<the other host's words>\t<epics>\t<this side's brief>\t<the
 # other host's brief>`, `-` for one it lacks: <epics> are the slugs of the plans an epic( row's `#plan/<slug>` tags name
 # (plan_epic_propose files them), space-separated, and a brief is a phase row's detail line, `Phase N of the plan <path>:
-# ...` (add --plan writes it; a row a phase took has none). It is a row of the first parent that stands in the merge
+# ...` (add --plan writes it; on a row a phase took, the first one after the last "taken by a plan phase" line, if any). It is a row of the first parent that stands in the merge
 # under an id neither parent has, where the second parent took the old id too, in any file of the project. Ids anywhere
 # on the line are masked when the lines are compared, since the driver moves `#after/` refs too.
 renumbered_rows() {
@@ -33,6 +33,7 @@ renumbered_rows() {
         # `git grep --heading` names each file of the second parent before its lines. A box with no id under a row is a step of it.
         index($0, head) == 1 { cur = ""; next }
         /^[ \t]*- \[.\] / { if (match($0, re)) cur = substr($0, RSTART + 8, RLENGTH - 8); else if (/^-/) cur = "" }
+        cur != "" && /^[ \t]+(- )?taken by a plan phase, which runs on this row/ { delete brief[FILENAME, cur] }
         cur != "" && /^[ \t]/ && !((FILENAME, cur) in brief) && match($0, /Phases? [0-9]+( and [0-9]+)* of the plan /) { brief[FILENAME, cur] = substr($0, RSTART) }
         match($0, re) {
           id = substr($0, RSTART + 8, RLENGTH - 8)
@@ -44,7 +45,7 @@ renumbered_rows() {
               field(plans(one[x])), field(brief[ARGV[1], x]), field(brief[ARGV[2], x])
           }
         }' <(g show "$m^1:$f" 2>/dev/null) \
-        <(g grep --heading -E -e '<!-- id:|^- \[.\] |^[[:space:]].*Phases? [0-9]+( and [0-9]+)* of the plan ' "$m^2" -- "${f%/README.md}" 2>/dev/null) \
+        <(g grep --heading -E -e '<!-- id:|^- \[.\] |^[[:space:]]+(- )?taken by a plan phase, which runs on this row|^[[:space:]].*Phases? [0-9]+( and [0-9]+)* of the plan ' "$m^2" -- "${f%/README.md}" 2>/dev/null) \
         <(g show "$m:$f" 2>/dev/null)
     done
 }

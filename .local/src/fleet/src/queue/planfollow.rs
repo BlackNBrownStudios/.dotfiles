@@ -22,7 +22,7 @@ struct Row {
 }
 
 impl Row {
-    /// A row's words, then its brief on the next line; no brief for a row a phase took, which keeps its own.
+    /// A row's words, then its brief on the next line; a queued phase that took a row leaves no brief on it.
     fn read(text: &str) -> Row {
         let (words, brief) = text.split_once('\n').unwrap_or((text, ""));
         let row = Value::obj(vec![
