@@ -271,6 +271,39 @@ $(idjob lint SUCCESS 50461303789 12 2026-12-18T10:00:00Z 2026-12-18T10:01:00Z)")
   assert_output 'FAIL false 3,3,-'
 }
 
+# ar-11188: a step with its own timeout-minutes cut in a short pool job ends with the hook's line alone too (the
+# ContainerHookManager wraps the timeout, no "has timed out" line), so the failed step's run of whole minutes is the cut.
+@test "pr_ci_steps: a hook-only job under the shard guard whose failed step ran its whole timeout is a cut" {
+  local pr hook='Executing the custom container implementation failed. Please contact your self hosted runner administrator.'
+  stepjob() { # <job id> <failed step's seconds>
+    jq -cn --argjson d "$2" '{conclusion: "failure", steps: [
+      {name: "a", conclusion: "success", started_at: "2026-12-22T10:00:00Z", completed_at: "2026-12-22T10:00:10Z"},
+      {name: "registry save", conclusion: "failure", started_at: "2026-12-22T10:00:10Z", completed_at: ("2026-12-22T10:00:10Z" | fromdateiso8601 + $d | todate)}]}' > "$BATS_TEST_TMPDIR/job.$1"
+  }
+  pr=$(jq -sc '{statusCheckRollup: .}' <<<"$(idjob 'save' FAILURE 7 16 2026-12-22T10:00:00Z 2026-12-22T10:02:15Z)")
+  ann 16 "$hook"
+  stepjob 16 123
+  run stepped <<<"$pr"
+  assert_output 'FAIL true 2'
+  stepjob 16 120
+  run stepped <<<"$pr"
+  assert_output 'FAIL true 2'
+  # NEGATIVE CONTROL: a step that failed on its own mid-minute, under a minute, or beside a test failure is the code's
+  stepjob 16 95
+  run stepped <<<"$pr"
+  assert_output 'FAIL false 2'
+  stepjob 16 40
+  run stepped <<<"$pr"
+  assert_output 'FAIL false 2'
+  stepjob 16 123
+  ann 16 "$hook" 'not ok 3 a pane keeps its title'
+  run stepped <<<"$pr"
+  assert_output 'FAIL false 2'
+  ann 16 "$hook"
+  PR_CI_HOOK_CUT='' run stepped <<<"$pr"
+  assert_output 'FAIL false 2'
+}
+
 # The cut line is the runner's for tests.yml's fast shard step at its guard, and no other step's (ar-10263).
 @test "PR_CI_PULL_CUT names the fast shard step at its own timeout-minutes, and no other step" {
   local min
