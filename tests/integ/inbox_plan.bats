@@ -180,6 +180,7 @@ gated() {
   assert_output --partial '1 waiting in the Inbox'
   run record
   refute_output --partial '"action":"refused"'
+  assert_output --partial 'paused: scratch: '
   inbox | grep -q 'brand kit' || fail "the line left the Inbox"
 }
 
