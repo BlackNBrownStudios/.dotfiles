@@ -949,7 +949,7 @@ fn read_projects_once(a: &mut App, tab: Tab, section: Option<String>) {
         a.pv.open_rows(&mut a.tv, section.as_deref().unwrap_or(""));
         return;
     }
-    a.open_project(section);
+    a.open_named(section);
     a.proj_page = page;
     // `--tab 'projects ladder'` reads the Ladder here, the worker's read inline.
     if a.ladder_shown() {

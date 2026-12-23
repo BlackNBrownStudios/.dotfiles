@@ -977,10 +977,7 @@ impl App {
             },
             // `hub tab 'tasks id:=ar-1'`, a row's link, or `tasks agents`, a flow target's chip.
             (Tab::Tasks, q) => self.pv.open_rows(&mut self.tv, q.as_deref().unwrap_or("")),
-            (_, q) => {
-                self.open_project(q);
-                self.want_proj_page();
-            }
+            (_, q) => self.open_project(q),
         }
     }
 
@@ -1068,8 +1065,14 @@ impl App {
     }
 
     /// `hub tab projects <name>`: open that project's rows (or All searched for the name)
-    /// once the cards are read; None leaves the tab as it is.
-    pub fn open_project(&mut self, q: Option<String>) {
+    /// once its reads are in, and ask for its page; None leaves the tab as it is.
+    fn open_project(&mut self, q: Option<String>) {
+        self.open_named(q);
+        self.want_proj_page();
+    }
+
+    /// `open_project` with no page asked for: `--once` reads the page itself.
+    pub fn open_named(&mut self, q: Option<String>) {
         if let Some(q) = q.filter(|q| !q.trim().is_empty()) {
             self.pv.want = Some(q.trim().to_string());
             self.open_wanted();

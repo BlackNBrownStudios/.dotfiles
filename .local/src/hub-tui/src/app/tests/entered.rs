@@ -109,7 +109,7 @@ fn a_named_projects_page_is_read_by_the_live_hub_and_not_again_by_once() {
     a.projects = Some(loaded());
     a.tasks = Some(Ok(crate::tasktab::tests::fixture()));
     a.queue = Some(long_queue(1));
-    a.open_project(Some("garden".into()));
+    a.open_named(Some("garden".into()));
     assert!(a.pv.open && !a.proj_page_read.busy, "no second page read");
     // The live hub opens it on the last read to land, and asks for its page then.
     let (tx, _rx) = std::sync::mpsc::channel();
