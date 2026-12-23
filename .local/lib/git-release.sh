@@ -101,7 +101,8 @@ git_version_ge() {
 # git_version_next_ok <shipped> <v> - true when <v> is above <shipped> and a version the
 # project could ship next: the same major at most one minor up, or the next major at minor 0.
 # The sheet's `Version:` is the next open version, so this is what it may hold beside its
-# tag (agentctl-wave-roll's pick, fleet-bench's version_tag_drift). 2026-10-25 a stray
+# tag (agentctl-wave-roll's pick; fleet-bench's version_tag_drift reads its Rust twin, `version_next_ok` in
+# .local/src/fleet/src/release_state/tags.rs, which a change here changes in the same PR). 2026-10-25 a stray
 # `v1.16.0 (planned)` on an app tagged v0.4.0 was promoted, and the sheet ran so far ahead of
 # its tags that no tag could ever roll it again.
 git_version_next_ok() {

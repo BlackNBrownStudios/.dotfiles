@@ -1,6 +1,6 @@
-//! The tag reads release-state's native verbs make: git-release.sh's read rules (`git_tags`,
-//! `git_prev_tag`, `git_tag_at`, `git_tag_for_version`, `_gr_subjects`) run as the same git, as a
-//! program. git-release.sh stays the shell's home for the rules its other sourcers read; a change to
+//! The tag reads release-state's native verbs and fleet-bench's release link make: git-release.sh's
+//! read rules (`git_tags`, `git_latest_tag`, `git_product_tag`, `git_prev_tag`, `git_tag_at`,
+//! `git_tag_for_version`, `git_version_next_ok`, `_gr_subjects`) run as the same git, as a program. git-release.sh stays the shell's home for the rules its other sourcers read; a change to
 //! one rule there changes it here in the same PR: tests/unit/git_release.bats pins the shell's rules
 //! and tests/unit/release_state*.bats the verbs', each against fixtures of the same shape.
 //! [`first_tags`] has no shell twin: `released` was its one caller.
@@ -69,6 +69,26 @@ pub fn version_ge(a: &str, b: &str) -> bool {
     filevercmp(a.as_bytes(), b.as_bytes())
         .then_with(|| crate::ere::collate(a, b))
         .is_ge()
+}
+
+/// `git_version_next_ok`: whether `v` is above `shipped` and a version the project could ship next,
+/// the same major at most one minor up, or the next major at minor 0. The fields are read as the
+/// shell reads them: a minor is the second dot field (the whole version with no dot), and one that
+/// is no number is no next version.
+pub fn version_next_ok(shipped: &str, v: &str) -> bool {
+    let (s, v) = (tag_version(shipped), tag_version(v));
+    if s == v || !version_ge(v, s) {
+        return false;
+    }
+    let major = |x: &str| x.split('.').next().unwrap_or_default().to_string();
+    let minor = |x: &str| x.split('.').nth(1).unwrap_or(x).to_string();
+    let num = |x: &str| x.parse::<u64>().ok();
+    let (sa, va, vb) = (major(s), major(v), minor(v));
+    let near = match (num(&vb), num(&minor(s))) {
+        (Some(b), Some(shipped)) => b <= shipped + 1,
+        _ => false,
+    };
+    (va == sa && near) || (vb == "0" && num(&sa).is_some_and(|a| va == (a + 1).to_string()))
 }
 
 /// gnulib's `filevercmp`, the order `sort -V` sorts by: the empty string first, then a leading
@@ -242,6 +262,30 @@ pub fn tags(repo: &str, name: &str, scoped: bool, given: &str) -> Vec<String> {
     }
     let g = tag_glob(repo, name, scoped, given);
     tag_lines(repo, &pats(&g), &["--sort=-v:refname"]).unwrap_or_default()
+}
+
+/// `git_latest_tag` (a repo of its own) and `git_product_tag` (`scoped`): the highest tag of the
+/// project's line that is no prerelease, else the highest prerelease; empty when it has shipped
+/// nothing. A repo of its own with no tag on the ladder and no glob given takes `git describe`'s.
+pub fn latest_tag(repo: &str, name: &str, scoped: bool, given: &str) -> String {
+    if !has_git(repo) {
+        return String::new();
+    }
+    let g = tag_glob(repo, name, scoped, given);
+    if g.is_empty() {
+        if scoped {
+            return String::new();
+        }
+        let (_, out) = git(repo, &["describe", "--tags", "--abbrev=0"]);
+        return out.trim_end_matches('\n').to_string();
+    }
+    let all = tags(repo, name, scoped, &g);
+    newest(&all).cloned().unwrap_or_default()
+}
+
+/// The newest release of a project's [`tags`]: the first that is no prerelease, else the first.
+pub fn newest(all: &[String]) -> Option<&String> {
+    all.iter().find(|t| !prerelease(t)).or(all.first())
 }
 
 /// `git_prev_tag`: the newest of the project's tags merged into `tag`'s parent, a prerelease
@@ -612,6 +656,55 @@ mod tests {
         // NEGATIVE CONTROL: a lower version is not ge
         assert!(!version_ge("v0.9.9", "v1.0.0"));
         assert!(!version_ge("v1.9.0", "v1.10.0"));
+    }
+
+    #[test]
+    fn version_next_ok_is_a_patch_a_minor_or_the_next_major() {
+        // the table tests/unit/git_release.bats holds the shell's git_version_next_ok to, read here and
+        // not embedded, so it is no input of the release binary
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/fixtures/version-next-ok.tsv"
+        );
+        let table = std::fs::read_to_string(path).expect(path);
+        let rows: Vec<Vec<&str>> = table
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .map(|l| l.split('\t').collect())
+            .collect();
+        for want in ["yes", "no"] {
+            assert!(rows.iter().any(|r| r[0] == want), "no {want} row");
+        }
+        for r in rows {
+            assert_eq!(version_next_ok(r[1], r[2]), r[0] == "yes", "{r:?}");
+        }
+        // NEGATIVE CONTROL: a sheet with no version
+        assert!(!version_next_ok("v1.2.3", ""));
+    }
+
+    #[test]
+    fn latest_tag_is_the_highest_release_of_the_projects_own_line() {
+        let s = crate::test_util::Scratch::new("latest-tag");
+        let repo = s.0.to_str().unwrap();
+        sh(&s.0, None, &["init", "-q"]);
+        sh(&s.0, None, &["commit", "-q", "--allow-empty", "-m", "a"]);
+        assert_eq!(latest_tag(repo, "app", false, ""), "", "no tag at all");
+        // off the ladder: only a repo of its own falls to describe
+        sh(&s.0, None, &["tag", "build-7"]);
+        assert_eq!(latest_tag(repo, "app", false, ""), "build-7");
+        assert_eq!(latest_tag(repo, "app", true, ""), "");
+        assert_eq!(latest_tag(repo, "app", false, "v*"), "", "a glob is final");
+        // every match a prerelease: the highest one, then its release wins over it
+        sh(&s.0, None, &["tag", "v1.10.0-rc1"]);
+        assert_eq!(latest_tag(repo, "app", false, ""), "v1.10.0-rc1");
+        sh(&s.0, None, &["tag", "v1.9.0"]);
+        assert_eq!(latest_tag(repo, "app", false, ""), "v1.9.0");
+        sh(&s.0, None, &["tag", "v1.10.0"]);
+        assert_eq!(latest_tag(repo, "app", false, ""), "v1.10.0");
+        // NEGATIVE CONTROL: a product in the repo never takes the bare line's tag
+        assert_eq!(latest_tag(repo, "app", true, ""), "");
+        sh(&s.0, None, &["tag", "app-web-v0.2.0"]);
+        assert_eq!(latest_tag(repo, "app", true, ""), "app-web-v0.2.0");
     }
 
     #[test]
