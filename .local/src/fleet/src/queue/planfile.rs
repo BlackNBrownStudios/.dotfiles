@@ -128,7 +128,9 @@ pub(super) fn rewrite(
     edit: impl FnOnce(&str) -> Option<String>,
 ) -> std::io::Result<bool> {
     rewrite_bytes(plan, keep_time, |b| {
-        let new = edit(std::str::from_utf8(b).map_err(std::io::Error::other)?);
+        // The kind read_to_string gives: planfollow.rs reads it as a fault that lasts, not one to retry.
+        let bad = |e| std::io::Error::new(std::io::ErrorKind::InvalidData, e);
+        let new = edit(std::str::from_utf8(b).map_err(bad)?);
         Ok((new.is_some(), new.map(String::into_bytes)))
     })
 }
