@@ -60,7 +60,7 @@ unjudged_rows() { picks_store unjudged; }
 judge_once() {
   local fd rows rc=${JUDGE_RC:-}
   if [ -z "$rc" ] && { rc=0; [ "$DRY" != 1 ]; }; then
-    mkdir -p "$DIR"; exec {fd}>"$DIR/.judge"
+    mkdir -p "$DIR" "${DISPATCH_PROMOTE_WAKE%/*}"; exec {fd}>"$DIR/.judge"
     if flock ${JUDGE_NOWAIT:+-n} "$fd"; then
       rows=$(OFF_SAY=1 unjudged_rows); judge "$rows"; rc=$?; JUDGE_RC=$rc
       [ "$rc" = "$EX_BUDGET" ] || [ -z "${JUDGE_NOWAIT:-}" ] || [ "$(wc -l <<<"$rows")" -le "$JUDGE_BATCH" ] || touch "$DISPATCH_PROMOTE_WAKE" ||
