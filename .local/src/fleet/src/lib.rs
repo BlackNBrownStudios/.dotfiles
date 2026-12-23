@@ -642,16 +642,22 @@ mod tests {
     /// ar-10684: fleet's release profile stays incremental, or a fleet edit rebuilds the whole lib past
     /// autopull's budget on a 1-job host (the workspace Cargo.toml says why).
     #[test]
-    fn release_profile_is_incremental() {
+    fn release_profile_is_incremental_without_lto() {
         let manifest = include_str!("../../Cargo.toml");
-        let release = manifest
-            .split("\n[profile.release.package.fleet]\n")
-            .nth(1)
-            .expect("the workspace Cargo.toml has a [profile.release.package.fleet] table");
-        let table = release.split("\n[").next().unwrap_or_default();
-        assert!(
-            table.lines().any(|l| l.trim() == "incremental = true"),
-            "[profile.release.package.fleet] must set incremental = true"
-        );
+        for (table, line) in [
+            ("profile.release.package.fleet", "incremental = true"),
+            // Thin LTO, cargo's default, breaks an incremental library's link: Cargo.toml says how.
+            ("profile.release", "lto = \"off\""),
+        ] {
+            let body = manifest
+                .split(&format!("\n[{table}]\n"))
+                .nth(1)
+                .unwrap_or_else(|| panic!("the workspace Cargo.toml has a [{table}] table"));
+            let body = body.split("\n[").next().unwrap_or_default();
+            assert!(
+                body.lines().any(|l| l.trim() == line),
+                "[{table}] must set {line}"
+            );
+        }
     }
 }
