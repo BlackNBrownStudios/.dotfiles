@@ -4,6 +4,7 @@
 # shard-seconds: 36 (split from the old agent_queue.bats and agent_queue_part2.bats, pro rata to their measured seconds)
 
 load 'common'
+load 'urgent_phase'
 
 @test "a canary item files no story row, and --from takes only the known origins, research:<facet> among them" {
   story_notes
@@ -1164,6 +1165,58 @@ gm_row() { notes --profile personal ptask game --owner agent list | awk -F'\t' -
   [ "$(notes board --json | jq -r '.rows[] | select(.id == "gm-1") | .details | join("\n")')" = "new brief" ] ||
     fail "row not rewritten: $(cat "$dir/README.md")"
   [ "$(awk 'f { print } $0 == "---" { f = 1 }' "$f")" = $'feat(menu): the title screen\nnew brief' ]
+}
+
+# ar-10828: ucp-4704, an urgent human bug's fix row, was filed #normal by the approved plan's add and
+# waited six days for the scheduled cut. The real notes routes the row into the locked window and the
+# real release-cut picks it up; only GitHub and the project hooks are stubs.
+@test "end to end: an urgent human bug's approved plan files its fix row #urgent and the next patch cut takes it" {
+  real_notes_game
+  locked_sprint
+  printf '%s\n' '# Crash on load' '' '## Phases' '- [ ] P1 fix the crash on load (urgent)' \
+    '- [ ] P2 release the fix (after 1; needs the fix)' >"$SANDBOX/crash.md"
+  plan_add crash
+  assert_success
+  fix="$(notes board --json | jq -c '[.rows[] | select(.project == "game" and (.text | contains("fix the crash")))] | .[0]')"
+  [ "$(jq -r .priority <<<"$fix")" = urgent ] || fail "the fix row is not #urgent: $(cat "$dir/README.md")"
+  grep -F 'release the fix' "$dir/README.md" | grep -qF ' #normal ' || fail "the unmarked phase moved off #normal: $(cat "$dir/README.md")"
+  close_and_cut "$(jq -r .id <<<"$fix")"
+}
+
+# A taken row keeps the priority it was filed at, so the mark on its phase has to raise the row itself.
+@test "end to end: an (urgent) mark raises the row a phase takes, and one added to an already filed plan" {
+  real_notes_game
+  local f
+  for f in load save; do
+    notes --profile personal ptask game --owner agent add --detail "goal: the game loads" --detail "check: the load test passes" \
+      -- "fix($f): the $f crash #size/s #normal" >/dev/null
+  done
+  # the two marks a patch cut reads off a fix row
+  marks() { notes board --json | jq -r --arg id "$1" '.rows[] | select(.id == $id) | "\(.priority) \(.tags | index("interrupt") != null)"'; }
+
+  printf '%s\n' '# Load crash' '' '## Phases' '- [ ] P1 fix the load crash takes gm-1 (urgent)' >"$SANDBOX/load.md"
+  plan_add load
+  assert_success
+  [ "$(marks gm-1)" = 'urgent true' ] || fail "the taken row: $(cat "$dir/README.md")"
+
+  printf '%s\n' '# Save crash' '' '## Phases' '- [ ] P1 fix the save crash takes gm-2' >"$SANDBOX/save.md"
+  plan_add save
+  assert_success
+  [ "$(marks gm-2)" = 'normal false' ] || fail "an unmarked take moved its row: $(cat "$dir/README.md")"
+  sed -i 's/takes gm-2$/takes gm-2 (urgent)/' "$SANDBOX/save.md"
+  plan_add save
+  assert_output --partial 'raised row game:gm-2'
+  [ "$(marks gm-2)" = 'urgent true' ] || fail "the filed row, $output: $(cat "$dir/README.md")"
+}
+
+@test "end to end: an (urgent) mark on a locked sprint's row is reported to the human, not written" {
+  real_notes_game
+  locked_sprint "fix(load): the load crash #size/s #normal"
+  printf '%s\n' '# Load crash' '' '## Phases' '- [ ] P1 fix the load crash takes gm-3 (urgent)' >"$SANDBOX/load.md"
+  plan_add load
+  assert_success
+  assert_output --partial 'row game:gm-3 (load-p1) is not raised to #urgent'
+  grep -F 'id:gm-3' "$dir/README.md" | grep -qF ' #normal ' || fail "a session reprioritized a sprint row: $(cat "$dir/README.md")"
 }
 
 @test "ar-2943: a session's add names its priority; an add by hand keeps the high default" {

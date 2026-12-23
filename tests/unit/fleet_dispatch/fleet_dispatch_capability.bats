@@ -323,9 +323,7 @@ approved_fixture() {
   cands=$(cmd_candidates)
   assert_equal "$(jq -r 'select(.gated) | "\(.key) \(.gates) \(.signed)"' <<<"$cands" | sort)" \
     $'gm-1 ask/ok1/a true\ngm-4 after/gm-0 false\ngm-5 ask/sht1 true\ngm-6 ask/bare1 false'
-  run jq -r '.[].key' <<<"$(picks_ranked "$cands")"
-  assert_output $'gm-1\ngm-5'
-  run jq -r '.key' <<<"$(t3_ready "$cands")"
+  run jq -r '.[].key' <<<"$(day_ranked "$cands")"
   assert_output $'gm-1\ngm-5'
   run jq -c '.rows[] | select(.key == "gm-1") | [(.state | IN("human", "shaping")), ((.why // "") | test("compliance"))]' <<<"$({ cmd_row_state --dry-run --json || true; })"
   assert_output '[false,false]'
