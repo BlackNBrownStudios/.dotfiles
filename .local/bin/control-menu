@@ -143,6 +143,7 @@ preview() {
     fi
     id="$(id_of "$key")"
     [ -n "$id" ] || { echo "no chip '$key' in $REGISTRY"; return 0; }
+    scratch_open control-menu || return 1   # here, since a window or hub row needs none
     err="$(scratch_mktemp)" || return 1
     out="$(run_exec "$id" 2>"$err")"
     rc=$?
@@ -247,8 +248,7 @@ event_actions() {
     alt-enter:"$IDLE" | load:*", then alt-enter> ") side=right ;;
     load:*) ;;
     *)
-        state="${state%> }"
-        printf 'change-prompt(%s, then %s> )\n' "${state%%,*}" "$1"
+        printf 'change-prompt(%s, then %s> )\n' "${state%%[,>]*}" "$1"
         return
         ;;
     esac
@@ -282,7 +282,7 @@ menu() {
 case "${1:-menu}" in
     menu) scratch_open control-menu && menu ;;
     rows) scratch_open control-menu && rows "${2:-}" ;;
-    preview) scratch_open control-menu && preview "${2:?usage: control-menu preview <key> [arg]}" "${3:-}" ;;
+    preview) preview "${2:?usage: control-menu preview <key> [arg]}" "${3:-}" ;;
     click) click "${2:?usage: control-menu click <key> [left|right] [arg]}" "${3:-}" "${4:-}" ;;
     action) action "${2:?usage: control-menu action <key> [left|right] [arg]}" "${3:-}" "${4:-}" ;;
     on) event_actions "${2:?usage: control-menu on <load|ctrl-r|enter|alt-enter>}" ;;
