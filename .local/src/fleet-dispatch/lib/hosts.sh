@@ -205,7 +205,7 @@ route_place() {
   [ -z "${PLACE_HOST:-}" ] || SELF_PACE=$(machine_why)   # a move here from a worker is a start here, so this machine's pace holds it
   trainee_load
   mapfile -d '' -t r < <(PLACE_ITEM=$1 place_store route-place --verdict "$2" --host "${PLACE_HOST:-}")
-  [ "${#r[@]}" = 7 ] || r=(1 '' '' '' 'held: store route-place failed, so no harness can be picked' "${GATEWAY_READ:-0}" "${GATEWAY_DOWN:-}")
+  [ "${#r[@]}" = 7 ] || r=(1 '' '' '' 'held: store route-place failed, so no harness can be picked' "${GATEWAY_READ:-0}" "${GATEWAY_DOWN:-}")   # mechanism: 0 is "not read this pass", never a setting
   ROUTE_HARNESS=${r[1]} ROUTE_MODEL=${r[2]} ROUTE_HOST=${r[3]} ROUTE_WHY=${r[4]} GATEWAY_READ=${r[5]} GATEWAY_DOWN=${r[6]}
   return "${r[0]}"
 }

@@ -34,9 +34,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The fit a trainee pair is offered at, ahead of every other (trainee.rs offer).
-const TRAINEE_FIT: f64 = -1.0;
+const TRAINEE_FIT: f64 = -1.0; // mechanism: a real fit is never below 0, so this sorts first
 /// What a source or account with no rank sorts at: last.
-const UNRANKED: f64 = 1e9;
+const UNRANKED: f64 = 1e9; // mechanism: past any rank, so it sorts last
 /// What a `local` machine's share loses, so it ranks below every other.
 const LOCAL_LAST: i64 = 1000; // mechanism: a share is at most 100
 
