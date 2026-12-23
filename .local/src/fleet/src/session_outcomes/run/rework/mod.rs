@@ -6,16 +6,16 @@
 //! with a merge commit is read by that commit alone, so its branch's lines are not seen.
 
 use crate::ask::sys::{run, Opt};
-use crate::call::{emit, need, whole, Call};
 use crate::ere::{word_char, Ere};
 use crate::json::Value;
-use crate::jsonl;
 use crate::outcome_rows::DAY;
 use crate::session_outcomes::inputs::prs::{Merged, Prs};
 use agent_core::merge_proof::{env_branch, env_remote, merge_proof_branch};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-/// How soon after a change a fix makes it a candidate (session-outcomes.sh SO_REWORK_DAYS, for `rework`).
+pub mod repo;
+
+/// How soon after a change a fix makes it a candidate.
 pub const CANDIDATE_DAYS: f64 = 7.0; // mechanism: what `candidate` means on every stored row
 /// A fix commit, on its lowercased subject.
 const FIX: &str = "^(fix|revert|hotfix)([^a-z0-9_]|$)";
@@ -88,45 +88,6 @@ pub fn of(merged: &[Merged], prs: &Prs, now: i64, verify_days: i64) -> (Value, V
         }
     }
     (Value::Obj(out), notes)
-}
-
-/// `rework-index DIR REF --since S --until U --vdays N`: what `rework` counts from.
-pub fn index_op(c: &Call) -> Result<i32, String> {
-    let (dir, at) = (c.word(0, "DIR")?, c.word(1, "REF")?);
-    let window = (whole(c, "--since")?, whole(c, "--until")?);
-    let index = read(dir, at, window, whole(c, "--vdays")?);
-    emit(
-        index
-            .ok_or_else(|| format!("git log of {at} in {dir} failed"))?
-            .to_json(),
-    );
-    Ok(0)
-}
-
-/// `rework-commits DIR REF --since S --until U`: each commit of the window, `{sha, at, s, fix}`.
-pub fn commits_op(c: &Call) -> Result<i32, String> {
-    let (dir, at) = (c.word(0, "DIR")?, c.word(1, "REF")?);
-    let since = format!("--since=@{}", need(c, "--since")?);
-    let until = format!("--until=@{}", need(c, "--until")?);
-    let all = commits(dir, &[at, "--no-merges", &since, &until], None)
-        .ok_or_else(|| format!("git log of {at} in {dir} failed"))?;
-    let fix = Ere::new(FIX);
-    let rows: Vec<Value> = all
-        .into_iter()
-        .map(|c| {
-            let is_fix = fix.is_match(&c.subject.to_lowercase());
-            Value::obj(vec![
-                ("sha", Value::Str(c.sha)),
-                ("at", Value::Num(c.at as f64)),
-                ("s", Value::Str(c.subject)),
-                ("fix", Value::Bool(is_fix)),
-            ])
-        })
-        .collect();
-    if !rows.is_empty() {
-        emit(jsonl::text(&rows));
-    }
-    Ok(0)
 }
 
 fn read(dir: &str, at: &str, window: (i64, i64), verify_days: i64) -> Option<Value> {

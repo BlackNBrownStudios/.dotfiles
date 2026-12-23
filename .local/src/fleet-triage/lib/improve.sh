@@ -227,18 +227,17 @@ cmd_improve() {
 }
 
 # retro_guard_rows -> one "check(lesson): guard <hash>:<TAB>text<TAB>priority" line per lesson whose sig
-# (so_lesson_sigs) hit in BENCH_GUARD_RECUR or more sessions after it was written, or that the dream
-# sweep found again in BENCH_GUARD_SEEN or more sweeps (so_lesson_seen, keyed by its file and title; a
+# hit in BENCH_GUARD_RECUR or more sessions after it was written, or that the dream
+# sweep found again in BENCH_GUARD_SEEN or more sweeps (its seen marker, keyed by its file and title; a
 # lesson with a sig is measured by its sig alone, so one lesson never has two rows):
 # a lesson the fleet keeps relearning wants a hook, test or lint, and the lesson goes once that lands.
+# Both kinds come from BENCH_LESSON_MARKS_CMD, which exits non-zero when the lessons cannot be parsed.
 # The text up to its first ", " is the row's title, the rest its detail line (upsert_split), so a
 # ", " in the claim is written "; " to keep the claim and its count in the title.
 retro_guard_rows() {
-  local sigs seen sig claim since file n h key title last
-  # shellcheck source=/dev/null
-  . "$BENCH_SO_LIB" || return 1
-  sigs=$(so_lesson_sigs) || return 1
-  seen=$(so_lesson_seen) || return 1
+  local marks sigs seen sig claim since file n h key title last
+  marks=$($BENCH_LESSON_MARKS_CMD) || return 1
+  sigs=$(jq -ce .sigs <<<"$marks") && seen=$(jq -ce .seen <<<"$marks") || return 1
   # bounded: a numeric setting
   jq -r --argjson min "$BENCH_GUARD_SEEN" --slurpfile sigs <(printf '%s\n' "$sigs") '.[] | select(.seen >= $min)
     | select(.claim as $c | all($sigs[0][]; .claim != $c)) | [.title, .claim, .file, .last, .seen] | @tsv' <<<"$seen" |

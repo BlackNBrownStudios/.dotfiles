@@ -3,17 +3,14 @@
 //! and sends what follows from them, `langfuse` makes the one push by hand, and `worst`, `ran`, `ended`
 //! and `card` read the store ([`outcome_rows`], a module of its own so a caller of one read does not
 //! reach dispatch). `headless-rows` and `transcript-reads` are verbs too: one fleet host runs them on
-//! another. `lessons`, `rework` and `backfill-harness` are the bash entry's, and what they read here
-//! comes through `agentctl-session-outcomes store <op>`:
-//! - `out-dir`: the outcomes store, which this crate resolves as its one writer.
-//! - `queue-index [--since DAY]`: what the queue knows of each session.
-//! - `harness-of QUEUE`: stdin's rows, each with no harness given one by the rule `run` uses.
-//! - `rework-index DIR REF --since --until --vdays`: which fixes rewrote each commit's lines.
-//! - `rework-commits DIR REF --since --until`: the commits of that window.
+//! another. `lessons` says whether each lesson changed behaviour and `lesson-marks` what the corpus says
+//! of itself, `rework` counts a repo's own commits as `run` counts a merged PR, and `backfill-harness`
+//! gives a month's rows with no harness one. `usage.txt` is the `--help` text.
 //!
 //! Environment, for tests and other hosts: SO_SESSIONS SO_OUT SO_NOW SO_FINAL_DAYS SO_REWORK_VERIFY_DAYS
 //! SO_PROJECT_MAP SO_HARNESSES SO_ROADMAP SO_TRANSCRIPT_ROOTS SO_QUEUE SO_BENCH SO_CURL
-//! SO_VERDICTS SO_LF_URL SO_LF_KEY_FILE SO_LF_MAX_ROWS SO_FORGEJO_HOSTS SO_LESSONS_DIR SO_OPENCODE_DB
+//! SO_VERDICTS SO_LF_URL SO_LF_KEY_FILE SO_LF_MAX_ROWS SO_FORGEJO_HOSTS SO_LESSONS_DIR SO_LESSONS_CMD
+//! SO_LESSON_HELD_RATIO SO_LESSON_MIN_SESSIONS SO_OPENCODE_DB
 //! SO_CODEX_SESSIONS SO_AGY_RUNS SO_WORKERS SO_WORKER_RUN SO_WORKER_SECS SCHEDULES_SYNC.
 //!
 //! What a line says beyond its counts:
@@ -38,30 +35,34 @@
 //! - `project` on a merged PR is the app its changed paths belong to (`agent-queue credit-of`), and
 //!   `projects` is the session's plus its PRs' and its items', which `worst --project` matches.
 
+mod backfill;
 pub mod due;
 mod env;
 pub mod headless;
 pub mod index;
 pub mod inputs;
 pub mod join;
+mod lessons;
 mod push;
 pub mod reads;
 mod run;
 mod workers;
 
-use crate::call::{self, Call};
+use crate::call;
 use crate::dispatch::{ladder, sys};
 use crate::front::Verb;
-use crate::json::{self, Value};
+use crate::json::Value;
 use crate::outcome_rows::{self, account_dir, NAME};
 
 pub const TOOL: &str = "agentctl-session-outcomes";
 
-/// The verbs that run natively, a bare call (`""`) among them; the rest are the bash entry's.
-pub const VERBS: &[(&str, Verb)] = &[
-    ("", run::verb),
+const VERBS: &[(&str, Verb)] = &[
     ("run", run::verb),
     ("langfuse", push::langfuse::verb),
+    ("lessons", lessons::effect::verb),
+    ("lesson-marks", lessons::marks),
+    ("rework", run::rework::repo::verb),
+    ("backfill-harness", backfill::verb),
     ("headless-rows", headless::verb),
     ("transcript-reads", reads::verb),
     ("worst", |a| outcome_rows::verb("worst", a)),
@@ -70,26 +71,24 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("card", |a| outcome_rows::verb("card", a)),
 ];
 
-/// `agentctl-session-outcomes store <op>`.
-pub fn store(args: &[String]) -> i32 {
-    call::front(TOOL, args, &[], dispatch)
-}
+const HELP: &str = include_str!("usage.txt");
 
-fn dispatch(c: &Call) -> Result<i32, String> {
-    let takes: &[&str] = match c.op.as_str() {
-        "queue-index" => &["--since"],
-        "rework-index" => &["--since", "--until", "--vdays"],
-        "rework-commits" => &["--since", "--until"],
-        _ => &[],
+/// `agentctl-session-outcomes <args>`; a bare call is `run`.
+pub fn cli(args: &[String]) -> i32 {
+    let (verb, rest) = match args.split_first() {
+        Some((verb, rest)) => (verb.as_str(), rest),
+        None => ("run", args),
     };
-    c.refuse_unless(|f| takes.contains(&f))?;
-    match c.op.as_str() {
-        "out-dir" => env::out_op(c),
-        "queue-index" => index::queue_op(c),
-        "harness-of" => join::harness_op(c),
-        "rework-index" => run::index_op(c),
-        "rework-commits" => run::commits_op(c),
-        op => Err(format!("no op {op}")),
+    if matches!(verb, "-h" | "--help") {
+        print!("{HELP}");
+        return 0;
+    }
+    match VERBS.iter().find(|(name, _)| *name == verb) {
+        Some((_, run)) => run(rest),
+        None => {
+            eprint!("{HELP}");
+            2
+        }
     }
 }
 
@@ -101,17 +100,6 @@ fn print(rows: &[Value]) {
     if !rows.is_empty() {
         call::emit(crate::jsonl::text(rows));
     }
-}
-
-/// The first JSON value of a file the bash wrote; text that is not one is refused.
-fn doc(c: &Call, i: usize, what: &str) -> Result<Value, String> {
-    let rows = json::slurp(&c.read_file(what, c.word(i, what)?)?, what)?;
-    Ok(rows.into_iter().next().unwrap_or(Value::Null))
-}
-
-/// The JSON rows on stdin.
-fn stdin_rows(c: &Call) -> Result<Vec<Value>, String> {
-    json::slurp(&c.stdin_text()?, "stdin")
 }
 
 /// The harness map; `SO_HARNESSES` names another file.

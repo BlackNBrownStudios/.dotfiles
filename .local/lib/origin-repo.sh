@@ -3,8 +3,7 @@
 #
 # origin-repo.sh - the one parse of a checkout's origin URL into <owner>/<repo>, for every script
 # that asks gh (or a cache keyed by repo) about a checkout: agent-land, fleet-sessions,
-# session-outcomes.sh, fleet-bench, fleet-dispatch and tmux/worktree.sh. Pinned by
-# tests/unit/origin_repo.bats.
+# fleet-bench, fleet-dispatch and tmux/worktree.sh. Pinned by tests/unit/origin_repo.bats.
 # And the one test of which forge is a checkout's canonical one (fleet-dispatch, fleet-bench),
 # and the one way a headless runner reaches a GitHub origin (github_over_https) or a worker a Forgejo
 # one with its bot token (so_forgejo_git_env: wt, agentctl-wave-roll), both at once for one command
@@ -97,7 +96,7 @@ origin_on_github() {
 # store_name <host> <owner/repo> -> the PR store's key of a repo (`schedules-sync repos`): owner/repo on
 # GitHub (host_is_github), host/owner/repo anywhere else. The one host rule: git-release.sh,
 # fleet-sessions and agent-land all build the key through it. A Forgejo host that is
-# an alias of the store's is mapped by so_store_key (session-outcomes.sh), the caller's step.
+# an alias of the store's is mapped by so_store_key, the caller's step.
 store_name() { if host_is_github "$1"; then printf '%s\n' "$2"; else printf '%s/%s\n' "${1,,}" "$2"; fi; }
 
 # origin_store_name <dir> -> store_name of <dir>'s origin remote; nothing and rc 1 with no origin.
@@ -291,4 +290,18 @@ so_forgejo_git_env() {
     n=$((n + 1))
   done
   export GIT_CONFIG_COUNT=$n GIT_TERMINAL_PROMPT=0
+}
+
+# so_store_key MAP KEY - one PR-store key (host/owner/repo, or owner/repo) with a Forgejo alias host
+# mapped to MAP's store host (agent-core forge::remote store_key). A key it
+# cannot map is printed as given.
+so_store_key() { fleet_forge store-key "$1" "$2"; }
+
+# so_checkout_store_key CHECKOUT - the PR-store key of the repo CHECKOUT lands on (so_forgejo_repo, the rule
+# agent-land shares): its Forgejo repo under the store's host, else origin's (store_name). rc 1, and nothing,
+# when there is none: no origin, or a Forgejo-canonical clone with no Forgejo remote (a mirror-only clone,
+# whose PRs the store does not hold). fleet-sessions, worktree gc and fleet-bench rules --changed read a
+# checkout's PRs from the store under this key (agent-core forge::remote checkout_store_key).
+so_checkout_store_key() {
+  [ -n "${1:-}" ] && fleet_forge checkout-key "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" "$1"
 }

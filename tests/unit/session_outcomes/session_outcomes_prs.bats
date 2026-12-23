@@ -452,7 +452,7 @@ EOF2
 
 @test "so_forgejo_hosts: SO_FORGEJO_HOSTS when set, even empty; else the runner conf's" {
   # shellcheck source=/dev/null
-  . "$SO_LIB_DIR/session-outcomes.sh"
+  . "$REPO_ROOT/.local/lib/origin-repo.sh"
   mkdir -p "$BATS_TEST_TMPDIR/conf"
   printf 'NAME=nightly-measure\nSO_FORGEJO_HOSTS="a.test b.test"\n' > "$BATS_TEST_TMPDIR/conf/nightly-measure.conf"
   export AGENTCTL_CONF_DIR="$BATS_TEST_TMPDIR/conf"
@@ -461,60 +461,6 @@ EOF2
   assert_equal "$(SO_FORGEJO_HOSTS='' so_forgejo_hosts)" ""
   assert_equal "$(SO_FORGEJO_HOSTS=c.test so_forgejo_hosts)" c.test
   assert_equal "$(AGENTCTL_CONF_DIR="$BATS_TEST_TMPDIR/none" so_forgejo_hosts)" ""
-}
-
-@test "so_lesson_sigs: one entry per sig with its earliest date, file and bolded claim; lessons without a sig are left out" {
-  L="$BATS_TEST_TMPDIR/lessons"; mkdir -p "$L"
-  cat > "$L/a.md" <<'EOF'
-- **2026-10-02** **Never killall node; name the pid.** It took the shared dev server down. <!-- sig:2026-10-02 (^|[;&|]\s*)killall\s -->
-- **2026-10-03** a lesson with no sig
-EOF
-  cat > "$L/b.md" <<'EOF'
-- killall again, written later in another project <!-- sig:2026-10-09 (^|[;&|]\s*)killall\s -->
-- 2026-10-04: **Bare date form.** x <!-- sig:2026-10-04 bare -->
-EOF
-  run bash -c ". '$SO_LIB_DIR/session-outcomes.sh'; so_lesson_sigs '$L' | jq -c '.[]'"
-  assert_success
-  assert_output - <<'EOF'
-{"sig":"(^|[;&|]\\s*)killall\\s","since":"2026-10-02","file":"a.md","claim":"Never killall node; name the pid."}
-{"sig":"bare","since":"2026-10-04","file":"b.md","claim":"Bare date form."}
-EOF
-  run bash -c ". '$SO_LIB_DIR/session-outcomes.sh'; so_lesson_sigs '$BATS_TEST_TMPDIR/none' | jq -c ."
-  assert_output '[]'
-}
-
-@test "so_lesson_seen: the highest seen marker in each lesson (the later on a tie), keyed by the lesson the lessons parser puts it in, title without markers; a file with no lesson, or none, is []; a failed parse fails" {
-  L="$BATS_TEST_TMPDIR/lessons"; mkdir -p "$L"
-  cat > "$L/a.md" <<'EOF'
-# Lessons
-
-## 2026-10-02
-
-- **Never killall node.** It took the dev server down.
-  <!-- seen:2 2026-11-01 -->
-  <!-- seen:3 2026-11-05 -->
-  <!-- seen:3 2026-11-07 -->
-- **A lesson not seen.** why
-- **Marker on the title line.** why <!-- seen:2 2026-11-03 -->
-
-## A titled lesson
-
-Text.
-<!-- seen:1 2026-11-02 -->
-EOF
-  printf -- '- 2026-10-01: **No marker.** x\n' > "$L/b.md"
-  printf -- '# Lessons\n\n<!-- seen:5 2026-11-05 -->\n' > "$L/c.md"
-  run bash -c ". '$SO_LIB_DIR/session-outcomes.sh'; so_lesson_seen '$L' | jq -c 'sort_by(.seen) | .[]'"
-  assert_success
-  assert_output - <<'EOF'
-{"title":"A titled lesson","seen":1,"last":"2026-11-02","claim":"A titled lesson","file":"a.md"}
-{"title":"**Marker on the title line.** why","seen":2,"last":"2026-11-03","claim":"Marker on the title line.","file":"a.md"}
-{"title":"**Never killall node.** It took the dev server down.","seen":3,"last":"2026-11-07","claim":"Never killall node.","file":"a.md"}
-EOF
-  run bash -c ". '$SO_LIB_DIR/session-outcomes.sh'; so_lesson_seen '$BATS_TEST_TMPDIR/none'"
-  assert_output '[]'
-  run bash -c ". '$SO_LIB_DIR/session-outcomes.sh'; SO_LESSONS_CMD=false so_lesson_seen '$L'"
-  assert_failure
 }
 
 @test "activity: a transcript with no usage counts its calls and no tokens, and reaches the row" {
@@ -753,7 +699,7 @@ EOF
   printf '{"forges":{"forgejo":"store.example"}}\n' > "$SANDBOX/map.json"
   export SO_PROJECT_MAP="$SANDBOX/map.json" SO_FORGEJO_HOSTS="store.example alias.example"
   local c="$SANDBOX/clone"
-  . "$REPO_ROOT/.local/lib/session-outcomes.sh"
+  . "$REPO_ROOT/.local/lib/origin-repo.sh"
   git init -q "$c"
   git -C "$c" remote add origin https://alias.example/o/r.git
   run so_checkout_store_key "$c"

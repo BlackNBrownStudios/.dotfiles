@@ -157,11 +157,9 @@ traced_ask() {
   assert_failure
 }
 
-# The real agentctl-session-outcomes, reading its lib from the repo and its rows from the sandbox.
+# The real agentctl-session-outcomes, reading its rows from the sandbox.
 outcomes_cli() {
-  printf '#!/bin/sh\nSO_LIB_DIR="%s/.local/lib" exec "%s/.local/bin/agentctl-session-outcomes" "$@"\n' \
-    "$REPO_ROOT" "$REPO_ROOT" > "$SANDBOX/bin/agentctl-session-outcomes"
-  chmod +x "$SANDBOX/bin/agentctl-session-outcomes"
+  ln -s "$REPO_ROOT/.local/bin/agentctl-session-outcomes" "$SANDBOX/bin/agentctl-session-outcomes"
 }
 
 # The story under the card: where the ask came from, the request, the asking turn's prompt and
