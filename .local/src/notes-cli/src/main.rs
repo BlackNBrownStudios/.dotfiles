@@ -788,7 +788,7 @@ enum PtaskCmd {
         /// Only the rows of this release (`vX.Y.Z`), open or later
         #[arg(long, value_name = "VERSION")]
         version: Option<String>,
-        /// Every open row on the sheet, whichever release it is aimed at
+        /// Every open row on the sheet, whichever release it is aimed at, `## Waiting` included
         #[arg(long)]
         all: bool,
     },
