@@ -262,19 +262,19 @@ wt_occupied_reason() {
 # prompt, the agent that asked for the tree works from its own window, and nothing ended the prompt:
 # 17 of them held landed trees for up to 29 days (2026-12-23). Every pane must be dead or a shell
 # with no child, with no client on the session, and nothing typed, printed or attached for
-# WT_IDLE_SECS. A running queue item, or a park (its ledger is `<session>:<pane id>`), keeps it.
-WT_IDLE_SECS="${WT_IDLE_SECS:-86400}" # mechanism: one gc cycle, so a prompt used since the last nightly pass is kept
+# WT_IDLE_DAYS. A running queue item, or a park (its ledger is `<session>:<pane id>`), keeps it.
+WT_IDLE_DAYS="${WT_IDLE_DAYS:-1}" # one gc cycle, so a prompt used since the last nightly pass is kept
 wt_idle_prompt() {
-  local name srv rows now pane dead pid attached seen last cmd pids=''
+  local name srv rows since pane dead pid attached seen last cmd pids=''
   name=$(panel_session_name "$1")
   srv=$(wt_session_server "$name") || return 1
   wt_queue_claim "$1" >/dev/null && return 1
   rows=$(tmux -L "$srv" list-panes -s -t "=$name" -F \
     '#{pane_id}|#{pane_dead}|#{pane_pid}|#{session_attached}|#{window_activity}|#{session_last_attached}|#{pane_current_command}' 2>/dev/null) && [ -n "$rows" ] || return 1
-  now=$(date +%s)
+  since=$(($(date +%s) - WT_IDLE_DAYS * 86400))
   while IFS='|' read -r pane dead pid attached seen last cmd; do
     [ "$attached" = 0 ] && [ -n "$seen" ] || return 1
-    [ "$((now - seen))" -ge "$WT_IDLE_SECS" ] && [ "$((now - ${last:-0}))" -ge "$WT_IDLE_SECS" ] || return 1
+    [ "$seen" -le "$since" ] && [ "${last:-0}" -le "$since" ] || return 1
     [ ! -e "$WT_PARKED_DIR/$name:$pane" ] || return 1
     [ "$dead" != 1 ] || continue
     case "$cmd" in zsh | bash | fish | sh) ;; *) return 1 ;; esac

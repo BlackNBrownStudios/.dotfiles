@@ -867,8 +867,7 @@ assert_session_kept() {
   idle_slot 90000
   run cmd_gc
   assert_success
-  assert_line --regexp '^reaped +repo-agent-1 '
-  assert_line 'closed 1 idle prompt(s)'
+  assert_line --regexp '^reaped +repo-agent-1 +landed +[(]idle prompt closed[)]'
   [ ! -s "$NOTES_FIXTURE/tmux.sessions.lab" ] || fail "the session is still up"
   [ ! -d "$WT_ROOT/repo-agent-1" ] || fail "the tree is still there"
 }
@@ -878,7 +877,7 @@ assert_session_kept() {
   printf 'edit\n' > "$WT_ROOT/repo-agent-1/file.txt"
   run cmd_gc
   assert_success
-  assert_line --regexp '^closed, kept +repo-agent-1 +held +dirty'
+  assert_line --regexp '^kept +repo-agent-1 +held +dirty .*[(]idle prompt closed[)]'
   assert_equal "$(cat "$WT_ROOT/repo-agent-1/file.txt")" edit
 }
 
