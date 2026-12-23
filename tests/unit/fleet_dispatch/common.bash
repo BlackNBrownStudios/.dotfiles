@@ -55,7 +55,7 @@ fi
 n=$(cat "$NOTES_FIXTURE/room.n" 2>/dev/null || echo 0); echo $((n + 1)) > "$NOTES_FIXTURE/room.n"
 f="$NOTES_FIXTURE/acct.json"; [ ! -e "$NOTES_FIXTURE/acct.$n.json" ] || f="$NOTES_FIXTURE/acct.$n.json"
 jq -c --slurpfile s <(cat "$NOTES_FIXTURE/sources.json" 2>/dev/null || echo "[]") ".sources = \$s[0]" "$f" |
-  if [ -n "${ACCT_FLEET_CAP:-}" ]; then . "$REPO_ROOT/.local/lib/fleet-live.sh"; l=$(fleet_live_count "$FLEET_STATE_FILE"); [ -z "$l" ] || jq -c --argjson c "$ACCT_FLEET_CAP" --argjson l "$l" ".fleet.spare = (\$c - \$l)"; else cat; fi  # bounded: a cap and a session count
+  if [ -n "${ACCT_FLEET_CAP:-}" ]; then l=$("$REPO_ROOT/.local/bin/fleet-dispatch" store live-counts --file "$FLEET_STATE_FILE" | jq .live); [ -z "$l" ] || jq -c --argjson c "$ACCT_FLEET_CAP" --argjson l "$l" ".fleet.spare = (\$c - \$l)"; else cat; fi  # bounded: a cap and a session count
 # room.rc: the exit the real one gives with its answer whole (1: no account to pick).
 [ ! -e "$NOTES_FIXTURE/room.rc" ] || exit "$(cat "$NOTES_FIXTURE/room.rc")"'
 }
@@ -710,6 +710,9 @@ held_game_app_row() {
   cluster_red game
 }
 
+# state_counts <jq filter> -- that filter over the fleet state document's counts, as pace_target reads them.
+state_counts() { "$REPO_ROOT/.local/bin/fleet-dispatch" store live-counts --file "$FLEET_STATE_FILE" | jq -c "$1"; }
+
 # fleet_state <live sessions> [<age in minutes>] -- the fleet state document fleet-sessions writes,
 # holding that many live sessions, written that long ago. On top sit a parked, a finished, the
 # shepherd's session and a codex and an opencode run, which the pace target never counts.
@@ -800,7 +803,10 @@ codex_run() {
   stub pgrep "[ \"\$*\" = \"-u $(id -u) -f agent-codex (run|resume)\" ] || exit 2; for p in $pids; do echo \$p; done"
 }
 
-# --- tier 3 behind the red-fix gate (t3_picks) ---
+# --- tier 3 behind the red-fix gate (dispatch/picks.rs) ---
+
+# t3_taken -> the tier-3 rows a session may take, a JSON line each, in rank order.
+t3_taken() { day_ranked '' | jq -c '.[]'; }
 
 # pr_lane_ready: the agent-runtime board, every gate passing.
 pr_lane_ready() {

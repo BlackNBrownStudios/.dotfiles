@@ -4,7 +4,7 @@
 #   fleet-sessions                    one row per session, grouped by bucket, from the state document
 #                                     (under a second); its age is the first line, and one older than
 #                                     FLEET_STATE_STALE_SECS exits 1 naming --fresh. On a fleet worker
-#                                     it reads the document the lease holder pushed (worker_state_push)
+#                                     it reads the document the lease holder pushed
 #   fleet-sessions --fresh            the same table from a full pass (about a minute)
 #   fleet-sessions --json             the same, one JSON object per line (for the shepherd)
 #   fleet-sessions --write            --json, and the fleet state document every view renders
@@ -18,6 +18,7 @@
 #   fleet-sessions nudged <sid> <fact>  exit 0 when <fact> is already marked for <sid> (the check
 #                                     mark makes), for fleet-shepherd say, which marks after it sends
 #   fleet-sessions escalate <sid> <fact>  record that <fact> went to the human, so it pages once
+#                                     (a NEEDS fact the row no longer reads is refused, exit 1)
 #                                     (both refuse, exit 3, outside the pass holding the
 #                                     shepherd lease: fleet-shepherd holds)
 #   fleet-sessions label <who> [+name|-name|^name ...]  set, clear, flip or (no ops) print a
@@ -70,9 +71,6 @@ SESSIONS_BIN=$SPLIT_BIN
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/dotfiles-repos.sh"
 
-# --write also publishes the rows to Prometheus (fleet_sessions.prom), on the fleet-lease holder only.
-# shellcheck source=/dev/null
-. "$SESSIONS_BIN/../lib/prom-textfile.sh"
 STATE_FILE=$("$SESSIONS_BIN/agent-core" state file) || exit 1   # the state document, its one spelling (agent-core)
 # activity_line's "editing": a busy pane in one of these tools.
 # shellcheck source=/dev/null
@@ -86,15 +84,9 @@ CANARY_SLUG_RE='^canary-[a-z0-9-]+-20[0-9]{2}w[0-9]{2}(-[a-z0-9-]+)?$'
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/plan-phases.sh"
 # shellcheck source=/dev/null
-. "$SESSIONS_BIN/../lib/fleet-live.sh"   # fleet_live_count: write_state wakes a kick when it drops
-# shellcheck source=/dev/null
-. "$SESSIONS_BIN/../lib/dispatch-wake.sh"   # dispatch_wake
-# shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/main-state.sh"
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/origin-repo.sh"
-# shellcheck source=../lib/tmux-servers.sh
-. "$SESSIONS_BIN/../lib/tmux-servers.sh" || exit 1   # tmux_servers_all
 # A PR's check rollup as NONE, PENDING, FAIL or PASS (ci), and its red job ids (red): CI_JQ.
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/pr-ci.sh"
@@ -134,7 +126,7 @@ case "$FLEET_KEEP_HAND_OPEN" in
   true|false) ;;
   *) echo "fleet-sessions: FLEET_KEEP_HAND_OPEN is not true or false (the session.KEEP_HAND_OPEN setting, else the env): $FLEET_KEEP_HAND_OPEN" >&2; exit 1 ;;
 esac
-# The Playwright browsers the tick closes (browsers-reap): idle for AGENT_BROWSER_IDLE_MIN, then the least recently
+# The Playwright browsers the tick closes (src/sessions/browsers.rs): idle for AGENT_BROWSER_IDLE_MIN, then the least recently
 # used beyond AGENT_BROWSER_CAP. Idle is the newest write to the profile's history, cookies or session store.
 AGENT_BROWSER_IDLE_MIN=60   # the human's ask, 2026-11-30: 1h idle; revisit if a window closes mid-task
 : "${AGENT_BROWSER_CAP:=$(agent-core settings get session.AGENT_BROWSER_CAP)}"   # session.AGENT_BROWSER_CAP in the settings registry (the human's ask, 2026-11-30: at most 4 windows); the env wins
@@ -254,11 +246,6 @@ CLOSED="$LEDGER/.closed"
 # judges.md) needs this. A `*.jsonl` in the store, so store-sync merges two machines' lines as a union.
 NUDGES="$LEDGER/nudges.jsonl"
 
-# --- tmux projection ----------------------------------------------------------------------
-# The state document's stage and labels, copied onto each session's tmux window as @fleet_stage
-# and @fleet_labels, so the window-status format (.tmux.conf) and agent-panel show them. It is a
-# projection, never read back as a fact. Targets are <server>/<session>:<window>.
-
 # STORE_TOPS: the stores' roots, read once per process by store_tops (lib/core.sh) for the pass (collect's --tops).
 STORE_TOPS=""
 
@@ -269,7 +256,7 @@ STORE_TOPS=""
 # that does not answer (ssh exit 255), or whose agent-panel fails, adds no rows and is one
 # {host, why} line in $CACHE/silent, which state.json carries as `silent` so the Sessions table says its rows are missing (dashboards.md
 # rule 6). It is not $CACHE/unreadable: a laptop asleep is not this machine's sources blinking. It
-# runs beside the pass's row loop, so a gap goes straight to $CACHE/blind as "+" (keep_blind), never
+# runs beside the pass's row loop, so a gap goes straight to $CACHE/blind as "+" (tick.rs keep_blind), never
 # through a row's blind mark, which names the row a shard is on.
 # The rows are also published (hosts.rs panel_publish) as worker-panel.json for remote.rs's PANEL_TTL_SECS:
 # the one read of the workers' sessions each minute, which agent-ask and agent-web read instead of

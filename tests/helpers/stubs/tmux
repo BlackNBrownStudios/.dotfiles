@@ -154,7 +154,7 @@ case "$verb" in
       '#{window_index} #{?@tmx_window,#{@tmx_window},#{window_name}}')
         [ -f "$FIX/tmux.window_idents" ] && cat "$FIX/tmux.window_idents"
         exit 0 ;;
-      # fleet-sessions `tmux_project`: windows already carrying @fleet_stage, per server.
+      # fleet-sessions `store publish` (driver/publish.rs): windows already carrying @fleet_stage, per server.
       '#{session_name}:#{window_index}')
         [ -f "$FIX/tmux.fleet_windows.${server:-}" ] && cat "$FIX/tmux.fleet_windows.${server:-}"
         exit 0 ;;

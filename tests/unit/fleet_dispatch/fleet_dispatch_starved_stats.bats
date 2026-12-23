@@ -79,7 +79,7 @@ bats_require_minimum_version 1.5.0
   assert_success
   assert_output --partial 'held by load (load 30.00 on'
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
-  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
+  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; exit 0'
   run cmd_starved
   assert_success
   assert_output --partial 'held by load (fleet-assess says HOLD)'
@@ -90,7 +90,7 @@ bats_require_minimum_version 1.5.0
   assert_failure
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
   acct main:ok
-  stub fleet-assess '[ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
+  stub fleet-assess 'exit 0'
   acct main:pace
   run cmd_starved
   assert_failure
@@ -321,7 +321,7 @@ bats_require_minimum_version 1.5.0
   route_ready
   srcs codex:ok:5
   HARNESSES=$DISPATCH_HARNESSES   # the sourced script read it before route_ready set it
-  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
+  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; exit 0'
   hold_for 125 'no account has room; alt is the closest, 4 points over its weekly pace'
   run gate
   assert_output 'fleet-assess says HOLD'

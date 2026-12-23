@@ -1,12 +1,10 @@
-//! `fleet-sessions store <op> ...`: the core the bash libs call (the entry's `sess_store`) until
+//! `fleet-sessions store <op> ...`: the core the bash libs call (`sess_store` in lib/state.sh) until
 //! the verbs that call it are ported. Not a user verb. The two exit codes besides success are the
 //! bash functions' own: 1 for an op that has no answer (`repo-slug` of a directory with no origin,
 //! `queued-in` of a PR not queued), and EX_USAGE for a call the op does not know.
 //!
 //! The flags carry what the bash holds in shell variables (the pass cache, the settings), since
 //! none of them is exported. Each op takes the flags it reads and refuses the rest:
-//! - `browsers-reap --proc P --root R --idle-min N --cap N --grace-min N`: close the agent's idle
-//!   or surplus Playwright browsers, one line each on stderr.
 //! - `repo-slug [--cache C] DIR`, `forge-of [--cache C] DIR`, `canonical-remote [--cache C] DIR`:
 //!   one answer per directory per pass, kept in C.
 //! - `train-of --key K --dir DIR PR OID`, `queued-in --key K PR`, `queue-place --key K PR`,
@@ -20,8 +18,7 @@
 //! - The shepherd ledger and the labels (ledger), each taking `--ledger L --closed C --nudges N
 //!   --labels B --state S` (the entry's LEDGER, CLOSED, NUDGES, LABELS, STATE_FILE) and reading the
 //!   ones it needs: `nudged SID FACT` and `escalated SID FACT` (exit 1 for no), `mark SID FACT`,
-//!   `mark-close SID`, `mark-release SID`, `escalate --bench B SID FACT`, `release-left [CACHE]` (rows on
-//!   stdin; with the pass cache, also each green repo's NIGHTLY entry), `resolve-sid --panel P WHO`, `label --panel P WHO OP...`,
+//!   `mark-close SID`, `mark-release SID`, `escalate --bench B SID FACT`, `resolve-sid --panel P WHO`, `label --panel P WHO OP...`,
 //!   `prune-ledger --grace-h H CELLS`. A refusal exits with the bash function's own code and line.
 //! - `collect` (collect, `cli/collect_cmd.rs`): the pass's rows, one tab-separated record a line,
 //!   every session's built and handed to its tail, then the NIGHTLY, CHECKOUT and SHARED rows. It
@@ -29,8 +26,7 @@
 //! - The fact read (facts): `store-tops STORE...`.
 //! - The state-document views (views), each reading `--state S` (the entry's STATE_FILE) and
 //!   `--stale SECS` (`agent-core state stale-secs`, -1 when unset): `explain -- WHO`, `close-view [--json]`,
-//!   `list-view --order BUCKETS [--worker]`, `holder-row -- SID`, and `worker-view --me HOST --
-//!   WORKER FILE` (no --state: FILE is the document pushed). Each exits with its view's code.
+//!   `list-view --order BUCKETS [--worker]` and `holder-row -- SID`. Each exits with its view's code.
 //! - The bucket (bucket), each taking `--idle-min N --stale-min N --hung TEXT --ended TEXT
 //!   --canary RE` (the entry's FLEET_IDLE_MIN, FLEET_SHELL_STALE_MIN, HUNG_REASON, ENDED_REASON,
 //!   CANARY_SLUG_RE) and session_bucket's arguments as words: `bucket -- ARGS` prints the bucket,
@@ -66,9 +62,9 @@
 //!   --stale-hours H` and `pr-stuck --stale-hours H`; with every `PASS_FLAGS` flag plus
 //!   `--edit-re RE`, `activity -- STATUS JOB DOING DIR BRANCH HEAD NOW`; and `phases-word -- PLAN
 //!   INPLAN DONE TOTAL`.
-//! - The tick reads (tick, board): `board-cells`, `json-rows`, `close-verdict`, `tick-log` (the ledger's flags, and the
-//!   fleet lease it checks), `transitions`, `keep-blind`, `eta-cells`, `overdue` and `state-doc`,
-//!   whose words `cli/tick_cmd.rs` lists.
+//! - `pass MODE`, `publish --state S`, `overdue` and `close-verdict` (driver, `cli/pass_cmd.rs`,
+//!   which lists them): one pass and what a mode does with it, the publishing of a state document,
+//!   the overdue rule, and the close verdict (close.rs) over rows on stdin.
 //!
 //! A transcript that is `-`, empty or unreadable reads no task and no wake.
 
@@ -77,7 +73,7 @@ use super::ledger::{Ledger, Live, Refused};
 use super::pass::Pass;
 use super::runs::{self, OpenCi};
 use super::views::{self, Shown};
-use super::{browsers, facts, fills, git, gitfacts, handed, handoffs, items, own_prs, proof, prs};
+use super::{facts, fills, git, gitfacts, handed, handoffs, items, own_prs, proof, prs};
 use super::{probes, tasks, waits, wakes};
 use crate::call::{emit, front, Call};
 use std::io::Write;
@@ -87,7 +83,7 @@ pub use crate::call::EX_USAGE;
 
 mod collect_cmd;
 mod health_cmd;
-mod tick_cmd;
+mod pass_cmd;
 
 /// The op found nothing to say: the bash function it replaced returned 1.
 const NO_ANSWER: i32 = 1; // mechanism: the exit code the replaced bash functions returned for "no answer"
@@ -141,7 +137,6 @@ fn now() -> i64 {
 /// The op's exit code, or why the call is refused.
 fn dispatch(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
-        "browsers-reap" => browsers_op(c),
         "repo-slug" | "forge-of" | "canonical-remote" => git_op(c),
         "train-of" | "queued-in" | "queue-place" | "landing" | "merge-queued" | "refused-wait" => {
             prs_op(c)
@@ -149,9 +144,9 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "pr-made-here" | "own-prs" => proof_op(c),
         "pr-owner" => landing_op(c),
         "nudged" | "escalated" | "mark" | "mark-close" | "mark-release" | "escalate"
-        | "release-left" | "resolve-sid" | "label" | "prune-ledger" => ledger_op(c),
+        | "resolve-sid" | "label" | "prune-ledger" => ledger_op(c),
         "store-tops" => panes_op(c),
-        "explain" | "close-view" | "list-view" | "holder-row" | "worker-view" => view_op(c),
+        "explain" | "close-view" | "list-view" | "holder-row" => view_op(c),
         "bucket" | "finished" | "blockers" | "handed-off" => bucket_op(c),
         "live-wait" | "watched-gate" | "self-wait" => waits_op(c),
         "resume-killed-gate" => tasks_op(c),
@@ -167,8 +162,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
             gitfacts_op(c)
         }
         "main-state" | "pr-stuck" | "activity" | "phases-word" => health_cmd::op(c),
-        "board-cells" | "json-rows" | "close-verdict" | "tick-log" | "transitions"
-        | "keep-blind" | "eta-cells" | "overdue" | "state-doc" => tick_cmd::op(c),
+        "pass" | "publish" | "overdue" | "close-verdict" => pass_cmd::op(c),
         op => Err(format!("no op {op}")),
     }
 }
@@ -230,31 +224,6 @@ fn gitfacts_pass_op(c: &Call) -> Result<i32, String> {
             row(gitfacts::pr_holding_head(&p, w(0), head));
         }
         op => return Err(format!("no op {op}")),
-    }
-    Ok(0)
-}
-
-fn browsers_op(c: &Call) -> Result<i32, String> {
-    match c.op.as_str() {
-        "browsers-reap" => {
-            only(
-                c,
-                &["--proc", "--root", "--idle-min", "--cap", "--grace-min"],
-            )?;
-            exactly(c, 0)?;
-            let rule = browsers::Rule {
-                idle_min: whole(c, "--idle-min")?,
-                cap: whole(c, "--cap")?,
-                grace_min: whole(c, "--grace-min")?,
-            };
-            browsers::reap(
-                Path::new(need(c, "--proc")?),
-                need(c, "--root")?,
-                rule,
-                now(),
-            );
-        }
-        _ => return Err(format!("no op {}", c.op)),
     }
     Ok(0)
 }
@@ -527,19 +496,6 @@ fn ledger_op(c: &Call) -> Result<i32, String> {
             "usage: fleet-sessions escalate <sid> <fact>".into(),
         )),
         "escalate" => l.escalate(w(0), w(1), need(c, "--bench")?, t),
-        "release-left" => {
-            if c.words.len() > 1 {
-                return Err("usage: release-left [pass cache dir] < rows".into());
-            }
-            let mut rows = String::new();
-            std::io::Read::read_to_string(&mut std::io::stdin(), &mut rows)
-                .map_err(|e| format!("release-left: stdin: {e}"))?;
-            l.release_left(&rows);
-            if !w(0).is_empty() {
-                l.release_green(&super::health::green_mains(Path::new(w(0))));
-            }
-            Ok(())
-        }
         _ => labels_op(c, &l, t)?,
     };
     Ok(match done {
@@ -571,31 +527,12 @@ fn labels_op(c: &Call, l: &Ledger, t: i64) -> Result<Result<(), Refused>, String
         "prune-ledger" => {
             exactly(c, 1)?;
             let grace_h = whole(c, "--grace-h")?;
-            let keep_d = ledger_keep_d()
-                .map_err(|why| {
-                    crate::call::say(
-                        "fleet-sessions",
-                        &format!("{why}; no nudge entry or claim pruned"),
-                    )
-                })
-                .ok();
+            let keep_d = super::ledger::keep_d_or_say();
             l.prune_ledger(Path::new(w(0)), grace_h, keep_d, t);
             Ok(())
         }
         op => return Err(format!("no op {op}")),
     })
-}
-
-/// The ledger sweep's keep in days: `FLEET_LEDGER_KEEP_D`, else the setting session.FLEET_LEDGER_KEEP_D (ar-10961).
-fn ledger_keep_d() -> Result<i64, String> {
-    const KEY: &str = "session.FLEET_LEDGER_KEEP_D";
-    let v = match std::env::var("FLEET_LEDGER_KEEP_D") {
-        Ok(v) if !v.is_empty() => v,
-        _ => crate::front::settings()?.get(KEY)?,
-    };
-    v.trim().parse().ok().filter(|n| *n > 0).ok_or(format!(
-        "prune-ledger: {KEY} {v:?} is not a whole number above 0 (FLEET_LEDGER_KEEP_D wins)"
-    ))
 }
 
 /// Output that is already whole lines, each with its newline (none for no answer).
@@ -654,11 +591,6 @@ fn view_op(c: &Call) -> Result<i32, String> {
                 signed(c, "--stale")?,
                 now(),
             )
-        }
-        "worker-view" => {
-            only(c, &["--me"])?;
-            exactly(c, 2)?;
-            views::worker_view(Path::new(&c.words[1]), &c.words[0], need(c, "--me")?)
         }
         op => return Err(format!("no op {op}")),
     };
@@ -929,22 +861,7 @@ mod tests {
         );
         assert_eq!(run_args(&["queued-in", "7"]), EX_USAGE, "no --key");
         assert_eq!(run_args(&["queued-in", "--key", "k"]), EX_USAGE, "no PR");
-        assert_eq!(
-            run_args(&[
-                "browsers-reap",
-                "--proc",
-                "/p",
-                "--root",
-                "/r",
-                "--idle-min",
-                "x",
-                "--cap",
-                "4",
-                "--grace-min",
-                "1"
-            ]),
-            EX_USAGE
-        );
+        assert_eq!(run_args(&["pass", "tick"]), EX_USAGE, "no settings");
     }
 
     #[test]
@@ -1050,8 +967,5 @@ mod tests {
         let held = ["holder-row", "--state", f, "--stale", "-1"];
         assert_eq!(run_args(&held), EX_USAGE, "needs the session id");
         assert_eq!(run_args(&[&held[..], &["--", "sid"]].concat()), 1, "stale");
-        let worker = ["worker-view", "--me", "h", "--", "w1", f];
-        assert_eq!(run_args(&worker), 0);
-        assert_eq!(run_args(&worker[..5]), EX_USAGE, "needs the file");
     }
 }

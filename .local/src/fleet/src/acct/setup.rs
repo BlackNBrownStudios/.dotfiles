@@ -378,7 +378,7 @@ pub fn setup_token(c: &Ctx, args: &[String]) -> i32 {
             a => want = a.to_string(),
         }
     }
-    signals::catch(&[signals::SIGINT, signals::SIGTERM]);
+    signals::catch(&[signals::SIGHUP, signals::SIGINT, signals::SIGTERM]);
     if let Some(why) = unready() {
         eprintln!("claude-acct setup-token: {why}");
         return 1;

@@ -29,11 +29,13 @@ pub mod kinds;
 pub mod land;
 pub mod lane_runs;
 pub mod links_rules;
+pub mod live_sessions;
 pub mod moved;
 pub mod outcome_rows;
 pub mod outcomes;
 pub mod planlinks;
 pub mod plans;
+pub mod promtext;
 pub mod proof;
 pub mod queue;
 pub mod row_tags;
@@ -45,10 +47,12 @@ pub mod sha1;
 pub mod sha256;
 pub mod shepherd;
 pub mod signals;
+pub mod stopped_line;
 pub mod store;
 pub mod streaks;
 pub mod switches;
 pub mod test_pick;
+pub mod triage_files;
 pub mod usage;
 
 /// The usage error (sysexits EX_USAGE), every front's: here at the root, which each front reaches,
@@ -175,13 +179,14 @@ pub mod front {
 
     /// This binary's own path, canonical. `/proc/self/exe` reads `<path> (deleted)` once a rebuild
     /// replaces the file under a running process, so the suffix goes and the path names the new build.
+    #[allow(clippy::disallowed_methods)] // the one reader of current_exe, which strips the suffix
     pub fn own_exe() -> std::io::Result<PathBuf> {
         let exe = std::env::current_exe()?;
         let text = exe.to_string_lossy();
         PathBuf::from(text.strip_suffix(" (deleted)").unwrap_or(&text)).canonicalize()
     }
 
-    /// `<checkout>/.local`, from this binary at `<checkout>/.local/src/fleet/target/release/<bin>`:
+    /// `<checkout>/.local`, from this binary at `<checkout>/.local/src/target/release/<bin>`:
     /// the shared bash libs sit in its `lib/`. Resolved from the binary, as `bash_dir` resolves a tool.
     pub fn local() -> Result<PathBuf, String> {
         local_of(&own_exe().map_err(|e| format!("cannot resolve its own path: {e}"))?)
@@ -189,10 +194,10 @@ pub mod front {
 
     /// [`local`] of the binary at `exe`.
     pub fn local_of(exe: &Path) -> Result<PathBuf, String> {
-        match exe.ancestors().nth(5) {
+        match exe.ancestors().nth(4) {
             Some(l) if l.join("lib").is_dir() => Ok(l.to_path_buf()),
             _ => Err(format!(
-                "{} is not under <checkout>/.local/src/fleet/target/release, so no shared lib can be found",
+                "{} is not under <checkout>/.local/src/target/release, so no shared lib can be found",
                 exe.display()
             )),
         }
@@ -203,13 +208,13 @@ pub mod front {
         agent_core::settings::Settings::from_env(&agent_core::settings::checkout(&local()?))
     }
 
-    /// The bash tool's folder for a binary at `<root>/.local/src/fleet/target/release/<bin>`:
+    /// The bash tool's folder for a binary at `<root>/.local/src/target/release/<bin>`:
     /// `<root>/.local/src/<tool>`. Resolved from the binary itself, never from a path baked in at
     /// build time, so a CI artifact built in one checkout runs in another. `exe` is canonical.
     pub fn bash_dir(exe: &Path, tool: &str) -> Result<PathBuf, String> {
-        let src = exe.ancestors().nth(4).ok_or_else(|| {
+        let src = exe.ancestors().nth(3).ok_or_else(|| {
             format!(
-                "{} is not under <checkout>/.local/src/fleet/target/release",
+                "{} is not under <checkout>/.local/src/target/release",
                 exe.display()
             )
         })?;
@@ -218,7 +223,7 @@ pub mod front {
             Ok(dir)
         } else {
             Err(format!(
-                "no bash entry at {}: this binary runs only from <checkout>/.local/src/fleet/target/release",
+                "no bash entry at {}: this binary runs only from <checkout>/.local/src/target/release",
                 dir.join(tool).display()
             ))
         }
@@ -454,7 +459,7 @@ mod tests {
         write(&dir.join("lib/b.sh"), "b\n");
         write(&dir.join("lib/a.sh"), "a\n");
         write(&dir.join("lib/notes.md"), "not a source\n");
-        let exe = root.join(".local/src/fleet/target/release/fleet-bench");
+        let exe = root.join(".local/src/target/release/fleet-bench");
         write(&exe, "");
         (dir, exe)
     }
@@ -589,19 +594,19 @@ mod tests {
         assert!(front::version_line("claude-acct").ends_with(" bash none"));
     }
 
-    /// ar-10684: the release profile stays incremental, or a fleet edit rebuilds the whole lib past
-    /// autopull's budget on a 1-job host (Cargo.toml says why).
+    /// ar-10684: fleet's release profile stays incremental, or a fleet edit rebuilds the whole lib past
+    /// autopull's budget on a 1-job host (the workspace Cargo.toml says why).
     #[test]
     fn release_profile_is_incremental() {
-        let manifest = include_str!("../Cargo.toml");
+        let manifest = include_str!("../../Cargo.toml");
         let release = manifest
-            .split("\n[profile.release]\n")
+            .split("\n[profile.release.package.fleet]\n")
             .nth(1)
-            .expect("Cargo.toml has a [profile.release] table");
+            .expect("the workspace Cargo.toml has a [profile.release.package.fleet] table");
         let table = release.split("\n[").next().unwrap_or_default();
         assert!(
             table.lines().any(|l| l.trim() == "incremental = true"),
-            "[profile.release] must set incremental = true"
+            "[profile.release.package.fleet] must set incremental = true"
         );
     }
 }

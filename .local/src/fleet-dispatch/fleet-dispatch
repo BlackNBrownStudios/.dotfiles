@@ -47,7 +47,7 @@
 #   fleet-dispatch rollup [--dry]  each cause of a run that did not land (a trainee reject, a failed or no-PR item, a model-lane demote or retire) seen DISPATCH_ROLLUP_MIN times in DISPATCH_ROLLUP_DAYS: one fix row on the board, joined night to night by its cause (nightly-measure runs it)
 #   fleet-dispatch direct-land SLUG [--rc N]  a direct run's tail, in its worktree: a clean run's diff committed, a PR opened and landed on CI
 #   fleet-dispatch start --project P [--profile X] [--agent] [--model M] [--harness H]
-#       (--item SLUG | --brief FILE --row KEY [--mode plan] [--now] [--cwd REPO]
+#       (--item SLUG | --brief FILE --row KEY [--mode plan] [--queue-only] [--now] [--cwd REPO]
 #        | --resume ID --session NAME --cwd DIR [--server S] [--window NAME] [--item SLUG] [--prompt TEXT])
 #       [--host W]                   start ONE session the way every agent must: see cmd_start
 #   fleet-dispatch hosts [--json] [--live]  each fleet worker, then this machine while it holds the fleet lease, from the newest probe's snapshot (HOSTS_SNAP, a pass's or a kick's) while it is under DISPATCH_KEPT_MIN old: placed or not, run units, load, and why it takes no session; --live reads now, with who holds the fleet lease, stuck starts, and (text only) each project with queued items no worker can take, and why; off the fleet lease holder it runs on the holder
@@ -80,7 +80,7 @@
 # to agent-queue under its id, at its own priority (`from: board:<project>:<id>`); its item gets a detached `wt new` session on the agent world
 # running its kind's entry skill (kinds.json; /one-shot for code), tagged @dispatch; the item records that session. Pause starts: `agent-hold set dispatch`; the fill: `agent-hold set promote` (stage-hold.sh).
 # `start` is that same launch for a session an agent starts by hand or restores after a reboot.
-# Tier 3 runs unattended through one gate in every project (policy.md "Tier"): a tier-3 row (t3_rows)
+# Tier 3 runs unattended through one gate in every project (policy.md "Tier"): a tier-3 row (the t3 walk)
 # merges at any hour behind the red-fix gate, which agent-land checks on the item (item_tier). The
 # human-merge list (DISPATCH_T3_SKIP, a row's kind and tags: #needs/human-merge) never starts.
 # Tuning is the DISPATCH_* block, set in the agentctl conf.
@@ -96,8 +96,6 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 . "$SPLIT_DIR/lib/launch.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/settle.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/held-rows.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/asks.sh"
 # shellcheck source=/dev/null
@@ -148,9 +146,9 @@ DISPATCH_CONF_KEYS=(
   DISPATCH_ROLLUP_DAYS DISPATCH_ROLLUP_MIN DISPATCH_ROLLUP_BOARD
   DISPATCH_ROLLUP_TAGS DISPATCH_PROVIDER_HOLD_MIN
   DISPATCH_STARVED_MIN
-  DISPATCH_FLAP_MOVES DISPATCH_JUDGE_MAX DISPATCH_TWIN_DAYS DISPATCH_TWIN_MIN DISPATCH_TWIN_TOP
+  DISPATCH_FLAP_MOVES DISPATCH_TWIN_DAYS DISPATCH_TWIN_MIN DISPATCH_TWIN_TOP
   DISPATCH_TWIN_CHARS
-  DISPATCH_DETAIL_CHARS DISPATCH_EXIT_MAX DISPATCH_START_WAIT
+  DISPATCH_DETAIL_CHARS DISPATCH_START_WAIT
   DISPATCH_REAP_GRACE DISPATCH_REAP_CONFIRM DISPATCH_HOST_DEAD DISPATCH_PREEMPT
   DISPATCH_CLEANUP_PROJECTS DISPATCH_PLAN_RULES
   DISPATCH_ASK_FRESH_H DISPATCH_PREEMPT_REST
@@ -256,8 +254,6 @@ PARKED_DIR="${PARKED_DIR:-${CLAUDE_ACCT_PARKED_DIR:-$(store_dir parked)}}" || ex
 # (pending_load): `agent-core settings get` leaves a bad one empty, which would count every start, so it stops here (a worker verb reads no load).
 WAKE_BUDGET=$(agent-core settings get pace.WAKE_BUDGET); WAKE_SETTLE_MIN=$(agent-core settings get pace.WAKE_SETTLE_MIN)
 [ -n "$DISPATCH_WORKER_VERB" ] || [[ "$WAKE_SETTLE_MIN" =~ ^[0-9]+$ ]] || { echo "fleet-dispatch: pace.WAKE_SETTLE_MIN is not a whole number of minutes (settings get pace.WAKE_SETTLE_MIN)" >&2; exit "$EX_CONFIG"; }
-# shellcheck source=../lib/fleet-live.sh
-. "$HERE/../lib/fleet-live.sh"   # WAITS_JQ, LIVE_JQ: what pace_target counts as live
 # shellcheck source=../lib/dispatch-wake.sh
 . "$HERE/../lib/dispatch-wake.sh"   # dispatch_wake
 # skip_cut compares hours ago against each skip's `at`, so an hour count that is not a whole number stops
@@ -323,7 +319,7 @@ PROVIDER_ENDS="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/pro
 # worker, whatever workers.json says: the human's decision of 2026-10-27, after a dispatched session
 # spent 50 minutes on a `ci:` row. Raising this is a conversation, not a config edit. Tier 3 runs
 # unattended only through its own gate (policy.md "Tier"): a red item and a tier-3 row of any project
-# (t3_picks, in day_picks) merge behind the red-fix gate, which agent-land enforces. The ceiling holds
+# (in day_picks) merge behind the red-fix gate, which agent-land enforces. The ceiling holds
 # board fill (picks, workers, walk facts), not the harness: any harness takes a queued tier-3 item since
 # 2026-12-21 (the human: "raise it"), a headless one --pr-only, so a claude lander still holds its merge (route).
 UNATTENDED_TIER_CEILING=2
@@ -434,7 +430,7 @@ def row_key: (.raw // .text // "") | sub("^- \\[.\\] "; "") | sub('"$BOARD_TAGS_
 # triage_red: a red row fleet-triage triage filed for a watch (WATCH_KEY_ERE: `check(watch): `, or for one with a
 # `row:` key, `<row>: <name> flipped red <day>`) or an alert (`check(alert): `). Its route skill
 # defines its scope and the expect line of its watch its done state, so it is never unclear (policy.md
-# `clear`): an `unclear` skip of one takes no plan exit and picks reads past it (ar-5240). Only a keyed row
+# `clear`): an `unclear` skip of one takes no plan exit and the fill reads past it (dispatch/picks.rs, ar-5240). Only a keyed row
 # (bench_keyed) is one: a hand-filed `check(watch): no watch names ...` matched the loose watch key, so triage_queued
 # hid it from the fill while triage, which reads keyed rows only, never queued it (ar-10559, ar-10761).
 # bench_keyed: a row fleet-triage triage filed by key (lib/board-keys.sh BOARD_KEY_ERE). The route triage gives it is
@@ -452,14 +448,6 @@ def triage_red: bench_keyed and (row_key | test("^check\\(alert\\): ") or test('
 # unrouted runner red, a lesson guard) the fill may take.
 def triage_queued: .project == $ENV.KPI_BOARD and (triage_red
   or (row_key as $t | any(($ARGS.named.triage_queued[0] // [])[]; . == $t)));
-# red_skip($c): this verdict is an `unclear` skip of triage red row $c that an agent may take, so picks
-# (on any board but KPI_BOARD, whose reds are triage_queued)
-# reads past it (row-state gives a keyed triage row no move at all). One that picks then passes over
-# (a tier above the row, size L, a hold) stays on the board under its skip: fleet-triage triage owns it.
-def red_skip($c): .verdict == "skip" and .rule == "unclear" and .agent_only == true and ($c | triage_red);
-# red_unclear($c): red_skip of a candidate whose tier is no higher than that of the row, a dispatch were
-# it clear, so picks starts it and suggest lists it as dispatch.
-def red_unclear($c): red_skip($c) and (.tier | type) == "number" and ($c.tier | type) == "number" and .tier <= $c.tier;
 def holds($c): .line == $c.line and (.dsig == null or .dsig == $c.dsig);
 # compliance_held($c): this verdict, the latest in force on gated $c, is a compliance skip no sign-off on $c lifts
 # (`signed`, candidates.rs). It holds whatever the text since: adding the gate tag changed the row sig, and a gated row is
@@ -467,7 +455,6 @@ def holds($c): .line == $c.line and (.dsig == null or .dsig == $c.dsig);
 def compliance_held($c): . != null and .verdict == "skip" and .rule == "compliance" and $c.signed != true;
 # usable($rs): a judged verdict (not error or failed) naming a rule the policy still defines, whatever policy it was made under
 def usable($rs): (.verdict == "dispatch" or .verdict == "skip") and (.rule as $r | $rs | index($r) != null);
-def eff_size($d): if (.row_size // "") != "" then .row_size else ($d.size // "") end;
 # row_area($d; $games): the area a row holds: the first game of its project ($games, `store game-areas`) its text
 # names before the trailing comment, else the area verdict $d named, lowercased; "" with neither.
 def row_area($d; $games): ((.text // "") | split("<!--") | .[0] // "" | ascii_downcase) as $t

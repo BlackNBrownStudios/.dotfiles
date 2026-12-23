@@ -12,7 +12,7 @@ use super::health_cmd::{bucket_rule, rules, BUCKET_FLAGS, RULE_FLAGS};
 use super::{exactly, ledger_of, need, pass_with, LEDGER_FLAGS};
 use crate::call::Call;
 
-const COLLECT_FLAGS: &[&str] = &[
+pub(super) const COLLECT_FLAGS: &[&str] = &[
     "--conf",
     "--finished",
     "--tops",

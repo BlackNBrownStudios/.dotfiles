@@ -301,7 +301,7 @@ mod tests {
 
     #[test]
     fn a_call_is_kept_and_the_process_is_as_it_was() {
-        let mut c = Command::new(std::env::current_exe().unwrap());
+        let mut c = Command::new(crate::front::own_exe().unwrap());
         c.args(["--exact", "kept::tests::alone", "--ignored"])
             .args(["--nocapture", "--test-threads=1"])
             .env_remove("FLEET_TOOL_STUBS");

@@ -98,7 +98,7 @@ fn context(args: &[String]) -> Result<Ctx, (String, i32)> {
     }
     // forge_ready: past the lease an unbuilt fleet-forge stops it, or ref-forge would read every
     // Forgejo repo as GitHub. The bin is this one's sibling, as lib/origin-repo.sh finds it.
-    let forge = std::env::current_exe().map_or_else(
+    let forge = crate::front::own_exe().map_or_else(
         |_| "fleet-forge".into(),
         |e| e.with_file_name("fleet-forge"),
     );

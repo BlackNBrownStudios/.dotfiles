@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # Tier 3: `fleet-sessions` copies each session's stage and labels onto its tmux window
-# (tmux_project), and .tmux.conf's @fleet_fmt renders them, against REAL tmux servers under the
+# (`store publish`), and .tmux.conf's @fleet_fmt renders them, against REAL tmux servers under the
 # sandbox's $TMUX_TMPDIR, inside the container and nowhere else (shepherd_lease.bats pattern).
 
 setup() {
@@ -13,6 +13,7 @@ setup() {
   tmux_passthrough_shim
 
   export FLEET_SHEPHERD_DIR="$HOME/.agent/shepherd"
+  export FLEET_LEASE=false   # not the holder: publishing sets the windows and copies nothing to a metrics file or a worker
   SRV="batsfleet$$"
   t new-session -d -s one
   t new-window -d -t '=one:'
@@ -28,6 +29,9 @@ setup() {
   source_untraced "$REPO_ROOT/.local/src/fleet-sessions/fleet-sessions"
 }
 
+# publish: what a --write does with its new document.
+publish() { "$REPO_ROOT/.local/bin/fleet-sessions" store publish --state "$DOC"; }
+
 teardown() {
   tmux_kill_named "${SRV:-}"
   return 0
@@ -39,7 +43,7 @@ shown() { t display-message -p -t "$1" '#{E:@fleet_fmt}' | sed 's/#\[[^]]*\]//g'
 
 @test "a tick puts stage and labels on each session's window and clears a window with none" {
   [ -n "$(t display-message -p '#{@fleet_fmt}')" ] || fail "@fleet_fmt not found in .tmux.conf"
-  tmux_project "$DOC"
+  publish
   assert_equal "$(t show-options -wv -t '=one:0' @fleet_stage)" STALLED
   assert_equal "$(t show-options -wv -t '=one:0' @fleet_labels)" manual
   assert_equal "$(t show-options -wv -t '=one:1' @fleet_stage)" WORKING
@@ -50,7 +54,7 @@ shown() { t display-message -p -t "$1" '#{E:@fleet_fmt}' | sed 's/#\[[^]]*\]//g'
 }
 
 @test "a label change lands on the window at once, without a tick" {
-  tmux_project "$DOC"
+  publish
   export FLEET_STATE_FILE="$DOC"
   STATE_FILE="$DOC"
   # the live session `label` resolves b to

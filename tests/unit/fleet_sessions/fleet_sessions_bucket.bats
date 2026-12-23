@@ -258,14 +258,12 @@ SH
   run "$S" --json
   [ "$(jq -r .takeover_paged <<<"$output")" = true ]
   [ "$(jq -r .fact <<<"$output")" = "$fact" ]
-  # the state document carries the mark, so its live count (WAITS_JQ) leaves the session out
-  . "$REPO_ROOT/.local/lib/fleet-live.sh"
+  # the state document carries the mark, which takes the session out of the live count (fleet_dispatch_run_part2.bats)
   FLEET_STATE_FILE="$SANDBOX/state.json" run "$S" --write
   assert_success
   [ "$(jq -r '.sessions[] | select(.session_id == "sid-9") | .takeover_paged' "$SANDBOX/state.json")" = true ]
-  [ "$(fleet_live_count "$SANDBOX/state.json")" = 0 ]
   # a later fact (a file the session edited left dirty; outside ~/.worktrees only edited files count) is not the one
-  # paged: the mark drops, and the session counts live again
+  # paged: the mark drops
   echo draft > "$SANDBOX/wt/f"
   panel "$SANDBOX/wt" "" "[\"$SANDBOX/wt/f\"]"
   run "$S" --json
@@ -273,7 +271,7 @@ SH
   [ "$(jq -r .takeover_paged <<<"$output")" = false ]
   FLEET_STATE_FILE="$SANDBOX/state.json" run "$S" --write
   assert_success
-  [ "$(fleet_live_count "$SANDBOX/state.json")" = 1 ]
+  [ "$(jq -r '.sessions[] | select(.session_id == "sid-9") | .takeover_paged' "$SANDBOX/state.json")" = false ]
 }
 
 @test "end to end: a row whose session was typed its close reads close_sent and nudged, whatever the ledger fact says (ar-1863)" {
@@ -769,26 +767,28 @@ SH
   [ "$(SELF=s1 verdict '{bucket: "WORKING", session_id: "s1", blockers: ["PR #9 open"]}')" = "keep: land it: PR #9 open" ]
 }
 
-@test "close --self: its verdict and blockers from a fresh collect, exit 0 only on now" {
+@test "close --self: its verdict and blockers from a fresh pass, exit 0 only on now" {
   bats_require_minimum_version 1.5.0
   CLOSE_SELF=sid-45
-  run close_self "$(age_row 45)"
-  assert_success
-  assert_output "now: quiet 5m, nothing to land"
-  json_rows() { echo '{"session_id": "sid-45", "close": {"verdict": "keep", "why": "land it: PR #9 open"}, "blockers": ["PR #9 open"]}'; }
-  run close_self $'WORKING\thub/d:45\tsid-45'
-  assert_failure 1
-  assert_line --index 0 "keep: land it: PR #9 open"
-  assert_line --index 1 "blocker: PR #9 open"
-  json_rows() { echo '{"session_id": "sid-45", "close": {"verdict": "now", "why": "only its own ask is open"}, "blockers": ["open ask Ab12"]}'; }
-  run close_self $'DONE\thub/d:45\tsid-45'
+  pass_run() { echo '{"session_id": "sid-45", "close": {"verdict": "now", "why": "only its own ask is open"}, "blockers": ["open ask Ab12"]}'; }
+  run close_self
   assert_success
   assert_line --index 0 "now: only its own ask is open"
   assert_line --index 1 "blocker: open ask Ab12"
-  CLOSE_SELF=sid-9
-  run --separate-stderr close_self "$(age_row 45)"
+  pass_run() { echo '{"session_id": "sid-45", "close": {"verdict": "keep", "why": "land it: PR #9 open"}, "blockers": ["PR #9 open"]}'; }
+  run close_self
+  assert_failure 1
+  assert_line --index 0 "keep: land it: PR #9 open"
+  assert_line --index 1 "blocker: PR #9 open"
+  # a pass with no row to judge: what it said is passed on, with its status
+  pass_run() { echo 'after: this pass could not read agent-queue; ask again once it reads'; return 1; }
+  run close_self
+  assert_failure 1
+  assert_output 'after: this pass could not read agent-queue; ask again once it reads'
+  pass_run() { echo 'fleet-sessions: no live session sid-45' >&2; return 2; }
+  run --separate-stderr close_self
   assert_failure 2
-  [[ "$stderr" == *"no live session sid-9"* ]]
+  [ -z "$output" ]
 }
 
 @test "close --self on a fleet worker: the lease holder's pushed row answers it (ar-3356)" {
@@ -1052,10 +1052,10 @@ SH
     {session_id: "b", host: null, target: "hub/b:3"},
     {session_id: "c", host: "asus", target: "asus@lab/c:1"}]}' > "$FLEET_STATE_FILE"
   # Not the holder: nothing leaves.
-  worker_state_push "$FLEET_STATE_FILE"
+  "$REPO_ROOT/.local/bin/fleet-sessions" store publish --state "$FLEET_STATE_FILE"
   [ ! -e "$SANDBOX/ssh.log" ]
   : > "$SANDBOX/lease-held"
-  worker_state_push "$FLEET_STATE_FILE"
+  "$REPO_ROOT/.local/bin/fleet-sessions" store publish --state "$FLEET_STATE_FILE"
   local got="$XDG_STATE_HOME/fleet/state.json"
   # The worker's rows are local there, the holder's carry its name, a third machine's are as they were.
   assert_equal "$(jq -c '[.generated_epoch, .host, .written_by, [.sessions[] | [.session_id, .host, .target]]]' "$got")" \
@@ -1065,18 +1065,17 @@ SH
   # A worker the pass could not read gets nothing.
   rm -f "$SANDBOX/ssh.log"
   jq -c '.silent = [{host: "razer-laptop", why: "x"}]' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.n" && mv "$FLEET_STATE_FILE.n" "$FLEET_STATE_FILE"
-  worker_state_push "$FLEET_STATE_FILE"
+  "$REPO_ROOT/.local/bin/fleet-sessions" store publish --state "$FLEET_STATE_FILE"
   [ ! -e "$SANDBOX/ssh.log" ]
-  # A view that comes out empty never replaces the worker's document.
-  jq -c '.silent = []' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.n" && mv "$FLEET_STATE_FILE.n" "$FLEET_STATE_FILE"
-  worker_view() { :; }
-  worker_state_push "$FLEET_STATE_FILE"
-  assert_equal "$(jq -r .written_by "$got")" state
-  unset -f worker_view
+  # A view that comes out empty never replaces the worker's document: one with no session list has no view.
+  jq -c '.silent = [] | del(.sessions)' "$FLEET_STATE_FILE" > "$SANDBOX/no-view.json"
+  "$REPO_ROOT/.local/bin/fleet-sessions" store publish --state "$SANDBOX/no-view.json"
+  assert_equal "$(jq -r .generated_epoch "$got")" 1000
+  assert_equal "$(jq -c '.sessions | length' "$got")" 3
   # A worker that does not answer is left as it was, and the pass goes on.
   printf '#!/usr/bin/env bash\nexit 255\n' > "$SANDBOX/bin/ssh"
   jq -c '.generated_epoch = 2000 | .silent = []' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.n" && mv "$FLEET_STATE_FILE.n" "$FLEET_STATE_FILE"
-  run worker_state_push "$FLEET_STATE_FILE"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" store publish --state "$FLEET_STATE_FILE"
   assert_success
   assert_equal "$(jq -r .generated_epoch "$got")" 1000
 }
@@ -1087,14 +1086,13 @@ SH
   printf '#!/usr/bin/env bash\necho %q\necho %q\n' "$(row 1 7)" "$(row 2 8)" > "$SANDBOX/bin/agent-panel"
   gh_script 'echo "[]"'
   chmod +x "$SANDBOX/bin/agent-panel"
-  CACHE="$(mktemp -d)"
-  run collect
+  bats_require_minimum_version 1.5.0
+  run --separate-stderr pass_run rows
   assert_success
   [ "$(cut -f3 <<<"$output" | grep -c '^sid-')" = 2 ]
-  CLOSE_SELF=sid-2 run collect
+  CLOSE_SELF=sid-2 run --separate-stderr pass_run rows
   assert_success
   assert_equal "$(cut -f3 <<<"$output")" sid-2
-  rm -rf "$CACHE"
 }
 
 @test "close --self reads its open job from live processes, not the asking call its transcript still holds open (ar-8415)" {
@@ -1105,28 +1103,24 @@ SH
   printf '#!/usr/bin/env bash\necho %q\n' "$(row 2 8)" > "$SANDBOX/bin/agent-panel"
   chmod +x "$SANDBOX/bin/agent-panel"
   gh_script 'echo "[]"'
-  CACHE="$(mktemp -d)"
-  CLOSE_SELF=sid-2 run collect
+  bats_require_minimum_version 1.5.0
+  CLOSE_SELF=sid-2 run --separate-stderr pass_run rows
   assert_success
   assert_equal "$(cut -f57 <<<"$output")" none
   # Negative controls: any other pass keeps the transcript's class, and a subagent (no Bash call, so never the asking one) stays.
-  run collect
+  run --separate-stderr pass_run rows
   assert_success
   assert_equal "$(cut -f57 <<<"$output")" gate
   printf '#!/usr/bin/env bash\necho %q\n' "$(row 2 8 agent)" > "$SANDBOX/bin/agent-panel"
-  CLOSE_SELF=sid-2 run collect
+  CLOSE_SELF=sid-2 run --separate-stderr pass_run rows
   assert_success
   assert_equal "$(cut -f57 <<<"$output")" agent
-  rm -rf "$CACHE"
 }
 
 @test "close verdict: pct from the checklist, null without one, and no verdict on a repo row" {
   [ "$(closed '{bucket: "DONE", phases_done: 2, phases_total: 3}' | jq -c .pct)" = 66 ]
   [ "$(closed '{bucket: "DONE"}' | jq -c .pct)" = null ]
   [ "$(closed '{bucket: "NIGHTLY"}' | jq -c .close)" = null ]
-  run json_rows < <(age_row 45)
-  assert_success
-  [ "$(jq -r '.close.verdict' <<<"$output")" != null ]
 }
 
 @test "close: lists the state document by verdict, close-now first, oldest quiet first" {

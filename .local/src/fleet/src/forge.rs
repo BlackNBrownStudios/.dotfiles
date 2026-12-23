@@ -39,13 +39,12 @@ fn env(k: &str, default: &str) -> String {
 }
 
 /// forgejo-token in this binary's checkout: `<checkout>/.local/bin`, from
-/// `<checkout>/.local/src/fleet/target/release/fleet-forge`, resolved from the binary itself so a
+/// `<checkout>/.local/src/target/release/fleet-forge`, resolved from the binary itself so a
 /// CI artifact built in one checkout reads the token tool of the one it runs in.
 fn token_bin() -> PathBuf {
-    std::env::current_exe()
-        .and_then(|p| p.canonicalize())
+    crate::front::own_exe()
         .ok()
-        .and_then(|exe| exe.ancestors().nth(5).map(|d| d.join("bin/forgejo-token")))
+        .and_then(|exe| exe.ancestors().nth(4).map(|d| d.join("bin/forgejo-token")))
         .unwrap_or_else(|| PathBuf::from("forgejo-token"))
 }
 

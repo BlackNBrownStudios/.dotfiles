@@ -395,7 +395,7 @@ fn exit_of(s: std::process::ExitStatus) -> i32 {
 /// `body` written to a new temp file beside `dest` (`.<name>.<pid>.<ns>`) with `mode`, then renamed
 /// over it, so a reader never sees half. The file is made with `mode`, so it is never wider while
 /// it fills; the chmod after restores any bit the umask took.
-fn replace(dest: &Path, body: &[u8], mode: u32) -> std::io::Result<()> {
+pub(crate) fn replace(dest: &Path, body: &[u8], mode: u32) -> std::io::Result<()> {
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let dir = dest.parent().unwrap_or(Path::new("."));
     let name = dest.file_name().unwrap_or_default().to_string_lossy();
@@ -420,7 +420,7 @@ fn replace(dest: &Path, body: &[u8], mode: u32) -> std::io::Result<()> {
 /// The collector's directory as prom-textfile.sh's `prom_textfile_target` finds it with no dir
 /// given: PROM_TEXTFILE_DIR, else the first of PROM_TEXTFILE_DIRS (a PATH-style list) that exists,
 /// else the list's first; None when that is no directory, a machine with no collector.
-fn textfile_dir() -> Option<String> {
+pub(crate) fn textfile_dir() -> Option<String> {
     const DIRS: &str = "/var/lib/node_exporter/textfile:/var/lib/node-exporter-textfile";
     let dir = env_set("PROM_TEXTFILE_DIR").unwrap_or_else(|| {
         let list = env_set("PROM_TEXTFILE_DIRS").unwrap_or_else(|| DIRS.into());

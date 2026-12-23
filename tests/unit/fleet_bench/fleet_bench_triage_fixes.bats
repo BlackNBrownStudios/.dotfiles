@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench, fleet-triage fixes: a red's fix item, what stands for its cause, escalation and asks, failed board writes and the daily cap.
+# fleet-bench, fleet-triage fixes: a red's fix item, what stands for its cause, escalation and asks, failed board writes and the board's daily cap.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 # shard-seconds: 26 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
@@ -1356,15 +1356,13 @@ EOS
   [ ! -s "$PLOG" ]
 }
 
-@test "triage: the daily cap stops a route, and two rows of one cause are one item" {
+@test "triage: no count of a day's fixes stops a route, a ninth is queued; two rows of one cause are one item" {
   log_triage_setup
   lock_route
   today=$(date -u -d "@$T0" +%F)
-  jq -cn --arg d "${today}T01:00:00Z" '{tags: "red cause:other", state: "done", queued: $d}' > "$ITEMS"
-  TRIAGE_FIX_CAP=1 run "$SUBJECT_TRIAGE" triage
+  jq -cn --arg d "${today}T01:00:00Z" 'range(8) | {tags: "red cause:other\(.)", state: "done", queued: $d}' > "$ITEMS"
+  run "$SUBJECT_TRIAGE" triage
   assert_success
-  [ ! -s "$PLOG" ]
-  TRIAGE_FIX_CAP=2 run "$SUBJECT_TRIAGE" triage
   [ "$(grep -c . "$PLOG")" = 1 ]
   : > "$PLOG"; : > "$ITEMS"
   triage_setup_two() { watch one TRIP -25200 high; watch two TRIP -25200 high; }

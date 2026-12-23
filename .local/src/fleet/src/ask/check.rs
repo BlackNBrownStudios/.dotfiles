@@ -32,8 +32,7 @@ pub(super) fn passes(env: &Env, host: &str, cmd: &str) -> bool {
         return ok;
     }
     let secs = env.ctx.n("AGENT_ASK_CHECK_TIMEOUT", 10).to_string();
-    let ok = sys::bash(
-        &["fleet-hosts.sh"],
+    let ok = sys::fleet_hosts(
         "fleet_host_run \"$@\"",
         &[host, "timeout", &secs, "bash", "-c", cmd],
         &Opt::silent(),
