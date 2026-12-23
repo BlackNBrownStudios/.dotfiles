@@ -19,7 +19,7 @@ use super::hold;
 use super::owners::{self, Item};
 use super::phaseresolve;
 use super::plan;
-use super::planhold::{base, no_item_works};
+use super::planhold::{base, no_item_works, word_in};
 use super::planrun::{Run, R};
 use super::planscan::{self, PhaseRow};
 use super::setlink;
@@ -44,6 +44,12 @@ pub(super) struct Lost {
 }
 
 impl Run<'_> {
+    /// Whether the words of a lost row or item sit on phase `n` now.
+    pub(super) fn moved_onto(&self, n: &str) -> bool {
+        let now = |l: &Lost| l.now.as_deref().is_some_and(|ph| word_in(ph, n));
+        self.lost.iter().any(now)
+    }
+
     /// Whether this add drops the item `slug`.
     pub(super) fn drops_item(&self, slug: &str) -> bool {
         self.lost.iter().any(|l| l.item && l.key == slug)

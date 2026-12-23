@@ -2,6 +2,7 @@
 //! inherits from it, the why and hold of one phase, and what a phase waits on.
 
 use super::addops::die;
+use super::planrun::By;
 use super::story::{self, Notes};
 use super::waiting::waiting_gate;
 use crate::json::Value;
@@ -197,7 +198,7 @@ pub(super) struct Waits<'a> {
     pub key: &'a HashMap<String, String>,
     pub item_key: &'a HashSet<String>,
     pub holder: &'a HashMap<String, String>,
-    pub landed_as: &'a HashMap<String, String>,
+    pub landed_as: &'a HashMap<String, By>,
     pub filed: &'a [String],
 }
 
@@ -206,25 +207,34 @@ impl Waits<'_> {
         if dep == "base" {
             return (self.after.to_string(), Vec::new());
         }
-        let (mut wait, mut pend) = (Vec::new(), Vec::new());
+        let (mut wait, mut pend, mut met) = (Vec::new(), Vec::new(), false);
         for d in dep.split(',').filter(|d| !d.is_empty()) {
             let s = (self.chain)(d);
+            let landed = match self.landed_as.get(&s) {
+                // Its row is closed, so the wait is met; its item may read failed, which never releases one.
+                Some(By::Row(_)) => {
+                    met = true;
+                    continue;
+                }
+                Some(By::Item(slug)) => slug.clone(),
+                None => String::new(),
+            };
             let mut k = self.key.get(&s).cloned().unwrap_or_default();
             if !takes.is_empty() && self.item_key.contains(&s) {
                 k.clear();
             }
-            let by = [
-                k,
-                self.holder.get(&s).cloned().unwrap_or_default(),
-                self.landed_as.get(&s).cloned().unwrap_or_default(),
-            ]
-            .into_iter()
-            .find(|v| !v.is_empty())
-            .unwrap_or_else(|| s.clone());
+            let by = [k, self.holder.get(&s).cloned().unwrap_or_default(), landed]
+                .into_iter()
+                .find(|v| !v.is_empty())
+                .unwrap_or_else(|| s.clone());
             wait.push(by);
             if self.filed.contains(&s) {
                 pend.push(s);
             }
+        }
+        // With every phase before it met by a row, it is the first of the chain, so it takes --after.
+        if met && wait.is_empty() {
+            return (self.after.to_string(), pend);
         }
         (wait.join(","), pend)
     }
@@ -345,6 +355,10 @@ mod tests {
         let key = HashMap::from([("p-p1".to_string(), "ar-9".to_string())]);
         let item_key: HashSet<String> = HashSet::from(["p-p1".to_string()]);
         let none = HashMap::new();
+        let landed_as = HashMap::from([
+            ("p-p4".to_string(), By::Row("ar-4".to_string())),
+            ("p-p5".to_string(), By::Item("other".to_string())),
+        ]);
         let filed = vec!["p-p1".to_string()];
         let chain = |d: &str| {
             if d == "3" {
@@ -359,7 +373,7 @@ mod tests {
             key: &key,
             item_key: &item_key,
             holder: &none,
-            landed_as: &none,
+            landed_as: &landed_as,
             filed: &filed,
         };
         assert_eq!(w.of("base", ""), ("x".into(), vec![]));
@@ -370,5 +384,9 @@ mod tests {
         );
         // A row unclash renamed is waited on by its own slug, not the done item's `<prefix>-p<N>`.
         assert_eq!(w.of("3", ""), ("p-p3-2".into(), vec![]));
+        // A phase its done row landed is no wait, so the next one takes --after; one an item landed is
+        // waited on by that item.
+        assert_eq!(w.of("4", ""), ("x".into(), vec![]));
+        assert_eq!(w.of("4,5", ""), ("other".into(), vec![]));
     }
 }

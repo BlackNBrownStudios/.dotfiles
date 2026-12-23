@@ -413,7 +413,7 @@ DEPLOY_SSH_QUOTE="^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*ssh([[:spa
 # improvements.md and no step ran (ar-5865). High, since main's change is only half applied until it runs. Never fails the landing:
 # the merge stands, and a step not added is said with the add to run by hand.
 # A step that leads with an at: tag (`After deploy: at:2026-12-10T09:00 <step>`) is held until then: the
-# tag goes on the item, not in its step. Why: #4923's `agent-usage burn --since 2026-12-09` step was
+# tag goes on the item, not in its step; a date alone holds to its 00:00. Why: #4923's `agent-usage burn --since 2026-12-09` step was
 # added ungated on 12-07, so a session started at once and found no data to read (ar-8144).
 # A step that is a command (the store's step-is-cmd, src/land/body.rs is_cmd) goes in as a job item, `--run "deploy-step <slug>"`: the
 # deploy-step runner runs it on the tools host with no Claude session, and reap_jobs files one session with
@@ -424,18 +424,18 @@ DEPLOY_SSH_QUOTE="^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*ssh([[:spa
 # Why: each step was a full session, about half of them one command (ar-10195); home-config's and platform's
 # command steps stayed sessions after that, 4 of 11 cluster checks holding a slot at once (ar-10657).
 deploy_steps() {
-  local text line step slug project tags at run warn steps=() repo=${pr_ref%#*}
+  local text line step slug project tags at run warn key steps=() repo=${pr_ref%#*}
   text=$(pr_op pr-view body .body 2>&1) || { echo "deploy: no After deploy: step read ($api pr view: $(lastline "$text")); re-run agent-land $pr to add them" >&2; return 0; }
-  # each step as "<at: hold>\x1f<step>" (src/land/body.rs steps): a hold agent-queue's check_tags would refuse stays in the step, so the step is never lost
+  # each step as "<at: hold>\x1f<slug key>\x1f<step>" (src/land/body.rs steps): a hold agent-queue's check_tags would refuse stays in the step, so the step is never lost
   mapfile -t steps < <(land_store body-steps <<<"$text")
   project=$(jq -r '.project // empty' <<<"$it")
   for line in "${steps[@]}"; do
     # needs:cluster, as after_merge_add: a live step reaches this machine's services or applies with rbw, SOPS
     # and the fleet ssh, which no worker has; hc-1300 ran an ansible apply on razer-laptop and failed (ar-7354).
     tags=needs:cluster run='' warn=''
-    IFS=$'\x1f' read -r at step <<<"$line"
+    IFS=$'\x1f' read -r at key step <<<"$line"
     [ -z "$at" ] || tags+=" $at"
-    slug=$(deploy_item_slug "$pr" "$step" "$repo")
+    slug=$(deploy_item_slug "$pr" "$key" "$repo")
     ! land_store step-is-cmd <<<"$step" >/dev/null || run="deploy-step $slug"
     [[ ! "$step" =~ $DEPLOY_SSH_QUOTE ]] || { warn="It passes a quoted arg after ssh <host>: ssh joins its args into one string the remote shell parses again, so the quotes are lost and a ? * [ or {} in it globs (no matches found on a healthy host, home-config#2514). Safe form: the whole remote command as one quoted word, ssh <host> \"<cmd with inner 'quotes'>\"."; echo "deploy: warning: $step: $warn" >&2; }
     merge_step_add deploy "$slug" "$tags" "$step" '' \
@@ -754,50 +754,6 @@ landed_phases() {
       IFS=$'\t' read -r canon_p stub_n < <(plan_pointer "$p") && p=$canon_p ph=$stub_n
       for n in ${ph//,/ }; do printf '%s\t%s\n' "$p" "$n"; done
     done | awk '!seen[$0]++') || land_phases=''
-}
-
-# plan_tick <plan> <phase text>: "- [ ] <phase>..." becomes "- [x] <phase>... (#<pr>)", under a lock on the plan
-# file, the one plan_phase_append takes: a phase fleet-dispatch appends between the read and the write would be lost (ar-9122).
-# A phase that opens with a `P<N>` label matches the open line with that label, whatever its words now say; any other
-# matches by prefix. A line ticked already with this PR is a tick too: the item's close ticks the phases it names (fleet
-# plantick.rs). rc 2 when neither matches, nothing changed: a tick that matched nothing answered 0, so the
-# landing said "ticked" over an open box (plesa P99 #6269, ar-10608).
-plan_tick() {
-  local t rc
-  t=$(scratch_mktemp) || return 1
-  ( flock -w 10 9 || exit 1
-    P="- [ ] $2" PR="$pr" awk '
-      function lab(s) { if (s !~ /^- \[ \] [Pp][0-9]+([^0-9A-Za-z]|$)/) return ""; s = substr(s, 7); sub(/[^0-9A-Za-z].*$/, "", s); return tolower(s) }
-      (lab(ENVIRON["P"]) == "" ? index($0, ENVIRON["P"]) == 1 : lab($0) == lab(ENVIRON["P"])) { sub(/^- \[ \]/, "- [x]"); $0 = $0 " (#" ENVIRON["PR"] ")"; n++ }
-      { print }
-      END { exit n ? 0 : 2 }' "$1" >"$t" && cat "$t" >"$1" ) 9<"$1"
-  rc=$?; rm -f "$t"; [ "$rc" -ne 2 ] || ! plan_ticked "$1" "$2" || rc=0; return "$rc"
-}
-
-# plan_ticked <plan> <phase text>: a line of it is ticked with this PR already, by prefix or `P<N>` label as in plan_tick.
-plan_ticked() {
-  P="- [x] $2" PR="${pr##*[!0-9]}" awk 'function lab(s) { s = tolower(substr(s, 7)); sub(/[^0-9a-z].*$/, "", s); return s ~ /^p[0-9]+$/ ? s : "" }
-    /^- \[x\]/ && $0 ~ ("#" ENVIRON["PR"] "([^0-9]|$)") && (index($0, ENVIRON["P"]) == 1 || (lab($0) != "" && lab($0) == lab(ENVIRON["P"]))) { f = 1 } END { exit !f }' "$1"
-}
-
-# tick_landed_phases: each phase landed_phases found still open is ticked with this PR, and its plan's rows close when
-# that was its last phase (close_plan_rows). One the item's close ticked with this PR closes them too: a row the close
-# could not close is said there, not in the close's output. The PR is merged by now, so a phase it cannot find or tick
-# is a line, never a failed landing; one ticked with another PR, or by hand, is left.
-tick_landed_phases() {
-  local plan f n hit st name
-  [ -n "$land_phases" ] || return 0
-  while IFS=$'\t' read -r f n; do
-    hit=$(plan_phase_list "$f" | jq -r --arg n "$n" '[.[] | select((.n | tostring) == $n)] | if length == 1 then .[0] | .state + "\t" + .name else "?" end' 2>/dev/null) || hit='?'
-    if [ "$hit" = '?' ]; then echo "plan: phase $n of $f is not one line there, or the plan is gone; left as is"; continue; fi
-    IFS=$'\t' read -r st name <<<"$hit"
-    if plan_tick "$f" "$name"; then
-      echo "plan: ticked phase $n of $f"
-      plan=$f close_plan_rows
-    elif [ "$st" = open ]; then
-      echo "plan: could not tick phase $n of $f: agent-land $pr --plan $f --phase \"${name%% *}\""
-    fi
-  done <<<"$land_phases"
 }
 
 # canon_item_refs: the item's pr:, open_pr: and closing_pr: name a repo by the name it had when they were recorded, and a
