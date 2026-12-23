@@ -227,6 +227,22 @@ mod tests {
         f.set_modified(UNIX_EPOCH + Duration::from_secs(at))
             .unwrap();
     }
+    /// Wait for the write's event: a child another test forks holds the file open until its exec, and the
+    /// kernel says a file was closed only once the last holder has closed it.
+    fn until_written(watching: &mut File, wake: &Path) {
+        while !written(watching, wake).unwrap() {
+            let fd = watching.as_raw_fd();
+            wait(
+                &mut [PollFd {
+                    fd,
+                    events: POLLIN,
+                    revents: 0,
+                }],
+                -1,
+            )
+            .unwrap();
+        }
+    }
     fn done(wake: &Path) {
         std::fs::remove_dir_all(wake.parent().unwrap()).unwrap();
     }
@@ -262,22 +278,21 @@ mod tests {
         let w = wake("moved");
         let mut live = child();
         let pids = [id(&live)];
-        write(&w, 1);
+        let mut watching = watch(&w).unwrap();
+        write(&w.with_file_name("other"), 1);
+        assert!(!written(&mut watching, &w).unwrap());
+        write(&w, 2);
+        until_written(&mut watching, &w);
         assert_eq!(next(me(), &pids, &w, "").unwrap(), ["wake"]);
         let served = mtime(&w);
-        let mut watching = watch(&w).unwrap();
-        write(&w.with_file_name("other"), 2);
-        assert!(!written(&mut watching, &w).unwrap());
-        write(&w, 3);
-        assert!(written(&mut watching, &w).unwrap());
         std::fs::rename(w.with_file_name("other"), &w).unwrap();
-        assert!(written(&mut watching, &w).unwrap());
+        until_written(&mut watching, &w);
+        assert_eq!(next(me(), &pids, &w, &served).unwrap(), ["wake"]);
         let served_now = mtime(&w);
-        assert_ne!(served_now, served);
         std::thread::scope(|s| {
             let call = s.spawn(|| next(me(), &pids, &w, &served_now).unwrap());
             // Before the call's watch or after it, the write is seen: the mtime is read with the watch armed.
-            write(&w, 4);
+            write(&w, 3);
             assert_eq!(call.join().unwrap(), ["wake"]);
         });
         live.wait().unwrap();
