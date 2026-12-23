@@ -68,8 +68,8 @@ cmd_starved() {
     ! jq -e --argjson cut "$cut" --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'select(runs_now($now; $h) and .t != null and .t < $cut)' <<<"$queue" >/dev/null 2>&1; then
     starved_side "$dead" "$kpi" "$fill" "$failing"; return
   fi
-  [ "$qrc" = 0 ] || { starved_side "$dead" "$kpi" "$fill" "$failing" || :; echo "agent-queue unreadable"; return 1; }
-  starved_items "$cut" "$queue" || { starved_side "$dead" "$kpi" "$fill" "$failing" || :; echo "agent-queue unreadable"; return 1; }
+  [ "$qrc" = 0 ] || { unread=0 starved_side "$dead" "$kpi" "$fill" "$failing" || :; echo "agent-queue unreadable"; return 1; }
+  starved_items "$cut" "$queue" || { unread=0 starved_side "$dead" "$kpi" "$fill" "$failing" || :; echo "agent-queue unreadable"; return 1; }
   # A fleet at its pace target never reaches the fill, so its unjudged rows wait (below): no scan.
   board=''; [ -n "$TOTAL_LIVE" ] && [ "$TOTAL_LIVE" -ge "$TARGET" ] || board=$(board_starved "$cut") || unread=2
   [ -n "$stopped$items$board" ] || { starved_side "$dead" "$kpi" "$fill" "$failing"; return; }
@@ -99,7 +99,7 @@ cmd_starved() {
   # shellcheck source=/dev/null
   . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null &&
     last=$(tail -n 1 "$(proof_state_dir)/fleet-dispatch/activity.log" 2>/dev/null)
-  starved_side "$dead" "$kpi" "$fill" "$failing" || :
+  unread=0 starved_side "$dead" "$kpi" "$fill" "$failing" || :
   [ -z "$stopped" ] || { starve_mark hold; echo "$stopped"; }
   if [ -n "$items" ]; then
     starve_mark item; echo "runnable over ${DISPATCH_STARVED_MIN} min and not started:"
@@ -178,7 +178,7 @@ held_queued() { dispatch_store held-queued --cut "$1"; }
 # starved_side <stuck_rows lines> [<unowned_streak lines>] [<fill_held_streak line>] [<starts_failing line>] -> the
 # stalled_full and failing lines, the held fill's line, the held queue items (held_queued over DISPATCH_STARVED_MIN),
 # those rows under their header, then the KPI lines, and rc 1 when there is any: what trips cmd_starved on a return
-# nothing else trips. With none and a failed walk (cmd_starved's `unread`), rc 2 `unreadable:`, never healthy. Marks each of those branches (stalled, failing, fill, held) and each of those rows `row:<key>`
+# nothing else trips. With none and a failed walk (cmd_starved's `unread`), rc 2 `unreadable:`, never healthy. A return that trips anyway passes unread=0: Sentinel reads an `unreadable:` line before the trip, and would page nobody. Marks each of those branches (stalled, failing, fill, held) and each of those rows `row:<key>`
 # in the starved_run's marks file (starve_mark). A held item trips on any return: the queue holds only work that can
 # start now, so one a row could carry that a pass left queued is a fault whatever else moves (plan
 # pasted-content-id-65a2-ng-the-misty-pancake P4, ar-10197).
