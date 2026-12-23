@@ -589,28 +589,28 @@ cmd_start() {
 }
 
 # human_decision <ask id> -> "<question> Answer: <answer>" for an ask the human answered, else nothing (agent-ask
-# decision). The one read of a human's answer: the brief (ask_decisions) and row_state's decision sheets.
+# decision). The one read of a human's answer: a plan's approval (plan_stage) and row_state's decision sheets.
 human_decision() { ask_read decision "$1"; }
 
-# ask_decisions <tags> -> one line per ask: tag naming what the human decided. The ask that released
-# an item has no session left to hear its answer, so the brief is where the answer reaches the work.
-ask_decisions() {
-  local tag id line
+# tag_asks <tags> -> the id of each ask: tag, one a line.
+tag_asks() {
+  local tag
   for tag in $1; do
-    case "$tag" in
-      ask:?*)
-        id="${tag#ask:}"; id="${id%%=*}"
-        line="$(human_decision "$id")" || continue
-        [ -z "$line" ] || echo "The human already decided this in ask $id, so follow it: $line"
-        ;;
-    esac
+    [[ "$tag" != ask:?* ]] || { tag=${tag#ask:}; echo "${tag%%=*}"; }
   done
+}
+
+# ask_decisions <tags> -> one line per ask: tag naming what was decided and by whom (agent-ask decision --brief). The
+# ask that released an item has no session left to hear its answer, so the brief is where the answer reaches the work.
+ask_decisions() {
+  local id
+  for id in $(tag_asks "$1"); do ask_read decision "$id" --brief; done
   return 0
 }
 
-# human_words <item json> <tags> -> what the human told this item since it last ran: the answers of the asks
+# brief_words <item json> <tags> -> what this item was told since it last ran: the answers of the asks
 # that released it (ask_decisions), then its comments (store item-comments).
-human_words() { ask_decisions "$2"; dispatch_store item-comments <<<"$1"; }
+brief_words() { ask_decisions "$2"; dispatch_store item-comments <<<"$1"; }
 
 # cause_line <item> <tags>: a `cause` item's brief (fleet-triage triage queues one, the owner, for a red that came
 # back after TRIAGE_CAUSE_BACKS closes of its family): every close of its cause, or of its alert on any label, before
@@ -683,7 +683,7 @@ item_brief() {
     key=$(cut -d$'\x1f' -f4 <<<"$(item_board_row "$it")")
     jq -r .task <<<"$it"
     echo
-    human_words "$it" "$tags"
+    brief_words "$it" "$tags"
     echo "This runs in a Claude Code cloud session on a fresh clone of the repo: no local skills, hooks, agent-queue or agent-land. Follow the repo's own CLAUDE.md and tooling."
     echo "Work on a new branch, run the repo's own tests for what you changed, push, and open a pull request. Never merge it."
     echo "The PR body carries the line \"Item: $slug\"${key:+ and the line \"Task: $key\"}: fleet-dispatch finds the PR by that line, and the human's merge closes the item."
@@ -717,7 +717,7 @@ item_brief() {
   fi
   jq -r .task <<<"$it"
   echo
-  human_words "$it" "$tags"
+  brief_words "$it" "$tags"
   dispatch_store handoff-line <<<"$it"
   dispatch_store salvage-line <<<"$it"
   dispatch_store lost-line <<<"$it"
@@ -778,7 +778,9 @@ auth_pr_brief() {
 # in its brief, where a Claude plan item waits in its pane at the plan. A start that cannot resume, after
 # the human decided, builds on that decision instead of planning again.
 plan_stage() {
-  if [ -n "$(ask_decisions "$2")" ]; then
+  local id decided=''
+  for id in $(tag_asks "$2"); do decided+=$(human_decision "$id"); done
+  if [ -n "$decided" ]; then
     echo "This is a plan item whose plan, ~/.claude/plans/$1.md, the human has decided on below: build it if they approved it, or revise it and post it for approval again if they asked for changes."
     echo
     return 0

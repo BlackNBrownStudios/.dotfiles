@@ -294,6 +294,47 @@ audit_of() {
   run "$AGENT_ASK" show N1; refute_line --partial 'judge_override'
 }
 
+@test "decision --brief: the human's latest answer beside the judge's or a hold's stands, after its delivery too (ar-10766)" {
+  export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0
+  judged_ask B1 repo; "$AGENT_ASK" answer --by judge B1 fix 2>/dev/null
+  "$AGENT_ASK" deliver --all 2>/dev/null
+  run "$AGENT_ASK" decision B1 --brief
+  assert_output --partial 'The judge, not the human, answered this in ask B1, so follow it:'
+  assert_output --partial 'Answer: fix'
+  # Free text names no option, so no override is recorded; a second answer comes after a recorded one.
+  local said
+  for said in 'use the staging room' wait 'neither, drop it'; do
+    "$AGENT_ASK" answer B1 "$said" 2>/dev/null
+    "$AGENT_ASK" deliver --all 2>/dev/null
+    ! grep -q '^delivery_answer: .' "$(ask_file B1)" || fail "the delivery of '$said' did not run"
+    run "$AGENT_ASK" decision B1 --brief
+    assert_output --partial 'The human already decided this in ask B1, so follow it:'
+    assert_output --partial "Answer: $said"
+  done
+  # A pick in the asker's session is newer than the free text a board sent before it.
+  judged_ask B2 repo; echo 'claude_session: sid-b2' >> "$(ask_file B2)"
+  "$AGENT_ASK" answer --by judge B2 fix 2>/dev/null
+  "$AGENT_ASK" deliver --all 2>/dev/null
+  "$AGENT_ASK" answer B2 'use the staging room' 2>/dev/null
+  "$AGENT_ASK" deliver --all 2>/dev/null
+  "$AGENT_ASK" settle-session sid-b2 answered 'wait'
+  run "$AGENT_ASK" decision B2 --brief
+  assert_output --partial 'The human already decided this in ask B2, so follow it:'
+  assert_output --partial 'Answer: wait'
+  # An option named none is a pick, not the silence judge_override writes as none.
+  judged_ask B3 repo; echo 'claude_session: sid-b3' >> "$(ask_file B3)"
+  sed -i 's/^options: .*/options: fix|none/' "$(ask_file B3)"
+  "$AGENT_ASK" answer --by judge B3 fix 2>/dev/null
+  "$AGENT_ASK" settle-session sid-b3 answered 'none'
+  run "$AGENT_ASK" decision B3 --brief
+  assert_output --partial 'The human already decided this in ask B3, so follow it:'
+  assert_output --partial 'Answer: none'
+  # The judge's answer stays the ask's own, so plain decision, which a merge approval rests on, prints nothing.
+  run "$AGENT_ASK" show B1; assert_line 'answer: fix'
+  run "$AGENT_ASK" decision B1
+  assert_output ''
+}
+
 @test "live answers: malformed output is an error verdict, and a stuck call times out to one; both stay pending" {
   sandbox_runner_on ask-judge
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0

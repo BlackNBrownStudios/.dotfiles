@@ -838,6 +838,36 @@ not json'
   refute_output --partial 'already decided'
 }
 
+@test "item_brief: an item the judge's answer released is told that answer as the judge's, or the human's override (ar-10766)" {
+  export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/game"
+  local f="$AGENT_ASK_ROOT/game/j1.md"
+  printf 'id: j1\nquestion: which room?\nstatus: answered\nanswer: a\nanswered_by: judge\noptions: a|b|c\noption_notes: two hosts|one host|none\n' > "$f"
+  agent-ask() { "$REPO_ROOT/.local/bin/agent-ask" "$@"; }
+  it() { jq -cn --arg m "$1" '{slug: "s", mode: $m, title: "plain task", task: "plain task", tags: "ask:j1=a+b+c"}'; }
+  local line='The judge, not the human, answered this in ask j1, so follow it: which room? Answer: a (two hosts)'
+  # The gate: held while the ask is pending, clear on the judge's answer, so the item starts and its brief must name it.
+  held() { agent-queue list --json --state queued | jq -r 'select(.slug == "held") | .hold // ""'; }
+  agent-queue add --project game --slug held --tags 'ask:j1=a+b+c' "plain task" >/dev/null
+  assert_equal "$(held)" ''
+  sed -i 's/^status: answered/status: pending/' "$f"
+  [ -n "$(held)" ] || fail "a pending ask did not hold the item"
+  sed -i 's/^status: pending/status: answered/' "$f"
+  run item_brief "$(it oneshot)"
+  assert_line "$line"
+  run item_brief "$(it oneshot)" claude-cloud
+  assert_line "$line"
+  run resume_brief "$(it oneshot)"
+  assert_line "$line"
+  # A judge's answer approves no plan: a headless plan item still plans first.
+  run plan_stage s ' ask:j1=a+b+c '
+  assert_output --partial 'plan first'
+  # The human overrode the judge: the brief says theirs, never the answer they replaced.
+  echo 'judge_override: b' >> "$f"
+  run item_brief "$(it oneshot)"
+  assert_line 'The human already decided this in ask j1, so follow it: which room? Answer: b (one host)'
+  refute_output --partial 'The judge'
+}
+
 @test "item_brief and resume_brief: the item's comments since its last run start reach turn 1, five at most" {
   agent-ask() { :; }
   local c='[{"at":"2026-12-10T01:00:00Z","by":"human","text":"old"},{"at":"2026-12-10T03:00:00Z","by":"human","text":"keep the old flag"}]'
