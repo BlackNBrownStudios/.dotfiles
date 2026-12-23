@@ -329,6 +329,16 @@ on_main() {
   [ "$DRY" = 1 ] || rm -f -- "$mark"
 }
 
+# cut_at NAME VER REPO CFG WHY TESTS: CUT_SHA is the commit to cut VER at. Not 0 when there is none this pass:
+# main does not hold VER yet (on_main), or no green TESTS run to cut at, which fails and pages.
+cut_at() {
+  on_main "${@:1:5}" || return
+  CUT_SHA="$(green_sha "$1" "$3" "$4" "$UNPROMOTED")" && [ -n "$CUT_SHA" ] && return 0
+  fail_rc "$?" "$1 $2: no green $6 run on $BRANCH to cut at ($5)" &&
+    notify "nogreen-$1@$2" "release cut blocked: $1 $2" "$1 $2 is due to cut ($5), but $BRANCH has no green $6 run."
+  return 1
+}
+
 # tag_found NAME VER WHY: VER's tag is on origin. The owner's tag for a ship row this lane filed is
 # reported once as tagged (its marker goes), else the tag is a plain no-op.
 tag_found() {
@@ -388,12 +398,8 @@ cut_release() {
     2 | 75) fail_rc "$rc" "$name $ver: cannot ask $(fj "$repo" && echo Forgejo || echo GitHub) whether tag $PREFIX$ver exists$(forge_said)"; return 1 ;;
   esac
   ! owner_waits "$name" "$ver" "$why" || return 0
-  on_main "$name" "$ver" "$repo" "$cfg" "$why" || return
-  sha="$(green_sha "$name" "$repo" "$cfg" "$UNPROMOTED")" && [ -n "$sha" ] || {
-    fail_rc "$?" "$name $ver: no green $tt run on $BRANCH to cut at ($why)" &&
-    notify "nogreen-$name@$ver" "release cut blocked: $name $ver" "$name $ver is due to cut ($why), but $BRANCH has no green $tt run."
-    return 1
-  }
+  cut_at "$name" "$ver" "$repo" "$cfg" "$why" "$tt" || return
+  sha="$CUT_SHA"
   runs="$(cut_runs "$repo" "$wf")"; rc=$?
   if [ "$rc" = 0 ]; then
     read -r inflight live lasthead lastid last <<<"$runs"
