@@ -557,7 +557,7 @@ pub fn chain_line(ej: &Value) -> String {
 }
 
 /// `RED epic <project>/<id>: head <row>, blocked by <steps>` for each counted epic idle past
-/// `bound` hours. The line keys a red (chain_check), so it holds no hours, queue position or park
+/// `bound` hours. The line keys a red (chain_verbs.rs check), so it holds no hours, queue position or park
 /// date.
 pub fn reds(ej: &Value, bound: f64) -> String {
     let past = counted(ej).filter(|(_, e)| e.at("idle_h").as_f64().unwrap_or(0.0) > bound);

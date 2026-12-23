@@ -1,4 +1,4 @@
-//! The chain ops read what chain.sh gathered:
+//! The chain ops read the sources the chain verbs gather:
 //!
 //! - `chain-links --now EPOCH --days N --fix EPOCH [--items FILE] [--done FILE]
 //!   [--feed FILE] [--ci FILE] [--reopens FILE] [--orphans FILE] [--epics FILE]`: chain_links'
@@ -18,12 +18,11 @@
 //!   else the probe's first red line (orphans.rs `stores_behind`; CMD is BENCH_SYNC_CMD, DIR the
 //!   pass's read cache).
 //! - `chain-notes --days N --lead-days N [--orphans FILE] [--behind TEXT] [--oldest FILE]
-//!   [--links FILE] [--prio FILE] [--lead FILE] [--read-cache DIR] [--share DAY]`:
+//!   [--links FILE] [--prio FILE] [--lead FILE] [--read-cache DIR]`:
 //!   the lines under the chain table; a source with no flag is one that could not be read. The plan
 //!   lines and the release link's projects it reads itself (native/plan_links.rs, native/release.rs).
 //! - `pipeline --check ask-hold`'s check over the queue items on stdin (pipeline/holds.rs): `ask-hold
-//!   --asks FILE` (FILE: `agent-ask list --all`), the check's line, or nothing; `held` is the same
-//!   for `--check held`, on fleet-bench's clock.
+//!   --asks FILE` (FILE: `agent-ask list --all`), the check's line, or nothing.
 //! - `ready-unstarted --dir DIR --now EPOCH --gap SECS [--state FILE] [--room FILE] [--candidates
 //!   FILE] (--wait SECS --count | --reds BOUND)`: with `--count` the ready_unstarted_h line, keeping
 //!   the sightings in `DIR/chain.ready.tsv` under their lock; with `--reds` the RED lines of the ready
@@ -32,7 +31,6 @@
 //!   flag or no readable file is one that could not be read.
 
 use super::{flags_only, need, print, stdin_values, text_of, whole, Fail};
-use crate::bench::native::now;
 use crate::bench::pipeline::holds;
 use crate::bench::{board, chain, notes, orphans, ready};
 use crate::call::Call;
@@ -60,10 +58,6 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
             let asks = crate::outcomes::read(Path::new(need(c, "--asks")?)).map_err(Fail::Read)?;
             let l = holds::ask_unheld(&stdin_values()?, &asks).map_err(Fail::Read)?;
             print_strs(&Vec::from_iter(l))?;
-        }
-        "held" => {
-            flags_only(c, &[])?;
-            print_strs(&Vec::from_iter(holds::held(&stdin_values()?, now())))?;
         }
         _ => return Ok(false),
     }
@@ -268,9 +262,9 @@ fn ready_cmd(c: &Call) -> Result<(), Fail> {
     print(&out.map_err(Fail::Read)?)
 }
 
-/// chain-notes: the lines under the chain table, over the sources chain.sh gathered.
+/// chain-notes: the lines under the chain table, over the sources its caller gathered.
 fn notes_cmd(c: &Call) -> Result<(), Fail> {
-    const KNOWN: [&str; 10] = [
+    const KNOWN: [&str; 9] = [
         "--days",
         "--lead-days",
         "--orphans",
@@ -278,7 +272,6 @@ fn notes_cmd(c: &Call) -> Result<(), Fail> {
         "--oldest",
         "--links",
         "--read-cache",
-        "--share",
         "--prio",
         "--lead",
     ];

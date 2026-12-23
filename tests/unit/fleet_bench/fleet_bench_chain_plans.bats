@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench, the chain's intake and plan links (lib/chain.sh, src/bench/native/plan_links.rs): requested_unstarted_h, plans_unqueued, plan_rows_loose.
+# fleet-bench, the chain's intake and plan links (src/bench/native/chain_run.rs, plan_links.rs): requested_unstarted_h, plans_unqueued, plan_rows_loose.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 # shard-seconds: 14 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 

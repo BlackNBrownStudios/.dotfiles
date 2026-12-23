@@ -107,7 +107,7 @@ The caps and switches dispatch and intake read are rows too, so the Settings tab
 
 | Group | Default from | Reader |
 | --- | --- | --- |
-| `dispatch.<NAME>` | the `DISPATCH_<NAME>=` line of `~/.config/agentctl/agents/fleet-dispatch.conf` | `dispatch_conf_pairs` (`.local/lib/dispatch-conf.sh`) puts each live override ahead of the conf lines, for fleet-dispatch's `dispatch_conf_load`; a `DISPATCH_*` variable beats both |
+| `dispatch.<NAME>` | the `DISPATCH_<NAME>=` line of `~/.config/agentctl/agents/fleet-dispatch.conf` | `dispatch_conf_pairs` (`.local/lib/dispatch-conf.sh`) puts each live override ahead of the conf lines, for fleet-dispatch's `dispatch_conf_load` (the native verbs read the same through fleet's `dispatch_conf.rs`); a `DISPATCH_*` variable beats both |
 | `classes.on`, `classes.window_days`, `classes.<class>.share`, `classes.<class>.min_live` | `.config/fleet-dispatch/classes.json` | agent-queue's `class_cfg` (pick, mix) reads the file through `agent-core settings json-overlay classes`; a class row's `path` names the class by its `name` (`classes.bug.share`), a class that sets no `min_live` has no row for it |
 | `land.REVIEW_SHARE` | its row | `agent-land` reads it once at start; `AGENT_LAND_REVIEW_SHARE` wins |
 | `session.AGY_TMP_KEEP_H` | its row | the agy harness's `agy_tmp_prune` (`.local/src/agent-run/harnesses/agy.sh`), at each agy run: a jail TMPDIR entry with nothing modified this long is removed; `AGY_TMP_KEEP_H` wins; an unreadable value prunes nothing and says so on stderr |

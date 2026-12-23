@@ -205,7 +205,7 @@ pub fn holder() -> Option<String> {
     Some(h.trim().to_string()).filter(|h| !h.is_empty())
 }
 
-/// chain.sh `holder_remote`: the lease holder's name when another machine holds it.
+/// The lease holder's name when another machine holds it.
 pub fn holder_remote() -> Option<String> {
     holder().filter(|h| *h != crate::hosts::this_host())
 }
@@ -214,7 +214,7 @@ pub fn holder_remote() -> Option<String> {
 /// lines matching an egrep; grep's 1 is no match, not a failed read.
 const HOLDER_SH: &str = r#"case $1 in /*) f=$1 ;; *) f=$HOME/$1 ;; esac; [ -r "$f" ] || exit 2; if [ -n "$2" ]; then grep -hE "$2" "$f"; [ $? -le 1 ]; else cat "$f"; fi"#;
 
-/// chain.sh `holder_ingest`: the chain record as the lease holder holds it, read over the one ssh path
+/// The chain record as the lease holder holds it, read over the one ssh path
 /// (`fleet-host-run`). A record under this machine's home goes as a path under the holder's.
 fn holder_ingest(holder: &str, record: &str) -> Option<Vec<u8>> {
     let home = format!("{}/", agent_core::session::home().display());
@@ -229,7 +229,7 @@ fn holder_ingest(holder: &str, record: &str) -> Option<Vec<u8>> {
     out.status.success().then_some(out.stdout)
 }
 
-/// chain.sh `ingest_path`: a file holding the chain record as the lease holder holds it. BENCH_INGEST
+/// A file holding the chain record as the lease holder holds it. BENCH_INGEST
 /// itself on the holder or with none known; off it, the holder's copy fetched once into the run's read
 /// cache, so one dead holder costs one ssh, not one per reader. A holder that does not answer leaves a
 /// path that names no file: every reader sees an unreadable record, never this machine's partial one.

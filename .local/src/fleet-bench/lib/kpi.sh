@@ -20,7 +20,7 @@ kpi_live() {
   churn_go
   par_wait
   mapfile -t no < <(par_failed asks merges)
-  bench_store kpi-live --at "$1" "${no[@]}" --ingest "$(ingest_path)" --merges "$PAR/merges" \
+  bench_store kpi-live --at "$1" "${no[@]}" --ingest "$(bench_store ingest-path --read-cache "${BENCH_READ_CACHE:?}")" --merges "$PAR/merges" \
     --asks "$PAR/asks" --comms "$PAR/comms" --judge "$PAR/judge" --owners "$PAR/owners" --unrecorded "$PAR/unrecorded" \
     --calls "$BENCH_CALLS" --pool "$PAR/pool" --room "$BENCH_ROOM_LOG" --read-cache "$BENCH_READ_CACHE"
 }
@@ -59,7 +59,7 @@ churn_reads() {
   churn_go
   par_wait
   mapfile -t no < <(par_failed merges)
-  "$@" "${no[@]}" --ingest "$(ingest_path)" --merges "$PAR/merges"
+  "$@" "${no[@]}" --ingest "$(bench_store ingest-path --read-cache "${BENCH_READ_CACHE:?}")" --merges "$PAR/merges"
 }
 
 # kpi_unreadable <kpi json> -- rc 2 and an unreadable: line for each KPI in it this machine cannot count now (native/ledger_run.rs)
@@ -389,13 +389,13 @@ cmd_kpi() {
       (.[] | [.[$k[]] | if . == null then "-" else tostring end] | join(" | ") | "| \(.) |")' <<<"$rows"
     return 0
   fi
-  # a --check is a Sentinel probe: the chain KPIs its ERE names read the pass's chain count (chain_snapshot), which
+  # a --check is a Sentinel probe: the chain KPIs its ERE names read the pass's chain count (store chain-snapshot), which
   # ledger_now prints under kpi_now; one that failed (a lock wait past CHAIN_LOCK_WAIT_S) is no reading, so the
   # check below says unreadable. An ERE jq cannot read counts now and fails at the filter below.
   if [ -n "$check" ]; then
     KPI_CHECK_CHAIN=$(jq -rn --arg re "$re" --arg k "$KPI_CHAIN" '[$k | splits(" ") | select(test($re))] | join(" ")' 2>/dev/null) || unset KPI_CHECK_CHAIN
     # shellcheck disable=SC2086  # KPI_CHECK_CHAIN is a space-separated key list
-    [ -z "${KPI_CHECK_CHAIN:-}" ] || KPI_CHECK_COUNTS=$(with_reads chain_snapshot "$t" $KPI_CHECK_CHAIN) || KPI_CHECK_COUNTS=''
+    [ -z "${KPI_CHECK_CHAIN:-}" ] || KPI_CHECK_COUNTS=$(bench_store chain-snapshot --now "$t" -- $KPI_CHECK_CHAIN) || KPI_CHECK_COUNTS=''
   fi
   if [ -n "$at" ]; then t=$(kpi_json "$t" "" '{}'); else t=$(kpi_now "$t"); fi || return 1
   if [ -n "$check" ]; then
@@ -405,8 +405,8 @@ cmd_kpi() {
     # a KPI this machine cannot count is UNKNOWN too; a breach of another it matched still reads 1, and names it as well
     bench_store kpi-past <<<"$t" || { kpi_unreadable "$t"; return 1; }
     kpi_unreadable "$t" || return 2
-    # a chain KPI it could not count is UNKNOWN to Sentinel, never clear (chain_check)
-    [ -z "${KPI_CHECK_CHAIN:-}" ] || chain_check "$(jq -c --arg k "$KPI_CHECK_CHAIN" 'with_entries(select(.key | IN($k | splits(" "))))' <<<"$t")" "$KPI_CHECK_COUNTS"
+    # a chain KPI it could not count is UNKNOWN to Sentinel, never clear (store chain-unread)
+    [ -z "${KPI_CHECK_CHAIN:-}" ] || bench_store chain-unread --counts <(printf '%s\n' "$KPI_CHECK_COUNTS") <<<"$(jq -c --arg k "$KPI_CHECK_CHAIN" 'with_entries(select(.key | IN($k | splits(" "))))' <<<"$t")"
     return
   fi
   if [ "$vitals" = 1 ]; then
