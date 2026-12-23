@@ -1,6 +1,6 @@
 //! What a store op takes from the pass (the entry's `pass_store` passes it all, whichever the op
 //! reads): its caches, the row shard's mark, the PR store's and run ledger's reader, the landing
-//! and gate settings, and the shared bash libs a rule still lives in. `unreadable` and
+//! and gate settings, and the shared bash lib a rule still lives in. `unreadable` and
 //! `blind_row<shard>` are the pass's marks (collect/), which core.sh's unreadable and tick read.
 
 use super::git::Base;
@@ -30,8 +30,6 @@ pub struct Pass<'a> {
     pub train_branch: &'a str,
     pub slot_label: &'a str,
     pub queue_label: &'a str,
-    /// pr-ci.sh, the one home of the CI verdict (CI_JQ) and the unstarted-job rule.
-    pub ci_lib: &'a str,
     /// The project map remote::checkout_store_key reads for the store's Forgejo host (SO_PROJECT_MAP).
     pub map: &'a str,
     /// fleet-worker-panel.sh, the one home of a branch's ahead paths (ahead_paths).

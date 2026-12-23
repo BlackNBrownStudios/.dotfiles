@@ -211,7 +211,6 @@ pass_store() {
   sess_store "$op" "${own[@]}" --cache "${CACHE:-}" --main-cache "${MAIN_CACHE:-}" --shard "${ROW_SHARD:-}" --sync "$SCHEDULES_SYNC" \
     --close-self "${CLOSE_SELF:-}" --gate-workflows "$FLEET_GATE_WORKFLOWS" --gate-steps "$FLEET_GATE_LINE_STEPS" \
     --train-branch "$FLEET_TRAIN_BRANCH" --slot-label "$FLEET_SLOT_LABEL" --queue-label "$FLEET_QUEUE_LABEL" \
-    --ci-lib "$SESSIONS_BIN/../lib/pr-ci.sh" \
     --map "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" --panel-lib "$SESSIONS_BIN/../lib/fleet-worker-panel.sh" \
     --ttl "$FLEET_MAIN_TTL" --gated-re "${BOARD_GATED_RE:?plan-phases.sh is not sourced}" -- "$@"
 }

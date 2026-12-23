@@ -15,15 +15,49 @@ const HOST_CHARS: usize = 120; // mechanism: as ROSTER_CHARS
 /// The harnesses whose registry row carries its own metrics.
 const CARRIED: [&str; 2] = ["codex", "agy"];
 
-/// The lesson sigs as a transcript read takes them, so every host counts the same hits.
-pub fn sigs(lessons: &Value) -> Vec<Value> {
-    let kept = |l: &Value| {
-        Value::obj(vec![
-            ("sig", l.at("sig").clone()),
-            ("since", l.at("since").clone()),
-        ])
-    };
-    lessons.items().iter().map(kept).collect()
+/// The lessons that carry a sig, `{sig, since}` each, as a transcript read takes them. A lesson opts in
+/// by ending with `<!-- sig:YYYY-MM-DD <regex> -->`: the regex matches the mistake as a Bash command, and
+/// a read counts a hit only on a later day than the date. The same sig in several files is one lesson,
+/// dated by its first writing. Bash's so_lesson_sigs reads the same line, with its claim and file, for
+/// `lessons` and fleet-triage. The note says a lesson file, or the folder, did not read: one costs its
+/// own hits, never the other lessons'. No folder is no lesson.
+pub fn lesson_sigs(dir: &Path) -> (Vec<Value>, Option<String>) {
+    let mut first = BTreeMap::<String, String>::new();
+    let listed = std::fs::read_dir(dir);
+    let mut part = listed.is_err() && dir.is_dir();
+    for file in listed.into_iter().flatten().flatten() {
+        let name = file.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with('.') || !name.ends_with(".md") {
+            continue;
+        }
+        let Ok(text) = std::fs::read(file.path()) else {
+            part = true;
+            continue;
+        };
+        let text = String::from_utf8_lossy(&text);
+        for (since, sig) in text.lines().filter_map(marker) {
+            let kept = first.entry(sig.to_string()).or_insert(since.to_string());
+            if since < kept.as_str() {
+                *kept = since.to_string();
+            }
+        }
+    }
+    let row =
+        |(sig, since)| Value::obj(vec![("sig", Value::Str(sig)), ("since", Value::Str(since))]);
+    let note = part.then(|| "a lesson file did not read, its hits are not counted".to_string());
+    (first.into_iter().map(row).collect(), note)
+}
+
+/// A line's last well-formed sig marker: its date and its regex.
+fn marker(line: &str) -> Option<(&str, &str)> {
+    line.rmatch_indices("<!-- sig:").find_map(|(at, open)| {
+        let (since, rest) = line[at + open.len()..].split_once(' ')?;
+        let (sig, _) = rest.split_once(" -->")?;
+        let shape = |b: u8| if b.is_ascii_digit() { b'0' } else { b };
+        let dated = since.bytes().map(shape).eq(*b"0000-00-00");
+        (dated && !sig.is_empty()).then_some((since, sig))
+    })
 }
 
 /// The transcripts another host holds, `(session, path)`, by host.

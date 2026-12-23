@@ -6,7 +6,7 @@ load 'fleet_dispatch_run_holds'
 
 @test "negative control: under a fleet-assess HOLD here with a worker open, a heavy item no worker takes starts nowhere" {
   project game beta "$SANDBOX/repos/game"   # no board row: the heavy item is the only work
-  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
+  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; exit 0'
   # Room for one light session, so the heavy item (2) does not fit there.
   WORKER_MEM='mem 67108864 14994637 - - - 0' worker '2.0 16 1 50'
   agent-queue add --project game --slug bake-lights --priority high "Bake the lights" >/dev/null

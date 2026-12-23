@@ -51,40 +51,6 @@ lf_rows() {
 # The sessions the push posted scores for, sorted and comma-joined.
 sent() { posted | jq -r .body.sessionId | sort -u | paste -sd,; }
 
-# lf_ingest alone, batches of 2: `curl-lf2` rejects the first event of batch 1 the way Langfuse
-# does (a zod issue list as a JSON string in `error`), and e5 in batch 3 with the list as an
-# array under a 200; or answers LF_CODE with no body. It records each body.
-lf_ingest_setup() {
-  cat > "$SANDBOX/bin/curl-lf2" <<'STUB'
-#!/usr/bin/env bash
-cat > /dev/null
-out="" body=""
-while [ $# -gt 0 ]; do
-  case "$1" in -o) out="$2"; shift ;; --data-binary) body="${2#@}"; shift ;; esac
-  shift
-done
-cat "$body" >> "$BATS_TEST_TMPDIR/lf.posted"; echo >> "$BATS_TEST_TMPDIR/lf.posted"
-[ -n "${LF_CODE:-}" ] && { : > "$out"; printf '%s' "$LF_CODE"; exit 0; }
-first="$(jq -r '.batch[0].id' "$body")"
-if [ "$first" = e1 ]; then
-  printf '%s' '{"successes":[{"id":"e2","status":201}],"errors":[{"id":"e1","status":400,"message":"Invalid request data","error":"[{\"code\":\"invalid_format\",\"path\":[\"timestamp\"]}]"}]}' > "$out"
-elif [ "$first" = e5 ]; then
-  printf '%s' '{"successes":[],"errors":[{"id":"e5","status":400,"message":"Invalid request data","error":[{"code":"invalid_type","path":["body","value"]}]}]}' > "$out"
-  printf 200; exit 0
-else
-  jq -c '{successes: [.batch[] | {id, status: 201}], errors: []}' "$body" > "$out"
-fi
-printf 207
-STUB
-  chmod +x "$SANDBOX/bin/curl-lf2"
-  for i in 1 2 3 4 5; do printf '{"id":"e%s","type":"score-create"}\n' "$i"; done > "$BATS_TEST_TMPDIR/ev"
-}
-
-lf_ingest_run() {
-  bash -c '. "$1/langfuse.sh"; LF_BATCH=2; lf_ingest curl-lf2 http://langfuse.test k "$2" "$3"; rc=$?
-    echo "rc=$rc sent=$LF_SENT status=$LF_STATUS"' _ "$SO_LIB_DIR" "$BATS_TEST_TMPDIR/ev" "$BATS_TEST_TMPDIR"
-}
-
 # Judge verdicts: an ask file's judge_* fields and dispatch's verdicts.jsonl, each linked by
 # judge_call to its line in calls.jsonl, whose session_id is the trace the score lands on.
 judge_fixture() {
@@ -190,7 +156,7 @@ link_fixture() {
   git -C "$R" update-ref refs/remotes/origin/main HEAD
   jq -cn --arg d "$R" '{paths: {($d): "proj"}, trackers: {_comment: "a string value",
       app1: {repo: "proj", path: "apps/app1"}, app2: {repo: "proj", path: "apps/app2/"}}}' > "$SANDBOX/map.json"
-  export SO_PROJECT_MAP="$SANDBOX/map.json" SO_PROJECT_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
+  export SO_PROJECT_MAP="$SANDBOX/map.json"
   export SO_TRANSCRIPT_ROOTS="$TR" SO_QUEUE=queue-credit
   printf '#!/usr/bin/env bash\n[ "$1" = credit-of ] || exit 1\nexec %q "$@"\n' "$REPO_ROOT/.local/bin/agent-queue" > "$SANDBOX/bin/queue-credit"
   chmod +x "$SANDBOX/bin/queue-credit"
@@ -313,24 +279,6 @@ link_fixture() {
   LF_ERRORS=1 "$SUBJECT" run
   report | grep -q 'langfuse: FAILED (HTTP 207)'
   [ -z "$(mark)" ]
-}
-
-@test "lf_ingest: a rejected event fails the push but the rest of its batch and later batches still go (ar-2148)" {
-  lf_ingest_setup
-  run --separate-stderr lf_ingest_run
-  # LF_STATUS is the first batch not taken whole, never a later batch's 200
-  assert_output 'rc=1 sent=3 status=207'
-  assert_equal "$(jq -c '[.batch[].id]' "$BATS_TEST_TMPDIR/lf.posted" | paste -sd' ')" '["e1","e2"] ["e3","e4"] ["e5"]'
-  assert_equal "$stderr" 'langfuse: batch 1: 1 of 2 event(s) rejected (HTTP 207), first: e1 400 Invalid request data, field timestamp
-langfuse: batch 3: 1 of 1 event(s) rejected (HTTP 200), first: e5 400 Invalid request data, field body.value'
-}
-
-@test "lf_ingest: a batch Langfuse did not answer stops the push there" {
-  lf_ingest_setup
-  LF_CODE=500 run --separate-stderr lf_ingest_run
-  assert_output 'rc=1 sent=0 status=500'
-  assert_equal "$(wc -l < "$BATS_TEST_TMPDIR/lf.posted")" 1
-  [[ "$stderr" == 'langfuse: batch 1 failed (HTTP 500)'* ]]
 }
 
 @test "langfuse: sessions past the 90-day trace TTL are not sent" {

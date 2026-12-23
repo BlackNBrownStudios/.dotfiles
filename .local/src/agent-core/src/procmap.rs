@@ -113,6 +113,11 @@ impl ProcMap {
     }
 }
 
+/// This process's effective uid, read as the owner of `/proc/self`.
+pub fn euid() -> u32 {
+    std::fs::metadata("/proc/self").map_or(u32::MAX, |m| std::os::unix::fs::MetadataExt::uid(&m))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

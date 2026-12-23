@@ -1160,3 +1160,27 @@ fn a_row_filed_with_a_bad_at_gate_still_takes_an_edit_and_a_remove() {
     assert_eq!(tag_at(&v, &[], &["at/2026-12-31"]).unwrap(), 0);
     assert!(!v.read().contains("#at/2026-12-31"), "{}", v.read());
 }
+
+// ucp-4844: a cause that is back starts now, so its row reopens without the `#at/` date set for the
+// last trip. A plain reopen, which undoes a false close, keeps it, and `#after/` clears on its own event.
+#[test]
+fn a_reopen_that_drops_holds_loses_the_at_gate_a_plain_one_keeps() {
+    let row = |n: u8| {
+        format!("- [x] fix(ui): one #size/s #after/sc-9 #at/2999-12-25/0900 #owner/agent <!-- id:sc-{n} done:2026-12-20 pr:{n} -->\n  goal: g\n  check: c\n")
+    };
+    let v = vault("reopen-unheld", "", &(row(1) + &row(2)));
+    let why = "red again";
+    for id in ["sc-1", "sc-2"] {
+        assert_eq!(
+            reopen(&v.p, &v.log, "scratch", id, why, Lane::Human).unwrap(),
+            0
+        );
+    }
+    drop_holds(&v.p, &v.log, "scratch", "sc-1", why).unwrap();
+    let sheet = v.read();
+    let line = |id: &str| sheet.lines().find(|l| l.contains(id)).unwrap_or_default();
+    assert!(line("id:sc-1 ").starts_with("- [ ]"), "{sheet}");
+    assert!(!line("id:sc-1 ").contains("#at/"), "{sheet}");
+    assert!(line("id:sc-1 ").contains("#after/sc-9"), "{sheet}");
+    assert!(line("id:sc-2 ").contains("#at/2999-12-25/0900"), "{sheet}");
+}

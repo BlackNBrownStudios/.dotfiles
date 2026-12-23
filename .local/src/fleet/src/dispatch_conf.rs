@@ -5,6 +5,7 @@
 //! the conf is the one home of the tuning. A top module, with [`dir`], because fleet-bench and
 //! agent-queue's settle-after read both too and tests/pick.sh reaches by top module: under `dispatch` every dispatch change picked bench's tests.
 
+use agent_core::settings::Settings;
 use std::path::{Path, PathBuf};
 
 /// The bash entry's `EX_CONFIG`. // mechanism: sysexits.h's code for a conf fault, no operator choice
@@ -64,7 +65,18 @@ impl Conf {
 
     /// [`Conf::load`] over the conf at `file`.
     pub fn load_at(file: &Path) -> Result<Conf, String> {
-        let settings = crate::front::settings()?;
+        Conf::under(file, &crate::front::settings()?)
+    }
+
+    /// [`Conf::load`] for a binary installed outside a checkout (`notes`), whose own path names no
+    /// settings layer: `repo` stands for the checkout, which only a conf at a relative path is read
+    /// from, and dispatch's is not one.
+    pub fn load_in(repo: &Path) -> Result<Conf, String> {
+        Conf::under(&Conf::path(), &Settings::from_env(repo)?)
+    }
+
+    /// The conf at `file` under the live `dispatch.*` overrides of `settings`.
+    fn under(file: &Path, settings: &Settings) -> Result<Conf, String> {
         let live = settings
             .overrides("dispatch")?
             .into_iter()

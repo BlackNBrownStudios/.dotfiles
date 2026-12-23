@@ -120,17 +120,17 @@ overview() { # NEEDS_ITEMS_FILE_CONTENT -> $SANDBOX/b.md
   assert_success
 }
 
-@test "the overview's Decisions is required and capped at 8 lines" {
+@test "the overview's Decisions is required and capped at 13 lines" {
   overview $'- Answer ask a1.\n'
   sed -i '/^## Decisions$/,/^## Landed yesterday$/{/^## Decisions$/d;/^- nothing$/d}' "$SANDBOX/b.md"
   run "$SUBJECT" --channel briefing "$SANDBOX/b.md"
   assert_failure 1
   assert_output --partial "missing: a Decisions section"
   overview $'- Answer ask a1.\n'
-  for k in 1 2 3 4 5 6 7 8 9; do sed -i "s/^## Landed yesterday$/- Take yes on: Q$k? (p, 1h, ask a$k).\n&/" "$SANDBOX/b.md"; done
+  for k in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do sed -i "s/^## Landed yesterday$/- Take yes on: Q$k? (p, 1h, ask a$k).\n&/" "$SANDBOX/b.md"; done
   run "$SUBJECT" --channel briefing "$SANDBOX/b.md"
   assert_failure 1
-  assert_output --partial "budget 8"
+  assert_output --partial "budget 13"
 }
 
 @test "the overview's Landed yesterday is capped at 10 lines" {

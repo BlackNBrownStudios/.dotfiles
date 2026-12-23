@@ -1,3 +1,4 @@
+use super::prs::Merged;
 use super::prs::{clones, index, mapped};
 use super::*;
 use crate::test_util::{write, Scratch};
@@ -217,7 +218,13 @@ fn a_pr_that_names_a_sessions_link_is_its_pr_and_an_unknown_link_is_a_cloud_sess
 fn the_named_prs_are_kept_once_and_the_merged_ones_listed() {
     let claims = r#"[{"session_id":"s1","prs":[{"repo":"o/r","number":1},{"repo":"o/r","number":2},{"repo":"o/r","number":1},{"repo":"o/r","number":99},{"repo":"o/none","number":1}]}]"#;
     let (named, merged) = inputs(claims, LINKED).named().unwrap();
-    assert_eq!(merged, ["o/r\t1\ta\t1793095200"]);
+    let one = Merged {
+        repo: "o/r".into(),
+        number: "1".into(),
+        commit: "a".into(),
+        at: 1_793_095_200,
+    };
+    assert_eq!(merged, [one]);
     let Value::Obj(of) = named.at("o/r") else {
         panic!("no o/r")
     };
@@ -240,18 +247,31 @@ fn a_claimed_repo_the_map_lists_is_held_and_a_stray_one_dropped() {
     assert_eq!(i.held_repos, ["o/listed"]);
     assert_eq!(i.prs.gone, ["o/clone", "o/stray"]);
     assert_eq!(
-        i.said(),
-        "0\n\n\n; claims dropped, not in the PR store: o/clone,o/stray\n"
+        i.notes.list,
+        ["claims dropped, not in the PR store: o/clone,o/stray"]
     );
 }
 
 #[test]
-fn a_note_stays_on_its_line_and_a_kind_with_none_is_an_empty_one() {
-    let mut i = inputs("[]", "[]");
-    i.notes.host = vec!["w1 unread: a\nb".into(), "w2 unread".into()];
-    i.notes.cloud = vec!["no transcript root".into()];
-    assert_eq!(
-        i.said(),
-        "0\n; w1 unread: a b; w2 unread\n\n\n; no transcript root"
+fn a_sig_is_read_once_dated_by_its_first_writing() {
+    let dir = Scratch::new("sigs");
+    let a = r"- **2026-10-03** **Name the pid.** It took the server down. <!-- sig:2026-10-09 (^|[;&|]\s*)killall\s -->
+2026-10-02 a lesson with no sig <!-- seen:3 2026-10-02 -->
+- quotes `<!-- sig:2026-10-01 other -->`, then its own <!-- sig:2026-10-04 bare -->
+- <!-- sig:2026-1-04 undated -->";
+    let b = r"- again, in another project <!-- sig:2026-10-02 (^|[;&|]\s*)killall\s -->";
+    write(&dir.0.join("a.md"), a);
+    write(&dir.0.join("b.md"), b);
+    write(&dir.0.join("c.txt"), "<!-- sig:2026-10-01 bare -->");
+    let (sigs, note) = metrics::lesson_sigs(&dir.0);
+    let want = v(
+        r#"[{"sig":"(^|[;&|]\\s*)killall\\s","since":"2026-10-02"},{"sig":"bare","since":"2026-10-04"}]"#,
     );
+    assert_eq!((&sigs[..], note), (want.items(), None));
+    assert_eq!(metrics::lesson_sigs(&dir.0.join("none")), (vec![], None));
+    // a file that does not read is named, and costs the others nothing
+    std::os::unix::fs::symlink(dir.0.join("gone"), dir.0.join("0.md")).unwrap();
+    let (kept, note) = metrics::lesson_sigs(&dir.0);
+    assert_eq!(kept, sigs);
+    assert!(note.unwrap().starts_with("a lesson file did not read"));
 }
