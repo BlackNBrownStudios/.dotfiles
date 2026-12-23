@@ -204,7 +204,7 @@ mod tests {
 
     /// A child of this process that ends when its stdin closes.
     fn child() -> Child {
-        Command::new("cat").stdin(Stdio::piped()).spawn().unwrap()
+        crate::spawn(Command::new("cat").stdin(Stdio::piped())).unwrap()
     }
     fn id(c: &Child) -> i32 {
         c.id() as i32
@@ -292,11 +292,7 @@ mod tests {
         let w = wake("stat");
         assert_eq!(mtime(&w), "");
         std::fs::write(&w, "x").unwrap();
-        let stat = Command::new("stat")
-            .args(["-c", "%y"])
-            .arg(&w)
-            .output()
-            .unwrap();
+        let stat = crate::output(Command::new("stat").args(["-c", "%y"]).arg(&w)).unwrap();
         assert_eq!(
             mtime(&w),
             String::from_utf8(stat.stdout).unwrap().trim_end()
