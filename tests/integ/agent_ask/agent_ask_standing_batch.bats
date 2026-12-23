@@ -235,8 +235,13 @@ batch_ask() {
   local now n q; now=$(date +%s)
   export PLAN_CUTOVER_EPOCH=$((now - 86400))
   mkdir -p "$HOME/.claude/plans"
-  # p1 is the oldest; new.md is approved since the cutover and done.md has no open phase
-  for n in 3 1 6 2 5 4; do
+  # the reads beside the board (the notes stub's): no session runs, and the queue holds one other item
+  printf '#!/bin/sh\nexit 0\n' > "$SANDBOX/bin/agent-ask"
+  printf '#!/bin/sh\n[ "$1" = list ] && echo %s\nexit 0\n' "'{\"slug\":\"other\",\"state\":\"queued\"}'" > "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-ask" "$SANDBOX/bin/agent-queue"
+  # p0 is on the board already; p1 is the oldest that nothing carries; new.md is approved since the cutover and done.md has no open phase
+  printf '{"rows":[{"id":"ar-1","state":"open","raw":"- [ ] Phase 2 of the plan ~/.claude/plans/p0.md"}]}\n' > "$NOTES_FIXTURE/board.json"
+  for n in 3 1 6 0 2 5 4; do
     printf '## Phases\n\n- [x] one\n- [ ] two\n' > "$HOME/.claude/plans/p$n.md"
     jq -nc --arg p "$HOME/.claude/plans/p$n.md" --argjson e $((now - (20 - n) * 86400)) '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
   done
