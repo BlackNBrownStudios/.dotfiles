@@ -530,7 +530,7 @@ DISARMED="merge: disarmed #42's auto-merge into main, so nothing merges it befor
   assert_line 'landed #42'
   run grep -c '^git merge -q\|^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
   assert_output 0
-  [ "$(grep -n 'pr checks 42$' "$LOG" | head -1 | cut -d: -f1)" -lt "$(grep -n '^gh pr merge' "$LOG" | cut -d: -f1)" ]
+  [ "$(grep -n 'pr checks 42$' "$LOG" | awk 'NR<=1' | cut -d: -f1)" -lt "$(grep -n '^gh pr merge' "$LOG" | cut -d: -f1)" ]
 }
 
 @test "negative control: the same behind head on a base with no merge_queue rule is merged up and pushed before the checks" {

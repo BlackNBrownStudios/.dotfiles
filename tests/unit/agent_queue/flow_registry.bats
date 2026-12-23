@@ -88,7 +88,7 @@ check_doc_homes() {
       [ -f "$root/$path" ] && { file="$root/$path"; break; }
     done
     [ -n "$file" ] || { echo "$kind $id: doc $doc is no file of either repo"; continue; }
-    heading_anchors "$file" | grep -qxF -- "${doc##*#}" || echo "$kind $id: doc $doc names no heading of $path"
+    grep -qxF -- "${doc##*#}" <<<"$(heading_anchors "$file")" || echo "$kind $id: doc $doc names no heading of $path"
   done < <(jq -r '(.states[] | ["state", .id, .doc // ""]), (.arrows[] | ["arrow", .id, .doc // ""]) | @tsv' "$1")
 }
 

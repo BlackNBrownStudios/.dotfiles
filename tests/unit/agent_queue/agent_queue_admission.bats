@@ -61,12 +61,12 @@ classify() {
   base="$(basename "$f")"
   case "$text" in *--running*) echo running; return ;; esac
   case "$f" in */.local/src/fleet-dispatch/*) echo pull; return ;; esac
-  sed -n "$n,$((n + HELD_SPAN))p" "$f" | grep -qE -- "$HELD_RE" && { echo held; return; }
+  grep -qE -- "$HELD_RE" <<<"$(sed -n "$n,$((n + HELD_SPAN))p" "$f")" && { echo held; return; }
   for e in "${KNOWN[@]}"; do
     IFS='|' read -r kf ks kc kp _ <<<"$e"
     [ "$kf" = "$base" ] && [[ "$text" == *"$ks"* ]] || continue
     case "$kc" in
-      pull) cat "$root/.local/bin/${kp%%:*}" "$root/.local/src/${kp%%:*}"/lib/*.sh 2>/dev/null | grep -qF -- "${kp#*:}" && echo pull ;;
+      pull) grep -qF -- "${kp#*:}" <<<"$(cat "$root/.local/bin/${kp%%:*}" "$root/.local/src/${kp%%:*}"/lib/*.sh 2>/dev/null)" && echo pull ;;
       human) [[ "$text" != *"$kp"* ]] && echo human ;;
     esac
     return
@@ -102,7 +102,7 @@ check_callers() { # <root>...
   local e kf ks
   for e in "${KNOWN[@]}"; do
     IFS='|' read -r kf ks _ <<<"$e"
-    calls "$REPO_ROOT" | awk -F'\t' -v f="$kf" '$1 ~ ("/" f "$")' | grep -qF -- "$ks" || { echo "KNOWN $kf: no call holds $ks"; return 1; }
+    grep -qF -- "$ks" <<<"$(calls "$REPO_ROOT" | awk -F'\t' -v f="$kf" '$1 ~ ("/" f "$")')" || { echo "KNOWN $kf: no call holds $ks"; return 1; }
   done
 }
 
