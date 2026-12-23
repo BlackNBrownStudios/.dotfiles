@@ -648,6 +648,29 @@ fn excerpt(s: &str) -> String {
         .join("\n")
 }
 
+/// Every page op with its verdict: each on its own first, then the facts across the batch, so a
+/// fact moved to another page counts as kept only when that page is written.
+fn verdicts<'a>(
+    p: &Profile,
+    ops: &'a [Op],
+    started: Option<i64>,
+    rules: &Rules<'_>,
+    warnings: &mut Vec<String>,
+) -> Vec<(&'a Op, Result<PathBuf, String>)> {
+    let mut seen = HashSet::new();
+    let mut checked = Vec::new();
+    for op in ops.iter().filter(|o| o.op != "domain") {
+        let verdict = if seen.insert(op.path.clone()) {
+            check(p, op, started, rules, warnings)
+        } else {
+            Err("a second op on the same path in one batch".into())
+        };
+        checked.push((op, verdict));
+    }
+    warnings.extend(facts::refuse_losses(&mut checked));
+    checked
+}
+
 /// Apply a batch (see the module doc). Rejected ops are recorded, not fatal; a malformed batch,
 /// an already-logged date or a batch over `MAX_OPS` is refused whole.
 pub fn apply(
@@ -701,18 +724,8 @@ pub fn apply(
         retired,
     };
     let mut warnings = Vec::new();
-    let mut seen = HashSet::new();
 
-    let mut checked: Vec<(&Op, Result<PathBuf, String>)> = Vec::new();
-    for op in batch.ops.iter().filter(|o| o.op != "domain") {
-        let verdict = if seen.insert(op.path.clone()) {
-            check(p, op, started, &rules, &mut warnings)
-        } else {
-            Err("a second op on the same path in one batch".into())
-        };
-        checked.push((op, verdict));
-    }
-    warnings.extend(facts::refuse_losses(&mut checked));
+    let checked = verdicts(p, &batch.ops, started, &rules, &mut warnings);
     for (op, verdict) in checked {
         let file = match verdict {
             Ok(f) => f,
