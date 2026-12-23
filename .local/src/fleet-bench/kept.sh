@@ -46,7 +46,19 @@ kept_hop() {
   return 2
 }
 
-# kept <verb> [options] [--live] -> what cmd_<verb> prints, and its status. Off the lease holder a BENCH_HOP_VERBS read is
+# kept_now <verb> [option...] -> the read made now, with its status. An option of ledger or rules past --json is the
+# binary's own (this entry's path is how the ledger and gate-guard workflows reach it). The build is asked first: one
+# older than this checkout may not know the verb and would send it back here, round and round.
+kept_now() {
+  case "$1:${2:-}" in
+    kpi:*) cmd_kpi "${@:2}" ;;
+    ledger: | ledger:--json) ledger_now ${2:+"$2"} ;;
+    rules: | rules:--json) bench_store rules ${2:+"$2"} ;;
+    *) "$SPLIT_BIN/fleet-bench" --version >/dev/null && "$SPLIT_BIN/fleet-bench" "$@" ;;
+  esac
+}
+
+# kept <verb> [options] [--live] -> what kept_now prints, and its status. Off the lease holder a BENCH_HOP_VERBS read is
 # the holder's answer instead (kept_hop). Only the plain and --json reads are kept:
 # every other option (--check, --at, --trend, --scenarios ...) is a probe or a past time and runs now. --live runs
 # the read now and keeps it. A run that fails keeps nothing, so the next read runs again.
@@ -59,7 +71,7 @@ kept() {
   f="$BENCH_KEPT_DIR/$verb${opts[0]:+_json}.out"
   case "${opts[*]}" in '' | --json) ;; *) f='' ;; esac
   if [ -z "$f" ] || [ "$BENCH_KEPT_MAX_S" = 0 ] || ! mkdir -p "$BENCH_KEPT_DIR" 2>/dev/null; then
-    "cmd_$verb" "${opts[@]}"; return
+    kept_now "$verb" "${opts[@]}"; return
   fi
   {
     # The refresh behind: one at a time, and none while a read runs now (it keeps the same file).
@@ -101,7 +113,7 @@ kept_print() {
 kept_run() {
   local f=$1 verb=$2 rc=0
   shift 2
-  ("cmd_$verb" "$@") >"$f.$$" 9>&- || rc=$?   # a subshell: an exit in the read is its status here, and kept_step's sampler goes on
+  (kept_now "$verb" "$@") >"$f.$$" 9>&- || rc=$?   # a subshell: an exit in the read is its status here, and kept_step's sampler goes on
   if [ "$rc" = 0 ]; then mv -f -- "$f.$$" "$f"; rm -f -- "$f.err"; cat -- "$f"; else cat -- "$f.$$"; rm -f -- "$f.$$"; fi
   return "$rc"
 }

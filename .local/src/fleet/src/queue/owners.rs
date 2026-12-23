@@ -562,6 +562,12 @@ pub fn row_ahead<'a>(items: &'a [Item], mine: &Item) -> Option<(&'a Item, String
     })
 }
 
+/// Why the queued `mine` waits on a board row it works: the item ahead of it there (row_ahead).
+pub fn row_wait(items: &[Item], mine: &Item) -> Option<String> {
+    let (o, row) = row_ahead(items, mine)?;
+    Some(format!("row {row}: {} is {} on it", o.slug, o.state))
+}
+
 /// `o` waits on `mine`, by its slug or a row it works, directly or down the after: chain of the active
 /// items, a name read as waitpath reads it: the item of that slug, else the items working that board row.
 fn waits_on(items: &[Item], o: &Item, mine: &Item) -> bool {
