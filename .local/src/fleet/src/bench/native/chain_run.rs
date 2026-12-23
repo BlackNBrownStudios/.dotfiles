@@ -669,7 +669,7 @@ fn fresh(f: &Path) -> bool {
 }
 
 /// core.sh bench_profile: BENCH_PROFILE, else the `profile` notes config names.
-fn profile() -> String {
+pub(super) fn profile() -> String {
     if let Some(p) = std::env::var("BENCH_PROFILE")
         .ok()
         .filter(|p| !p.is_empty())

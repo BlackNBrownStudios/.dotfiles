@@ -135,7 +135,7 @@ ingest_path() { bench_store ingest-path --read-cache "${BENCH_READ_CACHE:?ingest
 # never a list of our own. WIP and the age of what sits in a
 # step (p50, p90, oldest, minutes) come from the state files: the inbox lines (aged from the intake
 # record's first event of the same text; a line it never saw counts in WIP, not in the age), the rows
-# on the active profile's agent boards (on_board, the rows board_open counts) no active item has
+# on the active profile's agent boards (the rows board_open counts) no active item has
 # started (aged from the day they were filed), the queue items by
 # state (aged from ready, started; a held queued item has no ready, so it counts in WIP but
 # not in the age: agent-queue's one rule, and one another red holds, its outside_hold, the same), and the items finished in the last 24h. In, out and dwell
