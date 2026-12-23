@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-sessions PRs through the live bash wrappers (lib/core.sh pass_store): pr_of_head, pr_made_here, buckets and end-to-end PR rows. The store reads themselves (repo_prs, session_prs, sibling_pr, landing_of, prs_prefetch, prs-cell) are Rust tests in src/sessions/fills.rs, own_prs.rs and prs_store.rs (ar-10985); the reading of a PR's checks is pr_ci.rs's.
+# fleet-sessions PRs through the binary's store ops: pr_of_head, pr_made_here, buckets and end-to-end PR rows. The store reads themselves (repo_prs, session_prs, sibling_pr, landing_of, prs_prefetch, prs-cell) are Rust tests in src/sessions/fills.rs, own_prs.rs and prs_store.rs (ar-10985).
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
 # shard-seconds: 32 (share of fleet_sessions.bats and fleet_sessions_part2.bats, 313.1 s and 150.7 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
 

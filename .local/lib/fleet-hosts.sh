@@ -105,7 +105,7 @@ fleet_lease_host() {
 # fleet_lease_here [--lease L] -- rc 0 unless another machine holds the lease (`fleet-lease held` exit 1): this
 # machine holds it, or no holder is known (exit 2), when no machine has fresher state than this one's. For a
 # verb that answers on the holder and must not answer from a stale copy elsewhere (fleet-dispatch reads_here,
-# fleet-sessions on_worker); a read of "this machine holds it" is `fleet-lease held` rc 0, a different question.
+# fleet-sessions held.rs on_worker); a read of "this machine holds it" is `fleet-lease held` rc 0, a different question.
 # FLEET_LEASE names the command (a test's stub).
 fleet_lease_here() {
   local rc=0

@@ -1,8 +1,30 @@
 //! The shepherd ledger and the session labels: which fact a session was nudged for and which went to
 //! the human (one file per session id in the ledger dir), the one close claim a session is sent
 //! (`.closed/<sid>`), the append-only claim log (`nudges.jsonl`), and the labels a human or a
-//! session sets (`labels/<sid>`, one per line). The bash reaches them through `ledger_store`
-//! (lib/state.sh); the why of each rule is in the entry's comments over LABELS, CLOSED and NUDGES.
+//! session sets (`labels/<sid>`, one per line).
+//!
+//! Labels say what git, gh and the transcript cannot: a human's `manual` (the shepherd
+//! leaves that session alone and never closes it; `label self` cannot set it), a session's own
+//! `stay` on the human's order to stay open (wind-down step 0, coordinate; it keeps until quiet
+//! FLEET_CHAT_CLOSE_H), a session's own `quality:<step>` while a cleanup pass runs, or
+//! `shepherd` on the fleet-shepherd pass itself, which is listed but left out of every count.
+//! One file per session id, one label per line. Stages are derived every pass, never stored.
+//!
+//! mark <sid> <fact>: the claim on a nudge, taken before the message goes out. Exit 1 when the fact
+//! is already nudged, whichever pass nudged it, and the ledger is left as it is (a second mark would
+//! clear the escalation the first one earned).
+//! mark --close <sid>: the claim on the close, which only fleet-shepherd's close_sample sends (it
+//! types /wind-down auto). A session is sent one for good: a coordinator that worked again after
+//! /wind-down and went DONE again was typed the same close every half hour (2026-11-17:
+//! hub/dotfiles:1, four times in 90 minutes). `.closed/<sid>` is the claim, apart from the fact
+//! ledger: a LANDED or STALLED message held unseen for a session in another permission mode
+//! (2026-11-18: hub/dotfiles:4 and :8) marked that fact, and a close keyed on it was never typed.
+//! The row's `close_sent` reads the claim, and a DONE or CHAT row with one reads nudged (collect),
+//! so it is escalated once if it stays.
+//!
+//! Every claim mark takes, one JSON line each, never rewritten: the ledger keeps only a session's
+//! last fact and watch.log is keyed by tmux window, so whether a nudge moved its session (judge-eval,
+//! judges.md) needs this. A `*.jsonl` in the store, so store-sync merges two machines' lines as a union.
 
 use crate::clock;
 use crate::json::{self, Value};
@@ -44,7 +66,7 @@ fn refused(code: i32, msg: impl Into<String>) -> Refused {
     Refused(code, msg.into())
 }
 
-/// The paths the entry holds in shell variables (LEDGER, CLOSED, NUDGES, LABELS, STATE_FILE).
+/// The ledger's files and the state document (conf.rs).
 pub struct Ledger<'a> {
     pub dir: &'a Path,
     pub closed: &'a Path,

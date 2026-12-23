@@ -5,35 +5,15 @@
 
 use super::ledger;
 use super::Ctx;
+use crate::defaults::{whole, Defaults};
 use crate::env_set;
 use std::path::PathBuf;
 
-const ENV_DEFAULTS: &str = include_str!("defaults.conf");
-
-/// defaults.conf's value of `key` with `{state}` filled in; None for a key it does not carry.
-fn default_of(key: &str) -> Option<String> {
-    ENV_DEFAULTS
-        .lines()
-        .filter(|l| !l.starts_with('#'))
-        .find_map(|l| l.split_once('=').filter(|(k, _)| *k == key))
-        .map(|(_, v)| {
-            let state = agent_core::paths::state_home();
-            v.replace("{state}", &state.to_string_lossy())
-        })
-}
+const ENV_DEFAULTS: Defaults = Defaults(include_str!("defaults.conf"));
 
 /// `key` from the env when set and not empty, else from defaults.conf.
 pub fn value(key: &str) -> String {
-    env_set(key).unwrap_or_else(|| default_of(key).unwrap_or_default())
-}
-
-/// `key` as a whole number (minutes, seconds or a count); Err names the key and what it read.
-pub fn whole(key: &str) -> Result<i64, String> {
-    let v = value(key);
-    v.parse()
-        .ok()
-        .filter(|n: &i64| *n >= 0)
-        .ok_or(format!("{key} is not a whole number: {v:?}"))
+    ENV_DEFAULTS.value(key)
 }
 
 /// The debounce setting and the idle close minutes, read in process (agent_core::settings): the
@@ -97,7 +77,7 @@ impl Ctx {
                 "runner.shepherd.FLEET_SHEPHERD_DEBOUNCE_MIN is {debounce:?}, not whole minutes"
             ))
         })?;
-        let w = |k: &str| whole(k).map_err(|e| ledger::die(&e));
+        let w = |k: &str| whole(k, &value(k)).map_err(|e| ledger::die(&e));
         let session = value("FLEET_SHEPHERD_SESSION");
         Ok(Ctx {
             name: env_set("AGENTCTL_NAME").unwrap_or_else(|| "shepherd".into()),
@@ -149,6 +129,7 @@ mod tests {
     #[test]
     fn every_default_parses_and_the_numbers_are_whole() {
         let keys: Vec<&str> = ENV_DEFAULTS
+            .0
             .lines()
             .filter(|l| !l.starts_with('#') && !l.is_empty())
             .map(|l| l.split_once('=').expect("KEY=value").0)
@@ -158,18 +139,20 @@ mod tests {
             .iter()
             .filter(|k| k.ends_with("_MIN") || k.ends_with("_WAIT"))
         {
-            assert!(default_of(k).unwrap().parse::<i64>().is_ok(), "{k}");
+            assert!(ENV_DEFAULTS.of(k).unwrap().parse::<i64>().is_ok(), "{k}");
         }
-        assert!(default_of("FLEET_SHEPHERD_QUARANTINE")
+        assert!(ENV_DEFAULTS
+            .of("FLEET_SHEPHERD_QUARANTINE")
             .unwrap()
             .ends_with("/ci/quarantine.json"));
-        assert!(!default_of("FLEET_SHEPHERD_QUARANTINE")
+        assert!(!ENV_DEFAULTS
+            .of("FLEET_SHEPHERD_QUARANTINE")
             .unwrap()
             .contains('{'));
         assert_eq!(
-            default_of("FLEET_SHEPHERD_WINDOW").as_deref(),
+            ENV_DEFAULTS.of("FLEET_SHEPHERD_WINDOW").as_deref(),
             Some("shepherd")
         );
-        assert_eq!(default_of("NOPE"), None);
+        assert_eq!(ENV_DEFAULTS.of("NOPE"), None);
     }
 }
