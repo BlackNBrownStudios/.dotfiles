@@ -65,8 +65,8 @@ struct Placed {
     unsure: Vec<bool>,
 }
 
-/// The words a line shares with a row before they place it: one alone (`clock`, `reader`) is chance.
-const ALIKE: usize = 2;
+/// The words a line shares with a row before they place it.
+const ALIKE: usize = 2; // mechanism: one shared word (`clock`, `reader`) is chance, so two is the least that names a row
 
 /// Places each line of `files` marked `old`. A row stands for the phases of one filing, so once this side's
 /// brief has its lines (one that names `new` already counts, so a follow run again answers alike), every other
