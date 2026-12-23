@@ -359,6 +359,7 @@ project_release_cut() {
 #           (2026-12-17, ar-10536). A project release-window does not cut stays `sheet` with or without a clone.
 #   sheet   no release tag: the sheet's counter, cut on its stage's cadence
 # [shipped] is project_release_version's answer when the caller has it, so tags are read once.
+# fleet-bench's release link reads the Rust twin of both, .local/src/fleet/src/release_state/version.rs: a change here changes it in the same PR.
 project_version_owner() {
   local shipped
   if [ $# -ge 2 ]; then shipped="$2"; else shipped="$(project_release_version "$1")"; fi

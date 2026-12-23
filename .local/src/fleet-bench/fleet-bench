@@ -678,9 +678,9 @@ def kind: sub("\\(.*"; "");
 # item, cost_usd (the nightly outcomes pass sums it over the item's sessions) plus gateway_cost_usd,
 # over the done items with merge proof that finished in the last CHAIN_DAYS and carry a cost. An
 # item with no cost yet is left out, never counted as free.
-# release_overdue and version_tag_drift are the release link (release_kpis): a project a day past its
+# release_overdue and version_tag_drift are the release link (src/bench/native/release.rs): a project a day past its
 # target date with that version uncut, else a sheet-counter project, or a prod app its tag owns, a day past
-# its cadence due date with done rows and no cut; and a tagged project whose sheet is not its tag plus one patch.
+# its cadence due date with done rows and no cut; and a tagged project whose sheet is neither its tag nor a next version above it.
 KPI_CHAIN="untracked_merged_prs board_orphan_started merged_open_rows ownerless_running landed_unverified epic_idle_h release_overdue version_tag_drift doctor_fail dup_pairs copy_stock_over fn_over_cap plans_unqueued plan_rows_loose routes_unresolved reds_unfixed reds_spent requested_unstarted_h ready_unstarted_h orphan_request_rows next_up_blocked done_inline_old prio_default request_to_live_h chain_drift chain_inbox_drift step_age_p90_queued step_age_p90_running step_age_p90_review queue_net_24h"
 
 # shellcheck source=../src/fleet-bench/gates.sh

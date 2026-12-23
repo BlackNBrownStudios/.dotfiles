@@ -361,12 +361,17 @@ pub(super) fn own_entry() -> Result<(PathBuf, PathBuf), String> {
     Ok((bin.join(name), bin))
 }
 
+/// The queue's directory: AGENT_QUEUE_DIR, else the store's.
+pub(crate) fn queue_dir() -> Result<PathBuf, String> {
+    match env("AGENT_QUEUE_DIR") {
+        Some(d) => Ok(PathBuf::from(d)),
+        None => agent_core::store_write_dir!("queue").map_err(|e| e.to_string()),
+    }
+}
+
 /// The queue's settings, from the environment, its defaults and [`own_entry`].
 pub(super) fn settings() -> Result<Setting, String> {
-    let dir = match env("AGENT_QUEUE_DIR") {
-        Some(d) => PathBuf::from(d),
-        None => agent_core::store_write_dir!("queue").map_err(|e| e.to_string())?,
-    };
+    let dir = queue_dir()?;
     let (entry, bin) = own_entry()?;
     let map = env("AGENT_QUEUE_PROJECT_MAP").map_or_else(project_map::map_path, PathBuf::from);
     Ok(Setting {

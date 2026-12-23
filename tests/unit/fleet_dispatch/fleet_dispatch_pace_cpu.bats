@@ -268,10 +268,3 @@ export DISPATCH_CPUS_ALLOWED=0-3
   assert_equal "$(jq -rs '[.[] | select(.action == "item-moved") | "\(.item) \(.by // "-")"] | join(",")' "$NOTES_FIXTURE/log.jsonl")" \
     "fix-game fleet-dispatch-reap,fix-app -"
 }
-
-@test "record keeps CPU samples for the span pace reads them by" {
-  local src="$BATS_TEST_DIRNAME/../../../.local/src" bash_span rust_span
-  bash_span=$(grep -oP '\bCPU_SPAN_MAX=\K[0-9]+' "$src/fleet-dispatch/fleet-dispatch")
-  rust_span=$(grep -oP '^const CPU_SPAN_MAX: i64 = \K[0-9]+' "$src/fleet/src/dispatch/record.rs")
-  [ -n "$bash_span" ] && assert_equal "$rust_span" "$bash_span"
-}

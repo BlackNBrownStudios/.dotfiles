@@ -2,17 +2,6 @@
 # fleet-dispatch lib/core.sh: The shared vocabulary every other concern uses: the conf load, say and logline, repo and item lookups, the harness and canary predicates, runnable and next_items, the lease guard and the main verb dispatch (item-tier).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# scratch_run <dir> <fn> -- run <fn> (it sees the caller's locals), then remove the scratch <dir> however it ended, with <fn>'s
-# status. Not a RETURN trap: a traced test run (tests/run-bats.sh FN_TRACE) owns that trap, and under its functrace one
-# would fire on every nested return (tests/lint.sh rule 8). The `||` turns set -e off inside <fn>; fleet-dispatch runs
-# without it (set -uo pipefail), so <fn> runs as it did under the trap.
-scratch_run() {
-  local _scratch_rc=0
-  "$2" || _scratch_rc=$?
-  rm -rf "$1"
-  return "$_scratch_rc"
-}
-
 # dispatch_conf_load -- set each DISPATCH_* the environment does not from its live dispatch.* setting, else the
 # conf line (dispatch_conf_pairs), then exit 78 (EX_CONFIG) when any of DISPATCH_CONF_KEYS is still unset or an
 # override row is malformed
@@ -180,14 +169,13 @@ promote_event() { chain_event promote "$@" --by fleet-dispatch; }
 # (merged -> done), which the registry folds into the land stage.
 settle_event() { chain_event land settled "$@" --by fleet-dispatch; }
 
-# skip_event <project> <text> --id <row> | --item <slug> <gate id> [judge_call] -> the row or item waits on <gate id>,
-# one `skipped` event with the why "gate=<id>[ judge_call=<hex>]". Its callers write it on a change of gate only:
-# row_skips for rows, item_skip for items. An id not in DISPATCH_GATES, the closed list, is said and writes nothing.
+# skip_event <project> <text> --item <slug> <gate id> -> the item waits on <gate id>, one `skipped` event with the why
+# "gate=<id>", written on a change of gate only (item_skip; a row's are rowstate.rs's). An id not in DISPATCH_GATES, the closed list, is said and writes nothing.
 skip_event() {
-  local gate=$5 call=${6:-}
+  local gate=$5
   awk -F'\t' -v g="$gate" '!/^#/ && $1 == g { f = 1 } END { exit !f }' "$DISPATCH_GATES" 2>/dev/null ||
     { say "skipped: gate $gate is not in $DISPATCH_GATES, no event for $4"; return 1; }
-  dispatch_event skipped "$1" "$2" "$3" "$4" --why "gate=$gate${call:+ judge_call=$call}"
+  dispatch_event skipped "$1" "$2" "$3" "$4" --why "gate=$gate"
 }
 
 # item_skip <item json> <gate id> [text] [cause] -- the queued item waits on <gate id>: recorded in PASS_HELD with <cause>
@@ -551,7 +539,7 @@ lease_guard() {
 # passes wrote; this machine's copy is its last tenure's, so off the holder they read days-old numbers as
 # current (the workstation, 2026-12-07, ar-7982). No holder known (rc 2) answers here, as fleet-bench's
 # pipeline-read does (chain_run.rs steps_record): no machine has fresher numbers to read. row-state hops for another reason: which projects dispatch lists
-# rests on this machine's checkouts (unlisted_projects), so hp-victus read 73 unowned rows of projects it never cloned
+# rests on this machine's checkouts (covered.rs unlisted_projects), so hp-victus read 73 unowned rows of projects it never cloned
 # against the holder's 1 (2026-12-11, ar-9000). It reads the holder's board copy, so a notes edit here shows once notes sync
 # carries it there.
 reads_here() {
@@ -673,7 +661,7 @@ main() {
       if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then beside_reopen && past=1; fi
       # The judge after the pass, so no start waits on a model call: inside the fill alone it ran only on
       # passes that reached the board, and on 2026-11-23 a flapping k3s red and the load gate left 1,855
-      # rows unjudged. A pass whose fill judged every row does not judge again, and a backlog past its first batch is judged here (judge_once). Whatever held its starts, every row the board offers is promoted first (promote_ready).
+      # rows unjudged. A pass whose fill judged every row does not judge again; a backlog past its first batch is fleet-promote's (judge_once). Whatever held its starts, every row the board offers is promoted first (promote_ready).
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || { load_pool_idle; promote_ready; judge_once; } || true
       pass_mark judge
       # After the pass, so it counts what the pass left: stats (stats.rs) reads this, never the gates itself.

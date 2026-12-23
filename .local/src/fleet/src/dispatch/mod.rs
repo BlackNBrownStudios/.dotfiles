@@ -36,6 +36,7 @@ pub mod pace;
 pub mod pass_log;
 pub mod picks;
 pub mod probe;
+pub mod queued;
 pub mod rank;
 pub mod reads;
 pub mod record;
@@ -45,6 +46,9 @@ pub mod resume;
 pub mod rollup;
 pub mod rollup_pass;
 pub mod rowfacts;
+pub mod rowstate;
+mod rowstate_contract;
+mod rowstate_facts;
 pub mod runend;
 pub mod runnow;
 pub mod scope;
@@ -66,6 +70,13 @@ pub mod verdicts;
 pub mod walk;
 pub mod walkload;
 pub mod worker;
+
+// What the pass reads before a start: the gates, the leases, the load, the marks and the board snapshots.
+pub mod gate;
+pub mod lease;
+pub mod load;
+pub mod marks;
+pub mod snap;
 
 use crate::json::Value;
 
