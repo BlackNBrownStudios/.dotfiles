@@ -39,6 +39,7 @@ Notable changes to the dotfiles and the agent runtime built on them, newest firs
 
 ### Fixed
 
+- `fleet-bench prs`: a check counts by its newest run, so a PR whose older run was cancelled by the newer one that passed no longer reads "checks red" in `pr-blocked` (ar-10910).
 - `dotfiles-autopull`: a user timer or path unit a pull deletes is stopped before systemd reloads, so it no longer stays failed and pages through `systemd-user-failed` (ar-11101).
 - `claude-recall stats`: the first default-kinds read after a deploy that changed its code or prefix confs no longer rebuilds the 30-day event cache (9.2s on the lease holder); `dotfiles-autopull` builds it at deploy with the new `stats --warm`, which prints nothing and returns at once when the cache exists (ar-10316).
 - `claude-recall` session kinds: a fleet `task` line of `typed-prefixes.conf` counts only at column 0 of the first prompt, so a hand session whose pasted terminal dump or plan wraps an indented `/wind-down` or brief line no longer reads dispatched (11 of 1497 sessions #6069 moved, after-deploy-6069-92bd518-dotfiles).

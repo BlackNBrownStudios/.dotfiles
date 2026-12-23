@@ -292,21 +292,33 @@ fn close_check(c: &Call, who: &str) -> Result<i32, String> {
 /// (ar-9031: 29 of 30 sampled failed items had none). A note a --why replaces stays after `; was: `.
 fn fail_note(f: &Path, end: &str, why: &str, who: &str) -> Option<String> {
     let old = store::field(f, "note");
-    let was = old.split_once("; was: ").map_or(old.as_str(), |(_, w)| w);
     let note = if !why.is_empty() {
         why.to_string()
-    } else if !end.is_empty() || !was.is_empty() || !store::field(f, "end_reason").is_empty() {
+    } else if !end.is_empty()
+        || !kept_note(&old).is_empty()
+        || !store::field(f, "end_reason").is_empty()
+    {
         return None;
     } else if who.is_empty() {
         NO_REASON.to_string()
     } else {
         format!("{NO_REASON} ({who})")
     };
-    Some(if was.is_empty() {
-        note
-    } else {
-        format!("{note}; was: {was}")
-    })
+    Some(note_over(&note, &old))
+}
+
+/// What a new note keeps of the item's old one: the oldest `was:`, so an item noted again and again
+/// grows no chain.
+fn kept_note(old: &str) -> &str {
+    old.split_once("; was: ").map_or(old, |(_, w)| w)
+}
+
+/// `note` with what the session itself wrote there kept after `; was: `.
+pub(crate) fn note_over(note: &str, old: &str) -> String {
+    match kept_note(old) {
+        "" => note.to_string(),
+        was => format!("{note}; was: {was}"),
+    }
 }
 
 /// The header keys a close sets past status and finished, and the keys it drops.

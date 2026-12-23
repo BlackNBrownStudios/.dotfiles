@@ -404,10 +404,12 @@ impl Controls {
             }
             out.extend(c.errors.iter().map(|e| warn(e.text())));
             if c.unlinked > 0 {
-                let t = format!(
-                    "{} of {} live sessions have no queue item (/item:none)",
-                    c.unlinked, c.live
-                );
+                let has = if c.unlinked == 1 {
+                    "session has"
+                } else {
+                    "sessions have"
+                };
+                let t = format!("{} {has} no queue item (/item:none)", c.unlinked);
                 out.push(clip_line(Line::styled(t, p.dim()), w));
             }
         }
@@ -886,7 +888,6 @@ pub mod tests {
                     ..Part::default()
                 },
             ],
-            live: 2,
             unlinked: 2,
             errors: vec![],
             ..Capacity::default()
@@ -916,6 +917,7 @@ pub mod tests {
         c.set(fixture());
         c.capacity = Some(capacity(true));
         assert!(text(&c, 140).contains("shepherd timer stopped (T reloads the runners)"));
+        assert!(text(&c, 140).contains("\n2 sessions have no queue item (/item:none)"));
 
         press(&mut c, KeyCode::Char('T'));
         assert!(text(&c, 140).contains("Reload the runners?  y/Enter yes"));
@@ -1048,13 +1050,13 @@ pub mod tests {
         c.set(fixture());
         let mut cap = capacity(true);
         cap.parts[0].text = hub_core::display::Shown::note(
-            "38 live: 14 hand, 18 dispatched (0/40 run units, 3 per pass), 6 other",
+            "14 hand, 18 dispatched (0/40 run units, 3 per pass), 6 other",
         );
         c.capacity = Some(cap);
         let p = Palette { no_color: true };
         let lines: Vec<String> = c.lines(p, 0, 80).iter().map(crate::fit::plain).collect();
         assert!(
-            lines[0].starts_with("38 live") && !lines[0].contains('|'),
+            lines[0].starts_with("14 hand") && !lines[0].contains('|'),
             "{lines:?}"
         );
         assert!(lines[1].starts_with("shepherd timer stopped"), "{lines:?}");

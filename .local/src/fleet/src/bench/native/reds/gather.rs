@@ -7,9 +7,11 @@ use super::super::io::{self, Cache};
 use super::super::{conf, reads};
 use super::{hold, live};
 use crate::bench::{board, reds, routes, watch};
+use crate::triage_files::fresh;
 use fleet_base::ere::Ere;
 use fleet_base::json::Value;
 use std::path::Path;
+use std::time::{Duration, UNIX_EPOCH};
 
 /// The queue items of the last REDS_DAYS, one value each (TRIAGE_ITEMS_CMD under the read cache).
 pub fn queue_items(cache: &Cache, now: i64) -> Result<Vec<Value>, String> {
@@ -137,6 +139,21 @@ fn rowed(rows: &str) -> Vec<String> {
         .collect()
 }
 
+/// What the last triage pass read red (TRIAGE_REDS_FILE); None when none finished in the last
+/// TRIAGE_SPENT_STALE_MIN minutes, so a stopped triage holds no red back from reds_unfixed.
+fn seen(now: i64) -> Option<reds::Seen> {
+    let file = conf::get("TRIAGE_REDS_FILE");
+    let stale = conf::whole("TRIAGE_SPENT_STALE_MIN")
+        .ok()?
+        .try_into()
+        .ok()?;
+    let now = UNIX_EPOCH + Duration::from_secs(now.try_into().ok()?);
+    let text = fresh(Path::new(&file), stale, now)?;
+    let at = std::fs::metadata(&file).and_then(|m| m.modified()).ok()?;
+    let at = at.duration_since(UNIX_EPOCH).ok()?.as_secs_f64();
+    Some(reds::seen(&String::from_utf8_lossy(&text), at))
+}
+
 /// The open rows of the KPI_BOARD board fleet-bench keyed; Err after saying so when unread.
 fn board_rows(cache: &Cache) -> Result<Vec<String>, ()> {
     let mut argv = io::words(&super::set("BENCH_NOTES_CMD"));
@@ -207,6 +224,8 @@ pub fn reds_json(cache: &Cache, now: i64) -> Result<(Vec<Value>, bool), ()> {
         merged_at: reds::merged_at(&ledger, &moved),
         moved,
         rowed: reds::rowed(&rowed),
+        seen: seen(now),
+        patience: conf::whole("TRIAGE_WATCH_AFTER").map_err(fail)? as f64,
         now: now as f64,
         hold_s: (conf::whole("HOLD_HOURS").map_err(fail)? * 3600) as f64,
         samples: conf::whole("REDS_ETA_SAMPLES").map_err(fail)? as f64,
@@ -221,11 +240,11 @@ fn lines_of(vs: &[Value]) -> String {
 /// The reds KPI lines: merged fixes whose red is back or never went (reds_unfixed), and the median
 /// minutes from queued to merged (red_fix_min_p50), `?` when the queue cannot be read; reds_unfixed
 /// alone is `?` on a partial read, since it reads what is red now and who owns it.
-pub fn counts(cache: &Cache, now: i64) -> String {
+pub fn counts(cache: &Cache, now: i64, fix: i64) -> String {
     let Ok((rows, partial)) = reds_json(cache, now) else {
         return "reds_unfixed=?\nred_fix_min_p50=?\n".into();
     };
-    reds::counts(&rows, conf::fix_since() as f64, partial).unwrap_or_else(|e| {
+    reds::counts(&rows, fix as f64, partial).unwrap_or_else(|e| {
         io::say(&format!("reds: {e}"));
         "reds_unfixed=?\nred_fix_min_p50=?\n".into()
     })

@@ -1,8 +1,8 @@
 //! What every `fleet-dispatch store` op table shares: the row shape, the route of a call to the
 //! table that lists its op, and the readers and printers an op body uses. Each module keeps its
-//! own `OPS` and the doc lines of its ops; cli.rs only chains the tables.
+//! own `OPS` and the doc lines of its ops; cli.rs only lists the tables.
 
-use fleet_base::call::{emit, need, say, Call};
+use fleet_base::call::{emit, need, Call};
 use fleet_base::json::{self, Value};
 
 /// An op's body: its exit code, or the refusal that is exit 64.
@@ -44,17 +44,6 @@ pub(crate) fn text_out(s: &str) -> i32 {
     0
 }
 
-/// A launch flag's answer: the flags on stdout, or the refusal said and exit 2 (the start stops).
-pub(crate) fn flags(r: Result<String, String>) -> i32 {
-    match r {
-        Ok(s) => text_out(&s),
-        Err(why) => {
-            say("fleet-dispatch", &why);
-            2
-        }
-    }
-}
-
 pub(crate) fn line(l: Option<String>) -> i32 {
     text_out(&l.unwrap_or_default())
 }
@@ -80,6 +69,17 @@ pub(crate) fn int(c: &Call, flag: &str) -> Result<i64, String> {
 /// A predicate's answer as its exit code: 0 for yes, 1 for no.
 pub(crate) fn verdict(yes: bool) -> i32 {
     i32::from(!yes)
+}
+
+/// A predicate's reason on stdout and exit 1, or nothing and exit 0.
+pub(crate) fn answer(why: Option<String>) -> i32 {
+    match why {
+        Some(why) => {
+            emit(why);
+            1
+        }
+        None => 0,
+    }
 }
 
 /// Whether the item on stdin passes `is`; a text that is no JSON is no item, as jq -e read it false.

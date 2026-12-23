@@ -144,9 +144,12 @@ fi
 # one that cannot cap pipes into a consumer that does, `awk 'NR<=N'`, so nothing upstream meets a
 # closed pipe. A script with no pipefail is not flagged; a library is, as it runs under its caller's:
 # a file under a lib/ directory, or a .sh or .bash with no #! first line (fleet-dispatch/epics.sh,
-# tests/helpers/*.bash), which nothing runs and a caller sources.
+# tests/helpers/*.bash), which nothing runs and a caller sources. Every .bats file is flagged too:
+# a test that sources a pipefail script runs under its pipefail, and which one does is not in its text.
+# fleet_dispatch_capability.bats read "no (external)" from an intact policy.md once the section it
+# greps outgrew sed's 4 KB write (nightly run 51275619380, ar-11554).
 # The match, quote-aware and across continued lines, is tests/lint-head.awk.
-pipe_hits=()
+pipe_files=()
 for f in "${FILES[@]}"; do
   case "$f" in
     */lib/*) ;;
@@ -158,11 +161,19 @@ for f in "${FILES[@]}"; do
       esac
       ;;
   esac
-  while IFS= read -r hit; do pipe_hits+=("$f:$hit"); done < <(awk -f tests/lint-head.awk "$f")
+  pipe_files+=("$f")
 done
-if [ "${#pipe_hits[@]}" -gt 0 ]; then
-  echo "house-rules: FAILED - command piped into head or grep -q in a pipefail script (it dies of SIGPIPE):" >&2
-  printf '  %s\n' "${pipe_hits[@]}" >&2
+mapfile -t -O "${#pipe_files[@]}" pipe_files < <(find tests -name '*.bats' -not -path 'tests/vendor/*' | sort)
+# One awk takes 5 s over the bats files (2026-12-23), so four share them. The scan's own status, which
+# pipefail carries past the sort, is read first, as in RULE 4.
+pipe_hits=$(printf '%s\0' "${pipe_files[@]}" | xargs -0 -r -P 4 -n 50 awk -f tests/lint-head.awk | sort -t: -k1,1 -k2,2n)
+pipe_rc=$?
+if [ "$pipe_rc" -ne 0 ]; then
+  echo "house-rules: FAILED - the scan for pipes into head or grep -q did not run cleanly (status $pipe_rc)" >&2
+  rc=1
+elif [ -n "$pipe_hits" ]; then
+  echo "house-rules: FAILED - command piped into head or grep -q in a pipefail script or a bats file (it dies of SIGPIPE):" >&2
+  printf '%s\n' "$pipe_hits" | sed 's/^/  /' >&2
   echo "  grep -q: a here-string, grep -q RE <<<\"\$v\" or <<<\"\$(cmd)\". head: cap inside the producer (jq first(...), grep -m N, sed '/re/{s///p;q;}', find -print -quit) or read to EOF (| awk 'NR<=N'). See tests/lint.sh." >&2
   rc=1
 else
@@ -311,7 +322,7 @@ if ! grep -qE "$su_re" <<<'  . "$REPO_ROOT/.local/bin/skill-drift"'; then
 elif ! grep -qE "$su_re" <<<'  . "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch"'; then
   echo "house-rules: FAILED - the bare-source match missed its planted fleet-dispatch entry line (tests/lint.sh rule 9 is broken)" >&2
   rc=1
-elif ! grep -qE "$su_re" <<<'  (source "$REPO_ROOT/.local/src/fleet-sessions/fleet-sessions" && x)'; then
+elif ! grep -qE "$su_re" <<<'  (source "$REPO_ROOT/.local/src/fleet-bench/fleet-bench" && x)'; then
   echo "house-rules: FAILED - the bare-source match missed its planted .local/src line (tests/lint.sh rule 9 is broken)" >&2
   rc=1
 elif grep -qE "$su_re" <<<'  source "$REPO_ROOT/.local/src/tmux/servers.sh"'; then

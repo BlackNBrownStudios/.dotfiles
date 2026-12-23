@@ -1,14 +1,14 @@
 //! The reds helpers fleet-triage calls that read files or the lines native/reds hands them: the
 //! stderr error signatures of the runners' logs (triage_log_rows' rows and log_recent's keys, one
 //! aggregation for both), the failed units' rows and resets, the cc:red_now rows another host
-//! watches, the spent-causes count, the queue items as one array and a watch's last trip.
+//! watches, the queue items as one array and a watch's last trip.
 //! native/reds/live.rs makes the reads that run other programs (log_lines' runs ledger and byte
 //! ranges, failed_units' systemctl, the Prometheus and agent-queue reads). The log lines are bytes, as the awk and sed read them: a stderr log need
 //! not be UTF-8, and its sample is cut at a byte, as `cut -c` cuts.
 
 use super::routes::{is_space, lines_of, listed, tab_read, watch_key, Ctx};
 use super::watch::{self, Sed};
-use crate::triage_files::fresh;
+use crate::board_keys::BOARD_KEY_ERE;
 use fleet_base::clock::c_space;
 use fleet_base::ere::Ere;
 use std::collections::{BTreeMap, BTreeSet};
@@ -415,16 +415,6 @@ pub fn red_since(prior: &str, items: &str, now: i64, gap: i64) -> (String, BTree
     (text, starts)
 }
 
-/// reds_spent: `reds_spent=<lines>` of the spent-causes file a triage pass rewrites, `?` when
-/// none wrote it in the last `stale_min` minutes or it cannot be read.
-pub fn reds_spent(file: &Path, stale_min: u64, now: SystemTime) -> String {
-    let Some(b) = fresh(file, stale_min, now) else {
-        return "reds_spent=?\n".into();
-    };
-    let n = b.split(|&c| c == b'\n').filter(|l| !l.is_empty()).count();
-    format!("reds_spent={n}\n")
-}
-
 /// watch_since: the epoch Sentinel's `<watch>.since` holds, when its first line is all digits;
 /// `Ok(None)` when it is not or the file is missing (a watch that never tripped), `Err` when it
 /// cannot be read.
@@ -453,8 +443,8 @@ fn cut(s: &str, n: usize) -> &str {
 /// log_lines' read of one proof state dir: each run of runs.jsonl finished at or after `since` with
 /// a numeric err range (`err[1] >= err[0]`), oldest first, whose `<name>.stderr.log` is readable and
 /// still holds the range, as `<name> TAB <err start>`; then for each line of that byte range the
-/// case-folded `err_re` matches (`grep -aiE`) and the case-folded `info_re` does not (an
-/// error-looking line that is info, never a row; empty: none is), tabs and CRs dropped, `<name> TAB
+/// case-folded `err_re` matches (`grep -aiE`) outside a board row's key ([`Errs::keeps`]) and the
+/// case-folded `info_re` does not (an error-looking line that is info, never a row; empty: none is), tabs and CRs dropped, `<name> TAB
 /// <err start> TAB <log_norm> TAB <line>`. A ledger jq could not read gives nothing, as the pipe it
 /// fed read none.
 pub fn log_lines(sd: &Path, since: i64, err_re: &str, info_re: &str) -> Result<Vec<u8>, String> {
@@ -462,6 +452,7 @@ pub fn log_lines(sd: &Path, since: i64, err_re: &str, info_re: &str) -> Result<V
     let b = std::fs::read(&ledger).map_err(|e| format!("{}: {e}", ledger.display()))?;
     let errs = Errs {
         re: Ere::icase(err_re),
+        key: Ere::new(BOARD_KEY_ERE.trim_start_matches('^')),
         info: (!info_re.is_empty()).then(|| Ere::icase(info_re)),
         norm: Sed::log_norm(),
     };
@@ -539,13 +530,18 @@ fn log_runs(ledger: &str, since: i64) -> Vec<(String, String, String)> {
 /// line (`info`), and its log_norm.
 struct Errs {
     re: Ere,
+    key: Ere,
     info: Option<Ere>,
     norm: Sed,
 }
 
 impl Errs {
+    /// A red's key names the red and says nothing of how the line went: `check(alert):
+    /// HomelabCronJobFailed x firing: sent to the outbox` filed a red about its own red (ar-11433).
     fn keeps(&self, line: &str) -> bool {
-        self.re.is_match(line) && !self.info.as_ref().is_some_and(|i| i.is_match(line))
+        self.re.is_match(line)
+            && self.re.is_match(&self.key.replace(line, "KEY", true))
+            && !self.info.as_ref().is_some_and(|i| i.is_match(line))
     }
 }
 
@@ -604,7 +600,7 @@ impl WatchReds {
     }
 
     fn state_file(&self, n: &str, ext: &str) -> Option<String> {
-        watch::cat(&format!("{}/{n}.{ext}", self.ctx.state))
+        crate::text::cat(format!("{}/{n}.{ext}", self.ctx.state))
     }
 
     /// watch_rank: a watch level is its own scale on the priority words: the level's rank, low's
@@ -780,7 +776,7 @@ impl WatchReds {
     pub fn keys(&self, state: &str) -> String {
         let mut out = String::new();
         for (path, n) in listed(&self.ctx.state, ".state") {
-            if watch::cat(&path).as_deref() != Some(state)
+            if crate::text::cat(&path).as_deref() != Some(state)
                 || watch::paused(&self.ctx.watches, &n)
                 || self.off(&n)
             {
@@ -835,7 +831,6 @@ fn what(manifest: &str) -> String {
 mod tests {
     use super::*;
     use fleet_base::test_util::{write, Scratch};
-    use std::time::Duration;
 
     #[test]
     fn log_sig_is_the_head_of_sha1sum_of_runner_tab_line() {
@@ -1055,25 +1050,6 @@ mod tests {
     }
 
     #[test]
-    fn reds_spent_counts_a_fresh_file_and_reads_a_stale_or_missing_one_as_unknown() {
-        let d = Scratch::new("triage-reds-spent");
-        let f = d.0.join("triage-spent");
-        write(&f, "a\tk\tx\n\nb\tk\ty");
-        let now = SystemTime::now();
-        assert_eq!(reds_spent(&f, 60, now), "reds_spent=2\n");
-        assert_eq!(
-            reds_spent(&f, 60, now + Duration::from_secs(3600)),
-            "reds_spent=?\n"
-        );
-        // a file written ahead of the clock is fresh, as find -mmin reads it
-        assert_eq!(
-            reds_spent(&f, 60, now - Duration::from_secs(600)),
-            "reds_spent=2\n"
-        );
-        assert_eq!(reds_spent(&d.0.join("none"), 60, now), "reds_spent=?\n");
-    }
-
-    #[test]
     fn watch_since_reads_a_first_line_of_digits_only() {
         let d = Scratch::new("triage-watch-since");
         for (n, body) in [
@@ -1232,6 +1208,35 @@ mod tests {
             format!("fix(logs): d error {sig}:\tfix(logs): d error {sig}: {first}\t#low\n"),
             "one signature for both slugs; the start count, the echoed fleet-bench row and git's reset line file nothing"
         );
+    }
+
+    /// ar-11433: 2768cdf9 was "sent to the outbox" about a red whose alert is named ...Failed.
+    #[test]
+    fn an_error_word_in_a_board_key_alone_is_no_error() {
+        let s = Scratch::new("triage-log-keys");
+        let failed = "fleet-dispatch: triage: board write failed for check(alert): HomelabCronJobFailed convergence-check firing\n";
+        let log = [
+            "fleet-dispatch: triage: check(alert): HomelabCronJobFailed convergence-check firing: sent to the outbox\n",
+            "fleet-dispatch: triage: check(watch): gateway-errors tripped since 2026-12-20: already filed\n",
+            "fleet-dispatch: could not queue fix(logs): alpha error 1a2b3c4d: waits on after gm-1 (open)\n",
+            failed,
+        ]
+        .concat();
+        write(&s.0.join("d.stderr.log"), &log);
+        write(
+            &s.0.join("runs.jsonl"),
+            &format!(
+                "{{\"name\":\"d\",\"finished\":200,\"err\":[0,{}]}}\n",
+                log.len()
+            ),
+        );
+        let out = log_lines(&s.0, 100, "error|fatal|traceback|failed", "").unwrap();
+        let out = String::from_utf8(out).unwrap();
+        let kept: Vec<&str> = out
+            .lines()
+            .filter_map(|l| l.splitn(4, '\t').nth(3))
+            .collect();
+        assert_eq!(kept, [failed.trim_end()]);
     }
 
     fn reds(s: &Scratch) -> WatchReds {

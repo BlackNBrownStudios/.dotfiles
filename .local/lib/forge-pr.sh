@@ -3,8 +3,6 @@
 #
 # forge-pr.sh - read one PR from the forge its repo lives on: so_pr_view (gh for a GitHub repo, Forgejo's
 # API in gh's shape for a Forgejo one), so_branch_prs, so_pr_dir and the so_forgejo_* calls under them.
-# Split out of session-outcomes.sh, which still sources it, so agent-queue's pr: hold reads a PR without
-# loading the transcript scan (its jq tables and two jq forks, about 40 ms of every call; ar-8600).
 # Needs origin-repo.sh (so_forge_remote, so_forgejo_hosts) and, for so_map_forgejo, project-name.sh.
 
 _FORGE_PR_LIB="${SO_LIB:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}"
@@ -30,7 +28,7 @@ SO_FORGEJO_PAGE=50
 so_forgejo_pr() { fleet_forge pr "$1" "$2"; }
 
 # so_forgejo_checks HOST/OWNER/REPO SHA - the commit's statuses as gh's statusCheckRollup, [{state, name,
-# context, detailsUrl}], so pr-ci.sh CI_JQ reads them unchanged: a warning is a pass, and of each context
+# context, detailsUrl}], so pr_ci (pr-ci.sh) reads them unchanged: a warning is a pass, and of each context
 # and Actions run only the newest post is kept (agent-core forge/api.rs checks, ar-5884). A failed page
 # fails the read, which callers retry as a lost one.
 so_forgejo_checks() { fleet_forge checks "$1" "$2"; }
@@ -224,7 +222,7 @@ so_pr_files() {
 # with a one-line reason on stdout, so a caller that logs the last line never logs an empty one. Why: a train
 # carrying two rebuilt 1M-line scenes never landed (unity-core-playground #3231, 2026-11-24), a large workflows PR
 # went unstamped (ar-8572), and its log line read "()" (ar-9057).
-# Callers: agent-land (pr_files), so_pr_files.
+# Callers: so_pr_files, agent-land's gates (forge-pr gh-files), which know the PR's forge.
 so_gh_pr_files() {
   local out oids base head diff err why cause
   # stdout only: gh's stderr carries a hint even on success, and on a failure the API's error body is on stdout.

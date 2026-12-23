@@ -1,8 +1,7 @@
 //! fleet-sessions' fact reads that call nothing back into the pass: the pending asks and which of
 //! them a session owns, holds or was handed (`pending_asks`, `asks_for`, `item_asks`, `held_asks`,
 //! `handed_asks`, `parked_of`), the pane reads (`heavy_panes`, `restored_panes`, `quiet_before`,
-//! `parked_lines` with `park_pane_gone`) and the stores' roots (`store_tops`). lib/core.sh keeps
-//! one-line wrappers under the old names, which collect calls per pass or per row. The CI health
+//! `parked_lines` with `park_pane_gone`) and the stores' roots (`store_tops`). The CI health
 //! reads (`main_state`, `pr_stuck`) are health.rs's, over the one streak rule in src/streaks.rs.
 
 use crate::acct::park::sys::tmux_read;
@@ -34,8 +33,7 @@ fn joined(set: BTreeSet<String>) -> String {
 /// line (a blocker ask names every session it stops), by path; agent-core `asks::pending_all` owns
 /// what pending and parked mean. A parked ask still holds its session: it waits on the human's later step, so the session
 /// is NEEDS with a reason that says parked, which the shepherd neither escalates nor nudges (ar-7872:
-/// with parked asks dropped, the 11-29 parks moved three sessions with work left to STALLED and into
-/// the fleet-bottleneck KPI). The third column is `parked_until` while the ask is parked, else empty.
+/// with parked asks dropped, the 11-29 parks moved three sessions with work left to STALLED). The third column is `parked_until` while the ask is parked, else empty.
 /// None when the store is there but cannot be read: collect marks its pass blind (tick keeps every
 /// last cell, as for a failed panel read) rather than drop every NEEDS. No store is no asks.
 pub fn pending_asks(root: &Path, now: u64) -> Option<String> {

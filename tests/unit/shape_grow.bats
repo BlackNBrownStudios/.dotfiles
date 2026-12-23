@@ -292,7 +292,7 @@ EOF
 @test "copy: a pasted block of six significant lines is listed; five are not" {
   cnf 'block-lines 6'; { echo '#!/usr/bin/env bash'; blk; } >"$R/a.sh"; a=$(commit)
   { echo '#!/usr/bin/env bash'; echo 'echo start'; blk; } >"$R/b.sh"
-  { echo '#!/usr/bin/env bash'; blk | head -n 5; } >"$R/c.sh"; b=$(commit)
+  { echo '#!/usr/bin/env bash'; blk | awk 'NR<=5'; } >"$R/c.sh"; b=$(commit)
   run --separate-stderr "$SG" -C "$R" "$a" "$b"
   assert_failure 1
   assert_output 'b.sh:3 copy block of 6 lines, also a.sh:2'
@@ -300,8 +300,8 @@ EOF
 
 @test "copy: a block an edit completes around an old line is listed against another file, not its own (negative control)" {
   cnf 'block-lines 6'; { echo '#!/usr/bin/env bash'; blk; } >"$R/a.sh"
-  { echo '#!/usr/bin/env bash'; blk | head -n 1; echo 'echo b'; } >"$R/b.sh"
-  { echo '#!/usr/bin/env bash'; blk | sed 's/default_branch/trunk/g'; echo 'echo c'; blk | sed 's/default_branch/trunk/g' | head -n 1; } >"$R/c.sh"; a=$(commit)
+  { echo '#!/usr/bin/env bash'; blk | awk 'NR<=1'; echo 'echo b'; } >"$R/b.sh"
+  { echo '#!/usr/bin/env bash'; blk | sed 's/default_branch/trunk/g'; echo 'echo c'; blk | sed 's/default_branch/trunk/g' | awk 'NR<=1'; } >"$R/c.sh"; a=$(commit)
   { echo '#!/usr/bin/env bash'; blk; echo 'echo b'; } >"$R/b.sh"
   { echo '#!/usr/bin/env bash'; blk | sed 's/default_branch/trunk/g'; echo 'echo c'; blk | sed 's/default_branch/trunk/g'; } >"$R/c.sh"; b=$(commit)
   run --separate-stderr "$SG" -C "$R" "$a" "$b"
@@ -710,7 +710,7 @@ tsx() { { printf 'const own = "%s";\n' "$1"; printf '%s\n' "${@:2}"; } >"$R/$1";
   run --separate-stderr "$SG" --stock --name demo "$R"
   assert_success
   assert_line 'demo_fn_over_cap=2'
-  # no baseline line for it is no `over`: its bar is fn_over_cap_max in kpi-thresholds
+  # no baseline line for it is no `over`: its bar is kpi.rs FN_OVER_CAP
   printf 'demo_functions=0\ndemo_constants=0\ndemo_blocks=0\ndemo_sites=0\n' >"$BATS_TEST_TMPDIR/base"
   run --separate-stderr "$SG" --stock --name demo --check --baseline "$BATS_TEST_TMPDIR/base" "$R"
   assert_success

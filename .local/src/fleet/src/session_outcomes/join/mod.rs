@@ -1,9 +1,8 @@
 //! The due rows joined to the queue: items, class, system, harness and the PRs each is credited with.
 
-use super::{account_dir, doc, harness_map, pr, pr_ref, print, stdin_rows, words};
+use super::{account_dir, harness_map, pr, pr_ref, words};
 use crate::dispatch::ladder;
 use agent_core::forge::remote::store_host_read;
-use fleet_base::call::Call;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
 use std::path::Path;
@@ -16,19 +15,16 @@ const HEADLESS: [&str; 3] = ["opencode", "codex", "agy"];
 /// The launcher of a gateway harness: Claude Code against the gateway.
 const GATEWAY: &str = "claude-lazer";
 
-/// `harness-of QUEUE`: stdin's rows, one with no harness given one.
-pub fn harness_op(c: &Call) -> Result<i32, String> {
-    let queue = doc(c, 0, "QUEUE")?;
+/// Gives each row with no harness one; how many had none.
+pub(super) fn stamp_harness(rows: &mut [Value], queue: &Value) -> usize {
     let names = Harnesses::load();
-    let mut rows = stdin_rows(c)?;
-    for r in &mut rows {
-        if !r.at("harness").truthy() {
-            let h = names.of(r, entry(&queue, r));
-            r.put("harness", Value::Str(h));
-        }
+    let mut n = 0;
+    for r in rows.iter_mut().filter(|r| !r.at("harness").truthy()) {
+        let h = names.of(r, entry(queue, r));
+        r.put("harness", Value::Str(h));
+        n += 1;
     }
-    print(&rows);
-    Ok(0)
+    n
 }
 
 /// The due rows joined to the queue and the roadmap, `map` the project map.

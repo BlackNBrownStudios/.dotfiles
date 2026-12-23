@@ -3,11 +3,15 @@
 //! verbs (`park`, `unpark`, `move`, `cancel-ci`, `trust`, in `park`). Usage is the tool's help
 //! (usage.txt): pick ranks the usage rows fetch.rs reads (`accounts-json`).
 
-use super::accounts::{env_set, stdout_of, which, Ctx};
+use super::accounts::Ctx;
 use super::{cli, link, park, setup, token};
+use crate::{env_set, which};
+use agent_core::cmd::unit_part;
 use fleet_base::json::{self, Value};
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// The launch verb `args` names, run here; `None` for any other call (cli.rs's report verbs).
@@ -131,16 +135,47 @@ pub fn pick(c: &Ctx, name: &str) -> Result<String, i32> {
     Ok(b.get("dir").map(Value::text).unwrap_or_default())
 }
 
-/// The telemetry label goes on per launch, as claude-telemetry.sh asks; that lib is bash, so the
-/// launch passes through one shell, which execs the scope verb with the same pid. A label call that
-/// fails (it says why on stderr) leaves the labels the launch had.
-const TELEMETRY_EXEC: &str = "set +u; . \"$HOME/.config/shared-hooks/claude-telemetry.sh\" 2>/dev/null; if declare -F claude_telemetry_launch >/dev/null && a=\"$(claude_telemetry_launch)\"; then export OTEL_RESOURCE_ATTRIBUTES=\"$a\"; fi; exec \"$@\"";
+/// `~/.config/shared-hooks/claude-telemetry.sh`, the one home of a Claude start's export environment and
+/// of the guard that keeps it on the LAN, run as a program (its header names the verbs).
+pub fn telemetry(home: &Path) -> PathBuf {
+    home.join(".config/shared-hooks/claude-telemetry.sh")
+}
+
+/// The environment claude-telemetry.sh's `verb` gives a command, read from an `env -0` run under it.
+/// Empty where the file is not deployed; empty too, said on stderr, where it is broken or older than its
+/// verbs (it then runs nothing and may still exit 0), so no start ever waits on telemetry working.
+pub fn telemetry_env(home: &Path, verb: &str) -> Vec<(OsString, OsString)> {
+    let f = telemetry(home);
+    if !f.is_file() {
+        return Vec::new();
+    }
+    let mut cmd = Command::new("bash");
+    cmd.arg(&f).args([verb, "env", "-0"]);
+    cmd.stdin(Stdio::null()).stderr(Stdio::inherit());
+    let out = fleet_base::output(&mut cmd)
+        .ok()
+        .filter(|o| o.status.success());
+    let out = out.map_or_else(Vec::new, |o| o.stdout);
+    let vars: Vec<_> = out.split(|b| *b == 0).filter_map(env_pair).collect();
+    if vars.is_empty() {
+        let f = f.display();
+        eprintln!("{f} {verb} ran nothing, so this start has no telemetry");
+    }
+    vars
+}
+
+/// One `NAME=value` of an `env -0`.
+fn env_pair(line: &[u8]) -> Option<(OsString, OsString)> {
+    let at = line.iter().position(|b| *b == b'=').filter(|at| *at > 0)?;
+    let word = |b: &[u8]| OsStr::from_bytes(b).to_os_string();
+    Some((word(&line[..at]), word(&line[at + 1..])))
+}
 
 /// `run [--acct <name>] [claude args]`: exec claude on the account pick chooses. Main is the unset
 /// dir, so an alt account inherited from a parent session is dropped, not passed on. Unattended
 /// runs pick through agentctl-run instead; runner_contract.bats fails on a claude started any other
 /// way.
-fn run(c: &Ctx, exe: &std::path::Path, args: &[String]) -> i32 {
+fn run(c: &Ctx, exe: &Path, args: &[String]) -> i32 {
     let (dir, args) = if args.first().is_some_and(|a| a == "--acct") {
         let Some(name) = args.get(1).filter(|n| !n.is_empty()) else {
             eprintln!("claude-acct run: --acct needs an account name");
@@ -153,7 +188,8 @@ fn run(c: &Ctx, exe: &std::path::Path, args: &[String]) -> i32 {
     } else {
         (pick(c, "").unwrap_or_default(), args)
     };
-    let mut cmd = Command::new("bash");
+    let mut cmd = Command::new(exe);
+    cmd.envs(telemetry_env(&agent_core::session::home(), "launch"));
     if dir.is_empty() {
         cmd.env_remove("CLAUDE_CONFIG_DIR");
     } else {
@@ -168,10 +204,7 @@ fn run(c: &Ctx, exe: &std::path::Path, args: &[String]) -> i32 {
     // An account session's harness is claude, which the Stop hook records when none is set: a
     // gateway parent's AGENT_HARNESS (claude-lazer) must not label it.
     cmd.env_remove("AGENT_HARNESS");
-    cmd.args(["-c", TELEMETRY_EXEC, "claude-acct"])
-        .arg(exe)
-        .args(["scope", "claude"])
-        .args(args);
+    cmd.args(["scope", "claude"]).args(args);
     exec_or_die("run", &mut cmd)
 }
 
@@ -201,19 +234,6 @@ fn ppid(pid: u32) -> Option<u32> {
 /// The tmux server's pid, the second field of `TMUX` (`<socket>,<server pid>,<session>`).
 fn tmux_server(tmux: &str) -> Option<String> {
     tmux.split(',').nth(1).map(str::to_string)
-}
-
-/// `systemd-escape -- <s>`, one unit-name part, so a literal `-` only separates the parts.
-fn unit_part(s: &str) -> String {
-    if s.is_empty() {
-        return String::new();
-    }
-    stdout_of(
-        Command::new("systemd-escape")
-            .args(["--", s])
-            .stderr(Stdio::null()),
-    )
-    .unwrap_or_default()
 }
 
 /// The project the working dir belongs to: project-map's `project_for_path`, the Rust twin of the
@@ -403,6 +423,22 @@ mod tests {
 
     fn rows(lines: &[&str]) -> Vec<Value> {
         lines.iter().map(|l| json::parse(l).unwrap()).collect()
+    }
+
+    #[test]
+    fn a_telemetry_file_that_runs_nothing_gives_no_environment_and_a_good_one_its_own() {
+        let s = fleet_base::test_util::Scratch::new("telemetry-env");
+        let f = telemetry(&s.0);
+        assert!(telemetry_env(&s.0, "launch").is_empty(), "not deployed");
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        // One older than its verbs only sets variables and exits 0; one with a syntax error exits 2.
+        for bad in ["export A=1\n", "if then\n"] {
+            std::fs::write(&f, bad).unwrap();
+            assert!(telemetry_env(&s.0, "launch").is_empty(), "{bad}");
+        }
+        std::fs::write(&f, "export T9=\"$1 a=b\"; exec \"${@:2}\"\n").unwrap();
+        let got = telemetry_env(&s.0, "launch");
+        assert!(got.contains(&("T9".into(), "launch a=b".into())), "{got:?}");
     }
 
     #[test]

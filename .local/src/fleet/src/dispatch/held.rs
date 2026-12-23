@@ -8,9 +8,10 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! pass-held --file PASS_HELD             the runnable items' JSON lines -> `[{kind, cause, n}]`, what the pass held each for (headroom.sh)
 //! claude-only-items --cache LANE_CACHE --ttl S --short-pass 0|1  items' JSON lines -> those claude alone may run (queue.sh claude_only_of)
+//! lane-cached SLUG                       the verdict LANE_CACHE keeps today for the item no source could take, or nothing (queue.sh lane_cached)
 //! could-start --slots N --runnable N     pass-held's answer -> the count pick_item would start (headroom.sh)
 
-use super::op::{int, lines, Ops};
+use super::op::{int, line, lines, Ops};
 use fleet_base::call::{emit, need, Call};
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
@@ -49,6 +50,38 @@ pub fn pass_held(rec: &str, items: &[Value]) -> Value {
     )
 }
 
+/// One LANE_CACHE line of `day`: its slug and verdict.
+fn lane_line<'a>(l: &'a str, day: &str) -> Option<(&'a str, Value)> {
+    let (slug, verdict) = l.strip_prefix(day)?.strip_prefix('\t')?.split_once('\t')?;
+    Some((slug, json::parse(verdict)?))
+}
+
+/// Whether a cached verdict still counts: a fallback's does for `ttl` seconds.
+fn lane_fresh(v: &Value, now: f64, ttl: f64) -> bool {
+    v.at("by").as_str() != Some("fallback") || now - v.at("cached_at").as_f64().unwrap_or(0.0) < ttl
+}
+
+/// The verdict LANE_CACHE holds for the item today, null for none that counts (lane_cached).
+fn lane_cached(cache: &str, slug: &str, (day, now, ttl): (&str, f64, f64)) -> Value {
+    let mine = |l| lane_line(l, day).filter(|(s, _)| *s == slug);
+    let found = cache.lines().find_map(mine).map(|(_, v)| v);
+    found
+        .filter(|v| lane_fresh(v, now, ttl))
+        .unwrap_or(Value::Null)
+}
+
+/// lane_cached over this machine's LANE_CACHE, for today.
+pub(crate) fn lanes() -> impl Fn(&str) -> Value {
+    let cache = std::fs::read(fleet_base::var("LANE_CACHE")).unwrap_or_default();
+    let cache = String::from_utf8_lossy(&cache).into_owned();
+    let (now, ttl) = (
+        fleet_base::clock::now(),
+        super::pace::num(&fleet_base::var("LANE_FALLBACK_TTL")),
+    );
+    let day = fleet_base::clock::local_day(now);
+    move |slug| lane_cached(&cache, slug, (&day, now as f64, ttl))
+}
+
 /// `claude-only-items`: the items claude alone may run, by the verdicts LANE_CACHE (`cache`, lines of
 /// `<day>\t<slug>\t<verdict>`) holds for `day`. A verdict marks one with `claude_only`, and a
 /// fallback's counts for `ttl` seconds, as lane_cached reads one. An item pinned to another harness
@@ -63,11 +96,8 @@ pub fn claude_only_items<'a>(
     let only: Vec<&str> = cache
         .lines()
         .filter_map(|l| {
-            let (slug, verdict) = l.strip_prefix(day)?.strip_prefix('\t')?.split_once('\t')?;
-            let v = json::parse(verdict)?;
-            let fresh = v.at("by").as_str() != Some("fallback")
-                || now - v.at("cached_at").as_f64().unwrap_or(0.0) < ttl;
-            (*v.at("claude_only") == Value::Bool(true) && fresh).then_some(slug)
+            let (slug, v) = lane_line(l, day)?;
+            (*v.at("claude_only") == Value::Bool(true) && lane_fresh(&v, now, ttl)).then_some(slug)
         })
         .collect();
     items
@@ -247,6 +277,10 @@ pub(crate) const OPS: &Ops = &[
         0,
         claude_only_items_op,
     ),
+    ("lane-cached", &[], 1, |c| {
+        let verdict = lanes()(&c.words[0]);
+        Ok(line((verdict != Value::Null).then(|| verdict.to_json())))
+    }),
     ("could-start", &["--slots", "--runnable"], 0, could_start_op),
 ];
 

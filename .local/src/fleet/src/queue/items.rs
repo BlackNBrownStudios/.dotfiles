@@ -231,12 +231,13 @@ fn comment(l: &str) -> Option<Value> {
 }
 
 /// What an item's object takes from outside its file: the hold of a queued item and the open PR a
-/// validate item is stacked on (hold-for), a weight for an item with no weight line (weight_of), and
-/// the latest finish of its `after:` items.
+/// validate item is stacked on (hold-for), why a wait on open work is over (Hold::cleared), a weight for
+/// an item with no weight line (weight_of), and the latest finish of its `after:` items.
 #[derive(Default)]
 struct Side {
     hold: String,
     stack: String,
+    cleared: String,
     weight: String,
     afin: String,
 }
@@ -245,6 +246,7 @@ impl Side {
     fn any(&self) -> bool {
         !(self.hold.is_empty()
             && self.stack.is_empty()
+            && self.cleared.is_empty()
             && self.weight.is_empty()
             && self.afin.is_empty())
     }
@@ -357,6 +359,9 @@ fn item(r: &Read1, x: Option<&Side>) -> Value {
         }
         if !x.stack.is_empty() {
             o.put("stacked_on", Value::Str(x.stack.clone()));
+        }
+        if !x.cleared.is_empty() {
+            o.put("hold_cleared", Value::Str(x.cleared.clone()));
         }
     }
     derive(&mut o, x.map_or("", |x| x.afin.as_str()));
@@ -624,7 +629,7 @@ fn active_side(
     let mut x = Side::default();
     if let Some(e) = eval.filter(|_| r.file.contains("/queued/")) {
         let h = e.hold(after, tags, &r.file, "", false);
-        (x.hold, x.stack) = (h.why, h.stack);
+        (x.hold, x.stack, x.cleared) = (h.why, h.stack, h.cleared);
     }
     if indexed && r.first("weight").is_empty() {
         x.weight = weight_for(reg, r);
@@ -824,7 +829,7 @@ pub(super) fn one_value(
         let h = Eval::new(&w)
             .cache_rbw()
             .hold(r.first("after"), r.first("tags"), f, "", false);
-        (x.hold, x.stack) = (h.why, h.stack);
+        (x.hold, x.stack, x.cleared) = (h.why, h.stack, h.cleared);
     }
     Ok(Some(item(&r, x.any().then_some(&x))))
 }

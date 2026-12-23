@@ -47,7 +47,7 @@ load 'pick'
 # Plan ar-7175 P4: 39 of 398 main commits in 48 h touched the harness and ran all 31 shards.
 @test "a tests.yml change runs the whole tier only when it reaches the jobs that run the fast tier" {
   local job n diff=
-  for job in weights image fast; do
+  for job in weights image queue-bin fast; do
     n=$(workflow_line $job)
     PICK_CHANGED=.github/workflows/tests.yml PICK_WORKFLOW_DIFF=$(workflow_hunk $((n + 3))) run --separate-stderr "$SUBJECT" unit HEAD
     assert_success

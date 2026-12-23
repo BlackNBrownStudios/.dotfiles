@@ -1,0 +1,256 @@
+//! fleet-sessions' verbs, all served in process over one Conf (conf.rs): the views of the state
+//! document (views.rs), the shepherd ledger and the labels (ledger.rs), and the passes (driver/).
+//! `store` is the pass's own child and the single reads the tests call (cli.rs).
+
+use super::driver::{self, Mode};
+use super::ledger::{Live, Refused};
+use super::views::{self, Shown};
+use super::{cli, close as chain, conf::Conf, held};
+use fleet_base::clock::now;
+use std::process::Command;
+
+/// What `fleet-sessions --help` prints.
+const SYNOPSIS: &str = include_str!("usage.txt");
+const VERBS: &str = "--fresh|--json|--write|mark|nudged|escalate|label|tick|explain|close|stages";
+/// A call no verb takes.
+const EX_USAGE: i32 = 2; // mechanism: the usage exit the ledger verbs refuse with too
+
+pub fn main(args: &[String]) -> i32 {
+    let verb = args.first().map_or("", String::as_str);
+    let words = args.get(1..).unwrap_or(&[]);
+    if verb == "store" {
+        return cli::run(words);
+    }
+    // A verb's --help is the usage, before the verb reads its arguments: `escalate --help` died on an
+    // unset word in escalate (ar-9604). stages passes it on to fleet-stages.py, which has its own.
+    let help = |w: &str| matches!(w, "-h" | "--help");
+    if help(verb) || (verb != "stages" && words.first().is_some_and(|w| help(w))) {
+        print!("{SYNOPSIS}");
+        return 0;
+    }
+    // --fresh runs the pass whatever it is before: the table, --json or --write.
+    let (verb, words) = match (verb, words.first()) {
+        ("--fresh", Some(v)) => (v.as_str(), &words[1..]),
+        _ => (verb, words),
+    };
+    let op: fn(&Conf, &[String]) -> i32 = match verb {
+        "" => |c, _| list(c),
+        "--fresh" => |c, _| pass(c, "", Mode::Rows),
+        "--json" => |c, _| pass(c, "", Mode::Json),
+        "--write" => |c, _| pass(c, "", Mode::Write),
+        "tick" => |c, _| pass(c, "", Mode::Tick),
+        "explain" => |c, w| {
+            let who = w.first().map_or("", String::as_str);
+            shown(&views::explain(&c.state, who, now()))
+        },
+        "close" => close,
+        "stages" => stages,
+        "mark" => mark,
+        "escalate" => |c, w| as_holder(c, "escalate", w),
+        "nudged" => |c, w| ledger(c, "nudged", w),
+        "label" => |c, w| ledger(c, "label", w),
+        v => {
+            eprintln!("fleet-sessions: unknown verb: {v} ({VERBS})");
+            return EX_USAGE;
+        }
+    };
+    match Conf::load() {
+        Ok(conf) => op(&conf, words),
+        Err(rc) => rc,
+    }
+}
+
+/// A view's lines on their streams, and its exit code.
+fn shown(s: &Shown) -> i32 {
+    for l in &s.err {
+        eprintln!("{l}");
+    }
+    if !s.out.is_empty() {
+        fleet_base::call::emit(s.out.join("\n"));
+    }
+    s.code
+}
+
+/// A call's exit code, or 2 once why it was refused is said.
+fn said(done: Result<i32, String>) -> i32 {
+    done.unwrap_or_else(|why| {
+        eprintln!("{why}");
+        EX_USAGE
+    })
+}
+
+fn pass(conf: &Conf, close_self: &str, mode: Mode) -> i32 {
+    driver::run(&conf.driver(close_self), mode).unwrap_or_else(|why| {
+        eprintln!("fleet-sessions: {why}");
+        1
+    })
+}
+
+/// The bare table from the state document, the one every view reads, so it costs no pass. A worker runs
+/// no timer, and its own pass is blind (held::on_worker): only the lease holder's push helps.
+fn list(conf: &Conf) -> i32 {
+    let worker = held::on_worker(&conf.state);
+    shown(&views::list_view(
+        &conf.state,
+        conf.stale_secs(),
+        &conf.order,
+        worker,
+        now(),
+    ))
+}
+
+/// `close [--json]`, the verdicts of the document `tick` wrote a minute ago; `close --self [SID]`, this
+/// session's own: on a worker from the lease holder's document (held.rs), else this machine's tick
+/// when that says now, else a fresh pass, so a PR that merged a minute ago counts.
+fn close(conf: &Conf, words: &[String]) -> i32 {
+    let word = |i: usize| words.get(i).map_or("", String::as_str);
+    if word(0) == "--judge" {
+        return said(judge(conf, word(1)));
+    }
+    if word(0) != "--self" {
+        let json = word(0) == "--json";
+        return shown(&views::close_view(
+            &conf.state,
+            conf.stale_secs(),
+            json,
+            now(),
+        ));
+    }
+    let who = Some(word(1)).filter(|w| !w.is_empty()).unwrap_or("self");
+    let live = Live::read(&conf.panel);
+    let me = match live.resolve(who) {
+        Ok(me) => me,
+        Err(Refused(_, why)) => {
+            eprintln!("{why}");
+            return EX_USAGE;
+        }
+    };
+    if held::on_worker(&conf.state) {
+        return shown(&held::close_self(conf, &me, &live.rows));
+    }
+    match held::ticked(conf, &me, &live.rows) {
+        Some(now) => shown(&now),
+        None => pass(conf, &me, Mode::Close),
+    }
+}
+
+/// `close --judge [SID]`: each JSON row on stdin out with its `pct` and `close`, as SID asking about
+/// itself when one is named. fleet-close-diff runs two versions' over the same rows, so a change to
+/// what it reads or prints breaks a comparison across it. Text that stops being JSON exits 1, after
+/// the rows before it.
+fn judge(conf: &Conf, sid: &str) -> Result<i32, String> {
+    let text = std::io::read_to_string(std::io::stdin()).map_err(|e| format!("stdin: {e}"))?;
+    let (rows, failed) = chain::add_all(&text, &conf.verdict(sid)?);
+    rows.iter().for_each(fleet_base::call::emit);
+    Ok(failed.map_or(0, |why| {
+        eprintln!("fleet-sessions: close --judge: {why}");
+        1
+    }))
+}
+
+/// watch.log replayed over a window.
+fn stages(conf: &Conf, words: &[String]) -> i32 {
+    let mut cmd = Command::new("python3");
+    cmd.arg(conf.local.join("lib/fleet-stages.py"))
+        .arg("--log")
+        .arg(conf.ledger.dir.join("watch.log"))
+        .arg("--state")
+        .arg(&conf.state)
+        .args(words);
+    match fleet_base::status(&mut cmd) {
+        Ok(s) => s.code().unwrap_or(1),
+        Err(e) => {
+            eprintln!("fleet-sessions: stages: {e}");
+            1
+        }
+    }
+}
+
+fn mark(conf: &Conf, words: &[String]) -> i32 {
+    match words.first().map(String::as_str) {
+        Some("--close") => as_holder(conf, "mark-close", &words[1..]),
+        Some("--release") => as_holder(conf, "mark-release", &words[1..]),
+        _ => as_holder(conf, "mark", words),
+    }
+}
+
+/// A ledger write is the shepherd acting: only the pass holding its lease may (fleet-shepherd holds).
+fn as_holder(conf: &Conf, op: &str, words: &[String]) -> i32 {
+    match fleet_base::status(Command::new(conf.local.join("bin/fleet-shepherd")).arg("holds")) {
+        Ok(s) if s.success() => ledger(conf, op, words),
+        Ok(s) => s.code().unwrap_or(1),
+        Err(e) => {
+            eprintln!("fleet-sessions: fleet-shepherd holds: {e}");
+            1
+        }
+    }
+}
+
+/// The ledger verb `op` (ledger.rs, where each rule and its why live); a call missing its words says its
+/// usage and exits 2.
+pub(super) fn ledger(conf: &Conf, op: &str, words: &[String]) -> i32 {
+    let l = conf.ledger();
+    let word = |i: usize| words.get(i).map_or("", String::as_str);
+    if op == "label" {
+        let live = Live::read(&conf.panel);
+        return match l.label(word(0), words.get(1..).unwrap_or(&[]), &live) {
+            Ok(labels) => {
+                fleet_base::call::emit(labels);
+                0
+            }
+            Err(why) => refused(why),
+        };
+    }
+    let usage = match op {
+        "mark-close" => "mark --close <sid>",
+        "mark-release" => "mark --release <sid>",
+        "mark" => "mark <sid> <fact>",
+        "nudged" => "nudged <sid> <fact>",
+        "escalated" => "store escalated <sid> <fact>",
+        _ => "escalate <sid> <fact>",
+    };
+    let (sid, fact) = (word(0), word(1));
+    if sid.is_empty() || (fact.is_empty() && !matches!(op, "mark-close" | "mark-release")) {
+        eprintln!("usage: fleet-sessions {usage}");
+        return EX_USAGE;
+    }
+    let done = match op {
+        "nudged" => return i32::from(!l.nudged(sid, fact)),
+        "escalated" => return i32::from(!l.escalated(sid, fact)),
+        "mark-close" => l.mark_close(sid, now()),
+        "mark-release" => l.mark_release(sid, now()),
+        "mark" => l.mark(sid, fact, now()),
+        _ => l.escalate(sid, fact, &conf.bench, now()),
+    };
+    done.map_or_else(refused, |()| 0)
+}
+
+fn refused(Refused(code, why): Refused) -> i32 {
+    if !why.is_empty() {
+        eprintln!("{why}");
+    }
+    code
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_verbs_help_is_the_usage_and_an_unknown_verb_is_refused() {
+        let run = |a: &[&str]| main(&fleet_base::call::strs(a));
+        for a in [
+            &["--help"][..],
+            &["-h"],
+            &["escalate", "--help"],
+            &["tick", "-h"],
+        ] {
+            assert_eq!(run(a), 0, "{a:?}");
+        }
+        assert_eq!(run(&["nope"]), EX_USAGE);
+        assert_eq!(run(&["--fresh", "nope"]), EX_USAGE);
+        for v in VERBS.split('|') {
+            assert!(SYNOPSIS.contains(&format!("fleet-sessions {v}")), "{v}");
+        }
+    }
+}

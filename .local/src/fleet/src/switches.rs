@@ -16,6 +16,11 @@ pub fn off_list() -> Result<String, String> {
     if let Some(v) = std::env::var_os("DISPATCH_OFF_PROJECTS") {
         return Ok(v.to_string_lossy().into_owned());
     }
+    Ok(off_of(&lines()?, "dispatch"))
+}
+
+/// The project switches, `<project>\t<field>\t<value>` a line, or the line saying why they could not be read.
+pub fn lines() -> Result<String, String> {
     let cmd = std::env::var("DISPATCH_SWITCHES_CMD").unwrap_or_default();
     let (words, shown) = if cmd.is_empty() {
         (
@@ -31,18 +36,18 @@ pub fn off_list() -> Result<String, String> {
             "{shown} failed, so which projects are off is unknown (the tag #dispatch/off on their pages)"
         ));
     }
-    Ok(off_of(&r.out))
+    Ok(r.out)
 }
 
-/// dispatch_switches_off over `sort -u` of the lines: each project whose `dispatch` field is `off`.
-pub fn off_of(lines: &str) -> String {
+/// dispatch_switches_off over `sort -u` of the lines: each project whose `field` is `off`.
+pub fn off_of(lines: &str, field: &str) -> String {
     let lines: std::collections::BTreeSet<&str> = lines.lines().collect();
     let off: Vec<&str> = lines
         .into_iter()
         .filter_map(|l| {
             let mut f = l.split('\t');
             let (p, k, v) = (f.next()?, f.next()?, f.next()?);
-            (k == "dispatch" && v == "off").then_some(p)
+            (k == field && v == "off").then_some(p)
         })
         .collect();
     off.join(" ")
@@ -56,7 +61,8 @@ mod tests {
     fn off_lists_each_dispatch_off_project_once_sorted() {
         let lines =
             "game\tdispatch\toff\napp\tdispatch\toff\ngame\tdispatch\toff\nweb\tprio\toff\n";
-        assert_eq!(off_of(lines), "app game");
-        assert_eq!(off_of(""), "");
+        assert_eq!(off_of(lines, "dispatch"), "app game");
+        assert_eq!(off_of(lines, "prio"), "web");
+        assert_eq!(off_of("", "dispatch"), "");
     }
 }

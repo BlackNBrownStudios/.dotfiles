@@ -108,7 +108,7 @@ retired() { sed -n 's/^ptask agent-runtime --owner agent retire --origin lint-sc
   assert_output --partial "in 0 of 1 files"
   [ "$(rows)" = 0 ]
   # a file not checked keeps its row
-  retired | grep -qx lint-scout:f1.sh || fail "the row of a file it did not check was not kept"
+  grep -qx lint-scout:f1.sh <<<"$(retired)" || fail "the row of a file it did not check was not kept"
   run grep -c "f1.sh" "$BATS_TEST_TMPDIR/sc.log"
   assert_output 0
   LINT_SCOUT_NOW=$((LINT_SCOUT_NOW + 8 * 86400)) run "$SCOUT"

@@ -6,7 +6,7 @@ use crate::outcome_rows::{account_dir, DAY};
 use crate::session_outcomes::inputs::prs::merged_epoch;
 use fleet_base::clock::utc_z;
 use fleet_base::ere::Ere;
-use fleet_base::json::{self, count, Value};
+use fleet_base::json::{self, count, text, Value};
 use std::collections::HashMap;
 
 /// The project of a runner's session, and of a cloud session whose PRs name none.
@@ -23,6 +23,7 @@ pub struct Facts {
     pub rework: Value,
     pub credit: Credit,
     pub bench: HashMap<String, Value>,
+    /// `{agent, cost_usd}` of each session that is a runner's.
     pub agents: HashMap<String, Value>,
     account: Ere,
 }
@@ -42,10 +43,6 @@ fn or(v: &Value, alt: Value) -> Value {
 
 fn list(v: &Value) -> Value {
     or(v, Value::Arr(vec![]))
-}
-
-fn text(s: &str) -> Value {
-    Value::Str(s.to_string())
 }
 
 fn state(pr: &Value, is: &str) -> bool {
@@ -123,7 +120,9 @@ impl Facts {
         let sid = row.at("session_id").text();
         let unbuilt = || format!("could not build the line for {sid}");
         let updated = row.at("updated").as_f64().ok_or_else(unbuilt)?;
-        let runner = m.at("entrypoint").as_str() == Some("sdk-cli");
+        // with the transcript gone, the name its last row had says it was headless
+        let was_runner = *m == Value::Null && row.at("prior_agent").truthy();
+        let runner = m.at("entrypoint").as_str() == Some("sdk-cli") || was_runner;
         let mut claims = json::unique([m.at("prs").items(), row.at("prs").items()].concat());
         claims.retain(|c| !self.gone.contains(&c.at("repo").text()));
         let prs: Result<Vec<Value>, String> = claims.iter().map(|c| self.pr(c)).collect();
@@ -133,7 +132,8 @@ impl Facts {
         projects.extend(prs.iter().map(|p| p.at("project").clone()));
         projects.retain(Value::truthy);
         projects.extend(row.at("item_projects").items().iter().cloned());
-        let agent = self.agents.get(&sid).filter(|_| runner);
+        let none = &Value::Null;
+        let call = self.agents.get(&sid).filter(|_| runner).unwrap_or(none);
         let title = or(row.at("title"), or(row.at("first_prompt"), text("")));
         let peak = || match row.at("peak_context") {
             Value::Null => Value::Null,
@@ -150,7 +150,7 @@ impl Facts {
             ("items", list(row.at("items"))),
             ("class", or_null(row.at("class"))),
             ("system", or_null(row.at("system"))),
-            ("agent", agent.map_or(Value::Null, or_null)),
+            ("agent", or_null(call.at("agent"))),
             ("title", title),
             ("updated", Value::Str(utc_z(updated as i64))),
             ("updated_epoch", row.at("updated").clone()),
@@ -161,7 +161,7 @@ impl Facts {
         let read = vec![("time_use", time_use.clone()), ("delivery", delivery)];
         let parts = [
             who,
-            self.spent(row),
+            self.spent(row, call),
             became(row, m, prs),
             did(m, runner),
             read,
@@ -169,13 +169,22 @@ impl Facts {
         Ok(Value::obj(parts.concat()))
     }
 
-    /// What the session cost and ran on.
-    fn spent(&self, row: &Value) -> Fields {
+    /// What the session cost and ran on. A runner's `call` prices the row the usage store did not.
+    fn spent(&self, row: &Value, call: &Value) -> Fields {
+        let priced = row.at("cost_usd").truthy();
+        let from_call = !priced && call.at("cost_usd").truthy();
+        let src = match from_call {
+            true => text("harness"),
+            false => Value::Null,
+        };
         vec![
             ("edits", row.at("edits").clone()),
-            ("cost_usd", or_null(row.at("cost_usd"))),
+            (
+                "cost_usd",
+                or(row.at("cost_usd"), or_null(call.at("cost_usd"))),
+            ),
             ("cost_by_model", or_null(row.at("cost_by_model"))),
-            ("cost_src", or_null(row.at("cost_src"))),
+            ("cost_src", or(row.at("cost_src"), src)),
             ("models", or_null(row.at("models"))),
             ("account", self.account(row)),
             ("effort", or_null(row.at("effort"))),

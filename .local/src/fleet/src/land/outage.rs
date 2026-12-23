@@ -1,6 +1,6 @@
 //! agent-land `--outage`, the break-glass merge during a GitHub Actions incident, as `agent-land store`
-//! ops: its gate, the worker run and the record a merge past the gate leaves. The entry keeps the two
-//! `git fetch`es, the head checks it already reads (no workflow, open runs) and `merge_step_add`.
+//! ops: its gate, the worker run and the record a merge past the gate leaves. The landing (`run`)
+//! keeps the two `git fetch`es, the head checks it already reads (no workflow, open runs) and `add_step`.
 //!
 //! Ops that take the landing (`--pr --repo --fj --pr-ref --base`, the held token on stdin); each prints
 //! its answer on stdout, or the line saying why not with exit 1:
@@ -10,14 +10,13 @@
 //!   progress on stderr; two lines, the test count (may be empty) then the worker.
 //! - `outage-note --incident I --worker W --tests N`: the body's Outage-land line, written and printed.
 //! - `outage-recall`: the Outage-land line a merged PR's body holds, nothing for none; always exit 0.
-//! - `outage-record --merged SHA --line L`: `merge_step_add`'s slug, tags, label, title and
+//! - `outage-record --merged SHA --line L`: `add_step`'s slug, tags, label, title and
 //!   detail, one a line.
 //!
 //! The rest:
 //! - `outage-incident`: GitHub's open incidents on a `COMPONENTS` component, `<name> (<impact>)` joined by
-//!   "; " (empty for none), exit 1 when provider-status read no ok or incident row (checks.sh's
-//!   outage_wait).
-//! - `outage-plan --pr N`: the `--dry-run` line.
+//!   "; " (empty for none), exit 1 when provider-status read no ok or incident row (the
+//!   checks wait).
 //! - `outage-probe --slug O/R -- CHECKOUT...`: on a worker, exit 0 when one of the checkouts is that
 //!   repo's and docker answers.
 //! - `outage-worker --slug O/R --pr N --head SHA --base-sha SHA --files F -- CHECKOUT...`: on a worker,
@@ -64,21 +63,20 @@ const TIERS: [&str; 5] = ["unit", "integ", "rust", "notes", "ui"]; // mechanism:
 const REPO_FILE: &str = ".agent-land/outage";
 
 /// The ops this module answers, each with the words it takes (probe and worker take any number).
-pub(super) const OPS: [(&str, usize); 9] = [
+pub(super) const OPS: [(&str, usize); 8] = [
     ("outage-incident", 0),
     ("outage-gate", 0),
     ("outage-run", 0),
     ("outage-note", 0),
     ("outage-recall", 0),
     ("outage-record", 0),
-    ("outage-plan", 0),
     ("outage-probe", 0),
     ("outage-worker", 0),
 ];
 
 /// The flags OP takes.
 pub(super) fn takes(op: &str, k: &str) -> bool {
-    // The entry's queue_op, which names the base on every call.
+    // The landing names the base on every call.
     let of = |own: &[&str]| PR_FLAGS.contains(&k) || k == "--base" || own.contains(&k);
     match op {
         "outage-gate" => of(&["--remote", "--head-ref", "--open-runs"]),
@@ -86,7 +84,6 @@ pub(super) fn takes(op: &str, k: &str) -> bool {
         "outage-note" => of(&["--incident", "--worker", "--tests"]),
         "outage-recall" => of(&[]),
         "outage-record" => of(&["--merged", "--line"]),
-        "outage-plan" => k == "--pr",
         "outage-probe" => k == "--slug",
         "outage-worker" => ["--slug", "--pr", "--head", "--base-sha", "--files"].contains(&k),
         _ => false,
@@ -127,9 +124,7 @@ fn incidents(status: &str) -> Option<String> {
 }
 
 fn read_incidents() -> Option<String> {
-    let bin = Some(fleet_base::var("PROVIDER_STATUS_BIN"))
-        .filter(|b| !b.is_empty())
-        .unwrap_or_else(|| "provider-status".to_string());
+    let bin = crate::var_or("PROVIDER_STATUS_BIN", "provider-status");
     let out = fleet_base::output(
         Command::new(bin)
             .args(["--json", "GitHub"])
@@ -299,6 +294,15 @@ fn repo_steps(dir: &str, rev: &str) -> Result<Vec<Line>, String> {
     }
 }
 
+/// `dir`'s checkout made ready to test as `rev`'s `setup` lines say, for a gate that runs its tests.
+pub(super) fn set_up(dir: &str, rev: &str) -> Result<(), String> {
+    let at = Path::new(dir);
+    repo_steps(dir, rev)?
+        .iter()
+        .filter(|l| l.verb == "setup")
+        .try_for_each(|l| run_line(l, at, at, "").map_err(|(_, why)| why))
+}
+
 /// What one tier's pick adds to the run: the unit and integ files, or why the run cannot stand in for
 /// CI. A whole-tier pick refuses: a full local run took 1.5h and failed on host-only tests (lesson
 /// 2026-11-30). So does a change that reaches the rust, notes or ui tier, which need the bigger images
@@ -371,7 +375,7 @@ fn pick(pr: &Pr, remote: &str, base: &str) -> Result<String, String> {
 // open incident on Actions or Webhooks, a ruleset this caller may bypass, a head with no check and no
 // run that reached the remote the quiet time ago or more, and a pick the worker can run in minutes. Each
 // refusal names the normal landing, which outage_wait carries to recovery. That the caller is the human
-// is checked by the entry, with --admin's.
+// is checked by the landing, with --admin's.
 fn gate(c: &Call, pr: &Pr) -> Result<(String, String), String> {
     let n = &pr.n;
     // gate: al-outage-land
@@ -506,7 +510,7 @@ fn run_on_worker(c: &Call, pr: &Pr) -> Result<(String, String), String> {
     Ok((counted(&text).unwrap_or("").to_string(), w))
 }
 
-/// The forge's name as the entry says it.
+/// The forge's name as a landing says it.
 fn api(pr: &Pr) -> &'static str {
     if pr.fj.is_empty() {
         "gh"
@@ -585,7 +589,7 @@ fn record(pr: &Pr, base: &str, merged: &str, line: &str, now: i64) -> [String; 5
 }
 
 /// The `--dry-run` line.
-fn plan(pr: &str) -> String {
+pub(super) fn plan(pr: &str) -> String {
     let quiet = env_secs("AGENT_LAND_OUTAGE_QUIET", QUIET_S);
     let limit = env_secs("AGENT_LAND_OUTAGE_RUN_TIMEOUT", RUN_TIMEOUT_S);
     let given = fleet_base::var("AGENT_LAND_OUTAGE_WORKERS");
@@ -866,10 +870,6 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
             for field in record(&pr, flag("--base"), flag("--merged"), flag("--line"), now) {
                 emit(field);
             }
-            0
-        }
-        "outage-plan" => {
-            emit(plan(&pr.n));
             0
         }
         "outage-probe" => probe(c)?,

@@ -1,39 +1,84 @@
-//! The pending-asks pages ledger.sh ran as jq over ask_rows' array (hub Home's order): the digest
-//! page (asks_md), the one plain line (asks_line) and the ledger's two counts (ledger_asks).
-//! ledger.sh keeps the read. A field jq could not have read the same way (an age that is not a
-//! number, a question that is not text) fails the call, as it failed the jq.
+//! The pending-asks pages of `fleet-bench asks` and the ledger's two counts, read from the
+//! `hub needs --json` document (hub Home's order, which nothing here re-ranks). A text in it is
+//! `{role, text, full}`, as `hub_core::display::Shown` serializes: hub-core's
+//! `home::bench_tests` feeds a real one through `page`, so a change to either side fails there.
+//! A field of another type fails the call, rather than print a blank or a guess.
 
 use super::R;
 use fleet_base::json::{self, Value};
-use std::cmp::Ordering;
 
-fn rows(v: &Value) -> R<&[Value]> {
-    match v {
-        Value::Arr(a) => Ok(a),
-        other => Err(format!("the asks are not a list: {}", other.to_json())),
+/// One pending ask, as `hub_core::home::needs` ranked and scored it.
+struct Ask {
+    id: String,
+    project: String,
+    question: String,
+    /// The option the asker recommends, "" for none.
+    recommend: String,
+    /// The tmux target of its live session, "" for none.
+    target: String,
+    /// It holds up a live session.
+    live: bool,
+    /// What it holds, in words, "" for nothing.
+    holds: String,
+    age_min: f64,
+}
+
+/// The whole words of a text the hub wrote: `full` when `text` is a cut of it.
+fn words(v: &Value, k: &str) -> R<String> {
+    let t = v.at(k);
+    (t.at("full").as_str())
+        .or_else(|| t.at("text").as_str())
+        .map(String::from)
+        .ok_or_else(|| format!("{k} {} is not a hub text", t.to_json()))
+}
+
+fn ask(n: &Value) -> R<Ask> {
+    let score = n.at("score");
+    Ok(Ask {
+        id: n.at("id").text(),
+        project: n.at("project").text(),
+        question: words(n, "text")?,
+        recommend: match n.at("recommend") {
+            Value::Null => String::new(),
+            _ => words(n, "recommend")?,
+        },
+        target: n.at("target").as_str().unwrap_or("").to_string(),
+        live: score.at("session").truthy(),
+        holds: words(score, "holds")?,
+        age_min: (score.at("age_min").as_f64())
+            .ok_or_else(|| format!("age_min {} is not a number", score.at("age_min").to_json()))?,
+    })
+}
+
+/// The asks of the hub's document; an Err when it could not read agent-ask, rather than no asks.
+fn asks(doc: &Value) -> R<Vec<Ask>> {
+    let (Value::Arr(needs), Value::Arr(errors)) = (doc.at("needs"), doc.at("errors")) else {
+        return Err("the hub's document has no needs and errors lists".into());
+    };
+    for e in errors {
+        let e = words(&Value::obj(vec![("error", e.clone())]), "error")?;
+        if e.contains("agent-ask") {
+            return Err(e);
+        }
     }
+    needs
+        .iter()
+        .filter(|n| n.at("kind").as_str() == Some("ask"))
+        .map(ask)
+        .collect()
 }
 
 /// An ask's wait as `agent_core::fmt::age` shows one (minutes, hours under two days, else days).
-fn wait(row: &Value) -> R<String> {
-    let h = row
-        .at("age_h")
-        .as_f64()
-        .ok_or_else(|| format!("age_h {} is not a number", row.at("age_h").to_json()))?;
-    Ok(agent_core::fmt::age((h * 3600.0) as i64))
-}
-
-fn question(row: &Value) -> R<&str> {
-    row.at("question")
-        .as_str()
-        .ok_or_else(|| format!("question {} is not text", row.at("question").to_json()))
+fn wait(a: &Ask) -> String {
+    agent_core::fmt::age((a.age_min * 60.0) as i64)
 }
 
 /// A field shown as `-` when it is "".
-fn or_dash(row: &Value, k: &str) -> String {
-    match row.at(k) {
-        Value::Str(s) if s.is_empty() => "-".into(),
-        v => v.text(),
+fn or_dash(s: &str) -> &str {
+    if s.is_empty() {
+        "-"
+    } else {
+        s
     }
 }
 
@@ -48,42 +93,40 @@ fn cell(q: &str) -> String {
     }
 }
 
-/// One section of the page: its table, or "None.".
-fn section(out: &mut String, rows: &[&Value], who: (&str, &str)) -> R<()> {
-    if rows.is_empty() {
+/// One section of the page: its table, or "None."; `who` heads and reads the second column.
+fn section(out: &mut String, asks: &[&Ask], head: &str, who: fn(&Ask) -> &str) {
+    if asks.is_empty() {
         *out += "None.\n";
-        return Ok(());
+        return;
     }
     *out += &format!(
-        "| Ask | {} | Age | Holds | Recommend | Question |\n|---|---|---|---|---|---|\n",
-        who.0
+        "| Ask | {head} | Age | Holds | Recommend | Question |\n|---|---|---|---|---|---|\n"
     );
-    for r in rows {
+    for a in asks {
         *out += &format!(
             "| {} | {} | {} | {} | {} | {} |\n",
-            r.at("id").text(),
-            r.at(who.1).text(),
-            wait(r)?,
-            or_dash(r, "holds"),
-            or_dash(r, "recommend"),
-            cell(question(r)?)
+            a.id,
+            who(a),
+            wait(a),
+            or_dash(&a.holds),
+            or_dash(&a.recommend),
+            cell(&a.question)
         );
     }
-    Ok(())
 }
 
-/// asks_md's digest page: the asks blocking a live session, then the rest; `last` is when the
+/// The digest page: the asks blocking a live session, then the rest; `last` is when the
 /// sessions were sampled.
-pub fn page(v: &Value, last: &str) -> R<String> {
-    let rows = rows(v)?;
-    let (live, rest): (Vec<&Value>, Vec<&Value>) = rows.iter().partition(|r| r.at("live").truthy());
+pub fn page(doc: &Value, last: &str) -> R<String> {
+    let asks = asks(doc)?;
+    let (live, rest): (Vec<&Ask>, Vec<&Ask>) = asks.iter().partition(|a| a.live);
     let mut out = format!(
         "# Pending asks\n\n{} pending. Sessions as sampled {last}. In hub Home's order: what each holds (its session, plan phases left, queued items after it) times how long it waited; fields: the fleet-bench skill.\n\n## Blocking a live session\n\n",
-        rows.len()
+        asks.len()
     );
-    section(&mut out, &live, ("Session", "target"))?;
+    section(&mut out, &live, "Session", |a| &a.target);
     out += "\n## No live session behind them\n\nHeadless asks and asks whose session has ended. Answer, or drop with `agent-ask drop <id>` when it no longer applies.\n\n";
-    section(&mut out, &rest, ("Project", "project"))?;
+    section(&mut out, &rest, "Project", |a| &a.project);
     Ok(out)
 }
 
@@ -95,18 +138,17 @@ fn topic(q: &str) -> Option<&str> {
 }
 
 /// An ask named without its question: its topic, else its project, and its id.
-fn name(row: &Value) -> R<String> {
-    let t = match topic(question(row)?) {
-        Some(t) => t.to_string(),
-        None => format!("a {} question", row.at("project").text()),
-    };
-    Ok(format!("{t}, ask {}", row.at("id").text()))
+fn name(a: &Ask) -> String {
+    match topic(&a.question) {
+        Some(t) => format!("{t}, ask {}", a.id),
+        None => format!("a {} question, ask {}", a.project, a.id),
+    }
 }
 
 /// The question's first sentence, its whitespace runs one space; all of it when none ends.
-fn first_sentence(row: &Value) -> R<String> {
+fn first_sentence(question: &str) -> String {
     let mut q = String::new();
-    for c in question(row)?.chars() {
+    for c in question.chars() {
         // every space in q is a whitespace run's, so a run already open ends in one
         if !c.is_whitespace() {
             q.push(c);
@@ -117,29 +159,27 @@ fn first_sentence(row: &Value) -> R<String> {
     let ends = |i: usize, c: char| {
         "?.!".contains(c) && matches!(q[i + 1..].chars().next(), None | Some(' '))
     };
-    Ok(match q.char_indices().find(|&(i, c)| ends(i, c)) {
+    match q.char_indices().find(|&(i, c)| ends(i, c)) {
         Some((i, _)) => q[..=i].to_string(),
         None => q,
-    })
+    }
 }
 
-fn meta(row: &Value) -> R<String> {
-    let rec = row.at("recommend");
-    let rec = if *rec != Value::Str(String::new()) {
-        format!(", recommend {}", rec.text())
-    } else {
-        String::new()
-    };
-    Ok(format!(" ({}{rec})", wait(row)?))
+fn meta(a: &Ask) -> String {
+    match a.recommend.as_str() {
+        "" => format!(" ({})", wait(a)),
+        r => format!(" ({}, recommend {r})", wait(a)),
+    }
 }
 
-/// asks_line's one plain line: the count, the first `top` questions with their age and
+/// The briefing's one plain line: the count, the first `top` questions with their age and
 /// recommendation as many as fit in `max` codepoints (the first always, by name when its
-/// question is too long), and where to see them all.
-pub fn line(v: &Value, top: usize, max: f64) -> R<String> {
-    let rows = rows(v)?;
-    let live = rows.iter().filter(|r| r.at("live").truthy()).count();
-    let count = match rows.len() {
+/// question is too long), and where to see them all. "" when nothing waits.
+pub fn line(doc: &Value, top: usize, max: f64) -> R<String> {
+    let asks = asks(doc)?;
+    let live = asks.iter().filter(|a| a.live).count();
+    let count = match asks.len() {
+        0 => return Ok(String::new()),
         1 => "1 question waits on you".to_string(),
         n => format!("{n} questions wait on you"),
     };
@@ -154,9 +194,9 @@ pub fn line(v: &Value, top: usize, max: f64) -> R<String> {
         n as f64 <= max
     };
     let mut l: Vec<String> = Vec::new();
-    for r in rows.iter().take(top) {
-        let m = meta(r)?;
-        let (full, short) = (first_sentence(r)? + &m, name(r)? + &m);
+    for a in asks.iter().take(top) {
+        let m = meta(a);
+        let (full, short) = (first_sentence(&a.question) + &m, name(a) + &m);
         let with = |x: &String| [&l[..], std::slice::from_ref(x)].concat();
         if fits(&with(&full)) {
             l.push(full);
@@ -167,15 +207,12 @@ pub fn line(v: &Value, top: usize, max: f64) -> R<String> {
     Ok(format!("{head}{}{tail}\n", l.join("; ")))
 }
 
-/// ledger_asks' counts: every pending ask, and those older than `stale_days`.
-pub fn counts(v: &Value, stale_days: f64) -> R<String> {
-    let rows = rows(v)?;
-    let limit = Value::Num(stale_days * 24.0);
-    let stale = rows
-        .iter()
-        .filter(|r| json::cmp(r.at("age_h"), &limit) == Ordering::Greater)
-        .count();
-    Ok(format!("asks_pending={}\nasks_stale={stale}\n", rows.len()))
+/// The ledger's counts: every pending ask, and those older than `stale_days`.
+pub fn counts(doc: &Value, stale_days: f64) -> R<String> {
+    let asks = asks(doc)?;
+    let limit = stale_days * 24.0 * 60.0;
+    let stale = asks.iter().filter(|a| a.age_min > limit).count();
+    Ok(format!("asks_pending={}\nasks_stale={stale}\n", asks.len()))
 }
 
 #[cfg(test)]
@@ -188,8 +225,7 @@ mod tests {
 
     #[test]
     fn the_first_sentence_ends_at_a_stop_before_a_space_or_the_end() {
-        let q =
-            |s: &str| first_sentence(&v(&format!(r#"{{"question":{}}}"#, json::quote(s)))).unwrap();
+        let q = first_sentence;
         assert_eq!(q("Merge it?  Context\nhere."), "Merge it?");
         assert_eq!(q("v1.2 ships. Then"), "v1.2 ships.");
         assert_eq!(q("no stop"), "no stop");
@@ -205,12 +241,17 @@ mod tests {
         assert_eq!(topic(&format!("{}: x", "y".repeat(61))), None);
     }
 
+    const DOC: &str = r#"{"errors":[{"role":"note","text":"Prometheus: reading"}],"needs":[
+      {"kind":"ask","id":"a1","project":"p","text":{"role":"note","text":"Ship...","full":"Ship | it? More."},
+       "recommend":{"role":"note","text":"yes"},"target":"s:1","score":{"session":true,"holds":{"role":"note","text":""},"age_min":210}},
+      {"kind":"session","id":"s:2","project":"p","text":{"role":"note","text":"dialog"},"score":{"session":true,"holds":{"role":"note","text":""},"age_min":1}},
+      {"kind":"ask","id":"a2","project":"q","text":{"role":"note","text":"Old one."},
+       "target":null,"score":{"session":false,"holds":{"role":"note","text":"2 items"},"age_min":24000}}]}"#;
+
     #[test]
-    fn page_line_and_counts_read_the_rows() {
-        let rows = v(r#"[
-          {"id":"a1","project":"p","question":"Ship | it? More.","recommend":"yes","target":"s:1","live":true,"holds":"","age_h":3.5},
-          {"id":"a2","project":"q","question":"Old one.","recommend":"","target":null,"live":false,"holds":"2 items","age_h":400}]"#);
-        let p = page(&rows, "Tue 13:41").unwrap();
+    fn page_line_and_counts_read_the_hubs_document() {
+        let doc = v(DOC);
+        let p = page(&doc, "Tue 13:41").unwrap();
         assert!(
             p.contains("| a1 | s:1 | 3h | - | yes | Ship \\| it? More. |\n"),
             "{p}"
@@ -224,27 +265,35 @@ mod tests {
             "{p}"
         );
         assert_eq!(
-            line(&rows, 2, 200.0).unwrap(),
+            line(&doc, 2, 200.0).unwrap(),
             "2 questions wait on you, 1 holding up a session. Top: Ship | it? (3h, recommend yes); Old one. (16d). List: fleet-bench asks.\n"
         );
         assert_eq!(
-            line(&rows, 1, 10.0).unwrap(),
+            line(&doc, 1, 10.0).unwrap(),
             "2 questions wait on you, 1 holding up a session. Top: a p question, ask a1 (3h, recommend yes). List: fleet-bench asks.\n"
         );
         assert_eq!(
-            counts(&rows, 14.0).unwrap(),
+            counts(&doc, 14.0).unwrap(),
             "asks_pending=2\nasks_stale=1\n"
         );
-        assert_eq!(page(&v("[]"), "never").unwrap().matches("None.").count(), 2);
-        assert!(line(&v(r#"[{"question":"q","age_h":null}]"#), 1, 9.0).is_err());
+        let none = v(r#"{"needs":[],"errors":[]}"#);
+        assert_eq!(page(&none, "never").unwrap().matches("None.").count(), 2);
+        assert_eq!(line(&none, 1, 160.0).unwrap(), "");
     }
 
     #[test]
-    fn a_wait_reads_as_fmt_age() {
-        let w = |h: &str| wait(&v(&format!(r#"{{"age_h":{h}}}"#))).unwrap();
-        assert_eq!(
-            (w("0.5"), w("47.9"), w("48")),
-            ("30m".into(), "47h".into(), "2d".into())
-        );
+    fn a_document_it_cannot_read_is_an_error_and_never_a_blank_or_no_asks() {
+        let bad = |from: &str, to: &str| {
+            assert!(DOC.contains(from), "{from}");
+            page(&v(&DOC.replace(from, to)), "never").unwrap_err()
+        };
+        // a text as a plain string, the shape before #5974
+        let e = bad(r#"{"role":"note","text":"Old one."}"#, r#""Old one.""#);
+        assert!(e.contains("is not a hub text"), "{e}");
+        let e = bad(r#"{"role":"note","text":"yes"}"#, r#""yes""#);
+        assert!(e.contains("recommend"), "{e}");
+        assert!(bad(r#""age_min":210"#, r#""age_min":null"#).contains("not a number"));
+        assert!(bad("Prometheus: reading", "agent-ask could not be read").contains("agent-ask"));
+        assert!(page(&v("[]"), "never").is_err());
     }
 }

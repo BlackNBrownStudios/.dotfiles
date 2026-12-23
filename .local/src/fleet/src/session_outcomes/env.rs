@@ -4,15 +4,13 @@ use super::due::When;
 use crate::dispatch::sys::var;
 use crate::outcome_rows::DAY;
 use crate::outcomes;
-use fleet_base::call::{emit, Call};
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
 use std::path::{Path, PathBuf};
 
 /// The revert window every stored row was read with; another makes rows incomparable.
 const FINAL_DAYS: i64 = 7; // mechanism: what `final` means on a row, not a knob; SO_FINAL_DAYS is for tests
-/// How long after a merge a fix that names it still counts (session-outcomes.sh has the same default
-/// for `rework` and fleet-bench).
+/// How long after a merge a fix that names it still counts (fleet-bench has the same default).
 const VERIFY_DAYS: i64 = 30; // mechanism: what `verified` means on a row; SO_REWORK_VERIFY_DAYS is for tests
 
 /// `SO_OUT`, `SO_SESSIONS`, `SO_NOW` and `SO_PROJECT_MAP` name others.
@@ -77,12 +75,6 @@ fn out_dir() -> Result<PathBuf, String> {
         Some(d) => Ok(d),
         None => agent_core::store_write_dir!("outcomes").map_err(|e| e.to_string()),
     }
-}
-
-/// `out-dir`: the store the bash verbs write (`lessons` its cache, `backfill-harness` its months).
-pub fn out_op(_: &Call) -> Result<i32, String> {
-    emit(out_dir()?.display().to_string());
-    Ok(0)
 }
 
 /// `text` written to `file`, its directory made first.

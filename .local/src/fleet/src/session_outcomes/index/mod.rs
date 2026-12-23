@@ -3,7 +3,6 @@
 use super::{pr_ref, queue, warn, words};
 use crate::ask::sys::{run, with, Opt};
 use crate::runtypes::RunTypes;
-use fleet_base::call::{emit, Call};
 use fleet_base::clock::utc_iso;
 use fleet_base::json::{self, Value};
 use std::collections::{HashMap, HashSet};
@@ -25,13 +24,6 @@ pub(super) fn queue_since(due: &[Value], now: i64) -> String {
         .reduce(f64::min)
         .unwrap_or(now as f64);
     utc_iso((oldest - BACK_SECS) as i64)[..10].to_string()
-}
-
-/// `queue-index [--since DAY]`: [`read`], printed; an unreadable queue prints `{}` and exits 1.
-pub fn queue_op(c: &Call) -> Result<i32, String> {
-    let got = read(c.flag("--since").unwrap_or_default());
-    emit(got.as_ref().map_or("{}".to_string(), Value::to_json));
-    Ok(i32::from(got.is_none()))
 }
 
 /// The queue's index from the day `since`, the oldest done day read, since `list --state all` alone

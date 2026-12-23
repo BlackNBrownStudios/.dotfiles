@@ -12,15 +12,16 @@
 //! - `hold-reds --now T`: of the queue items' array on stdin, a hold record a line; exits 1 on a
 //!   partial read.
 //! - `reds-live --now T`: the row key of each thing red now, given the hold records on stdin.
+//! - `alerts-held --watches DIR --now T [--keep]`: the check(alert) row keys a triage pass may not close yet,
+//!   a lone `*` for all of them (settle.rs); exits 1 when it cannot tell.
 //! - `watch-keys STATE`, `triage-alerts`, `alert-trip KEY`, `runner-verdicts STATE_DIR` and
 //!   `failed-units` (exits 1 when systemctl cannot list them).
-//! - `reds-counts --now T [--read-cache DIR [--share DAY]]`: the reds KPI lines. DAY is a chain
-//!   count's BENCH_QUEUE_SINCE: the queue read is cut from its one listing (io.rs Cache::read).
 //! - `ci-moved`: the moved-repo map of the PR ledger.
 
 pub(super) mod gather;
 mod hold;
-mod live;
+pub(super) mod live;
+mod settle;
 
 use super::io;
 use crate::bench::routes;
@@ -51,10 +52,10 @@ const OPS: [&str; 15] = [
     "reds-live",
     "watch-keys",
     "triage-alerts",
+    "alerts-held",
     "alert-trip",
     "runner-verdicts",
     "failed-units",
-    "reds-counts",
     "ci-moved",
 ];
 
@@ -88,9 +89,7 @@ fn printed(text: Option<String>) -> i32 {
 
 fn run(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
-        "red-items" | "reds-queue" | "hold-reds" | "reds-live" | "reds-counts" | "ci-moved" => {
-            run_reds(c)
-        }
+        "red-items" | "reds-queue" | "hold-reds" | "reds-live" | "ci-moved" => run_reds(c),
         _ => run_live(c),
     }
 }
@@ -130,6 +129,11 @@ fn run_live(c: &Call) -> Result<i32, String> {
             shown(&live::watch_reds()?.keys(state))
         }
         "triage-alerts" => shown(&live::alerts()),
+        "alerts-held" => shown(&settle::alerts_held(
+            fleet_base::call::need(c, "--watches")?,
+            fleet_base::call::whole(c, "--now")?,
+            c.flag("--keep").is_some(),
+        )?),
         "alert-trip" => shown(
             &live::alert_trip(c.word(0, "a row key")?)
                 .map(|t| format!("{t}\n"))
@@ -168,7 +172,6 @@ fn run_reds(c: &Call) -> Result<i32, String> {
                 .collect();
             shown(&lines(live::reds_live(now()?, &holds, watch().as_ref())))
         }
-        "reds-counts" => shown(&gather::counts(&super::ops::cache(c)?, now()?)),
         _ => shown(&(hold::ci_moved(&hold::Ledger::read()).to_json() + "\n")),
     })
 }

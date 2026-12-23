@@ -1,6 +1,7 @@
 # shellcheck shell=bash
-# mem0.sh - the one mem0 client config, key reader and search. Sourced by .ai-rc, agent-ask, agent-propose,
-# agentctl-dream, agentctl-nightly-sync; the remember commands and the mem0-ops skill point at it.
+# mem0.sh - the one mem0 client config, key reader and search. Sourced by .ai-rc, agent-propose,
+# agentctl-dream, agentctl-nightly-sync; run as a program (`bash mem0.sh search <query> [top_k]`, which
+# loads the config first) by agent-ask; the remember commands and the mem0-ops skill point at it.
 #
 # The endpoint, user and secret path stay out of this public repo. They live in
 # ~/.config/agentctl/mem0.env (stowed from the private overlay):
@@ -84,3 +85,11 @@ mem0_search() {
   echo "mem0 search failed (HTTP ${code:-none})" >&2
   rm -rf -- "$tmp"; return 1
 }
+
+# Run as a program, not sourced.
+if [ "${BASH_SOURCE[0]:-}" = "$0" ]; then
+  case "${1:-}:$#" in
+    search:2 | search:3) mem0_load && mem0_search "${@:2}" ;;
+    *) echo "usage: mem0.sh search <query> [top_k]" >&2; exit 2 ;;
+  esac
+fi

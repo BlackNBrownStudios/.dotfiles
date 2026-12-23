@@ -328,8 +328,9 @@ fn disagree(
             .map_or("?", |x| x.value.full())
     };
     let head = |h: &str| texts(p, h).first().cloned().unwrap_or_default();
+    let shipped = card("done").map_or("?", |c| c.big.full());
     // The chain line is the Home head's, not the Queue card's: its Done count is the Done card's.
-    bad.extend(chain_miss(&head("queue"), part("done", "Shipped")));
+    bad.extend(chain_miss(&head("queue"), shipped));
     let mut says = |what: &str, got: String, want: String| {
         // The figures lead the head; what may follow is more text, never more digits, so
         // "of 2" does not pass for "of 20".
@@ -355,8 +356,7 @@ fn disagree(
         "done",
         head("done"),
         format!(
-            "Done today: {} shipped, {checks} {}",
-            part("done", "Shipped"),
+            "Done today: {shipped} shipped, {checks} {}",
             if checks == "1" { "check" } else { "checks" }
         ),
     );
@@ -399,7 +399,6 @@ fn chain_miss(chain: &str, shipped: &str) -> Option<String> {
 /// on deck is the runnable count, not every queued item.
 fn fixture_reaches(figs: &std::collections::BTreeMap<String, i64>) {
     assert_eq!((figs["done_headline"], figs["done_prs_merged"]), (2, 3));
-    assert_eq!(figs["done_shipped"], 2);
     assert_eq!(figs["done_checks"], 1);
     assert_eq!(figs["queue_on_deck"], 1);
     assert!(figs["needs_headline"] > 0);
@@ -521,7 +520,7 @@ fn every_card_figure_reads_the_same_on_every_surface() {
         "a document that recounts on deck"
     );
     let mut f = figs.clone();
-    f.insert("done_shipped".into(), 3);
+    f.insert("done_headline".into(), 3);
     assert_eq!(
         disagree(&cards, &doc, &f, &p).len(),
         1,
@@ -1080,10 +1079,7 @@ fn the_done_card_and_the_done_section_are_one_count() {
         .iter()
         .map(|p| (p.label.full(), p.value.full()))
         .collect();
-    assert_eq!(
-        parts,
-        [("Shipped", "2"), ("Checks", "1"), ("PRs merged", "85")]
-    );
+    assert_eq!(parts, [("PRs merged", "85"), ("Checks", "1")]);
     let rows: Vec<_> = c.lists[0]
         .rows
         .iter()
@@ -1119,19 +1115,15 @@ fn a_done_source_not_read_is_a_dash_and_its_reason_never_a_zero() {
             .to_string()
     };
     assert_eq!(
-        (said("Shipped"), said("Checks"), said("PRs merged")),
-        (
-            crate::reading::NOT_READ.into(),
-            crate::reading::NOT_READ.into(),
-            "3".to_string()
-        )
+        (said("PRs merged"), said("Checks")),
+        ("3".to_string(), crate::reading::NOT_READ.into())
     );
     assert!(c
         .error
         .as_ref()
         .is_some_and(|e| e.full().contains("agent-queue")));
     // No figure either, so waybar's D: reads -, never a zero (rule 6).
-    assert!(!crate::widget_doc::figures(&[c]).contains_key("done_shipped"));
+    assert!(!crate::widget_doc::figures(&[c]).contains_key("done_headline"));
     let c = crate::cards::done(Done::read(Some(&done_queue()), None, NOW).as_ref(), None);
     // The queue answered and the day-log did not: the headline stands, the PRs are a dash.
     assert_eq!((c.big.full(), c.level), ("2", Level::Warn));

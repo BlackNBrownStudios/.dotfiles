@@ -2,8 +2,8 @@
 //! holds, the orphans among them, the board rows that carry one, and the open rows a plan has no phase
 //! for. plan-phases.sh reaches it through the `agent-queue store` plan ops (queue/planlinkops.rs), and
 //! fleet-bench counts plans_unqueued and plan_rows_loose with it in process (bench/native). The
-//! numbers (days, quiet minutes, cutover) are plan-phases.sh's: its wrappers pass them to the store ops, and
-//! the bench takes its mirrors of them (bench/native/conf.rs, pinned to the lib by a test).
+//! numbers (days, quiet minutes) are plan-phases.sh's: its wrappers pass them to the store ops, and the native
+//! callers take the mirrors here, pinned to the lib by a test.
 
 use crate::links_rules::LEAD;
 use crate::plans;
@@ -14,6 +14,23 @@ use fleet_base::json::{self, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::process::{Command, Stdio};
+
+/// plan-phases.sh `BOARD_GATED_RE`: the tag ERE of a row that waits on a gate.
+pub const BOARD_GATED_RE: &str = "^(after|at|ask|pr|hold|rbw|nightly|outbox)/";
+/// plan-phases.sh's default `PLAN_DIRS`, a dir a line, before the plan store.
+const PLAN_HOMES: [&str; 2] = [".claude/plans", ".claude-personal/plans"];
+
+/// `$PLAN_DIRS`, else the plan stores' default, colon-separated.
+pub fn plan_dirs() -> String {
+    set("PLAN_DIRS").unwrap_or_else(|| {
+        let home = agent_core::session::home();
+        let mut dirs = PLAN_HOMES
+            .map(|d| home.join(d).display().to_string())
+            .to_vec();
+        dirs.push(store());
+        dirs.join(":")
+    })
+}
 
 /// The reads a rule needs, each None when it failed: the store ops run the commands ([`Commands`]),
 /// a chain count reads through its cache.
@@ -68,6 +85,47 @@ impl Feeds for Commands {
     }
 }
 
+/// plan-phases.sh's `PLAN_LEDGER_DAYS` and `PLAN_QUIET_MIN` (plain assignments, so no env override), and
+/// its default `PLAN_CUTOVER_EPOCH`. bench/native/conf.rs's tests pin each to the bash lib.
+pub const LEDGER_DAYS: i64 = 30; // mechanism: the bash lib's number
+pub const QUIET_MIN: i64 = 60; // mechanism: the bash lib's number
+pub const CUTOVER_EPOCH: &str = "1796781600";
+
+/// `$KEY` when set and not empty.
+pub(crate) fn set(key: &str) -> Option<String> {
+    std::env::var(key).ok().filter(|v| !v.is_empty())
+}
+
+/// `$PLAN_STORE`, which plan-phases.sh resolves at load: else the registry's `plans` store.
+pub fn store() -> String {
+    set("PLAN_STORE").unwrap_or_else(|| agent_core::store::path("plans").display().to_string())
+}
+
+/// The approved-plan ledger, read over its last `days`.
+pub(crate) fn approvals(days: i64) -> Ledger {
+    Ledger {
+        file: set("PLAN_LEDGER").unwrap_or_else(|| format!("{}/approved.jsonl", store())),
+        now: fleet_base::clock::now(),
+        days,
+    }
+}
+
+/// The ledger over plan-phases.sh's window, and its cutover; None when the cutover is no number.
+pub fn window() -> Option<(Ledger, i64)> {
+    let cutover = set("PLAN_CUTOVER_EPOCH").unwrap_or_else(|| CUTOVER_EPOCH.to_string());
+    Some((approvals(LEDGER_DAYS), cutover.trim().parse().ok()?))
+}
+
+/// reconcile_plans' filing record.
+fn filed() -> String {
+    set("PLANS_FILED").unwrap_or_else(|| {
+        crate::dispatch_conf::dir()
+            .join("plans-filed")
+            .display()
+            .to_string()
+    })
+}
+
 /// The approved-plan ledger and the window it is read over.
 pub struct Ledger {
     /// approved.jsonl, one line per approval.
@@ -96,6 +154,14 @@ impl Ledger {
                 .filter(|v| v.at("epoch").as_f64().is_some_and(|e| e >= since))
                 .collect(),
         )
+    }
+
+    /// The project on the newest approval of `plan` in the window, by its file name; None with no approval
+    /// there or a ledger that does not parse.
+    pub(crate) fn approved_for(&self, plan: &str) -> Option<String> {
+        let mut es = self.recent()?;
+        es.retain(|e| basename(&field(e, "plan")) == basename(plan));
+        newest(es).map(|e| field(&e, "project"))
     }
 }
 
@@ -228,6 +294,16 @@ pub fn orphaned(unheld: Vec<Value>, f: &dyn Feeds) -> Option<Vec<Value>> {
     )
 }
 
+/// [`orphaned`] over the live reads; None when the ledger, the sessions or the queue cannot be read.
+pub fn orphans() -> Option<Vec<Value>> {
+    let home = agent_core::session::home().display().to_string();
+    let recent = recent_transcripts(&home, QUIET_MIN);
+    orphaned(
+        unheld(&approvals(LEDGER_DAYS), &Commands, &recent)?,
+        &Commands,
+    )
+}
+
 fn details(row: &Value) -> Vec<String> {
     match row.at("details") {
         Value::Arr(a) => a.iter().map(Value::text).collect(),
@@ -314,16 +390,24 @@ pub fn carried(plan: &str, rows: &[String], filed: &str) -> bool {
         || std::fs::read(filed).is_ok_and(|b| filed_covers(&String::from_utf8_lossy(&b), plan))
 }
 
-/// plans_unqueued's plans: each orphan the board and the filing record do not carry, with whether it
-/// was approved before `cutover`, which reconcile_plans never files (only a hand `add --plan` does).
-/// None when the plans or, with an orphan, the board cannot be read.
+/// A plan [`unfiled`] counts, by its newest approval.
+pub struct Unfiled {
+    pub plan: String,
+    pub project: String,
+    /// When it was approved, in unix seconds.
+    pub approved: i64,
+    /// Approved before the cutover: reconcile_plans never files it, only a hand `add --plan` does.
+    pub old: bool,
+}
+
+/// plans_unqueued's plans: each orphan the board and the filing record do not carry. None when the plans or, with an orphan, the board cannot be read.
 pub fn unfiled(
     l: &Ledger,
     f: &dyn Feeds,
     recent: &HashSet<String>,
     filed: &str,
     cutover: i64,
-) -> Option<Vec<(bool, String)>> {
+) -> Option<Vec<Unfiled>> {
     let orphans = orphaned(unheld(l, f, recent)?, f)?;
     if orphans.is_empty() {
         return Some(Vec::new());
@@ -332,10 +416,44 @@ pub fn unfiled(
     Some(
         orphans
             .iter()
-            .map(|o| (epoch(o).floor() < cutover as f64, field(o, "plan")))
-            .filter(|(_, plan)| !carried(plan, &rows, filed))
+            .map(|o| {
+                let approved = epoch(o).floor() as i64;
+                Unfiled {
+                    plan: field(o, "plan"),
+                    project: field(o, "project"),
+                    approved,
+                    old: approved < cutover,
+                }
+            })
+            .filter(|u| !carried(&u.plan, &rows, filed))
             .collect(),
     )
+}
+
+/// [`unfiled`] over the live ledger, transcripts and filing record.
+pub fn backlog(f: &dyn Feeds) -> Option<Vec<Unfiled>> {
+    let (ledger, cutover) = window()?;
+    let home = agent_core::session::home().display().to_string();
+    unfiled(
+        &ledger,
+        f,
+        &recent_transcripts(&home, QUIET_MIN),
+        &filed(),
+        cutover,
+    )
+}
+
+/// The `n` plans of the [`backlog`] that only the human files, oldest approval first, read live:
+/// what the daily Decisions batch lists (ask/due.rs). None when a read failed.
+pub fn oldest_old(n: usize) -> Option<Vec<Unfiled>> {
+    backlog(&Commands).map(|plans| oldest(plans, n))
+}
+
+fn oldest(mut plans: Vec<Unfiled>, n: usize) -> Vec<Unfiled> {
+    plans.retain(|p| p.old);
+    plans.sort_by(|a, b| (a.approved, &a.plan).cmp(&(b.approved, &b.plan)));
+    plans.truncate(n);
+    plans
 }
 
 /// Each board row the plan owns, sorted: what every phase line takes, ticked or not,
@@ -410,7 +528,7 @@ fn filed_by(log: &str) -> Option<HashMap<String, Vec<String>>> {
     Some(out)
 }
 
-/// plan_loose_rows: each row `item` filed still open on the agent lane that no phase of the plan
+/// The loose gate's rows (`land::gate::item`): each row `item` filed still open on the agent lane that no phase of the plan
 /// takes, not a plan's phase row, and not `own`, the row the item works: a found blocker the plan does
 /// not own. None when the record or the board cannot be read.
 pub fn loose_rows(plan: &str, item: &str, own: &str, f: &dyn Feeds) -> Option<Vec<String>> {
@@ -480,15 +598,19 @@ struct Candidate {
     base: String,
     epic: String,
     open: bool,
+    /// It has a `## Phases` section, so a phase can be added to it.
+    phases: bool,
 }
 
 /// plans_loose: `{plan, row, project, title}` for each open agent-lane row a plan owns no phase for: a
 /// row of its `epic:` while the plan is still open (plans::open), or one a queue item naming the plan
 /// filed, that no plan's phase takes. A finished plan claims no row of its epic: that row is the epic's
 /// own work and already waits on the board (2026-11-29: 96 filed, 92 dropped as dups). A row goes to
-/// the first plan that claims it. Not rows of a plan's own chain, an epic, a check(epics) verify row,
-/// or the row an item of the plan works. None, never empty, when the ledger, board, chain event log or
-/// queue cannot be read: a blind pass finds none.
+/// the first plan that claims it and has a `## Phases` section: no phase can be added to a plan with
+/// none, so its claim was a red nothing could clear, and hid the row from a plan that could take it
+/// (ar-11056). Not rows of a plan's own chain, an epic, a check(epics) verify row, or the row an item
+/// of the plan works. None, never empty, when the ledger, board, chain event log or queue cannot be
+/// read: a blind pass finds none.
 pub fn loose(which: Plans, f: &dyn Feeds, home: &str) -> Option<Vec<Value>> {
     let files = plan_files(which)?;
     if files.is_empty() {
@@ -504,7 +626,7 @@ pub fn loose(which: Plans, f: &dyn Feeds, home: &str) -> Option<Vec<Value>> {
     let standing = standing_epics(&rows);
     let rows = claimable(&rows);
     let filed = filed_by(&f.log()?)?;
-    let mut found: Vec<(&str, &Value)> = Vec::new();
+    let mut found: Vec<(&Candidate, &Value)> = Vec::new();
     for c in &candidates {
         let items = slugs.get(&c.base).map(Vec::as_slice).unwrap_or_default();
         let own: HashSet<&String> = items.iter().filter_map(|s| own_row.get(s)).collect();
@@ -518,7 +640,7 @@ pub fn loose(which: Plans, f: &dyn Feeds, home: &str) -> Option<Vec<Value>> {
             let id = field(r, "id");
             let linked = (claims && field(r, "parent") == c.epic) || by_items.contains(&id);
             if linked && !own.contains(&id) {
-                found.push((&c.plan, r));
+                found.push((c, r));
             }
         }
     }
@@ -556,6 +678,7 @@ fn candidates(
             let named = !epic.is_empty() || slugs.contains_key(&name);
             (named && !plans::superseded(&plan)).then(|| Candidate {
                 open: plans::open(&plan, home),
+                phases: plans::has_phases(&text),
                 base: name,
                 epic,
                 plan,
@@ -574,21 +697,21 @@ fn claimable(rows: &[Value]) -> Vec<&Value> {
         .collect()
 }
 
-/// plans_loose's answer: each found row once, under the first plan that found it, a row any of these
-/// plans takes being owned whichever plan found it loose.
-fn untaken(found: Vec<(&str, &Value)>) -> Vec<Value> {
-    let finders: BTreeSet<&str> = found.iter().map(|(p, _)| *p).collect();
+/// plans_loose's answer: each found row once, under the first plan that found it and can be given a
+/// phase, a row any of these plans takes (its `rows:` line too) being owned whichever plan found it loose.
+fn untaken(found: Vec<(&Candidate, &Value)>) -> Vec<Value> {
+    let finders: BTreeSet<&str> = found.iter().map(|(c, _)| c.plan.as_str()).collect();
     let taken: HashSet<String> = finders.into_iter().flat_map(taken_rows).collect();
     let mut seen = HashSet::new();
     found
         .into_iter()
-        .filter(|(_, r)| {
+        .filter(|(c, r)| {
             let id = field(r, "id");
-            !taken.contains(&id) && seen.insert(id)
+            c.phases && !taken.contains(&id) && seen.insert(id)
         })
-        .map(|(plan, r)| {
+        .map(|(c, r)| {
             Value::Obj(vec![
-                ("plan".into(), Value::Str(plan.into())),
+                ("plan".into(), Value::Str(c.plan.clone())),
                 ("row".into(), r.at("id").clone()),
                 ("project".into(), r.at("project").clone()),
                 ("title".into(), Value::Str(title(&field(r, "text")))),
@@ -685,6 +808,39 @@ mod tests {
     }
 
     #[test]
+    fn the_shells_gate_tags_and_plan_dirs_are_mirrored() {
+        let lib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/plan-phases.sh");
+        let text = std::fs::read_to_string(lib).unwrap();
+        let [a, b] = PLAN_HOMES.map(|d| format!("$HOME/{d}"));
+        for want in [
+            format!("\nBOARD_GATED_RE='{BOARD_GATED_RE}'\n"),
+            format!("\n: \"${{PLAN_DIRS:={a}:{b}${{PLAN_STORE:+:$PLAN_STORE}}}}\"\n"),
+        ] {
+            assert!(text.contains(&want), "{want}");
+        }
+    }
+
+    #[test]
+    fn the_batch_takes_the_oldest_plans_before_the_cutover() {
+        let plan = |name: i64, approved: i64, old: bool| Unfiled {
+            plan: format!("/p/{name}.md"),
+            project: "demo".into(),
+            approved,
+            old,
+        };
+        // 1 is the oldest of all but no pick of the human's: approved since the cutover
+        let plans = vec![
+            plan(4, 40, true),
+            plan(1, 10, false),
+            plan(3, 30, true),
+            plan(2, 20, true),
+        ];
+        let got: Vec<String> = oldest(plans, 2).into_iter().map(|p| p.plan).collect();
+        assert_eq!(got, ["/p/2.md", "/p/3.md"]);
+        assert_eq!(oldest(vec![plan(2, 20, true)], 5).len(), 1);
+    }
+
+    #[test]
     fn a_plan_is_unheld_at_its_newest_approval_unless_a_session_of_any_holds_it() {
         let s = Scratch::new("planlinks-unheld");
         let l = ledger(
@@ -765,6 +921,29 @@ mod tests {
         );
         // NEGATIVE CONTROL: a board that cannot be read is no answer
         assert_eq!(loose(Plans::One(&plan), &fake(""), "/h"), None);
+    }
+
+    #[test]
+    fn a_plan_with_no_phases_section_leaves_its_epics_row_to_one_that_can_take_it() {
+        let s = Scratch::new("planlinks-no-phases");
+        let bare = s.0.join("bare.md");
+        write(&bare, "# B\n\nepic: ar-9\n\n## Changes\n\n- one\n");
+        let taker = s.0.join("taker.md");
+        write(&taker, PLAN);
+        let (bare, taker) = (bare.to_string_lossy(), taker.to_string_lossy());
+        let f = fake(&format!(r#"{{"rows":[{}]}}"#, row("ar-91", "")));
+        let claimed_by = |lines: &[String]| -> Vec<String> {
+            let got = loose(Plans::Approved(&ledger(&s, lines), 0), &f, "/h").unwrap();
+            got.iter().map(|v| field(v, "plan")).collect()
+        };
+        let newer = entry(9_900_000, &bare, "a");
+        assert!(claimed_by(std::slice::from_ref(&newer)).is_empty());
+        // the bare plan is the newer approval, and the older plan still gets the row
+        let both = [newer, entry(9_800_000, &taker, "b")];
+        assert_eq!(claimed_by(&both), [taker.to_string()]);
+        // a row its `rows:` line names is owned, so the older plan is not handed it
+        write(Path::new(&*bare), "# B\n\nepic: ar-9\nrows: ar-91\n");
+        assert!(claimed_by(&both).is_empty());
     }
 
     #[test]

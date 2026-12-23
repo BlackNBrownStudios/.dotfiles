@@ -49,6 +49,47 @@ pub fn this_host() -> String {
         .unwrap_or_else(short_name)
 }
 
+/// Another machine holds the fleet lease: `fleet-lease held` says 1 only then, 2 with no holder known.
+pub fn lease_elsewhere() -> bool {
+    const HELD_ELSEWHERE: i32 = 1; // mechanism: fleet-lease held's exit code
+    let held = fleet_base::status(
+        Command::new(lease_tool())
+            .arg("held")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    );
+    held.is_ok_and(|s| s.code() == Some(HELD_ELSEWHERE))
+}
+
+/// The machine that holds `lease` (fleet or tools), as fleet-hosts.sh's fleet_lease_host reads it: empty
+/// for this one, the other machine's name, none when no holder is known (a holder named for this machine
+/// is its own lapsed record). Both reads are local, no network.
+pub fn lease_holder(lease: &str) -> Option<String> {
+    let ask = |verb: &str| {
+        fleet_base::output(
+            Command::new(lease_tool())
+                .args([verb, "--lease", lease])
+                .stdin(Stdio::null())
+                .stderr(Stdio::null()),
+        )
+        .ok()
+    };
+    if ask("held").is_some_and(|o| o.status.success()) {
+        return Some(String::new());
+    }
+    let o = ask("holder").filter(|o| o.status.success())?;
+    let host = String::from_utf8_lossy(&o.stdout).trim_end().to_string();
+    (!host.is_empty() && host != this_host()).then_some(host)
+}
+
+/// This machine holds the fleet lease, as it last read it (no network): `fleet-lease held` exits 0.
+pub fn lease_held() -> bool {
+    let mut held = Command::new(lease_tool());
+    held.arg("held").stdin(Stdio::null()).stderr(Stdio::null());
+    fleet_base::output(&mut held).is_ok_and(|o| o.status.success())
+}
+
 /// The fleet lease tool: FLEET_LEASE, else `fleet-lease`.
 pub fn lease_tool() -> String {
     std::env::var("FLEET_LEASE")
@@ -581,17 +622,24 @@ pub fn list(cfg: &Cfg, group: &str) -> Vec<Value> {
     text(cfg).map_or_else(Vec::new, |t| hosts_of(&t, group))
 }
 
-/// The fleet roster: the caller's FLEET_HOSTS_JSON (fleet-hosts.sh's once-per-shell copy, or a test's)
-/// when it holds one, else read now.
-pub fn roster() -> Vec<Value> {
-    match std::env::var("FLEET_HOSTS_JSON") {
-        Ok(text) => fleet_base::json::values(&text),
-        Err(_) => {
-            let cfg = Cfg::from_env();
-            list(&cfg, &cfg.group)
-        }
-    }
+/// The fleet roster, one JSON object a line: the caller's FLEET_HOSTS_JSON (fleet-hosts.sh's
+/// once-per-shell copy, or a test's) when it holds one, else read now. A caller that starts others
+/// that read it hands them this text as their FLEET_HOSTS_JSON.
+pub fn roster_text() -> String {
+    std::env::var("FLEET_HOSTS_JSON").unwrap_or_else(|_| {
+        let cfg = Cfg::from_env();
+        let rows: Vec<String> = list(&cfg, &cfg.group).iter().map(Value::to_json).collect();
+        rows.join("\n")
+    })
 }
+
+/// [`roster_text`], parsed.
+pub fn roster() -> Vec<Value> {
+    fleet_base::json::values(&roster_text())
+}
+
+/// ssh's own exit, which `fleet-host-run` passes on, for a host that did not answer.
+pub const SSH_LOST: i32 = 255; // mechanism: ssh(1), EXIT STATUS
 
 /// `fleet-host-run`, the one ssh path to a worker: the checkout's own, else the one on PATH.
 pub fn host_run() -> String {

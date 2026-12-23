@@ -1,9 +1,9 @@
-//! A pass's step times (pass.sh's pass_steps_cut and pass_slowest, plan P127): how many passes in
+//! A pass's step times (pass_lines.rs and stats.rs read them): how many passes in
 //! a row hit their deadline before any start, and the longest step of this one.
 
 use fleet_base::json::{self, Value};
 
-/// pass_steps_cut: the newest records of PASS_STEPS_LOG, counted back while each is a pass that
+/// The newest records of `pass-steps.jsonl`, counted back while each is a pass that
 /// stopped with nothing started. A log that does not parse whole reads 0, as jq's error did.
 pub fn steps_cut(log: &str) -> usize {
     let mut cut = Vec::new();
@@ -23,7 +23,7 @@ pub fn steps_cut(log: &str) -> usize {
     cut.iter().rev().take_while(|c| **c).count()
 }
 
-/// pass_slowest -> `<step> <N>s`: the longest of PASS_TIMES (`<step> <N>s, ...`) and the step still
+/// `<step> <N>s`: the longest of PASS_TIMES (`<step> <N>s, ...`) and the step still
 /// open when the pass stopped, `open` seconds in; the first of a tie.
 pub fn slowest(times: &str, open: i64) -> String {
     let mut steps: Vec<String> = Vec::new();

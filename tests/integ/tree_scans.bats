@@ -87,7 +87,8 @@ setup() {
 # set it is the empty-input guard: a scan that found no libs block at all would read as clean.
 @test "no split tool falls back from SPLIT_BIN" {
   run bash -c "grep -rlI '^SPLIT_BIN=' '$REPO_ROOT'/.local/src | wc -l"
-  [ "$output" -ge 4 ]
+  # Each port to Rust takes one away, so this asks only that the scan still finds a split tool.
+  [ "$output" -ge 1 ]
   run grep -rnIF 'SPLIT_BIN:-' "$REPO_ROOT/.local"
   assert_output ''
 }
@@ -120,7 +121,7 @@ setup() {
   tree=$(git -C "$REPO_ROOT" ls-files -s -- ':(glob).local/src/*/lib/*.sh' ':(glob).local/src/*' ':(glob).local/src/*/*' \
     .local/bin .local/lib .claude/hooks .config/shared-hooks | awk '$1 != 120000 && $1 != 160000 { print $4 }' |
     while read -r f; do
-      [[ "$f" == *.sh ]] || head -n 1 "$REPO_ROOT/$f" | grep -qE '^#!.*[/ ](ba)?sh( |$)' && echo "$f"
+      [[ "$f" == *.sh ]] || grep -qE '^#!.*[/ ](ba)?sh( |$)' <<<"$(head -n 1 "$REPO_ROOT/$f" | tr -d '\0')" && echo "$f"
     done | sort -u)
   # An empty read on either side is a broken parse, not a clean map.
   [ "$(grep -c . <<<"$map")" -gt 300 ] || fail "read $(grep -c . <<<"$map") files from the Rust or bash table; its heading or row shape changed"

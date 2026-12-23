@@ -1,20 +1,22 @@
-//! What a landing reads from the PR body, as `agent-land store` ops, each on the body on stdin. A gate
-//! op exits 0 with the line the gate prints, or 1 with the line it fails on.
+//! What a landing reads from the PR body: the checks its gates call (`gate`), each Ok or the line the gate
+//! fails on, and the reads and writes of the steps after the merge (`run`).
 //!
-//! - `body-review`: the body has a `Review: /code-review <level>, <what it found and what you did>`
-//!   line (review_gate, a tier-3 item: fix-red step 5). The first `Review: ` line is the one read, and
+//! - `review`: the body has a `Review: /code-review <level>, <what it found and what you did>`
+//!   line (the review gate, a tier-3 item: fix-red step 5). The first `Review: ` line is the one read, and
 //!   a what that says n/a, none, -, tbd or todo is no review.
-//! - `body-removed -- REF`: the body has one `Removed:` line naming what the change deleted, and each
-//!   name it gives in backticks is gone in the diff from the merge base with REF to HEAD (subtract_gate,
+//! - `removed`: the body has one `Removed:` line naming what the change deleted, and each
+//!   name it gives in backticks is gone in the diff from the merge base with REF to HEAD (the subtract gate,
 //!   Subtract First in the global CLAUDE.md). `Removed: none, <why>` (or `nothing`) names why nothing
-//!   could go instead; a bare `none` or `n/a` is no why.
-//! - `body-escapes -- REF`: each `Dup:` or `Bash:` line names an open row that names what it lists, and a
+//!   could go instead; a bare `none` or `n/a` is no why. When that change adds a code file (new_code), it
+//!   needs a `Cleanup:` line too: `Cleanup: <row id> <old use>...`, an open row at #high or above that
+//!   names each old use left behind and is none of the rows this landing closes, or `Cleanup: none, <why no old path exists>` (cleanup).
+//! - `escapes`: each `Dup:` or `Bash:` line names an open row that names what it lists, and a
 //!   `Bash:` line names no tool whose `.local/bin` entry at the merge base with REF is a Rust front
-//!   (shape_gate; shape-grow refuses the same line).
-//! - `body-steps`: the `After deploy:` steps deploy_steps files, each as `<at: hold>\x1f<slug key>\x1f<step>`.
-//! - `body-stamp -- ITEM`: the body with its one `Item: ITEM` line (stamp_item).
-//! - `body-scratch`: deletes each ~/.cache copy of the merged body (score_body), printing what went.
-//! - `step-is-cmd`: exit 0 when the step on stdin is one shell command line, not prose (deploy_steps).
+//!   (the shape gate; shape-grow refuses the same line).
+//! - `steps`: the `After deploy:` steps deploy_steps files, each as `<at: hold>\x1f<slug key>\x1f<step>`.
+//! - `stamp`: the body with its one `Item: ` line.
+//! - `drop_scratch`: deletes each ~/.cache copy of the merged body, saying what went.
+//! - `is_cmd`: whether a step is one shell command line, not prose (deploy_steps).
 //!
 //! Why each piece is here:
 //! - Only the review gate enforced a body line before; Subtract First ("the PR body names what went, or
@@ -27,28 +29,18 @@
 //!   dotfiles PRs, this check failed one body that named on its Removed: line what it moved.
 //! - Backticked words that are no code name are not checked: anything with a space, a row id
 //!   (`ar-10469`) and a PR ref (`#6100`).
+//! - `Removed: none, the old path stays for now` passed on a new file beside the old one, with no row
+//!   owing the deletion (ar-11172). 3 of 32 `none` bodies in dotfiles added a code file, and two of
+//!   those replaced nothing, so the second form of the line states that.
 //! - A git that cannot answer refuses (exit 1 naming it), so a broken read never passes a claim.
 
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use agent_core::{session, sheet_rows};
+use agent_core::{priority, sheet_rows};
 
-use super::cli::{words, NO_ANSWER};
 use super::plumb::lastline;
-use fleet_base::call::{emit, Call};
-
-/// The ops this module answers, each with the words it takes.
-pub(super) const OPS: [(&str, usize); 7] = [
-    ("body-review", 0),
-    ("body-removed", 1),
-    ("body-escapes", 1),
-    ("body-steps", 0),
-    ("body-stamp", 1),
-    ("body-scratch", 0),
-    ("step-is-cmd", 0),
-];
 
 const REVIEW_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 /// A what or a why that says nothing.
@@ -89,32 +81,36 @@ pub enum Claim {
     Names(Vec<String>),
 }
 
-/// The text after `Removed:` on a body line, a list bullet allowed before it.
-fn removed_text(line: &str) -> Option<&str> {
-    let l = line.trim_start();
-    let l = l
-        .strip_prefix("- ")
-        .or_else(|| l.strip_prefix("* "))
-        .unwrap_or(l);
-    l.strip_prefix("Removed:").map(str::trim)
+/// The text after `<KEY>:` on each body line that leads with it, a list bullet allowed before it.
+fn texts<'a>(body: &'a str, key: &'a str) -> impl Iterator<Item = &'a str> {
+    body.lines().filter_map(move |l| {
+        let l = l.trim_start();
+        let item = l.strip_prefix("- ").or_else(|| l.strip_prefix("* "));
+        let text = item.unwrap_or(l).strip_prefix(key)?;
+        text.strip_prefix(':').map(str::trim)
+    })
 }
 
-/// A `<code>-<n>` row id, as a body line writes one (`ar-10469`).
-fn row_ref(w: &str) -> bool {
-    w.split_once('-').is_some_and(|(code, n)| {
-        let all = |s: &str, f: fn(&u8) -> bool| !s.is_empty() && s.bytes().all(|b| f(&b));
-        all(code, u8::is_ascii_lowercase) && all(n, u8::is_ascii_digit)
-    })
+/// The why of a `none, <why>` or `nothing, <why>` text, empty when it says nothing; None for any other text.
+fn none_why(text: &str) -> Option<&str> {
+    let is = |w: &&str| text.to_lowercase().starts_with(*w);
+    let why = &text[["none", "nothing"].iter().find(|w| is(w))?.len()..];
+    let why = why.trim_start_matches(|c: char| ",:.;".contains(c) || c.is_whitespace());
+    let nothing = SAYS_NOTHING.contains(&why.to_lowercase().trim_end_matches('.'));
+    Some(if nothing { "" } else { why })
 }
 
 /// A backticked word that names code: no space, not a row id or a PR ref.
 fn code_name(w: &str) -> bool {
-    !w.is_empty() && !w.contains(char::is_whitespace) && !w.starts_with('#') && !row_ref(w)
+    !w.is_empty()
+        && !w.contains(char::is_whitespace)
+        && !w.starts_with('#')
+        && !sheet_rows::is_row_id(w)
 }
 
 /// The claim BODY's one `Removed:` line makes, else the line the gate fails on.
 pub fn claim(body: &str) -> Result<Claim, String> {
-    let lines: Vec<&str> = body.lines().filter_map(removed_text).collect();
+    let lines: Vec<&str> = texts(body, "Removed").collect();
     let text = match lines.as_slice() {
         [t] => *t,
         [] => {
@@ -125,15 +121,11 @@ pub fn claim(body: &str) -> Result<Claim, String> {
         }
         _ => return Err(format!("{} \"Removed:\" lines in the PR body: keep one. {REMOVED_FIX}", lines.len())),
     };
-    let low = text.to_lowercase();
-    if let Some(why) = ["none", "nothing"].iter().find_map(|w| low.strip_prefix(w)) {
-        let why = why.trim_start_matches(|c: char| {
-            c == ',' || c == ':' || c == '.' || c == ';' || c.is_whitespace()
-        });
-        if why.is_empty() || SAYS_NOTHING.contains(&why.to_lowercase().trim_end_matches('.')) {
+    if let Some(why) = none_why(text) {
+        if why.is_empty() {
             return Err(format!("\"Removed: {text}\" gives no why: write \"Removed: none, <why nothing could go>\". {REMOVED_FIX}"));
         }
-        return Ok(Claim::None(text[text.len() - why.len()..].to_string()));
+        return Ok(Claim::None(why.to_string()));
     }
     let names: Vec<String> = text
         .split('`')
@@ -192,15 +184,77 @@ pub(crate) fn git(args: &[&str]) -> Result<String, String> {
         .ok_or_else(|| fail(lastline(&err)))
 }
 
+/// The extensions of a code file.
+const CODE_EXT: &str = "sh bash zsh awk jq py rb pl lua php ps1 rs go c h cc cpp hpp cs java kt swift js mjs cjs jsx ts tsx gd";
+/// The directories, and the stems or their last words, of a test, vendored, generated or package marker file.
+const NOT_CODE: &str =
+    "test tests spec min d g __tests__ __init__ fixtures testdata vendor node_modules";
+
+/// The code files `git diff --summary -M` output SUMMARY adds: a ` create mode <mode> <path>` line, which a
+/// moved file has none of, whose path has a language's extension, or none and the executable mode. Git quotes
+/// a path with a special character.
+pub fn new_code(summary: &str) -> Vec<&str> {
+    let lines = summary.lines();
+    let added = lines.filter_map(|l| l.strip_prefix(" create mode ")?.split_once(' '));
+    let added = added.map(|(mode, path)| (mode, path.trim_matches('"')));
+    let code = added.filter(|(mode, path)| {
+        let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+        let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
+        let words = [stem, stem.rsplit(['.', '_', '-']).next().unwrap_or(stem)];
+        let ours = |w: &str| !NOT_CODE.split(' ').any(|n| n == w) && !w.ends_with("Tests");
+        let code = CODE_EXT.split(' ').any(|e| e == ext) || (ext.is_empty() && *mode == "100755");
+        code && !name.starts_with("test_") && dir.split('/').chain(words).all(ours)
+    });
+    code.map(|(_, path)| path).collect()
+}
+
+/// What BODY says of the old path when `Removed: none` lands the new code FILES, else the line the gate fails
+/// on. Its `Cleanup:` lines give a why there is no old path, or name a row that owes the deletion (owed), at
+/// #high or above, that is none of CLOSES, the ids of the rows this landing closes.
+fn cleanup(body: &str, files: &[&str], closes: &str, notes: &Path) -> Result<String, String> {
+    let whys = texts(body, "Cleanup").filter_map(none_why);
+    let whys = whys.filter(|w| !w.is_empty());
+    let mut said: Vec<String> = whys.map(|w| format!("no old path: {w}")).collect();
+    for (id, names, row) in owed(body, "Cleanup", notes)? {
+        let rank = |w: &str| priority::rank(w.strip_prefix('#')?);
+        let mut ranks = row.split(' ').filter_map(rank);
+        if !ranks.any(|r| Some(r) <= rank("#high")) {
+            return Err(format!("Cleanup: {id} is not #high: a kept old path is high-priority cleanup (notes ptask <project> --owner agent tag {id} --add high)"));
+        }
+        if closes.split(' ').any(|c| c == id) {
+            return Err(format!("Cleanup: {id} is a row this landing closes: name the open row that will delete the old path"));
+        }
+        said.push(format!("{id} owes {}", names.join(", ")));
+    }
+    if said.is_empty() {
+        return Err(format!("\"Removed: none\" but this change adds {}: name what it replaces, deleted here, on that line, or add \"Cleanup: <row id> <old use>...\", an open #high row that names each old use left behind, or \"Cleanup: none, <why there is no old path>\". {REMOVED_FIX}", files.join(", ")));
+    }
+    Ok(said.join("; "))
+}
+
 const DIFF: &str = "diff -U0 --no-color --no-ext-diff --no-renames --src-prefix=a/ --dst-prefix=b/";
 
-/// The line subtract_gate prints for BODY landing on REF, or the one it fails on.
-fn removed(body: &str, base_ref: &str) -> Result<String, String> {
-    let names = match claim(body)? {
-        Claim::None(why) => return Ok(format!("none, {why}")),
+/// The line subtract gate prints for BODY landing on REF, its rows read under NOTES, or the one it fails on.
+pub(super) fn removed(
+    body: &str,
+    base_ref: &str,
+    closes: &str,
+    notes: &Path,
+) -> Result<String, String> {
+    let claimed = claim(body)?;
+    let mb = git(&["merge-base", "HEAD", base_ref])?;
+    let names = match claimed {
+        Claim::None(why) => {
+            let added = git(&["diff", "--summary", "-M", mb.trim(), "HEAD"])?;
+            return match new_code(&added).as_slice() {
+                [] => Ok(format!("none, {why}")),
+                files => {
+                    cleanup(body, files, closes, notes).map(|said| format!("none, {why}; {said}"))
+                }
+            };
+        }
         Claim::Names(n) => n,
     };
-    let mb = git(&["merge-base", "HEAD", base_ref])?;
     // `:/` is the whole tree whatever the cwd: `.` would cut the diff to the subdirectory agent-land runs in.
     let mut args: Vec<&str> = DIFF.split(' ').collect();
     args.extend([mb.trim(), "HEAD", "--", ":/"]);
@@ -215,31 +269,20 @@ fn removed(body: &str, base_ref: &str) -> Result<String, String> {
     ))
 }
 
-/// Ok when each `Dup: <row id> <name>...` and `Bash: <row id> <tool>...` line of BODY (shape_gate's escapes:
-/// the copies, or the fleet tools whose bash it grows, that a row owes the fix for) names a row open (`[ ]`) or
-/// started (`[/]`) on a sheet under NOTES (agent_core::sheet_rows, the one sheet reader) whose line names each
-/// name, so a made-up or closed id, or a row about something else, is no escape; else the line it fails on.
-/// A `Bash:` line naming a tool FRONT says is a Rust front fails too: that tool's logic already runs in Rust,
-/// so the fix goes there (reactive-castle P4: agent-land grew 2894 -> 3147 bash lines behind `Bash:` lines
-/// after its Rust front landed).
-pub fn escapes(
-    body: &str,
-    notes: &Path,
-    front: &dyn Fn(&str) -> Result<bool, String>,
-) -> Result<(), String> {
-    for l in body.lines().map(|l| l.trim_start().trim_end_matches('\r')) {
-        let Some((kind, rest)) = ["Dup", "Bash"]
-            .into_iter()
-            .find_map(|k| Some((k, l.strip_prefix(k)?.strip_prefix(':')?)))
-        else {
-            continue;
-        };
-        let rest = rest.trim_start();
-        let (id, names) = rest.split_at(
-            rest.find(|c: char| !matches!(c, 'a'..='z' | '0'..='9' | '-'))
-                .unwrap_or(rest.len()),
-        );
-        if !row_ref(id) {
+/// The row id, the names and the row's line of each `<KIND>: <row id> <name>...` line of BODY, whose row owes the
+/// fix for the names: it is open (`[ ]`) or started (`[/]`) on a sheet under NOTES (agent_core::sheet_rows, the
+/// one sheet reader) and its line names each, so a made-up or closed id, or a row about something else, is no
+/// escape; else the line the gate fails on. A line that leads with no `<letters>-<n>`, the id shape-grow takes as
+/// cover, is skipped.
+type Owed<'a> = (&'a str, Vec<&'a str>, String);
+fn owed<'a>(body: &'a str, kind: &'a str, notes: &Path) -> Result<Vec<Owed<'a>>, String> {
+    let mut all = Vec::new();
+    for rest in texts(body, kind) {
+        let end = rest.find(|c: char| !matches!(c, 'a'..='z' | '0'..='9' | '-'));
+        let (id, names) = rest.split_at(end.unwrap_or(rest.len()));
+        let n = id.trim_start_matches(|c: char| c.is_ascii_lowercase());
+        let n = n.strip_prefix('-').unwrap_or("no number");
+        if !n.bytes().all(|b| b.is_ascii_digit()) {
             continue;
         }
         let open = |head: &str| {
@@ -258,16 +301,33 @@ pub fn escapes(
                 "{kind}: {id} lists nothing it covers: the line is \"{kind}: <row id> <name>...\""
             ));
         }
-        if kind == "Bash" {
-            for n in &names {
-                if front(n)? {
-                    return Err(format!("Bash: {id} names {n}, whose .local/bin entry is a Rust front: a Bash: line covers no such tool, so write the new logic in the fleet crate or delete as many lines of {n}'s bash"));
-                }
-            }
-        }
-        let miss: Vec<&str> = names.into_iter().filter(|n| !has_word(&row, n)).collect();
+        let mut miss = names.clone();
+        miss.retain(|n| !has_word(&row, n));
         if !miss.is_empty() {
             return Err(format!("{kind}: {id} does not name {}: the row that owes the fix names each one its line lists", miss.join(" ")));
+        }
+        all.push((id, names, row));
+    }
+    Ok(all)
+}
+
+/// Ok when each `Dup: <row id> <name>...` and `Bash: <row id> <tool>...` line of BODY (shape_gate's escapes:
+/// the copies, or the fleet tools whose bash it grows, that a row owes the fix for) names a row that owes it
+/// (owed); else the line it fails on.
+/// A `Bash:` line naming a tool FRONT says is a Rust front fails too: that tool's logic already runs in Rust,
+/// so the fix goes there (reactive-castle P4: agent-land grew 2894 -> 3147 bash lines behind `Bash:` lines
+/// after its Rust front landed).
+pub fn escapes(
+    body: &str,
+    notes: &Path,
+    front: &dyn Fn(&str) -> Result<bool, String>,
+) -> Result<(), String> {
+    owed(body, "Dup", notes)?;
+    for (id, names, _) in owed(body, "Bash", notes)? {
+        for n in &names {
+            if front(n)? {
+                return Err(format!("Bash: {id} names {n}, whose .local/bin entry is a Rust front: a Bash: line covers no such tool, so write the new logic in the fleet crate or delete as many lines of {n}'s bash"));
+            }
         }
     }
     Ok(())
@@ -275,7 +335,7 @@ pub fn escapes(
 
 /// Whether TOOL's `.local/bin` entry at the merge base of HEAD and BASE_REF is a Rust front: a link into a
 /// cargo target dir (`../src/target/release/agent-land`), the shape shape-grow's RUST_FRONT reads.
-fn rust_front(base_ref: &str, tool: &str) -> Result<bool, String> {
+pub(super) fn rust_front(base_ref: &str, tool: &str) -> Result<bool, String> {
     let mb = git(&["merge-base", "HEAD", base_ref])?;
     let path = format!(".local/bin/{tool}");
     let entry = git(&["ls-tree", "--full-tree", mb.trim(), "--", &path])?;
@@ -485,32 +545,6 @@ pub fn drop_scratch(body: &str, dir: &Path) -> Vec<String> {
         .collect()
 }
 
-pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
-    words(c, super::cli::arity(&OPS, &c.op).unwrap_or(0))?;
-    let body = c.stdin_text()?;
-    let got = match c.op.as_str() {
-        "body-review" => review(&body).map(|()| String::new()),
-        "body-removed" => removed(&body, &c.words[0]),
-        "body-escapes" => escapes(&body, &sheet_rows::notes_dir(), &|t| {
-            rust_front(&c.words[0], t)
-        })
-        .map(|()| String::new()),
-        "body-steps" => Ok(steps(&body).join("\n")),
-        "body-stamp" => stamp(&body, &c.words[0]).ok_or_else(String::new),
-        "body-scratch" => Ok(drop_scratch(&body, &session::home().join(".cache")).join("\n")),
-        "step-is-cmd" => is_cmd(body.strip_suffix('\n').unwrap_or(&body))
-            .then(String::new)
-            .ok_or_else(String::new),
-        op => return Err(format!("no op {op}")),
-    };
-    // Err is the no-answer, its line (if any) the reason, as the bash it replaced printed it.
-    let (line, rc) = got.map_or_else(|why| (why, NO_ANSWER), |line| (line, 0));
-    if !line.is_empty() {
-        emit(line);
-    }
-    Ok(rc)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -589,6 +623,85 @@ mod tests {
             not_gone(&n(&["new_fn", "a.sh", "kept"]), diff),
             vec!["new_fn", "a.sh", "kept"]
         );
+    }
+
+    #[test]
+    fn new_code_is_an_added_file_that_is_no_test_doc_or_move() {
+        let got = |mode: &str, p: &str| !new_code(&format!(" create mode {mode} {p}\n")).is_empty();
+        for p in [
+            "lib/new.sh",
+            "src/a b.rs",
+            "\"src/\\303\\251.py\"",
+            "Assets/Latest.cs",
+            "lib/test-pick.sh",
+        ] {
+            assert!(got("100644", p), "{p}");
+        }
+        for p in [
+            "docs/new.md",
+            "LICENSE",
+            "conf/a.json",
+            "tests/unit/new.sh",
+            "src/lanes/tests.rs",
+            "py/test_a.py",
+            "Assets/PlayTests/A.cs",
+            "Assets/ATests.cs",
+            "web/a.test.mjs",
+            "web/vendor/lib.js",
+            "web/app.min.js",
+            "web/x.d.ts",
+            "py/__init__.py",
+        ] {
+            assert!(!got("100644", p), "{p}");
+        }
+        assert!(got("100755", "bin/tool") && !got("120000", "bin/link"));
+        let rest = " rename lib/{old.sh => new.sh} (95%)\n delete mode 100644 a.sh\n mode change 100644 => 100755 b.sh\n";
+        assert!(new_code(rest).is_empty());
+    }
+
+    #[test]
+    fn new_code_with_none_removed_needs_a_cleanup_line_that_holds() {
+        let notes = std::env::temp_dir().join(format!("body-cleanup-{}", std::process::id()));
+        let sheet = notes.join("lab/p/x");
+        fs::create_dir_all(&sheet).unwrap();
+        let rows = "- [ ] delete old_fn and lib/old.sh #high <!-- id:hc-1 -->\n- [/] delete old_fn #urgent <!-- id:hc-2 -->\n\
+                    - [ ] delete old_fn #normal <!-- id:hc-3 -->\n  was: delete old_fn #high\n- [ ] delete old_fn <!-- id:hc-4 -->\n\
+                    - [x] delete old_fn #high <!-- id:hc-5 -->\n- [ ] delete old_fn #urgent <!-- id:hc-10 -->\n";
+        fs::write(sheet.join("README.md"), rows).unwrap();
+        let c = |b: &str| cleanup(b, &["lib/new.sh", "b.rs"], "hc-6 hc-2", &notes);
+        let bare = c("Removed: none, the old path stays for now").unwrap_err();
+        assert!(
+            bare.contains("adds lib/new.sh, b.rs: name what it replaces"),
+            "{bare}"
+        );
+        assert_eq!(
+            c("- Cleanup: hc-1 old_fn, lib/old.sh\r").unwrap(),
+            "hc-1 owes old_fn, lib/old.sh"
+        );
+        assert_eq!(c("Cleanup: hc-10 old_fn").unwrap(), "hc-10 owes old_fn");
+        assert_eq!(
+            c("Cleanup: none, a new verb").unwrap(),
+            "no old path: a new verb"
+        );
+        for (b, why) in [
+            ("Cleanup: hc-3 old_fn", "hc-3 is not #high"),
+            ("Cleanup: hc-4 old_fn", "hc-4 is not #high"),
+            ("Cleanup: hc-5 old_fn", "hc-5 is not an open or started row"),
+            ("Cleanup: hc-1", "hc-1 lists nothing it covers"),
+            ("Cleanup: hc-1 other_fn", "hc-1 does not name other_fn"),
+            ("Cleanup: hc-2 old_fn", "hc-2 is a row this landing closes"),
+            (
+                "Cleanup: hc-1 old_fn\nCleanup: hc-5 old_fn",
+                "hc-5 is not an open",
+            ),
+            ("Cleanup: none", "but this change adds"),
+            ("Cleanup: none, n/a.", "but this change adds"),
+            ("Cleanup: tidied the imports", "but this change adds"),
+        ] {
+            let e = c(b).unwrap_err();
+            assert!(e.contains(why), "{b:?}: {e}");
+        }
+        fs::remove_dir_all(&notes).unwrap();
     }
 
     #[test]
@@ -719,7 +832,7 @@ mod tests {
             e("Dup: hc-8 decide, rerun_it\r\nBash: hc-8x run\nSplit: hc-1 a"),
             Ok(())
         );
-        for id in ["hc-1", "hc-7", "hc-9", "ar-2"] {
+        for id in ["hc-1", "hc-7", "hc-9", "ar-2", "bogus-1"] {
             assert!(
                 e(&format!("Dup: {id} decide"))
                     .unwrap_err()

@@ -1,6 +1,6 @@
-//! Two kpi.sh readers over the dispatch logs (bash-callgraph band 1, plan P145): close_start_kpi's
-//! close-to-start p90 over the room log and the queue, and trainee_days' week of trainee landings
-//! with the floor's causes. The bash keeps the queue reads; this is the jq that joined them.
+//! Two KPI readers over the dispatch logs (bash-callgraph band 1, plan P145): the close-to-start p90
+//! over the room log and the queue, whose reads native/close.rs makes, and trainee_days' week of
+//! trainee landings with the floor's causes, whose queue reads kpi.sh makes.
 
 use super::pipeline::epoch;
 use super::vals::cnt;
@@ -145,7 +145,7 @@ fn owed(rm: &[Room], re: &[f64], closes: Vec<f64>, look: f64) -> Vec<(usize, f64
     list
 }
 
-/// close_start_kpi's `{close_to_start_p90_s: {"7d", "28d", n, unserved}}`: the seconds from a
+/// The `{close_to_start_p90_s: {"7d", "28d", n, unserved}}`: the seconds from a
 /// close that left a start owed (a room line within `look` after it shows runnable work and room)
 /// to the start that served it, or to the line that ended the room, or to now (unserved).
 pub fn close_start(c: &CloseStart) -> Value {
@@ -196,9 +196,10 @@ fn objects(text: &str) -> impl Iterator<Item = Value> + '_ {
         .filter(|v| matches!(v, Value::Obj(_)))
 }
 
-/// trainee_days' lines for the 7 UTC days up to `now`, newest first: the trainee items landed
-/// that day (a done item landed that names a trainee or whose lane_run the lane log calls a
-/// trainee run), and on a day with none the floor's causes, the last three and a count before.
+/// trainee_days' lines for the 7 UTC days up to `now`, newest first: the items a free agent landed
+/// that day (a done item landed whose lane_run the lane log calls a trainee run, its agent not
+/// claude), and on a day with none the floor's causes, the last three and a count before. The
+/// item's `trainee` field is no landing: a row Claude redid, or landed for a trainee, keeps it.
 pub fn trainee_days(now: i64, items: &str, lanes: &str, floor: &str) -> String {
     let runs: HashSet<String> = objects(lanes)
         .filter(|l| l.at("lane").as_str() == Some("trainee"))
@@ -207,14 +208,14 @@ pub fn trainee_days(now: i64, items: &str, lanes: &str, floor: &str) -> String {
     let landed: Vec<String> = objects(items)
         .filter(|i| i.at("outcome").as_str() == Some("landed"))
         .filter(|i| {
-            i.at("trainee") != &Value::Null
-                || i.at("lane_run").as_str().is_some_and(|r| runs.contains(r))
+            i.at("agent").as_str() != Some("claude")
+                && i.at("lane_run").as_str().is_some_and(|r| runs.contains(r))
         })
         .map(|i| json::head(i.at("finished").as_str().unwrap_or(""), 10).to_string())
         .collect();
     let causes: Vec<Value> = objects(floor).collect();
     let mut out = String::from(
-        "- Last 7 days (UTC), trainee items landed, else why the floor started no trainee run that day:\n",
+        "- Last 7 days (UTC), items a free agent landed, else why the floor started no trainee run that day:\n",
     );
     for i in 0..7 {
         let day = clock::utc_z(now - i * 86400);
@@ -313,7 +314,7 @@ mod tests {
     #[test]
     fn trainee_days_names_the_floor_causes_on_a_day_with_no_landing() {
         let now = at("2026-12-19T12:00:00");
-        let items = "{\"outcome\":\"landed\",\"trainee\":\"x\",\"finished\":\"2026-12-19T01:00:00Z\"}\n\
+        let items = "{\"outcome\":\"landed\",\"agent\":\"nim\",\"trainee\":\"nim:x\",\"lane_run\":\"r1\",\"finished\":\"2026-12-19T01:00:00Z\"}\n\
                      {\"outcome\":\"landed\",\"lane_run\":\"r1\",\"finished\":\"2026-12-19T02:00:00Z\"}\n\
                      {\"outcome\":\"landed\",\"lane_run\":\"r2\",\"finished\":\"2026-12-18T02:00:00Z\"}\n\
                      not json\n";
@@ -342,5 +343,25 @@ mod tests {
             lines[7],
             "  - 2026-12-13: 0 landed; no floor cause recorded"
         );
+    }
+
+    #[test]
+    fn trainee_days_leaves_out_claudes_redo_of_a_rejected_row() {
+        let now = at("2026-12-19T12:00:00");
+        // Claude's redo keeps the trainee field, its lane_run its own run's or still the trainee's.
+        let items = r#"{"outcome":"landed","agent":"claude","trainee":"agy:carbon","lane_run":"c1","finished":"2026-12-19T01:00:00Z"}
+{"outcome":"landed","agent":"claude","trainee":"agy:carbon","lane_run":"t1","finished":"2026-12-19T02:00:00Z"}
+{"outcome":"landed","agent":"claude","trainee":"agy:carbon","lane_run":"c1","finished":"2026-12-18T01:00:00Z"}
+{"outcome":"landed","agent":"agy","trainee":"agy:carbon","lane_run":"t2","finished":"2026-12-18T02:00:00Z"}"#;
+        let lanes = r#"{"lane":"trainee","id":"t1"}
+{"lane":"trainee","id":"t2"}
+{"lane":"opus","id":"c1"}"#;
+        let got = trainee_days(now, items, lanes, "");
+        let lines: Vec<&str> = got.lines().collect();
+        assert_eq!(
+            lines[1],
+            "  - 2026-12-19: 0 landed; no floor cause recorded"
+        );
+        assert_eq!(lines[2], "  - 2026-12-18: 1 landed");
     }
 }

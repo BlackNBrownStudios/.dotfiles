@@ -99,7 +99,7 @@ EOF2
   run grep -c 'pr merge' "$LOG"
   assert_output 0
   run "$LAND" 42 --item ship --dry-run
-  assert_line --partial "loose: plan_loose_rows $PLAN ship"
+  assert_line --partial "loose: the rows ship left loose of $PLAN"
   run "$LAND" 42 --item ship --partial --dry-run
   refute_line --partial 'loose: '
 }
@@ -157,6 +157,7 @@ EOF2
 @test "a queue that cannot be read past the merge leaves the rows open with the command, and the plan still ticks (ar-1793)" {
   printf '%s\n' '# plan' 'rows: ar-9' '' '## Phases' '' '- [ ] 1. only' >"$PLAN"
   jq -n '{rows: [{profile: "personal", project: "agent-runtime", owner: "agent", id: "ar-9", state: "doing"}]}' >"$NOTES_FIXTURE/board.json"
+  export FLEET_TOOL_STUBS="$SANDBOX/bin"   # the landing calls the queue in process (kept.rs)
   mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
   printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != owner-check ] || exit 1' '[ "$1" != close-merged ] || exit 75' 'exec "${0%/*}/agent-queue.real" "$@"' >"$SANDBOX/bin/agent-queue"
   chmod +x "$SANDBOX/bin/agent-queue"
@@ -234,8 +235,8 @@ EOF2
   assert_line --index 9 --partial 'fetch: git fetch origin'
   assert_line --index 10 --partial 'overlay: on a BlackNBrownStudios/.dotfiles PR, the suites .github/workflows/queue-doc.yml names, run with the head against private main'
   assert_line --index 11 --partial 'protected: git diff --name-only -z --no-renames --no-relative --ignore-submodules=none origin/<base>...HEAD against .config/agent-ask/protected-files.md'
-  assert_line --index 12 --partial 'validate: gh api repos/<owner>/<repo>/pulls/42/files | judge_work_level'
-  assert_line --index 13 --partial 'red-main: on a GitHub base with a merge_queue rule and no --admin, pr_files | hub-cases red-main'
+  assert_line --index 12 --partial 'validate: gh api repos/<owner>/<repo>/pulls/42/files | judge::work_level'
+  assert_line --index 13 --partial 'red-main: on a GitHub base with a merge_queue rule and no --admin, its changed files | hub-cases red-main'
   assert_line --index 14 --partial 'merge: gh pr merge 42 --squash --match-head-commit'
   assert_line --index 15 --partial 'body: gh pr view 42 --json body | comms-lint --channel pr-body -'
   assert_line --index 16 --partial 'proof: gh pr view 42 --json mergeCommit'
@@ -670,8 +671,7 @@ EOF
 @test "submodule: run from a subdirectory, the paths are read from the toplevel and the checkout still moves" {
   sub_fixture
   mkdir deep && git merge -q --no-edit main && cd deep
-  . "$REPO_ROOT/.local/lib/submodule-follow.sh"
-  run submodule_follow "$PRE"
+  run gate_alone '{}' submodules "$PRE"
   assert_success
   assert_output "submodule: moved sub from ${C1:0:8} to the new pin ${C2:0:8}"
   [ "$(git -C ../sub rev-parse HEAD)" = "$C2" ]
@@ -688,23 +688,17 @@ EOF
 
 @test "submodule: an old rev that is not a commit says nothing was compared" {
   sub_fixture
-  . "$REPO_ROOT/.local/lib/submodule-follow.sh"
-  run submodule_follow deadbeef
+  run gate_alone '{}' submodules deadbeef
   assert_success
   assert_output --partial 'submodule: no pins compared, deadbeef is not a commit'
 }
 
-# pin_gate (ar-8166): #4432, a stale branch, put .local/src/muxpoon back from b335dfa to 40c0d50. In
+# pin gate (ar-8166): #4432, a stale branch, put .local/src/muxpoon back from b335dfa to 40c0d50. In
 # sub_fixture main pins sub at C2 and the PR branch at C1, the stale checkout a merge leaves behind.
 # pins_back runs the shipped gate, with origin/main at main, from the current directory.
 pins_back() {
-  . "$REPO_ROOT/.local/lib/submodule-follow.sh"
-  source_untraced "$REPO_ROOT/.local/src/agent-land/agent-land"
-  remote=origin base=main pr=42
-  # The failure line as the entry prints it, without its record on the pipeline.
-  fail() { printf 'agent-land: %s failed: %s\n' "$1" "$2" >&2; exit 1; }
   git update-ref refs/remotes/origin/main main
-  pin_gate
+  gate_alone '{"base":"main","pr":"42","clone":'"${clone:-false}"'}' pin
 }
 
 # stale_pin: the PR merges main, then commits the stale checkout it left on C1, as `git add -A` would.
@@ -758,11 +752,11 @@ stale_pin() { git merge -q --no-edit main && git add sub && git commit -q -m 'st
   [ ! -e sub/.git ]
 }
 
-@test "pin: in agent-land's own clone an uninitialised submodule is initialised, then compared (ar-8499)" {
+@test "pin: in a clone or worktree agent-land made an uninitialised submodule is initialised, then compared (ar-8499, ar-11102)" {
   sub_fixture
   stale_pin
   git submodule deinit -q -f sub
-  clone_dir=$SANDBOX/clone run pins_back
+  clone=true run pins_back
   assert_failure 1
   assert_output --partial "pin failed: sub pins ${C1:0:8}, an ancestor of origin/main's ${C2:0:8}"
   [ -e sub/.git ]
@@ -774,7 +768,7 @@ stale_pin() { git merge -q --no-edit main && git add sub && git commit -q -m 'st
   git submodule deinit -q -f sub
   rm -rf .git/modules/sub
   sed -i "s#url = .*#url = $SANDBOX/missing.git#" .gitmodules
-  clone_dir=$SANDBOX/clone run pins_back
+  clone=true run pins_back
   assert_failure 1
   assert_output --partial "its checkout cannot compare them (git submodule update --init -- sub)"
 }

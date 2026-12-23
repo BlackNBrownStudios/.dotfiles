@@ -84,10 +84,6 @@ impl Conf {
         }
     }
 
-    pub fn file(&self) -> &Path {
-        &self.file
-    }
-
     /// The key's value as written: the first pair, the environment not read.
     pub fn written(&self, key: &str) -> Option<&str> {
         self.pairs

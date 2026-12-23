@@ -8,21 +8,12 @@
 //! The verdict vocabulary and its classes stay as lines in agent-proof.sh, read here through
 //! [`agent_core::verdicts`].
 
+use crate::text::cat;
 use agent_core::verdicts::{is_bad as bad, is_verdict};
 use fleet_base::ere::Ere;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-
-/// `$(cat <path>)` of one of NAME's state files: its text less trailing newlines, `None` unread. Not
-/// bench::watch::cat: that would put the bench module in agent-core's build closure (tests/pick.sh).
-fn read_state(path: &Path) -> Option<String> {
-    fs::read(path).ok().map(|b| {
-        String::from_utf8_lossy(&b)
-            .trim_end_matches('\n')
-            .to_string()
-    })
-}
 
 /// Phrases that mean the model produced a plan instead of the work: definitive in a headless run,
 /// which has nobody to approve anything.
@@ -291,7 +282,7 @@ fn streak_write(env: &Env, name: &str, dir: &Path, verdict: &str) {
                 given.clone()
             } else {
                 streak_carry(env, name);
-                let old = read_state(&dir.join("bad_streak"))
+                let old = cat(dir.join("bad_streak"))
                     .filter(|s| fleet_base::ere::digits(s))
                     .and_then(|s| s.parse::<u64>().ok())
                     .unwrap_or(0);
@@ -326,11 +317,11 @@ fn hold_write(env: &Env, name: &str, dir: &Path, verdict: &str, why: &str) {
 /// which a held_since that is not all digits also reads as (stats' held_s).
 pub fn held(env: &Env, name: &str) -> Option<String> {
     let dir = env.dir(name);
-    let since = read_state(&dir.join("held_since"))?;
+    let since = cat(dir.join("held_since"))?;
     if since.is_empty() || !since.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    let why = read_state(&dir.join("held_why")).unwrap_or_default();
+    let why = cat(dir.join("held_why")).unwrap_or_default();
     Some(format!("{since} {why}"))
 }
 
@@ -355,7 +346,7 @@ pub fn streak_carry(env: &Env, name: &str) {
     if dir.join("bad_streak").symlink_metadata().is_ok() {
         return;
     }
-    if read_state(&dir.join("last-outcome")).is_some_and(|v| bad(&v)) {
+    if cat(dir.join("last-outcome")).is_some_and(|v| bad(&v)) {
         let _ = fs::write(dir.join("bad_streak"), "1");
     }
 }
@@ -372,7 +363,7 @@ pub fn hold_end(env: &Env, name: &str) {
 /// over; a hold for another reason is left to its own gate. A called runner needs this: a call that
 /// succeeds writes no outcome line, so no WORKED pass would end its budget hold.
 pub fn unhold(env: &Env, name: &str, why: &str) {
-    let Some(held) = read_state(&env.dir(name).join("held_why")) else {
+    let Some(held) = cat(env.dir(name).join("held_why")) else {
         return;
     };
     let held = format!("; {held}; ");

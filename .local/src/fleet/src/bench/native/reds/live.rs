@@ -108,7 +108,7 @@ fn alert_out() -> PathBuf {
 /// row's title (ar-9641).
 pub fn alerts() -> String {
     let st = state().join(format!("{}.state", set("TRIAGE_ALERT_WATCH")));
-    let Some(out) = (watch::cat(&st.display().to_string()).as_deref() == Some("TRIP"))
+    let Some(out) = (crate::text::cat(st.display().to_string()).as_deref() == Some("TRIP"))
         .then(|| std::fs::read_to_string(alert_out()).ok())
         .flatten()
     else {
@@ -203,12 +203,17 @@ pub fn conf_value(text: &str, key: &str) -> Option<String> {
         .find_map(|l| l.strip_prefix(&head).map(str::to_string))
 }
 
-/// The runner confs of LEDGER_CONF_DIR, by name.
+/// The runner confs of LEDGER_CONF_DIR, by name, as the glob `*.conf` lists them.
 pub fn confs() -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::fs::read_dir(conf::get("LEDGER_CONF_DIR"))
         .map(|d| d.filter_map(|e| e.ok().map(|e| e.path())).collect())
         .unwrap_or_default();
-    v.retain(|p| p.extension().is_some_and(|x| x == "conf"));
+    v.retain(|p| {
+        let hidden = p
+            .file_name()
+            .is_some_and(|n| n.as_encoded_bytes()[0] == b'.');
+        !hidden && p.extension().is_some_and(|x| x == "conf") && p.exists()
+    });
     v.sort();
     v
 }
@@ -216,7 +221,7 @@ pub fn confs() -> Vec<PathBuf> {
 /// The runner's name when it is scheduled, None for one fired by hand: fleet-liveness's roster. A
 /// retired runner keeps its state dir, and a conf with no SCHEDULE or AUTOSTART=yes is fired by
 /// hand, so neither can count as bad.
-fn scheduled_runner(c: &Path, text: &str) -> Option<String> {
+pub fn scheduled_runner(c: &Path, text: &str) -> Option<String> {
     let on = Ere::new(r#"^SCHEDULE=["']?[^"' ]"#);
     let auto = Ere::new(r#"^AUTOSTART=["']?yes"#);
     text.lines()
@@ -259,7 +264,7 @@ pub fn runner_verdicts(sd: &Path) -> String {
         let Some(name) = scheduled_runner(&c, &text) else {
             continue;
         };
-        let (rc, tenure) = lease_tenure(&lane);
+        let (rc, tenure) = lease_tenure(&["--lane", &lane]);
         if rc == 1 {
             continue;
         }
@@ -272,12 +277,13 @@ pub fn runner_verdicts(sd: &Path) -> String {
     out
 }
 
-/// `fleet-lease tenure --lane <lane>`: its exit (127 with no fleet-lease) and the epoch this
+/// `fleet-lease tenure` of the fleet lease, or with `--lane <lane>` of the lease that lane's conf names: its exit (127 with no fleet-lease) and the epoch this
 /// machine's tenure began, when it printed one.
-fn lease_tenure(lane: &str) -> (i32, Option<i64>) {
+pub fn lease_tenure(of: &[&str]) -> (i32, Option<i64>) {
     let ten = fleet_base::output(
-        std::process::Command::new("fleet-lease")
-            .args(["tenure", "--lane", lane])
+        std::process::Command::new(crate::hosts::lease_tool())
+            .arg("tenure")
+            .args(of)
             .env("AGENTCTL_CONF_DIR", conf::get("LEDGER_CONF_DIR"))
             .stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::null()),
@@ -468,4 +474,17 @@ pub fn reds_live(now: i64, holds: &[json::Value], reds: Option<&triage::WatchRed
     }
     live.remove("");
     live.into_iter().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_runner_is_scheduled_by_its_schedule_or_autostart() {
+        let name = |text: &str| scheduled_runner(Path::new("/x/c.conf"), text);
+        assert_eq!(name("NAME=x\nSCHEDULE=\"daily\"\n").as_deref(), Some("x"));
+        assert_eq!(name("AUTOSTART=yes\n").as_deref(), Some("c"));
+        assert_eq!(name("SCHEDULE=\"\"\nNAME=x\n"), None);
+    }
 }

@@ -10,7 +10,7 @@
 # Three topics are not HA entities: agents/<host>/summary/bar, the lease holder's `hub bar --json` for the chip
 # hovers, agents/<host>/summary/projects, its `hub projects --json` for the projects chip (projects_lines), and
 # agents/<host>/summary/feed, whether this host holds the fleet lease (feed_lines).
-# Entities use HA MQTT discovery: runners, watches, open asks, the dispatch queue, the pager, live sessions, the fleet overview and the fleet cards (hub's widget document) appear as
+# Entities use HA MQTT discovery: runners, watches, the dispatch queue, the shepherd, the pager, the fleet overview and the fleet cards (hub's widget document) appear as
 # sensors with no HA-side config, and one that disappears is deleted, not left as a ghost.
 # mqtt2prom keeps only numeric and boolean keys, so each text fact Prometheus needs has a
 # number beside it: runner updated_epoch, duration_s (the main process of the last run, null
@@ -156,10 +156,8 @@ emit() {
     case "$kind" in
         runner)  eid="agent_$id" ;;
         watch)   eid="agent_watch_$id" ;;
-        sessions) eid="agent_sessions_$id" ;;
         *)       eid="agent_$id"
-                 case "$id" in asks_open) label="Open asks" ;; sessions) label="Live sessions" ;;
-                     dispatch) label="Dispatch queue" ;; shepherd) label="Shepherd due lines" ;; pager) label="Pages undelivered (24h)" ;;
+                 case "$id" in dispatch) label="Dispatch queue" ;; shepherd) label="Shepherd due lines" ;; pager) label="Pages undelivered (24h)" ;;
                      overview) label="Fleet overview" ;; cards) label="Fleet cards" ;; esac ;;
     esac
     uid="agent_${HOST_ID}_${kind}_${id}"
@@ -204,7 +202,7 @@ watch_labels_json() {
 }
 
 # hand_fired <conf> -> 0 when nothing starts the runner on a clock: no SCHEDULE and no
-# AUTOSTART=yes, the SCHEDULE/AUTOSTART test of fleet-bench's scheduled_runner. Its last
+# AUTOSTART=yes, the SCHEDULE/AUTOSTART test of fleet-bench's ledger (ledger_run.rs scheduled). Its last
 # verdict is one old run's, so it is not a fault the Overview row can clear.
 hand_fired() {
     ! grep -qE '^(SCHEDULE=["'"'"']?[^"'"'"' ]|AUTOSTART=["'"'"']?yes)' "$1"
@@ -387,17 +385,19 @@ holder_lines() {
     [ -z "$pfd" ] || projects_lines "$pfd"
 }
 
-# cards_lines <cards json> -> the summary/cards lines for agent-web's `/widget.json?figures=true` (read once in
-# snapshot): Home's cards as the widget document plus `figures`, their whole numbers by name, so every
+# cards_lines <fd> -> the summary/cards lines for agent-web's `/widget.json?figures=true` read from
+# <fd>: Home's cards as the widget document plus `figures`, their whole numbers by name, so every
 # figure on a snapshot surface is hub-core's own and carries `updated_at`. agent-web answers from the reads it keeps
 # (about 0.1s); a cold `hub cards` took 43s and 67 CPU-s at load 45, past
 # READER_TIMEOUT, and the queue chip read Q? (ar-6913). A stopped agent-web sends no cards: the last
 # send stands until EXPIRE_AFTER, then the topic drops (slow_reader), so the chip says it cannot read.
 # The document rides as attributes (its `state` is the worst card's level). mqtt2prom drops the text and keeps `figures` as
 # mqtt_figures_<tab>_<label>, which the waybar agents and health chips read; the queue chip reads the
-# document itself. No sections, no lines.
+# document itself. An empty read says so on stderr; no sections, no lines. Closes <fd>.
 cards_lines() {
-    local cards="$1"
+    local fd="$1" cards
+    cards="$(cat <&"$fd")"; exec {fd}<&-
+    [ -n "$cards" ] || echo "agent-mqtt-publish: agent-web cards gave nothing" >&2
     jq -e '.sections | arrays' <<< "$cards" >/dev/null 2>&1 &&
         emit summary cards mdi:view-grid "$cards"
 }
@@ -412,29 +412,6 @@ feed_lines() {
     local held=false
     fleet-lease held >/dev/null 2>&1 && held=true
     printf '%s\t{"lease_holder":%s}\n' "agents/$HOST_ID/summary/feed" "$held"
-}
-
-# read_cards <fd> -> the cards document on <fd>, read to the end and closed; says so on stderr when empty.
-read_cards() {
-    local fd="$1" cards
-    cards="$(cat <&"$fd")"; exec {fd}<&-
-    [ -n "$cards" ] || echo "agent-mqtt-publish: agent-web cards gave nothing; the sessions figures are null this run" >&2
-    printf '%s' "$cards"
-}
-
-# sessions_summary <buckets json> <cards json> (the pane rows on stdin) -> the summary sessions payload.
-# state, working and attention are hub-core's Sessions figures from the cards document (every host, less
-# the fleet's own), null on a host that reads no cards (not the lease holder), never a pane count; `buckets`
-# are the state document's own `counts`. The pane rows are per-pane detail only.
-sessions_summary() {
-    local figs
-    figs="$(jq -c '.figures // {}' <<< "${2:-null}" 2>/dev/null)" || figs='{}'
-    # bounded: a number, flag or timestamp
-    jq -c --slurpfile f <(printf '%s\n' "$1") --argjson n "$figs" '
-        {state: ($n.sessions_headline // null), working: ($n.sessions_working // null),
-         attention: ($n.sessions_need_you // null),
-         buckets: ({unknown: 0} + $f[0].zero + ($f[0].counts // {})),
-         fleet_state_at: $f[0].at, main_red: $f[0].main_red, sessions: .}'
 }
 
 # runner_lines <conf> -> the runner's discovery and state lines (emit), from its conf and status file.
@@ -522,18 +499,6 @@ snapshot() {
               quarantined: (if $quarantined == null then null else ($quarantined and ($state == "TRIP" or $state == "ERROR")) end)} + $labels')"
     done
 
-    # Open asks: questions an agent is blocked on until the human answers.
-    if command -v agent-ask >/dev/null 2>&1; then
-        # Its own list: `agent-ask count --all` is Home's Question figure now, a hub read this
-        # publisher must not wait on. The sensor retires with ar-4397.
-        emit summary asks_open mdi:account-question "$(agent-ask list --all --pending 2>/dev/null |
-            jq -cR -s '
-              [split("\n")[] | select(length > 0) | split("\t")
-                | {id: .[0], project: .[1], kind: .[4], question: (.[5] // "" | .[0:160])}] as $a
-              | {state: ($a | length), asks: $a}')" \
-            '{"state_class":"measurement"}'
-    fi
-
     # Dispatch: runnable queue work, starts and reaps in the last hour, flapping items, as
     # fleet-dispatch itself counts them (`fleet-dispatch stats`); nothing is derived here. A queue
     # it cannot read publishes nothing, so the sensor goes unavailable at expire_after.
@@ -564,49 +529,7 @@ snapshot() {
 
     [ -n "$ofd" ] && overview_lines "$ofd"
     holder_lines
-    # The cards document is read once: it is a summary of its own and the Sessions figures below.
-    local cards=''
-    [ -n "$cfd" ] && { cards="$(read_cards "$cfd")"; exec {cfd}<&-; }
-    [ -n "$cards" ] && cards_lines "$cards"
-
-    # Interactive sessions: live Claude panes from `agent-panel list`. Glyphs are agent-panel's
-    # own: `~` working, `!` needs you, anything else idle. One summary sensor, plus one sensor
-    # per project.
-    # The delivery bucket (NEEDS, LANDED, STALLED, ...) is read from the fleet state document,
-    # never worked out here: agent-panel is the live tier, the document the slower one, and
-    # a session the document has not seen yet has bucket null.
-    if command -v agent-panel >/dev/null 2>&1; then
-        local sessions proj fleet buckets
-        fleet="${FLEET_STATE_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"
-        # main_red: repos whose default branch is red, the document's main[] (a widget line).
-        # zero: every bucket at 0, so `buckets` names each one and an emptied bucket reads 0,
-        # not its last count (an exporter keeps a gauge whose key stops arriving).
-        # shepherd: the fleet-shepherd pass's pane (label shepherd), which is not an agent session.
-        buckets="$(jq -c '{at: .generated_at, by: (.sessions | map({key: .target, value: .bucket}) | from_entries),
-                           shepherd: [.sessions[] | select((.labels // []) | index("shepherd")) | .target],
-                           main_red: [.main[]?.repo], counts: (.counts // {}), zero: (.counts // {} | map_values(0))}' \
-            "$fleet" 2>/dev/null)" || buckets='{"at":null,"by":{},"shepherd":[],"main_red":[]}'
-        sessions="$(agent-panel list 2>/dev/null | jq -cR -s --slurpfile f <(printf '%s\n' "$buckets") '
-            [split("\n")[] | select(length > 0) | split("\t")
-             | select(.[0] as $t | ($f[0].shepherd // []) | index($t) | not)
-             | {target: .[0], glyph: .[1], project: .[2], title: .[3],
-                status: (if .[1] == "~" then "working" elif .[1] == "!" then "attention" else "idle" end),
-                bucket: ($f[0].by[.[0]] // null)}]')"
-        emit summary sessions mdi:console "$(sessions_summary "$buckets" "$cards" <<< "$sessions")" \
-            '{"state_class":"measurement"}'
-        # State is the group's most urgent status, so a widget or automation can key on it.
-        while IFS= read -r proj; do
-            emit sessions "$proj" mdi:console-line "$(jq -c --arg p "$proj" '
-                map(select(.project == $p)) as $g
-                | {state: (if any($g[]; .status == "attention") then "attention"
-                           elif any($g[]; .status == "working") then "working" else "idle" end),
-                   project: $p, glyphs: ($g | map(.glyph) | join("")), count: ($g | length),
-                   working: ($g | map(select(.status == "working")) | length),
-                   attention: ($g | map(select(.status == "attention")) | length),
-                   needs: ($g | map(select(.bucket == "NEEDS")) | length),
-                   sessions: ($g | map({target, status, bucket, title}))}' <<< "$sessions")"
-        done < <(jq -r 'map(.project) | unique[]' <<< "$sessions")
-    fi
+    [ -n "$cfd" ] && cards_lines "$cfd"
 }
 
 # Cache: one file per topic holding the last payload the broker accepted. It decides what

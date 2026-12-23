@@ -23,7 +23,7 @@
 //! could not take its lock (re-run); 64 a bad call.
 //!
 //! The ops agent-land and fleet-dispatch call (item JSON on stdin):
-//! - `watch-gate [--pr <owner/repo#N>]`: agent-land's watch gates (lib/gates.sh watch_gate) after the merge: the watch of
+//! - `watch-gate [--pr <owner/repo#N>]`: agent-land's watch gates (gate/item.rs) after the merge: the watch of
 //!   each cause the item took over, each of ADOPT_WATCHES for an item adopt-prs filed, then the item's own watch (see
 //!   watch_gate). Notes on stdout, each left-to-triage line on stderr; exit 1 refused, the reason its last stdout line.
 //! - `json-watch` -> the watch of a red item for a Sentinel watch, else nothing; exit 0.
@@ -777,11 +777,11 @@ mod tests {
     #[test]
     fn json_watch_reads_tags_and_the_title_or_the_tasks_first_line() {
         let item = |j: &str| fleet_base::json::parse(j).unwrap();
-        let titled = item(r#"{"tags":"red watch","title":"check(watch): queue-age tripped"}"#);
-        assert_eq!(json_watch(&titled).as_deref(), Some("queue-age"));
+        let titled = item(r#"{"tags":"red watch","title":"check(watch): queue-starved tripped"}"#);
+        assert_eq!(json_watch(&titled).as_deref(), Some("queue-starved"));
         let tasked = item(r#"{"tags":"red","task":"check(watch): gw-errors tripped\nmore"}"#);
         assert_eq!(json_watch(&tasked).as_deref(), Some("gw-errors"));
-        let plain = item(r#"{"tags":"fix","title":"check(watch): queue-age tripped"}"#);
+        let plain = item(r#"{"tags":"fix","title":"check(watch): queue-starved tripped"}"#);
         assert_eq!(json_watch(&plain), None);
         assert_eq!(json_watch(&item("{}")), None);
     }

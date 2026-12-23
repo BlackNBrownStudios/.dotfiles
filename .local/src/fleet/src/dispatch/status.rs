@@ -4,23 +4,16 @@
 //! registry and agent-hold (stage-hold.sh); the fleet state document is live_sessions.rs.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! row-state-fail --file F --min M --why W  one more failed row-state write counted in F ({since, n, why}, a count older than M minutes starts over) (status.sh)
 //! row-state-failing --file F --min M     the two page lines while F, under M minutes old, counts 2 or more failed passes (status.sh)
 //! stalled-full --target T < counts       the jam line when live_counts' object is at the target with most dispatch sessions STALLED (status.sh)
 
 use super::op::{int, lines, Ops};
-use fleet_base::call::{need, Call};
+use fleet_base::call::need;
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
 use std::path::Path;
 
 pub(super) const OPS: &Ops = &[
-    (
-        "row-state-fail",
-        &["--file", "--min", "--why"],
-        0,
-        row_state_fail_op,
-    ),
     ("row-state-failing", &["--file", "--min"], 0, |c| {
         let kept = kept(Path::new(need(c, "--file")?), int(c, "--min")?);
         lines(kept.map(|t| row_state_failing(&t)).unwrap_or_default())
@@ -46,7 +39,7 @@ pub fn kept(f: &Path, min: i64) -> Option<String> {
     Some(String::from_utf8_lossy(&std::fs::read(f).ok()?).into_owned())
 }
 
-/// row_state_failed's next count: `{since: (was.since // now), n: ((was.n // 0) + 1), why}`, where
+/// The next count of failed writes: `{since: (was.since // now), n: ((was.n // 0) + 1), why}`, where
 /// `was` is the kept record's first value (none, null or false is `{}`). A record jq could not add
 /// to (no object, an `n` that is no number) is Err, and nothing is written.
 pub fn row_state_next(was: Option<&str>, why: &str, now: i64) -> Result<Value, String> {
@@ -75,22 +68,15 @@ pub fn row_state_next(was: Option<&str>, why: &str, now: i64) -> Result<Value, S
     ]))
 }
 
-fn row_state_fail_op(c: &Call) -> Result<i32, String> {
-    let path = need(c, "--file")?;
-    let p = Path::new(path);
-    let was = kept(p, int(c, "--min")?);
-    let next = row_state_next(was.as_deref(), need(c, "--why")?, clock::now())?;
-    let tmp = format!("{path}.{}", std::process::id());
-    let wrote = match p.parent() {
-        Some(d) if !d.as_os_str().is_empty() => std::fs::create_dir_all(d),
-        _ => Ok(()),
-    }
-    .and_then(|()| std::fs::write(&tmp, next.to_json() + "\n"))
-    .and_then(|()| std::fs::rename(&tmp, path));
-    wrote.map(|()| 0).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        format!("{}: {path}: {e}", c.op)
-    })
+/// One more failed row-state write counted in `file` ({since, n, why}). A count older than `min`
+/// minutes starts over: a pass between would have written a record or been stopped_line's.
+pub(super) fn row_state_fail(file: &Path, min: i64, why: &str) -> Result<(), String> {
+    let was = kept(file, min);
+    let next = row_state_next(was.as_deref(), why, clock::now())?;
+    file.parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| agent_core::files::replace(file, &(next.to_json() + "\n")))
+        .map_err(|e| format!("{}: {e}", file.display()))
 }
 
 /// row_state_failing over the kept count: its two page lines when it counts 2 or more failed passes
@@ -214,19 +200,11 @@ mod tests {
     }
 
     #[test]
-    fn row_state_fail_op_writes_and_counts() {
+    fn a_failed_write_is_counted_in_its_file() {
         let s = Scratch::new("dispatch-rsf");
         let f = s.0.join("sub/row-state.fail.json");
-        let fp = f.to_str().unwrap();
-        let call = |why: &str| {
-            let args: Vec<String> = ["row-state-fail", "--file", fp, "--min", "30", "--why", why]
-                .iter()
-                .map(|s| s.to_string())
-                .collect();
-            super::super::cli::run(&args)
-        };
-        assert_eq!(call("one"), 0);
-        assert_eq!(call("two"), 0);
+        row_state_fail(&f, 30, "one").unwrap();
+        row_state_fail(&f, 30, "two").unwrap();
         let rec = json::parse(&std::fs::read_to_string(&f).unwrap()).unwrap();
         assert_eq!(rec.at("n").to_json(), "2");
         assert_eq!(rec.at("why").text(), "two");

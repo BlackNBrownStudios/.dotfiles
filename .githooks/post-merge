@@ -1,6 +1,7 @@
 #!/bin/bash
 # Post-merge hook: reload systemd --user when a merge changed a user unit, restart Noctalia when it
-# changed its plugins, reload sketchybar when it changed its config (below), and re-render
+# changed its plugins, reload sketchybar when it changed its config, render Codex's hooks when it changed
+# them (below), and re-render
 # theme-switch's generated files when a merge removed them.
 #
 # THE HAZARD THIS EXISTS FOR
@@ -28,7 +29,7 @@
 # which reloads the live Hyprland, on every merge while main lacks a new render
 # (ar-3266).
 #
-# Costs one -ef test, two git diffs and ten [ -f ] tests on a merge that changed nothing relevant.
+# Costs one -ef test, four git diffs and ten [ -f ] tests on a merge that changed nothing relevant.
 
 set -euo pipefail
 
@@ -75,6 +76,15 @@ if ! git diff --quiet ORIG_HEAD HEAD -- "$SKETCHYBAR" 2>/dev/null \
   && command -v sketchybar >/dev/null && sketchybar --query bar >/dev/null 2>&1; then
   echo "post-merge: $SKETCHYBAR changed, reloading sketchybar"
   sketchybar --reload || echo "post-merge: sketchybar reload failed; run it by hand" >&2
+fi
+
+# Codex reads a rendered copy of its hooks, not the stowed file, so a pulled hooks.json never reached it
+# until someone ran the sync: its old 600 s limit on the Stop hook would sit under the new 900 s check
+# limit in the scripts it runs, which are live at once (ar-11360).
+CODEX_HOOKS=".config/codex/hooks.json"
+if ! git diff --quiet ORIG_HEAD HEAD -- "$CODEX_HOOKS" 2>/dev/null && [ -d "${CODEX_HOME:-$HOME/.codex}" ]; then
+  echo "post-merge: $CODEX_HOOKS changed, rendering it for Codex; an interactive codex asks once to trust it"
+  "$PUB/.config/codex/sync-codex-home.sh" || echo "post-merge: Codex sync failed; run .config/codex/sync-codex-home.sh by hand" >&2
 fi
 
 THEME_SWITCH="$PUB/.local/src/theme/theme-switch"

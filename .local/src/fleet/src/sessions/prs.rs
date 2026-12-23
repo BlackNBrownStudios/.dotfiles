@@ -4,6 +4,8 @@
 //! item it is seated by, and the slot holder that refused it. `prs_store::fill` writes the files;
 //! these only read them, so a missing file is "the store could not say".
 
+pub(super) use crate::ancestry::is_ancestor;
+
 fn lines_of(key: &str, ext: &str) -> Option<Vec<String>> {
     if key.is_empty() {
         return None;
@@ -57,16 +59,6 @@ pub fn head_row(rows: &[String], dir: &str, head: &str, own: &[String]) -> Optio
     rows.iter()
         .find(|l| cells(l).get(4).map(String::as_str) == Some(head))
         .cloned()
-}
-
-/// GIT_NO_LAZY_FETCH=1: in a blob:none clone a missing commit reads absent instead of
-/// lazy-fetching a pack (facts.sh has_commit, ar-8487).
-pub(super) fn is_ancestor(dir: &str, oid: &str, head: &str) -> bool {
-    super::git::git_ok_env(
-        dir,
-        &["merge-base", "--is-ancestor", oid, head],
-        super::git::NO_LAZY_FETCH,
-    )
 }
 
 /// `pr` is a line of `<key>.<ext>`.
@@ -139,18 +131,6 @@ pub fn pr_item(key: &str, pr: &str) -> String {
 /// The slot holder the last `<key>.refused` line for PR `pr` names, None for none.
 pub fn refused_wait(key: &str, pr: &str) -> Option<String> {
     seconds(key, "refused", pr).pop().filter(|h| !h.is_empty())
-}
-
-/// `text` with the characters an extended regex reads as syntax escaped.
-pub fn re_quote(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        if "[]\\.*^$+?(){}|".contains(c) {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out
 }
 
 #[cfg(test)]
@@ -264,16 +244,6 @@ mod tests {
             "the last line wins"
         );
         assert_eq!(refused_wait(&k, "7"), None);
-    }
-
-    #[test]
-    fn a_regex_metacharacter_is_escaped_and_a_word_is_not() {
-        assert_eq!(re_quote("o/r.git"), "o/r\\.git");
-        assert_eq!(
-            re_quote("a[b]c\\d*e^f$g+h?i(j)k{l}m|n"),
-            "a\\[b\\]c\\\\d\\*e\\^f\\$g\\+h\\?i\\(j\\)k\\{l\\}m\\|n"
-        );
-        assert_eq!(re_quote("feature-x_1"), "feature-x_1");
     }
 
     /// A clone with a shared commit and two stacked heads on it: (dir, shared, one, two).

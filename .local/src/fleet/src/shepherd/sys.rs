@@ -2,22 +2,17 @@
 //! machine (a fleet worker's over fleet-host-run, the one ssh path).
 
 use super::Ctx;
-use crate::acct::accounts::env_set;
+use crate::env_set;
 use crate::kept::{Call, Ran};
 use std::io::Read;
 use std::path::Path;
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Command, Stdio};
 
 /// A command's exit code (128 + the signal that killed it, 127 when it could not start) and its
 /// output less trailing newlines, as `$(...)` reads it.
 pub struct Out {
     pub rc: i32,
     pub out: String,
-}
-
-fn rc_of(s: ExitStatus) -> i32 {
-    use std::os::unix::process::ExitStatusExt;
-    s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0))
 }
 
 fn text(b: &[u8]) -> String {
@@ -37,7 +32,7 @@ pub fn run(mut c: Command) -> Out {
     c.stdin(Stdio::null()).stderr(Stdio::null());
     match fleet_base::output(&mut c) {
         Ok(o) => Out {
-            rc: rc_of(o.status),
+            rc: crate::rc_of(o.status),
             out: text(&o.stdout),
         },
         Err(_) => Out {
@@ -52,7 +47,7 @@ pub fn run_err(mut c: Command) -> Out {
     c.stdin(Stdio::null()).stdout(Stdio::null());
     match fleet_base::output(&mut c) {
         Ok(o) => Out {
-            rc: rc_of(o.status),
+            rc: crate::rc_of(o.status),
             out: text(&o.stderr),
         },
         Err(_) => Out {
@@ -85,7 +80,7 @@ pub fn run_both(mut c: Command) -> Out {
     let _ = rd.read_to_end(&mut buf);
     match child.wait() {
         Ok(s) => Out {
-            rc: rc_of(s),
+            rc: crate::rc_of(s),
             out: text(&buf),
         },
         Err(_) => fail(),
@@ -114,7 +109,7 @@ pub fn quiet(mut c: Command) -> i32 {
     c.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    fleet_base::status(&mut c).map_or(127, rc_of)
+    fleet_base::status(&mut c).map_or(127, crate::rc_of)
 }
 
 /// `-` for this machine, else the worker the row's target names (`<host>@<server>/...`).
@@ -198,6 +193,21 @@ pub fn capture(ctx: &Ctx, host: &str, server: &str, pane: &str) -> Option<String
         &["capture-pane", "-p", "-t", pane],
     ));
     (out.rc == 0).then_some(out.out)
+}
+
+/// Take the pane out of every tmux mode on its machine, by tmux there: `copy-mode -q` cancels all of
+/// them. Left means a read 0: tmux counts the stacked modes (ar-3942), and a pane it cannot read, or
+/// a worker that did not answer, is not known to be out of one.
+pub fn leave_mode(ctx: &Ctx, host: &str, server: &str, pane: &str) -> bool {
+    quiet(pane_tmux(
+        ctx,
+        host,
+        server,
+        &["copy-mode", "-q", "-t", pane],
+    ));
+    let read = ["display-message", "-p", "-t", pane, "#{pane_in_mode}"];
+    let mode = run(pane_tmux(ctx, host, server, &read));
+    mode.rc == 0 && mode.out.trim() == "0"
 }
 
 /// wind-down.sh's `close` of the pane: this checkout's, or on a worker its own stowed one (not

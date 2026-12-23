@@ -1,4 +1,4 @@
-//! `store ci --day D`: a finished day's CI. Runs come from the schedules-sync run ledger, but each
+//! A finished day's CI (`read_day`). Runs come from the schedules-sync run ledger, but each
 //! red run's jobs, annotations and logs come from GitHub, a few hundred calls and minutes for a busy
 //! repo, so only `day-log nightly` runs it, outside the record's lock; enrich keeps what it found.
 //!   ci-failures --json            pass rate per workflow, reds on main, failure buckets
@@ -6,7 +6,7 @@
 //!   hub ci pass                   the one pass rate (hub_core::builds::verdict)
 //!   hub ci hosts                  the same verdict per runner group, from the job archive
 
-use super::{filled, local, run, run_json, seam, words};
+use super::{filled, local, run, run_json, seam, settings, words};
 use fleet_base::call::strs;
 use fleet_base::json::Value;
 use std::path::{Path, PathBuf};
@@ -15,6 +15,12 @@ use std::path::{Path, PathBuf};
 const HOST_JOBS: &str = "50"; // mechanism: the sample every host is judged on
 /// A group with no job in the week before the day ended is a retired host, not a quiet one.
 const HOST_IDLE_S: i64 = 7 * 86_400; // mechanism: a week, the window the record's week view reads
+
+/// How long the GitHub reads of one night may wait out a rate-limit back-off (`GH_APP_WAIT_UNTIL`,
+/// .local/bin/gh), one deadline for them all: one refused read makes a repo's CI partial. 45 min covers
+/// the 23-minute limit of 2026-12-22, whose doubled pauses end at 31, and leaves a reader the rest of
+/// its own CALL_TIMEOUT_S.
+const GH_WAIT_S: i64 = 2700; // mechanism: tied to CALL_TIMEOUT_S, which it must stay inside
 
 pub(super) struct Repo {
     pub name: String,
@@ -27,9 +33,27 @@ struct Day<'a> {
     day: &'a str,
     start: i64,
     end: i64,
+    /// When the GitHub reads stop waiting out a rate limit, in epoch seconds.
+    wait_until: i64,
 }
 
 impl Day<'_> {
+    /// `day`, midnight to midnight here, its GitHub reads waiting from now.
+    fn of(day: &str) -> Result<Day<'_>, String> {
+        Ok(Day {
+            day,
+            start: local(day, 0, "00:00")?,
+            end: local(day, 1, "00:00")?,
+            wait_until: fleet_base::clock::now() + GH_WAIT_S,
+        })
+    }
+
+    /// `argv` as a reader of GitHub runs: with the deadline its gh calls wait to.
+    fn github(&self, argv: Vec<String>) -> Vec<String> {
+        let wait = format!("GH_APP_WAIT_UNTIL={}", self.wait_until);
+        [strs(&["env", &wait]), argv].concat()
+    }
+
     fn args(&self) -> Vec<String> {
         let days = format!("{:.6}", (self.end - self.start) as f64 / 86_400.0);
         let until = fleet_base::clock::utc_z(self.end);
@@ -41,7 +65,7 @@ impl Day<'_> {
 /// red run's jobs and logs from GitHub, and ci-cost reads GitHub; its runs are in the schedules-sync
 /// ledger all the same. A prs-only repo is left out too: only the PR store reads it.
 fn repos() -> Result<Vec<Repo>, String> {
-    let mut argv = words("SCHEDULES_SYNC", "schedules-sync")?;
+    let mut argv = words("SCHEDULES_SYNC")?;
     argv.push("repos".into());
     let got = run_json(&argv, &[0])?;
     let Value::Arr(rows) = got else {
@@ -60,12 +84,10 @@ fn repos() -> Result<Vec<Repo>, String> {
 }
 
 fn failures(repo: &Repo, day: &Day) -> Result<Value, String> {
-    let default = agent_core::session::home().join(".claude/skills/ci-cleanup/ci-failures.py");
-    let default = format!("python3 {}", default.display());
-    let mut argv = words("DAYLOG_CI_FAILURES_CMD", &default)?;
+    let mut argv = words("DAYLOG_CI_FAILURES_CMD")?;
     argv.extend(strs(&["--repo", &repo.name, "--base", &repo.base]));
     argv.extend(day.args());
-    let got = run_json(&argv, &[0, 3])?; // 3: a partial read, which it names
+    let got = run_json(&day.github(argv), &[0, 3])?; // 3: a partial read, which it names
     let keys = [
         ("runs", "runs"),
         ("red", "red_runs"),
@@ -158,16 +180,12 @@ fn cost(clone: &str, base: &str, day: &Day) -> Result<Value, String> {
     if !script.is_file() {
         return Err(format!("no scripts/ci/ci-cost.py on {from}"));
     }
-    let cache = match fleet_base::var("DAYLOG_CI_CACHE") {
-        c if c.is_empty() => agent_core::session::home().join(".cache/day-log/ci-cost"),
-        c => PathBuf::from(c),
-    };
-    let cache = cache.join(day.day);
+    let cache = PathBuf::from(settings::get("DAYLOG_CI_CACHE")).join(day.day);
     let path = |p: &Path| p.display().to_string();
     let mut argv = vec!["python3".into(), path(&script)];
     argv.extend(day.args());
     argv.extend(strs(&["--cache", &path(&cache), "--repo-dir", clone]));
-    let got = run_json(&argv, &[0])?;
+    let got = run_json(&day.github(argv), &[0])?;
     let _ = std::fs::remove_dir_all(&cache);
     Ok(got)
 }
@@ -227,11 +245,10 @@ pub(super) fn row(
     row
 }
 
-/// The day's CI on stdout, and why each read that failed did on stderr, the runner's log; 1 when any
-/// did, so a failed nightly says so.
-pub(super) fn run_day(day: &str) -> Result<i32, String> {
-    let (start, end) = (local(day, 0, "00:00")?, local(day, 1, "00:00")?);
-    let at = Day { day, start, end };
+/// The day's CI, and why each read that failed did on stderr, the runner's log; false when any did,
+/// so a failed nightly says so.
+pub(super) fn read_day(day: &str) -> Result<(Value, bool), String> {
+    let at = Day::of(day)?;
     let gathered_at = fleet_base::clock::local_is(fleet_base::clock::now());
     let mut bad: Vec<String> = Vec::new();
     let mut named = |what: &str, got: Result<Value, String>| -> Option<Value> {
@@ -248,7 +265,7 @@ pub(super) fn run_day(day: &str) -> Result<i32, String> {
         named("hub ci pass", pass(&at, None))
     };
     // With no repos too: the job archive is every repo's.
-    let hosts = named("hub ci hosts", hosts(end)).unwrap_or(Value::Null);
+    let hosts = named("hub ci hosts", hosts(at.end)).unwrap_or(Value::Null);
     // One read per base branch; a hub that failed once is named once.
     let mut on_base: Vec<(&str, Option<Value>)> = Vec::new();
     for r in repos.iter().filter(|_| passes.is_some()) {
@@ -280,10 +297,9 @@ pub(super) fn run_day(day: &str) -> Result<i32, String> {
         ),
         ("hosts", hosts),
     ]);
-    fleet_base::call::emit(out.to_json());
     for why in &bad {
         let why: Vec<&str> = why.split_whitespace().collect();
-        eprintln!("day-log-snapshots: ci: {}", why.join(" "));
+        eprintln!("day-log: ci: {}", why.join(" "));
     }
-    Ok(i32::from(!bad.is_empty()))
+    Ok((out, bad.is_empty()))
 }

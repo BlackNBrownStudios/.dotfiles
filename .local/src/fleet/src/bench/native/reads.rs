@@ -7,10 +7,21 @@ use super::io::{self, Cache, Temp};
 use crate::bench::{sources, sources_read};
 use crate::hosts::lease_tool;
 use fleet_base::clock;
-use fleet_base::json;
+use fleet_base::json::{self, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+/// The projects rollup, each array the read printed; None when it cannot be read or prints none.
+pub(super) fn projects(cache: &Cache) -> Option<Vec<Value>> {
+    let (rc, out) = cache.read(&io::words(&conf::get("BENCH_PROJECTS_CMD")));
+    if rc != 0 {
+        return None;
+    }
+    let mut kept = json::slurp(&out, "the projects").ok()?;
+    kept.retain(|v| matches!(v, Value::Arr(_)));
+    (!kept.is_empty()).then_some(kept)
+}
 
 /// kpi.sh `queue_stats`: agent-queue's own stats over the last BENCH_QUEUE_DAYS days as one compact
 /// JSON line, or none when they cannot be read. The command's own status is not looked at: what it
@@ -188,19 +199,22 @@ pub fn state_file() -> Result<PathBuf, String> {
         .ok_or_else(|| "agent-core state file failed".to_string())
 }
 
-/// chain.sh `holder_remote`: the lease holder's name when another machine holds it.
+/// The lease holder's name, none when it is not known.
+pub fn holder() -> Option<String> {
+    let h = io::command_ok(&[&lease_tool(), "holder"])?;
+    Some(h.trim().to_string()).filter(|h| !h.is_empty())
+}
+
+/// The lease holder's name when another machine holds it.
 pub fn holder_remote() -> Option<String> {
-    let h = io::command_ok(&[&lease_tool(), "holder"])?
-        .trim()
-        .to_string();
-    (!h.is_empty() && h != crate::hosts::this_host()).then_some(h)
+    holder().filter(|h| *h != crate::hosts::this_host())
 }
 
 /// The holder's shell for `holder_ingest`: the record as a path under its own home, whole or only the
 /// lines matching an egrep; grep's 1 is no match, not a failed read.
 const HOLDER_SH: &str = r#"case $1 in /*) f=$1 ;; *) f=$HOME/$1 ;; esac; [ -r "$f" ] || exit 2; if [ -n "$2" ]; then grep -hE "$2" "$f"; [ $? -le 1 ]; else cat "$f"; fi"#;
 
-/// chain.sh `holder_ingest`: the chain record as the lease holder holds it, read over the one ssh path
+/// The chain record as the lease holder holds it, read over the one ssh path
 /// (`fleet-host-run`). A record under this machine's home goes as a path under the holder's.
 fn holder_ingest(holder: &str, record: &str) -> Option<Vec<u8>> {
     let home = format!("{}/", agent_core::session::home().display());
@@ -215,7 +229,7 @@ fn holder_ingest(holder: &str, record: &str) -> Option<Vec<u8>> {
     out.status.success().then_some(out.stdout)
 }
 
-/// chain.sh `ingest_path`: a file holding the chain record as the lease holder holds it. BENCH_INGEST
+/// A file holding the chain record as the lease holder holds it. BENCH_INGEST
 /// itself on the holder or with none known; off it, the holder's copy fetched once into the run's read
 /// cache, so one dead holder costs one ssh, not one per reader. A holder that does not answer leaves a
 /// path that names no file: every reader sees an unreadable record, never this machine's partial one.

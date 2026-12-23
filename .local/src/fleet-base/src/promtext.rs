@@ -2,6 +2,22 @@
 //! one: a leaf, so writing metrics does not build fleet-bench.
 
 use crate::json::Value;
+use std::path::Path;
+
+/// The collector's directory as prom-textfile.sh's `prom_textfile_target` finds it with no dir
+/// given: PROM_TEXTFILE_DIR, else the first of PROM_TEXTFILE_DIRS (a PATH-style list) that exists,
+/// else the list's first; None when that is no directory, a machine with no collector.
+pub fn textfile_dir() -> Option<String> {
+    const DIRS: &str = "/var/lib/node_exporter/textfile:/var/lib/node-exporter-textfile";
+    let set = |name| std::env::var(name).ok().filter(|v| !v.is_empty());
+    let dir = set("PROM_TEXTFILE_DIR").unwrap_or_else(|| {
+        let list = set("PROM_TEXTFILE_DIRS").unwrap_or_else(|| DIRS.into());
+        let dirs: Vec<&str> = list.split(':').collect();
+        let pick = dirs.iter().find(|d| Path::new(d).is_dir()).or(dirs.first());
+        pick.map_or_else(String::new, |d| d.to_string())
+    });
+    Path::new(&dir).is_dir().then_some(dir)
+}
 
 /// One series: its labels in order and its value.
 pub type Series = (Vec<(&'static str, Value)>, Value);

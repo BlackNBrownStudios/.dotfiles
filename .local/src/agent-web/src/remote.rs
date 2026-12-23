@@ -2,9 +2,10 @@
 //! `<host>@<server>/<session>:<window>`, the form fleet-sessions and state.json carry for a worker's
 //! rows (fleet-hosts.sh `fleet_host_panel`), so it names no tmux server here. One row, one
 //! transport: the same argv runs here, or behind `fleet-host-run <host>`, the one ssh path, where
-//! that worker's own agent-panel and tmux act on it. A read never goes over ssh: whether a worker's
-//! pane is a live agent comes from the snapshot the minute record publishes, read by
-//! `hub_core::session_table`; ssh is only for acting on one.
+//! that worker's own agent-panel and tmux act on it. Whether a worker's pane is a live agent never
+//! goes over ssh: it comes from the snapshot the minute record publishes, read by
+//! `hub_core::session_table`. ssh is for acting on one, and for [`run`]ning `hub transcript` on the
+//! host an ended session's transcript is on.
 
 use std::path::Path;
 use std::process::Stdio;

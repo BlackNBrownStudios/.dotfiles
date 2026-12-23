@@ -24,8 +24,8 @@ pub const VERBS: [(&str, Verb); 8] = [
     ("waits", waits_verb),
 ];
 
-/// The KPI table's 7d, the window `loop` reads. ledger.sh keeps its own LOOP_WINDOW_S until P251.
-const LOOP_WINDOW_S: i64 = 7 * 86400; // mechanism: the loop_dark KPI is defined over 7 days, not an operator choice
+/// The KPI table's 7d, the window `loop` and the ledger's loop_dark read.
+pub const LOOP_WINDOW_S: i64 = 7 * 86400; // mechanism: the loop_dark KPI is defined over 7 days, not an operator choice
 
 /// What a `respond` may say it did.
 const RESPONSE_ACTIONS: [&str; 5] = ["paged", "asked", "filed-row", "cancelled", "fixed"];
@@ -83,7 +83,7 @@ pub fn kpi_limits_at(file: &Path) -> Value {
     findings::kpi_limits(&kpi)
 }
 
-fn limits() -> Result<findings::Limits, String> {
+pub(crate) fn limits() -> Result<findings::Limits, String> {
     findings::Limits::of(&kpi_limits_at(&kpi_file()))
 }
 

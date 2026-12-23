@@ -1,6 +1,6 @@
 //! The lines under `fleet-bench chain`'s table that say which rows sit behind its numbers
-//! (`store chain-notes`): chain.sh's chain_notes gathers each source into a file, this lays them
-//! out as the jq it replaced did. A source that could not be read is `None`; each says what it
+//! (`store chain-notes`): native/chain_verbs.rs `notes` gathers each source into a file, this lays
+//! them out. A source that could not be read is `None`; each says what it
 //! skips and what it prints in its place.
 
 use fleet_base::json::{self, Value};
@@ -19,7 +19,7 @@ pub struct Notes<'a> {
     /// planlinks::loose's rows
     pub loose: Vec<Value>,
     pub prio: Option<Value>,
-    /// release_kpis' `{overdue, drift}`
+    /// The release link's `{overdue, drift}` (native/release.rs)
     pub release: Option<Value>,
     pub lead: Option<Value>,
     /// CHAIN_DAYS and BENCH_LEAD_DAYS, as written

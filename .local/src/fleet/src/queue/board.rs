@@ -22,12 +22,17 @@ pub struct Row {
     pub dup: Option<String>,
     /// The tags as written (`.tags_cased`, else `.tags`): a gate's value is data, so its case stays.
     pub tags: Vec<String>,
+    pub title: String,
     /// The title and details on one line (newlines and the unit separator read as spaces).
     pub brief: String,
+    /// Its `goal:` detail, without the word: what is true once the row is done.
+    pub goal: String,
     pub ty: String,
     pub project: String,
     pub owner: String,
     pub profile: String,
+    /// The local day it was filed, `YYYY-MM-DD`.
+    pub filed: String,
 }
 
 impl Row {
@@ -71,13 +76,21 @@ fn row_tags(v: &Value) -> Vec<String> {
     .unwrap_or_default()
 }
 
+/// The first `goal:` line of a row's details or an item's body, without the word; empty when none.
+pub(crate) fn goal_of<'a>(mut lines: impl Iterator<Item = &'a str>) -> &'a str {
+    lines
+        .find_map(|l| l.trim().strip_prefix("goal:"))
+        .map_or("", str::trim)
+}
+
 fn row(v: &Value) -> Row {
+    let details = v
+        .get("details")
+        .map(|d| d.items().iter().map(Value::text).collect::<Vec<_>>())
+        .unwrap_or_default();
+    let goal = goal_of(details.iter().map(String::as_str)).to_string();
     let brief = std::iter::once(text(v, "text"))
-        .chain(
-            v.get("details")
-                .map(|d| d.items().iter().map(Value::text).collect::<Vec<_>>())
-                .unwrap_or_default(),
-        )
+        .chain(details)
         .collect::<Vec<_>>()
         .join(" ")
         .replace(['\n', '\u{1f}'], " ");
@@ -93,11 +106,14 @@ fn row(v: &Value) -> Row {
             Some(x) => Some(x.text()),
         },
         tags: row_tags(v),
+        title: text(v, "text"),
         brief,
+        goal,
         ty: text(v, "type"),
         project: text(v, "project"),
         owner: text(v, "owner"),
         profile: text(v, "profile"),
+        filed: text(v, "filed"),
     }
 }
 
@@ -300,29 +316,45 @@ pub fn read_ids(notes: &str, profile: &str, ids: &[String]) -> Option<Board> {
     read(notes, profile, &keys)
 }
 
+/// What rows_state read of the rows asked.
+#[derive(Debug, Default)]
+pub struct RowsState {
+    /// Each row's state ([`states`]); an id the board does not find has no entry.
+    pub states: HashMap<String, String>,
+    /// The open ones' rows.
+    pub open: HashMap<String, Row>,
+    /// Whether a read failed.
+    pub unread: bool,
+}
+
 /// The state of each row `ids` names, followed through the dup-closed rows they were folded into, up
-/// to `DUP_HOPS` reads. An id the board does not find has no entry. The flag is true when a read failed.
-pub fn rows_state(notes: &str, ids: &[String]) -> (HashMap<String, String>, bool) {
-    let mut rs: HashMap<String, String> = HashMap::new();
+/// to `DUP_HOPS` reads.
+pub fn rows_state(notes: &str, ids: &[String]) -> RowsState {
+    let mut out = RowsState::default();
     let mut more: Vec<String> = ids.to_vec();
     for _ in 0..DUP_HOPS {
         if more.is_empty() {
             break;
         }
         let Some(b) = read_ids(notes, "", &more) else {
-            return (rs, true);
+            out.unread = true;
+            return out;
         };
-        rs.extend(states(&b));
-        more = rs
+        out.states.extend(states(&b));
+        let open = b.rows.into_iter().filter(Row::open);
+        out.open
+            .extend(open.filter_map(|r| Some((r.id.clone()?, r))));
+        more = out
+            .states
             .values()
             .filter_map(|v| v.strip_prefix("dup:").filter(|d| !d.is_empty()))
-            .filter(|d| !rs.contains_key(*d))
+            .filter(|d| !out.states.contains_key(*d))
             .map(String::from)
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
     }
-    (rs, false)
+    out
 }
 
 /// The `after/` gates of each open row in `b` by id: a closed row waits on nothing, and a gate on it is clear.
@@ -411,6 +443,30 @@ mod tests {
         assert_eq!(b.rows[0].tags, ["ask/KxL6vp"]);
         assert_eq!(b.rows[1].tags, ["rbw/f/n"]);
         assert_eq!(open_tags(&b), ["ask/KxL6vp", "rbw/f/n"]);
+    }
+
+    #[test]
+    fn rows_state_keeps_the_open_rows_it_read_through_a_fold() {
+        use crate::queue::writers::fixture::script;
+        let s = fleet_base::test_util::Scratch::new("rows-state");
+        let notes = script(
+            &s.0.join("notes"),
+            r#"case "$*" in
+*a-1*) echo '{"rows":[{"id":"a-1","state":"done","dup":"a-2"},{"id":"a-3","state":"done"}]}' ;;
+*) echo '{"rows":[{"id":"a-2","state":"doing","text":"fix(x): y","details":["z","goal: g h"],"filed":"2026-12-21"}]}' ;;
+esac"#,
+        );
+        let r = rows_state(&notes, &["a-1".into(), "a-3".into()]);
+        assert!(!r.unread);
+        assert_eq!(r.states["a-1"], "dup:a-2");
+        assert_eq!(r.states["a-2"], "open");
+        assert_eq!(r.open.keys().collect::<Vec<_>>(), ["a-2"]);
+        let row = &r.open["a-2"];
+        assert_eq!(
+            (row.title.as_str(), row.filed.as_str(), row.goal.as_str()),
+            ("fix(x): y", "2026-12-21", "g h")
+        );
+        assert!(rows_state("/no/such/notes", &["a-1".into()]).unread);
     }
 
     #[test]

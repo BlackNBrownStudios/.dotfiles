@@ -7,7 +7,7 @@
 //! rehome or reopen, the later, else the end of its since day (local time), so a miss can show a
 //! day late, never be hidden; a row with neither counts, and with no pass every row counts.
 //!
-//! origins reads the chain record, the lease holder's (ingest_path): on 2026-12-11 hp-victus's
+//! origins reads the chain record, the lease holder's (reads.rs ingest_path): on 2026-12-11 hp-victus's
 //! own record left 33 rows unrecorded and read prio_default 39 beside the holder's 0 (ar-8982).
 //! A row's source is its first added, filed or split event's `row_source`. A row a sweep runner
 //! filed names the runner. A rehome lands a row after the pass read that board (ucp-3079,
@@ -15,8 +15,7 @@
 //! winning. A `ptask split` child has no added event: the parent's split event names it in its
 //! why and is its filing (ar-8619). The pass is the first tag of the last run of inbox-priority
 //! (or inbox-triage `+#prio`) tags under `gap` seconds apart: a pass reads the board once and
-//! tags over minutes, so a row filed after its first tag was never asked. Was prio-defaults.sh's
-//! prio_origins and prio_defaults jq (P194).
+//! tags over minutes, so a row filed after its first tag was never asked.
 
 use super::events::row_source;
 use fleet_base::clock;

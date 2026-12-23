@@ -259,6 +259,11 @@ fn new_state(
 }
 
 fn main() -> Result<()> {
+    // Its clicks are the human's: started from an agent session's shell, an answer it applies in this
+    // process would run `settings` as that session, which refuses it. Before any thread reads the env.
+    for v in agent_core::settings::AGENT_ENV {
+        std::env::remove_var(v);
+    }
     heap::runtime()?.block_on(serve())
 }
 
@@ -589,9 +594,13 @@ async fn collect() -> Vec<agent::Agent> {
         .unwrap_or_default()
 }
 
-/// A failed call to a pane, as the error the page shows.
+/// A failed call to a pane or a host, as the error the page shows.
 fn pane_err(host: Option<&str>, e: remote::Failed) -> (StatusCode, String) {
     match (e, host) {
+        // ssh names an address, not the host.
+        (remote::Failed::Unreachable(why), Some(h)) if !why.contains(h) => {
+            bad(StatusCode::BAD_GATEWAY, format!("{h}: {why}"))
+        }
         (remote::Failed::Unreachable(why), _) => bad(StatusCode::BAD_GATEWAY, why),
         (remote::Failed::Exit(c, why), Some(h)) => {
             bad(StatusCode::BAD_GATEWAY, format!("on {h}, exit {c}: {why}"))
@@ -659,12 +668,15 @@ struct PageQuery {
     limit: Option<usize>,
 }
 
-async fn transcript_page(Query(q): Query<PageQuery>) -> ApiResult<Json<transcript::Page>> {
-    let path = match find_any(&q.t).await {
-        Ok(agent) => agent
-            .jsonl
-            .ok_or_else(|| bad(StatusCode::NOT_FOUND, "agent has no transcript yet"))?,
-        // An ended session is on no pane; the registry still names its transcript.
+async fn transcript_page(Query(q): Query<PageQuery>) -> ApiResult<Response> {
+    let at = match find_any(&q.t).await {
+        Ok(agent) => session_table::Recorded {
+            path: agent
+                .jsonl
+                .ok_or_else(|| bad(StatusCode::NOT_FOUND, "agent has no transcript yet"))?,
+            host: None,
+        },
+        // An ended session is on no pane; the registry still names its transcript and its host.
         Err(gone) => {
             let id = q.t.clone();
             tokio::task::spawn_blocking(move || {
@@ -675,15 +687,52 @@ async fn transcript_page(Query(q): Query<PageQuery>) -> ApiResult<Json<transcrip
             .ok_or(gone)?
         }
     };
+    page_of(at, &q).await
+}
+
+/// One page of a recorded transcript: from this disk when the file is here, else from the host
+/// that wrote it, whose own `hub transcript` prints the same page. Its JSON is the body as it came.
+async fn page_of(at: session_table::Recorded, q: &PageQuery) -> ApiResult<Response> {
     let limit = q.limit.unwrap_or(PAGE_DEFAULT).clamp(1, PAGE_MAX);
-    let page = tokio::task::spawn_blocking(move || match q.after {
+    let (path, before, after) = (at.path.clone(), q.before, q.after);
+    let here = tokio::task::spawn_blocking(move || match after {
         Some(after) => transcript::page_after(&path, after, limit),
-        None => transcript::page_before(&path, q.before, limit),
+        None => transcript::page_before(&path, before, limit),
     })
     .await
-    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    Ok(Json(page))
+    match here {
+        Ok(page) => return Ok(Json(page).into_response()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
+    }
+    let path = at.path.to_string_lossy();
+    let purged = |on: &str| {
+        let why = format!("the transcript was purged: {path} is gone{on}");
+        bad(StatusCode::NOT_FOUND, why)
+    };
+    let Some(host) = at.host.as_deref() else {
+        return Err(purged(""));
+    };
+    let limit = limit.to_string();
+    let from = after
+        .map(|n| ("--after", n.to_string()))
+        .or(before.map(|n| ("--before", n.to_string())));
+    let mut argv = vec!["hub", "transcript", &*path];
+    if let Some((side, n)) = &from {
+        argv.extend([*side, n.as_str()]);
+    }
+    argv.extend(["--limit", &limit]);
+    match remote::run(Some(host), &argv, &[]).await {
+        Ok(page) => Ok(([(header::CONTENT_TYPE, "application/json")], page).into_response()),
+        Err(remote::Failed::Exit(transcript::GONE_EXIT, _)) => Err(purged(&format!(" on {host}"))),
+        // A hub without the verb prints its whole usage, so only the first line is shown.
+        Err(remote::Failed::Exit(c, why)) => {
+            let why = why.lines().next().unwrap_or_default().to_string();
+            Err(pane_err(Some(host), remote::Failed::Exit(c, why)))
+        }
+        Err(e) => Err(pane_err(Some(host), e)),
+    }
 }
 
 #[derive(Deserialize)]

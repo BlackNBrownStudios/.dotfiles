@@ -71,7 +71,7 @@ load 'main'
   cmd_start --item closed >/dev/null || fail "start"
   run cat "$NOTES_FIXTURE/cmds.log"
   assert_output --partial 'AGENT_QUEUE_ITEM=closed '
-  assert_output --partial "env -u GH_TOKEN -u GITHUB_TOKEN $(printf %q "$REPO_ROOT/.local/src/agent-run/sandbox-hold") claude --model opus"
+  assert_output --partial "env -u GH_TOKEN -u GITHUB_TOKEN '$AGENT_CORE' sandbox hold claude --model opus"
   common="$(cd "$SANDBOX/repos/game/.git" && pwd -P)"
   run jq -c '[.sandbox.enabled, .sandbox.failIfUnavailable, .sandbox.allowUnsandboxedCommands, .sandbox.network.strictAllowlist, .sandbox.filesystem.allowWrite]' <<<"$(launch_settings)"
   assert_output "[true,true,false,true,[\"~/.agent\",\"$common\"]]"
@@ -90,7 +90,7 @@ load 'main'
   agent-queue add --project game --slug tok "fix the menu"
   cmd_start --item tok >/dev/null || fail "start"
   run cat "$NOTES_FIXTURE/cmds.log"
-  assert_output --partial "GH_TOKEN=\"\$(tr -d '[:space:]' < ${SANDBOX// /\\ }/lane.token)\" env -u GITHUB_TOKEN $(printf %q "$REPO_ROOT/.local/src/agent-run/sandbox-hold") claude --model opus"
+  assert_output --partial "GH_TOKEN=\"\$(tr -d '[:space:]' < '$SANDBOX/lane.token')\" env -u GITHUB_TOKEN '$AGENT_CORE' sandbox hold claude --model opus"
   refute_output --partial 'scoped-token'
   # The pane's shell can read it that way.
   run sh -c "$(grep -om1 'GH_TOKEN=.* env -u GITHUB_TOKEN' "$NOTES_FIXTURE/cmds.log") printenv GH_TOKEN"
@@ -119,18 +119,6 @@ load 'main'
   assert_output --partial 'not a valid profile'
   [ ! -e "$NOTES_FIXTURE/cmds.log" ] || fail "a session started without the sandbox it asked for"
   [ -n "$(qitem queued nope)" ] || fail "the item left the queue"
-}
-
-
-@test "a sandboxed start where sandbox-hold's lock tool is missing is refused: wt never runs and the item stays queued (ar-8869)" {
-  sandbox_ready
-  agent-queue add --project game --slug nolock "fix the menu"
-  DISPATCH_SANDBOX_PROFILE=lane SANDBOX_HOLD_NEEDS=no-such-flock
-  run cmd_start --item nolock
-  assert_failure
-  assert_output --partial 'needs no-such-flock on PATH (sandbox-hold); nothing started'
-  [ ! -e "$NOTES_FIXTURE/cmds.log" ] || fail "a session started that sandbox-hold would refuse"
-  [ -n "$(qitem queued nolock)" ] || fail "the item left the queue"
 }
 
 
@@ -185,14 +173,17 @@ load 'main'
 }
 
 
-@test "pr_line: an item with no PR names none, so its session is never told to check out PR null" {
-  run pr_line '{"slug": "a", "pr": null}'
-  assert_output ''
-  run pr_line '{"slug": "a"}'
-  assert_output ''
-  run pr_line '{"slug": "a", "pr": "o/game#12"}'
+@test "item_brief: an item with no PR names none, so its session is never told to check out PR null" {
+  it() { jq -cn --argjson x "$1" '{slug: "a", mode: "oneshot", title: "plain task", task: "plain task"} + $x'; }
+  run item_brief "$(it '{"pr": null}')"
+  assert_success
+  refute_output --partial 'already opened'
+  refute_output --partial 'null'
+  run item_brief "$(it '{}')"
+  refute_output --partial 'already opened'
+  run item_brief "$(it '{"pr": "o/game#12"}')"
   assert_output --partial 'already opened o/game#12'
-  run pr_line '{"slug": "a", "open_pr": "o/.dotfiles#7"}'
+  run item_brief "$(it '{"open_pr": "o/.dotfiles#7"}')"
   assert_output --partial 'already opened o/.dotfiles#7'
 }
 

@@ -43,13 +43,13 @@ const ITEM_DAYS: i64 = 7; // mechanism: how far back a pass looks, not a policy
 const SHARED_RED_BRANCHES: usize = 3; // mechanism: with the window, measured above
 const SHARED_RED_MIN: i64 = 120; // mechanism: with the branches, measured above
 
-/// What a pass reads beside its `Pass`: the entry's shell settings.
+/// What a pass reads beside its `Pass`: the settings (Conf::collect).
 pub struct Cfg<'a> {
     pub pass: Pass<'a>,
     pub rules: Rules<'a>,
     pub rule: Rule,
     pub ledger: Ledger<'a>,
-    /// CLOSE_SELF: a close --self pass builds only the row that names it, and no other rows.
+    /// Not empty: a close --self pass builds only the row that names it, and no other rows.
     pub close_self: &'a str,
     /// FLEET_TIME_USE_CONF.
     pub conf: &'a str,
@@ -113,7 +113,7 @@ pub fn run(cfg: &Cfg, out: &mut dyn Write) -> Result<(), String> {
         qblind: src.qblind,
         now,
         home: &home,
-        host: fleet_base::var("FLEET_HOST"),
+        host: crate::hosts::this_host(),
     };
     let built = prof.step("rows", Cpu::Process, || shards(&ctx, &src.panel, &prof))?;
     for r in built {

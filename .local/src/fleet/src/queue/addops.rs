@@ -7,11 +7,12 @@
 //! 64 a bad call.
 
 use super::addcheck::{self, Checks};
-use super::additem::{self, Ask, Item, Machine};
+use super::additem::{self, Ask, Item};
 use super::admitops::v;
 use super::cli::QueueCall;
 use super::cli::{read_shared, EX_NO};
 use super::{hold, owners};
+use crate::machine::Machine;
 use fleet_base::call::Call;
 use fleet_base::clock;
 use project_map::Registry;

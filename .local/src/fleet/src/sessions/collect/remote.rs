@@ -9,10 +9,24 @@
 //! publish that fails says so on stderr and the walk goes on. With FLEET_SESSIONS_PROFILE set,
 //! each peer appends `remote@<host>\t<wall ms>\t<cpu ms>` there, as `super::Prof` does, its CPU
 //! the peer's own (wait4's rusage), since the row shards reap children of this process too.
+//!
+//! Each fleet worker's agent-panel lines (the walk is over the
+//! home-config roster, each read through fleet-host-panel), each with the worker in `host` and its target as `<host>@<server>/<session>:<window>`. That
+//! names no tmux server here, so a nudge or a set-option aimed at the row can never land on a local
+//! session that shares its name, and item_of (items.rs) joins it to its queue item by session id alone. A worker
+//! that does not answer (ssh exit 255), or whose agent-panel fails, adds no rows and is one
+//! {host, why} line in CACHE/silent, which state.json carries as `silent` so the Sessions table says its rows are missing (dashboards.md
+//! rule 6). It is not CACHE/unreadable: a laptop asleep is not this machine's sources blinking. It
+//! runs beside the pass's row loop, so a gap goes straight to CACHE/blind as "+" (tick.rs keep_blind), never
+//! through a row's blind mark, which names the row a shard is on.
+//! The rows are also published (hosts.rs panel_publish) as worker-panel.json for PANEL_TTL_SECS:
+//! the one read of the workers' sessions each minute, which agent-ask and agent-web read instead of
+//! each asking every worker over ssh, with the workers that did not answer (or read with a gap) named
+//! in `silent`, which a reader asks itself.
 
 use super::append;
 use crate::hosts;
-use fleet_base::json::Value;
+use fleet_base::json::{self, Value};
 use std::io::Read;
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
@@ -41,14 +55,9 @@ pub(super) fn walk(
     let bin = fleet_base::checkout::local()?
         .join("bin")
         .join("fleet-host-panel");
-    let roster = hosts::roster();
-    let roster_json = roster
-        .iter()
-        .map(Value::to_json)
-        .collect::<Vec<_>>()
-        .join("\n");
-    let me = std::env::var("FLEET_HOST").unwrap_or_default();
-    let peers: Vec<String> = roster
+    let roster = hosts::roster_text();
+    let me = hosts::this_host();
+    let peers: Vec<String> = json::values(&roster)
         .iter()
         .map(|h| h.at("name").text())
         .filter(|n| !n.is_empty() && *n != me)
@@ -58,7 +67,7 @@ pub(super) fn walk(
     std::thread::scope(|s| {
         let started: Vec<_> = peers
             .iter()
-            .map(|name| start(s, &bin, name, &roster_json))
+            .map(|name| start(s, &bin, name, &roster))
             .collect();
         for (name, peer) in peers.iter().zip(started) {
             let read = match peer {
@@ -98,13 +107,13 @@ fn start<'s>(
     s: &'s Scope<'s, '_>,
     bin: &Path,
     name: &str,
-    roster_json: &str,
+    roster: &str,
 ) -> std::io::Result<Peer<'s>> {
     let t0 = Instant::now();
     let mut ch = fleet_base::spawn(
         Command::new(bin)
             .arg(name)
-            .env("FLEET_HOSTS_JSON", roster_json)
+            .env("FLEET_HOSTS_JSON", roster)
             .stdin(Stdio::null())
             .stdout(Stdio::piped()),
     )?;

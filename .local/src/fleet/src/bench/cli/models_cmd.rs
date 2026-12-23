@@ -1,11 +1,12 @@
 //! The models report's ops, over what kpi.sh's models_json gathers:
 //!
 //! - `models-json --now EPOCH --days N --escape-days N --qday EPOCH --eday EPOCH --by LIST
-//!   --run-types FILE --items FILE --outcomes FILE --lane-log FILE --voids FILE --ci FILE
+//!   --run-types FILE --items FILE --outcomes FILE --calls FILE --lane-log FILE --voids FILE --ci FILE
 //!   --sessions FILE [--moved JSON]`: models_json's object, compact. items are models_items' cut,
 //!   one JSON value a line, each tagged `canary` by the caller (a mode's `item_match` is jq), then
-//!   `{"ok":true}`, whose absence fails the op (the cut died); outcomes outcomes_latest's rows, one
-//!   per session; sessions source_attr's `.sessions`; `--moved` ci_moved's map; a lane log, voids
+//!   `{"ok":true}`, whose absence fails the op (the cut died); calls is the runner call ledger's
+//!   path, read with its rotations when `--by` has role and not class; outcomes outcomes_latest's rows, one per
+//!   session; sessions source_attr's `.sessions`; `--moved` ci_moved's map; a lane log, voids
 //!   or CI file that cannot be read has no rows.
 //! - `models-table --by LIST`: the rows of models_section's table, from that object on stdin.
 //! - `trainee-pool`: the pool and floor lines of `fleet-dispatch trainee-pool`, read on stdin; exits 1
@@ -22,8 +23,10 @@
 
 use super::{flags_only, moved, need, print, stdin_value, text_of, whole, Fail};
 use crate::bench::{board, live, models, unrecorded};
+use crate::calls;
 use crate::runtypes::RunTypes;
 use fleet_base::call::Call;
+use fleet_base::clock::epoch;
 use fleet_base::json::{self, Value};
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader};
@@ -108,10 +111,11 @@ fn cut_items(c: &Call) -> Result<Vec<Value>, Fail> {
     Ok(items)
 }
 
-/// outcomes_latest's rows as `{session_id: row}`, kept to the sessions `items` name. The rows are
-/// read a line at a time and a row no item names is dropped as it is parsed, as the jq read them
+/// outcomes_latest's rows as `{session_id: row}`, kept to the sessions `items` name and, given
+/// `runners`, to the runner rows updated since it. The rows are
+/// read a line at a time and any other row is dropped as it is parsed, as the jq read them
 /// with `inputs`, so memory follows the window and not the store (ar-9434).
-fn named_outcomes(c: &Call, items: &[Value]) -> Result<Value, Fail> {
+fn named_outcomes(c: &Call, items: &[Value], runners: Option<i64>) -> Result<Value, Fail> {
     let named: HashSet<&str> = items.iter().flat_map(crate::bench::items::sids).collect();
     let f = need(c, "--outcomes")?;
     let file = std::fs::File::open(f).map_err(|e| Fail::Read(format!("{f}: {e}")))?;
@@ -121,7 +125,18 @@ fn named_outcomes(c: &Call, items: &[Value]) -> Result<Value, Fail> {
         // jq reads a bad byte as U+FFFD; so does this.
         for r in json::stream(&String::from_utf8_lossy(&line)) {
             let (r, _) = r.map_err(|_| Fail::Read(format!("{f}: not JSON")))?;
-            let Some(s) = r.at("session_id").as_str().filter(|s| named.contains(s)) else {
+            let runner = runners.is_some_and(|since| {
+                r.at("agent").truthy()
+                    && r.at("updated")
+                        .as_str()
+                        .and_then(epoch)
+                        .is_some_and(|e| e >= since)
+            });
+            let Some(s) = r
+                .at("session_id")
+                .as_str()
+                .filter(|s| runner || named.contains(s))
+            else {
                 continue;
             };
             kept.push((s.to_string(), r));
@@ -130,7 +145,20 @@ fn named_outcomes(c: &Call, items: &[Value]) -> Result<Value, Fail> {
     Ok(Value::Obj(kept))
 }
 
-/// `store models-json`: the models report's JSON from the files `models_json` gathers.
+/// What the role split reads of the runners: since when, and the ledger's calls. A class split
+/// and one with no role have neither. A ledger read in part is counted, and said on stderr.
+fn runners(c: &Call, by: &str, now: i64, days: &Value) -> (Option<i64>, Vec<Value>) {
+    let split = |w: &str| by.split(',').any(|b| b == w);
+    if !split("role") || split("class") {
+        return (None, Vec::new());
+    }
+    let (calls, why) = calls::made(Path::new(c.flag("--calls").unwrap_or("")));
+    if let Some(why) = why {
+        eprintln!("models: the call ledger is partial: {why}");
+    }
+    (Some(models::window_start(now, days)), calls)
+}
+
 fn json_op(c: &Call) -> Result<(), Fail> {
     flags_only(
         c,
@@ -144,6 +172,7 @@ fn json_op(c: &Call) -> Result<(), Fail> {
             "--run-types",
             "--items",
             "--outcomes",
+            "--calls",
             "--lane-log",
             "--voids",
             "--ci",
@@ -159,7 +188,10 @@ fn json_op(c: &Call) -> Result<(), Fail> {
     };
     let (days, escape_days) = (num("--days")?, num("--escape-days")?);
     let items = cut_items(c)?;
-    let outcomes = named_outcomes(c, &items)?;
+    let by = c.flag("--by").unwrap_or("");
+    let now: i64 = whole(c, "--now")?;
+    let (since, calls) = runners(c, by, now, &days);
+    let outcomes = named_outcomes(c, &items, since)?;
     let sessions = first_or_empty(c, "--sessions")?;
     let (lane_log, voids) = (
         text_or_empty(c, "--lane-log")?,
@@ -171,13 +203,14 @@ fn json_op(c: &Call) -> Result<(), Fail> {
         rt: &rt,
         items: &items,
         outcomes: &outcomes,
+        calls: &calls,
         lane_log: &lane_log,
         voids: &voids,
         ci: &ci,
         moved: &mv,
         sessions: &sessions,
-        by: c.flag("--by").unwrap_or(""),
-        now: whole(c, "--now")?,
+        by,
+        now,
         days: &days,
         escape_days: &escape_days,
         qday: whole(c, "--qday")?,

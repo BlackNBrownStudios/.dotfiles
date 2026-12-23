@@ -1,7 +1,7 @@
 //! Whether a wait would close a cycle: the one walk, for an item's `after:` (writers.rs) and for a row's
 //! `after/` gate (returnverbs.rs, returnchain.rs). It follows what each item and board row waits on: an active
-//! item's `after:`, by its slug or by a row it works, a queued item's taken rows, whose gates hold it too
-//! (Eval::taken_wait), and an open row's `after/` gates. A wait on an item can
+//! item's `after:`, by its slug or by a row it works, a queued item's taken rows and its own row's `after/`
+//! gates, which hold it too (Eval::taken_wait), and an open row's `after/` gates. A wait on an item can
 //! lead through the board and back, so neither half alone proves there is no cycle (ar-10810).
 
 use super::board::{self, NOTES};
@@ -59,33 +59,78 @@ fn over(
         slugged(s) || !row_shaped(s) || store::done_status(dir, s).is_none_or(|d| d.is_empty())
     };
     board::walk(from, own, |level| {
-        let ids: Vec<String> = level.iter().filter(|s| row_shaped(s)).cloned().collect();
-        let mut on = if ids.is_empty() {
-            HashMap::new()
-        } else {
-            rows(&ids)
-        };
-        for s in level {
-            let named = |it: &&Item| match slugged(s) {
-                true => it.slug == *s,
-                false => it.works(s),
-            };
-            for it in items.iter().filter(named) {
-                let after = it.after.split_whitespace().filter(waits);
-                let takes = match it.state.as_str() {
-                    "queued" => it.takes.as_str(),
-                    _ => "",
-                };
-                let takes = takes
-                    .split_whitespace()
-                    .filter_map(|t| t.rsplit(':').next());
-                on.entry(s.clone())
-                    .or_default()
-                    .extend(after.chain(takes).map(String::from));
-            }
-        }
-        on
+        level_waits(level, &items, slugged, waits, &mut rows)
     })
+}
+
+/// A queued item's own row: its gates hold the item, though not what other items on that row wait on.
+fn own_row(it: &Item) -> Option<&str> {
+    let key = it.row.rsplit(':').next().filter(|k| !k.is_empty())?;
+    (it.state == "queued").then_some(key)
+}
+
+/// What each word of `level` waits on: an open row's gates, and what each active item it names waits on.
+fn level_waits(
+    level: &[String],
+    items: &[Item],
+    slugged: impl Fn(&str) -> bool,
+    waits: impl Fn(&&str) -> bool,
+    rows: &mut impl FnMut(&[String]) -> HashMap<String, Vec<String>>,
+) -> HashMap<String, Vec<String>> {
+    let named = |s: &str| -> Vec<&Item> {
+        let by = |it: &&Item| match slugged(s) {
+            true => it.slug == s,
+            false => it.works(s),
+        };
+        items.iter().filter(by).collect()
+    };
+    let named: Vec<(&String, Vec<&Item>)> = level.iter().map(|s| (s, named(s))).collect();
+    let mut ids: Vec<String> = level.iter().filter(|s| row_shaped(s)).cloned().collect();
+    let own = named
+        .iter()
+        .flat_map(|(_, its)| its)
+        .filter_map(|it| own_row(it));
+    ids.extend(own.map(String::from));
+    let gates = if ids.is_empty() {
+        HashMap::new()
+    } else {
+        rows(&ids)
+    };
+    let mut on: HashMap<String, Vec<String>> = HashMap::new();
+    for (s, its) in named {
+        if let Some(g) = gates.get(s) {
+            on.insert(s.clone(), g.clone());
+        }
+        for it in its {
+            on.entry(s.clone())
+                .or_default()
+                .extend(item_waits(it, &waits, &gates));
+        }
+    }
+    on
+}
+
+/// The words the item `it` waits on: its after:, and while queued its taken rows and its own row's gates.
+fn item_waits(
+    it: &Item,
+    waits: impl Fn(&&str) -> bool,
+    gates: &HashMap<String, Vec<String>>,
+) -> Vec<String> {
+    let takes = match it.state.as_str() {
+        "queued" => it.takes.as_str(),
+        _ => "",
+    };
+    let takes = takes
+        .split_whitespace()
+        .filter_map(|t| t.rsplit(':').next());
+    let row_gates = own_row(it).and_then(|r| gates.get(r));
+    let row_gates = row_gates.into_iter().flatten().map(String::as_str);
+    let after = it.after.split_whitespace().filter(waits);
+    after
+        .chain(takes)
+        .chain(row_gates)
+        .map(String::from)
+        .collect()
 }
 
 #[cfg(test)]
@@ -119,8 +164,15 @@ mod tests {
         item(&s, "r5", "row: lv:lv-6\ntakes: lv:lv-5\nafter: r2\n");
         // A queued item waits on the gates of a row it takes.
         item(&s, "r6", "row: lv:lv-7\ntakes: lv:lv-60\n");
+        // And on the gates of its own row, with no takes: (ar-11125).
+        item(&s, "r7", "row: lv:lv-8\n");
         let on = |ids: &[String]| {
-            let all = [("lv-50", "lv-51"), ("lv-51", "lv-1"), ("lv-60", "lv-4")];
+            let all = [
+                ("lv-50", "lv-51"),
+                ("lv-51", "lv-1"),
+                ("lv-60", "lv-4"),
+                ("lv-8", "lv-2"),
+            ];
             all.iter()
                 .filter(|(id, _)| ids.iter().any(|i| i == id))
                 .map(|(id, to)| (id.to_string(), vec![to.to_string()]))
@@ -142,6 +194,7 @@ mod tests {
                 "r6",
                 Some("lv-1 -> r6 -> lv-60 -> lv-4 -> lv-50 -> lv-51 -> lv-1"),
             ),
+            ("r7", Some("lv-1 -> r7 -> lv-2")),
             ("r4", None),
             ("gone", None),
         ] {

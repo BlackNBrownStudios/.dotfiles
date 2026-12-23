@@ -6,9 +6,9 @@
 //! probes::session_procs (the pass's /proc snapshot, or a worker's wait).
 
 use super::facts::lines;
-use super::prs::re_quote;
 use super::tasks::{bash_command, open_tasks};
 use agent_core::cmd::stdout_of;
+use fleet_base::ere::re_quote;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
 use std::collections::HashMap;

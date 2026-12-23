@@ -4,7 +4,7 @@
 use fleet_base::ere::Ere;
 use fleet_base::json::Value;
 
-/// pass.sh `held_short`: a pass's reason without the notes ahead of its gate (tier-3 and plan counts,
+/// A pass's reason without the notes ahead of its gate (tier-3 and plan counts,
 /// a judge that could not judge), the item that waits, the run-out forecast and the parentheses.
 pub fn held_short(why: &str) -> String {
     let sed = |re: &str, with: &str, all: bool, t: String| Ere::new(re).substitute(&t, with, all);
@@ -122,6 +122,13 @@ mod tests {
             "held"
         );
         assert_eq!(held_short("a, runs out in 3h at this rate, b"), "a, b");
+        // a project-scoped hold keeps its projects in the lead (ar-7280)
+        for (why, want) in [
+            ("cluster for home-config: hc-1 (infra: k3s nodes red, and this is cluster work), no item waits on run units or machine pace", "cluster for home-config: hc-1"),
+            ("cluster for game: fix-game (x), 1 other item waits on run units or machine pace", "cluster for game: fix-game"),
+        ] {
+            assert_eq!(held_short(why), want);
+        }
         // NEGATIVE CONTROL: a reason with none of them is as it was
         assert_eq!(held_short("no account has room"), "no account has room");
     }

@@ -9,19 +9,18 @@
 //! run's one line, never a stall. A session whose PRs or transcript could not be read whole gets no
 //! line, so the next run finds it due again and never records a lasting UNKNOWN.
 
+mod agents;
 mod credit;
 mod lines;
-mod rework;
-
-pub use rework::{commits_op, index_op};
+pub mod rework;
 
 use super::due::due_rows;
 use super::env::Env;
 use super::inputs::{Asked, Inputs};
+use super::lessons::effect;
 use super::{all_flag, headless, index, join, push, warn};
-use crate::ask::sys;
 use crate::outcome_rows::NAME;
-use crate::{front, outcomes, proof};
+use crate::{outcomes, proof};
 use agent_core::files;
 use credit::Credit;
 use fleet_base::json::{self, Value};
@@ -82,7 +81,8 @@ fn run(env: &Env, all: bool) -> Result<i32, String> {
     append(env, &lines)?;
 
     let n = &inputs.notes;
-    let hosts = measured.bench.iter().chain(&unread).chain(&n.host);
+    let hosts = measured.bench.iter().chain(&measured.agents);
+    let hosts = hosts.chain(&unread).chain(&n.host);
     let forge = queue_note.iter().chain(&n.forge).chain(&measured.rework);
     let rest = measured.credit.iter().chain(&n.cloud).chain(&n.list);
     let notes = clauses(hosts.chain(forge).chain(rest));
@@ -113,9 +113,10 @@ fn join_queue(env: &Env, due: &mut [Value]) -> Result<Option<String>, String> {
     Ok(note)
 }
 
-/// What the bench, the rework blame and the credit could not read.
+/// What the bench, the call ledger, the rework blame and the credit could not read.
 struct Measured {
     bench: Option<String>,
+    agents: Option<String>,
     rework: Vec<String>,
     credit: Option<String>,
 }
@@ -128,7 +129,8 @@ fn observe(env: &Env, inputs: &mut Inputs) -> Result<(Vec<Value>, Measured), Str
     let mut facts = Facts::new(env.now, index, inputs.prs.gone.clone(), rework, credit);
     let (bench, bench_note) = credit::bench(&inputs.due);
     facts.bench = bench;
-    facts.agents = credit::agents();
+    let (agents, agents_note) = agents::read(&inputs.due);
+    facts.agents = agents;
     let (lines, held) = hold(lines(&facts, inputs)?, inputs);
     if !inputs.held_repos.is_empty() {
         let note = format!("{held} session(s) held for the next run");
@@ -136,6 +138,7 @@ fn observe(env: &Env, inputs: &mut Inputs) -> Result<(Vec<Value>, Measured), Str
     }
     let measured = Measured {
         bench: bench_note,
+        agents: agents_note,
         rework: rework_notes,
         credit: credit_note,
     };
@@ -183,24 +186,15 @@ fn registry(env: &Env, headless: &[Value]) -> Result<String, String> {
     Ok(out)
 }
 
-/// The nightly scan of each lesson's before and after windows, the bash entry's until `lessons` is
-/// native. A failed scan is said, not fatal: the next run scans the windows again.
+/// The scan of each lesson's before and after windows. A failed scan is said, not fatal: the next run
+/// scans the windows again.
 fn lessons(env: &Env) -> String {
-    let exe = fleet_base::checkout::own_exe().map_err(|e| e.to_string());
-    let dir = exe.and_then(|exe| front::bash_dir(&exe, super::TOOL));
-    let now = env.now.to_string();
-    let scan = |dir: std::path::PathBuf| {
-        let entry = dir.join(super::TOOL).display().to_string();
-        let opt = sys::Opt {
-            env: &[("SO_NOW", &now)],
-            ..sys::Opt::default()
-        };
-        let got = sys::run(&[&entry, "lessons-refresh"], &opt);
-        got.ok().then(|| got.out.trim_end().to_string())
-    };
-    match dir.ok().and_then(scan) {
-        Some(n) => format!("lessons: {n} window(s) scanned"),
-        None => "lessons: scan failed".to_string(),
+    match effect::refresh(env) {
+        Ok(n) => format!("lessons: {n} window(s) scanned"),
+        Err(why) => {
+            warn(&format!("lessons: {why}"));
+            "lessons: scan failed".to_string()
+        }
     }
 }
 

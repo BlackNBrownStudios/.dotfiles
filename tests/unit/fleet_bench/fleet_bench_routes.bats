@@ -107,6 +107,18 @@ load 'common'
   assert_output 0
 }
 
+# ar-11433: the sheet was read without --all, so a copy a gate holds in ## Waiting was missed by every sheet lookup.
+@test "triage: a keyed row's copy held in the sheet's Waiting is found and dropped as the agent row's twin" {
+  log_triage_setup
+  watch spend TRIP -25200 high
+  route 'watch.: spend' alert - 'the spend watch pages on its own'
+  printf 'board.md\t9\t%s\t- [ ] %s #after/hm-4 <!-- %s -->\tv0.1.0\n' 'check(watch): spend tripped since 2026-11-01, expected: x' 'check(watch): spend tripped since 2026-11-01, expected: x' "$(caused 'check(watch): spend tripped since 2026-11-01, expected: x' hm-5)" > "$BOARD.agent-runtime.later"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -c 'ptask agent-runtime drop hm-5 --why moved to the agent board' "$NLOG"
+  assert_output 1
+}
+
 @test "triage: a keyed row a person started on the sheet stays theirs: no agent row filed, no sheet drop (ar-6265)" {
   log_triage_setup
   watch spend TRIP -25200 high
@@ -366,8 +378,8 @@ load 'common'
   assert_failure
   assert_output 'watch standing owned:ar-1 is on no board here'
   # the routes_unresolved KPI counts it
-  run bash -c 'source "$1"; triage_coverage --count' _ "$SUBJECT_SRC"
-  assert_output 'routes_unresolved=1'
+  run bash -c '"$1" chain --json --kpi routes_unresolved | jq ".routes_unresolved[\"7d\"]"' _ "$SUBJECT"
+  assert_output 1
   # a feed that cannot be read is not a clean one
   BENCH_NOTES_CMD=false run "$SUBJECT_TRIAGE" triage --coverage
   assert_failure

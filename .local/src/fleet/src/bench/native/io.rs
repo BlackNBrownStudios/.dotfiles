@@ -5,9 +5,14 @@
 use crate::bench::{board, items, sources_read};
 use fleet_base::clock;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// A file's text, empty when it does not read.
+pub fn text(p: &Path) -> String {
+    crate::outcomes::read(p).unwrap_or_default()
+}
 
 /// core.sh `now`: `$BENCH_NOW`, else the clock.
 pub fn now() -> i64 {
@@ -24,12 +29,17 @@ pub fn now() -> i64 {
 
 pub(super) use crate::bench::routes::say;
 
-/// A `--since`, `--from` or `--to` time: a count of seconds as it is, else what the clock reads.
-pub fn time_arg(s: &str) -> Option<i64> {
-    let epoch = match s.parse() {
+/// A count of seconds as it is, else what the clock reads.
+pub fn epoch(s: &str) -> Option<i64> {
+    match s.parse() {
         Ok(n) if s.bytes().all(|b| b.is_ascii_digit()) => Some(n),
         _ => clock::epoch_of(s),
-    };
+    }
+}
+
+/// A `--since`, `--from` or `--to` time: a count of seconds as it is, else what the clock reads.
+pub fn time_arg(s: &str) -> Option<i64> {
+    let epoch = epoch(s);
     if epoch.is_none() {
         say(&format!("cannot read the time {s}"));
     }
@@ -53,7 +63,7 @@ fn unique(tag: &str) -> PathBuf {
 pub struct Cache {
     pub dir: PathBuf,
     own: bool,
-    /// A chain count's BENCH_QUEUE_SINCE: a `queue_view` read is cut from its one listing.
+    /// The day a chain count's one queue listing starts at: a `queue_view` read is cut from it.
     share: Option<String>,
 }
 
@@ -91,9 +101,14 @@ impl Cache {
         }
     }
 
+    /// The shared listing day, empty for none.
+    pub fn share(&self) -> &str {
+        self.share.as_deref().unwrap_or("")
+    }
+
     /// core.sh `bench_read`: the command's status and stdout, once a run under this cache. Inside a
-    /// chain count a `queue_view` read is cut from the count's one listing, as core.sh queue_view
-    /// cuts it; an item that fails the cut fails the read.
+    /// chain count a `queue_view` read is cut from the count's one listing; an item that fails the
+    /// cut fails the read.
     pub fn read(&self, argv: &[String]) -> (i32, String) {
         let cut = self
             .share

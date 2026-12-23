@@ -1,5 +1,5 @@
-//! What other stores say of a due session: the app each merged PR is credited to, its delivery from the
-//! bench and the runner it was. One that cannot be read leaves its field null and a note.
+//! What other stores say of a due session: the app each merged PR is credited to and its delivery from the
+//! bench. One that cannot be read leaves its field null and a note.
 
 use super::rework::git;
 use crate::ask::sys::{run, Opt};
@@ -8,10 +8,8 @@ use crate::session_outcomes::env::Env;
 use crate::session_outcomes::inputs::prs::{Merged, Prs};
 use crate::session_outcomes::queue;
 use fleet_base::json::{self, Value};
-use fleet_base::jsonl;
 use project_map::Registry;
 use std::collections::{HashMap, HashSet};
-use std::ops::ControlFlow;
 
 /// The most of the bench's error a note repeats.
 const NOTE_CHARS: usize = 120; // mechanism: one clause of the run's line, never a cut of a row
@@ -117,29 +115,4 @@ pub fn bench(due: &[Value]) -> (HashMap<String, Value>, Option<String>) {
         due.contains(sid.as_str()).then_some((sid, Value::Obj(of)))
     };
     (rows.into_iter().filter_map(keep).collect(), None)
-}
-
-/// Which runner a headless session was: calls.jsonl names the agent of every call that went through
-/// agentctl-run, by its session id. A ledger with a line that does not read names none.
-pub fn agents() -> HashMap<String, Value> {
-    let mut out = HashMap::new();
-    let mut whole = true;
-    let read = jsonl::lines(&crate::calls::path(), |line| {
-        if line.trim().is_empty() {
-            return ControlFlow::Continue(());
-        }
-        let Some(row) = json::parse(line) else {
-            whole = false;
-            return ControlFlow::Break(());
-        };
-        if row.at("session_id").truthy() && row.at("agent").truthy() {
-            out.insert(row.at("session_id").text(), row.at("agent").clone());
-        }
-        ControlFlow::Continue(())
-    });
-    if read.is_ok() && whole {
-        out
-    } else {
-        HashMap::new()
-    }
 }

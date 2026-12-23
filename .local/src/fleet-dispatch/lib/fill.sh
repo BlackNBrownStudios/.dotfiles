@@ -1,18 +1,8 @@
 # shellcheck shell=bash
-# fleet-dispatch lib/fill.sh: Tops the queue up from the board and promotes rows into it, epic rows included (fill, promote, pull-after).
+# fleet-dispatch lib/fill.sh: Tops the queue up from the board (fill, pull-after). promote is fleet src/dispatch/promote.rs.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# candidates_drop <project> <lane> <key> -- take a promoted row out of the snapshot now, so the fold
-# does not offer it again until the next pass rewrites the file. The mtime is the pass's, since the
-# fold's `as of` is when the list was computed.
-candidates_drop() {
-  [ -s "$CANDIDATES" ] || return 0
-  jq -c --arg p "$1" --arg l "$2" --arg k "$3" 'select(.project != $p or .owner != $l or .key != $k)' \
-    "$CANDIDATES" > "$CANDIDATES.$$" 2>/dev/null && touch -r "$CANDIDATES" "$CANDIDATES.$$" \
-    && mv -f "$CANDIDATES.$$" "$CANDIDATES" || rm -f "$CANDIDATES.$$"
-}
-
-# picks_store <op> [<candidates>] -> one `store` op of picks.rs over the pass's gates and idle pools: the rows a session
+# picks_store <op> [<candidates>] -> one `store` op of picks.rs (or approved.rs) over the pass's gates and idle pools: the rows a session
 # may take by the verdicts in force, or those the judge has yet to read. Status 1 when a read failed.
 picks_store() {
   load_gates
@@ -46,47 +36,49 @@ fill_held_record() {
   return 0
 }
 
-# unjudged_rows -> the open rows no verdict covers yet, tier-3 rows and day candidates, once each.
+# unjudged_rows -> the open rows no verdict covers yet, tier-3 rows and day candidates, once each. Status 1 when a read failed.
 unjudged_rows() { picks_store unjudged; }
 
-# judge_once -- judge the open rows no verdict covers, once a pass, however many fills ask: one batch before the
-# pass's starts (JUDGE_ONE), so no start waits on a backlog, and the rest on the ask after them (JUDGE_RC stays empty while rows are left). A dry
+# judge_once -- judge the open rows no verdict covers, once a pass, however many fills ask. A pass (JUDGE_NOWAIT, main)
+# asks for one batch, so neither its starts nor its unit wait on a backlog, and starts fleet-promote for the rest by the
+# flag fleet-promote.path watches, as a board save does; its fill judges every row, promotes them and publishes its own outcome. A dry
 # run never judges: it names what the cache says, and verdicts.jsonl stays as it was. A budget stop
-# is not a failed fill: the cached verdicts still pick, and settle names the stop.
+# is not a failed fill: the cached verdicts still pick, settle names the stop, and nothing is woken. A failed read of
+# the rows is a failed judge, never "nothing to judge".
 # One judge at a time across the pass and a promote on a board save (fill_wake), under $DIR/.judge: the rows are read
-# after the wait, so a row the other just judged is not asked about twice. A pass (JUDGE_NOWAIT, main) never waits:
+# after the wait, so a row the other just judged is not asked about twice. A pass never waits:
 # the other judge has the rows, however many, and promotes them itself.
 judge_once() {
-  local fd rows more='' rc=${JUDGE_RC:-}
+  local fd rows rc=${JUDGE_RC:-}
   if [ -z "$rc" ] && { rc=0; [ "$DRY" != 1 ]; }; then
-    mkdir -p "$DIR"; exec {fd}>"$DIR/.judge"
+    mkdir -p "$DIR" "${DISPATCH_PROMOTE_WAKE%/*}"; exec {fd}>"$DIR/.judge"
     if flock ${JUDGE_NOWAIT:+-n} "$fd"; then
-      rows=$(OFF_SAY=1 unjudged_rows); judge "$rows"; rc=$?
-      [ "$rc" = "$EX_BUDGET" ] || [ -z "${JUDGE_ONE:-}" ] || [ "$(wc -l <<<"$rows")" -le "$JUDGE_BATCH" ] || more=1
-    else more=1; say "judge: a promote on a board save is judging, so this pass goes on with the verdicts it has"; fi
+      rows=$(OFF_SAY=1 unjudged_rows) && judge "$rows"; rc=$?; JUDGE_RC=$rc
+      [ "$rc" = "$EX_BUDGET" ] || [ -z "${JUDGE_NOWAIT:-}" ] || [ "$(wc -l <<<"$rows")" -le "$JUDGE_BATCH" ] || touch "$DISPATCH_PROMOTE_WAKE" ||
+        say "judge: could not touch $DISPATCH_PROMOTE_WAKE, so the rows past the first $JUDGE_BATCH wait for the next pass or board save"
+    else say "judge: a promote on a board save is judging, so this pass goes on with the verdicts it has"; fi
     exec {fd}>&-
-    [ -n "$more" ] || JUDGE_RC=$rc
   fi
   [ "$rc" = "$EX_BUDGET" ] || return "$rc"
 }
 
-# day_ranked <candidates> -> one JSON array: every row picks may take and the tier-3 rows (which merge behind the red-fix
-# gate), in rank order before day_picks' one-row-an-area cut, so the first of an area is the one day_picks starts.
-# row_state_facts reads it to name the row ahead of each other one (ar-10337).
-day_ranked() { picks_store day-ranked "$1"; }
-
 # day_picks -> the rows a session may take: every open row, judged ones included (a row judged on an earlier pass can
-# be picked now), one row an area.
+# be picked now), one row an area. Status 1 when a read failed.
 day_picks() { picks_store day-picks; }
 
-# row_task <candidate row> -> the task promote gives its item: the row's own words, its checkbox and its leading
-# #tags cut (BOARD_TAGS_ERE, as row_words cuts them), so a row filed as written (`#from/fleet-bench check(alert): ...`)
-# gives an item whose title starts with its key, which start.sh's cause_line, spent-asks' red_family and triage_kind read.
-row_task() {
-  local t
-  t=$(jq -r .text <<<"$1" | sed 's/^- \[.\] //')
-  [[ "$t" =~ $BOARD_TAGS_ERE && -n "${t:${#BASH_REMATCH[0]}}" ]] && t=${t:${#BASH_REMATCH[0]}}   # a row of only tags keeps them: promote needs a task
-  printf '%s\n' "$t"
+# promote <row> <tags> [<task>] [repeat] [mode] -- one row of a walk or a board read into the queue (`store promote-row`,
+# promote.rs: every refusal, the claim, the item, an epic row's stories or chain). PROMOTED is the item it queued and
+# EPIC_TOOK what an epic's row took, both empty with none; rc 1, the why said, when the row was refused, any other rc when the op could not read its rules (fill_day fails on it). The callers'
+# locals START_NOW, PROMOTE_RESTART, PROMOTE_HAND, PROMOTE_TYPE and GATE_CLEAR (a gate proved clear by an event the
+# board does not show yet) go in as flags, and the pass's gates ahead of the row. No <task> is the row's own words.
+promote() {
+  local out
+  out=$(walk_env; dispatch_store promote-row --tags "$2" ${3:+--task "$3"} ${4:+--repeat 1} ${5:+--mode "$5"} \
+    ${START_NOW:+--now 1} ${PROMOTE_RESTART:+--restart 1} ${PROMOTE_HAND:+--hand 1} ${PROMOTE_TYPE:+--type "$PROMOTE_TYPE"} \
+    ${GATE_CLEAR:+--clear "$GATE_CLEAR"} <<<"${GATES_LOADED:+${GATES_OUT:+$GATES_OUT$'\x1d'}}$1") || return
+  # shellcheck disable=SC2034  # both are cmd_start's to read
+  IFS=$ROW_US read -r PROMOTED EPIC_TOOK <<<"${out%%$'\n'*}"
+  [[ $out != *$'\n'* ]] || printf '%s\n' "${out#*$'\n'}"
 }
 
 # promote_ready -- after every pass, promote every row the board offers (fill_day), whatever held the
@@ -102,7 +94,7 @@ promote_ready() {
 }
 
 # fill_promote_held -> rc 0 and why on stdout while the promote stage's hold (stage_held promote) stops a fill:
-# fill_day reads it before the judge's model calls, and promote() reads it again for each row (promote_held).
+# fill_day reads it before the judge's model calls, and promote reads it again for each row.
 fill_promote_held() {
   local held
   held=$(stage_held promote) || return 1
@@ -112,32 +104,33 @@ fill_promote_held() {
 # fill_day -- promote every row day_picks offers into the queue, `from: board:`: no count, so promote never
 # reads how deep the queue is. The pass calls it once, early, so a requested or sprint row (RANK_JQ ranks them first)
 # is queued before the preempt and the queue pass read the queue. A cleanup row's item is tagged `cleanup`, and
-# every item `tier<N>` (item_tier). FILL_DRAINED is set when a real fill ran, which promote_ready reads. A failed
-# judge call costs its own rows alone: the rows with a verdict are promoted, then it returns 1.
+# every item `tier<N>` (item_tier). FILLED counts the rows queued, never one promote refused (a dry run: the rows offered).
+# FILL_DRAINED is set when a real fill made every read, a refused row included, which promote_ready reads. A failed
+# judge call costs its own rows alone, and so does a failed read of the picks or of promote's rules (its rc past 1): the
+# other picks are promoted, then it returns 1.
 fill_day() {
-  local picked c tags pl rc=0
-  local filled_projects=''
+  local picked c tags pl rc=0 took unread='' filled_projects=''
   FILLED=0 FLOOR_SHORT='' FILL_DRAINED=''
   # The promote hold stops a fill; then a real fill wants its board up to origin.
   FILL_HELD=$(fill_promote_held) || [ "$DRY" = 1 ] || stores_fresh board 'fill held: this store could not be brought up to origin, so its board may be behind' || FILL_HELD="this store could not be brought up to origin, so no row is promoted from a board that may be behind"
   [ -z "$FILL_HELD" ] || { say "fill: $FILL_HELD"; return 0; }
   load_pool_idle   # once, before the judge's and the picks' subshells
   judge_once || rc=1
-  picked=$(day_picks)
-  [ "$DRY" = 1 ] || FILL_DRAINED=${JUDGE_RC:+1}   # empty while rows are left to judge
+  picked=$(day_picks) || { rc=1 unread=1; say "fill: the open rows could not all be read, so a ready row may still be on the board"; }
   while IFS= read -r c; do
-    [ -n "$c" ] || continue
-    FILLED=$(( FILLED + 1 )); filled_projects+="$(jq -r '.project // ""' <<<"$c") "
+    [ -n "$c" ] && took=0 || continue
     if [ "$DRY" = 1 ]; then echo "would queue: $(jq -r '"\(.project) (\(.stage)) \(.owner), \(.worker), \(.area), \(.priority): \(.key) [\(.why // "")]"' <<<"$c")"
     else
       tags=$(jq -r '[if .cleanup == 0 then "cleanup" else empty end, if .tier then "tier\(.tier)" else empty end] | join(" ")' <<<"$c")
       # The idle-pool rank term, logged per pick so its effect can be counted against pool_busy_share.
       pl=$(jq -r 'select((.pool_idle // "") != "") | "rank term idle pool \(.pool_idle): \(.project) \(.owner) row \(.key)"' <<<"$c")
       [ -z "$pl" ] || logline "$pl"
-      promote "$c" "$tags" "$(row_task "$c")"
+      promote "$c" "$tags"; took=$?
     fi
+    case "$took" in 0) FILLED=$(( FILLED + 1 )); filled_projects+="$(jq -r '.project // ""' <<<"$c") " ;; 1) ;; *) rc=1 unread=1 ;; esac
   done <<<"$picked"
-  [ "$FILLED" = 0 ] || [ "$DRY" = 1 ] || unset NEXT_QUEUED   # promoted rows changed the queue (pass_queue)
+  [ "$DRY" = 1 ] || [ -n "$unread" ] || FILL_DRAINED=${JUDGE_RC:+1}   # empty while another judge holds the rows
+  [ "$DRY" = 1 ] || [ -z "$picked" ] || unset NEXT_QUEUED   # promoted rows changed the queue (pass_queue)
   floor_shortfall "$filled_projects"   # say what a project class lacks
   return "$rc"
 }
@@ -206,457 +199,6 @@ floor_shorts_keep() {
   dispatch_store shorts-keep --file "$FLOOR_SHORTS" --keep "$1"
 }
 
-# take_epic <profile> <project> <epic id> [repeat] -- take an epic row on by lifecycle.md "Taking an
-# epic on" (promote's call for an `epic(` row), never as one item: the epic row stays open, and no
-# session holds the whole epic. promote has already read the epic row's own gates (#after/, #ask/,
-# #hold/). The first path that fits wins:
-#  1. the human first: an open decide( leaf (#of/<epic>) holds it, and nothing is taken.
-#  2. a plan chain: a plan whose epic: line names it and has an open phase (not superseded). One whose
-#     chain is in the queue is in flight; one the human approved whose session is gone (plans_orphaned,
-#     as reconcile_plans reads it) is queued as its chain (agent-queue add --plan --from auto:epics);
-#     any other (not approved, or its own session still holds it) holds the epic for the human.
-#  3. the board: its agent-lane leaves stay there, and dispatch takes them leaf by leaf. The human's
-#     own Start ([repeat], cmd_promote) tags each open s or m one whose kind dispatches
-#     (kind_off) #requested, so the promote ranks them first; an l or xl leaf is named
-#     as needing a plan (row-state shapes it as it does any l row).
-# rc 1, the why said, when nothing is taken; else rc 0 with nothing for the caller to start, and what
-# was taken in EPIC_TOOK (cmd_start --brief says it).
-take_epic() {
-  local prof="$1" project="$2" id="$3" repeat="${4-}" board leaves dec plans f orphans active items queue=() flight=() wait=() out rc
-  local k kind size sheet stage why taggable=() big=()
-  board=$(notes board --json 2>/dev/null) || { say "skip $project: epic $id: notes board --json failed, so its leaves cannot be read"; return 1; }
-  leaves=$(jq -c --arg p "$project" --arg e "$id" '.rows[]? | select(.project == $p and .parent == $e and .id != null and .state != "done")' <<<"$board")
-  dec=$(jq -r 'select(.type == "decide") | .id' <<<"$leaves" | paste -sd' ' -)
-  [ -z "$dec" ] || { say "skip $project: epic $id waits on the human: open decide row $dec"; return 1; }
-  plans=$(epic_plans | jq -r --arg e "$id" 'select(.epic == $e and any(.phases[]; .state == "open")) | .file')
-  if [ -n "$plans" ]; then
-    # In flight: an active item names the plan, or a phase it filed waits on its board row (plan_gated_rows).
-    orphans=$(plans_orphaned) && active=$(active_items) ||
-      { say "skip $project: epic $id: the plan ledger, sessions or queue cannot be read, so its plans' chains cannot be"; return 1; }
-    items=$({ printf '%s\n' "$active"; plan_gated_rows "$board" 2>/dev/null; } | jq -sc .)
-    while IFS= read -r f; do
-      if jq -e --arg p "$f" "$PLAN_ITEMS_JQ"' any(.[]; names_plan($p))' <<<"$items" >/dev/null; then flight+=("${f##*/}")
-      elif grep -q . <<<"$(jq -e --arg n "${f##*/}" 'select((.plan // "") | split("/") | last == $n)' <<<"$orphans" 2>/dev/null)"; then queue+=("$f")
-      else wait+=("${f##*/}"); fi
-    done <<<"$plans"
-  fi
-  [ "${#wait[@]}" = 0 ] ||
-    { say "skip $project: epic $id waits on the human: its plan ${wait[*]} has no approval in the last $PLAN_LEDGER_DAYS days (plan-approved.sh), or the session that approved it is still live"; return 1; }
-  for f in "${queue[@]}"; do
-    rc=0
-    out=$(AGENT_QUEUE_START=0 agent-queue add --plan "$f" --project "$project" --priority low --from auto:epics 2>&1) || rc=$?
-    # Held: its phases filed on their gated board rows, which dispatch pulls as each gate clears (reconcile_plans).
-    if [ "$rc" -eq 0 ] || [ "$rc" -eq "$AQ_EX_HELD" ]; then flight+=("${f##*/}"); logline "took epic $id on $project as the chain of $(basename "$f")"
-    else say "epic $id: could not queue the chain of $f: $out"; fi
-  done
-  if [ "${#queue[@]}" -gt 0 ] || [ "${#flight[@]}" -gt 0 ]; then
-    [ "${#flight[@]}" -gt 0 ] || { say "skip $project: epic $id: no chain of its plans could be queued"; return 1; }
-    EPIC_TOOK="took $project epic $id: the chain of ${flight[*]}"
-    echo "$EPIC_TOOK"
-    return 0
-  fi
-  [ -n "$(jq -r 'select(.owner == "agent" and .type != "epic") | .id' <<<"$leaves")" ] ||
-    { say "skip $project: epic $id has nothing to take: no story on the agent board and no plan (lifecycle.md, Writing an epic's stories)"; return 1; }
-  sheet=$(np "$prof" projects 2>/dev/null | awk -F'\t' -v p="$project" '$1 == p { print $2; exit }')
-  stage=$(stage_of "$sheet") && [ -n "$stage" ] ||
-    { say "skip $project: epic $id: its project's stage cannot be read, so whether its stories dispatch cannot be"; return 1; }
-  dispatchable "$stage" || { say "skip $project: epic $id: its project is at stage $stage, before dev, so dispatch starts none of its stories but the stage rollup row and the rows under it, which the board walks take (draft-scope)"; return 1; }
-  why=$(off_project "$project")
-  [ -z "$why" ] || { say "skip $project: epic $id: $why"; return 1; }
-  load_kinds
-  while IFS=$'\t' read -r k kind size; do
-    [ -n "$k" ] || continue
-    case "$size" in l | xl) big+=("$k"); continue ;; esac
-    [ -z "$(kind_off "$kind")" ] || continue
-    taggable+=("$k")
-  done < <(jq -r 'select(.owner == "agent" and .state == "open" and .type != "epic" and .requested != true)
-    | [.id, (.type // "-"), ((.size // "-") | ascii_downcase)] | @tsv' <<<"$leaves")
-  if [ -n "$repeat" ]; then
-    for k in "${taggable[@]}"; do
-      np "$prof" ptask "$project" --owner agent tag --add requested "$k" >/dev/null 2>&1 || say "epic $id: could not tag $k #requested"
-    done
-    [ "${#taggable[@]}" = 0 ] || logline "took epic $id on $project on the board: ${taggable[*]} tagged #requested"
-  fi
-  EPIC_TOOK="took $project epic $id: its stories dispatch leaf by leaf from the board${repeat:+, ${#taggable[@]} tagged #requested}${big[*]:+; ${big[*]} need a plan (size l or xl)}"
-  echo "$EPIC_TOOK"
-  return 0
-}
-
-# parent_gate <project> <key> -- refuse (return 1, the why said) a row the board feed's open_of names as a
-# parent: one closes when its children do, so its own session runs empty (ar-1836, started three times under
-# its open child ar-5600). `start --now` (START_NOW) takes one and logs it. A feed it cannot read, or one
-# with no open_of (an old notes), is said and passes: the walk already holds a pass on it, and a failed
-# read must not stop every hand start and triage restart over a check that matters to few rows.
-parent_gate() {
-  local feed kids=''
-  feed=$(promote_feed) && kids=$(jq -r --arg k "$2" '.open_of // empty | .[$k] // 0' <<<"$feed" 2>/dev/null)
-  [[ "$kids" =~ ^[0-9]+$ ]] || { say "promote $2: no open_of from notes board --json, so it may be a parent (an old notes? notes-bootstrap --build-only)"; return 0; }
-  [ "$kids" != 0 ] || return 0
-  [ -n "${START_NOW:-}" ] || { say "skip $1: $2 is a parent: $kids open row(s) name it in #of/, so it closes when they do (start a child, or start --now)"; return 1; }
-  logline "human start past a parent: $1 $2 ($kids open child row(s))"
-}
-
-# promote_held <project> <row id> [title] -> rc 0 when the promote stage's hold (stage_held promote) stops this
-# promote, with why on stderr. It sits at promote()'s top, so it stops every automatic path: a pass's fill,
-# pull-after, triage's promote, the trainee floor and a hand `fleet-dispatch fill`. The human's own Start passes
-# it and the log says so: cmd_start or cmd_promote (PROMOTE_HAND) run by the human (caller_start, as the Board
-# tab's Start runs from agent-web). Each refusal writes the ledger's promote `held` for the row.
-promote_held() {
-  local why
-  why=$(stage_held promote) || return 1
-  if [ -n "${PROMOTE_HAND:-}" ] && caller_start; then
-    logline "human start past the promote hold: $1 row $2 (${why#held: })"; return 1
-  fi
-  say "skip $1: promote is held, so $2 stays on the board (${why#held: })"
-  promote_event held "$1" "${3:-$2}" --id "$2" --why "${why#held: }"
-  return 0
-}
-
-# row_start_gate <project> <key> -- the last refusals before a row's start (return 1, the why said). An off
-# project's row stays with the human on every path to the queue (off_project): a hand promote, the Board
-# tab's Start and a triage --restart too, since a queue-or-off pass promoted ~300 game rows past
-# #dispatch/off (2026-12-01, ar-7273). Only `start --now` (START_NOW) takes one, logged once the row also
-# passed parent_gate. An epic never gets here: take_epic reads off_project itself.
-row_start_gate() {
-  local off
-  off=$(off_project "$1")
-  [ -z "$off" ] || [ -n "${START_NOW:-}" ] || { say "skip $1: $2: $off (only fleet-dispatch start --now takes it)"; return 1; }
-  parent_gate "$1" "$2" || return 1
-  [ -z "$off" ] || logline "human start past #dispatch/off: $1 $2"
-}
-
-# promote_refused -- what promote does with a row agent-queue add refused (rc, out), reading promote's locals: the
-# row stays started, goes back un-started, or goes back with a failed verdict, each said on the log.
-# promote_refused: promote's answer to a refused add; reads promote's locals (rc, out, project, id, title,
-# key, lane, plan, gone) by dynamic scope.
-promote_refused() {
-  promote_event refused "$project" "${title:-$key}" --id "$id" --why "${out#agent-queue: }"
-  # The row's own item already finished ok, so its work landed and the row escaped closing. An agent
-  # row stays started: the orphan pass closes it on that item's merge proof (land_orphan), on the ok
-  # item itself when it has no PR (agent-queue reclose), or hands it back after DISPATCH_ORPHAN_ROW_HOURS (a PR still
-  # open holds it first, for DISPATCH_ORPHAN_HOURS plus a day).
-  # A human row goes back now with a failed verdict naming why, marked `hold` since a retry cannot
-  # change it (in_force), so neither is queued again every pass. The human's own Start (cmd_promote)
-  # passes --repeat instead.
-  # A plan row whose phases all landed, or whose plan is gone, has no item for the orphan pass to
-  # close it on, so it goes back with a failed verdict whatever its lane.
-  if [ "$rc" -eq "$AQ_EX_FINISHED" ] || [ -n "$gone" ]; then
-    if [ "$lane" = agent ] && [ -z "$plan" ]; then say "skip $project: row left started for the orphan pass: ${out#agent-queue: }"; return; fi
-    np "$prof" ptask "$project" "${flag[@]}" unstart "$id" >/dev/null 2>&1
-    mkdir -p "$DIR"
-    jq -cn --arg p "$project" --arg l "$lane" --arg k "$key" --arg r "${out#agent-queue: }" --arg at "$(date -Iseconds)" \
-      '{project: $p, owner: $l, key: $k, verdict: "failed", reason: $r, hold: true, at: $at}' >> "$VERDICTS"
-    say "skip $project: row un-started, recorded failed: ${out#agent-queue: }"
-    return
-  fi
-  # Another live item works the row (an adopt landing that linked it from its PR's Task: line): the row is that
-  # item's, started as it marks it, and its landing closes it. Un-started here it would read free to the next pass.
-  if [ "$rc" -eq "$AQ_EX_OWNED" ]; then say "skip $project: row left started: ${out#agent-queue: }"; return; fi
-  # A restart claimed nothing, so it un-starts nothing: a second start that lost the race to it would un-start the winner's row.
-  if [ -n "$restart" ]; then say "could not queue $project row, left started: $id (its item $id closed $closed, and no fresh one was filed: $out)"; return; fi
-  np "$prof" ptask "$project" "${flag[@]}" unstart "$id" >/dev/null 2>&1
-  say "could not queue $project row, un-started: $id ($out)"
-}
-
-# row_item_tags <tags> <row line> [task] -> the tags with the item tag of each row hashtag that carries one, each
-# once; a tag in the row's id comment is not the row's. #requested puts the item in the requested class
-# (classes.json); #needs/cluster gives it needs:cluster, which cluster_login_item routes to the machine
-# with the cluster login and rbw; #needs/workflow-scope, #needs/fleet-ssh and #needs/lease give their needs: tags the same way.
-# An add writes each needs: tag on the row it files (agent-queue file_story), so a row inboxed through the
-# outbox keeps it (ar-9651). A `check(alert): ` row is a `red alert` item whichever path promotes it, as
-# triage_promote tags it: every red rule (pass_order, is_red, the red brief) reads the tag, and
-# alert rows promoted by a fill or by hand sat behind later plain items for hours untagged (ar-8873). A task (the row's
-# words and brief) that names .github/workflows may push a workflow change, which GitHub refuses from a gh token with no
-# workflow scope, so its item is needs:workflow-scope from its first start (workflow_scope_why): ar-9120 started on
-# hp-victus and could not push tests.yml (ar-9127). A requeue is stamped by its PR's files too (stamp_workflow_scope).
-row_item_tags() {
-  local tags=$1 words=${2%%<!--*} pair t key
-  for pair in requested:requested needs/cluster:needs:cluster needs/workflow-scope:needs:workflow-scope needs/fleet-ssh:needs:fleet-ssh needs/lease:needs:lease; do
-    [[ " $tags " != *" ${pair#*:} "* && "$words" =~ (^|[[:space:]])#${pair%%:*}([[:space:]]|$) ]] && tags="${tags:+$tags }${pair#*:}"
-  done
-  # The row's key: its words after its checkbox and any leading #tags (BOARD_TAGS_ERE: `#from/fleet-bench check(alert): ...`).
-  key=$words
-  [[ "$key" =~ ^-\ \[.\]\  ]] && key=${key:6}
-  [[ "$key" =~ $BOARD_TAGS_ERE ]] && key=${key:${#BASH_REMATCH[0]}}
-  if [[ "$key" == 'check(alert): '* ]]; then
-    for t in red alert; do [[ " $tags " == *" $t "* ]] || tags="${tags:+$tags }$t"; done
-  fi
-  [[ "${3:-}" != *".github/workflows"* || " $tags " == *" needs:workflow-scope "* ]] || tags="${tags:+$tags }needs:workflow-scope"
-  printf '%s\n' "$tags"
-}
-
-# stranded_merged <profile> <project> <lane> <key> <line> -- a row adopt-prs filed, titled (`notes row parse`, the
-# grammar's home) "land or close stranded PR <owner>/<repo>#<N>", whose PR the forge reads MERGED, and whose merge
-# commit is proven on the default branch as reap proves an item's (merge_proof), is closed done with that commit as
-# proof, and succeeds, so promote starts nothing: ar-9348 was promoted 3.5h after its PR merged and a session started
-# only to record it (ar-9574). Any other state, a read or proof that fails, or a close the board refuses, fails with a
-# log line, so the row promotes as before.
-stranded_merged() {
-  local MERGE_PROOF_REMOTE=origin prof="$1" project="$2" lane="$3" key="$4" ref dir info state oid flag=() out r frc
-  local ere='^land or close stranded PR ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+)[[:space:]]*$' title ok
-  [[ "$5" == *"land or close stranded PR "* ]] || return 1
-  IFS=$'\t' read -r _ _ title ok < <(r=${5%%<!--*} && printf '%s\n' "${r//$'\n'/ }" | notes row parse 2>/dev/null)
-  [ "$ok" = 1 ] && [[ "$title" =~ $ere ]] || return 1
-  ref=${BASH_REMATCH[1]} dir=$(so_pr_dir "$ref" "$project")
-  info=$(so_pr_view "$ref" "$dir" "$PR_STATE_JSON" "$PR_STATE_JQ" 2>/dev/null) && [ -n "$info" ] ||
-    { logline "promote $project $key: its stranded PR $ref could not be read, so it promotes"; return 1; }
-  read -r state oid _ <<<"$info"; oid=${oid#-}
-  [ "$state" = MERGED ] || return 1
-  proof_remote "$dir"; frc=$?
-  if [ -z "$oid" ]; then out='no merge commit'
-  elif [ -z "$dir" ] || [ "$frc" = 2 ]; then out="no checkout of $ref to prove it on"
-  elif [ "$frc" -gt 2 ]; then out="which remote $dir lands on could not be read (so_forge_remote rc $frc)"
-  elif ! r=$(merge_proof_branch "$dir"); then out="no $MERGE_PROOF_REMOTE branch to prove on in $dir"
-  elif ! out=$(merge_proof "$dir" "${ref##*#}" "$r" "$oid" 2>&1); then :
-  else
-    [ "$lane" = agent ] && flag=(--owner agent)
-    out=$(np "$prof" ptask "$project" "${flag[@]}" done "$key" --proof "pr:$ref commit:${oid:0:12}" 2>&1) && {
-      candidates_drop "$project" "$lane" "$key"
-      logline "closed $project $lane row, its stranded PR already merged: $key ($ref)"
-      settle_event "$project" "row closed: stranded PR already merged" --id "$key" --pr "$ref" --sha "$oid"
-      # stderr, which every caller shows: cmd_start drops promote's stdout, pull-after logs its stderr.
-      printf 'closed %s: %s (PR %s already merged, nothing to promote)\n' "$project" "$key" "$ref" >&2
-      return 0
-    }
-  fi
-  logline "promote $project $key: its stranded PR $ref reads merged, but its row did not close ($out), so it promotes"
-  return 1
-}
-
-# bake_wait <details> <after/<row>>... -> the #at/ tag (`at/YYYY-MM-DD/HHMM`, local time) a row waits on when a
-# needs: line in its details asks to start N days after the fix it waits on merged (`needs: ... start no
-# sooner than 2 days after its merge`): the latest close of those rows' ok items (slug the row id, as
-# promote files them; the close comes minutes after the merge) plus N days. Prints nothing when no needs:
-# line asks it, that time has passed, or none of them closed ok (a row ticked by hand, an item pruned): with no merge time to count from, the gate that cleared decides, as
-# before. N is read in base 10, so `08 days` is eight, never a bad octal. Why: the #after/ alone
-# cleared at the close, so ar-9045, a check of two days of runs after ar-9044's #5667, started 3 h after
-# it and the human returned it with #at/ by hand (ar-9405).
-bake_wait() {
-  local details="$1" n g fin s t=0 now; shift
-  n=$(grep -iE '^[[:space:]]*(- )?needs:' <<<"$details" | grep -oiE '[0-9]+ days? after [^.;]*merge' | awk 'NR == 1 { sub(/[^0-9].*/, ""); print }')
-  [ -n "$n" ] || return 0
-  now=$(date +%s)
-  for g in "$@"; do
-    fin=$(agent-queue show "${g#after/}" --json 2>/dev/null | jq -r 'select(.status == "ok") | .finished // empty' 2>/dev/null)
-    [ -n "$fin" ] && s=$(date -d "$fin" +%s 2>/dev/null) || continue
-    [ "$s" -le "$t" ] || t=$s
-  done
-  [ "$t" -gt 0 ] || return 0
-  t=$(( t + 10#$n * 86400 ))
-  [ "$t" -gt "$now" ] || return 0
-  # Rounded up to the minute the tag can name, so it never clears before the wait is over.
-  date -d "@$(( t + 59 ))" +at/%Y-%m-%d/%H%M
-}
-
-# promote_wait <profile> <project> <lane flag> <key> <cleared gate>... -- promote's skip (exit 1) for a row whose
-# needs: line asks N days after the fix its cleared #after/ waits on merged: an #at/ (bake_wait) takes that gate's
-# place on the row, so the row waits that long past the close. Only `start --now` (START_NOW) passes it: a plain hand start waits, as on any #at/.
-promote_wait() {
-  local prof="$1" project="$2" flag="$3" key="$4" g afters=() brm=() bake; shift 4
-  for g in "$@"; do [[ "$g" != after/* ]] || afters+=("$g") brm+=(--remove "$g"); done
-  [ "${#afters[@]}" -gt 0 ] || return 0
-  bake=$(bake_wait "$(promote_feed 2>/dev/null | feed_row "$project" "$key" '.details // [] | join("\n")' 2>/dev/null)" "${afters[@]}")
-  [ -n "$bake" ] || return 0
-  # shellcheck disable=SC2086 # $flag is promote's lane flag: two words (--owner agent) or none
-  np "$prof" ptask "$project" $flag tag --add "$bake" "${brm[@]}" "$key" >/dev/null 2>&1 ||
-    { say "skip $project: $key waits until #$bake (its needs: line), but that tag could not go on its row"; return 1; }
-  say "skip $project: $key waits until #$bake: its needs: line asks that long after ${afters[*]#after/} merged"
-  return 1
-}
-
-# promote <row> <tags> <task> [repeat] [mode] -- claim the open row on its board, then add it to the queue
-# under its id, at the row's priority (as a plan item for mode plan); a row that cannot be added is un-started again. The start stamps an id
-# on a row with none; a row still without one (its project has no code) is refused, since nothing
-# could join an item to it. The new item's slug is left in PROMOTED. A row with a gate not yet clear
-# (load_gates) is refused before the start, the human's Start too: the gate is the row's own word that
-# it waits. One exception: `start --now` (START_NOW, set by cmd_start alone, never a fill) takes a
-# pending #after/ as clear and logs it, since an order between rows is not a decision; an ask, rbw,
-# hold or dead gate still refuses. A parent and an off project's row are refused the same way (row_start_gate). The cleared ones go onto the item as its queue tags (an ask: one is what ask_decisions
-# reads), all but a time of day, which would hold the item again the next morning; once the item is
-# queued their hashtags come off the row. A hand start (PROMOTE_RESTART, cmd_start alone) also takes a row
-# left started by its own item that closed cancelled or failed (row_restart), filing a fresh item, never claiming it again;
-# so does promote --restart (triage), of one whose item closed ok with no PR too (ar-4654), but never a plan
-# row's: its add --plan --repeat would re-queue the phases that landed. PROMOTE_TYPE overrides the type the item takes
-# from the row's words (route_rows files a shaping item as check, whose exit is report, ar-8837); a plan row ignores it.
-promote() {
-  local c="$1" tags="$2" task="$3" repeat="${4-}" qmode="${5-}" prof project lane key area line out id slug flag=() rc=0 g q gwait gates=() rm=() htags=() passed=() restart='' closed=''
-  prof=$(jq -r .profile <<<"$c"); project=$(jq -r .project <<<"$c"); lane=$(jq -r .owner <<<"$c")
-  key=$(jq -r .key <<<"$c"); area=$(jq -r '.area // empty' <<<"$c")
-  ! promote_held "$project" "$key" "$(jq -r '.text // empty' <<<"$c")" || return 1; [ "$lane" = agent ] && flag=(--owner agent)
-  line=$(start_line "$prof" "$project" "$lane" "$key")
-  [ -n "$line" ] || { say "skip $project: $key is not on the $lane board"; return 1; }
-  # A hand start (cmd_start, PROMOTE_RESTART) of a row left started after its item closed cancelled or
-  # failed, before reap's settle_row hands it back, files a fresh item for it (ar-5932).
-  if [[ "$line" != '- [ ]'* ]]; then
-    [ -n "${PROMOTE_RESTART:-}" ] && [[ "$line" == '- [/]'* ]] && restart=$(row_restart "$project" "$line" "$repeat") ||
-      { say "skip $project: ${restart:-row no longer open: $key}"; return 1; }
-    read -r restart closed <<<"$restart"
-  fi
-  stranded_merged "$prof" "$project" "$lane" "$key" "$line" && return 1
-  mapfile -t htags < <(grep -oE '(^|[[:space:]])#[A-Za-z0-9_./-]+' <<<"${line%%<!--*}" | sed 's/^[[:space:]]*#//')
-  gates_reread "${htags[@]}" || { say "skip $project: $GATE_ERR, so its gates cannot be read: $key"; return 1; }
-  for g in "${htags[@]}"; do
-    # A returned hold:'s desk class rides as #desk/<class> (agent-queue pending_gates): back on the item, off the row.
-    case "$g" in desk/?*) tags="${tags:+$tags }desk:${g#desk/}" rm+=(--remove "$g"); continue ;; esac
-    [ -z "${GATE_ST[$g]+x}" ] || gates+=("$g")
-  done
-  if [ "${#gates[@]}" -gt 0 ]; then
-    if [ -n "${START_NOW:-}" ]; then
-      for g in "${gates[@]}"; do
-        [[ "$g" == after/* && "${GATE_ST[$g]}" == pending ]] || continue
-        GATE_ST[$g]=clear passed+=("#$g")
-      done
-    fi
-    gwait=$(gate_wait "${gates[*]}" "$key")
-    [ -z "$gwait" ] || { say "skip $project: $key $gwait"; return 1; }
-    [ "${#passed[@]}" = 0 ] || logline "human start past ${passed[*]}: $project $key"
-    [ -n "${START_NOW:-}" ] || promote_wait "$prof" "$project" "${flag[*]}" "$key" "${gates[@]}" || return 1
-    for g in "${gates[@]}"; do
-      rm+=(--remove "$g")
-      for q in ${GATE_Q[$g]:-}; do [[ "$q" == at:[0-9][0-9]:* ]] || tags="${tags:+$tags }$q"; done
-    done
-  fi
-  # An epic is never one item: it is taken on by its path (take_epic), its row left open.
-  if [ "$(row_kind "$line")" = epic ]; then
-    PROMOTED='' EPIC_TOOK=''
-    take_epic "$prof" "$project" "$key" "$repeat" || return 1
-    [ "${#rm[@]}" = 0 ] || np "$prof" ptask "$project" "${flag[@]}" tag "${rm[@]}" "$key" >/dev/null 2>&1 ||
-      say "take $key: taken, but its cleared gates (${gates[*]}) are still on its row"
-    return 0
-  fi
-  row_start_gate "$project" "$key" || return 1
-  if [ -n "$restart" ]; then
-    id=$restart
-  else
-    out=$(np "$prof" ptask "$project" "${flag[@]}" --exact start -- "$line" 2>&1) ||
-      { say "skip $project: could not start row: $key ($out)"; return 1; }
-    id=$(sed -n 's/^  id://p' <<<"$out")
-    [ -n "$id" ] || [[ "$line" != *"id:$key "* ]] || id=$key
-  fi
-  if [ -z "$id" ]; then
-    np "$prof" ptask "$project" "${flag[@]}" --exact unstart -- "- [/]${line#- \[ \]}" >/dev/null 2>&1
-    say "skip $project: row has no id and start gave it none (no code in project-map.json?), un-started: $key"
-    return 1
-  fi
-  # The row's words are the item's title: no checkbox, id comment or #tags.
-  local title board brief rest=''
-  title=$(sed -E 's/^- \[.\] //; s/<!--[^>]*-->//g; s/(^| )#[A-Za-z0-9_/:.-]+//g; s/ +$//' <<<"$line")
-  # The row is the task's record (QUEUE.md): the item's body is the task's first line, the row's brief, then
-  # the rest of the task, a snapshot. A brief the task already carries (a --brief from the row) is not repeated.
-  board=$(promote_feed) || say "promote $id: notes board --json failed, so the item has no brief from its row"
-  brief=$(feed_row "$project" "$id" '.details // [] | join("\n")' <<<"$board" 2>/dev/null)
-  if [ -n "$brief" ] && [[ "$task" != *"$brief"* ]]; then
-    [[ "$task" != *$'\n'* ]] || rest=$'\n'"${task#*$'\n'}"
-    task="${task%%$'\n'*}"$'\n'"$brief$rest"
-  fi
-  tags=$(row_item_tags "$tags" "$line" "$task")
-  tags=$(pr_rule_tags "$project" "$lane" "$key" "$tags")
-  # A row an open sprint holds is a `sprint` item, whichever path promotes it: the queue order reads the tag.
-  sprint_rows_ready
-  [ "$(row_sprint "$project" "$key")" != 0 ] || [[ " $tags " == *" sprint "* ]] || tags="${tags:+$tags }sprint"
-  # A #requested row's created date rides as `asked:`, what a fresh ask is measured from (ASK_JQ).
-  # And whose words its #requested is rides as `asker:` (asker_map), which human_ask reads.
-  local asked='' asker=''
-  if [[ " $tags " == *" requested "* ]]; then
-    asked=$(feed_row "$project" "$id" '.since // empty' <<<"$board" 2>/dev/null)
-    asker_map; asker=$(row_asker "$id")   # the map read here, so the subshell inherits it
-  fi
-  # A plan row (agent-queue add --plan from a session that may not queue; its brief names the plan,
-  # plan_row_plan) is queued as the plan's chain, one session a phase, never one session for all of
-  # them: the row goes on the plan's rows: line and stays started until agent-land closes it with
-  # the last phase. A --mode plan start keeps the one plan item it asked for.
-  local plan='' gone=''
-  [ -n "$qmode" ] || plan=$(plan_row_plan "$brief") || plan=''
-  # A plan row whose plan is gone is refused by name, never queued as one session for every phase.
-  [ -z "$plan" ] || [ -f "$plan" ] || gone="agent-queue: its plan $plan is gone, so its phases cannot be queued"
-  [ -z "$plan" ] || [ "$closed" != ok ] || { say "skip $project: $key is a plan row whose item $id closed ok, so it is not restarted"; return 1; }
-  # AGENT_QUEUE_START=0 for every caller: add starts only a plan item itself, and each caller of
-  # promote starts what it promoted (cmd_start) or leaves it queued for a pass, so add never must.
-  if [ -n "$gone" ]; then
-    out=$gone rc=1
-  elif [ -n "$plan" ]; then
-    out=$(AGENT_QUEUE_START=0 agent-queue add --plan "$plan" --project "$project" --priority "$(row_priority "$line" "$project")" \
-        --from "board:$project:$id" ${tags:+--tags "$tags"} ${repeat:+--repeat} 2>&1) || rc=$?
-  else
-    out=$(AGENT_QUEUE_START=0 agent-queue add --project "$project" --priority "$(row_priority "$line" "$project")" --from "board:$project:$id" --slug "$id" \
-        ${qmode:+--mode "$qmode"} ${title:+--title "$title"} ${tags:+--tags "$tags"} ${repeat:+--repeat} -- "$task" 2>&1) || rc=$?
-  fi
-  if [ "$rc" -ne 0 ]; then promote_refused; return 1; fi
-  # The `<state> <slug> -> <file>` line, not the first: a warning on add's stderr may come before it.
-  # A chain prints one such line a phase, `held` for each phase it filed on its own row: its first
-  # queued phase is what was promoted, and it works its own story row, not this one.
-  slug=$(awk '$1 == "queued" && $3 == "->" { print $2; exit }' <<<"$out"); PROMOTED=$slug
-  candidates_drop "$project" "$lane" "$key"
-  [ -n "$plan" ] || agent-queue set "$slug" "owner=$lane" ${prof:+"profile=$prof"} ${area:+"area=$area"} ${asked:+"asked=$asked"} ${asker:+"asker=$asker"} ${PROMOTE_MODEL:+"model=$PROMOTE_MODEL"} ${PROMOTE_TYPE:+"type=$PROMOTE_TYPE"} >/dev/null
-  # A chain's phases each carry the row's tags, #requested included, so each carries its asker too.
-  if [ -n "$plan" ] && [ -n "$asker" ]; then
-    local s
-    for s in $(awk '$1 == "queued" && $3 == "->" { print $2 }' <<<"$out"); do agent-queue set "$s" "asker=$asker" >/dev/null; done
-  fi
-  [ "${#rm[@]}" = 0 ] || np "$prof" ptask "$project" "${flag[@]}" tag "${rm[@]}" "$id" >/dev/null 2>&1 ||
-    say "promote $id: queued, but its cleared gates (${gates[*]}) are still on its row"
-  ! to_agent_lane "$prof" "$project" "$id" "promote $id: queued" "$lane" || lane=agent
-  promoted_log "$project" "$lane" "$id" "$slug" "${title:-$key}" "$tags" "$plan"; echo "queued $project: $id"
-}
-
-# to_agent_lane <profile> <project> <id> <what> <owner> -- a human-owned row that is now agent work (queued by promote, or
-# answered by the human) becomes the agent's, its id kept: `ptask owner` retags it #owner/agent in place on the project's one
-# sheet and re-points an active item's owner (agent-queue rehome), so no agent works a human row and the H count holds only
-# what waits on the human (ar-7495, ar-7683). <owner> is the row's `owner` as `notes board --json` reads it; a row the agent
-# owns already is left as it is. A row notes will not retag stays as it is, said as "<what>, but ..."; exit 1.
-to_agent_lane() {
-  [ "$5" = human ] || return 0
-  np "$1" ptask "$2" owner "$3" agent >/dev/null 2>&1 </dev/null && return 0
-  say "$4, but notes would not retag $3 #owner/agent"
-  return 1
-}
-
-# promoted_log <project> <lane> <id> <slug> <title> <tags> [plan] -- a promoted row's two records: the promote
-# stage's step on the chain log (flow.json; P5's pipeline view counts promotions there) and the activity line.
-# A chain that filed every phase on its own row queued nothing (no slug), so it promoted nothing here.
-promoted_log() {
-  local project=$1 lane=$2 id=$3 slug=$4 title=$5 tags=$6 plan=${7-}
-  [ -z "$slug" ] || promote_event promoted "$project" "$title" --id "$id" --item "$slug" --to queued ${plan:+--why "the chain of $(basename "$plan")"}
-  if [ -n "$plan" ]; then logline "filed the chain of $(basename "$plan") from $project $lane row${tags:+ ($tags)}: $id${slug:+, first item $slug}"
-  else logline "filled queue item $slug from $project $lane row${tags:+ ($tags)}: $id"; fi
-}
-
-# cmd_promote --project P [--profile X] [--agent] [--restart] [--model M] [--tags T] (--raw LINE | --row ID) -- queue one row as the
-# human saw it: the Board tab's Start. A row that changed since, or is already started, is refused. --row reads the line
-# by its id: the door `agent-queue add --row` names when it refuses an add that is not --running (ar-7240). No load
-# gate: the item starts like any board item (a row gate not yet clear refuses it, promote, as does an off project, --restart too). Who runs it
-# is the add's caller (agent-panel caller): a machine or a session under fleet-dispatch adds as dispatch's own
-# pull does, as fleet-triage triage's reds do, and so does a one-shot the human started, on its item; the human
-# with no item is a hand start.
-# --model pins the item's model (store claude-pin), as triage pins its escalation of a red to Opus.
-# --restart also takes a started row its own closed item left with no live one (row_restart): triage's
-# retry of a red whose last fix closed with no merge.
-cmd_promote() {
-  local project='' prof='' lane=human raw='' id='' tags='' board key PROMOTE_MODEL='' PROMOTE_RESTART='' PROMOTE_TYPE='' PROMOTE_HAND=1   # promote() reads them; local, so they hold for this call alone
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --agent) lane=agent; shift; continue ;;
-      --restart) PROMOTE_RESTART=1; shift; continue ;;
-      --project | --profile | --raw | --row | --tags | --model) [ $# -ge 2 ] || { say "promote: $1 needs a value"; return 2; } ;;
-      *) say "promote: unknown argument: $1"; return 2 ;;
-    esac
-    case "$1" in --project) project=$2 ;; --profile) prof=$2 ;; --raw) raw=$2 ;; --row) id=${2,,} ;; --tags) tags=$2 ;; --model) PROMOTE_MODEL=$2 ;; esac
-    shift 2
-  done
-  [ -n "$project" ] && [ -n "$raw$id" ] || { say "promote: --project and one of --raw or --row are required"; return 2; }
-  [ -z "$raw" ] || [ -z "$id" ] || { say "promote: give --raw or --row, not both"; return 2; }
-  if [ -n "$id" ]; then
-    raw=$(start_line "$prof" "$project" "$lane" "$id") key=$id
-    [ -n "$raw" ] || { say "promote: $id is not on the $project $lane board"; return 1; }
-  else
-    board=$(rows "$prof" "$project" "$lane" all)   # every release, as row_line and the triage board read
-    key=$(R="$raw" awk -F'\t' 'substr($0, length($1) + 2) == ENVIRON["R"] { print $1; exit }' <<<"$board")
-    [ -n "$key" ] || { say "promote: not on the $project $lane board as given, so it changed: $raw"; return 1; }
-  fi
-  promote "$(jq -cn --arg profile "$prof" --arg project "$project" --arg lane "$lane" --arg key "$key" \
-    '{profile: $profile, project: $project, owner: $lane, key: $key}')" "$tags" "$(sed 's/^- \[.\] //' <<<"$raw")" repeat
-}
-
 # cmd_pull_after [--queue-only] <row id> -- the open board rows gated #after/<row id>, pulled the moment that
 # row's item closed ok (an agent-queue event, serve_events), so a plan's next phase waits for no pass. Each is
 # promoted as a pass would (its other gates still hold it: promote); a row it could not queue gets a log line.
@@ -678,8 +220,7 @@ cmd_pull_after() {
   # The dispatch hold stops starts only: the rows are queued and the pass after its release starts them.
   ! stage_held dispatch >/dev/null || queue_only=1
   board=$(notes board --json 2>/dev/null) || { say "pull-after $id: notes board --json failed, so a pass promotes the rows after it"; return 1; }
-  load_gates
-  GATE_ST[after/$id]=clear
+  local GATE_CLEAR=after/$id
   err=$(scratch_mktemp) || return 1
   # The rows come on fd 3, so nothing the body runs can read them: on stdin, the first start ate every
   # row after it (2026-11-20: ar-4071 behind ar-4069, chain-after-stuck). The start also gets
@@ -726,47 +267,8 @@ pull_closed_after() {
   printf '%s' "$now" >"$AFTER_PENDING.tmp" && mv "$AFTER_PENDING.tmp" "$AFTER_PENDING"
 }
 
-# take_approved_rows -- an open human-owned row (its #owner/ tag, else the human's; not an epic or a parent) whose gates all read clear and that
-# carries one naming its answer, #ask/<id>/<option>, is agent work now: the human picked that option, so it
-# becomes the agent's on the pass that sees it (`notes ptask <p> owner <id> agent`, same id, its #ask gate
-# kept), whatever the queue's room, and picks starts it there as the committed work a cleared gate makes it. A
-# bare #ask/<id> clears on any answer, so it approves nothing. A current skip naming a capabilities.md key
-# (physical, pay, ...) keeps it the human's: an answer settles a decision, not an act only the human can do. So
-# does a row on the human-merge list (t3_skip_into), whose merge is the human's, and a row of a project
-# before dev or off (exits_eligible), as its agent rows would. On 2026-12-03 nine rows of one app the human
-# answered take-all on 12-01 still sat on their sheet, and on 12-05 fourteen did, behind a full queue (ar-7495).
-take_approved_rows() {
-  [ -z "$GATES_FAILED" ] && ! stage_held promote >/dev/null || return 0
-  local board elig id tags c g gs ok rows v keys d raw pj prof sh why skip
-  board=$(promote_feed) || { say "take_approved_rows: notes board --json failed, so a later pass takes the approved rows"; return 0; }
-  elig=$(exits_eligible)
-  # bounded: a number, flag or timestamp
-  rows=$(jq -r --argjson elig "$elig" '[.rows[]? | select(.state != "done") | .parent // empty] as $par
-    | .rows[]? | select(.owner == "human" and .state == "open" and .id != null and .type != "epic" and ((.id as $i | $par | index($i)) | not))
-    | select(.project as $p | $elig | index($p))
-    | ((.tags_cased // .tags // []) | map(select(startswith("ask/")))) as $a | select($a | length > 0)
-    | "\(.id)\t\((.tags_cased // .tags // []) | join(" "))\t\({profile: (.profile // ""), project, owner, raw: (.raw // .text // "")} | tojson)"' <<<"$board")
-  [ -n "$rows" ] || return 0
-  row_holds_load '' < <(cut -f3 <<<"$rows" | jq -r .raw)   # one store call, not one a row
-  v=$(latest_verdicts)
-  keys=$(capability_keys "$DISPATCH_CAPABILITIES_DOC" | jq -Rsc 'split("\n") | map(select(length > 0))')
-  while IFS=$'\t' read -r -u 3 id tags c; do
-    raw=$(jq -r .raw <<<"$c"); pj=$(jq -r .project <<<"$c"); prof=$(jq -r .profile <<<"$c"); sh=$(jq -r .owner <<<"$c")
-    t3_skip_into skip "$raw"; [ -z "$skip" ] || continue
-    gs='' ok=''
-    for g in $tags; do
-      [ -n "${GATE_ST[$g]+x}" ] || continue
-      gs+=" $g"; [[ $g != ask/?*/?* ]] || ok=1
-    done
-    [ -n "$ok" ] && [ -z "$(gate_wait "$gs" "$id")" ] || continue
-    d=$(jq -c --arg p "$pj" --arg k "$id" --arg l "$(row_sig "$raw")" 'select(.project == $p and .key == $k and .line == $l)' <<<"$v" | tail -n 1)
-    why=$(jq -r --slurpfile keys <(printf '%s\n' "$keys") 'if .verdict == "skip" and .agent_only != true and ((.capability // "") as $c | $c != "" and ($keys[0] | index($c)) != null)
-      then "the judge names capability: \(.capability), which only the human can do" else empty end' <<<"${d:-null}")
-    if [ -n "$why" ]; then logline "take_approved_rows: human row $id stays on the sheet: $why"; continue; fi
-    ! to_agent_lane "$prof" "$pj" "$id" "take_approved_rows: human row $id is answered" "$sh" ||
-      logline "take_approved_rows: human row $id is answered, now #owner/agent on $pj"
-  done 3<<<"$rows"
-}
+# take_approved_rows -- the human's rows whose #ask/<id>/<option> gate cleared become the agent's (approved.rs), said and logged.
+take_approved_rows() { picks_store take-approved; }
 
 # fill_wake_mtime -> the mtime of DISPATCH_PROMOTE_WAKE, the board-save flag agentctl-inbox-triage --watch writes.
 fill_wake_mtime() { stat -c %y "$DISPATCH_PROMOTE_WAKE" 2>/dev/null; }
@@ -787,7 +289,7 @@ fill_wake() {
     round=$((round + 1)) seen=$(fill_wake_mtime)
     local JUDGE_RC='' FILLED=0 FILL_DRAINED='' FILL_HELD='' rc   # this round's, read by the fill it calls
     promote_ready; rc=$? promoted=$((promoted + FILLED))
-    [ "$rc" = 0 ] || { fill_wake_outcome FAILED "promote: $promoted row(s) queued, but the judge failed on others (${JUDGE_WHY:-no reason given})"; return 1; }
+    [ "$rc" = 0 ] || { fill_wake_outcome FAILED "promote: $promoted row(s) queued, but $(judge_failed)"; return 1; }
     [ -z "$FILL_HELD" ] || { fill_wake_outcome NOOP "promote: $FILL_HELD"; return 0; }
     [ "$(fill_wake_mtime)" != "$seen" ] || break
   done
@@ -807,9 +309,10 @@ fill_wake_outcome() {
 # cmd_fill [--dry-run] [--json] [--wake] -- by hand: promote every pick into the queue, no
 # gate. --dry-run is the order a pass would promote rows in, with no judge call and no write:
 # `ready` rows are day_picks (cached verdicts only, a live area skipped, tier-3 rows included), then
-# `unjudged` rows, which no current verdict covers and the next pass judges first. --wake: fill_wake.
+# `unjudged` rows, which no current verdict covers and the next pass judges first; status 1 when a read
+# failed, with the rows that were read. --wake: fill_wake.
 cmd_fill() {
-  local ready unj dry=0 json='' wake=''
+  local ready unj dry=0 json='' wake='' rc=0 held
   while [ $# -gt 0 ]; do
     case "$1" in --dry-run) dry=1 ;; --json) json=1 ;; --wake) wake=1 ;; *) say "fill: unknown argument: $1"; return 2 ;; esac
     shift
@@ -824,16 +327,17 @@ cmd_fill() {
     flock -n 9 || { say "fill: another pass is running"; return 0; }
     fill_day; return
   fi
-  ready=$(day_picks)
-  unj=$(unjudged_rows)
-  local held
+  ready=$(day_picks) || rc=1
+  unj=$(unjudged_rows) || rc=1
+  [ "$rc" = 0 ] || say "fill: the open rows could not all be read, so rows may be missing here"
   [ -n "$json" ] || ! held=$(stage_held promote) || echo "fill: promote is held, so a fill would promote none of these (${held#held: })"
   if [ -n "$json" ]; then
     { [ -z "$ready" ] || jq -c '. + {state: "ready"}' <<<"$ready"
       [ -z "$unj" ] || jq -c '. + {state: "unjudged"}' <<<"$unj"; }
-    return 0
+    return "$rc"
   fi
-  [ -n "$ready$unj" ] || { echo "fill: no open row to promote"; return 0; }
+  [ -n "$ready$unj" ] || [ "$rc" = 1 ] || { echo "fill: no open row to promote"; return 0; }
   [ -z "$ready" ] || jq -r '"ready     \(.project) (\(.stage)) \(.owner), \(.worker), \(.area), \(.priority): \(.key) [\(.why // "")]"' <<<"$ready"
   [ -z "$unj" ] || jq -r '"unjudged  \(.project) (\(.stage)) \(.owner): \(.key)"' <<<"$unj"
+  return "$rc"
 }
