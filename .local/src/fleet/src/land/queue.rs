@@ -505,16 +505,13 @@ struct Stamp<'a> {
     tries: u32,
 }
 
-/// The base's tip on origin, "" when the read fails or names none.
-fn remote_tip(base: &str) -> String {
+/// The base's tip on origin, or why there is none.
+fn remote_tip(base: &str) -> Result<String, String> {
     let r = format!("refs/heads/{base}");
     let mut cmd = Command::new("timeout");
     cmd.args(["30", "git", "ls-remote", "origin", &r])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null());
-    let Ok(o) = crate::output(&mut cmd) else {
-        return String::new();
-    };
+        .stdin(Stdio::null());
+    let o = crate::output(&mut cmd).map_err(|e| format!("git ls-remote could not start: {e}"))?;
     String::from_utf8_lossy(&o.stdout)
         .lines()
         .find_map(|l| {
@@ -522,32 +519,49 @@ fn remote_tip(base: &str) -> String {
             let sha = f.next()?;
             (f.next() == Some(r.as_str())).then(|| sha.to_string())
         })
-        .unwrap_or_default()
+        .ok_or_else(|| {
+            let err = String::from_utf8_lossy(&o.stderr);
+            format!(
+                "git ls-remote read no tip of {base}, {}: {}",
+                o.status,
+                lastline(&err)
+            )
+        })
 }
 
 /// queue-stall-stamp HEAD: a wait that timed out with the PR still queued is the queue's stall, not
 /// the PR's fault (ar-9179: 12 green PRs each spent 2 land tries at position 59 and got their own
 /// board row). The item gets `queue_stall: <head> <base> <base tip> <epoch>`, which fleet-dispatch
 /// own_parked_pr reads (queue_stall_held): the item stays parked while the base tip has not moved,
-/// and its try is given back once per head when it does. No item, or a tip read that fails, stamps
-/// nothing, and the try counts as before. A busy queue store is tried again, as aq_retry did; the
-/// stamp's own failure is dropped, as the wait's verdict is what the landing reports.
+/// and its try is given back once per head when it does. No item stamps nothing. A busy queue store
+/// is tried again, as aq_retry did. A stamp that could not be written is a progress line, never the
+/// exit or the verdict, which are the wait's: with no stamp the try counts.
 fn stall_stamp(s: &Stamp, head: &str) {
     if s.item.is_empty() {
         return;
     }
-    let tip = remote_tip(s.base);
-    if tip.is_empty() {
-        return;
+    if let Err(why) = write_stamp(s, head) {
+        emit(format!("merge: {}'s queue_stall stamp was not written ({why}), so this wait can count as a land try", s.item));
     }
+}
+
+/// stall_stamp's tip read and set, or why the item has no stamp.
+fn write_stamp(s: &Stamp, head: &str) -> Result<(), String> {
+    let tip = remote_tip(s.base)?;
     let now = crate::clock::now_f64() as i64;
     let field = format!("queue_stall={head} {} {tip} {now}", s.base);
+    let mut why = String::new();
     for _ in 0..s.tries.max(1) {
-        let set = crate::queue::TOOL.call(&["set", s.item, &field]);
-        if set.run().rc != s.busy {
-            return;
+        let set = crate::queue::TOOL.call(&["set", s.item, &field]).run();
+        if set.rc == 0 {
+            return Ok(());
+        }
+        why = format!("agent-queue set exited {}: {}", set.rc, lastline(&set.err));
+        if set.rc != s.busy {
+            break;
         }
     }
+    Err(why)
 }
 
 /// The wait on the live forge: gh reads, real sleeps, wall time.

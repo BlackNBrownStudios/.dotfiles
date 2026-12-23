@@ -39,6 +39,7 @@ pub mod plans;
 pub mod promtext;
 pub mod proof;
 pub mod queue;
+pub mod release_state;
 pub mod row_tags;
 pub mod runtypes;
 pub mod schedules;
@@ -155,6 +156,7 @@ pub mod front {
             "day-log" => Some(env!("FLEET_BASH_HASH_DAY_LOG")),
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
             "fleet-dispatch" => Some(env!("FLEET_BASH_HASH_FLEET_DISPATCH")),
+            "release-state" => Some(env!("FLEET_BASH_HASH_RELEASE_STATE")),
             _ => None,
         }
     }

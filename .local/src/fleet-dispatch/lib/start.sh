@@ -1021,13 +1021,14 @@ job_run_output() {
 # files one oneshot item from it: the job's own title and task, its tags less at: (that hold was the job's), and the
 # run's output, queued for a session (AGENT_QUEUE_START=0: the pass starts it under its gates). Only a close that moved
 # the item calls it, so a later pass files none again. Why: an After deploy: step runs as a job with no session, and only
-# a failed one needs a model to read why (deploy-step, ar-10195).
+# a failed one needs a model to read why (deploy-step, ar-10195). --repeat: a re-queued job that fails again after its
+# earlier -fix closed ok is a new fault, and a refused add would leave it with no owner (ar-10948).
 job_fail_session() {
   local conf project prio slug tags task
   conf="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/$2.conf"
   grep -qsxE "JOB_FAIL=[\"']?session[\"']?" "$conf" || return 0
   { IFS=$'\x1f' read -r project prio slug tags; task=$(cat); } < <(dispatch_store job-fail-item --runner "$2" --ended "$4" --output "$(job_run_output "$2" "$3")" <<<"$1")
-  if AGENT_QUEUE_START=0 agent-queue add --project "$project" --priority "$prio" \
+  if AGENT_QUEUE_START=0 agent-queue add --repeat --project "$project" --priority "$prio" \
     --from "item:$slug" --slug "${slug:0:36}-fix" ${tags:+--tags "$tags"} -- "$task" >/dev/null 2>&1; then
     logline "reaped job $slug: failed, filed ${slug:0:36}-fix for a session with its output"
   else
@@ -1162,16 +1163,17 @@ reap_jobs() {
 # task class a candidate is promoted for (model-lane score), never the whole task: the body carries
 # the same dispatch boilerplate on every item, and its words would pick the lane. Not the item's
 # weight either: agent-queue derives that from load (a Unity checkout or a plan is heavy), not size.
+# The headline's area goes along as the role, as lane_log logs it: a pair score holds off that role takes none of it.
 # Every start of an item comes through cmd_start (a pass, a hand start, a plan phase, an after: chain),
 # so this is the one place an item's model is picked.
 lane_pick() {
-  local it size kind out
+  local it size kind role out
   it=$(agent-queue show "$1" --json 2>/dev/null) || return 0
   [ "$(jq -r .state <<<"$it")" = queued ] && [ "${2:-$(jq -r '.agent // "claude"' <<<"$it")}" = claude ] || return 0
   [ -z "$(dispatch_store claude-pin <<<"$it")" ] || return 0   # a pinned model is the human's or a canary's pick, as --model is
-  size=$(item_size "$it"); kind=$(item_kind "$it")
+  size=$(item_size "$it"); kind=$(item_kind "$it"); role=$(row_area "$(item_headline "$it")")
   # Exit 3 is this host's missing gateway key, which writes no fallback row: say so, or the item starts unpicked unseen.
-  out=$(model-lane classify "$(item_headline "$it")" --floor "$DISPATCH_LANE_FLOOR" ${size:+--size "$size"} ${kind:+--kind "$kind"} 2>/dev/null) || { [ $? != 3 ] || logline "queue item $1 starts with no lane pick: model-lane classify has no gateway key on this host (fleet-node ready names it)"; }
+  out=$(model-lane classify "$(item_headline "$it")" --floor "$DISPATCH_LANE_FLOOR" ${size:+--size "$size"} ${kind:+--kind "$kind"} ${role:+--role "$role"} 2>/dev/null) || { [ $? != 3 ] || logline "queue item $1 starts with no lane pick: model-lane classify has no gateway key on this host (fleet-node ready names it)"; }
   jq -ce 'select(.lane and .dispatch_model)' <<<"$out" 2>/dev/null || true
 }
 
