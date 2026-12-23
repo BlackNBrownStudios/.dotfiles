@@ -827,6 +827,18 @@ fn run_fields(ctx: &Ctx, p: &Pair, c: &Cells) -> Obj {
     ]
 }
 
+/// Where an item's price comes from, none when it has none.
+fn price_source(ctx: &Ctx, h: &str, x: &It) -> Option<&'static str> {
+    let priced = |s: &&str| !matches!(ctx.orow(s).at("cost_usd"), Value::Null);
+    if metered(x.v) {
+        Some("gateway")
+    } else if ctx.own(h, &x.sids).iter().any(priced) {
+        Some("list")
+    } else {
+        None
+    }
+}
+
 /// Cost with canaries and without, how many landed items it prices and where the prices come from.
 /// Runner calls add to the first cost only, never to the work's or the per-PR one.
 fn cost_fields(
@@ -838,20 +850,7 @@ fn cost_fields(
 ) -> Result<Obj, String> {
     let priced_items: Vec<(bool, bool, Option<&str>)> = ia
         .iter()
-        .map(|x| {
-            let source = if metered(x.v) {
-                Some("gateway")
-            } else if ctx
-                .own(h, &x.sids)
-                .iter()
-                .any(|s| !matches!(ctx.orow(s).at("cost_usd"), Value::Null))
-            {
-                Some("list")
-            } else {
-                None
-            };
-            (is_landed(x.v), canary(x.v), source)
-        })
+        .map(|x| (is_landed(x.v), canary(x.v), price_source(ctx, h, x)))
         .collect();
     let mut cost = ctx.cost_of(ia, h)?;
     let work = ctx.cost_of(it, h)?;
