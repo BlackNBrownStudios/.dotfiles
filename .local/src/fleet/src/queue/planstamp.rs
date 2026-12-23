@@ -323,7 +323,7 @@ mod tests {
             ms.into_iter().map(|m| (m.n, m.id)).collect()
         };
         let head = |f: &str| format!("plan: {f}\nphases: 1\n");
-        let keys = "phase_keys: [\"port the reader\"]\n";
+        let keys = "phase_keys: [\"P1 port the reader\"]\n";
         let brief = |f: &str| {
             format!("Phase 1 of the plan {f}: port the reader. Read the plan whole, then do ONLY this phase.")
         };

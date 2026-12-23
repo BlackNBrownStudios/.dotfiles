@@ -1203,7 +1203,7 @@ gm_row() { notes --profile personal ptask game --owner agent list | awk -F'\t' -
   plan_add save
   assert_success
   [ "$(marks gm-2)" = 'normal false' ] || fail "an unmarked take moved its row: $(cat "$dir/README.md")"
-  sed -i 's/takes gm-2$/takes gm-2 (urgent)/' "$SANDBOX/save.md"
+  sed -i 's/takes gm-2/& (urgent)/' "$SANDBOX/save.md"   # the add ended the line in its row mark
   plan_add save
   assert_output --partial 'raised row game:gm-2'
   [ "$(marks gm-2)" = 'urgent true' ] || fail "the filed row, $output: $(cat "$dir/README.md")"
