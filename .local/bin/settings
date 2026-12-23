@@ -109,8 +109,14 @@ live_rows() {
 }
 
 # actor -> who runs this: agent-web for a run by the hub's audited routes (AGENT_AUDITED is the
-# runner's pid, this tool's parent, the same test as audit_append in lib/audit.sh), else hand
-actor() { if [[ "${AGENT_AUDITED:-}" == "$PPID" ]]; then echo agent-web; else echo hand; fi; }
+# runner's pid, this tool's parent, the same test as audit_append in lib/audit.sh), else hand. kblab uses
+# that runner too, and leaves its caller's session ids on, which a hub's run never has (hub_core's System).
+# Exit 1 alone says no session: a check that could not run is not agent-web's
+actor() {
+    local rc=0
+    [[ "${AGENT_AUDITED:-}" != "$PPID" ]] || core agent-session > /dev/null || rc=$?
+    if ((rc == 1)); then echo agent-web; else echo hand; fi
+}
 
 # log_or_warn OP KEY VALUE FROM UNTIL BY -> `core log`, warning when the history was not written
 log_or_warn() { core log "$@" || echo "settings: the $1 is in force but $SETTINGS_HISTORY was not written" >&2; }
