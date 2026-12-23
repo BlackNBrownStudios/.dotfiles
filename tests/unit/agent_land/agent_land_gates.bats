@@ -462,7 +462,7 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   local f
   protected_change 46 19
   gate() { "$LAND" store protected-gate --pr 42 --pr-ref o/r#42 --base main --remote origin --item cap --list "$REPO_ROOT/.config/agent-ask/protected-files.md"; }
-  for f in apps/actions-runner-controller/{big-job-room/room.py,listener-values.yaml} scripts/ci/{check-scale-set-sizes,render-ci-topology}.py tests/{shard,hosted-busy}.sh; do
+  for f in apps/actions-runner-controller/{big-job-room/room.py,listener-values.yaml} scripts/ci/{check-scale-set-sizes,render-ci-topology}.py apps/github-runner-exporter/deployment.yaml tests/{shard,hosted-busy}.sh; do
     printf '%s\n' ansible/inventory.yml "$f" >"$NOTES_FIXTURE/files"
     run gate
     assert_failure 3

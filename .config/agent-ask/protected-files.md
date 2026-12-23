@@ -2,7 +2,7 @@
 
 A PR that changes a file named here merges only on the human's own yes (agent-land's `protected-gate`, `.local/src/fleet/src/land/protected.rs`). A changed path, a rename's old path included, matches when it contains a name. No judge and no second agent can give that yes, and the PR's other reviews still run. Why: agents cut the CI runner slots from 46 to 19 (home-config #2622, 2026-12-20) on a judge's approval and CI stopped on 2026-12-22.
 
-Name a file when a wrong edit stops shared work and it changes seldom enough to ask each time. What a file does stays in its own docs. Not listed: `agent-land/lib/gates.sh`, which calls this gate; it changes several times a day, so the `protected:` tests of `agent_land_gates.bats` hold that call instead. The gate and this list are those of the agent-land that runs, for `kblab land merge` the main checkout's. A branch's own copy could drop the whole gate, so reading the list from the base would add nothing. Nor is home-config's `ansible/inventory.yml`, which sizes the CI hosts and changes several times a day: its size check, listed here, fails a cut there unless a listed file changes with it.
+Name a file when a wrong edit stops shared work and it changes seldom enough to ask each time. What a file does stays in its own docs. Not listed: `agent-land/lib/gates.sh`, which calls this gate; it changes several times a day, so the `protected:` tests of `agent_land_gates.bats` hold that call instead. The gate and this list are those of the agent-land that runs, for `kblab land merge` the main checkout's. A branch's own copy could drop the whole gate, so reading the list from the base would add nothing. Nor is home-config's `ansible/inventory.yml`, which sizes the CI hosts and changes several times a day: its checks, listed here, fail a cut there unless a listed file changes with it, for a pinned mac runner the exporter's `PINNED_RUNNERS`.
 
 ### Protected files
 
@@ -22,5 +22,6 @@ Name a file when a wrong edit stops shared work and it changes seldom enough to 
 - `actions-runner-controller/listener-values.yaml`
 - `scripts/ci/check-scale-set-sizes.py`
 - `scripts/ci/render-ci-topology.py`
+- `github-runner-exporter/deployment.yaml`
 - `tests/shard.sh`
 - `tests/hosted-busy.sh`
