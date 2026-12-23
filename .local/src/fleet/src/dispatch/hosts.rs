@@ -215,7 +215,7 @@ fn full_why(hr: &Value) -> Option<String> {
 }
 
 /// The memory, kB, one settled session is charged: the mean of the `s <kB> <age>` lines of a
-/// `cmd_mem` section whose age is at least `settle` seconds, whole kB, when that is a kB or more
+/// `mem` section whose age is at least `settle` seconds, whole kB, when that is a kB or more
 /// (`mem_figure`).
 pub fn mem_figure(mem: &str, settle: f64) -> Option<i64> {
     let (mut total, mut n) = (0.0, 0u32);

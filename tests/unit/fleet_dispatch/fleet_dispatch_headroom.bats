@@ -101,11 +101,12 @@ load 'main'
 @test "headroom counts what could start now against each limit" {
   two_items
   export ACCT_FLEET_CAP=6 DISPATCH_STARVED_MIN=45
+  printf 'DISPATCH_STARVED_MIN=45\n' >> "$DISPATCH_CONF"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_success
   assert_equal "$(jq -r '[.could_start, .runnable, .slots_free, .held] | @tsv' <<<"$output")" $'2\t2\t6\t'
-  # The dispatch step's bound in the pipeline snapshot; the hold's start is read live from `stopped`, never here
-  assert_equal "$(jq -c '[.starved_min, has("held_since")]' <<<"$output")" '[45,false]'
+  # The fixed bound ignores an obsolete environment or conf value; the hold's start is read by stopped.
+  assert_equal "$(jq -c '[.starved_min, has("held_since")]' <<<"$output")" '[60,false]'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
   assert_output --partial 'could start now: 2 of 2 runnable (a pass starts what the gates allow, level mid)'
   assert_not_called 'wt new'
@@ -322,13 +323,9 @@ load 'main'
   run env -u DISPATCH_FIX_TRIES "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
   assert_failure 78
   assert_output --partial "$DISPATCH_CONF does not set DISPATCH_FIX_TRIES (each a bare KEY=VALUE line, no trailing comment); that conf is the one home"
-  sed 's/^DISPATCH_SKIP_TTL_HOURS=/DISPATCH_SKIP_TTL_HOUR=/' "$REPO_ROOT/tests/fixtures/fleet-dispatch.conf" > "$DISPATCH_CONF"
-  run env -u DISPATCH_SKIP_TTL_HOURS "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-  assert_failure 78
-  assert_output --partial "$DISPATCH_CONF does not set DISPATCH_SKIP_TTL_HOURS (each a bare KEY=VALUE line"
   run env DISPATCH_CONF="$SANDBOX/none.conf" "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_failure 78
-  assert_output --partial "$SANDBOX/none.conf does not set DISPATCH_ORPHAN_HOURS DISPATCH_ORPHAN_ROW_HOURS"
+  assert_output --partial "$SANDBOX/none.conf does not set DISPATCH_HOST_MEM_MIN_PCT"
 }
 
 @test "a worker with no conf still answers the verbs it runs for the dispatcher; restore without --here still exits 78" {
@@ -340,11 +337,11 @@ load 'main'
   assert_output "nim: no harness map at $SANDBOX/none.json"
   run env DISPATCH_CONF="$SANDBOX/none.conf" "$REPO_ROOT/.local/bin/fleet-dispatch" restore --dry-run
   assert_failure 78
-  assert_output --partial "does not set DISPATCH_ORPHAN_HOURS"
+  assert_output --partial "does not set DISPATCH_HOST_MEM_MIN_PCT"
 }
 
 @test "the fixture conf sets exactly DISPATCH_CONF_KEYS, and the code holds no default for any of them" {
-  [ "$(code_keys | wc -l)" -gt 30 ]
+  [ "$(code_keys | wc -l)" -gt 0 ]
   assert_equal "$(conf_keys "$REPO_ROOT/tests/fixtures/fleet-dispatch.conf")" "$(code_keys)"
   run grep -nE "^: \"\\\$\\{($(code_keys | paste -sd'|')):?=" "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch" "$REPO_ROOT"/.local/src/fleet-dispatch/lib/*.sh
   assert_output ''

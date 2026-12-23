@@ -2,20 +2,6 @@
 # fleet-dispatch lib/hosts.sh: Fleet worker probing and placement, and `hosts`' live read; its rules are the fleet crate's (dispatch/place.rs, route.rs, hostrows.rs), one store op each over place_store's table; the verbs a worker answers for the dispatcher (`kit`, mem, harness-ready, harness-prep, lane-sandbox) and `hosts`' read of the last probe are in the fleet crate (dispatch/worker.rs, dispatch/ready.rs, dispatch/hosts.rs).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# place_env -- export what a placement or refusal op of the fleet crate reads (dispatch/place.rs, mem.rs, refuse.rs,
-# route.rs, lease.rs, grants.rs, hostrows.rs, trainee_gate.rs). Only ever in a subshell (env_store): these stay plain variables here.
-place_env() {
-  export FLEET_HOST FLEET_HOSTS_GROUP FLEET_HOSTS_JSON FLEET_SSH_WEDGED_DIR FLEET_SSH_DEADLINE FLEET_CRIT_TCTL MAX_LOAD WAKE_SETTLE_MIN \
-    DISPATCH_SANDBOX_PROFILE DISPATCH_START_LOAD DISPATCH_HOST_MEM_MIN_PCT DISPATCH_SLICE_BURST_MIB DISPATCH_REAP_GRACE ALERTS_WATCH TRIAGE_WATCH_STATE \
-    DISPATCH_KINDS DISPATCH_TRAINEE_REPOS DISPATCH_CLEANUP_PROJECTS DISPATCH_CLEANUP_NOT DISPATCH_PROJECT_MAP PROJECT_MAP_FILE \
-    DISPATCH_CLUSTER_PROJECTS DISPATCH_CLUSTER_WORDS DISPATCH_FLEET_SSH_WORDS DISPATCH_FORGE_BOT DISPATCH_GRANT_CACHE DISPATCH_GRANT_READ_S \
-    TRAINEE_CONF TRAINEE_PASS TRAINEE_HARNESS ACCT_ROWS ACCT_DIR ACCT_RC CLAUDE_FULL GATEWAY_READ GATEWAY_DOWN PICK_SHARE SCRATCH MATRIX CODEX_SESSIONS \
-    LANE_CACHE LANE_FALLBACK_TTL DISPATCH_HARNESSES="$HARNESSES" DISPATCH_LANE_RUNS="$LANE_RUNS"
-}
-
-# env_store <store op> [args] -- dispatch_store under place_env.
-env_store() { (place_env; dispatch_store "$@"); }
-
 # place_map <name> <associative array> -- one map of the machine table, as place.rs reads it: `<map> NUL <key> NUL <value> NUL` an entry.
 place_map() {
   local -n _map=$2
@@ -35,8 +21,12 @@ place_store() {
   {
     for k in probe:HOST_PROBE kit:HOST_KIT harn:HOST_HARN harn_why:HOST_HARN_WHY room:HOST_ROOM taken:HOST_TAKEN \
       missing:HOST_MISSING mem:HOST_MEM slot_full:_slot_full var:vars; do place_map "${k%%:*}" "${k#*:}"; done
-  } | env_store "$@"
+  } | route_store "$@"
 }
+
+# place_routed <store op> [args] -- place_store for an op that routes the item to know which harness a worker must run
+# (host_agent): the trainee lane and the gateway are read first.
+place_routed() { trainee_load; load_gateway_down; place_store "$@"; }
 
 # host_start_why <worker> <item> <harness> -> why `start --host` cannot open the item there, rc 1, or nothing (place.rs start_why).
 host_start_why() { place_store host-start-why "$@"; }
@@ -74,7 +64,7 @@ probe_hosts() {
   # A kick's later rounds keep the first round's read too: it is two Prometheus queries.
   [ "${KICK:-0}" = 1 ] && [ -n "$HOST_BOOKED" ] || HOST_BOOKED=$(dispatch_store booked)   # mechanism: KICK is cmd_kick's own mark, never a setting
   d=$(scratch_mktemp -d) || d=''
-  env_store bot-grants & gpid=$!   # the forge bot's grants, read beside the ssh and kept for this machine (DISPATCH_GRANT_CACHE, grants.rs)
+  route_store bot-grants & gpid=$!   # the forge bot's grants, read beside the ssh and kept for this machine (DISPATCH_GRANT_CACHE, grants.rs)
   while IFS='|' read -r name place listed bad repos; do
     [ -z "${1:-}" ] || [ "$name" = "$1" ] || continue
     [ "$place" = true ] || [ -n "${1:-}" ] || continue
@@ -90,10 +80,10 @@ probe_hosts() {
   # fleet_place is about taking a holder's items, so the holder's own row is probed whatever it says.
   # '|', not a tab: IFS collapses a run of tabs, so an empty listed would shift bad into it.
   done < <(if [ -n "${1:-}" ]; then fleet_peer_rows; else table_rows; fi | jq -r '(.harnesses // [] | map(tostring)) as $h | [.name, (.place == true or .holder == true), ($h | map(select(test("^[a-z0-9][a-z0-9-]*$"))) | join(" ")), ($h | map(select(test("^[a-z0-9][a-z0-9-]*$") | not) | gsub("[|\n]"; "?")) | join(", ")), (.repos // [] | map(tostring | select(test("^/[^ |]+$"))) | join(" "))] | map(tostring) | join("|")')
-  # The trainee lane every item's route reads (host_agent), in this shell while the ssh runs: the per-item loops after
+  # The trainee lane and gateway state every item's route reads (host_agent), in this shell while the ssh runs: the per-item loops after
   # a probe (pick_item, room_fits, unplaced) call host_agent in a subshell, so unread here each ran `model-lane trainee`,
   # 2 s an item, and held passes at the 30m RuntimeMaxSec from 2026-12-09 (ar-8959). A one-worker probe (hand_host_why) routes nothing.
-  [ -n "${1:-}" ] || trainee_load
+  [ -n "${1:-}" ] || { trainee_load; load_gateway_down; }
   for i in "${!p_name[@]}"; do
     name=${p_name[i]} mode=${p_mode[i]} listed=${p_listed[i]} bad=${p_bad[i]}
     if [ -n "${p_pid[i]:-}" ] && wait "${p_pid[i]}" && out=$(cat "$d/$i"); then
@@ -154,8 +144,7 @@ host_agent() {
   (
     local ACCT_RC=${ACCT_RC-}
     [ -n "${ACCT_RC}" ] || { ACCT_RC=0; acct_room || ACCT_RC=$?; }
-    trainee_load
-    PLACE_ITEM=$1 place_store host-agent
+    PLACE_ITEM=$1 place_routed host-agent
   )
 }
 
@@ -190,23 +179,23 @@ own_runs() { place_store own-runs "$1"; }
 
 # host_takers <item json> [first] -> the machines provisioned for the item, one a line, in the inventory's order, this
 # machine last when the roster does not list it; with "first", only those whose fleet_first names a class of it (route.rs takers).
-host_takers() { trainee_load; PLACE_ITEM=$1 place_store host-takers ${2:+--first 1}; }
+host_takers() { PLACE_ITEM=$1 place_routed host-takers ${2:+--first 1}; }
 
 # place_host <item json> [first] -> the machine host_takers names that takes the item now and has the most free room, a
 # `local` one last; rc 1 with none (route.rs place).
-place_host() { trainee_load; PLACE_ITEM=$1 place_store place-host ${2:+--first 1}; }
+place_host() { PLACE_ITEM=$1 place_routed place-host ${2:+--first 1}; }
 
 # route_place <item json> <verdict json, or empty> -- the one step that puts a start on a machine (route.rs route_place):
 # the first harness the item may take that a machine runs, cheapest first, on the pick's place (PLACE_HOST, '' for here) or
 # moved off it. Sets ROUTE_HARNESS, ROUTE_MODEL (empty for claude, which runs the verdict's model) and ROUTE_HOST ('' for
-# here); rc 1 with every refusal in ROUTE_WHY, 2 when claude was the one candidate. A gateway read it made is the pass's (load_gateway_down).
+# here); rc 1 with every refusal in ROUTE_WHY, 2 when claude was the one candidate.
 route_place() {
   local r SELF_PACE=''
   [ -z "${PLACE_HOST:-}" ] || SELF_PACE=$(machine_why)   # a move here from a worker is a start here, so this machine's pace holds it
-  trainee_load
+  trainee_load; load_gateway_down   # in this shell, so the pass keeps both reads
   mapfile -d '' -t r < <(PLACE_ITEM=$1 place_store route-place --verdict "$2" --host "${PLACE_HOST:-}")
-  [ "${#r[@]}" = 7 ] || r=(1 '' '' '' 'held: store route-place failed, so no harness can be picked' "${GATEWAY_READ:-0}" "${GATEWAY_DOWN:-}")   # mechanism: 0 is "not read this pass", never a setting
-  ROUTE_HARNESS=${r[1]} ROUTE_MODEL=${r[2]} ROUTE_HOST=${r[3]} ROUTE_WHY=${r[4]} GATEWAY_READ=${r[5]} GATEWAY_DOWN=${r[6]}
+  [ "${#r[@]}" = 5 ] || r=(1 '' '' '' 'held: store route-place failed, so no harness can be picked')
+  ROUTE_HARNESS=${r[1]} ROUTE_MODEL=${r[2]} ROUTE_HOST=${r[3]} ROUTE_WHY=${r[4]}
   return "${r[0]}"
 }
 
@@ -250,7 +239,7 @@ holder_row() {
   hr=$(headroom_last)
   [ "$hr" = null ] || at=$(stat -c %Y "$HEADROOM" 2>/dev/null)
   jq -e '.held // "" | . != ""' <<<"$hr" >/dev/null || { mw=$(machine_why); ! remote_open || open=1; }
-  env_store holder-row --name "$FLEET_HOST" --machine "$mw" --open "$open" --read "$at" --boot "$(awk '/^btime/ {print $2}' /proc/stat 2>/dev/null)" \
+  route_store holder-row --name "$FLEET_HOST" --machine "$mw" --open "$open" --read "$at" --boot "$(awk '/^btime/ {print $2}' /proc/stat 2>/dev/null)" \
     --fails "$1" <<<"$hr"
 }
 
@@ -315,8 +304,7 @@ unplaced() {
   local PLACE_QUEUE ACCT_ROWS='' ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0 ACCT_RC=0
   PLACE_QUEUE=$(cat)
   acct_room || ACCT_RC=$?
-  trainee_load
-  place_store unplaced
+  place_routed unplaced
 }
 
 # host_btime <host> -> the boot time (btime in /proc/stat, an epoch) that fleet worker gave host_lost's probe this

@@ -54,25 +54,13 @@ chain_ready() {
   bench_store ready-unstarted --dir "$DIR" --now "$t" --gap "$CHAIN_ORPHAN_GAP_S" --state "$d/row-state.json" --room "$BENCH_ROOM_LOG" --candidates "$d/candidates.jsonl" "$@"
 }
 
-# reap_grace -> the seconds the reap leaves a landing's two writes alone (DISPATCH_REAP_GRACE): a row must stay orphaned
-# across counts that long before board_orphan_started counts it (store chain-links), and an item must have finished that long
-# ago before merged_open_rows counts its open row, since every landing moves its item to done before it closes the row
-# (agent-land, agent-queue close-row, fleet-dispatch close_row) and a count between the two read a landing still
-# running as a lost close (ar-6521). Unset or unreadable is 0, the strict count: an over-count, never a hidden one (ar-6517).
-# This is orphan_held's reading; the chain count takes its own (src/bench/native/plan_links.rs).
-reap_grace() {
-  local g
-  g=$(dispatch_conf_value "$BENCH_DISPATCH_CONF" DISPATCH_REAP_GRACE 2>/dev/null) && [[ "$g" =~ ^[0-9]+$ ]] || g=0
-  echo "$g"
-}
-
-# orphan_held <now> --rows <json array> [flags] -> the rows seen orphaned for reap_grace or longer, one a line (`store orphan-held`:
+# orphan_held <now> --rows <json array> [flags] -> the rows seen orphaned for the dispatch reap grace or longer, one a line (`store orphan-held`:
 # the first-sighting file $DIR/chain.orphans.tsv, which --wait <s> rewrites under its own lock, so two counts at once lose no
 # sighting; --count prints their number; with no --rows it turns chain-links' lines on stdin). A file written CHAIN_ORPHAN_GAP_S or more before <now> holds none, since the counts
 # between say nothing of whether a row stayed an orphan.
 orphan_held() {
   local t=$1; shift
-  bench_store orphan-held --dir "$DIR" --now "$t" --gap "$CHAIN_ORPHAN_GAP_S" --grace "$(reap_grace)" "$@"
+  bench_store orphan-held --dir "$DIR" --now "$t" --gap "$CHAIN_ORPHAN_GAP_S" "$@"
 }
 
 # stores_behind -> nothing while every store sync is current, else the probe's first red line, one verdict per read cache (orphans.rs stores_behind)
@@ -83,7 +71,7 @@ orphan_started_json() {
   bench_store row-owners --items <(printf '%s' "$1") --gated <(plan_gated_rows "$2") --form orphan-ids <<<"$2"
 }
 
-# orphan_started_rows <now> -> "<project>:<id>" of each row board_orphan_started counts, one a line: orphaned now and first seen orphaned reap_grace or more before <now> ($DIR/chain.orphans.tsv, read only); rc 1 when the board or the queue cannot be read
+# orphan_started_rows <now> -> "<project>:<id>" of each row board_orphan_started counts, one a line: orphaned now and first seen orphaned for the dispatch reap grace or more before <now> ($DIR/chain.orphans.tsv, read only); rc 1 when the board or the queue cannot be read
 orphan_started_rows() {
   local t=$1 board items rows
   board=$(links_feed) || return 1

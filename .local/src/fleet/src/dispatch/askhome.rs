@@ -74,7 +74,7 @@ fn ask_home(slug: &str, it: &Value, wait: &Wait, why: &str) -> Option<String> {
         // A queued item is returned only while still queued.
         let queued = if wait.state == "queued" { "1" } else { "" };
         let back = sys::queue(&["return", slug, "--gate", &gate, "--why", &back]);
-        let ran = sys::tool_ran(back.env("AQ_RETURN_QUEUED", queued));
+        let ran = sys::call_ran(back.env("AQ_RETURN_QUEUED", queued));
         if ran.ok() {
             return Some(format!("returned to its board row behind ask {ask}"));
         }
@@ -124,7 +124,7 @@ fn has_only_a_row(it: &Value) -> bool {
 fn queue_on_ask(slug: &str, tags: &str, wait: &Wait) -> bool {
     let set = |tags: &str| {
         let tags = format!("tags={tags}");
-        sys::tool_ran(sys::queue(&["set", slug, &tags])).ok()
+        sys::call_ran(sys::queue(&["set", slug, &tags])).ok()
     };
     let tagged = holds_ask(tags, wait.ask());
     let tag = format!("ask:{}", wait.tag);
@@ -135,7 +135,7 @@ fn queue_on_ask(slug: &str, tags: &str, wait: &Wait) -> bool {
     let queued = ["move", slug, "queued", "--cause", "blocked", "--if"];
     let mut words = queued.to_vec();
     words.extend([wait.state, "--why", &why]);
-    if sys::tool_ran(sys::queue(&words)).ok() {
+    if sys::call_ran(sys::queue(&words)).ok() {
         return true;
     }
     if !tagged && !set(tags) {

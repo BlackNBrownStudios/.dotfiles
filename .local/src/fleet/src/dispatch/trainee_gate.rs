@@ -1,18 +1,19 @@
-//! Whether a trainee or a direct run takes a row: the gate the floor, `trainee-pool` and launch.sh's
-//! route ask (row_why and, for a trainee, its points, kind, project and the files its words
-//! name). Whether a harness is open is not asked here: that is the ladder gate, refuse.rs.
+//! Whether a trainee or a direct run takes a row: the gate the floor, `trainee-pool` and the route
+//! (routing.rs) ask (row_why and, for a trainee, its points, kind, project and the files its words
+//! name). Whether a harness is open is the ladder gate's, source_gate.rs, which the canary return
+//! reads too.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table). Each reads the settings
 //! trainee.sh exports (trainee_store) and answers 0 for a row a run takes, else 1 with the reason:
-//! trainee-why [--harness H]            why no trainee takes the item on stdin, with H no candidate on that harness
-//! ladder-row-why --who W               why no ladder run of W takes the item on stdin, at tier 1 (direct_why)
+//! trainee-why [--harness H]            why no trainee takes the item on stdin, with H none on that harness, or no ladder slot open on it
 //! trainee-brief                        a trainee run's brief for the item on stdin, naming the trees it stays out of
 //!
 //! `fleet-dispatch trainee-files <repo>`: of the files on stdin, those a sandbox run may change. A
 //! verb, not a store op: another tool asks it (lint-scout).
 
-use super::ladder::{harness_map, project_ok};
-use super::op::{item, text_out, Ops};
+use super::ladder::{harness_map, project_why};
+use super::op::{answer, item, text_out, Ops};
+use super::source_gate::Sources;
 use super::sys::{self, TOOL};
 use super::walkload::{row_kinds, Kinds};
 use crate::ask::sys::{run, Opt};
@@ -112,6 +113,11 @@ pub(crate) fn file_ok(repo: &str, file: &str, manifests: &[String]) -> bool {
         .filter(|b| *b != 0)
         .collect();
     Ere::new(r"^#!.*[/ ](ba|z)?sh([[:space:]]|$)").is_match(&String::from_utf8_lossy(&first))
+}
+
+/// `cksum` of the text and a newline: a number an item's slug draws the same way every time.
+pub(super) fn cksum(text: &str) -> u64 {
+    crate::sandbox::cksum(format!("{text}\n").as_bytes()).into()
 }
 
 /// The item's title and task, `sep` between them.
@@ -225,11 +231,11 @@ pub(crate) struct Gate {
     pub conf: Value,
     pub(crate) harnesses: Value,
     harnesses_file: String,
-    pub(crate) kinds: Kinds,
+    pub(super) kinds: Kinds,
     kinds_text: Option<String>,
     /// DISPATCH_TRAINEE_REPOS, the checkouts a trainee may work in (`listed`).
     repos: String,
-    cleanup_projects: String,
+    pub(super) cleanup_projects: String,
     cleanup_not: String,
     projects: Value,
     tried: HashSet<String>,
@@ -289,24 +295,6 @@ impl Gate {
         })
     }
 
-    /// A gate over that trainee block and harness map alone, with no repo a trainee works in.
-    #[cfg(test)]
-    pub(crate) fn over(conf: Value, harnesses: Value) -> Gate {
-        Gate {
-            conf,
-            harnesses,
-            harnesses_file: String::new(),
-            kinds: Kinds::parse("{}").unwrap(),
-            kinds_text: None,
-            repos: String::new(),
-            cleanup_projects: String::new(),
-            cleanup_not: String::new(),
-            projects: Value::Null,
-            tried: HashSet::new(),
-            cache: Mutex::default(),
-        }
-    }
-
     fn cache(&self) -> std::sync::MutexGuard<'_, Cache> {
         self.cache.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -315,13 +303,9 @@ impl Gate {
         repo_path(&self.projects, project)
     }
 
-    /// Whether harness `h` may run a row of `project` (harness_project_why): its entry has no
-    /// `projects` key, or lists the project.
+    /// Whether harness `h` may run a row of `project` (`ladder::project_why`).
     pub(crate) fn harness_takes(&self, h: &str, project: &str) -> bool {
-        let e = self.harnesses.at(h);
-        matches!(e, Value::Obj(_))
-            && (e.get("projects").is_none()
-                || project_ok(e, project, &self.harnesses_file).unwrap_or(false))
+        project_why(self.harnesses.at(h), project, &self.harnesses_file).is_none()
     }
 
     /// Parse the types of many row texts at once, so a pass over the board asks notes once.
@@ -344,7 +328,7 @@ impl Gate {
     }
 
     /// The item's row type: its `type:` (promote copies it from the board row), else its title's.
-    pub(crate) fn item_kind(&self, it: &Value) -> String {
+    pub(super) fn item_kind(&self, it: &Value) -> String {
         let own = first_text(it, &["type"]);
         if own.is_empty() {
             self.row_kind(&first_text(it, &["title", "task"]))
@@ -381,17 +365,8 @@ impl Gate {
             return false;
         }
         // Salted, so the sample is apart from route's model pick, which takes the bare slug's cksum.
-        let salted = format!("tier3:{}\n", super::shell_text(it.at("slug")));
-        let o = Opt {
-            stdin: Some(&salted),
-            ..Opt::quiet()
-        };
-        let r = run(&["cksum"], &o);
-        r.out
-            .split_whitespace()
-            .next()
-            .and_then(|n| n.parse::<u64>().ok())
-            .is_some_and(|n| n % share == 0)
+        let salted = format!("tier3:{}", super::shell_text(it.at("slug")));
+        cksum(&salted).is_multiple_of(share)
     }
 
     /// Why no ladder run (`who`: a trainee or a direct run) takes the item: it is a canary, verify,
@@ -625,11 +600,20 @@ impl Gate {
     }
 }
 
-pub(crate) const OPS: &Ops = &[("trainee-brief", &[], 0, |c| {
-    let it = item(c)?;
-    let trees = Gate::load()?.trees(&it);
-    Ok(text_out(&super::trainee::brief(&it, &trees)))
-})];
+pub(crate) const OPS: &Ops = &[
+    ("trainee-why", &["--harness"], 0, |c| {
+        let (it, gate) = (item(c)?, Gate::load()?);
+        Ok(answer(match c.flag("--harness") {
+            Some(h) => Sources::load().trainee_why(&gate, &it, h),
+            None => gate.why(&it, None),
+        }))
+    }),
+    ("trainee-brief", &[], 0, |c| {
+        let it = item(c)?;
+        let trees = Gate::load()?.trees(&it);
+        Ok(text_out(&super::trainee::brief(&it, &trees)))
+    }),
+];
 
 pub fn files_verb(args: &[String]) -> i32 {
     let Some(repo) = args.first().filter(|r| !r.is_empty()) else {
@@ -650,6 +634,26 @@ pub fn files_verb(args: &[String]) -> i32 {
         }
     }
     0
+}
+
+#[cfg(test)]
+impl Gate {
+    /// A gate over kinds.json's text alone: no trainee lane, no repos, an empty run log.
+    pub(super) fn of_kinds(kinds: &str) -> Gate {
+        Gate {
+            conf: Value::Null,
+            harnesses: Value::Null,
+            harnesses_file: String::new(),
+            kinds: Kinds::parse(kinds).unwrap(),
+            kinds_text: Some(kinds.into()),
+            repos: String::new(),
+            cleanup_projects: String::new(),
+            cleanup_not: String::new(),
+            projects: Value::Null,
+            tried: HashSet::new(),
+            cache: Mutex::default(),
+        }
+    }
 }
 
 #[cfg(test)]

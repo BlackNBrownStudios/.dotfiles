@@ -2,7 +2,7 @@
 //! state; the tools lease holder has the cluster login, the fleet ssh aliases and the human's forge token.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table), each reading the item on stdin
-//! and its settings from what place_env exports (hosts.sh):
+//! and its settings from what route_store exports (trainee.sh):
 //! lease-causes        what ties the item to a holder, a line each: fleet lease, cluster login, fleet ssh, bot grant; exit 1 with none
 //! lease-host          the holder of the lease the item needs, nothing for this machine; exit 1 when none is known
 //! lease-why --host H  why machine H (empty: here) cannot start the item, nothing when it can

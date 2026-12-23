@@ -149,27 +149,27 @@ fn sizes(t: &Table) -> Value {
 /// machine no probe read.
 fn row(t: &Table, inv: &Value, stuck: Value, alerts: &[String], fails: &Value) -> Value {
     let name = inv.str_at("name");
-    let get = |map: &str| t.get(map, &name).unwrap_or("");
+    let get = |map: &str| t.get(map, name).unwrap_or("");
     let probe = get("probe");
     let field = |i: usize| number(probe.split(' ').nth(i));
     let count = |n: Option<i64>| n.map_or(Value::Null, |n| Value::Num(n as f64));
     let or_none = |k: &str| inv.or(k, &Value::Arr(vec![])).clone();
-    let (cpu, mem) = t.booking(&name);
-    let why = t.why(&name, 1).unwrap_or_default();
+    let (cpu, mem) = t.booking(name);
+    let why = t.why(name, 1).unwrap_or_default();
     let room_why = get("room").splitn(5, ' ').nth(4).unwrap_or("");
     Value::obj(vec![
         ("name", inv.at("name").clone()),
         ("dest", inv.at("dest").clone()),
         ("place", inv.at("place").clone()),
-        ("max_live", count(size(t, &name))),
-        ("free", count(t.get("room", &name).map(|_| t.free(&name)))),
+        ("max_live", count(size(t, name))),
+        ("free", count(t.get("room", name).map(|_| t.free(name)))),
         ("room_why", Value::Str(room_why.into())),
         ("stuck", stuck),
         ("probe", Value::Str(probe.into())),
         ("kit", texts(get("kit").split(' '))),
         ("why", Value::Str(why)),
         ("repos", inv.at("repos").clone()),
-        ("agent_cores", count(t.agent_cores(&name))),
+        ("agent_cores", count(t.agent_cores(name))),
         (
             "booked",
             Value::obj(vec![("cpu", cpu), ("mem_kb", Value::Num(mem))]),
@@ -182,7 +182,7 @@ fn row(t: &Table, inv: &Value, stuck: Value, alerts: &[String], fails: &Value) -
         ("boot", field(7)),
         ("probed", field(8)),
         ("alerts", texts(alerts.iter().map(String::as_str))),
-        ("fails", fails.at(&name).clone()),
+        ("fails", fails.at(name).clone()),
     ])
 }
 
@@ -202,7 +202,7 @@ fn rows(
     let mut out: Vec<Value> = others
         .map(|r| {
             let name = r.str_at("name");
-            row(t, r, stuck(&name), &alerts(&name), &fails)
+            row(t, r, stuck(name), &alerts(name), &fails)
         })
         .collect();
     if let Some(me) = t.row(&t.me).filter(|_| holds) {

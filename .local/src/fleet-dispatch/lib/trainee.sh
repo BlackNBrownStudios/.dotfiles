@@ -19,13 +19,23 @@ trainee_harnesses() {
   { cat "$LANE_RUNS" 2>/dev/null || :; } | dispatch_store trainee-harnesses --conf "$TRAINEE_CONF"
 }
 
-# trainee_store <store op> [args] -- a store op that reads the trainee block (fleet src/dispatch/trainee_gate.rs,
-# trainee_pool.rs, refuse.rs), loaded in this shell first.
-trainee_store() { trainee_load; env_store "$@"; }
-
-# trainee_why <item json> [harness] -> why no trainee takes the item, rc 1, or nothing: the row's own tests
-# (trainee_gate.rs), and with a harness, a ladder slot open on it (refuse.rs).
-trainee_why() { trainee_store trainee-why ${2:+--harness "$2"} <<<"$1"; }
+# route_store <store op> [args] -- an op of the harness route, the ladder gates, a launch, a lease or a placement (fleet
+# src/dispatch: routing.rs, source_gate.rs, gateway.rs, claude_start.rs, lease.rs, grants.rs, place.rs, mem.rs, route.rs,
+# hostrows.rs) under the settings and the pass's room reads it goes by. The exports
+# stay in the subshell. trainee_store is the same for an op that reads the trainee block (TRAINEE_CONF), which
+# trainee_load reads in this shell first.
+route_store() {
+  (export DISPATCH_KINDS DISPATCH_TRAINEE_REPOS DISPATCH_CLEANUP_PROJECTS DISPATCH_CLEANUP_NOT DISPATCH_PROJECT_MAP PROJECT_MAP_FILE \
+     DISPATCH_RUN_TYPES DISPATCH_SANDBOX_PROFILE DISPATCH_SANDBOX_GH_TOKEN_FILE FLEET_DISPATCH_STATE SCRATCH PICK_SHARE \
+     ACCT_ROWS ACCT_RC ACCT_DIR CLAUDE_FULL GATEWAY_DOWN TRAINEE_CONF TRAINEE_PASS TRAINEE_HARNESS \
+     FLEET_HOST FLEET_HOSTS_GROUP FLEET_HOSTS_JSON FLEET_SSH_WEDGED_DIR FLEET_SSH_DEADLINE FLEET_CRIT_TCTL MAX_LOAD WAKE_SETTLE_MIN \
+     DISPATCH_START_LOAD DISPATCH_HOST_MEM_MIN_PCT DISPATCH_SLICE_BURST_MIB DISPATCH_REAP_GRACE ALERTS_WATCH TRIAGE_WATCH_STATE \
+     DISPATCH_CLUSTER_PROJECTS DISPATCH_CLUSTER_WORDS DISPATCH_FLEET_SSH_WORDS DISPATCH_FORGE_BOT DISPATCH_GRANT_CACHE DISPATCH_GRANT_READ_S \
+     LANE_CACHE LANE_FALLBACK_TTL DISPATCH_HARNESSES="$HARNESSES" DISPATCH_LANE_RUNS="$LANE_RUNS" DISPATCH_AGY_RUNS="$AGY_RUNS" \
+     DISPATCH_CODEX_SESSIONS="$CODEX_SESSIONS" BENCH_MATRIX="$MATRIX"
+   dispatch_store "$@")
+}
+trainee_store() { trainee_load; route_store "$@"; }
 
 # trainee_brief <item json> -- a trainee's run: the task, done in its worktree and left there, naming
 # the trees its edits stay out of (`store trainee-brief`, trainee_gate.rs).
@@ -334,22 +344,10 @@ trainee_pass_why() {
   ladder_open_why "$1"
 }
 
-# trainee_route_holds <harness>... -> a JSON object, source -> why, for each source one of whose trainee routes
-# is refused (ladder_route_why, the floor's own answer), so trainee-pool shows that source shut until the
-# route's window resets and the readout and the pass say one thing (ar-7867).
-trainee_route_holds() {
-  local held='{}' src h why
-  for h; do
-    src=$(harness_source "$h"); [ -n "$src" ] || continue
-    why=$(ladder_route_why "$h") || held=$(jq -c --arg s "$src" --arg w "${why#"$src: "}" '. + {($s): $w}' <<<"$held")
-  done
-  printf '%s\n' "$held"
-}
-
 # cmd_trainee_pool [--json] -- what the trainee floor draws from, how many a trainee takes, how many each
 # refusal turns away, and per source its slots and each harness's next row (`store trainee-pool`,
 # trainee_pool.rs). The floor's own gates are bash, so their answers go in: floor_gate's (trainee_floor_why),
-# why each harness is passed over (trainee_pass_why) and each source a route holds (trainee_route_holds).
+# why each harness is passed over (trainee_pass_why) and each source a route holds (`store trainee-route-holds`, source_gate.rs).
 cmd_trainee_pool() {
   local hs=() h why pass='' queued rooms held
   trainee_load; load_kinds
@@ -362,7 +360,7 @@ cmd_trainee_pool() {
   # The floor's room read (ACCT_ROWS), when it made one, gives the sources their slots.
   rooms=$(acct_rows)
   trainee_floor_why
-  held=$(trainee_route_holds "${hs[@]}")
+  held=$(trainee_store trainee-route-holds "${hs[@]}")
   load_gates >&2
   (trainee_walk_env
    printf '%s\x1d\x1d%s\x1d%s\x1d%s' "${GATES_OUT:-}" "${POOL_IDLE:-}" "$queued" "$rooms" |
@@ -491,9 +489,9 @@ trainee_dry() {
   done <"$TRAINEE_DRY"
 }
 
-# direct_why <item json> <harness> <model> <verdict> -> why the pair cannot run the item directly, its diff landing on CI
-# with no review (the direct-land verb, dispatch/direct.rs), rc 1, or nothing (refuse.rs direct_why).
-direct_why() { trainee_store direct-why --harness "$2" --model "$3" --verdict "${4:-}" <<<"$1"; }
+# direct_why <item json> <harness> <model> <verdict> -> why the pair cannot run the item directly, rc 1, or nothing
+# (`store direct-why`, source_gate.rs); its diff lands on CI with no review (the direct-land verb, direct.rs).
+direct_why() { trainee_store direct-why --verdict "${4:-null}" -- "$2" "$3" <<<"$1"; }
 
 # ladder_counts <harness> -> the rows a ladder run took on the harness (trainee: or direct:) whose run has
 # ended and that wait, in review or on an ask, to be landed or sent back; rc 1 when the queue is unreadable.
@@ -503,8 +501,5 @@ ladder_counts() {
   shared_read active-queue active_items | dispatch_store ladder-counts --harness "$1"
 }
 
-# ladder_open_why <harness> -> why the harness takes no more ladder rows, rc 1, or nothing (refuse.rs ladder_open_why).
-ladder_open_why() { trainee_store ladder-open-why "$1"; }
-
-# ladder_route_why <harness> -> the first refusal of a route among its trainee models, rc 1, or nothing (refuse.rs).
-ladder_route_why() { trainee_store ladder-route-why "$1"; }
+# ladder_open_why <harness> -> why the harness takes no more ladder rows, rc 1, or nothing (`store ladder-open`, source_gate.rs).
+ladder_open_why() { trainee_store ladder-open "$1"; }

@@ -661,7 +661,7 @@ preempt_victims() {
 # mtime of its $DIR/preempted/<slug> marker, written at the park. The run log's wording or a rotate of
 # it cannot reset the rest window (ar-3470); reap prunes a marker past the window.
 preempted_lately() {
-  [ "${DISPATCH_PREEMPT_REST:-0}" -gt 0 ] 2>/dev/null && [ -f "$DIR/preempted/$1" ] || return 1
+  [ "${DISPATCH_PREEMPT_REST}" -gt 0 ] 2>/dev/null && [ -f "$DIR/preempted/$1" ] || return 1
   [ -n "$(find "$DIR/preempted/$1" -mmin -"$DISPATCH_PREEMPT_REST" 2>/dev/null)" ]
 }
 
@@ -670,7 +670,7 @@ preempted_lately() {
 # waits for the next pass and the next one in line is tried now; it never kills a turn. One park a
 # pass (PREEMPTED). A dry run names the victim it would park and parks nothing. Rc 0 once one is parked.
 preempt_for() {
-  [ "$DISPATCH_PREEMPT" = 1 ] && [ "${PREEMPTED:-0}" = 0 ] || return 1
+  [ "${PREEMPTED:-0}" = 0 ] || return 1
   local slug need free v server sess out tried=0 kind
   slug=$(jq -r .slug <<<"$1") kind=$(runs_now_label "$1")
   need=$(dispatch_store item-units <<<"$1")
@@ -715,7 +715,6 @@ preempt_pick() {
 # can fit, in queue order: what a pass at full run units goes on to pick (preempt_pick) instead of
 # stopping there. rc 1, said on stderr, when the queue cannot be read.
 preempt_items() {
-  [ "$DISPATCH_PREEMPT" = 1 ] || return 0
   local q; q=$(queued_items) || { echo "preempt_items: the queue's runnable items could not be read" >&2; return 1; }
   # bounded: max, now and h are each one integer
   jq -c --argjson max "$TARGET" \
@@ -736,7 +735,6 @@ parked_by() { dispatch_store parked-by --dir "$PARKED_DIR" "$1"; }
 # wait (why=pr) is unpark_pr_waits'. It runs before a pass picks, so a victim gets
 # its units back ahead of any new start; a dispatch hold holds it too.
 unpark_preempted() {
-  [ "$DISPATCH_PREEMPT" = 1 ] || return 0
   local ledgers f free key sess server w units out items urgent keep=0 held first UNITS_FREE
   ledgers=$(parked_by preempt)
   [ -n "$ledgers" ] || return 0
@@ -824,7 +822,7 @@ start_item_prep() {
   cached=$(lane_cached "$slug")
   [ -z "$cached" ] || PLACE_HOST=${r_host[i]} route_place "$it" "$cached" || rrc=$?
   if [ "$rrc" != 0 ]; then
-    # The trainee floor's route reads only the floor's harness (launch.rs claude_only), so it leaves the flag as it is.
+    # The trainee floor's route reads only the floor's harness, so it leaves the flag as it is.
     [ "${TRAINEE_PASS:-0}" = 1 ] || [ "$(jq -r '.claude_only // false' <<<"$cached")" = "$([ "$rrc" = 2 ] && echo true || echo false)" ] || lane_cache "$slug" "$cached" "$(( rrc == 2 ))"   # mechanism: the trainee floor's own mark
   else
     item_pinned "$it" || cloud_routed "$slug" || verdict=$(lane_pick "$slug" claude)

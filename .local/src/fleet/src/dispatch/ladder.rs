@@ -139,7 +139,7 @@ pub fn hold_until(ledger: &str, src: &str) -> i64 {
         .fold(0, i64::max)
 }
 
-/// provider_hold_why: why `src` takes no start at `now` (a run on it ended on a provider refusal
+/// Why `src` takes no start at `now` (a run on it ended on a provider refusal
 /// and its hold stands), or `None`.
 pub fn hold_why(ledger: &str, src: &str, now: i64) -> Option<String> {
     if src.is_empty() {
@@ -420,6 +420,39 @@ pub(crate) fn project_ok(entry: &Value, p: &str, file: &str) -> Result<bool, Str
         ));
     }
     Ok(ps.iter().any(|x| x.as_str() == Some(p)))
+}
+
+/// Why the harness of this map entry may not run the project's work (its `projects` allowlist), or that
+/// the list cannot be read, which refuses too. A harness with no list takes every project.
+pub(super) fn project_why(entry: &Value, project: &str, file: &str) -> Option<String> {
+    if !matches!(entry, Value::Obj(_)) {
+        return Some(format!("its project allowlist cannot be read from {file}"));
+    }
+    entry.get("projects")?;
+    match project_ok(entry, project, file) {
+        Ok(true) => None,
+        Err(why) => Some(why),
+        Ok(false) => {
+            let ps: Vec<_> = entry
+                .at("projects")
+                .items()
+                .iter()
+                .map(Value::text)
+                .collect();
+            if ps.is_empty() {
+                return Some(format!("its projects in {file} allows no project"));
+            }
+            let this = if project.is_empty() {
+                "an item with no project"
+            } else {
+                project
+            };
+            Some(format!(
+                "it takes only {} work (projects in {file}), and this is {this}",
+                ps.join(",")
+            ))
+        }
+    }
 }
 
 /// The harness map at `path`, Null when it cannot be read or is no JSON.

@@ -50,18 +50,6 @@ bats_require_minimum_version 1.5.0
 }
 
 
-@test "an unreadable matrix.json keeps every item off a headless harness" {
-  route_ready
-  HARNESSES=$DISPATCH_HARNESSES
-  local it='{"slug":"x","project":"arena","mode":"oneshot","title":"fix the arena menu"}' v ACCT_RC=1 ACCT_DIR='' DISPATCH_SANDBOX_PROFILE='' PLACE_HOST=''
-  v='{"candidates":[{"harness":"codex","model":"sol","fit":0}]}'
-  ACCT_ROWS='{"accounts":[],"sources":[{"name":"codex","rank":1,"room":{"ok":true,"why":"it has room"}}]}'
-  printf 'not json\n' > "$HOME/.config/fleet-bench/matrix.json"
-  ! route_place "$it" "$v" || fail "an unread matrix.json let codex take it"
-  assert_equal "$ROUTE_WHY" "codex: runs headless, and the exclusion list $MATRIX is unreadable or has a bad match"
-}
-
-
 @test "fill-codex: a codex trial pick runs on codex:sol while Claude has room or none, and falls to claude only when the Codex source is full" {
   route_ready
   HARNESSES=$DISPATCH_HARNESSES

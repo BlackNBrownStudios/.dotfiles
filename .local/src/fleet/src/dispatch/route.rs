@@ -1,18 +1,17 @@
-//! Which harnesses may take an item, cheapest first (route), and the machine a start of it lands on
-//! (host_takers, place_host, route_place). Every check a harness is refused by is refuse.rs's; the
-//! machines are place.rs's table. Placement is one rule for every start: cost picks the harness, then
+//! The machine a start of an item lands on (host_takers, place_host, route_place). Which harnesses may
+//! take it, cheapest first, is routing.rs's; the machines are place.rs's table. Placement is one rule for every start: cost picks the harness, then
 //! the roomiest machine that runs it takes the start.
 //!
 //! Its `fleet-dispatch store` ops, each with the machine table and the item (`var item`) on stdin and
-//! the pass's settings in the environment (place_store in hosts.sh writes both):
+//! the pass's settings in the environment (place_store in hosts.sh, route_store in trainee.sh):
 //! host-agent                   the harness a start of the item runs, which a worker must run; nothing when it stays here by design
 //! host-takers [--first 1]      the machines provisioned for the item, a line each, in the inventory's order
 //! place-host [--first 1]       the one of them with the most free room that takes it now; exit 1 with none
 //! own-checkout-why             why this machine cannot cut the item's worktree, or nothing
 //! workflow-scope-why --host H  why machine H (empty: here) cannot push the item's workflow change, or nothing
 //! route-place [--verdict V] [--host H]
-//!     `<rc> NUL <harness> NUL <model> NUL <host> NUL <why> NUL <gateway read> NUL <why the gateway is down> NUL`:
-//!     the first candidate a machine runs, on H (where the pick put it, empty for here) or moved off it
+//!     `<rc> NUL <harness> NUL <model> NUL <host> NUL <why> NUL`: the first candidate a machine runs, on
+//!     H (where the pick put it, empty for here) or moved off it; rc 1 for none, 2 when claude was the one to try
 //! unplaced                     a line for each project and reason no worker could take its queued items (`var queue`, not `var item`)
 
 use super::held::lane_cached;
@@ -21,39 +20,29 @@ use super::mem::plural;
 use super::op::{line, lines, Ops};
 use super::pace::{has_tag, num};
 use super::place::Table;
-use super::refuse::{agent, is_canary, pinned, project, verdict, Refuse};
-use super::{key_text, sys, trainee, worker};
+use super::routing::{agent, is_canary, Pass, Router};
+use super::{key_text, sys, worker};
 use crate::ask::sys::{run, Opt};
 use crate::call::{say, Call};
 use crate::clock;
 use crate::json::{self, Value};
 use crate::queue::hold::has_word;
-use crate::sandbox::cksum;
 use agent_core::forge::remote;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// The fit a trainee pair is offered at, ahead of every other (trainee.rs offer).
-const TRAINEE_FIT: f64 = -1.0; // mechanism: a real fit is never below 0, so this sorts first
-/// What a source or account with no rank sorts at: last.
-const UNRANKED: f64 = 1e9; // mechanism: past any rank, so it sorts last
 /// What a `local` machine's share loses, so it ranks below every other.
 const LOCAL_LAST: i64 = 1000; // mechanism: a share is at most 100
 
 /// Everything a placement reads.
 struct Placer {
-    r: Refuse,
+    router: Router,
+    pass: Pass,
     t: Table,
     lease: Lease,
     it: Value,
     slug: String,
     dir: String,
-    /// The trainee floor's own start, and the harness it chose.
-    trainee: bool,
-    trainee_on: String,
-    claude_full: bool,
-    /// model-lane's run log.
-    runs: String,
     /// The day's verdict cached for the item, null for none, and that read by slug (lane_cached).
     cached: Value,
     lanes: Box<dyn Fn(&str) -> Value>,
@@ -61,15 +50,6 @@ struct Placer {
     scope: Box<dyn Fn() -> bool>,
     /// Whether this machine holds a checkout an open PR's worktree can be cut from.
     holds_pr: Box<dyn Fn(&str, &str, &str) -> bool>,
-}
-
-/// route's answer: the harnesses the item may take, in order, or why there is none.
-#[derive(Debug, PartialEq)]
-struct Routed {
-    /// 2 when claude was the one harness to try, 1 when others were too.
-    rc: i32,
-    cands: Vec<(String, String)>,
-    why: String,
 }
 
 /// route_place's answer.
@@ -150,7 +130,7 @@ impl Placer {
     fn load(c: &Call) -> Result<Placer, String> {
         let var = |k: &str| sys::var(k).unwrap_or_default();
         let read = |p: &str| std::fs::read(p).map(|b| String::from_utf8_lossy(&b).into_owned());
-        let (r, t) = (Refuse::load()?, Table::load(c)?);
+        let (router, t) = (Router::load()?, Table::load(c)?);
         let it = json::parse(t.var("item").trim()).unwrap_or(Value::Null);
         let now = clock::now();
         let day = clock::local_day(now);
@@ -159,13 +139,10 @@ impl Placer {
         let mut p = Placer {
             lanes: Box::new(move |slug| lane_cached(&lanes, slug, (&day, now as f64, ttl))),
             lease: Lease::load(),
-            trainee: var("TRAINEE_PASS") == "1",
-            trainee_on: var("TRAINEE_HARNESS"),
-            claude_full: !matches!(var("CLAUDE_FULL").as_str(), "" | "0"),
-            runs: read(&sys::lane_log("DISPATCH_LANE_RUNS", "runs.jsonl")).unwrap_or_default(),
             scope: Box::new(worker::workflow_scope_held),
             holds_pr: Box::new(holds_pr),
-            r,
+            router,
+            pass: Pass::load(),
             t,
             it: Value::Null,
             slug: String::new(),
@@ -179,181 +156,14 @@ impl Placer {
     /// Turn to that item.
     fn take(&mut self, it: Value) {
         self.slug = key_text(&it, "slug");
-        self.dir = self.r.gate.repo_path(&project(&it));
+        self.dir = self.router.gate.repo_path(&project(&it));
         self.cached = (self.lanes)(&self.slug);
         self.it = it;
     }
 
-    /// The rank of a candidate's account (claude's, the one acct_room picked) or of its source.
-    fn rank(&self, h: &str) -> f64 {
-        let (list, key, want) = if h == "claude" {
-            ("accounts", "dir", self.r.acct_dir.clone())
-        } else {
-            ("sources", "name", self.r.source(h))
-        };
-        let rows = self.r.rooms.at(list).items();
-        let mine = rows.iter().find(|a| a.at(key).as_str() == Some(&want));
-        let rank = mine.and_then(|a| a.at("rank").as_f64());
-        rank.unwrap_or(UNRANKED)
-    }
-
-    /// The candidates to try, in order: the item's pin, else a trainee row's trainees ahead of the
-    /// verdict's own, else claude; by fit, then by rank. With no readable map or room list claude is
-    /// the one harness a start could launch.
-    fn candidates(&self, verdict: &Value) -> Value {
-        let one = |h: String, m: String| {
-            Value::Arr(vec![Value::obj(vec![
-                ("harness", Value::Str(h)),
-                ("model", Value::Str(m)),
-                ("fit", Value::Num(0.0)),
-            ])])
-        };
-        if pinned(&self.it) {
-            return one(agent(&self.it), key_text(&self.it, "model"));
-        }
-        let own = verdict.at("candidates");
-        let cands = if own.items().is_empty() {
-            one("claude".into(), String::new())
-        } else {
-            own.clone()
-        };
-        if self.r.gate.why(&self.it, None).is_some() {
-            return cands;
-        }
-        // A trainee row offers one model per harness ahead of every other fit, so a trainee takes it
-        // whenever its source has room, the Claude hold or not (ar-10652).
-        let n = i64::from(cksum(format!("{}\n", self.slug).as_bytes()));
-        let hs = self.r.map.at("harnesses");
-        trainee::offer(&self.r.gate.conf, hs, verdict, &self.runs, n, &cands)
-    }
-
-    /// The harnesses the item may take. Each refused one is named in `why`, so a skipped item says
-    /// what would have to change.
-    fn route(&self, verdict: &Value) -> Routed {
-        let mut cands = self.candidates(verdict);
-        if self.trainee {
-            let mine = |c: &&Value| {
-                c.at("fit").as_f64() == Some(TRAINEE_FIT)
-                    && c.at("harness").as_str() == Some(&self.trainee_on)
-            };
-            cands = Value::Arr(cands.items().iter().filter(mine).cloned().collect());
-            if cands.items().is_empty() {
-                let on = match self.trainee_on.as_str() {
-                    "" => "a trainee",
-                    h => h,
-                };
-                return Routed {
-                    rc: 1,
-                    cands: vec![],
-                    why: format!("the trainee floor starts {on} as a trainee only, and it is none for this item"),
-                };
-            }
-        }
-        let listed = matches!(self.r.map, Value::Obj(_)) && matches!(self.r.rooms, Value::Obj(_));
-        let mut order: Vec<(f64, f64, String, String)> = cands
-            .items()
-            .iter()
-            .map(|c| (c, key_text(c, "harness")))
-            .filter(|(_, h)| listed || h == "claude")
-            .map(|(c, h)| {
-                let fit = c.at("fit").as_f64().unwrap_or(f64::NEG_INFINITY);
-                (fit, self.rank(&h), h, key_text(c, "model"))
-            })
-            .collect();
-        order.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
-        let (mut ok, mut why) = (vec![], vec![]);
-        for (_, _, h, m) in order {
-            match self.refused(&h, &m, verdict) {
-                Some(w) => why.push(format!("{h}: {w}")),
-                None if h == "claude" => ok.push((h, String::new())),
-                None => ok.push((h, m)),
-            }
-        }
-        let rc = if !ok.is_empty() {
-            0
-        } else if !self.trainee && super::launch::claude_only(&cands) {
-            2
-        } else {
-            1
-        };
-        Routed {
-            rc,
-            cands: ok,
-            why: why.join("; "),
-        }
-    }
-
-    /// Why one candidate may not take the item, the first of its checks.
-    fn refused(&self, h: &str, m: &str, verdict: &Value) -> Option<String> {
-        let (r, it) = (&self.r, &self.it);
-        if h == "claude" {
-            return if self.claude_full {
-                Some("the Claude pace target is full".into())
-            } else {
-                (!r.acct_ok).then(|| "no account has room".into())
-            };
-        }
-        let src = r.source(h);
-        if src.is_empty() {
-            return Some(format!("no source in {}", r.file));
-        }
-        if let Some(down) = r.spends_gateway(h).then(|| r.gateway_down()).flatten() {
-            return Some(down.into());
-        }
-        let held = r
-            .project_why(h, &project(it))
-            .or_else(|| r.tier_why(h, it))
-            .or_else(|| r.sandboxed(h).then(|| r.sandbox_why(it, h, m, verdict))?);
-        if held.is_some() {
-            return held;
-        }
-        if m.is_empty() {
-            return Some("the item names no model: for it".into());
-        }
-        if !r.takes_plan(h) && it.at("mode").as_str() == Some("plan") {
-            return Some("runs headless and cannot resume, and this is a plan item".into());
-        }
-        if r.headless(h) {
-            match r.excluded(it) {
-                Ok(None) => {}
-                Ok(Some(kind)) => {
-                    return Some(format!(
-                        "runs headless, and this is {kind} work (excluded in {})",
-                        r.matrix_file
-                    ))
-                }
-                Err(()) => {
-                    return Some(format!(
-                        "runs headless, and the exclusion list {} is unreadable or has a bad match",
-                        r.matrix_file
-                    ))
-                }
-            }
-        }
-        let (tier, pin) = (r.tier(it), pinned(it));
-        r.needs_why(h, it, tier, pin)
-            .or_else(|| (!pin && r.metered(h)).then(|| self.metered_why(h, m, tier, verdict))?)
-            .or_else(|| r.source_held_why(h, m, &src))
-    }
-
-    /// Why a pay-per-use harness does not take it: it is overflow for a class it earned.
-    fn metered_why(&self, h: &str, m: &str, tier: u8, verdict: &Value) -> Option<String> {
-        let pair = format!("{h}:{m}");
-        let is = |v: &Value| v.as_str() == Some(&pair);
-        let earned = is(verdict.at("trial"))
-            || verdict.at("promoted").items().iter().any(is)
-            || verdict.at("direct").items().iter().any(is);
-        if !earned {
-            Some(
-                "pay-per-use, so it takes only a class it was promoted for or its trial pick"
-                    .into(),
-            )
-        } else if self.r.acct_ok {
-            Some("pay-per-use, and an account has room".into())
-        } else {
-            (tier > 1)
-                .then(|| format!("pay-per-use takes tier-1 work only, and this is tier {tier}"))
-        }
+    /// Whether a start of the item on harness `h` takes up a thread that is on this machine.
+    fn resumes(&self, h: &str) -> bool {
+        Router::resume_thread(&self.router.sources, &self.it, h).is_some()
     }
 
     /// The harness a start of the item runs, which a worker must run; none when only this machine
@@ -380,13 +190,15 @@ impl Placer {
         {
             return None;
         }
-        let on = if self.trainee && !self.trainee_on.is_empty() {
-            self.trainee_on.clone()
-        } else {
-            let first = self.route(&self.cached).cands.into_iter().next();
-            first.map_or_else(|| agent(it), |(h, _)| h)
+        let on = match self.pass.floor.as_deref() {
+            Some(floor) if !floor.is_empty() => floor.to_string(),
+            _ => {
+                let routed = self.router.route(it, &self.cached, &self.pass);
+                let first = routed.ok.into_iter().next();
+                first.map_or_else(|| agent(it), |(h, _)| h)
+            }
         };
-        self.r.resume_thread(it, &on).is_none().then_some(on)
+        (!self.resumes(&on)).then_some(on)
     }
 
     /// Why this machine cannot cut the item's worktree: no checkout at the repo its project maps, or
@@ -483,7 +295,10 @@ impl Placer {
 
     /// The classes a roster row's `first` may name that the item is of.
     fn first_classes(&self) -> Vec<&'static str> {
-        let of = [("canary", is_canary(&self.it)), ("trainee", self.trainee)];
+        let of = [
+            ("canary", is_canary(&self.it)),
+            ("trainee", self.pass.floor.is_some()),
+        ];
         of.iter().filter(|(_, is)| *is).map(|(c, _)| *c).collect()
     }
 
@@ -548,16 +363,16 @@ impl Placer {
     /// (ar-11070).
     fn route_place(&self, verdict: &Value, at: &str) -> Placed {
         let t = &self.t;
-        let routed = self.route(verdict);
-        if routed.rc != 0 {
+        let routed = self.router.route(&self.it, verdict, &self.pass);
+        if routed.ok.is_empty() {
             return Placed {
-                rc: routed.rc,
+                rc: if routed.claude_only { 2 } else { 1 },
                 why: routed.why,
                 ..Placed::default()
             };
         }
         let movable = t.workers().next().is_some()
-            && !self.trainee
+            && self.pass.floor.is_none()
             && (!at.is_empty() || self.host_agent().is_some());
         let from = match (at, t.me.as_str()) {
             ("", "") => "this machine",
@@ -565,7 +380,7 @@ impl Placer {
             (at, _) => at,
         };
         let (slug, mut whys) = (&self.slug, vec![]);
-        for (h, m) in routed.cands {
+        for (h, m) in routed.ok {
             let runs = if at.is_empty() {
                 t.own_runs(&h)
             } else {
@@ -586,7 +401,7 @@ impl Placer {
             } else {
                 format!("placed on {at}, which does not run it (its kit and fleet_harnesses, fleet-dispatch hosts)")
             };
-            if movable && self.r.resume_thread(&self.it, &h).is_none() {
+            if movable && !self.resumes(&h) {
                 if let Some(host) = self.place(Some(&h), false) {
                     say(sys::TOOL, &format!("queue item {slug} moves from {from} to {host}: its lane verdict runs it on {h}, and {why}"));
                     return placed(if host == t.me { "" } else { &host });
@@ -659,6 +474,10 @@ impl Placer {
     }
 }
 
+fn project(it: &Value) -> String {
+    key_text(it, "project")
+}
+
 fn first(c: &Call) -> bool {
     c.flag("--first") == Some("1")
 }
@@ -687,10 +506,9 @@ pub(crate) const OPS: &Ops = &[
     }),
     ("route-place", &["--verdict", "--host"], 0, |c| {
         let p = Placer::load(c)?;
-        let got = p.route_place(&verdict(c), c.flag("--host").unwrap_or(""));
-        let gateway = p.r.gateway.get();
-        let down = gateway.and_then(|g| g.as_deref()).unwrap_or("");
-        let read = i32::from(gateway.is_some());
+        let verdict = c.flag("--verdict").and_then(json::parse);
+        let verdict = verdict.unwrap_or(Value::Null);
+        let got = p.route_place(&verdict, c.flag("--host").unwrap_or(""));
         let Placed {
             rc,
             harness,
@@ -698,7 +516,7 @@ pub(crate) const OPS: &Ops = &[
             host,
             why,
         } = got;
-        print!("{rc}\0{harness}\0{model}\0{host}\0{why}\0{read}\0{down}\0");
+        print!("{rc}\0{harness}\0{model}\0{host}\0{why}\0");
         Ok(0)
     }),
     ("unplaced", &[], 0, |c| {
@@ -711,27 +529,30 @@ pub(crate) const OPS: &Ops = &[
 #[cfg(test)]
 mod tests {
     use super::super::place::tests::table;
-    use super::super::refuse::tests::{refuse, v};
     use super::*;
 
+    const MAP: &str = r#"{"harnesses":{"codex":{"source":"codex","resume":true,"headless":true}}}"#;
+    const ROWS: &str = r#"{"sources":[{"name":"codex","rank":1,"room":{"ok":true}}]}"#;
+
+    fn v(s: &str) -> Value {
+        json::parse(s).unwrap()
+    }
+
     /// A placement of `item` with place.rs's table (this machine `here` runs claude; `w1` and `w2`
-    /// run codex too) over refuse.rs's map, its project cloned at /r/dot.
+    /// run codex too), its project cloned at /r/dot, on a pass with no account room.
     fn placer(item: &str) -> Placer {
         let mut t = table();
         for w in ["w1", "w2"] {
             t.set("harn", w, "codex");
         }
         Placer {
-            r: refuse(),
+            router: Router::of(MAP, ROWS),
+            pass: Pass::default(),
             t,
             lease: Lease::held_by(Some("")),
             it: v(item),
             slug: "fix-menu".into(),
             dir: "/r/dot".into(),
-            trainee: false,
-            trainee_on: String::new(),
-            claude_full: false,
-            runs: String::new(),
             cached: Value::Null,
             lanes: Box::new(|_| Value::Null),
             scope: Box::new(|| true),
@@ -747,128 +568,6 @@ mod tests {
             "candidates",
             Value::Arr(list.iter().map(one).collect()),
         )])
-    }
-
-    fn picked(r: &Routed) -> String {
-        let pair = |(h, m): &(String, String)| format!("{h} {m}");
-        r.cands.iter().map(pair).collect::<Vec<_>>().join(",")
-    }
-
-    #[test]
-    fn candidates_go_by_fit_then_rank_and_each_refusal_is_named() {
-        let mut p = placer(r#"{"project":"game"}"#);
-        let both = cands(&[("claude", "sonnet", 0.0), ("codex", "sol", 0.0)]);
-        let got = p.route(&both);
-        assert_eq!((got.rc, picked(&got).as_str()), (0, "codex sol"));
-        assert_eq!(got.why, "claude: no account has room");
-        p.r.acct_ok = true;
-        assert_eq!(picked(&p.route(&both)), "codex sol,claude ");
-        let fit = cands(&[("codex", "sol", 1.0), ("claude", "sonnet", 0.0)]);
-        assert_eq!(picked(&p.route(&fit)), "claude ,codex sol");
-        p.claude_full = true;
-        assert_eq!(p.route(&both).why, "claude: the Claude pace target is full");
-        // No verdict is claude alone, which only an account can take: rc 2.
-        let none = p.route(&Value::Null);
-        assert_eq!((none.rc, none.cands.len()), (2, 0));
-        assert_eq!(p.route(&cands(&[("codex", "", 0.0)])).rc, 1);
-    }
-
-    #[test]
-    fn no_readable_map_or_rooms_leaves_claude_the_one_harness() {
-        let both = cands(&[("codex", "sol", 0.0), ("claude", "", 0.0)]);
-        let mut p = placer("{}");
-        p.r.acct_ok = true;
-        p.r.rooms = Value::Null;
-        assert_eq!(picked(&p.route(&both)), "claude ");
-        let mut p = placer("{}");
-        p.r.acct_ok = true;
-        p.r.map = Value::Null;
-        assert_eq!(picked(&p.route(&both)), "claude ");
-    }
-
-    #[test]
-    fn a_pin_beats_the_verdict_but_not_the_exclusions() {
-        let p = placer(r#"{"agent":"codex","model":"sol","title":"fix it"}"#);
-        assert_eq!(
-            picked(&p.route(&cands(&[("claude", "", 0.0)]))),
-            "codex sol"
-        );
-        let p = placer(r#"{"agent":"codex","model":"sol","title":"deploy it"}"#);
-        assert_eq!(
-            p.route(&Value::Null).why,
-            "codex: runs headless, and this is deploy work (excluded in matrix.json)"
-        );
-        let mut p = placer(r#"{"agent":"codex","model":"sol","title":"fix it"}"#);
-        p.r.matrix = Value::Null;
-        assert_eq!(p.r.excluded(&p.it), Err(()));
-        assert_eq!(p.route(&Value::Null).rc, 1);
-        let p = placer(r#"{"agent":"codex"}"#);
-        assert_eq!(
-            p.route(&Value::Null).why,
-            "codex: the item names no model: for it"
-        );
-    }
-
-    #[test]
-    fn a_pay_per_use_harness_is_overflow_for_a_class_it_earned() {
-        let why = |item: &str, verdict: &str, acct: bool| {
-            let mut p = placer(item);
-            p.r.acct_ok = acct;
-            let mut verdict = v(verdict);
-            verdict.put(
-                "candidates",
-                v(r#"[{"harness":"paid","model":"glm","fit":0}]"#),
-            );
-            p.route(&verdict).why
-        };
-        let earned = r#"{"promoted":["paid:glm"]}"#;
-        assert_eq!(
-            why("{}", "{}", false),
-            "paid: pay-per-use, so it takes only a class it was promoted for or its trial pick"
-        );
-        assert_eq!(why("{}", earned, false), "");
-        assert_eq!(why("{}", r#"{"trial":"paid:glm"}"#, false), "");
-        assert_eq!(
-            why("{}", earned, true),
-            "paid: pay-per-use, and an account has room"
-        );
-        assert_eq!(
-            why(r#"{"tags":"tier2"}"#, earned, false),
-            "paid: pay-per-use takes tier-1 work only, and this is tier 2"
-        );
-        // A pin is the human's pairing.
-        assert_eq!(
-            why(
-                r#"{"tags":"tier2","agent":"paid","model":"glm"}"#,
-                "{}",
-                true
-            ),
-            ""
-        );
-    }
-
-    #[test]
-    fn a_gateway_harness_waits_on_the_gateway_and_one_with_no_source_is_refused() {
-        let mut p = placer("{}");
-        p.r.gateway = std::cell::OnceCell::from(Some("the cluster is red".into()));
-        let got = p.route(&cands(&[("glm", "m", 0.0), ("gone", "m", 0.0)]));
-        assert_eq!(
-            got.why,
-            "glm: the cluster is red; gone: no source in map.json"
-        );
-    }
-
-    #[test]
-    fn a_floor_start_takes_the_floor_s_harness_as_a_trainee_only() {
-        let mut p = placer(r#"{"project":"game"}"#);
-        p.trainee = true;
-        p.trainee_on = "box".into();
-        let got = p.route(&cands(&[("box", "glm", 0.0), ("claude", "", 0.0)]));
-        assert_eq!(got.rc, 1);
-        assert_eq!(
-            got.why,
-            "the trainee floor starts box as a trainee only, and it is none for this item"
-        );
     }
 
     #[test]
@@ -957,7 +656,7 @@ mod tests {
         assert_eq!(p.takers(Some("claude"), true), ["w2"]);
         p.it = v("{}");
         assert!(p.takers(Some("claude"), true).is_empty());
-        p.trainee = true;
+        p.pass.floor = Some(String::new());
         assert!(p.takers(Some("claude"), true).is_empty());
     }
 

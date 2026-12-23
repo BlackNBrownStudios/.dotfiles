@@ -33,9 +33,6 @@ mod takeover;
 
 use std::path::PathBuf;
 
-/// fleet-shepherd, for a tool of this crate to call in its own process.
-pub const TOOL: crate::kept::Tool = crate::kept::Tool::new("fleet-shepherd", cli::main);
-
 /// The settings, the stores and the pass's tmux place a verb runs on (conf.rs `Ctx::load`).
 pub struct Ctx {
     /// The runner's name (AGENTCTL_NAME, else shepherd): its outcome, cost lines and messages.

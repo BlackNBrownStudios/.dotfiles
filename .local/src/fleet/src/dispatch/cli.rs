@@ -15,21 +15,30 @@ mod bash_fns;
 // The walk reads the verdicts through the dispatch conf, which only the fronts carry.
 use super::candidates::OPS as WALK_OPS;
 
+const CONSTANT_OPS: &Ops = &[("constants", &["--name"], 0, |c| {
+    crate::call::emit(crate::dispatch_constants::output(c.flag("--name"))?);
+    Ok(0)
+})];
+
 /// The op tables, asked in order: the first that lists the call's op runs it.
 const TABLES: &[&Ops] = &[
+    CONSTANT_OPS,
     super::launch::OPS,
     super::restore::OPS,
     super::start::OPS,
     super::startrows::OPS,
     super::trainee::OPS,
     super::trainee_gate::OPS,
+    super::source_gate::OPS,
+    super::routing::OPS,
+    super::gateway::OPS,
+    super::claude_start::OPS,
     super::trainee_pool::OPS,
     bash_fns::OPS,
     super::held::OPS,
     super::heldrows::OPS,
     super::hosts::OPS,
     super::place::OPS,
-    super::refuse::OPS,
     super::route::OPS,
     super::hostrows::OPS,
     super::grants::OPS,
@@ -111,10 +120,6 @@ mod tests {
     fn an_op_refuses_a_flag_or_word_it_does_not_take() {
         assert_eq!(run(&args(&["claude-pin", "--x", "1"])), 64);
         assert_eq!(run(&args(&["claude-pin", "extra"])), 64);
-        assert_eq!(
-            run(&args(&["harness-key-file", "--harnesses", "/nonexistent"])),
-            64
-        );
         assert_eq!(run(&args(&["start-routed"])), 64);
     }
 
@@ -148,27 +153,7 @@ mod tests {
     }
 
     #[test]
-    fn harness_key_file_reads_the_map_and_answers_1_for_none() {
-        let s = Scratch::new("dispatch-keyfile");
-        let map = s.0.join("h.json");
-        write(&map, r#"{"harnesses":{"a":{"key_file":"/k/a"}}}"#);
-        let m = map.to_str().unwrap();
-        assert_eq!(run(&args(&["harness-key-file", "--harnesses", m, "a"])), 0);
-        // NEGATIVE CONTROL: a harness with no key and no gateway, a missing map
-        assert_eq!(run(&args(&["harness-key-file", "--harnesses", m, "b"])), 1);
-        assert_eq!(
-            run(&args(&[
-                "harness-key-file",
-                "--harnesses",
-                &s.0.join("no.json").to_string_lossy(),
-                "a"
-            ])),
-            64
-        );
-    }
-
-    #[test]
-    fn canary_idle_and_provider_hold_answer_by_exit() {
+    fn canary_idle_answers_by_exit() {
         let s = Scratch::new("dispatch-ladder");
         let none = s.0.join("none").to_string_lossy().into_owned();
         let stamp = s.0.join("idle");

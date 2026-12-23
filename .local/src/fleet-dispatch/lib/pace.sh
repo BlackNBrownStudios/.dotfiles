@@ -319,11 +319,11 @@ cluster_words() { fleet-shepherd infra 2>/dev/null; }
 # tools lease holder for one that needs the cluster login, ssh-es to a fleet-client-only host (no fleet worker is one:
 # hc-2068 got Permission denied on hp-victus, ar-10773) or lands on a repo the forge bot cannot push to (grants.rs).
 # lease_causes <item json> -> the causes that tie it, a line each; rc 1 with none.
-lease_causes() { env_store lease-causes <<<"$1"; }
+lease_causes() { route_store lease-causes <<<"$1"; }
 lease_item() { lease_causes "$1" >/dev/null; }   # <item json>
-lease_host() { env_store lease-host <<<"$1"; }   # <item json> -> the holder it needs, nothing for here; rc 1 unknown
+lease_host() { route_store lease-host <<<"$1"; }   # <item json> -> the holder it needs, nothing for here; rc 1 unknown
 # lease_why <item json> <host, empty for here> -> why that machine cannot start the item, or nothing when it can.
-lease_why() { held_on env_store lease-why --host "${2:-}" <<<"$1"; }
+lease_why() { held_on route_store lease-why --host "${2:-}" <<<"$1"; }
 
 # workflow_scope_why <item json> <host, empty for here> -> why that machine cannot push the item's workflow change, or
 # nothing (route.rs scope_why).

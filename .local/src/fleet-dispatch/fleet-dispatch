@@ -84,7 +84,7 @@
 # Tier 3 runs unattended through one gate in every project (policy.md "Tier"): a tier-3 row (the t3 walk)
 # merges at any hour behind the red-fix gate, which agent-land checks on the item (item_tier). The
 # human-merge list (DISPATCH_T3_SKIP, a row's kind and tags: #needs/human-merge) never starts.
-# Tuning is the DISPATCH_* block, set in the agentctl conf.
+# Tuning is DISPATCH_CONF_KEYS in the agentctl conf; fixed values come from the native constants operation.
 
 # >>> tool libs: sources this tool's libs (docs/architecture.md "Fleet code")
 SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
@@ -93,8 +93,6 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 . "$SPLIT_DIR/lib/core.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/row-facts.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/launch.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/settle.sh"
 # shellcheck source=/dev/null
@@ -129,7 +127,7 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 
 set -uo pipefail
 
-# The agentctl conf is the one home of the DISPATCH_* tuning, each key with its value and why, bar the one
+# The agentctl conf holds DISPATCH_CONF_KEYS, each with its value and why, bar the one
 # list that is a fact about a project: DISPATCH_OFF_PROJECTS is the tag of the
 # project pages (`#dispatch/off`), read with `notes projects --switches`
 # (dispatch_switches). The runner exports it; a run from a shell (headroom, a hand start) reads it here, so both see the limits
@@ -140,21 +138,8 @@ set -uo pipefail
 # matching vocabulary the judge policy names, and switches whose empty value is off.
 export DISPATCH_CONF="${DISPATCH_CONF:-$HOME/.config/agentctl/agents/fleet-dispatch.conf}"   # exported, as DISPATCH_WORKERS/KINDS/CLASSES are: `agent-core settings` reads each as a conf path
 DISPATCH_CONF_KEYS=(
-  DISPATCH_PROFILES DISPATCH_ORPHAN_HOURS DISPATCH_ORPHAN_ROW_HOURS
-  DISPATCH_MAX_LOAD
-  DISPATCH_HOST_MEM_MIN_PCT DISPATCH_SLICE_BURST_MIB DISPATCH_START_LOAD
-  DISPATCH_FIX_TRIES DISPATCH_SKIP_TTL_HOURS DISPATCH_TRAINEE_REVIEW_HOURS
-  DISPATCH_ROLLUP_DAYS DISPATCH_ROLLUP_MIN DISPATCH_ROLLUP_BOARD
-  DISPATCH_ROLLUP_TAGS DISPATCH_PROVIDER_HOLD_MIN
-  DISPATCH_STARVED_MIN
-  DISPATCH_FLAP_MOVES DISPATCH_TWIN_DAYS DISPATCH_TWIN_MIN DISPATCH_TWIN_TOP
-  DISPATCH_TWIN_CHARS
-  DISPATCH_DETAIL_CHARS DISPATCH_START_WAIT
-  DISPATCH_REAP_GRACE DISPATCH_REAP_CONFIRM DISPATCH_HOST_DEAD DISPATCH_PREEMPT
-  DISPATCH_CLEANUP_PROJECTS DISPATCH_PLAN_RULES
-  DISPATCH_ASK_FRESH_H DISPATCH_PREEMPT_REST
-  DISPATCH_EPIC_VERIFY DISPATCH_LANE_FLOOR DISPATCH_CANARY_KEEP
-  DISPATCH_REGATE_HOURS
+  DISPATCH_PROFILES DISPATCH_MAX_LOAD DISPATCH_HOST_MEM_MIN_PCT DISPATCH_SLICE_BURST_MIB DISPATCH_START_LOAD
+  DISPATCH_FIX_TRIES DISPATCH_CLEANUP_PROJECTS DISPATCH_PLAN_RULES
 )
 # EX_CONFIG and EX_TEMPFAIL: dispatch_conf_load below exits with the first, so this loads before it.
 # shellcheck source=../lib/exit-codes.sh
@@ -249,15 +234,12 @@ PARKED_DIR="${PARKED_DIR:-${CLAUDE_ACCT_PARKED_DIR:-$(store_dir parked)}}" || ex
 # fleet-agent image's ssh session has no jq on PATH (the smoke's `kit` read empty), so only a dispatching pass loads it.
 # shellcheck source=../lib/priority.sh
 [ -n "$DISPATCH_WORKER_VERB" ] || . "$HERE/../lib/priority.sh"   # prio_text_rank_set, PRIO_WORDS: a row's rank and word
-# The wake batch restore's owed note names, and its settle window (pace.conf; a wake is `agent-core wake`), the start-load window too
+# The settle window (pace.conf; a wake is `agent-core wake`) is the start-load window too
 # (pending_load): `agent-core settings get` leaves a bad one empty, which would count every start, so it stops here (a worker verb reads no load).
-WAKE_BUDGET=$(agent-core settings get pace.WAKE_BUDGET); WAKE_SETTLE_MIN=$(agent-core settings get pace.WAKE_SETTLE_MIN)
+WAKE_SETTLE_MIN=$(agent-core settings get pace.WAKE_SETTLE_MIN)
 [ -n "$DISPATCH_WORKER_VERB" ] || [[ "$WAKE_SETTLE_MIN" =~ ^[0-9]+$ ]] || { echo "fleet-dispatch: pace.WAKE_SETTLE_MIN is not a whole number of minutes (settings get pace.WAKE_SETTLE_MIN)" >&2; exit "$EX_CONFIG"; }
 # shellcheck source=../lib/dispatch-wake.sh
 . "$HERE/../lib/dispatch-wake.sh"   # dispatch_wake
-# skip_cut compares hours ago against each skip's `at`, so an hour count that is not a whole number stops
-# here (a worker verb loads no conf and reads no verdict).
-[ -n "$DISPATCH_WORKER_VERB" ] || [[ "$DISPATCH_SKIP_TTL_HOURS" =~ ^(0|[1-9][0-9]*)$ ]] || { echo "fleet-dispatch: DISPATCH_SKIP_TTL_HOURS is not a whole number of hours ($DISPATCH_CONF)" >&2; exit "$EX_CONFIG"; }
 LEVEL=$(machine_level)
 [ -n "$DISPATCH_WORKER_VERB" ] || read -r MAX_LOAD < <(level_scale DISPATCH_MAX_LOAD "$DISPATCH_MAX_LOAD") || { echo "fleet-dispatch: no scaled DISPATCH_MAX_LOAD (agent-core machine-mode scale said why)" >&2; exit "$EX_CONFIG"; }
 # The tier-3 and cleanup regexes (human-merge list, observer rows, shared-infrastructure words) are policy data in classes.json `tier3`.
@@ -285,7 +267,7 @@ AGY_RUNS="${DISPATCH_AGY_RUNS:-$(store_dir agy)/runs}" || exit 2   # each agy ru
 AGY_RESULT_JQ="${DISPATCH_AGY_RESULT_JQ:-$HOME/.local/lib/agy-result.jq}"
 HARNESSES="${DISPATCH_HARNESSES:-$HOME/.config/agentctl/harnesses.json}"   # the gateway harnesses: model map, timeout, key files
 KPI_THRESHOLDS="${KPI_THRESHOLDS:-$HOME/.config/agentctl/kpi-thresholds}"   # the KPI bars, as fleet-bench reads them: row-state trips above board_unowned_rows_max
-MATRIX="${BENCH_MATRIX:-$HOME/.config/fleet-bench/matrix.json}"   # fleet-bench's canary matrix: its `excluded` kinds with a match are the work the router keeps off a headless harness (refuse.rs)
+MATRIX="${BENCH_MATRIX:-$HOME/.config/fleet-bench/matrix.json}"   # fleet-bench's canary matrix: its `excluded` kinds with a match are the work the router keeps off a headless harness (routing.rs)
 HEADROOM="$DIR/headroom.json"   # the last real pass's `headroom --json`, which stats publishes
 HEADROOM_PUSH=agentctl/dispatch/headroom.json   # where each pass pushes HEADROOM on every peer, under its state root (headroom_push, fleet_put)
 PASS_STEPS_LOG="$DIR/pass-steps.jsonl"   # each real pass's step times, a stopped one's too (pass_steps_record), in the synced store so a worker reads them
@@ -379,8 +361,6 @@ PROJECT_MAP_FILE=$DISPATCH_PROJECT_MAP
 . "${MERGE_PROOF_LIB:-$HERE/../lib/agent-merge-proof.sh}"
 # shellcheck source=../lib/pr-ci.sh
 . "$HERE/../lib/pr-ci.sh"
-# shellcheck source=../lib/harness-projects.sh
-. "$HERE/../lib/harness-projects.sh"   # harness_project_why: route, gateway_launch
 # shellcheck source=../lib/chain-event.sh
 . "${CHAIN_EVENT_LIB:-$HERE/../lib/chain-event.sh}"
 # shellcheck source=../lib/stage-hold.sh
@@ -487,7 +467,7 @@ CANARY_JQ='def canary_item: (.from // "") == "canary";'
 # shellcheck source=../lib/run-types.sh
 . "$HERE/../lib/run-types.sh"   # run_type_get, run_type_of_harness
 # shellcheck source=../src/fleet-dispatch/canary-return.sh
-. "$HERE/../src/fleet-dispatch/canary-return.sh"   # canary_return, source_held_why
+. "$HERE/../src/fleet-dispatch/canary-return.sh"   # canary_return
 
 # ASK_JQ: HUMAN_ASK_JQ (fresh_ask, human_ask: lib/human-ask.sh) plus `runs_now`, what preempts and reserves
 # run units: urgent, or a fresh ask.
@@ -531,8 +511,6 @@ IN_FORCE_JQ="$JQ_EPOCH"'
       end;'
 
 # --- judgment ------------------------------------------------------------------------
-
-# --- launch --------------------------------------------------------------------------
 
 # worker_store_pull <host> <item>... -- push the start of each <item> (store_push) and have <host>'s store pull them,
 # then check that store reads each running (worker_pull): a hand start's. A pass's round runs the two halves itself

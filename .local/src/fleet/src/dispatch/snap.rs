@@ -77,9 +77,10 @@ fn answer((rc, text): (i32, String)) -> i32 {
     rc
 }
 
+/// The active items' read: its exit and its text.
 /// Why kept: a queue read is 0.6 to 0.85 s, and on razer one run pass listed it 7 times and one kick
 /// 15 (2026-12-18, ar-10255).
-pub(crate) fn active(scratch: &str) -> (i32, String) {
+pub(super) fn active(scratch: &str) -> (i32, String) {
     let key = queue_dir().ok().and_then(|q| queue_key(&q));
     cached(scratch, "active", key, || {
         let r = sys::queue_read(&["list", "--json", "--state", "active"]);

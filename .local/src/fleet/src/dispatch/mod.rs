@@ -8,7 +8,7 @@
 //! follow a dropped row's work are movedgates, and the Inbox lines to shape inboxplan.
 //! Where an item runs: what the workflow bot may write (grants), the memory and thread room of a
 //! machine (mem), the table of them the pass probed (place) with the rows made from it (hostrows),
-//! what refuses a harness or a ladder row (refuse), and the harness, model and machine picked (route).
+//! and the machine a start is placed on (route); which harness may take it is routing.
 //! What the verbs reach outside the crate is sys.
 
 pub mod active;
@@ -54,7 +54,6 @@ pub mod reads;
 pub mod ready;
 pub mod record;
 pub mod records;
-mod refuse;
 pub mod restore;
 pub mod resume;
 pub mod rollup;
@@ -90,12 +89,16 @@ pub mod walkload;
 pub mod worker;
 
 // What the pass reads before a start: the gates, the leases, the load, the marks and the board snapshots.
+pub mod claude_start;
 pub mod gate;
+pub mod gateway;
 pub mod lease;
 pub mod load;
 pub mod marks;
 pub(crate) mod mem;
+pub mod routing;
 pub mod snap;
+pub mod source_gate;
 
 use crate::json::Value;
 
