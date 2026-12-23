@@ -67,7 +67,7 @@ worker_plan_ready() {
 # is cut from, and its `cwd` to that PR's checkout when it is another repo: the head is a commit of the PR's repo, and
 # a validate item lands the PR from its worktree. Leaves both for an item that is not stacked. rc 1, and the item
 # stays queued, when the head cannot be read, and rc 2 when no checkout here holds that PR's repo (stack_dir), which a
-# run pass holds before a start (here_clone_why). Why: validate-ask-du3ev0 (agent-runtime), stacked on
+# run pass holds before a start (own_checkout_why). Why: validate-ask-du3ev0 (agent-runtime), stacked on
 # home-config#1666, was cut in its project's repo, where wt found no such commit, and failed every pass (2026-11-27, ar-2940).
 stack_base() {
   local on sha ref dir pk ck host=${4:-}
