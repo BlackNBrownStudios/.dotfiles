@@ -31,11 +31,9 @@ pub(super) const OPS: &Ops = &[
         let text = c.stdin_text()?;
         let input = Input::parse(&text);
         let given = json::slurp(input.rest, "day-ranked")?;
-        let (walked, mut rows) = input.walk(&[Mode::T3], false, false, OnceCell::new())?;
-        rows.extend(given.into_iter().map(|r| (Mode::Open, r)));
-        let (rc, ranked) = ready(rows)?;
+        let (rc, ranked) = day_ranked(input, given)?;
         emit(Value::Arr(ranked).to_json());
-        Ok(i32::from(walked != 0 || rc != 0))
+        Ok(rc)
     }),
     ("day-picks", &[], 0, |c| {
         let text = c.stdin_text()?;
@@ -46,6 +44,15 @@ pub(super) const OPS: &Ops = &[
     }),
     ("unjudged", &[], 0, unjudged),
 ];
+
+/// Every row of `given` picks may take and every tier-3 row, in rank order before the
+/// one-row-an-area cut, so the first of an area is the one day-picks starts; exit 1 when a read failed.
+pub(super) fn day_ranked(input: Input, given: Vec<Value>) -> Result<(i32, Vec<Value>), String> {
+    let (walked, mut rows) = input.walk(&[Mode::T3], false, false, OnceCell::new())?;
+    rows.extend(given.into_iter().map(|r| (Mode::Open, r)));
+    let (rc, ranked) = ready(rows)?;
+    Ok((i32::from(walked != 0 || rc != 0), ranked))
+}
 
 fn print(rc: i32, rows: impl Iterator<Item = Value>) -> Result<i32, String> {
     lines(rows.map(|r| r.to_json()).collect())?;
@@ -152,20 +159,26 @@ fn takes(facts: &Facts, mode: Mode, c: &Value, d: Option<&Value>, max: i64) -> b
 /// A compliance skip of gated row `c` that no sign-off on it lifts. It holds whatever the text
 /// since: the gate's tag changed the row's line, and a gated row is never judged again (ar-10537).
 pub(super) fn unsigned(c: &Value, d: &Value) -> bool {
-    word(d, "verdict") == "skip"
-        && word(d, "rule") == "compliance"
-        && c.at("signed") != &Value::Bool(true)
+    word(d, "verdict") == "skip" && unsigned_rule(c, word(d, "rule"))
+}
+
+/// `unsigned` by the rule of a verdict known to be a skip.
+pub(super) fn unsigned_rule(c: &Value, rule: &str) -> bool {
+    rule == "compliance" && c.at("signed") != &Value::Bool(true)
 }
 
 /// The first row of each area of `ranked`, in rank order; a row with no area is its own.
 fn one_an_area(ranked: Vec<Value>) -> Vec<Value> {
-    rank(firsts(ranked, |r| {
-        let area = match word(r, "area") {
-            "" => Value::Str(format!("row:{}", r.at("key").text())),
-            _ => r.at("area").clone(),
-        };
-        Value::Arr(vec![r.at("project").clone(), area])
-    }))
+    rank(firsts(ranked, area_key))
+}
+
+/// The area a row holds: a free area runs one row at a time.
+pub(super) fn area_key(r: &Value) -> Value {
+    let area = match word(r, "area") {
+        "" => Value::Str(format!("row:{}", r.at("key").text())),
+        _ => r.at("area").clone(),
+    };
+    Value::Arr(vec![r.at("project").clone(), area])
 }
 
 fn firsts(rows: Vec<Value>, by: impl Fn(&Value) -> Value) -> Vec<Value> {

@@ -12,7 +12,7 @@ states() {
   { cmd_row_state --dry-run --json 2>/dev/null || true; } |
     jq -r --args '.rows[] | select(.key | IN($ARGS.positional[])) | "\(.key) \(.state) \(.live) \(.move // "-")"' "$@" | sort
 }
-# why_of <key> -> its why; called by run, since the RETURN trap of cmd_row_state fires early under the functrace of a test body
+# why_of <key> -> its why
 why_of() { { cmd_row_state --dry-run --json 2>/dev/null || true; } | jq -r --arg k "$1" '.rows[] | select(.key == $k) | .why'; }
 
 nobody_board() {
