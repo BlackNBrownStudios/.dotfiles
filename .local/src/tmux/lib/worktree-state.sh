@@ -263,7 +263,7 @@ wt_occupied_reason() {
 # 17 of them held landed trees for up to 29 days (2026-12-23). Every pane must be dead or a shell
 # with no child, with no client on the session, and nothing typed, printed or attached for
 # WT_IDLE_DAYS. A running queue item, or a park (its ledger is `<session>:<pane id>`), keeps it.
-WT_IDLE_DAYS="${WT_IDLE_DAYS:-1}" # one gc cycle, so a prompt used since the last nightly pass is kept
+WT_IDLE_DAYS="${WT_IDLE_DAYS:-1}" # mechanism: one gc cycle, so a prompt used since the last nightly pass is kept
 wt_idle_prompt() {
   local name srv rows since pane dead pid attached seen last cmd pids=''
   name=$(panel_session_name "$1")
