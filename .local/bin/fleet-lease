@@ -13,7 +13,8 @@
 #                                1 another machine does (or this one never may), 2 no holder known
 #   fleet-lease held --lane N    the same for the lease lane N's conf names; exit 0 for an every-node lane
 #   fleet-lease tenure [--lease L | --lane N]  held's answer, and on the holder of a singleton lease the epoch
-#                                this machine's tenure of it began (since-<lease>), nothing when unread
+#                                this machine's tenure of it began (since-<lease>), nothing when unread; 1, not 2,
+#                                when the lapsed record it read last names another machine
 #   fleet-lease holder [--lease L]  the holder held reads (this machine's or another's name, alone),
 #                                no network: exit 0 a live holder known, 2 none
 #   fleet-lease status [--lease L] [--json]  who holds it, until when, on which remote
@@ -552,14 +553,20 @@ cmd_held() {
 
 # cmd_tenure [--lane N]: held's exit code, its message on stderr, and on stdout only the epoch the holder's tenure
 # began (a verdict a runner wrote before it belongs to an older tenure, ar-4272). An every-node lane: exit 0, no epoch.
+# Unlike held, a lapsed record that names another machine exits 1: this one's tenure ended when that one's began, so
+# what its runners wrote here is old however long the holder's record stays unread (ar-11049).
 cmd_tenure() {
-  local rc=0 t
+  local rc=0 t h
   if [ "${1:-}" = --lane ]; then
     [[ "${2:-}" =~ ^[A-Za-z0-9@._-]+$ ]] || die "usage: fleet-lease tenure --lane <lane>"
     [ "$(scope "$2")" = singleton ] || exit 0
     use_lease "$(lease_of "$2")"
   fi
   (cmd_held) >&2 || rc=$?
+  if [ "$rc" = 2 ] && read -r h _ 2>/dev/null < "$LOCAL" && [ "$h" != "$ME" ]; then
+    echo "fleet-lease: $ME last read the $NAME lease on $h, so it is off the holder" >&2
+    rc=1
+  fi
   [ "$rc" = 0 ] || exit "$rc"
   read -r t 2>/dev/null < "$SINCE" && [[ "$t" =~ ^[0-9]+$ ]] && echo "$t"
   exit 0

@@ -49,7 +49,7 @@ DAYLOG_WATCH_LOG="${DAYLOG_WATCH_LOG:-$(store_dir shepherd)/watch.log}" || exit 
 : "${DAYLOG_USAGE_CMD:=agent-usage}"
 : "${DAYLOG_HOLD_CMD:=agent-hold}"
 : "${DAYLOG_UNITY_CMD:=pgrep -cx Unity}"
-: "${DAYLOG_NEEDS_CMD:=hub-figure}"   # hub-core card figures: Needs you (needs_question), Sessions (sessions_*), Done today (done_shipped, done_checks)
+: "${DAYLOG_NEEDS_CMD:=hub-figure}"   # hub-core card figures: Needs you (needs_question), Sessions (sessions_*), Done today (done_headline, done_checks)
 DAYLOG_OUTCOMES_DIR="${DAYLOG_OUTCOMES_DIR:-$(store_dir outcomes)}" || exit 2
 : "${DAYLOG_REFS_DIR:=$HOME/.notes/journal/refs}"
 # mechanism: three of the holder's 5-minute day-log.timer passes; a synced copy of today older than this says so
@@ -166,11 +166,11 @@ gather() (
       v="$($DAYLOG_NEEDS_CMD "sessions_$n" 2>/dev/null)" && sessfig="$(jq -c --arg k "$n" --slurpfile v <(printf '%s\n' "$v") '.[$k] = $v[0]' <<< "$sessfig")"
     done
     echo "$sessfig" > "$tmp/sessions"
-    # Shipped and Checks are the Done today card's (queue items closed today), never this tool's
-    # merged PRs; one that cannot be read is left out and prints "?".
+    # Shipped (the headline) and Checks are the Done today card's (queue items closed today), never
+    # this tool's merged PRs; one that cannot be read is left out and prints "?".
     donefig='{}'
-    for n in shipped checks; do
-      v="$($DAYLOG_NEEDS_CMD "done_$n" 2>/dev/null)" && donefig="$(jq -c --arg k "$n" --slurpfile v <(printf '%s\n' "$v") '.[$k] = $v[0]' <<< "$donefig")"
+    for n in shipped:headline checks:checks; do
+      v="$($DAYLOG_NEEDS_CMD "done_${n#*:}" 2>/dev/null)" && donefig="$(jq -c --arg k "${n%:*}" --slurpfile v <(printf '%s\n' "$v") '.[$k] = $v[0]' <<< "$donefig")"
     done
     echo "$donefig" > "$tmp/done"
   fi
@@ -484,13 +484,16 @@ finalize() {
 
 # nightly <day>: close a finished day. The CI read takes minutes, so it runs before finalize,
 # outside the record's lock, and its result goes in as DAYLOG_CI_FILE. Everything is attempted
-# and any failure is the exit code: the runner reports it, the briefing names it.
+# and any failure is the exit code: the runner reports it, the briefing names it. One refused gh read
+# makes a repo's CI partial, so those reads wait out a rate-limit back-off (GH_APP_WAIT_UNTIL, .local/bin/gh) until
+# one deadline for the whole step: 45 min covers the 23-minute limit of 2026-12-22, whose doubled pauses end at
+# 31, and leaves a reader the rest of its own 3600 s timeout (CALL_TIMEOUT_S in day_log/mod.rs).
 nightly() {
   local day="$1" rc=0 tmp failed=() why
   [ "$day" = "$(today)" ] && { say "$day is not over yet"; return 2; }
   $DAYLOG_USAGE_CMD tokens snapshot --date "$day" || failed+=(tokens)
   tmp="$(mktemp)"
-  "$FRONT" store ci --day "$day" > "$tmp" || failed+=(ci)
+  GH_APP_WAIT_UNTIL=$(($(date +%s) + 2700)) "$FRONT" store ci --day "$day" > "$tmp" || failed+=(ci)
   [ -s "$tmp" ] || { rm -f "$tmp"; tmp=""; }
   DAYLOG_CI_FILE="$tmp" finalize "$day" || failed+=(finalize)
   [ -z "$tmp" ] || rm -f "$tmp"

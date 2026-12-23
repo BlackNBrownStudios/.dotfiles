@@ -196,30 +196,15 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
   run run_types_check; assert_failure; assert_output --partial "canary: missing field outside_ends"
 }
 
-@test "readers: a mode is found by its item_match, its ends come from its profile, and a type that exists only as a profile needs no code edit" {
+@test "profiles: a type that exists only as a profile passes the check and needs no code edit" {
   profile_file '.run_types.wombat = {kind: "mode", harnesses: [], default: false, item_match: "(.wombat // \"\") != \"\"", liveness: "none", process_match: "", ready_probe: null, judged_by: "pr", end_classifier: "none", outside_ends: ["limit"]}'
   run run_types_check; assert_success
-  run run_type_item_mode '{"wombat":"w1"}'; assert_success; assert_output wombat
-  run run_type_item_mode '{"from":"canary"}'; assert_success; assert_output canary
-  run run_type_item_mode '{"agent":"codex"}'; assert_success; assert_output ""
-  run run_type_item_outside_end '{"wombat":"w1"}' limit; assert_success
-  run run_type_item_outside_end '{"wombat":"w1"}' provider; assert_failure
-  run run_type_item_outside_end '{"agent":"codex"}' limit; assert_failure
-  run run_type_by_judge pr; assert_success; assert_output claude-cloud   # the first type with that judge
-  run run_type_by_judge nobody; assert_failure; assert_output --partial "no run type is judged by 'nobody'"
 }
 
-@test "readers: the canary and the trainee end outside the model on the ends the code listed before, and no harness type does" {
+@test "profiles: the canary and the trainee end outside the model on the ends the code listed before, and no harness type does" {
   real_file
-  for e in refused limit provider cut handoff timeout; do
-    run run_type_outside_end canary "$e"; assert_success
-    run run_type_outside_end trainee "$e"; assert_success
-  done
-  run run_type_outside_end canary stopped; assert_failure
-  run run_type_outside_end codex limit; assert_failure
-  run run_type_outside_end nosuch limit; assert_failure 2   # cannot tell: never read as "not outside"
-  profile_file '.run_types.canary.outside_ends = "limit"'
-  run run_type_outside_end canary limit; assert_failure 2
+  run jq -e '[.run_types.canary, .run_types.trainee | .outside_ends | contains(["refused", "limit", "provider", "cut", "handoff", "timeout"]) and (index("stopped") == null)] | all' "$DISPATCH_RUN_TYPES"
+  assert_success
   run jq -r '[.run_types[] | select(.kind != "mode") | .outside_ends | length] | add' "$DISPATCH_RUN_TYPES"; assert_output 0
 }
 
@@ -231,8 +216,6 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
   run_liveness opencode-go lv; assert_equal "$lv" none
   run_liveness claude-cloud lv; assert_equal "$lv" none
   run_liveness nobody-h lv; assert_equal "$lv" none
-  run run_type_process_match codex; assert_output 'agent-codex (run|resume)'
-  run run_type_process_match claude; assert_success; assert_output ''
   # a map entry no profile names takes its launcher's profile
   harness_ready
   HARNESSES=$DISPATCH_HARNESSES

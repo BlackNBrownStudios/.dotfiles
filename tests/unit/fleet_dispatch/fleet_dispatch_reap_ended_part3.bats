@@ -198,6 +198,36 @@ load 'fleet_dispatch_reap_ended'
 }
 
 
+# ar-11264: item_sessions lists a run on the lease holder itself with no host, so reap never asked about its OOM kill and
+# closed it failed stopped (ar-9642, ar-9651, ar-9584 and ar-9862 on razer-laptop).
+@test "reap re-queues the item whose agent scope on the lease holder itself an OOM kill ended" {
+  gone_remote_item
+  sed -i '/^host: /d; s/^session: .*/&\nsessions: sid-a/' "$(qitem running fix-crash)"
+  agent-queue set fix-crash branch=feat/fix@abc123 >/dev/null
+  printf '%s\n' 'agent-game-fix\x2dcrash-4242.scope: systemd-oomd killed 51 process(es) in this unit.' > "$NOTES_FIXTURE/ssh.journal"
+  run cmd_reap
+  assert_success
+  assert_output --partial 'requeued queue item fix-crash (oom-killed on state)'
+  refute_output --partial 'failed queue item fix-crash'
+  grep -qF "journalctl --user -u agent-*-fix\\x2dcrash-*.scope --since @$(date -ud 2026-11-03T10:00:00Z +%s)" "$NOTES_FIXTURE/calls.log" ||
+    fail "this machine's journal was not read for the item's scopes since its start: $(grep journalctl "$NOTES_FIXTURE/calls.log")"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .salvage, .lost, .oom] | join("|")')" 'queued|feat/fix@abc123|state sid-a|state'
+  grep -qF 'wt archive game-agent-1' "$NOTES_FIXTURE/calls.log" || fail "reap left the OOM-killed run's tree"
+}
+
+
+@test "negative control: a run on the lease holder whose scope ended with no OOM kill closes failed" {
+  gone_remote_item
+  sed -i '/^host: /d' "$(qitem running fix-crash)"
+  printf '%s\n' 'agent-game-fix\x2dcrash-4242.scope: Deactivated successfully.' > "$NOTES_FIXTURE/ssh.journal"
+  run cmd_reap
+  assert_success
+  assert_output --partial 'failed queue item fix-crash'
+  refute_output --partial 'oom-killed'
+  [ -z "$(qitem queued fix-crash)" ] || fail "a run with no OOM kill was re-queued as lost"
+}
+
+
 # ar-9026: hp-victus's systemd-oomd killed ar-8589's whole agent scope at 06:31Z on 2026-12-11, and reap
 # closed it failed stopped. The scope's item part is systemd-escaped, as claude-acct names it.
 @test "reap re-queues the item whose agent scope on its worker an OOM kill ended, as a lost host's, from its pushed branch" {

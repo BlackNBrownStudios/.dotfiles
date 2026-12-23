@@ -474,11 +474,12 @@ reviewer_item() {
   assert_output FAIL
   [ "$(jq -r "$CI_JQ"' red' "$SANDBOX/view.json")" = 21 ]
   # a cancelled matrix job of an older run of its workflow, kept under its template name, is no red
-  # (dotfiles#2437, ar-3095); one of the newest run still is
+  # (dotfiles#2437, ar-3095); one of the newest run cancelled after the older run's job started still is
+  # (one the older id's pass started after is a twin's, ar-11108: unit/pr_ci.bats)
   view "$(check 'fast (${{ matrix.n }})' CI CANCELLED 2026-11-14T17:26:46Z 31 30)" "$(check 'fast (1)' CI SUCCESS 2026-11-14T17:27:29Z 41 40)"
   run jq -r "$CI_JQ ci" "$SANDBOX/view.json"
   assert_output PASS
-  view "$(check 'fast (${{ matrix.n }})' CI CANCELLED 2026-11-14T17:26:46Z 41 40)" "$(check 'fast (1)' CI SUCCESS 2026-11-14T17:27:29Z 31 30)"
+  view "$(check 'fast (${{ matrix.n }})' CI CANCELLED 2026-11-14T17:26:46Z 41 40)" "$(check 'fast (1)' CI SUCCESS 2026-11-14T17:26:00Z 31 30)"
   run jq -r "$CI_JQ ci" "$SANDBOX/view.json"
   assert_output FAIL
 }

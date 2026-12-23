@@ -377,7 +377,8 @@ def pr_checks_all(groups):
     for g, (forge, repo, rows) in enumerate(groups):
         newest = newest_attempts(by_repo.get((forge, repo.lower()), []), key=lambda r: (r["sha"], r["id"]))
         by_wf = {}  # sha -> workflow file -> its newest run
-        for r in sorted(newest.values(), key=lambda r: (r.get("created_at") or "", r["id"])):
+        # Concurrency can cancel either of two runs created in one second, so a cancelled one never replaces its twin (ar-11108).
+        for r in sorted(newest.values(), key=lambda r: (r.get("created_at") or "", r.get("conclusion") != "cancelled", r["id"])):
             by_wf.setdefault(r["sha"], {})[r.get("path") or r.get("workflow")] = r
         for i, p in enumerate(rows):
             runs = list(by_wf.get(p.get("head_sha"), {}).values())

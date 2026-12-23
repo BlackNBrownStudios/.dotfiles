@@ -4,7 +4,7 @@
 //! with the item on stdin (stamp_workflow_scope, lib/adopt.sh).
 //!
 //! `<pr>` is `<owner>/<repo>#<n>` or a number of the item's own project repo. The list is forge-pr's
-//! `files` (so_gh_pr_files: the files API, a too-big diff read from the project's checkout), one gh
+//! `files` (so_gh_pr_files on GitHub: the files API, a too-big diff read from the project's checkout), one gh
 //! call a requeue, never a pass; a list it cannot read, or an item it could not read, stamps nothing
 //! and says why in the log (so_gh_pr_files names its reason).
 
@@ -24,9 +24,12 @@ pub fn workflow_scope(it: &Value, pr: &str) -> Option<String> {
         return None;
     }
     let dir = pr_dir(pr, &key_text(it, "project"));
-    if is_repo_ref(pr) && ref_forge(pr, &dir).0.is_some_and(|fj| !fj.is_empty()) {
-        return None;
-    }
+    let (named, n) = split_ref(pr);
+    let repo = if is_repo_ref(pr) {
+        named.to_string()
+    } else {
+        origin_repo(&dir)
+    };
     let unstamped = |why: String| {
         logline(&format!(
             "stamp_workflow_scope: {why}, so {TAG} is not stamped"
@@ -36,15 +39,13 @@ pub fn workflow_scope(it: &Value, pr: &str) -> Option<String> {
     if !it.at("slug").truthy() {
         return unstamped(format!("no item read for PR {pr}"));
     }
-    let repo = if is_repo_ref(pr) {
-        split_ref(pr).0.to_string()
-    } else {
-        origin_repo(&dir)
-    };
     if !repo.contains('/') {
         return unstamped(format!("PR {pr} names no repo here"));
     }
-    let n = split_ref(pr).1;
+    let (forge, _) = ref_forge(&format!("{repo}#{n}"), &dir);
+    if forge.is_some_and(|fj| !fj.is_empty()) {
+        return None;
+    }
     let remote = forge_pr(&["repo-remote", &dir, &repo], false);
     let remote = remote.out.trim_end_matches('\n');
     let files = forge_pr(&["files", &repo, n, &dir, remote], true);
