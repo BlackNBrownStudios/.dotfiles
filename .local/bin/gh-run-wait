@@ -87,8 +87,8 @@ run_read() {
   if [ -z "$FJ_REPO" ]; then
     # An attempt before the one asked for reads as requested, a queued status, with that attempt and its
     # status (never its conclusion, which is not the answer) in the conclusion's place.
-    out=$(gh run view "$id" --json attempt,status,conclusion,url --jq "if (.attempt // 1) < $ATTEMPT then \"requested \(.url) attempt \(.attempt // 1), \(.status)\"
-      else \"\(.status) \(.url) \(.conclusion)\" end")
+    local result='\(.status) \(.url) \(.conclusion)' before='requested \(.url) attempt \(.attempt // 1), \(.status)'
+    out=$(gh run view "$id" --json attempt,status,conclusion,url --jq "if (.attempt // 1) < $ATTEMPT then \"$before\" else \"$result\" end")
     return
   fi
   # The reply must be for the run asked: the run_number filter is the server's, so index_in_repo (the
