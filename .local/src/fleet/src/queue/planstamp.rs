@@ -180,9 +180,10 @@ fn filed(planf: &str, rows: &[PhaseRow], items: &[Item]) -> Result<Vec<Mark>, St
 }
 
 /// The phases a board row stands for as the plan is numbered now: where its brief's titles sit, else
-/// the numbers it was filed with when its lines still read as those phases; none when neither holds.
+/// the numbers it was filed with when its lines still read as those phases; none when neither holds. A
+/// brief whose plan path is gone is read the same way: the plan moved, or another host's home is in it.
 pub(super) fn row_at(list: &[plan::Phase], r: &PhaseRow) -> String {
-    match r.titles.as_deref() {
+    match r.titles.as_deref().or(r.moved.as_deref()) {
         Some(t) if !plan::stands(list, &r.phases, t) => {
             plan::titled_at(list, t).unwrap_or_default()
         }
@@ -191,12 +192,22 @@ pub(super) fn row_at(list: &[plan::Phase], r: &PhaseRow) -> String {
 }
 
 /// The phases an item holds as the plan is numbered now: where its `phase_keys:`, or the titles of its
-/// brief, sit. A key or title the plan lost holds none; an item with neither holds the numbers it names.
+/// brief, sit. A key or title the plan lost holds none; an item with neither holds the numbers it names,
+/// and one of another plan file of the same name holds none.
 fn item_at(list: &[plan::Phase], planf: &str, it: &Item) -> Vec<String> {
+    let ours = |p: &str| base(p) == base(planf) && !planscan::other_plan(p, planf);
+    let named = owners::task_plan_phases(&it.task);
+    let (here, there): (Vec<_>, Vec<_>) = named
+        .iter()
+        .filter(|(p, _)| base(p) == base(planf))
+        .partition(|(p, _)| ours(p));
+    if !it.plan.is_empty() && !ours(&it.plan)
+        || it.plan.is_empty() && here.is_empty() && !there.is_empty()
+    {
+        return Vec::new();
+    }
     let placed = if it.plan.is_empty() {
-        owners::task_plan_phases(&it.task)
-            .iter()
-            .filter(|(p, _)| base(p) == base(planf))
+        here.iter()
             .find_map(|(p, was)| planscan::titled_phases(&it.task, p, Some(list), was))
     } else {
         let keys = store::field(Path::new(&it.file), "phase_keys");
@@ -230,6 +241,7 @@ mod tests {
             gated: false,
             phases: phases.into(),
             titles: titles.map(str::to_string),
+            moved: None,
             project: "level".into(),
         }
     }
@@ -291,6 +303,44 @@ mod tests {
         assert_eq!(got(&head, "x"), on("1"));
         fs::remove_file(&f).unwrap();
         fs::remove_file(&q).unwrap();
+    }
+
+    #[test]
+    fn an_item_of_a_same_named_plan_elsewhere_stamps_nothing() {
+        let s = crate::test_util::Scratch::new("planstamp-twin");
+        let [ours, theirs] = ["a", "b"].map(|d| {
+            let f = s.0.join(d).join("next.md");
+            crate::test_util::write(&f, PLAN);
+            f.display().to_string()
+        });
+        let q = s.0.join("item.q");
+        let got = |head: &str, task: &str| -> Vec<(String, String)> {
+            let text = format!("slug: s\nrow: level:ab-2\n{head}---\n{task}\n");
+            fs::write(&q, &text).unwrap();
+            let mut it = Item::parse("running", &text).unwrap();
+            it.file = q.display().to_string();
+            let ms = filed(&ours, &[], &[it]).unwrap();
+            ms.into_iter().map(|m| (m.n, m.id)).collect()
+        };
+        let head = |f: &str| format!("plan: {f}\nphases: 1\n");
+        let keys = "phase_keys: [\"port the reader\"]\n";
+        let brief = |f: &str| {
+            format!("Phase 1 of the plan {f}: port the reader. Read the plan whole, then do ONLY this phase.")
+        };
+        let by_hand = |f: &str| format!("P1 of {f}");
+        assert_eq!(got(&head(&theirs), "x"), []);
+        assert_eq!(got(&(head(&theirs) + keys), "x"), []);
+        assert_eq!(got("", &brief(&theirs)), []);
+        assert_eq!(got("", &by_hand(&theirs)), []);
+        // NEGATIVE CONTROL: this plan's own item, and one whose plan moved here since it was filed
+        let gone = s.0.join("gone/next.md").display().to_string();
+        let on = [("1".to_string(), "ab-2".to_string())];
+        for f in [&ours, &gone] {
+            assert_eq!(got(&head(f), "x"), on);
+            assert_eq!(got(&(head(f) + keys), "x"), on);
+            assert_eq!(got("", &brief(f)), on);
+            assert_eq!(got("", &by_hand(f)), on);
+        }
     }
 
     #[test]

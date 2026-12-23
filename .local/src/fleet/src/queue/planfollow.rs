@@ -228,6 +228,25 @@ mod tests {
     }
 
     #[test]
+    fn a_brief_of_a_path_that_is_gone_is_placed_by_its_titles_not_its_old_number() {
+        let s = Scratch::new("planfollow-moved");
+        // filed as P1 and P2 of a path this host does not have; a phase was put above them since
+        let gone = s.0.join("gone/a.md").display().to_string();
+        let ours = brief("port the writer (P1)", "1", &gone, "port the writer");
+        let theirs = brief("port the reader (P2)", "2", &gone, "port the reader");
+        let f = store(&s, BOTH, "# b\n");
+        let (at, said) = ids(&f, &ours, &theirs);
+        assert_eq!(at[0], ["ar-9", "ar-13", "ar-12"]);
+        assert_eq!(said, ["follows"]);
+        // NEGATIVE CONTROL: a title the plan lost places nothing, and words that fit neither are said
+        let lost = brief("chore: sweep logs", "2", &gone, "sweep logs");
+        let f = store(&s, BOTH, "# b\n");
+        let (at, said) = ids(&f, &lost, "docs: a page");
+        assert_eq!(at[0], ["ar-9", "ar-12", "ar-12"]);
+        assert_eq!(said, ["unsure"]);
+    }
+
+    #[test]
     fn a_row_a_phase_took_has_no_brief_and_its_line_follows() {
         let s = Scratch::new("planfollow-taken");
         let took = "## Phases\n- [x] P1 fix the clock (takes ar-12) <!-- row:ar-12 --> (#7)\n";

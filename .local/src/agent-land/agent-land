@@ -670,7 +670,7 @@ if [ -n "$plan$phase" ]; then
   [ -z "${canon:-}" ] || { stub="$plan"; plan="$canon"; echo "plan: $stub is a pointer stub; its phases are in $plan"; }
   # Checked before the merge, so a bad phase name cannot leave a merged PR half recorded. A line this PR ticked already
   # passes: the item's close ticks it, and a run that failed after the close is run again.
-  n=$(P="- [ ] $phase" awk 'index($0, ENVIRON["P"]) == 1 { n++ } END { print n + 0 }' "$plan")
+  n=$(P="- [ ] $phase" awk "$PLAN_AWK"' index(bare($0), P) == 1 { n++ } END { print n + 0 }' "$plan")
   [ "$n" -eq 1 ] || { [ "$n" -eq 0 ] && plan_ticked "$plan" "$phase"; } || die "plan: $n unchecked lines start with \"- [ ] $phase\", need exactly 1"
 fi
 landed_phases

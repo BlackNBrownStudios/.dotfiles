@@ -61,11 +61,16 @@ pub(super) fn same_plan(p: &str, plan: &str) -> bool {
     p == plan || realpath_m(&expand_home(p)) == plan
 }
 
-/// Whether a brief, `rest` its text after `of the plan `, names another plan file that is there: one of the
-/// same name elsewhere. A path that is gone may be this plan before it moved.
-fn other_file(rest: &str, plan: &str) -> bool {
-    let path = expand_home(rest.split(": ").next().unwrap_or_default());
+/// Whether the path `p` is another plan file that is there: one of the same name elsewhere. A path that is
+/// gone may be this plan before it moved.
+pub(super) fn other_plan(p: &str, plan: &str) -> bool {
+    let path = expand_home(p);
     path.starts_with('/') && Path::new(&path).is_file() && !same_plan(&path, plan)
+}
+
+/// [`other_plan`] for a brief, `rest` its text after `of the plan `.
+fn other_file(rest: &str, plan: &str) -> bool {
+    other_plan(rest.split(": ").next().unwrap_or_default(), plan)
 }
 
 /// One phase a done item closed ok landed.
@@ -423,6 +428,8 @@ pub(super) struct PhaseRow {
     pub phases: String,
     /// The phase titles in the brief add --plan wrote, none for a row filed or worded by hand.
     pub titles: Option<String>,
+    /// The titles in a brief whose plan path is gone: they place the row, never say the plan lost it.
+    pub moved: Option<String>,
     pub project: String,
 }
 
@@ -535,12 +542,15 @@ pub(super) fn phase_rows(board: &Value, plan: &str, epic: &str) -> Vec<PhaseRow>
             task: d.clone(),
             ..owners::Item::default()
         };
-        let mut titles = None;
+        let (mut titles, mut moved) = (None, None);
         let phases = if holder.names_plan(plan) {
             match brief_at(&d) {
                 Some((_, rest)) if other_file(rest, plan) => continue,
                 Some((p, rest)) => {
                     titles = plan::brief_titles(rest, plan);
+                    if titles.is_none() {
+                        moved = plan::written_titles(rest).map(|(_, t)| t);
+                    }
                     p
                 }
                 // A row held in Waiting that only cites the plan is other work, not a phase of it.
@@ -570,6 +580,7 @@ pub(super) fn phase_rows(board: &Value, plan: &str, epic: &str) -> Vec<PhaseRow>
             gated,
             phases,
             titles,
+            moved,
             project: r.at("project").text(),
         });
     }

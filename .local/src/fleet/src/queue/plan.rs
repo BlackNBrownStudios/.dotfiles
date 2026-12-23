@@ -729,9 +729,15 @@ const BRIEF_TAIL: &str = ". Read the plan whole, then do ONLY ";
 /// The phase titles in a brief item_rows wrote, from its text after `of the plan `: none for a brief
 /// of another plan than `plan`, or one written by hand (it lacks item_rows' own sentence).
 pub fn brief_titles(rest: &str, plan: &str) -> Option<String> {
+    let (path, titles) = written_titles(rest)?;
+    same_plan(path, plan).then_some(titles)
+}
+
+/// The path and the phase titles of a brief item_rows wrote, whatever plan it names.
+pub(super) fn written_titles(rest: &str) -> Option<(&str, String)> {
     let (path, words) = rest.split_once(": ")?;
     let (titles, _) = words.split_once(BRIEF_TAIL)?;
-    same_plan(path, plan).then(|| one_line(titles))
+    Some((path, one_line(titles)))
 }
 
 /// The titles item_rows gives `p`, with and without what a landing appended to its line (its PR

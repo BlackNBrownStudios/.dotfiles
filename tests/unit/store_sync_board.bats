@@ -454,13 +454,17 @@ STUB
   printf '# front\n\n## Phases\n\n- [ ] P2 two <!-- row:ar-6819 -->\n- [ ] P3 three <!-- row:ar-6819 -->\n' > "$plans/_live/front.md"
   printf '# host\n\n## Phases\n\n- [ ] P1 fix the clock (takes ar-6820) <!-- row:ar-6820 -->\n' > "$plans/_live/host.md"
   printf '# vague\n\n## Phases\n\n- [ ] P1 tidy up <!-- row:ar-6821 -->\n' > "$plans/_live/vague.md"
+  # a mac's grep: -Z is --decompress there, so the names it lists come one a line
+  { printf '#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in --*) ;; -*Z*) %q "$@" | tr "\\0" "\\n"; exit ;; esac; done\n' "$(command -v grep)"
+    printf 'exec %q "$@"\n' "$(command -v grep)"; } > "$SANDBOX/bin/grep"
+  chmod +x "$SANDBOX/bin/grep"
   # b's row has a step above its brief; no line outside a's own row is its brief
   add_rows a $BOARD '- [ ] feat(views): c (P3) <!-- id:ar-6819 -->' '  - Phase 3 of the plan /x/.agent/plans/_live/front.md: three.' \
     '- [ ] docs(views): a page <!-- id:ar-6820 -->' '- [ ] docs(views): b page <!-- id:ar-6821 -->'
   add_rows b $BOARD '- [ ] feat(views): b (P2) <!-- id:ar-6819 -->' '  - [ ] a step' '  - Phase 2 of the plan /x/.agent/plans/_live/front.md: two.' \
     '- [ ] fix(host): the clock drifts <!-- id:ar-6820 -->' '- [ ] chore(host): sweep logs <!-- id:ar-6821 -->'
   sync_on a >/dev/null
-  run sync_on b
+  PATH="$SANDBOX/bin:$PATH" run sync_on b
   assert_success
   run cat "$plans/_live/front.md"
   assert_line -- "- [ ] P2 two <!-- row:ar-6822 -->"
