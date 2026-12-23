@@ -1362,7 +1362,7 @@ recut_brief() { printf 'Phase %s of the plan %s: %s. Read the plan whole, then d
   assert_success
   for s in my-plan-p2:Second my-plan-p4:Fourth my-plan-p6:Sixth; do
     [ -n "$(phase_add "${s%:*}" "${s#*:}")" ] || { echo "no row filed for ${s%:*}" >&2; false; }
-    phase_add "${s%:*}" "${s#*:}" | grep -qF -- '--why epic-turn --'
+    grep -qF -- '--why epic-turn --' <<<"$(phase_add "${s%:*}" "${s#*:}")"
   done
   # The plan's own reason wins while the phase keeps the plan's priority; a phase an at: hold lowers to high
   # gets none, as an urgent reason on a high row is one notes refuses.
@@ -1375,7 +1375,7 @@ recut_brief() { printf 'Phase %s of the plan %s: %s. Read the plan whole, then d
 EOF2
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/timed.md" --project level --priority urgent --why outage
   assert_success
-  phase_add timed-p1 | grep -qF -- '--why outage --'
+  grep -qF -- '--why outage --' <<<"$(phase_add timed-p1)"
   run phase_add timed-p2
   assert_success
   refute_output --partial '--why'

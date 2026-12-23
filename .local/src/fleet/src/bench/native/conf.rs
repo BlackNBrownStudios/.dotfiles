@@ -99,10 +99,6 @@ pub const LIB_DEFAULTS: &[(&str, &str)] = &[
     ("TRIAGE_SPENT_STALE_MIN", "60"),
     ("MAIN_STALE_HOURS", "72"),
     ("MAIN_CACHE", "${XDG_CACHE_HOME:-$HOME/.cache}/fleet"),
-    (
-        "PLAN_DIRS",
-        "$HOME/.claude/plans:$HOME/.claude-personal/plans${PLAN_STORE:+:$PLAN_STORE}",
-    ),
     ("PLAN_CUTOVER_EPOCH", planlinks::CUTOVER_EPOCH),
 ];
 
@@ -277,10 +273,6 @@ pub fn get(key: &str) -> String {
             .replace(
                 "${XDG_CACHE_HOME:-$HOME/.cache}",
                 &xdg("XDG_CACHE_HOME", ".cache"),
-            )
-            .replace(
-                "${PLAN_STORE:+:$PLAN_STORE}",
-                &format!(":{}", planlinks::store()),
             )
             .replace("$HOME", &home())
             .replace("$PUB", &pub_repo())
