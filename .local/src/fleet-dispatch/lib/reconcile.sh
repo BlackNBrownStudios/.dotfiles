@@ -5,7 +5,16 @@
 # land_row <project> <row id> -- closes an open agent row whose work merged while it stayed open (fleet
 # src/dispatch/orphans.rs); 0 closed or its PR is open, 1 no PR holds it, 2 its forge did not answer, 3 the done
 # items were not read.
-land_row() { settled land-row -- "$1" "$2" </dev/null; }
+land_row() { row_done_items || return 3; settled land-row -- "$1" "$2" <<<"$ROW_DONE"; }
+
+# row_done_items -- ROW_DONE: every done queue item that names a row and a PR, a JSON object a line, read once a
+# process (1.1 s and 44 MB on 2026-12-22) and only by a pass that needs it.
+row_done_items() {
+  [ -z "${ROW_DONE+set}" ] || return 0
+  local d
+  d=$(agent-queue list --json --state done --since 3650d 2>/dev/null | jq -c 'select((.row // "") != "" and (.pr // "") != "")') || return 1
+  ROW_DONE=$d
+}
 
 # unstart_orphans -- settles each started row no queue item owns (fleet src/dispatch/orphans.rs), what it did a line each.
 unstart_orphans() {

@@ -6,7 +6,7 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table); a stuck row prints as
 //! closers::tell prints it, for settle.sh `settled`:
 //! unstart-orphans --grace S --orphan-hours H --row-hours H --gated-re RE   what it settled, a line each (reconcile.sh unstart_orphans)
-//! land-row PROJECT ID            an open agent row whose work merged while it stayed open; exit 0 closed or its PR open, 1 no PR holds it, 2 its forge did not answer, 3 the done items were not read (reconcile.sh land_row)
+//! land-row PROJECT ID            an open agent row whose work merged while it stayed open, the done items that name a row and a PR on stdin; exit 0 closed or its PR open, 1 no PR holds it, 2 its forge did not answer (reconcile.sh land_row)
 
 use super::closers::{self, lane_of, started, tell, BoardRow};
 use super::op::{int, Ops};
@@ -38,7 +38,8 @@ pub(crate) const OPS: &Ops = &[
     ),
     ("land-row", &[], 2, |c| {
         let (project, id) = (c.word(0, "the project")?, c.word(1, "the row's id")?);
-        Ok(land_row(project, id))
+        let done = json::values(&c.stdin_text()?);
+        Ok(land_row(done, &format!("{project}:{id}")))
     }),
 ];
 
@@ -108,12 +109,8 @@ fn land_orphan(slug: &str, it: &Value, open: bool) -> Land {
 /// land_row: each done item naming the row with a PR, newest first, goes to land_orphan with its own
 /// record, so a later run under the same slug (the queue shows the newest) does not hide the one that
 /// landed (ar-225 and ar-3634, 2026-11-22). A partial landing is not the row's work (ar-1270).
-fn land_row(project: &str, id: &str) -> i32 {
-    let done = ["list", "--json", "--state", "done", "--since", "3650d"];
-    let Some(items) = sys::queue_items(&done) else {
-        return 3;
-    };
-    for it in row_items(items, &format!("{project}:{id}")) {
+fn land_row(done: Vec<Value>, row: &str) -> i32 {
+    for it in row_items(done, row) {
         match land_orphan(&key_text(&it, "slug"), &it, true) {
             Land::Held => return 0,
             Land::Unread => return 2,
