@@ -22,13 +22,14 @@
 #                                    or a fill held on a board behind origin on every pass for that long with rows to pick, starts or not,
 #                                    or a queue item with a board row held that long on what the row could carry (held_queued), starts or not,
 #                                    (a trainee pool dry that long is printed, and trips nothing); a trip leads with a
-#                                    `reason:` line naming its branches, and each run records them for stats (STARVED_REC)
+#                                    `reason:` line naming its branches, and each run records them for stats (STARVED_REC);
+#                                    rc 2 `unreadable:` when the open rows could not be read and nothing else trips
 #   fleet-dispatch sprint-stalled    rc 1 naming each agent row of an open sprint with no queue item, session or open gate
 #                                    for DISPATCH_STARVED_MIN (watch sprint-stalled); rc 2 when a read fails
 #   fleet-dispatch requested-stalled rc 1 naming each human-asked #requested agent row 72h or more old with no queue item
 #                                    and no gate, child or hold on it, with why (watch requested-stalled); rc 2 when a read fails
 #   fleet-dispatch row-state --dry-run [--json]  each open agent row with its Board contract state and the owner that moves it (QUEUE.md),
-#                                    unowned rows first, and board_unowned_rows=N; rc 1 above that KPI bar, rc 2 when a read fails;
+#                                    unowned rows first, and board_unowned_rows=N; rc 1 above 0, rc 2 when a read fails;
 #                                    off the lease holder it runs on the holder, whose checkouts decide which projects dispatch lists;
 #                                    a hop that cannot reach it adds the last pass's count from the synced KPI log (unowned_last), still rc 2
 #   fleet-dispatch stopped [--json]  rc 1 and one line when a hold has stopped every pass for DISPATCH_STARVED_MIN:
@@ -247,7 +248,6 @@ LEVEL=$(machine_level)
 DIR="${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}" || exit 2
 VERDICTS="$DIR/verdicts.jsonl"
 UNOWNED_LOG="$DIR/unowned.jsonl"   # one line a real pass, {ts, board_unowned_rows, over, routed, unowned, nomove}: the KPI's per-pass record (row_state_write), which starved reads (unowned_streak)
-: "${DISPATCH_ROOM_KEEP:=60000}"   # the lines room.jsonl keeps (room_flush), 28 days of kick rounds and passes at up to 2000 a day # mechanism: a bound on an append-only log, not an operator choice
 : "${DISPATCH_UNOWNED_KEEP:=2880}"   # the records UNOWNED_LOG keeps, 30 days of 15-minute passes # mechanism: a bound on an append-only log, not an operator choice
 AQ_EX_FINISHED=4   # agent-queue add's exit when the slug's item already finished ok (its finished_ok)
 AQ_EX_HELD=5       # agent-queue add's exit when the board took the add instead (a board-only hold)
@@ -266,7 +266,6 @@ LANE_EVENTS="${DISPATCH_LANE_EVENTS:-$(store_dir model-lane)/demotions.jsonl}" |
 AGY_RUNS="${DISPATCH_AGY_RUNS:-$(store_dir agy)/runs}" || exit 2   # each agy run's log (agent-agy), srt settings and tmp: where item_end reads why it ended
 AGY_RESULT_JQ="${DISPATCH_AGY_RESULT_JQ:-$HOME/.local/lib/agy-result.jq}"
 HARNESSES="${DISPATCH_HARNESSES:-$HOME/.config/agentctl/harnesses.json}"   # the gateway harnesses: model map, timeout, key files
-KPI_THRESHOLDS="${KPI_THRESHOLDS:-$HOME/.config/agentctl/kpi-thresholds}"   # the KPI bars, as fleet-bench reads them: row-state trips above board_unowned_rows_max
 MATRIX="${BENCH_MATRIX:-$HOME/.config/fleet-bench/matrix.json}"   # fleet-bench's canary matrix: its `excluded` kinds with a match are the work the router keeps off a headless harness (routing.rs)
 HEADROOM="$DIR/headroom.json"   # the last real pass's `headroom --json`, which stats publishes
 HEADROOM_PUSH=agentctl/dispatch/headroom.json   # where each pass pushes HEADROOM on every peer, under its state root (headroom_push, fleet_put)
@@ -355,8 +354,8 @@ def rank: any(.[]; (.pool_idle // "") != "") as $pi
 PROJECT_MAP_FILE=$DISPATCH_PROJECT_MAP
 # shellcheck source=../lib/plan-phases.sh
 . "$HERE/../lib/plan-phases.sh"
-# shellcheck source=../lib/session-outcomes.sh
-. "$HERE/../lib/session-outcomes.sh"   # forge_canonical (origin-repo.sh), so_forgejo_*
+# shellcheck source=../lib/forge-pr.sh
+. "$HERE/../lib/forge-pr.sh"   # forge_canonical (origin-repo.sh), so_forgejo_*
 # shellcheck source=../lib/agent-merge-proof.sh
 . "${MERGE_PROOF_LIB:-$HERE/../lib/agent-merge-proof.sh}"
 # shellcheck source=../lib/pr-ci.sh
@@ -446,14 +445,8 @@ triage_queued_json() {
 POOL_IDLE=''
 POOL_IDLE_LOADED=''
 
-# host_lost <host> -- exit 0 when that fleet worker has gone unanswered (ssh 255) on every reap for
-# DISPATCH_HOST_DEAD seconds: a killed container or a dead box, whose sessions went with it, so its
-# items are re-dispatched (settle_item). Asked once a reap (REAP_HOST caches it: 1 lost, else 0 and the btime it said, host_btime). $DIR/host-miss/<host>
-# holds the first miss, and its mtime the last: a host that answers loses its mark, and a miss after a
-# gap longer than DISPATCH_HOST_DEAD with no reap asking (no item there) starts the count again.
-# An answer of any kind, even a failed command, is a live host, and a miss counts only while this
-# machine reaches the store's origin (store-sync-age): a dispatcher cut off reads every worker as down.
-# A streak that long reads lost only when a second lease home cannot reach the worker either (peer_lost, lib/hosts.sh).
+# REAP_HOST: each fleet worker's answer, asked once a reap (host_lost): 1 for a worker that is lost, so its items are
+# re-dispatched (settle_item), else 0 and the boot time it said. What makes one lost: fleet src/dispatch/hostlive.rs.
 declare -gA REAP_HOST=()
 
 # HUMAN_ASK_JQ (lib/human-ask.sh) holds the item tests: human_ask reads `asker:`, which dispatch stamps at promote from

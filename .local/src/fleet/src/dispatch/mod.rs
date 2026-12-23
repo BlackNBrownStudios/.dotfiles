@@ -9,6 +9,7 @@
 //! Where an item runs: which repos the forge bot may push to (grants), the memory and thread room of a
 //! machine (mem), the table of them the pass probed (place) with the rows made from it (hostrows),
 //! and the machine a start is placed on (route); which harness may take it is routing.
+//! Whether a run on a worker still lives is hostlive, the workers' readiness probe probe.
 //! What the verbs reach outside the crate is sys.
 
 pub mod active;
@@ -29,6 +30,7 @@ pub(crate) mod grants;
 pub mod held;
 pub mod heldrows;
 pub mod hop;
+pub mod hostlive;
 mod hostrows;
 pub mod hosts;
 pub mod inboxplan;
@@ -46,6 +48,7 @@ pub mod pace;
 pub mod pass_log;
 pub mod picks;
 pub(crate) mod place;
+pub mod probe;
 pub mod promote;
 mod promote_tags;
 pub mod queued;

@@ -12,18 +12,16 @@
 mod agents;
 mod credit;
 mod lines;
-mod rework;
-
-pub use rework::{commits_op, index_op};
+pub mod rework;
 
 use super::due::due_rows;
 use super::env::Env;
 use super::inputs::{Asked, Inputs};
+use super::lessons::effect;
 use super::{all_flag, headless, index, join, push, warn};
-use crate::ask::sys;
 use crate::json::{self, Value};
 use crate::outcome_rows::NAME;
-use crate::{front, jsonl, outcomes, proof};
+use crate::{jsonl, outcomes, proof};
 use agent_core::files;
 use credit::Credit;
 use lines::Facts;
@@ -187,24 +185,15 @@ fn registry(env: &Env, headless: &[Value]) -> Result<String, String> {
     Ok(out)
 }
 
-/// The nightly scan of each lesson's before and after windows, the bash entry's until `lessons` is
-/// native. A failed scan is said, not fatal: the next run scans the windows again.
+/// The scan of each lesson's before and after windows. A failed scan is said, not fatal: the next run
+/// scans the windows again.
 fn lessons(env: &Env) -> String {
-    let exe = front::own_exe().map_err(|e| e.to_string());
-    let dir = exe.and_then(|exe| front::bash_dir(&exe, super::TOOL));
-    let now = env.now.to_string();
-    let scan = |dir: std::path::PathBuf| {
-        let entry = dir.join(super::TOOL).display().to_string();
-        let opt = sys::Opt {
-            env: &[("SO_NOW", &now)],
-            ..sys::Opt::default()
-        };
-        let got = sys::run(&[&entry, "lessons-refresh"], &opt);
-        got.ok().then(|| got.out.trim_end().to_string())
-    };
-    match dir.ok().and_then(scan) {
-        Some(n) => format!("lessons: {n} window(s) scanned"),
-        None => "lessons: scan failed".to_string(),
+    match effect::refresh(env) {
+        Ok(n) => format!("lessons: {n} window(s) scanned"),
+        Err(why) => {
+            warn(&format!("lessons: {why}"));
+            "lessons: scan failed".to_string()
+        }
     }
 }
 

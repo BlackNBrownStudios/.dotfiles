@@ -831,11 +831,11 @@ rows() { cat "$SO_OUT"/*/*.jsonl | jq -s --arg s "sess-$1" 'map(select(.session_
   unset FORGEJO_TOKEN
   printf '#!/bin/sh\nexit 1\n' > "$SANDBOX/bin/rbw-none"; chmod +x "$SANDBOX/bin/rbw-none"
   mkdir -p "$HOME/.config/forgejo"; echo worker-tok > "$HOME/.config/forgejo/token"
-  run bash -c '. "$SO_LIB_DIR/session-outcomes.sh"; SO_FORGEJO_HOSTS=git.example.test SO_RBW="$1"
+  run bash -c '. "$REPO_ROOT/.local/lib/forge-pr.sh"; SO_FORGEJO_HOSTS=git.example.test SO_RBW="$1"
     so_forgejo_auth git.example.test/o/r && printf "%s\n" "$SO_FORGEJO_TOKEN"' _ "$SANDBOX/bin/rbw-none"
   assert_success; assert_output worker-tok
   rm "$HOME/.config/forgejo/token"
-  run bash -c '. "$SO_LIB_DIR/session-outcomes.sh"; SO_FORGEJO_HOSTS=git.example.test SO_RBW="$1"
+  run bash -c '. "$REPO_ROOT/.local/lib/forge-pr.sh"; SO_FORGEJO_HOSTS=git.example.test SO_RBW="$1"
     so_forgejo_auth git.example.test/o/r; echo "rc=$? $SO_FORGEJO_ERR"' _ "$SANDBOX/bin/rbw-none"
   assert_output --partial 'rc=1 no token: FORGEJO_TOKEN unset'
   assert_output --partial 'rbw forgejo_repo_admin unread, git.example.test/o/r unread'
@@ -921,4 +921,46 @@ STUB
   assert_success
   assert_output --partial 'langfuse: FAILED (HTTP 500)'
   [ -z "$(mark)" ]
+}
+
+@test "lessons --json --seen: the sigs, and the highest seen marker of each lesson as the lessons CLI parses them; no corpus is empty, a failed parse fails" {
+  export SO_LESSONS_DIR="$SANDBOX/lessons" SO_LESSONS_CMD="$REPO_ROOT/.local/bin/lessons"
+  mkdir -p "$SO_LESSONS_DIR"
+  cat > "$SO_LESSONS_DIR/a.md" <<'EOF'
+# Lessons
+
+## 2026-10-02
+
+- **Never killall node.** It took the dev server down.
+  <!-- seen:2 2026-11-01 -->
+  <!-- seen:3 2026-11-05 -->
+  <!-- seen:3 2026-11-07 -->
+- **A lesson not seen.** why
+- **Marker on the title line.** why <!-- seen:2 2026-11-03 -->
+
+## A titled lesson
+
+Text.
+<!-- seen:1 2026-11-02 -->
+EOF
+  printf -- '- 2026-10-01: **No marker.** x <!-- sig:2026-10-01 bare -->\n' > "$SO_LESSONS_DIR/b.md"
+  printf -- '# Lessons\n\n<!-- seen:5 2026-11-05 -->\n' > "$SO_LESSONS_DIR/c.md"
+  "$SUBJECT" lessons --cached --json --seen > "$SANDBOX/lessons.json"
+  run jq -c '(.lessons[] | {sig, since, project, claim}), (.seen | sort_by(.seen)[])' "$SANDBOX/lessons.json"
+  assert_output - <<'EOF'
+{"sig":"bare","since":"2026-10-01","project":"b","claim":"No marker."}
+{"title":"A titled lesson","seen":1,"last":"2026-11-02","claim":"A titled lesson","file":"a.md"}
+{"title":"**Marker on the title line.** why","seen":2,"last":"2026-11-03","claim":"Marker on the title line.","file":"a.md"}
+{"title":"**Never killall node.** It took the dev server down.","seen":3,"last":"2026-11-07","claim":"Never killall node.","file":"a.md"}
+EOF
+  SO_LESSONS_CMD=false run "$SUBJECT" lessons --cached --json --seen
+  assert_failure 1
+  SO_LESSONS_CMD=false "$SUBJECT" lessons --cached --json > "$SANDBOX/lessons.json"
+  run jq -c 'has("seen")' "$SANDBOX/lessons.json"
+  assert_output false
+  run "$SUBJECT" lessons --cached --seen
+  assert_failure 2
+  SO_LESSONS_DIR="$SANDBOX/none" "$SUBJECT" lessons --cached --json --seen > "$SANDBOX/lessons.json"
+  run jq -c '[.lessons, .seen]' "$SANDBOX/lessons.json"
+  assert_output '[[],[]]'
 }

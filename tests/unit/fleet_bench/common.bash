@@ -127,7 +127,8 @@ kpi_setup() {
   export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes" KPI_THRESHOLDS="$SANDBOX/kpi-thresholds"
   export LEDGER_CONF_DIR="$SANDBOX/confs" LEDGER_SRC="$SANDBOX/src"
   export BENCH_NOW=$T0
-  export BENCH_SO_LIB="$REPO_ROOT/.local/lib/session-outcomes.sh" SO_LESSONS_DIR="$SANDBOX/lessons"
+  export BENCH_SO_LIB="$REPO_ROOT/.local/lib/forge-pr.sh" SO_LESSONS_DIR="$SANDBOX/lessons"
+  export BENCH_LESSONS_CMD="$REPO_ROOT/.local/bin/agentctl-session-outcomes lessons --cached --json" SO_LESSONS_CMD="$REPO_ROOT/.local/bin/lessons"
   mkdir -p "$BENCH_OUTCOMES_DIR/game" "$BENCH_OUTCOMES_DIR/_runner" "$LEDGER_CONF_DIR" "$LEDGER_SRC"
   printf '%s\n' revert_rate_max=0.1 interrupts_per_day_max=0.2 ci_red_per_pr_max=5 > "$KPI_THRESHOLDS"
   BOARD="$SANDBOX/board.tsv"; NLOG="$SANDBOX/notes.log"
@@ -347,6 +348,13 @@ agent_feed() {
   export BENCH_BOARD_CMD=board-stub
 }
 
+# fixed_bars_inside: dup_pairs and fn_over_cap each counted 0. Their bars are constants (kpi.rs fixed_max), so every
+# `chain --check` grades them, and one left uncounted reads unreadable.
+fixed_bars_inside() {
+  export BENCH_DUPS_CMD='echo {"pairs":0}'
+  printf '# scanned %s night 20261027 on h\na_fn_over_cap=0\n' "$BENCH_NOW" > "$BENCH_STOCK_LAST"
+}
+
 # chain_fixture: a work chain where every link holds. Two PRs merged this week, each named by an
 # item (the owner's case differs on one); every started agent row has an active item; the one done
 # item's row is closed; the running item has a session; the one agent row in a project with an
@@ -355,6 +363,7 @@ agent_feed() {
 # in a project with automation off.
 chain_fixture() {
   kpi_setup
+  fixed_bars_inside
   mkdir -p "$FLEET_BENCH_DIR"
   printf '%s\n' untracked_merged_prs_max=0 board_orphan_started_max=0 merged_open_rows_max=0 \
     ownerless_running_max=0 landed_unverified_max=0 release_overdue_max=0 version_tag_drift_max=0 doctor_fail_max=0 \
@@ -395,8 +404,9 @@ chain_fixture() {
 # and one of another profile.
 pipeline_fixture() {
   kpi_setup
+  fixed_bars_inside
   at() { date -u -d "@$((T0 - $1))" +%Y-%m-%dT%H:%M:%SZ; }
-  printf '%s\n' chain_drift_max=0 chain_inbox_drift_max=0 step_age_p90_queued_max=180 step_age_p90_running_max=120 >> "$KPI_THRESHOLDS"
+  printf '%s\n' chain_drift_max=0 >> "$KPI_THRESHOLDS"
   export BENCH_ITEMS_CMD=items-stub BENCH_DONE_ITEMS_CMD=done-stub BENCH_BOARD_CMD=board-stub BENCH_STEPS_CMD=steps-stub
   Q=$(item q1 queued high board:game:g-2 "{\"queued\":\"$(at 7200)\",\"ready\":\"$(at 7200)\"}")
   R=$(item r1 running high human "{\"queued\":\"$(at 10000)\",\"started\":\"$(at 3600)\"}")

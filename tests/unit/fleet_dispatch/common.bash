@@ -223,6 +223,15 @@ class_floors() {
     {name: "rest", share: 30, default: true}]}' > "$AGENT_QUEUE_CLASSES"
 }
 
+# store_fails <op> <command>... -- the command with that one store op failing, every other op real. Call it under
+# `run`, whose subshell ends the fake.
+store_fails() {
+  FAIL_OP=$1; shift
+  eval "real_$(declare -f dispatch_store)"
+  dispatch_store() { [ "$1" != "$FAIL_OP" ] || return "${FAIL_RC:-1}"; real_dispatch_store "$@"; }
+  "$@"
+}
+
 # The rm first: $SANDBOX/bin/<tool> of a bash-only split tool is a link into its copied folder (sandbox_split_tool), and a write through it
 # made the real entry the stub, so a stub that execs the real tool looped on itself (ar-6698).
 # The first line of every systemd-run stub: a `--unit fleet-land-*` start (headless_land) logs and exits land-unit.rc, else 1.
@@ -1373,12 +1382,6 @@ trainee_why() { trainee_store trainee-why ${2:+--harness "$2"} <<<"$1"; }
 
 # gateway_up -- the gateway's /health/readiness answers healthy, as LiteLLM does with its db connected.
 gateway_up() { stub curl 'echo "curl $*" >> "$NOTES_FIXTURE/calls.log"; echo "{\"status\":\"healthy\",\"db\":\"connected\"}"'; }
-
-# kpi_bar <n> -- the kpi-thresholds file row-state reads its bar from (and so row_state_write, which starved reads), with board_unowned_rows_max=<n>.
-kpi_bar() {
-  export KPI_THRESHOLDS="$SANDBOX/kpi-thresholds"
-  printf 'board_unowned_rows_max=%s\n' "$1" > "$KPI_THRESHOLDS"
-}
 
 # Use real lock contention without spending the production wait in a test.
 start_locks_now() {

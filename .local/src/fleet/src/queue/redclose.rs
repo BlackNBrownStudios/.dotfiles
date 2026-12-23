@@ -777,11 +777,11 @@ mod tests {
     #[test]
     fn json_watch_reads_tags_and_the_title_or_the_tasks_first_line() {
         let item = |j: &str| crate::json::parse(j).unwrap();
-        let titled = item(r#"{"tags":"red watch","title":"check(watch): queue-age tripped"}"#);
-        assert_eq!(json_watch(&titled).as_deref(), Some("queue-age"));
+        let titled = item(r#"{"tags":"red watch","title":"check(watch): queue-starved tripped"}"#);
+        assert_eq!(json_watch(&titled).as_deref(), Some("queue-starved"));
         let tasked = item(r#"{"tags":"red","task":"check(watch): gw-errors tripped\nmore"}"#);
         assert_eq!(json_watch(&tasked).as_deref(), Some("gw-errors"));
-        let plain = item(r#"{"tags":"fix","title":"check(watch): queue-age tripped"}"#);
+        let plain = item(r#"{"tags":"fix","title":"check(watch): queue-starved tripped"}"#);
         assert_eq!(json_watch(&plain), None);
         assert_eq!(json_watch(&item("{}")), None);
     }

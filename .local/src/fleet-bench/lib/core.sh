@@ -153,26 +153,22 @@ vm_map() {
   vm_q "$2" "$3" | jq -ce --arg l "$1" '[.data.result[] | {key: (.metric[$l] // "-"), value: (.value[1] | tonumber)}] | from_entries'
 }
 
-# runner_off <conf> -> succeeds when the runner is switched off: its conf's ENABLED=no, or a live
-# override of runner.<name>.ENABLED (the settings registry), as `agentctl enabled` reads it.
-runner_off() {
-  [ "$(agent-core settings runner-enabled "$(basename "$1" .conf)" "$1")" = no ]
-}
-
-# scheduled_runner <conf> -> the runner's name, failing for one fired by hand. fleet-liveness's
-# roster: a retired runner keeps its state dir, and a conf with no SCHEDULE or AUTOSTART=yes is
-# fired by hand, so neither can count as bad. The caller has already skipped KIND=call and ENABLED=no.
-scheduled_runner() {
-  local name
-  grep -qE '^SCHEDULE=["'"'"']?[^"'"'"' ]' "$1" || grep -qE '^AUTOSTART=["'"'"']?yes' "$1" || return 1
-  name=$(sed -n '/^NAME=/{s///p;q;}' "$1")
-  printf '%s\n' "${name:-$(basename "$1" .conf)}"
-}
-
 # bench_profile -> sets BENCH_PROFILE to the profile `notes config` names unless it is set; fails with none
 bench_profile() {
   [ -n "${BENCH_PROFILE:-}" ] || BENCH_PROFILE=$(notes config 2>/dev/null | awk '$1 == "profile" { print $2; exit }')
   [ -n "$BENCH_PROFILE" ]
+}
+
+# ledger_now [--json] -> `store ledger-counts`: the ledger's counts as of now. The chain section is counted here
+# (chain_counts) while the op reads the rest, except under `kpi --check` (KPI_CHECK_CHAIN set): that probe read the
+# pass's chain count itself (KPI_CHECK_COUNTS, from chain_snapshot) so it can say when it could not, and its answer is
+# that count or nothing (ar-7464).
+ledger_now() {
+  [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads ledger_now "$@"; return; }
+  local t; t=$(now)
+  # shellcheck disable=SC2086 # the command is words
+  bench_store ledger-counts --now "$t" --read-cache "$BENCH_READ_CACHE" "$@" --lessons <($BENCH_LESSONS_CMD 2>/dev/null) --chain <(
+    if [ -n "${KPI_CHECK_CHAIN+x}" ]; then printf '%s' "${KPI_CHECK_COUNTS:+$KPI_CHECK_COUNTS$'\n'}"; else chain_counts "$t"; fi)
 }
 
 # kpi_now <now> -> kpi_json as of now, its ledger counts and live KPIs taken at once
@@ -180,7 +176,7 @@ kpi_now() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads kpi_now "$@"; return; }
   local PAR PAR_PIDS
   par_open || return 1
-  par_go counts ledger_counts
+  par_go counts ledger_now
   par_go live kpi_live "$1"
   par_wait
   kpi_json "$1" "$(cat "$PAR/counts")" "$(cat "$PAR/live")"
@@ -218,8 +214,6 @@ triage_route() { routes_store triage-route <<<"$1"; }
 triage_coverage() { routes_store triage-coverage --agents "$LEDGER_CONF_DIR" --skill-cmd "$BENCH_SKILL_CMD" "$@" || { [ "${1:-}" = --count ] && echo "routes_unresolved=?" || echo "routes: the coverage read failed"; }; }
 # watch_since <watch> -> the epoch its .since holds; nothing when missing or no number, rc 1 when unreadable
 watch_since() { bench_store triage-watch-since --watch-state "$TRIAGE_WATCH_STATE" --watch "$1"; }
-# reds_spent -> the reds_spent KPI line: the count of TRIAGE_SPENT_FILE, ? when no triage pass wrote it in TRIAGE_SPENT_STALE_MIN
-reds_spent() { bench_store reds-spent --file "$TRIAGE_SPENT_FILE" --stale-min "$TRIAGE_SPENT_STALE_MIN"; }
 # failed_units -> "<unit> TAB <Result> TAB <LoadState> TAB <Transient>" for each failed user unit; rc 1 when systemctl cannot list them
 failed_units() { bench_store failed-units; }
 # triage_rows -> the runner, failed-unit (less TRIAGE_GONE's) and watch rows: key, text and priority
@@ -263,11 +257,9 @@ main() {
     scorecard) cmd_scorecard ;;
     sessions) shift; cmd_sessions "$@" ;;
     stats) shift; bench_stats "$@" ;;
-    asks) shift; cmd_asks "$@" ;;
     ledger) shift; kept ledger "$@" ;;
     rules) shift; kept rules "$@" ;;
     kept-step) kept_step ;;
-    gates) shift; cmd_gates "$@" ;;
     kpi) shift; kept kpi "$@" ;;
     chain) shift; cmd_chain "$@" ;;
     prio-defaults) shift; cmd_prio_defaults "$@" ;;
@@ -275,7 +267,6 @@ main() {
     pipeline) shift; cmd_pipeline "$@" ;;
     bottleneck) shift; cmd_bottleneck "$@" ;;
     effect) shift; cmd_effect "$@" ;;
-    room) intake_room ;;
     models) shift; cmd_models "$@" ;;
     -h | --help) usage ;;
     *) usage >&2; return 2 ;;

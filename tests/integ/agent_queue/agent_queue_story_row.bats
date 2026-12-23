@@ -1098,7 +1098,7 @@ OUT
 }
 
 @test "an item write never fails on its event: a notes that cannot record leaves the write standing" {
-  printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/notes"
+  printf '#!/usr/bin/env bash\n# the board still reads, or the start would hold (ar-11125)\ncase " $* " in *" board --json "*) echo "{\\"rows\\": []}" ;; *) exit 1 ;; esac\n' > "$SANDBOX/bin/notes"
   chmod +x "$SANDBOX/bin/notes"
   run "$AQ" add --project game --from board:level:lv-2 --slug sturdy "fix(x): y"
   assert_success

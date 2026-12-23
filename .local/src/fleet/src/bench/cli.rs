@@ -18,7 +18,6 @@
 //!   --progress FILE`: one evaluation, from the three snapshots, merge-rows' text and the progress
 //!   samples: the rows firing, stamped, appended to DIR/findings.jsonl, and the pass, when it read
 //!   Prometheus, written to DIR/findings.last. It never fails the sample that calls it.
-//! - `loop-episodes --now EPOCH --since EPOCH --kpi FILE --findings FILE --responses FILE`.
 //! - sample.sh's readers over the progress, estimates and scores files (missing estimates or scores
 //!   read as empty, missing progress fails), one JSON line a value: `new-estimates --now EPOCH
 //!   --default-min M --basis-min N --cal-min-n N --cal-lo X --cal-hi X --progress F --estimates F
@@ -48,11 +47,10 @@
 //! that cannot be read leaves the KPIs null), and `--merges FILE`, the dotfiles merge dates;
 //! `--no-merges` says that input could not be read, which leaves its KPIs null.
 //!
-//! - `kpi-live <churn> --at EPOCH --comms FILE --judge FILE --owners FILE --unrecorded FILE --close FILE
+//! - `kpi-live <churn> --at EPOCH --comms FILE --judge FILE --owners FILE --unrecorded FILE
 //!   --asks FILE [--no-asks] --calls FILE --pool FILE`: kpi_live's object, compact.
-//!   comms, judge, owners, unrecorded and close are what those readers printed, asks `agent-ask list --all`'s
+//!   comms, judge, owners and unrecorded are what those readers printed, asks `agent-ask list --all`'s
 //!   lines, calls calls.jsonl, pool the 7d then the 28d VictoriaMetrics answer (nothing with no pool knob).
-//! - `worktrees`: cli/worktrees_cmd.rs.
 //! - The models report's ops (`models-json`, `models-table`, `trainee-pool`, `nearest-promotion`,
 //!   `trainee-pairs`, `unrecorded-kpi`): their flags and inputs are in `cli/models_cmd.rs`.
 //! - `churn <churn> --now EPOCH --days N --run-days K [--json|--check]`: churn's table, or its rows;
@@ -82,7 +80,7 @@
 //!   what the fleet did since, compact JSON or with `--text` its lines.
 //! - `forecast-scores --rows FILE --todo FILE --now EPOCH --horizon HOURS`: one compact score a
 //!   line for each frozen forecast in FILE that resolved.
-//! - `pipeline-json --now EPOCH --registry FILE --limits FILE --profile P --intake-dir DIR
+//! - `pipeline-json --now EPOCH --registry FILE --profile P --intake-dir DIR
 //!   --intake-tail N [--ingest FILE] [--conf-dir DIR] [--stopped FILE] [--items FILE] [--done FILE]
 //!   [--feed FILE] [--record FILE] [--verdicts FILE] [--headroom FILE] [--passes FILE]
 //!   [--holder HOST]`: chain.sh's pipeline snapshot, compact, over the reads it
@@ -107,7 +105,6 @@ mod leadops;
 mod models_cmd;
 mod report;
 mod sources_cmd;
-mod worktrees_cmd;
 
 pub use crate::call::EX_USAGE;
 
@@ -296,10 +293,9 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         }
         _ if findings_cmd::op(c)? || forecast_verbs_cmd::op(c)? => {}
         _ if sample_op(c)? || eta::op(c)? || prom_op(c)? || bash_fns::op(c)? || band4::ops(c)? => {}
-        _ if super::reds_ops::op(c)? || report::op(c)? || super::rules_ops::op(c)? => {}
+        _ if super::reds_ops::op(c)? || report::op(c)? => {}
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "canary-ablate" => return bash_fns::canary(c),
-        "worktrees" => return worktrees_cmd::op(c),
         "churn" | "inflow" => return events_cmd::op(c),
         "source-attr" | "sources-brief" | "sources-table" | "sizes" => return sources_cmd::op(c),
         _ if queue_requests_op(c)? || flow_op(c)? || chain::op(c)? || super::scorecard::op(c)? => {}
@@ -568,7 +564,6 @@ fn kpi_live(c: &Call) -> Result<(), Fail> {
         "--asks",
         "--calls",
         "--pool",
-        "--close",
     ];
     flags_only(
         c,
@@ -586,7 +581,6 @@ fn kpi_live(c: &Call) -> Result<(), Fail> {
         asks: text_flag(c, "--asks")?,
         calls,
         pool: board::values(Path::new(need(c, "--pool")?)).ok(),
-        close: objects_flag(c, "--close")?,
         churn: events_cmd::churn_in(c)?,
         owners: objects_flag(c, "--owners")?,
         unrecorded: objects_flag(c, "--unrecorded")?,
@@ -782,19 +776,12 @@ fn pipeline_cmd(c: &Call) -> Result<(), Fail> {
         "--holder",
         "--intake-dir",
     ];
-    let required = [
-        "--now",
-        "--registry",
-        "--limits",
-        "--profile",
-        "--intake-tail",
-    ];
+    let required = ["--now", "--registry", "--profile", "--intake-tail"];
     flags_only(c, &[&OPTIONAL[..], &required].concat())?;
     let path = |f: &str| c.flag(f).map(Path::new);
     let src = pipeline::Sources {
         t: whole(c, "--now")?,
         registry: Path::new(need(c, "--registry")?),
-        limits: Path::new(need(c, "--limits")?),
         profile: need(c, "--profile")?,
         ingest: path("--ingest"),
         conf_dir: path("--conf-dir"),

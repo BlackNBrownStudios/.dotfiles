@@ -672,8 +672,14 @@ J
   assert_failure 2
   assert_output --partial 'unreadable: notes board --json failed or has no sprints'
   grep -q "^game$(printf '\t')gm-1$(printf '\t')" "$FLEET_DISPATCH_DIR/sprint-stalled.tsv" || fail "an unreadable pass wiped the sightings"
-  # Control: with both reads restored the same sightings trip.
+  # A walk that fails on a board that reads keeps them too (ar-10975).
   cp "$SANDBOX/notes.keep" "$SANDBOX/bin/notes"
+  echo 'not json' > "$SANDBOX/bad-kinds.json"   # a kind registry that does not parse fails every walk
+  DISPATCH_KINDS="$SANDBOX/bad-kinds.json" run cmd_sprint_stalled
+  assert_failure 2
+  assert_output --partial 'unreadable: the candidates walk failed'
+  grep -q "^game$(printf '\t')gm-1$(printf '\t')" "$FLEET_DISPATCH_DIR/sprint-stalled.tsv" || fail "a failed walk wiped the sightings"
+  # Control: with every read restored the same sightings trip.
   run cmd_sprint_stalled
   assert_failure 1
   assert_output --partial '  gm-1 (game, 61 min)'

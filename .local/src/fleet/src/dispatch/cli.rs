@@ -5,7 +5,7 @@
 //!
 //! Each op module owns its `OPS` table and the doc line of each op it lists (dispatch/op.rs has
 //! the row shape); this file only lists the tables, so a port adding an op touches it by at most
-//! one row.
+//! one `TABLES` line.
 
 use super::op::{route, Ops};
 use crate::call::{front, Call};
@@ -20,7 +20,7 @@ const CONSTANT_OPS: &Ops = &[("constants", &["--name"], 0, |c| {
     Ok(0)
 })];
 
-/// The op tables, asked in order: the first that lists the call's op runs it.
+/// Every op table, asked in this order.
 const TABLES: &[&Ops] = &[
     CONSTANT_OPS,
     super::launch::OPS,
@@ -42,6 +42,8 @@ const TABLES: &[&Ops] = &[
     super::route::OPS,
     super::hostrows::OPS,
     super::grants::OPS,
+    super::hostlive::OPS,
+    super::probe::OPS,
     super::board::OPS,
     super::runend::OPS,
     super::roundnext::OPS,

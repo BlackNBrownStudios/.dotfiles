@@ -115,7 +115,7 @@ holder_remote() { bench_store holder-remote; }
 # (src/bench/native/reads.rs) owns the fetch.
 ingest_path() { bench_store ingest-path --read-cache "${BENCH_READ_CACHE:?ingest_path runs inside with_reads}"; }
 
-# pipeline_json <now> -> where every item sits and how each step scores: {since, drift, inbox_drift, doors_24h,
+# pipeline_json <now> -> where every item sits and how each step scores: {since, drift, doors_24h,
 # out_24h, bottleneck, headline, steps, stages}. The steps are the stage registry's states and the stages its stages
 # (flow.json, stage_file), each in the registry's order: a state object is {step: <id>, ...}, a stage object
 # {stage: <id>, from, to, ...} with the same fields, so a stage's verdict sits on the arrow, never on a step of its
@@ -123,7 +123,7 @@ ingest_path() { bench_store ingest-path --read-cache "${BENCH_READ_CACHE:?ingest
 # never a list of our own. WIP and the age of what sits in a
 # step (p50, p90, oldest, minutes) come from the state files: the inbox lines (aged from the intake
 # record's first event of the same text; a line it never saw counts in WIP, not in the age), the rows
-# on the active profile's agent boards (on_board, the rows board_open counts) no active item has
+# on the active profile's agent boards (the rows board_open counts) no active item has
 # started (aged from the day they were filed), the queue items by
 # state (aged from ready, started; a held queued item has no ready, so it counts in WIP but
 # not in the age: agent-queue's one rule, and one another red holds, its outside_hold, the same), and the items finished in the last 24h. In, out and dwell
@@ -132,18 +132,14 @@ ingest_path() { bench_store ingest-path --read-cache "${BENCH_READ_CACHE:?ingest
 # by the record but gone from the queue, or queued after the record began with no event of it. A fleet
 # worker's closes reach the lease holder's record through fleet-dispatch's worker_records, and every
 # machine reads that record (pipeline-read, src/bench/native/chain_run.rs steps_record), so a gap that stays is an event no writer sent.
-# inbox_drift sets the lines the record holds in the inbox step (`notes log --steps` open) against the lines the outbox and every `## Inbox` hold here (the inbox WIP), apart
-# either way: more in the record is a line that left with no event, or one a worker's session wrote
-# to that worker's own outbox (its add event is imported, the line arrives only by its notes sync),
-# fewer is a line the record never saw added. Null when either cannot be read.
 #
 # Each step also carries score (its measure over its bound), verdict (stopped, over at 1 or more,
 # near at 0.8 or more, ok; "-" with no bound or no measure, never ok), why (the top 3 reasons as
 # {reason, n}, counted from the step's own record; always a list, [] when nothing is tallied or the record is unreadable, because hub-core reads it as a Vec and a null fails the whole snapshot) and clears (what ends a stop, in the words of the
 # gate that holds; dispatch only). The intake stage reads its runner's agent-proof state (BENCH_INTAKE_DIR): it is stopped
-# while the runner's standing hold stands, measures the minutes it has stood against intake_stopped_max, and its why is
-# how the runner's passes ended over 24h. The measure is the age p90 against step_age_p90_<step>_max in
-# kpi-thresholds (an empty step measures 0), and for the dispatch stage the minutes the runner's hold has stood
+# while the runner's standing hold stands, measures the minutes it has stood against INTAKE_STOPPED_MAX_MIN (pipeline/snapshot.rs), and its why is
+# how the runner's passes ended over 24h. The measure is the age p90 against step_age_bound there (running and
+# review; queue-starved watches the queued step; an empty step measures 0), and for the dispatch stage the minutes the runner's hold has stood
 # (`fleet-dispatch stopped`, which reads the live hold; none is 0) against DISPATCH_STARVED_MIN. Dispatch is stopped when
 # `fleet-dispatch stopped` says so: any start, a floor one too, ends the hold (agent-proof.sh, ar-4387). headline names the worst step, stopped first (the largest score of them first),
 # then the largest score past 1, a state or a stage, in one sentence (its step is that id); null while none is. The bottleneck is the step
@@ -174,36 +170,33 @@ pipeline_json() {
     --record-tail "$BENCH_RECORD_TAIL" --passes "$BENCH_PASSES" --intake-dir "$BENCH_INTAKE_DIR"
 }
 
-# pipeline_check <age|mix|held|owner|ask-hold|chain-lag> -- one line and exit 1 when the queue's flow is off: the queued
-# step's age p90 past its bound (an empty step passes), or, while the mix
+# pipeline_check <mix|held|owner|ask-hold|chain-lag> -- one line and exit 1 when the queue's flow is off: while the mix
 # is on, a class of service starved (agent-queue mix; off, nothing balances the classes), or a queued item a reap step would return to its board row
 # (the fleet crate's dispatch/heldrows.rs, the one selection the reap and starved read, so the watch never counts a hold no
-# reap step moves: an item with its own PR, one stacked after a PR, one with no row; QUEUE.md "Admission"), or an urgent or high chain whose handoff p90 over 24h is past chain_handoff_p90_max
+# reap step moves: an item with its own PR, one stacked after a PR, one with no row; QUEUE.md "Admission"), or an urgent or high chain whose handoff p90 over 24h is past HANDOFF_P90_MAX_MIN
 # (counting only handoffs whose successor started after the watch's fix watermark, FIX_SINCE, so a merged fix clears it at once; ar-9864), or an active item no session owns (ownerless, the
 # ownerless_running KPI, which reap flags), or a queued item a pending ask names as its task with no ask:<id> tag holding it
 # (ask-hold: a blocked item is queued and held on its ask, so the ask's answer resumes it; a running or review item with
 # a pending ask is a live session waiting, which is fine). Exit 2 when its source cannot be read; ask-hold prints an
-# `unreadable: <what>` line first, which Sentinel reads as "could not check". age, mix, owner, ask-hold and chain-lag are
-# each one Sentinel watch (queue-age, queue-class-starved, queue-ownerless, queue-ask-unheld, chain-lag,
+# `unreadable: <what>` line first, which Sentinel reads as "could not check". mix, owner, ask-hold and chain-lag are
+# each one Sentinel watch (queue-class-starved, queue-ownerless, queue-ask-unheld, chain-lag,
 # in ~/.agent/watches), so one that stays red masks no other.
 pipeline_check() {
   local out
   case "$1" in
-    age) out=$(pipeline_json "$(now)" | bench_store pipeline-check --kind age) ;;
     mix) out=$($BENCH_MIX_CMD 2>/dev/null | bench_store pipeline-check --kind mix) ;;
     held) out=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) && out=$(bench_store held <<<"$out") ;;
     ask-hold) local asks; asks=$(bench_read $BENCH_ASKS_ALL_CMD 2>/dev/null) || { echo "unreadable: agent-ask list --all"; return 2; }
       out=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) && out=$(bench_store ask-hold --asks <(printf '%s\n' "$asks") <<<"$out") || { echo "unreadable: the active queue items"; return 2; } ;;
     owner) out=$(items_owned 2>/dev/null) && out=$(bench_store ownerless --check <<<"$out") ;;
-    chain-lag) local lim; lim=$(kpi_limits)
-      out=$($BENCH_QUEUE_STATS_CMD --since "$(date -d "@$(($(now) - 86400))" +%F)" --fix-since "$FIX_SINCE" 2>/dev/null |
-        bench_store pipeline-check --kind chain-lag --limits "$lim") ;;
-    *) say "usage: fleet-bench pipeline --check age|mix|held|owner|ask-hold|chain-lag"; return 2 ;;
+    chain-lag) out=$($BENCH_QUEUE_STATS_CMD --since "$(date -d "@$(($(now) - 86400))" +%F)" --fix-since "$FIX_SINCE" 2>/dev/null |
+        bench_store pipeline-check --kind chain-lag) ;;
+    *) say "usage: fleet-bench pipeline --check mix|held|owner|ask-hold|chain-lag"; return 2 ;;
   esac || { say "pipeline --check $1: its source cannot be read"; return 2; }
   [ -z "$out" ] || { printf '%s\n' "$out"; return 1; }
 }
 
-# pipeline [--json | --check age|mix|held|owner|ask-hold|chain-lag] -- pipeline_json with the class mix
+# pipeline [--json | --check mix|held|owner|ask-hold|chain-lag] -- pipeline_json with the class mix
 # (agent-queue mix), or a table of it with the bottleneck, the steps taking in more than they let out
 # over 24h, the drift, the doors and the out line, and each class's starts against its share;
 # --check is pipeline_check.
@@ -212,7 +205,7 @@ cmd_pipeline() {
   case "${1:-}" in
     ""|--json) ;;
     --check) pipeline_check "${2:-}"; return ;;
-    *) say "usage: fleet-bench pipeline [--json | --check age|mix|held|owner|ask-hold|chain-lag]"; return 2 ;;
+    *) say "usage: fleet-bench pipeline [--json | --check mix|held|owner|ask-hold|chain-lag]"; return 2 ;;
   esac
   json=$(pipeline_json "$(now)") || return 1
   mix=$($BENCH_MIX_CMD 2>/dev/null | bench_store keep) || mix=null

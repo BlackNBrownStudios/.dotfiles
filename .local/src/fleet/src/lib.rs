@@ -28,6 +28,7 @@ pub mod hosts;
 pub mod json;
 pub mod jsonl;
 pub mod judge;
+pub mod judge_eval;
 pub mod kept;
 pub mod kinds;
 pub mod land;
@@ -60,6 +61,7 @@ pub mod store;
 pub mod streaks;
 pub mod switches;
 pub mod test_pick;
+pub mod text;
 pub mod triage_files;
 pub mod usage;
 
@@ -187,9 +189,9 @@ pub mod front {
         match tool {
             "agent-land" => Some(env!("FLEET_BASH_HASH_AGENT_LAND")),
             "agent-usage" => Some(env!("FLEET_BASH_HASH_AGENT_USAGE")),
-            "agentctl-session-outcomes" => Some(env!("FLEET_BASH_HASH_AGENTCTL_SESSION_OUTCOMES")),
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
             "fleet-dispatch" => Some(env!("FLEET_BASH_HASH_FLEET_DISPATCH")),
+            "judge-eval" => Some(env!("FLEET_BASH_HASH_JUDGE_EVAL")),
             "release-state" => Some(env!("FLEET_BASH_HASH_RELEASE_STATE")),
             _ => None,
         }
@@ -313,6 +315,10 @@ pub mod front {
     /// A native verb: its arguments after the verb's name, and its exit code.
     pub type Verb = fn(&[String]) -> i32;
 
+    /// What a native verb returns for arguments the bash entry still answers: the call goes on to it.
+    /// fleet-bench's kept answers use it, until P252 ports them.
+    pub const ENTRY: i32 = -1; // mechanism: outside every exit code a process can give
+
     /// A tool's `main` with no native verb but `store`: see [`main_with`].
     #[cfg(feature = "front")]
     pub fn main(tool: &str, store: fn(&[String]) -> i32) -> ! {
@@ -366,7 +372,10 @@ pub mod front {
         let word = args.first().cloned().unwrap_or_default();
         if let Some((_, verb)) = verbs.iter().find(|(name, _)| word == *name) {
             match skew(&dir) {
-                Ok(None) => std::process::exit(verb(&text(args.get(1..).unwrap_or_default()))),
+                Ok(None) => match verb(&text(args.get(1..).unwrap_or_default())) {
+                    ENTRY => {}
+                    rc => std::process::exit(rc),
+                },
                 Ok(Some(now)) => stale(now),
                 Err(e) => die(tool, EX_CONFIG, &e),
             }
@@ -611,7 +620,7 @@ mod tests {
         assert!(v.ends_with(&format!(" bash {bash}")), "{v}");
         assert_eq!(front::SRC_HASH.len(), 16);
         assert_eq!(bash.len(), 16);
-        for other in ["agent-land", "fleet-dispatch"] {
+        for other in ["agent-land", "fleet-dispatch", "judge-eval"] {
             assert_ne!(Some(bash), front::bash_hash(other), "one hash a tool");
         }
         assert_eq!(front::bash_hash("fleet-forge"), None);
