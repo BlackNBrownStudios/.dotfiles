@@ -894,8 +894,8 @@ EOF
   assert_output '[10,2,{"runs":9,"green":7,"pass":0.7778},{"runs":4,"red":1},{"runs":8,"green":6,"pass":0.75},1.0,3.5,6]'
   assert_equal "$(cat "$SANDBOX/cif-args")" "--repo O/game --base trunk --days 1.000000 --until 2026-10-28T07:00:00Z --json"
   # one refused read makes the night's CI partial (ar-11280): the readers get a deadline to wait to
-  [ "$(cat "$SANDBOX/cif-wait")" -ge $((before + 2700)) ]
-  [ "$(cat "$SANDBOX/cif-wait")" -le $(($(date +%s) + 2700)) ]
+  [ "$(cat "$SANDBOX/cif-wait")" -ge $((before + 3600)) ]
+  [ "$(cat "$SANDBOX/cif-wait")" -le $(($(date +%s) + 3600)) ]
   local since until; since=$(date -d '2026-10-27 00:00' +%s) until=$(date -d '2026-10-28 00:00' +%s)
   assert_equal "$(cat "$SANDBOX/hub-args")" "ci pass --since $since --until $until
 ci hosts --since $((until - 7 * 86400)) --until $until --last 50
