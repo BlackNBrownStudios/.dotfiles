@@ -523,9 +523,9 @@ blocker_and_nice() {
 }
 
 # A systemd unit writes a line on every run, so its second line about one red is no sibling of its first (ar-11563).
-@test "session lines: a model dup of a row the same systemd unit wrote joins it, a unit being no session" {
-  agent_board '- [ ] check(asks): the reds of store-sync-fresh need a call #high <!-- id:sc-5 -->\n  was: check(asks): Reds of store-sync-fresh need a call #agent #from/agent-ask-deliver.service\n'
-  sheet '- [ ] check(asks): the watch store-sync-fresh is red again and needs a call #agent #from/agent-ask-deliver.service\n' ''
+@test "session lines: a model dup of a row the same systemd unit (its name holding an @) wrote joins it, a unit being no session" {
+  agent_board '- [ ] check(asks): the reds of store-sync-fresh need a call #high <!-- id:sc-5 -->\n  was: check(asks): Reds of store-sync-fresh need a call #agent #from/ask-deliver@home.service\n'
+  sheet '- [ ] check(asks): the watch store-sync-fresh is red again and needs a call #agent #from/ask-deliver@home.service\n' ''
   answer '{"n": 1, "action": "dup", "id": "sc-5", "why": "the same red"}'
   run "$TRIAGE"
   assert_success

@@ -388,10 +388,15 @@ pub(super) fn waits_on(text: &str, line: &str) -> bool {
 /// (`#from/agent-ask-deliver.service`) is no item: it writes a line on every run, so two of its
 /// lines are not one session's, and one red's second line is a twin of its first (ar-11563).
 pub(crate) fn origin_item(text: &str) -> Option<String> {
+    // the whole word, since a tag ends at the `@` of `sync@home.service`
+    let unit = |w: &str| w.starts_with("#from/") && w.ends_with(".service");
+    if text.split_whitespace().any(unit) {
+        return None;
+    }
     md::find_hashtags(text)
         .into_iter()
         .find_map(|t| t.strip_prefix("from/").map(str::to_lowercase))
-        .filter(|o| !o.is_empty() && !o.ends_with(".service"))
+        .filter(|o| !o.is_empty())
 }
 
 /// Whether the row at index `i` of `lines` is a sibling of the session line `from`: it came from
@@ -525,7 +530,7 @@ pub(super) fn similar_where<'a>(
 }
 
 /// `notes ptask <name> similar <text> [--top N] [--json]`: the open rows closest to `text`, TSV
-/// `id<TAB>percent<TAB>row text` (`-` for a row with no id yet), or one JSON array of
+/// `id<TAB>percent<TAB>row text` (`-` for an `--epic` row with no id yet), or one JSON array of
 /// `{id, percent, text, kind, owner}`. Reads only: the triager shows a model these few rows
 /// ([`closest`]), not the board, so a twin missing here is filed again. With `epic` it is the
 /// [`shortlist`], on both lanes whatever `lane` is, printed by [`print_hits`]: for an epic, the
@@ -587,8 +592,8 @@ pub fn similar_rows(p: &Profile, name: &str, a: &SimilarArgs) -> Result<i32> {
     Ok(0)
 }
 
-/// The least share, in percent, at which [`similar`] lists a row. It compares two titles; a session's
-/// paragraph is read by [`closest`].
+/// The least percent at which [`similar`] (two titles) and [`closest`] (a session's paragraph) list
+/// a row.
 pub(super) const MIN_SIMILAR: usize = 20;
 
 /// The least share at which an epic's own slots list an epic or a plan, half [`MIN_SIMILAR`]: a

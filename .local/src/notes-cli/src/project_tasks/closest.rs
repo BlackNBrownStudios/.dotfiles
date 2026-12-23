@@ -4,15 +4,12 @@
 //! words, with the paragraph kept under it. Scored title against title ([`share`]), a paragraph
 //! never reaches [`MIN_SIMILAR`] of the row it repeats, so triage was shown no candidate for 288 of
 //! the 313 follow-ups it filed on 2026-12-20 to 12-22 and filed one fault up to seven times
-//! (ar-11563). So a row is read whole here, and a word counts by how few rows hold it.
+//! (ar-11563). So a row's own lines are read too, and a word counts by how few rows hold it. The
+//! floor is the same [`MIN_SIMILAR`]: of 40 follow-ups of those days whose twin was open when they
+//! were filed it lists the twin for 36 (2 by title alone), and the median line is shown 1 row.
 
 use super::*;
-use std::collections::HashMap;
-
-/// The least [`alike`], in percent, at which [`closest`] lists a row. Read off 40 follow-ups of
-/// 2026-12-20 to 12-22 whose twin was open when they were filed: 10 lists it for 37, 15 for 31, and
-/// the median line of the 313 filed is shown 3 rows, the longest list 10 (ar-11563).
-pub(super) const ALIKE_MIN: usize = 10;
+use std::collections::{BTreeSet, HashMap};
 
 /// The words of `text` that can tell one row from another, lower-cased: runs of 3 or more letters,
 /// digits and `_`, tags and stamps aside, so `cmd_reload's` and `(cmd_reload)` are one word.
@@ -36,28 +33,32 @@ fn alike(a: &Words, b: &Words, weight: impl Fn(&str) -> f64) -> usize {
 }
 
 /// The open rows of `content` closest to the line `text`, best first, at most `top`, each with its
-/// percent: the higher of its title [`share`] (so every row [`similar`] lists is listed, and with
-/// it every [`near_twin`] the writer would refuse) and how [`alike`] the line is to the whole row,
-/// title and the lines under it (`was:`, `goal:`, `check:`). A word weighs by how rare it is among
-/// the open rows. No [`sibling`] of the line's own `#from/` item is listed, nor a row it [`waits_on`].
+/// percent: the higher of its title [`share`] (so every row with an id that [`similar`] lists is
+/// listed, and with it every [`near_twin`] the writer would refuse) and how [`alike`] the line is to
+/// the row's title or to one line under it (`was:`, `goal:`, `check:`), whichever is closest. Each is
+/// scored on its own, so a row is as easy to find however long its brief grows. A word weighs by how
+/// rare it is among the rows, and never nothing: a board of one row still finds it. A line with no
+/// id is no candidate, so what waits in the Inbox takes no place. No [`sibling`] of the line's own
+/// `#from/` item is listed, nor a row it [`waits_on`].
 pub(super) fn closest<'a>(content: &'a str, text: &str, top: usize) -> Vec<(usize, &'a str)> {
     let lines: Vec<&str> = content.lines().collect();
-    let rows: Vec<(usize, Words)> = (0..lines.len())
-        .filter(|&i| md::is_open_task(lines[i]))
-        .map(|i| {
-            let mut words = body_words(&md::task_text(lines[i]));
-            for d in md::row_details(&lines, i) {
-                words.extend(body_words(&d));
-            }
-            (i, words)
+    let rows: Vec<(usize, &str, Vec<Words>)> = crate::sheet::identity_rows(content)
+        .into_iter()
+        .filter(|(_, l)| md::row_id(l).is_some())
+        .map(|(n, l)| {
+            let under = md::row_details(&lines, n - 1);
+            let parts = std::iter::once(md::task_text(l)).chain(under);
+            (n - 1, l, parts.map(|p| body_words(&p)).collect())
         })
         .collect();
     let mut held: HashMap<&str, usize> = HashMap::new();
-    for w in rows.iter().flat_map(|(_, words)| words) {
-        *held.entry(w).or_default() += 1;
+    for (_, _, parts) in &rows {
+        for w in parts.iter().flatten().collect::<BTreeSet<_>>() {
+            *held.entry(w).or_default() += 1;
+        }
     }
     let total = rows.len() as f64 + 1.0;
-    let weight = |w: &str| (total / (held.get(w).copied().unwrap_or(0) as f64 + 1.0)).ln();
+    let weight = |w: &str| (1.0 + total / (held.get(w).copied().unwrap_or(0) as f64 + 1.0)).ln();
     let titled: HashMap<&str, usize> = similar(content, text, usize::MAX)
         .into_iter()
         .map(|(pct, l)| (l, pct))
@@ -65,11 +66,11 @@ pub(super) fn closest<'a>(content: &'a str, text: &str, top: usize) -> Vec<(usiz
     let want = body_words(text);
     let mut hits: Vec<(usize, &str)> = rows
         .iter()
-        .filter_map(|(i, have)| {
-            let line = lines[*i];
-            let whole = Some(alike(&want, have, weight)).filter(|p| *p >= ALIKE_MIN);
-            let pct = whole.max(titled.get(line).copied())?;
-            (!sibling(&lines, *i, text) && !waits_on(text, line)).then_some((pct, line))
+        .filter_map(|(i, line, parts)| {
+            let part = parts.iter().map(|p| alike(&want, p, weight)).max();
+            let pct = part.max(titled.get(line).copied())?;
+            (pct >= MIN_SIMILAR && !sibling(&lines, *i, text) && !waits_on(text, line))
+                .then_some((pct, *line))
         })
         .collect();
     hits.sort_by_key(|h| std::cmp::Reverse(h.0));

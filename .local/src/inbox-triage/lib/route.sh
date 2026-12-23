@@ -208,7 +208,11 @@ own_link_dup() {
 
 # from_item <text>: the item a session's line came from (its #from/<item>), lower-cased, or empty. A systemd unit
 # (agent-ask-deliver.service) is no item, as notes-cli `origin_item` reads it: its lines are not one session's.
-from_item() { local re=' #from/([A-Za-z0-9_-]+)(\.service)?'; [[ " $1" =~ $re && -z "${BASH_REMATCH[2]}" ]] && printf '%s\n' "${BASH_REMATCH[1],,}" || :; }
+from_item() {
+  local re=' #from/([^[:space:]]+)' word; [[ " $1" =~ $re ]] || return 0
+  word="${BASH_REMATCH[1],,}"
+  [[ "$word" == *.service ]] || printf '%s\n' "${word%%[^a-z0-9_-]*}"
+}
 
 # follow_up_of <text>: from_item, or empty when the line also waits on that item (#outbox/<item>): a plan phase a
 # session added --after outbox/<its own item> carries both, and is the row waiting on the follow-up, never the
