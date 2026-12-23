@@ -109,14 +109,14 @@ FLOW_CREATOR=github-actions
 # Provenance (docs/operations/release-state.md, Provenance): whether a tag, a Deployment or what a
 # channel serves came through the release flow. The rule is the front's (`release-state
 # provenance`, fleet crate release_state::prov); prov runs it, one JSON line a value.
-prov() { front provenance "$@"; }
-# front <verb or store op...>: release-state's native side, which adds the telemetry and the facts
+prov() { native provenance "$@"; }
+# native <verb or store op...>: release-state's native side, which adds the telemetry and the facts
 # to the rows too (`store telemetry`, `store facts`; release_state::facts and ::links). refresh checks
 # the front's `--version` before it probes anything, so a stale or missing front (built against
 # other bash, exit 3) stops it with the snapshot untouched, never a run that reads every value legacy.
 # The front is handed $MAP, so it reads the registry this run read (it alone would take
 # AGENT_QUEUE_PROJECT_MAP first).
-front() { AGENT_QUEUE_PROJECT_MAP="$MAP" "$SPLIT_BIN/release-state" "$@"; }
+native() { AGENT_QUEUE_PROJECT_MAP="$MAP" "$SPLIT_BIN/release-state" "$@"; }
 
 # targets_json -> one JSON object per line: {project, target}, implicit release rows included.
 targets_json() {
@@ -634,7 +634,7 @@ row() {
   d="$(deploys "$proj" "$t")"
   p="$(pinned "$proj" "$t" "$d" "$tag")"
   l="$(live "$t")"
-  tel="$(front store telemetry "$t")" || return 1
+  tel="$(native store telemetry "$t")" || return 1
   now="$(now_epoch)"
   local pv lv lsrc psrc lver pb lb
   pv="$(jq -r '.value // empty' <<<"$p")"
@@ -762,7 +762,7 @@ refresh_snapshot() {
   # From the merged rows, so a subset refresh still judges every project on all its channels.
   # FETCHED goes with them: a branch this run already fetched is not fetched again.
   for k in "${!FETCHED[@]}"; do printf '%s\t%s\n' "$k" "${FETCHED[$k]}"; done >"$tmp/fetched"
-  front store facts "$out" --since "$RELEASE_NOTES_SINCE" --fetched "$tmp/fetched" >"$out.f" && mv -f "$out.f" "$out" \
+  native store facts "$out" --since "$RELEASE_NOTES_SINCE" --fetched "$tmp/fetched" >"$out.f" && mv -f "$out.f" "$out" \
     || { rm -rf "$out" "$out.f" "$tmp"; die "cannot write the facts"; }
   rm -rf "$tmp"
   summary="$(jq -r '.rows | "\(length) rows, \(map(select(.status == "drift")) | length) drift, \(map(select(.status == "unknown")) | length) unknown"' "$out")" \

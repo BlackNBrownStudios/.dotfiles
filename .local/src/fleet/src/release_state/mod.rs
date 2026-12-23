@@ -19,15 +19,13 @@ pub use verbs::VERBS;
 use crate::call::{front, need, Call};
 use std::io::Write;
 
-const TOOL: &str = "release-state";
-
 /// The ops refresh calls: `telemetry <target>` and `facts <snapshot-file> --since <day> --fetched
 /// <file>`.
 pub fn store(args: &[String]) -> i32 {
-    front(TOOL, args, &[], dispatch)
+    front("release-state", args, &[], answer)
 }
 
-fn dispatch(c: &Call) -> Result<i32, String> {
+fn answer(c: &Call) -> Result<i32, String> {
     let out = match c.op.as_str() {
         "telemetry" => {
             c.refuse_unless(|_| false)?;
