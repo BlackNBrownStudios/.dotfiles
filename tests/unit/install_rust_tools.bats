@@ -179,6 +179,8 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
 }
 
 @test "the build-scope program runs the command, and says why on stdout when the slice has no room for it" {
+  # A slot of its own: a wait of 0s fails on the suite's, which another file's build may hold.
+  export DOTFILES_AUTOPULL_BUILD_DIR="$BATS_TEST_TMPDIR/build"
   slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 8156
   PATH="$BIN:$PATH" run --separate-stderr "$REPO_ROOT/.local/bin/build-scope" 0 '' echo built
   assert_failure 76
