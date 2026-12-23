@@ -83,6 +83,7 @@ const TABLES: &[&Ops] = &[
     super::locks::OPS,
     super::stalled::OPS,
     super::rowstate::OPS,
+    super::pass_lines::OPS,
     super::status::OPS,
     super::reads::OPS,
     super::record::OPS,

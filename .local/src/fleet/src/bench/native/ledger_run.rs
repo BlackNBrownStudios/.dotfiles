@@ -9,6 +9,8 @@
 //!   FILE holds the chain section's lines, which the caller counts (`kpi --check` hands over the pass's
 //!   own chain count, or none, ar-7464).
 //! - `store ledger-grown FILE`: the check of the counts in FILE, as `ledger --check` prints it.
+//! - `store kpi-unreadable --now T`: an `unreadable:` line for each KPI of the JSON on stdin this machine
+//!   cannot count now, exit 2 when there is one, so `kpi --check` never reads it as clear.
 
 use super::io::{self, Cache};
 use super::reds::live;
@@ -227,6 +229,20 @@ fn worktrees_unreadable(t: i64) -> Result<Option<String>, String> {
     Ok(worktrees::unreadable(&rows, &hosts, t, stale_h))
 }
 
+/// `kpi-unreadable`'s lines: close_to_start_p90_s off the lease holder, whose log it is, and
+/// worktrees_held with a roster host's worktree-gc dark or the roster unread.
+fn unreadable(kpis: &Value, t: i64) -> Result<String, String> {
+    let has = |k: &str| matches!(kpis, Value::Obj(kv) if kv.iter().any(|(x, _)| x == k));
+    let mut lines = String::new();
+    if has("close_to_start_p90_s") {
+        lines += &super::close::unreadable().unwrap_or_default();
+    }
+    if has("worktrees_held") || has("worktrees_held_over_7d") {
+        lines += &worktrees_unreadable(t)?.unwrap_or_default();
+    }
+    Ok(lines)
+}
+
 /// The JSON a setting's command printed, none when it printed none.
 fn command_json(key: &str) -> Option<Value> {
     let words = io::words(&conf::get(key));
@@ -332,7 +348,7 @@ pub(super) fn verb(args: &[String]) -> i32 {
     }
 }
 
-const OPS: [&str; 3] = ["ledger-counts", "ledger-grown", "worktrees-unreadable"];
+const OPS: [&str; 3] = ["ledger-counts", "ledger-grown", "kpi-unreadable"];
 
 pub(super) fn op(c: &Call) -> Option<i32> {
     if !OPS.contains(&c.op.as_str()) {
@@ -344,11 +360,12 @@ pub(super) fn op(c: &Call) -> Option<i32> {
             return Ok(check(&io::text(Path::new(f)), &launches::files()));
         }
         let t = crate::call::whole(c, "--now")?;
-        if c.op == "worktrees-unreadable" {
-            return Ok(worktrees_unreadable(t)?.map_or(0, |line| {
-                io::out(&line);
-                2
-            }));
+        if c.op == "kpi-unreadable" {
+            let kpis = std::io::read_to_string(std::io::stdin()).map_err(|e| e.to_string())?;
+            let kpis = json::parse(&kpis).ok_or("stdin holds no JSON")?;
+            let lines = unreadable(&kpis, t)?;
+            io::out(&lines);
+            return Ok(if lines.is_empty() { 0 } else { 2 });
         }
         let all = counts(t, &super::ops::cache(c)?, &Given(c));
         if c.flag("--json").is_none() {

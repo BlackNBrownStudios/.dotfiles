@@ -9,6 +9,7 @@ use std::path::PathBuf;
 /// `KEY`, its default as the entry writes it (`$HOME`, `$PUB`, `$PRIV` and `$BOARD_SHIP_DAYS` expand in [`get`]).
 pub const DEFAULTS: &[(&str, &str)] = &[
     ("BENCH_WINDOW_H", "24"),
+    ("BENCH_GAP_CAP_MIN", "20"),
     ("BENCH_QUEUE_DAYS", "7"),
     ("BENCH_POINTS_STEP_MIN", "15"),
     ("BENCH_SIZES_DAYS", "28"),
@@ -237,7 +238,7 @@ pub fn headroom() -> String {
     })
 }
 
-/// One JSON line per dispatch pass (fleet-dispatch pass_record).
+/// One JSON line per dispatch pass (dispatch/pass_lines.rs, pass-record).
 pub fn passes() -> String {
     env_or("BENCH_PASSES", || {
         agentctl_state("fleet-dispatch/passes.jsonl")

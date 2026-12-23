@@ -12,7 +12,8 @@
 //! - `epics-read` and `epics-sample`: epics_run.rs.
 //! - `prom-snapshot`, `merge-rows` and `runs-between`: throughput_run.rs.
 //! - `sections-section --now T`: the scorecard's sections line (review.rs `op`).
-//! - `ledger-counts`, `ledger-grown` and `worktrees-unreadable`: ledger_run.rs; `rules`: rules_run.rs.
+//! - `bottleneck-section --now T`: bottleneck.rs.
+//! - `ledger-counts`, `ledger-grown` and `kpi-unreadable`: ledger_run.rs; `rules`: rules_run.rs.
 //! - `room-read`: the board's `<open> <days>`, then the room line (room.rs).
 //! - `chain-counts` and `pipeline-read`: chain_run.rs.
 //! - `chain-snapshot` and `chain-unread`: chain_verbs.rs.
@@ -42,6 +43,7 @@ pub fn answer(c: &Call) -> Option<i32> {
         .or_else(|| super::chain_verbs::op(c))
         .or_else(|| super::reds::answer(c))
         .or_else(|| super::throughput_run::op(c))
+        .or_else(|| super::bottleneck::op(c))
         .or_else(|| super::ledger_run::op(c))
         .or_else(|| super::rules_run::op(c))
 }

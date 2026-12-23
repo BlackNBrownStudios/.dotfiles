@@ -248,7 +248,7 @@ pub(crate) struct Gate {
     repos: String,
     pub(super) cleanup_projects: String,
     cleanup_not: String,
-    projects: Value,
+    pub(super) projects: Value,
     tried: HashSet<String>,
     cache: Mutex<Cache>,
 }

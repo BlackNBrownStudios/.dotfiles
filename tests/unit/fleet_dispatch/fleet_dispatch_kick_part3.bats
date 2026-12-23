@@ -56,6 +56,39 @@ echo \"game-agent-\$k\""
 }
 
 
+# ar-9918: a serve read whose room the round's launches took whole is no read of the room: its line says room null, so
+# close_to_start_p90_s does not end at it the closes the round's own read owed (63 of 270 ended there, a start a median
+# 109 s later). Launches 1 to 3 hold until the wake has been read; one live session and a target of 4 leave the round
+# room 3, so the serve's room is 3 less the 3 launching: 0 with two items still queued.
+@test "a serve read whose room the round's launches took whole records room null, not 0 (ar-9918)" {
+  five_items
+  export ACCT_FLEET_CAP=4
+  fleet_state 1 1
+  rm -f "$FLEET_DISPATCH_DIR/.wake"   # the adds are wakes of their own
+  local pid k f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
+  mkfifo "$SANDBOX/in.1"
+  for k in 1 2 3; do mkfifo "$SANDBOX/go.$k"; done
+  wt_counted "[ \$k != 1 ] || echo in > '$SANDBOX/in.1'
+[ \$k -gt 3 ] || cat \"$SANDBOX/go.\$k\" >/dev/null
+echo \"game-agent-\$k\""
+  release() { for k in 1 2 3; do timeout 10 bash -c ': > "$1"' _ "$SANDBOX/go.$k" || true; done; }
+  "$REPO_ROOT/.local/bin/fleet-dispatch" kick > "$SANDBOX/kick.out" 2>&1 &
+  pid=$!
+  timeout 30 cat "$SANDBOX/in.1" >/dev/null || { release; wait "$pid"; fail "launch 1 never started: $(cat "$SANDBOX/kick.out")"; }
+  echo "$(date +%s) item-moved during-launch" > "$FLEET_DISPATCH_DIR/.wake"
+  timeout 30 grep -m1 -q 'no room beside the 3 launching' <(tail --pid="$pid" -n +1 -f "$SANDBOX/kick.out") ||
+    { release; kill "$pid" 2>/dev/null; wait "$pid" || :; fail "the serve did not read the wake beside the held launches: $(cat "$SANDBOX/kick.out")"; }
+  release
+  wait "$pid" || fail "the kick failed: $(cat "$SANDBOX/kick.out")"
+  # The round's own read owed 3 starts (room 3); the serve's read, with them all launching, owes none and ends nothing.
+  run jq -c '[.room, .runnable]' "$f"
+  assert_line --index 0 '[3,5]'
+  assert_line --index 1 '[null,5]'
+  # NEGATIVE CONTROL: only the serve's read is null: the round's own read and the rounds after it record a number.
+  assert_equal "$(jq -c 'select(.room == null)' "$f" | wc -l)" 1
+}
+
+
 # ar-9011: a serve whose pick failed with only its round's launches pending looped in start_items with no pick,
 # silent, until a pass waited on the lock: a round's launches phase ran 1396 s on 2026-12-12. Here every item is heavy:
 # round one launches 2, which take all 4 units, so the serve beside them has room for sessions but no unit and its pick
@@ -86,6 +119,8 @@ echo \"game-agent-\$k\""
   assert_output --regexp "kick: run units: h3 \(heavy needs 2 run units, 0 free\).* beside the 2 launching, the next round reads it with them done"
   # Round one's two started, each named once: the serve started none of its own.
   assert_equal "$(grep -c 'kick: started queue item h[12]' <<<"$output")" 2
+  # ar-11042: it had room and readied nothing beside them, so its read is room null, never a 0 that ends round one's closes.
+  assert_equal "$(jq -sc '[.[0:2][].room]' "$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl")" '[2,null]'
 }
 
 

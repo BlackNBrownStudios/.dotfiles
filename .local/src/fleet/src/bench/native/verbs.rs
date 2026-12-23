@@ -28,6 +28,7 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("forecast", super::epics_run::forecast_verb),
     ("epics", super::epics_run::epics_verb),
     ("throughput", super::throughput_run::throughput),
+    ("bottleneck", super::bottleneck::verb),
     ("chain", super::chain_verbs::chain),
     ("pipeline", super::chain_verbs::pipeline),
     ("prio-defaults", super::chain_verbs::prio_defaults),

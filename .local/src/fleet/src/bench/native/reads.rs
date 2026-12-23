@@ -199,12 +199,15 @@ pub fn state_file() -> Result<PathBuf, String> {
         .ok_or_else(|| "agent-core state file failed".to_string())
 }
 
+/// The lease holder's name, none when it is not known.
+pub fn holder() -> Option<String> {
+    let h = io::command_ok(&[&lease_tool(), "holder"])?;
+    Some(h.trim().to_string()).filter(|h| !h.is_empty())
+}
+
 /// The lease holder's name when another machine holds it.
 pub fn holder_remote() -> Option<String> {
-    let h = io::command_ok(&[&lease_tool(), "holder"])?
-        .trim()
-        .to_string();
-    (!h.is_empty() && h != crate::hosts::this_host()).then_some(h)
+    holder().filter(|h| *h != crate::hosts::this_host())
 }
 
 /// The holder's shell for `holder_ingest`: the record as a path under its own home, whole or only the

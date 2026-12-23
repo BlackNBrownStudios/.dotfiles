@@ -266,7 +266,7 @@ stuck_rows() {
 }
 
 # starts_failing <cut epoch> -> one line when the run passes since <cut> failed at least two starts and more than
-# they made, else nothing. In passes.jsonl (pass_record) a FAILED line whose gate is "a start failed" is one failed
+# they made, else nothing. In passes.jsonl a FAILED line whose gate is "a start failed" is one failed
 # start, and `started` counts the rest; a kick writes no line there, failed or not, so it counts on neither side.
 # One failure is a blip the next pass retries; two that outnumber the starts are a pattern. Each ts (`date -Is`)
 # is read to an epoch with its own offset (JQ_EPOCH), so a DST change does not move the window, and a torn line is skipped.

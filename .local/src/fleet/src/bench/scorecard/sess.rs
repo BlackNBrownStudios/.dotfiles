@@ -66,6 +66,7 @@ mod tests {
             ),
         );
         let b = Bottleneck {
+            scope: "all",
             pool: &null,
             jobs: &null,
             top: &null,
@@ -76,7 +77,7 @@ mod tests {
             "waiting",
             "Sessions waiting on you",
             "waiting_min",
-            "waiting_now_min",
+            WAITING.0,
         );
         assert_eq!(row.at("detail").text(), "s:9 24h (29h unbroken), s:8 1h");
         assert_eq!(row.at("top").items()[0].at("now_h").f(), 29.0);

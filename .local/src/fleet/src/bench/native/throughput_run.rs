@@ -239,7 +239,7 @@ fn merge_rows(until: i64, since: i64) -> String {
 }
 
 /// The run ledger's rows that ended after `from` and by `to`; None when the ledger cannot be read.
-fn runs_between(from: i64, to: i64) -> Option<String> {
+pub(super) fn runs_between(from: i64, to: i64) -> Option<String> {
     let text = fs::read(conf::get("BENCH_RUNS_TSV")).ok()?;
     let ended = |line: &&str| {
         let first = line.split('\t').next().unwrap_or_default();
@@ -294,19 +294,4 @@ pub fn op(c: &Call) -> Option<i32> {
         io::say(&format!("store: {e}"));
         2
     }))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_scorecards_bash_names_the_hosted_pool_the_same() {
-        // Read as the test runs: an include_str! would make it an input of every binary built from here.
-        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../fleet-bench/lib/scorecard.sh");
-        let bash = std::fs::read_to_string(p).unwrap();
-        let line = format!(r#"POOL_HOSTED='"pool", "{HOSTED}", "hosted", "true"'"#);
-        assert!(bash.contains(&line), "scorecard.sh lacks {line}");
-    }
 }

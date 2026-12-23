@@ -52,7 +52,7 @@ fn key2(v: &Value, a: &str, b: &str) -> String {
     format!("{}:{}", v.at(a).text(), v.at(b).text())
 }
 
-/// A dispatch pass in a few words: a start (on a floor or not), else the gate pass_record wrote.
+/// A dispatch pass in a few words: a start (on a floor or not), else the gate dispatch/pass_lines.rs wrote.
 fn pass_why(p: &Value) -> Value {
     if p.at("outcome").as_str() == Some("WORKED") {
         return st(if p.at("floor").truthy() {

@@ -48,6 +48,7 @@ pub mod movedgates;
 pub(crate) mod op;
 pub mod orphans;
 pub mod pace;
+mod pass_lines;
 pub mod pass_log;
 pub mod picks;
 pub(crate) mod place;

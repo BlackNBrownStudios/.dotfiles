@@ -14,16 +14,20 @@
 //!     `<rc> NUL <harness> NUL <model> NUL <host> NUL <why> NUL`: the first candidate a machine runs, on
 //!     H (where the pick put it, empty for here) or moved off it; rc 1 for none, 2 when claude was the one to try
 //! unplaced                     a line for each project and reason no worker could take its queued items (`var queue`, not `var item`)
+//! room-fits --room N --before N
+//!     `<fits> <runnable>`: the queued items nothing holds (`var queue`) and the starts up to room N they make now; fits is null when
+//!     it is 0 only because the round's own launches took a room that fit some (before: the room without them)
 
 use super::held::lanes;
 use super::lease::{Lease, Ties};
-use super::op::{line, lines, Ops};
+use super::op::{int, line, lines, Ops};
 use super::pace::{has_tag, num};
 use super::place::Table;
 use super::routing::{agent, is_canary, Pass, Router};
 use super::stack::stack_dir;
+use super::startrows::item_units;
 use super::{key_text, sys, worker};
-use crate::call::{say, Call};
+use crate::call::{emit, say, Call};
 use crate::json::{self, Value};
 use crate::queue::hold::has_word;
 use agent_core::fmt::noun;
@@ -303,7 +307,7 @@ impl Placer {
     /// the roomiest worker and took 211 of 580 starts in three days (ar-7609).
     fn place(&self, agent: Option<&str>, first: bool) -> Option<String> {
         let t = &self.t;
-        let need = i64::from(super::startrows::item_units(&self.it));
+        let need = i64::from(item_units(&self.it));
         let oom = key_text(&self.it, "oom");
         let mut best: Option<(i64, String)> = None;
         for name in self.takers(agent, first) {
@@ -441,6 +445,44 @@ impl Placer {
         };
         gaps.iter().map(one).collect()
     }
+
+    /// The starts up to `room` those items make now: each takes its run units from the first machine
+    /// that takes it and has them left, a worker's free ones or this machine's `units_free`. A
+    /// worker's free unit is no start for an item that stays here by design or on a harness it does
+    /// not run (ar-4935: room read 22 to 33 while this machine was full and every item was stacked).
+    fn fits(&mut self, items: &[Value], room: i64) -> i64 {
+        let own = self.t.var("units_free").parse().unwrap_or(0);
+        let mut left: BTreeMap<String, i64> =
+            (self.t.workers().map(|w| (w.to_string(), self.t.free(w)))).collect();
+        left.insert(self.t.me.clone(), own);
+        let mut n = 0;
+        for it in items {
+            if n >= room || left.values().all(|u| *u < 1) {
+                break;
+            }
+            self.take(it.clone());
+            let need = i64::from(item_units(it));
+            let agent = self.host_agent();
+            let open = |name: &String| {
+                left.get(name).is_some_and(|u| *u >= need) && self.t.why(name, need).is_none()
+            };
+            if let Some(name) = self.takers(agent.as_deref(), false).into_iter().find(open) {
+                *left.entry(name).or_default() -= need;
+                n += 1;
+            }
+        }
+        n
+    }
+}
+
+/// The queued items nothing holds, which a pass could start.
+fn runnable(queue: Vec<Value>) -> Vec<Value> {
+    let open = |it: &Value| {
+        it.str_at("state") == "queued"
+            && matches!(it.at("hold"), Value::Null)
+            && it.str_at("mode") != "job"
+    };
+    queue.into_iter().filter(open).collect()
 }
 
 fn project(it: &Value) -> String {
@@ -490,6 +532,20 @@ pub(crate) const OPS: &Ops = &[
         let mut p = Placer::load(c)?;
         let queue = json::values(p.t.var("queue"));
         lines(p.unplaced(queue))
+    }),
+    ("room-fits", &["--room", "--before"], 0, |c| {
+        let (room, before) = (int(c, "--room")?, int(c, "--before")?);
+        let mut p = Placer::load(c)?;
+        let items = runnable(json::slurp(p.t.var("queue"), "the active queue")?);
+        let fits = p.fits(&items, room);
+        let took = fits == 0 && p.fits(&items, before) > 0;
+        let fits = if took {
+            "null".into()
+        } else {
+            fits.to_string()
+        };
+        emit(format!("{fits} {}", items.len()));
+        Ok(0)
     }),
 ];
 
@@ -726,5 +782,43 @@ mod tests {
             .starts_with("held for the workflow scope"));
         // A project that maps no repo names none.
         assert!(p.unplaced(vec![item("")]).is_empty());
+    }
+
+    #[test]
+    fn a_room_fits_the_starts_its_machines_take_now_and_no_item_that_stays_here() {
+        let item = |more: &str| v(&format!(r#"{{"project":"p","state":"queued"{more}}}"#));
+        let fits = |items: &[Value], room, own: &str| {
+            let mut p = placer("{}");
+            // A checkout this machine has, which the workers list too.
+            p.router.gate.projects = v(r#"{"paths":{"/":"p"}}"#);
+            for row in &mut p.t.roster {
+                row.put("repos", v(r#"["/"]"#));
+            }
+            p.t.set("var", "units_free", own);
+            p.fits(items, room)
+        };
+        let free: i64 = ["w1", "w2"].iter().map(|w| placer("{}").t.free(w)).sum();
+        let plain = vec![item(""); free as usize + 4];
+        // This machine's units and each worker's free ones, up to room.
+        assert_eq!(fits(&plain, 99, "2"), free + 2);
+        assert_eq!(fits(&plain, 3, "2"), 3);
+        assert_eq!(fits(&plain, 0, "2"), 0);
+        // A stacked item starts here alone, so a worker's free unit is no start for it (ar-4935).
+        let stacked = vec![item(r#","stacked_on":"o/r#1""#); 4];
+        assert_eq!(fits(&stacked, 99, "0"), 0);
+        assert_eq!(fits(&stacked, 99, "1"), 1);
+        // A heavy item takes two units.
+        let heavy = vec![item(r#","weight":"heavy","stacked_on":"o/r#1""#); 4];
+        assert_eq!(fits(&heavy, 99, "3"), 1);
+    }
+
+    #[test]
+    fn a_held_a_running_and_a_job_item_are_not_runnable() {
+        let queue = json::values(
+            r#"{"slug":"a","state":"queued"}{"slug":"b","state":"queued","hold":"x"}{"slug":"c","state":"running"}{"slug":"d","state":"queued","mode":"job"}"#,
+        );
+        let left = runnable(queue);
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].str_at("slug"), "a");
     }
 }

@@ -60,6 +60,8 @@
 #   fleet-bench kpi [--json] [--vitals | --at T | --trend DAYS | --check [ERE]] [--live]
 #                                KPIs over 7d and 28d of human sessions (the token ones from the
 #                                nightly token-usage snapshots, sandboxed_lane_pct from BENCH_CALLS, pool_busy_share from Prometheus,
+#                                close_to_start_p90_s from BENCH_ROOM_LOG and the queue (on the lease holder only: elsewhere null,
+#                                and --check on it exits 2, unreadable:),
 #                                the churn_* rows from the notes ingest record and the dotfiles merge log),
 #                                owner_debt and unowned counted now by BENCH_OWNERS_CMD (fact-owners count --json),
 #                                unrecorded_model_share (the models window's items a model ran with no model recorded, from models),
@@ -96,8 +98,20 @@
 #                                filed, closed, dropped, reopened and filed straight by a session; the rows behind the churn_* KPIs.
 #                                --check exits 1 when filed exceeded closed on each of the last CHURN_RUN_DAYS complete days (the
 #                                runtime-churn watch's probe)
-#   fleet-bench bottleneck [--json]
-#                                the scorecard's Bottlenecks table on its own, or its rows as JSON
+#   fleet-bench bottleneck [--json | --check [stalled|waiting|pools]]
+#                                the scorecard's Bottlenecks table on its own, or its rows as JSON;
+#                                --check with no name runs all three, each its line, the worst exit code;
+#                                --check waiting (the fleet-waiting watch) exits 1 when a session waiting on
+#                                the human (NEEDS) in the newest sample has waited, unbroken, past
+#                                waiting_session_hours_max (held not counted), naming each, 2 on a stale
+#                                sampler or no bound (stalled too); a run older than the window reads whole;
+#                                --check pools (the pool-wait watch) exits 1 when any pool's jobs of completed runs
+#                                created in the last 24h waited a mean past pool_wait_mean_minutes_max minutes a job, naming each pool
+#                                with its jobs and the workflow that waited most, 2 on no bound or a failed Prometheus query (an empty list is no wait);
+#                                --check stalled exits 1 when a session STALLED in the newest sample has
+#                                sat stalled, unbroken, past stalled_session_hours_max (held, blind and
+#                                paged stalls not counted), naming each, 2 on a stale sampler or no bound
+#                                (the fleet-bottleneck watch)
 #   fleet-bench pipeline [--json | --check mix|held|owner|ask-hold|chain-lag]
 #                                where every item sits, inbox to done: WIP and age per step, in and out,
 #                                dwell, the bottleneck step and the record's drift from the queue folders,
@@ -421,8 +435,8 @@ BOARD_SHIP_DAYS=7                                    # days of shipped weight bo
 : "${BENCH_HUB_PROJECTS_CMD:=hub projects --json}"   # each project's card: its state and open window, joined once in hub-core
 BENCH_HUB_TIMEOUT_S=30                               # hub projects --json takes about 1 s; past this the sample drops fleet_projects.prom
 BENCH_TRAINEE_FLOOR_LOG="${BENCH_TRAINEE_FLOOR_LOG:-${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}/trainee-floor.jsonl}" || exit 2   # why the trainee floor started no trainee run, a line when a host's cause changes or a day starts (fleet-dispatch trainee_floor_record): the Trainee section's per-day causes
-: "${BENCH_PASSES:=${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}/fleet-dispatch/passes.jsonl}"   # one JSON line per dispatch pass: {ts, outcome, gate, started, floor, paced} (fleet-dispatch pass_record)
-: "${BENCH_ROOM_LOG:=${BENCH_PASSES%/*}/room.jsonl}"   # the last dispatch room read, one JSON line: {ts, live, target} (fleet-dispatch room_record), which ready_unstarted_h reads
+: "${BENCH_PASSES:=${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}/fleet-dispatch/passes.jsonl}"   # one JSON line per dispatch pass: {ts, outcome, gate, started, floor, paced} (fleet src/dispatch/pass_lines.rs, pass-record)
+: "${BENCH_ROOM_LOG:=${BENCH_PASSES%/*}/room.jsonl}"   # one JSON line per dispatch room read: {ts, runnable, room, live, target, wake} (fleet-dispatch room_record), which close_to_start_p90_s reads
 : "${BENCH_UPSERT_LOCK:=${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}/fleet-bench/board-upsert.lock}"   # board_upsert's read-then-write, one process at a time
 : "${BENCH_UPSERT_LOCK_WAIT:=120}"   # seconds a second filer waits for it: a pass takes seconds, so this is a stuck holder
 : "${PIPELINE_SNAPSHOT:=${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/pipeline/pipeline.json}"   # what the Queue tab's pipeline line reads
@@ -601,6 +615,7 @@ KPI_JUDGE="judge_errors judge_precision ask_answered_pct ask_unclear_pct judge_h
 KPI_ASKS="human_answered_per_day"
 KPI_SANDBOX="sandboxed_lane_pct"
 KPI_POOL="pool_busy_share"
+KPI_CLOSE="close_to_start_p90_s"
 KPI_OWNERS="owner_debt unowned"
 KPI_CHURN="churn_merges_per_day churn_filed_per_closed churn_reopens_per_day churn_followups_per_pr"
 # Each scored runner's runner_score_<name> is judge-eval's too, listed from its output and the

@@ -26,17 +26,11 @@ load 'main'
   assert_failure
 }
 
-@test "store reads fail closed: a stale binary without the op makes the tier 3, the judge refuse, the gate the whole reason, and the Stopped read warn" {
+@test "store reads fail closed: a stale binary without the op makes the tier 3, the judge refuse, and the Stopped read warn" {
   dispatch_store() { echo "fleet-dispatch store: unknown op $1" >&2; return 2; }
   assert_equal "$(item_tier '{"project": "game", "title": "fix: x"}')" 3
   run policy_sig
   assert_failure
-  assert_equal "$(held_short 'budget: out (until 09:00)' 2>/dev/null)" 'budget: out (until 09:00)'
-  assert_equal "$(held_short '' 2>&1)" ''
-  # a store that answers with nothing (a reason that is all notes) keeps the reason, with no warning
-  dispatch_store() { :; }
-  assert_equal "$(held_short 'budget: out (until 09:00)' 2>&1)" 'budget: out (until 09:00)'
-  dispatch_store() { echo "fleet-dispatch store: unknown op $1" >&2; return 2; }
   run stopped_line
   assert_equal "$status" 2
   assert_output --partial 'a standing hold is unknown'

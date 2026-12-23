@@ -490,15 +490,16 @@ fn run_hours(runs: &[&Run]) -> f64 {
     runs.iter().map(|r| r.s).sum::<f64>() / 3600.0
 }
 
-/// bottleneck_data's inputs: the pool map (null when unreadable), each
+/// The Bottlenecks rows' inputs (native/bottleneck.rs gathers them): the scope, the pool map (null when unreadable), each
 /// pool's finished-job count and its workflow with the most wait hours, {what, h} (null when
 /// unreadable), the window's session rows and the run ledger's lines.
-struct Bottleneck<'a> {
-    pool: &'a Value,
-    jobs: &'a Value,
-    top: &'a Value,
-    w: Vec<&'a Value>,
-    runs: Vec<Run>,
+pub(super) struct Bottleneck<'a> {
+    pub scope: &'a str,
+    pub pool: &'a Value,
+    pub jobs: &'a Value,
+    pub top: &'a Value,
+    pub w: Vec<&'a Value>,
+    pub runs: Vec<Run>,
 }
 
 impl Bottleneck<'_> {
@@ -512,7 +513,7 @@ impl Bottleneck<'_> {
         ])
     }
 
-    /// A pool row's detail, the cause of its wait: how many finished jobs its hours sum and
+    /// A pool row's detail, the cause its trip line names: how many finished jobs its hours sum and
     /// their mean wait, then the workflow whose jobs waited the most of those hours, from the same
     /// jobs. A part whose source is unread is left off.
     fn pool_detail(&self, k: &str, h: &Value) -> String {
@@ -552,13 +553,16 @@ impl Bottleneck<'_> {
                     .filter(|(_, v)| json::cmp(v, &Value::Num(0.1)).is_ge())
                     .map(|(k, v)| {
                         let what = format!("Pool queue: {k}");
-                        Self::row(
+                        let mut r = Self::row(
                             &format!("pool:{k}"),
                             &what,
                             v.clone(),
                             "job-hours",
                             &self.pool_detail(k, v),
-                        )
+                        );
+                        // The finished jobs its hours sum, which bottleneck_pools divides by.
+                        r.put("jobs", self.jobs.at(k).clone());
+                        r
                     }),
             ),
             _ => {}
@@ -566,8 +570,8 @@ impl Bottleneck<'_> {
         rows
     }
 
-    /// `{rows, branches}`.
-    fn data(&self) -> Value {
+    /// `{rows, branches}`, the rows cut to the scope.
+    pub(super) fn data(&self) -> Value {
         let bad: Vec<&Run> = self.runs.iter().filter(|r| !r.passed).collect();
         let all: Vec<&Run> = self.runs.iter().collect();
         let (editor, lost) = (run_hours(&all), run_hours(&bad));
@@ -591,14 +595,17 @@ impl Bottleneck<'_> {
             "waiting",
             "Sessions waiting on you",
             "waiting_min",
-            "waiting_now_min",
+            WAITING.0,
         ));
-        rows.push(self.sess(
-            "stalled",
-            "Sessions stalled",
-            "stalled_min",
-            "stalled_now_min",
-        ));
+        rows.push(self.sess("stalled", "Sessions stalled", "stalled_min", STALLED.0));
+        rows.retain(|r| {
+            let key = r.at("key").text();
+            match self.scope {
+                "all" => true,
+                "pools" => key.starts_with("pool"),
+                _ => false,
+            }
+        });
         let branches = (branches.into_iter())
             .map(|(b, n, h)| {
                 Value::obj(vec![
@@ -615,9 +622,9 @@ impl Bottleneck<'_> {
     }
 }
 
-/// bottleneck_section's tables: the rows biggest first, an unreadable one last, then the five
+/// The Bottlenecks section's tables: the rows biggest first, an unreadable one last, then the five
 /// branches with the most hours on runs not passed.
-fn bottleneck_table(d: &Value) -> String {
+pub(super) fn bottleneck_table(d: &Value) -> String {
     let mut rows: Vec<&Value> = d.at("rows").items().iter().collect();
     let hours = |r: &&Value| match r.at("h") {
         v if v.truthy() => f(v),
@@ -649,6 +656,75 @@ fn bottleneck_table(d: &Value) -> String {
         }));
     }
     lines(out)
+}
+
+/// `bottleneck --check stalled`: the window field it checks and the words its line says.
+pub(super) const STALLED: (&str, &str) = ("stalled_now_min", "stalled now, unmoved");
+/// `bottleneck --check waiting`: the window field it checks and the words its line says.
+pub(super) const WAITING: (&str, &str) = ("waiting_now_min", "waiting on you now, unanswered");
+
+/// The now-check line over the window's session rows: each session in the newest sample whose unbroken
+/// run (`STALLED` or `WAITING`'s field) is past `max` hours, the longest first, or nothing. A session gone
+/// from the newest sample has closed, so its stall or wait is over (ar-8560). Why a run now and not the
+/// row's hours summed over the window: a sum is a rate, so it reads every new one and keeps an ended one
+/// red for a day (ar-9452).
+pub(super) fn bottleneck_now(w: &[Value], max: &Value, (k, words): (&str, &str)) -> String {
+    let newest = (w.iter().map(|r| r.at("last_epoch")))
+        .max_by(|a, b| json::cmp(a, b))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let mut past: Vec<&Value> = (w.iter())
+        .filter(|r| *r.at("last_epoch") == newest && gt(r.at(k), f(max) * 60.0))
+        .collect();
+    if past.is_empty() {
+        return String::new();
+    }
+    sort_desc(&mut past, |r| f(r.at(k)));
+    let named: Vec<String> = (past.iter())
+        .map(|r| format!("{} {}h", r.at("target").text(), num1(f(r.at(k)) / 60.0)))
+        .collect();
+    lines([format!(
+        "{} {} past {}h: {}",
+        agent_core::fmt::counted(past.len(), "session"),
+        words,
+        max.text(),
+        named.join(", ")
+    )])
+}
+
+/// `bottleneck --check pools`' line: every pool whose mean queue wait a finished job, in minutes, is past
+/// `max`, the longest first, each with its row's detail (jobs, mean wait, the workflow whose finished
+/// jobs waited most), or nothing (no rows, an empty finished-job list, is nothing); an error when a row
+/// has no hours (the Prometheus pool query failed) or no job count to divide them by. A mean and not
+/// the hours summed: job-hours grow with the jobs a day, so a fixed bound tripped on volume alone
+/// (ask fk1NdO: 24 job-hours at 7,000 jobs a day was a 12s mean).
+pub(super) fn bottleneck_pools(d: &Value, max: &Value, win: &str) -> Result<String, String> {
+    let rows = d.at("rows").items();
+    if rows.iter().any(|r| *r.at("h") == Value::Null) {
+        return Err("the Prometheus pool query failed".into());
+    }
+    if rows.iter().any(|r| f(r.at("jobs")) <= 0.0) {
+        return Err("the Prometheus pool job count query failed".into());
+    }
+    let mean = |r: &Value| f(r.at("h")) * 60.0 / f(r.at("jobs"));
+    let max_m = f(max);
+    let mut past: Vec<&Value> = rows.iter().filter(|r| mean(r) > max_m).collect();
+    if past.is_empty() {
+        return Ok(String::new());
+    }
+    sort_desc(&mut past, |r| mean(r));
+    let each: Vec<String> = (past.iter())
+        .map(|r| {
+            let key = r.at("key").text();
+            let pool = key.strip_prefix("pool:").unwrap_or(&key).to_string();
+            format!("{pool} {}h ({})", num1(f(r.at("h"))), r.at("detail").text())
+        })
+        .collect();
+    let max = max.text();
+    Ok(format!(
+        "pool mean waits past {max}m a job over the last {win}h: {}\n",
+        each.join(", ")
+    ))
 }
 
 /// time_section's inputs: the window, the spend per session and the hub's cost figure (null when
@@ -801,7 +877,7 @@ impl Time<'_> {
 }
 
 /// The ops this module answers; cli dispatches each here.
-pub(super) const OPS: [&str; 11] = [
+pub(super) const OPS: [&str; 9] = [
     "headline",
     "session-rows",
     "depth-table",
@@ -810,8 +886,6 @@ pub(super) const OPS: [&str; 11] = [
     "epics",
     "forecast-label",
     "wakes",
-    "bottleneck-json",
-    "bottleneck-table",
     "time-table",
 ];
 
@@ -868,33 +942,6 @@ fn show_op(c: &Call) -> Result<String, Fail> {
             flags_only(c, &["--data", "--target", "--win"])?;
             let target = arg_json(c, "--target")?;
             wakes(&first_at(c, "--data")?, &target, need(c, "--win")?).map_err(Fail::Read)?
-        }
-        _ => return bottleneck_op(c),
-    })
-}
-
-fn bottleneck_op(c: &Call) -> Result<String, Fail> {
-    Ok(match c.op.as_str() {
-        "bottleneck-json" => {
-            flags_only(c, &["--stats", "--runs", "--pool", "--jobs", "--top"])?;
-            let (pool, jobs, top, w) = (
-                first_at(c, "--pool")?,
-                first_at(c, "--jobs")?,
-                first_at(c, "--top")?,
-                rows(c, "--stats")?,
-            );
-            let b = Bottleneck {
-                pool: &pool,
-                jobs: &jobs,
-                top: &top,
-                w: w.iter().collect(),
-                runs: run_rows(&raw(c, "--runs")?),
-            };
-            b.data().to_pretty() + "\n"
-        }
-        "bottleneck-table" => {
-            flags_only(c, &["--data"])?;
-            bottleneck_table(&first_at(c, "--data")?)
         }
         "time-table" => return time_op(c),
         op => return Err(Fail::Usage(format!("no scorecard op {op}"))),
@@ -1099,9 +1146,14 @@ mod tests {
         assert!(wakes(&v(r#"{"all":null}"#), &v("4"), "6h").is_err());
     }
 
-    fn bottleneck(pool: &str, jobs: &str, top: &str, runs: &str) -> Value {
+    fn bottleneck(scope: &str, pool: &str, runs: &str) -> Value {
+        bottleneck_with(scope, pool, "null", "null", runs)
+    }
+
+    fn bottleneck_with(scope: &str, pool: &str, jobs: &str, top: &str, runs: &str) -> Value {
         let (pool, jobs, top, w) = (v(pool), v(jobs), v(top), vs(W));
         let b = Bottleneck {
+            scope,
             pool: &pool,
             jobs: &jobs,
             top: &top,
@@ -1116,12 +1168,7 @@ mod tests {
 
     #[test]
     fn bottleneck_rows_and_tables() {
-        let d = bottleneck(
-            r#"{"a":0.05,"b":1.5}"#,
-            r#"{"a":9,"b":18}"#,
-            r#"{"b":{"what":"shell tests","h":1.2}}"#,
-            RUNS,
-        );
+        let d = bottleneck("all", r#"{"a":0.05,"b":1.5}"#, RUNS);
         let keys: Vec<String> = d
             .at("rows")
             .items()
@@ -1129,17 +1176,95 @@ mod tests {
             .map(|r| r.at("key").text())
             .collect();
         assert_eq!(keys, ["pool:b", "runs", "waiting", "stalled"]);
-        assert_eq!(
-            d.at("rows").items()[0].at("detail").text(),
-            "18 jobs in 24h waited a mean 5m; most: shell tests 1.2h"
-        );
         let table = bottleneck_table(&d);
         assert!(table.starts_with("| Bottleneck | Hours | Unit | Detail |\n|---|---|---|---|\n| Local runs not passed | 3.5 | editor-hours | of 4.5h on all local runs |\n"));
         assert!(table.ends_with("| br1 | 1 | 2 |\n| br2 | 1 | 1.5 |\n"));
         assert_eq!(d.at("rows").items()[3].at("detail").text(), "s:2 1.3h");
-        let d = bottleneck("null", "null", "null", "");
+        let d = bottleneck("all", "null", "");
         assert!(bottleneck_table(&d)
             .contains("| Pool queues | ? | job-hours | prometheus unreadable |"));
+    }
+
+    #[test]
+    fn waiting_check_reads_waits_not_stalls() {
+        let w = vs(
+            r#"{"target":"s:1","last_epoch":9,"stalled_now_min":0,"waiting_now_min":1500}
+{"target":"s:2","last_epoch":9,"stalled_now_min":900,"waiting_now_min":0}"#,
+        );
+        assert_eq!(
+            bottleneck_now(&w, &v("24"), WAITING),
+            "1 session waiting on you now, unanswered past 24h: s:1 25h\n",
+            "a stall is not a wait"
+        );
+        assert_eq!(bottleneck_now(&w, &v("25"), WAITING), "");
+    }
+
+    #[test]
+    fn bottleneck_checks_trip_past_their_bound() {
+        let w = vs(r#"{"target":"s:1","last_epoch":9,"stalled_now_min":300}
+{"target":"s:2","last_epoch":9,"stalled_now_min":200}
+{"target":"s:3","last_epoch":9,"stalled_now_min":60}
+{"target":"s:4","last_epoch":8,"stalled_now_min":900}"#);
+        assert_eq!(
+            bottleneck_now(&w, &v("3"), STALLED),
+            "2 sessions stalled now, unmoved past 3h: s:1 5h, s:2 3.3h\n",
+            "s:4 left the newest sample, so its stall is over"
+        );
+        assert_eq!(
+            bottleneck_now(&w, &v("4"), STALLED),
+            "1 session stalled now, unmoved past 4h: s:1 5h\n"
+        );
+        assert_eq!(
+            bottleneck_now(&w, &v("5"), STALLED),
+            "",
+            "at the bound is inside it"
+        );
+        assert_eq!(bottleneck_now(&[], &v("1"), STALLED), "");
+    }
+
+    #[test]
+    fn pools_check_judges_the_mean_wait_a_job() {
+        // The bound is the mean wait a job in minutes, not the hours summed (ask fk1NdO): b's 4h
+        // over 48 jobs is 5m a job, a's 2h over 6 jobs is 20m, so a leads and a 6m bound names only a.
+        let d = bottleneck_with(
+            "pools",
+            r#"{"a":2,"b":4}"#,
+            r#"{"a":6,"b":48}"#,
+            r#"{"b":{"what":".dotfiles shell tests","h":3.2}}"#,
+            "",
+        );
+        assert_eq!(
+            bottleneck_pools(&d, &v("2"), "24").unwrap(),
+            "pool mean waits past 2m a job over the last 24h: a 2h (6 jobs in 24h waited a mean 20m), b 4h (48 jobs in 24h waited a mean 5m; most: .dotfiles shell tests 3.2h)\n"
+        );
+        assert_eq!(
+            bottleneck_pools(&d, &v("6"), "24").unwrap(),
+            "pool mean waits past 6m a job over the last 24h: a 2h (6 jobs in 24h waited a mean 20m)\n"
+        );
+        assert_eq!(
+            bottleneck_pools(&d, &v("20"), "24").unwrap(),
+            "",
+            "at the bound is inside it"
+        );
+        // Volume alone does not trip: 7,000 jobs waiting 78s each is 151.7 job-hours and a 1.3m mean.
+        let d = bottleneck_with("pools", r#"{"p":151.7}"#, r#"{"p":7000}"#, "{}", "");
+        assert_eq!(bottleneck_pools(&d, &v("2"), "24").unwrap(), "");
+        // An empty finished-job list is no rows, so no wait and no error (ar-9658).
+        let d = bottleneck("pools", "{}", "");
+        assert_eq!(bottleneck_pools(&d, &v("1"), "24").unwrap(), "");
+        // Hours with no job count (the count query failed, or 0) have no mean: unreadable, not clear.
+        let d = bottleneck_with("pools", r#"{"a":2}"#, r#"{"a":0}"#, "{}", "");
+        assert!(bottleneck_pools(&d, &v("2"), "24").is_err(), "a count of 0");
+        let d = bottleneck("pools", r#"{"a":2}"#, "");
+        assert!(
+            bottleneck_pools(&d, &v("2"), "24").is_err(),
+            "no count read"
+        );
+        let d = bottleneck("pools", "null", "");
+        assert!(
+            bottleneck_pools(&d, &v("1"), "24").is_err(),
+            "no pool series"
+        );
     }
 
     #[test]
