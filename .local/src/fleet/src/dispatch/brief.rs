@@ -576,9 +576,8 @@ impl Start<'_> {
         } else {
             "stopped before the item closed, and this run takes it up."
         };
-        let mut out = vec![format!(
-            "This is agent-queue item {slug}. Your last run on it {why}"
-        )];
+        let first = format!("This is agent-queue item {slug}. Your last run on it {why}");
+        let mut out = vec![first];
         out.extend(self.human_words());
         if key_text(it, "mode") == "plan" {
             out.push("If the human approved your plan, build it now. If they asked for changes, revise the plan and post it for approval again, the same way.".into());
