@@ -87,8 +87,8 @@ gh_get() {
   shift
   for delay in 2 4 8 16 32 stop; do
     rc=0
-    # A call that starts past the deadline (a slow list before the per-run calls, or a deadline
-    # already spent when tests.yml started the count) is not made: the job has no time for it.
+    # A call that starts past the deadline (a slow list before the per-run calls) is not made: the
+    # job has no time for it.
     if ((SECONDS >= DEADLINE_S)); then
       echo "hosted-busy.sh: GET $path not made, the ${DEADLINE_S}s deadline has passed" >&2
       return "$UNREAD"
