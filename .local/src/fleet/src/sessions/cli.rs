@@ -473,10 +473,7 @@ fn gitfacts_op(c: &Call, conf: &Conf) -> Result<i32, String> {
     match c.op.as_str() {
         "prs-for" => {
             let [dir] = words(c)?;
-            gitfacts::store_rows(&p, dir)
-                .iter()
-                .flatten()
-                .for_each(emit);
+            gitfacts::all_rows(&p, dir).iter().flatten().for_each(emit);
         }
         "pr-of-head" => {
             between(c, 2, 5)?;

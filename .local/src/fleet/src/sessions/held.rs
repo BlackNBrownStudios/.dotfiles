@@ -161,7 +161,7 @@ fn pr_now(conf: &Conf, row: Value, cwd: &str, base: &str) -> Result<Value, Strin
     let scratch = Scratch::new()?;
     let cache = scratch.0.to_string_lossy();
     let pass = conf.pass(&cache, "", true)?;
-    let rows = gitfacts::store_rows(&pass, cwd).unwrap_or_default();
+    let rows = gitfacts::all_rows(&pass, cwd).unwrap_or_default();
     // Only a failed refresh or PR list read is a wait: a trains or labels parse does not touch the PR's state.
     let failed = std::fs::read_to_string(pass.file("unreadable")).unwrap_or_default();
     let store = |l: &str| l.starts_with("PR store refresh (") || l.starts_with("PR store (");
