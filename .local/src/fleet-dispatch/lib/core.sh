@@ -668,7 +668,7 @@ main() {
       if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then beside_reopen && past=1; fi
       # The judge after the pass, so no start waits on a model call: inside the fill alone it ran only on
       # passes that reached the board, and on 2026-11-23 a flapping k3s red and the load gate left 1,855
-      # rows unjudged. A pass whose fill judged every row does not judge again, and a backlog past its first batch is judged here (judge_once). Whatever held its starts, every row the board offers is promoted first (promote_ready).
+      # rows unjudged. A pass whose fill judged every row does not judge again; a backlog past its first batch is fleet-promote's (judge_once). Whatever held its starts, every row the board offers is promoted first (promote_ready).
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || { load_pool_idle; promote_ready; judge_once; } || true
       pass_mark judge
       # After the pass, so it counts what the pass left: stats (stats.rs) reads this, never the gates itself.

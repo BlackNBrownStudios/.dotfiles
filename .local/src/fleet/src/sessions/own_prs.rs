@@ -5,11 +5,12 @@
 //! (item_open_prs, session_carried).
 
 use super::fills::repo_prs;
-use super::git::{self, age_secs, land, nonempty, pass_fill};
+use super::git::{self, age_secs, land, pass_fill};
 use super::handoffs;
 use super::pass::Pass;
 use super::pr_ci::{Checks, Settings};
 use crate::json::{self, Value};
+use agent_core::files::nonempty;
 use agent_core::forge::remote::{self, Hosts};
 use agent_core::transcript::prs::Claim;
 use std::collections::{BTreeSet, HashMap};

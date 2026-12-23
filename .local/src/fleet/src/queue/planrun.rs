@@ -433,6 +433,12 @@ impl<'a> Run<'a> {
                     "--keep {keep}: that phase is held to a time (nothing was added)"
                 )));
             }
+            let held = plantakes::held(&self.ranked, &first.slug);
+            if !held.is_empty() {
+                return Err(addops::die(format!(
+                    "--keep {keep}: that phase takes a row held in Waiting on {held} (nothing was added)"
+                )));
+            }
         }
         Ok(())
     }
@@ -702,14 +708,19 @@ impl<'a> Run<'a> {
     }
 
     /// `(<board>:<id>, profile, lane)` of the open row a phase already has: its kept board row, else the
-    /// row of the item that works it.
+    /// row of the item that works it, else the taken row this add left it on, held (ar-11151).
     fn row_of_phase(&self, slug: &str) -> Option<(String, String, String)> {
-        if let Some(id) = self.rowof.get(slug) {
+        let on = |id: &String| {
             let (proj, prof, lane) = self.row_where(id);
-            return (!proj.is_empty()).then(|| (format!("{proj}:{id}"), prof, lane));
+            (!proj.is_empty()).then(|| (format!("{proj}:{id}"), prof, lane))
+        };
+        if let Some(id) = self.rowof.get(slug) {
+            return on(id);
         }
         let item = self.holder.get(slug).map_or(slug, String::as_str);
-        let f = gate::find_item(&self.s.dir, item).ok().flatten()?;
+        let Some(f) = gate::find_item(&self.s.dir, item).ok()? else {
+            return self.key.get(slug).and_then(on);
+        };
         let f = f.to_string_lossy();
         let row = hold::item_row(&f);
         (!row.is_empty()).then(|| (row, hold::head(&f, "profile"), hold::head(&f, "owner")))
@@ -838,6 +849,7 @@ impl<'a> Run<'a> {
             keys,
             rows: self.rows_filed(),
             takes: tk,
+            held: plantakes::held(&self.ranked, s).to_string(),
         };
         Self::set_phase_env(&phase);
         let _ = addrun::take_held();

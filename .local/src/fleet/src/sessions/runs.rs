@@ -5,12 +5,13 @@
 //! its `.down` mark, `ledger_down`, `job_facts_<id>`, `job_refused_<id>`), so a pass a bash step
 //! started is read here; the pass itself is `pass::Pass`.
 
-use super::git::{self, land, nonempty, pass_fill};
+use super::git::{self, land, pass_fill};
 pub use super::pass::Pass;
 use super::pr_ci::job_unstarted;
 use super::prs;
 use crate::ere::Ere;
 use crate::json::{self, Value};
+use agent_core::files::nonempty;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

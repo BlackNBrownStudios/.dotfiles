@@ -360,7 +360,8 @@ sandbox_stubs() {
   # (`ASKS_ROOT="$HOME/.agent/asks"`), which is already sandboxed. There is nothing to fake.
   # `settings` too: the real notes binary runs `settings get` by name (doctor's urgent bars), on the fixture
   # registry (SETTINGS_REGISTRY above) and the sandbox HOME's overrides. `forge-pr` and `fleet-host-run` too: the
-  # agent-queue front runs them from its own checkout's bin (src/queue/glue.rs), here $SANDBOX/bin.
+  # agent-queue front runs them from its own checkout's bin (src/queue/glue.rs), here $SANDBOX/bin, and
+  # agent-ask runs `fleet-host-panel` the same way (src/ask/session.rs): without it every ended session reads as unseen.
   #
   # Without this a developer's own `~/.local/bin` supplies `agent-ask` on a laptop and
   # nothing does on a clean runner: a false pass locally, a silent gap in CI.
@@ -370,7 +371,7 @@ sandbox_stubs() {
   # legitimately) writes straight THROUGH the link and truncates the real script in the
   # repo. That is a test suite silently editing its own subject.
   local b
-  for b in ask-resume settings forge-pr fleet-host-run; do
+  for b in ask-resume settings forge-pr fleet-host-run fleet-host-panel; do
     [ -f "$REPO_ROOT/.local/bin/$b" ] || continue
     cp "$REPO_ROOT/.local/bin/$b" "$SANDBOX/bin/$b"
     chmod +x "$SANDBOX/bin/$b"

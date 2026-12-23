@@ -33,7 +33,7 @@ settle() {
     x:NOOP | x:BLOCKED) set -- FAILED "triage failed ($TRIAGE_FAILED); $2" ;;
     x:*) set -- "$1" "triage failed ($TRIAGE_FAILED); $2" ;;
   esac
-  case "${JUDGE_RC:-${EARLY_RC:-}}:$1:$2" in   # EARLY_RC: a first batch that failed with rows left to judge (judge_once)
+  case "${JUDGE_RC:-}:$1:$2" in
     :* | 0:* | *:"could not judge"*) ;;
     "$EX_BUDGET":NOOP:*) set -- BLOCKED "budget: $(judge_failed); $2" ;;
     # A gate held the pass, so the gate is its reason and the judge's stop a note before it: as a
@@ -463,10 +463,8 @@ beside_reopen() {
 
 # early_promote -- the one promote: every row the board offers is judged and queued, requested rows first (RANK_JQ), so the
 # preempt and the queue pass see an ask or a sprint row this pass whatever the pace target or a gate holds (ar-3471, ar-3816).
-# A failing judge keeps its JUDGE_RC and JUDGE_WHY for the settle after the queue pass: the starts go on, and the judge is
-# called for one batch (JUDGE_ONE), the rest after the starts. EARLY_RC is fill_day's, EARLY_FILLED its count.
+# A failing judge keeps its JUDGE_RC and JUDGE_WHY for the settle after the queue pass: the starts go on. EARLY_RC is fill_day's, EARLY_FILLED its count.
 early_promote() {
-  local JUDGE_ONE=1
   [ "$DRY" = 1 ] || sync_sprint_tags
   fill_day; EARLY_RC=$? EARLY_FILLED=$FILLED
   [ "$FILLED" = 0 ] || [ "$DRY" = 1 ] || say "promoted $FILLED row(s) ahead of the queue pass"

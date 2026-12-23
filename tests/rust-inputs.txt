@@ -56,7 +56,6 @@
 .local/src/hub-core    .config/spend-work/classes
 .local/src/fleet       .local/src/agent-land/
 .local/src/fleet       .local/src/agent-usage/
-.local/src/fleet       .local/src/day-log/
 .local/src/fleet       .local/src/fleet-bench/
 .local/src/fleet       .local/src/fleet-dispatch/
 .local/src/fleet       .local/src/agent-run/lib/sandbox.sh
