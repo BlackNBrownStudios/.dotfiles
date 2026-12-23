@@ -458,7 +458,7 @@ pipeline_flow_fixture() {
 }
 
 # ar-10535: the check counted every queued hold, so it paged on items no reap step moves (their own PR, stacked
-# after a PR, a plan chain with no rows). It now runs held-rows.sh held_items, the reap's own selection.
+# after a PR, a plan chain with no rows). It now runs dispatch/heldrows.rs, the reap's own selection.
 @test "pipeline --check held: counts what a reap step returns, and passes an item with its own PR, one stacked after a PR, a chain with no rows (ar-10535)" {
   # r <slug> <hold> [extra json]: a queued item with a board row
   r() { item "$1" queued high "board:game:$1" "$(jq -cn --arg s "$1" --arg h "$2" --argjson x "${3:-{\}}" '{row: "game:\($s)", hold: $h} + $x')"; }
@@ -483,10 +483,8 @@ $(r asked 'ask:k2=a+b (pending)')"
   assert_output '3 queued on a gate its board row can carry: far (at:2099-01-01T09:00), after-up (after up), asked (ask:k2=a+b (pending))'
   # the check and the starved branch's held_queued count and name the same items, read from the same queue
   local line=$output slugs
-  # shellcheck source=/dev/null
-  . "$BATS_TEST_DIRNAME/../../../.local/src/fleet-dispatch/lib/held-rows.sh"
-  agent-queue() { cat "$SANDBOX/items.jsonl"; }
-  slugs=$(held_queued 4102444800 | sed 's/ .*//')
+  ln -sf items-stub "$SANDBOX/bin/agent-queue"
+  slugs=$("$REPO_ROOT/.local/bin/fleet-dispatch" store held-queued --cut 4102444800 | sed 's/ .*//')
   assert_equal "$(wc -l <<<"$slugs")" 3
   for s in $slugs; do [[ $line == *" $s ("* ]] || fail "held_queued names $s, the check does not: $line"; done
   export BENCH_ITEMS_CMD=false
@@ -496,8 +494,8 @@ $(r asked 'ask:k2=a+b (pending)')"
 
 @test "pipeline --check held: an at: hold within 24h passes and one further out trips it, the bound being the reap's (ar-10544)" {
   export BENCH_NOW=1797681600 # 2026-12-19T12:00:00Z
-  # the bound is the hours the reap returns by (held-rows.sh), read on fleet-bench's clock (BENCH_NOW)
-  h=$(sed -n 's/^HELD_AT_NEAR_H=\([0-9]*\).*/\1/p' "$BATS_TEST_DIRNAME/../../../.local/src/fleet-dispatch/lib/held-rows.sh")
+  # the bound is the hours the reap returns by (heldrows.rs), read on fleet-bench's clock (BENCH_NOW)
+  h=$(sed -n 's/^const AT_NEAR_H: .* = \([0-9]*\);.*/\1/p' "$REPO_ROOT/.local/src/fleet/src/dispatch/heldrows.rs")
   near=$(date -d "@$((BENCH_NOW + h * 3600))" +%Y-%m-%dT%H:%M)
   past=$(date -d "@$((BENCH_NOW + h * 3600 + 60))" +%Y-%m-%dT%H:%M)
   items_stub "$(item a queued high human "{\"row\":\"game:a\",\"hold\":\"at:$near\"}")"

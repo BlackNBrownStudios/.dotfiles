@@ -1,8 +1,7 @@
 //! fleet-sessions' fact reads that call nothing back into the pass: the pending asks and which of
 //! them a session owns, holds or was handed (`pending_asks`, `asks_for`, `item_asks`, `held_asks`,
 //! `handed_asks`, `parked_of`), the pane reads (`heavy_panes`, `restored_panes`, `quiet_before`,
-//! `parked_lines` with `park_pane_gone`) and the stores' roots (`store_tops`). lib/core.sh keeps
-//! one-line wrappers under the old names, which collect calls per pass or per row. The CI health
+//! `parked_lines` with `park_pane_gone`) and the stores' roots (`store_tops`). The CI health
 //! reads (`main_state`, `pr_stuck`) are health.rs's, over the one streak rule in src/streaks.rs.
 
 use crate::acct::park::sys::tmux_read;

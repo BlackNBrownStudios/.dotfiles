@@ -11,6 +11,7 @@
 #   store-sync merge-lesson <base> <ours> <theirs> <path>    git's `lesson` merge driver for a lessons file (below)
 #   store-sync merge-plan <base> <ours> <theirs> <path>      git's `plan` merge driver for a plan's ticks and Results (below)
 #   store-sync merge-lease <base> <ours> <theirs> <path>     git's `lease` merge driver for singleton state (below)
+#   store-sync merge-mode <base> <ours> <theirs> <path>      git's `mode` merge driver for the machine mode (below)
 #   store-sync merge-ask|merge-hold <base> <ours> <theirs> <path>  git's `ask` driver for an ask, `hold` for a hold (each in src/store-sync/)
 #   store-sync merge-overrides <base> <ours> <theirs> <path> git's `overrides` driver for the settings overrides (below)
 #   store-sync --store notes merge-board <base> <ours> <theirs> <path>   git's `board` driver for a sheet or the outbox (below)
@@ -98,7 +99,7 @@ BRANCH=master
 # shellcheck source=../lib/scratch.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/scratch.sh"   # scratch_mktemp: every temp under one dir the EXIT trap removes
 # shellcheck source=../lib/chain-event.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/chain-event.sh"; for f in feed-pulled backup-pace twins turn; do . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/store-sync/$f.sh"; done
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/chain-event.sh"; for f in feed-pulled backup-pace twins turn renumber merge-item; do . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/store-sync/$f.sh"; done
 TRIES=3
 # A sync waits this long for another one on this machine to finish; past it the write stays
 # committed or on disk, and the next sync pushes it.
@@ -193,62 +194,27 @@ apply_remotes() {
   done
 }
 
-# lease_attrs: the agent store's attribute lines for fleet-home singleton state, merge=lease (ar-3625): only the fleet lease holder's lanes write it, but a handover makes
-# two holders in a row, and both copies met in a text merge (razer-laptop, 2026-11-19 10:15). bench/chain.* are caches
-# any host writes, so the holder's copy serves (ar-7590, ar-7663); chain.<name>.tsv are the first-sighting files (orphans, ready). pager/ is the NEEDS YOU pager's paged ids, which only the holder writes (ar-7982). A Sentinel quarantine (ar-7628): the holder's pass ends
-# it by emptying it. dispatch/host-miss/ and reap-miss/ are the holder's reap marks (fleet-dispatch lib/settle.sh), which a
-# handover left on two hosts (ar-10158). A delete against an edit on any of these settles the same way (settle_lease). prs/sync.json (ar-5591): the holder's pass rewrites every
-# entry, a worker's `sync-prs` one, which that pass redoes; its rows, prs/*.jsonl, stay union. This file outranks the
-# tracked one and the last match wins, so the shepherd logs go back to union after `shepherd/*`, its orders to a text merge.
-lease_attrs() {
-  printf '%s\n' 'shepherd/* merge=lease' 'shepherd/.* merge=lease' \
-    'dispatch/headroom.json merge=lease' 'dispatch/idle merge=lease' 'bench/*.last merge=lease' 'quarantine/* merge=lease' \
-    'bench/chain.*.counts merge=lease' 'bench/chain.*.tsv merge=lease' 'releases/state.json merge=lease' 'prs/sync.json merge=lease' 'pager/* merge=lease' \
-    'dispatch/host-miss/* merge=lease' 'dispatch/reap-miss/* merge=lease' \
-    'shepherd/*.jsonl merge=union' 'shepherd/*.log merge=union' 'shepherd/log.md merge=union' 'shepherd/orders.md !merge'
-}
-
-# ~/.agent's .gitattributes marks regenerated files (daylog/*.json, anchors/*.md; prs/sync.json is `lease`, lease_attrs)
+# ~/.agent's .gitattributes marks regenerated files (daylog/*.json, anchors/*.md)
 # `merge=derived`: two peers rewrote them ~43 times a day and every merge conflicted (ar-3364). A
 # merge driver lives in each clone's config, so every sync defines it; a clone without it merges them
 # as text. A new driver config also drops the recorded conflict pair, so the stuck pair is retried.
 apply_merge_drivers() {
-  local me want attrs a
+  local me want attrs
   me=$(printf '%q' "$(realpath "$0")")
-  # Queue items merge=item (ar-4091, ar-3439): two hosts writing one item's header, or closing it. The
-  # attributes go in this clone's info/attributes, not the tracked .gitattributes: each peer sets them
-  # itself, so no peer waits on another's commit, and a clone gets them with the driver. The `close`
-  # driver it replaced is dropped. The conflict pair is retried on a change.
+  # The rules go in this clone's info/attributes, not the tracked .gitattributes: each peer sets them
+  # itself, so no peer waits on another's commit, and a clone gets them with the driver. The file is
+  # this function's: it is written whole, so a rule dropped or moved in the list is dropped or moved in
+  # every clone. The conflict pair is retried on a change. The agent store's rules are a data file.
   attrs=$(g rev-parse --path-format=absolute --git-path info/attributes) && mkdir -p "$(dirname "$attrs")"
-  a='queue/done/*/*.md merge=close'
-  if grep -qxF "$a" "$attrs" 2>/dev/null; then
-    grep -vxF "$a" "$attrs" > "$attrs.new"; mv -f "$attrs.new" "$attrs"
-    g config --unset merge.close.driver
+  local rules=() list="$(dirname "$(realpath "$0")")/../src/store-sync/agent.attributes"
+  if [ "$STORE_NAME" = agent ]; then
+    mapfile -t rules < <(grep '^[^#]' "$list")
+    [ "${#rules[@]}" -gt 0 ] || die "no merge rules in $list"
   fi
-  local agent_attrs=()
-  [ "$STORE_NAME" = agent ] && mapfile -t agent_attrs < <(lease_attrs)
-  # A day's wind-down note merge=note (ar-4023), set the same way: this file outranks the tracked
-  # `merge=union` line, which folded two machines' wrap-ups into one. A peer whose dotfiles predate
-  # this still merges by that union line until it updates.
-  [ "$STORE_NAME" = agent ] && agent_attrs+=('sessions/*/*-wind-down.md merge=note')
-  # A lesson file merge=lesson (ar-6684): every session appends a bullet to its project's file, so two
-  # hosts' appends clash at the end of it, and settle_closes settles queue items only, so the sync
-  # stopped on the conflict (CONFLICT file, a page) until a person resolved it. The union driver would
-  # bring back a bullet `lessons supersede`, `archive` or `compact` removed on the other host. Set
-  # here, as the lines above are, so no peer waits on another's tracked .gitattributes.
-  [ "$STORE_NAME" = agent ] && agent_attrs+=('lessons/**/*.md merge=lesson')
-  # A plan merge=plan (ar-7188): two hosts tick one phase, or append Results, in one sync window.
-  [ "$STORE_NAME" = agent ] && agent_attrs+=('plans/**/*.md merge=plan')
-  # An ask merge=ask (ar-6756): the human answered six asks here while razer-laptop judged its pending
-  # copies of them, and the text merge stopped the store until a person settled it (2026-11-29 19:57).
-  [ "$STORE_NAME" = agent ] && agent_attrs+=('asks/*/*.md merge=ask' 'holds/* merge=hold')   # src/store-sync/merge-ask.sh, merge-hold.sh
-  # The settings overrides merge=overrides, by row (settings-page P1): two hosts each setting a key
-  # between syncs must both land, and a row one side ended must stay ended (cmd_merge_overrides).
-  [ "$STORE_NAME" = agent ] && agent_attrs+=('settings/overrides merge=overrides')
   # The notes store's board files merge=board and `.ids` merge=ids (ar-6829): two hosts each took ar-6819
   # to ar-6823 inside one sync window (razer-laptop and the fleet home, 2026-11-30), the text merge
   # stopped razer's sync for 72 minutes, and a clean one would have left two rows with one id.
-  [ "$STORE_NAME" = notes ] && agent_attrs+=('lab/projects/*/*/README.md merge=board'
+  [ "$STORE_NAME" = notes ] && rules+=('lab/projects/*/*/README.md merge=board'
     'outbox.md merge=board' 'lab/projects/*/*/.ids merge=ids')
   # The rest of what two hosts write in the notes store (ar-6890): razer-laptop's sync stopped on the same
   # files for 1,143 runs in ten days, and the fleet home's for 02:09-06:48 on 2026-11-30, each time on one
@@ -259,152 +225,28 @@ apply_merge_drivers() {
   # profile (`employment/jobs/<job>/`) keeps its projects, refs and continuous log under its own root.
   local root
   [ "$STORE_NAME" = notes ] && for root in 'lab' 'lab/*' 'employment/jobs/*'; do
-    agent_attrs+=("$root/projects/index.md merge=derived" "$root/projects/*/*/summary.md merge=derived"
+    rules+=("$root/projects/index.md merge=derived" "$root/projects/*/*/summary.md merge=derived"
       "$root/projects/*/*/versions/*.md merge=board" "$root/projects/*/*/agent/versions/*.md merge=board" "$root/projects/*/*/improvements.md merge=lesson")
-    [ "$root" = lab ] || agent_attrs+=("$root/projects/*/*/README.md merge=board" "$root/projects/*/*/.ids merge=ids")
+    [ "$root" = lab ] || rules+=("$root/projects/*/*/README.md merge=board" "$root/projects/*/*/.ids merge=ids")
   done
-  [ "$STORE_NAME" = notes ] && agent_attrs+=('lab/projects/board.md merge=derived' 'lab/projects/agent-board.md merge=derived' 'status/*.md merge=derived'
+  [ "$STORE_NAME" = notes ] && rules+=('lab/projects/board.md merge=derived' 'lab/projects/agent-board.md merge=derived' 'status/*.md merge=derived'
     'journal/refs/*/_index.md merge=derived' 'journal/summaries/continuous/*.md merge=note'
     'employment/jobs/*/refs/*/_index.md merge=derived' 'employment/jobs/*/summaries/continuous/*.md merge=note')
-  for a in 'queue/*/*.md merge=item' 'queue/done/*/*.md merge=item' "${agent_attrs[@]}"; do
-    grep -qxF "$a" "$attrs" 2>/dev/null || { printf '%s\n' "$a" >> "$attrs" && rm -f "$CONFLICT"; }
-  done
+  want=$(printf '%s\n' "${rules[@]}")
+  [ "$(cat "$attrs" 2>/dev/null)" = "$want" ] ||
+    { printf '%s\n' "$want" > "$attrs.new" && mv -f "$attrs.new" "$attrs" && rm -f "$CONFLICT"; }
   # A requeue of the only running item empties running/ into queued/, which git reads as a directory
   # rename, so a peer's new running item merged beside it was moved into queued/ with it (ar-3439,
   # ar-4898). Queue state is the directory a file sits in: no merge here may move one.
   [ "$(g config --get merge.directoryRenames)" = false ] || g config merge.directoryRenames false
   local d drivers=(item note lesson ask overrides lease derived)
-  [ "$STORE_NAME" = agent ] && drivers+=(plan hold)
+  [ "$STORE_NAME" = agent ] && drivers+=(plan hold mode)
   [ "$STORE_NAME" = notes ] && drivers+=(board ids)
   for d in "${drivers[@]}"; do
     want="$me merge-$d %O %A %B %P"
     [ "$d" = board ] && want="$me --store notes merge-$d %O %A %B %P"
     [ "$(g config --get "merge.$d.driver")" = "$want" ] || { g config "merge.$d.driver" "$want" && rm -f "$CONFLICT"; }
   done
-}
-
-# cmd_merge_item <base> <ours> <theirs> <path>: the driver for a queue item, leaving the result in
-# <ours>. A clean text merge stands. Otherwise, for two closes of one item with different statuses, the
-# higher of ok > cancelled > failed wins whole: the lower one was written on a stale copy of an item
-# already closed. A failed is a reaper (razer-laptop, 2026-11-20: 5 items closed ok there, failed here
-# minutes later; ar-268 cancelled there, failed here while this store was stuck; ar-4091). A cancel
-# beside an ok is a session that called off a run that had finished: an ok records work that happened
-# (a verdict, a merge), so it stands (validate-ar-5282-bc7b2a31 closed ok on razer-laptop, cancelled
-# here 20 seconds later because its PR moved on, 2026-12-02, ar-3439). The rule needs both sides to have
-# moved `status:` off the base: a re-close of an item already closed (base ok, one side cancels it) goes
-# to the header merge below, where the side that changed `status:` wins. The kept close is logged. Otherwise the header (each
-# `key: value` line before the first `---`, as fm_set writes it) merges key by key
-# and the rest as text, so two hosts that set different keys both keep theirs: the fleet home recorded
-# pr: and merged: on a running item while razer-laptop's session set open_pr: and branch: on the next
-# lines, and the text merge stuck that store 35 minutes (2026-11-21, ar-3439). A key both sides set
-# differently takes the value of the side whose `requeued:` this merge changed, when only one did: a
-# requeue ends the run the other side's header edit was about (the fleet home set `routed:` on a
-# running ar-3010 while razer-laptop's requeue cleared it, 2026-11-23, ar-3439). With no requeue, a
-# side whose `status:` this merge changed closed the item and wins the same way (ar-4219, ar-3439).
-# When neither side requeued and both moved `status:` to one value (two closes), every key set two ways takes the value of
-# the side with the earlier `finished:`, the item's real close (now_utc writes it fixed-width UTC, so the strings sort by time); the later close re-recorded a landing that had happened. Why: hc-1128 closed ok
-# 43s apart on two hosts (2026-11-26), then ucp-4472 6 minutes apart with its own landed_by (2026-12-08, ar-3439). Equal `finished:` stamps conflict.
-# An open item that neither side requeued or closed, where both sides set its state's move stamp differently
-# (`started:` in running/, `review:` in review/, each written by agent-queue's move with
-# now_utc), takes every key set two ways from the later stamp, and sync.log names it: that move is the run now in
-# force, and its session-end keys (note:, end_reason:, handoffs:) go with it; an edit to the older run loses as a requeue's does.
-# Why: ar-9053 moved to review on two hosts 80 s apart and bnb-168 started twice, and 25 lost copies kept
-# store-sync-fresh red after #5163 (2026-12-11, ar-9190). One stamp on both sides (two edits inside one move) still conflicts.
-# Two requeues of one item (both sides changed `requeued:`, each now_utc's fixed-width UTC: one length, ending in `Z`, else it
-# conflicts) take every key set two ways from the later requeue the same way: it is the return to the queue in force, and its note: and lost: say why. Why: p59 was requeued on one
-# host at 15:17:54Z for a PR conflict and on hp-victus at 15:20:37Z for an OOM kill, a lost copy after #5742 (2026-12-13, ar-3439).
-# Where none of those rules picks a side, `landed_by:` and `sessions:` set two ways (both sides kept the key) take the union of
-# both sides' space-separated entries, this side's first, and sync.log names the keys: each is an append-only list, so two
-# writers on one run each adding their own entry are both right. A winner still decides them: a later close only re-recorded a
-# landing, and its pair is no credit. Why: on ucp-4732 the worker's agent-land and a coordinator's land train each recorded its
-# own <session>=<pr> pair on the running item, and the coordinator's went to lost (2026-12-18, ar-10030).
-# Any other key set two ways still conflicts. That conflict, a repeated key, a line that is not `key: value`, or a side with no `---`
-# (an empty base, both sides adding the item, is fine) keeps this side whole and the other as a lost
-# file (keep_ours). `requeued:` is written only by agent-queue's move back to queued after a run.
-# LIST_UNION_AWK: merge-item's awk function list_union(k, o, t), the rule above for the two list keys. It returns the line
-# `k: <entries of o, then those of t not in o>` and adds k to un (the keys sync.log names), or "" when k is not
-# landed_by or sessions, or a side dropped it (o or t is SUBSEP). o and t are whole `key: value` lines.
-LIST_UNION_AWK='function list_union(k, o, t,   x, i, m, seen, out) {
-  if ((k != "landed_by" && k != "sessions") || o == SUBSEP || t == SUBSEP) return ""
-  sub(/^[^:]*:[[:space:]]*/, "", o); sub(/^[^:]*:[[:space:]]*/, "", t); m = split(o " " t, x, " ")
-  for (i = 1; i <= m; i++) if (!(x[i] in seen)) { seen[x[i]] = 1; out = out (out == "" ? "" : " ") x[i] }
-  un = un " " k ":"; return k ": " out }
-'
-cmd_merge_item() {
-  [ $# -eq 4 ] || die "merge-item needs <base> <ours> <theirs> <path>"
-  local tmp f ro rt so st sb mk=
-  tmp=$(scratch_mktemp -d) || return 1
-  if git merge-file -q -p "$2" "$1" "$3" > "$tmp/out"; then
-    cat "$tmp/out" > "$2"; rm -rf "$tmp"; return 0
-  fi
-  status_of() { sed -n '/^---$/q;s/^status: //p' "$1"; }
-  close_rank() { case "$1" in ok) echo 3 ;; cancelled) echo 2 ;; failed) echo 1 ;; *) echo 0 ;; esac; }
-  so=$(status_of "$2") st=$(status_of "$3") sb=$(status_of "$1")
-  ro=$(close_rank "$so") rt=$(close_rank "$st")
-  if [ "$ro" -gt 0 ] && [ "$rt" -gt 0 ] && [ "$ro" != "$rt" ] && [ "$so" != "$sb" ] && [ "$st" != "$sb" ]; then
-    [ "$ro" -gt "$rt" ] || cat "$3" > "$2"
-    QUIET=1 log "merge-item: $4 closed $so here and $st there; kept the $([ "$ro" -gt "$rt" ] && echo "$so" || echo "$st") close whole"
-    rm -rf "$tmp"; return 0
-  fi
-  grep -qx -- '---' "$2" && grep -qx -- '---' "$3" && { [ ! -s "$1" ] || grep -qx -- '---' "$1"; } ||
-    { rm -rf "$tmp"; keep_ours "$3" "$4"; return; }
-  for f in 1 2 3; do sed -n '/^---$/,$p' "${!f}" > "$tmp/rest$f"; done
-  case "$4" in queue/running/*) mk=started ;; queue/review/*) mk=review ;; esac
-  # An empty base has no lines, so each file is told by its name.
-  if awk -v mk="$mk" -v won="$tmp/won" "$LIST_UNION_AWK"'FILENAME == ARGV[1] {s = 1} FILENAME == ARGV[2] {s = 2} FILENAME == ARGV[3] {s = 3}
-          end[s] { next }
-          $0 == "---" { end[s] = 1; next }
-          { i = index($0, ":"); k = substr($0, 1, i - 1)
-            if (i < 2 || k ~ /[[:space:]]/ || (s, k) in v) { bad = 1; exit }
-            v[s, k] = $0
-            if (s > 1 && !(k in seen)) { seen[k] = 1; order[++n] = k } }
-          END { if (bad) exit 1
-                rb = (1, "requeued") in v ? v[1, "requeued"] : SUBSEP
-                ro = (2, "requeued") in v && v[2, "requeued"] != rb
-                rt = (3, "requeued") in v && v[3, "requeued"] != rb
-                if (ro && rt && v[2, "requeued"] != v[3, "requeued"] && v[2, "requeued"] ~ /Z$/ && v[3, "requeued"] ~ /Z$/ &&
-                    length(v[2, "requeued"]) == length(v[3, "requeued"])) {
-                  e = v[2, "requeued"] > v[3, "requeued"] ? 2 : 3
-                  print "requeued on two hosts; kept the later requeued: stamp'"'"'s keys, the one " (e == 2 ? "here" : "there") > won }
-                sb = (1, "status") in v ? v[1, "status"] : SUBSEP
-                both = (2, "status") in v && (3, "status") in v && v[2, "status"] == v[3, "status"] && v[2, "status"] != sb
-                if (both && !ro && !rt && (2, "finished") in v && (3, "finished") in v) e = v[2, "finished"] < v[3, "finished"] ? 2 : v[2, "finished"] > v[3, "finished"] ? 3 : 0
-                if (!ro && !rt) {
-                  ro = (2, "status") in v && v[2, "status"] != sb
-                  rt = (3, "status") in v && v[3, "status"] != sb }
-                if (!e && !ro && !rt && mk != "" && (2, mk) in v && (3, mk) in v && v[2, mk] != v[3, mk]) {
-                  e = v[2, mk] > v[3, mk] ? 2 : 3
-                  print "moved to one state on two hosts; kept the later " mk ": stamp'"'"'s keys, the one " (e == 2 ? "here" : "there") > won }
-                for (j = 1; j <= n; j++) {
-                  k = order[j]; b = (1, k) in v ? v[1, k] : SUBSEP
-                  o = (2, k) in v ? v[2, k] : SUBSEP; t = (3, k) in v ? v[3, k] : SUBSEP
-                  if (o == t || t == b) r = o; else if (o == b) r = t
-                  else if (e) r = e == 2 ? o : t
-                  else if (ro && !rt) r = o; else if (rt && !ro) r = t; else if ((r = list_union(k, o, t)) == "") exit 1
-                  if (r != SUBSEP) print r } if (un != "") print "set" un " two ways; kept every entry of both sides" > won }' "$1" "$2" "$3" > "$tmp/out" &&
-     git merge-file -q -p "$tmp/rest2" "$tmp/rest1" "$tmp/rest3" >> "$tmp/out"; then
-    [ ! -s "$tmp/won" ] || QUIET=1 log "merge-item: $4 $(paste -sd ';' "$tmp/won")"
-    cat "$tmp/out" > "$2"; rm -rf "$tmp"; return 0
-  fi
-  rm -rf "$tmp"
-  keep_ours "$3" "$4"
-}
-
-# keep_ours <theirs> <path>: the last resort of merge-item and merge-ask. The local copy stands whole and the remote
-# one is kept as $SYNC_DIR/lost/<path, / as __>.lost-<its blob hash>, named by content, so a merge
-# retried, or the in-memory merge-tree run before the real merge, finds it and logs nothing more;
-# store-sync-age reads any file there as red until someone settles it
-# (re-applies what the remote side should have kept, with agent-queue set) and deletes it. Exit 1,
-# the conflict as before, only when the file cannot be written. Logged, never printed: a driver's
-# stdout is git's. Why: one item set two ways on two hosts stopped every sync of the store until a
-# human resolved it, with no record of which side lost (ar-3439 measured 35 minutes on 2026-11-21; ar-4471).
-keep_ours() {
-  local h lost
-  h=$(git hash-object -- "$1" 2>/dev/null) || return 1
-  lost="$SYNC_DIR/lost/${2//\//__}.lost-${h:0:12}"
-  [ -e "$lost" ] && return 0
-  mkdir -p "${lost%/*}" && cp -- "$1" "$lost" || return 1
-  QUIET=1 log "merge-item: $2 differs on both sides past what merges; kept this side's copy, the other is in ${lost/#"$HOME"/\~}"
 }
 
 # cmd_merge_derived <base> <ours> <theirs> <path>: the driver, leaving the result in <ours>. A JSON
@@ -738,121 +580,6 @@ cmd_merge_board() {
   return "$rc"
 }
 
-# renumbered_rows <merge>: each row the merge's board driver gave a new id (cmd_merge_board step 1), as
-# `<project>\t<old>\t<new>\t<this side's words>\t<the other host's words>\t<plans>`, where <plans> are the
-# `#plan/<slug>` tags of an epic( row, space-separated (plan_epic_propose files them): a row of the first parent that
-# stands in the merge under an id neither parent has, where the second parent took the old id too, in any file
-# of the project. Ids anywhere on the line are masked when the lines are compared, since the
-# driver moves `#after/` refs too.
-renumbered_rows() {
-  local m="$1" f
-  g rev-parse -q --verify "$m^2" >/dev/null || return 0
-  # Every tree whose sheets renumber (apply_merge_drivers): the personal one, a profile's, a job's.
-  g diff --no-renames --name-only "$m^1" "$m" -- lab employment |
-    grep -E '^(lab|lab/[^/]+|employment/jobs/[^/]+)/projects/[^/]+/[^/]+/README\.md$' |
-    while IFS= read -r f; do
-      awk -v proj="$(sed -E 's#/README\.md$##; s#.*/##' <<<"$f")" -v re='<!-- id:[a-z][a-z0-9]*-[0-9]+' '
-        function mask(s) { gsub(/[a-z][a-z0-9]*-[0-9]+/, "#", s); return s }
-        function words(s) { sub(/^[ \t]*- \[.\] /, "", s); sub(/<!--.*/, "", s); gsub(/#[^ ]+/, "", s); return s }
-        function plans(s,  o) {
-          if (s !~ /^[ \t]*- \[.\] epic\(/) return ""
-          sub(/<!--.*/, "", s)
-          while (match(s, /#plan\/[a-z0-9][a-z0-9._-]*/)) { o = o (o == "" ? "" : " ") substr(s, RSTART + 6, RLENGTH - 6); s = substr(s, RSTART + RLENGTH) }
-          return o
-        }
-        match($0, re) {
-          id = substr($0, RSTART + 8, RLENGTH - 8)
-          if (FILENAME == ARGV[1]) { one[id] = $0; k = mask($0); n[k]++; at[k] = id }
-          else if (FILENAME == ARGV[2]) two[id] = $0
-          else if (!(id in one) && !(id in two) && n[k = mask($0)] == 1 && (at[k] in two))
-            printf "%s\t%s\t%s\t%s\t%s\t%s\n", proj, at[k], id, words(one[at[k]]), words(two[at[k]]), plans(one[at[k]])
-        }' <(g show "$m^1:$f" 2>/dev/null) <(g grep -h -F '<!-- id:' "$m^2" -- "${f%/README.md}" 2>/dev/null) \
-        <(g show "$m:$f" 2>/dev/null)
-    done
-}
-
-# follow_renumbered <merge>...: each active queue item on a row a merge renumbered follows it to the new id
-# (agent-queue rehome --to), when the item's words share more with this side's row than with the other
-# host's row on the old id: both hosts' items can name the old id, and only this side's row moved. A
-# renumbered epic's plans follow it too (follow_plan_epics).
-# rc 1 when the queue could not be read or a rehome or plan rewrite failed, so follow_merges reads those merges again.
-follow_renumbered() {
-  local m p x y ours theirs plans slug items out aq rc=0 hint
-  # Under systemd the login PATH is absent, as for notify.
-  aq=$(command -v agent-queue 2>/dev/null) || aq="$HOME/.local/bin/agent-queue"
-  [ -x "$aq" ] || { log "renumber: no agent-queue here, so no queue item followed a renumbered row"; aq=''; }
-  for m in "$@"; do
-    while IFS=$'\t' read -r p x y ours theirs plans; do
-      [ -n "$y" ] || continue
-      # shellcheck disable=SC2086 # plans is a space-separated list of slugs
-      [ -z "$plans" ] || follow_plan_epics "$p" "$x" "$y" "$m" $plans || rc=1
-      [ -n "$aq" ] || continue
-      hint="agent-queue rehome $x --from $p --board $p --to $y --slug <slug>"
-      items=$("$aq" list --json --state active 2>/dev/null) && out=$(jq -r --arg r "$p:$x" --arg o "$ours" --arg t "$theirs" '
-        def words: ascii_downcase | [scan("[a-z0-9]{3,}")] | unique;
-        def shared($w): . - (. - $w) | length;
-        select((.row // ((.from // "") | ltrimstr("board:")) | ascii_downcase) == ($r | ascii_downcase))
-        | ("\(.title // "") \(.task // "" | split("\n")[0])" | words) as $i
-        | select(($i | shared($o | words)) > ($i | shared($t | words))) | .slug' <<<"$items") ||
-        { log "renumber: $p:$x is now $y, and the queue could not be read; its item needs $hint"; rc=1; continue; }
-      [ -n "$out" ] || log "renumber: $p:$x is now $y, and no active item followed it; an item that works it needs $hint"
-      while IFS= read -r slug; do
-        [ -n "$slug" ] || continue
-        if [[ "$("$aq" rehome "$x" --from "$p" --board "$p" --to "$y" --slug "$slug" 2>&1)" == *"$slug: row $p:$y"* ]]; then
-          log "renumber: $slug follows its row $p:$x to $y (merge $(g rev-parse --short "$m"))"
-        else
-          log "renumber: $slug works $p:$x, now $y, and rehome failed; run ${hint/<slug>/$slug}"; rc=1
-        fi
-      done <<<"$out"
-      waits_on_renumbered "$p" "$x" "$y" <<<"$items"
-    done < <(renumbered_rows "$m")
-  done
-  return "$rc"
-}
-
-# waits_on_renumbered <project> <old> <new>, the active items on stdin: name each item whose after: holds the old
-# id and no item's slug (agent-queue set after=, ar-10810). Nothing on the item says which host's row it meant, and
-# both rows exist, so the choice is said, never guessed.
-waits_on_renumbered() {
-  local w
-  w=$(jq -rs --arg x "$2" 'if any(.[]; .slug == $x) then empty else .[] | select((.after // "") | split(" ") | index($x)) | .slug end' | paste -sd' ')
-  [ -z "$w" ] || log "renumber: $1:$2 is now $3, and $w waits after $2; if it meant this side's row, run agent-queue set <slug> after=$3"
-}
-
-# follow_plan_epics <project> <old> <new> <merge> <slug>...: each plan whose `#plan/<slug>` tag the renumbered
-# epic row carries names the new id on its `epic:` line (plan_epic_follow), so it does not point at the other
-# host's row on the old id (ar-10171). rc 1 when a rewrite failed, so the merge is read again (a plan already
-# rewritten is not rewritten twice); a host with no plan store logs it and moves on, as one with no agent-queue does.
-follow_plan_epics() {
-  local p="$1" x="$2" y="$3" m="$4" s out rc=0
-  shift 4
-  for s; do
-    # a subshell: the plan reader's load stays out of this shell
-    out=$(. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/plan-phases.sh" && plan_epic_follow "$x" "$y" "$s" 2>&1)
-    case $? in
-      0) if [ -n "$out" ]; then log "renumber: plan $s follows its epic $p:$x to $y (merge $(g rev-parse --short "$m"))"
-         else log "renumber: $p:$x is now $y, and no plan $s.md names epic: $x; a plan that serves it needs epic: $y"; fi ;;
-      2) log "renumber: $p:$x is now $y, and this host has no plan store or agent-queue build to rewrite plans with; plan $s.md needs epic: $y" ;;
-      *) log "renumber: plan $s names epic $p:$x, now $y, and the rewrite failed${out:+ ($out)}; set its epic: line to $y"; rc=1 ;;
-    esac
-  done
-  return "$rc"
-}
-
-# follow_merges: follow_renumbered over each merge on HEAD's first-parent line since the last sync read
-# (RENUMBER_SEEN), so a merge made by hand in the store is followed too. A first run, or a seen commit HEAD
-# no longer holds, only records HEAD; a follow that failed records nothing, so the next sync tries again.
-follow_merges() {
-  local seen ms=()
-  [ "$STORE_NAME" = notes ] || return 0
-  seen=$(cat "$RENUMBER_SEEN" 2>/dev/null)
-  if [ -n "$seen" ] && g merge-base --is-ancestor "$seen" HEAD 2>/dev/null; then
-    mapfile -t ms < <(g rev-list --merges --first-parent --reverse "$seen..HEAD")
-    [ "${#ms[@]}" -eq 0 ] || follow_renumbered "${ms[@]}" || return 0
-  fi
-  mkdir -p "$SYNC_DIR" && g rev-parse HEAD > "$RENUMBER_SEEN"
-}
-
 # cmd_merge_lease <base> <ours> <theirs> <path>: the driver for singleton state, leaving the result in
 # <ours>. The lease holder regenerates it every pass, so its copy wins whole: on the holder this side's
 # stands, on a machine another holds it on the other side's does (the holder's, or on its way back from
@@ -862,6 +589,19 @@ cmd_merge_lease() {
   [ $# -eq 4 ] || die "merge-lease needs <base> <ours> <theirs> <path>"
   lease_theirs || return 0
   cat -- "$3" > "$2"
+}
+
+# cmd_merge_mode <base> <ours> <theirs> <path>: the driver for machine-mode.env (bin/machine-mode), leaving the result
+# in <ours>. A mode the human set (no `MODE_BY=clock` line) stands over a clock's write from another machine, which
+# read the mode before that switch reached it (ar-11122). Two clocks, or two hand switches, go by the lease rule.
+cmd_merge_mode() {
+  [ $# -eq 4 ] || die "merge-mode needs <base> <ours> <theirs> <path>"
+  local ours=hand theirs=hand
+  grep -qx 'MODE_BY=clock' "$2" && ours=clock
+  grep -qx 'MODE_BY=clock' "$3" && theirs=clock
+  if [ "$ours" = "$theirs" ]; then cmd_merge_lease "$@"
+  elif [ "$theirs" = hand ]; then cat -- "$3" > "$2"
+  fi
 }
 
 # lease_theirs: exit 0 when another machine holds the fleet lease, so the other side of a merge of singleton state
@@ -919,7 +659,7 @@ remotes() { local r; for r in origin backup; do [ "$r$SYNC_NO_BACKUP" = backup1 
 # - a queue item one side moved to another state (open or closed) and the other edited in place when
 #   git's rename detector missed the move (short body, <50% similarity), leaving a modify/delete
 #   conflict on the old path (ar-4101). The two copies go through merge-item with the moved one as
-#   ours, so its keep_ours fallback keeps the header that matches the new path and the edit goes to lost/.
+#   ours, so what no rule settles keeps the header that matches the new path.
 # - a queue item both sides moved off its base path, as a rename/rename or a rename/delete when git
 #   paired only one side's move (the other rewrote most of the item as it closed it). The copy in the
 #   furthest state wins (done > review > running > queued): a close whole, as above; an open copy through
@@ -1492,6 +1232,7 @@ case "${1:-}" in
   merge-board) shift; cmd_merge_board "$@" ;;
   merge-ids) shift; cmd_merge_ids "$@" ;;
   merge-lease) shift; cmd_merge_lease "$@" ;;
+  merge-mode) shift; cmd_merge_mode "$@" ;;
   follow-renumbered) shift; follow_renumbered "$@" ;;
   *) cmd_sync "$@" ;;
 esac

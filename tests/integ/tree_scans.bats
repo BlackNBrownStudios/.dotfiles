@@ -97,7 +97,7 @@ setup() {
 # writer, the writers past each store's first and the stores with none number exactly
 # extra_writers_pinned and no_writer_pinned, and the files that still spell a store path by hand
 # number exactly its paths_pinned; each pin only falls (agent-store-check; its negative controls
-# are unit/agent_store.bats). The live store is not here, so --dirs is not run.
+# are unit/agent_store.bats). The live store is not here, so --dirs and --merges are not run.
 @test "agent-store-check passes on the real tree: the registry, the store names, the writers and the pins" {
   run "$REPO_ROOT/.local/bin/agent-store-check" check --registry --names --writes --writers --paths
   assert_success
@@ -120,7 +120,7 @@ setup() {
   tree=$(git -C "$REPO_ROOT" ls-files -s -- ':(glob).local/src/*/lib/*.sh' ':(glob).local/src/*' ':(glob).local/src/*/*' \
     .local/bin .local/lib .claude/hooks .config/shared-hooks | awk '$1 != 120000 && $1 != 160000 { print $4 }' |
     while read -r f; do
-      [[ "$f" == *.sh ]] || head -n 1 "$REPO_ROOT/$f" | grep -qE '^#!.*[/ ](ba)?sh( |$)' && echo "$f"
+      [[ "$f" == *.sh ]] || grep -qE '^#!.*[/ ](ba)?sh( |$)' <<<"$(head -n 1 "$REPO_ROOT/$f" | tr -d '\0')" && echo "$f"
     done | sort -u)
   # An empty read on either side is a broken parse, not a clean map.
   [ "$(grep -c . <<<"$map")" -gt 300 ] || fail "read $(grep -c . <<<"$map") files from the Rust or bash table; its heading or row shape changed"

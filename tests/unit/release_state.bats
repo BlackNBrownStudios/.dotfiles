@@ -94,20 +94,37 @@ load 'release_state/common'
 }
 
 @test "link facts: an agent-core that does not run pick uncomment keeps the raw file, so a marker over-reads, never misses (P199)" {
-  # A copy of release-state whose libs sit beside an agent-core that fails: uncomment.sh runs the one
-  # beside it, and every other bin links to the real one.
+  # A copy of release-state's bash entry whose libs sit beside an agent-core that fails: uncomment.sh
+  # runs the one beside it, and every other bin (the release-state front among them) links to the real one.
   local fix="$SANDBOX/rs" b
-  mkdir -p "$fix/.local/bin" "$CLONE/.github/workflows"
+  mkdir -p "$fix/.local/bin" "$fix/.local/src/release-state" "$CLONE/.github/workflows"
   cp -r "$REPO_ROOT/.local/lib" "$fix/.local/"
-  cp "$RS" "$fix/.local/bin/"
+  cp "$REPO_ROOT/.local/src/release-state/release-state" "$fix/.local/src/release-state/"
   for b in "$REPO_ROOT"/.local/bin/*; do [ -e "$fix/.local/bin/${b##*/}" ] || ln -s "$b" "$fix/.local/bin/${b##*/}"; done
   ln -sfn /bin/false "$fix/.local/bin/agent-core"
   printf 'name: Roll\njobs:\n  t:\n    steps:\n      - run: kubectl apply -f k8s\n' > "$CLONE/.github/workflows/roll.yml"
   git -C "$CLONE" add -A; git -C "$CLONE" commit -qm wf; git -C "$CLONE" push -q origin main 2>/dev/null
   git -C "$CLONE" remote set-head origin main
-  run "$fix/.local/bin/release-state" refresh
+  run "$fix/.local/src/release-state/release-state" refresh
   assert_success
   assert_equal "$(jq -c '[.links.workflows.infra.files[] | [.path, .deploy]]' "$RELEASE_STATE_DIR/state.json")" '[[".github/workflows/roll.yml",true]]'
+}
+
+@test "refresh: a front that cannot answer (stale or missing) stops it before any write, never a snapshot read all legacy" {
+  local fix="$SANDBOX/rs" b before
+  mkdir -p "$fix/.local/bin" "$fix/.local/src/release-state"
+  cp -r "$REPO_ROOT/.local/lib" "$fix/.local/"
+  cp "$REPO_ROOT/.local/src/release-state/release-state" "$fix/.local/src/release-state/"
+  for b in "$REPO_ROOT"/.local/bin/*; do [ -e "$fix/.local/bin/${b##*/}" ] || ln -s "$b" "$fix/.local/bin/${b##*/}"; done
+  # NEGATIVE CONTROL: the copy with the real front refreshes
+  run "$fix/.local/src/release-state/release-state" refresh
+  assert_success
+  before="$(cat "$RELEASE_STATE_DIR/state.json")"
+  ln -sfn /bin/false "$fix/.local/bin/release-state"
+  run "$fix/.local/src/release-state/release-state" refresh
+  assert_failure
+  assert_output --partial "the front cannot answer provenance"
+  assert_equal "$(cat "$RELEASE_STATE_DIR/state.json")" "$before"
 }
 
 @test "link facts: a long deploy workflow writes no broken pipe when SIGPIPE is ignored, as some launchers leave it" {
@@ -162,6 +179,13 @@ EOF2
   run "$RS" refresh
   assert_success
   # web's line starts at v1.0.0: below it legacy, its own core flow, a later one with no tagger outside.
+  assert_equal "$(jq -c '[.links.versions.web.list[] | [.version, .provenance]]' "$RELEASE_STATE_DIR/state.json")" \
+    '[["v0.9.0","legacy"],["v1.0.0","flow"],["v1.1.0","outside"]]'
+  # The front reads the map this run read: another map in AGENT_QUEUE_PROJECT_MAP, which the front
+  # alone would take first, changes no word.
+  jq 'del(.trackers.web.releaseFrom)' "$PROJECT_MAP_FILE" > "$SANDBOX/aq-map"
+  run env AGENT_QUEUE_PROJECT_MAP="$SANDBOX/aq-map" "$RS" refresh
+  assert_success
   assert_equal "$(jq -c '[.links.versions.web.list[] | [.version, .provenance]]' "$RELEASE_STATE_DIR/state.json")" \
     '[["v0.9.0","legacy"],["v1.0.0","flow"],["v1.1.0","outside"]]'
   # Negative control: with no releaseFrom every lab version is legacy.
@@ -317,7 +341,7 @@ EOF2
   "$RS" refresh >/dev/null
   run "$RS" show
   assert_success
-  sed -n 3p <<<"$output" | grep -Eq ' drift .*none declared$'
+  grep -Eq ' drift .*none declared$' <<<"$(sed -n 3p <<<"$output")"
 }
 
 @test "doctor 4c names a malformed target and a duplicate id" {

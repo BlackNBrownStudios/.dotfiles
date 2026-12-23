@@ -1,7 +1,6 @@
 //! Which sessions `run` observes tonight.
 
-use super::{doc, file_rows, pr_ref, print};
-use crate::call::{whole, Call};
+use super::pr_ref;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -18,23 +17,9 @@ pub(super) struct When {
     pub verify_days: f64,
 }
 
-/// `due-rows SEEN ALL LANDED --now N --days N --vdays N`: SEEN is the newest outcome row of each
-/// session, ALL `true` for every row, LANDED a `queue-index` file.
-pub fn op(c: &Call) -> Result<i32, String> {
-    let seen = file_rows(c, 0, "SEEN")?;
-    let all = c.word(1, "ALL")? == "true";
-    let landed = doc(c, 2, "LANDED")?;
-    let when = When {
-        now: whole(c, "--now")?,
-        days: whole(c, "--days")?,
-        verify_days: whole(c, "--vdays")?,
-    };
-    print(&due_rows(&c.stdin_text()?, &seen, all, &landed, &when));
-    Ok(0)
-}
-
 /// The registry-shaped lines of `text` due an observation, with `final`, `rework_settled`, what the
-/// last row said (prior_class, prior_system, prior_harness, prior_landed) and `queue_landed`, the PRs
+/// last row said (prior_class, prior_system, prior_harness, prior_landed, prior_agent,
+/// prior_cost_usd) and `queue_landed`, the PRs
 /// the queue credits the session with. A session id on two lines (it moved project mid-life) takes the
 /// newest Stop. A line that is no JSON is skipped.
 pub(super) fn due_rows(
@@ -76,6 +61,8 @@ pub(super) fn due_rows(
                 ("prior_system", "system"),
                 ("prior_harness", "harness"),
                 ("prior_landed", "landed"),
+                ("prior_agent", "agent"),
+                ("prior_cost_usd", "cost_usd"),
             ] {
                 row.put(key, last.at(from).clone());
             }

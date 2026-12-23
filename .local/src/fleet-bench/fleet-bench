@@ -205,7 +205,7 @@
 #                                share and window points per PR by model over BENCH_QUEUE_DAYS: queue
 #                                model= joined to outcomes, model-lane runs, pr-ci.jsonl and sources;
 #                                --by class splits each pairing by the task class on its outcome rows,
-#                                --by role by the system of the item's board row (fix(ci) is ci; _unscoped when none),
+#                                --by role by the system of the item's board row (fix(ci) is ci; _unscoped when none), and each runner's calls under its conf name,
 #                                --by lane by the model-lane lane its run logged under, or any of them together
 #   fleet-bench skills [--days N] [--json]
 #                                per skill, the queue items finished in the last N days (BENCH_QUEUE_DAYS)
@@ -348,14 +348,14 @@ BENCH_OUTCOMES_DIR="${BENCH_OUTCOMES_DIR:-$(store_dir outcomes)}" || exit 2
 : "${RULES_CHANGED_ERE:=(^|/)(CLAUDE|AGENTS)\.md$|(^|/)SKILL\.md$|^\.claude/rules/|^\.config/rulesync-global/|^\.local/src/docs/|^\.config/agentctl/(roles|prompts)/|(^|/)docs/([^/]+/)*[^/]*standards\.md$}"
 : "${RULES_CHANGED_SKIP_ERE:=^\.config/opencode/}"
 # rules --gates: the code that holds a gate (a refusal, a deny, a block or a route to the human). Each
-# one names its register row beside the refusal with `# gate: <id>`; `# gate: none` says an added
-# refusal is a usage error, not a gate. GATE_ROOT is the repo they live in.
+# one names its register row beside the refusal with `# gate: <id>` (`// gate: <id>` in Rust); `# gate:
+# none` says an added refusal is a usage error, not a gate. GATE_ROOT is the repo they live in.
 : "${GATE_ROOT:=$(cd "$BENCH_BIN/../.." && pwd)}"
-: "${GATE_TOOLS:=.local/bin/agent-propose .local/bin/agent-hold .local/src/agent-land/agent-land .local/src/agent-land/lib/checks.sh .local/src/agent-land/lib/gates.sh .local/src/agent-land/lib/item.sh .local/src/fleet-dispatch/fleet-dispatch}"
+: "${GATE_TOOLS:=.local/bin/agent-propose .local/bin/agent-hold .local/src/agent-land/agent-land .local/src/agent-land/lib/checks.sh .local/src/agent-land/lib/item.sh .local/src/fleet-dispatch/fleet-dispatch .local/src/fleet/src/land/gate}"
 : "${GATE_HOOKS_DIR:=.claude/hooks}"
-: "${GATE_MARKER_ERE:=^[[:space:]]*#[[:space:]]*gate:[[:space:]]*([a-z0-9][a-z0-9-]*)[[:space:]]*$}"   # a line of its own
+: "${GATE_MARKER_ERE:=^[[:space:]]*(#|//)[[:space:]]*gate:[[:space:]]*([a-z0-9][a-z0-9-]*)[[:space:]]*$}"   # a line of its own, bash or Rust
 : "${GATE_DENY_ERE:=permissionDecision.+deny|\"?decision\"?[: ]+\"block\"|exit 2}"   # a hook file that holds one needs a marker
-: "${GATE_REFUSE_ERE:=(^|[^[:alnum:]_.-])(die|refuse|deny|denied)[ (]|refuses |refused|permissionDecision|exit 2}"   # an added line in a tool that holds one needs a marker within GATE_NEAR lines above
+: "${GATE_REFUSE_ERE:=(^|[^[:alnum:]_.-])(die|refuse|deny|denied)[ (]|(^|[^[:alnum:]_.])fail[(]|refuses |refused|permissionDecision|exit 2}"   # an added line in a tool that holds one needs a marker within GATE_NEAR lines above
 : "${GATE_NEAR:=6}"
 : "${RULES_CHANGED_NOISE_ERE:=^(reviewed|last_reviewed): }"   # frontmatter dates, not rule text
 export RULES_CHANGED_ERE RULES_CHANGED_SKIP_ERE RULES_CHANGED_NOISE_ERE
@@ -365,7 +365,6 @@ export RULES_CHANGED_ERE RULES_CHANGED_SKIP_ERE RULES_CHANGED_NOISE_ERE
 : "${KPI_THRESHOLDS:=$HOME/.config/agentctl/kpi-thresholds}"
 : "${BENCH_EFFECT_DAYS:=14}"        # effect: the window on each side of a change
 : "${BENCH_EFFECT_FLAT:=0.1}"       # effect: a relative move inside this is flat
-: "${BENCH_IMPROVE_MAX:=3}"         # improve: live claims at which the pick and file go quiet (the WIP cap)
 : "${BENCH_LOG_CMD:=notes log --json}"   # improve: the row and item record, given --days N
 : "${TRIAGE_SYSTEMCTL:=systemctl}"     # triage: failed user units
 # The triage settings (TRIAGE_ROUTES, TRIAGE_WATCH_STATE, BENCH_SKILLS_DIR, TRIAGE_SYSTEM_SKILLS,
@@ -381,7 +380,6 @@ TRIAGE_WATCHES="${TRIAGE_WATCHES:-$(store_dir watches)}" || exit 2   # triage: e
 : "${TRIAGE_LOG_HOURS:=24}"        # triage: the runs whose stderr is read for error signatures
 : "${TRIAGE_ERR_RE:=error|fatal|traceback|failed|argument list too long|command not found|no such file|: line [0-9]+: }"   # triage: a stderr line that may be an error (case-blind); bash prints an exec failure as "<script>: line N: <cmd>: <why>" with none of the first four words (ar-9897)
 : "${TRIAGE_INFO_RE:=^([^ :]+: (kick: )?started [0-9]+ queue item|inbox-triage: [^:]+: left in [^:]+: .*#from/fleet-bench |HEAD is now at |[^ :]+: line [0-9]+: warning: )}"   # triage: an error-looking stderr line that is info, never a row (case-blind): a start count that repeats the launch failure said on its own line, inbox-triage echoing a fleet-bench row it left (a refusal of any other row stays an error), git naming the commit it reset to, a bash warning the script ran past
-: "${TRIAGE_FIX_CAP:=4}"            # triage: red fixes queued a day, every route together but a tripped watch's (one item a watch at a time bounds those)
 : "${TRIAGE_FIX_DAYS:=7}"           # triage: the window a cause's fix items are counted in
 : "${TRIAGE_FIX_TRIES:=2}"          # triage: fix items a cause gets in the window; past them one escalation, then it is spent
 : "${TRIAGE_ESCALATE_MODEL:=opus}"  # triage: the model the escalation item, a fix-red root-cause pass, is pinned to
@@ -638,7 +636,7 @@ def kind: sub("\\(.*"; "");
 # chain_drift: pipeline_json's drift.
 # plans_unqueued: approved plans with open phases and no session, item, open row or filing record (crate::planlinks); one approved before PLAN_CUTOVER_EPOCH, which only a hand add files, counts too and is named under the chain table (bench/native/plan_links.rs).
 # plan_rows_loose: open agent rows an approved plan owns no phase for, an open #of/<its epic> row (only while the plan has an open phase) or one its items filed that no
-# phase takes (planlinks::loose); the lines under the chain table name each as project:row. Each reconcile_plans pass files a `takes` phase for
+# phase takes (planlinks::loose), of a plan with a `## Phases` section, the only kind a phase can be added to (ar-11056); the lines under the chain table name each as project:row. Each reconcile_plans pass files a `takes` phase for
 # every one of a plan no live session holds, approved since PLAN_CUTOVER_EPOCH (reconcile_loose): those of a plan its session still holds stay
 # here for that session, and an older plan is left out here, its rows plain board rows (ar-9112); ? when the board, the chain event log or the queue cannot be read.
 # requested_unstarted_h: hours the oldest #requested agent row has sat open and unstarted.
@@ -660,9 +658,9 @@ def kind: sub("\\(.*"; "");
 # item, cost_usd (the nightly outcomes pass sums it over the item's sessions) plus gateway_cost_usd,
 # over the done items with merge proof that finished in the last CHAIN_DAYS and carry a cost. An
 # item with no cost yet is left out, never counted as free.
-# release_overdue and version_tag_drift are the release link (release_kpis): a project a day past its
+# release_overdue and version_tag_drift are the release link (src/bench/native/release.rs): a project a day past its
 # target date with that version uncut, else a sheet-counter project, or a prod app its tag owns, a day past
-# its cadence due date with done rows and no cut; and a tagged project whose sheet is not its tag plus one patch.
+# its cadence due date with done rows and no cut; and a tagged project whose sheet is neither its tag nor a next version above it.
 KPI_CHAIN="untracked_merged_prs board_orphan_started merged_open_rows ownerless_running landed_unverified epic_idle_h release_overdue version_tag_drift doctor_fail dup_pairs copy_stock_over fn_over_cap plans_unqueued plan_rows_loose routes_unresolved reds_unfixed requested_unstarted_h ready_unstarted_h orphan_request_rows next_up_blocked done_inline_old prio_default request_to_live_h chain_drift queue_net_24h"
 
 # shellcheck source=../src/fleet-bench/gates.sh
@@ -701,10 +699,11 @@ KPI_CHAIN="untracked_merged_prs board_orphan_started merged_open_rows ownerless_
 # Stack read and it read fine minutes later (ar-3274). Any other tool's failure, a local service
 # down or a measure's own syntax error, stays dead.
 # `anchored` is the rule's text still being in its source; null when the source is not on this
-# machine, and then its measure is not run (rules_states). A source tracked in a git checkout is read at that repo's tip (rules_src_tip: origin/HEAD, or
+# machine, and then its measure is not run (rules_states). A source deleted from a checkout that is
+# here is not that case: it reads false, so `stale` (rules_source.rs). A source tracked in a git checkout is read at that repo's tip (origin/HEAD, or
 # the HEAD of its one remote), as of its last fetch (nothing here fetches), never its working tree: a main checkout sits weeks behind (the bnb
 # platform one was detached 57 commits back, so the anchors #1644 dropped read as present, ar-6241);
-# rules_source says which file stands in for it. `state` is the one verdict, first of stale, absent
+# rules_source.rs says what is read for it. `state` is the one verdict, first of stale, absent
 # (source not here, or limited), dead, restates, moved, layer, else ok: --check fails all but absent and ok, and Stack shows it as is. A row's optional `scenario` is the hard
 # situation the rule decides: the must-keep list a context trim is checked against (context-trim skill).
 # `form` says whether a row is a rule (text a session reads, a .md source) or a mechanism (a hook,

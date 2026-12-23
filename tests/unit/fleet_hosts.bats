@@ -386,12 +386,6 @@ EOF
   run "$REPO_ROOT/.local/src/tmux/worktree.sh" new --host hp-victus -c /abs/game
   assert_failure
   assert_output --partial 'could not open a session on hp-victus'
-  # The worker's wt found no free slot: ssh carries its 75 back, and new exits 75 here too (ar-9531).
-  echo 75 > "$NOTES_FIXTURE/ssh.rc"
-  run "$REPO_ROOT/.local/src/tmux/worktree.sh" new --host hp-victus -c /abs/game
-  assert_equal "$status" 75
-  assert_output --partial 'no free slot on hp-victus'
-  refute_output --partial 'could not open a session'
 }
 
 # home_config_fixture: a forge (bare repo) whose master holds a roster with razer-laptop placed, and
@@ -712,6 +706,22 @@ echo "{\"target\":\"lab/d:1\",\"pane\":\"lab/%9\",\"session_id\":\"s1\"}"'
   assert_called '192.0.2.30'
 }
 
+@test "fleet-host-panel --row prints the session's worker row, nothing for none, and refuses a flag it does not know" {
+  export FLEET_HOST=razer-laptop
+  printf '%s\n' '{"target":"hp-victus@lab/d:1","pane":"lab/%9","session_id":"s1","host":"hp-victus"}' | publish 180
+  run "$REPO_ROOT/.local/bin/fleet-host-panel" --row s1
+  assert_success
+  assert_output --partial '"host":"hp-victus"'
+  run "$REPO_ROOT/.local/bin/fleet-host-panel" --row nobody
+  assert_success
+  assert_output ''
+  for bad in '--row' '--rows s1' ''; do
+    # shellcheck disable=SC2086 # each word is an argument
+    run "$REPO_ROOT/.local/bin/fleet-host-panel" $bad
+    assert_failure 2
+  done
+}
+
 @test "fleet-host-run runs one command on a worker through the one ssh path and exits with its code" {
   run "$REPO_ROOT/.local/bin/fleet-host-run" hp-victus
   assert_failure 2
@@ -722,6 +732,18 @@ echo "{\"target\":\"lab/d:1\",\"pane\":\"lab/%9\",\"session_id\":\"s1\"}"'
   assert_output hi
   assert_called "'agent-panel' 'send' '--pane' 'lab/%3' '--' 'a; b'"
   run "$REPO_ROOT/.local/bin/fleet-host-run" nobody true
+  assert_failure 255
+}
+
+@test "fleet-hosts.sh put runs fleet_put as a program: the document goes over stdin, a stale path along, and a short call is refused" {
+  run bash "$FLEET_HOSTS_LIB" put hp-victus
+  assert_failure 2
+  assert_output 'usage: fleet-hosts.sh put <name> <path> [<stale path>...]'
+  run bash "$FLEET_HOSTS_LIB" put hp-victus fleet/state.json fleet/old.json <<<'{"a":1}'
+  assert_success
+  assert_called "'fleet-put' 'fleet/state.json' 'fleet/old.json'"
+  assert_called '<<{"a":1}'
+  run bash "$FLEET_HOSTS_LIB" put nobody fleet/state.json <<<'{}'
   assert_failure 255
 }
 

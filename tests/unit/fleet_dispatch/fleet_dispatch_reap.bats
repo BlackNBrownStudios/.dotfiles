@@ -615,7 +615,7 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-3'
   # its story row is filed under the epic it checks (the real notes: "end to end: the verify row ...")
   # the brief is several lines, so the add is matched across them
-  tr '\n' ' ' <"$NOTES_FIXTURE/calls.log" | grep -q -- '--owner agent add --detail=Verify epic gm-5 .* -- .*#of/gm-5 ' || fail "the verify row names no epic: $(cat "$NOTES_FIXTURE/calls.log")"
+  grep -q -- '--owner agent add --detail=Verify epic gm-5 .* -- .*#of/gm-5 ' <<<"$(tr '\n' ' ' <"$NOTES_FIXTURE/calls.log")" || fail "the verify row names no epic: $(cat "$NOTES_FIXTURE/calls.log")"
   it=$(agent-queue show verify-gm-5-3 --json)
   assert_equal "$(jq -r '[.title, .tags, .from, .priority, .project] | join("|")' <<<"$it")" 'check(epics): verify gm-5 ranked matches|verify needs:lease|auto:epics|high|game'
   run jq -r .task <<<"$it"
@@ -889,12 +889,15 @@ esac; exit 0'
   plan_phase_append "$SANDBOX/bs.md" 'P2 close out ar-1: C:\new\temp (takes ar-1)'
   grep -qxF -- '- [ ] P2 close out ar-1: C:\new\temp (takes ar-1)' "$SANDBOX/bs.md"
   assert_equal "$(wc -l < "$SANDBOX/bs.md")" 7
-  # no ## Phases section: reconcile_loose leaves the plan and its loose rows to the KPI
+  # no ## Phases section: the plan owns no loose row, so the KPI counts none and the pass files none (ar-11056)
   loose_plan
   sed -i '/^## Phases/,$d;/^epic:/d' "$SANDBOX/orphan.md"
   : > "$NOTES_FIXTURE/board.rows"
   loose_row ar-92 '' 'fix(x): the item found this'
   printf '%s\n' '{"action":"filed","lane":"agent","id":"ar-92","text":"#agent #from/item-a fix(x): the item found this"}' > "$NOTES_FIXTURE/log.jsonl"
+  run plan_open_loose_rows "$SANDBOX/orphan.md"
+  assert_success
+  assert_output ''
   run reconcile_plans
   assert_equal "$(adds)" 0
 }

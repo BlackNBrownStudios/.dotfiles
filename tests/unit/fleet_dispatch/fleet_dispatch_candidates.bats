@@ -200,19 +200,19 @@ load 'main'
   run cmd_candidates
   assert_success
   assert_equal "$(jq -r '"\(.project)/\(.key)=\(.stage)"' <<<"$output" | sort | paste -sd,)" 'sketch/sk-6=draft,sketch/sk-8=draft'
-  # The tier-3 walk (t3_rows) reads the same rule.
+  # The tier-3 walk reads the same rule.
   row sketch agent sk-3 "- [ ] chore(stage): meet the beta stage standard #tier/3 <!-- id:sk-3 -->"
   row sketch agent sk-4 "- [ ] fix(ci): retry the runner probe #tier/3 <!-- id:sk-4 -->"
   pr_lane_verdict sk-3 ci true S sketch
   pr_lane_verdict sk-4 ci true S sketch
-  run t3_rows ''
+  run walk_store t3 ''
   assert_success
   assert_equal "$(jq -r '"\(.project)/\(.key)"' <<<"$output" | sort | paste -sd,)" 'sketch/sk-3,sketch/sk-6,sketch/sk-8'
   # Negative control: at dev the plain row dispatches too (sk-3 and sk-4 hold verdicts).
   printf 'Version: v1.0.0 #dev\n' > "$SANDBOX/sheets/sketch/README.md"
   run cmd_candidates
   assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'sk-6,sk-7,sk-8'
-  run t3_rows ''
+  run walk_store t3 ''
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'sk-3,sk-4,sk-6,sk-7,sk-8'
   # The fixture's title is the one project-stage-check files, so a reword there fails here.
@@ -520,10 +520,16 @@ load 'main'
   refute_output --partial 'ga-4 waits until'
   [ -n "$(qitem queued ga-4)" ] || fail "ga-4 was not queued"
   # N is base 10: 08 days from a close 3 days ago is still ahead. A gate with no ok close leaves no wait.
-  run bake_wait "needs: start 08 days after its merge" after/ga-1
-  assert_output --regexp '^at/[0-9]{4}-[0-9]{2}-[0-9]{2}/[0-9]{4}$'
-  run bake_wait "needs: start 2 days after its merge" after/ga-9
-  assert_output ''
+  row game agent ga-5 "- [ ] check(game): a week of runs $T #high #after/ga-1 <!-- id:ga-5 -->"
+  board_row game agent ga-5 '["high", "after/ga-1"]' '["needs: start 08 days after its merge"]'
+  row game agent ga-9 "- [x] fix(game): by hand <!-- id:ga-9 -->"
+  row game agent ga-6 "- [ ] check(game): no close to count from $T #high #after/ga-9 <!-- id:ga-6 -->"
+  board_row game agent ga-6 '["high", "after/ga-9"]' '["needs: start 2 days after its merge"]'
+  GATES_LOADED=""
+  run cmd_pull_after ga-1
+  assert_output --regexp 'skip game: ga-5 waits until #at/[0-9]{4}-[0-9]{2}-[0-9]{2}/[0-9]{4}: '
+  run cmd_pull_after ga-9
+  [ -n "$(qitem queued ga-6)" ] || fail "ga-6 was not queued: $output"
 }
 
 @test "a pass pulls the rows after a row closed with no queue item, as an ok close does, and only once (ar-4129)" {
@@ -573,7 +579,8 @@ load 'main'
   assert_output 0
   [ -z "$(agent-queue list --state queued --json)" ]
   # start --now is the human's word past the switch, and the log says so.
-  DISPATCH_OFF_PROJECTS=game START_NOW=1 run cmd_promote --project game --agent --raw "- [ ] fix(game): wire the keys $T <!-- id:ga-1 -->"
+  export DISPATCH_OFF_PROJECTS=game
+  START_NOW=1 run promote '{"profile": "bnb", "project": "game", "owner": "agent", "key": "ga-1"}' '' 'fix(game): wire the keys'
   assert_success
   assert_equal "$(agent-queue list --state queued --json | jq -r .slug)" ga-1
   run grep -c 'human start past #dispatch/off: game ga-1' "$FLEET_DISPATCH_JOURNAL"
@@ -669,7 +676,7 @@ load 'main'
   # a tier-3 row the human owns is no tier-3 pick; untagged, the same row is
   row game agent ga-3 "- [ ] feat(game): the human's tier-3 row #owner/human #tier/3 <!-- id:ga-3 -->"
   row game agent ga-4 "- [ ] feat(game): the agent's tier-3 row #tier/3 <!-- id:ga-4 -->"
-  run t3_rows ''
+  run walk_store t3 ''
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" ga-4
 }
 
@@ -723,21 +730,22 @@ load 'main'
   assert_equal "$(jq -r 'select(.key == "gr-1") | .verdict' <<<"$output")" skip
 }
 
-@test "picks, t3_ready and suggest leave a triage red on KPI_BOARD to triage_promote; one on any other board still picks (ar-6096)" {
+@test "picks, the tier-3 gate and suggest leave a triage red on KPI_BOARD to triage_promote; one on any other board still picks (ar-6096)" {
   echo '{"fleet": {"max_tier": 3}}' > "$DISPATCH_WORKERS"
   project game beta "$SANDBOX/repos/game"
   row game agent gr-1 "- [ ] check(watch): game-gate-budget tripped since 2026-11-16, expected: x $T <!-- id:gr-1 -->"
   row game agent gr-3 "- [ ] check(watch): game-gate-spread tripped since 2026-11-16, expected: x $T <!-- id:gr-3 -->"
+  row game agent gr-4 "- [ ] check(watch): game-gate-drift tripped since 2026-11-16, expected: x #tier/3 <!-- id:gr-4 -->"
   row game agent gr-5 "- [ ] check(alert): game Disk firing since 2026-11-25 $T <!-- id:gr-5 -->"
   : > "$NOTES_FIXTURE/board.rows"
-  board_row game agent gr-1 '[]' '[]'; board_row game agent gr-3 '[]' '[]'; board_row game agent gr-5 '[]' '[]'
+  board_row game agent gr-1 '[]' '[]'; board_row game agent gr-3 '[]' '[]'; board_row game agent gr-4 '[]' '[]'; board_row game agent gr-5 '[]' '[]'
   # 2026-11-30: the judge read the owned red as a dispatch, and the fill queued it with no cause tag
-  verdict game agent gr-1 dispatch; verdict game agent gr-3 dispatch S 3; verdict game agent gr-5 dispatch
+  verdict game agent gr-1 dispatch; verdict game agent gr-3 dispatch S 3; verdict game agent gr-4 dispatch S 3; verdict game agent gr-5 dispatch
   export KPI_BOARD=game
   run picks "$(all_open)" 5
   assert_success
   assert_output ''
-  run t3_ready "$(all_open)"
+  run t3_taken
   assert_success
   assert_output ''
   run cmd_suggest --json
@@ -763,12 +771,12 @@ load 'main'
   run picks "$(all_open)" 5
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'gr-1,gr-5'
-  run t3_ready "$(all_open)"
+  run t3_taken
   assert_success
-  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gr-3'
+  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gr-4'
 }
 
-@test "picks, t3_ready and suggest leave a red filed as written (#from/fleet-bench first) to triage_promote; an unrouted keyed one or a hand-filed check(watch) row still picks (ar-8987, ar-10559)" {
+@test "picks, the tier-3 gate and suggest leave a red filed as written (#from/fleet-bench first) to triage_promote; an unrouted keyed one or a hand-filed check(watch) row still picks (ar-8987, ar-10559)" {
   echo '{"fleet": {"max_tier": 3}}' > "$DISPATCH_WORKERS"
   project game beta "$SANDBOX/repos/game"
   # 2026-12-11: the fill queued this alert row without its cause tag, so triage reopened it after its fix landed
@@ -779,9 +787,10 @@ load 'main'
   # 2026-12-20: a hand-filed row matched the loose watch key, so the fill read it as triage's while triage, which reads
   # keyed rows only, never queued it (ar-10559)
   row game agent gt-5 "- [ ] #from/ar-10350 check(watch): no watch names a PR stuck in the merge queue $T <!-- id:gt-5 -->"
+  row game agent gt-6 "- [ ] #from/fleet-bench check(watch): game-gate-drift tripped since 2026-11-16, expected: x #tier/3 <!-- id:gt-6 -->"
   : > "$NOTES_FIXTURE/board.rows"
-  for i in 1 2 3 4 5; do board_row game agent "gt-$i" '[]' '[]'; done
-  verdict game agent gt-1 dispatch; verdict game agent gt-2 dispatch S 3; verdict game agent gt-3 dispatch; verdict game agent gt-4 dispatch; verdict game agent gt-5 dispatch
+  for i in 1 2 3 4 5 6; do board_row game agent "gt-$i" '[]' '[]'; done
+  verdict game agent gt-1 dispatch; verdict game agent gt-2 dispatch S 3; verdict game agent gt-3 dispatch; verdict game agent gt-4 dispatch; verdict game agent gt-5 dispatch; verdict game agent gt-6 dispatch S 3
   # the route table queues the hold row (triage_queued_json reads it by its key) and not the lesson guard
   export TRIAGE_ROUTES="$SANDBOX/triage-routes"
   printf '%s\tagent\t-\tfix it\t-\n' '^fix\(hold\): ' > "$TRIAGE_ROUTES"
@@ -789,7 +798,7 @@ load 'main'
   run picks "$(all_open)" 5
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'gt-4,gt-5'
-  run t3_ready "$(all_open)"
+  run t3_taken
   assert_success
   assert_output ''
   run cmd_suggest --json
@@ -801,12 +810,12 @@ load 'main'
   run picks "$(all_open)" 5
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'gt-1,gt-3,gt-4,gt-5'
-  run t3_ready "$(all_open)"
+  run t3_taken
   assert_success
-  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gt-2'
+  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gt-6'
 }
 
-@test "picks and t3_ready leave a keyed KPI_BOARD row to triage_promote when its route queues it; an unrouted red or a lesson guard still picks (ar-7445)" {
+@test "picks and the tier-3 gate leave a keyed KPI_BOARD row to triage_promote when its route queues it; an unrouted red or a lesson guard still picks (ar-7445)" {
   echo '{"fleet": {"max_tier": 3}}' > "$DISPATCH_WORKERS"
   project game beta "$SANDBOX/repos/game"
   row game agent gf-1 "- [ ] fix(unit): agentctl@release-window.service failed: exit-code; fix with fleet-runners: read the unit journal $T <!-- id:gf-1 -->"
@@ -815,7 +824,7 @@ load 'main'
   row game agent gf-4 "- [ ] fix(logs): comms error 0123abcd: boom $T <!-- id:gf-4 -->"
   row game agent gf-5 "- [ ] check(red): watch puck is red $T <!-- id:gf-5 -->"
   row game agent gf-6 "- [ ] check(lesson): guard 0123abcd: lesson recurred $T <!-- id:gf-6 -->"
-  row game agent gf-7 "- [ ] fix(unit): agentctl@x.service failed: exit-code $T <!-- id:gf-7 -->"
+  row game agent gf-7 "- [ ] fix(unit): agentctl@x.service failed: exit-code #tier/3 <!-- id:gf-7 -->"
   row game agent gf-8 "- [ ] check(red): runner foo is red $T <!-- id:gf-8 -->"
   row game agent gf-9 "- [ ] feat(x): plain work $T <!-- id:gf-9 -->"
   : > "$NOTES_FIXTURE/board.rows"
@@ -830,7 +839,7 @@ load 'main'
   run picks "$(all_open)" 9
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'gf-6,gf-8,gf-9'
-  run t3_ready "$(all_open)"
+  run t3_taken
   assert_success
   assert_output ''
   # negative control: on a board triage does not file on, the fill is each row's only promoter
@@ -838,7 +847,7 @@ load 'main'
   run picks "$(all_open)" 9
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'gf-1,gf-2,gf-3,gf-4,gf-5,gf-6,gf-8,gf-9'
-  run t3_ready "$(all_open)"
+  run t3_taken
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gf-7'
   # an unreadable route table: triage_promote queues none of them, so the fill still may

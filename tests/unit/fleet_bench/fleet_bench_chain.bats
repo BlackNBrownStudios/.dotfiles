@@ -685,12 +685,6 @@ counts_one() {
   assert_failure 64
 }
 
-@test "chain: store chain-release prints the two release KPIs from the release rollup on stdin" {
-  run "$SUBJECT" store chain-release <<<'{}'
-  assert_success
-  assert_output $'release_overdue=0\nversion_tag_drift=0'
-}
-
 @test "chain: one count lists the queue once, but for lead-read's month of headers (ar-9440)" {
   chain_fixture
   unset BENCH_ITEMS_CMD BENCH_DONE_ITEMS_CMD BENCH_ALL_ITEMS_CMD TRIAGE_ITEMS_CMD

@@ -3,6 +3,7 @@
 //! own text; `the_defaults_are_the_bash_entrys` pins each, so a changed default fails in one place.
 //! A default that is one bare name of bench/own_reads.rs is a read made in this process, no program.
 
+use crate::planlinks;
 use std::path::PathBuf;
 
 /// `KEY`, its default as the entry writes it (`$HOME`, `$PUB` and `$BOARD_SHIP_DAYS` expand in [`get`]).
@@ -104,19 +105,11 @@ pub const LIB_DEFAULTS: &[(&str, &str)] = &[
     ("KPI_BOARD", "agent-runtime"),
     ("MAIN_STALE_HOURS", "72"),
     ("MAIN_CACHE", "${XDG_CACHE_HOME:-$HOME/.cache}/fleet"),
-    (
-        "PLAN_DIRS",
-        "$HOME/.claude/plans:$HOME/.claude-personal/plans${PLAN_STORE:+:$PLAN_STORE}",
-    ),
-    ("PLAN_CUTOVER_EPOCH", "1796781600"),
+    ("PLAN_CUTOVER_EPOCH", planlinks::CUTOVER_EPOCH),
 ];
 
 /// The entry's `BOARD_SHIP_DAYS=7` (a plain assignment, so no env override).
 pub const BOARD_SHIP_DAYS: &str = "7";
-
-/// plan-phases.sh's `PLAN_LEDGER_DAYS` and `PLAN_QUIET_MIN` (plain assignments, so no env override).
-pub const PLAN_LEDGER_DAYS: i64 = 30; // mechanism: the bash lib's number, pinned by the tests below
-pub const PLAN_QUIET_MIN: i64 = 60; // mechanism: the bash lib's number, pinned by the tests below
 
 /// The entry's `DONE_KEYS_SIZES=...`: the fields the sizes read of the done items keeps.
 pub const DONE_KEYS_SIZES: &str =
@@ -142,14 +135,6 @@ fn xdg(name: &str, fallback: &str) -> String {
         .unwrap_or_else(|| format!("{}/{fallback}", home()))
 }
 
-/// `$PLAN_STORE`, which plan-phases.sh resolves at load: else the registry's `plans` store.
-pub(super) fn plan_store() -> String {
-    std::env::var("PLAN_STORE")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| agent_core::store::path("plans").display().to_string())
-}
-
 /// The environment's `key` when it is set and not empty, else its default; "" for a key with none.
 pub fn get(key: &str) -> String {
     if let Some(v) = std::env::var(key).ok().filter(|v| !v.is_empty()) {
@@ -169,7 +154,6 @@ pub fn get(key: &str) -> String {
                 "${XDG_CACHE_HOME:-$HOME/.cache}",
                 &xdg("XDG_CACHE_HOME", ".cache"),
             )
-            .replace("${PLAN_STORE:+:$PLAN_STORE}", &format!(":{}", plan_store()))
             .replace("$HOME", &home())
             .replace("$PUB", &pub_repo())
             .replace("$BOARD_SHIP_DAYS", BOARD_SHIP_DAYS)
@@ -287,8 +271,8 @@ mod tests {
             );
         }
         let plans = &libs[3];
-        assert!(plans.contains(&format!("\nPLAN_LEDGER_DAYS={PLAN_LEDGER_DAYS}\n")));
-        assert!(plans.contains(&format!("\nPLAN_QUIET_MIN={PLAN_QUIET_MIN} ")));
+        assert!(plans.contains(&format!("\nPLAN_LEDGER_DAYS={}\n", planlinks::LEDGER_DAYS)));
+        assert!(plans.contains(&format!("\nPLAN_QUIET_MIN={} ", planlinks::QUIET_MIN)));
         assert!(text.contains(&format!("\nDONE_KEYS_SIZES={DONE_KEYS_SIZES}\n")));
     }
 

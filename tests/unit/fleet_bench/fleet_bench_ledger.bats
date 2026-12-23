@@ -20,8 +20,6 @@ jq -cs --slurpfile e "%s/errors.json" "{needs: ., errors: \$e[0]}" "%s/needs.jso
   : > "$SANDBOX/needs.jsonl"; echo '[]' > "$SANDBOX/errors.json"
 }
 
-asks_order() { bash -c '. "$1"; ask_rows | jq -r "map(.id) | join(\" \")"' _ "$SUBJECT_SRC"; }
-
 @test "asks keep hub Home's ranked order and list the ones holding a live session first" {
   stub_needs
   {
@@ -29,13 +27,12 @@ asks_order() { bash -c '. "$1"; ask_rows | jq -r "map(.id) | join(\" \")"' _ "$S
     need z "" 100
     need y lab/other:1 8 land
     # a session row is Home's, not an ask
-    jq -nc '{kind: "session", id: "lab/s:1", project: "game", text: "dialog", score: {session: true, phases: 0, holds: "session", age_min: 5}}'
+    jq -nc '{kind: "session", id: "lab/s:1", project: "game", text: {role: "note", text: "dialog"}, score: {session: true, phases: 0, holds: {role: "note", text: "session"}, age_min: 5}}'
   } > "$SANDBOX/needs.jsonl"
-  run asks_order
-  # negative control: by age alone z (100h) would lead and y (8h) would beat x (4h)
-  assert_output 'x z y'
   BENCH_NOW=$T0 run "$SUBJECT" asks
   assert_success
+  # negative control: by age alone y (8h) would beat x (4h) among the live ones
+  assert_equal "$(grep -o '^| [xyz] ' <<<"$output" | tr -d '| \n')" xyz
   assert_output --partial '| x | lab/game-agent-1:1 | 4h | session, 3 phases | - | x question |'
   assert_output --partial '| y | lab/other:1 | 8h | session | land | y question |'
   assert_output --partial '| z | game | 4d | - | - | z question |'
@@ -84,7 +81,7 @@ asks_order() { bash -c '. "$1"; ask_rows | jq -r "map(.id) | join(\" \")"' _ "$S
   assert_output ''
   run grep -c '^None\.$' "$BENCH_SCORECARD_DIR/asks.md"
   assert_output 2
-  echo '["agent-ask could not be read, so no asks are shown"]' > "$SANDBOX/errors.json"
+  echo '[{"role":"note","text":"agent-ask could not be read, so no asks are shown"}]' > "$SANDBOX/errors.json"
   BENCH_NOW=$T0 run "$SUBJECT" asks --write
   assert_failure
   echo '[]' > "$SANDBOX/errors.json"; touch "$SANDBOX/needs.fail"

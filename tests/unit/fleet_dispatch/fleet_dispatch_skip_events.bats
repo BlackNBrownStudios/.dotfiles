@@ -21,14 +21,14 @@ skipped() { grep -- '--action skipped' "$NOTES_FIXTURE/calls.log" 2>/dev/null ||
     grep -hoE 'item_skip "[^"]*" [a-z-]+' "$L"/*.sh | awk '{ print $NF }'
     grep -hoE 'head_skip [a-z-]+' "$L"/*.sh | awk '{ print $NF }'
     sed -n '/^pub fn gate_id/,/^}/p' .local/src/fleet/src/dispatch/pace.rs | grep -oE '"[a-z-]+"' | tr -d '"'
-    sed -n "/^ROW_GATE_JQ=/,/;'\$/p" "$L/status.sh" | grep -oE '(: |then )"[a-z-]+"' | grep -oE '"[a-z-]+"' | tr -d '"'
+    sed -n '/^fn state_gate/,/^}/p' .local/src/fleet/src/dispatch/rowstate.rs | grep -oE '=> "[a-z-]+"' | grep -oE '"[a-z-]+"' | tr -d '"'
   } | sort -u)
   # NEGATIVE CONTROL: the extraction finds ids from each source, so an empty match cannot pass.
   for id in judge unlisted hold room units usage hidden state; do grep -qx "$id" <<<"$ids" || fail "no $id found in the source"; done
   while read -r id; do
     awk -F'\t' -v g="$id" '!/^#/ && $1 == g { f = 1 } END { exit !f }' "$DISPATCH_GATES" || fail "gate id $id is not in $DISPATCH_GATES"
   done <<<"$ids"
-  run skip_event game "a row" --id gm-1 not-a-gate
+  run skip_event game "an item" --item mine not-a-gate
   assert_failure
   assert_output --partial 'gate not-a-gate is not in'
   [ -z "$(skipped)" ] || fail "an unknown gate wrote an event: $(skipped)"

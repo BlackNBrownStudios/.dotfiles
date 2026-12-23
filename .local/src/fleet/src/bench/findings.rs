@@ -724,7 +724,7 @@ fn throughput_drop(f: &Value, l: &Limits) -> Vec<Value> {
         let ev = (
             numbers,
             "2h against 24h",
-            "git log --first-parent, progress.jsonl",
+            "PR store merged_at, git log --first-parent, progress.jsonl",
         );
         let (b, l2, l24) = (
             json::num(round1(base)),

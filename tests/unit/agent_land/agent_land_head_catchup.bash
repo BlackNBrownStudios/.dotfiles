@@ -38,12 +38,12 @@ foreign_fixture() {
 }
 
 
-# land_method: the method foreign_merge picks on this checkout, from the shipped libs.
+# land_method: the method gate_op merge-method picks on this checkout, from the shipped libs.
 land_method() {
   source_untraced "$REPO_ROOT/.local/src/agent-land/agent-land"
   . "$REPO_ROOT/.local/lib/origin-repo.sh" # repo_fetch: agent-land sources it past the sourced stop
   remote=origin base=main pr=42 method=--squash
-  foreign_merge
+  method=$(gate_op merge-method)
   echo "method $method"
 }
 

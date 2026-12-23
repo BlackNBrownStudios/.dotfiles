@@ -216,8 +216,6 @@ watch_fault() { routes_store watch-fault "$1"; }
 triage_route() { routes_store triage-route <<<"$1"; }
 # triage_coverage [--count] -> each unresolved watch, runner or owned:<row> route, one a line (--count: routes_unresolved=N); a failed read is a line too, so it cannot read as clean
 triage_coverage() { routes_store triage-coverage --agents "$LEDGER_CONF_DIR" --skill-cmd "$BENCH_SKILL_CMD" "$@" || { [ "${1:-}" = --count ] && echo "routes_unresolved=?" || echo "routes: the coverage read failed"; }; }
-# watch_paused <name> -> 0 when the watch is paused (`<name>.yaml.paused`): no live red, its state kept
-watch_paused() { bench_store watch-paused "$1" --watches "$TRIAGE_WATCHES"; }
 # watch_since <watch> -> the epoch its .since holds; nothing when missing or no number, rc 1 when unreadable
 watch_since() { bench_store triage-watch-since --watch-state "$TRIAGE_WATCH_STATE" --watch "$1"; }
 # failed_units -> "<unit> TAB <Result> TAB <LoadState> TAB <Transient>" for each failed user unit; rc 1 when systemctl cannot list them
@@ -239,6 +237,8 @@ hold_reds() { bench_store hold-reds --now "$1" <<<"$2"; }
 watch_keys() { bench_store watch-keys -- "$1"; }
 # triage_alerts -> "<name> TAB <id> TAB <firing epoch>" for each alert the aggregate watch lists at TRIP
 triage_alerts() { bench_store triage-alerts; }
+# alerts_held <now> [keep] -> the check(alert) row keys no pass may close yet, a lone * for all of them; keep rewrites TRIAGE_ALERT_SEEN_FILE; rc 1 when it cannot tell
+alerts_held() { bench_store alerts-held --watches "$TRIAGE_WATCHES" --now "$1" ${2:+--keep}; }
 # alert_trip <row key> -> the epoch a check(alert) row's alert first fired; nothing for any other row
 alert_trip() { bench_store alert-trip -- "$1"; }
 # runner_verdicts <state dir> -> "<name> TAB <verdict>" for each scheduled runner whose verdict is current

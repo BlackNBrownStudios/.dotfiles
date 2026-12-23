@@ -1,0 +1,314 @@
+//! The gates that read the PR's diff against its base, and the merge method the head's history needs.
+
+use std::process::{Command, Stdio};
+
+use super::ctx::{cut, git, git_for, git_ok, piped, run, text, word, Ctx};
+use super::{fail, item, Gate};
+use crate::json::{self, Value};
+use crate::land::body;
+use crate::land::plumb::lastline;
+use agent_core::sheet_rows;
+
+/// shape-grow (its header holds the rules: no function or file over its cap grows, no copy is added). A repo whose CI
+/// runs it (a GitHub or Forgejo workflow at HEAD names it; dotfiles: lint, under gate; home-config: copies) gets its
+/// verdict from the checks the landing waits for, so it does not run here; elsewhere, and under --outage, it runs here,
+/// from the merge-base, so what the base changed since never reads as this PR's. Both accept a body line "Dup: <row id>
+/// <name>..." as covering the copies it lists and "Bash: <row id> <tool>..." as covering the fleet tools whose bash it
+/// grows (a grown function, file or call has no escape since ar-6688 P11), and only this gate reads the boards:
+/// body::escapes holds the row rules, and refuses a "Bash:" line naming a tool whose .local/bin entry is a Rust front
+/// (shape-grow refuses it too).
+// gate: al-shape-gate
+pub fn shape(c: &Ctx) -> Gate {
+    let onto = c.onto();
+    let front = |t: &str| body::rust_front(&onto, t);
+    let notes = sheet_rows::notes_dir();
+    body::escapes(&c.body, &notes, &front).or_else(|e| fail("shape", e))?;
+    let named = [
+        "grep",
+        "-qF",
+        "shape-grow",
+        "HEAD",
+        "--",
+        ".github/workflows",
+        ".forgejo/workflows",
+    ];
+    if !c.outage && git_ok(&named) {
+        println!("shape: CI runs shape-grow, so the checks carry its verdict");
+        return Ok(());
+    }
+    let mb = git_for("shape", &["merge-base", "HEAD", &onto])?;
+    let bin = crate::var_or("SHAPE_GROW", &format!("{}/shape-grow", c.land_bin));
+    let mut cmd = Command::new(bin);
+    let (rc, out, err) = piped(
+        cmd.args(["--body", "-", &mb, "HEAD"]),
+        &format!("{}\n", c.body),
+    );
+    let out = format!("{out}\n{err}");
+    let list = shape_list(&out);
+    match rc {
+        0 if list.is_empty() => println!("shape: clean"),
+        0 => println!("shape: clean, covered: {list}"),
+        1 => {
+            let fix = out.lines().find(|l| l.starts_with("shape-grow: fix"));
+            let fix = fix.unwrap_or("").trim_start_matches("shape-grow: ");
+            // gate: al-shape-gate
+            return fail("shape", format!("{list}. {fix}"));
+        }
+        _ => {
+            return fail(
+                "shape",
+                format!("shape-grow {mb} HEAD: {}", lastline(out.trim_end())),
+            )
+        }
+    }
+    Ok(())
+}
+
+/// shape-grow's findings on one line, less its own notes.
+fn shape_list(out: &str) -> String {
+    let own = |l: &&str| !l.is_empty() && !l.starts_with("shape-grow: ");
+    out.lines().filter(own).collect::<Vec<_>>().join("; ")
+}
+
+/// The body's one "Removed:" line names in backticks what the change deleted, each name on a line or file the diff from
+/// the merge-base deletes, or says "Removed: none, <why>"; with none, a diff that adds a code file needs a "Cleanup:" line,
+/// whose row is none this landing closes (Subtract First, the global CLAUDE.md; body::removed holds the
+/// rules and their why). Only review held it before, and ports landed the new code beside the old (fleet-dispatch's
+/// dispatch PRs, 2026-12-20).
+// gate: al-subtract-gate
+pub fn subtract(c: &Ctx) -> Gate {
+    let (closes, notes) = (item::closing_rows(c).join(" "), sheet_rows::notes_dir());
+    let gone =
+        body::removed(&c.body, &c.onto(), &closes, &notes).or_else(|e| fail("subtract", e))?;
+    println!("subtract: {gone}");
+    Ok(())
+}
+
+/// The dotfiles repos whose docs skill-drift can score.
+const DUPS_REPOS: &str = ".dotfiles .dotfiles-private";
+
+/// A dotfiles PR (a repo AGENT_LAND_DUPS_REPOS names) adds no line that restates another home's instruction, the pairs
+/// fleet-bench's dup_pairs KPI counts against a bar of 0. Why: every chain-dup_pairs red since ar-6519 was a
+/// restated line an agent PR merged (#5594 wrote one line into five skills, private #429 one into release-coordinator),
+/// and the edit-time warning (context-budget-guard) is advisory and saw one file at a time (ar-9115). skill-drift --dups
+/// reads each changed doc of this checkout in place of its stowed twin; a pair stops the landing only when its line on
+/// this PR's side is one the PR added, so a pair main already has never blocks an unrelated PR. A checkout skill-drift
+/// cannot swap in (a plain clone, not the stowed checkout or a worktree of it) and a scorer that cannot run (no corpus, no
+/// homes file) refuse, never pass unchecked: from a plain clone every changed doc reads as outside the corpus, so #5594
+/// would have scored 0 pairs.
+// gate: al-dups-gate
+pub fn dups(c: &Ctx) -> Gate {
+    let repos = crate::var_or("AGENT_LAND_DUPS_REPOS", DUPS_REPOS);
+    let me = c.nwo().and_then(|r| r.rsplit('/').next()).unwrap_or("");
+    if me.is_empty() || !repos.split_whitespace().any(|r| r == me) {
+        return Ok(());
+    }
+    let mb = git_for("dups", &["merge-base", "HEAD", &c.onto()])?;
+    let top = git_for("dups", &["rev-parse", "--show-toplevel"])?;
+    let common = |dir: &str| {
+        git(&[
+            "-C",
+            dir,
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ])
+        .ok()
+    };
+    let here = common(".");
+    let [a, b] = &c.stowed;
+    if here.is_none() || ![a, b].iter().any(|d| common(d) == here) {
+        // gate: al-dups-gate
+        return fail("dups", format!("{top} is neither {a}, {b} nor a worktree of one, so skill-drift cannot read its docs in place of the stowed ones. Nothing merged: land it from such a checkout"));
+    }
+    let added = added_lines(&mb, &top)?;
+    if added.is_empty() {
+        println!("dups: no doc line added");
+        return Ok(());
+    }
+    let hits = restated(&scores(c, &added)?, &added);
+    if !hits.is_empty() {
+        // gate: al-dups-gate
+        return fail("dups", format!("{}. Nothing merged: keep the fact in its one home and make the added line a link to it (skill-drift --dups names the winner), push and re-run", hits.join("; ")));
+    }
+    println!("dups: no added line restates another home");
+    Ok(())
+}
+
+/// Each line the PR adds to a doc, role or prompt (the kinds the dups corpus reads), as (absolute path, line). A rename
+/// is followed, so a moved doc adds only the lines it changed; quotePath is off, so the path is the file's own.
+fn added_lines(mb: &str, top: &str) -> Gate<Vec<(String, usize)>> {
+    let mut args = vec!["-c", "core.quotePath=false", "diff", "-U0", "-M"];
+    args.extend(["--diff-filter=AMR", mb, "HEAD", "--", "*.md", "*.role"]);
+    Ok(added_in(&git_for("dups", &args)?, top))
+}
+
+fn added_in(diff: &str, top: &str) -> Vec<(String, usize)> {
+    let (mut file, mut out) = (String::new(), Vec::new());
+    for l in diff.lines() {
+        if let Some(f) = l.strip_prefix("+++ b/") {
+            // git ends a name with a space in it with a tab.
+            file = format!("{top}/{}", f.strip_suffix('\t').unwrap_or(f));
+        } else if l.starts_with("@@") {
+            let new = word(l, 2).trim_start_matches('+');
+            let (at, n) = new.split_once(',').unwrap_or((new, "1"));
+            let (at, n) = (at.parse().unwrap_or(0), n.parse().unwrap_or(0));
+            out.extend((at..at + n).map(|i| (file.clone(), i)));
+        }
+    }
+    out
+}
+
+/// skill-drift's pairs for the docs ADDED names.
+fn scores(c: &Ctx, added: &[(String, usize)]) -> Gate<Value> {
+    let mut files: Vec<&str> = added.iter().map(|(f, _)| f.as_str()).collect();
+    files.sort_unstable();
+    files.dedup();
+    let mut cmd = Command::new(crate::var_or(
+        "SKILL_DRIFT",
+        &format!("{}/skill-drift", c.land_bin),
+    ));
+    cmd.args(["--dups", "--json"]);
+    for f in files {
+        cmd.args(["--file", f]);
+    }
+    let (rc, out, err) = run(cmd.stdin(Stdio::null()));
+    // 1 is its own "there are pairs".
+    if let Some(v) = json::parse(&out).filter(|v| rc <= 1 && v.at("items").truthy()) {
+        return Ok(v);
+    }
+    let why = lastline(if err.is_empty() { &out } else { &err });
+    // gate: al-dups-gate
+    fail("dups", format!("skill-drift --dups could not score the change (exit {rc}): {why}. Nothing merged: land it from a machine with both dotfiles checkouts stowed"))
+}
+
+/// `<file>:<line> restates <file>:<line>` for each pair with a side ADDED holds, that side first.
+fn restated(scored: &Value, added: &[(String, usize)]) -> Vec<String> {
+    let home = agent_core::session::home().to_string_lossy().to_string();
+    let at = |s: &Value| (text(s, "file"), text(s, "line"));
+    let new = |(file, line): &(String, String)| {
+        let file = file
+            .strip_prefix('~')
+            .map_or(file.clone(), |r| format!("{home}{r}"));
+        added
+            .iter()
+            .any(|(f, n)| *f == file && n.to_string() == *line)
+    };
+    let mut out: Vec<String> = Vec::new();
+    for pair in scored.at("items").items() {
+        let (a, b) = (at(pair.at("a")), at(pair.at("b")));
+        let (mine, theirs) = if new(&a) {
+            (a, b)
+        } else if new(&b) {
+            (b, a)
+        } else {
+            continue;
+        };
+        out.push(format!(
+            "{}:{} restates {}:{}",
+            mine.0, mine.1, theirs.0, theirs.1
+        ));
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The merge method, on stdout. A squash lands only the head's tree, so it drops every parent the head merged in. A
+/// merge on the head's first-parent line whose first parent is on the base and whose second is not is another history
+/// merged onto the base (a Forgejo catch-up of the GitHub mirror's main), so it lands as a merge commit, which keeps that
+/// parent: .dotfiles-private#3 was squashed and the mirror's push stayed non-fast-forward (ar-7535). A merge-up of the
+/// base (second parent on it) or a `git pull` of the PR's own branch (first parent off it) still squashes. Only the
+/// first-parent line: a merge inside a side branch is that branch's own history, which a squash is meant to fold. A
+/// second parent off the base is checked again after a fetch, so a base that moved on since catch_up's fetch never reads
+/// a merge-up as foreign.
+pub fn merge_method(c: &Ctx) -> Gate {
+    let method = if c.method == "--squash" {
+        foreign(c)?
+    } else {
+        None
+    };
+    println!("{}", method.unwrap_or(&c.method));
+    Ok(())
+}
+
+fn foreign(c: &Ctx) -> Gate<Option<&'static str>> {
+    let onto = c.onto();
+    let merges = git(&[
+        "rev-list",
+        "--first-parent",
+        "--merges",
+        &format!("{onto}..HEAD"),
+    ])
+    // gate: none
+    .or_else(|e| fail("merge", format!("listing the head's merges on {onto}: {e}")))?;
+    let mut fetched = false;
+    for m in merges.lines() {
+        let (first, second) = (format!("{m}^1"), format!("{m}^2"));
+        if !on_base(&onto, &first)? || on_base(&onto, &second)? {
+            continue;
+        }
+        if !fetched {
+            c.fetch(".", &[&c.remote]).or_else(|e| {
+                // gate: none
+                fail(
+                    "merge",
+                    format!(
+                        "fetching {} before reading {}'s parents: {e}",
+                        c.remote,
+                        cut(m)
+                    ),
+                )
+            })?;
+            fetched = true;
+            if on_base(&onto, &second)? {
+                continue;
+            }
+        }
+        eprintln!("merge: {} merges a history from outside {onto} onto it, so #{} lands as a merge commit, which keeps that parent, not a squash", cut(m), c.pr);
+        return Ok(Some("--merge"));
+    }
+    Ok(None)
+}
+
+/// REV is on ONTO. A git error (a missing ref or object) fails the merge step: read as either answer, it would pick the
+/// merge method from a fault.
+fn on_base(onto: &str, rev: &str) -> Gate<bool> {
+    let args = ["merge-base", "--is-ancestor", rev, onto];
+    match run(Command::new("git").args(args).stdin(Stdio::null())) {
+        (0, ..) => Ok(true),
+        (1, ..) => Ok(false),
+        // gate: none
+        (_, _, err) => fail(
+            "merge",
+            format!("reading whether {rev} is on {onto}: {}", lastline(&err)),
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_diff_names_each_line_it_adds_and_none_it_deletes() {
+        let diff = "--- a/x y.md\t\n+++ b/x y.md\t\n@@ -1 +3,2 @@\n+a\n+b\n@@ -9,2 +11,0 @@\n-c\n@@ -20 +20 @@\n+d\n";
+        let at = |n| ("/t/x y.md".to_string(), n);
+        assert_eq!(added_in(diff, "/t"), [at(3), at(4), at(20)]);
+    }
+
+    #[test]
+    fn a_pair_counts_only_when_the_pr_added_one_side() {
+        let v = json::parse(r#"{"items":[{"a":{"file":"/t/a.md","line":1},"b":{"file":"/t/b.md","line":2}},{"a":{"file":"/t/a.md","line":9},"b":{"file":"/t/c.md","line":9}}]}"#).unwrap();
+        let hits = restated(&v, &[("/t/b.md".into(), 2)]);
+        assert_eq!(hits, ["/t/b.md:2 restates /t/a.md:1"]);
+    }
+
+    #[test]
+    fn shape_grows_own_notes_are_no_finding() {
+        assert_eq!(
+            shape_list("a grew\nshape-grow: fix it\nb copied\n"),
+            "a grew; b copied"
+        );
+    }
+}

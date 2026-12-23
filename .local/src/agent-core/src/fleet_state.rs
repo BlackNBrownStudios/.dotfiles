@@ -7,11 +7,19 @@
 //! check a reader runs before it trusts the rows ([`fresh`]) and the start-and-recheck loop a
 //! writer's caller runs to get a newer one ([`refresh`]).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
 use crate::vocab::Vocab;
+
+/// The file with the stale age: FLEET_STATE_CONF, else `.config/fleet-sessions/state.conf` of the
+/// checkout `local` (its `.local`) is in.
+pub fn conf_path(local: &Path) -> PathBuf {
+    crate::paths::env_path("FLEET_STATE_CONF").unwrap_or_else(|| {
+        crate::settings::checkout(local).join(".config/fleet-sessions/state.conf")
+    })
+}
 
 /// The state document, parsed. `Default` is the empty document (no sessions, no vocabulary).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -69,9 +77,17 @@ pub fn stale_secs(conf: &Path) -> Result<i64, String> {
     let prefix = format!("{STALE_KEY}=");
     text.lines()
         .find_map(|l| l.strip_prefix(&prefix))
-        .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+        .filter(|v| crate::digits(v))
         .and_then(|v| v.parse().ok())
         .ok_or_else(|| format!("{STALE_KEY} is not set to a number in {}", conf.display()))
+}
+
+/// A read stale age ([`stale_secs`]), or -1, every document stale, with the complaint on stderr.
+pub fn stale_or_all(read: Result<i64, String>) -> i64 {
+    read.unwrap_or_else(|e| {
+        eprintln!("{e}");
+        -1
+    })
 }
 
 /// The document at `file` when it was written no more than `max` seconds before `now`; `Err` with
