@@ -150,24 +150,40 @@ sides() {
   # the lines, which sent 56 of the 59 home while hosted emptied.
   run sides 3 ""
   assert_output "3 56"
-  run sides 3 "0 60 170 60"
+  run sides 3 "0 60 100 60 70"
   assert_output "59 0"
   # Hosted full, nothing waiting at home: all home (2026-12-07 18:47Z, 227 waiting on hosted).
-  run sides 0 "227 60 0 10"
+  run sides 0 "227 60 0 10 0"
   assert_output "0 59"
   # Both have a line: the shards even them out. 40 + h over 60 against 10 + k over 30 meets at 1.2 turns each.
-  run sides 0 "40 60 10 30"
+  run sides 0 "40 60 10 30 0"
   assert_output "33 26"
   # Home jobs waiting and none running: that side is not moving, so all hosted.
-  run sides 0 "20 60 5 0"
+  run sides 0 "20 60 5 0 0"
   assert_output "59 0"
+  # None waiting at home: shards planned there are no line while the pool can run them, so an idle pool
+  # wins over a full hosted side with nothing waiting (ar-11468), over one with a long line, and
+  # whatever hosted's slot count is.
+  for i in "0 60 0 0 1" "0 60 0 0 51" "0 60 0 0 65" "0 60 0 90 0" "200 60 0 0 51" "0 10 0 0 30"; do
+    run sides 0 "$i"
+    assert_output "0 59"
+  done
+  # Planned past what it runs at once is a line: 245 over 65 there against 100 + h over 60 on hosted.
+  run sides 0 "100 60 0 10 300"
+  assert_output "59 0"
+  # 80 running and 40 planned: 40 over 80 there, so hosted takes 30 and the pool the rest.
+  run sides 0 "0 60 0 80 40"
+  assert_output "30 29"
+  # The planned join a line that waits: 5 + 40 + k over 60 against 1 + h over 60 (52 of 59 hosted).
+  run sides 0 "0 60 5 60 40"
+  assert_output "52 7"
   # Free slots for the whole pick: hosted, whatever the lines say.
-  run sides 60 "0 60 0 30"
+  run sides 60 "0 60 0 30 0"
   assert_output "59 0"
   # A fork is all hosted.
-  SHARD_FORK=1 run sides 0 "227 60 0 10"
+  SHARD_FORK=1 run sides 0 "227 60 0 10 0"
   assert_output "59 0"
-  for bad in 5 "1 2 3" "0 0 1 1" "a 60 1 1" "-1 60 1 1"; do
+  for bad in 5 "1 2 3" "0 60 1 1" "0 0 1 1 0" "a 60 1 1 0" "-1 60 1 1 0"; do
     SHARD_HOSTED_FREE=0 SHARD_LINES=$bad run --separate-stderr "$SUBJECT" --matrix "$BATS_TEST_TMPDIR/list" unit=59
     assert_failure 2
   done
