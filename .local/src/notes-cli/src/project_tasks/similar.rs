@@ -384,12 +384,14 @@ pub(super) fn waits_on(text: &str, line: &str) -> bool {
         .is_some_and(|id| md::find_hashtags(text).contains(&format!("after/{}", id.to_lowercase())))
 }
 
-/// The item a session's follow-up came from: its `#from/<item>`, lower-cased.
+/// The item a session's follow-up came from: its `#from/<item>`, lower-cased. A systemd unit
+/// (`#from/agent-ask-deliver.service`) is no item: it writes a line on every run, so two of its
+/// lines are not one session's, and one red's second line is a twin of its first (ar-11563).
 pub(crate) fn origin_item(text: &str) -> Option<String> {
     md::find_hashtags(text)
         .into_iter()
         .find_map(|t| t.strip_prefix("from/").map(str::to_lowercase))
-        .filter(|o| !o.is_empty())
+        .filter(|o| !o.is_empty() && !o.ends_with(".service"))
 }
 
 /// Whether the row at index `i` of `lines` is a sibling of the session line `from`: it came from
@@ -524,9 +526,9 @@ pub(super) fn similar_where<'a>(
 
 /// `notes ptask <name> similar <text> [--top N] [--json]`: the open rows closest to `text`, TSV
 /// `id<TAB>percent<TAB>row text` (`-` for a row with no id yet), or one JSON array of
-/// `{id, percent, text, kind, owner}`. Reads only: the triager shows a model these few rows, not
-/// the board. With `epic` it is the [`shortlist`], on both lanes whatever `lane` is, printed by
-/// [`print_hits`]: for an epic, the
+/// `{id, percent, text, kind, owner}`. Reads only: the triager shows a model these few rows
+/// ([`closest`]), not the board, so a twin missing here is filed again. With `epic` it is the
+/// [`shortlist`], on both lanes whatever `lane` is, printed by [`print_hits`]: for an epic, the
 /// open epics and live plans most like it too, which plan-standard.sh holds an `epic: new` to.
 /// The arguments of `ptask similar`.
 #[derive(clap::Args)]
@@ -556,7 +558,7 @@ pub fn similar_rows(p: &Profile, name: &str, a: &SimilarArgs) -> Result<i32> {
         let content = sheet_and_content(p, name)?
             .map(|(_, c)| c)
             .unwrap_or_default();
-        similar(&content, text, top)
+        closest(&content, text, top)
             .into_iter()
             .map(|(pct, l)| Hit::of(pct, Kind::Row, l))
             .collect()
@@ -585,8 +587,8 @@ pub fn similar_rows(p: &Profile, name: &str, a: &SimilarArgs) -> Result<i32> {
     Ok(0)
 }
 
-/// The least share, in percent, at which [`similar`] lists a row. Provisional: revisit when a
-/// session line's real twin is missing from the rows it is shown.
+/// The least share, in percent, at which [`similar`] lists a row. It compares two titles; a session's
+/// paragraph is read by [`closest`].
 pub(super) const MIN_SIMILAR: usize = 20;
 
 /// The least share at which an epic's own slots list an epic or a plan, half [`MIN_SIMILAR`]: a

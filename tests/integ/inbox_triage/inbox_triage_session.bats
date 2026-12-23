@@ -522,6 +522,19 @@ blocker_and_nice() {
   refute_output --partial '#from/sc-1'
 }
 
+# A systemd unit writes a line on every run, so its second line about one red is no sibling of its first (ar-11563).
+@test "session lines: a model dup of a row the same systemd unit wrote joins it, a unit being no session" {
+  agent_board '- [ ] check(asks): the reds of store-sync-fresh need a call #high <!-- id:sc-5 -->\n  was: check(asks): Reds of store-sync-fresh need a call #agent #from/agent-ask-deliver.service\n'
+  sheet '- [ ] check(asks): the watch store-sync-fresh is red again and needs a call #agent #from/agent-ask-deliver.service\n' ''
+  answer '{"n": 1, "action": "dup", "id": "sc-5", "why": "the same red"}'
+  run "$TRIAGE"
+  assert_success
+  refute_output --partial 'two lines of'
+  # It was shown the row, by words the title alone does not reach.
+  grep -qP '^1\tsc-5\t' "$NOTES_FIXTURE/prompt.txt" || fail "not shown: $(cat "$NOTES_FIXTURE/prompt.txt")"
+  [ "$(jq -r 'select(.action == "dup") | .id' "$HOME/.local/state/notes/ingest.jsonl")" = sc-5 ] || fail "$(cat "$HOME/.local/state/notes/ingest.jsonl")"
+}
+
 @test "session line: on a gated board a new epic whose rows the gate refuses is dropped again, never left with none" {
   sed -i '1i intake_gated = ["scratch"]' "$HOME/.config/notes/config.toml"
   systems ui
