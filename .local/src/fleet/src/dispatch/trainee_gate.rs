@@ -115,6 +115,17 @@ pub(crate) fn file_ok(repo: &str, file: &str, manifests: &[String]) -> bool {
     Ere::new(r"^#!.*[/ ](ba|z)?sh([[:space:]]|$)").is_match(&String::from_utf8_lossy(&first))
 }
 
+/// `cksum` of the text and a newline: a number an item's slug draws the same way every time.
+pub(super) fn cksum(text: &str) -> Option<u64> {
+    let line = format!("{text}\n");
+    let o = Opt {
+        stdin: Some(&line),
+        ..Opt::quiet()
+    };
+    let r = run(&["cksum"], &o);
+    r.out.split_whitespace().next()?.parse().ok()
+}
+
 /// The item's title and task, `sep` between them.
 fn title_task(it: &Value, sep: &str) -> String {
     let both: Vec<String> = ["title", "task"]
@@ -226,11 +237,11 @@ pub(crate) struct Gate {
     pub conf: Value,
     pub(crate) harnesses: Value,
     harnesses_file: String,
-    kinds: Kinds,
+    pub(super) kinds: Kinds,
     kinds_text: Option<String>,
     /// DISPATCH_TRAINEE_REPOS, the checkouts a trainee may work in (`listed`).
     repos: String,
-    cleanup_projects: String,
+    pub(super) cleanup_projects: String,
     cleanup_not: String,
     projects: Value,
     tried: HashSet<String>,
@@ -280,7 +291,7 @@ impl Gate {
 
     /// The checkout of the repo that owns a project (project_repo_path): the project map's tracker
     /// repo, else the project's own name, then the first path listed for it.
-    fn repo_path(&self, project: &str) -> String {
+    pub(super) fn repo_path(&self, project: &str) -> String {
         let tracked = self.projects.at("trackers").at(project).at("repo");
         let name = if tracked.truthy() {
             super::shell_text(tracked)
@@ -325,7 +336,7 @@ impl Gate {
     }
 
     /// The item's row type: its `type:` (promote copies it from the board row), else its title's.
-    fn item_kind(&self, it: &Value) -> String {
+    pub(super) fn item_kind(&self, it: &Value) -> String {
         let own = first_text(it, &["type"]);
         if own.is_empty() {
             self.row_kind(&first_text(it, &["title", "task"]))
@@ -362,17 +373,8 @@ impl Gate {
             return false;
         }
         // Salted, so the sample is apart from route's model pick, which takes the bare slug's cksum.
-        let salted = format!("tier3:{}\n", super::shell_text(it.at("slug")));
-        let o = Opt {
-            stdin: Some(&salted),
-            ..Opt::quiet()
-        };
-        let r = run(&["cksum"], &o);
-        r.out
-            .split_whitespace()
-            .next()
-            .and_then(|n| n.parse::<u64>().ok())
-            .is_some_and(|n| n % share == 0)
+        let salted = format!("tier3:{}", super::shell_text(it.at("slug")));
+        cksum(&salted).is_some_and(|n| n % share == 0)
     }
 
     /// Why no ladder run (`who`: a trainee or a direct run) takes the item: it is a canary, verify,
