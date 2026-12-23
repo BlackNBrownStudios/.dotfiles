@@ -213,7 +213,8 @@ impl Land {
     /// Every git step below reads this checkout, so a landing starts in one of the PR's repo, or goes to one.
     // gate: none
     fn checkout(&mut self) -> Gate {
-        let (rc, _, err) = run(std::process::Command::new("git").args(["rev-parse", "HEAD"]));
+        let (rc, _, err) =
+            run(std::process::Command::new("git").args(["rev-parse", "--show-toplevel"]));
         if rc == 0 {
             if !self.c.repo.is_empty() {
                 self.home(None)?;

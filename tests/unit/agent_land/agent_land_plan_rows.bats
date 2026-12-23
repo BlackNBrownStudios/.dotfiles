@@ -157,6 +157,7 @@ EOF2
 @test "a queue that cannot be read past the merge leaves the rows open with the command, and the plan still ticks (ar-1793)" {
   printf '%s\n' '# plan' 'rows: ar-9' '' '## Phases' '' '- [ ] 1. only' >"$PLAN"
   jq -n '{rows: [{profile: "personal", project: "agent-runtime", owner: "agent", id: "ar-9", state: "doing"}]}' >"$NOTES_FIXTURE/board.json"
+  export FLEET_TOOL_STUBS="$SANDBOX/bin"   # the landing calls the queue in process (kept.rs)
   mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
   printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != owner-check ] || exit 1' '[ "$1" != close-merged ] || exit 75' 'exec "${0%/*}/agent-queue.real" "$@"' >"$SANDBOX/bin/agent-queue"
   chmod +x "$SANDBOX/bin/agent-queue"

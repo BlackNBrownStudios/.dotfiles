@@ -285,6 +285,7 @@ EOF
 
 @test "an attribute that fails with no output names its exit code, and the landing still lands (ar-10711)" {
   item mute
+  export FLEET_TOOL_STUBS="$SANDBOX/bin"   # the landing calls the queue in process (kept.rs)
   mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
   cat >"$SANDBOX/bin/agent-queue" <<EOS
 #!/usr/bin/env bash
@@ -310,6 +311,7 @@ EOS
 
 @test "a warning agent-queue show prints on stderr stays out of the item JSON: the landing still closes the item" {
   item tidy-loader
+  export FLEET_TOOL_STUBS="$SANDBOX/bin"   # the landing calls the queue in process (kept.rs)
   mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
   cat >"$SANDBOX/bin/agent-queue" <<EOS
 #!/usr/bin/env bash

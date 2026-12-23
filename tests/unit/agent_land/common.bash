@@ -230,7 +230,7 @@ show) case "$2" in *:.agent-land/after-merge) cat "$NOTES_FIXTURE/after-merge" 2
   *:.agent-land/queue-statuses) cat "$NOTES_FIXTURE/queue-statuses" 2>/dev/null || exit 128 ;;
   *:.agent-land/role-targets) cat "$NOTES_FIXTURE/role-targets" 2>/dev/null || exit 128 ;; esac ;;
 # tree/: the files of the commit git archive packs (an empty tar when absent)
-archive) mkdir -p "$NOTES_FIXTURE/tree"; tar -C "$NOTES_FIXTURE/tree" -cf - . ;;
+archive) mkdir -p "$NOTES_FIXTURE/tree"; out=-; [ "$3" != -o ] || out=$4; tar -C "$NOTES_FIXTURE/tree" -cf "$out" . ;;
 # diff.status: what `git diff --name-status` prints (nothing when absent)
 # base.files: the files the base moved by (diff HEAD...<base>; diff.status when absent);
 # head.files: the head's own changes (diff <mb> HEAD; nothing when absent); own.<oid>: an open PR's head's own changes (diff <mb> <oid>)

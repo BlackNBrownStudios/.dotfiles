@@ -47,7 +47,7 @@ EOF
 git rev-parse --show-toplevel
 git -C . rev-parse --show-toplevel
 gh pr view 42 --json state,baseRefName,url,headRefOid,isCrossRepository,headRefName -q .state + " " + .baseRefName + " " + .url + " " + .headRefOid + " " + (.isCrossRepository | tostring) + " " + .headRefName
-git rev-parse --show-toplevel
+git -C . rev-parse --show-toplevel
 git -C . remote get-url origin
 gh search prs --owner o --state open --match body --limit 100 --json number,repository,body -- Item: ship
 git rev-parse HEAD

@@ -59,7 +59,10 @@ impl Land {
             "{item}-land-{}.md",
             pr_ref.replace(['/', '#'], "-")
         ));
-        if std::fs::write(&note, self.handoff_note()).is_err() {
+        if let Err(e) =
+            std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&note, self.handoff_note()))
+        {
+            eprintln!("wait: not handed off ({}: {e}), waiting on", note.display());
             return Ok(());
         }
         // --dir is only handoff's clean-and-pushed check, which refuses a detached head: a tree this landing cut has
