@@ -113,9 +113,7 @@ fn unexplained(l: &str, since: &str) -> bool {
         .unwrap_or_default();
     at.as_str() > since
         && l.ends_with(" why: unrecorded")
-        && ["FAILED", "STALLED", "BLOCKED"]
-            .iter()
-            .any(|o| l.contains(&format!(" outcome={o} ")))
+        && agent_core::verdicts::flagged().any(|o| l.contains(&format!(" outcome={o} ")))
 }
 
 /// asks_pending and asks_stale, `?` when the hub's asks could not be read.
