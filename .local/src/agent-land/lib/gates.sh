@@ -144,19 +144,18 @@ own_validate() {
 }
 
 validate_gate() {
-  local files lv ev why vslug vhead vit vsha st desc vses s out cov=0 pa=''
+  local lv ev why vslug vhead vit vsha st desc vses s out cov=0 pa=''
   # While this run is partial another open PR names the item (split_gate refuses a full landing then),
   # so its validate session lands its PR partial too.
   [ "$partial" -eq 0 ] || pa=1
-  files=$(pr_files 2>&1) || fail validate "could not read #$pr's changed files ($(lastline "$files")), so whether its work is critical is unknown; re-run"
-  PR_FILES=$files
+  PR_FILES=$(pr_files 2>&1) || fail validate "could not read #$pr's changed files ($(lastline "$PR_FILES")), so whether its work is critical is unknown; re-run"
+  if out=$(queue_op protected-gate --remote "$remote" --item "$item" --project "$(jq -r '.project // ""' <<<"$it")" --list "$LAND_BIN/../../.config/agent-ask/protected-files.md"); then echo "$out"; else [ $? -eq 3 ] && fail protected "$out"; fail protected-gate "$out"; fi
   out=$(judge_work_level "$(judge_conf PROMPT "$LAND_BIN/../../.config/agent-ask/policy.md")" \
-    "$(ask_root)" "$it" <<<"$files") ||
+    "$(ask_root)" "$it" <<<"$PR_FILES") ||
     fail validate "could not read the ask policy (ask-judge.conf PROMPT), so whether #$pr is critical is unknown"
   IFS=$'\t' read -r lv ev <<<"$out"
-  if [ "$lv" = critical ]; then
-    why="critical: $ev"
-  else
+  why="critical: $ev"
+  if [ "$lv" != critical ]; then
     why=$(review_why) || fail validate "$why, so whether #$pr waits on a second agent is unknown; re-run"
     [ -n "$why" ] || { echo "validate: $lv work, no second agent needed"; return 0; }
   fi
@@ -441,14 +440,19 @@ quarantine_files() {
   [ "$(grep -c . <<<"$have")" -eq 2 ]
 }
 
-# quarantine_rows: the ids of the rows this landing closes, lowercased, one a line: the item's own row and the rows it
-# takes, less a row another open item still works, which the board step and close_rows leave open (row_worker). A
+# closing_rows: the ids of the rows this landing closes, lowercased, one a line: the item's own row and the rows it
+# takes, less a row another open item still works, which the board step and close_rows leave open (row_worker), and
+# the rows of a plan whose last phase it lands. None for a --partial landing or another PR of a done item. A
 # queue that cannot be read leaves every row in, so the check is never skipped for it.
-quarantine_rows() {
-  local r
+closing_rows() {
+  [ "$partial" -eq 0 ] && [ "$done_as" != more ] && [ "$done_as" != again ] || return 0
   jq -r '[.row // ""] + ((.takes // "") | split(" ")) | .[] | select(test(":"))' <<<"$it" | sort -u |
     while IFS= read -r r; do [ -n "$(row_worker "$r")" ] || echo "${r#*:}"; done | tr '[:upper:]' '[:lower:]' | sort -u
+  last_phase_rows
 }
+
+# last_phase_rows: the rows of --plan, which close with this landing, when it has one phase left to land.
+last_phase_rows() { [ -z "$plan" ] || [ "$(plan_left "$plan")" != 1 ] || plan_rows "$plan" || true; }
 
 # quarantine_gate: a full landing whose head's quarantine list still names a row it closes stops, since a closed
 # owner row trips quarantine-expiry (5 trips; ucp-4132 closed on #3782 with 7 entries left for ucp-4542, ar-8975).
@@ -459,10 +463,9 @@ quarantine_rows() {
 # without both files. A list it cannot read stops too. Before the checks and on the head that merges.
 # gate: al-quarantine-gate
 quarantine_gate() {
-  [ "$partial" -eq 0 ] && [ "$done_as" != more ] && [ "$done_as" != again ] || return 0
   quarantine_files || return 0
   local rows tmp out err hits
-  rows=$(quarantine_rows)
+  rows=$(closing_rows)
   [ -n "$rows" ] || return 0
   tmp=$(scratch_mktemp -d)
   mkdir "$tmp/head"
@@ -507,11 +510,12 @@ shape_gate() {
 }
 
 # subtract_gate: the body's one "Removed:" line names in backticks what the change deleted, each name on a
-# line or file the diff from the merge-base deletes, or says "Removed: none, <why>" (Subtract First, the
-# global CLAUDE.md; the store's body-removed op holds the rules and their why). Only review held it before,
-# and ports landed the new code beside the old (fleet-dispatch's dispatch PRs, 2026-12-20).
+# line or file the diff from the merge-base deletes, or says "Removed: none, <why>"; with none, a diff that adds
+# a code file needs a "Cleanup:" line, whose row is none this landing closes (--closes) (Subtract First, the
+# global CLAUDE.md; the store's body-removed op holds the rules and their why). Only review held it before, and
+# ports landed the new code beside the old (fleet-dispatch's dispatch PRs, 2026-12-20).
 # gate: al-subtract-gate
-subtract_gate() { local out; out=$(land_store body-removed -- "$remote/$base" <<<"$body") || fail subtract "$out"; echo "subtract: $out"; }
+subtract_gate() { local out; out=$(land_store body-removed --closes "$(closing_rows | paste -sd' ')" -- "$remote/$base" <<<"$body") || fail subtract "$out"; echo "subtract: $out"; }
 
 # dups_gate: a dotfiles PR (a repo named in DUPS_REPOS) adds no line that restates another home's instruction,
 # the pairs fleet-bench's dup_pairs KPI counts against dup_pairs_max=0. Why: every chain-dup_pairs red since
@@ -775,8 +779,8 @@ pr_forge() { if [ -n "$fj" ]; then echo fj; else echo gh; fi; }
 # --plan pointer stub) names the PRs its work spans, and one still open on either forge (pr_open_listed, read
 # only when the plan names one) refuses a full landing as an "Item:" line does, unless its body's first
 # "Item:" line names another item (that one is another item's work the plan only mentions). Only a ref
-# naming its repo counts (plan_pr_refs): a bare #N is ambiguous across the repos one item spans, and the
-# phase tick writes one from any repo. The multi-phase plan an item's plan: names is not read, since its
+# naming its repo counts (plan_pr_refs): a bare #N is ambiguous across the repos one item spans, and a
+# tick by hand may write one from any repo. The multi-phase plan an item's plan: names is not read, since its
 # other phases' PRs are other items'. Why: hc-730 closed on public #3979, landed without --partial, while
 # Forgejo .dotfiles-private#1, which its plan named and whose body had no "Item:" line, was still open
 # (2026-11-30, ar-7466).

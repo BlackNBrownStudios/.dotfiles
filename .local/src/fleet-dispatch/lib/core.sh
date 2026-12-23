@@ -163,9 +163,10 @@ fj_pr_checkout() {
   printf '%s' "git fetch <remote> <head> && git worktree add ~/.worktrees/<repo>-<head> -b <head> <remote>/<head>, where <remote> is this checkout's remote on ${1%%/*} (git remote -v) and <head> is .head.ref from $(fj_pr_read "$1" "$2")"
 }
 # fj_pr_close <fj> <N> <slug> -> how to comment on it and close it: the close waits on the comment's 201, so a
-# refused comment (a token without write:issue, ar-9994) or a refused close fails the item, never a silent one.
+# refused comment (a token without write:issue, ar-9994) or a refused close fails the item, never a silent one. Forgejo
+# answers 201 to the PATCH too, never 200 (ar-11251).
 fj_pr_close() {
-  printf '%s' "through the Forgejo API, the token on curl's stdin as in the read: POST https://${1%%/*}/api/v1/repos/${1#*/}/issues/$2/comments with {\"body\": \"<reason>\"}, reading its HTTP status (curl -w '%{http_code}'); only when that POST returns 201, PATCH https://${1%%/*}/api/v1/repos/${1#*/}/pulls/$2 with {\"state\": \"closed\"}, reading its status the same way. On any other POST status do not PATCH, and on a PATCH status other than 200: the PR is still open, so end the item naming that status, agent-queue move $3 done --status failed --why \"Forgejo <POST comment|PATCH close> on #$2 returned <status>, PR left open\""
+  printf '%s' "through the Forgejo API, the token on curl's stdin as in the read: POST https://${1%%/*}/api/v1/repos/${1#*/}/issues/$2/comments with {\"body\": \"<reason>\"}, reading its HTTP status (curl -w '%{http_code}'); only when that POST returns 201, PATCH https://${1%%/*}/api/v1/repos/${1#*/}/pulls/$2 with {\"state\": \"closed\"}, reading its status the same way. On any other POST status do not PATCH, and on a PATCH status other than 201: the PR is still open, so end the item naming that status, agent-queue move $3 done --status failed --why \"Forgejo <POST comment|PATCH close> on #$2 returned <status>, PR left open\""
 }
 
 # dispatch_event <action> <project> <text> [record flags...] -> this runner's start, reap, requeue or
@@ -521,9 +522,9 @@ REAP_DIED_NOTE=" ended before it closed the item"
 # item with a row (agent-queue's `row`: its story, or the board row it was promoted from), else
 # nothing. Not a tab: read collapses runs of tabs, so the empty profile of a default-profile row
 # would shift every field after it.
-# BOARD_ROW_JQ is its jq for one item with a row, shared with reap_done_rows, which reads many at once.
-BOARD_ROW_JQ='.row as $r | [(.profile // ""), ($r | split(":")[0]), (.owner // "agent"), ($r | split(":")[1:] | join(":"))] | join("\u001f")'
-item_board_row() { jq -r "select((.row // \"\") != \"\") | $BOARD_ROW_JQ" <<<"$1"; }
+item_board_row() {
+  jq -r 'select((.row // "") != "") | (.row | split(":")) as $r | [(.profile // ""), $r[0], (.owner // "agent"), ($r[1:] | join(":"))] | join("\u001f")' <<<"$1"
+}
 
 # next_items -> the queued items a pass may try, in agent-queue's order (red, urgent, sprint, the human's asks, priority, then the class mix and age),
 # one JSON object a line, whatever harness each runs on: start_item routes it to a source with room.

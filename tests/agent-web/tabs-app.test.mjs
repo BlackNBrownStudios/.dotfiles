@@ -47,6 +47,17 @@ test("the waiting badge draws the kept count at once, a failed re-read keeps it,
   assert.match(cold.el("ask-badge").innerHTML, />\?</);
 });
 
+test("Log Day's waiting tile takes its link when the waiting read lands after the day's record", async () => {
+  const p = page();
+  const rec = { date: "2026-11-05", live: true, merged: [], open: [], waiting: {}, waiting_total: 2, counts: { merged: 0, repos: 0, open: 0, nightly: 0, asks: 2 } };
+  p.run(`st.tab = "log"; st.arg = "day"; lst.rec = ${JSON.stringify(rec)}; renderLog()`);
+  const linked = /<a class="kb-tile" href="#home"/;
+  assert.doesNotMatch(p.el("log-day").innerHTML, linked, "not read yet, so it links nowhere");
+  p.run("refreshWaiting()");
+  await p.answer({ "/api/home/waiting": { count: 2, sessions: 0, href: "#home" } });
+  assert.match(p.el("log-day").innerHTML, linked);
+});
+
 test("the sidebar's sessions come from the kept /api/agents at once, and a refresh during a read reads once more after it", async () => {
   const p = page({ kept: { "/api/agents": [{ target: "lab:k-1", short: "k-1", session: "s1", items: [] }] } });
   assert.equal(p.run("st.agents.map((a) => a.target).join()"), "lab:k-1");
@@ -67,7 +78,7 @@ const card = (o) => ({
   progress: { open: 2, done: 1, open_weight: 3, done_weight: 1, closed_7d: 1, closed_weight_7d: 1 },
   window: null, window_says: "", window_share: 0, window_cell: "-", due_cell: "-",
   requested: 0, inbox: 0, running: [], flight: { says: { role: "note", text: "In flight: 0" }, n: 0, level: "neutral", href: "#flow" }, waiting: 0, queued: 0, status: { headline: null, rows: [] }, status_date: "",
-  doing: 0, hot: 0, net7d_cell: "-", growing: false, today: { shipped: 0, checks: 0 }, oldest: "-", summary: "", in_flight: false, pace: 0, ...o,
+  doing: 0, hot: 0, net7d_cell: "-", growing: false, today: { shipped: 0, checks: 0 }, oldest: "-", summary: [], in_flight: false, pace: 0, ...o,
 });
 const projects = (name) => {
   const cards = [card({ name })];
