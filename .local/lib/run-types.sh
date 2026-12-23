@@ -67,7 +67,7 @@ run_types_check() {
 }
 
 # run_types_models_errors -> one line for each profile whose ready_probe.models is not null or {cmd: a non-empty argv,
-# unknown: a message}: the list command and message probe_models_why (fleet-dispatch lib/hosts.sh) runs (ar-7425).
+# unknown: a message}: the list command and message harness-ready (fleet crate dispatch/ready.rs) runs (ar-7425).
 run_types_models_errors() {
   jq -r '.run_types // {} | to_entries[] | .key as $k | (.value.ready_probe // null | objects | .models // null) as $mo
     | if $mo == null then empty
@@ -108,12 +108,4 @@ run_type_of_harness() {
   run_types_ok || return 1
   jq -er --arg h "$h" '[.run_types | to_entries[] | select(.value.kind == "harness") | select(if $h == "" then .value.default else (.value.harnesses | index($h)) != null end) | .key] | first // empty' \
     "$DISPATCH_RUN_TYPES" || { echo "run-types: no run type takes harness '$h'" >&2; return 1; }
-}
-
-# run_type_ready_probe <harness> -> the type's `ready_probe` as one JSON line, or nothing when its type has none (or no
-# profile takes the harness): what a fleet worker checks before it runs the harness.
-run_type_ready_probe() {
-  local t
-  t=$(run_type_of_harness "$1" 2>/dev/null) && [ -n "$t" ] || return 0
-  run_type_get "$t" ready_probe | jq -c 'select(. != null)'
 }

@@ -5,8 +5,9 @@
 //! logic; the wake budget is agent_core::wake.
 
 use super::text::{dialog_choice, Dest, Shell};
-use crate::acct::accounts::{env_set, stdout_of, Ctx};
+use crate::acct::accounts::{stdout_of, Ctx};
 use crate::acct::{core, launch};
+use crate::env_set;
 use crate::json::{self, Value};
 use crate::queue;
 use crate::store::text::cut;

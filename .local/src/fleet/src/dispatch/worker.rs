@@ -3,10 +3,6 @@
 //! pass's host placement asks. They read no conf: a worker carries no private overlay, so every
 //! setting is an environment variable with the mechanism default it had in the entry.
 //!
-//! `harness-ready`, `harness-prep` and `lane-sandbox` stay bash: each needs agent-run's sandbox.sh
-//! (the srt start check, sandbox_load, the claude, srt and agy settings), and the port ratchet
-//! allows no new bridge to it. They move with sandbox.sh's own port.
-//!
 //! Its `fleet-dispatch store` op (cli.rs routes it to this table):
 //! workflow-scope-held                    exit 0 when this machine's gh token holds the `workflow` scope (pace.sh workflow_scope_why)
 
@@ -14,10 +10,10 @@ use super::op::{verdict, Ops};
 use crate::ask::sys::{self, Opt};
 use crate::call::say;
 use crate::clock;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use super::sys::TOOL;
+use crate::sandbox::on_path;
 const EX_CONFIG: i32 = 78; // mechanism: sysexits EX_CONFIG, the code a verb refuses with when it cannot find its checkout
 
 pub const OPS: &Ops = &[("workflow-scope-held", &[], 0, |_| {
@@ -37,18 +33,6 @@ pub(super) fn state_dir() -> String {
         let home = std::env::var("HOME").unwrap_or_default();
         format!("{home}/.local/state/agentctl/dispatch")
     })
-}
-
-/// `command -v`: an executable file, by its path when it has a slash, else on PATH.
-fn on_path(cmd: &str) -> bool {
-    let exec = |p: &Path| {
-        p.metadata()
-            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-    };
-    if cmd.contains('/') {
-        return exec(Path::new(cmd));
-    }
-    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| exec(&d.join(cmd))))
 }
 
 // ---- workflow_scope_held ----
@@ -144,7 +128,7 @@ pub fn kit(_: &[String]) -> i32 {
     if on_path("claude-lazer") && std::fs::File::open(lazer_key).is_ok() {
         kit.push("claude-lazer");
     }
-    if srt_holds() {
+    if crate::sandbox::srt_refusal().is_none() {
         kit.push("srt");
     }
     if workflow_scope_held() {
@@ -152,20 +136,6 @@ pub fn kit(_: &[String]) -> i32 {
     }
     crate::call::emit(kit.join(" "));
     0
-}
-
-/// Whether srt can hold a run here: every SANDBOX_SRT_NEEDS tool is on PATH. The same list as
-/// sandbox.sh's sandbox_srt_refusal (the default needs there are `srt bwrap socat` on Linux, `srt`
-/// elsewhere; a unit test pins the two to each other) until sandbox.sh's port makes this the one copy.
-fn srt_holds() -> bool {
-    let default = if cfg!(target_os = "linux") {
-        "srt bwrap socat"
-    } else {
-        "srt"
-    };
-    setting("SANDBOX_SRT_NEEDS", || default.into())
-        .split_whitespace()
-        .all(on_path)
 }
 
 #[cfg(test)]
@@ -179,17 +149,5 @@ mod tests {
         // NEGATIVE CONTROL: a scope that only contains the word, and a token with no list, hold none
         assert!(!scopes_hold_workflow(&head("repo, workflows")));
         assert!(!scopes_hold_workflow("HTTP/2.0 200 OK\r\n\r\n{}"));
-    }
-
-    #[test]
-    fn srt_needs_follow_sandbox_sh() {
-        let sh = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../agent-run/lib/sandbox.sh"
-        ))
-        .unwrap();
-        assert!(sh.contains(r#"SANDBOX_SRT_NEEDS="${SANDBOX_SRT_NEEDS:-srt bwrap socat}""#));
-        assert!(sh.contains(r#"SANDBOX_SRT_NEEDS="${SANDBOX_SRT_NEEDS:-srt}""#));
-        assert!(sh.contains(r#"echo "$t is not on PATH""#));
     }
 }
