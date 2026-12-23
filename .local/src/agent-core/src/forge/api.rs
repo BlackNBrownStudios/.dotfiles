@@ -144,11 +144,7 @@ pub fn auth(
     if !have.is_empty() {
         return Ok(have.to_string());
     }
-    let runnable = std::fs::metadata(bin).is_ok_and(|m| {
-        use std::os::unix::fs::PermissionsExt;
-        m.is_file() && m.permissions().mode() & 0o111 != 0
-    });
-    if !runnable {
+    if !crate::paths::executable(bin) {
         return Err(Fail::new(
             1,
             format!("no token: {} is missing, {repo} unread", bin.display()),
@@ -322,6 +318,29 @@ impl<N: Net> Client<N> {
         Ok((Pr::from_api(&v), err))
     }
 
+    /// Every path PR `n` changes, a rename's old path after its new one. A file with no name fails the
+    /// read: a caller locks or gates on the list, so a short one must not read as whole.
+    pub fn pr_files(&mut self, repo: &str, n: &str) -> Result<Vec<String>, Fail> {
+        let path = format!("pulls/{n}/files");
+        let mut out = Vec::new();
+        for f in self.pages(repo, &path, None)? {
+            let name = |k: &str| {
+                let v = f.get(k).and_then(Value::as_str);
+                v.filter(|s| !s.is_empty()).map(String::from)
+            };
+            let Some(new) = name("filename") else {
+                let host = repo_host(repo);
+                return Err(Fail::new(
+                    1,
+                    format!("{host}: {path} has a file with no name\n"),
+                ));
+            };
+            out.push(new);
+            out.extend(name("previous_filename"));
+        }
+        Ok(out)
+    }
+
     /// Every commit status on `sha`, all pages.
     pub fn statuses(&mut self, repo: &str, sha: &str) -> Result<Vec<Value>, Fail> {
         self.pages(repo, &format!("commits/{sha}/statuses"), None)
@@ -447,8 +466,8 @@ impl Pr {
     }
 }
 
-/// One entry of gh's statusCheckRollup, so pr-ci.sh's CI_JQ reads it unchanged. It keeps its
-/// context too, so CI_JQ drops agent-land's REVIEW_CONTEXT verdict here as it does on GitHub.
+/// One entry of gh's statusCheckRollup, so fleet's sessions/pr_ci.rs reads it unchanged. It keeps its
+/// context too, so that drops agent-land's REVIEW_CONTEXT verdict here as it does on GitHub.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Check {
     pub state: String,
@@ -517,7 +536,7 @@ fn jq_cmp(a: &Value, b: &Value) -> std::cmp::Ordering {
 /// A commit's statuses as gh's statusCheckRollup. A Forgejo status is pending, success, warning,
 /// error or failure, and warning is a pass (Forgejo's own combined state does not fail on it).
 /// Of each context and Actions run (a status with no run is one per context) it keeps the newest
-/// post, the highest id; pr-ci.sh's CI_JQ then keeps only each context's newest run. The combined
+/// post, the highest id; sessions/pr_ci.rs then keeps only each context's newest run. The combined
 /// commits/SHA/status keeps whichever post came last, so on home-config PR #1521 (head 1fbd16c8)
 /// run 5863 re-posted its red zomboid-scripts at 13:18:59, after run 5864's green at 13:14:08, and
 /// agent-land refused a head whose newer run was green (2026-11-25, ar-5884). The order is jq's
@@ -715,6 +734,23 @@ mod tests {
             .last()
             .unwrap()
             .ends_with("/commits/abc/statuses?limit=50&page=1"));
+    }
+
+    #[test]
+    fn pr_files_lists_both_paths_of_a_rename_and_every_page() {
+        let full = serde_json::to_string(&vec![json!({"filename": "a"}); PAGE]).unwrap();
+        let last =
+            r#"[{"filename":"b","previous_filename":"c"},{"filename":"d","previous_filename":""}]"#;
+        let mut c = client(vec![reply(0, &full, ""), reply(0, last, "")]);
+        let files = c.pr_files(REPO, "7").unwrap();
+        assert_eq!(files.len(), PAGE + 3);
+        assert_eq!(files[PAGE..], ["b", "c", "d"]);
+        let url = c.net.calls[0].0.last().unwrap();
+        assert!(url.ends_with("/pulls/7/files?limit=50&page=1"), "{url}");
+        // NEGATIVE CONTROL: a file with no name fails the read, never a short list
+        let mut c = client(vec![reply(0, r#"[{"filename":"a"},{}]"#, "")]);
+        let err = c.pr_files(REPO, "7").unwrap_err().err;
+        assert!(err.contains("a file with no name"), "{err}");
     }
 
     #[test]

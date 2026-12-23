@@ -151,7 +151,7 @@ pub(super) fn merged(n: &dyn Notes, prof: &str, args: &[&str]) -> (i32, String) 
 // A row's words and brief
 
 /// `<!--...-->` of one line, each marker whole: its text has no `>` before the closing `-->`.
-fn cut_markers(line: &str) -> String {
+pub(crate) fn cut_markers(line: &str) -> String {
     let mut out = String::new();
     let mut rest = line;
     while let Some(i) = rest.find("<!--") {
@@ -296,6 +296,47 @@ pub(super) fn board_all(n: &dyn Notes) -> Option<Value> {
         return None;
     }
     json::parse(&out)
+}
+
+/// Every closed row: `notes board --done-days` takes a window, and this one is older than any board.
+const ALL_DONE_DAYS: &str = "3650";
+
+/// [`board_all`] with the rows of each sheet's `## Waiting` after the board's own: a plan's gated
+/// phases wait there, and the plain feed leaves them out (ar-11114).
+pub(super) fn board_waiting(n: &dyn Notes) -> Option<Value> {
+    with_waiting(n, &["board", "--json", "--waiting"])
+}
+
+/// What add --plan reads of the board: [`board_waiting`]'s `rows`, and in `done` every row closed done,
+/// never a dropped one.
+pub(super) fn board_of_plans(n: &dyn Notes) -> Option<Value> {
+    let ask = ["board", "--json", "--waiting", "--done-days", ALL_DONE_DAYS];
+    with_waiting(n, &ask)
+}
+
+/// The feed `ask` prints, its `waiting` rows moved behind `rows`.
+fn with_waiting(n: &dyn Notes, ask: &[&str]) -> Option<Value> {
+    let (rc, out) = call(n, "", ask);
+    let Value::Obj(feed) = json::parse(&out).filter(|_| rc == 0)? else {
+        return None;
+    };
+    // Moved, never cloned: the closed rows are most of a 25 MB feed.
+    let (mut rows, mut waiting, mut done) = (Vec::new(), Vec::new(), Value::Null);
+    for (k, v) in feed {
+        match (k.as_str(), v) {
+            ("rows", Value::Arr(a)) => rows = a,
+            ("waiting", Value::Arr(a)) => waiting = a,
+            ("done", v) => done = v,
+            _ => {}
+        }
+    }
+    rows.append(&mut waiting);
+    Some(Value::obj(vec![("rows", Value::Arr(rows)), ("done", done)]))
+}
+
+/// Whether a [`board_waiting`] row is held in its sheet's `## Waiting`.
+pub(super) fn in_waiting(row: &Value) -> bool {
+    row.at("section").as_str() == Some("waiting")
 }
 
 /// The slug of the first live item that works `board:id`, as live_owner's first line named it.

@@ -562,7 +562,7 @@ EOF
   run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial '1 reopened'
-  run grep -c -- '^ptask agent-runtime reopen ar-77 --why fleet-bench: check(watch): spend tripped since red again$' "$NLOG"
+  run grep -c -- '^ptask agent-runtime reopen ar-77 --why fleet-bench: check(watch): spend tripped since red again --drop-hold$' "$NLOG"
   assert_output 1
   run grep -c -- '--owner agent edit ar-77 --text check(watch): spend tripped since ' "$NLOG"
   assert_output 1

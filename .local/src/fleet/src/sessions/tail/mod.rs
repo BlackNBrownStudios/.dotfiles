@@ -187,7 +187,7 @@ const API_ERROR_IDLE_MIN: i64 = 2; // mechanism: tells a turn that just ended fr
 /// The settings the tail reads beside the cells.
 pub struct Tail<'a> {
     pub rule: &'a Rule,
-    /// CLOSE_SELF, the session asking about itself, "" for none.
+    /// The session asking about itself, "" for none.
     pub close_self: &'a str,
     /// BUCKET_FINISHED, the buckets of a session whose work is done.
     pub finished: &'a str,
@@ -554,7 +554,7 @@ enum Col {
 }
 
 /// emit_line's columns in their order; `Crit` is two (rows, place). The json view
-/// (state.sh) reads them by index, so a column moves only with its readers.
+/// (row.rs) reads them by index, so a column moves only with its readers.
 const COLS: &[Col] = {
     use Col::*;
     &[

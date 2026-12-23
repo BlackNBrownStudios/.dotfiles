@@ -209,6 +209,11 @@ fn strip_nl(s: &str) -> &str {
     s.strip_suffix('\n').unwrap_or(s)
 }
 
+/// `from` is the human, which is also the default of an item with none.
+pub(crate) fn human_from(it: &Value) -> bool {
+    it.or("from", &Value::Str("human".into())).as_str() == Some("human")
+}
+
 /// lib/human-ask.sh `human_ask`: a #requested item whose asker is not an agent.
 pub(crate) fn human_ask(it: &Value) -> Result<bool, String> {
     let tags = format!(" {} ", str_or_empty(it, "tags")?);

@@ -12,43 +12,17 @@ candidates_drop() {
     && mv -f "$CANDIDATES.$$" "$CANDIDATES" || rm -f "$CANDIDATES.$$"
 }
 
-# picks <candidates> <room> -> the rows to launch: the row's latest verdict is a dispatch made
-# under a policy that still defines its rule, for its current text, S or M, clear, agent-only, naming one area, and
-# judged no higher a tier than the row counts as (all checked here too, so a lax verdict cannot
-# launch anything); never two on an area, held by an active item or picked now; in RANK_JQ order.
-# A triage_queued red is triage_promote's, so neither picks nor t3_ready takes one.
-# A `gated` row (cmd_candidates: its gates all cleared) is committed work: no verdict or size
-# is asked of it, only the tier ceiling; a `failed` verdict (its session died) still holds it, and so does a
-# compliance skip no sign-off on it lifts (compliance_held, ar-10537). It
-# keeps the area a verdict named, so the area rule still holds it; with none it is its own (area_key).
-picks() {
-  local cands="$1" room="$2" ranked
-  [ "$room" -gt 0 ] && [ -n "$cands" ] || return 0
-  ranked=$(picks_ranked "$cands") || return
-  # The cut loads RANK_JQ alone (area_key, rank): a ROW_JQ def it needs goes in picks_ranked.
-  # bounded: room is one integer
-  jq -c --argjson room "$room" "$RANK_JQ"'unique_by([.project, area_key]) | rank | .[:$room] | .[]' <<<"$ranked"
+# picks_store <op> [<candidates>] -> one `store` op of picks.rs over the pass's gates and idle pools: the rows a session
+# may take by the verdicts in force, or those the judge has yet to read. Status 1 when a read failed.
+picks_store() {
+  load_gates
+  (walk_env; export TRIAGE_ROUTES; printf '%s\x1d\x1d%s\x1d%s' "${GATES_OUT:-}" "${POOL_IDLE:-}" "${2:-}" | dispatch_store "$1")
 }
 
-# picks_ranked <candidates> -> one JSON array: every row picks may take, its area set, in RANK_JQ order, before
-# its one-row-an-area cut, so the first of an area is the one picks takes; day_ranked adds the tier-3 rows to it.
-picks_ranked() {
-  # bounded: each project's game names, the policy's rule names and one integer
-  jq -sc --slurpfile triage_queued <(triage_queued_json "$1") --argjson games "$(dispatch_store game-areas <<<"$1")" --argjson prules "$(policy_rules)" --argjson max "$UNATTENDED_TIER_CEILING" \
-    --slurpfile v <(latest_verdicts) "$RANK_JQ$ROW_JQ"'
-    ($v | map({key: ([.project, .owner, .key] | tostring), value: .}) | from_entries) as $by
-    | map(select(triage_queued | not) | . as $c | $by[[.project, .owner, .key] | tostring] as $d
-      | if $c.gated == true then
-          select(($d == null or $d.verdict != "failed") and ($d | compliance_held($c) | not) and ($c.tier | type) == "number" and $c.tier <= $max) | . + {area: row_area($d; $games)}
-        else
-          ($c | triage_red) as $red
-          | select($d != null and ($d.verdict == "dispatch" or ($d | red_unclear($c)))
-              and (eff_size($d) | IN("S", "M"))
-              and ($d.clear == true or $red) and $d.agent_only == true and ($d | usable($prules)) and ($d | holds($c))
-              and ($d.tier | type) == "number" and $d.tier <= $c.tier and $c.tier <= $max
-              and ($d.area | type) == "string" and ($d.area != "" or $red))
-          | . + {area: row_area($d; $games)} end)
-    | rank' <<<"$1"
+# picks <candidates> <room> -> the day rows to launch, one an area, at most <room>, in rank order.
+picks() {
+  [ "$2" -gt 0 ] && [ -n "$1" ] || return 0
+  (walk_env; export TRIAGE_ROUTES; dispatch_store picks --room "$2" <<<"$1")
 }
 
 # fill_held_record -- after a real pass, under its lock: FILL_HELD_REC counts the passes in a row whose fill held on
@@ -72,48 +46,34 @@ fill_held_record() {
   return 0
 }
 
-# unjudged_rows ->the open rows no verdict covers yet, tier-3 rows and day candidates, once each. A
-# row both list goes to the judge as its tier-3 copy (tier 3, the highest the gate allows it), so the
-# judge may `dispatch` it at any tier: picks takes a tier 1 or 2 dispatch, t3_ready a tier 3 one.
-# A gated row (cmd_candidates) is never judged: its gates cleared, so it is committed work.
-unjudged_rows() { { t3_rows "$(judged_keys)" judging; cmd_candidates; } | jq -sc 'map(select(.gated | not)) | unique_by([.project, .owner, .key])[]'; }
+# unjudged_rows -> the open rows no verdict covers yet, tier-3 rows and day candidates, once each.
+unjudged_rows() { picks_store unjudged; }
 
-# judge_once -- judge the open rows no verdict covers, once a pass, however many fills ask. A dry
+# judge_once -- judge the open rows no verdict covers, once a pass, however many fills ask. A pass (JUDGE_NOWAIT, main)
+# asks for one batch, so neither its starts nor its unit wait on a backlog, and starts fleet-promote for the rest by the
+# flag fleet-promote.path watches, as a board save does; its fill judges every row, promotes them and publishes its own outcome. A dry
 # run never judges: it names what the cache says, and verdicts.jsonl stays as it was. A budget stop
-# is not a failed fill: the cached verdicts still pick, and settle names the stop.
+# is not a failed fill: the cached verdicts still pick, settle names the stop, and nothing is woken.
 # One judge at a time across the pass and a promote on a board save (fill_wake), under $DIR/.judge: the rows are read
-# after the wait, so a row the other just judged is not asked about twice.
+# after the wait, so a row the other just judged is not asked about twice. A pass never waits:
+# the other judge has the rows, however many, and promotes them itself.
 judge_once() {
-  local fd
-  if [ -z "${JUDGE_RC:-}" ]; then
-    JUDGE_RC=0
-    if [ "$DRY" != 1 ]; then
-      mkdir -p "$DIR"; exec {fd}>"$DIR/.judge"; flock "$fd"
-      judge "$(OFF_SAY=1 unjudged_rows)"; JUDGE_RC=$?
-      exec {fd}>&-
-    fi
+  local fd rows rc=${JUDGE_RC:-}
+  if [ -z "$rc" ] && { rc=0; [ "$DRY" != 1 ]; }; then
+    mkdir -p "$DIR" "${DISPATCH_PROMOTE_WAKE%/*}"; exec {fd}>"$DIR/.judge"
+    if flock ${JUDGE_NOWAIT:+-n} "$fd"; then
+      rows=$(OFF_SAY=1 unjudged_rows); judge "$rows"; rc=$?; JUDGE_RC=$rc
+      [ "$rc" = "$EX_BUDGET" ] || [ -z "${JUDGE_NOWAIT:-}" ] || [ "$(wc -l <<<"$rows")" -le "$JUDGE_BATCH" ] || touch "$DISPATCH_PROMOTE_WAKE" ||
+        say "judge: could not touch $DISPATCH_PROMOTE_WAKE, so the rows past the first $JUDGE_BATCH wait for the next pass or board save"
+    else say "judge: a promote on a board save is judging, so this pass goes on with the verdicts it has"; fi
+    exec {fd}>&-
   fi
-  [ "$JUDGE_RC" = "$EX_BUDGET" ] || return "$JUDGE_RC"
+  [ "$rc" = "$EX_BUDGET" ] || return "$rc"
 }
 
-# day_ranked <candidates> -> one JSON array: every row picks may take (picks_ranked) and the tier-3 rows (t3_picks,
-# which merge behind the red-fix gate), in RANK_JQ order, before day_picks' one-row-an-area cut, so the first of an
-# area is the one day_picks starts. row_state_facts reads it to name the row ahead of each other one (ar-10337).
-# Status 1 when a read failed, with the rows the other reads gave still printed.
-day_ranked() {
-  local day t3 rc=0
-  day=$(picks_ranked "$1") || { day='[]'; rc=1; }
-  t3=$(t3_rows '') && t3=$(t3_picks "$t3") || rc=1
-  { printf '%s\n' "$day"; jq -sc . <<<"$t3"; } | jq -sc "$RANK_JQ"'add | rank' && return "$rc"
-}
-
-# day_picks -> the rows a session may take: day_ranked over every open row, judged ones included (a row
-# judged on an earlier pass can be picked now), one row an area. Both its reads take the held areas
-# from one queue read (ACTIVE_SNAP, active_items): picking moves no item. A failed read drops only its own rows.
-day_picks() {
-  local ACTIVE_SNAP; ACTIVE_SNAP=$(active_items) || unset ACTIVE_SNAP
-  day_ranked "$(all_open)" | jq -c "$RANK_JQ"'unique_by([.project, area_key]) | rank | .[]'
-}
+# day_picks -> the rows a session may take: every open row, judged ones included (a row judged on an earlier pass can
+# be picked now), one row an area.
+day_picks() { picks_store day-picks; }
 
 # row_task <candidate row> -> the task promote gives its item: the row's own words, its checkbox and its leading
 # #tags cut (BOARD_TAGS_ERE, as row_words cuts them), so a row filed as written (`#from/fleet-bench check(alert): ...`)
@@ -131,7 +91,7 @@ row_task() {
 # board -> queue): promote never reads how deep the queue is.
 # The run verb calls it after the pass, under its lock, just before the judge (main). A pass that started sessions walks again: the early fill ran before them.
 promote_ready() {
-  # The pass's own fill already took every row the board offered, and the judge ran once a pass: a second
+  # The pass's own fill already took every row the board offered, and left none to judge: a second
   # walk this pass would find the same rows (a sibling picks left out for a promoted row's area waits for the next pass), about 20s for none (ar-7459).
   if [ -n "${FILL_DRAINED:-}" ] && [[ "${STARTED:-}" != [1-9]* ]]; then say "promote: this pass's fill took every row the board offers, so the board is not walked again"; return 0; fi
   fill_day
@@ -148,18 +108,19 @@ fill_promote_held() {
 # fill_day -- promote every row day_picks offers into the queue, `from: board:`: no count, so promote never
 # reads how deep the queue is. The pass calls it once, early, so a requested or sprint row (RANK_JQ ranks them first)
 # is queued before the preempt and the queue pass read the queue. A cleanup row's item is tagged `cleanup`, and
-# every item `tier<N>` (item_tier). FILL_DRAINED is set when a real fill ran, which promote_ready reads.
+# every item `tier<N>` (item_tier). FILL_DRAINED is set when a real fill ran, which promote_ready reads. A failed
+# judge call costs its own rows alone: the rows with a verdict are promoted, then it returns 1.
 fill_day() {
-  local picked c tags pl
+  local picked c tags pl rc=0
   local filled_projects=''
   FILLED=0 FLOOR_SHORT='' FILL_DRAINED=''
   # The promote hold stops a fill; then a real fill wants its board up to origin.
   FILL_HELD=$(fill_promote_held) || [ "$DRY" = 1 ] || stores_fresh board 'fill held: this store could not be brought up to origin, so its board may be behind' || FILL_HELD="this store could not be brought up to origin, so no row is promoted from a board that may be behind"
   [ -z "$FILL_HELD" ] || { say "fill: $FILL_HELD"; return 0; }
   load_pool_idle   # once, before the judge's and the picks' subshells
-  judge_once || return 1
+  judge_once || rc=1
   picked=$(day_picks)
-  [ "$DRY" = 1 ] || FILL_DRAINED=1
+  [ "$DRY" = 1 ] || FILL_DRAINED=${JUDGE_RC:+1}   # empty while another judge holds the rows
   while IFS= read -r c; do
     [ -n "$c" ] || continue
     FILLED=$(( FILLED + 1 )); filled_projects+="$(jq -r '.project // ""' <<<"$c") "
@@ -174,7 +135,7 @@ fill_day() {
   done <<<"$picked"
   [ "$FILLED" = 0 ] || [ "$DRY" = 1 ] || unset NEXT_QUEUED   # promoted rows changed the queue (pass_queue)
   floor_shortfall "$filled_projects"   # say what a project class lacks
-  return 0
+  return "$rc"
 }
 
 # project_gaps -> one `<gap> <project>...` line per classes.json class that names `projects` and sets a
@@ -395,7 +356,7 @@ promote_refused() {
 
 # row_item_tags <tags> <row line> [task] -> the tags with the item tag of each row hashtag that carries one, each
 # once; a tag in the row's id comment is not the row's. #requested puts the item in the requested class
-# (classes.json); #needs/cluster gives it needs:cluster, which cluster_login_item routes to the machine
+# (classes.json); #needs/cluster gives it needs:cluster, which lease_why routes to the machine
 # with the cluster login and rbw; #needs/workflow-scope, #needs/fleet-ssh and #needs/lease give their needs: tags the same way.
 # An add writes each needs: tag on the row it files (agent-queue file_story), so a row inboxed through the
 # outbox keeps it (ar-9651). A `check(alert): ` row is a `red alert` item whichever path promotes it, as
@@ -433,7 +394,7 @@ stranded_merged() {
   IFS=$'\t' read -r _ _ title ok < <(r=${5%%<!--*} && printf '%s\n' "${r//$'\n'/ }" | notes row parse 2>/dev/null)
   [ "$ok" = 1 ] && [[ "$title" =~ $ere ]] || return 1
   ref=${BASH_REMATCH[1]} dir=$(so_pr_dir "$ref" "$project")
-  info=$(so_pr_view "$ref" "$dir" "$PR_STATE_JSON" "$PR_STATE_JQ" 2>/dev/null) && [ -n "$info" ] ||
+  info=$(pr_live_line "$ref" "$project" 2>/dev/null) && [ -n "$info" ] ||
     { logline "promote $project $key: its stranded PR $ref could not be read, so it promotes"; return 1; }
   read -r state oid _ <<<"$info"; oid=${oid#-}
   [ "$state" = MERGED ] || return 1
@@ -518,7 +479,7 @@ promote() {
   prof=$(jq -r .profile <<<"$c"); project=$(jq -r .project <<<"$c"); lane=$(jq -r .owner <<<"$c")
   key=$(jq -r .key <<<"$c"); area=$(jq -r '.area // empty' <<<"$c")
   ! promote_held "$project" "$key" "$(jq -r '.text // empty' <<<"$c")" || return 1; [ "$lane" = agent ] && flag=(--owner agent)
-  line=$(start_line "$prof" "$project" "$lane" "$key")
+  line=$(row_line "$prof" "$project" "$lane" "$key")
   [ -n "$line" ] || { say "skip $project: $key is not on the $lane board"; return 1; }
   # A hand start (cmd_start, PROMOTE_RESTART) of a row left started after its item closed cancelled or
   # failed, before reap's settle_row hands it back, files a fresh item for it (ar-5932).
@@ -681,7 +642,7 @@ cmd_promote() {
   [ -n "$project" ] && [ -n "$raw$id" ] || { say "promote: --project and one of --raw or --row are required"; return 2; }
   [ -z "$raw" ] || [ -z "$id" ] || { say "promote: give --raw or --row, not both"; return 2; }
   if [ -n "$id" ]; then
-    raw=$(start_line "$prof" "$project" "$lane" "$id") key=$id
+    raw=$(row_line "$prof" "$project" "$lane" "$id") key=$id
     [ -n "$raw" ] || { say "promote: $id is not on the $project $lane board"; return 1; }
   else
     board=$(rows "$prof" "$project" "$lane" all)   # every release, as row_line and the triage board read
@@ -820,9 +781,9 @@ fill_wake() {
   fi
   while [ "$round" -lt "$DISPATCH_PROMOTE_ROUNDS" ]; do
     round=$((round + 1)) seen=$(fill_wake_mtime)
-    local JUDGE_RC='' FILLED=0 FILL_DRAINED='' FILL_HELD=''   # this round's, read by the fill it calls
-    promote_ready || { fill_wake_outcome FAILED "promote: the judge failed (${JUDGE_WHY:-no reason given}), so no row was promoted"; return 1; }
-    promoted=$((promoted + FILLED))
+    local JUDGE_RC='' FILLED=0 FILL_DRAINED='' FILL_HELD='' rc   # this round's, read by the fill it calls
+    promote_ready; rc=$? promoted=$((promoted + FILLED))
+    [ "$rc" = 0 ] || { fill_wake_outcome FAILED "promote: $promoted row(s) queued, but the judge failed on others (${JUDGE_WHY:-no reason given})"; return 1; }
     [ -z "$FILL_HELD" ] || { fill_wake_outcome NOOP "promote: $FILL_HELD"; return 0; }
     [ "$(fill_wake_mtime)" != "$seen" ] || break
   done
@@ -871,43 +832,4 @@ cmd_fill() {
   [ -n "$ready$unj" ] || { echo "fill: no open row to promote"; return 0; }
   [ -z "$ready" ] || jq -r '"ready     \(.project) (\(.stage)) \(.owner), \(.worker), \(.area), \(.priority): \(.key) [\(.why // "")]"' <<<"$ready"
   [ -z "$unj" ] || jq -r '"unjudged  \(.project) (\(.stage)) \(.owner): \(.key)"' <<<"$unj"
-}
-
-# t3_rows <judged> [judging] -> the open agent-owned rows on the agent board of every DISPATCH_PROFILES project at
-# stage dev or later (a draft: its stage rollup row and the rows under it) that a worker may not take because of tier
-# alone: no tier tag below 3 and not on the human-merge list, save an auth row the auth-pr rule lets through (judging:
-# unjudged_rows, so the judge sees it). `order` is the row's place on its board, newest first; `rank` puts what the
-# human asked for, then observer rows, first (cleanup rows rank by kinds.json like any other, in t3_picks). A row with
-# a gate not yet clear is left out, as a #plan row is, and one whose gates all cleared is `gated` (cmd_candidates);
-# none when the gates could not be read (GATES_FAILED). The walk is candidates.rs.
-t3_rows() { walk_store t3 "$1" "${2:-}"; }
-
-# t3_ready <rows> -> the t3_rows whose verdict, under a policy that still defines its rule and for the row's current
-# text, is a `dispatch` the judge read as tier 3, S or M, clear, agent-only and in one area, with that
-# area on the row. A dispatch it read as tier 1 or 2 is a day worker's (picks), unless the row's own tier
-# (`row_tier`: a #tier/3 tag, a ci/infra type, or untagged where no untagged worker reads the lane) is 3: no day worker takes that row, and policy.md "Tier"
-# sends a tier 3 row the judge dispatches to this gate (ar-6987: ar-4224, nc-30, ar-2869 sat 189-645h).
-# A `gated` row needs no verdict, as in picks: only a `failed` one (its session died) or a compliance_held skip holds it.
-t3_ready() {
-  [ -n "$1" ] || return 0
-  # bounded: one line per dispatch policy rule; project area names, one per project
-  jq -sc --slurpfile triage_queued <(triage_queued_json "$1") --argjson prules "$(policy_rules)" --argjson games "$(dispatch_store game-areas <<<"$1")" --slurpfile v <(latest_verdicts) "$ROW_JQ"'
-    ($v | map({key: ([.project, .owner, .key] | tostring), value: .}) | from_entries) as $by
-    | .[] | select(triage_queued | not) | . as $c | $by[[.project, .owner, .key] | tostring] as $d
-    | if $c.gated == true then select(($d == null or $d.verdict != "failed") and ($d | compliance_held($c) | not)) | . + {area: row_area($d; $games)}
-      else
-        select($d != null and $d.verdict == "dispatch" and ($d.tier == 3 or $c.row_tier == 3)
-          and (eff_size($d) | IN("S", "M")) and $d.clear == true and $d.agent_only == true
-          and ($d | usable($prules)) and ($d | holds($c))
-          and ($d.area | type) == "string" and $d.area != "")
-        | . + {area: row_area($d; $games)} end' <<<"$1"
-}
-
-# t3_picks <rows> -> the t3_ready rows a session may take, in RANK_JQ order, as picks ranks the day
-# rows they merge with (cleanup first). Each (worker
-# tier3) merges behind the red-fix gate (policy.md "Tier"), which item_brief names and agent-land
-# enforces.
-t3_picks() {
-  t3_ready "$1" | jq -c '. + {worker: "tier3", t3rank: [.rank, .prio, (0 - .order)]}' |
-    dispatch_store rank-fields --today "${DISPATCH_TODAY:-$(date +%F)}" | jq -sc "$RANK_JQ"'rank | .[]'
 }

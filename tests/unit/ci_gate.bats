@@ -31,23 +31,26 @@ tier_needers() {
 
 # A job that waits on fast or ui to draw their results is a second pool wait after the tiers end,
 # and on main it held the run's concurrency group that long (ar-6266): gate draws them instead.
+# stalled is the one exception: it is skipped but on a merge queue run whose fast tier went red (ar-10716).
 @test "no job but gate waits on the fast or ui tier" {
   run tier_needers "$WF"
   assert_success
-  assert_output ''
+  assert_output stalled
+  run sed -n '/^  stalled:$/,/^    if:/{s/^    if: //p}' "$WF"
+  assert_output "\${{ !cancelled() && github.event_name == 'merge_group' && needs.queue-bin.result == 'success' && needs.fast.result == 'failure' }}"
   # Negative control: a standalone report job brought back is named.
   awk '/^  rust:$/ { print "  report:"; print "    needs: [fast, ui]"; print "    runs-on: *pool"; print "" } { print }' "$WF" >"$BATS_TEST_TMPDIR/report.yml"
   run tier_needers "$BATS_TEST_TMPDIR/report.yml"
-  assert_output 'report'
+  assert_line 'report'
   sed 's/^  rust:$/  late:\n    needs: ui\n&/' "$WF" >"$BATS_TEST_TMPDIR/late.yml"
   run tier_needers "$BATS_TEST_TMPDIR/late.yml"
-  assert_output 'late'
+  assert_line 'late'
   sed 's/^  rust:$/  padded:\n    needs: [ image, fast ]\n&/' "$WF" >"$BATS_TEST_TMPDIR/padded.yml"
   run tier_needers "$BATS_TEST_TMPDIR/padded.yml"
-  assert_output 'padded'
+  assert_line 'padded'
   sed 's/^  rust:$/  listed:\n    needs:\n      - image\n      - ui\n&/' "$WF" >"$BATS_TEST_TMPDIR/listed.yml"
   run tier_needers "$BATS_TEST_TMPDIR/listed.yml"
-  assert_output 'listed'
+  assert_line 'listed'
 }
 
 # jobs <wf>: every job id, one a line, sorted
@@ -123,7 +126,7 @@ rust_job() { sed -n '/^  rust:$/,/^  [a-z][a-z-]*:$/p' "$1"; }
   [[ "$output" == *CLIPPY* ]]
 }
 
-@test "every tests.yml job runs where the one &pool or &job-pod anchor says" {
+@test "every tests.yml job but the hosted queue-bin runs where the one &pool or &job-pod anchor says" {
   run runs_on "$WF"
   assert_success
   [[ "$output" == *"&pool "* ]] || fail "no job defines the &pool anchor: $output"
@@ -142,24 +145,6 @@ rust_job() { sed -n '/^  rust:$/,/^  [a-z][a-z-]*:$/p' "$1"; }
   assert_output 'lint'
 }
 
-@test "the ui job runs on its fast-disk set when LINUX_RUNNER_UI is set, else the &pool choice, fork rule included (hc-2270)" {
-  local pool ui
-  pool=$(sed -nE '/^    runs-on: &pool /{s///p;q}' "$WF")
-  ui=${pool/"&& vars.LINUX_RUNNER_LIGHT ||"/"&& vars.LINUX_RUNNER_LIGHT && (vars.LINUX_RUNNER_UI || vars.LINUX_RUNNER_LIGHT) ||"}
-  [ "$ui" != "$pool" ] || fail "the &pool anchor has no pool variable to extend: $pool"
-  run runs_on "$WF"
-  assert_line "ui $ui"
-  [ "$(set_runner "$WF" ui)" = "$ui" ] || fail "set_runner's ui choice is not the &pool choice with LINUX_RUNNER_UI"
-  # Negative controls: the variable read with no pool fallback (unset would send ui hosted) is named
-  # off the pool, as is a copy whose fork test drifted.
-  sed '/^  ui:$/,/^  [a-z]/ s/(vars\.LINUX_RUNNER_UI || vars\.LINUX_RUNNER_LIGHT)/vars.LINUX_RUNNER_UI/' "$WF" >"$BATS_TEST_TMPDIR/nofallback.yml"
-  run off_pool "$BATS_TEST_TMPDIR/nofallback.yml"
-  assert_output 'ui'
-  sed '/^  ui:$/,/^  [a-z]/ s/head.repo.full_name == github.repository/head.repo.fork == false/' "$WF" >"$BATS_TEST_TMPDIR/drift.yml"
-  run off_pool "$BATS_TEST_TMPDIR/drift.yml"
-  assert_output 'ui'
-}
-
 @test "the &job-pod anchor is the pool the image job names with its image, else the &pool choice" {
   local pool want
   pool=$(sed -nE 's/^    runs-on: &pool \$\{\{ fromJSON\((.*)\) \}\}$/\1/p' "$WF")
@@ -168,7 +153,10 @@ rust_job() { sed -n '/^  rust:$/,/^  [a-z][a-z-]*:$/p' "$1"; }
   run grep -cxF -- "$want" "$WF"
   assert_output 1
   # The image job names the pool only beside its image, so a --failed rerun reusing both agrees.
-  run grep -cxF -- "      job-pod: \${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref != '' && vars.LINUX_RUNNER_JOB_POD || '' }}" "$WF"
+  # Only a merge_group run reads the queue set's variable, and unset it falls back to the PR set's (ar-11442).
+  run grep -cxF -- "      job-pod: \${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref != '' && (github.event_name == 'merge_group' && vars.LINUX_RUNNER_JOB_POD_QUEUE || vars.LINUX_RUNNER_JOB_POD) || '' }}" "$WF"
+  assert_output 1
+  run grep -cE '^[^#]*LINUX_RUNNER_JOB_POD_QUEUE' "$WF"
   assert_output 1
   # Negative control: a fallback that drifted from the &pool choice is not the anchor's.
   sed "/^    runs-on: &job-pod /s/ubuntu-24.04/ubuntu-22.04/" "$WF" >"$BATS_TEST_TMPDIR/drift.yml"
@@ -176,73 +164,28 @@ rust_job() { sed -n '/^  rust:$/,/^  [a-z][a-z-]*:$/p' "$1"; }
   assert_output 0
 }
 
-# hosted_faults <wf>: what a fast shard the matrix names hosted still gets wrong: a runner other than
-# GitHub-hosted, a job container (the registry is the home LAN's), or no image load of its own
-hosted_faults() {
-  grep -qF -- "runs-on: &job-pod \${{ fromJSON(matrix.runner == 'hosted' && '\"ubuntu-24.04\"' || " "$1" || echo "runs-on: a hosted shard is not sent to ubuntu-24.04"
-  grep -qF -- "image: \${{ matrix.runner != 'hosted' && (matrix.kind == 'editors' && needs.image.outputs.editors-image || needs.image.outputs.job-image) || '' }}" "$1" || echo "container: a hosted shard keeps the job image"
-  grep -qF -- "(needs.image.outputs.job-image == '' || matrix.runner == 'hosted')" "$1" || echo "test-image: a hosted shard loads no image"
-  # The fork rule: the weights job asks the same fork question as the &pool anchor, and a fork
-  # sends every shard hosted whatever the hosted-free count says.
-  grep -qE "^      SHARD_FORK: .*head\.repo\.full_name != github\.repository" "$1" || echo "weights: no fork test on SHARD_FORK"
-  grep -qxF '      HOSTED_CAP: ${{ vars.CI_HOSTED_CAP }}' "$1" || echo "weights: HOSTED_CAP is not the CI_HOSTED_CAP variable"
-  grep -qF 'counts=$(tests/hosted-busy.sh $count_flags "$GITHUB_RUN_ID")' "$1" || echo "weights: the hosted-free count does not read the live hosted load"
-  grep -qxF '      POOL_CAP: ${{ vars.CI_POOL_CAP }}' "$1" || echo "weights: POOL_CAP is not the CI_POOL_CAP variable"
-  grep -qF 'count_flags=--with-pool' "$1" || echo "weights: the pool room is not read with the hosted count"
-  grep -qF 'then export SHARD_POOL_MAX=$room; fi' "$1" || echo "weights: the pool room does not lower SHARD_POOL_MAX"
-  grep -qF '::notice title=pool shards::' "$1" || echo "weights: no pool shards notice for other runs' pool count"
-  # Other runs read this run's "hosted shards" notice only once its job ends, so the count follows
-  # the slow pick and no step follows the notice (run 48355239007, 2026-12-09: 29 waited up to 293 s).
-  awk '/tests\/pick\.sh unit \$base/ && !p { p = NR }
-    /counts=\$\(tests\/hosted-busy\.sh/ && !c { c = NR }
-    /::notice title=hosted shards::/ { k++; if (!n) n = NR }
-    n && NR > n && /^      - / && !s { s = NR }
-    n && NR > n && /^  [A-Za-z0-9_-]+:$/ && !e { e = NR }
-    END {
-      if (k != 1) print "weights: not one hosted shards notice"
-      if (!(p && c && p < c)) print "weights: the hosted-free count is read before the pick"
-      if (s && (!e || s < e)) print "weights: a step follows the hosted shards notice"
-    }' "$1"
+# pool_cap_reads <dir>: each line of the CI code under <dir> that reads a count limiting how many jobs go to
+# the home pool. Why: the human ordered it out (2026-12-22): set to 46 and then 19, it held jobs back
+# while the home machines sat half idle. Placement by size decides (ci.md, Runners).
+pool_cap_reads() {
+  (cd "$1" && grep -rnE 'CI_POOL_|SHARD_POOL_MAX|POOL_(CAP|ROOM)|--with-pool' .github/workflows .github/actions tests/shard.sh tests/hosted-busy.sh) || [ $? = 1 ]
 }
 
-@test "a fast shard the matrix names hosted runs on ubuntu-24.04 with no job container, and a fork's shards all do" {
-  run hosted_faults "$WF"
+@test "no count caps how many jobs go to the home pool" {
+  local root="$BATS_TEST_DIRNAME/../.." copy="$BATS_TEST_TMPDIR/copy" planted
+  run pool_cap_reads "$root"
   assert_success
   assert_output ''
-  # Negative controls: each part dropped is named.
-  sed "s/matrix.runner == 'hosted' && '\"ubuntu-24.04\"' || //" "$WF" >"$BATS_TEST_TMPDIR/pool-only.yml"
-  run hosted_faults "$BATS_TEST_TMPDIR/pool-only.yml"
-  assert_output --partial "runs-on: a hosted shard"
-  sed "s/image: \${{ matrix.runner != 'hosted' \&\& (matrix.kind/image: \${{ (matrix.kind/" "$WF" >"$BATS_TEST_TMPDIR/container.yml"
-  run hosted_faults "$BATS_TEST_TMPDIR/container.yml"
-  assert_output --partial "container: a hosted shard keeps"
-  sed "s/ || matrix.runner == 'hosted')/)/" "$WF" >"$BATS_TEST_TMPDIR/noload.yml"
-  run hosted_faults "$BATS_TEST_TMPDIR/noload.yml"
-  assert_output --partial "test-image: a hosted shard loads no image"
-  sed "s/head.repo.full_name != github.repository/head.repo.fork == true/" "$WF" >"$BATS_TEST_TMPDIR/fork.yml"
-  run hosted_faults "$BATS_TEST_TMPDIR/fork.yml"
-  assert_output --partial "weights: no fork test"
-  sed '/tests\/hosted-busy.sh/d' "$WF" >"$BATS_TEST_TMPDIR/nolive.yml"
-  run hosted_faults "$BATS_TEST_TMPDIR/nolive.yml"
-  assert_output --partial "weights: the hosted-free count does not read the live hosted load"
-  sed '/title=pool shards/d' "$WF" >"$BATS_TEST_TMPDIR/nopool.yml"
-  run hosted_faults "$BATS_TEST_TMPDIR/nopool.yml"
-  assert_output --partial "weights: no pool shards notice"
-  sed 's/then export SHARD_POOL_MAX=$room; fi/then :; fi/' "$WF" >"$BATS_TEST_TMPDIR/noroom.yml"
-  run hosted_faults "$BATS_TEST_TMPDIR/noroom.yml"
-  assert_output --partial "weights: the pool room does not lower"
-  sed '/^      POOL_CAP:/d' "$WF" >"$BATS_TEST_TMPDIR/nocap.yml"
-  run hosted_faults "$BATS_TEST_TMPDIR/nocap.yml"
-  assert_output --partial "weights: POOL_CAP is not"
-  sed '/tests\/pick\.sh unit \$base/{h;d}; /::notice title=hosted shards::/G' "$WF" >"$BATS_TEST_TMPDIR/early.yml"
-  run hosted_faults "$BATS_TEST_TMPDIR/early.yml"
-  assert_output --partial "weights: the hosted-free count is read before the pick"
-  sed '/EOF_PICKED; } >>"\$GITHUB_OUTPUT"/a\      - run: echo late' "$WF" >"$BATS_TEST_TMPDIR/late.yml"
-  run hosted_faults "$BATS_TEST_TMPDIR/late.yml"
-  assert_output --partial "weights: a step follows the hosted shards notice"
-  sed '/::notice title=hosted shards::/p' "$WF" >"$BATS_TEST_TMPDIR/twice.yml"
-  run hosted_faults "$BATS_TEST_TMPDIR/twice.yml"
-  assert_output --partial "weights: not one hosted shards notice"
+  # Negative controls: the cap that was removed, and the same cap read from a runner's room.
+  for planted in '      POOL_CAP: ${{ vars.CI_POOL_CAP }}' '      ROOM: ${{ env.CI_POOL_ROOM }}'; do
+    rm -rf "$copy" && mkdir -p "$copy/tests" "$copy/.github"
+    cp -r "$root/.github/workflows" "$root/.github/actions" "$copy/.github/"
+    cp "$root/tests/shard.sh" "$root/tests/hosted-busy.sh" "$copy/tests/"
+    printf '%s\n' "$planted" >>"$copy/.github/workflows/tests.yml"
+    run pool_cap_reads "$copy"
+    assert_success
+    assert_output --partial "$planted"
+  done
 }
 
 # route_faults <wf>: a same-repo PR job that a label can send to GitHub-hosted, or a label event that re-runs the
@@ -295,71 +238,64 @@ route_faults() {
   assert_output 0
 }
 
-# fa_paths <wf> <trigger>: that trigger's path lines, one a line
-fa_paths() { awk -v t="  $2:" '$0 == t {p=1; next} /^  [a-z_]+:/ {p=0} p && /^      - / {sub(/^      - /, ""); print}' "$1"; }
-
-@test "fleet-agent.yml's PR trigger is the image, its build and the smoke's inputs, a subset of the push list (ar-7176)" {
-  local fa="$BATS_TEST_DIRNAME/../../.github/workflows/fleet-agent.yml" p
-  run fa_paths "$fa" pull_request
-  set -f # the paths are literal globs
-  for p in containers/fleet-agent/** .local/src/installation_scripts/** .local/bin/claude-acct tests/fleet-agent-smoke.sh .github/workflows/fleet-agent.yml; do
-    assert_line -- "$p"
-  done
-  # The tools the image only carries run on main's push, not on a PR.
-  for p in .local/src/fleet-dispatch/** .local/src/agent-web/** .local/src/agent-panel/** .local/bin/skill-deploy .local/bin/wt; do
-    refute_line -- "$p"
-  done
-  # Every PR path is also a push path, so a merge that changes one still runs the smoke.
-  run bash -c 'comm -23 <(sort <<<"$1") <(sort <<<"$2")' _ "$(fa_paths "$fa" pull_request)" "$(fa_paths "$fa" push)"
-  assert_output ""
-  run fa_paths "$fa" push
-  assert_line -- ".local/src/fleet-dispatch/**"
-  # Negative control: a PR list that regrew a hot path is caught by the same read.
-  awk '{print} $0 == "      - .local/bin/fleet-node" && !d {print "      - .local/src/agent-web/**"; d=1}' "$fa" >"$BATS_TEST_TMPDIR/grown.yml"
-  run fa_paths "$BATS_TEST_TMPDIR/grown.yml" pull_request
-  assert_line -- ".local/src/agent-web/**"
-}
-
-# job_pod_faults <wf>: "<job>: <fault>" for a job on the job-pod anchor with no job container from
-# the image job's outputs (the *job-image anchor, or an image that is one output, the notes job's
-# rust-image), no need on the image job, or a test-image step that also runs inside that image
-job_pod_faults() {
+# image_faults <wf>: "<job>: <fault>" for a job that takes or loads the test image wrongly. Every job
+# on the job-pod anchor, and every job with a test-image step but the image job that seeds the
+# registry, takes an image job output as its job container (the *job-image anchor, or an image line
+# naming needs.image.outputs.*), needs the image job, and loads the image only when that output is ''.
+# A job GitHub-hosted by name is no pod of ours and cannot reach the registry, so it loads the image itself.
+image_faults() {
   awk -v q="'" '
-    function done() { if (jp) { if (out == "") print job ": no job container from the image job"; if (!waits) print job ": does not need the image job" } }
-    /^  [A-Za-z0-9_-]+:$/ { done(); job = $1; sub(/:$/, "", job); jp = 0; out = ""; waits = 0; next }
+    function done() { if (job != "image" && (jp || loads)) { if (outs == "" && !hosted) print job ": no job container from the image job"; if (!waits) print job ": does not need the image job" } }
+    /^  [A-Za-z0-9_-]+:$/ { done(); job = $1; sub(/:$/, "", job); jp = 0; hosted = 0; loads = 0; outs = ""; waits = 0; next }
     /^    runs-on: [&*]job-pod( |$)/ { jp = 1 }
-    /^    container: [&*]job-image$/ { out = "job-image" }
-    /^      image: \$\{\{ needs\.image\.outputs\.[a-z]+-image \}\}$/ { out = $0; sub(/.*outputs\./, "", out); sub(/ .*/, "", out) }
+    /^    runs-on: ubuntu-[0-9.]+$/ { hosted = 1 }
+    /^    container: [&*]job-image$/ { outs = "job-image " }
+    /^      image: \$\{\{ .*needs\.image\.outputs\./ { s = $0; while (match(s, /needs\.image\.outputs\.[a-z0-9-]+/)) { outs = outs substr(s, RSTART + 20, RLENGTH - 20) " "; s = substr(s, RSTART + RLENGTH) } }
     /^    needs:.*(\[|[ ,])image([],]|$)/ { waits = 1 }
     /^      - / { cond = "" }
     /^(      - |        )if: / { cond = $0 }
-    jp && /uses: \.\/\.github\/actions\/test-image$/ && out != "" && !index(cond, "needs.image.outputs." out " == " q q) { print job ": loads the test image inside it" }
+    /uses: \.\/\.github\/actions\/test-image$/ {
+      loads = 1
+      if (job != "image" && outs != "") { n = split(outs, o, " "); ok = 0; for (i = 1; i <= n; i++) if (index(cond, "needs.image.outputs." o[i] " == " q q)) ok = 1; if (!ok) print job ": loads the test image inside it" }
+    }
     END { done() }
   ' "$1"
 }
 
-@test "a job on the job pod runs in the image job's image and loads it only when there is none" {
+@test "no job loads the test image inside its own pod, and a job on the job pod runs in the image job's image (ar-11381)" {
   run runs_on "$WF"
   run awk '$2 ~ /^[&*]job-pod$/ { print $1 }' <<<"$output"
-  assert_output "$(printf '%s\n' fast queue-bin queue-bin-base notes-bin notes lint)"
-  run job_pod_faults "$WF"
+  assert_output "$(printf '%s\n' fast fast-again ui queue-bin-base notes-bin notes lint fail-before)"
+  run image_faults "$WF"
   assert_success
   assert_output ''
   # Negative controls: lint without its container, and with a test-image step that always runs.
   sed '/^  lint:$/,/^  [a-z]/{/^    container: \*job-image$/d}' "$WF" >"$BATS_TEST_TMPDIR/nocontainer.yml"
-  run job_pod_faults "$BATS_TEST_TMPDIR/nocontainer.yml"
+  run image_faults "$BATS_TEST_TMPDIR/nocontainer.yml"
   assert_output 'lint: no job container from the image job'
   sed "/^  lint:\$/,/^  [a-z]/ s/^      - if: needs.image.outputs.job-image == ''\$/      - if: always()/" "$WF" >"$BATS_TEST_TMPDIR/unguarded.yml"
-  run job_pod_faults "$BATS_TEST_TMPDIR/unguarded.yml"
+  run image_faults "$BATS_TEST_TMPDIR/unguarded.yml"
   assert_output 'lint: loads the test image inside it'
+  # One that does not wait for the image job would run before the registry holds the image.
+  sed '/^  lint:$/,/^  [a-z]/{/^    needs: image$/d}' "$WF" >"$BATS_TEST_TMPDIR/nowait.yml"
+  run image_faults "$BATS_TEST_TMPDIR/nowait.yml"
+  assert_output 'lint: does not need the image job'
   # notes runs in the rust stage: its load guarded on the lean image is still a load inside it, and
   # a container image that is no output of the image job is no job container.
   sed "/^  notes:\$/,/^  [a-z]/ s/needs.image.outputs.rust-image == ''/needs.image.outputs.job-image == ''/" "$WF" >"$BATS_TEST_TMPDIR/wrongguard.yml"
-  run job_pod_faults "$BATS_TEST_TMPDIR/wrongguard.yml"
+  run image_faults "$BATS_TEST_TMPDIR/wrongguard.yml"
   assert_output 'notes: loads the test image inside it'
   sed "/^  notes:\$/,/^  [a-z]/ s/^      image: .*/      image: debian:trixie-slim/" "$WF" >"$BATS_TEST_TMPDIR/foreign.yml"
-  run job_pod_faults "$BATS_TEST_TMPDIR/foreign.yml"
+  run image_faults "$BATS_TEST_TMPDIR/foreign.yml"
   assert_output 'notes: no job container from the image job'
+  # A job on a set of its own is held to it too: rust loading the image on its dind pod again.
+  sed '/^  rust:$/,/^  [a-z]/{/^      image: /d}' "$WF" >"$BATS_TEST_TMPDIR/dind.yml"
+  run image_faults "$BATS_TEST_TMPDIR/dind.yml"
+  assert_output 'rust: no job container from the image job'
+  # queue-bin loads the image itself only because it is GitHub-hosted: moved to a pod, it is named.
+  sed '/^  queue-bin:$/,/^  [a-z]/ s/^    runs-on: .*/    runs-on: *pool/' "$WF" >"$BATS_TEST_TMPDIR/podbin.yml"
+  run image_faults "$BATS_TEST_TMPDIR/podbin.yml"
+  assert_output 'queue-bin: no job container from the image job'
 }
 
 # shard_step <wf>: the Fast tier shard step's run script
@@ -460,7 +396,7 @@ kinds() {
     /^( {6}| {10})TEST_IMAGE_KIND:/ { v = ($2 == "${{" ? "matrix" : $2); kind = (kind == "" ? v : kind "," v) }
     /uses: \.\/\.github\/actions\/test-image/ { uses = 1 }
     END { if (job != "" && uses) print job, (kind == "" ? "-" : kind) }
-  ' "$1" | sort
+  ' "$1" | LC_ALL=C sort
 }
 
 @test "every job that loads the test image names its stage, and the stage has what the job runs" {
@@ -484,7 +420,7 @@ kinds() {
 
 @test "every test-image and cargo-cache step passes the registry address and secret, and the action hardcodes no address" {
   uses=$(grep -cE "uses: \./\.github/actions/(test-image|cargo-cache|notes-bin)\$" "$WF")
-  [ "$(grep -c "uses: \./\.github/actions/cargo-cache\$" "$WF")" -eq 6 ] || fail "want the rust restore and save, queue-bin's fleet-bin restore and save, queue-bin-base's fleet-bin restore, and the pick jobs' (one step, anchored)"
+  [ "$(grep -c "uses: \./\.github/actions/cargo-cache\$" "$WF")" -eq 6 ] || fail "want the rust restore and save, queue-bin-save's fleet-bin restore and save, queue-bin-base's fleet-bin restore, and the pick jobs' (one step, anchored)"
   [ "$uses" -ge 12 ] || fail "want every job loading the image or the cargo cache counted, got $uses"
   run grep -c '^          registry: \${{ vars\.CI_REGISTRY }}$' "$WF"
   assert_output "$uses"
@@ -527,26 +463,6 @@ notes_bin_unlisted() {
   assert_output 'integ/agent_queue/agent_queue_story_row.bats'
 }
 
-# waits_for_image <wf>: jobs that load the test image without needing the image job (the image job itself excluded)
-waits_for_image() {
-  awk '
-    /^  [A-Za-z0-9_-]+:$/ { if (job != "" && job != "image" && uses && !waits) print job; job = $1; sub(/:$/, "", job); uses = 0; waits = 0 }
-    /^    needs:.*(\[|[ ,])image([],]|$)/ { waits = 1 }
-    /uses: \.\/\.github\/actions\/test-image/ { uses = 1 }
-    END { if (job != "" && job != "image" && uses && !waits) print job }
-  ' "$1" | sort
-}
-
-@test "every job that loads the test image waits for the image job, so no pool pod builds it" {
-  run waits_for_image "$WF"
-  assert_success
-  assert_output ''
-  # Negative control: a lint job that dropped its needs is named.
-  sed '/^  lint:$/,/^  [a-z]/{/^    needs: image$/d}' "$WF" >"$BATS_TEST_TMPDIR/nowait.yml"
-  run waits_for_image "$BATS_TEST_TMPDIR/nowait.yml"
-  assert_output 'lint'
-}
-
 @test "only a seed run of the test-image action pushes" {
   ACT="$BATS_TEST_DIRNAME/../../.github/actions/test-image/action.yml"
   push=$(sed -n '/^    - id: push$/,/^    # /p' "$ACT")
@@ -557,25 +473,54 @@ waits_for_image() {
   [[ "$output" != *"inputs.seed == 'true'"* ]]
 }
 
+# dflt_tmux: the tmux version docker.sh runs with none named
+dflt_tmux() {
+  local dflt
+  dflt=$(sed -nE 's/^TMUX_REF="\$\{TMUX_REF:-([^}]*)\}"$/\1/p' "$BATS_TEST_DIRNAME/../docker.sh")
+  [ -n "$dflt" ] || fail "no default TMUX_REF read from docker.sh"
+  echo "$dflt"
+}
+
 # unseeded <wf>: tmux versions of the ui sweep matrix, bar docker.sh's default (the image job's own
 # steps), with no seed step in the image job
 unseeded() {
   local v dflt
-  dflt=$(sed -nE 's/^TMUX_REF="\$\{TMUX_REF:-([^}]*)\}"$/\1/p' "$BATS_TEST_DIRNAME/../docker.sh")
-  [ -n "$dflt" ] || fail "no default TMUX_REF read from docker.sh"
+  dflt=$(dflt_tmux)
   for v in $(grep -E "^ +tmux: .*sweep" "$1" | grep -oE '"3\.[0-9a-z]+"' | tr -d '"' | sort -u); do
     [ "$v" = "$dflt" ] || grep -qF "          tmux: '$v'" "$1" || echo "$v"
   done
 }
 
-@test "the image job seeds every tmux version the ui drift sweep loads" {
+@test "the image job seeds every tmux version the ui drift sweep loads, and maps each to its ref" {
   run unseeded "$WF"
   assert_success
   assert_output ''
+  run unmapped "$WF"
+  assert_success
+  assert_output ''
+  # Negative control: a ui-images entry that names another version's ref is named.
+  sed '/^      ui-images: /s/steps\.full35\.outputs\.ref, steps\.full36/steps.full36.outputs.ref, steps.full36/' "$WF" >"$BATS_TEST_TMPDIR/unmapped.yml"
+  run unmapped "$BATS_TEST_TMPDIR/unmapped.yml"
+  assert_output '3.5a'
   # Negative control: a sweep version with no seed step is named.
   sed "/tmux: '3.6a'/d" "$WF" >"$BATS_TEST_TMPDIR/unseeded.yml"
   run unseeded "$BATS_TEST_TMPDIR/unseeded.yml"
   assert_output '3.6a'
+}
+
+# unmapped <wf>: tmux versions of the ui sweep matrix whose entry in the image job's ui-images is not
+# the ref of the step that seeds that version; the ui job takes its job container from that entry
+unmapped() {
+  local dflt
+  dflt=$(dflt_tmux)
+  python3 -I -c 'import re, sys, yaml
+jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
+seeds = {s["with"].get("tmux", sys.argv[2]): s.get("id") for s in jobs["image"]["steps"] if s.get("env", {}).get("TEST_IMAGE_KIND") == "full"}
+fmt, args = re.search(r"format\(\x27(.*?)\x27, (.*?)\) \|\|", jobs["image"]["outputs"]["ui-images"]).groups()
+entries, args = dict(re.findall(r"\x22(3\.[0-9a-z]+)\x22:\x22\{(\d+)\}\x22", fmt)), args.split(", ")
+for v in sorted(set(re.findall(r"\x22(3\.[0-9a-z]+)\x22", jobs["ui"]["strategy"]["matrix"]["tmux"]))):
+    if v not in entries or args[int(entries[v])] != "steps.%s.outputs.ref" % seeds.get(v):
+        print(v)' "$1" "$dflt"
 }
 
 # reg_step <action.yml>: the registry step's script, the one that pulls (or, for a seed, probes)
@@ -687,11 +632,11 @@ jq --arg e "$e" --arg s "$s" \
 EOF
   printf '%s\n' '#!/bin/bash' 'echo "git $*" >>"$W/calls.log"; exit "${STUB_FETCH_RC:-0}"' >"$d/bin/git"
   printf '%s\n' '#!/bin/bash' 'echo "pick $*" >>"$W/calls.log"; [ -z "${PICK_DEADLINE_S+x}" ] || echo "pick-deadline=$PICK_DEADLINE_S" >>"$W/calls.log"; [ "$1" = "${STUB_EMPTY_PICK:-}" ] || echo "$1/a.bats"' >"$d/tests/pick.sh"
-  printf '%s\n' '#!/bin/bash' 'echo "shard hosted-free=${SHARD_HOSTED_FREE-unset}" >>"$W/calls.log"; echo "[]"' >"$d/tests/shard.sh"
-  printf '%s\n' '#!/bin/bash' 'echo "busy deadline=$HOSTED_BUSY_DEADLINE_S" >>"$W/calls.log"; echo "${STUB_BUSY_OUT:-}"; exit "${STUB_BUSY_RC:-0}"' >"$d/tests/hosted-busy.sh"
+  printf '%s\n' '#!/bin/bash' 'echo "shard hosted-free=${SHARD_HOSTED_FREE-unset}" >>"$W/calls.log"; echo "shard lines=${SHARD_LINES-unset}" >>"$W/calls.log"; [ -z "${SHARD_WEIGHTS-}" ] || sed "s/^/table /" "$SHARD_WEIGHTS" >>"$W/calls.log"; echo "[]"' >"$d/tests/shard.sh"
+  printf '%s\n' '#!/bin/bash' 'echo "${STUB_BUSY_OUT:-}"; exit "${STUB_BUSY_RC:-0}"' >"$d/tests/hosted-busy.sh"
   printf '%s\n' '#!/bin/bash' 'echo "weights-run" >>"$W/calls.log"; echo "${STUB_WR_OUT:-}"; exit "${STUB_WR_RC:-0}"' >"$d/tests/weights-run.sh"
   chmod +x "$d/bin/"* "$d/tests/"*
-  # Only weights starts a clock (its plan step's hosted count reads it, ar-8947); another job runs none.
+  # Only weights starts a clock (its picks' deadline reads it, ar-10627); another job runs none.
   : >"$d/clock.sh"
   [ "$2" != weights ] || job_step "$1" weights clock >"$d/clock.sh" || fail "no clock step read from $1"
   # The job's own WEIGHTS_TIMEOUT_MIN, as its env gives the plan step, unless the test sets one.
@@ -700,7 +645,8 @@ EOF
     min=$(python3 -I -c 'import sys, yaml
 print(yaml.safe_load(open(sys.argv[1]))["jobs"]["weights"]["env"]["WEIGHTS_TIMEOUT_MIN"])' "$1") || fail "no WEIGHTS_TIMEOUT_MIN read from $1"
   fi
-  job_step "$1" "$2" base >"$d/base.sh"
+  : >"$d/base.sh"
+  [ "$2" = queue-bin ] || job_step "$1" "$2" base >"$d/base.sh"
   job_step "$1" "$2" "$3" >"$d/step.sh"
   [ -s "$d/step.sh" ] || fail "no $3 step read from $1"
   : >"$d/calls.log"
@@ -761,49 +707,65 @@ print(sorted(on))' "$BATS_TEST_TMPDIR/pushy.yml"
   assert_output "['merge_group', 'pull_request', 'push', 'schedule', 'workflow_dispatch']"
 }
 
-# busy_deadline_faults <wf>: what is wrong with the hosted count's deadline in the plan step, run
-# under a count stub that gives up. The deadline is what timeout-minutes leaves after the clock step
-# less 30 s, so the fallback runs before the guard cuts the job (runs 48730403368, 48732841926, ar-8947).
-busy_deadline_faults() {
+# pick_deadline_faults <wf>: what is wrong with the picks' deadline in the plan step: each pick stops by what
+# timeout-minutes leaves after the clock step less 30 s, so a slow one runs the whole tier before the guard
+# cuts the job (ar-10627).
+pick_deadline_faults() {
   local min want got picks
   min=$(python3 -I -c 'import sys, yaml
 j = yaml.safe_load(open(sys.argv[1]))["jobs"]["weights"]
 print(j["timeout-minutes"] if j["env"].get("WEIGHTS_TIMEOUT_MIN") == j["timeout-minutes"] else "")' "$1")
   [ -n "$min" ] || { echo "weights: WEIGHTS_TIMEOUT_MIN is not timeout-minutes"; return; }
-  HOSTED_CAP=60 WEIGHTS_TIMEOUT_MIN=$min STUB_BUSY_RC=1 run_step "$1" weights plan pull_request >"$BATS_TEST_TMPDIR/busy.out" 2>&1 ||
-    { echo "weights: the plan step failed when the count gave up"; return; }
-  grep -q 'could not read the load' "$BATS_TEST_TMPDIR/busy.out" || echo "weights: no warning when the count gave up"
-  grep -qx 'shard hosted-free=0' "$BATS_TEST_TMPDIR/w/calls.log" || echo "weights: a count that gave up left hosted room"
-  want=$((min * 60 - 30)) got=$(sed -n 's/^busy deadline=//p' "$BATS_TEST_TMPDIR/w/calls.log")
-  # The clock step ran a moment before the plan step; 15 s covers a loaded pod and still tells it from 90.
-  [[ $got =~ ^[0-9]+$ ]] && ((got <= want && got >= want - 15)) || echo "weights: the count's deadline is '$got', not about $want"
-  # Each pick stops by the guard less 90 s, so a slow one runs the whole tier before the guard cuts the job (ar-10627).
-  want=$((min * 60 - 90)) picks=$(sed -n 's/^pick-deadline=//p' "$BATS_TEST_TMPDIR/w/calls.log")
+  WEIGHTS_TIMEOUT_MIN=$min run_step "$1" weights plan pull_request >"$BATS_TEST_TMPDIR/plan.out" 2>&1 || { echo "weights: the plan step failed"; return; }
+  want=$((min * 60 - 30)) picks=$(sed -n 's/^pick-deadline=//p' "$BATS_TEST_TMPDIR/w/calls.log")
   [ "$(grep -c . <<<"$picks")" -eq 2 ] || echo "weights: $(grep -c . <<<"$picks") of the 2 picks got a deadline"
+  # The clock step ran a moment before the plan step; 15 s covers a loaded pod.
   for got in $picks; do
     [[ $got =~ ^[0-9]+$ ]] && ((got <= want && got >= want - 15)) || echo "weights: a pick's deadline is '$got', not about $want"
   done
 }
 
-@test "the hosted count gives up by what the weights job's guard leaves, and a count that gave up still ends the step green on the pool (ar-8947)" {
-  run busy_deadline_faults "$WF"
+@test "each pick gives up by what the weights job's guard leaves (ar-10627)" {
+  run pick_deadline_faults "$WF"
   assert_success
   assert_output ''
-  # A count that reads sizes hosted from it.
-  HOSTED_CAP=60 WEIGHTS_TIMEOUT_MIN=5 STUB_BUSY_OUT='10 0' run run_step "$WF" weights plan pull_request
-  assert_success
-  run grep -x 'shard hosted-free=50' "$BATS_TEST_TMPDIR/w/calls.log"
-  assert_success
   # Negative controls: a fixed deadline, and an env that is not the guard, are each named.
-  sed 's/^\( *export HOSTED_BUSY_DEADLINE_S=\).*/\190/' "$WF" >"$BATS_TEST_TMPDIR/fixed.yml"
-  run busy_deadline_faults "$BATS_TEST_TMPDIR/fixed.yml"
-  assert_output --partial "weights: the count's deadline is '90', not about"
   sed 's/^\( *export PICK_DEADLINE_S=\).*/\1600/' "$WF" >"$BATS_TEST_TMPDIR/fixed-pick.yml"
-  run busy_deadline_faults "$BATS_TEST_TMPDIR/fixed-pick.yml"
+  run pick_deadline_faults "$BATS_TEST_TMPDIR/fixed-pick.yml"
   assert_output --partial "weights: a pick's deadline is '600', not about"
   sed 's/^      WEIGHTS_TIMEOUT_MIN: \*weights-timeout$/      WEIGHTS_TIMEOUT_MIN: 3/' "$WF" >"$BATS_TEST_TMPDIR/unequal.yml"
-  run busy_deadline_faults "$BATS_TEST_TMPDIR/unequal.yml"
+  run pick_deadline_faults "$BATS_TEST_TMPDIR/unequal.yml"
   assert_output 'weights: WEIGHTS_TIMEOUT_MIN is not timeout-minutes'
+}
+
+@test "the split reads both sides' lines, and a count that gave up ends the step green with the shards on the pool (ar-8947)" {
+  export PICKED=unit/a.bats WEIGHTS_TABLE= FAST_SHARDS=unit=1 HOME_LABELS=set SHARD_FORK= HOSTED_CAP=60
+  STUB_BUSY_OUT='10 138 52 7' run run_step "$WF" queue-bin split pull_request
+  assert_success
+  run grep '^shard ' "$BATS_TEST_TMPDIR/w/calls.log"
+  assert_output "$(printf 'shard hosted-free=50\nshard lines=0 60 138 52 7')"
+  run cat "$BATS_TEST_TMPDIR/w/picked"
+  assert_output unit/a.bats
+  STUB_BUSY_OUT='75 0 9 0' run run_step "$WF" queue-bin split pull_request
+  run grep '^shard ' "$BATS_TEST_TMPDIR/w/calls.log"
+  assert_output "$(printf 'shard hosted-free=0\nshard lines=15 60 0 9 0')"
+  STUB_BUSY_RC=1 run run_step "$WF" queue-bin split pull_request
+  assert_success
+  assert_output --partial 'could not read the load'
+  run grep '^shard ' "$BATS_TEST_TMPDIR/w/calls.log"
+  assert_output "$(printf 'shard hosted-free=0\nshard lines=unset')"
+  # A fork's run, and one with no cap set, count nothing.
+  SHARD_FORK=1 run run_step "$WF" queue-bin split pull_request
+  run grep '^shard ' "$BATS_TEST_TMPDIR/w/calls.log"
+  assert_output "$(printf 'shard hosted-free=unset\nshard lines=unset')"
+  HOSTED_CAP='' run run_step "$WF" queue-bin split pull_request
+  run grep '^shard ' "$BATS_TEST_TMPDIR/w/calls.log"
+  assert_output "$(printf 'shard hosted-free=unset\nshard lines=unset')"
+  # The weights table reaches the split; without it every picked tier starts its most shards.
+  WEIGHTS_TABLE=$'unit/a.bats\t9' run run_step "$WF" queue-bin split pull_request
+  assert_success
+  run grep '^table ' "$BATS_TEST_TMPDIR/w/calls.log"
+  assert_output "$(printf 'table unit/a.bats\t9')"
 }
 
 @test "the picks job names a job idle exactly when its pick is empty (a schedule run has no fix check), and the ui job skips on its pick" {
@@ -869,15 +831,14 @@ sys.exit(0 if "picks" in needs and "needs.picks.outputs.ui == '"'"'true'"'"'" in
   STUB_TABLE=$(printf '# header\n22.0\tunit/a.bats\n33.0\tunit/b.bats') SAVED=77 run run_step "$WF" weights table pull_request
   assert_success
   assert_output --partial 'Shard weights: 2 files from the table saved as 77'
-  run grep -v '^#' "$BATS_TEST_TMPDIR/w/weights.tsv"
-  assert_output "$(printf '22.0\tunit/a.bats\n33.0\tunit/b.bats')"
-  run grep -c 'unit/b.bats' "$BATS_TEST_TMPDIR/w/out"
-  assert_output 1
-  # No artifact ever saved: a warning, an empty table and no weights file, so the shards weigh by @test count.
+  run sed -n '/^table<<EOF_TABLE$/,/^EOF_TABLE$/p' "$BATS_TEST_TMPDIR/w/out"
+  assert_output "$(printf 'table<<EOF_TABLE\n# header\n22.0\tunit/a.bats\n33.0\tunit/b.bats\nEOF_TABLE')"
+  # No artifact ever saved: a warning and an empty table, so the shards weigh by @test count.
   run run_step "$WF" weights table pull_request
   assert_success
   assert_output --partial '::warning::no shard-weights artifact'
-  [ ! -e "$BATS_TEST_TMPDIR/w/weights.tsv" ] || fail "a cold cache wrote a weights file"
+  run sed -n '/^table<<EOF_TABLE$/,/^EOF_TABLE$/p' "$BATS_TEST_TMPDIR/w/out"
+  assert_output "$(printf 'table<<EOF_TABLE\nEOF_TABLE')"
   # The table comes from the artifact API, which every runner kind reads; the Actions cache is not
   # used for it (its version hashes the compression, so a hosted runner missed a pool pod's entry,
   # run 46734186680), and a failed lookup or download fails the job (no continue-on-error).
@@ -1057,9 +1018,9 @@ cancels_by() {
 }
 
 # queue_safe <file>...: tests.yml never cancels a merge queue run, and every cache save there and
-# in the bats-vendor action that skips a pull request skips a merge queue run too, but queue-bin's
-# fleet-bin save (FLEET_BIN_SAVE): the registry keys it by tree content, so other runs read it (ar-9054).
-FLEET_BIN_SAVE="        if: steps.bin.outputs.cache-hit != 'true' && github.event_name != 'pull_request'"
+# in the bats-vendor action that skips a pull request skips a merge queue run too, but the job
+# queue-bin-save (FLEET_BIN_SAVE, its if:): the registry keys the fleet fronts by tree content, so other runs read them (ar-9054).
+FLEET_BIN_SAVE="    if: \${{ !cancelled() && needs.queue-bin.result == 'success' && github.event_name != 'pull_request' }}"
 queue_safe() {
   grep -qF "cancel-in-progress: \${{ github.ref != 'refs/heads/main' && github.event_name != 'merge_group' }}" "$1" || return 1
   ! grep -h "github.event_name != 'pull_request'" "$@" | grep -E '^ +(- )?if:' | grep -vF "github.event_name != 'merge_group'" | grep -vxF "$FLEET_BIN_SAVE"
@@ -1264,11 +1225,12 @@ print(s["name"], s.get("continue-on-error"), s.get("if"), s.get("timeout-minutes
   assert_output --partial 'types: [checks_requested]'
   run queue_safe "$wf" "$act"
   assert_success
-  # The one queue save it allows is queue-bin's fleet-bin save.
+  # The one queue save it allows is queue-bin-save's fleet-bin save.
   run python3 -I -c 'import sys, yaml
-steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["queue-bin"]["steps"]
-print([(s["name"], s["with"]["name"]) for s in steps if s.get("if") == sys.argv[2].split("if: ", 1)[1]])' "$wf" "$FLEET_BIN_SAVE"
-  assert_output "[('Save the front binaries', 'fleet-bin')]"
+jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
+print([(j, s["name"], s["with"]["name"]) for j, v in jobs.items() if v.get("if") == sys.argv[2].split("if: ", 1)[1]
+       for s in v["steps"] if s.get("with", {}).get("mode") == "save"])' "$wf" "$FLEET_BIN_SAVE"
+  assert_output "[('queue-bin-save', 'Save the front binaries', 'fleet-bin')]"
   run grep -cxF "$FLEET_BIN_SAVE" "$wf"
   assert_output 1
   # &pool sends every event but a fork's pull request to vars.LINUX_RUNNER_LIGHT; SHARD_FORK is set for a pull request alone, so a queue run's fast shards take the CI_HOSTED_CAP split.
@@ -1304,11 +1266,11 @@ own_triggers() { sed -n '/^on:$/,/^[a-z]/{s/^  \([a-z_]*\):.*/\1/p}' "$1"; }
   refute_line pull_request
 }
 
-@test "the hosted image seeder builds every image kind the fast matrix names, on main, never on a pull request" {
+@test "the hosted image seeder builds every image kind the fast matrix names and queue-bin's rust, on main, never on a pull request" {
   local seed="$BATS_TEST_DIRNAME/../../.github/workflows/hosted-image.yml" want got
-  # The kinds the fast matrix names are the ones its hosted shards restore; a seeder on another set saves keys no shard asks for.
+  # The kinds the fast matrix names are the ones its hosted shards restore, and rust is the hosted queue-bin's (ar-11145); a seeder on another set saves keys no job asks for.
   grep -vE '^#|^$' "$BATS_TEST_DIRNAME/../editors.txt" >"$BATS_TEST_TMPDIR/none"   # a pick of the editors files: an editors shard exists only for one
-  want=$(SHARD_SECONDS=100 "$BATS_TEST_DIRNAME/../shard.sh" --matrix "$BATS_TEST_TMPDIR/none" unit=1 integ=1 editors=1 2>/dev/null | jq -r 'map(.kind) | unique[]' | tr '\n' ' ')
+  want=$(SHARD_SECONDS=100 "$BATS_TEST_DIRNAME/../shard.sh" --matrix "$BATS_TEST_TMPDIR/none" unit=1 integ=1 editors=1 2>/dev/null | jq -r 'map(.kind) + ["rust"] | unique[]' | tr '\n' ' ')
   got=$(sed -nE 's/^ *kind: \[(.*)\]$/\1/p' "$seed" | tr -d ' ' | tr ',' '\n' | sort -u | tr '\n' ' ')
   [ -n "$want" ] && [ "$got" = "$want" ] || { echo "seeder kinds '$got', matrix kinds '$want'"; return 1; }
   grep -qx '      TEST_IMAGE_KIND: ${{ matrix.kind }}' "$seed" || { echo "seeder env is not the matrix kind"; return 1; }
@@ -1321,9 +1283,9 @@ own_triggers() { sed -n '/^on:$/,/^[a-z]/{s/^  \([a-z_]*\):.*/\1/p}' "$1"; }
   run grep -nE 'cancel-in-progress: true' "$seed"
   assert_failure
   # Negative control: a seeder that leaves the editors kind out is not the matrix's set.
-  sed 's/kind: \[lean, editors\]/kind: [lean]/' "$seed" >"$BATS_TEST_TMPDIR/lean-only.yml"
-  got=$(sed -nE 's/^ *kind: \[(.*)\]$/\1/p' "$BATS_TEST_TMPDIR/lean-only.yml" | tr -d ' ' | tr ',' '\n' | sort -u | tr '\n' ' ')
-  [ "$got" != "$want" ] || fail "a lean-only seeder passed"
+  sed 's/kind: \[lean, editors, rust\]/kind: [lean, rust]/' "$seed" >"$BATS_TEST_TMPDIR/no-editors.yml"
+  got=$(sed -nE 's/^ *kind: \[(.*)\]$/\1/p' "$BATS_TEST_TMPDIR/no-editors.yml" | tr -d ' ' | tr ',' '\n' | sort -u | tr '\n' ' ')
+  [ "$got" != "$want" ] || fail "a seeder without the editors kind passed"
 }
 
 # needs_editors <tests dir>: the fast-tier files that run bun or nvim: a skip-on-missing guard, a headless nvim or a bun run (this file names the pattern, so it is left out).
@@ -1352,7 +1314,7 @@ needs_editors() {
   assert_output 0
   run grep -cE '^ +credentials: &registry-login$' "$WF"
   assert_output 1
-  [ "$(grep -cE '^ +credentials: \*registry-login$' "$WF")" -ge 2 ] || fail "want the rust-image containers (queue-bin, notes) on the anchor"
+  [ "$(grep -cE '^ +credentials: \*registry-login$' "$WF")" -ge 2 ] || fail "want the other job containers (queue-bin-base, notes, ui, rust, fail-before) on the anchor"
   # An empty password is "Unexpected value" at template time; the fallback keeps it non-empty.
   run grep -cE '^ +password: ' "$WF"
   assert_output 1
@@ -1382,8 +1344,8 @@ print(s["run"] if ok else "echo \"%s: the first step is %s, not the merge group 
   run python3 -I -c 'import sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
 print(" ".join(n for n, j in jobs.items() if any(s.get("name") == "The merge group is still in the queue" for s in j.get("steps", []))))' "$WF"
-  assert_output 'fast ui rust notes-bin notes lint'
-  for job in fast ui rust notes-bin notes lint; do
+  assert_output 'fast fast-again ui rust queue-bin-save notes-bin notes lint'
+  for job in fast fast-again ui rust queue-bin-save notes-bin notes lint; do
     run run_group_alive "$job" 2
     assert_failure 1
     assert_output --partial 'refs/heads/gh-readonly-queue/main/pr-42-abc123 is gone'

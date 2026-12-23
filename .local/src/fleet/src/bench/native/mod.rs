@@ -11,11 +11,13 @@ mod plan_links;
 mod prs;
 mod reads;
 mod reds;
+mod release;
 mod review;
 mod throughput_run;
 mod verbs;
 
-pub(super) use io::time_arg;
+pub(super) use io::{now, time_arg};
 pub use ops::answer;
 pub use plan_links::plan_notes;
+pub use release::release_notes;
 pub use verbs::VERBS;
