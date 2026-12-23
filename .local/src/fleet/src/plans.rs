@@ -584,20 +584,21 @@ pub fn settle_text(text: &str, id: &str) -> String {
 /// plan-row-follow's text, once the board row `old` is `id`: with `epic`, the first `epic: <old>` line
 /// outside code fences, the id ending at a space or the line's end, reads `epic: <id>`, any words after
 /// the old id kept (ar-10171); and the mark of each phase line that names `old` and is one of `phases`,
-/// by name, reads `id`. None when no line changes.
+/// by number and name (two lines can read alike), reads `id`. None when no line changes.
 pub fn follow_text(
     text: &str,
     old: &str,
     id: &str,
     epic: bool,
-    phases: &BTreeSet<String>,
+    phases: &BTreeSet<(String, String)>,
 ) -> Option<String> {
     let phases: Vec<usize> = checklist(text)
-        .filter(|(_, _, words)| {
+        .zip(numbered(&phases_text(text, false)))
+        .filter(|((_, _, words), p)| {
             let (name, row) = named(words);
-            row.as_deref() == Some(old) && phases.contains(&name)
+            row.as_deref() == Some(old) && phases.contains(&(p.at("n").text(), name))
         })
-        .map(|(row, ..)| row)
+        .map(|((row, ..), _)| row)
         .collect();
     let (mut f, mut done) = (false, !epic);
     let mut out = String::with_capacity(text.len() + id.len());
@@ -927,7 +928,7 @@ mod tests {
         let new = marked(&t, &ms).unwrap();
         assert_eq!(new, format!("## Phases\n\n{word} <!-- row:ab-1 -->\n"));
         assert_eq!(marked(&new, &ms), None);
-        let all = BTreeSet::from([name]);
+        let all = BTreeSet::from([("1".to_string(), name)]);
         assert_eq!(follow_text(&new, "ab-7", "ab-8", true, &all), None);
         // a stray backtick opens no span
         assert_eq!(
@@ -1171,7 +1172,10 @@ mod tests {
         );
         // a phase row's id follows on the lines named and marked with it, and an epic: line only with `epic`
         let p = "epic: ab-1\n## Phases\n- [ ] P1 a <!-- row:ab-1 -->\n- [ ] P2 b <!-- row:ab-12 -->\n- [ ] P3 c <!-- row:ab-1 -->\n";
-        let names = BTreeSet::from(["P1 a".to_string(), "P2 b".into()]);
+        let names = BTreeSet::from([
+            ("1".to_string(), "P1 a".to_string()),
+            ("2".into(), "P2 b".into()),
+        ]);
         assert_eq!(
             follow_text(p, "ab-1", "ab-2", false, &names),
             Some(p.replace("P1 a <!-- row:ab-1 ", "P1 a <!-- row:ab-2 "))

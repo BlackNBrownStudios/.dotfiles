@@ -36,11 +36,11 @@ impl Row {
         }
     }
 
-    /// The phases of `file` its brief names, as `list` is numbered now; none for a brief of another plan.
-    fn phases(&self, file: &str, list: &[plan::Phase]) -> String {
-        planscan::phase_rows(&self.board, file, "")
-            .first()
-            .map_or(String::new(), |r| row_at(list, r))
+    /// The phases of `file` its brief names, as `list` is numbered now: empty when the plan
+    /// reworded them, none for a brief of another plan.
+    fn phases(&self, file: &str, list: &[plan::Phase]) -> Option<String> {
+        let rows = planscan::phase_rows(&self.board, file, "");
+        rows.first().map(|r| row_at(list, r))
     }
 
     fn shared(&self, words: &HashSet<String>) -> usize {
@@ -48,41 +48,51 @@ impl Row {
     }
 }
 
-/// A phase line marked with the old id: its plan's place in the call, its name, and whose brief names it.
+/// A phase line marked with the old id: its plan's place in the call, its number and name, whose brief names
+/// it, and whether the other host's brief names phases of this plan that no line reads as now.
 struct Line {
     file: usize,
-    name: String,
+    at: (String, String),
     ours: bool,
     theirs: bool,
+    lost: bool,
 }
 
-/// What a call does to its plans, in their order: the phases of each that follow, by name, and whether a
+/// What a call does to its plans, in their order: the phases of each that follow, by number and name, and whether a
 /// line of it could be either row's.
 struct Placed {
-    follow: Vec<BTreeSet<String>>,
+    follow: Vec<BTreeSet<(String, String)>>,
     unsure: Vec<bool>,
 }
 
+/// The words a line shares with a row before they place it: one alone (`clock`, `reader`) is chance.
+const ALIKE: usize = 2;
+
 /// Places each line of `files` marked `old`. A row stands for the phases of one filing, so once this side's
 /// brief has its lines (one that names `new` already counts, so a follow run again answers alike), every other
-/// line is the other row's. Else the words choose, and a tie goes to this side's row when the other has its
-/// lines. A line left on `old` that its words give this side as well is unsure.
+/// line is the other row's. Else the words choose, [`ALIKE`] of them or more, and a tie goes to this side's row
+/// when the other has its lines; none choose in a plan where the other row's own line was reworded. A line left
+/// on `old` that its words give this side as well is unsure.
 fn place(old: &str, new: &str, ours: &Row, theirs: &Row, files: &[String]) -> Placed {
     let (mut lines, mut settled) = (Vec::new(), false);
     for (file, f) in files.iter().enumerate() {
         let f = realpath_m(f);
         let raw = plans::phase_list(&f);
         let list = plan::phases(&Value::Arr(raw.clone()).to_json()).unwrap_or_default();
-        let (mine, other) = (ours.phases(&f, &list), theirs.phases(&f, &list));
+        let mine = ours.phases(&f, &list).unwrap_or_default();
+        let other = theirs.phases(&f, &list);
+        let lost = other.as_ref().is_some_and(String::is_empty);
+        let other = other.unwrap_or_default();
         for (p, l) in list.iter().zip(&raw) {
             let (row, n) = (l.at("row"), p.n.text());
             settled |= [Some(old), Some(new)].contains(&row.as_str()) && word_in(&mine, &n);
             if row.as_str() == Some(old) {
                 lines.push(Line {
                     file,
-                    name: p.name.clone(),
                     ours: word_in(&mine, &n),
                     theirs: word_in(&other, &n),
+                    lost,
+                    at: (n, p.name.clone()),
                 });
             }
         }
@@ -93,16 +103,16 @@ fn place(old: &str, new: &str, ours: &Row, theirs: &Row, files: &[String]) -> Pl
         unsure: vec![false; files.len()],
     };
     for l in lines {
-        let words = plan::words(&l.name);
+        let words = plan::words(&l.at.1);
         let (a, b) = (ours.shared(&words), theirs.shared(&words));
         let follows = match (l.ours, l.theirs) {
             // the other host's; when both hosts filed this phase, a row still stands for it
             (_, true) => false,
             (true, false) => true,
-            (false, false) => !settled && (a > b || (a == b && other_has)),
+            (false, false) => !settled && !l.lost && a >= ALIKE && (a > b || (a == b && other_has)),
         };
         if follows {
-            placed.follow[l.file].insert(l.name);
+            placed.follow[l.file].insert(l.at);
         } else if !l.theirs && a >= b {
             placed.unsure[l.file] = true;
         }
@@ -288,7 +298,7 @@ mod tests {
         let f = store(
             &s,
             "## Phases\n- [ ] P1 fix the clock <!-- row:ar-13 -->\n",
-            "## Phases\n- [ ] P1 read the clock <!-- row:ar-12 -->\n- [ ] P2 sweep logs <!-- row:ar-12 -->\n",
+            "## Phases\n- [ ] P1 fix the wall clock <!-- row:ar-12 -->\n- [ ] P2 sweep logs <!-- row:ar-12 -->\n",
         );
         let (at, _) = ids(&f, ours, theirs);
         assert_eq!(at[1], ["ar-13", "ar-12"]);
@@ -302,6 +312,54 @@ mod tests {
         let (at, said) = ids(&f, &ours, theirs);
         assert_eq!((at[0][0].as_str(), at[1][0].as_str()), ("ar-13", "ar-12"));
         assert_eq!(said, ["follows", "unsure"]);
+    }
+
+    #[test]
+    fn a_line_the_other_row_may_have_named_or_that_shares_one_word_is_left_and_said() {
+        let s = Scratch::new("planfollow-reworded");
+        let text =
+            "## Phases\n- [ ] P1 read it\n- [ ] P2 rewrite the serializer <!-- row:ar-12 -->\n";
+        let f = store(&s, text, "# b\n");
+        let was = brief("port the writer (P2)", "2", &f[0], "port the writer");
+        let left = |ours: &str, theirs: &str| {
+            let (at, said) = ids(&f, ours, theirs);
+            assert_eq!((at[0][1].as_str(), said), ("ar-12", vec!["unsure".into()]));
+        };
+        // the other host's line was reworded since, so its brief names no line, and it may be this one
+        left("chore: rewrite the serializer logs", &was);
+        // one word alike is chance
+        left("chore: sweep serializer logs", "docs: a page");
+        // no word alike, beside a line that is the other row's
+        let two = "## Phases\n- [ ] P1 port the writer <!-- row:ar-12 -->\n- [ ] P2 measure it <!-- row:ar-12 -->\n";
+        let f = store(&s, two, "# b\n");
+        let theirs = brief("port the writer (P1)", "1", &f[0], "port the writer");
+        let (at, said) = ids(&f, "chore: sweep logs", &theirs);
+        assert_eq!(
+            (at[0].clone(), said),
+            (vec!["ar-12".to_string(); 2], vec!["unsure".to_string()])
+        );
+        // NEGATIVE CONTROL: with no brief of the other row on the plan, two words place the line
+        let f = store(&s, text, "# b\n");
+        let (at, _) = ids(&f, "chore: rewrite the serializer logs", "docs: a page");
+        assert_eq!(at[0][1], "ar-13");
+    }
+
+    #[test]
+    fn of_two_lines_that_read_alike_only_this_sides_moves() {
+        let s = Scratch::new("planfollow-alike");
+        let text = "## Phases\n- [ ] draw it\n- [ ] verify on the device <!-- row:ar-12 -->\n- [ ] port it\n- [ ] verify on the device <!-- row:ar-12 -->\n";
+        let f = store(&s, text, "# b\n");
+        let two = brief("verify on the device", "2", &f[0], "verify on the device");
+        let four = brief("verify on the device", "4", &f[0], "verify on the device");
+        assert_eq!(
+            ids(&f, &two, &four).0[0],
+            ["null", "ar-13", "null", "ar-12"]
+        );
+        let f = store(&s, text, "# b\n");
+        assert_eq!(
+            ids(&f, &four, &two).0[0],
+            ["null", "ar-12", "null", "ar-13"]
+        );
     }
 
     #[test]

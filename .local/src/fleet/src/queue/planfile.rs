@@ -503,7 +503,7 @@ mod tests {
                 |f| {
                     let rows = Rows {
                         epics: "",
-                        ours: "one",
+                        ours: "port one",
                         theirs: "two",
                     };
                     follow("ar-1", "ar-2", &rows, &[f.to_string()]).0 == 0
@@ -514,7 +514,8 @@ mod tests {
         let s = Scratch::new("planfile-lock");
         for (i, (edit, want)) in writes.into_iter().enumerate() {
             let p = s.0.join(format!("p{i}.md"));
-            let text = "# p\nepic: new epic(x): y\n\n## Phases\n- [ ] P1 one <!-- row:ar-1 -->\n";
+            let text =
+                "# p\nepic: new epic(x): y\n\n## Phases\n- [ ] P1 port one <!-- row:ar-1 -->\n";
             write(&p, text);
             let held = std::fs::File::open(&p).unwrap();
             held.lock().unwrap();

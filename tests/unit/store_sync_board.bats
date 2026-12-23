@@ -488,7 +488,7 @@ STUB
   local plans="$SANDBOX/home-b/.agent/plans" log="$SANDBOX/home-b/.local/state/notes-sync/sync.log" n
   mkdir -p "$plans/_live"
   printf '# host\n\n## Phases\n\n- [ ] P1 fix the clock <!-- row:ar-6819 -->\n' > "$plans/_live/host.md"
-  printf '# other\n\n## Phases\n\n- [ ] P1 read the clock <!-- row:ar-6819 -->\n' > "$plans/_live/other.md"
+  printf '# other\n\n## Phases\n\n- [ ] P1 fix the wall clock <!-- row:ar-6819 -->\n' > "$plans/_live/other.md"
   add_rows a $BOARD '- [ ] chore: sweep logs <!-- id:ar-6819 -->'
   add_rows b $BOARD '- [ ] fix(host): the clock drifts <!-- id:ar-6819 -->' '  - Phase 1 of the plan /x/.agent/plans/_live/host.md: fix the clock.'
   sync_on a >/dev/null
@@ -498,7 +498,7 @@ STUB
     run cat "$plans/_live/host.md"
     assert_line -- "- [ ] P1 fix the clock <!-- row:ar-6820 -->"
     run cat "$plans/_live/other.md"
-    assert_line -- "- [ ] P1 read the clock <!-- row:ar-6819 -->"
+    assert_line -- "- [ ] P1 fix the wall clock <!-- row:ar-6819 -->"
     run grep -c "a phase line of $plans/_live/other.md names ar-6819 and could be either row's" "$log"
     assert_output "$n"
   done
