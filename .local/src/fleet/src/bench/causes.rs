@@ -44,7 +44,7 @@ struct Cause {
     most: i64,
     /// TRIAGE_PROVES_DAYS in seconds: `most` for the proves_at of a CronJob's fix.
     longest: i64,
-    /// TRIAGE_FIX_DAYS in seconds, 0 for tries that never age out.
+    /// TRIAGE_FIX_DAYS in seconds, 0 for tries that never age out (an owned cause's never do).
     window: i64,
 }
 
@@ -89,10 +89,11 @@ impl Cause {
     /// TRIAGE_FIX_TRIES (ar-4064); else every item read. A trip's tries age out together, `window` past the end of the
     /// last one's patience: counted from its close, a job that runs every 10 days would get a first try each run and
     /// never an escalation, and never aged out, a spent alert would stay red with nothing queued or asked (ar-10954).
+    /// An alert or owned route's never do: its ask or its owner has the red, and a fresh first item would drop that ask.
     fn tried<'a>(&self, items: &[&'a Value]) -> Vec<&'a Value> {
         let mut tries: Vec<_> = items.iter().copied().filter(|i| self.is_try(i)).collect();
         tries.sort_by_key(|i| at(i, "queued"));
-        if self.trip.is_none() || self.window == 0 {
+        if self.trip.is_none() || self.owned || self.window == 0 {
             return tries;
         }
         let (mut first, mut ages_out) = (0, i64::MAX);
@@ -374,5 +375,17 @@ mod tests {
             assert_eq!(firing.tries(&items), tries, "{why}");
             assert_eq!(firing.tried(&items).len() as i64, tries, "{why}");
         }
+        // An alert or owned route's tries stay counted: 4 that closed cancelled 8 to 20 days ago keep their ask.
+        let mut spent = [20, 16, 12, 8].map(|d| closed(d * DAY, "", None));
+        for i in &mut spent {
+            i.put("status", Value::Str("cancelled".into()));
+        }
+        let spent: Vec<_> = spent.iter().collect();
+        assert_eq!((firing.tries(&spent), firing.tried(&spent).len()), (0, 0));
+        let owned = Cause {
+            owned: true,
+            ..firing
+        };
+        assert_eq!((owned.tries(&spent), owned.tried(&spent).len()), (4, 4));
     }
 }

@@ -717,6 +717,36 @@ EOS
   assert_output --partial '1 queued as red fixes'
 }
 
+# Its tries aged out a window after the last closed, so the pass dropped the pending ask and queued a first item (#6775 review, ar-10954).
+@test "triage: an alert route's spent watch keeps its tries and its ask however long its trip lasts" {
+  log_triage_setup
+  watch spend TRIP -$((30 * 86400)) low
+  route 'watch.: (spend) tripped' alert - 'pace is their call'
+  local want n
+  want=$(printf '%s' 'check(watch):spend' | sha256sum | cut -c1-8)
+  # tries <last closed, days ago>: four that closed cancelled, two days apart, the last one final and naming a human-only step
+  tries() {
+    : > "$ITEMS"
+    for n in 1 2 3 4; do
+      jq -cn --arg s "ar-$n" --arg t "red watch cause:$want$([ "$n" != 4 ] || echo ' final')" --arg q "$(date -u -d "@$((T0 - ($1 + 8 - 2 * n) * 86400 - 600))" +%FT%TZ)" \
+        --arg f "$(date -u -d "@$((T0 - ($1 + 8 - 2 * n) * 86400))" +%FT%TZ)" --arg w "$([ "$n" != 4 ] || echo 'capability: sudo-workstation raise the cap')" \
+        '{slug: $s, tags: $t, state: "done", status: "cancelled", queued: $q, finished: $f, cancel_why: $w}' >> "$ITEMS"
+    done
+  }
+  for n in 1 8 20; do
+    tries "$n"; : > "$PLOG"
+    run "$SUBJECT_TRIAGE" triage
+    assert_success
+    [ ! -s "$PLOG" ]
+    run cut -f1,3 "$XDG_STATE_HOME/agentctl/triage-spent"
+    assert_output "$want"$'\t'Ask123
+  done
+  run grep -c '^post ' "$ASKLOG"
+  assert_output 1
+  run grep -c '^drop ' "$ASKLOG"
+  assert_output 0
+}
+
 # 2026-11-29 (ar-6326): ar-2692 closed ok on mkt-costs-stale's owned:mkt-27 trip of 2026-11-17, aged out of the
 # 7-day items window, and triage filed the same owned red again; it would have every week until mkt-27's due date.
 @test "triage: an owned watch item closed ok this trip stands for it after the window, read back past the trip" {

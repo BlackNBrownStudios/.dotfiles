@@ -455,7 +455,7 @@ runner_verdict_at() {
   log_lines | bench_store triage-verdict-at --state-dir "$sd" --key "$1" || true
 }
 
-# cause_slugs <items> <cause> [trip] -> the slugs of the cause's tries, oldest first, comma-joined
+# cause_slugs <items> <cause> [trip] [route] -> the slugs of the cause's tries, oldest first, comma-joined
 cause_slugs() { cause_op items "$@" | jq -r 'map(.slug) | join(",")'; }
 
 # cause_loop <items> <cause> <key> <trip>: triage_promote's loop rule for one tripped red. Sets the caller's
@@ -481,7 +481,7 @@ cause_loop() {
   [ -z "$fam" ] || [[ "$owners" != *$'\n'"$fam"$'\n'* ]] || return 1
 }
 
-# cause_final <items> <cause> [trip] -> the newest of the tries causes.rs counts that is tagged `final` (triage
+# cause_final <items> <cause> [trip] [route] -> the newest of the tries causes.rs counts that is tagged `final` (triage
 # queues one once a cause's escalation did not hold), as `<slug> TAB <capability keys> TAB <what it found>`: the
 # keys are each `capability: <key>` its note or cancel reason names (capabilities.md's form for a human-only
 # action), space-joined, and what it found is that text on one line. Rc 1 when the cause has no final try.
@@ -637,10 +637,10 @@ triage_promote() {
     final=''
     if [ "$tries" -gt "$TRIAGE_FIX_TRIES" ] && [ -z "$backs" ]; then
       # its escalation did not hold: one final item, then spent; a loop's one owner is its cause item instead.
-      if last=$(cause_final "$citems" "$cause" "$trip"); then
+      if last=$(cause_final "$citems" "$cause" "$trip" "$route"); then
         [[ $'\n'"$spent" != *$'\n'"$cause"$'\t'* ]] || continue   # one line a cause, however many rows it has
         hkey=$(triage_human_key "$(cut -f2 <<<"$last")") || hkey=''
-        ask=$(triage_spent_ask "$cause" "$key" "$(cause_slugs "$citems" "$cause" "$trip")" "$items" "$hkey" "$(cut -f1 <<<"$last")" "$(cut -f3 <<<"$last")")
+        ask=$(triage_spent_ask "$cause" "$key" "$(cause_slugs "$citems" "$cause" "$trip" "$route")" "$items" "$hkey" "$(cut -f1 <<<"$last")" "$(cut -f3 <<<"$last")")
         spent+="$cause"$'\t'"$key"$'\t'"$ask"$'\n'
         continue
       fi
@@ -650,10 +650,10 @@ triage_promote() {
     [[ "$seen" != *" $cause "* ]] || continue
     seen+="$cause "
     [ "$tries" -ge 0 ] || continue
-    more=''; [ "$tries" -eq 0 ] || more=" retry:$(cause_slugs "$citems" "$cause" "$trip")"
+    more=''; [ "$tries" -eq 0 ] || more=" retry:$(cause_slugs "$citems" "$cause" "$trip" "$route")"
     model=(); [ "$tries" -lt "$TRIAGE_FIX_TRIES" ] || { more=" escalate$more"; model=(--model "$TRIAGE_ESCALATE_MODEL"); }
     [ -z "$backs" ] || { more=" cause retry:$(cut -f1 <<<"$backs" | awk '!s[$0]++' | paste -sd,)"; model=(--model "$TRIAGE_ESCALATE_MODEL"); }
-    [ -z "$final" ] || { more=" final retry:$(cause_slugs "$citems" "$cause" "$trip")"; model=(--model "$TRIAGE_ESCALATE_MODEL"); }
+    [ -z "$final" ] || { more=" final retry:$(cause_slugs "$citems" "$cause" "$trip" "$route")"; model=(--model "$TRIAGE_ESCALATE_MODEL"); }
     raw=$(group_line "$board" "$1" "$cause" "$key")
     # A row its own fix item (slug = its id) left started when it closed, with no live item behind it, is
     # queued again with --restart, as a todo one is (ar-4654): it waited 72h for the orphan pass. A row
