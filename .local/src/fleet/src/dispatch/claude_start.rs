@@ -366,7 +366,7 @@ fn replay_record(c: &Call) -> Result<i32, String> {
     if h == "claude" || Sources::load().text(h, "sandbox").is_empty() {
         return Ok(0);
     }
-    let dir = std::path::PathBuf::from(sys::dir()).join("replay");
+    let dir = sys::dir().join("replay");
     let row = format!(
         "{server}\t{session}\t{}\n",
         c.flag("--host").unwrap_or_default()
