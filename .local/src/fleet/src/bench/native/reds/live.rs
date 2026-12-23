@@ -108,7 +108,7 @@ fn alert_out() -> PathBuf {
 /// row's title (ar-9641).
 pub fn alerts() -> String {
     let st = state().join(format!("{}.state", set("TRIAGE_ALERT_WATCH")));
-    let Some(out) = (watch::cat(&st.display().to_string()).as_deref() == Some("TRIP"))
+    let Some(out) = (crate::text::cat(st.display().to_string()).as_deref() == Some("TRIP"))
         .then(|| std::fs::read_to_string(alert_out()).ok())
         .flatten()
     else {

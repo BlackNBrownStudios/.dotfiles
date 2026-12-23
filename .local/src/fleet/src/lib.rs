@@ -28,6 +28,7 @@ pub mod hosts;
 pub mod json;
 pub mod jsonl;
 pub mod judge;
+pub mod judge_eval;
 pub mod kept;
 pub mod kinds;
 pub mod land;
@@ -60,6 +61,7 @@ pub mod store;
 pub mod streaks;
 pub mod switches;
 pub mod test_pick;
+pub mod text;
 pub mod triage_files;
 pub mod usage;
 
@@ -190,6 +192,7 @@ pub mod front {
             "agentctl-session-outcomes" => Some(env!("FLEET_BASH_HASH_AGENTCTL_SESSION_OUTCOMES")),
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
             "fleet-dispatch" => Some(env!("FLEET_BASH_HASH_FLEET_DISPATCH")),
+            "judge-eval" => Some(env!("FLEET_BASH_HASH_JUDGE_EVAL")),
             "release-state" => Some(env!("FLEET_BASH_HASH_RELEASE_STATE")),
             _ => None,
         }
@@ -611,7 +614,7 @@ mod tests {
         assert!(v.ends_with(&format!(" bash {bash}")), "{v}");
         assert_eq!(front::SRC_HASH.len(), 16);
         assert_eq!(bash.len(), 16);
-        for other in ["agent-land", "fleet-dispatch"] {
+        for other in ["agent-land", "fleet-dispatch", "judge-eval"] {
             assert_ne!(Some(bash), front::bash_hash(other), "one hash a tool");
         }
         assert_eq!(front::bash_hash("fleet-forge"), None);
