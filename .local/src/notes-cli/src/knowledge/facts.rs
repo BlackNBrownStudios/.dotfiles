@@ -5,14 +5,19 @@ use super::*;
 /// An update that drops this many facts, and more than [`MAX_LOST_PCT`] of the page's, is refused.
 /// measured: over the vault's 769 page updates of 2026-11-20 to 2026-12-23, 575 dropped no fact
 /// and 18 are refused, among them every rewrite known to have cut a page's claims.
+// mechanism: a data-loss line set by that measurement, not an operator choice
 const MIN_LOST: usize = 10;
+// limit(fact): over it an update cut claims, by that measurement; it says so and passes
 const MAX_LOST_PCT: usize = 10;
 /// A shorter page that also drops over [`MAX_LOST_PCT`] of its facts, or has too few to judge by,
 /// is refused under this share of its bytes, however few facts went.
+// mechanism: the byte half of the same data-loss line, not an operator choice
 const MIN_KEEP_PCT: usize = 60;
 /// How many dropped facts a message names, and how much of each: the log is never edited, so a
 /// long value (a pasted key) is cut in it.
+// mechanism: a message's length, not an operator choice
 const NAMED: usize = 12;
+// mechanism: a message's length, not an operator choice
 const NAMED_CHARS: usize = 24;
 
 /// A line an update removes on purpose, and why (retired, wrong, moved to a page named here).
