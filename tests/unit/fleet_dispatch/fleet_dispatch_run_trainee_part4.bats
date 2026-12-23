@@ -34,8 +34,7 @@ load 'fleet_dispatch_run_trainee'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   run jq -r .why "$FLEET_DISPATCH_DIR/trainee-floor.jsonl"
   assert_line "the batch review and a trainee PR's owner (claude) wait on this machine's pace"
-  run grep -c "wait on this machine's pace" "$FLEET_DISPATCH_DIR/trainee-floor.jsonl"
-  assert_output 1
+  floor_once_a_day "wait on this machine's pace"
   # Under it with Claude usage unreadable, the trainee row starts and the batch review waits, never a BLOCKED pass.
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
   acct main:unread
@@ -140,14 +139,13 @@ load 'fleet_dispatch_run_trainee'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   run grep -c 'trainee floor: gotrain has a slot' "$FLEET_DISPATCH_JOURNAL"
   assert_output 2
-  run wc -l < "$floor"
-  assert_output 1
+  floor_once_a_day 'gotrain has a slot'
   # A new UTC day writes the steady cause again, so each day has its line.
-  jq -c --arg ts "$(date -u -d yesterday +%FT%TZ)" '.ts = $ts' "$floor" > "$floor.new" && mv "$floor.new" "$floor"
+  old=$(date -u -d yesterday +%FT%TZ)
+  jq -sc --arg ts "$old" '.[0] | .ts = $ts' "$floor" > "$floor.new" && mv "$floor.new" "$floor"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  run jq -r '.ts[0:10]' "$floor"
-  assert_output "$(date -u -d yesterday +%F)
-$(date -u +%F)"
+  run jq -sr --arg ts "$old" '"\(length) \(.[0].ts == $ts) \(.[1].ts[0:10] > $ts[0:10])"' "$floor"
+  assert_output '2 true true'
   # A row it takes starts: no trainee floor line.
   : > "$FLEET_DISPATCH_JOURNAL"
   row game agent tr-ok "- [ ] fix(menu): fix scripts/setup #pts/1 #low $T <!-- id:tr-ok -->"
