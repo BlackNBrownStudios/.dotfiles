@@ -183,7 +183,9 @@ jq -r --arg w <name> '.. | objects | select(has("channel")) | select(.telemetry 
 
 Why: a target naming a gone watch trips `release-links` (`hub releases check`); ar-6865 removed `prod-mercury-payouts` without it (ar-5591).
 
-Then `kblab watch hold <name>`: when no other live watch probes a fleet part it probed (`flows:`), it names the part, and that tag moves to a live watch whose probe covers it before the manifest goes, or `fleet-health-coverage` trips (ar-11575). Then `watch-companion-loop unquarantine <name>` if it is quarantined (an end empties its file in `~/.agent/quarantine/`; never `rm` one there, as a delete against a renewal on another machine stops the store sync), then `rm ~/.agent/watches/<name>.yaml.paused` and its `~/.local/state/watch-companion/<name>.*` state. The
+Then run `fleet-bench health | rg '<name>='`, which lists each fleet part the watch probes (`flows:`) beside every live watch on it. Where it is the only one, first add the part to the `flows:` of a live watch whose probe covers it, or `fleet-health-coverage` trips (ar-11575).
+
+Then `watch-companion-loop unquarantine <name>` if it is quarantined (an end empties its file in `~/.agent/quarantine/`; never `rm` one there, as a delete against a renewal on another machine stops the store sync), then `rm ~/.agent/watches/<name>.yaml` and its `~/.local/state/watch-companion/<name>.*` state. The
 watch is gone on the next pass. (Removing a manifest does **not** notify.)
 
 ## Verb: `pause` / `resume <name>`
