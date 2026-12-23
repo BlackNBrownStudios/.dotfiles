@@ -273,6 +273,18 @@ load 'common'
   [ -n "$(item running later)" ] || fail "a claim on a held area was refused"
 }
 
+# A session a refused claim recorded reads as the item's live one, and dispatch would never start it (ar-11125).
+@test "a session's own claim of a held item is refused and leaves no session on it" {
+  "$AQ" add --project game --slug base "fix(menu): the back button"
+  "$AQ" add --project game --slug waits --after base "fix(save): slots"
+  CLAUDE_CODE_SESSION_ID=sid-r run "$AQ" claim waits
+  assert_failure
+  assert_output --partial 'after base'
+  run cat "$(item queued waits)"
+  assert_success
+  refute_output --partial 'sid-r'
+}
+
 @test "a session's own claim records host: on any fleet worker, the lease holder too (ar-5957)" {
   "$AQ" add --project game --slug onworker "queued for a worker"
   printf 'dotfiles-agent-9\n' > "$NOTES_FIXTURE/tmux.session"

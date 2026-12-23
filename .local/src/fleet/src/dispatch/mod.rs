@@ -6,6 +6,7 @@
 //! tag a requeue stamps (scope); the ladder's verbs (ladder, canary, runend, rollup_pass, direct).
 //! Reap's row closers are closers, its orphan sweep orphans and its asks' holds askhome; the gates that
 //! follow a dropped row's work are movedgates, and the Inbox lines to shape inboxplan.
+//! Whether a run on a worker still lives is hostlive, the workers' readiness probe probe.
 //! What the verbs reach outside the crate is sys.
 
 pub mod active;
@@ -26,6 +27,7 @@ pub mod feed;
 pub mod held;
 pub mod heldrows;
 pub mod hop;
+pub mod hostlive;
 pub mod hosts;
 pub mod inboxplan;
 pub mod jobs;
@@ -43,6 +45,7 @@ pub mod orphans;
 pub mod pace;
 pub mod pass_log;
 pub mod picks;
+pub mod probe;
 pub mod promote;
 mod promote_tags;
 pub mod queued;

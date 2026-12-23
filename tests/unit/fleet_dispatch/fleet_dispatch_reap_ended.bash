@@ -3,7 +3,7 @@
 
 
 # lost_host_item -- fix-crash runs on razer-laptop, which does not answer: its Claude session sid-a
-# last pushed feat/fix at abc123 and left a status note. DISPATCH_HOST_DEAD is 600s. ctl-hel1, a second
+# last pushed feat/fix at abc123 and left a status note. ctl-hel1, a second
 # lease home placed nowhere, answers (ssh.up), and its own fleet-host-run, this checkout's, cannot reach
 # razer-laptop either, so a streak past DISPATCH_HOST_DEAD reads it lost (peer_lost).
 lost_host_item() {
@@ -13,7 +13,6 @@ lost_host_item() {
   sed -i 's/^session: .*/&\nsessions: sid-a/' "$(qitem running fix-crash)"
   agent-queue set fix-crash branch=feat/fix@abc123 'note=patched the parser, tests next' >/dev/null
   echo 255 > "$NOTES_FIXTURE/ssh.rc"
-  export DISPATCH_HOST_DEAD=600
   stub store-sync-age 'exit 0'   # this machine reached the store: its own link is up
   MISS="$FLEET_DISPATCH_DIR/host-miss/razer-laptop"
   printf '        ctl-hel1:\n          ansible_host: 192.0.2.27\n          ansible_user: kb\n          fleet_place: false\n' >> "$FLEET_INVENTORY"

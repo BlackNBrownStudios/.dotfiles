@@ -67,7 +67,7 @@ pub struct Eval<'a> {
     now: i64,
     /// Read the rbw listing through the pr_cache dir's TTL file (cache_rbw).
     rbw_cached: bool,
-    /// The gates of the rows queued items take, read on the first item that takes one (taken_wait).
+    /// The gates of the rows queued items take, read on the first item that names one (taken_wait).
     taken: Option<Box<gate::Taken<'a>>>,
     /// The board rows queued items wait on, read on the first one asked (row_status).
     rows: HashMap<String, (gate::State, String)>,
@@ -801,10 +801,10 @@ impl<'a> Eval<'a> {
             .find_map(|tag| self.tag_hold(tag, tags, file, dep, &at, desk_scan))
     }
 
-    /// The item at `file` waits on the gates of each board row it `takes:` (gate::Taken, ar-10219):
-    /// a plan phase item that takes a row would otherwise start it past a gate promote holds it on.
-    /// `file` is the item (hold's `dep`: a hand start and the desk scan pass it there). None for no
-    /// file (hold::head reads none), or one that takes no row.
+    /// The item at `file` waits on the gates of its own row and of each row it `takes:` (gate::Taken,
+    /// ar-10219, ar-11125): a plan phase item would otherwise start a row past a gate promote holds it
+    /// on. `file` is the item (hold's `dep`: a hand start and the desk scan pass it there). None for no
+    /// file (hold::head reads none), or one that names no row.
     fn taken_wait(&mut self, file: &str) -> Option<(String, bool)> {
         let keys = gate::taken_keys(file);
         if keys.is_empty() {
@@ -813,11 +813,11 @@ impl<'a> Eval<'a> {
         let w = self.w;
         self.taken
             .get_or_insert_with(|| Box::new(gate::Taken::new(w)))
-            .wait(&keys, item_row(file).rsplit(':').next().unwrap_or_default())
+            .wait(&keys)
     }
 
     /// The queued item at `file` waits while another item is ahead of it on a board row it works
-    /// (owners::row_ahead). None for any other file, so a started item is never held by this.
+    /// (owners::row_wait). None for any other file, so a started item is never held by this.
     fn row_wait(&mut self, file: &str) -> Option<(String, bool)> {
         let dir = &self.w.dir;
         if store::state_of(dir, file) != "queued" {
@@ -827,9 +827,7 @@ impl<'a> Eval<'a> {
         let items = self
             .on_rows
             .get_or_insert_with(|| owners::active_items(dir));
-        let (o, row) = owners::row_ahead(items, &mine)?;
-        let why = format!("row {row}: {} is {} on it", o.slug, o.state);
-        Some((why, false))
+        owners::row_wait(items, &mine).map(|why| (why, false))
     }
 
     /// The `after:` half of hold_for: every slug in after: must have closed ok; a dead one wins,
@@ -1134,6 +1132,7 @@ pub(super) mod tests {
             &w,
             &[
                 ("ar-1", Some(&["of/ar-9", "after/ar-2"])),
+                ("ar-2", Some(&[])),
                 ("ar-3", Some(&["size/s"])),
                 ("ar-4", Some(&["after/ar-2"])),
             ],
@@ -1154,6 +1153,27 @@ pub(super) mod tests {
         // An item promoted from a row waits on no taken row for that row, which it is doing (ar-11151).
         let own = item(&w, "queued", "o", "from: board:ar:ar-2\ntakes: ar:ar-4\n");
         assert_eq!(e.hold("", "", &own, "", false), Hold::default());
+    }
+
+    // ar-11125: a plan phase item names its row with no takes:, and started past that row's gate.
+    #[test]
+    fn an_item_whose_own_row_is_gated_holds_with_no_takes() {
+        let s = Scratch::new("hold-own-row");
+        let w = world(&s);
+        let f = item(&w, "queued", "p", "row: ar:ar-1\n");
+        let g = item(&w, "queued", "q", "from: board:ar:ar-1\n");
+        let mut e = Eval::new(&w);
+        e.taken = Some(Box::new(gate::Taken::with_rows(
+            &w,
+            &[("ar-1", Some(&["after/ar-2"]))],
+            &[("ar-2", "open")],
+        )));
+        for f in [&f, &g] {
+            assert_eq!(
+                e.hold("", "", f, "", false).why,
+                "takes ar-1, whose gate #after/ar-2 waits: after ar-2 (open)"
+            );
+        }
     }
 
     // ar-10087: four validate items with after: cleared were picked every pass and refused by start.
@@ -1399,6 +1419,12 @@ esac"#,
         let granted = item(&w, "queued", "g", "row: ar:ar-9\n");
         let held = item(&w, "queued", "h", "");
         let mut e = Eval::new(&w);
+        // The granted item's row, read and ungated: its gates are not under test.
+        e.taken = Some(Box::new(gate::Taken::with_rows(
+            &w,
+            &[("ar-9", Some(&[]))],
+            &[],
+        )));
         assert_eq!(
             e.hold("", "hold:busy", &held, "", false).why,
             "hold:busy (by s1: why)"

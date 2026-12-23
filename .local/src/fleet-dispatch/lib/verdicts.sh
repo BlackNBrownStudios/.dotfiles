@@ -165,14 +165,15 @@ There are $n rows above. Return exactly $n verdicts in the structured output, on
 # size_back <candidates> <verdicts> -- tag each unsized row (with an id) the judge sized with that
 # `#size/`, so the row is the one size store (the human's choice, ask Q0lKDF). The verdict is then
 # recorded again for the row's new text, which differs only by that tag, so it is not judged twice.
+# A signature that did not read records nothing, since no row matches an empty one: the row is judged again.
 size_back() {
-  local prof p lane key s raw flag
+  local prof p lane key s raw flag sig
   while IFS=$'\t' read -r prof p lane key s; do
     flag=(); [ "$lane" = agent ] && flag=(--owner agent)
     np "$prof" ptask "$p" "${flag[@]}" tag --add "size/$s" "$key" >/dev/null 2>&1 || { say "size_back: could not tag $p $key size/$s"; continue; }
     raw=$(row_line "$prof" "$p" "$lane" "$key")
-    [ -n "$raw" ] || continue
-    jq -c --arg p "$p" --arg l "$lane" --arg k "$key" --arg line "$(row_sig "$raw")" \
+    [ -n "$raw" ] && sig=$(row_sig "$raw") || continue
+    jq -c --arg p "$p" --arg l "$lane" --arg k "$key" --arg line "$sig" \
       'select(.project == $p and .owner == $l and .key == $k) | . + {line: $line}' <<<"$2" >> "$VERDICTS"
   done < <(jq -r --slurpfile c <(printf '%s\n' "$1") '
     ($c | map({key: ([.project, .owner, .key] | tostring), value: .}) | from_entries) as $by
@@ -541,4 +542,5 @@ latest_verdicts() {
 }
 
 # judge_failed -- the words a pass whose judge failed carries, with the judge's own reason.
-judge_failed() { printf 'could not judge the new rows%s' "${JUDGE_WHY:+ ($JUDGE_WHY)}"; }
+# With none, a read around it failed, which the log names.
+judge_failed() { printf 'could not judge the new rows (%s)' "${JUDGE_WHY:-the open rows could not all be read: agentctl logs fleet-dispatch}"; }
