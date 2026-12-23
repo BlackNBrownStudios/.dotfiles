@@ -11,13 +11,14 @@
 //! superproject's base, which `unlanded_files` reads for a submodule, is computed here (`pass_base`:
 //! this pass's fetch, then the default base) and handed over, so the lib's own reader is not needed.
 
-use super::git::{self, git_ok, nonempty, NO_LAZY_FETCH};
+use super::git::{self, git_ok, NO_LAZY_FETCH};
 use super::pass::Pass;
 use super::prs;
 use super::runs::{self, OpenCi};
 use crate::field;
 use crate::json::{self, Value};
 use agent_core::cmd::stdout_of;
+use agent_core::files::nonempty;
 use agent_core::forge::remote::url_repo;
 use std::io::{Read, Write};
 use std::path::Path;
@@ -135,24 +136,24 @@ fn is_open(row: &str) -> bool {
     field(row, 2) == "OPEN"
 }
 
-/// The PR-store rows of `dir`'s repo, newest first, after this pass's fill; None for no origin or
-/// an empty list.
+/// The PR-store rows of `dir`'s repo a checkout is read from, newest first, after this pass's fill;
+/// None for no origin or an empty list. A PR headed by the default branch is no session's own, so
+/// its row is left out: a release PR (develop -> main) has the head of every clean checkout on the
+/// default branch tip, which then read it as open work and kept the session (ar-11181).
 fn store_rows(p: &Pass, dir: &str) -> Option<Vec<String>> {
-    store_key(p, dir).map(|(_, rows)| rows)
-}
-
-/// `store_rows` with the store file's key, which `prs::head_row` reads again.
-fn store_key(p: &Pass, dir: &str) -> Option<(String, Vec<String>)> {
     let key = runs::prs_key(dir, p.cache)?;
     super::fills::prs_fill(p, dir, &key);
     if !nonempty(Path::new(&key)) {
         return None;
     }
     let text = String::from_utf8_lossy(&std::fs::read(&key).ok()?).into_owned();
-    Some((key, text.lines().map(str::to_string).collect()))
+    let base = git::default_base(dir, &p.base());
+    let own_rows = text.lines().filter(|r| field(r, 0) != after_slash(&base));
+    Some(own_rows.map(str::to_string).collect())
 }
 
-/// The PR-store row of the PR that holds this clone's HEAD, or None. A PR the session owns (`own`: its
+/// The PR-store row of the PR that holds this clone's HEAD, or None; never one headed by the
+/// default branch (`store_rows`). A PR the session owns (`own`: its
 /// items record it or its transcript opened it, `own-prs`) whose head holds HEAD wins first:
 /// stacked PRs of two sessions share commits, and only ownership says whose a shared HEAD is
 /// (ar-10315, `prs::head_row`). Else a PR whose head commit is
@@ -188,15 +189,10 @@ pub fn pr_of_head(
     } else {
         (head.to_string(), up.to_string())
     };
-    let (key, rows) = store_key(p, dir)?;
+    let rows = store_rows(p, dir)?;
     let own: Vec<String> = own.split_whitespace().map(str::to_string).collect();
-    if let Some(hit) = prs::head_row(&key, dir, &head, &own) {
+    if let Some(hit) = prs::head_row(&rows, dir, &head, &own) {
         return Some(hit);
-    }
-    // A branch cut from the default branch tracks it: that name is no PR of its own.
-    let mut up = up;
-    if !up.is_empty() && up == after_slash(&git::default_base(dir, &p.base())) {
-        up.clear();
     }
     let named: Vec<&String> = rows
         .iter()
@@ -908,6 +904,38 @@ mod tests {
         assert_eq!(field(&ahead, 1), "3");
         let on_base = pr_for_head(&p, &s.dir, "feat-mid", "0", "", "", "3").unwrap();
         assert_eq!(field(&on_base, 1), "2");
+    }
+
+    /// ar-11181: platform-agent-5, clean on the develop tip, was given the develop -> main release
+    /// PR, whose head is that commit, and read keep.
+    #[test]
+    fn pr_of_head_gives_no_checkout_a_pr_headed_by_the_default_branch() {
+        let (_r, dir) = repo("gf-release-r");
+        git(
+            &dir,
+            &["remote", "add", "origin", "https://github.com/o/r.git"],
+        );
+        git(&dir, &["checkout", "-qb", "develop"]);
+        commit(&dir, "b");
+        git(&dir, &["update-ref", "refs/remotes/origin/develop", "HEAD"]);
+        git(&dir, &["remote", "set-head", "origin", "develop"]);
+        let head = git_out(&dir, &["rev-parse", "HEAD"]).unwrap();
+        let c = Scratch::new("gf-release-c");
+        let cache = c.0.to_string_lossy().into_owned();
+        let key = runs::prs_key(&dir, &cache).unwrap();
+        let release = format!("develop\t1931\tOPEN\t-\t{head}\t-\n");
+        std::fs::write(&key, &release).unwrap();
+        let p = super::super::fills::tests::pass(&cache, "");
+        // By head, by name from the default branch or a slot branch tracking it, and by ownership.
+        assert_eq!(pr_of_head(&p, &dir, "develop", "", "", ""), None);
+        assert_eq!(pr_of_head(&p, &dir, "agent-5", "", "", ""), None);
+        assert_eq!(pr_of_head(&p, &dir, "slot", &head, "develop", "1931"), None);
+        assert_eq!(pr_for_head(&p, &dir, "develop", "0", "", "", "1931"), None);
+        assert_eq!(pr_holding_head(&p, &dir, "HEAD"), None);
+        // Another branch's PR at the same head is still read.
+        std::fs::write(&key, format!("{release}topic\t7\tOPEN\t-\t{head}\t-\n")).unwrap();
+        let topic = pr_of_head(&p, &dir, "develop", "", "", "").unwrap();
+        assert_eq!(field(&topic, 1), "7");
     }
 
     #[test]

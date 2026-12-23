@@ -69,10 +69,7 @@ fn asked(board: &Value) -> Vec<&Value> {
 /// Whether the row carries a gate naming its answer (`#ask/<id>/<option>`) and every gate of it reads
 /// clear. A bare `#ask/<id>` clears on any answer, so it approves nothing.
 fn answered(row: &Value, gates: &Gates) -> bool {
-    let known: Vec<&str> = tags(row)
-        .into_iter()
-        .filter(|t| gates.state(t).is_some())
-        .collect();
+    let known: Vec<&str> = tags(row).into_iter().filter(|t| gates.knows(t)).collect();
     let names_option = |t: &&str| {
         let id = t.strip_prefix("ask/").and_then(|r| r.split_once('/'));
         id.is_some_and(|(id, option)| !id.is_empty() && !option.is_empty())
@@ -107,7 +104,7 @@ fn capability<'a>(
 /// project before dev or off. On 2026-12-03 nine rows of one app the human answered take-all on 12-01 still sat on
 /// their sheet, and on 12-05 fourteen did, behind a full queue (ar-7495).
 fn take(gates: &Gates) {
-    if sys::var("GATES_FAILED").is_some() || verbs::held("promote").is_some() {
+    if sys::var("GATES_FAILED").is_some() || verbs::held("promote") {
         return;
     }
     let Some(board) = feed::feed_text().and_then(|t| json::parse(&t)) else {

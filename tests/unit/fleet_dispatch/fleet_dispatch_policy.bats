@@ -735,11 +735,9 @@ J
   assert_output --partial 'unreadable: notes board --json failed or has no rows'
   cp "$SANDBOX/notes.keep" "$SANDBOX/bin/notes"
   # A candidates read that fails is unreadable, not "dispatch does not list it" for every row.
-  cmd_candidates() { return 1; }
-  run cmd_requested_stalled
+  DISPATCH_T3_OBSERVER='(' run cmd_requested_stalled
   assert_failure 2
   assert_output --partial 'unreadable: fleet-dispatch candidates failed'
-  unset -f cmd_candidates; source "$REPO_ROOT/.local/src/fleet-dispatch/lib/row-facts.sh"
   stub agent-queue 'exit 1'
   run cmd_requested_stalled
   assert_failure 2
@@ -747,8 +745,7 @@ J
 
 @test "requested-stalled: a #plan row says inbox-plan is off when the human switched it off; on, it only waits on it (ar-6987)" {
   project game beta "$SANDBOX/repos/game"
-  row game agent gm-1 "- [ ] fix(game): old ask #requested since:$(date -u -d '-4 days' +%F) $T <!-- id:gm-1 -->"
-  cmd_candidates() { jq -cn '{project: "game", owner: "agent", key: "gm-1", plan: true}'; }
+  row game agent gm-1 "- [ ] fix(game): old ask #requested #plan since:$(date -u -d '-4 days' +%F) $T <!-- id:gm-1 -->"
   stub agentctl '[ "$1 $2" = "enabled inbox-plan" ] && { echo "inbox-plan is off (ENABLED=no); agentctl enable inbox-plan turns it on" >&2; exit 1; }; exit 0'
   run cmd_requested_stalled
   assert_failure 1
@@ -758,7 +755,6 @@ J
   run cmd_requested_stalled
   assert_failure 1
   assert_output --regexp '  gm-1 \(game, [0-9]+h\): #plan, waits on inbox-plan; never judged'
-  unset -f cmd_candidates; source "$REPO_ROOT/.local/src/fleet-dispatch/lib/row-facts.sh"
 }
 
 # 2026-12-15 (ar-9843): the probe read gates only from candidates, which omits a draft project's rows, so it named rows

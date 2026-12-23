@@ -39,31 +39,27 @@ fill_held_record() {
 # unjudged_rows -> the open rows no verdict covers yet, tier-3 rows and day candidates, once each.
 unjudged_rows() { picks_store unjudged; }
 
-# judge_once -- judge the open rows no verdict covers, once a pass, however many fills ask: one batch before the
-# pass's starts (JUDGE_ONE), so no start waits on a backlog, and the rest on the ask after them (JUDGE_RC stays empty while rows are left). A dry
+# judge_once -- judge the open rows no verdict covers, once a pass, however many fills ask. A pass (JUDGE_NOWAIT, main)
+# asks for one batch, so neither its starts nor its unit wait on a backlog, and starts fleet-promote for the rest by the
+# flag fleet-promote.path watches, as a board save does; its fill judges every row, promotes them and publishes its own outcome. A dry
 # run never judges: it names what the cache says, and verdicts.jsonl stays as it was. A budget stop
-# is not a failed fill: the cached verdicts still pick, and settle names the stop.
+# is not a failed fill: the cached verdicts still pick, settle names the stop, and nothing is woken.
 # One judge at a time across the pass and a promote on a board save (fill_wake), under $DIR/.judge: the rows are read
-# after the wait, so a row the other just judged is not asked about twice. A pass (JUDGE_NOWAIT, main) never waits:
+# after the wait, so a row the other just judged is not asked about twice. A pass never waits:
 # the other judge has the rows, however many, and promotes them itself.
 judge_once() {
-  local fd rows more='' rc=${JUDGE_RC:-}
+  local fd rows rc=${JUDGE_RC:-}
   if [ -z "$rc" ] && { rc=0; [ "$DRY" != 1 ]; }; then
-    mkdir -p "$DIR"; exec {fd}>"$DIR/.judge"
+    mkdir -p "$DIR" "${DISPATCH_PROMOTE_WAKE%/*}"; exec {fd}>"$DIR/.judge"
     if flock ${JUDGE_NOWAIT:+-n} "$fd"; then
-      rows=$(OFF_SAY=1 unjudged_rows); judge "$rows"; rc=$?
-      [ "$rc" = "$EX_BUDGET" ] || [ -z "${JUDGE_ONE:-}" ] || [ "$(wc -l <<<"$rows")" -le "$JUDGE_BATCH" ] || more=1
-    else more=1; say "judge: a promote on a board save is judging, so this pass goes on with the verdicts it has"; fi
+      rows=$(OFF_SAY=1 unjudged_rows); judge "$rows"; rc=$?; JUDGE_RC=$rc
+      [ "$rc" = "$EX_BUDGET" ] || [ -z "${JUDGE_NOWAIT:-}" ] || [ "$(wc -l <<<"$rows")" -le "$JUDGE_BATCH" ] || touch "$DISPATCH_PROMOTE_WAKE" ||
+        say "judge: could not touch $DISPATCH_PROMOTE_WAKE, so the rows past the first $JUDGE_BATCH wait for the next pass or board save"
+    else say "judge: a promote on a board save is judging, so this pass goes on with the verdicts it has"; fi
     exec {fd}>&-
-    [ -n "$more" ] || JUDGE_RC=$rc
   fi
   [ "$rc" = "$EX_BUDGET" ] || return "$rc"
 }
-
-# day_ranked <candidates> -> one JSON array: every row picks may take and the tier-3 rows (which merge behind the red-fix
-# gate), in rank order before day_picks' one-row-an-area cut, so the first of an area is the one day_picks starts.
-# row_state_facts reads it to name the row ahead of each other one (ar-10337).
-day_ranked() { picks_store day-ranked "$1"; }
 
 # day_picks -> the rows a session may take: every open row, judged ones included (a row judged on an earlier pass can
 # be picked now), one row an area.
@@ -119,7 +115,7 @@ fill_day() {
   load_pool_idle   # once, before the judge's and the picks' subshells
   judge_once || rc=1
   picked=$(day_picks)
-  [ "$DRY" = 1 ] || FILL_DRAINED=${JUDGE_RC:+1}   # empty while rows are left to judge
+  [ "$DRY" = 1 ] || FILL_DRAINED=${JUDGE_RC:+1}   # empty while another judge holds the rows
   while IFS= read -r c; do
     [ -n "$c" ] || continue
     FILLED=$(( FILLED + 1 )); filled_projects+="$(jq -r '.project // ""' <<<"$c") "

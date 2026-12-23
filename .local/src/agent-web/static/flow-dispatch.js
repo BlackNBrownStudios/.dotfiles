@@ -41,8 +41,7 @@ function controlsFocus(r, hours) {
 function dispatchProjects(g) {
   if (!g) return readPanel(sset.projectsErr, "Reading the projects...");
   if (g.error) return errPanel(errText(g.error), { card: true });
-  return secHead("", "Projects", g.dispatch.table.total, "", "h3") + errPanel(sset.msg["p:"], { id: "set-msg-projects" }) + controlsT.html() +
-    `<div class="muted fold">Each switch is a tag on the project's page (<code>#dispatch/off</code>, <code>#prio/focus</code>); <code>notes projects --switches</code> lists them. Focus posts the Projects tab's own route.</div>`;
+  return secHead("", "Projects", g.dispatch.table.total, "", "h3") + errPanel(sset.msg["p:"], { id: "set-msg-projects" }) + controlsT.html();
 }
 
 

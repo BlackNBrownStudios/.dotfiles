@@ -3,6 +3,7 @@
 //! own text; `the_defaults_are_the_bash_entrys` pins each, so a changed default fails in one place.
 //! A default that is one bare name of bench/own_reads.rs is a read made in this process, no program.
 
+use crate::planlinks;
 use std::path::PathBuf;
 
 /// `KEY`, its default as the entry writes it (`$HOME`, `$PUB` and `$BOARD_SHIP_DAYS` expand in [`get`]).
@@ -109,7 +110,7 @@ pub const LIB_DEFAULTS: &[(&str, &str)] = &[
     ("TRIAGE_SPENT_STALE_MIN", "60"),
     ("MAIN_STALE_HOURS", "72"),
     ("MAIN_CACHE", "${XDG_CACHE_HOME:-$HOME/.cache}/fleet"),
-    ("PLAN_CUTOVER_EPOCH", "1796781600"),
+    ("PLAN_CUTOVER_EPOCH", planlinks::CUTOVER_EPOCH),
 ];
 
 /// The entry's `BOARD_SHIP_DAYS=7` (a plain assignment, so no env override).
@@ -274,6 +275,9 @@ mod tests {
                 "{key}: one lib line, with this default"
             );
         }
+        let plans = &libs[3];
+        assert!(plans.contains(&format!("\nPLAN_LEDGER_DAYS={}\n", planlinks::LEDGER_DAYS)));
+        assert!(plans.contains(&format!("\nPLAN_QUIET_MIN={} ", planlinks::QUIET_MIN)));
         assert!(text.contains(&format!("\nDONE_KEYS_SIZES={DONE_KEYS_SIZES}\n")));
     }
 

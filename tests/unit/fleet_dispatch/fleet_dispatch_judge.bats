@@ -281,8 +281,8 @@ EOF
   assert_equal "$(asked)" 'a1,p1'
 }
 
-judge_sixty() {
-  judge "$(seq 60 | jq -c '{project: "p", stage: "beta", owner: "human", key: "k\(.)", text: "- [ ] k\(.)", prio: 2, line: "k\(.)"}')"
+judge_n() {
+  judge "$(seq "$1" | jq -c '{project: "p", stage: "beta", owner: "human", key: "k\(.)", text: "- [ ] k\(.)", prio: 2, line: "k\(.)"}')"
 }
 
 @test "judge: 60 waiting rows all get a verdict in one pass, 40 a call; a failed call fails its own rows alone; a budget stop leaves the rest unmarked" {
@@ -290,19 +290,27 @@ judge_sixty() {
     wc -l <<<"$keys" >> "$NOTES_FIXTURE/judge.calls"
     [ "$(wc -l < "$NOTES_FIXTURE/judge.calls")" != "${FAIL_CALL:-0}" ] || exit "${FAIL_RC:-7}"
     jq -Rnc "{verdicts: [inputs | {project: \"p\", owner: \"human\", key: ., verdict: \"skip\", rule: \"unclear\", reason: \"r\"}]}" <<<"$keys"'
-  run judge_sixty
+  run judge_n 60
   assert_success
   assert_equal "$(paste -sd, "$NOTES_FIXTURE/judge.calls")" 40,20
   assert_equal "$(jq -r .verdict "$FLEET_DISPATCH_DIR/verdicts.jsonl" | sort | uniq -c | xargs)" '60 skip'
   rm "$NOTES_FIXTURE/judge.calls" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
-  FAIL_CALL=1 run judge_sixty
+  FAIL_CALL=1 run judge_n 60
   assert_failure 1
   assert_equal "$(jq -r .verdict "$FLEET_DISPATCH_DIR/verdicts.jsonl" | sort | uniq -c | xargs)" '40 error 20 skip'
   rm "$NOTES_FIXTURE/judge.calls" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
-  FAIL_CALL=1 FAIL_RC=75 run judge_sixty
+  FAIL_CALL=1 FAIL_RC=75 run judge_n 60
   assert_failure 75
   assert_equal "$(wc -l < "$NOTES_FIXTURE/judge.calls")" 1
   [ ! -s "$FLEET_DISPATCH_DIR/verdicts.jsonl" ] || fail "a budget stop marked rows"
+}
+
+@test "judge: two failed calls in a row end the calls, and the rows not asked keep no error line" {
+  stub judge-stub 'echo call >> "$NOTES_FIXTURE/judge.calls"; exit 7'
+  run judge_n 200
+  assert_failure 1
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/judge.calls")" 2
+  assert_equal "$(jq -r .verdict "$FLEET_DISPATCH_DIR/verdicts.jsonl" | sort | uniq -c | xargs)" '80 error'
 }
 
 @test "end-reasons.sh: the ends that say nothing about the model, one list for every reader" {

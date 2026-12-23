@@ -18,12 +18,10 @@
 
 use super::fills::board_feed;
 use super::git::pass_fill;
-use super::handed::joined;
 use super::own_prs::inflight_done;
 use super::pass::Pass;
 use crate::json::{self, Value};
-use crate::links_rules::row_plan;
-use crate::planlinks::{gated_rows, open_rows};
+use crate::links_rules::{gated_rows, joined, open_rows, row_plan};
 use crate::queue::owners::{strip_icase, token, Item};
 
 /// plan-phases.sh plan_whole_rows: each open board row agent-queue add --plan filed for a whole plan,

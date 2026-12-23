@@ -241,7 +241,7 @@ fn by_the_human() -> bool {
 /// triage's promote, the trainee floor and a hand `fleet-dispatch fill`. The human's own Start passes it and
 /// the log says so. Each refusal is the ledger's promote `held` for the row.
 fn past_hold(r: &Row, hand: bool) -> Option<()> {
-    let Some(why) = verbs::held("promote") else {
+    let Some(why) = verbs::held_line("promote") else {
         return Some(());
     };
     let why = why.strip_prefix("held: ").unwrap_or(&why);
@@ -266,10 +266,7 @@ fn restarted(project: &str, line: &str, repeat: bool) -> Result<(String, String)
     let (_, comment) = line.split_once("<!--").ok_or(None)?;
     let id = Ere::new("id:([A-Za-z0-9_.-]+)").group(comment, 1);
     let item = sys::show(&id).filter(|_| !id.is_empty()).ok_or(None)?;
-    let active = sys::queue_read(&["list", "--json", "--state", "active"]);
-    let active = json::slurp(&active.out, "the queue")
-        .ok()
-        .filter(|_| active.ok());
+    let active = sys::queue_items(&["list", "--json", "--state", "active"]);
     let said = startrows::row_restart(project, &id, &item, active.as_deref(), repeat)?;
     let (id, status) = said.split_once(' ').unwrap_or((&said, ""));
     Ok((id.to_string(), status.to_string()))
@@ -311,10 +308,7 @@ fn read_gates(tags: &[String], pass: &str) -> Result<Gates, String> {
     if !pass.is_empty() {
         let gates = Gates::parse(pass);
         let gate = Ere::new(BOARD_GATED_RE);
-        if !tags
-            .iter()
-            .any(|t| gate.is_match(t) && gates.state(t).is_none())
-        {
+        if !tags.iter().any(|t| gate.is_match(t) && !gates.knows(t)) {
             return Ok(gates);
         }
     }
@@ -354,11 +348,16 @@ fn past_gates(r: &Row, line: &str, ask: &Ask) -> Option<Cleared> {
         if let Some(class) = g.strip_prefix("desk/").filter(|d| !d.is_empty()) {
             c.tags.push(format!("desk:{class}"));
             c.off.push(g);
-        } else if gates.state(&g).is_some() {
+        } else if gates.knows(&g) {
             c.gates.push(g);
         }
     }
-    let after = |g: &&String| g.starts_with("after/") && gates.state(g) == Some("pending");
+    let pending = |g: &str| {
+        gates
+            .of(g, key)
+            .is_some_and(|(state, _)| state == "pending")
+    };
+    let after = |g: &&String| g.starts_with("after/") && pending(g);
     let passed: Vec<String> = c.gates.iter().filter(after).cloned().collect();
     let passed = if ask.now { passed } else { Vec::new() };
     passed.iter().for_each(|g| gates.clear(g));
@@ -674,7 +673,7 @@ fn record(r: &Row, lane: &str, slug: &str, item: &NewItem) {
 /// closed status.
 fn open_line(r: &Row, ask: &Ask) -> Option<(String, Option<(String, String)>)> {
     let (project, key) = (&r.project, &r.key);
-    let Some(line) = feed::start_line(&r.prof, project, &r.lane, key) else {
+    let Some(line) = feed::row_line(&r.prof, project, &r.lane, key) else {
         return skip(project, &format!("{key} is not on the {} board", r.lane));
     };
     if line.starts_with("- [ ]") {
@@ -955,7 +954,7 @@ pub fn verb(args: &[String]) -> i32 {
     };
     let on = format!("on the {} {} board", r.project, r.lane);
     if raw.is_empty() {
-        match feed::start_line(&r.prof, &r.project, &r.lane, &r.key) {
+        match feed::row_line(&r.prof, &r.project, &r.lane, &r.key) {
             Some(l) => raw = l,
             None => return fail(1, format!("promote: {} is not {on}", r.key)),
         }

@@ -1,37 +1,22 @@
 //! The board as promote reads it: the shared feed, one row of it, a row's raw line by its key, whose
 //! words its `#requested` is, and the candidates snapshot a promoted row leaves.
 //!
-//! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
+//! Its `fleet-dispatch store` op (cli.rs routes each call to this table):
 //! promote-feed                                 `notes board --json --waiting`, a copy reused DISPATCH_FEED_TTL seconds; exit 1 when notes failed (row-facts.sh)
-//! start-line --profile F --project P --lane L KEY   the row's raw line on that board, or nothing (core.sh)
 
 use super::candidates::{keyed_rows, notes};
 use super::op::{text_out, Ops};
+use super::rowfacts::askers;
 use super::sys;
-use crate::call::need;
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
-pub(super) const OPS: &Ops =
-    &[
-        ("promote-feed", &[], 0, |_| {
-            Ok(feed_text().map_or(1, |t| text_out(&t)))
-        }),
-        (
-            "start-line",
-            &["--profile", "--project", "--lane"],
-            1,
-            |c| {
-                let prof = c.flag("--profile").unwrap_or("");
-                let (project, lane) = (need(c, "--project")?, need(c, "--lane")?);
-                Ok(start_line(prof, project, lane, c.word(0, "a row key")?)
-                    .map_or(0, |l| text_out(&l)))
-            },
-        ),
-    ];
+pub(super) const OPS: &Ops = &[("promote-feed", &[], 0, |_| {
+    Ok(feed_text().map_or(1, |t| text_out(&t)))
+})];
 
 /// The cached feed while it is younger than `ttl` seconds. A file dated in the future (a clock stepped
 /// back) is no fresh copy.
@@ -111,7 +96,8 @@ pub(super) fn details(row: Option<&Value>) -> String {
     lines.iter().map(Value::text).collect::<Vec<_>>().join("\n")
 }
 
-/// The board's rows as `key TAB raw line`, on every release: a row is found by its key wherever it is aimed.
+/// The board's rows as `key TAB raw line`, on every release and in `## Waiting`: a row is found by its key
+/// wherever it is, so a gated row's own gates answer a start by id (ar-10764).
 /// Read on the open release alone, a watch red's row aimed at a later one was refused as "not on the board as
 /// given" every pass, so store-sync-fresh sat 7h paged with no item (2026-12-01, ar-7282).
 pub(super) fn all_rows(prof: &str, project: &str, lane: &str) -> String {
@@ -123,60 +109,24 @@ pub(super) fn all_rows(prof: &str, project: &str, lane: &str) -> String {
     keyed_rows(&notes(prof, &w))
 }
 
-/// The raw line of that key on the board, else of the open row with that id in `## Waiting`, which
-/// `ptask list` leaves out: its own gates then answer, a pending one by name, and a cleared one is not "not on the
-/// board" until the next pass moves the row to Tasks (ar-10666, ar-10764).
-pub(super) fn start_line(prof: &str, project: &str, lane: &str, key: &str) -> Option<String> {
+/// row_line: the raw line of that key on the board; None when it is not there.
+pub(super) fn row_line(prof: &str, project: &str, lane: &str, key: &str) -> Option<String> {
     let rows = all_rows(prof, project, lane);
-    let line = rows
-        .lines()
-        .filter_map(|l| l.split_once('\t'))
-        .find(|(k, _)| *k == key);
-    if let Some((_, l)) = line.filter(|(_, l)| !l.is_empty()) {
-        return Some(l.to_string());
-    }
-    let r = sys::read(&["notes", "board", "--json", "--id", key], None);
-    let feed = json::parse(&r.out)?;
-    let row = row_of(&feed, project, key)?;
-    let is = |k: &str, want: &str| row.at(k).as_str() == Some(want);
-    (is("section", "waiting") && is("state", "open") && is("owner", lane))
-        .then(|| row.at("raw").text())
-}
-
-/// Whether an ingest event is the human's own words: a `want` of one of their surfaces, whoever relays it;
-/// `--want human` added outside any session by no named tool (a terminal, the human's Start); or
-/// `#requested` written by their hand.
-fn human_said(e: &Value) -> bool {
-    let at = |k: &str| crate::dispatch::key_text(e, k);
-    let (want, by) = (at("want"), at("by"));
-    let hand = at("session_id").is_empty() && (by.is_empty() || by == "human");
-    let said = ["text", "row", "why"].iter().map(|k| e.at(k));
-    matches!(want.as_str(), "focus" | "voice" | "request" | "meeting")
-        || (want == "human" && matches!(at("action").as_str(), "added" | "dup") && hand)
-        || (by == "human"
-            && hand
-            && said
-                .into_iter()
-                .find(|v| v.truthy())
-                .is_some_and(|v| v.text().contains("#requested")))
+    let mut rows = rows.lines().filter_map(|l| l.split_once('\t'));
+    let (_, line) = rows.find(|(k, _)| *k == key)?;
+    (!line.is_empty()).then(|| line.to_string())
 }
 
 /// Whose words the row's `#requested` is, as notes' ingest record says: `human`, `agent` for a row added or
 /// filed with none of theirs (a session's follow-up, the outbox), None for one the record does not reach, so
 /// its tag keeps its word.
 fn asker_in(log: &str, id: &str) -> Option<&'static str> {
-    let own: Vec<Value> = log
-        .lines()
+    // the record is tens of MB, and this asks about one row
+    let own: String = log
+        .split_inclusive('\n')
         .filter(|l| l.contains(id))
-        .filter_map(json::parse)
-        .filter(|e| e.at("id").as_str() == Some(id))
         .collect();
-    if own.iter().any(human_said) {
-        return Some("human");
-    }
-    own.iter()
-        .any(|e| matches!(e.at("action").as_str(), Some("added" | "filed")))
-        .then_some("agent")
+    askers(&own).remove(id)
 }
 
 pub(super) fn asker(id: &str) -> Option<&'static str> {
@@ -250,26 +200,12 @@ mod tests {
     }
 
     #[test]
-    fn the_asker_is_the_human_only_on_their_own_words() {
-        let one = |e: &str| asker_in(e, "a-1");
-        for e in [
-            r#"{"id":"a-1","want":"voice","session_id":"s"}"#,
-            r#"{"id":"a-1","want":"human","action":"added"}"#,
-            r#"{"id":"a-1","by":"human","action":"tagged","text":"x #requested"}"#,
-        ] {
-            assert_eq!(one(e), Some("human"), "{e}");
-        }
-        // a session's own `--want human`, a named tool's, and an outbox filing are the fleet's
-        for e in [
-            r#"{"id":"a-1","want":"human","action":"added","session_id":"s"}"#,
-            r#"{"id":"a-1","want":"human","action":"added","by":"outbox"}"#,
-            r#"{"id":"a-1","action":"filed"}"#,
-        ] {
-            assert_eq!(one(e), Some("agent"), "{e}");
-        }
-        // NEGATIVE CONTROL: a row the record does not reach, or only touches
-        assert_eq!(one(r#"{"id":"a-12","action":"added"}"#), None);
-        assert_eq!(one(r#"{"id":"a-1","action":"moved"}"#), None);
+    fn the_asker_is_read_from_the_rows_own_lines() {
+        let log = "{\"id\":\"a-1\",\"action\":\"filed\"}\n{\"id\":\"a-12\",\"want\":\"voice\"}\n";
+        assert_eq!(asker_in(log, "a-1"), Some("agent"));
+        assert_eq!(asker_in(log, "a-12"), Some("human"));
+        // NEGATIVE CONTROL: a row the record does not reach
+        assert_eq!(asker_in(log, "a-2"), None);
     }
 
     #[test]

@@ -19,7 +19,7 @@ pub struct Notes<'a> {
     /// planlinks::loose's rows
     pub loose: Vec<Value>,
     pub prio: Option<Value>,
-    /// release_kpis' `{overdue, drift}`
+    /// The release link's `{overdue, drift}` (native/release.rs)
     pub release: Option<Value>,
     pub lead: Option<Value>,
     /// CHAIN_DAYS and BENCH_LEAD_DAYS, as written

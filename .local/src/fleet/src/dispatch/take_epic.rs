@@ -7,7 +7,8 @@ use super::promote::{skip, Row, Rules};
 use super::sys;
 use crate::call::say;
 use crate::json::{self, Value};
-use crate::planlinks::{self, gated_rows, BOARD_GATED_RE};
+use crate::links_rules::gated_rows;
+use crate::planlinks::{self, BOARD_GATED_RE};
 use crate::queue::owners::Item;
 use crate::queue::{admit, epicplans, story};
 use agent_core::caller::base;
@@ -120,10 +121,7 @@ fn chains(project: &str, id: &str, board: &Value) -> Chains {
     if plans.is_empty() {
         return Chains::None;
     }
-    let active = sys::queue_read(&["list", "--json", "--state", "active"]);
-    let active = json::slurp(&active.out, "the queue")
-        .ok()
-        .filter(|_| active.ok());
+    let active = sys::queue_items(&["list", "--json", "--state", "active"]);
     let (Some(orphans), Some(active)) = (planlinks::orphans(), active) else {
         return no(
             ": the plan ledger, sessions or queue cannot be read, so its plans' chains cannot be",
@@ -146,7 +144,7 @@ fn chains(project: &str, id: &str, board: &Value) -> Chains {
         }
     }
     if !wait.is_empty() {
-        return no(&format!(" waits on the human: its plan {} has no approval in the last {} days (plan-approved.sh), or the session that approved it is still live", wait.join(" "), planlinks::PLAN_LEDGER_DAYS));
+        return no(&format!(" waits on the human: its plan {} has no approval in the last {} days (plan-approved.sh), or the session that approved it is still live", wait.join(" "), planlinks::LEDGER_DAYS));
     }
     let queued = queue.into_iter().filter(|f| queue_chain(project, id, f));
     flight.extend(queued.map(|f| base(f).to_string()));

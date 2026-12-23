@@ -392,7 +392,7 @@ fn stamp(cx: &Ctx, it: &Value, slug: &str, rf: &str, owner: &str, try1: &str, cl
 }
 
 /// The item's tier as `fleet-dispatch item-tier` prints it, the gate agent-land checks at land;
-/// "3" when it cannot be read, as agent-land's gates.sh counts an unreadable tier.
+/// "3" when it cannot be read, as agent-land's review gate counts an unreadable tier.
 fn tier(slug: &str) -> String {
     let Ok(exe) = crate::front::own_exe() else {
         return "3".into();

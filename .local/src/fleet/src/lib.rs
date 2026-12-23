@@ -5,6 +5,7 @@
 #![warn(unused_crate_dependencies)]
 
 pub mod acct;
+pub mod ancestry;
 pub mod ask;
 pub mod bench;
 pub mod board_keys;
@@ -38,8 +39,10 @@ pub mod plans;
 pub mod promtext;
 pub mod proof;
 pub mod queue;
+pub mod release_state;
 pub mod row_tags;
 pub mod runtypes;
+pub mod sandbox;
 pub mod schedules;
 pub mod session_outcomes;
 pub mod sessions;
@@ -122,12 +125,41 @@ pub(crate) fn status(cmd: &mut std::process::Command) -> std::io::Result<std::pr
     busy_retry(BUSY_BUDGET, || cmd.status())
 }
 
-/// Field `i` of a tab-separated row, as awk -F'\t' reads it (empty past the last).
 /// `$k`, empty when unset or not unicode.
 pub(crate) fn var(k: &str) -> String {
     std::env::var(k).unwrap_or_default()
 }
 
+/// An exit status as bash reads it: the code, or 128 + the signal that killed it.
+pub(crate) fn rc_of(s: std::process::ExitStatus) -> i32 {
+    use std::os::unix::process::ExitStatusExt;
+    s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0))
+}
+
+/// `${K:-default}`.
+pub(crate) fn var_or(k: &str, default: &str) -> String {
+    env_set(k).unwrap_or_else(|| default.into())
+}
+
+/// A variable as bash's `${NAME:-}` reads it: empty is unset.
+pub(crate) fn env_set(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.is_empty())
+}
+
+/// The first executable `name` on PATH, as `command -v` finds it.
+pub(crate) fn which(name: &str) -> Option<std::path::PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|d| d.join(name))
+        .find(|p| agent_core::paths::executable(p))
+}
+
+/// A shell word in single quotes, one word to bash and zsh.
+pub(crate) fn quoted(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+/// Field `i` of a tab-separated row, as awk -F'\t' reads it (empty past the last).
 pub(crate) fn field(row: &str, i: usize) -> &str {
     row.split('\t').nth(i).unwrap_or("")
 }
@@ -151,10 +183,10 @@ pub mod front {
             "agent-land" => Some(env!("FLEET_BASH_HASH_AGENT_LAND")),
             "agent-usage" => Some(env!("FLEET_BASH_HASH_AGENT_USAGE")),
             "agentctl-session-outcomes" => Some(env!("FLEET_BASH_HASH_AGENTCTL_SESSION_OUTCOMES")),
-            "day-log" => Some(env!("FLEET_BASH_HASH_DAY_LOG")),
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
             "fleet-dispatch" => Some(env!("FLEET_BASH_HASH_FLEET_DISPATCH")),
             "fleet-sessions" => Some(env!("FLEET_BASH_HASH_FLEET_SESSIONS")),
+            "release-state" => Some(env!("FLEET_BASH_HASH_RELEASE_STATE")),
             _ => None,
         }
     }

@@ -969,7 +969,7 @@ not json'
   # (switched off, it stays on the board: fleet_dispatch_run_gates_part2.bats "a kind that is off")
   assert_equal "$(jq -r .release.enabled "$DISPATCH_KINDS")" true
   # a trainee never takes one: a release ends on live proof its sandbox cannot reach
-  ! dispatch_store trainee-kind-ok --kinds "$DISPATCH_KINDS" release || fail "a trainee may take a release row"
+  assert_equal "$(jq -r .release.trainee "$DISPATCH_KINDS")" false
   # a feat item still starts /one-shot and lands a PR (negative control)
   run item_brief '{"slug": "f", "mode": "oneshot", "project": "game", "title": "feat(game): a mode", "task": "feat(game): a mode"}'
   assert_line --index 0 '/one-shot feat(game): a mode'
