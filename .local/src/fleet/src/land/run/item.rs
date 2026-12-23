@@ -101,6 +101,7 @@ impl Land {
                 self.c.body = b;
                 Ok(())
             }
+            // gate: none
             Err(e) => fail("item-line", format!("{} pr view: {e}", self.api())),
         }
     }
@@ -130,6 +131,7 @@ impl Land {
         } else {
             (from, format!(", or pass --repo {here} for {here}#{pr}"))
         };
+        // gate: none
         fail("repo", format!("#{pr} is {} ({from}), but this checkout's {} is {here}: run from a checkout of {want}{or}", c.pr_ref, c.remote))
     }
 
@@ -193,6 +195,7 @@ impl Land {
             return Ok(());
         }
         let has = if refs.is_empty() { "no PR".to_string() } else { refs.join(" ") };
+        // gate: none
         fail("match", format!("#{} ({}, from {}) is merged, and nothing ties it to {item}: its body has no \"Item: {item}\" line, its head {} is not in this checkout's HEAD, and the item records {has}. A PR in another repo: run from a checkout of it, with --repo <owner>/<repo>. If #{} replaced {item}'s own PR and you closed that one: --supersedes <its number>", c.pr, c.pr_ref, c.head_ref, cut(&c.head), c.pr, item = c.item))
     }
 
@@ -217,31 +220,38 @@ impl Land {
         self.c.pr.clone_from(&pr);
         let old = match read.map(|t| json::parse(&t).unwrap_or(Value::Null)) {
             Ok(v) => v,
+            // gate: none
             Err(e) => return die(format!("--supersedes {sup}: {api} pr view {sup} in {repo}: {e}")),
         };
         match old.str_at("state") {
             "CLOSED" => {}
+            // gate: none
             "MERGED" => return die(format!("--supersedes {sup}: #{sup} merged, so nothing replaced it: land it with agent-land {sup}")),
             st => {
                 let st = if st.is_empty() { "unreadable" } else { st };
+                // gate: none
                 return die(format!("--supersedes {sup}: #{sup} in {repo} is {st}, not closed: close it first (gh pr close {sup} --comment \"superseded by #{pr}\"), then re-run"));
             }
         }
         let merged = match self.c.op("pr-view", &[], &["mergedAt", ".mergedAt"]) {
             Ok(t) => t,
+            // gate: none
             Err(e) => return die(format!("--supersedes {sup}: {api} pr view {pr}: {e}")),
         };
         let stamp = |s: &str| crate::clock::epoch_of(s);
         let (Some(opened), Some(merged)) = (stamp(old.str_at("createdAt")), stamp(&merged)) else {
+            // gate: none
             return die(format!("--supersedes {sup}: cannot read when #{sup} opened or #{pr} merged"));
         };
         if merged < opened {
+            // gate: none
             return die(format!("--supersedes {sup}: #{pr} merged before #{sup} was opened, so it did not replace it"));
         }
         let head = old.str_at("headRefOid");
         let open_pr = self.c.of("open_pr");
         let recorded = self.item_prs().iter().chain([&open_pr]).any(|r| *r == own || *r == sup);
         if !has_item(old.str_at("body"), &item) && !in_head(head) && !recorded {
+            // gate: none
             return die(format!("--supersedes {sup}: nothing ties #{sup} to {item}: its body has no \"Item: {item}\" line, its head {} is not in this checkout's HEAD, and the item does not record it", cut(head)));
         }
         self.sup_ref = own;
@@ -296,6 +306,7 @@ impl Land {
         let new = new.trim_end_matches('\n').to_string();
         let r = self.c.op_fed("pr-edit-body", &format!("{new}\n"));
         if r.rc != 0 {
+            // gate: none
             return fail("item-line", format!("{} pr edit: {}", self.api(), last(&r)));
         }
         self.c.body = new;
@@ -315,6 +326,7 @@ impl Land {
             return Ok(["again", "rerun"][usize::from(closed)]);
         }
         let Some(own) = c.nwo() else {
+            // gate: al-item-pr-gate
             return die(format!("queue item {item} is done, and #{pr} names no repo to add it under"));
         };
         // An open item can still say it carries more PRs; a done one cannot.
@@ -325,7 +337,9 @@ impl Land {
         };
         for r in &refs {
             match r.rsplit_once('#').filter(|(repo, _)| repo.contains('/')) {
+                // gate: al-item-pr-gate
                 None => return die(format!("queue item {item} is {state} and already carries a bare pr:{r}, which names no repo to tell #{pr} apart from")),
+                // gate: al-item-pr-gate
                 Some((repo, _)) if repo == own => return die(format!("queue item {item} is {state} and already carries {r}, and an item carries one PR per repo: give #{pr} its own item (agent-queue add --running), then --item <that slug>{out}")),
                 _ => {}
             }
@@ -399,6 +413,7 @@ impl Land {
                 continue;
             }
             let Some((repo, n)) = r.rsplit_once('#').filter(|(repo, _)| repo.contains('/')) else {
+                // gate: none
                 return die(format!("queue item {item} records pr:{r} with no merge, and a bare number names no repo to look it up in"));
             };
             let dir = self.c.forge_pr(&["dir", r]).unwrap_or_default();
@@ -409,15 +424,19 @@ impl Land {
             let out = match rc {
                 0 => out,
                 3 => "CLOSED".into(),
+                // gate: none
                 _ => return die(format!("reading {r} from its forge failed (so_pr_view rc {rc}): re-run")),
             };
             match out.as_str() {
+                // gate: none
                 "MERGED" => return die(format!("queue item {item} records {r}, which its forge reads MERGED with no merge commit: record it (agent-queue set {item} merged=<sha>), then re-run")),
+                // gate: none
                 "CLOSED" => return die(format!("queue item {item} records {r}, closed unmerged or not found: drop it from the item's pr: (agent-queue set {item} pr=...), then re-run")),
                 "OPEN" if self.c.partial => continue,
                 sha if sha.len() == 40 && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) => {
                     self.prior_oid.insert(r.clone(), out);
                 }
+                // gate: none
                 _ => return die(format!("queue item {item} records {r}, which is {out}: land it first (agent-land {n} --repo {repo} --item {item} --partial), then #{pr}")),
             }
         }
@@ -516,6 +535,6 @@ mod tests {
         assert_eq!((it.str_at("pr"), it.str_at("merged")), ("o/s#2", "bb"));
         let mut it = json::parse(r#"{"pr":"o/r#1 o/s#2","merged":"aa"}"#).unwrap();
         without(&mut it, ["o/r#1", "1"]);
-        assert_eq!(it.str_at("pr"), "o/r#1 o/s#2"); // out of step: settle_prior refuses it
+        assert_eq!(it.str_at("pr"), "o/r#1 o/s#2"); // out of step: settle_prior stops on it
     }
 }

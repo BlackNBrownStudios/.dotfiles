@@ -80,7 +80,7 @@ pub(super) fn board(args: &[&str]) -> Option<Value> {
 }
 
 /// The one row of FEED that KEEP takes; None for none, or two.
-fn one<'a>(feed: &'a Value, keep: impl Fn(&Value) -> bool) -> Option<&'a Value> {
+fn one(feed: &Value, keep: impl Fn(&Value) -> bool) -> Option<&Value> {
     let mut hits = feed.at("rows").items().iter().filter(|r| keep(r));
     hits.next().filter(|_| hits.next().is_none())
 }
@@ -236,7 +236,7 @@ impl Land {
             return if self.row.is_none() { self.record_closed_row(&id) } else { Ok(()) };
         };
         let row = Row::of(hit);
-        if let Some(back) = Some(row.id()).filter(|_| sweep).and_then(|r| self.returned_last(&r)) {
+        if let Some(back) = sweep.then(|| row.id()).and_then(|r| self.returned_last(&r)) {
             let note = self.part_note();
             println!("item-row: Task: {id} is the row of {back}, returned unfinished, so it is not linked: once #{} merges it goes back to open with \"{note}\"", self.c.pr);
             let noted = hit.at("details").items().iter().any(|d| d.as_str() == Some(&note));
@@ -252,6 +252,7 @@ impl Land {
         let id = row.id();
         let mut args = vec!["link", self.c.item.as_str(), &id];
         args.extend(words.iter().map(String::as_str));
+        // gate: none
         self.c.aq_do(&args).or_else(|e| fail("item", format!("linking row {id}: {e}")))?;
         self.item_again()?;
         self.set_row();

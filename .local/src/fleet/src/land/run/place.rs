@@ -132,6 +132,7 @@ fn lock(dir: &str, pr: &str) -> Option<(String, String)> {
         let _ = git(&["-C", &top, "worktree", "unlock", &top]);
     }
     let me = std::process::id();
+    // gate: none
     let reason = format!("agent-land pid {me}: #{pr} is landing in it; wt reap and gc keep it, git worktree remove refuses it");
     git_ok(&["-C", &top, "worktree", "lock", "--reason", &reason, &top]).then_some((top, file))
 }

@@ -128,8 +128,10 @@ impl Land {
         let n = git(&["rev-list", "--count", &format!("HEAD..{}", self.c.onto())]);
         match n.map(|n| n.parse()) {
             Ok(Ok(n)) => Ok(n),
-            Ok(Err(e)) => fail("fetch", format!("git rev-list --count: {e}")), // gate: none
-            Err(e) => fail("fetch", e),                                         // gate: none
+            // gate: none
+            Ok(Err(e)) => fail("fetch", format!("git rev-list --count: {e}")),
+            // gate: none
+            Err(e) => fail("fetch", e),
         }
     }
 
@@ -343,7 +345,8 @@ impl Land {
     /// queue (GH006).
     fn push_ready(&mut self) -> Gate {
         if self.c.cross {
-            return fail("push", format!("the PR head is on a fork: git push HEAD to that fork's {}, then re-run", self.c.head_ref)); // gate: none
+            // gate: none
+            return fail("push", format!("the PR head is on a fork: git push HEAD to that fork's {}, then re-run", self.c.head_ref));
         }
         if self.queue_on() && !self.dequeue() {
             // gate: none

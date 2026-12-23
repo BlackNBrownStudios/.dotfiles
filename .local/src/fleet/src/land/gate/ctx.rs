@@ -348,19 +348,19 @@ impl Ctx {
         chain_event("land", "land-failed", &self.project, what, &flags);
     }
 
-    /// Print STOP as the entry's fail and die print theirs, record a failed step, and give the exit.
+    /// Print STOP, record a failed step, and give the exit.
     pub fn stopped(&self, stop: Stop) -> i32 {
         match stop {
             Stop::Exit(rc) => rc,
             Stop::Die(why) => {
                 eprintln!("agent-land: {why}");
-                2 // mechanism: the entry's usage and refusal exit
+                2 // mechanism: a landing's usage and refusal exit
             }
             Stop::Fail(step, cause) => {
                 let cause = format!("{cause}{}", self.next());
                 eprintln!("agent-land: {step} failed: {cause}");
                 self.land_failed(step, &cause);
-                1 // mechanism: the entry's failed-step exit
+                1 // mechanism: a landing's failed-step exit
             }
         }
     }

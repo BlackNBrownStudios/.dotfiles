@@ -101,7 +101,7 @@ impl Pr {
         }
     }
 
-    /// `OWNER/REPO` of `--pr-ref` (bash's `${pr_ref%#*}`).
+    /// `OWNER/REPO` of `--pr-ref`.
     pub(super) fn owner_repo(&self) -> &str {
         self.pr_ref
             .rsplit_once('#')
@@ -136,7 +136,7 @@ impl GhFail {
         format!("{}{}", String::from_utf8_lossy(&self.out), self.err)
     }
 
-    /// Each on its own stream, as bash's gh wrapper left them; exit 1.
+    /// Each on its own stream; exit 1.
     fn show(self) -> i32 {
         let _ = std::io::stdout().write_all(&self.out);
         eprint!("{}", self.err);
@@ -158,7 +158,7 @@ pub(super) fn reaped(cmd: &mut Command, pr: &Pr) {
     }
 }
 
-/// gh, its stdout on success (a warning on stderr is dropped, as bash's gh wrapper did), else what
+/// gh, its stdout on success (a warning on stderr is dropped), else what
 /// it printed. From a reaped cwd it runs from /, with the PR's repo in GH_REPO unless one is set.
 pub(super) fn gh(args: &[String], input: Option<&[u8]>, pr: &Pr) -> Result<Vec<u8>, GhFail> {
     let mut cmd = Command::new("gh");
@@ -281,7 +281,7 @@ fn fj_pr<N: Net>(cl: &mut Client<N>, fj: &str, n: &str) -> Result<String, Fail> 
     api::json_line(&pr.with_branch())
 }
 
-/// What QUERY, one of the bash's own to `gh pr view -q`, reads of a PR, as `jq -r` prints it: `.a.b` paths
+/// What QUERY, one a landing gives `gh pr view -q`, reads of a PR, as `jq -r` prints it: `.a.b` paths
 /// joined by ` + " " + ` (one that is no string through `(... | tostring)`), the labels' names, or
 /// `{a, b} | tojson`. None for a query of any other shape.
 fn read_query(pr: &Value, query: &str) -> Option<String> {
@@ -897,7 +897,7 @@ mod tests {
     }
 
     #[test]
-    fn a_query_the_bash_asks_reads_as_jq_read_it() {
+    fn a_query_a_landing_asks_reads_as_jq_read_it() {
         let pr = v(
             r#"{"state":"OPEN","headRefOid":"abc","isCrossRepository":true,"body":"a \"b\"\nc","mergedAt":null,"labels":[{"name":"x"},{"name":"y z"}],"mergeCommit":null}"#,
         );

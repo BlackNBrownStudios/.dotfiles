@@ -83,7 +83,7 @@ mod tests {
     }
 
     #[test]
-    fn a_gate_it_does_not_know_is_refused_not_passed() {
+    fn a_gate_it_does_not_know_never_passes() {
         for words in [&["gate", "--", "bogus"][..], &["gate", "--", "pin", "x"], &["gate", "--", "ledger", "maybe", "k"], &["gate"]] {
             let call = Call::parse(&crate::call::strs(words), &[]).unwrap();
             assert!(dispatch(&call).is_err(), "{words:?}");

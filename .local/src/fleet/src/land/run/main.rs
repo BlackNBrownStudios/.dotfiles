@@ -170,9 +170,11 @@ impl Land {
         if self.c.of("state") == "done" {
             let item = &self.c.item;
             if self.c.partial {
+                // gate: none
                 return die(format!("--partial needs an open item; {item} is already done"));
             }
             if self.failing() {
+                // gate: none
                 return die(format!("--verdict fail needs an open item; {item} is already done, so there is nothing to send back to the queue"));
             }
         }
@@ -198,6 +200,7 @@ impl Land {
             lastline(&err)
         );
         if self.c.repo.is_empty() {
+            // gate: none
             return die(format!("{why}, and --repo only picks the repo gh reads. Run it from a checkout of the PR repo"));
         }
         if self.home(Some(&why))? {
@@ -215,6 +218,7 @@ impl Land {
             let own = fj.split_once('/').map_or("", |(_, r)| r);
             if !self.c.repo.is_empty() && !self.c.repo.eq_ignore_ascii_case(own) {
                 let (pr, repo) = (&self.c.pr, &self.c.repo);
+                // gate: none
                 return die(format!("#{pr} is in {repo} ({}), but this checkout's Forgejo repo is {own}: run from a checkout of {repo}", self.repo_from));
             }
         }
@@ -239,9 +243,11 @@ impl Land {
             return Ok(());
         }
         if c.plan.is_empty() || c.phase.is_empty() {
+            // gate: none
             return die("--plan and --phase go together");
         }
         if !std::path::Path::new(&c.plan).is_file() {
+            // gate: none
             return die(format!("no plan file: {}", c.plan));
         }
         if let Some((canon, _)) = plans::pointer(&c.plan, &crate::var("HOME")) {
@@ -251,6 +257,7 @@ impl Land {
         let pr = format!("#{}", c.pr);
         let r = c.aq(&["plan-tick", &c.plan, &pr, "--phase", &c.phase, "--dry-run"]);
         if r.rc != 0 {
+            // gate: none
             return die(format!("plan: {}", format!("{}{}", r.out, r.err).trim_end()));
         }
         Ok(())
@@ -290,6 +297,7 @@ impl Land {
         let merged = self.state == "MERGED";
         if !self.c.verdict.is_empty() {
             if merged {
+                // gate: none
                 return die(format!("#{} is merged already, so --verdict has nothing to gate", self.c.pr));
             }
             self.own_head()?;

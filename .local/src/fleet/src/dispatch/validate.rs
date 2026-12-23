@@ -16,8 +16,7 @@
 //! - `fj-pr-read -- FJ N`: the brief's command that reads Forgejo PR N of FJ (host/owner/repo),
 //!   its token on curl's stdin, never its argv, where ps shows it (fj_pr_checkout, start.sh).
 //!
-//! `validate_slug` is pr-slug.sh's validate_item_slug, which agent-land's bash still names the item
-//! by: tests/unit/pr_slug.bats and the tests here pin the same names, so the two cannot drift.
+//! `validate_slug` is the one name of a validate item, which a landing (`land::gate::review`) names it by too.
 
 use super::sys::{last_line, logline, queue, queue_ran, show, split_ref, TOOL};
 use crate::call::say;
@@ -263,13 +262,13 @@ mod tests {
         assert_eq!(s.len(), 40);
         let s = validate_slug("abcdefghijklmnopqrstuvw", HEAD);
         assert_eq!(s.len(), 40);
-        assert_eq!(s, "validate-abcdefghijklmno-630e3a-01234567"); // pr-slug.sh's answer
+        assert_eq!(s, "validate-abcdefghijklmno-630e3a-01234567");
     }
 
     #[test]
     fn a_cut_on_a_dash_leaves_no_double_dash_and_no_head_gives_the_prefix() {
         let s = validate_slug("abcdefghijklmn-pqrstuvwxyz", HEAD);
-        assert_eq!(s, "validate-abcdefghijklmn-14ca22-01234567"); // pr-slug.sh's answer
+        assert_eq!(s, "validate-abcdefghijklmn-14ca22-01234567");
         let pre = validate_slug("red-arc-org-light-no-data-the-home-healt", "");
         assert_eq!(
             validate_slug("red-arc-org-light-no-data-the-home-healt", HEAD),

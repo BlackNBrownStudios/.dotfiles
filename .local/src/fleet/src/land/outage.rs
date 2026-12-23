@@ -366,7 +366,7 @@ fn pick(pr: &Pr, remote: &str, base: &str) -> Result<String, String> {
 // open incident on Actions or Webhooks, a ruleset this caller may bypass, a head with no check and no
 // run that reached the remote the quiet time ago or more, and a pick the worker can run in minutes. Each
 // refusal names the normal landing, which outage_wait carries to recovery. That the caller is the human
-// is checked by the entry, with --admin's.
+// is checked by the landing, with --admin's.
 fn gate(c: &Call, pr: &Pr) -> Result<(String, String), String> {
     let n = &pr.n;
     // gate: al-outage-land
@@ -501,7 +501,7 @@ fn run_on_worker(c: &Call, pr: &Pr) -> Result<(String, String), String> {
     Ok((counted(&text).unwrap_or("").to_string(), w))
 }
 
-/// The forge's name as the entry says it.
+/// The forge's name as a landing says it.
 fn api(pr: &Pr) -> &'static str {
     if pr.fj.is_empty() {
         "gh"

@@ -77,7 +77,8 @@ impl Land {
         }
         let got = self.c.op_ran("pr-reopen", &[], &[]);
         if got.rc != 0 {
-            return fail("checks", got.out.trim_end()); // gate: none
+            // gate: none
+            return fail("checks", got.out.trim_end());
         }
         println!("outage: closed and reopened #{}, which starts the head's run", self.c.pr);
         Ok(())
@@ -90,7 +91,8 @@ impl Land {
         if got.rc == 0 {
             return Ok(out.to_string());
         }
-        fail(step, if out.is_empty() { last(&got) } else { out.to_string() }) // gate: none
+        // gate: none
+        fail(step, if out.is_empty() { last(&got) } else { out.to_string() })
     }
 
     /// `--outage`'s gate: an open incident, on a GitHub head whose own checks it holds up.

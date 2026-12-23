@@ -314,7 +314,8 @@ impl Land {
         for l in &lines[lines.len().saturating_sub(PUSH_SHOW)..] {
             eprintln!("  {l}");
         }
-        fail("push", push_why(&text)) // gate: none
+        // gate: none
+        fail("push", push_why(&text))
     }
 
     /// Count one lost connection and wait a poll, or stop at checks once the tries are spent. TEXT is the read's

@@ -60,6 +60,7 @@ impl Args {
             if let Some((slot, needs)) = into {
                 i += 1;
                 let Some(v) = argv.get_mut(i).filter(|v| !v.is_empty()) else {
+                    // gate: none
                     return die(format!("{word} needs {needs}"));
                 };
                 if word == "--plan" {
@@ -90,7 +91,9 @@ impl Args {
                 eprint!("{USAGE}");
                 return Err(Stop::Exit(2));
             }
+            // gate: none
             w if w.starts_with('-') => return die(format!("unknown flag: {w}")),
+            // gate: none
             _ if !self.pr.is_empty() => return die("one PR only"),
             pr => self.pr = pr.to_string(),
         }
@@ -120,6 +123,7 @@ impl Args {
             ),
         ];
         if let Some((_, why)) = rules.into_iter().find(|(ok, _)| !ok) {
+            // gate: none
             return die(why);
         }
         // A fail verdict lands nothing, so a phase has nothing to protect on it.
@@ -149,7 +153,9 @@ impl Land {
         if self.c.item.is_empty() {
             let mine = self.c.aq(&["mine"]);
             match mine.rc {
+                // gate: none
                 crate::EX_TEMPFAIL => return die("the queue is locked by another writer: re-run (agent-queue mine)"),
+                // gate: none
                 2 => return die("more than one queue item records this session: pass --item <slug> (agent-queue mine)"),
                 _ => self.c.item = mine.out.trim().to_string(),
             }
@@ -158,6 +164,7 @@ impl Land {
         self.c.implied = !self.implied.is_empty();
         let item = self.c.item.clone();
         if item.is_empty() {
+            // gate: none
             return die("no queue item for this session: agent-queue add --running --project <p> \"<type(area): title>\" (or claim one), then re-run");
         }
         // gate: none
@@ -168,6 +175,7 @@ impl Land {
         match (c.of("state").as_str(), c.of("outcome").as_str(), c.of("end_reason").as_str()) {
             ("running" | "review" | "queued", ..) | ("done", "landed", _) => Ok(false),
             ("done", _, "returned") => Ok(true),
+            // gate: none
             (state, ..) => die(format!("queue item {item} is {state} {}, not open", c.of("status"))),
         }
     }
@@ -189,6 +197,7 @@ impl Land {
         match hits[..] {
             [] => {}
             [one] => (self.c.repo, self.repo_from) = (one.to_string(), "the item's pr:".into()),
+            // gate: none
             _ => return die(format!("queue item {} records {tail} in {}: pass --repo <owner>/<repo>", self.c.item, hits.join(" "))),
         }
         Ok(())
@@ -197,7 +206,6 @@ impl Land {
     /// `--admin` and `--outage` are the human's. The caller is what the process tree derives, whatever its environment
     /// claims, and the item's own origin is a second fact: an item dispatch or an ask started never skips a review. A
     /// dispatched session refused for want of one found `--admin` in the help and merged a client's PR (ar-6083).
-    // gate: al-admin-human
     pub(super) fn admin_human(&self) -> Gate {
         if !self.admin {
             return Ok(());
@@ -207,6 +215,7 @@ impl Land {
         if kind == agent_core::caller::Kind::Human && ["", "hand", "resume"].contains(&origin.as_str()) {
             return Ok(());
         }
+        // gate: al-admin-human
         die(format!(
             "{} is the human's: queue item {}{}, caller kind {}; only a session the human opened may skip a review, so nothing merged. A PR waiting on a required review waits for the human: agent-ask post, then stop",
             ["--admin", "--outage"][usize::from(self.c.outage)],
@@ -234,6 +243,7 @@ impl Land {
         let why = format!("agent-land #{pr} lands it: the session that returned it ended on its ask");
         if let Err(e) = self.c.aq_do(&["reopen", &item, "--why", &why]) {
             if self.c.show(&item).is_none_or(|it| it.str_at("state") != "running") {
+                // gate: none
                 return die(format!("queue item {item} was returned to its board row and could not be reopened, so nothing merged: {e}"));
             }
             eprintln!("item: {item} reopened, but: {e}");
@@ -243,6 +253,7 @@ impl Land {
             eprintln!("item: could not record this session on {item} (agent-queue claim)");
         }
         let Some(it) = self.c.show(&item) else {
+            // gate: none
             return die(format!("queue item {item} was reopened but could not be read again: re-run"));
         };
         self.c.it = it;
@@ -296,7 +307,7 @@ mod tests {
         Args::read(&mut crate::call::strs(words))
     }
 
-    fn refused(words: &[&str]) -> String {
+    fn stop_of(words: &[&str]) -> String {
         match read(words) {
             Err(Stop::Die(why)) => why,
             Err(s) => format!("{s:?}"),
@@ -320,7 +331,7 @@ mod tests {
     }
 
     #[test]
-    fn a_wrong_word_is_refused() {
+    fn a_wrong_word_stops_the_parse() {
         for (words, why) in [
             (&["x"][..], "a PR number is required (try --help)"),
             (&["1", "2"], "one PR only"),
@@ -331,9 +342,9 @@ mod tests {
             (&["1", "--repo", "a/b/c"], "--repo takes <owner>/<repo>, not a/b/c"),
             (&["1", "--body-only"], "--body-only goes with --verdict fail"),
         ] {
-            assert_eq!(refused(words), why);
+            assert_eq!(stop_of(words), why);
         }
-        assert!(refused(&["1", "--supersedes", "1"]).starts_with("--supersedes takes the number"));
-        assert_eq!(refused(&["--help"]), "Exit(2)");
+        assert!(stop_of(&["1", "--supersedes", "1"]).starts_with("--supersedes takes the number"));
+        assert_eq!(stop_of(&["--help"]), "Exit(2)");
     }
 }

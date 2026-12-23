@@ -408,7 +408,7 @@ fn failed(c: &Ctx, vslug: &str, at: &str) -> Gate {
     }
     eprintln!("agent-land: validate failed: {vslug} failed #{pr} on {at}; #{pr} stays open and {item} is back in the queue with its findings");
     c.land_failed("validate", &format!("{vslug} failed it"));
-    Err(Stop::Exit(1)) // mechanism: the entry's failed-step exit
+    Err(Stop::Exit(1)) // mechanism: a landing's failed-step exit
 }
 
 #[cfg(test)]

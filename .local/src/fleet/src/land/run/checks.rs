@@ -98,7 +98,8 @@ impl Land {
             return Ok(false);
         }
         if let Some(why) = self.no_checks_refusal() {
-            return fail("checks", why); // gate: al-no-checks
+            // gate: al-no-checks
+            return fail("checks", why);
         }
         println!("checks: none reported");
         Ok(true)
@@ -111,7 +112,8 @@ impl Land {
         if got.rc != 0 {
             let why = format!("{}{}", got.out, got.err);
             if !net_error(why.trim_end()) {
-                return fail("checks", format!("Forgejo status read: {}", last(&got))); // gate: none
+                // gate: none
+                return fail("checks", format!("Forgejo status read: {}", last(&got)));
             }
             self.net_retry(why.trim_end())?;
             return Ok(Read::Fresh);
@@ -123,7 +125,8 @@ impl Land {
                 println!("checks: green");
                 Read::Green
             }
-            "FAIL" => return fail("checks", names(&ci.reds)), // gate: none
+            // gate: none
+            "FAIL" => return fail("checks", names(&ci.reds)),
             "PENDING" => {
                 self.nap(self.k.pending_poll);
                 Read::Fresh
@@ -162,7 +165,8 @@ impl Land {
         if net_error(why) {
             return self.net_retry(why);
         }
-        fail("checks", format!("{what}: {}", lastline(why))) // gate: none
+        // gate: none
+        fail("checks", format!("{what}: {}", lastline(why)))
     }
 
     /// The verdict of a watch that ended with no red. gh counts a cancelled check as neither failed nor pending, so a
@@ -274,7 +278,8 @@ impl Land {
             Err(why) if net_error(&why) => self.net_retry(&why)?,
             // gate: none
             Err(why) => return fail("checks", format!("{named} (reading the runs on the head: {})", lastline(&why))),
-            Ok(0) => return fail("checks", format!("{named}{}", self.lost_runner_note(rollup))), // gate: none
+            // gate: none
+            Ok(0) => return fail("checks", format!("{named}{}", self.lost_runner_note(rollup))),
             Ok(_) => {
                 println!("checks: red: {named}; waiting on the newer run of its workflow on the head");
                 self.nap(self.k.queued_poll);
@@ -298,7 +303,8 @@ impl Land {
             return Ok(Read::Fresh);
         }
         if !read_err.is_empty() {
-            return fail("checks", format!("reading the failed checks: {}", lastline(read_err))); // gate: none
+            // gate: none
+            return fail("checks", format!("reading the failed checks: {}", lastline(read_err)));
         }
         // Only skipping checks is no verdict: the run that reports the real check may not have a check yet (playground
         // #2682). Read as none reported, so the open-runs count waits on it.
@@ -338,7 +344,8 @@ impl Land {
                 }
             }
         }
-        fail("checks", format!("{failed}{}", self.lost_runner_note(""))) // gate: none
+        // gate: none
+        fail("checks", format!("{failed}{}", self.lost_runner_note("")))
     }
 
     /// Whether a green read waits instead: on an open run on HEAD with no check for its jobs yet or a re-run that never
@@ -443,6 +450,7 @@ impl Land {
         } else {
             format!("the repo's Actions page shows whether a run exists for {}", self.short())
         };
+        // gate: al-no-checks
         Some(format!("none reported on the head, and {} requires checks, so {} would refuse the merge: {runs}, then re-run", self.c.onto(), self.forge()))
     }
 

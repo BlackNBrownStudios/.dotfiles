@@ -524,8 +524,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pr_slug_is_the_bash_pr_item_slugs() {
-        // Each value is what pr-slug.sh's pr_item_slug printed before it was deleted.
+    fn a_pr_slug_keeps_the_names_live_items_carry() {
         assert_eq!(
             pr_item_slug("Kblack0610/.dotfiles", "3231"),
             "pr-kblack0610-dotfiles-3231"

@@ -233,6 +233,7 @@ impl Land {
             }
             let oid = had.or_else(|| self.prior_oid.get(&r).cloned());
             if oid.is_none() && !c.partial {
+                // gate: none
                 return fail("item", format!("no merge recorded for {r}; land it before finishing {}", c.item));
             }
             all.push((r, oid));
@@ -334,6 +335,7 @@ impl Land {
         if r.rc == 0 {
             return Ok(());
         }
+        // gate: none
         fail("board", why)
     }
 

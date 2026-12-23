@@ -13,8 +13,8 @@ use super::ctx::{piped, Ctx};
 use super::{Gate, Stop};
 use crate::land::plumb::lastline;
 
-/// The base is still red with time left: the entry waits and asks again.
-const WAIT: i32 = 4; // mechanism: read by the entry's red_main_wait alone
+/// The base is still red with time left: the landing waits and asks again.
+const WAIT: i32 = 4; // mechanism: read by the landing's red-main wait alone
 
 /// One read. SAID is 1 once an earlier read said the base is red, LEFT the seconds the wait has, and FILES the scratch
 /// file that keeps the PR's changed files between the reads, so a wait asks the forge once.

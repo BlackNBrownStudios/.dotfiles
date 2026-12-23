@@ -159,7 +159,7 @@ land_stub_tools() {
   printf '0\n' >"$NOTES_FIXTURE/behind"
   cat >"$SANDBOX/bin/git" <<'EOF'
 #!/usr/bin/env bash
-# land_hold's lock, unlock and git-dir probe (ar-9822) change nothing a landing asserts on: answered, never logged
+# the landing's worktree lock, unlock and git-dir probe (ar-9822) change nothing a landing asserts on: answered, never logged
 case "$*" in *'worktree lock '*|*'worktree unlock '*|*'rev-parse --path-format=absolute --git-dir'*) exit 0 ;; esac
 printf 'git %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
 dir=''

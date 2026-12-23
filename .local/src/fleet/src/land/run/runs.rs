@@ -156,14 +156,16 @@ impl Land {
         let got = self.gh_r(&["run", "list"], &["--commit", &self.here(), "--limit", "100", "--json", fields]);
         if !got.ok {
             if !net_error(&got.err) {
-                return fail("checks", format!("reading the runs on the head: {}", lastline(&got.err))); // gate: none
+                // gate: none
+                return fail("checks", format!("reading the runs on the head: {}", lastline(&got.err)));
             }
             self.net_retry(&got.err)?;
             return Ok(None);
         }
         match json::parse(&got.out) {
             Some(runs) if matches!(runs, Value::Arr(_)) => Ok(Some(runs)),
-            _ => fail("checks", format!("reading the runs on the head: not a run list: {}", lastline(&got.out))), // gate: none
+            // gate: none
+            _ => fail("checks", format!("reading the runs on the head: not a run list: {}", lastline(&got.out))),
         }
     }
 
