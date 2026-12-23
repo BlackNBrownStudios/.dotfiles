@@ -367,6 +367,11 @@ pub fn count(n: usize) -> Value {
     Value::Num(n as f64)
 }
 
+/// A string as a value.
+pub fn text(s: &str) -> Value {
+    Value::Str(s.to_string())
+}
+
 /// `v // "-"` as text: the value unless it is null or false.
 pub fn or_dash(v: &Value) -> String {
     if v.truthy() {

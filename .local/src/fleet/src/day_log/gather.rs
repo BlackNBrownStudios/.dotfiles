@@ -4,7 +4,7 @@
 //! record's value and is named in `.unreadable`. Deterministic, no model.
 
 use super::{epoch, field_str, local, run, settings};
-use crate::json::{self, Value};
+use crate::json::{self, text, Value};
 use agent_core::caller::base;
 use std::collections::BTreeMap;
 
@@ -23,10 +23,6 @@ fn answered(var: &str, args: &[&str]) -> Option<String> {
     ask(var, args)
         .filter(|r| r.code == 0)
         .map(|r| r.text().into_owned())
-}
-
-fn text(s: &str) -> Value {
-    Value::Str(s.to_string())
 }
 
 /// A command's line without its newline, null for none.

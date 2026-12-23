@@ -11,15 +11,11 @@ use super::board;
 use super::items::sids;
 use super::kpi::{put, round_to, Obj};
 use crate::clock::epoch;
-use crate::json::{self, count, Value};
+use crate::json::{self, count, text, Value};
 use crate::lane_runs::lane_runs;
 use agent_core::transcript::model_alias as alias;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
-
-fn text(s: &str) -> Value {
-    Value::Str(s.into())
-}
 
 fn opt(s: &Option<String>) -> Value {
     s.as_deref().map_or(Value::Null, text)
