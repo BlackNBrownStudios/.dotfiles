@@ -312,6 +312,8 @@ np() {
 declare -gA SESSION_SNAP=()
 # PR_SNAP: the PR state lines a reap read at its start (reap_prs); settle_item alone reads them (pr_snap_line), every other reader reads live.
 declare -gA PR_SNAP=()
+# merge_queued: repo -> its queued PRs, reap_once's local (merge_queue_parked, lib/adopt.sh); this one is for a caller outside a reap.
+declare -gA merge_queued=()
 session_live() {
   [ -n "${3:-}" ] && [ "$3" != "${FLEET_HOST:-}" ] || { tmux -L "$2" has-session -t "=$1" 2>/dev/null; return; }
   [ -z "${SESSION_SNAP["$3|$2|$1"]+x}" ] || return "${SESSION_SNAP["$3|$2|$1"]}"
@@ -642,7 +644,7 @@ item_pinned() {
 RUNNABLE_JQ='def runnable: .hold == null and (.mode // "") != "job";'
 runnable() { runnable_read kept "$@"; }
 # runnable_held -> the queued items runnable leaves out, one JSON object a line, each with held: {gate, by}: gate live
-# (by: its live session) or files (by: the item that holds a lock it names, and lock: that key). held_mark names each.
+# (by: its live session), merge-queue (by: why, a lander whose PR GitHub merges) or files (by: the item that holds a lock it names, and lock: that key). held_mark names each.
 runnable_held() { runnable_read held; }
 # runnable_read kept|held [--points] -- runnable's rule, once: kept lists what runnable lists, held the rest with why.
 runnable_read() {

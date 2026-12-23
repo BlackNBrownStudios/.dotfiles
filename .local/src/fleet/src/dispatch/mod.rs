@@ -26,6 +26,7 @@ pub mod ledgers;
 pub mod live;
 pub mod locks;
 pub mod lost;
+pub mod mergequeue;
 pub(crate) mod op;
 pub mod pace;
 pub mod pass_log;

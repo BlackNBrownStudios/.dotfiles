@@ -19,8 +19,8 @@ use super::events::{self, Ask};
 use super::itemevent::{self, Event};
 use super::setverbs::{env, exclusive, find, transition, who};
 use super::{
-    cli, closerows, gate, hold, outcome, phaseresolve, plantick, redclose, store, story, takes,
-    writers,
+    cli, closerows, gate, handplan, hold, outcome, phaseresolve, plantick, redclose, store, story,
+    takes, writers,
 };
 use crate::call::{Call, EX_TEMPFAIL};
 use crate::clock;
@@ -29,7 +29,7 @@ use crate::store::set::{pair, write_header, Pair};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const MOVE_USAGE: &str = "usage: agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--why text] [--as done|duplicate|moot] [--ask id] [--if state]";
+const MOVE_USAGE: &str = "usage: agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--why text] [--as done|duplicate|moot] [--ask id] [--if state] [--plan file]";
 /// The exit of a move whose `--if` state no longer holds: the caller read the item a moment ago, and it
 /// moved on since.
 const EX_MOVED_ON: i32 = 3; // mechanism: the exit contract move --if's callers read
@@ -170,6 +170,8 @@ pub(super) struct Move {
     pub(super) why: String,
     pub(super) ask: String,
     pub(super) as_: String,
+    /// `--plan`: the plan its caller ticks for this close (agent-land --plan), so no hand plan is looked for.
+    pub(super) plan: String,
 }
 
 /// move's words, each checked as the bash parsed them. Err is the refusal.
@@ -190,6 +192,7 @@ fn move_args(args: &[String], ends: &Ends) -> Result<Move, String> {
         ("--why", "--why needs a reason"),
         ("--ask", "--ask needs an ask id"),
         ("--as", "--as needs done, duplicate or moot"),
+        ("--plan", "--plan needs a plan file"),
     ];
     for (flag, v) in flag_values(&args[2..], &need, MOVE_USAGE)? {
         match flag {
@@ -213,6 +216,7 @@ fn move_args(args: &[String], ends: &Ends) -> Result<Move, String> {
             }
             "--why" => m.why = v,
             "--ask" => m.ask = v,
+            "--plan" => m.plan = v,
             _ => {
                 m.as_ = v;
                 if !matches!(m.as_.as_str(), "done" | "duplicate" | "moot") {
@@ -725,14 +729,14 @@ pub(super) fn mark(f: &Path, verb: &str) {
 }
 
 /// `agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--why text] [--as
-/// done|duplicate|moot] [--ask id] [--if state]`. --end records why the run ended (end_reason:); --if moves
+/// done|duplicate|moot] [--ask id] [--if state] [--plan file]`. --end records why the run ended (end_reason:); --if moves
 /// only while the item is still in that state, else exit 3. A close ok first runs red-close-check (redclose.rs;
 /// its exit is move's: 6 refused, 75 busy) outside the lock, after the --if compare (made again under the
 /// lock), so a caller whose item moved on meanwhile reads 3, not the watch's 6 (ar-5414); a landed_by_other
 /// close asks the forge there too. A failed close then settles the items after it (settle-after), with the
 /// lock already gone, as it may post an ask: one that does not finish never fails the move, as dispatch's reap
-/// runs settle-after --all again. A close ok ticks the plan boxes it
-/// landed (plantick), closes its board rows and pulls the rows after its own.
+/// runs settle-after --all again. A close ok names the item's hand plan
+/// on it when neither it nor --plan names one (handplan), ticks the plan boxes it landed (plantick), closes its board rows and pulls the rows after its own.
 pub fn move_(args: &[String]) -> i32 {
     transition(args, |s| {
         let ends = match Ends::read(s) {
@@ -757,7 +761,12 @@ pub fn move_(args: &[String]) -> i32 {
                 Err(rc) => return rc,
             };
             match move_locked(s, &m, &ends) {
-                Ok(Some(mv)) => mv,
+                Ok(Some(mv)) => {
+                    if m.to == "done" && m.status == "ok" && m.plan.is_empty() {
+                        handplan::stamp(&mv.dest);
+                    }
+                    mv
+                }
                 Ok(None) => return 0,
                 Err(rc) => return rc,
             }

@@ -286,12 +286,14 @@ fn kv<'a>(head: &'a HashMap<String, String>, key: &str) -> &'a str {
 
 /// The item's `<board>:<key>`: its `row:`, else the board row it was promoted from (`from: board:`).
 fn item_row(head: &HashMap<String, String>) -> String {
-    match kv(head, "row") {
-        "" => kv(head, "from")
-            .strip_prefix("board:")
-            .unwrap_or("")
-            .to_string(),
-        r => r.to_string(),
+    row_of(kv(head, "row"), kv(head, "from")).to_string()
+}
+
+/// `item_row` over the two header values.
+pub(super) fn row_of<'a>(row: &'a str, from: &'a str) -> &'a str {
+    match row {
+        "" => from.strip_prefix("board:").unwrap_or(""),
+        r => r,
     }
 }
 

@@ -133,7 +133,7 @@ held_return() {
 }
 
 # held_mark -- each queued item runnable leaves out (runnable_held) gets a skipped event naming its gate: files (another item holds a file it names, or an
-# earlier queued one naming it goes first) or live (a run of its own is live). item_skip writes one an item a gate, so an item held pass after pass writes one.
+# earlier queued one naming it goes first), live (a run of its own is live) or merge-queue (a lander whose PR GitHub merges). item_skip writes one an item a gate, so an item held pass after pass writes one.
 # Run after the pass. A failed runnable_held read names nothing and says so on stderr; its jq -c output has no blank line, so an empty read ends the loop.
 # Why: those items never reached a pick, so nothing named them: validate-ar-9120-19fe819e sat queued 3h behind the lock rule on 2026-12-15 with no line saying why (ar-9880).
 held_mark() {
@@ -148,6 +148,7 @@ held_mark() {
     case $(jq -r '.held.gate // ""' <<<"$it") in
       files) item_skip "$it" files "$(item_headline "$it") (lock $(jq -r '.held.lock // ""' <<<"$it") is held by $by)" ;;
       live) item_skip "$it" live "$(item_headline "$it") (session $by is still live)" ;;
+      merge-queue) item_skip "$it" merge-queue "$(item_headline "$it") ($by)" ;;
     esac
   done <<<"$held"
   return 0

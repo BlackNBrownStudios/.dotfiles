@@ -79,8 +79,6 @@ const SETTABLE: &[&str] = &[
     "provider_tries",
     "rerun_tries",
     "regate_wait",
-    "queue_stall",
-    "queue_stall_given",
     "steps_read",
     "pr_owner",
     "fix_human",
