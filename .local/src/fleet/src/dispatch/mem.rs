@@ -148,9 +148,8 @@ fn section(cg: &Path, meminfo: &str, uid: &str, now: i64, reserve: i64) -> Strin
 
 /// This machine's section, now. DISPATCH_CGROUP and DISPATCH_MEMINFO point it at another tree (tests).
 pub(crate) fn this_machine() -> String {
-    let at = |k: &str, dflt: &str| {
-        PathBuf::from(super::sys::var(k).unwrap_or_else(|| dflt.to_string()))
-    };
+    let at =
+        |k: &str, dflt: &str| PathBuf::from(super::sys::var(k).unwrap_or_else(|| dflt.to_string()));
     let cg = at("DISPATCH_CGROUP", "/sys/fs/cgroup");
     let meminfo = fs::read_to_string(at("DISPATCH_MEMINFO", "/proc/meminfo")).unwrap_or_default();
     let uid = run(&["id", "-u"], &Opt::quiet()).out.trim().to_string();
@@ -166,7 +165,15 @@ fn reserve(cg: &Path) -> i64 {
     units
         .lines()
         .filter_map(|unit| {
-            let show = ["systemctl", "--user", "show", "-p", "ControlGroup", "--value", unit];
+            let show = [
+                "systemctl",
+                "--user",
+                "show",
+                "-p",
+                "ControlGroup",
+                "--value",
+                unit,
+            ];
             let group = run(&show, &Opt::quiet()).out;
             let group = group.trim().trim_start_matches('/');
             (!group.is_empty()).then(|| cg_kb(&cg.join(group), false))?
@@ -451,7 +458,8 @@ mod tests {
         assert_eq!(cpu_slots(2.0, 20.0, 0.0, 0.0, &free), None);
     }
 
-    const MEMINFO: &str = "MemTotal:       32536540 kB\nMemFree: 1 kB\nMemAvailable:   17162760 kB\n";
+    const MEMINFO: &str =
+        "MemTotal:       32536540 kB\nMemFree: 1 kB\nMemAvailable:   17162760 kB\n";
 
     fn group(dir: &Path, current: u64, stat: &str, max: &str) {
         write(&dir.join("memory.current"), &format!("{current}\n"));
@@ -464,7 +472,8 @@ mod tests {
         let t = Scratch::new("dispatch-mem");
         let cg = t.0.clone();
         let slice = cg.join("user.slice/user-7.slice");
-        let stat = "active_file 1048576\ninactive_file 1048576\nslab_reclaimable 1024\nshmem 2048\n";
+        let stat =
+            "active_file 1048576\ninactive_file 1048576\nslab_reclaimable 1024\nshmem 2048\n";
         group(&cg.join("kubepods"), 10_485_760, stat, "max");
         group(&slice, 20_971_520, stat, "1073741824");
         // None live: the active file cache nets off the slice.

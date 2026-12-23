@@ -117,7 +117,10 @@ impl Table {
     pub fn booking(&self, name: &str) -> (Value, f64) {
         let all = json::parse(self.var("booked")).unwrap_or(Value::Null);
         let (cpu, mem) = (all.at(name).at("cpu").f(), all.at(name).at("mem").f());
-        (Value::Num((cpu * 100.0).round() / 100.0), (mem / 1024.0).floor())
+        (
+            Value::Num((cpu * 100.0).round() / 100.0),
+            (mem / 1024.0).floor(),
+        )
     }
 
     /// Why the cluster's bookings are unread, or none.
@@ -144,8 +147,8 @@ impl Table {
             .agent_cores(name)
             .map_or(cores.to_string(), |n| n.to_string());
         let (k, y) = (&self.knobs, r.young);
-        if let Some(slots) = cpu_slots(num(load), num(&cores), cpu.f(), y as f64, k)
-            .filter(|slots| *slots < r.slots)
+        if let Some(slots) =
+            cpu_slots(num(load), num(&cores), cpu.f(), y as f64, k).filter(|slots| *slots < r.slots)
         {
             r.slots = slots;
             r.why = format!(
