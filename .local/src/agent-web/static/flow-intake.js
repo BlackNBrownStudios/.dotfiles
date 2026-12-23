@@ -29,7 +29,6 @@ function intakeHours() {
     `<th title="new agent rows the gate let onto a board">admitted</th><th title="turned away by the gate or a board's pause">refused</th>` +
     `<th title="dispatch started a session on it">started</th><th title="its row done or its PR merged">done</th></tr>`, rows, "", {
       lead: errPanels(fin.hours.errors),
-      tail: `<div class="muted fold">Each line counts once per column, in the hour it first did that. Every line is in the trace below.</div>`,
     });
 }
 
@@ -55,8 +54,7 @@ function intakeProjects() {
   const g = sset.projects;
   if (!g) return readPanel(sset.projectsErr, "Reading the projects...");
   if (g.error) return errPanel(errText(g.error), { card: true });
-  return errPanel(sset.msg["p:intake"], { id: "set-msg-intake-projects" }) + gatesT.html() +
-    `<div class="muted fold">Intake and inbox are tags on the project's page (<code>#intake/paused</code>, <code>#inbox/off</code>); <code>notes projects --switches</code> lists them.</div>`;
+  return errPanel(sset.msg["p:intake"], { id: "set-msg-intake-projects" }) + gatesT.html();
 }
 
 // The intake and queue registry rows, then the boards.

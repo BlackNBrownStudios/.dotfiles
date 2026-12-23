@@ -163,9 +163,10 @@ fj_pr_checkout() {
   printf '%s' "git fetch <remote> <head> && git worktree add ~/.worktrees/<repo>-<head> -b <head> <remote>/<head>, where <remote> is this checkout's remote on ${1%%/*} (git remote -v) and <head> is .head.ref from $(fj_pr_read "$1" "$2")"
 }
 # fj_pr_close <fj> <N> <slug> -> how to comment on it and close it: the close waits on the comment's 201, so a
-# refused comment (a token without write:issue, ar-9994) or a refused close fails the item, never a silent one.
+# refused comment (a token without write:issue, ar-9994) or a refused close fails the item, never a silent one. Forgejo
+# answers 201 to the PATCH too, never 200 (ar-11251).
 fj_pr_close() {
-  printf '%s' "through the Forgejo API, the token on curl's stdin as in the read: POST https://${1%%/*}/api/v1/repos/${1#*/}/issues/$2/comments with {\"body\": \"<reason>\"}, reading its HTTP status (curl -w '%{http_code}'); only when that POST returns 201, PATCH https://${1%%/*}/api/v1/repos/${1#*/}/pulls/$2 with {\"state\": \"closed\"}, reading its status the same way. On any other POST status do not PATCH, and on a PATCH status other than 200: the PR is still open, so end the item naming that status, agent-queue move $3 done --status failed --why \"Forgejo <POST comment|PATCH close> on #$2 returned <status>, PR left open\""
+  printf '%s' "through the Forgejo API, the token on curl's stdin as in the read: POST https://${1%%/*}/api/v1/repos/${1#*/}/issues/$2/comments with {\"body\": \"<reason>\"}, reading its HTTP status (curl -w '%{http_code}'); only when that POST returns 201, PATCH https://${1%%/*}/api/v1/repos/${1#*/}/pulls/$2 with {\"state\": \"closed\"}, reading its status the same way. On any other POST status do not PATCH, and on a PATCH status other than 201: the PR is still open, so end the item naming that status, agent-queue move $3 done --status failed --why \"Forgejo <POST comment|PATCH close> on #$2 returned <status>, PR left open\""
 }
 
 # dispatch_event <action> <project> <text> [record flags...] -> this runner's start, reap, requeue or
@@ -403,7 +404,7 @@ is_red() { [[ " $(jq -r '.tags // ""' <<<"$1") " == *" red "* ]]; }
 item_tier() { local t; t=$(dispatch_store item-tier --cleanup "$DISPATCH_CLEANUP_PROJECTS" <<<"$1") && [ -n "$t" ] || { warn "item-tier: store item-tier failed, so the item counts as tier 3"; echo 3; return 1; }; echo "$t"; }
 
 # rows <profile> <project> <lane> [all] -> "<key>\t<raw line>" for each OPEN row on the open version, or with
-# `all` on every release (notes' fifth column, the version, cut). The key is the row's id, which outlives an
+# `all` on every release and in `## Waiting` (notes' fifth column, the version, cut). The key is the row's id, which outlives an
 # edit to its text; a row with no id yet goes by its text until promote starts it, which stamps one.
 rows() {
   local flag=() all=()
@@ -415,20 +416,11 @@ rows() {
 
 # row_line <profile> <project> <lane> <key> -> that row's raw line, nothing when it is not on the
 # board. awk reads the board whole: stopping early, a large board dies of SIGPIPE and pipefail reads
-# the 141 as "not there". It reads every release, as fleet-triage's
-# board_key_rows does: a row is found by its key wherever it is aimed. Read on the open release alone,
+# the 141 as "not there". It reads every release and `## Waiting`, as fleet-triage's
+# board_key_rows does: a row is found by its key wherever it is, so a gated row's own gates answer a start by id (ar-10764). Read on the open release alone,
 # triage found a watch red's row aimed at v0.3.1 and promote refused it as "not on the board as given"
 # every pass, so store-sync-fresh sat 7h paged with no item (2026-12-01, ar-7282).
 row_line() { rows "$1" "$2" "$3" all | K="$4" awk -F'\t' '$1 == ENVIRON["K"] && !n++ { print substr($0, length($1) + 2) }'; }
-
-# start_line <profile> <project> <lane> <key> -> row_line, else the raw line of the open row with that id in the
-# sheet's `## Waiting`, which `ptask list` leaves out. A promote or start by id asks here, so the row's gates answer:
-# one still pending refuses by its name, and a clear one is not "not on the board" until the next pass moves the row
-# to Tasks (release-waiting; ar-10666 on 2026-12-20, ar-10764). `ptask start` moves it there itself.
-start_line() {
-  row_line "$@" | grep . || notes board --json --id "$4" 2>/dev/null |
-    feed_row "$2" "$4" "select(.section == \"waiting\" and .state == \"open\" and .owner == \"$3\") | .raw"
-}
 
 # harness_launcher <harness> -> the wrapper that runs it: its `launcher` in the map, else its own name.
 harness_launcher() { jq -er --arg h "$1" '.harnesses[$h].launcher // $h' "$HARNESSES" 2>/dev/null || echo "$1"; }

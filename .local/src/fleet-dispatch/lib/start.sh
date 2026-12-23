@@ -957,11 +957,12 @@ doc_ask_brief() {
 # then exits 4 (no session started, the item taken: start_item reads that as another start's), and a validate item,
 # which reviews its author's PR, is never closed by it.
 # Why: an item on a PR another session had already merged started a session that found nothing to do (#2539).
-# A merged PR whose close agent-queue refuses also returns 1 and the start goes on, with merged: put back as it was
-# (agent-land's record of a partial landing). A partial (STALE_TRY_JQ: it waits on its final landing) also has
-# own_parked_pr's fix or land stamp dropped (pr_owner_drop): that stamp named the PR while it was open, so the run would
-# be briefed to land a merged PR. Any other refusal (a start that won the race) leaves the stamps. Why: p158's #6342
-# merged at a3f450f1 as a partial, and two starts briefed "in conflict at 6df3beb69c" from its stale land_tries (ar-10647).
+# A merged PR whose close agent-queue refuses (a start that won the race) also returns 1 and the start goes on, with merged:
+# put back as it was. A partial waits on its final landing and is never closed here: it goes by every PR it still waits on
+# (partial_rest), as its open one may be in open_pr: alone, and once all of them merged its fix or land stamp from
+# own_parked_pr is dropped (pr_owner_drop, STALE_TRY_JQ), since that stamp named the PR while it was open. Why: p158's #6342
+# merged at a3f450f1 as a partial, and two starts briefed "in conflict at 6df3beb69c" from its stale land_tries (ar-10647);
+# read from pr: alone, a still open PR's try was dropped at each start and never reached its limit (ar-11355).
 STALE_TRY_JQ='(.partial // "") != "" and ((.fix_tries // "") + (.land_tries // "")) != ""'
 # The close of a red watch item rechecks its watch under the Sentinel pass lock, so it waits REAP_WATCH_WAIT_S for
 # that lock, not the loop's 600 s, the wait reap_close_ok uses; busy, the item stays queued for the next pass and no
@@ -970,9 +971,10 @@ STALE_TRY_JQ='(.partial // "") != "" and ((.fix_tries // "") + (.land_tries // "
 start_merged() {
   local info state oid rc=0 wait=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S} was=$(jq -r '.merged // ""' <<<"$2")
   [ -n "$(jq -r '.pr // ""' <<<"$2")" ] && ! jq -e '(.tags // "") | split(" ") | index("validate")' <<<"$2" >/dev/null || return 1
-  info=${3:-$(item_pr_state "$1" "$2")} || return 1
+  info=${3:-$(item_pr_state "$1" "$(jq -c "$PARTIAL_REST_JQ"' if .partial == "yes" and partial_rest != [] then .pr = (partial_rest | join(" ")) else . end' <<<"$2")")} || return 1
   read -r state oid _ <<<"$info"; oid=${oid#-} oid=${oid//,/ }
   [ "$state" = MERGED ] && [ -n "$oid" ] && own_record "$1" "$2" || return 1
+  [ "$(jq -r '.partial // ""' <<<"$2")" != yes ] || { ! jq -e "$STALE_TRY_JQ" <<<"$2" >/dev/null || logline "start: queue item $1: its PR $(jq -r '.own_pr // .pr' <<<"$2") merged but it does not close yet (a partial); its fix or land try on that PR $(pr_owner_drop "$1" "$2" && echo 'dropped, so its run does the rest' || echo 'did not drop (agent-queue set failed): its brief may name a merged PR')"; return 1; }
   # Proven: the forge read each of these PRs merged just now.
   AQ_PR_PROVEN=1 agent-queue set "$1" "pr=$(jq -r .pr <<<"$2")" "merged=$oid" >/dev/null || return 1
   SENTINEL_LOCK_WAIT=$wait agent-queue move "$1" done --status ok --if queued >/dev/null || rc=$?
@@ -981,8 +983,7 @@ start_merged() {
     logline "start: queue item $1 not started: its PR $(jq -r .pr <<<"$2") merged, and its close found a lock busy (exit 75, waited ${wait}s); it stays queued for the next pass"
     say "start: $1 not started: its PR $(jq -r .pr <<<"$2") merged but its close found a lock busy; it stays queued"; return 0
   fi
-  [ "$rc" = 0 ] || { agent-queue set "$1" "merged=$was" >/dev/null; ! jq -e "$STALE_TRY_JQ" <<<"$2" >/dev/null ||
-    logline "start: queue item $1: its PR $(jq -r .pr <<<"$2") merged but it does not close yet (a partial, exit $rc); its fix or land try on that PR $(pr_owner_drop "$1" "$2" && echo 'dropped, so its run does the rest' || echo 'did not drop (agent-queue set failed): its brief may name a merged PR')"; return 1; }
+  [ "$rc" = 0 ] || { agent-queue set "$1" "merged=$was" >/dev/null; return 1; }
   logline "start: queue item $1 not started: its PR $(jq -r .pr <<<"$2") merged; closed done"
   say "start: $1 not started: its PR $(jq -r .pr <<<"$2") already merged; closed done"
   close_row "$1" open || true
@@ -1020,13 +1021,14 @@ job_run_output() {
 # files one oneshot item from it: the job's own title and task, its tags less at: (that hold was the job's), and the
 # run's output, queued for a session (AGENT_QUEUE_START=0: the pass starts it under its gates). Only a close that moved
 # the item calls it, so a later pass files none again. Why: an After deploy: step runs as a job with no session, and only
-# a failed one needs a model to read why (deploy-step, ar-10195).
+# a failed one needs a model to read why (deploy-step, ar-10195). --repeat: a re-queued job that fails again after its
+# earlier -fix closed ok is a new fault, and a refused add would leave it with no owner (ar-10948).
 job_fail_session() {
   local conf project prio slug tags task
   conf="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/$2.conf"
   grep -qsxE "JOB_FAIL=[\"']?session[\"']?" "$conf" || return 0
   { IFS=$'\x1f' read -r project prio slug tags; task=$(cat); } < <(dispatch_store job-fail-item --runner "$2" --ended "$4" --output "$(job_run_output "$2" "$3")" <<<"$1")
-  if AGENT_QUEUE_START=0 agent-queue add --project "$project" --priority "$prio" \
+  if AGENT_QUEUE_START=0 agent-queue add --repeat --project "$project" --priority "$prio" \
     --from "item:$slug" --slug "${slug:0:36}-fix" ${tags:+--tags "$tags"} -- "$task" >/dev/null 2>&1; then
     logline "reaped job $slug: failed, filed ${slug:0:36}-fix for a session with its output"
   else
@@ -1161,16 +1163,17 @@ reap_jobs() {
 # task class a candidate is promoted for (model-lane score), never the whole task: the body carries
 # the same dispatch boilerplate on every item, and its words would pick the lane. Not the item's
 # weight either: agent-queue derives that from load (a Unity checkout or a plan is heavy), not size.
+# The headline's area goes along as the role, as lane_log logs it: a pair score holds off that role takes none of it.
 # Every start of an item comes through cmd_start (a pass, a hand start, a plan phase, an after: chain),
 # so this is the one place an item's model is picked.
 lane_pick() {
-  local it size kind out
+  local it size kind role out
   it=$(agent-queue show "$1" --json 2>/dev/null) || return 0
   [ "$(jq -r .state <<<"$it")" = queued ] && [ "${2:-$(jq -r '.agent // "claude"' <<<"$it")}" = claude ] || return 0
   [ -z "$(dispatch_store claude-pin <<<"$it")" ] || return 0   # a pinned model is the human's or a canary's pick, as --model is
-  size=$(item_size "$it"); kind=$(item_kind "$it")
+  size=$(item_size "$it"); kind=$(item_kind "$it"); role=$(row_area "$(item_headline "$it")")
   # Exit 3 is this host's missing gateway key, which writes no fallback row: say so, or the item starts unpicked unseen.
-  out=$(model-lane classify "$(item_headline "$it")" --floor "$DISPATCH_LANE_FLOOR" ${size:+--size "$size"} ${kind:+--kind "$kind"} 2>/dev/null) || { [ $? != 3 ] || logline "queue item $1 starts with no lane pick: model-lane classify has no gateway key on this host (fleet-node ready names it)"; }
+  out=$(model-lane classify "$(item_headline "$it")" --floor "$DISPATCH_LANE_FLOOR" ${size:+--size "$size"} ${kind:+--kind "$kind"} ${role:+--role "$role"} 2>/dev/null) || { [ $? != 3 ] || logline "queue item $1 starts with no lane pick: model-lane classify has no gateway key on this host (fleet-node ready names it)"; }
   jq -ce 'select(.lane and .dispatch_model)' <<<"$out" 2>/dev/null || true
 }
 

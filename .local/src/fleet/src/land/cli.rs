@@ -18,13 +18,14 @@
 //! - The PR reads and writes of the forge adapter (fj-detect, fj-send, pr-view, pr-edit-body,
 //!   pr-files, pr-statuses, pr-post-status, pr-head-checks, branch-policy, mirror-of, mirror-sync):
 //!   `pr`, whose doc lists each.
-//! - The merge queue ops (pr-merge, pr-queue-wait, pr-dequeue, pr-queued-id, queue-stall-stamp):
-//!   `queue`, whose doc lists each.
+//! - The merge queue ops (pr-merge, pr-queue-wait, pr-dequeue, pr-disarm, pr-queued-id,
+//!   queue-stall-stamp): `queue`, whose doc lists each.
 //! - The gh calls and check reads (gh, gh-read, pr-checks-watch, pr-reopen, pr-open-pending):
 //!   `checks`, whose doc lists each.
 //! - agent-land `--outage`, its gate, worker run and record (outage-*): `outage`, whose doc lists each.
 //! - The PR body lines the gates hold a landing to (body-review, body-removed): `body`, whose doc
 //!   lists each.
+//! - The human's yes on a protected file (protected-gate): `protected`.
 
 use super::body;
 use super::checks;
@@ -32,6 +33,7 @@ use super::open_prs::{self, Ctx, Live};
 use super::outage;
 use super::plumb::{self, Forge};
 use super::pr;
+use super::protected;
 use super::queue;
 use crate::call::{emit, front, Call};
 
@@ -67,9 +69,11 @@ const OPEN_FLAGS: [&str; 4] = ["--pr-ref", "--fj", "--pub", "--priv"];
 fn takes(op: &str, k: &str) -> bool {
     match op {
         "origin-owner" => k == "--forge",
+        "body-removed" => k == "--closes",
         "open-prs-naming" => OPEN_FLAGS.contains(&k) || k == "--owner" || k == "--store-ok",
         "open-prs-listed" => OPEN_FLAGS.contains(&k),
         _ if arity(&outage::OPS, op).is_some() => outage::takes(op, k),
+        "protected-gate" => protected::takes(k),
         _ => pr::takes(op, k) || queue::takes(op, k) || checks::takes(op, k),
     }
 }
@@ -142,6 +146,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
     }
     match c.op.as_str() {
         "open-prs-naming" | "open-prs-listed" => open_prs(c),
+        "protected-gate" => protected::dispatch(c),
         "net-error" => {
             words(c, 0)?;
             Ok(if plumb::net_error(&c.stdin_text()?) {
@@ -155,16 +160,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
             emit(plumb::push_why(&c.stdin_text()?));
             Ok(0)
         }
-        "iso-epoch" => {
-            words(c, 1)?;
-            match crate::clock::epoch(&c.words[0]) {
-                Some(t) => {
-                    emit(t.to_string());
-                    Ok(0)
-                }
-                None => Ok(NO_ANSWER),
-            }
-        }
+        "iso-epoch" => iso_epoch(c),
         "origin-owner" => {
             words(c, 1)?;
             if let Some(o) = plumb::origin_owner(&c.words[0], forge(c)?) {
@@ -182,6 +178,15 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "head-worktree" => head_worktree(c),
         op => Err(format!("no op {op}")),
     }
+}
+
+fn iso_epoch(c: &Call) -> Result<i32, String> {
+    words(c, 1)?;
+    let Some(t) = crate::clock::epoch(&c.words[0]) else {
+        return Ok(NO_ANSWER);
+    };
+    emit(t.to_string());
+    Ok(0)
 }
 
 /// The flags that take no value.

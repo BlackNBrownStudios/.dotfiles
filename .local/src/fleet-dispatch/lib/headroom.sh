@@ -17,8 +17,8 @@ cmd_headroom() {
   [ -n "$now" ] || kept_said "$HEADROOM"
 }
 
-# headroom_now -> the headroom read now, one JSON line: the pass writes it to HEADROOM after its starts, in its own
-# process, so the probe it made stands (probe_hosts runs only when none has).
+# headroom_now [held file] -> the headroom read now, one JSON line. The pass writes it to HEADROOM after its starts, in its own process, so
+# its probe stands (probe_hosts runs only when none has), and gives its PASS_HELD as the items held; a read with none asks room_held (ar-11150).
 headroom_now() {
   local runs live hand units_max slots remote load load1 busy load15 cores runnable why could=0 starts pend UNITS_FREE room
   # One room read for the pace target and the gate, and one queue read for the live runs, the hand starts and
@@ -42,7 +42,7 @@ headroom_now() {
   pass_queue || { echo "headroom: the queue's runnable items could not be read" >&2; return 1; }; local items=$NEXT_QUEUED
   runnable=$(grep -c . <<<"$items" || true)
   why=$(gate)
-  local held_rec; held_rec=$(dispatch_store pass-held --file "$PASS_HELD" <<<"$items")
+  local held_rec; held_rec=$(if [ -n "${1:-}" ]; then dispatch_store pass-held --file "$1" <<<"$items"; else room_held "$items"; fi)
   [ -n "$why" ] || could=$(dispatch_store could-start --slots "$slots" --runnable "$runnable" <<<"$held_rec")
   local focus_runnable=0; load_focus
   [ -z "$FOCUS_PROJECTS" ] || focus_runnable=$(jq -s <<<"$items" --arg f " $FOCUS_PROJECTS " '[.[] | select(.project as $p | $f | contains(" \($p) "))] | length')
@@ -77,8 +77,15 @@ headroom_now() {
     | .load_at_hold = (if .held_kind == "machine" and (.held | startswith("load ")) and .load != null and .load_pending != null then (.load + .load_pending) * 100 | round / 100 else null end)' | held_by_join "$held_rec"
 }
 
-# held_by_join <pass held> -- the headroom JSON on stdin with held_by: the runnable items held, by gate id and cause, most
-# first: what the pass held each for (the pass-held op), and those it never reached counted under the pass-wide hold
+# room_held <items> -> as pass-held answers, those claude alone may run while no account has room now (a short one: nor on the class floor, which lifts a pace alone); another source's room leaves the gate open.
+room_held() {
+  local rc=0 ACCT_DIR ACCT_WHY ACCT_PAST_PACE SHORT_PASS=0
+  acct_room || rc=$?
+  { [ "$rc" != 1 ] || { SHORT_PASS=1; ! acct_room || SHORT_PASS=0; claude_only_of "$1"; }; } | jq -sc 'if . == [] then . else [{kind: "room", cause: "room", n: length}] end'
+}
+
+# held_by_join <held> -- the headroom JSON on stdin with held_by: the runnable items held, by gate id and cause, most
+# first: what the pass held each for (the pass-held op) or room_held's, and those it never reached counted under the pass-wide hold
 # (held_kind). The could-start op's count plus these is every runnable item.
 held_by_join() {
   # bounded: one {kind, cause, n} per gate id and cause, never one per item
@@ -114,7 +121,7 @@ headroom_last() {
 # the pass that holds the lock alone, so two passes never write one peer's copy at once. An unreadable headroom leaves the
 # last file, pushes nothing and returns 1, so the pass steps line carries no held of an older pass (main).
 headroom_write() {
-  if headroom_now > "$SCRATCH/headroom" 2>/dev/null && cat "$SCRATCH/headroom" > "$HEADROOM.$$" && mv -f "$HEADROOM.$$" "$HEADROOM"; then
+  if headroom_now "$PASS_HELD" > "$SCRATCH/headroom" 2>/dev/null && cat "$SCRATCH/headroom" > "$HEADROOM.$$" && mv -f "$HEADROOM.$$" "$HEADROOM"; then
     ! flock -n 9 2>/dev/null || headroom_push || true
   else rm -f "$HEADROOM.$$"; return 1; fi
 }
