@@ -48,6 +48,8 @@ CUT_HEADROOM=300
 # Re-sends of one version's failed cut at the same commit after a main-side change (cut_inputs);
 # past this the lane pages and waits for a newer green run, since an unrelated change also counts.
 CUT_RESENDS=2
+# The branch whose tip an owner-tagged project's owner tags (on_main).
+OWNER_BRANCH=main
 # Seconds one artifact-store lister call may take before green_sha calls the store unreadable.
 STORE_SECS=60
 # The local minute, in the `cut=` stamp's own format, so the two compare as strings.
@@ -103,6 +105,11 @@ forge_said() {
   return 0
 }
 
+# jq_of JSON ARG...: jq over JSON through a pipe, never a here-string: bash spills one past the pipe's
+# size to a file in /tmp, and the board is over 1 MB. Why: a full /tmp failed the read of a good board, and the
+# pass said the notes binary was old (2026-12-22, ar-11373).
+jq_of() { local json="$1"; shift; printf '%s' "$json" | jq "$@"; }
+
 # repo_of PROJECT: its checkout's repo on the forge it lands on, the remotes being the one record:
 # HOST/OWNER/REPO for Forgejo (so_forgejo_repo), else the owner/name of its GitHub origin. rc 2: it
 # lands on Forgejo, but no remote is on a host in SO_FORGEJO_HOSTS.
@@ -119,13 +126,14 @@ fj() { [[ "$1" == */*/* ]]; }
 # FJ_DONE: a Forgejo run's status once it ended; its status is its result, and it has no conclusion.
 FJ_DONE='def done: (.status // "") | IN("success", "failure", "cancelled", "skipped");'
 
-# green_sha NAME REPO CFG: the commit the newest green full run on BRANCH tested. The run is the
+# green_sha NAME REPO CFG [SKIP]: the commit the newest green full run on BRANCH tested. The run is the
 # config's `tests.workflow` whose title is `tests.title` (any title when it has none). With
 # `tests.tested: "head"` the run tested its own head (a push run on the branch, platform's ci.yml).
 # Otherwise it is the run's tested-sha-<sha> artifact (a pinned night) in the project's home artifact
 # store, through the artifactStore lister its project-map tracker declares in its clone, else its
 # head (playground scripts/ci/tested-runs.py). A store that is not declared or cannot be read is no
 # green run: GitHub holds no tested-sha artifact since playground #3063, so the head alone may be untested.
+# A run at a head SKIP lists (one sha a line, UNPROMOTED) is passed over.
 # A run list gh cannot give returns gh's exit (75: deferred). On Forgejo the run is the newest
 # successful one of that workflow on BRANCH, and it needs `tests.tested: "head"`: no store there
 # holds a tested-sha; a list Forgejo cannot give returns 1.
@@ -135,14 +143,14 @@ green_sha() {
     [ "$(jq -r '.tests.tested // empty' <<<"$3")" = head ] ||
       { echo "release-cut: $1: a Forgejo repo has no tested-sha store, so its tests need \"tested\": \"head\"" >&2; return 1; }
     runs="$(so_forgejo_get "$2" "actions/runs?workflow_id=$(jq -r '.tests.workflow' <<<"$3")&status=success&ref=refs/heads/$BRANCH&limit=50")" || return 1
-    jq -r --arg t "$(jq -r '.tests.title // empty' <<<"$3")" --arg w "$(jq -r '.tests.workflow' <<<"$3")" \
-      'first(.workflow_runs[]? | select((.workflow_id // $w) == $w and ($t == "" or .title == $t))) | .commit_sha // empty' <<<"$runs" || return 1
+    jq -r --arg t "$(jq -r '.tests.title // empty' <<<"$3")" --arg w "$(jq -r '.tests.workflow' <<<"$3")" --arg skip "${4:-}" \
+      'first(.workflow_runs[]? | select((.workflow_id // $w) == $w and ($t == "" or .title == $t) and (.commit_sha | IN($skip | splits("\n")) | not))) | .commit_sha // empty' <<<"$runs" || return 1
     return 0
   fi
   runs="$(gh run list -R "$2" --workflow "$(jq -r '.tests.workflow' <<<"$3")" --branch "$BRANCH" --status success -L 40 \
     --json databaseId,displayTitle,headSha)" || return
-  read -r id head < <(jq -r --arg t "$(jq -r '.tests.title // empty' <<<"$3")" \
-    'first(.[] | select($t == "" or .displayTitle == $t)) | "\(.databaseId) \(.headSha)"' <<<"$runs") || return 1
+  read -r id head < <(jq -r --arg t "$(jq -r '.tests.title // empty' <<<"$3")" --arg skip "${4:-}" \
+    'first(.[] | select(($t == "" or .displayTitle == $t) and (.headSha | IN($skip | splits("\n")) | not))) | "\(.databaseId) \(.headSha)"' <<<"$runs") || return 1
   [ -n "${id:-}" ] || return 1
   [ "$(jq -r '.tests.tested // empty' <<<"$3")" != head ] || { printf '%s' "$head"; return 0; }
   store="$(project_field "$1" artifactStore)"
@@ -287,6 +295,40 @@ owner_waits() {
   return 0
 }
 
+# on_main NAME VER REPO CFG WHY: an owner-tagged project released from another branch ships what its release PR
+# put on OWNER_BRANCH, so its cut waits for that PR. 0 once the config's `version_file` there reads VER, with
+# UNPROMOTED set to the BRANCH commits OWNER_BRANCH lacks: green_sha passes over them, since BRANCH moves on
+# after the PR. 2 is the hold: no dispatch and no fail, said and named in the outcome every pass, one notice per
+# version, and a cut sent before it is forgotten, so its failure is no news and the sha can be cut. 1: a read failed.
+# Why: the lane cut v1.21.1 with main at 1.21.0, a dry run that could only fail, every pass (2026-12-22, ar-11373).
+on_main() {
+  local name="$1" ver="$2" repo="$3" file have rc mark="$STATE/unpromoted/$1@$2"
+  UNPROMOTED=""
+  [ "$TAGS_BY" = owner ] && [ "$BRANCH" != "$OWNER_BRANCH" ] || return 0
+  file="$(jq -r '.version_file // empty' <<<"$4")"
+  [ -n "$file" ] || { fail "$name $ver: its config has tags_by owner and releases from $BRANCH, but no version_file, so whether $OWNER_BRANCH holds it is unknown ($5)"; return 1; }
+  if fj "$repo"; then have="$(so_forgejo_get "$repo" "raw/$file?ref=$OWNER_BRANCH")"
+  else have="$(gh api "repos/$repo/contents/$file?ref=$OWNER_BRANCH" -H 'Accept: application/vnd.github.raw')"; fi
+  rc=$?
+  [ "$rc" = 0 ] && { have="$(jq -er '.version | strings' <<<"$have")" || rc=1; }
+  [ "$rc" = 0 ] || { fail_rc "$rc" "$name $ver: cannot read the version in $file on $repo $OWNER_BRANCH ($5)"; return 1; }
+  if [ "${have#v}" != "${ver#v}" ]; then
+    actions+=("$name $ver waits on its release PR")
+    say "$name $ver: $OWNER_BRANCH is at ${have#v}, waiting on the release PR from $BRANCH ($5)"
+    [ "$DRY" = 0 ] && [ ! -e "$mark" ] || return 2
+    rm -f -- "$STATE/cuts/$name@$ver"
+    mkdir -p "${mark%/*}" && : > "$mark"
+    log "$name $ver: ready to cut, but $OWNER_BRANCH is at ${have#v}: it waits on the release PR from $BRANCH ($5)"
+    agent-notify -t "release waits: $name $ver" "$name $ver is ready to cut ($5), but $OWNER_BRANCH is at ${have#v}: its release PR from $BRANCH comes first." >/dev/null 2>&1 || true
+    return 2
+  fi
+  if fj "$repo"; then UNPROMOTED="$(so_forgejo_get "$repo" "compare/$OWNER_BRANCH...$BRANCH" | jq -r '.commits[]?.sha')"
+  else UNPROMOTED="$(gh api --paginate "repos/$repo/compare/$OWNER_BRANCH...$BRANCH?per_page=100" --jq '.commits[].sha')"; fi
+  rc=$?
+  [ "$rc" = 0 ] || { fail_rc "$rc" "$name $ver: cannot list the $BRANCH commits $OWNER_BRANCH lacks on $repo ($5)"; return 1; }
+  [ "$DRY" = 1 ] || rm -f -- "$mark"
+}
+
 # tag_found NAME VER WHY: VER's tag is on origin. The owner's tag for a ship row this lane filed is
 # reported once as tagged (its marker goes), else the tag is a plain no-op.
 tag_found() {
@@ -346,7 +388,8 @@ cut_release() {
     2 | 75) fail_rc "$rc" "$name $ver: cannot ask $(fj "$repo" && echo Forgejo || echo GitHub) whether tag $PREFIX$ver exists$(forge_said)"; return 1 ;;
   esac
   ! owner_waits "$name" "$ver" "$why" || return 0
-  sha="$(green_sha "$name" "$repo" "$cfg")" && [ -n "$sha" ] || {
+  on_main "$name" "$ver" "$repo" "$cfg" "$why" || return
+  sha="$(green_sha "$name" "$repo" "$cfg" "$UNPROMOTED")" && [ -n "$sha" ] || {
     fail_rc "$?" "$name $ver: no green $tt run on $BRANCH to cut at ($why)" &&
     notify "nogreen-$name@$ver" "release cut blocked: $name $ver" "$name $ver is due to cut ($why), but $BRANCH has no green $tt run."
     return 1
@@ -516,16 +559,24 @@ promote() {
 [ -r "$CONF" ] || { echo "release-cut: no config at $CONF" >&2; exit 1; }
 BOARD="$(notes board --json 2>/dev/null | jq -ce 'objects')" || {
   fail "notes board --json gave no board"; proof_runner_outcome STALLED "notes board --json gave no board"; exit 1; }
+# board_has FILTER FIELD: stop the pass, STALLED, unless FILTER is true of the board. Only jq's 1 (it read the
+# board and the answer is no) means a binary older than FIELD; any other exit is a read that failed.
+board_has() {
+  local rc why
+  jq_of "$BOARD" -e "$1" >/dev/null; rc=$?
+  case $rc in
+    0) return 0 ;;
+    1) why="notes board --json has no $2: the notes binary predates it" ;;
+    *) why="cannot read $2 from notes board --json (jq exit $rc)" ;;
+  esac
+  fail "$why"; proof_runner_outcome STALLED "$why"; exit 1
+}
 # A notes binary older than `.windows` would read as every window gone and cut nothing quietly;
 # dotfiles-autopull publishes the new one after the pull that brings this script.
-jq -e 'has("windows")' <<<"$BOARD" >/dev/null || {
-  fail "notes board --json has no .windows: the notes binary predates it"
-  proof_runner_outcome STALLED "notes board --json has no .windows: the notes binary predates it"; exit 1; }
+board_has 'has("windows")' .windows
 # A window's closed_uncommitted decides whether a due window that committed no rows cuts; a notes
 # binary older than it would read as 0 and leave that version's done work uncut (ar-8891).
-jq -e 'all(.windows[]; has("closed_uncommitted"))' <<<"$BOARD" >/dev/null || {
-  fail "notes board --json has no .windows[].closed_uncommitted: the notes binary predates it"
-  proof_runner_outcome STALLED "notes board --json has no .windows[].closed_uncommitted: the notes binary predates it"; exit 1; }
+board_has 'all(.windows[]; has("closed_uncommitted"))' '.windows[].closed_uncommitted'
 # The stats decide whether an epic row closed with proof; without them no early cut is safe.
 STATS="$(notes projects --stats --json 2>/dev/null | jq -ce 'arrays')" || {
   fail "notes projects --stats --json gave no stats"; proof_runner_outcome STALLED "notes projects --stats --json gave no stats"; exit 1; }
@@ -549,7 +600,7 @@ DISPATCH_OFF_PROJECTS="$(dispatch_off_list)" || {
 open_missing_window() {
   local name="$1" p out
   OPENED=""
-  p="$(jq -r --arg n "$name" 'first(.[] | select(.name == $n) | .profile) // empty' <<<"$STATS")"
+  p="$(jq_of "$STATS" -r --arg n "$name" 'first(.[] | select(.name == $n) | .profile) // empty')"
   [ -n "$p" ] || { say "$name: no window on the board and no stats to open one from, nothing to cut"; return 1; }
   if [ "$DRY" = 1 ]; then say "$name: no window on the board, would open its window, nothing to cut"; return 1; fi
   out="$(notes --profile "$p" projects --commit "$name" 2>&1)" || {
@@ -584,29 +635,29 @@ while IFS= read -r name; do
   ! fj "$repo" || so_forgejo_auth "$repo" || { fail "$name: $SO_FORGEJO_ERR"; continue; }
   # `.windows`, not `.sprints`: every project's open window, focus or not. `.sprints` lists a
   # #prio/focus project's alone, so a project out of focus went uncut (ar-6978).
-  profile="$(jq -r --arg p "$name" 'first(.windows[]? | select(.project == $p) | .profile) // empty' <<<"$BOARD")"
+  profile="$(jq_of "$BOARD" -r --arg p "$name" 'first(.windows[]? | select(.project == $p) | .profile) // empty')"
   if [ -z "$profile" ]; then
     open_missing_window "$name" || { promote "$name" "$repo" "$cfg"; continue; }
     profile="$OPENED"
   fi
   ver="$(notes --profile "$profile" projects --version-of "$name" 2>/dev/null)"
-  sp="$(jq -c --arg p "$name" --arg v "$ver" 'first(.windows[]? | select(.project == $p and .version == $v)) // empty' <<<"$BOARD")"
+  sp="$(jq_of "$BOARD" -c --arg p "$name" --arg v "$ver" 'first(.windows[]? | select(.project == $p and .version == $v)) // empty')"
   if [ -z "$sp" ]; then
     say "$name: open version ${ver:-?} has no window, nothing to cut"
     promote "$name" "$repo" "$cfg"; continue
   fi
-  committed="$(jq '.tasks | length' <<<"$sp")"
+  committed="$(jq_of "$sp" '.tasks | length')"
   # The version's closed rows the window does not hold: work that closed before its snapshot.
-  closed="$(jq '.closed_uncommitted' <<<"$sp")"
-  open_rows="$(jq -r '.tasks[] | select(.state == "open" or .state == "doing") | "  \(.id // "-") [\(.state)] \(.text)"' <<<"$sp")"
-  urgent="$(jq -r '[.tasks[] | select((.state == "open" or .state == "doing") and .priority == "urgent") | .id // .text] | join(", ")' <<<"$sp")"
-  n_open="$(jq '[.tasks[] | select(.state == "open" or .state == "doing")] | length' <<<"$sp")"
+  closed="$(jq_of "$sp" '.closed_uncommitted')"
+  open_rows="$(jq_of "$sp" -r '.tasks[] | select(.state == "open" or .state == "doing") | "  \(.id // "-") [\(.state)] \(.text)"')"
+  urgent="$(jq_of "$sp" -r '[.tasks[] | select((.state == "open" or .state == "doing") and .priority == "urgent") | .id // .text] | join(", ")')"
+  n_open="$(jq_of "$sp" '[.tasks[] | select(.state == "open" or .state == "doing")] | length')"
   # Closed #urgent rows that entered after the window opened, with the merge commit agent-land
   # stamped: the fixes a patch cut ships (`id=commit`, space-separated). A row whose PR landed in
   # another repo (`pr_repo`) ships nothing here: this repo's green run can never contain it. Repos
   # match on the lowercased name alone, as notes' shipped.rs `repo_name` does (a marker may be `pr:game#4`).
-  fixes="$(jq -r --arg r "$repo" 'def nm: split("/") | last | ascii_downcase;
-    [.tasks[] | select(.state == "done" and .interrupt == true and .priority == "urgent" and ((.commit // "") | test("^[0-9a-f]{7,}$")) and ((.pr_repo // $r) | nm) == ($r | nm)) | "\(.id // "-")=\(.commit)"] | join(" ")' <<<"$sp")"
+  fixes="$(jq_of "$sp" -r --arg r "$repo" 'def nm: split("/") | last | ascii_downcase;
+    [.tasks[] | select(.state == "done" and .interrupt == true and .priority == "urgent" and ((.commit // "") | test("^[0-9a-f]{7,}$")) and ((.pr_repo // $r) | nm) == ($r | nm)) | "\(.id // "-")=\(.commit)"] | join(" ")')"
   # Epic rows closed on landed work alone, not on proof of their outcome, keep an early cut off.
   # The stats go in on stdin, never as an argument: past 128 KiB (MAX_ARG_STRLEN) jq never ran,
   # so no epic read as unverified (ar-7445).
@@ -614,8 +665,8 @@ while IFS= read -r name; do
     | ([$st[] | select(.profile == $pr and .name == $p) | .epics[]? | {key: .id, value: .verified}] | from_entries) as $ep
     | [.tasks[] | select(.state == "done" and .id != null and $ep[.id] == false) | .id] | join(", ")')" || {
     fail "$name $ver: cannot read its epics' proof from the stats, so no early cut"; continue; }
-  at="$(jq -r '.cut // empty' <<<"$sp")"
-  [ -n "$at" ] || at="$(jq -r '.due // empty' <<<"$sp")"
+  at="$(jq_of "$sp" -r '.cut // empty')"
+  [ -n "$at" ] || at="$(jq_of "$sp" -r '.due // empty')"
   [[ ! "$at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || at="${at}T$(jq -r '.cut_hour' <<<"$cfg")"
   # A string compare against NOW, so only the zero-padded local minute is a cut time.
   [ -z "$at" ] || [[ "$at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$ ]] \
