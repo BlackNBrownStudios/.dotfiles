@@ -70,7 +70,7 @@
 # A pass walks the workers in workers.json in file order, and a row goes to the first that may
 # take it: `#worker/<name>` plus a `#tier/N` within its max_tier (tier meanings: policy.md), and
 # inside its `lane` and `only_tag` when it names them. Which projects dispatch is their stage
-# (dispatchable) less DISPATCH_OFF_PROJECTS (off_project), never a list per worker. A worker marked `untagged`
+# (covered.rs dispatchable) less DISPATCH_OFF_PROJECTS (off_project), never a list per worker. A worker marked `untagged`
 # takes rows with no `#worker` tag instead, and with no `#tier` tag the judge's reading decides.
 # The human assigns `fleet` rows; agents may assign `requested` rows, which must carry `#requested`.
 # The queue comes first, then the board: each pass promotes every row the board offers, however deep the queue is.
@@ -327,13 +327,9 @@ NO_ROUTE=()   # this pass's "<slug> (<why>)" for items no source with room could
 
 # --- facts ---------------------------------------------------------------------------
 
-# stage_of <listed path> -> the project's stage, read by the shared head-tag reader against the one
-# ladder (`notes projects --stages`), never a private copy of either. The path is the one
-# `notes projects` lists, which is summary.md where the profile's index links the summary (bnb);
-# the tags live on the front page (`lab_front_page`, notes' `front_page`), so read that.
+# LAB_STAGES: the one stage ladder (`notes projects --stages`), never a private copy; the store ops read it (covered.rs).
 # shellcheck source=../lib/lab-feed.sh
 . "${LAB_FEED_LIB:-$HERE/../lib/lab-feed.sh}"
-# Read once at load, since stage_of runs in subshells.
 LAB_STAGES=$(lab_stages || true)
 
 # A row helper a shell loop calls once a row has a `_set` form that sets a global, as tag_of sets TAG, and the plain
@@ -342,7 +338,7 @@ LAB_STAGES=$(lab_stages || true)
 
 # The one rank every caller sorts by (the judge's cap, picks, fill --dry-run, and so the promote's one row an area):
 # a #requested row (`req` 0, the human's ask) first, then a row an open sprint holds
-# (`sprint` 0, row_sprint), its committed rows before the open version's rows it did not commit (`uncommitted`
+# (`sprint` 0), its committed rows before the open version's rows it did not commit (`uncommitted`
 # 1), then cleanup of an AI system (cleanup_row), then, while
 # any row's repo gates on an idle pool (`pool_idle`, load_pool_idle), the head of the feed rank (frank's
 # millions: due bucket, priority, fault, #requested, notes-cli Rank::key) and then such a row (pool_term, a
@@ -385,8 +381,6 @@ PROJECT_MAP_FILE=$DISPATCH_PROJECT_MAP
 . "${CHAIN_EVENT_LIB:-$HERE/../lib/chain-event.sh}"
 # shellcheck source=../lib/stage-hold.sh
 . "$HERE/../lib/stage-hold.sh"   # stage_held: each stage's one switch, its hold in flow.json
-# shellcheck source=../lib/caller.sh
-. "$HERE/../lib/caller.sh"   # caller_start: the human's own Start passes the promote hold (promote_held)
 
 # The kind registry, kinds.json, is keyed by notes-cli's ROW_TYPES (a bats test pins the two): per
 # type its `rank` within a priority, the `entry` skill a session starts on,
@@ -398,16 +392,12 @@ PROJECT_MAP_FILE=$DISPATCH_PROJECT_MAP
 # kind that is off never dispatches a row (release is on: policy.md, ar-7792).
 # A row with no type, or one the registry lacks, ranks 1, is not cleanup, dispatches
 # and starts /one-shot; with no registry every kind does.
-declare -gA KIND_ENTRY=() KIND_ON=() KIND_EXIT=()
+declare -gA KIND_ENTRY=() KIND_EXIT=()
 KINDS_LOADED=0
 
 # row_kind <text> -> the row's type, from the grammar's one home (`notes row parse`); nothing for a
-# bare or unknown row. ROW_KIND holds the rows a pass has loaded (row_holds_load), so a lookup in a
-# lookup costs no parse; a row not in it is parsed on the spot, and kept. row_kind_set sets KIND.
+# bare or unknown row. A row is parsed once and kept in ROW_KIND. row_kind_set sets KIND.
 declare -gA ROW_KIND=()
-# What holds a row, as `store row-holds` answered it (row_holds_load): T3_OF its human-merge tag and match
-# (t3_skip_into), CLEANUP_OF its cleanup verdict (cleanup_row_set). A walk reads both in the store (candidates.rs).
-declare -gA T3_OF=() CLEANUP_OF=()
 
 # A store call's rows and answers as records, fields split by ROW_US and each ended by ROW_RS (no row text holds either).
 ROW_US=$'\x1f' ROW_RS=$'\x1e'
@@ -462,15 +452,6 @@ triage_queued_json() {
   jq -r "$ROW_JQ"'select(.project == $ENV.KPI_BOARD and bench_keyed and (triage_red | not))
     | row_key' <<<"$1" | triage_queued_rows | jq -Rsc 'split("\n") | map(select(length > 0))'
 }
-
-# SPRINT_ROW["<project>\t<id>"]: the open rows of each open sprint, from the board feed's `sprints` (a queued
-# sprint has not started), read by load_sprints on first use (sprint_rows_ready) or from a status read's board:
-# 1 for a row its window holds (`tasks`, the snapshot and its interrupts), 2 for one of the open version's
-# unstarted agent rows it does not (`uncommitted`, notes-cli window::open_window), so a row that unblocks
-# mid-sprint ranks as sprint at once, after the committed ones (the walk's `uncommitted`), with no relock. While only
-# the snapshot counted, 20 open v0.5.5 rows waited on a human relock (2026-11-21, ar-4331).
-declare -gA SPRINT_ROW=()
-SPRINT_LOADED=''
 
 # POOL_IDLE, `repo TAB pool` lines: each repo whose CI gates on an idle pool, read once a pass (its entry point
 # calls load_pool_idle before its subshells, as load_gates) from Prometheus, the source the starved-pool
