@@ -1,12 +1,10 @@
-//! agent-land's leaves: the reads over text and git that its old lib/core.sh did in bash (plumb):
-//! whether an API error is a network one worth reading again, the line that says why a push was
-//! refused, a timestamp's epoch, a checkout's origin owner and the worktree a branch is checked
-//! out in; the cross-repo open-PR search its gates run before an item closes (open_prs); and the
-//! forge adapter's PR reads and writes on GitHub and Forgejo (pr), over gh and agent-core's Forgejo
-//! client; and a GitHub base's merge queue: the merge that enqueues and waits, the dequeue before a
-//! push, the stall stamp (queue); the gh calls and check reads (checks); and the PR body lines the gates hold a landing to, its Review: and
-//! Removed: lines (body); and `--outage`, the merge past a gate GitHub cannot run (outage); the gates a landing passes before it merges (gate); how long a verdict holds as the head moves (verdict); the landing itself for a caller in this crate (landing); and the human's yes on a protected file (protected). The bash reaches them through `agent-land store <op>` (cli), calls from the entry
-//! and its libs.
+//! agent-land: the landing itself (run) and the gates it passes before it merges (gate), over its reads and writes of the
+//! forge. Small reads over text and git (plumb); the cross-repo open-PR search the gates run before an item closes
+//! (open_prs); the PR reads and writes on GitHub and Forgejo (pr), over gh and agent-core's Forgejo client; a GitHub
+//! base's merge queue (queue); the gh calls and check reads (checks); the PR body lines a landing is held to and its
+//! after-merge steps (body); `--outage`, the merge past a gate GitHub cannot run (outage); how long a verdict holds as
+//! the head moves (verdict); the human's yes on a protected file (protected). `cli` is the command line and the `store`
+//! ops; `landing` is a landing for a caller in this crate.
 
 pub mod body;
 pub mod checks;

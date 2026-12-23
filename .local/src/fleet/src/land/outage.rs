@@ -1,6 +1,6 @@
 //! agent-land `--outage`, the break-glass merge during a GitHub Actions incident, as `agent-land store`
-//! ops: its gate, the worker run and the record a merge past the gate leaves. The entry keeps the two
-//! `git fetch`es, the head checks it already reads (no workflow, open runs) and `merge_step_add`.
+//! ops: its gate, the worker run and the record a merge past the gate leaves. The landing (`run`)
+//! keeps the two `git fetch`es, the head checks it already reads (no workflow, open runs) and `add_step`.
 //!
 //! Ops that take the landing (`--pr --repo --fj --pr-ref --base`, the held token on stdin); each prints
 //! its answer on stdout, or the line saying why not with exit 1:
@@ -10,14 +10,13 @@
 //!   progress on stderr; two lines, the test count (may be empty) then the worker.
 //! - `outage-note --incident I --worker W --tests N`: the body's Outage-land line, written and printed.
 //! - `outage-recall`: the Outage-land line a merged PR's body holds, nothing for none; always exit 0.
-//! - `outage-record --merged SHA --line L`: `merge_step_add`'s slug, tags, label, title and
+//! - `outage-record --merged SHA --line L`: `add_step`'s slug, tags, label, title and
 //!   detail, one a line.
 //!
 //! The rest:
 //! - `outage-incident`: GitHub's open incidents on a `COMPONENTS` component, `<name> (<impact>)` joined by
-//!   "; " (empty for none), exit 1 when provider-status read no ok or incident row (checks.sh's
-//!   outage_wait).
-//! - `outage-plan --pr N`: the `--dry-run` line.
+//!   "; " (empty for none), exit 1 when provider-status read no ok or incident row (the
+//!   checks wait).
 //! - `outage-probe --slug O/R -- CHECKOUT...`: on a worker, exit 0 when one of the checkouts is that
 //!   repo's and docker answers.
 //! - `outage-worker --slug O/R --pr N --head SHA --base-sha SHA --files F -- CHECKOUT...`: on a worker,
@@ -64,21 +63,20 @@ const TIERS: [&str; 5] = ["unit", "integ", "rust", "notes", "ui"]; // mechanism:
 const REPO_FILE: &str = ".agent-land/outage";
 
 /// The ops this module answers, each with the words it takes (probe and worker take any number).
-pub(super) const OPS: [(&str, usize); 9] = [
+pub(super) const OPS: [(&str, usize); 8] = [
     ("outage-incident", 0),
     ("outage-gate", 0),
     ("outage-run", 0),
     ("outage-note", 0),
     ("outage-recall", 0),
     ("outage-record", 0),
-    ("outage-plan", 0),
     ("outage-probe", 0),
     ("outage-worker", 0),
 ];
 
 /// The flags OP takes.
 pub(super) fn takes(op: &str, k: &str) -> bool {
-    // The entry's queue_op, which names the base on every call.
+    // The landing names the base on every call.
     let of = |own: &[&str]| PR_FLAGS.contains(&k) || k == "--base" || own.contains(&k);
     match op {
         "outage-gate" => of(&["--remote", "--head-ref", "--open-runs"]),
@@ -86,7 +84,6 @@ pub(super) fn takes(op: &str, k: &str) -> bool {
         "outage-note" => of(&["--incident", "--worker", "--tests"]),
         "outage-recall" => of(&[]),
         "outage-record" => of(&["--merged", "--line"]),
-        "outage-plan" => k == "--pr",
         "outage-probe" => k == "--slug",
         "outage-worker" => ["--slug", "--pr", "--head", "--base-sha", "--files"].contains(&k),
         _ => false,
@@ -864,10 +861,6 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
             for field in record(&pr, flag("--base"), flag("--merged"), flag("--line"), now) {
                 emit(field);
             }
-            0
-        }
-        "outage-plan" => {
-            emit(plan(&pr.n));
             0
         }
         "outage-probe" => probe(c)?,

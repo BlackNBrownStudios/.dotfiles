@@ -1,14 +1,13 @@
-//! A GitHub base's merge queue, as agent-land's bash used to do it: the merge that enqueues
+//! A GitHub base's merge queue: the merge that enqueues
 //! a PR and waits for the queue to merge or remove it, the dequeue before a push to a queued head,
-//! and the stamp a timed-out wait leaves on the item. Each op keeps the bash function's exit (0, 1,
-//! and 3 for a conflict) and its words. Progress lines go to stdout (bash's fd 3, which the caller
-//! sends to its stderr); a verdict, a refusal and a failed write go to stderr, where the caller reads
+//! and the stamp a timed-out wait leaves on the item. Each op exits 0, 1
+//! or 3 (a conflict). Progress lines go to stdout, which the caller sends to its stderr; a verdict, a refusal and a failed write go to stderr, where the caller reads
 //! its last line.
 //! - `pr-merge [--queue] [--cross] [--admin] --method M -- HEAD`: merge pinned to HEAD, the full sha
 //!   (Forgejo answers 409 to a short one). With `--queue` (a GitHub base with a merge queue, which the
-//!   bash's queue_base decides) it enqueues the PR (`gh pr merge --auto`, pinned the same way) and
+//!   landing's branch policy says) it enqueues the PR (`gh pr merge --auto`, pinned the same way) and
 //!   returns once the queue merged it (pr-queue-wait); a human's `--admin` landing bypasses the queue,
-//!   as GitHub lets it, so the bash never passes `--queue` with it. A fork head is never enqueued, nor
+//!   as GitHub lets it, so a landing never passes `--queue` with it. A fork head is never enqueued, nor
 //!   a `--merge` (gate_op merge-method's, or a train's): the queue squashes by its rule and would flatten the
 //!   parent that `--merge` keeps. A failed enqueue is 1 whatever gh exits; only the wait's conflict is 3.
 //! - `pr-queue-wait -- HEAD SINCE`: the enqueued PR's wait (`wait`, whose doc keeps the verdicts).
@@ -19,7 +18,7 @@
 //!
 //! Each takes the landing's PR as `--pr --repo --fj --pr-ref` and its base as `--base`; the wait
 //! takes `--wait` (CHECKS_WAIT_TIMEOUT) and `--poll` (QUEUE_POLL), and the stamp `--item`, `--busy`
-//! (QUEUE_BUSY) and `--tries` (QUEUE_TRIES), the agent-queue retry the bash's aq_retry did.
+//! (QUEUE_BUSY) and `--tries` (QUEUE_TRIES), the agent-queue retry on a busy lock.
 
 use std::time::Instant;
 
@@ -58,7 +57,7 @@ pub(super) fn takes(op: &str, k: &str) -> bool {
     }
 }
 
-/// `OWNER/REPO` the GraphQL reads name: the PR's URL's, else `--repo` (bash's `${pr_ref%#*}`, `$repo`
+/// `OWNER/REPO` the GraphQL reads name: the PR's URL's, else `--repo` (`--pr-ref`'s, `--repo`
 /// when pr_ref has no `#`), split as `${nwo%/*}` and `${nwo#*/}`.
 fn nwo(pr: &Pr) -> (String, String) {
     let nwo = match pr.pr_ref.rsplit_once('#') {
@@ -201,7 +200,7 @@ pub(crate) fn in_queue(pr_ref: &str) -> Result<bool, String> {
 /// push of a resolved conflict (#5689, ar-9376). A conflicting head is dequeued too: it needs that
 /// push, and cannot merge from the queue. Exit 1 only when the PR is still queued after a failed
 /// dequeue, naming the hand step; a failed read says the hand step and exits 0, as the PR may not be
-/// queued at all. The bash calls it only on a GitHub base with a merge queue (queue_on).
+/// queued at all. Called only on a GitHub base with a merge queue.
 fn dequeue(pr: &Pr, base: &str) -> i32 {
     let n = &pr.n;
     let hand = format!("gh api graphql -f query='mutation {{ dequeuePullRequest(input: {{id: \"<node-id>\"}}) {{ clientMutationId }} }}' (<node-id>: gh pr view {n} --json id -q .id)");

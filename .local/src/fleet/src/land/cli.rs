@@ -3,39 +3,26 @@
 //! An op is one read or write of the forge. A landing calls it in its own process (`gate::ctx`), a fleet worker
 //! runs `store outage-worker` over ssh, and a test puts a stub in its place. Not a user verb. Exit 1 is an op's own
 //! "no" or "no answer"; EX_USAGE is a call the op does not know.
-//! - `net-error`: exit 0 when the API error on stdin ends on a network error, else 1.
-//! - `push-why`: the line saying why the `git push` whose output is on stdin was refused (stdin,
-//!   since a push's output can pass the per-argument limit).
-//! - `iso-epoch -- TIME`: TIME's epoch seconds, exit 1 for a time that does not parse.
-//! - `origin-owner [--forge gh|fj] -- DIR`: the owner of DIR's origin (on that forge only),
-//!   nothing for none.
-//! - `branch-worktree -- BRANCH`: the worktree of the current repo that has BRANCH checked out,
-//!   nothing for none.
-//! - `head-worktree -- BRANCH OID PATH`: the worktree that has BRANCH checked out, else a detached
-//!   one cut at OID in PATH; its path, or exit 1 when none could be cut.
-//! - The PR reads and writes of the forge adapter (fj-detect, fj-send, pr-view, pr-edit-body,
-//!   pr-files, pr-statuses, pr-post-status, pr-head-checks, branch-policy, mirror-of, mirror-sync):
+//! - The PR reads and writes of the forge adapter (fj-detect, pr-view, pr-edit-body, pr-files,
+//!   pr-statuses, pr-post-status, pr-head-checks, branch-policy, mirror-sync):
 //!   `pr`, whose doc lists each.
 //! - The merge queue ops (pr-merge, pr-queue-wait, pr-dequeue, pr-disarm, pr-queued-id,
 //!   queue-stall-stamp): `queue`, whose doc lists each.
-//! - The gh calls and check reads (gh, gh-read, pr-checks-watch, pr-reopen, pr-open-pending):
+//! - The gh calls and check reads (gh, pr-checks-watch, pr-reopen, pr-open-pending):
 //!   `checks`, whose doc lists each.
 //! - agent-land `--outage`, its gate, worker run and record (outage-*): `outage`, whose doc lists each.
-//! - The PR body reads of the steps after the merge (body-*, step-is-cmd): `body`, whose doc lists each.
 //! - The human's yes on a protected file (protected-gate): `protected`.
 //! - `gate -- NAME [WORD...]`: one gate on its own over a landing on stdin, for the tests: `run::one`.
 
-use super::body;
 use super::checks;
 use super::outage;
-use super::plumb::{self, Forge};
 use super::pr;
 use super::protected;
 use super::queue;
-use crate::call::{emit, front, Call};
+use crate::call::{front, Call};
 
-/// The op's answer is "no": the bash function it replaced returned 1.
-pub(super) const NO_ANSWER: i32 = 1; // mechanism: the exit code the replaced bash functions returned for "no"
+/// The op's answer is "no".
+pub(super) const NO_ANSWER: i32 = 1; // mechanism: the exit code a caller reads as "no"
 
 /// The words OP takes when OPS, one module's ops with their words, holds it.
 pub(super) fn arity(ops: &[(&str, usize)], op: &str) -> Option<usize> {
@@ -50,19 +37,9 @@ pub(super) fn words(c: &Call, n: usize) -> Result<(), String> {
     }
 }
 
-fn forge(c: &Call) -> Result<Forge, String> {
-    match c.flag("--forge") {
-        None => Ok(Forge::Any),
-        Some("gh") => Ok(Forge::Gh),
-        Some("fj") => Ok(Forge::Fj),
-        Some(f) => Err(format!("{}: --forge {f:?} is not gh or fj", c.op)),
-    }
-}
-
 /// The flags OP takes.
 fn takes(op: &str, k: &str) -> bool {
     match op {
-        "origin-owner" => k == "--forge",
         _ if arity(&outage::OPS, op).is_some() => outage::takes(op, k),
         "protected-gate" => protected::takes(k),
         _ => pr::takes(op, k) || queue::takes(op, k) || checks::takes(op, k),
@@ -79,23 +56,8 @@ const FAMILIES: &[Family] = &[
     (&pr::OPS, pr::dispatch),
     (&queue::OPS, queue::dispatch),
     (&checks::OPS, checks::dispatch),
-    (&body::OPS, body::dispatch),
     (&outage::OPS, outage::dispatch),
 ];
-
-fn head_worktree(c: &Call) -> Result<i32, String> {
-    words(c, 3)?;
-    match plumb::head_worktree(&c.words[0], &c.words[1], &c.words[2]) {
-        Ok(p) => {
-            emit(p);
-            Ok(0)
-        }
-        Err(why) => {
-            eprintln!("home: {why}");
-            Ok(NO_ANSWER)
-        }
-    }
-}
 
 fn dispatch(c: &Call) -> Result<i32, String> {
     c.refuse_unless(|k| takes(&c.op, k))?;
@@ -104,47 +66,9 @@ fn dispatch(c: &Call) -> Result<i32, String> {
     }
     match c.op.as_str() {
         "protected-gate" => protected::dispatch(c),
-        "net-error" => {
-            words(c, 0)?;
-            Ok(if plumb::net_error(&c.stdin_text()?) {
-                0
-            } else {
-                NO_ANSWER
-            })
-        }
-        "push-why" => {
-            words(c, 0)?;
-            emit(plumb::push_why(&c.stdin_text()?));
-            Ok(0)
-        }
-        "iso-epoch" => iso_epoch(c),
-        "origin-owner" => {
-            words(c, 1)?;
-            if let Some(o) = plumb::origin_owner(&c.words[0], forge(c)?) {
-                emit(o);
-            }
-            Ok(0)
-        }
-        "branch-worktree" => {
-            words(c, 1)?;
-            if let Some(p) = plumb::branch_worktree(&c.words[0]) {
-                emit(p);
-            }
-            Ok(0)
-        }
-        "head-worktree" => head_worktree(c),
         "gate" => super::run::one::dispatch(c),
         op => Err(format!("no op {op}")),
     }
-}
-
-fn iso_epoch(c: &Call) -> Result<i32, String> {
-    words(c, 1)?;
-    let Some(t) = crate::clock::epoch(&c.words[0]) else {
-        return Ok(NO_ANSWER);
-    };
-    emit(t.to_string());
-    Ok(0)
 }
 
 /// The flags that take no value.
@@ -175,29 +99,8 @@ mod tests {
     }
 
     #[test]
-    fn iso_epoch_takes_each_offset_form_and_refuses_the_rest() {
-        for t in [
-            "2026-11-11T03:00:00Z",
-            "2026-11-11T04:30:00.123+01:30",
-            "2026-11-10T22:00:00-05:00",
-        ] {
-            assert_eq!(crate::clock::epoch(t), Some(1794366000), "{t}");
-            assert_eq!(dispatch(&call(&["iso-epoch", "--", t])), Ok(0));
-        }
-        for t in ["junk", "2026-11-11", "2026-11-11T03:00", ""] {
-            assert_eq!(
-                dispatch(&call(&["iso-epoch", "--", t])),
-                Ok(NO_ANSWER),
-                "{t:?}"
-            );
-        }
-    }
-
-    #[test]
     fn a_call_the_op_does_not_know_is_refused() {
-        assert!(dispatch(&call(&["origin-owner", "--forge", "gl", "--", "/x"])).is_err());
-        assert!(dispatch(&call(&["iso-epoch", "--forge", "gh", "--", "t"])).is_err());
-        assert!(dispatch(&call(&["iso-epoch"])).is_err());
+        assert!(dispatch(&call(&["pr-view", "--forge", "gl", "--", "state", ".state"])).is_err());
         assert!(dispatch(&call(&["bogus"])).is_err());
     }
 }

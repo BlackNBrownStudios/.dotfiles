@@ -1,14 +1,12 @@
-//! The forge adapter's PR reads and writes, as `agent-land store` ops: the entry and its libs
-//! call each through `pr_op`. GitHub is read through
-//! gh, Forgejo through agent-core's client (`forge::client_for`, the token the bash holds on stdin).
+//! The forge adapter's PR reads and writes, as `agent-land store` ops. GitHub is read
+//! through gh, Forgejo through agent-core's client (`forge::client_for`, the token on stdin).
 //! Every op takes the landing as `--pr N --repo OWNER/REPO --fj HOST/OWNER/REPO --pr-ref OWNER/REPO#N`
 //! (`--repo` is gh's `-R`, empty for the checkout's own; `--fj` empty on a GitHub landing), and every
-//! failure is exit 1 with the forge's reason last on stderr, never a usage exit, so the bash reads it as
-//! the function's own "no".
+//! failure is exit 1 with the forge's reason last on stderr, never a usage exit, so the caller reads it as
+//! the op's own "no".
 //!
 //! - `fj-detect`: `REMOTE HOST/OWNER/REPO` when this checkout lands on Forgejo, nothing for GitHub, exit 1
 //!   with the line saying why for a Forgejo-canonical checkout with no remote on a listed host.
-//! - `fj-send -- METHOD PATH JSON`: one authed write to the PR's Forgejo repo.
 //! - `pr-view -- FIELDS JQ`: `gh pr view --json FIELDS -q JQ`; on Forgejo the API's PR in gh's field
 //!   names (agent-core `forge::api::Pr`, the shape fleet-forge's pr prints too), so one query reads
 //!   both (`read_query`); a PR the forge lost exits 3, as fleet-forge's pr does.
@@ -20,7 +18,6 @@
 //! - `pr-head-checks -- SHA`: Forgejo's statuses on SHA in gh's check shape.
 //! - `branch-policy -- REPO BASE`: `KEY VALUE` lines for what BASE asks of a head's checks (strict,
 //!   required, required_names, queue), only those it sets.
-//! - `mirror-of -- OWNER/REPO`: `HOST/OWNER/REPO` of the repo's Forgejo pull mirror, exit 1 for none.
 //! - `mirror-sync --tries N --poll S -- OWNER/REPO MERGED BASE`: the line saying whether the mirror has
 //!   the merge; always exit 0.
 //!
@@ -64,9 +61,8 @@ use crate::json::{self, Value};
 pub(super) const PR_FLAGS: [&str; 4] = ["--pr", "--repo", "--fj", "--pr-ref"];
 
 /// The ops this module answers, each with the words it takes.
-pub(super) const OPS: [(&str, usize); 11] = [
+pub(super) const OPS: [(&str, usize); 9] = [
     ("fj-detect", 0),
-    ("fj-send", 3),
     ("pr-view", 2),
     ("pr-edit-body", 0),
     ("pr-files", 0),
@@ -74,20 +70,19 @@ pub(super) const OPS: [(&str, usize); 11] = [
     ("pr-post-status", 4),
     ("pr-head-checks", 1),
     ("branch-policy", 2),
-    ("mirror-of", 1),
     ("mirror-sync", 3),
 ];
 
 /// The flags OP takes.
 pub(super) fn takes(op: &str, k: &str) -> bool {
     match op {
-        "fj-detect" | "mirror-of" => false,
+        "fj-detect" => false,
         "mirror-sync" => k == "--tries" || k == "--poll",
         _ => super::cli::arity(&OPS, op).is_some() && PR_FLAGS.contains(&k),
     }
 }
 
-/// The landing's PR, as the bash entry holds it.
+/// The landing's PR.
 pub(super) struct Pr {
     pub(super) n: String,
     pub(super) repo: String,
@@ -211,7 +206,7 @@ fn client(fj: &str) -> Result<Client<api::Curl>, Fail> {
 }
 
 /// The ops that read only Forgejo, which a GitHub landing never calls; one called without --fj exits 1.
-const FORGEJO_ONLY: [&str; 3] = ["fj-send", "pr-files", "pr-head-checks"];
+const FORGEJO_ONLY: [&str; 2] = ["pr-files", "pr-head-checks"];
 
 /// Forgejo's reason in a refused reply's body: `.message`, nothing for a body with none, the body
 /// itself when it is not a JSON object.
@@ -255,7 +250,7 @@ fn send<N: Net>(
     Err(err)
 }
 
-/// fj-send's exit: the write, its stderr printed.
+/// One authed write to the PR's Forgejo repo, its stderr printed; its exit.
 pub(super) fn fj_send(fj: &str, method: &str, path: &str, data: &str) -> i32 {
     let mut cl = match client(fj) {
         Ok(cl) => cl,
@@ -563,7 +558,7 @@ fn mirror_in(map: &Value, repo: &str) -> Option<String> {
     Some(format!("{host}/{}", m.at("forgejo_mirror").text()))
 }
 
-/// mirror-of: the project map SO_PROJECT_MAP names, else the stowed one.
+/// `HOST/OWNER/REPO` of the repo's Forgejo pull mirror: the project map SO_PROJECT_MAP names, else the stowed one.
 pub(super) fn mirror_of(repo: &str) -> Option<String> {
     let path = std::env::var("SO_PROJECT_MAP")
         .ok()
@@ -812,7 +807,7 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
     let w = |i: usize| c.words[i].as_str();
     let pr = Pr::of(c);
     if pr.fj.is_empty() && FORGEJO_ONLY.contains(&c.op.as_str()) {
-        // The function's own "no", not a usage exit, which land_store reads as fatal to the landing.
+        // The op's own "no", not a usage exit, which is fatal to the landing.
         eprintln!(
             "{} reads Forgejo: a GitHub landing (no --fj) has no answer",
             c.op
@@ -821,7 +816,6 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
     }
     Ok(match c.op.as_str() {
         "fj-detect" => detect(),
-        "fj-send" => fj_send(&pr.fj, w(0), w(1), w(2)),
         "pr-view" => view(&pr, w(0), w(1)),
         "pr-edit-body" => edit_body(c, &pr)?,
         "pr-files" => files(&pr),
@@ -838,10 +832,6 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
             }
             0
         }
-        "mirror-of" => mirror_of(w(0)).map_or(NO_ANSWER, |m| {
-            emit(m);
-            0
-        }),
         "mirror-sync" => mirror_sync(c, w(0), w(1), w(2))?,
         op => return Err(format!("no op {op}")),
     })
@@ -1134,10 +1124,9 @@ mod tests {
             Call::parse(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &[]).unwrap()
         };
         assert!(takes("pr-view", "--pr") && takes("branch-policy", "--fj"));
-        assert!(!takes("mirror-of", "--pr") && !takes("fj-detect", "--fj"));
+        assert!(!takes("fj-detect", "--fj"));
         assert!(takes("mirror-sync", "--tries") && !takes("mirror-sync", "--pr"));
         assert!(dispatch(&call(&["pr-view", "--", "state"])).is_err());
-        assert!(dispatch(&call(&["mirror-of"])).is_err());
         assert!(dispatch(&call(&["fj-detect", "--", "x"])).is_err());
         let gh_landing = dispatch(&call(&["pr-files", "--pr", "7"]));
         assert_eq!(gh_landing, Ok(NO_ANSWER));
