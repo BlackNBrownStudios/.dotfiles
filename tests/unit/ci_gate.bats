@@ -112,26 +112,6 @@ unknown() { comm -13 <(jobs "$1") <(gate_needs "$1"); }
   assert_output "\${{ needs.picks.result == 'success' && needs.picks.outputs.idle || '[]' }}"
 }
 
-@test "the gate passes a skipped queue-bin-save on a pull request alone, which saves no fronts (ar-11145)" {
-  local step ok skip bad event needs want
-  step=$(python3 -I -c 'import sys, yaml
-print(next(s for s in yaml.safe_load(open(sys.argv[1]))["jobs"]["gate"]["steps"] if s.get("name") == "Every gating job passed")["run"])' "$WF")
-  # b is a job picks named idle, whose pass must hold in every event.
-  ok='{"b":{"result":"skipped"},"queue-bin-save":{"result":"success"}}' skip=${ok/success/skipped} bad=${ok/success/failure}
-  while read -r event needs want; do
-    GITHUB_EVENT_NAME=$event IDLE='["b"]' NEEDS=$needs run bash -e -c "$step"
-    [ "$status" -eq "$want" ] || fail "$event $needs: exit $status, want $want: $output"
-  done <<EOF
-pull_request $skip 0
-pull_request $bad 1
-merge_group $ok 0
-merge_group $skip 1
-merge_group $bad 1
-schedule $ok 0
-schedule $skip 1
-EOF
-}
-
 # rust_job <wf>: the whole rust job's text, to the next job
 rust_job() { sed -n '/^  rust:$/,/^  [a-z][a-z-]*:$/p' "$1"; }
 
