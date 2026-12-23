@@ -39,16 +39,27 @@ allowed() { assert_success; assert_output ''; }
     "ssh hp-victus 'timeout -k 5 10m cargo bench'" "ssh hp-victus 'env A=1 rustc -O a.rs'" \
     "ssh hp-victus 'ionice -c 3 nice sh -c \"cargo test\"'" "ssh hp-victus 'systemd-run --user --scope cargo test'" \
     "fleet-host-run hp-victus cargo test" "fleet-host-run razer-laptop bash -c 'cd x && cargo test'" \
-    "ssh otherhost 'ssh hp-victus cargo test'" "ssh hp-victus 'build-run cargo build; cargo test'"; do
+    "ssh otherhost 'ssh hp-victus cargo test'" "ssh hp-victus 'build-run cargo build; cargo test'" \
+    "ssh hp-victus -- cargo test" "ssh hp-victus -p 22 cargo test" "ssh -- hp-victus cargo test" \
+    "ssh hp-victus 'if cargo build; then echo ok; fi'" "ssh hp-victus 'while ! cargo test; do :; done'" \
+    "if ssh hp-victus cargo test; then echo ok; fi" "until ssh hp-victus cargo test; do :; done"; do
     run at "$c"
     denied
   done
 }
 
+@test "cargo run is sent to a build under build-run, then the binary outside it, so a server never holds the slot" {
+  run at "ssh hp-victus 'cargo run --bin server'"
+  denied
+  assert_output --partial '`cargo run` on hp-victus'
+  assert_output --partial '/.local/bin/build-run cargo build'
+  assert_output --partial 'start the built binary without build-run'
+}
+
 @test "build-run, reads, local builds and other hosts pass (negative control)" {
   local c
   for c in "ssh hp-victus 'cd x && ~/.local/bin/build-run cargo test'" "fleet-host-run hp-victus build-run cargo test" \
-    "ssh hp-victus uptime" "ssh hp-victus" "ssh hp-victus 'cargo --version; rustc -vV; cargo metadata'" \
+    "ssh hp-victus uptime" "ssh hp-victus" "ssh hp-victus -p 22" "ssh hp-victus -- uptime" "ssh hp-victus 'cargo --version; rustc -vV; cargo metadata'" \
     "ssh hp-victus 'ps aux | grep cargo build'" "ssh hp-victus 'nice grep cargo build'" "cargo test" \
     "nice cargo build" "ssh otherhost cargo test" "rg 'ssh hp-victus cargo test' docs" \
     "git commit -m 'ssh hp-victus cargo test'"; do

@@ -27,9 +27,11 @@ WRAPPERS = {"nice", "ionice", "chrt", "taskset", "timeout", "stdbuf", "setsid", 
 MSG = (
     "remote-build-guard: `{what}` on {host} would run outside the host's build slot with no memory cap, and "
     "builds sent there over ssh have filled its user slice and got agent sessions killed (2026-12-22). Put "
-    "build-run right before the build: `~/.local/bin/build-run {what} ...`, with any `cd` before it and no "
+    "build-run right before the build: `~/.local/bin/build-run {use} ...`, with any `cd` before it and no "
     "nice or systemd-run around it. It runs one build at a time per host, waits for memory and caps the build."
 )
+# The slot is held until build-run's command exits, so a program left running under it would block every build there.
+RUN_MSG = " Then start the built binary without build-run, which holds the slot until its command exits."
 
 FORGE = None  # loaded past decide's prefilter, or set by walker-guards.py
 
@@ -93,7 +95,10 @@ def ssh_build(head, argv, env, cwd):
     if not what or what.startswith("remote-build-guard:"):
         return what or None  # a nested ssh names its own host
     name = host.split("@")[-1].removesuffix("-lan")
-    return MSG.format(what=what, host=name) if name in workers() else None
+    if name not in workers():
+        return None
+    runs = what in ("cargo run", "cargo r")
+    return MSG.format(what=what, host=name, use="cargo build" if runs else what) + (RUN_MSG if runs else "")
 
 
 def decide(data):
