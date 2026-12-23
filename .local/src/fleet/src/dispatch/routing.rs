@@ -346,10 +346,48 @@ impl Router {
         .collect()
     }
 
-    /// Why the harness, not claude, cannot take the item now; the first refusal wins. A `metered`
-    /// harness (pay-per-use) is overflow: routed, it takes only a class it was promoted for or its
-    /// trial pick, only while no account has room, and only tier-1 work, so an unscored lane never
-    /// spends on spare work.
+    /// Why no headless run takes the item: a plan for a harness that cannot resume, or work of an
+    /// excluded kind. `excluded` is read once for all the item's candidates.
+    fn headless_why(&self, h: &str, it: &Value, excluded: &mut Option<Excluded>) -> Option<String> {
+        if !self.takes_plan(h) && it.at("mode").as_str() == Some("plan") {
+            return Some("runs headless and cannot resume, and this is a plan item".into());
+        }
+        if !self.sources.is(h, "headless") {
+            return None;
+        }
+        let f = &self.matrix_file;
+        match excluded.get_or_insert_with(|| self.excluded(it)) {
+            Excluded::No => None,
+            Excluded::Kind(k) => Some(format!(
+                "runs headless, and this is {k} work (excluded in {f})"
+            )),
+            Excluded::Unread => Some(format!(
+                "runs headless, and the exclusion list {f} is unreadable or has a bad match"
+            )),
+        }
+    }
+
+    /// Why a routed item does not go on a `metered` harness (pay-per-use), which is overflow: it takes
+    /// only a class it was promoted for or its trial pick, only while no account has room, and only
+    /// tier-1 work, so an unscored lane never spends on spare work.
+    fn metered_why(&self, it: &Value, v: &Value, pair: &str, pass: &Pass) -> Option<String> {
+        let scored = v.at("trial").as_str() == Some(pair)
+            || names(v, "promoted", pair)
+            || names(v, "direct", pair);
+        if !scored {
+            return Some(
+                "pay-per-use, so it takes only a class it was promoted for or its trial pick"
+                    .into(),
+            );
+        }
+        if pass.account_room {
+            return Some("pay-per-use, and an account has room".into());
+        }
+        let tier = self.tier(it);
+        (tier > 1).then(|| format!("pay-per-use takes tier-1 work only, and this is tier {tier}"))
+    }
+
+    /// Why the harness, not claude, cannot take the item now; the first refusal wins.
     fn refusal(
         &self,
         it: &Value,
@@ -367,65 +405,26 @@ impl Router {
         if super::gateway::spends_gateway(&s.map, h) && pass.gateway_down.is_some() {
             return pass.gateway_down.clone();
         }
-        if let Some(why) = s
+        let sandboxed = !s.text(h, "sandbox").is_empty();
+        let own = s
             .project_why(h, &key_text(it, "project"))
             .or_else(|| self.tier_why(h, it))
-        {
-            return Some(why);
-        }
-        if !s.text(h, "sandbox").is_empty() {
-            if let Some(why) = self.sandbox_why(it, h, m, v) {
-                return Some(why);
-            }
+            .or_else(|| sandboxed.then(|| self.sandbox_why(it, h, m, v)).flatten());
+        if own.is_some() {
+            return own;
         }
         if m.is_empty() {
             return Some("the item names no model: for it".into());
         }
-        if !self.takes_plan(h) && it.at("mode").as_str() == Some("plan") {
-            return Some("runs headless and cannot resume, and this is a plan item".into());
-        }
-        if s.is(h, "headless") {
-            // Read once, and only for a headless one.
-            match excluded.get_or_insert_with(|| self.excluded(it)) {
-                Excluded::No => {}
-                Excluded::Kind(k) => {
-                    return Some(format!(
-                        "runs headless, and this is {k} work (excluded in {})",
-                        self.matrix_file
-                    ))
-                }
-                Excluded::Unread => {
-                    return Some(format!(
-                        "runs headless, and the exclusion list {} is unreadable or has a bad match",
-                        self.matrix_file
-                    ))
-                }
-            }
-        }
-        if let Some(why) = self.needs_why(h, it, pinned) {
-            return Some(why);
-        }
-        if !pinned && s.is(h, "metered") {
-            let (pair, tier) = (format!("{h}:{m}"), self.tier(it));
-            let scored = v.at("trial").as_str() == Some(&pair)
-                || names(v, "promoted", &pair)
-                || names(v, "direct", &pair);
-            if !scored {
-                return Some(
-                    "pay-per-use, so it takes only a class it was promoted for or its trial pick"
-                        .into(),
-                );
-            }
-            if pass.account_room {
-                return Some("pay-per-use, and an account has room".into());
-            }
-            if tier > 1 {
-                return Some(format!(
-                    "pay-per-use takes tier-1 work only, and this is tier {tier}"
-                ));
-            }
-        }
-        s.held(h, m, &src)
+        let metered = !pinned && s.is(h, "metered");
+        self.headless_why(h, it, excluded)
+            .or_else(|| self.needs_why(h, it, pinned))
+            .or_else(|| {
+                metered
+                    .then(|| self.metered_why(it, v, &format!("{h}:{m}"), pass))
+                    .flatten()
+            })
+            .or_else(|| s.held(h, m, &src))
     }
 
     fn route(&self, it: &Value, v: &Value, pass: &Pass) -> Routed {

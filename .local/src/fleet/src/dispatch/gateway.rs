@@ -589,20 +589,17 @@ fn gateway_launch(c: &Call) -> Result<i32, String> {
     })
 }
 
-pub(crate) const OPS: &Ops = &[(
-    "gateway-launch",
-    &[
-        "--cwd",
-        "--harness",
-        "--model",
-        "--host",
-        "--account",
-        "--direct",
-        "--brief",
-    ],
-    0,
-    gateway_launch,
-)];
+const LAUNCH_FLAGS: &[&str] = &[
+    "--cwd",
+    "--harness",
+    "--model",
+    "--host",
+    "--account",
+    "--direct",
+    "--brief",
+];
+
+pub(crate) const OPS: &Ops = &[("gateway-launch", LAUNCH_FLAGS, 0, gateway_launch)];
 
 #[cfg(test)]
 mod tests {
