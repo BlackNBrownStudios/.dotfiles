@@ -192,8 +192,8 @@ impl Land {
     // gate: none
     pub(super) fn find_repo(&mut self, named: &str) -> Gate {
         self.c.repo = named.to_string();
-        self.repo_from = "--repo".into();
         if !named.is_empty() {
+            self.repo_from = "--repo".into();
             return Ok(());
         }
         let tail = format!("#{}", self.c.pr);
