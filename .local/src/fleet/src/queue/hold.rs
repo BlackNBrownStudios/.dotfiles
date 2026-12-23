@@ -808,7 +808,7 @@ impl<'a> Eval<'a> {
         let w = self.w;
         self.taken
             .get_or_insert_with(|| Box::new(gate::Taken::new(w)))
-            .wait(&keys)
+            .wait(&keys, item_row(file).rsplit(':').next().unwrap_or_default())
     }
 
     /// The `after:` half of hold_for: every slug in after: must have closed ok; a dead one wins,
@@ -1129,6 +1129,9 @@ pub(super) mod tests {
         assert_eq!(e.hold("", "", &n, "", false), Hold::default());
         // Its own after: and tags still answer first.
         assert_eq!(e.hold("a", "", &f, "", false).why, "after a");
+        // An item promoted from a row waits on no taken row for that row, which it is doing (ar-11151).
+        let own = item(&w, "queued", "o", "from: board:ar:ar-2\ntakes: ar:ar-1\n");
+        assert_eq!(e.hold("", "", &own, "", false), Hold::default());
     }
 
     // ar-10087: four validate items with after: cleared were picked every pass and refused by start.

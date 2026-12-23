@@ -173,7 +173,8 @@ fn lean_flags(ctx: &Ctx) -> String {
 
 /// The script the pass pane runs: the runner's environment, its live ssh agent (a worker takes
 /// only an agent key over BatchMode ssh, and a hub pane holds whatever the last client to attach
-/// brought, ar-5878), the conf's MODEL, the account, then agentctl-run.
+/// brought, ar-5878), the conf's MODEL, the account, then `tail`, the agentctl-run command line, under
+/// claude-telemetry.sh's environment.
 fn launcher(ctx: &Ctx, id: &str, model: &str, acct: &str, tail: &str) -> String {
     let z = crate::clock::utc_z(sys::now());
     let mut s = format!(
@@ -206,8 +207,15 @@ fn launcher(ctx: &Ctx, id: &str, model: &str, acct: &str, tail: &str) -> String 
     // agentctl-run spends from AGENTCTL_ACCOUNT ("default" is main) and ignores CLAUDE_CONFIG_DIR.
     let acct = if acct.is_empty() { "default" } else { acct };
     s += &format!("export AGENTCTL_ACCOUNT={}\n", shell_quote(acct));
-    s += ". \"$HOME/.config/shared-hooks/claude-telemetry.sh\" 2>/dev/null || true\n";
-    s + tail
+    let home = home();
+    // Tried here first: a telemetry file that runs nothing would end the pane with no pass started.
+    let telemetry = if acct::launch::telemetry_env(&home, "exec").is_empty() {
+        String::new()
+    } else {
+        let f = acct::launch::telemetry(&home);
+        format!("bash {} exec ", shell_quote(&f.to_string_lossy()))
+    };
+    s + "exec " + &telemetry + tail
 }
 
 /// The pass session, made from its world's manifest as tmx makes every world. With no server, one
@@ -395,7 +403,7 @@ pub fn launch_pass(
     let acct = pass_account(ctx);
     let model = env_set("MODEL").unwrap_or_default();
     let tail = format!(
-        "exec agentctl-run --role observe --session-id {}{} {}\n",
+        "agentctl-run --role observe --session-id {}{} {}\n",
         shell_quote(id),
         lean_flags(ctx),
         shell_quote(&prompt(ctx, skill, due, hand))
