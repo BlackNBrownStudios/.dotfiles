@@ -291,12 +291,9 @@ reap_prs() {
 # pr_snap_ref "<ref>\t<project>" -> pr_snap_read of that pair, one reap_prs job.
 pr_snap_ref() { pr_snap_read "${1%%$'\t'*}" "${1#*$'\t'}"; }
 
-# pr_live_line <ref> <project> -> the PR_STATE line of one owner/repo#N, read live as item_pr_state reads a single ref.
-pr_live_line() { pr_state_line "$1" "$(so_pr_dir "$1" "$2")" "$PR_STATE_JSON" .; }
-
-# pr_state_line <so_pr_view's arguments> -> the PR_STATE line of the PR JSON it prints, nothing when it prints none; its rc
-# when the forge does not answer, else pr_ci's.
-pr_state_line() { local view; view=$(so_pr_view "$@") && { [ -z "$view" ] || pr_ci line <<<"$view"; }; }
+# pr_live_line <ref> <project> -> the PR_STATE line of one owner/repo#N, read live as item_pr_state reads a single ref,
+# nothing when the read prints none; its rc when the forge does not answer, else pr_ci's.
+pr_live_line() { local view; view=$(so_pr_view "$1" "$(so_pr_dir "$1" "$2")" "$PR_STATE_JSON" .) && { [ -z "$view" ] || pr_ci line <<<"$view"; }; }
 
 # pr_snap_read <ref> <project> -> "<ref>\t<PR_STATE line>"; prints nothing when the read fails, or reads an open PR's
 # mergeable UNKNOWN: GitHub reads that while it recomputes after each push to the base, so the item reads live and
