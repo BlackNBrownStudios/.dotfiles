@@ -13,7 +13,7 @@ load 'common'
 ## Phases
 
 - [x] 1. done already (#1)
-- [x] 6. agent-land (#42)
+- [x] 6. agent-land (o/r#42)
 - [ ] 7. gate-then-land
 - [ ] 6b. not this one
 EOF
@@ -807,10 +807,10 @@ stale_pin() { git merge -q --no-edit main && git add sub && git commit -q -m 'st
 ## Phases
 
 - [x] 1. first (#1)
-- [x] 2. gate-then-land (#42)
+- [x] 2. gate-then-land (o/r#42)
 - [ ] 3. last
 EOF2
-  run grep -c '^- \[x\] 2. gate-then-land (#42)$' "$SANDBOX/stub.md"
+  run grep -c '^- \[x\] 2. gate-then-land (o/r#42)$' "$SANDBOX/stub.md"
   assert_output 1
   # negative control: a phase the canonical plan lacks is refused, whatever the stub says
   printf '%s\n' "Phase 2 of $SANDBOX/canon.md" '' '## Phases' '' '- [ ] 9. nope' >"$SANDBOX/stub.md"
@@ -864,7 +864,7 @@ hand_plan_fixture() {
   assert_success
   assert_line --partial "is the approved plan for ar-7074; its one open phase is ticked"
   assert_line 'plan: ticked "1. only phase"'
-  run grep -F -- '- [x] 1. only phase (#42)' "$HP_STORE/_live/ar-7074.md"
+  run grep -F -- '- [x] 1. only phase (o/r#42)' "$HP_STORE/_live/ar-7074.md"
   assert_success
 }
 
@@ -876,7 +876,7 @@ hand_plan_fixture() {
   run "$LAND" 42 --item hand
   assert_success
   assert_line 'plan: ticked "1. build it"'
-  run grep -c '(#42)' "$HP_STORE/_live/other-slug.md"
+  run grep -c '#42)' "$HP_STORE/_live/other-slug.md"
   assert_output 0
 }
 
