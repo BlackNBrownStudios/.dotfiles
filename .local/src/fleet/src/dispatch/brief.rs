@@ -21,7 +21,7 @@ use super::trainee_gate::{kind_or, Gate};
 use super::validate::{fj_pr_read, plan_land_args};
 use super::walkload::Kinds;
 use super::{covered, key_text, reads, shell_text, sys, trainee};
-use crate::ask::{cli, consent};
+use crate::ask::cli;
 use crate::board_keys::{key_watch, WATCH_KEY_ERE};
 use crate::call::{need, say};
 use crate::clock;
@@ -121,8 +121,10 @@ fn ask_decisions(tags: &str) -> Vec<String> {
         .collect()
 }
 
-/// The merge ask the item records for `head` (`merge_ask: <id> <head>`), when the human's answer to it
-/// is a yes (consent::is_yes).
+/// The merge ask the item records for `head` (`merge_ask: <id> <head>`), when the human answered it
+/// approve (or approved) and nothing else but case and closing punctuation: the word anywhere in free
+/// text would read "do not approve, fix the contact address" as a go and merge a PR the human declined
+/// (validate-ar-10621-08f723bf).
 fn merge_approved(it: &Value, head: &str) -> Option<String> {
     let ask = key_text(it, "merge_ask");
     let mut w = ask.split_whitespace();
@@ -132,7 +134,9 @@ fn merge_approved(it: &Value, head: &str) -> Option<String> {
     }
     let said = cli::human_answer(&agent_core::asks::root(), id)?;
     let said = said.strip_prefix("in session: ").unwrap_or(&said);
-    consent::is_yes(said).then(|| id.to_string())
+    Ere::new(r"^[[:space:]]*approved?[[:space:][:punct:]]*$")
+        .is_match(&said.to_lowercase())
+        .then(|| id.to_string())
 }
 
 /// The PRs a partial has merged: each pr: with its merged: commit while the two lists are in step,
