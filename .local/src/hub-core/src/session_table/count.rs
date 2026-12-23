@@ -1,5 +1,5 @@
 //! The one session count: `fleet-sessions`' state document, every host, less the fleet's own
-//! (the shepherd, NIGHTLY, SHARED). The Sessions card, the Infra SESSIONS tile, `hub-figure` and
+//! (the shepherd, NIGHTLY, SHARED). The Sessions card, the Alerts pulse, `hub-figure` and
 //! the MQTT sessions entity all read their number from here or from a card built over the same
 //! rows, so no surface counts panes, processes or a Prometheus gauge itself.
 
@@ -30,23 +30,6 @@ impl Count {
     pub fn bucket(&self, name: &str) -> usize {
         self.by_bucket.get(name).copied().unwrap_or(0)
     }
-}
-
-/// The SESSIONS tile's value and detail for a count, or its no-data text when the document could
-/// not be read (`None`): `working/total`, and the hosts the pass could not read named.
-pub fn tile_text(count: Option<&Count>) -> (String, String) {
-    let Some(c) = count else {
-        return ("?/?".to_string(), "state.json not read".to_string());
-    };
-    let unread = if c.unread_hosts.is_empty() {
-        String::new()
-    } else {
-        format!(", {} not read", c.unread_hosts.join(", "))
-    };
-    (
-        format!("{}/{}", c.bucket("WORKING"), c.total),
-        format!("working, {} need you{unread}", c.bucket("NEEDS")),
-    )
 }
 
 /// Count the sessions of a state document (`state.json`'s parsed text). A document with no

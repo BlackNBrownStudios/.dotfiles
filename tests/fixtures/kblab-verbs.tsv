@@ -67,6 +67,7 @@ inbox outbox	tool
 inbox split	tool
 inbox tags	tool
 intake apply	row
+intake captures-restore	row
 intake change	row
 intake inbox-drop	row
 intake inbox-edit	row
