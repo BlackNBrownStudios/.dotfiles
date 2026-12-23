@@ -645,6 +645,26 @@ pub fn files_verb(args: &[String]) -> i32 {
 }
 
 #[cfg(test)]
+impl Gate {
+    /// A gate over kinds.json's text alone: no trainee lane, no repos, an empty run log.
+    pub(super) fn of_kinds(kinds: &str) -> Gate {
+        Gate {
+            conf: Value::Null,
+            harnesses: Value::Null,
+            harnesses_file: String::new(),
+            kinds: Kinds::parse(kinds).unwrap(),
+            kinds_text: Some(kinds.into()),
+            repos: String::new(),
+            cleanup_projects: String::new(),
+            cleanup_not: String::new(),
+            projects: Value::Null,
+            tried: HashSet::new(),
+            cache: Mutex::default(),
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

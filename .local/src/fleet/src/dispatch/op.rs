@@ -2,7 +2,7 @@
 //! table that lists its op, and the readers and printers an op body uses. Each module keeps its
 //! own `OPS` and the doc lines of its ops; cli.rs only chains the tables.
 
-use crate::call::{emit, need, say, Call};
+use crate::call::{emit, need, Call};
 use crate::json::{self, Value};
 
 /// An op's body: its exit code, or the refusal that is exit 64.
@@ -42,17 +42,6 @@ pub(crate) fn text_out(s: &str) -> i32 {
         emit(s);
     }
     0
-}
-
-/// A launch flag's answer: the flags on stdout, or the refusal said and exit 2 (the start stops).
-pub(crate) fn flags(r: Result<String, String>) -> i32 {
-    match r {
-        Ok(s) => text_out(&s),
-        Err(why) => {
-            say("fleet-dispatch", &why);
-            2
-        }
-    }
 }
 
 pub(crate) fn line(l: Option<String>) -> i32 {

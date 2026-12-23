@@ -13,7 +13,7 @@ use super::ladder::{self, project_ok};
 use super::op::{answer, item, Ops};
 use super::sys;
 use super::trainee_gate::Gate;
-use crate::ask::sys::{run, Opt, Ran};
+use crate::ask::sys::Ran;
 use crate::call::emit;
 use crate::json::{self, Value};
 use std::cell::RefCell;
@@ -21,6 +21,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 /// The waiting diffs a ladder harness may hold when lanes.yaml names no `max_waiting`.
+// limit(order): a waiting diff is unreviewed work, and more of it only waits behind the reviewer
 const MAX_WAITING: f64 = 2.0;
 
 /// shared_read (pace.sh) for a read this process makes: the answer kept under PICK_SHARE for the
@@ -41,7 +42,11 @@ fn shared(key: &str, read: impl FnOnce() -> Ran) -> Ran {
     }
     let r = read();
     // rc last: it is what says the other two are whole.
-    for (ext, t) in [("out", &r.out), ("err", &r.err), ("rc", &r.code.to_string())] {
+    for (ext, t) in [
+        ("out", &r.out),
+        ("err", &r.err),
+        ("rc", &r.code.to_string()),
+    ] {
         let _ = std::fs::write(file(ext), t);
     }
     r
@@ -100,11 +105,7 @@ impl Sources {
             return None;
         }
         let ran = shared(&format!("route {src} {r}"), || {
-            let o = Opt {
-                capture_err: true,
-                ..Opt::default()
-            };
-            run(&["claude-acct", "room", "--source", src, "--model", &r], &o)
+            sys::acct(&["room", "--source", src, "--model", &r])
         });
         (!ran.ok()).then(|| format!("{}{}", ran.out, ran.err).trim_end().to_string())
     }
@@ -176,7 +177,7 @@ impl Sources {
         if let Some(why) = Sources::provider_hold(&src) {
             return Some(format!("{h}: {why}"));
         }
-        let r = sys::read(&["claude-acct", "room", "--source", &src, "--json"], None);
+        let r = sys::acct(&["room", "--source", &src, "--json"]);
         let row = json::parse(&r.out).unwrap_or(Value::Null);
         let room = row.at("room");
         let why = if room.at("ok").truthy() {
@@ -203,9 +204,8 @@ impl Sources {
         } else {
             MAX_WAITING
         };
-        (waiting as f64 >= max).then(|| {
-            format!("{h} holds {waiting} waiting diffs, its max_waiting in lanes.yaml")
-        })
+        (waiting as f64 >= max)
+            .then(|| format!("{h} holds {waiting} waiting diffs, its max_waiting in lanes.yaml"))
     }
 
     /// Why the pair cannot run the item directly. A trainee pair that model-lane score promoted for a
@@ -333,10 +333,8 @@ pub(crate) const OPS: &Ops = &[
 ];
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn sources(map: &str, rows: &str) -> Sources {
+impl Sources {
+    pub(super) fn of(map: &str, rows: &str) -> Sources {
         Sources {
             map: json::parse(map).unwrap(),
             file: "M".into(),
@@ -344,11 +342,16 @@ mod tests {
             ladders: RefCell::default(),
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
 
     #[test]
     fn a_source_with_no_room_or_no_row_is_held_with_its_why() {
         let rows = r#"{"sources":[{"name":"go","room":{"ok":false,"why":"over pace"}},{"name":"nim","room":{"ok":true}}]}"#;
-        let s = sources(r#"{"harnesses":{"go":{}}}"#, rows);
+        let s = Sources::of(r#"{"harnesses":{"go":{}}}"#, rows);
         assert_eq!(s.held("go", "m", "go").as_deref(), Some("go: over pace"));
         assert_eq!(s.held("go", "m", "nim"), None);
         assert_eq!(
@@ -359,7 +362,7 @@ mod tests {
 
     #[test]
     fn a_project_allowlist_refuses_what_it_leaves_out_and_what_it_cannot_say() {
-        let s = sources(
+        let s = Sources::of(
             r#"{"harnesses":{"any":{},"two":{"projects":["a","b"]},"none":{"projects":[]},"bad":{"projects":"a"}}}"#,
             "{}",
         );
@@ -371,7 +374,13 @@ mod tests {
             "it takes only a,b work (projects in M), and this is an item with no project"
         );
         assert_eq!(why("none", "a"), "its projects in M allows no project");
-        assert_eq!(why("bad", "a"), "its projects in M is not a list of project names");
-        assert_eq!(why("gone", "a"), "its project allowlist cannot be read from M");
+        assert_eq!(
+            why("bad", "a"),
+            "its projects in M is not a list of project names"
+        );
+        assert_eq!(
+            why("gone", "a"),
+            "its project allowlist cannot be read from M"
+        );
     }
 }

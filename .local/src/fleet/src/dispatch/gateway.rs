@@ -23,7 +23,10 @@ use std::path::Path;
 
 /// Whether the harness's runs go through the LiteLLM gateway; codex, claude-cloud and claude do not.
 pub(super) fn spends_gateway(map: &Value, h: &str) -> bool {
-    matches!(ladder::launcher_of(map, h).as_str(), "opencode" | "claude-lazer")
+    matches!(
+        ladder::launcher_of(map, h).as_str(),
+        "opencode" | "claude-lazer"
+    )
 }
 
 /// Whether `cwd` is that checkout or the root of one of its git worktrees, so a start (cwd is the
@@ -39,7 +42,15 @@ fn in_repo_dir(cwd: &str, repo: &str) -> bool {
         return true;
     }
     let ask = |dir: &str, words: &[&str]| {
-        let env = ["env", "-u", "GIT_DIR", "-u", "GIT_WORK_TREE", "-u", "GIT_COMMON_DIR"];
+        let env = [
+            "env",
+            "-u",
+            "GIT_DIR",
+            "-u",
+            "GIT_WORK_TREE",
+            "-u",
+            "GIT_COMMON_DIR",
+        ];
         let argv = [&env[..], &["git", "-C", dir, "rev-parse"], words].concat();
         let a = sys::read(&argv, None);
         a.ok().then(|| realpath_m(&a.out))
@@ -64,7 +75,10 @@ impl Jail {
         let tmp = q(&format!("{run}/tmp"));
         let settings = format!("{run}/srt-{sid}.json");
         Jail {
-            env: format!("{} TMPDIR={tmp} CLAUDE_CODE_TMPDIR={tmp}", sandbox::env_clear()),
+            env: format!(
+                "{} TMPDIR={tmp} CLAUDE_CODE_TMPDIR={tmp}",
+                sandbox::env_clear()
+            ),
             srt: format!("srt --settings {} --", q(&settings)),
             settings,
         }
@@ -125,7 +139,10 @@ impl Start<'_> {
             return Some(format!("{h} has a projects allowlist, so it must be an opencode harness with a config_dir, or an agy one whose lane sandbox masks ~/, or its run would load the private rules"));
         }
         if !in_repo_dir(self.cwd, &self.router.gate.repo_path(&project)) {
-            return Some(format!("{h} runs only in {project}'s own repo, not {}", self.cwd));
+            return Some(format!(
+                "{h} runs only in {project}'s own repo, not {}",
+                self.cwd
+            ));
         }
         self.text("sandbox").is_empty().then(|| format!("{h} has a projects allowlist, so it must name a lane sandbox (sandbox:), or its shell could read the private paths and the pane env"))
     }
@@ -139,7 +156,10 @@ impl Start<'_> {
             if *rows.at("pick") != Value::Null {
                 return Ok(());
             }
-            return Err(refuse(1, &format!("{h} has no room: {}", key_text(&rows, "why"))));
+            return Err(refuse(
+                1,
+                &format!("{h} has no room: {}", key_text(&rows, "why")),
+            ));
         }
         let src = self.text("source");
         if src.is_empty() {
@@ -147,16 +167,15 @@ impl Start<'_> {
             return Err(refuse(2, &format!("harness {h} has no source in {f}")));
         }
         let route = launch::route(&self.router.sources.map, h, self.model);
-        let o = Opt {
-            capture_err: true,
-            ..Opt::default()
-        };
-        let r = run(&["claude-acct", "room", "--source", &src, "--model", &route], &o);
+        let r = sys::acct(&["room", "--source", &src, "--model", &route]);
         if r.ok() {
             return Ok(());
         }
         let left = format!("{}{}", r.out, r.err);
-        Err(refuse(1, &format!("{h} has no room: {}", left.trim_end_matches('\n'))))
+        Err(refuse(
+            1,
+            &format!("{h} has no room: {}", left.trim_end_matches('\n')),
+        ))
     }
 
     /// Every check ahead of the launcher's own, in the order a start is refused.
@@ -167,7 +186,10 @@ impl Start<'_> {
         }
         self.room(launcher)?;
         if !self.router.takes_plan(h) && self.plan_item() {
-            return Err(refuse(2, &format!("{h} runs to its end and cannot wait on a plan; {slug} is a plan item")));
+            return Err(refuse(
+                2,
+                &format!("{h} runs to its end and cannot wait on a plan; {slug} is a plan item"),
+            ));
         }
         let sbx = self.text("sandbox");
         if sbx.is_empty() {
@@ -192,13 +214,31 @@ impl Start<'_> {
             ready::prep(h, sid, Path::new(self.cwd)).ok()
         } else {
             let bin = crate::hosts::host_run();
-            let r = run(&[&bin, host, "fleet-dispatch", "harness-prep", h, sid, self.cwd], &Opt::default());
+            let r = run(
+                &[
+                    &bin,
+                    host,
+                    "fleet-dispatch",
+                    "harness-prep",
+                    h,
+                    sid,
+                    self.cwd,
+                ],
+                &Opt::default(),
+            );
             r.ok().then(|| r.out.trim_end_matches('\n').to_string())
         };
         line.filter(|l| !l.is_empty()).ok_or_else(|| {
-            let on = if host.is_empty() { String::new() } else { format!(" on {host}") };
+            let on = if host.is_empty() {
+                String::new()
+            } else {
+                format!(" on {host}")
+            };
             let sbx = self.text("sandbox");
-            refuse(1, &format!("lane sandbox '{sbx}' cannot be applied to {h}{on}; nothing started"))
+            refuse(
+                1,
+                &format!("lane sandbox '{sbx}' cannot be applied to {h}{on}; nothing started"),
+            )
         })
     }
 
@@ -258,7 +298,11 @@ impl Start<'_> {
     }
 
     fn lazer(&self) -> Result<Launch, i32> {
-        let mode = if self.plan_item() { "plan" } else { "bypassPermissions" };
+        let mode = if self.plan_item() {
+            "plan"
+        } else {
+            "bypassPermissions"
+        };
         let home = crate::var("HOME");
         let key = launch::key_file(&self.router.sources.map, self.h, &home).unwrap_or_default();
         let sid = claude_start::new_sid(&self.slug)?;
@@ -304,7 +348,10 @@ impl Start<'_> {
         };
         if sbx.is_empty() {
             let cfg = expand_home(&self.text("config"));
-            let mut cmd = format!("AGENT_QUEUE_ITEM={slug} OPENCODE_CONFIG={} env -u LITELLM_MASTER_KEY", q(&cfg));
+            let mut cmd = format!(
+                "AGENT_QUEUE_ITEM={slug} OPENCODE_CONFIG={} env -u LITELLM_MASTER_KEY",
+                q(&cfg)
+            );
             if !cdir.is_empty() {
                 if std::fs::create_dir_all(&cdir).is_err() {
                     return Err(refuse(1, &format!("no config_dir {cdir} for {h}")));
@@ -312,7 +359,11 @@ impl Start<'_> {
                 cmd += &format!(" OPENCODE_CONFIG_DIR={} {PUBLIC}", q(&cdir));
             }
             let cmd = run_of(&format!("{cmd} {}", self.timeout()));
-            return Ok(Launch { cmd, sid, ..Launch::default() });
+            return Ok(Launch {
+                cmd,
+                sid,
+                ..Launch::default()
+            });
         }
         if cdir.is_empty() {
             return Err(refuse(2, &format!("{h} names lane sandbox '{sbx}' but no config_dir to keep its runs in; nothing started")));
@@ -331,7 +382,12 @@ impl Start<'_> {
         let (cmd, tail) = self.wrap(&sid, &jail, &format!("{env} {}", jail.srt));
         let viewer = format!("opencode --standalone --session {sid}");
         let cmd = self.replay(&run_of(&cmd), &tail, &env, &viewer, &jail);
-        Ok(Launch { cmd, sid, srt: jail.settings, ..Launch::default() })
+        Ok(Launch {
+            cmd,
+            sid,
+            srt: jail.settings,
+            ..Launch::default()
+        })
     }
 
     /// The Antigravity CLI, on the human's Google login (AI Pro), only inside its lane sandbox. agy has
@@ -349,12 +405,30 @@ impl Start<'_> {
         let run = self.prep(&sid)?;
         let jail = Jail::new(&run, &sid);
         let log = q(&format!("{run}/{sid}.jsonl"));
-        let env = format!("{} AGENT_QUEUE_ITEM={} AGENT_RUN_PAIR={}", jail.env, q(&self.slug), self.pair());
-        let (cmd, tail) = self.wrap(&sid, &jail, &format!("agent-agy run --log {log} -- {env} {}", jail.srt));
-        let cmd = format!("{cmd} agy --output-format stream-json --dangerously-skip-permissions --model {} -p {}", q(&self.id), q(self.brief));
+        let env = format!(
+            "{} AGENT_QUEUE_ITEM={} AGENT_RUN_PAIR={}",
+            jail.env,
+            q(&self.slug),
+            self.pair()
+        );
+        let (cmd, tail) = self.wrap(
+            &sid,
+            &jail,
+            &format!("agent-agy run --log {log} -- {env} {}", jail.srt),
+        );
+        let cmd = format!(
+            "{cmd} agy --output-format stream-json --dangerously-skip-permissions --model {} -p {}",
+            q(&self.id),
+            q(self.brief)
+        );
         let viewer = format!("agy $(jq -rR 'fromjson? | select(.event == \"init\") | \"--conversation \" + .conversation_id' {log} 2>/dev/null | head -n 1)");
         let cmd = self.replay(&cmd, &tail, &env, &viewer, &jail);
-        Ok(Launch { cmd, sid, srt: jail.settings, ..Launch::default() })
+        Ok(Launch {
+            cmd,
+            sid,
+            srt: jail.settings,
+            ..Launch::default()
+        })
     }
 
     /// The ChatGPT login bills the plan; an API key in the pane's env would bill per token instead.
@@ -368,7 +442,11 @@ impl Start<'_> {
         let verb = match &thread {
             Some((id, _)) => {
                 let s = key_text(self.it, "salvage");
-                let s = if s.is_empty() { s } else { format!("--salvage {} ", q(&s)) };
+                let s = if s.is_empty() {
+                    s
+                } else {
+                    format!("--salvage {} ", q(&s))
+                };
                 format!("resume {s}{id}")
             }
             None => "run".into(),
@@ -386,7 +464,10 @@ impl Start<'_> {
             cmd += " --color never"; // a resume takes no --color
         }
         cmd += &format!(" {}", q(self.brief));
-        Launch { cmd, ..Launch::default() }
+        Launch {
+            cmd,
+            ..Launch::default()
+        }
     }
 
     /// A Claude cloud session: a fresh GitHub clone on Anthropic's VM, billed to the plan, with none of
@@ -395,23 +476,46 @@ impl Start<'_> {
     fn cloud(&self) -> Result<Launch, i32> {
         let slug = &self.slug;
         if self.plan_item() {
-            return Err(refuse(2, &format!("a cloud session cannot wait on a plan; {slug} is a plan item")));
+            return Err(refuse(
+                2,
+                &format!("a cloud session cannot wait on a plan; {slug} is a plan item"),
+            ));
         }
         if self.router.tier(self.it) == 3 {
-            return Err(refuse(2, &format!("{slug} is tier 3, which merges behind a local gate a cloud session lacks")));
+            return Err(refuse(
+                2,
+                &format!(
+                    "{slug} is tier 3, which merges behind a local gate a cloud session lacks"
+                ),
+            ));
         }
         let url = remote::git(self.cwd, &["remote", "get-url", "origin"]).unwrap_or_default();
         let repo = remote::url_repo(&url);
         if remote::url_host(&url) != "github.com" || repo.is_empty() {
-            return Err(refuse(2, &format!("{slug} has no GitHub repo for a cloud session to clone: {}", self.cwd)));
+            return Err(refuse(
+                2,
+                &format!(
+                    "{slug} has no GitHub repo for a cloud session to clone: {}",
+                    self.cwd
+                ),
+            ));
         }
         let dir = claude_start::account(self.account);
         let cmd = format!(
             "AGENT_QUEUE_ITEM={} {}CLOUD_TIMEOUT_MIN={} claude-cloud-run {} {} {}",
-            q(slug), claude_start::account_env(&dir), self.text("timeout_min"), q(slug), q(&repo), q(self.brief)
+            q(slug),
+            claude_start::account_env(&dir),
+            self.text("timeout_min"),
+            q(slug),
+            q(&repo),
+            q(self.brief)
         );
         let acct = agent_core::account::name_of(&dir, &agent_core::account::load());
-        Ok(Launch { cmd, acct, ..Launch::default() })
+        Ok(Launch {
+            cmd,
+            acct,
+            ..Launch::default()
+        })
     }
 
     fn launch(&self) -> Result<Launch, i32> {
@@ -447,7 +551,9 @@ fn model_id(router: &Router, h: &str, m: &str) -> Result<String, String> {
         return Err(format!("unknown harness: {h}"));
     }
     if m.is_empty() {
-        return Err(format!("harness {h} needs --model, or a model: on the item"));
+        return Err(format!(
+            "harness {h} needs --model, or a model: on the item"
+        ));
     }
     let id = key_text(s.entry(h).at("models"), m);
     if id.is_empty() {
@@ -485,7 +591,148 @@ fn gateway_launch(c: &Call) -> Result<i32, String> {
 
 pub(crate) const OPS: &Ops = &[(
     "gateway-launch",
-    &["--cwd", "--harness", "--model", "--host", "--account", "--direct", "--brief"],
+    &[
+        "--cwd",
+        "--harness",
+        "--model",
+        "--host",
+        "--account",
+        "--direct",
+        "--brief",
+    ],
     0,
     gateway_launch,
 )];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::json::parse;
+
+    const MAP: &str = r#"{"harnesses":{
+        "go":{"launcher":"opencode","sandbox":"lane","timeout_min":120,"models":{"glm":"go/glm-5"}},
+        "reserve":{"launcher":"claude-lazer","models":{"s":"sonnet"}},
+        "codex":{"timeout_min":60,"models":{"sol":"gpt-sol"}},
+        "wide":{"launcher":"opencode","projects":["game"]}}}"#;
+
+    fn start<'a>(router: &'a Router, it: &'a Value, h: &'a str, model: &'a str) -> Start<'a> {
+        Start {
+            router,
+            it,
+            h,
+            model,
+            slug: key_text(it, "slug"),
+            id: model_id(router, h, model).unwrap(),
+            cwd: "/repo",
+            host: "",
+            direct: "",
+            brief: "do it",
+            account: None,
+        }
+    }
+
+    #[test]
+    fn the_gateway_serves_the_opencode_and_lazer_launchers_alone() {
+        let map = parse(MAP).unwrap();
+        assert!(spends_gateway(&map, "go") && spends_gateway(&map, "reserve"));
+        assert!(!spends_gateway(&map, "codex") && !spends_gateway(&map, "claude"));
+    }
+
+    #[test]
+    fn a_model_the_map_does_not_name_is_refused_with_why() {
+        let r = Router::of(MAP, "{}");
+        assert_eq!(model_id(&r, "go", "glm").unwrap(), "go/glm-5");
+        let why = |h: &str, m: &str| model_id(&r, h, m).unwrap_err();
+        assert_eq!(why("zed", "glm"), "unknown harness: zed");
+        assert_eq!(
+            why("go", ""),
+            "harness go needs --model, or a model: on the item"
+        );
+        assert_eq!(why("go", "opus"), "harness go has no model opus");
+        let none = Router::of("null", "{}");
+        assert_eq!(
+            model_id(&none, "go", "glm").unwrap_err(),
+            "no harness map at M"
+        );
+    }
+
+    #[test]
+    fn a_jail_clears_the_pane_s_env_ahead_of_the_run_s_own() {
+        let j = Jail::new("/run/a b", "s1");
+        assert!(j.env.starts_with("env -i "), "{}", j.env);
+        assert!(
+            j.env
+                .contains(" TMPDIR=/run/a\\ b/tmp CLAUDE_CODE_TMPDIR=/run/a\\ b/tmp"),
+            "{}",
+            j.env
+        );
+        assert_eq!(j.srt, "srt --settings /run/a\\ b/srt-s1.json --");
+    }
+
+    #[test]
+    fn a_run_is_followed_by_what_its_kind_owes() {
+        let r = Router::of(MAP, "{}");
+        let jail = Jail::new("/run", "s1");
+        let row = parse(r#"{"slug":"x"}"#).unwrap();
+        let mut s = start(&r, &row, "go", "glm");
+        let trainee = (
+            "{ timeout 120m CMD".to_string(),
+            "fleet-dispatch trainee-review x".to_string(),
+        );
+        assert_eq!(s.wrap("s1", &jail, "CMD"), trainee);
+        s.direct = "go:glm";
+        assert_eq!(
+            s.wrap("s1", &jail, "CMD").1,
+            "fleet-dispatch direct-land x --rc $?"
+        );
+        let canary = parse(r#"{"slug":"x","from":"canary","canary":"c1"}"#).unwrap();
+        let (cmd, tail) = start(&r, &canary, "go", "glm").wrap("s1", &jail, "CMD");
+        assert!(
+            cmd.starts_with("{ canary_err=$(fleet-bench canary start c1 2>&1)"),
+            "{cmd}"
+        );
+        assert!(cmd.ends_with("&& { timeout 120m CMD"), "{cmd}");
+        assert!(
+            tail.starts_with("fleet-dispatch record-end x go s1; BENCH_CANARY_WRAP="),
+            "{tail}"
+        );
+        assert!(
+            tail.ends_with("fleet-bench canary score c1 && fleet-dispatch canary-close x"),
+            "{tail}"
+        );
+    }
+
+    #[test]
+    fn a_codex_launch_drops_the_billed_keys_and_takes_the_item_s_effort() {
+        let r = Router::of(MAP, "{}");
+        let it = parse(r#"{"slug":"x","effort":"high"}"#).unwrap();
+        let cmd = start(&r, &it, "codex", "sol").codex().cmd;
+        assert!(cmd.starts_with("AGENT_QUEUE_ITEM=x env -u LITELLM_MASTER_KEY -u OPENAI_API_KEY -u CODEX_API_KEY timeout 60m agent-codex run -m gpt-sol "), "{cmd}");
+        assert!(
+            cmd.ends_with(" -c model_reasoning_effort=high --color never do\\ it"),
+            "{cmd}"
+        );
+    }
+
+    #[test]
+    fn a_public_only_harness_must_hold_its_own_config() {
+        let r = Router::of(MAP, "{}");
+        let s = |it: &str| {
+            let it = parse(it).unwrap();
+            let mut s = start(&r, &it, "go", "glm");
+            s.h = "wide";
+            s.project_refusal("opencode").unwrap()
+        };
+        assert!(s(r#"{"slug":"x","project":"web"}"#)
+            .starts_with("wide refuses x: it takes only game work"));
+        assert!(s(r#"{"slug":"x","project":"game"}"#)
+            .starts_with("wide has a projects allowlist, so it must be"));
+    }
+
+    #[test]
+    fn a_checkout_is_itself_and_an_empty_or_other_path_is_not() {
+        assert!(in_repo_dir("/a/b/../b", "/a/b"));
+        assert!(!in_repo_dir("", "/a/b") && !in_repo_dir("/a/b", ""));
+        assert!(!in_repo_dir("/nowhere/x", "/nowhere"));
+    }
+}

@@ -18,7 +18,7 @@ use crate::json::{self, Value};
 use std::path::PathBuf;
 
 /// A rank after every ranked source's, for a candidate whose source the rows do not hold.
-const UNRANKED: f64 = 1e9;
+const UNRANKED: f64 = 1e9; // mechanism: past any rank a source can have, so it sorts last
 
 /// The kinds of work no unattended run takes, for one item.
 #[derive(Clone, PartialEq, Debug)]
@@ -47,8 +47,7 @@ impl Pass {
             account_room: is("ACCT_RC", "0"),
             account_dir: sys::var("ACCT_DIR").unwrap_or_default(),
             gateway_down: sys::var("GATEWAY_DOWN"),
-            floor: is("TRAINEE_PASS", "1")
-                .then(|| sys::var("TRAINEE_HARNESS").unwrap_or_default()),
+            floor: is("TRAINEE_PASS", "1").then(|| sys::var("TRAINEE_HARNESS").unwrap_or_default()),
         }
     }
 }
@@ -102,9 +101,8 @@ fn pinned(it: &Value) -> bool {
 
 impl Router {
     pub(super) fn load() -> Result<Router, String> {
-        let matrix_file = sys::var("BENCH_MATRIX").unwrap_or_else(|| {
-            format!("{}/.config/fleet-bench/matrix.json", crate::var("HOME"))
-        });
+        let matrix_file = sys::var("BENCH_MATRIX")
+            .unwrap_or_else(|| format!("{}/.config/fleet-bench/matrix.json", crate::var("HOME")));
         Ok(Router {
             gate: Gate::load()?,
             sources: Sources::load(),
@@ -211,7 +209,9 @@ impl Router {
         }
         if !is_canary(it) && self.opens_pr(it) {
             if *map == Value::Null {
-                return Some(format!("{f} is unreadable, so its capabilities are unknown"));
+                return Some(format!(
+                    "{f} is unreadable, so its capabilities are unknown"
+                ));
             }
             let project = key_text(it, "project");
             for (cap, v) in map.at("capabilities").entries() {
@@ -231,7 +231,11 @@ impl Router {
         }
         let cap = needs.into_iter().find(|c| !has(c))?;
         let why = key_text(map.at("capabilities").at(cap), "why");
-        let why = if why.is_empty() { why } else { format!(": {why}") };
+        let why = if why.is_empty() {
+            why
+        } else {
+            format!(": {why}")
+        };
         Some(format!(
             "it lacks the {cap} capability (capabilities in {f}){why}"
         ))
@@ -261,7 +265,11 @@ impl Router {
     /// The last run's thread and rollout, when a start of the item on `h` takes it up instead of
     /// starting cold: the harness resumes, the last run was on it, its rollout is on disk, and the
     /// item has no PR (fix_ci_brief owns a PR's red) and is no canary, which is scored fresh.
-    pub(super) fn resume_thread(sources: &Sources, it: &Value, h: &str) -> Option<(String, PathBuf)> {
+    pub(super) fn resume_thread(
+        sources: &Sources,
+        it: &Value,
+        h: &str,
+    ) -> Option<(String, PathBuf)> {
         if !sources.is(h, "resume")
             || agent(it) != h
             || !key_text(it, "pr").is_empty()
@@ -298,7 +306,14 @@ impl Router {
         let runs = std::fs::read_to_string(sys::lane_log("DISPATCH_LANE_RUNS", "runs.jsonl"))
             .unwrap_or_default();
         let n = cksum(&super::shell_text(it.at("slug"))).unwrap_or(0) as i64;
-        trainee::offer(&self.gate.conf, self.sources.map.at("harnesses"), v, &runs, n, &cands)
+        trainee::offer(
+            &self.gate.conf,
+            self.sources.map.at("harnesses"),
+            v,
+            &runs,
+            n,
+            &cands,
+        )
     }
 
     /// In fit order and, within a fit, by the rank of each one's source, lowest first (use it or lose
@@ -396,7 +411,10 @@ impl Router {
                 || names(v, "promoted", &pair)
                 || names(v, "direct", &pair);
             if !scored {
-                return Some("pay-per-use, so it takes only a class it was promoted for or its trial pick".into());
+                return Some(
+                    "pay-per-use, so it takes only a class it was promoted for or its trial pick"
+                        .into(),
+                );
             }
             if pass.account_room {
                 return Some("pay-per-use, and an account has room".into());
@@ -482,8 +500,306 @@ pub(crate) const OPS: &Ops = &[
     ("resume-thread", &[], 1, |c| {
         let (it, h) = (item(c)?, c.word(0, "a harness")?);
         let t = Router::resume_thread(&Sources::load(), &it, h);
-        Ok(text_out(
-            &t.map_or(String::new(), |(id, f)| format!("{id} {}", f.display())),
-        ))
+        Ok(text_out(&t.map_or(String::new(), |(id, f)| {
+            format!("{id} {}", f.display())
+        })))
     }),
 ];
+
+#[cfg(test)]
+impl Router {
+    /// A router over a harness map and rooms, with one stack (unity: arena) and one excluded kind.
+    pub(super) fn of(map: &str, rows: &str) -> Router {
+        let matrix = r#"{"stacks":{"unity":{"projects":["arena"]}},
+            "excluded":[{"kind":"deploy","match":"\\bdeploy"},{"kind":"scene","match":"scene","stack":"unity"}]}"#;
+        Router {
+            gate: Gate::of_kinds(r#"{"fix":{},"verify":{"exit":"report"}}"#),
+            sources: Sources::of(map, rows),
+            matrix_file: "X".into(),
+            matrix: json::parse(matrix),
+            lane_sandboxed: false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MAP: &str = r#"{"capabilities":{"lane_sandbox":{"why":"no profile"},"code_review":{},"unity_gate":{"stack":"unity","why":"the CI gate line"}},
+        "harnesses":{
+        "codex":{"source":"codex","resume":true,"headless":true},
+        "gated":{"source":"codex","capabilities":["unity_gate"]},
+        "low":{"source":"go","max_tier":1},
+        "bad":{"source":"go","max_tier":"1"},
+        "paid":{"source":"go","metered":true},
+        "boxed":{"source":"go","sandbox":"lane","headless":true},
+        "gw":{"source":"go","launcher":"opencode"},
+        "lazer":{"launcher":"claude-lazer"}}}"#;
+    const ROWS: &str = r#"{"accounts":[{"dir":"","rank":2}],"sources":[
+        {"name":"codex","rank":1,"room":{"ok":true}},{"name":"go","rank":3,"room":{"ok":true}}]}"#;
+
+    fn v(s: &str) -> Value {
+        json::parse(s).unwrap()
+    }
+
+    fn router() -> Router {
+        Router::of(MAP, ROWS)
+    }
+
+    fn pass() -> Pass {
+        Pass {
+            claude_full: false,
+            account_room: true,
+            account_dir: String::new(),
+            gateway_down: None,
+            floor: None,
+        }
+    }
+
+    const ITEM: &str =
+        r#"{"slug":"x","project":"game","type":"fix","points":1,"title":"fix the menu"}"#;
+
+    /// The candidates allowed and the reasons, for a verdict that lists each harness at its fit.
+    fn routed(r: &Router, it: &str, cands: &[(&str, u8)], p: &Pass) -> (Vec<String>, String) {
+        let list = cands
+            .iter()
+            .map(|(h, f)| format!(r#"{{"harness":"{h}","model":"m","fit":{f}}}"#));
+        let list = list.collect::<Vec<_>>().join(",");
+        let out = r.route(&v(it), &v(&format!(r#"{{"candidates":[{list}]}}"#)), p);
+        (out.ok, out.why)
+    }
+
+    #[test]
+    fn candidates_go_by_fit_then_by_the_rank_of_their_source() {
+        let r = router();
+        let all = [("gw", 0), ("claude", 0), ("codex", 0), ("gated", 1)];
+        let (ok, why) = routed(&r, ITEM, &all, &pass());
+        assert_eq!(ok, ["codex m", "claude ", "gw m", "gated m"]);
+        assert_eq!(why, "");
+        // With no rooms read, claude is the one harness a start could launch.
+        let blind = Router::of(MAP, "null");
+        assert_eq!(routed(&blind, ITEM, &all, &pass()).0, ["claude "]);
+    }
+
+    #[test]
+    fn claude_waits_for_an_account_and_a_gateway_harness_for_the_gateway() {
+        let r = router();
+        let none = Pass {
+            account_room: false,
+            gateway_down: Some("the gateway is down".into()),
+            ..pass()
+        };
+        let (ok, why) = routed(&r, ITEM, &[("claude", 0), ("gw", 0), ("codex", 1)], &none);
+        assert_eq!(ok, ["codex m"]);
+        assert_eq!(why, "claude: no account has room; gw: the gateway is down");
+        let full = Pass {
+            claude_full: true,
+            ..pass()
+        };
+        assert_eq!(
+            routed(&r, ITEM, &[("claude", 0)], &full).1,
+            "claude: the Claude pace target is full"
+        );
+        // Claude the one candidate is its own answer (exit 2), and one more candidate is not.
+        assert!(r.route(&v(ITEM), &Value::Null, &full).claude_only);
+        assert!(
+            !r.route(
+                &v(ITEM),
+                &v(r#"{"candidates":[{"harness":"codex","model":"m"}]}"#),
+                &full
+            )
+            .claude_only
+        );
+    }
+
+    #[test]
+    fn the_floor_starts_its_harness_as_a_trainee_only() {
+        let floor = |h: &str| Pass {
+            floor: Some(h.into()),
+            ..pass()
+        };
+        let (ok, why) = routed(&router(), ITEM, &[("boxed", 0)], &floor("boxed"));
+        assert!(ok.is_empty());
+        assert_eq!(
+            why,
+            "the trainee floor starts boxed as a trainee only, and it is none for this item"
+        );
+        assert!(routed(&router(), ITEM, &[], &floor(""))
+            .1
+            .contains("starts a trainee as"));
+    }
+
+    #[test]
+    fn a_pinned_item_takes_its_own_harness_and_needs_a_model() {
+        let r = router();
+        let pin = |m: &str| {
+            format!(
+                r#"{{"slug":"x","project":"game","type":"fix","title":"t","agent":"codex","model":"{m}"}}"#
+            )
+        };
+        assert_eq!(
+            routed(&r, &pin("sol"), &[("claude", 0)], &pass()).0,
+            ["codex sol"]
+        );
+        assert_eq!(
+            routed(&r, &pin(""), &[], &pass()).1,
+            "codex: the item names no model: for it"
+        );
+        // NEGATIVE CONTROL: the harness route itself recorded is no pin
+        let own = r#"{"slug":"x","project":"game","type":"fix","title":"t","agent":"codex","routed":"codex","model":"sol"}"#;
+        assert_eq!(routed(&r, own, &[("claude", 0)], &pass()).0, ["claude "]);
+    }
+
+    #[test]
+    fn a_headless_harness_takes_no_excluded_kind_and_none_when_the_list_is_unread() {
+        let mut r = router();
+        let it = |p: &str, t: &str| {
+            format!(r#"{{"slug":"x","project":"{p}","type":"verify","title":"{t}"}}"#)
+        };
+        let why = |r: &Router, p: &str, t: &str| routed(r, &it(p, t), &[("codex", 0)], &pass()).1;
+        assert_eq!(
+            why(&r, "game", "deploy it"),
+            "codex: runs headless, and this is deploy work (excluded in X)"
+        );
+        assert!(why(&r, "arena", "move the scene").contains("this is scene work"));
+        // NEGATIVE CONTROL: another project's scene, and a harness that is not headless
+        assert_eq!(why(&r, "game", "move the scene"), "");
+        assert_eq!(
+            routed(&r, &it("game", "deploy it"), &[("gated", 0)], &pass()).1,
+            ""
+        );
+        for m in [
+            None,
+            json::parse(r#"{"excluded":[{"kind":"a","match":"(x"}]}"#),
+        ] {
+            r.matrix = m;
+            let no =
+                "codex: runs headless, and the exclusion list X is unreadable or has a bad match";
+            assert_eq!(why(&r, "game", "fix it"), no);
+        }
+    }
+
+    #[test]
+    fn a_max_tier_holds_every_row_past_it_but_a_canary() {
+        let r = router();
+        let t2 = v(r##"{"slug":"x","type":"fix","title":"t","tags":"tier2","points":1}"##);
+        assert!(r
+            .tier_why("low", &t2)
+            .unwrap()
+            .starts_with("it takes tier 1 work at most (max_tier in M"));
+        assert_eq!(r.tier_why("low", &v(ITEM)), None);
+        assert_eq!(r.tier_why("codex", &t2), None);
+        assert_eq!(
+            r.tier_why("low", &v(r#"{"from":"canary","tags":"tier2"}"#)),
+            None
+        );
+        assert_eq!(
+            r.tier_why("bad", &v(ITEM)).unwrap(),
+            "its max_tier in M is not 1, 2 or 3"
+        );
+        let none = Router::of("null", ROWS);
+        assert!(none
+            .tier_why("low", &v(ITEM))
+            .unwrap()
+            .contains("max_tier is unknown"));
+    }
+
+    #[test]
+    fn a_stack_s_capability_gates_the_kinds_that_open_a_pr() {
+        let mut r = router();
+        let arena = v(r#"{"project":"arena","type":"fix","title":"t"}"#);
+        assert_eq!(
+            r.needs_why("codex", &arena, false).unwrap(),
+            "it lacks the unity_gate capability (capabilities in M): the CI gate line"
+        );
+        assert_eq!(r.needs_why("gated", &arena, false), None);
+        // NEGATIVE CONTROL: another project, a verify row that only reports, and a canary open no such PR
+        for it in [
+            ITEM,
+            r#"{"project":"arena","type":"verify","title":"t"}"#,
+            r#"{"project":"arena","type":"fix","title":"t","from":"canary"}"#,
+        ] {
+            assert_eq!(r.needs_why("codex", &v(it), false), None, "{it}");
+        }
+        r.matrix = None;
+        assert_eq!(
+            r.needs_why("codex", &arena, false).unwrap(),
+            "the stack list X is unreadable, so what arena needs is unknown"
+        );
+    }
+
+    #[test]
+    fn a_tier_3_red_needs_code_review_when_routed_and_a_lane_sandbox_a_harness_that_holds_one() {
+        let mut r = router();
+        let red = v(r#"{"project":"game","type":"fix","title":"t","tags":"tier3 red"}"#);
+        assert!(r
+            .needs_why("codex", &red, false)
+            .unwrap()
+            .contains("lacks the code_review capability"));
+        assert_eq!(r.needs_why("codex", &red, true), None);
+        r.lane_sandboxed = true;
+        assert!(r
+            .needs_why("codex", &v(ITEM), false)
+            .unwrap()
+            .ends_with("(capabilities in M): no profile"));
+    }
+
+    #[test]
+    fn a_metered_harness_takes_scored_tier_1_work_while_no_account_has_room() {
+        let r = router();
+        let dry = Pass {
+            account_room: false,
+            ..pass()
+        };
+        let go = |it: &str, extra: &str, p: &Pass| {
+            let ver =
+                format!(r#"{{"candidates":[{{"harness":"paid","model":"m","fit":0}}]{extra}}}"#);
+            r.route(&v(it), &v(&ver), p).why
+        };
+        let trial = r#","trial":"paid:m""#;
+        assert!(go(ITEM, "", &dry).contains("only a class it was promoted for or its trial pick"));
+        assert_eq!(
+            go(ITEM, trial, &pass()),
+            "paid: pay-per-use, and an account has room"
+        );
+        assert_eq!(go(ITEM, trial, &dry), "");
+        assert_eq!(go(ITEM, r#","promoted":["paid:m"]"#, &dry), "");
+        let t2 = r#"{"slug":"x","project":"game","type":"fix","title":"t","tags":"tier2"}"#;
+        assert!(go(t2, trial, &dry).ends_with("takes tier-1 work only, and this is tier 2"));
+    }
+
+    #[test]
+    fn a_plan_item_goes_to_a_pane_or_a_run_that_resumes() {
+        let r = router();
+        assert!(r.takes_plan("gw") && r.takes_plan("codex"));
+        assert!(!r.takes_plan("boxed"));
+    }
+
+    #[test]
+    fn a_sandboxed_harness_takes_a_canary_that_names_its_task() {
+        let r = router();
+        let why = |it: &str| r.sandbox_why(&v(it), "boxed", "m", &Value::Null);
+        assert_eq!(why(r#"{"from":"canary","canary":"c1"}"#), None);
+        assert!(why(r#"{"from":"canary"}"#)
+            .unwrap()
+            .starts_with("runs in a sandbox that sees its worktree alone"));
+        assert!(why(ITEM).is_some());
+    }
+
+    #[test]
+    fn a_cloud_ok_claude_item_that_names_no_model_goes_to_the_cloud() {
+        assert!(cloud_routed(&v(r#"{"tags":"cloud-ok"}"#)));
+        assert!(cloud_routed(&v(
+            r#"{"agent":"claude-cloud","model":"cloud","tags":["a","cloud-ok"]}"#
+        )));
+        // NEGATIVE CONTROL: no tag, a named model, another harness
+        for it in [
+            r#"{"tags":"cloud"}"#,
+            r#"{"model":"opus","tags":"cloud-ok"}"#,
+            r#"{"agent":"codex","tags":"cloud-ok"}"#,
+        ] {
+            assert!(!cloud_routed(&v(it)), "{it}");
+        }
+    }
+}

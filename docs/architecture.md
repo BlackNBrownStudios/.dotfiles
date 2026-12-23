@@ -116,7 +116,7 @@ Every bash file of the agent system has one verdict here and an owner (ar-8548, 
 | `fleet-dispatch` | `queue.sh`, `row-facts.sh` | Rust, `src/dispatch/` | ar-8099 (P25) | dispatch |
 | `fleet-dispatch` | `fill.sh`, `pace.sh`, `headroom.sh` | Rust, `src/dispatch/` | ar-8100 (P26) | dispatch |
 | `fleet-dispatch` | `trainee.sh` | Rust, `src/dispatch/`; its ladder verbs went in hamster P220, the ladder gates it shares with a direct run moved here to go with it | ar-8101 (P27), hamster P225 | dispatch |
-| `fleet-dispatch` | `launch.sh`, `start.sh` | Rust, `src/dispatch/`; the spawn itself (the tmux window, the harness argv, `sandbox_wrap`) stays a bash program the Rust runs, the most glue of any lib moved (18 outside-program lines per 100) | ar-8102 (P28) | dispatch |
+| `fleet-dispatch` | `start.sh` | Rust, `src/dispatch/`; the launch line (harness, account, sandbox) already is (`routing.rs`, `gateway.rs`, `claude_start.rs`), and the tmux and ssh calls stay outside programs the Rust runs by name | ar-8102 (P28) | dispatch |
 | `fleet-dispatch` | `pass.sh`, `verdicts.sh`, `adopt.sh`, `asks.sh` | Rust, `src/dispatch/` | ar-8103 (P29) | dispatch |
 | `fleet-dispatch` | `reconcile.sh`, `restore.sh` | Rust, `src/dispatch/` | ar-8104 (P30) | dispatch |
 | `fleet-dispatch` | `settle.sh` | Rust, `src/dispatch/` | ar-8105 (P31) | dispatch |

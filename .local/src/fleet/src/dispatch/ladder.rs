@@ -6,8 +6,7 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! canary-idle --stamp F --min N          exit 0 while stamp F says the last canary top-up queued nothing, this ISO week, under N minutes ago, else 1 (pass.sh)
-//! provider-hold --ends F SRC             why SRC takes no start under the provider-ends ledger F, exit 0, or nothing and exit 1 (trainee.sh, canary-return.sh)
-//! item-rollout --harnesses F --dir D < item   `<thread id> <rollout file>` of the newest thread the item's Codex run claimed whose rollout is under D, else nothing (core.sh, launch.sh)
+//! item-rollout --harnesses F --dir D < item   `<thread id> <rollout file>` of the newest thread the item's Codex run claimed whose rollout is under D, else nothing (core.sh)
 //! ladder-counts --harness H < items  how many of the items are trainee or direct runs on harness H (trainee.sh)
 
 use super::op::{self, int, item, text_out, Ops};
@@ -141,7 +140,7 @@ pub fn hold_until(ledger: &str, src: &str) -> i64 {
         .fold(0, i64::max)
 }
 
-/// provider_hold_why: why `src` takes no start at `now` (a run on it ended on a provider refusal
+/// Why `src` takes no start at `now` (a run on it ended on a provider refusal
 /// and its hold stands), or `None`.
 pub fn hold_why(ledger: &str, src: &str, now: i64) -> Option<String> {
     if src.is_empty() {
@@ -256,11 +255,6 @@ pub fn ladder_counts(items: &[Value], harness: &str) -> Result<usize, String> {
 
 pub(crate) const OPS: &Ops = &[
     ("canary-idle", &["--stamp", "--min"], 0, canary_idle_op),
-    ("provider-hold", &["--ends"], 1, |c| {
-        let src = c.words.first().map_or("", String::as_str);
-        let why = ledger(c)?.and_then(|l| hold_why(&l, src, clock::now()));
-        Ok(why.map_or(1, |w| text_out(&w)))
-    }),
     ("item-rollout", &["--harnesses", "--dir"], 0, |c| {
         let (map, dir) = (need(c, "--harnesses")?, need(c, "--dir")?);
         let it = item(c)?;
@@ -339,10 +333,6 @@ fn first_file(dir: &Path, is: &dyn Fn(&str) -> bool) -> Option<PathBuf> {
 /// A file the bash tested with `[ -r ]`: its text, or None when it cannot be read.
 fn readable(path: &str) -> Option<Vec<u8>> {
     std::fs::read(path).ok()
-}
-
-fn ledger(c: &Call) -> Result<Option<String>, String> {
-    Ok(readable(need(c, "--ends")?).map(|b| String::from_utf8_lossy(&b).into_owned()))
 }
 
 fn canary_idle_op(c: &Call) -> Result<i32, String> {

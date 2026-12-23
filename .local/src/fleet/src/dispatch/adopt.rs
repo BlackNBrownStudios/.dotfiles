@@ -338,7 +338,7 @@ fn queue(rf: &str, title: &str, project: &str, slug: &str) -> Option<Value> {
         "auto:adopt",
     ];
     let add = sys::queue(&words).stdin(&task);
-    let r = sys::queue_ran(add.env("AGENT_QUEUE_START", "0"));
+    let r = sys::call_ran(add.env("AGENT_QUEUE_START", "0"));
     if !r.ok() {
         say(
             TOOL,

@@ -50,7 +50,7 @@ pub(super) fn refuse(rc: i32, why: &str) -> i32 {
 
 /// `claude-acct room --json`: every account, with the pick when one has room.
 pub(super) fn rooms() -> Value {
-    json::parse(&sys::read(&["claude-acct", "room", "--json"], None).out).unwrap_or(Value::Null)
+    json::parse(&sys::acct(&["room", "--json"]).out).unwrap_or(Value::Null)
 }
 
 /// The config dir of the account a start bills, empty for the main one: `picked` when a run pass has
@@ -68,8 +68,12 @@ pub(super) fn account(picked: Option<&str>) -> String {
     }
     let why = key_text(&rows, "why");
     let why = if why.is_empty() { "no answer" } else { &why };
-    say(TOOL, &format!("start: no account has room ({why}); a hand start goes ahead on pick's"));
-    let r = run(&["claude-acct", "pick"], &Opt::default());
+    say(
+        TOOL,
+        &format!("start: no account has room ({why}); a hand start goes ahead on pick's"),
+    );
+    let r = sys::acct(&["pick"]);
+    eprint!("{}", r.err);
     r.out.trim_end_matches('\n').into()
 }
 
@@ -87,7 +91,7 @@ pub(super) fn account_env(dir: &str) -> String {
 /// setup-token`), or nothing when it has none. The line carries a command substitution its pane's
 /// shell runs at launch, never the token itself.
 fn token_env(dir: &str) -> String {
-    let r = sys::read(&["claude-acct", "token-prefix", dir], None);
+    let r = sys::acct(&["token-prefix", dir]);
     if r.ok() && r.out.starts_with("CLAUDE_CODE_OAUTH_TOKEN=") {
         r.out
     } else {
@@ -127,10 +131,16 @@ pub(super) fn telemetry_env(cwd: &str, slug: &str) -> String {
 fn dropped_tools(it: &Value) -> String {
     let f = telemetry();
     if !std::path::Path::new(&f).is_file() {
-        say(TOOL, &format!("{f} is missing, so this start drops no tools"));
+        say(
+            TOOL,
+            &format!("{f} is missing, so this start drops no tools"),
+        );
         return String::new();
     }
-    let r = run(&["bash", &f, "exec", "printenv", "CLAUDE_AUTO_DROP_TOOLS"], &Opt::default());
+    let r = run(
+        &["bash", &f, "exec", "printenv", "CLAUDE_AUTO_DROP_TOOLS"],
+        &Opt::default(),
+    );
     drop_flag(r.out.trim(), &key_text(it, "task"))
 }
 
@@ -150,7 +160,10 @@ pub(super) fn new_sid(slug: &str) -> Result<String, i32> {
         .unwrap_or_else(|_| sys::read(&["uuidgen"], None).out);
     let id = id.trim().to_lowercase();
     if id.is_empty() {
-        return Err(refuse(1, &format!("no session id for queue item {slug}; it stays queued")));
+        return Err(refuse(
+            1,
+            &format!("no session id for queue item {slug}; it stays queued"),
+        ));
     }
     Ok(id)
 }
@@ -159,7 +172,10 @@ pub(super) fn new_sid(slug: &str) -> Result<String, i32> {
 /// that cannot say is said, and the pane is not waited on.
 pub(super) fn ready_text(h: &str, mode: &str) -> String {
     agent_core::launch_ready::launch_ready(&sys::harnesses(), h, mode).unwrap_or_else(|why| {
-        say(TOOL, &format!("start: {h}'s ready is unknown, so its pane is not waited on: {why}"));
+        say(
+            TOOL,
+            &format!("start: {h}'s ready is unknown, so its pane is not waited on: {why}"),
+        );
         String::new()
     })
 }
@@ -192,7 +208,16 @@ fn lane_sandbox(cwd: &str, host: &str) -> Result<(String, String), i32> {
         format!("DISPATCH_SANDBOX_PROFILE={name}"),
         format!("DISPATCH_SANDBOX_GH_TOKEN_FILE={token}"),
     ];
-    let argv = [&bin, host, "env", &knobs[0], &knobs[1], "fleet-dispatch", "lane-sandbox", cwd];
+    let argv = [
+        &bin,
+        host,
+        "env",
+        &knobs[0],
+        &knobs[1],
+        "fleet-dispatch",
+        "lane-sandbox",
+        cwd,
+    ];
     let r = run(&argv, &Opt::default());
     match r.out.trim_end_matches('\n').split_once('\n') {
         Some((env, flags)) if r.ok() => Ok((env.into(), flags.into())),
@@ -308,18 +333,26 @@ fn start_ready(c: &Call) -> Result<i32, String> {
     let [server, session, pane, text] = c.words.as_slice() else {
         return Err("start-ready needs SERVER SESSION PANE TEXT".into());
     };
-    let trust = ["claude-acct", "trust", server, pane, text];
-    let o = Opt {
-        mute: true,
-        ..Opt::default()
-    };
     if !host.is_empty() {
         let bin = crate::hosts::host_run();
-        if !run(&[&[bin.as_str(), host][..], &trust].concat(), &o).ok() {
-            say(TOOL, &format!("{session}: claude on {host} did not show \"{text}\"; look at its pane there"));
+        let trust = [&bin, host, "claude-acct", "trust", server, pane, text];
+        if sys::quiet(&trust) != 0 {
+            say(
+                TOOL,
+                &format!(
+                    "{session}: claude on {host} did not show \"{text}\"; look at its pane there"
+                ),
+            );
         }
-    } else if crate::which("claude-acct").is_some() && !run(&trust, &o).ok() {
-        say(TOOL, &format!("{session}: claude did not show \"{text}\"; look at its pane"));
+        return Ok(0);
+    }
+    let r = sys::acct(&["trust", server, pane, text]);
+    eprint!("{}", r.err);
+    if !r.ok() {
+        say(
+            TOOL,
+            &format!("{session}: claude did not show \"{text}\"; look at its pane"),
+        );
     }
     Ok(0)
 }
@@ -334,17 +367,31 @@ fn replay_record(c: &Call) -> Result<i32, String> {
         return Ok(0);
     }
     let dir = std::path::PathBuf::from(sys::dir()).join("replay");
-    let row = format!("{server}\t{session}\t{}\n", c.flag("--host").unwrap_or_default());
+    let row = format!(
+        "{server}\t{session}\t{}\n",
+        c.flag("--host").unwrap_or_default()
+    );
     let kept = std::fs::create_dir_all(&dir)
         .and_then(|()| std::fs::write(dir.join(format!("{slug}@{session}")), row));
     if kept.is_err() {
-        say(TOOL, &format!("could not record {session} for reap; its replay stays open until closed by hand"));
+        say(
+            TOOL,
+            &format!(
+                "could not record {session} for reap; its replay stays open until closed by hand"
+            ),
+        );
     }
     Ok(0)
 }
 
 const START_FLAGS: &[&str] = &[
-    "--cwd", "--model", "--host", "--account", "--mode", "--resume", "--brief",
+    "--cwd",
+    "--model",
+    "--host",
+    "--account",
+    "--mode",
+    "--resume",
+    "--brief",
 ];
 
 pub(crate) const OPS: &Ops = &[
@@ -365,8 +412,15 @@ mod tests {
     #[test]
     fn a_task_that_names_a_dropped_tool_keeps_them_all() {
         let list = "Workflow,ScheduleWakeup,Artifact";
-        assert_eq!(drop_flag(list, "fix the workflow artifacts"), format!(" --disallowedTools {list}"));
-        for task in ["use the Workflow tool", "run it with Ultracode", "/loop 5m check"] {
+        assert_eq!(
+            drop_flag(list, "fix the workflow artifacts"),
+            format!(" --disallowedTools {list}")
+        );
+        for task in [
+            "use the Workflow tool",
+            "run it with Ultracode",
+            "/loop 5m check",
+        ] {
             assert_eq!(drop_flag(list, task), "", "{task}");
         }
         assert_eq!(drop_flag("", "fix it"), "");
@@ -375,7 +429,10 @@ mod tests {
     #[test]
     fn a_resume_reopens_in_the_last_mode_a_transcript_names() {
         let line = |m: &str| format!("{{\"type\":\"user\",\"permissionMode\":\"{m}\"}}\n");
-        assert_eq!(mode_in(&(line("plan") + &line("acceptEdits"))).as_deref(), Some("acceptEdits"));
+        assert_eq!(
+            mode_in(&(line("plan") + &line("acceptEdits"))).as_deref(),
+            Some("acceptEdits")
+        );
         assert_eq!(mode_in("{\"type\":\"user\"}\n"), None);
         assert_eq!(open_mode("plan"), "plan");
         assert_eq!(open_mode("oneshot"), "bypassPermissions");
@@ -383,7 +440,13 @@ mod tests {
 
     #[test]
     fn bypass_stays_on_offer_in_every_other_mode() {
-        assert_eq!(mode_flags("bypassPermissions"), "--permission-mode bypassPermissions");
-        assert_eq!(mode_flags("plan"), "--permission-mode plan --allow-dangerously-skip-permissions");
+        assert_eq!(
+            mode_flags("bypassPermissions"),
+            "--permission-mode bypassPermissions"
+        );
+        assert_eq!(
+            mode_flags("plan"),
+            "--permission-mode plan --allow-dangerously-skip-permissions"
+        );
     }
 }
