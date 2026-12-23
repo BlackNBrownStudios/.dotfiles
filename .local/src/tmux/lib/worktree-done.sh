@@ -3,19 +3,19 @@
 # Functions and constants only. worktree.sh sources every part after it sets its globals (SELF, WT_ROOT, WT_SERVER, WT_LOG, WT_LOCK_DIR, WT_PROJECT_MAP)
 # and the parts read them at call time, so source one on its own only after those are set; the order among parts does not matter.
 
-# wt_other_claude <session> -- print "<window index> <pane id>" for each Claude agent in <session>
+# wt_other_agent <session> -- print "<window index> <pane id> <harness>" for each agent, of any harness, in <session>
 # other than the pane `done` was run from ($TMUX_PANE, on the caller's own server), nothing when
 # there is none; rc 2 when agent-panel cannot say. `done` kills the whole session by name, so a
-# second window running claude dies with it. agent-panel finds an agent by its session file in
+# second window running an agent dies with it. agent-panel finds an agent by its session file in
 # the pane's process tree, which holds where pane_current_command shows a version string, `node`
 # or the wrapper; a read it could not finish is refused, not read as "no agent".
-wt_other_claude() {
+wt_other_agent() {
   local srv rows me=''
   srv=$(wt_session_server "$1") || return 0
   [ -z "${TMUX_PANE:-}" ] || me="$(wt_current_server)/$TMUX_PANE"
   rows=$(agent-panel list --json 2>/dev/null) || return 2
   jq -r --arg s "$srv" --arg t "$1" --arg me "$me" \
-    'select((.harness // "claude") == "claude" and .server == $s and .tmux_session == $t and .pane != $me) | "\(.target | split(":")[-1]) \(.pane | split("/")[-1])"' <<<"$rows"
+    'select(.server == $s and .tmux_session == $t and .pane != $me) | "\(.target | split(":")[-1]) \(.pane | split("/")[-1]) \(.harness // "claude")"' <<<"$rows"
 }
 
 # wt_done_arm <path> <name> -- arm the wind-down teardown for the Claude session `done` was
@@ -79,9 +79,9 @@ cmd_done() {
   # run from: a second window running claude would die with it, mid-turn. Refused here, while
   # the reason can still be read; close this window alone (wind-down, no --session) and run
   # `done` from the last one.
-  other=$(wt_other_claude "$name") || panel_die "kept $name: agent-panel could not say whether another window runs claude"
+  other=$(wt_other_agent "$name") || panel_die "kept $name: agent-panel could not say whether another window runs an agent"
   other=${other%%$'\n'*}
-  [ -z "$other" ] || panel_die "kept $name: window ${other% *} (pane ${other#* }) still runs claude; close only this window, then run done from the last one"
+  [ -z "$other" ] || panel_die "kept $name: window ${other%% *} (pane $(cut -d' ' -f2 <<<"$other")) still runs ${other##* }; close only this window, then run done from the last one"
 
   if ! panel_in_tmux && ! wt_session_exists "$name"; then
     # Nothing to defer around: no session to kill and no shell to lose.

@@ -145,7 +145,7 @@ done_from_inside() {
 # agent_row <session> <window> <pane id> -- one `agent-panel list --json` row of the stub, on the
 # `default` server the done tests run on.
 agent_row() {
-  printf '{"server":"default","tmux_session":"%s","target":"default/%s:%s","pane":"default/%s"}\n' "$1" "$1" "$2" "$3" >> "$NOTES_FIXTURE/agent-panel.list.json"
+  printf '{"server":"default","tmux_session":"%s","target":"default/%s:%s","pane":"default/%s","harness":"%s"}\n' "$1" "$1" "$2" "$3" "${4:-claude}" >> "$NOTES_FIXTURE/agent-panel.list.json"
 }
 
 # done_session_setup -- the setup the ar-120 tests share: the tree's session live, its
@@ -583,6 +583,15 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
   assert_output --partial 'kept repo-agent-1: window 3 (pane %15) still runs claude'
   [ ! -s "$NOTES_FIXTURE/tmux.jobs" ]
   [ -d "$WT_ROOT/repo-agent-1" ]
+}
+
+@test "done refuses for an agent of another harness too" {
+  done_session_setup
+  agent_row repo-agent-1 3 %15 codex
+  TMUX="$SANDBOX/tmp/tmux-0/default,1,0" TMUX_PANE=%12 run cmd_done
+  assert_failure
+  assert_output --partial 'window 3 (pane %15) still runs codex'
+  [ ! -s "$NOTES_FIXTURE/tmux.jobs" ]
 }
 
 @test "done without TMUX_PANE (the keybinding) cannot tell its own claude, so it refuses" {
