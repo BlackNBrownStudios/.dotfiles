@@ -24,6 +24,24 @@ fn line(key: &str, values: &HashMap<&str, String>) -> String {
     })
 }
 
+/// The mirror a merge in NAMED pushes to, none when the project map names none. A dry run reads no remote for the repo,
+/// so it is known only from --repo or the item's PR: unknown, the line says when the step runs.
+fn mirror_line(named: &str) -> Option<String> {
+    match named {
+        "" => Some(
+            "<the forgejo_mirror the project map names for <owner>/<repo>; none, no step>".into(),
+        ),
+        named => pr::mirror_of(named),
+    }
+}
+
+/// The lines of KEYS that are on.
+fn say(keys: &[(&str, bool)], values: &HashMap<&'static str, String>) {
+    for (key, _) in keys.iter().filter(|(_, on)| *on) {
+        println!("{}", line(key, values));
+    }
+}
+
 impl Land {
     /// The real run's one-PR-per-repo gate, on the repo --repo, the Forgejo remote or origin names, since a dry run reads
     /// no PR URL; with none of them it cannot tell the PR's repo and skips it. An item with no PR yet has nothing to
@@ -111,11 +129,6 @@ impl Land {
         let repo = self.dry_repo()?;
         let mut values = self.dry_values();
         let (c, on_gh, whole) = (&self.c, self.c.fj.is_empty(), !self.c.partial);
-        let say = |keys: &[(&str, bool)], values: &HashMap<&str, String>| {
-            for (key, _) in keys.iter().filter(|(_, on)| *on) {
-                println!("{}", line(key, values));
-            }
-        };
         say(
             &[
                 ("forge", !on_gh),
@@ -152,23 +165,9 @@ impl Land {
             .map(|k| (k, true)),
             &values,
         );
-        // The repo is known only from --repo or the item's PR (a dry run reads no remote for it): unknown, the line says
-        // when the step runs.
-        let named = if c.repo.is_empty() { &repo } else { &c.repo };
-        let mirror = match named.as_str() {
-            "" => Some(
-                "<the forgejo_mirror the project map names for <owner>/<repo>; none, no step>"
-                    .into(),
-            ),
-            named => pr::mirror_of(named),
-        };
-        say(
-            &[("mirror", on_gh && mirror.is_some())],
-            &HashMap::from([("mirror", mirror.unwrap_or_default())])
-                .into_iter()
-                .chain(values.clone())
-                .collect(),
-        );
+        let mirror = mirror_line(if c.repo.is_empty() { &repo } else { &c.repo });
+        values.insert("mirror", mirror.clone().unwrap_or_default());
+        say(&[("mirror", on_gh && mirror.is_some())], &values);
         say(
             &[
                 ("item-part", !whole),

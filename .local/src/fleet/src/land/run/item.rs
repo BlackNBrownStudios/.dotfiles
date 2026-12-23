@@ -272,31 +272,7 @@ impl Land {
             .c
             .nwo()
             .map_or_else(|| sup.clone(), |r| format!("{r}#{sup}"));
-        self.c.pr.clone_from(&sup);
-        let query = "{state, headRefOid, body, createdAt} | tojson";
-        let read = self
-            .c
-            .op("pr-view", &[], &["state,headRefOid,body,createdAt", query]);
-        self.c.pr.clone_from(&pr);
-        let old = match read.map(|t| json::parse(&t).unwrap_or(Value::Null)) {
-            Ok(v) => v,
-            // gate: none
-            Err(e) => {
-                return die(format!(
-                    "--supersedes {sup}: {api} pr view {sup} in {repo}: {e}"
-                ))
-            }
-        };
-        match old.str_at("state") {
-            "CLOSED" => {}
-            // gate: none
-            "MERGED" => return die(format!("--supersedes {sup}: #{sup} merged, so nothing replaced it: land it with agent-land {sup}")),
-            st => {
-                let st = if st.is_empty() { "unreadable" } else { st };
-                // gate: none
-                return die(format!("--supersedes {sup}: #{sup} in {repo} is {st}, not closed: close it first (gh pr close {sup} --comment \"superseded by #{pr}\"), then re-run"));
-            }
-        }
+        let old = self.closed_pr(&sup, &repo)?;
         let merged = match self.c.op("pr-view", &[], &["mergedAt", ".mergedAt"]) {
             Ok(t) => t,
             // gate: none
@@ -328,6 +304,38 @@ impl Land {
         println!("supersedes: #{sup} closed, replaced by #{pr}");
         self.drop_sup();
         Ok(())
+    }
+
+    /// PR SUP of REPO as its forge has it, which must be closed unmerged.
+    // gate: none
+    fn closed_pr(&mut self, sup: &str, repo: &str) -> Gate<Value> {
+        let (pr, api) = (self.c.pr.clone(), self.api());
+        self.c.pr = sup.to_string();
+        let query = "{state, headRefOid, body, createdAt} | tojson";
+        let read = self
+            .c
+            .op("pr-view", &[], &["state,headRefOid,body,createdAt", query]);
+        self.c.pr.clone_from(&pr);
+        let old = match read.map(|t| json::parse(&t).unwrap_or(Value::Null)) {
+            Ok(v) => v,
+            // gate: none
+            Err(e) => {
+                return die(format!(
+                    "--supersedes {sup}: {api} pr view {sup} in {repo}: {e}"
+                ))
+            }
+        };
+        match old.str_at("state") {
+            "CLOSED" => {}
+            // gate: none
+            "MERGED" => return die(format!("--supersedes {sup}: #{sup} merged, so nothing replaced it: land it with agent-land {sup}")),
+            st => {
+                let st = if st.is_empty() { "unreadable" } else { st };
+                // gate: none
+                return die(format!("--supersedes {sup}: #{sup} in {repo} is {st}, not closed: close it first (gh pr close {sup} --comment \"superseded by #{pr}\"), then re-run"));
+            }
+        }
+        Ok(old)
     }
 
     /// The item read here without the superseded PR.
@@ -535,27 +543,7 @@ impl Land {
                 // gate: none
                 return die(format!("queue item {item} records pr:{r} with no merge, and a bare number names no repo to look it up in"));
             };
-            let dir = self.c.forge_pr(&["dir", r]).unwrap_or_default();
-            let (rc, out, err) = run(&mut self.c.forge_cmd(&[
-                "view",
-                r,
-                &dir,
-                "state,mergeCommit",
-                ".mergeCommit.oid // .state",
-            ]));
-            if !err.is_empty() {
-                eprintln!("{err}");
-            }
-            let out = match rc {
-                0 => out,
-                3 => "CLOSED".into(),
-                // gate: none
-                _ => {
-                    return die(format!(
-                        "reading {r} from its forge failed (so_pr_view rc {rc}): re-run"
-                    ))
-                }
-            };
+            let out = self.merge_of(r)?;
             match out.as_str() {
                 // gate: none
                 "MERGED" => return die(format!("queue item {item} records {r}, which its forge reads MERGED with no merge commit: record it (agent-queue set {item} merged=<sha>), then re-run")),
@@ -570,6 +558,25 @@ impl Land {
             }
         }
         Ok(())
+    }
+
+    /// The merge commit of PR R as its forge has it, else its state; a PR it has not is CLOSED.
+    // gate: none
+    fn merge_of(&self, r: &str) -> Gate<String> {
+        let dir = self.c.forge_pr(&["dir", r]).unwrap_or_default();
+        let (fields, query) = ("state,mergeCommit", ".mergeCommit.oid // .state");
+        let (rc, out, err) = run(&mut self.c.forge_cmd(&["view", r, &dir, fields, query]));
+        if !err.is_empty() {
+            eprintln!("{err}");
+        }
+        match rc {
+            0 => Ok(out),
+            3 => Ok("CLOSED".into()),
+            // gate: none
+            _ => die(format!(
+                "reading {r} from its forge failed (so_pr_view rc {rc}): re-run"
+            )),
+        }
     }
 
     /// The --partial marker follows the merge, never the attempt. Set before it, a merge that failed left `partial: yes`

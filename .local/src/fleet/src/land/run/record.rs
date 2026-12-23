@@ -11,6 +11,7 @@ use crate::land::plumb::lastline;
 use crate::plans;
 use crate::queue::owners::task_plan_phases;
 use crate::queue::planscan::{expand_home, realpath_m};
+use crate::queue::writers::row_id;
 
 /// How far back a returned item of a row is looked for.
 const RETURNED_DAYS: &str = "30d"; // mechanism: a stranded PR is adopted within days of its item's return
@@ -42,6 +43,11 @@ impl Row {
             w.extend(["--owner", "agent"]);
         }
         w
+    }
+
+    /// `notes` run on the row's sheet with TAIL.
+    fn notes(&self, tail: &[&str]) -> (i32, String) {
+        notes(&[&self.sheet()[..], tail].concat())
     }
 
     /// `<board>:<key>`.
@@ -105,11 +111,6 @@ fn is_row_id(s: &str) -> bool {
             && !n.is_empty()
             && n.bytes().all(|b| b.is_ascii_digit())
     })
-}
-
-/// `<board>:<id>` without its board.
-fn row_id(r: &str) -> &str {
-    r.split_once(':').map_or(r, |(_, id)| id)
 }
 
 /// The id token of the marker that ends a row's line, on the first line of OUT that has one.
@@ -440,51 +441,22 @@ impl Land {
             ..Row::default()
         };
         let (item, pr) = (self.c.item.clone(), self.c.pr.clone());
-        let task = of("task");
-        let title = Some(of("title")).filter(|t| !t.is_empty());
-        let Some(text) = title.or_else(|| {
-            task.lines()
-                .find(|l| !l.trim().is_empty())
-                .map(str::to_string)
-        }) else {
-            println!(
-                "item-row: {item} has no title or task to name a row by, so #{pr} gets no row"
-            );
-            return Ok(());
-        };
-        let sheet = crate::call::strs(&row.sheet());
-        let call = |tail: &[&str]| {
-            notes(
-                &sheet
-                    .iter()
-                    .map(String::as_str)
-                    .chain(tail.iter().copied())
-                    .collect::<Vec<_>>(),
-            )
-        };
-        let text = match call(&["propose", "--", &text]) {
-            (0, t) if t.is_empty() => {
-                println!(
-                    "item-row: notes proposed an empty title for {item}, so #{pr} gets no row"
-                );
-                return Ok(());
-            }
-            (0, t) => t,
-            (_, e) => {
-                println!(
-                    "item-row: no row proposed for {item} ({}), so #{pr} gets no row",
-                    lastline(&e)
-                );
+        let text = match self.row_text(&row) {
+            Ok(t) => t,
+            Err(why) => {
+                println!("item-row: {why}, so #{pr} gets no row");
                 return Ok(());
             }
         };
+        let sheet = row.sheet().join(" ");
         let full = format!("{text} {}", row_tags(&of("priority"), &of("tags")));
-        let (rc, out) = call(&[
+        let detail = format!("item: {item}");
+        let (rc, out) = row.notes(&[
             "add",
             "--origin",
             "agent-land",
             "--detail",
-            &format!("item: {item}"),
+            &detail,
             "--",
             &full,
         ]);
@@ -496,16 +468,31 @@ impl Land {
             (0, Some(id)) => {
                 row.key = id.to_string();
                 if let Err(e) = self.set_item_row(&row) {
-                    println!("item-row: {at} added for #{pr}, not recorded ({e}): agent-queue set {item} row={at}; notes {} done {id} --proof pr:{}", sheet.join(" "), self.c.pr_ref, at = row.id());
+                    println!("item-row: {at} added for #{pr}, not recorded ({e}): agent-queue set {item} row={at}; notes {} done {id} --proof pr:{}", sheet, self.c.pr_ref, at = row.id());
                     return Ok(());
                 }
                 self.item_again()?;
                 self.set_row();
                 println!("item-row: added {} for #{pr}, an item with no row", row.id());
             }
-            _ => println!("item-row: no row added for #{pr} ({}); by hand: notes {} add -- \"{full}\", then agent-queue set {item} row={board}:<id>", lastline(&out), sheet.join(" ")),
+            _ => println!("item-row: no row added for #{pr} ({}); by hand: notes {} add -- \"{full}\", then agent-queue set {item} row={board}:<id>", lastline(&out), sheet),
         }
         Ok(())
+    }
+
+    /// The words of a new row for the item, as `ptask propose` types its title, else its task's first line; or why not.
+    fn row_text(&self, row: &Row) -> Result<String, String> {
+        let item = &self.c.item;
+        let (title, task) = (self.c.of("title"), self.c.of("task"));
+        let text = Some(title.as_str())
+            .filter(|t| !t.is_empty())
+            .or_else(|| task.lines().find(|l| !l.trim().is_empty()))
+            .ok_or_else(|| format!("{item} has no title or task to name a row by"))?;
+        match row.notes(&["propose", "--", text]) {
+            (0, t) if t.is_empty() => Err(format!("notes proposed an empty title for {item}")),
+            (0, t) => Ok(t),
+            (_, e) => Err(format!("no row proposed for {item} ({})", lastline(&e))),
+        }
     }
 
     /// The item's row where the board has it now: a row a triage moved since keeps its id, and closes there.

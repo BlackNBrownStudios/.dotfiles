@@ -100,13 +100,23 @@ unheld_branch() {
   assert_output 0
 }
 
-@test "every fetch reads the superproject only: fetch.recurseSubmodules is off in the env (ar-8499)" {
-  . "$REPO_ROOT/.local/lib/origin-repo.sh"
+@test "every git of a landing reads the superproject only: fetch.recurseSubmodules is off, after the caller's own config (ar-8499)" {
   export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=a.b GIT_CONFIG_VALUE_0=c
-  fetch_no_recurse
-  assert_equal "$GIT_CONFIG_COUNT" 2
-  assert_equal "$GIT_CONFIG_KEY_1=$GIT_CONFIG_VALUE_1" 'fetch.recurseSubmodules=false'
-  assert_equal "$GIT_CONFIG_KEY_0=$GIT_CONFIG_VALUE_0" 'a.b=c'
+  unheld_branch
+  mv "$SANDBOX/bin/git" "$SANDBOX/bin/git-stub"
+  cat >"$SANDBOX/bin/git" <<EOF
+#!/usr/bin/env bash
+case "\$*" in 'worktree add '*) env | grep '^GIT_CONFIG_' | sort >"$SANDBOX/config.env" ;; esac
+exec "$SANDBOX/bin/git-stub" "\$@"
+EOF
+  chmod +x "$SANDBOX/bin/git"
+  run "$LAND" 42 --repo o/r --item ship
+  assert_success
+  run cat "$SANDBOX/config.env"
+  assert_line GIT_CONFIG_KEY_0=a.b
+  assert_line --regexp '^GIT_CONFIG_KEY_[1-9]=fetch.recurseSubmodules$'
+  local n=${output%=fetch.recurseSubmodules*}; n=${n##*_}
+  assert_line "GIT_CONFIG_VALUE_$n=false"
 }
 
 @test "--repo takes <owner>/<repo> only" {

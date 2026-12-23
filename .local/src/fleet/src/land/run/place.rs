@@ -10,7 +10,7 @@ use agent_core::forge::remote::{url_repo, Hosts};
 
 use super::{Gate, Land};
 use crate::json::{self, Value};
-use crate::land::gate::ctx::{git, git_ok, run};
+use crate::land::gate::ctx::{git, git_ok, run, Ctx};
 use crate::land::gate::{die, fail};
 use crate::land::plumb::{head_worktree, lastline};
 
@@ -182,6 +182,39 @@ fn unlock((top, file): &(String, String)) {
     }
 }
 
+/// REPO cloned to DIR, unless a run before this one did, with its cone set.
+fn make_clone(c: &Ctx, repo: &str, dir: &str) -> Result<(), String> {
+    if !Path::new(dir).join(".git").exists() {
+        let url = format!("https://github.com/{repo}.git");
+        let (rc, out, err) = run(&mut c.forge_cmd(&[
+            "creds",
+            "git",
+            "clone",
+            "-q",
+            "--filter=blob:none",
+            "--sparse",
+            &url,
+            dir,
+        ]));
+        if rc != 0 {
+            let _ = std::fs::remove_dir_all(dir);
+            return Err(format!(
+                "cloning {repo} for it failed: {}",
+                lastline(&format!("{out}{err}"))
+            ));
+        }
+    }
+    // Every run, so a clone cut short before this line gets its cone on the re-run.
+    let cone = crate::var_or("AGENT_LAND_CONE", CONE);
+    let set: Vec<&str> = ["-C", dir, "sparse-checkout", "set"]
+        .into_iter()
+        .chain(cone.split_whitespace())
+        .collect();
+    git(&set)
+        .map(drop)
+        .map_err(|e| format!("sparse-checkout in the clone failed: {e}"))
+}
+
 impl Land {
     /// Enter the clone the project map names when this is no checkout of the PR's repo; WHY says there is no checkout
     /// at all. False when the map names none and the repo is on GitHub: `clone`'s case outside a checkout, the own-repo
@@ -239,51 +272,28 @@ impl Land {
             return die(format!("{why}; and the clone dir {root} cannot be made"));
         }
         sweep(&root, &dir);
-        if !Path::new(&dir).join(".git").exists() {
-            let url = format!("https://github.com/{repo}.git");
-            let (rc, out, err) = run(&mut self.c.forge_cmd(&[
-                "creds",
-                "git",
-                "clone",
-                "-q",
-                "--filter=blob:none",
-                "--sparse",
-                &url,
-                &dir,
-            ]));
-            if rc != 0 {
-                let _ = std::fs::remove_dir_all(&dir);
-                // gate: none
-                return die(format!(
-                    "{why}; and cloning {repo} for it failed: {}",
-                    lastline(&format!("{out}{err}"))
-                ));
-            }
-        }
-        // Every run, so a clone cut short before this line gets its cone on the re-run.
-        let cone = crate::var_or("AGENT_LAND_CONE", CONE);
-        let set: Vec<&str> = ["-C", &dir, "sparse-checkout", "set"]
-            .into_iter()
-            .chain(cone.split_whitespace())
-            .collect();
-        if let Err(e) = git(&set) {
-            // gate: none
-            return die(format!(
-                "{why}; and sparse-checkout in the clone failed: {e}"
-            ));
-        }
+        // gate: none
+        make_clone(&self.c, &repo, &dir).or_else(|e| die(format!("{why}; and {e}")))?;
         if enter(&dir).is_err() {
             // gate: none
             return die(format!("{why}; and {dir} cannot be entered"));
         }
-        let said = format!("clone: no checkout of {repo} here; working from {dir}");
+        self.clone_branch(
+            why,
+            &format!("clone: no checkout of {repo} here; working from {dir}"),
+        )
+    }
+
+    /// Put the clone this run is in on the PR's own branch, SAID and where it ended up.
+    fn clone_branch(&self, why: &str, said: &str) -> Gate {
+        let (repo, pr) = (&self.c.repo, &self.c.pr);
         let query = "select(.isCrossRepository | not) | .headRefName";
         let read = self.gh(&[
             "pr",
             "view",
-            &pr,
+            pr,
             "-R",
-            &repo,
+            repo,
             "--json",
             "baseRefName,headRefName,isCrossRepository",
             "-q",

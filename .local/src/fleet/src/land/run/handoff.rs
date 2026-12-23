@@ -7,7 +7,7 @@ use crate::land::gate::Stop;
 
 const HANDED_OFF: i32 = 6; // mechanism: the exit one-shot and the wind-down read as handed off
 /// A repo's own gate and landing, which takes the seat its landing lane reads.
-const REPO_LAND_WRAPPER: &str = "scripts/test/gate-and-land.sh";
+const REPO_LAND_WRAPPER: &str = include_str!("repo-wrapper.txt");
 
 /// S as `printf %q` writes it: bare when plain, else each special character behind a backslash.
 fn word_of(s: &str) -> String {
@@ -94,7 +94,7 @@ impl Land {
     fn handoff_cmd(&self) -> (String, &'static str) {
         let c = &self.c;
         let top = git(&["rev-parse", "--show-toplevel"]).unwrap_or_else(|_| cwd());
-        let own = format!("{top}/{REPO_LAND_WRAPPER}");
+        let own = format!("{top}/{}", REPO_LAND_WRAPPER.trim_end());
         let plain =
             c.verdict.is_empty() && self.sup.is_empty() && self.repo_from.is_empty() && !self.admin;
         if !std::path::Path::new(&own).is_file() || !plain || c.method != "--squash" {

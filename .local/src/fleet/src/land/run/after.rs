@@ -185,6 +185,83 @@ fn uncovered(
     (left, by)
 }
 
+/// One merge's pass over AFTER_MERGE_FILE.
+struct AfterMerge<'a> {
+    land: &'a Land,
+    repo: String,
+    project: String,
+    /// The paths the PR changed, one a line.
+    files: String,
+    /// Each queued item that never started, with the roles it applies.
+    queued: Vec<(String, String)>,
+    /// What role-targets says of each role, read once a step needs it.
+    known: Option<Vec<(String, Target)>>,
+}
+
+impl AfterMerge<'_> {
+    /// The items of STEP, when the PR changed one of PATHS.
+    fn line(&mut self, paths: &str, step: &str) {
+        let (land, repo) = (self.land, &self.repo);
+        let ps: Vec<&str> = paths.split(',').collect();
+        let hit = ps
+            .iter()
+            .find_map(|p| self.files.lines().find(|f| !role_doc(p, f) && covers(p, f)));
+        let Some(hit) = hit else { return };
+        let (sha, pr) = (hash(step, 7), &land.c.pr);
+        let task = format!("{} (merge {}) changed {hit}, and {repo}'s {AFTER_MERGE_FILE} leaves this step for every merge that changes {paths}:", land.c.pr_ref, json::head(&land.oid, 12));
+        let Some(roles) = self.roles(&ps, step, &sha) else {
+            return;
+        };
+        if roles.is_empty() || roles == ["all"] {
+            let (role, slug) = (roles.join(" "), format!("after-merge-{sha}-{pr}-{repo}"));
+            let step = step.replace(ROLE, &role);
+            return land.add_after_merge(&self.project, slug, &step, &task, &role, "");
+        }
+        for r in &roles {
+            self.role(r, &sha, step, &task);
+        }
+    }
+
+    /// The roles of STEP no queued item applies: none for a step with no {role}, and None when queued items carry all.
+    fn roles(&self, paths: &[&str], step: &str, sha: &str) -> Option<Vec<String>> {
+        if !step.contains(ROLE) {
+            return Some(Vec::new());
+        }
+        let changed = Some(roles_of(&self.files, paths))
+            .filter(|r| !r.is_empty())
+            .unwrap_or_else(|| vec!["all".into()]);
+        let (left, by) = uncovered(&changed, &self.queued, sha);
+        if !left.is_empty() {
+            return Some(left);
+        }
+        let (all, pr) = (changed.join(" "), &self.land.c.pr);
+        println!(
+            "after-merge: {} still queued, applying {all}, so it carries #{pr} too: {}",
+            by.join(" "),
+            step.replace(ROLE, &all)
+        );
+        None
+    }
+
+    /// The item that applies role R alone, with the command role-targets gives it.
+    fn role(&mut self, r: &str, sha: &str, step: &str, task: &str) {
+        let (land, repo, pr) = (self.land, &self.repo, &self.land.c.pr);
+        let slug = format!("after-merge-{sha}-{pr}-{}-{repo}", hash(r, 5));
+        let known = self
+            .known
+            .get_or_insert_with(|| land.role_targets(&self.files));
+        let cmd = match known.iter().find(|(n, _)| n == r) {
+            Some((_, Target::NoHost(why))) => {
+                println!("after-merge: {r} reaches no host ({why}), so #{pr} adds no item for it");
+                return;
+            }
+            Some((_, Target::Cmd(c))) => c.as_str(),
+            None => "",
+        };
+        land.add_after_merge(&self.project, slug, &step.replace(ROLE, r), task, r, cmd);
+    }
+}
+
 impl Land {
     /// Each "After deploy: <step>" line of the merged PR's body is a step the PR leaves for once its change is live (a
     /// migration of the live store, a restart, a re-seed). Each is added as its own item on the landed item's project,
@@ -291,8 +368,14 @@ impl Land {
             Err(e) => return eprintln!("after-merge: no step added, {} could not list #{pr}'s files ({}); re-run agent-land {pr}", self.api(), lastline(&e)),
         };
         let project = super::place::registry().map_or(repo.clone(), |r| r.canonical(&repo));
-        let queued = self.queued_roles(&project);
-        let mut known = None;
+        let mut after = AfterMerge {
+            land: self,
+            queued: self.queued_roles(&project),
+            repo,
+            project,
+            files,
+            known: None,
+        };
         for line in text.lines().map(|l| l.trim_end_matches('\r')) {
             let said = line.trim();
             if said.is_empty() || said.starts_with('#') {
@@ -305,58 +388,7 @@ impl Land {
                 eprintln!("after-merge: {AFTER_MERGE_FILE} line '{line}' names no step, skipped");
                 continue;
             };
-            let ps: Vec<&str> = paths.split(',').collect();
-            let hit = ps
-                .iter()
-                .find_map(|p| files.lines().find(|f| !role_doc(p, f) && covers(p, f)));
-            let Some(hit) = hit else { continue };
-            let sha = hash(step, 7);
-            let task = format!("{} (merge {}) changed {hit}, and {repo}'s {AFTER_MERGE_FILE} leaves this step for every merge that changes {paths}:", self.c.pr_ref, json::head(&self.oid, 12));
-            let mut roles = Vec::new();
-            if step.contains(ROLE) {
-                let changed = Some(roles_of(&files, &ps))
-                    .filter(|r| !r.is_empty())
-                    .unwrap_or_else(|| vec!["all".into()]);
-                let (left, by) = uncovered(&changed, &queued, &sha);
-                if left.is_empty() {
-                    let all = changed.join(" ");
-                    println!(
-                        "after-merge: {} still queued, applying {all}, so it carries #{pr} too: {}",
-                        by.join(" "),
-                        step.replace(ROLE, &all)
-                    );
-                    continue;
-                }
-                roles = left;
-            }
-            if roles.is_empty() || roles == ["all"] {
-                let role = roles.join(" ");
-                self.add_after_merge(
-                    &project,
-                    format!("after-merge-{sha}-{pr}-{repo}"),
-                    &step.replace(ROLE, &role),
-                    &task,
-                    &role,
-                    "",
-                );
-                continue;
-            }
-            for r in &roles {
-                let slug = format!("after-merge-{sha}-{pr}-{}-{repo}", hash(r, 5));
-                let of = known
-                    .get_or_insert_with(|| self.role_targets(&files))
-                    .iter()
-                    .find(|(n, _)| n == r);
-                let cmd = match of {
-                    Some((_, Target::NoHost(why))) => {
-                        println!("after-merge: {r} reaches no host ({why}), so #{pr} adds no item for it");
-                        continue;
-                    }
-                    Some((_, Target::Cmd(c))) => c.as_str(),
-                    None => "",
-                };
-                self.add_after_merge(&project, slug, &step.replace(ROLE, r), &task, r, cmd);
-            }
+            after.line(paths, step);
         }
     }
 

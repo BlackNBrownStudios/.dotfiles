@@ -36,14 +36,27 @@ const GITHUB_SSH: [&str; 3] = [
     "ssh://git@github.com:22/",
 ];
 
+/// The variables that set git's config PAIRS after the N a caller set.
+fn config_env(n: usize, pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    let of = |(i, (key, value)): (usize, &(&str, &str))| {
+        [
+            (format!("GIT_CONFIG_KEY_{i}"), key.to_string()),
+            (format!("GIT_CONFIG_VALUE_{i}"), value.to_string()),
+        ]
+    };
+    let count = (
+        "GIT_CONFIG_COUNT".to_string(),
+        (n + pairs.len()).to_string(),
+    );
+    (n..).zip(pairs).flat_map(of).chain([count]).collect()
+}
+
 /// Set git's config KEY to VALUE for this run and every git it starts, beside what the caller set.
 fn git_config(pairs: &[(&str, &str)]) {
-    let n: usize = crate::var("GIT_CONFIG_COUNT").parse().unwrap_or(0);
-    for (i, (key, value)) in (n..).zip(pairs) {
-        std::env::set_var(format!("GIT_CONFIG_KEY_{i}"), key);
-        std::env::set_var(format!("GIT_CONFIG_VALUE_{i}"), value);
+    let n = crate::var("GIT_CONFIG_COUNT").parse().unwrap_or(0);
+    for (key, value) in config_env(n, pairs) {
+        std::env::set_var(key, value);
     }
-    std::env::set_var("GIT_CONFIG_COUNT", (n + pairs.len()).to_string());
 }
 
 /// Land ARGV's PR; the exit code. The run's marks (its locks, its trees, a queued merge) are taken off however it ends,
@@ -491,6 +504,16 @@ mod tests {
         ] {
             assert_eq!(pr_ref(url), None, "{url}");
         }
+    }
+
+    #[test]
+    fn git_config_is_set_after_what_the_caller_set() {
+        let env = config_env(1, &[("a.b", "x"), ("c.d", "y")]);
+        let of = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+        assert_eq!(of("GIT_CONFIG_KEY_0"), None);
+        assert_eq!(of("GIT_CONFIG_KEY_1"), Some("a.b"));
+        assert_eq!(of("GIT_CONFIG_VALUE_2"), Some("y"));
+        assert_eq!(of("GIT_CONFIG_COUNT"), Some("3"));
     }
 
     #[test]

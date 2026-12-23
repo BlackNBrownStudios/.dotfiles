@@ -12,11 +12,6 @@ SO_LIB="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 # shellcheck source=agent-store.sh
 . "$SO_LIB/agent-store.sh" || return 1
 
-# so_store_key MAP KEY - one PR-store key (host/owner/repo, or owner/repo) with a Forgejo alias host
-# mapped to MAP's store host (agent-core forge::remote store_key). A key it
-# cannot map is printed as given.
-so_store_key() { fleet_forge store-key "$1" "$2"; }
-
 # so_checkout_store_key CHECKOUT - the PR-store key of the repo CHECKOUT lands on (so_forgejo_repo, the rule
 # agent-land shares): its Forgejo repo under the store's host, else origin's (store_name). rc 1, and nothing,
 # when there is none: no origin, or a Forgejo-canonical clone with no Forgejo remote (a mirror-only clone,

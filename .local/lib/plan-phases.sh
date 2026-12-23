@@ -268,14 +268,8 @@ epic_plans() { _pp_store epic-plans --dirs "$PLAN_DIRS"; }
 
 # plan_rows <plan file> -> each `<code>-<N>` on the plan's lowercase `rows:` line, one a line: the
 # open rows the plan answers (a request row like ucp-134), which close once the plan's last phase
-# lands (plan_rows_due), so the row the human filed closes with the work and not by hand.
+# lands (fleet plans::rows_due), so the row the human filed closes with the work and not by hand.
 plan_rows() { _pp_store plan-rows -- "$1"; }
-
-# plan_rows_due <plan file> -> its rows (plan_rows) once nothing of the plan is left to run, the one test of
-# when a plan's rows close: agent-land once it ticks the last phase, and agent-queue when an item closes ok on a
-# plan already finished (a last phase other work landed, closed by its session or settle_landed; ar-6517).
-# rc 0 with the ids; 1 with a phase open or no rows: line; 2 superseded; 3 a deferred phase (its rows wait).
-plan_rows_due() { _pp_store plan-rows-due -- "$1"; }
 
 # plan_for_row <row id> [<item>] -> the one approved plan a hand session worked for a board row, else nothing: the
 # plan file named for the row or the item (_live/<id>.md), or one in the approved ledger whose `# ` title opens with

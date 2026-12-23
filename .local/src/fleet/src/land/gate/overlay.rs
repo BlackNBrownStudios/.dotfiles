@@ -8,8 +8,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use super::ctx::{cut, git, out_or_why, run, Ctx};
+use super::ctx::{cut, git, run, Ctx};
 use super::{die, fail, hold, split, Gate};
+use crate::land::outage;
 use crate::land::plumb::{lastline, origin_owner, Forge};
 
 /// The workflow that names the suites: the private repo calls it on every push to its main, with this repo's main.
@@ -181,7 +182,7 @@ impl<'a> Trees<'a> {
         self.dir.join(sub).display().to_string()
     }
 
-    /// The vendored bats of this checkout or the stowed one, else the head's own bootstrap.
+    /// The vendored bats of this checkout or the stowed one, else the ones the head's own setup steps vendor.
     // gate: none
     fn bats(&self) -> Gate<PathBuf> {
         let top = git(&["rev-parse", "--show-toplevel"]).unwrap_or_default();
@@ -201,7 +202,7 @@ impl<'a> Trees<'a> {
         }
         let (public, vendor) = (self.path("pub"), self.dir.join("vendor"));
         git(&["-C", &public, "checkout", "-q", "--detach", &self.c.head])
-            .and_then(|_| out_or_why(Command::new("tests/bootstrap.sh").current_dir(&public)))
+            .and_then(|_| outage::set_up(&public, "HEAD"))
             .and_then(|_| {
                 std::fs::rename(self.dir.join("pub/tests/vendor"), &vendor)
                     .map_err(|e| e.to_string())
@@ -353,13 +354,12 @@ impl<'a> Trees<'a> {
             })
     }
 
-    /// The build, in the host's one build slot and scope (build-scope.sh), whose waiting line shows as it waits; cargo's
+    /// The build, in the host's one build slot and scope (`build-scope`), whose waiting line shows as it waits; cargo's
     /// own output is kept for the failure.
     fn build(&self, rev: &str, manifest: &str) -> Gate {
         let limit = crate::var_or("AGENT_LAND_OVERLAY_BUILD_TIMEOUT", BUILD_TIMEOUT);
-        let mut cmd = Command::new("bash");
-        cmd.arg(format!("{}/../lib/build-scope.sh", self.c.land_bin));
-        let room = crate::var("AGENT_LAND_OVERLAY_ROOM_SECS"); // "" is build-scope.sh's own wait
+        let mut cmd = Command::new(format!("{}/build-scope", self.c.land_bin));
+        let room = crate::var("AGENT_LAND_OVERLAY_ROOM_SECS"); // "" is build-scope's own wait
         cmd.args([
             &room,
             &limit,
@@ -388,7 +388,7 @@ impl<'a> Trees<'a> {
         crate::signals::stop_if_caught();
         let why = match rc {
             0 => return Ok(()),
-            // build-scope.sh's two: the slot or the room never came, so cargo did not run.
+            // build-scope's two: the slot or the room never came, so cargo did not run.
             // gate: al-overlay-gate
             75 | 76 => {
                 return die(format!(

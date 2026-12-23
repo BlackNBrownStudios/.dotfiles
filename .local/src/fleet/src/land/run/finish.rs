@@ -8,7 +8,7 @@ use std::process::Command;
 use agent_core::forge::remote::{store_host, store_key, store_name, url_host, Hosts};
 use agent_core::merge_proof::evidence_proof;
 
-use super::record::{lane_words, notes, row_closed};
+use super::record::{lane_words, notes, row_closed, Row};
 use super::{dry, Gate, Land};
 use crate::dispatch::adopt::row_key;
 use crate::dispatch::validate::validate_slug;
@@ -411,16 +411,7 @@ impl Land {
                 "board: closed \"{key}\" with {proof}, on {}, {} lane (recorded on {})",
                 row.board, row.lane, row.moved
             );
-            // The item follows its row, so each later reader of its row finds it.
-            let item = &self.c.item;
-            match self.set_item_row(&row) {
-                Ok(()) => println!("item: {item} row: {}", row.id()),
-                Err(e) => println!(
-                    "item: {item} row not re-pointed ({e}): agent-queue set {item} row={} {}",
-                    row.id(),
-                    lane_words(&row).join(" ")
-                ),
-            }
+            self.follow_row(&row);
             return Ok(());
         }
         let why = lastline(&out);
@@ -457,6 +448,19 @@ impl Land {
         }
         // gate: none
         fail("board", why)
+    }
+
+    /// The item follows its row to where the board has it, so each later reader of its row finds it.
+    fn follow_row(&self, row: &Row) {
+        let item = &self.c.item;
+        match self.set_item_row(row) {
+            Ok(()) => println!("item: {item} row: {}", row.id()),
+            Err(e) => println!(
+                "item: {item} row not re-pointed ({e}): agent-queue set {item} row={} {}",
+                row.id(),
+                lane_words(row).join(" ")
+            ),
+        }
     }
 
     /// Tick phase PHASE of PLAN, a flag and its value; plan-tick's own lines are shown.

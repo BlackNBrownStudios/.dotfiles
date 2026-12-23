@@ -238,7 +238,6 @@ impl Land {
             println!("checks: green");
             return Ok(Read::Green);
         }
-        let named = names(&cancelled);
         match self.newer_runs(&cancelled) {
             Err(why) => {
                 return self
@@ -247,22 +246,30 @@ impl Land {
             }
             Ok(0) => {}
             Ok(_) => {
-                println!("checks: cancelled: {named}; waiting on the newer run of its workflow on the head");
+                println!(
+                    "checks: cancelled: {}; waiting on the newer run of its workflow on the head",
+                    names(&cancelled)
+                );
                 self.nap(self.k.queued_poll);
                 return Ok(Read::Fresh);
             }
         }
-        // A cancelled matrix job of another run of its workflow on the head, which never expanded and kept its template
-        // name, stays listed after that run went green; pr-ci.sh's reading of the rollup drops it (dotfiles#2437,
-        // ar-3095). Green only when the rollup lists every cancelled name; a lost connection reads again, and any other
-        // failed read leaves the cancelled check as the verdict.
+        self.other_run(&listed, &cancelled, w)
+    }
+
+    /// The verdict on CANCELLED checks with no newer run open. A cancelled matrix job of another run of its workflow on
+    /// the head, which never expanded and kept its template name, stays listed after that run went green; pr-ci.sh's
+    /// reading of the rollup drops it (dotfiles#2437, ar-3095). Green only when the rollup lists every cancelled name; a
+    /// lost connection reads again, and any other failed read leaves the cancelled check as the verdict.
+    fn other_run(&mut self, listed: &[Value], cancelled: &[Value], w: &Wait) -> Gate<Read> {
+        let named = names(cancelled);
         let got = self.rollup();
         if !got.ok && net_error(&got.err) {
             return self.net_retry(&got.err).map(|()| Read::Again);
         }
-        let all = got.ok && json::parse(&got.out).is_some_and(|r| lists_all(&r, &cancelled));
+        let all = got.ok && json::parse(&got.out).is_some_and(|r| lists_all(&r, cancelled));
         if all && self.ci(&got.out).verdict == "PASS" {
-            if self.green_held(&listed)? {
+            if self.green_held(listed)? {
                 return Ok(Read::Fresh);
             }
             println!("checks: green (cancelled: {named}, another run of its workflow on the head passed for it)");

@@ -3,11 +3,11 @@
 //! a phase on stdin, `<key>\t...` a line in and `<key>\t<answer>` a line out, so `add --plan` calls
 //! it once a pass: phase-takes (`<key>\t<phase name>` in, the rows it takes space-separated out, a
 //! line only for a phase that takes one) and plan-phase-title (`<key>\t<phases>\t<name>` in, its title out).
-//! The checklist reads plan-phases.sh wraps: plan-phases, plan-superseded, plan-pointer, plan-open, plan-rows-due,
+//! The checklist reads plan-phases.sh wraps: plan-phases, plan-superseded, plan-pointer, plan-open,
 //! plan-phase-list and plan-headings (NUL-separated paths in, `<path>\t<heading>` out).
 //!
 //! Exit: 0 done (the answer on stdout); 1 a refusal (plan-epic-settle's file or id, a plan-epic-propose that
-//! filed nothing: its sentence on stdout either way; plan-superseded's no; plan-rows-due's 1 a phase open or no rows:, 2 superseded, 3 a deferred phase); 3 a plan-epic-settle with an old id whose plan has no `epic: <old>` line; 64 a bad call.
+//! filed nothing: its sentence on stdout either way; plan-superseded's no); 3 a plan-epic-settle with an old id whose plan has no `epic: <old>` line; 64 a bad call.
 
 use super::addops::stdin_text;
 use super::cli::EX_NO;
@@ -17,7 +17,7 @@ use crate::json::{self, Value};
 use crate::plans;
 use std::path::Path;
 
-pub(crate) const OPS: [(&str, &[&str]); 16] = [
+pub(crate) const OPS: [(&str, &[&str]); 15] = [
     ("plan-epic", &[]),
     ("plan-epic-new", &[]),
     ("plan-epic-verdicts", &["--board", "--log"]),
@@ -31,7 +31,6 @@ pub(crate) const OPS: [(&str, &[&str]); 16] = [
     ("plan-superseded", &[]),
     ("plan-pointer", &[]),
     ("plan-open", &[]),
-    ("plan-rows-due", &[]),
     ("plan-phase-list", &[]),
     ("plan-headings", &[]),
 ];
@@ -242,10 +241,6 @@ fn checklist(c: &Call) -> Result<i32, String> {
             plans::pointer(w(0, "a plan file")?, &home()).map(|(plan, n)| format!("{plan}\t{n}")),
         ),
         "plan-open" => i32::from(!plans::open(w(0, "a plan file")?, &home())),
-        "plan-rows-due" => match plans::rows_due(w(0, "a plan file")?) {
-            Ok(ids) => lines(ids),
-            Err(rc) => rc,
-        },
         "plan-phase-list" => lines([Value::Arr(plans::phase_list(w(0, "a plan file")?)).to_json()]),
         "plan-headings" => lines(headings(&c.stdin_bytes()?)),
         _ => unreachable!("run routes only the checklist ops here"),
@@ -283,8 +278,8 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
             lines(keyed(&stdin_text(&c.op)?, |l| title(h.as_deref(), l)))
         }
         "phase-takes" => lines(keyed(&stdin_text(&c.op)?, takes)),
-        "plan-phases" | "plan-superseded" | "plan-pointer" | "plan-open" | "plan-rows-due"
-        | "plan-phase-list" | "plan-headings" => checklist(c)?,
+        "plan-phases" | "plan-superseded" | "plan-pointer" | "plan-open" | "plan-phase-list"
+        | "plan-headings" => checklist(c)?,
         "epic-plans" => lines(
             super::epicplans::read(n, c.need("--dirs")?)
                 .iter()

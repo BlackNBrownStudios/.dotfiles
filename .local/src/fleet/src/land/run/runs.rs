@@ -328,6 +328,21 @@ impl Land {
         Ok(false)
     }
 
+    /// The workflow file of WF's run ID, one the repo holds. A failed read is named and counts as none.
+    fn workflow_file(&self, repo: &str, id: &str, wf: &str) -> Option<String> {
+        let run = format!("repos/{repo}/actions/runs/{id}");
+        let got = self.gh(&["api", &run, "--jq", ".path"]);
+        if !got.ok {
+            println!(
+                "checks: reading the workflow file of {wf} run {id} failed: {}",
+                lastline(&got.err)
+            );
+            return None;
+        }
+        let path = got.out.split('@').next().unwrap_or("");
+        path.starts_with(".github/").then(|| path.to_string())
+    }
+
     /// RUN, made at MADE, when its queued job waits on a workflow the base has changed since. A failed read is named and
     /// counts as none.
     fn stale(&self, run: &Value, made: i64, repo: &str) -> Option<Stale> {
@@ -345,23 +360,7 @@ impl Land {
         if age < self.k.start_budget as i64 {
             return None;
         }
-        let got = self.gh(&[
-            "api",
-            &format!("repos/{repo}/actions/runs/{id}"),
-            "--jq",
-            ".path",
-        ]);
-        if !got.ok {
-            println!(
-                "checks: reading the workflow file of {wf} run {id} failed: {}",
-                lastline(&got.err)
-            );
-            return None;
-        }
-        let path = got.out.split('@').next().unwrap_or("");
-        if !path.starts_with(".github/") {
-            return None;
-        }
+        let path = self.workflow_file(repo, &id, &wf)?;
         // The wait may have outlived the land's own fetch, and the fix may be newer.
         if let Err(e) = self.c.fetch(".", &[&self.c.remote]) {
             println!(
@@ -374,7 +373,7 @@ impl Land {
         let range = format!("HEAD..{onto}");
         let mut args = vec!["log", "--format=%H %ct %s", &range, "--"];
         args.extend(calls.iter().map(String::as_str));
-        args.push(path);
+        args.push(&path);
         let log = git(&args).ok()?;
         let fix = log
             .lines()

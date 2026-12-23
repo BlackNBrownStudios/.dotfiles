@@ -549,7 +549,7 @@ fn row_id(t: &str) -> bool {
 
 /// plan_rows: each `<code>-<N>` on the plan's first `rows:` line, lowercase, sorted, once each: the
 /// open rows the plan answers (a request row like ucp-134), which close once its last phase lands
-/// (plan_rows_due), so the row the human filed closes with the work and not by hand.
+/// (`rows_due`), so the row the human filed closes with the work and not by hand.
 pub fn rows(text: &str) -> Vec<String> {
     let Some(l) = records(text).find_map(|l| l.strip_prefix("rows:")) else {
         return Vec::new();
@@ -706,7 +706,7 @@ pub fn phase_takes(line: &str) -> Vec<String> {
     ids
 }
 
-/// plan_rows_due: the plan's `rows:` ids once its last phase is ticked (a checklist with none left
+/// The plan's `rows:` ids once its last phase is ticked (a checklist with none left
 /// open), not superseded and with no phase deferred. Else the exit code that says why, which agent-land
 /// reads: 1 a phase open, no checklist or no `rows:` line; 2 superseded; 3 a deferred phase. Those rows
 /// stay open.

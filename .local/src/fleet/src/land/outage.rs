@@ -294,6 +294,15 @@ fn repo_steps(dir: &str, rev: &str) -> Result<Vec<Line>, String> {
     }
 }
 
+/// `dir`'s checkout made ready to test as `rev`'s `setup` lines say, for a gate that runs its tests.
+pub(super) fn set_up(dir: &str, rev: &str) -> Result<(), String> {
+    let at = Path::new(dir);
+    repo_steps(dir, rev)?
+        .iter()
+        .filter(|l| l.verb == "setup")
+        .try_for_each(|l| run_line(l, at, at, "").map_err(|(_, why)| why))
+}
+
 /// What one tier's pick adds to the run: the unit and integ files, or why the run cannot stand in for
 /// CI. A whole-tier pick refuses: a full local run took 1.5h and failed on host-only tests (lesson
 /// 2026-11-30). So does a change that reaches the rust, notes or ui tier, which need the bigger images
