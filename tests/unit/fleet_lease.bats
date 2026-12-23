@@ -129,6 +129,28 @@ EOF
   assert_equal "$(holder "$ORIGIN")" b
 }
 
+@test "renew removes a lease cache whose shallow list outgrew the limit, and the next fetch makes it again" {
+  local list="$SANDBOX/b/.sync/lease.git/shallow"
+  # a writes a new tip each round and b fetches it, so b's list gains a line a round.
+  rounds() {
+    local round
+    for round in $(seq "$1" "$2"); do
+      FLEET_LEASE_NOW=$((T0 + round * 200)) on a renew >/dev/null 2>&1
+      FLEET_LEASE_NOW=$((T0 + round * 200)) on b renew >/dev/null 2>&1
+    done
+  }
+  export FLEET_LEASE_SHALLOW_MAX=100
+  rounds 1 6
+  # The negative control: under the limit the list is kept, and it grew with the writes.
+  [ "$(wc -l < "$list")" -ge 4 ] || fail "the shallow list did not grow: $(cat "$list")"
+  export FLEET_LEASE_SHALLOW_MAX=2
+  rounds 7 12
+  [ ! -e "$list" ] || [ "$(wc -l < "$list")" -le 3 ] || fail "the shallow list was not reset: $(wc -l < "$list") lines"
+  [ ! -e "$SANDBOX/b/.sync/lease.git.old" ] || fail "the removed cache was left behind"
+  FLEET_LEASE_NOW=$((T0 + 2400)) run -0 on b holder
+  assert_output a
+}
+
 # notified <machine> -> the agent-notify calls that machine made, one a line, without its name.
 notified() { sed -n "s/^$1 //p" "$SANDBOX/notify.log" 2>/dev/null; }
 

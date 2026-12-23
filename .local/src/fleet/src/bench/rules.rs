@@ -12,7 +12,7 @@ use std::cmp::Ordering;
 static EMPTY: Value = Value::Str(String::new());
 
 /// `row.key // ""` as text: a missing, null or false field is "", any other non-text fails.
-fn text_or_empty(row: &Value, key: &str) -> R<String> {
+pub(super) fn text_or_empty(row: &Value, key: &str) -> R<String> {
     match row.or(key, &EMPTY) {
         Value::Str(s) => Ok(s.clone()),
         v => Err(format!("{key} {} is not text", v.to_json())),
@@ -68,7 +68,7 @@ fn norm(s: &str) -> String {
 }
 
 /// `sub("^~"; home)`.
-fn home_sub(s: &str, home: &str) -> String {
+pub(super) fn home_sub(s: &str, home: &str) -> String {
     match s.strip_prefix('~') {
         Some(rest) => format!("{home}{rest}"),
         None => s.to_string(),

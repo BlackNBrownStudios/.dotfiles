@@ -656,7 +656,7 @@ impl Iterator for Stream<'_> {
 }
 
 /// Arrays and objects nested deeper than this are no value: a corrupt line cannot recurse the stack away.
-const MAX_DEPTH: usize = 512; // mechanism: a stack guard; the lines read here nest 3 deep
+const MAX_DEPTH: usize = 512; // limit(size): a stack guard; the lines read here nest 3 deep
 
 struct Parser<'a> {
     b: &'a [u8],

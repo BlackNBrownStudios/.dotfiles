@@ -1,6 +1,8 @@
 //! The rules and ledger store ops (`fleet-bench store rules-*`, `ledger-*`): ledger.sh's register
 //! math over what it gathered, its flags read into rules.rs and its lines printed.
 //!
+//! - `rules-anchored --register FILE`: whether each row's anchor is still in its source, a line a row
+//!   (rules_source.rs).
 //! - `rules-states --register FILE --globals LIST`: the register's rows with their facts and
 //!   derived fields, as a pretty array, from the facts on stdin (a line a row: anchored, value,
 //!   limited, enforcer and why, joined by U+001F).
@@ -12,7 +14,7 @@
 //!   count that grew or has no number, tagged `o ` (stdout) or `s ` (said).
 
 use super::cli::{flags_only, print, stdin_value, text_of, values_of, Fail};
-use super::rules;
+use super::{rules, rules_source};
 use fleet_base::call::{need, Call};
 use fleet_base::json;
 
@@ -73,7 +75,7 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
                 &line.map_err(Fail::Read)?.into_iter().collect::<Vec<_>>(),
             ))?;
         }
-        _ => return Ok(false),
+        _ => return rules_source::op(c),
     }
     Ok(true)
 }
@@ -107,6 +109,7 @@ mod tests {
             "needs --globals"
         );
         assert_eq!(run_args(&["rules-problems"]), EX_USAGE, "needs --today");
+        assert_eq!(run_args(&["rules-anchored"]), EX_USAGE, "needs --register");
         assert_eq!(run_args(&["rules-summary", "--x", "1"]), EX_USAGE);
         assert_eq!(
             run_args(&["rules-prose-problems"]),
