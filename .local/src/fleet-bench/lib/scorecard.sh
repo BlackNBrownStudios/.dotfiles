@@ -113,7 +113,7 @@ cmd_scorecard() {
   out="$BENCH_SCORECARD_DIR/$day.md"
   SOURCE_ATTR_JSON=$(source_attr "$t")   # counts, models and sources all read it: one status probe, one VictoriaMetrics read
   par_open || return 1
-  par_go counts ledger_counts
+  par_go counts ledger_now
   par_go live kpi_live "$t"
   par_wait
   counts=$(cat "$PAR/counts")
@@ -184,7 +184,7 @@ cmd_scorecard() {
     echo
     echo "Each provisional rule's number, re-measured; a moved one gets a cleanup item (standards.md, the last rule)."
     echo
-    cmd_rules | sed 's/^\([a-z_]*\)=/- \1: /; /^- /!s/^/- /'
+    bench_store rules | sed 's/^\([a-z_]*\)=/- \1: /; /^- /!s/^/- /'
   } > "$out.tmp" && mv "$out.tmp" "$out" && cp "$out" "$BENCH_SCORECARD_DIR/latest.md" || return 1
   echo "$out"
 }
@@ -399,7 +399,7 @@ session_time_section() {
 ledger_section() {
   local counts="$1" over
   sed 's/^\(.*\)=\(.*\)$/- \1: \2/' <<<"$counts"
-  if over=$(ledger_check "$counts" 2>&1); then
+  if over=$(bench_store ledger-grown <(printf '%s\n' "$counts") 2>&1); then
     echo "- check: held"
   else
     echo "- check: ${over//$'\n'/; }"

@@ -1,4 +1,4 @@
-//! fleet-bench's worktrees_held (lib/ledger.sh ledger_local, kpi.sh worktrees_unreadable): the
+//! fleet-bench's worktrees_held (native/ledger_run.rs, kpi.sh worktrees_unreadable): the
 //! worktrees each fleet roster host holds, from the newest fresh row it wrote to the synced
 //! worktree-gc.jsonl. A roster host with no row newer than the stale window is dark, so the counts
 //! read `?` and the check names it; a host whose gc stopped writing is never read as holding none
