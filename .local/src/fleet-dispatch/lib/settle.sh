@@ -865,7 +865,7 @@ settle_item() {
   esac
   # Already parked on its open PR, this pass reaps nothing: no event for every pass of the wait, unless its checks
   # finished with nobody on it (own_parked_pr, on the first open of its PRs).
-  [ "$state:$st" != OPEN:review ] || { own_first_open "$1" "$2" "$it" "$pr" || :; return 0; }
+  [ "$state:$st" != OPEN:review ] || { own_first_open "$1" "$2" "$it" "$pr" "$info" || :; return 0; }
   case "$st:$pr$report" in review:)
     [ -z "$(jq -r '.note // ""' <<<"$it")" ] || return 0
     note_add "$1" "$it" "session $2 ended; $st without a PR"
