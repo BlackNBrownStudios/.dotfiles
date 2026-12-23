@@ -12,7 +12,7 @@ use agent_core::fmt;
 
 use super::cli::NO_ANSWER;
 use super::plumb::lastline;
-use super::pr::{gh, gh_text, pause, Pr};
+use super::pr::{gh, gh_required, gh_text, pause, Pr};
 use super::queue::{entry, mutate};
 use crate::call::strs;
 use crate::json::{self, Value};
@@ -27,6 +27,9 @@ const USAGE: &str = "agent-land unjam [<pr>...] [--anyway <pr>]... [--repo <owne
 const ON: &str =
     r#"{"bypass_actors":[{"actor_id":5,"actor_type":"RepositoryRole","bypass_mode":"always"}]}"#;
 const OFF: &str = r#"{"bypass_actors":[]}"#;
+const ADMIN_ROLE: f64 = 5.0; // mechanism: GitHub's id of the repository admin role, the actor in ON
+/// The most commits GitHub lists for a PR; a longer list is cut, so it does not say what the head merged in.
+const LISTED_COMMITS: usize = 250; // mechanism: GitHub's cap on pulls/<n>/commits
 
 /// GitHub answers 405 while it works a PR's mergeable state out again after another merge, and sends no event when it
 /// is done, so a merge is tried again after a wait.
@@ -43,7 +46,7 @@ const NAMES: usize = 4; // mechanism: the width of one line
 const PLACE_QUERY: &str = "query($o: String!, $r: String!) { repository(owner: $o, name: $r) {
   defaultBranchRef { name target { ... on Commit { history(first: 1) { nodes { associatedPullRequests(first: 1) { nodes { number mergedAt } } } } } } }
   mergeQueue { url entries(first: 1) { totalCount nodes { enqueuedAt headCommit { oid } pullRequest { number title } } } }
-  rulesets(first: 50) { nodes { databaseId enforcement rules(first: 1, type: MERGE_QUEUE) { totalCount } bypassActors(first: 1) { totalCount } } } } }";
+  rulesets(first: 50) { nodes { databaseId enforcement rules(first: 1, type: MERGE_QUEUE) { totalCount } bypassActors(first: 20) { totalCount nodes { repositoryRoleDatabaseId repositoryRoleName actor { __typename } } } } } } }";
 
 const PR_FIELDS: &str =
     "number,title,state,isDraft,mergeable,headRefOid,baseRefName,statusCheckRollup";
@@ -112,6 +115,10 @@ struct Place {
     ruleset: String,
     /// Who may bypass the ruleset, None when the read did not say.
     bypass: Option<u64>,
+    /// Those of them this command did not add.
+    others: Vec<String>,
+    /// The checks the base requires, read when PRs are named.
+    required: Vec<String>,
     url: String,
     queued: u64,
     front: Value,
@@ -179,6 +186,8 @@ impl Place {
         };
         self.ruleset = rule.at("databaseId").text();
         self.bypass = total(rule.at("bypassActors"));
+        let actors = rule.at("bypassActors").at("nodes").items().iter();
+        self.others = actors.filter_map(stranger).collect();
         self.url = queue.at("url").as_str().unwrap_or_default().into();
         let entries = queue.at("entries");
         self.queued = total(entries).ok_or("the queue's length was not in GitHub's answer")?;
@@ -186,6 +195,27 @@ impl Place {
         let commit = first(base.at("target").at("history"));
         self.last = first(commit.at("associatedPullRequests")).clone();
         Ok(())
+    }
+
+    /// Read the checks the base requires. The bypass lifts GitHub's own hold on them, so this run must hold them itself.
+    fn read_required(&mut self) -> Result<(), String> {
+        let path = format!("repos/{}/rules/branches/{}", self.repo, self.base);
+        let why = |e: String| format!("the checks {} requires were not read: {e}", self.base);
+        let ans = gh_text(&strs(&["api", &path]), &self.pr("0")).map_err(why)?;
+        let names = gh_required(&ans).ok_or_else(|| why("the answer is no list of rules".into()));
+        self.required = names?;
+        Ok(())
+    }
+
+    /// Err unless the bypass is off: a run closes it by emptying the list, which must hold only what the run added.
+    fn unopened(&self) -> Result<(), String> {
+        if !self.open()? {
+            return Ok(());
+        }
+        Err(format!(
+            "the bypass is already on: another forced merge is running, or one was killed. When none is running, turn it off first with: {}",
+            self.cmd("--close")
+        ))
     }
 
     /// The bypass now.
@@ -225,6 +255,14 @@ impl Place {
     fn cmd(&self, words: &str) -> String {
         format!("kblab land unjam {words} --repo {}", self.repo)
     }
+}
+
+/// The name of a bypass actor this command did not add, None for the one it adds.
+fn stranger(actor: &Value) -> Option<String> {
+    let role = actor.at("repositoryRoleName").as_str();
+    let ours = actor.at("repositoryRoleDatabaseId").as_f64() == Some(ADMIN_ROLE);
+    let kind = actor.at("actor").at("__typename").as_str();
+    (!ours).then(|| role.or(kind).unwrap_or("one GitHub did not name").into())
 }
 
 /// A connection's `totalCount`.
@@ -383,6 +421,8 @@ struct Facts {
     never: Vec<String>,
     /// What `--anyway` lets past.
     lacks: Vec<String>,
+    /// Its head has no review status at all.
+    unruled: bool,
 }
 
 impl Facts {
@@ -390,10 +430,26 @@ impl Facts {
         let pr = at.pr(n);
         let a = super::pr::pr_args(&pr, "view", &["--json", PR_FIELDS]);
         let ans = gh_text(&a, &pr)?;
-        Facts::read(n, &at.base, &ans, &Settings::from_env())
+        Facts::read(n, at, &ans, &Settings::from_env())
     }
 
-    fn read(n: &str, base: &str, ans: &str, set: &Settings) -> Result<Facts, String> {
+    /// The first look at a PR: its state, and what only the head decides, so a re-read of the same head skips it.
+    fn first_look(at: &Place, n: &str) -> Result<Facts, String> {
+        let mut f = Facts::load(at, n)?;
+        let pr = at.pr(n);
+        // A landing queues a PR only once its review step passed, so a queued one needs no status.
+        if f.unruled && !entry(&pr)?.queued {
+            f.lacks.push("it has no review status and is not in the queue, so no landing has settled whether it needs a review".into());
+        }
+        let path = format!("repos/{}/pulls/{n}/commits?per_page=100", at.repo);
+        let each = ".[] | {sha, parents: [.parents[].sha]}";
+        let ans = gh_text(&strs(&["api", "--paginate", &path, "--jq", each]), &pr)?;
+        f.never.extend(unsquashable(&f.head, &ans, &at.base));
+        Ok(f)
+    }
+
+    fn read(n: &str, at: &Place, ans: &str, set: &Settings) -> Result<Facts, String> {
+        let base = &at.base;
         let v = json::parse(ans).ok_or("its answer is no JSON")?;
         let text = |k: &str| v.at(k).as_str().unwrap_or_default().to_string();
         let mut f = Facts {
@@ -415,12 +471,17 @@ impl Facts {
         if text("mergeable") == "CONFLICTING" {
             f.never.push(format!("it conflicts with {base}"));
         }
-        if text("baseRefName") != base {
+        if text("baseRefName") != *base {
             f.never
                 .push(format!("it merges into {}", text("baseRefName")));
         }
         match Checks::read(&v, set)?.ci() {
-            "PASS" => {}
+            "PASS" => {
+                let mut need = at.required.iter();
+                if let Some(r) = need.find(|r| !passed(&v, r)) {
+                    f.lacks.push(format!("required check {r} has not passed"));
+                }
+            }
             "FAIL" => f.lacks.push("its checks are red".into()),
             "PENDING" => f.lacks.push("its checks have not finished".into()),
             _ => f.lacks.push("it has no checks".into()),
@@ -428,7 +489,7 @@ impl Facts {
         match review(&v, set) {
             Some(s) if s == "SUCCESS" => {}
             Some(s) => f.lacks.push(format!("its review is {}", s.to_lowercase())),
-            None => f.lacks.push("no review has passed this head".into()),
+            None => f.unruled = true,
         }
         Ok(f)
     }
@@ -448,11 +509,45 @@ impl Facts {
                 format!("skipped, {why} (to merge it all the same: --anyway {n})")
             }
             Some(why) => format!("skipped, {why}"),
-            None if self.lacks.is_empty() => "ready, checks and review passed".into(),
+            None if self.lacks.is_empty() => "ready".into(),
             None => format!("ready by --anyway, though {}", self.lacks.join(", ")),
         };
         format!("#{n} {}: {verdict}", self.title)
     }
+}
+
+/// Whether the head has a passed check NAME. A skipped one is no pass: GitHub takes it, but it tested nothing.
+fn passed(pr: &Value, name: &str) -> bool {
+    pr.at("statusCheckRollup").items().iter().any(|c| {
+        c.or("name", c.at("context")).as_str() == Some(name)
+            && c.or("conclusion", c.at("state")).as_str() == Some("SUCCESS")
+    })
+}
+
+/// Why a squash would lose history, as the landing's merge-method step reads it (gate/tree.rs foreign): on the head's
+/// first-parent line a merge whose first parent is on BASE and another is not. COMMITS are the PR's own commits, one
+/// JSON object a line, so a parent that is not among them is on the base.
+fn unsquashable(head: &str, commits: &str, base: &str) -> Option<String> {
+    let rows = json::values(commits);
+    let parents = |sha: &str| {
+        let row = rows.iter().find(|c| c.at("sha").as_str() == Some(sha))?;
+        let shas = row.at("parents").items().iter();
+        Some(shas.filter_map(Value::as_str).collect::<Vec<_>>())
+    };
+    if rows.len() >= LISTED_COMMITS || parents(head).is_none() {
+        return Some("GitHub's list of its commits does not show what it merged in".into());
+    }
+    let mut at = head;
+    while let Some(up) = parents(at) {
+        let first = up.first()?;
+        if parents(first).is_none() && up[1..].iter().any(|p| parents(p).is_some()) {
+            return Some(format!("it merges a history from outside {base}, which a squash would drop, so only its landing can merge it"));
+        }
+        at = rows
+            .iter()
+            .find_map(|c| c.at("sha").as_str().filter(|s| s == first))?;
+    }
+    None
 }
 
 /// The state of the head's review status.
@@ -636,7 +731,7 @@ fn named_prs(at: &Place, a: &Args) -> Vec<Facts> {
     let mut go = Vec::new();
     for n in &a.prs {
         let anyway = a.anyway.contains(n);
-        match Facts::load(at, n) {
+        match Facts::first_look(at, n) {
             Err(e) => out(format!("#{n}: skipped, not read: {e}")),
             Ok(f) => {
                 out(f.line(anyway));
@@ -670,8 +765,11 @@ fn at_terminal(c: &Caller) -> bool {
 }
 
 fn act(a: &Args) -> Result<i32, String> {
-    let at = Place::load(&a.repo)?;
+    let mut at = Place::load(&a.repo)?;
     report(&at);
+    if !a.prs.is_empty() {
+        at.read_required()?;
+    }
     let go = named_prs(&at, a);
     if a.prs.is_empty() && !a.close {
         return Ok(0);
@@ -686,14 +784,24 @@ fn act(a: &Args) -> Result<i32, String> {
         ));
     }
     if a.close {
+        let ask = format!(
+            "The bypass list holds {}, which this command did not add. Empty the list?",
+            named(&at.others)
+        );
+        if !at.others.is_empty() && !yes(&ask) {
+            out("nothing was changed");
+            return Ok(NO_ANSWER);
+        }
         return Ok(if shut(&at) { 0 } else { NO_ANSWER });
     }
+    at.unopened()?;
     let list = go.iter().map(|f| format!("#{}", f.n)).collect::<Vec<_>>();
     out(format!("A forced merge skips the test against the latest {}: a bad one breaks {} for every PR behind it.", at.base, at.base));
     if !yes(&format!("Merge {} now?", list.join(", "))) {
         out("nothing was changed");
         return Ok(NO_ANSWER);
     }
+    at.unopened()?;
     let rc = force(&at, &a.anyway, &go);
     Ok(if rc == 0 && go.len() < a.prs.len() {
         NO_ANSWER
@@ -729,6 +837,14 @@ mod tests {
         Args::read(&strs(w))
     }
 
+    fn main() -> Place {
+        Place {
+            base: "main".into(),
+            required: strs(&["gate"]),
+            ..Place::default()
+        }
+    }
+
     fn set() -> Settings {
         Settings {
             review: Some("review".into()),
@@ -740,7 +856,7 @@ mod tests {
         let ans = format!(
             r#"{{"title":"t","state":"{state}","headRefOid":"h1","baseRefName":"main","mergeable":"MERGEABLE","statusCheckRollup":[{{"name":"gate","workflowName":"tests","status":"COMPLETED","conclusion":"{check}","detailsUrl":"https://x/actions/runs/1/job/2"}},{{"context":"review","state":"SUCCESS"}}]{more}}}"#
         );
-        Facts::read("7", "main", &ans, &set()).unwrap()
+        Facts::read("7", &main(), &ans, &set()).unwrap()
     }
 
     #[test]
@@ -761,11 +877,24 @@ mod tests {
         assert_eq!(red.stop(false).as_deref(), Some("its checks are red"));
         assert_eq!(red.stop(true), None);
         let ans = r#"{"state":"OPEN","headRefOid":"h1","baseRefName":"main","mergeable":"UNKNOWN","statusCheckRollup":[]}"#;
-        let bare = Facts::read("7", "main", ans, &set()).unwrap();
-        assert_eq!(
-            bare.stop(false).as_deref(),
-            Some("it has no checks, no review has passed this head")
-        );
+        let bare = Facts::read("7", &main(), ans, &set()).unwrap();
+        assert_eq!(bare.stop(false).as_deref(), Some("it has no checks"));
+        assert!(bare.unruled);
+        // green without the required check, and with it skipped
+        for gate in [
+            "",
+            r#"{"name":"gate","workflowName":"tests","status":"COMPLETED","conclusion":"SKIPPED"},"#,
+        ] {
+            let ans = format!(
+                r#"{{"state":"OPEN","headRefOid":"h1","baseRefName":"main","statusCheckRollup":[{gate}{{"name":"lint","workflowName":"tests","status":"COMPLETED","conclusion":"SUCCESS"}}]}}"#
+            );
+            let f = Facts::read("7", &main(), &ans, &set()).unwrap();
+            assert_eq!(
+                f.stop(false).as_deref(),
+                Some("required check gate has not passed"),
+                "{gate}"
+            );
+        }
     }
 
     #[test]
@@ -778,12 +907,56 @@ mod tests {
         }
         let ans =
             r#"{"state":"OPEN","headRefOid":"h1","baseRefName":"dev","mergeable":"CONFLICTING"}"#;
-        let f = Facts::read("7", "main", ans, &set()).unwrap();
+        let f = Facts::read("7", &main(), ans, &set()).unwrap();
         assert_eq!(
             f.stop(true).as_deref(),
             Some("it conflicts with main, it merges into dev")
         );
-        assert!(Facts::read("7", "main", "{}", &set()).is_err());
+        assert!(Facts::read("7", &main(), "{}", &set()).is_err());
+    }
+
+    #[test]
+    fn a_merge_of_outside_history_is_no_squash_and_a_merge_up_is() {
+        let row = |s: &str, p: &str| format!(r#"{{"sha":"{s}","parents":[{p}]}}"#);
+        let of = |rows: &[String]| unsquashable("h", &rows.join("\n"), "main").is_some();
+        // base commits (b1, b2) are never among the PR's own
+        assert!(!of(&[row("h", r#""b1""#)]));
+        assert!(
+            !of(&[row("a", r#""b1""#), row("h", r#""a","b2""#)]),
+            "a merge-up"
+        );
+        assert!(
+            !of(&[
+                row("a", r#""b1""#),
+                row("c", r#""a""#),
+                row("h", r#""a","c""#)
+            ]),
+            "its own side branch"
+        );
+        let x = row("x", r#""b1""#);
+        assert!(
+            of(&[x.clone(), row("h", r#""b2","x""#)]),
+            "a foreign head or a train"
+        );
+        assert!(
+            of(&[x, row("m", r#""b2","x""#), row("h", r#""m""#)]),
+            "under a later commit"
+        );
+        assert!(of(&[]), "an unread head");
+        assert!(of(&vec![row("h", r#""b1""#); LISTED_COMMITS]), "a cut list");
+    }
+
+    #[test]
+    fn only_the_admin_role_is_this_commands_own_bypass() {
+        let who = |s: &str| stranger(&json::parse(s).unwrap());
+        assert_eq!(
+            who(r#"{"repositoryRoleDatabaseId":5,"repositoryRoleName":"admin"}"#),
+            None
+        );
+        assert_eq!(
+            who(r#"{"repositoryRoleDatabaseId":null,"actor":{"__typename":"App"}}"#).as_deref(),
+            Some("App")
+        );
     }
 
     #[test]

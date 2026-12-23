@@ -1,16 +1,17 @@
 #!/usr/bin/env bats
 # agent-land unjam: what holds a merge queue, and the human's forced merge past it, whose bypass closes however the run
 # ends (fleet src/land/unjam.rs; docs/operations/merge-queue.md). gh is a fake throughout: no test reaches a real ruleset.
-# shard-seconds: 6 (an estimate, never measured)
+# shard-seconds: 8 (an estimate, never measured)
 
 load 'common'
 
 # unjam_repo: o/r with a merge queue and PRs 7 and 8, open, green and reviewed. pr.<n> is gh pr view's answer, queued.<n>
-# marks one in the queue, bypass the ruleset's bypass count, jobs the front build's check runs. A script on_merge runs inside
+# marks one in the queue, commits.<n> its own commits, bypass and actors the ruleset's bypass count and list, jobs the front build's check runs. A script on_merge runs inside
 # the merge call; merge.err is the errors merge calls fail with, one a line, popped as read; close.err makes a close fail.
 unjam_repo() {
   export AGENT_CALLER_FAKE='{"kind":"human"}'
   echo 0 >"$NOTES_FIXTURE/bypass"
+  echo '[]' >"$NOTES_FIXTURE/actors"
   : >"$NOTES_FIXTURE/jobs"
   pr_is 7
   pr_is 8
@@ -24,15 +25,17 @@ case "$*" in
   q=false; [ ! -f "$F/queued.$n" ] || q=true
   printf '{"data":{"repository":{"pullRequest":{"id":"node%s","state":"OPEN","isInMergeQueue":%s,"autoMergeRequest":null}}}}\n' "$n" "$q" ;;
 *bypassActors*)
-  printf '{"data":{"repository":{"defaultBranchRef":{"name":"main","target":{"history":{"nodes":[{"associatedPullRequests":{"nodes":[{"number":5,"mergedAt":"2026-12-22T10:00:00Z"}]}}]}}},"mergeQueue":{"url":"https://q","entries":{"totalCount":2,"nodes":[{"enqueuedAt":"2026-12-22T11:00:00Z","headCommit":{"oid":"front1"},"pullRequest":{"number":7,"title":"seven"}}]}},"rulesets":{"nodes":[{"databaseId":99,"enforcement":"ACTIVE","rules":{"totalCount":1},"bypassActors":{"totalCount":%s}}]}}}}\n' "$(cat "$F/bypass")" ;;
+  printf '{"data":{"repository":{"defaultBranchRef":{"name":"main","target":{"history":{"nodes":[{"associatedPullRequests":{"nodes":[{"number":5,"mergedAt":"2026-12-22T10:00:00Z"}]}}]}}},"mergeQueue":{"url":"https://q","entries":{"totalCount":2,"nodes":[{"enqueuedAt":"2026-12-22T11:00:00Z","headCommit":{"oid":"front1"},"pullRequest":{"number":7,"title":"seven"}}]}},"rulesets":{"nodes":[{"databaseId":99,"enforcement":"ACTIVE","rules":{"totalCount":1},"bypassActors":{"totalCount":%s,"nodes":%s}}]}}}}\n' "$(cat "$F/bypass")" "$(cat "$F/actors")" ;;
 *rulesets/99*)
   body=$(cat)
   case "$body" in
-  *RepositoryRole*) echo "bypass on" >>"$F/calls.log"; echo 1 >"$F/bypass" ;;
+  *RepositoryRole*) echo "bypass on" >>"$F/calls.log"; echo 1 >"$F/bypass"; echo '[{"repositoryRoleDatabaseId":5}]' >"$F/actors" ;;
   *) echo "bypass off" >>"$F/calls.log"
     if [ -s "$F/close.err" ]; then cat "$F/close.err" >&2; exit 1; fi
-    echo 0 >"$F/bypass" ;;
+    echo 0 >"$F/bypass"; echo '[]' >"$F/actors" ;;
   esac ;;
+*rules/branches/main*) echo '[{"type":"merge_queue"},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"gate"}]}}]' ;;
+*pulls/*/commits*) n=${3#*pulls/}; cat "$F/commits.${n%%/*}" ;;
 *check-runs*) cat "$F/jobs" ;;
 'pr view '*) cat "$F/pr.$3" ;;
 *pulls/*/merge*)
@@ -52,6 +55,7 @@ pr_is() {
     headRefOid: "head\($n)", baseRefName: "main", statusCheckRollup: [
       {name: "gate", workflowName: "tests", status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: "https://x/actions/runs/1/job/2"},
       {context: "review", state: "SUCCESS"}]}' | jq -c "${2:-.}" >"$NOTES_FIXTURE/pr.$1"
+  echo "{\"sha\":\"head$1\",\"parents\":[\"base1\"]}" >"$NOTES_FIXTURE/commits.$1"
 }
 
 unjam() { run "$LAND" unjam "$@" --repo o/r; }
@@ -125,7 +129,7 @@ bypass off"
   unjam 7 8 9 <<<y
   assert_failure 1
   assert_line --partial '#7 pr 7: skipped, its checks are red (to merge it all the same: --anyway 7)'
-  assert_line --partial '#8 pr 8: skipped, no review has passed this head'
+  assert_line --partial '#8 pr 8: skipped, it has no review status and is not in the queue'
   assert_line --partial '#9 pr 9: skipped, its checks have not finished'
   assert_line --partial 'none of these can be merged'
   run steps
@@ -134,6 +138,60 @@ bypass off"
   assert_failure 1
   assert_line '#7: merged'
   refute_line '#8: merged'
+}
+
+@test "a queued PR with no review status is ready, its landing settled the review; a failed review is not" {
+  unjam_repo
+  pr_is 7 '.statusCheckRollup |= .[:1]'
+  pr_is 8 '.statusCheckRollup[1].state = "FAILURE"'
+  touch "$NOTES_FIXTURE/queued.7" "$NOTES_FIXTURE/queued.8"
+  fake_sleep
+  # the retry reads #7 again once it is out of the queue
+  echo 'gh: Base branch was modified. (HTTP 405)' >"$NOTES_FIXTURE/merge.err"
+  unjam 7 8 <<<y
+  assert_failure 1
+  assert_line '#7 pr 7: ready'
+  assert_line --partial '#8 pr 8: skipped, its review is failure'
+  assert_line '#7: merged'
+  run steps
+  refute_output --partial 'pulls/8/merge'
+}
+
+@test "a green PR whose required check never reported is skipped" {
+  unjam_repo
+  pr_is 7 '.statusCheckRollup[0].name = "lint"'
+  unjam 7 <<<y
+  assert_failure 1
+  assert_line --partial '#7 pr 7: skipped, required check gate has not passed'
+  run steps
+  assert_output ''
+}
+
+@test "a PR that merges outside history stays out even with --anyway: a squash would drop it" {
+  unjam_repo
+  printf '%s\n' '{"sha":"x","parents":["base1"]}' '{"sha":"head7","parents":["base2","x"]}' >"$NOTES_FIXTURE/commits.7"
+  unjam --anyway 7 <<<y
+  assert_failure 1
+  assert_line --partial '#7 pr 7: skipped, it merges a history from outside main'
+  run steps
+  assert_output ''
+}
+
+@test "a bypass that is already on is left as it is, and --close asks before it removes one this command did not add" {
+  unjam_repo
+  echo 1 >"$NOTES_FIXTURE/bypass"
+  echo '[{"repositoryRoleDatabaseId":null,"actor":{"__typename":"App"}}]' >"$NOTES_FIXTURE/actors"
+  unjam 7 <<<y
+  assert_failure 1
+  assert_line --partial 'the bypass is already on'
+  unjam --close <<<n
+  assert_failure 1
+  assert_output --partial 'holds App, which this command did not add'
+  run steps
+  assert_output ''
+  unjam --close <<<y
+  assert_success
+  assert_equal "$(cat "$NOTES_FIXTURE/bypass")" 0
 }
 
 @test "a draft and a conflict stay out even with --anyway" {

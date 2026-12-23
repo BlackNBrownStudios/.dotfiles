@@ -26,8 +26,9 @@ What to do when PRs stop merging into `main` of a GitHub repo with a merge queue
 
 `kblab land unjam <pr>... --repo <owner>/<repo>` shows each PR and asks y/N once. On a yes it opens the ruleset's bypass, takes each PR out of the queue (GitHub refuses to merge a queued PR), squash merges it at the head it showed, and closes the bypass. It closes it after a failure, Ctrl-C or a closed terminal too, and reads it back. It exits 0 only when every PR named was merged.
 
-- A PR whose checks are red or unfinished, or whose head no review has passed, is skipped unless it is named as `--anyway <pr>`.
-- A draft, a conflict, a closed PR or a head that moved after it was shown is always skipped.
+- A PR is skipped unless it is named as `--anyway <pr>` when its checks are red or unfinished, a check `main` requires has not passed, or its review failed. The same goes for a PR with no review status that is not in the queue: a landing queues a PR only after it has settled whether the PR needs a review.
+- A draft, a conflict, a closed PR or a head that moved after it was shown is always skipped. So is a PR that merges a history from outside `main`, since a squash would drop that history: only `kblab land merge <pr>` lands it.
+- It does not start while a bypass is already on, and `--close` asks before it removes a bypass this command did not add.
 - The merge skips the test against the latest `main`. A bad one breaks `main` for every PR behind it.
 
 Why the human's alone: every session uses the human's GitHub login, so an open bypass lets any of them merge past the tests.
@@ -38,5 +39,6 @@ Why the human's alone: every session uses the human's GitHub login, so an open b
 | --- | --- |
 | `THE BYPASS MAY STILL BE ON` | GitHub refused the close or the read of it; run the `--close` line it prints |
 | `NOT merged ... it is out of the queue now` | the PR left the queue and its merge failed; its session runs `kblab land merge <pr>` to put it back |
+| `the bypass is already on` | another forced merge is running, or one was killed; if none is running, run the `--close` line it prints and start again |
 | `bypass: not read` | GitHub's answer left out who may bypass the ruleset, so look at the repo's Settings, Rules |
 | watch `dotfiles-bypass-open` is red | the ruleset has had a bypass on two probes running: run the `--close` line unless someone is merging now |
