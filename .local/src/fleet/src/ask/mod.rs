@@ -10,6 +10,7 @@ pub mod batch_plans;
 pub mod board;
 pub mod check;
 pub mod cli;
+pub mod consent;
 pub mod delay;
 pub mod deliver;
 pub mod due;
