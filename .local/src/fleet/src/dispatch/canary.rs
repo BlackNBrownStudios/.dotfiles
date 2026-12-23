@@ -120,19 +120,9 @@ fn by_verdict(slug: &str) -> i32 {
     }
 }
 
-/// lib/end-reasons.conf, the one copy of the end lists, beside this checkout's bash.
-fn ends() -> Option<Ends> {
-    let p = crate::front::local().ok()?.join("lib/end-reasons.conf");
-    match std::fs::read_to_string(&p) {
-        Ok(t) => Some(Ends::parse(&t)),
-        Err(e) => {
-            say(
-                TOOL,
-                &format!("canary-close: cannot read {}: {e}", p.display()),
-            );
-            None
-        }
-    }
+/// lib/end-reasons.conf's lists, a failed read said here.
+pub(super) fn ends() -> Option<Ends> {
+    sys::end_lists().map_err(|e| say(TOOL, &e)).ok()
 }
 
 #[cfg(test)]

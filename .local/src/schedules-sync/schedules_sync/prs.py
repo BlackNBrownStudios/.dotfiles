@@ -33,7 +33,7 @@ PR_PAGES = int(os.environ.get("SCHEDULES_PR_PAGES", "100"))  # a cold read of a 
 PR_ROW = 3
 PR_STATES = ("open", "merged", "closed", "all")
 PR_OPTS = {"--state", "--since", "--branch"}
-RED = FAILED + ("cancelled", "action_required", "startup_failure")  # pr-ci.sh's red_re
+RED = FAILED + ("cancelled", "action_required", "startup_failure")  # fleet src/sessions/pr_ci.rs RED
 # pr_checks' raw-line pick: every sha a ledger line names, nested ones too, so the pick is a superset.
 SHA_RE = re.compile(r'"sha":\s*"([^"]+)"')
 # A revert word: "revert-safe" is not one, and "reverted in #N" names the reverter.
@@ -377,7 +377,8 @@ def pr_checks_all(groups):
     for g, (forge, repo, rows) in enumerate(groups):
         newest = newest_attempts(by_repo.get((forge, repo.lower()), []), key=lambda r: (r["sha"], r["id"]))
         by_wf = {}  # sha -> workflow file -> its newest run
-        for r in sorted(newest.values(), key=lambda r: (r.get("created_at") or "", r["id"])):
+        # Concurrency can cancel either of two runs created in one second, so a cancelled one never replaces its twin (ar-11108).
+        for r in sorted(newest.values(), key=lambda r: (r.get("created_at") or "", r.get("conclusion") != "cancelled", r["id"])):
             by_wf.setdefault(r["sha"], {})[r.get("path") or r.get("workflow")] = r
         for i, p in enumerate(rows):
             runs = list(by_wf.get(p.get("head_sha"), {}).values())

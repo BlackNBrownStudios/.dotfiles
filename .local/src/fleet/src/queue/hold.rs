@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 mod prcache;
+pub(super) mod redgreen;
 
 /// after_status of a board row that was dropped or is gone; no item closes with this status.
 pub(super) const ROW_DROPPED: &str = "dropped"; // mechanism: a word of the after_status contract
@@ -31,6 +32,8 @@ pub struct World {
     pub presence: String,
     /// schedules-sync: `pending <repo> [--day <day>]`.
     pub schedules: String,
+    /// hub-cases: `main-green`, whether main passes a test again (redgreen.rs).
+    pub cases: String,
     pub pr_cache: PathBuf,
     pub pr_ttl: i64,
     pub desk_start_min: i64,
@@ -45,12 +48,14 @@ pub struct World {
 }
 
 /// hold_for's answer: why the item waits (empty: it may start), whether that wait can never
-/// release, and `<author>=<PR>` for a validate item that starts stacked on the PR it reviews.
+/// release, `<author>=<PR>` for a validate item that starts stacked on the PR it reviews, and why a
+/// wait on open work is over all the same: the red it fixes is gone (redgreen.rs).
 #[derive(Debug, Default, PartialEq)]
 pub struct Hold {
     pub why: String,
     pub dead: bool,
     pub stack: String,
+    pub cleared: String,
 }
 
 /// One evaluation: a listing's holds share its memo (items.rs asks every listed queued item's in one).
@@ -65,7 +70,9 @@ pub struct Eval<'a> {
     /// The gates of the rows queued items take, read on the first item that takes one (taken_wait).
     taken: Option<Box<gate::Taken<'a>>>,
     /// The board rows queued items wait on, read on the first one asked (row_status).
-    rows: HashMap<String, gate::State>,
+    rows: HashMap<String, (gate::State, String)>,
+    /// The `after:` slugs that read ok while still open, and why (Hold::cleared).
+    cleared: HashMap<String, String>,
     /// The active items, read on the first queued item row_wait asks about.
     on_rows: Option<Vec<owners::Item>>,
 }
@@ -392,6 +399,7 @@ impl<'a> Eval<'a> {
             rbw_cached: false,
             taken: None,
             rows: HashMap::new(),
+            cleared: HashMap::new(),
             on_rows: None,
         }
     }
@@ -415,16 +423,8 @@ impl<'a> Eval<'a> {
             return read();
         }
         let f = self.w.pr_cache.join("_rbw_listing");
-        if let Ok(s) = fs::read_to_string(&f) {
-            let age = fs::metadata(&f)
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
-                .map_or(i64::MAX, |d| self.now - d.as_secs() as i64);
-            // A file dated in the future (a clock step) is expired, not fresh.
-            if (0..self.w.pr_ttl).contains(&age) {
-                return s;
-            }
+        if let Some(s) = self.fresh(&f, self.w.pr_ttl) {
+            return s;
         }
         let out = read();
         if out.is_empty() {
@@ -435,6 +435,17 @@ impl<'a> Eval<'a> {
         let _ = fs::create_dir_all(&self.w.pr_cache);
         let _ = agent_core::files::replace_private(&f, out.as_bytes());
         out
+    }
+
+    /// The text of the cache file `f` while it is younger than `ttl` seconds. A file dated in the future
+    /// (a clock step) is expired, not fresh.
+    fn fresh(&self, f: &Path, ttl: i64) -> Option<String> {
+        let s = fs::read_to_string(f).ok()?;
+        let at = fs::metadata(f).and_then(|m| m.modified()).ok()?;
+        let at = at.duration_since(std::time::UNIX_EPOCH).ok()?;
+        (0..ttl)
+            .contains(&(self.now - at.as_secs() as i64))
+            .then_some(s)
     }
 
     fn memo(&mut self, key: &str, f: impl FnOnce(&mut Self) -> String) -> String {
@@ -474,15 +485,24 @@ impl<'a> Eval<'a> {
 
     /// after_status: what an after: on `slug` reads: empty while it has a live item (or none ever),
     /// else its latest done status. A board row's id that no item has as its slug reads its row (ar-10810):
-    /// empty while it is open or the board cannot be read, ok once it is done, else ROW_DROPPED. Asked
-    /// once a slug per evaluation.
+    /// empty while it is open or the board cannot be read, ok once it is done, else ROW_DROPPED. A live item
+    /// or open row that fixes a red main reads ok once main passes its test (redgreen.rs). Asked once a slug
+    /// per evaluation.
     pub(crate) fn after_status(&mut self, slug: &str) -> String {
         self.memo(&format!("after:{slug}"), |e| e.after_status_read(slug))
     }
 
     fn after_status_read(&mut self, slug: &str) -> String {
-        if !self.active_of(slug).is_empty() {
-            return String::new();
+        let live = self.active_of(slug);
+        if !live.is_empty() {
+            // A slug in two files is one item written twice: neither copy is read as it.
+            let red = redgreen::Red::of_item(&live[0]).filter(|_| live.len() == 1);
+            let Some(why) = red.and_then(|r| self.green(&r)) else {
+                return String::new();
+            };
+            let why = format!("after {slug} (open), but {why}");
+            self.cleared.insert(slug.into(), why);
+            return "ok".into();
         }
         let dir = &self.w.dir;
         let done = self.done.get_or_insert_with(|| {
@@ -497,8 +517,14 @@ impl<'a> Eval<'a> {
         if !st.is_empty() || !writers::row_shaped(slug) {
             return st;
         }
-        match self.row_status(slug) {
-            gate::State::Clear => "ok",
+        let (st, why) = self.row_status(slug);
+        match st {
+            gate::State::Clear => {
+                if !why.is_empty() {
+                    self.cleared.insert(slug.into(), why);
+                }
+                "ok"
+            }
             gate::State::Dead => ROW_DROPPED,
             gate::State::Pending | gate::State::None => "",
         }
@@ -514,9 +540,9 @@ impl<'a> Eval<'a> {
         after.split_whitespace().find(open).map(String::from)
     }
 
-    /// The state of the board row `id`. The first one asked reads every row a queued item can wait on in the
-    /// same board read, so a listing of the queue reads the board once.
-    fn row_status(&mut self, id: &str) -> gate::State {
+    /// The state of the board row `id`, and the gate line's why. The first one asked reads every row a
+    /// queued item can wait on in the same board read, so a listing of the queue reads the board once.
+    fn row_status(&mut self, id: &str) -> (gate::State, String) {
         if !self.rows.contains_key(id) {
             let mut ids = vec![id.to_string()];
             if self.rows.is_empty() {
@@ -532,7 +558,10 @@ impl<'a> Eval<'a> {
             }
             self.rows.extend(gate::Engine::row_states(self.w, ids));
         }
-        self.rows.get(id).copied().unwrap_or(gate::State::Pending)
+        self.rows
+            .get(id)
+            .cloned()
+            .unwrap_or((gate::State::Pending, String::new()))
     }
 
     fn pr_open(&mut self, r: &str) -> bool {
@@ -784,7 +813,7 @@ impl<'a> Eval<'a> {
         let w = self.w;
         self.taken
             .get_or_insert_with(|| Box::new(gate::Taken::new(w)))
-            .wait(&keys)
+            .wait(&keys, item_row(file).rsplit(':').next().unwrap_or_default())
     }
 
     /// The queued item at `file` waits while another item is ahead of it on a board row it works
@@ -820,9 +849,10 @@ impl<'a> Eval<'a> {
         }
         let mut h = Hold::default();
         let mut live: Vec<&str> = Vec::new();
+        let mut cleared: Vec<String> = Vec::new();
         for s in after.split_whitespace() {
             match self.after_status(s).as_str() {
-                "ok" => {}
+                "ok" => cleared.extend(self.cleared.get(s).cloned()),
                 "" => live.push(s),
                 st => {
                     h.dead = true;
@@ -851,6 +881,7 @@ impl<'a> Eval<'a> {
         if !live.is_empty() {
             h.why = format!("after {}", live.join(" "));
         }
+        h.cleared = cleared.join("; ");
         h
     }
 
@@ -1000,7 +1031,7 @@ fn no_author_hold(after: &str, tags: &str, file: &str) -> Option<Hold> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::test_util::{write, Scratch};
     use std::os::unix::fs::PermissionsExt;
@@ -1012,7 +1043,7 @@ mod tests {
         p.display().to_string()
     }
 
-    pub(super) fn world(s: &Scratch) -> World {
+    pub(in crate::queue) fn world(s: &Scratch) -> World {
         let d = &s.0;
         World {
             dir: d.join("q"),
@@ -1020,6 +1051,7 @@ mod tests {
             hold_bin: script(&d.join("bin/agent-hold"), "case $1 in check) exit 0;; esac"),
             presence: script(&d.join("bin/presence"), "echo here"),
             schedules: script(&d.join("bin/schedules"), "exit 0"),
+            cases: script(&d.join("bin/hub-cases"), "exit 1"),
             pr_cache: d.join("pr"),
             pr_ttl: 120,
             desk_start_min: 10,
@@ -1030,7 +1062,15 @@ mod tests {
         }
     }
 
-    fn item(w: &World, state: &str, slug: &str, head: &str) -> String {
+    /// A glue whose forge reads PR #2 CLOSED, #3 MERGED, #4 not at all and any other OPEN.
+    pub(in crate::queue) fn pr_glue(s: &Scratch) -> String {
+        script(
+            &s.0.join("bin/glue-forge"),
+            "case $3 in *'#2') echo CLOSED;; *'#3') echo MERGED;; *'#4') exit 1;; *) echo OPEN;; esac",
+        )
+    }
+
+    pub(in crate::queue) fn item(w: &World, state: &str, slug: &str, head: &str) -> String {
         let f = w.dir.join(state).join(format!("1-{slug}.md"));
         write(&f, &format!("slug: {slug}\n{head}---\nbrief\n"));
         f.display().to_string()
@@ -1110,6 +1150,9 @@ mod tests {
         assert_eq!(e.hold("", "", &n, "", false), Hold::default());
         // Its own after: and tags still answer first.
         assert_eq!(e.hold("a", "", &f, "", false).why, "after a");
+        // An item promoted from a row waits on no taken row for that row, which it is doing (ar-11151).
+        let own = item(&w, "queued", "o", "from: board:ar:ar-2\ntakes: ar:ar-1\n");
+        assert_eq!(e.hold("", "", &own, "", false), Hold::default());
     }
 
     // ar-10087: four validate items with after: cleared were picked every pass and refused by start.

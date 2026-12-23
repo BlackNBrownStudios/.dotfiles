@@ -185,7 +185,7 @@ github_over_https() {
 
 # fetch_no_recurse -- every git fetch of this process reads the superproject only (agent-land). A clone that registers a submodule it never
 # populated (a sparse or blobless one) made `git fetch` die with "Could not access submodule" (ar-7889, hp-victus,
-# unity-core-playground); the one place agent-land reads a submodule, pin_gate, fetches inside it itself. Appends to
+# unity-core-playground); the one place agent-land reads a submodule, pin gate, fetches inside it itself. Appends to
 # GIT_CONFIG_COUNT, as github_over_https does, so it is set once for every fetch instead of a flag on each.
 fetch_no_recurse() {
   local n=${GIT_CONFIG_COUNT:-0} # mechanism: git's env-config index, appended to

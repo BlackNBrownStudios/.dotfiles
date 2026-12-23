@@ -109,15 +109,16 @@ rowj() { jq -cn "{session_id: \"a\", target: \"lab/game-agent-1:1\", project: \"
 iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
 
 # need <id> <target or ""> <hours waited> [recommend] [phases left] [question]: one ask row of
-# `hub needs --json`, as hub_core::home::needs scored it
+# `hub needs --json`, as hub_core::home::needs scored it: a text is {role, text}, as display::Shown writes one
 need() {
   # bounded: a test fixture value
   jq -nc --arg id "$1" --arg t "$2" --argjson h "$3" --arg r "${4:-}" --argjson ph "${5:-0}" --arg q "${6:-$1 question}" '
-    {kind: "ask", id: $id, project: "game", text: $q, target: (if $t == "" then null else $t end),
+    def note: {role: "note", text: .};
+    {kind: "ask", id: $id, project: "game", text: ($q | note), target: (if $t == "" then null else $t end),
      since: 0, score: {human: true, session: ($t != ""), phases: $ph, dependents: 0,
      age_min: ($h * 60), value: 0, holds: ([if $t != "" then "session" else empty end,
-       if $ph > 0 then "\($ph) phases" else empty end] | join(", "))}}
-    + (if $r == "" then {} else {recommend: $r} end)'
+       if $ph > 0 then "\($ph) phases" else empty end] | join(", ") | note)}}
+    + (if $r == "" then {} else {recommend: ($r | note)} end)'
 }
 
 # kpi_setup: empty point-in-time sources, a thresholds file, and a `notes` stand-in that
@@ -138,7 +139,8 @@ echo "$*" >> "$L"
 if [ "$1" = ptask ] && [ "$3" != --owner ]; then   # a human sheet: home-config's in $B.home, another's in $B.<project>
   H="$B.home"; [ "$2" = home-config ] || H="$B.$2"
   # an add with --cause writes its marker as the agent lane's does; drop, done and edit name a row by id or title prefix
-  case "$3" in list) cat "$H" 2>/dev/null ;;
+  # a row in ## Waiting or aimed at a later release ($H.later) lists only with --all, as notes does
+  case "$3" in list) cat "$H" 2>/dev/null; [ "$4" != --all ] || cat "$H.later" 2>/dev/null || : ;;
     add) k=$(tr '[:upper:]' '[:lower:]' <<<"$4") m= o=; a=("$@")
        for i in "${!a[@]}"; do case ${a[i]} in --cause) m+=" cause:${a[i+1]}" ;; --origin) o=" origin:${a[i+1]}" ;; esac; done
        [ -z "$m" ] || m=" <!-- id:ar-8$(( $(cat "$H" 2>/dev/null | wc -l) + 1 ))$m$o -->"
@@ -155,7 +157,7 @@ if [ "$1 $2" = "board --json" ]; then cat "$B.feed" 2>/dev/null || echo '{"rows"
 [ "$1 $2 $3 $4" = "ptask agent-runtime --owner agent" ] || exit 9
 set -- "$1" "$2" "$3" "${@:5}"   # the owner as one word, so the verb stays $4
 case "$4" in
-  # rows aimed at a later release ($B.later, with the fifth version column) list only with --all, as notes does
+  # rows in ## Waiting or aimed at a later release ($B.later, with the fifth version column) list only with --all, as notes does
   list) cat "$B"; [ "$5" != --all ] || cat "$B.later" 2>/dev/null || : ;;
   # the row `ptask propose` gives a typed text: its words as given (the cut to the board's 80 is notes-cli's, tested there)
   propose) [ "$5" = -- ] || exit 8; printf '%s\n' "$6" ;;
@@ -236,7 +238,7 @@ kpi_fixture() {
 # and manifest dir
 triage_setup() {
   kpi_setup
-  export TRIAGE_SYSTEMCTL=systemctl-stub TRIAGE_WATCH_STATE="$SANDBOX/wc" TRIAGE_WATCHES="$SANDBOX/watches" TRIAGE_RED_CMD=true TRIAGE_RED_SINCE_FILE="$SANDBOX/red-since"
+  export TRIAGE_SYSTEMCTL=systemctl-stub TRIAGE_WATCH_STATE="$SANDBOX/wc" TRIAGE_WATCHES="$SANDBOX/watches" TRIAGE_RED_CMD=true TRIAGE_RED_SINCE_FILE="$SANDBOX/red-since" TRIAGE_ALERT_SEEN_FILE="$SANDBOX/alert-seen"
   export SENTINEL_QUARANTINE="$SANDBOX/quarantine"   # the store's quarantine dir (sentinel-watch.sh watch_quarantine_dir)
   mkdir -p "$TRIAGE_WATCH_STATE" "$TRIAGE_WATCHES" "$SENTINEL_QUARANTINE"; : > "$SANDBOX/failed"
   printf '#!/usr/bin/env bash\nF=%q\n' "$SANDBOX/failed" > "$SANDBOX/bin/systemctl-stub"

@@ -265,21 +265,52 @@ EOF
   [ ! -e "$cwd" ]
 }
 
-@test "judge sends rows in rank order when the batch is capped: prod before alpha at one feed rank, a sooner alpha first" {
-  stub judge-stub 'printf "%s" "$2" > "$NOTES_FIXTURE/prompt"
+@test "judge sends rows in rank order: prod before alpha at one feed rank, a sooner alpha first" {
+  # the first call's prompt: the rows it leaves out are asked for again in a second one
+  stub judge-stub '[ -e "$NOTES_FIXTURE/prompt" ] || printf "%s" "$2" > "$NOTES_FIXTURE/prompt"
     printf "%s\n" "{\"verdicts\":[{\"project\":\"p\",\"owner\":\"human\",\"key\":\"p1\",\"verdict\":\"skip\",\"rule\":\"unclear\"}]}"'
-  DISPATCH_JUDGE_MAX=1 run judge '{"project":"a","stage":"alpha","owner":"human","key":"a1","text":"- [ ] a1","frank":21000000}
+  asked() { grep -o '"key":"[a-z0-9]*"' "$NOTES_FIXTURE/prompt" | cut -d'"' -f4 | paste -sd, -; }
+  run judge '{"project":"a","stage":"alpha","owner":"human","key":"a1","text":"- [ ] a1","frank":21000000}
 {"project":"p","stage":"prod","owner":"human","key":"p1","text":"- [ ] p1","frank":21000000}'
   assert_success
-  run grep -c '"project":"p"' "$NOTES_FIXTURE/prompt"
-  assert_output 1
-  run grep -c '"project":"a"' "$NOTES_FIXTURE/prompt"
-  assert_output 0
-  # The same cap picks the picks order, not a second one: the feed rank comes before stage.
-  DISPATCH_JUDGE_MAX=1 run judge '{"project":"a","stage":"alpha","owner":"human","key":"a1","text":"- [ ] a1","frank":19000000}
+  assert_equal "$(asked)" 'p1,a1'
+  # The picks order, not a second one: the feed rank comes before stage.
+  rm "$NOTES_FIXTURE/prompt"
+  run judge '{"project":"a","stage":"alpha","owner":"human","key":"a1","text":"- [ ] a1","frank":19000000}
 {"project":"p","stage":"prod","owner":"human","key":"p1","text":"- [ ] p1","frank":21000000}'
-  run grep -c '"project":"a"' "$NOTES_FIXTURE/prompt"
-  assert_output 1
+  assert_equal "$(asked)" 'a1,p1'
+}
+
+judge_n() {
+  judge "$(seq "$1" | jq -c '{project: "p", stage: "beta", owner: "human", key: "k\(.)", text: "- [ ] k\(.)", prio: 2, line: "k\(.)"}')"
+}
+
+@test "judge: 60 waiting rows all get a verdict in one pass, 40 a call; a failed call fails its own rows alone; a budget stop leaves the rest unmarked" {
+  stub judge-stub 'keys=$(grep -oE "\"key\":\"k[0-9]+\"" <<<"$2" | cut -d"\"" -f4 | sort -u)
+    wc -l <<<"$keys" >> "$NOTES_FIXTURE/judge.calls"
+    [ "$(wc -l < "$NOTES_FIXTURE/judge.calls")" != "${FAIL_CALL:-0}" ] || exit "${FAIL_RC:-7}"
+    jq -Rnc "{verdicts: [inputs | {project: \"p\", owner: \"human\", key: ., verdict: \"skip\", rule: \"unclear\", reason: \"r\"}]}" <<<"$keys"'
+  run judge_n 60
+  assert_success
+  assert_equal "$(paste -sd, "$NOTES_FIXTURE/judge.calls")" 40,20
+  assert_equal "$(jq -r .verdict "$FLEET_DISPATCH_DIR/verdicts.jsonl" | sort | uniq -c | xargs)" '60 skip'
+  rm "$NOTES_FIXTURE/judge.calls" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  FAIL_CALL=1 run judge_n 60
+  assert_failure 1
+  assert_equal "$(jq -r .verdict "$FLEET_DISPATCH_DIR/verdicts.jsonl" | sort | uniq -c | xargs)" '40 error 20 skip'
+  rm "$NOTES_FIXTURE/judge.calls" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  FAIL_CALL=1 FAIL_RC=75 run judge_n 60
+  assert_failure 75
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/judge.calls")" 1
+  [ ! -s "$FLEET_DISPATCH_DIR/verdicts.jsonl" ] || fail "a budget stop marked rows"
+}
+
+@test "judge: two failed calls in a row end the calls, and the rows not asked keep no error line" {
+  stub judge-stub 'echo call >> "$NOTES_FIXTURE/judge.calls"; exit 7'
+  run judge_n 200
+  assert_failure 1
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/judge.calls")" 2
+  assert_equal "$(jq -r .verdict "$FLEET_DISPATCH_DIR/verdicts.jsonl" | sort | uniq -c | xargs)" '80 error'
 }
 
 @test "end-reasons.sh: the ends that say nothing about the model, one list for every reader" {
