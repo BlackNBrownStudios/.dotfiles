@@ -7,6 +7,8 @@
 use super::kpi::put;
 use super::vals::{self, s};
 use super::R;
+use crate::board_keys::{key_watch, WATCH_KEY_ERE};
+use crate::ere::Ere;
 use crate::json::{self, head, Value};
 use std::cmp::Ordering;
 
@@ -31,11 +33,31 @@ pub struct Facts {
     pub moved: Value,
     /// Each open or started agent-board row: its id and its text lowercased, which opens with its key.
     pub rowed: Vec<(String, String)>,
+    /// What the last triage pass read red; None when no pass finished lately (`seen`).
+    pub seen: Option<Seen>,
+    /// How long a watch stays tripped before triage files it (TRIAGE_WATCH_AFTER).
+    pub patience: f64,
     pub now: f64,
     /// How long a merged cleanup holds before it reads held.
     pub hold_s: f64,
     /// Merged fixes it takes before a fix in hand gets a due time.
     pub samples: f64,
+}
+
+/// TRIAGE_REDS_FILE: when the pass finished, and each key it read red with its row's priority.
+pub struct Seen {
+    pub at: f64,
+    pub keys: Vec<(String, String)>,
+}
+
+/// TRIAGE_REDS_FILE's `key TAB priority` lines, written at `at`.
+pub fn seen(text: &str, at: f64) -> Seen {
+    let keys = text
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(k, pri)| (k.to_string(), pri.to_string()))
+        .collect();
+    Seen { at, keys }
 }
 
 /// jq's `ep` (fleet-bench's JQ_LIB): null and "" are no time, a string its epoch or none, and
@@ -370,7 +392,8 @@ fn came_back(reds: &mut [Value]) -> R<()> {
 /// the slug of a later item queued for the same red after it finished (while its red is live, one
 /// on the same live key that is in hand or merged: a cancelled or empty one leaves it red); else,
 /// while its red is live, `row:<id>` of the open or started board row keyed on it (triage
-/// re-queues fix items from that row); null when nothing does, or for a row that is no miss.
+/// re-queues fix items from that row); else what triage does with it (triage_owner); null when
+/// nothing does, or for a row that is no miss.
 fn owners(reds: &mut [Value], titles: &[&str], f: &Facts) -> R<()> {
     let mut who = Vec::with_capacity(reds.len());
     for (n, i) in reds.iter().enumerate() {
@@ -424,14 +447,42 @@ fn owner(n: usize, reds: &[Value], titles: &[&str], f: &Facts) -> R<Value> {
             return Ok(reds[j].at("slug").clone());
         }
     }
-    let Some(k) = key else {
+    let Some(key) = key else {
         return Ok(Value::Null);
     };
-    let k = k.to_lowercase();
-    Ok(f.rowed
-        .iter()
-        .find(|(_, text)| text.starts_with(&k))
-        .map_or(Value::Null, |(id, _)| s(&format!("row:{id}"))))
+    let k = key.to_lowercase();
+    match f.rowed.iter().find(|(_, text)| text.starts_with(&k)) {
+        Some((id, _)) => Ok(s(&format!("row:{id}"))),
+        None => triage_owner(&reds[n], key, f),
+    }
+}
+
+/// Who holds a live miss no item and no row owns: `triage` while a pass is still due to file it
+/// (ar-11103: three new reds in three hours each read unowned minutes after they tripped);
+/// `improvements` for a watch or alert below #high, which the intake gate keeps in improvements.md
+/// and off the board (ar-10988). Null, so it counts, when no pass finished lately, and when one that
+/// finished after the fix read the red and it still has no row, or left it out: a watch already past
+/// its patience (quarantined, stale or off) or a hold, whose row triage drops once a fix landed.
+fn triage_owner(miss: &Value, red: &str, f: &Facts) -> R<Value> {
+    let Some(seen) = &f.seen else {
+        return Ok(Value::Null);
+    };
+    let watch = key_watch(&Ere::new(WATCH_KEY_ERE), red);
+    let row = seen.keys.iter().find(|(k, _)| k == red);
+    let alarm = watch.is_some() || red.starts_with("check(alert): ");
+    if alarm && row.is_some_and(|(_, pri)| pri != "#high") {
+        return Ok(s("improvements"));
+    }
+    let due = match (row, watch) {
+        (Some(_), _) => true,
+        (None, Some(w)) => f.watches.at(&w).as_f64().unwrap_or(0.0) + f.patience <= seen.at,
+        (None, None) => red.starts_with("fix(hold): "),
+    };
+    Ok(if due && ep0(miss, "finished")? <= seen.at {
+        Value::Null
+    } else {
+        s("triage")
+    })
 }
 
 /// `id TAB key` lines (native/reds/gather.rs's board read, the key off each row's cause) as Facts' rowed, the key lowercased, as a key is
@@ -802,6 +853,8 @@ mod tests {
             merged_at: v("{}"),
             moved: v("{}"),
             rowed: vec![],
+            seen: None,
+            patience: 1800.0,
             now: 1_796_741_527.0,
             hold_s: 86_400.0,
             samples: 2.0,
@@ -1019,6 +1072,60 @@ not json
         assert!(counts(&got, 0.0, false)
             .unwrap()
             .starts_with("reds_unfixed=0\n"));
+    }
+
+    // ar-11103 (2026-12-23): fleet-homes-ready, runtime-churn and NodeLoadHigh each tripped 11 to 25
+    // minutes before an hourly probe, inside triage's patience, and held chain-reds_unfixed at TRIP.
+    #[test]
+    fn a_live_miss_counts_once_a_triage_pass_after_its_fix_read_it_and_gave_it_no_row() {
+        const W: &str = "check(watch): w1 tripped since";
+        let mut f = facts(
+            &[W],
+            &format!(r#"{{"{W} 2026-12-08":{{"area":"watch","name":"w1"}}}}"#),
+        );
+        let items = v(&format!(
+            r#"[{{"slug":"a","tags":"red","title":"{W} 2026-12-08","state":"done","merged":"m","queued":"2026-12-08T10:00:00Z","finished":"2026-12-08T11:00:00Z"}}]"#
+        ));
+        let fin = ep(&v(r#""2026-12-08T11:00:00Z""#)).unwrap().unwrap();
+        let read = |f: &Facts| {
+            let got = rows(&items, f).unwrap();
+            assert_eq!(got[0].at("outcome"), &s("came back"));
+            let n = counts(&got, 0.0, false).unwrap();
+            let owner = got[0].at("owner").clone();
+            assert_eq!(n.starts_with("reds_unfixed=0\n"), owner.truthy(), "{n}");
+            owner
+        };
+        // no pass finished lately (triage stopped): nothing is about to file it
+        assert_eq!(read(&f), Value::Null);
+        // the last pass left it out: inside its patience the next one files it, past it none does
+        f.seen = Some(seen(
+            "check(watch): w2 tripped since\t#high\n",
+            fin + 3600.0,
+        ));
+        f.watches = Value::Obj(vec![("w1".into(), Value::Num(fin + 1801.0))]);
+        assert_eq!(read(&f), s("triage"));
+        f.watches = Value::Obj(vec![("w1".into(), Value::Num(fin + 1800.0))]);
+        assert_eq!(read(&f), Value::Null);
+        // the last pass read it before the fix finished
+        f.seen = Some(seen(&format!("{W}\t#high\n"), fin - 60.0));
+        assert_eq!(read(&f), s("triage"));
+        // a pass after the fix read it and it has no row
+        f.seen = Some(seen(&format!("{W}\t#high\n"), fin + 60.0));
+        assert_eq!(read(&f), Value::Null);
+        // triage keeps an alarm below high in improvements.md, never as a row
+        f.seen = Some(seen(&format!("{W}\t#normal\n"), fin + 60.0));
+        assert_eq!(read(&f), s("improvements"));
+        // triage drops the row of a ci hold whose fix landed, so a pass that left it out is no wait;
+        // an alert it left out is new, and the next pass files it
+        for (red, after, owner) in [
+            ("fix(hold): ci-x", 60.0, Value::Null),
+            ("fix(hold): ci-x", -60.0, s("triage")),
+            ("check(alert): Down h1", 60.0, s("triage")),
+        ] {
+            f.seen = Some(seen("", fin + after));
+            let miss = v(r#"{"finished":"2026-12-08T11:00:00Z"}"#);
+            assert_eq!(triage_owner(&miss, red, &f).unwrap(), owner, "{red}");
+        }
     }
 
     // ar-9156's read (2026-12-11): 46 misses, 42 with a later item for the same red and the
