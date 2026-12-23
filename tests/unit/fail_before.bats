@@ -212,6 +212,7 @@ jobs_step() {
   local w=$BATS_TEST_TMPDIR/w
   mkdir -p "$BATS_TEST_TMPDIR/bin" "$w/tests" "$w/.github/actions/fleet-bin"
   cp "$SRC/../.github/actions/fleet-bin/fleet-bin.sh" "$w/.github/actions/fleet-bin/"
+  cp "$SRC/needs.sh" "$w/tests/"
   python3 -I -c 'import sys, yaml
 steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["picks"]["steps"]
 print([s for s in steps if s.get("id") == "jobs"][0]["run"])' "$SRC/../.github/workflows/tests.yml" >"$w/jobs.sh"

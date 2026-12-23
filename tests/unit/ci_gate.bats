@@ -528,10 +528,10 @@ kinds() {
 # notes binary) that no NOTES_BIN step of <wf> names in its FILES. The fast tier skips those cases, so
 # an unlisted one runs nowhere: agent_queue_story_row.bats's end to end
 # case never ran in CI (ar-3030). It checks files, not cases: a new NOTES_BIN case its step's --filter
-# drops still runs nowhere, so name it to match that filter. The guard is matched at a line's start,
-# as the picks job matches it: a fixture that prints the guard (fail_before.bats) is not a case.
+# drops still runs nowhere, so name it to match that filter. tests/needs.sh reads the guard, as the picks
+# job does, in the file and the helpers it loads: a guard in a helper function counts only for its callers.
 notes_bin_unlisted() {
-  comm -23 <(cd "$2" && shopt -s nullglob && grep -lE '^ *\[ -n "\$\{NOTES_BIN:-\}" \] \|\| skip "NOTES_BIN' -- */*.bats */*/*.bats | sort) \
+  comm -23 <(cd "$2" && shopt -s nullglob && ./needs.sh notes */*.bats */*/*.bats) \
     <(grep -oE 'NOTES_BIN=[^ ]+ FILES="[^"]+"' "$1" | sed -E 's/.*FILES="//; s/"$//' | tr ' ' '\n' | sort -u)
 }
 
@@ -543,6 +543,10 @@ notes_bin_unlisted() {
   sed 's# integ/agent_queue/agent_queue_story_row.bats##' "$WF" >"$BATS_TEST_TMPDIR/drop.yml"
   run notes_bin_unlisted "$BATS_TEST_TMPDIR/drop.yml" "$BATS_TEST_DIRNAME/.."
   assert_output 'integ/agent_queue/agent_queue_story_row.bats'
+  # Negative control: so is one whose guard is in a helper it loads (ar-11167).
+  sed 's# integ/inbox_triage/inbox_triage_vague.bats##' "$WF" >"$BATS_TEST_TMPDIR/drop.yml"
+  run notes_bin_unlisted "$BATS_TEST_TMPDIR/drop.yml" "$BATS_TEST_DIRNAME/.."
+  assert_output 'integ/inbox_triage/inbox_triage_vague.bats'
 }
 
 # waits_for_image <wf>: jobs that load the test image without needing the image job (the image job itself excluded)

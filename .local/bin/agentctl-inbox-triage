@@ -380,7 +380,7 @@ pass() {
 sweep() {
   local k before rc=0 verdict
   FILED=0; KEPT=0; FAILED=0; ROUTED=0; CAPPED=0; BUDGET_STOP=0; ANSWERED=0; ASKED=0; DEFERRED='[]'; LINES_DROPPED=0; IMPROVED=0
-  HOLD_WAKE=""; ASK_WAKE=""; VAGUE_LINES=()
+  HOLD_WAKE=""; ASK_WAKE=""; VAGUE_LINES=(); VAGUE_SWEPT=0
   if [ "$WATCH" = 1 ]; then
     # Only check's exit 1 is a hold; a check that could not run is said, and the sweep goes on.
     local held=0 until
@@ -395,7 +395,7 @@ sweep() {
     fi
   fi
   # An ask nobody answered in time drops its lines before this sweep reads them again.
-  [ "$APPLY" = 1 ] || vague_expire
+  [ "$APPLY" = 1 ] || vague_expire || rc=1
   for ((k = 1; k <= INBOX_TRIAGE_PASSES; k++)); do
     before="$(flag_state)"; OVER=0
     if [ "$APPLY" = 1 ]; then intake_apply_pass; else pass; fi || rc=1
