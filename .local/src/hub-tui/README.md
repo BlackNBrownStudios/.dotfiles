@@ -2,7 +2,7 @@
 
 `hub`, every hub board as one terminal app (ratatui) with a tab per board. It runs in the `hub:board` window (declared in `.config/tmux-servers/hub.conf`); tmux Prefix i lands on its Home tab, and the waybar load, CI and day chips open it on click. It reads through `hub-core`, the same crate agent-web's tabs use, so the terminal and the browser cannot disagree. Session controls, queue add and priority changes, board writes, project focus and project switches run `hub_core::action_table` rows, the same rows agent-web calls. The table owns their audit lines. `I` on Projects opens the project-switch confirmation before changing intake. Trends live in Grafana; `o` opens the dashboard for the tab you are on.
 
-Install: the installer's `build_local_rust_tools` builds it and links `~/.local/bin/hub`. By hand: `cargo build --release` here, then `ln -sf "$PWD/target/release/hub" ~/.local/bin/hub`.
+Install: the installer's `build_local_rust_tools` builds it and links `~/.local/bin/hub`. By hand: `cargo build --release --bin hub` here, then `ln -sf "$(cd .. && pwd)/target/release/hub" ~/.local/bin/hub` (the workspace's one target, `.local/src/target`).
 
 ## Usage
 

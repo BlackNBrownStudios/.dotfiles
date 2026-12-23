@@ -37,6 +37,11 @@ list=
 [ "${1-}" != --files ] || { list=1; shift; }
 [ $# -eq 1 ] && [ -n "$1" ] || usage
 ROOT=$(git -C "$TESTS" rev-parse --show-toplevel) || exit 2
+# Either path may be named from the checkout's root, which is /work in a docker run and the workspace
+# in a job container. bats runs in the base's worktree, so both are made absolute here.
+for v in NOTES_BIN FAIL_BEFORE_BASE_BUILD; do
+  case ${!v:-} in '' | /*) ;; *) export "$v=$ROOT/${!v}" ;; esac
+done
 mb=$(git -C "$ROOT" merge-base "$1" HEAD) || { echo "fail-before: no merge base of $1 and HEAD" >&2; exit 2; }
 short=$(git -C "$ROOT" rev-parse --short "$mb")
 files=$(git -C "$ROOT" diff --no-renames --name-only --diff-filter=AM "$mb" HEAD -- 'tests/unit/*.bats' 'tests/integ/*.bats') || exit 2
@@ -96,7 +101,7 @@ trap 'git -C "$ROOT" worktree remove --force "$tree/base" >/dev/null 2>&1; rm -r
 git -C "$ROOT" worktree add -q --detach "$tree/base" "$mb" || exit 2
 # The vendored bats helpers are git-ignored, so the base tree has none: it borrows this one's.
 [ -e "$tree/base/tests/vendor" ] || [ ! -d "$TESTS/vendor" ] || ln -s "$TESTS/vendor" "$tree/base/tests/vendor"
-# A tracked link into a crate's build (.local/bin/agent-queue -> ../src/fleet/target/release/) dangles in
+# A tracked link into a crate's build (.local/bin/agent-queue -> ../src/target/release/) dangles in
 # a fresh worktree. The base runs its own build of each, never this checkout's, which would run a fix
 # to the crate on the base: FAIL_BEFORE_BASE_BUILD names a directory laid out as a checkout that holds
 # the base's builds (tests.yml's fail-before job downloads them there, ar-8489), and crate_borrow copies

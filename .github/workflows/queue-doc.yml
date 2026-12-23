@@ -85,7 +85,7 @@ jobs:
       - name: The agent-core build where the checkout's link points
         env:
           BUILT: ${{ steps.core.outputs.path }}
-        run: mkdir -p public/.local/src/fleet/target/release && ln -sfn "$BUILT" public/.local/src/fleet/target/release/agent-core
+        run: mkdir -p public/.local/src/target/release && ln -sfn "$BUILT" public/.local/src/target/release/agent-core
       - name: QUEUE.md against both checkouts
         run: |
           rc=0; QUEUE_DOC_PRIVATE_REPO="$PWD/private" public/tests/vendor/bats-core/bin/bats --tap public/tests/unit/agent_queue/queue_doc.bats > "$RUNNER_TEMP/tap" || rc=$?
