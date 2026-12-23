@@ -37,10 +37,6 @@ route_store() {
 }
 trainee_store() { trainee_load; route_store "$@"; }
 
-# trainee_brief <item json> -- a trainee's run: the task, done in its worktree and left there, naming
-# the trees its edits stay out of (`store trainee-brief`, trainee_gate.rs).
-trainee_brief() { trainee_store trainee-brief <<<"$1"; }
-
 # trainee_waiting -> the rows whose diff waits for a batch review, as item JSON lines: in review, a
 # trainee's, their patch in TRAINEE_DIR, and no PR yet (an approved row whose PR has not merged is no
 # new diff). A run on a fleet worker left its patch in the worker's TRAINEE_DIR, so it is fetched here
@@ -170,17 +166,6 @@ EOF
     trainee_review_task "$it" "$trn" "$(cat "$TRAINEE_DIR/$(jq -r .slug <<<"$it").base" 2>/dev/null || echo unknown)" \
       "$TRAINEE_DIR/$(jq -r .slug <<<"$it").patch" "$(cut -d$'\x1f' -f4 <<<"$(item_board_row "$it")")"
   done <<<"$2"
-}
-
-# trainee_batch_headless <batch slug> -> what a batch review on a headless harness (the reviewer_fallback,
-# trainee_reviewer_pin) adds to its brief: no slash commands, so the one-shot skill is read, and a tier-3
-# row stops at its open PR, since agent-land's review gate wants the Review line /code-review high writes.
-# own_parked_pr gives that green PR a claude lander, as it does any headless tier-3 run's (item_brief --pr-only).
-trainee_batch_headless() {
-  cat <<EOF
-
-You run headless: no slash commands and no human at the pane. Where a row says to take it to landed by the one-shot skill, read ~/.claude/skills/one-shot/SKILL.md and follow it from step 3a. A tier-3 row cannot land from here: agent-land wants the Review line that /code-review high writes, which you cannot run, and you never write that line yourself. Approve one as far as its open PR (the one-shot skill's --pr-only), then \`agent-queue set <slug> review_fix=<none|small> pr=<owner>/<repo>#<N>\` and leave its item in review: once its checks are green, dispatch starts a Claude lander that reviews and lands it. A row at its open PR counts as done for this batch, so close $1 as above once each row is landed, at its open PR, or sent back.
-EOF
 }
 
 # trainee_floor_why -> FLOOR_WHY, why the trainee floor is shut now (no trainee: lane, else floor_gate's
@@ -350,7 +335,7 @@ trainee_pass_why() {
 # why each harness is passed over (trainee_pass_why) and each source a route holds (`store trainee-route-holds`, source_gate.rs).
 cmd_trainee_pool() {
   local hs=() h why pass='' queued rooms held
-  trainee_load; load_kinds
+  trainee_load
   mapfile -t hs < <(trainee_harnesses)
   queued=$(queued_items) || { echo "trainee pool: the queue's runnable items could not be read, so no next pick shows" >&2; return 1; }
   for h in "${hs[@]}"; do

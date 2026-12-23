@@ -21,13 +21,12 @@ use super::op::{line, lines, Ops};
 use super::pace::{has_tag, num};
 use super::place::Table;
 use super::routing::{agent, is_canary, Pass, Router};
+use super::stack::stack_dir;
 use super::{key_text, sys, worker};
 use crate::call::{say, Call};
 use crate::json::{self, Value};
-use crate::queue::glue::ref_repo;
 use crate::queue::hold::has_word;
 use agent_core::fmt::noun;
-use agent_core::forge::remote;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -63,31 +62,6 @@ struct Placed {
     model: String,
     host: String,
     why: String,
-}
-
-/// Whether `dir`, or the checkout of its own repo, holds an open PR's commits (`<owner>/<repo>#<N>`).
-/// By name alone, as pr_dir trusts a checkout (ar-6805): a remote under another name (a renamed repo)
-/// holds the item until the map names its checkout, and a dir with no remote URL counts as holding
-/// it, so it moves nothing it cannot tell apart. Why: a validate item stacked on a repo no machine
-/// had cloned was cut in ~/.dotfiles, where wt found no such commit, and failed every pass (ar-9037).
-fn holds_pr(pr: &str, project: &str, dir: &str) -> bool {
-    if !sys::pr_dir(pr, project).is_empty() {
-        return true;
-    }
-    let Some((_, repo)) = ref_repo(pr).and_then(|r| r.split_once('/')) else {
-        return true;
-    };
-    let names = remote::git(dir, &["remote"]).unwrap_or_default();
-    let mut urls = names
-        .split_whitespace()
-        .filter_map(|r| remote::git(dir, &["remote", "get-url", r]))
-        .filter(|u| !u.trim().is_empty())
-        .peekable();
-    urls.peek().is_none()
-        || urls.any(|u| {
-            let full = remote::url_repo(u.trim()).to_lowercase();
-            full.rsplit('/').next() == Some(&repo.to_lowercase())
-        })
 }
 
 /// The free share of a machine, a whole percent: the lesser of its memory's and the pace's CPU
@@ -132,7 +106,7 @@ impl Placer {
             lanes: Box::new(lanes()),
             lease: Lease::load(),
             scope: Box::new(worker::workflow_scope_held),
-            holds_pr: Box::new(holds_pr),
+            holds_pr: Box::new(|pr, project, dir| stack_dir(pr, project, dir).is_some()),
             router,
             pass: Pass::load(),
             t,

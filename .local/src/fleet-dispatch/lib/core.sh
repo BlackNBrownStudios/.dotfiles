@@ -97,7 +97,7 @@ off_project() {
 # pr_fj <item json> <pr ref> -> host/owner/repo when <pr ref> is a Forgejo PR, read as reap reads it (so_ref_forgejo
 # on the ref's checkout, or the project map's forgejo slug with none), else nothing. A brief that names gh for it
 # reads the GitHub mirror, whose same number is another PR (ar-6518). A forge it cannot read (so_ref_forgejo past
-# rc 2: an unbuilt fleet-forge) is that rc, never gh: the brief says so (pr_fj_unread). rc 2, a Forgejo-canonical
+# rc 2: an unbuilt fleet-forge) is that rc, never gh: the brief says so (brief.rs). rc 2, a Forgejo-canonical
 # clone with no listed remote, keeps the ref's GitHub reading, as before.
 pr_fj() {
   local fj rc=0
@@ -106,27 +106,9 @@ pr_fj() {
   case $rc in 0) printf '%s\n' "$fj" ;; 1 | 2) ;; *) return "$rc" ;; esac
 }
 
-# pr_fj_unread <rc> -> the brief's checkout words for a PR whose forge pr_fj could not read.
-pr_fj_unread() { printf '%s' "which forge it is on could not be read here (pr_fj rc $1), so find that first (git remote -v of its checkout) and use gh only for a GitHub one: gh reads the GitHub mirror, whose same number is another PR"; }
-
-# The brief wording for a Forgejo PR, <fj> host/owner/repo and <N> its number; the token always reaches curl on
-# its stdin, never its argv, where ps shows it.
-# fj_pr_read <fj> <N> -> the command that prints its title, body, state, head and base (fleet src/dispatch/validate.rs).
-fj_pr_read() { dispatch_store fj-pr-read -- "$1" "$2"; }
 # plan_land_args <item json> -> ` --plan <file> --phase '<line>'` for an item holding one open phase of a plan (agent-land
-# ticks that box when it lands), else nothing: land_brief and reap's landing name it (fleet src/dispatch/validate.rs).
+# ticks that box when it lands), else nothing: the land brief and reap's landing name it (fleet src/dispatch/validate.rs).
 plan_land_args() { dispatch_store plan-land-args <<<"${1:-null}"; }
-# fj_pr_checkout <fj> <N> -> how to check out its head branch to push to.
-fj_pr_checkout() {
-  printf '%s' "git fetch <remote> <head> && git worktree add ~/.worktrees/<repo>-<head> -b <head> <remote>/<head>, where <remote> is this checkout's remote on ${1%%/*} (git remote -v) and <head> is .head.ref from $(fj_pr_read "$1" "$2")"
-}
-# fj_pr_close <fj> <N> <slug> -> how to comment on it and close it: the close waits on the comment's 201, so a
-# refused comment (a token without write:issue, ar-9994) or a refused close fails the item, never a silent one. Forgejo
-# answers 201 to the PATCH too, never 200 (ar-11251).
-fj_pr_close() {
-  printf '%s' "through the Forgejo API, the token on curl's stdin as in the read: POST https://${1%%/*}/api/v1/repos/${1#*/}/issues/$2/comments with {\"body\": \"<reason>\"}, reading its HTTP status (curl -w '%{http_code}'); only when that POST returns 201, PATCH https://${1%%/*}/api/v1/repos/${1#*/}/pulls/$2 with {\"state\": \"closed\"}, reading its status the same way. On any other POST status do not PATCH, and on a PATCH status other than 201: the PR is still open, so end the item naming that status, agent-queue move $3 done --status failed --why \"Forgejo <POST comment|PATCH close> on #$2 returned <status>, PR left open\""
-}
-
 # dispatch_event <action> <project> <text> [record flags...] -> this runner's start, reap, requeue or
 # rerun on the chain log; it has no queue item or session of its own, so it names itself. Its other
 # steps go under their own stage of the registry (flow.json), promote's from promote.rs. An event naming a
@@ -184,19 +166,6 @@ item_skips_put() {
   ) 9>"$ITEM_SKIPS.lock"
 }
 
-load_kinds() {
-  local k e x doc
-  [ "$KINDS_LOADED" = 1 ] && return 0
-  KINDS_LOADED=1
-  [ -r "$DISPATCH_KINDS" ] || { say "no kind registry at $DISPATCH_KINDS: every kind ranks alike and dispatches"; return 0; }
-  # The file, the one home of each kind's fields (store kinds); its switch is the store's own read, as its cleanup is.
-  # "-" stands for empty: read collapses empty tab fields.
-  doc=$(dispatch_store kinds --file "$DISPATCH_KINDS") || exit "$EX_CONFIG"
-  while IFS=$'\t' read -r k _ e _ x _; do
-    KIND_ENTRY[$k]=${e#-} KIND_EXIT[$k]=${x#-}
-  done <<<"$doc"
-}
-
 # load_tier3_policy: DISPATCH_T3_SKIP, DISPATCH_T3_SKIP_WORDS, DISPATCH_T3_AUTHPR, DISPATCH_T3_OBSERVER and
 # DISPATCH_CLEANUP_NOT from classes.json `tier3` (skip, skip_words, authpr, observer, cleanup_not); a value already in
 # the environment wins. An empty regex matches every row, so a registry that lacks skip, observer or cleanup_not stops
@@ -224,23 +193,6 @@ load_tier3_policy() {
   [ -n "$DISPATCH_T3_SKIP" ] && [ -n "$DISPATCH_T3_OBSERVER" ] && [ -n "$DISPATCH_CLEANUP_NOT" ] ||
     { echo "fleet-dispatch: tier3 skip, observer and cleanup_not are not all set in $DISPATCH_CLASSES" >&2; exit "$EX_CONFIG"; }
 }
-
-row_kind_set() {
-  KIND=''
-  [ -n "$1" ] || return 0
-  if [ -n "${ROW_KIND[$1]+x}" ]; then KIND=${ROW_KIND[$1]}
-  elif KIND=$(printf '%s\n' "${1//$'\n'/ }" | notes row parse 2>/dev/null | cut -f1); then ROW_KIND[$1]=$KIND
-  else KIND=''
-  fi
-  [ "$KIND" != - ] || KIND=''
-  return 0
-}
-
-row_kind() { row_kind_set "$1"; [ -z "$KIND" ] || printf '%s\n' "$KIND"; }
-
-# row_area <text> -> the area of a `type(area): title` line, the board row's area that session-outcomes stamps as an
-# outcome row's system; nothing for a line with no well-formed prefix. lane_log logs it as the run's role.
-row_area() { [ -z "$1" ] || printf '%s\n' "${1//$'\n'/ }" | notes row parse 2>/dev/null | awk -F'\t' '$2 != "" && $2 != "-" { print $2 }'; }
 
 # workers -> one line per worker in registry order: rank, name, max tier capped at the ceiling, only_tag,
 # lane, untagged, "-" for empty (walk.rs);
@@ -319,10 +271,6 @@ claude_pid_live() {
   [ "$rc" -le 1 ] || echo "claude_pid_live: agent-core live alive failed (rc $rc), read as live" >&2
   [ "$rc" != 1 ]
 }
-
-# live_ids -> the session ids of this machine's live Claude processes, one a line; rc 1 when agent-core
-# could not read them, so a caller never takes a failed read for "none live".
-live_ids() { "$HERE/agent-core" live ids || { echo "live_ids: agent-core live ids failed (rc $?)" >&2; return 1; }; }
 
 # park_ledger <tmux session> [<session ids>] -> the claude-acct park ledger that names the session, or one of
 # its windows: its claude exited on purpose. Given the item's Claude session ids, a ledger counts only when
@@ -545,21 +493,11 @@ item_headline() {
 
 # item_size <item json> -> s, m or l from the `#size/` tag in its task, which promote copies from the
 # board row (size_back tags the row with the judge's size, so the row's tag is the effective size);
-# read by row_size_set; nothing for an unsized or `xl` item, a size model-lane does not take. The one
-# read lane_pick and start's `size=` header share.
+# read by row_size_set; nothing for an unsized or `xl` item, a size model-lane does not take.
 item_size() {
   local SIZE
   row_size_set "$(jq -r '.task // ""' <<<"$1")"
   case "$SIZE" in S | M | L) echo "${SIZE,,}" ;; esac
-}
-
-# item_kind <item json> -> the item's row type: its `type:` (promote copies it from the board row),
-# else its title or task parsed as a row (row_kind); nothing for a bare one. The kind the session
-# prompt's entry skill and the model-lane class (kind/size) share.
-item_kind() {
-  local k
-  k=$(jq -r '.type // empty' <<<"$1"); [ -n "$k" ] || k=$(row_kind "$(jq -r '.title // .task // ""' <<<"$1")")
-  [ -z "$k" ] || printf '%s\n' "$k"
 }
 
 # item_pinned <item json> -- rc 0 when the human pinned the item to a harness: an `agent:` other than
@@ -572,7 +510,7 @@ item_pinned() {
 # runnable [--points] -> the queued items nothing holds (agent-queue sets hold for a tag window or an unmet
 # after:), one JSON object a line; --points joins each one's board row `points` (agent-queue list --points).
 # An item a Claude conversation of its own still runs is left out: a requeue keeps its `sessions:`, and a pass started
-# a second session on one whose first sat idle (ar-8533). cmd_start refuses one too (item_live_why), which a hand start meets.
+# a second session on one whose first sat idle (ar-8533). cmd_start refuses one too (startload.rs live_why), which a hand start meets.
 # Each carries t, the epoch it became runnable: its queued epoch. Fails when the queue is unreadable.
 # Work waits only on work that changes the same files (lock_holders, the rule and its why: fleet/src/dispatch/locks.rs), and each
 # item left out for it is named with its gate once a pass (runnable_held, held_mark; ar-9880).

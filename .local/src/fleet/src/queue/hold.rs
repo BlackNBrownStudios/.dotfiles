@@ -1002,7 +1002,7 @@ struct TagClock {
 }
 
 /// no_author_hold: a dead hold for a validate item whose after: names no author but itself: start
-/// refuses it (validate_self_why), so a pass that picked it failed a start every pass (2026-12-16: four
+/// refuses it (dispatch/startload.rs self_why), so a pass that picked it failed a start every pass (2026-12-16: four
 /// with after: cleared, ar-10087). An add or return passes no file, so an empty after: is enough there.
 fn no_author_hold(after: &str, tags: &str, file: &str) -> Option<Hold> {
     if !has_word(tags, "validate") {

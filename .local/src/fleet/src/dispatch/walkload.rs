@@ -1,39 +1,27 @@
 //! The board walk's loads that read outside the crate (P257 of the port plan): the gate states and
-//! scope holds (load_gates), the kind registry (load_kinds), and each row's
+//! scope holds (load_gates), the kind registry, and each row's
 //! kind from the grammar's one home, `notes row parse`, which row-holds and promote read. The
 //! walk (candidates.rs) calls them in process, and what stays bash calls them through the ops below.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! gates --hold BIN                       SCOPE_HOLDS (`BIN scopes`), RS, then a `key US state US why US queue US clause` line per gate tag of `agent-queue gate --json --all` (rowfacts gate_lines); exit 1 with why on stdout when a read failed (row-facts.sh)
-//! kinds --file F                         `kind TAB rank TAB entry TAB enabled TAB exit TAB cleanup` per kind of F, "-" for empty; exit 78 when F cannot be read or is no JSON object (core.sh)
 
-use super::op::{lines, text_out, Ops};
+use super::op::{text_out, Ops};
 use super::rowfacts::gate_lines;
 use super::sys;
 use crate::call::{need, say};
 use crate::json::{self, Value};
 use std::path::Path;
 
-pub(super) const OPS: &Ops = &[
-    ("gates", &["--hold"], 0, |c| {
-        match gates(need(c, "--hold")?) {
-            Ok(g) => Ok(text_out(&format!("{}\x1e{}", g.scopes, g.lines.join("\n")))),
-            Err(why) => {
-                text_out(&why);
-                Ok(1)
-            }
+pub(super) const OPS: &Ops = &[("gates", &["--hold"], 0, |c| {
+    match gates(need(c, "--hold")?) {
+        Ok(g) => Ok(text_out(&format!("{}\x1e{}", g.scopes, g.lines.join("\n")))),
+        Err(why) => {
+            text_out(&why);
+            Ok(1)
         }
-    }),
-    ("kinds", &["--file"], 0, |c| {
-        match Kinds::load(Path::new(need(c, "--file")?)) {
-            Ok(k) => lines(k.0.iter().map(|(name, k)| k.line(name)).collect()),
-            Err(why) => {
-                say(sys::TOOL, &why);
-                Ok(sys::EX_CONFIG)
-            }
-        }
-    }),
-];
+    }
+})];
 
 /// What the gates read once a pass: the scope holds in force (`agent-hold scopes`, which scope_off
 /// reads) and gate_lines' line for each gate tag an open row carries.
@@ -59,7 +47,7 @@ pub fn gates(hold: &str) -> Result<Gates, String> {
     })
 }
 
-/// One kind of the registry, each value as load_kinds' jq printed it: `rank` (1 unset), `entry` and
+/// One kind of the registry, each value as text: `rank` (1 unset), `entry` and
 /// `exit` ("" unset), `enabled` ("false" unset), and `cleanup`: "true", the pattern a body must match
 /// too, or "" for none.
 pub struct Kind {
@@ -68,20 +56,6 @@ pub struct Kind {
     pub enabled: String,
     pub exit: String,
     pub cleanup: String,
-}
-
-impl Kind {
-    /// load_kinds' line: tab-separated, "-" for an empty field, since bash's read folds empty tab fields.
-    fn line(&self, name: &str) -> String {
-        let d = |s: &str| if s.is_empty() { "-".into() } else { flat(s) };
-        let (r, e, on) = (flat(&self.rank), d(&self.entry), flat(&self.enabled));
-        format!(
-            "{}\t{r}\t{e}\t{on}\t{}\t{}",
-            flat(name),
-            d(&self.exit),
-            d(&self.cleanup)
-        )
-    }
 }
 
 /// A tab or newline in a value read as one space, as the jq's gsub did.
@@ -146,10 +120,10 @@ impl Kinds {
         k.map_or("1", |(_, k)| k.rank.as_str())
     }
 
-    /// The kind's exit ("" for one that opens a PR as any does), None for a kind not registered.
-    pub fn exit_of(&self, kind: &str) -> Option<&str> {
-        let k = self.0.iter().find(|(n, _)| n == kind);
-        k.map(|(_, k)| k.exit.as_str())
+    /// The kind as registered, None for one the registry does not name. Its `exit` is "" for one that
+    /// opens a PR as any does.
+    pub fn get(&self, kind: &str) -> Option<&Kind> {
+        self.0.iter().find(|(n, _)| n == kind).map(|(_, k)| k)
     }
 
     /// The kind's cleanup value: "true", a pattern, or "" for a kind with none or none known.
@@ -159,31 +133,48 @@ impl Kinds {
     }
 }
 
-/// Each text's type from one `notes row parse` (a line in, a line out, the type its first field; "-"
-/// is none), a newline in a text read as a space. None, said once, when the parse fails or answers
-/// short: the caller then knows no kind, and parses a row again when it reads its kind.
+/// Each text's type (row_heads), for a caller that parses many rows at once.
 pub fn row_kinds(texts: &[&str]) -> Option<Vec<String>> {
+    Some(row_heads(texts)?.into_iter().map(|h| h.kind).collect())
+}
+
+/// A row's type and its area, each empty for none.
+#[derive(Default)]
+pub struct RowHead {
+    pub kind: String,
+    pub area: String,
+}
+
+/// Each text's head from one `notes row parse` (a line in, a line out, the type its first field and
+/// the area its second; "-" is none), a newline in a text read as a space. None, said once, when the
+/// parse fails or answers short: the caller then knows no kind, and parses a row again when it reads
+/// its kind.
+pub fn row_heads(texts: &[&str]) -> Option<Vec<RowHead>> {
     if texts.is_empty() {
         return Some(Vec::new());
     }
     let input: String = texts.iter().map(|t| t.replace('\n', " ") + "\n").collect();
     let r = sys::read(&["notes", "row", "parse"], Some(&input));
-    let kinds: Vec<String> = r
+    let field = |f: Option<&str>| f.filter(|k| *k != "-").unwrap_or("").to_string();
+    let heads: Vec<RowHead> = r
         .out
         .split('\n')
-        .map(|l| match l.split('\t').next().unwrap_or("") {
-            "-" => String::new(),
-            k => k.to_string(),
+        .map(|l| {
+            let mut fields = l.split('\t');
+            RowHead {
+                kind: field(fields.next()),
+                area: field(fields.next()),
+            }
         })
         .collect();
-    if !r.ok() || r.out.is_empty() || kinds.len() != texts.len() {
+    if !r.ok() || r.out.is_empty() || heads.len() != texts.len() {
         say(
             sys::TOOL,
             "notes row parse failed or answered short (an old notes? notes-bootstrap --build-only)",
         );
         return None;
     }
-    Some(kinds)
+    Some(heads)
 }
 
 #[cfg(test)]
@@ -191,19 +182,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn kinds_print_as_load_kinds_jq_did() {
+    fn a_field_the_registry_leaves_out_reads_as_its_default() {
         let k = Kinds::parse(
             r#"{"fix":{"rank":0,"entry":"/one-shot","enabled":true,"exit":"pr","cleanup":true},
                 "docs":{"cleanup":"^(tidy|drop)\\b","entry":""},"odd":{"rank":2.5,"enabled":null,"exit":"a\tb"}}"#,
         )
         .unwrap();
-        let got: Vec<String> = k.0.iter().map(|(n, k)| k.line(n)).collect();
+        let got: Vec<[&str; 3]> =
+            k.0.iter()
+                .map(|(_, k)| [k.rank.as_str(), &k.enabled, &k.exit])
+                .collect();
         assert_eq!(
             got,
             [
-                "fix\t0\t/one-shot\ttrue\tpr\ttrue",
-                "docs\t1\t-\tfalse\t-\t^(tidy|drop)\\b",
-                "odd\t2.5\t-\tfalse\ta b\t-",
+                ["0", "true", "pr"],
+                ["1", "false", ""],
+                ["2.5", "false", "a\tb"]
             ]
         );
         assert_eq!(k.cleanup("fix"), "true");

@@ -902,7 +902,7 @@ start_item_done() {
   elif [ "$(item_state "$slug")" != queued ]; then
     say "queue item $slug was started by another start"; return 4
   elif [ "$rc" -eq 6 ]; then
-    # cmd_start refused it: a run of its own went live after the pick (item_live_why; runnable leaves out one live
+    # cmd_start refused it: a run of its own went live after the pick (startload.rs live_why; runnable leaves out one live
     # before it). Another session holds it, as another start would: no launch failed.
     item_skip "$PICKED" live "$slug"; return 4
   elif [ "$rc" -eq 7 ]; then

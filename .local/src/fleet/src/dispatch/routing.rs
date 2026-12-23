@@ -13,7 +13,7 @@ use super::trainee_gate::{cksum, Gate};
 use super::{key_text, ladder, launch, sys, trainee};
 use crate::ere::Ere;
 use crate::json::{self, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// A rank after every ranked source's, for a candidate whose source the rows do not hold.
 const UNRANKED: f64 = 1e9; // mechanism: past any rank a source can have, so it sorts last
@@ -84,6 +84,7 @@ pub(super) fn is_canary(it: &Value) -> bool {
     it.at("from").as_str() == Some("canary")
 }
 
+/// The harness an item ran on, claude when it names none.
 pub(super) fn agent(it: &Value) -> String {
     let a = key_text(it, "agent");
     if a.is_empty() {
@@ -97,6 +98,25 @@ pub(super) fn agent(it: &Value) -> String {
 fn pinned(it: &Value) -> bool {
     let a = agent(it);
     a != "claude" && a != "claude-cloud" && a != key_text(it, "routed")
+}
+
+/// The last run's thread and rollout, when a start of the item on `h` takes it up instead of
+/// starting cold: the harness resumes, the last run was on it, its rollout is under `threads`, and
+/// the item has no PR (the fix-ci brief owns a PR's red) and is no canary, which is scored fresh.
+pub(super) fn last_thread(
+    map: &Value,
+    it: &Value,
+    h: &str,
+    threads: &Path,
+) -> Option<(String, PathBuf)> {
+    if !ladder::harness_flag(map, h, "resume")
+        || agent(it) != h
+        || !key_text(it, "pr").is_empty()
+        || is_canary(it)
+    {
+        return None;
+    }
+    ladder::item_rollout(it, ladder::launcher_of(map, h), threads)
 }
 
 impl Router {
@@ -185,7 +205,11 @@ impl Router {
     /// kind. A kind the registry does not hold opens none, so a verify row needs no CI gate.
     fn opens_pr(&self, it: &Value) -> bool {
         let kind = self.gate.item_kind(it);
-        kind.is_empty() || matches!(self.gate.kinds.exit_of(&kind), Some("" | "pr"))
+        kind.is_empty()
+            || matches!(
+                self.gate.kinds.get(&kind).map(|k| k.exit.as_str()),
+                Some("" | "pr")
+            )
     }
 
     /// Why the harness lacks a capability the item needs: the one place a harness is refused for what
@@ -262,23 +286,14 @@ impl Router {
         !self.sources.is(h, "headless") || self.sources.is(h, "resume")
     }
 
-    /// The last run's thread and rollout, when a start of the item on `h` takes it up instead of
-    /// starting cold: the harness resumes, the last run was on it, its rollout is on disk, and the
-    /// item has no PR (fix_ci_brief owns a PR's red) and is no canary, which is scored fresh.
+    /// `last_thread` over the codex sessions dir trainee.sh exports.
     pub(super) fn resume_thread(
         sources: &Sources,
         it: &Value,
         h: &str,
     ) -> Option<(String, PathBuf)> {
-        if !sources.is(h, "resume")
-            || agent(it) != h
-            || !key_text(it, "pr").is_empty()
-            || is_canary(it)
-        {
-            return None;
-        }
         let dir = sys::EndPaths::from_env().codex_sessions;
-        ladder::item_rollout(it, ladder::launcher_of(&sources.map, h), dir.as_ref())
+        last_thread(&sources.map, it, h, dir.as_ref())
     }
 
     /// The item's candidates before any is refused: a pinned item's own harness; else the verdict's,
@@ -515,6 +530,7 @@ impl Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::{write, Scratch};
 
     const MAP: &str = r#"{"capabilities":{"lane_sandbox":{"why":"no profile"},"code_review":{},"unity_gate":{"stack":"unity","why":"the CI gate line"}},
         "harnesses":{
@@ -792,5 +808,20 @@ mod tests {
         ] {
             assert!(!cloud_routed(&v(it)), "{it}");
         }
+    }
+
+    #[test]
+    fn a_thread_is_taken_up_only_by_its_own_harness_with_its_rollout_here_and_no_pr() {
+        let d = Scratch::new("last-thread");
+        write(&d.0.join("2026/rollout-1-th-1.jsonl"), "");
+        let map = v(MAP);
+        let of = |it: &str, h: &str| last_thread(&map, &v(it), h, &d.0).map(|(id, _)| id);
+        let ran = r#"{"agent":"codex","sessions":"th-0 th-1"}"#;
+        assert_eq!(of(ran, "codex"), Some("th-1".into()));
+        assert_eq!(of(ran, "claude"), None);
+        assert_eq!(of(r#"{"agent":"codex","sessions":"th-0"}"#, "codex"), None);
+        let with_pr = r#"{"agent":"codex","sessions":"th-1","pr":"o/a#1"}"#;
+        assert_eq!(of(with_pr, "codex"), None);
+        assert_eq!(of(r#"{"sessions":"th-1"}"#, "codex"), None);
     }
 }
