@@ -421,7 +421,7 @@ fn held(r: &Run, links: &str) -> String {
 fn gated(feed: &str, gated_re: &str) -> String {
     json::values(feed)
         .iter()
-        .flat_map(|f| crate::sessions::plan_items::gated_rows(f, gated_re))
+        .flat_map(|f| crate::planlinks::gated_rows(f, gated_re))
         .map(|v| v.to_json() + "\n")
         .collect()
 }

@@ -2,8 +2,8 @@
 //! holds, the orphans among them, the board rows that carry one, and the open rows a plan has no phase
 //! for. plan-phases.sh reaches it through the `agent-queue store` plan ops (queue/planlinkops.rs), and
 //! fleet-bench counts plans_unqueued and plan_rows_loose with it in process (bench/native). The
-//! numbers (days, quiet minutes, cutover) are plan-phases.sh's: its wrappers pass them to the store ops, and
-//! the bench takes its mirrors of them (bench/native/conf.rs, pinned to the lib by a test).
+//! numbers (days, quiet minutes) are plan-phases.sh's: its wrappers pass them to the store ops, and the native
+//! callers take the mirrors here, pinned to the lib by a test.
 
 use crate::ere::Ere;
 use crate::json::{self, Value};
@@ -14,6 +14,35 @@ use agent_core::names::basename;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::process::{Command, Stdio};
+
+/// plan-phases.sh's `PLAN_LEDGER_DAYS` and `PLAN_QUIET_MIN` (plain assignments, so no env override).
+pub const PLAN_LEDGER_DAYS: i64 = 30; // mechanism: the bash lib's number, pinned by the tests below
+pub const PLAN_QUIET_MIN: i64 = 60; // mechanism: the bash lib's number, pinned by the tests below
+/// plan-phases.sh `BOARD_GATED_RE`: the tag ERE of a row that waits on a gate.
+pub const BOARD_GATED_RE: &str = "^(after|at|ask|pr|hold|rbw|nightly|outbox)/";
+/// plan-phases.sh's default `PLAN_DIRS`, a dir a line, before the plan store.
+const PLAN_HOMES: [&str; 2] = [".claude/plans", ".claude-personal/plans"];
+
+fn set(key: &str) -> Option<String> {
+    std::env::var(key).ok().filter(|v| !v.is_empty())
+}
+
+/// `$PLAN_STORE`, which plan-phases.sh resolves at load: else the registry's `plans` store.
+fn plan_store() -> String {
+    set("PLAN_STORE").unwrap_or_else(|| agent_core::store::path("plans").display().to_string())
+}
+
+/// `$PLAN_DIRS`, else the plan stores' default, colon-separated.
+pub fn plan_dirs() -> String {
+    set("PLAN_DIRS").unwrap_or_else(|| {
+        let home = agent_core::session::home();
+        let mut dirs = PLAN_HOMES
+            .map(|d| home.join(d).display().to_string())
+            .to_vec();
+        dirs.push(plan_store());
+        dirs.join(":")
+    })
+}
 
 /// The reads a rule needs, each None when it failed: the store ops run the commands ([`Commands`]),
 /// a chain count reads through its cache.
@@ -78,6 +107,15 @@ pub struct Ledger {
 }
 
 impl Ledger {
+    /// The ledger of this machine over plan-phases.sh's window.
+    pub fn live() -> Ledger {
+        Ledger {
+            file: set("PLAN_LEDGER").unwrap_or_else(|| format!("{}/approved.jsonl", plan_store())),
+            now: crate::clock::now(),
+            days: PLAN_LEDGER_DAYS,
+        }
+    }
+
     fn is_empty(&self) -> bool {
         std::fs::metadata(&self.file).map_or(true, |m| m.len() == 0)
     }
@@ -226,6 +264,40 @@ pub fn orphaned(unheld: Vec<Value>, f: &dyn Feeds) -> Option<Vec<Value>> {
             })
             .collect(),
     )
+}
+
+/// [`orphaned`] over the live reads; None when the ledger, the sessions or the queue cannot be read.
+pub fn orphans() -> Option<Vec<Value>> {
+    let home = agent_core::session::home().display().to_string();
+    let recent = recent_transcripts(&home, PLAN_QUIET_MIN);
+    orphaned(unheld(&Ledger::live(), &Commands, &recent)?, &Commands)
+}
+
+/// The open rows of a `notes board --json` feed.
+pub fn open_rows(board: &Value) -> impl Iterator<Item = &Value> {
+    board
+        .at("rows")
+        .items()
+        .iter()
+        .filter(|r| r.at("state").as_str() == Some("open"))
+}
+
+/// plan-phases.sh plan_gated_rows: each open board row with a gate tag (`gated_re`, BOARD_GATED_RE),
+/// shaped as a queue item (`{slug: <row id>, task: <its brief>}`). agent-queue add --plan files a
+/// phase whose wait is not met on its row, its brief naming the plan, so the row holds that phase as
+/// a queued item did (ar-3121).
+pub fn gated_rows(board: &Value, gated_re: &str) -> Vec<Value> {
+    let gated = Ere::new(gated_re);
+    let is_gate = |t: &Value| t.as_str().is_some_and(|t| gated.is_match(t));
+    open_rows(board)
+        .filter(|r| r.at("tags").items().iter().any(is_gate))
+        .map(|r| {
+            Value::obj(vec![
+                ("slug", r.at("id").clone()),
+                ("task", Value::Str(details(r).join("\n"))),
+            ])
+        })
+        .collect()
 }
 
 fn details(row: &Value) -> Vec<String> {
@@ -682,6 +754,21 @@ mod tests {
 
     fn entry(epoch: i64, plan: &str, session: &str) -> String {
         format!(r#"{{"epoch":{epoch},"plan":"{plan}","session":"{session}"}}"#)
+    }
+
+    #[test]
+    fn the_shells_numbers_gate_tags_and_plan_dirs_are_mirrored() {
+        let lib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/plan-phases.sh");
+        let text = std::fs::read_to_string(lib).unwrap();
+        let [a, b] = PLAN_HOMES.map(|d| format!("$HOME/{d}"));
+        for want in [
+            format!("\nPLAN_LEDGER_DAYS={PLAN_LEDGER_DAYS}\n"),
+            format!("\nPLAN_QUIET_MIN={PLAN_QUIET_MIN} "),
+            format!("\nBOARD_GATED_RE='{BOARD_GATED_RE}'\n"),
+            format!("\n: \"${{PLAN_DIRS:={a}:{b}${{PLAN_STORE:+:$PLAN_STORE}}}}\"\n"),
+        ] {
+            assert!(text.contains(&want), "{want}");
+        }
     }
 
     #[test]

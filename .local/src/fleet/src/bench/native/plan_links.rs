@@ -53,15 +53,9 @@ fn set(key: &str) -> Option<String> {
     std::env::var(key).ok().filter(|v| !v.is_empty())
 }
 
-/// The ledger over plan-phases.sh's window, and its cutover; None when either is no number.
+/// The ledger and its cutover; None when that is no number.
 fn window() -> Option<(Ledger, i64)> {
-    let ledger = Ledger {
-        file: set("PLAN_LEDGER")
-            .unwrap_or_else(|| format!("{}/approved.jsonl", conf::plan_store())),
-        now: clock::now(),
-        days: conf::PLAN_LEDGER_DAYS,
-    };
-    Some((ledger, conf::whole("PLAN_CUTOVER_EPOCH").ok()?))
+    Some((Ledger::live(), conf::whole("PLAN_CUTOVER_EPOCH").ok()?))
 }
 
 /// reconcile_plans' filing record.
@@ -81,7 +75,7 @@ fn unfiled(cache: &Cache) -> Option<Vec<(bool, String)>> {
         cache,
         board: io::words(&conf::get("BENCH_BOARD_CMD")),
     };
-    let recent = planlinks::recent_transcripts(&conf::home(), conf::PLAN_QUIET_MIN);
+    let recent = planlinks::recent_transcripts(&conf::home(), planlinks::PLAN_QUIET_MIN);
     planlinks::unfiled(&ledger, &reads, &recent, &filed(), cutover)
 }
 

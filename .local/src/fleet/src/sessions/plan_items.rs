@@ -21,41 +21,10 @@ use super::git::pass_fill;
 use super::handed::joined;
 use super::own_prs::inflight_done;
 use super::pass::Pass;
-use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::links_rules::row_plan;
+use crate::planlinks::{gated_rows, open_rows};
 use crate::queue::owners::{strip_icase, token, Item};
-
-/// The open rows of a `notes board --json` feed.
-fn open_rows(board: &Value) -> impl Iterator<Item = &Value> {
-    board
-        .at("rows")
-        .items()
-        .iter()
-        .filter(|r| r.at("state").as_str() == Some("open"))
-}
-
-/// plan-phases.sh plan_gated_rows: each open board row with a gate tag (`gated_re`, BOARD_GATED_RE),
-/// shaped as a queue item (`{slug: <row id>, task: <its brief>}`). agent-queue add --plan files a
-/// phase whose wait is not met on its row, its brief naming the plan, so the row holds that phase as
-/// a queued item did (ar-3121).
-pub fn gated_rows(board: &Value, gated_re: &str) -> Vec<Value> {
-    let gated = Ere::new(gated_re);
-    open_rows(board)
-        .filter(|r| {
-            r.at("tags")
-                .items()
-                .iter()
-                .any(|t| t.as_str().is_some_and(|t| gated.is_match(t)))
-        })
-        .map(|r| {
-            Value::obj(vec![
-                ("slug", r.at("id").clone()),
-                ("task", Value::Str(joined(r.at("details"), "\n"))),
-            ])
-        })
-        .collect()
-}
 
 /// plan-phases.sh plan_whole_rows: each open board row agent-queue add --plan filed for a whole plan,
 /// as `{slug: <row id>, plan: <its path>}`: dispatch promotes the row into the plan's chain, so until

@@ -239,7 +239,7 @@ start_brief_row() {
   lane=$(row_lane "$prof" "$project" "$lane" "$key") || { say "start: $key is not on either board of $project"; return 1; }
   # The row becomes a queue item and the item is what starts: one record and one launch for
   # every session. The item's brief adds /one-shot and how to close the row, so a brief that opens with
-  # /one-shot is not run through it twice. A row an item closed not ok left started gets a fresh item (row_restart).
+  # /one-shot is not run through it twice. A row an item closed not ok left started gets a fresh item (startrows.rs row_restart).
   promote "$(jq -cn --arg profile "$prof" --arg project "$project" --arg lane "$lane" --arg key "$key" --arg area "$area" \
     '{profile: $profile, project: $project, owner: $lane, key: $key, area: $area}')" "" "${brief#/one-shot }" "" "$qmode" >/dev/null || return 1
   return 0
@@ -1189,23 +1189,4 @@ lane_log() {
     --picked "$picked" --ran "$4" ${5:+--harness "$5"} ${cls:+--class "$cls"} ${role:+--role "$role"} 2>/dev/null) && [ -n "$id" ] ||
     { logline "model-lane log failed for queue item $1; it runs unrated"; return 0; }
   agent-queue set "$1" "lane_run=$id" >/dev/null || logline "could not stamp lane_run=$id on queue item $1"
-}
-
-# row_restart <project> <started row line> [repeat] -> "<id> <status>" when the row's own item (slug <id>, as promote
-# files it) closed cancelled or failed and no live item works the row: cmd_start then files a fresh item
-# under <id>, and the session's AGENT_QUEUE_ITEM names that open item. A repeat start (cmd_promote
-# --restart: triage's retry of a red) also takes an item that closed ok with no PR, new work under its
-# slug (ar-4654: such a red row sat started with no owner until the orphan pass's 72h). Else rc 1 with
-# why, naming the item: a live one is the start to make, an ok one with a PR is the orphan pass's to close
-# on its merge (land_orphan), an ok one without a repeat cannot be added again. A row with no id or no
-# item was started by hand, and the refusal stays promote's own. A queue that cannot be read refuses:
-# read as empty, it would file a second item beside a live one.
-row_restart() {
-  local id it active unread=0
-  [[ "$2" == *'<!--'* ]] || return 1
-  id=$(grep -m 1 -oE 'id:[A-Za-z0-9_.-]+' <<<"${2#*<!--}"); id=${id%%$'\n'*}; id=${id#id:}
-  [ -n "$id" ] || return 1
-  it=$(agent-queue show "$id" --json 2>/dev/null) || return 1
-  active=$(active_items) || unread=1
-  printf '%s\n' "$it" "$active" | dispatch_store row-restart --project "$1" --id "$id" --repeat "${3-}" --unread "$unread"
 }

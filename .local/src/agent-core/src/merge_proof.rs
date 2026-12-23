@@ -36,6 +36,31 @@ pub fn merge_proof_branch(repo: &str, remote: &str, branch: &str) -> Option<Stri
     Some(r.split_once('/').map_or(r.as_str(), |(_, b)| b).to_string())
 }
 
+/// merge_proof's evidence branch: `sha`, the forge's word for a merge, proven on `<remote>/<branch>` after a
+/// fetch of it. A fetch that fails is tolerated, since the refs may already hold the commit; no answer proves
+/// anything that is not in them. Err is the refusal, in the shell's words.
+pub fn evidence(repo: &str, remote: &str, branch: &str, sha: &str) -> Result<(), String> {
+    let refspec = format!("+refs/heads/{branch}:refs/remotes/{remote}/{branch}");
+    let _ = git(repo, &["fetch", "--quiet", remote, &refspec]);
+    let tip = format!("refs/remotes/{remote}/{branch}");
+    if git(repo, &["rev-parse", "--verify", "--quiet", &tip]).is_none() {
+        return Err(format!(
+            "merge_proof: no {remote}/{branch} in {repo}: cannot prove anything"
+        ));
+    }
+    let commit = format!("{sha}^{{commit}}");
+    if git(repo, &["rev-parse", "--verify", "--quiet", &commit]).is_none() {
+        return Err(format!(
+            "merge_proof: REFUSING: evidence '{sha}' is not a commit in {repo}"
+        ));
+    }
+    git(repo, &["merge-base", "--is-ancestor", &commit, &tip])
+        .map(|_| ())
+        .ok_or_else(|| {
+            format!("merge_proof: REFUSING: evidence {sha} is not an ancestor of {remote}/{branch}")
+        })
+}
+
 /// MERGE_PROOF_REMOTE, empty when unset (so origin).
 pub fn env_remote() -> String {
     std::env::var("MERGE_PROOF_REMOTE").unwrap_or_default()
@@ -87,6 +112,29 @@ mod tests {
             );
             run(dir, &["symbolic-ref", &sym, &target]);
         }
+    }
+
+    #[test]
+    fn a_merge_commit_is_proven_only_by_the_remote_branch_that_holds_it() {
+        let dir = std::env::temp_dir().join(format!("merge-evidence-{}", std::process::id()));
+        repo(&dir, "origin/main", "");
+        let d = dir.to_str().unwrap();
+        let head = git(d, &["rev-parse", "HEAD"]).unwrap();
+        assert_eq!(evidence(d, "origin", "main", &head), Ok(()));
+        // NEGATIVE CONTROL: a commit main does not hold, one the repo has not, a branch it has not
+        let id = ["-c", "user.name=t", "-c", "user.email=t@t"];
+        run(
+            &dir,
+            &[&id[..], &["commit", "-q", "--allow-empty", "-m", "y"]].concat(),
+        );
+        let ahead = git(d, &["rev-parse", "HEAD"]).unwrap();
+        let why = evidence(d, "origin", "main", &ahead).unwrap_err();
+        assert!(why.ends_with("is not an ancestor of origin/main"), "{why}");
+        let why = evidence(d, "origin", "main", "abc1234").unwrap_err();
+        assert!(why.contains("is not a commit in"), "{why}");
+        let why = evidence(d, "origin", "dev", &head).unwrap_err();
+        assert!(why.contains("no origin/dev in"), "{why}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The shared fixture: tests/unit/agent_merge_proof_parity.bats reads the same rows through

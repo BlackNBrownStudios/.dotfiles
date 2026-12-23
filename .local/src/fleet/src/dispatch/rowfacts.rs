@@ -2,7 +2,7 @@
 //! repo holds, the sprint rows, the gate states, the idle-pool join and the focus projects. Each
 //! that reads rows takes a whole pass's on stdin, so the bash caller makes one store call per pass,
 //! never one per row. P215 adds the tier-3 skips, cleanup verdict and scope hold: `row-holds` answers
-//! the first two to the shell (row_holds_load), and the walk (candidates.rs, P265) reads all three in
+//! the first two to the shell (cleanup_row), and the walk (candidates.rs, P265) reads all three in
 //! process, as it does the pure row facts (walk.rs).
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
@@ -236,7 +236,7 @@ fn ere_literal(s: &str) -> String {
     out
 }
 
-/// `t3_skip_into`: what holds the row off tier 3 by its kind (`kind/<kind>`, when the skip list
+/// What holds the row off tier 3 by its kind (`kind/<kind>`, when the skip list
 /// names a kind) or the first tag the skip list matches, then, failing those, the whole match of
 /// the skip words in its text. Both matched case-blind; a tag is a word opening on `#` with a `/`.
 pub fn t3_skips(text: &str, kind: &str, h: &Holds) -> (String, String) {
@@ -263,7 +263,7 @@ pub fn t3_skips(text: &str, kind: &str, h: &Holds) -> (String, String) {
     (tag, full)
 }
 
-/// `cleanup_row_set`'s verdict on a row of a cleanup project: 0 when its kind's `cleanup` (`true`,
+/// The verdict on a row of a cleanup project: 0 when its kind's `cleanup` (`true`,
 /// or a pattern its text matches case-blind) takes it and cleanup_not does not name it, else 1.
 pub fn cleanup_of(text: &str, cleanup: &str, h: &Holds) -> u8 {
     let body = said(text);

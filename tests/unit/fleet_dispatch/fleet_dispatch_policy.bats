@@ -389,11 +389,15 @@ J
 
 @test "legal-pr: a restart with no verdict in force still reads the row's earlier item's tag" {
   project game beta "$SANDBOX/repos/game"
-  run pr_rule_verdict legal-pr game agent gm-22
-  assert_failure
-  agent-queue add --project game --slug gm-22 --tags 'legal-pr' "docs(docs): privacy pages" >/dev/null
-  run pr_rule_verdict legal-pr game agent gm-22
-  assert_success
+  local k
+  for k in 'gm-22 legal-pr' 'gm-23 docs'; do   # gm-23, whose earlier item has no such tag, is the negative control
+    agent-queue add --project game --slug "${k% *}" --from "board:game:${k% *}" --tags "${k#* }" "docs(docs): privacy pages" >/dev/null
+    agent-queue move "${k% *}" done --status ok >/dev/null 2>&1
+    row game agent "${k% *}" "- [/] docs(docs): privacy pages <!-- id:${k% *} -->"
+    run cmd_promote --agent --project game --profile bnb --restart --raw "- [/] docs(docs): privacy pages <!-- id:${k% *} -->"
+    assert_success
+  done
+  assert_equal "$(agent-queue list --state queued --json | jq -r '"\(.slug) \(.tags // "")"' | sort | paste -sd,)" 'gm-22 legal-pr,gm-23 '
 }
 
 @test "legal-pr: the brief runs --pr-only with compliance-counsel and parks the PR with pr_owner human" {

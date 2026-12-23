@@ -68,7 +68,7 @@ pub(super) fn listing(c: &Call) -> Result<(i32, Vec<Value>), String> {
 /// What a pass hands a walk on stdin, `gates GS judged GS idle`, and what a caller adds after a
 /// third GS.
 pub(super) struct Input<'a> {
-    gates: &'a str,
+    pub(super) gates: &'a str,
     held: HashSet<String>,
     idle: &'a str,
     pub(super) rest: &'a str,
@@ -114,23 +114,36 @@ fn line_set(lines: impl Iterator<Item = String>) -> HashSet<String> {
     lines.filter(|l| !l.is_empty()).collect()
 }
 
-/// The gates of the pass (load_gates): the scope holds in force and, by gate tag (`tag@row id` for a
-/// grant), its state and gate_wait's clause.
-struct Gates {
+/// A gate: its state, the queue words its item takes once it clears, and gate_wait's clause.
+#[derive(Default)]
+struct Gate {
+    state: String,
+    queue: String,
+    say: String,
+}
+
+/// The gates of the pass (load_gates): the scope holds in force and each gate by its tag (`tag@row id`
+/// for a grant).
+pub(super) struct Gates {
     scopes: String,
-    by_tag: HashMap<String, (String, String)>,
+    by_tag: HashMap<String, Gate>,
 }
 
 impl Gates {
     /// `store gates`' answer: the scope holds, RS, a `tag US state US why US queue US clause` line a gate.
-    fn parse(text: &str) -> Gates {
+    pub(super) fn parse(text: &str) -> Gates {
         let (scopes, rest) = text.split_once('\x1e').unwrap_or((text, ""));
         let by_tag = rest
             .lines()
             .filter_map(|l| {
                 let f: Vec<&str> = l.splitn(5, '\x1f').collect();
                 let at = |i: usize| f.get(i).copied().unwrap_or("").to_string();
-                (!at(0).is_empty()).then(|| (at(0), (at(1), at(4))))
+                let gate = || Gate {
+                    state: at(1),
+                    queue: at(3),
+                    say: at(4),
+                };
+                (!at(0).is_empty()).then(|| (at(0), gate()))
             })
             .collect();
         Gates {
@@ -139,16 +152,31 @@ impl Gates {
         }
     }
 
+    /// The gate's state; None for a tag that is no gate.
+    pub(super) fn state(&self, tag: &str) -> Option<&str> {
+        self.by_tag.get(tag).map(|g| g.state.as_str())
+    }
+
+    /// The gate counts as clear from here on.
+    pub(super) fn clear(&mut self, tag: &str) {
+        self.by_tag.entry(tag.to_string()).or_default().state = "clear".into();
+    }
+
+    /// The queue words the gate leaves on the item it held.
+    pub(super) fn queue(&self, tag: &str) -> &str {
+        self.by_tag.get(tag).map_or("", |g| &g.queue)
+    }
+
     /// gate_wait: why the row may not start yet, a clause a gate that is not clear; a line for the
     /// row's own id (a grant) is read before the tag's.
-    fn wait(&self, gates: &str, id: &str) -> String {
+    pub(super) fn wait(&self, gates: &str, id: &str) -> String {
         let clause = |g: &str| {
             let own = (!id.is_empty())
                 .then(|| self.by_tag.get(&format!("{g}@{id}")))
                 .flatten();
             match own.or_else(|| self.by_tag.get(g)) {
-                Some((state, _)) if state == "clear" => None,
-                Some((_, say)) if !say.is_empty() => Some(say.clone()),
+                Some(g) if g.state == "clear" => None,
+                Some(g) if !g.say.is_empty() => Some(g.say.clone()),
                 _ => Some(format!("waits on {g}")),
             }
         };
@@ -299,7 +327,7 @@ impl Feed {
 
 /// `notes ptask`'s `list` as `key TAB row` lines: columns 3 and 4, the key the row's `id:` (which
 /// outlives an edit to its text) when the row carries one.
-fn keyed_rows(list: &str) -> String {
+pub(super) fn keyed_rows(list: &str) -> String {
     let mut out = Vec::new();
     for line in list.lines() {
         let f: Vec<&str> = line.split('\t').collect();
@@ -338,7 +366,7 @@ fn pushed_as(dir: &str) -> String {
 }
 
 /// The `notes` call of a profile; the CLI's own default when it is empty.
-fn notes(profile: &str, words: &[&str]) -> String {
+pub(super) fn notes(profile: &str, words: &[&str]) -> String {
     let mut w = vec!["notes"];
     if !profile.is_empty() {
         w.extend(["--profile", profile]);
@@ -688,11 +716,7 @@ impl<'a> Pass<'a> {
     /// Why the row may not dispatch whatever the judge says: its kind is off, it is a
     /// parent (which closes when its children do), or a scope hold covers its work.
     fn off(&self, l: &Loaded, row: &Row) -> String {
-        if l.kinds
-            .0
-            .iter()
-            .any(|(n, k)| n == row.kind && k.enabled != "true")
-        {
+        if l.kinds.off(row.kind) {
             return format!("kind {} is off", row.kind);
         }
         match &l.feed.parents {
@@ -731,22 +755,13 @@ impl<'a> Pass<'a> {
         ) && (judging || self.pr_rule_verdict("auth-pr", project, "agent", row.key))
     }
 
-    /// pr_rule_verdict: the row's item carries the rule as a tag, or the row's verdict in force is a
+    /// The row's item carries the rule as a tag, or the row's verdict in force is a
     /// dispatch under it.
     fn pr_rule_verdict(&self, rule: &str, project: &str, lane: &str, key: &str) -> bool {
-        sys::show(key).is_some_and(|it| has_tag(&it, rule))
-            || self
-                .verdicts
-                .get_or_init(|| latest().unwrap_or_default())
-                .iter()
-                .any(|v| {
-                    let at = |k: &str| v.at(k).as_str().unwrap_or("").to_string();
-                    at("project") == project
-                        && at("owner") == lane
-                        && at("key") == key
-                        && at("verdict") == "dispatch"
-                        && at("rule") == rule
-                })
+        sys::show(key).is_some_and(|it| has_tag(&it, rule)) || {
+            let all = self.verdicts.get_or_init(|| latest().unwrap_or_default());
+            ruled(all, rule, project, lane, key)
+        }
     }
 
     /// The worker that takes an open row; None for a row none takes that the walk does not list.
@@ -964,6 +979,18 @@ fn read_feed(detail_chars: usize, gates: &Gates) -> Option<Feed> {
     feed
 }
 
+/// Whether the row's verdict in force is a dispatch under `rule`.
+pub(super) fn ruled(verdicts: &[Value], rule: &str, project: &str, lane: &str, key: &str) -> bool {
+    verdicts.iter().any(|v| {
+        let is = |k: &str, want: &str| v.at(k).as_str() == Some(want);
+        is("project", project)
+            && is("owner", lane)
+            && is("key", key)
+            && is("verdict", "dispatch")
+            && is("rule", rule)
+    })
+}
+
 /// Whether `repo` took a commit in the last 24 hours, suggest's `active`.
 fn committed_today(repo: &str) -> bool {
     let args = ["log", "-1", "--since=24.hours", "--format=%h"];
@@ -971,8 +998,11 @@ fn committed_today(repo: &str) -> bool {
 }
 
 /// The kind registry; the Err is the exit for one that does not parse.
-fn load_kinds() -> Result<Kinds, i32> {
-    let file = PathBuf::from(var("DISPATCH_KINDS"));
+pub(super) fn load_kinds() -> Result<Kinds, i32> {
+    let file = PathBuf::from(sys::or_home(
+        "DISPATCH_KINDS",
+        ".config/fleet-dispatch/kinds.json",
+    ));
     if std::fs::File::open(&file).is_err() {
         say(
             sys::TOOL,

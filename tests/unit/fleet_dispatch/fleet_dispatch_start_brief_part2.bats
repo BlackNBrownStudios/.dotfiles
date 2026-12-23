@@ -70,7 +70,7 @@ load 'common'
 
 
 # 2026-12-01 (ar-7228): a loop of promotes (one per row) read the whole board three times each in fleet-dispatch's
-# own code (parent_gate, sprint_rows_ready, the brief), on top of the one agent-queue gate makes.
+# own code (its parent check, its sprint check, the brief), on top of the one agent-queue gate makes.
 @test "a promote reads the board through promote_feed: once for the promote, none for the next inside the time to live" {
   project game beta "$SANDBOX/repos/game"
   row game agent 'tidy the loader' '- [ ] tidy the loader <!-- id:gm-1 -->'
@@ -93,7 +93,7 @@ load 'common'
   [ -n "$(qitem queued gm-3)" ] || fail "gm-3 was not queued"
   b3=$(boards)
   assert_equal "$(( (b1 - b0) - (b2 - b1) ))" 1
-  [ $(( b3 - b2 )) -ge $(( b1 - b0 + 1 )) ] || fail "reads: $(( b1 - b0 )) with the cache cold, $(( b2 - b1 )) warm, $(( b3 - b2 )) with none"
+  assert_equal "$(( b3 - b2 ))" "$(( b1 - b0 ))"
 }
 
 

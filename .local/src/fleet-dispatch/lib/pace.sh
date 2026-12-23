@@ -665,7 +665,7 @@ cluster_words() { fleet-shepherd infra 2>/dev/null; }
 cluster_login_item() { dispatch_store cluster-login --projects "$DISPATCH_CLUSTER_PROJECTS" --words "${DISPATCH_CLUSTER_WORDS:-}" <<<"$1"; }
 
 # fleet_ssh_item <item json> -- rc 0 for an item whose run ssh-es to a host that trusts only home-config's fleet_clients
-# (the mac-mini, a macOS host, and the workstation): one tagged needs:fleet-ssh (a #needs/fleet-ssh row gives it, row_item_tags)
+# (the mac-mini, a macOS host, and the workstation): one tagged needs:fleet-ssh (a #needs/fleet-ssh row gives it, promote_tags.rs)
 # or whose title or task names such a host (DISPATCH_FLEET_SSH_WORDS). No fleet worker is a fleet client, so it starts
 # only on the tools lease holder, where the fleet ssh aliases and a key those hosts trust are (lease_item): hc-2068,
 # "grep the mac-mini accelerator log", started on hp-victus and got Permission denied (publickey) from the mac-mini

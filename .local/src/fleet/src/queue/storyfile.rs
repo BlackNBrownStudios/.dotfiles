@@ -71,7 +71,7 @@ fn interrupt_tag(tags: &str) -> bool {
 
 /// The board tag (no `#`) of each `needs:<x>` item tag, `needs/<x>`: a needs tag routes the item, it is no
 /// gate, so it rides on the row. A row that goes to the outbox is filed by triage and promoted as a new item
-/// whose tags come from the row (fleet-dispatch `row_item_tags`), so without it the tag is lost (ar-9651: a
+/// whose tags come from the row (dispatch/promote_tags.rs), so without it the tag is lost (ar-9651: a
 /// needs:workflow-scope row could start on a host whose gh token cannot push workflows).
 fn needs_tags(tags: &str) -> Vec<String> {
     tags.split_whitespace()

@@ -1,6 +1,6 @@
 //! The board walk's loads that read outside the crate (P257 of the port plan): the gate states and
 //! scope holds (load_gates), the kind registry (load_kinds), and each row's
-//! kind from the grammar's one home, `notes row parse`, which row-holds reads (row_holds_load). The
+//! kind from the grammar's one home, `notes row parse`, which row-holds and promote read. The
 //! walk (candidates.rs) calls them in process, and what stays bash calls them through the ops below.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
@@ -132,6 +132,12 @@ impl Kinds {
             })
             .collect();
         Some(Kinds(kinds))
+    }
+
+    /// Whether the registry turns the kind off; one it does not know dispatches.
+    pub fn off(&self, kind: &str) -> bool {
+        let k = self.0.iter().find(|(n, _)| n == kind);
+        k.is_some_and(|(_, k)| k.enabled != "true")
     }
 
     /// The kind's place in the order; 1 for a kind the registry does not know.

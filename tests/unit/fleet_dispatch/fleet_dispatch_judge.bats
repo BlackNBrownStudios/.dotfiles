@@ -337,7 +337,7 @@ EOF
 }
 
 # 2026-11-23 (ar-5954): a returned row gained #at/2026-12-02/0900 after the pass read its gates, and the fill
-# started it anyway: promote ignored every gate tag GATE_ST did not know, so the item had no at: hold.
+# started it anyway: promote ignored every gate tag the pass had not read, so the item had no at: hold.
 @test "promote: a gate the row gained after the pass read its gates is read now, and the row waits on it (ar-5954)" {
   project game beta "$SANDBOX/repos/game"
   row game agent ga-1 "- [ ] fix(game): returned row $T <!-- id:ga-1 -->"

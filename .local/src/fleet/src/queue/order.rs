@@ -15,7 +15,7 @@
 //! An item that works an open board row ranks by that row's priority (row_prio, from
 //! storyprio::row_prios), so a retag re-ranks it and the item's own line is only the fallback when
 //! notes cannot answer (ar-3011). Two keep their own: a red, whose priority its filer set, and a
-//! cleanup item on a #low row, which dispatch promotes at high (fleet-dispatch row_priority) and so
+//! cleanup item on a #low row, which dispatch promotes at high (dispatch/promote.rs) and so
 //! still ranks high. The board read runs while the mix counts: each took about 0.15 s of a queued
 //! listing on hp-victus, one after the other (ar-9524). `--feed <file>` gets that board read for the
 //! listing's sizes (sizing_join) to reuse; a failed write costs only that reuse.
