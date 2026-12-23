@@ -6,11 +6,13 @@
 
 load 'common'
 
-# stranded <ref> <checks> <mergeable> [url] [class] -- one PR fleet-bench prs lists as stranded (or class) with no owner
+# stranded <ref> <checks> <mergeable> [url] [class] -- one PR fleet-bench prs lists as stranded (or class) with no
+# owner, read at head PR_HEAD (the sha gh_head answers)
 stranded() {
   local url=${4:-https://github.com/${1%#*}/pull/${1##*#}}
   jq -nc --arg r "$1" --arg c "$2" --arg m "$3" --arg u "$url" --arg k "${5:-stranded}" \
-    '{ref: $r, url: $u, checks: $c, mergeable: $m, title: "fix(x): work", class: $k, owner: null}' >> "$SANDBOX/prs.jsonl"
+    --arg h "${PR_HEAD:-0123456789abcdef0123456789abcdef01234567}" \
+    '{ref: $r, url: $u, head: $h, checks: $c, mergeable: $m, title: "fix(x): work", class: $k, owner: null}' >> "$SANDBOX/prs.jsonl"
 }
 
 # adopt_prs [--dry-run] -- the native verb, as the pass runs it, over the report the watch's probe left in the bench
@@ -132,8 +134,9 @@ gh_head() {
 @test "adopt-prs: a stranded Forgejo PR (host/owner/repo#N) gets an owner item recorded as the bare owner/repo#N, its head read by so_pr_view, never gh pr view; one whose bare ref resolves to no Forgejo repo is left alone (ar-9902)" {
   project game beta "$SANDBOX/repos/game"
   : > "$SANDBOX/prs.jsonl"
-  stranded git.example/o/game#9 SUCCESS UNKNOWN https://git.example/o/game/pulls/9
-  stranded git.example/o/game#10 FAILURE UNKNOWN https://git.example/o/game/pulls/10
+  local h=fedcba9876543210fedcba9876543210fedcba98
+  PR_HEAD=$h stranded git.example/o/game#9 SUCCESS UNKNOWN https://git.example/o/game/pulls/9
+  PR_HEAD=$h stranded git.example/o/game#10 FAILURE UNKNOWN https://git.example/o/game/pulls/10
   # #11's bare ref resolves to no Forgejo repo (no remote or map names it), so it would be read on the GitHub mirror.
   stranded git.example/o/game#11 SUCCESS UNKNOWN https://git.example/o/game/pulls/11
   gh_head
@@ -149,7 +152,6 @@ gh_head() {
   [ -z "$(agent-queue show pr-o-game-11 --json 2>/dev/null)" ] || fail "pr-o-game-11 was adopted on a ref that reads another forge"
   run cat "$FLEET_DISPATCH_JOURNAL"
   assert_output --partial 'adopt-prs: PR git.example/o/game#11 is stranded, but neither a remote of'
-  local h=fedcba9876543210fedcba9876543210fedcba98
   assert_equal "$(agent-queue show pr-o-game-9 --json | jq -r '[.state, .mode, .pr, .pr_owner, .land_tries, .tags] | join("|")')" "queued|oneshot|o/game#9|land|1 $h|adopt"
   assert_equal "$(agent-queue show pr-o-game-10 --json | jq -r '[.state, .pr, .pr_owner, .fix_tries] | join("|")')" "queued|o/game#10|fix|1 $h"
   assert_called 'so_pr_view o/game#9 state,headRefOid '
@@ -209,6 +211,23 @@ jq -nr --arg s "$s" "{state: \$s, headRefOid: \"0123456789abcdef0123456789abcdef
   refute_output --partial 'o/game#51'
   run cat "$FLEET_DISPATCH_JOURNAL"
   assert_output --partial 'PR o/game#51 is stranded, but it is no longer open'
+}
+
+@test "adopt-prs: a PR pushed to since the report, or one a report without heads lists, is not adopted on the old head's checks; its neighbour at the report's head is (ar-11090)" {
+  project game beta "$SANDBOX/repos/game"
+  : > "$SANDBOX/prs.jsonl"
+  # The report read #55 red at a head its author has since pushed past.
+  PR_HEAD=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa stranded o/game#55 FAILURE MERGEABLE
+  stranded o/game#56 FAILURE MERGEABLE
+  stranded o/game#57 FAILURE MERGEABLE
+  jq -c 'if .ref == "o/game#57" then del(.head) else . end' "$SANDBOX/prs.jsonl" > "$SANDBOX/p2" && mv "$SANDBOX/p2" "$SANDBOX/prs.jsonl"
+  gh_head
+  run adopt_prs
+  assert_success
+  assert_output 'adopted o/game#56 as pr-o-game-56 (fix-ci)'
+  run cat "$FLEET_DISPATCH_JOURNAL"
+  assert_output --partial 'PR o/game#55 is stranded, but its head is not the one the report read'
+  assert_output --partial 'PR o/game#57 is stranded, but its head is not the one the report read'
 }
 
 @test "adopt-prs: a PR another item came to own after the report was written gets no second owner; its neighbour is still adopted (ar-11090)" {

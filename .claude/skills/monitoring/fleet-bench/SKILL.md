@@ -197,7 +197,7 @@ State is in `~/.agent/bench/` (override with `FLEET_BENCH_DIR`).
 | `epic-baselines.jsonl` | open epic first seen, and each scope change | `project`, `epic`, `made_epoch`, `reason` (first seen, scope), `total`, `total_weight`, `p50`, `slow`, `cal_p50`, `basis` |
 | `<outcomes>/<project>/epics/scores.jsonl` | epic baseline once its rows landed | `made_epoch`, `landed_epoch`, `pred_p50`, `pred_slow`, `ratio`, `error_min`, `within_slow`, `verdict` (ahead, behind), `baselines`, `prs` |
 | `findings.jsonl` | firing finding per sample | `epoch`, `rule`, `scope`, `episode`, `decision_class`, `evidence`, `conclusion`, `cost`, `fact` |
-| `prs.json` | (one object) | the last good `prs` read: `as_of`, `prs[]`; `fleet-dispatch adopt-prs` acts on it for 2 hours |
+| `prs.json` | (one object) | the last good `prs` read: `as_of`, `prs[]`; `fleet-dispatch adopt-prs` acts on it for 2 hours, on a PR still at the `head` it names |
 | `responses.jsonl` | act on a finding (`respond`) | `epoch`, `fact`, `actor`, `action` (paged, asked, filed-row, cancelled, fixed), `ref` |
 
 - **Phase time.** Each plan file is its own timeline, so a session that starts a new plan does not count the switch as a phase. A phase is measured only when the samples saw both its start and its end, so a session's first phase on the record is never measured (it may have started hours earlier). When one sample sees two phases tick at once, the gap is split evenly between them. The time includes waiting on the human.

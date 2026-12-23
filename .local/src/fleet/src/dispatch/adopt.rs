@@ -8,8 +8,8 @@
 //! is the same PR sooner, and pr-blocked tripped on it with nobody to own it (ar-9893).
 //!
 //! It reads the PRs from the bench store's report (bench_store::prs), which the probe that tripped the
-//! watch wrote, and files no owner for one its forge no longer reads as open or one a live item has
-//! come to own since (unowned).
+//! watch wrote, and files no owner for one its forge no longer reads as open at the head the
+//! report read (head_of) or one a live item has come to own since (unowned).
 //!
 //! A GitHub PR, or a Forgejo one, which fleet-bench names host/owner/repo#N: its item records the
 //! bare owner/repo#N, as every Forgejo item does (ar-9902). A PR on neither forge is left alone. A
@@ -43,6 +43,7 @@ struct Ctx {
 struct Pr {
     full: String,
     url: String,
+    head: String,
     checks: String,
     mergeable: String,
     title: String,
@@ -179,6 +180,7 @@ fn rows() -> Result<Vec<Pr>, String> {
         .map(|p| Pr {
             full: json::join_cell(p.at("ref")),
             url: key_text(p, "url"),
+            head: key_text(p, "head"),
             checks: key_text(p, "checks"),
             mergeable: key_text(p, "mergeable"),
             title: one_line(key_text(p, "title")),
@@ -244,7 +246,7 @@ fn adopt(cx: &Ctx, pr: &Pr) -> bool {
         println!("would adopt {rf} as {slug} ({label}{why})");
         return false;
     }
-    let head = match head_of(&pr.full, &rf, &project) {
+    let head = match head_of(pr, &rf, &project) {
         Ok(h) => h,
         Err(e) => {
             logline(&format!(
@@ -316,11 +318,13 @@ fn covered(cx: &Ctx, rf: &str, class: &str) -> Option<String> {
     Some(project)
 }
 
-/// The head sha of a PR still open (the report can be hours old), read by forge-pr's view where ref-forge says, as the briefs and agent-land
+/// The head sha of a PR still open at the head the report read, for the report can be hours old and a
+/// push since makes its checks and mergeable another commit's. Read by forge-pr's view where ref-forge says, as the briefs and agent-land
 /// read the bare ref. A Forgejo PR whose bare ref no remote of the checkout or the project map
 /// resolves to its repo is not read: its owner would work the GitHub mirror's same-numbered PR,
 /// so it waits for the remote or the map to name it.
-fn head_of(full: &str, rf: &str, project: &str) -> Result<String, String> {
+fn head_of(pr: &Pr, rf: &str, project: &str) -> Result<String, String> {
+    let full = pr.full.as_str();
     let dir = pr_dir(rf, project);
     if full != rf && ref_forge(rf, &dir).1 != split_ref(full).0 {
         let at = if dir.is_empty() { "no checkout" } else { &dir };
@@ -334,6 +338,11 @@ fn head_of(full: &str, rf: &str, project: &str) -> Result<String, String> {
     let head = r.out.trim().to_string();
     if !r.ok() || head.is_empty() {
         return Err("it is no longer open, or its forge did not give its head".into());
+    }
+    if head != pr.head {
+        return Err(
+            "its head is not the one the report read, so its checks there say nothing of it".into(),
+        );
     }
     Ok(head)
 }

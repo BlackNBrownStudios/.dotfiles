@@ -665,7 +665,7 @@ lane_fixture() {
   jq -cn --arg c "$c" '
     def lane($n): {context: "Landing lane", state: "PENDING", description: "waiting for lane, #\($n) holds it"};
     def node($n; $nodes): {number: $n, title: "t", isDraft: false, createdAt: $c, updatedAt: $c, mergeable: "MERGEABLE", isInMergeQueue: false,
-      url: "u", headRefName: "b\($n)", repository: {nameWithOwner: "o/ucp"},
+      url: "u", headRefName: "b\($n)", headRefOid: "s\($n)", repository: {nameWithOwner: "o/ucp"},
       commits: {nodes: [{commit: {committedDate: $c, statusCheckRollup: {state: "PENDING", contexts: {totalCount: ($nodes | length), nodes: $nodes}}}}]}};
     {data: {search: {pageInfo: {hasNextPage: false}, nodes: [
       node(4017; [{name: "Checks (harness)", status: "COMPLETED"}, lane(4012)]),
@@ -683,6 +683,8 @@ lane_fixture() {
   lane_fixture
   run "$SUBJECT" prs --json
   assert_success
+  # the head each PR's checks were read at, which adopt-prs holds it to
+  assert_equal "$(jq -c '[.prs[].head]' <<<"$output")" '["s4017","s4012","s4020"]'
   [ "$(jq -c '[.prs[] | [.ref, .checks, .lane_holder, .class]]' <<<"$output")" = \
     '[["o/ucp#4017","LANE",4012,"none"],["o/ucp#4012","PENDING",null,"blocked"],["o/ucp#4020","PENDING",null,"blocked"]]' ]
   run "$SUBJECT" prs
