@@ -577,8 +577,6 @@ item_pinned() {
 # Work waits only on work that changes the same files (lock_holders, the rule and its why: fleet/src/dispatch/locks.rs), and each
 # item left out for it is named with its gate once a pass (runnable_held, held_mark; ar-9880).
 # A job item is no session: it takes no run unit and no pace, so start_jobs starts it and no pick or count sees it.
-# RUNNABLE_JQ is that rule once for the jq that reads a queued item (room_record).
-RUNNABLE_JQ='def runnable: .hold == null and (.mode // "") != "job";'
 runnable() { runnable_read kept "$@"; }
 # runnable_held -> the queued items runnable leaves out, one JSON object a line, each with held: {gate, by}: gate live
 # (by: its live session) or files (by: the item that holds a lock it names, and lock: that key). held_mark names each.
@@ -609,7 +607,7 @@ main() {
   case "${1:-}" in
     run)
       PASS_TIMES='' PASS_MARK=$SECONDS
-      shift; local room_line='' room_picks=0 room_reads='' JUDGE_NOWAIT=1; cmd_run "$@"; start_failed_end $?; local rc=$?; room_flush "$rc"   # the pass's last room read (room_record), once its picks are known; a failed pass held none
+      shift; local room_reads='' JUDGE_NOWAIT=1; cmd_run "$@"; start_failed_end $?; local rc=$?
       local ran=$PASS_TIMES   # empty when the pass lost the lock (a NOOP) or left before the gates
       pass_mark "rest (${STARTED:-0} started)"
       # After the pass, under its lock: a canary its source holds goes back to its lane (held_return). What stays queued behind another red says so (outside_mark), and what runnable holds is named on the chain log (held_mark).
@@ -635,7 +633,7 @@ main() {
       [ -z "$past" ] || rm -f "$DIR/.beside-open"
       pass_steps_end "$ran" "$held"
       return "$rc" ;;
-    kick) local room_line='' room_picks=0 room_reads='' krc; trap 'room_flush 143; exit 143' TERM; cmd_kick; krc=$?; signal_exit TERM; room_flush "$krc"; return "$krc" ;;   # as run: the round's last room read; a stopped kick (its unit's stop) writes it too, owing what fit
+    kick) local room_reads=''; cmd_kick ;;
     candidates) load_pool_idle; OFF_SAY=1 cmd_candidates ;;
     suggest) shift; if [ "${1:-}" = --write ]; then candidates_write; else cmd_suggest "$@"; fi ;;
     fill) shift; cmd_fill "$@" ;;

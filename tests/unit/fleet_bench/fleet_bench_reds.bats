@@ -39,7 +39,7 @@ load 'common'
   assert_equal "$(jq -r '.reds_unfixed["7d"]' <<<"$output")" 3
 }
 
-# 2026-12-07: fleet-bottleneck read 9 "fixed" merges in 7 days, each green at the read and red again a day later.
+# 2026-12-07: one watch read 9 "fixed" merges in 7 days, each green at the read and red again a day later.
 @test "reds: a merged fix its red was queued again after came back, red now or not; the loops head the text" {
   log_triage_setup
   : > "$AGENTCTL_STATE_DIR/runs.jsonl"

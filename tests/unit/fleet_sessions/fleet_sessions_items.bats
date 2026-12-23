@@ -686,7 +686,7 @@ load 'common'
 
 @test "end to end: a session whose own ask the human parked waits on the human's later step: NEEDS, never STALLED, and its window reopens on the answer (ar-7872)" {
   # 2026-11-29 06:55: parks moved dotfiles-agent-29, -55 and platform-agent-3 to STALLED for about an hour, so they
-  # counted in the fleet-bottleneck KPI (fleet-bench counts STALLED samples only): pending_asks dropped a parked ask.
+  # counted as stalled time (fleet-bench counts STALLED samples only): pending_asks dropped a parked ask.
   landed_fixture
   export ASK_ROOT="$HOME/.agent/asks"
   mkdir -p "$ASK_ROOT/demo"

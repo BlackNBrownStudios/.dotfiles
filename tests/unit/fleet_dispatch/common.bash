@@ -1393,12 +1393,6 @@ trainee_why() { trainee_store trainee-why ${2:+--harness "$2"} <<<"$1"; }
 # gateway_up -- the gateway's /health/readiness answers healthy, as LiteLLM does with its db connected.
 gateway_up() { stub curl 'echo "curl $*" >> "$NOTES_FIXTURE/calls.log"; echo "{\"status\":\"healthy\",\"db\":\"connected\"}"'; }
 
-# kpi_bar <n> -- the kpi-thresholds file row-state reads its bar from (and so row_state_write, which starved reads), with board_unowned_rows_max=<n>.
-kpi_bar() {
-  export KPI_THRESHOLDS="$SANDBOX/kpi-thresholds"
-  printf 'board_unowned_rows_max=%s\n' "$1" > "$KPI_THRESHOLDS"
-}
-
 # Use real lock contention without spending the production wait in a test.
 start_locks_now() {
   local real_flock

@@ -13,8 +13,6 @@ use std::path::Path;
 pub struct Sources<'a> {
     pub t: i64,
     pub registry: &'a Path,
-    /// kpi-thresholds as one JSON object
-    pub limits: &'a Path,
     pub profile: &'a str,
     pub ingest: Option<&'a Path>,
     /// the runner confs (LEDGER_CONF_DIR), whose NAMEs are the flow's runner doors
@@ -145,7 +143,6 @@ pub fn json(src: &Sources) -> Result<Value, String> {
         runners: runners(src.conf_dir),
         ingest: src.ingest.and_then(read).map(|text| read_ingest(&text, t)),
         intake: intake_at(src.intake_dir, src.intake_tail, t),
-        limits: board::first(src.limits).unwrap_or(Value::Null),
         stop: first_where(src.stopped, |v| matches!(v, Value::Obj(_))),
         items: all(src.items),
         done: all(src.done),

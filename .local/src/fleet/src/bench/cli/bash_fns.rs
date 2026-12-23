@@ -1,6 +1,6 @@
 //! Ops that each replace one fleet-bench bash function whole, its body now one call to the op
 //! (bash-callgraph's band 0, plan P144), or the jq of one in band 1 whose reads stay bash (plan
-//! P145: waits, close-start, trainee-days, vitals; plan P146, `band1`: the jq, awk and sed of
+//! P145: waits, trainee-days, vitals; plan P146, `band1`: the jq, awk and sed of
 //! chain, core, findings and scorecard; plan P147, `band2`: those of kpi, forecast and sample at
 //! depth 2 and 3). The canary verb is native (plan P248, bench/canary_cmd), which calls verdict
 //! and ablate here in-process; canary-tasks, canary-source-why and canary-retire
@@ -13,7 +13,7 @@ use super::{
 };
 use crate::bench::canary_cmd::{read_tasks, retire, source_why, task_files, Queue};
 use crate::bench::chain_local::{self as chain, Local};
-use crate::bench::kpi_logs::{self, CloseStart};
+use crate::bench::kpi_logs;
 use crate::bench::{canary as can, items, kpi, prio, prom, sample, scorecard};
 use crate::bench::{vals, waits};
 use crate::json::{self, Value};
@@ -36,7 +36,6 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
             print(&(vals::kv_json(&text_of(None)?).to_pretty() + "\n"))?;
         }
         "waits" => waits_op(c)?,
-        "close-start" => close_start(c)?,
         "trainee-days" => {
             flags_only(c, &["--now", "--lanes", "--floor"])?;
             let read = |f| Ok::<_, Fail>(lossy(need(c, f)?).unwrap_or_default());
@@ -125,13 +124,6 @@ fn band1(c: &Call) -> Result<bool, Fail> {
                     .filter(scorecard::claimed)
                     .collect::<Vec<_>>(),
             )?;
-        }
-        "kv-last" => {
-            flags_only(c, &["--key"])?;
-            match vals::kv_last(&text_of(None)?, need(c, "--key")?) {
-                Some(v) => print(v)?,
-                None => return Err(Fail::No),
-            }
         }
         _ => return band2(c),
     }
@@ -357,33 +349,6 @@ fn waits_op(c: &Call) -> Result<(), Fail> {
         Some(_) => print(&(d.to_json() + "\n")),
         None => print(&waits::waits_text(&d)),
     }
-}
-
-/// close-start: the room log and the done and active items, as of --now.
-fn close_start(c: &Call) -> Result<(), Fail> {
-    let f = [
-        "--now", "--since", "--ten", "--look", "--room", "--done", "--act",
-    ];
-    flags_only(c, &f)?;
-    let ten = match need(c, "--ten")? {
-        "" => None,
-        _ => Some(whole::<i64>(c, "--ten")?),
-    };
-    let (room, done, act) = (
-        values_of(c, "--room")?,
-        values_of(c, "--done")?,
-        values_of(c, "--act")?,
-    );
-    let v = kpi_logs::close_start(&CloseStart {
-        t: whole(c, "--now")?,
-        since: whole(c, "--since")?,
-        ten,
-        look: whole(c, "--look")?,
-        room: &room,
-        done: &done,
-        act: &act,
-    });
-    print(&(v.to_json() + "\n"))
 }
 
 /// canary ablate: the verb's own words after `--`, refused as the bash refused them (exit 2), and
