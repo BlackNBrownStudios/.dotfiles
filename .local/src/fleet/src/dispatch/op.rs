@@ -82,6 +82,17 @@ pub(crate) fn verdict(yes: bool) -> i32 {
     i32::from(!yes)
 }
 
+/// A predicate's reason on stdout and exit 1, or nothing and exit 0.
+pub(crate) fn answer(why: Option<String>) -> i32 {
+    match why {
+        Some(why) => {
+            emit(why);
+            1
+        }
+        None => 0,
+    }
+}
+
 /// Whether the item on stdin passes `is`; a text that is no JSON is no item, as jq -e read it false.
 pub(crate) fn item_is(c: &Call, is: impl Fn(&Value) -> bool) -> Result<bool, String> {
     Ok(json::parse(c.stdin_text()?.trim()).is_some_and(|it| is(&it)))

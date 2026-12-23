@@ -1,23 +1,23 @@
-//! Whether a trainee or a direct run takes a row: the gate the floor, `trainee-pool` and launch.sh's
-//! route ask (row_why and, for a trainee, its points, kind, project and the files its words
-//! name). Whether a harness is open is not asked here: the ladder gate is bash's (ladder_open_why),
-//! shared with routing and the canary return.
+//! Whether a trainee or a direct run takes a row: the gate the floor, `trainee-pool` and the route
+//! (routing.rs) ask (row_why and, for a trainee, its points, kind, project and the files its words
+//! name). Whether a harness is open is the ladder gate's, source_gate.rs, which the canary return
+//! reads too.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table). Each reads the settings
 //! trainee.sh exports (trainee_store) and answers 0 for a row a run takes, else 1 with the reason:
-//! trainee-why [--harness H]            why no trainee takes the item on stdin, with H no candidate on that harness
-//! ladder-row-why --who W               why no ladder run of W takes the item on stdin, at tier 1 (direct_why)
+//! trainee-why [--harness H]            why no trainee takes the item on stdin, with H none on that harness, or no ladder slot open on it
 //! trainee-brief                        a trainee run's brief for the item on stdin, naming the trees it stays out of
 //!
 //! `fleet-dispatch trainee-files <repo>`: of the files on stdin, those a sandbox run may change. A
 //! verb, not a store op: another tool asks it (lint-scout).
 
 use super::ladder::{harness_map, project_ok};
-use super::op::{item, text_out, Ops};
+use super::op::{answer, item, text_out, Ops};
+use super::source_gate::Sources;
 use super::sys::{self, TOOL};
 use super::walkload::{row_kinds, Kinds};
 use crate::ask::sys::{run, Opt};
-use crate::call::{emit, need, say};
+use crate::call::{emit, say};
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::kinds::{kind_ok, read_kinds};
@@ -606,31 +606,13 @@ impl Gate {
     }
 }
 
-/// A predicate's reason on stdout and exit 1, or nothing and exit 0.
-fn answer(why: Option<String>) -> i32 {
-    match why {
-        Some(why) => {
-            emit(why);
-            1
-        }
-        None => 0,
-    }
-}
-
 pub(crate) const OPS: &Ops = &[
     ("trainee-why", &["--harness"], 0, |c| {
-        let it = item(c)?;
-        Ok(answer(Gate::load()?.why(&it, c.flag("--harness"))))
-    }),
-    ("ladder-row-why", &["--who"], 0, |c| {
-        let it = item(c)?;
-        let who = need(c, "--who")?;
-        Ok(answer(Gate::load()?.row_why(
-            &it,
-            who,
-            &["1".to_string()],
-            0,
-        )))
+        let (it, gate) = (item(c)?, Gate::load()?);
+        Ok(answer(match c.flag("--harness") {
+            Some(h) => Sources::load().trainee_why(&gate, &it, h),
+            None => gate.why(&it, None),
+        }))
     }),
     ("trainee-brief", &[], 0, |c| {
         let it = item(c)?;

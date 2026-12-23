@@ -80,6 +80,7 @@ pub mod lease;
 pub mod load;
 pub mod marks;
 pub mod snap;
+pub mod source_gate;
 
 use crate::json::Value;
 
