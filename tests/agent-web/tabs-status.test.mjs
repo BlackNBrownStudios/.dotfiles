@@ -25,7 +25,7 @@ const live = (error) => ({
 
 // Sessions (sessions.rs): the table, the header's capacity, the spin-down marker, the watch feed.
 const sessTable = (word) => ({ rows: [], errors: [word], table });
-const cap = { parts: [], live: 0, unlinked: 0, errors: [] };
+const cap = { parts: [], unlinked: 0, errors: [] };
 const watch = (word) => ({ state: { sessions: [] }, transitions: [{ ts: new Date().toISOString(), kind: "note", target: "hub/a:1", text: word, fields: [] }], lanes: { t0: 0, until: 1, lanes: [] } });
 // The fleet (fleet.rs) and the shepherd (shepherd.rs) as Runners, Shepherd and Rundowns read them.
 const fleet = (word) => ({ at: 1793942659, errors: [word], judge: null, workers: [], dispatch: { counts_24h: {}, counts_7d: {}, log_24h: {}, recent: [], partial: false, table } });

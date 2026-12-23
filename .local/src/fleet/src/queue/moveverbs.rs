@@ -26,6 +26,7 @@ use crate::call::{Call, EX_TEMPFAIL};
 use crate::clock;
 use crate::ere::Ere;
 use crate::store::set::{pair, write_header, Pair};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -84,6 +85,8 @@ pub(crate) struct Ends {
     unrated: Vec<String>,
     causes: Vec<String>,
     unrated_causes: Vec<String>,
+    /// END_SAID_<end>, by end.
+    said: HashMap<String, String>,
 }
 
 impl Ends {
@@ -104,8 +107,16 @@ impl Ends {
                 .map(|v| v.split_whitespace().map(String::from).collect())
                 .unwrap_or_default()
         };
+        let reasons: Vec<String> = list("END_REASONS");
+        let keys: Vec<String> = reasons.iter().map(|r| format!("END_SAID_{r}")).collect();
+        let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+        let said = agent_core::conf::kv(text, &keys, &home)
+            .into_iter()
+            .filter_map(|(k, v)| Some((k.strip_prefix("END_SAID_")?.to_string(), v)))
+            .collect();
         Ends {
-            reasons: list("END_REASONS"),
+            said,
+            reasons,
             unrated: list("UNRATED_ENDS"),
             causes: list("MOVE_CAUSES"),
             unrated_causes: list("UNRATED_CAUSES"),
@@ -134,8 +145,18 @@ impl Ends {
         !end.is_empty() && self.unrated.iter().any(|u| u == end)
     }
 
+    /// END_SAID_<end>: the words for an end in a reject reason.
+    pub(crate) fn said(&self, end: &str) -> Option<&str> {
+        self.said.get(end).map(String::as_str)
+    }
+
+    /// MOVE_CAUSES: the causes a move's --cause may name.
+    pub(crate) fn causes(&self) -> &[String] {
+        &self.causes
+    }
+
     /// unrated_cause: a cause whose run is counted and never scored (no cause is none).
-    fn unrated_cause(&self, cause: &str) -> bool {
+    pub(crate) fn unrated_cause(&self, cause: &str) -> bool {
         !cause.is_empty() && self.unrated_causes.iter().any(|u| u == cause)
     }
 
@@ -532,12 +553,14 @@ fn state_write(s: &Setting, m: &Move, f: &Path, why: &str) -> Result<String, i32
         "queued" => write(f, &queued_stamps(f, &now), &REQUEUE_DROPS)?,
         "running" => start_write(s, f, &now)?,
         "review" => {
-            let mut pairs = vec![pair("review", &now)];
+            let (mut pairs, mut drop) = (vec![pair("review", &now)], Vec::new());
             let field = |k: &str| store::field(f, k);
             if let Some(pr) = review_pr(&field("pr"), &field("review_pr"), &field("open_pr")) {
                 pairs.push(pair("pr", &pr));
+                // A merged: from before this pr: is not its landing (ar-11262), as in handoff_stamps.
+                drop.push("merged");
             }
-            write(f, &pairs, &[])?;
+            write(f, &pairs, &drop)?;
         }
         // close-stamp (close.rs) writes the close, end_reason and why in one header write; the run's outcome
         // reads the caller's --end.

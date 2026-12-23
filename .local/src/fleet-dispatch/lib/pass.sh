@@ -33,7 +33,7 @@ settle() {
     x:NOOP | x:BLOCKED) set -- FAILED "triage failed ($TRIAGE_FAILED); $2" ;;
     x:*) set -- "$1" "triage failed ($TRIAGE_FAILED); $2" ;;
   esac
-  case "${JUDGE_RC:-${EARLY_RC:-}}:$1:$2" in   # EARLY_RC: a first batch that failed with rows left to judge (judge_once)
+  case "${JUDGE_RC:-}:$1:$2" in
     :* | 0:* | *:"could not judge"*) ;;
     "$EX_BUDGET":NOOP:*) set -- BLOCKED "budget: $(judge_failed); $2" ;;
     # A gate held the pass, so the gate is its reason and the judge's stop a note before it: as a
@@ -161,7 +161,7 @@ room_fits() {
     it=$(jq -cn --arg s "$slug" 'first(inputs | select(.slug == $s))' <<<"$1")
     need=$(weight_units "$w")
     HOST_AGENT_IT='' HOST_AGENT_IS=$(host_agent "$it"); HOST_AGENT_IT=$it   # read once: host_takers asks it again
-    key="$p $need $(cluster_login_item "$it" && echo cluster) $(fleet_ssh_item "$it" && echo fleetssh) $(dispatch_store item-tag needs:workflow-scope <<<"$it" && echo workflow) $(dispatch_store item-tag needs:lease <<<"$it" && echo lease) $HOST_AGENT_IS"
+    key="$p $need $(lease_causes "$it") $(dispatch_store item-tag needs:workflow-scope <<<"$it" && echo workflow) $HOST_AGENT_IS"
     [ -n "${places[$key]+set}" ] || places[$key]=$(for place in $(host_takers "$it"); do
         [ -n "${HOST_PROBE[$place]:-}" ] && [ -z "$(host_why "$place" "$need")" ] && echo "$place"; done; here_runs "$it" && echo .; true)
     for place in ${places[$key]}; do
@@ -463,10 +463,8 @@ beside_reopen() {
 
 # early_promote -- the one promote: every row the board offers is judged and queued, requested rows first (RANK_JQ), so the
 # preempt and the queue pass see an ask or a sprint row this pass whatever the pace target or a gate holds (ar-3471, ar-3816).
-# A failing judge keeps its JUDGE_RC and JUDGE_WHY for the settle after the queue pass: the starts go on, and the judge is
-# called for one batch (JUDGE_ONE), the rest after the starts. EARLY_RC is fill_day's, EARLY_FILLED its count.
+# A failing judge keeps its JUDGE_RC and JUDGE_WHY for the settle after the queue pass: the starts go on. EARLY_RC is fill_day's, EARLY_FILLED its count.
 early_promote() {
-  local JUDGE_ONE=1
   [ "$DRY" = 1 ] || sync_sprint_tags
   fill_day; EARLY_RC=$? EARLY_FILLED=$FILLED
   [ "$FILLED" = 0 ] || [ "$DRY" = 1 ] || say "promoted $FILLED row(s) ahead of the queue pass"
@@ -796,14 +794,19 @@ cmd_run() {
   wake_loop=1; start_items "$(pass_order "$items")" "$room"
 }
 
-live_canaries() { live_where "$CANARY_JQ"' canary_item'; }
+# live_canaries -> the session name of each canary run that is live.
+live_canaries() {
+  local server sess host
+  active_items | dispatch_store canary-sessions | while read -r server sess host; do session_live "$sess" "$server" "$host" && echo "$sess"; done
+  return 0
+}
 
 # provider_hold_scan -- once a pass: the runs of the last hold window that ended (done, in review, or requeued on a
 # provider end, whose end is its requeued: stamp, ar-3463) on
 # an opencode harness with a source, each classified once by item_end into PROVIDER_ENDS. A run that
 # ended `provider` holds its source until its end plus the harness's provider_hold_min
 # (DISPATCH_PROVIDER_HOLD_MIN when it names none). One ledger row a run, dropped once the run is older
-# than the window; a queued item a trainee or direct run was sent back from (ladder_back, agent claude) is read as a run on its
+# than the window; a queued item a trainee or direct run was sent back from (`trainee-reject`, agent claude) is read as a run on its
 # `trainee:`/`direct:` harness, its hold counted from the requeue that follows the end within minutes; a run item_end cannot read (a worker that does not answer) is asked again next pass.
 # The scan is the dispatcher's, so a hold covers runs on every fleet worker, which a worker's own tail could not.
 provider_hold_scan() {
@@ -837,7 +840,7 @@ provider_hold_scan() {
   done < <({ agent-queue list --json --state done --since "$(date -d "-$win minutes" +%F)" 2>/dev/null; agent-queue list --json --state review 2>/dev/null
     agent-queue list --json --state queued 2>/dev/null | jq -c 'select(.end_reason == "provider")'; } |
     jq -c --slurpfile H "$HARNESSES" '
-      # A ladder run sent back (ladder_back) is on claude, its harness the `trainee:` or `direct:` stamp: with that stamp, one
+      # A ladder run sent back (`trainee-reject`) is on claude, its harness the `trainee:` or `direct:` stamp: with that stamp, one
       # session (only the ladder run has run, its id no claude uuid) and the end recorded provider, the run on the stamp'"'"'s harness is what ended. A
       # second session is a claude run, whose own end is no refusal of the ladder'"'"'s source (ar-4264: 9 ocfree trainee runs
       # ended on a refusal with no hold, since the scan read the claude item).

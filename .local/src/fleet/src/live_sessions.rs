@@ -48,7 +48,7 @@ fn queued(s: &Value) -> bool {
     s.at("open_job").as_str() == Some("queue")
 }
 
-/// Neither a live session in pace_target nor the holder of a run unit (freed_item): the two read one
+/// Neither a live session in pace_target nor the holder of a run unit (freed_items): the two read one
 /// rule.
 fn frees(s: &Value, idle_line: Option<f64>) -> bool {
     waits(s, idle_line) || queued(s)

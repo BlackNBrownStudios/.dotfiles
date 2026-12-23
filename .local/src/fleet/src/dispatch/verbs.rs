@@ -4,7 +4,7 @@
 //! computes. adopt-prs and validate (adopt.rs, validate.rs) load what their bash did from the same
 //! conf; kit and hosts are P221's (worker.rs, hosts.rs); stats
 //! and covered are P256's (stats.rs, covered.rs); serve-events is events.rs; the ladder verbs are P220's (ladder.rs,
-//! canary.rs, runend.rs, rollup_pass.rs, direct.rs).
+//! canary.rs, runend.rs, rollup_pass.rs, direct.rs); the trainee verbs are P225's (trainee_verbs.rs).
 
 use super::reads;
 use crate::call::say;
@@ -42,6 +42,16 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("record-end", crate::dispatch::runend::record_end_verb),
     ("rollup", crate::dispatch::rollup_pass::rollup_verb),
     ("direct-land", crate::dispatch::direct::direct_land_verb),
+    ("trainee-files", crate::dispatch::trainee_gate::files_verb),
+    ("trainee-patch", crate::dispatch::trainee_verbs::patch_verb),
+    (
+        "trainee-review",
+        crate::dispatch::trainee_verbs::review_verb,
+    ),
+    (
+        "trainee-reject",
+        crate::dispatch::trainee_verbs::reject_verb,
+    ),
 ];
 
 /// The conf, or exit 78 having said why.
@@ -248,6 +258,21 @@ fn stage_rows() -> Vec<String> {
             stage_held(s, res).map(|out| format!("{s}\t{out}"))
         })
         .collect()
+}
+
+/// `stage_held <stage>` against the registry: the stage's hold line while it is held, None while free.
+pub(crate) fn held_line(stage: &str) -> Option<String> {
+    let all = arrows().unwrap_or_default();
+    let res = all
+        .iter()
+        .find(|(id, _)| id == stage)
+        .map(|(_, r)| r.as_str());
+    stage_held(stage, res)
+}
+
+/// Whether the stage's hold is set, for a native step that stops while it is.
+pub(super) fn held(stage: &str) -> bool {
+    held_line(stage).is_some()
 }
 
 /// stage-hold.sh `stage_held`: the stage's hold line while it is held (a registry that names no hold for

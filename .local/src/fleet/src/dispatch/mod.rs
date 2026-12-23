@@ -4,14 +4,17 @@
 //! native, listed in verbs. Two PR verbs: adopt-prs, the owner item of a stranded or blocked PR
 //! (adopt), and validate, a second agent's review of a PR head (validate), with the workflow-scope
 //! tag a requeue stamps (scope); the ladder's verbs (ladder, canary, runend, rollup_pass, direct).
+//! Reap's row closers are closers.
 //! What the verbs reach outside the crate is sys.
 
 pub mod active;
 pub mod adopt;
+pub mod ahead;
 pub mod board;
 pub mod canary;
 pub mod candidates;
 pub mod cli;
+pub mod closers;
 pub mod covered;
 pub mod direct;
 pub mod events;
@@ -39,9 +42,13 @@ pub mod resume;
 pub mod rollup;
 pub mod rollup_pass;
 pub mod rowfacts;
+pub mod rowstate;
+mod rowstate_contract;
+mod rowstate_facts;
 pub mod runend;
 pub mod runnow;
 pub mod scope;
+pub mod stalled;
 pub mod start;
 pub mod startrows;
 pub mod starve;
@@ -50,12 +57,22 @@ pub mod status;
 pub mod suggest;
 pub mod sys;
 pub mod trainee;
+pub mod trainee_gate;
+pub mod trainee_pool;
+pub mod trainee_verbs;
 pub mod validate;
 pub mod verbs;
 pub mod verdicts;
 pub mod walk;
 pub mod walkload;
 pub mod worker;
+
+// What the pass reads before a start: the gates, the leases, the load, the marks and the board snapshots.
+pub mod gate;
+pub mod lease;
+pub mod load;
+pub mod marks;
+pub mod snap;
 
 use crate::json::Value;
 

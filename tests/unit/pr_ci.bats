@@ -271,14 +271,56 @@ $(idjob lint SUCCESS 50461303789 12 2026-12-18T10:00:00Z 2026-12-18T10:01:00Z)")
   assert_output 'FAIL false 3,3,-'
 }
 
-# The cut line is the runner's for tests.yml's fast shard step at its guard, and no other step's (ar-10263).
-@test "PR_CI_PULL_CUT names the fast shard step at its own timeout-minutes, and no other step" {
-  local min
-  min=$(python3 -I -c 'import sys, yaml
-job = yaml.safe_load(open(sys.argv[1]))["jobs"]["fast"]
-print(next(s for s in job["steps"] if s.get("name") == "Fast tier shard")["timeout-minutes"])' "$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml")
-  run jq -rn --arg m "The action 'Fast tier shard' has timed out after $min minutes." '$m | test($ENV.PR_CI_PULL_CUT)'
-  assert_output true
+# ar-11188: a step with its own timeout-minutes cut in a short pool job ends with the hook's line alone too (the
+# ContainerHookManager wraps the timeout, no "has timed out" line), so the failed step's run of whole minutes is the cut.
+@test "pr_ci_steps: a hook-only job under the shard guard whose failed step ran its whole timeout is a cut" {
+  local pr hook='Executing the custom container implementation failed. Please contact your self hosted runner administrator.'
+  stepjob() { # <job id> <failed step's seconds>
+    jq -cn --argjson d "$2" '{conclusion: "failure", steps: [
+      {name: "a", conclusion: "success", started_at: "2026-12-22T10:00:00Z", completed_at: "2026-12-22T10:00:10Z"},
+      {name: "registry save", conclusion: "failure", started_at: "2026-12-22T10:00:10Z", completed_at: ("2026-12-22T10:00:10Z" | fromdateiso8601 + $d | todate)}]}' > "$BATS_TEST_TMPDIR/job.$1"
+  }
+  pr=$(jq -sc '{statusCheckRollup: .}' <<<"$(idjob 'save' FAILURE 7 16 2026-12-22T10:00:00Z 2026-12-22T10:02:15Z)")
+  ann 16 "$hook"
+  stepjob 16 123
+  run stepped <<<"$pr"
+  assert_output 'FAIL true 2'
+  stepjob 16 120
+  run stepped <<<"$pr"
+  assert_output 'FAIL true 2'
+  # NEGATIVE CONTROL: a step that failed on its own mid-minute, under a minute, or beside a test failure is the code's
+  stepjob 16 95
+  run stepped <<<"$pr"
+  assert_output 'FAIL false 2'
+  stepjob 16 40
+  run stepped <<<"$pr"
+  assert_output 'FAIL false 2'
+  stepjob 16 123
+  ann 16 "$hook" 'not ok 3 a pane keeps its title'
+  run stepped <<<"$pr"
+  assert_output 'FAIL false 2'
+  ann 16 "$hook"
+  PR_CI_HOOK_CUT='' run stepped <<<"$pr"
+  assert_output 'FAIL false 2'
+}
+
+# The cut line is the runner's for a test step of tests.yml's fast and notes jobs, or the build or upload step of a
+# binary job, at its guard, and no other step's (ar-10263, ar-11427, ar-11447). The names come from the workflow, so a renamed step reds here.
+@test "PR_CI_PULL_CUT names the test, build and upload steps cut at their own timeout-minutes, and no other step" {
+  local lines line
+  lines=$(python3 -I -c 'import sys, yaml
+jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
+for j in ("fast", "notes", "queue-bin", "queue-bin-base", "notes-bin"):
+    for s in jobs[j]["steps"]:
+        does = s.get("run", "") + s.get("uses", "")
+        if any(w in does for w in ("test-files", "cargo build", "actions/notes-bin", "upload-artifact")) and "timeout-minutes" in s:
+            # the runner names no step when the cut lands inside a composite action (CompositeActionHandler.cs)
+            print("The action has timed out." if s.get("uses", "").startswith("./") else "The action \x27%s\x27 has timed out after %d minutes." % (s["name"], s["timeout-minutes"]))' "$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml")
+  assert_equal "$(wc -l <<<"$lines")" 8   # queue-bin's upload alone: its build has the job's guard, hosted (ar-11145)
+  while IFS= read -r line; do
+    run jq -rn --arg m "$line" '$m | test($ENV.PR_CI_PULL_CUT)'
+    assert_output true
+  done <<<"$lines"
   # NEGATIVE CONTROL: a checkout stall's timeout, kept beside a bats red that adds no line, is not a cut
   run jq -rn --arg m "The action 'Run actions/checkout@v4' has timed out after 2 minutes." '$m | test($ENV.PR_CI_PULL_CUT)'
   assert_output false
@@ -304,4 +346,67 @@ print(next(s for s in job["steps"] if s.get("name") == "Fast tier shard")["timeo
            '{"conclusion":"timed_out","steps":[]}' '{"conclusion":"success","steps":[]}' '{}'; do
     ! jq -e "$CI_JQ"' job_unstarted' <<<"$f" >/dev/null || fail "read as unstarted: $f"
   done
+}
+
+# #6713: a push and a body edit in one second, and concurrency cancelled the run with the HIGHER id (ar-11108)
+CUT_HIGH=(CANCELLED 50916521236 2026-12-21T22:38:49Z 2026-12-21T22:38:50Z)
+PASS_LOW=(SUCCESS 50916519708 2026-12-21T22:40:00Z 2026-12-21T22:40:10Z)
+
+@test "twins: a cancelled job of the higher run id is no verdict once the lower id's run passed after it (ar-11108)" {
+  run verdict "$(job 'gate guard' "${CUT_HIGH[@]}")" "$(job 'gate guard' "${PASS_LOW[@]}")"
+  assert_output 'PASS false -'
+}
+
+@test "twins: the higher id's cancelled run goes whole, its failed aggregate and unexpanded matrix job too (ar-11108)" {
+  run verdict "$(job 'fast (${{ matrix.n }})' "${CUT_HIGH[@]}")" \
+    "$(job gate FAILURE 50916521236 2026-12-21T22:38:52Z 2026-12-21T22:38:55Z)" \
+    "$(job 'fast (1)' "${PASS_LOW[@]}")" "$(job gate "${PASS_LOW[@]}")" \
+    "$(job 'ui (${{ matrix.tmux }})' "${CUT_HIGH[@]}")" \
+    "$(job 'ui (${{ matrix.tmux }})' SKIPPED 50916519708 2026-12-21T22:40:00Z 2026-12-21T22:40:00Z)"
+  assert_output 'PASS false -'
+}
+
+@test "twins: an if-failure aggregate of the cancelled run goes when the passed twin skipped it (ar-11108)" {
+  run verdict "$(job test "${CUT_HIGH[@]}")" \
+    "$(job alert FAILURE 50916521236 2026-12-21T22:38:52Z 2026-12-21T22:38:55Z)" \
+    "$(job test "${PASS_LOW[@]}")" \
+    "$(job alert SKIPPED 50916519708 2026-12-21T22:40:11Z 2026-12-21T22:40:11Z)"
+  assert_output 'PASS false -'
+}
+
+@test "twins: a run cancelled after the older pass started stays the verdict (ar-11108)" {
+  # NEGATIVE CONTROL: a newer run cancelled by hand, so the old pass is no later evidence
+  run verdict "$(job lint SUCCESS 7 2026-12-21T22:00:00Z 2026-12-21T22:01:00Z)" \
+    "$(job lint CANCELLED 8 2026-12-21T23:00:00Z 2026-12-21T23:00:01Z)"
+  assert_output 'FAIL true 8'
+}
+
+@test "twins: a failure with no cancelled job in its run is not outweighed by a lower id's later pass (ar-11108)" {
+  run verdict "$(job lint FAILURE 8 2026-12-21T22:00:00Z 2026-12-21T22:01:00Z)" \
+    "$(job lint SUCCESS 7 2026-12-21T22:05:00Z 2026-12-21T22:06:00Z)"
+  assert_output 'FAIL false 8'
+}
+
+@test "twins: a lower id's run that did not pass whole, or passed without that job, outweighs nothing (ar-11108)" {
+  run verdict "$(job 'gate guard' "${CUT_HIGH[@]}")" "$(job 'gate guard' "${PASS_LOW[@]}")" \
+    "$(job lint FAILURE 50916519708 2026-12-21T22:40:00Z 2026-12-21T22:40:10Z)"
+  assert_output 'FAIL false 50916519708,50916521236'
+  run verdict "$(job 'gate guard' "${CUT_HIGH[@]}")" "$(job lint "${PASS_LOW[@]}")" \
+    "$(job 'gate guard' SKIPPED 50916519708 2026-12-21T22:40:00Z 2026-12-21T22:40:00Z)"
+  assert_output 'FAIL true 50916521236'
+}
+
+@test "twins: a failure beside the cancelled jobs of its run stays red though another run passed later (ar-11108)" {
+  # NEGATIVE CONTROL: fail-fast, so the failed shard ended before its sibling's cancel did
+  run verdict "$(job 'fast (1)' FAILURE 8 2026-12-21T22:00:00Z 2026-12-21T22:01:00Z)" \
+    "$(job 'fast (2)' CANCELLED 8 2026-12-21T22:00:00Z 2026-12-21T22:01:05Z)" \
+    "$(job 'fast (1)' SUCCESS 7 2026-12-21T22:05:00Z 2026-12-21T22:06:00Z)" \
+    "$(job 'fast (2)' SUCCESS 7 2026-12-21T22:05:00Z 2026-12-21T22:06:00Z)"
+  assert_output 'FAIL false 8'
+}
+
+@test "twins: while the lower id's job is still queued the higher id's cancelled one is no verdict (ar-11108)" {
+  run verdict "$(job 'gate guard' "${CUT_HIGH[@]}")" \
+    "$(job 'gate guard' '' 50916519708 0001-01-01T00:00:00Z 0001-01-01T00:00:00Z)"
+  assert_output 'PENDING false -'
 }

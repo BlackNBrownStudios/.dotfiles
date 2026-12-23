@@ -139,6 +139,11 @@ impl Value {
         }
     }
 
+    /// The string at `.key`, empty for anything else.
+    pub fn str_at(&self, key: &str) -> &str {
+        self.at(key).as_str().unwrap_or("")
+    }
+
     /// `a // b` for a key: its value unless that is `null` or `false`.
     pub fn or<'a>(&'a self, key: &str, alt: &'a Value) -> &'a Value {
         Some(self.at(key)).filter(|v| v.truthy()).unwrap_or(alt)
@@ -362,9 +367,23 @@ pub fn tsv_escape(s: &str) -> String {
         .replace('\r', "\\r")
 }
 
+/// `s` as a JSON string, null when empty (jq's `if . == "" then null end`).
+pub fn str_or_null(s: &str) -> Value {
+    if s.is_empty() {
+        Value::Null
+    } else {
+        Value::Str(s.into())
+    }
+}
+
 /// A count as a JSON number.
 pub fn count(n: usize) -> Value {
     Value::Num(n as f64)
+}
+
+/// A string as a value.
+pub fn text(s: &str) -> Value {
+    Value::Str(s.to_string())
 }
 
 /// `v // "-"` as text: the value unless it is null or false.
