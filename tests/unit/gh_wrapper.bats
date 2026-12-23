@@ -581,7 +581,7 @@ calls() { grep -vc '^[^|]*|api rate_limit' "$BATS_TEST_TMPDIR/real.log" || true;
   assert_equal "$(ls "$TMPDIR" | wc -l)" 0
 }
 
-# ar-6683: split_gate's `gh search prs` failed 20 agent-land runs on a spent GraphQL budget (2026-11-27).
+# ar-6683: split gate's `gh search prs` failed 20 agent-land runs on a spent GraphQL budget (2026-11-27).
 # sleep is a stub that logs its seconds, so each wait is checked without being slept.
 rate_setup() {
   printf '#!/usr/bin/env bash\necho "$1" >> "$BATS_TEST_TMPDIR/slept"\n' > "$STUB/sleep"

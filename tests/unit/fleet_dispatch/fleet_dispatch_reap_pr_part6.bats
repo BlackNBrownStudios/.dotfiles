@@ -257,7 +257,7 @@ load 'fleet_dispatch_reap_pr'
   read -r id2 at <<<"$(agent-queue show fix-crash --json | jq -r .merge_ask)"
   assert_equal "$at" "$h2"
   [ "$id2" != "$id" ] || fail 'the new head joined the old head'"'"'s ask'
-  agent-ask show "$id" | grep -qx 'status: cancelled' || fail "ask $id still pending for a head no lander can merge"
+  grep -qx 'status: cancelled' <<<"$(agent-ask show "$id")" || fail "ask $id still pending for a head no lander can merge"
   # the human answers approve at h2: a lander, told the approval
   f=$(ls "$HOME"/.agent/asks/*/"$id2".md)
   sed -i -e '/^status: /d' -e '/^answer: /d' -e '/^answered_by: /d' "$f"
@@ -274,10 +274,10 @@ load 'fleet_dispatch_reap_pr'
   refute_output --partial 'land queue item fix-crash'
   read -r id3 at <<<"$(agent-queue show fix-crash --json | jq -r .merge_ask)"
   assert_equal "$at" "$h3"
-  agent-ask show "$id2" | grep -qx 'status: answered' || fail "the answered ask $id2 was touched"
+  grep -qx 'status: answered' <<<"$(agent-ask show "$id2")" || fail "the answered ask $id2 was touched"
   # the human merges it by hand: the item closes and its pending merge ask goes with it
   printf 'MERGED %s %s PASS\n' "$OID" "$h3" > "$NOTES_FIXTURE/pr.state"
   run cmd_reap
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" done
-  agent-ask show "$id3" | grep -qx 'status: cancelled' || fail "ask $id3 still asks about a merged PR"
+  grep -qx 'status: cancelled' <<<"$(agent-ask show "$id3")" || fail "ask $id3 still asks about a merged PR"
 }

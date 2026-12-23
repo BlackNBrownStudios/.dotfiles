@@ -14,7 +14,7 @@ setup() {
   T=$BATS_TEST_TMPDIR
   export XDG_CACHE_HOME="$T/cache" AGENT_LAND_OVERLAY_REPO=o/r AGENT_LAND_OVERLAY_PRIVATE="$T/priv" AGENT_LAND_OVERLAY_VENDOR="$REPO_ROOT/tests/vendor"
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
-  echo '[]' >"$T/hits.json"
+  : >"$T/private.pr"
 
   # The public repo: main names id a; the PR head names b too.
   git init -q --bare -b main "$T/pub.git"
@@ -56,14 +56,14 @@ land() {
     . "$0/../agent-land"
     . "$0/../../../lib/origin-repo.sh"
     BUILD_ROOM_SECS=${ROOM_SECS:-$BUILD_ROOM_SECS}
-    pr_open_naming() { printf %s "${2-}" >"$T/owner"; cat "$T/hits.json"; }
+    gate_op() { printf %s "$2" >"$T/owner"; cat "$T/private.pr"; } # gate_op item-pr OWNER
     dry=1 pr=42 pr_ref=$1 item=hc-x remote=origin base=main head=$(git rev-parse HEAD)
     overlay_gate' "$REPO_ROOT/.local/src/agent-land/lib" "${1:-o/r#42}"
 }
 
-# private_pr [N]: the forge search finds the open private PR #N (7) naming the item.
+# private_pr [N]: the forge search (gate_op item-pr) finds the open private PR #N (7) naming the item.
 private_pr() {
-  echo '[{"number":'"${1:-7}"',"repository":{"nameWithOwner":"kblack0610/.dotfiles-private"},"body":"Item: hc-x","forge":"fj"}]' >"$T/hits.json"
+  echo "kblack0610/.dotfiles-private#${1:-7}" >"$T/private.pr"
 }
 
 @test "a head red against private main with no private PR naming its item is refused, naming the case" {

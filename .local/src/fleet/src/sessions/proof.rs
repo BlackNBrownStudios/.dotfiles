@@ -1,6 +1,6 @@
 //! Whose a PR is and what holds it: a plan's `## Phases` naming it, the session that opened or
 //! pushed it (`pr_made_here`), and the second agent's validate verdict on its head (`validate_hold`,
-//! `validate_failed_here`), read as agent-land's validate_gate reads them.
+//! `validate_failed_here`), read as agent-land's validate gate reads them.
 
 use super::git::{self, Base};
 use super::prs::re_quote;
@@ -266,10 +266,10 @@ fn validate_of<'a>(all: &'a [Value], set: &str) -> Option<(&'a Value, &'a Value)
     named.map(|rec| (v, rec))
 }
 
-/// What agent-land's validate_gate would say of this head: `failed <slug>` when the item's
+/// What agent-land's validate gate would say of this head: `failed <slug>` when the item's
 /// validate item (its `validate:`) records a fail verdict that covers it, `<slug>, a second agent's
 /// review` while that item is live on it and has not landed it (a pass included), else None.
-/// The live states follow validate_gate's; change them together. A `--body-only` fail reads failed
+/// The live states follow the validate gate's; change them together. A `--body-only` fail reads failed
 /// here until agent-land next runs and files the review again: a pass reads no PR body.
 pub fn validate_hold(q: &str, slugs: &str, h: &Head) -> Option<String> {
     if [slugs, h.oid].iter().any(|s| s.is_empty() || *s == "-") {

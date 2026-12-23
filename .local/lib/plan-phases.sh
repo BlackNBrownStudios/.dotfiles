@@ -80,7 +80,7 @@ PLAN_ITEMS_JQ='def replay: (.from // "") == "canary";
     or (if replay then "" else (.task // "") end | contains("/" + $b));'
 # A jq def, the one test of a board row that waits on a gate (a `notes board --json` row with an after/, at/, ask/, pr/,
 # hold/, rbw/, nightly/ or outbox/ tag), read by plan_gated_rows and fleet-sessions' gated_row_owner.
-# BOARD_GATED_RE is the tag ERE itself, which fleet-sessions' Rust core (src/sessions/handed.rs) is handed.
+# BOARD_GATED_RE is the tag ERE itself; fleet-sessions' Rust has the same value (src/sessions/defaults.conf), pinned to this line by a test.
 # shellcheck disable=SC2034  # read by the scripts that source this file
 BOARD_GATED_RE='^(after|at|ask|pr|hold|rbw|nightly|outbox)/'
 # shellcheck disable=SC2016,SC2034  # literal jq; read by the scripts that source this file
@@ -225,27 +225,22 @@ plan_epic_verdicts() {
   _pp_store plan-epic-verdicts "${a[@]}" -- "$@"
 }
 
-# plan_epic_settle <plan file> <id> [<old id>]: the plan's `epic: new` line becomes `epic: <id>`, so the epic
-# reads from the plan itself once settled, not from a log that keeps a week (notes log --trace). With <old id>,
-# the id on its `epic: <old id>` line does, any words after it kept (plan_epic_follow), status 3 and the file
-# untouched when it has no such line. Rust: settle and follow in .local/src/fleet/src/queue/planfile.rs.
-plan_epic_settle() { _pp_store plan-epic-settle -- "$@"; }
-
-# plan_epic_follow <old id> <new id> <slug>: each plan of the store named <slug>.md (the `#plan/<slug>` tag
-# plan_epic_propose puts on the epic row it files) whose `epic:` line names <old id> names <new id> instead,
-# one rewritten file printed a line. store-sync runs it when a merge renumbered that epic row, since the
-# other host's row keeps the old id (ar-10171: the kblab plan pointed at a telemetry row). Status 1 when a
-# rewrite failed, 2 when this host has no plan store to read (plan_store_ready) or no agent-queue build to
-# rewrite it, which no retry mends.
-plan_epic_follow() {
-  local f rc=0
-  [[ "$3" =~ ^[a-z0-9][a-z0-9._-]*$ ]] || return 1
+# plan_row_follow <old id> <new id> <epics> <this side's row> <the other host's row>: a merge gave this side's row a new id
+# and the other host's keeps the old one (ar-10171), so each plan of the store that means this side's row names <new id>: on
+# the `epic:` line of a plan <epics> names (slugs, the `#plan/<slug>` tags of an epic row), and on each phase line marked
+# `<!-- row:<old id> -->` that stands for this side's row. A row is its words, then its brief on the next line. Prints
+# `follows\t<plan>`, `unsure\t<plan>` or `unread\t<plan> <why>`. Status 1 when a rewrite failed that a retry may mend, 2 when this host has no plan store to read
+# (plan_store_ready) or no agent-queue build to rewrite it, which no retry mends. Rust: queue/planfollow.rs.
+plan_row_follow() {
+  local fs slug
   plan_store_ready && [ -x "$_PP_AQ" ] || return 2
-  while IFS= read -r -d '' f; do
-    plan_epic_settle "$f" "$2" "$1"
-    case $? in 0) printf '%s\n' "$f" ;; 3) ;; *) rc=1 ;; esac
-  done < <(find "$PLAN_STORE" -type f -name "$3.md" -print0 2>/dev/null)
-  return "$rc"
+  # --null, never -Z: to the BSD grep of a mac that is --decompress, and the paths come one a line.
+  mapfile -d '' -t fs < <({
+    for slug in $3; do find "$PLAN_STORE" -type f -name "$slug.md" -print0; done
+    # The new id too: a plan an earlier run already moved says this side's row has its line.
+    grep -rlF --null --include='*.md' -e "<!-- row:$1 -->" -e "<!-- row:$2 -->" "$PLAN_STORE"
+  } 2>/dev/null | sort -zu)
+  [ "${#fs[@]}" -eq 0 ] || _pp_store plan-row-follow --epics "$3" --ours "$4" --theirs "$5" -- "$1" "$2" "${fs[@]}"
 }
 
 # plan_epic_propose <plan file> <project> <title>: files the plan's `epic: new` line through notes' one
@@ -263,7 +258,7 @@ plan_epic_propose() { _pp_store plan-epic-propose --board "$(project_board "$2")
 
 # epic_plans -> one JSON line per plan whose `epic:` line names an epic: {file, epic, phases}, from
 # the colon-separated PLAN_DIRS, each store read once. fleet-bench epics (in process, fleet src/bench/native/epics_run.rs) and
-# fleet-dispatch take_epic both read an epic's plans here. Rust: queue/epicplans.rs (ar-1737, ar-7871, ar-9942).
+# fleet-dispatch's take_epic.rs both read an epic's plans here. Rust: queue/epicplans.rs (ar-1737, ar-7871, ar-9942).
 epic_plans() { _pp_store epic-plans --dirs "$PLAN_DIRS"; }
 
 # plan_rows <plan file> -> each `<code>-<N>` on the plan's lowercase `rows:` line, one a line: the
@@ -276,13 +271,6 @@ plan_rows() { _pp_store plan-rows -- "$1"; }
 # plan already finished (a last phase other work landed, closed by its session or settle_landed; ar-6517).
 # rc 0 with the ids; 1 with a phase open or no rows: line; 2 superseded; 3 a deferred phase (its rows wait).
 plan_rows_due() { _pp_store plan-rows-due -- "$1"; }
-
-# plan_loose_rows <plan file> <item> [<own row id>] -> each agent-lane row <item> filed in the record's week (it
-# added it, or inbox-triage filed it from its `#from/<item>` outbox line, as the chain event log says) that is
-# still open, that no phase of the plan takes (crate::planlinks taken_rows), that is no plan's phase row, and that is not
-# <own row id>, the row the item works: a found blocker the plan does not own (the store op plan-loose-rows).
-# Fails when the record or the board cannot be read.
-plan_loose_rows() { _pp_store plan-loose-rows -- "$1" "$2" "${3:-}"; }
 
 # plan_for_row <row id> [<item>] -> the one approved plan a hand session worked for a board row, else nothing: the
 # plan file named for the row or the item (_live/<id>.md), or one in the approved ledger whose `# ` title opens with
@@ -383,7 +371,7 @@ plan_loose_phase_text() {
 
 # plan_row_task <plan file> -> the brief of the one board row `agent-queue add --plan` filed, before
 # ar-5605, when it might not queue: the plan's absolute path in one fixed sentence, which
-# fleet-dispatch's promote still reads back (plan_row_plan) to file the chain of a row left open.
+# fleet-dispatch's promote still reads back (promote.rs) to file the chain of a row left open.
 plan_row_task() {
   printf "Run the open phases of the approved plan %s in order, one PR each, marking each done in the plan's ## Phases." "$1"
 }
@@ -392,13 +380,6 @@ plan_row_task() {
 # store op plan-headings): the first `# ` line outside a leading `---` front matter block and code fences, `#`, `<`, `>`
 # and non-ASCII dropped, spaces squeezed. One call reads thousands of plans (sessions).
 plan_headings() { _pp_store plan-headings; }
-
-# plan_row_plan <text> -> the plan a plan row's brief names (plan_row_task), whether or not that file
-# still exists (a caller that queues it checks); nothing for any other text.
-plan_row_plan() {
-  local re='(^|[[:space:]])Run the open phases of the approved plan (/.+\.md) in order, one PR each'
-  [[ "$1" =~ $re ]] && printf '%s\n' "${BASH_REMATCH[2]}"
-}
 
 # _epic_line <key> [<file>]: the one parse of an epic id after `<key>:`, outside code fences, so an
 # example in a fence is no epic. Reads stdin with no file: plan-standard.sh holds the plan as text.

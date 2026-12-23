@@ -341,7 +341,7 @@ EOF2
   "$RS" refresh >/dev/null
   run "$RS" show
   assert_success
-  sed -n 3p <<<"$output" | grep -Eq ' drift .*none declared$'
+  grep -Eq ' drift .*none declared$' <<<"$(sed -n 3p <<<"$output")"
 }
 
 @test "doctor 4c names a malformed target and a duplicate id" {

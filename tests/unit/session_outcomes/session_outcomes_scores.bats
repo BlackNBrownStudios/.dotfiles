@@ -178,7 +178,7 @@ link_fixture() {
   printf 'pk-lf-test:sk-lf-secret' > "$SO_LF_KEY_FILE"
   run "$SUBJECT" run
   assert_success
-  report | grep -q 'langfuse: no URL (SO_LF_URL)'
+  grep -q 'langfuse: no URL (SO_LF_URL)' <<<"$(report)"
 }
 
 @test "langfuse: a key file written ~/... (systemd's EnvironmentFile expands nothing) reads from HOME (ar-8569)" {
@@ -188,7 +188,7 @@ link_fixture() {
   export SO_LF_KEY_FILE='~/.local/state/agentctl/langfuse-api.key'
   run "$SUBJECT" run
   assert_success
-  report | grep -q 'langfuse: 38 score(s) for 4 session(s)'
+  grep -q 'langfuse: 38 score(s) for 4 session(s)' <<<"$(report)"
 }
 
 @test "langfuse: with no key file the run still works and says it skipped the push, naming the file" {
@@ -196,11 +196,11 @@ link_fixture() {
   run "$SUBJECT" run
   assert_success
   assert_equal "$(outcome)" WORKED
-  report | grep -qF "langfuse: no key ($BATS_TEST_TMPDIR/none.key)"
+  grep -qF "langfuse: no key ($BATS_TEST_TMPDIR/none.key)" <<<"$(report)"
   [ -z "$(mark)" ]
   unset SO_LF_KEY_FILE
   run "$SUBJECT" run
-  report | grep -qF 'langfuse: no key (no SO_LF_KEY_FILE)'
+  grep -qF 'langfuse: no key (no SO_LF_KEY_FILE)' <<<"$(report)"
 }
 
 @test "langfuse: the key is the file alone, so a lease holder with no rbw pushes (razer-laptop, 2026-12-05)" {
@@ -208,14 +208,14 @@ link_fixture() {
   printf '#!/bin/sh\nexit 127\n' > "$SANDBOX/bin/rbw"
   run "$SUBJECT" run
   assert_success
-  report | grep -q 'langfuse: 38 score(s) for 4 session(s)'
+  grep -q 'langfuse: 38 score(s) for 4 session(s)' <<<"$(report)"
 }
 
 @test "langfuse: one score per measure per session, keyed on sessionId, a runner sends no corrections" {
   lf_setup
   run "$SUBJECT" run
   assert_success
-  report | grep -q 'langfuse: 38 score(s) for 4 session(s)'
+  grep -q 'langfuse: 38 score(s) for 4 session(s)' <<<"$(report)"
   assert_equal "$(posted | jq -s 'length')" 38
   assert_equal "$(posted | jq -r 'select(.body.sessionId == "sess-d") | .body.name' | grep -c -E 'interrupts|lessons_written')" 0
   assert_equal "$(posted | jq -r 'select(.body.sessionId == "sess-b" and .body.name == "reverted_7d") | .body.value')" 1
@@ -253,7 +253,7 @@ link_fixture() {
   assert_equal "$(wc -l <<<"$first")" 38
   : > "$BATS_TEST_TMPDIR/lf.posted"
   "$SUBJECT" run
-  report | grep -q 'langfuse: nothing new'
+  grep -q 'langfuse: nothing new' <<<"$(report)"
   [ ! -s "$BATS_TEST_TMPDIR/lf.posted" ]
   run "$SUBJECT" langfuse --all
   assert_success
@@ -265,7 +265,7 @@ link_fixture() {
   LF_CODE=500 run "$SUBJECT" run
   assert_success
   assert_equal "$(outcome)" WORKED
-  report | grep -q 'langfuse: FAILED (HTTP 500)'
+  grep -q 'langfuse: FAILED (HTTP 500)' <<<"$(report)"
   [ -z "$(mark)" ]
   : > "$BATS_TEST_TMPDIR/lf.posted"
   "$SUBJECT" run
@@ -277,7 +277,7 @@ link_fixture() {
 @test "langfuse: a 207 carrying per-event errors is a failure" {
   lf_setup
   LF_ERRORS=1 "$SUBJECT" run
-  report | grep -q 'langfuse: FAILED (HTTP 207)'
+  grep -q 'langfuse: FAILED (HTTP 207)' <<<"$(report)"
   [ -z "$(mark)" ]
 }
 
@@ -331,7 +331,7 @@ link_fixture() {
   lf_setup
   SO_LF_MAX_ROWS=0 run "$SUBJECT" run
   assert_success
-  report | grep -q "langfuse: FAILED, SO_LF_MAX_ROWS='0' is not a whole number of rows"
+  grep -q "langfuse: FAILED, SO_LF_MAX_ROWS='0' is not a whole number of rows" <<<"$(report)"
   [ ! -s "$BATS_TEST_TMPDIR/lf.posted" ]
   [ -z "$(mark)" ]
 }
@@ -387,7 +387,7 @@ link_fixture() {
   lf_setup; judge_fixture
   run "$SUBJECT" run
   assert_success
-  report | grep -q 'langfuse: 38 score(s) for 4 session(s); judge: 2 score(s)'
+  grep -q 'langfuse: 38 score(s) for 4 session(s); judge: 2 score(s)' <<<"$(report)"
   assert_equal "$(judge_posted | wc -l)" 2
   run judge_posted
   assert_line --partial '"id":"jv:c1:ask-1","sessionId":"js-1","name":"ask-judge","value":"take-recommend"'
@@ -408,12 +408,12 @@ link_fixture() {
   "$SUBJECT" run
   : > "$BATS_TEST_TMPDIR/lf.posted"
   "$SUBJECT" run
-  report | grep -q 'langfuse: nothing new$'
+  grep -q 'langfuse: nothing new$' <<<"$(report)"
   [ ! -s "$BATS_TEST_TMPDIR/lf.posted" ]
   printf '%s\n' '{"project":"p","owner":"agent","key":"k4","verdict":"dispatch","rule":"fits","reason":"small","judge_call":"c4","at":"2026-10-19T12:00:00-07:00"}' >> "$SO_VERDICTS"
   printf '%s\n' '{"id":"c4","session_id":"js-4"}' >> "$AGENTCTL_CALLS"
   "$SUBJECT" run
-  report | grep -q 'langfuse: nothing new; judge: 1 score(s)'
+  grep -q 'langfuse: nothing new; judge: 1 score(s)' <<<"$(report)"
   assert_equal "$(judge_posted | jq -r .body.id)" jv:c4:p/agent/k4
   # a verdict with no level recorded carries no level key, rather than an empty one
   assert_equal "$(judge_posted | jq -c '.body.metadata | has("level")')" false
@@ -426,7 +426,7 @@ link_fixture() {
   printf '%s\n' '{"id":"c4","session_id":"js-4"}' >> "$AGENTCTL_CALLS"
   local before; before="$(cat "$SO_OUT/.langfuse/judge-mark")"
   LF_CODE=500 "$SUBJECT" run
-  report | grep -q '; judge: FAILED (HTTP 500) after 0 score(s), retried next run'
+  grep -q '; judge: FAILED (HTTP 500) after 0 score(s), retried next run' <<<"$(report)"
   assert_equal "$(cat "$SO_OUT/.langfuse/judge-mark")" "$before"
 }
 
@@ -902,7 +902,7 @@ STUB
     'http://langfuse.test/api/public/scores/so:sess-p1:prs_closed_unmerged' \
     'http://langfuse.test/api/public/scores/so:sess-p1:prs_merged' \
     'http://langfuse.test/api/public/scores/so:sess-p1:reverted_7d')"
-  report | grep -q '3 deleted'
+  grep -q '3 deleted' <<<"$(report)"
   [ -n "$(mark)" ]
   # 202 is Langfuse's real answer ("Score deletion queued successfully"), a deletion like 204 (ar-4283)
   : > "$BATS_TEST_TMPDIR/lf.deleted"

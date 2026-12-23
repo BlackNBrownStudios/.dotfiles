@@ -14,8 +14,8 @@ use std::path::Path;
 
 /// Publish `state`. The metrics and the workers' copies are the fleet-lease holder's alone: a hand
 /// --write on another host, or a pass that outlived its lease, would write the copy `fleet-lease
-/// renew` just removed there (ar-4375).
-pub fn all(state: &Path) {
+/// renew` just removed there (ar-4375). `roster` is the pass's (hosts::roster_text).
+pub fn all(state: &Path, roster: &str) {
     let doc = json::parse(&text_of(state));
     let held = lease_held();
     if held {
@@ -27,7 +27,7 @@ pub fn all(state: &Path) {
     tmux(&doc);
     // A signal ends the publish before the slow pushes.
     if held && signals::caught().is_none() {
-        workers(state, &doc);
+        workers(state, &doc, roster);
     }
 }
 
@@ -320,9 +320,9 @@ fn reached(roster: &[Value], doc: &Value, me: &str) -> Vec<String> {
 /// gain them, `host` names the worker and `written_by` the holder (views.rs worker_view). A worker's
 /// own pass is blind, so this is how its views (tmx pick, the hub Sessions tab, list_view) and close
 /// --self read the fleet. A worker that does not answer keeps its last file, which ages out.
-fn workers(state: &Path, doc: &Value) {
+fn workers(state: &Path, doc: &Value, roster: &str) {
     let me = crate::hosts::this_host();
-    let names = reached(&crate::hosts::roster(), doc, &me);
+    let names = reached(&json::values(roster), doc, &me);
     std::thread::scope(|s| {
         for name in &names {
             let me = me.as_str();
@@ -337,6 +337,7 @@ fn workers(state: &Path, doc: &Value) {
                     &["put", name, "fleet/state.json", "fleet/holder-state.json"],
                     &Opt {
                         stdin: Some(&text),
+                        env: &[("FLEET_HOSTS_JSON", roster)],
                         ..Opt::silent()
                     },
                 );

@@ -182,19 +182,6 @@ size_back() {
     | [$r.profile, .project, .owner, .key, (.size | ascii_downcase)] | @tsv' <<<"$2")
 }
 
-# exits_eligible -> JSON array of the projects the judge covers (cmd_candidates: a stage from dev on; a draft is left out on purpose, so its plain rows keep their rows and its rollup row, sized m, takes no size exit; not on
-# DISPATCH_OFF_PROJECTS), which take_approved_rows keeps to.
-exits_eligible() {
-  local elig='' ep es ec
-  for ec in $DISPATCH_PROFILES; do
-    while IFS=$'\t' read -r ep es _; do
-      [ -n "$ep" ] || continue
-      dispatchable "$(stage_of "$es")" && [ -z "$(off_project "$ep")" ] && elig+="$ep"$'\n'
-    done < <(notes --profile "$ec" projects 2>/dev/null)
-  done
-  jq -Rsc 'split("\n") | map(select(length > 0))' <<<"$elig"
-}
-
 # sheet_row <profile> <project> <row id> <row body> [detail line]... -- hand the agent row to the human: `ptask owner`
 # retags it #owner/human in place, its id kept (so a row gated #after/ on it still is), with each detail line (the
 # capability that says why it is the human's) added to its brief, then its #worker/ tags come off, so no worker takes
@@ -536,7 +523,7 @@ candidates_write() { cmd_suggest --write "$CANDIDATES"; }
 # a judge call wrote none, and the bar hid the candidates rows past SNAPSHOT_STALE_SECS (2026-12-10, ar-8872). The tail
 # reads the boards again (26 s on 170 rows, 2026-12-10) only when the early write did not land (no snapshot, or one older
 # than this pass: SECONDS is its age) or the judge wrote verdicts since (the verdicts file is newer). A start leaves the
-# snapshot as it is, as candidates_drop took its row out; what the post-pass steps change shows from the next pass.
+# snapshot as it is, as promote took its row out (feed.rs); what the post-pass steps change shows from the next pass.
 candidates_end_write() {
   local now; now=$(date +%s)
   [ ! -e "$CANDIDATES" ] || [ "$VERDICTS" -nt "$CANDIDATES" ] || (( now - $(stat -c %Y "$CANDIDATES") > SECONDS )) || return 0
@@ -551,25 +538,6 @@ candidates_end_write() {
 latest_verdicts() {
   [ -f "$VERDICTS" ] || return 0
   dispatch_store latest-verdicts --file "$VERDICTS" --tries "$DISPATCH_FIX_TRIES" --skip-cut "$(skip_cut)" 2>/dev/null
-}
-
-# pr_rule_verdict <rule> <project> <lane> <key> -- rc 0 when the row's latest verdict is a dispatch under one of
-# policy.md's PR-only rules (legal-pr, auth-pr), or its earlier item (a restart after a `failed` verdict finds none in
-# force) carries the rule as a tag. promote tags its item with the rule, item_brief runs that PR-only and parks the PR
-# for the human: legal-pr a privacy or terms draft whose text the human approves (ask VrW5JU, ar-7194), auth-pr an
-# auth row of the human-merge list (candidates.rs authpr, hc-2205).
-pr_rule_verdict() {
-  agent-queue show "$4" --json 2>/dev/null | jq -e --arg r " $1 " '(" " + (.tags // "") + " ") | contains($r)' >/dev/null 2>&1 ||
-    latest_verdicts | jq -e --arg r "$1" --arg p "$2" --arg l "$3" --arg k "$4" \
-      'select(.project == $p and .owner == $l and .key == $k and .verdict == "dispatch" and .rule == $r)' >/dev/null
-}
-
-# pr_rule_tags <project> <lane> <key> <tags> -> the tags plus each PR-only rule (legal-pr, auth-pr) the row's
-# verdict names (pr_rule_verdict), each once: promote's tags for the item.
-pr_rule_tags() {
-  local r t="$4"
-  for r in legal-pr auth-pr; do ! pr_rule_verdict "$r" "$1" "$2" "$3" || [[ " $t " == *" $r "* ]] || t="${t:+$t }$r"; done
-  printf '%s' "$t"
 }
 
 # judge_failed -- the words a pass whose judge failed carries, with the judge's own reason.

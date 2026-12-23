@@ -7,7 +7,7 @@
 //! close-row SLUG [open]          close the item's started (with `open`, also unstarted) row on merge proof; what it did (settle.sh close_row)
 //! settle-row SLUG                un-start or drop the row of an item that ended failed or cancelled; as close-row (settle.sh settle_row)
 //! done-rows                      today's and yesterday's items that ended not ok and whose row is still started, a slug a line (settle.sh reap_done_rows)
-//! item-pr-state --fields F --filter JQ SLUG   the PR_STATE line of the item's PR; exit 1 unread, 3 no such PR (settle.sh item_pr_state)
+//! item-pr-state --fields F SLUG   the PR_STATE line of the item's PR; exit 1 unread, 3 no such PR (settle.sh item_pr_state)
 //! run-liveness --harnesses F --run-types F AGENT   panel, process or none (settle.sh run_liveness)
 //! process-run-live --harnesses F --run-types F --proc D SLUG AGENT   exit 0 while the item's run holds a process, or none can be told; 1 for no live one (settle.sh process_run_live)
 //!
@@ -42,13 +42,10 @@ pub(crate) const OPS: &Ops = &[
         Ok(tell(slug, &it, settle_row(slug, &it)))
     }),
     ("done-rows", &[], 0, |_| lines(done_rows())),
-    ("item-pr-state", &["--fields", "--filter"], 1, |c| {
-        let ask = PrAsk {
-            fields: need(c, "--fields")?,
-            filter: need(c, "--filter")?,
-        };
+    ("item-pr-state", &["--fields"], 1, |c| {
+        let fields = need(c, "--fields")?;
         let slug = c.word(0, "the item's slug")?;
-        Ok(match item_pr_state(slug, &item(c)?, &ask) {
+        Ok(match item_pr_state(slug, &item(c)?, fields) {
             Ok(line) => text_out(&line),
             Err(rc) => rc,
         })
@@ -294,11 +291,7 @@ fn merged_commit(slug: &str, it: &Value) -> String {
 /// The item's PR as its forge reads it: its state and its merge commit (several PRs' space-joined, as
 /// `merged:` holds them), empty when it has none; the exit of item_pr_state when it was not read.
 pub(super) fn merge_state(slug: &str, it: &Value) -> Result<(String, String), i32> {
-    let ask = PrAsk {
-        fields: "state,mergeCommit",
-        filter: r#"[.state, (.mergeCommit.oid // "-")] | join(" ")"#,
-    };
-    let line = item_pr_state(slug, it, &ask)?;
+    let line = item_pr_state(slug, it, "state,mergeCommit")?;
     let mut words = line.split_whitespace();
     let state = words.next().unwrap_or("").to_string();
     let oid = words.next().filter(|o| *o != "-").unwrap_or("");
@@ -314,7 +307,7 @@ pub(super) fn record_merged(slug: &str, it: &Value, oid: &str) -> bool {
 
 /// The merge proof of `oid`, on the remote the checkout lands on as agent-land proves it
 /// (home-config's only remote is forgejo), or why there is none.
-fn proven(pr: &str, dir: &str, oid: &str) -> Result<String, String> {
+pub(super) fn proven(pr: &str, dir: &str, oid: &str) -> Result<String, String> {
     use agent_core::forge::remote::{forge_remote, state_dir, Hosts, NotForgejo};
     if oid.is_empty() {
         return Err("no merged commit".into());
@@ -603,19 +596,13 @@ fn done_rows() -> Vec<String> {
     out
 }
 
-/// What one read of a PR asks its forge for: `gh pr view`'s fields, and the jq that prints them as a
-/// line of `<state> <merge commit or -> <more>`.
-struct PrAsk<'a> {
-    fields: &'a str,
-    filter: &'a str,
-}
-
-/// item_pr_state: the line of the item's PR, or the exit: 1 when its forge cannot be read, 3 when a
-/// `pr:` of one PR names one its forge says does not exist. A bare `pr:` names no repo and one project
+/// item_pr_state: the PR_STATE line of the item's PR, read with `fields` (gh pr view's), or the exit:
+/// 1 when its forge cannot be read, 3 when a `pr:` of one PR names one its forge says does not exist.
+/// A bare `pr:` names no repo and one project
 /// spans repos, so it reads from the project's checkout and answers nothing unless a line of the PR's
 /// body is exactly the item's `Item:` stamp. A `pr:` of several PRs (a public and private split) reads
 /// each one (joined).
-fn item_pr_state(slug: &str, it: &Value, ask: &PrAsk) -> Result<String, i32> {
+fn item_pr_state(slug: &str, it: &Value, fields: &str) -> Result<String, i32> {
     let (pr, project) = (key_text(it, "pr"), key_text(it, "project"));
     if pr.is_empty() {
         return Err(1);
@@ -624,7 +611,7 @@ fn item_pr_state(slug: &str, it: &Value, ask: &PrAsk) -> Result<String, i32> {
         let mut read = vec![];
         for r in pr.split_whitespace() {
             let line = match sys::is_repo_ref(r) {
-                true => pr_line(r, &project, ask.fields, ask.filter),
+                true => pr_line(r, &project, fields, "."),
                 false => Err(1),
             };
             read.push(line.ok().filter(|l| !l.is_empty()).ok_or(1)?);
@@ -632,24 +619,35 @@ fn item_pr_state(slug: &str, it: &Value, ask: &PrAsk) -> Result<String, i32> {
         return Ok(joined(&read));
     }
     if sys::is_repo_ref(&pr) {
-        return pr_line(&pr, &project, ask.fields, ask.filter);
+        return pr_line(&pr, &project, fields, ".");
     }
     let stamp = Value::Str(format!("Item: {slug}")).to_json();
-    let filter = format!(
-        r#"select(any(.body | split("\n")[] | rtrimstr("\r"); . == {stamp})) | {}"#,
-        ask.filter
-    );
-    pr_line(&pr, &project, &format!("{},body", ask.fields), &filter)
+    let mine = format!(r#"select(any(.body | split("\n")[] | rtrimstr("\r"); . == {stamp}))"#);
+    pr_line(&pr, &project, &format!("{fields},body"), &mine)
 }
 
-/// One live read of a PR (forge-pr view); its refusal shows on stderr.
-fn pr_line(pr: &str, project: &str, fields: &str, filter: &str) -> Result<String, i32> {
+/// One live read of a PR (forge-pr view) as `agent-core pr-ci line` prints it, nothing when `pick`
+/// passes over the PR; a refusal of either shows on stderr. The rule is a program here and no import:
+/// it is in fleet-sessions, a layer above this one.
+fn pr_line(pr: &str, project: &str, fields: &str, pick: &str) -> Result<String, i32> {
     let dir = sys::pr_dir(pr, project);
-    let r = sys::forge_pr(&["view", pr, &dir, fields, filter], true);
-    match r.code {
-        0 => Ok(r.out.trim_end_matches('\n').to_string()),
-        3 => Err(3),
-        _ => Err(1),
+    let view = sys::forge_pr(&["view", pr, &dir, fields, pick], true);
+    match view.code {
+        0 if view.out.trim().is_empty() => return Ok(String::new()),
+        0 => {}
+        3 => return Err(3),
+        _ => return Err(1),
+    }
+    let line = run(
+        &["agent-core", "pr-ci", "line"],
+        &Opt {
+            stdin: Some(&view.out),
+            ..Opt::default()
+        },
+    );
+    match line.ok() {
+        true => Ok(line.out.trim_end_matches('\n').to_string()),
+        false => Err(1),
     }
 }
 

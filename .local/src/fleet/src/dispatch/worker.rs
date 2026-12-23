@@ -94,7 +94,7 @@ fn scopes_hold_workflow(out: &str) -> bool {
 
 /// `fleet-dispatch kit`: one line, space-separated: each launcher this machine runs a fleet session
 /// on (claude when it is on PATH and fleet-node finds every Claude account signed in, codex,
-/// opencode, agy), srt when srt can hold a run here (`srt_refusal`), and ghwf when its gh
+/// opencode, agy, and claude-lazer when its key is readable), srt when srt can hold a run here (`srt_refusal`), and ghwf when its gh
 /// token holds the workflow scope. probe_hosts and start --host ask it on each worker, so a worker
 /// takes an item on the harness it has, and a sandboxed start only where srt is.
 pub fn kit(_: &[String]) -> i32 {
@@ -120,6 +120,13 @@ pub fn kit(_: &[String]) -> i32 {
         if on_path(t) {
             kit.push(t);
         }
+    }
+    let lazer_key = setting("CLAUDE_LAZER_KEY", || {
+        let home = std::env::var("HOME").unwrap_or_default();
+        format!("{home}/.local/state/claude-lazer/key")
+    });
+    if on_path("claude-lazer") && std::fs::File::open(lazer_key).is_ok() {
+        kit.push("claude-lazer");
     }
     if crate::sandbox::srt_refusal().is_none() {
         kit.push("srt");

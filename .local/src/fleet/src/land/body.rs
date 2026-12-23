@@ -1,18 +1,18 @@
-//! What a landing reads from the PR body, as `agent-land store` ops, each on the body on stdin. A gate
-//! op exits 0 with the line the gate prints, or 1 with the line it fails on.
+//! What a landing reads from the PR body: the checks its gates call (`gate`), each Ok or the line the gate
+//! fails on, and the `agent-land store` ops of the steps still in bash, each on the body on stdin.
 //!
-//! - `body-review`: the body has a `Review: /code-review <level>, <what it found and what you did>`
-//!   line (review_gate, a tier-3 item: fix-red step 5). The first `Review: ` line is the one read, and
+//! - `review`: the body has a `Review: /code-review <level>, <what it found and what you did>`
+//!   line (the review gate, a tier-3 item: fix-red step 5). The first `Review: ` line is the one read, and
 //!   a what that says n/a, none, -, tbd or todo is no review.
-//! - `body-removed [--closes IDS] -- REF`: the body has one `Removed:` line naming what the change deleted, and each
-//!   name it gives in backticks is gone in the diff from the merge base with REF to HEAD (subtract_gate,
+//! - `removed`: the body has one `Removed:` line naming what the change deleted, and each
+//!   name it gives in backticks is gone in the diff from the merge base with REF to HEAD (the subtract gate,
 //!   Subtract First in the global CLAUDE.md). `Removed: none, <why>` (or `nothing`) names why nothing
 //!   could go instead; a bare `none` or `n/a` is no why. When that change adds a code file (new_code), it
 //!   needs a `Cleanup:` line too: `Cleanup: <row id> <old use>...`, an open row at #high or above that
-//!   names each old use left behind and is not in IDS (the rows this landing closes), or `Cleanup: none, <why no old path exists>` (cleanup).
-//! - `body-escapes -- REF`: each `Dup:` or `Bash:` line names an open row that names what it lists, and a
+//!   names each old use left behind and is none of the rows this landing closes, or `Cleanup: none, <why no old path exists>` (cleanup).
+//! - `escapes`: each `Dup:` or `Bash:` line names an open row that names what it lists, and a
 //!   `Bash:` line names no tool whose `.local/bin` entry at the merge base with REF is a Rust front
-//!   (shape_gate; shape-grow refuses the same line).
+//!   (the shape gate; shape-grow refuses the same line).
 //! - `body-steps`: the `After deploy:` steps deploy_steps files, each as `<at: hold>\x1f<slug key>\x1f<step>`.
 //! - `body-stamp -- ITEM`: the body with its one `Item: ITEM` line (stamp_item).
 //! - `body-scratch`: deletes each ~/.cache copy of the merged body (score_body), printing what went.
@@ -45,10 +45,7 @@ use super::plumb::lastline;
 use crate::call::{emit, Call};
 
 /// The ops this module answers, each with the words it takes.
-pub(super) const OPS: [(&str, usize); 7] = [
-    ("body-review", 0),
-    ("body-removed", 1),
-    ("body-escapes", 1),
+pub(super) const OPS: [(&str, usize); 4] = [
     ("body-steps", 0),
     ("body-stamp", 1),
     ("body-scratch", 0),
@@ -247,8 +244,13 @@ fn cleanup(body: &str, files: &[&str], closes: &str, notes: &Path) -> Result<Str
 
 const DIFF: &str = "diff -U0 --no-color --no-ext-diff --no-renames --src-prefix=a/ --dst-prefix=b/";
 
-/// The line subtract_gate prints for BODY landing on REF, its rows read under NOTES, or the one it fails on.
-fn removed(body: &str, base_ref: &str, closes: &str, notes: &Path) -> Result<String, String> {
+/// The line subtract gate prints for BODY landing on REF, its rows read under NOTES, or the one it fails on.
+pub(super) fn removed(
+    body: &str,
+    base_ref: &str,
+    closes: &str,
+    notes: &Path,
+) -> Result<String, String> {
     let claimed = claim(body)?;
     let mb = git(&["merge-base", "HEAD", base_ref])?;
     let names = match claimed {
@@ -343,7 +345,7 @@ pub fn escapes(
 
 /// Whether TOOL's `.local/bin` entry at the merge base of HEAD and BASE_REF is a Rust front: a link into a
 /// cargo target dir (`../src/target/release/agent-land`), the shape shape-grow's RUST_FRONT reads.
-fn rust_front(base_ref: &str, tool: &str) -> Result<bool, String> {
+pub(super) fn rust_front(base_ref: &str, tool: &str) -> Result<bool, String> {
     let mb = git(&["merge-base", "HEAD", base_ref])?;
     let path = format!(".local/bin/{tool}");
     let entry = git(&["ls-tree", "--full-tree", mb.trim(), "--", &path])?;
@@ -555,13 +557,8 @@ pub fn drop_scratch(body: &str, dir: &Path) -> Vec<String> {
 
 pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
     words(c, super::cli::arity(&OPS, &c.op).unwrap_or(0))?;
-    let (body, notes) = (c.stdin_text()?, sheet_rows::notes_dir());
-    let closes = c.flag("--closes").unwrap_or("");
-    let front = |t: &str| rust_front(&c.words[0], t);
+    let body = c.stdin_text()?;
     let got = match c.op.as_str() {
-        "body-review" => review(&body).map(|()| String::new()),
-        "body-removed" => removed(&body, &c.words[0], closes, &notes),
-        "body-escapes" => escapes(&body, &notes, &front).map(|()| String::new()),
         "body-steps" => Ok(steps(&body).join("\n")),
         "body-stamp" => stamp(&body, &c.words[0]).ok_or_else(String::new),
         "body-scratch" => Ok(drop_scratch(&body, &session::home().join(".cache")).join("\n")),

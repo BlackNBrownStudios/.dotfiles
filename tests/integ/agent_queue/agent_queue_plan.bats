@@ -272,6 +272,52 @@ load 'common'
   grep -qx 'epic: lv-50' "$SANDBOX/my-plan.md"
 }
 
+# 2026-12-15: the human interrupted the turn while plan-approved.sh ran, after its ledger line and before its
+# proposal, and every reconcile pass refused the approved plan until plans_unqueued tripped.
+@test "add --plan: an approved plan whose epic: new was never proposed is proposed by the add; an approval older than notes' record asks (ar-11552)" {
+  story_notes; echo 50 > "$NOTES_FIXTURE/story.seq"
+  plan_fixture
+  sed -i '1a epic: new epic(ui): a lobby' "$SANDBOX/my-plan.md"
+  printf '#!/usr/bin/env bash\necho "$*" >> "%s/ask.log"\necho AbC123\n' "$SANDBOX" > "$SANDBOX/ask-stub"
+  chmod +x "$SANDBOX/ask-stub"
+  export AGENT_ASK="$SANDBOX/ask-stub" PLAN_LEDGER="$SANDBOX/approved.jsonl"
+  approve() { jq -nc --arg p "$HOME/.claude-x/plans/my-plan.md" --argjson e "$(($(date +%s) - $1 * 86400))" '{epoch: $e, plan: $p, project: "level", session: "gone"}' > "$PLAN_LEDGER"; }
+  # NEGATIVE CONTROL: notes keeps a proposal 7 days, so an older approval may have been proposed and dropped: it asks
+  approve 8
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level
+  assert_failure 1
+  assert_output --partial 'ask AbC123 asks the human to approve it'
+  ! grep -qF 'ptask level add' "$NOTES_FIXTURE/calls.log"
+  # a dry run says what a real one would do, and proposes nothing
+  approve 0; : > "$SANDBOX/ask.log"
+  run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --dry-run
+  assert_failure 5
+  assert_output --partial 'a real run proposes it'
+  ! grep -qF 'ptask level add' "$NOTES_FIXTURE/calls.log"
+  # an ask that stands for the plan decides it: one the human answered drop is never proposed over
+  export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/level"
+  printf 'id: XyZ789\nstatus: answered\nkind: approval\nanswer: drop\nresume: run: plan-epic-answer %s level\nquestion: Approve?\n' "$SANDBOX/my-plan.md" > "$AGENT_ASK_ROOT/level/XyZ789.md"
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level
+  assert_failure 1
+  ! grep -qF 'ptask level add' "$NOTES_FIXTURE/calls.log"
+  rm "$AGENT_ASK_ROOT/level/XyZ789.md"
+  # sent to triage: the chain is held for its verdict, and nobody is asked
+  # (the add runs for another project: the epic still goes on the board of the approval's own)
+  echo 4 > "$NOTES_FIXTURE/story.rc"; echo 'to the outbox' > "$NOTES_FIXTURE/story.out"
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project game
+  assert_failure 5
+  grep -qF 'ptask level add -- epic(ui): a lobby #plan/my-plan' "$NOTES_FIXTURE/calls.log"
+  [ ! -s "$SANDBOX/ask.log" ]
+  [ -z "$(ls "$AGENT_QUEUE_DIR/queued" 2>/dev/null)" ]
+  # filed at once: its id is on the plan and the chain is queued in the same run
+  rm "$NOTES_FIXTURE/story.rc"; echo 50 > "$NOTES_FIXTURE/story.seq"
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level
+  assert_success
+  grep -qx 'epic: lv-50' "$SANDBOX/my-plan.md"
+  [ "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" -eq 1 ]
+  [ ! -s "$SANDBOX/ask.log" ]
+}
+
 @test "add --plan: the epic a board row names on a was: line is the verdict, though this machine's log still reads pending (ar-8334)" {
   story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
   plan_fixture
@@ -1025,6 +1071,58 @@ recut_brief() { printf 'Phase %s of the plan %s: %s. Read the plan whole, then d
   done
 }
 
+# ar-11367: a phase line names its board row, so nothing has to match its words.
+@test "add --plan ends each phase line in its board row's id, puts back one a rewrite lost, and writes none on --dry-run (ar-11367)" {
+  story_notes
+  echo 20 > "$NOTES_FIXTURE/story.seq"
+  P="$SANDBOX/recut.md"
+  recut_plan "$P" "port the writer"
+  cp "$P" "$SANDBOX/before.md"
+  run "$AQ" add --plan "$P" --project level --priority normal --dry-run
+  assert_success
+  cmp "$P" "$SANDBOX/before.md"
+  touch -d '2026-01-02 03:04:05' "$P"
+  run "$AQ" add --plan "$P" --project level --priority normal
+  assert_success
+  run cat "$P"
+  assert_line -- "- [x] one (#1)"
+  assert_line -- "- [ ] draw the hub page <!-- row:lv-20 -->"
+  assert_line -- "- [ ] port the writer <!-- row:lv-21 -->"
+  assert_line -- "- [ ] measure the queue lag again <!-- row:lv-22 -->"
+  assert_equal "$(date -r "$P" +%F)" 2026-01-02
+  # A rewrite that lost one id: the same add has nothing to file and writes it again.
+  cp "$P" "$SANDBOX/after.md"
+  sed -i 's/ <!-- row:lv-21 -->//' "$P"
+  run "$AQ" add --plan "$P" --project level --priority normal
+  assert_failure
+  assert_output --partial "already queued or filed"
+  cmp "$P" "$SANDBOX/after.md"
+}
+
+@test "phase-rows writes the row ids on a plan filed before add --plan did, and files nothing (ar-11367)" {
+  story_notes
+  P="$SANDBOX/recut.md"
+  recut_plan "$P" "port the writer"
+  jq -n --arg two "$(recut_brief "$P" 2 "port the writer")" --arg four "$(recut_brief "$P" 4 "measure the queue lag again")" '
+    def row($id; $d): {project: "level", owner: "agent", id: $id, state: "open", section: "tasks", tags: [], text: $id, details: [$d]};
+    {rows: [row("lv-5"; $two), row("lv-6"; $four), row("lv-7"; $four)], done: [], waiting: []}' > "$NOTES_FIXTURE/board.json"
+  cp "$P" "$SANDBOX/before.md"
+  run "$AQ" phase-rows --dry-run "$P"
+  assert_success
+  assert_line "$P	P3	lv-5"
+  cmp "$P" "$SANDBOX/before.md"
+  run "$AQ" phase-rows "$P"
+  assert_success
+  assert_output --partial "phase 4 is on rows lv-6 lv-7: left as it is"
+  run diff "$SANDBOX/before.md" "$P"
+  assert_line -- "> - [ ] port the writer <!-- row:lv-5 -->"
+  assert_equal "${#lines[@]}" 4
+  run grep -cE ' (add|drop|edit) ' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  run "$AQ" phase-rows "$SANDBOX/none.md"
+  assert_failure 1
+}
+
 @test "add --plan gives a row a phase took its own words back when the re-cut plan lost that phase, and never drops it (ar-11151)" {
   story_notes
   P="$SANDBOX/recut.md"
@@ -1264,7 +1362,7 @@ recut_brief() { printf 'Phase %s of the plan %s: %s. Read the plan whole, then d
   assert_success
   for s in my-plan-p2:Second my-plan-p4:Fourth my-plan-p6:Sixth; do
     [ -n "$(phase_add "${s%:*}" "${s#*:}")" ] || { echo "no row filed for ${s%:*}" >&2; false; }
-    phase_add "${s%:*}" "${s#*:}" | grep -qF -- '--why epic-turn --'
+    grep -qF -- '--why epic-turn --' <<<"$(phase_add "${s%:*}" "${s#*:}")"
   done
   # The plan's own reason wins while the phase keeps the plan's priority; a phase an at: hold lowers to high
   # gets none, as an urgent reason on a high row is one notes refuses.
@@ -1277,7 +1375,7 @@ recut_brief() { printf 'Phase %s of the plan %s: %s. Read the plan whole, then d
 EOF2
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/timed.md" --project level --priority urgent --why outage
   assert_success
-  phase_add timed-p1 | grep -qF -- '--why outage --'
+  grep -qF -- '--why outage --' <<<"$(phase_add timed-p1)"
   run phase_add timed-p2
   assert_success
   refute_output --partial '--why'

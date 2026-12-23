@@ -136,29 +136,39 @@ load 'common'
   assert_output 0
 }
 
+# ledger_gate <notes exit> listed|unlisted <repo key>: the shipped gate, with a notes that logs its argv to notes.calls and exits so.
+ledger_gate() {
+  rm -f "$SANDBOX/bin/notes"
+  printf '#!/usr/bin/env bash\necho "$*" >>"%s"\n[ %d -eq 0 ] || echo "board locked" >&2\nexit %d\n' "$SANDBOX/notes.calls" "$1" "$1" >"$SANDBOX/bin/notes"
+  chmod +x "$SANDBOX/bin/notes"
+  source_untraced "$REPO_ROOT/.local/src/agent-land/agent-land"
+  gate_op ledger "${@:2}"
+}
+
 @test "prs: the agent store is said and filed on no board, a repo beside it still is (ar-7236)" {
-  run bash -c 'source "$1"; f=$3; notes() { echo "$*" >>"$f"; }; unlisted_repo "$2"' _ "$REPO_ROOT/.local/src/agent-land/lib/gates.sh" forge.example/o/.agent "$SANDBOX/notes.calls"
+  run ledger_gate 0 unlisted forge.example/o/.agent
   assert_success
   assert_output --partial 'is the agent store'
   [ ! -e "$SANDBOX/notes.calls" ]
-  run bash -c 'source "$1"; f=$3; notes() { echo "$*" >>"$f"; }; unlisted_repo "$2"' _ "$REPO_ROOT/.local/src/agent-land/lib/gates.sh" forge.example/o/other "$SANDBOX/notes.calls"
+  run ledger_gate 0 unlisted forge.example/o/other
   assert_output --partial 'prs: filed on the agent-runtime outbox'
   run grep -c 'ptask agent-runtime --owner agent add' "$SANDBOX/notes.calls"
   assert_output 1
 }
 
-@test "prs: a ledger cause is one repo's, so a listed repo retires only its own row; a refused retire is said, never fails (P6)" {
-  run bash -c 'source "$1"; ledger_cause "o/r"; ledger_cause "forge.example/o/my repo--x"' _ "$REPO_ROOT/.local/src/agent-land/lib/gates.sh"
-  assert_output $'ledger:o/r:unlisted\nledger:forge.example/o/my_repo-_x:unlisted'
-  run bash -c 'source "$1"; notes() { echo "board locked" >&2; return 1; }; listed_repo o/r' _ "$REPO_ROOT/.local/src/agent-land/agent-land"
+@test "prs: a listed repo retires only its own ledger cause's row; a refused retire is said, never fails (P6)" {
+  run ledger_gate 1 listed o/r
   assert_success
   assert_output 'prs: the agent-runtime fix(ledger) row for o/r was not retired (board locked)'
+  run cat "$SANDBOX/notes.calls"
+  assert_output 'ptask agent-runtime --owner agent retire --origin agent-land --within ledger:o/r:unlisted --keep'
 }
 
 # aq_add_stub: the sandbox agent-queue logs each add's argv to aq.add, one call a line, and answers as the real one
 # does for a slug it already holds ("already in the queue", exit 1) or $SANDBOX/aq.add.rc says, and logs the
 # caller kind agent-panel gave it to aq.pull; other verbs run for real.
 aq_add_stub() {
+  export FLEET_TOOL_STUBS="$SANDBOX/bin"   # the gates call the queue in process (kept.rs)
   mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
   cat >"$SANDBOX/bin/agent-queue" <<EOS
 #!/usr/bin/env bash

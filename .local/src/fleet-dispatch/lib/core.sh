@@ -88,20 +88,8 @@ stores_fresh() {
   [ "${!var}" = yes ]
 }
 
-stage_of() {
-  [ -n "$LAB_STAGES" ] || { say "notes projects --stages printed nothing: no project stage can be read"; return 1; }
-  local page
-  page=$(lab_front_page "$(dirname "$1")") || return 1
-  # shellcheck disable=SC2086 # the ladder is a word list on purpose
-  lab_head_tag "$page" $LAB_STAGES
-}
-
-# dispatchable <stage>: agents build from dev on; a draft is still a concept (only its stage rollup row and the rows under it
-# dispatch), and no stage is a question for the human, so it gets no session.
-dispatchable() { lab_stage_at_least "$1" dev; }
-
 # off_project <project> -> why the project dispatches nothing whatever its stage, nothing when it may:
-# it is on DISPATCH_OFF_PROJECTS. The board walk and take_epic read it, as covered reads the same list (covered.rs).
+# it is on DISPATCH_OFF_PROJECTS. The board walk reads it, as covered and promote read the same list (covered.rs).
 off_project() {
   if dispatch_off_project "$DISPATCH_OFF_PROJECTS" "$1"; then
     echo "no worker covers $1: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human"
@@ -160,15 +148,9 @@ fj_pr_close() {
 
 # dispatch_event <action> <project> <text> [record flags...] -> this runner's start, reap, requeue or
 # rerun on the chain log; it has no queue item or session of its own, so it names itself. Its other
-# steps go under their own stage of the registry (flow.json): promote_event, settle_event. An event naming a
+# steps go under their own stage of the registry (flow.json), promote's from promote.rs. An event naming a
 # queue item names its board row too (chain_event_row, ar-10586); a caller that holds the item passes --id itself.
 dispatch_event() { chain_event_row dispatch "$@" --by fleet-dispatch; }
-# promote_event <action> <project> <text> [record flags...] -> a row promoted (board -> queue) or refused.
-promote_event() { chain_event promote "$@" --by fleet-dispatch; }
-# settle_event <project> <text> [record flags...] -> a row closed or handed back once its item ended
-# (merged -> done), which the registry folds into the land stage.
-settle_event() { chain_event land settled "$@" --by fleet-dispatch; }
-
 # skip_event <project> <text> --item <slug> <gate id> -> the item waits on <gate id>, one `skipped` event with the why
 # "gate=<id>", written on a change of gate only (item_skip; a row's are rowstate.rs's). An id not in DISPATCH_GATES, the closed list, is said and writes nothing.
 skip_event() {
@@ -222,16 +204,15 @@ item_skips_put() {
 }
 
 load_kinds() {
-  local k r e on x doc
+  local k e x doc
   [ "$KINDS_LOADED" = 1 ] && return 0
   KINDS_LOADED=1
   [ -r "$DISPATCH_KINDS" ] || { say "no kind registry at $DISPATCH_KINDS: every kind ranks alike and dispatches"; return 0; }
-  # The file, the one home of each kind's switch (store kinds); fill and row-state read KIND_ON.
+  # The file, the one home of each kind's fields (store kinds); its switch is the store's own read, as its cleanup is.
   # "-" stands for empty: read collapses empty tab fields.
   doc=$(dispatch_store kinds --file "$DISPATCH_KINDS") || exit "$EX_CONFIG"
-  # the cleanup column is store row-holds' own read (--kinds), so it goes unread here
-  while IFS=$'\t' read -r k _ e on x _; do
-    KIND_ENTRY[$k]=${e#-} KIND_ON[$k]=$on KIND_EXIT[$k]=${x#-}
+  while IFS=$'\t' read -r k _ e _ x _; do
+    KIND_ENTRY[$k]=${e#-} KIND_EXIT[$k]=${x#-}
   done <<<"$doc"
 }
 
@@ -240,7 +221,7 @@ load_kinds() {
 # the environment wins. An empty regex matches every row, so a registry that lacks skip, observer or cleanup_not stops
 # the run (78) instead of skipping or ranking every row; an empty skip_words or authpr is off.
 #  - skip: the human-merge list fill never promotes, whatever the judge says, matched against a row's kind
-#    (`kind/<kind>`) and each of its tags (`#needs/human-merge`) one by one, never its words (t3_skip_into). Release cuts,
+#    (`kind/<kind>`) and each of its tags (`#needs/human-merge`) one by one, never its words (rowfacts.rs t3_skips). Release cuts,
 #    secrets and auth, production data migrations (ask BwiKfB, 2026-11-21), money (the go hard gate), a device or
 #    the human's own machine: the row carries #needs/human-merge. Case-insensitive ERE.
 #  - skip_words: the title words that list matched before it read tags (they held about 60 rows that were agent
@@ -385,7 +366,7 @@ parked() { park_ledger "$@" >/dev/null; }
 is_red() { [[ " $(jq -r '.tags // ""' <<<"$1") " == *" red "* ]]; }
 
 # item_tier <item json> -> the item's tier: its title or task, else its `tier<N>` tag, else 3 on a DISPATCH_CLEANUP_PROJECTS project, else 1 (the item-tier store op, reads.rs).
-# An unreadable tier warns, prints 3 and returns 1, as agent-land's gates.sh reads it: the store door skips the skew check, so a stale binary prints nothing.
+# An unreadable tier warns, prints 3 and returns 1, as agent-land's review gate reads it: the store door skips the skew check, so a stale binary prints nothing.
 item_tier() { local t; t=$(dispatch_store item-tier --cleanup "$DISPATCH_CLEANUP_PROJECTS" <<<"$1") && [ -n "$t" ] || { warn "item-tier: store item-tier failed, so the item counts as tier 3"; echo 3; return 1; }; echo "$t"; }
 
 # rows <profile> <project> <lane> [all] -> "<key>\t<raw line>" for each OPEN row on the open version, or with
@@ -461,7 +442,7 @@ reap_item() {
 LIVE_STATES='^(queued|running|review)$'
 VALIDATE_AFTER_JQ='map(select(((.tags // "") | split(" ") | index("validate")) and .after == $a)) | (first // {}).slug // empty'
 # live_validate <author slug> <author item json>: a live validate item of the author, printed. Its one validate:
-# field names the latest filed, and a split item (two PRs) files one per PR (agent-land own_validate), so the
+# field names the latest filed, and a split item (two PRs) files one per PR (agent-land's review.rs own_validate), so the
 # field's item may be closed while the other PR's is live: any validate item after the author counts (ar-8740).
 # Within a reap the candidate comes from its one read of the queue (REAP_SNAP) and a hit is confirmed live: a
 # validate item a split item files mid-reap is seen on the next pass, while the validate: field is always read live.
@@ -642,7 +623,7 @@ main() {
   case "${1:-}" in
     run) run_args "${@:2}" || return $(($? == 2 ? 2 : 0)); lease_guard "$1" || return $(($? == 2)); forge_ready || return 1 ;;   # flags first (--help answers on any machine); another holder is no fault, a lease no remote can say is
     kick) lease_guard "$1" || return $(($? == 2)); forge_ready || return 1 ;;   # the kick unit and the pass share the lease, and its rcs
-    reap | start | fill | promote | pull-after | route) lease_guard "$1" && forge_ready || return 1 ;; starved | headroom | hosts | row-state) reads_here || { holder_hop "$@"; return; } ;;
+    reap | start | fill | pull-after | route) lease_guard "$1" && forge_ready || return 1 ;; starved | headroom | hosts | row-state) reads_here || { holder_hop "$@"; return; } ;;
   esac
   case "${1:-}" in
     run)
@@ -677,7 +658,6 @@ main() {
     candidates) load_pool_idle; OFF_SAY=1 cmd_candidates ;;
     suggest) shift; if [ "${1:-}" = --write ]; then candidates_write; else cmd_suggest "$@"; fi ;;
     fill) shift; cmd_fill "$@" ;;
-    promote) shift; cmd_promote "$@" ;;
     pull-after) shift; cmd_pull_after "$@" ;;
     route) shift; cmd_route "$@" ;;
     reap) cmd_reap ;;

@@ -29,37 +29,36 @@ units_on() { dispatch_store units-on --host "$1"; }
 # live_units -> the run units the runner's live sessions hold on this machine, out of the pace target.
 live_units() { live_runs | units_on ''; }
 
-# holder_room -> "<slots> <why>": the light sessions this machine's own memory holds now (mem_room over its cmd_mem,
-# less what its own k3s pods book but do not use). While it holds the fleet lease, cmd_mem keeps room for agent-web and the
-# fleet singletons to double: razer-laptop held the lease with 15 session units on 30 GB and no swap, and agent-web was
-# OOM-killed 20 times in a day (2026-12-07, ar-7433). Measured, so a session waiting on the human, a hand start and a
-# freed one hold what they hold, which a count of units (DISPATCH_HOLDER_MAX_LIVE, ar-7433 P6) had to guess.
+# holder_room -> this machine's row's room, "<slots> <young> <share %> <sessions> <why>" as HOST_ROOM holds a worker's: the
+# light sessions its own memory holds now (mem_room over its cmd_mem, less what its own k3s pods book but do not use).
+# While it holds the fleet lease, cmd_mem keeps room for agent-web and the fleet singletons to double: razer-laptop held
+# the lease with 15 session units on 30 GB and no swap, and agent-web was OOM-killed 20 times in a day (2026-12-07,
+# ar-7433). Measured, so a session waiting on the human, a hand start and a freed one hold what they hold, which a count of
+# units (DISPATCH_HOLDER_MAX_LIVE, ar-7433 P6) had to guess.
 holder_room() {
-  local bk; read -r _ bk <<<"$(host_booking "$FLEET_HOST")"
-  mem_room "$(cmd_mem)" "$bk" | cut -d' ' -f1,4-
+  local bk mem k y sh why
+  read -r _ bk <<<"$(host_booking "$FLEET_HOST")"
+  mem=$(cmd_mem)
+  read -r k y sh why <<<"$(mem_room "$mem" "$bk")"
+  echo "$k $y $sh $(grep -c '^s ' <<<"$mem" || true) $why"
 }
+
+# fill_own_row [<holder room>] -- fill this machine's row's room in the table (HOST_ROOM), from holder_room unless the caller
+# read it. Its one writer.
+fill_own_row() { HOST_ROOM[$FLEET_HOST]=${1:-$(holder_room)}; }
 
 # own_room <live units> [<gap>] [<holder room>] -- UNITS_FREE, the run units this machine's own starts may take: the pace target less
-# <live units>, at most HOLDER_FREE, what its measured memory holds (holder_room, or <holder room> when the caller read it for its why), and none when
-# <gap>, the pace target's room for any session, is 0; with no <gap> (preempt_pick, unpark_preempted, headroom) the pace
-# target does not clamp it. A floor passes the pace target with its own UNITS_FREE, never HOLDER_FREE, which each start
-# here takes from (start_units, pick_item).
+# <live units>, at most what its measured memory holds (holder_room, or <holder room> when the caller read it), which its row
+# keeps (HOST_ROOM, HOST_TAKEN reset), and none when <gap>, the pace target's room for any session, is 0; with no <gap>
+# (preempt_pick, unpark_preempted, headroom) the pace target does not clamp it. A floor passes the pace target with its own
+# UNITS_FREE, never its row's memory, which each start here takes from (start_units, host_why).
 own_room() {
-  local free=$(( TARGET - $1 ))
-  read -r HOLDER_FREE _ <<<"${3:-$(holder_room)}"
-  [ "$free" -le "$HOLDER_FREE" ] || free=$HOLDER_FREE
+  local free=$(( TARGET - $1 )) mem
+  fill_own_row "${3:-}"; HOST_TAKEN[$FLEET_HOST]=0
+  mem=$(host_free "$FLEET_HOST")
+  [ "$free" -le "$mem" ] || free=$mem
   [ "${2:-1}" -gt 0 ] || free=0
   UNITS_FREE=$free
-}
-
-# holder_takes <item json> <units> -- this machine's memory holds a start of <units> here (HOLDER_FREE, read now when no
-# own_room did), whatever the item: a red or a stack that no worker may run waits for room as any other. Why: the floors
-# passed the old holder cap, and razer-laptop held 7 to 10 units against its 6 for 245 of 1283 minutes on 2026-12-07
-# and 08 (ar-7433 P6).
-holder_takes() {
-  local free=${HOLDER_FREE:-}
-  [ -n "$free" ] || read -r free _ <<<"$(holder_room)"
-  [ "$2" -le "$free" ]
 }
 
 # live_counts -> the counts of the fleet state document ({live, needs, working, dispatch, stalled}; fleet

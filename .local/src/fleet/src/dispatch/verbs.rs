@@ -4,7 +4,8 @@
 //! computes. adopt-prs and validate (adopt.rs, validate.rs) load what their bash did from the same
 //! conf; kit and hosts are P221's (worker.rs, hosts.rs); stats
 //! and covered are P256's (stats.rs, covered.rs); serve-events is events.rs; the ladder verbs are P220's (ladder.rs,
-//! canary.rs, runend.rs, rollup_pass.rs, direct.rs); the trainee verbs are P225's (trainee_verbs.rs).
+//! canary.rs, runend.rs, rollup_pass.rs, direct.rs); the trainee verbs are P225's (trainee_verbs.rs); promote is
+//! P270's (promote.rs).
 
 use super::reads;
 use crate::call::say;
@@ -45,6 +46,7 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("record-end", crate::dispatch::runend::record_end_verb),
     ("rollup", crate::dispatch::rollup_pass::rollup_verb),
     ("direct-land", crate::dispatch::direct::direct_land_verb),
+    ("promote", crate::dispatch::promote::verb),
     ("trainee-files", crate::dispatch::trainee_gate::files_verb),
     ("trainee-patch", crate::dispatch::trainee_verbs::patch_verb),
     (
@@ -258,19 +260,28 @@ fn stage_rows() -> Vec<String> {
     ids.into_iter()
         .filter_map(|s| {
             let res = all.iter().find(|(id, _)| id == s).map(|(_, r)| r.as_str());
-            stage_held(s, res).map(|out| format!("{s}\t{out}"))
+            stage_held(&hold_bin(), s, res, &[]).map(|out| format!("{s}\t{out}"))
         })
         .collect()
 }
 
-/// `stage_held <stage>` against the registry: the stage's hold line while it is held, None while free.
-pub(crate) fn held_line(stage: &str) -> Option<String> {
+fn hold_bin() -> String {
+    std::env::var("STAGE_HOLD_BIN")
+        .ok()
+        .filter(|b| !b.is_empty())
+        .unwrap_or_else(|| "agent-hold".into())
+}
+
+/// STAGE's hold line while it is held, read by BIN with FLAGS (`--for <name>...`, the names a grant knows the caller by).
+pub(crate) fn stage_line(bin: &str, stage: &str, flags: &[&str]) -> Option<String> {
     let all = arrows().unwrap_or_default();
-    let res = all
-        .iter()
-        .find(|(id, _)| id == stage)
-        .map(|(_, r)| r.as_str());
-    stage_held(stage, res)
+    let res = all.iter().find(|(id, _)| id == stage);
+    stage_held(bin, stage, res.map(|(_, r)| r.as_str()), flags)
+}
+
+/// STAGE's hold line while it is held, read by the dispatcher's own hold tool; None while free.
+pub(crate) fn held_line(stage: &str) -> Option<String> {
+    stage_line(&hold_bin(), stage, &[])
 }
 
 /// Whether the stage's hold is set, for a native step that stops while it is.
@@ -280,19 +291,17 @@ pub(super) fn held(stage: &str) -> bool {
 
 /// stage-hold.sh `stage_held`: the stage's hold line while it is held (a registry that names no hold for
 /// it, or an agent-hold that cannot answer, reads as held), None while it is free.
-fn stage_held(stage: &str, res: Option<&str>) -> Option<String> {
+fn stage_held(bin: &str, stage: &str, res: Option<&str>, flags: &[&str]) -> Option<String> {
     let Some(res) = res else {
         return Some(format!(
             "held: {stage} since - by stage-registry: {} names no hold for it, so its switch cannot be read",
             agent_core::stages::file().display()
         ));
     };
-    let bin = std::env::var("STAGE_HOLD_BIN")
-        .ok()
-        .filter(|b| !b.is_empty());
     let out = crate::output(
-        Command::new(bin.as_deref().unwrap_or("agent-hold"))
+        Command::new(bin)
             .args(["check", res])
+            .args(flags)
             .stdin(Stdio::null())
             .stderr(Stdio::null()),
     );
@@ -318,7 +327,7 @@ mod tests {
 
     #[test]
     fn a_stage_with_no_hold_in_the_registry_reads_as_held_with_why() {
-        let l = stage_held("registry", None).unwrap();
+        let l = stage_held(&hold_bin(), "registry", None, &[]).unwrap();
         assert!(
             l.starts_with("held: registry since - by stage-registry: "),
             "{l}"
@@ -340,11 +349,11 @@ mod tests {
             .unwrap();
         std::env::set_var("STAGE_HOLD_BIN", &bin);
         assert_eq!(
-            stage_held("s", Some("loud")).as_deref(),
+            stage_held(&hold_bin(), "s", Some("loud"), &[]).as_deref(),
             Some("held: loud since 1 by me: why")
         );
         assert_eq!(
-            stage_held("s", Some("quiet")).as_deref(),
+            stage_held(&hold_bin(), "s", Some("quiet"), &[]).as_deref(),
             Some("held: quiet since - by agent-hold: agent-hold check quiet failed, so the switch cannot be read")
         );
         std::env::remove_var("STAGE_HOLD_BIN");

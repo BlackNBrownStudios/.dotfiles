@@ -5,7 +5,7 @@
 # validate_self_why <item json> <resume sid> <session> -> rc 1 and why, when a validate item (fleet-dispatch validate, src/dispatch/validate.rs)
 # would run as its author: no author item (`after:`) or itself, or a resume of a conversation, or into
 # a tmux session, that worked the author item. A fresh start is a new conversation. agent-land checks
-# the same on the verdict (validate_gate: no shared session).
+# the same on the verdict (validate gate: no shared session).
 validate_self_why() {
   local slug author a as
   [[ " $(jq -r '.tags // ""' <<<"$1") " == *" validate "* ]] || return 0
@@ -67,7 +67,7 @@ worker_plan_ready() {
 # is cut from, and its `cwd` to that PR's checkout when it is another repo: the head is a commit of the PR's repo, and
 # a validate item lands the PR from its worktree. Leaves both for an item that is not stacked. rc 1, and the item
 # stays queued, when the head cannot be read, and rc 2 when no checkout here holds that PR's repo (stack_dir), which a
-# run pass holds before a start (here_clone_why). Why: validate-ask-du3ev0 (agent-runtime), stacked on
+# run pass holds before a start (own_checkout_why). Why: validate-ask-du3ev0 (agent-runtime), stacked on
 # home-config#1666, was cut in its project's repo, where wt found no such commit, and failed every pass (2026-11-27, ar-2940).
 stack_base() {
   local on sha ref dir pk ck host=${4:-}
@@ -238,7 +238,7 @@ start_brief_row() {
   lane=$(row_lane "$prof" "$project" "$lane" "$key") || { say "start: $key is not on either board of $project"; return 1; }
   # The row becomes a queue item and the item is what starts: one record and one launch for
   # every session. The item's brief adds /one-shot and how to close the row, so a brief that opens with
-  # /one-shot is not run through it twice. A row an item closed not ok left started gets a fresh item (row_restart).
+  # /one-shot is not run through it twice. A row an item closed not ok left started gets a fresh item (startrows.rs row_restart).
   promote "$(jq -cn --arg profile "$prof" --arg project "$project" --arg lane "$lane" --arg key "$key" --arg area "$area" \
     '{profile: $profile, project: $project, owner: $lane, key: $key, area: $area}')" "" "${brief#/one-shot }" "" "$qmode" >/dev/null || return 1
 }
@@ -795,7 +795,7 @@ plan_stage() {
 # pr: ref, which may be the open one: ar-10626's brief said Forgejo .dotfiles-private#583 merged while it was open (ar-10646).
 pr_line() {
   # `// ""` again: "" splits to [], whose [0] is null, which -r prints as "null" (ar-1583's brief)
-  # open_pr: when no pr: is recorded: an item requeued with its PR still open (agent-land pair_held_requeue) continues it.
+  # open_pr: when no pr: is recorded: an item requeued with its PR still open (agent-land's gate pair-held) continues it.
   local pr landed left; pr=$(jq -r '(if (.pr // "") != "" then .pr else (.open_pr // "") end) | split(" ")[0] // ""' <<<"$1")
   [ -n "$pr" ] || return 0
   if [ "$(jq -r '.partial // ""' <<<"$1")" = yes ]; then
@@ -1195,23 +1195,4 @@ lane_log() {
     --picked "$picked" --ran "$4" ${5:+--harness "$5"} ${cls:+--class "$cls"} ${role:+--role "$role"} 2>/dev/null) && [ -n "$id" ] ||
     { logline "model-lane log failed for queue item $1; it runs unrated"; return 0; }
   agent-queue set "$1" "lane_run=$id" >/dev/null || logline "could not stamp lane_run=$id on queue item $1"
-}
-
-# row_restart <project> <started row line> [repeat] -> "<id> <status>" when the row's own item (slug <id>, as promote
-# files it) closed cancelled or failed and no live item works the row: cmd_start then files a fresh item
-# under <id>, and the session's AGENT_QUEUE_ITEM names that open item. A repeat start (cmd_promote
-# --restart: triage's retry of a red) also takes an item that closed ok with no PR, new work under its
-# slug (ar-4654: such a red row sat started with no owner until the orphan pass's 72h). Else rc 1 with
-# why, naming the item: a live one is the start to make, an ok one with a PR is the orphan pass's to close
-# on its merge (land_orphan), an ok one without a repeat cannot be added again. A row with no id or no
-# item was started by hand, and the refusal stays promote's own. A queue that cannot be read refuses:
-# read as empty, it would file a second item beside a live one.
-row_restart() {
-  local id it active unread=0
-  [[ "$2" == *'<!--'* ]] || return 1
-  id=$(grep -m 1 -oE 'id:[A-Za-z0-9_.-]+' <<<"${2#*<!--}"); id=${id%%$'\n'*}; id=${id#id:}
-  [ -n "$id" ] || return 1
-  it=$(agent-queue show "$id" --json 2>/dev/null) || return 1
-  active=$(active_items) || unread=1
-  printf '%s\n' "$it" "$active" | dispatch_store row-restart --project "$1" --id "$id" --repeat "${3-}" --unread "$unread"
 }

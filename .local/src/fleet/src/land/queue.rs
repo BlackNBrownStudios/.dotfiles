@@ -9,7 +9,7 @@
 //!   bash's queue_base decides) it enqueues the PR (`gh pr merge --auto`, pinned the same way) and
 //!   returns once the queue merged it (pr-queue-wait); a human's `--admin` landing bypasses the queue,
 //!   as GitHub lets it, so the bash never passes `--queue` with it. A fork head is never enqueued, nor
-//!   a `--merge` (foreign_merge's, or a train's): the queue squashes by its rule and would flatten the
+//!   a `--merge` (gate_op merge-method's, or a train's): the queue squashes by its rule and would flatten the
 //!   parent that `--merge` keeps. A failed enqueue is 1 whatever gh exits; only the wait's conflict is 3.
 //! - `pr-queue-wait -- HEAD SINCE`: the enqueued PR's wait (`wait`, whose doc keeps the verdicts).
 //! - `pr-dequeue`: a PR in its base's merge queue taken out of it (`dequeue`).
@@ -30,7 +30,7 @@ use crate::call::strs;
 use crate::call::{emit, need, whole, Call};
 use crate::json::{self, Value};
 
-/// A conflict with the base: agent-land exits 3 on it as queue_conflict's exit (merge_conflicted).
+/// A conflict with the base: agent-land exits 3 on it as queue_conflict's exit (gate_op merge-conflicted).
 const CONFLICT: i32 = 3; // mechanism: agent-land's exit for a conflict with the base
 
 /// The ops this module answers, each with the words it takes.

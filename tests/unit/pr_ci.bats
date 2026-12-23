@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# .local/lib/pr-ci.sh: CI_JQ's infra and red_runs, over a PR's statusCheckRollup as gh returns it.
+# .local/lib/pr-ci.sh: pr_ci's infra and red runs, over a PR's statusCheckRollup as gh returns it.
 # 2026-11-25: #3516, #3538 and #3576 read red with every job cancelled at ~617s on starved runners and
 # the aggregate `gate` failing on its cancelled needs; fleet-dispatch spent two fix-ci tries on each.
 
@@ -18,7 +18,15 @@ job() {
 }
 
 # verdict <check json>... -> "<ci> <infra> <red_runs>" for a PR whose rollup holds those checks
-verdict() { jq -sc '{statusCheckRollup: .}' <<<"$(printf '%s\n' "$@")" | jq -r "$CI_JQ"' [ci, infra, red_runs] | map(tostring) | join(" ")'; }
+verdict() { jq -sc '{statusCheckRollup: .}' <<<"$(printf '%s\n' "$@")" | reading red-runs; }
+# reading <verb> -> "<ci> <infra> <verb's reading>" of the PR JSON on stdin; an infra with no verdict reads as its rc
+reading() {
+  local pr infra=true rc=0
+  pr=$(cat)
+  pr_ci infra <<<"$pr" || rc=$?
+  case $rc in 0) ;; 1) infra=false ;; *) infra="rc=$rc" ;; esac
+  echo "$(pr_ci ci <<<"$pr") $infra $(pr_ci "$1" <<<"$pr")"
+}
 
 @test "infra: every job cut at its timeout and the aggregate failing after them is the runners' red" {
   run verdict "$(job 'fast (1/2)' CANCELLED 7 2026-11-25T15:54:24Z 2026-11-25T16:04:41Z)" \
@@ -134,7 +142,12 @@ steps() {
   jq -cn '{conclusion: "failure", steps: [$ARGS.positional[] | {name: "s", conclusion: .}]}' --args "$@" > "$BATS_TEST_TMPDIR/job.$id"
 }
 # stepped -> "<ci> <infra> <each check's stepCount, - for none>" for the PR JSON on stdin, once pr_ci_steps read it
-stepped() { pr_ci_steps o/r | jq -r "$CI_JQ"' [ci, infra, (.statusCheckRollup | map(.stepCount // "-" | tostring) | join(","))] | map(tostring) | join(" ")'; }
+stepped() {
+  local pr said
+  pr=$(pr_ci_steps o/r) || return
+  said=$(reading ci <<<"$pr")
+  echo "${said% *} $(jq -r '.statusCheckRollup | map(.stepCount // "-" | tostring) | join(",")' <<<"$pr")"
+}
 
 # ar-8164: a job GitHub failed having run no step (its runner lost before it began) read as a code red,
 # so fleet-dispatch spent a fix-ci try on it; the `gate` aggregate fails beside it on its needs.
@@ -244,7 +257,7 @@ $(idjob lint SUCCESS 50461303789 12 2026-12-18T10:00:00Z 2026-12-18T10:01:00Z)")
   ann 20 "$hook"
   run stepped <<<"$pr"
   assert_output 'FAIL true 3,3,-'
-  run jq -r "$CI_JQ"' red_runs' <<<"$(pr_ci_steps o/r <<<"$pr")"
+  run pr_ci red-runs <<<"$(pr_ci_steps o/r <<<"$pr")"
   assert_output 50461303789
   # the line without GitHub's trailing sentence is the same cut
   ann 16 'Executing the custom container implementation failed.'
@@ -336,16 +349,19 @@ for j in ("fast", "notes", "queue-bin", "queue-bin-base", "notes-bin"):
   [ ! -s "$BATS_TEST_TMPDIR/calls.log" ] || fail "gh was read: $(cat "$BATS_TEST_TMPDIR/calls.log")"
 }
 
-# ar-8513: fleet-sessions' jobs_unstarted reads a job's facts through the same 0-step rule infra does.
-@test "job_unstarted: a failed job with no step (or no step list) is unstarted; a step or a cancel is not" {
-  local f
-  for f in '{"conclusion":"failure","steps":[]}' '{"conclusion":"failure"}'; do
-    jq -e "$CI_JQ"' job_unstarted' <<<"$f" >/dev/null || fail "unstarted read as a code red: $f"
+# A reader must never take a reading that did not run for a verdict: the bash can deploy before the binary that has it.
+@test "pr_ci: no agent-core, one with no such reading, or stdin that is no PR's JSON is no verdict" {
+  bats_require_minimum_version 1.5.0
+  local verb
+  bare() { PATH=/nonexistent pr_ci "$@"; }
+  for verb in ci red red-runs red-list line list infra; do
+    run --separate-stderr pr_ci "$verb" <<<''
+    assert_equal "$status:$output" '2:'
   done
-  for f in '{"conclusion":"failure","steps":[{"name":"s","conclusion":"failure"}]}' '{"conclusion":"cancelled","steps":[]}' \
-           '{"conclusion":"timed_out","steps":[]}' '{"conclusion":"success","steps":[]}' '{}'; do
-    ! jq -e "$CI_JQ"' job_unstarted' <<<"$f" >/dev/null || fail "read as unstarted: $f"
-  done
+  run --separate-stderr pr_ci verdict <<<'{}'
+  assert_equal "$status:$output" '64:'
+  run -127 --separate-stderr bare infra <<<'{"statusCheckRollup": []}'
+  assert_equal "$status:$output" '127:'
 }
 
 # #6713: a push and a body edit in one second, and concurrency cancelled the run with the HIGHER id (ar-11108)
