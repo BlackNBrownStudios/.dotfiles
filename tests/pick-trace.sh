@@ -38,9 +38,9 @@ _test_pick_trace_files() {
 # A test whose line differs from the map's has changed since the trace was taken. Why by name: 7 of the
 # 315 tests in tests/unit load pick.bash, and each change to it marked all 315 (ar-11226).
 _test_pick_trace_tests() {
-  { git -C "$_TEST_PICK_REPO" ls-tree -r HEAD -- tests/unit tests/integ 2>/dev/null
+  { git -C "$_TEST_PICK_REPO" ls-tree -r HEAD -- tests/unit tests/integ 2>/dev/null || return 1
     git -C "$_TEST_PICK_REPO" grep -E '(^|[^A-Za-z0-9_])load([^A-Za-z0-9_]|$)|\.bash([^A-Za-z0-9_]|$)' HEAD -- \
-      'tests/unit/*.ba[ts]*' 'tests/integ/*.ba[ts]*' 2>/dev/null
+      'tests/unit/*.ba[ts]*' 'tests/integ/*.ba[ts]*' 2>/dev/null || [ $? -eq 1 ] # 1: no test loads a file
   } | awk '
     # reach(p): puts in want the .bash files beside p that it names, and those they name.
     function reach(p,   k, l, n) {

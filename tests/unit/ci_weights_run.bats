@@ -68,14 +68,26 @@ sweep = "needs.image.outputs.sweep == " + chr(39) + "true" + chr(39)
 print(sweep in fast["env"]["FN_TRACE"], sweep in up["if"], up["with"]["path"])
 print("env.FULL" not in g["traces"]["if"] and "github.event_name" not in g["traces"]["if"] and sweep in g["traces"]["if"] and "steps.junit.outcome == " in g["traces"]["if"],
   "tests/fn-trace.sh --junit junit fn-trace" in g["trace-map"]["run"], g["trace-map"].get("continue-on-error"))
-# The map needs agent-core in this job, and a sweep that saved none ends red, after the check of every job (ar-11226).
+# The map needs agent-core in this job, and the gate step is red on a sweep that saved none (ar-11226).
 ids = [s.get("id") for s in jobs["gate"]["steps"]]
 last = jobs["gate"]["steps"][-1]
 print("queue-bin" in jobs["gate"]["needs"], g["trace-core"]["uses"], ids.index("traces") < ids.index("trace-core") < ids.index("trace-map") < ids.index("trace-save"),
   "steps.trace-core.outcome == " in g["trace-map"]["if"], g["trace-save"]["with"]["name"])
-print("!cancelled()" in last["if"], sweep in last["if"], "steps.trace-save.outcome != " in last["if"], last.get("continue-on-error"), last["run"].strip().endswith("exit 1"))' "$WF"
+print(last.get("if"), last.get("continue-on-error"), sweep in last["env"]["MAP_LOST"], "steps.trace-save.outcome != " in last["env"]["MAP_LOST"])
+open(sys.argv[2], "w").write(last["run"])' "$WF" "$BATS_TEST_TMPDIR/gate.sh"
   assert_output "$(printf '%s\n' '1 True True True True' 'True True tests/artifacts/fn-trace/' 'True True True' \
-    'True ./.github/actions/queue-bin True True fn-trace' 'True True True None True')"
+    'True ./.github/actions/queue-bin True True fn-trace' 'None None True True')"
+  # The step itself: every job green, with the map saved, then lost; a red job stays red and still names the lost map.
+  export NEEDS='{"a":{"result":"success"}}' MAP_STEPS='map failure'
+  MAP_LOST=false run bash -e "$BATS_TEST_TMPDIR/gate.sh"
+  assert_success
+  refute_output --partial '::error::'
+  MAP_LOST=true run bash -e "$BATS_TEST_TMPDIR/gate.sh"
+  assert_failure
+  assert_output --partial 'saved no function trace map'
+  NEEDS='{"a":{"result":"failure"}}' MAP_LOST=true run bash -e "$BATS_TEST_TMPDIR/gate.sh"
+  assert_failure
+  assert_output --partial 'map failure'
   # run-bats.sh writes the traces where that upload reads them.
   run grep -c 'trace_dir=$trace_root/tests/artifacts/fn-trace$' "$BATS_TEST_DIRNAME/../run-bats.sh"
   assert_output 1

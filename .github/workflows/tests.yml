@@ -1416,16 +1416,15 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           IDLE: ${{ needs.picks.result == 'success' && needs.picks.outputs.idle || '[]' }}
+          # The map steps go on past a failure so this check still runs, so a sweep that saved no map is red
+          # here: a pick that lost its map only grows wider, and no PR shows it.
+          MAP_LOST: ${{ needs.image.outputs.sweep == 'true' && needs.fast.result != 'skipped' && steps.trace-save.outcome != 'success' }}
+          MAP_STEPS: checkout ${{ steps.checkout.outcome }}, JUnit ${{ steps.junit.outcome }}, traces ${{ steps.traces.outcome }}, agent-core ${{ steps.trace-core.outcome }}, map ${{ steps.trace-map.outcome }}, upload ${{ steps.trace-save.outcome }}
         run: |
+          [ "$MAP_LOST" != true ] || echo "::error::this sweep saved no function trace map, so PR picks keep the last one until it is 3 days old: $MAP_STEPS"
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
           jq -e --argjson idle "${IDLE:-[]}" '(.["fast-again"].result == "success") as $again | length > 0 and all(to_entries[]; .value.result == (.key | if IN($idle[]) then "skipped" elif IN("stalled", "fast-again") then (if $again then "success" else "skipped" end) elif . == "fast" and $again then "failure" else "success" end))' <<<"$NEEDS" >/dev/null
-      # The steps above go on past a failure so the draw and the check still run; a sweep with no map is red
-      # here, since a pick that lost its map only grows wider and no PR shows it. A pull request never gets here.
-      - name: The sweep saved its function trace map
-        if: ${{ !cancelled() && needs.image.outputs.sweep == 'true' && needs.fast.result != 'skipped' && steps.trace-save.outcome != 'success' }}
-        run: |
-          echo "::error::this sweep saved no function trace map, so PR picks keep the last one until it is 3 days old: checkout ${{ steps.checkout.outcome }}, JUnit ${{ steps.junit.outcome }}, traces ${{ steps.traces.outcome }}, agent-core ${{ steps.trace-core.outcome }}, map ${{ steps.trace-map.outcome }}, upload ${{ steps.trace-save.outcome }}"
-          exit 1
+          [ "$MAP_LOST" != true ]
 
   rust:
     name: rust crates (test + fmt + clippy)
