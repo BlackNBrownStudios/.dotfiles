@@ -65,7 +65,7 @@ fn queued_items() -> Vec<Value> {
 fn set(slug: &str, pairs: &[&str]) -> bool {
     let mut args = vec!["set", slug];
     args.extend_from_slice(pairs);
-    sys::queue_ran(sys::queue(&args)).code == 0
+    sys::tool_ran(sys::queue(&args)).code == 0
 }
 
 /// outside_mark: another open red ("cluster <fleet-shepherd infra>" for cluster work) is recorded as

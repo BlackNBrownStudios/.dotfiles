@@ -212,38 +212,124 @@ pub(crate) fn plural(n: i64) -> &'static str {
     }
 }
 
+/// One `fleet-dispatch mem` section's `mem` line, its figures in kB.
+struct Head<'a> {
+    f: Vec<&'a str>,
+}
+
+impl Head<'_> {
+    fn field(&self, i: usize) -> &str {
+        self.f.get(i).copied().unwrap_or("")
+    }
+
+    fn n(&self, i: usize) -> f64 {
+        super::pace::num(self.field(i))
+    }
+
+    fn total(&self) -> f64 {
+        self.n(1)
+    }
+
+    /// What the slice holds.
+    fn held(&self) -> f64 {
+        self.n(5)
+    }
+
+    /// What the lease singletons keep.
+    fn reserve(&self) -> f64 {
+        self.n(6)
+    }
+}
+
+/// One limit on a machine's sessions: what it leaves before the young sessions and the reserve, the
+/// most it could leave, and what it is.
+struct Bound {
+    room: f64,
+    cap: f64,
+    why: String,
+}
+
+/// MemAvailable above the percent floor of MemTotal, less what the pods book but do not use: the
+/// booking less their own memory, all of it when that is unread. A booking taken whole off a
+/// MemAvailable that already counts what the pods use read hp-victus's 52% free as under the floor
+/// (2026-12-08).
+fn machine_bound(h: &Head, booked: f64, k: &Knobs) -> Bound {
+    let keep = h.total() * super::pace::num(&k.floor_pct) / 100.0;
+    let used = if h.field(3) == "-" { 0.0 } else { h.n(3) };
+    let unused = (booked - used).max(0.0);
+    let mut why = format!(
+        "{} GiB available less the {}% floor ({})",
+        gib(h.n(2)),
+        k.floor_pct,
+        gib(keep)
+    );
+    if unused > 0.0 {
+        why += &format!(", the {} its k3s pods book but do not use", gib(unused));
+    }
+    Bound {
+        room: h.n(2) - keep - unused,
+        cap: h.total() - keep,
+        why,
+    }
+}
+
+/// The slice's MemoryMax above its own floor less what the slice holds, None for a slice with no
+/// max. Its floor is the larger of the same percent and the burst, what live sessions grow by
+/// together: that growth does not shrink with the slice, so 20% of hp-victus's 6G kept 1.2 GiB for
+/// bursts of 4 and systemd-oomd killed its sessions (ar-11356). When tmpfs is over a quarter of what
+/// it holds, the why names the tmpfs (ar-10135); an older worker sends no shmem field.
+fn slice_bound(h: &Head, k: &Knobs) -> Option<Bound> {
+    if h.field(4) == "-" {
+        return None;
+    }
+    let (max, held) = (h.n(4), h.held());
+    let keep = (max * super::pace::num(&k.floor_pct) / 100.0).max(k.burst_mib * 1024.0);
+    let mut why = format!(
+        "its slice MemoryMax {} GiB less the {} floor and the {} it holds",
+        gib(max),
+        gib(keep),
+        gib(held)
+    );
+    if whole(h.field(7)).is_some_and(|t| t as f64 * 4.0 > held) {
+        why += &format!(", {} of it tmpfs (/tmp, /dev/shm)", gib(h.n(7)));
+    }
+    Some(Bound {
+        room: max - keep - held,
+        cap: max - keep,
+        why,
+    })
+}
+
+/// How many sessions of the section are younger than `settle_s`, and what they have yet to grow to
+/// `figure`.
+fn young_sessions(mem: &str, figure: f64, settle_s: f64) -> (i64, f64) {
+    let sizes = |l: &str| match l.split_whitespace().collect::<Vec<_>>()[..] {
+        ["s", kb, age, ..] => Some((super::pace::num(kb), super::pace::num(age))),
+        _ => None,
+    };
+    mem.lines()
+        .filter_map(sizes)
+        .filter(|(_, age)| *age < settle_s)
+        .fold((0, 0.0), |(n, owed), (kb, _)| {
+            (n + 1, owed + (figure - kb).max(0.0))
+        })
+}
+
 /// The room in one `fleet-dispatch mem` section, `booked` kB of requests its k3s pods book there and
 /// `fleet` the fleet's figure for one settled session when it has none of its own.
 ///
-/// It is the lesser of MemAvailable above the percent floor of MemTotal, less what the pods book but
-/// do not use (the booking less their own memory, all of it when that is unread), and the slice's
-/// MemoryMax above its own floor less what the slice holds. A slice's floor is the larger of the same
-/// percent and the burst, what live sessions grow by together: that growth does not shrink with the
-/// slice, so 20% of hp-victus's 6G kept 1.2 GiB for bursts of 4 and systemd-oomd killed its sessions
-/// (ar-11356). From either, each young session is charged the figure less what it holds yet, and the
-/// lease singletons' reserve comes off. A booking taken whole off a MemAvailable that already counts
-/// what the pods use read hp-victus's 52% free as under the floor (2026-12-08). When the slice bounds
-/// it and tmpfs is over a quarter of what it holds, the why names the tmpfs (ar-10135); an older
-/// worker sends no shmem field and reads as before.
+/// It is the lesser of the machine's bound and its slice's. From either, each young session is
+/// charged the figure less what it holds yet, and the lease singletons' reserve comes off.
 pub(crate) fn mem_room(mem: &str, booked: f64, fleet: Option<i64>, k: &Knobs) -> Room {
-    let figure = mem_figure(mem, k.settle_s).or(fleet).unwrap_or(SESSION_KB) as f64;
-    let (mut head, mut young, mut owed) = (None, 0, 0.0);
-    for l in mem.lines() {
-        let f: Vec<&str> = l.split_whitespace().collect();
-        match f[..] {
-            ["mem", ..] => head = Some(f),
-            ["s", kb, age, ..] if super::pace::num(age) < k.settle_s => {
-                young += 1;
-                owed += (figure - super::pace::num(kb)).max(0.0);
-            }
-            _ => {}
-        }
-    }
-    let head = head.unwrap_or_default();
-    let field = |i: usize| head.get(i).copied().unwrap_or("");
-    let n = |i: usize| super::pace::num(field(i));
-    let total = n(1);
-    if total == 0.0 {
+    let mut lines = mem
+        .lines()
+        .map(|l| l.split_whitespace().collect::<Vec<_>>());
+    let h = Head {
+        f: lines
+            .rfind(|f| f.first() == Some(&"mem"))
+            .unwrap_or_default(),
+    };
+    if h.total() == 0.0 {
         return Room {
             slots: 0,
             young: 0,
@@ -251,51 +337,21 @@ pub(crate) fn mem_room(mem: &str, booked: f64, fleet: Option<i64>, k: &Knobs) ->
             why: "reported no memory (fleet-dispatch mem; an older fleet-dispatch there: pull its ~/.dotfiles)".into(),
         };
     }
-    let floor = super::pace::num(&k.floor_pct);
-    let unused = if field(3) == "-" {
-        booked
-    } else {
-        (booked - n(3)).max(0.0)
+    let figure = mem_figure(mem, k.settle_s).or(fleet).unwrap_or(SESSION_KB) as f64;
+    let (young, owed) = young_sessions(mem, figure, k.settle_s);
+    let machine = machine_bound(&h, booked, k);
+    let Bound { room, cap, mut why } = match slice_bound(&h, k) {
+        Some(slice) if slice.room < machine.room => slice,
+        _ => machine,
     };
-    let (held, reserve) = (n(5), n(6));
-    let mut cap = total * (100.0 - floor) / 100.0;
-    let mut room = n(2) - total * floor / 100.0 - unused - owed - reserve;
-    let mut why = format!(
-        "{} GiB available less the {}% floor ({})",
-        gib(n(2)),
-        k.floor_pct,
-        gib(total * floor / 100.0)
-    );
-    if unused > 0.0 {
-        why += &format!(", the {} its k3s pods book but do not use", gib(unused));
-    }
-    if field(4) != "-" {
-        let keep = (n(4) * floor / 100.0).max(k.burst_mib * 1024.0);
-        let slice = n(4) - keep - held - owed - reserve;
-        if slice < room {
-            (room, cap) = (slice, n(4) - keep);
-            why = format!(
-                "its slice MemoryMax {} GiB less the {} floor and the {} it holds",
-                gib(n(4)),
-                gib(keep),
-                gib(held)
-            );
-            if whole(field(7)).is_some_and(|h| h as f64 * 4.0 > held) {
-                why += &format!(", {} of it tmpfs (/tmp, /dev/shm)", gib(n(7)));
-            }
-        }
-    }
     if owed > 0.0 {
-        why += &format!(
-            ", {} charged to {young} young session{}",
-            gib(owed),
-            plural(young)
-        );
+        let s = plural(young);
+        why += &format!(", {} charged to {young} young session{s}", gib(owed));
     }
-    if reserve > 0.0 {
-        why += &format!(", {} kept for the lease singletons", gib(reserve));
+    if h.reserve() > 0.0 {
+        why += &format!(", {} kept for the lease singletons", gib(h.reserve()));
     }
-    let room = room.max(0.0);
+    let room = (room - owed - h.reserve()).max(0.0);
     let slots = (room / figure) as i64;
     why += &format!(
         ": {} GiB, {slots} session{} of {} MiB",
@@ -303,14 +359,15 @@ pub(crate) fn mem_room(mem: &str, booked: f64, fleet: Option<i64>, k: &Knobs) ->
         plural(slots),
         (figure / 1024.0) as i64
     );
+    let share = if room > 0.0 {
+        (room * 100.0 / cap) as i64
+    } else {
+        0
+    };
     Room {
         slots,
         young,
-        share: if room > 0.0 {
-            (room * 100.0 / cap) as i64
-        } else {
-            0
-        },
+        share,
         why,
     }
 }

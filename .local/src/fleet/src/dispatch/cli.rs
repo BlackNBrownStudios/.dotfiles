@@ -4,10 +4,10 @@
 //! An item op reads the item's JSON on stdin; empty stdin is null, as the bash's `${1:-null}` was.
 //!
 //! Each op module owns its `OPS` table and the doc line of each op it lists (dispatch/op.rs has
-//! the row shape); this file only chains the tables, so a port adding an op touches it by at most
-//! one `route` line.
+//! the row shape); this file only lists the tables, so a port adding an op touches it by at most
+//! one row.
 
-use super::op::route;
+use super::op::{route, Ops};
 use crate::call::{front, Call};
 
 mod bash_fns;
@@ -15,65 +15,70 @@ mod bash_fns;
 // The walk reads the verdicts through the dispatch conf, which only the fronts carry.
 use super::candidates::OPS as WALK_OPS;
 
+/// The op tables, asked in order: the first that lists the call's op runs it.
+const TABLES: &[&Ops] = &[
+    super::launch::OPS,
+    super::restore::OPS,
+    super::start::OPS,
+    super::startrows::OPS,
+    super::trainee::OPS,
+    super::trainee_gate::OPS,
+    super::trainee_pool::OPS,
+    bash_fns::OPS,
+    super::held::OPS,
+    super::heldrows::OPS,
+    super::hosts::OPS,
+    super::place::OPS,
+    super::refuse::OPS,
+    super::route::OPS,
+    super::hostrows::OPS,
+    super::grants::OPS,
+    super::board::OPS,
+    super::runend::OPS,
+    super::roundnext::OPS,
+    super::closers::OPS,
+    super::orphans::OPS,
+    super::movedgates::OPS,
+    super::inboxplan::OPS,
+    super::askhome::OPS,
+    super::verdicts::OPS,
+    super::rowfacts::OPS,
+    super::walk::OPS,
+    super::rank::OPS,
+    WALK_OPS,
+    super::picks::OPS,
+    super::feed::OPS,
+    super::promote::OPS,
+    super::approved::OPS,
+    super::walkload::OPS,
+    super::pace::OPS,
+    super::lease::OPS,
+    super::load::OPS,
+    super::gate::OPS,
+    super::marks::OPS,
+    super::snap::OPS,
+    super::ladder::OPS,
+    super::runnow::OPS,
+    super::records::OPS,
+    super::active::OPS,
+    super::ahead::OPS,
+    super::lost::OPS,
+    super::live::OPS,
+    super::locks::OPS,
+    super::stalled::OPS,
+    super::rowstate::OPS,
+    super::status::OPS,
+    super::reads::OPS,
+    super::record::OPS,
+    crate::dispatch::validate::OPS,
+    crate::dispatch::scope::OPS,
+    super::queued::OPS,
+    super::worker::OPS,
+];
+
 fn dispatch(c: &Call) -> Result<i32, String> {
     crate::links_rules::op(c)
-        .or_else(|| route(c, super::launch::OPS))
-        .or_else(|| route(c, super::restore::OPS))
-        .or_else(|| route(c, super::start::OPS))
-        .or_else(|| route(c, super::startrows::OPS))
-        .or_else(|| route(c, super::trainee::OPS))
-        .or_else(|| route(c, super::trainee_gate::OPS))
-        .or_else(|| route(c, super::trainee_pool::OPS))
-        .or_else(|| route(c, bash_fns::OPS))
-        .or_else(|| route(c, super::held::OPS))
-        .or_else(|| route(c, super::heldrows::OPS))
-        .or_else(|| route(c, super::hosts::OPS))
-        .or_else(|| route(c, super::place::OPS))
-        .or_else(|| route(c, super::refuse::OPS))
-        .or_else(|| route(c, super::route::OPS))
-        .or_else(|| route(c, super::hostrows::OPS))
-        .or_else(|| route(c, super::grants::OPS))
-        .or_else(|| route(c, super::board::OPS))
-        .or_else(|| route(c, super::runend::OPS))
-        .or_else(|| route(c, super::roundnext::OPS))
-        .or_else(|| route(c, super::closers::OPS))
-        .or_else(|| route(c, super::orphans::OPS))
-        .or_else(|| route(c, super::movedgates::OPS))
-        .or_else(|| route(c, super::inboxplan::OPS))
-        .or_else(|| route(c, super::askhome::OPS))
-        .or_else(|| route(c, super::verdicts::OPS))
-        .or_else(|| route(c, super::rowfacts::OPS))
-        .or_else(|| route(c, super::walk::OPS))
-        .or_else(|| route(c, super::rank::OPS))
-        .or_else(|| route(c, WALK_OPS))
-        .or_else(|| route(c, super::picks::OPS))
-        .or_else(|| route(c, super::feed::OPS))
-        .or_else(|| route(c, super::promote::OPS))
-        .or_else(|| route(c, super::approved::OPS))
-        .or_else(|| route(c, super::walkload::OPS))
-        .or_else(|| route(c, super::pace::OPS))
-        .or_else(|| route(c, super::lease::OPS))
-        .or_else(|| route(c, super::load::OPS))
-        .or_else(|| route(c, super::gate::OPS))
-        .or_else(|| route(c, super::marks::OPS))
-        .or_else(|| route(c, super::snap::OPS))
-        .or_else(|| route(c, super::ladder::OPS))
-        .or_else(|| route(c, super::runnow::OPS))
-        .or_else(|| route(c, super::records::OPS))
-        .or_else(|| route(c, super::active::OPS))
-        .or_else(|| route(c, super::ahead::OPS))
-        .or_else(|| route(c, super::lost::OPS))
-        .or_else(|| route(c, super::live::OPS))
-        .or_else(|| route(c, super::locks::OPS))
-        .or_else(|| route(c, super::stalled::OPS))
-        .or_else(|| route(c, super::rowstate::OPS))
-        .or_else(|| route(c, super::status::OPS))
-        .or_else(|| route(c, super::reads::OPS))
-        .or_else(|| route(c, super::record::OPS))
-        .or_else(|| route(c, crate::dispatch::validate::OPS))
-        .or_else(|| route(c, crate::dispatch::scope::OPS))
-        .or_else(|| route(c, super::queued::OPS))
-        .or_else(|| route(c, super::worker::OPS))
+        .or_else(|| TABLES.iter().find_map(|ops| route(c, ops)))
         .unwrap_or_else(|| Err(format!("no op {}", c.op)))
 }
 

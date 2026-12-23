@@ -631,6 +631,9 @@ pub fn roster() -> Vec<Value> {
     crate::json::values(&roster_text())
 }
 
+/// ssh's own exit, which `fleet-host-run` passes on, for a host that did not answer.
+pub const SSH_LOST: i32 = 255; // mechanism: ssh(1), EXIT STATUS
+
 /// `fleet-host-run`, the one ssh path to a worker: the checkout's own, else the one on PATH.
 pub fn host_run() -> String {
     crate::front::local()

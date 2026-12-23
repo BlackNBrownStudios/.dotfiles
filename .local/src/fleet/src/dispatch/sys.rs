@@ -231,8 +231,8 @@ pub fn queue(args: &[&str]) -> Call {
     crate::queue::TOOL.call(args)
 }
 
-/// What a queue call left, both streams kept, as a child's.
-pub fn queue_ran(call: Call) -> Ran {
+/// What a call of a crate tool left, both streams kept, as a child's.
+pub fn tool_ran(call: Call) -> Ran {
     let r = call.run();
     Ran {
         code: r.rc,
@@ -243,7 +243,7 @@ pub fn queue_ran(call: Call) -> Ran {
 
 /// `$(agent-queue <args> 2>/dev/null)`: its stdout, the trailing newlines cut, and its exit.
 pub fn queue_read(args: &[&str]) -> Ran {
-    let mut r = queue_ran(queue(args));
+    let mut r = tool_ran(queue(args));
     r.out.truncate(r.out.trim_end_matches('\n').len());
     r
 }

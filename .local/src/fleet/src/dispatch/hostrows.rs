@@ -12,12 +12,11 @@ use super::place::Table;
 use super::sys;
 use crate::ask::sys::{run, Opt};
 use crate::call::emit;
+use crate::clock;
+use crate::hosts::{self, SSH_LOST};
 use crate::json::{self, Value};
-use crate::{clock, hosts};
 use std::collections::BTreeSet;
 
-/// ssh's own exit for a host that did not answer.
-const SSH_LOST: i32 = 255; // mechanism: ssh(1), EXIT STATUS
 /// Where main's transcripts are, under HOME. `claude-acct link` shares it into every account, so a
 /// session moved between accounts is still found there.
 const MAIN_PROJECTS: &str = ".claude/projects";

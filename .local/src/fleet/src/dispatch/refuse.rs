@@ -30,7 +30,8 @@ use std::path::{Path, PathBuf};
 /// The launchers whose runs go through the LiteLLM gateway.
 const GATEWAY_LAUNCHERS: [&str; 2] = ["opencode", "claude-lazer"]; // mechanism: launcher names
 
-type Ask = Box<dyn Fn(&[&str]) -> Ran>;
+/// A `claude-acct <words>` read.
+type Acct = Box<dyn Fn(&[&str]) -> Ran>;
 type Active = Box<dyn Fn() -> Option<Vec<Value>>>;
 
 /// What the checks read, once for every candidate and item of the call.
@@ -58,7 +59,7 @@ pub(crate) struct Refuse {
     pub share: String,
     /// Why the gateway serves no run, read once.
     pub gateway: OnceCell<Option<String>>,
-    pub ask: Ask,
+    pub acct: Acct,
     pub active: Active,
 }
 
@@ -112,13 +113,7 @@ impl Refuse {
             threads: PathBuf::from(var("CODEX_SESSIONS")),
             share: var("PICK_SHARE"),
             gateway,
-            ask: Box::new(|words| {
-                let o = Opt {
-                    capture_err: true,
-                    ..Opt::default()
-                };
-                run(words, &o)
-            }),
+            acct: Box::new(|words| sys::tool_ran(crate::acct::TOOL.call(words))),
             active: Box::new(move || {
                 let (rc, text) = super::snap::active(&scratch);
                 (rc == 0).then(|| json::values(&text))
@@ -164,13 +159,13 @@ impl Refuse {
     /// (the caller keeps `gateway` for the next op).
     pub fn gateway_down(&self) -> Option<&str> {
         let read = || {
-            let infra = (self.ask)(&["fleet-shepherd", "infra"]).out;
+            let infra = sys::tool_ran(crate::shepherd::TOOL.call(&["infra"])).out;
             let infra = infra.trim_end();
             if infra.is_empty() {
                 return None;
             }
             let get = |url: &str| {
-                let r = (self.ask)(&["curl", "-sS", "-f", "-m", "10", url]);
+                let r = run(&["curl", "-sS", "-f", "-m", "10", url], &Opt::quiet());
                 r.ok().then_some(r.out)
             };
             super::marks::gateway_why(&self.file, get).map(|w| format!("{infra}, and {w}"))
@@ -392,7 +387,7 @@ impl Refuse {
         if let Some(hold) = self.hold(&src) {
             return Some(format!("{h}: {hold}"));
         }
-        let r = (self.ask)(&["claude-acct", "room", "--source", &src, "--json"]);
+        let r = (self.acct)(&["room", "--source", &src, "--json"]);
         let row = json::parse(&r.out).unwrap_or(Value::Null);
         let shut = if row.at("room").at("ok").truthy() {
             String::new()
@@ -479,15 +474,8 @@ impl Refuse {
         if r.is_empty() {
             return None;
         }
-        let words = [
-            "claude-acct",
-            "room",
-            "--source",
-            src,
-            "--model",
-            r.as_str(),
-        ];
-        let got = self.shared(&format!("route {src} {r}"), || (self.ask)(&words));
+        let words = ["room", "--source", src, "--model", r.as_str()];
+        let got = self.shared(&format!("route {src} {r}"), || (self.acct)(&words));
         (!got.ok()).then(|| format!("{}{}", got.out, got.err).trim_end().to_string())
     }
 
@@ -650,7 +638,7 @@ pub(crate) mod tests {
             threads: PathBuf::from("/nowhere"),
             share: String::new(),
             gateway: OnceCell::from(None),
-            ask: Box::new(|_| Ran::none(0)),
+            acct: Box::new(|_| Ran::none(0)),
             active: Box::new(|| Some(vec![])),
         }
     }
@@ -765,7 +753,7 @@ pub(crate) mod tests {
         r.ends = format!("run\tbox\t{}\n", clock::now() + 600);
         assert!(r.ladder_open_why("box").unwrap().starts_with("box: "));
         let mut r = refuse();
-        r.ask = Box::new(|w| Ran {
+        r.acct = Box::new(|w| Ran {
             out: if w.contains(&"--json") {
                 r#"{"room":{"ok":false,"why":"3 of 3 slots"}}"#.into()
             } else {
@@ -774,16 +762,16 @@ pub(crate) mod tests {
             ..Ran::none(0)
         });
         assert_eq!(r.ladder_open_why("box").unwrap(), "box: box: 3 of 3 slots");
-        r.ask = Box::new(|_| Ran::none(1));
+        r.acct = Box::new(|_| Ran::none(1));
         assert_eq!(
             r.ladder_open_why("box").unwrap(),
             "box: box: claude-acct room --source gave no answer"
         );
         // The route alone refuses: the model's own budget, by the gateway's name for it.
-        r.ask = Box::new(|w| match w.contains(&"--model") {
+        r.acct = Box::new(|w| match w.contains(&"--model") {
             true => Ran {
                 code: 1,
-                out: format!("{} is spent\n", w[5]),
+                out: format!("{} is spent\n", w[4]),
                 ..Ran::none(1)
             },
             false => Ran::none(0),
@@ -809,7 +797,7 @@ pub(crate) mod tests {
             r.source_held_why("glm", "m", "gone").unwrap(),
             "no source gone in claude-acct room --json"
         );
-        r.ask = Box::new(|_| Ran {
+        r.acct = Box::new(|_| Ran {
             err: "spent until 5\n".into(),
             ..Ran::none(1)
         });
@@ -826,13 +814,13 @@ pub(crate) mod tests {
         let d = Scratch::new("refuse-share");
         let mut r = refuse();
         r.share = d.0.display().to_string();
-        r.ask = Box::new(|_| Ran {
+        r.acct = Box::new(|_| Ran {
             code: 1,
             out: "spent\n".into(),
             ..Ran::none(1)
         });
         assert_eq!(r.source_held_why("codex", "sol", "codex").unwrap(), "spent");
-        r.ask = Box::new(|_| panic!("asked twice"));
+        r.acct = Box::new(|_| panic!("asked twice"));
         assert_eq!(r.source_held_why("codex", "sol", "codex").unwrap(), "spent");
         write(&d.0.join("route codex gpt.rc"), "0\n");
         assert_eq!(r.source_held_why("codex", "sol", "codex"), None);

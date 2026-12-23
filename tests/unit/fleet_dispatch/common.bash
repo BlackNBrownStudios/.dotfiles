@@ -229,11 +229,14 @@ class_floors() {
 # The first line of every systemd-run stub: a `--unit fleet-land-*` start (headless_land) logs and exits land-unit.rc, else 1.
 LAND_UNIT_STUB='case " $* " in *" --unit fleet-land-"*) echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; exit "$(cat "$NOTES_FIXTURE/land-unit.rc" 2>/dev/null || echo 1)" ;; esac
 '
-# fleet-dispatch runs agent-queue's verbs in its own process, past PATH: FLEET_TOOL_STUBS (kept.rs) sends those calls to the stub too. Only a
-# test that stubs the queue sets it, so every other one tests the in-process call.
+# fleet-dispatch runs the crate's own tools in its process, past PATH: FLEET_TOOL_STUBS (kept.rs) names the tools a test stubbed, each a link
+# to its stub, and sends those calls there too. One it does not name runs in process.
 stub() {
   rm -f "$SANDBOX/bin/$1"; printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "$SANDBOX/bin/$1"
-  [ "$1" != agent-queue ] || export FLEET_TOOL_STUBS="$SANDBOX/bin"
+  case $1 in agent-queue|claude-acct|fleet-shepherd)
+    export FLEET_TOOL_STUBS="$SANDBOX/tool-stubs"
+    mkdir -p "$FLEET_TOOL_STUBS"; ln -sfn "../bin/$1" "$FLEET_TOOL_STUBS/$1" ;;
+  esac
 }
 # stub_pr_files '<body>' -- forge-pr's `files <owner/repo> <N>` runs <body> ($1 the repo, $2 the number); every other verb is the repo's own.
 stub_pr_files() { stub forge-pr "[ \"\$1\" = files ] || exec '$REPO_ROOT/.local/bin/forge-pr' \"\$@\"; shift

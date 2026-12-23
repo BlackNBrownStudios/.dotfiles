@@ -20,16 +20,15 @@ use super::op::{int, line, text_out, verdict, Ops};
 use super::pace::{num, over_pace};
 use crate::ask::sys::{run, Opt, Ran};
 use crate::call::{emit, Call};
-use crate::hosts;
+use crate::hosts::{self, SSH_LOST};
 use crate::json::{self, Value};
+use crate::queue::hold::has_word;
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::path::Path;
 
 /// A probe that ssh could not reach.
 const UNREACHABLE: &str = "unreachable";
-/// ssh's own exit for a host that did not answer.
-const SSH_LOST: i32 = 255; // mechanism: ssh(1), EXIT STATUS
 
 /// One pass's machines, and what every read of them needs.
 pub(crate) struct Table {
@@ -60,10 +59,6 @@ pub(crate) fn maps(text: &str) -> BTreeMap<String, BTreeMap<String, String>> {
             .insert(name.into(), value.into());
     }
     out
-}
-
-pub(crate) fn has_word(list: &str, word: &str) -> bool {
-    list.split_whitespace().any(|w| w == word)
 }
 
 impl Table {

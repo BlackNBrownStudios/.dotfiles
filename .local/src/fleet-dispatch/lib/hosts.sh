@@ -152,7 +152,8 @@ remote_open() { place_store remote-open; }
 host_agent() {
   [ "${HOST_AGENT_IT-}" != "$1" ] || { [ -z "${HOST_AGENT_IS:-}" ] || echo "$HOST_AGENT_IS"; return 0; }
   (
-    [ -n "${ACCT_RC-}" ] || { ACCT_RC=0; acct_room || ACCT_RC=$?; }
+    local ACCT_RC=${ACCT_RC-}
+    [ -n "${ACCT_RC}" ] || { ACCT_RC=0; acct_room || ACCT_RC=$?; }
     trainee_load
     PLACE_ITEM=$1 place_store host-agent
   )

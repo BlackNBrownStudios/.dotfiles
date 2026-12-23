@@ -16,17 +16,18 @@
 //! unplaced                     a line for each project and reason no worker could take its queued items (`var queue`, not `var item`)
 
 use super::held::lane_cached;
-use super::lease::Lease;
+use super::lease::{Lease, Ties};
 use super::mem::plural;
 use super::op::{line, lines, Ops};
 use super::pace::{has_tag, num};
-use super::place::{has_word, Table};
+use super::place::Table;
 use super::refuse::{agent, is_canary, pinned, project, verdict, Refuse};
 use super::{key_text, sys, trainee, worker};
 use crate::ask::sys::{run, Opt};
 use crate::call::{say, Call};
 use crate::clock;
 use crate::json::{self, Value};
+use crate::queue::hold::has_word;
 use crate::sandbox::cksum;
 use agent_core::forge::remote;
 use std::collections::BTreeMap;
@@ -442,55 +443,24 @@ impl Placer {
     }
 
     /// The machines provisioned for the item, in the inventory's order, this one last when the
-    /// roster does not list it, for a start on `agent` (host_agent). A worker takes one in a repo it
-    /// has cloned, on a harness it runs; this machine, one with a checkout here, on a harness it
-    /// runs, that no lease or token scope holds here, and alone one that names no agent. An item
-    /// tied to a lease has one taker at most, its holder. With `first`, only the machines whose
-    /// `first` names a class of the item: its own canary, or a trainee floor start.
+    /// roster does not list it, for a start on `agent` (host_agent). An item tied to a lease has one
+    /// taker at most, its holder. With `first`, only the machines whose `first` names a class of the
+    /// item: its own canary, or a trainee floor start.
     fn takers(&self, agent: Option<&str>, first: bool) -> Vec<String> {
         let (t, me) = (&self.t, &self.t.me);
-        let mut classes = vec![];
-        if first && is_canary(&self.it) {
-            classes.push("canary");
-        }
-        if first && self.trainee {
-            classes.push("trainee");
-        }
+        let classes = self.first_classes();
         if first && classes.is_empty() {
             return vec![];
         }
         let ties = self.lease.ties(&self.it);
-        let tied = !ties.causes.is_empty();
-        let holder = if tied {
-            self.lease.host(&self.it).unwrap_or_default()
-        } else {
-            String::new()
-        };
-        let own = || {
-            agent.is_none_or(|a| t.own_runs(a))
-                && !(tied && self.lease.why(&ties, "").is_some())
-                && self.workflow_scope_why("").is_none()
-                && self.own_checkout_why().is_none()
-        };
-        let worker = |name: &str| {
-            agent.is_some_and(|a| t.runs(name, a))
-                && !self.lacks_clone(name)
-                && (!has_tag(&self.it, "needs:workflow-scope")
-                    || has_word(t.get("kit", name).unwrap_or(""), "ghwf"))
-        };
-        let lists = |row: &Value| {
-            !self.dir.is_empty()
-                && row
-                    .at("repos")
-                    .items()
-                    .iter()
-                    .any(|d| d.as_str() == Some(&self.dir))
+        let holder = match ties.causes.is_empty() {
+            true => String::new(),
+            false => self.lease.host(&self.it).unwrap_or_default(),
         };
         let wants = |row: &Value| {
+            let named = row.at("first").items();
             !first
-                || row
-                    .at("first")
-                    .items()
+                || named
                     .iter()
                     .any(|c| c.as_str().is_some_and(|c| classes.contains(&c)))
         };
@@ -500,16 +470,43 @@ impl Placer {
         }
         rows.iter()
             .filter(|row| wants(row))
-            .map(|row| (row, row.str_at("name")))
-            .filter(|(row, name)| {
-                if name == me {
-                    own()
-                } else {
-                    lists(row) && (holder.is_empty() || *name == holder) && worker(name)
+            .filter(|row| match row.str_at("name") {
+                name if name == me => self.own_takes(&ties, agent),
+                name => {
+                    (holder.is_empty() || name == holder)
+                        && agent.is_some_and(|a| self.worker_takes(row, a))
                 }
             })
-            .map(|(_, name)| name.to_string())
+            .map(|row| row.str_at("name").to_string())
             .collect()
+    }
+
+    /// The classes a roster row's `first` may name that the item is of.
+    fn first_classes(&self) -> Vec<&'static str> {
+        let of = [("canary", is_canary(&self.it)), ("trainee", self.trainee)];
+        of.iter().filter(|(_, is)| *is).map(|(c, _)| *c).collect()
+    }
+
+    /// Whether this machine may take the item: it has a checkout here, a harness it runs (it alone
+    /// takes a start that names none), and no lease or token scope that holds the item off it.
+    fn own_takes(&self, ties: &Ties, agent: Option<&str>) -> bool {
+        agent.is_none_or(|a| self.t.own_runs(a))
+            && (ties.causes.is_empty() || self.lease.why(ties, "").is_none())
+            && self.workflow_scope_why("").is_none()
+            && self.own_checkout_why().is_none()
+    }
+
+    /// Whether a worker may take the item: the roster lists its repo there, it has cloned it, it runs
+    /// the harness, and its token holds the scope the item needs.
+    fn worker_takes(&self, row: &Value, agent: &str) -> bool {
+        let name = row.str_at("name");
+        let repos = row.at("repos").items();
+        !self.dir.is_empty()
+            && repos.iter().any(|d| d.as_str() == Some(&self.dir))
+            && self.t.runs(name, agent)
+            && !self.lacks_clone(name)
+            && (!has_tag(&self.it, "needs:workflow-scope")
+                || has_word(self.t.get("kit", name).unwrap_or(""), "ghwf"))
     }
 
     /// The taker with the most free room that takes the item's run units now, the first in the
