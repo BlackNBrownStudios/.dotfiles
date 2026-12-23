@@ -131,6 +131,17 @@ fn argv_of(proc_root: &Path, pid: u32) -> Vec<String> {
         .collect()
 }
 
+/// The name a session's own record carries (a queue comment's author, a close's `cancelled_by:`):
+/// the calling session's id, else the item it works; empty at a terminal. It reads the caller's
+/// environment, so it names an author and never decides a [`Kind`].
+pub fn who() -> String {
+    ["CLAUDE_CODE_SESSION_ID", "AGENT_QUEUE_ITEM"]
+        .iter()
+        .filter_map(|k| std::env::var(k).ok())
+        .find(|v| !v.is_empty())
+        .unwrap_or_default()
+}
+
 /// The last `/` part of a path, as jq's `split("/") | last` (its null for "" compares and joins as
 /// "" does here).
 pub fn base(arg: &str) -> &str {

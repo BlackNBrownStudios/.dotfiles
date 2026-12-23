@@ -181,21 +181,24 @@ setup() {
   assert_line --regexp '^  alpha +idle +WORKED '
 }
 
-@test "a conf with a ROLE and no PRIORITY, or one outside must|low (off included), is invalid; a conf with no ROLE needs none" {
+@test "a conf with a ROLE and no PRIORITY is must; one outside must|low (off included) is invalid" {
   printf 'NAME=judge\nKIND=call\nLANE=observe\nROLE=observe\nDESCRIPTION=j\nEFFECT=shadow\n' \
     > "$HOME/.config/agentctl/agents/judge.conf"
-  run "$AGENTCTL_BIN" list
-  assert_line --regexp '^  judge +.*invalid PRIORITY= on a conf with a ROLE'
+  run "$AGENTCTL_BIN" list --json
+  assert_success
+  assert_equal "$(jq -r '.[] | select(.name == "judge") | .priority' <<<"$output")" must
   printf 'PRIORITY=high\n' >> "$HOME/.config/agentctl/agents/judge.conf"
   run "$AGENTCTL_BIN" list
   assert_line --regexp '^  judge +.*invalid PRIORITY=high'
   sed -i 's/^PRIORITY=high$/PRIORITY=off/' "$HOME/.config/agentctl/agents/judge.conf"
   run "$AGENTCTL_BIN" list
   assert_line --regexp '^  judge +.*invalid PRIORITY=off'
-  sed -i 's/^PRIORITY=off$/PRIORITY=must/' "$HOME/.config/agentctl/agents/judge.conf"
+  sed -i 's/^PRIORITY=off$/PRIORITY=low/' "$HOME/.config/agentctl/agents/judge.conf"
   run "$AGENTCTL_BIN" list
   assert_success
   assert_line --regexp '^  judge +call +- +- +j$'
+  run "$AGENTCTL_BIN" list --json
+  assert_equal "$(jq -r '.[] | select(.name == "judge") | .priority' <<<"$output")" low
 }
 
 @test "a conf with no ROLE that sets a PRIORITY is invalid: it launches no model, so nothing reads it" {

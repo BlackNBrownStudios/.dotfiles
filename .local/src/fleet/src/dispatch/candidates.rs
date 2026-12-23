@@ -58,10 +58,9 @@ fn walk_op(c: &Call) -> Result<i32, String> {
 }
 
 /// suggest's walk: the open rows of every lane, no row held or passed on a verdict.
-pub(super) fn listing(c: &Call) -> Result<(i32, Vec<Value>), String> {
-    let text = c.stdin_text()?;
+pub(super) fn listing(input: &str) -> Result<(i32, Vec<Value>), String> {
     let seen = OnceCell::from(Vec::new());
-    let (rc, rows) = Input::parse(&text).walk(&[Mode::Open], false, true, seen)?;
+    let (rc, rows) = Input::parse(input).walk(&[Mode::Open], false, true, seen)?;
     Ok((rc, rows.into_iter().map(|(_, r)| r).collect()))
 }
 
@@ -116,14 +115,14 @@ fn line_set(lines: impl Iterator<Item = String>) -> HashSet<String> {
 
 /// The gates of the pass (load_gates): the scope holds in force and, by gate tag (`tag@row id` for a
 /// grant), its state and gate_wait's clause.
-struct Gates {
+pub(super) struct Gates {
     scopes: String,
     by_tag: HashMap<String, (String, String)>,
 }
 
 impl Gates {
     /// `store gates`' answer: the scope holds, RS, a `tag US state US why US queue US clause` line a gate.
-    fn parse(text: &str) -> Gates {
+    pub(super) fn parse(text: &str) -> Gates {
         let (scopes, rest) = text.split_once('\x1e').unwrap_or((text, ""));
         let by_tag = rest
             .lines()
@@ -139,9 +138,14 @@ impl Gates {
         }
     }
 
+    /// Whether a line read `tag` as a gate.
+    pub(super) fn knows(&self, tag: &str) -> bool {
+        self.by_tag.contains_key(tag)
+    }
+
     /// gate_wait: why the row may not start yet, a clause a gate that is not clear; a line for the
     /// row's own id (a grant) is read before the tag's.
-    fn wait(&self, gates: &str, id: &str) -> String {
+    pub(super) fn wait(&self, gates: &str, id: &str) -> String {
         let clause = |g: &str| {
             let own = (!id.is_empty())
                 .then(|| self.by_tag.get(&format!("{g}@{id}")))
@@ -299,7 +303,7 @@ impl Feed {
 
 /// `notes ptask`'s `list` as `key TAB row` lines: columns 3 and 4, the key the row's `id:` (which
 /// outlives an edit to its text) when the row carries one.
-fn keyed_rows(list: &str) -> String {
+pub(super) fn keyed_rows(list: &str) -> String {
     let mut out = Vec::new();
     for line in list.lines() {
         let f: Vec<&str> = line.split('\t').collect();
@@ -338,7 +342,7 @@ fn pushed_as(dir: &str) -> String {
 }
 
 /// The `notes` call of a profile; the CLI's own default when it is empty.
-fn notes(profile: &str, words: &[&str]) -> String {
+pub(super) fn notes(profile: &str, words: &[&str]) -> String {
     let mut w = vec!["notes"];
     if !profile.is_empty() {
         w.extend(["--profile", profile]);
@@ -597,10 +601,7 @@ impl<'a> Pass<'a> {
             return;
         };
         let draft = !covered::dispatchable(stage, &ladder);
-        let off = var("DISPATCH_OFF_PROJECTS")
-            .split_whitespace()
-            .any(|p| p == name)
-            .then(|| off_why(name));
+        let off = covered::turned_off(&var("DISPATCH_OFF_PROJECTS"), name).then(|| off_why(name));
         let modes = self.modes_for(modes, off.as_deref());
         if modes.is_empty() {
             return;
