@@ -511,10 +511,10 @@ lab_states() {
   assert_output --partial 'routed 2 unowned row(s)'
 }
 
-@test "route: DISPATCH_EXIT_MAX never splits a project over two lines: the rows of a project already on this run's line pass the cap (plan mighty-dawn P14)" {
+@test "route: every row of a project goes on one line (plan mighty-dawn P14)" {
   lab_board
   row lab agent lb-7 "- [ ] fix(lab): a third $T <!-- id:lb-7 -->"
-  DISPATCH_EXIT_MAX=1 run cmd_route
+  run cmd_route
   assert_success
   assert_output --partial 'routed 3 unowned row(s)'
   for k in lb-1 lb-2 lb-7; do grep -q "#ask/sheet1/project <!-- id:$k -->" "$NOTES_FIXTURE/rows.lab.agent" || fail "$k not on the line"; done
@@ -700,7 +700,7 @@ lab_states() {
   refute_output --partial "no --gate"
 }
 
-@test "route: an open item's story row is linked to it; DISPATCH_EXIT_MAX caps a run's other moves, never a link, and the next takes the rest (ar-7563, ar-6518)" {
+@test "route: an open item's story row is linked to it, and the same run takes every other move (ar-7563, ar-6518)" {
   route_board
   row game agent gx-8 "- [ ] row gx-8 $T <!-- id:gx-8 -->"
   : > "$NOTES_FIXTURE/board.rows"
@@ -711,13 +711,10 @@ lab_states() {
   [ -z "$(agent-queue show game-phase-2 --json | jq -r '.row // empty')" ] || agent-queue set game-phase-2 row= >/dev/null
   run cmd_route --dry-run
   assert_output $'sheet\tgame\tgr-2\tjudge: needs-person: r (physical)\nshape\tgame\tgr-1\tjudge: bundle: r\nlink\tgame\tgx-8\tthe story row of open item game-phase-2, which has no row'
-  DISPATCH_EXIT_MAX=1 run cmd_route
-  assert_line 'fleet-dispatch: routed 1 unowned row(s) to their owner'
+  run cmd_route
+  assert_line 'fleet-dispatch: routed 2 unowned row(s) to their owner'
   assert_line 'fleet-dispatch: linked 1 story row(s) to their queue item'
   assert_equal "$(agent-queue show game-phase-2 --json | jq -r .row)" game:gx-8
-  [ -z "$(qitem queued gr-1)" ] || fail "the capped run took gr-1 too"
-  run cmd_route
-  assert_output 'fleet-dispatch: routed 1 unowned row(s) to their owner'
   [ -n "$(qitem queued gr-1)" ] || fail "gr-1 not shaped"
   # NEGATIVE CONTROL: the story row goes to no sheet, though its skip alone would send it there
   run grep -E 'owner gx-8 human' "$NOTES_FIXTURE/calls.log"
@@ -916,10 +913,7 @@ gz-1 skipped none -"
   refute_line --partial 'go-8 '
   # NEGATIVE CONTROL: a settle row (go-1, started with no live item) is reap's orphan timer's, held on purpose (ar-8999).
   refute_line --partial 'go-1 '
-  # A backlog over DISPATCH_EXIT_MAX, or a promote hold, left route no room to take every move: only the dead gate trips.
-  DISPATCH_EXIT_MAX=1 run stuck_rows
-  assert_equal "${#lines[@]}" 1
-  assert_line --regexp '^go-15 '
+  # A promote hold kept route from every move: only the dead gate trips.
   local held_fn; held_fn=$(declare -f stage_held)
   stage_held() { echo "held: test"; }
   run stuck_rows
@@ -1023,7 +1017,7 @@ gz-1 skipped none -"
 # 2026-12-11 (ar-8999): hc-2033's item was cancelled at 12:35Z, between the pass's reap and its row-state read, and the
 # row read unowned with no move at the 12:45Z pass. A started row no live item names takes route's settle move: reap's
 # own sweeps, once a run, under the .reap lock and never waiting on it.
-@test "route: started rows no live item names take the settle move, which runs reap's sweeps once, uncapped; a held .reap leaves them to that reap (ar-8999)" {
+@test "route: started rows no live item names take the settle move, which runs reap's sweeps once; a held .reap leaves them to that reap (ar-8999)" {
   route_board
   row game agent gs-1 "- [/] fix(game): its item was cancelled $T <!-- id:gs-1 -->"
   row game agent gs-2 "- [/] fix(game): its item landed $T <!-- id:gs-2 -->"
@@ -1036,23 +1030,22 @@ gz-1 skipped none -"
   assert_line $'settle\tgame\tgs-1\tstarted with no live queue item'
   assert_line $'settle\tgame\tgs-2\tstarted with no live queue item'
   [ ! -s "$calls" ] || fail "the dry run settled: $(cat "$calls")"
-  # A cap of one move takes one capped move and still settles: a settle is no capped move.
-  DISPATCH_EXIT_MAX=1 run cmd_route
+  run cmd_route
   assert_success
-  assert_line 'fleet-dispatch: routed 1 unowned row(s) to their owner'
+  assert_line 'fleet-dispatch: routed 3 unowned row(s) to their owner'
   assert_line 'fleet-dispatch: route: settled 1 started row(s) no live item names'
   assert_equal "$(cat "$calls")" $'reap_done_rows\nunstart_orphans'
   # A sweep that settles nothing (a row inside its grace) says nothing.
   unstart_orphans() { echo unstart_orphans >> "$calls"; }
   : > "$calls"
-  DISPATCH_EXIT_MAX=1 run cmd_route
+  run cmd_route
   assert_equal "$(cat "$calls")" $'reap_done_rows\nunstart_orphans'
-  refute_line --partial 'settled'
+  refute_output --partial 'settled'
   # NEGATIVE CONTROL: a reap holding .reap settles them itself, so route runs neither sweep and says so.
   : > "$calls"
   mkdir -p "$FLEET_DISPATCH_DIR"
   exec {held}>"$FLEET_DISPATCH_DIR/.reap"; flock -n "$held"
-  DISPATCH_EXIT_MAX=1 run cmd_route
+  run cmd_route
   exec {held}>&-
   assert_success
   assert_line --partial 'a reap holds '

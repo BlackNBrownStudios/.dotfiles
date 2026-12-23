@@ -2,31 +2,47 @@
 # fleet-dispatch lib/verdicts.sh: The judge's model call and its verdict cache, and what a skip does next: route_rows moves each unowned row to its owner, the decision sheet among them (report, verdicts, suggest, route).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# judge <candidates> -- one model call for the unjudged rows; every verdict lands in the cache. Each
+JUDGE_BATCH=40   # rows one model call carries: a size, not a limit, since judge calls until every row is asked
+
+# judge <candidates> -- a verdict for every unjudged row, JUDGE_BATCH rows a model call; each verdict lands in the cache. Each
 # names the policy rule that decided it (`rule`, an id judge_rules reads from the policy) and its
 # call (`judge_call`, its calls.jsonl line). Rows the reply left out are asked for once more in a
 # call of their own: on 2026-11-11 ucp-469 was left out at 07:18 and judged at 07:33, but its error
 # verdict held runner-score red for 24h. A row the calls could not judge gets an `error` verdict
-# saying why: the call failed, the reply named no rule of the policy, or both calls left it out.
+# saying why: the call failed, the reply named no rule of the policy, or both calls left it out. A failed
+# call fails its own rows alone; a budget stop ends the calls, and the rows not asked keep no line.
+# Under JUDGE_ONE (early_promote) it makes one batch's call; judge_once asks for the rest after the starts.
 judge() {
-  local cands="$1" verdicts cid rc missing left rules caps psig
+  local cands="$1" rc=0 brc rules caps psig batch
   [ -n "$cands" ] || return 0
-  # Over the cap, each project's best-ranked row (RANK_JQ) in turn, then each one's second, and so
-  # on: in rank order alone the cap re-judged the same agent-runtime rows and never reached notes-cockpit.
-  # Within a round a cleanup row goes first, and rank already puts it first in its project; ahead of
-  # the rounds it took every slot from a project with no cleanup (review of #1222).
+  # Each project's best-ranked row (RANK_JQ) in turn, then each one's second, and so on, so a budget stop
+  # leaves no project unread. Within a round a cleanup row goes first, and rank already puts it first in its
+  # project; ahead of the rounds it went before every row of a project with no cleanup (review of #1222).
   rules=$(policy_rules)
   # shellcheck disable=SC2086 # the classes are a word list
   caps=$(dispatch_store capability-names -- $DISPATCH_HUMAN_CLASSES <<<"$(capability_keys "$DISPATCH_CAPABILITIES_DOC")")
-  # bounded: a numeric setting
-  cands=$(jq -sc --argjson max "$DISPATCH_JUDGE_MAX" "$RANK_JQ"'
+  cands=$(jq -sc "$RANK_JQ"'
       rank | to_entries | group_by(.value.project)
       | map(to_entries | map({round: .key, i: .value.key, row: .value.value})) | flatten
-      | sort_by(.round, (.row.cleanup // 1), .i) | .[:$max][].row' <<<"$cands")
+      | sort_by(.round, (.row.cleanup // 1), .i)[].row' <<<"$cands")
   [ -r "$DISPATCH_POLICY" ] && psig=$(policy_sig) || { JUDGE_WHY="no policy at $DISPATCH_POLICY, or its sig did not read"; say "$JUDGE_WHY"; return 1; }
   [ -z "$DISPATCH_SCHEMA" ] || jq -e '.properties.verdicts.type == "array"' "$DISPATCH_SCHEMA" >/dev/null 2>&1 ||
     { JUDGE_WHY="no readable schema with a verdicts array at $DISPATCH_SCHEMA"; say "$JUDGE_WHY"; return 1; }
   mkdir -p "$DIR"
+  while [ -n "$cands" ]; do
+    batch=$(head -n "$JUDGE_BATCH" <<<"$cands"); cands=$(tail -n +"$((JUDGE_BATCH + 1))" <<<"$cands")
+    judge_batch "$batch" "$rules" "$caps" "$psig"; brc=$?
+    [ "$brc" != "$EX_BUDGET" ] || return "$brc"
+    [ "$brc" = 0 ] || rc=$brc
+    [ -z "${JUDGE_ONE:-}" ] || break
+  done
+  return "$rc"
+}
+
+# judge_batch <rows> <policy rule ids> <capability names> <policy sig> -- judge's one call for <rows>, and the one
+# retry for those the reply left out.
+judge_batch() {
+  local cands="$1" rules="$2" caps="$3" psig="$4" verdicts cid rc missing left
   cid=$(judge_call_id)
   judge_ask "$cands" "$cid" "$rules" "$caps" "$psig"; rc=$?
   # A budget stop is no verdict on any row, so it leaves no error line and they are judged again.
@@ -347,8 +363,8 @@ exits_pass() {
 # `link` links an open item's story row to that item (agent-queue link, ar-7563), `settle` runs reap's settle on the
 # started rows no live item names, once a run (route_settle, ar-8999), and `project` puts every row a
 # project line decides (ROW_STATE_JQ on_line) on one line of its board's sheet (project_join, plan mighty-dawn P14). It posts no
-# ask of its own per row: a start-or-drop ask per row held every start of a pass and let the judge of asks drop rows (2026-12-06). A row the board no longer has open on the agent lane is left. At most
-# DISPATCH_EXIT_MAX moves a run (0 is no cap), a link not counted (its own `linked N` line), but a project line is never split (exit_capped): the `project` rows of a
+# ask of its own per row: a start-or-drop ask per row held every start of a pass and let the judge of asks drop rows (2026-12-06). A row the board no longer has open on the agent lane is left. A run
+# moves every row that has a move; a link has its own `linked N` line, and the `project` rows of a
 # project gather in proj_ids and go on one line once the loop has them all (project_lines). --dry-run prints `<move> TAB <project> TAB <id> TAB <why>` per row and
 # moves nothing.
 route_rows() {
@@ -363,7 +379,6 @@ route_rows() {
   while IFS=$'\x1f' read -r mv prof p id gate rec item gated why raw; do
     [ -n "$id" ] || continue
     [ "$prof" != - ] || prof=''
-    [ "$mv" = link ] || [ "$mv" = settle ] || ! exit_capped "$mv" "${proj_ids[$prof/$p]:-}" "$moved" || continue
     [ -z "$dry" ] || { printf '%s\t%s\t%s\t%s\n' "$mv" "$p" "$id" "$why"; continue; }
     raw=${raw#- \[?\] }; raw=${raw%%<!--*}; raw=${raw%"${raw##*[![:space:]]}"}
     case "$mv" in
@@ -459,13 +474,6 @@ route_settle() {
   [ -n "$out" ] || return 0
   logline "route: settle of the started agent rows no live item names: $(paste -sd ';' <<<"$out")"
   say "route: settled $(grep -c . <<<"$out") started row(s) no live item names"
-}
-
-# exit_capped <move> <ids of its project on this run's line> <moves so far> -- rc 0 when DISPATCH_EXIT_MAX stops this
-# move (0 is no cap; a link, one queue write, is never capped or counted); a project with a row on this run's line takes the rest of its rows past it: one project, one line.
-exit_capped() {
-  [ "$1" != project ] || [ -z "$2" ] || return 1
-  [ "$DISPATCH_EXIT_MAX" != 0 ] && [ "$3" -ge "$DISPATCH_EXIT_MAX" ]
 }
 
 # shape_brief <project> <row id> <gated: 1 or -> <why> <row text> [rec] -> the task of a row's shaping item (route_rows): the

@@ -16,7 +16,7 @@ use std::process::{Command, ExitCode};
 
 use hub_core::action_table::{self, Args, Confirm, Ctx, Def};
 use hub_core::audit;
-use hub_core::session_actions::System;
+use hub_core::session_actions::{self as sa, System};
 
 use project_map::Registry;
 use tree::{Json, Leaf, Tree, TARGET};
@@ -213,6 +213,7 @@ fn run_backend(b: &tree::Backend, words: &[String], at: &str) -> ExitCode {
 }
 
 fn main() -> ExitCode {
+    sa::run_as_caller();
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let t = Tree::build();
     let first = argv.first().map(String::as_str).unwrap_or("help");

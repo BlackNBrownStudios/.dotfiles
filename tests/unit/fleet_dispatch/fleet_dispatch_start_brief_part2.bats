@@ -69,6 +69,22 @@ load 'common'
 }
 
 
+@test "start --brief --queue-only queues the row as a plan item with the brief as its task, and starts nothing" {
+  project game beta "$SANDBOX/repos/game"
+  row game human gm-1 '- [ ] a brand kit #plan <!-- id:gm-1 -->'
+  echo 'Plan this board row first' > "$SANDBOX/brief.md"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --queue-only --project game --row gm-1 --brief "$SANDBOX/brief.md" --mode plan
+  assert_success
+  f=$(qitem queued gm-1); [ -n "$f" ] || fail "gm-1 was not queued"
+  assert_equal "$(qfield "$f" mode)" plan
+  grep -q 'Plan this board row first' "$f" || fail "the brief is not the task: $(cat "$f")"
+  assert_not_called 'wt new'
+  # negative control: with no brief there is nothing to queue
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --queue-only --item gm-1
+  assert_failure 2
+}
+
+
 # 2026-12-01 (ar-7228): a loop of promotes (one per row) read the whole board three times each in fleet-dispatch's
 # own code (its parent check, its sprint check, the brief), on top of the one agent-queue gate makes.
 @test "a promote reads the board through promote_feed: once for the promote, none for the next inside the time to live" {
