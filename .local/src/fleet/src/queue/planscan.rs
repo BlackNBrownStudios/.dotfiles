@@ -522,6 +522,15 @@ fn is_gated(tags: &[String]) -> bool {
     })
 }
 
+/// The titles in a brief add --plan wrote, `rest` its text after `of the plan `: of `plan`, else of a path
+/// that is not it (`PhaseRow`'s `titles` and `moved`).
+fn brief_names(rest: &str, plan: &str) -> (Option<String>, Option<String>) {
+    match plan::brief_titles(rest, plan) {
+        Some(t) => (Some(t), None),
+        None => (None, plan::written_titles(rest).map(|(_, t)| t)),
+    }
+}
+
 /// plan_phase_rows: each open or started board row that stands for phases of `plan`, by its brief
 /// naming the plan's file or, under the plan's epic, a title label carrying the plan's heading.
 pub(super) fn phase_rows(board: &Value, plan: &str, epic: &str) -> Vec<PhaseRow> {
@@ -547,10 +556,7 @@ pub(super) fn phase_rows(board: &Value, plan: &str, epic: &str) -> Vec<PhaseRow>
             match brief_at(&d) {
                 Some((_, rest)) if other_file(rest, plan) => continue,
                 Some((p, rest)) => {
-                    titles = plan::brief_titles(rest, plan);
-                    if titles.is_none() {
-                        moved = plan::written_titles(rest).map(|(_, t)| t);
-                    }
+                    (titles, moved) = brief_names(rest, plan);
                     p
                 }
                 // A row held in Waiting that only cites the plan is other work, not a phase of it.
@@ -573,11 +579,10 @@ pub(super) fn phase_rows(board: &Value, plan: &str, epic: &str) -> Vec<PhaseRow>
         } else {
             continue;
         };
-        let gated = is_gated(&tags);
         out.push(PhaseRow {
             id,
             state,
-            gated,
+            gated: is_gated(&tags),
             phases,
             titles,
             moved,
