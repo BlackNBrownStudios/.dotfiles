@@ -139,7 +139,7 @@ cmd_restore() {
   fi
   record_here
   if [ -n "$defer" ]; then
-    restore_defer || rc=1
+    dispatch_store restore-defer || rc=1   # restore.rs: hands the walk to fleet-restore.service
   else
     # One walk at a time, so a hand restore and the minute's next batch never reopen one conversation twice.
     exec 6>"$PANES/.restore.lock"
@@ -155,24 +155,8 @@ cmd_restore() {
   return "$rc"
 }
 
-# restore_defer -- hand this machine's walk to fleet-restore.service and return at once. The owed
-# marker goes first, so a walk the unit's own start timeout cuts short is walked again by the minute
-# record (record.rs restore_tick), and the walk's restore_pace clears it once nothing is owed. session-snapshot
-# up runs it at boot: a walk inside up's unit reopened 12 of 23 conversations in its 600s start, was
-# killed and left dispatch held and agentctl paused (2026-11-19, ar-3601). While the walk runs, gate
-# reads closed (restore_walking), so no pass starts new work beside what it reopens.
-restore_defer() {
-  local n records
-  read -r records n < <(dispatch_store lost-count --dir "$PANES") || { say "restore: the lost records cannot be counted"; return 1; }
-  [ "$records" -gt 0 ] || { echo "restore: no lost server on record"; return 0; }
-  printf '%s\n' "$n" > "$RESTORE_OWED_FILE"
-  systemctl --user start --no-block fleet-restore.service ||
-    { echo "restore: could not start fleet-restore.service; $n conversation(s) still wait (fleet-dispatch restore)"; return 1; }
-  echo "restore: handed $n conversation(s) on $records lost record(s) to fleet-restore.service"
-}
-
 # restore_walking -> rc 0 while a restore walk (fleet-restore.service, a oneshot: activating until it
-# exits) runs on this machine, or a start of it is queued (restore_defer's --no-block start returns
+# exits) runs on this machine, or a start of it is queued (restore-defer's --no-block start returns
 # before the unit leaves inactive). Read from systemd, so a walk that dies holds nothing.
 restore_walking() {
   [ "$(systemctl --user show fleet-restore.service -p ActiveState --value 2>/dev/null)" = activating ] ||
@@ -194,9 +178,8 @@ restore_here() {
   # A walk in fleet-restore.service (the boot hand-over or a batch) has nobody reading its output, so it
   # pages. A failed start is not retried each minute: it would fail again. A walk that could not be
   # finished is, and pages as what it is (lost.rs restore_page).
-  if [ "$dry" = 0 ] && [ -n "${FLEET_RESTORE_PAGE:-}" ]; then
-    [ -z "$failed" ] || dispatch_store restore-page --dir "$PANES" failed
-    [ -z "$unread" ] || dispatch_store restore-page --dir "$PANES" unread
+  if [ "$dry" = 0 ] && [ -n "${FLEET_RESTORE_PAGE:-}" ] && [ -n "$failed$unread" ]; then
+    dispatch_store restore-page -- ${failed:+failed} ${unread:+unread}
   fi
   [ -z "$failed$unread" ]
 }
@@ -222,7 +205,7 @@ restore_pace() {
     printf '%s\n' "$owed" > "$RESTORE_OWED_FILE"
     echo "restore: $owed wait for a wake batch of at most $WAKE_BUDGET; the minute record wakes the next on CLEAR"
   elif [ -z "${1:-}" ] && unwalked_lost; then
-    # A lost record this walk never read (restore_defer handed it over while the walk ran, or the running
+    # A lost record this walk never read (restore --defer handed it over while the walk ran, or the running
     # sessions could not be read) is still owed.
     printf '%s\n' 0 > "$RESTORE_OWED_FILE"
   elif [ -z "${1:-}" ]; then

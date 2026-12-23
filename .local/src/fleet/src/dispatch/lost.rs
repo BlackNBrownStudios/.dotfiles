@@ -3,22 +3,13 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! lost-held --dir PANES                  `<server>/<session>` and `sid:<id>` of each lost Claude (settle.sh restoring)
-//! lost-count --dir PANES                 `<lost records> <conversations on them>` (restore.sh restore_defer)
-//! restore-page --dir PANES failed|unread page a restore walk nobody reads the output of (restore.sh restore_here)
 
 use super::op::{lines, Ops};
-use super::sys::TOOL;
-use crate::ask::sys::{run, Opt};
-use crate::call::{emit, need, say, Call};
-use crate::hosts::this_host;
+use crate::call::{need, Call};
 use crate::json::{self, Value};
 use std::path::Path;
 
-pub(crate) const OPS: &Ops = &[
-    ("lost-held", &["--dir"], 0, lost_held_op),
-    ("lost-count", &["--dir"], 0, lost_count_op),
-    ("restore-page", &["--dir"], 1, restore_page_op),
-];
+pub(crate) const OPS: &Ops = &[("lost-held", &["--dir"], 0, lost_held_op)];
 
 /// `.panes[]` of one record value: an array's items or an object's values; None where jq errors.
 fn panes(v: &Value) -> Option<Vec<&Value>> {
@@ -68,7 +59,7 @@ pub fn held(server: &str, text: &str) -> Vec<String> {
 }
 
 /// Each `*.lost.json` in `dir`, by server (the name before the suffix), and its text; None when unreadable.
-fn lost_records(dir: &Path) -> Vec<(String, Option<String>)> {
+pub(crate) fn lost_records(dir: &Path) -> Vec<(String, Option<String>)> {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -105,34 +96,11 @@ pub fn lost_held(dir: &Path) -> Vec<String> {
 }
 
 /// How many conversations each lost record in `dir` holds; None for one that does not read.
-fn lost_counts(dir: &Path) -> Vec<Option<usize>> {
+pub(crate) fn lost_counts(dir: &Path) -> Vec<Option<usize>> {
     lost_records(dir)
         .iter()
         .map(|(_, text)| live_panes(text.as_deref()?).map(|ps| ps.len()))
         .collect()
-}
-
-/// The page of a restore walk that did not finish its work: its title, its `-d` key and its body.
-/// The key holds while the lost records stay the same, so the walk of each minute pages once, and
-/// each kind has its own, so an unfinished walk never mutes a failed reopen. None for another kind.
-fn restore_page(dir: &Path, kind: &str, host: &str) -> Option<[String; 3]> {
-    let (what, next) = match kind {
-        "failed" => ("a reopen failed", "Reopen them: fleet-dispatch restore"),
-        "unread" => (
-            "the walk could not finish",
-            "The running sessions or the spin-down store do not read; it is retried each minute until they do",
-        ),
-        _ => return None,
-    };
-    let texts: String = lost_records(dir).into_iter().filter_map(|r| r.1).collect();
-    let records = &crate::sha256::hex(texts.as_bytes())[..12];
-    let left = lost_counts(dir).into_iter().sum::<Option<usize>>();
-    let left = left.map_or("?".to_string(), |n| n.to_string());
-    Some([
-        format!("restore: {what} on {host}"),
-        format!("restore-{kind}:{host}:{records}"),
-        format!("{left} conversation(s) are still on lost pane records. {next} (journalctl --user -u fleet-restore says why)"),
-    ])
 }
 
 /// How many panes with a Claude the first value of a pane record holds; 0 when it is unreadable.
@@ -225,35 +193,6 @@ fn lost_held_op(c: &Call) -> Result<i32, String> {
     lines(lost_held(Path::new(need(c, "--dir")?)))
 }
 
-/// lost-count --dir <PANES>: a record that does not read counts as a record with no conversation.
-fn lost_count_op(c: &Call) -> Result<i32, String> {
-    let counts = lost_counts(Path::new(need(c, "--dir")?));
-    let conversations: usize = counts.iter().flatten().sum();
-    emit(format!("{} {conversations}", counts.len()));
-    Ok(0)
-}
-
-/// restore-page --dir <PANES> failed|unread.
-fn restore_page_op(c: &Call) -> Result<i32, String> {
-    let kind = c.word(0, "failed or unread")?;
-    let [title, key, body] = restore_page(Path::new(need(c, "--dir")?), kind, &this_host())
-        .ok_or(format!("restore-page: no kind {kind}"))?;
-    let argv = [
-        "agent-notify",
-        "-p",
-        "normal",
-        "-t",
-        &title,
-        "-d",
-        &key,
-        &body,
-    ];
-    if run(&argv, &Opt::default()).code != 0 {
-        say(TOOL, &format!("could not page: {title}"));
-    }
-    Ok(0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -290,27 +229,6 @@ mod tests {
         assert_eq!(lost_held(&d.0), vec!["a/*", "b/x", "sid:9"]);
         // NEGATIVE CONTROL: a dir that is not there holds nothing
         assert!(lost_held(&d.0.join("gone")).is_empty());
-    }
-
-    #[test]
-    fn a_restore_page_has_one_key_per_kind_and_set_of_records() {
-        let d = Scratch::new("restore-page");
-        let two = r#"{"panes":[{"claude":"c1"},{"claude":""},{"claude":"c2"}]}"#;
-        std::fs::write(d.0.join("a.lost.json"), two).unwrap();
-        let failed = restore_page(&d.0, "failed", "box").unwrap();
-        let unread = restore_page(&d.0, "unread", "box").unwrap();
-        assert_eq!(failed[0], "restore: a reopen failed on box");
-        assert!(failed[2].starts_with("2 conversation(s) are still"));
-        assert!(failed[1].starts_with("restore-failed:box:"));
-        assert!(unread[1].starts_with("restore-unread:box:"));
-        assert_eq!(restore_page(&d.0, "failed", "box").unwrap(), failed);
-        // NEGATIVE CONTROL: another record is another key, and one that does not read has no count
-        std::fs::write(d.0.join("b.lost.json"), "junk").unwrap();
-        let grown = restore_page(&d.0, "failed", "box").unwrap();
-        assert_ne!(grown[1], failed[1]);
-        assert!(grown[2].starts_with("? conversation(s)"));
-        assert_eq!(lost_counts(&d.0), vec![Some(2), None]);
-        assert_eq!(restore_page(&d.0, "other", "box"), None);
     }
 
     #[test]

@@ -315,7 +315,7 @@ fn planned_reboot() -> bool {
 
 /// A walk that left wakes owed walks again once the wake budget has room.
 fn restore_tick() {
-    let owed = crate::dispatch_conf::dir().join("panes/.restore-owed");
+    let owed = super::restore::owed_file();
     if !owed.exists() {
         return;
     }
@@ -329,17 +329,7 @@ fn restore_tick() {
     if !room.out.trim().parse::<i64>().is_ok_and(|n| n > 0) {
         return;
     }
-    let start = run(
-        &[
-            "systemctl",
-            "--user",
-            "start",
-            "--no-block",
-            "fleet-restore.service",
-        ],
-        &Opt::default(),
-    );
-    if start.code != 0 {
+    if super::restore::start_walk() != 0 {
         say(TOOL, &format!("restore: could not start fleet-restore.service; {} still wait (fleet-dispatch restore)", waiting()));
     }
 }

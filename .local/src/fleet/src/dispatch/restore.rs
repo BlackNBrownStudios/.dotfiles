@@ -1,11 +1,18 @@
-//! restore.sh's depth 0: which item a restored Claude conversation still owns.
+//! restore.sh's depth 0: which item a restored Claude conversation still owns, the hand-over of a
+//! walk to fleet-restore.service, and the page of a walk that unit could not finish.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! newest-owner ID                        the item back when Claude ID is its newest session, else nothing (restore.sh)
+//! restore-defer                          hand this machine's walk to fleet-restore.service (cmd_restore --defer)
+//! restore-page [failed] [unread]         page a walk nobody reads the output of (restore_here)
 
+use super::lost::{lost_counts, lost_records};
 use super::op::Ops;
-use crate::call::{emit, Call};
+use super::sys::TOOL;
+use crate::ask::sys::{run, Opt};
+use crate::call::{emit, say, Call};
 use crate::json::{self, Value};
+use std::path::{Path, PathBuf};
 
 /// True when `id` is the item's newest Claude (the last word of `sessions`). An item dispatch
 /// restarted after a server death has a later Claude, so its earlier conversation on the lost record
@@ -22,7 +29,103 @@ pub fn newest_owner(it: &Value, id: &str) -> bool {
         && words.split(' ').rfind(|w| !w.is_empty()) == Some(id)
 }
 
-pub(crate) const OPS: &Ops = &[("newest-owner", &[], 1, newest_owner_op)];
+pub(crate) const OPS: &Ops = &[
+    ("newest-owner", &[], 1, newest_owner_op),
+    ("restore-defer", &[], 0, restore_defer_op),
+    ("restore-page", &[], 2, restore_page_op),
+];
+
+/// This machine's pane records.
+fn panes_dir() -> PathBuf {
+    crate::dispatch_conf::dir().join("panes")
+}
+
+/// The marker of a walk that left work owed: the minute record (record.rs restore_tick) walks again.
+pub(crate) fn owed_file() -> PathBuf {
+    panes_dir().join(".restore-owed")
+}
+
+/// Start fleet-restore.service, which walks the lost records, and do not wait: systemctl's exit.
+pub(crate) fn start_walk() -> i32 {
+    let unit = "fleet-restore.service";
+    run(
+        &["systemctl", "--user", "start", "--no-block", unit],
+        &Opt::default(),
+    )
+    .code
+}
+
+/// Hand this machine's walk to fleet-restore.service and return at once. The owed marker goes first,
+/// so a walk the unit's own start timeout cuts short is walked again by the minute record, and the
+/// walk's restore_pace clears it once nothing is owed. session-snapshot up runs it at boot: a walk
+/// inside up's unit reopened 12 of 23 conversations in its 600s start, was killed and left dispatch
+/// held and agentctl paused (2026-11-19, ar-3601). While the walk runs, gate reads closed
+/// (restore_walking), so no pass starts new work beside what it reopens.
+fn restore_defer_op(_: &Call) -> Result<i32, String> {
+    let counts = lost_counts(&panes_dir());
+    if counts.is_empty() {
+        emit("restore: no lost server on record");
+        return Ok(0);
+    }
+    // a record that does not read adds none here; the walk says why it does not
+    let n: usize = counts.iter().flatten().sum();
+    std::fs::write(owed_file(), format!("{n}\n")).map_err(|e| format!("restore-defer: {e}"))?;
+    if start_walk() != 0 {
+        emit(format!("restore: could not start fleet-restore.service; {n} conversation(s) still wait (fleet-dispatch restore)"));
+        return Ok(1);
+    }
+    let records = counts.len();
+    emit(format!(
+        "restore: handed {n} conversation(s) on {records} lost record(s) to fleet-restore.service"
+    ));
+    Ok(0)
+}
+
+/// The page of a restore walk that did not finish its work: its title, its `-d` key and its body.
+/// The key holds while the lost records stay the same, so the walk of each minute pages once, and
+/// each kind has its own, so an unfinished walk never mutes a failed reopen. None for another kind.
+fn restore_page(dir: &Path, kind: &str, host: &str) -> Option<[String; 3]> {
+    let (what, next) = match kind {
+        "failed" => ("a reopen failed", "Reopen them: fleet-dispatch restore"),
+        "unread" => (
+            "the walk could not finish",
+            "The running sessions or the spin-down store do not read; it is retried each minute until they do",
+        ),
+        _ => return None,
+    };
+    let texts: String = lost_records(dir).into_iter().filter_map(|r| r.1).collect();
+    let records = &crate::sha256::hex(texts.as_bytes())[..12];
+    let left = lost_counts(dir).into_iter().sum::<Option<usize>>();
+    let left = left.map_or("?".to_string(), |n| n.to_string());
+    Some([
+        format!("restore: {what} on {host}"),
+        format!("restore-{kind}:{host}:{records}"),
+        format!("{left} conversation(s) are still on lost pane records. {next} (journalctl --user -u fleet-restore says why)"),
+    ])
+}
+
+/// One page per kind named; a page that does not go is said, and fails nothing.
+fn restore_page_op(c: &Call) -> Result<i32, String> {
+    let host = crate::hosts::this_host();
+    for kind in &c.words {
+        let [title, key, body] = restore_page(&panes_dir(), kind, &host)
+            .ok_or(format!("restore-page: no kind {kind}"))?;
+        let argv = [
+            "agent-notify",
+            "-p",
+            "normal",
+            "-t",
+            &title,
+            "-d",
+            &key,
+            &body,
+        ];
+        if run(&argv, &Opt::default()).code != 0 {
+            say(TOOL, &format!("could not page: {title}"));
+        }
+    }
+    Ok(0)
+}
 
 fn newest_owner_op(c: &Call) -> Result<i32, String> {
     let id = c.word(0, "a claude id")?;
@@ -38,6 +141,28 @@ fn newest_owner_op(c: &Call) -> Result<i32, String> {
 mod tests {
     use super::*;
     use crate::json::parse;
+    use crate::test_util::Scratch;
+
+    #[test]
+    fn a_restore_page_has_one_key_per_kind_and_set_of_records() {
+        let d = Scratch::new("restore-page");
+        let two = r#"{"panes":[{"claude":"c1"},{"claude":""},{"claude":"c2"}]}"#;
+        std::fs::write(d.0.join("a.lost.json"), two).unwrap();
+        let failed = restore_page(&d.0, "failed", "box").unwrap();
+        let unread = restore_page(&d.0, "unread", "box").unwrap();
+        assert_eq!(failed[0], "restore: a reopen failed on box");
+        assert!(failed[2].starts_with("2 conversation(s) are still"));
+        assert!(failed[1].starts_with("restore-failed:box:"));
+        assert!(unread[1].starts_with("restore-unread:box:"));
+        assert_eq!(restore_page(&d.0, "failed", "box").unwrap(), failed);
+        // NEGATIVE CONTROL: another record is another key, and one that does not read has no count
+        std::fs::write(d.0.join("b.lost.json"), "junk").unwrap();
+        let grown = restore_page(&d.0, "failed", "box").unwrap();
+        assert_ne!(grown[1], failed[1]);
+        assert!(grown[2].starts_with("? conversation(s)"));
+        assert_eq!(lost_counts(&d.0), vec![Some(2), None]);
+        assert_eq!(restore_page(&d.0, "other", "box"), None);
+    }
 
     #[test]
     fn the_owner_is_the_last_session_word_only() {

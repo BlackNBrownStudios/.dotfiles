@@ -818,7 +818,7 @@ gate() {
     hold=$(sed -nE '1s/^held: [^ ]+ since [^ ]+ //p' <<<"$hold"); echo "held (agent-hold dispatch)${hold:+ $hold}"; return
   fi
   # A restore walk is reopening sessions: like a hold, nothing else matters until it ends. session-snapshot
-  # up releases its dispatch hold once it hands the walk over (restore_defer), so this keeps its order.
+  # up releases its dispatch hold once it hands the walk over (restore --defer), so this keeps its order.
   ! restore_walking || { echo "a restore walk is reopening sessions (fleet-restore.service; systemctl --user stop fleet-restore.service ends it)"; return; }
   if [ "${TRAINEE_GATE:-0}" = 0 ]; then
     # The verdict's own words say which account is short and why (ACCT_WHY); keep them.
