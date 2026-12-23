@@ -197,7 +197,7 @@ queue_section() {
 # PR, worked by a script such as a merge train) and is in no row.
 # An item's gateway_cost_usd beats its sessions' sum: one is metered dollars, the other a list-price
 # estimate. A session counts once per row, however many items of a chain it ran. source says which
-# a row's cost is, and mixed means it holds both. cost_per_pr divides by priced, the landed items with a known cost: a landed item with none would pass as free and pull
+# a row's cost is, and mixed means it holds both. cost_usd counts canaries; work_usd leaves them out, and cost_per_pr is it over priced, the landed items with a known cost: a landed item with none would pass as free and pull
 # the row under pairings that are fully priced. ci_prs are the landed items' PRs (prkeys) that
 # have a pr-ci row: ci_red_per_pr is its red CI runs per PR, first_pass_share the
 # share of those that ran a gate with no red gate run (the KPI of that name). points are the
@@ -304,11 +304,12 @@ nearest_promotion_line() {
   bench_store nearest-promotion --kinds "$BENCH_KINDS" <<<"$out" || echo "- Nearest to promotion: ? (store nearest-promotion unreadable)"
 }
 
-# trainee_days <now>: one line for each of the last 7 UTC days, newest first: the trainee items landed that day (done
-# items with outcome landed, finished that day, that name a trainee or whose lane_run is a lane trainee run in
-# BENCH_LANE_LOG, the pairs table's own join), and on a day with none the floor's causes from
-# BENCH_TRAINEE_FLOOR_LOG (fleet-dispatch trainee_floor_record), so a day that landed nothing says why after the
-# journal that held it rolled (ar-10582). An unreadable queue reads ?.
+# trainee_days <now>: one line for each of the last 7 UTC days, newest first: the items a free agent landed that
+# day (done items with outcome landed, finished that day, whose lane_run is a lane trainee run in BENCH_LANE_LOG,
+# the pairs table's own join, and whose agent is not claude: a row it redid, or landed for a trainee, keeps the
+# item's trainee field), and on a day with none the floor's causes from BENCH_TRAINEE_FLOOR_LOG (fleet-dispatch
+# trainee_floor_record), so a day that landed nothing says why after the journal that held it rolled (ar-10582).
+# An unreadable queue reads ?.
 trainee_days() {
   local items
   items=$(bench_read $BENCH_DONE_ITEMS_CMD --keys "$DONE_KEYS_MODELS" --since "$(date -u -d "@$(( $1 - 6 * 86400 ))" +%F)" 2>/dev/null) || { echo "- Last 7 days: ? (the queue's done items unreadable)"; return 0; }
@@ -323,7 +324,7 @@ trainee_section() {
   local j p rows
   echo "## Trainee"
   echo
-  echo "Free-model pairs on easy rows, over the last ${BENCH_QUEUE_DAYS} days: runs logged under lane trainee (a promoted pair's direct runs log there too, with no review), approved and rejected by the batch review or the run's own outcome, landed is done ok with a PR, split by what the review changed first (the item's \`review_fix\`: none, small; a landing the review did not record counts in neither, and a rejected diff is the Rejected column). Pool is the open agent-board rows a trainee takes, with the commonest refusal; floor is whether dispatch starts trainee runs at the time this scorecard ran, and why not (\`fleet-dispatch trainee-pool\`). Nearest to promotion is the pair and class that fails the fewest bars of \`model-lane score --dry\`, with each bar it fails. Last 7 days counts the trainee items landed each UTC day, and on a day with none names why the floor started no trainee run, each cause with the host whose pass logged it (\`trainee-floor.jsonl\` in the dispatch store)."
+  echo "Free-model pairs on easy rows, over the last ${BENCH_QUEUE_DAYS} days: runs logged under lane trainee (a promoted pair's direct runs log there too, with no review), approved and rejected by the batch review or the run's own outcome, landed is done ok with a PR, split by what the review changed first (the item's \`review_fix\`: none, small; a landing the review did not record counts in neither, and a rejected diff is the Rejected column). Pool is the open agent-board rows a trainee takes, with the commonest refusal; floor is whether dispatch starts trainee runs at the time this scorecard ran, and why not (\`fleet-dispatch trainee-pool\`). Nearest to promotion is the pair and class that fails the fewest bars of \`model-lane score --dry\`, with each bar it fails. Last 7 days counts the items a free agent landed each UTC day (a row Claude landed, its redo of a rejected diff or its landing of an approved one, is not one), and on a day with none names why the floor started no trainee run, each cause with the host whose pass logged it (\`trainee-floor.jsonl\` in the dispatch store)."
   echo
   if p=$($BENCH_TRAINEE_CMD 2>/dev/null) && bench_store trainee-pool <<<"$p" 2>/dev/null; then :
   else

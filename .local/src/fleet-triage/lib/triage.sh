@@ -66,7 +66,7 @@ say_rowless() {
 # never filed. A key with no open row but one with its cause closed in the board
 # feed's window (upsert_closed) has that row reopened and its text refreshed, never a new row: a
 # cause that is red again is the same work (alertmanager-fleet was filed 27 times in 7 days,
-# 2026-11-18); the reopen's own `reopened:` stamp is the trip's history, so it writes no detail line
+# 2026-11-18), less any #at/ hold it was closed with, which was set for the last trip; the reopen's own `reopened:` stamp is the trip's history, so it writes no detail line
 # of its own. A row whose condition cleared is triage_retire's. Every row is #size/s. A key
 # upsert_split finds no title for, or too long for a cause, is a failed write. A reopen that fails is
 # said and the key is filed as a new row, and a row whose add or edit fails is said and skipped, so
@@ -116,7 +116,7 @@ board_upsert() {
     fi
     id=; [ -n "$have" ] || id=$(awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" '$2 == c && $3 == w { print $1; exit }' <<<"$closed")
     if [ -n "$id" ]; then
-      if $BENCH_NOTES_CMD ptask "$KPI_BOARD" reopen "$id" --why "fleet-bench: $p red again" >/dev/null; then
+      if $BENCH_NOTES_CMD ptask "$KPI_BOARD" reopen "$id" --why "fleet-bench: $p red again" --drop-hold >/dev/null; then
         if $BENCH_NOTES_CMD ptask "$KPI_BOARD" --owner agent edit "$id" --text "$text$(upsert_reason "$p" "$id" "$bare")" "${detail[@]}" "${sym[@]}" >/dev/null; then
           reopened=$((reopened + 1))
         else
@@ -480,7 +480,7 @@ cause_loop() {
   [ "$(grep -c . <<<"$backs")" -ge "$TRIAGE_CAUSE_BACKS" ] || { backs=''; return 0; }
   if last=$(loop_owner "$1" "$2" "$3") && { [ "$(cut -f4 <<<"$last")" = ok ] || [ "$(cut -f5 <<<"$last")" -ge 2 ] || [ "$(cut -f2 <<<"$last")" != done ]; }; then
     [ "$(cut -f2 <<<"$last")" = done ] && [[ $'\n'"$spent" != *$'\n'"$2"$'\t'* ]] || return 1
-    ask=$(triage_spent_ask "$2" "$3" "$(cut -f1 <<<"$backs" | paste -sd,)" "$1" '' \
+    ask=$(triage_spent_ask "$2" "$3" "$(awk -F'\t' '{ printf "%s%s%s", (NR > 1 ? ", " : ""), $1, ($2 == "-" ? "" : " " $2) }' <<<"$backs")" "$1" '' \
       "$(cut -f1 <<<"$last")" "$(cut -f3 <<<"$last")" "$(grep -c . <<<"$backs")")
     spent+="$2"$'\t'"$3"$'\t'"$ask"$'\n'
     return 1
@@ -712,7 +712,8 @@ triage_ask_stands() {
 # triage_ask_held <agent-ask show output> <items> -> rc 0 while a returning cause's last ask holds it
 # off the human: still pending, or cancelled by anyone but triage (TRIAGE_CANCEL_WHY) under
 # TRIAGE_ASK_HOLD_SEC ago or while a queue item in <items> or an ask its reason names is still open.
-# An answered ask holds nothing: its answer was tried, so a red back once more is a new question.
+# An answered ask holds nothing here: once the row its answer filed has closed the answer was tried, so a red
+# back once more is a new question, and until then post files none (triage_spent_ask).
 triage_ask_held() {
   local st at why tok words
   st=$(sed -n '/^status: /{s///p;q;}' <<<"$1")

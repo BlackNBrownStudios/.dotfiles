@@ -277,7 +277,7 @@ const CWD_LINES: usize = 50;
 /// The directory an ended session ran in: the registry names its transcript, whose first entries
 /// carry `cwd` (as `sessions resume` reads it).
 pub(super) fn cwd_of(sid: &str) -> Option<String> {
-    let path = session_table::transcript(&session_table::registry(), sid)?;
+    let path = session_table::transcript(&session_table::registry(), sid)?.path;
     let f = std::fs::File::open(path).ok()?;
     cwd_in(BufReader::new(f))
 }

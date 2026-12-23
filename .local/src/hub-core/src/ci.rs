@@ -28,6 +28,7 @@ use crate::table::{Row, Val};
 mod github_hosted;
 use github_hosted::hosted;
 
+mod glance_words;
 mod rows;
 
 mod placing;
@@ -679,6 +680,8 @@ pub struct Glance {
     pub runs: Option<Runs>,
     /// When the queue drains at the last hour's pace (`drain`); None with nothing waiting.
     pub drain: Option<Drain>,
+    /// `drain` in words, a clause of `head` and a row of its own on agent-web.
+    pub drain_line: Option<Shown>,
     /// Cores the CI nodes use of the cores they have: the real CPU beside `units`' booked.
     pub cpu: Option<Cpu>,
     /// Forgejo pods polling for a job (`idle`): booked, running no job, and no `starting` pod.
@@ -693,6 +696,8 @@ pub struct Glance {
     /// The head line and the waiting line, worded once (`head`, `pending_line`) for the
     /// surfaces that only draw them: agent-web reads these, never rebuilds them.
     pub head: Shown,
+    /// The head's first figures (`line`), short enough for one row of a phone.
+    pub line: Shown,
     pub pending_line: Option<Shown>,
 }
 
@@ -706,91 +711,6 @@ impl Glance {
             unread: infra.unread().map(|u| Shown::note(&u)),
             ..Default::default()
         }
-    }
-
-    /// `waiting for a tree: arc-unity-test (10/10 trees taken); waiting for room: arc-org-light x3
-    /// (1.69 cpu 1.2G each)`, each clause only when a pod waits that way; None when every pod
-    /// has a node.
-    pub fn pending_line(&self) -> Option<String> {
-        let (tree, room): (Vec<&Pending>, Vec<&Pending>) =
-            self.pending.iter().partition(|p| p.trees.is_some());
-        let clause = |head: &str, rows: Vec<&Pending>| {
-            (!rows.is_empty()).then(|| {
-                let p: Vec<String> = rows.iter().map(|p| p.line()).collect();
-                format!("{head}: {}", p.join(", "))
-            })
-        };
-        let clauses: Vec<String> = [
-            clause("waiting for a tree", tree),
-            clause("waiting for room", room),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        (!clauses.is_empty()).then(|| clauses.join("; "))
-    }
-
-    /// `12/12`: runners up of the roster, `-/-` with no runner read (never a zero standing in).
-    pub fn up_line(&self) -> String {
-        if self.expected == 0 {
-            return "-/-".into();
-        }
-        format!("{}/{}", self.up, self.expected)
-    }
-
-    /// `4 running, 23 queued (oldest 21m), taken 72.4/108 units (67%), 12/12 runners up, 6 done 1h, 80 done 5h,
-    /// 759 done 24h, 91% passed`: jobs running and waiting, the pool's units taken (`Units`),
-    /// then runner liveness.
-    pub fn head(&self, dur: impl Fn(i64) -> String) -> String {
-        let mut s = match self.runs {
-            Some(r) => format!(
-                "{} jobs running, {} runs ({} jobs) waiting",
-                self.busy, r.waiting, self.queued
-            ),
-            None => format!("{} running, {} queued", self.busy, self.queued),
-        };
-        if let Some(o) = self.oldest.filter(|_| self.queued > 0) {
-            s += &format!(" (oldest {})", dur(o as i64));
-        }
-        if let Some(d) = &self.drain {
-            s += &match (d.secs, &d.why) {
-                (Some(t), _) => format!(
-                    ", drains in ~{} at {} jobs/h ({} last)",
-                    dur(t),
-                    d.per_hour,
-                    d.pool
-                ),
-                (None, why) => format!(
-                    ", drain - ({})",
-                    why.as_ref().map_or("no pace", Shown::full)
-                ),
-            };
-        }
-        if let Some(c) = &self.cpu {
-            s += &format!(", CPU used {}", c.line());
-        }
-        if let Some(u) = &self.units {
-            s += &format!(", {}", u.brief);
-        }
-        s += &format!(", {} runners up", self.up_line());
-        for (n, p, w) in [
-            (self.done_1h, self.pass_1h, "1h"),
-            (self.done_5h, self.pass_5h, "5h"),
-        ] {
-            if let Some(n) = n {
-                s += &format!(", {n} done {w}");
-                if let Some(p) = p {
-                    s += &format!(" ({:.0}% passed)", p * 100.0);
-                }
-            }
-        }
-        if self.done > 0 {
-            s += &format!(", {} done 24h", self.done);
-            if let Some(p) = self.pass {
-                s += &format!(", {:.0}% passed", p * 100.0);
-            }
-        }
-        s
     }
 }
 
@@ -1022,8 +942,7 @@ pub fn glance(infra: &Infra) -> Glance {
     g.long = long_runs(infra);
     g.unity = unity(infra);
     g.hosted = hosted(infra);
-    g.head = Shown::note(&g.head(|s| agent_core::fmt::dur_secs(s as f64)));
-    g.pending_line = g.pending_line().map(|l| Shown::note(&l));
+    g.word();
     g
 }
 

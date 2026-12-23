@@ -8,8 +8,7 @@
 #                                   yet completed whose labels name a GitHub-hosted image (ubuntu-*,
 #                                   windows-*, macos-*; a queued one counts: it waits for the same slots),
 #                                   plus the hosted shards a run's weights job planned whose fast jobs do
-#                                   not exist yet and whose queue-bin job is not waiting for a runner (its
-#                                   "hosted shards" notice). home running: the jobs in progress on the
+#                                   not exist yet (its "hosted shards" notice). home running: the jobs in progress on the
 #                                   runner set $HOME_LABELS names (a JSON list, the set the fast shards
 #                                   take; unset, any runner but hosted), so a backlog on the rust set
 #                                   is no line for a shard. home waiting: the jobs on it not started,
@@ -43,10 +42,10 @@
 # sent 39 hosted, and 12 waited over two minutes. The run's token has 1,000 calls an hour for the
 # whole repo, and the count spends one list call, one call per listed run on every PR run, and one
 # more per run that has planned but not yet created its shards.
-# A planned run's shards: fast needs queue-bin, which waits on the job-pod pool, so its jobs are
+# A planned run's shards: fast needs queue-bin, which waits for a hosted slot and builds the fronts, so its jobs are
 # created up to minutes after its weights job counted, and until then the jobs list shows none of
 # them. Its weights job puts its hosted count in a notice annotation, "hosted shards", read here
-# once queue-bin runs (a run whose queue-bin still waits for a pod holds no hosted slot; count_run says why).
+# from then until they exist, also while queue-bin waits for its hosted slot (count_run says why).
 # Why: run 48212092763 (2026-12-09) planned in the same minute as 48212213827, both read 15-16
 # slots free, and 9 of its hosted shards waited over two minutes.
 # A transient failure is retried, never guessed: a 5xx, 408 or 429 from the API, or a call curl
@@ -72,9 +71,7 @@
 # unseen from its count until its weights job ends (tests.yml counts after the pick, in the job's
 # last step, so that is this count's own time, about 10 s and DEADLINE_S at worst, plus a few
 # seconds), so two runs counting in that window read the same count and a burst can overfill
-# hosted by one run's share; those jobs queue on hosted until a slot frees. A run is unseen as
-# well while its queue-bin job waits for a pod, so when the pool frees several at once their
-# shards can overfill hosted the same way, for the minutes hosted jobs take. A run on a
+# hosted by one run's share; those jobs queue on hosted until a slot frees. A run on a
 # workflow from before the notice plans unseen, as before it. Each attempt is capped at 20 s and the
 # whole count at DEADLINE_S, so a down API fails the count inside the weights job's 5 minutes;
 # tests.yml then runs that pick wholly on the pool with a warning.
@@ -144,7 +141,7 @@ gh_get() {
 # is in neither. Why: run 48630138495 (2026-12-10 19:38Z) read 31 of 68 and missed 48630299067's 37
 # planned shards, whose queue-bin job started 8 s before (queued -> in_progress between the calls).
 # A run that is not completed (queued, in_progress, waiting, pending, requested) holds its planned
-# slots once its queue-bin job runs (count_run). A not-yet-running one that has not been updated
+# slots (count_run). A not-yet-running one that has not been updated
 # within WAITING_FRESH_S is stuck or abandoned: its jobs are not read. The bound is GitHub's own:
 # a job no runner takes in 24 hours fails.
 WAITING_FRESH_S=86400
@@ -198,19 +195,17 @@ count_run() {
     | "\($w | length) \(length - ($w | length)) \($w | map(select(.created_at == null or now - (.created_at | fromdate) > ($stuck | tonumber))) | length)"' "$tmp/$r")
   # Planned, not created: weights done or still finishing (none yet reads 0: run 48355239007 read
   # none 6 s after the step that wrote it ended, 4 s before its job did) and no fast job listed, not even fast's skipped one. A list cut at 100
-  # jobs holds fast's, unseen: nothing but fast takes a run that far. A run whose queue-bin job is
-  # listed and neither running nor done (queued, waiting, pending, requested, or any status GitHub
-  # adds before a runner takes it) holds no hosted slot now: its
-  # shards take hosted only once queue-bin gets a pod, and from then on its notice counts. Its pool
-  # shards still count as waiting: they will queue at home behind queue-bin (ar-9053). Why the hosted side not: with
-  # the pool saturated, those runs waited hours and their notices added up past the cap, so every
-  # new run read hosted as full and sent its shards to the pool, deepening the wait: run
-  # 48911605901 (2026-12-12 01:19Z) read 222 busy of the cap 60 with no hosted job queued or
-  # running and about 1,075 pool jobs queued, and the merge queue stalled (ar-9179). The job names
-  # are tests.yml's (tests/unit/hosted_busy.bats pins all three).
-  # Each id comes as "both:<id>" or, for a run whose queue-bin waits, "pool:<id>".
+  # jobs holds fast's, unseen: nothing but fast takes a run that far. Both notices count while the
+  # run's queue-bin still waits for a hosted runner: its hosted shards wait behind it for the same slots.
+  # A queue-bin that waits at home (a run planned before ar-11145 moved the job) keeps its run's hosted
+  # shards out: it can wait hours with hosted idle, and counting them reads a false full (run
+  # 48911605901 read 222 busy of the cap 60 with no hosted job queued or running, ar-9179). Its pool
+  # shards count either way, as they join the home line minutes later (ar-9053). The job names are
+  # tests.yml's (tests/unit/hosted_busy.bats pins all three).
+  # Each id comes as "both:<id>" or, for a run whose queue-bin waits at home, "pool:<id>".
   ids=$(jq -r 'if .total_count > (.jobs | length) or any(.jobs[]; (.name // "") | startswith("fast tier (")) then empty
-    else (if any(.jobs[]; .name == "fleet front binaries" and .status != "in_progress" and .status != "completed") then "pool" else "both" end) as $k
+    else (if any(.jobs[]; .name == "fleet front binaries" and .status != "in_progress" and .status != "completed"
+        and (any(.labels[]; test("^(ubuntu|windows|macos)-")) | not)) then "pool" else "both" end) as $k
       | .jobs[] | select(.name == "shard weights" and (.conclusion == "success" or .status != "completed")) | "\($k):\(.id)" end' "$tmp/$r")
   for k in $ids; do
     j=${k#*:}

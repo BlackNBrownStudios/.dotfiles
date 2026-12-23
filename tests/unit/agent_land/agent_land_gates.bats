@@ -1251,6 +1251,34 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   assert_output --partial 'landed #42'
 }
 
+# The overlay gate can wait long for the host's build slot, so the last hold read comes after it. Its one suite here
+# sets the hold, as the human would during that wait.
+@test "a land hold set while the overlay gate runs stops the merge (ar-11171)" {
+  export AGENT_HOLD_DIR="$HOME/.agent/holds" HOLD="$REPO_ROOT/.local/bin/agent-hold"
+  export AGENT_LAND_OVERLAY_REPO=o/r AGENT_LAND_OVERLAY_VENDOR="$REPO_ROOT/tests/vendor" AGENT_LAND_OVERLAY_PRIVATE
+  mkdir -p "$SANDBOX/priv"
+  AGENT_LAND_OVERLAY_PRIVATE=$(realpath "$SANDBOX/priv")
+  printf '@test "sets the hold" {\n  "$HOLD" set land --kind resource --by coordinator "release freeze"\n}\n' >"$SANDBOX/hold.suite"
+  mv "$SANDBOX/bin/git" "$SANDBOX/bin/git.stub"
+  cat >"$SANDBOX/bin/git" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  'show '*:.github/workflows/queue-doc.yml) echo 'run: bats public/tests/unit/hold.bats'; exit 0 ;;
+  'clone '*/pub) mkdir -p "${*: -1}/tests/unit" && cp "$SANDBOX/hold.suite" "${*: -1}/tests/unit/hold.bats" ;;
+esac
+exec "$SANDBOX/bin/git.stub" "$@"
+EOF
+  chmod +x "$SANDBOX/bin/git"
+  export SANDBOX
+  item ship
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'overlay: the queue doc suites pass with #42'
+  assert_output --partial 'agent-land: hold failed: land is held: land since'
+  run grep -c 'pr merge' "$LOG"
+  assert_output 0
+}
+
 @test "a hold scoped to another repo or path costs no file read and does not stop a landing (ar-4187)" {
   export AGENT_HOLD_DIR="$HOME/.agent/holds"
   item ship

@@ -106,18 +106,36 @@ pub(super) struct Run<'a> {
     pub lost: Vec<Lost>,
     /// The items of such phases that an add with --phase leaves alone.
     pub left: Vec<String>,
-    pub landed: HashMap<String, String>,
+    /// What landed each phase, by its number.
+    pub landed: HashMap<String, By>,
     pub holder: HashMap<String, String>,
     pub unpicked: HashMap<String, String>,
     pub narrow: Vec<(String, String)>,
     pub nbrief: HashMap<String, String>,
     pub key: HashMap<String, String>,
-    pub landed_as: HashMap<String, String>,
+    /// What landed each skipped chain item, by its slug.
+    pub landed_as: HashMap<String, By>,
     pub item_key: HashSet<String>,
     pub fresh: Vec<String>,
     pub filed: Vec<String>,
     pub added: Vec<String>,
     pub pend: Vec<String>,
+}
+
+/// What landed a phase: a done item, or a done board row whose item here says otherwise or is gone.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum By {
+    Item(String),
+    Row(String),
+}
+
+impl std::fmt::Display for By {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            By::Item(slug) => write!(f, "item {slug}"),
+            By::Row(id) => write!(f, "row {id}"),
+        }
+    }
 }
 
 /// plan_groups: the plan's open phases as one list and the groups the items are cut from.
@@ -208,11 +226,11 @@ impl<'a> Run<'a> {
             .map_err(addops::die)
     }
 
-    /// phases_landed_by: the item every one of `phases` landed on (the last of them), none unless all did.
-    pub(super) fn phases_landed_by(&self, phases: &str) -> Option<String> {
+    /// phases_landed_by: what every one of `phases` landed on (that of the last of them), none unless all did.
+    pub(super) fn phases_landed_by(&self, phases: &str) -> Option<By> {
         let mut by = None;
         for p in phases.split_whitespace() {
-            by = Some(self.landed.get(p).filter(|b| !b.is_empty())?.clone());
+            by = Some(self.landed.get(p)?.clone());
         }
         by
     }
@@ -715,7 +733,7 @@ impl<'a> Run<'a> {
         )
     }
 
-    /// Why a phase needs no item: it finished ok, or another item landed it. Empty when it does.
+    /// Why a phase needs no item: it finished ok, or another item or a done row landed it. Empty when it does.
     fn skip_why(&mut self, s: &str, ph: &str) -> String {
         if self.a.repeat {
             return String::new();
@@ -723,10 +741,7 @@ impl<'a> Run<'a> {
         let mut why = self.finished_ok(s, "", "");
         if why.is_empty() {
             if let Some(by) = self.phases_landed_by(ph) {
-                why = format!(
-                    "phase {ph} of {} already landed on item {by}",
-                    base(&self.planf)
-                );
+                why = format!("phase {ph} of {} already landed on {by}", base(&self.planf));
                 self.landed_as.insert(s.to_string(), by);
             }
         }

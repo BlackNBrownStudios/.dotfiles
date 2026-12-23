@@ -77,7 +77,7 @@ fn json_lines(rows: &[Value]) -> String {
 
 /// The listing's exit (not 0 for a walk or a read that could not list) and its rows, ranked.
 fn listing(c: &Call) -> Result<(i32, Vec<Value>), String> {
-    let (rc, rows) = candidates::listing(c)?;
+    let (rc, rows) = candidates::listing(&c.stdin_text()?)?;
     if rc != 0 || rows.is_empty() {
         return Ok((rc, rows));
     }
