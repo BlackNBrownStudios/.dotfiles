@@ -192,8 +192,9 @@ job_running() {
   : > "$NOTES_FIXTURE/calls.log"
   reap_jobs
   assert_not_called "filed"
-  # The run's invocation is on file, so agentctl liveness leaves its FAILED to the item (ar-2940).
-  [ "$(cat "$d/game-build/fail_filed")" = x ] || fail "fail_filed does not name the run"
+  # The run's finish time and its item are on file, so agentctl liveness leaves its FAILED to the item (ar-2940).
+  local filed; filed=$(cat "$d/game-build/fail_filed")
+  [[ "$filed" =~ ^[0-9]+\ .+-fix$ ]] || fail "fail_filed does not name the run and its item: $filed"
 }
 
 @test "reap: a refused session item leaves no fail_filed, so fleet-liveness still pages the failed run" {

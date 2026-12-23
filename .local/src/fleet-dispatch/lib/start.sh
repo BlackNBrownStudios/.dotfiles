@@ -1019,17 +1019,17 @@ job_run_output() {
 # files one oneshot item from it: the job's own title and task, its tags less at: (that hold was the job's), and the
 # run's output, queued for a session (AGENT_QUEUE_START=0: the pass starts it under its gates). Only a close that moved
 # the item calls it, so a later pass files none again. Why: an After deploy: step runs as a job with no session, and only
-# a failed one needs a model to read why (deploy-step, ar-10195). Once the item is filed, the run's invocation id goes in
-# the runner's fail_filed, so agentctl liveness leaves that run's FAILED to the item (_fail_filed, ar-2940).
+# a failed one needs a model to read why (deploy-step, ar-10195). Once the item is filed, the run's finish time and the
+# item go in the runner's fail_filed, so agentctl liveness leaves that run's FAILED to the item (_fail_filed, ar-2940).
 job_fail_session() {
-  local conf project prio slug tags task
+  local conf project prio slug tags task at
   conf="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/$2.conf"
   grep -qsxE "JOB_FAIL=[\"']?session[\"']?" "$conf" || return 0
   { IFS=$'\x1f' read -r project prio slug tags; task=$(cat); } < <(dispatch_store job-fail-item --runner "$2" --ended "$4" --output "$(job_run_output "$2" "$3")" <<<"$1")
   if AGENT_QUEUE_START=0 agent-queue add --project "$project" --priority "$prio" \
     --from "item:$slug" --slug "${slug:0:36}-fix" ${tags:+--tags "$tags"} -- "$task" >/dev/null 2>&1; then
     logline "reaped job $slug: failed, filed ${slug:0:36}-fix for a session with its output"
-    job_ledger "$2" "$3" '.invocation // ""' > "$( . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null && proof_state_dir)/$2/fail_filed" ||
+    at=$(job_ledger "$2" "$3" '.finished // ""'); [ -n "$at" ] && echo "$at ${slug:0:36}-fix" > "$( . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null && proof_state_dir)/$2/fail_filed" ||
       logline "reaped job $slug: no fail_filed recorded for $2's run, so fleet-liveness still pages a FAILED"
   else
     logline "reaped job $slug: failed, and filing its session item ${slug:0:36}-fix was refused; file it by hand"
