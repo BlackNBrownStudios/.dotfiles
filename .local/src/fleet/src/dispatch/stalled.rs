@@ -46,7 +46,7 @@ pub(super) const OPS: &Ops = &[
 ];
 
 /// mechanism: the age a human-asked row is reported at (priority.md: urgent means this week)
-const REQUESTED_MAX_H: i64 = 72;
+const REQUESTED_MAX_H: i64 = 72; // limit(size): bounds what the stalled report names; no work waits on it
 
 /// A row's `(project, key)`.
 type Id = (String, String);
