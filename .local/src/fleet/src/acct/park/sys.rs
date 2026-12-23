@@ -9,6 +9,7 @@ use crate::acct::accounts::{stdout_of, Ctx};
 use crate::acct::{core, launch};
 use crate::env_set;
 use crate::json::{self, Value};
+use crate::procs::ppid_of;
 use crate::queue;
 use crate::store::text::cut;
 use agent_core::account::env_of;
@@ -207,14 +208,6 @@ pub fn launch_env(env: &Env, cwd: &str, item: &str) -> String {
 }
 
 // --- /proc and the registry -------------------------------------------------------------
-
-/// The parent of `pid`: the second field of its stat, read after the comm, which may hold spaces.
-pub fn ppid_of(proc: &Path, pid: &str) -> Option<String> {
-    let st = fs::read_to_string(proc.join(pid).join("stat")).ok()?;
-    let st = st.trim_end_matches('\n');
-    let rest = st.rfind(") ").map_or(st, |i| &st[i + 2..]);
-    Some(rest.split(' ').nth(1).unwrap_or("").to_string())
-}
 
 /// The process is the ancestor or runs somewhere under it.
 pub fn descends(proc: &Path, pid: &str, ancestor: &str) -> bool {
