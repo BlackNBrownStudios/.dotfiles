@@ -121,7 +121,7 @@ load 'main'
   fill --dry-run --json
   # Both observer rows rank ahead of the #high row that only names kpi in its body.
   assert_equal "$(jq -r 'select(.state == "ready" and .worker == "tier3") | .key' <<<"$output" | tail -1)" 'add a kpi chip'
-  assert_equal "$(jq -r 'select(.state == "ready" and .worker == "tier3") | .key' <<<"$output" | head -2 | sort | paste -sd,)" 'check kpi,tagged'
+  assert_equal "$(jq -r 'select(.state == "ready" and .worker == "tier3") | .key' <<<"$output" | awk 'NR<=2' | sort | paste -sd,)" 'check kpi,tagged'
 }
 
 @test "tier3 gate: a row agent-queue will not take is un-started again" {
@@ -173,7 +173,7 @@ J
   assert_success
   # an untagged agent-runtime row goes to the judge as its tier-3 copy, so tier 3 is the highest it may dispatch at
   grep -qF '"key":"fix it"' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
-  grep -F '"key":"fix it"' "$NOTES_FIXTURE/prompt" | grep -qF '"tier":3' || fail "$(cat "$NOTES_FIXTURE/prompt")"
+  grep -qF '"tier":3' <<<"$(grep -F '"key":"fix it"' "$NOTES_FIXTURE/prompt")" || fail "$(cat "$NOTES_FIXTURE/prompt")"
   assert_equal "$(pr_lane_keys)" 'fix it'
 }
 
