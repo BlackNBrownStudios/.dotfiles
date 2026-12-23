@@ -14,7 +14,7 @@ use crate::queue::store::ACTIVE;
 const WORKFLOW: &str = "it changes .github/workflows; check it for a leaked secret, a widened permissions grant or a pull_request_target checkout of the PR head";
 
 /// GitHub's limit on a status description, in characters.
-const DESC_MAX: usize = 140; // mechanism: GitHub's commit status API
+const DESC_MAX: usize = 140; // limit(fact): GitHub's commit status API
 
 /// A state a validate item is still live in.
 pub fn live(it: &Value) -> bool {
