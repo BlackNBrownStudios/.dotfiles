@@ -13,9 +13,11 @@
 //! route-place [--verdict V] [--host H]
 //!     `<rc> NUL <harness> NUL <model> NUL <host> NUL <why> NUL <gateway read> NUL <why the gateway is down> NUL`:
 //!     the first candidate a machine runs, on H (where the pick put it, empty for here) or moved off it
+//! unplaced                     a line for each project and reason no worker could take its queued items (`var queue`, not `var item`)
 
 use super::held::lane_cached;
 use super::lease::Lease;
+use super::mem::plural;
 use super::op::{line, lines, Ops};
 use super::pace::{has_tag, num};
 use super::place::{has_word, Table};
@@ -27,6 +29,7 @@ use crate::clock;
 use crate::json::{self, Value};
 use crate::sandbox::cksum;
 use agent_core::forge::remote;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The fit a trainee pair is offered at, ahead of every other (trainee.rs offer).
@@ -50,8 +53,9 @@ struct Placer {
     claude_full: bool,
     /// model-lane's run log.
     runs: String,
-    /// The day's verdict cached for the item (lane_cached), null for none.
+    /// The day's verdict cached for the item, null for none, and that read by slug (lane_cached).
     cached: Value,
+    lanes: Box<dyn Fn(&str) -> Value>,
     /// Whether this machine's gh token holds the workflow scope.
     scope: Box<dyn Fn() -> bool>,
     /// Whether this machine holds a checkout an open PR's worktree can be cut from.
@@ -147,14 +151,12 @@ impl Placer {
         let read = |p: &str| std::fs::read(p).map(|b| String::from_utf8_lossy(&b).into_owned());
         let (r, t) = (Refuse::load()?, Table::load(c)?);
         let it = json::parse(t.var("item").trim()).unwrap_or(Value::Null);
-        let slug = key_text(&it, "slug");
         let now = clock::now();
         let day = clock::local_day(now);
         let lanes = read(&var("LANE_CACHE")).unwrap_or_default();
         let ttl = num(&var("LANE_FALLBACK_TTL"));
-        Ok(Placer {
-            dir: r.gate.repo_path(&project(&it)),
-            cached: lane_cached(&lanes, &slug, (&day, now as f64, ttl)),
+        let mut p = Placer {
+            lanes: Box::new(move |slug| lane_cached(&lanes, slug, (&day, now as f64, ttl))),
             lease: Lease::load(),
             trainee: var("TRAINEE_PASS") == "1",
             trainee_on: var("TRAINEE_HARNESS"),
@@ -164,9 +166,21 @@ impl Placer {
             holds_pr: Box::new(holds_pr),
             r,
             t,
-            it,
-            slug,
-        })
+            it: Value::Null,
+            slug: String::new(),
+            dir: String::new(),
+            cached: Value::Null,
+        };
+        p.take(it);
+        Ok(p)
+    }
+
+    /// Turn to that item.
+    fn take(&mut self, it: Value) {
+        self.slug = key_text(&it, "slug");
+        self.dir = self.r.gate.repo_path(&project(&it));
+        self.cached = (self.lanes)(&self.slug);
+        self.it = it;
     }
 
     /// The rank of a candidate's account (claude's, the one acct_room picked) or of its source.
@@ -587,9 +601,64 @@ impl Placer {
         let before = Some(routed.why).filter(|w| !w.is_empty());
         Placed {
             rc: 1,
-            why: before.into_iter().chain(whys).collect::<Vec<_>>().join("; "),
+            why: before
+                .into_iter()
+                .chain(whys)
+                .collect::<Vec<_>>()
+                .join("; "),
             ..Placed::default()
         }
+    }
+
+    /// Why no worker could take this queued item on any pass, or none: a worker names it a taker, or
+    /// it stays here by design. A worker that is merely busy still takes it later, so room is no
+    /// reason; a gap in the workers' repo lists or a harness none runs is.
+    fn gap(&self) -> Option<String> {
+        let agent = self.host_agent()?;
+        let mut takers = self.takers(Some(&agent), false).into_iter();
+        if takers.any(|n| n != self.t.me) || self.dir.is_empty() {
+            return None;
+        }
+        let dir = &self.dir;
+        let lists = |r: &&Value| {
+            r.at("repos")
+                .items()
+                .iter()
+                .any(|d| d.as_str() == Some(dir))
+        };
+        let rows = self.t.roster.iter().filter(lists);
+        let on: Vec<String> = rows
+            .map(|r| r.str_at("name").to_string())
+            .filter(|n| *n != self.t.me)
+            .collect();
+        let ghwf = |n: &String| has_word(self.t.get("kit", n).unwrap_or(""), "ghwf");
+        Some(if on.is_empty() {
+            format!("no worker clones {dir}")
+        } else if on.iter().all(|n| self.lacks_clone(n)) {
+            format!(
+                "{} lists {dir} but has no checkout there (its probe); run the fleet-worker play",
+                on.join(" ")
+            )
+        } else if has_tag(&self.it, "needs:workflow-scope") && !on.iter().any(ghwf) {
+            format!("held for the workflow scope (needs:workflow-scope): no worker lists ghwf in its kit; run gh auth refresh -s workflow on a worker that takes {}", project(&self.it))
+        } else {
+            format!("no worker runs {agent} ready")
+        })
+    }
+
+    /// `gap` over the queued items, one line for each project and reason.
+    fn unplaced(&mut self, queue: Vec<Value>) -> Vec<String> {
+        let mut gaps: BTreeMap<(String, String), i64> = BTreeMap::new();
+        for it in queue.into_iter().filter(|i| i.str_at("state") == "queued") {
+            self.take(it);
+            if let Some(why) = self.gap() {
+                *gaps.entry((project(&self.it), why)).or_default() += 1;
+            }
+        }
+        let one = |((p, why), n): (&(String, String), &i64)| {
+            format!("unplaceable: {p}, {n} queued item{}: {why}", plural(*n))
+        };
+        gaps.iter().map(one).collect()
     }
 }
 
@@ -635,4 +704,364 @@ pub(crate) const OPS: &Ops = &[
         print!("{rc}\0{harness}\0{model}\0{host}\0{why}\0{read}\0{down}\0");
         Ok(0)
     }),
+    ("unplaced", &[], 0, |c| {
+        let mut p = Placer::load(c)?;
+        let queue = json::values(p.t.var("queue"));
+        lines(p.unplaced(queue))
+    }),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::super::place::tests::table;
+    use super::super::refuse::tests::{refuse, v};
+    use super::*;
+
+    /// A placement of `item` with place.rs's table (this machine `here` runs claude; `w1` and `w2`
+    /// run codex too) over refuse.rs's map, its project cloned at /r/dot.
+    fn placer(item: &str) -> Placer {
+        let mut t = table();
+        for w in ["w1", "w2"] {
+            t.set("harn", w, "codex");
+        }
+        Placer {
+            r: refuse(),
+            t,
+            lease: Lease::held_by(Some("")),
+            it: v(item),
+            slug: "fix-menu".into(),
+            dir: "/r/dot".into(),
+            trainee: false,
+            trainee_on: String::new(),
+            claude_full: false,
+            runs: String::new(),
+            cached: Value::Null,
+            lanes: Box::new(|_| Value::Null),
+            scope: Box::new(|| true),
+            holds_pr: Box::new(|_, _, _| true),
+        }
+    }
+
+    fn cands(list: &[(&str, &str, f64)]) -> Value {
+        let one = |(h, m, fit): &(&str, &str, f64)| {
+            v(&format!(r#"{{"harness":"{h}","model":"{m}","fit":{fit}}}"#))
+        };
+        Value::obj(vec![(
+            "candidates",
+            Value::Arr(list.iter().map(one).collect()),
+        )])
+    }
+
+    fn picked(r: &Routed) -> String {
+        let pair = |(h, m): &(String, String)| format!("{h} {m}");
+        r.cands.iter().map(pair).collect::<Vec<_>>().join(",")
+    }
+
+    #[test]
+    fn candidates_go_by_fit_then_rank_and_each_refusal_is_named() {
+        let mut p = placer(r#"{"project":"game"}"#);
+        let both = cands(&[("claude", "sonnet", 0.0), ("codex", "sol", 0.0)]);
+        let got = p.route(&both);
+        assert_eq!((got.rc, picked(&got).as_str()), (0, "codex sol"));
+        assert_eq!(got.why, "claude: no account has room");
+        p.r.acct_ok = true;
+        assert_eq!(picked(&p.route(&both)), "codex sol,claude ");
+        let fit = cands(&[("codex", "sol", 1.0), ("claude", "sonnet", 0.0)]);
+        assert_eq!(picked(&p.route(&fit)), "claude ,codex sol");
+        p.claude_full = true;
+        assert_eq!(p.route(&both).why, "claude: the Claude pace target is full");
+        // No verdict is claude alone, which only an account can take: rc 2.
+        let none = p.route(&Value::Null);
+        assert_eq!((none.rc, none.cands.len()), (2, 0));
+        assert_eq!(p.route(&cands(&[("codex", "", 0.0)])).rc, 1);
+    }
+
+    #[test]
+    fn no_readable_map_or_rooms_leaves_claude_the_one_harness() {
+        let both = cands(&[("codex", "sol", 0.0), ("claude", "", 0.0)]);
+        let mut p = placer("{}");
+        p.r.acct_ok = true;
+        p.r.rooms = Value::Null;
+        assert_eq!(picked(&p.route(&both)), "claude ");
+        let mut p = placer("{}");
+        p.r.acct_ok = true;
+        p.r.map = Value::Null;
+        assert_eq!(picked(&p.route(&both)), "claude ");
+    }
+
+    #[test]
+    fn a_pin_beats_the_verdict_but_not_the_exclusions() {
+        let p = placer(r#"{"agent":"codex","model":"sol","title":"fix it"}"#);
+        assert_eq!(
+            picked(&p.route(&cands(&[("claude", "", 0.0)]))),
+            "codex sol"
+        );
+        let p = placer(r#"{"agent":"codex","model":"sol","title":"deploy it"}"#);
+        assert_eq!(
+            p.route(&Value::Null).why,
+            "codex: runs headless, and this is deploy work (excluded in matrix.json)"
+        );
+        let mut p = placer(r#"{"agent":"codex","model":"sol","title":"fix it"}"#);
+        p.r.matrix = Value::Null;
+        assert_eq!(p.r.excluded(&p.it), Err(()));
+        assert_eq!(p.route(&Value::Null).rc, 1);
+        let p = placer(r#"{"agent":"codex"}"#);
+        assert_eq!(
+            p.route(&Value::Null).why,
+            "codex: the item names no model: for it"
+        );
+    }
+
+    #[test]
+    fn a_pay_per_use_harness_is_overflow_for_a_class_it_earned() {
+        let why = |item: &str, verdict: &str, acct: bool| {
+            let mut p = placer(item);
+            p.r.acct_ok = acct;
+            let mut verdict = v(verdict);
+            verdict.put(
+                "candidates",
+                v(r#"[{"harness":"paid","model":"glm","fit":0}]"#),
+            );
+            p.route(&verdict).why
+        };
+        let earned = r#"{"promoted":["paid:glm"]}"#;
+        assert_eq!(
+            why("{}", "{}", false),
+            "paid: pay-per-use, so it takes only a class it was promoted for or its trial pick"
+        );
+        assert_eq!(why("{}", earned, false), "");
+        assert_eq!(why("{}", r#"{"trial":"paid:glm"}"#, false), "");
+        assert_eq!(
+            why("{}", earned, true),
+            "paid: pay-per-use, and an account has room"
+        );
+        assert_eq!(
+            why(r#"{"tags":"tier2"}"#, earned, false),
+            "paid: pay-per-use takes tier-1 work only, and this is tier 2"
+        );
+        // A pin is the human's pairing.
+        assert_eq!(
+            why(
+                r#"{"tags":"tier2","agent":"paid","model":"glm"}"#,
+                "{}",
+                true
+            ),
+            ""
+        );
+    }
+
+    #[test]
+    fn a_gateway_harness_waits_on_the_gateway_and_one_with_no_source_is_refused() {
+        let mut p = placer("{}");
+        p.r.gateway = std::cell::OnceCell::from(Some("the cluster is red".into()));
+        let got = p.route(&cands(&[("glm", "m", 0.0), ("gone", "m", 0.0)]));
+        assert_eq!(
+            got.why,
+            "glm: the cluster is red; gone: no source in map.json"
+        );
+    }
+
+    #[test]
+    fn a_floor_start_takes_the_floor_s_harness_as_a_trainee_only() {
+        let mut p = placer(r#"{"project":"game"}"#);
+        p.trainee = true;
+        p.trainee_on = "box".into();
+        let got = p.route(&cands(&[("box", "glm", 0.0), ("claude", "", 0.0)]));
+        assert_eq!(got.rc, 1);
+        assert_eq!(
+            got.why,
+            "the trainee floor starts box as a trainee only, and it is none for this item"
+        );
+    }
+
+    #[test]
+    fn an_item_stays_here_by_design_or_names_the_harness_a_worker_must_run() {
+        let agent = |item: &str| placer(item).host_agent();
+        assert_eq!(agent("{}"), Some("claude".into()));
+        assert_eq!(
+            agent(r#"{"agent":"codex","model":"sol"}"#),
+            Some("codex".into())
+        );
+        for here in [
+            r#"{"tags":"red"}"#,
+            r#"{"tags":"cloud-ok"}"#,
+            r#"{"tags":"trainee-batch"}"#,
+            r#"{"stacked_on":"x=o/r#1"}"#,
+            r#"{"title":"kubectl get pods"}"#,
+        ] {
+            assert_eq!(agent(here), None, "{here}");
+        }
+        // Another machine holds the lease, so even a red goes there; with no known holder it stays.
+        let mut p = placer(r#"{"tags":"red","title":"kubectl"}"#);
+        p.lease = Lease::held_by(Some("w1"));
+        assert_eq!(p.host_agent(), Some("claude".into()));
+        assert_eq!(p.takers(Some("claude"), false), ["w1"]);
+        p.lease = Lease::held_by(None);
+        assert_eq!(p.host_agent(), None);
+        // The caller's own answer is not asked again.
+        let mut p = placer("{}");
+        p.t.set("var", "agent_read", "1");
+        assert_eq!(p.host_agent(), None);
+        p.t.set("var", "agent", "codex");
+        assert_eq!(p.host_agent(), Some("codex".into()));
+        // The cached verdict routes it.
+        let mut p = placer("{}");
+        p.cached = cands(&[("codex", "sol", 0.0)]);
+        assert_eq!(p.host_agent(), Some("codex".into()));
+    }
+
+    #[test]
+    fn takers_are_the_machines_that_clone_the_repo_and_run_the_harness() {
+        let mut p = placer("{}");
+        p.dir = env!("CARGO_MANIFEST_DIR").into();
+        let row = |n: &str| {
+            v(&format!(
+                r#"{{"name":"{n}","repos":["{}"]}}"#,
+                env!("CARGO_MANIFEST_DIR")
+            ))
+        };
+        p.t.roster = vec![row("w1"), row("w2")];
+        // This machine, unlisted, comes last.
+        assert_eq!(p.takers(Some("claude"), false), ["w1", "w2", "here"]);
+        assert_eq!(p.takers(Some("codex"), false), ["w1", "w2"]);
+        assert_eq!(p.takers(None, false), ["here"]);
+        p.t.set("missing", "w1", &format!("/x\n{}", p.dir));
+        assert_eq!(p.takers(Some("claude"), false), ["w2", "here"]);
+        p.dir = "/nowhere".into();
+        assert!(p.takers(Some("claude"), false).is_empty());
+        assert_eq!(
+            p.own_checkout_why().unwrap(),
+            "this machine has no checkout of /nowhere"
+        );
+    }
+
+    #[test]
+    fn a_workflow_change_goes_where_the_token_may_push_it() {
+        let mut p = placer(r#"{"tags":"needs:workflow-scope"}"#);
+        p.scope = Box::new(|| false);
+        p.t.set("kit", "w1", "claude");
+        assert_eq!(p.takers(Some("claude"), false), ["w2"]);
+        assert!(p
+            .workflow_scope_why("")
+            .unwrap()
+            .ends_with("and this machine has none"));
+        assert!(p
+            .workflow_scope_why("w1")
+            .unwrap()
+            .ends_with("and w1 has none"));
+        assert_eq!(p.workflow_scope_why("w2"), None);
+        assert_eq!(placer("{}").workflow_scope_why("w1"), None);
+    }
+
+    #[test]
+    fn only_a_first_machine_of_the_item_s_class_is_offered_ahead() {
+        let mut p = placer(r#"{"from":"canary"}"#);
+        p.t.roster[2].put("first", v(r#"["canary"]"#));
+        assert_eq!(p.takers(Some("claude"), true), ["w2"]);
+        p.it = v("{}");
+        assert!(p.takers(Some("claude"), true).is_empty());
+        p.trainee = true;
+        assert!(p.takers(Some("claude"), true).is_empty());
+    }
+
+    #[test]
+    fn a_stacked_item_stays_where_its_pr_s_repo_is() {
+        let mut p = placer(r#"{"stacked_on":"ar-1=o/other#49"}"#);
+        p.dir = env!("CARGO_MANIFEST_DIR").into();
+        assert_eq!(p.own_checkout_why(), None);
+        p.holds_pr = Box::new(|pr, _, _| pr != "o/other#49");
+        assert_eq!(
+            p.own_checkout_why().unwrap(),
+            "this machine has no checkout of o/other, whose open PR #49 it is stacked on"
+        );
+    }
+
+    #[test]
+    fn the_roomiest_machine_takes_it_the_workstation_last() {
+        let mut p = placer("{}");
+        // Same room, but w2 is busier; then w1 loses a slot's share for each start it took.
+        p.t.set("probe", "w2", "9.0 24 1 60 0 1 55.0 1 2");
+        assert_eq!(host_share(&p.t, "w1"), 50);
+        assert_eq!(p.place(Some("claude"), false).unwrap(), "w1");
+        p.t.set("taken", "w1", "3");
+        assert_eq!(host_share(&p.t, "w1"), 12);
+        assert_eq!(p.place(Some("claude"), false).unwrap(), "w2");
+        p.t.roster[2].put("local", Value::Bool(true));
+        assert_eq!(p.place(Some("claude"), false).unwrap(), "w1");
+        // A machine it was OOM-killed on, and one with no free worktree slot, are passed over.
+        p.it = v(r#"{"oom":"w1"}"#);
+        assert_eq!(p.place(Some("claude"), false).unwrap(), "w2");
+        p.t.set("slot_full", "w2", "/r/dot\n");
+        assert_eq!(p.place(Some("claude"), false), None);
+        p.t.set("slot_full", "w2", "/r/do\n");
+        assert_eq!(p.place(Some("claude"), false).unwrap(), "w2");
+    }
+
+    #[test]
+    fn a_start_moves_off_a_machine_that_does_not_run_its_harness() {
+        let p = placer("{}");
+        let v1 = cands(&[("codex", "sol", 0.0), ("claude", "", 0.0)]);
+        let got = p.route_place(&v1, "");
+        assert_eq!(
+            (
+                got.rc,
+                got.harness.as_str(),
+                got.model.as_str(),
+                got.host.as_str()
+            ),
+            (0, "codex", "sol", "w1")
+        );
+        assert_eq!(got.why, "claude: no account has room");
+        // Where it was placed keeps it when that machine runs it.
+        assert_eq!(p.route_place(&v1, "w2").host, "w2");
+        // No machine with room: the miss is named beside route's own refusals.
+        let mut p = placer("{}");
+        p.t.set("harn", "w1", "");
+        p.t.set("harn", "w2", "");
+        let got = p.route_place(&v1, "w1");
+        assert_eq!((got.rc, got.harness.as_str()), (1, ""));
+        assert_eq!(got.why, "claude: no account has room; codex: placed on w1, which does not run it (its kit and fleet_harnesses, fleet-dispatch hosts)");
+        // NEGATIVE CONTROL: a red stays here, though w1 runs codex.
+        let red = placer(r#"{"tags":"red"}"#).route_place(&v1, "");
+        assert_eq!(red.why, "claude: no account has room; codex: this start is here, and this machine does not run it (its kit and fleet_harnesses, fleet-dispatch hosts)");
+        // route's own refusal is passed on with its rc.
+        assert_eq!(placer("{}").route_place(&Value::Null, "").rc, 2);
+    }
+
+    #[test]
+    fn an_item_no_worker_could_ever_take_is_named_by_project_and_reason() {
+        let mut p = placer("{}");
+        for (row, repo) in [(1, "/r/dot"), (2, "/r/dot")] {
+            p.t.roster[row].put("repos", v(&format!(r#"["{repo}"]"#)));
+        }
+        let item = |more: &str| v(&format!(r#"{{"project":"p","state":"queued"{more}}}"#));
+        let ask = |p: &mut Placer, more: &str, dir: &str| {
+            p.it = item(more);
+            p.dir = dir.into();
+            p.gap().unwrap_or_default()
+        };
+        assert_eq!(ask(&mut p, "", "/r/dot"), "");
+        assert_eq!(ask(&mut p, r#","tags":"red""#, "/r/none"), "");
+        assert_eq!(ask(&mut p, "", ""), "");
+        assert_eq!(ask(&mut p, "", "/r/none"), "no worker clones /r/none");
+        assert_eq!(
+            ask(&mut p, r#","agent":"glm","model":"m""#, "/r/dot"),
+            "no worker runs glm ready"
+        );
+        p.t.set("missing", "w1", "/r/dot");
+        assert_eq!(ask(&mut p, "", "/r/dot"), "");
+        p.t.set("missing", "w2", "/r/dot");
+        assert_eq!(
+            ask(&mut p, "", "/r/dot"),
+            "w1 w2 lists /r/dot but has no checkout there (its probe); run the fleet-worker play"
+        );
+        for w in ["w1", "w2"] {
+            p.t.set("missing", w, "");
+            p.t.set("kit", w, "claude");
+        }
+        assert!(ask(&mut p, r#","tags":"needs:workflow-scope""#, "/r/dot")
+            .starts_with("held for the workflow scope"));
+        // A project that maps no repo names none.
+        assert!(p.unplaced(vec![item("")]).is_empty());
+    }
+}

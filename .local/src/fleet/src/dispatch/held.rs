@@ -57,8 +57,7 @@ fn lane_line<'a>(l: &'a str, day: &str) -> Option<(&'a str, Value)> {
 
 /// Whether a cached verdict still counts: a fallback's does for `ttl` seconds.
 fn lane_fresh(v: &Value, now: f64, ttl: f64) -> bool {
-    v.at("by").as_str() != Some("fallback")
-        || now - v.at("cached_at").as_f64().unwrap_or(0.0) < ttl
+    v.at("by").as_str() != Some("fallback") || now - v.at("cached_at").as_f64().unwrap_or(0.0) < ttl
 }
 
 /// The verdict LANE_CACHE holds for the item today, null for none that counts (lane_cached).

@@ -16,7 +16,7 @@ use super::op::{item, text_out, Ops};
 use super::sys::{self, TOOL};
 use super::walkload::{row_kinds, Kinds};
 use crate::ask::sys::{run, Opt};
-use crate::call::{emit, need, say};
+use crate::call::{emit, say};
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::kinds::{kind_ok, read_kinds};
@@ -287,6 +287,24 @@ impl Gate {
             tried,
             cache: Mutex::default(),
         })
+    }
+
+    /// A gate over that trainee block and harness map alone, with no repo a trainee works in.
+    #[cfg(test)]
+    pub(crate) fn over(conf: Value, harnesses: Value) -> Gate {
+        Gate {
+            conf,
+            harnesses,
+            harnesses_file: String::new(),
+            kinds: Kinds::parse("{}").unwrap(),
+            kinds_text: None,
+            repos: String::new(),
+            cleanup_projects: String::new(),
+            cleanup_not: String::new(),
+            projects: Value::Null,
+            tried: HashSet::new(),
+            cache: Mutex::default(),
+        }
     }
 
     fn cache(&self) -> std::sync::MutexGuard<'_, Cache> {
@@ -607,38 +625,11 @@ impl Gate {
     }
 }
 
-/// A predicate's reason on stdout and exit 1, or nothing and exit 0.
-fn answer(why: Option<String>) -> i32 {
-    match why {
-        Some(why) => {
-            emit(why);
-            1
-        }
-        None => 0,
-    }
-}
-
-pub(crate) const OPS: &Ops = &[
-    ("trainee-why", &["--harness"], 0, |c| {
-        let it = item(c)?;
-        Ok(answer(Gate::load()?.why(&it, c.flag("--harness"))))
-    }),
-    ("ladder-row-why", &["--who"], 0, |c| {
-        let it = item(c)?;
-        let who = need(c, "--who")?;
-        Ok(answer(Gate::load()?.row_why(
-            &it,
-            who,
-            &["1".to_string()],
-            0,
-        )))
-    }),
-    ("trainee-brief", &[], 0, |c| {
-        let it = item(c)?;
-        let trees = Gate::load()?.trees(&it);
-        Ok(text_out(&super::trainee::brief(&it, &trees)))
-    }),
-];
+pub(crate) const OPS: &Ops = &[("trainee-brief", &[], 0, |c| {
+    let it = item(c)?;
+    let trees = Gate::load()?.trees(&it);
+    Ok(text_out(&super::trainee::brief(&it, &trees)))
+})];
 
 pub fn files_verb(args: &[String]) -> i32 {
     let Some(repo) = args.first().filter(|r| !r.is_empty()) else {

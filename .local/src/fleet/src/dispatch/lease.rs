@@ -125,6 +125,22 @@ pub(crate) struct Ties {
     grant: String,
 }
 
+#[cfg(test)]
+impl Lease {
+    /// Whose one cluster word is `kubectl`, `holder` holds every lease, and the bot may push anywhere.
+    pub fn held_by(holder: Option<&'static str>) -> Lease {
+        Lease {
+            projects: String::new(),
+            cluster_words: "kubectl".into(),
+            ssh_words: String::new(),
+            bot: "bot".into(),
+            map: Value::Null,
+            holder: Box::new(move |_| holder.map(String::from)),
+            grant: Box::new(|_| None),
+        }
+    }
+}
+
 impl Lease {
     pub fn load() -> Lease {
         let var = |k: &str| sys::var(k).unwrap_or_default();
@@ -249,19 +265,18 @@ mod tests {
     #[test]
     fn a_repo_the_forge_bot_cannot_push_to_ties_its_item_to_the_tools_holder() {
         let l = Lease {
-            projects: String::new(),
-            cluster_words: "kubectl".into(),
-            ssh_words: String::new(),
-            bot: "bot".into(),
             map: v(r#"{"paths":{"/r/dot":"dot"}}"#),
-            holder: Box::new(|_| Some("razer".into())),
             grant: Box::new(|dir| (dir == "/r/dot").then(|| "h/o/dot read".into())),
+            ..Lease::held_by(Some("razer"))
         };
         let it = v(r#"{"project":"dot","title":"x"}"#);
         let ties = l.ties(&it);
         assert_eq!(ties.causes, [GRANT]);
         assert_eq!(l.why(&ties, "razer"), None);
-        assert!(l.why(&ties, "hp").unwrap().starts_with("it lands on h/o/dot"));
+        assert!(l
+            .why(&ties, "hp")
+            .unwrap()
+            .starts_with("it lands on h/o/dot"));
         // The forge is not asked for an item a word already ties to the same holder.
         let ties = l.ties(&v(r#"{"project":"dot","title":"kubectl get pods"}"#));
         assert_eq!((ties.causes, ties.grant.as_str()), (vec![CLUSTER], ""));

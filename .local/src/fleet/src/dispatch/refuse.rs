@@ -4,8 +4,8 @@
 //! refuses.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table), each reading what
-//! refuse_store exports (trainee.sh). A why op prints the reason and exits 1, or exits 0 with none:
-//! trainee-may [--harness H] < item             trainee-why's row gate, and with H a ladder slot open on it (trainee.sh trainee_why)
+//! place_env exports (hosts.sh). A why op prints the reason and exits 1, or exits 0 with none:
+//! trainee-why [--harness H] < item             why no trainee takes the item, with H why none on it does or no ladder slot is open there (trainee.sh)
 //! direct-why --harness H --model M [--verdict V] < item   why the pair cannot run the item directly (start.sh, queue.sh)
 //! sandbox-item-why --harness H < item          why a sandboxed harness cannot run the item (launch.sh gateway_launch)
 //! ladder-open-why H                            why H takes no more ladder rows (trainee.sh)
@@ -188,9 +188,7 @@ impl Refuse {
     pub fn project_why(&self, h: &str, project: &str) -> Option<String> {
         let (e, file) = (self.harness(h), &self.file);
         if !matches!(e, Value::Obj(_)) {
-            return Some(format!(
-                "its project allowlist cannot be read from {file}"
-            ));
+            return Some(format!("its project allowlist cannot be read from {file}"));
         }
         e.get("projects")?;
         let names = e.at("projects").items();
@@ -272,7 +270,10 @@ impl Refuse {
                 ));
             }
             let project = project(it);
-            for (cap, about) in all.iter().filter(|(c, a)| a.at("stack").truthy() && lacks(c)) {
+            for (cap, about) in all
+                .iter()
+                .filter(|(c, a)| a.at("stack").truthy() && lacks(c))
+            {
                 if !matches!(self.matrix, Value::Obj(_)) {
                     return Some(format!(
                         "the stack list {} is unreadable, so what {project} needs is unknown",
@@ -422,9 +423,8 @@ impl Refuse {
             .text()
             .parse()
             .unwrap_or(0);
-        (waiting >= max).then(|| {
-            format!("{h} holds {waiting} waiting diffs, its max_waiting in lanes.yaml")
-        })
+        (waiting >= max)
+            .then(|| format!("{h} holds {waiting} waiting diffs, its max_waiting in lanes.yaml"))
     }
 
     /// The first refusal of a route among the harness's trainee models. One refused route shuts the
@@ -508,7 +508,8 @@ impl Refuse {
         if self.share.is_empty() {
             return read();
         }
-        let at = |ext: &str| Path::new(&self.share).join(format!("{}.{ext}", key.replace('/', "%")));
+        let at =
+            |ext: &str| Path::new(&self.share).join(format!("{}.{ext}", key.replace('/', "%")));
         let kept = |ext: &str| std::fs::read_to_string(at(ext));
         if let Ok(rc) = kept("rc") {
             return Ran {
@@ -556,7 +557,7 @@ pub(crate) fn verdict(c: &Call) -> Value {
 }
 
 pub(crate) const OPS: &Ops = &[
-    ("trainee-may", &["--harness"], 0, |c| {
+    ("trainee-why", &["--harness"], 0, |c| {
         let (r, it) = (Refuse::load()?, item(c)?);
         Ok(refused(match c.flag("--harness") {
             Some(h) => r.trainee_why(&it, h),
@@ -607,3 +608,262 @@ pub(crate) const OPS: &Ops = &[
         ))
     }),
 ];
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::test_util::{write, Scratch};
+
+    pub(crate) fn v(s: &str) -> Value {
+        json::parse(s).unwrap()
+    }
+
+    /// A Refuse over a small map: `codex` (headless, resumes), `box` (sandboxed trainee), `paid`
+    /// (metered), `glm` (a gateway launcher); codex and box have room, no account does.
+    pub(crate) fn refuse() -> Refuse {
+        let map = v(
+            r#"{"capabilities":{"unity_gate":{"stack":"unity","why":"a unity PR needs the CI gate line"},"code_review":{},"lane_sandbox":{}},
+"harnesses":{"claude":{"launcher":"claude"},
+"codex":{"launcher":"codex","source":"codex","headless":true,"resume":true,"models":{"sol":"gpt"}},
+"box":{"launcher":"opencode","source":"box","sandbox":"box","headless":true,"projects":["game"],"max_tier":1,"models":{"glm":"p/glm-5"}},
+"paid":{"launcher":"paid","source":"paid","metered":true},
+"glm":{"launcher":"claude-lazer","source":"lazer"}}}"#,
+        );
+        let conf = v(
+            r#"{"points":3,"tiers":["1"],"max_waiting":1,"candidates":[{"harness":"box","model":"glm"}]}"#,
+        );
+        Refuse {
+            gate: Gate::over(conf, map.at("harnesses").clone()),
+            map,
+            file: "map.json".into(),
+            matrix: v(r##"{"stacks":{"unity":{"projects":["arena"]}},
+"excluded":[{"kind":null,"match":"x"},{"kind":"deploy","match":"\\bdeploy\\b|ingress"},{"kind":"editor","match":"#requested","stack":"unity"}]}"##),
+            matrix_file: "matrix.json".into(),
+            sandbox: String::new(),
+            ends: String::new(),
+            rooms: v(r#"{"accounts":[{"dir":"/a","rank":1}],"sources":[
+{"name":"codex","rank":0.5,"room":{"ok":true}},{"name":"box","rank":2,"room":{"ok":true}},
+{"name":"paid","rank":0.1,"room":{"ok":true}},{"name":"lazer","rank":3,"room":{"ok":false,"why":"over its pace"}}]}"#),
+            acct_dir: "/a".into(),
+            acct_ok: false,
+            cleanup: String::new(),
+            threads: PathBuf::from("/nowhere"),
+            share: String::new(),
+            gateway: OnceCell::from(None),
+            ask: Box::new(|_| Ran::none(0)),
+            active: Box::new(|| Some(vec![])),
+        }
+    }
+
+    #[test]
+    fn a_harness_takes_the_projects_its_entry_lists_and_none_an_unread_entry_names() {
+        let mut r = refuse();
+        assert_eq!(r.project_why("codex", "any"), None);
+        assert_eq!(r.project_why("box", "game"), None);
+        assert_eq!(
+            r.project_why("box", "app").unwrap(),
+            "it takes only game work (projects in map.json), and this is app"
+        );
+        assert!(r
+            .project_why("box", "")
+            .unwrap()
+            .ends_with("this is an item with no project"));
+        assert_eq!(
+            r.project_why("gone", "app").unwrap(),
+            "its project allowlist cannot be read from map.json"
+        );
+        r.map = v(r#"{"harnesses":{"box":{"projects":[]}}}"#);
+        assert_eq!(
+            r.project_why("box", "app").unwrap(),
+            "its projects in map.json allows no project"
+        );
+    }
+
+    #[test]
+    fn a_harness_not_scored_yet_takes_no_tier_over_its_max() {
+        let mut r = refuse();
+        let it = v(r#"{"project":"game","tags":"tier2"}"#);
+        assert_eq!(r.tier_why("codex", &it), None);
+        assert_eq!(r.tier_why("box", &it).unwrap(), "it takes tier 1 work at most (max_tier in map.json, until its runs score beside claude), and this is tier 2");
+        assert_eq!(r.tier_why("box", &v(r#"{"project":"game"}"#)), None);
+        // A canary opens no PR, so its tier holds nothing.
+        assert_eq!(
+            r.tier_why("box", &v(r#"{"tags":"tier2","from":"canary"}"#)),
+            None
+        );
+        r.map = Value::Null;
+        assert_eq!(
+            r.tier_why("box", &it).unwrap(),
+            "map.json is unreadable, so its max_tier is unknown"
+        );
+    }
+
+    #[test]
+    fn a_stack_s_capability_is_needed_only_by_a_row_of_it_that_opens_a_pr() {
+        let mut r = refuse();
+        let it = v(r#"{"project":"arena","title":"fix the menu"}"#);
+        assert_eq!(r.needs_why("codex", &it, 1, false).unwrap(), "it lacks the unity_gate capability (capabilities in map.json): a unity PR needs the CI gate line");
+        // NEGATIVE CONTROLS: another project, a kind that opens no PR, a canary.
+        for ok in [
+            r#"{"project":"game"}"#,
+            r#"{"project":"arena","type":"verify"}"#,
+            r#"{"project":"arena","from":"canary"}"#,
+        ] {
+            assert_eq!(r.needs_why("codex", &v(ok), 1, false), None, "{ok}");
+        }
+        r.matrix = Value::Null;
+        assert_eq!(
+            r.needs_why("codex", &it, 1, false).unwrap(),
+            "the stack list matrix.json is unreadable, so what arena needs is unknown"
+        );
+        let red = v(r#"{"project":"game","tags":"red"}"#);
+        r.matrix = v("{}");
+        assert!(r
+            .needs_why("codex", &red, 3, false)
+            .unwrap()
+            .starts_with("it lacks the code_review"));
+        assert_eq!(r.needs_why("codex", &red, 3, true), None);
+        r.sandbox = "lane".into();
+        assert!(r
+            .needs_why("codex", &red, 1, true)
+            .unwrap()
+            .starts_with("it lacks the lane_sandbox"));
+    }
+
+    #[test]
+    fn excluded_work_is_matched_on_the_headline_and_the_tags() {
+        let mut r = refuse();
+        let kind = |r: &Refuse, it: &str| r.excluded(&v(it));
+        assert_eq!(
+            kind(&r, r#"{"title":"Deploy it"}"#),
+            Ok(Some("deploy".into()))
+        );
+        assert_eq!(
+            kind(&r, r#"{"task":"\n  apply the ingress\nmore"}"#),
+            Ok(Some("deploy".into()))
+        );
+        let asked = r#"{"title":"x","project":"arena","tags":"requested"}"#;
+        assert_eq!(kind(&r, asked), Ok(Some("editor".into())));
+        assert_eq!(kind(&r, &asked.replace("arena", "game")), Ok(None));
+        assert_eq!(kind(&r, r#"{"title":"redeployment notes"}"#), Ok(None));
+        r.matrix = v(r#"{"excluded":[{"kind":"k","match":"("}]}"#);
+        assert_eq!(kind(&r, r#"{"title":"x"}"#), Err(()));
+        r.matrix = Value::Null;
+        assert_eq!(kind(&r, r#"{"title":"x"}"#), Err(()));
+    }
+
+    #[test]
+    fn a_ladder_is_open_until_a_hold_its_room_a_route_or_its_waiting_diffs_shut_it() {
+        assert_eq!(refuse().ladder_open_why("box"), None);
+        let mut r = refuse();
+        r.gate.conf = v("{}");
+        assert_eq!(
+            r.ladder_open_why("box").unwrap(),
+            "lanes.yaml has no trainee: lane (model-lane trainee)"
+        );
+        let mut r = refuse();
+        r.ends = format!("run\tbox\t{}\n", clock::now() + 600);
+        assert!(r.ladder_open_why("box").unwrap().starts_with("box: "));
+        let mut r = refuse();
+        r.ask = Box::new(|w| Ran {
+            out: if w.contains(&"--json") {
+                r#"{"room":{"ok":false,"why":"3 of 3 slots"}}"#.into()
+            } else {
+                String::new()
+            },
+            ..Ran::none(0)
+        });
+        assert_eq!(r.ladder_open_why("box").unwrap(), "box: box: 3 of 3 slots");
+        r.ask = Box::new(|_| Ran::none(1));
+        assert_eq!(
+            r.ladder_open_why("box").unwrap(),
+            "box: box: claude-acct room --source gave no answer"
+        );
+        // The route alone refuses: the model's own budget, by the gateway's name for it.
+        r.ask = Box::new(|w| match w.contains(&"--model") {
+            true => Ran {
+                code: 1,
+                out: format!("{} is spent\n", w[5]),
+                ..Ran::none(1)
+            },
+            false => Ran::none(0),
+        });
+        assert_eq!(r.ladder_open_why("box").unwrap(), "box: glm-5 is spent");
+        let mut r = refuse();
+        r.active = Box::new(|| None);
+        assert_eq!(
+            r.ladder_open_why("box").unwrap(),
+            "the queue is unreadable, so box's ladder rows are unknown"
+        );
+    }
+
+    #[test]
+    fn a_source_is_held_by_its_room_and_named_when_the_rooms_lack_it() {
+        let mut r = refuse();
+        assert_eq!(r.source_held_why("codex", "sol", "codex"), None);
+        assert_eq!(
+            r.source_held_why("glm", "m", "lazer").unwrap(),
+            "lazer: over its pace"
+        );
+        assert_eq!(
+            r.source_held_why("glm", "m", "gone").unwrap(),
+            "no source gone in claude-acct room --json"
+        );
+        r.ask = Box::new(|_| Ran {
+            err: "spent until 5\n".into(),
+            ..Ran::none(1)
+        });
+        assert_eq!(
+            r.source_held_why("codex", "sol", "codex").unwrap(),
+            "spent until 5"
+        );
+        // NEGATIVE CONTROL: a model with no route of its own asks for none.
+        assert_eq!(r.source_held_why("codex", "other", "codex"), None);
+    }
+
+    #[test]
+    fn a_shared_read_runs_once_a_round_and_replays_the_files_the_entry_writes() {
+        let d = Scratch::new("refuse-share");
+        let mut r = refuse();
+        r.share = d.0.display().to_string();
+        r.ask = Box::new(|_| Ran {
+            code: 1,
+            out: "spent\n".into(),
+            ..Ran::none(1)
+        });
+        assert_eq!(r.source_held_why("codex", "sol", "codex").unwrap(), "spent");
+        r.ask = Box::new(|_| panic!("asked twice"));
+        assert_eq!(r.source_held_why("codex", "sol", "codex").unwrap(), "spent");
+        write(&d.0.join("route codex gpt.rc"), "0\n");
+        assert_eq!(r.source_held_why("codex", "sol", "codex"), None);
+    }
+
+    #[test]
+    fn a_direct_run_needs_the_sandbox_and_a_pair_promoted_for_the_class() {
+        let r = refuse();
+        let it = v(r#"{"project":"game"}"#);
+        assert_eq!(
+            r.direct_why(&it, "codex", "sol", &Value::Null).unwrap(),
+            "codex runs in no lane sandbox"
+        );
+        assert_eq!(
+            r.direct_why(&it, "box", "glm", &v(r#"{"promoted":["box:glm"]}"#))
+                .unwrap(),
+            "model-lane promoted box:glm for no class of this item"
+        );
+        let canary = v(r#"{"from":"canary","canary":"c1"}"#);
+        assert_eq!(r.sandbox_why(&canary, "box", "", &Value::Null), None);
+        assert!(r
+            .sandbox_why(&it, "box", "glm", &Value::Null)
+            .unwrap()
+            .starts_with("runs in a sandbox that sees its worktree alone"));
+    }
+
+    #[test]
+    fn a_pin_is_the_human_s_and_a_routed_harness_is_not() {
+        assert!(pinned(&v(r#"{"agent":"codex"}"#)));
+        assert!(!pinned(&v(r#"{"agent":"codex","routed":"codex"}"#)));
+        assert!(!pinned(&v(r#"{"agent":"claude-cloud"}"#)));
+        assert!(!pinned(&v("{}")));
+    }
+}

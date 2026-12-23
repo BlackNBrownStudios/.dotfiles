@@ -6,6 +6,9 @@
 //! tag a requeue stamps (scope); the ladder's verbs (ladder, canary, runend, rollup_pass, direct).
 //! Reap's row closers are closers, its orphan sweep orphans and its asks' holds askhome; the gates that
 //! follow a dropped row's work are movedgates, and the Inbox lines to shape inboxplan.
+//! Where an item runs: what the workflow bot may write (grants), the memory and thread room of a
+//! machine (mem), the table of them the pass probed (place) with the rows made from it (hostrows),
+//! what refuses a harness or a ladder row (refuse), and the harness, model and machine picked (route).
 //! What the verbs reach outside the crate is sys.
 
 pub mod active;
@@ -26,6 +29,7 @@ pub(crate) mod grants;
 pub mod held;
 pub mod heldrows;
 pub mod hop;
+mod hostrows;
 pub mod hosts;
 pub mod inboxplan;
 pub mod kick;
@@ -42,7 +46,6 @@ pub mod pace;
 pub mod pass_log;
 pub mod picks;
 pub(crate) mod place;
-mod refuse;
 pub mod promote;
 mod promote_tags;
 pub mod queued;
@@ -51,6 +54,7 @@ pub mod reads;
 pub mod ready;
 pub mod record;
 pub mod records;
+mod refuse;
 pub mod restore;
 pub mod resume;
 pub mod rollup;
