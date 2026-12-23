@@ -704,7 +704,7 @@ final_item() {
 # reopened the row 16 minutes later, and dispatch started the open row again, every few days until mkt-27.
 @test "triage: an owned watch item closed ok this trip keeps its closed row closed; an earlier trip's does not" {
   log_triage_setup
-  watch costs TRIP -$((12 * 86400)) low
+  watch costs TRIP -$((12 * 86400)) high   # below high, a closed row is not reopened (ar-10988)
   route 'watch.: (costs) tripped' owned:ar-9 - 'its row owns it'
   local want after before
   want=$(printf '%s' 'check(watch):costs' | sha256sum | cut -c1-8)
@@ -1127,7 +1127,7 @@ final_item() {
   printf '#!/usr/bin/env bash\n[ "$5" = add ] && [[ "$6" == *"check(watch): links"* ]] && exit 6\nexec notes "$@"\n' > "$SANDBOX/bin/notes-capped"
   chmod +x "$SANDBOX/bin/notes-capped"
   BENCH_NOTES_CMD=notes-capped run "$SUBJECT_TRIAGE" triage
-  assert_output --partial "check(watch): links tripped since: the board's daily cap holds this row; the next pass tries it again"
+  assert_output --partial "check(watch): links tripped since: the board refused this row (a pause or the intake gate); the next pass tries it again"
   assert_output --partial '1 queued as red fixes'
   # the exit 1 test above is the control: any other exit is still a failed add
   refute_output --partial 'add failed for check(watch): links'
@@ -1166,7 +1166,7 @@ final_item() {
   printf '#!/usr/bin/env bash\nif [ "$5" = add ] && [[ "$6" == *"check(watch): links"* ]]; then echo "inboxed earlier: check(watch): links tripped since"; exit 4; fi\nexec notes "$@"\n' > "$SANDBOX/bin/notes-held"
   chmod +x "$SANDBOX/bin/notes-held"
   BENCH_NOTES_CMD=notes-held run "$SUBJECT_TRIAGE" triage
-  assert_output --partial "check(watch): links tripped since: held, notes says 'inboxed earlier: check(watch): links tripped since': it has no row until inbox-triage files it"
+  assert_output --partial "check(watch): links tripped since: held, notes says 'inboxed earlier: check(watch): links tripped since': it has no new row: a line for it waits in the outbox or was turned away"
   assert_output --partial "triage: check(watch): links tripped since has no open board row, so no red item yet"
   refute_output --partial 'add failed for check(watch): links'
   run outcome
