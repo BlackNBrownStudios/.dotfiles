@@ -9,6 +9,7 @@
 #   control-menu click <key> [left|right] [arg]   run a row: a chip's on-click (or
 #                               on-click-right), a window row's bind, a hub row's popup
 #   control-menu action <key> [left|right] [arg]  the fzf action for that click
+#   control-menu on <load|ctrl-r|enter|alt-enter>  the fzf actions for that event, by FZF_PROMPT
 #
 # A click that opens a terminal window (`kitty --class C -e CMD`, and every hub row) runs CMD in
 # this one instead, and its Esc or q comes back to the list: the dropdowns are walked from the
@@ -33,6 +34,8 @@ SELF="$(realpath "${BASH_SOURCE[0]}")"
 
 # shellcheck source=../lib/waybar-config.sh
 . "$(dirname "$SELF")/../lib/waybar-config.sh"
+# shellcheck source=../lib/scratch.sh
+. "$(dirname "$SELF")/../lib/scratch.sh"   # scratch_open, scratch_mktemp
 config_json() { waybar_config_json "$CONF_DIR"; }
 
 # registry rows: key<TAB>label<TAB>first module id
@@ -65,7 +68,7 @@ run_exec() {
 
 # live_text <module-id> <scratch-file>: the chip's bar text for the list; a chip past the cap shows
 # (timed out). The output goes to a file, not a $(...), so a child that outlives the kill cannot
-# hold this open; the file sits in rows()'s scratch dir, which rows() removes.
+# hold this open; the file sits in the process's scratch dir, removed on exit.
 live_text() {
     local raw="$2" rc
     run_exec "$1" "$CHIP_CAP" >"$raw" 2>/dev/null
@@ -89,7 +92,7 @@ rows() {
     local live="${1:-}" key label id text n=0
     local conf tmp
     conf="$(config_json)"
-    tmp="$(mktemp -d)"
+    tmp="$(scratch_mktemp -d)" || return 1
     # --live asks every chip at once and waits for all of them: one slow chip (fleet_pulse's
     # curl) costs its own time, not the sum, and a hung one costs CHIP_CAP, not the list.
     if [ "$live" = --live ]; then
@@ -114,7 +117,6 @@ rows() {
         hidden "$id" && text="$text (hidden on bar)"
         printf '%s\t%-9s %-34s %s\n' "$key" "$key" "$label" "$text"
     done < <(registry)
-    rm -rf "$tmp"
     local id title question
     while IFS=$'\t' read -r id title question; do
         printf 'hub\t%-9s %-34s %s\t%s\n' hub "$title" "$question" "$id"
@@ -141,7 +143,7 @@ preview() {
     fi
     id="$(id_of "$key")"
     [ -n "$id" ] || { echo "no chip '$key' in $REGISTRY"; return 0; }
-    err="$(mktemp)"
+    err="$(scratch_mktemp)" || return 1
     out="$(run_exec "$id" 2>"$err")"
     rc=$?
     if [ "$rc" -ne 0 ] || [ -z "$out" ]; then
@@ -150,7 +152,6 @@ preview() {
     else
         jq -r '.tooltip // .text // empty' <<<"$out" | pango_ansi
     fi
-    rm -f "$err"
     local conf left right
     conf="$(config_json)"
     left="$(field "$id" on-click <<<"$conf")"
@@ -213,6 +214,49 @@ action() {
     printf '%s(%q click {1} %s {3})\n' "$verb" "$SELF" "${2:-left}"
 }
 
+# The prompt is the menu's read state, the one thing a key's transform can read back (FZF_PROMPT):
+# "control opening" while the first list is read, "control loading" while the bar texts are, with
+# ", then <key>" once Enter or alt-enter was pressed, and "control" when no read is in flight.
+IDLE='control> '
+OPENING='control opening> '
+LOADING='control loading> '
+
+# on <load|ctrl-r|enter|alt-enter>: the fzf actions for that event, by the state in FZF_PROMPT.
+#
+# fzf (0.74.1 and 0.76.0) drops the final result of a read when a search asked for during the read
+# is queued beside it: matcher.go Loop keeps one of the two requests. A `wait` on the lost one
+# never ends, "(..)" until esc (ar-9367, ar-11540). So nothing here waits while a read is in flight:
+# an Enter then only marks the prompt, and `load` runs it. `load` is safe to hang it on: fzf fires
+# it on the first result of any kind after the read ended, and handles it and the keys one at a
+# time, so an Enter is either before it (marked, run by it) or after it (no read in flight, where
+# every search ends final). Hence ctrl-r starts no second read during one.
+on() {
+    local state="${FZF_PROMPT:-$IDLE}" side=
+    # Two toggle-sorts leave the order as it was and start a search. The Enter's own: typed right
+    # behind a query, it would act on the unfiltered first row (ui control_menu.bats, dotfiles#4030).
+    # The load's: the list lands even when the read's own result was the one dropped.
+    local search='toggle-sort+toggle-sort'
+    case "$1:$state" in
+    load:"${OPENING%> }"*)
+        printf 'change-prompt(%s)+reload-sync(%q rows --live)\n' "${state/opening/loading}" "$SELF"
+        return
+        ;;
+    ctrl-r:"$IDLE") printf 'change-prompt(%s)+reload-sync(%q rows --live)+refresh-preview\n' "$LOADING" "$SELF"; return ;;
+    ctrl-r:*) echo refresh-preview; return ;;
+    enter:"$IDLE" | load:*", then enter> ") side=left ;;
+    alt-enter:"$IDLE" | load:*", then alt-enter> ") side=right ;;
+    load:*) ;;
+    *)
+        state="${state%> }"
+        printf 'change-prompt(%s, then %s> )\n' "${state%%,*}" "$1"
+        return
+        ;;
+    esac
+    printf 'change-prompt(%s)+%s' "$IDLE" "$search"
+    [ -z "$side" ] || printf '+wait+transform(%q action {1} %s {3})' "$SELF" "$side"
+    echo
+}
+
 menu() {
     command -v fzf >/dev/null 2>&1 || { echo "control-menu needs fzf" >&2; exit 2; }
     # The scroll keys every panel shares; none (the helper missing) still opens the menu.
@@ -220,37 +264,28 @@ menu() {
     mapfile -t scroll < <("$(dirname "$SELF")/../src/tmux/panel-layout.sh" scroll 2>/dev/null)
     # The first list is the registry alone, so the menu opens at once; the bar texts replace it
     # when every chip has answered (fleet_pulse can take its 8s curl timeout). The live reload starts
-    # on the first list's load, once, and is reload-sync, so that list stays on screen and selectable
-    # until then: a start:reload dropped it, and an Enter meanwhile closed the menu and ran nothing
-    # (ui tier, control_menu.bats, 2026-11-25). Enter and alt-enter wait for the search in flight:
-    # Enter typed right behind a query acted on the unfiltered first row, so a dropdown chip ran
-    # some other chip's click and closed the menu (ui control_menu.bats, dotfiles#4030, #4112). The
-    # live reload counts as a search, so an Enter while it loads runs once it lands (esc cancels);
-    # a wait handed back by a transform does not block in fzf 0.74.1, so it cannot skip that case.
-    # Each Enter starts its own search first (two toggle-sorts leave the order as it was) and waits
-    # for that one: fzf 0.74.1 can drop a search's final result (matcher.go keeps one of two queued
-    # requests), and a wait on the lost one never ended, "(..)" until esc (ui test 12, ar-9367).
-    # A search started with no read in flight always ends final; only an Enter landing the instant
-    # the live read ends can still lose its own.
-    local settle='toggle-sort+toggle-sort+wait'
+    # on the first list's load and is reload-sync, so that list stays on screen until then: a
+    # start:reload dropped it, and an Enter meanwhile closed the menu and ran nothing (ui tier,
+    # control_menu.bats, 2026-11-25).
     rows | fzf --ansi --no-sort --layout=reverse --height=100% \
         --delimiter=$'\t' --with-nth=2 \
-        --prompt='control> ' \
+        --prompt="$OPENING" \
         --header='enter click (a dropdown opens here, esc comes back)   alt-enter right-click   ctrl-r refresh   ctrl-d/u scroll   esc close' \
         --preview="$SELF preview {1} {3}" --preview-window='right,60%,wrap' \
         "${scroll[@]}" \
-        --bind="load:unbind(load)+reload-sync($SELF rows --live)" \
-        --bind="ctrl-r:reload-sync($SELF rows --live)+refresh-preview" \
-        --bind="enter:$settle+transform($SELF action {1} left {3})" \
-        --bind="alt-enter:$settle+transform($SELF action {1} right {3})"
+        --bind="load:transform($SELF on load)" \
+        --bind="ctrl-r:transform($SELF on ctrl-r)" \
+        --bind="enter:transform($SELF on enter)" \
+        --bind="alt-enter:transform($SELF on alt-enter)"
 }
 
 case "${1:-menu}" in
-    menu) menu ;;
-    rows) rows "${2:-}" ;;
-    preview) preview "${2:?usage: control-menu preview <key> [arg]}" "${3:-}" ;;
+    menu) scratch_open control-menu && menu ;;
+    rows) scratch_open control-menu && rows "${2:-}" ;;
+    preview) scratch_open control-menu && preview "${2:?usage: control-menu preview <key> [arg]}" "${3:-}" ;;
     click) click "${2:?usage: control-menu click <key> [left|right] [arg]}" "${3:-}" "${4:-}" ;;
     action) action "${2:?usage: control-menu action <key> [left|right] [arg]}" "${3:-}" "${4:-}" ;;
-    -h | --help) sed -n '2,23p' "$SELF" | sed 's/^# \{0,1\}//' ;;
-    *) echo "usage: control-menu [rows [--live] | preview <key> [arg] | click|action <key> [left|right] [arg]]" >&2; exit 2 ;;
+    on) on "${2:?usage: control-menu on <load|ctrl-r|enter|alt-enter>}" ;;
+    -h | --help) sed -n '2,25p' "$SELF" | sed 's/^# \{0,1\}//' ;;
+    *) echo "usage: control-menu [rows [--live] | preview <key> [arg] | click|action <key> [left|right] [arg] | on <event>]" >&2; exit 2 ;;
 esac

@@ -88,6 +88,9 @@ gone() { ! _tm has-session 2>/dev/null; }
   run screen_matches "A good chip +OK 3"
   assert_failure
   tmux_keys Enter
+  # The Enter is marked, not waiting in fzf, whose read may drop the result it would wait for.
+  wait_until 'screen_has "control loading, then enter>"'
+  keep_screen loading
   printf 'go\n' >&9
   wait_until gone
   wait_until '[ -s "$FX/clicked" ]'
@@ -97,8 +100,7 @@ gone() { ! _tm has-session 2>/dev/null; }
 
 @test "a dropdown chip's Enter runs in this window and the list comes back" {
   open_menu
-  # Type once the live reload has landed, so this Enter's own search runs with no read in flight
-  # and always ends final (ar-9367). Test 11 covers an Enter during the load.
+  # Type once the live reload has landed: the test above covers an Enter during the load.
   wait_until 'screen_matches "A good chip +OK 3"'
   tmux_type dropdown
   # The row shows before the query filters the list, so this Enter lands while the search for
