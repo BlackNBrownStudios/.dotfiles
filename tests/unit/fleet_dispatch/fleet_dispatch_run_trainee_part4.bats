@@ -140,6 +140,8 @@ load 'fleet_dispatch_run_trainee'
   run grep -c 'trainee floor: gotrain has a slot' "$FLEET_DISPATCH_JOURNAL"
   assert_output 2
   floor_once_a_day 'gotrain has a slot'
+  run jq -sr 'map(.why) | unique[]' "$floor"
+  assert_output 'gotrain has a slot, and no queued or board row is one it takes'
   # A new UTC day writes the steady cause again, so each day has its line.
   old=$(date -u -d yesterday +%FT%TZ)
   jq -sc --arg ts "$old" '.[0] | .ts = $ts' "$floor" > "$floor.new" && mv "$floor.new" "$floor"

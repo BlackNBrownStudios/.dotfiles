@@ -126,7 +126,7 @@ env:
 # never runs on the home LAN, and its shards all go hosted (SHARD_FORK). No label routes a run:
 # every other job of a same-repo PR takes &pool (ci.md, Runners), or &job-pod when it runs in the
 # test image, but queue-bin, which is GitHub-hosted by name (its comment says why), and rust, which
-# takes the &pool choice with LINUX_RUNNER_RUST, its 4-core set. fleet-agent.yml's image job copies the &pool
+# takes its 4-core set (LINUX_RUNNER_RUST) or runs hosted. fleet-agent.yml's image job copies the &pool
 # choice (ci_gate.bats pins it, ci_rust_runner.bats the rust job).
 # tests/unit/ci_gate.bats fails on a job with any other runs-on. The other exception is the fast
 # shards: the weights job counts the GitHub-hosted slots free right now (the repo variable
@@ -1422,13 +1422,11 @@ jobs:
     name: rust crates (test + fmt + clippy)
     needs: [image, picks]
     if: ${{ !cancelled() && needs.image.result == 'success' && needs.picks.outputs.rust == 'true' }}
-    # The &pool choice with the repo variable LINUX_RUNNER_RUST in place of the pool: the home set
-    # whose pods book 4 cores (home-config arc-repo-dotfiles-rust, label rust-4core, ar-9047). Cargo
-    # sizes its jobs from the pod's booking (tests/cpus.sh), and a light-pool pod books 1 core. With
-    # the variable unset, the pool off or a fork, it runs GitHub-hosted (4 cores). The set starts a
-    # job only in a job container, so with no image in the registry the job takes the pool, which
-    # loads it. ci_rust_runner.bats pins it.
-    runs-on: ${{ fromJSON(needs.image.outputs.rust-pod != '' && needs.image.outputs.rust-pod || ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT && vars.LINUX_RUNNER_RUST && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"')) }}
+    # The home set in LINUX_RUNNER_RUST, whose pods book 4 cores (home-config arc-repo-dotfiles-rust,
+    # label rust-4core, ar-9047), else GitHub-hosted (4 cores): the variable unset, the pool off, or no
+    # image in the registry, which a fork's run never has. Never the pool: cargo sizes its jobs from the
+    # pod's booking (tests/cpus.sh), and a pool pod books 1 core. ci_rust_runner.bats pins it.
+    runs-on: ${{ fromJSON(needs.image.outputs.rust-pod || '"ubuntu-24.04"') }}
     container:
       image: ${{ needs.image.outputs.full-image }}
       credentials: *registry-login
@@ -1498,7 +1496,8 @@ jobs:
       # The registry (tests/docker.sh's CARGO_HOME, .cargo-ci in the checkout) and every crate's
       # target/ in one cache. Cold, the Rust gate compiled six crates and their dependencies from
       # scratch: 248 s of a 292 s job (43014231625). Keyed on the toolchain, the lockfiles
-      # (rust.sh passes --locked) and tests/cargo-prune.sh (what a save keeps), and a fresh
+      # (rust.sh passes --locked), tests/rust.sh (which packages share a cargo run, so the features the
+      # dependencies build with; a change restores by the prefix) and tests/cargo-prune.sh (what a save keeps), and a fresh
       # checkout's mtimes make cargo rebuild this repo's own crates, so a cache never serves stale
       # code. Only main saves it; a pull request restores main's. The notes-bin action restores the
       # same key and restore-keys (tests/unit/ci_cargo_cache.bats). A change to the prune means one cold main run, about 5 min.
@@ -1507,7 +1506,7 @@ jobs:
         id: cargo
         uses: ./.github/actions/cargo-cache
         with:
-          key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh', 'tests/cargo-ci.env') }}-${{ hashFiles('.local/src/Cargo.lock', '.local/src/*/Cargo.lock') }}
+          key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh', 'tests/cargo-ci.env') }}-${{ hashFiles('.local/src/Cargo.lock', '.local/src/*/Cargo.lock', 'tests/rust.sh') }}
           restore-keys: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh', 'tests/cargo-ci.env') }}-
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
@@ -1520,11 +1519,14 @@ jobs:
       # hub-core's columns, or a tab, inner tab or project inner tab taller than three screens at
       # 1400x900 fails it. It runs when agent-web is picked (hub-core and web-kit pick it, and so
       # does the harness, tests/rust-inputs.txt). playwright-core and its chromium are the image's
-      # (tests/docker.sh pins the version); the dump reuses the target the gate just built. About 30 s.
+      # (tests/docker.sh pins the version); the dump selects the gate's own packages, so it reuses the target the gate just built. About 30 s.
       - name: Phone render harness
         run: |
           grep -qx '.local/src/agent-web' "$RUNNER_TEMP/crates" || { echo "phone render harness: skipped, agent-web not picked" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; }
-          tests/docker.sh --run node tests/agent-web/phone/render.mjs --out tests/artifacts/phone
+          mapfile -t crates <"$RUNNER_TEMP/crates"
+          packages=$(tests/rust.sh --packages .local/src/agent-web "${crates[@]}")
+          tests/docker.sh --run env GATE_PACKAGES="$packages" \
+            node tests/agent-web/phone/render.mjs --out tests/artifacts/phone
       # /widget.json's document (hub_core::widget_doc) checked against the Tilecast format's schema
       # at the commit the script pins, with that repo's own checker. Runs when hub-core is picked
       # (the script picks it, tests/rust-inputs.txt). About 10 s.
@@ -1533,7 +1535,9 @@ jobs:
           TILECAST_READ_TOKEN: ${{ secrets.TILECAST_READ_TOKEN }}
         run: |
           grep -qx '.local/src/hub-core' "$RUNNER_TEMP/crates" || { echo "tilecast schema: skipped, hub-core not picked" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; }
-          tests/docker.sh --run tests/agent-web/tilecast-schema.sh
+          mapfile -t crates <"$RUNNER_TEMP/crates"
+          packages=$(tests/rust.sh --packages .local/src/hub-core "${crates[@]}")
+          tests/docker.sh --run env GATE_PACKAGES="$packages" tests/agent-web/tilecast-schema.sh
       - name: Phone screenshots
         if: ${{ failure() }}
         uses: actions/upload-artifact@v4
