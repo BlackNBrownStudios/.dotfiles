@@ -157,7 +157,7 @@ load_sprints() {
 # (one per row) each read it again: 237 items added in an hour while `notes board --json` held a core at 100%
 # (2026-12-01, ar-7228). The facts a promote takes from the feed, a row's brief and `since`, its parent count
 # and the sprints, do not move in seconds; a row started meanwhile is refused by the claim, not by this read.
-# A failed read returns 1 and caches nothing. `waiting` is the rows in `## Waiting`, which a promote by id can take (start_line).
+# A failed read returns 1 and caches nothing. `waiting` is the rows in `## Waiting`, which a promote by id can take (row_line).
 promote_feed() {
   local f=$DISPATCH_FEED_CACHE ttl=$DISPATCH_FEED_TTL out age
   # A file dated in the future (a clock stepped back) is no fresh copy.
@@ -237,8 +237,8 @@ row_asker() { asker_map; jq -r --arg k "$1" '.[$k] // empty' <<<"$ASKER_MAP"; }
 row_lane() {
   local other=agent
   [ "$3" = human ] || other=human
-  if [ -n "$(start_line "$1" "$2" "$3" "$4")" ]; then echo "$3"
-  elif [ -n "$(start_line "$1" "$2" "$other" "$4")" ]; then say "start: $4 is on the $other board, so it starts from there"; echo "$other"
+  if [ -n "$(row_line "$1" "$2" "$3" "$4")" ]; then echo "$3"
+  elif [ -n "$(row_line "$1" "$2" "$other" "$4")" ]; then say "start: $4 is on the $other board, so it starts from there"; echo "$other"
   else return 1
   fi
 }

@@ -1,9 +1,9 @@
 # shellcheck shell=bash
 # Sourced, never executed (SC2148).
 #
-# judge.sh - what every judge lane shares: the rule ids its policy defines, the id that links a
-# verdict to its call line, and its verdicts read back in one shape for Langfuse. The logic is
-# `agent-core judge` (.local/src/fleet/src/judge.rs); the lists below are its data, read there too.
+# judge.sh - what every judge lane shares: the rule ids its policy defines and the id that links a
+# verdict to its call line. The logic is `agent-core judge` (.local/src/fleet/src/judge.rs); the lists
+# below are its data, read there too.
 #
 # A policy defines its rules as bullets that open with the id in parentheses, `- (gate) ...`;
 # the policy file (the agent conf's PROMPT) is the one list, so a rule added there is valid
@@ -52,15 +52,3 @@ judge_call_id() { _calls_core id; }
 # judge_ask_docs <asks root>: every ask file under <root>/<project>/ as one JSON object a line of
 # its `key: value` fields, the first line of a key winning (agent-ask's `field`).
 judge_ask_docs() { _judge_core ask-docs "$1"; }
-
-# judge_verdicts <asks root> <verdicts.jsonl>: every verdict that names its call, one JSON line
-# each: {agent, subject, project, value, rule, reason, level, judge_call, at}. An approval the ask
-# judge never sent to the model has no call and is left out; so is every verdict written before
-# judge_call existed.
-judge_verdicts() { _judge_core verdicts "$1" "$2"; }
-
-# judge_langfuse_events <calls.jsonl> <since epoch> <mark epoch>: judge_verdicts lines on stdin,
-# out one Langfuse score-create event per verdict judged after <mark> and since <since> whose call
-# has a session id. Each event carries `epoch` at the top level for the caller's mark; strip it
-# before sending.
-judge_langfuse_events() { _judge_core langfuse-events "$1" "$2" "$3"; }

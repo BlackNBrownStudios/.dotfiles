@@ -21,8 +21,8 @@ use crate::rc_of;
 const STORE: Tool = Tool::new("agent-land-store", crate::land::cli::run);
 
 /// The land steps whose failure is no landing that stopped: a wrong checkout, an unfinished body and
-/// a refused --outage gate never began one.
-const NOT_BEGUN: [&str; 5] = ["repo", "match", "head", "review", "outage"];
+/// a refused --outage gate never began one, nor did a protected file waiting on the human's yes.
+const NOT_BEGUN: [&str; 6] = ["repo", "match", "head", "review", "outage", "protected"];
 
 #[derive(Default)]
 pub struct Ctx {
@@ -229,17 +229,22 @@ impl Ctx {
 
     /// The store op OP with the landing's PR: `$(pr_op OP WORDS 2>&1)`.
     pub fn op(&self, op: &str, flags: &[&str], words: &[&str]) -> Result<String, String> {
-        let mut args = vec![op, "--pr", &self.pr, "--repo", &self.repo, "--fj", &self.fj];
-        args.extend(["--pr-ref", &self.pr_ref]);
-        args.extend(flags);
-        args.push("--");
-        args.extend(words);
-        let r = STORE.call(&args).stdin(&format!("{}\n", self.token)).run();
+        let r = self.op_ran(op, flags, words);
         if r.rc == 0 {
             Ok(r.out.trim_end_matches('\n').to_string())
         } else {
             Err(last(&r))
         }
+    }
+
+    /// [`Ctx::op`] with its exit, for an op whose exits differ.
+    pub fn op_ran(&self, op: &str, flags: &[&str], words: &[&str]) -> Ran {
+        let mut args = vec![op, "--pr", &self.pr, "--repo", &self.repo, "--fj", &self.fj];
+        args.extend(["--pr-ref", &self.pr_ref]);
+        args.extend(flags);
+        args.push("--");
+        args.extend(words);
+        STORE.call(&args).stdin(&format!("{}\n", self.token)).run()
     }
 
     /// The PR's changed paths, one a line, a rename's old path too; Err says why they cannot be read.

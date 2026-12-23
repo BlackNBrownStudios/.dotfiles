@@ -111,6 +111,16 @@ checkouts() {
   ! git -C "$BATS_TEST_DIRNAME/../.." ls-files .local/src/tmux/patched | grep -qE '\.(ttf|jpe?g|png|woff2|webp|wav|pb)$' || fail "a binary type sits in the image's build context, which the text-only checkout drops"
 }
 
+@test "queue-bin-save's checkout is a capped, retried text-only pair (ar-11145)" {
+  # The merge queue waits for this pool job, so one slow full checkout there would drop a good PR.
+  local save
+  save=$(sed -n '/^  queue-bin-save:$/,/^  [a-z][a-z-]*:$/p' "$WF/tests.yml")
+  [ -n "$save" ] || fail "tests.yml has no queue-bin-save job"
+  run checkouts <(printf '%s\n' "$save")
+  assert_output $'first\nretry'
+  [ "$(grep -c 'uses: actions/checkout@' <<<"$save")" -eq 2 ] || fail "queue-bin-save has a checkout outside its capped pair"
+}
+
 @test "anchor_lines reads one anchored step and not the next" {
   printf '      - id: a\n        with: &one\n          x: |\n            !*.png\n      - id: b\n        with: &two\n            !*.wav\n' > "$BATS_TEST_TMPDIR/wf.yml"
   run excludes <(anchor_lines "$BATS_TEST_TMPDIR/wf.yml" one)
@@ -184,12 +194,12 @@ jobpod_checkouts() {
 }
 
 @test "every checkout on a job-pod job in tests.yml has its own step guard (ar-10235)" {
-  # queue-bin's checkout printed nothing for 10 minutes until the job cap cancelled it (run 49605918967):
+  # queue-bin's checkout, on a job pod then, printed nothing for 10 minutes until the job cap cancelled it (run 49605918967):
   # a step guard fails it at the checkout step in 2 minutes instead.
   run jobpod_checkouts "$WF/tests.yml"
   assert_success
   refute_output --partial uncapped
-  ((${#lines[@]} >= 7)) || fail "found ${#lines[@]} job-pod checkouts, expected fast's pair and queue-bin, queue-bin-base, notes-bin, notes and lint"
+  ((${#lines[@]} >= 8)) || fail "found ${#lines[@]} job-pod checkouts, expected fast's pair and queue-bin-base, notes-bin, notes, lint, ui and fail-before"
 }
 
 @test "jobpod_checkouts flags an uncapped checkout on a job-pod job and skips other runners" {

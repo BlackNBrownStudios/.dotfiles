@@ -635,7 +635,7 @@ pub(super) fn inbox_followup(
     details: &[String],
 ) -> Result<i32> {
     overlap(p, name, text, writer);
-    let text = &without_origin(text);
+    let text = &crate::reasons::priced(&without_origin(text))?;
     let board = lane == Lane::Agent && !crate::epics::is_epic(text);
     let agent = if board { "#agent " } else { "" };
     let want = want.map(|w| format!(" #want/{w}")).unwrap_or_default();
@@ -775,6 +775,7 @@ pub(super) fn new_rows(
     let mut block = Vec::new();
     for (k, text) in texts.iter().enumerate() {
         let typed = md::one_priority(&format!("- [ ] {}", text.trim()));
+        let typed = crate::reasons::priced(&typed)?;
         crate::reasons::refuse_bad("", &typed)?;
         crate::at_gate::refuse_unread("", &typed)?;
         let typed = relinked_row(&ix, typed);
@@ -1015,6 +1016,7 @@ pub(super) fn file_via(
     };
     commit_filing(log, name, &src, &rest, &dest, &filed)?;
     report_filing(p, name, how, &line, &dest, &filed);
+    warn_filed(&filed);
     Ok(0)
 }
 
@@ -1260,6 +1262,18 @@ fn commit_filing(
         ),
     );
     Ok(())
+}
+
+/// [`warn_long`] on what the filing leaves: the rows it wrote, or the row it joined, whose brief
+/// took the line's details.
+fn warn_filed(filed: &Filed) {
+    match filed.dup_id.as_deref() {
+        Some(id) => {
+            let joined = |l: &str| md::row_id(l).as_deref() == Some(id);
+            warn_long(edited_agent_row(&filed.new_dest, joined))
+        }
+        None => warn_long(open_rows(&filed.written)),
+    }
 }
 
 /// The `filed` or `dup` ingest event, and what a caller reads on stdout: the line, the twin it

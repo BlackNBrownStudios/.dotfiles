@@ -22,9 +22,6 @@ const NAMED: usize = 3; // mechanism: the width of one refusal line; the reader 
 
 // gate: al-quarantine-gate
 pub fn gate(c: &Ctx) -> Gate {
-    if c.partial || matches!(c.done_as.as_str(), "more" | "again") {
-        return Ok(());
-    }
     let (reader, list) = (READER.join("/"), LIST.join("/"));
     // From the repo root wherever agent-land runs.
     let args = [
@@ -46,13 +43,7 @@ pub fn gate(c: &Ctx) -> Gate {
     if have.lines().count() != 2 {
         return Ok(());
     }
-    // A row another open item still works is left open by the board step and close_rows. A queue that cannot be read
-    // leaves every row in, so the check is never skipped for it.
-    let rows: Vec<String> = item::rows(c)
-        .into_iter()
-        .filter(|r| c.row_worker(r).is_none_or(|w| w.is_empty()))
-        .filter_map(|r| r.split_once(':').map(|(_, id)| id.to_lowercase()))
-        .collect();
+    let rows = item::closing_rows(c);
     if rows.is_empty() {
         return Ok(());
     }

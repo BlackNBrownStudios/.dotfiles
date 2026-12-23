@@ -225,6 +225,26 @@ STUB
   assert_output --partial "on the human's words: did you not open the intake"
 }
 
+@test "outside a session, --by human is the human's only when the caller is known to be them (ar-11252)" {
+  unset CLAUDE_CODE_SESSION_ID AGENT_QUEUE_ITEM
+  "$HOLD" set intake --kind resource --by human --until released "closed"
+  local kind
+  for kind in unknown machine; do
+    export AGENT_CALLER_FAKE="{\"kind\":\"$kind\",\"claude\":false}"
+    run "$HOLD" release intake --by human
+    assert_failure 1
+    assert_output --partial "the caller is $kind"
+    [ -e "$AGENT_HOLD_DIR/intake" ]
+    run "$HOLD" set critical --by human --until '+12 hours' "lockdown"
+    assert_failure 1
+    [ ! -e "$AGENT_HOLD_DIR/critical" ]
+  done
+  # NEGATIVE CONTROL: the human's shell releases it.
+  unset AGENT_CALLER_FAKE
+  run "$HOLD" release intake --by human
+  assert_success
+}
+
 @test "set --by human --until released writes no end; release refuses it but --by human, from a session only on the human's words; aged pages it at 7 days (ar-7723)" {
   cat > "$SANDBOX/bin/agent-ask" <<STUB
 #!/usr/bin/env bash

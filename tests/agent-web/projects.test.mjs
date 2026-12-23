@@ -56,7 +56,7 @@ const card = (o) => ({
   window: { version: "v0.1.0", opened: "2026-11-15", due: "2026-11-22", committed: 4, delivered: 1, open: 3, dropped: 0, interrupted: 0, days_left: 4 }, window_says: "1/4 due 11-22", window_share: 25, window_cell: "1/4", due_cell: "4d",
   requested: 1, inbox: 2, running: [], flight: { says: { role: "note", text: "In flight: 0 running -> Flow (project:demo)" }, n: 0, level: "neutral", href: "#flow?q=project:demo" }, waiting: 0, queued: 0, status: { headline: null, rows: [] }, status_date: "",
   doing: 0, hot: 0, net7d_cell: "-", growing: false, today: { shipped: 0, checks: 0 }, oldest: "-",
-  summary: "v0.1.0 window 1/4 rows, due 11-22 (4 days left), closed 1 in 7d, 1 in 28d", in_flight: false, pace: 0.3, ...o,
+  summary: ["v0.1.0 window 1/4 rows, due 11-22 (4 days left)", "closed 1 in 7d, 1 in 28d", "no target"], in_flight: false, pace: 0.3, ...o,
 });
 // The Summary hub_core::table sends beside the cards the view kept out of `total`.
 const listTable = (kept, total = kept.length, o = {}) => ({
@@ -230,7 +230,7 @@ test("an opened project is a header and an inner tab strip over Overview, never 
   assert.match(pinOf(pane, "overview"), /Reading the page\.\.\./);
   await settle();
   ({ head, pane } = read());
-  assert.match(head, /v0\.1\.0 window 1\/4 rows, due 11-22 \(4 days left\), closed 1 in 7d, 1 in 28d/, "every number is named");
+  assert.match(head, /<div class="psum"><div>v0\.1\.0 window 1\/4 rows, due 11-22 \(4 days left\)<\/div><div>closed 1 in 7d, 1 in 28d<\/div><div>no target<\/div><\/div>/, "a line per fact, every number named");
   assert.match(head, /flow: ideas 3 \| briefs 1/);
   assert.match(head, /<div class="cline">alerts: <a class="bad" href="#alerts\?q=project:demo">2 watches, 1 firing<\/a><\/div>/);
   // The checks line opens the app's status page, and sits between releases and alerts.
@@ -799,7 +799,7 @@ const deliv = (o = {}) => {
   ];
   return {
     rows, behind: 1, says: "Deliverables (2 open, 1 ready to verify, 0 on track, 1 behind)",
-    coverage_says: sh("Coverage: 74 linked / 79 open rows (94%); no feature epic: home-config"), legend: "percent is by size, then rows done/all",
+    coverage_says: sh("Coverage: 74 linked / 79 open rows (94%)"), no_epic_says: sh("no feature epic: home-config"),
     table: {
       q: "", state: "", sort: "", dir: "desc", total: 2, shown: 2,
       states: [{ name: "all", n: 2 }, { name: "behind", n: 1 }, { name: "on track", n: 0 }, { name: "verify", n: 1 }],
@@ -823,10 +823,11 @@ test("Deliverables is its own inner tab's table: the head, one row per epic, the
   assert.match(html, /id="p-del-tiles".*id="p-del-q"/s);
   assert.match(html, />behind<.*>on track<.*>verify</s);
   assert.match(html, /data-tsort="project".*data-tsort="epic".*data-tsort="sys".*data-tsort="step".*data-tsort="brief".*data-tsort="plan".*data-tsort="done".*data-tsort="prs".*data-tsort="eta".*data-tsort="track"/s);
-  assert.match(html, /home-config; percent is by size, then rows done\/all/);
+  assert.match(html, /no feature epic: home-config<\/div>/);
   assert.match(html, /<tr class="jr" tabindex="0" data-open="bnb\/demo" data-epic="de-9" data-sys="ui"><td>demo<\/td><td class="wrap" title="de-9">Menus &lt;fast&gt;<\/td><td>ui<\/td><td title="[^"]*">rows<\/td><td>yes<\/td><td class="n" title="plan phases ticked of all">2\/7<\/td><td class="n" title="3 of 4 rows done; the percent is by size">75% 3\/4<\/td><td class="n" title="PRs on the epic's rows">3<\/td><td class="n">11-13<\/td><td class="warn">behind<\/td><\/tr>/);
   assert.match(html, /<td>save<\/td>.*<td class="n">-<\/td><td>verify<\/td>/s, "no ETA is a dash and only behind is amber");
-  assert.match(html, /Coverage: 74 linked \/ 79 open rows \(94%\); no feature epic: home-config/);
+  assert.match(html, /Coverage: 74 linked \/ 79 open rows \(94%\)<div class="c1 wide" title="no feature epic: home-config">/);
+  assert.doesNotMatch(await drawDeliv(deliv({ no_epic_says: null })), /no feature epic/, "none to name, no line");
 });
 
 test("the Deliverables view keys are d-prefixed, so the project list keeps the plain ones", async () => {
@@ -887,7 +888,7 @@ const ladder = (o = {}) => ({
     { name: "odd", profile: "personal", type: null, stage: "beta", next: shown("next", ""), met: 0, total: 0, fail: 0, todo: 0, human: 0, filed_open: 0, filed_closed: 0, error: shown("note", "no such stage"), state: "not read", met_says: shown("chip", ""), filed_says: shown("chip", "") },
   ],
   says: shown("note", ""), gate_says: shown("note", "report only until 2026-11-19 (in 6 days)"), gate_level: "warn",
-  filer_says: shown("note", "nightly, last 04:30 today: 2 filed"), filer_level: "bad", kinds_says: shown("note", "on fix feat; off legal"), kinds_level: "",
+  filer_says: shown("note", "last 04:30 today: 2 filed"), filer_level: "bad", kinds_says: shown("note", "on fix feat; off legal"), kinds_level: "",
   failing: 2, doc: "stages.md", filer_href: "#schedules?q=name:=project-index",
   table: ladTable(["project", "type", "stage", "next", "met", "failing", "filed"], 2, [{ name: "all", n: 2 }, { name: "failing", n: 1 }]),
   ...o,
@@ -909,7 +910,7 @@ test("Ladder: the gate, filer and kinds lines, projects failing in red, a check 
   assert.match(stages, /^<div id="p-lad-head"><div class="kb-phead"><h2 class="sec">Ladder<\/h2><\/div><h2 class="sec bad" id="sec-stages">/, "the page head, then the stages section's");
   assert.match(stages, /<h2 class="sec bad" id="sec-stages">Projects by stage <span class="n">2<\/span><\/h2>/, "a failing project reddens the head");
   assert.match(stages, /<div class="cline vital warn"><b>Gate<\/b> report only until 2026-11-19 \(in 6 days\)<\/div>/);
-  assert.match(stages, /<div class="cline vital bad"><b>Filer<\/b> <a href="#schedules\?q=name:=project-index">nightly, last 04:30 today: 2 filed<\/a>/);
+  assert.match(stages, /<div class="cline vital bad"><b>Filer<\/b> <a href="#schedules\?q=name:=project-index">last 04:30 today: 2 filed<\/a>/);
   assert.match(stages, /<b>Kinds<\/b> on fix feat; off legal/);
   assert.match(stages, /<code>stages.md<\/code>/, "the doc by its name, no local path");
   assert.match(stages, /data-open="bnb\/busy" data-inner="stage">.*<td class="n bad"[^>]*>2 <span class="muted">4 todo<\/span><\/td>/s, "failing is red, not-yet rows are a TODO");

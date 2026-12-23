@@ -131,7 +131,7 @@ jobs:
       # every measure stripped: no step here runs the PR's code.
       # rules --check derives each row's state in the fleet-bench binary (P59). This light pod
       # cannot build it in 5 minutes, so the prebuilt fronts for guard's main come from the LAN
-      # registry, where queue-bin saved them before that tree landed (ar-9054). The caller passes
+      # registry, where queue-bin-save put them before that tree landed (ar-9054). The caller passes
       # its secrets with `secrets: inherit`.
       - name: Fleet fronts (prebuilt fleet-bench)
         if: inputs.overlay

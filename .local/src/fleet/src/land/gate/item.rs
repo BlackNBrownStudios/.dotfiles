@@ -4,7 +4,7 @@ use std::path::Path;
 
 use super::ctx::{text, Ctx};
 use super::{fail, Gate};
-use crate::planlinks;
+use crate::{planlinks, plans};
 
 /// A phase of a plan (an item with plan:, agent-queue add --plan) lands only once each open agent row its item filed has
 /// a home in that plan: a found blocker is a `takes <row id>` phase line (planning.md, Found work:), so the chain does the
@@ -76,8 +76,38 @@ pub fn watch(c: &Ctx) -> Gate {
     }
 }
 
-/// The rows this landing closes, less their board, lower case: the item's own row and the rows it takes.
-pub fn rows(c: &Ctx) -> Vec<String> {
+/// The ids of the rows this landing closes, lower case: the item's own row and the rows it takes, less a row another
+/// open item still works, which the board step and close_rows leave open, and the rows of a plan whose last phase it
+/// lands. None for a --partial landing or another PR of a done item. A queue that cannot be read leaves every row in, so
+/// no check on them is skipped for it.
+pub fn closing_rows(c: &Ctx) -> Vec<String> {
+    if c.partial || matches!(c.done_as.as_str(), "more" | "again") {
+        return Vec::new();
+    }
+    let free = |r: &String| c.row_worker(r).is_none_or(|w| w.is_empty());
+    let mine = rows(c).into_iter().filter(free);
+    let mut ids: Vec<String> = mine
+        .filter_map(|r| r.split_once(':').map(|(_, id)| id.to_lowercase()))
+        .collect();
+    ids.extend(last_phase_rows(c));
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+/// The rows of --plan, which close with this landing, when it has one phase left to land.
+pub fn last_phase_rows(c: &Ctx) -> Vec<String> {
+    let [done, all, _] = plans::counts(&c.plan);
+    match (done.parse::<usize>(), all.parse::<usize>()) {
+        (Ok(done), Ok(all)) if all == done + 1 => {
+            plans::read(&c.plan).map_or(Vec::new(), |t| plans::rows(&t))
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The rows the item's record gives this landing, each with its board: its own row and the rows it takes.
+fn rows(c: &Ctx) -> Vec<String> {
     let (own, takes) = (c.of("row"), c.of("takes"));
     let mut rows: Vec<String> = std::iter::once(own.as_str())
         .chain(takes.split(' '))
@@ -102,5 +132,35 @@ mod tests {
         };
         assert_eq!(rows(&c), ["b:ar-1", "b:ar-2", "b:ar-9"]);
         assert!(rows(&Ctx::default()).is_empty());
+    }
+
+    #[test]
+    fn a_plan_s_rows_close_with_its_last_phase_only() {
+        let s = crate::test_util::Scratch::new("land-last-phase");
+        let at = |name: &str, phases: &str| {
+            let plan = s.0.join(name).display().to_string();
+            let text = format!("# T\nrows: AR-7 ar-8\n## Phases\n{phases}");
+            std::fs::write(&plan, text).unwrap();
+            Ctx {
+                plan,
+                ..Ctx::default()
+            }
+        };
+        let last = at("last.md", "- [x] P1 a (#1)\n- [ ] P2 b\n");
+        assert_eq!(last_phase_rows(&last), ["ar-7", "ar-8"]);
+        assert_eq!(closing_rows(&last), ["ar-7", "ar-8"]);
+        // NEGATIVE CONTROLS: a phase after this one, none left, no plan; and a landing that closes no row
+        assert!(last_phase_rows(&at("two.md", "- [ ] P1 a\n- [ ] P2 b\n")).is_empty());
+        assert!(last_phase_rows(&at("done.md", "- [x] P1 a (#1)\n")).is_empty());
+        assert!(last_phase_rows(&Ctx::default()).is_empty());
+        for (partial, done_as) in [(true, ""), (false, "more"), (false, "again")] {
+            let c = Ctx {
+                plan: last.plan.clone(),
+                partial,
+                done_as: done_as.into(),
+                ..Ctx::default()
+            };
+            assert!(closing_rows(&c).is_empty(), "{partial} {done_as}");
+        }
     }
 }

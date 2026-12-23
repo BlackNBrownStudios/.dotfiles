@@ -15,6 +15,7 @@
 //! - `gate-red-main SAID LEFT FILE`: one read of the base's red tests (`redmain`).
 //! - `gate-files`: the PR's changed paths, one a line.
 //! - `gate-ledger listed|unlisted KEY`: the run ledger's row for a merged PR's repo (`ledger`).
+//! - `gate-last-phase-rows`: the rows the plan's last phase closes, one a line, for a dry run (`item`).
 //! - `gate-other-session`: exit 0 when another session owns the item, else 1 (`Ctx::other_session`).
 
 mod ctx;
@@ -36,7 +37,7 @@ use crate::call::{emit, Call};
 use ctx::Ctx;
 
 /// Each op with the words it takes.
-pub(super) const OPS: [(&str, usize); 23] = [
+pub(super) const OPS: [(&str, usize); 24] = [
     ("gate-workflow", 0),
     ("gate-hold", 0),
     ("gate-pair-held", 1),
@@ -60,6 +61,7 @@ pub(super) const OPS: [(&str, usize); 23] = [
     ("gate-red-main", 3),
     ("gate-ledger", 2),
     ("gate-other-session", 0),
+    ("gate-last-phase-rows", 0),
 ];
 
 /// How a gate ends a landing.
@@ -128,6 +130,7 @@ pub(super) fn dispatch(call: &Call) -> Result<i32, String> {
         },
         "gate-other-session" if !c.other_session() => return Ok(super::cli::NO_ANSWER),
         "gate-other-session" => {}
+        "gate-last-phase-rows" => item::last_phase_rows(&c).iter().for_each(emit),
         "gate-ledger" => match call.words[0].as_str() {
             "listed" => ledger::listed(&call.words[1]),
             "unlisted" => ledger::unlisted(&call.words[1]),

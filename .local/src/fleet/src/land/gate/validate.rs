@@ -16,6 +16,9 @@ const FILE: Tool = Tool::new("fleet-dispatch validate", verb);
 /// The landing waits on a second agent's review.
 const VALIDATE_WAIT: i32 = 5; // mechanism: agent-land's own exit, read by one-shot and the validate item's session
 
+/// The protected-gate op's exit when the human has not said yes (land/protected.rs): no fault, so none is recorded.
+const HUMANS_TURN: i32 = 3; // mechanism: that op's own exit
+
 pub fn gate(c: &mut Ctx) -> Gate {
     let Some(why) = why(c)? else {
         return Ok(());
@@ -70,6 +73,7 @@ fn why(c: &Ctx) -> Gate<Option<String>> {
         // gate: al-validate-gate
         fail("validate", format!("could not read #{pr}'s changed files ({e}), so whether its work is critical is unknown; re-run"))
     })?;
+    protected(c)?;
     let policy = judge::conf(
         "PROMPT",
         &format!("{}/../../.config/agent-ask/policy.md", c.land_bin),
@@ -93,6 +97,31 @@ fn why(c: &Ctx) -> Gate<Option<String>> {
         println!("validate: {level} work, no second agent needed");
     }
     Ok(why)
+}
+
+/// A PR that changes a file `.config/agent-ask/protected-files.md` names merges only on the human's own yes, whatever
+/// else holds it (`land/protected.rs`, which posts the ask).
+// gate: al-protected-gate
+fn protected(c: &Ctx) -> Gate {
+    let list = format!("{}/../../.config/agent-ask/protected-files.md", c.land_bin);
+    let project = c.of("project");
+    let mut flags = vec!["--base", &c.base, "--remote", &c.remote];
+    flags.extend(["--item", &c.item, "--project", &project, "--list", &list]);
+    let r = c.op_ran("protected-gate", &flags, &[]);
+    let said = r.out.trim_end_matches('\n');
+    let why = if said.is_empty() {
+        last(&r)
+    } else {
+        said.to_string()
+    };
+    match r.rc {
+        0 => {
+            println!("{why}");
+            Ok(())
+        }
+        HUMANS_TURN => fail("protected", why),
+        _ => fail("protected-gate", why),
+    }
 }
 
 /// This session is the validate item's.

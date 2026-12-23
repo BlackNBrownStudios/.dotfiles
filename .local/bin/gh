@@ -10,8 +10,9 @@
 # routed: writes, @me, --watch, graphql, a caller that set GH_TOKEN, or no App configured.
 # A read the App's token is refused for (a permission gap: 401, 403, not accessible) reruns on the user's.
 # A read the App's budget refuses never does by default: the human's 5000/h is not the App's overflow (it
-# drained that bucket on 2026-12-08 PST). The App's reset goes in GH_CALLS_DIR/app-spent-<owner>-<core|graphql>,
-# and until then a read for that owner and bucket skips the App; only the human at a terminal (stdin and
+# drained that bucket on 2026-12-08 PST). The App's reset goes in GH_CALLS_DIR/app-spent-<owner>-<core|graphql>
+# (after a secondary limit, which has no reset, a back-off that doubles while the App keeps refusing), and
+# until then a read for that owner and bucket skips the App; only the human at a terminal (stdin and
 # stdout, as defer_read) and a GH_RESERVE_CALLERS caller run it on the user's token, any other exits 75
 # (bucket deferred:app) and says when the App's budget returns.
 # Log: GH_CALLS_DIR/<day>.tsv, epoch, bucket (user | app:<owner> | user:app-error |
@@ -319,6 +320,9 @@ exec_once() {
   if [ -n "$t" ]; then GH_TOKEN="$t" "$real" "$@"; else "$real" "$@"; fi
 }
 
+# primary_limit <err file>: that rate-limit error is a spent primary budget, not a secondary limit.
+primary_limit() { grep -qE 'API rate limit (already )?exceeded' "$1"; }
+
 # rate_wait <err file>: sets rate_s, how long the user's read that failed with that rate-limit
 # error waits before its next run (rpause: the secondary pause, doubled each time), or returns 1 with
 # the reason in rate_why. Globals, not a $(...) answer: a subshell would lose the doubling. A REST
@@ -329,7 +333,7 @@ rpause="$GH_RATE_PAUSE_S" rate_s=0 rate_why=""
 rate_wait() {
   local reset now keep="$reserve_by" q='[.resources[] | select(.remaining == 0) | .reset] | min // 0'
   [ ! -t 0 ] || { rate_why="a human at a terminal does not wait"; return 1; }
-  if ! grep -qE 'API rate limit (already )?exceeded' "$1"; then
+  if ! primary_limit "$1"; then
     rate_s="$rpause"
     rpause=$((rpause * 2 > GH_RATE_WAIT_CAP_S ? GH_RATE_WAIT_CAP_S : rpause * 2))
     return 0
@@ -392,26 +396,45 @@ app_bucket() {
   case "${1:-} ${2:-}" in 'pr list' | 'pr view' | 'pr checks' | 'issue list' | 'issue view') echo graphql ;; *) echo core ;; esac
 }
 
-# app_spent <owner> <bucket>: that bucket of the App's budget for the owner is out, its reset still ahead
-# (left in spent_reset).
-spent_reset=""
+# app_spent <owner key> <bucket>: the App is not to be tried on that bucket for the owner yet: the file holds
+# "<reset>" of a spent budget, or "<until> <pause>" of a back-off (left in spent_reset and spent_pause).
+spent_reset="" spent_pause=""
 app_spent() {
-  local reset="" now="${EPOCHSECONDS:-$(date +%s)}"
-  { read -r reset <"$calls_dir/app-spent-$1-$2"; } 2>/dev/null || true
-  [[ "$reset" =~ ^[0-9]+$ ]] && [ "$reset" -gt "$now" ] && spent_reset="$reset"
+  local reset="" pause="" now="${EPOCHSECONDS:-$(date +%s)}"
+  { read -r reset pause <"$calls_dir/app-spent-$1-$2"; } 2>/dev/null || true
+  [[ "$reset" =~ ^[0-9]+$ ]] && [ "$reset" -gt "$now" ] && spent_reset="$reset" spent_pause="$pause"
 }
 
-# mark_app_spent <owner> <bucket> <token>: after a rate-limit refusal, the free rate_limit probe of that
-# bucket on the App's token; at 0 it writes its reset to app-spent-<owner>-<bucket>, so no read tries the
-# App on that bucket again before it. A secondary limit leaves budget, so it writes nothing.
-mark_app_spent() {
-  local line rem="" reset="" f="$calls_dir/app-spent-$1-$2"
-  line=$(GH_TOKEN="$3" timeout 5 "$real" api rate_limit --jq ".resources.$2"' | "\(.remaining) \(.reset)"' 2>/dev/null) || return 0
-  read -r rem reset <<<"$line"
-  [ "$rem" = 0 ] && [[ "$reset" =~ ^[0-9]+$ ]] || return 0
-  spent_reset="$reset"
+# mark_app_refused <owner key> <bucket> <token> <err file>: after a rate-limit refusal, writes app-spent-<owner
+# key>-<bucket>, so no read tries the App on that bucket again before it. A spent budget holds until the reset the
+# free rate_limit probe reads on the App's token. A refusal that gives no reset (a secondary limit leaves
+# budget, so it is not probed; a probe that failed or reads calls left) backs off GH_RATE_PAUSE_S, twice the last
+# pause when the App has answered no read since (app_answered), up to GH_RATE_WAIT_CAP_S. A back-off still
+# ahead is the one a read refused at the same time wrote: kept, so a burst doubles once.
+mark_app_refused() {
+  local line="" rem="" reset="" pause="" now="${EPOCHSECONDS:-$(date +%s)}" f="$calls_dir/app-spent-$1-$2"
+  if primary_limit "$4"; then
+    line=$(GH_TOKEN="$3" timeout 5 "$real" api rate_limit --jq ".resources.$2"' | "\(.remaining) \(.reset)"' 2>/dev/null) || line=""
+    read -r rem reset <<<"$line"
+    [ "$rem" = 0 ] && [[ "$reset" =~ ^[0-9]+$ ]] || reset=""
+  fi
+  if [ -z "$reset" ]; then
+    ! app_spent "$1" "$2" || return 0
+    { read -r _ pause <"$f"; } 2>/dev/null || true
+    if [[ "$pause" =~ ^[0-9]+$ ]]; then pause=$((pause * 2)); else pause="$GH_RATE_PAUSE_S"; fi
+    [ "$pause" -le "$GH_RATE_WAIT_CAP_S" ] || pause="$GH_RATE_WAIT_CAP_S"
+    reset=$((now + pause))
+  fi
+  spent_reset="$reset" spent_pause="$pause"
   umask 077
-  mkdir -p "$calls_dir" 2>/dev/null && printf '%s\n' "$reset" >"$f.$$" && mv "$f.$$" "$f"
+  mkdir -p "$calls_dir" 2>/dev/null && printf '%s\n' "$reset${pause:+ $pause}" >"$f.$$" && mv "$f.$$" "$f"
+}
+
+# app_answered <owner key> <bucket>: the App answered a read, so a back-off that has passed is over and the next
+# one starts at GH_RATE_PAUSE_S. One still ahead stays: this read left before it was written.
+app_answered() {
+  local f="$calls_dir/app-spent-$1-$2"
+  [ ! -e "$f" ] || app_spent "$1" "$2" || rm -f -- "$f"
 }
 
 # app_overflow <owner> <gh args>: the App's budget refused this read. The human at a terminal (stdin and
@@ -425,7 +448,11 @@ app_overflow() {
     tok="" bucket=user:app-denied
     return 0
   fi
-  [ -z "$spent_reset" ] || when="is spent until $(date -d "@$spent_reset" +%H:%M)"
+  if [ -n "$spent_pause" ]; then
+    when="is rate limited, backing off until $(date -d "@$spent_reset" +%H:%M:%S)"
+  elif [ -n "$spent_reset" ]; then
+    when="is spent until $(date -d "@$spent_reset" +%H:%M)"
+  fi
   echo "gh: the GitHub App's budget for $o $when; $(caller) waits, since only GH_RESERVE_CALLERS and a terminal without a pipe use your token" >&2
   rc=75 bucket=deferred:app
   { log_call "$@"; } 2>/dev/null || true
@@ -437,7 +464,9 @@ tok=""
 if [ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ]; then
   bucket="env"
 elif owner=$(route_owner "$@"); then
-  if app_spent "$owner" "$(app_bucket "$@")"; then
+  okey=$(tr '[:upper:]' '[:lower:]' <<<"$owner") # GitHub logins ignore case: every spelling shares one app-spent file
+  abkt=$(app_bucket "$@")
+  if app_spent "$okey" "$abkt"; then
     app_overflow "$owner" "$@"
   else
     tok=$(gh-app token "$owner" 2>/dev/null)
@@ -487,8 +516,8 @@ if [ -n "$tok" ]; then
   fi
   rc=$?
   if [ "$rc" -ne 0 ] && grep -qE "$GH_RATE_ERR" "$err"; then
-    if grep -q 'GraphQL:' "$err"; then abkt=graphql; else abkt=$(app_bucket "$@"); fi
-    mark_app_spent "$owner" "$abkt" "$tok"
+    ! grep -q 'GraphQL:' "$err" || abkt=graphql
+    mark_app_refused "$okey" "$abkt" "$tok" "$err"
     app_overflow "$owner" "$@"
     exec_retry "" "$@"
     rc=$?
@@ -497,6 +526,7 @@ if [ -n "$tok" ]; then
     exec_retry "" "$@"
     rc=$?
   else
+    [ "$rc" -ne 0 ] || app_answered "$okey" "$abkt"
     [ -z "$out" ] || cat "$out"
     cat "$err" >&2
   fi

@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # agent-land: the subtract gate (land/body.rs removed): a PR body's one Removed: line names
-# in backticks what the diff deletes, or says why nothing could go. gh, git and notes are stubbed (common.bash);
-# hunks.head is what `git diff -U0 <merge-base> HEAD -- :/` prints.
+# in backticks what the diff deletes, or says why nothing could go, with a Cleanup: line when it adds code. gh,
+# git and notes are stubbed (common.bash); hunks.head is what `git diff -U0 <merge-base> HEAD -- :/` prints, head.files what `git diff --summary` does.
 
 load 'common'
 
@@ -51,6 +51,49 @@ load 'common'
   run "$LAND" 42 --item ship
   assert_success
   assert_output --partial 'subtract: none, the fix edits one guard in place'
+}
+
+@test "subtract: none on a diff that adds a code file is refused until a Cleanup: line covers it (ar-11172)" {
+  printf ' create mode 100644 lib/new.sh\n' >"$NOTES_FIXTURE/head.files"
+  mkdir -p "$HOME/.notes/lab/projects/current/x"
+  printf -- '- [ ] refactor: delete old_fn #high <!-- id:hc-1 -->\n- [ ] refactor: delete old_fn #normal <!-- id:hc-2 -->\n' >"$HOME/.notes/lab/projects/current/x/README.md"
+  printf 'The change.\n\nRemoved: none, the old path stays for now\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'subtract failed: "Removed: none" but this change adds lib/new.sh: name what it replaces'
+  printf 'The change.\n\nRemoved: none, the old path stays for now\nCleanup: hc-2 old_fn\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'subtract failed: Cleanup: hc-2 is not #high'
+  run grep -c 'pr checks\|pr merge' "$LOG"
+  assert_output 0
+  printf 'The change.\n\nRemoved: none, the old path stays for now\nCleanup: hc-1 old_fn\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_output --partial 'subtract: none, the old path stays for now; hc-1 owes old_fn'
+  assert_output --partial 'merge: #42 MERGED'
+}
+
+@test "subtract: a Cleanup: line naming a row this landing closes is refused, one a --partial leaves open is not" {
+  printf ' create mode 100644 lib/new.sh\n' >"$NOTES_FIXTURE/head.files"
+  mkdir -p "$HOME/.notes/lab/projects/current/x"
+  printf -- '- [ ] refactor: delete old_fn #high <!-- id:hc-1 -->\n' >"$HOME/.notes/lab/projects/current/x/README.md"
+  item ship human '' '' x:hc-1
+  printf 'The change.\n\nRemoved: none, the old path stays for now\nCleanup: hc-1 old_fn\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'subtract failed: Cleanup: hc-1 is a row this landing closes'
+  run "$LAND" 42 --item ship --partial
+  assert_success
+  assert_output --partial 'hc-1 owes old_fn'
+}
+
+@test "subtract: a new feature with no old path lands on Cleanup: none and its why" {
+  printf ' create mode 100644 lib/new.sh\n' >"$NOTES_FIXTURE/head.files"
+  printf 'The change.\n\nRemoved: none, a new verb\nCleanup: none, nothing did this before\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_output --partial 'subtract: none, a new verb; no old path: nothing did this before'
 }
 
 @test "subtract: a PR already merged is only recorded, so its body is not held to the line" {

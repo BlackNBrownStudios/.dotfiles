@@ -7,7 +7,7 @@
 #   dir <ref> [<project>]                  so_pr_dir: the checkout the PR's repo has here, nothing for none
 #   view <ref> <checkout> <fields> <jq>    so_pr_view: exit 3 when there is no such PR
 #   ref-forge <ref> <checkout>             so_ref_forgejo: HOST/OWNER/REPO on Forgejo, exit 1 for gh
-#   files <owner/repo> <N> [checkout] [remote]  so_gh_pr_files: every path GitHub PR <N> changes, one a line
+#   files <owner/repo> <N> [checkout] [remote]  so_pr_files: every path PR <N> changes, one a line
 #   branch-prs <checkout> <branch>         so_branch_prs: the PRs whose head is <branch>, a JSON array
 #   fetch <dir> <secs> [args...]           repo_fetch: one git fetch in its turn, on a failure its cause on stdout
 #   repo-remote <checkout> <owner/repo>    so_repo_remote: the remote of <checkout> that is that repo, exit 1 for none
@@ -28,7 +28,7 @@ case $verb:$# in
   dir:2) so_pr_dir "$@" ;;
   view:4) so_pr_view "$@" ;;
   ref-forge:2) so_ref_forgejo "$@" ;;
-  files:2 | files:3 | files:4) so_gh_pr_files "$@" ;;
+  files:2 | files:3 | files:4) so_pr_files "$@" ;;
   branch-prs:2) so_branch_prs "$@" ;;
   fetch:0 | fetch:1) usage ;;
   fetch:*) repo_fetch "$@" ;;

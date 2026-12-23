@@ -348,19 +348,6 @@ fn fj_view(pr: &Pr, query: &str) -> i32 {
     }
 }
 
-/// Each changed path of a page of Forgejo's PR files, a rename's old path after its new one.
-fn file_paths(files: &[Value]) -> Vec<String> {
-    let mut out = Vec::new();
-    for f in files {
-        out.push(f.at("filename").text());
-        let old = f.at("previous_filename");
-        if old.truthy() {
-            out.push(old.text());
-        }
-    }
-    out
-}
-
 /// GitHub's statuses, every page of `gh api --paginate` (a stream of arrays), as one array.
 fn joined(pages: &str) -> Value {
     Value::Arr(
@@ -369,13 +356,6 @@ fn joined(pages: &str) -> Value {
             .flat_map(|p| p.items().to_vec())
             .collect(),
     )
-}
-
-/// agent-core's values as fleet's model.
-fn ours(vs: Vec<impl ToString>) -> Vec<Value> {
-    vs.iter()
-        .filter_map(|v| json::parse(&v.to_string()))
-        .collect()
 }
 
 /// What a base asks of a head's checks, each `None` where the read sets nothing.
@@ -445,6 +425,7 @@ fn gh_rules(out: &str) -> (Policy, bool) {
         return (
             Policy {
                 required_names: Some("[]".into()),
+                queue: Some("unread"),
                 ..Policy::default()
             },
             false,
@@ -521,7 +502,8 @@ fn gh_protection(mut p: Policy, read: Result<&str, &str>) -> Policy {
     p
 }
 
-/// branch-policy: the base's policy on the PR's forge; a read that fails sets nothing.
+/// branch-policy: the base's policy on the PR's forge; a read that fails sets nothing but `queue unread`
+/// on GitHub, so agent-land's exit still disarms a PR there (`disarm` in queue.rs).
 fn branch_policy(pr: &Pr, repo: &str, base: &str) -> Policy {
     if !pr.fj.is_empty() {
         let Ok(mut cl) = client(&pr.fj) else {
@@ -531,7 +513,10 @@ fn branch_policy(pr: &Pr, repo: &str, base: &str) -> Policy {
     }
     let rules = format!("repos/{repo}/rules/branches/{base}");
     let Ok(out) = gh(&strs(&["api", &rules]), None, pr) else {
-        return Policy::default();
+        return Policy {
+            queue: Some("unread"),
+            ..Policy::default()
+        };
     };
     let (p, more) = gh_rules(&String::from_utf8_lossy(&out));
     if !more {
@@ -735,12 +720,9 @@ fn edit_body(c: &Call, pr: &Pr) -> Result<i32, String> {
 
 /// pr-files on Forgejo, one path a line.
 fn files(pr: &Pr) -> i32 {
-    match client(&pr.fj).and_then(|mut cl| cl.pages(&pr.fj, &format!("pulls/{}/files", pr.n), None))
-    {
+    match client(&pr.fj).and_then(|mut cl| cl.pr_files(&pr.fj, &pr.n)) {
         Ok(files) => {
-            for p in file_paths(&ours(files)) {
-                emit(p);
-            }
+            files.into_iter().for_each(emit);
             0
         }
         Err(f) => no(f),
@@ -977,14 +959,6 @@ mod tests {
             send(&mut cl, "h/o/r", "POST", "statuses/s", "{}"),
             Ok(String::new())
         );
-    }
-
-    #[test]
-    fn a_rename_lists_both_paths() {
-        let files = v(
-            r#"[{"filename":"a"},{"filename":"b","previous_filename":"c"},{"filename":"d","previous_filename":""}]"#,
-        );
-        assert_eq!(file_paths(files.items()), ["a", "b", "c", "d", ""]);
     }
 
     #[test]

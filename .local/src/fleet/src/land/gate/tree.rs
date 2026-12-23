@@ -3,10 +3,11 @@
 use std::process::{Command, Stdio};
 
 use super::ctx::{cut, git, git_for, git_ok, piped, run, text, word, Ctx};
-use super::{fail, Gate};
+use super::{fail, item, Gate};
 use crate::json::{self, Value};
 use crate::land::body;
 use crate::land::plumb::lastline;
+use agent_core::sheet_rows;
 
 /// shape-grow (its header holds the rules: no function or file over its cap grows, no copy is added). A repo whose CI
 /// runs it (a GitHub or Forgejo workflow at HEAD names it; dotfiles: lint, under gate; home-config: copies) gets its
@@ -20,7 +21,7 @@ use crate::land::plumb::lastline;
 pub fn shape(c: &Ctx) -> Gate {
     let onto = c.onto();
     let front = |t: &str| body::rust_front(&onto, t);
-    let notes = agent_core::sheet_rows::notes_dir();
+    let notes = sheet_rows::notes_dir();
     body::escapes(&c.body, &notes, &front).or_else(|e| fail("shape", e))?;
     let named = [
         "grep",
@@ -70,12 +71,15 @@ fn shape_list(out: &str) -> String {
 }
 
 /// The body's one "Removed:" line names in backticks what the change deleted, each name on a line or file the diff from
-/// the merge-base deletes, or says "Removed: none, <why>" (Subtract First, the global CLAUDE.md; body::removed holds the
+/// the merge-base deletes, or says "Removed: none, <why>"; with none, a diff that adds a code file needs a "Cleanup:" line,
+/// whose row is none this landing closes (Subtract First, the global CLAUDE.md; body::removed holds the
 /// rules and their why). Only review held it before, and ports landed the new code beside the old (fleet-dispatch's
 /// dispatch PRs, 2026-12-20).
 // gate: al-subtract-gate
 pub fn subtract(c: &Ctx) -> Gate {
-    let gone = body::removed(&c.body, &c.onto()).or_else(|e| fail("subtract", e))?;
+    let (closes, notes) = (item::closing_rows(c).join(" "), sheet_rows::notes_dir());
+    let gone =
+        body::removed(&c.body, &c.onto(), &closes, &notes).or_else(|e| fail("subtract", e))?;
     println!("subtract: {gone}");
     Ok(())
 }

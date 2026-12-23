@@ -178,8 +178,15 @@ const AGENTS_KINDS: [&str; 3] = ["sessions", "watch", "asks"];
 const AGENTS_SECS: u64 = 15;
 /// Home's own sources (`HomeParts`); the queue and infra parts are their own caches.
 const HOME_KINDS: [&str; 4] = ["watch", "sessions", "asks", "proposals"];
-/// The fleet state's sessions move without an event too, so Home's parts are not kept past this.
+/// The fleet state's sessions move without an event too, so past this Home's parts are read again.
 const HOME_SECS: u64 = 30;
+/// `home::build` judges the fleet state in Home's parts against the clock, so parts kept long
+/// enough read as stopped while the timer runs: past this a request waits on a fresh read. With
+/// no page open the cards are the only reader, one `READ_EVERY` apart (ar-11316). Half the stale
+/// limit leaves the other half for the timer's period and a slow run.
+// mechanism: follows FLEET_STATE_STALE_SECS, no operator choice of its own
+const HOME_MAX_AGE: Duration =
+    Duration::from_secs(hub_core::home::FLEET_STATE_STALE_SECS as u64 / 2);
 /// Home's parts took 2.7 s at the median on razer: four times that (`cache::EVENT_FLOOR`).
 // mechanism: a bound on how often a costly read reruns, no operator choice
 const HOME_EVERY: Duration = Duration::from_secs(10);
@@ -235,8 +242,7 @@ fn new_state(
         fleet: fleet::Cache::new(events.subscribe()),
         shepherd: shepherd::Cache::new(events.subscribe()),
         live: cache::EventCache::new(events.subscribe(), &AGENTS_KINDS, "agents"),
-        home: cache::EventCache::new(events.subscribe(), &HOME_KINDS, "home")
-            .at_most_every(HOME_EVERY),
+        home: home_cache(events.subscribe()),
         watch: cache::EventCache::new(events.subscribe(), &WATCH_KINDS, "watch"),
         events,
         watch_off,
@@ -583,9 +589,13 @@ async fn collect() -> Vec<agent::Agent> {
         .unwrap_or_default()
 }
 
-/// A failed call to a pane, as the error the page shows.
+/// A failed call to a pane or a host, as the error the page shows.
 fn pane_err(host: Option<&str>, e: remote::Failed) -> (StatusCode, String) {
     match (e, host) {
+        // ssh names an address, not the host.
+        (remote::Failed::Unreachable(why), Some(h)) if !why.contains(h) => {
+            bad(StatusCode::BAD_GATEWAY, format!("{h}: {why}"))
+        }
         (remote::Failed::Unreachable(why), _) => bad(StatusCode::BAD_GATEWAY, why),
         (remote::Failed::Exit(c, why), Some(h)) => {
             bad(StatusCode::BAD_GATEWAY, format!("on {h}, exit {c}: {why}"))
@@ -653,12 +663,15 @@ struct PageQuery {
     limit: Option<usize>,
 }
 
-async fn transcript_page(Query(q): Query<PageQuery>) -> ApiResult<Json<transcript::Page>> {
-    let path = match find_any(&q.t).await {
-        Ok(agent) => agent
-            .jsonl
-            .ok_or_else(|| bad(StatusCode::NOT_FOUND, "agent has no transcript yet"))?,
-        // An ended session is on no pane; the registry still names its transcript.
+async fn transcript_page(Query(q): Query<PageQuery>) -> ApiResult<Response> {
+    let at = match find_any(&q.t).await {
+        Ok(agent) => session_table::Recorded {
+            path: agent
+                .jsonl
+                .ok_or_else(|| bad(StatusCode::NOT_FOUND, "agent has no transcript yet"))?,
+            host: None,
+        },
+        // An ended session is on no pane; the registry still names its transcript and its host.
         Err(gone) => {
             let id = q.t.clone();
             tokio::task::spawn_blocking(move || {
@@ -669,15 +682,55 @@ async fn transcript_page(Query(q): Query<PageQuery>) -> ApiResult<Json<transcrip
             .ok_or(gone)?
         }
     };
+    page_of(at, &q).await
+}
+
+/// `hub transcript`'s exit for a file that is gone.
+const HUB_GONE: i32 = 3; // mechanism: the exit code `hub transcript` sets, a contract between the two
+
+/// One page of a recorded transcript: from this disk when the file is here, else from the host
+/// that wrote it, whose own `hub transcript` prints the same page. Its JSON is the body as it came.
+async fn page_of(at: session_table::Recorded, q: &PageQuery) -> ApiResult<Response> {
     let limit = q.limit.unwrap_or(PAGE_DEFAULT).clamp(1, PAGE_MAX);
-    let page = tokio::task::spawn_blocking(move || match q.after {
+    let (path, before, after) = (at.path.clone(), q.before, q.after);
+    let here = tokio::task::spawn_blocking(move || match after {
         Some(after) => transcript::page_after(&path, after, limit),
-        None => transcript::page_before(&path, q.before, limit),
+        None => transcript::page_before(&path, before, limit),
     })
     .await
-    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    Ok(Json(page))
+    match here {
+        Ok(page) => return Ok(Json(page).into_response()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
+    }
+    let path = at.path.to_string_lossy();
+    let purged = |on: &str| {
+        let why = format!("the transcript was purged: {path} is gone{on}");
+        bad(StatusCode::NOT_FOUND, why)
+    };
+    let Some(host) = at.host.as_deref() else {
+        return Err(purged(""));
+    };
+    let limit = limit.to_string();
+    let from = after
+        .map(|n| ("--after", n.to_string()))
+        .or(before.map(|n| ("--before", n.to_string())));
+    let mut argv = vec!["hub", "transcript", &*path];
+    if let Some((side, n)) = &from {
+        argv.extend([*side, n.as_str()]);
+    }
+    argv.extend(["--limit", &limit]);
+    match remote::run(Some(host), &argv, &[]).await {
+        Ok(page) => Ok(([(header::CONTENT_TYPE, "application/json")], page).into_response()),
+        Err(remote::Failed::Exit(HUB_GONE, _)) => Err(purged(&format!(" on {host}"))),
+        // A hub without the verb prints its whole usage, so only the first line is shown.
+        Err(remote::Failed::Exit(c, why)) => {
+            let why = why.lines().next().unwrap_or_default().to_string();
+            Err(pane_err(Some(host), remote::Failed::Exit(c, why)))
+        }
+        Err(e) => Err(pane_err(Some(host), e)),
+    }
 }
 
 #[derive(Deserialize)]
@@ -993,6 +1046,15 @@ impl HomeParts {
             open: hub_core::proposals::read(&actions::System),
         }
     }
+}
+
+/// The one cache of Home's parts, as the server and its tests build it.
+fn home_cache(
+    events: tokio::sync::broadcast::Receiver<String>,
+) -> cache::EventCache<HomeParts, HOME_SECS> {
+    cache::EventCache::new(events, &HOME_KINDS, "home")
+        .at_most_every(HOME_EVERY)
+        .never_older_than(HOME_MAX_AGE)
 }
 
 /// A run finishing outdates the builds read; when its refresh lands, the tab's newest run is a

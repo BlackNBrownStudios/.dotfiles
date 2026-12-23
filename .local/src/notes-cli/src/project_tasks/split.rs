@@ -95,6 +95,7 @@ pub fn split_row(
     );
     write_sheet(&path, &new)?;
     note_ids(&dir, &block)?;
+    warn_long(open_rows(&block));
 
     let mut ev = crate::ingest::Event::row("split", name, name, lane.name(), &parent);
     ev.why = Some(why.clone());
