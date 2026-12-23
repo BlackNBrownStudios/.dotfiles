@@ -354,7 +354,20 @@ pub fn run(p: &Profile, log: &Logger, a: Args) -> Result<i32> {
 /// Why `text` (a row or a line, its bookkeeping tags ignored) is health work, or `None`: what
 /// `--check` answers, and what the intake gate (`gate.rs`) admits onto a gated board.
 pub(crate) fn health_of(text: &str) -> Option<&'static str> {
-    health(&one_line(text))
+    let text = one_line(text);
+    if alarm_row(&text) {
+        return None;
+    }
+    health(&text)
+}
+
+/// Whether `text`, a line or a `- [ ]` row, is an alert's or watch's own row. Its words are the
+/// alarm's name and rule (`intake-stuck`, `expected: no failed run`), no evidence of a fault, so
+/// only its `#why/` level says whether it is a live red (ar-10988).
+fn alarm_row(text: &str) -> bool {
+    text.split_whitespace()
+        .find(|w| !w.starts_with('#') && w.contains(|c: char| c.is_alphanumeric()))
+        .is_some_and(|w| ["check(alert):", "check(watch):"].contains(&w))
 }
 
 /// Why `text` belongs on the board and never in `improvements.md`: what the intake gate admits by
@@ -836,6 +849,21 @@ mod tests {
     fn check_asks_without_writing() {
         assert!(health_of("meet the prod stage standard #low #agent").is_some());
         assert_eq!(health_of("a nicer empty state"), None);
+    }
+
+    /// ar-10988: a watch named for the fault it looks for is no evidence of one.
+    #[test]
+    fn an_alarm_rows_own_words_are_no_health_work() {
+        for text in [
+            "check(watch): intake-stuck tripped since 2026-12-20 #normal #why/fault",
+            "- [ ] #agent #from/fleet-bench check(watch): x tripped, expected: no failed run",
+            "#red check(alert): JobFailed gc firing, 3 timeouts a day #low #why/minor-fault",
+        ] {
+            assert_eq!(health_of(text), None, "{text}");
+        }
+        // NEGATIVE CONTROL: another row that names an alarm is judged by its words.
+        let fix = "fix(triage): check(watch): intake-stuck is broken";
+        assert_eq!(health_of(fix), Some("fixes broken behaviour"));
     }
 
     #[test]
