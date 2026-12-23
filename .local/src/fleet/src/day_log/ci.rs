@@ -20,7 +20,7 @@ const HOST_IDLE_S: i64 = 7 * 86_400; // mechanism: a week, the window the record
 /// .local/bin/gh), one deadline for them all: one refused read makes a repo's CI partial. 45 min covers
 /// the 23-minute limit of 2026-12-22, whose doubled pauses end at 31, and leaves a reader the rest of
 /// its own CALL_TIMEOUT_S.
-const GH_WAIT_S: i64 = 2700; // measured: the longest limit seen, above
+const GH_WAIT_S: i64 = 2700; // mechanism: tied to CALL_TIMEOUT_S, which it must stay inside
 
 pub(super) struct Repo {
     pub name: String,
