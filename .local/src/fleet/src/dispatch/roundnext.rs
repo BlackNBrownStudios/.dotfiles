@@ -42,12 +42,8 @@ struct PollFd {
     revents: i16,
 }
 
-pub(crate) const OPS: &Ops = &[(
-    "round-next",
-    &["--of", "--wake", "--served"],
-    usize::MAX,
-    op,
-)];
+const FLAGS: &[&str] = &["--of", "--wake", "--served"];
+pub(crate) const OPS: &Ops = &[("round-next", FLAGS, usize::MAX, op)];
 
 fn op(c: &Call) -> Result<i32, String> {
     let shell = pid(need(c, "--of")?)?;
