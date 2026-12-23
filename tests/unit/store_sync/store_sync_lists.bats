@@ -2,7 +2,7 @@
 # store-sync, a queue item set two ways where neither side requeued or closed it: the list keys landed_by: and sessions: merge
 # as a union, a run's move wins the keys an edit of the other copy also set, and a clash left over costs that key or the body alone.
 # One of the tests/unit/store_sync/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 9 (estimated: five tests of sixteen peers; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 9 (estimated: five tests of eighteen peers; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -132,7 +132,7 @@ run_item() {
   refute_output --partial k8
 }
 
-@test "an open_pr: one host cleared and another pointed at the next PR keeps the next PR, with no lost file, whichever syncs first (ar-11239)" {
+@test "an open_pr: one host cleared and another pointed at the next PR keeps the next PR, but not one the clearing side landed, with no lost file, whichever syncs first (ar-11511)" {
   local s
   # ar-11381 (2026-12-22): one host recorded #1 as landed, which clears open_pr:, while the other opened #2
   opened() { sed -i "s/^---\$/open_pr: o\/r#1\n---/" "$SANDBOX/$1/queue/running/$2.md"; on "$1" --now >/dev/null; }
@@ -151,7 +151,21 @@ run_item() {
     assert_line 'open_pr: o/s#2'
     assert_line 'merged: sha1'
   done
-  for s in b c; do
+  run grep -hc 'open_pr: cleared there and set on the other side; kept o/s#2' "$SANDBOX/b/.sync/sync.log"
+  assert_output 1
+  # k11, k12: the item had no open_pr:, and one host recorded #1 as open while the other landed that same #1
+  peer e; run_item e k11; run_item e k12; peer f
+  sed -i 's/^---$/open_pr: \npr: o\/r#1\nmerged: sha1\n---/' "$SANDBOX/e/queue/running/k11.md"
+  sed -i 's/^---$/open_pr: o\/r#1\n---/' "$SANDBOX/f/queue/running/k11.md" "$SANDBOX/e/queue/running/k12.md"
+  sed -i 's/^---$/open_pr: \nlanded_by: w1=o\/r#1\n---/' "$SANDBOX/f/queue/running/k12.md"
+  on e --now >/dev/null; run on f --now
+  assert_success
+  for s in k11 k12; do
+    run show "$ORIGIN" "queue/running/$s.md"
+    assert_line --regexp '^open_pr: *$'
+    refute_line 'open_pr: o/r#1'
+  done
+  for s in b c f; do
     [ -z "$(ls -A "$SANDBOX/$s/.sync/lost" 2>/dev/null)" ] || fail "$s wrote a lost file"
   done
 }
