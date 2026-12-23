@@ -13,7 +13,7 @@ load 'common'
 ## Phases
 
 - [x] 1. done already (#1)
-- [x] 6. agent-land (#42)
+- [x] 6. agent-land (o/r#42)
 - [ ] 7. gate-then-land
 - [ ] 6b. not this one
 EOF
@@ -233,18 +233,19 @@ EOF2
   assert_line --index 8 --partial 'checks: gh pr checks 42, every 60s while one is pending'
   assert_line --index 9 --partial 'fetch: git fetch origin'
   assert_line --index 10 --partial 'overlay: on a BlackNBrownStudios/.dotfiles PR, the suites .github/workflows/queue-doc.yml names, run with the head against private main'
-  assert_line --index 11 --partial 'validate: gh api repos/<owner>/<repo>/pulls/42/files | judge_work_level'
-  assert_line --index 12 --partial 'red-main: on a GitHub base with a merge_queue rule and no --admin, pr_files | hub-cases red-main'
-  assert_line --index 13 --partial 'merge: gh pr merge 42 --squash --match-head-commit'
-  assert_line --index 14 --partial 'body: gh pr view 42 --json body | comms-lint --channel pr-body -'
-  assert_line --index 15 --partial 'proof: gh pr view 42 --json mergeCommit'
-  assert_line --index 16 --partial 'live: dotfiles-autopull --now .'
-  assert_line --index 17 --partial 'prs: schedules-sync sync-prs <owner>/<repo>'
-  assert_line --index 18 --partial 'mirror: POST <the forgejo_mirror the project map names for <owner>/<repo>; none, no step>/mirror-sync on Forgejo'
-  assert_line --index 19 --partial 'split: gh search prs --owner <owner> --state open --match body -- "Item: ship"'
-  assert_line --index 20 'item: agent-queue set ship pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute ship && agent-queue move ship done --status ok'
-  assert_line --index 21 'board: notes ptask dotfiles --owner agent done ship it --proof pr:42'
-  assert_line --index 22 --partial 'plan: tick'
+  assert_line --index 11 --partial 'protected: git diff --name-only -z --no-renames --no-relative --ignore-submodules=none origin/<base>...HEAD against .config/agent-ask/protected-files.md'
+  assert_line --index 12 --partial 'validate: gh api repos/<owner>/<repo>/pulls/42/files | judge_work_level'
+  assert_line --index 13 --partial 'red-main: on a GitHub base with a merge_queue rule and no --admin, pr_files | hub-cases red-main'
+  assert_line --index 14 --partial 'merge: gh pr merge 42 --squash --match-head-commit'
+  assert_line --index 15 --partial 'body: gh pr view 42 --json body | comms-lint --channel pr-body -'
+  assert_line --index 16 --partial 'proof: gh pr view 42 --json mergeCommit'
+  assert_line --index 17 --partial 'live: dotfiles-autopull --now .'
+  assert_line --index 18 --partial 'prs: schedules-sync sync-prs <owner>/<repo>'
+  assert_line --index 19 --partial 'mirror: POST <the forgejo_mirror the project map names for <owner>/<repo>; none, no step>/mirror-sync on Forgejo'
+  assert_line --index 20 --partial 'split: gh search prs --owner <owner> --state open --match body -- "Item: ship"'
+  assert_line --index 21 'item: agent-queue set ship pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute ship && agent-queue move ship done --status ok'
+  assert_line --index 22 'board: notes ptask dotfiles --owner agent done ship it --proof pr:42'
+  assert_line --index 23 --partial 'plan: tick'
   run ran
   assert_output ''
   run grep -c '^- \[x\] 6' "$PLAN"
@@ -264,8 +265,8 @@ EOF2
   item tidy-loader
   CLAUDE_CODE_SESSION_ID=sid-l run "$LAND" 42 --item tidy-loader
   assert_success
-  assert_line --index 9 'item: tidy-loader done with pr:o/r#42'
-  assert_line --index 10 'landed #42'
+  assert_line --index 10 'item: tidy-loader done with pr:o/r#42'
+  assert_line --index 11 'landed #42'
   run board_calls
   assert_output ''
   run agent-queue show tidy-loader --json
@@ -393,7 +394,7 @@ EOF
   agent-queue set menus row=db:db-12
   run "$LAND" 42 --item menus
   assert_success
-  assert_line --index 10 'board: closed "db-12" with pr:o/r#42 commit:fedcba987654'
+  assert_line --index 11 'board: closed "db-12" with pr:o/r#42 commit:fedcba987654'
   run board_calls
   assert_output 'notes --profile bnb ptask db --owner agent done db-12 --proof pr:o/r#42 commit:fedcba987654'
 }
@@ -468,7 +469,7 @@ EOF
   printf 'The change.\n\nItem: by-hand\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42
   assert_success
-  assert_line --index 9 'item: by-hand done with pr:o/r#42'
+  assert_line --index 10 'item: by-hand done with pr:o/r#42'
   run agent-queue show by-hand --json
   assert_equal "$(jq -r '"\(.state) \(.pr)"' <<<"$output")" 'done o/r#42'
 }
@@ -806,10 +807,10 @@ stale_pin() { git merge -q --no-edit main && git add sub && git commit -q -m 'st
 ## Phases
 
 - [x] 1. first (#1)
-- [x] 2. gate-then-land (#42)
+- [x] 2. gate-then-land (o/r#42)
 - [ ] 3. last
 EOF2
-  run grep -c '^- \[x\] 2. gate-then-land (#42)$' "$SANDBOX/stub.md"
+  run grep -c '^- \[x\] 2. gate-then-land (o/r#42)$' "$SANDBOX/stub.md"
   assert_output 1
   # negative control: a phase the canonical plan lacks is refused, whatever the stub says
   printf '%s\n' "Phase 2 of $SANDBOX/canon.md" '' '## Phases' '' '- [ ] 9. nope' >"$SANDBOX/stub.md"
@@ -863,7 +864,7 @@ hand_plan_fixture() {
   assert_success
   assert_line --partial "is the approved plan for ar-7074; its one open phase is ticked"
   assert_line 'plan: ticked "1. only phase"'
-  run grep -F -- '- [x] 1. only phase (#42)' "$HP_STORE/_live/ar-7074.md"
+  run grep -F -- '- [x] 1. only phase (o/r#42)' "$HP_STORE/_live/ar-7074.md"
   assert_success
 }
 
@@ -875,7 +876,7 @@ hand_plan_fixture() {
   run "$LAND" 42 --item hand
   assert_success
   assert_line 'plan: ticked "1. build it"'
-  run grep -c '(#42)' "$HP_STORE/_live/other-slug.md"
+  run grep -c '#42)' "$HP_STORE/_live/other-slug.md"
   assert_output 0
 }
 
