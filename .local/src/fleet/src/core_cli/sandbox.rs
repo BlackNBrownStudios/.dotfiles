@@ -4,7 +4,6 @@
 
 use std::path::Path;
 
-use crate::call::emit;
 use crate::json::Value;
 use crate::{sandbox, var};
 
@@ -48,16 +47,13 @@ impl<'a> Lane<'a> {
 fn load(lane: &Lane) -> i32 {
     let (name, token) = (var("SANDBOX_PROFILE"), var("GH_TOKEN_FILE"));
     match sandbox::load_lane(&name, &token, Path::new(".")) {
-        Ok(profile) => {
-            emit(profile.map(|(file, _)| file).unwrap_or_default());
-            0
-        }
+        Ok(profile) => super::print_lines([profile.map(|(file, _)| file).unwrap_or_default()]),
         Err(why) => lane.refuse(&why),
     }
 }
 
 fn why(text: &str) -> i32 {
-    emit(text);
+    super::print_lines([text.to_string()]);
     1
 }
 
@@ -147,18 +143,9 @@ pub(super) fn run(args: &[String]) -> i32 {
             Some(lane) => lane.refuse(text),
             None => super::usage(USAGE),
         },
-        ("agy-bin", []) => {
-            emit(sandbox::agy_bin());
-            0
-        }
-        ("env-clear", []) => {
-            emit(sandbox::env_clear());
-            0
-        }
-        ("env-keep", []) => {
-            emit(sandbox::ENV_KEEP);
-            0
-        }
+        ("agy-bin", []) => super::print_lines([sandbox::agy_bin()]),
+        ("env-clear", []) => super::print_lines([sandbox::env_clear()]),
+        ("env-keep", []) => super::print_lines([sandbox::ENV_KEEP.to_string()]),
         ("masks-home", [name]) => i32::from(!sandbox::masks_home(name)),
         ("hold", cmd) => sandbox::hold(cmd),
         ("commondir-release", [common, lock]) => {
