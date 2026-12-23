@@ -272,6 +272,52 @@ load 'common'
   grep -qx 'epic: lv-50' "$SANDBOX/my-plan.md"
 }
 
+# 2026-12-15: the human interrupted the turn while plan-approved.sh ran, after its ledger line and before its
+# proposal, and every reconcile pass refused the approved plan until plans_unqueued tripped.
+@test "add --plan: an approved plan whose epic: new was never proposed is proposed by the add; an approval older than notes' record asks (ar-11552)" {
+  story_notes; echo 50 > "$NOTES_FIXTURE/story.seq"
+  plan_fixture
+  sed -i '1a epic: new epic(ui): a lobby' "$SANDBOX/my-plan.md"
+  printf '#!/usr/bin/env bash\necho "$*" >> "%s/ask.log"\necho AbC123\n' "$SANDBOX" > "$SANDBOX/ask-stub"
+  chmod +x "$SANDBOX/ask-stub"
+  export AGENT_ASK="$SANDBOX/ask-stub" PLAN_LEDGER="$SANDBOX/approved.jsonl"
+  approve() { jq -nc --arg p "$HOME/.claude-x/plans/my-plan.md" --argjson e "$(($(date +%s) - $1 * 86400))" '{epoch: $e, plan: $p, project: "level", session: "gone"}' > "$PLAN_LEDGER"; }
+  # NEGATIVE CONTROL: notes keeps a proposal 7 days, so an older approval may have been proposed and dropped: it asks
+  approve 8
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level
+  assert_failure 1
+  assert_output --partial 'ask AbC123 asks the human to approve it'
+  ! grep -qF 'ptask level add' "$NOTES_FIXTURE/calls.log"
+  # a dry run says what a real one would do, and proposes nothing
+  approve 0; : > "$SANDBOX/ask.log"
+  run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --dry-run
+  assert_failure 5
+  assert_output --partial 'a real run proposes it'
+  ! grep -qF 'ptask level add' "$NOTES_FIXTURE/calls.log"
+  # an ask that stands for the plan decides it: one the human answered drop is never proposed over
+  export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/level"
+  printf 'id: XyZ789\nstatus: answered\nkind: approval\nanswer: drop\nresume: run: plan-epic-answer %s level\nquestion: Approve?\n' "$SANDBOX/my-plan.md" > "$AGENT_ASK_ROOT/level/XyZ789.md"
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level
+  assert_failure 1
+  ! grep -qF 'ptask level add' "$NOTES_FIXTURE/calls.log"
+  rm "$AGENT_ASK_ROOT/level/XyZ789.md"
+  # sent to triage: the chain is held for its verdict, and nobody is asked
+  # (the add runs for another project: the epic still goes on the board of the approval's own)
+  echo 4 > "$NOTES_FIXTURE/story.rc"; echo 'to the outbox' > "$NOTES_FIXTURE/story.out"
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project game
+  assert_failure 5
+  grep -qF 'ptask level add -- epic(ui): a lobby #plan/my-plan' "$NOTES_FIXTURE/calls.log"
+  [ ! -s "$SANDBOX/ask.log" ]
+  [ -z "$(ls "$AGENT_QUEUE_DIR/queued" 2>/dev/null)" ]
+  # filed at once: its id is on the plan and the chain is queued in the same run
+  rm "$NOTES_FIXTURE/story.rc"; echo 50 > "$NOTES_FIXTURE/story.seq"
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level
+  assert_success
+  grep -qx 'epic: lv-50' "$SANDBOX/my-plan.md"
+  [ "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" -eq 1 ]
+  [ ! -s "$SANDBOX/ask.log" ]
+}
+
 @test "add --plan: the epic a board row names on a was: line is the verdict, though this machine's log still reads pending (ar-8334)" {
   story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
   plan_fixture
