@@ -16,18 +16,13 @@ use crate::call::{need, Call};
 use crate::clock::jq_epoch;
 use crate::json::Value;
 
-/// `.k` as text, "" when null or missing.
-fn text<'a>(i: &'a Value, k: &str) -> &'a str {
-    i.at(k).as_str().unwrap_or("")
-}
-
 /// `.k` as an epoch, 0 when it is no time.
 fn at(i: &Value, k: &str) -> i64 {
-    jq_epoch(text(i, k)).unwrap_or(0)
+    jq_epoch(i.str_at(k)).unwrap_or(0)
 }
 
 fn closed_ok(i: &Value) -> bool {
-    text(i, "state") == "done" && text(i, "status") == "ok"
+    i.str_at("state") == "done" && i.str_at("status") == "ok"
 }
 
 struct Cause {
@@ -57,11 +52,11 @@ impl Cause {
     /// an after-merge ansible apply), its fixer's claim that the fix is in place. 2026-12-02 (ar-8336):
     /// after-merge-928dc4d-1973 applied at 13:43Z, ConvergenceDrift cleared 13:59Z, and a retry was queued 14:01Z.
     fn is_fix(i: &Value) -> bool {
-        text(i, "state") == "done"
-            && (!text(i, "merged").is_empty()
+        i.str_at("state") == "done"
+            && (!i.str_at("merged").is_empty()
                 || closed_ok(i)
-                    && text(i, "outcome") != "landed"
-                    && !text(i, "proves_at").is_empty())
+                    && i.str_at("outcome") != "landed"
+                    && !i.str_at("proves_at").is_empty())
     }
 
     /// When a closed fix's patience ends: `after` (what a low red gets before it is filed, given to a merge to
@@ -73,7 +68,7 @@ impl Cause {
     /// the hold: an Alertmanager restart gives each firing alert a new start (ar-10954).
     fn holds_until(&self, i: &Value) -> i64 {
         let closed = at(i, "finished");
-        let most = match text(i, "proves_run") {
+        let most = match i.str_at("proves_run") {
             "" => self.most,
             _ => self.longest,
         };
@@ -100,7 +95,7 @@ impl Cause {
         let (mut first, mut ages_out) = (0, i64::MAX);
         for (n, i) in tries.iter().enumerate() {
             let queued = at(i, "queued");
-            let ends = match text(i, "state") {
+            let ends = match i.str_at("state") {
                 "done" => self.holds_until(i).max(queued) + self.window,
                 _ => i64::MAX,
             };
@@ -139,7 +134,7 @@ impl Cause {
     /// merged by ar-2940's landing, and its next trip went 17h with no item while 44 PRs waited in landing-queue, ar-5294).
     fn tries(&self, items: &[&Value]) -> i64 {
         let stands = |i: &Value| {
-            text(i, "state") != "done"
+            i.str_at("state") != "done"
                 || Self::is_fix(i) && (self.settling(i) || self.after_verdict(i))
                 || self.owned && self.is_try(i) && closed_ok(i)
         };
@@ -152,7 +147,7 @@ impl Cause {
     /// Whether a fix closed ok waits on its proves_at: one closed failed or cancelled claims no fix, merged or not.
     fn proving(&self, items: &[&Value]) -> bool {
         let waits = |i: &Value| {
-            closed_ok(i) && Self::is_fix(i) && !text(i, "proves_at").is_empty() && self.settling(i)
+            closed_ok(i) && Self::is_fix(i) && !i.str_at("proves_at").is_empty() && self.settling(i)
         };
         items.iter().any(|i| waits(i))
     }
