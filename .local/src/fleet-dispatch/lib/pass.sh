@@ -161,7 +161,7 @@ room_fits() {
     it=$(jq -cn --arg s "$slug" 'first(inputs | select(.slug == $s))' <<<"$1")
     need=$(weight_units "$w")
     HOST_AGENT_IT='' HOST_AGENT_IS=$(host_agent "$it"); HOST_AGENT_IT=$it   # read once: host_takers asks it again
-    key="$p $need $on $(cluster_login_item "$it" && echo cluster) $(fleet_ssh_item "$it" && echo fleetssh) $(dispatch_store item-tag needs:workflow-scope <<<"$it" && echo workflow) $(dispatch_store item-tag needs:lease <<<"$it" && echo lease) $HOST_AGENT_IS"
+    key="$p $need $on $(lease_causes "$it") $(dispatch_store item-tag needs:workflow-scope <<<"$it" && echo workflow) $HOST_AGENT_IS"
     [ -n "${places[$key]+set}" ] || places[$key]=$(for place in $(host_takers "$it"); do
         [ -z "$(host_why "$place" "$need")" ] && echo "$place"; done; true)
     for place in ${places[$key]}; do
@@ -794,7 +794,12 @@ cmd_run() {
   wake_loop=1; start_items "$(pass_order "$items")" "$room"
 }
 
-live_canaries() { live_where "$CANARY_JQ"' canary_item'; }
+# live_canaries -> the session name of each canary run that is live.
+live_canaries() {
+  local server sess host
+  active_items | dispatch_store canary-sessions | while read -r server sess host; do session_live "$sess" "$server" "$host" && echo "$sess"; done
+  return 0
+}
 
 # provider_hold_scan -- once a pass: the runs of the last hold window that ended (done, in review, or requeued on a
 # provider end, whose end is its requeued: stamp, ar-3463) on

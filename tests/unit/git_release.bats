@@ -463,16 +463,12 @@ train_land() {
 }
 
 @test "git_version_next_ok: above the tag and at most its next release" {
-  for v in v1.2.4 v1.3.0 v2.0.0 v1.3.7; do
-    run git_version_next_ok v1.2.3 "$v"
-    assert_success
-  done
-  # NEGATIVE CONTROLS: at or below the tag, two minors up, or a major that skips minor 0
-  for v in v1.2.3 v1.2.2 v1.1.9 v1.4.0 v2.1.0 v3.0.0; do
-    run git_version_next_ok v1.2.3 "$v"
-    assert_failure
-  done
-  # a product tag compares by its version
-  run git_version_next_ok shipper-v1.11.0 v1.11.1
-  assert_success
+  # the table the Rust twin is held to; its no rows are the negative controls
+  local want shipped v yes=0 no=0
+  while IFS=$'\t' read -r want shipped v; do
+    case "$want" in "#"*) continue ;; esac
+    run git_version_next_ok "$shipped" "$v"
+    if [ "$want" = yes ]; then assert_success; yes=$((yes + 1)); else assert_failure; no=$((no + 1)); fi
+  done < "$REPO_ROOT/tests/fixtures/version-next-ok.tsv"
+  [ "$yes" -gt 0 ] && [ "$no" -gt 0 ]
 }

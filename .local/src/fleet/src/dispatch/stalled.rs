@@ -17,7 +17,6 @@
 //! Its `fleet-dispatch store` ops:
 //! sprint-stalled                        stdin `gates GS GS idle`
 //! requested-stalled --ingest F          stdin as above; F is notes' ingest record
-//! plan-wait                             why a #plan row waits (row-state says it too)
 
 use super::op::Ops;
 use super::suggest::word;
@@ -39,27 +38,23 @@ pub(super) const OPS: &Ops = &[
         let ingest = need(c, "--ingest")?;
         answer(requested_stalled(&c.stdin_text()?, ingest))
     }),
-    ("plan-wait", &[], 0, |_| {
-        emit(plan_wait());
-        Ok(0)
-    }),
 ];
 
 /// mechanism: the age a human-asked row is reported at (priority.md: urgent means this week)
 const REQUESTED_MAX_H: i64 = 72; // limit(size): bounds what the stalled report names; no work waits on it
 
 /// A row's `(project, key)`.
-type Id = (String, String);
+pub(super) type Id = (String, String);
 
 /// An `Err` is the why of a read that failed.
-fn answer(r: Result<i32, String>) -> Result<i32, String> {
+pub(super) fn answer(r: Result<i32, String>) -> Result<i32, String> {
     Ok(r.unwrap_or_else(|why| {
         emit(format!("unreadable: {why}"));
         2
     }))
 }
 
-fn id_of(v: &Value) -> Id {
+pub(super) fn id_of(v: &Value) -> Id {
     (word(v, "project").into(), word(v, "key").into())
 }
 
@@ -67,17 +62,19 @@ fn paused() -> bool {
     ["promote", "dispatch"].iter().any(|s| verbs::held(s))
 }
 
-/// The reads every stalled read starts from.
-struct Reads {
+/// The reads every stalled read, and row-state, starts from.
+pub(super) struct Reads {
+    /// `agent-queue list --json`.
+    pub(super) items: Vec<Value>,
     /// The rows a live queue item names in `row:` or `takes:`.
-    linked: HashSet<Id>,
+    pub(super) linked: HashSet<Id>,
     /// `notes board --json`, as text and parsed.
     board_text: String,
-    board: Value,
-    gates: candidates::Gates,
+    pub(super) board: Value,
+    pub(super) gates: candidates::Gates,
 }
 
-fn reads(input: &str) -> Result<Reads, String> {
+pub(super) fn reads(input: &str) -> Result<Reads, String> {
     let failed = var("GATES_FAILED");
     if !failed.is_empty() {
         return Err(failed);
@@ -105,22 +102,20 @@ fn reads(input: &str) -> Result<Reads, String> {
         }
     }
     let gates = input.split('\x1d').next().unwrap_or("");
+    let items: Vec<Value> = list.out.lines().filter_map(json::parse).collect();
     Ok(Reads {
-        linked: linked(&list.out),
+        linked: linked(&items),
+        items,
         board_text: r.out,
         board,
         gates: candidates::Gates::parse(gates),
     })
 }
 
-fn linked(list: &str) -> HashSet<Id> {
+fn linked(items: &[Value]) -> HashSet<Id> {
     let mut out = HashSet::new();
-    let live = list
-        .lines()
-        .filter_map(json::parse)
-        .filter(|it| word(it, "state") != "done");
-    for it in live {
-        let rows = std::iter::once(word(&it, "row")).chain(word(&it, "takes").split(' '));
+    for it in items.iter().filter(|it| word(it, "state") != "done") {
+        let rows = std::iter::once(word(it, "row")).chain(word(it, "takes").split(' '));
         out.extend(
             rows.filter_map(|r| r.split_once(':'))
                 .map(|(p, k)| (p.to_string(), k.to_string())),
@@ -130,7 +125,7 @@ fn linked(list: &str) -> HashSet<Id> {
 }
 
 /// suggest's walk; Err when it could not list, said.
-fn walk(input: &str) -> Result<Vec<Value>, ()> {
+pub(super) fn walk(input: &str) -> Result<Vec<Value>, ()> {
     match candidates::listing(input) {
         Ok((0, rows)) => Ok(rows),
         Ok(_) => Err(()),
@@ -174,7 +169,7 @@ fn verdict_tail(last: Option<&String>) -> String {
 /// Why a #plan row waits: inbox-plan splits it, and when that runner is off or its override is
 /// malformed (`agentctl enabled` exit 1) the line adds agentctl's own words, since nothing splits
 /// the row until it is fixed (ar-6987). Any other failure (no agentctl) keeps the plain line.
-fn plan_wait() -> String {
+pub(super) fn plan_wait() -> String {
     let mut s = "#plan, waits on inbox-plan".to_string();
     let ran = crate::output(
         Command::new("agentctl")
@@ -529,8 +524,12 @@ mod tests {
         let id = ("g".to_string(), "k-1".to_string());
         assert_eq!(first_seen("g\tk-10\t5\ng\tk-1\t7\n", &id), Some(7));
         assert_eq!(first_seen("h\tk-1\t7\n", &id), None);
-        let list = "{\"state\":\"running\",\"row\":\"g:k-1\",\"takes\":\"g:k-2 h:k-3\"}\n{\"state\":\"done\",\"row\":\"g:k-4\"}";
-        let mut got: Vec<Id> = linked(list).into_iter().collect();
+        let items = [
+            r#"{"state":"running","row":"g:k-1","takes":"g:k-2 h:k-3"}"#,
+            r#"{"state":"done","row":"g:k-4"}"#,
+        ];
+        let items: Vec<Value> = items.into_iter().filter_map(json::parse).collect();
+        let mut got: Vec<Id> = linked(&items).into_iter().collect();
         got.sort();
         let want = [("g", "k-1"), ("g", "k-2"), ("h", "k-3")];
         assert_eq!(got, want.map(|(p, k)| (p.to_string(), k.to_string())));

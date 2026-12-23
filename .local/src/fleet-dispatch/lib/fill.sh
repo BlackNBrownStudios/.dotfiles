@@ -71,11 +71,6 @@ judge_once() {
   [ "$rc" = "$EX_BUDGET" ] || return "$rc"
 }
 
-# day_ranked <candidates> -> one JSON array: every row picks may take and the tier-3 rows (which merge behind the red-fix
-# gate), in rank order before day_picks' one-row-an-area cut, so the first of an area is the one day_picks starts.
-# row_state_facts reads it to name the row ahead of each other one (ar-10337).
-day_ranked() { picks_store day-ranked "$1"; }
-
 # day_picks -> the rows a session may take: every open row, judged ones included (a row judged on an earlier pass can
 # be picked now), one row an area.
 day_picks() { picks_store day-picks; }
@@ -361,7 +356,7 @@ promote_refused() {
 
 # row_item_tags <tags> <row line> [task] -> the tags with the item tag of each row hashtag that carries one, each
 # once; a tag in the row's id comment is not the row's. #requested puts the item in the requested class
-# (classes.json); #needs/cluster gives it needs:cluster, which cluster_login_item routes to the machine
+# (classes.json); #needs/cluster gives it needs:cluster, which lease_why routes to the machine
 # with the cluster login and rbw; #needs/workflow-scope, #needs/fleet-ssh and #needs/lease give their needs: tags the same way.
 # An add writes each needs: tag on the row it files (agent-queue file_story), so a row inboxed through the
 # outbox keeps it (ar-9651). A `check(alert): ` row is a `red alert` item whichever path promotes it, as
