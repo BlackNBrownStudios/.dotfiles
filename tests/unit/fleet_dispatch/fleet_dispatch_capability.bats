@@ -138,7 +138,7 @@ gc2_sheet() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | sel
   # each class is a bullet of the ask policy's "The human's", so a renamed class fails here
   local cl
   for cl in $DISPATCH_HUMAN_CLASSES; do
-    sed -n "/^## The human's/,/^## /p" "$REPO_ROOT/.config/agent-ask/policy.md" | grep -q "^- ($cl) " || fail "no ($cl) in the ask policy's The human's"
+    grep -q "^- ($cl) " <<<"$(sed -n "/^## The human's/,/^## /p" "$REPO_ROOT/.config/agent-ask/policy.md")" || fail "no ($cl) in the ask policy's The human's"
   done
   # a doc that cannot be read leaves the classes, so the judge can still name a person
   DISPATCH_CAPABILITIES_DOC="$SANDBOX/missing.md"

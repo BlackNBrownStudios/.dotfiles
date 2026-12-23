@@ -754,7 +754,7 @@ trust_prompt() {
   [ "$(grep -c 'send-keys -t =new-1: Down' "$FIX/calls.log")" -eq 1 ]
   [ "$(grep -c 'send-keys -t =new-1: Enter' "$FIX/calls.log")" -eq 1 ]
   # Enter only after the redraw put the cursor on Yes
-  [ "$(grep -n 'send-keys' "$FIX/calls.log" | head -1 | grep -c Down)" -eq 1 ]
+  [ "$(grep -n 'send-keys' "$FIX/calls.log" | awk 'NR<=1' | grep -c Down)" -eq 1 ]
   grep -qF 'plan the thing' "$FIX/started"
 }
 

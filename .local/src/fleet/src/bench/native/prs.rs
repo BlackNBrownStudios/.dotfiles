@@ -300,16 +300,12 @@ fn off_repos(prs: &[Value]) -> Result<Vec<String>, String> {
         (r.code, r.out.trim().to_string())
     };
     let mut machine =
-        crate::queue::additem::Machine::new(std::env::var("PROJECT_MACHINE_PROFILE").ok(), &runner);
-    // A project that names no client is visible everywhere, and notes is asked its profile only
-    // about a client's project (project_visible in project-name.sh).
-    let mut visible =
-        |p: &str| reg.project_visible(p, "") || reg.project_visible(p, &machine.profile());
+        crate::machine::Machine::new(std::env::var("PROJECT_MACHINE_PROFILE").ok(), &runner);
     Ok(names
         .into_iter()
         .filter(|repo| {
             let p = reg.canonical(repo);
-            off.contains(&p.as_str()) || !visible(&p)
+            off.contains(&p.as_str()) || !machine.sees(&reg, &p)
         })
         .collect())
 }

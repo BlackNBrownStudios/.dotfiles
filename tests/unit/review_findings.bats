@@ -45,7 +45,7 @@ FINDING='[{"file":"a.sh","line":10,"category":"correctness","severity":"importan
   run -0 jq -c 'select(.kind == "finding") | [.file, .line, .category, .severity, .summary, .ctx_n, (.ctx | length)]' "$REVIEW_FINDINGS"
   assert_output '["a.sh",10,"correctness","important","the loop stops one short",7,16]'
   # The hash is of lines 7..13 with trailing space dropped, as label reads a later version.
-  want="$(sed -n '7,13p' "$REPO/a.sh" | head -c -1 | sha1sum | cut -c1-16)"
+  want="$(printf '%s' "$(sed -n '7,13p' "$REPO/a.sh")" | sha1sum | cut -c1-16)"
   assert_equal "$(jq -r 'select(.kind == "finding") | .ctx' "$REVIEW_FINDINGS")" "$want"
 }
 
@@ -65,7 +65,7 @@ FINDING='[{"file":"a.sh","line":10,"category":"correctness","severity":"importan
   git -C "$REPO" push -q origin HEAD:refs/pull/42/head
   git -C "$REPO" checkout -q main
   echo 'line 10 changed in the tree' > "$REPO/a.sh"
-  want="$(git -C "$REPO" show "$PR_SHA:a.sh" | sed -n '7,13p' | head -c -1 | sha1sum | cut -c1-16)"
+  want="$(printf '%s' "$(git -C "$REPO" show "$PR_SHA:a.sh" | sed -n '7,13p')" | sha1sum | cut -c1-16)"
   for args in "high --max-findings 5 42" "high https://github.com/o/r/pull/42"; do
     : > "$REVIEW_FINDINGS"
     transcript "$args"
@@ -158,7 +158,7 @@ m.cmd_record(['--hook'])"
 @test "hook: a review command more than one read chunk back is still found, and a call with no id is taken as the newest" {
   transcript "high 42"
   # About 1.7 MB of turns after the command: past one CHUNK_BYTES read from the end.
-  yes '{"type":"user","message":{"role":"user","content":"filler turn, nothing to see"}}' | head -n 22000 >> "$HOME/t.jsonl"
+  awk 'BEGIN { while (n++ < 22000) print "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"filler turn, nothing to see\"}}" }' >> "$HOME/t.jsonl"
   jq -cn '{type: "assistant", message: {role: "assistant", content: [{type: "tool_use", id: "r9", name: "ReportFindings", input: {}}]}}' >> "$HOME/t.jsonl"
   # No tool_use_id in the payload: the newest ReportFindings call is this one, not an earlier review's.
   run -0 bash -c "$(printf '%q' "$RF") record --hook <<<'$(payload "$FINDING")'"

@@ -31,6 +31,7 @@ pub(super) fn state(
     started: i64,
     rows: &str,
     eta: &Eta,
+    roster: &str,
     print: bool,
 ) -> i32 {
     let Some(json) = json_rows(cfg, scratch, rows) else {
@@ -41,7 +42,7 @@ pub(super) fn state(
     }
     match replace(cfg, scratch, started, &json, eta) {
         // The lock is held through the publish, so two passes never publish over each other.
-        Ok(Some(_held)) => publish::all(cfg.ledger.state),
+        Ok(Some(_held)) => publish::all(cfg.ledger.state, roster),
         Ok(None) => (),
         Err(why) => {
             eprintln!("fleet-sessions: {why}");
@@ -108,7 +109,7 @@ fn document(
         text_of(&scratch.join("unreadable")),
         text_of(&scratch.join("silent")),
     );
-    let host = std::env::var("FLEET_HOST").unwrap_or_default();
+    let host = crate::hosts::this_host();
     let d = Doc {
         now: started,
         host: &host,

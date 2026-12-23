@@ -83,16 +83,9 @@ pub fn verb(args: &[String]) -> i32 {
     0
 }
 
-/// The conf, the off list, the lease, the forge client and the arguments, in the bash's order: a
-/// conf that lost a key exits 78 before anything runs, a lease held elsewhere with fleet-lease's rc,
-/// an unbuilt fleet-forge with 1.
-fn context(args: &[String]) -> Result<Ctx, (String, i32)> {
-    let conf = |e: String| (e, EX_CONFIG);
-    let tries = Conf::load()
-        .and_then(|c| c.need("DISPATCH_FIX_TRIES"))
-        .map_err(conf)?;
-    let off = crate::switches::off_list().map_err(|e| conf(format!("adopt-prs: {e}")))?;
-    let watches = crate::queue::redclose::adopt_watches().join(" ");
+/// lease_guard and forge_ready: a verb that writes the queue or the boards runs on the lease holder alone,
+/// with a forge reader built; else the line to say and its exit.
+pub(super) fn ready(verb: &str) -> Result<(), (String, i32)> {
     let lease = run(
         &["fleet-lease", "held"],
         &Opt {
@@ -104,7 +97,7 @@ fn context(args: &[String]) -> Result<Ctx, (String, i32)> {
         let said = format!("{}{}", lease.out, lease.err);
         let said = said.trim_end_matches('\n');
         let said = said.strip_prefix("fleet-lease: ").unwrap_or(said);
-        return Err((format!("adopt-prs: {said}"), lease.code));
+        return Err((format!("{verb}: {said}"), lease.code));
     }
     // forge_ready: past the lease an unbuilt fleet-forge stops it, or ref-forge would read every
     // Forgejo repo as GitHub. The bin is this one's sibling, as lib/origin-repo.sh finds it.
@@ -122,8 +115,22 @@ fn context(args: &[String]) -> Result<Ctx, (String, i32)> {
     if !ready.ok() {
         let why = Some(last_line(&ready)).filter(|w| !w.is_empty());
         let why = why.unwrap_or_else(|| format!("fleet-forge is not built at {}", forge.display()));
-        return Err((format!("adopt-prs: {why}"), 1));
+        return Err((format!("{verb}: {why}"), 1));
     }
+    Ok(())
+}
+
+/// The conf, the off list, the lease, the forge client and the arguments, in the bash's order: a
+/// conf that lost a key exits 78 before anything runs, a lease held elsewhere with fleet-lease's rc,
+/// an unbuilt fleet-forge with 1.
+fn context(args: &[String]) -> Result<Ctx, (String, i32)> {
+    let conf = |e: String| (e, EX_CONFIG);
+    let tries = Conf::load()
+        .and_then(|c| c.need("DISPATCH_FIX_TRIES"))
+        .map_err(conf)?;
+    let off = crate::switches::off_list().map_err(|e| conf(format!("adopt-prs: {e}")))?;
+    let watches = crate::queue::redclose::adopt_watches().join(" ");
+    ready("adopt-prs")?;
     let dry = match args {
         [] => false,
         [a] if a == "--dry-run" => true,

@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-sessions CI facts (lib/core.sh, src/sessions/runs.rs, health.rs, bucket.rs): main_state and the nightly red, the run ledger, a red gate line, the landing train,
+# fleet-sessions CI facts (src/sessions/runs.rs, health.rs, bucket.rs): main_state and the nightly red, the run ledger, a red gate line, the landing train,
 # the landing queue and the slot holder, each read as a wait or a red.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
 # shard-seconds: 65 (share of fleet_sessions.bats and fleet_sessions_part2.bats, 313.1 s and 150.7 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
@@ -242,7 +242,7 @@ pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --arg
   # NEGATIVE CONTROL: a single failed PR run raises nothing
   run pr_stuck <<<"[$(pr feat/a startup_failure 11 1)]"
   assert_output ''
-  # the fact key that keeps it one fact across new runs: fleet crate sessions::ledger, a_fact_key_keeps_what_names_the_fact_and_drops_what_moves
+  # the fact key that keeps it one fact across new runs: fleet crate shepherd::marks, a_fact_key_keeps_what_names_the_fact_and_drops_what_moves
 }
 
 @test "end to end: a PR-only workflow failing to start on every PR is its own NIGHTLY row, not a base red; one failed PR run none (ar-9632)" {

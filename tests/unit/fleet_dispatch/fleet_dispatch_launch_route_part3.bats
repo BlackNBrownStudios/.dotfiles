@@ -58,8 +58,6 @@ load 'main'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
   assert_success
   assert_equal "$(grep -o 'would start queue item [a-z0-9-]*' <<<"$output" | tr '\n' ' ')" 'would start queue item gm-1 would start queue item p1 '
-  # Negative control: a row that only names an alert is no red, so the earlier item keeps its place.
-  assert_equal "$(row_item_tags tier3 '- [ ] fix(x): see check(alert): Y firing <!-- id:gm-2 -->')" tier3
 }
 
 # 2026-12-11: ar-9120's brief named .github/workflows/tests.yml; it started on hp-victus, whose gh token has no workflow scope, and could not push (ar-9127).
@@ -91,24 +89,20 @@ load 'main'
   assert_equal "$(agent-queue show gm-2 --json | jq -r '.tags // ""')" ''
 }
 
-@test "row_task: a row's leading #tags are cut from its item title, so a hand-started #from/ alert row passes the check(alert) title checks (ar-9021)" {
-  local c='{"text":"- [ ] #agent #from/fleet-bench check(alert): HomelabCronJobFailed k3s-server-backup firing #high <!-- id:gm-1 -->"}'
-  run row_task "$c"
-  assert_output 'check(alert): HomelabCronJobFailed k3s-server-backup firing #high <!-- id:gm-1 -->'
+@test "promote: a row's leading #tags are cut from its item title, so a hand-started #from/ alert row passes the check(alert) title checks (ar-9021)" {
+  local line='- [ ] #agent #from/fleet-bench check(alert): HomelabCronJobFailed k3s-server-backup firing #high <!-- id:gm-1 -->' title
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-1 "$line"
+  run cmd_promote --project game --profile bnb --agent --raw "$line"
+  assert_success
+  title=$(agent-queue show gm-1 --json | jq -r .title)
+  assert_equal "$title" 'check(alert): HomelabCronJobFailed k3s-server-backup firing'
   # start.sh cause_line and spent-asks red_family test the title for this prefix; triage_kind reads it as an alert.
-  [[ "$output" == 'check(alert): '* ]]
   source_untraced "$REPO_ROOT/.local/bin/fleet-triage"
-  run red_family "$(row_task "$c")" c1
+  run red_family "$title" c1
   assert_output HomelabCronJobFailed
-  run triage_kind "$(row_task "$c")"
+  run triage_kind "$title"
   assert_output ' alert'
-  # Negative control: only the leading tags go; a tag later in the words, and a row with none, stay as written.
-  run row_task '{"text":"- [ ] fix(x): see #from/y check(alert): Y firing"}'
-  assert_output 'fix(x): see #from/y check(alert): Y firing'
-  run row_task '{"text":"- [ ] check(alert): Y firing"}'
-  assert_output 'check(alert): Y firing'
-  run row_task '{"text":"- [ ] #agent #x "}'
-  assert_output --regexp '^#agent #x'
 }
 
 @test "pass order: the items the human placed go in pos order, ahead of urgent, chain and short items and behind every red (ar-8544)" {

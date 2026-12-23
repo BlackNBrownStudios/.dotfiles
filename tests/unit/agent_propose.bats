@@ -291,7 +291,7 @@ add_mem0() { "$AP" add --stream dream --project dotfiles --verb mem0 --arg "Pref
   MEM0_ENV="$BATS_TEST_TMPDIR/none" run "$AP" accept "$id"
   assert_output --partial "no mem0 config"
   assert_equal "$(jq -r '.status' "$AGENT_PROPOSE_DIR/$id.json")" open
-  grep -c curl "$CALLS" | grep -qx 1
+  grep -qx 1 <<<"$(grep -c curl "$CALLS")"
 }
 
 # aged <id> <days>: the record was filed that many days ago.

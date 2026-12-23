@@ -76,7 +76,7 @@ pub(super) fn t3_open(input: &str) -> Result<(i32, Vec<Value>), String> {
 /// What a pass hands a walk on stdin, `gates GS judged GS idle`, and what a caller adds after a
 /// third GS.
 pub(super) struct Input<'a> {
-    gates: &'a str,
+    pub(super) gates: &'a str,
     held: HashSet<String>,
     idle: &'a str,
     pub(super) rest: &'a str,
@@ -122,10 +122,13 @@ fn line_set(lines: impl Iterator<Item = String>) -> HashSet<String> {
     lines.filter(|l| !l.is_empty()).collect()
 }
 
-/// What a pass read of one gate: its state, why it is not clear, and gate_wait's clause.
+/// What a pass read of one gate: its state, why it is not clear, the queue words its item takes once it
+/// clears, and gate_wait's clause.
+#[derive(Default)]
 struct Gate {
     state: String,
     why: String,
+    queue: String,
     clause: String,
 }
 
@@ -149,6 +152,7 @@ impl Gates {
                 let gate = Gate {
                     state: at(1),
                     why: at(2),
+                    queue: at(3),
                     clause: at(4),
                 };
                 (!at(0).is_empty()).then(|| (at(0), gate))
@@ -177,6 +181,16 @@ impl Gates {
     pub(super) fn of(&self, tag: &str, id: &str) -> Option<(&str, &str)> {
         self.gate(tag, id)
             .map(|g| (g.state.as_str(), g.why.as_str()))
+    }
+
+    /// The gate counts as clear from here on.
+    pub(super) fn clear(&mut self, tag: &str) {
+        self.by_tag.entry(tag.to_string()).or_default().state = "clear".into();
+    }
+
+    /// The queue words the gate leaves on the item it held.
+    pub(super) fn queue(&self, tag: &str) -> &str {
+        self.by_tag.get(tag).map_or("", |g| &g.queue)
     }
 
     /// Whether an #rbw/ gate is pending.
@@ -726,11 +740,7 @@ impl<'a> Pass<'a> {
     /// Why the row may not dispatch whatever the judge says: its kind is off, it is a
     /// parent (which closes when its children do), or a scope hold covers its work.
     fn off(&self, l: &Loaded, row: &Row) -> String {
-        if l.kinds
-            .0
-            .iter()
-            .any(|(n, k)| n == row.kind && k.enabled != "true")
-        {
+        if l.kinds.off(row.kind) {
             return format!("kind {} is off", row.kind);
         }
         match &l.feed.parents {
@@ -769,22 +779,13 @@ impl<'a> Pass<'a> {
         ) && (judging || self.pr_rule_verdict("auth-pr", project, "agent", row.key))
     }
 
-    /// pr_rule_verdict: the row's item carries the rule as a tag, or the row's verdict in force is a
+    /// The row's item carries the rule as a tag, or the row's verdict in force is a
     /// dispatch under it.
     fn pr_rule_verdict(&self, rule: &str, project: &str, lane: &str, key: &str) -> bool {
-        sys::show(key).is_some_and(|it| has_tag(&it, rule))
-            || self
-                .verdicts
-                .get_or_init(|| latest().unwrap_or_default())
-                .iter()
-                .any(|v| {
-                    let at = |k: &str| v.at(k).as_str().unwrap_or("").to_string();
-                    at("project") == project
-                        && at("owner") == lane
-                        && at("key") == key
-                        && at("verdict") == "dispatch"
-                        && at("rule") == rule
-                })
+        sys::show(key).is_some_and(|it| has_tag(&it, rule)) || {
+            let all = self.verdicts.get_or_init(|| latest().unwrap_or_default());
+            ruled(all, rule, project, lane, key)
+        }
     }
 
     /// The worker that takes an open row; None for a row none takes that the walk does not list.
@@ -1002,6 +1003,18 @@ fn read_feed(detail_chars: usize, gates: &Gates) -> Option<Feed> {
     feed
 }
 
+/// Whether the row's verdict in force is a dispatch under `rule`.
+pub(super) fn ruled(verdicts: &[Value], rule: &str, project: &str, lane: &str, key: &str) -> bool {
+    verdicts.iter().any(|v| {
+        let is = |k: &str, want: &str| v.at(k).as_str() == Some(want);
+        is("project", project)
+            && is("owner", lane)
+            && is("key", key)
+            && is("verdict", "dispatch")
+            && is("rule", rule)
+    })
+}
+
 /// Whether `repo` took a commit in the last 24 hours, suggest's `active`.
 fn committed_today(repo: &str) -> bool {
     let args = ["log", "-1", "--since=24.hours", "--format=%h"];
@@ -1009,8 +1022,11 @@ fn committed_today(repo: &str) -> bool {
 }
 
 /// The kind registry; the Err is the exit for one that does not parse.
-fn load_kinds() -> Result<Kinds, i32> {
-    let file = PathBuf::from(var("DISPATCH_KINDS"));
+pub(super) fn load_kinds() -> Result<Kinds, i32> {
+    let file = PathBuf::from(sys::or_home(
+        "DISPATCH_KINDS",
+        ".config/fleet-dispatch/kinds.json",
+    ));
     if std::fs::File::open(&file).is_err() {
         say(
             sys::TOOL,
