@@ -81,7 +81,7 @@ fn rows(walk: &str, today: &str) -> Result<Vec<Value>, i32> {
             row
         })
         .collect();
-    let (facts, verdicts) = Facts::load(&walked)?;
+    let (facts, verdicts) = Facts::load(walked.iter())?;
     let kept = open_to_floor(&facts, &verdicts, walked, &briefs);
     Ok(suggest::rank(first_of_each(kept)))
 }
@@ -92,15 +92,12 @@ fn open_to_floor(
     walked: Vec<Value>,
     briefs: &HashMap<[String; 3], String>,
 ) -> Vec<Value> {
-    let by: HashMap<[String; 3], &Value> = verdicts
-        .iter()
-        .map(|v| (["project", "owner", "key"].map(|f| v.at(f).to_json()), v))
-        .collect();
+    let by = suggest::by_row(verdicts);
     walked
         .into_iter()
         .filter(|c| word(c, "owner") == "agent" && !facts.triage_queued(c))
         .filter_map(|mut c| {
-            let id = ["project", "owner", "key"].map(|f| c.at(f).to_json());
+            let id = suggest::row_id(&c);
             let d = by.get(&id).copied();
             if d.is_some_and(|d| facts.holds_back(&c, d)) {
                 return None;

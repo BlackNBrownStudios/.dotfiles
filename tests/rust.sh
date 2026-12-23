@@ -15,9 +15,10 @@
 #
 # THE GATES
 # ---------
-# cargo test and cargo fmt (--all, so a workspace checks its member crates) block on every
-# run. cargo clippy blocks too, unless CLIPPY=0 (a local shortcut: CI never sets it, so a
-# lint reds the pull request, not main). Clippy is a full second compile.
+# cargo test and cargo fmt (--all for a workspace root, so timebox checks its member crates; a
+# member of the .local/src workspace checks only itself) block on every run. cargo clippy blocks too, unless CLIPPY=0 (a local shortcut: CI never sets it, so a
+# lint reds the pull request, not main). Clippy is a full second compile. The members of a workspace share
+# one cargo test (cargo_runs); clippy and fmt take each member alone.
 CLIPPY="${CLIPPY:-1}"
 # RUST_TESTS=0 skips cargo test: .githooks/pre-push runs only the lint steps, the tests stay in CI.
 RUST_TESTS="${RUST_TESTS:-1}"
@@ -44,6 +45,88 @@ toolchain_ready() {
 if [ "${1:-}" = --toolchain-ready ]; then
   toolchain_ready
   exit
+fi
+
+# build_unit_of <crate dir> -> the build unit the crate gates in: the nearest directory at or above it whose
+# Cargo.toml is a [workspace] (.local/src for its members, timebox for itself), else the crate's own
+# dir. The members of one unit share one Cargo.lock and one target/, so they gate in one job
+# of the pool: two cargo runs on one target/ wait on its lock (ar-10965).
+build_unit_of() {
+  local d=$1
+  while :; do
+    if [ -f "$d/Cargo.toml" ] && grep -q '^\[workspace\]' "$d/Cargo.toml"; then
+      printf '%s\n' "$d"
+      return
+    fi
+    [ "$d" != "${d%/*}" ] || break
+    d=${d%/*}
+  done
+  printf '%s\n' "$1"
+}
+
+# build_units <crate dir>... -> one line per build unit (build_unit_of), its crates space-separated, in the order
+# each unit first appears. With no crate, every tracked crate's.
+build_units() {
+  local c u order=() i
+  declare -A of=()
+  [ $# -gt 0 ] || { mapfile -t c < <(tests/rust-crates.sh) && set -- "${c[@]}"; }
+  for c in "$@"; do
+    u=$(build_unit_of "$c")
+    [ -n "${of[$u]+x}" ] || order+=("$u")
+    of[$u]+="${of[$u]:+ }$c"
+  done
+  for i in "${order[@]}"; do printf '%s\n' "${of[$i]}"; done
+}
+# --units [crate dir...]: the units, for tests/docker.sh, which sizes the CI pool (RUST_JOBS) by them.
+if [ "${1:-}" = --units ]; then
+  shift
+  build_units "$@"
+  exit
+fi
+
+# default_on <crate dir>: its [features] has a default that is not empty.
+default_on() {
+  [ -f "$1/Cargo.toml" ] && awk '/^\[/ { s = $0 } s == "[features]" && /^default *=/ && !/\[ *\]/ { f = 1 } END { exit !f }' "$1/Cargo.toml"
+}
+
+# cargo_runs <crate dir>... -> the crates of one build unit, one line per cargo test. Members share a test run:
+# cargo unifies their features, so a crate they all use builds once, and it builds what it can at once. One
+# test run per member built fleet's lib 6 times and hub-core's 4, up to 17 min of a 20 min job (ar-11425). A member
+# with default features runs alone: a shared run would turn them on for the members that turn them off
+# (hub-core refuses to compile with fleet's `front`). So does a crate that is its own unit.
+# In a shared run a member can use a feature only another one turns on; clippy of each member alone catches that.
+cargo_runs() {
+  local c shared=() alone=()
+  for c in "$@"; do
+    if [ "$(build_unit_of "$c")" = "$c" ] || default_on "$c"; then alone+=("$c"); else shared+=("$c"); fi
+  done
+  [ ${#shared[@]} -eq 0 ] || printf '%s\n' "${shared[*]}"
+  [ ${#alone[@]} -eq 0 ] || printf '%s\n' "${alone[@]}"
+}
+
+# packages <crate dir>... -> `-p <name>` for each, by its [package] name (notes-cli's is notes).
+packages() {
+  local c n
+  for c in "$@"; do
+    n=$(awk '/^\[/ { s = $0 } s == "[package]" && /^name *=/ { gsub(/^name *= *"|".*$/, ""); print; exit }' "$c/Cargo.toml")
+    [ -n "$n" ] || { echo "rust: no [package] name in $c/Cargo.toml" >&2; return 1; }
+    printf -- '-p %s ' "$n"
+  done
+}
+
+# --packages <crate dir> <picked crate dir>...: the `-p` args of the run that tested the first among the
+# picked, for a later cargo call on it (tests.yml's phone and Tilecast steps): another selection has other
+# features, so it would build the shared crates again.
+if [ "${1:-}" = --packages ]; then
+  want=${2:-}
+  shift 2
+  while read -ra unit; do
+    while read -ra run; do
+      case " ${run[*]} " in *" $want "*) packages "${run[@]}"; exit ;; esac
+    done < <(cargo_runs "${unit[@]}")
+  done < <(build_units "$@")
+  echo "rust: $want is not among the picked crates" >&2
+  exit 1
 fi
 
 if ! command -v cargo >/dev/null 2>&1; then
@@ -97,11 +180,11 @@ fi
   exit 1
 }
 
-# RUST_JOBS: how many crates gate at once. One crate's build leaves most of a runner's cores idle
+# RUST_JOBS: how many build units (build_unit_of) gate at once. One crate's build leaves most of a runner's cores idle
 # (its own crate compiles alone at the end), and the CI rust job is the critical path of a picked
 # run: 3 crates one after another were 197 s of a 284 s job (run 44958645304). CI sets it; a
 # local push keeps the default, 1, because many worktrees push at once on this machine.
-# On CI tests/docker.sh sets it from tests/cpus.sh, at most the picked crates, with CARGO_BUILD_JOBS the share of CPUs per crate (ar-8475, ar-9048).
+# On CI tests/docker.sh sets it from tests/cpus.sh, at most the picked units, with CARGO_BUILD_JOBS the share of CPUs per unit (ar-8475, ar-9048).
 RUST_JOBS="${RUST_JOBS:-1}"
 [[ "$RUST_JOBS" =~ ^[1-9][0-9]*$ ]] || { echo "rust: RUST_JOBS must be a positive integer, got '$RUST_JOBS'" >&2; exit 1; }
 
@@ -110,62 +193,88 @@ RUST_JOBS="${RUST_JOBS:-1}"
 # workstation under 20% free (NodeDiskLow, 2026-12-02). CI already sets 0 (tests.yml, rust job).
 export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
 
-# gate_crate <dir> <ran file>: test, clippy and fmt one crate, appending each step it ran to the
-# ran file. Exit 1 when any step failed; the other steps still run and report.
-gate_crate() {
-  local crate="$1" ranf="$2" name rc=0
-  name="$(basename "$crate")"
+# cargo_step <name> <label> <pass word> <cargo args>...: one cargo command of a run, noted in $ranf (gate_unit's).
+cargo_step() {
+  local name=$1 label=$2 word=$3
+  shift 3
+  echo "$name:$label" >>"$ranf"
+  if cargo "$name" "$@"; then
+    echo "cargo $name: $label $word"
+  else
+    echo "cargo $name: $label FAILED" >&2
+    return 1
+  fi
+}
+
+# labels <crate dir>... -> their names joined by +
+labels() { local c; for c in "$@"; do basename "$c"; done | paste -sd+ -; }
+
+# gate_run <crate dir>...: test the crates of one cargo run together, then clippy and fmt each alone. Exit 1
+# when any step failed; the other steps still run and report.
+gate_run() {
+  local label rc=0 args=(--manifest-path "$1/Cargo.toml") p c all
+  label=$(labels "$@")
+  if [ $# -gt 1 ]; then
+    p=$(packages "$@") || return 1
+    read -ra p <<<"$p"
+    args=(--manifest-path "$(build_unit_of "$1")/Cargo.toml" "${p[@]}")
+  fi
 
   # --locked so CI fails on a stale Cargo.lock instead of silently resolving a newer
-  # dependency than the one committed -- the lockfiles ARE tracked here.
+  # dependency than the one committed -- the lockfiles ARE tracked here. --no-fail-fast so one
+  # crate's failed test does not hide another's. A crate that does not compile still stops the
+  # tests of the whole run (cargo test has no --keep-going); clippy below then names each such crate.
   if [ "$RUST_TESTS" = 1 ]; then
-    echo "test:$name" >>"$ranf"
-    if cargo test --manifest-path "$crate/Cargo.toml" --locked --quiet; then
-      echo "cargo test: $name PASSED"
-    else
-      echo "cargo test: $name FAILED" >&2
-      rc=1
-    fi
+    cargo_step test "$label" PASSED "${args[@]}" --locked --quiet --no-fail-fast || rc=1
   fi
 
-  # --all-targets so tests and benches are linted too, not just the bin/lib.
-  if [ "$CLIPPY" = 1 ]; then
-    echo "clippy:$name" >>"$ranf"
-    if cargo clippy --manifest-path "$crate/Cargo.toml" --locked --all-targets --quiet -- -D warnings; then
-      echo "cargo clippy: $name clean"
-    else
-      echo "cargo clippy: $name FAILED" >&2
-      rc=1
+  for c in "$@"; do
+    # One crate per clippy, never the shared run's selection: this is where each member compiles, tests
+    # included, with only the features it declares, as in a pull request that picks it alone.
+    # --all-targets so tests and benches are linted too, not just the bin/lib.
+    if [ "$CLIPPY" = 1 ]; then
+      cargo_step clippy "$(basename "$c")" clean --manifest-path "$c/Cargo.toml" --locked --all-targets --quiet -- -D warnings || rc=1
     fi
-  fi
-
-  echo "fmt:$name" >>"$ranf"
-  if cargo fmt --all --manifest-path "$crate/Cargo.toml" --check; then
-    echo "cargo fmt: $name clean"
-  else
-    echo "cargo fmt: $name FAILED (run: cargo fmt --all --manifest-path $crate/Cargo.toml)" >&2
-    rc=1
-  fi
+    # --all on a member of the .local/src workspace would format every member, so only a root takes it.
+    all=()
+    [ "$(build_unit_of "$c")" != "$c" ] || all=(--all)
+    cargo_step fmt "$(basename "$c")" clean "${all[@]}" --manifest-path "$c/Cargo.toml" --check ||
+      { echo "  run: cargo fmt ${all[*]}${all[*]:+ }--manifest-path $c/Cargo.toml" >&2; rc=1; }
+  done
   return $rc
 }
 
-# A pool of one gates each crate in the foreground, its output live on stdout and stderr. A larger
-# pool runs crates in the background, each line streamed live under its crate's name, so a hung
+# gate_unit <crate dir>... <ran file>: each cargo run of one unit in turn. Exit 1 when any failed.
+gate_unit() {
+  local ranf=${*: -1} runs r run rc=0
+  mapfile -t runs < <(cargo_runs "${@:1:$#-1}")
+  for r in "${runs[@]}"; do
+    read -ra run <<<"$r"
+    gate_run "${run[@]}" || rc=1
+  done
+  return $rc
+}
+
+# A pool of one gates each unit in the foreground, its output live on stdout and stderr. A larger
+# pool runs units in the background, each line streamed live under its crates' names, so a hung
 # crate still shows its last line. A background job ignores SIGINT, so an interrupt kills the
-# whole process group, cargo included. Each crate's status goes to a file, because `wait -n` frees
-# a slot without saying which crate finished; bash older than 4.3 has no `wait -n` and waits for all.
+# whole process group, cargo included. Each unit's status goes to a file, because `wait -n` frees
+# a slot without saying which unit finished; bash older than 4.3 has no `wait -n` and waits for all.
+mapfile -t UNITS < <(build_units "${CRATES[@]}")
 out="$(mktemp -d)" || exit 1
 trap 'rm -rf "$out"' EXIT
 [ "$RUST_JOBS" = 1 ] || trap 'trap "" INT TERM; kill -TERM 0; exit 130' INT TERM
-for i in "${!CRATES[@]}"; do
+for i in "${!UNITS[@]}"; do
+  read -ra unit <<<"${UNITS[$i]}"
   if [ "$RUST_JOBS" = 1 ]; then
-    gate_crate "${CRATES[$i]}" "$out/$i.ran"
+    gate_unit "${unit[@]}" "$out/$i.ran"
     echo $? >"$out/$i.rc"
     continue
   fi
   while [ "$(jobs -rp | wc -l)" -ge "$RUST_JOBS" ]; do wait -n 2>/dev/null || wait; done
+  label=$(labels "${unit[@]}")
   (
-    gate_crate "${CRATES[$i]}" "$out/$i.ran" 2>&1 | sed -u "s|^|[$(basename "${CRATES[$i]}")] |"
+    gate_unit "${unit[@]}" "$out/$i.ran" 2>&1 | sed -u "s|^|[$label] |"
     echo "${PIPESTATUS[0]}" >"$out/$i.rc"
   ) &
 done
@@ -173,9 +282,9 @@ wait
 
 rc=0
 ran=()
-for i in "${!CRATES[@]}"; do
+for i in "${!UNITS[@]}"; do
   [ -f "$out/$i.ran" ] && mapfile -t -O "${#ran[@]}" ran <"$out/$i.ran"
-  # No status file means the crate's subshell died before writing one: a failure, never a pass.
+  # No status file means the unit's subshell died before writing one: a failure, never a pass.
   [ "$(cat "$out/$i.rc" 2>/dev/null)" = 0 ] || rc=1
 done
 

@@ -176,6 +176,7 @@ start_parse_args() {
     case "$1" in
       --agent) lane=agent; shift; continue ;;
       --now) start_now=1; shift; continue ;;
+      --queue-only) queue_only=1; shift; continue ;;
       --project | --profile | --row | --server | --model | --brief | --resume | --cwd | --session | --window | --area | --item | --harness | --host | --mode | --prompt) ;;
       *) say "start: unknown argument: $1"; return 2 ;;
     esac
@@ -200,7 +201,6 @@ start_parse_args() {
     esac
     shift 2
   done
-  return 0
 }
 
 # start_check_args: refuses flag combinations that mean nothing (reads cmd_start's locals); returns 2 on the first
@@ -211,8 +211,8 @@ start_check_args() {
   [[ "$prompt" != -* ]] || { say "start: --prompt cannot start with -: claude would read it as a flag"; return 2; }
   case "$qmode" in '' | oneshot | plan) ;; *) say "start: --mode is oneshot or plan, not $qmode"; return 2 ;; esac
   [ -z "$qmode" ] || [ -n "$brief_file" ] || { say "start: --mode sets the item --brief makes; a queued item keeps its own"; return 2; }
+  [ -z "$queue_only" ] || [ -n "$brief_file" ] || { say "start: --queue-only leaves the item --brief makes to a pass, so it needs --brief"; return 2; }
   [ -z "$START_NOW" ] || [ -n "$brief_file" ] || { say "start: --now starts a --row past its #after gates and open #of/ children, so it needs --brief"; return 2; }
-  return 0
 }
 
 # start_pick_server: sets cmd_start's hjson (a --host's roster entry) and server (the @agents world); returns 2 or 1 with the reason
@@ -226,7 +226,6 @@ start_pick_server() {
   [ -z "$server" ] || [ -n "$resume" ] || { say "start: --server is for --resume; the agent world comes from the manifests"; return 2; }
   [ -n "$server" ] || server=$(tmux-world agents)
   [ -n "$server" ] || { say "start: no world declares @agents on this machine"; return 1; }
-  return 0
 }
 
 # start_brief_row: --brief makes the row a queue item; sets cmd_start's brief and lane, and PROMOTED through promote. Returns 2, 1 on a refused one
@@ -242,7 +241,6 @@ start_brief_row() {
   # /one-shot is not run through it twice. A row an item closed not ok left started gets a fresh item (row_restart).
   promote "$(jq -cn --arg profile "$prof" --arg project "$project" --arg lane "$lane" --arg key "$key" --arg area "$area" \
     '{profile: $profile, project: $project, owner: $lane, key: $key, area: $area}')" "" "${brief#/one-shot }" "" "$qmode" >/dev/null || return 1
-  return 0
 }
 
 # start_lock_item: before the start lock, sets cmd_start's harness (cloud routed) and verdict (the lane pick); then holds the lock on fd 7. Returns 1 when another start holds it
@@ -536,7 +534,7 @@ start_mark() { st_times+="${st_times:+, }$1 $(( SECONDS - ${st_mark:-$SECONDS} )
 #                           on the claude-reserve key (where a run pass routes a Sonnet-lane item, start_item).
 #   --brief FILE --row KEY  claim the open row (an id in any case), or take one its own item left started when it closed
 #                           cancelled or failed, promote it into a queue item with the brief as its task, and start that item as --item does. --mode plan makes it a plan item:
-#                           the session opens in plan mode and waits on the human's approval.
+#                           the session opens in plan mode and waits on the human's approval. --queue-only leaves the item queued, for a pass to start through its gates.
 #   --resume ID             a new session --session NAME in --cwd DIR running claude --resume, or, for an
 #                           item on a harness that resumes (codex), agent-codex resume on its last thread.
 #                           The sheet is not touched: the row was claimed before the reboot.
@@ -549,7 +547,7 @@ start_mark() { st_times+="${st_times:+, }$1 $(( SECONDS - ${st_mark:-$SECONDS} )
 #                           only): how agent-ask reopen hands an ended session the answer to its ask.
 #                           It leaves the pane it opened in START_PANE, which its caller clears (restore_world tags it).
 cmd_start() {
-  local base='' start_now='' START_NOW='' PROMOTE_RESTART='' PROMOTE_HAND=1 project='' prof='' lane=human agent_work=1 key='' server='' model='' pin='' brief_file='' trn='' drc='' \
+  local base='' start_now='' queue_only='' START_NOW='' PROMOTE_RESTART='' PROMOTE_HAND=1 project='' prof='' lane=human agent_work=1 key='' server='' model='' pin='' brief_file='' trn='' drc='' \
     resume='' cwd='' session='' window='' joined='' target='' area='' item='' it='' st='' flags='' ready='' harness='' prompt='' sid='' srt_out='' on='' verdict='' sbx_env='' sbx_flags='' host='' hjson='' hwhy='' rh='' qmode='' eff='' ctx='' hold='' brief cmd label origin acct mode rec size
   local st_times='' st_mark=$SECONDS st_t0=$SECONDS
   start_parse_args "$@" || return
@@ -561,6 +559,7 @@ cmd_start() {
     start_brief_row || return
     # A plan row's chain may queue no phase to start now: its first open phase waits on its own row.
     [ -n "$PROMOTED" ] || { say "start: row $key queued no item to start now: ${EPIC_TOOK:-the chain of its plan waits on its rows}"; return 0; }
+    [ -z "$queue_only" ] || { say "start: queued $PROMOTED, a pass starts it"; return 0; }
     item=$PROMOTED key=''
   elif [ -z "$item$resume" ]; then
     say "start: give exactly one of --brief, --item or --resume"
@@ -958,11 +957,12 @@ doc_ask_brief() {
 # then exits 4 (no session started, the item taken: start_item reads that as another start's), and a validate item,
 # which reviews its author's PR, is never closed by it.
 # Why: an item on a PR another session had already merged started a session that found nothing to do (#2539).
-# A merged PR whose close agent-queue refuses also returns 1 and the start goes on, with merged: put back as it was
-# (agent-land's record of a partial landing). A partial (STALE_TRY_JQ: it waits on its final landing) also has
-# own_parked_pr's fix or land stamp dropped (pr_owner_drop): that stamp named the PR while it was open, so the run would
-# be briefed to land a merged PR. Any other refusal (a start that won the race) leaves the stamps. Why: p158's #6342
-# merged at a3f450f1 as a partial, and two starts briefed "in conflict at 6df3beb69c" from its stale land_tries (ar-10647).
+# A merged PR whose close agent-queue refuses (a start that won the race) also returns 1 and the start goes on, with merged:
+# put back as it was. A partial waits on its final landing and is never closed here: it goes by every PR it still waits on
+# (partial_rest), as its open one may be in open_pr: alone, and once all of them merged its fix or land stamp from
+# own_parked_pr is dropped (pr_owner_drop, STALE_TRY_JQ), since that stamp named the PR while it was open. Why: p158's #6342
+# merged at a3f450f1 as a partial, and two starts briefed "in conflict at 6df3beb69c" from its stale land_tries (ar-10647);
+# read from pr: alone, a still open PR's try was dropped at each start and never reached its limit (ar-11355).
 STALE_TRY_JQ='(.partial // "") != "" and ((.fix_tries // "") + (.land_tries // "")) != ""'
 # The close of a red watch item rechecks its watch under the Sentinel pass lock, so it waits REAP_WATCH_WAIT_S for
 # that lock, not the loop's 600 s, the wait reap_close_ok uses; busy, the item stays queued for the next pass and no
@@ -971,9 +971,10 @@ STALE_TRY_JQ='(.partial // "") != "" and ((.fix_tries // "") + (.land_tries // "
 start_merged() {
   local info state oid rc=0 wait=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S} was=$(jq -r '.merged // ""' <<<"$2")
   [ -n "$(jq -r '.pr // ""' <<<"$2")" ] && ! jq -e '(.tags // "") | split(" ") | index("validate")' <<<"$2" >/dev/null || return 1
-  info=${3:-$(item_pr_state "$1" "$2")} || return 1
+  info=${3:-$(item_pr_state "$1" "$(jq -c "$PARTIAL_REST_JQ"' if .partial == "yes" and partial_rest != [] then .pr = (partial_rest | join(" ")) else . end' <<<"$2")")} || return 1
   read -r state oid _ <<<"$info"; oid=${oid#-} oid=${oid//,/ }
   [ "$state" = MERGED ] && [ -n "$oid" ] && own_record "$1" "$2" || return 1
+  [ "$(jq -r '.partial // ""' <<<"$2")" != yes ] || { ! jq -e "$STALE_TRY_JQ" <<<"$2" >/dev/null || logline "start: queue item $1: its PR $(jq -r '.own_pr // .pr' <<<"$2") merged but it does not close yet (a partial); its fix or land try on that PR $(pr_owner_drop "$1" "$2" && echo 'dropped, so its run does the rest' || echo 'did not drop (agent-queue set failed): its brief may name a merged PR')"; return 1; }
   # Proven: the forge read each of these PRs merged just now.
   AQ_PR_PROVEN=1 agent-queue set "$1" "pr=$(jq -r .pr <<<"$2")" "merged=$oid" >/dev/null || return 1
   SENTINEL_LOCK_WAIT=$wait agent-queue move "$1" done --status ok --if queued >/dev/null || rc=$?
@@ -982,8 +983,7 @@ start_merged() {
     logline "start: queue item $1 not started: its PR $(jq -r .pr <<<"$2") merged, and its close found a lock busy (exit 75, waited ${wait}s); it stays queued for the next pass"
     say "start: $1 not started: its PR $(jq -r .pr <<<"$2") merged but its close found a lock busy; it stays queued"; return 0
   fi
-  [ "$rc" = 0 ] || { agent-queue set "$1" "merged=$was" >/dev/null; ! jq -e "$STALE_TRY_JQ" <<<"$2" >/dev/null ||
-    logline "start: queue item $1: its PR $(jq -r .pr <<<"$2") merged but it does not close yet (a partial, exit $rc); its fix or land try on that PR $(pr_owner_drop "$1" "$2" && echo 'dropped, so its run does the rest' || echo 'did not drop (agent-queue set failed): its brief may name a merged PR')"; return 1; }
+  [ "$rc" = 0 ] || { agent-queue set "$1" "merged=$was" >/dev/null; return 1; }
   logline "start: queue item $1 not started: its PR $(jq -r .pr <<<"$2") merged; closed done"
   say "start: $1 not started: its PR $(jq -r .pr <<<"$2") already merged; closed done"
   close_row "$1" open || true

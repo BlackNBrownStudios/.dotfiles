@@ -141,7 +141,7 @@ const flowStats = {
 // Projects: hub_core::projects.
 const projects = {
   table: table(6, ["project", "state", "profile", "stage", "version", "prio", "intake", "open", "net7d", "doing", "hot", "done", "7d", "pts", "pts7d", "window", "due", "pace", "run", "wait", "queued", "shipped", "oldest"], ["all", "in flight", "waiting"], { profile: ["personal", "bnb"], stage: ["alpha", "beta"], state: ["on track", "at risk", "late"] }),
-  cards: rows(6, (i) => ({ name: `${pick(PROJECTS, i)}${i === 5 ? "-web" : ""}`, state: pick(["on track", "at risk", "late"], i), state_level: pick(["ok", "warn", "bad"], i), profile: pick(["personal", "bnb", "gigantic"], i), stage: pick(["alpha", "beta", "live"], i), version: `0.${i}.${i + 2}`, prio: i + 1, progress: { open: 40 - i * 4, done: 60 + i * 3, closed_7d: 11 - i, done_weight: 90 + i * 4, closed_weight_7d: 15 - i }, doing: 2 + i % 2, hot: i % 3, net7d_cell: i % 2 ? "-40" : "+12", growing: i % 2 === 0, window: { version: `0.${i}.${i + 2}`, committed: 80 - i * 5, delivered: 20 + i * 3, due: "2026-11-30", days_left: 12 - i }, window_says: `${20 + i * 3}/${80 - i * 5} due 11-30`, window_cell: `${20 + i * 3}/${80 - i * 5}`, due_cell: `${12 - i}d`, pace: 1.4 + i / 10, running: [], waiting: i % 2, queued: 4 - i % 3, today: { shipped: 3 - i % 3, checks: i % 2 }, oldest: iso(ago(4000 + i * 1000)), summary: TEXT[i], goal: shown("note", pick(TEXT, i + 1)), counts: { open: 40 - i * 4 }, note_says: "", status: { headline: { role: "note", text: TEXT[i] }, rows: [["Done", pick(TEXT, i + 1)], ["Doing", pick(TEXT, i + 2)], ["Next", pick(TEXT, i + 3)], ["Needs you", "nothing."]].map(([l, v]) => ({ label: { role: "chip", text: l }, value: { role: "note", text: v } })) }, status_date: "2026-11-21" })),
+  cards: rows(6, (i) => ({ name: `${pick(PROJECTS, i)}${i === 5 ? "-web" : ""}`, state: pick(["on track", "at risk", "late"], i), state_level: pick(["ok", "warn", "bad"], i), profile: pick(["personal", "bnb", "gigantic"], i), stage: pick(["alpha", "beta", "live"], i), version: `0.${i}.${i + 2}`, prio: i + 1, progress: { open: 40 - i * 4, done: 60 + i * 3, closed_7d: 11 - i, done_weight: 90 + i * 4, closed_weight_7d: 15 - i }, doing: 2 + i % 2, hot: i % 3, net7d_cell: i % 2 ? "-40" : "+12", growing: i % 2 === 0, window: { version: `0.${i}.${i + 2}`, committed: 80 - i * 5, delivered: 20 + i * 3, due: "2026-11-30", days_left: 12 - i }, window_says: `${20 + i * 3}/${80 - i * 5} due 11-30`, window_cell: `${20 + i * 3}/${80 - i * 5}`, due_cell: `${12 - i}d`, pace: 1.4 + i / 10, running: [], waiting: i % 2, queued: 4 - i % 3, today: { shipped: 3 - i % 3, checks: i % 2 }, oldest: iso(ago(4000 + i * 1000)), summary: [`v0.1.${i} window ${i}/84 rows, due 11-22 (4 days left)`, "closed 103 in 7d, 239 in 28d", "no target"], goal: shown("note", pick(TEXT, i + 1)), counts: { open: 40 - i * 4 }, note_says: "", status: { headline: { role: "note", text: TEXT[i] }, rows: [["Done", pick(TEXT, i + 1)], ["Doing", pick(TEXT, i + 2)], ["Next", pick(TEXT, i + 3)], ["Needs you", "nothing."]].map(([l, v]) => ({ label: { role: "chip", text: l }, value: { role: "note", text: v } })) }, status_date: "2026-11-21" })),
   unlinked: [], errors: [],
 };
 
@@ -151,8 +151,7 @@ const deliverables = {
   rows: rows(5, (i) => ({ project: pick(PROJECTS, i), profile: "personal", id: `ep-${i + 1}`, title: shown("title", TEXT[i]), system: pick(["gameplay", "ui", "save"], i), done: 9 - i, total: 15, percent: 60 - i * 7, done_says: shown("chip", `${60 - i * 7}% ${9 - i}/15`), step: pick(["rows", "landed", "plan"], i), brief_says: shown("chip", pick(["yes", "no"], i)), plan_says: shown("chip", `${i}/5`), prs: i, eta: ago(-1440 * (i + 1)), eta_day: `11-${14 + i}`, track: pick(["behind", "verify", "on track"], i) })),
   verify: 2, on_track: 1, behind: 2, coverage: { linked: 1013, open_rows: 2600, none: ["infra", "demo-web"] },
   says: "Deliverables (5 open, 2 ready to verify, 1 on track, 2 behind)",
-  coverage_says: shown("note", "Coverage: 1,013 linked / 2,600 open rows (39%); no feature epic: infra, demo-web"),
-  legend: "percent is the epic's rows by size (#size/s 1, m 3, l 8), then rows done/all",
+  coverage_says: shown("note", "Coverage: 1,013 linked / 2,600 open rows (39%)"), no_epic_says: shown("note", "no feature epic: infra, demo-web"),
 };
 
 // Coverage: hub_core::departments, every typed project's department cells, worst first.
@@ -176,7 +175,7 @@ const stages = {
   table: table(5, ["project", "type", "stage", "next", "met", "failing", "filed"], ["all", "failing", "met", "not read"], { type: ["game", "app", "infra"], stage: STAGES.slice(1) }),
   rows: rows(5, (i) => ({ name: pick(PROJECTS, i), profile: pick(["personal", "bnb"], i), type: pick(["game", "app", "infra"], i), stage: STAGES[1 + (i % 4)], next: shown("next", STAGES[Math.min(4, 2 + (i % 4))]), met: 4 + i, total: 9, fail: i < 3 ? 3 - i : 0, todo: 2, human: 1, filed_open: 3 - (i % 3), filed_closed: i, error: i === 4 ? shown("note", "project-stage-check: no stage beta-2 in stages.md") : null, state: i === 4 ? "not read" : i < 3 ? "failing" : "met", met_says: shown("chip", i === 4 ? "" : `${4 + i}/9`), filed_says: shown("chip", `${3 - (i % 3)}/${i}`) })),
   says: shown("note", ""), gate_says: shown("note", "report only until 2026-11-19 (in 6 days), then a failing row blocks a stage move"), gate_level: "warn",
-  filer_says: shown("note", "nightly, last 04:30 today: 6 filed, 1 met and closed, 0 epics opened"), filer_level: "",
+  filer_says: shown("note", "last 04:30 today: 6 filed, 1 met, 0 epics"), filer_level: "",
   kinds_says: shown("note", "on fix feat chore docs; off legal store"), kinds_level: "", failing: 4, doc: "~/.local/src/docs/stages.md", filer_href: "#schedules?q=name:=project-index",
 };
 const stageReqs = {
@@ -238,7 +237,7 @@ const board = {
 const FLOW_STATES = ["inbox", "backlog", "queued", "running", "review", "done"];
 const STAGE_ACTIONS = { backlog: ["start", "promote", "demote", "prio", "drop"], queued: ["dispatch-start", "item-return", "item-cancel"], running: ["interrupt", "park", "stop", "item-cancel"], review: ["item-requeue", "hold-repo", "item-cancel"], done: ["item-reopen"], inbox: [] };
 const tasks = {
-  today: "2026-11-21", count: "48 tasks: 6 inbox, 12 backlog, 6 queued, 3 running, 5 review, 16 done", errors: [],
+  today: "2026-11-21", count: "48 rows on every task", errors: [],
   table: table(8, TASK_COLS, ["every task", "agents", "epics", "tree", "all", "in progress", "held", "filed today", "urgent", "requested", "done"], { project: PROJECTS.slice(0, 3), owner: ["agent", "human"], priority: ["high", "normal"], stage: FLOW_STATES, source: ["board", "queue", "inbox"] }),
   rows: rows(8, (i) => ({ key: `ar-${1100 + i}`, sheet: "", raw: `- [ ] ${TEXT[i]}`, label: "Now", when: pick(["queued, ETA 14:10", "", "running 40m"], i), id: `ar-${1100 + i}`, priority: pick(["high", "normal", "low"], i), project: pick(PROJECTS, i), lane: pick(["agent", "human"], i), owner: pick(["agent", "human"], i), depth: 0, state: "todo", version: "", size: pick(["s", "m"], i), tier: "", since: iso(ago(2000 + i * 300)), text: TEXT[i], title: shown("name", TEXT[i]), summary: shown("sub", ""), epic: i % 2 ? "" : "ui to standard", tags: [], type: pick(["fix", "feat"], i), area: "ui", stage: pick(FLOW_STATES, i), source: pick(["board", "queue", "inbox"], i), worker: i % 3 ? "" : `agent-${i}`, item: i % 2 ? "" : `task-${i}`, pr: "", account: "", started: "", why: "", verdict: "", blocked: [], actions: STAGE_ACTIONS[pick(FLOW_STATES, i)] })),
 };
@@ -275,7 +274,7 @@ const agentLanes = {
   rows: rows(12, (i) => ({ below: pick(LANE, i)[7] === "below", cells: Object.fromEntries(LANE_COLS.map((c, k) => [c, pick(LANE, i)[k]])) })),
   errors: [], work_days: 7,
 };
-const capacity = { parts: [{ text: { role: "note", text: "39 live" }, warn: false, quiet: true, action: null, confirm: { role: "note", text: "" } }, { text: { role: "note", text: "shepherd timer stopped" }, warn: true, quiet: false, action: "runners-reload", confirm: { role: "note", text: "Reload the runners?" } }], unlinked: 0, live: 39, errors: [] };
+const capacity = { parts: [{ text: { role: "note", text: "14 hand, 18 dispatched (0/40 run units), 7 other" }, warn: false, quiet: true, action: null, confirm: { role: "note", text: "" } }, { text: { role: "note", text: "shepherd timer stopped" }, warn: true, quiet: false, action: "runners-reload", confirm: { role: "note", text: "Reload the runners?" } }], unlinked: 0, errors: [] };
 // GET /api/action: hub-core action_table rows as a page reads them, the ones the bars draw.
 const row = (name, label, on, o = {}) => ({ name, label, describe: `${label.toLowerCase()} it`, danger: false, confirm: "once", on, params: [], ...o });
 const TARGET = [{ name: "target", kind: "word", required: true }];
@@ -314,7 +313,9 @@ const jobs = {
   window_secs: 86400, at: NOW, ci: { level: "ok", says: "CI green" }, errors: [],
 };
 // Runners: hub_core::ci's head and its tables, each under its view as infra.rs renders them.
-infra.ci = { hosts: 3, slots: 6, busy: 4, queued: 1, oldest: ago(25), red: [], day: { runs: 40, pass: 0.9, failed_main: 1, failed_branch: 3, cancelled: 2, cancelled_share: 0.05, local: 5, local_pass: 0.8, read: true }, local: { says: { role: "note", text: "Local Unity: 3 failed in 24h" }, n: 3, level: "bad", href: "#infra/jobs?q=source%3Aunity%20result%3Afail%20result%3Atimeout%20result%3Aerror", link: null } };
+infra.ci = { glance: { busy: 73, queued: 145, up: 19, expected: 19, pending_line: null, units: null,
+    head: shown("note", "73 jobs running, 15 runs (145 jobs) waiting (oldest 1h19m), drains in ~17m at 37 jobs/h (light last), CPU used 91/144 cores (63%), 19/19 runners up, 2053 done 1h (98% passed), 31185 done 24h, 98% passed"),
+    line: shown("note", "73 running, 145 waiting (oldest 1h19m), 19/19 runners up"), drain_line: shown("note", "drains in ~17m at 37 jobs/h (light last)") }, hosts: 3, slots: 6, busy: 4, queued: 1, oldest: ago(25), red: [], day: { runs: 40, pass: 0.9, failed_main: 1, failed_branch: 3, cancelled: 2, cancelled_share: 0.05, local: 5, local_pass: 0.8, read: true }, local: { says: { role: "note", text: "Local Unity: 3 failed in 24h" }, n: 3, level: "bad", href: "#infra/jobs?q=source%3Aunity%20result%3Afail%20result%3Atimeout%20result%3Aerror", link: null } };
 infra.tables = {
   machines: { rows: [], table: table(0, ["machine", "state", "booked", "cpu", "6h", "load", "mem", "temp", "disk", "running", "next", "up"]) },
   pools: { rows: [], table: table(0, ["pool", "running", "waiting", "oldest", "done_1h", "done_5h", "done", "usual", "pass", "machines"]) },
@@ -531,7 +532,7 @@ const costs = {
   totals_note: "7d and 30d are whole nightly days to the newest snapshot; the cut table's 24h is the live file",
   fleet_cost: {
     why: null, usd: shown("chip", "$859"), cash: shown("chip", "$320"), burn: shown("chip", "$539"), as_of: NOW - 600, stale: false,
-    coverage: shown("note", "69% of tokens estimated: 275 of 453 sessions have no cost telemetry"),
+    coverage: shown("note", "69% of tokens estimated, in 275 of 453 sessions"),
     unpriced: [shown("note", "32M tokens of claude-sonnet-4-6 in 1 session not in the total, no billed sessions")],
     foot: shown("note", "% is of the whole fleet's 24h cost. \"estimated\" is priced from tokens at rates fitted to measured sessions."),
   },
@@ -726,7 +727,7 @@ const tests = {
   lanes: [
     testLane("test.yml", [testRun(43001, { event: "schedule" }), testRun(43000, { state: "green", level: "ok", branch: "feat/yard" })], rows(4, (i) => ({ ...suite(i), history: histOf(i), flake: i % 2 ? 40 : 0 }))),
     testLane("playmode.yml", [testRun(43002, { state: "green", level: "ok", event: "schedule" })], rows(1, suite), { totals: { suites: 1, tests: 34, passed: 33, failed: 0, skipped: 1, failed_suites: 0, time: 65 }, says: "34 tests in 1 suite: 0 failed, 1 skipped, 33 passed" }),
-    { workflow: "soak.yml", run: null, pinned: false, runs: [], says: "", totals: { suites: 0, tests: 0, passed: 0, failed: 0, skipped: 0, failed_suites: 0, time: 0 }, rows: [], fold: null, note: "soak.yml: no finished run in the ledger (a cancelled or skipped run is not listed)", errors: [], table: table(0, ["state", "tier", "suite", "tests", "failed", "quarantined", "skipped", "time"], ["all"], {}) },
+    { workflow: "soak.yml", run: null, pinned: false, runs: [], says: "", totals: { suites: 0, tests: 0, passed: 0, failed: 0, skipped: 0, failed_suites: 0, time: 0 }, rows: [], fold: null, note: "soak.yml: no finished run in the ledger", errors: [], table: table(0, ["state", "tier", "suite", "tests", "failed", "quarantined", "skipped", "time"], ["all"], {}) },
   ],
   errors: [],
   table: table(5, ["state", "tier", "suite", "tests", "failed", "quarantined", "skipped", "time"], ["all", "failed", "quarantined", "skipped", "passed"], { tier: ["EditMode", "PlayMode"] }),

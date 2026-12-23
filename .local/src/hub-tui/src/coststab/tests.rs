@@ -33,7 +33,7 @@ fn costs() -> Costs {
             landed: 3,
             landed_n: 4,
             priced: 3,
-            cost_usd: Some(9.0),
+            work_usd: Some(9.0),
             source: "list".into(),
             ..Eval::default()
         }],
@@ -120,9 +120,7 @@ fn fleet_block() -> FleetCost {
         cash: Shown::chip("$310"),
         burn: Shown::chip("$538"),
         as_of: Some(1_000_000),
-        coverage: Shown::note(
-            "71% of tokens estimated: 280 of 458 sessions have no cost telemetry",
-        ),
+        coverage: Shown::note("71% of tokens estimated, in 280 of 458 sessions"),
         unpriced: vec![Shown::note(
             "32M tokens of claude-sonnet-4-6 in 3 sessions not in the total, no billed sessions",
         )],

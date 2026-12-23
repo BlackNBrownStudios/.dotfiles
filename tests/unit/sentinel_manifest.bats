@@ -463,6 +463,35 @@ EOF
   assert_success
 }
 
+@test "--strict refuses confirm: 1 on a probe of a synced store, whatever its confirm_why (ar-11187)" {
+  # queue-plan-drift said "a line it prints stands until someone ticks the box"; the tick was in transit.
+  local cmd
+  for cmd in 'agent-queue plan-drift' '"$HOME/.local/bin/agent-hold" aged' 'kblab ask list' \
+    'fleet-bench chain --check lag' 'fleet-dispatch class-starved' 'ls ~/.agent/plans/x.md' \
+    'grep -c x ~/.notes/lab/projects/agent-board.md' 'ls "$AGENT_STORE_DIR/queue"'; do
+    legible; without probe; without target; without expect_status
+    printf '%s\n' 'probe: command' "expect_cmd: >-" "  $cmd" 'confirm: 1' \
+      'confirm_why: It compares two local stores, so a line stands until someone ticks the box.' >> "$M"
+    run "$SM" validate --strict "$M"
+    assert_failure
+    assert_output --partial "a store synced between machines"
+    assert_output --partial "a window longer than two intervals"
+    run "$SM" validate "$M"
+    assert_success
+    without confirm
+    run "$SM" validate --strict "$M"
+    assert_success
+  done
+}
+
+@test "--strict takes confirm: 1 with a reason on a probe whose name only starts like a store verb" {
+  legible; without probe; without target; without expect_status
+  printf '%s\n' 'probe: command' 'expect_cmd: agent-queue-depth --grew' 'confirm: 1' \
+    'confirm_why: The probe compares a counter with the last pass.' >> "$M"
+  run "$SM" validate --strict "$M"
+  assert_success
+}
+
 @test "--strict takes a watch with no confirm, and one above 1, with no confirm_why" {
   legible
   run "$SM" validate --strict "$M"

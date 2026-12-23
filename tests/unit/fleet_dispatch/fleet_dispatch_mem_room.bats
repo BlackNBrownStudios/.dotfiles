@@ -5,6 +5,8 @@
 
 load 'main'
 
+export DISPATCH_SLICE_BURST_MIB=1024   # under every slice's 20% here but the 4 GiB container's; the burst case below sets its own
+
 # hp-victus 2026-12-08, in kB: MemTotal 33.3 GB, MemAvailable 52%, its k3s pods booking 15.34 GB and holding 12.57 GB.
 HPV_TOTAL=32536540 HPV_AVAIL=17162760 HPV_PODS=12275390 HPV_BOOKED=14980468
 
@@ -15,7 +17,26 @@ HPV_TOTAL=32536540 HPV_AVAIL=17162760 HPV_PODS=12275390 HPV_BOOKED=14980468
   assert_output '7 0 30 16.4 GiB available less the 20% floor (6.2), the 2.6 its k3s pods book but do not use: 7.6 GiB, 7 sessions of 1024 MiB'
   # Its agent_mem slice (9 GiB MemoryMax, 2 GiB held) is the tighter bound: 7.2 above the floor less 2 is 5.2.
   run mem_room "mem $HPV_TOTAL $HPV_AVAIL $HPV_PODS 9437184 2097152 0" "$HPV_BOOKED"
-  assert_output '5 0 72 its slice MemoryMax 9.0 GiB less the 20% floor and the 2.0 it holds: 5.2 GiB, 5 sessions of 1024 MiB'
+  assert_output '5 0 72 its slice MemoryMax 9.0 GiB less the 1.8 floor and the 2.0 it holds: 5.2 GiB, 5 sessions of 1024 MiB'
+}
+
+@test "mem_room: a slice keeps what its sessions grow by together, not a percent of a small slice (ar-11356)" {
+  export DISPATCH_HOST_MEM_MIN_PCT=20 DISPATCH_SLICE_BURST_MIB=4096 WAKE_SETTLE_MIN=5
+  # hp-victus 2026-12-22 08:57: a 6 GiB slice holding 4.1 GiB, its settled sessions idle at 97 MiB each.
+  run mem_room $'mem 32536540 23341452 2793647 6291456 4327327 0 109996\ns 99328 3600'
+  assert_output --regexp '^0 0 0 its slice MemoryMax 6\.0 GiB less the 4\.0 floor and the 4\.1 it holds: 0\.0 GiB, 0 sessions'
+  # The same slice with 1 GiB held has room for the 1 GiB left above the floor.
+  run mem_room $'mem 32536540 23341452 2793647 6291456 1048576 0 0\ns 99328 3600'
+  assert_output --regexp '^10 0 50 its slice MemoryMax 6\.0 GiB less the 4\.0 floor '
+  # NEGATIVE CONTROL: with no burst kept, the 29 sessions' slice read room for 7 more.
+  DISPATCH_SLICE_BURST_MIB=0 run mem_room $'mem 32536540 23341452 2793647 6291456 4327327 0 109996\ns 99328 3600'
+  assert_output --regexp '^7 0 [0-9]+ its slice MemoryMax 6\.0 GiB less the 1\.2 floor '
+  # razer-laptop's 20 GiB slice: its 20% is the burst already, so its room does not move.
+  run mem_room $'mem 32113908 25381116 180595 20971520 8374529 1360399 889320\ns 91136 3600'
+  local at_burst=$output
+  DISPATCH_SLICE_BURST_MIB=0 run mem_room $'mem 32113908 25381116 180595 20971520 8374529 1360399 889320\ns 91136 3600'
+  assert_equal "$at_burst" "$output"
+  assert_output --partial 'its slice MemoryMax 20.0 GiB less the 4.0 floor'
 }
 
 @test "mem_room: a booking its pods do not hold, or one whose use is unread, comes off whole; at 25% free that is under the floor" {
@@ -98,7 +119,7 @@ HPV_TOTAL=32536540 HPV_AVAIL=17162760 HPV_PODS=12275390 HPV_BOOKED=14980468
   assert_success
   # 4 GiB limit, 1 GiB held (2 GiB current less 1 GiB file cache: no session is live, so the active file nets off), against the fixture host's 60 GiB available.
   assert_line --index 0 'mem 67108864 62914560 - 4194304 1048576 0 0'
-  # The room follows that limit: 4.0 less the 20% floor and the 1.0 held is 2.2 GiB, not the host's 60.
+  # The room follows that limit: 4.0 less the 1.0 floor and the 1.0 held is 2.0 GiB, not the host's 60.
   DISPATCH_HOST_MEM_MIN_PCT=20 run mem_room "$output"
   assert_output --regexp '^2 0 .* its slice MemoryMax 4\.0 GiB '
   # A user slice that reads wins over the root's memory.max.
@@ -152,7 +173,7 @@ HPV_TOTAL=32536540 HPV_AVAIL=17162760 HPV_PODS=12275390 HPV_BOOKED=14980468
   assert_success
   assert_equal "$(jq -r '"\(.why)|\(.free)|\(.max_live)|\(.booked.mem_kb)"' <<<"$output")" "|5|5|$HPV_BOOKED"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
-  assert_output --partial '5/5 free	open; its slice MemoryMax 9.0 GiB less the 20% floor and the 2.0 it holds: 5.2 GiB, 5 sessions of 1024 MiB'
+  assert_output --partial '5/5 free	open; its slice MemoryMax 9.0 GiB less the 1.8 floor and the 2.0 it holds: 5.2 GiB, 5 sessions of 1024 MiB'
   refute_output --partial 'under the 20% floor'
 }
 
@@ -165,7 +186,7 @@ HPV_TOTAL=32536540 HPV_AVAIL=17162760 HPV_PODS=12275390 HPV_BOOKED=14980468
   run "$REPO_ROOT/.local/bin/fleet-dispatch" mem
   assert_line --index 0 'mem 67108864 62914560 - 20971520 16777216 0 11534336'
   DISPATCH_HOST_MEM_MIN_PCT=20 run mem_room "$output"
-  assert_output --regexp '^0 0 0 its slice MemoryMax 20\.0 GiB less the 20% floor and the 16\.0 it holds, 11\.0 of it tmpfs \(/tmp, /dev/shm\): '
+  assert_output --regexp '^0 0 0 its slice MemoryMax 20\.0 GiB less the 4\.0 floor and the 16\.0 it holds, 11\.0 of it tmpfs \(/tmp, /dev/shm\): '
   # NEGATIVE CONTROL: 1 GiB of tmpfs in the same slice is no quarter of it, and the line names none.
   printf 'anon 5368709120\nshmem 1073741824\n' > "$slice/memory.stat"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" mem
@@ -173,5 +194,5 @@ HPV_TOTAL=32536540 HPV_AVAIL=17162760 HPV_PODS=12275390 HPV_BOOKED=14980468
   refute_output --partial 'tmpfs'
   # NEGATIVE CONTROL: a worker on an older fleet-dispatch sends no shmem field and reads as before.
   DISPATCH_HOST_MEM_MIN_PCT=20 run mem_room 'mem 67108864 62914560 - 20971520 16777216 0'
-  assert_output --regexp '^0 0 0 its slice MemoryMax 20\.0 GiB less the 20% floor and the 16\.0 it holds: '
+  assert_output --regexp '^0 0 0 its slice MemoryMax 20\.0 GiB less the 4\.0 floor and the 16\.0 it holds: '
 }

@@ -126,7 +126,7 @@ fn drop_args(args: &[String]) -> Result<DropArgs, i32> {
 /// --quote: 14 of 43 approvals in 7 days asked only whether to drop such an item (ar-8459). --why names what is
 /// the same or what the PR did: the evidence proves the twin is live or the PR merged, never that it is this
 /// work, so the claim is the caller's and stays on the item as cancel_why:. It closes with cancel_as: duplicate
-/// or done, so fleet-dispatch reap drops the board row with it (cancel_drop). agent-ask post refuses an approval
+/// or done, so fleet-dispatch reap drops the board row with it (drop_cancelled). agent-ask post refuses an approval
 /// for an item drop-evidence finds evidence for.
 pub fn drop(args: &[String]) -> i32 {
     transition(args, |s| drop_in(s, args).err().unwrap_or(0))
@@ -574,49 +574,43 @@ pub(super) fn dead_cause(w: &World, f: &Path) -> String {
     c
 }
 
-/// Refuse when a session or script cancels an item that lists a PR still open which no other live item owns:
-/// nothing reads a closed item's PRs again, so the PR is stranded (ar-9849: private #302 and #453,
-/// bnb-game-servers#67 and tilecast#47 sat so). Not landed is each open_pr: ref, and each pr: ref while merged: is
-/// empty (agent-land empties it while any of them is open). A PR merged or closed passes, and so does one another
-/// live item lists, as the PR was handed to it; one its forge cannot read holds, since it may be open. A validate
-/// item lists the PR it reviews and owns none, so it is not held. Under the writer's lock, as every caller holds
-/// it; the state is read now (a MERGED one stays cached), as the retry after closing or landing the PR must see
-/// it, and only an item with such a PR asks. The human at a terminal or the Queue tab is not held, as in guard.
-fn pr_guard(w: &World, f: &Path) -> Result<(), i32> {
-    if who().is_empty() {
-        return Ok(());
-    }
-    let field = |k: &str| store::field(f, k);
-    if field("tags").split_whitespace().any(|t| t == "validate") {
-        return Ok(());
-    }
-    let slug = field("slug");
-    let mut refs = field("open_pr");
-    if field("merged").is_empty() {
-        refs = format!("{refs} {}", field("pr"));
-    }
+/// Each PR ref in `words` its forge does not read as merged or closed, with the state read (`unreadable` for none:
+/// it may be open), one of each ref, case folded. Read now (a MERGED one stays cached), as the retry after closing
+/// or landing the PR must see it.
+pub(super) fn unlanded(w: &World, words: &str) -> Vec<(String, String)> {
     let shape = Ere::new("^[^/[:space:]]+/[^#[:space:]]+#[0-9]+$");
-    let mut refs: Vec<&str> = refs
+    let mut refs: Vec<&str> = words
         .split_whitespace()
         .filter(|r| shape.is_match(r))
         .collect();
     // sort -uf: one of each ref, case folded.
     refs.sort_by_key(|r| r.to_ascii_lowercase());
     refs.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
-    if refs.is_empty() {
-        return Ok(());
-    }
     let mut ev = Eval::new(w);
+    refs.into_iter()
+        .map(|r| (r.to_string(), ev.pr_state_now(r)))
+        .filter(|(_, st)| st != "MERGED" && st != "CLOSED")
+        .map(|(r, st)| match st.as_str() {
+            "" => (r, "unreadable".to_string()),
+            _ => (r, st),
+        })
+        .collect()
+}
+
+/// The PRs of `words` that `slug` alone holds: each unlanded one no other live item lists, as a PR another lists was
+/// handed to it.
+pub(super) fn stranded(w: &World, slug: &str, words: &str) -> Result<Vec<(String, String)>, i32> {
+    let open = unlanded(w, words);
+    if open.is_empty() {
+        return Ok(open);
+    }
     let items = owners::active_items(&w.dir);
-    for r in refs {
-        let st = ev.pr_state_now(r);
-        if st == "MERGED" || st == "CLOSED" {
-            continue;
-        }
+    let mut out = Vec::new();
+    for (r, st) in open {
         let ask = Ask {
             kind: "pr",
-            value: r,
-            me: &slug,
+            value: &r,
+            me: slug,
             own_plan: "",
             ..Ask::default()
         };
@@ -625,15 +619,40 @@ fn pr_guard(w: &World, f: &Path) -> Result<(), i32> {
                 "{slug}: could not check the queue for another item owning PR {r}"
             ))
         })?;
-        if !own.is_empty() {
-            continue;
+        if own.is_empty() {
+            out.push((r, st));
         }
-        let (repo, n) = r.split_once('#').unwrap_or((r, ""));
-        let st = if st.is_empty() { "unreadable" } else { &st };
-        // gate: aq-cancel-guard
-        return Err(die(format!("{slug} lists PR {r}, {st} here, and no other live item owns it, so closing {slug} strands it: land it (agent-land {n} --item {slug}), close it (gh pr close {n} -R {repo}) and drop again, hand it to the live item that takes it over (agent-queue set <that item> open_pr={r}, its PR body naming that item), or move {slug} to review until it merges (fleet-dispatch reap closes it then)")));
     }
-    Ok(())
+    Ok(out)
+}
+
+/// Refuse when a session or script cancels an item that lists a PR still open which no other live item owns:
+/// nothing reads a closed item's PRs again, so the PR is stranded (ar-9849: private #302 and #453,
+/// bnb-game-servers#67 and tilecast#47 sat so). Each open_pr: and pr: ref is read on its forge, whatever merged:
+/// says, since a session can write merged: (ar-11262). A validate item lists the PR it reviews and owns none, so it
+/// is not held. Under the writer's lock, as every caller holds it. The human at a terminal or the Queue tab is not
+/// held, as in guard.
+fn pr_guard(w: &World, f: &Path) -> Result<(), i32> {
+    if who().is_empty() {
+        return Ok(());
+    }
+    pr_held(w, f)
+}
+
+/// pr_guard's check, whoever calls.
+fn pr_held(w: &World, f: &Path) -> Result<(), i32> {
+    let field = |k: &str| store::field(f, k);
+    if field("tags").split_whitespace().any(|t| t == "validate") {
+        return Ok(());
+    }
+    let slug = field("slug");
+    let refs = format!("{} {}", field("open_pr"), field("pr"));
+    let Some((r, st)) = stranded(w, &slug, &refs)?.into_iter().next() else {
+        return Ok(());
+    };
+    let (repo, n) = r.split_once('#').unwrap_or((&r, ""));
+    // gate: aq-cancel-guard
+    Err(die(format!("{slug} lists PR {r}, {st} here, and no other live item owns it, so closing {slug} strands it: land it (agent-land {n} --item {slug}), close it (gh pr close {n} -R {repo}) and drop again, hand it to the live item that takes it over (agent-queue set <that item> open_pr={r}, its PR body naming that item), or move {slug} to review until it merges (fleet-dispatch reap closes it then)")))
 }
 
 /// The first `<key>: ` line's value in an ask file (sed's `/^key: /{s///p;q;}`).
@@ -858,7 +877,29 @@ fn record_only(slug: &str, why: &str, by: &str) -> Result<(), i32> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::hold::tests::{item, pr_glue, world};
     use super::*;
+    use crate::test_util::Scratch;
+
+    #[test]
+    fn an_open_pr_holds_its_item_whatever_merged_says_and_a_landed_or_handed_off_one_does_not() {
+        let s = Scratch::new("cancel-pr-held");
+        let mut w = world(&s);
+        w.glue = pr_glue(&s);
+        // One item, rewritten: two that list the same PR would each own the other's.
+        let held = |head: &str| pr_held(&w, Path::new(&item(&w, "running", "x", head))).is_err();
+        assert!(held("pr: o/r#1\nmerged: deadbeef\n"));
+        assert!(held("open_pr: o/r#1\n"));
+        assert!(held("pr: o/r#4\nmerged: deadbeef\n"), "unreadable");
+        assert!(held("pr: o/r#3 o/r#1\nmerged: abc deadbeef\n"));
+        // Negative controls: landed, closed, a validate item, no PR.
+        assert!(!held("pr: o/r#3 o/r#2\nmerged: abc\n"));
+        assert!(!held("pr: o/r#1\ntags: validate\n"));
+        assert!(!held(""));
+        // Another live item lists it: it was handed over.
+        item(&w, "queued", "taker", "open_pr: O/r#5\n");
+        assert!(!held("pr: o/r#5\nmerged: deadbeef\n"));
+    }
 
     #[test]
     fn drop_pr_reads_a_ref_or_a_pull_url_and_refuses_a_bare_number() {

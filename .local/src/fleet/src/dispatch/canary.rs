@@ -120,10 +120,9 @@ fn by_verdict(slug: &str) -> i32 {
     }
 }
 
-fn ends() -> Option<Ends> {
-    sys::end_lists()
-        .map_err(|e| say(TOOL, &format!("canary-close: {e}")))
-        .ok()
+/// lib/end-reasons.conf's lists, a failed read said here.
+pub(super) fn ends() -> Option<Ends> {
+    sys::end_lists().map_err(|e| say(TOOL, &e)).ok()
 }
 
 #[cfg(test)]

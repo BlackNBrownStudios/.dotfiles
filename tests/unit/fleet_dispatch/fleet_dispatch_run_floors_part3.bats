@@ -64,7 +64,7 @@ load 'fleet_dispatch_run_floors'
 
 @test "floors obey load: a critical CPU temperature holds a red like any start, and the skip names its temperature" {
   red_held_machine
-  stub fleet-assess '[ "$1" = --watch-probe ] && { echo "HOLD tctl 105.0 C >= 100 C critical (load 0.5/24, tctl 105.0 C, mem 60% free, stall 0%)"; exit 1; }; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
+  stub fleet-assess '[ "$1" = --watch-probe ] && { echo "HOLD tctl 105.0 C >= 100 C critical (load 0.5/24, tctl 105.0 C, mem 60% free, stall 0%)"; exit 1; }; exit 0'
   agent-queue add --project game --slug r --tags 'red cause:ab12' "fix r" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'fleet-assess says HOLD tctl 105.0 C >= 100 C critical'
@@ -76,7 +76,7 @@ load 'fleet_dispatch_run_floors'
 @test "floors obey load: agent-hold and an account in its reserve hold a red" {
   red_held_machine
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
-  stub fleet-assess '[ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
+  stub fleet-assess 'exit 0'
   agent-queue add --project game --slug r --tags 'red cause:ab12' "fix r" >/dev/null
   stub agent-hold '[ "$2" = dispatch ] && exit 1; exit 0'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run

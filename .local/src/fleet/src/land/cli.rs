@@ -9,6 +9,8 @@
 //!   nothing for none.
 //! - `branch-worktree -- BRANCH`: the worktree of the current repo that has BRANCH checked out,
 //!   nothing for none.
+//! - `head-worktree -- BRANCH OID PATH`: the worktree that has BRANCH checked out, else a detached
+//!   one cut at OID in PATH; its path, or exit 1 when none could be cut.
 //! - `open-prs-naming [--owner O] -- ITEM` and `open-prs-listed`: the open PRs a landing's gates
 //!   read (`open_prs`), a JSON list on stdout or the line saying why not with exit 1. Both take the
 //!   landing as `--pr-ref --fj --pub --priv`; naming reads a held Forgejo token on stdin and takes
@@ -23,6 +25,7 @@
 //! - agent-land `--outage`, its gate, worker run and record (outage-*): `outage`, whose doc lists each.
 //! - The PR body lines the gates hold a landing to (body-review, body-removed): `body`, whose doc
 //!   lists each.
+//! - The human's yes on a protected file (protected-gate): `protected`.
 
 use super::body;
 use super::checks;
@@ -30,6 +33,7 @@ use super::open_prs::{self, Ctx, Live};
 use super::outage;
 use super::plumb::{self, Forge};
 use super::pr;
+use super::protected;
 use super::queue;
 use crate::call::{emit, front, Call};
 
@@ -65,9 +69,11 @@ const OPEN_FLAGS: [&str; 4] = ["--pr-ref", "--fj", "--pub", "--priv"];
 fn takes(op: &str, k: &str) -> bool {
     match op {
         "origin-owner" => k == "--forge",
+        "body-removed" => k == "--closes",
         "open-prs-naming" => OPEN_FLAGS.contains(&k) || k == "--owner" || k == "--store-ok",
         "open-prs-listed" => OPEN_FLAGS.contains(&k),
         _ if arity(&outage::OPS, op).is_some() => outage::takes(op, k),
+        "protected-gate" => protected::takes(k),
         _ => pr::takes(op, k) || queue::takes(op, k) || checks::takes(op, k),
     }
 }
@@ -107,6 +113,20 @@ fn open_prs(c: &Call) -> Result<i32, String> {
     }
 }
 
+fn head_worktree(c: &Call) -> Result<i32, String> {
+    words(c, 3)?;
+    match plumb::head_worktree(&c.words[0], &c.words[1], &c.words[2]) {
+        Ok(p) => {
+            emit(p);
+            Ok(0)
+        }
+        Err(why) => {
+            eprintln!("home: {why}");
+            Ok(NO_ANSWER)
+        }
+    }
+}
+
 fn dispatch(c: &Call) -> Result<i32, String> {
     c.refuse_unless(|k| takes(&c.op, k))?;
     if arity(&pr::OPS, &c.op).is_some() {
@@ -126,6 +146,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
     }
     match c.op.as_str() {
         "open-prs-naming" | "open-prs-listed" => open_prs(c),
+        "protected-gate" => protected::dispatch(c),
         "net-error" => {
             words(c, 0)?;
             Ok(if plumb::net_error(&c.stdin_text()?) {
@@ -139,16 +160,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
             emit(plumb::push_why(&c.stdin_text()?));
             Ok(0)
         }
-        "iso-epoch" => {
-            words(c, 1)?;
-            match crate::clock::epoch(&c.words[0]) {
-                Some(t) => {
-                    emit(t.to_string());
-                    Ok(0)
-                }
-                None => Ok(NO_ANSWER),
-            }
-        }
+        "iso-epoch" => iso_epoch(c),
         "origin-owner" => {
             words(c, 1)?;
             if let Some(o) = plumb::origin_owner(&c.words[0], forge(c)?) {
@@ -163,8 +175,18 @@ fn dispatch(c: &Call) -> Result<i32, String> {
             }
             Ok(0)
         }
+        "head-worktree" => head_worktree(c),
         op => Err(format!("no op {op}")),
     }
+}
+
+fn iso_epoch(c: &Call) -> Result<i32, String> {
+    words(c, 1)?;
+    let Some(t) = crate::clock::epoch(&c.words[0]) else {
+        return Ok(NO_ANSWER);
+    };
+    emit(t.to_string());
+    Ok(0)
 }
 
 /// The flags that take no value.

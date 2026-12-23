@@ -110,22 +110,6 @@ run_type_of_harness() {
     "$DISPATCH_RUN_TYPES" || { echo "run-types: no run type takes harness '$h'" >&2; return 1; }
 }
 
-# run_type_liveness <harness> -> `panel`, `process` or `none`: the witness that a run of that harness is gone (its
-# run type's `liveness`). A harness no profile takes has none: nothing, rc 1.
-run_type_liveness() {
-  local t
-  t=$(run_type_of_harness "$1" 2>/dev/null) && [ -n "$t" ] || return 1
-  run_type_get "$t" liveness
-}
-
-# run_type_process_match <harness> -> the pgrep pattern of the processes a run of that harness leaves while live
-# (its type's `process_match`; empty unless its liveness is `process`). Unknown harness: nothing, rc 1.
-run_type_process_match() {
-  local t
-  t=$(run_type_of_harness "$1" 2>/dev/null) && [ -n "$t" ] || return 1
-  run_type_get "$t" process_match
-}
-
 # run_type_ready_probe <harness> -> the type's `ready_probe` as one JSON line, or nothing when its type has none (or no
 # profile takes the harness): what a fleet worker checks before it runs the harness.
 run_type_ready_probe() {
