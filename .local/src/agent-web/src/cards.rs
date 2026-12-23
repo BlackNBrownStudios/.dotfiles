@@ -681,6 +681,33 @@ mod tests {
         assert!(reads_of(ok(), ok(), ok(), ok()).is_ok());
     }
 
+    /// With no page open the cards are the only reader of Home's parts, one `READ_EVERY` or more
+    /// apart. Answered the parts kept from the read before, `home::build` judged a fleet state a
+    /// cycle old against now, the Needs you card failed, and its figures dropped (ar-11316).
+    #[tokio::test(start_paused = true)]
+    async fn a_cards_read_after_an_idle_cycle_does_not_judge_its_state_as_stopped() {
+        let (_events, rx) = tokio::sync::broadcast::channel(4);
+        let home = crate::home_cache(rx);
+        let (epoch, start) = (hub_core::jobs::now(), tokio::time::Instant::now());
+        let now = || epoch + start.elapsed().as_secs() as i64;
+        // fleet-state.timer keeps writing: each read finds a state half a minute old.
+        let read = |at: i64| {
+            move || crate::HomeParts {
+                state: serde_json::json!({ "generated_epoch": at - 30 }),
+                open: Ok(Vec::new()),
+            }
+        };
+        home.get((), read(now())).await.unwrap();
+        tokio::time::advance(Duration::from_secs(READ_EVERY as u64)).await;
+        let parts = home.get((), read(now())).await.unwrap();
+        let built = hub_core::home::build(Some(&parts.state), None, None, None, now());
+        let errors: Vec<_> = built.errors.iter().map(|e| e.full()).collect();
+        assert!(
+            !errors.iter().any(|e| e.contains("stopped reporting")),
+            "{errors:?}"
+        );
+    }
+
     #[test]
     fn a_machine_read_inside_the_floor_answers_the_last_full_read() {
         let kept = (reading(1_000), 1_000);

@@ -316,7 +316,7 @@ plan_phase_append() {
   [ -f "$1" ] || return 1
   local tmp
   tmp="$(mktemp "${1}.XXXXXX")" || return 1
-  # The read and the write hold a lock on the plan file itself, as agent-land's phase tick does: a box ticked between
+  # The read and the write hold a lock on the plan file itself, as `agent-queue plan-tick` does: a box ticked between
   # them would be written back open (ar-9122). The text goes by environment: awk -v reads a backslash in it as an escape.
   if ( flock -w 10 9 || exit 1
     ADD="- [ ] $2" awk '

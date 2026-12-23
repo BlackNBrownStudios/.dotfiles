@@ -121,19 +121,30 @@ pub(crate) fn settle(file: &str, id: &str) -> bool {
 const LOCK_S: u64 = 10; // mechanism: as long as plan_phase_append's flock -w
 
 /// `plan` rewritten under its lock to what `edit` makes of its text, none for no change; whether it
-/// changed. The one write of a plan here, so no writer loses another's line. A file that is not UTF-8 is
-/// an error: a lossy read would write U+FFFD over its bytes. `keep_time` leaves its modified time as it was.
+/// changed. A file that is not UTF-8 is an error: a lossy read would write U+FFFD over its bytes.
 pub(super) fn rewrite(
     plan: &str,
     keep_time: bool,
     edit: impl FnOnce(&str) -> Option<String>,
 ) -> std::io::Result<bool> {
+    rewrite_bytes(plan, keep_time, |b| {
+        let new = edit(std::str::from_utf8(b).map_err(std::io::Error::other)?);
+        Ok((new.is_some(), new.map(String::into_bytes)))
+    })
+}
+
+/// `rewrite` over the file's bytes, answering what `edit` says beside the new text. The one write of
+/// a plan here, so no writer loses another's line. `keep_time` leaves its modified time as it was.
+pub(super) fn rewrite_bytes<T>(
+    plan: &str,
+    keep_time: bool,
+    edit: impl FnOnce(&[u8]) -> std::io::Result<(T, Option<Vec<u8>>)>,
+) -> std::io::Result<T> {
     let Some(_held) = flock_within(std::fs::File::open(plan)?, Mode::Exclusive, LOCK_S)? else {
         return Err(std::io::Error::other("its lock is busy"));
     };
-    let Some(new) = edit(&std::fs::read_to_string(plan)?) else {
-        return Ok(false);
-    };
+    let (out, new) = edit(&std::fs::read(plan)?)?;
+    let Some(new) = new else { return Ok(out) };
     let was = std::fs::metadata(plan)?.modified()?;
     // Written in place: a renamed copy would leave the next writer's lock on the old inode.
     std::fs::write(plan, new)?;
@@ -141,7 +152,7 @@ pub(super) fn rewrite(
         let f = std::fs::File::options().write(true).open(plan)?;
         f.set_modified(was)?;
     }
-    Ok(true)
+    Ok(out)
 }
 
 /// The id notes printed for a row it added: `<!-- id:<code>-<N> -->`.

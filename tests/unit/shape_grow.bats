@@ -817,6 +817,17 @@ sg() {
   assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 0->1 calls, $EDGE"
 }
 
+@test "coupling: a # bounded: line hides no write on the function's last line: taking the comment out adds none, a new write is listed" {
+  real; fn .local/bin/fleet-dispatch pick '# bounded: a flag' 'true' 'N=1'; a=$(commit)
+  fn .local/bin/fleet-dispatch pick 'true' 'N=1'; b=$(commit)
+  run --separate-stderr sg -C "$R" "$a" "$b"
+  assert_success
+  fn .local/bin/fleet-dispatch pick '# bounded: a flag' 'true' 'N=1' 'M=1'; c=$(commit)
+  run --separate-stderr sg -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output 'fleet-dispatch upper 1->2 un-local UPPER writes: make each local, or return the value'
+}
+
 @test "coupling: an UPPER write a function does not declare local is listed; local (after bare names too), env prefix, the line after a read loop and conf load are not" {
   real; fn .local/bin/fleet-dispatch pick 'local N' 'N=1'; a=$(commit)
   fn .local/bin/fleet-dispatch pick 'local N' 'N=1' 'local M=2' 'M=3' 'local P Q=1' 'Q=4' 'DRY=1 agent-queue list' 'export VAR=1' \
