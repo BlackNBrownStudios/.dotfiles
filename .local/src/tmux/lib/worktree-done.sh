@@ -201,7 +201,7 @@ cmd_gc() {
   # night rather than keeping it silently (2026-11-02: 30 of 70 playground trees, some for weeks).
   # A symlink, a main checkout or a dir git cannot resolve is NOT-A-WORKTREE and is skipped, so
   # it no longer inflates that count (2026-11-06: 12 of 44 "stranded" were such entries).
-  local reaped=0 skipped=0 line state action hue reason ends out states='' w by=''
+  local reaped=0 skipped=0 closed=0 idle words line state action hue reason ends out states='' w by=''
   wt_merged_heads_warm "${WT_FETCHED_REPOS-}" # one store read and one walk a fetched repo for every tree's head pass
   for path in "${candidates[@]}"; do
     line=$(wt_state "$path")
@@ -213,6 +213,20 @@ cmd_gc() {
       [[ " ${mains[*]-} " == *" $main "* ]] || mains+=("$main")
     fi
     action=kept hue=$C_INP
+    # A session nobody uses is not a claim: close it, then judge the tree again, so landed work is
+    # reaped and unlanded work becomes a held tree that is named and archived like any other.
+    if [ "$state" = claimed ] && idle=$(wt_idle_prompt "$path"); then
+      if [ "$dry" -eq 1 ]; then
+        action='would close' hue=$C_SEL reason="an idle prompt, then ${reason/#its tmux session is live/reaped if nothing else is in it}"
+      elif read -ra words <<<"$idle" && out=$(wt_close_idle "$path" "${words[@]}" 2>&1); then
+        closed=$((closed + 1))
+        line=$(wt_state "$path")
+        state=${line%%$'\t'*} reason=${line#*$'\t'}
+        action='closed, kept'
+      else
+        reason=$out
+      fi
+    fi
     case "$state" in
     landed | husk)
       # gc runs unattended, so a daemon it ends goes in the log by pid.
@@ -256,6 +270,7 @@ cmd_gc() {
   for w in $WT_GC_STATES; do
     by+="${by:+, }$w $(grep -cx -- "$w" <<<"$states")"
   done
+  [ "$closed" -eq 0 ] || printf '\nclosed %s idle prompt(s)\n' "$closed"
   printf '\n%s of %s reapable, %s kept, %s skipped; %s%s\n' "$reaped" "${#candidates[@]}" \
     "$((${#candidates[@]} - reaped - skipped))" "$skipped" "$by" \
     "$([ "$dry" -eq 1 ] && printf ' (dry run, nothing removed)')"

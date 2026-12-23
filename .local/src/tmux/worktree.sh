@@ -140,6 +140,7 @@ WT_LOCK_DIR="${WT_LOCK_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/wt}"
 WT_CMD_DIR="$WT_LOCK_DIR/cmd"
 # agent-queue's store (its AQ_DIR): an active item there that names a tree's session owns it.
 WT_QUEUE_DIR="${AGENT_QUEUE_DIR:-$(store_dir queue)}" || exit 2
+WT_PARKED_DIR="${CLAUDE_ACCT_PARKED_DIR:-$(store_dir parked)}" || exit 2
 # Git prints this beside its own hint to unlock, so it is what the reader of a refusal acts on.
 WT_HOLD_REASON='held by wt: wt done or wt reap frees it and refuses a live session; do not unlock it or use -f -f'
 

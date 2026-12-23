@@ -217,7 +217,8 @@ wt_occupied_reason() {
   # every push, and a `gc` that happened to run in that window would delete the tree out from
   # under it mid-turn. Being unattached says nothing about whether anything is running there.
   # This is why wind-down -- and now `done` -- reap only AFTER the kill: by then there is no
-  # session, and the check passes honestly rather than being waived.
+  # session, and the check passes honestly rather than being waived. gc does the same for a
+  # session that is only an idle prompt: it closes it first (wt_idle_prompt), then asks here.
   if wt_session_exists "$(panel_session_name "$1")"; then
     printf 'its tmux session is live\n'
     return 1
@@ -254,6 +255,42 @@ wt_occupied_reason() {
   fi
 
   return 0
+}
+
+# wt_idle_prompt <path> -- print `<server> <pid>...` when <path>'s own tmux session is only left-over
+# shell prompts, which gc closes; rc 1 for anything else. `wt new --detach` opens a session at a
+# prompt, the agent that asked for the tree works from its own window, and nothing ended the prompt:
+# 17 of them held landed trees for up to 29 days (2026-12-23). Every pane must be dead or a shell
+# with no child, with no client on the session, and nothing typed, printed or attached for
+# WT_IDLE_SECS. A running queue item, or a park (its ledger is `<session>:<pane id>`), keeps it.
+WT_IDLE_SECS="${WT_IDLE_SECS:-86400}" # mechanism: one gc cycle, so a prompt used since the last nightly pass is kept
+wt_idle_prompt() {
+  local name srv rows now pane dead pid attached seen last cmd pids=''
+  name=$(panel_session_name "$1")
+  srv=$(wt_session_server "$name") || return 1
+  wt_queue_claim "$1" >/dev/null && return 1
+  rows=$(tmux -L "$srv" list-panes -s -t "=$name" -F \
+    '#{pane_id}|#{pane_dead}|#{pane_pid}|#{session_attached}|#{window_activity}|#{session_last_attached}|#{pane_current_command}' 2>/dev/null) && [ -n "$rows" ] || return 1
+  now=$(date +%s)
+  while IFS='|' read -r pane dead pid attached seen last cmd; do
+    [ "$attached" = 0 ] && [ -n "$seen" ] || return 1
+    [ "$((now - seen))" -ge "$WT_IDLE_SECS" ] && [ "$((now - ${last:-0}))" -ge "$WT_IDLE_SECS" ] || return 1
+    [ ! -e "$WT_PARKED_DIR/$name:$pane" ] || return 1
+    [ "$dead" != 1 ] || continue
+    case "$cmd" in zsh | bash | fish | sh) ;; *) return 1 ;; esac
+    [ -n "$pid" ] && ! pgrep -P "$pid" >/dev/null || return 1
+    pids+=" $pid"
+  done <<<"$rows"
+  printf '%s%s\n' "$srv" "$pids"
+}
+
+# wt_close_idle <path> <server> [pid]... -- close the session wt_idle_prompt named and wait for its
+# shells to go, so the tree is judged with nobody in it. tmux-close refuses a world session.
+wt_close_idle() {
+  local path="$1" srv="$2"
+  shift 2
+  "${SELF%/*}/close.sh" -L "$srv" session "$(panel_session_name "$path")" || return 1
+  [ $# -eq 0 ] || wt_await_exit "$@"
 }
 
 # This machine's fleet name, worked out exactly as agent-queue's this_host writes an item's `host:`

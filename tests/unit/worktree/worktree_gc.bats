@@ -843,6 +843,109 @@ held_slot() {
   assert_output --partial 'held 0, not-a-worktree 2'
 }
 
+# -- an idle prompt is not a claim: gc closes it, then judges the tree --
+
+# idle_slot <seconds unused> [pid] [command] [attached] -- a landed slot whose own session on `lab` is one
+# pane at a prompt.
+idle_slot() {
+  make_repo
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b agent-1 origin/main
+  tmux_live_servers() { printf 'lab\n'; }
+  printf 'repo-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
+  printf '%%5|0|%s|%s|%s||%s\n' "${2:-$(childless)}" "${4:-0}" "$(($(date +%s) - $1))" "${3:-zsh}" > "$NOTES_FIXTURE/tmux.session_panes.repo-agent-1"
+}
+
+# childless -- a pid that has exited, so it has no child and nothing waits on it.
+childless() { sh -c 'echo $$'; }
+
+assert_session_kept() {
+  grep -qx repo-agent-1 "$NOTES_FIXTURE/tmux.sessions.lab" || fail "gc closed the session"
+  [ -d "$WT_ROOT/repo-agent-1" ] || fail "gc reaped the tree"
+}
+
+@test "gc closes a prompt unused for a day and reaps its landed tree" {
+  idle_slot 90000
+  run cmd_gc
+  assert_success
+  assert_line --regexp '^reaped +repo-agent-1 '
+  assert_line 'closed 1 idle prompt(s)'
+  [ ! -s "$NOTES_FIXTURE/tmux.sessions.lab" ] || fail "the session is still up"
+  [ ! -d "$WT_ROOT/repo-agent-1" ] || fail "the tree is still there"
+}
+
+@test "gc closes an idle prompt over unlanded work and keeps the work as held" {
+  idle_slot 90000
+  printf 'edit\n' > "$WT_ROOT/repo-agent-1/file.txt"
+  run cmd_gc
+  assert_success
+  assert_line --regexp '^closed, kept +repo-agent-1 +held +dirty'
+  assert_equal "$(cat "$WT_ROOT/repo-agent-1/file.txt")" edit
+}
+
+@test "gc closes a session whose only pane is dead" {
+  idle_slot 90000
+  printf '%%5|1||0|%s||worktree.sh\n' "$(($(date +%s) - 90000))" > "$NOTES_FIXTURE/tmux.session_panes.repo-agent-1"
+  run cmd_gc
+  assert_line --regexp '^reaped +repo-agent-1 '
+}
+
+@test "gc --dry-run names an idle prompt and closes nothing" {
+  idle_slot 90000
+  run cmd_gc --dry-run
+  assert_line --regexp '^would close +repo-agent-1 +claimed +an idle prompt, then reaped'
+  assert_session_kept
+}
+
+@test "gc keeps a prompt used within the day" {
+  idle_slot 80000
+  run cmd_gc
+  assert_line --regexp '^kept +repo-agent-1 +claimed '
+  assert_session_kept
+}
+
+@test "gc keeps a prompt a client is on" {
+  idle_slot 90000 '' zsh 1
+  run cmd_gc
+  assert_session_kept
+}
+
+@test "gc keeps a session that is not at a prompt" {
+  idle_slot 90000 '' claude
+  run cmd_gc
+  assert_session_kept
+}
+
+@test "gc keeps a shell with a job under it" {
+  idle_slot 90000 "$$"  # this bats process runs the children the check looks for
+  run cmd_gc
+  assert_session_kept
+}
+
+@test "gc keeps a session with one busy pane beside an idle one" {
+  idle_slot 90000
+  printf '%%6|0|%s|0|%s||claude\n' "$(childless)" "$(($(date +%s) - 90000))" >> "$NOTES_FIXTURE/tmux.session_panes.repo-agent-1"
+  run cmd_gc
+  assert_session_kept
+}
+
+@test "gc keeps a parked pane, and an old park of another pane does not count" {
+  idle_slot 90000
+  mkdir -p "$WT_PARKED_DIR"
+  : > "$WT_PARKED_DIR/repo-agent-1:%5"
+  run cmd_gc
+  assert_session_kept
+  mv "$WT_PARKED_DIR/repo-agent-1:%5" "$WT_PARKED_DIR/repo-agent-1:%4"
+  run cmd_gc
+  assert_line --regexp '^reaped +repo-agent-1 '
+}
+
+@test "gc keeps an idle prompt a running queue item names" {
+  idle_slot 90000
+  queue_item running t lab:repo-agent-1
+  run cmd_gc
+  assert_session_kept
+}
+
 @test "gc --tsv over nothing keeps stdout empty" {
   run --separate-stderr cmd_gc --tsv
   assert_success
