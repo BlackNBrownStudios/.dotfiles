@@ -8,7 +8,7 @@ use crate::call::{strs, Call};
 use crate::clock;
 use crate::dispatch_conf::Conf as DispatchConf;
 use crate::json::Value;
-use crate::planlinks::{self, Commands, Feeds, Ledger, Plans, Unfiled};
+use crate::planlinks::{self, Feeds, Plans, Unfiled};
 use agent_core::names::basename;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -53,57 +53,16 @@ fn set(key: &str) -> Option<String> {
     std::env::var(key).ok().filter(|v| !v.is_empty())
 }
 
-/// The ledger over plan-phases.sh's window, and its cutover; None when either is no number.
-fn window() -> Option<(Ledger, i64)> {
-    let ledger = Ledger {
-        file: set("PLAN_LEDGER")
-            .unwrap_or_else(|| format!("{}/approved.jsonl", conf::plan_store())),
-        now: clock::now(),
-        days: conf::PLAN_LEDGER_DAYS,
-    };
-    Some((ledger, conf::whole("PLAN_CUTOVER_EPOCH").ok()?))
-}
-
-/// reconcile_plans' filing record.
-fn filed() -> String {
-    set("PLANS_FILED").unwrap_or_else(|| {
-        crate::dispatch_conf::dir()
-            .join("plans-filed")
-            .display()
-            .to_string()
-    })
-}
-
-/// Each orphaned plan with an open phase that nothing carries, over `reads`.
-fn unfiled_over(reads: &dyn Feeds) -> Option<Vec<Unfiled>> {
-    let (ledger, cutover) = window()?;
-    let recent = planlinks::recent_transcripts(&conf::home(), conf::PLAN_QUIET_MIN);
-    planlinks::unfiled(&ledger, reads, &recent, &filed(), cutover)
-}
-
 fn unfiled(cache: &Cache) -> Option<Vec<Unfiled>> {
-    unfiled_over(&Reads {
+    planlinks::backlog(&Reads {
         cache,
         board: io::words(&conf::get("BENCH_BOARD_CMD")),
     })
 }
 
-/// The `n` longest-waiting plans of [`old_line`], oldest approval first, read live: the ones the
-/// daily Decisions batch puts to the human (ask/due.rs). None when a read failed.
-pub fn oldest_old(n: usize) -> Option<Vec<Unfiled>> {
-    unfiled_over(&Commands).map(|plans| oldest(plans, n))
-}
-
-fn oldest(mut plans: Vec<Unfiled>, n: usize) -> Vec<Unfiled> {
-    plans.retain(|p| p.old);
-    plans.sort_by(|a, b| (a.approved, &a.plan).cmp(&(b.approved, &b.plan)));
-    plans.truncate(n);
-    plans
-}
-
 /// The loose rows of every plan approved since the cutover, a plan with a session too.
 fn loose(cache: &Cache) -> Option<Vec<Value>> {
-    let (ledger, cutover) = window()?;
+    let (ledger, cutover) = planlinks::window()?;
     let reads = Reads {
         cache,
         board: strs(&planlinks::BOARD_ARGV),
@@ -152,7 +111,7 @@ pub fn plan_notes(c: &Call) -> (String, Vec<Value>) {
     let Ok(cache) = super::ops::cache(c) else {
         return (String::new(), Vec::new());
     };
-    let day = window().map_or_else(String::new, |(_, cut)| clock::local_day(cut));
+    let day = planlinks::window().map_or_else(String::new, |(_, cut)| clock::local_day(cut));
     let old = unfiled(&cache).map_or_else(String::new, |p| old_line(&p, &day));
     (old, loose(&cache).unwrap_or_default())
 }
@@ -184,20 +143,6 @@ mod tests {
             approved,
             old,
         }
-    }
-
-    #[test]
-    fn the_batch_takes_the_oldest_plans_before_the_cutover() {
-        // 1 is the oldest of all but no pick of the human's: approved since the cutover
-        let plans = vec![
-            plan(4, 40, true),
-            plan(1, 10, false),
-            plan(3, 30, true),
-            plan(2, 20, true),
-        ];
-        let got: Vec<String> = oldest(plans, 2).into_iter().map(|p| p.plan).collect();
-        assert_eq!(got, ["/p/2.md", "/p/3.md"]);
-        assert_eq!(oldest(vec![plan(2, 20, true)], 5).len(), 1);
     }
 
     #[test]

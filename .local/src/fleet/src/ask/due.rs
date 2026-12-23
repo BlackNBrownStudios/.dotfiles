@@ -1312,7 +1312,7 @@ const PLAN: &str = "plan";
 /// that says so, never a day with no plans.
 fn plan_rows(env: &Env, today: &str) -> String {
     let n = env.ctx.n("AGENT_ASK_BATCH_PLANS", 5).max(0) as usize;
-    let Some(plans) = crate::bench::native::oldest_old(n) else {
+    let Some(plans) = crate::planlinks::oldest_old(n) else {
         return format!(
             "{today}\t{PLAN}\t\t\tThe unqueued plans could not be read: run fleet-bench chain.\n"
         );
@@ -1340,7 +1340,7 @@ fn plan_text(plan: &str, project: &str, age: &str, home: &str) -> String {
     } else {
         format!("{project}, {age}")
     };
-    format!("File this plan: agent-queue add --plan {path} (or drop it: mark its phases - [-]; {place}).")
+    format!("File this plan: kblab item plan {path} (or drop it: mark its phases - [-]; {place}).")
 }
 
 /// The plan lines of today's batch, for the briefing's Decisions; none when today's is not cut.
@@ -1367,10 +1367,12 @@ mod tests {
     fn a_plan_line_carries_its_file_verb_and_its_drop_verb() {
         assert_eq!(
             plan_text("/home/k/.claude/plans/a-b.md", "demo", "29d", "/home/k"),
-            "File this plan: agent-queue add --plan ~/.claude/plans/a-b.md (or drop it: mark its phases - [-]; demo, 29d)."
+            "File this plan: kblab item plan ~/.claude/plans/a-b.md (or drop it: mark its phases - [-]; demo, 29d)."
         );
         // a path outside the home, and one that only starts with its letters, stay whole
-        assert!(plan_text("/home/kb/p.md", "", "3d", "/home/k").contains("--plan /home/kb/p.md ("));
+        assert!(
+            plan_text("/home/kb/p.md", "", "3d", "/home/k").contains("item plan /home/kb/p.md (")
+        );
         assert!(plan_text("/p.md", "", "3d", "/home/k").ends_with("; 3d)."));
     }
 

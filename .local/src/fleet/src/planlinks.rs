@@ -68,6 +68,43 @@ impl Feeds for Commands {
     }
 }
 
+/// plan-phases.sh's `PLAN_LEDGER_DAYS` and `PLAN_QUIET_MIN` (plain assignments, so no env override), and
+/// its default `PLAN_CUTOVER_EPOCH`. bench/native/conf.rs's tests pin each to the bash lib.
+pub const LEDGER_DAYS: i64 = 30; // mechanism: the bash lib's number
+pub const QUIET_MIN: i64 = 60; // mechanism: the bash lib's number
+pub const CUTOVER_EPOCH: &str = "1796781600";
+
+/// `$KEY` when set and not empty.
+fn set(key: &str) -> Option<String> {
+    std::env::var(key).ok().filter(|v| !v.is_empty())
+}
+
+/// `$PLAN_STORE`, which plan-phases.sh resolves at load: else the registry's `plans` store.
+pub fn store() -> String {
+    set("PLAN_STORE").unwrap_or_else(|| agent_core::store::path("plans").display().to_string())
+}
+
+/// The ledger over plan-phases.sh's window, and its cutover; None when the cutover is no number.
+pub fn window() -> Option<(Ledger, i64)> {
+    let ledger = Ledger {
+        file: set("PLAN_LEDGER").unwrap_or_else(|| format!("{}/approved.jsonl", store())),
+        now: crate::clock::now(),
+        days: LEDGER_DAYS,
+    };
+    let cutover = set("PLAN_CUTOVER_EPOCH").unwrap_or_else(|| CUTOVER_EPOCH.to_string());
+    Some((ledger, cutover.trim().parse().ok()?))
+}
+
+/// reconcile_plans' filing record.
+fn filed() -> String {
+    set("PLANS_FILED").unwrap_or_else(|| {
+        crate::dispatch_conf::dir()
+            .join("plans-filed")
+            .display()
+            .to_string()
+    })
+}
+
 /// The approved-plan ledger and the window it is read over.
 pub struct Ledger {
     /// approved.jsonl, one line per approval.
@@ -352,6 +389,32 @@ pub fn unfiled(
             .filter(|u| !carried(&u.plan, &rows, filed))
             .collect(),
     )
+}
+
+/// [`unfiled`] over the live ledger, transcripts and filing record.
+pub fn backlog(f: &dyn Feeds) -> Option<Vec<Unfiled>> {
+    let (ledger, cutover) = window()?;
+    let home = agent_core::session::home().display().to_string();
+    unfiled(
+        &ledger,
+        f,
+        &recent_transcripts(&home, QUIET_MIN),
+        &filed(),
+        cutover,
+    )
+}
+
+/// The `n` plans of the [`backlog`] that only the human files, oldest approval first, read live:
+/// what the daily Decisions batch lists (ask/due.rs). None when a read failed.
+pub fn oldest_old(n: usize) -> Option<Vec<Unfiled>> {
+    backlog(&Commands).map(|plans| oldest(plans, n))
+}
+
+fn oldest(mut plans: Vec<Unfiled>, n: usize) -> Vec<Unfiled> {
+    plans.retain(|p| p.old);
+    plans.sort_by(|a, b| (a.approved, &a.plan).cmp(&(b.approved, &b.plan)));
+    plans.truncate(n);
+    plans
 }
 
 /// Each board row the plan owns, sorted: what every phase line takes, ticked or not,
@@ -698,6 +761,26 @@ mod tests {
 
     fn entry(epoch: i64, plan: &str, session: &str) -> String {
         format!(r#"{{"epoch":{epoch},"plan":"{plan}","session":"{session}"}}"#)
+    }
+
+    #[test]
+    fn the_batch_takes_the_oldest_plans_before_the_cutover() {
+        let plan = |name: i64, approved: i64, old: bool| Unfiled {
+            plan: format!("/p/{name}.md"),
+            project: "demo".into(),
+            approved,
+            old,
+        };
+        // 1 is the oldest of all but no pick of the human's: approved since the cutover
+        let plans = vec![
+            plan(4, 40, true),
+            plan(1, 10, false),
+            plan(3, 30, true),
+            plan(2, 20, true),
+        ];
+        let got: Vec<String> = oldest(plans, 2).into_iter().map(|p| p.plan).collect();
+        assert_eq!(got, ["/p/2.md", "/p/3.md"]);
+        assert_eq!(oldest(vec![plan(2, 20, true)], 5).len(), 1);
     }
 
     #[test]

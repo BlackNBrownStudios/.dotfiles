@@ -17,5 +17,5 @@ mod verbs;
 
 pub(super) use io::{now, time_arg};
 pub use ops::answer;
-pub use plan_links::{oldest_old, plan_notes};
+pub use plan_links::plan_notes;
 pub use verbs::VERBS;

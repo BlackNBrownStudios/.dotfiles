@@ -598,7 +598,7 @@ fn a_long_batch_names_six_then_counts_the_rest_inside_the_section_cap() {
 fn the_decisions_end_with_the_days_plans_inside_the_channel_caps() {
     let plan = |k: usize| {
         format!(
-            "File this plan: agent-queue add --plan ~/.claude/plans/{}-{k}.md (or drop it: mark its phases - [-]; unity-core-playground, 29d).",
+            "File this plan: kblab item plan ~/.claude/plans/{}-{k}.md (or drop it: mark its phases - [-]; unity-core-playground, 29d).",
             "a".repeat(55)
         )
     };
