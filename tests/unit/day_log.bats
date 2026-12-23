@@ -910,6 +910,19 @@ ci pass --since $since --until $until --branch trunk"
   assert_output --partial '- CI game: 2 red of 10 runs, 1 on main, gate wall p50 40 min, 3.5 runner-hours, 1 branches re-gated'
 }
 
+# A step killed while a read waits out the App's budget loses the whole night, not one repo's CI (ar-11280).
+@test "nightly: the wait its CI readers get ends 50 minutes before the runner's step does" {
+  mkdir -p "$PROM_TEXTFILE_DIR"
+  local before step; before=$(date +%s)
+  for step in 3600 7200; do
+    STEP_TIMEOUT=$step run "$SUBJECT" nightly
+    assert_success
+    # 3600 leaves ten minutes of wait; 7200 leaves the whole hour
+    [ "$(cat "$SANDBOX/cif-wait")" -ge $((before + (step == 3600 ? 600 : 3600))) ]
+    [ "$(cat "$SANDBOX/cif-wait")" -le $(($(date +%s) + (step == 3600 ? 600 : 3600))) ]
+  done
+}
+
 @test "nightly: a Sunday also files the week's gate changes, any other day does not" {
   mkdir -p "$PROM_TEXTFILE_DIR"
   export GATES_ARGS="$SANDBOX/gates-args"

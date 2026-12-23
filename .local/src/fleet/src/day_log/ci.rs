@@ -20,6 +20,9 @@ const HOST_IDLE_S: i64 = 7 * 86_400; // mechanism: a week, the window the record
 /// .local/bin/gh), one deadline for them all: one refused read makes a repo's CI partial. A spent
 /// budget resets within the hour, so one hour covers a budget spent before the reads began.
 pub(super) const GH_WAIT_S: i64 = 3600; // mechanism: GitHub's budget window
+/// What the wait leaves of the runner step's STEP_TIMEOUT (agentctl-steps exports it) for the reads and
+/// the record after them: a step killed mid-wait loses the whole night, a refused read only one repo's CI.
+const READS_S: i64 = 3000; // measured: 42 min, the longest of 24 nights (2026-12-12)
 
 pub(super) struct Repo {
     pub name: String,
@@ -37,13 +40,15 @@ struct Day<'a> {
 }
 
 impl Day<'_> {
-    /// `day`, midnight to midnight here, its GitHub reads waiting from now.
-    fn of(day: &str) -> Result<Day<'_>, String> {
+    /// `day`, midnight to midnight here, its GitHub reads waiting from now, in a step that `began` then.
+    fn of(day: &str, began: i64) -> Result<Day<'_>, String> {
+        let hour = crate::clock::now() + GH_WAIT_S;
+        let step = crate::var("STEP_TIMEOUT").parse::<i64>().ok();
         Ok(Day {
             day,
             start: local(day, 0, "00:00")?,
             end: local(day, 1, "00:00")?,
-            wait_until: crate::clock::now() + GH_WAIT_S,
+            wait_until: step.map_or(hour, |s| hour.min(began + s - READS_S)),
         })
     }
 
@@ -246,8 +251,8 @@ pub(super) fn row(
 
 /// The day's CI, and why each read that failed did on stderr, the runner's log; false when any did,
 /// so a failed nightly says so.
-pub(super) fn read_day(day: &str) -> Result<(Value, bool), String> {
-    let at = Day::of(day)?;
+pub(super) fn read_day(day: &str, began: i64) -> Result<(Value, bool), String> {
+    let at = Day::of(day, began)?;
     let gathered_at = crate::clock::local_is(crate::clock::now());
     let mut bad: Vec<String> = Vec::new();
     let mut named = |what: &str, got: Result<Value, String>| -> Option<Value> {
