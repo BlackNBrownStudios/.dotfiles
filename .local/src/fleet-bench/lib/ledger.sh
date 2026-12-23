@@ -401,7 +401,7 @@ rules_changed() {
   local since iso dirs dir key name prs rows n title diff
   since="$1"; [[ "$since" =~ ^[0-9]+$ ]] && since="@$since"
   iso=$(date -u -d "$since" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) || { say "rules --changed: not a time: $1"; return 2; }
-  declare -F so_checkout_store_key >/dev/null || . "$BENCH_SO_LIB" || { say "rules --changed: $BENCH_SO_LIB unreadable"; return 1; }
+  declare -F so_forgejo_auth >/dev/null || . "$BENCH_SO_LIB" || { say "rules --changed: $BENCH_SO_LIB unreadable"; return 1; }
   IFS=: read -ra dirs <<<"$BENCH_CANARY_CONFIG_REPOS"
   for dir in "${dirs[@]}"; do
     key=$(so_checkout_store_key "$dir") || { say "rules --changed: $dir lands on no repo the PR store keys"; return 1; }
