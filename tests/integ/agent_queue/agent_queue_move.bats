@@ -1320,7 +1320,7 @@ EOS
   assert_success
   assert_equal "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-red-gc.md)" status)" ok
   [ ! -s "$NOTES_FIXTURE/triage.log" ]
-  # A merged fix owns its cause past the close (triage cause_tries), so it closes while the cause is listed.
+  # A merged fix owns its cause past the close (triage-cause-tries), so it closes while the cause is listed.
   red_fixture red-merged $'pr: o/game#12\nmerged: abc123\n'
   run "$AQ" move red-merged done --status ok
   assert_success
@@ -1340,6 +1340,73 @@ EOS
   run --separate-stderr "$AQ" move red-unread done --status ok
   assert_success
   [[ "$stderr" == *"red-unread's cause c0ffee01 not checked (fleet-triage triage --causes could not be read)"* ]]
+}
+
+# ar-10925's fix merged and closed with no proves_at at 05:05Z on 2026-12-21; its CronJob next ran a day later, and triage
+# queued the red again at 05:47Z.
+@test "move done ok on a merged red alert item stamps proves_at from its CronJob's next run; its own proves_at stays, and another subject or an unread Prometheus stamps none (ar-10954)" {
+  bats_require_minimum_version 1.5.0
+  export CC_PROM_URL=http://prom.test
+  cat > "$SANDBOX/bin/curl" <<'EOS'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$NOTES_FIXTURE/curl.log"
+[ ! -e "$NOTES_FIXTURE/prom.down" ] || exit 7
+r=
+case "$*" in *'kube_cronjob_next_schedule_time{cronjob="pg-backup"}'*) r='{"metric":{},"value":[1,"1797996000"]}' ;; esac
+printf '{"status":"success","data":{"resultType":"vector","result":[%s]}}\n' "$r"
+EOS
+  chmod +x "$SANDBOX/bin/curl"
+  # alert_item <slug> <subject> <extra header lines>: red_fixture's item as a firing alert's
+  alert_item() {
+    red_fixture "$1" "$3"
+    sed -i "s/^tags: red /tags: red alert /; s/^fix(runner): .*/check(alert): WorkloadCpuOverRequest $2 firing since 2026-12-20/" "$(item running "$1")"
+  }
+  local merged=$'pr: o/game#12\nmerged: abc123\n'
+  alert_item cron pg-backup "$merged"
+  run "$AQ" move cron done --status ok
+  assert_success
+  assert_equal "$(field "$(done_item cron)" proves_at)" "$(date -u -d @1797996000 +%FT%TZ)"
+  assert_equal "$(field "$(done_item cron)" status)" ok
+  # proves_run repeats it in the JSON triage reads, so the hold is not cut at a day (causes.rs settling).
+  assert_equal "$("$AQ" list --json --state all --since "$(date -d yesterday +%F)" | jq -r 'select(.slug == "cron") | .proves_run == .proves_at')" true
+  # Taking the PR off takes its time off too, so the next close reads the job's next run again.
+  run "$AQ" reopen cron --unland o/game#12
+  assert_success
+  assert_equal "$(field "$(item running cron)" proves_at)$(field "$(item running cron)" proves_run)" ''
+  rm "$(item running cron)"   # it holds the cause, so no other item of it could be reopened
+  # NEGATIVE CONTROLS: the fixer's own time stands, the job's run beside it, and an alert on no CronJob gets neither.
+  alert_item own pg-backup "${merged}"$'proves_at: 2026-12-22T04:00:00Z\n'
+  run "$AQ" move own done --status ok
+  assert_success
+  assert_equal "$(field "$(done_item own)" proves_at) $(field "$(done_item own)" proves_run)" '2026-12-22T04:00:00Z 2026-12-23T03:20:00Z'
+  # Taking its PR off drops the job's run alone: no close would set the fixer's time again.
+  run "$AQ" reopen own --unland o/game#12
+  assert_success
+  assert_equal "$(field "$(item running own)" proves_at) $(field "$(item running own)" proves_run)" '2026-12-22T04:00:00Z '
+  alert_item node deskslim-1 "$merged"
+  run --separate-stderr "$AQ" move node done --status ok
+  assert_success
+  assert_equal "$(field "$(done_item node)" proves_at)" ''
+  [[ "$stderr" != *proves_at* ]]
+  # A close with no merge claims no fix: it is refused as any red's, naming the time to set.
+  printf 'red alert cause:c0ffee01\tcheck(alert): WorkloadCpuOverRequest pg-backup firing\n' > "$NOTES_FIXTURE/causes"
+  alert_item bare pg-backup ''
+  run "$AQ" move bare done --status ok
+  assert_failure 6
+  assert_output --partial "agent-queue set bare proves_at=2026-12-23T03:20:00Z, its CronJob's next run"
+  # The time it names is held in full, as proves_run says.
+  run "$AQ" set bare proves_at=2026-12-23T03:20:00Z
+  assert_success
+  run "$AQ" move bare done --status ok
+  assert_success
+  assert_equal "$(field "$(done_item bare)" proves_run)" 2026-12-23T03:20:00Z
+  # A Prometheus that does not answer is said, and the close goes through.
+  : > "$NOTES_FIXTURE/prom.down"
+  alert_item down pg-backup "$merged"
+  run --separate-stderr "$AQ" move down done --status ok
+  assert_success
+  assert_equal "$(field "$(done_item down)" proves_at)" ''
+  [[ "$stderr" == *'down: proves_at not set, since Prometheus could not be asked whether pg-backup is a CronJob'* ]]
 }
 
 # ar-7347, hc-1589, ucp-4259 and ar-7851 closed ok with no PR and each kept its reason elsewhere (a body, a plan,

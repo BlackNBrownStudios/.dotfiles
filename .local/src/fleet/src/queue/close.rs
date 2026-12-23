@@ -46,7 +46,15 @@ pub(crate) const OPS: [(&str, &[&str]); 2] = [
     ),
     (
         "close-stamp",
-        &["--status", "--why", "--as", "--end", "--glue", "--held"],
+        &[
+            "--status",
+            "--why",
+            "--as",
+            "--end",
+            "--proves-run",
+            "--glue",
+            "--held",
+        ],
     ),
 ];
 
@@ -367,6 +375,19 @@ fn stamp_ok(f: &Path, end: &str, why: &str, check: bool) -> Stamp {
     (set, vec!["close_why"])
 }
 
+/// A close ok's times when its red is a CronJob's alert, `run` that job's next run (redclose.rs cron_run; empty for
+/// none): proves_run: takes it, and so does proves_at: unless its fixer set one. triage holds the cause to proves_at:, with
+/// a proves_run: beside it for up to TRIAGE_PROVES_DAYS, else for a day (bench/causes.rs holds_until). A proves_at: that repeats
+/// proves_run: is an earlier close's stamp, not a fixer's, so it is taken afresh (ar-10954).
+fn proves_stamp(f: &Path, run: &str) -> Vec<(String, String)> {
+    let own = store::field(f, "proves_at");
+    let stamped = own.is_empty() || own == store::field(f, "proves_run");
+    pairs(&[
+        ("proves_run", run),
+        ("proves_at", if stamped { run } else { "" }),
+    ])
+}
+
 fn close_stamp(c: &Call, who: &str) -> Result<i32, String> {
     let file = c.word(0, "an item file")?;
     let f = Path::new(file);
@@ -379,7 +400,11 @@ fn close_stamp(c: &Call, who: &str) -> Result<i32, String> {
     let (more, drop) = match status {
         "cancelled" => stamp_cancelled(why, at("--as"), who),
         "failed" => stamp_failed(f, end, why, who),
-        "ok" => stamp_ok(f, end, why, phase_is_check(f, c.need("--glue")?)),
+        "ok" => {
+            let (mut set, drop) = stamp_ok(f, end, why, phase_is_check(f, c.need("--glue")?));
+            set.extend(proves_stamp(f, at("--proves-run")));
+            (set, drop)
+        }
         s => {
             return Err(format!(
                 "close-stamp: --status is ok, failed or cancelled, not {s}"
@@ -791,6 +816,39 @@ mod tests {
             heads(&f, &keys),
             ["", "landed by o/r#3; was: earlier", "landed_by_other", ""]
         );
+    }
+
+    #[test]
+    fn an_ok_close_stamps_its_cronjobs_run_and_keeps_a_fixers_own_time() {
+        const RUN: &str = "2026-12-23T03:20:00Z";
+        let w = world("close-proves");
+        for (i, (head, status, run, want)) in [
+            ("", "ok", RUN, [RUN, RUN]),
+            // the fixer's own time stays, the job's run beside it
+            (
+                "proves_at: 2026-12-29T04:00:00Z\n",
+                "ok",
+                RUN,
+                ["2026-12-29T04:00:00Z", RUN],
+            ),
+            // an earlier close's stamp is taken afresh
+            (
+                "proves_at: 2026-12-22T03:20:00Z\nproves_run: 2026-12-22T03:20:00Z\n",
+                "ok",
+                RUN,
+                [RUN, RUN],
+            ),
+            ("", "ok", "", ["", ""]),
+            ("", "failed", RUN, ["", ""]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let f = w.item("running", &format!("p{i}"), head, "t");
+            let args = &["close-stamp", &f, "--status", status, "--proves-run", run];
+            assert_eq!(w.exit("s1", args), 0);
+            assert_eq!(heads(&f, &["proves_at", "proves_run"]), want, "case {i}");
+        }
     }
 
     #[test]

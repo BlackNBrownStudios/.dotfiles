@@ -237,7 +237,7 @@ impl Logs {
 /// its newline. A `fix(runner): <name> ..` row: when `<sd>/<name>/last-outcome` was written. A
 /// fix(logs) row: when the newest run that logged its signature finished, of log_lines' lines in
 /// `text` (log_last) and that run's `<sd>/runs.jsonl` record. Nothing for any other row, or when
-/// nothing can be read. cause_tries holds a merged fix that closed after it until a later reading
+/// nothing can be read. causes.rs holds a merged fix that closed after it until a later reading
 /// says it failed, at most TRIAGE_PROVES_MAX. 2026-12-20 (ar-10743): a fix(logs) row clears only once
 /// its runner's newest BENCH_GUARD_RECUR runs are clean, so #6444's tmp-gc fix, merged at 05:53Z, had
 /// one clean hourly run of two at 06:33Z and was escalated as a fix that did not hold.

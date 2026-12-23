@@ -340,6 +340,12 @@ fn reopen_fields(
         if closing {
             drops.push("closing_pr");
         }
+        // The times the close stamped for the PR taken off (close.rs proves_stamp); the next close reads its own. A
+        // proves_at: other than the job's run is its fixer's, and stays (ar-10954).
+        drops.push("proves_run");
+        if field("proves_at") == field("proves_run") {
+            drops.push("proves_at");
+        }
     } else if status != "failed" && !returned {
         return Err(die(not_failed(&r.slug, &status)));
     }

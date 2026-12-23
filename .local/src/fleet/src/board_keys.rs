@@ -22,3 +22,8 @@ pub fn key_watch(ere: &Ere, key: &str) -> Option<String> {
     };
     Some(if at(2).is_empty() { at(3) } else { at(2) }.to_string())
 }
+
+/// Whether a triage route is an alert or a named owner's: its item's job is the ask or the owner, not the red.
+pub fn owned_route(route: &str) -> bool {
+    route == "alert" || route.strip_prefix("owned:").is_some_and(|o| !o.is_empty())
+}

@@ -38,7 +38,7 @@ triage_watch_now() {
   printf '%s' "$out"
 }
 
-# triage_spent_ask <cause> <key> <slugs> <items> <capability key> <final slug> <what it found> [<closes>] -> the
+# triage_spent_ask <cause> <key> <slugs> <items> <capability key> <final slug> <what it found> [<closes>] [<route>] -> the
 # id of the one ask a spent cause gets: the one the last pass recorded in TRIAGE_SPENT_FILE, else the one it had
 # when it left the spent set (TRIAGE_HELD_FILE) while that still holds it (triage_ask_held), else one posted now
 # when its final item named a human-only action (<capability key> set) or it is a loop (<closes> set: its red came
@@ -86,7 +86,7 @@ What the watch says now: $(triage_watch_now "$2")" \
 capability: $5
 What $6 found: $7
 What the watch says now: $(triage_watch_now "$2")" \
-        --options "do=you take the $5 step $6 names; the agent row this answer files then checks the red cleared and fixes what is left|wait=leave it red: triage asks no more, and its fix items start again once their $TRIAGE_FIX_DAYS-day window ages out|drop=the agent row this answer files retires the red (its watch or check): it is not worth fixing" \
+        --options "do=you take the $5 step $6 names; the agent row this answer files then checks the red cleared and fixes what is left|wait=leave it red: triage asks no more, and its fix items start again $([[ "${9:-}" == alert || "${9:-}" == owned:?* ]] && printf 'only once it clears and trips again' || printf 'once their %s-day window ages out' "$TRIAGE_FIX_DAYS")|drop=the agent row this answer files retires the red (its watch or check): it is not worth fixing" \
         --recommend 'do' --why "$6 found the cause, and only you can take its step ($5)" \
         "$q a step only you can take ($5): do it, wait or drop?" 2>"$err" </dev/null | tail -n 1)
     fi

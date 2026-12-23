@@ -313,6 +313,22 @@ EOS
   assert_output --partial 'item: tidy-loader done with pr:o/r#42'
 }
 
+@test "a warning the move to done prints is said on the landing, which still closes the item (ar-10954)" {
+  item tidy-loader
+  mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
+  cat >"$SANDBOX/bin/agent-queue" <<EOS
+#!/usr/bin/env bash
+[ "\$1 \$3" = "move done" ] && echo "agent-queue: tidy-loader: proves_at not set" >&2
+exec "$SANDBOX/bin/agent-queue.real" "\$@"
+EOS
+  chmod +x "$SANDBOX/bin/agent-queue"
+  run "$LAND" 42 --item tidy-loader
+  assert_success
+  assert_line 'agent-queue: tidy-loader: proves_at not set'
+  refute_line 'tidy-loader: running -> done'
+  assert_line 'item: tidy-loader done with pr:o/r#42'
+}
+
 @test "a lock that stays busy past every try fails the item step, naming the lock" {
   item tidy-loader
   lock_busy set 9

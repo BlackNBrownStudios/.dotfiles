@@ -413,7 +413,8 @@ TRIAGE_WATCHES="${TRIAGE_WATCHES:-$(store_dir watches)}" || exit 2   # triage: e
 : "${TRIAGE_NOTIFY_CMD:=agent-notify}"   # triage: pages a human route once, when its row lands
 : "${TRIAGE_PROMOTE_CMD:=fleet-dispatch promote}"   # triage: queue one board row as it stands
 : "${TRIAGE_WATCH_AFTER:=1800}"      # triage: seconds a watch must stay TRIP before it is a row and a red item: two dispatch passes, so its owner runs the hour it trips (human, 2026-11-10, ar-1531)
-: "${TRIAGE_PROVES_MAX:=86400}"     # triage: the longest a red fix's proves_at (agent-queue set) holds its cause after the item closed: a daily CronJob's next run (ar-4215)
+: "${TRIAGE_PROVES_MAX:=86400}"     # triage: the latest a red fix's proves_at (agent-queue set) counts, after the item closed (ar-4215), TRIAGE_PROVES_DAYS when the close stamped its CronJob's next run beside it (proves_run, ar-10954); its cause is held TRIAGE_WATCH_AFTER past it
+: "${TRIAGE_PROVES_DAYS:=35}"       # mechanism: triage, days back a closed fix still waiting on its CronJob's run is read, and the latest its proves_at counts: a monthly job's longest wait, with room for its run
 : "${TRIAGE_WATCH_HIGH_AFTER:=900}" # triage: the same for a high or urgent watch: one dispatch pass, so one flap is not a row
 : "${BENCH_GUARD_RECUR:=2}"         # retro: sessions a lesson must recur in before it wants a guard
 : "${BENCH_GUARD_SEEN:=3}"          # retro: dream sweeps that found a lesson again (its seen marker) before it wants a guard (provisional, rules.jsonl)
@@ -781,40 +782,6 @@ def last_verdict($k): map(select(.type == "verdict" and .kpi == $k)) | sort_by(.
 def gap: (.threshold | fabs | if . == 0 then 1 else . end) as $d
   | (if .bound == "max" then .["7d"] - .threshold else .threshold - .["7d"] end) / $d;
 '
-
-# cause_tries <items> <cause> [trip] [route] [verdict] -> -1 while an item stands for the cause:
-# - queued, running, or in review (its PR waits on a merge, and a second session would only repeat it);
-# - merged and closed under TRIAGE_WATCH_AFTER ago (the patience a low red gets before it is filed,
-#   given to a merge to deploy and age out of the probe's window);
-# - merged and closed after <verdict>, the epoch a runner red's runner recorded the verdict triage reads
-#   (runner_verdict_at): that verdict predates the fix and says nothing of it, so the fix holds until the
-#   runner's next run, at most TRIAGE_PROVES_MAX after it closed (its finished, which agent-land stamps
-#   seconds after the merge). 2026-11-28 (ar-1945): #1443 merged at
-#   10:41Z, triage re-filed lab-sync's 10:20Z STALLED at 11:18Z, and its After-deploy run read WORKED at 11:20Z;
-#   a fix(logs) red's verdict is the finish of the newest run that logged its error, since the row clears
-#   only once the runner's newest BENCH_GUARD_RECUR runs are clean. 2026-12-20 (ar-10743): #6444 fixed tmp-gc
-#   at 05:53Z, and triage escalated it at 06:33Z with one clean run of the two the row needs;
-# - merged and before its proves_at, the time its fixer said the probe can first read it (a CronJob
-#   alert clears only on its next run), at most TRIAGE_PROVES_MAX after it closed (ar-4215);
-# - closed ok with no merge but a proves_at (a fix with no PR, such as an after-merge ansible apply), held
-#   as a merged one is: the proves_at is its fixer's claim that the fix is in place. 2026-12-02 (ar-8336):
-#   after-merge-928dc4d-1973 applied at 13:43Z, ConvergenceDrift cleared 13:59Z, and a retry was queued 14:01Z;
-# - on an alert or owned route, closed ok since the trip (its job was the ask or the owner, not the red, so a PR it
-# merged fixed something beside the red; the watch re-pages on its own). Else how many tries the
-# cause had: given the epoch its watch tripped at, the items queued at or after it, so each trip gets
-# its own TRIAGE_FIX_TRIES (ar-4064); else every item in the TRIAGE_FIX_DAYS window.
-# Every row triage reads is red now, so an item that closed cancelled or failed, or merged with its
-# red still here on an agent route, did not hold. So did one closed with a PR it records no merge
-# for: a red fix merges itself (agent-land) and one parked on its PR waits in review, so nothing
-# merges a closed item's PR. Read as an owner, a stale record held a cause unowned for good
-# (playground-train-stuck: ar-3447 closed 2026-11-22 recording #3091, merged by ar-2940's landing,
-# and its next trip went 17h with no item while 44 PRs waited in landing-queue, ar-5294).
-# CAUSE_JQ: the cause's items ($c, its " cause:<id> " tag) and of those its tries ($trip, or "" for
-# the whole window), shared so cause_slugs names exactly what cause_tries counts; closed_ok, of tries, is one
-# that closed ok, an alert or owned route's owner for the trip (cause_tries) and why its row stays closed (triage_filed).
-CAUSE_JQ='def cause_items: [.[] | select((" " + (.tags // "") + " ") | contains($c))];
-def trip_tries: [.[] | select($trip == "" or ((.queued | ep) // 0) >= ($trip | tonumber))];
-def closed_ok: any(.[]; .state == "done" and .status == "ok");'
 
 # A cleanup item merges itself at any hour behind the red-fix gate (policy.md), so nobody is there
 # when it breaks something: these are its post-merge guard. Each red reads as one record naming
