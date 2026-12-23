@@ -1,7 +1,7 @@
 //! `fleet-dispatch row-state` (P272 of the port plan): each open agent row with its Board contract
 //! state and the owner that moves it (rowstate_contract.rs, over the reads of rowstate_facts.rs),
-//! and the records a pass keeps of it. A report: `route` moves the rows. The exit is 1 above the
-//! kpi-thresholds bar board_unowned_rows_max, 2 with an `unreadable:` line when a read fails.
+//! and the records a pass keeps of it. A report: `route` moves the rows. The exit is 1 above 0, the
+//! Board contract's bar, 2 with an `unreadable:` line when a read fails.
 //!
 //! The records: ROW_STATE, the pass's report, which starved reads (stuck_rows) and route moves rows
 //! from, with the one before as ROW_STATE_PREV; a skipped event for each row whose gate the two
@@ -15,7 +15,7 @@
 
 use super::candidates::number;
 use super::op::Ops;
-use super::rowstate_facts::{bar, over, report, Report};
+use super::rowstate_facts::{over, report, Report};
 use super::stalled::answer;
 use super::suggest::word;
 use super::{status, sys, verbs};
@@ -183,17 +183,16 @@ fn routed_record(input: &str) -> Result<i32, String> {
     Ok(0)
 }
 
-/// The record route moved from, over the bar as it reads now.
+/// The record route moved from.
 fn kept(file: &Path, value: Value) -> Result<Report, String> {
     let shown = file.display();
     if value == Value::Null {
         return Err(format!("{shown} is unreadable"));
     }
-    let bar = bar().map_err(|why| format!("unreadable: {why}"))?;
     if value.at("board_unowned_rows").as_f64().is_none() {
         return Err(format!("{shown} has no board_unowned_rows"));
     }
-    let over = over(&value, bar);
+    let over = over(&value);
     Ok(Report { value, over })
 }
 

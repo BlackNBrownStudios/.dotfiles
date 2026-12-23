@@ -175,8 +175,6 @@ triage_route() { routes_store triage-route <<<"$1"; }
 triage_coverage() { routes_store triage-coverage --agents "$LEDGER_CONF_DIR" --skill-cmd "$BENCH_SKILL_CMD" || echo "routes: the coverage read failed"; }
 # watch_since <watch> -> the epoch its .since holds; nothing when missing or no number, rc 1 when unreadable
 watch_since() { bench_store triage-watch-since --watch-state "$TRIAGE_WATCH_STATE" --watch "$1"; }
-# reds_spent -> the reds_spent KPI line: the count of TRIAGE_SPENT_FILE, ? when no triage pass wrote it in TRIAGE_SPENT_STALE_MIN
-reds_spent() { bench_store reds-spent --file "$TRIAGE_SPENT_FILE" --stale-min "$TRIAGE_SPENT_STALE_MIN"; }
 # failed_units -> "<unit> TAB <Result> TAB <LoadState> TAB <Transient>" for each failed user unit; rc 1 when systemctl cannot list them
 failed_units() { bench_store failed-units; }
 # triage_rows -> the runner, failed-unit (less TRIAGE_GONE's) and watch rows: key, text and priority

@@ -174,7 +174,7 @@ bats_require_minimum_version 1.5.0
   assert_success
   run jq -c 'with_entries(.value |= [.["7d"], .status])' <<<"$output"
   # the fixture has no chain record, so prio_default reads ?, never every row counted without filing times (ar-8982)
-  assert_output '{"untracked_merged_prs":[0,"ok"],"board_orphan_started":[0,"ok"],"merged_open_rows":[0,"ok"],"ownerless_running":[0,"ok"],"landed_unverified":[0,"ok"],"epic_idle_h":[null,"-"],"release_overdue":[0,"ok"],"version_tag_drift":[0,"ok"],"doctor_fail":[0,"ok"],"dup_pairs":[null,"-"],"copy_stock_over":[null,"-"],"fn_over_cap":[null,"-"],"plans_unqueued":[0,"-"],"plan_rows_loose":[0,"-"],"routes_unresolved":[0,"-"],"reds_unfixed":[0,"-"],"reds_spent":[null,"-"],"requested_unstarted_h":[0,"-"],"ready_unstarted_h":[null,"-"],"orphan_request_rows":[0,"ok"],"next_up_blocked":[0,"ok"],"done_inline_old":[0,"ok"],"prio_default":[null,"-"],"request_to_live_h":[null,"-"],"chain_drift":[null,"-"],"chain_inbox_drift":[null,"-"],"step_age_p90_queued":[0,"-"],"step_age_p90_running":[null,"-"],"step_age_p90_review":[0,"-"],"queue_net_24h":[null,"-"]}'
+  assert_output '{"untracked_merged_prs":[0,"ok"],"board_orphan_started":[0,"ok"],"merged_open_rows":[0,"ok"],"ownerless_running":[0,"ok"],"landed_unverified":[0,"ok"],"epic_idle_h":[null,"-"],"release_overdue":[0,"ok"],"version_tag_drift":[0,"ok"],"doctor_fail":[0,"ok"],"dup_pairs":[0,"ok"],"copy_stock_over":[0,"-"],"fn_over_cap":[0,"ok"],"plans_unqueued":[0,"-"],"plan_rows_loose":[0,"-"],"routes_unresolved":[0,"-"],"reds_unfixed":[0,"-"],"requested_unstarted_h":[0,"-"],"ready_unstarted_h":[null,"-"],"orphan_request_rows":[0,"ok"],"next_up_blocked":[0,"ok"],"done_inline_old":[0,"ok"],"prio_default":[null,"-"],"request_to_live_h":[null,"-"],"chain_drift":[null,"-"],"queue_net_24h":[null,"-"]}'
   # the done items are read back a day past the window (8 days before T0, a local date), so an item
   # done before its PR merged counts; the pipeline reads the last day's
   run sort -u "$DONE.calls"
@@ -517,26 +517,29 @@ lead_fixture() {
   assert_line 'request_to_live_h: the done items or the release graph (hub releases --json) unreadable'
 }
 
-@test "chain: dup_pairs counts skill-drift --dups now against dup_pairs_max, never a nightly copy; no count reads ?" {
+@test "chain: dup_pairs counts skill-drift --dups now against its fixed bar of 0, never a nightly copy; no count reads ?, and unreadable to --check" {
   chain_fixture
-  printf '%s\n' dup_pairs_max=60 >> "$KPI_THRESHOLDS"
+  export BENCH_DUPS_CMD=false
   run "$SUBJECT" chain --json
   assert_equal "$(jq -r '.dup_pairs["7d"]' <<<"$output")" null
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$SANDBOX/dups.json" > "$SANDBOX/bin/dups-stub"
   chmod +x "$SANDBOX/bin/dups-stub"
   export BENCH_DUPS_CMD=dups-stub
-  echo '{"pairs":61}' > "$SANDBOX/dups.json"
+  echo '{"pairs":1}' > "$SANDBOX/dups.json"
   run "$SUBJECT" chain --check
   assert_failure
-  assert_output --partial 'dup_pairs 61 (max 60)'
+  assert_output --partial 'dup_pairs 1 (max 0)'
   # a fix shows at once: the count is taken live, never from a nightly dups.json (ar-6519)
-  echo '{"pairs":60}' > "$SANDBOX/dups.json"
+  echo '{"pairs":0}' > "$SANDBOX/dups.json"
   run "$SUBJECT" chain --check
   assert_success
   run "$SUBJECT" chain --json
-  assert_equal "$(jq -r '.dup_pairs["7d"]' <<<"$output")" 60
+  assert_equal "$(jq -r '.dup_pairs["7d"]' <<<"$output")" 0
   # output that is not a count (skill-drift exits 2 with none on a missing homes file) could not be read
   printf '#!/usr/bin/env bash\necho "skill-drift: no homes file" >&2\nexit 2\n' > "$SANDBOX/bin/dups-stub"
+  run "$SUBJECT" chain --check
+  assert_failure 2
+  assert_output 'unreadable: dup_pairs could not be counted'
   run "$SUBJECT" chain --json
   assert_equal "$(jq -r '.dup_pairs["7d"]' <<<"$output")" null
 }
@@ -546,7 +549,7 @@ lead_fixture() {
   # the synced store's copy, whichever host ran the night; a reader of this host's own night dirs never sees it
   export BENCH_STOCK_LAST="$SANDBOX/stock.last"
   printf '%s\n' copy_stock_over_max=0 >> "$KPI_THRESHOLDS"
-  printf '# scanned %s night 20261106 on razer-laptop\na_sites=8\nlower b_sites to 2\n' "$BENCH_NOW" > "$BENCH_STOCK_LAST"
+  printf '# scanned %s night 20261106 on razer-laptop\na_sites=8\na_fn_over_cap=0\nlower b_sites to 2\n' "$BENCH_NOW" > "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --check
   assert_success
   printf '# scanned %s night 20261107 on razer-laptop\na_sites=9\nover a_sites 9 (baseline 8)\n' "$BENCH_NOW" > "$BENCH_STOCK_LAST"
@@ -566,16 +569,15 @@ lead_fixture() {
   assert_equal "$(jq -r '.copy_stock_over["7d"]' <<<"$output")" null
 }
 
-@test "chain: fn_over_cap sums the <repo>_fn_over_cap lines of stock.last; a scan with none reads ?" {
+@test "chain: fn_over_cap sums the <repo>_fn_over_cap lines of stock.last against its fixed bar; a scan with none reads ?" {
   chain_fixture
-  printf '%s\n' fn_over_cap_max=10 >> "$KPI_THRESHOLDS"
-  printf '# scanned %s night 20261106 on h\na_sites=8\na_fn_over_cap=6\nb_fn_over_cap=3\n' "$BENCH_NOW" > "$BENCH_STOCK_LAST"
+  printf '# scanned %s night 20261106 on h\na_sites=8\na_fn_over_cap=501\nb_fn_over_cap=3\n' "$BENCH_NOW" > "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --check
   assert_success
-  printf '# scanned %s night 20261106 on h\na_fn_over_cap=8\nb_fn_over_cap=3\n' "$BENCH_NOW" > "$BENCH_STOCK_LAST"
+  printf '# scanned %s night 20261106 on h\na_fn_over_cap=502\nb_fn_over_cap=3\n' "$BENCH_NOW" > "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --check
   assert_failure
-  assert_output --partial 'fn_over_cap 11 (max 10)'
+  assert_output --partial 'fn_over_cap 505 (max 504)'
   # negative control: a scan from before shape-grow printed the count is ?, never 0
   printf '# scanned %s night 20261106 on h\na_sites=8\n' "$BENCH_NOW" > "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --json

@@ -60,8 +60,6 @@
 #   fleet-bench kpi [--json] [--vitals | --at T | --trend DAYS | --check [ERE]] [--live]
 #                                KPIs over 7d and 28d of human sessions (the token ones from the
 #                                nightly token-usage snapshots, sandboxed_lane_pct from BENCH_CALLS, pool_busy_share from Prometheus,
-#                                close_to_start_p90_s from BENCH_ROOM_LOG and the queue (on the lease holder only: elsewhere null,
-#                                and --check on it exits 2, unreadable:),
 #                                the churn_* rows from the notes ingest record and the dotfiles merge log),
 #                                owner_debt and unowned counted now by BENCH_OWNERS_CMD (fact-owners count --json),
 #                                unrecorded_model_share (the models window's items a model ran with no model recorded, from models),
@@ -98,29 +96,16 @@
 #                                filed, closed, dropped, reopened and filed straight by a session; the rows behind the churn_* KPIs.
 #                                --check exits 1 when filed exceeded closed on each of the last CHURN_RUN_DAYS complete days (the
 #                                runtime-churn watch's probe)
-#   fleet-bench bottleneck [--json | --check [stalled|waiting|pools]]
-#                                the scorecard's Bottlenecks table on its own, or its rows as JSON;
-#                                --check with no name runs all three, each its line, the worst exit code;
-#                                --check waiting (the fleet-waiting watch) exits 1 when a session waiting on
-#                                the human (NEEDS) in the newest sample has waited, unbroken, past
-#                                waiting_session_hours_max (held not counted), naming each, 2 on a stale
-#                                sampler or no bound (stalled too); a run older than the window reads whole;
-#                                --check pools (the pool-wait watch) exits 1 when any pool's jobs of completed runs
-#                                created in the last 24h waited a mean past pool_wait_mean_minutes_max minutes a job, naming each pool
-#                                with its jobs and the workflow that waited most, 2 on no bound or a failed Prometheus query (an empty list is no wait);
-#                                --check stalled exits 1 when a session STALLED in the newest sample has
-#                                sat stalled, unbroken, past stalled_session_hours_max (held, blind and
-#                                paged stalls not counted), naming each, 2 on a stale sampler or no bound
-#                                (the fleet-bottleneck watch)
-#   fleet-bench pipeline [--json | --check age|mix|held|owner|ask-hold|chain-lag]
+#   fleet-bench bottleneck [--json]
+#                                the scorecard's Bottlenecks table on its own, or its rows as JSON
+#   fleet-bench pipeline [--json | --check mix|held|owner|ask-hold|chain-lag]
 #                                where every item sits, inbox to done: WIP and age per step, in and out,
 #                                dwell, the bottleneck step and the record's drift from the queue folders,
 #                                and each class of service against its share;
-#                                --check exits 1 on queued age p90 past its
-#                                bound, a starved class while the mix is on, an item no session owns, a queued item
+#                                --check exits 1 on a starved class while the mix is on, an item no session owns, a queued item
 #                                a pending ask names with no ask:<id> hold tag (ask-hold), or an urgent or
 #                                high chain whose handoff p90 over 24h (agent-queue stats chain.h24, ready to
-#                                started) is past chain_handoff_p90_max, 2 when its source cannot be read (one
+#                                started) is past an hour, 2 when its source cannot be read (one
 #                                Sentinel watch each)
 #   fleet-bench prs [--json | --check stranded|blocked|queued|aged|branches]
 #                                the fleet's open PRs (one gh GraphQL search, plus every open PR of the
@@ -359,7 +344,7 @@ TRIAGE_WATCHES="${TRIAGE_WATCHES:-$(store_dir watches)}" || exit 2   # triage: e
 : "${TRIAGE_ERR_RE:=error|fatal|traceback|failed|argument list too long|command not found|no such file|: line [0-9]+: }"   # triage: a stderr line that may be an error (case-blind); bash prints an exec failure as "<script>: line N: <cmd>: <why>" with none of the first four words (ar-9897)
 : "${TRIAGE_INFO_RE:=^([^ :]+: (kick: )?started [0-9]+ queue item|inbox-triage: [^:]+: left in [^:]+: .*#from/fleet-bench |HEAD is now at |[^ :]+: line [0-9]+: warning: )}"   # triage: an error-looking stderr line that is info, never a row (case-blind): a start count that repeats the launch failure said on its own line, inbox-triage echoing a fleet-bench row it left (a refusal of any other row stays an error), git naming the commit it reset to, a bash warning the script ran past
 : "${TRIAGE_FIX_DAYS:=7}"           # triage: the window a cause's fix items are counted in
-: "${TRIAGE_FIX_TRIES:=2}"          # triage: fix items a cause gets in the window; past them one escalation, then it is spent (reds_spent)
+: "${TRIAGE_FIX_TRIES:=2}"          # triage: fix items a cause gets in the window; past them one escalation, then it is spent
 : "${TRIAGE_ESCALATE_MODEL:=opus}"  # triage: the model the escalation item, a fix-red root-cause pass, is pinned to
 : "${TRIAGE_CAUSE_BACKS:=2}"        # triage: closes of a red's family it came back after in TRIAGE_FIX_DAYS make it a loop: one cause item, then spent with one ask; reds prints the loops
 : "${TRIAGE_ASK_CMD:=agent-ask}"   # triage: posts the one ask a spent cause gets, and cancels it once the cause leaves
@@ -415,9 +400,8 @@ BENCH_TOKENS_DIR="${BENCH_TOKENS_DIR:-$(store_dir token-usage)}" || exit 2  # th
 : "${BENCH_DONE_ITEMS_CMD:=queue_view --state done --brief}"   # given --since <day>: each item's task cut to its first line, no reader of done items reads a body (ar-9435)
 # The done items the 28-30 day readers read are cut to the keys each reads (`agent-queue list --keys`, given after the command):
 # a month of done items is 14k records of 50 keys, 126M of jq with the body cut and 52M with these. A key a reader
-# comes to read goes in its list, or it reads the item without it: close_start_kpi's, sizes_run's and lead-read's
+# comes to read goes in its list, or it reads the item without it: sizes_run's and lead-read's
 # (one list, so the two share one read) and models_json's, with the helpers it takes from JQ_LIB and a run-type's item_match (canary matrix keeps its own, canary_cmd/matrix.rs KEYS).
-DONE_KEYS_CLOSE=slug,mode,started,first_started,finished
 DONE_KEYS_SIZES=finished,queued,row,size,started,status,type,work_min,outcome,from,merged,project
 DONE_KEYS_MODELS=agent,ask,branch,by,canary,cost_usd,effort,end_reason,finished,from,gateway_cost_usd,harness,lane,lane_run,mode,model,outcome,pr,prs,profile,project,queued,review,review_fix,row,session,sessions,size,slug,status,tags,trainee,type
 BENCH_LANE_LOG="${BENCH_LANE_LOG:-$(store_dir model-lane)/runs.jsonl}" || exit 2   # model-lane log: one row per dispatched run, its outcome
@@ -438,8 +422,7 @@ BOARD_SHIP_DAYS=7                                    # days of shipped weight bo
 BENCH_HUB_TIMEOUT_S=30                               # hub projects --json takes about 1 s; past this the sample drops fleet_projects.prom
 BENCH_TRAINEE_FLOOR_LOG="${BENCH_TRAINEE_FLOOR_LOG:-${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}/trainee-floor.jsonl}" || exit 2   # why the trainee floor started no trainee run, a line when a host's cause changes or a day starts (fleet-dispatch trainee_floor_record): the Trainee section's per-day causes
 : "${BENCH_PASSES:=${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}/fleet-dispatch/passes.jsonl}"   # one JSON line per dispatch pass: {ts, outcome, gate, started, floor, paced} (fleet-dispatch pass_record)
-: "${BENCH_ROOM_LOG:=${BENCH_PASSES%/*}/room.jsonl}"   # one JSON line per dispatch room read: {ts, runnable, room, live, target, wake} (fleet-dispatch room_record), which close_to_start_p90_s reads
-: "${BENCH_CLOSE_LOOK_S:=1800}"   # how long after a close close_to_start_p90_s looks for a room line that owes a start: two timed passes # mechanism: the reach of the join, not an operator choice
+: "${BENCH_ROOM_LOG:=${BENCH_PASSES%/*}/room.jsonl}"   # the last dispatch room read, one JSON line: {ts, live, target} (fleet-dispatch room_record), which ready_unstarted_h reads
 : "${BENCH_UPSERT_LOCK:=${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}/fleet-bench/board-upsert.lock}"   # board_upsert's read-then-write, one process at a time
 : "${BENCH_UPSERT_LOCK_WAIT:=120}"   # seconds a second filer waits for it: a pass takes seconds, so this is a stuck holder
 : "${PIPELINE_SNAPSHOT:=${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/pipeline/pipeline.json}"   # what the Queue tab's pipeline line reads
@@ -560,13 +543,13 @@ def kind: sub("\\(.*"; "");
 # epic_idle_h: the most hours an open epic with an open agent row and no running item has gone without a move (row start,
 # merge or close, item move, ask answer; native/epics_run.rs), 0 with none; its RED lines name the epic, its head row and blocked_by. doctor_fail: FAIL lines in the last notes doctor, less the stage gate's.
 # dup_pairs: instructions two homes restate, counted now (BENCH_DUPS_CMD; no count read is ?), never the nightly dups.json, whose
-# pre-fix count kept a merged fix red and reopened its row (ar-6519); the bound is dup_pairs_max, as skill-drift --dups --check holds.
+# pre-fix count kept a merged fix red and reopened its row (ar-6519); the bound is 0 (bench/kpi.rs FIXED_MAX), as skill-drift --dups --check holds.
 # copy_stock_over: the repo copy counts (shape-grow --stock) above their line in copy-stock-baseline, the
 # `over` lines of the last night's scan (BENCH_STOCK_LAST); the bound is copy_stock_over_max, the baseline holds the counts.
 # fn_over_cap: functions over their shape-grow cap (size.conf, else 150) summed over the same night's
-# `<repo>_fn_over_cap=N` lines; ? for a night with none. fn_over_cap_max steps down each week, so a count that
-# stops shrinking trips it and improve files the next split.
-# chain_drift, chain_inbox_drift and step_age_p90_<step>: `store pipeline-json`'s drift and inbox_drift and each step's age p90 in minutes, 0 for an empty step (its measure; pipeline --json keeps age_p90_min null there).
+# `<repo>_fn_over_cap=N` lines; ? for a night with none. the bound is kpi.rs FN_OVER_CAP, which steps
+# down each week.
+# chain_drift: pipeline_json's drift.
 # plans_unqueued: approved plans with open phases and no session, item, open row or filing record (crate::planlinks); one approved before PLAN_CUTOVER_EPOCH, which only a hand add files, counts too and is named under the chain table (bench/native/plan_links.rs).
 # plan_rows_loose: open agent rows an approved plan owns no phase for, an open #of/<its epic> row (only while the plan has an open phase) or one its items filed that no
 # phase takes (planlinks::loose), of a plan with a `## Phases` section, the only kind a phase can be added to (ar-11056); the lines under the chain table name each as project:row. Each reconcile_plans pass files a `takes` phase for
@@ -584,8 +567,7 @@ def kind: sub("\\(.*"; "");
 # (store prio-defaults, from the lease holder's chain record); 0 when every row it saw has both, ? when the board or that record cannot be read.
 # request_to_live_h: the p50 hours from request to live (`store lead-read`).
 # routes_unresolved: standing watches, runners and the hold row no triage-routes line resolves, owned:<row> routes whose row is not open, and runners whose SKILL= names nothing (triage_coverage).
-# reds_spent: causes red now whose TRIAGE_FIX_TRIES and escalation are spent (triage_spent_write), each carried by one ask, so a red no try is left for shows on the scorecard.
-# reds_unfixed: red fixes merged in the last REDS_DAYS whose red is still or again red (src/bench/native/reds) and nothing owns:
+# reds_unfixed: red fixes merged in the last REDS_DAYS whose red is still or again red (the native reds-counts, src/bench/native/reds) and nothing owns:
 # it leaves out a red TRIAGE_ROUTES sends to alert or owned:<row> or a live quarantine covers, and a miss a later item
 # re-queued, an open agent-board row keys (owner, ar-9159), or triage has yet to read or keeps in improvements.md (ar-11103); ? when a cleanup hold or that board cannot be read.
 # cost_per_merged_item rides the same read but is not a link: the work ledger's spend per landed
@@ -616,10 +598,9 @@ KPI_CHAIN=$(<"$BENCH_BIN/../lib/chain-kpis.conf")   # the chain KPIs, a list `fl
 KPI_NOW="runners_bad failed_unexplained board_open board_days points_per_pr loop_dark $KPI_CHAIN cost_per_merged_item red_fix_min_p50 lesson_held_share worktrees_held worktrees_held_over_7d systems_no_skill"
 KPI_COMMS="buzzes_per_day comms_pass_pct rows_pass_pct pages_held_per_day"
 KPI_JUDGE="judge_errors judge_precision ask_answered_pct ask_unclear_pct judge_human_only_live_pct ask_human_only_pct dispatch_false_defer_pct review_precision review_recall"
-KPI_ASKS="human_answered_per_day ask_wait_p90_min"
+KPI_ASKS="human_answered_per_day"
 KPI_SANDBOX="sandboxed_lane_pct"
 KPI_POOL="pool_busy_share"
-KPI_CLOSE="close_to_start_p90_s"
 KPI_OWNERS="owner_debt unowned"
 KPI_CHURN="churn_merges_per_day churn_filed_per_closed churn_reopens_per_day churn_followups_per_pr"
 # Each scored runner's runner_score_<name> is judge-eval's too, listed from its output and the

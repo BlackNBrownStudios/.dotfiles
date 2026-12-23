@@ -11,10 +11,10 @@ bats_require_minimum_version 1.5.0
   run "$SUBJECT" pipeline --json
   assert_success
   run jq -c '[.steps[] | [.step, .wip, .age_p90_min, .in_1h, .out_24h, .ratio]], .drift, .bottleneck' <<<"$output"
-  assert_output "$(printf '%s\n' '[["inbox",3,null,2,4,null],["backlog",2,4560,0,1,null],["queued",1,120,1,1,0.67],["running",1,60,1,1,0.5],["review",1,30,1,0,null],["done",1,null,1,0,null]]' 0 null)"
+  assert_output "$(printf '%s\n' '[["inbox",3,null,2,4,null],["backlog",2,4560,0,1,null],["queued",1,120,1,1,null],["running",1,60,1,1,0.01],["review",1,30,1,0,0],["done",1,null,1,0,null]]' 0 null)"
   run "$SUBJECT" pipeline
   assert_success
-  assert_line 'queued       1        2h    2h      2h         1/0         2/1        16m   20m      3h'
+  assert_line 'queued       1        2h    2h      2h         1/0         2/1        16m   20m       -'
   assert_line 'bottleneck: none, every step with a bound is inside it'
   assert_line 'growing over 24h: inbox +1, backlog +2, queued +1, running +1, review +1'
   assert_line "drift: 0 queue items the record and the queue folders place apart (it sees queue items from $(at 86400))"
@@ -38,45 +38,23 @@ bats_require_minimum_version 1.5.0
   assert_output '[2,6666]'
 }
 
-@test "pipeline: the step furthest past its bound is the bottleneck, and chain --check names it" {
+@test "pipeline: the step furthest past its bound is the bottleneck, with the first reason its items left as the headline's why; no KPI trips on it" {
   pipeline_fixture
-  echo step_age_p90_queued_max=60 >> "$KPI_THRESHOLDS"
+  # r1 has run 17160 minutes, twice the running step's bound (step_age_bound)
+  items_stub "$Q" "$(item r1 running high human "{\"queued\":\"$(at 1040000)\",\"started\":\"$(at 1029600)\"}")" "$V"
+  item d2 done high human "{\"finished\":\"$(at 1800)\",\"end_reason\":\"landed\"}" >> "$DONE"
   run "$SUBJECT" pipeline
-  assert_line 'bottleneck: queued, age p90 2h against a bound of 1h (2x)'
-  run "$SUBJECT" chain --check
-  assert_failure 1
-  assert_output 'step_age_p90_queued 120 (max 60)'
-  # the headline's reason is the first hold: a runnable item is not held, so it is no reason (ar-7622)
+  assert_line 'bottleneck: running, age p90 11.9d against a bound of 6d (2x)'
   run "$SUBJECT" pipeline --json
   run jq -r '.headline.text' <<<"$output"
-  assert_output 'queued, age p90 2h00m (200% of 1h00m).'
-  # NEGATIVE CONTROL: with more runnable items than held ones, the hold is still the reason
-  at() { date -u -d "@$((T0 - $1))" +%Y-%m-%dT%H:%M:%SZ; }
-  items_stub "$Q" "$(item q2 queued high human "{\"queued\":\"$(at 7200)\",\"ready\":\"$(at 7200)\"}")" \
-    "$(item q3 queued high human "{\"queued\":\"$(at 7200)\",\"ready\":\"$(at 7200)\",\"hold\":\"after up\"}")" "$R" "$V" "$W"
-  run "$SUBJECT" pipeline --json
-  run jq -r '.headline.text' <<<"$output"
-  assert_output 'queued, age p90 2h00m (200% of 1h00m): after (1).'
-}
-
-@test "pipeline: an empty step's age reads 0 to chain --check, not unreadable (ar-7136)" {
-  # the queued step holds nothing, in the queue and in the record: no age p90, but WIP read 0
-  pipeline_fixture
-  items_stub "$R" "$V" "$W"
-  jq -c '(.steps[] | select(.step == "queued") | .items) = []' "$RJSON" > "$RJSON.new" && mv "$RJSON.new" "$RJSON"
-  run "$SUBJECT" pipeline --json
-  assert_success
-  run jq -c '.steps[] | select(.step == "queued") | [.wip, .age_p90_min]' <<<"$output"
-  assert_output '[0,null]'
-  run "$SUBJECT" chain --check --kpi step_age_p90_queued
-  assert_success
-  assert_output ''
-  # NEGATIVE CONTROL: a queue that cannot be read leaves WIP null, and its age stays unreadable, not 0
-  # (the whole count: --kpi reads the snapshot the run above wrote)
-  export BENCH_ITEMS_CMD=false
+  assert_output 'running, age p90 11d22h (200% of 5d23h): landed (1).'
+  # one old item is its own watch's red (shepherd-stuck), never a chain KPI's too
   run "$SUBJECT" chain --check
-  assert_failure 2
-  assert_output --regexp 'unreadable: .*step_age_p90_queued'
+  assert_success
+  # NEGATIVE CONTROL: the queued step has no bound, so an item queued as long is no bottleneck (queue-starved names it)
+  items_stub "$(item q1 queued high human "{\"queued\":\"$(at 1029600)\",\"ready\":\"$(at 1029600)\"}")" "$R" "$V"
+  run "$SUBJECT" pipeline
+  assert_line 'bottleneck: none, every step with a bound is inside it'
 }
 
 @test "pipeline: a move the record missed is drift, and chain --check trips on it" {
@@ -139,41 +117,6 @@ SH
   [ "$(jq '.drift' <<<"$output")" = null ]
 }
 
-@test "pipeline: an inbox line the record holds open but no inbox holds is inbox drift, and chain --check trips on it" {
-  # NEGATIVE CONTROL: the record holds four lines open in the inbox step, the outbox and ## Inbox three
-  pipeline_fixture
-  run "$SUBJECT" pipeline --json
-  assert_success
-  [ "$(jq '.inbox_drift' <<<"$output")" = 0 ]
-  jq -c '(.steps[] | select(.step == "inbox") | .open) = 4' "$RJSON" > "$RJSON.new" && mv "$RJSON.new" "$RJSON"
-  run "$SUBJECT" pipeline --json
-  [ "$(jq '.inbox_drift' <<<"$output")" = 1 ]
-  run "$SUBJECT" chain --check
-  assert_failure 1
-  assert_output 'chain_inbox_drift 1 (max 0)'
-  # a live line the record never saw added is drift the other way, counted the same
-  jq -c '(.steps[] | select(.step == "inbox") | .open) = 1' "$RJSON" > "$RJSON.new" && mv "$RJSON.new" "$RJSON"
-  run "$SUBJECT" pipeline --json
-  [ "$(jq '.inbox_drift' <<<"$output")" = 2 ]
-}
-
-@test "pipeline: an unreadable inbox or a record with no inbox count leaves inbox drift null" {
-  pipeline_fixture
-  jq -c 'del(.inbox)' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
-  run "$SUBJECT" pipeline --json
-  assert_success
-  run jq -c '[.drift, .inbox_drift]' <<<"$output"
-  assert_output '[0,null]'
-  run "$SUBJECT" chain --check
-  assert_failure 2
-  assert_output 'unreadable: chain_inbox_drift could not be counted'
-  # a record from before notes printed open is no count either
-  pipeline_fixture
-  jq -c '(.steps[] | select(.step == "inbox")) |= del(.open)' "$RJSON" > "$RJSON.new" && mv "$RJSON.new" "$RJSON"
-  run "$SUBJECT" pipeline --json
-  [ "$(jq '.inbox_drift' <<<"$output")" = null ]
-}
-
 @test "pipeline: an unreadable record leaves flows and drift null and trips nothing, and WIP still reads" {
   pipeline_fixture
   export BENCH_STEPS_CMD=false
@@ -184,7 +127,7 @@ SH
   # an unread drift is UNKNOWN to chain --check, not a trip (ar-5413)
   run "$SUBJECT" chain --check
   assert_failure 2
-  assert_output 'unreadable: chain_drift chain_inbox_drift could not be counted'
+  assert_output 'unreadable: chain_drift could not be counted'
   # the line-per-step shape notes printed before items_since is not a record either
   printf '{"step":"inbox"}\n{"step":"queued"}\n' > "$RJSON"
   export BENCH_STEPS_CMD=steps-stub
@@ -444,7 +387,7 @@ pipeline_flow_fixture() {
   export BENCH_MIX_CMD=mix-stub
 }
 
-@test "pipeline: shows each class's starts against its share, and --check age and mix pass inside their bounds (plan P4)" {
+@test "pipeline: shows each class's starts against its share, and --check mix passes with no class starved (plan P4)" {
   pipeline_flow_fixture
   run "$SUBJECT" pipeline
   assert_success
@@ -453,30 +396,18 @@ pipeline_flow_fixture() {
   assert_line 'starved: none'
   run "$SUBJECT" pipeline --json
   [ "$(jq -c '[has("admission"), (.mix.classes | length)]' <<<"$output")" = '[false,3]' ]
-  for c in age mix; do
-    run "$SUBJECT" pipeline --check "$c"
-    assert_success
-    assert_output ''
-  done
-}
-
-@test "pipeline --check: queued age past its bound and a starved class each trip their own check; an unreadable source exits 2, and cap is no check" {
-  # NEGATIVE CONTROL: the same fixture, each source pushed past its bound in turn
-  pipeline_flow_fixture
-  # the queue cap is gone, so cap is an unknown check (usage, exit 2), never a pass
-  run "$SUBJECT" pipeline --check cap
-  assert_failure 2
-  run "$SUBJECT" pipeline --check age
-  assert_success
-  echo step_age_p90_queued_max=60 >> "$KPI_THRESHOLDS"
-  run "$SUBJECT" pipeline --check age
-  assert_failure 1
-  assert_output 'queued age p90 120m is past its bound of 60m'
-  # an empty queued step has no p90: nothing waits too long, so it passes, never "unreadable"
-  items_stub "$R" "$V" "$W"
-  run "$SUBJECT" pipeline --check age
+  run "$SUBJECT" pipeline --check mix
   assert_success
   assert_output ''
+}
+
+@test "pipeline --check: a starved class trips mix; an unreadable source exits 2, and cap and age are no checks" {
+  pipeline_flow_fixture
+  # the queue cap and the queued age bound are gone, so each is an unknown check (usage, exit 2), never a pass
+  for c in cap age; do
+    run "$SUBJECT" pipeline --check "$c"
+    assert_failure 2
+  done
   # starved while the mix is off shows in the view, but nothing balances the classes, so no trip
   jq -c '.starved = ["bug", "research"]' "$MIX" > "$MIX.new" && mv "$MIX.new" "$MIX"
   run "$SUBJECT" pipeline --check mix
@@ -513,14 +444,10 @@ pipeline_flow_fixture() {
   run "$SUBJECT" pipeline --check chain-lag
   assert_failure 1
   assert_output 'chain handoff over 24h is past its bound of 60m: urgent p90 61m over 5 handoffs'
-  # the bound is the threshold when one is set
-  echo chain_handoff_p90_max=90 >> "$KPI_THRESHOLDS"
-  run "$SUBJECT" pipeline --check chain-lag
-  assert_success
-  echo chain_handoff_p90_max=10 >> "$KPI_THRESHOLDS"
+  jq -c '.chain.h24.high.p90 = 72' "$QSTATS" > "$QSTATS.new" && mv "$QSTATS.new" "$QSTATS"
   run "$SUBJECT" pipeline --check chain-lag
   assert_failure 1
-  assert_output 'chain handoff over 24h is past its bound of 10m: urgent p90 61m over 5 handoffs, high p90 12m over 3 handoffs'
+  assert_output 'chain handoff over 24h is past its bound of 60m: urgent p90 61m over 5 handoffs, high p90 72m over 3 handoffs'
   # no chain started in 24h passes; stats with no chain field is unreadable, not green
   echo '{"done":{},"by_project":{},"chain":{"by_priority":{},"h24":{}}}' > "$QSTATS"
   run "$SUBJECT" pipeline --check chain-lag
@@ -731,7 +658,6 @@ $(r asked 'ask:k2=a+b (pending)')"
   lt() { date -u -d "@$((T0 - $1))" +%Y-%m-%dT%H:%M:%S%:z; }
   export BENCH_INTAKE_DIR="$SANDBOX/inbox-triage"   # common.bash sets it too; set here so the test runs against a base that lacks it
   mkdir -p "$BENCH_INTAKE_DIR"
-  echo intake_stopped_max=360 >> "$KPI_THRESHOLDS"
   {
     echo "[$(lt 90000)] outcome=BLOCKED older than the day why: over the cap"
     echo "[$(lt 20000)] outcome=WORKED moved 4 from the outbox, filed 0, batch 40"
@@ -802,7 +728,7 @@ $(r asked 'ask:k2=a+b (pending)')"
   json=$output
   run jq -c '(.steps[] | select(.step == "done" or .step == "inbox") | [.step, .measure, .measure_bound, .score, .verdict]),
     (.stages[] | [.stage, .from, .to, .measure, .measure_bound, .score, .verdict])' <<<"$json"
-  assert_output "$(printf '%s\n' '["inbox",null,null,null,"-"]' '["done",null,null,null,"-"]' '["intake","want","backlog",null,null,null,"-"]' \
+  assert_output "$(printf '%s\n' '["inbox",null,null,null,"-"]' '["done",null,null,null,"-"]' '["intake","want","backlog",null,360,null,"-"]' \
     '["promote","backlog","queued",null,null,null,"-"]' '["dispatch","queued","running",null,null,null,"-"]' '["land","review","done",null,null,null,"-"]')"
   run jq -c '.stages[] | select(.stage == "promote") | .why' <<<"$json"
   assert_output '[]'
@@ -844,7 +770,7 @@ $(r asked 'ask:k2=a+b (pending)')"
   assert_output --partial 'cannot be read'
   run --separate-stderr bench_store chain-counts --now "$T0"
   local k
-  for k in chain_drift chain_inbox_drift step_age_p90_{queued,running,review} queue_net_24h; do assert_line "$k=?"; done
+  for k in chain_drift queue_net_24h; do assert_line "$k=?"; done
 }
 
 @test "pipeline: a tick writes the snapshot before the gauges, even with no session progress" {
@@ -939,17 +865,15 @@ SH
   run bench_prom "$T0" "$(bench_store pipeline-read --now "$T0")"
   assert_success
   assert_line 'agent_chain_wip{step="backlog"} 2'
-  assert_line 'agent_chain_age_ratio{step="running"} 0.5'
-  assert_line 'agent_chain_score{step="queued"} 0.67'
+  assert_line 'agent_chain_age_ratio{step="running"} 0.01'
+  assert_line 'agent_chain_score{step="running"} 0.01'
   assert_line 'agent_chain_moves{step="inbox",dir="in"} 2'
   assert_line 'agent_chain_drift 0'
-  assert_line 'agent_chain_inbox_drift 0'
   assert_line 'agent_chain_wip{stage="dispatch"} 5'
   assert_line 'agent_chain_score{stage="dispatch"} 0'
   refute_output --partial 'stage="promote"'
   refute_output --regexp 'step="(admission|dispatch|promote)"'
   refute_output --regexp '^agent_chain_(age_minutes|dwell_minutes)'
-  assert_line 'agent_bench_kpi{kpi="step_age_p90_queued",window="7d"} 120'
   assert_line 'agent_bench_kpi_limit{kpi="chain_drift"} 0'
 }
 

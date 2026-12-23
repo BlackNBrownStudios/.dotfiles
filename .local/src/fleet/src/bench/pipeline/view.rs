@@ -299,27 +299,6 @@ fn counts_24h(pl: &Value, out: &mut Vec<String>) {
     out.extend(named("promote").map(|s| promote(s.at("promote_24h"))));
 }
 
-/// `--check age`: the queued step's line, "" when inside its bound; none without a queued step.
-pub fn check_age(pl: &Value) -> Vec<String> {
-    let q = Value::Str("queued".into());
-    pl.at("steps")
-        .items()
-        .iter()
-        .filter(|s| s.at("step") == &q)
-        .map(|s| {
-            let (a, b) = (s.at("age_p90_min"), s.at("bound"));
-            match (a.as_f64(), b.as_f64()) {
-                (Some(x), Some(y)) if x > y => format!(
-                    "queued age p90 {}m is past its bound of {}m",
-                    a.text(),
-                    b.text()
-                ),
-                _ => String::new(),
-            }
-        })
-        .collect()
-}
-
 /// `--check mix`: the starved classes while the mix is on, "" otherwise; none when `starved` is
 /// not an array.
 pub fn check_mix(x: &Value) -> Option<String> {
@@ -338,16 +317,16 @@ pub fn check_mix(x: &Value) -> Option<String> {
     })
 }
 
+/// The minutes the chain may take to hand an urgent or high row from one step to the next, at p90.
+const HANDOFF_P90_MAX_MIN: f64 = 60.0; // limit(size): bounds what the watch names, moved by a PR (P12, ar-11042); no work waits on it
+
 /// `--check chain-lag`: the urgent and high classes whose handoff p90 over 24h is past
-/// `chain_handoff_p90_max` (60 unset), "" when none is; none without `chain.h24`.
-pub fn check_lag(stats: &Value, lim: &Value) -> Option<String> {
+/// HANDOFF_P90_MAX_MIN, "" when none is; none without `chain.h24`.
+pub fn check_lag(stats: &Value) -> Option<String> {
     let Value::Obj(h24) = stats.at("chain").at("h24") else {
         return None;
     };
-    let bound = match lim.at("chain_handoff_p90_max") {
-        b @ (Value::Num(_) | Value::Lit(..)) => b.clone(),
-        _ => Value::Num(60.0),
-    };
+    let bound = Value::Num(HANDOFF_P90_MAX_MIN);
     let late: Vec<String> = h24
         .iter()
         .filter(|(k, v)| (k == "urgent" || k == "high") && gt(v.at("p90"), &bound))
@@ -419,19 +398,6 @@ mix: unreadable
 
     #[test]
     fn checks_keep_their_empty_and_none() {
-        assert_eq!(check_age(&v(r#"{"steps":[]}"#)), Vec::<String>::new());
-        assert_eq!(
-            check_age(&v(
-                r#"{"steps":[{"step":"queued","age_p90_min":30,"bound":60}]}"#
-            )),
-            vec![""]
-        );
-        assert_eq!(
-            check_age(&v(
-                r#"{"steps":[{"step":"queued","age_p90_min":90,"bound":60}]}"#
-            )),
-            vec!["queued age p90 90m is past its bound of 60m"]
-        );
         assert_eq!(check_mix(&v(r#"{"starved":null}"#)), None);
         assert_eq!(
             check_mix(&v(r#"{"starved":["low"],"on":false}"#)).unwrap(),
@@ -448,13 +414,11 @@ mix: unreadable
             r#"{"chain":{"h24":{"urgent":{"p90":90,"n":3},"low":{"p90":900,"n":1},"high":{"p90":20,"n":2}}}}"#,
         );
         assert_eq!(
-            check_lag(&stats, &v("{}")).unwrap(),
+            check_lag(&stats).unwrap(),
             "chain handoff over 24h is past its bound of 60m: urgent p90 90m over 3 handoffs"
         );
-        assert_eq!(
-            check_lag(&stats, &v(r#"{"chain_handoff_p90_max":120}"#)).unwrap(),
-            ""
-        );
-        assert_eq!(check_lag(&v("{}"), &v("{}")), None);
+        let calm = v(r#"{"chain":{"h24":{"urgent":{"p90":60,"n":3},"low":{"p90":900,"n":1}}}}"#);
+        assert_eq!(check_lag(&calm).unwrap(), "");
+        assert_eq!(check_lag(&v("{}")), None);
     }
 }

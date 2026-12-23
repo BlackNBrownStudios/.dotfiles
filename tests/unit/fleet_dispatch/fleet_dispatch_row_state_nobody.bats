@@ -16,7 +16,6 @@ states() {
 why_of() { { cmd_row_state --dry-run --json 2>/dev/null || true; } | jq -r --arg k "$1" '.rows[] | select(.key == $k) | .why'; }
 
 nobody_board() {
-  kpi_bar 0
   echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   stub agentctl 'exit 0'
   sheet_asks

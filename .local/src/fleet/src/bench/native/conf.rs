@@ -97,10 +97,6 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 pub const LIB_DEFAULTS: &[(&str, &str)] = &[
     ("KPI_BOARD", "agent-runtime"),
     (
-        "TRIAGE_SPENT_FILE",
-        "${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-spent",
-    ),
-    (
         "TRIAGE_REDS_FILE",
         "${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-reds",
     ),

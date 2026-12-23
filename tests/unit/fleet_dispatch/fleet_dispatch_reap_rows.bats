@@ -733,7 +733,7 @@ STUB
   # NEGATIVE CONTROL: before this the copy had to sit on the gated row's own profile, so tl-1 stayed #after/gm-13
   grep -q '^- \[ \] feat(tools): backfill versions .*#after/hm-14 <!-- id:tl-1 -->' <<<"$(cut -f2 "$NOTES_FIXTURE/rows.tools.agent")"
   grep -qxF 'notes --profile personal ptask tools --owner agent tag --remove after/gm-13 --add after/hm-14 tl-1' "$NOTES_FIXTURE/calls.log"
-  kpi_bar 99; run row_state_write; assert_success
+  run row_state_write; assert_success
   run cmd_route --dry-run
   assert_line --regexp $'^ungate\tgame\tgm-3\t#after/gm-404 waits on a row dropped or never filed: '
   run cmd_starved
@@ -812,7 +812,7 @@ STUB
   grep -q '^- \[ \] feat(game): second half .*#after/hm-41 <!-- id:gm-43 -->' <<<"$agent"
   grep -q '^- \[ \] feat(game): after both halves .*#after/gm-42 #after/gm-43 <!-- id:gm-44 -->' <<<"$agent"
   grep -q '^- \[ \] feat(game): waits on parked .*#after/hm-45 <!-- id:gm-46 -->' <<<"$agent"
-  kpi_bar 99; run row_state_write; assert_success
+  run row_state_write; assert_success
   run cmd_starved
   refute_output --partial 'gm-34 ('
   refute_output --partial 'gm-36 ('

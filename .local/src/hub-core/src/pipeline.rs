@@ -121,7 +121,7 @@ pub struct Step {
     pub work_min_24h: Option<f64>,
     pub bound: Option<f64>,
     pub ratio: Option<f64>,
-    /// What was measured over its bound (`step_age_p90_<step>_max` or the step's own); None with no
+    /// What was measured over its bound (fleet-bench's `step_age_bound` or the step's own); None with no
     /// bound or no measure, which reads `-` and is never ok.
     pub score: Option<f64>,
     /// `stopped`, `over` (score of 1 or more), `near` (0.8 or more), `ok`, or `-`.

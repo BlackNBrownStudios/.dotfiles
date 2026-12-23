@@ -99,7 +99,7 @@ What the watch says now: $(triage_watch_now "$2")" \
 TRIAGE_CANCEL_WHY='the red cleared or agents are trying it again (fleet-bench triage)'
 
 # triage_spent_write <cause TAB key TAB ask lines> [routed rows]: the causes red now whose tries and escalation are
-# spent, one a cause, as TRIAGE_SPENT_FILE; the reds_spent KPI counts it. Every triage pass that reads
+# spent, one a cause, as TRIAGE_SPENT_FILE. Every triage pass that reads
 # the queue rewrites it, so a cause that cleared or got a try back leaves it. A 4th column lists every key
 # of the cause in [routed rows] (key column 1, cause column 5), \037 between them, else the line's own
 # key: fleet-dispatch suggest told every other row of a cause "triage queues it" (ar-10761).
@@ -119,7 +119,7 @@ triage_spent_write() {
   done <<<"$left"
   triage_held_write "$1" "$left"
   # TRIAGE_REDS_FILE is the key and priority of each routed row, what this pass read red (ar-11103).
-  # A failed write says so and leaves no temp file; the old file then ages into reds_spent=?.
+  # A failed write says so and leaves no temp file; the old file then ages past TRIAGE_SPENT_STALE_MIN.
   awk -F'\t' -v OFS='\t' 'NR == FNR { if ($5 != "" && $5 != "-" && !s[$5 SUBSEP $1]++) m[$5] = ($5 in m ? m[$5] "\037" : "") $1; next } NF && !seen[$1]++ { print $1, $2, $3, ($1 in m ? m[$1] : $2) }' <(printf '%s\n' "${2:-}") <(printf '%s' "$1") > "$TRIAGE_SPENT_FILE.$$" && mv "$TRIAGE_SPENT_FILE.$$" "$TRIAGE_SPENT_FILE" && cut -f1,3 <<<"${2:-}" > "$TRIAGE_REDS_FILE.$$" && mv "$TRIAGE_REDS_FILE.$$" "$TRIAGE_REDS_FILE" \
     || { rm -f "$TRIAGE_SPENT_FILE.$$" "$TRIAGE_REDS_FILE.$$"; say "triage: could not write $TRIAGE_SPENT_FILE or $TRIAGE_REDS_FILE"; }
 }

@@ -12,7 +12,7 @@
 # settings_answers_seed: the overrides every call reads (the clock is SETTINGS_NOW, 1800000000): a stale
 # standing override, a window in force over a standing one, an ended and an upcoming window, a bad row, two
 # orphans, a locked key's row, and live rows of the json, opts, yaml, kpi, runner and hook confs; and the
-# KPI bars file with a burn-down bar.
+# KPI bars file.
 settings_answers_seed() {
   cat > "$SETTINGS_OVERRIDES" <<'EOF'
 pace.BURN_OVER_PCT|50|1700000000||test
@@ -23,7 +23,7 @@ pace.PACE_SLACK_PCT|7|1800003600|1800007200|hand
 dispatch.HOST_MEM_MIN_PCT|junk|0||test
 gone.KEY|1|1790000000||test
 gone.OLD|2|0|1799990000|test
-kpi.intake_stopped_max|9|0||test
+kpi.doctor_fail_max|9|0||test
 runner.fleet-promote.ENABLED|no|0||test
 runner.inbox-triage.INBOX_TRIAGE_MAX|3|0||test
 model.PROMOTE_BARS|x|0||test
@@ -36,7 +36,7 @@ model.TRIAL_SHARE.opus|5|0||test
 EOF
   # a runner the registry does not list: its switch needs the conf alone
   printf 'NAME=fleet-promote\n' > "$AGENTCTL_CONF_DIR/fleet-promote.conf"
-  printf '# bars\nintake_stopped_max=30\n\nci_red_per_pr_max=10 -2/week from 2026-12-01\nbuzzes_per_day_max=15\nchurn_filed_per_closed_max=40 -50/week from 2020-01-01\n' > "$SANDBOX/kpi-bars"
+  printf '# bars\ndoctor_fail_max=30\n\nci_red_per_pr_max=10\nbuzzes_per_day_max=15\n' > "$SANDBOX/kpi-bars"
   printf '# the runner\n# is off\nENABLED="no"\nNAME=x\n' > "$SANDBOX/off.conf"
 }
 

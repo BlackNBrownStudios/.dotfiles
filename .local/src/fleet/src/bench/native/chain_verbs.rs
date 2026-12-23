@@ -30,9 +30,8 @@ use std::path::Path;
 
 const CHAIN_USAGE: &str = "usage: fleet-bench chain [--json|--check] [--kpi <key>]";
 const PIPELINE_USAGE: &str =
-    "usage: fleet-bench pipeline [--json | --check age|mix|held|owner|ask-hold|chain-lag]";
-const CHECK_USAGE: &str =
-    "usage: fleet-bench pipeline --check age|mix|held|owner|ask-hold|chain-lag";
+    "usage: fleet-bench pipeline [--json | --check mix|held|owner|ask-hold|chain-lag]";
+const CHECK_USAGE: &str = "usage: fleet-bench pipeline --check mix|held|owner|ask-hold|chain-lag";
 /// How old another watermark's snapshot file is when a count deletes it.
 // mechanism: cache housekeeping, past twice the age a snapshot is reused at
 const SNAPSHOT_KEEP_S: u64 = 7200;
@@ -71,7 +70,7 @@ pub(super) fn chain(args: &[String]) -> i32 {
     } else {
         (snapshot(t, &cache, &[key]), key)
     };
-    let graded = counts.and_then(|c| Some((grade(keys, &c)?, c)));
+    let graded = counts.and_then(|c| Some((grade(keys, &c, t)?, c)));
     let Some((kpis, counts)) = graded else {
         // "unreadable:" reads UNKNOWN to Sentinel: a count that failed says nothing about this KPI
         if mode != "--check" {
@@ -104,9 +103,9 @@ pub(super) fn chain(args: &[String]) -> i32 {
 
 /// The KPI table's rows of `keys`, graded from the count's lines; none when the thresholds do not
 /// parse.
-fn grade(keys: &str, counts: &str) -> Option<Value> {
+fn grade(keys: &str, counts: &str, t: i64) -> Option<Value> {
     let limits = json::parse(reads::kpi_limits().trim())?;
-    Some(kpi::counted(keys, vals::kv_json(counts), limits))
+    Some(kpi::counted(keys, vals::kv_json(counts), limits, t))
 }
 
 /// `chain --check`'s verdict and evidence: the KPIs past their bound (exit 1), else the bounded ones
@@ -415,19 +414,18 @@ enum Unread {
     Named(&'static str),
 }
 
-/// `pipeline --check <kind>`: one line and exit 1 when the queue's flow is off: the queued step's age
-/// p90 past its bound (an empty step passes), or, while the mix is on, a class of service starved
-/// (agent-queue mix; off, nothing balances the classes), or a queued item a reap step would return to
-/// its board row (dispatch/heldrows.rs, the one selection the reap and starved read, so the watch
-/// never counts a hold no reap step moves), or an urgent or high chain whose handoff p90 over 24h is
-/// past chain_handoff_p90_max (counting only handoffs whose successor started after the watch's fix
-/// watermark, so a merged fix clears it at once; ar-9864), or an active item no session owns
-/// (ownerless, the ownerless_running KPI, which reap flags), or a queued item a pending ask names as
-/// its task with no ask:<id> tag holding it (ask-hold: a blocked item is queued and held on its ask,
-/// so the ask's answer resumes it; a running or review item with a pending ask is a live session
-/// waiting, which is fine). Exit 2 when its source cannot be read. age, mix, owner, ask-hold and
-/// chain-lag are each one Sentinel watch (queue-age, queue-class-starved, queue-ownerless,
-/// queue-ask-unheld, chain-lag, in ~/.agent/watches), so one that stays red masks no other.
+/// `pipeline --check <kind>`: one line and exit 1 when the queue's flow is off: while the mix is on,
+/// a class of service starved (agent-queue mix; off, nothing balances the classes), or a queued item a
+/// reap step would return to its board row (dispatch/heldrows.rs, the one selection the reap and
+/// starved read, so the watch never counts a hold no reap step moves), or an urgent or high chain
+/// whose handoff p90 over 24h is past an hour (counting only handoffs whose successor started after
+/// the watch's fix watermark, so a merged fix clears it at once; ar-9864), or an active item no
+/// session owns (ownerless, the ownerless_running KPI, which reap flags), or a queued item a pending
+/// ask names as its task with no ask:<id> tag holding it (ask-hold: a blocked item is queued and held
+/// on its ask, so the ask's answer resumes it; a running or review item with a pending ask is a live
+/// session waiting, which is fine). Exit 2 when its source cannot be read. mix, owner, ask-hold and
+/// chain-lag are each one Sentinel watch (queue-class-starved, queue-ownerless, queue-ask-unheld,
+/// chain-lag, in ~/.agent/watches), so one that stays red masks no other.
 fn pipeline_check(kind: &str) -> i32 {
     let cache = match cache() {
         Ok(c) => c,
@@ -470,10 +468,6 @@ fn probe(kind: &str, cache: &Cache) -> Result<String, Unread> {
         (rc == 0).then_some(out)
     };
     match kind {
-        "age" => {
-            let (rc, pl) = chain_run::pipeline_read(io::now(), cache);
-            joined((rc == 0).then(|| json::values(&pl).iter().flat_map(view::check_age).collect()))
-        }
         "mix" => joined(mix_lines()),
         "held" => read("BENCH_ITEMS_CMD")
             .and_then(|items| board::values_in(&items, "the queue").ok())
@@ -514,7 +508,6 @@ fn mix_lines() -> Option<Vec<String>> {
 }
 
 fn lag_lines() -> Option<Vec<String>> {
-    let limits = json::parse(reads::kpi_limits().trim())?;
     let mut argv = io::words(&conf::get("BENCH_QUEUE_STATS_CMD"));
     argv.extend([
         "--since".into(),
@@ -526,7 +519,7 @@ fn lag_lines() -> Option<Vec<String>> {
     (rc == 0).then(|| {
         json::values(&stats)
             .iter()
-            .filter_map(|s| view::check_lag(s, &limits))
+            .filter_map(view::check_lag)
             .collect()
     })
 }

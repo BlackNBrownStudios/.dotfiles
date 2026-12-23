@@ -32,6 +32,14 @@ dispatch_conf_load() {
 # The Rust front's store door: one op per call, rows on stdin (docs/architecture.md "Fleet code").
 dispatch_store() { "$SPLIT_BIN/fleet-dispatch" store "$@"; }
 
+# with_roster <command> [args...] -- run it with this shell's roster (fleet_hosts) in its environment: each
+# fleet-host-run under an op read its own, 20 ms a call. A roster never read stays unset, since an empty one lists
+# no worker and their sessions read gone. For the call alone: a pane started with it would keep an old roster.
+with_roster() {
+  [ -z "${FLEET_HOSTS_JSON+x}" ] || local -x FLEET_HOSTS_JSON=$FLEET_HOSTS_JSON
+  "$@"
+}
+
 # item_end <item json> -> why an item's run ended (end_reason), from its harness's own record, by the classifier its
 # harness map entry or run type names (fleet src/dispatch/runend.rs); nothing when there is none or no record is found.
 # The paths are passed, so a caller's (a test's) shell value is the one read.
@@ -256,11 +264,8 @@ declare -gA SESSION_SNAP=()
 # PR_SNAP: the PR state lines a reap read at its start (reap_prs); settle_item alone reads them (pr_snap_line), every other reader reads live.
 declare -gA PR_SNAP=()
 session_live() {
-  [ -n "${3:-}" ] && [ "$3" != "${FLEET_HOST:-}" ] || { tmux -L "$2" has-session -t "=$1" 2>/dev/null; return; }
-  [ -z "${SESSION_SNAP["$3|$2|$1"]+x}" ] || return "${SESSION_SNAP["$3|$2|$1"]}"
-  fleet_hosts >/dev/null
-  fleet_host "$3" >/dev/null || return 1
-  fleet_host_run "$3" tmux -L "$2" has-session -t "=$1" 2>/dev/null
+  if [ -n "${3:-}" ] && [ "$3" != "${FLEET_HOST:-}" ] && [ -n "${SESSION_SNAP["$3|$2|$1"]+x}" ]; then return "${SESSION_SNAP["$3|$2|$1"]}"; fi
+  with_roster dispatch_store session-live -- "$1" "$2" "${3:-}"
   [ $? -ne 1 ]
 }
 
@@ -572,8 +577,6 @@ item_pinned() {
 # Work waits only on work that changes the same files (lock_holders, the rule and its why: fleet/src/dispatch/locks.rs), and each
 # item left out for it is named with its gate once a pass (runnable_held, held_mark; ar-9880).
 # A job item is no session: it takes no run unit and no pace, so start_jobs starts it and no pick or count sees it.
-# RUNNABLE_JQ is that rule once for the jq that reads a queued item (room_record).
-RUNNABLE_JQ='def runnable: .hold == null and (.mode // "") != "job";'
 runnable() { runnable_read kept "$@"; }
 # runnable_held -> the queued items runnable leaves out, one JSON object a line, each with held: {gate, by}: gate live
 # (by: its live session) or files (by: the item that holds a lock it names, and lock: that key). held_mark names each.
@@ -604,7 +607,7 @@ main() {
   case "${1:-}" in
     run)
       PASS_TIMES='' PASS_MARK=$SECONDS
-      shift; local room_line='' room_picks=0 room_reads='' JUDGE_NOWAIT=1; cmd_run "$@"; start_failed_end $?; local rc=$?; room_flush "$rc"   # the pass's last room read (room_record), once its picks are known; a failed pass held none
+      shift; local room_reads='' JUDGE_NOWAIT=1; cmd_run "$@"; start_failed_end $?; local rc=$?
       local ran=$PASS_TIMES   # empty when the pass lost the lock (a NOOP) or left before the gates
       pass_mark "rest (${STARTED:-0} started)"
       # After the pass, under its lock: a canary its source holds goes back to its lane (held_return). What stays queued behind another red says so (outside_mark), and what runnable holds is named on the chain log (held_mark).
@@ -630,7 +633,7 @@ main() {
       [ -z "$past" ] || rm -f "$DIR/.beside-open"
       pass_steps_end "$ran" "$held"
       return "$rc" ;;
-    kick) local room_line='' room_picks=0 room_reads='' krc; trap 'room_flush 143; exit 143' TERM; cmd_kick; krc=$?; signal_exit TERM; room_flush "$krc"; return "$krc" ;;   # as run: the round's last room read; a stopped kick (its unit's stop) writes it too, owing what fit
+    kick) local room_reads=''; cmd_kick ;;
     candidates) load_pool_idle; OFF_SAY=1 cmd_candidates ;;
     suggest) shift; if [ "${1:-}" = --write ]; then candidates_write; else cmd_suggest "$@"; fi ;;
     fill) shift; cmd_fill "$@" ;;

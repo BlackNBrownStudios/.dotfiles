@@ -4,7 +4,7 @@
 //! (native/chain_run.rs). This module keeps jq's order of values, `//`, `group_by`'s stable sort
 //! and `max_by`'s last maximum. The field rules:
 //!
-//! The snapshot says where every item sits and how each step scores: {since, drift, inbox_drift, doors_24h,
+//! The snapshot says where every item sits and how each step scores: {since, drift, doors_24h,
 //! out_24h, bottleneck, headline, steps, stages}. The steps are the stage registry's states and the stages its stages
 //! (flow.json, stage-hold.sh's stage_file), each in the registry's order: a state object is {step: <id>, ...}, a stage object
 //! {stage: <id>, from, to, ...} with the same fields, so a stage's verdict sits on the arrow, never on a step of its
@@ -21,18 +21,14 @@
 //! by the record but gone from the queue, or queued after the record began with no event of it. A fleet
 //! worker's closes reach the lease holder's record through fleet-dispatch's worker_records, and every
 //! machine reads that record (pipeline-read, src/bench/native/chain_run.rs steps_record), so a gap that stays is an event no writer sent.
-//! inbox_drift sets the lines the record holds in the inbox step (`notes log --steps` open) against the lines the outbox and every `## Inbox` hold here (the inbox WIP), apart
-//! either way: more in the record is a line that left with no event, or one a worker's session wrote
-//! to that worker's own outbox (its add event is imported, the line arrives only by its notes sync),
-//! fewer is a line the record never saw added. Null when either cannot be read.
 //!
 //! Each step also carries score (its measure over its bound), verdict (stopped, over at 1 or more,
 //! near at 0.8 or more, ok; "-" with no bound or no measure, never ok), why (the top 3 reasons as
 //! {reason, n}, counted from the step's own record; always a list, [] when nothing is tallied or the record is unreadable, because hub-core reads it as a Vec and a null fails the whole snapshot) and clears (what ends a stop, in the words of the
 //! gate that holds; dispatch only). The intake stage reads its runner's agent-proof state (BENCH_INTAKE_DIR): it is stopped
-//! while the runner's standing hold stands, measures the minutes it has stood against intake_stopped_max, and its why is
-//! how the runner's passes ended over 24h. The measure is the age p90 against step_age_p90_<step>_max in
-//! kpi-thresholds (an empty step measures 0), and for the dispatch stage the minutes the runner's hold has stood
+//! while the runner's standing hold stands, measures the minutes it has stood against INTAKE_STOPPED_MAX_MIN (snapshot.rs), and its why is
+//! how the runner's passes ended over 24h. The measure is the age p90 against step_age_bound there (running and
+//! review; queue-starved watches the queued step; an empty step measures 0), and for the dispatch stage the minutes the runner's hold has stood
 //! (`fleet-dispatch stopped`, which reads the live hold; none is 0) against DISPATCH_STARVED_MIN. Dispatch is stopped when
 //! `fleet-dispatch stopped` says so: any start, a floor one too, ends the hold (agent-proof.sh, ar-4387). headline names the worst step, stopped first (the largest score of them first),
 //! then the largest score past 1, a state or a stage, in one sentence (its step is that id); null while none is. The bottleneck is the step
