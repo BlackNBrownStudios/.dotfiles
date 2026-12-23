@@ -204,6 +204,26 @@ rust_inputs_missing() {
   assert_output --partial 'stale:.local/src/c:tests/fixtures/new.txt'
 }
 
+# A link of a shape crate_target lacks is one dotfiles-autopull never builds: a merge that brings it dangles.
+@test "every tracked .local/bin link serves a tracked file, a submodule or a build some crate declares (ar-11431)" {
+  source "$REPO_ROOT/.local/lib/crate-links.sh"
+  local t link rel subs n=0
+  subs=$(git -C "$REPO_ROOT" config -f .gitmodules --get-regexp '\.path$' | cut -d' ' -f2)
+  while IFS= read -r link; do
+    n=$((n + 1))
+    t=$(readlink "$REPO_ROOT/$link")
+    case $t in ../../*) continue ;; esac # another repo's file (ticket, the private overlay's)
+    if crate_target "$t"; then
+      crate_link_builds "$REPO_ROOT" "$link" || fail "$link links $t, which no crate builds"
+      continue
+    fi
+    rel=.local/${t#../}
+    grep -qxF -- "$(cut -d/ -f1-3 <<<"$rel")" <<<"$subs" && continue
+    [ -n "$(git -C "$REPO_ROOT" ls-files -- "$rel")" ] || fail "$link links $t, which is no tracked file and no crate build"
+  done < <(git -C "$REPO_ROOT" ls-files -s -- .local/bin | awk '$1 == 120000 { print $4 }')
+  [ "$n" -gt 0 ]
+}
+
 # The picker reads a test's dependencies from the names in it, and a directory only as
 # `<dir>/`. A recursive grep, find, rg, git grep or git ls-files over $REPO_ROOT that names no
 # such directory depends on files the picker cannot see, so it belongs in this file. A variable
