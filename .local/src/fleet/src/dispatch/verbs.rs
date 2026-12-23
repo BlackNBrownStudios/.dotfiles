@@ -263,11 +263,19 @@ fn stage_rows() -> Vec<String> {
         .collect()
 }
 
+/// `stage_held <stage>` against the registry: the stage's hold line while it is held, None while free.
+pub(crate) fn held_line(stage: &str) -> Option<String> {
+    let all = arrows().unwrap_or_default();
+    let res = all
+        .iter()
+        .find(|(id, _)| id == stage)
+        .map(|(_, r)| r.as_str());
+    stage_held(stage, res)
+}
+
 /// Whether the stage's hold is set, for a native step that stops while it is.
 pub(super) fn held(stage: &str) -> bool {
-    let all = arrows().unwrap_or_default();
-    let res = all.iter().find(|(id, _)| id == stage);
-    stage_held(stage, res.map(|(_, r)| r.as_str())).is_some()
+    held_line(stage).is_some()
 }
 
 /// stage-hold.sh `stage_held`: the stage's hold line while it is held (a registry that names no hold for

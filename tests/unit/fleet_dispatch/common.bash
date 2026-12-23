@@ -97,6 +97,12 @@ setup() {
   agent_conf_seed
   # This machine is state, as in sandbox_fleet and fleet_sessions/common.bash, never the host it runs on: unpinned, fleet-hosts.sh sets FLEET_HOST to the hostname, so on razer-laptop the fixture's worker of that name read as this machine and `hosts` listed none (ar-10174). A test that plays the worker exports FLEET_HOST=razer-laptop itself.
   export FLEET_HOST=state
+  # The user journal reap's oom_killed reads, a worker's or this machine's, is ssh.journal, one "<unit>: <message>" line each as -o cat prints them, and journalctl
+  # prints the lines whose unit matches its -u glob: none without the file, never this machine's own journal.
+  stub journalctl 'echo "journalctl $*" >> "$NOTES_FIXTURE/calls.log"; u=
+while [ $# -gt 0 ]; do [ "$1" != -u ] || u=$2; shift; done
+[ -n "$u" ] && [ -e "$NOTES_FIXTURE/ssh.journal" ] || exit 0
+while IFS= read -r l; do [[ ${l%%: *} != ${u//\\/\\\\} ]] || printf "%s\n" "$l"; done < "$NOTES_FIXTURE/ssh.journal"'
   export FLEET_DISPATCH_DIR="$HOME/.agent/dispatch"
   export PLAN_CUTOVER_EPOCH=0   # every approval is after the cutover unless a test is about it, so no test reads the wall clock against the shipped moment (merry-wondering-gizmo P9)
   sandbox_worlds
@@ -123,7 +129,7 @@ setup() {
   printf 'MemTotal: 67108864 kB\nMemAvailable: 62914560 kB\n' > "$DISPATCH_MEMINFO"
   export DISPATCH_JUDGE_CMD=judge-stub   # on PATH: the command is a word list, and the sandbox path has a space
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
-  # No CPU sample unless a test is about it (cpu_busy), so the pace reads load average alone, as the
+  # No CPU sample unless a test is about it (the `cpu_busy` field), so the pace reads load average alone, as the
   # runner's own /proc/stat would otherwise decide the load cases.
   export DISPATCH_CPU_SAMPLES="$SANDBOX/cpu.samples" DISPATCH_PROC_STAT="$SANDBOX/stat"
   echo 'cpu  0 0 0 0 0 0 0 0 0 0' > "$DISPATCH_PROC_STAT"
@@ -808,7 +814,7 @@ codex_run() {
 # --- tier 3 behind the red-fix gate (dispatch/picks.rs) ---
 
 # t3_taken -> the tier-3 rows a session may take, a JSON line each, in rank order.
-t3_taken() { day_ranked '' | jq -c '.[]'; }
+t3_taken() { picks_store day-ranked '' | jq -c '.[]'; }
 
 # pr_lane_ready: the agent-runtime board, every gate passing.
 pr_lane_ready() {
@@ -1278,12 +1284,6 @@ case "$1 ${2:-}" in "sh -c") cat "$NOTES_FIXTURE/ssh.probe"; cat "$NOTES_FIXTURE
   # the ssh stub runs sees it as $HOME, so the worker's store clone is a directory apart from this one's.
   stub store-sync 'echo "store-sync $*" >> "$NOTES_FIXTURE/calls.log"'
   stub systemd-run "$LAND_UNIT_STUB"'echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; exit "$(cat "$NOTES_FIXTURE/systemd-run.rc" 2>/dev/null || echo 0)"'
-  # The worker's user journal (reap's oom_killed) is ssh.journal, one "<unit>: <message>" line each as -o cat prints them, and journalctl
-  # prints the lines whose unit matches its -u glob: none without the file, never this machine's own journal.
-  stub journalctl 'echo "journalctl $*" >> "$NOTES_FIXTURE/calls.log"; u=
-while [ $# -gt 0 ]; do [ "$1" != -u ] || u=$2; shift; done
-[ -n "$u" ] && [ -e "$NOTES_FIXTURE/ssh.journal" ] || exit 0
-while IFS= read -r l; do [[ ${l%%: *} != ${u//\\/\\\\} ]] || printf "%s\n" "$l"; done < "$NOTES_FIXTURE/ssh.journal"'
   unset FLEET_HOSTS_JSON
 }
 

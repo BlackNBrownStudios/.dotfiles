@@ -1,6 +1,6 @@
 {
   "_doc": "The ~/.agent stores: each top-level entry, the file that writes it, and what it holds. One line per store; a store with more than one writer lists them under writers, which is debt: extra_writers_pinned counts the writers past each store's first and no_writer_pinned the stores with none, and like paths_pinned each only falls. agent-store-check checks this file; ARCHITECTURE.md, Stores, says how to add one.",
-  "extra_writers_pinned": 47,
+  "extra_writers_pinned": 46,
   "no_writer_pinned": 0,
   "paths_pinned": 0,
   "stores": {
@@ -16,7 +16,7 @@
     "budget": {"writer": ".local/lib/agent-usage-budget.py", "holds": "budget.json, this month's cash by bill, written by the fleet-budget runner on the tools lease holder (the aws and doctl logins) and read on every machine, made on use", "lazy": true},
     "comms": {"writer": ".local/bin/comms-lint", "holds": "comms-lint KPI snapshots"},
     "compact": {"writer": ".config/shared-hooks/compact-prep.sh", "holds": "this machine's pending-compaction markers"},
-    "daylog": {"writers": [".local/src/day-log/day-log", ".local/lib/day-log-snapshots.py"], "holds": "day-log JSON records, daily and weekly"},
+    "daylog": {"writers": [".local/src/fleet/src/day_log/settings.rs"], "holds": "day-log JSON records, daily and weekly"},
     "dispatch": {"writers": [".local/src/fleet-dispatch/lib/core.sh", ".local/src/fleet-dispatch/lib/verdicts.sh", ".local/src/fleet-dispatch/lib/reconcile.sh", ".local/src/fleet-dispatch/lib/restore.sh", ".local/lib/dispatch-wake.sh"], "holds": "verdicts, headroom and pane records"},
     "dreams": {"writer": "private:.local/bin/agentctl-dream", "holds": "the nightly dream sweep's state per project"},
     "evals": {"writers": ["skill:stack-review", "skill:ui-audit", "skill:manual-test"], "holds": "review reports and screenshots per project"},

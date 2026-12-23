@@ -301,11 +301,22 @@ pub(super) fn board_all(n: &dyn Notes) -> Option<Value> {
 /// Every closed row: `notes board --done-days` takes a window, and this one is older than any board.
 const ALL_DONE_DAYS: &str = "3650";
 
-/// What add --plan reads of the board. `rows`: [`board_all`]'s with those of each sheet's `## Waiting`
-/// after them, where a plan's gated phases wait (ar-11114). `done`: every row closed done, never a dropped one.
+/// [`board_all`] with the rows of each sheet's `## Waiting` after the board's own: a plan's gated
+/// phases wait there, and the plain feed leaves them out (ar-11114).
+pub(super) fn board_waiting(n: &dyn Notes) -> Option<Value> {
+    with_waiting(n, &["board", "--json", "--waiting"])
+}
+
+/// What add --plan reads of the board: [`board_waiting`]'s `rows`, and in `done` every row closed done,
+/// never a dropped one.
 pub(super) fn board_of_plans(n: &dyn Notes) -> Option<Value> {
     let ask = ["board", "--json", "--waiting", "--done-days", ALL_DONE_DAYS];
-    let (rc, out) = call(n, "", &ask);
+    with_waiting(n, &ask)
+}
+
+/// The feed `ask` prints, its `waiting` rows moved behind `rows`.
+fn with_waiting(n: &dyn Notes, ask: &[&str]) -> Option<Value> {
+    let (rc, out) = call(n, "", ask);
     let Value::Obj(feed) = json::parse(&out).filter(|_| rc == 0)? else {
         return None;
     };
@@ -321,6 +332,11 @@ pub(super) fn board_of_plans(n: &dyn Notes) -> Option<Value> {
     }
     rows.append(&mut waiting);
     Some(Value::obj(vec![("rows", Value::Arr(rows)), ("done", done)]))
+}
+
+/// Whether a [`board_waiting`] row is held in its sheet's `## Waiting`.
+pub(super) fn in_waiting(row: &Value) -> bool {
+    row.at("section").as_str() == Some("waiting")
 }
 
 /// The slug of the first live item that works `board:id`, as live_owner's first line named it.

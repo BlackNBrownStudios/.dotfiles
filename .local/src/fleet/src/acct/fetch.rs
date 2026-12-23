@@ -23,7 +23,7 @@ const WEEK: i64 = 604800; // mechanism: the plan window is a week, no operator c
 
 const MESSAGES_URL: &str = "https://api.anthropic.com/v1/messages";
 
-/// What the readers work from: the probe (cache, TTL, harnesses.json, the bash libs, the clock),
+/// What the readers work from: the probe (cache, TTL, harnesses.json, fleet-host-run, the Prometheus reader, the clock),
 /// the sources file and this host's name, the process table and home, and the settings cli.rs's
 /// `Env` read from pace.conf and the live overrides.
 pub struct Reader<'a> {
@@ -800,7 +800,7 @@ mod tests {
             cache: s.0.join("cache"),
             ttl: 300,
             harnesses: s.0.join("h.json"),
-            lib: s.0.join("no-lib"),
+            host_run: s.0.join("no-fleet-host-run"),
             prom: Box::new(move |q, _, secs| {
                 asked.asked.borrow_mut().push((secs.into(), q.into()));
                 asked.answer.borrow().clone().ok_or(Unread::Failed)

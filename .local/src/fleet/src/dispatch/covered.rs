@@ -1,14 +1,10 @@
 //! `covered`: the projects whose agent rows an untagged worker takes, one a line. inbox-triage's
 //! lane rule reads it, so a line for one of them is filed where the worker reads. It also says why a
-//! project's rows are not listed.
-//!
-//! Its `fleet-dispatch store` op:
-//! unlisted-projects -- <project>...     `<project> TAB <why>` for each one dispatch leaves out; exit 1 when a read fails
+//! project's rows are not listed, which row-state reads.
 
-use super::op::Ops;
 use super::sys;
 use super::walk::Workers;
-use crate::call::{emit, say, Call};
+use crate::call::say;
 use crate::dispatch_conf::{Conf, EX_CONFIG};
 use crate::switches;
 use std::collections::BTreeSet;
@@ -178,28 +174,10 @@ pub(super) fn unlisted_projects(names: &[&str]) -> Result<Vec<(String, String)>,
     Ok(why)
 }
 
-fn unlisted(c: &Call) -> Result<i32, String> {
-    let names: Vec<&str> = c.words.iter().map(String::as_str).collect();
-    match unlisted_projects(&names) {
-        Ok(why) => {
-            for (name, w) in why {
-                emit(format!("{name}\t{w}"));
-            }
-            Ok(0)
-        }
-        Err(e) => {
-            say(sys::TOOL, &e);
-            Ok(1)
-        }
-    }
-}
-
 /// Whether `name` is on `off`, a whitespace list of the projects turned off.
 pub(super) fn turned_off(off: &str, name: &str) -> bool {
     off.split_whitespace().any(|p| p == name)
 }
-
-pub(super) const OPS: &Ops = &[("unlisted-projects", &[], usize::MAX, unlisted)];
 
 #[cfg(test)]
 mod tests {

@@ -4,19 +4,22 @@
 use super::addops::die;
 use super::planrun::By;
 use super::story::{self, Notes};
-use crate::json::{self, Value};
+use super::waiting::waiting_gate;
+use crate::json::Value;
 use crate::plans;
 use agent_core::priority;
 use std::collections::{HashMap, HashSet};
 
-/// One phase item that takes board rows or is marked `(urgent)`: the ids, the priority it carries and
-/// the tags it inherits.
+/// One phase item that takes board rows or is marked `(urgent)`: the ids, the priority it carries, the
+/// tags it inherits, and the gates that hold any of those rows in Waiting (`held`), which hold the phase
+/// too (ar-11151).
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Rank {
     pub slug: String,
     pub ids: String,
     pub prio: String,
     pub needs: String,
+    pub held: String,
 }
 
 /// plan_takes_rank: for each phase item (slug, names) that `takes <row-id>`, the higher of the plan's
@@ -39,14 +42,8 @@ pub(super) fn rank(
     if taking.is_empty() {
         return Ok(Vec::new());
     }
-    let (rc, out) = story::call(n, "", &["board", "--json"]);
-    if rc != 0 || out.trim().is_empty() {
-        return Err(die(format!("--plan {plan}: a phase takes a board row and notes board --json failed, so its priority is unknown (nothing was added)")));
-    }
-    let board = json::parse(&out).ok_or_else(|| {
-        die(format!(
-            "--plan {plan}: notes board --json was not JSON (nothing was added)"
-        ))
+    let board = story::board_waiting(n).ok_or_else(|| {
+        die(format!("--plan {plan}: a phase takes a board row and notes board --json --waiting failed, so its priority is unknown (nothing was added)"))
     })?;
     let rows = board.at("rows").items();
     Ok(taking
@@ -55,9 +52,16 @@ pub(super) fn rank(
         .collect())
 }
 
-/// One phase's rank: the plan's priority lifted by each open taken row, and their `needs/` tags.
+/// One phase's rank: the plan's priority lifted by each open taken row, their `needs/` tags, and the gates
+/// of those held in Waiting. A gate on another open row the phase takes is none: its landing closes both.
 fn inherit(rows: &[Value], slug: &str, ids: Vec<String>, plan_prio: &str) -> Rank {
     let (mut p0, mut needs) = (plan_prio.to_string(), String::new());
+    let mut held: Vec<&str> = Vec::new();
+    // A row someone already works is not the phase's to land, so a gate on it still holds.
+    let open = |id: &str| {
+        rows.iter()
+            .any(|r| r.at("id").as_str() == Some(id) && r.at("state").as_str() == Some("open"))
+    };
     for rid in &ids {
         let row = rows.iter().find(|r| {
             r.at("id").as_str() == Some(rid.as_str())
@@ -75,6 +79,12 @@ fn inherit(rows: &[Value], slug: &str, ids: Vec<String>, plan_prio: &str) -> Ran
             if let Some(x) = t.strip_prefix("needs/") {
                 needs.push_str(&format!(" needs:{x}"));
             }
+            let own = t
+                .strip_prefix("after/")
+                .is_some_and(|a| ids.iter().any(|i| i == a) && open(a));
+            if story::in_waiting(row) && waiting_gate(t) && !own && !held.contains(&t) {
+                held.push(t);
+            }
         }
         raise(&mut p0, row.at("priority").as_str().unwrap_or(""));
     }
@@ -83,6 +93,7 @@ fn inherit(rows: &[Value], slug: &str, ids: Vec<String>, plan_prio: &str) -> Ran
         ids: ids.join(" "),
         prio: p0,
         needs: needs.trim_start().to_string(),
+        held: held.join(" "),
     }
 }
 
@@ -104,6 +115,11 @@ pub(super) fn ids<'a>(ranked: &'a [Rank], slug: &str) -> &'a str {
     of(ranked, slug).map_or("", |r| r.ids.as_str())
 }
 
+/// The gates that hold a row the phase takes in Waiting, space-separated, empty with none.
+pub(super) fn held<'a>(ranked: &'a [Rank], slug: &str) -> &'a str {
+    of(ranked, slug).map_or("", |r| r.held.as_str())
+}
+
 /// takes_field col 3: the phase's priority, `default` with no takes.
 pub(super) fn prio(ranked: &[Rank], slug: &str, default: &str) -> String {
     of(ranked, slug)
@@ -122,6 +138,7 @@ pub(super) fn mark(ranked: &mut Vec<Rank>, slug: &str, to: &str, plan_prio: &str
                 ids: String::new(),
                 prio: plan_prio.to_string(),
                 needs: String::new(),
+                held: String::new(),
             });
             ranked.len() - 1
         });
@@ -132,7 +149,9 @@ pub(super) fn mark(ranked: &mut Vec<Rank>, slug: &str, to: &str, plan_prio: &str
 pub(super) fn suffix(ranked: &[Rank], slug: &str, default: &str) -> String {
     let (t, p) = (ids(ranked, slug), prio(ranked, slug, default));
     if !t.is_empty() {
-        format!("\ttakes {t}\tpriority {p}")
+        let g = held(ranked, slug);
+        let sep = if g.is_empty() { "" } else { "\theld " };
+        format!("\ttakes {t}\tpriority {p}{sep}{g}")
     } else if p != default {
         format!("\tpriority {p}")
     } else {
@@ -244,7 +263,8 @@ mod tests {
                 slug: "p-p2".into(),
                 ids: "ar-5".into(),
                 prio: "urgent".into(),
-                needs: "needs:cluster".into()
+                needs: "needs:cluster".into(),
+                held: String::new()
             }]
         );
         assert!(raised(&r, "normal"));
@@ -265,6 +285,39 @@ mod tests {
         let bad = Fake::new(&[("board --json", 1, "")]);
         assert_eq!(rank(&bad, &items(), "high", "/p.md"), Err(1));
         assert_eq!(rank(&bad, &items()[..1], "high", "/p.md"), Ok(vec![]));
+    }
+
+    #[test]
+    fn a_taken_row_in_waiting_gives_the_phase_its_gates_but_none_on_a_row_it_also_takes() {
+        let board = r#"{"rows":[{"id":"ar-7","state":"open","section":"tasks","tags":["after/ar-3"]}],
+            "waiting":[{"id":"ar-5","state":"open","section":"waiting","priority":"urgent","tags":["after/ar-7","after/ar-9","needs/cluster"]},
+                       {"id":"ar-6","state":"open","section":"waiting","tags":["after/ar-9","at/2026-12-24T09:00"]}]}"#;
+        let n = Fake::new(&[("board --json --waiting", 0, board)]);
+        let items = [(
+            "p-p2".to_string(),
+            "x, takes ar-5, takes ar-6, takes ar-7".to_string(),
+        )];
+        let r = rank(&n, &items, "normal", "/p.md").unwrap();
+        assert_eq!(held(&r, "p-p2"), "after/ar-9 at/2026-12-24T09:00");
+        assert_eq!(
+            (r[0].prio.as_str(), r[0].needs.as_str()),
+            ("urgent", "needs:cluster")
+        );
+        assert!(suffix(&r, "p-p2", "normal").ends_with("\theld after/ar-9 at/2026-12-24T09:00"));
+        // A taken row someone else works is not the phase's to land, so the gate on it holds.
+        let worked = board.replacen(r#""state":"open""#, r#""state":"doing""#, 1);
+        let w = Fake::new(&[("board --json --waiting", 0, &worked)]);
+        let r = rank(&w, &items, "normal", "/p.md").unwrap();
+        assert_eq!(
+            held(&r, "p-p2"),
+            "after/ar-7 after/ar-9 at/2026-12-24T09:00"
+        );
+        // NEGATIVE CONTROL: a gate tag on a row that is not in Waiting holds nothing.
+        let items = [("p-p1".to_string(), "x, takes ar-7".to_string())];
+        assert_eq!(
+            held(&rank(&n, &items, "normal", "/p.md").unwrap(), "p-p1"),
+            ""
+        );
     }
 
     #[test]

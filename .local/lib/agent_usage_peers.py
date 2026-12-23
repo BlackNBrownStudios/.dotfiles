@@ -93,7 +93,7 @@ def start_peers(start, end, env):
     one (fleet-host-run); a test sets both. -> ([(host, Popen, stdout, stderr)], deadline, {host: why unread})"""
     deadline = time.monotonic() + PEER_SECS_BASE + PEER_SECS_PER_DAY * (end - start) / 86400
     lib = env.get("FLEET_HOSTS_LIB") or os.path.join(HERE, "fleet-hosts.sh")
-    lister = env.get("BURN_PEERS") or f"bash -c '. \"$0\" && fleet_peers' {shlex.quote(lib)}"
+    lister = env.get("BURN_PEERS") or f"bash -c '. \"$1\" && fleet_peers' burn-peers {shlex.quote(lib)}"
     runner = shlex.split(env["BURN_PEER_RUN"]) if env.get("BURN_PEER_RUN") else [os.path.join(HERE, "..", "bin", "fleet-host-run")]
     try:
         r = subprocess.run(lister, shell=True, capture_output=True, text=True, timeout=PEER_SECS_BASE)
