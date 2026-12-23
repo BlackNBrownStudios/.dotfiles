@@ -463,7 +463,7 @@ beside_reopen() {
 
 # early_promote -- the one promote: every row the board offers is judged and queued, requested rows first (RANK_JQ), so the
 # preempt and the queue pass see an ask or a sprint row this pass whatever the pace target or a gate holds (ar-3471, ar-3816).
-# A failing judge keeps its JUDGE_RC and JUDGE_WHY for the settle after the queue pass: the starts go on. A fill that could not read the picks or a priority sets JUDGE_RC too, so that settle reads FAILED whatever gate ends the pass. EARLY_FILLED is fill_day's count.
+# A failing judge keeps its JUDGE_RC and JUDGE_WHY for the settle after the queue pass: the starts go on. A fill that could not read the picks or promote's rules sets JUDGE_RC too, so that settle reads FAILED whatever gate ends the pass. EARLY_FILLED is fill_day's count.
 early_promote() {
   [ "$DRY" = 1 ] || sync_sprint_tags
   fill_day || JUDGE_RC=1; EARLY_FILLED=$FILLED

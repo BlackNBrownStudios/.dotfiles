@@ -519,10 +519,16 @@ load 'main'
   refute_output --partial 'ga-4 waits until'
   [ -n "$(qitem queued ga-4)" ] || fail "ga-4 was not queued"
   # N is base 10: 08 days from a close 3 days ago is still ahead. A gate with no ok close leaves no wait.
-  run bake_wait "needs: start 08 days after its merge" after/ga-1
-  assert_output --regexp '^at/[0-9]{4}-[0-9]{2}-[0-9]{2}/[0-9]{4}$'
-  run bake_wait "needs: start 2 days after its merge" after/ga-9
-  assert_output ''
+  row game agent ga-5 "- [ ] check(game): a week of runs $T #high #after/ga-1 <!-- id:ga-5 -->"
+  board_row game agent ga-5 '["high", "after/ga-1"]' '["needs: start 08 days after its merge"]'
+  row game agent ga-9 "- [x] fix(game): by hand <!-- id:ga-9 -->"
+  row game agent ga-6 "- [ ] check(game): no close to count from $T #high #after/ga-9 <!-- id:ga-6 -->"
+  board_row game agent ga-6 '["high", "after/ga-9"]' '["needs: start 2 days after its merge"]'
+  GATES_LOADED=""
+  run cmd_pull_after ga-1
+  assert_output --regexp 'skip game: ga-5 waits until #at/[0-9]{4}-[0-9]{2}-[0-9]{2}/[0-9]{4}: '
+  run cmd_pull_after ga-9
+  [ -n "$(qitem queued ga-6)" ] || fail "ga-6 was not queued: $output"
 }
 
 @test "a pass pulls the rows after a row closed with no queue item, as an ok close does, and only once (ar-4129)" {
@@ -572,7 +578,8 @@ load 'main'
   assert_output 0
   [ -z "$(agent-queue list --state queued --json)" ]
   # start --now is the human's word past the switch, and the log says so.
-  DISPATCH_OFF_PROJECTS=game START_NOW=1 run cmd_promote --project game --agent --raw "- [ ] fix(game): wire the keys $T <!-- id:ga-1 -->"
+  export DISPATCH_OFF_PROJECTS=game
+  START_NOW=1 run promote '{"profile": "bnb", "project": "game", "owner": "agent", "key": "ga-1"}' '' 'fix(game): wire the keys'
   assert_success
   assert_equal "$(agent-queue list --state queued --json | jq -r .slug)" ga-1
   run grep -c 'human start past #dispatch/off: game ga-1' "$FLEET_DISPATCH_JOURNAL"

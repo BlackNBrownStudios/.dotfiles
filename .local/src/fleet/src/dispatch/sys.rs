@@ -26,12 +26,12 @@ fn under_home(rel: &str) -> String {
     agent_core::session::home().join(rel).display().to_string()
 }
 
-fn or_home(name: &str, rel: &str) -> String {
+pub(super) fn or_home(name: &str, rel: &str) -> String {
     var(name).unwrap_or_else(|| under_home(rel))
 }
 
 /// `${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}`: this machine's dispatch state.
-fn state() -> String {
+pub(super) fn state() -> String {
     or_home("FLEET_DISPATCH_STATE", ".local/state/agentctl/dispatch")
 }
 

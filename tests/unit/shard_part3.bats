@@ -438,7 +438,7 @@ shard.sh: unit 2/2: over the pool budget of 150s; its heaviest file, unit/b.bats
   local wf="$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml" list="$BATS_TEST_TMPDIR/list" tier top i free want total=0 args=()
   local -a tuning
   mapfile -t tuning < <(sed -nE 's/^ +(SHARD_[A-Z_]+): ([0-9.]+)( .*)?$/\1=\2/p' "$wf")
-  printf '%s\n' "${tuning[@]}" | grep -q '^SHARD_SECONDS=' || fail "no SHARD_SECONDS number read from $wf"
+  grep -q '^SHARD_SECONDS=' <<<"$(printf '%s\n' "${tuning[@]}")" || fail "no SHARD_SECONDS number read from $wf"
   : > "$SHARD_WEIGHTS" && : > "$list"
   # Each tier gets its most shards' worth of files at the pool budget each, past SHARD_SECONDS, so
   # the pick is a full one, and no heavier, so no file keeps a shard hosted; editors files live in

@@ -38,20 +38,21 @@ FORGE = None  # loaded past decide's prefilter, or set by walker-guards.py
 
 
 def ssh_target(argv):
-    """(host, remote words) of an ssh argv; (None, []) when it names no remote command."""
+    """(host, remote words) of an ssh argv; (None, []) when it names no remote command. ssh reads its options after
+    the host too (`ssh h -p 22 cmd`, `ssh h -- cmd`), up to a `--` or the command's first word."""
     i, host = 1, None
     while i < len(argv):
         a = argv[i]
-        if host is None:
-            if a == "--":
+        if a == "--":
+            if host is not None:
+                return host, argv[i + 1:]
+        elif a.startswith("-") and len(a) > 1:
+            # `-p 22` takes the next word; `-p22` and `-oX=y` carry it; a cluster ends at its option letter
+            letters = a[1:]
+            k = next((k for k, ch in enumerate(letters) if ch in SSH_OPT_ARG), None)
+            if k is not None and k == len(letters) - 1:
                 i += 1
-                continue
-            if a.startswith("-") and len(a) > 1:
-                # `-p 22` takes the next word; `-p22` and `-oX=y` carry it; a cluster ends at its option letter
-                letters = a[1:]
-                k = next((k for k, ch in enumerate(letters) if ch in SSH_OPT_ARG), None)
-                i += 2 if k is not None and k == len(letters) - 1 else 1
-                continue
+        elif host is None:
             host = a
         else:
             return host, argv[i:]

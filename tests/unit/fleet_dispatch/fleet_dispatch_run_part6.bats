@@ -184,7 +184,7 @@ load 'run'
   refute_output --partial 'merge line'
   local log="$HOME/.local/state/agentctl/fleet-dispatch/activity.log"
   grep -q 'started queue item a1' "$log" || fail "$(cat "$log")"
-  if grep 'started queue item a1' "$log" | grep -q 'passed'; then fail "$(cat "$log")"; fi
+  if grep -q 'passed' <<<"$(grep 'started queue item a1' "$log")"; then fail "$(cat "$log")"; fi
 }
 
 

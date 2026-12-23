@@ -138,7 +138,7 @@ gc2_sheet() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | sel
   # each class is a bullet of the ask policy's "The human's", so a renamed class fails here
   local cl
   for cl in $DISPATCH_HUMAN_CLASSES; do
-    sed -n "/^## The human's/,/^## /p" "$REPO_ROOT/.config/agent-ask/policy.md" | grep -q "^- ($cl) " || fail "no ($cl) in the ask policy's The human's"
+    grep -q "^- ($cl) " <<<"$(sed -n "/^## The human's/,/^## /p" "$REPO_ROOT/.config/agent-ask/policy.md")" || fail "no ($cl) in the ask policy's The human's"
   done
   # a doc that cannot be read leaves the classes, so the judge can still name a person
   DISPATCH_CAPABILITIES_DOC="$SANDBOX/missing.md"
@@ -180,19 +180,6 @@ approved_fixture() {
   local k
   for k in gh-2 gh-3 gh-4 gh-5; do grep -q "id:$k " "$NOTES_FIXTURE/rows.game.human" || fail "$k left the sheet"; done
   grep -q 'id:gi-1 ' "$NOTES_FIXTURE/rows.idea.human" || fail "gi-1 left the sheet"
-}
-
-@test "take_approved_rows: a row whose signature cannot be read stays on the sheet for a later pass (ar-10975)" {
-  approved_fixture
-  GATES_LOADED=''; load_gates
-  run store_fails walk-facts take_approved_rows
-  assert_success
-  assert_output --partial 'the store could not read the facts of this row: - [ ] feat(game): the porch'
-  grep -q 'id:gh-1 ' "$NOTES_FIXTURE/rows.game.human" || fail "gh-1 left the sheet with no signature read"
-  # Control: the next pass, its store answering, takes it.
-  run take_approved_rows
-  assert_success
-  grep -q 'id:gh-1 ' "$NOTES_FIXTURE/rows.game.agent" || fail "gh-1 not moved: $output"
 }
 
 @test "take_approved_rows: an answered #owner/human row is handed to the agent by ptask owner; a row the agent owns already is left as it is (ar-7683)" {

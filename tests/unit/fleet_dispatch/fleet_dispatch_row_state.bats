@@ -668,7 +668,7 @@ lab_states() {
   assert_output 0
   grep -qF -- 'ptask game --owner agent tag --remove shaping gr-4' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
   # the row is un-started after it was cleaned, so no pass picks it with the paragraph on it
-  [ "$(grep -nF -- 'edit gr-4 --allow-unbriefed --brief' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)" -lt "$(grep -nF -- 'unstart gr-4' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)" ] || fail "$(cat "$NOTES_FIXTURE/calls.log")"
+  [ "$(grep -nF -- 'edit gr-4 --allow-unbriefed --brief' "$NOTES_FIXTURE/calls.log" | awk 'NR<=1' | cut -d: -f1)" -lt "$(grep -nF -- 'unstart gr-4' "$NOTES_FIXTURE/calls.log" | awk 'NR<=1' | cut -d: -f1)" ] || fail "$(cat "$NOTES_FIXTURE/calls.log")"
   grep -q '^gr-4	- \[ \] ' "$NOTES_FIXTURE/rows.game.agent" || fail "gr-4 not un-started: $(cat "$NOTES_FIXTURE/rows.game.agent")"
   # NEGATIVE CONTROL: an item with no shaping tag still names a gate to return itself (ar-7205).
   agent-queue add --project game --slug gm-1 --from board:game:gm-1 "plain work" >/dev/null
@@ -975,7 +975,7 @@ gz-1 skipped none -"
   refute_line --partial 'board rows gated on what can never clear'
   # The trip counts its rows for the record stats publishes, so the hub draws it on promote with that count
   # (queue_verdict.rs), never as an urgent item on dispatch; the page's reason line says the same.
-  unowned_both | grep -qx go-8
+  grep -qx go-8 <<<"$(unowned_both)"
   local starve_marks="$SANDBOX/marks" n
   : >"$starve_marks"; starved_side '' "$kpi" >/dev/null || :
   n=$(unowned_both | grep -c .)

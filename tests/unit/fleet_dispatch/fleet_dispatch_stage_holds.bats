@@ -95,15 +95,15 @@ setup_rows() {
   [ -z "$FILL_DRAINED" ] || fail "a dry fill read as a full one"
 }
 
-# ar-10975: a failed store call read as an empty priority, and a failed walk as a board with no row to take.
-@test "fill: a priority that cannot be read starts and queues no row; the next fill takes them" {
+# ar-10975: a failed read counted as a queued row, and a failed walk as a board with no row to take.
+@test "fill: a promote that cannot read its rules fails the fill and counts no row; a refusal does not fail it" {
   setup_rows
-  unpriced() { store_fails walk-facts fill_day; echo "rc=$? filled=$FILLED drained=[$FILL_DRAINED]"; }
-  DRY=0 JUDGE_RC='' run unpriced
+  promote_exits() { FAIL_RC=$1 store_fails promote-row fill_day; echo "rc=$? filled=$FILLED drained=[$FILL_DRAINED]"; }
+  DRY=0 JUDGE_RC='' run promote_exits 78   # promote.rs Rules::load, EX_CONFIG
   assert_line 'rc=1 filled=0 drained=[]'
-  assert_output --partial 'the store could not read the facts of this row: - [ ] fix(game): wire the keys ga-1'
+  DRY=0 JUDGE_RC='' run promote_exits 1   # refused
+  assert_line 'rc=0 filled=0 drained=[1]'
   assert_equal "$(queued_slugs)" ''
-  assert_equal "$(grep -c -- '- \[ \] ' "$NOTES_FIXTURE/rows.game.agent")" 2
   DRY=0 JUDGE_RC='' run fill_day
   assert_success
   assert_equal "$(queued_slugs)" 'ga-1 ga-2'

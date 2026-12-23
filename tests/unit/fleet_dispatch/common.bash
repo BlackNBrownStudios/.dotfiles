@@ -207,6 +207,7 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
 # The verbs and reads that are native (fleet src/dispatch: stats.rs, covered.rs, locks.rs), by the name a case calls: each
 # runs the binary, so a stub it should meet is one on PATH and a setting it should read is exported.
 dispatch_stats() { "$REPO_ROOT/.local/bin/fleet-dispatch" stats "$@"; }
+cmd_promote() { "$REPO_ROOT/.local/bin/fleet-dispatch" promote "$@"; }
 cmd_covered() { "$REPO_ROOT/.local/bin/fleet-dispatch" covered; }
 lock_holders() { dispatch_store runnable --want holders --active <(active_items) </dev/null; }
 
@@ -228,7 +229,7 @@ class_floors() {
 store_fails() {
   FAIL_OP=$1; shift
   eval "real_$(declare -f dispatch_store)"
-  dispatch_store() { [ "$1" != "$FAIL_OP" ] || return 1; real_dispatch_store "$@"; }
+  dispatch_store() { [ "$1" != "$FAIL_OP" ] || return "${FAIL_RC:-1}"; real_dispatch_store "$@"; }
   "$@"
 }
 
@@ -582,9 +583,11 @@ line_of() {
 
 # walk_of <row text> -> "worker|nobody|authpr" for one agent-lane row, as a walk reads it (walk.rs facts).
 walk_of() {
-  local -A T3_OF=() CLEANUP_OF=(); local -a f
-  row_holds_load '' "$1"
-  IFS=$ROW_US read -r -a f <<<"$(printf '%s' "k$ROW_US$1$ROW_US${T3_OF[${1#- \[ \] }]}${ROW_US}1$ROW_US\"\"$ROW_RS" |
+  local -a f; local holds
+  holds=$(printf '%s' "?$ROW_US$1$ROW_RS" | dispatch_store row-holds --skip "$DISPATCH_T3_SKIP" \
+    --skip-words "${DISPATCH_T3_SKIP_WORDS:-}" --cleanup-not "$DISPATCH_CLEANUP_NOT")
+  IFS=$ROW_US read -r -a f <<<"${holds%"$ROW_RS"}"
+  IFS=$ROW_US read -r -a f <<<"$(printf '%s' "k$ROW_US$1$ROW_US${f[1]}$ROW_US${f[2]}${ROW_US}1$ROW_US\"\"$ROW_RS" |
     dispatch_store walk-facts --lane agent --file "$DISPATCH_WORKERS" --ceiling "$UNATTENDED_TIER_CEILING")"
   echo "${f[4]}|${f[6]}|${f[7]}"
 }

@@ -578,6 +578,18 @@ EOF
   assert_output 2
 }
 
+@test "triage: a watch below high leaves its closed row closed and goes to the gated add (ar-10988)" {
+  triage_setup
+  watch spend TRIP -25200 normal
+  closed_feed 'personal agent-runtime ar-77 2026-11-14 check(watch): spend tripped since 2026-11-13, expected: old'
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -c -- 'reopen' "$NLOG"
+  assert_output 0
+  run grep -c -- '--owner agent add check(watch): spend tripped since' "$NLOG"
+  assert_output 1
+}
+
 @test "triage: a closed row filed as written with its leading #from/fleet-bench is still its key's row, so a red again reopens it (ar-8618)" {
   triage_setup
   watch spend TRIP -25200 urgent
