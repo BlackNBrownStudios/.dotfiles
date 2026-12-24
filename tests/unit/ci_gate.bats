@@ -447,9 +447,10 @@ kinds() {
 # an unlisted one runs nowhere: agent_queue_story_row.bats's end to end
 # case never ran in CI (ar-3030). It checks files, not cases: a new NOTES_BIN case its step's --filter
 # drops still runs nowhere, so name it to match that filter. The guard is matched at a line's start,
-# as the picks job matches it: a fixture that prints the guard (fail_before.bats) is not a case.
+# as the picks job matches it: a fixture that prints the guard (fail_before.bats) is not a case. A case that calls
+# real_notes_game (integ/agent_queue/real_notes.bash, which holds the guard) counts too.
 notes_bin_unlisted() {
-  comm -23 <(cd "$2" && shopt -s nullglob && grep -lE '^ *\[ -n "\$\{NOTES_BIN:-\}" \] \|\| skip "NOTES_BIN' -- */*.bats */*/*.bats | sort) \
+  comm -23 <(cd "$2" && shopt -s nullglob && grep -lE '^ *(\[ -n "\$\{NOTES_BIN:-\}" \] \|\| skip "NOTES_BIN|real_notes_game$)' -- */*.bats */*/*.bats | sort) \
     <(grep -oE 'NOTES_BIN=[^ ]+ FILES="[^"]+"' "$1" | sed -E 's/.*FILES="//; s/"$//' | tr ' ' '\n' | sort -u)
 }
 

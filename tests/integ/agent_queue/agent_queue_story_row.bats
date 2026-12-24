@@ -4,6 +4,7 @@
 # shard-seconds: 36 (split from the old agent_queue.bats and agent_queue_part2.bats, pro rata to their measured seconds)
 
 load 'common'
+load 'real_notes'
 load 'urgent_phase'
 
 @test "a canary item files no story row, and --from takes only the known origins, research:<facet> among them" {
@@ -1114,26 +1115,6 @@ OUT
   [ -n "$(item running sturdy)" ]
 }
 
-# real_notes_game -- the real notes (NOTES_BIN, built by CI's notes-bin job for the notes bats job) on a sandbox vault with an empty
-# game board (code gm, profile personal); skips when there is no built notes.
-real_notes_game() {
-  [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
-  ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"; export AGENT_CALLER_FAKE='{"kind":"human","tool":"fleet-dispatch"}' # a hand start: dispatch's pull, and the person's own rows
-  # fleet-dispatch reads gates through `agent-queue` (promote) and the stage holds through `agent-hold` (pull-after) on PATH; CI has no stowed copy.
-  ln -sf "$AQ" "$SANDBOX/bin/agent-queue"; ln -sf "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"
-  dir="$HOME/.notes/lab/projects/current/game"
-  mkdir -p "$dir" "$HOME/.config/notes"
-  : >"$dir/summary.md"
-  printf 'vault = "~/.notes"\n[profile.personal]\nroot = "~/.notes/lab"\n' >"$HOME/.config/notes/config.toml"
-  printf '%s\n' '# game' '' 'Version: v1.0.0 #beta' '' '## Inbox' '' '## Tasks' '' >"$dir/README.md"
-  export PROJECT_MAP_FILE="$AGENT_QUEUE_PROJECT_MAP" NOTES_CONFIG="$HOME/.config/notes/config.toml" NOTES_NO_LAB_REFRESH=1
-  unset NOTES_PROFILE
-  jq -n --arg r "$REPO" '{paths: {($r): "game"}, trackers: {game: {code: "gm", lab: "personal"}}}' >"$AGENT_QUEUE_PROJECT_MAP"
-}
-
-# gm_row <words> -> the raw line of the one open row on the game board whose title holds <words>.
-gm_row() { notes --profile personal ptask game --owner agent list | awk -F'\t' -v w="$1" 'index($4, w) { print $4 }'; }
-
 # The row is the task's record (ar-2927), against the real notes and a sandbox vault: an item's body
 # is its row's brief, so a return loses nothing, the next promote briefs the new item from the row,
 # and an edit rewrites the row first. NEGATIVE CONTROL: before ar-2927 the re-promoted body was the
@@ -1376,14 +1357,6 @@ gm_row() { notes --profile personal ptask game --owner agent list | awk -F'\t' -
 # The held-Tasks invariant end to end (plan ar-10439 P4): a held writer's row waits in ## Waiting, off the board's
 # rows, and a held row written onto Tasks by hand fails `agent-queue held-tasks`. Only this sandbox's rows are read.
 
-# gm_add <title> -- an agent row with its brief, filed by the real notes (ids run gm-1, gm-2, ...).
-gm_add() {
-  notes --profile personal ptask game --owner agent add --detail "goal: $1 works" --detail 'check: its test passes' -- "$1 #size/s" >/dev/null
-}
-
-# gm_ids <section> -- the ids `notes board --json --waiting` lists in rows or waiting, one line.
-gm_ids() { notes board --json --waiting | jq -r --arg s "$1" '[.[$s][]?.id] | join(" ")'; }
-
 @test "end to end: a return re-gates the row after it into Waiting, off the board's rows, and it comes back once only when its gate clears" {
   real_notes_game
   gm_add 'fix(menu): the back button'
@@ -1460,41 +1433,6 @@ gm_ids() { notes board --json --waiting | jq -r --arg s "$1" '[.[$s][]?.id] | jo
   run "${fd[@]}" gm-99
   assert_failure
   assert_output --partial 'gm-99 is not on the game agent board'
-}
-
-# 2026-12-21 (ar-11149): pull-after read the board's rows alone, so a plan's next phase, held in Waiting, sat until a
-# pass ran release-waiting.
-@test "end to end: pull-after queues the phase gated on the closed row out of Waiting, and leaves there a later phase and a later release's row" {
-  real_notes_game
-  printf '# M\n\n## Phases\n\n- [ ] P1 fix(menu): the back button\n- [ ] P2 feat(menu): the settings page (after 1; needs the button)\n- [ ] P3 feat(menu): the sound page (after 2; needs the settings page)\n' >"$SANDBOX/menu.md"
-  run "$AQ" add --plan "$SANDBOX/menu.md" --project game --phase P1,P2,P3 --repeat --from shepherd --priority low
-  assert_success
-  assert_line --partial '-> game:gm-2 (#after/gm-1)'
-  assert_line --partial '-> game:gm-3 (#after/gm-2)'
-  awk '{ print } $0 == "## Waiting" { print "- [ ] feat(menu): the credits #low #owner/agent #v2.0.0 #after/gm-1 <!-- id:gm-7 -->" }' \
-    "$dir/README.md" >"$dir/README.new" && mv "$dir/README.new" "$dir/README.md"
-  notes --profile personal ptask game --owner agent "done" gm-1 --proof pr:o/r#42 >/dev/null
-  for id in gm-2 gm-3 gm-7; do [[ " $(gm_ids waiting) " == *" $id "* ]] || fail "$id is not in Waiting: $(cat "$dir/README.md")"; done
-
-  # A refused add puts the row back in Waiting, un-started, its gate still on it. promote runs the add in
-  # its own process, so the refusal is a queue it cannot write.
-  chmod a-w "$AGENT_QUEUE_DIR/queued"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" pull-after gm-1
-  chmod u+w "$AGENT_QUEUE_DIR/queued"
-  assert_output --partial 'could not queue game row, un-started: gm-2 ('
-  [[ " $(gm_ids waiting) " == *" gm-2 "* ]] || fail "the refused gm-2 is not back in Waiting: $(cat "$dir/README.md")"
-
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" pull-after gm-1
-  assert_success
-  assert_output --partial 'queued game: gm-2'
-  assert_output --partial 'pull-after gm-1: gm-2 is low priority, so a pass starts it in its turn'
-  [ -n "$(item queued gm-2)" ] || fail "gm-2 was not queued: $output"
-  [[ "$(gm_row 'settings page')" == '- [/] '* ]] || fail "gm-2 is not started on Tasks: $(cat "$dir/README.md")"
-  # NEGATIVE CONTROLS: gm-3 waits on gm-2, and gm-7 is aimed past the open v1.0.0; neither was tried.
-  for id in gm-3 gm-7; do
-    [[ " $(gm_ids waiting) " == *" $id "* ]] || fail "$id left Waiting: $(cat "$dir/README.md")"
-    refute_output --partial "$id"
-  done
 }
 
 @test "end to end: a held row written onto Tasks by hand fails held-tasks, naming its row and gate; cleared gates pass, an unread board is no pass" {
