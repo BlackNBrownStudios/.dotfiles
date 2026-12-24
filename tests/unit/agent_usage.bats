@@ -333,9 +333,9 @@ burn() {
   assert_equal "$(burn '[.by_kind.worktree.sessions, .by_kind.worktree.turns > .by_kind.worktree.sessions]')" '[1,true]'
 }
 
-@test "burn: cache writes are attributed to first turn, idle gap, compaction or flow" {
-  assert_equal "$(burn '.cache_write_by_cause | map_values(.cache_write)')" \
-    '{"first-turn":54000,"idle-over-1h":51000,"after-compaction":20000,"in-flow":4000}'
+@test "burn: cache writes are attributed to a start, an idle gap, compaction or new text" {
+  assert_equal "$(burn '[.lanes[].cache_write_by_cause | to_entries[] | {(.key): .value.tokens}] | add')" \
+    '{"start":54000,"compaction":20000,"idle_expiry":51000,"tail":1000,"subagent_start":3000}'
   assert_equal "$(burn '.idle_wakes_by_trigger')" '{"peer-message":{"wakes":1,"cache_write":51000}}'
   assert_equal "$(burn '.compactions')" '1'
 }
@@ -441,7 +441,7 @@ burn_sorted() {
   burn_home
   # From 02:00 the worktree session's first response in the window is m3, 2h into it: only the
   # headless call (03:00, its session's first) counts.
-  run bash -c "TZ=UTC '$AU' burn --days 0.9166667 --before 2026-01-02T00:00:00+00:00 --json | jq -c '[.first_turn_context.sessions, .cache_write_by_cause[\"first-turn\"].cache_write]'"
+  run bash -c "TZ=UTC '$AU' burn --days 0.9166667 --before 2026-01-02T00:00:00+00:00 --json | jq -c '[.first_turn_context.sessions, ([.lanes[].cache_write_by_cause.start.tokens // 0] | add)]'"
   assert_output '[1,4000]'
   # Negative control: the whole day sees the session start, so it counts.
   assert_equal "$(burn '.first_turn_context.sessions')" '2'
@@ -643,7 +643,7 @@ host=\$1; shift 5   # host timeout N agent-usage burn -> --transcripts-json ...
 # the native scan honors PROJECTS_ROOT and never asks its peers
 case \$host in
   gone) echo "ssh: connect to host gone: No route to host" >&2; exit 255 ;;
-  bad) echo '{"schema": 1, "meta": {}, "kind": {"main": {"input": 999}}}'; exit 0 ;;   # merges kind, then lacks model
+  bad) echo '{"schema": 2, "meta": {}, "kind": {"main": {"input": 999}}}'; exit 0 ;;   # merges kind, then lacks model
   self) exec "$AU" burn "\$@" ;;
   *) PROJECTS_ROOT="$BATS_TEST_TMPDIR/peers/\$host" exec "$AU" burn "\$@" ;;
 esac
@@ -958,15 +958,11 @@ turn() {
   assert_line --regexp '^unreadable: no CC_PROM_URL'
 }
 
-@test "export check: a failed live read (agent-core missing its live verbs) exits 2 unreadable, never 'no queue session'" {
-  qproc 101 aaa-1 7200 ar-1
-  # A copy of agent-usage's bash entry beside an agent-core that predates the live verbs (it exits 64 on an unknown group).
-  mkdir -p "$SANDBOX/old/bin" "$SANDBOX/old/src/agent-usage"
-  cp "$REPO_ROOT/.local/src/agent-usage/agent-usage" "$SANDBOX/old/src/agent-usage/agent-usage"; ln -s "$REPO_ROOT/.local/lib" "$SANDBOX/old/lib"
-  printf '#!/usr/bin/env bash\necho "unknown group live" >&2; exit 64\n' > "$SANDBOX/old/bin/agent-core"; chmod +x "$SANDBOX/old/bin/agent-core"
-  AGENT_USAGE_PROC="$SANDBOX/proc" run "$SANDBOX/old/src/agent-usage/agent-usage" export check
+@test "export check: an unlistable live registry exits 2 unreadable, never 'no queue session'" {
+  printf 'not a directory\n' > "$SANDBOX/not-a-home"
+  HOME="$SANDBOX/not-a-home" AGENT_USAGE_PROC="$SANDBOX/proc" run "$AU" export check
   assert_failure 2
-  assert_line 'unreadable: agent-core live files failed (rc 64), so the running sessions are unknown'
+  assert_line --regexp '^unreadable: live session read failed .*so the running sessions are unknown$'
   refute_output --partial 'no queue session'
 }
 

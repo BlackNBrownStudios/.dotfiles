@@ -10,9 +10,9 @@ use crate::{
     zettel,
 };
 use crate::{
-    ptask_add, ptask_close, ptask_move, ptask_tag, read_stdin, summarize_nightly, ClickupCmd, Cmd,
-    CommsCmd, FocusCmd, InboxCmd, MeetingCmd, OutboxCmd, ProjectsArgs, PtaskCmd, PtaskInboxCmd,
-    ZettelCmd,
+    ptask_add, ptask_close, ptask_move, ptask_reopen, ptask_tag, read_stdin, summarize_nightly,
+    ClickupCmd, Cmd, CommsCmd, FocusCmd, InboxCmd, MeetingCmd, OutboxCmd, ProjectsArgs, PtaskCmd,
+    PtaskInboxCmd, ZettelCmd,
 };
 use anyhow::{bail, Result};
 
@@ -228,7 +228,6 @@ fn write_lock(prof: &Prof, sub: &Option<PtaskCmd>) -> Result<Option<crate::md::F
             }
             | PtaskCmd::Similar { .. }
             | PtaskCmd::Propose { .. }
-            | PtaskCmd::Redate { dry_run: true, .. }
             | PtaskCmd::Retire(project_tasks::RetireArgs { dry_run: true, .. }),
         ) => None,
         Some(_) => Some(prof.lock(project_tasks::LOCK)?),
@@ -328,10 +327,7 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         cmd @ (PtaskCmd::Done { .. } | PtaskCmd::Drop { .. }) => {
             ptask_close(prof, log, name, pick, cmd, lane)
         }
-        PtaskCmd::Redate { on, dry_run, id } => {
-            project_tasks::redate(prof, log, name, &id, &on, dry_run)
-        }
-        PtaskCmd::Reopen { why, id } => project_tasks::reopen(prof, log, name, &id, &why, lane),
+        cmd @ PtaskCmd::Reopen { .. } => ptask_reopen(prof, log, name, cmd, lane),
         PtaskCmd::Unfile { why, query } => {
             project_tasks::unfile(prof, log, name, &pick(&query)?, &why, lane)
         }

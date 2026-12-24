@@ -41,6 +41,14 @@ stub() {
   chmod +x "$W/$1"
 }
 
+# deployed <body>: a stand-in for the fleet-bench on PATH, the one the ledger step runs.
+deployed() {
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '#!/usr/bin/env bash\n%s\n' "$1" >"$BATS_TEST_TMPDIR/bin/fleet-bench"
+  chmod +x "$BATS_TEST_TMPDIR/bin/fleet-bench"
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+}
+
 # stubs: every tool the hook calls, each logging its call; the callers override one.
 stubs() {
   stub tests/lint-files.sh 'printf "%s\n" a.sh b.sh'
@@ -108,7 +116,7 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
 
 @test "ledger: a launch with no row in the private launch table refuses the push; no overlay or no scanned path skips it" {
   mkrepo; stubs
-  stub .local/src/fleet-bench/fleet-bench 'echo "fleet-bench $* $LEDGER_PIPELINES" >>"$CALLS"; echo "launch with no PIPELINES.md row: x"; exit 1'
+  deployed 'echo "fleet-bench $* $LEDGER_PIPELINES" >>"$CALLS"; echo "launch with no PIPELINES.md row: x"; exit 1'
   export DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
   PREPUSH_CHANGED=README run --separate-stderr hook
   assert_success
@@ -126,9 +134,31 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
   assert_line "fleet-bench ledger --unlisted $DOTFILES_PRIVATE/.config/agentctl/PIPELINES.md"
 }
 
-@test "ledger: a work machine, which builds no fleet, skips it" {
+@test "ledger: the real scan runs the deployed build, so a worktree's stale or missing one refuses no push, and an unlisted launch still does (ar-10760)" {
   mkrepo; stubs
-  stub .local/src/fleet-bench/fleet-bench 'echo "fleet-bench $*" >>"$CALLS"; exit 1'
+  deployed "exec '$REPO/.local/bin/fleet-bench' \"\$@\""
+  local state
+  mkdir -p "$W/.config" "$W/.local/src"
+  export DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
+  mkdir -p "$DOTFILES_PRIVATE/.config/agentctl"
+  printf '## Model calls outside agentctl-run\n\n| File | Pipeline |\n| --- | --- |\n' >"$DOTFILES_PRIVATE/.config/agentctl/PIPELINES.md"
+  for state in stale missing; do
+    rm -rf "$W/.local/src/target" "$W/.local/src/launch.sh"
+    [ "$state" = missing ] || stub .local/src/target/release/fleet-bench 'echo "unknown verb: $*" >&2; exit 2'
+    PREPUSH_CHANGED=.local/bin/x run --separate-stderr hook
+    assert_success
+    [[ "$stderr" == *"ledger (launch table: $DOTFILES_PRIVATE) ok"* ]]
+    # NEGATIVE CONTROL: the scan itself ran
+    printf 'claude -p "hi"\n' >"$W/.local/src/launch.sh"
+    PREPUSH_CHANGED=.local/bin/x run --separate-stderr hook
+    assert_failure 1
+    [[ "$stderr" == *"launch with no PIPELINES.md row"*"launch.sh"* ]]
+  done
+}
+
+@test "ledger: a work machine skips it" {
+  mkrepo; stubs
+  deployed 'echo "fleet-bench $*" >>"$CALLS"; exit 1'
   export DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
   mkdir -p "$DOTFILES_PRIVATE/.config/agentctl" && : >"$DOTFILES_PRIVATE/.config/agentctl/PIPELINES.md"
   echo DOTFILES_ROLE=work >"$DOTFILES_MACHINE_ENV"
@@ -215,7 +245,7 @@ realrepo() {
   done
   cp "$REPO/.shellcheckrc" "$W/"
   # the tree files the real lint reads: test-pick's libs, and skill-drift with its retired list (RULE 6)
-  local lib=(.local/lib/test-pick.sh .local/lib/uncomment.sh .local/bin/skill-drift .local/lib/dotfiles-repos.sh .local/lib/agent-store.sh .config/agent-stores/stores.json .local/lib/fmt.sh .local/lib/rust_tests.py .local/lib/shape_conf.py .local/src/skill-drift/lib/refs.sh .local/src/skill-drift/lib/run.sh .local/src/skill-drift/lib/static.sh .local/src/skill-drift/lib/usage.sh .config/skill-drift/retired)
+  local lib=(.config/fleet-dispatch/gates.tsv .local/lib/test-pick.sh .local/lib/uncomment.sh .local/bin/skill-drift .local/lib/dotfiles-repos.sh .local/lib/agent-store.sh .config/agent-stores/stores.json .local/lib/fmt.sh .local/lib/rust_tests.py .local/lib/shape_conf.py .local/src/skill-drift/lib/refs.sh .local/src/skill-drift/lib/run.sh .local/src/skill-drift/lib/static.sh .local/src/skill-drift/lib/usage.sh .config/skill-drift/retired)
   for f in "${lib[@]}"; do mkdir -p "$W/$(dirname "$f")"; cp "$REPO/$f" "$W/$f"; done
   : >"$W/tests/broad.txt"
   # the layer lint's conf (RULE 18): one tool and its module, so the rule reads a tree here too
@@ -345,6 +375,19 @@ PY
   assert_failure 2
   [[ "$stderr" == *"usage: tests/lint.sh"* ]]
   [ ! -s "$CALLS" ]
+}
+
+@test "lint.sh reads the bats files for a pipe into grep -q or head, which a sourced pipefail makes a false no (ar-11554)" {
+  realrepo
+  stub sc 'exit 0'
+  printf '@test "x" {\n  %s\n}\n' 'sed -n 1,9p f | grep -q "^- (external) " || false' >"$W/tests/unit/piped.bats"
+  LINT_SHELLCHECK_BIN="$W/sc" run --separate-stderr "$W/tests/lint.sh" --only "$W/tests/lint.sh"
+  assert_failure
+  [[ "$stderr" == *"  tests/unit/piped.bats:2:"*"grep -q"* ]] || fail "$stderr"
+  # the here-string form passes the same rule
+  printf '@test "x" {\n  %s\n}\n' 'grep -q "^- (external) " <<<"$(sed -n 1,9p f)" || false' >"$W/tests/unit/piped.bats"
+  LINT_SHELLCHECK_BIN="$W/sc" run --separate-stderr "$W/tests/lint.sh" --only "$W/tests/lint.sh"
+  [[ "$output" == *"no command piped into head or grep -q under pipefail"* ]] || fail "$stderr"
 }
 
 @test "a shellcheck error is refused" {

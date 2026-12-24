@@ -15,20 +15,22 @@
 use super::add::{self, Setting};
 use super::addops::die;
 use super::close::{cancel_refusal, cancel_why, lane_note, row_refusal};
+use super::events::{self, Ask};
 use super::itemevent::{self, Event};
 use super::setverbs::{env, exclusive, find, transition, who};
 use super::{
-    cli, closerows, gate, hold, outcome, phaseresolve, plantick, redclose, store, story, takes,
-    writers,
+    cli, closerows, gate, hold, outcome, owners, phaseresolve, plantick, redclose, store, story,
+    takes, writers,
 };
 use crate::call::{Call, EX_TEMPFAIL};
 use crate::clock;
 use crate::ere::Ere;
 use crate::store::set::{pair, write_header, Pair};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const MOVE_USAGE: &str = "usage: agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--why text] [--as done|duplicate|moot] [--ask id] [--if state] [--tick]";
+const MOVE_USAGE: &str = "usage: agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--why text] [--as done|duplicate|moot] [--ask id] [--if state]";
 /// The exit of a move whose `--if` state no longer holds: the caller read the item a moment ago, and it
 /// moved on since.
 const EX_MOVED_ON: i32 = 3; // mechanism: the exit contract move --if's callers read
@@ -83,6 +85,8 @@ pub(crate) struct Ends {
     unrated: Vec<String>,
     causes: Vec<String>,
     unrated_causes: Vec<String>,
+    /// END_SAID_<end>, by end.
+    said: HashMap<String, String>,
 }
 
 impl Ends {
@@ -103,8 +107,16 @@ impl Ends {
                 .map(|v| v.split_whitespace().map(String::from).collect())
                 .unwrap_or_default()
         };
+        let reasons: Vec<String> = list("END_REASONS");
+        let keys: Vec<String> = reasons.iter().map(|r| format!("END_SAID_{r}")).collect();
+        let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+        let said = agent_core::conf::kv(text, &keys, &home)
+            .into_iter()
+            .filter_map(|(k, v)| Some((k.strip_prefix("END_SAID_")?.to_string(), v)))
+            .collect();
         Ends {
-            reasons: list("END_REASONS"),
+            said,
+            reasons,
             unrated: list("UNRATED_ENDS"),
             causes: list("MOVE_CAUSES"),
             unrated_causes: list("UNRATED_CAUSES"),
@@ -133,8 +145,18 @@ impl Ends {
         !end.is_empty() && self.unrated.iter().any(|u| u == end)
     }
 
+    /// END_SAID_<end>: the words for an end in a reject reason.
+    pub(crate) fn said(&self, end: &str) -> Option<&str> {
+        self.said.get(end).map(String::as_str)
+    }
+
+    /// MOVE_CAUSES: the causes a move's --cause may name.
+    pub(crate) fn causes(&self) -> &[String] {
+        &self.causes
+    }
+
     /// unrated_cause: a cause whose run is counted and never scored (no cause is none).
-    fn unrated_cause(&self, cause: &str) -> bool {
+    pub(crate) fn unrated_cause(&self, cause: &str) -> bool {
         !cause.is_empty() && self.unrated_causes.iter().any(|u| u == cause)
     }
 
@@ -169,8 +191,50 @@ pub(super) struct Move {
     pub(super) why: String,
     pub(super) ask: String,
     pub(super) as_: String,
-    /// `--tick`: the close ticks each plan box it landed (plantick), for a closer no agent-land follows.
-    pub(super) tick: bool,
+    /// A start's gates, judged before the lock (judge_start).
+    pub(super) judged: Option<Judged>,
+}
+
+/// judge_start's verdict on a queued item, with the headers it read.
+#[derive(Debug, PartialEq)]
+pub(super) struct Judged {
+    after: String,
+    tags: String,
+    /// The board rows whose gates were read (gate::taken_keys).
+    rows: Vec<String>,
+    refused: Option<String>,
+}
+
+/// Why the item `f`, found under the lock in state `from`, may not start: judge_start's refusal, or an item that
+/// was not the one judged. The items at work on its row are files of `dir`, so they are read again here: one may
+/// have started there since. None for one no start gate reads (judge_start).
+pub(super) fn start_held(
+    dir: &Path,
+    f: &Path,
+    from: &str,
+    judged: Option<&Judged>,
+) -> Option<String> {
+    let field = |k: &str| store::field(f, k);
+    if from != "queued" || !field("session").is_empty() {
+        return None;
+    }
+    match judged {
+        Some(j)
+            if j.after == field("after")
+                && j.tags == field("tags")
+                && j.rows == gate::taken_keys(&f.to_string_lossy()) =>
+        {
+            j.refused.clone().or_else(|| {
+                let mine = owners::Item::read("queued", f)?;
+                let why = owners::row_wait(&owners::active_items(dir), &mine)?;
+                Some(format!("{} waits: {why}", mine.slug))
+            })
+        }
+        _ => Some(format!(
+            "{} changed while its gates were read: run it again",
+            field("slug")
+        )),
+    }
 }
 
 /// move's words, each checked as the bash parsed them. Err is the refusal.
@@ -192,13 +256,7 @@ fn move_args(args: &[String], ends: &Ends) -> Result<Move, String> {
         ("--ask", "--ask needs an ask id"),
         ("--as", "--as needs done, duplicate or moot"),
     ];
-    // --tick takes no value, so it leaves before the pairs are read.
-    let mut pairs = args[2..].to_vec();
-    if let Some(i) = pairs.iter().position(|a| a == "--tick") {
-        pairs.remove(i);
-        m.tick = true;
-    }
-    for (flag, v) in flag_values(&pairs, &need, MOVE_USAGE)? {
+    for (flag, v) in flag_values(&args[2..], &need, MOVE_USAGE)? {
         match flag {
             "--status" => m.status = v,
             "--end" => {
@@ -265,12 +323,6 @@ fn move_valid(m: &Move) -> Result<(), String> {
     }
     if m.to == "done" && !matches!(m.status.as_str(), "ok" | "failed" | "cancelled") {
         return Err("move to done needs --status ok, failed or cancelled".into());
-    }
-    if m.tick && (m.to != "done" || m.status != "ok") {
-        return Err(
-            "--tick ticks the plan boxes a close landed: use it with move <slug> done --status ok"
-                .into(),
-        );
     }
     Ok(())
 }
@@ -478,23 +530,10 @@ pub(super) fn move_locked(s: &Setting, m: &Move, ends: &Ends) -> Result<Option<M
 /// a close ok's partial landing and close-check. Ok is the why the move records (a cancel's names its ask).
 fn move_gates(s: &Setting, m: &Move, f: &Path, from: &str, ends: &Ends) -> Result<String, i32> {
     let (slug, fs) = (&m.slug, f.to_string_lossy().into_owned());
-    // A start waits on what holds it, as the queue does: a queued item whose after: is live or dead, or whose
-    // tag gate is not clear, is not started by hand ahead of it (ar-3260). A review item already started, so
-    // its move back to running is a resume and reads no gate. Nor does a queued item that records a session:
-    // fleet-dispatch start set it after the launch, and judged the hold before it, so a gh or rbw blip read
-    // here would leave that live session on an item still queued.
-    if m.to == "running" && from == "queued" && store::field(f, "session").is_empty() {
-        let fix = format!("dispatch starts it once that clears, or clear it first (agent-queue set {slug} after= or tags= without it)");
-        writers::start_gate(
-            &world(s)?,
-            slug,
-            &store::field(f, "after"),
-            &store::field(f, "tags"),
-            "start",
-            &fix,
-            &fs,
-        )
-        .map_err(die)?;
+    if m.to == "running" {
+        if let Some(e) = start_held(&s.dir, f, from, m.judged.as_ref()) {
+            return Err(die(e));
+        }
     }
     let mut why = m.why.clone();
     if m.status == "cancelled" {
@@ -543,12 +582,14 @@ fn state_write(s: &Setting, m: &Move, f: &Path, why: &str) -> Result<String, i32
         "queued" => write(f, &queued_stamps(f, &now), &REQUEUE_DROPS)?,
         "running" => start_write(s, f, &now)?,
         "review" => {
-            let mut pairs = vec![pair("review", &now)];
+            let (mut pairs, mut drop) = (vec![pair("review", &now)], Vec::new());
             let field = |k: &str| store::field(f, k);
             if let Some(pr) = review_pr(&field("pr"), &field("review_pr"), &field("open_pr")) {
                 pairs.push(pair("pr", &pr));
+                // A merged: from before this pr: is not its landing (ar-11262), as in handoff_stamps.
+                drop.push("merged");
             }
-            write(f, &pairs, &[])?;
+            write(f, &pairs, &drop)?;
         }
         // close-stamp (close.rs) writes the close, end_reason and why in one header write; the run's outcome
         // reads the caller's --end.
@@ -744,14 +785,15 @@ pub(super) fn mark(f: &Path, verb: &str) {
 /// lock), so a caller whose item moved on meanwhile reads 3, not the watch's 6 (ar-5414); a landed_by_other
 /// close asks the forge there too. A failed close then settles the items after it (settle-after), with the
 /// lock already gone, as it may post an ask: one that does not finish never fails the move, as dispatch's reap
-/// runs settle-after --all again. A close ok closes its board rows and pulls the rows after its own.
+/// runs settle-after --all again. A close ok ticks the plan boxes it
+/// landed (plantick), closes its board rows and pulls the rows after its own.
 pub fn move_(args: &[String]) -> i32 {
     transition(args, |s| {
         let ends = match Ends::read(s) {
             Ok(e) => e,
             Err(rc) => return rc,
         };
-        let m = match move_args(args, &ends) {
+        let mut m = match move_args(args, &ends) {
             Ok(m) => m,
             Err(e) => return die(e),
         };
@@ -762,6 +804,12 @@ pub fn move_(args: &[String]) -> i32 {
             if let Err(rc) = close_ok_unlocked(s, &m) {
                 return rc;
             }
+        }
+        if m.to == "running" {
+            m.judged = match judge_start(s, &m.slug) {
+                Ok(r) => r,
+                Err(rc) => return rc,
+            };
         }
         let mv = {
             let _lock = match exclusive(s) {
@@ -774,17 +822,18 @@ pub fn move_(args: &[String]) -> i32 {
                 Err(rc) => return rc,
             }
         };
+        if m.to == "done" && m.status == "ok" {
+            // First after the move, so the sync that carries the close carries the tick, and before the rows:
+            // close-plan-rows closes a plan's rows once no box is open.
+            plantick::tick(&mv.dest);
+        }
         let dest = report(s, &m, &mv, &ends);
         if m.to == "done" && m.status == "failed" {
-            settle_after(&m.slug);
+            settle_after(s, &m.slug);
             return 0;
         }
         if m.to != "done" || m.status != "ok" {
             return 0;
-        }
-        if m.tick {
-            // Before the rows: close-plan-rows closes a plan's rows once no box is open.
-            plantick::tick(&dest);
         }
         let more = owned(&["--slug", &m.slug, "--file", &dest.to_string_lossy()]);
         let rows = op_call(s, "close-done-rows", more)
@@ -794,19 +843,50 @@ pub fn move_(args: &[String]) -> i32 {
             Ok(rc) => return fatal(rc),
             Err(rc) => return rc,
         }
-        pull_after(&dest);
+        pull_after(s, &dest);
         0
     })
+}
+
+/// The slug's item file, found under a shared lock that is gone on return.
+fn read_item(s: &Setting, slug: &str) -> Result<Option<PathBuf>, i32> {
+    match super::reads::locked(s, || gate::find_item(&s.dir, slug)) {
+        Ok(Ok(f)) => Ok(f),
+        Ok(Err(e)) => Err(die(e)),
+        Err(rc) => Err(rc),
+    }
+}
+
+/// A start by hand waits on what holds it, as the queue does: a queued item whose after: is live or dead, or
+/// whose tag or row gate is not clear, is not started ahead of it (ar-3260). None is an item no gate holds: a review
+/// item already started, so its move back to running is a resume. Nor is a queued item judged
+/// that records a session: fleet-dispatch start set it after the launch, and judged the hold before it, so a
+/// gh or rbw blip read here would leave that live session on an item still queued. Judged before the queue
+/// lock: the row gates come from notes, which is never run under it (ar-3025); start_held applies it there.
+pub(super) fn judge_start(s: &Setting, slug: &str) -> Result<Option<Judged>, i32> {
+    let Some(f) = read_item(s, slug)? else {
+        return Ok(None);
+    };
+    let fs = f.to_string_lossy();
+    if store::state_of(&s.dir, &fs) != "queued" || !store::field(&f, "session").is_empty() {
+        return Ok(None);
+    }
+    let fix = format!("dispatch starts it once that clears, or clear it first: an after: or tag wait by agent-queue set {slug} after= or tags= without it, a `takes <row>` gate by that row's tags, a row wait by closing the item it names");
+    let (after, tags) = (store::field(&f, "after"), store::field(&f, "tags"));
+    let rows = gate::taken_keys(&fs);
+    let refused = writers::start_gate(&world(s)?, slug, &after, &tags, "start", &fix, &fs).err();
+    Ok(Some(Judged {
+        after,
+        tags,
+        rows,
+        refused,
+    }))
 }
 
 /// A close ok's reads before the lock: the --if compare, the landed_by_other PR's merge (the forge), and
 /// red-close-check (a probe can take a while). Err is the verb's exit.
 fn close_ok_unlocked(s: &Setting, m: &Move) -> Result<(), i32> {
-    let f = match super::reads::locked(s, || gate::find_item(&s.dir, &m.slug)) {
-        Ok(Ok(f)) => f,
-        Ok(Err(e)) => return Err(die(e)),
-        Err(rc) => return Err(rc),
-    };
+    let f = read_item(s, &m.slug)?;
     if let Some(f) = f.filter(|_| !m.expect.is_empty()) {
         let st = store::state_of(&s.dir, &f.to_string_lossy());
         if st != m.expect {
@@ -833,38 +913,36 @@ fn close_ok_unlocked(s: &Setting, m: &Move) -> Result<(), i32> {
     }
 }
 
-/// settle-after <slug> through this binary, the lock gone: a failed close settles the items after it.
-fn settle_after(slug: &str) {
-    let ok = crate::front::own_exe()
-        .and_then(|exe| crate::status(Command::new(exe).args(["settle-after", slug])))
+/// settle-after <slug> in a process of its own, the lock gone: a failed close settles the items after it.
+fn settle_after(s: &Setting, slug: &str) {
+    let ok = crate::status(Command::new(s.entry()).args(["settle-after", slug]))
         .is_ok_and(|st| st.success());
     if !ok {
         eprintln!("agent-queue: the items after {slug} were not settled; fleet-dispatch reap runs agent-queue settle-after --all again");
     }
 }
 
-/// pull_after: an item that closed ok pulls the board rows gated #after/<its row> now (fleet-dispatch
-/// pull-after: promoted behind the same gates and room a pass checks, the urgent and high ones started), so a
-/// row that waits on this one (an add --after its row id, a phase kept on its row) takes the slot the closing
-/// session frees and waits for no dispatch pass; a phase queued as an item is released by its own after:
-/// instead. An item with no row has nothing waiting on it there. A failed pull leaves the rows for the next
-/// pass, which reads the row closed. AGENT_QUEUE_START=0 (the shepherd's idle close) still pulls:
-/// --queue-only queues the rows and starts none (2026-11-21: ar-4357 sat 10h behind ar-4356, which the
-/// shepherd closed with the pull skipped and a fleet cap kept a pass from filling it). Runs with the lock
-/// gone: fleet-dispatch adds through agent-queue.
-fn pull_after(dest: &Path) {
+/// An item that closed ok asks dispatch to pull the board rows gated #after/<its row> now (an event,
+/// events.rs; cmd_pull_after promotes them behind the same gates and room a pass checks and starts the urgent
+/// and high ones), so a row that waits on this one (an add --after its row id, a phase kept on its row) takes
+/// the slot the closing session frees and waits for no timed pass; a phase queued as an item is released by its
+/// own after: instead. An item with no row has nothing waiting on it there. AGENT_QUEUE_START=0 (the shepherd's
+/// idle close) still pulls, queueing the rows and starting none (2026-11-21: ar-4357 sat 10h behind ar-4356,
+/// which the shepherd closed with the pull skipped and a fleet cap kept a pass from filling it). Runs with the
+/// lock gone.
+fn pull_after(s: &Setting, dest: &Path) {
     let row = hold::item_row(&dest.to_string_lossy());
     if row.is_empty() {
         return;
     }
     let id = row.split_once(':').map_or(row.as_str(), |(_, id)| id);
-    let mut cmd = Command::new("fleet-dispatch");
-    cmd.arg("pull-after");
-    if !matches!(env("AGENT_QUEUE_START").as_str(), "" | "1") {
-        cmd.arg("--queue-only");
-    }
-    if !crate::status(cmd.arg(id)).is_ok_and(|st| st.success()) {
-        eprintln!("agent-queue: the rows after {id} were not pulled now, so the next dispatch pass promotes them");
+    let queue_only = !matches!(env("AGENT_QUEUE_START").as_str(), "" | "1");
+    let pull = Ask::Pull {
+        id: id.into(),
+        queue_only,
+    };
+    if events::ask(s, &pull).is_err() {
+        eprintln!("agent-queue: the rows after {id} were not asked for now, so the next dispatch pass promotes them");
     }
 }
 
@@ -943,13 +1021,12 @@ mod tests {
             "move to done needs --status ok, failed or cancelled"
         );
         assert_eq!(err(&["a", "done", "--bogus", "x"]), MOVE_USAGE);
-        assert!(err(&["a", "queued", "--tick"]).starts_with("--tick ticks"));
         let m = move_args(
-            &argv(&["a", "done", "--status", "ok", "--tick", "--if", "queued"]),
+            &argv(&["a", "done", "--status", "ok", "--if", "queued"]),
             &e,
         )
         .unwrap();
-        assert!(m.tick && m.expect == "queued");
+        assert!(m.status == "ok" && m.expect == "queued");
     }
 
     #[test]
@@ -1078,5 +1155,50 @@ mod tests {
         assert_eq!(of("queued", "running", "", "", "", ""), None);
         assert_eq!(of("running", "review", "", "handoff", "", ""), None);
         assert_eq!(of("queued", "queued", "", "", "", ""), None);
+    }
+
+    // ar-11125: the gates are read before the lock, so the lock holds a start to the headers they were read for.
+    #[test]
+    fn a_start_is_held_by_its_verdict_and_by_headers_changed_since_it() {
+        let s = crate::test_util::Scratch::new("start-held");
+        let item = |head: &str| {
+            let f = s.0.join("queued/1-a.md");
+            crate::test_util::write(&f, &format!("slug: a\n{head}---\nb\n"));
+            f
+        };
+        let judged = |refused: Option<&str>| Judged {
+            after: "b".into(),
+            tags: "x".into(),
+            rows: vec![],
+            refused: refused.map(String::from),
+        };
+        let held = |f: &Path, from: &str, j: Option<&Judged>| start_held(&s.0, f, from, j);
+        let f = item("after: b\ntags: x\n");
+        assert_eq!(held(&f, "queued", Some(&judged(None))), None);
+        let no = held(&f, "queued", Some(&judged(Some("no"))));
+        assert_eq!(no.as_deref(), Some("no"));
+        assert_eq!(held(&f, "review", None), None);
+        let changed = Some("a changed while its gates were read: run it again");
+        assert_eq!(held(&f, "queued", None).as_deref(), changed);
+        for head in ["after: b\ntags: x hold:gpu\n", "after: b c\ntags: x\n"] {
+            let got = held(&item(head), "queued", Some(&judged(None)));
+            assert_eq!(got.as_deref(), changed, "{head}");
+        }
+        let launched = item("after: c\nsession: lab\n");
+        assert_eq!(held(&launched, "queued", None), None);
+        // A row it was not judged on, then one another item started on since.
+        let on_row = item("after: b\ntags: x\nrow: ar:ar-1\n");
+        let mut j = judged(None);
+        assert_eq!(held(&on_row, "queued", Some(&j)).as_deref(), changed);
+        j.rows = vec!["ar-1".into()];
+        assert_eq!(held(&on_row, "queued", Some(&j)), None);
+        crate::test_util::write(
+            &s.0.join("running/2-o.md"),
+            "slug: o\nrow: ar:ar-1\n---\nb\n",
+        );
+        assert_eq!(
+            held(&on_row, "queued", Some(&j)).as_deref(),
+            Some("a waits: row ar:ar-1: o is running on it")
+        );
     }
 }

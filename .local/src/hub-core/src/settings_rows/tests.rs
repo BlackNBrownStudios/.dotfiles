@@ -223,7 +223,12 @@ fn settings() -> Vec<SettingRow> {
     let mut win = setting("hook.locate-read-nudge.ON", "Hooks", json!(true), "window");
     win.item.since = "Sun 22:00".into();
     win.item.since_at = Some(200);
-    let mut human = setting("human.IN_LOOP", "Human in loop", json!(false), "default");
+    let mut human = setting(
+        "runner.inbox-triage.ENABLED",
+        "Runners",
+        json!(false),
+        "default",
+    );
     human.item.who = "human".into();
     let mut locked = setting("locked.DESTRUCTIVE", "Locked", json!(null), "locked");
     locked.item.kind = "locked".into();
@@ -250,7 +255,7 @@ fn a_setting_chip_keeps_what_it_names() {
     );
     assert_eq!(on("window"), ["hook.locate-read-nudge.ON"]);
     assert_eq!(on("stale"), ["pace.RESERVE_PCT"]);
-    assert_eq!(on("human"), ["human.IN_LOOP"]);
+    assert_eq!(on("human"), ["runner.inbox-triage.ENABLED"]);
     assert_eq!(on("locked"), ["locked.DESTRUCTIVE"]);
     assert_eq!(on("").len(), 5);
 }
@@ -266,7 +271,7 @@ fn a_word_finds_a_setting_by_its_key_description_or_detail_and_section_filters()
     );
     assert_eq!(q("caps").len(), 5, "the description");
     assert_eq!(q("section:hooks"), ["hook.locate-read-nudge.ON"]);
-    assert_eq!(q("section:\"human in loop\""), ["human.IN_LOOP"]);
+    assert_eq!(q("section:runners"), ["runner.inbox-triage.ENABLED"]);
     assert_eq!(q("source:window"), ["hook.locate-read-nudge.ON"]);
     assert!(
         q("nowhere-in-any-row").is_empty(),

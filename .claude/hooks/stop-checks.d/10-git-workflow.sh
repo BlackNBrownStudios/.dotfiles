@@ -17,10 +17,6 @@ BRANCH=$(git branch --show-current 2>/dev/null)
 MAIN_BRANCH="$(merge_proof_branch .)" || MAIN_BRANCH=main
 [ "$BRANCH" = "$MAIN_BRANCH" ] && exit 0
 
-# hook.git-workflow.MODE report: the unpushed commits are still reported (pre-stop-checks logs the block and lets
-# the Stop through), but nothing is pushed and no branch is recorded on the item.
-MODE=$(agent-core settings hook-mode git-workflow 2>/dev/null || echo deny)
-
 FAILED=0
 WARN=0
 
@@ -49,26 +45,51 @@ unpushed() {
 ITEM=${AGENT_QUEUE_ITEM:-}
 command -v agent-queue >/dev/null 2>&1 || ITEM=''
 
-# lost_fence -- block a session its item names in `lost:`: reap gave its run up when its host stopped
-# answering, and another node carries the item now. A peer clone that comes back holds the store from
-# before, so lost_fence sync first takes the store's latest (bounded: offline it reads the clone).
+# lost_fence -- block a session its item names in `lost:`: reap gave its run up (its host stopped
+# answering or rebooted, or an OOM kill ended it) and re-queued the item. A peer clone that comes back holds
+# the store from before, so lost_fence sync first takes the store's latest (bounded: offline it reads the clone).
 lost_fence() {
   local lost
   [ -n "$ITEM" ] && [ -n "${STOP_SESSION_ID:-}" ] || return 0
   [ "${1:-}" != sync ] || timeout 30 store-sync --now >/dev/null 2>&1
   lost=$(agent-queue show "$ITEM" --json 2>/dev/null | jq -r '.lost // ""' 2>/dev/null)
   [[ " $lost " == *" $STOP_SESSION_ID "* ]] || return 0
-  echo "FAILED: queue item $ITEM was re-queued to another node while ${lost%% *} did not answer, and this session's run was given up for lost: do not push, open a PR or land; wind down without auto" >&2
+  echo "FAILED: queue item $ITEM was re-queued: this session's run on ${lost%% *} was given up for lost (no answer, a reboot or an OOM kill): do not push, open a PR or land; wind down without auto" >&2
   exit 2
 }
 
+# git_unattended <git args> -- git with nobody there to answer: a password, passphrase or host-key prompt
+# fails at once, and a dead network ends the push long before the check limit: over ssh one that never opens
+# or stops answering in about 60 s, over https one that moves no byte in 60 s and one that never opens when
+# the kernel gives up on it (about 2 minutes; git has no setting for it). None of it counts a pre-push's
+# time. The ssh program is the one git would pick, in git's own order.
+# measured: a connect to github.com took at most 0.8 s over ssh and 0.05 s over https (30 each, 2026-12-22, ar-11360)
+git_unattended() {
+  local ssh
+  ssh=${GIT_SSH_COMMAND:-$(git config core.sshCommand || printf %q "${GIT_SSH:-ssh}")}
+  GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=false \
+    GIT_SSH_COMMAND="$ssh -o BatchMode=yes -o ConnectTimeout=60 -o ServerAliveInterval=20 -o ServerAliveCountMax=3" \
+    git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 "$@"
+}
+
 # push_item <remote> <remote branch> <what> -- push HEAD there for the item, and record it on the item.
-# A failed push (offline, a moved remote branch) is unpushed work, blocked as before.
+# A failed push (offline, a moved remote branch, a pre-push that refused) is unpushed work, blocked with
+# all git printed: its last line is only "failed to push some refs". The push has no limit of its own, since
+# a pre-push takes minutes: pre-stop-checks.sh's CHECK_TIMEOUT is the one limit, and its TERM ends git and is
+# noted here, so a push it cut is reported too. The push runs in the background under `wait`, which that TERM
+# interrupts: a $(...) would hold the check open for as long as any child of the pre-push holds its output.
 push_item() {
-  local out sha was sv
+  local sha was sv rc=0 cut=''
   lost_fence sync
-  if ! out=$(timeout 60 git push -q ${4:+-u} "$1" "HEAD:refs/heads/$2" 2>&1); then
-    unpushed "$3, and pushing it to $1/$2 failed: $(tail -n 1 <<<"$out")"
+  trap 'cut=1' TERM
+  git_unattended push -q ${4:+-u} "$1" "HEAD:refs/heads/$2" >&2 &
+  wait "$!" || rc=$?
+  # After a cut the trap stays: `timeout` signals the check and then its group, so a second TERM can follow.
+  [ -n "$cut" ] || trap - TERM
+  if [ "$rc" -ne 0 ]; then
+    # A cut can fall mid-line, and the coordinator reads FAILED only at the start of one.
+    [ -z "$cut" ] || echo >&2
+    unpushed "$3, and pushing it to $1/$2 failed (git push exit $rc${cut:+, cut by the Stop check time limit after ${SECONDS}s: push it by hand})"
     return
   fi
   echo "Pushed $3 to $1/$2 for queue item $ITEM" >&2
@@ -96,7 +117,7 @@ else
   what="Branch '$BRANCH' has $AHEAD unpushed commit(s)"
 fi
 if [ "${AHEAD:-0}" -gt 0 ] 2>/dev/null; then
-  if [ -z "$ITEM" ] || [ "$MODE" = report ] || inflight; then
+  if [ -z "$ITEM" ] || inflight; then
     unpushed "$what"
   elif [ -n "$UPSTREAM" ] && [ "${UPSTREAM#*/}" = "$BRANCH" ]; then
     push_item "${UPSTREAM%%/*}" "$BRANCH" "$what"

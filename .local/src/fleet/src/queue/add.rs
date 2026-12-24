@@ -123,15 +123,10 @@ pub(super) struct Setting {
 }
 
 impl Setting {
-    /// This binary's own path: the glue program (`agent-queue glue <probe>`, glue.rs) a store op
-    /// runs for a read it leaves to the shared libs.
+    /// The agent-queue program ([`own_entry`]): the glue (`agent-queue glue <probe>`, glue.rs) a store
+    /// op runs for a read it leaves to the shared libs.
     pub(super) fn entry(&self) -> &Path {
         &self.entry
-    }
-
-    /// This setting with `entry` as the glue program, for a caller whose own exe is not agent-queue.
-    pub(super) fn with_entry(self, entry: PathBuf) -> Setting {
-        Setting { entry, ..self }
     }
 
     /// This setting for a page read: the PR holds it evaluates take the open-PR list as it is (ar-9980).
@@ -142,9 +137,11 @@ impl Setting {
         }
     }
 
-    /// The lib an item event sources for its dispatch wake (item_event's --wake-lib).
+    /// The program an item event runs for its dispatch wake (item_event's --wake-lib).
     pub(super) fn wake_lib(&self) -> String {
-        self.lib("dispatch-wake.sh").to_string_lossy().into_owned()
+        self.lib(super::itemevent::WAKE_LIB)
+            .to_string_lossy()
+            .into_owned()
     }
 
     /// A tool beside this binary (`.local/bin/<name>`).
@@ -316,8 +313,8 @@ pub(super) fn prio_list() -> String {
 }
 
 /// The plan context of a phase add, which add --plan (planadd.rs) hands each add it runs in this
-/// process: the plan, the phases the item holds, their keys, the rows filed so far and the rows the
-/// phase takes.
+/// process: the plan, the phases the item holds, their keys, the rows filed so far, the rows the
+/// phase takes and the gates holding one of those in Waiting.
 #[derive(Default)]
 pub(super) struct Phase {
     pub(super) plan: String,
@@ -325,6 +322,7 @@ pub(super) struct Phase {
     pub(super) keys: String,
     pub(super) rows: String,
     pub(super) takes: String,
+    pub(super) held: String,
 }
 
 /// The environment add --plan sets for the notes calls a phase's add makes (filing.rs reads it).
@@ -350,20 +348,36 @@ fn drop_phase_env() {
     }
 }
 
-/// The queue's settings, from the environment and defaults. `exe` is this binary, at
-/// `<checkout>/.local/src/fleet/target/release/agent-queue`: the tools and shared libs of its
-/// checkout are found from it, never from a path baked in at build time.
-pub(super) fn settings(exe: &Path) -> Result<Setting, String> {
-    let dir = match env("AGENT_QUEUE_DIR") {
-        Some(d) => PathBuf::from(d),
-        None => agent_core::store_write_dir!("queue").map_err(|e| e.to_string())?,
-    };
-    let local = front::local_of(exe)?;
+/// The agent-queue program of this binary's checkout, and the checkout's `.local/bin`: this binary
+/// when it is agent-queue and its file is still there, else the one in that bin, for a verb run inside
+/// another tool (crate::kept, hub.rs) or after a deploy removed this file. Both are found from the binary, never from a path baked in at build time.
+pub(super) fn own_entry() -> Result<(PathBuf, PathBuf), String> {
+    let exe = front::own_path().map_err(|e| format!("cannot resolve its own path: {e}"))?;
+    let bin = front::local_of(&exe)?.join("bin");
+    let name = super::TOOL.name;
+    if exe.file_name().is_some_and(|f| f == name) && exe.is_file() {
+        return Ok((exe, bin));
+    }
+    Ok((bin.join(name), bin))
+}
+
+/// The queue's directory: AGENT_QUEUE_DIR, else the store's.
+pub(crate) fn queue_dir() -> Result<PathBuf, String> {
+    match env("AGENT_QUEUE_DIR") {
+        Some(d) => Ok(PathBuf::from(d)),
+        None => agent_core::store_write_dir!("queue").map_err(|e| e.to_string()),
+    }
+}
+
+/// The queue's settings, from the environment, its defaults and [`own_entry`].
+pub(super) fn settings() -> Result<Setting, String> {
+    let dir = queue_dir()?;
+    let (entry, bin) = own_entry()?;
     let map = env("AGENT_QUEUE_PROJECT_MAP").map_or_else(project_map::map_path, PathBuf::from);
     Ok(Setting {
         dir,
-        entry: exe.to_path_buf(),
-        bin: local.join("bin"),
+        entry,
+        bin,
         map,
         stale_pr: false,
     })
@@ -426,16 +440,14 @@ pub(super) fn hold_world(s: &Setting) -> Vec<String> {
     let path = |p: PathBuf| p.to_string_lossy().into_owned();
     let mut v: Vec<(&str, String)> = vec![
         ("--asks", path(agent_core::asks::root())),
-        (
-            "--ask-bin",
-            env("AGENT_ASK").unwrap_or_else(|| path(s.bin.join("agent-ask"))),
-        ),
         ("--hold-bin", path(s.bin.join("agent-hold"))),
         (
             "--presence",
             env("AGENT_QUEUE_PRESENCE").unwrap_or_else(|| "fleet-presence".into()),
         ),
         ("--schedules", path(s.bin.join("schedules-sync"))),
+        // Built from hub-core and linked in ~/.local/bin alone, so it is on the PATH, never in the checkout's bin.
+        ("--cases", "hub-cases".into()),
         ("--pr-cache", path(pr_cache())),
         ("--pr-ttl", pr_ttl()),
         ("--desk-start-min", DESK_START_MIN.into()),
@@ -463,11 +475,7 @@ pub(super) fn call(op: &str, world: &[String], more: Vec<String>) -> Result<Call
 
 /// `agent-queue add <args>`.
 pub fn verb(args: &[String]) -> i32 {
-    let exe = match front::own_exe() {
-        Ok(e) => e,
-        Err(e) => return die(format!("cannot resolve its own path: {e}")),
-    };
-    let s = match settings(&exe) {
+    let s = match settings() {
         Ok(s) => s,
         Err(e) => return die(e),
     };
@@ -478,13 +486,6 @@ pub fn verb(args: &[String]) -> i32 {
     };
     crate::store::sync_after(&s.dir);
     rc
-}
-
-/// The days the admission log keeps, as set: AGENT_QUEUE_HELD_DAYS (a test's), else
-/// queue.AQ_HELD_DAYS (the op checks it is a whole number above 0).
-pub(super) fn held_days(s: &Setting) -> String {
-    env("AGENT_QUEUE_HELD_DAYS")
-        .unwrap_or_else(|| probe(&s.bin.join("settings"), &["get", "queue.AQ_HELD_DAYS"]).1)
 }
 
 /// The call's own guard (add_guard), the sender's name (AGENT_QUEUE_BY, which no later call reads)
@@ -543,7 +544,6 @@ pub(super) fn add_with(args: &[String], s: &Setting, phase: Phase, aq_by: String
         host,
         pull_ok,
         aq_by,
-        held_days: held_days(s),
     };
     let more = run_flags(&a, &caller, &phase, &ctx, s);
     let c = match call("add-run", &world, more) {
@@ -558,7 +558,7 @@ pub(super) fn add_with(args: &[String], s: &Setting, phase: Phase, aq_by: String
     overlap_settle(&rec, &a, s);
     if starts_at_add(&a, &caller, &phase, &rec) {
         match cli::hold_world(&c) {
-            Ok(w) => writers::start_at_add(&w, &rec.path, &rec.slug, &rec.priority),
+            Ok(w) => writers::start_at_add(s, &w, &rec.path, &rec.slug, &rec.priority),
             Err(e) => return die(e),
         }
     }
@@ -781,15 +781,14 @@ pub(super) fn pulls(a: &Args, caller: &Caller, phase: &Phase) -> Result<bool, St
         .ok_or_else(|| format!("pull-ok: no such signal in {}", sig.join(",")))
 }
 
-/// What the add settled besides its call: the session's window and host, the pull, the by-line
-/// (AGENT_QUEUE_BY) and the held-days setting.
+/// What the add settled besides its call: the session's window and host, the pull and the by-line
+/// (AGENT_QUEUE_BY).
 #[derive(Default)]
 struct Ctx {
     window: String,
     host: String,
     pull_ok: bool,
     aq_by: String,
-    held_days: String,
 }
 
 /// The add-run flags (addrun::FLAGS) of this add: its values, the caller and the queue's settings.
@@ -837,9 +836,9 @@ fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> 
         ("--phases", phase.phases.clone()),
         ("--phase-keys", phase.keys.clone()),
         ("--item-takes", phase.takes.clone()),
+        ("--item-held", phase.held.clone()),
         ("--why", a.why.clone()),
         ("--rows-filed", phase.rows.clone()),
-        ("--held-days", x.held_days.clone()),
         (
             "--admission-log",
             s.dir.join("admission.jsonl").to_string_lossy().into_owned(),
@@ -870,17 +869,13 @@ fn overlap_settle(rec: &Record, a: &Args, s: &Setting) {
         if store::header(&f, "overlaps").is_some_and(|v| !v.is_empty()) {
             return;
         }
-        // set is native in the front this add runs inside.
-        let set = front::own_exe()
-            .and_then(|exe| {
-                crate::status(
-                    Command::new(exe)
-                        .args(["set", o, &format!("overlaps={slug}")])
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null()),
-                )
-            })
-            .is_ok_and(|st| st.success());
+        let set = crate::status(
+            Command::new(&s.entry)
+                .args(["set", o, &format!("overlaps={slug}")])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null()),
+        )
+        .is_ok_and(|st| st.success());
         if !set {
             eprintln!("agent-queue: {o} did not take overlaps: {slug}; mark it with agent-queue set {o} overlaps={slug}");
         }
@@ -938,7 +933,7 @@ mod tests {
     fn the_add_run_call_holds_every_flag_the_steps_read() {
         let s = Setting {
             dir: "/q".into(),
-            entry: "/src/fleet/target/release/agent-queue".into(),
+            entry: "/src/target/release/agent-queue".into(),
             bin: "/bin".into(),
             map: "/map.json".into(),
             stale_pr: false,
@@ -952,11 +947,7 @@ mod tests {
         };
         let caller = Caller::parse(r#"{"kind":"human"}"#);
         let phase = Phase::default();
-        let x = Ctx {
-            held_days: "7".into(),
-            ..Ctx::default()
-        };
-        let more = run_flags(&a, &caller, &phase, &x, &s);
+        let more = run_flags(&a, &caller, &phase, &Ctx::default(), &s);
         let c = call("add-run", &world_args(&s), more).unwrap();
         assert!(cli::only_world(&c, &addrun::FLAGS).is_ok());
         assert!(cli::hold_world(&c).is_ok());

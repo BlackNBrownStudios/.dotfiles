@@ -7,11 +7,11 @@
 //! `--kick` is kick.rs. The starved verdict is not here: the queue-starved watch publishes it, and
 //! computing it again made stats take 18 s of the publisher's lock (ar-2310). Its record is read.
 
-use super::conf::Conf;
 use super::{hop, hosts, kick, locks, pace, pass_log, records, rowfacts, runnow, starve, status};
 use super::{sys, worker};
 use crate::call::{emit, say, strs};
 use crate::clock;
+use crate::dispatch_constants::{DISPATCH_ASK_FRESH_H, DISPATCH_FLAP_MOVES, DISPATCH_STARVED_MIN};
 use crate::json::{self, count, Value};
 use crate::queue::hub;
 use std::os::unix::fs::MetadataExt;
@@ -21,8 +21,8 @@ use std::path::Path;
 const REAP_BY: &str = "fleet-dispatch-reap"; // mechanism: the actor name the record's lines carry
 
 /// The pass-wide holds of gates.tsv, each published as a 0/1.
-const HOLDS: [&str; 9] = [
-    "hold", "restore", "room", "usage", "github", "machine", "pace", "units", "state",
+const HOLDS: [&str; 8] = [
+    "hold", "restore", "room", "usage", "machine", "pace", "units", "state",
 ];
 
 fn whole(n: i64) -> Value {
@@ -46,7 +46,7 @@ fn headroom(dir: &Path) -> Option<Value> {
 
 /// `stats --room`. Off the holder it reads the copy the holder's pass pushed (headroom_push), so it
 /// makes no hop; `{}` when the record is stale.
-fn room() -> i32 {
+pub fn room() -> String {
     let hr = if hop::reads_here() {
         headroom(&sys::dir())
     } else {
@@ -57,8 +57,7 @@ fn room() -> i32 {
         headroom(&Path::new(&state).join("agentctl/dispatch"))
     };
     let target = |h: Value| ("room_max_live", h.at("max_live").clone());
-    emit(Value::obj(hr.map(target).into_iter().collect()).to_json());
-    0
+    Value::obj(hr.map(target).into_iter().collect()).to_json()
 }
 
 /// The queue's flow by the hour, from `notes log --steps`: arrivals at queued, running and done over
@@ -252,18 +251,12 @@ struct Tuning {
     starved_min: f64,
 }
 
-fn tuning() -> Result<Tuning, String> {
-    let c = Conf::load()?;
-    let num = |k: &str| {
-        let v = c.need(k)?;
-        v.parse::<f64>()
-            .map_err(|_| format!("{k}={v} is no number"))
-    };
-    Ok(Tuning {
-        fresh_h: num("DISPATCH_ASK_FRESH_H")?,
-        flap: c.whole("DISPATCH_FLAP_MOVES")?,
-        starved_min: num("DISPATCH_STARVED_MIN")?,
-    })
+fn tuning() -> Tuning {
+    Tuning {
+        fresh_h: DISPATCH_ASK_FRESH_H as f64,
+        flap: DISPATCH_FLAP_MOVES,
+        starved_min: DISPATCH_STARVED_MIN as f64,
+    }
 }
 
 /// The items of each active state, as `agent-queue stats` counts them.
@@ -337,7 +330,10 @@ pub fn verb(args: &[String]) -> i32 {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words[..] {
         [] | [""] | ["--kick", ..] => {}
-        ["--room", ..] => return room(),
+        ["--room", ..] => {
+            emit(room());
+            return 0;
+        }
         _ => {
             eprintln!("usage: fleet-dispatch stats [--room | --kick [days]]");
             return 2;
@@ -349,13 +345,7 @@ pub fn verb(args: &[String]) -> i32 {
     if words.first() == Some(&"--kick") {
         return kick::verb(&args[1..]);
     }
-    let tuning = match tuning() {
-        Ok(t) => t,
-        Err(why) => {
-            say(sys::TOOL, &why);
-            return super::conf::EX_CONFIG;
-        }
-    };
+    let tuning = tuning();
     match stats(&tuning) {
         Ok(v) => {
             emit(v.to_json());

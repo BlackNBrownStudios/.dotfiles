@@ -102,6 +102,32 @@ pub fn git(dir: &str, args: &[&str]) -> Option<String> {
     stdout_of(Command::new("git").arg("-C").arg(dir).args(args))
 }
 
+/// The remote that names `dir`'s repo: its only remote, else `origin` (origin-repo.sh's
+/// name_remote). A home-config clone has only `forgejo`, so asking for `origin` there named no repo,
+/// and a session waiting on its open PR read as LANDED (ar-11283).
+pub fn name_remote(dir: &str) -> String {
+    match remotes(dir).as_slice() {
+        [only] => only.clone(),
+        _ => "origin".to_string(),
+    }
+}
+
+/// The URL of [`name_remote`]; None when `dir` has none. `origin` is asked first, so a clone that
+/// has one costs one git call.
+pub fn name_url(dir: &str) -> Option<String> {
+    let url = |remote: &str| git(dir, &["remote", "get-url", remote]).filter(|u| !u.is_empty());
+    url("origin").or_else(|| url(&name_remote(dir)))
+}
+
+/// `owner/repo` of the remote that names `dir`'s repo, empty for no dir or no such remote
+/// (origin-repo.sh's origin_repo).
+pub fn origin_repo(dir: &str) -> String {
+    if dir.is_empty() {
+        return String::new();
+    }
+    name_url(dir).map_or_else(String::new, |url| url_repo(&url))
+}
+
 fn remotes(dir: &str) -> Vec<String> {
     git(dir, &["remote"])
         .map(|s| s.split_whitespace().map(str::to_string).collect())
@@ -141,7 +167,7 @@ pub enum NotForgejo {
 
 /// The forge `dir` lands on, the one rule agent-land and `project-map forges` share:
 /// `(remote, HOST/OWNER/REPO)` when it is Forgejo, by the mirror marker ([`canonical`], any remote
-/// on a listed host) or by an origin on a listed host.
+/// on a listed host) or by a [`name_remote`] on a listed host.
 pub fn forge_remote(
     dir: &str,
     hosts: &Hosts,
@@ -150,8 +176,11 @@ pub fn forge_remote(
     let top = git(dir, &["rev-parse", "--show-toplevel"]).unwrap_or_default();
     if canonical(&top, state) {
         forgejo_remote(dir, &[], hosts).ok_or(NotForgejo::Unlisted)
+    } else if hosts.is_empty() {
+        // no host a remote could match, so git is not asked for its name
+        Err(NotForgejo::GitHub)
     } else {
-        forgejo_remote(dir, &["origin".to_string()], hosts).ok_or(NotForgejo::GitHub)
+        forgejo_remote(dir, &[name_remote(dir)], hosts).ok_or(NotForgejo::GitHub)
     }
 }
 
@@ -305,11 +334,10 @@ pub fn store_host_read(map: &Path) -> Option<String> {
     })
 }
 
-/// One PR-store key with a Forgejo alias host mapped to the store's (session-outcomes.sh
-/// so_store_key): a transcript prints the host that serves html_url, so every host `hosts` lists is
+/// One PR-store key with a Forgejo alias host mapped to the store's: a transcript prints the host that serves html_url, so every host `hosts` lists is
 /// an alias of `store`, and a `host/owner/repo` key on one gets `store` for its host. Any other key,
-/// or no store host, comes back as given. fleet-sessions' session_prs and fleet-forge canon-claims
-/// (agentctl-session-outcomes) map a transcript's claims by it.
+/// or no store host, comes back as given. fleet-sessions' session_prs and
+/// agentctl-session-outcomes' run map a transcript's claims by it.
 pub fn store_key(key: &str, store: &str, hosts: &Hosts) -> String {
     let parts: Vec<&str> = key.split('/').collect();
     let aliased = parts.len() == 3
@@ -324,10 +352,10 @@ pub fn store_key(key: &str, store: &str, hosts: &Hosts) -> String {
     format!("{store}/{}/{}", parts[1], parts[2])
 }
 
-/// The PR-store key of the repo `dir` lands on (session-outcomes.sh so_checkout_store_key, now a
+/// The PR-store key of the repo `dir` lands on (origin-repo.sh so_checkout_store_key, a
 /// wrapper over `fleet-forge checkout-key`): its Forgejo repo ([`forge_remote`]) under the store's
-/// host ([`store_key`] over `map`'s [`store_host`]), else origin's ([`store_name`]). None for no
-/// `dir`, no origin, or a Forgejo-canonical clone with no remote on a listed host (a mirror-only
+/// host ([`store_key`] over `map`'s [`store_host`]), else [`name_remote`]'s ([`store_name`]). None for
+/// no `dir`, no such remote, or a Forgejo-canonical clone with no remote on a listed host (a mirror-only
 /// clone, whose PRs the store does not hold).
 pub fn checkout_store_key(dir: &str, hosts: &Hosts, state: &Path, map: &Path) -> Option<String> {
     if dir.is_empty() {
@@ -336,7 +364,7 @@ pub fn checkout_store_key(dir: &str, hosts: &Hosts, state: &Path, map: &Path) ->
     match forge_remote(dir, hosts, state) {
         Ok((_, repo)) => Some(store_key(&repo, &store_host(map), hosts)),
         Err(NotForgejo::GitHub) => {
-            let url = git(dir, &["remote", "get-url", "origin"]).filter(|u| !u.is_empty())?;
+            let url = name_url(dir)?;
             Some(store_name(&url_host(&url), &url_repo(&url)))
         }
         Err(NotForgejo::Unlisted) => None,
@@ -588,6 +616,18 @@ mod tests {
         git_ok(&["remote", "remove", "origin"]);
         assert_eq!(key(), None);
         assert_eq!(checkout_store_key("", &hosts, &state, &map), None);
+        // a clone whose only remote is `forgejo` (home-config) is named by it (ar-11283)
+        git_ok(&["remote", "add", "forgejo", "https://store.example/o/r.git"]);
+        assert_eq!(key().as_deref(), Some("store.example/o/r"));
+        assert_eq!(origin_repo(dir), "o/r");
+        assert_eq!(
+            forge_remote(dir, &hosts, &state).ok(),
+            Some(("forgejo".to_string(), "store.example/o/r".to_string()))
+        );
+        // NEGATIVE CONTROL: two remotes and no origin name neither
+        git_ok(&["remote", "add", "other", "https://store.example/o/s.git"]);
+        assert_eq!(key(), None);
+        assert_eq!(origin_repo(dir), "");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

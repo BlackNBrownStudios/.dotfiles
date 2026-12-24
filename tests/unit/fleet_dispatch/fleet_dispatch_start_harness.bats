@@ -168,11 +168,11 @@ trainee_start_ready() {
   line=$(grep -m1 'opencode run' "$NOTES_FIXTURE/calls.log")
   # The canary oracle runs before and the score after, outside the sandbox; the run's line starts from env -i.
   # A start that fails skips the run and the score (the tree is not at base); the settings go either way.
-  [[ "$line" == *":: trap rm\\ -f\\ "*"/srt-ses_eval"*".json EXIT; trap 'trap \"\" HUP TERM; pkill -HUP -s \$\$; exit 129' HUP TERM; [ -z \"\${ZSH_VERSION:-}\" ] || setopt no_bg_nice; exec 3<&0; { trap - INT QUIT; { canary_err=\$(fleet-bench canary start c-7 2>&1) && printf '%s\\n' \"\$canary_err\" || { fleet-dispatch canary-close fix-menu --no-start \"\$canary_err\"; false; }; } && { timeout 180m env -i "* ]] || fail "no canary start then env -i: $line"
+  [[ "$line" == *":: trap rm\\ -f\\ "*"/srt-ses_eval"*".json EXIT; trap 'trap \"\" HUP TERM; pkill -HUP -s \$\$; exit 129' HUP TERM; [ -z \"\${ZSH_VERSION:-}\" ] || setopt no_bg_nice; exec 3<&0; { trap - INT QUIT; { canary_err=\$(fleet-bench canary start c-7 2>&1) && printf '%s\\n' \"\$canary_err\" || { fleet-dispatch canary-close fix-menu --no-start \"\$canary_err\"; false; }; } && { AGENT_QUEUE_ITEM=fix-menu claude-acct scope timeout 180m env -i "* ]] || fail "no canary start then env -i: $line"
   # The score is told the harness and model the start launched (a run ending in seconds scores before the item records them).
   # Why the session ended is written once to the item, read once the run is over where it ran; the score reads it from the item,
   # and keeps the run's own lines of the harness's log beside its canary log (run-log, ar-4133).
-  [[ "$line" == *"; fleet-dispatch record-end fix-menu paid ses_eval"*"; BENCH_CANARY_WRAP="*" BENCH_CANARY_HARNESS=paid BENCH_CANARY_MODEL=glm AGENT_QUEUE_ITEM=fix-menu BENCH_CANARY_RUN_LOG=fleet-dispatch\\ run-log\\ paid\\ ses_eval"*" fleet-bench canary score c-7 && fleet-dispatch canary-close fix-menu; tmux set-option -t \"\$TMUX_PANE\" @headless fix-menu 2>/dev/null; env -i "* ]] || fail "no canary score, then the replay, after: $line"
+  [[ "$line" == *"; rc=\$?; { [ \$rc != 0 ] && fleet-dispatch run-oomed fix-menu @"*"; } || { fleet-dispatch record-end fix-menu paid ses_eval"*"; BENCH_CANARY_WRAP="*" BENCH_CANARY_HARNESS=paid BENCH_CANARY_MODEL=glm AGENT_QUEUE_ITEM=fix-menu BENCH_CANARY_RUN_LOG=fleet-dispatch\\ run-log\\ paid\\ ses_eval"*" fleet-bench canary score c-7 && fleet-dispatch canary-close fix-menu; }; tmux set-option -t \"\$TMUX_PANE\" @headless fix-menu 2>/dev/null; env -i "* ]] || fail "no canary score, then the replay, after: $line"
   [[ "$line" == *"TMPDIR=$qr/tmp CLAUDE_CODE_TMPDIR=$qr/tmp AGENT_QUEUE_ITEM=fix-menu "*"XDG_DATA_HOME=$qr/data "*" srt --settings $qr/srt-ses_eval"*".json -- opencode run --standalone"* ]] || fail "opencode is not inside srt: $line"
   # The config is named by its target, which the sandbox re-allows; a link inside a masked dir would not resolve.
   [[ "$line" == *"OPENCODE_CONFIG=$(printf %q "$SANDBOX/eval-paid.json") "* ]] || fail "config not by its target: $line"
@@ -195,7 +195,7 @@ trainee_start_ready() {
   printf '#!/usr/bin/env bash\necho "srt ${*: -1} key=${LITELLM_MASTER_KEY:-none} tmp=$TMPDIR" >> %q\n' "$pane/log" > "$pane/srt"
   printf '#!/usr/bin/env bash\necho "%s $*" >> %q\n' timeout "$pane/log" > "$pane/timeout"
   printf '#!/usr/bin/env bash\necho "%s $*" >> %q\n' agent-queue "$pane/log" > "$pane/agent-queue"
-  printf '#!/usr/bin/env bash\n[ "$1" != run-result ] || echo "no queue item"\n[ "$1" != record-end ] && [ "$1" != canary-close ] || echo "fleet-dispatch $*" >> %q\n' "$pane/log" > "$pane/fleet-dispatch"
+  printf '#!/usr/bin/env bash\n[ "$1" != run-oomed ] || exit 1\n[ "$1" != run-result ] || echo "no queue item"\n[ "$1" != record-end ] && [ "$1" != canary-close ] || echo "fleet-dispatch $*" >> %q\n' "$pane/log" > "$pane/fleet-dispatch"
   chmod +x "$pane"/*
   run env START_FAILS=1 PATH="$pane:$PATH" bash -c "${line#* :: }"
   assert_failure 1
@@ -219,7 +219,7 @@ trainee_start_ready() {
   assert_success
   runs="$HOME/.agent/agy/runs" qr=$(printf %q "$HOME/.agent/agy/runs")
   line=$(grep -m1 'agy --output-format' "$NOTES_FIXTURE/calls.log")
-  [[ "$line" == *"fleet-bench canary start c-7 2>&1) && printf '%s\\n' \"\$canary_err\" || { fleet-dispatch canary-close fix-menu --no-start \"\$canary_err\"; false; }; } && { timeout 180m agent-agy run --log $qr/agy_"*".jsonl -- env -i "* ]] || fail "no canary start, then agent-agy outside the jail: $line"
+  [[ "$line" == *"fleet-bench canary start c-7 2>&1) && printf '%s\\n' \"\$canary_err\" || { fleet-dispatch canary-close fix-menu --no-start \"\$canary_err\"; false; }; } && { AGENT_QUEUE_ITEM=fix-menu claude-acct scope timeout 180m agent-agy run --log $qr/agy_"*".jsonl -- env -i "* ]] || fail "no canary start, then agent-agy outside the jail: $line"
   [[ "$line" == *"TMPDIR=$qr/tmp CLAUDE_CODE_TMPDIR=$qr/tmp AGENT_QUEUE_ITEM=fix-menu AGENT_RUN_PAIR=agy:flash srt --settings $qr/srt-agy_"*".json -- agy --output-format stream-json --dangerously-skip-permissions --model gemini-3.8-flash-medium -p "* ]] ||
     fail "agy is not inside srt, flags ahead of -p: $line"
   [[ "$line" != *LITELLM_MASTER_KEY* ]] || fail "the master key reached the line"
@@ -238,9 +238,9 @@ trainee_start_ready() {
   printf '#!/usr/bin/env bash\nif [ "$1" = --output-format ]; then cat %q; else echo "agy tui $*" >> %q; fi\n' \
     "$REPO_ROOT/tests/fixtures/harness-contract/agy-success.jsonl" "$pane/log" > "$pane/agy"
   printf '#!/usr/bin/env bash\necho "%s $*" >> %q\n' agent-queue "$pane/log" > "$pane/agent-queue"
-  printf '#!/usr/bin/env bash\n[ "$1" != record-end ] || exec %q "$@"\n[ "$1" != canary-close ] || echo "fleet-dispatch $*" >> %q\necho "no queue item"\n' "$REPO_ROOT/.local/bin/fleet-dispatch" "$pane/log" > "$pane/fleet-dispatch"
+  printf '#!/usr/bin/env bash\n[ "$1" != run-oomed ] || exit 1\n[ "$1" != record-end ] || exec %q "$@"\n[ "$1" != canary-close ] || echo "fleet-dispatch $*" >> %q\necho "no queue item"\n' "$REPO_ROOT/.local/bin/fleet-dispatch" "$pane/log" > "$pane/fleet-dispatch"
   chmod +x "$pane"/*
-  PATH="$pane:$PATH" bash -c "${line#* :: }" >/dev/null
+  FLEET_TOOL_STUBS="$pane" PATH="$pane:$PATH" bash -c "${line#* :: }" >/dev/null
   run cat "$pane/log"
   assert_line --index 0 'fleet-bench canary start c-7'
   assert_line --index 1 'srt key=none'
@@ -304,18 +304,61 @@ trainee_start_ready() {
   assert_equal "$(qfield "$(qitem running t-one)" trainee)" paid:glm
   qr=$(printf %q "$SANDBOX/oc-public/run")
   line=$(grep -m1 'opencode run' "$NOTES_FIXTURE/calls.log")
-  [[ "$line" == *"{ trap - INT QUIT; { timeout 180m env -i "*" srt --settings $qr/srt-ses_eval"*".json -- opencode run --standalone"* ]] || fail "the run is not inside srt: $line"
-  [[ "$line" == *" </dev/null; fleet-dispatch trainee-review t-one; tmux set-option -t \"\$TMUX_PANE\" @headless t-one 2>/dev/null; "* ]] || fail "no review hand-off after the run: $line"
+  [[ "$line" == *"{ trap - INT QUIT; { AGENT_QUEUE_ITEM=t-one claude-acct scope timeout 180m env -i "*" srt --settings $qr/srt-ses_eval"*".json -- opencode run --standalone"* ]] || fail "the run is not inside srt: $line"
+  [[ "$line" == *" </dev/null; rc=\$?; { [ \$rc != 0 ] && fleet-dispatch run-oomed t-one @"*"; } || { fleet-dispatch trainee-review t-one; }; tmux set-option -t \"\$TMUX_PANE\" @headless t-one 2>/dev/null; "* ]] || fail "no review hand-off after the run: $line"
   [[ "$line" != *"fleet-bench canary"* ]] || fail "a trainee run carries canary steps: $line"
   # The brief: the task, and that the run leaves its edits uncommitted.
   [[ "$line" == *"Fix the menu title"* && "$line" == *"Do not commit, push or open a pull request"* ]] || fail "no trainee brief: $line"
   # The pane line as a shell runs it: the hand-off runs after a run that timed out too.
   pane="$SANDBOX/pane" && mkdir -p "$pane"
   printf '#!/usr/bin/env bash\necho "timeout $1" >> %q; exit 124\n' "$pane/log" > "$pane/timeout"
-  printf '#!/usr/bin/env bash\necho "fleet-dispatch $*" >> %q\n' "$pane/log" > "$pane/fleet-dispatch"
+  printf '#!/usr/bin/env bash\n[ "$1" != run-oomed ] || exit 1\necho "fleet-dispatch $*" >> %q\n' "$pane/log" > "$pane/fleet-dispatch"
   chmod +x "$pane"/*
   PATH="$pane:$PATH" bash -c "${line#* :: }"
   assert_equal "$(cat "$pane/log")" "$(printf '%s\n' 'timeout 180m' 'fleet-dispatch trainee-review t-one' 'fleet-dispatch run-result t-one')"
+}
+
+# trainee_killed [rc] -- start t-one and run its pane line as a shell does, in a linked worktree (w) that holds the half
+# diff a run that ended with rc (137, a kill) left, with the real fleet-dispatch as the tail.
+trainee_killed() {
+  local line m="$SANDBOX/main" pane="$SANDBOX/pane"
+  trainee_start_ready
+  "$REPO_ROOT/.local/bin/fleet-dispatch" start --item t-one --harness paid --model glm >/dev/null || fail "t-one did not start"
+  line=$(grep -m1 'opencode run' "$NOTES_FIXTURE/calls.log") || fail "no run was launched"
+  git init -q "$m" && git -C "$m" -c user.name=t -c user.email=t@t commit -qm base --allow-empty
+  w="$SANDBOX/wt" && git -C "$m" worktree add -q "$w" 2>/dev/null
+  printf 'half\n' > "$w/menu.md"
+  mkdir -p "$pane"
+  printf '#!/usr/bin/env bash\nexit %s\n' "${1:-137}" > "$pane/timeout"
+  printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$REPO_ROOT/.local/bin/fleet-dispatch" > "$pane/fleet-dispatch"
+  chmod +x "$pane"/*
+  run env PATH="$pane:$PATH" bash -c "cd $(printf %q "$w") && ${line#* :: }"
+}
+
+# ar-11292: the tail is outside the run's agent scope, so it outlived the OOM kill and judged the half run before reap.
+@test "a trainee run an OOM kill ended is not judged by its tail: no patch, redo or review, the item left running for reap" {
+  kernel_oom opencode 't\x2done'
+  trainee_killed
+  assert_output --partial "run-oomed: an OOM kill ended t-one's run"
+  refute_output --partial 'trainee-re'
+  [ ! -e "$HOME/.local/state/agentctl/dispatch/trainee/t-one.patch" ] || fail "the half diff was saved for review"
+  assert_equal "$(jq -r .state <<<"$(agent-queue show t-one --json)")" running
+  assert_equal "$(cat "$w/menu.md")" half   # left for reap's wt archive
+}
+
+@test "negative control: a trainee run that ended clean is judged by its tail, whatever its scope lost to an OOM kill" {
+  kernel_oom opencode 't\x2done'
+  trainee_killed 0
+  refute_output --partial 'run-oomed: an OOM kill'
+  assert_output --partial 'trainee-review: t-one'
+}
+
+@test "negative control: a killed trainee run with no OOM kill on record is judged by its tail" {
+  kernel_oom opencode 't\x2dother'
+  trainee_killed
+  refute_output --partial 'run-oomed: an OOM kill'
+  assert_output --partial 'trainee-review: t-one'
+  [ -e "$HOME/.local/state/agentctl/dispatch/trainee/t-one.patch" ] || fail "the tail did not save the diff: $output"
 }
 
 @test "a headless run's pane opens its transcript after its tail: the opencode TUI on its session, in the run's own jail and srt settings, no --auto; reap gets its record, and the settings go with the pane" {
@@ -330,7 +373,7 @@ trainee_start_ready() {
   # The run's env and srt prefix, and the replay's: the same words, plus only what the run left.
   # So the replay holds the jail (env -i), its own config_dir and no Claude Code or project rules
   # (the public-only rule), the run's data dir (its transcript) and the same srt settings.
-  ran=${line#*\{ timeout 180m }; ran=${ran%% opencode run *}
+  ran=${line#*claude-acct scope timeout 180m }; ran=${ran%% opencode run *}
   replay=${line#*; tmux set-option -t \"\$TMUX_PANE\" @headless t-one 2>/dev/null; }; replay=${replay%% opencode --standalone --session *}
   assert_equal "${replay/ AGENT_RUN_RESULT=\"\$(fleet-dispatch run-result t-one 2>\/dev\/null)\"/}" "$ran"
   [[ "$ran" == "env -i "*" OPENCODE_CONFIG_DIR=$(printf %q "$SANDBOX/oc-public") OPENCODE_DISABLE_CLAUDE_CODE=1 OPENCODE_DISABLE_PROJECT_CONFIG=1 XDG_DATA_HOME=$qr/data "*" AGENT_RUN_PAIR=paid:glm srt --settings $qr/srt-$sid.json --" ]] || fail "the run is not in its jail: $ran"
@@ -341,7 +384,7 @@ trainee_start_ready() {
   # The pane line as a shell runs it: run, tail, mark, replay with a cleared env that names its result.
   pane="$SANDBOX/pane" && mkdir -p "$pane"
   printf '#!/usr/bin/env bash\necho "timeout $1" >> %q\n' "$pane/log" > "$pane/timeout"
-  printf '#!/usr/bin/env bash\necho "fleet-dispatch $*" >> %q; [ "$1" != run-result ] || echo "patch written, 1 file, +2 -1"\n' "$pane/log" > "$pane/fleet-dispatch"
+  printf '#!/usr/bin/env bash\n[ "$1" != run-oomed ] || exit 1\necho "fleet-dispatch $*" >> %q; [ "$1" != run-result ] || echo "patch written, 1 file, +2 -1"\n' "$pane/log" > "$pane/fleet-dispatch"
   tmux_script "$(printf 'echo "tmux $*" >> %q' "$pane/log")"
   printf '#!/usr/bin/env bash\necho "srt ${*: -1} pair=$AGENT_RUN_PAIR result=$AGENT_RUN_RESULT key=${LITELLM_MASTER_KEY:-none} leak=${PANE_SECRET:-none}" >> %q\n' "$pane/log" > "$pane/srt"
   chmod +x "$pane"/*
@@ -444,10 +487,11 @@ trainee_start_ready() {
   assert_equal "$(git -C "$w" status --porcelain)" ''
   # A row that cannot move to review stays running, the diff in the worktree as well as the patch.
   printf 'b\n' > "$w/menu.md"; printf 'new\n' > "$w/title.md"
-  mkdir -p "$SANDBOX/aqfail"
-  printf '#!/usr/bin/env bash\n[ "$1 $3" != "move review" ] || exit 1\nexec %q "$@"\n' "$SANDBOX/bin/agent-queue" > "$SANDBOX/aqfail/agent-queue"
-  chmod +x "$SANDBOX/aqfail/agent-queue"
-  PATH="$SANDBOX/aqfail:$PATH" run bash -c "cd $(printf %q "$w") && $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") trainee-review t-one"
+  # The verb moves the row in process: a file where the queue's review directory goes is what refuses it.
+  [ ! -d "$AGENT_QUEUE_DIR/review" ] || rmdir "$AGENT_QUEUE_DIR/review"
+  : > "$AGENT_QUEUE_DIR/review"
+  run bash -c "cd $(printf %q "$w") && $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") trainee-review t-one"
+  rm "$AGENT_QUEUE_DIR/review"
   assert_failure 1; assert_output --partial 'could not move t-one to review; it stays running'
   assert_equal "$(cat "$w/menu.md")" b
   assert_equal "$(jq -r .state <<<"$(agent-queue show t-one --json)")" running
@@ -734,16 +778,17 @@ echo pass'
   assert_equal "$(qfield "$f" direct)" paid:glm
   assert_equal "$(qfield "$f" trainee)" ''
   line=$(grep -m1 'opencode run' "$NOTES_FIXTURE/calls.log")
-  [[ "$line" == *" srt --settings "*" </dev/null; fleet-dispatch direct-land d-one --rc \$?; tmux set-option -t \"\$TMUX_PANE\" @headless d-one 2>/dev/null; "* ]] || fail "no direct landing after the sandboxed run: $line"
+  [[ "$line" == *" srt --settings "*" </dev/null; rc=\$?; { [ \$rc != 0 ] && fleet-dispatch run-oomed d-one @"*"; } || { fleet-dispatch direct-land d-one --rc \$rc; }; tmux set-option -t \"\$TMUX_PANE\" @headless d-one 2>/dev/null; "* ]] || fail "no direct landing after the sandboxed run: $line"
   [[ "$line" != *"trainee-review"* ]] || fail "a direct run hands off to review: $line"
   assert_called 'model-lane log --item d-one --task Fix the menu border #pts/3 --lane trainee --by rule --picked glm --ran glm --harness paid --class fix/s'
 }
 
 @test "direct-land: the diff is committed, pushed, opened as a PR and landed by agent-land; a failed run, no diff, a hook or CI path, or a failed landing sends the row back on claude, and a merged one stays" {
   trainee_start_ready
-  for s in d-one d-empty d-rc d-hook d-fail d-merged d-crit; do
+  local n=9  # one row an item: two at work on one row are refused (ar-11242); d-one's is ar-9
+  for s in d-one d-empty d-rc d-hook d-held d-fail d-merged d-crit; do
     agent-queue add --project game --slug "$s" --priority high --tags tier1 "Fix the menu for $s #pts/3" >/dev/null
-    agent-queue set "$s" agent=paid model=glm direct=paid:glm row=game:ar-9 >/dev/null; agent-queue move "$s" running >/dev/null
+    agent-queue set "$s" agent=paid model=glm direct=paid:glm "row=game:ar-$n" >/dev/null; agent-queue move "$s" running >/dev/null; n=$((n + 1))
   done
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
   git init -q --bare "$SANDBOX/origin.git"
@@ -753,6 +798,7 @@ echo pass'
   base=$(git -C "$w" rev-parse HEAD)
   gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; [ "$1 $2" != "pr create" ] || echo https://github.com/o/game/pull/77; [ "$1 $2" != "pr view" ] || echo "${PR_STATE:-OPEN}"'
   stub agent-land 'echo "agent-land $*" >> "$NOTES_FIXTURE/calls.log"; exit ${LAND_RC:-0}'
+  export AGENT_LAND_ENTRY="$SANDBOX/bin/agent-land"
   land() { run bash -c "cd $(printf %q "$w") && $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") direct-land $1"; }
   # No diff: the row goes back on claude, its direct: kept so no ladder run takes it again.
   land d-empty
@@ -768,6 +814,10 @@ echo pass'
   mkdir -p "$w/.githooks" && printf 'exit 0\n' > "$w/.githooks/pre-commit"
   land d-hook
   assert_success; assert_output --partial 'its diff touches hook or CI paths (.githooks/pre-commit)'
+  # A protected file waits on the human, whom no direct run can wait for (its PR was closed under the ask).
+  mkdir -p "$w/.claude/hooks" && printf 'x\n' > "$w/.claude/hooks/release-guard.py"
+  land d-held
+  assert_success; assert_output --partial 'd-held is back in the queue, on claude: its diff changes a protected file (.claude/hooks/release-guard.py)'
   assert_equal "$(git -C "$w" status --porcelain)" ''
   assert_not_called 'gh pr create'
   # A diff: committed on the worktree's branch, pushed, a PR with the item's lines, landed by agent-land.

@@ -460,10 +460,11 @@ agy_usage() {
   printf '{"payload":{"type":"token_count","rate_limits":{"plan_type":"plus","primary":{"used_percent":1,"window_minutes":300,"resets_at":%s},"secondary":{"used_percent":1,"window_minutes":10080,"resets_at":%s},"rate_limit_reached_type":null}}}\n' \
     $((NOW + 3600)) $((NOW + 84 * 3600)) | codex_log "$HOME/.codex/sessions/2026/11/rollout-a.jsonl"
   week main 30 84
-  # agent-queue answers only the call the srclive count makes (lives.rs running_agents), with n running codex items
+  # queue_running <n>: the queue holds n running codex items (lives.rs running_agents counts them)
   queue_running() {
-    printf '#!/usr/bin/env bash\n[[ "$*" == "list --json --state running" ]] || exit 2\nfor i in $(seq 1 %s); do echo "{\\"slug\\":\\"c$i\\",\\"agent\\":\\"codex\\"}"; done\n' "$1" > "$SANDBOX/bin/agent-queue"
-    chmod +x "$SANDBOX/bin/agent-queue"
+    local i items=()
+    for ((i = 1; i <= $1; i++)); do items+=("$(item "c$i" codex running)"); done
+    queue_items "${items[@]}"
   }
   queue_running 1
   run --separate-stderr "$ACCT" status --json

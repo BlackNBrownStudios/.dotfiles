@@ -123,7 +123,7 @@ pub fn load(path: &Path) -> Option<Base> {
 /// the read's seconds appended as one line to `<path>.reads`, the round's count of input reads that
 /// fleet-dispatch's queue step names. A failed write is no fault: the next pick reads live again.
 pub fn save(path: &Path, base: &Base, secs: f64) {
-    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    let tmp = agent_core::files::temp_beside(path);
     if fs::write(&tmp, base.to_value().to_json()).is_err() || fs::rename(&tmp, path).is_err() {
         let _ = fs::remove_file(&tmp);
     }

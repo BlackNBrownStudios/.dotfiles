@@ -880,11 +880,13 @@ notes --profile bnb ptask game --owner agent run gm-9"
   # A partial item hands off awaiting its PR too: reap parks it on that PR (settle_partial awaits_checks). It was
   # refused, and bar-231's session waited 14h on its final landing's checks (ar-7559).
   "$AQ" add --project game --running --slug pt "pt" >/dev/null
-  # Its record is already out of step (two refs, one merge, as a handoff left ar-9096): the --await repairs it (ar-9229).
+  # Its record is already out of step (two refs, one merge, as a handoff left ar-9096): the --await
+  # takes the open one out of pr:, which leaves the merged one beside its merge, and names it in open_pr: (ar-11355).
   "$AQ" set pt partial=yes 'pr=o/game#7 o/game#13' merged=abcdef0123456789abcdef0123456789abcdef01 >/dev/null
   run "$AQ" handoff pt --note "$NOTE" --dir "$WT" --await o/game#13
   assert_success
-  assert_equal "$(jq -r '[.state, .end_reason, .awaiting, .partial, .pr, (.merged // "")] | join("|")' <<<"$("$AQ" show pt --json)")" "review|handoff|o/game#13|yes|o/game#7 o/game#13|"
+  assert_equal "$(jq -r '[.state, .end_reason, .awaiting, .partial, .pr, (.merged // ""), .open_pr] | join("|")' <<<"$("$AQ" show pt --json)")" \
+    "review|handoff|o/game#13|yes|o/game#7|abcdef0123456789abcdef0123456789abcdef01|o/game#13"
   # A plain handoff afterwards forgets the wait.
   AGENT_HANDOFF_MAX=9 run "$AQ" handoff a --note "$NOTE" --dir "$WT"
   assert_success
@@ -901,7 +903,7 @@ notes --profile bnb ptask game --owner agent run gm-9"
   assert_output --partial 'agent-land'
   [ -f "$(item running p)" ]
   [ -f "$(item queued next)" ]
-  ! grep -q '^fleet-dispatch' "$NOTES_FIXTURE/calls.log" 2>/dev/null || fail "started next on an unmerged close"
+  assert_equal "$(asked)" ''   # nothing pulled on an unmerged close
   # The ways out: review until it merges, or a close that is not ok.
   "$AQ" move p review
   "$AQ" move p done --status failed
@@ -1128,6 +1130,9 @@ notes --profile bnb ptask game --owner agent run gm-9"
   [ ! -e "$wake" ] || fail "a set or a move to running or review wrote a wake"
   "$AQ" move w1 done --status ok
   grep -q 'item-moved w1' "$wake" || fail "a close wrote no wake"
+  # What the queue asks for wakes a kick too, after its event is written, so that kick finds it.
+  "$AQ" add --project game --mode plan --slug p1 "p1"
+  grep -q 'asked: start p1$' "$wake" || fail "a start asked for wrote no wake: $(cat "$wake")"
   rm -f "$wake"
   "$AQ" add --running --project game --slug w2 "w2"
   [ ! -e "$wake" ] || fail "an add of a running item wrote a wake"
@@ -1165,7 +1170,7 @@ notes --profile bnb ptask game --owner agent run gm-9"
 }
 
 # watch_fixture <slug> <tags> <title>: a running item, and a watch-companion-loop stub that logs each call,
-# in watch.log (calls.log is the fleet-dispatch stub), whether the queue lock was free then, and exits NOTES_FIXTURE/watch.rc.
+# in watch.log, whether the queue lock was free then, and exits NOTES_FIXTURE/watch.rc.
 watch_fixture() {
   mkdir -p "$AGENT_QUEUE_DIR/running"
   printf 'slug: %s\nproject: game\npriority: urgent\nfrom: fleet-bench\ntags: %s\nqueued: 2026-11-24T10:00:00Z\nstarted: 2026-11-24T10:00:00Z\n---\n%s\n' \

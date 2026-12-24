@@ -170,6 +170,137 @@ load 'common'
   assert_success
 }
 
+# ar-11365: the landing of #6697 waited 20 hours on ar-11082, a red test another PR had already fixed on main.
+@test "an item held on an open red-test row waits while the test is red on main and is free, with why, once another PR turns it green" {
+  story_notes
+  cat > "$SANDBOX/bin/hub-cases" <<EOF
+#!/usr/bin/env bash
+printf 'hub-cases %s\n' "\$*" >> "$NOTES_FIXTURE/calls.log"
+[ -s "$SANDBOX/green" ] || exit 1
+cat "$SANDBOX/green"
+EOF
+  chmod +x "$SANDBOX/bin/hub-cases"
+  hold() { "$AQ" show w --json | jq -r '.hold // ""'; }
+  jq -n '{rows: [
+    {id: "lv-50", state: "open", project: "level", filed: "2026-12-21", tags: [], text: "fix(tests): unit/menu.bats is red #why/red-main"},
+    {id: "lv-51", state: "open", project: "level", filed: "2026-12-21", tags: [], text: "fix(tests): unit/menu.bats is slow #why/ci-time"}]}' > "$NOTES_FIXTURE/board.json"
+  echo 3 > "$NOTES_FIXTURE/story.seq"
+  "$AQ" add --project level --slug w "feat(menu): waiter" >/dev/null
+  run "$AQ" set w after=lv-50
+  assert_success
+  # Still red on main: the hold stays, and nothing offers the item.
+  assert_equal "$(hold)" "after lv-50"
+  assert_equal "$("$AQ" show w --json | jq -r '.hold_cleared // ""')" ""
+  assert_called 'hub-cases main-green --project level --from '
+  [ "$("$AQ" next --json | jq -r .slug)" != w ]
+  # Another PR turns it green and the row is still open: free once the cached answer expires.
+  echo 'menu.bats passes on main since run 9 (5e0ca856)' > "$SANDBOX/green"
+  find "$SANDBOX" -name '_main_green_*' -delete
+  assert_equal "$(hold)" ""
+  assert_equal "$("$AQ" show w --json | jq -r .hold_cleared)" "after lv-50 (open), but menu.bats passes on main since run 9 (5e0ca856)"
+  assert_equal "$("$AQ" next --json | jq -r .slug)" w
+  run "$AQ" gate --json after/lv-50
+  assert_success
+  assert_equal "$(jq -r .state <<<"$output")" clear
+  # Negative control: a row on the same green test that is no red main's fix holds until it closes.
+  run "$AQ" set w after=lv-51
+  assert_success
+  assert_equal "$(hold)" "after lv-51"
+  # An add told to wait on the green row does not wait, and says why.
+  run "$AQ" add --project level --slug x --after lv-50 "feat(menu): second waiter"
+  assert_success
+  assert_output --partial "x: after lv-50 (open), but menu.bats passes on main since run 9 (5e0ca856)"
+}
+
+# ar-10810: set after=ar-10808 was refused, so an item could wait on a board row only from its add.
+@test "set after= takes a board row's id: the item waits in queued/ on the row, is free once it is done, and a return gates its row on it" {
+  story_notes
+  board() { jq -n "$1" > "$NOTES_FIXTURE/board.json"; }
+  hold() { "$AQ" show w --json | jq -r '.hold // ""'; }
+  board '{rows: [{id: "lv-50", state: "open", tags: []}, {id: "lv-51", state: "open", tags: ["after/lv-3"]}]}'
+  echo 3 > "$NOTES_FIXTURE/story.seq"
+  "$AQ" add --project level --slug w "feat(menu): waiter" >/dev/null
+  "$AQ" add --project level --slug other --running "feat(menu): other" >/dev/null
+  assert_equal "$(field "$(item queued w)" row)" level:lv-3
+  assert_equal "$(hold)" ""
+  run "$AQ" set w after=other,lv-50
+  assert_success
+  [ "$(field "$(item queued w)" after)" = "other lv-50" ]
+  assert_equal "$(hold)" "after other lv-50"
+  run "$AQ" set w after=lv-50
+  assert_success
+  assert_equal "$(hold)" "after lv-50"
+  [ "$("$AQ" next --json | jq -r .slug)" != w ]
+  run "$AQ" after-open w
+  assert_success
+  assert_output lv-50
+  # A board that cannot be read releases nothing.
+  cp "$NOTES_FIXTURE/board.json" "$SANDBOX/good.json"; echo 'not json' > "$NOTES_FIXTURE/board.json"
+  assert_equal "$(hold)" "after lv-50"
+  # A row dropped after the set is a dead hold that says so.
+  board '{rows: [{id: "lv-50", state: "dropped", marker: "id:lv-50 dropped:2026-12-20"}]}'
+  assert_equal "$(hold)" "after lv-50 closed dropped, dead: it never releases (set after= without it); its board row was dropped or is gone: agent-queue gate after/lv-50; a drop by hand takes --why and --ask <an ask naming it, answered cancel or drop>"
+  board '{rows: [{id: "lv-50", state: "done", marker: "id:lv-50 done:2026-12-20"}]}'
+  assert_equal "$(hold)" ""
+  assert_equal "$("$AQ" next --json | jq -r .slug)" w
+  run "$AQ" after-open w
+  assert_failure 1
+  assert_output ""
+  # Refused, the item as it was: a row on no board, its own row, one that waits on its row, one a waiter works.
+  mv "$SANDBOX/good.json" "$NOTES_FIXTURE/board.json"
+  run "$AQ" set w after=lv-99
+  assert_failure
+  assert_output --partial "--after lv-99: after lv-99: no board row has that id"
+  jq '.rows += [{id: "lv-3", state: "doing", tags: []}, {id: "lv-60", state: "doing", tags: []}, {id: "lv-61", state: "open", tags: ["after/lv-60"]}]' "$NOTES_FIXTURE/board.json" > "$SANDBOX/b.json"
+  mv "$SANDBOX/b.json" "$NOTES_FIXTURE/board.json"
+  run "$AQ" set w after=lv-3
+  assert_failure
+  assert_output --partial "--after lv-3: an item cannot wait on itself"
+  run "$AQ" set w after=lv-51
+  assert_failure
+  assert_output --partial "--after lv-51: w would wait in a cycle (w -> lv-51 -> lv-3)"
+  "$AQ" set other row=level:lv-60 after=w >/dev/null
+  run "$AQ" set w after=lv-60
+  assert_failure
+  assert_output --partial "--after lv-60: w would wait in a cycle (w -> lv-60 -> w)"
+  # The path back runs through a board gate and then an item's wait, for a set and for a return's gate.
+  run "$AQ" set w after=lv-61
+  assert_failure
+  assert_output --partial "--after lv-61: w would wait in a cycle (w -> lv-61 -> lv-60 -> w)"
+  run "$AQ" return w --why "back" --gate after/lv-61
+  assert_failure
+  assert_output --partial "cannot return w behind after/lv-61: it closes a cycle (lv-3 -> lv-61 -> lv-60 -> w)"
+  # An add that takes the row w waits on cannot wait on w.
+  run "$AQ" add --project level --slug taker --takes lv-50 --after w "feat(menu): taker"
+  assert_failure
+  assert_output --partial "--after w: taker would wait in a cycle (taker -> w -> lv-50)"
+  [ "$(field "$(item queued w)" after)" = lv-50 ]
+  # Back on the board, its row waits on the same row.
+  "$AQ" set other after= >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" return w --why "back"
+  assert_success
+  assert_called "tag --add after/lv-50 lv-3"
+}
+
+# ar-10810: a return hands its taken rows back, so its gate may wait on a row that waits on one of them.
+@test "a return takes a gate on a row that waits on a row the item took" {
+  story_notes
+  jq -n '{rows: [{id: "lv-3", state: "doing", tags: []}, {id: "lv-70", state: "doing", tags: []}, {id: "lv-71", state: "open", tags: ["after/lv-70"]}]}' > "$NOTES_FIXTURE/board.json"
+  echo 3 > "$NOTES_FIXTURE/story.seq"
+  "$AQ" add --project level --slug w "feat(menu): waiter" >/dev/null
+  sed -i '/^---$/i takes: level:lv-70' "$(item queued w)"
+  [ "$(field "$(item queued w)" takes)" = level:lv-70 ]
+  # NEGATIVE CONTROL: the item keeps its taken rows through a set, so the same wait is a cycle there.
+  run "$AQ" set w after=lv-71
+  assert_failure
+  assert_output --partial "--after lv-71: w would wait in a cycle (w -> lv-71 -> lv-70)"
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" return w --why "back" --gate after/lv-71
+  assert_success
+  assert_called "tag --add after/lv-71 lv-3"
+}
+
 # ar-10087: four validate items had after: cleared; each read free, was picked every pass, and start refused it.
 @test "set after= refuses to leave a validate item no author, and a validate item with none reads dead" {
   "$AQ" add --project game --slug a --running "a" >/dev/null
@@ -998,19 +1129,22 @@ p6 "
 
 @test "a failed background refresh keeps the stale open-PR list and renews its date (negative control: a plain list caches unread)" {
   export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
-  gh_script "echo \"gh \$*\" >> \"$SANDBOX/gh.log\"; [ \"\$2\" != list ] || exit 1; echo MERGED"
+  mkfifo "$SANDBOX/go"
+  gh_script "echo \"gh \$*\" >> \"$SANDBOX/gh.log\"; [ \"\$2\" != list ] || { read -r _ < \"$SANDBOX/go\"; exit 1; }; echo MERGED"
   legacy held "tags: pr:Org/game#1" --project game "a"
   mkdir -p "$AGENT_QUEUE_PR_CACHE"; echo 1 > "$AGENT_QUEUE_PR_CACHE/_open_Org_game"
   touch -d '-1 hour' "$AGENT_QUEUE_PR_CACHE/_open_Org_game"
   "$AQ" list --json --cached >/dev/null
+  # the detached refresh takes the lock before it runs gh: once gh has read the fifo it holds it, so flock cannot win first
+  echo go > "$SANDBOX/go"
   flock "$AGENT_QUEUE_PR_CACHE/_open_Org_game.lock" true
   assert_equal "$(cat "$AGENT_QUEUE_PR_CACHE/_open_Org_game")" 1
   [ $(( $(date +%s) - $(stat -c %Y "$AGENT_QUEUE_PR_CACHE/_open_Org_game") )) -lt 60 ] || fail "the date was not renewed"
-  # NEGATIVE CONTROL: a plain list reads in the foreground and caches the failure as unread. The PR's own entry is
-  # aged too: hold.rs dates it by the list's mtime at its read, fresh when the background refresh won that race,
-  # and a fresh entry answers OPEN with no read (merge-queue run 50170607663).
-  touch -d '-1 hour' "$AGENT_QUEUE_PR_CACHE/_open_Org_game" "$AGENT_QUEUE_PR_CACHE/Org_game_1"
+  # NEGATIVE CONTROL: a plain list reads in the foreground and caches the failure as unread
+  touch -d '-1 hour' "$AGENT_QUEUE_PR_CACHE/_open_Org_game"
+  ( echo go > "$SANDBOX/go" ) &
   "$AQ" list --json >/dev/null
+  wait
   assert_equal "$(cat "$AGENT_QUEUE_PR_CACHE/_open_Org_game")" unread
 }
 
@@ -1244,8 +1378,7 @@ nrun() {
   assert_output --partial "held hand -> level:"
   assert_output --partial "(#after/lv-1)"
   [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-hand.md 2>/dev/null)" ] || fail "the held add wrote an item"
-  run grep -c "fleet-dispatch start" "$NOTES_FIXTURE/calls.log"
-  assert_output 0
+  refute_asked start
   # Dispatch's add with the same after: waits in the queue, unstacked: base's open PR is no base to build on (ar-10426).
   printf '# P\n' > "$SANDBOX/p.md"
   run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_START=0 CLAUDE_CODE_ENTRYPOINT= "$AQ" add --project level --after base --slug phase "Phase 2 of the plan $SANDBOX/p.md: b"
@@ -1282,14 +1415,12 @@ nrun() {
   assert_output --partial "#after/lv-1"
   assert_output --partial "#after/lv-2"
   for s in hand phase; do [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-$s.md 2>/dev/null)" ] || fail "the held add wrote $s"; done
-  run grep -c "fleet-dispatch start" "$NOTES_FIXTURE/calls.log"
-  assert_output 0
+  refute_asked start
   # NEGATIVE CONTROL: the same add with no after: starts at once, the start path this test reaches.
   run "$AQ" add --project level --priority high --slug free "chore(x): free of base"
   assert_success
   assert_equal "$("$AQ" show free --json | jq -r '"\(.hold // "")|\(.stacked_on // "")"')" "|"
-  run grep -c "fleet-dispatch start --item free" "$NOTES_FIXTURE/calls.log"
-  assert_output 1
+  assert_asked 'start free'
 }
 
 # validate-ar-7557-ff81bbf1 reviewed unity-core-playground#3750 after ar-7557 had closed on home-config#2045, so

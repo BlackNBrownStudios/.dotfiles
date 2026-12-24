@@ -10,11 +10,7 @@
 #   stage_held <stage> [agent-hold check flags...]   rc 0 while the stage is held, its hold line on stdout
 #       (`held: <resource> since <time> by <who>: <reason>`); rc 1 when it is free. A registry that cannot
 #       be read, or names no hold for the stage, reads as held, with why: a switch nobody can read stops
-#       its stage, as dispatch's gate refuses what it cannot read, and the line says so. While
-#       `human.in_loop` is on, a stage with a hold and no hold standing reads as held too, `held: <resource>
-#       since - by human.in_loop: human in loop`: the setting is the one switch for a person approving
-#       before work moves, so no hold file is written and a grant (`--for`) does not lift it (the human's own
-#       start passes at the caller, `caller_start`). A setting that cannot be read reads as off, said on stderr.
+#       its stage, as dispatch's gate refuses what it cannot read, and the line says so.
 #   stage_free <stage> [flags...]   the inverse, silent: a command a `*_HOLD_CMD` seam can run (exit 0 = go).
 #   stage_hold <stage>   the stage's hold resource on stdout; rc 1 and why on stderr when the registry cannot say.
 
@@ -26,34 +22,13 @@ stage_hold() {
     { echo "stage_held: the stage registry $f names no hold for stage $1" >&2; return 1; }
 }
 
-# stage_in_loop: rc 0 while human.in_loop is on, the value in force: `agent-core settings get` (fleet-dispatch: a pass
-# asked about 10 times, 40 ms a `settings` run), else `settings get` at $STAGE_SETTINGS_BIN when a test names one.
-# Anything it cannot read is off, with the fault on stderr.
-stage_in_loop() {
-  local v
-  if [ -z "${STAGE_SETTINGS_BIN-}" ]; then
-    # get prints the value, or nothing and why on stderr
-    v=$(agent-core settings get human.in_loop 2>&1)
-    case $v in on) return 0 ;; off) return 1 ;; esac
-  elif v=$("$STAGE_SETTINGS_BIN" get human.in_loop 2>&1); then
-    [ "$v" = on ]
-    return
-  fi
-  echo "stage_held: human.in_loop cannot be read ($(printf '%s' "$v" | tail -n 1 | cut -c1-200)), so it reads as off" >&2
-  return 1
-}
-
 stage_held() {
   local stage=$1 res out
   shift
   res=$(stage_hold "$stage" 2>/dev/null) ||
     { echo "held: $stage since - by stage-registry: $(stage_file) names no hold for it, so its switch cannot be read"; return 0; }
   # agent-hold check: 0 free (or granted to the caller), 1 held, anything else a failed read, which holds too.
-  if out=$("${STAGE_HOLD_BIN:-agent-hold}" check "$res" "$@" 2>/dev/null); then
-    stage_in_loop || return 1
-    printf '%s\n' "held: $res since - by human.in_loop: human in loop"
-    return 0
-  fi
+  out=$("${STAGE_HOLD_BIN:-agent-hold}" check "$res" "$@" 2>/dev/null) && return 1
   printf '%s\n' "${out:-held: $res since - by agent-hold: agent-hold check $res failed, so the switch cannot be read}"
   return 0
 }

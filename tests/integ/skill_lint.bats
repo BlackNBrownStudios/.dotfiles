@@ -289,7 +289,7 @@ lint() { run "$DRIFT" --lint "$REPO"; }
   lint
   assert_failure
   assert_output --partial 'needs a non-empty use'
-  assert_output --partial 'mode must be one of deny/report'
+  assert_output --partial 'unknown keys: mode'
   assert_output --partial 'match is not a valid regex'
   refute_output --partial 'good '
 }

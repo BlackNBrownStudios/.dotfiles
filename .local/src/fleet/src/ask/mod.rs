@@ -2,17 +2,20 @@
 //! `show`, `decision`, `answer-names`, `resumable`) and every other verb, each a `store` op (the
 //! judge, the due pass, park, the answer verbs `answer`, `said`, `return`, `cancel`, `released` and
 //! `settle-session`, the delivery verbs `deliver`, `wait-delivered`, `target`, `reopen` and
-//! `reopen-on-answer`, and `post`, `check`, `card` and `trace`); `cli` routes them. A function that
-//! stays bash in a shared `.local/lib` file is called through `sys::bash`, so it keeps one home.
+//! `reopen-on-answer`, and `post`, `check`, `card` and `trace`); `cli` routes them. What stays
+//! bash in a shared `.local` file is run as a program through `sys::shared`, so it keeps one home.
 
 pub mod answer;
+pub mod batch_plans;
 pub mod board;
 pub mod check;
 pub mod cli;
+pub mod consent;
 pub mod delay;
 pub mod deliver;
 pub mod due;
 pub mod floor;
+pub mod forqueue;
 pub mod hub;
 pub mod judge;
 pub mod learn;
@@ -35,6 +38,9 @@ pub mod unroute;
 pub mod view;
 
 use std::io;
+
+/// agent-ask, for a tool of this crate to call in its own process.
+pub const TOOL: crate::kept::Tool = crate::kept::Tool::new("agent-ask", cli::main);
 
 /// Where a verb's stderr lines go: stderr for the command, dropped for a quiet pass, kept for
 /// hub-core, which shows them on a board.

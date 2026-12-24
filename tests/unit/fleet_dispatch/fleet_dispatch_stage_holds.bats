@@ -95,6 +95,44 @@ setup_rows() {
   [ -z "$FILL_DRAINED" ] || fail "a dry fill read as a full one"
 }
 
+# ar-10975: a failed read counted as a queued row, and a failed walk as a board with no row to take.
+@test "fill: a promote that cannot read its rules fails the fill and counts no row; a refusal does not fail it" {
+  setup_rows
+  promote_exits() { FAIL_RC=$1 store_fails promote-row fill_day; echo "rc=$? filled=$FILLED drained=[$FILL_DRAINED]"; }
+  DRY=0 JUDGE_RC='' run promote_exits 78   # promote.rs Rules::load, EX_CONFIG
+  assert_line 'rc=1 filled=0 drained=[]'
+  DRY=0 JUDGE_RC='' run promote_exits 1   # refused
+  assert_line 'rc=0 filled=0 drained=[1]'
+  assert_equal "$(queued_slugs)" ''
+  DRY=0 JUDGE_RC='' run fill_day
+  assert_success
+  assert_equal "$(queued_slugs)" 'ga-1 ga-2'
+}
+
+@test "fill: a failed walk fails the fill by name and never counts as the board drained" {
+  setup_rows
+  echo 'not json' > "$SANDBOX/bad-kinds.json"   # a kind registry that does not parse fails every walk
+  DISPATCH_KINDS="$SANDBOX/bad-kinds.json" DRY=0 JUDGE_RC='' run promote_ready
+  assert_failure 1
+  assert_equal "$(queued_slugs)" ''
+  DISPATCH_KINDS="$SANDBOX/bad-kinds.json" run cmd_fill --wake
+  assert_failure 1
+  assert_output --partial 'promote: 0 row(s) queued, but could not judge the new rows (the open rows could not all be read: agentctl logs fleet-dispatch)'
+  DISPATCH_KINDS="$SANDBOX/bad-kinds.json" run cmd_fill --dry-run
+  assert_failure 1
+  assert_output --partial 'the open rows could not all be read'
+  refute_output --partial 'no open row to promote'
+  # The judge's read answered and the picks' read failed: the pass walks the board again.
+  picks_unread() { store_fails day-picks fill_day; echo "rc=$? drained=[$FILL_DRAINED]"; }
+  DRY=0 JUDGE_RC='' run picks_unread
+  assert_line 'rc=1 drained=[]'
+  assert_output --partial 'fill: the open rows could not all be read'
+  # The judge's read failed and the picks' read answered: the fill fails, and the picks are still queued.
+  DRY=0 JUDGE_RC='' run store_fails unjudged fill_day
+  assert_failure 1
+  assert_equal "$(queued_slugs)" 'ga-1 ga-2'
+}
+
 @test "stopped: each held stage is one line naming who, why and how it clears; --json leaves them out; none held prints none" {
   hold_stages promote land
   run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
@@ -114,59 +152,6 @@ setup_rows() {
   run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_success
   assert_output ''
-}
-
-# human.in_loop on stops every stage with a hold, with the reason "human in loop", and writes no hold file (ar-8564).
-# set_in_loop <on|off> -- the value in force, as an override row the real `settings get` reads (the fixture registry).
-set_in_loop() { export SETTINGS_OVERRIDES="$SANDBOX/overrides"; printf 'human.in_loop|%s|1700000000||human\n' "$1" > "$SETTINGS_OVERRIDES"; }
-
-@test "human in loop on: stopped lists promote, dispatch and land as human in loop and never intake; off lists none; a real hold keeps its own words (ar-8564)" {
-  stub agent-hold 'exit 0'
-  set_in_loop on
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
-  assert_success
-  assert_line 'Promote held: human in loop. Clears when the human sets human.in_loop off.'
-  assert_line 'Dispatch held: human in loop. Clears when the human sets human.in_loop off.'
-  assert_line 'Land held: human in loop. Clears when the human sets human.in_loop off.'
-  refute_line --partial 'Intake'
-  # A hold that stands keeps its own who and why: the in-loop stop does not cover it.
-  hold_stages land
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
-  assert_line 'Land held since 2026-12-01T09:00:00Z by human: board audit. Clears with agent-hold release land.'
-  assert_line 'Promote held: human in loop. Clears when the human sets human.in_loop off.'
-  # NEGATIVE CONTROL: off, nothing is listed for this cause.
-  stub agent-hold 'exit 0'
-  set_in_loop off
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
-  assert_success
-  assert_output ''
-}
-
-@test "human in loop on: a fill moves no row, the human's own promote still passes, and an unreadable setting reads as off with a line on stderr (ar-8564)" {
-  setup_rows
-  stub agent-hold 'exit 0'
-  set_in_loop on
-  DRY=0 JUDGE_RC='' fill_day
-  assert_equal "$FILL_HELD" 'promote is held, so no row is promoted (promote since - by human.in_loop: human in loop)'
-  assert_equal "$(queued_slugs)" ''
-  export AGENT_CALLER_FAKE='{"kind":"human","tool":"fleet-dispatch"}'
-  _CALLER_LOADED=''
-  run cmd_promote --project game --agent --raw "- [ ] fix(game): wire the keys ga-1 $T #rbw/infra/x <!-- id:ga-1 -->"
-  assert_success
-  ls "$AGENT_QUEUE_DIR"/*/*-ga-1.md >/dev/null || fail "the human's promote queued nothing"
-  # Unreadable: the setting reads as off, and stage_held says why on stderr.
-  stub settings 'echo "settings: cannot read the settings registry" >&2; exit 1'
-  export STAGE_SETTINGS_BIN="$SANDBOX/bin/settings"
-  run --separate-stderr stage_held promote
-  assert_failure 1
-  assert_equal "$output" ''
-  [[ "$stderr" == *'human.in_loop cannot be read'*'so it reads as off'* ]] || fail "no stderr line: $stderr"
-  # With no STAGE_SETTINGS_BIN, `agent-core settings get` is the read, so a value it cannot give is off too.
-  unset STAGE_SETTINGS_BIN
-  stub agent-core 'echo "agent-core: human.in_loop is not set to on or off" >&2'
-  run --separate-stderr stage_held promote
-  assert_failure 1
-  [[ "$stderr" == *'human.in_loop cannot be read (agent-core: human.in_loop is not set'*'so it reads as off'* ]] || fail "no stderr line: $stderr"
 }
 
 @test "land held: reap closes the merged item but settles no row, and once released the same close takes it" {

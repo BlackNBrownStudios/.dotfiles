@@ -155,7 +155,7 @@ pub struct Row {
     pub pr_ref: Option<String>,
     #[serde(skip_deserializing)]
     pub unproven: bool,
-    /// A backlog row's candidate facts (fleet-dispatch's ranking): why it ranks where it does, the
+    /// A board row's candidate facts (fleet-dispatch's ranking): why it ranks where it does, the
     /// judge's verdict, and each reason no worker would start it; set by [`all`].
     #[serde(deserialize_with = "crate::display::read::note_opt")]
     pub why: Option<Shown>,
@@ -164,9 +164,9 @@ pub struct Row {
     pub blocked: Vec<Shown>,
     /// The cells Flow's stage tables sort and filter on, set by [`with_queue`] from the item's
     /// queue row and by [`all`] from a candidate or an inbox line: the start order (a queued item's
-    /// place, a backlog row's rank), the minutes in its state and running, what it waits on (an
+    /// place, a board row's rank), the minutes in its state and running, what it waits on (an
     /// item's hold, an inbox line's reason), its PR's CI word, the stuck word on a stuck item, a
-    /// done item's close status, how a backlog row would start, and a line's kept answer.
+    /// done item's close status, how a board row would start, and a line's kept answer.
     #[serde(skip_deserializing)]
     pub order: Option<u64>,
     #[serde(skip_deserializing)]
@@ -321,7 +321,7 @@ impl Row {
 
     /// Counted in the feed's `totals.open` (notes-cli `FeedRow::on_board`): a human row open or
     /// started, never an epic nor held, or an agent row on the agent board.
-    /// The Board card ranks its late and requested rows over these, so its parts sum to `open`.
+    /// The Tasks card ranks its late and requested rows over these, so its parts sum to `open`.
     pub fn on_board(&self) -> bool {
         match self.who() {
             "human" => self.state != "done" && !self.is_epic() && !self.held(),
@@ -696,7 +696,7 @@ impl Feed {
         })
     }
 
-    /// The rows `totals.open` counts ([`Row::on_board`]), in `open_rows`' order: the Board card ranks these.
+    /// The rows `totals.open` counts ([`Row::on_board`]), in `open_rows`' order: the Tasks card ranks these.
     pub fn counted_rows(&self) -> Vec<&Row> {
         let mut rows = self.open_rows(None);
         rows.retain(|r| r.on_board());

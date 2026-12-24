@@ -36,7 +36,7 @@ NOTIFY="${FLEET_LEASE_NOTIFY:-agent-notify}"
 HOLDER=drill-holder
 # The target: fleet-lease's TTL 300 s, its 60 s grace, and one renew (its LAPSE_PAGE_S comment).
 # mechanism: the sum of fleet-lease's TTL_S, LAPSE_PAGE_S and the timer's cadence, the 7 min the page promises
-: "${DRILL_BUDGET_S:=420}"
+DRILL_BUDGET_S=420
 # No timer renews the scratch lease and no event says it lapsed, so one loop renews it at fleet-lease.timer's
 # cadence, bounded by the budget.
 # mechanism: fleet-lease.timer's OnUnitActiveSec, which the drill stands in for

@@ -3,6 +3,7 @@
 //! settings are the bash entry's, the same env names and defaults, so a caller or a bats seam that set
 //! one still does. `new_forecast_scores` is sample.sh's scoring of the frozen forecasts that resolved.
 
+use super::native::time_arg;
 use super::{board, flow, progress, waits};
 use crate::clock;
 use crate::json::Value;
@@ -30,26 +31,6 @@ fn now() -> i64 {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or_else(clock::now)
-}
-
-/// An epoch from an epoch or anything `date -d` reads (core.sh throughput_epoch); the error is the
-/// exit code, 2, with date's own message already on stderr.
-fn epoch_of(text: &str) -> Result<i64, i32> {
-    if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) {
-        return text.parse().map_err(|_| 2);
-    }
-    let out = crate::output(
-        Command::new("date")
-            .args(["-d", text, "+%s"])
-            .stderr(Stdio::inherit()),
-    )
-    .map_err(|_| 2)?;
-    String::from_utf8_lossy(&out.stdout)
-        .trim()
-        .parse()
-        .ok()
-        .filter(|_| out.status.success())
-        .ok_or(2)
 }
 
 /// A BENCH_*_CMD's words with `args` after them: its stdout when it exits 0, stderr passing through.
@@ -124,8 +105,8 @@ fn waits_run(args: &[String]) -> Result<i32, i32> {
                 match a.as_str() {
                     "--repo" => repo = v.clone(),
                     "--job" => job = v.clone(),
-                    "--from" => from = Some(epoch_of(v)?),
-                    _ => to = Some(epoch_of(v)?),
+                    "--from" => from = Some(time_arg(v).ok_or(2)?),
+                    _ => to = Some(time_arg(v).ok_or(2)?),
                 }
             }
             _ => {
@@ -178,7 +159,7 @@ fn flow_run(args: &[String]) -> Result<i32, i32> {
             "--json" => json = true,
             "--hourly" => hourly = true,
             "--from" | "--to" => {
-                let t = epoch_of(it.next().map_or("", String::as_str))?;
+                let t = time_arg(it.next().map_or("", String::as_str)).ok_or(2)?;
                 if a == "--from" {
                     from = Some(t)
                 } else {
@@ -318,11 +299,11 @@ mod tests {
     }
 
     #[test]
-    fn an_epoch_is_digits_or_what_date_reads() {
-        assert_eq!(epoch_of("1700000000"), Ok(1_700_000_000));
-        assert_eq!(epoch_of("@5"), Ok(5));
-        assert_eq!(epoch_of("2026-12-09T05:00:00Z"), Ok(1_796_792_400));
-        assert_eq!(epoch_of("no such day"), Err(2));
+    fn a_time_is_digits_or_what_the_clock_reads() {
+        assert_eq!(time_arg("1700000000"), Some(1_700_000_000));
+        assert_eq!(time_arg("@5"), Some(5));
+        assert_eq!(time_arg("2026-12-09T05:00:00Z"), Some(1_796_792_400));
+        assert_eq!(time_arg("no such day"), None);
     }
 
     #[test]

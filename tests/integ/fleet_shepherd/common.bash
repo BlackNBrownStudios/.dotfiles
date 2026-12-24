@@ -14,6 +14,8 @@ setup() {
   # every run may start a pass; the debounce has its own test
   agent_conf_set shepherd FLEET_SHEPHERD_DEBOUNCE_MIN 0
   mkdir -p "$FLEET_SHEPHERD_DIR" "$HOME/.config/agentctl"
+  # The shepherd runs agent-queue, claude-acct and agent-ask in its own process (src/kept.rs): this puts a stub of one in its place there too.
+  export FLEET_TOOL_STUBS="$SANDBOX/bin"
   # the pass pane waits on the text claude's `ready` states in the harness map (launch_ready)
   echo '{"harnesses": {"claude": {"ready": {"signal": "pane-text", "text": {"bypassPermissions": "bypass permissions on"}}}}}' > "$HOME/.config/agentctl/harnesses.json"
   # `nudged` (fleet-shepherd say's ledger check) answers STUB_NUDGED: unset is a fact not yet nudged
@@ -175,11 +177,11 @@ phase() {
       phase_since_epoch:(now - $a * 60 - 30 | floor), phase_active_base:0, basis:"b"}' >> "$HOME/eta"
 }
 
-# verdicts: put fleet-sessions' own overdue_of verdict on each session of the state doc, from its rows
-# as they stand and $HOME/eta, as write_state does; the shepherd reads only the verdict.
+# verdicts: put fleet-sessions' own overdue verdict on each session of the state doc, from its rows
+# as they stand and $HOME/eta, as a --write does; the shepherd reads only the verdict.
 verdicts() {
   jq -c '.sessions[]' "$FLEET_STATE_FILE" > "$HOME/vrows"
-  (source_untraced "$REPO_ROOT/.local/src/fleet-sessions/fleet-sessions" && overdue_of "$(date +%s)" "$HOME/vrows" "$HOME/eta") > "$HOME/od"
+  "$REPO_ROOT/.local/bin/fleet-sessions" store overdue --now "$(date +%s)" --floor 60 -- "$HOME/vrows" "$HOME/eta" > "$HOME/od"
   jq --slurpfile od "$HOME/od" '.sessions |= map(.overdue = ($od[0][.session_id] // null))' \
     "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
 }

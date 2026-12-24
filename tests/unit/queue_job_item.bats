@@ -11,6 +11,7 @@ job_fixture() {
   printf 'NAME=game-build\nKIND=oneshot\nEFFECT=none\n' > "$SANDBOX/agents/game-build.conf"
   export AGENTCTL_CONF_DIR="$SANDBOX/agents" AGENT_QUEUE_NOW=12:00 DISPATCH_REAP_GRACE=60
   project game beta "$SANDBOX/repos/game"
+  export FLEET_TOOL_STUBS="$SANDBOX/bin"   # start-jobs lists the queue in its own process, whose holds must read this file's agent-hold
   stub agentctl 'echo "agentctl $*" >> "$NOTES_FIXTURE/calls.log"; [ ! -e "$NOTES_FIXTURE/agentctl.refuse" ] || { echo "game-build: already running" >&2; exit 1; }'
   stub claude 'echo "claude $*" >> "$NOTES_FIXTURE/calls.log"'
   stub systemctl 'cat "$NOTES_FIXTURE/unit.state" 2>/dev/null || echo inactive'
@@ -184,14 +185,31 @@ job_running() {
   assert_success
   [ "$(jq -r .mode <<<"$output")" != job ] || fail "the session item is a job: $output"
   [ "$(jq -r .run <<<"$output")" = null ] || [ -z "$(jq -r '.run // ""' <<<"$output")" ] || fail "the session item carries run:"
-  jq -r .task <<<"$output" | grep -qF 'step one ran' || fail "no stdout in the task: $output"
-  jq -r .task <<<"$output" | grep -qF 'boom: exit 3' || fail "no stderr in the task"
-  ! jq -r .task <<<"$output" | grep -qF 'an earlier run' || fail "an earlier run's output leaked in"
-  jq -r '.tags // ""' <<<"$output" | grep -qF 'at:' && fail "the job's at: hold carried over"
+  grep -qF 'step one ran' <<<"$(jq -r .task <<<"$output")" || fail "no stdout in the task: $output"
+  grep -qF 'boom: exit 3' <<<"$(jq -r .task <<<"$output")" || fail "no stderr in the task"
+  ! grep -qF 'an earlier run' <<<"$(jq -r .task <<<"$output")" || fail "an earlier run's output leaked in"
+  grep -qF 'at:' <<<"$(jq -r '.tags // ""' <<<"$output")" && fail "the job's at: hold carried over"
   # A second reap of the closed item files no second session.
   : > "$NOTES_FIXTURE/calls.log"
   reap_jobs
   assert_not_called "filed"
+}
+
+@test "reap: a re-queued job that fails again after its -fix closed ok files a session again" {
+  job_fixture
+  echo 'JOB_FAIL=session' >> "$SANDBOX/agents/game-build.conf"
+  job_add again; job_running again 600
+  job_run_line FAILED "$(date -d '-300 seconds' +%s)"
+  reap_jobs
+  agent-queue move again-fix done --status ok --why "fixed" >/dev/null
+  [ "$(agent-queue show again-fix --json | jq -r '.state + " " + .status')" = "done ok" ] || fail "the first session item did not close ok"
+  rm -f "$HOME/.local/state/agentctl/runs.jsonl"
+  job_add again; job_running again 600
+  job_run_line FAILED "$(date -d '-200 seconds' +%s)"
+  reap_jobs
+  run agent-queue show again-fix --json
+  assert_success
+  [ "$(jq -r .state <<<"$output")" = queued ] || fail "the second failure has no session item: $output"
 }
 
 @test "negative control: an ok job, and a failed one whose runner conf has no JOB_FAIL=session, file no session item" {

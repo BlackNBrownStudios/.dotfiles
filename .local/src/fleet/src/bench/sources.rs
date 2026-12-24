@@ -23,7 +23,6 @@
 //! is null.
 
 use super::kpi::{dash, in_win, ratio, round_to, string, Obj};
-use super::outcomes;
 use crate::json::{self, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -78,7 +77,7 @@ pub fn object(text: &str) -> Option<Value> {
 
 /// harnesses.json's `.harnesses // {} | map_values(.source)`; nothing where jq cannot read it.
 pub fn harnesses(f: &Path) -> HashMap<String, Value> {
-    let Ok(text) = outcomes::read(f) else {
+    let Ok(text) = crate::outcomes::read(f) else {
         return HashMap::new();
     };
     let Some(Ok((v, _))) = json::stream(&text).next() else {

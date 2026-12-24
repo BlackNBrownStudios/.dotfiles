@@ -168,6 +168,14 @@ impl Cache {
         self.page.get_if(key, read, Option::is_some).await
     }
 
+    /// The session `id` names: an item's link carries the item's slug (`session_page::find`). None for
+    /// an item no session is recorded on; `id` itself when no row has it.
+    pub async fn session_id(&self, s: &Shared, id: &str) -> Result<Option<String>, String> {
+        let table = self.read(s).await?;
+        let sid = session_page::find(&table.rows, id).map_or(id, |r| r.session_id.as_str());
+        Ok(Some(sid.to_string()).filter(|s| !s.is_empty()))
+    }
+
     pub async fn capacity(&self) -> Result<Arc<Capacity>, String> {
         let read = off(|| capacity::read_fleet(hub_core::shepherd::read(&boards::shepherd_dir())));
         self.capacity.get((), read).await

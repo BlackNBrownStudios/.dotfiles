@@ -1,7 +1,7 @@
 "use strict";
 // The dispatch link's panel on Flow (`#flow/controls`, queue.js draws it under the rail when
 // dispatch is picked): what fleet-dispatch reads to pick and start a row. First the registry groups
-// hub_core::settings_page::DISPATCH_GROUPS names (dispatch, class mix, row kinds), edited as on
+// hub_core::settings_page::DISPATCH_GROUPS names (dispatch, class mix), edited as on
 // Settings, then each project's dispatch switch and focus, a setrow.js row each. The fleet-wide switch is the
 // dispatch hold, the panel's own Hold button above; Reap and Restore are the link's actions there.
 // Above them all, "Dispatch now" (/api/dispatch/now, hub_core::dispatch_now): the last pass, each
@@ -41,8 +41,7 @@ function controlsFocus(r, hours) {
 function dispatchProjects(g) {
   if (!g) return readPanel(sset.projectsErr, "Reading the projects...");
   if (g.error) return errPanel(errText(g.error), { card: true });
-  return secHead("", "Projects", g.dispatch.table.total, "", "h3") + errPanel(sset.msg["p:"], { id: "set-msg-projects" }) + controlsT.html() +
-    `<div class="muted fold">Each switch is a tag on the project's page (<code>#dispatch/off</code>, <code>#prio/focus</code>); <code>notes projects --switches</code> lists them. Focus posts the Projects tab's own route.</div>`;
+  return secHead("", "Projects", g.dispatch.table.total, "", "h3") + errPanel(sset.msg["p:"], { id: "set-msg-projects" }) + controlsT.html();
 }
 
 

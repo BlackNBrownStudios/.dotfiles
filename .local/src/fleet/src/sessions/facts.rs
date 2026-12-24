@@ -1,8 +1,7 @@
 //! fleet-sessions' fact reads that call nothing back into the pass: the pending asks and which of
 //! them a session owns, holds or was handed (`pending_asks`, `asks_for`, `item_asks`, `held_asks`,
 //! `handed_asks`, `parked_of`), the pane reads (`heavy_panes`, `restored_panes`, `quiet_before`,
-//! `parked_lines` with `park_pane_gone`) and the stores' roots (`store_tops`). lib/core.sh keeps
-//! one-line wrappers under the old names, which collect calls per pass or per row. The CI health
+//! `parked_lines` with `park_pane_gone`) and the stores' roots (`store_tops`). The CI health
 //! reads (`main_state`, `pr_stuck`) are health.rs's, over the one streak rule in src/streaks.rs.
 
 use crate::acct::park::sys::tmux_read;
@@ -30,12 +29,11 @@ fn joined(set: BTreeSet<String>) -> String {
 
 // --- asks ---------------------------------------------------------------------------------
 
-/// The pending asks under `root`, one `<claude session>\t<ask id>\t<parked_until>` line per owner
+/// The pending asks under `root`, one `<claude session>\t<ask id>\t<parked_until>\t<task>` line per owner
 /// line (a blocker ask names every session it stops), by path; agent-core `asks::pending_all` owns
 /// what pending and parked mean. A parked ask still holds its session: it waits on the human's later step, so the session
 /// is NEEDS with a reason that says parked, which the shepherd neither escalates nor nudges (ar-7872:
-/// with parked asks dropped, the 11-29 parks moved three sessions with work left to STALLED and into
-/// the fleet-bottleneck KPI). The third column is `parked_until` while the ask is parked, else empty.
+/// with parked asks dropped, the 11-29 parks moved three sessions with work left to STALLED). The third column is `parked_until` while the ask is parked, else empty; the fourth the queue item it was filed for, else empty.
 /// None when the store is there but cannot be read: collect marks its pass blind (tick keeps every
 /// last cell, as for a failed panel read) rather than drop every NEEDS. No store is no asks.
 pub fn pending_asks(root: &Path, now: u64) -> Option<String> {
@@ -47,7 +45,10 @@ pub fn pending_asks(root: &Path, now: u64) -> Option<String> {
     let mut out = String::new();
     for ask in agent_core::asks::pending_all(root, now) {
         for sid in &ask.sessions {
-            out.push_str(&format!("{sid}\t{}\t{}\n", ask.id, ask.parked_until));
+            out.push_str(&format!(
+                "{sid}\t{}\t{}\t{}\n",
+                ask.id, ask.parked_until, ask.task
+            ));
         }
     }
     Some(out)
@@ -201,6 +202,46 @@ pub fn item_asks(pending: &str, items: &str, rel: &str, me: &str, panel: &str) -
     sib.iter().map(|s| asks_for(pending, s)).collect()
 }
 
+/// `<slug>=<ask id>` of each item running here (`own:`) that waits on one of `ids`, the session's own
+/// pending asks: the ask filed for it (`task`), else the one its `ask:` names, else one with no task
+/// that one of its runs posted. It is the pairing fleet-dispatch settle.sh `item_ask` reads when the session ends,
+/// which holds the item on that ask, so a window may close on it. An ask filed for another item pairs with none
+/// here: reap would end this item as failed.
+pub fn asks_waited(pending: &str, items: &str, rel: &str, ids: &[String]) -> Vec<String> {
+    let Some(own) = own_list(rel, &["own"]) else {
+        return Vec::new();
+    };
+    // (id, poster, task), the poster being an ask's first owner line.
+    let mut seen = HashSet::new();
+    let asks: Vec<(&str, &str, &str)> = lines(pending)
+        .filter_map(|l| {
+            let c: Vec<&str> = l.split('\t').collect();
+            let id = c.get(1).copied().filter(|id| seen.insert(*id))?;
+            Some((id, c[0], c.get(3).copied().unwrap_or("")))
+        })
+        .filter(|(id, ..)| ids.iter().any(|i| i == id))
+        .collect();
+    let items = values(items);
+    owned(&items, &own)
+        .filter_map(|item| {
+            let slug = item.at("slug").as_str()?;
+            let named = item.at("ask").as_str().unwrap_or("");
+            let runs = item.at("sessions").as_str().unwrap_or("");
+            let id = asks
+                .iter()
+                .find(|(_, _, task)| *task == slug)
+                .or_else(|| asks.iter().find(|(id, ..)| *id == named))
+                .or_else(|| {
+                    asks.iter().find(|(_, by, task)| {
+                        task.is_empty() && runs.split_whitespace().any(|s| s == *by)
+                    })
+                })?
+                .0;
+            Some(format!("{slug}={id}"))
+        })
+        .collect()
+}
+
 // --- panes --------------------------------------------------------------------------------
 
 /// The panes (`<server>/<pane id>`, agent-panel's `.pane`) holding a heavy process, one per line,
@@ -268,7 +309,7 @@ pub fn restored_panes(panel: &str) -> String {
 
 /// quiet_before_min: the minutes a restored pane's conversation had been quiet when its server was
 /// last seen alive (its last entry, `since`, to its `@fleet_restored` epoch), or `-` for a remote
-/// row (`host` other than `-`) or a pane restore did not reopen. CLOSE_JQ adds it to the age: the
+/// row (`host` other than `-`) or a pane restore did not reopen. close.rs adds it to the age: the
 /// pane's claude is new, its conversation is not (ar-4141).
 pub fn quiet_before(restored: &str, host: &str, pane: &str, since: &str) -> String {
     let since: f64 = since.parse().unwrap_or(0.0);
@@ -414,7 +455,11 @@ mod tests {
             Some(""),
             "no store is no asks"
         );
-        ask(&root, "a", "status: pending\nclaude_session: sid-asker\n");
+        ask(
+            &root,
+            "a",
+            "status: pending\ntask: ar-1\nclaude_session: sid-asker\n",
+        );
         ask(&root, "b", "status: pending\nclaude_session: \n");
         ask(&root, "c", "status: answered\nclaude_session: sid-asker\n");
         ask(
@@ -435,7 +480,7 @@ mod tests {
         let p = pending_asks(&root, NOW).unwrap();
         assert_eq!(
             p,
-            "sid-asker\ta\t\nsid-asker\te\t2999-01-01T00:00:00Z\nsid-asker\tf\t\nsid-one\tg\t\nsid-two\tg\t\n"
+            "sid-asker\ta\t\tar-1\nsid-asker\te\t2999-01-01T00:00:00Z\t\nsid-asker\tf\t\t\nsid-one\tg\t\t\nsid-two\tg\t\t\n"
         );
         assert_eq!(asks_for(&p, "sid-asker"), "a\ne\nf\n");
         assert_eq!(
@@ -501,6 +546,32 @@ mod tests {
             item_asks(p, items, "moved:a moved on (done)", "sid-me", ""),
             ""
         );
+    }
+
+    #[test]
+    fn an_item_running_here_waits_on_the_ask_filed_for_it_and_on_no_other_items() {
+        let p = "sid-me\tT1\t\tar-1\nsid-me\tX1\t\tar-9\nsid-old\tU1\t\t\nsid-me\tU1\t\t\nsid-x\tN1\t\t\n";
+        let items = r#"{"slug":"ar-1","sessions":"sid-me"}
+{"slug":"ar-2","sessions":"sid-me"}
+{"slug":"ar-3","sessions":"sid-old sid-me"}
+{"slug":"ar-4","ask":"N1","sessions":"sid-me"}"#;
+        let ids = |s: &str| -> Vec<String> { s.split(',').map(String::from).collect() };
+        let all = ids("T1,X1,U1,N1");
+        let of = |rel: &str, ids: &[String]| asks_waited(p, items, rel, ids).join(" ");
+        assert_eq!(of("own:ar-1", &all), "ar-1=T1", "filed for it");
+        assert_eq!(
+            of("own:ar-3", &all),
+            "ar-3=U1",
+            "no task, posted by its run"
+        );
+        assert_eq!(of("own:ar-4", &all), "ar-4=N1", "its ask: names it");
+        assert_eq!(of("own:ar-1,ar-3", &all), "ar-1=T1 ar-3=U1");
+        // negative controls: only an ask filed for another item, or joined after its poster; not
+        // one of the session's own; an item that moved on
+        assert_eq!(of("own:ar-2", &all), "");
+        assert_eq!(of("own:ar-1", &ids("X1")), "");
+        assert_eq!(of("moved:ar-1 moved on (done)", &all), "");
+        assert_eq!(of("-", &all), "");
     }
 
     #[test]

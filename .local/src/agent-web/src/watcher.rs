@@ -442,7 +442,7 @@ pub(super) const ALERTS_EVENT: &str = r#"{"kind":"alerts"}"#;
 
 /// The events a changed path stands for: its `classify` kind, and for the chain record (notes'
 /// `ingest.jsonl`) `costs` too. Its `outbox` refreshes Daily's outbox, the board feed and Runners
-/// (dispatch's day, the ingest runner's steps); `costs` refreshes Burn's dispatch drip. Not
+/// (dispatch's day, the intake runner's steps); `costs` refreshes Burn's dispatch drip. Not
 /// `fleet`: that outdates judge-eval (35 s), which does not read the record.
 pub(super) fn events(p: &Path) -> Vec<String> {
     let mut events: Vec<String> = classify(p).into_iter().collect();

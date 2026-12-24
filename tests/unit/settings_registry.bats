@@ -19,10 +19,11 @@ setup() {
   run jq -r '
     . as $reg | .settings[] | . as $r
     | [ (if (.key | test("^[a-z][a-z0-9_-]*\\.[A-Za-z0-9_.-]+$")) then empty else "key is not <group>.<NAME>" end),
-        (if (.type | IN("int", "float", "bool", "enum", "list", "locked")) then empty else "type \(.type) is not int, float, bool, enum, list or locked" end),
+        (if (.type | IN("int", "float", "bool", "enum", "list", "model", "locked")) then empty else "type \(.type) is not int, float, bool, enum, list, model or locked" end),
         (["label", "scope", "reader", "description"][] | select(($r[.] // "") == "") | "no \(.)"),
         (if (.description // "") | (length > 80 or test("\n")) then "description is over 80 characters or has a newline: the longer text goes in detail" else empty end),
         (if has("detail") and (.detail // "") == "" then "detail is present but empty" else empty end),
+        (if has("raise_needs_end") and (.raise_needs_end != true or (.type | IN("int", "float") | not)) then "raise_needs_end is only true, on an int or float" else empty end),
         (if (.scope | IN("fleet", "host")) then empty else "scope \(.scope) is not fleet or host" end),
         (if .type == "enum" and ((.values // []) | length) == 0 then "an enum with no values" else empty end),
         (if .min != null and .max != null and .min > .max then "min \(.min) over max \(.max)" else empty end),
@@ -54,14 +55,6 @@ setup() {
   [[ -z "$bad" ]] || fail "a locked row names a file this repo does not have: $bad"
 }
 
-@test "human.in_loop is one who: human off/on row, off by default, with its reason (ar-8563)" {
-  run jq -r '.settings[] | select(.key == "human.in_loop") | [.type, (.values | join("/")), .who, .default, .rule, ((.detail // .description) | test("Why it is human only"))] | join(" ")' "$REG"
-  assert_success
-  assert_output 'enum off/on human off settings-who-human true'
-  run jq -r '[.settings[] | select(.key | startswith("human."))] | length' "$REG"
-  assert_output 1
-}
-
 @test "every pace.conf line has a pace.* row and every pace.* row a pace.conf line" {
   local conf="$REPO_ROOT/$(jq -r '.confs.pace.path' "$REG")"
   run diff <(sed -n 's/^\([A-Z][A-Z0-9_]*\)=.*/pace.\1/p' "$conf" | sort) \
@@ -91,25 +84,21 @@ dispatch_lines() { grep -oE '^DISPATCH_[A-Z0-9_]+' "$1" | grep -vxF -f <(tr ' ' 
   assert_failure
 }
 
-@test "every kinds.json kind has a kinds.<kind>.enabled row and every row a kind; the json confs are marked json" {
-  run diff <(jq -r 'keys[] | "kinds.\(.).enabled"' "$REPO_ROOT/.config/fleet-dispatch/kinds.json" | sort) \
-    <(jq -r '.settings[] | select(.conf == "kinds") | .key' "$REG" | sort)
-  assert_success
-  [ "$(jq -r '[.confs.kinds.json, .confs.classes.json, .confs.workers.json] | map(tostring) | join(" ")' "$REG")" = "true true true" ]
+@test "classes.json is marked json, and kinds.json and workers.json have no registry row: each file is the one home of its values" {
+  [ "$(jq -r '.confs.classes.json' "$REG")" = true ]
+  run jq -r '[.settings[] | select((.conf | IN("kinds", "workers")) or (.key | startswith("kinds.") or startswith("workers.") or startswith("human.")))] | length' "$REG"
+  assert_output 0
+  [ "$(jq -r '.confs | has("kinds") or has("workers")' "$REG")" = false ]
 }
 
-# classes.json: its top-level numbers and, per class, share and (where the class has one) min_live; workers.json:
-# each worker's max_tier. A row's `path` names the element, an array's by its `name`.
+# classes.json: its top-level numbers and, per class, share and (where the class has one) min_live. A row's `path` names the element, an array's by its `name`.
 classes_keys() {
-  jq -r '"classes.on", "classes.window_days", "classes.starve_days",
+  jq -r '"classes.on", "classes.window_days",
     (.classes[] | .name as $n | "classes.\($n).share", (select(.min_live != null) | "classes.\($n).min_live"))' "$REPO_ROOT/.config/fleet-dispatch/classes.json" | sort
 }
 
-@test "every class of classes.json has its share row (and min_live row when it sets one), every worker its max_tier row, and no row is left over" {
+@test "every class of classes.json has its share row (and min_live row when it sets one), and no row is left over" {
   run diff <(classes_keys) <(jq -r '.settings[] | select(.conf == "classes") | .key' "$REG" | sort)
-  assert_success
-  run diff <(jq -r 'to_entries[] | select(.value.max_tier != null) | "workers.\(.key).max_tier"' "$REPO_ROOT/.config/fleet-dispatch/workers.json" | sort) \
-    <(jq -r '.settings[] | select(.conf == "workers") | .key' "$REG" | sort)
   assert_success
   # a per-class row names its path, which is its key
   run jq -r '.settings[] | select(.conf == "classes" and (.key | split(".") | length) == 3) | select(.path != .key) | "\(.key): path \(.path)"' "$REG"
@@ -177,8 +166,8 @@ classes_keys() {
     export AGENTCTL_CONF_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" AGENTCTL_KPI_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl" DISPATCH_CONF="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents/fleet-dispatch.conf"
     export MODEL_LANE_YAML="$SETTINGS_PRIVATE_REPO/.claude/skills/ops/model-lane/lanes.yaml"
   else runner_confs=0; fi
-  # classes.*, workers.* and kinds.*.enabled read the repo's own files, not the sandbox's tier3-only classes copy
-  export DISPATCH_CLASSES="$REPO_ROOT/.config/fleet-dispatch/classes.json" DISPATCH_KINDS="$REPO_ROOT/.config/fleet-dispatch/kinds.json" DISPATCH_WORKERS="$REPO_ROOT/.config/fleet-dispatch/workers.json"
+  # classes.* reads the repo's own file, not the sandbox's tier3-only classes copy
+  export DISPATCH_CLASSES="$REPO_ROOT/.config/fleet-dispatch/classes.json"
   while IFS= read -r k; do
     # the kpi conf (the KPI thresholds file) and the model conf (model-lane's lanes.yaml) are private too
     [[ "$runner_confs" == 1 || ( "$k" != runner.* && ! "$(jq -r --arg k "$k" '.settings[] | select(.key == $k) | .conf // ""' "$REG")" =~ ^(kpi|model)$ ) ]] || continue

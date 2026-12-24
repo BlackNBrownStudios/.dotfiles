@@ -5,8 +5,8 @@
 
 use super::sys::{self, fm_drop, fm_set, Env, Opt};
 use super::{
-    answer, board, check, delay, err, floor, judge, learn, list, options, relay, route, session,
-    Say,
+    answer, batch_plans, board, check, consent, delay, err, floor, judge, learn, list, options,
+    relay, route, session, Say,
 };
 use crate::store::set;
 use crate::store::text::oneline;
@@ -189,8 +189,8 @@ pub fn rejudge_missed(env: &Env) {
 }
 
 /// Judge again, once, the left-live ask `a` in `file`, under the guard with `reason`, and say how it
-/// ended. Its answer is typed into the asker's pane, so a session in a dialog (or one the bridge
-/// cannot read) keeps it for the next pass: false then, with nothing called. A call the guard ends, or
+/// ended. Its answer is typed into the asker's pane, so a session in a dialog (or one whose panel
+/// row cannot be read) keeps it for the next pass: false then, with nothing called. A call the guard ends, or
 /// one that writes no verdict, puts the verdict the ask kept back, so it never reads as a timeout at post.
 fn rejudge_live(env: &Env, cells: &[delay::Cell], file: &Path, a: &Ask, reason: &str) -> bool {
     let id = a.get("id");
@@ -294,7 +294,7 @@ pub fn assume_due(env: &Env) -> Out {
         if armed.is_empty() {
             continue;
         }
-        let due = sys::epoch_of(armed);
+        let due = clock::epoch_of(armed);
         if due.is_none_or(|d| d > now) {
             continue;
         }
@@ -315,7 +315,7 @@ pub fn assume_due(env: &Env) -> Out {
             eprintln!("agent-ask: {id} not assumed: it could take {floor} off the queue, work the human asked for, so it stays with the human");
             continue;
         }
-        // A dead bridge cannot say the session is out of a dialog: hold the arm, never type into it.
+        // A read that did not run cannot say the session is out of a dialog: hold the arm, never type into it.
         if in_dialog_or_unknown(&id, ask.get("claude_session")) {
             continue;
         }
@@ -444,31 +444,21 @@ fn demote(env: &Env, rule: &str, level: &str, id: &str, why: &str) {
     );
 }
 
-/// Each of `pairs` (`KEY`, default) read from park.conf, which is a shell file: its value, else the
-/// default.
+/// Each of `pairs` (`KEY`, default) from park.conf (`KEY=value` lines), else the environment, else
+/// the default; an empty value is none.
 fn park_conf(env: &Env, pairs: &[(&str, &str)]) -> Vec<String> {
-    let script = r#"conf="$1"; shift
-( [ -r "$conf" ] && . "$conf" >/dev/null 2>&1
-  while [ $# -gt 1 ]; do printf '%s\0' "${!1:-$2}"; shift 2; done )"#;
-    let mut words = vec![
-        "bash",
-        "-c",
-        script,
-        "bash",
-        env.ctx.s("AGENT_ASK_PARK_CONF"),
-    ];
-    for (k, d) in pairs {
-        words.push(k);
-        words.push(d);
-    }
-    let r = sys::run(&words, &Opt::quiet());
-    let got: Vec<String> = r.out.split('\0').map(str::to_string).collect();
+    let text = std::fs::read_to_string(env.ctx.s("AGENT_ASK_PARK_CONF")).unwrap_or_default();
+    let keys: Vec<&str> = pairs.iter().map(|(k, _)| *k).collect();
+    let mut kv = agent_core::conf::kv(&text, &keys, &crate::var("HOME"));
     pairs
         .iter()
-        .enumerate()
-        .map(|(i, (_, d))| match got.get(i) {
-            Some(v) if r.ok() && !v.is_empty() => v.clone(),
-            _ => d.to_string(),
+        .map(|(k, d)| {
+            let v = kv.remove(*k).unwrap_or_else(|| crate::var(k));
+            if v.is_empty() {
+                d.to_string()
+            } else {
+                v
+            }
         })
         .collect()
 }
@@ -512,17 +502,12 @@ fn ask_priority(env: &Env, ask: &Ask) -> String {
         .unwrap_or_else(|| "normal".into())
 }
 
-fn date_local(spec: &str, fmt: &str) -> String {
-    let r = sys::run(&["date", "-d", spec, fmt], &Opt::quiet());
-    r.out.trim_end_matches('\n').to_string()
-}
-
 /// When a park ends: PARK_DAYS for the ask's priority.
 fn park_end(env: &Env, ask: &Ask) -> Result<String, (String, i32)> {
     let table = park_conf(env, &[("PARK_DAYS", "")]).remove(0);
     let days = park_days(&table, &ask_priority(env, ask));
-    match days.parse::<u64>() {
-        Ok(n) if n > 0 && days.bytes().all(|b| b.is_ascii_digit()) => {}
+    let days = match days.parse::<u32>() {
+        Ok(n) if n > 0 && days.bytes().all(|b| b.is_ascii_digit()) => i64::from(n),
         _ => {
             return Err((
                 format!(
@@ -532,8 +517,8 @@ fn park_end(env: &Env, ask: &Ask) -> Result<String, (String, i32)> {
                 2,
             ))
         }
-    }
-    Ok(sys::utc_of(&format!("+{days} days")).unwrap_or_else(|| sys::utc_z(env.now())))
+    };
+    Ok(clock::utc_z(env.now() + days * 86_400))
 }
 
 /// Park the pending ask `id` for its PARK_DAYS: the human's park from agent-web (`hub::park`), no
@@ -565,7 +550,7 @@ pub(crate) fn park_with(env: &Env, id: &str, say: Say) -> i32 {
     env.changed();
     say(format!(
         "parked {id} until {}",
-        date_local(&at, "+%a %b %-d %H:%M")
+        clock::epoch_of(&at).map_or(String::new(), clock::local_day_hm)
     ));
     0
 }
@@ -668,7 +653,7 @@ fn row_answers(env: &Env, codes: &[String]) -> HashMap<String, (i64, String, Str
         let Some(row) = row_named(codes, first(&a, "question")) else {
             continue;
         };
-        let Some(epoch) = sys::epoch_of(at) else {
+        let Some(epoch) = clock::epoch_of(at) else {
             return HashMap::new();
         };
         found.push((
@@ -716,16 +701,7 @@ fn landing(env: &Env, row: &str) -> Option<(i64, String)> {
 /// the day it was posted on, or `hours` after it was posted when that is later.
 fn dated_due(question: &str, born: i64, hours: i64) -> Option<(String, i64)> {
     let word = dated_word(question)?;
-    let next = sys::run(
-        &[
-            "date",
-            "-d",
-            &format!("{} +1 day", clock::local_day(born)),
-            "+%s",
-        ],
-        &Opt::quiet(),
-    );
-    let due: i64 = next.out.trim().parse().ok().filter(|_| next.ok())?;
+    let due = clock::next_midnight(born)?;
     Some((word, due.max(born + hours * 3600)))
 }
 
@@ -786,7 +762,7 @@ pub fn expire(env: &Env, dry: bool) -> Out {
             continue;
         }
         let parked = ask.parked(now as u64);
-        let Some(born) = sys::epoch_of(ask.get("created")) else {
+        let Some(born) = clock::epoch_of(ask.get("created")) else {
             continue;
         };
         let id = ask.get("id").to_string();
@@ -1123,7 +1099,12 @@ pub fn recommend(env: &Env, words: &[String]) -> Out {
         eprintln!("agent-ask: no ask '{id}'");
         return (String::new(), 1);
     };
-    let options = env.ask(&f).get("options").to_string();
+    let ask = env.ask(&f);
+    if let Some(why) = consent::fixed(&ask) {
+        eprintln!("agent-ask recommend: {why}");
+        return (String::new(), 2);
+    }
+    let options = ask.get("options").to_string();
     if !format!("|{options}|").contains(&format!("|{opt}|")) {
         eprintln!("agent-ask recommend: '{opt}' is not one of '{options}'");
         return (String::new(), 2);
@@ -1161,6 +1142,10 @@ pub fn line(env: &Env, words: &[String]) -> Out {
         eprintln!("agent-ask: no ask '{id}'");
         return (String::new(), 1);
     };
+    if let Some(why) = consent::fixed(&env.ask(&f)) {
+        eprintln!("agent-ask line: {why}");
+        return (String::new(), 2);
+    }
     let rc = set::locked(&f, false, || {
         let a = env.ask(&f);
         if a.get("status") != "pending" {
@@ -1212,8 +1197,8 @@ fn rows_of(text: &str) -> String {
 
 /// The day's batch of what is waiting on the human: the pending asks the judge could answer at
 /// self, repo or fleet reach. A batch from today prints as it is; otherwise today's is cut, and an
-/// ask stays in each day's batch until answered. `--take` answers each pending pick with its
-/// recommendation.
+/// ask stays in each day's batch until answered. The oldest unqueued plans follow the asks
+/// ([`batch_plans`]). `--take` answers each pending pick with its recommendation, and no plan.
 pub fn batch(env: &Env, words: &[String]) -> Out {
     let file = env.ctx.s("AGENT_ASK_BATCH");
     let today = clock::local_day(env.now());
@@ -1246,7 +1231,7 @@ pub fn batch(env: &Env, words: &[String]) -> Out {
             return (String::new(), 1);
         }
     }
-    let text = batch_cut(env, &today);
+    let text = batch_cut(env, &today) + &batch_plans::rows(env, &today);
     let tmp = format!("{file}.{}.tmp", std::process::id());
     if std::fs::write(&tmp, text)
         .and_then(|_| std::fs::rename(&tmp, file))
@@ -1264,8 +1249,8 @@ pub fn batch(env: &Env, words: &[String]) -> Out {
 fn batch_take(env: &Env, file: &str) {
     // The caller is one for the whole batch: read it once, at the first pick taken.
     let mut caller = None;
-    for id in batch_ids(file) {
-        let Some(f) = env.find(&id) else { continue };
+    for id in batch_ids(file).iter().filter(|id| *id != batch_plans::ID) {
+        let Some(f) = env.find(id) else { continue };
         let a = env.ask(&f);
         if a.get("status") != "pending" {
             continue;
@@ -1423,6 +1408,19 @@ mod tests {
     }
 
     #[test]
+    fn park_conf_reads_the_file_then_the_environment_then_the_default() {
+        let s = crate::test_util::Scratch::new("park-conf");
+        let env = park_env(&s, "PARK_DAYS=\"high=3 low=9\" # days\nIDLE_DAYS=\n");
+        let got = park_conf(
+            &env,
+            &[("PARK_DAYS", ""), ("IDLE_DAYS", "3"), ("P9_NONE", "x")],
+        );
+        assert_eq!(got, ["high=3 low=9", "3", "x"]);
+        std::fs::remove_file(s.0.join("park.conf")).unwrap();
+        assert_eq!(park_conf(&env, &[("IDLE_DAYS", "3")]), ["3"]);
+    }
+
+    #[test]
     fn park_with_parks_a_pending_ask_for_its_park_days_and_refuses_the_rest() {
         let s = crate::test_util::Scratch::new("park");
         let env = park_env(&s, "PARK_DAYS=\"normal=3\"\n");
@@ -1445,7 +1443,8 @@ mod tests {
         assert!(parked.parked(env.now() as u64));
         assert_eq!(parked.get("status"), "pending");
         assert!(parked.get("assume_answer").is_empty() && parked.get("assume_at").is_empty());
-        let days = (sys::epoch_of(parked.get("parked_until")).unwrap() - env.now() + DAY / 2) / DAY;
+        let days =
+            (clock::epoch_of(parked.get("parked_until")).unwrap() - env.now() + DAY / 2) / DAY;
         assert_eq!(days, 3);
         let (rc, said_out) = said("D1", &env);
         assert_eq!(rc, 1);

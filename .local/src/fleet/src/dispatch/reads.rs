@@ -5,22 +5,18 @@
 //!
 //! The bash functions other bash still calls are one-line store wrappers over these ops
 //! (cli.rs routes each call to this table):
-//! held-short WHY                         the pass's reason without what the Stopped line says elsewhere (pass.sh held_short)
 //! stopped-line --min M [json]            the Stopped line (rc 1) when a hold has stood M minutes or more, else nothing (status.sh stopped_line)
 //! item-tier --cleanup LIST < item        the queue item's tier: its text, its `tier<N>` tag, a harness project, else 1 (core.sh item_tier)
 //! policy-sig --policy FILE --doc FILE    the 12-hex sig of the judge policy and the capabilities doc's acts (row-facts.sh policy_sig)
 
 use super::op::{item, Ops};
 use crate::call::{emit as emit_line, need};
-use crate::ere::{collate, Ere};
+use crate::ere::collate;
 use crate::json::{self, Value};
+use crate::stopped_line::stopped;
 use std::path::Path;
 
 pub(super) const OPS: &Ops = &[
-    ("held-short", &[], 1, |c| {
-        emit_line(held_short(c.word(0, "a reason")?));
-        Ok(0)
-    }),
     ("stopped-line", &["--min"], 1, |c| {
         let min = need(c, "--min")?
             .parse()
@@ -115,100 +111,6 @@ pub fn report_lines(rows: &[String], sig: &str) -> Vec<String> {
         out.push(format!("           {}", f[7]));
     }
     out
-}
-
-/// pass.sh `held_short`: a pass's reason without the notes ahead of its gate (tier-3 and plan counts,
-/// a judge that could not judge), the item that waits, the run-out forecast and the parentheses.
-pub fn held_short(why: &str) -> String {
-    let sed = |re: &str, with: &str, all: bool, t: String| Ere::new(re).substitute(&t, with, all);
-    let t = sed(
-        r"^(budget: could not judge the new rows[^;]*; )?((tagged [0-9]+ for a plan|could not judge the new rows[^;]*); )+",
-        r"\1",
-        false,
-        why.to_string(),
-    );
-    let t = sed(
-        r",? (queue item [^ ]+|every queue item) waits$",
-        "",
-        false,
-        t,
-    );
-    let t = sed(
-        r", (no item waits on run units or machine pace|[0-9]+ other items? waits? on run units or machine pace)$",
-        "",
-        false,
-        t,
-    );
-    let t = sed(r", runs out [^,]* at this rate", "", false, t);
-    sed(r" \([^)]*\)", "", true, t)
-}
-
-/// status.sh `held_clears`: what ends the hold, in the words of the gate that holds.
-pub fn held_clears(why: &str) -> &'static str {
-    let at = |p: &str| why.starts_with(p);
-    if at("held") {
-        "Clears with agent-hold release dispatch"
-    } else if at("no account has room") {
-        "Clears when an account is back under its pace"
-    } else if at("account usage unreadable") {
-        "Clears when claude-acct reads usage again"
-    } else if at("cluster") {
-        "Clears when fleet-shepherd infra reads the k3s cluster green"
-    } else if at("fleet-assess says HOLD") || at("load ") || at("machine pace") {
-        "Clears when the machine's load falls"
-    } else if at("github budget") {
-        "Clears when the GitHub API budget refills"
-    } else if at("budget: could not judge") {
-        "Clears when dispatch-judge's daily budget resets"
-    } else {
-        "fleet-dispatch run --dry-run names the gate"
-    }
-}
-
-/// status.sh `stopped_line`: the Stopped line (or its JSON) for a standing hold (`held`, the
-/// `<since> <why>` of held-state) that has stood `min` minutes or more at `now`; None for no hold or a
-/// younger one. The line is one of at most 160 characters: the reason is cut at the last clause that
-/// fits, and the JSON carries the whole of it.
-pub fn stopped(held: Option<&str>, now: i64, min: i64, json: bool) -> Option<String> {
-    let held = held?;
-    let (since, why) = match held.split_once(char::is_whitespace) {
-        Some((s, w)) => (s, w.trim()),
-        None => (held, ""),
-    };
-    let since: i64 = since.parse().ok()?;
-    let stood = now - since;
-    if stood < min * 60 {
-        return None;
-    }
-    let full = held_short(why);
-    let clears = held_clears(&full);
-    let head = format!(
-        "Dispatch stopped {}: ",
-        agent_core::fmt::dur_secs(stood as f64)
-    );
-    let max =
-        (160 - head.chars().count() as i64 - clears.chars().count() as i64 - 3).max(0) as usize;
-    let mut why = full.as_str();
-    while why.chars().count() > max {
-        match [", ", "; "].iter().filter_map(|s| why.rfind(s)).max() {
-            Some(i) => why = &why[..i],
-            None => break,
-        }
-    }
-    let why: String = why.chars().take(max).collect();
-    let line = format!("{head}{why}. {clears}.");
-    Some(if json {
-        Value::obj(vec![
-            ("runner", Value::Str("fleet-dispatch".into())),
-            ("since", Value::Num(since as f64)),
-            ("line", Value::Str(line)),
-            ("why", Value::Str(full)),
-            ("clears", Value::Str(clears.into())),
-        ])
-        .to_json()
-    } else {
-        line
-    })
 }
 
 /// core.sh `item_tier`: what the item's title or task says, else its `tier<N>` tag, else 3 for a
@@ -316,86 +218,6 @@ mod tests {
         let out = report_lines(&r, "s");
         assert!(out[0].ends_with(&"k".repeat(90)) && !out[0].ends_with(&"k".repeat(91)));
         assert_eq!(out[1], "           a\\tb");
-    }
-
-    #[test]
-    fn held_short_drops_what_the_stopped_line_says_elsewhere() {
-        assert_eq!(
-            held_short(
-                "tagged 3 for a plan; could not judge the new rows (x); no account has room"
-            ),
-            "no account has room"
-        );
-        assert_eq!(
-            held_short("budget: could not judge the new rows (2); tagged 1 for a plan; rest"),
-            "budget: could not judge the new rows; rest"
-        );
-        assert_eq!(
-            held_short("load 9 (limit 8), queue item a-b waits"),
-            "load 9"
-        );
-        assert_eq!(
-            held_short("held, 2 other items wait on run units or machine pace"),
-            "held"
-        );
-        assert_eq!(held_short("a, runs out in 3h at this rate, b"), "a, b");
-        // NEGATIVE CONTROL: a reason with none of them is as it was
-        assert_eq!(held_short("no account has room"), "no account has room");
-    }
-
-    #[test]
-    fn held_clears_names_the_gate_that_holds() {
-        assert_eq!(
-            held_clears("held (agent-hold dispatch)"),
-            "Clears with agent-hold release dispatch"
-        );
-        assert_eq!(
-            held_clears("load 9"),
-            "Clears when the machine's load falls"
-        );
-        assert_eq!(
-            held_clears("budget: could not judge x"),
-            "Clears when dispatch-judge's daily budget resets"
-        );
-        assert_eq!(
-            held_clears("other"),
-            "fleet-dispatch run --dry-run names the gate"
-        );
-    }
-
-    #[test]
-    fn the_stopped_line_needs_a_hold_that_has_stood_long_enough() {
-        let held = "1000 no account has room; main is the closest, 5 points over its weekly pace";
-        assert_eq!(stopped(None, 9999, 0, false), None);
-        // NEGATIVE CONTROL: a hold under the threshold prints nothing
-        assert_eq!(stopped(Some(held), 1000 + 59 * 60, 60, false), None);
-        assert_eq!(
-            stopped(Some(held), 1000 + 3 * 3600, 60, false).unwrap(),
-            "Dispatch stopped 3h00m: no account has room; main is the closest, 5 points over its weekly pace. Clears when an account is back under its pace."
-        );
-        assert_eq!(stopped(Some("x why"), 9999, 0, false), None);
-    }
-
-    #[test]
-    fn a_long_reason_is_cut_at_the_last_clause_that_fits_and_the_json_keeps_it_whole() {
-        let why = format!(
-            "no account has room; {}, {}",
-            "a".repeat(60),
-            "b".repeat(90)
-        );
-        let held = format!("0 {why}");
-        let line = stopped(Some(&held), 3600, 0, false).unwrap();
-        assert!(line.chars().count() <= 160, "{line}");
-        assert!(line.contains("no account has room; aaaa"), "{line}");
-        assert!(!line.contains("bbb"), "{line}");
-        let j = json::parse(&stopped(Some(&held), 3600, 0, true).unwrap()).unwrap();
-        assert_eq!(j.at("why").as_str(), Some(why.as_str()));
-        assert_eq!(j.at("runner").as_str(), Some("fleet-dispatch"));
-        assert_eq!(j.at("since").as_f64(), Some(0.0));
-        assert_eq!(j.at("line").as_str(), Some(line.as_str()));
-        // a single clause too long for the line is cut mid-word
-        let one = format!("0 {}", "z".repeat(200));
-        assert!(stopped(Some(&one), 3600, 0, false).unwrap().chars().count() <= 160);
     }
 
     #[test]

@@ -1,9 +1,8 @@
 //! The tick's reads over a pass's rows that call nothing back: what moved since the last tick
 //! (`transitions`), the rows a blind source keeps at their last good cells (`keep_blind`), the
 //! board's eta cells from fleet-bench's estimates (`eta_cells`), the overdue verdicts
-//! (`overdue`) and the state document write_state renames into place (`state_doc`). state.sh's
-//! tick and write_state call them through `fleet-sessions store`; the rules and their whys stay
-//! in state.sh's comments beside each wrapper, the document's keys' whys here.
+//! (`overdue`) and the state document driver/write.rs renames into place (`state_doc`). The
+//! driver (driver/) calls them in process.
 
 use crate::clock;
 use crate::json::{self, Value};
@@ -44,7 +43,9 @@ fn by_sid(text: &str) -> (Vec<&str>, HashMap<&str, &str>) {
 }
 
 /// What changed between two board-cell files: a new row, a changed stage cell or project, and a
-/// row gone, one line each, a gone row in the previous file's order.
+/// row gone, one line each, a gone row in the previous file's order. The new and gone lines end in
+/// ` sid=<session id>`: a target like hub/dotfiles:3 is reused within a day, so only the id ties a
+/// close to the shepherd nudge that preceded it (ar-2013).
 pub fn transitions(prev: &str, cur: &str) -> Vec<String> {
     let (order, rows) = by_sid(prev);
     let (mut out, mut seen) = (Vec::new(), HashSet::new());
@@ -83,7 +84,12 @@ pub fn transitions(prev: &str, cur: &str) -> Vec<String> {
 }
 
 /// The current cells with each row a blind source fed put back to its previous cells: ids, `+`
-/// (the previous rows not listed are kept) or `*` (every row is the previous one) in `blind`.
+/// (the previous rows not listed are kept) or `*` (every row is the previous one) in `blind`. So a
+/// failed read logs no blink and the next good one is compared with the last good one. An id is a
+/// row whose own source failed (the PR store, the run ledger, gh), `+` a remote agent-panel read
+/// with a gap, `*` the local agent-panel, which feeds every row. A blind row with no previous cells
+/// waits for a good read before it is new. Every other row is logged as read, so one blind source
+/// does not hold the whole fleet (ar-1116, 2026-11-08 20:27 to 11-09 03:10).
 pub fn keep_blind(prev: &str, cur: &str, blind: &str) -> Vec<String> {
     let blind: HashSet<&str> = records(blind).map(sid).collect();
     let all = blind.contains("*");
@@ -273,7 +279,28 @@ fn verdict_doc(e: &Value, o: &Value, at: &Value, age: f64, limit: Value, floor: 
 }
 
 /// The overdue verdicts of fleet-bench's estimates (`eta`) over the rows (`rows`), one a session,
-/// the longest open, keyed by session id: what overdue_of's jq printed.
+/// the longest open, keyed by session id.
+///
+/// A plan's open phase is overdue once it has worked twice its estimate (`fleet-bench eta --json`:
+/// phase_min, phase_since_epoch) and at least `floor` minutes (FLEET_OVERDUE_MIN, 60: the least a
+/// phase runs before it can be overdue, whatever its eta). Its age is work time, never wall clock:
+/// on the plan's own row, active_min now less phase_active_base (fleet-bench: active_min when the
+/// phase opened), and on a runner, whose session is the phase's, its whole active_min; capped at the
+/// wall-clock age. A phase paused overnight on the human or parked does not age (2026-11-06
+/// dotfiles:6 read 437m for 7h of human wait, ar-528); with no base sampled yet there is no verdict.
+///
+/// Not overdue: a finished plan; a phase whose queue item has not started (phase_queued: queued,
+/// held by an after: or at: gate, or a gated board row; ar-528), since nothing works it yet; a
+/// session in a landing wait (wait_min, or landing_queue: set while its gate is queued or its open
+/// PR is in the landing queue, rides a train or was refused by the slot holder, whether or not a
+/// gate is live to give it minutes, and 0 is still set; on 2026-11-15 unity-core-playground-agent-3
+/// sat 3.5h in the landing queue with #2726 green and was nudged overdue, ar-2525, ar-8854).
+///
+/// The verdict goes on the session running the phase (phase_runner), not on every session on the
+/// plan file (ar-1497); a runner with no row of its own leaves it on the plan row. One verdict a
+/// session: {phase ("phase k/n"), name, age_min, expected_min, limit_min, escalate_min (how long a
+/// nudge waits before it goes to the human: a phase-length, at least the floor), basis, plan_target
+/// (the row whose plan it is)}.
 pub fn overdue(now: f64, floor: &Value, rows: &str, eta: &str) -> Result<Value, String> {
     let all = json::slurp(rows, "rows")?;
     let by: HashMap<String, &Value> = all.iter().map(|r| (r.at("session_id").text(), r)).collect();
@@ -300,7 +327,7 @@ pub fn overdue(now: f64, floor: &Value, rows: &str, eta: &str) -> Result<Value, 
     Ok(Value::Obj(out))
 }
 
-/// What write_state's document is built from: the pass's settings and the files it wrote.
+/// What the state document is built from: the pass's settings and the files it wrote.
 pub struct Doc<'a> {
     pub now: i64,
     pub host: &'a str,
@@ -492,7 +519,7 @@ fn vocab(d: &Doc) -> Value {
     ])
 }
 
-/// The state document write_state renames into place (schema 2); a row, silent line or
+/// The state document driver/write.rs renames into place (schema 2); a row, silent line or
 /// overdue file that is not JSON fails it.
 pub fn state_doc(d: &Doc) -> Result<Value, String> {
     let rows = lines_json(&nonempty(d.rows).collect::<Vec<_>>(), "rows")?;

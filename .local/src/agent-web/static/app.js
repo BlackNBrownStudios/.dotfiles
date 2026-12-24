@@ -84,8 +84,10 @@ function renderHead() {
   const noPane = !!(st.sel.parked || st.sel.paneless);
   $("compose").hidden = noPane;
   $("v-screen").disabled = noPane;
-  // A fleet worker's transcript is on that machine: its screen is what this page can read.
-  $("v-transcript").disabled = !!st.sel.host;
+  // A fleet worker's transcript is on that machine: its screen is what this page can read. An
+  // ended session's harness may keep no conversation (load marks it `noTalk`).
+  $("v-transcript").disabled = !!(st.sel.host || st.sel.noTalk);
+  $("v-transcript").title = st.sel.noTalk || "";
   renderActs();
   renderPin();
 }
@@ -118,7 +120,7 @@ function select(a) {
 }
 
 // No session open: the page is the inner tabs' strip and one group each, the table (sessions.js)
-// and the folds under it, the runners (fleet.js), the shepherd (shepherd.js) and the lanes; TABS.sessions
+// and the folds under it, the runners (fleet.js), the shepherd (shepherd.js) and the lanes (lanes.js); TABS.sessions
 // reads only the one shown. It draws only the empty boards: its one caller, TABS.sessions.show,
 // then calls inner(), whose render of the shown inner tab fills its board.
 function overview() {
@@ -133,7 +135,7 @@ function overview() {
     innerWrap("sessions", "sessions", `<div id="ov-sessions"></div>`) +
     innerWrap("sessions", "fleet", `<div id="sec-fleet" data-tbl="${RUNNERS_PRE}"><div id="ov-runners"></div></div>`) +
     innerWrap("sessions", "shepherd", `<div id="sec-shepherd"><div id="ov-shepherd"></div></div>`) +
-    innerWrap("sessions", "lanes", `<div id="sec-lanes"><div id="ov-lanes"><p class="muted">Lanes is drawn in the hub TUI (hub --tab 'sessions lanes') until this page reads it.</p></div></div>`) + `</div>`;
+    innerWrap("sessions", "lanes", `<div id="sec-lanes"><div id="ov-lanes"></div></div>`) + `</div>`;
   renderFacts(); renderSide();
 }
 
@@ -145,8 +147,16 @@ async function load() {
   if (st.view === "screen") return loadScreen();
   const a = st.sel, still = () => st.sel === a && st.view === "transcript";
   let page;
+  // One no machine kept answers once every machine has, which takes seconds.
+  if (a.paneless) $("scroll").innerHTML = readPanel(null, "Reading the conversation.");
   try { page = await query(`/api/transcript?t=${encodeURIComponent(a.target)}`, { stale: 0 }); }
-  catch (e) { if (still()) $("scroll").innerHTML = errPanel(e.message, { card: true }); return; }
+  catch (e) {
+    if (!still()) return;
+    // An ended session nobody kept the words of is no fault: its Details are what there is to read.
+    if (a.paneless && e.status === 404) { a.noTalk = e.message; renderHead(); return setView("page"); }
+    $("scroll").innerHTML = errPanel(e.message, { card: true });
+    return;
+  }
   if (!still()) return;
   st.start = page.start; st.end = page.end; newer.at = null;
   convoReset();

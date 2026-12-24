@@ -226,7 +226,7 @@ pub fn route_physical(env: &Env, file: &Path, when: &str) -> bool {
     }
     eprintln!(
         "agent-ask {when}: no ask filed: this is an action for the human to do, not a decision. Filed sheet row {rid}. {}",
-        stands_for(env, id)
+        stands_for(id)
     );
     true
 }
@@ -252,24 +252,9 @@ fn routed_key(context: &str, keys: &[&str]) -> Option<String> {
 }
 
 /// What a routed post tells its session: which ask stands for the act. fleet-dispatch's repose_ask
-/// reads the id from "ask <id> stands for it" (pinned in agent_ask_post.bats). With `human.in_loop`
-/// on, work that needs the act waits on the ask; off, nothing waits and the work goes on.
-fn stands_for(env: &Env, id: &str) -> String {
-    let base = format!("Ask {id} stands for it while the row is open; the human closing the row answers it done and runs its resume.");
-    if in_loop(env) {
-        format!("{base} Work that needs it waits on ask {id}: post it with --blocker or gate its row #ask/{id}.")
-    } else {
-        format!("{base} The human is out of the loop (human.in_loop off), so nothing waits on it and the work goes on.")
-    }
-}
-
-/// `settings get human.in_loop` reads `on`. A setting that cannot be read reads as on: the human is
-/// asked, never skipped, on a failure.
-fn in_loop(env: &Env) -> bool {
-    let mut w = sys::words(env.ctx.s("AGENT_ASK_SETTINGS_CMD"));
-    w.extend(["get", "human.in_loop"]);
-    let r = sys::run(&w, &Opt::quiet());
-    !r.ok() || r.out.trim() != "off"
+/// reads the id from "ask <id> stands for it" (pinned in agent_ask_post.bats). Nothing waits on it.
+fn stands_for(id: &str) -> String {
+    format!("Ask {id} stands for it while the row is open; the human closing the row answers it done and runs its resume. Nothing waits on it and the work goes on.")
 }
 
 /// Cancel the pending ask naming the ask `open` whose row of the same action is already on the
@@ -289,7 +274,7 @@ fn join_row(env: &Env, file: &Path, when: &str, board: &str, open: &str) -> bool
     }
     eprintln!(
         "agent-ask {when}: no ask filed: this action is already on the {board} sheet for the human, so no second row was filed. {}",
-        stands_for(env, open)
+        stands_for(open)
     );
     true
 }
@@ -496,9 +481,21 @@ pub fn routed_stands(ask: &Ask) -> bool {
 
 /// The sheet row of ask `id` is still open, or the sheets cannot be read to say it closed.
 pub fn row_open(id: &str) -> bool {
+    on_a_sheet(id, agent_core::sheet_rows::ask_row_open)
+}
+
+fn on_a_sheet(id: &str, open: fn(&Path, &str) -> bool) -> bool {
     let notes = agent_core::sheet_rows::notes_dir();
-    !agent_core::sheet_rows::sheets_readable(&notes)
-        || agent_core::sheet_rows::ask_row_open(&notes, id)
+    !agent_core::sheet_rows::sheets_readable(&notes) || open(&notes, id)
+}
+
+/// The answer of a `--file-answer` ask is still being carried out: its delivery has yet to file the
+/// board row, or that row is open (unread sheets say open, as in `routed_stands`).
+pub fn answer_stands(ask: &Ask) -> bool {
+    ask.get("status") == "answered"
+        && delay::files_answer(ask)
+        && (matches!(ask.get("delivery"), "queued" | "delivering")
+            || on_a_sheet(ask.get("id"), agent_core::sheet_rows::answer_row_open))
 }
 
 /// The standing-orders.conf row that settles this ask, `(row key, answer)`. The human accepted each
@@ -516,6 +513,7 @@ pub fn standing_order_for(env: &Env, ask: &Ask, file: &Path) -> Option<(String, 
         || !ask.get("resume").is_empty()
         || ask.get("judge_level") == "critical"
         || ask.get("judge_human_only") == "true"
+        || super::consent::asks_for_one(ask)
         || matches!(ask.get("judge_rule"), "external" | "knowledge")
         || delay::has_check(ask)
     {

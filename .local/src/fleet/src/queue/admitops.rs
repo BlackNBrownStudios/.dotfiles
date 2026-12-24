@@ -17,15 +17,7 @@ const OPS: [(&str, bool, &[&str]); 4] = [
     (
         "admission-log",
         false,
-        &[
-            "--days",
-            "--log",
-            "--from",
-            "--project",
-            "--slug",
-            "--title",
-            "--why",
-        ],
+        &["--log", "--from", "--project", "--slug", "--title", "--why"],
     ),
     ("story-refused", false, &["--story", "--slug"]),
     (
@@ -55,23 +47,9 @@ pub(super) fn say(s: &Said) -> i32 {
     s.rc
 }
 
-/// The held-days window of a setting's raw value, or None with why on stderr.
-pub(super) fn window(raw: &str) -> Option<i64> {
-    match admit::held_days(raw) {
-        Ok(d) => Some(d),
-        Err(why) => {
-            if !why.is_empty() {
-                eprintln!("{why}");
-            }
-            None
-        }
-    }
-}
-
 /// `admission-log --from --project --slug --title --why`: [`admission_log`] over the flags.
 fn op_admission_log(c: &Call) -> Result<i32, String> {
     admission_log(
-        v(c, "--days"),
         Path::new(c.need("--log")?),
         [
             v(c, "--from"),
@@ -83,13 +61,10 @@ fn op_admission_log(c: &Call) -> Result<i32, String> {
     )
 }
 
-/// One line `[from, project, slug, title, why]` in `log`, which keeps the window of `days` (the
-/// held-days setting) only; exit 1, the log left as it is, when the window or the log cannot be
-/// read. Called under the queue lock: the log is rewritten through a tmp file.
-pub(super) fn admission_log(days: &str, log: &Path, words: [&str; 5]) -> Result<i32, String> {
-    let Some(d) = window(days) else {
-        return Ok(EX_NO);
-    };
+/// One line `[from, project, slug, title, why]` in `log`, which keeps the window of `HELD_DAYS`
+/// only; exit 1, the log left as it is, when the log cannot be read. Called under the queue lock:
+/// the log is rewritten through a tmp file.
+pub(super) fn admission_log(log: &Path, words: [&str; 5]) -> Result<i32, String> {
     let now = clock::now();
     let at = clock::utc_z(now);
     let [from, project, slug, title, why] = words;
@@ -110,7 +85,7 @@ pub(super) fn admission_log(days: &str, log: &Path, words: [&str; 5]) -> Result<
             return Ok(EX_NO);
         }
     };
-    let body = admit::log_rewrite(&old, &admit::since(d, now), &line);
+    let body = admit::log_rewrite(&old, &admit::since(now), &line);
     if let Some(dir) = log.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
@@ -122,7 +97,7 @@ pub(super) fn admission_log(days: &str, log: &Path, words: [&str; 5]) -> Result<
 }
 
 /// Where the agentctl runner confs live: AGENTCTL_CONF_DIR, else the stowed ones.
-pub(super) fn conf_dir() -> PathBuf {
+pub(crate) fn conf_dir() -> PathBuf {
     match std::env::var_os("AGENTCTL_CONF_DIR") {
         Some(d) if !d.is_empty() => d.into(),
         _ => PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
@@ -187,7 +162,7 @@ mod tests {
     }
 
     #[test]
-    fn the_log_op_writes_its_line_and_refuses_a_bad_window() {
+    fn the_log_op_writes_its_line() {
         let s = crate::test_util::Scratch::new("admitops-log");
         let log = s.0.join("q/admission.jsonl");
         let l = log.display().to_string();
@@ -206,14 +181,8 @@ mod tests {
             "--why",
             "board-only",
         ];
-        let mut bad = base.to_vec();
-        bad.extend(["--days", "0"]);
-        assert_eq!(run(&bad), EX_NO);
-        assert!(!log.exists(), "a bad window writes nothing");
-        let mut ok = base.to_vec();
-        ok.extend(["--days", "7"]);
-        assert_eq!(run(&ok), 0);
-        assert_eq!(run(&ok), 0);
+        assert_eq!(run(&base), 0);
+        assert_eq!(run(&base), 0);
         let body = std::fs::read_to_string(&log).unwrap();
         assert_eq!(body.lines().count(), 2);
         assert!(body.contains(r#""title":"-t","why":"board-only"}"#));

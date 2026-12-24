@@ -113,17 +113,36 @@ pub fn local_epoch(stamp: &str) -> Option<i64> {
     if !(5..=6).contains(&n.len()) || stamp.len() < 16 {
         return None;
     }
+    let sec = n.get(5).copied().unwrap_or(0);
+    civil_epoch([n[0], n[1], n[2]], [n[3], n[4], sec])
+}
+
+/// Seconds since the epoch of a local year, month and day at an hour, minute and second: mktime's, so a day
+/// past either end of its month carries, and a 23 or 25 hour day is counted as it is.
+fn civil_epoch([y, m, d]: [i64; 3], [hour, min, sec]: [i64; 3]) -> Option<i64> {
     let mut tm = broken_down(0, false);
-    tm.year = (n[0] - 1900) as i32;
-    tm.mon = (n[1] - 1) as i32;
-    tm.mday = n[2] as i32;
-    tm.hour = n[3] as i32;
-    tm.min = n[4] as i32;
-    tm.sec = n.get(5).copied().unwrap_or(0) as i32;
+    tm.year = (y - 1900) as i32;
+    tm.mon = (m - 1) as i32;
+    tm.mday = d as i32;
+    tm.hour = hour as i32;
+    tm.min = min as i32;
+    tm.sec = sec as i32;
     tm.isdst = -1;
     // SAFETY: mktime only reads and normalises the struct we own.
     let t = unsafe { mktime(&mut tm) };
     (t != -1).then_some(t)
+}
+
+/// The local year, month and day of `t`.
+fn local_ymd(t: i64) -> [i64; 3] {
+    let tm = broken_down(t, true);
+    [tm.year + 1900, tm.mon + 1, tm.mday].map(i64::from)
+}
+
+/// The local midnight that ends the day of `t`.
+pub fn next_midnight(t: i64) -> Option<i64> {
+    let [y, m, d] = local_ymd(t);
+    civil_epoch([y, m, d + 1], [0; 3])
 }
 
 /// Days from 1970-01-01 to the civil date (Howard Hinnant's days_from_civil); a day past its month's
@@ -188,6 +207,113 @@ pub fn stamp_epoch(s: &str) -> Option<i64> {
         return None;
     }
     iso_epoch(&format!("{civil}{rest}"))
+}
+
+/// Seconds since the epoch of a time a stamp, a flag or a person gives: the one reader of any of these forms.
+/// Those of `date -d` the fleet uses, a time with no zone being local:
+/// - `@N`: the epoch itself;
+/// - `YYYY-MM-DD`, alone (its midnight) or with a clock after a `T` or a space;
+/// - `now`, `today`, `yesterday` or `tomorrow`, alone (this moment, a day back or on) or with a clock;
+/// - a clock alone, today's: `HH:MM[:SS[.digits]]`, then `Z`, `UTC`, `+HH`, `+HHMM` or `+HH:MM`, or no zone;
+/// - `[+-]N <unit> [ago]`, a unit of `sec`, `second`, `min`, `minute`, `hour`, `day` (24 hours) or `week`, or
+///   its plural.
+///
+/// `None` for anything else, a day its month does not have included.
+pub fn epoch_of(s: &str) -> Option<i64> {
+    epoch_from(s.trim(), now())
+}
+
+fn epoch_from(s: &str, now: i64) -> Option<i64> {
+    if let Some(n) = s.strip_prefix('@') {
+        return n.parse().ok();
+    }
+    if let Some(day) = s.get(..10).filter(|d| day_shape(d)) {
+        if !utc_z(day_num(day)? * 86_400).starts_with(day) {
+            return None;
+        }
+        let ymd = numbers(day).try_into().ok()?;
+        return match &s[10..] {
+            "" => civil_epoch(ymd, [0; 3]),
+            at => clock_on(ymd, at.strip_prefix(['T', ' '])?),
+        };
+    }
+    let (word, clock) = s.split_once(' ').unwrap_or((s, ""));
+    let days = match word {
+        "now" | "today" => 0,
+        "yesterday" => -1,
+        "tomorrow" => 1,
+        _ => return span(s).map_or_else(|| clock_on(local_ymd(now), s), |n| now.checked_add(n)),
+    };
+    if clock.is_empty() {
+        return Some(now + days * 86_400);
+    }
+    let [y, m, d] = local_ymd(now);
+    clock_on([y, m, d + days], clock)
+}
+
+/// Seconds since the epoch of `HH:MM[:SS[.digits]][ zone]` on a day.
+fn clock_on([y, m, d]: [i64; 3], s: &str) -> Option<i64> {
+    let s = s.trim_start();
+    let end = s
+        .find(|c: char| !c.is_ascii_digit() && !matches!(c, ':' | '.'))
+        .unwrap_or(s.len());
+    let (clock, zone) = s.split_at(end);
+    let whole = match clock.split_once('.') {
+        Some((whole, part)) if !part.is_empty() && !part.contains([':', '.']) => whole,
+        Some(_) => return None,
+        None => clock,
+    };
+    let mut hms = [0; 3];
+    let parts: Vec<&str> = whole.split(':').collect();
+    if !(2..=3).contains(&parts.len()) {
+        return None;
+    }
+    for (n, part) in hms.iter_mut().zip(parts) {
+        *n = part.parse().ok().filter(|_| part.len() == 2)?;
+    }
+    let [hour, min, sec] = hms;
+    if hour > 23 || min > 59 || sec > 59 {
+        return None;
+    }
+    match zone.trim_start() {
+        "" => civil_epoch([y, m, d], hms),
+        zone => Some(
+            days_from_civil(y, m, d) * 86_400 + hour * 3600 + min * 60 + sec - zone_secs(zone)?,
+        ),
+    }
+}
+
+/// The seconds east of UTC of a zone: `Z`, `UTC`, `+HH`, `+HHMM` or `+HH:MM`.
+fn zone_secs(zone: &str) -> Option<i64> {
+    if matches!(zone, "Z" | "UTC") {
+        return Some(0);
+    }
+    let (sign, digits) = match zone.strip_prefix('-') {
+        Some(d) => (-1, d),
+        None => (1, zone.strip_prefix('+')?),
+    };
+    let digits = digits.replacen(':', "", 1);
+    if !matches!(digits.len(), 2 | 4) || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let hour: i64 = digits[..2].parse().ok()?;
+    let min: i64 = digits.get(2..4).map_or(Some(0), |m| m.parse().ok())?;
+    (hour < 24 && min < 60).then_some(sign * (hour * 3600 + min * 60))
+}
+
+/// The seconds of `[+-]N <unit> [ago]`, below 0 for a time gone.
+fn span(s: &str) -> Option<i64> {
+    let (s, sign) = s.strip_suffix(" ago").map_or((s, 1), |s| (s, -1));
+    let (n, unit) = s.split_at(s.find(|c: char| c.is_ascii_alphabetic())?);
+    let secs = match unit.strip_suffix('s').unwrap_or(unit) {
+        "sec" | "second" => 1,
+        "min" | "minute" => 60,
+        "hour" => 3600,
+        "day" => 86_400,
+        "week" => 7 * 86_400,
+        _ => return None,
+    };
+    n.trim_end().parse::<i64>().ok()?.checked_mul(sign * secs)
 }
 
 /// jq's `strflocaltime("%Y-%m-%dT%H:%M:%S%z")` for `t`: `2026-12-07T13:00:05-0800`, also the stamp
@@ -268,6 +394,16 @@ pub fn day_shape(s: &str) -> bool {
                 c.is_ascii_digit()
             }
         })
+}
+
+/// Today's local date as a day number.
+pub fn today_num() -> i64 {
+    day_num(&local_day(now())).unwrap_or_default()
+}
+
+/// The `YYYY-MM-DD` of a day number.
+pub fn day_of(n: i64) -> String {
+    utc_z(n * 86400)[..10].to_string()
 }
 
 /// Days since 1970-01-01 of a `YYYY-MM-DD` (strptime's `%Y-%m-%d`, then timegm, which carries a
@@ -580,6 +716,89 @@ mod tests {
         ] {
             assert_eq!(stamp_epoch(s), None, "{s}");
         }
+    }
+
+    #[test]
+    fn epoch_of_reads_a_stamp_in_each_zone_form() {
+        let t = 1_733_605_205;
+        for s in [
+            "@1733605205",
+            "2024-12-07T21:00:05Z",
+            " 2024-12-07 21:00:05 UTC\n",
+            "2024-12-07T21:00:05.360Z",
+            "2024-12-07T13:00:05-0800",
+            "2024-12-07 13:00:05 -08:00",
+            "2024-12-07T13:00:05-08",
+            "2024-12-08T02:30:05+05:30",
+        ] {
+            assert_eq!(epoch_of(s), Some(t), "{s}");
+        }
+        assert_eq!(epoch_of("2024-12-07T21:00Z"), Some(t - 5));
+    }
+
+    #[test]
+    fn epoch_of_reads_local_days_clocks_and_spans() {
+        let now = 1_733_605_205;
+        let day = local_day(now);
+        let midnight = local_epoch(&format!("{day}T00:00"));
+        assert!(midnight.is_some());
+        let at = |s: &str| epoch_from(s, now);
+        assert_eq!(at(&day), midnight);
+        assert_eq!(at(&local_minute(now)), Some(now - 5));
+        assert_eq!(at(&local_clock(now)), Some(now - 5));
+        assert_eq!(at(&format!("today {}", local_clock(now))), Some(now - 5));
+        assert_eq!(at("tomorrow 00:00"), next_midnight(now));
+        assert_eq!(at("yesterday 00:00").and_then(next_midnight), midnight);
+        for (s, off) in [
+            ("now", 0),
+            ("yesterday", -86_400),
+            ("tomorrow", 86_400),
+            ("-1 hour", -3600),
+            ("90 min ago", -5400),
+            ("2 weeks ago", -14 * 86_400),
+            ("+3 days", 3 * 86_400),
+            ("30sec", 30),
+        ] {
+            assert_eq!(at(s), Some(now + off), "{s}");
+        }
+    }
+
+    #[test]
+    fn epoch_of_refuses_what_is_no_time() {
+        for s in [
+            "",
+            "@",
+            "@soon",
+            "no such day",
+            "yesterday noon",
+            "2026-02-30",
+            "2026-13-01T00:00:00Z",
+            "2026-01-01T25:00:00Z",
+            "2026-01-01T00:00:00+24:00",
+            "2026-01-01T00:00:00 junk",
+            "2026-01-01T00:00:00.x",
+            "2026-01-0100:00",
+            "12:3",
+            "12",
+            "3 fortnights",
+            "days",
+            "9223372036854775807 weeks",
+            "9223372036854775807 sec",
+        ] {
+            assert_eq!(epoch_of(s), None, "{s:?}");
+        }
+    }
+
+    #[test]
+    fn next_midnight_ends_the_day_of_its_time() {
+        let t = 1_733_605_205;
+        let next = next_midnight(t).unwrap();
+        assert!(next > t && next <= t + 86_400);
+        assert_eq!(local_clock(next), "00:00");
+        assert_eq!(local_day(next - 1), local_day(t));
+        // the last day of a year carries into the next, in any zone
+        let eve = local_epoch("2024-12-31T12:00").unwrap();
+        assert_eq!(local_day(next_midnight(eve).unwrap()), "2025-01-01");
     }
 
     #[test]

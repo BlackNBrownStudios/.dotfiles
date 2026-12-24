@@ -1,17 +1,17 @@
-//! A pass's rows (`fleet-sessions store collect`, the bash `collect`): one per session the local
+//! A pass's rows (`fleet-sessions store collect`): one per session the local
 //! agent-panel, the park ledgers and every worker's panel name, then the pass's NIGHTLY, CHECKOUT
 //! and SHARED rows. The sources are read once into the pass cache (`sources`): the queue (`qall`,
 //! indexed for each row's slice, `QueueIndex::row`), its live items, held asks, handed doc+ask items and
 //! item lines, the local panel and its restored panes, the PR store's checks. The rows are built in
-//! `--shards` shards at once, each taking the next line as it frees up, so a slow row holds one
-//! shard, and printed in line order. Why shards: a pass of 88 to 137 rows ran past its unit's
-//! timeout one row at a time (the entry's FLEET_ROW_SHARDS). A row's own steps: `row`.
+//! `ROW_SHARDS` shards at once, each taking the next line as it frees up, so a slow row holds one
+//! shard, and printed in line order. A row's own steps: `row`.
 //!
 //! With FLEET_SESSIONS_PROFILE set, each step appends `<step>\t<wall ms>\t<cpu ms>` there, as the
 //! bash `prof` does: the pass's steps with this process's CPU and its reaped children's, a row's
 //! with its shard thread's own, `remote@<host>` with each peer's (remote.rs).
 
 mod reads;
+pub(super) use reads::text_of;
 mod remote;
 mod row;
 
@@ -23,6 +23,7 @@ use super::row::AskPass;
 use super::{facts, fills, git, gitfacts, rows};
 use crate::clock;
 use crate::json::{self, Value};
+use crate::queue;
 use row::truthy_text;
 use std::collections::HashMap;
 use std::io::Write;
@@ -31,25 +32,31 @@ use std::process::{Command, Stdio};
 use std::sync::{mpsc, Mutex};
 use std::time::Instant;
 
-/// What a pass reads beside its `Pass`: the shell settings the bash `collect` holds.
+/// How many rows a pass builds at once. One at a time, a pass of 88 to 137 rows ran
+/// fleet-state.service past its 120 s timeout on 2026-12-07 (ar-646).
+const ROW_SHARDS: usize = 4; // mechanism: how a pass fits its unit's timeout, not a policy
+/// Days of done queue items read to see that a session's item moved on.
+const ITEM_DAYS: i64 = 7; // mechanism: how far back a pass looks, not a policy
+/// One test failing on this many branches within this many minutes is a SHARED row: a shared cause
+/// (the base, a runner, a flaky test), not any one branch's work. 3 in 2h hit about 4 tests a day
+/// in the week to 2026-11-06.
+const SHARED_RED_BRANCHES: usize = 3; // mechanism: with the window, measured above
+const SHARED_RED_MIN: i64 = 120; // mechanism: with the branches, measured above
+
+/// What a pass reads beside its `Pass`: the settings (Conf::collect).
 pub struct Cfg<'a> {
     pub pass: Pass<'a>,
     pub rules: Rules<'a>,
     pub rule: Rule,
     pub ledger: Ledger<'a>,
-    /// CLOSE_SELF: a close --self pass builds only the row that names it, and no other rows.
+    /// Not empty: a close --self pass builds only the row that names it, and no other rows.
     pub close_self: &'a str,
     /// FLEET_TIME_USE_CONF.
     pub conf: &'a str,
-    pub api_idle_min: i64,
     /// BUCKET_FINISHED.
     pub finished: &'a str,
-    /// FLEET_DIRTY_NAMES.
-    pub names: usize,
     /// STORE_TOPS.
     pub tops: &'a str,
-    /// FLEET_ITEM_DAYS: the done items a pass reads back.
-    pub item_days: i64,
     /// KINDS, the item kinds file.
     pub kinds: &'a str,
     /// FLEET_QUEUE_GATES.
@@ -70,18 +77,11 @@ pub struct Cfg<'a> {
     pub panel: &'a str,
     /// PARKED_DIR.
     pub parked: &'a str,
-    /// FLEET_ROW_SHARDS, as given: a value that is not a count builds one row at a time.
-    pub shards: &'a str,
     /// The two checkouts stow deploys (PUB, PRIV).
     pub checkouts: [&'a str; 2],
-    /// FLEET_PANEL_TTL and fleet-hosts.sh's _FH_PANEL_SECS, the worker walk's.
-    pub panel_ttl: &'a str,
+    /// fleet-hosts.sh's _FH_PANEL_SECS, the worker walk's.
     pub panel_secs: &'a str,
-    /// FLEET_LEDGER_GRACE_MIN.
-    pub grace_min: i64,
-    /// FLEET_SHARED_RED_MIN, _BRANCHES and _OWN.
-    pub shared_min: i64,
-    pub shared_branches: usize,
+    /// FLEET_SHARED_RED_OWN.
     pub shared_own: &'a str,
     /// TEST_FAILURES and POOL_FAILURES.
     pub failures: [&'a str; 2],
@@ -113,7 +113,7 @@ pub fn run(cfg: &Cfg, out: &mut dyn Write) -> Result<(), String> {
         qblind: src.qblind,
         now,
         home: &home,
-        host: crate::var("FLEET_HOST"),
+        host: crate::hosts::this_host(),
     };
     let built = prof.step("rows", Cpu::Process, || shards(&ctx, &src.panel, &prof))?;
     for r in built {
@@ -158,10 +158,10 @@ fn sources(cfg: &Cfg, now: i64) -> Result<Sources, String> {
     let p = &cfg.pass;
     let off = gitfacts::off_default_checkouts(p, &cfg.checkouts);
     // A week of done items too: a session whose item finished, was requeued or moved to another
-    // session has to see that, or it reads as never started (ar-343). A failed read (agent-queue
-    // exits 1 with nothing when its lock stays busy past LOCK_WAIT) is not "no items": every row
+    // session has to see that, or it reads as never started (ar-343). A failed read (the queue
+    // refuses when its lock stays busy past LOCK_WAIT) is not "no items": every row
     // reads its item through row_asks, so each row is blind (ar-2839).
-    let since = clock::local_day(now - cfg.item_days * 86400);
+    let since = clock::local_day(now - ITEM_DAYS * 86400);
     let qall_path = p.file("qall");
     let qblind = !queue_read(&qall_path, &since);
     if qblind {
@@ -204,19 +204,13 @@ fn sources(cfg: &Cfg, now: i64) -> Result<Sources, String> {
     })
 }
 
-/// `agent-queue list --json --state all --since <day>` into `to`; false when it fails.
+/// The queue's `list --state all --since <day>` into `to`, left empty when the read fails; false then.
 fn queue_read(to: &Path, since: &str) -> bool {
-    let Ok(f) = std::fs::File::create(to) else {
-        return false;
-    };
-    crate::status(
-        Command::new("agent-queue")
-            .args(["list", "--json", "--state", "all", "--since", since])
-            .stdin(Stdio::null())
-            .stdout(f)
-            .stderr(Stdio::null()),
-    )
-    .is_ok_and(|s| s.success())
+    let items = queue::TOOL
+        .call(&["list", "--json", "--state", "all", "--since", since])
+        .run();
+    let read = items.rc == 0;
+    std::fs::write(to, if read { &items.out } else { "" }).is_ok() && read
 }
 
 /// The local agent-panel's rows. Every harness (claude, codex, opencode, agy) is a row, its session
@@ -389,18 +383,11 @@ impl QueueIndex {
     }
 }
 
-/// The rows of every line in `--shards` shards at once, in line order: the local panel's, then the
+/// The rows of every line in `ROW_SHARDS` shards at once, in line order: the local panel's, then the
 /// park ledgers' (parked_lines), then each worker's as its read ends (remote.rs). Each shard is a
 /// `Pass` of its own `.k` suffix, which names its row's blind mark (`row::build`).
 fn shards(ctx: &row::Ctx, panel: &str, prof: &Prof) -> Result<Vec<String>, String> {
     let cfg = ctx.cfg;
-    let n = shard_count(cfg.shards).unwrap_or_else(|| {
-        eprintln!(
-            "fleet-sessions: FLEET_ROW_SHARDS={} is not a count; building rows one at a time",
-            cfg.shards
-        );
-        1
-    });
     let cache = Path::new(cfg.pass.cache);
     let mut walked = Ok(0);
     let work = |k: usize, next: &dyn Fn() -> Option<(usize, String)>| {
@@ -416,7 +403,6 @@ fn shards(ctx: &row::Ctx, panel: &str, prof: &Prof) -> Result<Vec<String>, Strin
             ledger: &cfg.ledger,
             conf: cfg.conf,
             tops: cfg.tops,
-            names: cfg.names,
             reg: project_map::cached(),
             sentinel: crate::queue::redclose::sentinel_state(),
         };
@@ -428,7 +414,7 @@ fn shards(ctx: &row::Ctx, panel: &str, prof: &Prof) -> Result<Vec<String>, Strin
         }
         out
     };
-    let rows = pool(n, work, |send| {
+    let rows = pool(ROW_SHARDS, work, |send| {
         // close --self reads one row: the others' git, gh and transcript reads cost a minute (54 rows).
         let mut send = |text: &str| {
             text.lines()
@@ -442,7 +428,7 @@ fn shards(ctx: &row::Ctx, panel: &str, prof: &Prof) -> Result<Vec<String>, Strin
         send(&parked);
         let t0 = Instant::now();
         let c0 = cpu_ms(Cpu::Thread);
-        walked = remote::walk(cache, cfg.panel_ttl, cfg.panel_secs, &mut send);
+        walked = remote::walk(cache, cfg.panel_secs, &mut send);
         let peers = *walked.as_ref().unwrap_or(&0);
         prof.line("remote", t0, cpu_ms(Cpu::Thread).saturating_sub(c0) + peers);
     });
@@ -466,12 +452,6 @@ fn guarded(build: impl FnOnce() -> Option<String>, p: &Pass, line: &str) -> Opti
         let _ = append(&p.file("blind"), &format!("{sid}\n+"));
         None
     })
-}
-
-/// FLEET_ROW_SHARDS as a count: digits, no leading zero, not 0; None for any other value.
-fn shard_count(s: &str) -> Option<usize> {
-    let digits = !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) && !s.starts_with('0');
-    digits.then(|| s.parse().ok()).flatten()
 }
 
 /// The lines `feed` sends, each a non-empty line numbered in send order, built on `n` threads at
@@ -525,7 +505,7 @@ fn main_rows(cfg: &Cfg, qblind: bool) -> Result<Vec<String>, String> {
         git::repo_slug(reg.as_ref()?.repo_path(proj)?, p.cache)
     }));
     let mut out = Vec::new();
-    for r in rows::main_rows(&rows::Sources::read(dir, owners, cfg.grace_min)) {
+    for r in rows::main_rows(&rows::Sources::read(dir, owners)) {
         if qblind {
             append(&p.file("blind"), &r.sid)?;
         }
@@ -544,14 +524,14 @@ fn checkout_rows(cfg: &Cfg, off: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// One SHARED row per test red on FLEET_SHARED_RED_BRANCHES branches within FLEET_SHARED_RED_MIN
+/// One SHARED row per test red on SHARED_RED_BRANCHES branches within SHARED_RED_MIN
 /// minutes of the two failure ledgers, owned by the live sessions in the failing worktrees
 /// (CACHE/cwds), none for a test FLEET_SHARED_RED_OWN names (rows.rs, ar-623, ar-2448, ar-7454).
 /// Nothing when neither ledger changed within the window.
 fn shared_rows(cfg: &Cfg) -> Vec<String> {
-    let min = cfg.shared_min;
     // `find -mmin -MIN`: find rounds an age up to whole minutes, so fresh is at most MIN-1 of them.
-    let fresh = |p: &Path| git::age_secs(p).is_some_and(|a| (a as i64) <= (min - 1) * 60);
+    let fresh =
+        |p: &Path| git::age_secs(p).is_some_and(|a| (a as i64) <= (SHARED_RED_MIN - 1) * 60);
     let files: Vec<&Path> = cfg
         .failures
         .iter()
@@ -564,8 +544,8 @@ fn shared_rows(cfg: &Cfg) -> Vec<String> {
     let texts: Vec<String> = files.iter().map(|p| reads::text_of(p)).collect();
     let cwds = reads::text_of(&cfg.pass.file("cwds"));
     let sc = rows::SharedCfg {
-        min,
-        branches: cfg.shared_branches,
+        min: SHARED_RED_MIN,
+        branches: SHARED_RED_BRANCHES,
         own: cfg.shared_own,
         now: clock::now(),
     };
@@ -640,7 +620,7 @@ pub(super) fn cpu_ms(who: Cpu) -> u64 {
 pub(super) struct Prof(Option<PathBuf>);
 
 impl Prof {
-    fn from_env() -> Prof {
+    pub(super) fn from_env() -> Prof {
         Prof(
             std::env::var_os("FLEET_SESSIONS_PROFILE")
                 .filter(|p| !p.is_empty())
@@ -756,16 +736,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&blind).unwrap(), "s1\n+\n");
     }
 
-    #[test]
-    fn shards_are_a_count_and_nothing_else() {
-        assert_eq!(shard_count("4"), Some(4));
-        assert_eq!(shard_count("12"), Some(12));
-        for bad in ["", "0", "04", "-1", "x", "2x", " 3"] {
-            assert_eq!(shard_count(bad), None, "{bad:?}");
-        }
-    }
-
-    /// ar-646 (why: FLEET_ROW_SHARDS). Lines 0 and 1 meet at a barrier: each waits for the other,
+    /// ar-646 (why: ROW_SHARDS). Lines 0 and 1 meet at a barrier: each waits for the other,
     /// so they meet only when two lines are built at once. The answer keeps the send order however
     /// the workers finish, and each worker's lines carry its own number.
     #[test]

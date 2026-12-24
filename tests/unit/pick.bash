@@ -27,7 +27,7 @@ workflow_hunk() { printf '@@ -%s,1 +%s,1 @@\n-old\n+new\n' "$1" "$1"; }
 
 # Each stdin line is `<changed paths, space-separated>|<the fronts it rebuilds>`: a crate module ->
 # the fronts that name it, directly or through another module (the shepherd reads a session
-# transcript through ask::session, ar-10306; agent-land searches open PRs through forge::client_for in land::open_prs, ar-10605);
+# transcript through ask::session, ar-10306; agent-land searches open PRs through forge::client_for in land::open_prs, ar-10605, and fleet-dispatch reaches it by landing through land::landing);
 # lib.rs, build.rs and a dependency rebuild every front, and so does a crate-only change mixed with a dependency's. One
 # pick is about 19 s on a pool shard (main run 50370465881), so pick_part7.bats and pick_part8.bats
 # each take half the table.

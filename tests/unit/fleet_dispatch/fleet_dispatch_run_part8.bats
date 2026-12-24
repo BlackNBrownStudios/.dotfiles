@@ -12,7 +12,7 @@ load 'run'
   stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_called 'model-lane classify fix(menu): sides overlap --floor sonnet --size s --kind fix'
+  assert_called 'model-lane classify fix(menu): sides overlap --floor sonnet --size s --kind fix --role menu'
   assert_called 'model-lane log --item fix-menu --task fix(menu): sides overlap --lane opus --by rule --picked opus --ran opus --class fix/s'
 }
 
@@ -56,6 +56,13 @@ load 'run'
   refute_output --partial 'unrelated chatter'
 }
 
+@test "triage: a red an open row covers is named with that row in the pass log, and the pass is not failed (ar-11377)" {
+  stub fleet-triage '[ "$1" = triage ] && { echo "fleet-bench: triage: open row ar-777 covers check(watch): links tripped since, so no new row"; exit 0; }; exit 0'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'triage: open row ar-777 covers check(watch): links tripped since, so no new row'
+  refute_output --partial 'triage failed'
+}
+
 @test "triage: a failed row write is named with its key and notes error under fleet-bench's own prefix, as the real triage says it (ar-10755)" {
   stub fleet-triage '[ "$1" = triage ] && { echo "Error: board refused the row"; echo "fleet-bench: add failed for fix(runner): tmp-gc is"; echo "fleet-bench: triage: check(watch): links has no open board row, so no red item yet"; echo "fleet-bench: 3 rows due: 0 added"; echo "fleet-bench: board write failed for fix(runner): tmp-gc is"; exit 1; }; exit 0'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -81,19 +88,21 @@ load 'run'
   run cmd_suggest --json
   assert_equal "$(cat "$snap")" "$output"
   before=$(cat "$snap")
-  cmd_suggest() { echo partial; return 1; }
+  stub notes 'exit 1'   # the walk cannot read the board
   run candidates_write
   assert_failure
+  assert_output --partial 'suggest failed'
   assert_equal "$(cat "$snap")" "$before"
-  cmd_suggest() { :; }
-  notes() { return 1; }
+  # A feed with no row and no project lists nothing, which only --stats can tell from notes being down.
+  empty='case "$*" in *"board --json"*) echo "{\"rows\":[],\"done\":[],\"open_of\":{}}" ;;'
+  stub notes "$empty *--stats*) exit 1 ;; esac"
   run candidates_write
   assert_failure
   assert_output --partial 'notes did not answer'
   assert_equal "$(cat "$snap")" "$before"
   # The pass writes hosts.json beside it (hosts_write), so only a candidates temp file counts.
   [ -z "$(ls "${snap%/*}" | grep '^candidates\.jsonl\.')" ] || fail "a temp file was left behind: $(ls "${snap%/*}")"
-  unset -f notes
+  stub notes "$empty esac"
   run candidates_write
   assert_success
   [ -e "$snap" ] && [ ! -s "$snap" ] || fail "an empty list with notes up did not clear the snapshot"
@@ -115,7 +124,7 @@ load 'run'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_failure 137
   [ -s "$snap" ] || fail "a pass killed in its judge left no candidates snapshot: $output"
-  jq -r .key "$snap" | grep -qx "game row" || fail "the snapshot lacks the row: $(cat "$snap")"
+  grep -qx "game row" <<<"$(jq -r .key "$snap")" || fail "the snapshot lacks the row: $(cat "$snap")"
   # The write follows the probe and goes ahead of the promote, the starts and the judge: the pass steps say so.
   rm -f "$snap"
   stub judge-stub 'cat "$NOTES_FIXTURE/judge.out" 2>/dev/null'

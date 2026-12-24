@@ -1,12 +1,10 @@
 //! What an `ask:<id>[=<option>[+<option>]]` hold waits on: the ask's own file under the asks root
 //! (`<root>/<project>/<id>.md`), its `status:`, `answer:` and `options:` read through agent-core's
 //! [`Ask`], the one reader of an ask file, so the queue reads an ask as agent-ask does. The decision
-//! is a pure function of the ask and of `answer-names` (agent-ask's own reading of which option an
-//! answer names), so it is tested with neither.
+//! is a pure function of the ask.
 
 use agent_core::asks::{find, Ask};
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 /// Strip one trailing sentence mark, as `${s%[.,;:!]}` does.
 pub(crate) fn bare(s: &str) -> &str {
@@ -65,37 +63,22 @@ pub fn releasing<'a>(words: &[&'a str]) -> Vec<&'a str> {
     }
 }
 
-/// agent-ask's answer-names could not be read.
-#[derive(Debug)]
-pub struct Unreadable;
+/// The options the answer of ask `id` under `root` names ([`Ask::answer_names`]), lower case; none for no
+/// such ask.
+pub fn answer_names(root: &Path, id: &str) -> Vec<String> {
+    let names = read(root, id).map(|a| a.answer_names());
+    lower(names.unwrap_or_default())
+}
 
-/// What `agent-ask answer-names <id>` says (its stdout, trailing newlines gone); `Err` when it
-/// cannot be read, so a failed read is no answer naming another option.
-pub type Names<'a> = &'a dyn Fn(&str) -> Result<String, Unreadable>;
-
-/// Run `<ask_bin> answer-names <id>` with the asks root in `AGENT_ASK_ROOT`.
-pub fn answer_names(ask_bin: &str, root: &Path, id: &str) -> Result<String, Unreadable> {
-    let out = crate::output(
-        Command::new(ask_bin)
-            .args(["answer-names", id])
-            .env("AGENT_ASK_ROOT", root)
-            .stdin(Stdio::null())
-            .stderr(Stdio::null()),
-    )
-    .map_err(|_| Unreadable)?;
-    if !out.status.success() {
-        return Err(Unreadable);
-    }
-    Ok(String::from_utf8_lossy(&out.stdout)
-        .trim_end_matches('\n')
-        .to_string())
+fn lower(names: Vec<String>) -> Vec<String> {
+    names.iter().map(|n| n.to_lowercase()).collect()
 }
 
 /// Why the ask `spec` (`<id>[=<option>[+<option>]]`) still holds an item: empty once it is
 /// answered, with one of those options when named. `root` is None for an asks root that is no
 /// directory (a host whose asks are not synced: never "no such ask", which reads dead). `notes`
 /// is the notes dir whose sheets a routed ask's row is on (`sheet_rows::notes_dir`).
-pub fn pending(root: Option<&Path>, notes: &Path, spec: &str, names: Names) -> String {
+pub fn pending(root: Option<&Path>, notes: &Path, spec: &str) -> String {
     // gate: aq-ask-pending
     let (id, want) = match spec.split_once('=') {
         Some((i, w)) => (i, w),
@@ -124,7 +107,7 @@ pub fn pending(root: Option<&Path>, notes: &Path, spec: &str, names: Names) -> S
     if want.is_empty() || act_done(&ask) {
         return String::new();
     }
-    named_want(&ask, id, want, names)
+    named_want(&ask, want)
 }
 
 /// What `pending` says of an answered ask whose answer leads with "reopen" while its delivery is
@@ -166,9 +149,9 @@ fn act_done(ask: &Ask) -> bool {
 }
 
 /// Why an answered ask still holds an item that waits on option(s) `want`: empty when the answer
-/// picks one of them, by its first word, by the option agent-ask says it names, or as free text
+/// picks one of them, by its first word, by the option it names (`Ask::answer_names`), or as free text
 /// for a want the ask offers.
-fn named_want(ask: &Ask, id: &str, want: &str, names: Names) -> String {
+fn named_want(ask: &Ask, want: &str) -> String {
     let ans = bare(ask.get("answer").split(' ').next().unwrap_or("")).to_string();
     let said = || if ans.is_empty() { "nothing" } else { &ans };
     let want_l = want.to_lowercase();
@@ -186,9 +169,7 @@ fn named_want(ask: &Ask, id: &str, want: &str, names: Names) -> String {
         return String::new();
     }
     if !ans.is_empty() && !options_text(&opts).is_empty() {
-        let Ok(named) = names(id) else {
-            return format!("answered {ans}, its option unreadable");
-        };
+        let named = lower(ask.answer_names());
         // Free text releases only a want the ask offers.
         if named.is_empty() {
             for o in &opts {
@@ -198,7 +179,7 @@ fn named_want(ask: &Ask, id: &str, want: &str, names: Names) -> String {
                 }
             }
         }
-        if !named.contains('\n') && wrapped.contains(&format!("+{}+", named.to_lowercase())) {
+        if matches!(&named[..], [one] if wrapped.contains(&format!("+{one}+"))) {
             return String::new();
         }
     }
@@ -237,12 +218,8 @@ mod tests {
         s
     }
 
-    fn no_names(_: &str) -> Result<String, Unreadable> {
-        Ok(String::new())
-    }
-
     fn why(s: &Scratch, spec: &str) -> String {
-        pending(Some(&s.0), &s.0.join("notes"), spec, &no_names)
+        pending(Some(&s.0), &s.0.join("notes"), spec)
     }
 
     #[test]
@@ -258,13 +235,10 @@ mod tests {
     #[test]
     fn an_ask_answered_hold_reads_dead_for_the_releasing_option_alone() {
         let s = root_with("ask-hold", &ask("answered", Some("hold"), Some("hold|now")));
-        // agent-ask's answer-names reads the answer `hold` as the option hold
-        let names = |_: &str| Ok("hold".to_string());
-        let said = |spec: &str| pending(Some(&s.0), &s.0.join("notes"), spec, &names);
-        assert_eq!(said("X1=now"), "answered hold, not now");
-        assert!(dead(&said("X1=now")));
+        assert_eq!(why(&s, "X1=now"), "answered hold, not now");
+        assert!(dead(&why(&s, "X1=now")));
         // the item's own tag names every option: any answer wakes it
-        assert_eq!(said("X1=hold+now"), "");
+        assert_eq!(why(&s, "X1=hold+now"), "");
     }
 
     #[test]
@@ -401,11 +375,8 @@ mod tests {
         );
         assert_eq!(why(&s, "X1=go"), "");
         assert_eq!(why(&s, "X1=GO+stop"), "");
-        // agent-ask names the option an answer picks: "go", so "stop" is not it.
-        let go = |_: &str| Ok("go".to_string());
-        let said = pending(Some(&s.0), &s.0.join("notes"), "X1=stop", &go);
-        assert_eq!(said, "answered go, not stop");
-        assert!(dead(&said));
+        assert_eq!(why(&s, "X1=stop"), "answered go, not stop");
+        assert!(dead(&why(&s, "X1=stop")));
     }
 
     #[test]
@@ -425,21 +396,14 @@ mod tests {
     }
 
     #[test]
-    fn answer_names_decides_a_free_text_answer_and_its_failure_holds() {
-        let s = root_with("ask-names", &ask("answered", Some("sure"), Some("go|stop")));
-        let one = |_: &str| Ok("stop".to_string());
-        assert_eq!(pending(Some(&s.0), &s.0.join("notes"), "X1=stop", &one), "");
-        let many = |_: &str| Ok("go\nstop".to_string());
-        assert_eq!(
-            pending(Some(&s.0), &s.0.join("notes"), "X1=stop", &many),
-            "answered sure, not stop"
-        );
-        let fail = |_: &str| Err(Unreadable);
-        assert_eq!(
-            pending(Some(&s.0), &s.0.join("notes"), "X1=stop", &fail),
-            "answered sure, its option unreadable"
-        );
-        assert!(!dead("answered sure, its option unreadable"));
+    fn a_worded_answer_releases_the_one_option_it_names() {
+        let text = |answer| ask("answered", Some(answer), Some("go|stop"));
+        let s = root_with("ask-names", &text("please Stop"));
+        assert_eq!(why(&s, "X1=stop"), "");
+        assert_eq!(why(&s, "X1=go"), "answered please, not go");
+        // Two options named pick neither.
+        let s = root_with("ask-names2", &text("either go or stop"));
+        assert_eq!(why(&s, "X1=stop"), "answered either, not stop");
     }
 
     #[test]
@@ -460,18 +424,10 @@ mod tests {
         assert_eq!(why(&s, "bad id"), "not an ask id");
         assert!(dead("not an ask id"));
         assert_eq!(
-            pending(
-                Some(&s.0.join("nowhere")),
-                &s.0.join("notes"),
-                "X1",
-                &no_names
-            ),
+            pending(Some(&s.0.join("nowhere")), &s.0.join("notes"), "X1"),
             "asks unreadable"
         );
-        assert_eq!(
-            pending(None, &s.0.join("notes"), "X1", &no_names),
-            "asks unreadable"
-        );
+        assert_eq!(pending(None, &s.0.join("notes"), "X1"), "asks unreadable");
         assert!(!dead("asks unreadable"));
     }
 

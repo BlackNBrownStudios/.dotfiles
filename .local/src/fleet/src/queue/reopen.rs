@@ -14,7 +14,8 @@
 //! ask-resume run's item shares the row, returned_free); its cancel stamps come off. `--queue` puts a failed
 //! close back in queued/ instead, as a new run of the same item (settle-after's retry answer, ar-10081): its
 //! launch stamps go as a move to queued drops them, and its row is started as a queued item's is. `--unland`
-//! undoes an ok close on a PR that was not the item's work (unland_pr).
+//! undoes an ok close on a PR that was not the item's work (unland_pr). A reopen to running is refused while
+//! another item is running or in review on its board row; a `--queue` one is held instead (hold's row_wait).
 //!
 //! start starts a queued item of the human's now through writers::start_at_add, with its guards (a low one,
 //! a desk wait and the dispatch hold keep it queued). fleet-dispatch reap calls it for a requeued item of the
@@ -297,6 +298,26 @@ fn returned_free(items: &[Item], slug: &str, f: &Path) -> Result<(), i32> {
     }
 }
 
+/// A failed or unlanded close goes back to running: refused while another item is at work on a row it
+/// works, the caller's own aside. A queued one there waits behind it instead (hold's row_wait, ar-11242).
+fn row_idle(items: &[Item], slug: &str, f: &Path) -> Result<(), i32> {
+    let Some(mine) = Item::read("done", f) else {
+        return Ok(());
+    };
+    let me = env("AGENT_QUEUE_ITEM");
+    let busy = items
+        .iter()
+        .filter(|o| o.state != "queued" && o.slug != me)
+        .find_map(|o| Some((&o.slug, owners::shared_row(&mine, o)?)));
+    match busy {
+        None => Ok(()),
+        Some((o, row)) => Err(die(format!(
+            "{slug} cannot run on row {}, and {o} works that row now: land under it (agent-land <N> --item {o})",
+            split(&row).1
+        ))),
+    }
+}
+
 /// The owner checks of a reopen (the owner checks set makes, over its tags, plan and phases): a cause another live item owns,
 /// or a plan phase another holds, refuses it, as a set of them would.
 pub(super) fn owners_free(items: &[Item], slug: &str, f: &Path) -> Result<(), i32> {
@@ -374,6 +395,8 @@ fn reopen_locked(s: &Setting, r: &Reopen, returned: bool) -> Result<PathBuf, i32
     let items = owners::active_items(&s.dir);
     if returned {
         returned_free(&items, &r.slug, &f)?;
+    } else if !r.queue {
+        row_idle(&items, &r.slug, &f)?;
     }
     owners_free(&items, &r.slug, &f)?;
     let (status, pairs, drops) = reopen_fields(r, &f, returned)?;
@@ -483,6 +506,7 @@ pub fn start(args: &[String]) -> i32 {
         match world(s) {
             Ok(w) => {
                 writers::start_at_add(
+                    s,
                     &w,
                     &f.to_string_lossy(),
                     slug,

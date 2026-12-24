@@ -10,7 +10,6 @@
 //! pushed branch), BENCH_FORGEJO_CMD (host/owner/repo, one a line) and BENCH_MERGEABLE_CMD (true,
 //! false or null for one owner/repo#N); unset or empty reads the real thing.
 
-use super::conf::schedules_sync;
 use super::review::map_file;
 use super::{conf, io, reads};
 use crate::ask::sys::{run, Opt};
@@ -29,7 +28,7 @@ const GRAPHQL: &str = "query($q: String!, $endCursor: String) {
   search(query: $q, type: ISSUE, first: 100, after: $endCursor) {
     pageInfo { hasNextPage endCursor }
     nodes { ... on PullRequest { number title isDraft createdAt updatedAt mergeable isInMergeQueue mergeQueueEntry { enqueuedAt } url headRefName
-      repository { nameWithOwner } commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state contexts(first: 100) { totalCount nodes { ... on StatusContext { context state description } ... on CheckRun { name status } } } } } } } } }
+      repository { nameWithOwner } commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state contexts(first: 100) { totalCount nodes { ... on StatusContext { context state description } ... on CheckRun { name status conclusion checkSuite { workflowRun { databaseId event workflow { databaseId } } } } } } } } } } } }
   }
 }";
 
@@ -37,8 +36,8 @@ const GRAPHQL: &str = "query($q: String!, $endCursor: String) {
 /// checks, contexts} per open PR; enqueued is when its merge queue entry was made (null out of the
 /// queue); commit is the last commit's date, which idle is measured from (updated
 /// moves on a comment, a label or CI churn); checks is the rollup state (SUCCESS, FAILURE, ERROR,
-/// PENDING, EXPECTED) or NONE, and contexts its first 100 checks and statuses (prs.rs reads the
-/// Landing lane from them).
+/// PENDING, EXPECTED) or NONE, and contexts its first 100 checks and statuses (lane.rs reads the
+/// Landing lane and each check's newest run from them).
 const SEARCH_JQ: &str = r#".data.search.nodes[] | select(.number) | {ref: "\(.repository.nameWithOwner)#\(.number)", branch: .headRefName, title, draft: .isDraft,
       created: .createdAt, updated: .updatedAt, commit: .commits.nodes[0].commit.committedDate, mergeable, merge_queue: .isInMergeQueue, enqueued: .mergeQueueEntry.enqueuedAt, url,
       checks: (.commits.nodes[0].commit.statusCheckRollup.state // "NONE"), contexts: .commits.nodes[0].commit.statusCheckRollup.contexts}"#;
@@ -94,7 +93,7 @@ fn search() -> Result<Vec<Value>, String> {
 
 /// The repo list, one cached read for the Forgejo repos and the branches.
 fn repo_list(cache: &io::Cache) -> Result<Value, String> {
-    let (rc, text) = cache.read(&[schedules_sync(), "repos".into()]);
+    let (rc, text) = cache.read(&[crate::schedules::program(), "repos".into()]);
     if rc != 0 {
         return Err("schedules-sync repos failed".into());
     }
@@ -122,7 +121,7 @@ fn forgejo_repos(cache: &io::Cache) -> Result<Vec<String>, String> {
 /// to land. ref keeps the host (host/owner/repo#44), so the GitHub mirror's own #44 is a different
 /// PR. A repo whose store cannot be read fails the whole read: nothing is left silently out.
 fn forgejo_prs(repos: &[String]) -> Result<Vec<Value>, String> {
-    let ss = schedules_sync();
+    let ss = crate::schedules::program();
     let mut out = Vec::new();
     for r in repos {
         let got = run(
@@ -164,7 +163,7 @@ fn checkout_branches(dir: &str, repo: &str, list: &Value) -> Option<Vec<Value>> 
             |r| format!("{}/{}", r.at("host").text(), repo),
         );
     let store = run(
-        &[&schedules_sync(), "prs", &key, "--state", "all"],
+        &[&crate::schedules::program(), "prs", &key, "--state", "all"],
         &Opt::quiet(),
     );
     let prs = store.ok().then(|| json::parse(&store.out)).flatten()?;
@@ -299,16 +298,12 @@ fn off_repos(prs: &[Value]) -> Result<Vec<String>, String> {
         (r.code, r.out.trim().to_string())
     };
     let mut machine =
-        crate::queue::additem::Machine::new(std::env::var("PROJECT_MACHINE_PROFILE").ok(), &runner);
-    // A project that names no client is visible everywhere, and notes is asked its profile only
-    // about a client's project (project_visible in project-name.sh).
-    let mut visible =
-        |p: &str| reg.project_visible(p, "") || reg.project_visible(p, &machine.profile());
+        crate::machine::Machine::new(std::env::var("PROJECT_MACHINE_PROFILE").ok(), &runner);
     Ok(names
         .into_iter()
         .filter(|repo| {
             let p = reg.canonical(repo);
-            off.contains(&p.as_str()) || !visible(&p)
+            off.contains(&p.as_str()) || !machine.sees(&reg, &p)
         })
         .collect())
 }

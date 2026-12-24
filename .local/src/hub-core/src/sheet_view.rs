@@ -445,7 +445,7 @@ mod tests {
                 (5, "running".to_string()),
                 (9, "queued ~11-11".to_string()),
             ],
-            "a backlog row with no item gets no words"
+            "a board row with no item gets no words"
         );
         // `hub ui-text` grades every hint: the page walk reads each Shown by its own role.
         let page = json!({"hints": hints(&feed, &[stats(28, 0)])});

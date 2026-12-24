@@ -84,7 +84,7 @@ owners_all() {
     chmod +x "$HOME/.local/bin/$name"
   done
   # The tracked links into the fleet crate's build: fronts whose --version passes (agent-usage: lease_keys_all).
-  for name in agent-queue agent-land claude-acct agent-ask fleet-bench fleet-dispatch fleet-sessions fleet-forge fleet-shepherd agent-core agentctl-session-outcomes; do
+  for name in agent-queue agent-land claude-acct agent-ask day-log fleet-bench fleet-dispatch fleet-sessions judge-eval fleet-forge fleet-shepherd agent-core agentctl-session-outcomes release-state; do
     printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/$name"
     chmod +x "$HOME/.local/bin/$name"
   done
@@ -97,9 +97,12 @@ owners_all() {
   : >"$FLEET_NODE_KLOG"
   mkdir -p "$HOME/.agent/watches"
   export AGENT_STORE_DIR="$HOME/.agent"
-  # No project for release-window to cut, so no release checkout is needed (release_needs has its own test).
+  # No project for release-window to cut, so no release checkout is needed (checkout_needs has its own tests).
   export RELEASE_CUT_CONF="$SANDBOX/release-cut.json"
   echo '{"_doc": "fixture"}' >"$RELEASE_CUT_CONF"
+  # An empty project map: no repo to clone, and ready names a map it cannot read.
+  export PROJECT_MAP_FILE="$SANDBOX/project-map.json"
+  echo '{"paths": {}}' >"$PROJECT_MAP_FILE"
 }
 
 # lease_keys_all -> each key file a fleet-lease lane reads, its path asked of a model-lane stub, a harness map,
@@ -178,6 +181,46 @@ lease_keys_all() {
   run "$FLEET_NODE" ready
   assert_success
   assert_output ''
+}
+
+@test "ready names every project-map repo with no checkout, release-cut or not, and is silent on a present one and a client's (ar-11156)" {
+  lease_ready_all
+  mkdir -p "$SANDBOX/present/.git"
+  export PROJECT_MAP_FILE="$SANDBOX/project-map.json"
+  jq -n --arg p "$SANDBOX/present" --arg m "$SANDBOX/missing" --arg c "$SANDBOX/client-repo" \
+    '{paths: {($p): "present", ($m): "missing", ($c): "acme"}, trackers: {acme: {client: "acme-co"}}}' >"$PROJECT_MAP_FILE"
+  # release-window cuts none of them: the check is the map's, not the cut config's.
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "missing: no git checkout at $SANDBOX/missing: clone missing there"
+  refute_output --partial 'release-window cannot cut'
+  refute_output --partial 'present'
+  refute_output --partial 'acme'
+  # A client's project release-window cuts is named: this host needs its tags, whoever owns the repo.
+  echo '{"acme": {}}' >"$RELEASE_CUT_CONF"
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "acme: no git checkout at $SANDBOX/client-repo, so release-window cannot cut it"
+  echo '{"_doc": "fixture"}' >"$RELEASE_CUT_CONF"
+  # A directory with no .git (a failed clone) is still missing.
+  mkdir -p "$SANDBOX/missing"
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "missing: no git checkout at $SANDBOX/missing"
+  # Cloned, the repo needs nothing more.
+  mkdir -p "$SANDBOX/missing/.git"
+  run "$FLEET_NODE" ready
+  assert_success
+  assert_output ''
+  # A map that is absent or no JSON is named: nothing was checked, which is not "nothing is missing".
+  echo '{' >"$PROJECT_MAP_FILE"
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "no readable project map at $PROJECT_MAP_FILE"
+  rm "$PROJECT_MAP_FILE"
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "no readable project map at $PROJECT_MAP_FILE"
 }
 
 @test "one account with no token is enough to fail ready claude" {

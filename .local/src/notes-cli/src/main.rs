@@ -28,6 +28,7 @@ mod focus;
 mod focus_move;
 mod focus_sweep;
 mod gate;
+mod headings;
 mod history;
 mod improve;
 mod inbox;
@@ -40,6 +41,7 @@ mod knowledge_gate;
 mod knowledge_hubs;
 mod knowledge_lint;
 mod knowledge_mv;
+mod knowledge_read;
 mod knowledge_registry;
 mod knowledge_repo;
 mod knowledge_retired;
@@ -419,8 +421,7 @@ enum Cmd {
         item: Option<String>,
         /// The whole record replayed into the chain's steps, inbox to done: per step what it holds,
         /// its oldest, in and out over 1h, 6h and 24h, done as ok, failed and cancelled with its
-        /// lead from the add, dwell p50/p90 in minutes; `fleet-bench chain` sets inbox open against
-        /// the live inbox as chain_inbox_drift
+        /// lead from the add, dwell p50/p90 in minutes
         #[arg(long, conflicts_with_all = ["day", "days", "project", "id", "action", "by", "item"])]
         steps: bool,
         #[command(flatten)]
@@ -788,7 +789,7 @@ enum PtaskCmd {
         /// Only the rows of this release (`vX.Y.Z`), open or later
         #[arg(long, value_name = "VERSION")]
         version: Option<String>,
-        /// Every open row on the sheet, whichever release it is aimed at
+        /// Every open row on the sheet, whichever release it is aimed at, `## Waiting` included
         #[arg(long)]
         all: bool,
     },
@@ -826,7 +827,7 @@ enum PtaskCmd {
         /// with the same cause is its twin (exit 3), and `retire` closes it once the cause clears.
         /// Only a named writer (a runner, a vouched --origin) may key a row by cause, and a machine
         /// writer's vouched --origin must, but for an origin whose rows another record owns (a
-        /// plan, a queue item, an ask, project-stage-check, credit-backfill, comms)
+        /// plan, a queue item, an ask, project-stage-check, comms)
         #[arg(long, value_name = "ID")]
         cause: Option<String>,
         /// The PR the row is about (`<owner>/<repo>#<N>`): with it or --cause, a machine filing
@@ -864,8 +865,8 @@ enum PtaskCmd {
         /// No checkable artifact exists, and this is why
         #[arg(long, value_name = "WHY")]
         unverified: Option<String>,
-        /// The day it closed, YYYY-MM-DD, when that is not today (a backfill closes a row on the
-        /// day its PR merged). Never a future day
+        /// The day it closed, YYYY-MM-DD, when that is not today (a row closed after
+        /// the day its PR merged). Never a future day
         #[arg(long, value_name = "DAY")]
         on: Option<String>,
         /// What happens to its open children: `drop` closes each with this row's stamp, an id
@@ -880,18 +881,6 @@ enum PtaskCmd {
     /// with --proof. Only that writer may run it; a started row stays. Call it only after a
     /// complete read of the source: an unreadable source keeps everything, so do not call it then
     Retire(project_tasks::RetireArgs),
-    /// Re-date a closed row's `done:` day (a backfill that stamped the apply day). The row is
-    /// picked by its id and must already be closed with a `done:` day
-    Redate {
-        /// The day it closed, YYYY-MM-DD; never a future day
-        #[arg(long, value_name = "DAY")]
-        on: String,
-        /// Print `id<TAB>old<TAB>new` and write nothing
-        #[arg(long)]
-        dry_run: bool,
-        /// The row's id, as `ar-142`
-        id: String,
-    },
     /// Set who does the open row with this id as its `#owner/` tag, replacing the one it had; the
     /// row stays where it is and keeps its id. To `agent` it must pass the board's ready door, and
     /// an active queue item working it is re-pointed (`agent-queue rehome`). Not intake, so the
@@ -913,6 +902,9 @@ enum PtaskCmd {
         /// What made the close false: `notes log --id <id>` shows it on the `reopened` event (the record keeps a week); the row keeps no trace of it
         #[arg(long, value_name = "WHY")]
         why: String,
+        /// Drop the row's `#at/` hold too: it was set for the work before the close
+        #[arg(long)]
+        drop_hold: bool,
         /// The row's id, as `ar-142`
         id: String,
     },
@@ -1283,6 +1275,8 @@ struct RecordArgs {
 
 #[derive(Subcommand)]
 enum KnowledgeCmd {
+    #[command(flatten)]
+    Read(knowledge_read::Cmd),
     /// Write knowledge/SCHEMA.md, the article contract, from the built-in template, and
     /// regenerate knowledge/README.md, the hub's front door
     Init {

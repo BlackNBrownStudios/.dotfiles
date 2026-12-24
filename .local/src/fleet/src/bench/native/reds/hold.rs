@@ -7,7 +7,7 @@
 
 use super::super::{conf, io};
 use super::live;
-use crate::bench::{holds, outcomes, triage};
+use crate::bench::{holds, triage};
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::test_pick::{Config, Judge};
@@ -19,7 +19,7 @@ pub struct Ledger(Option<Vec<Value>>);
 
 impl Ledger {
     pub fn read() -> Ledger {
-        let out = io::command_ok(&[&conf::schedules_sync(), "repos"]);
+        let out = io::command_ok(&[&crate::schedules::program(), "repos"]);
         Ledger(out.and_then(|o| match json::parse(&o) {
             Some(Value::Arr(v)) => Some(v),
             _ => None,
@@ -59,7 +59,7 @@ impl Ledger {
     }
 
     /// The one old -> new slug map of fleet-bench: each owner/repo of `slugs` the ledger does not
-    /// list that moved (`fleet-forge moved`) to one it lists, under its lowercased old slug. A record
+    /// list that moved (`crate::moved`) to one it lists, under its lowercased old slug. A record
     /// keeps its repo's slug at the time, and a moved repo's old slug is in no list
     /// (Kblack0610/.dotfiles became kblack0610-lab/.dotfiles on 2026-12-08, then
     /// BlackNBrownStudios/.dotfiles). A repo that did not move, a failed read, an unreadable list,
@@ -107,8 +107,8 @@ pub fn ci_moved(ledger: &Ledger) -> Value {
         }
     }
     let newest = conf::outcomes_dir()
-        .and_then(|d| outcomes::files(&d))
-        .and_then(|f| outcomes::newest(&f, None))
+        .and_then(|d| crate::outcomes::files(&d))
+        .and_then(|f| crate::outcomes::newest(&f, None))
         .unwrap_or_default();
     for row in newest.values().filter_map(|r| json::parse(r)) {
         for pr in row.at("prs").items() {
@@ -126,7 +126,7 @@ fn runs(ledger: &Ledger, repo: &str) -> Result<Vec<Value>, i32> {
     if name == "prs-only" {
         return Err(5);
     }
-    let rows = crate::sessions::runs::main_runs(&conf::schedules_sync(), &name, Some(&base))
+    let rows = crate::sessions::runs::main_runs(&crate::schedules::program(), &name, Some(&base))
         .map_err(|(rc, _)| rc)?;
     let Some(Value::Arr(rows)) = json::parse(&rows) else {
         return Err(1);
@@ -150,8 +150,7 @@ fn memo(key: &str, read: impl FnOnce() -> Option<String>) -> Option<String> {
     let _ = std::fs::create_dir_all(&dir);
     purge(&dir);
     // a temp file beside it, renamed over: concurrent readers share the dir
-    let tmp = dir.join(format!(".hold_{key}.{}.tmp", std::process::id()));
-    let _ = agent_core::files::replace_private(&tmp, &file, format!("{out}\n").as_bytes());
+    let _ = agent_core::files::replace_private(&file, format!("{out}\n").as_bytes());
     Some(out)
 }
 

@@ -2,9 +2,9 @@
 //! runs this verb itself (`main_with`); the bash entry no longer has one.
 //!
 //! - this file: the settings (each the entry's default, read here since the bash `: "${X:=...}"`
-//!   defaults are never exported), the dispatch, list, verdict, dream, shepherd, ablate, release,
-//!   the scorecard's two sections, and what fleet-triage asks through the store (canary-tasks,
+//!   defaults are never exported), the dispatch, list, verdict, ablate, release, the scorecard's two sections, and what fleet-triage asks through the store (canary-tasks,
 //!   canary-retire, canary-source-why) until it is ported (P23);
+//! - `pairs`: the model pair set's due lanes, which fleet-triage asks as canary-pair-due;
 //! - `tree`: start, score and verify, which move a checkout and run an oracle in it;
 //! - `harvest_run`: the harvest pass, merged PRs that added their own tests turned into tasks;
 //! - `matrix`: the task matrix of one harness.
@@ -32,10 +32,14 @@
 
 mod harvest_run;
 mod matrix;
+pub(crate) mod pairs;
 mod tree;
 
-use super::{canary as can, outcomes, sample};
+use super::native::conf;
+use super::{canary as can, sample, sources_read};
+use crate::call::strs;
 use crate::json::{self, Value};
+use crate::queue;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -43,7 +47,7 @@ use std::process::{Command, Output, Stdio};
 /// entry's CANARY_RELEASE_CANCEL (canary_known) until it is ported.
 pub const RELEASE_CANCEL: &str = "canary: back to its lane";
 
-const USAGE: &str = "usage: fleet-bench canary list [--by harness,model[,pts]] [--json] | verify [id...] | release <slug> --why <text> | start <id> | score <id> | verdict <run> [--json] | matrix [--harness h] [--days N] [--json] | ablate [--json] | shepherd [--days N] [--json] | dream [--days N] [--json] | harvest [--days N] [--dry-run] | section lanes|matrix";
+const USAGE: &str = "usage: fleet-bench canary list [--by harness,model[,pts|,version]] [--json] | verify [id...] | release <slug> --why <text> | start <id> | score <id> | verdict <run> [--json] | matrix [--harness h] [--days N] [--json] | ablate [--json] | harvest [--days N] [--dry-run] | section lanes|matrix";
 
 pub(crate) fn say(m: &str) {
     eprintln!("fleet-bench: {m}");
@@ -62,7 +66,7 @@ pub(crate) struct Env {
     pub harvest_log: PathBuf,
     pub harvest_cfg: PathBuf,
     pub oracles: PathBuf,
-    pub queue: Vec<String>,
+    pub queue: Queue,
     pub timeout: String,
     pub wrap: String,
     pub harness: String,
@@ -75,10 +79,6 @@ pub(crate) struct Env {
     pub kinds: PathBuf,
     pub project_map: PathBuf,
     pub outcomes_dir: PathBuf,
-    pub tokens_dir: PathBuf,
-    pub cost_file: PathBuf,
-    pub passes: PathBuf,
-    pub dream_trial: PathBuf,
     pub done_items: Vec<String>,
     pub pr_view: Vec<String>,
     pub item: String,
@@ -127,16 +127,13 @@ impl Env {
                 format!("{tasks_dir}/../canary-oracles")
             })
             .into(),
-            queue: cmd_or("BENCH_CANARY_QUEUE_CMD", "agent-queue"),
+            queue: Queue::from_env(),
             timeout: or("BENCH_CANARY_TIMEOUT", || "900".into()),
             wrap: var("BENCH_CANARY_WRAP"),
             harness: var("BENCH_CANARY_HARNESS"),
             model: var("BENCH_CANARY_MODEL"),
             run_log: var("BENCH_CANARY_RUN_LOG"),
-            done_items: cmd_or(
-                "BENCH_DONE_ITEMS_CMD",
-                "agent-queue list --json --cached --state done --brief",
-            ),
+            done_items: sources_read::words(&conf::get("BENCH_DONE_ITEMS_CMD")),
             pr_view: cmd_or("BENCH_PR_VIEW_CMD", "forge-pr view"),
             item: var("AGENT_QUEUE_ITEM"),
             name: or("AGENTCTL_NAME", || "fleet-bench".into()),
@@ -148,16 +145,13 @@ impl Env {
 
     /// The config files and stores the verbs read, each from its variable else its default.
     fn files(h: &dyn Fn(&str) -> String) -> Env {
-        let state = or("XDG_STATE_HOME", || h(".local/state"));
-        let pubr = or("DOTFILES", || h(".dotfiles"));
-        let privr = or("DOTFILES_PRIVATE", || h(".dotfiles-private"));
         let path = |k: &str, rel: &str| PathBuf::from(or(k, || h(rel)));
         Env {
             harvest_cfg: path(
                 "BENCH_CANARY_HARVEST",
                 ".config/fleet-bench/canary-harvest.json",
             ),
-            config_repos: or("BENCH_CANARY_CONFIG_REPOS", || format!("{pubr}:{privr}")),
+            config_repos: crate::bench::native::conf::get("BENCH_CANARY_CONFIG_REPOS"),
             ablation: path(
                 "BENCH_CANARY_ABLATION",
                 ".config/fleet-bench/canary-ablation",
@@ -173,16 +167,6 @@ impl Env {
             })
             .into(),
             outcomes_dir: agent_core::store::env_dir("BENCH_OUTCOMES_DIR", "outcomes"),
-            tokens_dir: agent_core::store::env_dir("BENCH_TOKENS_DIR", "token-usage"),
-            cost_file: or("BENCH_FLEET_COST_FILE", || {
-                format!("{state}/fleet/fleet-cost.json")
-            })
-            .into(),
-            passes: agent_core::store::env_dir("FLEET_SHEPHERD_DIR", "shepherd").join("passes.tsv"),
-            dream_trial: match var("DREAM_TRIAL_FILE") {
-                f if !f.is_empty() => f.into(),
-                _ => agent_core::store::path("dreams").join("trial.tsv"),
-            },
             ..Env::default()
         }
     }
@@ -231,10 +215,59 @@ impl Env {
             &[],
         );
     }
+}
 
-    /// The queue command with `args` after it.
-    fn queue_cmd(&self, args: &[&str]) -> Option<Command> {
-        cmd(&self.queue, args)
+/// The queue the canary reads and cancels its runs in: this crate's own, or the program
+/// BENCH_CANARY_QUEUE_CMD names.
+#[derive(Default)]
+pub(crate) enum Queue {
+    #[default]
+    Own,
+    Cmd(Vec<String>),
+}
+
+impl Queue {
+    pub(crate) fn from_env() -> Queue {
+        match cmd_or("BENCH_CANARY_QUEUE_CMD", "") {
+            words if words.is_empty() => Queue::Own,
+            words => Queue::Cmd(words),
+        }
+    }
+
+    /// The item `show <slug> --json` prints; none when there is none.
+    fn item(&self, slug: &str) -> Option<String> {
+        self.read(&["show", slug, "--json"])
+    }
+
+    /// A read verb's stdout; none when it fails.
+    fn read(&self, args: &[&str]) -> Option<String> {
+        match self {
+            Queue::Own => queue::hub::run(&strs(args))?.ok(),
+            Queue::Cmd(words) => stdout_ok(cmd(words, args)),
+        }
+    }
+
+    /// Cancel `slug`; Err with all the queue said when it does not.
+    fn cancel(&self, slug: &str, why: &str) -> Result<(), String> {
+        let args = ["drop", slug, "--why", why];
+        let (ok, said) = match self {
+            Queue::Own => {
+                let r = queue::TOOL.call(&args).run_both();
+                (r.rc == 0, r.out)
+            }
+            Queue::Cmd(words) => match output(cmd(words, &args)) {
+                Some(o) => (
+                    o.status.success(),
+                    String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).into_owned(),
+                ),
+                None => (false, String::new()),
+            },
+        };
+        if ok {
+            Ok(())
+        } else {
+            Err(said)
+        }
     }
 }
 
@@ -312,7 +345,7 @@ pub(crate) fn read_tasks(files: &[PathBuf]) -> Result<Vec<Value>, (Vec<Value>, S
     let mut out = Vec::new();
     for f in files {
         let before = out.len();
-        let read = outcomes::read(f).ok().is_some_and(|text| {
+        let read = crate::outcomes::read(f).ok().is_some_and(|text| {
             json::stream(&text).all(|r| match r.map(|(v, _)| (can::task_ok(&v), v)) {
                 Ok((Ok(true), v)) => {
                     out.push(v);
@@ -347,7 +380,7 @@ pub fn verb(args: &[String]) -> i32 {
     };
     match sub {
         "list" => list(&env, rest),
-        "shepherd" | "dream" | "verdict" | "ablate" => store_op(&env, sub, rest),
+        "verdict" | "ablate" => store_op(&env, sub, rest),
         "verify" => tree::verify(&env, rest),
         "start" => tree::start(&env, rest),
         "score" => tree::score(&env, rest),
@@ -358,34 +391,15 @@ pub fn verb(args: &[String]) -> i32 {
     }
 }
 
-const SUBS: [&str; 12] = [
-    "list", "shepherd", "dream", "verify", "release", "start", "score", "verdict", "matrix",
-    "ablate", "harvest", "section",
+const SUBS: [&str; 10] = [
+    "list", "verify", "release", "start", "score", "verdict", "matrix", "ablate", "harvest",
+    "section",
 ];
 
-/// dream, shepherd, ablate and verdict are the store's ops, the verb's words after `--`.
+/// ablate and verdict are the store's ops, the verb's words after `--`.
 fn store_op(env: &Env, sub: &str, rest: &[String]) -> i32 {
-    let now = env.now.to_string();
     let path = |p: &Path| p.to_string_lossy().into_owned();
     let head: Vec<String> = match sub {
-        "shepherd" => vec![
-            "canary-shepherd".into(),
-            "--passes".into(),
-            path(&env.passes),
-            "--now".into(),
-            now,
-        ],
-        "dream" => vec![
-            "canary-dream".into(),
-            "--trial".into(),
-            path(&env.dream_trial),
-            "--tokens-dir".into(),
-            path(&env.tokens_dir),
-            "--live".into(),
-            path(&env.cost_file),
-            "--now".into(),
-            now,
-        ],
         "verdict" => vec![
             "canary-verdict".into(),
             "--canary".into(),
@@ -407,8 +421,10 @@ fn store_op(env: &Env, sub: &str, rest: &[String]) -> i32 {
     super::cli::run(&all)
 }
 
-/// canary list [--by harness,model[,pts]] [--json]: each task with its newest score, or one row per
-/// lane (and with pts, per lane and task size).
+/// canary list [--by harness,model[,pts|,version]] [--json]: each task with its newest score, or one
+/// row per lane (with pts, per lane and task size; with version, per lane and Claude Code version, so
+/// a model's runs compare with another's under one version: cost per passed task is cost_per_run /
+/// pass_rate).
 fn list(env: &Env, args: &[String]) -> i32 {
     let (mut by, mut json) = (String::new(), false);
     let mut it = args.iter();
@@ -423,16 +439,18 @@ fn list(env: &Env, args: &[String]) -> i32 {
             },
             "--json" => json = true,
             _ => {
-                say("usage: fleet-bench canary list [--by harness,model[,pts]] [--json]");
+                say("usage: fleet-bench canary list [--by harness,model[,pts|,version]] [--json]");
                 return 2;
             }
         }
     }
     let line: fn(&Value) -> String = match by.as_str() {
         "" => can::task_line,
-        "harness,model" | "harness,model,pts" => can::lane_line,
+        "harness,model" | "harness,model,pts" | "harness,model,version" => can::lane_line,
         _ => {
-            say("canary list: --by takes harness,model or harness,model,pts");
+            say(
+                "canary list: --by takes harness,model, harness,model,pts or harness,model,version",
+            );
             return 2;
         }
     };
@@ -443,7 +461,7 @@ fn list(env: &Env, args: &[String]) -> i32 {
                 .map_err(|e| (e, 1))
         })
     } else {
-        lane_rows(env, by.ends_with(",pts"))
+        lane_rows(env, by.ends_with(",pts"), by.ends_with(",version"))
     };
     match rows {
         Ok(rows) => {
@@ -471,17 +489,18 @@ fn form(rows: &[Value], json: bool, line: fn(&Value) -> String) -> String {
 }
 
 /// canary_lanes: one row per lane over every score, joined to the newest outcome of each session it
-/// names; with `pts`, per lane and task size. The error carries its exit code.
-fn lane_rows(env: &Env, pts: bool) -> Result<Vec<Value>, (String, i32)> {
+/// names; with `pts`, per lane and task size; with `version`, per lane and Claude Code version. The
+/// error carries its exit code.
+fn lane_rows(env: &Env, pts: bool, version: bool) -> Result<Vec<Value>, (String, i32)> {
     let tasks = match pts {
         true => Some(env.tasks(&[]).map_err(|e| (e, 2))?),
         false => None,
     };
     let read = |e: String| (e, 1);
     let scores = env.scores_file();
-    let ids = outcomes::ids(&scores).map_err(read)?;
-    let files = outcomes::files(&env.outcomes_dir).map_err(read)?;
-    let os = outcomes::newest(&files, Some(&ids))
+    let ids = crate::outcomes::ids(&scores).map_err(read)?;
+    let files = crate::outcomes::files(&env.outcomes_dir).map_err(read)?;
+    let os = crate::outcomes::newest(&files, Some(&ids))
         .map_err(read)?
         .values()
         .map(|t| json::parse(t).ok_or_else(|| (format!("an outcome row is no JSON: {t}"), 1)))
@@ -490,6 +509,7 @@ fn lane_rows(env: &Env, pts: bool) -> Result<Vec<Value>, (String, i32)> {
         env.scores().map_err(read)?,
         &os,
         tasks.as_deref(),
+        version,
     ))
 }
 
@@ -502,7 +522,7 @@ const MATRIX_NOTE: &str = "Codex on every kind by stack, then each run mode (`fl
 fn section(env: &Env, args: &[String]) -> i32 {
     let body = match args.first().map(String::as_str) {
         Some("lanes") if args.len() == 1 => {
-            let rows = match lane_rows(env, false) {
+            let rows = match lane_rows(env, false, false) {
                 Ok(r) => r,
                 Err(_) => {
                     println!("## Canary lanes\n\n{LANES_NOTE}\n\n- canary lanes: ? (scores or outcomes unreadable)");
@@ -565,7 +585,7 @@ fn release(env: &Env, args: &[String]) -> i32 {
         say("canary release: --why <text> says what holds it");
         return 2;
     }
-    let Some(it) = stdout_ok(env.queue_cmd(&["show", slug, "--json"])) else {
+    let Some(it) = env.queue.item(slug) else {
         say(&format!("canary release: no queue item {slug}"));
         return 1;
     };
@@ -577,11 +597,8 @@ fn release(env: &Env, args: &[String]) -> i32 {
         return 1;
     }
     let why = format!("{RELEASE_CANCEL}: {why}");
-    let ok = env
-        .queue_cmd(&["drop", slug, "--why", &why])
-        .and_then(|mut c| crate::status(c.stdin(Stdio::null()).stdout(Stdio::null())).ok())
-        .is_some_and(|s| s.success());
-    if !ok {
+    if let Err(said) = env.queue.cancel(slug, &why) {
+        eprint!("{said}");
         say(&format!("canary release: could not cancel {slug}"));
         return 1;
     }
@@ -591,8 +608,8 @@ fn release(env: &Env, args: &[String]) -> i32 {
 /// canary_retire: each queued canary item of an earlier week than `week` (none under an ablation
 /// context, whose cell holds across weeks) cancelled; false when the queue is unreadable or a cancel
 /// fails, each said.
-pub(crate) fn retire(queue: &[String], week: &str) -> bool {
-    let Some(items) = stdout_ok(cmd(queue, &["list", "--json", "--state", "queued"])) else {
+pub(crate) fn retire(queue: &Queue, week: &str) -> bool {
+    let Some(items) = queue.read(&["list", "--json", "--state", "queued"]) else {
         say("canary: the queue is unreadable, so no earlier week's run is retired");
         return false;
     };
@@ -609,13 +626,10 @@ pub(crate) fn retire(queue: &[String], week: &str) -> bool {
         let Some(slug) = v.at("slug").as_str().filter(|s| old && !s.is_empty()) else {
             continue;
         };
-        match output(cmd(queue, &["drop", slug, "--why", &why])) {
-            Some(o) if o.status.success() => n += 1,
-            o => {
-                let text =
-                    o.map(|o| String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).into_owned());
-                let text = text.unwrap_or_default();
-                let last = text
+        match queue.cancel(slug, &why) {
+            Ok(()) => n += 1,
+            Err(said) => {
+                let last = said
                     .trim_end_matches('\n')
                     .rsplit('\n')
                     .next()

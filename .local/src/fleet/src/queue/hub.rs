@@ -1,11 +1,11 @@
 //! The queue's read verbs in the hub's own process: `list`, `stats` and `show <slug> --json`, run by
 //! hub-core for agent-web and the hub TUI where each used to spawn `agent-queue` (P10). The verb is
 //! the one the binary runs (lists.rs, stats.rs), so no second reader of the item files exists;
-//! only where its lines and refusals go differs. On this thread they are kept (`said`, `out`) and
+//! only where its lines and refusals go differs. On this thread they are kept (`said`, `keep`) and
 //! handed back as the stdout and the stderr the spawned verb would have had, Err on a non-zero exit.
 //!
-//! The glue programs the hold world runs (`agent-queue glue pr-state`) stay `bin/agent-queue`
-//! (`Setting::entry`, not the hub's own exe), the one program that answers them.
+//! Kept per thread, as hub-core reads on many at once; a command-line tool, which runs one verb at a
+//! time and needs what a verb's children print too, calls through crate::kept.
 
 use std::cell::RefCell;
 
@@ -18,11 +18,6 @@ struct Kept {
 
 thread_local! {
     static KEPT: RefCell<Option<Kept>> = const { RefCell::new(None) };
-}
-
-/// Whether a verb of this thread runs for the hub (so its glue entry is `bin/agent-queue`).
-pub(super) fn active() -> bool {
-    KEPT.with(|k| k.borrow().is_some())
 }
 
 /// A refusal or warning line: kept for the hub's caller when one runs, else on stderr.
@@ -38,12 +33,12 @@ pub(super) fn said(line: String) {
     }
 }
 
-/// A line of stdout: kept for the hub's caller when one runs, else printed.
-pub(super) fn out(line: &str) -> bool {
+/// Lines of stdout: kept for the hub's caller when one runs; false when the caller prints them.
+pub(super) fn keep(lines: &[String]) -> bool {
     KEPT.with(|k| {
         k.borrow_mut()
             .as_mut()
-            .map(|k| k.out.push(line.to_string()))
+            .map(|k| k.out.extend_from_slice(lines))
             .is_some()
     })
 }
@@ -91,6 +86,15 @@ pub fn run(args: &[String]) -> Option<Result<String, String>> {
     if !runs(args) {
         return None;
     }
+    // A test's stub is a program, so this call swaps nothing of the process's own.
+    if crate::kept::stub(super::TOOL.name).is_some() {
+        let words: Vec<&str> = args.iter().map(String::as_str).collect();
+        let r = super::TOOL.call(&words).run();
+        return Some(match r.rc {
+            0 => Ok(r.out),
+            _ => Err(r.err.trim_end().to_string()),
+        });
+    }
     let verb: fn(&[String]) -> i32 = match args[0].as_str() {
         "list" => super::lists::list,
         "stats" => super::stats::stats,
@@ -113,6 +117,10 @@ pub fn run(args: &[String]) -> Option<Result<String, String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn active() -> bool {
+        KEPT.with(|k| k.borrow().is_some())
+    }
 
     fn args(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
@@ -158,6 +166,21 @@ mod tests {
 
     #[test]
     fn lines_outside_a_run_go_to_the_process() {
-        assert!(!out("x"));
+        assert!(!keep(&args(&["x"])));
+    }
+
+    #[test]
+    fn a_kept_read_never_waits_for_stdout() {
+        // `hub --once` held stdout while it waited for this read (ar-11140).
+        let _held = std::io::stdout().lock();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let capture = Capture::open().expect("free");
+            super::super::reads::print(&args(&["x"]));
+            let _ = tx.send(capture.close().out);
+        });
+        // Reached only when the read is stuck on the lock: it has no I/O to be slow on.
+        let stuck = std::time::Duration::from_secs(10);
+        assert_eq!(rx.recv_timeout(stuck), Ok(args(&["x"])));
     }
 }

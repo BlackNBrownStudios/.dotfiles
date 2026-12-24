@@ -5,7 +5,7 @@
 //! `notes ingest record` is spawned by the process that holds the queue lock, so every chain log line
 //! is written by the lock's holder, and it never inherits the lock: a detached child of it would keep
 //! `.lock` held after its holder let go (agent_queue_lock.bats, ar-5532). The wake is
-//! lib/dispatch-wake.sh's, run through bash: its store dir is written only by that file (store_dir --write).
+//! lib/dispatch-wake.sh, run as a program: the wake file is written only there.
 //!
 //! Best effort, as chain_event was: a record that fails is a stderr line, never a failed verb.
 
@@ -27,22 +27,19 @@ pub struct Event<'a> {
     pub wake_lib: &'a str,
 }
 
-/// `dispatch_wake <why>` or another of the wake lib's functions, its failures its own.
-fn wake(lib: &str, func: &str, why: &str) {
+/// The wake lib's name in the shared `lib/`.
+pub(crate) const WAKE_LIB: &str = "dispatch-wake.sh";
+
+/// `dispatch-wake.sh <verb> <why>`: `wake`, or `holder` for the lease holder's. Its failures are its own.
+pub(crate) fn wake(lib: &str, verb: &str, why: &str) {
     if lib.is_empty() {
         return;
     }
     let mut cmd = Command::new("bash");
-    cmd.args([
-        "-c",
-        &format!(". \"$1\" && {func} \"$2\""),
-        "item-event",
-        lib,
-        why,
-    ])
-    .stdin(Stdio::null())
-    .stdout(Stdio::null())
-    .stderr(Stdio::null());
+    cmd.args([lib, verb, why])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     let _ = crate::output(&mut cmd);
 }
 
@@ -93,7 +90,7 @@ pub fn record(e: &Event) {
     let slug = hold::head(f, "slug");
     let woke = format!("{} {slug}", e.action);
     if (e.action == "item-added" && e.to == "queued") || e.to == "done" {
-        wake(e.wake_lib, "dispatch_wake", &woke);
+        wake(e.wake_lib, "wake", &woke);
     }
     let row = hold::item_row(f);
     let id = row.split_once(':').map_or("", |(_, k)| k);
@@ -126,6 +123,6 @@ pub fn record(e: &Event) {
     }
     chain_event("queue", e.action, &hold::head(f, "project"), &title, &flags);
     if e.to == "done" {
-        wake(e.wake_lib, "dispatch_wake_holder", &woke);
+        wake(e.wake_lib, "holder", &woke);
     }
 }

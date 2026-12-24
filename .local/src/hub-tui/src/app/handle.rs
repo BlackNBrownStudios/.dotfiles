@@ -777,6 +777,23 @@ impl App {
         }
     }
 
+    /// What `q` names on the Sessions tab: an inner tab or a section (`runners`, `fleet`,
+    /// `shepherd`), the table under a query after `sessions` (a lane's link: `sessions
+    /// harness:=codex model:=sol`), else the session to open.
+    fn open_sessions(&mut self, q: &str) {
+        if let Some(id) = innertabs::named(innertabs::of("sessions"), q) {
+            return self.sessions_go(id);
+        }
+        let Some(query) = q.strip_prefix("sessions ") else {
+            return self.open_session(q);
+        };
+        self.controls.open = false;
+        self.controls.table.clear();
+        self.controls.table.view.q = query.trim().to_string();
+        self.controls.table.view.state = hub_core::links::SESSIONS_VIEW_STATE.into();
+        self.sessions_go("sessions");
+    }
+
     /// Open the session `target` on the Sessions tab, as a click on a session's link does on the
     /// web: now, or once the sessions feed has it.
     pub(super) fn open_session(&mut self, target: &str) {
@@ -943,12 +960,7 @@ impl App {
                 }
             }
             (Tab::Flow, Some(q)) => self.open_queue(&q),
-            // An inner tab's or a section's name (`runners`, `fleet`, `shepherd`) shows that inner
-            // tab; any other word is a session to open.
-            (Tab::Sessions, Some(q)) => match innertabs::named(innertabs::of("sessions"), &q) {
-                Some(id) => self.sessions_go(id),
-                None => self.open_session(q.trim()),
-            },
+            (Tab::Sessions, Some(q)) => self.open_sessions(q.trim()),
             // An inner tab's or a section's name shows that inner tab, `flow` with the project
             // and window after it (`flow trader 24h`); any other word is the query.
             (Tab::Releases, Some(q)) => match innertabs::named(innertabs::of("releases"), &q) {

@@ -1,60 +1,33 @@
-//! One session's card and the sessions each skill ran in. `agentctl-session-outcomes` owns the
-//! outcome rows, the friction score and its words (`~/.config/agentctl/DREAMING.md`, "Session
-//! outcomes"), so this module never opens `~/.agent/outcomes`: it runs `card` and `ran` through a
-//! `Runner`. The week's sessions worst first are that CLI's `worst`, which the hub does not draw.
+//! One session's card. `agentctl-session-outcomes` owns the outcome rows, the friction score and its
+//! words (`~/.config/agentctl/DREAMING.md`, "Session outcomes"), so this module asks for `card`
+//! through a `Runner` and opens no row itself; the real runner answers it in this process through
+//! fleet's readers ([`in_process`]), as it does the Sessions table's `ended`. The week's sessions
+//! worst first are that tool's `worst`, which the hub does not draw.
 
-use std::collections::BTreeMap;
-
-use serde::Deserialize;
+use fleet_tools::outcome_rows;
+use fleet_tools::session_outcomes::headless::plain_id;
 
 use crate::session_actions::{argv, Runner};
 use crate::text::cap;
 
-/// The CLI this module reads and writes through.
+/// The tool whose reads these are.
 const CLI: &str = "agentctl-session-outcomes";
 
-/// One session that ran a skill: its outcome row's identity and the skill's calls in it.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(default)]
-pub struct Ran {
-    pub skill: String,
-    pub calls: u64,
-    pub session_id: String,
-    pub project: String,
-    #[serde(deserialize_with = "crate::display::read::name_opt")]
-    pub title: Option<crate::display::Shown>,
-    pub updated: Option<String>,
+/// Whether `argv` is a read of the outcome rows the real runner answers without a spawn.
+pub(crate) fn runs_in_process(argv: &[String]) -> bool {
+    matches!(argv.split_first(), Some((cli, args)) if cli == CLI && outcome_rows::runs(args))
 }
 
-/// Each skill's newest `top` sessions over `days`, by skill, newest first
-/// (`agentctl-session-outcomes ran`). A line that is not a row is skipped.
-pub fn ran(
-    runner: &dyn Runner,
-    days: usize,
-    top: usize,
-) -> Result<BTreeMap<String, Vec<Ran>>, String> {
-    let (days, top) = (days.to_string(), top.to_string());
-    let out = runner.run(&argv(&[CLI, "ran", "--days", &days, "-n", &top]))?;
-    let mut by: BTreeMap<String, Vec<Ran>> = BTreeMap::new();
-    for r in out
-        .lines()
-        .filter_map(|l| serde_json::from_str::<Ran>(l).ok())
-        .filter(|r| !r.skill.is_empty() && !r.session_id.is_empty())
-    {
-        by.entry(r.skill.clone()).or_default().push(r);
-    }
-    Ok(by)
+/// That read's answer, or the words the tool refuses with; `None` for any other command.
+pub(crate) fn in_process(argv: &[String]) -> Option<Result<String, String>> {
+    let args = argv.split_first().filter(|(cli, _)| *cli == CLI)?.1;
+    outcome_rows::run(args).map(|r| r.map_err(|refused| refused.text))
 }
 
 /// One session's card as `agentctl-session-outcomes card` words it. The id is checked first, so
 /// nothing but a session id reaches the command line.
 pub fn card(runner: &dyn Runner, session_id: &str) -> Result<String, String> {
-    let ok = session_id.len() >= 8
-        && session_id.len() <= 64
-        && session_id
-            .chars()
-            .all(|c| c.is_ascii_hexdigit() || c == '-');
-    if !ok {
+    if !(8..=64).contains(&session_id.len()) || !plain_id(session_id) {
         return Err(format!("not a session id: {}", cap(session_id, 40)));
     }
     runner.run(&argv(&[CLI, "card", session_id]))
@@ -79,32 +52,6 @@ mod tests {
     }
 
     #[test]
-    fn ran_groups_each_skills_sessions_in_the_order_the_command_gave_them() {
-        let fake = Fake {
-            out: concat!(
-                r#"{"skill":"a","calls":2,"session_id":"s2","project":"p","title":"t","updated":"u"}"#,
-                "\n",
-                r#"{"skill":"a","calls":1,"session_id":"s1","project":"p","title":null,"updated":null}"#,
-                "\n",
-                r#"{"skill":"b","calls":1,"session_id":"s3","project":"q"}"#,
-                "\nnot json\n",
-                r#"{"skill":"","session_id":"s4"}"#,
-                "\n",
-            ),
-            ..Fake::default()
-        };
-        let by = ran(&fake, 30, 10).unwrap();
-        assert_eq!(
-            fake.calls.borrow()[0],
-            "agentctl-session-outcomes ran --days 30 -n 10"
-        );
-        assert_eq!(by.keys().collect::<Vec<_>>(), ["a", "b"]);
-        assert_eq!(by["a"][0].session_id, "s2");
-        assert_eq!(by["a"][1].session_id, "s1");
-        assert_eq!(by["a"][1].title, None);
-    }
-
-    #[test]
     fn card_passes_only_a_session_id() {
         let fake = Fake {
             out: "card text",
@@ -115,9 +62,27 @@ mod tests {
             fake.calls.borrow()[0],
             "agentctl-session-outcomes card 6f296b73"
         );
+        for id in ["ses_eval1797559834949160756", "agy_1797803435238799570"] {
+            assert_eq!(card(&fake, id).unwrap(), "card text", "{id}");
+        }
         for bad in ["6f29", "--json", "6f296b73; rm -rf /", "../../etc/passwd"] {
             assert!(card(&fake, bad).is_err(), "{bad}");
         }
-        assert_eq!(fake.calls.borrow().len(), 1, "a refused id runs nothing");
+        assert_eq!(fake.calls.borrow().len(), 3, "a refused id runs nothing");
+    }
+
+    #[test]
+    fn only_the_store_reads_run_in_process() {
+        let ended = argv(&[CLI, "ended", "--days", "x"]);
+        assert!(runs_in_process(&ended));
+        for spawned in [&[CLI, "run"][..], &[CLI], &["agent-queue", "ended"], &[]] {
+            assert!(!runs_in_process(&argv(spawned)), "{spawned:?}");
+            assert!(in_process(&argv(spawned)).is_none(), "{spawned:?}");
+        }
+        // A refusal comes back as the verb's words, with nothing spawned.
+        assert_eq!(
+            in_process(&ended).expect("a read"),
+            Err("session-outcomes ended: --days takes a number".into())
+        );
     }
 }

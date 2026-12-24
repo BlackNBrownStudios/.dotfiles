@@ -1,6 +1,6 @@
 //! A JSON document that keeps its file's key order, for `json-overlay`: serde_json's map sorts its
-//! keys (its `preserve_order` feature would change every other output of the build), and
-//! fleet-dispatch's `workers` ranks by the order the conf file lists them in.
+//! keys (its `preserve_order` feature would change every other output of the build), and an
+//! overlaid document differs from its file only in the values set.
 
 use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::ser::{Serialize, SerializeMap, SerializeSeq, Serializer};

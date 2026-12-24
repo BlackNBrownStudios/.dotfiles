@@ -16,20 +16,13 @@
 #   agent-usage langfuse --since T --until T | --key-file         tool latency, tool and gateway errors from Langfuse; its key file
 #
 # The entry behind the Rust front (.local/src/fleet/src/usage/): `session`, `rows`, `rollup`, `changelog`
-# and `backfill` run there, and this file serves every other verb and the usage text above.
+# and `backfill`, plus `langfuse`, `spend` and `export`, run there; this file serves the rest.
 
 set -uo pipefail
 
 HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 PROJECTS_ROOT="$HOME/.claude/projects"
 
-# Where Claude Code's OTel metrics land: CC_PROM_URL, the one endpoint every Prometheus
-# reader shares. .local/lib/prom.sh (prom_q) reads it from ~/.config/command-center/env,
-# stowed from the private overlay: this repo is public and the endpoint is an internal host.
-# With it unset `spend check` and `export check` say unreadable.
-# shellcheck source=../../lib/prom.sh
-. "$HERE/../../lib/prom.sh"
-AU_CORE="$HERE/../../bin/agent-core"   # `agent-core live files`: export check
 TAB="$(printf '\t')"
 
 command -v jq >/dev/null 2>&1 || { echo "agent-usage: jq is required" >&2; exit 1; }
@@ -141,175 +134,6 @@ cmd_wakes() {
   } | column -t -s "$TAB"
 }
 
-# --- tokens ----------------------------------------------------------------
-
-# One JSON per day under ~/.agent/token-usage/ joined from claude-recall tool-output and burn;
-# its one-line row; the checks the gateway-errors watch runs.
-# Written nightly by the token-usage step of the agentctl nightly-measure runner. Logic: ../../lib/agent-usage-tokens.py.
-cmd_tokens() {
-  python3 "$HERE/../../lib/agent-usage-tokens.py" "$@"
-}
-
-# --- spend -----------------------------------------------------------------
-
-# spend check <window> <max-usd>: fleet-wide Claude Code cost over the last <window> (one
-# Prometheus unit: 30m, 1h, 24h, 7d) against a ceiling. The one check behind both the
-# claude-spend-hourly and claude-spend-daily watches; each watch passes its own window and
-# number in its expect_cmd. Exit 0 at or under the ceiling, 1 over, 2 when Prometheus cannot
-# be read or answers with anything but a vector, 64 for bad arguments. An empty vector counts
-# as $0. Every exit-2 line starts `unreadable: `, which the Sentinel companion reads as UNKNOWN:
-# it holds the watch's state, then pages ERROR (low) if the read stays down. Without it a read
-# failure paged as an over-budget day (claude-spend-daily, ar-1943).
-# _spent subtracts each series' last sample before the window, so it needs the cost series'
-# own history from before the window: without it it counts each live session's lifetime cost
-# as window spend. Neither Prometheus's own history nor any old sample is proof. On 2026-12-18
-# the TSDB held 3.5h, but the cost metric (pushed over OTLP, no `up`) had no series from 23:00
-# until 04:16, and at 04:21 the hourly check read $282 for an hour that cost $21.77; a series
-# that died before such a gap has old samples but is not in the window, so it is no baseline
-# either. So the guard asks _spent's own baseline: when cost series ran in the window and not
-# one has a sample in the day before it, the read exits 2 (2026-11-12, a fresh TSDB after a
-# node move, read $448 for $123). A baseline needs one claude alive at the window's start, not
-# across the window: each exports every interval, idle or not (130 to 220 series a night). So
-# it trips without a gap only after a full spin-down, for one window, held as UNKNOWN; a window
-# with no series at all is $0. A window past Prometheus's retention (about 52h) always trips.
-# A counter's growth over the last $2: its peak in the window minus its last value before it,
-# so a series born in the window counts in full. Same form as the cc:claude_code_cost_24h_usd
-# rule in home-config.
-_spent() { # $1=metric $2=window
-  printf 'sum(max_over_time(%s[%s])) - (sum(%s) or vector(0))' "$1" "$2" "$(_spent_base "$1" "$2")"
-}
-# The baseline _spent subtracts: each series that ran in the window, at its last sample in the
-# day before it. A series with none counts in full, as a session born in the window should.
-_spent_base() { # $1=metric $2=window
-  printf 'last_over_time(%s[1d] offset %s) and max_over_time(%s[%s])' "$1" "$2" "$1" "$2"
-}
-
-cmd_spend() {
-  local verb="${1:-}" win="${2:-}" max="${3:-}" v base
-  if [ "$verb" != check ] || ! [[ "$max" =~ ^[0-9]+(\.[0-9]+)?$ ]] || ! [[ "$win" =~ ^[0-9]+[smhdw]$ ]]; then
-    echo "usage: agent-usage spend check <window e.g. 1h> <max-usd>" >&2; return 64
-  fi
-  [ -n "${CC_PROM_URL:-}" ] || { echo "unreadable: no CC_PROM_URL (set it in ~/.config/command-center/env)" >&2; return 2; }
-  local PROM_TIMEOUT=20
-  base="$(prom_q "count(max_over_time(claude_code_cost_usage_USD_total[$win])) unless count($(_spent_base claude_code_cost_usage_USD_total "$win"))" \
-       | jq -er '.data.result | if type != "array" then error("not a vector") else length end' 2>/dev/null)" \
-    || { echo "unreadable: Prometheus cost baseline (no answer, or not a vector)" >&2; return 2; }
-  if [ "$base" != 0 ]; then
-    echo "unreadable: claude_code_cost_usage_USD_total ran in the last $win but no series has a sample in the day before it, so no baseline for a $win window (a Prometheus gap or a fresh TSDB)" >&2; return 2
-  fi
-  v="$(prom_q "$(_spent claude_code_cost_usage_USD_total "$win")" \
-       | jq -er '.data.result | if type != "array" then error("not a vector") elif length == 0 then "0" else .[0].value[1] end' 2>/dev/null)" \
-    && [[ "$v" =~ ^[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$ ]] \
-    || { echo "unreadable: Prometheus spend (no answer, or not a number)" >&2; return 2; }
-  LC_ALL=C awk -v v="$v" -v m="$max" -v w="$win" 'BEGIN { printf "last %s: $%.1f (alert at $%s)\n", w, v, m; exit (v + 0 <= m + 0) ? 0 : 1 }'
-}
-
-# --- export ----------------------------------------------------------------
-
-# export check [<age>]: every live queue session that has run <age> (default 1h) is exporting telemetry.
-# A queue session is a claude whose environment has AGENT_QUEUE_ITEM (fleet-dispatch's launch line),
-# found by its ~/.claude*/sessions/<pid>.json, listed live by `agent-core live files`. Each
-# must have a claude_code_cost_usage_USD_total sample under its session_id in the last <age>: once a
-# cumulative counter has a point it re-exports every interval while the process lives, idle or not.
-# The cost counter gets its first point at the process's first API call, so a session resumed and left
-# waiting exports none however long it lives (2026-11-13: four resumed at boot, idle 9h, read as dark).
-# Such a session passes only on two facts: its claude_code_session_count_total (a point from start,
-# so the same re-export) shows the export works, and its transcript has no assistant turn since
-# startedAt, so there was no API call to cost. It is listed, not failed. A session with neither series,
-# or with the heartbeat and a turn since start (spend the cost series lost), fails. And while one
-# runs, cc:claude_code_cost_24h_usd:by_runner must hold an agentctl_runner="fleet-dispatch" series.
-# The queue-cost-export watch runs it: on 2026-11-08 16 of 16 queue sessions exported nothing (#1585)
-# and nothing noticed. Exit 0 when all export or none has run <age>, 1 naming each that does not, 2
-# when Prometheus cannot be read (an `unreadable: ` line, as spend check), 64 for bad arguments.
-# A by_runner rule with no series at all is Prometheus missing its evaluations, not a changed label:
-# rule groups ran 120s on a 60s interval on 2026-11-25 and the rule went empty for 30 minutes while
-# every raw series stayed, and the watch tripped on it (ar-2693). An empty rule that held a
-# fleet-dispatch series within <age> reads unreadable, which the watch holds; an empty rule with
-# none that long, or a rule with other runners but no fleet-dispatch, trips.
-AU_PROC="${AGENT_USAGE_PROC:-/proc}"
-
-# export_queue_sessions <secs> <now>: `session TAB item TAB pid TAB started TAB account dir` for each
-# running queue session started at least <secs> before <now>. Status 2 with an `unreadable: ` line when
-# agent-core cannot list the running sessions (missing, older than its live verbs, or the registry
-# unlistable): that is unknown, never "no queue session".
-export_queue_sessions() {
-  local secs="$1" now="$2" files f d pid sid started item
-  files=$(LIVE_SESSIONS_PROC="$AU_PROC" "$AU_CORE" live files) ||
-    { echo "unreadable: agent-core live files failed (rc $?), so the running sessions are unknown" >&2; return 2; }
-  while IFS= read -r f; do   # agent-core live files: a running pid, not a zombie, its procStart matching
-    [ -n "$f" ] || continue
-    # Tab is IFS whitespace, so an empty field collapses into the next: the optional one goes last.
-    IFS="$TAB" read -r pid sid started < <(jq -r '[.pid, (.sessionId // ""),
-      ((.startedAt // 0) / 1000 | floor)] | @tsv' "$f" 2>/dev/null) || continue
-    [[ "$pid" =~ ^[0-9]+$ && "$sid" =~ ^[0-9a-f-]+$ ]] && (( started > 0 && now - started >= secs )) || continue
-    d="${f%/*}"
-    item=$(tr '\0' '\n' 2>/dev/null < "$AU_PROC/$pid/environ" | sed -n 's/^AGENT_QUEUE_ITEM=//p' | awk 'NR==1')
-    [ -z "$item" ] || printf '%s\n' "$sid$TAB$item$TAB$pid$TAB$started$TAB${d%/sessions}"
-  done <<<"$files"
-}
-
-cmd_export() {
-  local verb="${1:-}" age="${2:-1h}" secs now d f rows pid sid started item sids got have beat runner turn rc=0 idle=0
-  local -a live=()
-  local PROM_TIMEOUT=20 vec='.data.result | if type != "array" then error("not a vector") else . end'
-  if [ "$verb" != check ] || ! [[ "$age" =~ ^([0-9]+)([mhd])$ ]]; then
-    echo "usage: agent-usage export check [<age e.g. 1h>]" >&2; return 64
-  fi
-  case "${BASH_REMATCH[2]}" in m) secs=60 ;; h) secs=3600 ;; d) secs=86400 ;; esac
-  secs=$(( BASH_REMATCH[1] * secs )); now=$(date +%s)
-  rows=$(export_queue_sessions "$secs" "$now") || return 2
-  [ -z "$rows" ] || mapfile -t live <<<"$rows"
-  [ "${#live[@]}" -gt 0 ] || { echo "no queue session has run $age"; return 0; }
-  [ -n "${CC_PROM_URL:-}" ] || { echo "unreadable: no CC_PROM_URL (set it in ~/.config/command-center/env)" >&2; return 2; }
-  sids=$(printf '%s\n' "${live[@]}" | cut -f1 | paste -sd'|' -)
-  # One query for both series, split by name: line 1 the sessions with cost, line 2 those with the heartbeat.
-  got=$(prom_q "count by (session_id, __name__) (last_over_time({__name__=~\"claude_code_cost_usage_USD_total|claude_code_session_count_total\", session_id=~\"$sids\"}[$age]))" |
-    jq -er "$vec | (map(select(.metric.__name__ == \"claude_code_cost_usage_USD_total\") | .metric.session_id) | join(\" \")),
-      (map(select(.metric.__name__ == \"claude_code_session_count_total\") | .metric.session_id) | join(\" \"))" 2>/dev/null) ||
-    { echo "unreadable: Prometheus session series (no answer, or not a vector)" >&2; return 2; }
-  { IFS= read -r have; IFS= read -r beat; } <<<"$got"
-  # One series per runner the rule holds: "none" for an empty rule, else how many are fleet-dispatch.
-  runner=$(prom_q 'count by (agentctl_runner) (cc:claude_code_cost_24h_usd:by_runner)' |
-    jq -er "$vec | if length == 0 then \"none\" else map(select(.metric.agentctl_runner == \"fleet-dispatch\")) | length end" 2>/dev/null) ||
-    { echo "unreadable: Prometheus by_runner rule (no answer, or not a vector)" >&2; return 2; }
-  for f in "${live[@]}"; do
-    IFS="$TAB" read -r sid item pid started d <<<"$f"
-    case " $have " in *" $sid "*) continue ;; esac
-    case " $beat " in *" $sid "*) ;; *) echo "no telemetry exported in the last $age: $item (session $sid, pid $pid)"; rc=1; continue ;; esac
-    # The newest assistant turn in the transcript, as epoch seconds; none or unreadable reads as 0.
-    turn=$(cat "$d"/projects/*/"$sid".jsonl 2>/dev/null | grep '"type":"assistant"' | tail -n1 |
-      jq -r '.timestamp // "" | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601? // 0' 2>/dev/null)
-    if (( ${turn:-0} >= started )); then
-      echo "no cost exported in the last $age though it made an API call since it started: $item (session $sid, pid $pid)"; rc=1
-    else
-      echo "exporting, no spend yet (no API call since it started): $item (session $sid, pid $pid)"; idle=$((idle + 1))
-    fi
-  done
-  # An empty rule that held a fleet-dispatch series within <age> missed its evaluations; one that
-  # held none that long is a deleted rule or a dropped label, so it trips like a missing series.
-  if [ "$runner" = none ]; then
-    runner=$(prom_q "count(last_over_time(cc:claude_code_cost_24h_usd:by_runner{agentctl_runner=\"fleet-dispatch\"}[$age]))" |
-      jq -er "$vec | length" 2>/dev/null) ||
-      { echo "unreadable: Prometheus by_runner rule history (no answer, or not a vector)" >&2; return 2; }
-    # A dark session above is still a trip; a missed evaluation alone is no answer about the label.
-    [ "$runner" -eq 0 ] || [ "$rc" -ne 0 ] ||
-      { echo "unreadable: Prometheus by_runner rule (no series now, a fleet-dispatch one within $age: its evaluations missed)" >&2; return 2; }
-  fi
-  if [ "$runner" -eq 0 ]; then
-    echo 'no agentctl_runner="fleet-dispatch" series in cc:claude_code_cost_24h_usd:by_runner'; rc=1
-  fi
-  [ "$rc" -ne 0 ] || echo "${#live[@]} queue sessions past $age, each exporting ($((${#live[@]} - idle)) with cost, $idle not spent yet); the by_runner rule has a fleet-dispatch series"
-  return "$rc"
-}
-
-# --- langfuse --------------------------------------------------------------
-
-# One window's tool latency, tool errors and gateway figures, for the token-usage snapshot.
-# Logic: ../../lib/agent-usage-langfuse.py.
-cmd_langfuse() {
-  python3 "$HERE/../../lib/agent-usage-langfuse.py" "$@"
-}
-
 # --- budget ----------------------------------------------------------------
 
 # This month's cash, one line per bill in ~/.config/agentctl/budget, each read from the system
@@ -357,10 +181,6 @@ sub="${1:-}"; shift 2>/dev/null || true
 case "$sub" in
   wakes)     cmd_wakes "$@" ;;
   fleet-cost) python3 "$HERE/../../lib/agent-usage-burn.py" --fleet-cost --days 1 "$@" ;;
-  tokens)    cmd_tokens "$@" ;;
-  spend)     cmd_spend "$@" ;;
-  export)    cmd_export "$@" ;;
-  langfuse)  cmd_langfuse "$@" ;;
   budget)    cmd_budget "$@" ;;
   -h|--help|help|'') usage ;;
   *) echo "agent-usage: unknown command '$sub'" >&2; usage; exit 1 ;;

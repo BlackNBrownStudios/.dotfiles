@@ -13,7 +13,7 @@ setup() {
   load '../helpers/settings_answers'
   sandbox_init basic
   export SETTINGS_OVERRIDES="$SANDBOX/overrides" SETTINGS_HISTORY="$SANDBOX/history.jsonl" \
-    SETTINGS_HOOK_REPORT="$SANDBOX/hook-report.jsonl" SETTINGS_NOW=1800000000 TZ=UTC
+    SETTINGS_NOW=1800000000 TZ=UTC
   unset CLAUDE_CODE_SESSION_ID CLAUDECODE CODEX_THREAD_ID GEMINI_CLI OPENCODE AGENT_QUEUE_ITEM
   seed_runner_confs
   settings_answers_seed
@@ -33,20 +33,21 @@ setup() {
     [[ "$got" == "$line" ]] || bad+="want $line"$'\n'"got  $got"$'\n'
   done < "$FIXTURE"
   [ "$n" -gt 150 ]
-  assert_equal "$bad" ""
+  [[ -z "$bad" ]] || fail "${bad}each got line above differs from its recorded answer: when the change meant it, re-record with SETTINGS_ANSWERS_RECORD=1 (four PRs sat red on one stale count, #6732)"
 }
 
 # tests/pick.sh reads a test's code, not its fixture, so the repo files the answers hold are named here: a
-# change to kinds.json that left the recorded answer stale merged with this file unpicked (#6687).
-@test "each repo conf the fixture's answers read is named here, so a change to one picks this file" {
+# change to kinds.json (#6687), then one to the registry fixture (#6710, 271 keys to 256), left a recorded
+# answer stale and merged with this file unpicked.
+@test "each repo file the fixture's answers read is named here, so a change to one picks this file" {
   local -a confs=(
     .config/claude-acct/pace.conf
     .config/claude-acct/sources
     .config/fleet-dispatch/classes.json
     .config/fleet-dispatch/kinds.json
-    .config/fleet-dispatch/workers.json
+    tests/fixtures/settings/settings.json
   )
-  run bash -c 'grep -o "<repo>/\.config/[A-Za-z0-9._/-]*" "$1" | sed "s,^<repo>/,," | LC_ALL=C sort -u' _ "$FIXTURE"
+  run bash -c 'grep -o "<repo>/[A-Za-z0-9._][A-Za-z0-9._/-]*" "$1" | sed "s,^<repo>/,," | LC_ALL=C sort -u' _ "$FIXTURE"
   assert_success
   assert_output "$(printf '%s\n' "${confs[@]}")"
 }

@@ -22,12 +22,17 @@ pub struct Row {
     pub dup: Option<String>,
     /// The tags as written (`.tags_cased`, else `.tags`): a gate's value is data, so its case stays.
     pub tags: Vec<String>,
+    pub title: String,
     /// The title and details on one line (newlines and the unit separator read as spaces).
     pub brief: String,
+    /// Its `goal:` detail, without the word: what is true once the row is done.
+    pub goal: String,
     pub ty: String,
     pub project: String,
     pub owner: String,
     pub profile: String,
+    /// The local day it was filed, `YYYY-MM-DD`.
+    pub filed: String,
 }
 
 impl Row {
@@ -71,13 +76,21 @@ fn row_tags(v: &Value) -> Vec<String> {
     .unwrap_or_default()
 }
 
+/// The first `goal:` line of a row's details or an item's body, without the word; empty when none.
+pub(crate) fn goal_of<'a>(mut lines: impl Iterator<Item = &'a str>) -> &'a str {
+    lines
+        .find_map(|l| l.trim().strip_prefix("goal:"))
+        .map_or("", str::trim)
+}
+
 fn row(v: &Value) -> Row {
+    let details = v
+        .get("details")
+        .map(|d| d.items().iter().map(Value::text).collect::<Vec<_>>())
+        .unwrap_or_default();
+    let goal = goal_of(details.iter().map(String::as_str)).to_string();
     let brief = std::iter::once(text(v, "text"))
-        .chain(
-            v.get("details")
-                .map(|d| d.items().iter().map(Value::text).collect::<Vec<_>>())
-                .unwrap_or_default(),
-        )
+        .chain(details)
         .collect::<Vec<_>>()
         .join(" ")
         .replace(['\n', '\u{1f}'], " ");
@@ -93,11 +106,14 @@ fn row(v: &Value) -> Row {
             Some(x) => Some(x.text()),
         },
         tags: row_tags(v),
+        title: text(v, "text"),
         brief,
+        goal,
         ty: text(v, "type"),
         project: text(v, "project"),
         owner: text(v, "owner"),
         profile: text(v, "profile"),
+        filed: text(v, "filed"),
     }
 }
 
@@ -300,29 +316,45 @@ pub fn read_ids(notes: &str, profile: &str, ids: &[String]) -> Option<Board> {
     read(notes, profile, &keys)
 }
 
+/// What rows_state read of the rows asked.
+#[derive(Debug, Default)]
+pub struct RowsState {
+    /// Each row's state ([`states`]); an id the board does not find has no entry.
+    pub states: HashMap<String, String>,
+    /// The open ones' rows.
+    pub open: HashMap<String, Row>,
+    /// Whether a read failed.
+    pub unread: bool,
+}
+
 /// The state of each row `ids` names, followed through the dup-closed rows they were folded into, up
-/// to `DUP_HOPS` reads. An id the board does not find has no entry. The flag is true when a read failed.
-pub fn rows_state(notes: &str, ids: &[String]) -> (HashMap<String, String>, bool) {
-    let mut rs: HashMap<String, String> = HashMap::new();
+/// to `DUP_HOPS` reads.
+pub fn rows_state(notes: &str, ids: &[String]) -> RowsState {
+    let mut out = RowsState::default();
     let mut more: Vec<String> = ids.to_vec();
     for _ in 0..DUP_HOPS {
         if more.is_empty() {
             break;
         }
         let Some(b) = read_ids(notes, "", &more) else {
-            return (rs, true);
+            out.unread = true;
+            return out;
         };
-        rs.extend(states(&b));
-        more = rs
+        out.states.extend(states(&b));
+        let open = b.rows.into_iter().filter(Row::open);
+        out.open
+            .extend(open.filter_map(|r| Some((r.id.clone()?, r))));
+        more = out
+            .states
             .values()
             .filter_map(|v| v.strip_prefix("dup:").filter(|d| !d.is_empty()))
-            .filter(|d| !rs.contains_key(*d))
+            .filter(|d| !out.states.contains_key(*d))
             .map(String::from)
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
     }
-    (rs, false)
+    out
 }
 
 /// The `after/` gates of each open row in `b` by id: a closed row waits on nothing, and a gate on it is clear.
@@ -342,41 +374,40 @@ fn open_afters(b: &Board) -> HashMap<String, Vec<String>> {
         .collect()
 }
 
-/// The path `own -> from -> ... -> own` when the row `from` waits on the row `own` through the open rows'
-/// `after/` gates, so a gate after/`from` on `own` closes a cycle no row of it could ever start from (ar-10491:
-/// a return put #after/ar-10140 on ar-10164, whose own chain led back to it). Read one hop at a time from the
-/// board of `profile`; none when there is no such path or a read failed: only a proven cycle refuses.
-pub fn after_cycle(notes: &str, profile: &str, from: &str, own: &str) -> Option<String> {
-    walk(from, own, |ids| {
-        read(notes, profile, ids).map(|b| open_afters(&b))
-    })
+/// open_afters of the rows `ids` on the board of `profile`; none when it could not be read.
+pub fn open_waits(notes: &str, profile: &str, ids: &[String]) -> HashMap<String, Vec<String>> {
+    read(notes, profile, ids).map_or_else(HashMap::new, |b| open_afters(&b))
 }
 
-/// after_cycle over `read`, which gives each asked open row's `after/` targets (a row it lacks waits on nothing).
-fn walk(
+/// The path `own -> from -> ... -> own` when `from` waits on `own`, a list of names for one thing whose first is
+/// the one shown, so a wait of `own` on `from` closes a cycle none of it could ever start from (ar-10491: a
+/// return put #after/ar-10140 on ar-10164, whose own chain led back to it). `read` gives what each of the names
+/// it is asked for waits on, one hop at a time; one it lacks waits on nothing.
+pub(crate) fn walk(
     from: &str,
-    own: &str,
-    mut read: impl FnMut(&[String]) -> Option<HashMap<String, Vec<String>>>,
+    own: &[String],
+    mut read: impl FnMut(&[String]) -> HashMap<String, Vec<String>>,
 ) -> Option<String> {
-    if from == own || from.is_empty() || own.is_empty() {
+    let shown = own.first()?;
+    if from.is_empty() || own.iter().any(|o| o == from) {
         return None;
     }
     let mut back: HashMap<String, String> = HashMap::from([(from.to_string(), String::new())]);
     let mut level = vec![from.to_string()];
     while !level.is_empty() {
-        let on = read(&level)?;
+        let on = read(&level);
         let mut next = Vec::new();
         for id in &level {
             for t in on.get(id).into_iter().flatten() {
-                if t == own {
-                    // Back from the row that waits on own to `from` (whose parent is ""), then own at both ends.
-                    let mut rev = vec![own.to_string()];
+                if own.contains(t) {
+                    // Back from the one that waits on own to `from` (whose parent is ""), then own at both ends.
+                    let mut rev = vec![t.clone()];
                     let mut at = id.clone();
                     while !at.is_empty() {
                         rev.push(at.clone());
                         at = back.get(&at).cloned().unwrap_or_default();
                     }
-                    rev.push(own.to_string());
+                    rev.push(shown.clone());
                     rev.reverse();
                     return Some(rev.join(" -> "));
                 }
@@ -412,6 +443,30 @@ mod tests {
         assert_eq!(b.rows[0].tags, ["ask/KxL6vp"]);
         assert_eq!(b.rows[1].tags, ["rbw/f/n"]);
         assert_eq!(open_tags(&b), ["ask/KxL6vp", "rbw/f/n"]);
+    }
+
+    #[test]
+    fn rows_state_keeps_the_open_rows_it_read_through_a_fold() {
+        use crate::queue::writers::fixture::script;
+        let s = crate::test_util::Scratch::new("rows-state");
+        let notes = script(
+            &s.0.join("notes"),
+            r#"case "$*" in
+*a-1*) echo '{"rows":[{"id":"a-1","state":"done","dup":"a-2"},{"id":"a-3","state":"done"}]}' ;;
+*) echo '{"rows":[{"id":"a-2","state":"doing","text":"fix(x): y","details":["z","goal: g h"],"filed":"2026-12-21"}]}' ;;
+esac"#,
+        );
+        let r = rows_state(&notes, &["a-1".into(), "a-3".into()]);
+        assert!(!r.unread);
+        assert_eq!(r.states["a-1"], "dup:a-2");
+        assert_eq!(r.states["a-2"], "open");
+        assert_eq!(r.open.keys().collect::<Vec<_>>(), ["a-2"]);
+        let row = &r.open["a-2"];
+        assert_eq!(
+            (row.title.as_str(), row.filed.as_str(), row.goal.as_str()),
+            ("fix(x): y", "2026-12-21", "g h")
+        );
+        assert!(rows_state("/no/such/notes", &["a-1".into()]).unread);
     }
 
     #[test]
@@ -517,7 +572,7 @@ mod tests {
     }
 
     #[test]
-    fn after_cycle_finds_the_path_back_to_the_row_and_only_through_open_rows() {
+    fn walk_finds_the_path_back_to_the_row_and_only_through_open_rows() {
         // ar-10491: ar-10164 -> ar-10140 -> ar-10139 -> ar-10165 -> ar-10164.
         let b = parse(
             r#"{"rows":[{"id":"ar-10140","state":"open","tags":["after/ar-10139","of/ar-8003"]},
@@ -530,21 +585,22 @@ mod tests {
         let mut reads = 0;
         let mut read = |_: &[String]| {
             reads += 1;
-            Some(on.clone())
+            on.clone()
         };
+        let own = ["ar-10164".to_string()];
         assert_eq!(
-            walk("ar-10140", "ar-10164", &mut read).as_deref(),
+            walk("ar-10140", &own, &mut read).as_deref(),
             Some("ar-10164 -> ar-10140 -> ar-10139 -> ar-10165 -> ar-10164")
         );
         assert_eq!(reads, 3, "one read a hop");
         // NEGATIVE CONTROL: a closed row's gate holds nothing, so no cycle runs through it.
-        assert_eq!(walk("ar-9", "ar-10164", |_| Some(on.clone())), None);
+        assert_eq!(walk("ar-9", &own, |_| on.clone()), None);
         // A row that waits on others but never back on own is no cycle, and a loop among them ends.
         let mut on2 = on.clone();
         on2.insert("ar-10165".into(), vec!["ar-10140".into()]);
-        assert_eq!(walk("ar-10140", "ar-10164", |_| Some(on2.clone())), None);
-        // A failed read proves nothing.
-        assert_eq!(walk("ar-10140", "ar-10164", |_| None), None);
-        assert_eq!(walk("ar-10164", "ar-10164", |_| Some(on.clone())), None);
+        assert_eq!(walk("ar-10140", &own, |_| on2.clone()), None);
+        // A failed read gives nothing, and proves nothing.
+        assert_eq!(walk("ar-10140", &own, |_| HashMap::new()), None);
+        assert_eq!(walk("ar-10164", &own, |_| on.clone()), None);
     }
 }

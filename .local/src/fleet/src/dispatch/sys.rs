@@ -1,13 +1,16 @@
 //! What the native verbs reach outside the store: the paths the bash entry sets (each the
-//! environment's `DISPATCH_*` value, else the entry's default), the conf keys a verb reads, and the
-//! programs it runs. A path or key keeps its bash home until the entry goes (P239): the entry and
+//! environment's `DISPATCH_*` value, else the entry's default), and the programs it runs.
+//! A path keeps its bash home until the entry goes (P239): the entry and
 //! these defaults name the same files. adopt-prs and validate reach the dispatch journal
-//! (logline), the queue (`agent-queue show`) and the forge reads of the shared forge-pr.sh through
-//! the `forge-pr` program over dispatch's project map, each the way their bash reached it.
+//! (logline) and the forge reads of the shared forge-pr.sh through the `forge-pr` program over
+//! dispatch's project map, each the way their bash reached it. Every queue call runs in this process
+//! (`queue`), as every landing does (land/landing.rs).
 
 use crate::ask::sys::{run, Opt, Ran};
-use crate::call::say;
 use crate::json::{self, Value};
+use crate::kept::Call;
+use crate::planlinks::{Commands, Feeds};
+use crate::queue::moveverbs::Ends;
 use std::path::PathBuf;
 
 pub const TOOL: &str = "fleet-dispatch";
@@ -22,12 +25,12 @@ fn under_home(rel: &str) -> String {
     agent_core::session::home().join(rel).display().to_string()
 }
 
-fn or_home(name: &str, rel: &str) -> String {
+pub(super) fn or_home(name: &str, rel: &str) -> String {
     var(name).unwrap_or_else(|| under_home(rel))
 }
 
 /// `${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}`: this machine's dispatch state.
-fn state() -> String {
+pub(super) fn state() -> String {
     or_home("FLEET_DISPATCH_STATE", ".local/state/agentctl/dispatch")
 }
 
@@ -58,12 +61,7 @@ impl EndPaths {
                 "DISPATCH_OPENCODE_SESSION_JQ",
                 ".local/lib/opencode-session.jq",
             ),
-            agy_runs: var("DISPATCH_AGY_RUNS").unwrap_or_else(|| {
-                agent_core::store::path("agy")
-                    .join("runs")
-                    .display()
-                    .to_string()
-            }),
+            agy_runs: agy_runs(),
             agy_jq: or_home("DISPATCH_AGY_RESULT_JQ", ".local/lib/agy-result.jq"),
         }
     }
@@ -72,6 +70,16 @@ impl EndPaths {
 /// HARNESSES: the gateway harness map.
 pub fn harnesses() -> String {
     or_home("DISPATCH_HARNESSES", ".config/agentctl/harnesses.json")
+}
+
+/// DISPATCH_AGY_RUNS: each agy run's log (agent-agy), srt settings and tmp.
+pub fn agy_runs() -> String {
+    var("DISPATCH_AGY_RUNS").unwrap_or_else(|| {
+        agent_core::store::path("agy")
+            .join("runs")
+            .display()
+            .to_string()
+    })
 }
 
 /// DISPATCH_RUN_TYPES: the run-type profiles, the checkout's own file by default (run-types.sh).
@@ -85,10 +93,15 @@ pub fn run_types() -> String {
     })
 }
 
-/// DIR: dispatch's synced store, `$FLEET_DISPATCH_DIR` else the agent store's `dispatch` dir.
-pub fn dir() -> PathBuf {
-    agent_core::store::env_dir("FLEET_DISPATCH_DIR", "dispatch")
+/// lib/end-reasons.conf, the one copy of the end lists, beside this checkout's bash.
+pub(crate) fn end_lists() -> Result<Ends, String> {
+    let p = crate::front::local()?.join("lib/end-reasons.conf");
+    std::fs::read_to_string(&p)
+        .map(|t| Ends::parse(&t))
+        .map_err(|e| format!("cannot read {}: {e}", p.display()))
 }
+
+pub use crate::dispatch_conf::dir;
 
 /// TRAINEE_DIR: each trainee run's patch and base.
 pub fn trainee_dir() -> String {
@@ -108,67 +121,6 @@ pub fn lane_log(name: &str, file: &str) -> String {
             .display()
             .to_string()
     })
-}
-
-/// A conf line `DISPATCH_X=value`, quotes off, as dispatch_conf_pairs' sed reads it: a line with
-/// anything after its closing quote but blanks (a trailing comment) sets nothing.
-fn conf_line(l: &str) -> Option<(&str, &str)> {
-    let (k, rest) = l.split_once('=')?;
-    let name_ok = k.strip_prefix("DISPATCH_").is_some_and(|n| {
-        n.bytes()
-            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
-    });
-    if !name_ok {
-        return None;
-    }
-    let rest = rest.strip_prefix(['"', '\'']).unwrap_or(rest);
-    let end = rest.find(['"', '\'']).unwrap_or(rest.len());
-    let (v, tail) = rest.split_at(end);
-    let tail = tail.strip_prefix(['"', '\'']).unwrap_or(tail);
-    tail.chars().all(char::is_whitespace).then_some((k, v))
-}
-
-/// The value in force for each of `keys`, as dispatch_conf_load sets it: the environment's when the
-/// variable is set (empty too), else a live `dispatch.*` override, else the conf's first line of it.
-/// A key nothing sets is exit 78 naming each, as the conf is the one home of the tuning.
-pub fn conf(keys: &[&str]) -> Result<Vec<String>, i32> {
-    let file = var("DISPATCH_CONF")
-        .unwrap_or_else(|| under_home(".config/agentctl/agents/fleet-dispatch.conf"));
-    let mut pairs: Vec<(String, String)> = vec![];
-    if keys.iter().any(|k| std::env::var_os(k).is_none()) {
-        let s = crate::front::settings().map_err(|e| {
-            say(TOOL, &e);
-            EX_CONFIG
-        })?;
-        let ov = s.overrides("dispatch").map_err(|e| {
-            say(TOOL, &e);
-            EX_CONFIG
-        })?;
-        pairs.extend(ov.into_iter().map(|(k, v)| (s.conf_name(&k), v)));
-        let text = std::fs::read(&file).unwrap_or_default();
-        let text = String::from_utf8_lossy(&text);
-        pairs.extend(
-            text.lines()
-                .filter_map(conf_line)
-                .map(|(k, v)| (k.to_string(), v.to_string())),
-        );
-    }
-    let mut out = vec![];
-    let mut missing = vec![];
-    for k in keys {
-        match std::env::var(k)
-            .ok()
-            .or_else(|| pairs.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()))
-        {
-            Some(v) => out.push(v),
-            None => missing.push(*k),
-        }
-    }
-    if !missing.is_empty() {
-        eprintln!("{TOOL}: {file} does not set {} (each a bare KEY=VALUE line, no trailing comment); that conf is the one home of the dispatch tuning and the code holds no default", missing.join(" "));
-        return Err(EX_CONFIG);
-    }
-    Ok(out)
 }
 
 /// `$(words 2>/dev/null)`: the child's stdout, its trailing newlines cut, and its exit.
@@ -212,10 +164,61 @@ pub fn logline(msg: &str) {
     run(&["logger", "-t", TOOL, "--", msg], &Opt::silent());
 }
 
+/// `claude-acct <args>`, run in this process: its exit and both streams.
+pub fn acct(args: &[&str]) -> Ran {
+    call_ran(crate::acct::TOOL.call(args))
+}
+
+/// `agent-queue <args>`, run in this process and not started yet.
+pub fn queue(args: &[&str]) -> Call {
+    crate::queue::TOOL.call(args)
+}
+
+/// What a call left, both streams kept, as a child's.
+pub fn call_ran(call: Call) -> Ran {
+    let r = call.run();
+    Ran {
+        code: r.rc,
+        out: r.out,
+        err: r.err,
+    }
+}
+
+/// `$(agent-queue <args> 2>/dev/null)`: its stdout, the trailing newlines cut, and its exit.
+pub fn queue_read(args: &[&str]) -> Ran {
+    let mut r = call_ran(queue(args));
+    r.out.truncate(r.out.trim_end_matches('\n').len());
+    r
+}
+
+/// The items of one `agent-queue list --json`, None when the list was not read whole.
+pub fn queue_items(args: &[&str]) -> Option<Vec<Value>> {
+    let r = queue_read(args);
+    json::slurp(&r.out, "agent-queue list")
+        .ok()
+        .filter(|_| r.ok())
+}
+
+/// `notes board --json`, or its rows `ids` whatever version or state they are in; None when it was not read.
+pub fn board(ids: &[String]) -> Option<Value> {
+    json::parse(&Commands.board(ids)?)
+}
+
+/// `agent-queue <args> >/dev/null`: its exit, its stderr shown.
+pub fn queue_quiet(call: Call) -> i32 {
+    call.run_shown().rc
+}
+
+/// `agent-queue <args>`: its exit, what it prints shown.
+pub fn queue_shown(args: &[&str]) -> i32 {
+    let r = queue(args).run_shown();
+    print!("{}", r.out);
+    r.rc
+}
+
 /// `agent-queue move <slug> done --status cancelled --why <why>`, its stdout dropped: the exit.
 pub fn cancel_item(slug: &str, why: &str) -> i32 {
-    quiet(&[
-        "agent-queue",
+    queue_quiet(queue(&[
         "move",
         slug,
         "done",
@@ -223,16 +226,16 @@ pub fn cancel_item(slug: &str, why: &str) -> i32 {
         "cancelled",
         "--why",
         why,
-    ])
+    ]))
 }
 
 /// `agent-queue show <slug> --json`: the item, None when the queue has none or answers no JSON.
 pub fn show(slug: &str) -> Option<Value> {
-    let r = run(&["agent-queue", "show", slug, "--json"], &Opt::quiet());
+    let r = queue_read(&["show", slug, "--json"]);
     if !r.ok() {
         return None;
     }
-    json::parse(r.out.trim())
+    json::parse(&r.out)
 }
 
 /// item_state: the item's state, empty when the queue has no such item.
@@ -267,6 +270,12 @@ pub fn map_path() -> PathBuf {
         .unwrap_or_else(|| {
             agent_core::session::home().join(".config/shared-hooks/project-map.json")
         })
+}
+
+/// The project map (project-map.json), null when unreadable.
+pub(crate) fn project_map() -> crate::json::Value {
+    let text = std::fs::read_to_string(map_path()).unwrap_or_default();
+    crate::json::parse(&text).unwrap_or(crate::json::Value::Null)
 }
 
 /// `forge-pr <words>`: one function of the shared forge-pr.sh, read over dispatch's map, as the
@@ -329,23 +338,6 @@ pub fn id_word(w: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_conf_line_sets_its_key_with_quotes_off_and_no_trailing_comment() {
-        assert_eq!(conf_line("DISPATCH_A=3"), Some(("DISPATCH_A", "3")));
-        assert_eq!(
-            conf_line("DISPATCH_TAGS=\"#size/s #low\"  "),
-            Some(("DISPATCH_TAGS", "#size/s #low"))
-        );
-        assert_eq!(conf_line("DISPATCH_B='x'"), Some(("DISPATCH_B", "x")));
-        // an unquoted value keeps its trailing blanks, as the sed's greedy class does
-        assert_eq!(conf_line("DISPATCH_C=7 "), Some(("DISPATCH_C", "7 ")));
-        // NEGATIVE CONTROL: a trailing comment, another prefix, a lower-case name
-        assert_eq!(conf_line("DISPATCH_D=\"1\" # why"), None);
-        assert_eq!(conf_line("OTHER_E=1"), None);
-        assert_eq!(conf_line("DISPATCH_f=1"), None);
-        assert_eq!(conf_line("# DISPATCH_G=1"), None);
-    }
 
     #[test]
     fn words_are_the_harness_and_session_id_shapes() {

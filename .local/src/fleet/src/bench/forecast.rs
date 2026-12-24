@@ -415,10 +415,11 @@ impl Ctx<'_> {
         let why = match x.at("state").as_str() {
             _ if on_ask(x) => Some("waiting on you".to_string()),
             Some("review") => Some("on a PR".to_string()),
-            _ if after_h && !all_active => {
+            _ if after_h && !all_active && h.contains(" closed ") => {
                 Some(format!("after {}, which did not finish ok", pars.join(" ")))
             }
-            _ if !h.is_empty() && !after_h => Some(format!("held: {h}")),
+            // A live wait on a board row has no item to place it behind.
+            _ if !h.is_empty() && !(after_h && all_active) => Some(format!("held: {h}")),
             _ => None,
         };
         Ok(Item {
@@ -1069,6 +1070,7 @@ mod tests {
 {"slug":"w","project":"p","state":"queued","tags":"ask:a1","hold":"ask:a1 (pending)"}
 {"slug":"d","project":"p","state":"queued","hold":"after w closed ok"}
 {"slug":"e","project":"p","state":"queued","hold":"after gone"}
+{"slug":"f","project":"p","state":"queued","hold":"after lv-50"}
 "#;
         let fc = forecast(&input(&[], Some(items), "2", &nul)).unwrap();
         let i = fc.at("items");
@@ -1088,7 +1090,7 @@ mod tests {
         );
         assert_eq!(
             i.at("not_scheduled").to_json(),
-            r#"[{"slug":"w","why":"waiting on you"},{"slug":"e","why":"after gone, which did not finish ok"},{"slug":"d","why":"behind an item that is not scheduled"}]"#
+            r#"[{"slug":"w","why":"waiting on you"},{"slug":"e","why":"held: after gone"},{"slug":"f","why":"held: after lv-50"},{"slug":"d","why":"behind an item that is not scheduled"}]"#
         );
         assert_eq!(i.at("slots"), &Value::Num(2.0));
         assert_eq!(i.at("slots_known"), &Value::Bool(true));

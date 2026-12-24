@@ -1,10 +1,13 @@
 #!/usr/bin/env bats
-# fleet-sessions state (lib/state.sh): the state document, tick, --write, the metrics file, labels, explain, ETA and board cells,
+# fleet-sessions state (src/sessions/driver/, tick.rs, views.rs, ledger.rs): the state document, tick, --write, the metrics file, labels, explain, ETA and board cells,
 # and the ledger that keeps every nudge to once per fact.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
 # shard-seconds: 70 (share of fleet_sessions.bats and fleet_sessions_part2.bats, 313.1 s and 150.7 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
+
+# live_count <state document> -- its live sessions, as fleet-dispatch's pace target counts them.
+live_count() { "$REPO_ROOT/.local/bin/fleet-dispatch" store live-counts --file "$1" | jq .live; }
 
 @test "the ledger nudges once per fact, and a new fact is nudgeable again" {
   run nudged sid-1 'STALLED PR #9 CI red @feat/x'
@@ -42,14 +45,13 @@ load 'common'
   assert_success
 }
 
-@test "a session that left DONE keeps its entry, and its close claim is one per session for good (ar-1863)" {
+@test "a close claim is one per session for good, and marks no fact (ar-1863)" {
   mark sid-4 'DONE clean, no plan file'
   mark --close sid-5
   mark sid-6 'STALLED PR #9 CI red @feat/x'
-  release_left "$(printf 'DONE\tt1\tsid-4\nWORKING\tt2\tsid-5\nWORKING\tt3\tsid-6\n')"
   run nudged sid-4 'DONE clean, no plan file'
   assert_success
-  # sid-5 left DONE, and its claim stays: a second close is refused
+  # a second close is refused
   run mark --close sid-5
   assert_failure 1
   assert_output --partial 'already sent its close nudge'
@@ -81,8 +83,8 @@ load 'common'
 }
 
 @test "each claim mark takes is appended to nudges.jsonl, keyed by session, and a refused one is not (ar-461)" {
-  mkdir -p "$(dirname "$STATE_FILE")"
-  jq -n '{sessions: [{session_id: "sid-1", target: "lab/dotfiles-agent-3:1", project: "dotfiles", bucket: "STALLED"}]}' > "$STATE_FILE"
+  mkdir -p "$(dirname "$FLEET_STATE_FILE")"
+  jq -n '{sessions: [{session_id: "sid-1", target: "lab/dotfiles-agent-3:1", project: "dotfiles", bucket: "STALLED"}]}' > "$FLEET_STATE_FILE"
   mark sid-1 'STALLED PR #9 CI red @feat/x'
   run mark sid-1 'STALLED PR #9 CI red @feat/x'
   assert_failure 1
@@ -101,9 +103,9 @@ load 'common'
   run jq -se 'all(.at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}([+-][0-9]{2}:[0-9]{2}|Z)$"))' "$FLEET_SHEPHERD_DIR/nudges.jsonl"
   assert_success
   # an unreadable document is not a lost nudge
-  rm -f "$STATE_FILE"
+  rm -f "$FLEET_STATE_FILE"
   mark sid-2 'STALLED PR #10 CI red @feat/y'
-  echo '{not json' > "$STATE_FILE"
+  echo '{not json' > "$FLEET_STATE_FILE"
   mark sid-3 'STALLED PR #11 CI red @feat/z'
   run jq -c 'select(.sid == "sid-2" or .sid == "sid-3") | [.kind, .target]' "$FLEET_SHEPHERD_DIR/nudges.jsonl"
   assert_output $'["nudge",null]\n["nudge",null]'
@@ -119,7 +121,7 @@ load 'common'
   assert_failure 2
 }
 
-@test "a NEEDS fact is one key across branch and head, and leaving NEEDS releases its escalation (ar-233)" {
+@test "a NEEDS fact is one key across branch and head (ar-233)" {
   # an escalation written in the old shape, with the branch and head, still matches
   escalate sid-7 'NEEDS 1 pending ask(s) @feat/x@0123456789ab'
   run escalated sid-7 'NEEDS 1 pending ask(s)'
@@ -128,15 +130,27 @@ load 'common'
   assert_success
   run escalated sid-7 'NEEDS waiting on a prompt or permission'
   assert_failure
-  # still NEEDS: kept; left NEEDS: released, and the nudged fact beside it is kept
-  mark sid-8 'STALLED PR #9 CI red @feat/x'
-  escalate sid-8 'NEEDS 1 pending ask(s)'
-  release_left "$(printf 'NEEDS\tt1\tsid-7\nWORKING\tt2\tsid-8\n')"
-  run escalated sid-7 'NEEDS 1 pending ask(s)'
-  assert_success
-  run escalated sid-8 'NEEDS 1 pending ask(s)'
+}
+
+@test "a NEEDS the row has left is not escalated (ar-11109)" {
+  # 2026-12-21 dotfiles-agent-9: the dialog timed out before the pass acted on its line, and the row read WORKING
+  mkdir -p "$(dirname "$FLEET_STATE_FILE")"
+  local fact='NEEDS waiting on a prompt or permission @feat/x@0123456789ab'
+  jq -n '{sessions: [{session_id: "sid-9", bucket: "WORKING", reason: "busy", fact: "WORKING busy @feat/x"}]}' > "$FLEET_STATE_FILE"
+  run escalate sid-9 "$fact"
+  assert_failure 1
+  assert_output --partial 'sid-9 no longer reads that NEEDS, it reads WORKING busy'
+  run escalated sid-9 "$fact"
   assert_failure
-  run nudged sid-8 'STALLED PR #9 CI red @feat/x'
+  # a session the document no longer lists has ended: nothing for the human to answer
+  run escalate sid-gone "$fact"
+  assert_failure 1
+  assert_output --partial 'sid-gone no longer reads that NEEDS, it reads no row'
+  # CONTROL: while the row still reads it, at a newer head, it is escalated
+  jq -n '{sessions: [{session_id: "sid-9", bucket: "NEEDS", fact: "NEEDS waiting on a prompt or permission @feat/x@ffffffffffff"}]}' > "$FLEET_STATE_FILE"
+  run escalate sid-9 "$fact"
+  assert_success
+  run escalated sid-9 "$fact"
   assert_success
 }
 
@@ -151,40 +165,6 @@ load 'common'
   assert_success
   mark sid-2 'STALLED PR #9 green, not merged @feat/x'
   run escalated sid-2 'STALLED PR #9 CI red @feat/x'
-  assert_failure
-}
-
-@test "an overdue nudge to a NEEDS session keeps its NEEDS escalation, so the ask pages once (ar-229)" {
-  escalate sid-10 'NEEDS 1 pending ask(s)'
-  mark sid-10 'overdue Phase 2: rollout'
-  run nudged sid-10 'overdue Phase 2: rollout'
-  assert_success
-  run escalated sid-10 'NEEDS 1 pending ask(s)'
-  assert_success
-  # still NEEDS: kept; left NEEDS: released, and the overdue nudge beside it is kept
-  release_left "$(printf 'NEEDS\tt1\tsid-10\n')"
-  run escalated sid-10 'NEEDS 1 pending ask(s)'
-  assert_success
-  release_left "$(printf 'WORKING\tt1\tsid-10\n')"
-  run escalated sid-10 'NEEDS 1 pending ask(s)'
-  assert_failure
-  run nudged sid-10 'overdue Phase 2: rollout'
-  assert_success
-  # a NEEDS nudge (fleet-shepherd needs_nudge) keeps the escalation; leaving NEEDS drops only the escalation (bd-35)
-  escalate sid-11 'NEEDS 1 pending ask(s)'
-  mark sid-11 'NEEDS 1 pending ask(s) @feat/y'
-  run escalated sid-11 'NEEDS 1 pending ask(s)'
-  assert_success
-  release_left "$(printf 'WORKING\tt1\tsid-11\n')"
-  run nudged sid-11 'NEEDS 1 pending ask(s)'
-  assert_success
-  run escalated sid-11 'NEEDS 1 pending ask(s)'
-  assert_failure
-  # any other escalation is cleared by a new nudge, so a fact that comes back pages again
-  mark sid-10 'STALLED PR #9 CI red @feat/x'
-  escalate sid-10 'STALLED PR #9 CI red @feat/x'
-  mark sid-10 'STALLED PR #9 green, not merged @feat/x'
-  run escalated sid-10 'STALLED PR #9 CI red @feat/x'
   assert_failure
 }
 
@@ -304,7 +284,7 @@ load 'common'
 @test "end to end: a row with an empty field keeps every later field in its slot (ar-1500)" {
   # 2026-11-10 fleet-bench: jq "string (\"-\") cannot be parsed as a number". read collapses an empty
   # tab field, so a park ledger with no cwd shifted plan_file's "-" into context_tokens and
-  # json_rows died, taking every row of that pass with it.
+  # the pass's row reader died, taking every row of that pass with it.
   landed_fixture
   printf '#!/usr/bin/env bash\n' > "$SANDBOX/bin/agent-panel"
   mkdir -p "$HOME/.agent/parked"
@@ -516,7 +496,7 @@ load 'common'
   [ ! -e "$FLEET_SHEPHERD_DIR/labels/sid-9" ]
 }
 
-@test "tmux_project sets stage and labels per server in one call and clears windows with no session" {
+@test "publishing a state document sets stage and labels per server in one call and clears windows with no session" {
   local doc="$SANDBOX/state.json"
   jq -n '{sessions: [
     {session_id: "a", target: "lab/s1:1", bucket: "STALLED", labels: ["manual", "quality:x"]},
@@ -525,27 +505,14 @@ load 'common'
     {session_id: "d", target: "no-server-here", bucket: "DONE"}]}' > "$doc"
   printf 's1:1\ngone:4\n' > "$NOTES_FIXTURE/tmux.fleet_windows.lab"
   : > "$NOTES_FIXTURE/calls.log"
-  tmux_project "$doc"
+  rm -f "$SANDBOX/lease-held"   # the tmux options are every machine's; the metrics and the workers' copies are not
+  "$REPO_ROOT/.local/bin/fleet-sessions" store publish --state "$doc"
   local lab hub
   lab="$(grep -F 'tmux -L lab set-option' "$NOTES_FIXTURE/calls.log")"
   hub="$(grep -F 'tmux -L hub set-option' "$NOTES_FIXTURE/calls.log")"
   [ "$(grep -c 'set-option' "$NOTES_FIXTURE/calls.log")" = 2 ]
   [ "$lab" = "tmux -L lab set-option -wq -t =s1:1 @fleet_stage STALLED ; set-option -wq -t =s1:1 @fleet_labels manual,quality:x ; set-option -wq -t =s2:3 @fleet_stage WORKING ; set-option -wqu -t =s2:3 @fleet_labels ; set-option -wqu -t =gone:4 @fleet_stage ; set-option -wqu -t =gone:4 @fleet_labels" ]
   [ "$hub" = "tmux -L hub set-option -wq -t =dotfiles:2 @fleet_stage LANDED ; set-option -wqu -t =dotfiles:2 @fleet_labels" ]
-}
-
-@test "transitions names what appeared, left, or changed a stage cell, and nothing else" {
-  { cells a s-a pending WORKING; cells b s-b pass DONE; cells d s-d pass DONE one; } > "$SANDBOX/prev"
-  # a: CI went red and the stage followed; b: only idle and age moved; c: new; d: its project moved
-  { cells a s-a fail STALLED; cells b s-b pass DONE | sed 's/5m/9m/; s/1h0m/1h4m/'; cells c s-c - LANDED; cells d s-d pass DONE two; } > "$SANDBOX/cur"
-  run transitions "$SANDBOX/prev" "$SANDBOX/cur"
-  assert_line 's-a  ci pending -> fail, stage WORKING -> STALLED (why STALLED)'
-  assert_line 's-c  new: LANDED (why LANDED) sid=c'
-  assert_line 's-c  project - -> proj'
-  assert_line 's-d  project one -> two'
-  [ "${#lines[@]}" -eq 4 ]
-  run transitions "$SANDBOX/cur" "$SANDBOX/prev"
-  assert_line 's-c  gone sid=c'
 }
 
 @test "end to end: tick writes the state document and logs a change once, on the next tick" {
@@ -633,7 +600,7 @@ seed_live() {
   assert_success
   [ -s "$wake" ] || fail "a drop from 2 to 0 woke no kick"
   grep -qF 'fleet-sessions: live sessions 2 -> 0' "$wake"
-  [ "$(fleet_live_count "$XDG_STATE_HOME/fleet/state.json")" = 0 ]
+  [ "$(live_count "$XDG_STATE_HOME/fleet/state.json")" = 0 ]
 
   # a hand --write that lowers the count wakes it too, so the next tick's baseline is not a swallowed drop
   rm -f "$wake"
@@ -649,12 +616,12 @@ seed_live() {
   seed_live 1
   run "$REPO_ROOT/.local/bin/fleet-sessions" tick
   assert_success
-  [ "$(fleet_live_count "$XDG_STATE_HOME/fleet/state.json")" = 1 ]
+  [ "$(live_count "$XDG_STATE_HOME/fleet/state.json")" = 1 ]
   [ ! -e "$wake" ] || fail "an equal nonzero count woke a kick: $(cat "$wake")"
   seed_live 0
   run "$REPO_ROOT/.local/bin/fleet-sessions" tick
   assert_success
-  [ "$(fleet_live_count "$XDG_STATE_HOME/fleet/state.json")" = 1 ]
+  [ "$(live_count "$XDG_STATE_HOME/fleet/state.json")" = 1 ]
   [ ! -e "$wake" ] || fail "a rise in the live count woke a kick: $(cat "$wake")"
 }
 
@@ -700,48 +667,6 @@ seed_live() {
   interrupt_pass TERM
 }
 
-@test "eta_cells: today's finish as HH:MM, a later day with its weekday, the basis short, nothing without an estimate" {
-  export TZ=UTC
-  local today later
-  today="$(date -d 'today 00:05' +%s)"; later=$((today + 2 * 86400))
-  bench_eta "{\"session_id\":\"a\",\"finished\":false,\"eta_epoch\":$today,\"basis\":\"session-median(3)\"}" \
-    "{\"session_id\":\"b\",\"finished\":false,\"eta_epoch\":$later,\"basis\":\"default\"}" \
-    '{"session_id":"c","finished":false,"eta_epoch":null,"basis":null}' \
-    "{\"session_id\":\"d\",\"finished\":true,\"eta_epoch\":$today,\"basis\":\"default\"}" \
-    "{\"session_id\":\"e\",\"finished\":false,\"eta_epoch\":$today}"
-  run eta_cells
-  assert_success
-  assert_line $'a\t00:05 s3\t'"$today"
-  assert_line $'b\t'"$(date -d @"$later" +%a)"$' 00:05 default\t'"$later"
-  assert_line $'e\t00:05\t'"$today"
-  [ "${#lines[@]}" -eq 3 ]
-  # fleet-bench missing or failing is an empty board column, never a failed tick
-  FLEET_BENCH=/nonexistent run eta_cells
-  assert_success
-  assert_output ''
-}
-
-@test "board_cells: ETA is joined by session id, - when fleet-bench has none for it" {
-  printf 'sid-45\t21:30 s3\n' > "$SANDBOX/eta"
-  run board_cells "$SANDBOX/eta" < <(age_row 45; age_row 192)
-  assert_line --regexp $'^sid-45\t.*\tbusy\t21:30 s3\t'
-  assert_line --regexp $'^sid-192\t.*\t3h12m\tbusy\t-\t'
-  # negative control: with no estimates every row reads -
-  run board_cells < <(age_row 45)
-  assert_line --regexp $'^sid-45\t.*\t45m\tbusy\t-\t'
-}
-
-@test "transitions: a re-estimated ETA is not a change" {
-  { cells a s-a pass WORKING; printf '\t20:00 default\n'; } | paste -sd '' > "$SANDBOX/prev"
-  { cells a s-a pass WORKING; printf '\t21:30 session(2)\n'; } | paste -sd '' > "$SANDBOX/cur"
-  run transitions "$SANDBOX/prev" "$SANDBOX/cur"
-  assert_output ''
-  # an old watch.state with no eta column lines up with the new one
-  cells a s-a pass WORKING > "$SANDBOX/prev"
-  run transitions "$SANDBOX/prev" "$SANDBOX/cur"
-  assert_output ''
-}
-
 @test "end to end: tick puts the session's ETA in the state document, and its moving is not a change" {
   landed_fixture
   local doc="$XDG_STATE_HOME/fleet/state.json"
@@ -753,96 +678,27 @@ seed_live() {
   [ ! -s "$FLEET_SHEPHERD_DIR/watch.log" ]
 }
 
-@test "board_cells: AGE reads as minutes, hours, days, and - when the start is unknown" {
-  run board_cells < <(age_row 45; age_row 192; age_row 3125; age_row -)
-  assert_success
-  assert_line --regexp $'^sid-45\t.*\t5m\t45m\tbusy\t-\t-\t-\t-\t-\tbusy\t-$'
-  assert_line --regexp $'^sid-192\t.*\t5m\t3h12m\tbusy\t-\t-\t-\t-\t-\tbusy\t-$'
-  assert_line --regexp $'^sid-3125\t.*\t5m\t2d4h\tbusy\t-\t-\t-\t-\t-\tbusy\t-$'
-  assert_line --regexp $'^sid--\t.*\t5m\t-\tbusy\t-\t-\t-\t-\t-\tbusy\t-$'
+@test "--write: rows that get no close verdict keep the last document, here a mistyped FLEET_CHAT_CLOSE_H" {
+  landed_fixture
+  local doc="$XDG_STATE_HOME/fleet/state.json"
+  "$REPO_ROOT/.local/bin/fleet-sessions" --write >/dev/null
+  cp "$doc" "$SANDBOX/before.json"
+  FLEET_CHAT_CLOSE_H=x run "$REPO_ROOT/.local/bin/fleet-sessions" --write
+  assert_failure 1
+  assert_output --partial 'FLEET_CHAT_CLOSE_H "x" is not a number'
+  cmp "$doc" "$SANDBOX/before.json"
 }
 
-@test "board_cells: the row's project is the last cell, and - when it has none (negative control)" {
-  run board_cells < <(time_row WORKING 0 0 0 0 | awk -F'\t' -v OFS='\t' '{ $51 = "trader"; print }')
-  assert_output --regexp $'\tbusy\ttrader$'
-  run board_cells < <(time_row WORKING 0 0 0 0)
-  assert_output --regexp $'\tbusy\t-$'
-}
-
-@test "board_cells: PRS, WORK, the largest WAIT, TASK, and WHY as the last action on a WORKING row" {
-  run board_cells < <(time_row WORKING 190 300 60 620 'Bash: Commit P3')
-  assert_success
-  assert_output --regexp $'\tbusy\t-\t2/3\t3h\tparked 10h\tthe-topic\tCommit P3\t-$'
-  run board_cells < <(time_row WORKING 45 90 300 60 'Read')
-  assert_output --regexp $'\t2/3\t45m\tyou 5h\tthe-topic\tRead\t-$'
-  # a tie goes to jobs: something was running, so it is not the session sitting still
-  run board_cells < <(time_row WORKING 0 120 120 120)
-  assert_output --regexp $'\t2/3\t-\tjobs 2h\tthe-topic\tbusy\t-$'
-  run board_cells < <(time_row WORKING 0 120 120 120 - 300 50)
-  assert_output --regexp $'\t2/3\t-\tgate 5h\tthe-topic\tbusy\t-$'
-  run board_cells < <(time_row WORKING 0 120 120 120 - 50 300)
-  assert_output --regexp $'\t2/3\t-\ttest 5h\tthe-topic\tbusy\t-$'
-  # a tie goes to the gate ahead of the test, and the test ahead of jobs
-  run board_cells < <(time_row WORKING 0 120 120 120 - 120 120)
-  assert_output --regexp $'\t2/3\t-\tgate 2h\tthe-topic\tbusy\t-$'
-  run board_cells < <(time_row WORKING 0 120 120 120 - 0 120)
-  assert_output --regexp $'\t2/3\t-\ttest 2h\tthe-topic\tbusy\t-$'
-  run board_cells < <(time_row WORKING 0 0 0 0)
-  assert_output --regexp $'\t-\t-\tthe-topic\tbusy\t-$'
-  # any other stage keeps its reason: it says what the stage needs
-  run board_cells < <(time_row STALLED 5 5 5 5 'Bash: Commit P3')
-  assert_output --regexp $'\tbusy\t-$'
-}
-
-@test "eta_cells: a calibrated basis is shortened like a plain one" {
-  export TZ=UTC
-  bench_eta "{\"session_id\":\"a\",\"finished\":false,\"eta_epoch\":$(date +%s),\"basis\":\"project-median(34) x1.15 (n=70)\"}"
-  run eta_cells
-  assert_output --regexp $'^a\t[0-9]{2}:[0-9]{2} p34\t[0-9]+$'
-}
-
-@test "overdue_of: a phase worked twice its estimate and the floor is overdue, on the session running it; a queued phase, a landing wait or a night on the human is not (ar-528)" {
-  local now=1800000000
-  cat > "$SANDBOX/rows" <<'J'
-{"session_id":"a","target":"lab/a:1","next_phase":"P2 build","active_min":131}
-{"session_id":"young","target":"lab/young:1","next_phase":"P2","active_min":500}
-{"session_id":"floor","target":"lab/floor:1","next_phase":"P2","active_min":500}
-{"session_id":"done","target":"lab/done:1","next_phase":null,"active_min":500}
-{"session_id":"q","target":"lab/q:1","next_phase":"P2","phase_queued":true,"active_min":500}
-{"session_id":"w","target":"lab/w:1","next_phase":"P2","wait_min":12,"active_min":500}
-{"session_id":"lq","target":"lab/lq:1","next_phase":"P2","landing_queue":2,"active_min":500}
-{"session_id":"lq0","target":"lab/lq0:1","next_phase":"P2","landing_queue":0,"active_min":500}
-{"session_id":"lqp","target":"lab/lqp:1","next_phase":"P2","phase_runner":"lab/lqrun","active_min":0,"phases":[{"state":"done","name":"P1"},{"state":"open","name":"P2 held item"}]}
-{"session_id":"lqrun","target":"lab/lqrun:1","landing_queue":3,"active_min":95}
-{"session_id":"night","target":"lab/night:1","next_phase":"P2","active_min":79}
-{"session_id":"nobase","target":"lab/nobase:1","next_phase":"P2","active_min":500}
-{"session_id":"plan","target":"lab/plan:1","next_phase":"P2","phase_runner":"lab/run","active_min":0,"phases":[{"state":"done","name":"P1"},{"state":"open","name":"P2 held item"}]}
-{"session_id":"run","target":"lab/run:1","active_min":95}
-J
-  line() { printf '{"session_id":"%s","phases_done":%s,"phases_total":4,"finished":%s,"phase_min":%s,"phase_since_epoch":%s,"phase_active_base":%s,"basis":"b"}\n' "$@"; }
-  { line a 1 false 40 $((now - 200 * 60)) 50        # 81m worked of 200m open
-    line young 1 false 40 $((now - 79 * 60)) 0      # under 2x its estimate, even counting it all
-    line floor 1 false 20 $((now - 59 * 60)) 0      # 2x is 40m, the floor 60m
-    line done 4 true 40 $((now - 500 * 60)) 0       # every box ticked
-    line q 1 false 40 $((now - 500 * 60)) 0         # its item waits on a gate: nothing works it yet
-    line w 1 false 40 $((now - 500 * 60)) 0         # waiting its landing turn
-    line lq 1 false 40 $((now - 500 * 60)) 0        # its PR carries the landing-queue label, no gate live: wait_min null (ar-8854)
-    line lq0 1 false 40 $((now - 500 * 60)) 0       # an empty depth is still a landing wait (a train or the slot holder), not a missing field
-    line lqp 1 false 40 $((now - 90 * 60)) 0        # its runner sits in the landing queue: the runner's verdict is dropped
-    line night 1 false 40 $((now - 600 * 60)) 0     # 10h open, 79m of it worked: the rest was the human's night
-    line nobase 1 false 40 $((now - 500 * 60)) null # no sample of its work time yet
-    line plan 1 false 40 $((now - 90 * 60)) 0; } > "$SANDBOX/eta"
-  run overdue_of "$now" "$SANDBOX/rows" "$SANDBOX/eta"
-  assert_success
-  assert_equal "$(jq -c keys <<<"$output")" '["a","run"]'
-  assert_equal "$(jq -c .a <<<"$output")" '{"phase":"phase 2/4","name":"P2 build","age_min":81,"expected_min":40,"limit_min":80,"escalate_min":60,"basis":"b","plan_target":"lab/a:1"}'
-  # the plan's open phase is an item running in another session: the verdict is that session's (ar-1497),
-  # aged by its whole work time but never past the phase's wall-clock age
-  assert_equal "$(jq -c '.run | [.name, .plan_target, .age_min]' <<<"$output")" '["P2 held item","lab/plan:1",90]'
-  : > "$SANDBOX/eta"
-  run overdue_of "$now" "$SANDBOX/rows" "$SANDBOX/eta"
-  assert_success
-  assert_output '{}'
+@test "--write: a TERM during a step ends the write before the rename, with the document kept" {
+  landed_fixture
+  local doc="$XDG_STATE_HOME/fleet/state.json"
+  "$REPO_ROOT/.local/bin/fleet-sessions" --write >/dev/null
+  jq '.kept = true' "$doc" > "$SANDBOX/marked.json" && cp "$SANDBOX/marked.json" "$doc"
+  # the stub's parent is the pass itself, so the signal lands while the pass waits on this step
+  printf '#!/usr/bin/env bash\nkill -TERM "$PPID"\n' > "$SANDBOX/bin/fleet-bench"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --write
+  assert_failure 143
+  jq -e .kept "$doc" >/dev/null || fail "a signalled pass wrote the document"
 }
 
 @test "--write: a session says who started it (by, its item's origin) and carries its overdue verdict; an unread fleet-bench eta is named unreadable" {
@@ -880,16 +736,6 @@ J
   assert_equal "$(jq -r .active_min <<<"$output")" 40
 }
 
-@test "json_rows: the newer fields, with a row that predates them still parsing" {
-  run json_rows < <(time_row WORKING 190 300 60 620 'Bash: x' 70 80)
-  assert_success
-  [ "$(jq -c '.time' <<<"$output")" = '{"work_min":190,"gate_min":70,"test_min":80,"jobs_min":300,"human_min":60,"parked_min":620}' ]
-  [ "$(jq -c '[.compactions, .topic, .doing, .said, .prs]' <<<"$output")" = '[4,"the-topic","Bash: x","said it",[]]' ]
-  run json_rows < <(age_row 45)
-  assert_success
-  [ "$(jq -c '[.time.work_min, .time.gate_min, .compactions, .topic, .prs]' <<<"$output")" = '[0,0,0,null,[]]' ]
-}
-
 @test "explain: one session's task, time, plan, PRs, action and blockers, by any name for it" {
   explain_state
   run explain s1
@@ -916,14 +762,14 @@ J
   assert_output --partial "matches 'nobody'"
   run explain
   assert_failure 2
-  STATE_FILE="$SANDBOX/absent"
+  FLEET_STATE_FILE="$SANDBOX/absent"
   run explain s1
   assert_failure 1
 }
 
 @test "explain: a row written before the newer fields still prints" {
   explain_state
-  jq '.sessions[0] |= del(.time, .prs, .compactions, .topic, .doing, .said)' "$STATE_FILE" > "$STATE_FILE.n" && mv "$STATE_FILE.n" "$STATE_FILE"
+  jq '.sessions[0] |= del(.time, .prs, .compactions, .topic, .doing, .said)' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.n" && mv "$FLEET_STATE_FILE.n" "$FLEET_STATE_FILE"
   run explain s1
   assert_success
   assert_line 'time     open 24h: 0m work, 0m gate, 0m test, 0m jobs, 0m you, 0m parked; idle 12m now; 0 compactions'
@@ -962,7 +808,7 @@ J
   cp "$SANDBOX/panel.ok" "$SANDBOX/bin/agent-panel"
   touch "$LEDGER_DIR/PRS_FAIL"
   run "$REPO_ROOT/.local/bin/fleet-sessions" tick
-  jq -r '.unreadable[]' "$doc" | grep -q '^PR store (.*/origin)$'
+  grep -q '^PR store (.*/origin)$' <<<"$(jq -r '.unreadable[]' "$doc")"
   cmp "$SANDBOX/state.ok" "$FLEET_SHEPHERD_DIR/watch.state"
   [ ! -s "$FLEET_SHEPHERD_DIR/watch.log" ]
 }
@@ -994,7 +840,7 @@ J
   run "$REPO_ROOT/.local/bin/fleet-sessions" tick
   assert_success
   [ "$(jq -r '.unreadable | length' "$doc")" = 1 ]
-  jq -r '.unreadable[]' "$doc" | grep -q '^PR store (.*/origin2)$'
+  grep -q '^PR store (.*/origin2)$' <<<"$(jq -r '.unreadable[]' "$doc")"
   # the doc marks the row a failed source fed blind, so fleet-bench never counts it as a stall (ar-5878)
   [ "$(jq -c '.sessions[] | select(.session_id == "sid-8") | .blind' "$doc")" = true ]
   [ "$(jq -c '.sessions[] | select(.session_id == "sid-9") | .blind' "$doc")" = false ]
@@ -1022,27 +868,6 @@ J
   assert_line --regexp '^[0-9-]+ [0-9:]+  s1:1  quality simplifying -> -$'
   refute_line --partial 's2:1  gone'
   grep -qP '^sid-8\t' "$FLEET_SHEPHERD_DIR/watch.state"
-}
-
-@test "keep_blind: a blind row keeps its last cells, + keeps unlisted rows, * keeps them all" {
-  printf 'a\ts1:1\told\nb\ts2:1\told\nc\ts3:1\told\n' > "$SANDBOX/prev"
-  printf 'a\ts1:1\tnew\nb\ts2:1\tnew\nd\ts4:1\tnew\n' > "$SANDBOX/cur"
-  # b's source failed: b keeps old; c left and d is new, as read
-  echo b > "$SANDBOX/blind"
-  run keep_blind "$SANDBOX/prev" "$SANDBOX/cur" "$SANDBOX/blind"
-  assert_output "$(printf 'a\ts1:1\tnew\nb\ts2:1\told\nd\ts4:1\tnew')"
-  # a blind row never seen before waits for a good read
-  echo d > "$SANDBOX/blind"
-  run keep_blind "$SANDBOX/prev" "$SANDBOX/cur" "$SANDBOX/blind"
-  assert_output "$(printf 'a\ts1:1\tnew\nb\ts2:1\tnew')"
-  # a session list read with a gap: c is not gone
-  echo + > "$SANDBOX/blind"
-  run keep_blind "$SANDBOX/prev" "$SANDBOX/cur" "$SANDBOX/blind"
-  assert_output "$(printf 'a\ts1:1\tnew\nb\ts2:1\tnew\nd\ts4:1\tnew\nc\ts3:1\told')"
-  # the local agent-panel failed: every row is the last good state
-  echo '*' > "$SANDBOX/blind"
-  run keep_blind "$SANDBOX/prev" "$SANDBOX/cur" "$SANDBOX/blind"
-  assert_output "$(cat "$SANDBOX/prev")"
 }
 
 @test "--write: an audit ask carries audit_of into the state document, any other ask carries none" {
@@ -1107,23 +932,21 @@ J
 @test "--write: a dispatch hold past its limit rides along as the Stopped line; none is an empty list" {
   landed_fixture
   local doc="$XDG_STATE_HOME/fleet/state.json"
-  printf '#!/usr/bin/env bash\n[ "$*" = "stopped --json" ] && cat "$HOME/stopped.json" 2>/dev/null && exit 1; exit 0\n' > "$SANDBOX/bin/fleet-dispatch"
-  chmod +x "$SANDBOX/bin/fleet-dispatch"
+  local hold="$HOME/.local/state/agentctl/fleet-dispatch"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --write
   assert_success
   [ "$(jq -c .stopped "$doc")" = '[]' ]
-  echo '{"runner":"fleet-dispatch","since":1000,"why":"load 40","line":"Dispatch stopped 2h: load 40. Clears when the machine'"'"'s load falls."}' > "$HOME/stopped.json"
+  mkdir -p "$hold"; echo 1000 > "$hold/held_since"; echo 'load 40' > "$hold/held_why"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --write
   assert_success
-  [ "$(jq -r '.stopped[0].line' "$doc")" = "Dispatch stopped 2h: load 40. Clears when the machine's load falls." ]
   [ "$(jq -r '.stopped[0].since' "$doc")" = 1000 ]
+  [[ "$(jq -r '.stopped[0].line' "$doc")" == 'Dispatch stopped '*': load 40. '* ]]
   jq -e '(.unreadable // []) | index("dispatch stopped") | not' "$doc" >/dev/null
-  # A stale build's skew refusal (exit 3) is no answer: no Stopped line from it, and "dispatch stopped" is named unreadable
-  printf '#!/usr/bin/env bash\n[ "$*" = "stopped --json" ] && cat "$HOME/stopped.json" && exit 3; exit 0\n' > "$SANDBOX/bin/fleet-dispatch"
+  # NEGATIVE CONTROL: a hold younger than the limit is no line
+  date +%s > "$hold/held_since"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --write
   assert_success
   [ "$(jq -c .stopped "$doc")" = '[]' ]
-  jq -e '.unreadable | index("dispatch stopped")' "$doc" >/dev/null
 }
 
 @test "--write: publishes the document to node_exporter as fleet_sessions.prom" {
@@ -1170,71 +993,6 @@ J
   echo manual > "$FLEET_SHEPHERD_DIR/labels/sid-9"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --write
   assert_equal "$(jq -c '.counts | [.LANDED, add]' "$doc")" '[1,1]'
-}
-
-@test "sessions_prom: one series per fact a session has, never a guessed 0 for one it lacks" {
-  state_doc
-  run sessions_prom "$SANDBOX/state.json"
-  assert_success
-  assert_output "$(cat <<'PROM'
-# HELP agent_session_context_tokens Context tokens the session holds.
-# TYPE agent_session_context_tokens gauge
-agent_session_context_tokens{target="hub/dot\"files:1",project="dotfiles",bucket="NEEDS"} 9
-agent_session_context_tokens{target="lab/game-agent-2:1",project="game-agent-2",bucket="WORKING"} 120000
-# HELP agent_session_idle_minutes Minutes since the session went idle, by agent-panel.
-# TYPE agent_session_idle_minutes gauge
-agent_session_idle_minutes{target="hub/dot\"files:1",project="dotfiles",bucket="NEEDS"} 40
-agent_session_idle_minutes{target="lab/game-agent-2:1",project="game-agent-2",bucket="WORKING"} 3
-# HELP agent_session_age_minutes Minutes since the session started.
-# TYPE agent_session_age_minutes gauge
-agent_session_age_minutes{target="lab/game-agent-2:1",project="game-agent-2",bucket="WORKING"} 95
-# HELP agent_session_phases_done Phases ticked in the plan checklist of the session.
-# TYPE agent_session_phases_done gauge
-agent_session_phases_done{target="lab/game-agent-2:1",project="game-agent-2",bucket="WORKING"} 1
-# HELP agent_session_phases_total Phases in the plan checklist of the session.
-# TYPE agent_session_phases_total gauge
-agent_session_phases_total{target="lab/game-agent-2:1",project="game-agent-2",bucket="WORKING"} 4
-# HELP agent_session_behind Commits the branch of the session is behind its base.
-# TYPE agent_session_behind gauge
-agent_session_behind{target="lab/game-agent-2:1",project="game-agent-2",bucket="WORKING"} 2
-# HELP agent_session_dirty Uncommitted files in the worktree of the session.
-# TYPE agent_session_dirty gauge
-agent_session_dirty{target="hub/dot\"files:1",project="dotfiles",bucket="NEEDS"} 0
-agent_session_dirty{target="lab/game-agent-2:1",project="game-agent-2",bucket="WORKING"} 5
-# HELP agent_session_info Joins a session target to its Claude Code session_id; always 1.
-# TYPE agent_session_info gauge
-agent_session_info{target="lab/game-agent-2:1",project="game-agent-2",session_id="s-123"} 1
-# HELP agent_sessions Live sessions per fleet-sessions bucket.
-# TYPE agent_sessions gauge
-agent_sessions{bucket="CHAT"} 0
-agent_sessions{bucket="DONE"} 0
-agent_sessions{bucket="LANDED"} 0
-agent_sessions{bucket="NEEDS"} 1
-agent_sessions{bucket="PARKED"} 0
-agent_sessions{bucket="STALLED"} 0
-agent_sessions{bucket="WORKING"} 1
-# HELP agent_session_bucket Place of a bucket in the order that needs the human first (0 is first), with its finished and in-progress flags.
-# TYPE agent_session_bucket gauge
-agent_session_bucket{bucket="NEEDS",finished="0",in_progress="1"} 0
-agent_session_bucket{bucket="DONE",finished="1",in_progress="0"} 1
-agent_session_bucket{bucket="WORKING",finished="0",in_progress="1"} 2
-# HELP agent_sessions_unlinked Live sessions with no agent-queue item, by the item_of join.
-# TYPE agent_sessions_unlinked gauge
-agent_sessions_unlinked 1
-# HELP agent_asks_open Pending asks waiting on the human.
-# TYPE agent_asks_open gauge
-agent_asks_open 2
-PROM
-)"
-}
-
-@test "sessions_prom: asks that could not be read are left out, not counted as none" {
-  state_doc
-  jq '.unreadable = ["agent-ask"] | .asks = []' "$SANDBOX/state.json" > "$SANDBOX/s2.json"
-  run sessions_prom "$SANDBOX/s2.json"
-  assert_success
-  assert_line '# TYPE agent_asks_open gauge'
-  refute_line --regexp '^agent_asks_open '
 }
 
 @test "--write: an unreadable agent-panel is named, not passed off as an empty fleet" {

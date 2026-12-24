@@ -44,7 +44,8 @@ fn movable(item: &Value) -> Option<String> {
 }
 
 /// Whether the dispatch hosts snapshot (AGENT_ASK_HOSTS_SNAP, the `hosts --json` array a pass
-/// writes) lists a worker with `ghwf` in its kit: its gh token holds the workflow scope. No
+/// writes) lists a machine with `ghwf` in its kit: its gh token holds the workflow scope. The lease
+/// holder's row counts too, for a pass starts a needs:workflow-scope item there when it holds it. No
 /// snapshot, or one that does not parse, reads as none.
 fn scoped_worker(env: &Env) -> bool {
     let Ok(raw) = fs::read_to_string(env.ctx.s("AGENT_ASK_HOSTS_SNAP")) else {

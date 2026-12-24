@@ -253,16 +253,6 @@
       "active": true
     },
     {
-      "id": "notes-cause-credit",
-      "layer": "notes-cli",
-      "who": "credit-backfill apply",
-      "trigger": "a vouched --origin credit-backfill with no --cause",
-      "skips": "cause",
-      "reason": "it writes epic and story rows from a proposal the human reviewed, past work rather than a fault",
-      "owner": "human",
-      "active": true
-    },
-    {
       "id": "notes-cause-mail",
       "layer": "notes-cli",
       "who": "comms (comms-run.sh, its critical mail rows)",

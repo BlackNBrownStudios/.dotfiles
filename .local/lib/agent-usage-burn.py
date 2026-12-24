@@ -579,7 +579,7 @@ def main():
         if result.returncode:
             sys.exit(result.stderr.strip() or "native burn scan failed")
         shard = json.loads(result.stdout)
-    if shard.get("schema") != 1:
+    if shard.get("schema") != 2:
         sys.exit("unsupported burn shard schema")
     acc = {"tok": {(sid, model): tokens for sid, model, tokens in shard["tok"]}, "meta": shard["meta"]}
     env, home = os.environ, os.path.expanduser("~")

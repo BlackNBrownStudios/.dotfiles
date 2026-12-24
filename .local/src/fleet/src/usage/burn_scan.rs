@@ -1,17 +1,20 @@
-//! Transcript counters shared by burn and fleet-cost, serialized as the peer scan's schema 1.
+//! Transcript counters shared by burn and fleet-cost, serialized as the peer scan's schema.
+use super::burn_lanes::LaneScan;
 use super::requests::{Parts, Requests};
 use crate::json::{self, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
+/// The peer shard schema; 2 added lanes, so a peer on 1 is named unread, never merged without them.
+pub(super) const SCHEMA: f64 = 2.0;
 pub(super) const COUNTERS: &[&str] = &[
     "kind",
     "model",
-    "cw_cause",
     "trigger",
     "idle_wakes",
     "mix",
     "session",
+    "lanes",
 ];
 pub(super) const SUMS: &[&str] = &["every_unrecorded", "wait_calls", "wait_ctx", "compactions"];
 type Counter = BTreeMap<String, f64>;
@@ -398,7 +401,7 @@ impl Acc {
         cell(self.tables.entry(table).or_default(), row, key, n);
     }
     fn json(mut self) -> Value {
-        let mut out = Value::obj(vec![("schema", Value::Num(1.0))]);
+        let mut out = Value::obj(vec![("schema", Value::Num(SCHEMA))]);
         for &key in COUNTERS {
             out.put(key, table(self.tables.remove(key).unwrap_or_default()));
         }
@@ -615,14 +618,11 @@ impl FileScan {
         } else {
             count(&mut acc.sums, "every_unrecorded", 1.0);
         }
-        let cause = self.cause(ctx, cw, gap, sub, acc);
-        if cause == "first-turn" {
+        if self.first_or_wake(ctx, cw, gap, sub, acc) {
             if let Some((parts, tools)) = req {
                 acc.first_parts.add(ctx as u64, &parts, &tools);
             }
         }
-        acc.bump("cw_cause", cause, "turns", 1.0);
-        acc.bump("cw_cause", cause, "cache_write", cw);
         acc.bump("trigger", self.pending, "turns", 1.0);
         acc.bump("trigger", self.pending, "context", ctx);
         self.after_compact = false;
@@ -660,14 +660,16 @@ impl FileScan {
         }
         (ctx, tokens[2].1)
     }
-    fn cause(
+    /// A main thread's first response records its context (true); a later one after an idle gap
+    /// past the 1h cache TTL, not just after a compaction, counts as a wake by its trigger.
+    fn first_or_wake(
         &mut self,
         ctx: f64,
         cw: f64,
         gap: Option<f64>,
         sub: bool,
         acc: &mut Acc,
-    ) -> &'static str {
+    ) -> bool {
         if self.seq == 1 && !sub {
             acc.first_ctx.push(Value::Num(ctx));
             acc.tables
@@ -676,18 +678,13 @@ impl FileScan {
                 .entry(self.sid.clone())
                 .or_default()
                 .insert("first_turn_context".into(), ctx);
-            "first-turn"
-        } else if self.after_compact {
-            "after-compaction"
-        } else if gap.is_some_and(|s| s > 3600.0) {
+            return true;
+        }
+        if !self.after_compact && gap.is_some_and(|s| s > 3600.0) {
             acc.bump("idle_wakes", self.pending, "wakes", 1.0);
             acc.bump("idle_wakes", self.pending, "cache_write", cw);
-            "idle-over-1h"
-        } else if gap.is_some_and(|s| s > 300.0) {
-            "idle-5m-to-1h"
-        } else {
-            "in-flow"
         }
+        false
     }
     fn finish(self, acc: &mut Acc) {
         let wait = self
@@ -756,8 +753,10 @@ pub fn scan(root: &Path, start: f64, end: f64) -> Result<Value, String> {
         };
         requests.reset();
         let mut state = FileScan::new(&p);
+        let mut lanes = LaneScan::new(&state.path, (start, end));
         for line in BufReader::new(f).split(b'\n').map_while(Result::ok) {
             if let Some(d) = json::parse(&String::from_utf8_lossy(&line)) {
+                lanes.see(&d, acc.tables.entry("lanes").or_default());
                 state.line(&d, (start, end), &mut acc, &class, &mut requests);
             }
         }
@@ -918,7 +917,16 @@ mod tests {
         assert_eq!(a.at("session").at("s").at("turns").f(), 1.0);
         assert_eq!(a.at("wait_ctx").f(), 20.0);
         assert_eq!(a.at("first_ctx").items().len(), 0);
-        assert_eq!(a.at("cw_cause").at("idle-over-1h").at("turns").f(), 1.0);
+        assert_eq!(a.at("idle_wakes").at("human").at("wakes").f(), 1.0);
+        assert_eq!(a.at("lanes").at("m ? main").at("cw_replies:start").f(), 0.0);
+        assert_eq!(
+            a.at("lanes")
+                .at("m ? main")
+                .at("cw_replies:idle_expiry")
+                .f(),
+            1.0
+        );
+        assert_eq!(a.at("lanes").at("m ? main").at("cw_replies:tail").f(), 0.0);
         assert_eq!(
             scan(&dir.0, start + 7200.0, start + 10800.0)
                 .unwrap()

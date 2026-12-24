@@ -65,7 +65,7 @@ pub struct Nightly {
 
 impl Nightly {
     /// The row's 44 tab-separated cells, `nudged` and `escalated` from the shepherd ledger for its
-    /// fact. Column 44, a session's main_red, is a NIGHTLY row's wait_until (tick.rs json_rows).
+    /// fact. Column 44, a session's main_red, is a NIGHTLY row's wait_until (board.rs json_rows).
     pub fn line(&self, nudged: bool, escalated: bool) -> String {
         let (nu, e) = (u8::from(nudged), u8::from(escalated));
         let Nightly {
@@ -122,14 +122,12 @@ pub struct Sources {
     pub owners: Vec<String>,
     /// The first line of `ledger_down`, empty for none.
     pub ledger_down: String,
-    /// FLEET_LEDGER_GRACE_MIN.
-    pub grace_min: i64,
 }
 
 impl Sources {
     /// The `main_<slug>` and `prstuck_<slug>` files of `cache`; a name whose slug is not a repo
     /// slug (pass_fill's half-landed `main_<slug>.<pid>`) is none of them, as in green_mains.
-    pub fn read(cache: &Path, owners: Vec<String>, grace_min: i64) -> Sources {
+    pub fn read(cache: &Path, owners: Vec<String>) -> Sources {
         let read = |p: &Path| std::fs::read_to_string(p).unwrap_or_default();
         let mut names: Vec<String> = std::fs::read_dir(cache)
             .into_iter()
@@ -160,7 +158,6 @@ impl Sources {
                 .collect(),
             owners,
             ledger_down: first(read(&cache.join("ledger_down"))),
-            grace_min,
         }
     }
 }
@@ -275,8 +272,14 @@ fn stuck_row(slug: &str, text: &str) -> Nightly {
     )
 }
 
+/// Minutes past a GitHub REST reset the run ledger row waits before it is the shepherd's
+/// (wait_until): schedules-sync.timer syncs every 10 minutes, so the first pass after the reset
+/// needs up to that long to make the ledger fresh again, and a limit that clears itself must not
+/// page (ar-230).
+const LEDGER_GRACE_MIN: i64 = 15; // mechanism: one schedules-sync period plus a pass
+
 /// The one row of a run ledger down for every repo, naming the repos in `down` it hides.
-fn ledger_row(down: &[String], ledger_down: &str, grace_min: i64) -> Nightly {
+fn ledger_row(down: &[String], ledger_down: &str) -> Nightly {
     let mut cause = ledger_down
         .strip_prefix("ledger down: ")
         .unwrap_or("")
@@ -284,7 +287,7 @@ fn ledger_row(down: &[String], ledger_down: &str, grace_min: i64) -> Nightly {
     let mut until = "-".to_string();
     if let Some((head, reset)) = reset_of(&cause) {
         cause = format!("{head}, resets {}", clock::local_clock(reset));
-        until = (reset + grace_min * 60).to_string();
+        until = (reset + LEDGER_GRACE_MIN * 60).to_string();
     }
     let cause = if cause.is_empty() {
         "no cause given".into()
@@ -318,7 +321,7 @@ pub fn main_rows(s: &Sources) -> Vec<Nightly> {
         .collect();
     out.extend(s.stuck.iter().map(|(slug, text)| stuck_row(slug, text)));
     if !down.is_empty() {
-        out.push(ledger_row(&down, &s.ledger_down, s.grace_min));
+        out.push(ledger_row(&down, &s.ledger_down));
     }
     out
 }
@@ -417,8 +420,8 @@ fn actor_of(moves: &str, head: &str) -> String {
         .to_string()
 }
 
-/// What the SHARED rows read: FLEET_SHARED_RED_MIN, FLEET_SHARED_RED_BRANCHES and
-/// FLEET_SHARED_RED_OWN, and the clock.
+/// What the SHARED rows read: the window's minutes and the branches it takes (collect's
+/// SHARED_RED_MIN and SHARED_RED_BRANCHES), FLEET_SHARED_RED_OWN, and the clock.
 pub struct SharedCfg<'a> {
     pub min: i64,
     pub branches: usize,
@@ -438,7 +441,7 @@ pub struct Shared {
     pub keys: String,
     /// The live sessions in the failing worktrees, comma-joined, `-` for none.
     pub owners: String,
-    /// `<n>m`, or `<n>h` for whole hours: FLEET_SHARED_RED_MIN as the reason says it.
+    /// `<n>m`, or `<n>h` for whole hours: `SHARED_RED_MIN` as the reason says it.
     pub win: String,
 }
 
@@ -653,7 +656,6 @@ mod tests {
             stuck: Vec::new(),
             owners: owners.iter().map(|s| s.to_string()).collect(),
             ledger_down: String::new(),
-            grace_min: 15,
         }
     }
 
@@ -768,7 +770,7 @@ mod tests {
         let l = r.line(true, false);
         let f: Vec<&str> = l.split('\t').collect();
         assert_eq!(f.len(), 44);
-        // owners in column 14 and the fact in 30, as json_rows reads them (tick.rs)
+        // owners in column 14 and the fact in 30, as json_rows reads them (board.rs)
         assert_eq!(
             (f[0], f[1], f[2], f[9], f[10], f[12], f[13]),
             ("NIGHTLY", "r", "main-o_r", "1", "r red: T", "0", "a,b")
@@ -806,7 +808,7 @@ mod tests {
         ] {
             std::fs::write(d.join(n), t).unwrap();
         }
-        let s = Sources::read(&d, Vec::new(), 15);
+        let s = Sources::read(&d, Vec::new());
         assert_eq!(
             s.mains,
             [

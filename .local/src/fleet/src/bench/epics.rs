@@ -169,11 +169,6 @@ fn sv(s: &str) -> Value {
     Value::Str(s.into())
 }
 
-/// The fields of `v` named, each as `{a, b}` picks it.
-fn pick(v: &Value, keys: &[&str]) -> Value {
-    Value::obj(keys.iter().map(|k| (*k, v.at(k).clone())).collect())
-}
-
 /// A baseline's or a score's `<project>/<epic>`.
 fn epic_key(v: &Value) -> String {
     format!("{}/{}", v.at("project").text(), v.at("epic").text())
@@ -680,12 +675,12 @@ fn epic(
     };
     let b = s.base.get(&k);
     let track = track(s.t, b, &eta);
-    let baseline = b.map_or(Value::Null, |b| pick(b, &BASELINE_KEYS));
+    let baseline = b.map_or(Value::Null, |b| b.fields(&BASELINE_KEYS));
     let score = s.score.get(&k).map_or(Value::Null, |x| (*x).clone());
     let (ow, dw) = (e.at("open_weight").f(), e.at("done_weight").f());
     let rows = er
         .iter()
-        .map(|r| pick(r, &["id", "kind", "title", "size", "state", "prs"]));
+        .map(|r| r.fields(&["id", "kind", "title", "size", "state", "prs"]));
     Value::obj(vec![
         ("id", e.at("id").clone()),
         ("title", e.at("title").clone()),

@@ -39,7 +39,7 @@
 # ocfree rpd, nim run_rpm and go run_usd: provisional, low confidence, revisit on a 429 or a provider hold (rules.jsonl).
 # host=<hostname,...>: the hosts that read the row (CLAUDE_ACCT_HOST overrides the name), for a source whose login is
 # on them only; any other host asks the first of them over ssh (claude-acct usage-source), so the fleet lease holder,
-# wherever it runs, paces the runs fleet-dispatch places on that host and starts none of them itself (here_harness_why).
+# wherever it runs, paces the runs fleet-dispatch places on that host; which machine starts one is read from its own probe (fleet-dispatch hosts).
 # Codex runs on the workstation only (the human, 2026-11-19), so its two rows name it.
 # `agy` is the Google AI Pro login the agy harness runs on; ref gemini is the "Gemini Models" group (Neon, Hydrogen,
 # 3.8 Flash), whose weekly and 5h buckets are gemini-weekly and gemini-5h. `agy-3p` is the "Claude and GPT models"
@@ -50,7 +50,7 @@
 # at their pace line and one run moves a week by up to 20 points, so over pace flips with each run, which pages and asks
 # nothing (the counts: ar-8287); unread still trips. Logged in on the workstation only, so host= names it.
 # The Claude accounts are in `accounts`; each source is in exactly one of the two. harnesses.json
-# ties a harness to its source with `source`. Each cap token (reserve, rpm, rpd, run_usd, priority) is
+# ties a harness to its source with `source`. Each cap token (reserve, rpm, rpd, run_usd) is
 # the setting source.<name>.<opt>: the token here is its default, a `settings set` override wins over it
 # (claude-acct lays it over the line), and a new token needs its registry row (settings_coverage.bats).
 codex      codex         ~/.codex/sessions                        reserve=15 priority=low host=cachyos-x8664-main

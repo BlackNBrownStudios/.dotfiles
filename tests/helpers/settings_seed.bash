@@ -18,5 +18,5 @@ seed_runner_confs() {
   done < <(jq -r '.settings[] | select(.conf == "kpi") | .key | split(".")[-1]' "$SETTINGS_REGISTRY")
   # the model conf, model-lane's lanes.yaml (private): the lines its rows name, at their stock values
   mkdir -p "$HOME/.claude/skills/model-lane"
-  printf 'mode: auto\nlanes:\n  opus: {trial_share: 3, probation_share: 12}\n  sonnet: {trial_share: 2, probation_share: 8}\nfill:\n  codex:sol: {source: codex, target: 90}\n' > "$HOME/.claude/skills/model-lane/lanes.yaml"
+  printf 'mode: auto\nlanes:\n  opus: {trial_share: 3}\n  sonnet: {trial_share: 2}\n' > "$HOME/.claude/skills/model-lane/lanes.yaml"
 }

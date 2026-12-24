@@ -1,0 +1,4 @@
+2026-01-01: context per response 200 (baseline 0 days); carried share 0.1 (baseline 0 days); start-context median (run) 600 (baseline 0 days)
+2026-01-01: opus size s landed task: 1 landed, not compared under 15
+2026-01-01: langfuse read ok, or not null two nights running
+2026-01-01: no BadRequestError in the gateway errors (1 errors in 10 calls)

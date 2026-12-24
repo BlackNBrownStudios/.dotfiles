@@ -100,7 +100,7 @@ planned_id() { record | jq -r 'select(.action == "planned") | .id' | tail -n 1; 
   run "$PLAN"
   assert_success
   assert_equal "$(wc -l <"$NOTES_FIXTURE/model.log")" 1
-  inbox | grep -q 'brand kit' || fail "the new line left the Inbox"
+  grep -q 'brand kit' <<<"$(inbox)" || fail "the new line left the Inbox"
 }
 
 @test "the line's own #after/ gate and #pts/ ride on the row the model wrote without them" {
@@ -165,7 +165,7 @@ planned_id() { record | jq -r 'select(.action == "planned") | .id' | tail -n 1; 
 # gated <stderr>: a notes whose `file` exits 6 (the board held it) saying <stderr>.
 gated() {
   rm -f "$SANDBOX/bin/notes"
-  printf '#!/usr/bin/env bash\ncase " $* " in *" file --as "*) echo "%s" >&2; exit 6 ;; esac\nexec "%s" "$@"\n' "$1" "$NOTES_BIN" >"$SANDBOX/bin/notes"
+  printf '#!/usr/bin/env bash\ncase " $* " in *" file --as "*) echo "%s" >&2; exit %s ;; esac\nexec "%s" "$@"\n' "$1" "${2:-6}" "$NOTES_BIN" >"$SANDBOX/bin/notes"
   chmod +x "$SANDBOX/bin/notes"
 }
 
@@ -180,10 +180,11 @@ gated() {
   assert_output --partial '1 waiting in the Inbox'
   run record
   refute_output --partial '"action":"refused"'
-  inbox | grep -q 'brand kit' || fail "the line left the Inbox"
+  assert_output --partial 'paused: scratch: '
+  grep -q 'brand kit' <<<"$(inbox)" || fail "the line left the Inbox"
 }
 
-@test "a line the intake gate's own rule refuses is kept as an improvement and leaves the Inbox, as triage keeps it (negative control: board work improve refuses is refused, BLOCKED)" {
+@test "a line the intake gate's own rule refuses is kept as an improvement and leaves the Inbox, as triage keeps it (board work improve refuses is refused, BLOCKED, and dropped, ar-10738)" {
   sheet '' '- the menu lags #from/ar-1\n- the menu fails 3 of 20 opens #from/ar-1\n'
   leave 'the menu' agent
   answers '{"row": "fix(ui): the menu lags", "goal": "no lag", "approach": ["profile"], "checks": ["60 fps"], "size": "s", "split": []}' \
@@ -197,12 +198,85 @@ gated() {
   grep -q 'the menu lags' "$PROJ/scratch/improvements.md" || fail "the line was not kept as an improvement"
   run inbox
   refute_output --partial 'menu lags'
+  refute_output --partial 'fails 3 of 20'
+  run sed -n '/^## Dropped$/,$p' "$SHEET"
   assert_output --partial 'fails 3 of 20'
+  assert_output --partial 'refused: intake gate'
   run record
   assert_output --regexp '"action":"refused".*intake gate: scratch takes a session'
   run "$PLAN"
   assert_success
   assert_equal "$(wc -l <"$NOTES_FIXTURE/model.log")" 2
+}
+
+# ar-10738: a refusal was only recorded, so a session's line sat in the Inbox until a hand review.
+@test "a session's line the board's door refuses leaves the Inbox; a person's stays, and so does one too big for a row (ar-10738)" {
+  sheet '' '- the menu lags #from/ar-1\n- the pause menu sticks\n- the loader stalls #size/l #from/ar-1\n'
+  leave 'the' agent
+  answer '{"row": "fix(ui): the menu lags", "goal": "no lag", "approach": ["profile"], "checks": ["60 fps"], "size": "s", "split": []}'
+  gated "Error: not ready for the agent board: no check" 4
+  run "$PLAN"
+  assert_success
+  assert_output --partial 'refused 3'
+  run inbox
+  refute_output --partial 'menu lags'
+  assert_output --partial 'pause menu sticks'
+  assert_output --partial 'loader stalls'
+  run sed -n '/^## Dropped$/,$p' "$SHEET"
+  assert_output --partial 'the menu lags'
+  assert_output --partial "refused: the board's door: Error: not ready for the agent board"
+}
+
+@test "a session's line the model cannot brief leaves the Inbox (ar-10738; a person's stays, ar-7443)" {
+  sheet '' '- bot routing #from/ar-1\n'
+  leave 'bot routing'
+  answer '{"goal": "", "checks": [], "refuse": "no fault named"}'
+  run "$PLAN"
+  assert_success
+  run inbox
+  refute_output --partial 'bot routing'
+  run sed -n '/^## Dropped$/,$p' "$SHEET"
+  assert_output --partial 'refused: needs info: no fault named'
+}
+
+@test "a refused line an open row waits on stays in the Inbox, so the row does not start without it (ar-10738)" {
+  sheet '- [ ] feat(x): waits on the menu #size/s #outbox/ar-2 #owner/agent <!-- id:sc-5 -->\n' '- the sidebar blinks #from/ar-2\n'
+  leave 'sidebar'
+  answer '{"row": "fix(ui): the sidebar blinks", "goal": "steady", "approach": ["trace"], "checks": ["no blink"], "size": "s", "split": []}'
+  gated "Error: not ready for the agent board: no check" 4
+  run "$PLAN"
+  assert_success
+  assert_output --partial 'refused 1'
+  run inbox
+  assert_output --partial 'sidebar blinks'
+}
+
+@test "a refused line the drop does not take is not recorded, so the next pass tries again (ar-10738)" {
+  sheet '' '- the menu lags #from/ar-1\n'
+  leave 'the menu' agent
+  answer '{"row": "fix(ui): the menu lags", "goal": "no lag", "approach": ["profile"], "checks": ["60 fps"], "size": "s", "split": []}'
+  rm -f "$SANDBOX/bin/notes"
+  printf '#!/usr/bin/env bash\ncase " $* " in *" inbox drop "*) exit 1 ;; *" file --as "*) echo "Error: not ready for the agent board: no check" >&2; exit 4 ;; esac\nexec "%s" "$@"\n' "$NOTES_BIN" >"$SANDBOX/bin/notes"
+  chmod +x "$SANDBOX/bin/notes"
+  run "$PLAN"
+  assert_failure
+  assert_output --partial 'not dropped from the Inbox; the next pass tries again'
+  run record
+  refute_output --partial '"action":"refused"'
+}
+
+# ar-10947: a line with no size tag the plan sized L had no shaping session and nothing else to take it.
+@test "a session's line the plan sizes l with no split is tagged #size/l for its shaping session (ar-10738)" {
+  sheet '' '- a brand kit for the studio #size/s #from/ar-1\n'
+  leave 'brand kit'
+  answer '{"row": "feat(brand): a brand kit", "goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "l", "split": []}'
+  run "$PLAN"
+  assert_success
+  assert_output --partial 'refused 1'
+  assert_equal "$(inbox)" 'a brand kit for the studio #from/ar-1 #size/l'
+  run "$PLAN"
+  assert_success
+  assert_equal "$(wc -l <"$NOTES_FIXTURE/model.log")" 1
 }
 
 # agent_sheet <task lines>: scratch's sheet holding only these rows, each the agent's (`#owner/agent` ahead of
@@ -257,7 +331,7 @@ agent_sheet() {
   run cat "$SHEET"
   assert_output --regexp 'fix\(audio\): the gun sound .*#of/sc-9 '
   grep -q 'sc-9	scratch	epic(audio): the sound pass' "$NOTES_FIXTURE/args.txt" || fail "the epics never reached the model"
-  grep -q 'research design market legal' "$NOTES_FIXTURE/args.txt" || fail "the split types are stale"
+  grep -q 'research design legal' "$NOTES_FIXTURE/args.txt" || fail "the split types are stale"
 
   sheet '' '- the gun sound is late\n'
   leave 'gun sound'
@@ -307,7 +381,7 @@ agent_sheet() {
   run "$PLAN"
   assert_output --partial 'notes row types failed'
   [ ! -e "$NOTES_FIXTURE/model.log" ] || fail "the model was asked with no type list"
-  inbox | grep -q 'brand kit' || fail "the line left the Inbox"
+  grep -q 'brand kit' <<<"$(inbox)" || fail "the line left the Inbox"
 }
 
 @test "a size l plan with no split is refused to the person, stays in the Inbox and is not asked for again (ar-7214)" {
@@ -318,7 +392,7 @@ agent_sheet() {
   assert_failure
   assert_output --partial 'planned 0'
   assert_output --partial 'refused 1'
-  inbox | grep -q 'brand kit' || fail "the line left the Inbox"
+  grep -q 'brand kit' <<<"$(inbox)" || fail "the line left the Inbox"
   grep -q 'feat(brand)' "$SHEET" && fail "a refused plan was filed"
   run record
   assert_output --regexp '"action":"refused".*size l with no split'
@@ -336,7 +410,7 @@ agent_sheet() {
   assert_output --partial 'refused 1'
   run record
   assert_output --regexp '"action":"refused".*split has a size l row'
-  grep -q 'brand' "$SHEET" && ! inbox | grep -q 'brand kit' && fail "a refused plan was filed"
+  grep -q 'brand' "$SHEET" && ! grep -q 'brand kit' <<<"$(inbox)" && fail "a refused plan was filed"
 
   : >"$HOME/.local/state/notes/ingest.jsonl"
   leave 'brand kit'
@@ -345,7 +419,7 @@ agent_sheet() {
   assert_failure
   run record
   assert_output --regexp '"action":"refused".*size l with no split of 2 to 6'
-  inbox | grep -q 'brand kit' || fail "the line left the Inbox"
+  grep -q 'brand kit' <<<"$(inbox)" || fail "the line left the Inbox"
 }
 
 @test "a plan that names no size, or an L plan with only blank split rows, is refused, not filed unsplit (ar-7214)" {
@@ -358,7 +432,7 @@ agent_sheet() {
     assert_failure
     assert_output --partial 'refused 1'
   done
-  inbox | grep -q 'brand kit' || fail "the line left the Inbox"
+  grep -q 'brand kit' <<<"$(inbox)" || fail "the line left the Inbox"
 }
 
 @test "a size l plan that rewrites the row to s or m, and an m plan with no split, are accepted (ar-7214)" {
@@ -394,7 +468,7 @@ agent_sheet() {
   assert_failure
   run record
   assert_output --regexp '"action":"refused".*the plan named no row'
-  inbox | grep -q 'menu flickers' || fail "the line left the Inbox"
+  grep -q 'menu flickers' <<<"$(inbox)" || fail "the line left the Inbox"
 }
 
 @test "a plan the model refuses as needs info is recorded and BLOCKED, not FAILED, and not asked for again (ar-7443)" {
@@ -407,7 +481,7 @@ agent_sheet() {
   assert_output --partial 'refused 1'
   assert_equal "$(cat "$HOME/.local/state/agentctl/inbox-plan/last-outcome")" BLOCKED
   grep -q 'outcome=BLOCKED .*why: scratch: needs info: no fault named$' "$HOME/.local/state/agentctl/inbox-plan/activity.log"
-  inbox | grep -q 'bot routing' || fail "the line left the Inbox"
+  grep -q 'bot routing' <<<"$(inbox)" || fail "the line left the Inbox"
   run record
   assert_output --regexp '"action":"refused".*needs info: no fault named'
   run "$PLAN"
@@ -508,17 +582,17 @@ hold_stubs() {
   answer '{"row": "feat(brand): a brand kit", "goal": "one kit", "approach": ["collect"], "checks": ["renders"], "size": "l", "split": ["docs(brand): the guide #size/m", "feat(brand): the logos #size/s"]}'
 }
 
-@test "hold: the person's #plan line is filed planned, unsplit, keeping their #plan, then opens a plan-mode session" {
+@test "hold: the person's #plan line is filed planned, unsplit, keeping their #plan, then queued as a plan item for dispatch to start" {
   hold_stubs
   sheet '' '- brand kit for the studio #plan\n'
   leave 'brand kit'
   run "$PLAN"
   assert_success
   id="$(planned_id)"
-  assert_output --partial "scratch $id: held in a plan session for review"
+  assert_output --partial "scratch $id: held for review, its plan item queued"
   assert_output --partial 'planned 1, split into 0 rows, refused 0, held 1 for review'
   run cat "$NOTES_FIXTURE/dispatch.log"
-  assert_output --regexp "^start --profile personal --project scratch --row $id --brief .* --mode plan$"
+  assert_output --regexp "^start --queue-only --profile personal --project scratch --row $id --brief .* --mode plan$"
   run cat "$NOTES_FIXTURE/brief.md"
   assert_output --partial 'reviews the plan: feat(brand): a brand kit #size/l #plan'
   assert_output --partial 'goal: one kit'
@@ -546,42 +620,33 @@ hold_stubs() {
   true
 }
 
-@test "hold: past the cap of open plan items the line waits in the Inbox with no call; a dry run starts nothing" {
+@test "hold: every held line is planned and held in one pass, however many plan items are open; a dry run starts nothing" {
   hold_stubs
-  printf '%s\n' '{"slug": "a", "mode": "plan", "tags": "requested"}' '{"slug": "b", "mode": "plan", "tags": "#area/ci"}' \
-    '{"slug": "c", "mode": "oneshot", "tags": "requested"}' >"$NOTES_FIXTURE/queue.jsonl"
-  sheet '' '- one #plan\n- two #plan\n- three #plan\n'
+  printf '{"slug": "a%s", "mode": "plan", "tags": "requested"}\n' 1 2 3 4 >"$NOTES_FIXTURE/queue.jsonl"
+  sheet '' '- one #plan\n- two #plan\n- three #plan\n- four #plan\n'
   leave '#plan'
-  agent_conf_set inbox-plan INBOX_PLAN_REVIEW_MAX 2
+  local p k a=()
+  for p in one two three four; do a+=("{\"row\": \"feat(brand): the $p kit\", \"goal\": \"$p\", \"approach\": [\"collect\"], \"checks\": [\"renders\"], \"size\": \"s\", \"split\": []}"); done
+  answers "${a[@]}" "${a[@]}"
   run "$PLAN" --dry-run
   assert_success
   assert_output --partial 'would plan [scratch] - one #plan ->'
   assert_output --partial 'then hold it for review'
   [ ! -e "$NOTES_FIXTURE/dispatch.log" ] || fail "a dry run started a session"
-  agent_conf_set inbox-plan INBOX_PLAN_REVIEW_MAX 2
   rm -f "$NOTES_FIXTURE/model.log"
   run "$PLAN"
   assert_success
-  assert_output --partial 'held 1 for review, 2 waiting in the Inbox'
-  assert_equal "$(wc -l <"$NOTES_FIXTURE/model.log")" 1
-  assert_equal "$(wc -l <"$NOTES_FIXTURE/dispatch.log")" 1
+  assert_output --partial 'held 4 for review'
+  refute_output --partial 'waiting in the Inbox'
+  assert_equal "$(wc -l <"$NOTES_FIXTURE/dispatch.log")" 4
   run inbox
-  refute_output --partial 'one #plan'
-  assert_output --partial 'two #plan'
-  assert_output --partial 'three #plan'
+  for k in one two three four; do refute_output --partial "$k #plan"; done
 }
 
-@test "hold: a queue it cannot read holds nothing and asks no model; a start that fails fails the pass once, the row keeping #plan" {
+@test "hold: a start that fails fails the pass, the row keeping #plan" {
   hold_stubs
-  sheet '' '- one #plan\n- two #plan\n'
+  sheet '' '- one #plan\n'
   leave '#plan'
-  QUEUE_RC=1 run "$PLAN"
-  assert_failure 1
-  assert_output --partial 'agent-queue list failed'
-  assert_output --partial '2 waiting in the Inbox (queue unread)'
-  [ ! -e "$NOTES_FIXTURE/dispatch.log" ] || fail "a blind cap started a session"
-  [ ! -e "$NOTES_FIXTURE/model.log" ] || fail "a blind cap asked the model"
-  agent_conf_set inbox-plan INBOX_PLAN_REVIEW_MAX 1
   DISPATCH_RC=1 run "$PLAN"
   assert_failure 1
   assert_output --partial ': not held'
@@ -590,38 +655,18 @@ hold_stubs() {
   grep -q 'feat(brand): a brand kit .*#plan' "$SHEET" || fail "the unheld row lost the person's #plan, so dispatch would one-shot it"
 }
 
-@test "hold: a row promoted but not started is held as its queued plan item, and the pass works" {
+@test "hold: --kick starts a pass for a held line, however many plan items are open, and none with no line waiting" {
   hold_stubs
-  sheet '' '- one #plan\n'
-  leave '#plan'
-  echo '{"slug": "sc-1", "state": "queued", "mode": "plan"}' >"$NOTES_FIXTURE/show.json"
-  DISPATCH_RC=1 run "$PLAN"
-  assert_success
-  assert_equal "$(planned_id)" sc-1
-  assert_output --partial 'sc-1: held as a queued plan item'
-  assert_output --partial 'held 1 for review'
-  grep -q WORKED "$HOME/.local/state/agentctl/inbox-plan/last-outcome"
-}
-
-@test "hold: --kick starts no pass when the only lines waiting are held past the cap, and does with a slot" {
-  hold_stubs
-  echo '{"slug": "a", "mode": "plan", "tags": "requested"}' >"$NOTES_FIXTURE/queue.jsonl"
-  sheet '' '- one #plan\n'
-  leave '#plan'
-  agent_conf_set inbox-plan INBOX_PLAN_REVIEW_MAX 1
+  printf '{"slug": "a%s", "mode": "plan", "tags": "requested"}\n' 1 2 3 4 >"$NOTES_FIXTURE/queue.jsonl"
+  sheet '' ''
   run "$PLAN" --kick
   assert_success
   [ ! -e "$NOTES_FIXTURE/systemctl.log" ] || fail "a kick with nothing to do started the unit"
-  agent_conf_set inbox-plan INBOX_PLAN_REVIEW_MAX 2
+  sheet '' '- one #plan\n'
+  leave '#plan'
   run "$PLAN" --kick
   assert_success
-  grep -qx -- '--user start --no-block agentctl@inbox-plan.service' "$NOTES_FIXTURE/systemctl.log" || fail "a free slot did not start the unit"
-  rm "$NOTES_FIXTURE/systemctl.log"
-  sheet '' '- one #plan\n- two\n'
-  leave 'two'
-  agent_conf_set inbox-plan INBOX_PLAN_REVIEW_MAX 1
-  run "$PLAN" --kick
-  grep -q 'agentctl@inbox-plan' "$NOTES_FIXTURE/systemctl.log" || fail "a line to plan did not start the unit"
+  grep -qx -- '--user start --no-block agentctl@inbox-plan.service' "$NOTES_FIXTURE/systemctl.log" || fail "a held line did not start the unit"
   [ ! -e "$NOTES_FIXTURE/model.log" ] || fail "a kick asked the model"
 }
 
@@ -629,7 +674,7 @@ hold_stubs() {
   hold_stubs
   printf '#!/usr/bin/env bash\necho "$*" >> "$NOTES_FIXTURE/notify.log"\n' >"$SANDBOX/bin/agent-notify"
   chmod +x "$SANDBOX/bin/agent-notify"
-  printf 'NAME=inbox-plan\nBUDGET_DAY_USD=5\nMAX_CALLS_HOUR=6\nINBOX_PLAN_MAX=3\nINBOX_PLAN_REVIEW_MAX=3\n' >"$AGENTCTL_CONF_DIR/inbox-plan.conf"
+  printf 'NAME=inbox-plan\nBUDGET_DAY_USD=5\nMAX_CALLS_HOUR=6\n' >"$AGENTCTL_CONF_DIR/inbox-plan.conf"
   calls="$HOME/.local/state/agentctl/calls.jsonl"
   mkdir -p "$(dirname "$calls")"
   jq -cn --arg at "$(date -Iseconds)" '{agent: "inbox-plan", at: $at, cost_usd: 6}' >"$calls"
@@ -690,17 +735,16 @@ hold_stubs() {
   grep -q 'feat(brand): a brand kit .*#plan .*id:sc-1' "$SHEET" || fail "the gated row lost the person's #plan"
 }
 
-@test "hold: a gated row gives its slot to the next held line" {
+@test "hold: a gated row does not stop the next held line" {
   hold_stubs
   sheet '' '- one #plan\n- two #plan\n'
   leave '#plan'
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$NOTES_FIXTURE/dispatch.log"\ncase "$*" in *"--row sc-1 "*) echo "fleet-dispatch: skip scratch: sc-1 waits on ask x=retry (pending)"; exit 1 ;; esac\n' >"$SANDBOX/bin/fleet-dispatch"
   answers '{"row": "feat(brand): a brand kit", "goal": "one kit", "approach": ["collect"], "checks": ["renders"], "size": "s", "split": []}' \
     '{"row": "feat(brand): the logo set", "goal": "the logos", "approach": ["draw"], "checks": ["they render"], "size": "s", "split": []}'
-  agent_conf_set inbox-plan INBOX_PLAN_REVIEW_MAX 1
   run "$PLAN"
   assert_success
-  assert_output --partial 'held in a plan session for review'
+  assert_output --partial 'held for review, its plan item queued'
   assert_output --partial 'held 1 for review, 1 gated'
   assert_equal "$(outcome)" WORKED
 }

@@ -24,6 +24,59 @@ setup() {
 
 snap() { jq -c "$1" "$TOKENS_DIR/2026-01-01.json"; }
 
+# Golden output recorded from the Python implementation at f453338042; only generated_at varies.
+parity_sources() {
+  export TOKEN_PARITY_FIXTURES="$BATS_TEST_TMPDIR/token-sources"
+  cp -r "$REPO_ROOT/tests/fixtures/agent-usage-tokens" "$TOKEN_PARITY_FIXTURES"
+  export TOKENS_RECALL_CMD="sh -c 'cat \"\$TOKEN_PARITY_FIXTURES/recall.json\"' recall"
+  export TOKENS_BURN_CMD="sh -c 'cat \"\$TOKEN_PARITY_FIXTURES/burn.json\"' burn"
+  export TOKENS_CALLS_CMD="sh -c 'cat \"\$TOKEN_PARITY_FIXTURES/calls.json\"' calls"
+  export TOKENS_LANGFUSE_CMD="sh -c 'cat \"\$TOKEN_PARITY_FIXTURES/langfuse.json\"' langfuse"
+  export SENTINEL_SINCE=0
+}
+
+@test "tokens: all four verbs match the recorded Python output" {
+  parity_sources
+  run "$AU" tokens snapshot
+  assert_success
+  assert_line --index 0 "$TOKENS_DIR/2026-01-01.json"
+  assert_line --index 1 "$(jq -r .line "$TOKEN_PARITY_FIXTURES/snapshot.json")"
+  run jq -e --slurpfile expected "$TOKEN_PARITY_FIXTURES/snapshot.json" 'del(.generated_at) == $expected[0]' "$TOKENS_DIR/2026-01-01.json"
+  assert_success
+  run "$AU" tokens line --date 2026-01-01
+  assert_success
+  assert_output "$(jq -r .line "$TOKEN_PARITY_FIXTURES/snapshot.json")"
+  "$AU" tokens json --date 2026-01-01 > "$BATS_TEST_TMPDIR/json-output"
+  run jq -e --slurpfile expected "$TOKEN_PARITY_FIXTURES/snapshot.json" 'del(.generated_at) == $expected[0]' "$BATS_TEST_TMPDIR/json-output"
+  assert_success
+  run "$AU" tokens check
+  assert_success
+  assert_output "$(cat "$TOKEN_PARITY_FIXTURES/check.txt")"
+}
+
+@test "tokens: changed source data changes all four recorded outputs (negative control)" {
+  parity_sources
+  jq '.totals.turns = 12' "$TOKEN_PARITY_FIXTURES/recall.json" > "$BATS_TEST_TMPDIR/changed"
+  mv "$BATS_TEST_TMPDIR/changed" "$TOKEN_PARITY_FIXTURES/recall.json"
+  jq '.gateway.by_error = {BadRequestError: 1}' "$TOKEN_PARITY_FIXTURES/langfuse.json" > "$BATS_TEST_TMPDIR/changed"
+  mv "$BATS_TEST_TMPDIR/changed" "$TOKEN_PARITY_FIXTURES/langfuse.json"
+  run "$AU" tokens snapshot
+  assert_success
+  assert_line --index 1 --partial 'over 12 responses, 100/response'
+  run jq -e --slurpfile expected "$TOKEN_PARITY_FIXTURES/snapshot.json" 'del(.generated_at) == $expected[0]' "$TOKENS_DIR/2026-01-01.json"
+  assert_failure 1
+  run "$AU" tokens line
+  assert_success
+  refute_output "$(jq -r .line "$TOKEN_PARITY_FIXTURES/snapshot.json")"
+  "$AU" tokens json --date 2026-01-01 > "$BATS_TEST_TMPDIR/json-output"
+  run jq -e '.totals.responses == 12 and .context_per_response == 100' "$BATS_TEST_TMPDIR/json-output"
+  assert_success
+  run "$AU" tokens check
+  assert_failure 1
+  assert_output --partial 'gateway BadRequestError x1'
+  refute_output "$(cat "$TOKEN_PARITY_FIXTURES/check.txt")"
+}
+
 @test "snapshot: totals and ratios come from claude-recall, cost, PRs and start context from burn" {
   run "$AU" tokens snapshot
   assert_success
@@ -162,6 +215,11 @@ EOS
   "$AU" tokens snapshot >/dev/null
   assert_equal "$(snap '[(.context_split | add) == .totals.context, (.cache_write_by_cause | add) == .totals.cache_write]')" '[true,true]'
   assert_equal "$(snap '[(.responses_per_session | keys), (.hook_turns | keys), (.reads | has("read_rule_doc"))]')" '[["count","p50","p90","single"],["stop_feedback","tool_denied"],true]'
+}
+
+@test "snapshot: the cost breakdown by model, landed task and kind of work is burn's, its replies and dollars the totals'" {
+  "$AU" tokens snapshot >/dev/null
+  assert_equal "$(snap '[([.lanes[].replies] | add) == ([.by_model[].turns] | add), ([.work[].usd] | add) == ([.fleet_cost.by_session[].usd] | add), (.landed_tasks | type)]')" '[true,true,"array"]'
 }
 
 @test "snapshot: sessions by kind and by account, and json serves the day for day-log" {

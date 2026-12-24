@@ -25,7 +25,7 @@ use super::add::{self, env, Setting};
 use super::addops::die;
 use super::reads::own_session;
 use crate::front;
-use crate::hosts::this_host;
+use crate::hosts::{lease_holder, this_host};
 use crate::json::{self, Value};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -39,17 +39,13 @@ const RBW_TIMEOUT_S: &str = "5"; // mechanism: a probe's own bound, so a wedged 
 const PR_LIST_LIMIT: &str = "1000"; // mechanism: gh's page bound
 /// A list file the refresh could not read: it names no PR, so every PR falls to its own read.
 const UNREAD: &str = "unread\n";
-/// The class mix's default window and starve days (classes.json `window_days`, `starve_days`).
+/// The class mix's default window (classes.json `window_days`).
 const WINDOW_DAYS: f64 = 7.0; // mechanism: classes.json's documented default
-const STARVE_DAYS: f64 = 3.0; // mechanism: classes.json's documented default
 
 /// `agent-queue glue <probe> <args>`: what a store op or a native verb runs.
 pub fn glue(args: &[String]) -> i32 {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
-    let s = match front::own_exe()
-        .map_err(|e| format!("cannot resolve its own path: {e}"))
-        .and_then(|exe| add::settings(&exe))
-    {
+    let s = match add::settings() {
         Ok(s) => s,
         Err(e) => return die(e),
     };
@@ -133,37 +129,11 @@ fn forge(s: &Setting, args: &[&str], quiet: bool) -> Ran {
         }))
 }
 
-/// fleet_hosts: the roster's hosts, one JSON object a line; FLEET_HOSTS_JSON, when set, is the roster
-/// as given (a caller's or a test's), as fleet-hosts.sh reads it.
-fn roster() -> Vec<Value> {
-    if let Ok(given) = std::env::var("FLEET_HOSTS_JSON") {
-        return given.lines().filter_map(json::parse).collect();
-    }
-    let cfg = crate::hosts::Cfg::from_env();
-    crate::hosts::list(&cfg, &cfg.group)
-}
-
 /// fleet_host: `name` is on the roster.
 fn on_roster(name: &str) -> bool {
-    roster()
+    crate::hosts::roster()
         .iter()
         .any(|h| h.get("name").and_then(Value::as_str) == Some(name))
-}
-
-/// fleet_tools_host: Some("") when this machine holds the tools lease, Some(host) for another holder,
-/// None when no holder is known (a holder named for this machine is its own lapsed record).
-fn tools_host() -> Option<String> {
-    let lease = |verb: &str| {
-        ran(Command::new("fleet-lease")
-            .args([verb, "--lease", "tools"])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null()))
-    };
-    if lease("held").code == 0 {
-        return Some(String::new());
-    }
-    let h = lease("holder");
-    (h.code == 0 && !h.out.is_empty() && h.out != this_host()).then_some(h.out)
 }
 
 fn print_line(text: &str) {
@@ -207,7 +177,7 @@ fn pr_state(s: &Setting, r: &str, now: bool) -> i32 {
 
 /// `owner/repo` of a ref `<owner>/<repo>#<N>` (a repo with no `/` or `#`, N digits); None for any
 /// other shape, which is read alone.
-fn ref_repo(r: &str) -> Option<&str> {
+pub(crate) fn ref_repo(r: &str) -> Option<&str> {
     let (repo, n) = r.rsplit_once('#')?;
     let (owner, name) = repo.split_once('/')?;
     let ok = !owner.is_empty()
@@ -257,7 +227,7 @@ fn listed_open(s: &Setting, r: &str, dir: &str) -> Option<PathBuf> {
 /// Rewrite the repo's open-PR list from gh. A failed read caches "unread"; with `keep` and a list
 /// already there, it keeps that list for another TTL instead. False when no list could be written.
 fn refresh(repo: &str, list: &Path, keep: bool) -> bool {
-    let tmp = agent_core::files::with_suffix(list, &format!(".{}", std::process::id()));
+    let tmp = agent_core::files::temp_beside(list);
     let Ok(out) = File::create(&tmp) else {
         return false;
     };
@@ -317,7 +287,7 @@ fn refresh_bg(s: &Setting, repo: &str, list: &Path) {
 /// no rbw at all: razer-laptop read every rbw gate as locked, so none could clear (ar-7769).
 fn rbw_listing(s: &Setting) -> i32 {
     let script = "timeout \"$2\" \"$1\" unlocked </dev/null >/dev/null 2>&1 || exit 3\ntimeout \"$2\" \"$1\" list --fields folder,name </dev/null 2>/dev/null || exit 4";
-    let Some(host) = tools_host() else {
+    let Some(host) = lease_holder("tools") else {
         println!("rbw not read: no machine is known to hold the tools lease, where rbw is (fleet-lease status --lease tools)");
         return 0;
     };
@@ -440,11 +410,10 @@ fn class_cfg_verb(mix: bool) -> i32 {
 
 /// classes.json (AGENT_QUEUE_CLASSES), with a live `settings set classes.on` laid over it (agent-core
 /// settings json-overlay, whose malformed row fails it, named on stderr), when it is a class list, a
-/// window_days of whole days (default 7), a lag_places, when set, of a number not below 0, and a
-/// min_live per class, when set, of a whole number not below 0. Plain, it is the order's config and
-/// needs `on: true`; with `mix` (agent-queue mix) it may be on or off and also needs a starve_days
-/// of whole days (default 3) inside the window. Only mix checks starve_days, so a bad watch setting
-/// never turns the order off. None for any other file.
+/// window_days of whole days (default 7) and a min_live per class, when set, of a whole number not
+/// below 0. Plain, it is the order's config and needs `on: true`; with `mix` (agent-queue mix) it may
+/// be on or off and its window must hold order.rs `STARVE_DAYS`. Only mix checks that, so a short
+/// window never turns the order off. None for any other file.
 pub(super) fn class_cfg(mix: bool) -> Option<Value> {
     let file = env("AGENT_QUEUE_CLASSES").map_or_else(
         || agent_core::session::home().join(".config/fleet-dispatch/classes.json"),
@@ -477,10 +446,6 @@ fn class_ok(doc: &Value, mix: bool) -> bool {
         Some(Value::Arr(c)) if !c.is_empty() => c,
         _ => return false,
     };
-    let lag = match doc.get("lag_places") {
-        None | Some(Value::Null) => true,
-        Some(v) => v.as_f64().is_some_and(|n| n >= 0.0),
-    };
     let live = classes.iter().all(|c| match c {
         Value::Null => true,
         Value::Obj(_) => match c.get("min_live") {
@@ -489,8 +454,8 @@ fn class_ok(doc: &Value, mix: bool) -> bool {
         },
         _ => false,
     });
-    let starve = or("starve_days", STARVE_DAYS);
-    (mix || on) && days(window) && lag && live && (!mix || (days(starve) && starve <= window))
+    let starve = window.is_some_and(|w| w >= super::order::STARVE_DAYS);
+    (mix || on) && days(window) && live && (!mix || starve)
 }
 
 /// `git -C dir args`, its stderr dropped.
@@ -611,7 +576,6 @@ mod tests {
             r#"{"on":true}"#,
             r#"{"on":true,"classes":[{}],"window_days":0}"#,
             r#"{"on":true,"classes":[{}],"window_days":1.5}"#,
-            r#"{"on":true,"classes":[{}],"lag_places":-1}"#,
             r#"{"on":true,"classes":[{"min_live":0.5}]}"#,
             r#"{"on":true,"classes":[3]}"#,
             r#"[1]"#,
@@ -619,12 +583,15 @@ mod tests {
             assert!(!class_ok(&doc(bad), false), "{bad}");
         }
         let starve = r#"{"on":true,"classes":[{}],"window_days":2}"#;
-        assert!(class_ok(&doc(starve), false), "only mix checks starve_days");
+        assert!(
+            class_ok(&doc(starve), false),
+            "only mix needs the starve days"
+        );
         assert!(
             !class_ok(&doc(starve), true),
-            "the default 3 is past a 2-day window"
+            "3 starve days are past a 2-day window"
         );
-        let ok = r#"{"on":true,"classes":[{}],"window_days":2,"starve_days":2,"lag_places":0.5}"#;
+        let ok = r#"{"on":true,"classes":[{}],"window_days":3}"#;
         assert!(class_ok(&doc(ok), true));
     }
 }

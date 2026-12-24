@@ -6,22 +6,13 @@
 //! - `forge-remote CHECKOUT`: `<remote> HOST/OWNER/REPO`;
 //!   forge-remote fails 1 for GitHub, 2 for Forgejo-canonical with no remote on a listed host.
 //! - `marked`, `canonical`, `failover-on CHECKOUT`: exit 0 or 1. `repo-name`, `failover-file CHECKOUT`.
-//! - `store-key MAP KEY`: so_store_key, the key the PR store lists a repo under. `checkout-key MAP
-//!   CHECKOUT`: so_checkout_store_key, that key for a checkout, rc 1 when it has none. MAP is the
-//!   project map whose `forges.forgejo` names the store's Forgejo host.
-//! - `canon-claims MAP FILE`: each JSON value in FILE, compact on its own line, with every `prs[].repo` mapped
-//!   by store-key's rule (a transcript's metrics, a registry row; any other value as it is): the store
-//!   keys a Forgejo repo under MAP's host, and a transcript prints the public host. A host
-//!   SO_FORGEJO_HOSTS lacks is kept, so the caller's store read drops its claim. rc 1, and
-//!   nothing printed, when MAP or FILE cannot be read or FILE stops being JSON. A file, not stdin, since
-//!   fleet_forge's stdin carries the token.
-//! - `moved OWNER/REPO [LISTED]`: repo_moved, the slug GitHub answers now (src/moved.rs); rc 1 not
-//!   moved, 2 GitHub unread.
+//! - `checkout-key MAP CHECKOUT`: so_checkout_store_key, the key the PR store lists the checkout's repo
+//!   under, rc 1 when it has none. MAP is the project map whose `forges.forgejo` names the store's Forgejo host.
 //! - `auth REPO`: the token on stdout; rc 1 no token, rc 2 a host not listed, why on stderr.
 //! - `get REPO PATH [CURL ARG...]`: one call, curl's stderr and exit code, the body on stdout.
 //! - `pages REPO PATH [MAX]`: every item, one JSON array.
 //! - `pr REPO N`: gh's `pr view` shape, rc 3 when the forge lost the PR. `checks REPO SHA`: gh's
-//!   statusCheckRollup.
+//!   statusCheckRollup. `pr-files REPO N`: each path the PR changes, one a line, a rename's old path too.
 //!
 //! REPO is `HOST/OWNER/REPO`. Every API verb checks the host and reads the token itself: the one on
 //! stdin when the caller already holds one (fleet_forge sends bash's SO_FORGEJO_TOKEN there, so it is
@@ -35,7 +26,7 @@ use agent_core::forge::api::{self, Client, Curl, Fail};
 use agent_core::forge::remote::{self, Hosts, NotForgejo};
 
 fn usage(msg: &str) -> i32 {
-    eprintln!("fleet-forge: {msg} (verbs: hosts, forge-remote, marked, canonical, repo-name, failover-file, failover-on, moved, store-key, checkout-key, canon-claims, auth, get, pages, pr, checks)");
+    eprintln!("fleet-forge: {msg} (verbs: hosts, forge-remote, marked, canonical, repo-name, failover-file, failover-on, checkout-key, auth, get, pages, pr, pr-files, checks)");
     EX_USAGE
 }
 
@@ -47,13 +38,12 @@ fn env(k: &str, default: &str) -> String {
 }
 
 /// forgejo-token in this binary's checkout: `<checkout>/.local/bin`, from
-/// `<checkout>/.local/src/fleet/target/release/fleet-forge`, resolved from the binary itself so a
+/// `<checkout>/.local/src/target/release/fleet-forge`, resolved from the binary itself so a
 /// CI artifact built in one checkout reads the token tool of the one it runs in.
 fn token_bin() -> PathBuf {
-    std::env::current_exe()
-        .and_then(|p| p.canonicalize())
+    crate::front::own_path()
         .ok()
-        .and_then(|exe| exe.ancestors().nth(5).map(|d| d.join("bin/forgejo-token")))
+        .and_then(|exe| exe.ancestors().nth(4).map(|d| d.join("bin/forgejo-token")))
         .unwrap_or_else(|| PathBuf::from("forgejo-token"))
 }
 
@@ -168,27 +158,10 @@ fn local_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
                 None => 1,
             })
         }
-        "moved" => {
-            crate::moved::verb(rest).ok_or_else(|| usage("moved takes <owner/repo> [listed]"))
-        }
         "failover-file" => {
             one()?;
             println!("{}", remote::failover_file(&rest[0], &state()).display());
             Ok(0)
-        }
-        "canon-claims" => {
-            need(verb, rest, 2)?;
-            let (map, file) = (Path::new(&rest[0]), Path::new(&rest[1]));
-            Ok(match canon_claims(map, file, &Hosts::from_env()) {
-                Ok(out) => {
-                    print!("{out}");
-                    0
-                }
-                Err(e) => {
-                    eprintln!("fleet-forge: canon-claims: {e}");
-                    1
-                }
-            })
         }
         _ => store_verb(verb, rest),
     }
@@ -197,17 +170,13 @@ fn local_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
 /// A verb that reads a PR-store key off the project map MAP (its first argument); any other goes
 /// to [`api_verb`].
 fn store_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
-    if !matches!(verb, "store-key" | "checkout-key") {
+    if verb != "checkout-key" {
         return api_verb(verb, rest);
     }
     need(verb, rest, 2)?;
     let (map, arg) = (Path::new(&rest[0]), &rest[1]);
     let hosts = Hosts::from_env();
-    let found = if verb == "store-key" {
-        Some(remote::store_key(arg, &remote::store_host(map), &hosts))
-    } else {
-        remote::checkout_store_key(arg, &hosts, &remote::state_dir(), map)
-    };
+    let found = remote::checkout_store_key(arg, &hosts, &remote::state_dir(), map);
     Ok(match found {
         Some(k) => {
             println!("{k}");
@@ -217,41 +186,11 @@ fn store_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
     })
 }
 
-/// `canon-claims MAP FILE`'s output: FILE's values, each claim's repo on the PR store's key.
-fn canon_claims(map: &Path, file: &Path, hosts: &Hosts) -> Result<String, String> {
-    use crate::json::{self, Value};
-    let store = remote::store_host_read(map)
-        .ok_or_else(|| format!("{}: unreadable project map", map.display()))?;
-    let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let mut out = String::new();
-    for v in json::stream(&text) {
-        let (mut v, _) = v.map_err(|at| format!("{}: not JSON at byte {at}", file.display()))?;
-        if let Some(Value::Arr(prs)) = last_mut(&mut v, "prs") {
-            for claim in prs {
-                if let Some(Value::Str(r)) = last_mut(claim, "repo") {
-                    *r = remote::store_key(r, &store, hosts);
-                }
-            }
-        }
-        out.push_str(&v.to_json());
-        out.push('\n');
-    }
-    Ok(out)
-}
-
-/// An object's value for `key`, the last when it repeats, as `at` reads it (`put` edits the first).
-fn last_mut<'a>(v: &'a mut crate::json::Value, key: &str) -> Option<&'a mut crate::json::Value> {
-    match v {
-        crate::json::Value::Obj(kv) => kv.iter_mut().rev().find(|(k, _)| k == key).map(|(_, v)| v),
-        _ => None,
-    }
-}
-
 /// A verb that calls the API for `REPO` (its first argument); any other is a usage error.
 fn api_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
     let n = match verb {
         "auth" => 1,
-        "get" | "pages" | "checks" | "pr" => 2,
+        "get" | "pages" | "checks" | "pr" | "pr-files" => 2,
         _ => return Err(usage(&format!("unknown verb {verb}"))),
     };
     need(verb, rest, n)?;
@@ -275,6 +214,12 @@ fn api_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
             r.rc
         }
         "pages" => print_json(api::json_line(&c.pages(repo, arg, max).map_err(fail)?)),
+        "pr-files" => {
+            for path in c.pr_files(repo, arg).map_err(fail)? {
+                println!("{path}");
+            }
+            0
+        }
         "checks" => {
             let all = c.statuses(repo, arg).map_err(fail)?;
             let checks = api::checks(&all).map_err(|e| fail(Fail { rc: 1, err: e }))?;
@@ -312,41 +257,11 @@ mod tests {
         assert_eq!(code(&["bogus"]), EX_USAGE);
         assert_eq!(code(&["marked"]), EX_USAGE);
         assert_eq!(code(&["pr", "git.example.test/o/r"]), EX_USAGE);
+        assert_eq!(code(&["pr-files", "git.example.test/o/r"]), EX_USAGE);
         // the MAX parse fails before the host check or a token read
         assert_eq!(
             code(&["pages", "git.example.test/o/r", "pulls", "x"]),
             EX_USAGE
         );
-    }
-
-    // An alias host takes the store's, other values pass as they are
-    #[test]
-    fn canon_claims_maps_each_claim_repo_to_the_store_key() {
-        let d = crate::test_util::Scratch::new("canon-claims");
-        let (map, file) = (d.0.join("map.json"), d.0.join("in.jsonl"));
-        std::fs::write(&map, r#"{"forges":{"forgejo":"git.example.test"}}"#).unwrap();
-        let input = concat!(
-            r#"{"prs":[{"repo":"git.public.test/o/r","number":1},{"repo":"o/r","number":2},{"repo":"h.other/o/r","number":3}],"x":1}"#,
-            "\nnull\n",
-            r#"{"prs":"none"}"#
-        );
-        std::fs::write(&file, input).unwrap();
-        let hosts = Hosts("git.example.test GIT.public.test".into());
-        assert_eq!(
-            canon_claims(&map, &file, &hosts).unwrap(),
-            concat!(
-                r#"{"prs":[{"repo":"git.example.test/o/r","number":1},{"repo":"o/r","number":2},{"repo":"h.other/o/r","number":3}],"x":1}"#,
-                "\nnull\n",
-                r#"{"prs":"none"}"#,
-                "\n"
-            )
-        );
-        // no map: no store host, so nothing is rewritten
-        let same = canon_claims(&d.0.join("none.json"), &file, &hosts).unwrap();
-        assert!(same.starts_with(r#"{"prs":[{"repo":"git.public.test/o/r""#));
-        std::fs::write(&map, "{").unwrap();
-        assert!(canon_claims(&map, &file, &hosts).is_err());
-        std::fs::write(&file, "{} nope").unwrap();
-        assert!(canon_claims(&d.0.join("none.json"), &file, &hosts).is_err());
     }
 }

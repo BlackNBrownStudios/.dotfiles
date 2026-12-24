@@ -1,7 +1,7 @@
 //! `fleet-dispatch adopt-prs [--dry-run]`, native: give each stranded or blocked PR that no queue
 //! item names the owner own_parked_pr gives a parked one: a queued oneshot item stamped pr:,
-//! pr_owner and `<owner>_tries: 1 <head>[ conflict]`, so item_brief hands its session land_brief
-//! (green, or in conflict with its base) or fix_ci_brief (red), and once that session parks it in
+//! pr_owner and `<owner>_tries: 1 <head>[ conflict]`, so its brief (brief.rs) is land
+//! (green, or in conflict with its base) or fix_ci (red), and once that session parks it in
 //! review/, own_parked_pr's tries and escalation carry it. On 2026-11-28 34 of the 43 stranded PRs
 //! had no item, and only a red session working the whole pile by hand ever owned one, so the pile
 //! grew back after each (ar-4011). A blocked PR (idle past pr_blocked_h_max on a conflict or a red)
@@ -16,13 +16,14 @@
 
 use super::scope::workflow_scope;
 use super::sys::{
-    forge_pr, item_state, last_line, logline, map_path, pr_dir, ref_forge, show, split_ref, TOOL,
+    self, forge_pr, item_state, last_line, logline, map_path, pr_dir, ref_forge, show, split_ref,
+    TOOL,
 };
 use super::validate::hash6;
 use crate::ask::sys::{run, Opt};
 use crate::call::say;
-use crate::dispatch::conf::{Conf, EX_CONFIG};
 use crate::dispatch::key_text;
+use crate::dispatch_conf::{Conf, EX_CONFIG};
 use crate::json::{self, Value};
 
 /// What the verb reads before it adopts anything: the try cap its note names, the off projects
@@ -72,16 +73,9 @@ pub fn verb(args: &[String]) -> i32 {
     0
 }
 
-/// The conf, the off list, the lease, the forge client and the arguments, in the bash's order: a
-/// conf that lost a key exits 78 before anything runs, a lease held elsewhere with fleet-lease's rc,
-/// an unbuilt fleet-forge with 1.
-fn context(args: &[String]) -> Result<Ctx, (String, i32)> {
-    let conf = |e: String| (e, EX_CONFIG);
-    let tries = Conf::load()
-        .and_then(|c| c.need("DISPATCH_FIX_TRIES"))
-        .map_err(conf)?;
-    let off = crate::switches::off_list().map_err(|e| conf(format!("adopt-prs: {e}")))?;
-    let watches = crate::queue::redclose::adopt_watches().join(" ");
+/// lease_guard and forge_ready: a verb that writes the queue or the boards runs on the lease holder alone,
+/// with a forge reader built; else the line to say and its exit.
+pub(super) fn ready(verb: &str) -> Result<(), (String, i32)> {
     let lease = run(
         &["fleet-lease", "held"],
         &Opt {
@@ -93,11 +87,11 @@ fn context(args: &[String]) -> Result<Ctx, (String, i32)> {
         let said = format!("{}{}", lease.out, lease.err);
         let said = said.trim_end_matches('\n');
         let said = said.strip_prefix("fleet-lease: ").unwrap_or(said);
-        return Err((format!("adopt-prs: {said}"), lease.code));
+        return Err((format!("{verb}: {said}"), lease.code));
     }
     // forge_ready: past the lease an unbuilt fleet-forge stops it, or ref-forge would read every
     // Forgejo repo as GitHub. The bin is this one's sibling, as lib/origin-repo.sh finds it.
-    let forge = std::env::current_exe().map_or_else(
+    let forge = crate::front::own_exe().map_or_else(
         |_| "fleet-forge".into(),
         |e| e.with_file_name("fleet-forge"),
     );
@@ -111,8 +105,22 @@ fn context(args: &[String]) -> Result<Ctx, (String, i32)> {
     if !ready.ok() {
         let why = Some(last_line(&ready)).filter(|w| !w.is_empty());
         let why = why.unwrap_or_else(|| format!("fleet-forge is not built at {}", forge.display()));
-        return Err((format!("adopt-prs: {why}"), 1));
+        return Err((format!("{verb}: {why}"), 1));
     }
+    Ok(())
+}
+
+/// The conf, the off list, the lease, the forge client and the arguments, in the bash's order: a
+/// conf that lost a key exits 78 before anything runs, a lease held elsewhere with fleet-lease's rc,
+/// an unbuilt fleet-forge with 1.
+fn context(args: &[String]) -> Result<Ctx, (String, i32)> {
+    let conf = |e: String| (e, EX_CONFIG);
+    let tries = Conf::load()
+        .and_then(|c| c.need("DISPATCH_FIX_TRIES"))
+        .map_err(conf)?;
+    let off = crate::switches::off_list().map_err(|e| conf(format!("adopt-prs: {e}")))?;
+    let watches = crate::queue::redclose::adopt_watches().join(" ");
+    ready("adopt-prs")?;
     let dry = match args {
         [] => false,
         [a] if a == "--dry-run" => true,
@@ -130,7 +138,7 @@ fn context(args: &[String]) -> Result<Ctx, (String, i32)> {
 /// every pass (adopt_due reads its time). A dir it cannot make or a stamp it cannot write is the
 /// next pass's adoption again, as the bash's `mkdir -p && touch` under `|| :` was.
 fn stamp_probe() {
-    let dir = super::sys::dir();
+    let dir = sys::dir();
     let _ = std::fs::create_dir_all(&dir);
     let f = std::fs::File::options()
         .create(true)
@@ -326,7 +334,6 @@ fn queue(rf: &str, title: &str, project: &str, slug: &str) -> Option<Value> {
         "chore(review): land or close stranded PR {rf}\n\nPR {rf} ({title}) sat idle with no queue item, and its session has ended. Land it (fix-ci on a red or a conflict, then agent-land), or close it with a one-line comment naming what superseded it. Never close one whose branch holds work not on its base.\n"
     );
     let words = [
-        "agent-queue",
         "add",
         "--project",
         project,
@@ -337,13 +344,8 @@ fn queue(rf: &str, title: &str, project: &str, slug: &str) -> Option<Value> {
         "--from",
         "auto:adopt",
     ];
-    let o = Opt {
-        stdin: Some(&task),
-        capture_err: true,
-        env: &[("AGENT_QUEUE_START", "0")],
-        ..Opt::default()
-    };
-    let r = run(&words, &o);
+    let add = sys::queue(&words).stdin(&task);
+    let r = sys::call_ran(add.env("AGENT_QUEUE_START", "0"));
     if !r.ok() {
         say(
             TOOL,
@@ -360,10 +362,7 @@ fn queue(rf: &str, title: &str, project: &str, slug: &str) -> Option<Value> {
 /// Stamp the owner on the filed item; one the queue will not stamp is cancelled, false.
 fn stamp(cx: &Ctx, it: &Value, slug: &str, rf: &str, owner: &str, try1: &str, class: &str) -> bool {
     let label = if owner == "fix" { "fix-ci" } else { owner };
-    let mut words: Vec<String> = ["agent-queue", "set", slug]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+    let mut words: Vec<String> = vec!["set".into(), slug.into()];
     words.push(format!("pr={rf}"));
     words.push(format!("pr_owner={owner}"));
     words.push(format!("{owner}_tries=1 {try1}"));
@@ -380,12 +379,7 @@ fn stamp(cx: &Ctx, it: &Value, slug: &str, rf: &str, owner: &str, try1: &str, cl
         cx.tries
     ));
     let w: Vec<&str> = words.iter().map(String::as_str).collect();
-    let o = Opt {
-        mute: true,
-        env: &[("AQ_PR_PROVEN", "1")],
-        ..Opt::default()
-    };
-    if run(&w, &o).ok() {
+    if sys::queue_quiet(sys::queue(&w).env("AQ_PR_PROVEN", "1")) == 0 {
         return true;
     }
     say(
@@ -393,12 +387,12 @@ fn stamp(cx: &Ctx, it: &Value, slug: &str, rf: &str, owner: &str, try1: &str, cl
         &format!("adopt-prs: queued {slug} but could not stamp its PR {rf}, so it is cancelled"),
     );
     let why = format!("adopt-prs could not stamp its PR {rf}");
-    super::sys::cancel_item(slug, &why);
+    sys::cancel_item(slug, &why);
     false
 }
 
 /// The item's tier as `fleet-dispatch item-tier` prints it, the gate agent-land checks at land;
-/// "3" when it cannot be read, as agent-land's gates.sh counts an unreadable tier.
+/// "3" when it cannot be read, as agent-land's review gate counts an unreadable tier.
 fn tier(slug: &str) -> String {
     let Ok(exe) = crate::front::own_exe() else {
         return "3".into();
@@ -440,10 +434,7 @@ pub fn row_key(it: &Value) -> String {
 /// after the rechecks, so they are no new probe for adopt_due. A unit still running from an
 /// earlier pass makes the start fail: that recheck covers this one.
 fn recheck(watches: &str) {
-    let stamp = super::sys::dir()
-        .join("adopt-prs")
-        .to_string_lossy()
-        .into_owned();
+    let stamp = sys::dir().join("adopt-prs").to_string_lossy().into_owned();
     let path = format!(
         "--setenv=PATH={}",
         std::env::var("PATH").unwrap_or_default()
@@ -540,8 +531,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pr_slug_is_the_bash_pr_item_slugs() {
-        // Each value is what pr-slug.sh's pr_item_slug printed before it was deleted.
+    fn a_pr_slug_keeps_the_names_live_items_carry() {
         assert_eq!(
             pr_item_slug("Kblack0610/.dotfiles", "3231"),
             "pr-kblack0610-dotfiles-3231"

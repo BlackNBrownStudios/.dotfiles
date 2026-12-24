@@ -1,11 +1,13 @@
-//! The queue's read verbs that run native: `mine`, `ask-holds` and `lock-miss` (`human-work` is humanwork.rs). Each refusal says
+//! The queue's read verbs that run native: `mine`, `ask-holds`, `after-open` and `lock-miss` (`human-work` is humanwork.rs). Each refusal says
 //! what the bash verb said (`agent-queue: <why>` on stderr, exit 1); a lock that stays busy exits 75.
 //! `list`, `next` and `show` are lists.rs, `stats` is stats.rs, and `mix`, `admission`, `overlaps` and `owner-check` are tallies.rs.
 
 use super::add::{self, Setting};
 use super::addops::die;
+use super::hold::Eval;
+use super::moveverbs::world;
+use super::setverbs::find;
 use super::{board, cli, store};
-use crate::front;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -13,15 +15,7 @@ use std::time::SystemTime;
 
 /// The queue's settings as the bash entry sets them, else the exit of the refusal it printed.
 pub(super) fn setting() -> Result<Setting, i32> {
-    let exe = front::own_exe().map_err(|e| die(format!("cannot resolve its own path: {e}")))?;
-    let s = add::settings(&exe).map_err(die)?;
-    // In hub-core's process (hub.rs) the exe is agent-web's or the hub's: the glue is the tool.
-    Ok(if super::hub::active() {
-        let tool = s.tool("agent-queue");
-        s.with_entry(tool)
-    } else {
-        s
-    })
+    add::settings().map_err(die)
 }
 
 /// `read` under the shared queue lock, as lock_read took it; `Err` is the exit when it cannot be had.
@@ -34,13 +28,15 @@ pub(super) fn locked<T>(s: &Setting, read: impl FnOnce() -> T) -> Result<T, i32>
     }
 }
 
-/// The lines on stdout, or kept for hub-core when the verb runs in its process (hub.rs).
+/// The lines on stdout, or kept for hub-core when the verb runs in its process (hub.rs). A kept
+/// read takes no stdout lock: a caller that holds it while waiting on the read would never return.
 pub(super) fn print(lines: &[String]) {
+    if super::hub::keep(lines) {
+        return;
+    }
     let mut out = std::io::stdout().lock();
     for l in lines {
-        if !super::hub::out(l) {
-            let _ = writeln!(out, "{l}");
-        }
+        let _ = writeln!(out, "{l}");
     }
 }
 
@@ -122,6 +118,30 @@ pub fn ask_holds(args: &[String]) -> i32 {
             print(&l);
             0
         }
+        Err(rc) => rc,
+    }
+}
+
+/// `agent-queue after-open <slug>`: the first item or board row the item waits after that is not finished, as its
+/// hold reads it (Eval::first_open); exit 1, printing nothing, when none is.
+pub fn after_open(args: &[String]) -> i32 {
+    let [slug] = args else {
+        return die("after-open needs one slug");
+    };
+    let open = || -> Result<Option<String>, i32> {
+        let s = setting()?;
+        let w = world(&s)?;
+        locked(&s, || {
+            let f = find(&s, slug, false)?;
+            Ok(f.and_then(|f| Eval::new(&w).first_open(&store::field(&f, "after"))))
+        })?
+    };
+    match open() {
+        Ok(Some(on)) => {
+            print(&[on]);
+            0
+        }
+        Ok(None) => 1,
         Err(rc) => rc,
     }
 }

@@ -11,10 +11,10 @@ const CANARY: &str = r#"{"harness":"claude","model":null,"effort":null,"runs":23
 
 /// `fleet-bench models --json`, cut to the fields the join reads.
 const MODELS: &str = r#"{"days":7,"models":[
-  {"model":"astra","run_type":"codex","harnesses":["codex"],"done":1,"landed":1,"landed_n":1,"redo":1,"cost_usd":null,"priced":0,"source":"-"},
-  {"model":"glm","run_type":"opencode","harnesses":["opencode","opencode-go"],"done":0,"landed":0,"landed_n":0,"redo":3,"cost_usd":null,"priced":0,"source":"-"},
-  {"model":"opus","run_type":"claude","harnesses":["claude","claude-lazer"],"done":10,"landed":6,"landed_n":8,"redo":2,"cost_usd":30.0,"priced":6,"source":"list"},
-  {"model":"sol","run_type":"codex","harnesses":["codex"],"done":4,"landed":3,"landed_n":4,"redo":1,"cost_usd":null,"priced":0,"source":"-"},
+  {"model":"astra","run_type":"codex","harnesses":["codex"],"done":1,"landed":1,"landed_n":1,"redo":1,"cost_usd":null,"work_usd":null,"priced":0,"source":"-"},
+  {"model":"glm","run_type":"opencode","harnesses":["opencode","opencode-go"],"done":0,"landed":0,"landed_n":0,"redo":3,"cost_usd":null,"work_usd":null,"priced":0,"source":"-"},
+  {"model":"opus","run_type":"claude","harnesses":["claude","claude-lazer"],"done":10,"landed":6,"landed_n":8,"redo":2,"cost_usd":42.0,"work_usd":30.0,"priced":6,"source":"list"},
+  {"model":"sol","run_type":"codex","harnesses":["codex"],"done":4,"landed":3,"landed_n":4,"redo":1,"cost_usd":null,"work_usd":null,"priced":0,"source":"-"},
   {"model":"unrecorded","run_type":"claude","harnesses":["claude"],"done":1,"landed":1,"landed_n":1,"redo":0,"source":"-"}
 ]}"#;
 
@@ -230,4 +230,41 @@ fn a_whole_read_is_kept_for_its_window_and_a_partial_one_never() {
     );
     assert_eq!(*ok.calls.borrow(), 4, "a stale read runs both again");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_lanes_model_opens_its_harness_and_model_and_no_other_cell_links() {
+    let l = gather(&fake(Ok(CANARY), Ok(MODELS)), 100);
+    let query = |r: &Lane| match r.link("model") {
+        Some(Link::To(Kind::SessionsView, q)) => Some(q),
+        _ => None,
+    };
+    let q = |name: &str| query(lane(&l, name));
+    assert_eq!(
+        q("codex/sol@high").as_deref(),
+        Some("harness:=codex model:=sol")
+    );
+    assert_eq!(
+        q("claude/claude-opus-5-5").as_deref(),
+        Some("harness:=claude harness:=claude-lazer model:=opus"),
+        "the key a session row carries, and every harness its items count"
+    );
+    assert_eq!(
+        q("opencode-go/glm").as_deref(),
+        Some("harness:=opencode-go model:=glm"),
+        "no real work counted: its own harness only"
+    );
+    let default = l
+        .rows
+        .iter()
+        .find(|r| r.harness == "claude" && r.model.is_empty())
+        .unwrap();
+    assert_eq!(
+        query(default).as_deref(),
+        Some("harness:=claude"),
+        "the default model has no name to filter by"
+    );
+    for c in Lane::COLUMNS.iter().filter(|c| **c != "model") {
+        assert!(lane(&l, "codex/sol@high").link(c).is_none(), "{c}");
+    }
 }

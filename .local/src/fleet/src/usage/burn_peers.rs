@@ -194,10 +194,11 @@ fn require<'a>(v: &'a Value, key: &str) -> Result<&'a Value, String> {
 }
 
 fn validate(shard: &Value) -> Result<(), String> {
-    if shard.at("schema").f() != 1.0 {
+    if shard.at("schema").f() != super::burn_scan::SCHEMA {
         return Err(format!(
-            "shard schema {}, this burn reads 1",
-            shard.at("schema").to_json()
+            "shard schema {}, this burn reads {}",
+            shard.at("schema").to_json(),
+            super::burn_scan::SCHEMA
         ));
     }
     for key in COUNTERS {
@@ -443,7 +444,10 @@ mod tests {
     use super::*;
 
     fn empty() -> Value {
-        let mut v = Value::obj(vec![("schema", Value::Num(1.0))]);
+        let mut v = Value::obj(vec![(
+            "schema",
+            Value::Num(super::super::burn_scan::SCHEMA),
+        )]);
         for key in COUNTERS
             .iter()
             .copied()
@@ -467,9 +471,16 @@ mod tests {
     fn a_partial_peer_is_rejected_without_adding_its_first_counter() {
         let mut acc = empty();
         let before = acc.clone();
-        let bad = json::parse(r#"{"schema":1,"meta":{},"kind":{"main":{"input":999}}}"#).unwrap();
+        let bad = json::parse(r#"{"schema":2,"meta":{},"kind":{"main":{"input":999}}}"#).unwrap();
         assert_eq!(merge(&mut acc, &bad, "bad"), Err("'model'".into()));
         assert_eq!(acc, before);
+        // a peer on schema 1 has no lanes, so it is refused whole, never merged without them
+        let mut old = empty();
+        old.put("schema", Value::Num(1.0));
+        assert_eq!(
+            merge(&mut acc, &old, "old"),
+            Err("shard schema 1, this burn reads 2".into())
+        );
     }
 
     #[test]

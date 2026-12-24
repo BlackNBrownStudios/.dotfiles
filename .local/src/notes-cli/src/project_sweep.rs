@@ -60,7 +60,7 @@ fn gate_open(line: &str, waiting: &HashSet<String>) -> bool {
 
 /// Does the row's `#at/` gate open within the rank's soon window: `#at/<HHMM>` opens today,
 /// `#at/<YYYY-MM-DD>/<HHMM>` on its date (the board forms agent-queue's gate reads). Dispatch
-/// skips backlog rows, so a dated row pushed there would never start on its date. A row that also
+/// skips board rows, so a dated row pushed there would never start on its date. A row that also
 /// carries `#after/` is left to [`gate_open`]: it cannot start before its predecessor does.
 fn at_soon(line: &str, today: NaiveDate) -> bool {
     let head = line.find("<!--").map_or(line, |i| &line[..i]);

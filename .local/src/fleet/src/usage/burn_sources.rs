@@ -80,6 +80,9 @@ pub struct Item {
     pub started: Option<f64>,
     pub finished: Option<f64>,
     pub size: String,
+    pub outcome: String,
+    /// its kind of work (burn_lanes::item_kind)
+    pub kind: Option<String>,
     pub landed_by: Vec<String>,
 }
 pub fn items(root: &Path) -> Vec<Item> {
@@ -104,6 +107,8 @@ pub fn items(root: &Path) -> Vec<Item> {
                 started: stamp(&f("started")),
                 finished: stamp(&f("finished")),
                 size: f("size"),
+                outcome: f("outcome"),
+                kind: super::burn_lanes::item_kind(&f("type"), &crate::queue::hold::body(&p)),
                 landed_by: f("landed_by")
                     .split_whitespace()
                     .map(str::to_owned)

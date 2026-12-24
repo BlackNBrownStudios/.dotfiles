@@ -70,7 +70,7 @@ For a ticket comment, findings review, or status write-up the user posts as-is. 
 
 Markdown is fine here (headings, bullets, tables) since these go to a ticket or doc, and the plain-ASCII rule still holds. Keep bold for the rare word that truly needs emphasis. After emitting, offer to tune (shorter / drier / more or less technical) the same way reply mode does.
 
-## Client EOD and weekly (was work-update)
+## Client EOD and weekly
 
 "write my EOD", "EOD for <job>", "draft the weekly", "I sent it, here is what went out". The `work-update` CLI turns a day of work into a Slack-ready EOD, or a week of EODs into a weekly recap, for any job. The draft is saved under the job's notes, linted on the job's channel, and never sent. A reply to one person or a ticket comment is the modes above; the fleet's own status is `comms-standard`.
 

@@ -269,6 +269,7 @@ const QUERY_READY = {
   "/api/dispatch/now": ["session-capacity", "queue", "queue-stats", "settings"],
   "/api/sessions/snapshot": ["session-snapshot"],
   "/api/watch": ["watch"],
+  "/api/lanes": ["lanes"],
   "/api/coverage": ["departments"],
   "/api/stages": ["stages"],
   "/api/stages/requirements": ["stages"],

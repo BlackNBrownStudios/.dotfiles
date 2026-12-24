@@ -3,23 +3,17 @@
 
 load 'run'
 
-@test "a routed tier-3 item goes to no other harness past the ceiling; pinned to a headless one, its brief stops at the PR" {
+@test "a routed tier-3 item starts on codex --pr-only, and a claude lander merges it" {
   route_ready
   srcs codex:ok:5 reserve:ok:20
   agent-queue add --project game --slug ci-first --priority urgent "ci: the runner retries a dead batch" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'queue item ci-first has no source with room it may run on: codex: tier 3 is past the unattended ceiling; claude: no account has room; lazer-reserve: tier 3 is past the unattended ceiling'
-  [ -n "$(qitem queued ci-first)" ] || fail "a routed tier 3 item went to a headless harness"
-  [ -n "$(qitem running fix-menu)" ] || fail "the Sonnet item behind it did not route"
-  # Pinned to codex by the human, it starts PR-only: the merge waits on a review codex cannot run.
-  agent-queue set ci-first agent=codex model=sol >/dev/null
-  : > "$NOTES_FIXTURE/calls.log"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'started queue item ci-first on codex (sol), the harness it is pinned to'
+  assert_output --partial 'started queue item ci-first on codex'
+  refute_output --partial 'tier 3 is past the unattended ceiling'
+  # Headless, it starts PR-only: the merge waits on a review only claude can run (own_parked_pr's lander).
   assert_called 'Read ~/.claude/skills/one-shot/SKILL.md and follow it with --pr-only'
   assert_called 'agent-queue move ci-first review'
-  assert_not_called 'Run agent-land in the foreground'
   assert_not_called 'merges only behind the red-fix gate'
 }
 

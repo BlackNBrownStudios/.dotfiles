@@ -3,7 +3,7 @@
 
 /// The caches `warm::rest` and `warm::sidebar` fill, directly or through a read they make (Home's cards
 /// fill projects, costs, schedules, alerts, the session table and the board).
-const WARMED: [&str; 35] = [
+const WARMED: [&str; 39] = [
     "actions",
     "agents",
     "alerts",
@@ -21,7 +21,9 @@ const WARMED: [&str; 35] = [
     "inbox",
     "infra",
     "intake",
+    "jobs",
     "judge-eval",
+    "lanes",
     "outbox-steps",
     "projects",
     "providers",
@@ -33,9 +35,11 @@ const WARMED: [&str; 35] = [
     "schedules",
     "session-table",
     "settings",
+    "settings-apps",
     "settings-live",
     "settings-projects",
     "shepherd-stats",
+    "stages",
     "suites-newest",
     "trader-card",
     "watch",
@@ -43,7 +47,7 @@ const WARMED: [&str; 35] = [
 /// The caches read on their first open, and why that is fine. Times are each tab's first open
 /// after a start, `agent-web-shot --time --every-tab`, load avg 117, 2026-11-18. Over about 1 s
 /// cold belongs in `warm::rest`. Revisit when a tab's first open passes 1.5 s.
-const ON_OPEN: [(&str, &str); 26] = [
+const ON_OPEN: [(&str, &str); 23] = [
         ("intake-dropped", "Flow's Dropped tab, local store CLI reads only when opened"),
         (
             "reports",
@@ -53,12 +57,10 @@ const ON_OPEN: [(&str, &str); 26] = [
             "log-bench",
             "Log Day's sessions table, one day-log record read from disk; the Log tab fills it on open",
         ),
-        ("stages", "Projects Ladder, 678 ms cold"),
         (
             "suites",
             "Infra Tests on a run other than a lane's newest, 767 ms cold; each lane's newest is `suites-newest`, read by `keep_newest` when a run lands",
         ),
-        ("jobs", "Infra Jobs, 619 ms cold"),
         ("pipelines", "Infra Pipelines, 546 ms cold"),
         (
             "queue-candidates",
@@ -71,10 +73,6 @@ const ON_OPEN: [(&str, &str); 26] = [
         (
             "project-checks",
             "a project page's checks line, one app's groups; the same two calls, kept 30 s",
-        ),
-        (
-            "settings-apps",
-            "Settings' Apps inner tab, Forgejo reads for every app and a cluster ConfigMap list, kept 30 s; read only while that inner tab shows",
         ),
         ("session-capacity", "Sessions' header, read with the table"),
         ("session-page", "one per session, keyed by the one opened"),
@@ -188,4 +186,26 @@ fn every_cache_is_warmed_or_says_why_it_reads_on_open() {
             fleet: fleet::Cache::NEW(events.subscribe()),"#
         .replace("NEW", "new");
     assert_eq!(cache_names(&new_tab), ["new-tab", "new-feed", "new-page"]);
+}
+
+/// A kept read the warm does not read stays unsettled after a lease lapse until a page opens it,
+/// so the next stop does not write it and the start after drops it: Releases' flags then read
+/// cold for 13 s (ar-11317).
+#[test]
+fn every_kept_read_is_warmed() {
+    // Keyed by the candidates file's mtime and size, and one local file read when its key is new.
+    const NOT_WARMED: [&str; 1] = ["queue-candidates"];
+    let dir = std::env::temp_dir().join(format!("agent-web-kept-warmed-{}", std::process::id()));
+    let s = crate::tests::state(
+        crate::auth::Sessions::at(dir.join("sessions")),
+        std::sync::Arc::new(crate::sites::Sites::none()),
+        crate::phone::Config::new(None, ""),
+    );
+    let cold: Vec<&str> = crate::warm::kept(&s)
+        .iter()
+        .map(|c| c.name())
+        .filter(|n| !WARMED.contains(n))
+        .collect();
+    assert_eq!(cold, NOT_WARMED, "kept, so `warm::rest` must read it");
+    let _ = std::fs::remove_dir_all(&dir);
 }

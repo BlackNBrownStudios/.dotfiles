@@ -9,6 +9,7 @@ use super::runnow::slurp;
 use crate::call::{need, whole};
 use crate::clock;
 use crate::json::{self, Value};
+use crate::queue::rowtries::{failed_since_clear, tries_left};
 
 fn verdict_is(v: &Value, word: &str) -> bool {
     v.at("verdict").as_str() == Some(word)
@@ -23,24 +24,13 @@ fn in_force<'a>(
     tries: f64,
     skip_cut: Option<f64>,
 ) -> Result<Vec<&'a Value>, String> {
-    let cleared = rows.iter().rposition(|v| verdict_is(v, "cleared"));
-    let failed: Vec<usize> = (0..rows.len())
-        .filter(|&i| verdict_is(rows[i], "failed"))
-        .collect();
-    let since: Vec<usize> = failed
-        .iter()
-        .copied()
-        .filter(|&i| cleared.is_none_or(|c| i > c))
-        .collect();
-    if !since.is_empty()
-        && (since.len() as f64 >= tries
-            || since
-                .iter()
-                .any(|&i| rows[i].at("hold") == &Value::Bool(true)))
-    {
-        return Ok(vec![rows[failed[failed.len() - 1]]]);
+    let failed = failed_since_clear(rows);
+    if let Some(newest) = failed.last() {
+        if tries_left(&failed, tries.ceil() as i64) == 0 {
+            return Ok(vec![newest]);
+        }
     }
-    let last_failed = failed.last().copied();
+    let last_failed = rows.iter().rposition(|v| verdict_is(v, "failed"));
     let mut out = Vec::new();
     for (i, v) in rows.iter().enumerate() {
         if last_failed.is_some_and(|f| i <= f)

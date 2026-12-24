@@ -3,17 +3,13 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! lost-held --dir PANES                  `<server>/<session>` and `sid:<id>` of each lost Claude (settle.sh restoring)
-//! lost-merge --dir PANES SERVER          the server's pane record merged into its lost record; prints `<n> [replaced]` (restore.sh world_lost)
 
 use super::op::{lines, Ops};
-use crate::call::{emit, need, say, Call};
+use crate::call::{need, Call};
 use crate::json::{self, Value};
 use std::path::Path;
 
-pub(crate) const OPS: &Ops = &[
-    ("lost-held", &["--dir"], 0, lost_held_op),
-    ("lost-merge", &["--dir"], 1, lost_merge_op),
-];
+pub(crate) const OPS: &Ops = &[("lost-held", &["--dir"], 0, lost_held_op)];
 
 /// `.panes[]` of one record value: an array's items or an object's values; None where jq errors.
 fn panes(v: &Value) -> Option<Vec<&Value>> {
@@ -173,26 +169,6 @@ pub fn lost_merge(dir: &Path, server: &str) -> (usize, std::io::Result<Kept>) {
 /// lost-held --dir <PANES>.
 fn lost_held_op(c: &Call) -> Result<i32, String> {
     lines(lost_held(Path::new(need(c, "--dir")?)))
-}
-
-/// lost-merge --dir <PANES> <server>: `<n>`, or `<n> replaced` when an unreadable lost record was
-/// replaced. A file step that fails is said on stderr and exits 1, the count still printed.
-fn lost_merge_op(c: &Call) -> Result<i32, String> {
-    let server = c.word(0, "a server")?;
-    let (n, kept) = lost_merge(Path::new(need(c, "--dir")?), server);
-    let (tail, code) = match kept {
-        Ok(Kept::Moved { replaced: true }) => (" replaced", 0),
-        Ok(_) => ("", 0),
-        Err(e) => {
-            say(
-                "fleet-dispatch",
-                &format!("tmux server {server}: lost record: {e}"),
-            );
-            ("", 1)
-        }
-    };
-    emit(format!("{n}{tail}"));
-    Ok(code)
 }
 
 #[cfg(test)]

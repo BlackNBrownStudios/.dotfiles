@@ -547,7 +547,7 @@ pub(super) const RETIRED_TAGS: &[&str] = &["oneshot", "ci", "ai", "high-priority
 /// checked against it. A bug is a `fix` row; its severity is the row's priority tag.
 pub(crate) const ROW_TYPES: &[&str] = &[
     "feat", "fix", "perf", "refactor", "docs", "test", "chore", "ci", "release", "research",
-    "design", "market", "legal", "run", "decide", "check", "epic",
+    "design", "legal", "run", "decide", "check", "epic",
 ];
 
 /// The [`ROW_TYPES`] of new work, never a repair: a `feat`, `chore` or `docs` row that names a
@@ -1016,12 +1016,18 @@ fn is_triage_red(line: &str) -> bool {
         .is_some_and(|(_, tail)| tail.contains(", expected:"))
 }
 
-/// A row's details hold the brief when they carry a `goal:` line and a `check:` line, or an
-/// `item:` line, which an item's own story row ends with (agent-queue `add`) and whose brief
-/// is the plan file. Only the row's own lines count: a nested child's are indented.
+/// `details` are those of a queue item's own story row: they carry the `item:` line it ends with
+/// (agent-queue `add`).
+pub(crate) fn is_story(details: &[String]) -> bool {
+    details.iter().any(|d| d.starts_with("item: "))
+}
+
+/// A row's details hold the brief when they carry a `goal:` line and a `check:` line, or are a
+/// story row's ([`is_story`]), whose brief is the plan file. Only the row's own lines count: a
+/// nested child's are indented.
 fn has_brief(details: &[String]) -> bool {
     let key = |k: &str| details.iter().any(|d| d.starts_with(k));
-    key("item: ") || (key("goal: ") && key("check: "))
+    is_story(details) || (key("goal: ") && key("check: "))
 }
 
 /// A `<!-- ... -->` marker other than the bookkeeping ones (`carried:N`, `ask:<id>`): what

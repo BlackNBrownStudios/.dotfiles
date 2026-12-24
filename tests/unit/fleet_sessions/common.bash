@@ -23,8 +23,6 @@ setup() {
   # No estimates unless a test writes one: the host's fleet-bench reads the host's sessions, and a
   # failed read there is named unreadable (fleet-bench eta), so a test must never reach it.
   printf '#!/usr/bin/env bash\n' > "$SANDBOX/bin/fleet-bench"; chmod +x "$SANDBOX/bin/fleet-bench"
-  # Nothing stopped unless a test says so: a missing or skewed fleet-dispatch is named unreadable (dispatch stopped).
-  printf '#!/usr/bin/env bash\n' > "$SANDBOX/bin/fleet-dispatch"; chmod +x "$SANDBOX/bin/fleet-dispatch"
   ss_script <<'SS'
 echo "$*" >> "$LEDGER_DIR/calls"
 case "$1" in
@@ -55,8 +53,8 @@ case "$1" in
   *) exit 2 ;;
 esac
 SS
-  # The repo's agent-queue, run by its path so its libs resolve: every pass reads the queue, a runner
-  # has none on PATH, and a read that fails is unreadable (ar-2839). A test may overwrite this file.
+  # The repo's agent-queue, run by its path so its libs resolve: close --self and the item views run it by
+  # name (a pass reads the queue in process), and a runner has none on PATH. A test may overwrite this file.
   printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$REPO_ROOT/.local/bin/agent-queue" > "$SANDBOX/bin/agent-queue"
   chmod +x "$SANDBOX/bin/agent-queue"
   export AGENT_QUEUE_DIR="$HOME/.agent/queue"
@@ -70,8 +68,68 @@ SS
   # sets FLEET_HOST to the hostname, so on razer-laptop the fake worker read as this machine (ar-8490).
   # A test that plays the worker exports FLEET_HOST=razer-laptop itself.
   export FLEET_HOST=state
-  source_untraced "$REPO_ROOT/.local/src/fleet-sessions/fleet-sessions"
+  export FLEET_STATE_FILE="$XDG_STATE_HOME/fleet/state.json"
+  # Marked before a test sets one, so its plain assignment reaches the binary.
+  export MAIN_CACHE MAIN_STALE_HOURS FLEET_IDLE_MIN FLEET_SHELL_STALE_MIN
+  # Shared libs whose functions some tests call themselves
+  local lib
+  for lib in origin-repo pr-ci agent-merge-proof fleet-worker-panel plan-phases; do
+    source_untraced "$REPO_ROOT/.local/lib/$lib.sh"
+  done
 }
+
+# The reads and ledger verbs a test asks one at a time, each the binary's own `store <op>`
+# (src/sessions/cli.rs), and the two views under the names the tests call them by.
+fs() { "$REPO_ROOT/.local/bin/fleet-sessions" "$@"; }
+explain() { fs explain "$@"; }
+close_view() { fs close "$@"; }
+rows() { fs store collect --cache "$(mktemp -d "$SANDBOX/rows.XXXXXX")" --close-self "${CLOSE_SELF:-}"; }
+
+nudged() { fs store nudged -- "$@"; }
+escalated() { fs store escalated -- "$@"; }
+escalate() { fs store escalate -- "$@"; }
+mark() {
+  case "${1:-}" in
+    --close|--release) fs store "mark-${1#--}" -- "${@:2}" ;;
+    *) fs store mark -- "$@" ;;
+  esac
+}
+
+session_bucket() { fs store bucket -- "$@"; }
+session_finished() { fs store finished -- "$@"; }
+work_blockers() { fs store blockers -- "$@"; }
+
+main_state() { fs store main-state; }
+pr_stuck() { fs store pr-stuck; }
+repo_slug() { fs store repo-slug --cache "${CACHE:-}" -- "$1"; }
+dirty_names() { fs store dirty-names -- "$1"; }
+merged_inpr() { fs store merged-inpr -- "$@"; }
+phases_word() { fs store phases-word -- "$@"; }
+pr_made_here() { fs store pr-made-here -- "$@"; }
+carried_by() { fs store carried-by -- "$2" "$3" "$4" <<<"$1"; }
+# pr_owner <queue lines> <clone> <other repo> <pr> [<sid> <me>]
+pr_owner() { fs store pr-owner --fields pr -- "$2" "$3" "$4" - "${5:-}" "${6:-}" <<<"$1"; }
+
+live_wait() { fs store live-wait --snap "${PROC_SNAP:-}" --wait "${3:-}" -- "$1" "${2:-0}"; }
+watched_gate() { fs store watched-gate --cwd "${2:-}" -- "$1"; }
+self_wait() { fs store self-wait -- "$1"; }
+resume_killed_gate() { fs store resume-killed-gate -- "$1"; }
+pending_wakes() { fs store pending-wakes -- "$@"; }
+wake_phrase() { fs store wake-phrase; }
+
+# in_pass <op> <word>...: an op over a pass, its scratch dir $CACHE; CLOSE_SELF names a `close --self` pass.
+in_pass() { fs store "$1" --cache "${CACHE:-}" --close-self "${CLOSE_SELF:-}" -- "${@:2}"; }
+prs_for() { in_pass prs-for "$@"; }
+pr_of_head() { in_pass pr-of-head "$@"; }
+pr_for_head() { in_pass pr-for-head "$@"; }
+pr_holding_head() { in_pass pr-holding-head "$@"; }
+pr_states() { in_pass pr-states "$@"; }
+branch_runs() { in_pass branch-runs "$@"; }
+gate_ci() { in_pass gate-ci "$@"; }
+gated_row_owner() { in_pass gated-row-owner "$@"; }
+activity_line() { in_pass activity "$@"; }
+item_open_prs() { in_pass item-open-prs "$2" <<<"$1"; }
+superseded_here() { in_pass superseded-here "${@:2:4}" <<<"$1"; }
 
 # A test that starts stand-in processes lists them here, so they die even when it fails.
 teardown() {
@@ -235,32 +293,29 @@ empty_submodule_fixture() {
   panel "$EMPTY_WT" "$SANDBOX/plan.md"
 }
 
-# cells <sid> <target> <ci> <stage> [project]: one board_cells line with everything else fixed
-cells() { printf '%s\t%s\tcurrent\tno\tclean\t#1 open\t%s\t1/2\t-\t%s\t-\t5m\t1h0m\twhy %s\t-\t-\t-\t-\t-\t-\t%s\n' "$1" "$2" "$3" "$4" "$4" "${5:-proj}"; }
-
-# interrupt_pass <signal>: start a pass whose agent-queue read hangs, send <signal> to the
+# interrupt_pass <signal>: start a pass whose agent-panel read hangs, send <signal> to the
 # fleet-sessions pid alone (a caller forwarding it, or `timeout`), and check the pass ends with
 # every process it started and leaves no scratch dir (nc-42).
 interrupt_pass() {
   mkfifo "$SANDBOX/ready"
   mkdir -p "$SANDBOX/tmp"
-  printf '#!/usr/bin/env bash\necho $$ > "$SANDBOX/queue.pid"\necho started > "$SANDBOX/ready"\nexec sleep 300\n' \
-    > "$SANDBOX/bin/agent-queue"
-  chmod +x "$SANDBOX/bin/agent-queue"
+  printf '#!/usr/bin/env bash\necho $$ > "$SANDBOX/panel.pid"\necho started > "$SANDBOX/ready"\nexec sleep 300\n' \
+    > "$SANDBOX/bin/agent-panel"
+  chmod +x "$SANDBOX/bin/agent-panel"
   export SANDBOX
   # A job of a non-interactive shell starts with SIGINT ignored, which bash cannot trap; reset it.
   env --default-signal=INT TMPDIR="$SANDBOX/tmp" "$REPO_ROOT/.local/bin/fleet-sessions" --json \
     > "$SANDBOX/out" 2> "$SANDBOX/err" 3>&- &
-  local main=$! queue group
+  local main=$! panel group
   LIVE_PIDS="$main"
   # the stand-in writing the fifo is the event that the pass is inside collect
-  timeout 20 cat "$SANDBOX/ready" >/dev/null || fail 'the pass never reached agent-queue'
-  queue="$(cat "$SANDBOX/queue.pid")"
-  group="$(ps -o pgid= -p "$queue" | tr -d ' ')"
-  LIVE_PIDS="$main $queue"   # teardown kills these, pass or fail
+  timeout 20 cat "$SANDBOX/ready" >/dev/null || fail 'the pass never reached agent-panel'
+  panel="$(cat "$SANDBOX/panel.pid")"
+  group="$(ps -o pgid= -p "$panel" | tr -d ' ')"
+  LIVE_PIDS="$main $panel"   # teardown kills these, pass or fail
   kill -"$1" "$main"
   timeout 20 tail --pid="$main" -f /dev/null || fail "fleet-sessions ran on after SIG$1"
-  timeout 20 tail --pid="$queue" -f /dev/null || fail "agent-queue outlived the pass after SIG$1"
+  timeout 20 tail --pid="$panel" -f /dev/null || fail "agent-panel outlived the pass after SIG$1"
   # every process of the pass, not only the stand-in: its subshells and process substitutions
   run pgrep -g "$group"
   assert_failure
@@ -274,16 +329,6 @@ bench_eta() {
   { printf '#!/usr/bin/env bash\n[ "$*" = "eta --json" ] || exit 1\ncat <<"J"\n'; printf '%s\n' "$@"; printf 'J\n'; } \
     > "$SANDBOX/bin/fleet-bench"
   chmod +x "$SANDBOX/bin/fleet-bench"
-}
-
-# age_row <age minutes|->: one collect row, every field fixed but the session's age (field 28).
-age_row() {
-  printf 'WORKING\tlab/s1:1\tsid-%s\t/x\tmain\t-\t5\t0\t-\t0\tbusy\t%%7\t0\t-\t-\t-\t-\t-\t0\t-\t-\t-\t-\t-\t-\t-\tbusy\t%s\n' "$1" "$1"
-}
-
-# time_row <stage> <work> <jobs> <human> <parked> [doing] [gate] [test]: a collect row with the newer fields set.
-time_row() {
-  printf '%s\tlab/s1:1\tsid-1\t/x\tmain\t-\t5\t0\t-\t0\tbusy\t%%7\t0\t-\t-\t-\t-\t-\t0\t-\t-\t-\t-\t-\t-\t-\tbusy\t60\t0\tfact\t-\t[]\t2/3\t%s\t%s\t%s\t%s\t4\tthe-topic\t%s\tsaid it\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" "${6:--}" "${7:-0}" "${8:-0}"
 }
 
 # pr_transcript <file>: a transcript whose session created one PR in each of two repos and
@@ -318,7 +363,6 @@ forgejo_stale_fixture() {
 # explain_state: a state document with one session, in $FLEET_STATE_FILE.
 explain_state() {
   export FLEET_STATE_FILE="$SANDBOX/state.json" TZ=UTC
-  STATE_FILE="$FLEET_STATE_FILE"
   # bounded: a test fixture value
   jq -n --argjson e "$(( $(date +%s) - 180 ))" '{generated_epoch: $e, sessions: [{
     target: "lab/s1:1", bucket: "WORKING", session_id: "sid-1", branch: "feat/x", pr: "9", reason: "shell",
@@ -328,19 +372,6 @@ explain_state() {
     prs: [{repo: "o/one", number: 7, state: "OPEN", merged_at: null},
           {repo: "o/two", number: 9, state: "MERGED", merged_at: "2026-10-30T12:00:00Z"},
           {repo: "o/two", number: 8, state: null, merged_at: null}]}]}' > "$FLEET_STATE_FILE"
-}
-
-# A state document with one session that has every fact and one that has almost none.
-state_doc() {
-  cat > "$SANDBOX/state.json" <<'JSON'
-{"schema":1,"unreadable":[],"asks":[{"id":"a1"},{"id":"a2"}],"main":[],
- "vocab":{"buckets":["NEEDS","DONE","WORKING"],"finished":["DONE"],"in_progress":["WORKING","NEEDS"]},
- "counts":{"CHAT":0,"DONE":0,"LANDED":0,"NEEDS":1,"PARKED":0,"STALLED":0,"WORKING":1},"sessions":[
- {"bucket":"WORKING","target":"lab/game-agent-2:1","project":"game-agent-2","cwd":"/nowhere/game-agent-2","idle_min":3,"context_tokens":120000,
-  "age_min":95,"phases_done":1,"phases_total":4,"behind":2,"dirty":5,"conflicts":true,"session_id":"s-123","item":{"slug":"fix-x","is":"own"}},
- {"bucket":"NEEDS","target":"hub/dot\"files:1","project":"dotfiles","cwd":"/nowhere/.dotfiles","idle_min":40,"context_tokens":9,
-  "age_min":null,"phases_done":null,"phases_total":null,"behind":null,"dirty":0,"conflicts":null,"reason":"1 pending ask(s), carrying on"}]}
-JSON
 }
 
 # open_pr <ci> [<red job ids>]: the PR store holds one OPEN PR, #9, for feat/x at the worktree's HEAD,
@@ -389,15 +420,21 @@ main_change() {
   git -C "$SANDBOX/wt" fetch -q origin
 }
 
-# verdict <row json>: the row's close verdict as "<verdict>: <why>" (CLOSE_JQ, the close flow in
-# fleet-states.md). base is a lab session, finished, quiet 90 minutes against a 60 minute timer,
-# nothing open. SELF names the session asking about itself (close --self). KEEP_HAND_OPEN is the
-# session.KEEP_HAND_OPEN switch, true here (the registry default is false) so the stay and chat cases hold until a test turns it off.
+# closed <jq row>: the row jq builds, as `close --judge` writes it (src/sessions/close.rs, the
+# close flow in fleet-states.md), at a 60 minute idle timer and a 24 hour chat timer. SELF names the
+# session asking about itself (close --self). KEEP_HAND_OPEN is the session.KEEP_HAND_OPEN switch,
+# true here (the registry default is false) so the stay and chat cases hold until a test turns it off.
+closed() {
+  jq -nc "$1" | FLEET_IDLE_CLOSE_MIN=60 FLEET_CHAT_CLOSE_H=24 FLEET_KEEP_HAND_OPEN="${KEEP_HAND_OPEN:-true}" \
+    fs close --judge "${SELF:-}"
+}
+
+# verdict <row json>: the row's close verdict as "<verdict>: <why>". The base row is a lab session,
+# finished, quiet 90 minutes against the 60 minute timer, nothing open.
 verdict() {
-  jq -nr --argjson idle_close 60 --argjson chat_close_h 24 --arg keep_hand_open "${KEEP_HAND_OPEN:-true}" --arg self "${SELF:-}" \
-    '{bucket: "DONE", target: "lab/x-agent-1:1", idle_min: 90, age_min: 300, finished: true, own_asks: 0,
-      blockers: [], labels: [], dispatch: null, item: null, phases_done: null, phases_total: null} + '"$1"'
-     | '"$CLOSE_JQ"' | "\(.close.verdict): \(.close.why)"'
+  closed '{bucket: "DONE", target: "lab/x-agent-1:1", idle_min: 90, age_min: 300, finished: true, own_asks: 0,
+      blockers: [], labels: [], dispatch: null, item: null, phases_done: null, phases_total: null} + '"$1" |
+    jq -r '"\(.close.verdict): \(.close.why)"'
 }
 
 # list_doc <age seconds>: a state document of that age with a NIGHTLY row, a nudged and labelled session, two buckets.

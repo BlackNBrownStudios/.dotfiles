@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-sessions CI facts (lib/core.sh, src/sessions/runs.rs, health.rs, bucket.rs): main_state and the nightly red, the run ledger, a red gate line, the landing train,
+# fleet-sessions CI facts (src/sessions/runs.rs, health.rs, bucket.rs): main_state and the nightly red, the run ledger, a red gate line, the landing train,
 # the landing queue and the slot holder, each read as a wait or a red.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
 # shard-seconds: 65 (share of fleet_sessions.bats and fleet_sessions_part2.bats, 313.1 s and 150.7 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
@@ -221,8 +221,7 @@ load 'common'
 # pr <branch> <conclusion> <id> <minute> [event] [workflow]: one PR run of the gate guard, as main_runs gives it
 pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --argjson id "$3" --arg e "${5:-pull_request_target}" '. + {headBranch: $b, id: $id, event: $e}'; }
 
-@test "pr_stuck names a PR-only workflow whose newest run on each of N branches failed to start (ar-9632)" {
-  FLEET_PR_STUCK_RUNS=3
+@test "pr_stuck names a PR-only workflow whose newest run on each of 3 branches failed to start (ar-9632)" {
   run pr_stuck <<<"[$(pr feat/a startup_failure 11 1),$(pr feat/b startup_failure 12 2),$(pr feat/c startup_failure 13 3)]"
   assert_output "$(printf 'Gate guard\t13\t3')"
   # a branch's later run that started clears it: that branch's newest run decides
@@ -231,11 +230,9 @@ pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --arg
   # so does a later run still queued or open: it started
   run pr_stuck <<<"[$(pr feat/a startup_failure 11 1),$(pr feat/b startup_failure 12 2),$(pr feat/c startup_failure 13 3),$(pr feat/a success 14 4 | jq -c '. + {status: "in_progress", conclusion: ""}')]"
   assert_output ''
-  # a bad threshold falls back to 3, never 0 (which would name every PR-only workflow)
-  FLEET_PR_STUCK_RUNS=0
+  # two branches are under the bar
   run pr_stuck <<<"[$(pr feat/a startup_failure 11 1),$(pr feat/b startup_failure 12 2)]"
   assert_output ''
-  FLEET_PR_STUCK_RUNS=3
   # more runs on one branch are one branch
   run pr_stuck <<<"[$(pr feat/a startup_failure 11 1),$(pr feat/a startup_failure 12 2),$(pr feat/a startup_failure 13 3)]"
   assert_output ''
@@ -510,8 +507,9 @@ pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --arg
   [ "$(jq -r .fact <<<"$shared")" = "SHARED T.Shared @$((now - 900))" ]
   [ "$(jq -r .escalated <<<"$shared")" = false ]
 
-  # negative control: a higher bar makes no row
-  FLEET_SHARED_RED_BRANCHES=4 run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  # negative control: red on two branches makes no row
+  printf '%s\t%s\t%s\t%s\n' $((now - 900)) wt feat/x T.Shared $((now - 800)) uc-b feat/b T.Shared > "$f"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ -z "$(jq -c 'select(.bucket == "SHARED")' <<<"$output")" ]
 }
 
@@ -920,7 +918,7 @@ pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --arg
 }
 
 # validated_item <author state> <validate slug> <validate item state> [<verdict> <verdict head>]: session s1's item
-# fix-wave-save naming its validate item, and that item, as agent-land's validate_gate leaves them (ar-5286).
+# fix-wave-save naming its validate item, and that item, as agent-land's validate gate leaves them (ar-5286).
 validated_item() {
   local d="$HOME/.agent/queue/$3" v=""
   rm -rf "$HOME/.agent/queue"; mkdir -p "$HOME/.agent/queue/$1"
@@ -981,7 +979,7 @@ validated_item() {
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .reason <<<"$output")" = 'PR #9 green, not merged' ]
   # a merge with a line of its own (a conflict resolved, an edit) is the author's code, so the fail no longer holds:
-  # agent-land's clean_merges files a new validate item for it (2026-12-15 #5896)
+  # agent-land's validate gate files a new validate item for it (2026-12-15 #5896)
   git -C "$SANDBOX/wt" reset -q --hard HEAD~1; main_change again
   git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t merge -q --no-commit origin/main
   echo own > "$SANDBOX/wt/b.txt"; git -C "$SANDBOX/wt" add b.txt
@@ -1417,24 +1415,6 @@ GH
   [ "$(jq -r .reason <<<"$session")" = 'PR #9 conflicts with the default branch' ]
   [ "$(jq -r .main_red <<<"$session")" = true ]
   [ "$(jq -r '.owners | length' <<<"$main")" = 0 ]
-}
-
-@test "CI_JQ: a check of a PR_CI_NO_VERDICT workflow is neither red nor pending (ar-3499)" {
-  # 2026-11-18 ucp#2870: Checks passed, and Drop closed gates' "Run Checks the slot refused", which
-  # acts on other PRs, was cancelled by its concurrency group on this PR's head: the PR read CI FAIL.
-  check() { printf '{"name":"%s","workflowName":"%s","conclusion":"%s","status":"%s","detailsUrl":"https://github.com/o/r/actions/runs/%s/job/%s"}' "$1" "$2" "$3" "${4:-COMPLETED}" "$5" "$5"; }
-  local view
-  for c in CANCELLED FAILURE ''; do
-    view=$(printf '{"statusCheckRollup":[%s,%s]}' "$(check Checks Checks SUCCESS COMPLETED 1)" \
-      "$(check 'Run Checks the slot refused' 'Drop closed gates' "$c" "$([ -n "$c" ] && echo COMPLETED || echo QUEUED)" 2)")
-    [ "$(jq -r "$CI_JQ"' ci' <<<"$view")" = PASS ]
-    [ "$(jq -r "$CI_JQ"' red' <<<"$view")" = - ]
-    # negative control: with the list off, the same check counts
-    [ "$(PR_CI_NO_VERDICT='' jq -r "$CI_JQ"' ci' <<<"$view")" = "$([ -n "$c" ] && echo FAIL || echo PENDING)" ]
-  done
-  # a workflow the list does not name is still read
-  view=$(printf '{"statusCheckRollup":[%s,%s]}' "$(check Checks Checks SUCCESS COMPLETED 1)" "$(check Lint 'Drop closed gates x' CANCELLED COMPLETED 2)")
-  [ "$(jq -r "$CI_JQ"' ci' <<<"$view")" = FAIL ]
 }
 
 @test "an open PR whose red jobs ran no steps is WORKING, waiting on billing; a job with a step is a real red (ar-2606)" {

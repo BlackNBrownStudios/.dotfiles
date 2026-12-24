@@ -1,17 +1,19 @@
 //! The Sessions table on both surfaces: every session in `fleet-sessions`' state document, then
 //! the sessions that ended this week, so done stays visible after a window closes. An ended row
 //! comes from the window's finished queue items that ran a session or landed a PR, or from
-//! `agentctl-session-outcomes ended` for a session with no item, which reads the Stop-hook
-//! registry so a session shows the day it ends; each row names its source.
+//! `agentctl-session-outcomes ended` (answered in this process by the real runner) for a session with
+//! no item, which reads the Stop-hook registry so a session shows the day it ends; each row names its source.
 //! Filtering, sorting and the chips are `crate::table`'s; this module is the join.
 
 mod count;
 mod live;
-pub use count::{count, tile_text, Count};
+mod recorded;
+pub use count::{count, Count};
 pub use live::{join_agents, split_worker, worker_pane, Live, RowAgent, Sidebar, WorkerPane};
+pub use recorded::{costs, registry, transcript, Recorded};
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use agent_core::agent::Agent;
 use serde::{Deserialize, Serialize};
@@ -159,9 +161,11 @@ pub struct SessionRow {
     /// The MACHINE column: a live row's `host`, or `LOCAL_MACHINE` for this one; empty for a
     /// queued or ended row, which runs nowhere.
     pub runs_on: String,
-    /// The model a live row runs, as fleet-bench keys it (`costs::alias`: opus, sonnet): the one its
-    /// transcript names (fleet-sessions `model`), else its queue item's (a run whose log agent-panel
-    /// reads no model from); empty before the first turn of a session with no item model, never guessed.
+    /// The model it runs or ran, as fleet-bench keys it (`costs::keyed`: opus, sonnet, sol), so a
+    /// lane's link finds it. A live row's is the one its transcript names (fleet-sessions `model`),
+    /// else its queue item's (a run whose log agent-panel reads no model from); an ended item's is
+    /// the item's. Empty, never guessed, before the first turn of a session with no item model, on
+    /// an ended item that names none, and on an outcome row (the outcomes name no model).
     pub model: String,
     /// A live row's queue item was started as a trainee run (its `trainee:` header, harness:model).
     pub trainee: bool,
@@ -184,7 +188,7 @@ pub struct SessionRow {
 impl Row for SessionRow {
     const COLUMNS: &'static [&'static str] = &[
         "bucket", "activity", "project", "task", "by", "pr", "phases", "idle", "ctx", "acct",
-        "harness", "close", "item", "source", "session", "machine",
+        "harness", "model", "close", "item", "source", "session", "machine",
     ];
     /// `live` first, the view the table opens on: every row not done (`in_default`). The ended
     /// rows are one chip away, today's or the week's (`ENDED_DAYS`), and `all` last keeps every
@@ -199,7 +203,7 @@ impl Row for SessionRow {
         "all",
     ];
     const FACETS: &'static [&'static str] = &[
-        "bucket", "project", "by", "acct", "harness", "close", "machine",
+        "bucket", "project", "by", "acct", "harness", "model", "close", "machine",
     ];
     const LEAD: &'static str = "task";
     const GLANCE: &'static [&'static str] = &["bucket", "project", "idle"];
@@ -216,6 +220,7 @@ impl Row for SessionRow {
             "idle" => self.idle_min.map_or(Val::None, |n| Val::Num(n as f64)),
             "acct" => Val::word(&self.account),
             "harness" => Val::word(&self.harness),
+            "model" => Val::word(&self.model),
             "close" => Val::word(&self.close),
             "item" if self.unlinked => Val::Text("none".into()),
             "item" => Val::word(&self.slug),
@@ -343,61 +348,6 @@ pub fn silent_hosts(doc: &Value) -> Vec<String> {
         .flatten()
         .map(|s| s["host"].as_str().unwrap_or("?").to_string())
         .collect()
-}
-
-/// The session registry's root, `~/.agent/sessions`.
-pub fn registry() -> PathBuf {
-    agent_core::store::path("sessions")
-}
-
-/// Each row of `<root>/<project>/sessions.jsonl`, which the Stop hook appends to, through `f`,
-/// oldest first within a project; the count of lines skipped as not UTF-8 or not JSON. Each file
-/// streams a row at a time: they total 20 MB, and holding each whole with all its rows parsed
-/// cost agent-web 7 MB a project on every Sessions refresh (agent-web-bug-bash-1207).
-fn each_registry_row(root: &Path, mut f: impl FnMut(Value)) -> usize {
-    let files = std::fs::read_dir(root)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|d| std::fs::File::open(d.path().join("sessions.jsonl")).ok());
-    let mut skipped = 0;
-    for file in files {
-        for line in crate::jsonl::lines(std::io::BufReader::new(file)).map_while(Result::ok) {
-            if line.as_deref().is_some_and(|l| l.trim().is_empty()) {
-                continue;
-            }
-            match line.and_then(|l| serde_json::from_str::<Value>(&l).ok()) {
-                Some(v) => f(v),
-                None => skipped += 1,
-            }
-        }
-    }
-    skipped
-}
-
-/// Each session's cost, a later row for a session replacing an earlier one, and the count of
-/// registry lines skipped.
-pub fn costs(root: &Path) -> (HashMap<String, f64>, usize) {
-    let mut out = HashMap::new();
-    let skipped = each_registry_row(root, |v| {
-        if let (Some(id), Some(c)) = (v["session_id"].as_str(), v["cost_usd"].as_f64()) {
-            out.insert(id.to_string(), c);
-        }
-    });
-    (out, skipped)
-}
-
-/// The transcript the registry names for a session: once a session has ended no other store does.
-pub fn transcript(root: &Path, session_id: &str) -> Option<PathBuf> {
-    let mut last = None;
-    each_registry_row(root, |v| {
-        if v["session_id"] == session_id {
-            if let Some(t) = v["transcript"].as_str() {
-                last = Some(PathBuf::from(t));
-            }
-        }
-    });
-    last
 }
 
 fn ended_argv() -> Vec<String> {
@@ -535,11 +485,7 @@ fn live_row(s: &Value, feed: &Feed, items: &HashMap<&str, &Item>) -> SessionRow 
         ),
         host: str_of(s, "host").to_string(),
         runs_on: runs_on(str_of(s, "host")),
-        model: Some(str_of(s, "model"))
-            .filter(|m| !m.is_empty())
-            .or_else(|| item.and_then(|i| i.model.as_deref()).map(str::trim))
-            .map(crate::costs::alias)
-            .unwrap_or_default(),
+        model: crate::costs::keyed(str_of(s, "model"), item.map_or("", |i| item_model(i))),
         trainee: item.is_some_and(|i| i.is_trainee()),
         close: s["close"]["verdict"].as_str().unwrap_or("").to_string(),
         unlinked: is_live(s) && is_unlinked(s),
@@ -551,6 +497,11 @@ fn live_row(s: &Value, feed: &Feed, items: &HashMap<&str, &Item>) -> SessionRow 
 /// `owner/repo#12` as `12`; a bare number stays as it is.
 fn pr_number(pr: &str) -> String {
     pr.rsplit('#').next().unwrap_or(pr).to_string()
+}
+
+/// The model the item was started on, empty when it names none.
+fn item_model(i: &Item) -> &str {
+    queue::said(&i.model).unwrap_or("")
 }
 
 /// The item's `sessions:` ids (`Item::session_ids`).
@@ -608,6 +559,7 @@ fn queue_row(i: &Item, feed: &Feed) -> SessionRow {
         cost_usd: item_cost(i, &sids, feed),
         account: i.account.clone().unwrap_or_default(),
         harness: queue::harness_of(i.harness(), i.account.as_deref().unwrap_or("")),
+        model: crate::costs::alias(item_model(i)),
         source: Source::Queue,
         done: true,
         ..SessionRow::default()
@@ -658,7 +610,7 @@ pub fn rows(
                 r.target == a.target || (!a.session_id.is_empty() && r.session_id == a.session_id)
             })
         })
-        .map(|(a, s)| stray_row(a, s, feed))
+        .map(|(a, s)| stray_row(a, s, feed, &items))
         .collect();
     live.extend(strays);
     for r in live.iter_mut().filter(|r| r.account.is_empty()) {
@@ -701,17 +653,22 @@ pub fn rows(
 
 /// A session on this machine the state document has no row for: parked, or newer than its last
 /// write. It stays in the table so it can still be opened.
-fn stray_row(a: &Agent, s: &Session, feed: &Feed) -> SessionRow {
+fn stray_row(a: &Agent, s: &Session, feed: &Feed, items: &HashMap<&str, &Item>) -> SessionRow {
+    let slug = s.item_ids.first().cloned().unwrap_or_default();
+    let item = items.get(slug.as_str());
     SessionRow {
         key: a.target.clone(),
         bucket: "PARKED".into(),
         project: a.project.clone(),
         task: Shown::name(&a.summary),
-        slug: s.item_ids.first().cloned().unwrap_or_default(),
+        slug,
         target: a.target.clone(),
         session_id: a.session_id.clone(),
         cost_usd: feed.cost.get(&a.session_id).copied(),
         account: a.account.clone(),
+        // As in `live_row`: the item's, else the one running in the window.
+        harness: item.map_or(a.harness, |i| i.harness()).to_string(),
+        model: item.map_or_else(String::new, |i| crate::costs::alias(item_model(i))),
         runs_on: runs_on(""),
         ..SessionRow::default()
     }
@@ -720,6 +677,7 @@ fn stray_row(a: &Agent, s: &Session, feed: &Feed) -> SessionRow {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::links::{Kind, Link};
     use crate::table::View;
     use agent_core::account::GATEWAY;
     use serde_json::json;
@@ -999,6 +957,49 @@ mod tests {
     }
 
     #[test]
+    fn every_row_names_its_model_and_a_lanes_link_finds_its_sessions() {
+        let mut s = state();
+        s[0]["model"] = json!("gpt-5.6-sol");
+        s[1]["model"] = json!("claude-opus-5-5");
+        s[2]["model"] = json!("claude-opus-5-5");
+        s[2]["account"] = json!(GATEWAY);
+        let mut f = feed();
+        for i in 0..2 {
+            f.items[i].extra.insert("agent".into(), "codex".into());
+            f.items[i].model = Some("sol".into());
+        }
+        let r = rows(&s, &vocab(), &f, &[]);
+        let m = |k: &str| r.iter().find(|x| x.key == k).unwrap().model.as_str();
+        assert_eq!(m("lab/d:1"), "sol", "a live row by its item's name");
+        assert_eq!(m("lab/d:2"), "opus", "a live row by its alias");
+        assert_eq!(m("ucp-394"), "sol", "an ended item");
+        assert_eq!(m("h1"), "", "an outcome row names none");
+        let found = |harness: &str, model: &str| {
+            let lane = crate::agent_lanes::Lane {
+                harness: harness.into(),
+                model: model.into(),
+                ..Default::default()
+            };
+            let Some(Link::To(Kind::SessionsView, q)) = lane.link("model") else {
+                panic!("{harness}/{model} links nowhere");
+            };
+            let v = View::new::<SessionRow>(&q, "all", "", "");
+            let mut k: Vec<String> = v.apply(&r).iter().map(|x| x.key.clone()).collect();
+            k.sort();
+            k
+        };
+        assert_eq!(
+            found("codex", "sol"),
+            ["lab/d:1", "ucp-394"],
+            "live and ended"
+        );
+        // NEGATIVE CONTROL: claude-lazer's opus session is not the claude lane's.
+        assert_eq!(found("claude", "claude-opus-5-5"), ["lab/d:2"]);
+        assert_eq!(found("claude-lazer", "opus"), ["lab/d:3"]);
+        assert!(found("codex", "astra").is_empty());
+    }
+
+    #[test]
     fn needs_sorts_first_and_ended_rows_last_newest_first() {
         let r = rows(&state(), &vocab(), &feed(), &[]);
         let keys: Vec<&str> = r.iter().map(|x| x.key.as_str()).collect();
@@ -1070,6 +1071,41 @@ mod tests {
             at("lab/d:9") < at("ucp-394"),
             "live rows stay above ended ones"
         );
+    }
+
+    #[test]
+    fn a_parked_row_names_its_items_harness_and_model() {
+        let agent = |target: &str, harness: &'static str, items: &[&str]| {
+            let a = Agent {
+                target: target.into(),
+                harness,
+                ..Agent::default()
+            };
+            let mut s = Session::from(&a);
+            s.item_ids = items.iter().map(|i| i.to_string()).collect();
+            (a, s)
+        };
+        let mut f = feed();
+        f.items[0].extra.insert("agent".into(), "codex".into());
+        f.items[0].model = Some("sol".into());
+        let slug = f.items[0].slug.clone();
+        let r = rows(
+            &[],
+            &vocab(),
+            &f,
+            &[
+                agent("lab/d:7", "", &[&slug]),
+                agent("lab/d:8", "agy", &[]),
+                agent("lab/d:9", "", &[]),
+            ],
+        );
+        let of = |k: &str| {
+            let x = r.iter().find(|x| x.key == k).unwrap();
+            (x.harness.as_str(), x.model.as_str())
+        };
+        assert_eq!(of("lab/d:7"), ("codex", "sol"), "its item's");
+        assert_eq!(of("lab/d:8"), ("agy", ""), "no item: what its window runs");
+        assert_eq!(of("lab/d:9"), ("claude", ""), "NEGATIVE CONTROL");
     }
 
     #[test]
@@ -1273,39 +1309,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(fresh.map(|c| c.total), Some(1));
         assert_eq!(stale, None);
-    }
-
-    #[test]
-    fn the_registry_keeps_a_sessions_last_cost() {
-        let dir = std::env::temp_dir().join(format!("hub-costs-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("p")).unwrap();
-        std::fs::write(
-            dir.join("p/sessions.jsonl"),
-            b"{\"session_id\":\"a\",\"cost_usd\":1.0}\nnot json\n\xff\n\n{\"session_id\":\"a\",\"cost_usd\":2.5}\n{\"session_id\":\"b\"}\n",
-        )
-        .unwrap();
-        let c = costs(&dir);
-        std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(
-            c,
-            (HashMap::from([("a".to_string(), 2.5)]), 2),
-            "a line not JSON or not UTF-8 is skipped and counted, and the rows after it still read"
-        );
-    }
-
-    #[test]
-    fn the_registry_names_a_sessions_last_transcript() {
-        let dir = std::env::temp_dir().join(format!("hub-transcript-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("p")).unwrap();
-        std::fs::write(
-            dir.join("p/sessions.jsonl"),
-            "{\"session_id\":\"a\",\"transcript\":\"/t/old\"}\n{\"session_id\":\"a\",\"transcript\":\"/t/new\"}\n{\"session_id\":\"b\"}\n",
-        )
-        .unwrap();
-        let (a, b) = (transcript(&dir, "a"), transcript(&dir, "b"));
-        std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(a, Some(PathBuf::from("/t/new")));
-        assert_eq!(b, None);
     }
 
     #[test]

@@ -22,8 +22,9 @@
 //! starts by dropping those three reasons: the features above, a nan stand-in, and its own diff
 //! against the jq outputs the ports' tests pin.
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub enum Value {
+    #[default]
     Null,
     Bool(bool),
     Num(f64),
@@ -82,6 +83,14 @@ impl Value {
         }
     }
 
+    /// The entries of an object, none for any other value (jq's `to_entries[]?`).
+    pub fn entries(&self) -> &[(String, Value)] {
+        match self {
+            Value::Obj(kv) => kv,
+            _ => &[],
+        }
+    }
+
     /// How jq's string interpolation shows it: a string raw, anything else as compact JSON.
     pub fn text(&self) -> String {
         match self {
@@ -129,6 +138,11 @@ impl Value {
                 .map_or(&Value::Null, |(_, v)| v),
             _ => &Value::Null,
         }
+    }
+
+    /// The string at `.key`, empty for anything else.
+    pub fn str_at(&self, key: &str) -> &str {
+        self.at(key).as_str().unwrap_or("")
     }
 
     /// `a // b` for a key: its value unless that is `null` or `false`.
@@ -192,6 +206,16 @@ impl Value {
         Value::Obj(kv.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
     }
 
+    /// The value at `path`, a key per step; null where one is missing, as jq's `.a.b`.
+    pub fn dig(&self, path: &[&str]) -> &Value {
+        path.iter().fold(self, |v, k| v.at(k))
+    }
+
+    /// The fields named, null where one is missing, as jq's `{a, b}`.
+    pub fn fields(&self, keys: &[&str]) -> Value {
+        Value::obj(keys.iter().map(|k| (*k, self.at(k).clone())).collect())
+    }
+
     /// jq's `. + {key: v}` on an object: an existing key keeps its place and takes the value,
     /// a new one goes last. A non-object is left as it is.
     pub fn put(&mut self, key: &str, v: Value) {
@@ -208,6 +232,11 @@ impl Value {
     pub fn f(&self) -> f64 {
         self.as_f64().unwrap_or(0.0)
     }
+}
+
+/// `.key // ""` of a string field: "" when it is missing, null or no string.
+pub fn field<'a>(v: &'a Value, key: &str) -> &'a str {
+    v.at(key).as_str().unwrap_or("")
 }
 
 /// jq's `sort_by(f)`: a stable sort by jq's order of each item's key.
@@ -344,9 +373,23 @@ pub fn tsv_escape(s: &str) -> String {
         .replace('\r', "\\r")
 }
 
+/// `s` as a JSON string, null when empty (jq's `if . == "" then null end`).
+pub fn str_or_null(s: &str) -> Value {
+    if s.is_empty() {
+        Value::Null
+    } else {
+        Value::Str(s.into())
+    }
+}
+
 /// A count as a JSON number.
 pub fn count(n: usize) -> Value {
     Value::Num(n as f64)
+}
+
+/// A string as a value.
+pub fn text(s: &str) -> Value {
+    Value::Str(s.to_string())
 }
 
 /// `v // "-"` as text: the value unless it is null or false.

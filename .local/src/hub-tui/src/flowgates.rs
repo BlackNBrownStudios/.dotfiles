@@ -300,8 +300,8 @@ mod tests {
                     title: Shown::name("Queue"),
                     inner: "intake".into(),
                     items: vec![Item {
-                        key: "queue.AQ_HELD_DAYS".into(),
-                        value_str: "7".into(),
+                        key: "queue.HANDOFF_KEEP_D".into(),
+                        value_str: "14".into(),
                         ..Item::default()
                     }],
                 },
@@ -376,7 +376,7 @@ mod tests {
             "today's counts are the link's: {s}"
         );
         assert!(
-            s.contains("QUEUE  1 settings") && s.contains("queue.AQ_HELD_DAYS"),
+            s.contains("QUEUE  1 settings") && s.contains("queue.HANDOFF_KEEP_D"),
             "{s}"
         );
         assert!(!s.contains("PACE"), "Fleet's group is Settings': {s}");
@@ -455,7 +455,7 @@ mod tests {
         );
         // the control: intake's parts and Fleet's group are not drawn here
         assert!(
-            !s.contains("LAST ") && !s.contains("queue.AQ_HELD_DAYS"),
+            !s.contains("LAST ") && !s.contains("queue.HANDOFF_KEEP_D"),
             "{s}"
         );
         assert!(!s.contains("PACE") && !s.contains("bnb/shape-city"), "{s}");

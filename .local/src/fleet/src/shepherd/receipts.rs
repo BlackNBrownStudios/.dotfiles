@@ -107,13 +107,16 @@ pub fn last_working(ctx: &Ctx) -> bool {
     st != "idle" && st != "gone"
 }
 
-/// Minutes a handed line may go unanswered before it pages: UNHANDLED for an urgent line, and the
-/// debounce more for any other, which may wait that long for its pass.
+/// Minutes a handed urgent line may go unanswered before it pages.
+const UNHANDLED_MIN: i64 = 60; // mechanism: the grace a pass has to act on a line it was handed
+
+/// Minutes a handed line may go unanswered before it pages: UNHANDLED_MIN for an urgent line, and
+/// the debounce more for any other, which may wait that long for its pass.
 pub fn unhandled_min(ctx: &Ctx, urgent: &Ere, line: &str) -> i64 {
     if urgent.is_match(line) {
-        ctx.unhandled_min
+        UNHANDLED_MIN
     } else {
-        ctx.unhandled_min + ctx.debounce_min
+        UNHANDLED_MIN + ctx.debounce_min
     }
 }
 

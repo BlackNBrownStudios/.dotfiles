@@ -4,7 +4,7 @@
 //! AGENT_ASK_COLOR=1, from the panels' palette; a session's tool output gets plain text.
 
 use super::due::Out;
-use super::sys::{epoch_of, run, utc_z, Env, Opt};
+use super::sys::{run, utc_z, Env, Opt};
 use super::{session, EX_BAD_CALL, EX_MISSING};
 use crate::clock;
 use crate::json::{self, Value};
@@ -152,7 +152,7 @@ fn age_of(env: &Env, iso: &str) -> String {
     if iso.is_empty() {
         return String::new();
     }
-    epoch_of(iso).map_or(String::new(), |c| fmt::age(env.now() - c))
+    clock::epoch_of(iso).map_or(String::new(), |c| fmt::age(env.now() - c))
 }
 
 /// Chars `from..from+n` of `s`, short when `s` is.
@@ -298,7 +298,7 @@ fn title(env: &Env, a: &Ask, k: &Look, slug: &str) -> String {
     }
     let parked = a.get("parked_until");
     if st == "pending" && !parked.is_empty() && parked > utc_z(env.now()).as_str() {
-        let at = epoch_of(parked).map_or(String::new(), clock::local_day_hm);
+        let at = clock::epoch_of(parked).map_or(String::new(), clock::local_day_hm);
         head = format!("parked until {at}");
         hc = d;
     }
@@ -548,18 +548,10 @@ fn story_words(q: &str, said: &Value) -> String {
     String::new()
 }
 
-/// One line from the session's nightly outcome row (`agentctl-session-outcomes card`, which reads
-/// that session's rows alone). Friction's terms are its own "why"; the rest is size. Nothing when
-/// the session has no row yet.
+/// One line from the session's nightly outcome row, the one `agentctl-session-outcomes card` prints.
+/// Friction's terms are its own "why"; the rest is size. Nothing when the session has no row yet.
 fn story_telemetry(env: &Env, sid: &str) -> String {
-    let r = run(
-        &["agentctl-session-outcomes", "card", sid, "--json"],
-        &Opt::quiet(),
-    );
-    if !r.ok() {
-        return String::new();
-    }
-    let Some(row) = json::parse(r.out.trim()) else {
+    let Ok(row) = crate::outcome_rows::session(sid) else {
         return String::new();
     };
     let zero = Value::Num(0.0);

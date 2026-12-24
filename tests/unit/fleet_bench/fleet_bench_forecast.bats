@@ -18,8 +18,10 @@ merge_repo() {
   git -C "$dir" remote set-head origin main
 }
 
+# live_merges: the platform clone and its sampled project; the PR store does not list its repo
 live_merges() {
   unset BENCH_MERGES_TSV
+  ss_answer prs.rc 3
   export BENCH_PROJECT_MAP="$SANDBOX/map.json"
   mkdir -p "$FLEET_BENCH_DIR"
   merge_repo "$SANDBOX/plat" $((T0 - 108000)) $((T0 - 1800))
@@ -27,11 +29,48 @@ live_merges() {
   printf '{"epoch":%s,"project":"platform","bucket":"WORKING"}\n' $((T0 - 600)) $((T0 - 118000)) > "$FLEET_BENCH_DIR/progress.jsonl"
 }
 
-@test "throughput: merges come from git, reaching a repo through another spelling in the map" {
+@test "throughput: merges of a repo the PR store does not list come from git, reaching a repo through another spelling in the map" {
   live_merges
   BENCH_NOW=$T0 run "$SUBJECT" throughput
   assert_success
   assert_output --partial 'merges/h: platform 0.5'
+}
+
+@test "throughput: a PR counts at its merged_at, not at the older date of the commit its landing pushed (ar-11458)" {
+  live_merges
+  # Built at 11:14Z, merged at 22:14Z: the head's commit is 11 hours older than its merge.
+  local built merged now sha
+  built=$(date -ud '2026-12-22T11:14:48Z' +%s) merged=$(date -ud '2026-12-22T22:14:10Z' +%s) now=$(date -ud '2026-12-22T23:00:00Z' +%s)
+  GIT_AUTHOR_DATE="$built +0000" GIT_COMMITTER_DATE="$built +0000" git -C "$SANDBOX/plat" -c user.name=t -c user.email=t@t commit -q --allow-empty -m queued
+  git -C "$SANDBOX/plat" push -q origin HEAD:main
+  sha=$(git -C "$SANDBOX/plat" rev-parse HEAD)
+  printf '{"epoch":%s,"project":"platform","bucket":"WORKING"}\n' $((now - 600)) >> "$FLEET_BENCH_DIR/progress.jsonl"
+  # NEGATIVE CONTROL: by commit date alone the hour reads no merge
+  run "$SUBJECT" store merge-rows --until "$now" --since $((now - 3600))
+  assert_success
+  refute_output --partial platform
+  ss_answer prs.rc 0
+  ss_answer prs.out "[{\"base\":\"main\",\"merged_at\":\"2026-12-22T22:14:10Z\",\"merge_sha\":\"$sha\"}]"
+  run "$SUBJECT" store merge-rows --until "$now" --since $((now - 3600))
+  assert_success
+  assert_output "platform	$merged"
+}
+
+@test "throughput: a push under a head whose commit is older than the window still counts (ar-11458)" {
+  live_merges
+  local old=$((T0 - 40000))
+  GIT_AUTHOR_DATE="$old +0000" GIT_COMMITTER_DATE="$old +0000" git -C "$SANDBOX/plat" -c user.name=t -c user.email=t@t commit -q --allow-empty -m queued
+  git -C "$SANDBOX/plat" push -q origin HEAD:main
+  run "$SUBJECT" store merge-rows --until "$T0" --since $((T0 - 7200))
+  assert_success
+  assert_output "platform	$((T0 - 1800))"
+}
+
+@test "throughput: a PR store that cannot be read leaves the merges unread, never counted by commit date" {
+  live_merges
+  ss_answer prs.rc 1
+  BENCH_NOW=$T0 run "$SUBJECT" throughput
+  assert_line 'merges unread (no mapped repo, no clone here that fetches, or no PR store read): platform'
 }
 
 @test "throughput: --from older than a day counts the whole window" {
@@ -47,7 +86,7 @@ live_merges() {
   assert_success
   assert_line 'merges: none in the repos read'
   refute_line 'merges: none'
-  assert_line 'merges unread (no mapped repo, or no clone here that fetches): platform'
+  assert_line 'merges unread (no mapped repo, no clone here that fetches, or no PR store read): platform'
 }
 
 @test "throughput: a readable repo keeps its merges/h beside an unmapped project's unread line (nc-56)" {
@@ -55,7 +94,7 @@ live_merges() {
   printf '{"epoch":%s,"project":"unmapped","bucket":"WORKING"}\n' $((T0 - 600)) >> "$FLEET_BENCH_DIR/progress.jsonl"
   BENCH_NOW=$T0 run "$SUBJECT" throughput
   assert_line 'merges/h: platform 0.5'
-  assert_line 'merges unread (no mapped repo, or no clone here that fetches): unmapped'
+  assert_line 'merges unread (no mapped repo, no clone here that fetches, or no PR store read): unmapped'
 }
 
 @test "throughput: an unreadable project map is named as such, never as a project (nc-56)" {
@@ -349,7 +388,7 @@ rowp() {
   assert_success
   run jq -c '.items | {count, running, queued, review, waiting, on_schedule, phases, slots, finish: (.finish_p50 - '"$T0"'),
       rows: [.schedule[] | [.slug, .start - '"$T0"', .p50 - '"$T0"']], not: (.not_scheduled | map("\(.slug) \(.why)") | sort)}' <<<"$output"
-  assert_output '{"count":9,"running":2,"queued":5,"review":1,"waiting":1,"on_schedule":1,"phases":3,"slots":3,"finish":7800,"rows":[["r1",0,3600],["q1",600,4200],["q2",4200,7800]],"not":["q3 held: night (22:00-06:00)","q4 after gone, which did not finish ok","q5 behind an item that is not scheduled","v1 on a PR","w1 waiting on you"]}'
+  assert_output '{"count":9,"running":2,"queued":5,"review":1,"waiting":1,"on_schedule":1,"phases":3,"slots":3,"finish":7800,"rows":[["r1",0,3600],["q1",600,4200],["q2",4200,7800]],"not":["q3 held: night (22:00-06:00)","q4 held: after gone","q5 behind an item that is not scheduled","v1 on a PR","w1 waiting on you"]}'
   # 1 slot: r0 holds it to T0+1h, so q1 and q2 run one after the other behind it, and r1 too
   BENCH_QUEUE_SLOTS=1 BENCH_ITEMS_CMD=items-stub BENCH_NOW=$((T0 + 600)) run "$SUBJECT" forecast --json
   run jq -c '[.items.schedule[] | [.slug, .start - '"$T0"']]' <<<"$output"

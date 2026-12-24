@@ -16,7 +16,6 @@ SHAPE='(\[a-z\]|\[a-z0-9\]|\[a-z-\]|\[\[:alpha:\]\]|\\w)\+[)]?[(]*\\+[(]'
 
 # KNOWN: "<path>|<why it is not a copy of the row grammar, or the queue item that removes it>"
 KNOWN=(
-  ".local/bin/day-log|reads PR titles (conventional commits), not board rows"
   ".config/fleet-dispatch/classes.json|tier3.observer matches a row's area, not its grammar"
 )
 
@@ -40,14 +39,14 @@ row_regexes() {
 }
 
 @test "negative control: a script that adds the regex back is caught, and a KNOWN one is not" {
-  mkdir -p "$BATS_TEST_TMPDIR/.local/bin"
+  mkdir -p "$BATS_TEST_TMPDIR/.local/bin" "$BATS_TEST_TMPDIR/.config/fleet-dispatch"
   printf '%s\n' '[[ "$1" =~ ^([a-z]+)(\([a-z0-9-]+\))?: ]] && echo "${BASH_REMATCH[1]}"' > "$BATS_TEST_TMPDIR/.local/bin/agent-queue"
-  cp "$BATS_TEST_TMPDIR/.local/bin/agent-queue" "$BATS_TEST_TMPDIR/.local/bin/day-log"
+  cp "$BATS_TEST_TMPDIR/.local/bin/agent-queue" "$BATS_TEST_TMPDIR/.config/fleet-dispatch/classes.json"
   printf '%s\n' "grep -E '^\\w+\\(x\\): '" > "$BATS_TEST_TMPDIR/.local/bin/other"
-  run bash -c "$(declare -f row_regexes); SHAPE='$SHAPE'; KNOWN=(${KNOWN[*]@Q}); printf '%s\0' .local/bin/agent-queue .local/bin/day-log .local/bin/other | row_regexes '$BATS_TEST_TMPDIR'"
+  run bash -c "$(declare -f row_regexes); SHAPE='$SHAPE'; KNOWN=(${KNOWN[*]@Q}); printf '%s\0' .local/bin/agent-queue .config/fleet-dispatch/classes.json .local/bin/other | row_regexes '$BATS_TEST_TMPDIR'"
   assert_output --partial ".local/bin/agent-queue:1:"
   assert_output --partial ".local/bin/other:1:"
-  refute_output --partial "day-log"
+  refute_output --partial "classes.json"
 }
 
 @test "every KNOWN path still exists and still spells the shape, so a fixed one leaves the list" {

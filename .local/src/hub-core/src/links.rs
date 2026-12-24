@@ -9,6 +9,10 @@
 
 use serde::{Serialize, Serializer};
 
+/// The chip a `Kind::SessionsView` link opens on each surface: every row, so what ended this week
+/// shows beside what runs.
+pub const SESSIONS_VIEW_STATE: &str = "all";
+
 /// What a record is: each kind has one page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -18,6 +22,9 @@ pub enum Kind {
     /// A session, by its tmux target or session id (`#sessions/sessions/<id>` takes either), on
     /// Sessions' Sessions inner tab, under a word so an id named like an inner tab still opens.
     Session,
+    /// Sessions under a query (a lane's sessions, `agent_lanes::Lane::link`), on the
+    /// `SESSIONS_VIEW_STATE` chip.
+    SessionsView,
     /// An agent-queue item, by its slug.
     Queue,
     /// A board row, task or epic, by its id (`ar-1494`): the Tasks table filtered to exactly that
@@ -224,6 +231,10 @@ impl Link {
             Kind::ReleaseRuns => format!("#infra/runs?bq=release:{}", crate::table::ANY),
             // The query is a table's, so `q=` carries it whole: its spaces and colons escaped.
             Kind::JobsView => format!("#infra/jobs?q={seg}"),
+            // The inner tab is named: Sessions' own rows are `q` and `s`, Lanes' keys are not.
+            Kind::SessionsView => {
+                format!("#sessions/sessions?q={seg}&s={SESSIONS_VIEW_STATE}")
+            }
             Kind::ProjectQueue => format!("#flow?q=project:{seg}"),
             Kind::SessionCost => format!("#costs/spend?sid={seg}"),
             // A cron row's name (`repo / Tests (all)`) holds spaces: quoted, it stays one term.
@@ -281,6 +292,7 @@ impl Link {
             Kind::PrRuns => ("infra", format!("runs pr:={id}")),
             Kind::ReleaseRuns => ("infra", format!("runs release:{}", crate::table::ANY)),
             Kind::JobsView => ("infra", format!("jobs {id}")),
+            Kind::SessionsView => ("sessions", format!("sessions {id}")),
             Kind::ProjectQueue => ("flow", format!("project:{id}")),
             Kind::SessionCost => ("costs", format!("spend sid={id}")),
             // The hub's Schedules tab takes no word (hub-tui main.rs), so it opens unfiltered.
@@ -439,6 +451,13 @@ mod tests {
                 "jobs source:unity result:fail",
             ),
             (
+                Kind::SessionsView,
+                "harness:=codex model:=sol",
+                "#sessions/sessions?q=harness%3A%3Dcodex%20model%3A%3Dsol&s=all",
+                "sessions",
+                "sessions harness:=codex model:=sol",
+            ),
+            (
                 Kind::SessionCost,
                 "ab12cd",
                 "#costs/spend?sid=ab12cd",
@@ -580,7 +599,7 @@ mod tests {
             )
         );
         assert_eq!(both(Kind::Tab, "home"), ("#home".into(), a("home", "")));
-        // A retired name opens the section it became on both surfaces: Home's Board card.
+        // A retired name opens the section it became on both surfaces: Home's Tasks card.
         assert_eq!(both(Kind::Tab, "board"), ("#board".into(), a("tasks", "")));
         assert_eq!(
             both(Kind::Alert, "w-1"),

@@ -2,6 +2,9 @@
 # dispatch-wake.sh - the one wake signal for fleet-dispatch (plan dispatch-event-wake, phase 2).
 #
 #   . dispatch-wake.sh; dispatch_wake <why>
+#   dispatch-wake.sh wake|holder <why> run as a program (bash <path> ...): dispatch_wake or dispatch_wake_holder, for
+#                                      a caller that is no shell (agent-queue, fleet src/queue/itemevent.rs; agent-ask, fleet-sessions)
+#   dispatch-wake.sh worker <worker> <ns> <why>   dispatch_wake_worker, for the minute record (fleet src/dispatch/record.rs)
 #   dispatch_wake_note <dir> <mtime>   a kick round's note of the .wake it reads (cmd_kick)
 #   dispatch_rewake                    the kick unit's ExecStopPost: start it again for a wake it did not read
 #   dispatch_wake_unread <dir> [id]    rc 0 when .wake moved after the last noted read ([id]'s)
@@ -16,7 +19,7 @@
 # write that lands while a kick runs, so the kick runs another round while .wake moved, and when it stops
 # dispatch_rewake starts it again for a write it never read. The kick names the words written here,
 # `<epoch> <why>`, on each outcome line it logs (cmd_kick, kick_wake). A writer is anything that frees a slot
-# or adds something to start: agent-queue (an add, an item closed), agent-hold (a release),
+# or adds something to start: agent-queue (an add, an item closed, a start or pull it asks for: fleet src/queue/events.rs), agent-hold (a release),
 # agent-ask (an answer that releases held items), store-sync (a pull that changed queue/ on the lease holder),
 # a worker's close (dispatch_wake_holder, at once over ssh; the holder's minute fleet-dispatch record wakes for
 # one that did not reach it, and for a worker's add: worker_wake), a fleet-sessions
@@ -115,3 +118,13 @@ dispatch_wake_holder() {
     "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/fleet-host-run" "$h" bash -c '. "$HOME/.local/lib/dispatch-wake.sh" && dispatch_wake_worker "$@"' \
     dispatch-wake "$me" "$at" "$me: $*" </dev/null >/dev/null 2>&1 || true
 }
+
+# Run as a program, not sourced.
+if [ "${BASH_SOURCE[0]:-}" = "$0" ]; then
+  case "${1:-}" in
+    wake) dispatch_wake "${*:2}" ;;
+    holder) dispatch_wake_holder "${*:2}" ;;
+    worker) dispatch_wake_worker "${2:-}" "${3:-}" "${*:4}" ;;
+    *) echo "usage: dispatch-wake.sh wake|holder <why> | worker <worker> <ns> <why>" >&2; exit 2 ;;
+  esac
+fi

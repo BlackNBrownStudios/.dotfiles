@@ -14,9 +14,9 @@ def conf_lines(text):
 
 
 def parse_coupling_conf(text):
-    """COUPLING_CONF -> {'layer': {tool: n}, 'allow': {(from, to)}, 'conf_load': {function}, 'module': {tool: dir},
+    """COUPLING_CONF -> {'layer': {tool: n}, 'allow': {(from, to)}, 'conf_load': {function}, 'module': {tool: [dir]},
     'upward'|'spawn': {(from, to): (max, row)}, 'sourced': {tool: (max, row)}, 'ratchet': {kind}}. A line is `layer <n>
-    <tool>...`, `allow <from> <to>`, `conf-load <function>...`, `module <tool> <dir>`, `upward|spawn <from> <to> <max>
+    <tool>...`, `allow <from> <to>`, `conf-load <function>...`, `module <tool> <dir>...`, `upward|spawn <from> <to> <max>
     <row>`, `sourced <tool> <max> <row>` or `ratchet spawn|sourced...`; `#` starts a comment. An allow line names two
     layered tools, the caller in the higher layer: the table only points down. An upward line is the other way round,
     a known import up a layer that row <row> removes; a spawn line is a known run of another tool's binary and a
@@ -31,8 +31,8 @@ def parse_coupling_conf(text):
             conf['allow'].add((line[1], line[2]))
         elif line[0] == 'conf-load' and len(line) >= 2:
             conf['conf_load'].update(line[1:])
-        elif line[0] == 'module' and len(line) == 3:
-            conf['module'][line[1]] = line[2]
+        elif line[0] == 'module' and len(line) >= 3:
+            conf['module'][line[1]] = line[2:]
         elif line[0] in ('upward', 'spawn') and len(line) == 5 and line[3].isdigit():
             conf[line[0]][(line[1], line[2])] = (int(line[3]), line[4])
         elif line[0] == 'sourced' and len(line) == 4 and line[2].isdigit():
@@ -41,7 +41,7 @@ def parse_coupling_conf(text):
             conf['ratchet'].update(line[1:])
         else:
             raise ValueError(f'{COUPLING_CONF}:{n}: not "layer <n> <tool>...", "allow <from> <to>", '
-                             f'"conf-load <function>...", "module <tool> <dir>", "upward|spawn <from> <to> <max> <row>", '
+                             f'"conf-load <function>...", "module <tool> <dir>...", "upward|spawn <from> <to> <max> <row>", '
                              f'"sourced <tool> <max> <row>" or "ratchet spawn|sourced...": '
                              f'{raw.strip()}')
     lay = conf['layer']

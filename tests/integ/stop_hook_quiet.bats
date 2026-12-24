@@ -32,7 +32,7 @@ setup() {
   ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/"
   mkdir -p "$HOME/.local/lib"
   ln -s "$REPO_ROOT/.local/lib/agent-store.sh" "$HOME/.local/lib/agent-store.sh"   # the hook reads the spin-down store through it
-  export SETTINGS_OVERRIDES="$SANDBOX/overrides" SETTINGS_HOOK_REPORT="$SANDBOX/hook-report.jsonl"
+  export SETTINGS_OVERRIDES="$SANDBOX/overrides"
 
   # resolve_project_name falls back to the basename, so the project is "alpha".
   REPO="$SANDBOX/alpha"
@@ -498,15 +498,29 @@ snapshot() {
   git -C "$REPO" commit -qm new
   rm "$REPO/a.txt"
   echo changed > "$REPO/untracked.txt"
-  printf '#!/bin/bash\nprintf "%%s\n" "$STOP_CHANGED_FILES" >&2\nexit 2\n' > "$HOOK_DIR/stop-checks.d/paths.sh"
-  chmod +x "$HOOK_DIR/stop-checks.d/paths.sh"
-  run_session work
-  assert_equal "$STATUS" 2
-  run stderr
+  run python3 "$HOME/.config/shared-hooks/stop-session-changes.py" changed "$REPO" work
+  assert_success
   assert_output --partial a.txt
   assert_output --partial b.txt
   assert_output --partial untracked.txt
   refute_output --partial old.txt
+}
+
+# One environment string over 128 KB fails every exec after it, so an exported list killed the whole hook.
+@test "a changed list past the kernel's cap on one environment string still runs the checks and the post scripts (ar-11124)" {
+  snapshot many
+  local pad i
+  pad="$(printf 'x%.0s' {1..200})"
+  for i in {1..800}; do : > "$REPO/$pad-$i"; done
+  run python3 "$HOME/.config/shared-hooks/stop-session-changes.py" changed "$REPO" many
+  [ "${#output}" -gt 131072 ]
+  check green 0
+  post 50-seen
+  run_session many
+  assert_equal "$STATUS" 0
+  assert_equal "$(stderr)" ""
+  run cat "$HOME/post.seen"
+  assert_output --partial 'status=PASS'
 }
 
 @test "files that arrived from origin's default branch are not the session's changes (ar-1652)" {
@@ -637,31 +651,15 @@ PY
   assert_output '{"decision": "block", "reason": "from 89-b"}'
 }
 
-@test "hook.<name>.MODE: off skips a check, report runs it and logs the block it would have made under its name, and an unreadable setting runs it" {
+@test "hook.<name>.MODE: off skips a check, and with no override it runs" {
   dirty
   check 10-git-workflow 2
   printf 'hook.git-workflow.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
   run_hook
   assert_equal "$STATUS" 0
-  [ ! -e "$SETTINGS_HOOK_REPORT" ]
   run cat "$HOME"/.cache/claude-stop-hook/ci-result-alpha-*.txt
   assert_output --partial "note=no checks to run"
-  printf 'hook.git-workflow.MODE|report|0||t\n' > "$SETTINGS_OVERRIDES"
-  run_hook
-  assert_equal "$STATUS" 0
-  [ "$(jq -r .hook "$SETTINGS_HOOK_REPORT")" = git-workflow ]
   rm -f "$SETTINGS_OVERRIDES"
   run_hook
   assert_equal "$STATUS" 2
-}
-
-@test "report mode lets a block through but a warn and a timeout keep their own paths" {
-  dirty
-  printf 'hook.git-workflow.MODE|report|0||t\n' > "$SETTINGS_OVERRIDES"
-  check 10-git-workflow 124
-  run_hook
-  assert_equal "$STATUS" 0
-  [ ! -e "$SETTINGS_HOOK_REPORT" ]
-  run cat "$HOME"/.cache/claude-stop-hook/ci-result-alpha-*.txt
-  refute_output --partial PASS
 }

@@ -42,7 +42,7 @@ case "$1 $2" in
     # mergeable.seq: one answer per call, popped as read; then this head, mergeable
     q="$NOTES_FIXTURE/mergeable.seq"
     if [ -s "$q" ]; then head -1 "$q"; sed -i 1d "$q"; else echo '0123456789abcdef MERGEABLE'; fi ;;
-  # the base...head pair pr_files diffs when GitHub cannot render the diff
+  # the base...head pair so_gh_pr_files diffs when GitHub cannot render the diff
   *baseRefOid,headRefOid*) printf '{"baseRefOid":"5eedbase5eedbase","headRefOid":"0123456789abcdef"}' | jq -r "${@: -1}" || exit 1 ;;
   # sup.json: the PR --supersedes names, its state, head, body and open time (closed, its body naming ship, by default)
   *state,headRefOid,body,createdAt*) { cat "$NOTES_FIXTURE/sup.json" 2>/dev/null || echo '{"state":"CLOSED","headRefOid":"5eed","body":"Item: ship","createdAt":"2026-11-11T03:00:00Z"}'; } | jq -r "${@: -1}" || exit 1 ;;
@@ -139,11 +139,11 @@ EOF
 
   # The real agent-queue, on a sandbox store: the item steps are its verbs.
   sandbox_split_tool agent-queue
-  # An ok close pulls the rows after it (pull_after), even under START=0: a silent stub, never the PATH one.
+  # review gate's item-tier read: a silent stub is no tier, where a missing one reads as tier 3.
   printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/fleet-dispatch"; chmod +x "$SANDBOX/bin/fleet-dispatch"
   export AGENT_QUEUE_DIR="$SANDBOX/queue" AGENT_QUEUE_START=0
   export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
-  # validate_gate reads the repo's ask policy and a sandbox ask store (judge_work_level).
+  # validate gate reads the repo's ask policy and a sandbox ask store (judge.rs work_level).
   export AGENT_ASK_PROMPT="$REPO_ROOT/.config/agent-ask/policy.md" AGENT_ASK_ROOT="$SANDBOX/asks"
   unset CLAUDE_CODE_SESSION_ID
 
@@ -159,7 +159,7 @@ land_stub_tools() {
   printf '0\n' >"$NOTES_FIXTURE/behind"
   cat >"$SANDBOX/bin/git" <<'EOF'
 #!/usr/bin/env bash
-# land_hold's lock, unlock and git-dir probe (ar-9822) change nothing a landing asserts on: answered, never logged
+# the landing's worktree lock, unlock and git-dir probe (ar-9822) change nothing a landing asserts on: answered, never logged
 case "$*" in *'worktree lock '*|*'worktree unlock '*|*'rev-parse --path-format=absolute --git-dir'*) exit 0 ;; esac
 printf 'git %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
 dir=''
@@ -203,10 +203,10 @@ ls-remote) [ ! -f "$NOTES_FIXTURE/remote.fail" ] && [ ! -f "$NOTES_FIXTURE/remot
   [ "$2" != --heads ] || { cat "$NOTES_FIXTURE/heads.of.$(basename "$dir")" 2>/dev/null || true; exit 0; }
   [ ! -f "$NOTES_FIXTURE/remote.tip" ] || printf 'ffffffffffffffff\trefs/heads/x/%s\n%s\t%s\n' "$3" "$(cat "$NOTES_FIXTURE/remote.tip")" "$3" ;;
 # cached.of.<key>: the heads that checkout's last fetch cached, as `for-each-ref refs/remotes/origin/` prints them for
-# pair_cached_heads ("<oid>\trefs/heads/<b>"; nothing when absent: never fetched)
+# the split gate's cached read ("<oid>\trefs/heads/<b>"; nothing when absent: never fetched)
 for-each-ref) cat "$NOTES_FIXTURE/cached.of.$key" 2>/dev/null || true ;;
-# worktree.list: what `git worktree list --porcelain` prints (nothing when absent)
-worktree) cat "$NOTES_FIXTURE/worktree.list" 2>/dev/null || true ;;
+# worktree.list: what `git worktree list --porcelain` prints (nothing when absent); add makes the tree, remove takes it
+worktree) case "$2" in add) mkdir -p "${*: -2:1}" ;; remove) rmdir "${*: -1}" ;; *) cat "$NOTES_FIXTURE/worktree.list" 2>/dev/null || true ;; esac ;;
 # not.ancestor: the merge commit is not on the base branch (merge_proof refuses)
 # head.foreign: the PR's head commit is not in this checkout's HEAD
 # merge-base A B: prints a fixed base; --is-ancestor X HEAD fails on head.foreign (origin/main HEAD on base.ahead), X <base> on not.ancestor
@@ -230,7 +230,7 @@ show) case "$2" in *:.agent-land/after-merge) cat "$NOTES_FIXTURE/after-merge" 2
   *:.agent-land/queue-statuses) cat "$NOTES_FIXTURE/queue-statuses" 2>/dev/null || exit 128 ;;
   *:.agent-land/role-targets) cat "$NOTES_FIXTURE/role-targets" 2>/dev/null || exit 128 ;; esac ;;
 # tree/: the files of the commit git archive packs (an empty tar when absent)
-archive) mkdir -p "$NOTES_FIXTURE/tree"; tar -C "$NOTES_FIXTURE/tree" -cf - . ;;
+archive) mkdir -p "$NOTES_FIXTURE/tree"; out=-; [ "$3" != -o ] || out=$4; tar -C "$NOTES_FIXTURE/tree" -cf "$out" . ;;
 # diff.status: what `git diff --name-status` prints (nothing when absent)
 # base.files: the files the base moved by (diff HEAD...<base>; diff.status when absent);
 # head.files: the head's own changes (diff <mb> HEAD; nothing when absent); own.<oid>: an open PR's head's own changes (diff <mb> <oid>)
@@ -307,7 +307,7 @@ EOF
 }
 
 # board_calls -> the notes calls that write a board, leaving out board reads (whole or by --id), the chain's `notes ingest record` lines
-# and the prs step's retire of agent-land's own fix(ledger) row (listed_repo), which every landing runs
+# and the prs step's retire of agent-land's own fix(ledger) row (gate_op ledger listed), which every landing runs
 board_calls() { grep '^notes' "$LOG" | grep -v -e '^notes ingest record ' -e '^notes board --json\( \|$\)' -e '^notes ptask [^ ]* --owner agent retire --origin agent-land --within ledger:' || true; }
 # ran -> the call log without the read that picks the forge (the fj-detect op), which runs before any step
 ran() { grep -v -x -E 'git( -C [^ ]+)? rev-parse --show-toplevel' "$LOG" || true; }
@@ -375,19 +375,22 @@ fi
 exec "$SANDBOX/bin/agent-queue.real" "\$@"
 EOS
   chmod +x "$SANDBOX/bin/agent-queue"
+  export FLEET_TOOL_STUBS="$SANDBOX/bin"   # the landing calls the queue in-process, so the stub is named to it
 }
 
+# fake_sleep: agent-land's sleeps (AGENT_LAND_SLEEP) are logged as `sleep N`, not slept
 fake_sleep() {
   printf '#!/bin/sh\necho "sleep $1" >>"$NOTES_FIXTURE/calls.log"\n' >"$SANDBOX/bin/sleep"
   chmod +x "$SANDBOX/bin/sleep"
+  export AGENT_LAND_SLEEP="$SANDBOX/bin/sleep"
 }
 
 # clock_sleep: as fake_sleep, and each sleep moves the land's clock (AGENT_LAND_CLOCK, from 0) on by its seconds
 clock_sleep() {
+  fake_sleep
   echo 0 >"$NOTES_FIXTURE/clock"
   export AGENT_LAND_CLOCK="$NOTES_FIXTURE/clock"
   printf '#!/bin/sh\necho "sleep $1" >>"$NOTES_FIXTURE/calls.log"\necho $(($(cat "$AGENT_LAND_CLOCK") + $1)) >"$AGENT_LAND_CLOCK"\n' >"$SANDBOX/bin/sleep"
-  chmod +x "$SANDBOX/bin/sleep"
 }
 
 # A PR opened and pushed to in the same second got two pull_request runs on one head; concurrency
@@ -411,7 +414,7 @@ STALE='[{"name":"Checks","bucket":"fail","workflow":"Checks","event":"pull_reque
 # (unity-core-playground#3108, 2026-11-21 22:25 local, so 06:25Z on the 22nd, ar-2940).
 STALE_LINKED='[{"name":"Checks","bucket":"fail","workflow":"Checks","event":"pull_request","completedAt":"2026-11-22T06:26:12Z","link":"https://github.com/o/r/actions/runs/44993658091/job/137120075783"}]'
 
-# loose_gate: a row a phase's item filed is the plan's work (planning.md, Found work:), so the phase lands only once
+# loose gate: a row a phase's item filed is the plan's work (planning.md, Found work:), so the phase lands only once
 # a phase line takes it. ship files ar-77 (inbox-triage, #from/ship) and ar-78 (a direct add); ar-79 is another
 # item's, ar-80 a phase row of a chain, ar-81 closed and ar-82 the human's, so none of those holds it.
 loose_fixture() {
@@ -510,11 +513,13 @@ case "$method $path" in
   jq -j .body <<<"$data" >"$F/body" && echo '{}' ;;
 # fj.status.gate: the next N status reads are refused by the bouncer, a plain "Forbidden"
 # fj.status.reset: the next status read loses its connection, once
+# fj.status.once: the statuses the next read answers, once (a pending one would hold fj_wait_checks to its deadline)
 'GET commits/'*'/statuses'*) n=$(cat "$F/fj.status.gate" 2>/dev/null || echo 0)
   [ "$n" -eq 0 ] || { echo $((n - 1)) >"$F/fj.status.gate"; echo Forbidden; echo 'curl: (22) The requested URL returned error: 403' >&2; exit 22; }
   [ ! -f "$F/fj.status.reset" ] || { rm "$F/fj.status.reset"; echo 'curl: (56) Recv failure: Connection reset by peer' >&2; exit 56; }
   pg=${path##*page=}
   [ "$pg" = 1 ] || { cat "$F/fj.status.$pg" 2>/dev/null || echo '[]'; exit 0; }
+  [ ! -f "$F/fj.status.once" ] || { cat "$F/fj.status.once"; rm "$F/fj.status.once"; exit 0; }
   cat "$F/fj.status" 2>/dev/null || echo '[{"id":1,"status":"success","context":"checks / test","target_url":"/o/r/actions/runs/1/jobs/0"}]' ;;
 # fj.refuse: the merge is refused, its JSON reason on stdout as --fail-with-body prints it
 'POST pulls/42/merge') [ ! -f "$F/fj.refuse" ] || { cat "$F/fj.refuse"; echo 'curl: (22) The requested URL returned error: 405' >&2; exit 22; }
@@ -586,11 +591,15 @@ sub_fixture() {
   export C1 C2 PRE SUP
 }
 
-follow() { git merge -q --no-edit main && . "$REPO_ROOT/.local/lib/submodule-follow.sh" && submodule_follow "$PRE"; }
+# gate_alone <landing json> <name> [word...]: one gate of the shipped agent-land over this checkout (fleet src/land/run/one.rs).
+gate_alone() { "$LAND" store gate -- "${@:2}" <<<"$1"; }
+
+follow() { git merge -q --no-edit main && gate_alone '{}' submodules "$PRE"; }
 
 # lock_busy <verb> <n>: the sandbox agent-queue answers its next <n> <verb> calls with exit 75, what
 # the real one exits when its lock wait runs out, then runs for real.
 lock_busy() {
+  export FLEET_TOOL_STUBS="$SANDBOX/bin"   # the gates call the queue in process (kept.rs)
   mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
   cat >"$SANDBOX/bin/agent-queue" <<EOS
 #!/usr/bin/env bash
@@ -607,7 +616,7 @@ EOS
   chmod +x "$SANDBOX/bin/agent-queue"
 }
 
-# --- validate_gate: critical work merges only on a second agent's pass (ar-1689) ---
+# --- validate gate: critical work merges only on a second agent's pass (ar-1689) ---
 
 # fm <slug> <key: value>... -> those header lines added to the queue item's file
 fm() {

@@ -348,7 +348,7 @@ fn by_kind_counts_bugs_as_fix_rows_and_splits_them_by_priority() {
 
 #[test]
 fn the_new_kinds_parse_as_row_types() {
-    for ty in ["research", "design", "market", "legal"] {
+    for ty in ["research", "design", "legal"] {
         let row = format!("- [ ] {ty}(store): a title");
         assert_eq!(
             row_type_area(&row).map(|(t, _)| t),

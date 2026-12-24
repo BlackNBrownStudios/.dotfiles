@@ -1,7 +1,6 @@
 //! The due rows joined to the queue: items, class, system, harness and the PRs each is credited with.
 
-use super::{doc, harness_map, pr, pr_ref, print, stdin_rows, words};
-use crate::call::{need, Call};
+use super::{account_dir, harness_map, pr, pr_ref, words};
 use crate::dispatch::ladder;
 use crate::ere::Ere;
 use crate::json::{self, Value};
@@ -16,34 +15,32 @@ const HEADLESS: [&str; 3] = ["opencode", "codex", "agy"];
 /// The launcher of a gateway harness: Claude Code against the gateway.
 const GATEWAY: &str = "claude-lazer";
 
-/// `harness-of QUEUE`: stdin's rows, one with no harness given one.
-pub fn harness_op(c: &Call) -> Result<i32, String> {
-    let queue = doc(c, 0, "QUEUE")?;
+/// Gives each row with no harness one; how many had none.
+pub(super) fn stamp_harness(rows: &mut [Value], queue: &Value) -> usize {
     let names = Harnesses::load();
-    let mut rows = stdin_rows(c)?;
-    for r in &mut rows {
-        if !r.at("harness").truthy() {
-            let h = names.of(r, entry(&queue, r));
-            r.put("harness", Value::Str(h));
-        }
+    let mut n = 0;
+    for r in rows.iter_mut().filter(|r| !r.at("harness").truthy()) {
+        let h = names.of(r, entry(queue, r));
+        r.put("harness", Value::Str(h));
+        n += 1;
     }
-    print(&rows);
-    Ok(0)
+    n
 }
 
-/// `queue-join QUEUE ROADMAP --map FILE`: stdin's due rows joined, `FILE` the project map.
-pub fn queue_op(c: &Call) -> Result<i32, String> {
-    let queue = doc(c, 0, "QUEUE")?;
-    let roadmap = doc(c, 1, "ROADMAP")?;
-    let keys = StoreKeys::load(Path::new(need(c, "--map")?))?;
+/// The due rows joined to the queue and the roadmap, `map` the project map.
+pub(super) fn rows(
+    due: &mut [Value],
+    queue: &Value,
+    roadmap: &Value,
+    map: &Path,
+) -> Result<(), String> {
+    let keys = StoreKeys::load(map)?;
     let names = Harnesses::load();
-    let mut rows = stdin_rows(c)?;
-    for r in &mut rows {
-        let i = entry(&queue, r).clone();
-        join(r, &i, &roadmap, &keys, &names);
+    for r in due {
+        let i = entry(queue, r).clone();
+        join(r, &i, roadmap, &keys, &names);
     }
-    print(&rows);
-    Ok(0)
+    Ok(())
 }
 
 fn entry<'a>(queue: &'a Value, row: &Value) -> &'a Value {
@@ -60,7 +57,10 @@ struct StoreKeys {
 impl StoreKeys {
     /// A missing map maps nothing; one that cannot be read is refused.
     fn load(map: &Path) -> Result<StoreKeys, String> {
-        let unread = || format!("{} is no project map", map.display());
+        let unread = || {
+            let map = map.display();
+            format!("could not read the Forgejo host and aliases from {map}")
+        };
         let host = store_host_read(map).ok_or_else(unread)?;
         if host.is_empty() {
             return Ok(StoreKeys {
@@ -74,11 +74,9 @@ impl StoreKeys {
     }
 
     fn of(host: String, map: &Value) -> StoreKeys {
-        let trackers: &[(String, Value)] = match map.at("trackers") {
-            Value::Obj(kv) => kv,
-            _ => &[],
-        };
-        let mapped = trackers
+        let mapped = map
+            .at("trackers")
+            .entries()
             .iter()
             .filter_map(|(_, t)| t.at("forgejo").as_str())
             .map(|slug| format!("{host}/{slug}").to_lowercase())
@@ -111,7 +109,7 @@ impl Harnesses {
     fn new(map: Value) -> Harnesses {
         Harnesses {
             map,
-            account: Ere::new(r"/\.(claude[^/]*)/projects/"),
+            account: account_dir(),
         }
     }
 
@@ -163,7 +161,7 @@ fn said(v: &Value) -> Option<Value> {
 /// `r` with what the queue entry `i` and the roadmap say of it. `class` is the first item's row that
 /// has a size or a kind (the item's own type stands in for a missing kind), `system` the first with
 /// an area; with none, what the session's last row said. `landed` keeps the refs earlier rows were
-/// observed with (`due-rows` reads it back).
+/// observed with (`due` reads it back).
 fn join(r: &mut Value, i: &Value, roadmap: &Value, keys: &StoreKeys, names: &Harnesses) {
     let list = |v: &Value| Value::Arr(v.items().to_vec());
     let refs = i.at("refs").items();

@@ -285,6 +285,25 @@ fn a_record_named_like_a_sessions_inner_tab_still_opens() {
 }
 
 #[test]
+fn a_lanes_link_opens_the_sessions_table_under_its_query() {
+    use hub_core::links::{Kind, Link};
+    let mut a = app(Tab::Home);
+    a.follow(&Link::to(Kind::SessionsView, "harness:=codex model:=sol"));
+    assert_eq!(
+        (
+            a.tab,
+            a.controls.table.view.q.as_str(),
+            a.controls.table.view.state.as_str()
+        ),
+        (Tab::Sessions, "harness:=codex model:=sol", "all"),
+        "a lane's link is the sessions table under its query, ended ones too"
+    );
+    // The control: a bare inner tab name still opens that inner tab.
+    a.open_query(Some("runners".into()));
+    assert_eq!(a.sessions_inner, "runners");
+}
+
+#[test]
 fn a_link_opens_the_tab_and_the_word_its_tab_args_name() {
     use hub_core::links::{Kind, Link};
     let mut a = app(Tab::Home);
@@ -432,7 +451,7 @@ fn the_sessions_tab_is_one_row_per_session_with_a_confirm() {
     // HARNESS gives way before YOU and ASK; a wide screen names each row's.
     let wide = screen(&mut a, 220, 30);
     let wl: Vec<&str> = wide.lines().collect();
-    assert!(wl[4].contains("ACCOUNT  HARNESS  CLOSE"), "{wide}");
+    assert!(wl[4].contains("ACCOUNT  HARNESS  MODEL  CLOSE"), "{wide}");
     assert!(wl[4].contains("IDLE  CTX"), "CTX sits beside IDLE: {wide}");
     assert!(
         wl[4].contains("MACHINE  ETA"),

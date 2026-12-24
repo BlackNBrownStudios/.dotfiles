@@ -15,8 +15,9 @@
 # contract: fleet-state's red to fix), 1 for any other failure: a reader that crashed or could not parse a
 # fresh document, or a step of this sampler, the sample-rows op included (src/fleet/src/bench/sample.rs session_rows).
 sample_rows() {
-  local t="$1" doc holds rc=0
-  doc=$($BENCH_SESSIONS_CMD "$STATE_FILE" "$t") || rc=$?
+  local t="$1" state doc holds rc=0
+  state=$("$BENCH_BIN/agent-core" state file) || return 1
+  doc=$($BENCH_SESSIONS_CMD "$state" "$t") || rc=$?
   case $rc in 0) ;; 1) return 2 ;; *) return 1 ;; esac
   holds=$(session_holds "$doc") && [ -n "$holds" ] || holds={}
   bench_store sample-rows --t "$t" --holds "$holds" <<<"$doc" || return 1
@@ -186,7 +187,7 @@ epics_step() {
 # it is scored as it was made. phase_since_epoch is the first sample at the session's current
 # phases_done: when its open phase started, as near as the sample cadence can say. phase_active_base is
 # the session's active_min (fleet-sessions' work time) at the first sample in that phase that has one,
-# which fleet-sessions' overdue_of subtracts so a phase ages by work, not wall clock.
+# which fleet-sessions' overdue rule (the fleet crate's src/sessions/tick.rs overdue) subtracts so a phase ages by work, not wall clock.
 latest_live() {
   has_progress || return 0
   bench_store live --phases --progress <(progress_cat) --estimates "$ESTIMATES"
@@ -269,7 +270,7 @@ bench_prom() {
   local t="$1" kpis
   kpis=$(kpi_now "$t") || kpis='{}'
   bench_store bench-prom --window-h "$BENCH_WINDOW_H" --vitals "$BENCH_VITALS" --pipeline <(printf '%s\n' "$2") \
-    --kpis <(printf '%s\n' "$kpis") --windows <(window_stats "$t") --requested <(oldest_requested "$t") --prio <(prio_defaults)
+    --kpis <(printf '%s\n' "$kpis") --windows <(window_stats "$t") --requested <(bench_read $BENCH_BOARD_CMD 2>/dev/null | bench_store oldest-requested --now "$t" 2>/dev/null) --prio <(BENCH_READ_CACHE=${BENCH_READ_CACHE:-} "$SPLIT_BIN/fleet-bench" prio-defaults --json 2>/dev/null)
 }
 
 # projects_prom -> the fleet_projects.prom lines: each project's state and its open release window,
@@ -305,7 +306,7 @@ pipeline_snapshot() {
 }
 
 # pipeline_push: on the fleet lease holder, every peer on the roster gets the snapshot just written, as its
-# own pipeline.json (fleet_put, the one write path a push uses, beside worker_state_push's state.json).
+# own pipeline.json (fleet_put, the one write path a push uses, beside fleet-sessions' state.json).
 # fleet-bench runs only on the holder, so without it each peer's Flow and Home read the copy from the last
 # time it held the lease (ar-7718). Off the holder (a hand run) nothing leaves, and neither does a snapshot
 # written anywhere but the default path every peer reads. A peer that does not answer keeps its last copy,
@@ -330,7 +331,7 @@ pipeline_push() {
   return 0
 }
 
-# publish_window <now>: one pipeline_json for the snapshot and the gauges, so the line and Grafana
+# publish_window <now>: one pipeline-read for the snapshot and the gauges, so the line and Grafana
 # cannot disagree, then bench_prom where node_exporter reads it. The snapshot comes first: it does
 # not depend on the session progress the gauges need, and neither does fleet_projects.prom, which
 # is removed when hub cannot be read: its series go stale rather than flatlining on old numbers.
@@ -338,7 +339,7 @@ pipeline_push() {
 # trusting an old list of owned hosts.
 publish_window() {
   local pl d
-  if pl=$(pipeline_json "$1"); then
+  if pl=$(bench_store pipeline-read --now "$1" ${BENCH_READ_CACHE:+--read-cache "$BENCH_READ_CACHE"}); then
     if pipeline_snapshot "$pl"; then pipeline_push; else say "could not write $PIPELINE_SNAPSHOT"; fi
   else
     say "pipeline: the rollup failed; the last snapshot stays"

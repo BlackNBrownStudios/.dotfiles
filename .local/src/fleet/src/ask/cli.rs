@@ -94,6 +94,11 @@ fn list_rows(
     Ok(rows.iter().map(|r| format!("{r}\n")).collect())
 }
 
+/// What `list --all` prints: every ask of every project.
+pub fn list_all() -> Result<String, String> {
+    list_rows(&asks::root(), &["--all".into()], here, clock::now())
+}
+
 fn list_verb(args: &[String]) -> i32 {
     match list_rows(&asks::root(), args, here, clock::now()) {
         Ok(out) => {
@@ -164,8 +169,7 @@ fn show_in(root: &Path, args: &[String]) -> Result<String, (i32, String)> {
 /// The human's answer on one line, empty for an ask they have not answered.
 fn decision_in(root: &Path, args: &[String]) -> Result<String, (i32, String)> {
     let (_, ask) = ask_named(root, args, "decision")?;
-    let human = matches!(ask.get("answered_by"), "" | "human");
-    Ok(if ask.get("status") == "answered" && human {
+    Ok(if by_human(&ask) {
         format!("{}\n", ask.decision_line(ask.get("answer")))
     } else {
         String::new()
@@ -174,19 +178,25 @@ fn decision_in(root: &Path, args: &[String]) -> Result<String, (i32, String)> {
 
 /// The human's decision on ask `id` as `decision` prints it, empty for one they have not answered
 /// or one that cannot be read.
-#[cfg_attr(not(feature = "front"), allow(dead_code))]
 pub(crate) fn human_decision(root: &Path, id: &str) -> String {
     decision_in(root, &[id.to_string()]).unwrap_or_default()
+}
+
+/// The human's own words on ask `id`, None for one they have not answered or one that cannot be read.
+pub(crate) fn human_answer(root: &Path, id: &str) -> Option<String> {
+    let (_, ask) = ask_named(root, &[id.to_string()], "decision").ok()?;
+    by_human(&ask).then(|| ask.get("answer").to_string())
+}
+
+fn by_human(ask: &Ask) -> bool {
+    ask.get("status") == "answered" && matches!(ask.get("answered_by"), "" | "human")
 }
 
 /// Each option the answer names, one a line; nothing for an ask with no options or no answer.
 fn answer_names_in(root: &Path, args: &[String]) -> Result<String, (i32, String)> {
     let (_, ask) = ask_named(root, args, "answer-names")?;
-    let (options, answer) = (ask.get("options"), ask.get("answer"));
-    if options.is_empty() || answer.is_empty() {
-        return Ok(String::new());
-    }
-    Ok(named_options(options, answer)
+    Ok(ask
+        .answer_names()
         .iter()
         .map(|o| format!("{o}\n"))
         .collect())
@@ -332,7 +342,7 @@ fn harness_prefixes_verb(_args: &[String]) -> i32 {
 
 /// `launch-ready <harnesses.json> <harness> <mode>`: the text the harness's pane shows once <mode> is
 /// on (empty when it has none to wait for), rc 0; rc 2 with the reason on stdout when the map cannot
-/// say. fleet-dispatch's `set_ready` reads it; the shepherd calls `agent_core::launch_ready` itself.
+/// say. The harness contract test reads the map by it; a start calls `agent_core::launch_ready` itself.
 fn launch_ready_verb(args: &[String]) -> i32 {
     let [map, harness, mode] = args else {
         eprintln!("usage: agent-ask launch-ready <harnesses.json> <harness> <permission mode>");

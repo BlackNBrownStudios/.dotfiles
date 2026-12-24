@@ -1,115 +1,68 @@
-//! `fleet-sessions store <op> ...`: the core the bash libs call (the entry's `sess_store`) until
-//! the verbs that call it are ported. Not a user verb. The two exit codes besides success are the
-//! bash functions' own: 1 for an op that has no answer (`repo-slug` of a directory with no origin,
-//! `queued-in` of a PR not queued), and EX_USAGE for a call the op does not know.
+//! `fleet-sessions store <op> ...`: the pass's own child (`collect`) and the reads the tests call one
+//! at a time, each over the function the pass calls in process. Not a user verb: those are verbs.rs.
+//! The settings are the call's env, as for every verb (conf.rs); a flag names only what one call
+//! differs in, and an op refuses a flag it does not read. Exit 1 is an op with no answer (`repo-slug`
+//! of a directory with no origin, `nudged` for no), EX_USAGE a call the op does not know.
 //!
-//! The flags carry what the bash holds in shell variables (the pass cache, the settings), since
-//! none of them is exported. Each op takes the flags it reads and refuses the rest:
-//! - `browsers-reap --proc P --root R --idle-min N --cap N --grace-min N`: close the agent's idle
-//!   or surplus Playwright browsers, one line each on stderr.
-//! - `repo-slug [--cache C] DIR`, `forge-of [--cache C] DIR`, `canonical-remote [--cache C] DIR`:
-//!   one answer per directory per pass, kept in C.
-//! - `train-of --key K --dir DIR PR OID`, `queued-in --key K PR`, `queue-place --key K PR`,
-//!   `landing --key K`, `merge-queued --key K PR`, `refused-wait --key K PR`: the reads over a
-//!   pass's PR-store files (K is `prs_key`, may be empty).
-//! - `pr-made-here -- DIR N BRANCH PRS TRANSCRIPT PLAN [OTHERS]`
-//!   (exit 1 for no), `own-prs --dir DIR --prs JSON SLUGS`: the session's PR numbers in DIR's repo
-//!   from its items (queue lines on stdin) and its `session_prs` JSON.
-//! - The landing read (handed): over the queue lines on stdin `pr-owner --fields F -- CLONE XR PR
-//!   OWN SID ME`.
-//! - The shepherd ledger and the labels (ledger), each taking `--ledger L --closed C --nudges N
-//!   --labels B --state S` (the entry's LEDGER, CLOSED, NUDGES, LABELS, STATE_FILE) and reading the
-//!   ones it needs: `nudged SID FACT` and `escalated SID FACT` (exit 1 for no), `mark SID FACT`,
-//!   `mark-close SID`, `mark-release SID`, `escalate --bench B SID FACT`, `release-left [CACHE]` (rows on
-//!   stdin; with the pass cache, also each green repo's NIGHTLY entry), `resolve-sid --panel P WHO`, `label --panel P WHO OP...`,
-//!   `prune-ledger --grace-h H CELLS`. A refusal exits with the bash function's own code and line.
-//! - `collect` (collect, `cli/collect_cmd.rs`): the pass's rows, one tab-separated record a line,
-//!   every session's built and handed to its tail, then the NIGHTLY, CHECKOUT and SHARED rows. It
-//!   takes every flag of the health ops below plus the ledger's and its own.
-//! - The fact read (facts): `store-tops STORE...`.
-//! - The state-document views (views), each reading `--state S` (the entry's STATE_FILE) and
-//!   `--stale SECS` (`agent-core state stale-secs`, -1 when unset): `explain -- WHO`, `close-view [--json]`,
-//!   `list-view --order BUCKETS [--worker]`, `holder-row -- SID`, and `worker-view --me HOST --
-//!   WORKER FILE` (no --state: FILE is the document pushed). Each exits with its view's code.
-//! - The bucket (bucket), each taking `--idle-min N --stale-min N --hung TEXT --ended TEXT
-//!   --canary RE` (the entry's FLEET_IDLE_MIN, FLEET_SHELL_STALE_MIN, HUNG_REASON, ENDED_REASON,
-//!   CANARY_SLUG_RE) and session_bucket's arguments as words: `bucket -- ARGS` prints the bucket,
-//!   `finished -- ARGS` exits 1 when the work half of DONE does not hold, `blockers -- IDS ARGS`
-//!   prints every reason it does not (no newline, empty for none), `handed-off -- ITEM PR DIRTY
-//!   IN_PR [JOB]` exits 1 for no.
-//! - The wait reads (waits, probes, tasks): over the processes of the session in CWD under claude
-//!   CPID (the pass's /proc snapshot at prefix S, or with `--wait J` a worker's wait),
-//!   `live-wait --gates G --conf F --snap S --wait J -- CWD CPID`; over transcript TX: `watched-gate --gates G [--cwd D] -- TX`,
-//!   `resume-killed-gate --conf F -- TX`; `self-wait -- PID`.
-//! - The wakes (wakes): `pending-wakes -- TX SINCE NOW`, `wake-phrase` (pending-wakes lines on
-//!   stdin).
-//! - The handoffs (handoffs), queue lines on stdin: `carried-by -- SID ANSWER ME`.
-//! - A row's item reads (items): `row-plan --store S -- SLUGS STARTED FALLBACK`, and `plan-facts --store S --cache C -- HOST SLUGS
-//!   STARTED PLAN INPLAN` (the row's plan, its counts, phases word and phase list, merged with a
-//!   queued copy; `\x1f`-separated).
-//! - The pass ops, each taking every flag of `PASS_FLAGS` (the bash `pass_store` passes the
-//!   entry's caches, settings and lib paths; `pass::Pass` says which is which):
-//!   - the run ledger reads (runs): `runs-all -- DIR` (the runs file's path, exit 1 for no
-//!     origin), `branch-runs -- DIR BRANCH` (exit 1 for a read that failed, 4 for a ledger down),
-//!     `gate-ci -- DIR BRANCH OID CI [JOBS [SHELL]]` and `open-pr-ci -- DIR BRANCH PR OID CI RED
-//!     SHELL [CHAIN]`;
-//!   - the PR store fills (fills): `prs-fill -- DIR KEY`, `board-feed`;
-//!   - the PRs a session or its items hold (own_prs): `pr-states -- REPO` (exit 1 for a repo the
-//!     store cannot answer for), `inflight-done`, and over the queue lines on stdin `item-open-prs -- OWN`;
-//!   - the handed-on reads (handed): `gated-row-owner -- ROW REPO PR`, and over the queue lines
-//!     on stdin `superseded-here -- SLUG CLONE PATHS HEAD_AT` (each exit 1 for no);
-//!   - the PR rows of a checkout's HEAD (gitfacts): `pr-of-head -- DIR BRANCH [HEAD UP]`, `pr-for-head -- DIR BRANCH
-//!     AHEAD [HEAD UP]` and `pr-holding-head -- DIR [HEAD]` (a PR-store row, nothing for none);
-//! - and the git facts that read no pass (gitfacts): `dirty-names -- K PATHS`, `merged-inpr --
-//!   STATE AHEAD BASED` (1 or 0).
-//! - The CI health reads (health): over run ledger rows on stdin `main-state --partial RE
-//!   --stale-hours H` and `pr-stuck --runs N --stale-hours H`; with every `PASS_FLAGS` flag plus
-//!   `--edit-re RE`, `activity -- STATUS JOB DOING DIR BRANCH HEAD NOW`; and `phases-word -- PLAN
-//!   INPLAN DONE TOTAL`.
-//! - The tick reads (tick, board): `board-cells`, `json-rows`, `tick-log` (the ledger's flags, and the
-//!   fleet lease it checks), `transitions`, `keep-blind`, `eta-cells`, `overdue` and `state-doc`,
-//!   whose words `cli/tick_cmd.rs` lists.
-//!
-//! A transcript that is `-`, empty or unreadable reads no task and no wake.
+//! - `collect --cache C [--close-self SID]`: the pass's rows, one tab-separated record a line, every
+//!   session's (SID's alone when named) built and handed to its tail, then the NIGHTLY, CHECKOUT and
+//!   SHARED rows. The driver runs it as its child.
+//! - `publish --state S`: what a new state document S is published to, `--write`'s last step.
+//! - `overdue --now T --floor MIN -- ROWS ETA`: the overdue verdicts (tick.rs overdue) over a `--json`
+//!   rows file and `fleet-bench eta --json` lines, as one JSON object.
+//! - The shepherd ledger and the labels (verbs.rs): `nudged SID FACT`, `escalated SID FACT`, `mark SID
+//!   FACT`, `mark-close SID`, `mark-release SID`, `escalate SID FACT`, `label WHO OP...`: the verbs of
+//!   those names without the shepherd's lease check.
+//! - The bucket (bucket), session_bucket's arguments (bucket::Facts) as words: `bucket -- ARGS` prints
+//!   the bucket, `finished -- ARGS` exits 1 when the work half of DONE does not hold, `blockers -- IDS
+//!   ARGS` prints every reason it does not (no newline, empty for none).
+//! - The wait reads (waits, probes, tasks): over the processes of the session in CWD under claude CPID
+//!   (the pass's /proc snapshot at prefix S, or with `--wait J` a worker's wait), `live-wait --snap S
+//!   --wait J -- CWD CPID`; over transcript TX: `watched-gate [--cwd D] -- TX`, `resume-killed-gate --
+//!   TX`; `self-wait -- PID`. A transcript that is `-`, empty or unreadable reads no task and no wake.
+//! - The wakes (wakes): `pending-wakes -- TX SINCE NOW`, `wake-phrase` (its lines on stdin).
+//! - A row's item reads, queue lines on stdin: `carried-by -- SID ANSWER ME`, `pr-owner --fields F --
+//!   CLONE XR PR OWN SID ME`; and `plan-facts --store S --cache C -- HOST SLUGS STARTED PLAN INPLAN` (the
+//!   row's plan, its counts, phases word and phase list, merged with a queued copy; `\x1f`-separated).
+//! - PR proof (proof): `pr-made-here -- DIR N BRANCH PRS TRANSCRIPT PLAN [OTHERS]` (exit 1 for no),
+//!   `own-prs --dir DIR --prs JSON SLUGS`: the session's PR numbers in DIR's repo from its items (queue
+//!   lines on stdin) and its `session_prs` JSON.
+//! - Over a pass, each taking `--cache C [--close-self SID]`:
+//!   - the run ledger reads (runs): `branch-runs -- DIR BRANCH` (exit 1 for a read that failed, 4 for a
+//!     ledger down), `gate-ci -- DIR BRANCH OID CI [JOBS [SHELL]]`;
+//!   - the PRs a session or its items hold (own_prs): `pr-states -- REPO` (exit 1 for a repo the store
+//!     cannot answer for), and over the queue lines on stdin `item-open-prs -- OWN`;
+//!   - the handed-on reads (handed): `gated-row-owner -- ROW REPO PR`, and over the queue lines on stdin
+//!     `superseded-here -- SLUG CLONE PATHS HEAD_AT` (exit 1 for no);
+//!   - the PR rows of a checkout (gitfacts): `prs-for -- DIR` (all of its repo's), `pr-of-head -- DIR
+//!     BRANCH [HEAD UP OWN]`, `pr-for-head -- DIR BRANCH AHEAD [HEAD UP OWN]`, `pr-holding-head -- DIR
+//!     [HEAD]`;
+//!   - `activity -- STATUS JOB DOING DIR BRANCH HEAD NOW` (health).
+//! - The rest read no pass: `repo-slug [--cache C] DIR`, `dirty-names -- PATHS`, `merged-inpr -- STATE
+//!   AHEAD BASED` (1 or 0), `phases-word -- PLAN INPLAN DONE TOTAL`, and over run ledger rows on stdin
+//!   `main-state` and `pr-stuck`.
 
-use super::bucket::{self, Facts, Rule};
-use super::ledger::{Ledger, Live, Refused};
+use super::bucket::{self, Facts};
+use super::conf::Conf;
 use super::pass::Pass;
-use super::runs::{self, OpenCi};
-use super::views::{self, Shown};
-use super::{browsers, facts, fills, git, gitfacts, handed, handoffs, items, own_prs, proof, prs};
-use super::{probes, tasks, waits, wakes};
-use crate::call::{emit, front, Call};
+use super::runs;
+use super::{collect, driver, git, gitfacts, handed, handoffs, health, items, own_prs, proof};
+use super::{probes, tasks, tick, verbs, waits, wakes};
+use crate::call::{emit, front, need, Call};
+use crate::clock::now;
+use crate::hosts;
+use crate::json;
 use std::io::Write;
 use std::path::Path;
 
 pub use crate::call::EX_USAGE;
 
-mod collect_cmd;
-mod health_cmd;
-mod tick_cmd;
-
-/// The op found nothing to say: the bash function it replaced returned 1.
-const NO_ANSWER: i32 = 1; // mechanism: the exit code the replaced bash functions returned for "no answer"
+/// The op found nothing to say.
+const NO_ANSWER: i32 = 1; // mechanism: the exit code a caller's `if` reads as no
 
 /// The flags the op was given, refused when one is outside `allowed`.
 fn only(c: &Call, allowed: &[&str]) -> Result<(), String> {
-    match c.flags.iter().find(|(k, _)| !allowed.contains(&k.as_str())) {
-        Some((k, _)) => Err(format!("{}: no flag {k}", c.op)),
-        None => Ok(()),
-    }
-}
-
-fn need<'a>(c: &'a Call, name: &str) -> Result<&'a str, String> {
-    c.flag(name).ok_or(format!("{} needs {name}", c.op))
-}
-
-fn whole(c: &Call, name: &str) -> Result<i64, String> {
-    let v = need(c, name)?;
-    v.parse()
-        .ok()
-        .filter(|n| *n >= 0)
-        .ok_or(format!("{}: {name} {v:?} is not a whole number", c.op))
+    c.refuse_unless(|k| allowed.contains(&k))
 }
 
 fn exactly(c: &Call, n: usize) -> Result<(), String> {
@@ -132,203 +85,143 @@ fn between(c: &Call, lo: usize, hi: usize) -> Result<(), String> {
     }
 }
 
-fn names_of(c: &Call, word: &str) -> Result<usize, String> {
-    word.parse::<usize>()
-        .map_err(|_| format!("{}: {word:?} is not a whole number", c.op))
+/// Exactly `n` words, as an array.
+fn words<const N: usize>(c: &Call) -> Result<[&str; N], String> {
+    exactly(c, N)?;
+    Ok(std::array::from_fn(|i| c.words[i].as_str()))
 }
 
-fn now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
+/// The exit code of a yes or no.
+fn yes(b: bool) -> i32 {
+    if b {
+        0
+    } else {
+        NO_ANSWER
+    }
+}
+
+/// Output that is already whole lines, each with its newline (none for no answer).
+fn put(text: &str) {
+    let _ = std::io::stdout().lock().write_all(text.as_bytes());
+}
+
+pub fn run(args: &[String]) -> i32 {
+    front("fleet-sessions", args, &[], dispatch)
 }
 
 /// The op's exit code, or why the call is refused.
 fn dispatch(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
-        "browsers-reap" => browsers_op(c),
-        "repo-slug" | "forge-of" | "canonical-remote" => git_op(c),
-        "train-of" | "queued-in" | "queue-place" | "landing" | "merge-queued" | "refused-wait" => {
-            prs_op(c)
-        }
+        "repo-slug" | "dirty-names" | "merged-inpr" | "phases-word" => facts_op(c),
         "pr-made-here" | "own-prs" => proof_op(c),
-        "pr-owner" => landing_op(c),
-        "nudged" | "escalated" | "mark" | "mark-close" | "mark-release" | "escalate"
-        | "release-left" | "resolve-sid" | "label" | "prune-ledger" => ledger_op(c),
-        "store-tops" => panes_op(c),
-        "explain" | "close-view" | "list-view" | "holder-row" | "worker-view" => view_op(c),
-        "bucket" | "finished" | "blockers" | "handed-off" => bucket_op(c),
-        "live-wait" | "watched-gate" | "self-wait" => waits_op(c),
-        "resume-killed-gate" => tasks_op(c),
-        "pending-wakes" | "wake-phrase" => wakes_op(c),
-        "carried-by" => handoffs_op(c),
-        "row-plan" | "plan-facts" => items_op(c),
-        "collect" => collect_cmd::op(c),
-        "runs-all" | "branch-runs" | "gate-ci" | "open-pr-ci" => runs_op(c),
-        "prs-fill" | "board-feed" => fills_op(c),
-        "pr-states" | "inflight-done" | "item-open-prs" => own_prs_op(c),
-        "gated-row-owner" | "superseded-here" => handed_op(c),
-        "dirty-names" | "merged-inpr" | "pr-of-head" | "pr-for-head" | "pr-holding-head" => {
-            gitfacts_op(c)
+        "carried-by" | "pr-owner" | "plan-facts" => items_op(c),
+        "self-wait" => {
+            only(c, &[])?;
+            let [pid] = words(c)?;
+            waits::self_wait(pid).iter().for_each(emit);
+            Ok(0)
         }
-        "main-state" | "pr-stuck" | "activity" | "phases-word" => health_cmd::op(c),
-        "board-cells" | "json-rows" | "tick-log" | "transitions" | "keep-blind" | "eta-cells"
-        | "overdue" | "state-doc" => tick_cmd::op(c),
+        "pending-wakes" | "wake-phrase" => wakes_op(c),
+        "publish" => {
+            only(c, &["--state"])?;
+            exactly(c, 0)?;
+            driver::publish::all(Path::new(need(c, "--state")?), &hosts::roster_text());
+            Ok(0)
+        }
+        "overdue" => overdue_op(c),
+        "nudged" | "escalated" | "mark" | "mark-close" | "mark-release" | "escalate" | "label" => {
+            only(c, &[])?;
+            with_conf(c, |c, conf| Ok(verbs::ledger(conf, &c.op, &c.words)))
+        }
+        "bucket" | "finished" | "blockers" => with_conf(c, bucket_op),
+        "live-wait" | "watched-gate" | "resume-killed-gate" => with_conf(c, waits_op),
+        "main-state" | "pr-stuck" | "activity" => with_conf(c, health_op),
+        "collect" => with_conf(c, collect_op),
+        "branch-runs" | "gate-ci" => with_conf(c, runs_op),
+        "pr-states" | "item-open-prs" | "gated-row-owner" | "superseded-here" => {
+            with_conf(c, prs_op)
+        }
+        "prs-for" | "pr-of-head" | "pr-for-head" | "pr-holding-head" => with_conf(c, gitfacts_op),
         op => Err(format!("no op {op}")),
     }
 }
 
-/// The git facts a row reads (gitfacts): the ops over no pass, then those over a pass.
-fn gitfacts_op(c: &Call) -> Result<i32, String> {
-    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
-    let names = |i: usize| names_of(c, w(i));
+/// `op` over the settings; a setting that cannot be read has said so, and its code is the call's.
+fn with_conf(
+    c: &Call,
+    op: impl FnOnce(&Call, &Conf) -> Result<i32, String>,
+) -> Result<i32, String> {
+    match Conf::load() {
+        Ok(conf) => op(c, &conf),
+        Err(rc) => Ok(rc),
+    }
+}
+
+const PASS_FLAGS: &[&str] = &["--cache", "--close-self"];
+
+/// The pass an op reads: the settings, over the call's own cache.
+fn pass_of<'a>(c: &'a Call, conf: &'a Conf) -> Result<Pass<'a>, String> {
+    only(c, PASS_FLAGS)?;
+    let closing = !c.flag("--close-self").unwrap_or_default().is_empty();
+    conf.pass(need(c, "--cache")?, "", closing)
+}
+
+fn collect_op(c: &Call, conf: &Conf) -> Result<i32, String> {
+    only(c, &["--cache", "--close-self"])?;
+    exactly(c, 0)?;
+    let me = c.flag("--close-self").unwrap_or_default();
+    let cfg = conf.collect(need(c, "--cache")?, me)?;
+    collect::run(&cfg, &mut std::io::stdout().lock())?;
+    Ok(0)
+}
+
+fn overdue_op(c: &Call) -> Result<i32, String> {
+    only(c, &["--now", "--floor"])?;
+    let [rows, eta] = words(c)?;
+    let read = |f: &str| std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"));
+    let floor = json::number(need(c, "--floor")?).ok_or("--floor is not a number")?;
+    let now = need(c, "--now")?.parse();
+    let now = now.map_err(|_| "--now is not a number".to_string())?;
+    emit(tick::overdue(now, &floor, &read(rows)?, &read(eta)?)?.to_json());
+    Ok(0)
+}
+
+/// The facts a row reads that need no setting.
+fn facts_op(c: &Call) -> Result<i32, String> {
+    if c.op == "repo-slug" {
+        only(c, &["--cache"])?;
+        let [dir] = words(c)?;
+        let slug = git::repo_slug(dir, c.flag("--cache").unwrap_or_default());
+        slug.iter().for_each(emit);
+        return Ok(yes(slug.is_some()));
+    }
+    only(c, &[])?;
     match c.op.as_str() {
         "dirty-names" => {
-            only(c, &[])?;
-            exactly(c, 2)?;
-            emit(gitfacts::dirty_names(w(1), names(0)?));
+            let [paths] = words(c)?;
+            emit(gitfacts::dirty_names(paths));
         }
         "merged-inpr" => {
-            only(c, &[])?;
-            exactly(c, 3)?;
-            emit(if gitfacts::merged_inpr(w(0), w(1), w(2)) {
-                "1"
-            } else {
-                "0"
-            });
+            let [state, ahead, based] = words(c)?;
+            let held = gitfacts::merged_inpr(state, ahead, based);
+            emit(if held { "1" } else { "0" });
         }
-        _ => return gitfacts_pass_op(c),
-    }
-    Ok(0)
-}
-
-/// The git facts that read a pass (its flags, its fetch, its PR store).
-fn gitfacts_pass_op(c: &Call) -> Result<i32, String> {
-    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
-    let row = |r: Option<String>| {
-        if let Some(r) = r {
-            emit(r);
+        "phases-word" => {
+            let [plan, inplan, done, total] = words(c)?;
+            emit(health::phases_word(plan, inplan, done, total));
         }
-    };
-    match c.op.as_str() {
-        "pr-of-head" => {
-            let p = pass_of(c)?;
-            between(c, 2, 5)?;
-            row(gitfacts::pr_of_head(&p, w(0), w(1), w(2), w(3), w(4)));
-        }
-        "pr-for-head" => {
-            let p = pass_of(c)?;
-            between(c, 3, 6)?;
-            row(gitfacts::pr_for_head(
-                &p,
-                w(0),
-                w(1),
-                w(2),
-                w(3),
-                w(4),
-                w(5),
-            ));
-        }
-        "pr-holding-head" => {
-            let p = pass_of(c)?;
-            between(c, 1, 2)?;
-            let head = if w(1).is_empty() { "HEAD" } else { w(1) };
-            row(gitfacts::pr_holding_head(&p, w(0), head));
-        }
-        op => return Err(format!("no op {op}")),
-    }
-    Ok(0)
-}
-
-fn browsers_op(c: &Call) -> Result<i32, String> {
-    match c.op.as_str() {
-        "browsers-reap" => {
-            only(
-                c,
-                &["--proc", "--root", "--idle-min", "--cap", "--grace-min"],
-            )?;
-            exactly(c, 0)?;
-            let rule = browsers::Rule {
-                idle_min: whole(c, "--idle-min")?,
-                cap: whole(c, "--cap")?,
-                grace_min: whole(c, "--grace-min")?,
-            };
-            browsers::reap(
-                Path::new(need(c, "--proc")?),
-                need(c, "--root")?,
-                rule,
-                now(),
-            );
-        }
-        _ => return Err(format!("no op {}", c.op)),
-    }
-    Ok(0)
-}
-
-fn git_op(c: &Call) -> Result<i32, String> {
-    let cache = c.flag("--cache").unwrap_or_default();
-    match c.op.as_str() {
-        "repo-slug" => {
-            only(c, &["--cache"])?;
-            exactly(c, 1)?;
-            match git::repo_slug(&c.words[0], cache) {
-                Some(s) => emit(&s),
-                None => return Ok(NO_ANSWER),
-            }
-        }
-        "forge-of" => {
-            only(c, &["--cache"])?;
-            exactly(c, 1)?;
-            emit(git::forge_of(&c.words[0], cache));
-        }
-        "canonical-remote" => {
-            only(c, &["--cache"])?;
-            exactly(c, 1)?;
-            emit(git::canonical_remote(&c.words[0], cache));
-        }
-        _ => return Err(format!("no op {}", c.op)),
-    }
-    Ok(0)
-}
-
-fn prs_op(c: &Call) -> Result<i32, String> {
-    if c.op == "train-of" {
-        only(c, &["--key", "--dir"])?;
-        exactly(c, 2)?;
-        let (key, dir) = (need(c, "--key")?, need(c, "--dir")?);
-        if let Some(n) = prs::train_of(key, dir, &c.words[0], &c.words[1]) {
-            emit(&n);
-        }
-        return Ok(0);
-    }
-    only(c, &["--key"])?;
-    let key = need(c, "--key")?;
-    if c.op == "landing" {
-        exactly(c, 0)?;
-        emit(prs::landing(key));
-        return Ok(0);
-    }
-    exactly(c, 1)?;
-    let pr = &c.words[0];
-    let yes = |b: bool| if b { 0 } else { NO_ANSWER };
-    match c.op.as_str() {
-        "queued-in" => return Ok(yes(prs::queued_in(key, pr))),
-        "merge-queued" => return Ok(yes(prs::merge_queued(key, pr))),
-        "queue-place" => emit(prs::queue_place(key, pr)),
-        "refused-wait" => prs::refused_wait(key, pr).iter().for_each(emit),
         op => return Err(format!("no op {op}")),
     }
     Ok(0)
 }
 
 fn proof_op(c: &Call) -> Result<i32, String> {
-    let yes = |b: bool| if b { 0 } else { NO_ANSWER };
     match c.op.as_str() {
         "own-prs" => {
             only(c, &["--dir", "--prs"])?;
-            exactly(c, 1)?;
+            let [slugs] = words(c)?;
             let repo = git::origin_repo(need(c, "--dir")?);
-            let n = proof::own_prs(&c.stdin_text()?, &c.words[0], need(c, "--prs")?, &repo);
+            let n = proof::own_prs(&c.stdin_text()?, slugs, need(c, "--prs")?, &repo);
             let n: Vec<String> = n.iter().map(u64::to_string).collect();
             if !n.is_empty() {
                 emit(n.join(" "));
@@ -337,26 +230,19 @@ fn proof_op(c: &Call) -> Result<i32, String> {
         }
         "pr-made-here" => {
             only(c, &[])?;
-            let claim = claim_of(c, 0)?;
-            Ok(yes(proof::pr_made_here(&claim)))
+            Ok(yes(proof::pr_made_here(&claim_of(c)?)))
         }
         op => Err(format!("no op {op}")),
     }
 }
 
-/// The claim `pr-made-here` reads from its words, word `at` on.
-fn claim_of(c: &Call, at: usize) -> Result<proof::Claim<'_>, String> {
-    let n = c.words.len().saturating_sub(at);
+/// The claim `pr-made-here` reads from its words.
+fn claim_of(c: &Call) -> Result<proof::Claim<'_>, String> {
+    let n = c.words.len();
     if !(6..=7).contains(&n) {
-        return Err(format!(
-            "{} takes {} or {} words, got {}",
-            c.op,
-            at + 6,
-            at + 7,
-            c.words.len()
-        ));
+        return Err(format!("{} takes 6 or 7 words, got {n}", c.op));
     }
-    let w = |i: usize| c.words.get(at + i).map_or("", String::as_str);
+    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
     Ok(proof::Claim {
         dir: w(0),
         n: w(1),
@@ -368,423 +254,44 @@ fn claim_of(c: &Call, at: usize) -> Result<proof::Claim<'_>, String> {
     })
 }
 
-fn landing_op(c: &Call) -> Result<i32, String> {
-    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
+/// A row's item reads, the queue's lines on stdin for all but `plan-facts`.
+fn items_op(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
+        "carried-by" => {
+            only(c, &[])?;
+            let [sid, answer, me] = words(c)?;
+            emit(handoffs::carried_by(
+                &c.stdin_text()?,
+                sid,
+                answer,
+                me,
+                now(),
+            ));
+        }
         "pr-owner" => {
             only(c, &["--fields"])?;
-            exactly(c, 6)?;
+            let [clone, xr, pr, own, sid, me] = words(c)?;
             let o = handed::Owner {
-                clone: w(0),
-                xr: w(1),
-                pr: w(2),
+                clone,
+                xr,
+                pr,
                 fields: need(c, "--fields")?,
-                own: w(3),
-                sid: w(4),
-                me: w(5),
+                own,
+                sid,
+                me,
             };
-            if let Some(slug) = handed::pr_owner(&c.stdin_text()?, &o) {
-                emit(slug);
-            }
+            handed::pr_owner(&c.stdin_text()?, &o).iter().for_each(emit);
         }
-        op => return Err(format!("no op {op}")),
-    }
-    Ok(0)
-}
-
-/// The flags every pass op takes, whichever it reads: the bash `pass_store` passes them all.
-const PASS_FLAGS: &[&str] = &[
-    "--cache",
-    "--main-cache",
-    "--shard",
-    "--sync",
-    "--close-self",
-    "--gate-workflows",
-    "--gate-steps",
-    "--train-branch",
-    "--slot-label",
-    "--queue-label",
-    "--urgent-label",
-    "--ci-lib",
-    "--map",
-    "--panel-lib",
-    "--ttl",
-    "--base-ttl",
-    "--idle-min",
-    "--gated-re",
-];
-
-/// The pass a pass op reads, from its flags.
-fn pass_of(c: &Call) -> Result<Pass<'_>, String> {
-    pass_with(c, &[])
-}
-
-/// The pass, for an op that also takes the `extra` flags.
-fn pass_with<'a>(c: &'a Call, extra: &[&str]) -> Result<Pass<'a>, String> {
-    let allowed: Vec<&str> = PASS_FLAGS.iter().chain(extra).copied().collect();
-    only(c, &allowed)?;
-    Ok(Pass {
-        cache: need(c, "--cache")?,
-        main_cache: need(c, "--main-cache")?,
-        shard: need(c, "--shard")?,
-        sync: need(c, "--sync")?,
-        close_self: !need(c, "--close-self")?.is_empty(),
-        gate_workflows: need(c, "--gate-workflows")?,
-        gate_steps: need(c, "--gate-steps")?,
-        train_branch: need(c, "--train-branch")?,
-        slot_label: need(c, "--slot-label")?,
-        queue_label: need(c, "--queue-label")?,
-        urgent_label: need(c, "--urgent-label")?,
-        ci_lib: need(c, "--ci-lib")?,
-        map: need(c, "--map")?,
-        panel_lib: need(c, "--panel-lib")?,
-        ttl: whole(c, "--ttl")? as u64,
-        base_ttl: whole(c, "--base-ttl")? as u64,
-        idle_min: whole(c, "--idle-min")?,
-        gated_re: need(c, "--gated-re")?,
-    })
-}
-
-fn runs_op(c: &Call) -> Result<i32, String> {
-    let p = pass_of(c)?;
-    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
-    match c.op.as_str() {
-        "runs-all" => {
-            exactly(c, 1)?;
-            let Some(all) = runs::runs_all(&p, w(0)) else {
-                return Ok(NO_ANSWER);
-            };
-            emit(all.to_string_lossy().as_bytes());
-        }
-        "branch-runs" => {
-            exactly(c, 2)?;
-            match runs::branch_runs(&p, w(0), w(1)) {
-                Ok(text) => emit(text.trim_end()),
-                Err(rc) => return Ok(rc),
-            }
-        }
-        "gate-ci" => {
-            between(c, 4, 6)?;
-            let opt = |i: usize| c.words.get(i).map_or("-", String::as_str);
-            emit(runs::gate_ci(&p, w(0), w(1), w(2), w(3), opt(4), opt(5)));
-        }
-        "open-pr-ci" => {
-            between(c, 7, 8)?;
-            let o = OpenCi {
-                dir: w(0),
-                branch: w(1),
-                pr: w(2),
-                oid: w(3),
-                ci: w(4),
-                red: w(5),
-                shell: w(6),
-                chain: w(7),
-            };
-            emit(runs::open_pr_ci(&p, &o));
-        }
-        op => return Err(format!("no op {op}")),
-    }
-    Ok(0)
-}
-
-/// The flags every ledger op takes, whichever it reads: `ledger_store` passes them all.
-pub(super) const LEDGER_FLAGS: &[&str] = &[
-    "--ledger",
-    "--closed",
-    "--nudges",
-    "--labels",
-    "--state",
-    "--bench",
-    "--panel",
-    "--grace-h",
-];
-
-fn path<'a>(c: &'a Call, name: &str) -> Result<&'a Path, String> {
-    need(c, name).map(Path::new)
-}
-
-/// The shepherd ledger and labels the `LEDGER_FLAGS` paths name.
-fn ledger_of(c: &Call) -> Result<Ledger<'_>, String> {
-    Ok(Ledger {
-        dir: path(c, "--ledger")?,
-        closed: path(c, "--closed")?,
-        nudges: path(c, "--nudges")?,
-        labels: path(c, "--labels")?,
-        state: path(c, "--state")?,
-    })
-}
-
-fn ledger_op(c: &Call) -> Result<i32, String> {
-    only(c, LEDGER_FLAGS)?;
-    let l = ledger_of(c)?;
-    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
-    let t = now();
-    let done = match c.op.as_str() {
-        "nudged" | "escalated" => {
-            exactly(c, 2)?;
-            let yes = match c.op.as_str() {
-                "nudged" => l.nudged(w(0), w(1)),
-                _ => l.escalated(w(0), w(1)),
-            };
-            return Ok(if yes { 0 } else { NO_ANSWER });
-        }
-        "mark" if c.words.len() < 2 => {
-            Err(Refused(2, "usage: fleet-sessions mark <sid> <fact>".into()))
-        }
-        "mark" => l.mark(w(0), w(1), t),
-        "mark-close" => exactly(c, 1).map(|()| l.mark_close(w(0), t))?,
-        "mark-release" => exactly(c, 1).map(|()| l.mark_release(w(0), t))?,
-        "escalate" if c.words.len() < 2 => Err(Refused(
-            2,
-            "usage: fleet-sessions escalate <sid> <fact>".into(),
-        )),
-        "escalate" => l.escalate(w(0), w(1), need(c, "--bench")?, t),
-        "release-left" => {
-            if c.words.len() > 1 {
-                return Err("usage: release-left [pass cache dir] < rows".into());
-            }
-            let mut rows = String::new();
-            std::io::Read::read_to_string(&mut std::io::stdin(), &mut rows)
-                .map_err(|e| format!("release-left: stdin: {e}"))?;
-            l.release_left(&rows);
-            if !w(0).is_empty() {
-                l.release_green(&super::health::green_mains(Path::new(w(0))));
-            }
-            Ok(())
-        }
-        _ => labels_op(c, &l, t)?,
-    };
-    Ok(match done {
-        Ok(()) => 0,
-        Err(Refused(code, msg)) => {
-            if !msg.is_empty() {
-                eprintln!("{msg}");
-            }
-            code
-        }
-    })
-}
-
-/// The label ops of `ledger_op`: `resolve-sid`, `label`, `prune-ledger`.
-fn labels_op(c: &Call, l: &Ledger, t: i64) -> Result<Result<(), Refused>, String> {
-    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
-    Ok(match c.op.as_str() {
-        "resolve-sid" => {
-            exactly(c, 1)?;
-            Live::read(need(c, "--panel")?)
-                .resolve(w(0))
-                .map(|s| emit(&s))
-        }
-        "label" => {
-            let live = Live::read(need(c, "--panel")?);
-            let ops = c.words.get(1..).unwrap_or_default();
-            l.label(w(0), ops, &live).map(|s| emit(&s))
-        }
-        "prune-ledger" => {
-            exactly(c, 1)?;
-            let grace_h = whole(c, "--grace-h")?;
-            let keep_d = ledger_keep_d()
-                .map_err(|why| {
-                    crate::call::say(
-                        "fleet-sessions",
-                        &format!("{why}; no nudge entry or claim pruned"),
-                    )
-                })
-                .ok();
-            l.prune_ledger(Path::new(w(0)), grace_h, keep_d, t);
-            Ok(())
-        }
-        op => return Err(format!("no op {op}")),
-    })
-}
-
-/// The ledger sweep's keep in days: `FLEET_LEDGER_KEEP_D`, else the setting session.FLEET_LEDGER_KEEP_D (ar-10961).
-fn ledger_keep_d() -> Result<i64, String> {
-    const KEY: &str = "session.FLEET_LEDGER_KEEP_D";
-    let v = match std::env::var("FLEET_LEDGER_KEEP_D") {
-        Ok(v) if !v.is_empty() => v,
-        _ => crate::front::settings()?.get(KEY)?,
-    };
-    v.trim().parse().ok().filter(|n| *n > 0).ok_or(format!(
-        "prune-ledger: {KEY} {v:?} is not a whole number above 0 (FLEET_LEDGER_KEEP_D wins)"
-    ))
-}
-
-/// Output that is already whole lines, each with its newline (none for no answer).
-fn put(text: &str) {
-    let _ = std::io::stdout().lock().write_all(text.as_bytes());
-}
-
-/// The store reads of `facts`.
-fn panes_op(c: &Call) -> Result<i32, String> {
-    match c.op.as_str() {
-        "store-tops" => {
-            only(c, &[])?;
-            emit(facts::store_tops(&c.words));
-        }
-        op => return Err(format!("no op {op}")),
-    }
-    Ok(0)
-}
-
-/// A number of seconds that may be negative: `agent-core state stale-secs` prints -1 for an unset threshold.
-fn signed(c: &Call, name: &str) -> Result<i64, String> {
-    let v = need(c, name)?;
-    v.parse()
-        .map_err(|_| format!("{}: {name} {v:?} is not a number", c.op))
-}
-
-fn view_op(c: &Call) -> Result<i32, String> {
-    let shown = match c.op.as_str() {
-        "explain" => {
-            only(c, &["--state"])?;
-            let who = c.words.first().map_or("", String::as_str);
-            views::explain(path(c, "--state")?, who, now())
-        }
-        "close-view" => {
-            only(c, &["--state", "--stale", "--json"])?;
-            exactly(c, 0)?;
-            let json_out = c.flag("--json").is_some();
-            views::close_view(path(c, "--state")?, signed(c, "--stale")?, json_out, now())
-        }
-        "list-view" => {
-            only(c, &["--state", "--stale", "--order", "--worker"])?;
-            exactly(c, 0)?;
-            let (f, stale, order) = (
-                path(c, "--state")?,
-                signed(c, "--stale")?,
-                need(c, "--order")?,
-            );
-            views::list_view(f, stale, order, c.flag("--worker").is_some(), now())
-        }
-        "holder-row" => {
-            only(c, &["--state", "--stale"])?;
-            exactly(c, 1)?;
-            views::holder_row(
-                path(c, "--state")?,
-                &c.words[0],
-                signed(c, "--stale")?,
-                now(),
-            )
-        }
-        "worker-view" => {
-            only(c, &["--me"])?;
-            exactly(c, 2)?;
-            views::worker_view(Path::new(&c.words[1]), &c.words[0], need(c, "--me")?)
-        }
-        op => return Err(format!("no op {op}")),
-    };
-    Ok(shown_out(shown))
-}
-
-/// A view's stderr lines, then its stdout lines; its exit code.
-fn shown_out(s: Shown) -> i32 {
-    for line in &s.err {
-        eprintln!("{line}");
-    }
-    if !s.out.is_empty() {
-        emit(s.out.join("\n"));
-    }
-    s.code
-}
-
-pub fn run(args: &[String]) -> i32 {
-    front("fleet-sessions", args, &["--json", "--worker"], dispatch)
-}
-
-const BUCKET_FLAGS: &[&str] = &["--idle-min", "--stale-min", "--hung", "--ended", "--canary"];
-
-fn bucket_op(c: &Call) -> Result<i32, String> {
-    only(c, BUCKET_FLAGS)?;
-    let rule = Rule {
-        idle_min: whole(c, "--idle-min")?,
-        stale_min: whole(c, "--stale-min")?,
-        hung: need(c, "--hung")?.to_string(),
-        ended: need(c, "--ended")?.to_string(),
-        canary: need(c, "--canary")?.to_string(),
-    };
-    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
-    let yes = |b: bool| if b { 0 } else { NO_ANSWER };
-    Ok(match c.op.as_str() {
-        "bucket" => {
-            emit(bucket::session_bucket(&Facts::new(&c.words), &rule));
-            0
-        }
-        "finished" => yes(bucket::session_finished(&Facts::new(&c.words), &rule)),
-        "blockers" => {
-            let rest = c.words.get(1..).unwrap_or_default();
-            put(&bucket::work_blockers(w(0), &Facts::new(rest), &rule));
-            0
-        }
-        "handed-off" => {
-            let job = match w(4) {
-                "" => "-",
-                j => j,
-            };
-            yes(bucket::handed_off(w(0), w(1), w(2), w(3), job))
-        }
-        op => return Err(format!("no op {op}")),
-    })
-}
-
-/// The process reads: the processes of the session in CWD (word 0) under claude CPID (word 1).
-fn waits_op(c: &Call) -> Result<i32, String> {
-    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
-    let procs = || -> Result<Vec<(String, String)>, String> {
-        Ok(probes::session_procs(
-            need(c, "--snap")?,
-            w(0),
-            w(1),
-            need(c, "--wait")?,
-        ))
-    };
-    match c.op.as_str() {
-        "live-wait" => {
-            only(c, &["--gates", "--conf", "--snap", "--wait"])?;
-            exactly(c, 2)?;
-            let (gates, conf) = (need(c, "--gates")?, need(c, "--conf")?);
-            if let Some(k) = waits::live_wait(&procs()?, gates, conf) {
-                emit(k);
-            }
-        }
-        "watched-gate" => {
-            only(c, &["--gates", "--cwd"])?;
-            exactly(c, 1)?;
-            let cwd = c.flag("--cwd").filter(|d| !d.is_empty());
-            if let Some(k) = waits::watched_gate(w(0), need(c, "--gates")?, cwd) {
-                emit(k);
-            }
-        }
-        "self-wait" => {
-            only(c, &[])?;
-            exactly(c, 1)?;
-            if let Some(k) = waits::self_wait(w(0)) {
-                emit(k);
-            }
-        }
-        op => return Err(format!("no op {op}")),
-    }
-    Ok(0)
-}
-
-/// The background-task reads over a transcript; the conf is the time-use conf, unread when it
-/// cannot be read (no task is then a gate or test).
-fn tasks_op(c: &Call) -> Result<i32, String> {
-    exactly(c, 1)?;
-    let Some(tx) = probes::transcript(&c.words[0]) else {
-        return Ok(0);
-    };
-    let conf = || -> Result<Option<String>, String> {
-        Ok(std::fs::read(need(c, "--conf")?)
-            .ok()
-            .map(|b| String::from_utf8_lossy(&b).into_owned()))
-    };
-    match c.op.as_str() {
-        "resume-killed-gate" => {
-            only(c, &["--conf"])?;
-            if let Some((g, at)) = conf()?.and_then(|f| tasks::resume_killed_gate(&tx, &f)) {
-                emit(format!("{g}\t{at}"));
-            }
+        "plan-facts" => {
+            only(c, &["--store", "--cache"])?;
+            let home = crate::var("HOME");
+            let cache = Path::new(need(c, "--cache")?);
+            emit(items::plan_facts(
+                words(c)?,
+                &home,
+                need(c, "--store")?,
+                cache,
+            ));
         }
         op => return Err(format!("no op {op}")),
     }
@@ -817,71 +324,115 @@ fn wakes_op(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
-/// The queue reads of whether an item carries a session, the queue's lines on stdin.
-fn handoffs_op(c: &Call) -> Result<i32, String> {
+fn bucket_op(c: &Call, conf: &Conf) -> Result<i32, String> {
     only(c, &[])?;
+    let rule = conf.rule()?;
+    Ok(match c.op.as_str() {
+        "bucket" => {
+            emit(bucket::session_bucket(&Facts::new(&c.words), &rule));
+            0
+        }
+        "finished" => yes(bucket::session_finished(&Facts::new(&c.words), &rule)),
+        "blockers" => {
+            let (ids, rest) = c.words.split_first().ok_or("blockers needs its words")?;
+            put(&bucket::work_blockers(ids, &Facts::new(rest), &rule));
+            0
+        }
+        op => return Err(format!("no op {op}")),
+    })
+}
+
+/// The gate a session waits on, from its processes or its transcript. The time-use conf unread is no
+/// task a gate or test.
+fn waits_op(c: &Call, conf: &Conf) -> Result<i32, String> {
+    let gates = &conf.queue_gates;
+    match c.op.as_str() {
+        "live-wait" => {
+            only(c, &["--snap", "--wait"])?;
+            let [cwd, cpid] = words(c)?;
+            let procs = probes::session_procs(need(c, "--snap")?, cwd, cpid, need(c, "--wait")?);
+            waits::live_wait(&procs, gates, &conf.time_use)
+                .iter()
+                .for_each(emit);
+        }
+        "watched-gate" => {
+            only(c, &["--cwd"])?;
+            let [tx] = words(c)?;
+            let cwd = c.flag("--cwd").filter(|d| !d.is_empty());
+            waits::watched_gate(tx, gates, cwd).iter().for_each(emit);
+        }
+        "resume-killed-gate" => {
+            only(c, &[])?;
+            let [tx] = words(c)?;
+            let time_use = std::fs::read(&conf.time_use);
+            let time_use = time_use.map(|b| String::from_utf8_lossy(&b).into_owned());
+            if let (Some(tx), Ok(f)) = (probes::transcript(tx), time_use) {
+                if let Some((g, at)) = tasks::resume_killed_gate(&tx, &f) {
+                    emit(format!("{g}\t{at}"));
+                }
+            }
+        }
+        op => return Err(format!("no op {op}")),
+    }
+    Ok(0)
+}
+
+fn health_op(c: &Call, conf: &Conf) -> Result<i32, String> {
+    if c.op == "activity" {
+        let p = pass_of(c, conf)?;
+        let [status, job, doing, dir, branch, head, now] = words(c)?;
+        let now = now
+            .parse()
+            .map_err(|_| format!("{}: now {now:?} is not an epoch", c.op))?;
+        let edit_re = conf.edit_re();
+        let a = health::Activity {
+            status,
+            job,
+            doing,
+            dir,
+            branch,
+            head,
+            now,
+            edit_re,
+        };
+        emit(health::activity(&p, &a));
+        return Ok(0);
+    }
+    only(c, &[])?;
+    exactly(c, 0)?;
+    let (runs, rules) = (c.stdin_text()?, conf.rules()?);
+    put(&match c.op.as_str() {
+        "main-state" => health::main_state(&runs, rules.partial, rules.stale_hours)?,
+        "pr-stuck" => health::pr_stuck(&runs, rules.stale_hours)?,
+        op => return Err(format!("no op {op}")),
+    });
+    Ok(0)
+}
+
+fn runs_op(c: &Call, conf: &Conf) -> Result<i32, String> {
+    let p = pass_of(c, conf)?;
     let w = |i: usize| c.words.get(i).map_or("", String::as_str);
     match c.op.as_str() {
-        "carried-by" => {
-            exactly(c, 3)?;
-            emit(handoffs::carried_by(
-                &c.stdin_text()?,
-                w(0),
-                w(1),
-                w(2),
-                now(),
-            ));
+        "branch-runs" => {
+            exactly(c, 2)?;
+            match runs::branch_runs(&p, w(0), w(1)) {
+                Ok(text) => emit(text.trim_end()),
+                Err(rc) => return Ok(rc),
+            }
+        }
+        "gate-ci" => {
+            between(c, 4, 6)?;
+            let opt = |i: usize| c.words.get(i).map_or("-", String::as_str);
+            emit(runs::gate_ci(&p, w(0), w(1), w(2), w(3), opt(4), opt(5)));
         }
         op => return Err(format!("no op {op}")),
     }
     Ok(0)
 }
 
-/// A row's item reads (items), each over its input on stdin but `row-plan` and `plan-facts`.
-fn items_op(c: &Call) -> Result<i32, String> {
-    let home = std::env::var("HOME").unwrap_or_default();
-    match c.op.as_str() {
-        "row-plan" => {
-            only(c, &["--store"])?;
-            let [slugs, started, fallback] = words::<3>(c)?;
-            let store = need(c, "--store")?;
-            emit(items::row_plan(slugs, started, fallback, &home, store));
-        }
-        "plan-facts" => {
-            only(c, &["--store", "--cache"])?;
-            let w = words::<5>(c)?;
-            let (store, cache) = (need(c, "--store")?, path(c, "--cache")?);
-            emit(items::plan_facts(w, &home, store, cache));
-        }
-        op => return Err(format!("no op {op}")),
-    }
-    Ok(0)
-}
-
-/// Exactly `n` words, as an array.
-fn words<const N: usize>(c: &Call) -> Result<[&str; N], String> {
-    exactly(c, N)?;
-    Ok(std::array::from_fn(|i| c.words[i].as_str()))
-}
-
-fn fills_op(c: &Call) -> Result<i32, String> {
-    let p = pass_of(c)?;
-    match c.op.as_str() {
-        "prs-fill" => {
-            let [dir, key] = words(c)?;
-            fills::prs_fill(&p, dir, key);
-        }
-        "board-feed" => {
-            exactly(c, 0)?;
-            put(&fills::board_feed(p.cache));
-        }
-        op => return Err(format!("no op {op}")),
-    }
-    Ok(0)
-}
-
-fn own_prs_op(c: &Call) -> Result<i32, String> {
-    let p = pass_of(c)?;
+/// The PRs a session or its items hold, and whether they were handed on.
+fn prs_op(c: &Call, conf: &Conf) -> Result<i32, String> {
+    let p = pass_of(c, conf)?;
     match c.op.as_str() {
         "pr-states" => {
             let [repo] = words(c)?;
@@ -890,28 +441,15 @@ fn own_prs_op(c: &Call) -> Result<i32, String> {
             };
             emit(crate::json::Value::Arr(states).to_json());
         }
-        "inflight-done" => {
-            exactly(c, 0)?;
-            put(&own_prs::inflight_done(&p));
-        }
         "item-open-prs" => {
             let [own] = words(c)?;
             emit(own_prs::item_open_prs(&p, &c.stdin_text()?, own, now()));
         }
-        op => return Err(format!("no op {op}")),
-    }
-    Ok(0)
-}
-
-fn handed_op(c: &Call) -> Result<i32, String> {
-    let p = pass_of(c)?;
-    let yes = |b: bool| if b { 0 } else { NO_ANSWER };
-    match c.op.as_str() {
         "gated-row-owner" => {
             let [row, repo, pr] = words(c)?;
-            if let Some(o) = handed::gated_row_owner(p.cache, p.gated_re, row, repo, pr) {
-                emit(o);
-            }
+            handed::gated_row_owner(p.cache, p.gated_re, row, repo, pr)
+                .iter()
+                .for_each(emit);
         }
         "superseded-here" => {
             let [slug, dir, paths, head_at] = words(c)?;
@@ -923,62 +461,72 @@ fn handed_op(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
+/// The git facts that read a pass (its fetch, its PR store).
+fn gitfacts_op(c: &Call, conf: &Conf) -> Result<i32, String> {
+    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
+    let row = |r: Option<String>| {
+        if let Some(r) = r {
+            emit(r);
+        }
+    };
+    let p = pass_of(c, conf)?;
+    match c.op.as_str() {
+        "prs-for" => {
+            let [dir] = words(c)?;
+            gitfacts::all_rows(&p, dir).iter().flatten().for_each(emit);
+        }
+        "pr-of-head" => {
+            between(c, 2, 5)?;
+            row(gitfacts::pr_of_head(&p, w(0), w(1), w(2), w(3), w(4)));
+        }
+        "pr-for-head" => {
+            between(c, 3, 6)?;
+            row(gitfacts::pr_for_head(
+                &p,
+                w(0),
+                w(1),
+                w(2),
+                w(3),
+                w(4),
+                w(5),
+            ));
+        }
+        "pr-holding-head" => {
+            between(c, 1, 2)?;
+            let head = if w(1).is_empty() { "HEAD" } else { w(1) };
+            row(gitfacts::pr_holding_head(&p, w(0), head));
+        }
+        op => return Err(format!("no op {op}")),
+    }
+    Ok(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn run_args(a: &[&str]) -> i32 {
-        run(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+        run(&crate::call::strs(a))
     }
 
     #[test]
     fn an_unknown_op_a_stray_flag_and_a_missing_value_are_refused() {
         assert_eq!(run_args(&[]), EX_USAGE);
         assert_eq!(run_args(&["nope"]), EX_USAGE);
-        assert_eq!(
-            run_args(&["queued-in", "--key", "k", "--cache", "c", "7"]),
-            EX_USAGE
-        );
-        assert_eq!(run_args(&["queued-in", "7"]), EX_USAGE, "no --key");
-        assert_eq!(run_args(&["queued-in", "--key", "k"]), EX_USAGE, "no PR");
-        assert_eq!(
-            run_args(&[
-                "browsers-reap",
-                "--proc",
-                "/p",
-                "--root",
-                "/r",
-                "--idle-min",
-                "x",
-                "--cap",
-                "4",
-                "--grace-min",
-                "1"
-            ]),
-            EX_USAGE
-        );
+        assert_eq!(run_args(&["repo-slug", "--key", "k", "/x"]), EX_USAGE);
+        assert_eq!(run_args(&["repo-slug"]), EX_USAGE, "no directory");
+        assert_eq!(run_args(&["plan-facts", "--store", "s"]), EX_USAGE);
+        // an op the bash held: the pass reads it in process, so no call names it
+        assert_eq!(run_args(&["queued-in", "--key", "k", "7"]), EX_USAGE);
     }
 
     #[test]
     fn an_op_with_no_answer_exits_one_and_one_with_an_answer_exits_zero() {
-        assert_eq!(run_args(&["queued-in", "--key", "", "7"]), NO_ANSWER);
+        let made = ["pr-made-here", "--", "", "7", "-", "[]", "/none"];
+        assert_eq!(run_args(&made), EX_USAGE);
+        assert_eq!(run_args(&[&made[..], &["-"]].concat()), NO_ANSWER);
         assert_eq!(
-            run_args(&["landing", "--key", ""]),
-            0,
-            "unknown reads - and is no fault"
-        );
-        assert_eq!(run_args(&["merge-queued", "--key", "", "7"]), NO_ANSWER);
-        assert_eq!(
-            run_args(&["pr-made-here", "--", "", "7", "-", "[]", "/none"]),
-            EX_USAGE
-        );
-        assert_eq!(
-            run_args(&["pr-made-here", "--", "", "7", "-", "[]", "/none", "-"]),
-            NO_ANSWER
-        );
-        assert_eq!(run_args(&["queue-place", "--key", "", "7"]), 0);
-        assert_eq!(
-            run_args(&["queue-place", "--key", "", "--", "-7"]),
+            run_args(&["dirty-names", "--", "-a"]),
             0,
             "a word that opens with - after --"
         );
@@ -986,84 +534,5 @@ mod tests {
             run_args(&["repo-slug", "/nonexistent/fleet-sessions-test"]),
             NO_ANSWER
         );
-    }
-
-    #[test]
-    fn a_ledger_op_exits_with_the_bash_functions_code() {
-        let s = crate::test_util::Scratch::new("cli-ledger");
-        let d = s.0.join("shepherd");
-        let d = d.to_str().unwrap();
-        let (closed, nudges, labels) = (
-            format!("{d}/.closed"),
-            format!("{d}/nudges.jsonl"),
-            format!("{d}/labels"),
-        );
-        let state = s.0.join("state.json");
-        let paths = [
-            "--ledger",
-            d,
-            "--closed",
-            &closed,
-            "--nudges",
-            &nudges,
-            "--labels",
-            &labels,
-            "--state",
-            state.to_str().unwrap(),
-        ];
-        let call = |a: &[&str]| run_args(&[&a[..1], &paths[..], &a[1..]].concat());
-        assert_eq!(call(&["nudged", "--", "sid-1", "f"]), NO_ANSWER);
-        assert_eq!(call(&["mark", "--", "sid-1", "f"]), 0);
-        assert_eq!(call(&["nudged", "--", "sid-1", "f"]), 0);
-        assert_eq!(call(&["mark", "--", "sid-1", "f"]), 1, "already nudged");
-        assert_eq!(call(&["mark", "--", "sid-1"]), 2, "usage");
-        assert_eq!(call(&["mark-close", "--", ".."]), 2, "bad session id");
-        assert_eq!(call(&["escalate", "--", "sid-1"]), 2, "usage");
-        assert_eq!(
-            call(&["prune-ledger", "--grace-h", "x", "--", "c"]),
-            EX_USAGE
-        );
-        assert_eq!(
-            call(&["resolve-sid", "--cache", "c", "--", "sid-1"]),
-            EX_USAGE,
-            "no such flag"
-        );
-        assert_eq!(run_args(&["resolve-sid", "sid-1"]), EX_USAGE, "no paths");
-    }
-
-    #[test]
-    fn a_view_op_refuses_stray_words_flags_and_numbers_and_passes_the_views_code() {
-        let s = crate::test_util::Scratch::new("cli-views");
-        let f = s.0.join("state.json");
-        crate::test_util::write(&f, r#"{"generated_epoch": 1, "sessions": []}"#);
-        let f = f.to_str().unwrap();
-        let close = ["close-view", "--state", f, "--stale", "-1"];
-        assert_eq!(
-            run_args(&close),
-            0,
-            "a stale document is named and still shown"
-        );
-        assert_eq!(run_args(&[&close[..], &["--json"]].concat()), 0);
-        assert_eq!(
-            run_args(&[&close[..], &["x"]].concat()),
-            EX_USAGE,
-            "no words"
-        );
-        let bad = ["close-view", "--state", f, "--stale", "soon"];
-        assert_eq!(run_args(&bad), EX_USAGE, "--stale is a number");
-        let list = ["list-view", "--state", f, "--stale", "-1", "--order", "A B"];
-        assert_eq!(run_args(&list), 1, "stale");
-        assert_eq!(run_args(&list[..5]), EX_USAGE, "--order is needed");
-        assert_eq!(run_args(&["explain", "--state", f]), 2, "usage");
-        assert_eq!(
-            run_args(&["explain", "--state", f, "--json", "x"]),
-            EX_USAGE
-        );
-        let held = ["holder-row", "--state", f, "--stale", "-1"];
-        assert_eq!(run_args(&held), EX_USAGE, "needs the session id");
-        assert_eq!(run_args(&[&held[..], &["--", "sid"]].concat()), 1, "stale");
-        let worker = ["worker-view", "--me", "h", "--", "w1", f];
-        assert_eq!(run_args(&worker), 0);
-        assert_eq!(run_args(&worker[..5]), EX_USAGE, "needs the file");
     }
 }

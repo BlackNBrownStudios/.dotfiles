@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::costs::{self, Eval};
 use crate::display::Shown;
+use crate::links::{Kind, Link};
 use crate::session_actions::Runner;
 use crate::table::{Row, Val};
 
@@ -81,6 +82,10 @@ pub struct Lane {
     pub min_per_run: Option<f64>,
     /// Real work: done queue items; None when the models read has none for this lane.
     pub items: Option<u64>,
+    /// The harnesses whose work `items` counts: fleet-bench adds up a run type's harnesses
+    /// (claude and claude-lazer). Empty when `items` is None.
+    #[serde(default)]
+    pub harnesses: Vec<String>,
     /// Landed over rated items, 0..1.
     pub landed: Option<f64>,
     pub redo: Option<u64>,
@@ -167,6 +172,11 @@ impl Lane {
             return;
         }
         self.items = Some(s.done);
+        for h in evals.iter().flat_map(|e| &e.harnesses) {
+            if !self.harnesses.contains(h) {
+                self.harnesses.push(h.clone());
+            }
+        }
         self.landed = s.landed;
         self.redo = Some(s.redo);
         self.per_pr = s.per_pr;
@@ -231,6 +241,25 @@ impl Row for Lane {
             "work" => self.items.is_some(),
             _ => true,
         }
+    }
+
+    /// The model opens the lane's sessions. Both terms are exact, so `claude` is not
+    /// `claude-lazer`, and the model is by its fleet-bench key, which is what a session row
+    /// carries: `claude-opus-5-5` finds `opus`. A lane on its harness's default model names no
+    /// model, so it opens every session of the harness. The harnesses its real work also ran on
+    /// are asked for too (a repeated key is any of them), so the list holds what `items` counts.
+    fn link(&self, col: &str) -> Option<Link> {
+        if col != Self::LEAD {
+            return None;
+        }
+        let mut q = format!("harness:={}", self.harness);
+        for h in self.harnesses.iter().filter(|h| **h != self.harness) {
+            q.push_str(&format!(" harness:={h}"));
+        }
+        if !self.model.is_empty() {
+            q.push_str(&format!(" model:={}", costs::alias(&self.model)));
+        }
+        Some(Link::to(Kind::SessionsView, q))
     }
 }
 

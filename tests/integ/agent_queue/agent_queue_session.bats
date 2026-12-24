@@ -273,6 +273,18 @@ load 'common'
   [ -n "$(item running later)" ] || fail "a claim on a held area was refused"
 }
 
+# A session a refused claim recorded reads as the item's live one, and dispatch would never start it (ar-11125).
+@test "a session's own claim of a held item is refused and leaves no session on it" {
+  "$AQ" add --project game --slug base "fix(menu): the back button"
+  "$AQ" add --project game --slug waits --after base "fix(save): slots"
+  CLAUDE_CODE_SESSION_ID=sid-r run "$AQ" claim waits
+  assert_failure
+  assert_output --partial 'after base'
+  run cat "$(item queued waits)"
+  assert_success
+  refute_output --partial 'sid-r'
+}
+
 @test "a session's own claim records host: on any fleet worker, the lease holder too (ar-5957)" {
   "$AQ" add --project game --slug onworker "queued for a worker"
   printf 'dotfiles-agent-9\n' > "$NOTES_FIXTURE/tmux.session"
@@ -350,38 +362,34 @@ load 'common'
   [ -z "$(field "$(item queued cx)" account)" ]
 }
 
-@test "an urgent or high plan item starts its session at once, a normal or low one waits its turn; a failed start leaves it queued; AGENT_QUEUE_START=0 only queues; a dispatch hold only queues" {
+@test "an urgent or high plan item asks for its start at once, a normal or low one waits its turn; AGENT_QUEUE_START=0 only queues; a dispatch hold only queues" {
   run "$AQ" add --project game --mode plan --slug p1 "plan this"
   assert_success
-  assert_called 'fleet-dispatch start --item p1'
-  FD_EXIT=1 run "$AQ" add --project game --mode plan --slug p2 "plan that"
-  assert_success
-  assert_output --partial 'p2 could not start now, so it stays queued'
-  [ -f "$(item queued p2)" ]
+  assert_asked 'start p1'
   AGENT_QUEUE_START=0 run "$AQ" add --project game --mode plan --slug p3 "plan later"
   assert_success
-  assert_not_called 'start --item p3'
+  refute_asked 'start p3'
   run "$AQ" add --project game --slug o1 "one shot"
-  assert_not_called 'start --item o1'
+  refute_asked 'start o1'
   # A low plan item waits for a dispatch pass; an urgent one still starts.
   run "$AQ" add --project game --mode plan --priority low --slug lp "plan, low"
   assert_success
   assert_output --partial 'lp is low priority, so a dispatch pass starts it in its turn'
-  assert_not_called 'start --item lp'
+  refute_asked 'start lp'
   [ -f "$(item queued lp)" ]
   # A normal one waits its turn too (priority.md: normal waits its turn).
   run "$AQ" add --project game --mode plan --priority normal --slug np "plan, normal"
   assert_success
   assert_output --partial 'np is normal priority, so a dispatch pass starts it in its turn'
-  assert_not_called 'start --item np'
+  refute_asked 'start np'
   run "$AQ" add --project game --mode plan --priority urgent --slug up "plan, urgent"
-  assert_called 'fleet-dispatch start --item up'
+  assert_asked 'start up'
   # 2026-11-12: an urgent plan item started under the human's dispatch hold.
-  "$REPO_ROOT/.local/bin/agent-hold" set dispatch --by human --until "+12 hours" "next queue" >/dev/null
+  AGENT_CALLER_FAKE='{"kind":"human"}' "$REPO_ROOT/.local/bin/agent-hold" set dispatch --by human --until "+12 hours" "next queue" >/dev/null
   run "$AQ" add --project game --mode plan --priority urgent --slug held "plan, held"
   assert_success
   assert_output --partial 'so held stays queued for the next dispatch pass'
-  assert_not_called 'start --item held'
+  refute_asked 'start held'
   [ -f "$(item queued held)" ]
 }
 
@@ -389,27 +397,27 @@ load 'common'
   story_notes; unset AGENT_CALLER_FAKE # the human at a terminal
   run "$AQ" add --project game --priority urgent --slug u1 "fix it now"
   assert_success
-  assert_called 'fleet-dispatch start --item u1'
+  assert_asked 'start u1'
   # negative controls
   run "$AQ" add --project game --priority high --slug h1 "soon"
-  assert_not_called 'start --item h1'
+  refute_asked 'start h1'
   run "$AQ" add --project game --priority urgent --from shepherd --slug s1 "shepherd red"
-  assert_not_called 'start --item s1'
+  refute_asked 'start s1'
   # an unattended session took the default from: a hand start would skip the load gates
   AGENT_CALLER_FAKE='{"kind":"dispatch","item":"u1","claude":true}' AGENT_QUEUE_ITEM=u1 run "$AQ" add --project game --priority urgent --slug d1 "a session's urgent"
   assert_success
-  assert_not_called 'start --item d1'
+  refute_asked 'start d1'
   # Held work from the human waits on its board row with its gate (ar-10197): nothing starts.
   run "$AQ" add --project level --priority urgent --tags at:23:59 --slug n1 "tonight"
   assert_failure 5
   assert_output --partial 'held n1 -> level:'
-  assert_not_called 'start --item n1'
+  refute_asked 'start n1'
   "$AQ" add --project level --running --slug par "parent" >/dev/null
   run "$AQ" add --project level --priority urgent --after par --slug a1 "after parent"
   assert_failure 5
   assert_output --partial 'held a1 -> level:'
   assert_output --regexp '#after/lv-[0-9]+'
-  assert_not_called 'start --item a1'
+  refute_asked 'start a1'
 }
 
 @test "the human's want added at hand starts at add; the same add without --want, a dispatched session's want and a low want do not" {
@@ -417,21 +425,21 @@ load 'common'
   unset AGENT_CALLER_FAKE # each add below goes through admission itself, as a real session's does
   run "$AQ" add --project game --want human --slug w1 "the human asked for this"
   assert_success
-  assert_called 'fleet-dispatch start --item w1'
+  assert_asked 'start w1'
   # negative controls
   run "$AQ" add --project game --priority high --slug w0 "an agent idea"
   assert_success
-  assert_not_called 'start --item w0'
+  refute_asked 'start w0'
   # a dispatched session (its item not origin hand) is not the human: admission files it on the board
   "$AQ" set w1 origin=run >/dev/null
   run env AGENT_CALLER_FAKE='{"kind":"session","item":"w1","claude":true}' AGENT_QUEUE_ITEM=w1 "$AQ" add --project level --want human --slug wd "a dispatched session's want"
   assert_failure 5
   assert_output --partial 'only the board fills the queue'
   [ -z "$(item queued wd)" ]
-  assert_not_called 'start --item wd'
+  refute_asked 'start wd'
   run "$AQ" add --project game --want human --priority low --slug wl "a low want"
   assert_success
-  assert_not_called 'start --item wl'
+  refute_asked 'start wl'
 }
 
 @test "an add from the human's interactive session starts at add at high; a dispatched session, a headless one, a terminal add and a low one do not (ar-4452)" {
@@ -439,18 +447,18 @@ load 'common'
   export AGENT_CALLER_FAKE='{"kind":"human","claude":true}'
   run "$AQ" add --project game --priority high --slug i1 "my own task"
   assert_success
-  assert_called 'fleet-dispatch start --item i1'
+  assert_asked 'start i1'
   # NEGATIVE CONTROLS
   run env AGENT_CALLER_FAKE='{"kind":"machine","claude":true,"headless":true}' "$AQ" add --project game --priority high --slug i2 "headless"
-  assert_not_called 'start --item i2'
+  refute_asked 'start i2'
   run env -u AGENT_CALLER_FAKE "$AQ" add --project game --priority high --slug i3 "terminal"
-  assert_not_called 'start --item i3'
+  refute_asked 'start i3'
   "$AQ" set i1 origin=hand >/dev/null
   run env AGENT_CALLER_FAKE='{"kind":"human","claude":true,"item":"i1","origin":"hand"}' AGENT_QUEUE_ITEM=i1 "$AQ" add --project game --priority high --slug i4 "dispatched"
-  assert_not_called 'start --item i4'
+  refute_asked 'start i4'
   run "$AQ" add --project game --priority low --slug i5 "low"
   assert_success
-  assert_not_called 'start --item i5'
+  refute_asked 'start i5'
 }
 
 @test "a headless Claude run with no queue item is not the human: its add goes to the board, its urgent never starts, its --want is refused (ar-3887)" {
@@ -465,35 +473,40 @@ load 'common'
   assert_failure 5
   assert_output --partial 'only the board fills the queue'
   [ -z "$(item queued hu)" ]
-  assert_not_called 'start --item hu'
+  refute_asked 'start hu'
   run "$AQ" add --project level --from human --priority high --slug hf "a runner names the human"
   assert_failure 5
   [ -z "$(item queued hf)" ]
   # A headless run's own record still goes in, from session's default, and starts nothing.
   run "$AQ" add --project game --running --slug hr "a runner's record of its own work"
   assert_success
-  assert_not_called 'start --item hr'
+  refute_asked 'start hr'
   # NEGATIVE CONTROLS: the same want from the human's interactive session and from an SDK host's entrypoint
   run env AGENT_CALLER_FAKE='{"kind":"human","claude":true}' "$AQ" add --project game --want human --slug cw "the human's want"
   assert_success
-  assert_called 'fleet-dispatch start --item cw'
+  assert_asked 'start cw'
   run env AGENT_CALLER_FAKE='{"kind":"machine","claude":true,"headless":true}' "$AQ" add --project game --want human --slug tw "an SDK host's want"
   assert_failure
   [ -z "$(item queued tw)" ]
 }
 
-@test "start_at_add says each outcome that is not a start: a low item and a failed start (ar-4452)" {
+@test "start_at_add says each outcome: a low item, a start asked for and one that could not be (ar-4452)" {
   story_notes; unset AGENT_CALLER_FAKE # the human at a terminal
   export FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
   run "$AQ" add --project game --want human --priority low --slug l1 "a low want"
   assert_success
   assert_output --partial 'l1 is low priority'
-  FD_EXIT=1 run "$AQ" add --project game --want human --slug f1 "a start that fails"
-  assert_output --partial 'f1 could not start now'
-  # NEGATIVE CONTROL: a start that works says no line of its own (fleet-dispatch start records it).
+  : > "$AGENT_QUEUE_DIR/events"   # no dir, so no event can be written
+  run "$AQ" add --project game --want human --slug f1 "a start that cannot be asked for"
+  assert_success
+  assert_output --partial 'f1 could not be asked to start now'
+  [ -f "$(item queued f1)" ]
+  rm "$AGENT_QUEUE_DIR/events"
+  # NEGATIVE CONTROL
   run "$AQ" add --project game --want human --slug ok1 "a start that works"
-  assert_called 'fleet-dispatch start --item ok1'
-  refute_output --partial 'could not start now'
+  assert_asked 'start ok1'
+  assert_output --partial 'ok1 is asked to start now'
+  refute_output --partial 'could not be asked'
   refute_output --partial 'waits its turn'
   # The dispatch log is gone: nothing writes it.
   [ ! -e "$FLEET_DISPATCH_DIR/log.md" ] || fail "agent-queue wrote the retired dispatch log"
@@ -504,49 +517,43 @@ load 'common'
   printf '%s\n' '## Phases' '- [ ] P1 one' '- [ ] P2 two (after 1; needs one)' '- [ ] P3 three' > "$SANDBOX/ch.md"
   run "$AQ" add --plan "$SANDBOX/ch.md" --project level --slug ch
   assert_success
-  assert_called 'fleet-dispatch start --item ch-p1'
-  assert_called 'fleet-dispatch start --item ch-p3'
+  assert_asked 'start ch-p1'
+  assert_asked 'start ch-p3'
   # P2 names P1, so it is its own row gated on P1's (ar-10518), and does not start;
   # P3 is unmarked, so it starts beside P1 (ar-10422).
   assert_line "held ch-p2 -> level:lv-2 (#after/lv-1)"
-  assert_not_called 'start --item ch-p2'
+  refute_asked 'start ch-p2'
   printf '%s\n' '## Phases' '- [ ] P1 one' > "$SANDBOX/lo.md"
   run "$AQ" add --plan "$SANDBOX/lo.md" --project game --priority low --slug lo
   assert_success
-  assert_not_called 'start --item lo-p1'
+  refute_asked 'start lo-p1'
   assert_line 'agent-queue: lo.md is low priority, so a dispatch pass starts it in its turn'
   printf '%s\n' '## Phases' '- [ ] P1 one' '- [ ] P2 two (independent)' > "$SANDBOX/rs.md"
   run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' "$AQ" add --plan "$SANDBOX/rs.md" --project game --from research:x --slug rs
   assert_success
-  assert_not_called 'start --item rs-p'
+  refute_asked 'start rs-p'
   printf '%s\n' '## Phases' '- [ ] P1 one' > "$SANDBOX/dr.md"
   run "$AQ" add --plan "$SANDBOX/dr.md" --project game --slug dr --dry-run
   assert_success
-  assert_not_called 'start --item dr-p1'
+  refute_asked 'start dr-p1'
   printf '%s\n' '## Phases' '- [ ] P1 one' > "$SANDBOX/q0.md"
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/q0.md" --project game --slug q0
-  assert_not_called 'start --item q0-p1'
+  refute_asked 'start q0-p1'
 }
 
 @test "a start at add sets, moves, claims and records its run on one file in running, the new session's show between (plan cheerful-stardust P12)" {
-  # fleet-dispatch start's queue writes in its order (start_record's set and move, the claim, lane_log's
+  # fleet-dispatch start's queue writes in its order (start_record's set and move, the claim, store log-lane's
   # lane_run), the launched session's preflight show first, as wt new starts it before the record.
-  export AQ
-  cat > "$SANDBOX/bin/fleet-dispatch" <<'STUB'
-#!/usr/bin/env bash
-echo "fleet-dispatch $*" >> "$NOTES_FIXTURE/calls.log"
-i=$3
-AGENT_QUEUE_LOCK_WAIT=1 "$AQ" show "$i" --json >/dev/null &&
-  "$AQ" set "$i" session=lab:agent-1 account=main origin=hand model=opus agent=claude routed= >/dev/null &&
-  "$AQ" move "$i" running >/dev/null &&
-  "$AQ" claim "$i" --sid sid-s >/dev/null &&
-  "$AQ" set "$i" lane_run=run1 >/dev/null
-STUB
-  chmod +x "$SANDBOX/bin/fleet-dispatch"
   run "$AQ" add --project game --mode plan --slug p1 "plan this"
   assert_success
-  assert_called 'fleet-dispatch start --item p1'
-  refute_output --partial 'could not start now'
+  assert_equal "$(asked)" "start p1"
+  local i=p1
+  export AGENT_QUEUE_LOCK_WAIT=1
+  "$AQ" show "$i" --json >/dev/null
+  "$AQ" set "$i" session=lab:agent-1 account=main origin=hand model=opus agent=claude routed= >/dev/null
+  "$AQ" move "$i" running >/dev/null
+  "$AQ" claim "$i" --sid sid-s >/dev/null
+  "$AQ" set "$i" lane_run=run1 >/dev/null
   [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-p1.md 2>/dev/null)" ] || fail "a copy of p1 is still queued"
   f="$(item running p1)"
   [ "$(field "$f" session)" = lab:agent-1 ]

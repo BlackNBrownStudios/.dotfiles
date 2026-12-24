@@ -3,8 +3,7 @@
 #
 # origin-repo.sh - the one parse of a checkout's origin URL into <owner>/<repo>, for every script
 # that asks gh (or a cache keyed by repo) about a checkout: agent-land, fleet-sessions,
-# credit-backfill, session-outcomes.sh, fleet-bench, fleet-dispatch and tmux/worktree.sh. Pinned by
-# tests/unit/origin_repo.bats.
+# fleet-bench, fleet-dispatch and tmux/worktree.sh. Pinned by tests/unit/origin_repo.bats.
 # And the one test of which forge is a checkout's canonical one (fleet-dispatch, fleet-bench),
 # and the one way a headless runner reaches a GitHub origin (github_over_https) or a worker a Forgejo
 # one with its bot token (so_forgejo_git_env: wt, agentctl-wave-roll), both at once for one command
@@ -13,12 +12,27 @@
 # The forge rules (forge_*, so_forgejo_hosts, so_forge_remote) are one-line calls of
 # fleet-forge (fleet_forge), found beside this file, so they answer only where it is sourced from disk,
 # never from text sent to a worker.
-# And the one rule for where a moved GitHub repo lives now, repo_moved (fleet-bench, session-outcomes).
 # And the one reader of a checkout's place in its repo: main_checkout (its main checkout, the same
 # from a linked worktree) and is_linked_checkout (whether it is a linked worktree). tmux/worktree.sh
 # (wt_main_repo, wt_is_linked), tmux/worlds.sh, agent-ask, dotfiles-autopull, fleet-bench,
 # fleet-dispatch and fleet-worker-panel.sh read them here. fleet-worker-panel.sh runs on a worker
 # from text, so fleet_host_panel sends this file ahead of it.
+
+# name_remote <dir> -> the remote that names <dir>'s repo: its only remote, else origin (agent-core's
+# forge::remote::name_remote). A home-config clone has only `forgejo`, so reading `origin` there named
+# no repo, and a session waiting on its open PR read as LANDED (ar-11283). Every "origin" read below
+# is of this remote.
+name_remote() {
+  local r
+  r=$(git -C "$1" remote 2>/dev/null)
+  case "$r" in ''|*$'\n'*) echo origin ;; *) printf '%s\n' "$r" ;; esac
+}
+
+# name_url <dir> -> the URL of name_remote; rc 1 when there is none. origin is asked first, so a clone
+# that has one costs one git call.
+name_url() {
+  git -C "$1" remote get-url origin 2>/dev/null || git -C "$1" remote get-url "$(name_remote "$1")" 2>/dev/null
+}
 
 # origin_repo <dir> [host] -> <owner>/<repo> of <dir>'s origin remote: the URL's last two path
 # parts, trailing slashes and .git dropped, so https://host/o/r(.git)(/), git@host:o/r.git and
@@ -28,7 +42,7 @@
 origin_repo() {
   local url
   [ -n "${1:-}" ] || return 1
-  url=$(git -C "$1" remote get-url origin 2>/dev/null) && [ -n "$url" ] || return 1
+  url=$(name_url "$1") && [ -n "$url" ] || return 1
   [ -z "${2:-}" ] || [ "$(url_host "$url")" = "${2,,}" ] || return 1
   url_repo "$url"
 }
@@ -71,7 +85,7 @@ is_linked_checkout() {
 # path origin, and rc 1 with no origin.
 origin_host() {
   local url
-  url=$(git -C "$1" remote get-url origin 2>/dev/null) && [ -n "$url" ] || return 1
+  url=$(name_url "$1") && [ -n "$url" ] || return 1
   url_host "$url"
 }
 
@@ -97,8 +111,8 @@ origin_on_github() {
 
 # store_name <host> <owner/repo> -> the PR store's key of a repo (`schedules-sync repos`): owner/repo on
 # GitHub (host_is_github), host/owner/repo anywhere else. The one host rule: git-release.sh,
-# credit-backfill, fleet-sessions and agent-land all build the key through it. A Forgejo host that is
-# an alias of the store's is mapped by so_store_key (session-outcomes.sh), the caller's step.
+# fleet-sessions and agent-land all build the key through it. A Forgejo host that is
+# an alias of the store's is mapped by agent-core forge::remote store_key, the caller's step.
 store_name() { if host_is_github "$1"; then printf '%s\n' "$2"; else printf '%s/%s\n' "${1,,}" "$2"; fi; }
 
 # origin_store_name <dir> -> store_name of <dir>'s origin remote; nothing and rc 1 with no origin.
@@ -135,12 +149,6 @@ fleet_forge() (
 # matrix), so an unbuilt client stops the tool rather than reading as "not Forgejo".
 forge_ready() { fleet_forge hosts >/dev/null; }
 
-# repo_moved <owner/repo> [listed] -> the slug GitHub answers now for a repo that moved (renamed or
-# transferred); rc 1 when it did not move (or GitHub has no such repo), rc 2 when GitHub cannot be
-# read and no kept move answers. [listed] is a JSON array of lowercased slugs that ends the walk. The
-# one move rule, its cache and its readers: .local/src/fleet/src/moved.rs.
-repo_moved() { fleet_forge moved "$@"; }
-
 # forge_marked <checkout> -- exit 0 when the checkout commits the mirror workflow, the marker that
 # says Forgejo is the repo's canonical forge (home-config), whether or not failover is on: in its
 # working tree, or on a fetched default branch of a non-GitHub remote (gungan-speak#16, hc-1694).
@@ -170,7 +178,7 @@ so_forgejo_hosts() { fleet_forge hosts; }
 
 # so_forge_remote CHECKOUT - the forge CHECKOUT lands on, the one rule agent-land and `project-map
 # forges` share: "<remote> HOST/OWNER/REPO" when it is Forgejo (its checkout commits the mirror
-# marker, forge_canonical, or its origin is on a host so_forgejo_hosts lists). rc 1: GitHub (or any
+# marker, forge_canonical, or its name_remote is on a host so_forgejo_hosts lists). rc 1: GitHub (or any
 # other origin). rc 2: Forgejo-canonical, but no remote is on a listed host.
 so_forge_remote() { fleet_forge forge-remote "$1"; }
 
@@ -188,16 +196,6 @@ github_over_https() {
     n=$((n + 1))
   done
   export GIT_CONFIG_COUNT=$n GIT_TERMINAL_PROMPT=0
-}
-
-# fetch_no_recurse -- every git fetch of this process reads the superproject only (agent-land). A clone that registers a submodule it never
-# populated (a sparse or blobless one) made `git fetch` die with "Could not access submodule" (ar-7889, hp-victus,
-# unity-core-playground); the one place agent-land reads a submodule, pin_gate, fetches inside it itself. Appends to
-# GIT_CONFIG_COUNT, as github_over_https does, so it is set once for every fetch instead of a flag on each.
-fetch_no_recurse() {
-  local n=${GIT_CONFIG_COUNT:-0} # mechanism: git's env-config index, appended to
-  export "GIT_CONFIG_KEY_$n=fetch.recurseSubmodules" "GIT_CONFIG_VALUE_$n=false"
-  export GIT_CONFIG_COUNT=$((n + 1))
 }
 
 # gh_has_token -- true when gh holds a GitHub token here, so git can go over HTTPS with it.
@@ -298,4 +296,13 @@ so_forgejo_git_env() {
     n=$((n + 1))
   done
   export GIT_CONFIG_COUNT=$n GIT_TERMINAL_PROMPT=0
+}
+
+# so_checkout_store_key CHECKOUT - the PR-store key of the repo CHECKOUT lands on (so_forgejo_repo, the rule
+# agent-land shares): its Forgejo repo under the store's host, else origin's (store_name). rc 1, and nothing,
+# when there is none: no origin, or a Forgejo-canonical clone with no Forgejo remote (a mirror-only clone,
+# whose PRs the store does not hold). fleet-sessions, worktree gc and fleet-bench rules --changed read a
+# checkout's PRs from the store under this key (agent-core forge::remote checkout_store_key).
+so_checkout_store_key() {
+  [ -n "${1:-}" ] && fleet_forge checkout-key "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" "$1"
 }

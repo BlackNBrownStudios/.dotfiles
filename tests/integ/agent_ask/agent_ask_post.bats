@@ -208,7 +208,6 @@ load 'common'
 @test "post: a physical action files a sheet row and no hold, with no ask; a resume routes too; a gate stays an ask" {
   sandbox_runner_on ask-judge
   printf '%s\n' '- [ ] chore(demo): plug in the drive <!-- id:sh-9 -->' > "$NOTES_FIXTURE/ptask.added"
-  in_loop_stub on
   fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
   local ctx=$'the backup drive is in the drawer\ncapability: physical'
   run --separate-stderr "$AGENT_ASK" post --project demo --context "$ctx" 'plug in the drive?'
@@ -219,8 +218,7 @@ load 'common'
   [[ "$stderr" == *"Filed sheet row sh-9."* ]]
   # fleet-dispatch repose_ask gates its row on the ask this phrase names (ar-5747, ar-8573)
   [[ "$stderr" == *"Ask $id stands for it while the row is open"* ]]
-  # human.in_loop on: work that needs the act waits on the ask
-  [[ "$stderr" == *"Work that needs it waits on ask $id"* ]]
+  [[ "$stderr" == *"Nothing waits on it and the work goes on."* ]]
   assert_called 'notes ptask demo add'
   assert_called "run(demo): plug in the drive? (agent-ask $id; close this row when done) #high"
   assert_not_called 'chore(demo)'
@@ -229,22 +227,6 @@ load 'common'
   assert_line --regexp '^closed_reason: routed at post: an action, not a decision: sheet row sh-9$'
   assert_line "routed_row: $id"
   rm -rf "$HOME/.agent/asks/demo"
-  : > "$NOTES_FIXTURE/calls.log"
-  # human.in_loop off: the same ask routes, and nothing waits on it
-  in_loop_stub off
-  run --separate-stderr "$AGENT_ASK" post --project demo --context "$ctx" 'plug in the drive?'
-  assert_failure 2
-  [[ "$stderr" == *"human.in_loop off"*"the work goes on"* ]]
-  [[ "$stderr" != *"waits on ask"* ]]
-  assert_called 'notes ptask demo add'
-  rm -rf "$HOME/.agent/asks/demo"
-  # an unreadable setting reads as on: the human is asked, never skipped
-  printf '#!/usr/bin/env bash\nexit 1\n' > "$BATS_TEST_TMPDIR/settings-stub"
-  run --separate-stderr "$AGENT_ASK" post --project demo --context "$ctx" 'plug in the drive?'
-  assert_failure 2
-  [[ "$stderr" == *"Work that needs it waits on ask"* ]]
-  rm -rf "$HOME/.agent/asks/demo"
-  in_loop_stub on
   # a resume runs on the row's close, which answers the ask: it routes the same way, with no hold
   run --separate-stderr "$AGENT_ASK" post --project demo --context "$ctx" --resume 'echo go' 'plug in the drive?'
   assert_failure 2
@@ -304,7 +286,6 @@ load 'common'
   # 2026-12-08: one keyboard test reposted by its waiting work left 40 holds and 20 sheet rows.
   sandbox_runner_on ask-judge
   printf '%s\n' '- [ ] run(demo): plug in the drive <!-- id:sh-9 -->' > "$NOTES_FIXTURE/ptask.added"
-  in_loop_stub on
   fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
   local ctx=$'the backup drive is in the drawer\ncapability: physical'
   run --separate-stderr "$AGENT_ASK" post --project demo --context "$ctx" 'plug in the drive?'
@@ -356,7 +337,6 @@ load 'common'
 
 @test "post: an action whose row notes refuses as an open twin joins that row's ask, so one keyboard test is one Needs you row (ar-8393)" {
   sandbox_runner_on ask-judge
-  in_loop_stub on
   fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
   local ctx=$'the P4 test needs both keyboards\ncapability: physical'
   local q='Can you be at one wall panel with a Bluetooth and a USB-C keyboard for the P4 keyboard test once it is paired?'
@@ -562,7 +542,6 @@ load 'common'
 
 @test "released: the close of a routed ask's sheet row answers it done by hold, once, so its resume runs; refused while the row stands or when the ask was never routed (ar-8573)" {
   sandbox_runner_on ask-judge
-  in_loop_stub on
   printf '%s\n' '- [ ] run(demo): plug in the drive <!-- id:sh-9 -->' > "$NOTES_FIXTURE/ptask.added"
   fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
   run "$AGENT_ASK" post --project demo --context $'the backup drive is in the drawer\ncapability: physical' --resume 'run: echo go' 'plug in the drive?'
@@ -608,7 +587,6 @@ load 'common'
 
 @test "released: the retired <hold> word is refused with the usage line (ar-8575, ar-8800)" {
   sandbox_runner_on ask-judge
-  in_loop_stub on
   printf '%s\n' '- [ ] run(demo): plug in the drive <!-- id:sh-9 -->' > "$NOTES_FIXTURE/ptask.added"
   fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
   run "$AGENT_ASK" post --project demo --context $'the backup drive is in the drawer\ncapability: physical' 'plug in the drive?'
@@ -625,7 +603,6 @@ load 'common'
 @test "cancel: a routed ask's cancel while its row stands marks it, so the row's close answers nothing; a closed row or a pending ask is left unmarked (ar-8573)" {
   # 2026-12-08: the human cancelled reposts of hc-1712/hc-1713, and 18 human- holds stood until hold-age paged.
   sandbox_runner_on ask-judge
-  in_loop_stub on
   printf '%s\n' '- [ ] run(demo): plug in the drive <!-- id:sh-9 -->' > "$NOTES_FIXTURE/ptask.added"
   fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
   local ctx=$'the backup drive is in the drawer\ncapability: physical'
@@ -679,7 +656,6 @@ load 'common'
 
 @test "post: a blocker action routes once; a later post on that blocker joins the routed ask while its row stands, and files anew once the row is closed (ar-8190)" {
   sandbox_runner_on ask-judge
-  in_loop_stub on
   printf '%s\n' '- [ ] run(demo): plug in the drive <!-- id:sh-9 -->' > "$NOTES_FIXTURE/ptask.added"
   fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
   local ctx=$'the backup drive is in the drawer\ncapability: physical'
@@ -708,7 +684,6 @@ load 'common'
 
 @test "assume-due: a routed ask whose row is closed is answered done, as the row's close would; one whose row stands, or that was cancelled, is left (ar-8573)" {
   sandbox_runner_on ask-judge
-  in_loop_stub on
   printf '%s\n' '- [ ] run(demo): plug in the drive <!-- id:sh-9 -->' > "$NOTES_FIXTURE/ptask.added"
   fake_judge "$(SCORE_TYPE=human_physical_action score knowledge)"
   local ctx=$'the backup drive is in the drawer\ncapability: physical'
@@ -739,33 +714,33 @@ load 'common'
 }
 
 @test "post --set: a check that reads a who: human key needs a --set naming it; the set is checked and shown on its option" {
-  local chk='[ "$(settings get kinds.release.enabled)" = nope ]'
+  local chk='[ "$(settings get classes.on)" = nope ]'
   run --separate-stderr "$AGENT_ASK" post --project demo --options 'on=dispatch release rows|off=leave them' --check "$chk" 'turn release rows on?'
   assert_failure 2
-  [[ "$stderr" == *"reads kinds.release.enabled, a who: human setting"*"--set 'kinds.release.enabled=<value>|'"* ]] || fail "$stderr"
+  [[ "$stderr" == *"reads classes.on, a who: human setting"*"--set 'classes.on=<value>|'"* ]] || fail "$stderr"
   [ -z "$(the_ask)" ] || fail "a refused post filed an ask"
   # a quoted key, or a who: human key read after another key, is caught too
-  for c in '[ "$(settings get "kinds.release.enabled")" = nope ]' '[ "$(settings get runner.ask-judge.ENABLED)$(settings get kinds.release.enabled)" = x ]'; do
+  for c in '[ "$(settings get "classes.on")" = nope ]' '[ "$(settings get runner.ask-judge.ENABLED)$(settings get classes.on)" = x ]'; do
     run --separate-stderr "$AGENT_ASK" post --project demo --options 'on=x|off=y' --check "$c" 'turn release rows on?'
     assert_failure 2
-    [[ "$stderr" == *"reads kinds.release.enabled, a who: human setting"* ]] || fail "$c: $stderr"
+    [[ "$stderr" == *"reads classes.on, a who: human setting"* ]] || fail "$c: $stderr"
   done
   # a --set for another key does not cover the key the check reads
   run "$AGENT_ASK" post --project demo --options 'on=x|off=y' --set 'pace.BURN_OVER_PCT=100|' --check "$chk" 'turn release rows on?'
   assert_failure 2
   # each --set entry is a known, unlocked key with a value of its type, one entry per option at most
-  for s in 'kinds.release.enabled=maybe|' 'kinds.release.enabled|' 'no.such.key=1|' 'kinds.release.enabled=true|x=1|y=2'; do
+  for s in 'classes.on=maybe|' 'classes.on|' 'no.such.key=1|' 'classes.on=true|x=1|y=2'; do
     run "$AGENT_ASK" post --project demo --options 'on=x|off=y' --set "$s" 'turn release rows on?'
     assert_failure 2
   done
-  run "$AGENT_ASK" post --project demo --set 'kinds.release.enabled=true' 'turn release rows on?'
+  run "$AGENT_ASK" post --project demo --set 'classes.on=true' 'turn release rows on?'
   assert_failure 2
   [ -z "$(the_ask)" ] || fail "a refused post filed an ask"
-  run "$AGENT_ASK" post --project demo --options 'on=dispatch release rows|off=leave them' --set 'kinds.release.enabled=true|' --check "$chk" 'turn release rows on?'
+  run "$AGENT_ASK" post --project demo --options 'on=dispatch release rows|off=leave them' --set 'classes.on=true|' --check "$chk" 'turn release rows on?'
   assert_success
   run cat "$(the_ask)"
-  assert_line 'set: kinds.release.enabled=true|'
-  assert_line 'option_notes: dispatch release rows, sets kinds.release.enabled to true|leave them'
+  assert_line 'set: classes.on=true|'
+  assert_line 'option_notes: dispatch release rows, sets classes.on to true|leave them'
   rm -rf "$HOME/.agent/asks/demo"
   # negative control: a check on a who: any key needs no --set
   run "$AGENT_ASK" post --project demo --options 'on=x|off=y' --check '[ "$(settings get runner.ask-judge.ENABLED)" = nope ]' 'judge on?'

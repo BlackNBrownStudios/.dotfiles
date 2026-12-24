@@ -1,7 +1,7 @@
 //! The candidate records and `rank_fields` of the board walk (P241 of the port plan): the object a
 //! walk emits for each open row, and the counted inputs (due, age, requested) and the `why` that
 //! names what ranked it. The walk (candidates.rs) builds each object from a row's record
-//! (open_row, t3_row), and t3_picks and trainee_rows rank rows through `rank-fields`.
+//! (open_row, t3_row), and picks.rs ranks rows with `rank_fields`, trainee_rows with `rank-fields`.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! rank-fields --today YYYY-MM-DD [--missing 1] < JSON lines
@@ -9,10 +9,7 @@
 //!
 //! A record's fields, in order:
 //!                                        open (ranked) `key US text US details-json US dsig US planned US plan US line US prio US priority US tier US worker US wrank US cleanup US sprint US uncommitted US nobody US kind US krank US fault US size US off US frank US gates US gwait US rdue US owner US signed`
-//!                                        t3 (not ranked: t3_picks does) `key US text US details-json US dsig US planned US body US line US prio US priority US order US size US cleanup US frank US sprint US uncommitted US gates US row-tier US signed`
-
-// The record readers serve the walk, which only the fronts carry.
-#![cfg_attr(not(feature = "front"), allow(dead_code))]
+//!                                        t3 (not ranked: picks.rs does) `key US text US details-json US dsig US planned US body US line US prio US priority US order US size US cleanup US frank US sprint US uncommitted US gates US row-tier US signed`
 
 use super::op::Ops;
 use super::rollup::s;
@@ -308,7 +305,7 @@ pub(super) fn open_row(b: &Board, active: &Value, f: &[&str]) -> Result<Value, S
     Ok(v)
 }
 
-/// A t3_rows record's object: tier 3 by the gate, ranked `rank` -1 for what the human asked for,
+/// A t3 walk record's object: tier 3 by the gate, ranked `rank` -1 for what the human asked for,
 /// 0 for an observer row (`obs`, case-blind; empty matches every row, as jq's `test("")` did), else 1.
 pub(super) fn t3_row(
     b: &Board,

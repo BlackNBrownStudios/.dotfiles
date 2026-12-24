@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""A fleet tool's Rust imports no tool in a higher layer, runs no fleet tool's binary and sources no bash lib:
-tests/lint.sh rule 18.
+"""A fleet tool's Rust imports no tool in a higher layer, runs no fleet tool's binary and sources no bash lib, and
+the crate runs no program for what std and its own modules do: tests/lint.sh rule 18.
 
 The layers are .config/shape-grow/coupling.conf's (stores < actors < observers), the same table shape-grow holds the
-bash call edges to. A tool's Rust is the module its `module <tool> <dir>` line names under .local/src/fleet/src/
+bash call edges to. A tool's Rust is the module its `module <tool> <dir>...` line names under .local/src/fleet/src/
 (`<dir>/` and `<dir>.rs`), its test code left out (a `#[cfg(test)] mod` block or file). Three edges are read:
 
 - import: every `crate::<dir>` path in it, a `use` or an inline path, and each name in a `crate::{...}` group, that
@@ -15,8 +15,14 @@ bash call edges to. A tool's Rust is the module its `module <tool> <dir>` line n
   `cmd_or("BENCH_X_CMD", "agent-queue")`); only a
   tool with a `module` line counts, as only those are built from the crate. Any direction fails: a tool in the crate calls the code, and up a layer it is the import
   above by another road. A `spawn <from> <to> <max> <row>` line holds the known ones.
-- sourced: a string literal that sources a file (`. "$1"`, `source "$1"`) at its start or after `;`, `&`, `|`, `{`
-  or `(`: the Rust running a bash lib's function. A `sourced <tool> <max> <row>` line holds the known ones.
+- sourced: a string literal that sources a file (`. "$1"`, `source ~/x.sh`, `. {lib};` in a `format!`) where a shell
+  command starts (its start, a new line, after `;`, `&`, `|`, `{`, `(`, `then`, `do` or `else`): the Rust running a
+  bash lib's function. A `sourced <tool> <max> <row>` line holds the known ones.
+
+A fourth check reads every file of the crate, a tool's or not: a program IN_CRATE names (`sleep`, `date`, `uname`,
+`hostname`, `jq`) where a program name goes fails, with the function to call instead. `jq` stays in the files JQ_DATA
+names, whose filter is data written in jq's own language. Why: each run is an exec and a second reading of a time or a
+record the crate already reads, and `date -d` is GNU's alone, so the mac-mini read no time at all (ar-11094).
 
 With --base <ref> the conf is the base's, which the head may only tighten (`stricter`), so a PR cannot loosen its own
 check; a spawn or sourced line counts only once the base names its kind on a `ratchet` line. Why: once each tool is
@@ -79,8 +85,19 @@ def imports(code):
             yield line, m.group(1)
 
 
+# a program -> what the crate calls instead of it
+IN_CRATE = {'sleep': 'std::thread::sleep', 'date': 'crate::clock', 'uname': 'crate::hosts::host_name',
+            'hostname': 'crate::hosts::host_name', 'jq': 'crate::json'}
+# a file under SRC that runs jq -> the data its filter is, so jq is the filter's own interpreter
+JQ_DATA = {'runtypes.rs': "a run type's item_match, from the profile",
+           'session_outcomes/reads/metrics.rs': "a lesson's sig regexes, which jq's test() reads",
+           'session_outcomes/lessons/effect.rs': "a lesson's sig regex, which jq's test() reads",
+           'dispatch/runend.rs': 'the .local/lib/*.jq files bash runs too'}
+KEYS_AT = re.compile(r'\.(?:join\s*\(|(?:fields|dig)\s*\(\s*&\s*\[)$')  # a file's name, or the first key of a record
 SPAWN_AT = re.compile(r'(?:Command\s*::\s*new\s*\(|\[|\.join\s*\()$')
-SOURCES = re.compile(r'(?:^|[;&|{(]\s*)(?:\.|source)\s+\\?"?\$')
+# A `{}` operand counts only when a shell separator follows it: `". {age} ago"` is prose.
+SOURCES = re.compile(r'(?:^|\\n|[\n;&|{(]|\b(?:then|do|else)\b)\s*(?:\.|source)\s+\\?["\']?'
+                     r'(?:[$~/]|\{[^}]*\}\\?["\']?\s*(?:[;&|\n]|\\n))')
 CMD_KEY = re.compile(r'"[A-Z][A-Z0-9_]*_CMD"\s*,\s*$')  # the default after an env name: ("X_CMD", "<cmd>")
 TIMEOUT = re.compile(r'^timeout\s+\S+\s+')
 TEST_MOD = re.compile(r'#\[cfg\(test\)\]\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*([;{])')
@@ -105,7 +122,7 @@ def test_spans(code):
 
 
 def edges(text, bins):
-    """(kind, line number, target) per spawn of a binary in bins ({name: tool}) and per sourced lib in a tool file's
+    """(kind, line number, target, code before it) per spawn of a binary in bins ({name: tool}) and per sourced lib in a tool file's
     non-test code; kind is 'spawn' or 'sourced', target the spawned tool or ''."""
     code = rust_code(text)[0]
     spans, _ = test_spans(code)
@@ -115,16 +132,32 @@ def edges(text, bins):
         line = text.count('\n', 0, at) + 1
         first = (TIMEOUT.sub('', body).split() or [''])[0]
         if body in bins and SPAWN_AT.search(code[:at].rstrip()):
-            yield 'spawn', line, bins[body]
+            yield 'spawn', line, bins[body], code[:at].rstrip()
         elif first in bins and CMD_KEY.search(text[max(0, at - 200):at]):
-            yield 'spawn', line, bins[first]
+            yield 'spawn', line, bins[first], ''
         elif SOURCES.search(body):
-            yield 'sourced', line, ''
+            yield 'sourced', line, '', ''
+
+
+def program_runs(root):
+    """The problems as lines to print: each run of an IN_CRATE program in the crate's non-test code."""
+    files = tool_files(root, '')
+    skip, problems = test_files(files), []
+    for path in files:
+        rel = os.path.relpath(path, os.path.join(root, SRC))
+        bins = {p: p for p in IN_CRATE if p != 'jq' or rel not in JQ_DATA}
+        if path in skip:
+            continue
+        with open(path, encoding='utf-8', errors='replace') as f:
+            text = f.read()
+        problems += [f'{os.path.relpath(path, root)}:{n}: runs {dst}: call {IN_CRATE[dst]}'
+                     for kind, n, dst, before in edges(text, bins) if kind == 'spawn' and not KEYS_AT.search(before)]
+    return problems
 
 
 def tool_files(root, mod):
-    """The .rs files of the module dir <mod>: `<mod>.rs` and everything under `<mod>/`, sorted."""
-    base = os.path.join(root, SRC, mod)
+    """The .rs files of the module dir <mod>: `<mod>.rs` and everything under `<mod>/`, sorted; the crate's for ''."""
+    base = os.path.join(root, SRC, mod).rstrip(os.sep)
     found = [base + '.rs'] if os.path.isfile(base + '.rs') else []
     for d, _, files in os.walk(base):
         found += [os.path.join(d, f) for f in files if f.endswith('.rs')]
@@ -158,7 +191,7 @@ def base_conf(root, base):
 
 def stricter(head, old):
     """The conf a change is checked against: the base's, which the head may only tighten, so a PR cannot loosen its
-    own check. A tool keeps its base layer and module (the head adds tools and modules the base lacks); an upward pair
+    own check. A tool keeps its base layer and modules (the head adds tools and modules the base lacks); an upward pair
     counts only when the base has it, at the smaller max, and at 0 when the head deleted its line. Spawn and sourced
     lines do the same once the base's `ratchet` line names their kind; before that (the PR that adds the kind) the
     head's lines hold."""
@@ -167,7 +200,7 @@ def stricter(head, old):
     if old is None:
         return head
     layer = {**head['layer'], **old['layer']}
-    module = {**head['module'], **old['module']}
+    module = {t: sorted({*head['module'].get(t, []), *old['module'].get(t, [])}) for t in {**head['module'], **old['module']}}
     def tight(kind):
         return {key: (min(cap, head[kind].get(key, (0, row))[0]), row) for key, (cap, row) in old[kind].items()}
     held = {kind: tight(kind) if kind in old['ratchet'] else head[kind] for kind in ('spawn', 'sourced')}
@@ -186,9 +219,9 @@ def upward_imports(root, base=None):
     layer, module = conf['layer'], conf['module']
     if not module:
         return [f'{COUPLING_CONF}: no module line, so no Rust is checked']
-    tool_of = {mod: tool for tool, mod in module.items()}
+    tool_of = {mod: tool for tool, mods in module.items() for mod in mods}
     problems, sites = [], {}
-    for src, mod in sorted(module.items()):
+    for src, mod in sorted((tool, mod) for mod, tool in tool_of.items()):
         files = tool_files(root, mod)
         if not files:
             problems.append(f'{COUPLING_CONF}: module {src} {mod}: no {SRC}/{mod}/ or {mod}.rs, so nothing of it is checked')
@@ -205,7 +238,7 @@ def upward_imports(root, base=None):
                     sites.setdefault(('upward', src, dst), []).append(where(n))
             if path in skip:
                 continue
-            for kind, n, dst in edges(text, bins):
+            for kind, n, dst, _ in edges(text, bins):
                 sites.setdefault((kind, src, dst), []).append(where(n))
     for (kind, src, dst), found in sorted(sites.items()):
         cap, row = conf[kind].get(src if kind == 'sourced' else (src, dst), (0, None))
@@ -218,7 +251,7 @@ def upward_imports(root, base=None):
                else f'no {kind} line covers it')
         problems.append(f'{what}: {why}')
         problems += [f'  {s}' for s in found]
-    return problems
+    return problems + program_runs(root)
 
 
 def write_tree(root, files):
@@ -230,39 +263,54 @@ def write_tree(root, files):
 
 
 def planted_controls():
-    """The planted controls. Imports: an upward one, one inside a multi-line group, and a cap overrun each fail.
+    """The planted controls. Imports: an upward one, one of a tool's second dir, one inside a multi-line group, and a cap overrun each fail.
     Spawns: a `Command::new`, an argv array's first word and a bin-dir `.join` of another tool's binary each fail, so
     does a `("X_CMD", "timeout <n> <tool> ...")` command default, and
-    so does a cap overrun. Sourced libs: a raw and an escaped `. "$1"` each fail. The same tree passes with them
+    so does a cap overrun. Sourced libs: a raw and an escaped `. "$1"`, one on its own line, one after `then`, a
+    literal path and a `. {} &&` each fail. The same tree passes with them
     blanked into comments and strings, a sideways and a downward import, a tool's own name, a tool name as data, in
-    a later argv slot or after an env name that is no `_CMD`, a non-tool command default, a `jq . "$1"`, and edges in a `#[cfg(test)] mod` block or file. Against a base, a head conf
+    a later argv slot or after an env name that is no `_CMD`, a non-tool command default, a `jq . "$1"`, a `. {age} ago`, and edges in a `#[cfg(test)] mod` block or file.
+    Programs the crate replaces: a `Command::new("sleep")` in a tool, a `["date", ...]` argv in a file of no tool and a
+    `jq` outside JQ_DATA each fail; a `jq` in it, a `date` in a test, one as a record's key and a file of the name pass. Against a base, a head conf
     that drops the importer's module line, moves the imported tool down a layer, raises a max or drops the ratchet line
     still fails its planted edge, and a head adding the spawn kind with its debt passes over a base without it."""
     conf = ('layer 1 agent-queue fleet-store\nlayer 2 agent-ask claude-acct\nlayer 3 fleet-bench\n'
-            'module agent-queue queue\nmodule fleet-store store\nmodule agent-ask ask\nmodule claude-acct acct\nmodule fleet-bench bench\n'
+            'module agent-queue queue\nmodule fleet-store store\nmodule agent-ask ask\nmodule claude-acct acct\nmodule fleet-bench bench report\n'
             'upward agent-queue agent-ask 1 ar-0\nspawn claude-acct agent-queue 1 ar-0\nsourced fleet-bench 1 ar-0\n'
             'ratchet spawn sourced\n')
     clean = {'queue/a.rs': 'use crate::ask::set;\n// use crate::bench::x;\nconst S: &str = "crate::acct";\n'
              'const R: &str = r#"crate::bench"#;\nconst C: char = \'"\';\n/* crate::bench /* nested */ crate::acct */\n',
              'queue/own.rs': 'fn s() { Command::new("agent-queue"); if t == "agent-ask" {} let w = ["--by", "fleet-bench"];\n'
              '    // Command::new("claude-acct")\n    let j = "jq -r . \\"$1\\""; let d = cmd_or("Q_CMD", "notes board");\n'
-             '    let n = ("Q_NAME", "agent-ask list"); }\n',
+             '    let n = ("Q_NAME", "agent-ask list"); s += &format!(". {age} ago"); }\n',
              'ask/b.rs': 'use crate::{clock, acct::x};\nuse crate::queue::y;\n',
              'ask/mod.rs': '#[cfg(test)]\nmod tests;\n', 'ask/tests.rs': 'fn t() { Command::new("agent-queue"); }\n',
              'store/mod.rs': 'use crate::queue::item;\n',
+             'runtypes.rs': 'fn m() { run(&["jq", "-e", f]); let d = r.fields(&["date"]).at("date"); p.join("jq"); }\n'
+             '#[cfg(test)]\nmod tests {\n    fn t() { Command::new("date"); }\n}\n',
              'acct/c.rs': 'use crate::queue::item;\nfn q() { Command::new("agent-queue"); }\n',
+             'report/mod.rs': 'use crate::bench::f;\n',
              'bench.rs': 'fn f() { crate::queue::z(); crate::ask::w(); }\nconst L: &str = r#". "$1" && f"#;\n'
              '#[cfg(test)]\nmod tests {\n    fn t() { Command::new("agent-queue"); let s = r#". "$1" && g"#; }\n}\n'}
     planted = {'up': ({'queue/c.rs': 'fn g() { crate::bench::x(); }\n'}, 'agent-queue (layer 1) imports'),
                'group': ({'queue/d.rs': 'use crate::{\n    clock,\n    acct::{p, q},\n};\n'}, 'agent-queue (layer 1) imports'),
                'cap': ({'queue/e/f.rs': 'use crate::ask::other;\n'}, 'agent-queue (layer 1) imports'),
                'store-up': ({'store/write.rs': 'use crate::ask::answer;\n'}, 'fleet-store (layer 1) imports'),
+               'second-dir': ({'report/s.rs': 'fn s() { Command::new("claude-acct"); }\n'}, 'fleet-bench runs claude-acct'),
+               'to-second-dir': ({'queue/k.rs': 'use crate::report::x;\n'}, 'agent-queue (layer 1) imports'),
                'spawn': ({'store/s.rs': 'fn s() { let c = Command::new("claude-acct"); }\n'}, 'fleet-store runs claude-acct'),
                'spawn-argv': ({'bench/s.rs': 'fn s() { run(&[\n    "agent-ask",\n    "x",\n]); }\n'}, 'fleet-bench runs agent-ask'),
                'spawn-join': ({'queue/j.rs': 'fn s() { dir.join("agent-ask"); }\n'}, 'agent-queue runs agent-ask'),
                'spawn-default': ({'store/d.rs': 'const D: &[(&str, &str)] = &[\n    (\n        "STORE_X_CMD",\n        "timeout 9 agent-ask list",\n    ),\n];\n'}, 'fleet-store runs agent-ask'),
                'spawn-cap': ({'acct/s.rs': 'fn s() { Command::new("agent-queue"); }\n'}, 'claude-acct runs agent-queue'),
+               'program': ({'ask/w.rs': 'fn w() { Command::new("sleep").arg("5"); }\n'}, f'{SRC}/ask/w.rs:1: runs sleep'),
+               'program-argv': ({'clock.rs': 'fn d() { run(&[\n    "date",\n    "-d",\n]); }\n'}, f'{SRC}/clock.rs:2: runs date'),
+               'program-jq': ({'json.rs': 'fn j() { Command::new("jq"); }\n'}, f'{SRC}/json.rs:1: runs jq'),
                'sourced': ({'ask/so.rs': 'const S: &str = r#"set -u; . "$1" && f"#;\n'}, 'agent-ask sources'),
+               'sourced-line': ({'ask/so.rs': 'const S: &str = "set -u\\n. \\"$1\\"";\n'}, 'agent-ask sources'),
+               'sourced-then': ({'ask/so.rs': 'const S: &str = r#"if x; then . "$1"; fi"#;\n'}, 'agent-ask sources'),
+               'sourced-path': ({'acct/so.rs': 'const S: &str = ". ~/.config/x.sh && f";\n'}, 'claude-acct sources'),
+               'sourced-format': ({'acct/so.rs': 'fn s() { format!(". {} && f", p); }\n'}, 'claude-acct sources'),
                'sourced-escaped': ({'acct/so.rs': 'fn s() { format!(". \\"$1\\" && {f}"); }\n'}, 'claude-acct sources')}
     loosened = {'no-module': ('up', conf.replace('module agent-queue queue\n', '')),
                 'layer-down': ('up', conf.replace('layer 3 fleet-bench', 'layer 1 fleet-bench')),

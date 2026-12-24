@@ -1,5 +1,5 @@
-//! close_sample: the timer closer. Every row it reads already has a close verdict of now (CLOSE_JQ
-//! in fleet-sessions: quiet FLEET_IDLE_CLOSE_MIN, or a DONE row whose item is back in the queue,
+//! close_sample: the timer closer. Every row it reads already has a close verdict of now
+//! (sessions/close.rs: quiet FLEET_IDLE_CLOSE_MIN, or a DONE row whose item is back in the queue,
 //! nothing that would lose work), so it re-proves none of it but the quiet, which still_quiet reads
 //! again right before it acts.
 //! - Empty prompt, nothing typed yet: claim (mark --close, once per session) and type
@@ -23,6 +23,7 @@ use super::screen::{idle_prompt, working_footer};
 use super::sys::{self, cmd, now};
 use super::Ctx;
 use crate::json::Value;
+use crate::kept::Call;
 use std::path::Path;
 
 /// The closes the shepherd types, each a mode the wind-down skill names (typed_prefixes.bats).
@@ -67,10 +68,9 @@ fn item_rows(doc: &Doc, idle_close_min: i64) -> Vec<[String; 3]> {
 }
 
 /// `agent-queue move <slug> ...`, its start left to the queue.
-fn item_move(slug: &str, argv: &[&str]) -> std::process::Command {
-    let mut c = cmd(&["agent-queue", "move", slug]);
-    c.args(argv).env("AGENT_QUEUE_START", "0");
-    c
+fn item_move(slug: &str, argv: &[&str]) -> Call {
+    let args = [&["move", slug], argv].concat();
+    crate::queue::TOOL.call(&args).env("AGENT_QUEUE_START", "0")
 }
 
 /// Why a done move refused (exit 6 or 7) leaves the item to another closer.
@@ -110,7 +110,7 @@ fn close_items_sample(ctx: &Ctx, doc: &Doc) {
 /// Move one item to done, else park it in review when its PR or its cause holds it. True when it
 /// moved; a failure leaves the marker.
 fn close_item(ctx: &Ctx, target: &str, slug: &str, marker: &Path) -> bool {
-    let out = sys::run_both(item_move(
+    let out = sys::tool_both(item_move(
         slug,
         &[
             "done",
@@ -151,7 +151,7 @@ fn close_item(ctx: &Ctx, target: &str, slug: &str, marker: &Path) -> bool {
 }
 
 fn park_item(ctx: &Ctx, target: &str, slug: &str, marker: &Path, why: &str) -> bool {
-    match sys::quiet(item_move(slug, &["review", "--if", "running"])) {
+    match item_move(slug, &["review", "--if", "running"]).run().rc {
         0 => {
             note(
                 ctx,
@@ -268,9 +268,8 @@ fn reopen_own_asks(sid: &str, asks: &str, nasks: i64) -> bool {
         return false;
     }
     ids.iter().all(|id| {
-        let mut c = cmd(&["agent-ask", "reopen-on-answer", id]);
-        c.env("CLAUDE_CODE_SESSION_ID", sid);
-        sys::quiet(c) == 0
+        let c = crate::ask::TOOL.call(&["reopen-on-answer", id]);
+        c.env("CLAUDE_CODE_SESSION_ID", sid).run().rc == 0
     })
 }
 

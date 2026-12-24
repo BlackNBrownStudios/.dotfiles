@@ -7,11 +7,8 @@
 .local/src/fleet-dispatch/fleet-dispatch DISPATCH_CLOSE_COMMENT_S
 .local/src/fleet-dispatch/fleet-dispatch DISPATCH_GRANT_READ_S
 .local/src/fleet-dispatch/fleet-dispatch KICK_WAIT_S
-.local/src/fleet-dispatch/fleet-dispatch PLANNED_REBOOT_WINDOW_S
 .local/src/fleet-dispatch/fleet-dispatch REAP_WAIT_S
 .local/src/fleet-dispatch/fleet-dispatch REAP_WATCH_WAIT_S
-.local/src/fleet-dispatch/fleet-dispatch WORKER_CALL_SECS
-.local/src/fleet-dispatch/fleet-dispatch WORKER_RECORD_SECS
 .local/src/fleet-dispatch/lib/core.sh FLEET_SSH_DEADLINE
 .local/src/fleet-dispatch/lib/start.sh AGENT_QUEUE_LOCK_WAIT
 .local/src/fleet-dispatch/lib/start.sh AGENT_QUEUE_LOCK_WAIT

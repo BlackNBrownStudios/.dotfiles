@@ -234,6 +234,18 @@ parked_files() { ls -A "$HOME/.agent/parked" | grep -v "^\.lock\." || true; }
   assert_line --partial 'OTEL_EXPORTER_OTLP_ENDPOINT=http://hp-victus:4318'
 }
 
+@test "a moved session the fleet started keeps the model pin of its launch line (ar-11600)" {
+  session lab agent-2 %7 200 200 idle "" --model opus
+  printf 'AGENT_QUEUE_ITEM=fix-menu\0' > "$CLAUDE_ACCT_PROC/200/environ"
+  export AGENT_QUEUE_DIR="$SANDBOX/queue"
+  mkdir -p "$AGENT_QUEUE_DIR/running"
+  printf 'slug: fix-menu\norigin: %s\n\nfix it\n' run > "$AGENT_QUEUE_DIR/running/20261223-110302-fix-menu.md"
+  run "$ACCT" move agent-2 --server lab
+  assert_success
+  run tmux_calls
+  assert_line --partial "AGENT_QUEUE_ITEM=fix-menu ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5 ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-5 claude --model opus --resume sid-1"
+}
+
 @test "a respawn says so when it cannot build the launch env, and still carries the queue item" {
   session lab agent-2 %7 200 200 idle "" --model opus
   printf 'AGENT_QUEUE_ITEM=fix-menu\0' > "$CLAUDE_ACCT_PROC/200/environ"
@@ -594,11 +606,19 @@ PARKED_LEDGER() { printf '%s' "$HOME/.agent/parked/$1"; }
 # on_gateway <claude pid>: that claude runs on the Lazer gateway, as claude-lazer exports it
 on_gateway() { printf 'ANTHROPIC_BASE_URL=https://llm.example\0ANTHROPIC_AUTH_TOKEN=sk-x\0' > "$CLAUDE_ACCT_PROC/$1/environ"; }
 
-# queue_stub <item>: agent-queue finds that item for the session, and logs each set to $FIX/queue.set
-queue_stub() {
-  printf '#!/usr/bin/env bash\ncase "$1" in mine) echo %s ;; set) echo "$*" >> "$FIX/queue.set" ;; esac\n' "$1" > "$SANDBOX/bin/agent-queue"
-  chmod +x "$SANDBOX/bin/agent-queue"
+# queue_item <slug> <state> <agent> [session id]: the queue holds that item in <state>, on <agent>, worked by the session
+queue_item() {
+  local dir="$HOME/.agent/queue/$2"
+  mkdir -p "$dir"
+  {
+    printf 'slug: %s\nproject: demo\nmode: oneshot\npriority: high\nfrom: human\nagent: %s\nqueued: 2026-11-03T10:00:00Z\n' "$1" "$3"
+    [ -z "${4:-}" ] || printf 'sessions: %s\n' "$4"
+    printf -- '---\nfix the nightly\n'
+  } > "$dir/20261103-100000-$1.md"
 }
+
+# item_header <slug> <key>: that header of the running item
+item_header() { sed -n "/^---$/q; s/^$2: //p" "$HOME/.agent/queue/running/20261103-100000-$1.md"; }
 
 @test "park refuses a claude on the Lazer gateway: it is on no account, a resume would put it on one" {
   session lab spill-1 %7 70 71 idle ""
@@ -613,7 +633,7 @@ queue_stub() {
 }
 
 @test "move takes a claude off the Lazer gateway onto the best account, even main, with the gateway dropped from its resume" {
-  queue_stub ucp-816
+  queue_item ucp-816 running lazer sid-1
   # main is the best account, and a gateway claude has no CLAUDE_CONFIG_DIR: it must not read as already there
   usage main 5 10
   usage alt 20 30
@@ -627,25 +647,23 @@ queue_stub() {
   assert_output --partial 'env -u CLAUDE_CONFIG_DIR env -u ANTHROPIC_BASE_URL -u ANTHROPIC_AUTH_TOKEN claude --model sonnet --resume sid-1'
   assert_output --partial 'moved\ from\ the\ Lazer\ gateway\ to\ main'
   # its item stops holding the gateway source's slot
-  run cat "$FIX/queue.set"
-  assert_output 'set ucp-816 agent=claude account=main'
+  [ "$(item_header ucp-816 agent) $(item_header ucp-816 account)" = 'claude main' ]
 }
 
 @test "move --to names the account for a gateway claude; a move off an account leaves its item alone" {
-  queue_stub ucp-772
+  queue_item ucp-772 running lazer sid-1
   session lab spill-2 %8 80 81 idle ""
   on_gateway 81
   run "$ACCT" move spill-2 --server lab --to alt
   assert_success
   assert_output --partial 'from gateway to alt'
-  run cat "$FIX/queue.set"
-  assert_output 'set ucp-772 agent=claude account=alt'
+  [ "$(item_header ucp-772 agent) $(item_header ucp-772 account)" = 'claude alt' ]
   # Negative control: an account session's item is not relabelled
-  rm "$FIX/queue.set"
+  queue_item ucp-772 running lazer sid-1
   session lab agent-1 %5 100 101 idle ""
   run "$ACCT" move agent-1 --server lab
   assert_success
-  [ ! -e "$FIX/queue.set" ]
+  [ "$(item_header ucp-772 agent)|$(item_header ucp-772 account)" = 'lazer|' ]
 }
 
 @test "park never refuses over accounts: already on the best one, or no usage data at all" {
@@ -748,7 +766,7 @@ trust_prompt() {
   [ "$(grep -c 'send-keys -t =new-1: Down' "$FIX/calls.log")" -eq 1 ]
   [ "$(grep -c 'send-keys -t =new-1: Enter' "$FIX/calls.log")" -eq 1 ]
   # Enter only after the redraw put the cursor on Yes
-  [ "$(grep -n 'send-keys' "$FIX/calls.log" | head -1 | grep -c Down)" -eq 1 ]
+  [ "$(grep -n 'send-keys' "$FIX/calls.log" | awk 'NR<=1' | grep -c Down)" -eq 1 ]
   grep -qF 'plan the thing' "$FIX/started"
 }
 
@@ -892,20 +910,20 @@ trust_prompt() {
 @test "unpark drops a ledger whose tmux session is gone once its item has left running, and keeps one still running" {
   mkdir -p "$HOME/.agent/parked"
   printf '%s\n' session=ghost server=lab pane=%1 direct=1 pid=1 session_id=sid-4 "cwd=$HOME/wt" status=idle why=preempt item=land-1 'resume=claude --resume sid-4' > "$(PARKED_LEDGER ghost)"
-  printf '#!/usr/bin/env bash\n[ "$1 $2" = "show land-1" ] && echo "{\\"state\\":\\"$(cat "$FIX/state")\\"}"\n' > "$SANDBOX/bin/agent-queue"
-  chmod +x "$SANDBOX/bin/agent-queue"
-  for st in running ''; do   # still running, or a state agent-queue cannot give: kept
-    echo "$st" > "$FIX/state"
+  for st in running ''; do   # still running, or an item the queue does not hold: kept
+    rm -rf "$HOME/.agent/queue"
+    [ -z "$st" ] || queue_item land-1 "$st" claude
     run "$ACCT" unpark ghost
     assert_failure; assert_output --partial "its tmux session is gone from server lab; resume it by hand in $HOME/wt"
     [ -e "$(PARKED_LEDGER ghost)" ]
   done
   cp "$(PARKED_LEDGER ghost)" "$SANDBOX/ghost.ledger"
-  echo queued > "$FIX/state"
+  queue_item land-1 queued claude
   run "$ACCT" unpark ghost
   assert_success; assert_output --partial "its item land-1 is queued, so nothing resumes session sid-4; dropped"
   cp "$SANDBOX/ghost.ledger" "$(PARKED_LEDGER ghost)"
-  echo review > "$FIX/state"
+  rm -rf "$HOME/.agent/queue"
+  queue_item land-1 review claude
   run "$ACCT" unpark ghost
   assert_success
   assert_output --partial "its tmux session is gone from server lab and its item land-1 is review, so nothing resumes session sid-4; dropped $(PARKED_LEDGER ghost) (it was: claude --resume sid-4)"
@@ -1139,11 +1157,12 @@ store_open1() {
   "$ACCT" park a1 --server lab
   session lab a2 %6 110 111 idle ""
   "$ACCT" park a2 --server lab
-  sed "s/^WAKE_BUDGET=.*/WAKE_BUDGET=1/" "$REPO_ROOT/.config/claude-acct/pace.conf" > "$BATS_TEST_TMPDIR/pace.conf"
-  CLAUDE_ACCT_PACE_CONF="$BATS_TEST_TMPDIR/pace.conf" run "$ACCT" unpark --all
+  export WAKE_PACE_LEDGER="$BATS_TEST_TMPDIR/wakes"
+  printf '%s\tprior\twake\n' "$(date +%s)" "$(date +%s)" > "$WAKE_PACE_LEDGER"
+  run "$ACCT" unpark --all
   assert_success
   assert_line --partial 'claude-acct: unparked a1 on alt'
-  assert_output --partial 'claude-acct: unpark: 1 stay parked: the wake budget is 1 per 5 min'
+  assert_output --partial 'claude-acct: unpark: 1 stay parked: the wake budget is 3 per 5 min'
   [ -e "$(PARKED_LEDGER a2)" ] || fail "a2 woke past the budget"
   touch "$FIX/hot"
   run "$ACCT" unpark a2

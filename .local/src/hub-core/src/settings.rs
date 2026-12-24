@@ -13,6 +13,8 @@ use chrono::{Local, NaiveDateTime, TimeZone};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use agent_core::settings::{model_ok, MODEL_WORDS};
+
 use crate::burn::{Allowance as Named, Burn};
 use crate::display::Shown;
 use crate::session_actions::{argv as argv_of, Runner};
@@ -28,18 +30,6 @@ pub const NOTE: &str =
 /// The CLI the page runs.
 const CLI: &str = "settings";
 
-/// The one switch for "a person approves before work moves" (`who: human`, `off` by default). Every
-/// view that shows the flow says when it is `on`; the stop itself is another reader's.
-pub const HUMAN_IN_LOOP_KEY: &str = "human.in_loop";
-
-/// Whether `human.in_loop` is `on` (`settings get`, the value in force). A value that cannot be read
-/// is not drawn as on: the switch stays unstated, as it is when off.
-pub fn human_in_loop(runner: &dyn Runner) -> bool {
-    runner
-        .run(&argv_of(&[CLI, "get", HUMAN_IN_LOOP_KEY]))
-        .is_ok_and(|v| v.trim() == "on")
-}
-
 /// One setting as `settings --json` lists it: its registry row plus the value in force.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
@@ -50,7 +40,7 @@ pub struct Setting {
     pub group_id: String,
     #[serde(deserialize_with = "crate::display::read::name_opt")]
     pub label: Option<Shown>,
-    /// `int`, `float`, `bool`, `enum`, `list`, or `locked`: a safety switch shown with its `reason`
+    /// `int`, `float`, `bool`, `enum`, `list`, `model`, or `locked`: a safety switch shown with its `reason`
     /// and `file` and changed only by a PR, never set here.
     #[serde(rename = "type")]
     pub kind: String,
@@ -199,11 +189,21 @@ fn is_time(s: &str) -> bool {
     }
 }
 
-fn known<'a>(s: &'a Settings, key: &str) -> Result<&'a Setting, String> {
-    s.settings
-        .iter()
-        .find(|k| k.key == key)
-        .ok_or_else(|| format!("{key} is not a setting in the registry"))
+/// The setting `key` names: its registry row, or a runner's switch, which has no row
+/// (`agent_core::settings::is_switch`). The CLI refuses the switch of a runner with no conf.
+fn known<'a>(s: &'a Settings, key: &str) -> Result<Cow<'a, Setting>, String> {
+    if let Some(k) = s.key(key) {
+        return Ok(Cow::Borrowed(k));
+    }
+    if !agent_core::settings::is_switch(key) {
+        return Err(format!("{key} is not a setting in the registry"));
+    }
+    Ok(Cow::Owned(Setting {
+        key: key.into(),
+        kind: "enum".into(),
+        values: Some(agent_core::settings::SWITCH_VALUES.map(String::from).into()),
+        ..Setting::default()
+    }))
 }
 
 /// A decimal as `settings` takes it: digits, at most one inner point, an optional leading minus.
@@ -223,6 +223,7 @@ fn words(k: &Setting) -> String {
         "float" => "a number".into(),
         "bool" => "true or false".into(),
         "enum" => format!("one of {}", vs()),
+        "model" => MODEL_WORDS.into(),
         "list" if k.values.is_some() => format!("a comma-separated list of {}", vs()),
         "list" => "a comma-separated list".into(),
         "locked" => format!(
@@ -246,6 +247,7 @@ fn check(k: &Setting, value: &str) -> Result<(), String> {
         "float" => plain(value, false),
         "bool" => matches!(value, "true" | "false"),
         "enum" => in_values(value),
+        "model" => model_ok(value),
         "list" => {
             !value.is_empty()
                 && !value.contains(['|', '\n'])
@@ -267,11 +269,11 @@ fn check(k: &Setting, value: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The argv of `settings set`, after the key is one the registry has, the value of its type and
+/// The argv of `settings set`, after the key is a setting ([`known`]), the value of its type and
 /// inside its bounds, and the times epochs or minutes. The CLI checks the rest (the end in the
 /// future, the span, an overlap) and its words come back as the answer.
 pub fn set_argv(s: &Settings, req: &Set) -> Result<Vec<String>, String> {
-    check(known(s, &req.key)?, &req.to)?;
+    check(&*known(s, &req.key)?, &req.to)?;
     for (what, t) in [("from", &req.from), ("until", &req.until)] {
         if !t.is_empty() && !is_time(t) {
             return Err(format!(
@@ -292,7 +294,7 @@ pub fn set_argv(s: &Settings, req: &Set) -> Result<Vec<String>, String> {
     Ok(a)
 }
 
-/// The argv of `settings end`: the key must be in the registry, and a window to end must be one the
+/// The argv of `settings end`: the key must be a setting ([`known`]), and a window to end must be one the
 /// schedule lists by that start.
 pub(crate) fn end_argv(s: &Settings, e: &End) -> Result<Vec<String>, String> {
     known(s, &e.key)?;
@@ -414,27 +416,14 @@ pub fn view(s: Result<Settings, String>, burn: &Burn) -> View {
 mod tests {
     use super::*;
 
-    #[test]
-    fn human_in_loop_reads_the_value_in_force_and_only_on_is_on() {
-        struct Says(Result<String, String>);
-        impl Runner for Says {
-            fn run(&self, argv: &[String]) -> Result<String, String> {
-                assert_eq!(argv, ["settings", "get", "human.in_loop"]);
-                self.0.clone()
-            }
-        }
-        assert!(human_in_loop(&Says(Ok("on\n".into()))));
-        assert!(!human_in_loop(&Says(Ok("off\n".into()))));
-        assert!(!human_in_loop(&Says(Err("settings exited 1".into()))));
-    }
-
     const JSON: &str = r#"{"now":1795516600,"window_max_days":7,"overrides":"/x",
         "settings":[
           {"key":"pace.PACE_SLACK_PCT","group":"pace","type":"int","value":5,"default":5,"source":"default","until":null,"min":0,"max":50},
-          {"key":"pace.SESSION_RATE","group":"pace","type":"float","value":0.07,"default":0.07,"source":"default","until":null,"min":0,"max":1},
+          {"key":"dispatch.MAX_LOAD","group":"dispatch","type":"float","value":0.07,"default":0.07,"source":"default","until":null,"min":0,"max":1},
           {"key":"pace.BURN_OVER_PCT","group":"pace","type":"int","value":300,"default":400,"source":"window","until":1795586400,"min":0,"max":1000},
           {"key":"runner.shepherd.ENABLED","group":"runner","type":"bool","value":true,"default":true,"source":"default"},
           {"key":"dispatch.MODE","group":"dispatch","type":"enum","value":"run","default":"run","source":"default","values":["run","hold"]},
+          {"key":"dispatch.OPUS_MODEL","group":"dispatch","type":"model","value":"claude-opus-5-5","default":"claude-opus-5-5","source":"default"},
           {"key":"hook.release-guard.MODE","group":"hook","type":"locked","value":null,"default":null,"source":"locked","rule":"hook-release-guard","file":".claude/hooks/release-guard.py","reason":"A pushed tag cannot be taken back."}],
         "schedule":[
           {"key":"pace.BURN_OVER_PCT","value":300,"from":1795516000,"until":1795586400,"by":"agent-web","state":"in_force"},
@@ -456,6 +445,20 @@ mod tests {
     const B: &str = "pace.BURN_OVER_PCT";
 
     #[test]
+    fn a_model_setting_takes_any_full_claude_id_and_no_short_name() {
+        let c = conf();
+        let set = |v: &str| set_argv(&c, &set_of("dispatch.OPUS_MODEL", v, "", ""));
+        assert_eq!(
+            set("claude-opus-9").unwrap(),
+            ["settings", "set", "dispatch.OPUS_MODEL", "claude-opus-9"]
+        );
+        assert_eq!(
+            set("opus").unwrap_err(),
+            "dispatch.OPUS_MODEL takes a full Claude model id, such as claude-opus-5-5, not 'opus'"
+        );
+    }
+
+    #[test]
     fn a_window_and_a_standing_override_become_the_cli_argv() {
         let c = conf();
         let w = set_argv(&c, &set_of(B, "300", "", "2026-11-24T22:00")).unwrap();
@@ -466,7 +469,7 @@ mod tests {
         let w = set_argv(
             &c,
             &set_of(
-                "pace.SESSION_RATE",
+                "dispatch.MAX_LOAD",
                 "0.5",
                 "2026-11-24T09:00",
                 "2026-11-24T18:00",
@@ -548,11 +551,34 @@ mod tests {
         for (k, v) in [
             ("pace.PACE_SLACK_PCT", "0"),
             ("pace.PACE_SLACK_PCT", "50"),
-            ("pace.SESSION_RATE", "0.25"),
+            ("dispatch.MAX_LOAD", "0.25"),
             ("runner.shepherd.ENABLED", "false"),
             ("dispatch.MODE", "hold"),
         ] {
             assert!(set_argv(&c, &set_of(k, v, "", "")).is_ok(), "{k} {v}");
+        }
+    }
+
+    #[test]
+    fn a_runners_switch_with_no_row_is_set_and_ended_and_takes_only_yes_or_no() {
+        let c = conf();
+        let k = "runner.dream.ENABLED";
+        assert_eq!(
+            set_argv(&c, &set_of(k, "no", "", "")).unwrap(),
+            ["settings", "set", k, "no"]
+        );
+        let end = End {
+            key: k.into(),
+            from: None,
+        };
+        assert_eq!(end_argv(&c, &end).unwrap(), ["settings", "end", k]);
+        assert!(set_argv(&c, &set_of(k, "off", "", ""))
+            .unwrap_err()
+            .contains("takes one of yes, no"));
+        for bad in ["runner..ENABLED", "runner.a/b.ENABLED", "runner.dream.NOPE"] {
+            assert!(set_argv(&c, &set_of(bad, "no", "", ""))
+                .unwrap_err()
+                .contains("not a setting"));
         }
     }
 
@@ -570,10 +596,10 @@ mod tests {
             (set_of(B, "010", "", ""), "takes a whole number"),
             (set_of(B, "", "", ""), "takes a whole number"),
             (
-                set_of("pace.SESSION_RATE", "1.2.3", "", ""),
+                set_of("dispatch.MAX_LOAD", "1.2.3", "", ""),
                 "takes a number",
             ),
-            (set_of("pace.SESSION_RATE", ".5", "", ""), "takes a number"),
+            (set_of("dispatch.MAX_LOAD", ".5", "", ""), "takes a number"),
             (
                 set_of("runner.shepherd.ENABLED", "yes", "", ""),
                 "takes true or false",

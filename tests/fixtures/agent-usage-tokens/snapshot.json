@@ -1,0 +1,238 @@
+{
+  "schema": 1,
+  "date": "2026-01-01",
+  "window": {
+    "start": "2026-01-01T00:00:00+00:00",
+    "end": "2026-01-02T00:00:00+00:00"
+  },
+  "errors": [],
+  "peers": {
+    "read": [],
+    "unread": {}
+  },
+  "fleet_cost": {
+    "total": {
+      "usd": 9.0,
+      "unattributed": 1.0,
+      "sessions": 2
+    },
+    "by_session": [
+      {
+        "sid": "one",
+        "usd": 6.0
+      },
+      {
+        "sid": "two",
+        "usd": 2.0
+      }
+    ]
+  },
+  "totals": {
+    "responses": 6,
+    "context": 1200,
+    "output": 50,
+    "tool_chars": 48,
+    "carried_tokens": 120,
+    "input": 100,
+    "cache_write": 200,
+    "cache_read": 900,
+    "tool_calls": 4,
+    "cost_usd": 9.0,
+    "sessions": 2
+  },
+  "context_per_response": 200,
+  "carried_share": 0.1,
+  "carried_x": 10,
+  "start_context_median": 600,
+  "start_context_by_origin": {
+    "run": {
+      "sessions": 25,
+      "median": 600
+    }
+  },
+  "merged_prs": 2,
+  "cost_per_merged_pr": 4.5,
+  "context_per_merged_pr": 600,
+  "responses_per_merged_pr": 3.0,
+  "tool_chars_per_call": 12,
+  "reads": {
+    "reads": 4,
+    "locate_then_read": 2,
+    "reread_same_lines": 1,
+    "locate_then_read_ctx": 30,
+    "reread_same_lines_ctx": 10,
+    "read_after_compaction": 0,
+    "read_after_subagent": 0,
+    "read_rule_doc": 0
+  },
+  "locate_read_share": 0.5,
+  "reread_share": 0.25,
+  "hot_targets": [
+    {
+      "path": "demo.md",
+      "sessions": 2,
+      "ctx": 60
+    }
+  ],
+  "compactions": 1,
+  "hand_to_compact": {
+    "sessions": 1,
+    "compacted": 1,
+    "prompts_median": 2,
+    "responses_median": 4
+  },
+  "context_split": {
+    "start": 600,
+    "tool": 120,
+    "conversation": 480
+  },
+  "cache_write_by_cause": {
+    "start": 100,
+    "later": 100
+  },
+  "responses_per_session": {
+    "count": 2,
+    "p50": 3,
+    "p90": 5,
+    "single": 1
+  },
+  "hook_turns": {
+    "stop_feedback": 1,
+    "tool_denied": 0
+  },
+  "by_project": {
+    "demo": {
+      "responses": 6,
+      "context": 1200,
+      "output": 50,
+      "tool_chars": 48,
+      "carried_tokens": 120,
+      "sessions": 2,
+      "cost_usd": 9.0
+    }
+  },
+  "by_tool": [
+    {
+      "tool": "Bash",
+      "calls": 2,
+      "chars": 32,
+      "carried_tokens": 80,
+      "ms": 120,
+      "timed": 2,
+      "allocated_cost_usd": 4.0
+    },
+    {
+      "tool": "Read",
+      "calls": 2,
+      "chars": 16,
+      "carried_tokens": 40,
+      "ms": 0,
+      "timed": 0,
+      "allocated_cost_usd": 2.0
+    }
+  ],
+  "by_tool_unallocated_usd": 3.0,
+  "by_skill": [
+    {
+      "skill": "one-shot",
+      "spans": 1,
+      "sessions": 1,
+      "responses": 4,
+      "context": 700,
+      "output": 40,
+      "allocated_cost_usd": 5.1304
+    },
+    {
+      "skill": "(no skill)",
+      "spans": 0,
+      "sessions": 1,
+      "responses": 2,
+      "context": 500,
+      "output": 10,
+      "allocated_cost_usd": 0.8696
+    }
+  ],
+  "by_skill_unallocated_usd": 3.0,
+  "by_command": [
+    {
+      "head": "rg",
+      "calls": 2,
+      "chars": 32,
+      "carried_tokens": 80,
+      "ms": 120,
+      "timed": 2
+    }
+  ],
+  "by_tool_filetype": {
+    "Read": [
+      {
+        "filetype": "md",
+        "calls": 2,
+        "chars": 16,
+        "carried_tokens": 40,
+        "ms": 0,
+        "timed": 0
+      }
+    ]
+  },
+  "by_model": {
+    "model": {
+      "responses": 6
+    }
+  },
+  "by_account": {
+    "account": {
+      "sessions": 2
+    }
+  },
+  "by_kind": {
+    "run": {
+      "sessions": 2
+    }
+  },
+  "long_runs": {
+    "turns_over": 150,
+    "stretches": 2,
+    "long": 0
+  },
+  "langfuse": {
+    "gateway": {
+      "calls": 10,
+      "errors": 1,
+      "by_error": {
+        "HTTPException": 1
+      }
+    }
+  },
+  "line": "tokens 2026-01-01: 1.2k context over 6 responses, 200/response, carried 10% (10x its size), start median 600, $4.50/merged PR (2), 0 long runs without compaction",
+  "lanes": [
+    {
+      "model": "claude-opus-5-5",
+      "version": "2.1.357",
+      "thread": "main",
+      "replies": 6,
+      "usd": 3.0,
+      "usd_per_reply": 0.5
+    }
+  ],
+  "landed_tasks": [
+    {
+      "model": "claude-opus-5-5",
+      "size": "s",
+      "tasks": 1,
+      "unpriced": 0,
+      "usd": 3.0,
+      "median_usd": 3.0,
+      "mean_usd": 3.0
+    }
+  ],
+  "work": [
+    {
+      "project": "demo",
+      "work": "fix",
+      "usd": 3.0,
+      "sessions": 2,
+      "items": 1
+    }
+  ]
+}

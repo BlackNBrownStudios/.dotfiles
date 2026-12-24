@@ -227,13 +227,9 @@ pub(crate) mod tests {
             train_branch: "train/",
             slot_label: "landing-slot",
             queue_label: "landing-queue",
-            urgent_label: "urgent",
-            ci_lib: "",
             map: "",
-            panel_lib: "",
+            lib_dir: "",
             ttl: 300,
-            base_ttl: 3600,
-            idle_min: 240,
             gated_re: "^(after|pr)/",
         }
     }
@@ -412,7 +408,7 @@ pub(crate) mod tests {
     #[test]
     fn landing_of_reads_the_gate_repos_line_and_nothing_of_a_repo_it_cannot_read() {
         let s = Scratch::new("fills-landing-of");
-        let pg = r#"[{"branch":"a","number":3978,"state":"OPEN","labels":["landing-slot"]},{"branch":"b","number":3979,"state":"OPEN","labels":["landing-queue"]},{"branch":"c","number":3980,"state":"OPEN","labels":["landing-queue","urgent"]},{"branch":"d","number":3970,"state":"MERGED","labels":["landing-queue"]}]"#;
+        let pg = r#"[{"branch":"a","number":3978,"state":"OPEN","labels":["landing-slot"]},{"branch":"b","number":3979,"state":"OPEN","labels":["landing-queue"]},{"branch":"c","number":3980,"state":"OPEN","labels":["landing-queue","landing-urgent"]},{"branch":"d","number":3970,"state":"MERGED","labels":["landing-queue"]}]"#;
         let body = format!(
             "case \"$2\" in O/unity-core-playground) echo '{pg}' ;; O/unity-core) echo '[]' ;; O/unlisted) exit 3 ;; *) exit 1 ;; esac"
         );

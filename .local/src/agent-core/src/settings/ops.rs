@@ -1,5 +1,5 @@
-//! The rest of the settings layer's readers, and its two writers of a record (the history and the
-//! hook report): the body of each `agent-core settings <verb>`, whose every answer
+//! The rest of the settings layer's readers, and its writer of a record (the history): the body of
+//! each `agent-core settings <verb>`, whose every answer
 //! tests/fixtures/settings-answers.jsonl holds.
 
 use super::ordered::Doc;
@@ -41,12 +41,6 @@ impl Paths {
     pub fn history(&self) -> PathBuf {
         crate::paths::env_path("SETTINGS_HISTORY")
             .unwrap_or_else(|| PathBuf::from(format!("{}/history.jsonl", self.dir())))
-    }
-
-    /// SETTINGS_HOOK_REPORT, else `hook-report.jsonl` beside the overrides.
-    pub fn hook_report(&self) -> PathBuf {
-        crate::paths::env_path("SETTINGS_HOOK_REPORT")
-            .unwrap_or_else(|| PathBuf::from(format!("{}/hook-report.jsonl", self.dir())))
     }
 }
 
@@ -153,21 +147,6 @@ pub fn log(
     append(&paths.history(), &line)
 }
 
-/// One line in the hook report, the denial NAME would have made in report mode (TEXT's first 500
-/// characters); silent, as a hook must never fail on its report.
-pub fn hook_report(paths: &Paths, name: &str, text: &str) {
-    let text: String = text.chars().take(500).collect();
-    let sid = std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default();
-    let line = format!(
-        "{{\"at\":{},\"hook\":{},\"mode\":\"report\",\"session\":{},\"text\":{}}}",
-        paths.now,
-        js(name),
-        js(&sid),
-        js(&text)
-    );
-    let _ = append(&paths.hook_report(), &line);
-}
-
 /// The path array of dot path `p` in the JSON file, compact (`null` when a step before the last is
 /// not in it): what `settings promote` edits. Err when the file is not JSON.
 pub fn path_of_file(file: &Path, p: &str) -> Result<String, String> {
@@ -211,45 +190,6 @@ fn set_path(doc: &mut Value, q: &[Value], v: Value) {
         }
         _ => {}
     }
-}
-
-/// Days since 1970-01-01 of a civil date (the civil-from-days inverse), truncating toward zero as
-/// awk's int() does.
-fn days(y: i64, m: i64, d: i64) -> i64 {
-    let y = y - i64::from(m <= 2);
-    (y / 400) * 146097 + (y % 400) * 365 + (y % 400) / 4 - (y % 400) / 100
-        + (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5
-        + d
-        - 1
-        - 719468
-}
-
-/// A burn-down bar, `<base> -<n>/week from <YYYY-MM-DD>`, stepped to `today` (days since 1970):
-/// <base> less <n> for each whole week since the date, never below 0; any other value as it is.
-fn bar(v: &str, today: i64) -> String {
-    let w: Vec<&str> = v.split(' ').collect();
-    let date: Vec<&str> = w.get(3).map_or_else(Vec::new, |d| d.split('-').collect());
-    let step = w
-        .get(1)
-        .and_then(|s| s.strip_prefix('-'))
-        .and_then(|s| s.strip_suffix("/week"));
-    let shaped = w.len() == 4
-        && crate::digits(w[0])
-        && step.is_some_and(crate::digits)
-        && w[2] == "from"
-        && date.len() == 3
-        && [4, 2, 2]
-            .iter()
-            .zip(&date)
-            .all(|(n, p)| p.len() == *n && crate::digits(p));
-    if !shaped {
-        return v.to_string();
-    }
-    let n = |s: &str| s.parse::<i64>().unwrap_or(0);
-    let weeks = (today - days(n(date[0]), n(date[1]), n(date[2]))) / 7;
-    (n(w[0]) - weeks.max(0) * n(step.unwrap_or("0")))
-        .max(0)
-        .to_string()
 }
 
 impl Settings {
@@ -395,9 +335,9 @@ impl Settings {
     }
 
     /// FILE, a json conf, with the live overrides of its GROUP.* keys laid on, compact on one line
-    /// in FILE's key order (fleet-dispatch's `workers` ranks by that order): each value as its type
-    /// (a bool or a number as JSON, the rest a string), a later row's path found in the document the
-    /// earlier ones made. Err on a malformed row of one or when FILE is not JSON.
+    /// in FILE's key order: each value as its type (a bool or a number as JSON, the rest a string), a
+    /// later row's path found in the document the earlier ones made. Err on a malformed row of one or
+    /// when FILE is not JSON.
     pub fn json_overlay(&self, group: &str, file: &Path) -> Result<String, String> {
         let rows = self.overrides(group)?;
         let (text, mut doc) = read_json(file)?;
@@ -425,10 +365,9 @@ impl Settings {
     }
 
     /// FILE's bare `name=value` lines (the KPI bars), each value replaced by the live override of
-    /// its kpi.<name> row, a burn-down bar stepped to today; nothing for an unreadable FILE.
+    /// its kpi.<name> row; nothing for an unreadable FILE.
     pub fn kpi_lines(&self, file: &Path) -> Result<String, String> {
         let ov = self.overrides("kpi")?;
-        let today = self.paths.now / 86400;
         let Ok(text) = std::fs::read_to_string(file) else {
             return Ok(String::new());
         };
@@ -447,7 +386,7 @@ impl Settings {
             let o = ov
                 .iter()
                 .find(|(key, _)| key.strip_prefix("kpi.") == Some(k));
-            let v = o.map_or_else(|| bar(v, today), |(_, val)| val.clone());
+            let v = o.map_or(v, |(_, val)| val.as_str());
             out.push_str(&format!("{k}={v}\n"));
         }
         Ok(out)
@@ -467,12 +406,11 @@ impl Settings {
         out
     }
 
-    /// deny, report or off, for hook.NAME.MODE: a hook with no row, a locked row or an unreadable
+    /// deny or off, for hook.NAME.MODE: a hook with no row, a locked row or an unreadable
     /// value runs as deny, so a hook never relaxes by accident.
     pub fn hook_mode(&self, name: &str) -> &'static str {
         let key = format!("hook.{name}.MODE");
         match self.get(&key).as_deref() {
-            Ok("report") => "report",
             Ok("off") => "off",
             _ => "deny",
         }
@@ -606,20 +544,6 @@ mod tests {
         assert!(glob("a*b*c", "a-b-c"));
         assert!(!glob("a*b*c", "a-c"));
         assert!(glob("exact", "exact") && !glob("exact", "exactly"));
-    }
-
-    #[test]
-    fn a_burn_down_bar_steps_by_whole_weeks_and_stops_at_zero() {
-        let today = days(2026, 12, 15);
-        assert_eq!(bar("10 -2/week from 2026-12-01", today), "6");
-        assert_eq!(bar("10 -2/week from 2027-01-01", today), "10");
-        assert_eq!(bar("40 -50/week from 2020-01-01", today), "0");
-        assert_eq!(
-            bar("10 -2/week from 2026-12", today),
-            "10 -2/week from 2026-12"
-        );
-        assert_eq!(days(1970, 1, 1), 0);
-        assert_eq!(days(2000, 3, 1), 11017);
     }
 
     #[test]

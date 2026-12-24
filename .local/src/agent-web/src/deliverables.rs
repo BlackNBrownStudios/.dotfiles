@@ -51,7 +51,7 @@ struct Shown<'a> {
     coverage: &'a hub_core::deliverables::Coverage,
     says: &'a hub_core::display::Shown,
     coverage_says: &'a hub_core::display::Shown,
-    legend: &'a str,
+    no_epic_says: &'a Option<hub_core::display::Shown>,
     table: Summary,
 }
 
@@ -67,7 +67,7 @@ fn shown(all: &Deliverables, q: &DeliverableQuery) -> serde_json::Value {
         coverage: &all.coverage,
         says: &all.says,
         coverage_says: &all.coverage_says,
-        legend: all.legend,
+        no_epic_says: &all.no_epic_says,
         table,
     })
     .unwrap_or_default()

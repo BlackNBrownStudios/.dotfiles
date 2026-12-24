@@ -592,55 +592,6 @@ pub(super) fn close_day(on: Option<&str>) -> Result<chrono::NaiveDate> {
     Ok(day)
 }
 
-/// `notes ptask <name> redate --on <day> <id>` - move a closed row's `done:` day. `done` takes
-/// the day itself now; this is for a row an earlier writer stamped with the wrong one (the
-/// credit backfill stamped its apply day). Only a closed row that already carries a `done:`
-/// day is touched, and only that day changes.
-pub fn redate(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    id: &str,
-    on: &str,
-    dry_run: bool,
-) -> Result<i32> {
-    let day = close_day(Some(on))?;
-    if !md::is_row_id(id) {
-        bail!("redate takes a row id such as ar-142, not '{id}'");
-    }
-    let Some((sheet, content)) = sheet_and_content(p, name)? else {
-        bail!("'{name}' has no task sheet yet");
-    };
-    let hit = |l: &str| {
-        l.trim_start().starts_with("- [x]")
-            && md::row_id(l).as_deref() == Some(id)
-            && done_on(l).is_some()
-    };
-    let Some((new, matched)) = md::edit_first_in_section(&content, sheet::TASKS, hit, |l| {
-        // Only inside the trailing marker: a title that quotes `done:<day>` stays as written.
-        let old = md::marker_token(l, "done:")?;
-        let at = l.rfind("<!--")?;
-        let marker = l[at..].replacen(&format!("done:{old}"), &done_token(day), 1);
-        Some(format!("{}{marker}", &l[..at]))
-    }) else {
-        eprintln!("no closed task with id {id} and a done day in {name}");
-        return Ok(1);
-    };
-    if dry_run {
-        let old = done_on(&matched).map(|d| d.to_string()).unwrap_or_default();
-        println!("{id}\t{old}\t{day}");
-        return Ok(0);
-    }
-    if new == content {
-        println!("unchanged {}", matched.trim());
-        return Ok(0);
-    }
-    write_sheet(&sheet, &new)?;
-    log.info("ptask", &format!("redated in {} ({name})", sheet.display()));
-    println!("redated {id} to {day}");
-    Ok(0)
-}
-
 /// `notes ptask <name> reopen <id> --why "<why>"` - undo a false close: the closed row with that
 /// id goes back to todo (`[ ]`), and what `done` or `drop` stamped on its marker comes off, so a
 /// proof that was never its work stops reading as delivery (2026-11-07: ucp-1207 kept pr:652,
@@ -715,6 +666,17 @@ pub fn reopen(
     }
     eprintln!("no closed task with id {id} in {name}, on its sheet or in its archive");
     Ok(1)
+}
+
+/// Take the `#at/` gates off the open row `id`, for a [`reopen`] of a row whose cause is back
+/// (`--drop-hold`). A date set for the last trip says nothing about this one, and dispatch starts no
+/// row before it (ucp-4844: a release with no server sat two days under one). `#after/` and `#ask/`
+/// stay: each clears on its own event.
+pub fn drop_holds(p: &Profile, log: &Logger, name: &str, id: &str, why: &str) -> Result<()> {
+    let held =
+        |l: &str| md::row_id(l).as_deref() == Some(id) && crate::at_gate::tags(l).next().is_some();
+    rewrite_rows(p, log, name, "tagged", why, held, crate::at_gate::dropped)?;
+    Ok(())
 }
 
 /// The first closed row `closed` matches in an agent note of `name`, under either archive

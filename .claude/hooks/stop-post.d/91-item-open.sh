@@ -20,7 +20,7 @@
 # Blocks once per turn (stop_hook_active guards the loop), the JSON-on-stdout protocol of
 # 88-ask-filed.sh, with the closes to choose from.
 #
-# Off or report: hook.item-open.MODE (settings set hook.item-open.MODE off --for 2h), read by
+# Off: hook.item-open.MODE (settings set hook.item-open.MODE off --for 2h), read by
 # pre-stop-checks.sh, which runs this script.
 
 set -uo pipefail

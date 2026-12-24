@@ -5,6 +5,7 @@
 //! --dry-run lists each row and its source; --check prints one doctor line (agentctl-project-index,
 //! fleet-bench's doctor_fail counts a FAIL) and fails when any row would be written.
 
+use super::add;
 use super::admitops::v;
 use super::brief::{self, Record};
 use super::cli::{active_checked, twins, EX_NO};
@@ -62,9 +63,7 @@ impl Side for Live<'_> {
     }
 
     fn items(&self) -> Option<String> {
-        // list is native in the front this verb runs inside (`store backfill-briefs`), so the front itself
-        // answers it; the bash entry no longer has the verb.
-        let mut cmd = Command::new(std::env::current_exe().ok()?);
+        let mut cmd = Command::new(add::own_entry().ok()?.0);
         cmd.args(["list", "--json", "--state", "all", "--since", "3650d"])
             .stdin(Stdio::null());
         cmd.stdout(Stdio::piped());
@@ -126,8 +125,7 @@ impl Side for Live<'_> {
     }
 
     fn set(&self, slug: &str, pairs: &[String]) -> bool {
-        // set is native in this front too.
-        let Ok(exe) = crate::front::own_exe() else {
+        let Ok((exe, _)) = add::own_entry() else {
             return false;
         };
         let mut cmd = Command::new(exe);

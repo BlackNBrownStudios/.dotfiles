@@ -8,11 +8,11 @@
 //! tests/fixtures/settings-answers.jsonl (`.local/src/docs/settings.md`).
 //!
 //! An error comes back as its words; the caller adds its own name ([`say`]). The rest of the
-//! readers, and the writers of the history and the hook report, are in `ops`.
+//! readers, and the writer of the history, are in `ops`.
 
 mod ops;
 mod ordered;
-pub use ops::{agent_session, hook_report, live_rows, log, path_of_file, stale, AGENT_ENV};
+pub use ops::{agent_session, live_rows, log, path_of_file, stale, AGENT_ENV};
 
 use crate::{digits, truthy};
 use serde_json::Value;
@@ -100,6 +100,8 @@ struct Row {
     rule: String,
     file: String,
     reason: String,
+    /// `raise_needs_end`: a set above the default is a window, never standing ([`Settings::needs_end`]).
+    raise_needs_end: bool,
 }
 
 /// One live override row of a key: its value and where it came from (`override`, `window <until>`).
@@ -123,6 +125,9 @@ pub struct Settings {
 /// The conf group whose every file has an on and off switch with no registry row.
 const RUNNER: &str = "runner";
 
+/// What a runner's switch takes.
+pub const SWITCH_VALUES: [&str; 2] = ["yes", "no"];
+
 /// The implicit row of a runner's switch: yes or no, anyone's to set, its default the conf's
 /// ENABLED line, else yes. A new runner is switchable with nothing added to the registry.
 fn switch_row() -> Row {
@@ -130,7 +135,7 @@ fn switch_row() -> Row {
         ty: "enum".into(),
         min: String::new(),
         max: String::new(),
-        values: "yes,no".into(),
+        values: SWITCH_VALUES.join(","),
         conf: RUNNER.into(),
         default: None,
         path: String::new(),
@@ -138,11 +143,12 @@ fn switch_row() -> Row {
         rule: "settings-who-any".into(),
         file: String::new(),
         reason: String::new(),
+        raise_needs_end: false,
     }
 }
 
 /// `runner.<id>.ENABLED` with an id a conf file can be named by.
-fn is_switch(key: &str) -> bool {
+pub fn is_switch(key: &str) -> bool {
     key.strip_prefix("runner.")
         .and_then(|k| k.strip_suffix(".ENABLED"))
         .is_some_and(|id| {
@@ -178,6 +184,20 @@ fn int_ok(v: &str) -> bool {
     let d = v.strip_prefix('-').unwrap_or(v);
     digits(d) && (d == "0" || !d.starts_with('0'))
 }
+
+/// A Claude model id in full, any one of them, with its context suffix when it has one
+/// (`claude-opus-5-5`, `claude-opus-5-5[1m]`). No list of ids: a new model needs no change here.
+pub fn model_ok(v: &str) -> bool {
+    let id = v.strip_suffix("[1m]").unwrap_or(v);
+    id.strip_prefix("claude-").is_some_and(|n| {
+        !n.is_empty()
+            && n.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.'))
+    })
+}
+
+/// What a `model` row takes, in words.
+pub const MODEL_WORDS: &str = "a full Claude model id, such as claude-opus-5-5";
 
 /// `,values,` holds `,v,`: the membership test the registry's `values` lists were written for.
 fn among(values: &str, v: &str) -> bool {
@@ -324,6 +344,7 @@ impl Row {
             rule: s(r.get("rule")),
             file: s(r.get("file")),
             reason: s(r.get("reason")),
+            raise_needs_end: r.get("raise_needs_end").and_then(Value::as_bool) == Some(true),
         }
     }
 }
@@ -446,6 +467,7 @@ impl Settings {
             }
             "bool" => v == "true" || v == "false",
             "enum" => !v.is_empty() && among(&r.values, v),
+            "model" => model_ok(v),
             "list" => {
                 if v.is_empty() || v.contains(['|', '\n']) {
                     return false;
@@ -474,6 +496,7 @@ impl Settings {
             "float" => "a number".into(),
             "bool" => "true or false".into(),
             "enum" => format!("one of {spaced}"),
+            "model" => MODEL_WORDS.into(),
             "list" if values.is_empty() => "a comma-separated list".into(),
             "list" => format!("a comma-separated list of {spaced}"),
             _ => "a value its registry row cannot type".into(),
@@ -504,26 +527,18 @@ impl Settings {
                 r.max
             ));
         }
-        // class_cfg --mix refuses a file whose starve days pass its window days, so the pair is
-        // checked against the other's value in force
-        let pair = match key {
-            "classes.window_days" => Some(("classes.starve_days", true)),
-            "classes.starve_days" => Some(("classes.window_days", false)),
-            _ => None,
-        };
-        if let Some((other_key, window)) = pair {
-            let other = self.get(other_key).unwrap_or_default();
-            if !other.is_empty() {
-                let (a, b) = (num(v), num(&other));
-                if window && a < b {
-                    return Err(format!("classes.window_days {v} is under classes.starve_days {other}: the mix needs the starve days inside its window"));
-                }
-                if !window && a > b {
-                    return Err(format!("classes.starve_days {v} is over classes.window_days {other}: the mix needs the starve days inside its window"));
-                }
-            }
-        }
         Ok(())
+    }
+
+    /// Why a standing set of KEY to V is refused, on a row with `raise_needs_end`: V is above the
+    /// default and nothing would end it; None when it may stand.
+    pub fn needs_end(&self, key: &str, v: &str) -> Option<String> {
+        self.row(key).filter(|r| r.raise_needs_end)?;
+        let default = self.default(key);
+        // a default that does not read bounds nothing, so any value above 0 needs an end
+        (num(v) > num(&default)).then(|| {
+            format!("{key} above its default of {default} needs an end, so a forgotten raise stops by itself: add --for 4h or --until <time>")
+        })
     }
 
     pub fn row_ok(&self, k: &str, v: &str, f: &str, u: &str) -> bool {
@@ -786,12 +801,12 @@ mod tests {
         "dispatch": {"path": "dispatch.conf", "prefix": "DISPATCH_"}
       },
       "settings": [
-        {"key": "pace.WAKE_BUDGET", "type": "int", "min": 0, "max": 6, "conf": "pace", "who": "human"},
+        {"key": "pace.WAKE_SETTLE_MIN", "type": "int", "min": 0, "max": 6, "conf": "pace", "who": "human"},
         {"key": "pace.SLACK", "type": "float", "conf": "pace"},
-        {"key": "runner.shepherd.FLEET_SHEPHERD_STUCK_MIN", "type": "int", "conf": "runner"},
+        {"key": "pace.CAP", "type": "int", "default": 10, "raise_needs_end": true},
+        {"key": "runner.shepherd.FLEET_SHEPHERD_DEBOUNCE_MIN", "type": "int", "conf": "runner"},
         {"key": "runner.shepherd.ENABLED", "type": "enum", "values": ["yes", "no"], "conf": "runner"},
         {"key": "classes.window_days", "type": "int", "min": 1, "max": 90, "conf": "classes"},
-        {"key": "classes.starve_days", "type": "int", "min": 1, "max": 90, "conf": "classes"},
         {"key": "classes.bug.share", "type": "float", "conf": "classes", "path": "classes.bug.share"},
         {"key": "source.codex.reserve", "type": "int", "conf": "source"},
         {"key": "dispatch.MAX_LOAD", "type": "int", "conf": "dispatch"},
@@ -810,14 +825,14 @@ mod tests {
             "settings.json",
             &REGISTRY.replace("RUNNERS", &dir.join("runners").display().to_string()),
         );
-        w("pace.conf", "# why\nWAKE_BUDGET=3\nSLACK=\"0.5\"\n");
+        w("pace.conf", "# why\nWAKE_SETTLE_MIN=3\nSLACK=\"0.5\"\n");
         w(
             "runners/shepherd.conf",
-            "FLEET_SHEPHERD_STUCK_MIN=30\nENABLED='no '\n",
+            "FLEET_SHEPHERD_DEBOUNCE_MIN=30\nENABLED='no '\n",
         );
         w(
             "classes.json",
-            r#"{"window_days": 14, "starve_days": 5, "classes": [{"name": "bug", "share": 0.25}]}"#,
+            r#"{"window_days": 14, "classes": [{"name": "bug", "share": 0.25}]}"#,
         );
         w("sources", "codex host x reserve=7 cap=3\nclaude host y\n");
         w("dispatch.conf", "DISPATCH_MAX_LOAD=24\n");
@@ -850,10 +865,11 @@ mod tests {
     #[test]
     fn each_conf_form_reads_its_default() {
         let (_f, s) = fx("forms", "");
-        assert_eq!(s.get("pace.WAKE_BUDGET").unwrap(), "3");
+        assert_eq!(s.get("pace.WAKE_SETTLE_MIN").unwrap(), "3");
         assert_eq!(s.get("pace.SLACK").unwrap(), "0.5");
         assert_eq!(
-            s.get("runner.shepherd.FLEET_SHEPHERD_STUCK_MIN").unwrap(),
+            s.get("runner.shepherd.FLEET_SHEPHERD_DEBOUNCE_MIN")
+                .unwrap(),
             "30"
         );
         assert_eq!(s.get("classes.window_days").unwrap(), "14");
@@ -862,47 +878,50 @@ mod tests {
         assert_eq!(s.get("dispatch.MAX_LOAD").unwrap(), "24");
         assert_eq!(s.get("source.ALERT").unwrap(), "a,b");
         assert_eq!(s.get("session.IDLE").unwrap(), "60");
-        assert_eq!(s.source("pace.WAKE_BUDGET").as_deref(), Some("default"));
+        assert_eq!(s.source("pace.WAKE_SETTLE_MIN").as_deref(), Some("default"));
     }
 
     #[test]
     fn a_window_beats_the_standing_override_and_an_ended_one_falls_back() {
         let (_f, s) = fx(
             "layers",
-            "pace.WAKE_BUDGET|5|1||me\npace.WAKE_BUDGET|1|900|1100|me\nsource.ALERT|c|1|999|me\n",
+            "pace.WAKE_SETTLE_MIN|5|1||me\npace.WAKE_SETTLE_MIN|1|900|1100|me\nsource.ALERT|c|1|999|me\n",
         );
-        assert_eq!(s.get("pace.WAKE_BUDGET").unwrap(), "1");
-        assert_eq!(s.source("pace.WAKE_BUDGET").as_deref(), Some("window 1100"));
+        assert_eq!(s.get("pace.WAKE_SETTLE_MIN").unwrap(), "1");
+        assert_eq!(
+            s.source("pace.WAKE_SETTLE_MIN").as_deref(),
+            Some("window 1100")
+        );
         assert_eq!(s.get("source.ALERT").unwrap(), "a,b");
         assert_eq!(
             s.overrides("pace").unwrap(),
-            vec![("pace.WAKE_BUDGET".into(), "1".into())]
+            vec![("pace.WAKE_SETTLE_MIN".into(), "1".into())]
         );
         assert_eq!(s.override_of("source.ALERT").unwrap(), None);
     }
 
     #[test]
     fn a_bad_value_or_row_is_refused_naming_its_file() {
-        let (f, s) = fx("bad", "pace.WAKE_BUDGET|08|1||me\n");
-        let e = s.get("pace.WAKE_BUDGET").unwrap_err();
+        let (f, s) = fx("bad", "pace.WAKE_SETTLE_MIN|08|1||me\n");
+        let e = s.get("pace.WAKE_SETTLE_MIN").unwrap_err();
         assert!(
-            e.starts_with("a pace.WAKE_BUDGET row in ") && e.contains("settings end"),
+            e.starts_with("a pace.WAKE_SETTLE_MIN row in ") && e.contains("settings end"),
             "{e}"
         );
         assert!(s.overrides("pace").is_err());
-        assert_eq!(s.source("pace.WAKE_BUDGET"), None);
-        let e = s.require("pace.WAKE_BUDGET").unwrap_err();
+        assert_eq!(s.source("pace.WAKE_SETTLE_MIN"), None);
+        let e = s.require("pace.WAKE_SETTLE_MIN").unwrap_err();
         assert!(
-            e.ends_with("\nno readable value for pace.WAKE_BUDGET"),
+            e.ends_with("\nno readable value for pace.WAKE_SETTLE_MIN"),
             "{e}"
         );
         std::fs::write(f.dir.join("overrides"), "").unwrap();
-        std::fs::write(f.dir.join("pace.conf"), "WAKE_BUDGET=1.5\n").unwrap();
-        let e = s.get("pace.WAKE_BUDGET").unwrap_err();
+        std::fs::write(f.dir.join("pace.conf"), "WAKE_SETTLE_MIN=1.5\n").unwrap();
+        let e = s.get("pace.WAKE_SETTLE_MIN").unwrap_err();
         assert_eq!(
             e,
             format!(
-                "pace.WAKE_BUDGET is not set to a whole number in {}/pace.conf",
+                "pace.WAKE_SETTLE_MIN is not set to a whole number in {}/pace.conf",
                 f.dir.display()
             )
         );
@@ -920,26 +939,26 @@ mod tests {
     fn a_row_of_a_locked_key_stops_nothing() {
         let (_f, s) = fx(
             "locked",
-            "safety.SWITCH|garbage|x||me\npace.WAKE_BUDGET|2|1||me\n",
+            "safety.SWITCH|garbage|x||me\npace.WAKE_SETTLE_MIN|2|1||me\n",
         );
         assert_eq!(s.overrides("pace").unwrap().len(), 1);
-        assert_eq!(s.get("pace.WAKE_BUDGET").unwrap(), "2");
+        assert_eq!(s.get("pace.WAKE_SETTLE_MIN").unwrap(), "2");
     }
 
     #[test]
     fn check_holds_types_bounds_and_the_class_pair() {
         let (_f, s) = fx("check", "");
-        assert!(s.check("pace.WAKE_BUDGET", "6").is_ok());
+        assert!(s.check("pace.WAKE_SETTLE_MIN", "6").is_ok());
         assert_eq!(
-            s.check("pace.WAKE_BUDGET", "7").unwrap_err(),
+            s.check("pace.WAKE_SETTLE_MIN", "7").unwrap_err(),
             format!(
-                "7 is over pace.WAKE_BUDGET's max of 6 (its row in {})",
+                "7 is over pace.WAKE_SETTLE_MIN's max of 6 (its row in {})",
                 s.registry()
             )
         );
         assert_eq!(
-            s.check("pace.WAKE_BUDGET", "x").unwrap_err(),
-            "pace.WAKE_BUDGET takes a whole number, not 'x'"
+            s.check("pace.WAKE_SETTLE_MIN", "x").unwrap_err(),
+            "pace.WAKE_SETTLE_MIN takes a whole number, not 'x'"
         );
         assert!(s.check("pace.SLACK", "-0.5").is_ok());
         assert!(s.check("pace.SLACK", "1.").is_err());
@@ -954,19 +973,35 @@ mod tests {
             "runner.shepherd.ENABLED takes one of yes, no, not 'maybe'"
         );
         assert!(s
-            .check("classes.window_days", "4")
-            .unwrap_err()
-            .contains("under classes.starve_days 5"));
-        assert!(s
-            .check("classes.starve_days", "15")
-            .unwrap_err()
-            .contains("over classes.window_days 14"));
-        assert!(s
             .check("nope.KEY", "1")
             .unwrap_err()
             .starts_with("'nope.KEY' is not a setting in "));
-        assert!(s.who_human("pace.WAKE_BUDGET") && !s.who_human("pace.SLACK"));
+        assert!(s.who_human("pace.WAKE_SETTLE_MIN") && !s.who_human("pace.SLACK"));
         assert!(s.locked("safety.SWITCH") && !s.locked("pace.SLACK"));
+    }
+
+    #[test]
+    fn a_model_id_is_any_full_claude_id() {
+        for v in [
+            "claude-opus-5-5",
+            "claude-sonnet-5-6",
+            "claude-next-7.1",
+            "claude-haiku-4-5-20251001",
+            "claude-opus-5-5[1m]",
+        ] {
+            assert!(model_ok(v), "{v}");
+        }
+        for v in [
+            "",
+            "opus",
+            "claude-",
+            "claude-opus 5",
+            "claude-x;id",
+            "Claude-opus",
+            "claude-a[2m]",
+        ] {
+            assert!(!model_ok(v), "{v}");
+        }
     }
 
     #[test]
@@ -1042,6 +1077,24 @@ mod tests {
         std::fs::remove_file(&conf).unwrap();
         assert_eq!(s.orphans(row, 1000.0), "runner.kick.ENABLED|no|1|\n");
         assert_eq!(s.runner_enabled("kick", &conf), "no");
+    }
+
+    #[test]
+    fn a_raise_above_the_default_needs_an_end_only_where_the_row_says_so() {
+        let (_f, s) = fx("raise", "");
+        let why = s.needs_end("pace.CAP", "11").unwrap();
+        assert!(
+            why.contains("default of 10") && why.contains("--for"),
+            "{why}"
+        );
+        for (key, v) in [
+            ("pace.CAP", "10"),
+            ("pace.CAP", "0"),
+            ("pace.SLACK", "99"),
+            ("no.KEY", "9"),
+        ] {
+            assert_eq!(s.needs_end(key, v), None, "{key} {v}");
+        }
     }
 
     #[test]

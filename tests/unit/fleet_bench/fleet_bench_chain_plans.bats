@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench, the chain's intake and plan links (lib/chain.sh, chain-plans.sh): requested_unstarted_h, plans_unqueued, plan_rows_loose.
+# fleet-bench, the chain's intake and plan links (src/bench/native/chain_run.rs, plan_links.rs): requested_unstarted_h, plans_unqueued, plan_rows_loose.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 # shard-seconds: 14 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
@@ -56,14 +56,14 @@ bats_require_minimum_version 1.5.0
   printf '## Phases\n\n- [x] one\n- [-] two\n' > "$SANDBOX/closed.md"
   jq -nc --arg p "$SANDBOX/open.md" --argjson e "$(date +%s)" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
   jq -nc --arg p "$SANDBOX/closed.md" --argjson e "$(date +%s)" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
-  printf '#!/usr/bin/env bash\necho some-other-session\n' > "$SANDBOX/bin/agent-ask"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/agent-queue"
-  chmod +x "$SANDBOX/bin/agent-ask" "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-queue"
   run "$SUBJECT" chain --json
   assert_success
   assert_equal "$(jq -r '.plans_unqueued["7d"]' <<<"$output")" 1
-  printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/agent-ask"
+  mkdir -p "$HOME/.claude/sessions"; chmod 000 "$HOME/.claude/sessions"   # a registry that cannot be listed
   run "$SUBJECT" chain --json
+  chmod 755 "$HOME/.claude/sessions"
   assert_success
   assert_equal "$(jq -r '.plans_unqueued["7d"]' <<<"$output")" null
 }
@@ -80,9 +80,8 @@ bats_require_minimum_version 1.5.0
     mkdir -p "$HOME/.claude/plans" "$HOME/.claude-x/plans"
     ln -sf "$SANDBOX/$p.md" "$HOME/.claude/plans/$p.md"; ln -sf "$SANDBOX/$p.md" "$HOME/.claude-x/plans/$p.md"
   done
-  printf '#!/usr/bin/env bash\necho some-other-session\n' > "$SANDBOX/bin/agent-ask"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/agent-queue"
-  chmod +x "$SANDBOX/bin/agent-ask" "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-queue"
   jq -cn '{rows: [{type: "chore", state: "open", raw: "- [ ] chore(x): two", details: ["Phase 2 of the plan /p/rowed.md: two"]}]}' > "$SANDBOX/plan-board.json"
   printf '#!/usr/bin/env bash\ncat %q\n' "$SANDBOX/plan-board.json" > "$SANDBOX/bin/plan-board"
   chmod +x "$SANDBOX/bin/plan-board"
@@ -100,18 +99,16 @@ bats_require_minimum_version 1.5.0
 # 2026-12-08: reconcile_plans lost its switch and day cap, so nothing it holds on purpose is left out (merry-wondering-gizmo P9).
 @test "chain: plans_unqueued counts a plan approved before the cutover too, and the table names it as the human's pick" {
   chain_fixture
-  export PLAN_LEDGER="$SANDBOX/approved.jsonl" FLEET_DISPATCH_DIR="$SANDBOX/dispatch" BENCH_DISPATCH_CONF="$SANDBOX/fleet-dispatch.conf"
+  export PLAN_LEDGER="$SANDBOX/approved.jsonl" FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
   export PLAN_CUTOVER_EPOCH=$(( $(date +%s) - 3600 ))
   printf '%s\n' plans_unqueued_max=0 >> "$KPI_THRESHOLDS"
   printf '## Phases\n\n- [x] one\n- [ ] two\n' > "$SANDBOX/old.md"
   printf '## Phases\n\n- [ ] one\n- [ ] two\n' > "$SANDBOX/new.md"
   jq -nc --arg p "$SANDBOX/old.md" --argjson e "$(( PLAN_CUTOVER_EPOCH - 60 ))" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
   jq -nc --arg p "$SANDBOX/new.md" --argjson e "$(date +%s)" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
-  printf '#!/usr/bin/env bash\necho some-other-session\n' > "$SANDBOX/bin/agent-ask"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/agent-queue"
-  chmod +x "$SANDBOX/bin/agent-ask" "$SANDBOX/bin/agent-queue"
-  # what the retired switch and day cap left on disk holds nothing now: an off conf line and today's plans-held record
-  printf 'DISPATCH_PLAN_RECONCILE=0\n' > "$BENCH_DISPATCH_CONF"
+  chmod +x "$SANDBOX/bin/agent-queue"
+  # The retired day cap's plans-held record holds nothing now.
   mkdir -p "$FLEET_DISPATCH_DIR"
   printf '%s\t%s\tday\n%s\t%s\tbig\n' "$SANDBOX/old.md" "$(date +%F)" "$SANDBOX/new.md" "$(date +%F)" > "$FLEET_DISPATCH_DIR/plans-held"
   run "$SUBJECT" chain --check --kpi plans_unqueued
@@ -134,9 +131,8 @@ bats_require_minimum_version 1.5.0
   printf '## Phases\n\n- [ ] one\n' > "$SANDBOX/other.md"
   jq -nc --arg p "$SANDBOX/open.md" --argjson e "$(date +%s)" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
   jq -nc --arg p "$SANDBOX/other.md" --argjson e "$(date +%s)" '{epoch: $e, plan: $p, project: "site", session: "gone"}' >> "$PLAN_LEDGER"
-  printf '#!/usr/bin/env bash\necho some-other-session\n' > "$SANDBOX/bin/agent-ask"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/agent-queue"
-  chmod +x "$SANDBOX/bin/agent-ask" "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-queue"
   # the plans-capped record the old next-day hold wrote, still on disk with today's date for both boards:
   # it holds nothing now, so both plans count and no board is named
   mkdir -p "$FLEET_DISPATCH_DIR"
@@ -193,16 +189,17 @@ loose_fixture() {
   assert_success
 }
 
-@test "chain: plan_rows_loose counts no row of the epic of a one-change plan with Results, and counts it before (plan_open)" {
+@test "chain: plan_rows_loose counts no row of the epic of a plan with no Phases section, which no phase can be added to (ar-11056)" {
   loose_fixture
   printf '# Plan\n\nepic: ar-9\n\nOne change.\n' > "$SANDBOX/done.md"
   run "$SUBJECT" chain --check --kpi plan_rows_loose
-  # NEGATIVE CONTROL: no checklist and no Results yet is live work, so its epic's rows are loose
-  assert_failure 1
-  printf '\n## Results\n\nLanded.\n' >> "$SANDBOX/done.md"
+  assert_success
+  # NEGATIVE CONTROL: the same plan with a checklist and an open phase can take the row, so it is loose
+  printf '\n## Phases\n\n- [ ] P1 one\n- [x] P2 close out ar-92 (takes ar-92)\n' >> "$SANDBOX/done.md"
   rm -f "$FLEET_BENCH_DIR"/chain.*.counts
   run "$SUBJECT" chain --check --kpi plan_rows_loose
-  assert_success
+  assert_failure 1
+  assert_output 'plan_rows_loose 1 (max 0)'
 }
 
 @test "chain: plan_rows_loose counts no row of a standing epic a plan names, only the rows its items filed" {
@@ -244,8 +241,6 @@ loose_from_item_fixture() {
 
 @test "chain: plans_unqueued leaves out a finished plan with loose rows; plan_rows_loose counts those (ar-6523)" {
   loose_from_item_fixture
-  printf '#!/usr/bin/env bash\necho some-other-session\n' > "$SANDBOX/bin/agent-ask"
-  chmod +x "$SANDBOX/bin/agent-ask"
   run "$SUBJECT" chain --json
   assert_success
   assert_equal "$(jq -r '.plan_rows_loose["7d"]' <<<"$output")" 1
@@ -260,8 +255,6 @@ loose_from_item_fixture() {
 
 @test "chain: a ledger plan whose file is gone counts nothing and writes no error to the probe evidence (ar-6523)" {
   loose_from_item_fixture
-  printf '#!/usr/bin/env bash\necho some-other-session\n' > "$SANDBOX/bin/agent-ask"
-  chmod +x "$SANDBOX/bin/agent-ask"
   jq -nc --arg p "$SANDBOX/gone.md" --argjson e "$(date +%s)" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
   run --separate-stderr "$SUBJECT" chain --json
   assert_success

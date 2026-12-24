@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # fleet-close-diff [--self] <rev-a> <rev-b|path>: every live session whose close verdict differs
-# between two versions of the close flow (fleet-sessions CLOSE_JQ and its FLEET_IDLE_CLOSE_MIN and
-# FLEET_CHAT_CLOSE_H defaults), read over the same facts: the fleet state document's sessions.
-# A revision is any git rev of this repo; a path is a checkout or worktree, read as it is on disk.
+# between two versions of the close flow (the fleet crate's src/sessions/close.rs and the thresholds it
+# reads), read over the same facts: the fleet state document's sessions. Each side is its own
+# `fleet-sessions close --judge`, judging by the settings that version reads. A revision is any git
+# rev of this repo since the entry was ported (P268); a path is a checkout or worktree, built as it is on
+# disk. Each side is compiled (cargo), so a run takes about a minute.
 # --self reads each row as that session asking about itself (close --self, what /wind-down auto
 # runs). Prints one tab-separated line per changed session: target, bucket, verdict a -> verdict b,
-# why a -> why b; exit 0 when nothing changed, 1 when something did, 2 on a usage or read error.
+# why a -> why b; exit 0 when nothing changed, 1 when something did, 2 on a usage, read or build error.
 # Every close-flow PR runs it against origin/main and explains each line it prints (fleet-states.md,
-# "Changing the close flow"). A threshold set in the environment overrides both versions' default.
+# "Changing the close flow"). A threshold set in the environment overrides both versions'.
 # Why: bats feeds hand-made rows; this is the same change read over the real fleet.
 set -euo pipefail
 
@@ -16,76 +18,61 @@ state="${FLEET_STATE_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.jso
 
 self=0
 [ "${1:-}" = --self ] && { self=1; shift; }
-[ $# -eq 2 ] || { sed -n '2,11s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+[ $# -eq 2 ] || { sed -n '2,13s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 [ -r "$state" ] || { echo "fleet-close-diff: no state document at $state" >&2; exit 2; }
 
-# source_of <rev|path>: that version's fleet-sessions, the entry of its tool folder
-# (.local/src/fleet-sessions/fleet-sessions, where CLOSE_JQ and the thresholds live), else the
-# single file an older version has at .local/bin/fleet-sessions.
-source_of() {
-  local f
-  for f in .local/src/fleet-sessions/fleet-sessions .local/bin/fleet-sessions; do
-    if [ -d "$1" ]; then [ -f "$1/$f" ] && [ ! -L "$1/$f" ] && { cat "$1/$f"; return; }
-    else git -C "$repo" show "$1:$f" 2>/dev/null && return; fi
-  done
-  return 1
+mkdir -p "${XDG_CACHE_HOME:-$HOME/.cache}/fleet-close-diff"
+tmp="$(mktemp -d "${XDG_CACHE_HOME:-$HOME/.cache}/fleet-close-diff/XXXXXX")"
+trap 'rm -rf "$tmp"' EXIT
+# One copy for both sides: a pass rewrites the document while a side builds, and two reads would
+# report its new facts as verdict changes.
+cp "$state" "$tmp/state.json"
+state="$tmp/state.json"
+# shellcheck source=../lib/build-scope.sh
+. "$(dirname "$(readlink -f "$0")")/../lib/build-scope.sh"
+
+# judges_alone <rev|path>: true for a version whose binary reads its own thresholds, which its
+# defaults.conf marks. One before it took them as flags from the bash beside it.
+judges_alone() {
+  local f=.local/src/fleet/src/sessions/defaults.conf
+  if [ -d "$1" ]; then [ -f "$1/$f" ]; else git -C "$repo" cat-file -e "$1:$f" 2>/dev/null; fi
 }
 
-# close_jq: the CLOSE_JQ program on stdin's source, the single-quoted body of `CLOSE_JQ='...'`.
-close_jq() {
-  awk -v q="'" '
-    !on && index($0, "CLOSE_JQ=" q) == 1 { on = 1; $0 = substr($0, length("CLOSE_JQ=" q) + 1) }
-    on { if (substr($0, length($0)) == q) { print substr($0, 1, length($0) - 1); done = 1; exit } print }
-    END { exit !done }'
+# build_side <rev|path> <slot>: that version's fleet-sessions binary. A path builds in its own target
+# directory and a revision from a copy of its tree with its own: cargo judges freshness by mtime, so
+# a target directory shared by two trees can hand back the other one's binary.
+build_side() {
+  local tree="$1"
+  if [ ! -d "$1" ]; then
+    tree="$tmp/$2"
+    mkdir -p "$tree" && git -C "$repo" archive "$1" | tar -x -C "$tree" || return 2
+  fi
+  # in the host's one build slot and a memory-capped scope, as every build on a shared host runs
+  CARGO_PROFILE_DEV_DEBUG=0 build_run '' '' "${CARGO:-cargo}" build --quiet --locked --manifest-path "$tree/.local/src/fleet/Cargo.toml" \
+    --bin fleet-sessions --target-dir "$tree/.local/src/target" >&2 ||
+    { echo "fleet-close-diff: cannot build $1" >&2; return 2; }
+  echo "$tree/.local/src/target/debug/fleet-sessions"
 }
 
-# default <src> <name>: the threshold's value in that source, `: "${NAME:=N}"` (an older version) or
-# `: "${NAME:=$(<getter> <key>)}"` (the setting in force now), unless the environment sets it. The getter is
-# `agent-core settings get`, or `settings_get` in a revision before settings.sh was deleted (P187).
-default() {
-  local v="${!2:-}" key get
-  [ -n "$v" ] || v="$(sed -n "/^: \"\${$2:=[0-9]/{s/^: \"\${$2:=\([0-9][0-9]*\)}\".*/\1/p;q;}" <<<"$1")"
-  for get in 'agent-core settings get' settings_get; do
-    [ -z "$v" ] || break
-    key="$(sed -n "/^: \"\${$2:=\$($get /{s/^: \"\${$2:=\$($get \([A-Za-z0-9_.]*\))}\".*/\1/p;q;}" <<<"$1")"
-    [ -z "$key" ] || v="$("$(dirname "$(readlink -f "$0")")/settings" get "$key" 2>/dev/null)"
-  done
-  [ -n "$v" ] || { echo "fleet-close-diff: no $2 default" >&2; return 1; }
-  echo "$v"
-}
-
-# verdicts <rev|path>: one {id, target, bucket, v, why} per session in the document.
+# verdicts <rev|path> <slot>: one {id, target, bucket, v, why} per session in the document.
 verdicts() {
-  local src prog out sid args chat keep
-  src="$(source_of "$1")" || { echo "fleet-close-diff: cannot read fleet-sessions at $1" >&2; return 2; }
-  prog="$(close_jq <<<"$src")" || { echo "fleet-close-diff: no CLOSE_JQ in $1" >&2; return 2; }
-  # bounded: a number, flag or timestamp
-  args=(--argjson idle_close "$(default "$src" FLEET_IDLE_CLOSE_MIN)") || return 2
-  # The chat threshold exists only in a version that sets its default (before 2026-11-18, none);
-  # an unused --argjson is harmless, so it is passed whenever there is a value.
-  if chat="$(default "$src" FLEET_CHAT_CLOSE_H 2>/dev/null)"; then
-    # bounded: a number, flag or timestamp
-    args+=(--argjson chat_close_h "$chat")
-  fi
-  # session.KEEP_HAND_OPEN, in a version whose program reads it: the setting in force now (an older
-  # program does not read it, so the diff shows what the switch changes). An unset one leaves the program's own default, false.
-  if grep -q 'keep_hand_open' <<<"$prog"; then
-    keep="${FLEET_KEEP_HAND_OPEN:-$("$(dirname "$(readlink -f "$0")")/settings" get session.KEEP_HAND_OPEN 2>/dev/null || true)}"
-    [ -z "$keep" ] || args+=(--arg keep_hand_open "$keep")
-  fi
-  out='.close = null | '"$prog"' | {id: (.session_id // .target), target, bucket, v: (.close.verdict // "-"), why: (.close.why // "-")}'
+  local bin sid
+  local out='{id: (.session_id // .target), target, bucket, v: (.close.verdict // "-"), why: (.close.why // "-")}'
+  judges_alone "$1" ||
+    { echo "fleet-close-diff: cannot read fleet-sessions at $1, or it is older than P268" >&2; return 2; }
+  bin="$(build_side "$1" "$2")" || return 2
   if [ "$self" = 0 ]; then
-    jq -c "${args[@]}" ".sessions[] | $out" "$state"
+    jq -c '.sessions[] | .close = null' "$state" | "$bin" close --judge | jq -c "$out" || return 2
   else
     jq -r '.sessions[].session_id // empty' "$state" | while read -r sid; do
-      jq -c "${args[@]}" --arg self "$sid" \
-        ".sessions[] | select(.session_id == \$self) | $out" "$state"
+      jq -c --arg sid "$sid" '.sessions[] | select(.session_id == $sid) | .close = null' "$state" |
+        "$bin" close --judge "$sid" | jq -c "$out" || exit 2
     done
   fi
 }
 
-va="$(verdicts "$1")" || exit 2
-vb="$(verdicts "$2")" || exit 2
+va="$(verdicts "$1" a)" || exit 2
+vb="$(verdicts "$2" b)" || exit 2
 
 diff="$(jq -rn --slurpfile a <(printf '%s\n' "$va") --slurpfile b <(printf '%s\n' "$vb") '
   ($b | map({key: .id, value: .}) | from_entries) as $bi

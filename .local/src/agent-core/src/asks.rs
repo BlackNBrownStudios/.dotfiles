@@ -97,6 +97,11 @@ impl Ask {
         pipe_fields(self.get("options"))
     }
 
+    /// The options its `answer:` names ([`named_options`]); none for an ask with no options or no answer.
+    pub fn answer_names(&self) -> Vec<String> {
+        named_options(self.get("options"), self.get("answer"))
+    }
+
     /// `option_notes:`, pipe-aligned with `options:`.
     pub fn notes(&self) -> Vec<&str> {
         pipe_fields(self.get("option_notes"))
@@ -347,6 +352,8 @@ pub struct Pending {
     pub id: String,
     pub sessions: Vec<String>,
     pub parked_until: String,
+    /// The queue item it was filed for (`agent-ask post --task`), empty for none.
+    pub task: String,
 }
 
 /// Every pending ask under `root`, parked or not, by path.
@@ -375,6 +382,7 @@ pub fn pending_all(root: &Path, now: u64) -> Vec<Pending> {
                 id: ask.id_or(&path).to_string(),
                 sessions,
                 parked_until: until.to_string(),
+                task: ask.get("task").to_string(),
             })
         })
         .collect()

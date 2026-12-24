@@ -1,9 +1,10 @@
 #!/usr/bin/env bats
-# agent-land --outage (lib/outage.sh): the human's break-glass merge in a GitHub Actions incident. It is refused
+# agent-land --outage (fleet src/land/outage.rs): the human's break-glass merge in a GitHub Actions incident. It is refused
 # without an open incident, from a session the human did not open, past a ruleset the caller cannot bypass, on a
-# head with checks or pushed under OUTAGE_QUIET ago, and on a whole-tier or rust/notes/ui pick; else it runs the
+# head with checks or pushed under AGENT_LAND_OUTAGE_QUIET ago, and on a whole-tier or rust/notes/ui pick; else it runs the
 # pick on a fleet worker over ssh, merges with --admin, writes the Outage-land line and queues tests.yml on main.
-# gh, git, provider-status, ssh and the pick are stubbed (common.bash, outage_on); outage_script runs on real git.
+# gh, git, provider-status, ssh and the pick are stubbed (common.bash, outage_on); the worker run on real git is a
+# unit test of the fleet crate (src/land/outage/tests.rs).
 # shard-seconds: 14
 
 load 'common'
@@ -54,12 +55,11 @@ cat "$NOTES_FIXTURE/pick.$1" 2>/dev/null || true
 EOF
   cat >"$SANDBOX/bin/ssh" <<'EOF'
 #!/usr/bin/env bash
-# one line a call: the run's script text spans many
-printf 'ssh %s\n' "$(tr '\n' ' ' <<<"$*")" >>"$NOTES_FIXTURE/calls.log"
+printf 'ssh %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
 case "$*" in
-*"'--probe'"*) h=$(grep -o '192\.0\.2\.[0-9]*' <<<"$*" | head -1)
+*"'outage-probe'"*) h=$(grep -o '192\.0\.2\.[0-9]*' <<<"$*" | head -1)
   exit "$(cat "$NOTES_FIXTURE/probe.$h" 2>/dev/null || cat "$NOTES_FIXTURE/docker.rc" 2>/dev/null || echo 0)" ;;
-*"'outage-run'"*) cat "$NOTES_FIXTURE/run.out"; exit "$(cat "$NOTES_FIXTURE/run.rc" 2>/dev/null || echo 0)" ;;
+*"'outage-worker'"*) cat "$NOTES_FIXTURE/run.out"; exit "$(cat "$NOTES_FIXTURE/run.rc" 2>/dev/null || echo 0)" ;;
 esac
 exit 255
 EOF
@@ -85,7 +85,7 @@ refused() {
   assert_output --partial "agent-land: ${3:-outage} failed: $1"
   run grep -c '^gh pr merge' "$LOG"
   assert_output 0
-  run grep -c "'outage-run' 'o/r'" "$LOG"
+  run grep -c "'outage-worker'" "$LOG"
   assert_output "${2:-0}"
 }
 
@@ -108,12 +108,12 @@ refused() {
   assert_output 1
   run grep -c '^shape-grow ' "$LOG"
   assert_output 1
-  # the workstation never got the run; w1 ran the script on PR 42's head and base with both picked files, in its checkout
+  # the workstation never got the run; w1 ran PR 42's head and base with both picked files, in its checkout
   run grep -c '192.0.2.9' "$LOG"
   assert_output 0
-  run grep "'outage-run'" "$LOG"
+  run grep "'outage-worker'" "$LOG"
   assert_output --partial "u@192.0.2.40"
-  assert_output --partial "'outage-run' 'o/r' '42' '0123456789abcdef' '0123456789abcdef' 'unit/a.bats unit/b.bats' '/w1/.dotfiles'"
+  assert_output --partial "'timeout' '1800' 'agent-land' 'store' 'outage-worker' '--slug' 'o/r' '--pr' '42' '--head' '0123456789abcdef' '--base-sha' '0123456789abcdef' '--files' 'unit/a.bats unit/b.bats' '--' '/w1/.dotfiles'"
   # each tier was asked against the merge base
   run grep -c '^pick [a-z]* 5eedbase5eedbase$' "$LOG"
   assert_output 5
@@ -188,7 +188,7 @@ refused() {
   outage_on
   echo 'unit: all 2700 files (full: the change touches tests/helpers)' >"$NOTES_FIXTURE/pick.unit.err"
   land_outage
-  refused 'tests/pick.sh picks a whole tier (unit: all 2700 files (full: the change touches tests/helpers))'
+  refused 'the test pick takes a whole tier (unit: all 2700 files (full: the change touches tests/helpers))'
   rm "$NOTES_FIXTURE/pick.unit.err"
   echo .local/src/notes-cli >"$NOTES_FIXTURE/pick.rust"
   land_outage
@@ -240,10 +240,10 @@ refused() {
   land_outage
   assert_success
   assert_line 'outage: green on w2: lint and 3 tests'
-  run grep "'outage-run' 'o/r'" "$LOG"
+  run grep "'outage-worker'" "$LOG"
   assert_output --partial 'u@192.0.2.41'
   assert_output --partial "'/w2/.dotfiles'"
-  run grep -c "'--probe' 'o/r' '/w1/other'" "$LOG"
+  run grep -c "'outage-probe' '--slug' 'o/r' '--' '/w1/other'" "$LOG"
   assert_output 1
   # no workflow on the head: no GitHub check gates it, so there is nothing to break glass on
   printf 'OPEN\n' >"$NOTES_FIXTURE/state"
@@ -276,65 +276,7 @@ refused() {
   run "$LAND" 42 --item ship --outage --dry-run
   assert_success
   assert_output --partial 'outage: instead of checks: provider-status --json GitHub (an open incident on Actions or Webhooks)'
-  assert_output --partial 'fleet_host_run <worker> timeout 1800 bash -c "$(outage_script)" outage-run <owner>/<repo> 42'
+  assert_output --partial 'fleet-host-run <worker> timeout 1800 agent-land store outage-worker --slug <owner>/<repo> --pr 42'
   run grep -c 'ssh\|pick ' "$LOG"
   assert_output 0
-}
-
-# outage_script on real git: an origin with main and refs/pull/42/head, a checkout of it on the "worker",
-# and a tests/docker.sh that logs each call to worker.log with the merge's two parents
-@test "outage_script tests the merge of the PR head into its base, in a worktree it removes, and counts the picked tests" {
-  rm "$SANDBOX/bin/git"
-  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t XDG_CACHE_HOME="$SANDBOX/cache"
-  local src="$SANDBOX/src" origin="$SANDBOX/o/r" clone="$SANDBOX/w1/.dotfiles" base head
-  git init -q --bare -b main "$origin"
-  git init -q -b main "$src"
-  mkdir -p "$src/tests/unit"
-  printf '#!/bin/sh\nexit 0\n' >"$src/tests/bootstrap.sh"
-  cat >"$src/tests/docker.sh" <<EOF
-#!/bin/sh
-echo "\$TEST_IMAGE_KIND \$* \$(git rev-parse HEAD^1 HEAD^2 | paste -sd' ')" >>"$SANDBOX/worker.log"
-[ ! -f "$SANDBOX/red" ] || { echo red; exit 1; }
-EOF
-  printf '@test "a" { :; }\n@test "b" { :; }\n' >"$src/tests/unit/a.bats"
-  chmod +x "$src/tests/bootstrap.sh" "$src/tests/docker.sh"
-  git -C "$src" add -A && git -C "$src" commit -qm base && git -C "$src" push -q "$origin" main
-  base=$(git -C "$src" rev-parse HEAD)
-  git -C "$src" checkout -qb pr && echo x >"$src/x" && git -C "$src" add x && git -C "$src" commit -qm pr
-  head=$(git -C "$src" rev-parse HEAD)
-  git -C "$src" push -q "$origin" "HEAD:refs/pull/42/head"
-  git clone -q "$origin" "$clone"
-  . "$REPO_ROOT/.local/src/agent-land/lib/outage.sh"
-  run bash -c "$(outage_script)" outage-run o/r 42 "$head" "$base" unit/a.bats "$SANDBOX/none" "$clone"
-  assert_success
-  assert_line 'outage-run: 2 tests'
-  run cat "$SANDBOX/worker.log"
-  assert_line "lean lint $base $head"
-  assert_line "lean --run tests/secret-scan.sh $base $head"
-  assert_line "editors test-files FILES=unit/a.bats $base $head"
-  run git -C "$clone" worktree list
-  assert_output --partial ' [main]'
-  [ "${#lines[@]}" -eq 1 ]
-  run git -C "$clone" for-each-ref refs/agent-land
-  assert_output ''
-  # a red run exits 1 and cleans up the same; a head origin does not serve exits 3
-  : >"$SANDBOX/red"
-  run bash -c "$(outage_script)" outage-run o/r 42 "$head" "$base" unit/a.bats "$clone"
-  assert_failure 1
-  run git -C "$clone" worktree list
-  assert_output --partial ' [main]'
-  [ "${#lines[@]}" -eq 1 ]
-  run bash -c "$(outage_script)" outage-run o/r 42 "$base" "$base" unit/a.bats "$clone"
-  assert_failure 3
-  assert_output "#42's head on origin is not $base"
-  run bash -c "$(outage_script)" outage-run x/y 42 "$head" "$base" unit/a.bats "$clone"
-  assert_failure 3
-  assert_output --partial 'no checkout of x/y'
-  # --probe: this worker has a checkout of the repo and its docker answers, and runs nothing else
-  printf '#!/bin/sh\necho 27.0\n' >"$SANDBOX/bin/docker" && chmod +x "$SANDBOX/bin/docker"
-  run bash -c "$(outage_script)" outage-run --probe o/r "$SANDBOX/none" "$clone"
-  assert_success
-  assert_output '27.0'
-  run bash -c "$(outage_script)" outage-run --probe x/y "$clone"
-  assert_failure 3
 }

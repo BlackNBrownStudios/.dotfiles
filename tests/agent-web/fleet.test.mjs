@@ -35,7 +35,7 @@ const ctx = vm.createContext({
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
   fetch: async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({}) }),
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "ci.js", "actions.js", "board.js", "jobs.js", "watch.js", "shepherd.js", "sessions.js", "fleet.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "ci.js", "actions.js", "board.js", "jobs.js", "watch.js", "shepherd.js", "lanes.js", "sessions.js", "fleet.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
 const shown = (role, text) => ({ role, text });
 const call = (id, o = {}) => ({ id, at: 1793942659, ms: 3222, ok: true, model: "claude-sonnet-5-5", cost: 0.0871, tokens: 30457, link: `https://lf/project/P/sessions/${id}`, ...o });
@@ -174,20 +174,17 @@ test("the header draws every hub-core column and the bar is the shared one, unde
   assert.match(h, /data-fv="lead" value="kind:lead"> <span>lead<\/span> <span class="n">1 \(50%\)<\/span>/);
 });
 
-test("KIND and FOR say what each row is and why it is deployed, under the lanes.tsv legend", () => {
+test("KIND and FOR say what each row is and why it is deployed, with no legend over the table", () => {
   onRunners();
   vm.runInContext("fst", ctx).data = fleetData;
   doc.activeElement = null;
   ctx.renderRunners();
   const h = box.innerHTML;
-  assert.match(h, /<div class="muted legend">lead runs or watches the sessions \| observe reports<\/div>/);
+  assert.doesNotMatch(h, /class="muted legend"|runs or watches the sessions/, "what a kind means is the README's (ar-11133)");
   assert.match(h, /<td class="muted">observe<\/td><td><a class="tl" href="#sessions\/runners\/ask-judge">ask-judge<\/a>/);
   assert.match(h, /<td><div class="c12" title="Starts a one-shot session per small agent row">Starts a one-shot session per small agent row<\/div><\/td>/);
   assert.match(h, /<td><div class="c12" title="no gateway route \(2 failed 24h\)">no gateway route \(2 failed 24h\)<\/div><\/td>/);
   for (const k of ["lead", "observe"]) assert.match(h, new RegExp(`data-ts="${k}"><span class="tl">${k}</span><span class="tv">`));
-  vm.runInContext("fst", ctx).data = { ...fleetData, legend: [] };
-  ctx.renderRunners();
-  assert.match(box.innerHTML, /<div class="muted legend">-<\/div>/, "no lanes.tsv reads as -");
   assert.doesNotMatch(box.innerHTML, /cline warn/, "every session has a lead: no line");
   vm.runInContext("fst", ctx).data = { ...fleetData, unled: shown("note", "2 sessions no lead oversees") };
   ctx.renderRunners();

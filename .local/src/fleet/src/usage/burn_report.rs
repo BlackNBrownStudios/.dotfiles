@@ -22,7 +22,7 @@ fn optional(x: &str) -> Value {
         Value::Str(x.into())
     }
 }
-fn median(v: &[f64]) -> Option<f64> {
+pub(super) fn median(v: &[f64]) -> Option<f64> {
     if v.is_empty() {
         return None;
     }
@@ -245,6 +245,7 @@ pub fn report(
         cost,
         error: cost_error,
         sources: &sources,
+        items: &items,
         context,
         roll,
     }
@@ -536,6 +537,7 @@ struct Report<'a> {
     cost: &'a Value,
     error: Option<&'a str>,
     sources: &'a Sources,
+    items: &'a [src::Item],
     context: f64,
     roll: Roll,
 }
@@ -612,6 +614,22 @@ impl Report<'_> {
                     &["turns", "input", "output", "cache_write", "cache_read"],
                 ),
             ),
+            (
+                "lanes",
+                super::burn_lanes::lane_rows(self.acc.at("lanes"), self.cost.at("rates")),
+            ),
+            (
+                "landed_tasks",
+                super::burn_lanes::landed_tasks(self.items, &src.registry, self.start, self.end),
+            ),
+            (
+                "work",
+                if priced {
+                    super::burn_lanes::work_rows(self.cost.at("by_session"), self.items)
+                } else {
+                    Value::Null
+                },
+            ),
             ("context_tokens", Value::Num(self.context)),
             ("merged_prs", json::count(src.prs)),
             ("per_merged_pr", self.per_pr()),
@@ -669,10 +687,6 @@ impl Report<'_> {
     fn tail(&self) -> Value {
         let acc = self.acc;
         obj(vec![
-            (
-                "cache_write_by_cause",
-                ordered_counters(acc, "cw_cause", "cache_write", &["turns", "cache_write"]),
-            ),
             (
                 "idle_wakes_by_trigger",
                 ordered_counters(acc, "idle_wakes", "wakes", &["wakes", "cache_write"]),
@@ -783,14 +797,102 @@ fn render_head(out: &mut String, r: &Value) {
         .unwrap_or_else(|| "$?".into());
     writeln!(out, "context read {}; {} merged PRs, {} context and {} per merged PR; sessions that merged nothing hold {} of session context\n", mega(r.at("context_tokens")), r.at("merged_prs").text(), mega(r.at("per_merged_pr").at("context")), usd, py(r.at("zero_merge_context_share"))).unwrap();
 }
+/// A titled table of the first rows (all are in --json) over cols; a null cell reads `-`.
+fn rows(out: &mut String, title: &str, rows: &[Value], cols: &[&str]) {
+    const TOP: usize = 12;
+    writeln!(
+        out,
+        "{title}, top {} of {}\n  {}",
+        TOP.min(rows.len()),
+        rows.len(),
+        cols.join("\t")
+    )
+    .unwrap();
+    for r in rows.iter().take(TOP) {
+        let cells: Vec<_> = cols
+            .iter()
+            .map(|k| match r.at(k) {
+                Value::Null => "-".to_string(),
+                v => v.text(),
+            })
+            .collect();
+        writeln!(out, "  {}", cells.join("\t")).unwrap();
+    }
+    out.push('\n');
+}
 fn render_tables(out: &mut String, r: &Value) {
     for (title, key, cols) in [
-        ("by account (fleet cost; billed_usd is the registry)", "by_account", vec!["sessions", "cost_usd", "billed_usd", "cache_read", "output"]),
-        ("by project (fleet cost; billed_usd is the registry)", "by_project", vec!["sessions", "cost_usd", "billed_usd", "cache_read", "output"]),
-        ("by kind (transcripts)", "by_kind", vec!["sessions", "turns", "input", "output", "cache_write", "cache_read"]),
-        ("by model (transcripts)", "by_model", vec!["turns", "input", "output", "cache_write", "cache_read"]),
-        ("by origin (fleet cost; subagent row is its threads' tokens, their cost is in the parent's row)", "by_origin", vec!["sessions", "cost_usd", "turns", "context", "zero_merge_context", "opus_turns"])
-    ] { table(out, title, r.at(key), &cols); }
+        (
+            "by account (fleet cost; billed_usd is the registry)",
+            "by_account",
+            vec!["sessions", "cost_usd", "billed_usd", "cache_read", "output"],
+        ),
+        (
+            "by project (fleet cost; billed_usd is the registry)",
+            "by_project",
+            vec!["sessions", "cost_usd", "billed_usd", "cache_read", "output"],
+        ),
+        (
+            "by kind (transcripts)",
+            "by_kind",
+            vec![
+                "sessions",
+                "turns",
+                "input",
+                "output",
+                "cache_write",
+                "cache_read",
+            ],
+        ),
+        (
+            "by model (transcripts)",
+            "by_model",
+            vec!["turns", "input", "output", "cache_write", "cache_read"],
+        ),
+    ] {
+        table(out, title, r.at(key), &cols);
+    }
+    for (title, key, cols) in [
+        (
+            "by model, Claude Code version and thread (priced from tokens)",
+            "lanes",
+            vec![
+                "model",
+                "version",
+                "thread",
+                "replies",
+                "usd",
+                "usd_per_reply",
+                "tool_chars_per_call",
+            ],
+        ),
+        (
+            "landed tasks by model and size (whole bill of their sessions)",
+            "landed_tasks",
+            vec![
+                "model",
+                "size",
+                "tasks",
+                "unpriced",
+                "median_usd",
+                "mean_usd",
+                "usd",
+            ],
+        ),
+        (
+            "by kind of work",
+            "work",
+            vec!["project", "work", "sessions", "items", "usd"],
+        ),
+    ] {
+        rows(out, title, r.at(key).items(), &cols);
+    }
+    table(
+        out,
+        "by origin (fleet cost; subagent row is its threads' tokens, their cost is in the parent's row)",
+        r.at("by_origin"),
+        &["sessions", "cost_usd", "turns", "context", "zero_merge_context", "opus_turns"],
+    );
 }
 fn render_first(out: &mut String, r: &Value) {
     let f = r.at("first_turn_context");
@@ -937,12 +1039,6 @@ pub fn render(r: &Value, top: usize, sort: &str) -> String {
     render_first(&mut out, r);
     render_every(&mut out, r);
     render_sessions(&mut out, r, top, sort);
-    table(
-        &mut out,
-        "cache write by cause",
-        r.at("cache_write_by_cause"),
-        &["turns", "cache_write"],
-    );
     table(
         &mut out,
         "wakes after an idle gap over 1h, by trigger",

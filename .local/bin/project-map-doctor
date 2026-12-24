@@ -363,7 +363,7 @@ if [ -d "$AGENT_DIR" ]; then
         fail "runtime key \"$name\" ($kinds) under $AGENT_DIR is another spelling of $key; readers look under $key, so move its files there"
         bad=$((bad + 1)); continue
       fi
-      fail "runtime key \"$name\" ($kinds) under $AGENT_DIR names no registered project: register its repo in paths, or move it under $AGENT_DIR/_archive/"
+      fail "runtime key \"$name\" ($kinds) under $AGENT_DIR names no registered project: register its repo in paths, or move it into that store's own _archive/"
       bad=$((bad + 1))
     fi
   done < <(awk -F'\t' '{k[$1] = k[$1] (k[$1] ? " " : "") $2} END {for (x in k) print x "\t" k[x]}' <<<"$strays" | sort)

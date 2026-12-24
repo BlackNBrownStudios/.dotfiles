@@ -7,6 +7,8 @@ setup() {
   load '../../helpers/sandbox'
   sandbox_init basic
   sandbox_worlds
+  # notes always has a board: an empty one until a test writes its own, so a row item's gates can be read (ar-11125).
+  echo '{"today": "", "rows": [], "done": []}' > "$NOTES_FIXTURE/board.json"
   AQ="$REPO_ROOT/.local/bin/agent-queue"
   export AGENT_QUEUE_DIR="$HOME/.agent/queue"
   export AGENT_QUEUE_PROJECT_MAP="$SANDBOX/map.json"
@@ -22,12 +24,17 @@ setup() {
     trackers: {"game": {names: ["g2"]}, "level": {repo: "game", path: "Assets/Level", code: "lv"}, "arena": {repo: "game", path: "Assets/Arena/", code: "ar"},
       "notes": {repo: null}, "app": {}, "tools": {owner: "cockpit"}, "cockpit": {repo: "tools"},
       "elsewhere": {repo: "app", code: "el"}}}' > "$AGENT_QUEUE_PROJECT_MAP"
-  # A plan item starts its session through fleet-dispatch: a recording stub, never the real one.
-  printf '#!/usr/bin/env bash\necho "fleet-dispatch $*" >> "$NOTES_FIXTURE/calls.log"\nexit "${FD_EXIT:-0}"\n' > "$SANDBOX/bin/fleet-dispatch"
-  chmod +x "$SANDBOX/bin/fleet-dispatch"
   # The caller's Claude session stamps items and decides mine: a test sets it, never inherits it.
   unset CLAUDE_CODE_SESSION_ID
 }
+
+# asked: what the queue has asked dispatch to do and dispatch has not taken yet, a line an event with spaces for its tabs
+# (fleet src/queue/events.rs). assert_asked <line> wants that whole line, refute_asked <words> no line holding them.
+asked() { cat "$AGENT_QUEUE_DIR"/events/* 2>/dev/null | tr '\t' ' '; }
+assert_asked() { local a; a=$(asked); grep -qxF -- "$1" <<<"$a" || fail "not asked: $1; asked: $a"; }
+# served: dispatch took what was asked.
+served() { rm -f -- "$AGENT_QUEUE_DIR"/events/*; }
+refute_asked() { ! asked | grep -F -- "$1" || fail "asked: $1"; }
 
 # The file is a redirect, not an operand: awk reads stdin for an empty one, which hangs a local run (ar-3455).
 field() { awk -v k="$2: " '$0 == "---" { exit } index($0, k) == 1 { print substr($0, length(k) + 1) }' <"$1"; }
@@ -144,6 +151,8 @@ case " $* " in
 *' run '*) [ ! -e "$NOTES_FIXTURE/run.rc" ] || { echo "no open task matches" >&2; exit 1; } ;;
 *' list '*) [ ! -e "$NOTES_FIXTURE/list.rc" ] || exit 1; cat "$NOTES_FIXTURE/list.out" 2>/dev/null ;;
 *' epics '*) cat "$NOTES_FIXTURE/epics.out" 2>/dev/null; exit 0 ;;
+# A row in Waiting is under `waiting`, and under `rows` when it is asked for by id, as notes answers.
+*' board '*' --id '*) jq -c '.rows += (.waiting // [])' "$NOTES_FIXTURE/board.json" 2>/dev/null || cat "$NOTES_FIXTURE/board.json" 2>/dev/null; exit 0 ;;
 *' board '*) cat "$NOTES_FIXTURE/board.json" 2>/dev/null; exit 0 ;;
 ' log --trace '*) [ ! -e "$NOTES_FIXTURE/trace.fail" ] || { echo "notes: index locked" >&2; exit 2; }; [ ! -s "$NOTES_FIXTURE/trace" ] || cat "$NOTES_FIXTURE/trace"; exit 0 ;;
 esac

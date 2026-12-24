@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-sessions close verdict (CLOSE_JQ in fleet-sessions, the close flow in .local/src/docs/fleet-states.md) for labelled rows;
+# fleet-sessions close verdict (src/sessions/close.rs, the close flow in .local/src/docs/fleet-states.md) for labelled rows;
 # the rest of the close verdict tests are in fleet_sessions_bucket.bats, which is at its line cap.
 # shard-seconds: 2
 

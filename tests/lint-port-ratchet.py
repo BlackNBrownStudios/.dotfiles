@@ -28,7 +28,10 @@ The rules:
    files under .local/src/<tool>/ may rise when that tool's lines (rule 2) fall against REV in the same
    PR by at least as many as its store-op calls rise, never a bridge or a call outside the tool's
    tree: the re-cut port (the plan's P144 on) replaces a bash function body with one store-op call, so
-   those counts rise as the bash shrinks, until the tool's last phase deletes them.
+   those counts rise as the bash shrinks, until the tool's last phase deletes them. A lib's bridge
+   count may rise only by the sourcing scripts that named no lib and, in the same crate file, now name
+   it (named_in_place): a tool whose bash entry handed Rust the lib's path loses that entry in its last
+   phase, so the same script names the lib itself, and the crate has no more bridges than before.
 2. lines: with a PR title (--title), a tool's lines may not rise over REV's, unless the title is a
    `fix` (a fix to live bash is not blocked; a feature is written in Rust). No title (a merge queue
    run, a local run with none given) skips this rule and says so.
@@ -61,17 +64,18 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..
 from rust_tests import heads_test_module, is_rust_test_file  # noqa: E402
 
 CRATE = ".local/src/fleet/src/"
-TOOLS = ("agent-queue", "agent-land", "fleet-dispatch", "fleet-sessions", "fleet-bench",
-         "fleet-triage", "claude-acct", "agent-ask", "fleet-shepherd", "agentctl-session-outcomes")
+TOOLS = ("agent-queue", "agent-land", "fleet-dispatch", "fleet-sessions", "fleet-bench", "judge-eval",
+         "fleet-triage", "claude-acct", "agent-ask", "fleet-shepherd", "agentctl-session-outcomes",
+         "day-log")
 # A shell -c script that sources the lib it is handed: `. "$1"`, `. \"$1\"`, `. "$0"`.
 SOURCES = re.compile(r'\.\s+\\?"\$[0-9]\\?"')
-# A bash file named in a string literal: the lib a bridge sources (`sys::bash(&["fleet-hosts.sh"], ..)`,
-# `env.lib("tmux-pane.sh")`), or a script Rust runs. Every bridge names its lib somewhere, so a new lib
-# crossed is a new literal; a new call through an existing bridge helper (pane_run, sys::ok) is not
-# counted, and the helper retires with its lib.
+# A bash file named in a string literal: a lib or script Rust runs (`sys::shared("lib/mem0.sh", ..)`,
+# `libs.join("tmux-pane.sh")`). Every call names its file somewhere, so a new lib crossed is a new
+# literal; a new call through an existing helper (pane_run, sys::ok) is not counted, and the helper
+# retires with its lib.
 LIB_LITERAL = re.compile(r'([\w./-]+\.sh)"')
 # A bash call into a Rust store op: the tool run with `store`, or a wrapper that does.
-STORE_WRAPPERS = ("aq_store", "bench_store", "acct_store", "sess_store", "_watch_store", "dispatch_store")
+STORE_WRAPPERS = ("aq_store", "bench_store", "acct_store", "_watch_store", "dispatch_store")
 STORE_CALL = re.compile(
     r"(?:\b(?:agent-queue|fleet-bench|fleet-sessions|claude-acct|agent-ask|fleet-shepherd|agent-land|fleet-dispatch)"
     r'|"\$[A-Za-z_]+(?:/[a-z-]+)?")"?\s+store\s'
@@ -117,16 +121,37 @@ def crate_code_lines(root, files, rev=None, under=CRATE):
                 yield path, line
 
 
-def bridges(root, files, rev=None):
-    """Bridge sites keyed by the bash file named (its basename), else by the crate file of a sourcing script that names none."""
-    counts = collections.Counter()
+def bridge_sites(root, files, rev=None):
+    """Bridge sites keyed by (crate file, the bash file named by its basename, else None for a sourcing script that names none)."""
+    sites = collections.Counter()
     for path, line in crate_code_lines(root, files, rev):
         libs = LIB_LITERAL.findall(line)
         for lib in libs:
-            counts[lib.rsplit("/", 1)[-1]] += 1
+            sites[path, lib.rsplit("/", 1)[-1]] += 1
         if not libs and SOURCES.search(line):
-            counts[path] += 1
+            sites[path, None] += 1
+    return sites
+
+
+def bridges(sites):
+    """Those sites counted by the bash file named, else by the crate file."""
+    counts = collections.Counter()
+    for (path, lib), n in sites.items():
+        counts[lib or path] += n
     return counts
+
+
+def named_in_place(now, was):
+    """lib -> its sites that stand where the same crate file had a sourcing script naming no lib: the
+    same bridge with its lib written down, so the crate gains none."""
+    took = collections.Counter()
+    room = {path: was[path, None] - now[path, None] for path, lib in was if lib is None}
+    for path, lib in sorted(k for k in now if k[1]):
+        n = min(now[path, lib] - was[path, lib], room.get(path, 0))
+        if n > 0:
+            took[lib] += n
+            room[path] -= n
+    return took
 
 
 def storeops(root, files, rev=None):
@@ -155,11 +180,12 @@ def tool_lines(root, files, rev=None, code=False):
         entry = len(parts) == 3 and parts[:2] == [".local", "bin"]
         if not (in_tree or entry) or parts[2] not in TOOLS:
             continue
+        tool = parts[2]
         if path.endswith((".md", ".bats")) or "/tests/" in path or "/test/" in path:
             continue
         text = read_at(root, path, rev)
         if text is not None:
-            counts[parts[2]] += sum(1 for ln in text.splitlines() if code_line(ln)) if code else text.count("\n")
+            counts[tool] += sum(1 for ln in text.splitlines() if code_line(ln)) if code else text.count("\n")
     return counts
 
 
@@ -223,6 +249,32 @@ def ratio_findings(root, base, files, now_c, then_c):
     return out, None
 
 
+def moved_controls(d, put, against, commit):
+    """self_test's controls on a bridge that moves: a renamed crate file, and a sourcing script that
+    names its lib in place, which passes where one beside it or in another file fails."""
+    checks = []
+    put(".local/src/fleet/src/v.rs", 'fn h() {\n    c.arg(lib("y.sh"));\n}\n')
+    commit("split")
+    ratchet_git(d, "mv", ".local/src/fleet/src/v.rs", ".local/src/fleet/src/w.rs")
+    checks.append(("a crate file renamed with its bridge passes", against() == 0))
+    commit("rename")
+    handed, naming = '    c.arg(r#". "$1" && g"#);\n', '    c.arg(r#". "$1/z.sh" && g"#);\n'
+    put(".local/src/fleet/src/n.rs", "fn n() {\n" + handed + "}\n")
+    commit("handed")
+    put(".local/src/fleet/src/n.rs", "fn n() {\n" + naming + "}\n")
+    checks.append(("a sourcing script that names its lib in place passes", against() == 0))
+    put(".local/src/fleet/src/n.rs", "fn n() {\n" + naming * 2 + "}\n")
+    checks.append(("a second one naming it beside that fails", against() == 1))
+    put(".local/src/fleet/src/n.rs", "fn n() {\n" + handed + naming + "}\n")
+    checks.append(("one naming it beside a script that still names none fails", against() == 1))
+    put(".local/src/fleet/src/n.rs", "fn n() {}\n")
+    put(".local/src/fleet/src/o.rs", "fn o() {\n" + naming + "}\n")
+    checks.append(("one naming it in another crate file fails", against() == 1))
+    put(".local/src/fleet/src/o.rs", "")
+    commit("named")
+    return checks
+
+
 def self_test():
     """The negative controls, in a scratch repo, each against its last commit: a planted bridge and
     store-op call, a count over its base, a site re-added after a shrink and a second store-op call on a
@@ -274,11 +326,7 @@ def self_test():
         put(".local/src/fleet/src/x.rs", rs("y.sh"))
         checks.append(("a site re-added after a shrink fails", against() == 1))
         put(".local/src/fleet/src/x.rs", rs())
-        put(".local/src/fleet/src/v.rs", 'fn h() {\n    c.arg(lib("y.sh"));\n}\n')
-        commit("split")
-        ratchet_git(d, "mv", ".local/src/fleet/src/v.rs", ".local/src/fleet/src/w.rs")
-        checks.append(("a crate file renamed with its bridge passes", against() == 0))
-        commit("rename")
+        checks += moved_controls(d, put, against, commit)
         put(".local/src/agent-queue/lib/a.sh", '#!/usr/bin/env bash\nf() { "$AQ_BIN/agent-queue" store op; aq_store x; }\n')
         checks.append(("a second store-op call on a counted line fails", against() == 1))
         put(".local/src/agent-queue/lib/a.sh", '#!/usr/bin/env bash\nf() { "$AQ_BIN/agent-queue" store op; }\ng() { :; }\n')
@@ -367,7 +415,7 @@ def storeop_tool(key):
 
 
 def site_counts(root, files, rev=None):
-    out = {("bridge", p): n for p, n in bridges(root, files, rev).items()}
+    out = {("bridge", p): n for p, n in bridges(bridge_sites(root, files, rev)).items()}
     out.update({("storeop", p): n for p, n in storeops(root, files, rev).items()})
     return out
 
@@ -399,6 +447,8 @@ def main():
     cut_now, cut_then = tool_lines(root, now_c), tool_lines(root, then_c, a.base)
     then = {t: now[t] - cut_now[t] + cut_then[t] for t in TOOLS}
 
+    named = named_in_place(bridge_sites(root, now_c), bridge_sites(root, then_c, a.base))
+
     up = {key: grew.get(key, 0) - was.get(key, 0) for key in set(grew) | set(was)}
     rise = collections.Counter()
     for key, n in up.items():
@@ -414,6 +464,9 @@ def main():
         n, t = have.get(key, 0), storeop_tool(key)
         if t in lifted:
             print(f"port-ratchet: {kind} {path}: {n - up[key]} at {a.base} -> {n} here, allowed: {t} cuts {then[t] - now[t]} lines of bash for {rise[t]} store-op call(s)")
+            continue
+        if kind == "bridge" and up[key] <= named[path]:
+            print(f"port-ratchet: {kind} {path}: {n - up[key]} at {a.base} -> {n} here, allowed: {named[path]} sourcing script(s) that named no lib name it in place")
             continue
         out.append(f"{kind} {path}: {n - up[key]} at {a.base} -> {n} here. The port adds no {kind}; port the callee instead")
     if a.title is not None:

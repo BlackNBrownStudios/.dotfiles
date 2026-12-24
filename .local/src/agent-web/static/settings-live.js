@@ -133,15 +133,15 @@ function settingsHolds(h) {
   if (h.error) return liveRead("the holds", h.error);
   const form = `<div class="set-row"><b>Hold</b><input type="text" data-lf="holdResource" value="${esc(slive.draft.holdResource || "")}" placeholder="resource" maxlength="100" size="14" aria-label="resource to hold"><label class="muted">for <select data-lf="hours">${h.hours.map((n) => `<option value="${n}"${String(n) === slive.draft.hours ? " selected" : ""}>${n} hour${n === 1 ? "" : "s"}</option>`).join("")}</select></label>` +
     `<input type="text" data-lf="holdReason" value="${esc(slive.draft.holdReason)}" placeholder="reason (optional)" maxlength="200">${liveButton("hold", "", "Hold")}</div>`;
-  return `<div class="panel">${form}${liveMsg("hold")}<div class="muted fold">A hold you set here ends on its own and is the same file as <code>agent-hold</code>. A claim is one session's and only it releases it.</div></div>${liveHoldT.html()}`;
+  return `<div class="panel">${form}${liveMsg("hold")}</div>${liveHoldT.html()}`;
 }
 
 // A stage's switch sits on its connector in Flow (flow.js `railSwitch`), and so does its hold:
 // hub-core leaves the stages' holds out of the Holds list (`Holds::on_flow`, ar-7723). Settings
 // keeps the one line that says so and names the held ones.
 function settingsStages(h) {
-  const held = (h.on_flow?.length ? ` Held now: ${h.on_flow.map(esc).join(", ")}.` : "") + (h.human_in_loop ? " Human in loop: on." : "");
-  return `<div class="panel muted">Each stage's switch and its hold are on its connector in <a href="${hrefTo("tab", "flow")}">Flow</a>.${held}</div>`;
+  const held = h.on_flow?.length ? ` Held now: ${h.on_flow.map(esc).join(", ")}.` : "";
+  return `<div class="panel muted">Stage switches and holds: <a href="${hrefTo("tab", "flow")}">Flow</a>.${held}</div>`;
 }
 
 // The fleet lease: Renew is the action table's `renew` (`fleet-lease renew`, then `fleet-lease
@@ -153,13 +153,10 @@ function settingsLeaseRow() {
     head ? rec2(esc(head), head, esc(more), more) : ""]);
 }
 
-// The two rows, then the mode's warning and either's refusal, and what each switch is.
+// The two rows, then the mode's warning and either's refusal.
 function settingsSwitchTable(m) {
   const off = !m.error && m.off_clock ? `<div class="warn">Set by hand: the clock wants ${esc(m.clock_mode)} in the ${esc(m.part)} (${esc(m.window)}). Auto gives it back.</div>` : "";
-  return setPanel(LIVE_SWITCH_HEAD, [settingsModeRow(m), settingsLeaseRow()]) +
-    `<div class="panel">${off}${liveMsg("mode")}${errPanel(slive.lease.err)}` +
-    `<div class="muted fold">Machine mode is the same switch as <code>machine-mode</code>; auto returns to the clock. It paces how fast work starts: see <a href="${hrefTo("section", "infra/machines")}">Infra</a> and <a href="${hrefTo("tab", "ci")}">CI</a>.</div>` +
-    `<div class="muted fold">The machine holding the fleet lease runs the singleton lanes (agent-web, Sentinel, inbox-triage). Renew keeps it when held, takes it when free, and starts or stops the singletons to match: the same verb as <code>fleet-lease renew</code>.</div></div>`;
+  return setPanel(LIVE_SWITCH_HEAD, [settingsModeRow(m), settingsLeaseRow()]) + off + liveMsg("mode") + errPanel(slive.lease.err);
 }
 
 async function settingsRenew() {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-sessions bucket (src/sessions/bucket.rs, wrapped by lib/core.sh): session_bucket decides which sessions the shepherd messages, so each
+# fleet-sessions bucket (src/sessions/bucket.rs): session_bucket decides which sessions the shepherd messages, so each
 # bucket is pinned from facts, and the close verdict that reads the bucket and its blockers.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
 # shard-seconds: 63 (share of fleet_sessions.bats and fleet_sessions_part2.bats, 313.1 s and 150.7 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
@@ -258,14 +258,12 @@ SH
   run "$S" --json
   [ "$(jq -r .takeover_paged <<<"$output")" = true ]
   [ "$(jq -r .fact <<<"$output")" = "$fact" ]
-  # the state document carries the mark, so its live count (WAITS_JQ) leaves the session out
-  . "$REPO_ROOT/.local/lib/fleet-live.sh"
+  # the state document carries the mark, which takes the session out of the live count (fleet_dispatch_run_part2.bats)
   FLEET_STATE_FILE="$SANDBOX/state.json" run "$S" --write
   assert_success
   [ "$(jq -r '.sessions[] | select(.session_id == "sid-9") | .takeover_paged' "$SANDBOX/state.json")" = true ]
-  [ "$(fleet_live_count "$SANDBOX/state.json")" = 0 ]
   # a later fact (a file the session edited left dirty; outside ~/.worktrees only edited files count) is not the one
-  # paged: the mark drops, and the session counts live again
+  # paged: the mark drops
   echo draft > "$SANDBOX/wt/f"
   panel "$SANDBOX/wt" "" "[\"$SANDBOX/wt/f\"]"
   run "$S" --json
@@ -273,7 +271,7 @@ SH
   [ "$(jq -r .takeover_paged <<<"$output")" = false ]
   FLEET_STATE_FILE="$SANDBOX/state.json" run "$S" --write
   assert_success
-  [ "$(fleet_live_count "$SANDBOX/state.json")" = 1 ]
+  [ "$(jq -r '.sessions[] | select(.session_id == "sid-9") | .takeover_paged' "$SANDBOX/state.json")" = false ]
 }
 
 @test "end to end: a row whose session was typed its close reads close_sent and nudged, whatever the ledger fact says (ar-1863)" {
@@ -455,13 +453,14 @@ SH
   assert_success
   [ "$(jq -r .reason <<<"$output")" = "clean, nothing on the branch, no plan file, no queue item: the human's conversation" ]
 
-  # the name is reused for FLEET_BASE_TTL across passes: gh is not asked again (the budget ran out on these)
+  # the name is reused for an hour across passes: gh is not asked again (the budget ran out on these)
   gh_script 'case "$1" in repo) exit 1 ;; api) echo "[]" ;; esac'
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .reason <<<"$output")" = "clean, nothing on the branch, no plan file, no queue item: the human's conversation" ]
 
   # gh unreachable once the name is stale: the symref decides, stale or not
-  FLEET_BASE_TTL=0 run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  touch -d '2 hours ago' "${MAIN_CACHE:-$HOME/.cache/fleet}"/base_*
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .reason <<<"$output")" = '3 file(s) not on the default branch, no PR' ]
   # the fallback is not kept: the cache still holds the name GitHub gave
   [ "$(cat "${MAIN_CACHE:-$HOME/.cache/fleet}"/base_*)" = origin/develop ]
@@ -616,8 +615,8 @@ SH
   [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["next phase: 3", "its item x-1 is running here"]}')" = "keep: work left here: its item x-1 is running here" ]
   [ "$(verdict '{bucket: "STALLED", finished: false, item: {slug: "s", is: "own", origin: "run"}, blockers: ["its item s is still open with every phase done or queued"]}')" = "after: close its item s (agent-land its last PR without --partial, or agent-queue move <slug> done --status ok --why <why no PR> when it opened none; the shepherd moves it done once quiet): every phase is done or queued" ]
   # A red item whose watch still trips (watch_wait_text) is parked in review, the move agent-land and move done do not refuse (ar-7901).
-  [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["its item s waits until watch queue-age reads OK, every phase done or queued"]}')" = "after: park its item s in review (agent-queue move s review; the shepherd parks it once quiet): its watch queue-age still trips, so agent-land and move done refuse to close it ok, and reap closes it once the watch reads OK: every phase is done or queued" ]
-  [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["its item s waits until watch queue-age reads OK, every phase done or queued"]}' | grep -c "move <slug> done")" = 0 ]
+  [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["its item s waits until watch queue-starved reads OK, every phase done or queued"]}')" = "after: park its item s in review (agent-queue move s review; the shepherd parks it once quiet): its watch queue-starved still trips, so agent-land and move done refuse to close it ok, and reap closes it once the watch reads OK: every phase is done or queued" ]
+  [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["its item s waits until watch queue-starved reads OK, every phase done or queued"]}' | grep -c "move <slug> done")" = 0 ]
   # The timer: everything else closes once quiet 60 minutes.
   [ "$(verdict '{}')" = "now: quiet 90m, nothing to land" ]
   [ "$(verdict '{idle_min: 59}')" = "after: quiet 59m of 60m" ]
@@ -668,9 +667,8 @@ SH
 
 @test "close verdict: the work-left steps name the blocker that holds the session as close.left, no other step does" {
   left() {
-    jq -nr --argjson idle_close 60 --argjson chat_close_h 24 --arg self "" \
-      '{bucket: "DONE", target: "lab/x-agent-1:1", idle_min: 90, age_min: 300, finished: true, own_asks: 0,
-        blockers: [], labels: [], item: null} + '"$1"' | '"$CLOSE_JQ"' | .close.left // "-"'
+    closed '{bucket: "DONE", target: "lab/x-agent-1:1", idle_min: 90, age_min: 300, finished: true, own_asks: 0,
+        blockers: [], labels: [], item: null} + '"$1" | jq -r '.close.left // "-"'
   }
   [ "$(left '{blockers: ["2 dirty file(s) (a, b), no PR"]}')" = "2 dirty file(s) (a, b), no PR" ]
   [ "$(left '{bucket: "LANDED", finished: false, blockers: ["next phase: 3", "its item x-1 is running here"]}')" = "its item x-1 is running here" ]
@@ -681,8 +679,8 @@ SH
   [ "$(left '{labels: ["manual"], blockers: ["its item x-1 is running here"]}')" = "-" ]
   # The only-item step also names the slugs the shepherd closes (close.items); no other step does.
   items() {
-    jq -nr --argjson idle_close 60 --argjson chat_close_h 24 --arg self "" \
-      '{bucket: "STALLED", target: "lab/x-agent-1:1", idle_min: 90, age_min: 300, own_asks: 0, labels: [], item: null} + '"$1"' | '"$CLOSE_JQ"' | .close.items // [] | join(",")'
+    closed '{bucket: "STALLED", target: "lab/x-agent-1:1", idle_min: 90, age_min: 300, own_asks: 0, labels: [], item: null} + '"$1" |
+      jq -r '.close.items // [] | join(",")'
   }
   [ "$(items '{blockers: ["its item a is still open with every phase done or queued", "its item b is still open with every phase done or queued"]}')" = "a,b" ]
   [ "$(items '{blockers: ["its item a is still open with every phase done or queued", "2 dirty file(s) (a, b), no PR"]}')" = "" ]
@@ -737,9 +735,9 @@ SH
     [ "$(KEEP_HAND_OPEN=false verdict "{labels: [\"$lab\"], blockers: [\"PR #9 open\"]}")" = "keep: land it: PR #9 open" ]
     [ "$(KEEP_HAND_OPEN=false verdict "{labels: [\"$lab\", \"manual\"]}")" = "keep: manual: the human keeps it" ]
   done
-  # Without the argument (an older caller, fleet-close-diff on an old tree) the switch reads as its default, off: a DONE label closes (ar-8545).
-  [[ "$(jq -nr --argjson idle_close 60 --argjson chat_close_h 24 --arg self "" \
-    '{bucket: "DONE", idle_min: 90, age_min: 300, own_asks: 0, blockers: [], labels: ["stay"]} | '"$CLOSE_JQ"' | .close.verdict' )" == now ]]
+  # With no env the setting answers, its registry default off: a DONE label closes (ar-8545).
+  [[ "$(jq -nc '{bucket: "DONE", idle_min: 90, age_min: 300, own_asks: 0, blockers: [], labels: ["stay"]}' |
+    fs close --judge | jq -r .close.verdict)" == now ]]
 }
 
 @test "close verdict: one chain whoever started the session" {
@@ -767,28 +765,6 @@ SH
   [ "$(SELF=s1 verdict '{bucket: "WORKING", session_id: "s1", labels: ["stay"]}')" = "keep: stay: kept open as the human asked, quiet 90m of 24h" ]
   [ "$(SELF=s1 verdict '{bucket: "WORKING", session_id: "s1", in_plan_mode: true}')" = "keep: plan mode: the human approves or ends it" ]
   [ "$(SELF=s1 verdict '{bucket: "WORKING", session_id: "s1", blockers: ["PR #9 open"]}')" = "keep: land it: PR #9 open" ]
-}
-
-@test "close --self: its verdict and blockers from a fresh collect, exit 0 only on now" {
-  bats_require_minimum_version 1.5.0
-  CLOSE_SELF=sid-45
-  run close_self "$(age_row 45)"
-  assert_success
-  assert_output "now: quiet 5m, nothing to land"
-  json_rows() { echo '{"session_id": "sid-45", "close": {"verdict": "keep", "why": "land it: PR #9 open"}, "blockers": ["PR #9 open"]}'; }
-  run close_self $'WORKING\thub/d:45\tsid-45'
-  assert_failure 1
-  assert_line --index 0 "keep: land it: PR #9 open"
-  assert_line --index 1 "blocker: PR #9 open"
-  json_rows() { echo '{"session_id": "sid-45", "close": {"verdict": "now", "why": "only its own ask is open"}, "blockers": ["open ask Ab12"]}'; }
-  run close_self $'DONE\thub/d:45\tsid-45'
-  assert_success
-  assert_line --index 0 "now: only its own ask is open"
-  assert_line --index 1 "blocker: open ask Ab12"
-  CLOSE_SELF=sid-9
-  run --separate-stderr close_self "$(age_row 45)"
-  assert_failure 2
-  [[ "$stderr" == *"no live session sid-9"* ]]
 }
 
 @test "close --self on a fleet worker: the lease holder's pushed row answers it (ar-3356)" {
@@ -879,24 +855,21 @@ SH
   mkdir -p "$SANDBOX/state"
   local f="$SANDBOX/state/state.json" now; now="$(date +%s)"
   tick_doc() { jq -nc --argjson t "$1" --argjson r "$2" '{generated_epoch: $t, sessions: [$r]}' > "$f"; }
-  # Every agent-queue run is logged: a pass lists the queue, the tick's row does not.
-  printf '#!/usr/bin/env bash
-echo "$*" >> %q
-exec %q "$@"
-' "$SANDBOX/aq.calls" "$REPO_ROOT/.local/bin/agent-queue" > "$SANDBOX/bin/agent-queue"
-  chmod +x "$SANDBOX/bin/agent-queue"
+  # Every fleet-assess run is logged: a pass asks it for the heavy panes, the tick's row does not.
+  printf '#!/usr/bin/env bash\necho run >> %q\n' "$SANDBOX/assess.calls" > "$SANDBOX/bin/fleet-assess"
+  chmod +x "$SANDBOX/bin/fleet-assess"
   tick_doc "$now" '{"session_id":"sid-h","bucket":"DONE","idle_min":0,"blockers":[]}'
   run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
   assert_success
   assert_output "now: quiet 0m, nothing to land"
-  [ ! -e "$SANDBOX/aq.calls" ] || ! grep -q '^list' "$SANDBOX/aq.calls"
+  [ ! -e "$SANDBOX/assess.calls" ]
   # NEGATIVE CONTROL: a tick row that keeps it is not the answer: the fresh collect is, and this
   # sandbox's pass has no such session.
   tick_doc "$now" '{"session_id":"sid-h","bucket":"WORKING","blockers":["PR #9 open"]}'
   run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions" close --self
   assert_failure 2
   [[ "$stderr" == *"no live session sid-h"* ]]
-  grep -q '^list' "$SANDBOX/aq.calls"
+  [ -s "$SANDBOX/assess.calls" ]
   # Nor is a stale tick, or one with no row for this session.
   tick_doc "$(( now - 1200 ))" '{"session_id":"sid-h","bucket":"DONE","blockers":[]}'
   run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions" close --self
@@ -1055,10 +1028,10 @@ exec %q "$@"
     {session_id: "b", host: null, target: "hub/b:3"},
     {session_id: "c", host: "asus", target: "asus@lab/c:1"}]}' > "$FLEET_STATE_FILE"
   # Not the holder: nothing leaves.
-  worker_state_push "$FLEET_STATE_FILE"
+  "$REPO_ROOT/.local/bin/fleet-sessions" store publish --state "$FLEET_STATE_FILE"
   [ ! -e "$SANDBOX/ssh.log" ]
   : > "$SANDBOX/lease-held"
-  worker_state_push "$FLEET_STATE_FILE"
+  "$REPO_ROOT/.local/bin/fleet-sessions" store publish --state "$FLEET_STATE_FILE"
   local got="$XDG_STATE_HOME/fleet/state.json"
   # The worker's rows are local there, the holder's carry its name, a third machine's are as they were.
   assert_equal "$(jq -c '[.generated_epoch, .host, .written_by, [.sessions[] | [.session_id, .host, .target]]]' "$got")" \
@@ -1068,18 +1041,17 @@ exec %q "$@"
   # A worker the pass could not read gets nothing.
   rm -f "$SANDBOX/ssh.log"
   jq -c '.silent = [{host: "razer-laptop", why: "x"}]' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.n" && mv "$FLEET_STATE_FILE.n" "$FLEET_STATE_FILE"
-  worker_state_push "$FLEET_STATE_FILE"
+  "$REPO_ROOT/.local/bin/fleet-sessions" store publish --state "$FLEET_STATE_FILE"
   [ ! -e "$SANDBOX/ssh.log" ]
-  # A view that comes out empty never replaces the worker's document.
-  jq -c '.silent = []' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.n" && mv "$FLEET_STATE_FILE.n" "$FLEET_STATE_FILE"
-  worker_view() { :; }
-  worker_state_push "$FLEET_STATE_FILE"
-  assert_equal "$(jq -r .written_by "$got")" state
-  unset -f worker_view
+  # A view that comes out empty never replaces the worker's document: one with no session list has no view.
+  jq -c '.silent = [] | del(.sessions)' "$FLEET_STATE_FILE" > "$SANDBOX/no-view.json"
+  "$REPO_ROOT/.local/bin/fleet-sessions" store publish --state "$SANDBOX/no-view.json"
+  assert_equal "$(jq -r .generated_epoch "$got")" 1000
+  assert_equal "$(jq -c '.sessions | length' "$got")" 3
   # A worker that does not answer is left as it was, and the pass goes on.
   printf '#!/usr/bin/env bash\nexit 255\n' > "$SANDBOX/bin/ssh"
   jq -c '.generated_epoch = 2000 | .silent = []' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.n" && mv "$FLEET_STATE_FILE.n" "$FLEET_STATE_FILE"
-  run worker_state_push "$FLEET_STATE_FILE"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" store publish --state "$FLEET_STATE_FILE"
   assert_success
   assert_equal "$(jq -r .generated_epoch "$got")" 1000
 }
@@ -1090,14 +1062,13 @@ exec %q "$@"
   printf '#!/usr/bin/env bash\necho %q\necho %q\n' "$(row 1 7)" "$(row 2 8)" > "$SANDBOX/bin/agent-panel"
   gh_script 'echo "[]"'
   chmod +x "$SANDBOX/bin/agent-panel"
-  CACHE="$(mktemp -d)"
-  run collect
+  bats_require_minimum_version 1.5.0
+  run --separate-stderr rows
   assert_success
   [ "$(cut -f3 <<<"$output" | grep -c '^sid-')" = 2 ]
-  CLOSE_SELF=sid-2 run collect
+  CLOSE_SELF=sid-2 run --separate-stderr rows
   assert_success
   assert_equal "$(cut -f3 <<<"$output")" sid-2
-  rm -rf "$CACHE"
 }
 
 @test "close --self reads its open job from live processes, not the asking call its transcript still holds open (ar-8415)" {
@@ -1108,42 +1079,34 @@ exec %q "$@"
   printf '#!/usr/bin/env bash\necho %q\n' "$(row 2 8)" > "$SANDBOX/bin/agent-panel"
   chmod +x "$SANDBOX/bin/agent-panel"
   gh_script 'echo "[]"'
-  CACHE="$(mktemp -d)"
-  CLOSE_SELF=sid-2 run collect
+  bats_require_minimum_version 1.5.0
+  CLOSE_SELF=sid-2 run --separate-stderr rows
   assert_success
   assert_equal "$(cut -f57 <<<"$output")" none
   # Negative controls: any other pass keeps the transcript's class, and a subagent (no Bash call, so never the asking one) stays.
-  run collect
+  run --separate-stderr rows
   assert_success
   assert_equal "$(cut -f57 <<<"$output")" gate
   printf '#!/usr/bin/env bash\necho %q\n' "$(row 2 8 agent)" > "$SANDBOX/bin/agent-panel"
-  CLOSE_SELF=sid-2 run collect
+  CLOSE_SELF=sid-2 run --separate-stderr rows
   assert_success
   assert_equal "$(cut -f57 <<<"$output")" agent
-  rm -rf "$CACHE"
 }
 
 @test "close verdict: pct from the checklist, null without one, and no verdict on a repo row" {
-  [ "$(jq -c --argjson idle_close 60 --argjson chat_close_h 24 \
-       '{bucket: "DONE", phases_done: 2, phases_total: 3} | '"$CLOSE_JQ"' | .pct' <<<null)" = 66 ]
-  [ "$(jq -c --argjson idle_close 60 --argjson chat_close_h 24 \
-       '{bucket: "DONE"} | '"$CLOSE_JQ"' | .pct' <<<null)" = null ]
-  [ "$(jq -c --argjson idle_close 60 --argjson chat_close_h 24 \
-       '{bucket: "NIGHTLY"} | '"$CLOSE_JQ"' | .close' <<<null)" = null ]
-  run json_rows < <(age_row 45)
-  assert_success
-  [ "$(jq -r '.close.verdict' <<<"$output")" != null ]
+  [ "$(closed '{bucket: "DONE", phases_done: 2, phases_total: 3}' | jq -c .pct)" = 66 ]
+  [ "$(closed '{bucket: "DONE"}' | jq -c .pct)" = null ]
+  [ "$(closed '{bucket: "NIGHTLY"}' | jq -c .close)" = null ]
 }
 
 @test "close: lists the state document by verdict, close-now first, oldest quiet first" {
   export FLEET_STATE_FILE="$SANDBOX/state.json"
-  STATE_FILE="$FLEET_STATE_FILE"
   jq -n --argjson t "$(date +%s)" '{generated_epoch: $t, sessions: [
     {target: "lab/a:1", bucket: "WORKING", idle_min: 1, close: {verdict: "keep", why: "working"}},
     {target: "lab/b:1", bucket: "DONE", idle_min: 30, phases_done: 1, phases_total: 2, pct: 50, close: {verdict: "now", why: "w1"}},
     {target: "lab/c:1", bucket: "DONE", idle_min: 90, close: {verdict: "now", why: "w2"}},
     {target: "hub/hub:4", bucket: "WORKING", labels: ["shepherd"], close: {verdict: "keep", why: "working"}},
-    {target: "lab/d:1", bucket: "LANDED", idle_min: 5, close: {verdict: "after", why: "w3"}}]}' > "$STATE_FILE"
+    {target: "lab/d:1", bucket: "LANDED", idle_min: 5, close: {verdict: "after", why: "w3"}}]}' > "$FLEET_STATE_FILE"
   run close_view
   assert_success
   assert_line --index 0 "now 2, after 1, keep 1"
@@ -1159,12 +1122,11 @@ exec %q "$@"
 @test "close: the stale age is FLEET_STATE_STALE_SECS in state.conf, a conf without it reads stale and says so" {
   bats_require_minimum_version 1.5.0
   export FLEET_STATE_FILE="$SANDBOX/state.json"
-  STATE_FILE="$FLEET_STATE_FILE"
   # the shipped conf: 4m old is fresh, 6m old is named
-  jq -n --argjson t "$(( $(date +%s) - 240 ))" '{generated_epoch: $t, sessions: [{target: "lab/a:1", bucket: "DONE", idle_min: 1, close: {verdict: "now"}}]}' > "$STATE_FILE"
+  jq -n --argjson t "$(( $(date +%s) - 240 ))" '{generated_epoch: $t, sessions: [{target: "lab/a:1", bucket: "DONE", idle_min: 1, close: {verdict: "now"}}]}' > "$FLEET_STATE_FILE"
   run --separate-stderr close_view
   [[ "$stderr" != *"is fleet-state.timer running"* ]]
-  jq -n --argjson t "$(( $(date +%s) - 360 ))" '{generated_epoch: $t, sessions: [{target: "lab/a:1", bucket: "DONE", idle_min: 1, close: {verdict: "now"}}]}' > "$STATE_FILE"
+  jq -n --argjson t "$(( $(date +%s) - 360 ))" '{generated_epoch: $t, sessions: [{target: "lab/a:1", bucket: "DONE", idle_min: 1, close: {verdict: "now"}}]}' > "$FLEET_STATE_FILE"
   run --separate-stderr close_view
   [[ "$stderr" == *"the state document is 6m old: is fleet-state.timer running?"* ]]
   # the number is the conf's: 600 makes 6m fresh
@@ -1177,7 +1139,7 @@ exec %q "$@"
   [[ "$stderr" == *"FLEET_STATE_STALE_SECS is not set to a number in $SANDBOX/state.conf"* ]]
   [[ "$stderr" == *"is fleet-state.timer running?"* ]]
   # even a document written this second
-  jq -n --argjson t "$(date +%s)" '{generated_epoch: $t, sessions: [{target: "lab/a:1", bucket: "DONE", idle_min: 1, close: {verdict: "now"}}]}' > "$STATE_FILE"
+  jq -n --argjson t "$(date +%s)" '{generated_epoch: $t, sessions: [{target: "lab/a:1", bucket: "DONE", idle_min: 1, close: {verdict: "now"}}]}' > "$FLEET_STATE_FILE"
   FLEET_STATE_CONF="$SANDBOX/state.conf" run --separate-stderr close_view
   [[ "$stderr" == *"is fleet-state.timer running?"* ]]
 }
@@ -1185,8 +1147,7 @@ exec %q "$@"
 @test "close: a stale document or one without verdicts is named on stderr" {
   bats_require_minimum_version 1.5.0
   export FLEET_STATE_FILE="$SANDBOX/state.json"
-  STATE_FILE="$FLEET_STATE_FILE"
-  jq -n '{generated_epoch: 1, sessions: [{target: "lab/a:1", bucket: "DONE", idle_min: 1}]}' > "$STATE_FILE"
+  jq -n '{generated_epoch: 1, sessions: [{target: "lab/a:1", bucket: "DONE", idle_min: 1}]}' > "$FLEET_STATE_FILE"
   run --separate-stderr close_view
   assert_success
   [[ "$stderr" == *"m old: is fleet-state.timer running?"* ]]
@@ -1375,11 +1336,11 @@ exec %q "$@"
   # The close verdict keeps it as work left here: no items, so close_items_sample never moves it done.
   run verdict "{bucket: \"STALLED\", finished: false, blockers: [\"its item $s failed: its PR o/r#5233 closed without merging\"]}"
   assert_output "keep: work left here: its item $s failed: its PR o/r#5233 closed without merging"
-  run jq -nc --argjson idle_close 60 --argjson chat_close_h 24 '{bucket: "STALLED", idle_min: 90, age_min: 300, finished: false,
-    blockers: ["its item s failed: its PR o/r#5233 closed without merging"]} | '"$CLOSE_JQ"' | .close.items // []'
+  run jq -c '.close.items // []' <<<"$(closed '{bucket: "STALLED", idle_min: 90, age_min: 300, finished: false,
+    blockers: ["its item s failed: its PR o/r#5233 closed without merging"]}')"
   assert_output '[]'
   # Negative control: the held reason alone is the only-item step, whose items close_items_sample moves done.
-  run jq -nc --argjson idle_close 60 --argjson chat_close_h 24 '{bucket: "STALLED", idle_min: 90, age_min: 300, finished: false,
-    blockers: ["its item s is still open with every phase done or queued"]} | '"$CLOSE_JQ"' | .close.items // []'
+  run jq -c '.close.items // []' <<<"$(closed '{bucket: "STALLED", idle_min: 90, age_min: 300, finished: false,
+    blockers: ["its item s is still open with every phase done or queued"]}')"
   assert_output '["s"]'
 }

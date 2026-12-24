@@ -263,11 +263,19 @@ STUB
   AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/one.md" --project level --slug one >/dev/null
   AQ_PR_PROVEN=1 "$AQ" set one-p1 pr=o/r#1 merged=abc1 >/dev/null
   AGENT_QUEUE_START=0 "$AQ" move one-p1 done --status ok >/dev/null
-  cp "$SANDBOX/one.md" "$SANDBOX/one.orig"
-  run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' "$AQ" add --plan "$SANDBOX/one.md" --project level --from board:level:lv-6 --slug one
-  assert_failure 4
-  assert_output --partial "every phase of $SANDBOX/one.md already landed"
-  cmp "$SANDBOX/one.md" "$SANDBOX/one.orig" || fail "an all-landed plan got a rows: line"
+  # The close ticked the only box: still finished (4), never a plain failure, on which dispatch would put the row
+  # back and promote it again every pass (ar-10505).
+  run grep -c '^- \[x\] P1 one' "$SANDBOX/one.md"
+  assert_output 1
+  # Then the same with the box left open (a lost tick): the done item answers for it.
+  for box in x ' '; do
+    sed -i "s/^- \[.\] P1 one/- [$box] P1 one/" "$SANDBOX/one.md"
+    cp "$SANDBOX/one.md" "$SANDBOX/one.orig"
+    run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' "$AQ" add --plan "$SANDBOX/one.md" --project level --from board:level:lv-6 --slug one
+    assert_failure 4
+    assert_output --partial "every phase of $SANDBOX/one.md already landed"
+    cmp "$SANDBOX/one.md" "$SANDBOX/one.orig" || fail "an all-landed plan got a rows: line"
+  done
 }
 
 # The project is resolved as every add resolves it: a repo whose work counts on its owner (tools ->
@@ -325,19 +333,17 @@ STUB
   assert_output "$(printf 'nudge\nnudge')"
 }
 
-@test "the admission window is the queue.AQ_HELD_DAYS setting: AGENT_QUEUE_HELD_DAYS wins, and one that is not a whole number above 0 stops the read" {
+@test "the admission window is 7 days: an add from inside it counts, an older one does not" {
   story_notes
   unset AGENT_CALLER_FAKE
   run "$AQ" add --project level --from shepherd --slug nudge "fix(menu): a follow-up"
   assert_failure 5
-  printf '{"at":"%s","project":"level","slug":"old2","title":"old2","why":"board-only"}\n' "$(date -u -d '2 days ago' +%Y-%m-%dT%H:%M:%SZ)" >> "$AGENT_QUEUE_DIR/admission.jsonl"
+  local d
+  for d in 6 8; do
+    printf '{"at":"%s","project":"level","slug":"old%s","title":"old%s","why":"board-only"}\n' "$(date -u -d "$d days ago" +%Y-%m-%dT%H:%M:%SZ)" "$d" "$d" >> "$AGENT_QUEUE_DIR/admission.jsonl"
+  done
   run "$AQ" admission --json
   assert_equal "$(jq .boarded_7d <<<"$output")" 2
-  AGENT_QUEUE_HELD_DAYS=1 run "$AQ" admission --json
-  assert_equal "$(jq .boarded_7d <<<"$output")" 1
-  AGENT_QUEUE_HELD_DAYS=0 run --separate-stderr "$AQ" admission --json
-  assert_failure
-  [[ "$stderr" == *"not a whole number above 0"* ]] || fail "$stderr"
 }
 
 @test "an add of a slug already queued says so, and logs nothing to admission" {

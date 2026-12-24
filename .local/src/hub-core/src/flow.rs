@@ -328,9 +328,8 @@ impl LinkState {
 
 /// A link's switch: `hold` while it runs or a gate paused it (the gate lifts on its own, a hold
 /// stops the stage until released), `release` while a hold the human may lift stops it, `locked`
-/// while a session's claim stops it (its holder releases it), `human-in-loop` while `human.in_loop`
-/// stops it with no hold of its own (the human's setting, not a hold anyone could release), and `none`
-/// while its holds cannot be read or it names no hold.
+/// while a session's claim stops it (its holder releases it), and `none` while its holds cannot be
+/// read or it names no hold.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Toggle {
@@ -338,8 +337,6 @@ pub enum Toggle {
     Hold,
     Release,
     Locked,
-    #[serde(rename = "human-in-loop")]
-    HumanInLoop,
     None,
 }
 
@@ -399,8 +396,6 @@ pub struct Rail {
     /// The registry's actions on a row in each state (`flow.json` `actions`), by state id, which
     /// the Flow table's opened row draws. Every state with any, a part with no node too.
     pub actions: BTreeMap<String, Vec<String>>,
-    /// `human.in_loop` is `on`: every surface that draws the rail says so.
-    pub human_in_loop: bool,
 }
 
 /// One entry of the rail in drawing order.
@@ -1215,7 +1210,6 @@ impl Ctx<'_> {
             (Some(_), _, _) => Toggle::None,
             (None, Some(h), _) if h.can_release => Toggle::Release,
             (None, Some(_), _) => Toggle::Locked,
-            (None, None, _) if self.stages.human_in_loop => Toggle::HumanInLoop,
             _ => Toggle::Hold,
         };
         let (problems_n, problems) = problems(s);
@@ -1375,7 +1369,6 @@ impl Rail {
             absent: matches!(read, Some(Ok(None))),
             stages_error: stages_error(stages, unseated),
             actions: state_actions(stages),
-            human_in_loop: stages.human_in_loop,
             ..Rail::default()
         };
         rail.order = rail.walk().iter().map(|e| e.key().to_string()).collect();

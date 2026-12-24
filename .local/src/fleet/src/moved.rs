@@ -1,6 +1,6 @@
-//! The one move rule (`fleet-forge moved`, origin-repo.sh `repo_moved`): the slug GitHub answers now
+//! The one move rule: the slug GitHub answers now
 //! for a repo that moved (renamed or transferred). Its readers: fleet-bench (the reds hold and the CI
-//! ledger's moved map) and session-outcomes (cmd_run_pr_repos), since a record keeps a repo's slug
+//! ledger's moved map) and session-outcomes, since a record keeps a repo's slug
 //! from when it was written and the run ledger and PR store list only the current one.
 //!
 //! A move is kept under `$XDG_CACHE_HOME/repo-moved` for 30 days, a "not moved" never (the repo's next
@@ -16,7 +16,7 @@ use std::time::{Duration, SystemTime};
 const KEEP: Duration = Duration::from_secs(31 * 86400);
 
 /// A repo moved more than four times keeps the slug of its fourth kept move.
-/// mechanism: a bound on following kept moves, as the bash repo_moved it ports stopped at four.
+/// mechanism: a bound on following kept moves, as the bash it ports stopped at four.
 const HOPS: usize = 4;
 
 /// Why there is no move to name: GitHub says it did not move (or has no such repo), or GitHub
@@ -68,11 +68,10 @@ fn ask(slug: &str) -> Result<String, String> {
 
 /// Keeps `to` as where `key`'s repo went: a temp file renamed over the old, so a reader never sees half.
 fn keep(file: &Path, to: &str) {
-    let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
     if let Some(d) = file.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = agent_core::files::replace_private(&tmp, file, format!("{to}\n").as_bytes());
+    let _ = agent_core::files::replace_private(file, format!("{to}\n").as_bytes());
 }
 
 /// The slug `slug`'s repo answers to now, when it moved.
@@ -118,38 +117,6 @@ fn repo_moved_with(
         Ok(to)
     } else {
         Err(NoMove::Stayed)
-    }
-}
-
-/// `fleet-forge moved <owner/repo> [listed]`: the slug on stdout; exit 1 not moved, 2 unread. `listed`
-/// is a JSON array of lowercased slugs.
-pub fn verb(rest: &[String]) -> Option<i32> {
-    let (slug, listed) = match rest {
-        [s] => (s, Vec::new()),
-        [s, l] => (s, listed_of(l)?),
-        _ => return None,
-    };
-    Some(match repo_moved(slug, &listed) {
-        Ok(to) => {
-            println!("{to}");
-            0
-        }
-        Err(NoMove::Stayed) => 1,
-        Err(NoMove::Unread) => 2,
-    })
-}
-
-fn listed_of(text: &str) -> Option<Vec<String>> {
-    if text.is_empty() {
-        return Some(Vec::new());
-    }
-    match crate::json::parse(text)? {
-        crate::json::Value::Arr(vs) => Some(
-            vs.iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
-                .collect(),
-        ),
-        _ => None,
     }
 }
 

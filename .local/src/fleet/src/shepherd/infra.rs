@@ -106,7 +106,7 @@ pub fn infra_sample(ctx: &Ctx) -> i32 {
 /// The watches a live red item or an unexpired quarantine owns.
 fn owned_watches() -> HashSet<String> {
     let ere = crate::ere::Ere::new(WATCH_KEY_ERE);
-    let queue = sys::run(sys::cmd(&["agent-queue", "list", "--json"]));
+    let queue = sys::tool(crate::queue::TOOL.call(&["list", "--json"]));
     let mut owned: HashSet<String> = values(&queue.out)
         .iter()
         .filter(|i| format!(" {} ", s(i.at("tags"))).contains(" red "))

@@ -106,7 +106,7 @@ fn timeout_s(map: &Value, h: &str) -> String {
 /// The worker's own `fleet-dispatch item-end`, over fleet-host-run (the one ssh path); its first
 /// line when that is one end reason's word, else nothing.
 fn remote(host: &str, agent: &str, ids: &[String]) -> Option<String> {
-    let bin = super::hop::host_run();
+    let bin = crate::hosts::host_run();
     // the ids in the order the item lists them, as the bash passed its words
     let mut words = vec![bin.as_str(), host, "fleet-dispatch", "item-end", agent];
     words.extend(ids.iter().rev().map(String::as_str));
@@ -185,9 +185,10 @@ fn agy_end(ids: &[String], t: &str, p: &EndPaths) -> Option<String> {
 }
 
 /// item_claude_end: the end of the newest Claude session the item claimed whose transcript is on
-/// disk (any account's): provider or limit when it ends on the CLI's own error line, stopped for one
-/// with an assistant message that ends any other way, as the other classifiers say of a run that
-/// ended with no error; nothing when no transcript is found or the newest has no assistant message.
+/// disk (any account's): provider or limit when it ends on the CLI's own error line, cut for one with
+/// an assistant message that stops mid-turn, stopped for one that ends any other way, as the other
+/// classifiers say of a run that ended with no error; nothing when no transcript is found or the newest
+/// has no assistant message.
 /// The newest transcript found decides. Only an id of one word of [A-Za-z0-9_-] passes: it names a file.
 fn claude_end(ids: &[String], projects: &str) -> Option<String> {
     let t = ids
@@ -200,8 +201,28 @@ fn claude_end(ids: &[String], projects: &str) -> Option<String> {
         Some(e) => Some(e.reason.to_string()),
         None => text
             .contains("\"type\":\"assistant\"")
-            .then(|| "stopped".to_string()),
+            .then(|| if mid_turn(&text) { "cut" } else { "stopped" }.to_string()),
     }
+}
+
+/// Whether the turn was still going where transcript `tx` stops: its last user or assistant record is
+/// a tool's result, or an assistant record that stopped to call a tool, so something outside the model
+/// ended the run. Record types and stop_reason only.
+fn mid_turn(tx: &str) -> bool {
+    tx.lines()
+        .rev()
+        .filter_map(json::parse)
+        .find(|r| matches!(r.at("type").as_str(), Some("assistant" | "user")))
+        .is_some_and(|r| {
+            let m = r.at("message");
+            if r.at("type").as_str() == Some("assistant") {
+                return m.at("stop_reason").as_str() == Some("tool_use");
+            }
+            m.at("content")
+                .items()
+                .iter()
+                .any(|c| c.at("type").as_str() == Some("tool_result"))
+        })
 }
 
 /// `compgen -G pat` for a pattern whose only wildcard is `*`: the paths it names, sorted, a `*`
@@ -299,7 +320,7 @@ pub fn record_end_verb(args: &[String]) -> i32 {
         return 2;
     };
     match end_of_words("item-end", &args[1..]) {
-        Ok(Some(why)) => sys::quiet(&["agent-queue", "set", slug, &format!("end_reason={why}")]),
+        Ok(Some(why)) => sys::queue_quiet(sys::queue(&["set", slug, &format!("end_reason={why}")])),
         Ok(None) => 0,
         Err(code) => code,
     }
@@ -409,6 +430,41 @@ mod tests {
         assert_eq!(claude_end(&ids(&["user", "old"]), &p), None);
         assert_eq!(claude_end(&ids(&["gone"]), &p), None);
         assert_eq!(claude_end(&ids(&["../g/old"]), &p), None);
+    }
+
+    #[test]
+    fn a_claude_transcript_that_stops_mid_turn_is_cut() {
+        let s = Scratch::new("runend-cut");
+        let d = s.0.join("projects/-g");
+        std::fs::create_dir_all(&d).unwrap();
+        let call = r#"{"type":"assistant","message":{"stop_reason":"tool_use","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}}]}}"#;
+        let result = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}"#;
+        let done = r#"{"type":"assistant","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"done"}]}}"#;
+        // the CLI's own records after the last message are no part of the turn
+        let after = r#"{"type":"system","subtype":"turn_duration"}"#;
+        let p = s.0.join("projects").display().to_string();
+        let end = |id: &str, lines: &[&str]| {
+            std::fs::write(d.join(format!("{id}.jsonl")), lines.join("\n")).unwrap();
+            claude_end(&[id.to_string()], &p)
+        };
+        assert_eq!(
+            end("result", &[call, result, after]).as_deref(),
+            Some("cut")
+        );
+        assert_eq!(end("call", &[call, after]).as_deref(), Some("cut"));
+        // a tail cut mid-write leaves a last line that is no JSON
+        assert_eq!(
+            end("partial", &[call, result, "{\"type\":\"assi"]).as_deref(),
+            Some("cut")
+        );
+        // NEGATIVE CONTROL: a turn the model finished
+        assert_eq!(
+            end("done", &[call, result, done, after]).as_deref(),
+            Some("stopped")
+        );
+        // NEGATIVE CONTROL: the CLI's notice for a background task it killed as the session closed
+        let notice = r#"{"type":"user","origin":{"kind":"task-notification"},"message":{"content":"<task-notification><status>killed</status></task-notification>"}}"#;
+        assert_eq!(end("closed", &[done, notice]).as_deref(), Some("stopped"));
     }
 
     #[test]

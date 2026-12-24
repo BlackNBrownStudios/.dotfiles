@@ -1,7 +1,7 @@
 ---
 name: fleet-runners
 description: >-
-  Operate agentctl runners (conf, verdicts, why one is failed or BLOCKED, re-run) and read Claude account room (was fleet-accounts). Use for "why is X failed", "runner BLOCKED", "no account has room", "which account has room", "lift the cap".
+  Operate agentctl runners (conf, verdicts, why one is failed or BLOCKED, re-run) and read Claude account room. Use for "why is X failed", "runner BLOCKED", "no account has room", "which account has room", "lift the cap".
 paths:
   - ".config/agentctl/**"
   - ".local/bin/agentctl*"
@@ -56,7 +56,7 @@ Not for a spend alert (`sentinel`), why one queue item is not starting (`fleet-q
 - `agentctl liveness` exits 1 with one line per fault: a runner not running at its times (timer not armed, a persistent runner down, never reported, PENDING with the unit down, or a fire with no run after it), STALLED or FAILED that has held for two runs (`bad_streak` in its state dir, kept by `proof_report`), 3 starts in a row skipped on the fleet lease holder with the runners holds free (`skip_streak`, kept by the stop hook), an invalid conf, a fleet lease with no holder, a failed runners-hold check, or an empty roster. Each line prints only once the same fault shows on two liveness passes in a row (`fault_streak` in the runner's state dir, or `$STATE_DIR/.liveness/<key>` for a fleet-level line); a run under 10 minutes after the last does not advance it. `agentctl liveness --peek` prints every fault standing now, with no streak, and counts nothing: the hub (`hub-core` schedules, which agent-web's Schedules tab reads too) runs that, so only the `fleet-liveness` probe's passes count.
 - Every named model call is one line in `~/.local/state/agentctl/calls.jsonl`; budgets are computed from it. Defaults: `BUDGET_DEFAULT_*` in `.local/src/agent-run/lib/budget.sh`; a conf sets only `BUDGET_CALL_USD`.
 
-## Account room (was fleet-accounts)
+## Account room
 
 Automated starts (dispatch, queue sessions, runners) go to a Claude account only when it is under its weekly pace. When none is, a pass says "no account has room" and starts nothing. Spend alerts are `sentinel` (`~/.config/agentctl/SENTINEL.md`, "Spend alerts").
 
