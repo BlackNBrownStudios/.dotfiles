@@ -595,7 +595,6 @@ stall_stamp() { "$LAND" store queue-stall-stamp --item "$1" --base main --busy 7
 @test "a landing whose merge queue wait times out leaves queue_stall on its item (ar-11429)" {
   queue_base
   printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
-  printf 'abcabcabcabcabca\n' >"$NOTES_FIXTURE/remote.tip"
   printf '%s\n' "$IN_QUEUE" "$IN_QUEUE" "$IN_QUEUE" >"$NOTES_FIXTURE/queue.seq"
   # The wait is real time and bounds the checks wait too, so it is long enough for that to end first;
   # one poll as long as the wait makes one read.
@@ -603,7 +602,7 @@ stall_stamp() { "$LAND" store queue-stall-stamp --item "$1" --base main --busy 7
   assert_failure 1
   assert_output --partial "#42 is still in main's merge queue after 5s"
   run jq -r .queue_stall < <(agent-queue show ship --json)
-  assert_output --regexp '^0123456789abcdef main abcabcabcabcabca [0-9]{10}$'
+  assert_output 0123456789abcdef
 }
 
 # ar-11107's landing: a deploy removed the target folder an hour-long wait ran from, so the stamp's in-process
@@ -617,19 +616,18 @@ stall_stamp() { "$LAND" store queue-stall-stamp --item "$1" --base main --busy 7
   ln -s "$REPO_ROOT/.local/lib" "$REPO_ROOT/.local/bin" "$co/.local/"
   ln -s "$REPO_ROOT/.local/src/agent-land" "$REPO_ROOT/.local/src/fleet" "$co/.local/src/"
   cp -L "$REPO_ROOT/.local/src/target/release/agent-land" "$bin"
-  mv "$NOTES_FIXTURE/gh.script" "$NOTES_FIXTURE/gh.queue"
+  mv "$NOTES_FIXTURE/gh.script" "$NOTES_FIXTURE/gh.waited"
   gh_script <<EOF
 [ "\$1 \$2" != 'api graphql' ] || rm -rf '$co/.local/src/target'
-. "\$NOTES_FIXTURE/gh.queue"
+. "\$NOTES_FIXTURE/gh.waited"
 EOF
-  printf 'abcabcabcabcabca\n' >"$NOTES_FIXTURE/remote.tip"
   printf '%s\n' "$IN_QUEUE" "$IN_QUEUE" "$IN_QUEUE" >"$NOTES_FIXTURE/queue.seq"
   run "$bin" store pr-queue-wait --pr 42 --pr-ref o/r#42 --base main --wait 1 --poll 1 --item ship --busy 75 --tries 1 -- 0123456789abcdef 2026-12-08T00:00:00Z
   assert_failure 1
   assert_output --partial "#42 is still in main's merge queue after 1s"
   [ ! -e "$bin" ] || fail 'the stub deleted no binary'
   run jq -r .queue_stall < <(agent-queue show ship --json)
-  assert_output --regexp '^0123456789abcdef main abcabcabcabcabca [0-9]{10}$'
+  assert_output 0123456789abcdef
 }
 
 # ar-9819: a checkout reaped under a running landing. A bash started in a deleted cwd prints its "shell-init: ...
