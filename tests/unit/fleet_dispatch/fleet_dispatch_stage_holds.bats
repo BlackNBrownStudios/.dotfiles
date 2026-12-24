@@ -95,6 +95,44 @@ setup_rows() {
   [ -z "$FILL_DRAINED" ] || fail "a dry fill read as a full one"
 }
 
+# ar-10975: a failed read counted as a queued row, and a failed walk as a board with no row to take.
+@test "fill: a promote that cannot read its rules fails the fill and counts no row; a refusal does not fail it" {
+  setup_rows
+  promote_exits() { FAIL_RC=$1 store_fails promote-row fill_day; echo "rc=$? filled=$FILLED drained=[$FILL_DRAINED]"; }
+  DRY=0 JUDGE_RC='' run promote_exits 78   # promote.rs Rules::load, EX_CONFIG
+  assert_line 'rc=1 filled=0 drained=[]'
+  DRY=0 JUDGE_RC='' run promote_exits 1   # refused
+  assert_line 'rc=0 filled=0 drained=[1]'
+  assert_equal "$(queued_slugs)" ''
+  DRY=0 JUDGE_RC='' run fill_day
+  assert_success
+  assert_equal "$(queued_slugs)" 'ga-1 ga-2'
+}
+
+@test "fill: a failed walk fails the fill by name and never counts as the board drained" {
+  setup_rows
+  echo 'not json' > "$SANDBOX/bad-kinds.json"   # a kind registry that does not parse fails every walk
+  DISPATCH_KINDS="$SANDBOX/bad-kinds.json" DRY=0 JUDGE_RC='' run promote_ready
+  assert_failure 1
+  assert_equal "$(queued_slugs)" ''
+  DISPATCH_KINDS="$SANDBOX/bad-kinds.json" run cmd_fill --wake
+  assert_failure 1
+  assert_output --partial 'promote: 0 row(s) queued, but could not judge the new rows (the open rows could not all be read: agentctl logs fleet-dispatch)'
+  DISPATCH_KINDS="$SANDBOX/bad-kinds.json" run cmd_fill --dry-run
+  assert_failure 1
+  assert_output --partial 'the open rows could not all be read'
+  refute_output --partial 'no open row to promote'
+  # The judge's read answered and the picks' read failed: the pass walks the board again.
+  picks_unread() { store_fails day-picks fill_day; echo "rc=$? drained=[$FILL_DRAINED]"; }
+  DRY=0 JUDGE_RC='' run picks_unread
+  assert_line 'rc=1 drained=[]'
+  assert_output --partial 'fill: the open rows could not all be read'
+  # The judge's read failed and the picks' read answered: the fill fails, and the picks are still queued.
+  DRY=0 JUDGE_RC='' run store_fails unjudged fill_day
+  assert_failure 1
+  assert_equal "$(queued_slugs)" 'ga-1 ga-2'
+}
+
 @test "stopped: each held stage is one line naming who, why and how it clears; --json leaves them out; none held prints none" {
   hold_stages promote land
   run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped

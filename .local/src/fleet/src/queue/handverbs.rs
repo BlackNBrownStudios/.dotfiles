@@ -8,7 +8,8 @@ use super::add::Setting;
 use super::addcheck::{self, Checks};
 use super::addops::die;
 use super::moveverbs::{
-    event, fatal, flag_values, move_locked, report, world, write, Ends, Move, Moved,
+    event, fatal, flag_values, judge_start, move_locked, report, start_held, world, write, Ends,
+    Judged, Move, Moved,
 };
 use super::setverbs::{env, exclusive, find, item_set, transition};
 use super::{gate, hold, owners, ownstamps, store};
@@ -98,7 +99,12 @@ pub fn claim(args: &[String]) -> i32 {
             Ok(e) => e,
             Err(rc) => return rc,
         };
-        match claim_locked(s, slug, &sid, own, &ends) {
+        // Only an own claim starts an item; its gate reads notes, so it is judged before the lock.
+        let judged = match own.then(|| judge_start(s, slug)).transpose() {
+            Ok(j) => j.flatten(),
+            Err(rc) => return rc,
+        };
+        match claim_locked(s, slug, &sid, own, judged, &ends) {
             Ok(Some((m, mv))) => {
                 report(s, &m, &mv, &ends);
                 0
@@ -116,11 +122,20 @@ fn claim_locked(
     slug: &str,
     sid: &str,
     own: bool,
+    judged: Option<Judged>,
     ends: &Ends,
 ) -> Result<Option<(Move, Moved)>, i32> {
     let _lock = exclusive(s)?;
     // `any`: a task split across repos lands its second PR on a done item, from another session.
     let f = find(s, slug, true)?.ok_or_else(|| die(format!("no item: {slug}")))?;
+    // Before any write: a session a refused claim recorded would read as the item's live one.
+    let state = store::state_of(&s.dir, &f.to_string_lossy());
+    if let Some(e) = own
+        .then(|| start_held(&s.dir, &f, &state, judged.as_ref()))
+        .flatten()
+    {
+        return Err(die(e));
+    }
     // The caller's own session names its account and model (read off its transcript) when the item has
     // none (`store own-stamps`, which skips an item another harness worked); a --sid caller (fleet-dispatch
     // start) records the account and model it launched on itself. fleet-bench sources and models read both
@@ -151,12 +166,18 @@ fn claim_locked(
     if !own {
         return Ok(None);
     }
-    own_start(s, &f, slug, ends)
+    own_start(s, &f, slug, judged, ends)
 }
 
 /// An own claim's start, under the lock: a queued item starts (running, with the caller's tmux session,
 /// window and host); a running one with no tmux session re-points its host. Some is the start's move.
-fn own_start(s: &Setting, f: &Path, slug: &str, ends: &Ends) -> Result<Option<(Move, Moved)>, i32> {
+fn own_start(
+    s: &Setting,
+    f: &Path,
+    slug: &str,
+    judged: Option<Judged>,
+    ends: &Ends,
+) -> Result<Option<(Move, Moved)>, i32> {
     match store::state_of(&s.dir, &f.to_string_lossy()).as_str() {
         "queued" => {}
         "running" if store::field(f, "session").is_empty() => {
@@ -170,6 +191,7 @@ fn own_start(s: &Setting, f: &Path, slug: &str, ends: &Ends) -> Result<Option<(M
     let m = Move {
         slug: slug.to_string(),
         to: "running".into(),
+        judged,
         ..Move::default()
     };
     let Some(mv) = move_locked(s, &m, ends)? else {
@@ -392,15 +414,23 @@ fn handoff_note(note: &str, home: &str) -> Result<String, String> {
     Ok(real)
 }
 
-/// handoff --await's pr: an item already recording PRs keeps them, the awaited one added once.
-fn await_prs(cur: &str, wait: &str) -> String {
-    if cur.split_whitespace().any(|r| r == wait) {
-        cur.to_string()
-    } else if cur.is_empty() {
-        wait.to_string()
-    } else {
-        format!("{cur} {wait}")
+/// handoff --await's pr:, and whether merged: stays. A partial keeps its merged PRs and their merges as they are,
+/// the awaited one left out (it goes in open_pr:); a record out of step loses that one, and its merged: too when
+/// the lists still differ. Any other item, and a partial recording no other PR, lists the awaited one once, with
+/// no merge.
+fn await_prs(pr: &str, merged: &str, wait: &str, partial: bool) -> (String, bool) {
+    let mut refs: Vec<&str> = pr.split_whitespace().collect();
+    if partial && refs.iter().any(|r| *r != wait) {
+        let n = merged.split_whitespace().count();
+        if n != refs.len() {
+            refs.retain(|r| *r != wait);
+        }
+        return (refs.join(" "), n == refs.len());
     }
+    if !refs.contains(&wait) {
+        refs.push(wait);
+    }
+    (refs.join(" "), false)
 }
 
 /// `agent-queue handoff <slug> --note <file> [--dir <checkout>] [--await <owner>/<repo>#<N>]`: a running
@@ -408,7 +438,7 @@ fn await_prs(cur: &str, wait: &str) -> String {
 /// carries (lever 2 of plan lets-do-a-thoruoghou-abundant-teapot, P4). The work must be on origin first: a
 /// checkout with uncommitted changes, or a head with work the trunk lacks that origin does not have, is
 /// refused, so nothing is lost with the old window (`glue handoff-head`). That head becomes `salvage:`
-/// (salvage_line in the next brief), unless the item has a PR, which the next brief continues (pr_line). The
+/// (salvage_line in the next brief), unless the item has a PR, which the next brief continues (brief.rs pr_line). The
 /// note becomes `handoff:`, which the next brief names first (handoff_line). The item goes back to queued with
 /// end_reason: handoff, an unrated end (lib/end-reasons.conf), and `handoffs:` counts them: AGENT_HANDOFF_MAX (2)
 /// per item, so a run that keeps handing off finishes where it is instead.
@@ -419,11 +449,10 @@ fn await_prs(cur: &str, wait: &str) -> String {
 /// to wait again: fleet-dispatch own_parked_pr starts a lander on a green PR or a fix-ci session on a red one
 /// once its session is gone, and the next brief reads the note (handoff_line). `awaiting:` records the PR for
 /// that brief, and it is the item's PR for the owner pass. An open PR has no merge to list, so merged: goes, as
-/// set drops it on a new pr: and agent-land's partial record leaves it empty beside an open ref: a partial's
-/// merge kept beside the open PR put the lists out of step and the final landing died in settle_prior
-/// (ar-9229). Dropped on every --await, so an item already out of step is repaired; the final landing reads
-/// each merge from the forge instead. A partial item (one PR merged with --partial) hands off the same way:
-/// reap's settle_partial parks it on that PR (awaits_checks) instead of requeueing it.
+/// set drops it on a new pr:. A partial item (one PR merged with --partial) hands off the same way, and reap's
+/// settle_partial parks it on that PR (awaits_checks) instead of requeueing it, but the open PR goes in open_pr:
+/// alone (await_prs): a merge beside an open PR puts the lists out of step, and the final landing dies in
+/// settle_prior (ar-9229), also when only one of two hosts' copies of the item lists the open PR (ar-11355).
 pub fn handoff(args: &[String]) -> i32 {
     transition(args, |s| {
         let cwd = std::env::current_dir()
@@ -530,8 +559,20 @@ fn handoff_stamps(
         drop.push("awaiting");
     } else {
         pairs.push(pair("awaiting", &h.wait));
-        pairs.push(pair("pr", &await_prs(&store::field(f, "pr"), &h.wait)));
-        drop.push("merged");
+        let partial = store::field(f, "partial") == "yes";
+        let (pr, keep_merged) = await_prs(
+            &store::field(f, "pr"),
+            &store::field(f, "merged"),
+            &h.wait,
+            partial,
+        );
+        if !pr.split_whitespace().any(|r| r == h.wait) {
+            pairs.push(pair("open_pr", &h.wait));
+        }
+        pairs.push(pair("pr", &pr));
+        if !keep_merged {
+            drop.push("merged");
+        }
     }
     write(f, &pairs, &drop)?;
     let from = if sv.is_empty() {
@@ -600,9 +641,30 @@ mod tests {
 
     #[test]
     fn await_keeps_the_prs_and_adds_its_own_once() {
-        assert_eq!(await_prs("", "o/r#3"), "o/r#3");
-        assert_eq!(await_prs("o/r#1", "o/r#3"), "o/r#1 o/r#3");
-        assert_eq!(await_prs("o/r#3 o/r#1", "o/r#3"), "o/r#3 o/r#1");
+        let whole = |pr, merged| await_prs(pr, merged, "o/r#3", false);
+        assert_eq!(whole("", ""), ("o/r#3".into(), false));
+        assert_eq!(whole("o/r#1", "aa"), ("o/r#1 o/r#3".into(), false));
+        assert_eq!(whole("o/r#3 o/r#1", ""), ("o/r#3 o/r#1".into(), false));
+    }
+
+    #[test]
+    fn await_leaves_a_partials_unmerged_pr_out_of_pr() {
+        let part = |pr, merged| await_prs(pr, merged, "o/r#3", true);
+        // One merged, one awaited: the pair stays as the partial landing wrote it.
+        assert_eq!(part("o/r#1", "aa"), ("o/r#1".into(), true));
+        // Out of step already: the awaited one leaves, and the merge left names the PR left.
+        assert_eq!(part("o/r#1 o/r#3", "aa"), ("o/r#1".into(), true));
+        assert_eq!(part("o/r#1 o/r#3", ""), ("o/r#1".into(), false));
+        // Still out of step without it: no merge can be told its PR, so the final landing reads each.
+        assert_eq!(
+            part("o/r#1 o/r#2 o/r#3", "aa"),
+            ("o/r#1 o/r#2".into(), false)
+        );
+        // In step, the awaited one has its merge listed: nothing to repair.
+        assert_eq!(part("o/r#1 o/r#3", "aa bb"), ("o/r#1 o/r#3".into(), true));
+        // No other PR recorded: the item's only one is its pr:.
+        assert_eq!(part("", ""), ("o/r#3".into(), false));
+        assert_eq!(part("o/r#3", ""), ("o/r#3".into(), false));
     }
 
     #[test]

@@ -686,7 +686,7 @@ pub fn alerts(a: &crate::alerts::Alerts) -> Card {
 }
 
 /// Done today: the queue items shipped since local midnight, the one done (`queue::done_today`),
-/// with the checks closed, the PRs merged and the deploys made as its detail, by project, from the
+/// with the PRs merged, the checks closed and the deploys made as its detail, by project, from the
 /// one count the phone's Done section shows (`phone::Done`). `deploys` is each app's deploys today
 /// (`Releases::deploys_today`), None while the releases are unread. A source that could not be read
 /// is a dash and its reason, never a zero.
@@ -695,8 +695,8 @@ pub fn done(
     deploys: Option<Result<Vec<(String, usize)>, &str>>,
 ) -> Card {
     const COUNTED: &str = "agent-queue items shipped since local midnight (closed ok with a \
-         merge, one per slug); the detail is the checks closed with none, the PRs merged (the \
-         day-log record) and the deploys made (release-state)";
+         merge, one per slug); the detail is the PRs merged (the day-log record), the checks \
+         closed with no merge and the deploys made (release-state)";
     let Some(d) = d else {
         return Card::failed(
             "done",
@@ -708,19 +708,31 @@ pub fn done(
     let mut c = Card::new("done", "Done today", COUNTED);
     c.unit = "shipped".into();
     let mut unread = vec![];
-    c = done_items(c, d.items, &mut unread);
-    c = match d.prs {
-        Some(n) => c.part("PRs merged", n, Level::Ok),
+    let dash = || crate::reading::NOT_READ.to_string();
+    let (big, checks, level) = match d.items {
+        Some(t) => (t.shipped.to_string(), t.checks.to_string(), Level::Ok),
         None => {
-            unread.push("no day-log record for today yet");
-            if c.level == Level::Ok {
-                c.level = Level::Warn;
-            }
-            c.part("PRs merged", crate::reading::NOT_READ, Level::Nodata)
+            unread.push("agent-queue list could not be read");
+            ("-".to_string(), dash(), Level::Nodata)
         }
     };
-    let (c, deployed) = done_deploys(c, deploys);
-    let mut c = c;
+    let (prs, prs_level) = match d.prs {
+        Some(n) => (n.to_string(), Level::Ok),
+        None => {
+            unread.push("no day-log record for today yet");
+            (dash(), Level::Nodata)
+        }
+    };
+    c.big = Shown::note(&big);
+    c.level = match (level, prs_level) {
+        (Level::Ok, Level::Nodata) => Level::Warn,
+        (l, _) => l,
+    };
+    // PRs merged leads: a small widget has room for one part, and the headline is already shipped.
+    c = c
+        .part("PRs merged", prs, prs_level)
+        .part("Checks", checks, level);
+    let (mut c, deployed) = done_deploys(c, deploys);
     if !unread.is_empty() {
         c.error = Some(Shown::note(&unread.join("; ")));
     }
@@ -734,38 +746,6 @@ pub fn done(
     });
     c.list("By project", by.collect::<Vec<_>>())
         .list("Deploys today", deployed)
-}
-
-/// The Done card's big number and its Shipped and Checks parts: the queue's `done_today`, or a
-/// dash and a Nodata level when the list was unread.
-fn done_items(
-    mut c: Card,
-    items: Option<crate::queue::DoneToday>,
-    unread: &mut Vec<&'static str>,
-) -> Card {
-    c.level = Level::Ok;
-    let (big, shipped, checks, level) = match items {
-        Some(t) => (
-            t.shipped.to_string(),
-            t.shipped.to_string(),
-            t.checks.to_string(),
-            Level::Ok,
-        ),
-        None => {
-            unread.push("agent-queue list could not be read");
-            c.level = Level::Nodata;
-            let dash = crate::reading::NOT_READ;
-            (
-                "-".to_string(),
-                dash.to_string(),
-                dash.to_string(),
-                Level::Nodata,
-            )
-        }
-    };
-    c.big = Shown::note(&big);
-    c.part("Shipped", shipped, level)
-        .part("Checks", checks, level)
 }
 
 /// The Deploys part and the "Deploys today" rows. A failed releases read is a dash on its own
@@ -1141,9 +1121,13 @@ pub fn projects(p: &crate::projects::Projects) -> Card {
     )
 }
 
-/// Board: every open row on the boards, held ones left out, the feed's `totals` (`tasks::Totals`,
-/// the waybar hover's `all lanes` count too), the rows the Tasks table lists. Late rows (past their `#due`) and rows the human
-/// asked for that nothing has started come first.
+/// The `board` card's title: the tab it counts and opens.
+const BOARD_TITLE: &str = "Tasks";
+
+/// Tasks: every open row on the boards, held ones left out, the feed's `totals.open`
+/// (`tasks::Totals`), the rows the Tasks table lists. Its id stays `board`, which saved `?cards=`
+/// lists name; Board is the chain's word for the agent backlog (`totals.backlog`). Late rows (past
+/// their `#due`) and rows the human asked for that nothing has started come first.
 pub fn board(f: &crate::tasks::Feed) -> Card {
     use crate::tasks::Row;
     let today = f.day.as_str();
@@ -1169,7 +1153,7 @@ pub fn board(f: &crate::tasks::Feed) -> Card {
     let Some(t) = &f.totals else {
         return Card::failed(
             "board",
-            "Board",
+            BOARD_TITLE,
             "",
             "notes board --json has no totals: rebuild notes",
         );
@@ -1178,8 +1162,8 @@ pub fn board(f: &crate::tasks::Feed) -> Card {
     let (n_late, n_asked) = (at(Level::Red), at(Level::Warn));
     let mut c = Card::new(
         "board",
-        "Board",
-        "open tasks on every sheet, human and agent (notes board), never an epic, a parked agent row or a row held to a later date, so it is the bar's A + H; requested is asked \
+        BOARD_TITLE,
+        "open tasks on every sheet, human and agent (notes board), never an epic, a parked agent row or a row held to a later date; the chain's Board is a smaller count, only the agent rows no queue item has picked up; requested is asked \
          for and not started, late is past its due day; sprint is the \
          release windows' rows still open of the rows they hold, left out when none is recorded",
     )
@@ -1300,7 +1284,7 @@ pub fn main_red(home: &crate::home::Home) -> Card {
 }
 
 /// The card order on every surface. Needs you and Main red lead the widgets; Home draws only its
-/// site's cards of it (`home`): Needs you, Board and Projects on the web, Board and Projects in
+/// site's cards of it (`home`): Needs you, Tasks and Projects on the web, Tasks and Projects in
 /// the TUI, whose Needs you is its list. After Needs you and Health, Flow sums the work chain on
 /// one card and the cards follow it, inbox to done (`chain.rs`, the Home head's order); Trader
 /// sits beside Costs, money in beside money out.
@@ -1470,7 +1454,7 @@ pub fn grid(r: &Reads) -> Vec<Card> {
             None => Card::reading("inbox", "Inbox"),
             Some(rail) => inbox(rail),
         },
-        one(r.board, "board", "Board", board),
+        one(r.board, "board", BOARD_TITLE, board),
         one(r.queue, "queue", "Queue", |q| queue(q, r.pipeline, r.now)),
         one(r.sessions, "sessions", "Sessions", |s| {
             let waits = r.waits.unwrap_or(Err("Home not read"));

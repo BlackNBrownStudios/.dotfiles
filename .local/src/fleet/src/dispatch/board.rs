@@ -1,14 +1,12 @@
 //! Reads of a board row and a queue item: which rows a draft project's board dispatches, the cause
-//! an ask about an item is keyed by, the pending ask an item waits on, and whether its board row can
-//! carry that wait.
+//! an ask about an item is keyed by, and the pending ask an item waits on.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! item-cause --fallback KEY              an item's JSON -> the cause an ask about it is keyed by (adopt.sh, settle.sh)
 //! item-ask SLUG --item JSON             `agent-ask list --all --open` rows -> the tag of the ask it waits on (settle.sh item_ask)
-//! row-carries --item JSON               the queued items, JSON lines -> exit 0 when the item's row can carry its wait (settle.sh row_carries)
 
 use super::key_text;
-use super::op::{text_out, verdict, Ops};
+use super::op::{text_out, Ops};
 use crate::call::{emit, need};
 use crate::json::{self, Value};
 
@@ -174,26 +172,6 @@ pub fn item_ask(slug: &str, item: &Value, asks: &str) -> String {
         .unwrap_or_default()
 }
 
-/// `row-carries`: whether the item's board row can carry its wait on the human: it has a row (`row:`
-/// or a `from: board:`), no work a new item would lose (a PR, a pushed `branch:`, a `salvage:`), and
-/// no queued item (`queued`, one JSON a line) is `after:` it. An item with no slug, or a line that does
-/// not read, carries none. Followers count because agent-queue return takes every queued follower back
-/// to its own row with the root (chain_of), and a returned root closes cancelled, which reads as a dead
-/// `after:` hold for any follower left behind; so an item with followers waits queued on the ask, where
-/// it stays open and touches no other item (ar-8774: P83 ended on its own ask and returned P7r, P8r and
-/// P42r, whose rows only follow it).
-pub fn row_carries(item: &Value, queued: &str) -> bool {
-    let slug = key_text(item, "slug");
-    let lost = ["pr", "branch", "salvage"]
-        .iter()
-        .any(|k| !key_text(item, k).is_empty());
-    let rowed = !key_text(item, "row").is_empty() || key_text(item, "from").starts_with("board:");
-    let free = queued.lines().filter(|l| !l.trim().is_empty()).all(|l| {
-        json::parse(l).is_some_and(|q| !key_text(&q, "after").split([' ', ',']).any(|a| a == slug))
-    });
-    !slug.is_empty() && !lost && rowed && free
-}
-
 pub(crate) const OPS: &Ops = &[
     ("item-cause", &["--fallback"], 0, |c| {
         let fallback = need(c, "--fallback")?;
@@ -205,10 +183,6 @@ pub(crate) const OPS: &Ops = &[
         let slug = c.words.first().ok_or("item-ask: no slug")?;
         let item = json::parse(need(c, "--item")?).unwrap_or(Value::Null);
         Ok(text_out(&item_ask(slug, &item, &c.stdin_text()?)))
-    }),
-    ("row-carries", &["--item"], 0, |c| {
-        let item = json::parse(need(c, "--item")?).unwrap_or(Value::Null);
-        Ok(verdict(row_carries(&item, &c.stdin_text()?)))
     }),
 ];
 
@@ -260,28 +234,6 @@ mod tests {
         assert_eq!(item_ask("fix", &item, &other), "");
         assert_eq!(item_ask("fix", &item, "\n"), "");
         assert_eq!(item_ask("fix", &Value::Null, &run), "");
-    }
-
-    #[test]
-    fn a_row_carries_the_wait_of_an_item_that_would_lose_nothing_and_has_no_follower() {
-        let carries = |item: &str, queued: &str| {
-            row_carries(&json::parse(item).unwrap_or(Value::Null), queued)
-        };
-        let queued = "{\"slug\":\"b\",\"after\":\"x, ab\"}\n{\"slug\":\"c\"}\n";
-        assert!(carries(r#"{"slug":"a","row":"r1"}"#, queued));
-        assert!(carries(r#"{"slug":"a","from":"board:p:r1","pr":""}"#, ""));
-        // NEGATIVE CONTROL: no row, work a new item would lose, a follower, no slug or a queue
-        // line that does not read.
-        assert!(!carries(r#"{"slug":"a","from":"item:z"}"#, queued));
-        for lost in ["pr", "branch", "salvage"] {
-            assert!(!carries(
-                &format!(r#"{{"slug":"a","row":"r1","{lost}":"v"}}"#),
-                ""
-            ));
-        }
-        assert!(!carries(r#"{"slug":"x","row":"r1"}"#, queued));
-        assert!(!carries(r#"{"row":"r1"}"#, ""));
-        assert!(!carries(r#"{"slug":"a","row":"r1"}"#, "not json\n"));
     }
 
     #[test]

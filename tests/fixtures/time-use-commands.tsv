@@ -73,3 +73,12 @@ test	flock -n /tmp/slot.lock pytest
 gate	setsid -f agent-land 12
 gate	ionice -c3 scripts/test/ci-gate.sh --pr 12
 jobs	make -C web test
+gate	for i in $(seq 180); do J=$(curl -s -m 20 -H "$H" $API/commits/d81ce70b/status); case "$(jq -r .state <<<"$J")" in success|failure) break;; esac; sleep $POLL_S; done
+gate	until [ "$(curl -s "$API/commits/$sha/status" | jq -r .state)" != pending ]; do sleep 30; done
+gate	while true; do\ncurl -s "$API/actions/tasks?limit=5"\nsleep 60\ndone
+jobs	curl -s "$API/commits/$sha/status"
+jobs	for f in a b; do curl -s "$API/commits/$f/status"; done
+jobs	sleep 600; curl -s "$API/commits/$sha/status"
+jobs	git commit -m "while true; do curl x/commits/1/status; sleep 1; done"
+jobs	until [ -s out ]; do sleep 5; done\ncat <<EOF\n$API/commits/1/status\nEOF
+jobs	for sha in $SHAS; do gh api repos/o/r/commits/$sha > $sha.json; sleep 1; done

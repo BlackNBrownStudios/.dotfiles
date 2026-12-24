@@ -114,7 +114,7 @@ ask_of() { "$MKT" show "$1" | jq -r .ask; }
   run "$MKT" post "$id"
   assert_failure
   assert_output --partial "no adapter posts to reddit; post it by hand, then: mkt log $id <url>"
-  ! ledger | grep -q '"event":"sent"'
+  ! grep -q '"event":"sent"' <<<"$(ledger)"
 }
 
 @test "draft refuses an unknown project, kind or attachment and writes nothing" {
@@ -145,7 +145,7 @@ ask_of() { "$MKT" show "$1" | jq -r .ask; }
   "$AGENT_ASK" answer "$(ask_of "$a")" 'cut the second line, see https://example.com/style-guide' >/dev/null
   "$MKT" answer "$a" "$(ask_of "$a")"
   [ "$("$MKT" show "$a" | jq -r .state)" = revise ]
-  ! ledger | grep -q '"event":"sent"'
+  ! grep -q '"event":"sent"' <<<"$(ledger)"
   "$AGENT_ASK" answer "$(ask_of "$b")" 'posted: https://reddit.com/r/dodge/3' >/dev/null
   "$MKT" answer "$b" "$(ask_of "$b")"
   local sent; sent="$("$MKT" show "$b" | jq -r .sent)"

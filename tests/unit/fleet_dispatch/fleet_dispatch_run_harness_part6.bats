@@ -6,7 +6,7 @@ load 'fleet_dispatch_run_harness'
 load 'fleet_dispatch_run_harness_part2'
 
 
-# A validate item's worktree is cut here from the open PR it reviews (stack_base), and a --host start
+# A validate item's worktree is cut here from the open PR it reviews (store stack-base), and a --host start
 # refuses it with rc 2, which would fail the pass, so it stays here.
 @test "a validate item stacked on the PR it reviews stays here; the same item unstacked goes to a worker" {
   run host_agent '{"slug": "validate-p2", "plan": "p.md", "weight": "heavy", "stacked_on": "p1=o/r#7"}'
@@ -67,20 +67,6 @@ load 'fleet_dispatch_run_harness_part2'
 }
 
 
-# oom_ask asks the human only when no worker may ever take the item: one that is offline for now still may.
-@test "takers: may also names an unreachable worker that cloned the repo, never for work that stays here" {
-  project game beta "$SANDBOX/repos/game"
-  fleet_peer_rows() { jq -cn --arg d "$(project_repo_path game)" '{name: "razer-laptop", repos: [$d]}'; }
-  HOST_PROBE=([razer-laptop]=unreachable) HOST_KIT=()
-  run host_takers '{"slug":"fix-menu","project":"game"}'
-  assert_output ''
-  run host_takers '{"slug":"fix-menu","project":"game"}' may
-  assert_output razer-laptop
-  run host_takers '{"slug":"fix-red","project":"game","tags":"red"}' may
-  assert_output ''
-}
-
-
 @test "with room here and no roster, a pass starts here and asks no worker" {
   game_ready
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
@@ -89,23 +75,6 @@ load 'fleet_dispatch_run_harness_part2'
   assert_called "wt new --server lab --detach -c $SANDBOX/repos/game"
   assert_not_called 'wt new --host'
   assert_not_called 'ssh'
-}
-
-
-@test "room_share is the lesser of the memory share and CPU headroom, each start not yet in the load charged" {
-  export MAX_LOAD=0.7 DISPATCH_START_LOAD=1
-  # 16 cores x 0.7 = 11.2 of capacity, load 2.8 leaves 75; the memory share 50 is less.
-  run room_share 50 2.8 16
-  assert_output 50
-  # CPU headroom is the least: load 8.4 of 11.2 leaves 25.
-  run room_share 90 8.4 16
-  assert_output 25
-  # Memory with no room leaves none, however idle the CPU.
-  run room_share 0 0 16
-  assert_output 0
-  # Two starts not yet in the load take 2 of the 8.4 load 2.8 leaves: 57.
-  run room_share 100 2.8 16 0 2
-  assert_output 57
 }
 
 

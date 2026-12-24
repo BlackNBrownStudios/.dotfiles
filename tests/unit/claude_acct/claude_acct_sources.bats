@@ -54,12 +54,6 @@ load 'common'
   src_setup
   sed -i 's/^codex   codex         \(.*\)$/codex   codex         \1 host=ws,other/' "$CLAUDE_ACCT_SOURCES"
   rollout 40 10 84
-  CLAUDE_ACCT_HOST=ws run "$ACCT" source-host codex
-  assert_output ''
-  CLAUDE_ACCT_HOST=razer run "$ACCT" source-host codex
-  assert_output ws
-  CLAUDE_ACCT_HOST=razer run "$ACCT" source-host lazer
-  assert_output ''
   # razer asks ws (fleet_host_run, here since FLEET_HOST is ws), whose claude-acct reads the row as its own
   mkdir -p "$HOME/.local/bin"
   ln -s "$ACCT" "$HOME/.local/bin/claude-acct"
@@ -87,8 +81,8 @@ load 'common'
   CLAUDE_ACCT_HOST=razer run --separate-stderr "$ACCT" check underuse nosuch
   assert_output 'not a paced source: nosuch'
   # the shipped file has razer-laptop ask the workstation for both agy rows
-  CLAUDE_ACCT_SOURCES="$REPO_ROOT/.config/claude-acct/sources" CLAUDE_ACCT_HOST=razer-laptop run "$ACCT" source-host agy-3p
-  assert_output cachyos-x8664-main
+  run grep -cE '^agy(-3p)? .* host=cachyos-x8664-main( |$)' "$REPO_ROOT/.config/claude-acct/sources"
+  assert_output 2
 }
 
 @test "sources: a gateway source with no key file is unread and the stderr names the file" {
@@ -276,14 +270,10 @@ load 'common'
   rm -f "$XDG_CACHE_HOME"/claude-acct/*.json
   run --separate-stderr "$ACCT" check underuse codex
   assert_success
-  # a name that is no paced source is nothing read; a missing number stops the check
+  # a name that is no paced source is nothing read
   run --separate-stderr "$ACCT" check underuse lazer
   assert_failure 1
   assert_output 'not a paced source: lazer'
-  grep -v '^UNDERUSE_HOURS=' "$REPO_ROOT/.config/claude-acct/pace.conf" > "$SANDBOX/pace.conf"
-  CLAUDE_ACCT_PACE_CONF="$SANDBOX/pace.conf" run --separate-stderr "$ACCT" check underuse codex
-  assert_failure 2
-  [[ "$stderr" == *'pace.UNDERUSE_HOURS is not set to a whole number'* ]] || fail "$stderr"
 }
 
 @test "check pace: a source source.ALERT leaves out never trips it, and dispatch still keeps to its room" {

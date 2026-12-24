@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
-# tests/rust.sh's crate pool (RUST_JOBS): crates gate at once up to the pool size, print in crate
-# order, and one crate's failure reds the gate while the others still run. Over a stub cargo; the
-# real toolchain path is prepush_hook.bats.
+# tests/rust.sh's crate pool (RUST_JOBS): build units gate at once up to the pool size, print in crate
+# order, and one crate's failure reds the gate while the others still run; the members of one
+# workspace are one unit and share its cargo test. Over a stub cargo; the real toolchain path is prepush_hook.bats.
 
 bats_require_minimum_version 1.5.0
 
@@ -21,9 +21,11 @@ setup() {
   # they run at the same time. The timeouts bound a serial run, where neither side meets the other.
   cat >"$bin/cargo" <<'EOF'
 #!/usr/bin/env bash
-[ "$1" = test ] || [ "$1" = clippy ] || [ "$1" = fmt ] || exit 0
-for a; do case $prev in --manifest-path) crate=$(basename "$(dirname "$a")") ;; esac; prev=$a; done
-echo "stub $1 $crate"
+case $1 in test|clippy|fmt) ;; *) exit 0 ;; esac
+for a; do case $prev in --manifest-path) crate=$(basename "$(dirname "$a")") ;; -p) pkgs+=" -p $a" ;; esac; prev=$a; done
+case " $* " in *" --all "*) all=' --all' ;; esac
+echo "stub $1 $crate${pkgs:-}${all:-}"
+[ "$1 $crate" = "${STUB_FAIL_STEP:-}" ] && exit 1
 [ "$1" = test ] || exit 0
 [ "$crate" = "${STUB_FAIL:-}" ] && exit 1
 [ -n "${STUB_FAIL:-}" ] && exit 0
@@ -70,4 +72,66 @@ gate() { (cd "$W" && tests/rust.sh c/a c/b); }
   assert_failure 1
   assert_output --partial "RUST_JOBS must be a positive integer"
   refute_output --partial "stub test"
+}
+
+# The .local/src workspace (ar-10965): its members share one target/, so they gate in one job, and fmt
+# checks each member alone (--all on a member formats the whole workspace).
+members() {
+  printf '[workspace]\nmembers = ["a", "b"]\n' >"$W/c/Cargo.toml"
+  printf '[package]\nname = "a"\n' >"$W/c/a/Cargo.toml"
+  printf '[package]\nname = "b-pkg" # not its directory\n' >"$W/c/b/Cargo.toml"
+}
+
+# One cargo run per member rebuilt the crates they share for each one's features, up to 17 min of the
+# rust job's 20 (ar-11425).
+@test "two members of one workspace share one cargo test, then clippy and fmt take each alone, fmt without --all" {
+  members
+  STUB_FAIL=none RUST_JOBS=2 run gate
+  assert_success
+  assert_equal "$(grep -c 'stub test' <<<"$output")" 1
+  assert_line "[a+b] stub test c -p a -p b-pkg"
+  assert_line "[a+b] stub clippy a"
+  assert_line "[a+b] stub clippy b"
+  assert_output --partial "[a+b] stub fmt a"
+  assert_output --partial "[a+b] stub fmt b"
+  refute_output --partial -- "--all"
+  assert_output --partial "ran test:a+b,clippy:a,fmt:a,clippy:b,fmt:b"
+}
+
+@test "a member with default features on gates in its own cargo run, and an empty default does not count" {
+  members
+  printf '[features]\ndefault = ["front"]\nfront = []\n' >>"$W/c/b/Cargo.toml"
+  STUB_FAIL=none run gate
+  assert_success
+  assert_output --partial "ran test:a,clippy:a,fmt:a,test:b,clippy:b,fmt:b"
+  sed -i 's/^default = .*/default = []/' "$W/c/b/Cargo.toml"
+  STUB_FAIL=none run gate
+  assert_output --partial "test:a+b"
+}
+
+# The shared test run lends each member the others' features, so clippy of a member alone is what fails when
+# it uses one it does not declare.
+@test "a member that does not compile alone reds the gate though the shared test passes, and the others still lint" {
+  members
+  STUB_FAIL_STEP="clippy a" STUB_FAIL=none run gate
+  assert_failure 1
+  assert_output --partial "cargo test: a+b PASSED"
+  assert_output --partial "cargo clippy: a FAILED"
+  assert_output --partial "cargo clippy: b clean"
+}
+
+@test "--packages names the packages of the run that tested a crate, and refuses a crate that was not picked" {
+  members
+  run bash -c 'cd "$1" && tests/rust.sh --packages c/b c/a c/b' _ "$W"
+  assert_success
+  assert_output "-p a -p b-pkg "
+  run bash -c 'cd "$1" && tests/rust.sh --packages c/b c/a' _ "$W"
+  assert_failure 1
+  assert_output --partial "c/b is not among the picked crates"
+}
+
+@test "negative control: a crate that is no workspace member is its own root, and fmt takes --all" {
+  STUB_FAIL=none run gate
+  assert_success
+  assert_output --partial "stub fmt a --all"
 }

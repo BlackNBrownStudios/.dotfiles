@@ -43,6 +43,40 @@ other_checkout() {
   assert_output 1
 }
 
+# unheld_branch: from another repo's checkout, a mapped clone of o/r on main and no worktree on the PR's branch
+unheld_branch() {
+  other_checkout
+  echo 5eed5eed5eed5eed >"$NOTES_FIXTURE/head.of.r"
+  jq -n --arg r "$SANDBOX/r" '{paths: {($r): "r"}}' >"$PROJECT_MAP_FILE"
+}
+
+@test "a PR branch no worktree holds, as a headless land finds one built on another host, lands from a worktree cut at its head, then removed (ar-11102)" {
+  unheld_branch
+  run "$LAND" 42 --repo o/r --item ship
+  assert_success
+  assert_line --regexp "^home: cut $HOME/.worktrees/r-land-42-[0-9]+ at the PR head, no worktree holding pr-42$"
+  assert_line 'landed #42'
+  run grep -cE "^git worktree add -q --detach $HOME/.worktrees/r-land-42-[0-9]+ 0123456789abcdef$" "$LOG"
+  assert_output 1
+  run grep -c '^gh pr merge 42 -R o/r --squash --match-head-commit 0123456789abcdef' "$LOG"
+  assert_output 1
+  # The live step's autopull detaches and outlives the run: it gets the clone, never the tree this run removes.
+  run grep -c "^dotfiles-autopull --now $SANDBOX/r --bg$" "$LOG"
+  assert_output 1
+  run find "$HOME/.worktrees" -mindepth 1
+  assert_output ''
+}
+
+@test "a landing that fails removes the worktree it cut (ar-11102)" {
+  unheld_branch
+  touch "$NOTES_FIXTURE/merge.fail"
+  run "$LAND" 42 --repo o/r --item ship
+  assert_failure 1
+  assert_output --partial 'home: cut '
+  run find "$HOME/.worktrees" -mindepth 1
+  assert_output ''
+}
+
 @test "--repo naming a Forgejo repo the map gives no clone of refuses from another repo's checkout before any forge read (ar-10329)" {
   forgejo
   other_checkout
@@ -66,13 +100,23 @@ other_checkout() {
   assert_output 0
 }
 
-@test "every fetch reads the superproject only: fetch.recurseSubmodules is off in the env (ar-8499)" {
-  . "$REPO_ROOT/.local/lib/origin-repo.sh"
+@test "every git of a landing reads the superproject only: fetch.recurseSubmodules is off, after the caller's own config (ar-8499)" {
   export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=a.b GIT_CONFIG_VALUE_0=c
-  fetch_no_recurse
-  assert_equal "$GIT_CONFIG_COUNT" 2
-  assert_equal "$GIT_CONFIG_KEY_1=$GIT_CONFIG_VALUE_1" 'fetch.recurseSubmodules=false'
-  assert_equal "$GIT_CONFIG_KEY_0=$GIT_CONFIG_VALUE_0" 'a.b=c'
+  unheld_branch
+  mv "$SANDBOX/bin/git" "$SANDBOX/bin/git-stub"
+  cat >"$SANDBOX/bin/git" <<EOF
+#!/usr/bin/env bash
+case "\$*" in 'worktree add '*) env | grep '^GIT_CONFIG_' | sort >"$SANDBOX/config.env" ;; esac
+exec "$SANDBOX/bin/git-stub" "\$@"
+EOF
+  chmod +x "$SANDBOX/bin/git"
+  run "$LAND" 42 --repo o/r --item ship
+  assert_success
+  run cat "$SANDBOX/config.env"
+  assert_line GIT_CONFIG_KEY_0=a.b
+  assert_line --regexp '^GIT_CONFIG_KEY_[1-9]=fetch.recurseSubmodules$'
+  local n=${output%=fetch.recurseSubmodules*}; n=${n##*_}
+  assert_line "GIT_CONFIG_VALUE_$n=false"
 }
 
 @test "--repo takes <owner>/<repo> only" {
@@ -209,7 +253,7 @@ other_checkout() {
   assert_line 'item: huge done with pr:o/r#42, credited to arena (touches arena)'
   assert_line 'landed #42'
   run grep -c '^git -C [^ ]* fetch -q origin 5eedbase5eedbase 0123456789abcdef$' "$LOG"
-  assert_output 2  # workflow_gate, then validate_gate after the catch-up
+  assert_output 2  # workflow gate, then validate gate after the catch-up
   run grep -c '^git -C [^ ]* diff --name-status -M 5eedbase5eedbase...0123456789abcdef$' "$LOG"
   assert_output 2
 }
@@ -217,7 +261,7 @@ other_checkout() {
 @test "files that cannot be read leave the item's project and never fail the landing" {
   item unread
   touch "$NOTES_FIXTURE/files.fail"
-  # Already merged: on an open PR unreadable files refuse the merge (validate_gate, its own case).
+  # Already merged: on an open PR unreadable files refuse the merge (validate gate, its own case).
   printf 'MERGED\n' >"$NOTES_FIXTURE/state"
   run "$LAND" 42 --item unread
   assert_success
@@ -241,6 +285,7 @@ other_checkout() {
 
 @test "an attribute that fails with no output names its exit code, and the landing still lands (ar-10711)" {
   item mute
+  export FLEET_TOOL_STUBS="$SANDBOX/bin"   # the landing calls the queue in process (kept.rs)
   mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
   cat >"$SANDBOX/bin/agent-queue" <<EOS
 #!/usr/bin/env bash
@@ -266,6 +311,7 @@ EOS
 
 @test "a warning agent-queue show prints on stderr stays out of the item JSON: the landing still closes the item" {
   item tidy-loader
+  export FLEET_TOOL_STUBS="$SANDBOX/bin"   # the landing calls the queue in process (kept.rs)
   mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
   cat >"$SANDBOX/bin/agent-queue" <<EOS
 #!/usr/bin/env bash
