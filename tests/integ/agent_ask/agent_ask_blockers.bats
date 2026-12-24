@@ -43,7 +43,7 @@ blocked() { # <sid> <project> <blocker> [more post flags...]
   # Once per session, and the asker stays first.
   blocked sid-2 other kblack0610/.dotfiles-private:billing >/dev/null 2>&1
   assert_equal "$(grep -c '^claude_session: sid-2$' "$(ask_file "$first")")" 1
-  assert_equal "$("$AGENT_ASK" show "$first" | sed -n 's/^claude_session: //p' | head -1)" sid-1
+  assert_equal "$("$AGENT_ASK" show "$first" | sed -n 's/^claude_session: //p' | awk 'NR<=1')" sid-1
   # A blocker ask is not the session's own question: it can still ask one.
   run env CLAUDE_CODE_SESSION_ID=sid-2 "$AGENT_ASK" post --project other 'ship it?'
   assert_success
@@ -229,7 +229,7 @@ SH
   "$AGENT_ASK" settle-session sid-1 answered "not now" >/dev/null
   run "$AGENT_ASK" show "$id"
   assert_line 'status: pending'
-  assert_equal "$(sed -n "s/^claude_session: //p" "$(ask_file "$id")" | head -1)" sid-3
+  assert_equal "$(sed -n "s/^claude_session: //p" "$(ask_file "$id")" | awk 'NR<=1')" sid-3
   # A mention of an option is no pick: sid-3 still comes off the shared ask, as on any other reply.
   blocked sid-4 other kblack0610/.dotfiles-private:billing >/dev/null 2>&1
   "$AGENT_ASK" settle-session sid-4 answered "still no reason to wait on billing" >/dev/null
@@ -461,4 +461,66 @@ FAKE
   "$AGENT_ASK" assume-due 2>/dev/null
   run "$AGENT_ASK" show "$id"
   assert_line 'answer: a'
+}
+
+# loop_ask <machine>: the loop ask of one spent red, posted as that machine's triage pass does. The ask store and the
+# notes are shared (HOME); the spent and held files are the machine's own. A process of its own, so it opens its
+# scratch dir as fleet-triage's entry point does.
+loop_ask() {
+  env -u CLAUDE_CODE_SESSION_ID TRIAGE_ASK_CMD="$AGENT_ASK" KPI_BOARD=demo \
+    TRIAGE_SPENT_FILE="$BATS_TEST_TMPDIR/$1/spent" TRIAGE_HELD_FILE="$BATS_TEST_TMPDIR/$1/held" \
+    bash -c '. "$1"; scratch_open loop-ask || exit 1; triage_spent_ask c1 "check(watch): gate-budget tripped since" "ar-1 o/r#5, ar-2 o/r#6" "[]" "" ar-2 "the bound counts idle hours" 2' _ "$REPO_ROOT/.local/bin/fleet-triage"
+}
+
+# 2026-12-22 (ar-11439): dotfiles-gate-budget was asked as sOxfME on one machine and as aJA7Kr on another while
+# the row the first answer filed was open, so ar-11407 repeated its work.
+@test "a loop question answered on one machine is not asked again from another while the row its answer filed is open (ar-11439)" {
+  fake_judge "$(score ship_deploy "" "a fix that can be reverted.")"
+  queue_stub   # a queue that reads, with no work of the human's: unread, it holds an ask with a drop option for them
+  export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0
+  local first
+  first="$(loop_ask razer)"
+  assert_regex "$first" '^[A-Za-z0-9]{6}$'
+  run "$AGENT_ASK" show "$first"
+  assert_line 'status: answered'
+  assert_line 'blocker: fleet-bench/triage:gate-budget'
+  # answered, its row not filed yet: the second machine posts nothing and records no id, so a later pass asks again
+  run --separate-stderr loop_ask cachyos
+  assert_success
+  assert_output ''
+  assert_regex "$stderr" "was answered \"fix\" in ask $first"
+  assert_equal "$(the_ask | wc -l)" 1
+  "$AGENT_ASK" deliver --all 2>/dev/null
+  assert_called "(ask $first)"
+  # the row as inbox-triage leaves it, retitled over its was: line (the notes stub writes none)
+  local sheet="$HOME/.notes/lab/projects/current/demo/README.md"
+  mkdir -p "$(dirname "$sheet")"
+  printf -- '- [ ] fix(ci): fix the gate-budget check <!-- id:sh-9 -->\n  was: #agent chore(ask): Fix the check, wait or drop? -> answered: fix (ask %s) #size/s\n' "$first" > "$sheet"
+  local before; before="$(cat "$(ask_file "$first")")"
+  run --separate-stderr loop_ask cachyos
+  assert_output ''
+  assert_regex "$stderr" "was answered \"fix\" in ask $first"
+  assert_equal "$(the_ask | wc -l)" 1
+  # an answered ask is a record: the later post adds nothing to it
+  assert_equal "$(cat "$(ask_file "$first")")" "$before"
+  # negative control: a session waits for an answer of its own, so its post on the blocker is a new ask
+  run --separate-stderr env CLAUDE_CODE_SESSION_ID=sid-a "$AGENT_ASK" post --project demo --blocker fleet-bench/triage:gate-budget 'is the gate budget right?'
+  assert_success
+  refute_output "$first"
+  assert_equal "$(the_ask | wc -l)" 2
+  rm "$(ask_file "$output")"
+  # negative control: another question of the same family (its options differ) is not held by that answer
+  run --separate-stderr env -u CLAUDE_CODE_SESSION_ID "$AGENT_ASK" post --file-answer --project demo --blocker fleet-bench/triage:gate-budget \
+    --options 'keep=the bound stays as it is|raise=the bound goes up' --recommend keep --why 'it holds' 'Keep the gate budget bound or raise it?'
+  assert_success
+  refute_output "$first"
+  assert_equal "$(the_ask | wc -l)" 2
+  rm "$(ask_file "$output")"
+  # negative control: the row closed and the red is back, so the answer was tried and the question is new
+  close_row demo
+  run --separate-stderr loop_ask cachyos
+  assert_success
+  assert_regex "$output" '^[A-Za-z0-9]{6}$'
+  refute_output "$first"
+  assert_equal "$(the_ask | wc -l)" 2
 }

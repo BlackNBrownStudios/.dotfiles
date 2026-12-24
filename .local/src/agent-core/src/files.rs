@@ -2,7 +2,7 @@
 
 use std::fs::{self, File};
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
@@ -45,22 +45,33 @@ pub fn temp_beside(file: &Path) -> PathBuf {
     file.with_file_name(name)
 }
 
-/// `bytes` written whole to a temp file beside `file` (mode 0600), then renamed over it, so a
-/// reader never sees half of it and only its owner reads it. The temp is removed on any failure.
-pub fn replace_private(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+/// `bytes` written whole to a temp file beside `file` with `mode`, then renamed over it, so a
+/// reader never sees half of it. The temp is made with `mode`, so it is never wider while it
+/// fills; the chmod after restores any bit the umask took. The temp is removed on any failure.
+pub fn replace_mode(file: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
     let tmp = &temp_beside(file);
     let r = fs::OpenOptions::new()
         .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
+        .create_new(true)
+        .mode(mode)
         .open(tmp)
         .and_then(|mut f| f.write_all(bytes))
+        .and_then(|()| fs::set_permissions(tmp, fs::Permissions::from_mode(mode)))
         .and_then(|()| fs::rename(tmp, file));
     if r.is_err() {
         let _ = fs::remove_file(tmp);
     }
     r
+}
+
+/// [`replace_mode`] for a file only its owner reads.
+pub fn replace_private(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    replace_mode(file, bytes, 0o600)
+}
+
+/// `test -s`: something is there and it is not empty.
+pub fn nonempty(p: &Path) -> bool {
+    fs::metadata(p).is_ok_and(|m| m.len() > 0)
 }
 
 /// Replace the file's text through `<file>.tmp`, so a reader never sees half of it.
@@ -111,5 +122,24 @@ mod tests {
             let name = t.file_name().unwrap().to_string_lossy().into_owned();
             assert!(name.starts_with("._rbw_listing."), "{name}");
         }
+    }
+
+    #[test]
+    fn replace_mode_writes_whole_with_its_mode_and_leaves_no_temp() {
+        let dir = std::env::temp_dir().join(format!("replace-mode-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("claude_acct.prom");
+        fs::write(&f, "old\n").unwrap();
+        replace_mode(&f, b"new\n", 0o644).unwrap();
+        assert_eq!(fs::read_to_string(&f).unwrap(), "new\n");
+        let mode = fs::metadata(&f).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o644);
+        assert_eq!(
+            fs::read_dir(&dir).unwrap().count(),
+            1,
+            "only the file itself"
+        );
+        assert!(replace_mode(&dir.join("no/such/dir/f"), b"x", 0o644).is_err());
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

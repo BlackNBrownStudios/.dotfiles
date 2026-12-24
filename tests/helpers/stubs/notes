@@ -9,7 +9,7 @@
 #   profiles                    one profile name per line
 #   projects.<profile>          name  summary  status  version
 #   stats                       profile name stage version open urgent high low planned agent sheet
-#   stats.json                  the `projects --stats --json` array, verbatim
+#   stats.json                  the `projects --stats --json` array, verbatim ([] without one)
 #   space.<name>.json           what `notes projects <name> --json` prints (the project page); with none it fails
 #   focus.all                   profile  file  line  key  text
 #   ptask.<profile>.<project>   path  line  key  text
@@ -106,7 +106,7 @@ case "${1:-}" in
       # `notes projects --stats [--json]` -> every profile's projects with their open
       # counts, as TSV (`stats`) or the JSON array (`stats.json`)
       --stats) [ -f "$FIX/stats.fail" ] && exit 1
-               if [ "${3:-}" = "--json" ]; then emit stats.json; else emit stats; fi ;;
+               if [ "${3:-}" = "--json" ]; then [ -f "$FIX/stats.json" ] && cat "$FIX/stats.json" || echo "[]"; else emit stats; fi ;;
       # `notes --profile P projects` -> name TAB summary TAB status TAB version; `projects <name> --json`
       # is the page, from space.<name>.json, and fails for a name with none
       *) if [ "${3:-}" = "--json" ]; then

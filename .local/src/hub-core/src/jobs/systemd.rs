@@ -82,6 +82,18 @@ pub(super) fn timers_next() -> Result<HashMap<String, i64>, String> {
     parse_timers(&out)
 }
 
+/// [`timers_next`] of the active timers only, as `systemctl` answers: a stopped one is not listed,
+/// though `--all` lists it with no next start, the same as one whose service is running.
+pub(super) fn active_timers_next(
+    systemctl: impl FnOnce(&str, &[&str]) -> Result<String, String>,
+) -> Result<HashMap<String, i64>, String> {
+    let out = systemctl(
+        "systemctl",
+        &["--user", "list-timers", "--state=active", "-o", "json"],
+    )?;
+    parse_timers(&out)
+}
+
 fn parse_timers(json: &str) -> Result<HashMap<String, i64>, String> {
     let ts: Vec<Timer> = serde_json::from_str(json).map_err(|e| format!("list-timers: {e}"))?;
     Ok(ts
@@ -828,6 +840,23 @@ not json at all
             ("a.service", Some(17), "ff")
         );
         assert_eq!(l[1].started, None);
+    }
+
+    #[test]
+    fn a_stopped_timer_is_not_among_the_active_ones() {
+        // As systemd lists them: a running service's timer and a stopped one both have no next.
+        let row = |name: &str| {
+            format!(r#"{{"next":null,"unit":"{name}.timer","activates":"{name}.service"}}"#)
+        };
+        let t = active_timers_next(|_, args| {
+            Ok(match args.contains(&"--state=active") {
+                true => format!("[{}]", row("running")),
+                false => format!("[{},{}]", row("running"), row("stopped")),
+            })
+        })
+        .unwrap();
+        assert_eq!(t.get("running.service"), Some(&0));
+        assert_eq!(t.get("stopped.service"), None);
     }
 
     #[test]

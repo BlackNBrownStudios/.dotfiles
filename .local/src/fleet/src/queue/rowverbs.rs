@@ -291,7 +291,7 @@ fn parent(f: &Path) -> String {
 }
 
 /// A row id: a letter, then letters, digits, `_` or `-`, then `-<digits>` (`^[A-Za-z][A-Za-z0-9_-]*-[0-9]+$`).
-fn row_id(id: &str) -> bool {
+pub(crate) fn row_id(id: &str) -> bool {
     let Some((head, n)) = id.rsplit_once('-') else {
         return false;
     };
