@@ -16,6 +16,14 @@ setup() {
   assert_output true
 }
 
+# Opus 5.6 prints about six times what 5.5 does per command, and each later turn re-reads it. The env
+# name BASH_MAX_OUTPUT_LENGTH never capped what the model receives, so it must not come back as the cap.
+@test "both settings cap a command's output in the context, and neither sets the env name that does not" {
+  run jq -r '[.bashOutputMaxChars, (.env | has("BASH_MAX_OUTPUT_LENGTH"))] | join(" ")' "$CORE" "$FULL"
+  assert_success
+  assert_output $'12000 false\n12000 false'
+}
+
 # A context edit that drops old history rewrites the cached conversation from that point on each
 # new turn: clear_thinking keep 3 made messages_changed cache misses ten times as frequent and
 # raised cost_per_pr (ar-10996).

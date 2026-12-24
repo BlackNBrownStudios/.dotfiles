@@ -19,7 +19,7 @@ setup() {
   run jq -r '
     . as $reg | .settings[] | . as $r
     | [ (if (.key | test("^[a-z][a-z0-9_-]*\\.[A-Za-z0-9_.-]+$")) then empty else "key is not <group>.<NAME>" end),
-        (if (.type | IN("int", "float", "bool", "enum", "list", "locked")) then empty else "type \(.type) is not int, float, bool, enum, list or locked" end),
+        (if (.type | IN("int", "float", "bool", "enum", "list", "model", "locked")) then empty else "type \(.type) is not int, float, bool, enum, list, model or locked" end),
         (["label", "scope", "reader", "description"][] | select(($r[.] // "") == "") | "no \(.)"),
         (if (.description // "") | (length > 80 or test("\n")) then "description is over 80 characters or has a newline: the longer text goes in detail" else empty end),
         (if has("detail") and (.detail // "") == "" then "detail is present but empty" else empty end),
