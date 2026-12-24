@@ -93,7 +93,7 @@ fn a_null_optional_field_reads_as_absent_not_as_a_refused_batch() {
     let f = batch(
         &root,
         &format!(
-            r#"{{"date":"2026-10-13","sources":[{{"id":"s1","path":"journal/daily/2026-10-13.md","excerpt":null,"why":null}}],"ops":[{{"op":"create","path":"knowledge/software/gw.md","content":{},"reason":null,"sources":["s1"],"aliases":null,"allow_shrink":null}}]}}"#,
+            r#"{{"date":"2026-10-13","sources":[{{"id":"s1","path":"journal/daily/2026-10-13.md","excerpt":null,"why":null}}],"ops":[{{"op":"create","path":"knowledge/software/gw.md","content":{},"reason":null,"sources":["s1"],"aliases":null,"dropped":null}}]}}"#,
             serde_json_string(&article("gw", "body"))
         ),
     );
@@ -275,6 +275,212 @@ fn an_update_may_not_gut_an_article_without_a_reason() {
         long
     );
     let _ = fs::remove_dir_all(&root);
+}
+
+/// Twenty facts, one per line: `flag-N` spans and `#1NN` refs.
+fn fact_lines(n: std::ops::Range<usize>) -> String {
+    n.map(|i| format!("- `flag-{i}` shipped in #1{i:02}\n"))
+        .collect()
+}
+
+#[test]
+fn an_update_that_drops_facts_unsaid_is_refused_and_names_them() {
+    let root = vault("facts-lost");
+    let old = article("ci", &fact_lines(10..20));
+    fs::write(root.join("knowledge/ci.md"), &old).unwrap();
+    // Same size or bigger: the byte share alone would let it through.
+    let new = article(
+        "ci",
+        &format!("{}{}", fact_lines(10..14), "plain words. ".repeat(40)),
+    );
+    let out = run(&root, &[op("update", "knowledge/ci.md", &new)]).unwrap();
+    assert_eq!((out.updated, out.rejected), (0, 1));
+    assert_eq!(
+        fs::read_to_string(root.join("knowledge/ci.md")).unwrap(),
+        old
+    );
+    let log = fs::read_to_string(out.log).unwrap();
+    assert!(log.contains("drops 12 of 20 facts unsaid: `#114`"), "{log}");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn an_update_may_drop_the_lines_it_quotes_with_a_why_and_the_log_keeps_them() {
+    let root = vault("facts-dropped");
+    let old = article("ci", &fact_lines(10..20));
+    fs::write(root.join("knowledge/ci.md"), &old).unwrap();
+    let new = article("ci", &fact_lines(10..14));
+    let gone = fact_lines(14..20);
+    let with = |text: &str, why: &str| {
+        let base = op("update", "knowledge/ci.md", &new);
+        format!(
+            r#"{},"dropped":[{{"text":{},"why":"{why}"}}]}}"#,
+            base.strip_suffix('}').unwrap(),
+            serde_json_string(text)
+        )
+    };
+    // NEGATIVE CONTROLS: no why, and a quote that is not the old page's text
+    for bad in [with(&gone, ""), with("- `flag-14` and others", "retired")] {
+        let out = run(&root, &[bad]).unwrap();
+        assert_eq!(out.rejected, 1);
+        fs::remove_dir_all(root.join("knowledge/_log")).unwrap(); // the date was applied once
+    }
+    let out = run(&root, &[with(&gone, "the lane was retired")]).unwrap();
+    assert_eq!((out.updated, out.rejected), (1, 0));
+    let log = fs::read_to_string(out.log).unwrap();
+    assert!(
+        log.contains("  - dropped old lines 15-20: the lane was retired\n"),
+        "{log}"
+    );
+    assert!(
+        !log.contains("flag-14"),
+        "removed text is not copied: {log}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_split_keeps_its_facts_only_when_the_other_page_is_written() {
+    let root = vault("facts-split");
+    let old = article("ci", &fact_lines(10..20));
+    fs::write(root.join("knowledge/ci.md"), &old).unwrap();
+    let kept = op(
+        "update",
+        "knowledge/ci.md",
+        &article("ci", &fact_lines(10..14)),
+    );
+    let moved = article("lanes", &fact_lines(14..20));
+    let bad = moved.replace("tags: [software, reference]", "tags: [no-such-tag]");
+    let out = run(
+        &root,
+        &[
+            kept.clone(),
+            op("create", "knowledge/software/lanes.md", &bad),
+        ],
+    )
+    .unwrap();
+    assert_eq!((out.created, out.updated, out.rejected), (0, 0, 2));
+    assert_eq!(
+        fs::read_to_string(root.join("knowledge/ci.md")).unwrap(),
+        old
+    );
+    fs::remove_dir_all(root.join("knowledge/_log")).unwrap(); // the date was applied once
+    let out = run(
+        &root,
+        &[kept, op("create", "knowledge/software/lanes.md", &moved)],
+    )
+    .unwrap();
+    assert_eq!((out.created, out.updated, out.rejected), (1, 1, 0));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_small_loss_applies_with_a_warning() {
+    let root = vault("facts-few");
+    fs::write(
+        root.join("knowledge/ci.md"),
+        article("ci", &fact_lines(10..20)),
+    )
+    .unwrap();
+    let new = article("ci", &fact_lines(10..19));
+    let out = run(&root, &[op("update", "knowledge/ci.md", &new)]).unwrap();
+    assert_eq!((out.updated, out.rejected), (1, 0));
+    let log = fs::read_to_string(out.log).unwrap();
+    assert!(
+        log.contains("drops 2 of 20 facts unsaid: `#119`, `flag-19`"),
+        "{log}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// One update of `old` to `new`, and maybe a second op, on a fresh vault: (updated, rejected, log).
+fn update(name: &str, old: &str, new: &str, more: &[String]) -> (usize, usize, String) {
+    let root = vault(name);
+    fs::write(root.join("knowledge/ci.md"), article("ci", old)).unwrap();
+    fs::write(
+        root.join("knowledge/other.md"),
+        article("other", "has #114"),
+    )
+    .unwrap();
+    let mut ops = vec![op("update", "knowledge/ci.md", &article("ci", new))];
+    ops.extend_from_slice(more);
+    let out = run(&root, &ops).unwrap();
+    let log = fs::read_to_string(&out.log).unwrap();
+    let _ = fs::remove_dir_all(&root);
+    (out.updated, out.rejected, log)
+}
+
+#[test]
+fn a_page_cut_to_a_line_is_refused_however_few_facts_it_had() {
+    let prose = "words that say how it works and why\n".repeat(40);
+    let old = format!("{}{prose}", fact_lines(10..15));
+    let (updated, rejected, log) = update("facts-gut", &old, "- `flag-10`", &[]);
+    assert_eq!((updated, rejected), (0, 1), "{log}");
+    assert!(log.contains("shrinks the article"), "{log}");
+    // Shorter prose that keeps every fact is an edit, not a loss.
+    assert_eq!(update("facts-tight", &old, &fact_lines(10..15), &[]).0, 1);
+}
+
+#[test]
+fn every_kind_of_fact_is_missed_when_it_goes() {
+    let keep = fact_lines(10..60);
+    for (i, (gone, name)) in [
+        ("```sh\nsystemctl restart web\n```", "systemctl restart web"),
+        (
+            "run `a-command --with a-flag --that-is longer-than-sixty-characters --by far`",
+            "a-command --with a-flag ...",
+        ),
+        ("pin v0.5.3", "v0.5.3"),
+        ("export GH_TOKEN", "GH_TOKEN"),
+        ("on EC2", "EC2"),
+        ("## Sources\n\n- s\n\n## Notes\n\nport 8080", "8080"),
+        ("## Sources of delay\n\nport 8080", "8080"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let old = format!("{keep}\n{gone}\n");
+        let (_, _, log) = update(&format!("facts-kind-{i}"), &old, &keep, &[]);
+        assert!(
+            log.contains(&format!("facts unsaid: `{name}`")),
+            "{gone}: {log}"
+        );
+    }
+    // A source line and a generated repo doc link are not the page's facts.
+    let old = format!("{keep}\n## Repo docs\n\n- [[.repos/a/v1.2|A]]\n\n## Sources\n\n- at 8080\n");
+    let log = update("facts-not", &old, &keep, &[]).2;
+    assert!(!log.contains("unsaid"), "{log}");
+}
+
+#[test]
+fn a_longer_number_or_name_does_not_keep_the_old_one() {
+    let old = (10..20)
+        .map(|i| format!("- `flag-{i}` took {i}0 s\n"))
+        .collect::<String>();
+    let new = (10..20)
+        .map(|i| format!("- `flag-{i}-b` took {i}00 s\n"))
+        .collect::<String>();
+    assert_eq!(update("facts-prefix", &old, &new, &[]).1, 1);
+    // The same facts with other punctuation around them are kept.
+    let new = (10..20)
+        .map(|i| format!("(flag-{i}, {i}0). "))
+        .collect::<String>();
+    let log = update("facts-punct", &old, &new, &[]).2;
+    assert!(!log.contains("unsaid"), "{log}");
+}
+
+#[test]
+fn a_page_that_already_held_a_fact_is_not_its_new_home() {
+    let (old, new) = (
+        fact_lines(10..60),
+        fact_lines(10..60).replace(" shipped in #114", ""),
+    );
+    let other = |body: &str| [op("update", "knowledge/other.md", &article("other", body))];
+    let log = update("facts-held", &old, &new, &other("still has #114")).2;
+    assert!(log.contains("1 of 100 facts unsaid: `#114`"), "{log}");
+    let old = old.replace("#114", "#914");
+    let log = update("facts-moved", &old, &new, &other("has #114, gains #914")).2;
+    assert!(!log.contains("unsaid"), "{log}");
 }
 
 #[test]

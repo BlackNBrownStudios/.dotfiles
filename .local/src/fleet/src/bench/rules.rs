@@ -1,8 +1,7 @@
-//! The rules register's math ledger.sh ran as jq and awk (rules_states, rules_problems,
-//! rules_prose_problems, rules_summary, rules_scenarios, `ledger --json`, ledger_base and
-//! ledger_check). ledger.sh keeps the reads: it anchors each row, runs its measure and resolves its
-//! enforcer, and hands those facts here. A field jq could not have read the same way (a source that
-//! is not text, a row with no facts) fails the call, as it failed the jq.
+//! The rules register's math, and the ledger's `--json` and baseline check. native/rules_run.rs and
+//! native/ledger_run.rs do the reads: they anchor each row, run its measure and resolve its enforcer, and
+//! hand those facts here. A field that is not the type the register promises (a source that is not text,
+//! a row with no facts) fails the call.
 
 use super::R;
 use crate::ere::has_word;
@@ -12,7 +11,7 @@ use std::cmp::Ordering;
 static EMPTY: Value = Value::Str(String::new());
 
 /// `row.key // ""` as text: a missing, null or false field is "", any other non-text fails.
-fn text_or_empty(row: &Value, key: &str) -> R<String> {
+pub(super) fn text_or_empty(row: &Value, key: &str) -> R<String> {
     match row.or(key, &EMPTY) {
         Value::Str(s) => Ok(s.clone()),
         v => Err(format!("{key} {} is not text", v.to_json())),
@@ -68,7 +67,7 @@ fn norm(s: &str) -> String {
 }
 
 /// `sub("^~"; home)`.
-fn home_sub(s: &str, home: &str) -> String {
+pub(super) fn home_sub(s: &str, home: &str) -> String {
     match s.strip_prefix('~') {
         Some(rest) => format!("{home}{rest}"),
         None => s.to_string(),
@@ -89,13 +88,19 @@ fn counts_itself(measure: &str) -> bool {
         || has_word(measure, "find")
 }
 
-/// What rules_states read of one row (a line of its stdin, fields split at U+001F).
-struct Seen<'a>(Vec<&'a str>);
-
-impl Seen<'_> {
-    fn field(&self, i: usize) -> Option<&str> {
-        self.0.get(i).copied()
-    }
+/// What native/rules_run.rs read of one row.
+#[derive(Clone, Default)]
+pub struct Facts {
+    /// The rule's text is still in its source; None when the source is not on this machine.
+    pub anchored: Option<bool>,
+    /// What the measure printed.
+    pub value: String,
+    /// GitHub did not answer the measure.
+    pub limited: bool,
+    /// What `enforced_by` names (rules_run.rs `enforcer`).
+    pub enforcer: &'static str,
+    /// Why the measure printed no number.
+    pub why: String,
 }
 
 /// The register's global rows: the `.source` of each row in `globals` (a colon list, `~` the
@@ -113,7 +118,13 @@ fn global_anchors(rows: &[Value], gl: &[String], home: &str) -> R<Vec<String>> {
     Ok(out)
 }
 
-/// The `layer` text of a row: why its source file is the wrong layer, or "".
+/// The `layer` text of a row: why its source file is the wrong layer, or "". It holds "narrowest layer
+/// that covers every repo a rule applies to" (global CLAUDE.md) to a test. A row sourced in a global file
+/// (RULES_GLOBAL_SOURCES) carries `applies`: "all" (a rule about how a session works anywhere) or the two
+/// or more repos that need it; one repo means the rule belongs in that repo's own file. A rule row sourced
+/// anywhere else whose anchor is a global row's anchor (or contains it, 20 characters or more, ignoring
+/// case and punctuation) restates the wider layer; one that must stand alone says why in `layer_waiver`
+/// (fleet-platform: teammates read its AGENTS.md without ours).
 fn layer(r: &Value, src: &str, gl: &[String], ganchors: &[String]) -> R<String> {
     let applies = r.at("applies");
     if gl.iter().any(|g| g == src) {
@@ -143,26 +154,16 @@ fn layer(r: &Value, src: &str, gl: &[String], ganchors: &[String]) -> R<String> 
     Ok(String::new())
 }
 
-/// The row with what ledger.sh read of it set on it, as the jq's `+` did.
-fn with_facts(row: &Value, seen: &Seen) -> R<Value> {
-    let anchored = seen.field(0).and_then(json::parse);
-    let anchored = anchored.ok_or("a fact line has no anchored value")?;
+/// The row with the facts read of it set on it.
+fn with_facts(row: &Value, seen: &Facts) -> R<Value> {
     let mut r = once(row)?;
+    let anchored = seen.anchored.map_or(Value::Null, Value::Bool);
     put(&mut r, "anchored", anchored);
-    let value = seen.field(1).and_then(json::tonumber);
-    put(&mut r, "value", value.unwrap_or(Value::Null));
-    put(
-        &mut r,
-        "limited",
-        Value::Bool(seen.field(2) == Some("true")),
-    );
-    let enforcer = seen.field(3).map_or(Value::Null, |s| Value::Str(s.into()));
-    put(&mut r, "enforcer", enforcer);
-    put(
-        &mut r,
-        "err",
-        Value::Str(seen.field(4).unwrap_or("").into()),
-    );
+    let value = json::tonumber(&seen.value).unwrap_or(Value::Null);
+    put(&mut r, "value", value);
+    put(&mut r, "limited", Value::Bool(seen.limited));
+    put(&mut r, "enforcer", Value::Str(seen.enforcer.into()));
+    put(&mut r, "err", Value::Str(seen.why.clone()));
     Ok(r)
 }
 
@@ -214,9 +215,8 @@ fn state_name(r: &Value) -> &'static str {
     }
 }
 
-/// One register row with what ledger.sh read of it, and its derived fields as rules_states'
-/// jq set them, in its order.
-fn state(row: &Value, seen: &Seen, gl: &[String], ganchors: &[String], home: &str) -> R<Value> {
+/// One register row with the facts read of it, and its derived fields, in the order readers know.
+fn state(row: &Value, seen: &Facts, gl: &[String], ganchors: &[String], home: &str) -> R<Value> {
     let mut r = with_facts(row, seen)?;
     let raw = text_or_empty(&r, "source")?;
     let src = home_sub(&raw, home);
@@ -256,30 +256,20 @@ fn state(row: &Value, seen: &Seen, gl: &[String], ganchors: &[String], home: &st
     Ok(r)
 }
 
-/// rules_states: each register row with its facts and derived fields. `facts` is ledger.sh's
-/// loop output, a line a row of `anchored U+001F value U+001F limited U+001F enforcer U+001F why`;
-/// `globals` is RULES_GLOBAL_SOURCES, a colon list.
-pub fn states(register: &[Value], facts: &str, globals: &str, home: &str) -> R<Vec<Value>> {
+/// Each register row with its facts, one a row in the same order, and its derived fields. `globals` is
+/// RULES_GLOBAL_SOURCES, a colon list.
+pub fn states(register: &[Value], facts: &[Facts], globals: &str, home: &str) -> R<Vec<Value>> {
     let gl: Vec<String> = globals
         .split(':')
         .filter(|g| !g.is_empty())
         .map(|g| home_sub(g, home))
         .collect();
     let ganchors = global_anchors(register, &gl, home)?;
-    let mut lines: Vec<&str> = facts.split('\n').collect();
-    if lines.last() == Some(&"") {
-        lines.pop();
-    }
-    let seen: Vec<Seen> = lines
+    register
         .iter()
-        .map(|l| Seen(l.split('\u{1f}').collect()))
-        .collect();
-    let mut out = Vec::new();
-    for (i, row) in register.iter().enumerate() {
-        let s = seen.get(i).ok_or("a register row has no facts line")?;
-        out.push(state(row, s, &gl, &ganchors, home)?);
-    }
-    Ok(out)
+        .zip(facts)
+        .map(|(row, seen)| state(row, seen, &gl, &ganchors, home))
+        .collect()
 }
 
 /// jq's `test("^(ask:[A-Za-z0-9_-]+|human:.{8,}|agent:.{2,})$")`: `$` also stands before one
@@ -376,7 +366,7 @@ fn file_of(source: &Value) -> R<String> {
     }
 }
 
-/// rules_problems: one line per row --check fails on. The lines before a row that cannot be read
+/// One line per row --check fails on. The lines before a row that cannot be read
 /// come back with its error, as jq printed them before it failed.
 pub fn problems(states: &[Value], today: &str) -> (Vec<String>, Option<String>) {
     let mut out = Vec::new();
@@ -603,9 +593,9 @@ fn delta(rest: &str) -> Option<i128> {
     n.parse().ok()
 }
 
-/// ledger_check's counts over their baseline: a tagged line for each, `o <line>` for what the
-/// check prints and `s <line>` for what it says. None means no count grew.
-pub fn ledger_check(counts: &str, baseline: &str, keys: &str) -> R<Vec<String>> {
+/// The gated counts over their baseline: a line for each that grew, and an `Err` line for one that could
+/// not be compared. None means no count grew.
+pub fn ledger_check(counts: &str, baseline: &str, keys: &str) -> R<Vec<Result<String, String>>> {
     let mut out = Vec::new();
     for k in keys.split_whitespace() {
         let prefix = format!("{k}=");
@@ -621,11 +611,11 @@ pub fn ledger_check(counts: &str, baseline: &str, keys: &str) -> R<Vec<String>> 
             .collect();
         let base = ledger_base(baseline, k);
         if !all_digits(&base) {
-            out.push(format!("s baseline has no number for {k}: '{base}'"));
+            out.push(Err(format!("baseline has no number for {k}: '{base}'")));
             continue;
         }
         if !all_digits(&cur) {
-            out.push(format!("s no single count for {k}: '{cur}'"));
+            out.push(Err(format!("no single count for {k}: '{cur}'")));
             continue;
         }
         let (c, b): (i128, i128) = (
@@ -635,7 +625,7 @@ pub fn ledger_check(counts: &str, baseline: &str, keys: &str) -> R<Vec<String>> 
                 .map_err(|_| format!("{k}: {base} is too large"))?,
         );
         if c > b {
-            out.push(format!("o {k} grew: {cur} > baseline {base}"));
+            out.push(Ok(format!("{k} grew: {cur} > baseline {base}")));
         }
     }
     Ok(out)
@@ -649,19 +639,33 @@ mod tests {
         json::parse(s).unwrap()
     }
 
-    fn row(register: &str, facts: &str) -> Value {
-        let rows = vec![v(register)];
-        let got = states(&rows, facts, "/g/CLAUDE.md", "/home/u").unwrap();
-        got.into_iter().next().unwrap()
+    fn facts(
+        anchored: Option<bool>,
+        value: &str,
+        limited: bool,
+        enforcer: &'static str,
+        why: &str,
+    ) -> Facts {
+        Facts {
+            anchored,
+            value: value.into(),
+            limited,
+            enforcer,
+            why: why.into(),
+        }
     }
 
-    const US: char = '\u{1f}';
+    fn row(register: &str, seen: Facts) -> Value {
+        let rows = vec![v(register)];
+        let got = states(&rows, &[seen], "/g/CLAUDE.md", "/home/u").unwrap();
+        got.into_iter().next().unwrap()
+    }
 
     #[test]
     fn a_row_gets_the_fields_in_the_order_the_jq_set_them() {
         let r = row(
             r#"{"source":"/s/A.md","anchor":"x"}"#,
-            &format!("true{US}{US}false{US}review{US}"),
+            facts(Some(true), "", false, "review", ""),
         );
         assert_eq!(
             r.to_json(),
@@ -671,31 +675,29 @@ mod tests {
 
     #[test]
     fn the_state_is_the_first_of_stale_absent_dead_restates_moved_layer_enforcer() {
-        let f = |anchored: &str, value: &str, limited: &str, enf: &str| {
-            format!("{anchored}{US}{value}{US}{limited}{US}{enf}{US}boom")
-        };
-        let at = |reg: &str, facts: String| row(reg, &facts).at("state").text();
+        let f = |anchored, value: &str, limited, enf| facts(anchored, value, limited, enf, "boom");
+        let at = |reg: &str, seen: Facts| row(reg, seen).at("state").text();
         let reg = r#"{"source":"/s/A.md","anchor":"x","measure":"m","max":3,"confidence":"high"}"#;
-        assert_eq!(at(reg, f("false", "9", "false", "ok")), "stale");
-        assert_eq!(at(reg, f("null", "9", "false", "ok")), "absent");
+        assert_eq!(at(reg, f(Some(false), "9", false, "ok")), "stale");
+        assert_eq!(at(reg, f(None, "9", false, "ok")), "absent");
         assert_eq!(
-            *row(reg, &f("null", "", "false", "ok")).at("dead"),
+            *row(reg, f(None, "", false, "ok")).at("dead"),
             Value::Bool(false),
             "a source not on this machine ran no measure (ar-10318)"
         );
-        assert_eq!(at(reg, f("true", "", "true", "ok")), "absent", "limited");
-        assert_eq!(at(reg, f("true", "", "false", "ok")), "dead");
-        assert_eq!(at(reg, f("true", "9", "false", "ok")), "moved");
-        assert_eq!(at(reg, f("true", "2", "false", "ok")), "ok");
-        assert_eq!(at(reg, f("true", "2", "false", "bad")), "enforcer");
+        assert_eq!(at(reg, f(Some(true), "", true, "ok")), "absent", "limited");
+        assert_eq!(at(reg, f(Some(true), "", false, "ok")), "dead");
+        assert_eq!(at(reg, f(Some(true), "9", false, "ok")), "moved");
+        assert_eq!(at(reg, f(Some(true), "2", false, "ok")), "ok");
+        assert_eq!(at(reg, f(Some(true), "2", false, "bad")), "enforcer");
         assert_eq!(
-            at(reg, f("true", "2", "false", "none")),
+            at(reg, f(Some(true), "2", false, "none")),
             "enforcer",
             "none reads as missing"
         );
-        let r = row(reg, &f("true", "", "false", "ok"));
+        let r = row(reg, f(Some(true), "", false, "ok"));
         assert_eq!(r.at("err").text(), "boom", "a dead row keeps its error");
-        let r = row(reg, &f("true", "2", "false", "ok"));
+        let r = row(reg, f(Some(true), "2", false, "ok"));
         assert_eq!(r.at("err").text(), "", "a live one drops it");
         assert_eq!(*r.at("holds"), Value::Bool(true));
     }
@@ -704,8 +706,10 @@ mod tests {
     fn a_measure_that_reads_its_own_source_restates_its_bound() {
         let reg =
             |m: &str| format!(r#"{{"source":"~/a/B.md","anchor":"x","measure":"{m}","max":3}}"#);
-        let facts = format!("true{US}2{US}false{US}ok{US}");
-        let state = |m: &str| row(&reg(m), &facts).at("state").text();
+        let state = |m: &str| {
+            let seen = facts(Some(true), "2", false, "ok", "");
+            row(&reg(m), seen).at("state").text()
+        };
         assert_eq!(state("sed -n 1p $HOME/a/B.md"), "restates");
         assert_eq!(state("sed -n 1p ~/a/B.md"), "restates");
         assert_eq!(state("wc -l ~/a/B.md"), "ok");
@@ -730,8 +734,8 @@ mod tests {
                 r#"{"source":"/s/B.md","anchor":"never force push anything at all, please","layer_waiver":"w"}"#,
             ),
         ];
-        let facts = format!("true{US}{US}false{US}review{US}\n").repeat(reg.len());
-        let got = states(&reg, &facts, gl, "/h").unwrap();
+        let seen = vec![facts(Some(true), "", false, "review", ""); reg.len()];
+        let got = states(&reg, &seen, gl, "/h").unwrap();
         let layers: Vec<String> = got.iter().map(|r| r.at("layer").text()).collect();
         assert_eq!(layers[0], "");
         assert_eq!(layers[1], "applies lists 1 distinct repo(s); a rule for fewer than 2 belongs in that repo's own file");
@@ -749,24 +753,15 @@ mod tests {
     }
 
     #[test]
-    fn a_register_row_with_no_facts_line_fails() {
-        let reg = vec![v(r#"{"source":"/s/A.md","anchor":"x"}"#)];
-        assert!(states(&reg, "", "", "/h").is_err());
-        assert!(
-            states(&reg, "oops\n", "", "/h").is_err(),
-            "anchored is JSON"
-        );
-        assert!(
-            states(&[v("3")], "true\n", "", "/h").is_err(),
-            "a row is an object"
-        );
+    fn a_register_row_that_is_no_object_fails() {
+        assert!(states(&[v("3")], &[Facts::default()], "", "/h").is_err());
     }
 
     #[test]
     fn a_value_is_the_number_tonumber_makes_of_it() {
         let reg = r#"{"source":"/s/A.md","anchor":"x","max":3}"#;
         let value = |s: &str| {
-            row(reg, &format!("true{US}{s}{US}false{US}ok{US}"))
+            row(reg, facts(Some(true), s, false, "ok", ""))
                 .at("value")
                 .to_json()
         };
@@ -778,7 +773,7 @@ mod tests {
     }
 
     fn solved(register: &str) -> Value {
-        let mut r = row(register, &format!("true{US}{US}false{US}ok{US}"));
+        let mut r = row(register, facts(Some(true), "", false, "ok", ""));
         put(&mut r, "enforcer", Value::Str("ok".into()));
         r
     }
@@ -1050,28 +1045,28 @@ mod tests {
         assert!(check("runs=35\nother=9\n", "runs other").is_empty());
         assert_eq!(
             check("runs=36\n", "runs"),
-            ["o runs grew: 36 > baseline 35"]
+            [Ok("runs grew: 36 > baseline 35".to_string())]
         );
         assert_eq!(
             check("runs= 36\n", "runs"),
-            ["o runs grew: 36 > baseline 35"],
+            [Ok("runs grew: 36 > baseline 35".to_string())],
             "BSD wc pads"
         );
         assert_eq!(
             check("runs=x\n", "runs"),
-            ["s no single count for runs: 'x'"]
+            [Err("no single count for runs: 'x'".to_string())]
         );
         assert_eq!(
             check("other=1\n", "runs"),
-            ["s no single count for runs: ''"]
+            [Err("no single count for runs: ''".to_string())]
         );
         assert_eq!(
             check("runs=1\nruns=2\n", "runs"),
-            ["s no single count for runs: '1\n2'"]
+            [Err("no single count for runs: '1\n2'".to_string())]
         );
         assert_eq!(
             check("zzz=1\n", "zzz"),
-            ["s baseline has no number for zzz: ''"]
+            [Err("baseline has no number for zzz: ''".to_string())]
         );
         assert_eq!(check("runs=36\nother=10\n", "runs other").len(), 2);
         assert!(check("runs=999999\n", "").is_empty());

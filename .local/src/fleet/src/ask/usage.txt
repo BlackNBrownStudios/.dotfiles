@@ -12,7 +12,9 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
     --session s       the asking session; default the caller's tmux session
     --blocker r:c     what stops it outside the session, <owner/repo>:<cause> (billing, quota,
                       outage, auth): a pending ask on the same blocker takes this session instead
-                      of a new ask, and post prints its id (README "One ask per blocker")
+                      of a new ask, and post prints its id; with --file-answer, exit 2 and no id
+                      while the same question's answer is being carried out (README "One ask per
+                      blocker")
     --audit-of <id>   the live judge answer this ask audits (audits posted before ar-4765); its
                       answer is that answer's review, not a decision of its own
     --preview <file>  an image the card shows above the answers, repeatable; agent-web serves
@@ -146,7 +148,8 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
                                       --propose files each as one agent-propose, which on accept
                                       queues the standing-orders.conf row. assume-due runs it hourly
   agent-ask batch [--take]            the daily Decisions batch: list today's (an ask stays in each day's
-                                      batch until answered), or with --take answer it with its recommendations
+                                      batch until answered) and the oldest unqueued plans, or with --take
+                                      answer its asks with their recommendations (a plan is never taken)
                                       (ask/due.rs batch; README, "The daily Decisions batch")
   agent-ask trace <id> [--json]       the ask's Full log: its timeline, the judge's call line
                                       (model, time, cost, prompt sha, raw) and Langfuse link

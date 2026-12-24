@@ -615,7 +615,7 @@ STUB
   assert_line --partial 'after-reset'
   # 10 points above the reserve on each, both reset in 84h: 20 over 84h is 0.24 an hour, under the
   # 90 a week each gives for good; at 2 an hour the pool is into the reserve in 10h, before the resets
-  assert_line --regexp '^fleet: 20 live \(20 working\), burn 2/h vs 0\.2/h sustainable \(8\.4x, carries ~2 Opus, allowance 0% \(override\), no room\), into the reserve [A-Z][a-z]{2} [0-9]{2}:[0-9]{2} before the resets, back on pace: not at this burn; if idle (main|alt) '
+  assert_line --regexp '^fleet: 20 live \(20 working\), burn 2/h vs 0\.2/h sustainable \(8\.4x, carries ~2 Opus, slack 5 points \(default\), allowance 0% \(override\), no room\), into the reserve [A-Z][a-z]{2} [0-9]{2}:[0-9]{2} before the resets, back on pace: not at this burn; if idle (main|alt) '
 }
 
 # --- the room verdict is one field of each usage row -------------------------------------------
@@ -656,8 +656,8 @@ STUB
   week main 80 84
   week alt 80 84
   live "" 1                         # no --model: counted as Opus
-  live "$ALT" 1 claude-sonnet-5-5   # pace.conf MODEL_WEIGHT_SONNET 0.6
-  live "$ALT" 1 haiku               # MODEL_WEIGHT_HAIKU 0.2
+  live "$ALT" 1 claude-sonnet-5-5   # Sonnet weight 0.6
+  live "$ALT" 1 haiku               # Haiku weight 0.2
   run --separate-stderr "$ACCT" status --json
   [ "$(field main .working_cost <<<"$output")" = 1 ]
   [ "$(field alt .working <<<"$output")" = 2 ]
@@ -871,7 +871,7 @@ STUB
 @test "no second copy: the pace numbers and the room rule are written once, in pace.conf and the usage row" {
   # a literal default beside the conf, or a second pace comparison in the verbs, is a second source
   f=$(acct_rust); [ -s "$f" ]
-  run grep -nE 'const (PACE_)?SLACK|const RESERVE|const (CLAUDE_)?SESSION_RATE' "$f"
+  run grep -nE 'const (PACE_)?SLACK|const RESERVE' "$f"
   assert_failure
   # the pace comparison lives once, in the Rust row
   [[ "$(grep -cE 'used <= gone \+ slack' "$REPO_ROOT/.local/src/fleet/src/acct/usage.rs")" == 1 ]]

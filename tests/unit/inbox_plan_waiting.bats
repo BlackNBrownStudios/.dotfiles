@@ -16,7 +16,7 @@ setup() {
   ONLY=""
   say() { :; }
   proof_why() { :; }
-  notes() { case "$1 ${2:-} ${3:-}" in "ptask scratch inbox") printf '[{"text":"fix(ci): slot wait","raw":"- [ ] fix(ci): slot wait"}]\n' ;; *) return 1 ;; esac; }
+  notes() { case "$1 ${2:-} ${3:-}" in "projects --switches ") printf "${SWITCHES:-}" ;; "ptask scratch inbox") printf '[{"text":"fix(ci): slot wait","raw":"- [ ] fix(ci): slot wait"}]\n' ;; *) return 1 ;; esac; }
   BOARD='{"projects":[{"project":"scratch","inbox":1}]}'
 }
 
@@ -53,5 +53,23 @@ ev() { printf '{"ts":"%s","action":"%s","from":"scratch","text":"fix(ci): slot w
   assert_output ''
   ev 2026-12-18T09:00:00Z left 'plan: lane agent'
   run waiting_lines "$BOARD"
+  assert_output --partial '"text":"fix(ci): slot wait"'
+}
+
+@test "a line a paused board did not take waits, with no model call, until that board reopens" {
+  ev 2026-12-17T16:08:36Z left 'plan: lane agent; project home-config'
+  ev 2026-12-17T17:00:00Z left 'paused: home-config: home-config is paused for intake'
+  SWITCHES='home-config\tintake\tpaused\n' run waiting_lines "$BOARD"
+  assert_success
+  assert_output ''
+  # Another board's pause, or this one's dispatch switch, holds nothing.
+  SWITCHES='scratch\tintake\tpaused\nhome-config\tdispatch\toff\n' run waiting_lines "$BOARD"
+  assert_output --partial '"text":"fix(ci): slot wait"'
+  assert_output --partial '"project":"home-config"'
+}
+
+@test "negative control: a pause alone holds no line the board has not turned away, since the gate may still take it" {
+  ev 2026-12-17T16:08:36Z left 'plan: lane agent; project home-config'
+  SWITCHES='home-config\tintake\tpaused\n' run waiting_lines "$BOARD"
   assert_output --partial '"text":"fix(ci): slot wait"'
 }
