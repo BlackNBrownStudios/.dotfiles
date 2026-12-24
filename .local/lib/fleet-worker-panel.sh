@@ -20,14 +20,15 @@
 # ahead_paths names ahead_files' files and head_at is HEAD's committer epoch (superseded_here in fleet-sessions
 # reads both).
 #
-# wp_base needs merge_proof_ref (agent-merge-proof.sh) and wp_git needs main_checkout (origin-repo.sh)
-# defined first: fleet-sessions sources all three files, and fleet_host_panel sends their texts.
+# wp_base needs merge_proof_ref (agent-merge-proof.sh) and name_remote, and wp_git needs main_checkout
+# (both origin-repo.sh) defined first: fleet-sessions sources all three files, and fleet_host_panel sends their texts.
 
-# wp_base <dir> -> origin's default branch as a ref name (merge_proof_ref); nothing when it has none.
-# Thinner than fleet-sessions' default_base, which needs gh and this machine's cache: it reads origin
-# only, so a repo whose canonical remote is not origin (a Forgejo mirror) can read more files ahead.
+# wp_base <dir> -> the default branch of the remote that names <dir>'s repo (name_remote), as a ref name
+# (merge_proof_ref); nothing when it has none. Thinner than fleet-sessions' default_base, which needs gh
+# and this machine's cache: a clone with both an origin and a Forgejo remote reads origin, so a repo
+# whose canonical remote is not origin (a Forgejo mirror) can read more files ahead there.
 wp_base() {
-  MERGE_PROOF_REMOTE=origin merge_proof_ref "$1" && echo
+  MERGE_PROOF_REMOTE="$(name_remote "$1")" merge_proof_ref "$1" && echo
 }
 
 # ahead_files <dir> <base>: files the branch changed since the merge base whose content in
@@ -309,7 +310,7 @@ wp_git() {
   [ -n "$d" ] && [ -d "$d" ] || { echo '{"in":"gone"}'; return; }
   git -C "$d" rev-parse --git-dir >/dev/null 2>&1 || { echo '{"in":0}'; return; }
   # A credential in an https remote stays on the worker: the rows are published (worker-panel.json).
-  origin="$(git -C "$d" remote get-url origin 2>/dev/null)"
+  origin="$(name_url "$d")"
   [[ "$origin" =~ ^([a-z+]+://)[^/@]+@(.*)$ ]] && origin="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
   main="$(main_checkout "$d")"
   base="$(wp_base "$d")"

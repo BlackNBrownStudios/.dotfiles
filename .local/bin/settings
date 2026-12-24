@@ -110,8 +110,13 @@ live_rows() {
 
 # actor -> who runs this: agent-web for a run by the hub's audited routes (AGENT_AUDITED is the
 # runner's pid, this tool's parent, the same test as audit_append in lib/audit.sh), else hand. kblab uses
-# that runner too, so a run it carried an agent session into (KBLAB_AGENT_SESSION) is not agent-web's
-actor() { if [[ "${AGENT_AUDITED:-}" == "$PPID" && -z "${KBLAB_AGENT_SESSION:-}" ]]; then echo agent-web; else echo hand; fi; }
+# that runner too, and leaves its caller's session ids on, which a hub's run never has (hub_core's System).
+# Exit 1 alone says no session: a check that could not run is not agent-web's
+actor() {
+    local rc=0
+    [[ "${AGENT_AUDITED:-}" != "$PPID" ]] || core agent-session > /dev/null || rc=$?
+    if ((rc == 1)); then echo agent-web; else echo hand; fi
+}
 
 # log_or_warn OP KEY VALUE FROM UNTIL BY -> `core log`, warning when the history was not written
 log_or_warn() { core log "$@" || echo "settings: the $1 is in force but $SETTINGS_HISTORY was not written" >&2; }
@@ -302,6 +307,8 @@ cmd_set() {
     [[ -z "$until" || -z "$for" ]] || die "--for and --until both end a window; give one"
     if [[ -z "$until$for" ]]; then
         [[ -z "$from" ]] || die "--from needs --until or --for: a standing override starts now"
+        why=$(core needs-end "$key" "$value") || exit 1
+        [[ -z "$why" ]] || die "$why" # gate: settings-raise-needs-end
         settings_write put_standing "$key" "$value" "$by" || exit 1
         log_or_warn set "$key" "$value" "$NOW" "" "$by"
         echo "$key: $value, standing, until settings end $key"
@@ -535,8 +542,8 @@ cmd_promote() {
     slug=$(tr 'A-Z._' 'a-z--' <<< "$key")
     branch="settings-promote-$slug"
     title="feat(settings): $key $val, was $cur (settings promote)"
-    # shellcheck source=../lib/session-outcomes.sh
-    . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/session-outcomes.sh"   # so_forge_remote, so_forgejo_auth, so_forgejo_get
+    # shellcheck source=../lib/forge-pr.sh
+    . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/forge-pr.sh"   # so_forge_remote, so_forgejo_auth, so_forgejo_get
     local -A FJ=() REMOTE=() BASE=()
     promote_forges "$dry"
     if ((dry)); then promote_dry_run; return 0; fi

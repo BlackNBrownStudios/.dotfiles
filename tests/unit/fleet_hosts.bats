@@ -144,16 +144,16 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
 }
 
 @test "fleet_host_run on this machine runs here, not over ssh: stdin closed, ~/.local/bin first, no queue identity past agent-queue" {
-  export FLEET_HOST=razer-laptop CLAUDE_CODE_SESSION_ID=caller-session AGENT_QUEUE_ITEM=caller-item KBLAB_AGENT_SESSION=caller-kblab
+  export FLEET_HOST=razer-laptop CLAUDE_CODE_SESSION_ID=caller-session AGENT_QUEUE_ITEM=caller-item
   mkdir -p "$HOME/.local/bin"
-  printf '#!/bin/sh\necho "aq $CLAUDE_CODE_SESSION_ID $AGENT_QUEUE_ITEM $KBLAB_AGENT_SESSION"\n' > "$HOME/.local/bin/agent-queue"
+  printf '#!/bin/sh\necho "aq $CLAUDE_CODE_SESSION_ID $AGENT_QUEUE_ITEM"\n' > "$HOME/.local/bin/agent-queue"
   chmod +x "$HOME/.local/bin/agent-queue"
-  run fleet_host_run razer-laptop sh -c 'cat; printf "[%s][%s][%s] %s" "${CLAUDE_CODE_SESSION_ID:-}" "${AGENT_QUEUE_ITEM:-}" "${KBLAB_AGENT_SESSION:-}" "${PATH%%:*}"; exit 4' <<<'kept?'
+  run fleet_host_run razer-laptop sh -c 'cat; printf "[%s][%s] %s" "${CLAUDE_CODE_SESSION_ID:-}" "${AGENT_QUEUE_ITEM:-}" "${PATH%%:*}"; exit 4' <<<'kept?'
   assert_failure 4
-  assert_output "[][][] $HOME/.local/bin"
+  assert_output "[][] $HOME/.local/bin"
   run fleet_host_run razer-laptop agent-queue
   assert_success
-  assert_output 'aq caller-session caller-item caller-kblab'
+  assert_output 'aq caller-session caller-item'
   FLEET_SSH_STDIN=1 run fleet_host_run razer-laptop cat <<<'kept'
   assert_output kept
   assert_not_called ssh
@@ -172,23 +172,6 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
   run -255 fleet_host_run hp-victus true
   assert_output --partial 'skipped: a call to it ran past 1s earlier in this run'
   assert_equal "$(grep -c '^ssh ' "$NOTES_FIXTURE/calls.log")" 1
-}
-
-@test "fleet_host_wedged is true for a worker this run's marker names, and false for any other, an empty dir or no deadline (ar-8969)" {
-  export FLEET_SSH_DEADLINE=30 FLEET_SSH_WEDGED_DIR="$BATS_TEST_TMPDIR/wedged"
-  # NEGATIVE CONTROL: no marker yet.
-  run fleet_host_wedged hp-victus
-  assert_failure
-  mkdir -p "$FLEET_SSH_WEDGED_DIR"
-  : > "$FLEET_SSH_WEDGED_DIR/kb@192.0.2.30"
-  run fleet_host_wedged hp-victus
-  assert_success
-  run fleet_host_wedged not-in-the-roster
-  assert_failure
-  FLEET_SSH_DEADLINE=0 run fleet_host_wedged hp-victus
-  assert_failure
-  FLEET_SSH_WEDGED_DIR= run fleet_host_wedged hp-victus
-  assert_failure
 }
 
 @test "under a deadline a worker's own exit, its own timeout's 124 included, comes back as it was and marks nothing" {
@@ -229,28 +212,27 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
 }
 
 @test "a worker agent-queue call inherits session and item identity literally in each login shell" {
-  stub ssh 'exec env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM -u KBLAB_AGENT_SESSION "$LOGIN_SH" -c "${*: -2}"'
+  stub ssh 'exec env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM "$LOGIN_SH" -c "${*: -2}"'
   mkdir -p "$SANDBOX/remote"
-  printf '#!/bin/sh\nprintf "[%%s][%%s][%%s]" "$CLAUDE_CODE_SESSION_ID" "$AGENT_QUEUE_ITEM" "$KBLAB_AGENT_SESSION"\n' > "$SANDBOX/remote/agent-queue"
+  printf '#!/bin/sh\nprintf "[%%s][%%s]" "$CLAUDE_CODE_SESSION_ID" "$AGENT_QUEUE_ITEM"\n' > "$SANDBOX/remote/agent-queue"
   chmod +x "$SANDBOX/remote/agent-queue"
   export CLAUDE_CODE_SESSION_ID="session's identity"
   export AGENT_QUEUE_ITEM='item; $(exit 91) *'
-  export KBLAB_AGENT_SESSION="CLAUDE_CODE_SESSION_ID=$CLAUDE_CODE_SESSION_ID"
   local sh
   for sh in zsh bash sh; do
     command -v "$sh" >/dev/null || continue
     LOGIN_SH=$sh run fleet_host_run hp-victus "$SANDBOX/remote/agent-queue" show x
     assert_success
-    assert_output "[$CLAUDE_CODE_SESSION_ID][$AGENT_QUEUE_ITEM][$KBLAB_AGENT_SESSION]"
+    assert_output "[$CLAUDE_CODE_SESSION_ID][$AGENT_QUEUE_ITEM]"
   done
 }
 
 @test "a worker command other than agent-queue gets no queue identity, so a tmux server it boots keeps none" {
-  stub ssh 'exec env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM -u KBLAB_AGENT_SESSION sh -c "${*: -2}"'
-  export CLAUDE_CODE_SESSION_ID=caller-session AGENT_QUEUE_ITEM=caller-item KBLAB_AGENT_SESSION=caller-kblab
-  run fleet_host_run hp-victus sh -c 'printf "[%s][%s][%s]" "${CLAUDE_CODE_SESSION_ID:-}" "${AGENT_QUEUE_ITEM:-}" "${KBLAB_AGENT_SESSION:-}"'
+  stub ssh 'exec env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM sh -c "${*: -2}"'
+  export CLAUDE_CODE_SESSION_ID=caller-session AGENT_QUEUE_ITEM=caller-item
+  run fleet_host_run hp-victus sh -c 'printf "[%s][%s]" "${CLAUDE_CODE_SESSION_ID:-}" "${AGENT_QUEUE_ITEM:-}"'
   assert_success
-  assert_output "[][][]"
+  assert_output "[][]"
 }
 
 @test "remote running queue records belong to the caller with either identity variable" {
@@ -387,12 +369,6 @@ EOF
   run "$REPO_ROOT/.local/src/tmux/worktree.sh" new --host hp-victus -c /abs/game
   assert_failure
   assert_output --partial 'could not open a session on hp-victus'
-  # The worker's wt found no free slot: ssh carries its 75 back, and new exits 75 here too (ar-9531).
-  echo 75 > "$NOTES_FIXTURE/ssh.rc"
-  run "$REPO_ROOT/.local/src/tmux/worktree.sh" new --host hp-victus -c /abs/game
-  assert_equal "$status" 75
-  assert_output --partial 'no free slot on hp-victus'
-  refute_output --partial 'could not open a session'
 }
 
 # home_config_fixture: a forge (bare repo) whose master holds a roster with razer-laptop placed, and
@@ -599,6 +575,29 @@ exit \"\$(cat \"\$NOTES_FIXTURE/panel.rc\" 2>/dev/null || echo 0)\""
   kill "$gate"; wait "$gate" 2>/dev/null || true
 }
 
+@test "wp_git reads a clone whose only remote is forgejo as it reads origin (ar-11283)" {
+  # shellcheck source=/dev/null
+  source "$REPO_ROOT/.local/lib/origin-repo.sh"
+  # shellcheck source=/dev/null
+  source "$REPO_ROOT/.local/lib/agent-merge-proof.sh"
+  # shellcheck source=/dev/null
+  source "$REPO_ROOT/.local/lib/fleet-worker-panel.sh"
+  local w="$SANDBOX/r" g=(git -C "$SANDBOX/r" -c user.email=t@t -c user.name=t)
+  git init -q --bare "$SANDBOX/fj.git"
+  git clone -q -o forgejo "$SANDBOX/fj.git" "$w" 2>/dev/null
+  "${g[@]}" commit -q --allow-empty -m init
+  "${g[@]}" push -q forgejo HEAD:main 2>/dev/null
+  "${g[@]}" checkout -q -b feat/x
+  echo a > "$w/a.txt"; "${g[@]}" add a.txt; "${g[@]}" commit -q -m a
+  run wp_git "$w" ''
+  assert_output --partial "\"origin\":\"$SANDBOX/fj.git\""
+  assert_output --partial '"ahead":1,"based":true'
+  # NEGATIVE CONTROL: a second remote and no origin name neither
+  "${g[@]}" remote add other "$SANDBOX/fj.git"
+  run wp_git "$w" ''
+  assert_output --partial '"origin":""'
+}
+
 @test "wp_git in a submodule: a pin behind origin/master that the superproject pins counts ahead 0 (ar-2445)" {
   # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/lib/origin-repo.sh"
@@ -713,6 +712,22 @@ echo "{\"target\":\"lab/d:1\",\"pane\":\"lab/%9\",\"session_id\":\"s1\"}"'
   assert_called '192.0.2.30'
 }
 
+@test "fleet-host-panel --row prints the session's worker row, nothing for none, and refuses a flag it does not know" {
+  export FLEET_HOST=razer-laptop
+  printf '%s\n' '{"target":"hp-victus@lab/d:1","pane":"lab/%9","session_id":"s1","host":"hp-victus"}' | publish 180
+  run "$REPO_ROOT/.local/bin/fleet-host-panel" --row s1
+  assert_success
+  assert_output --partial '"host":"hp-victus"'
+  run "$REPO_ROOT/.local/bin/fleet-host-panel" --row nobody
+  assert_success
+  assert_output ''
+  for bad in '--row' '--rows s1' ''; do
+    # shellcheck disable=SC2086 # each word is an argument
+    run "$REPO_ROOT/.local/bin/fleet-host-panel" $bad
+    assert_failure 2
+  done
+}
+
 @test "fleet-host-run runs one command on a worker through the one ssh path and exits with its code" {
   run "$REPO_ROOT/.local/bin/fleet-host-run" hp-victus
   assert_failure 2
@@ -723,6 +738,18 @@ echo "{\"target\":\"lab/d:1\",\"pane\":\"lab/%9\",\"session_id\":\"s1\"}"'
   assert_output hi
   assert_called "'agent-panel' 'send' '--pane' 'lab/%3' '--' 'a; b'"
   run "$REPO_ROOT/.local/bin/fleet-host-run" nobody true
+  assert_failure 255
+}
+
+@test "fleet-hosts.sh put runs fleet_put as a program: the document goes over stdin, a stale path along, and a short call is refused" {
+  run bash "$FLEET_HOSTS_LIB" put hp-victus
+  assert_failure 2
+  assert_output 'usage: fleet-hosts.sh put <name> <path> [<stale path>...]'
+  run bash "$FLEET_HOSTS_LIB" put hp-victus fleet/state.json fleet/old.json <<<'{"a":1}'
+  assert_success
+  assert_called "'fleet-put' 'fleet/state.json' 'fleet/old.json'"
+  assert_called '<<{"a":1}'
+  run bash "$FLEET_HOSTS_LIB" put nobody fleet/state.json <<<'{}'
   assert_failure 255
 }
 

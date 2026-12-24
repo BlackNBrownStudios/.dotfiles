@@ -6,7 +6,8 @@
 //! SETTINGS_AGENT_ENV), `lines [GROUP] [--why]` (every list line in one call), `meta KEY FIELD`,
 //! `conf-meta CONF FIELD` and `path-of FILE DOTPATH`, for the `settings` CLI.
 
-use super::{stdin, usage};
+use super::usage;
+use crate::stdin;
 use agent_core::settings::{self, Paths, Settings};
 use std::io::Write;
 use std::path::Path;
@@ -93,11 +94,6 @@ fn arg(rest: &[String], i: usize) -> &str {
     rest.get(i).map_or("", String::as_str)
 }
 
-/// A shell word in single quotes.
-fn quoted(s: &str) -> String {
-    format!("'{}'", s.replace('\'', r"'\''"))
-}
-
 /// An env name a shell may export.
 fn env_name(s: &str) -> bool {
     let mut b = s.bytes();
@@ -130,8 +126,8 @@ pub fn run(args: &[String]) -> i32 {
     // answer from an empty registry
     let load = || Settings::load(paths.clone());
     let a = match verb.as_str() {
-        "keys" | "has-row" | "covers" | "window-max-days" | "overrides" | "orphans"
-        | "json-overlay" | "kpi-lines" | "lines" => match load() {
+        "keys" | "has-row" | "covers" | "window-max-days" | "needs-end" | "overrides"
+        | "orphans" | "json-overlay" | "kpi-lines" | "lines" => match load() {
             Ok(s) => ready(&s, verb, rest, &paths, tool),
             Err(e) => Answer::fail(e),
         },
@@ -178,10 +174,10 @@ fn quiet(verb: &str, rest: &[String], paths: &Paths) -> Option<Answer> {
             let envs: Vec<&str> = s.conf_envs().into_iter().filter(|e| env_name(e)).collect();
             Answer::text(format!(
                 "SETTINGS_OVERRIDES={}\nSETTINGS_HISTORY={}\n_SETTINGS_ENVS={}\nSETTINGS_AGENT_ENV={}\nSETTINGS_STALE_DAYS={}\n",
-                quoted(&paths.overrides.display().to_string()),
-                quoted(&paths.history().display().to_string()),
-                quoted(&envs.join(" ")),
-                quoted(&settings::AGENT_ENV.join(" ")),
+                crate::quoted(&paths.overrides.display().to_string()),
+                crate::quoted(&paths.history().display().to_string()),
+                crate::quoted(&envs.join(" ")),
+                crate::quoted(&settings::AGENT_ENV.join(" ")),
                 stale_days().unwrap_or(STALE_DAYS)
             ))
         }
@@ -263,6 +259,8 @@ fn ready(s: &Settings, verb: &str, rest: &[String], paths: &Paths, tool: &str) -
         "has-row" => Answer::code(s.has_row(a(0))),
         "covers" => Answer::code(s.covers(a(0))),
         "window-max-days" => Answer::text(s.window_max_days()),
+        // needs-end KEY VALUE: why a standing set is refused, or nothing
+        "needs-end" => Answer::text(s.needs_end(a(0), a(1)).unwrap_or_default()),
         "overrides" => Answer::printed(
             s.overrides(a(0))
                 .map(|rows| rows.iter().map(|(k, v)| format!("{k}\t{v}\n")).collect()),
@@ -311,8 +309,8 @@ mod tests {
 
     #[test]
     fn a_shell_word_survives_its_quotes_and_an_env_name_is_checked() {
-        assert_eq!(super::quoted("a b"), "'a b'");
-        assert_eq!(super::quoted("it's"), r"'it'\''s'");
+        assert_eq!(crate::quoted("a b"), "'a b'");
+        assert_eq!(crate::quoted("it's"), r"'it'\''s'");
         assert!(super::env_name("CLAUDE_ACCT_PACE_CONF"));
         assert!(!super::env_name("a; rm") && !super::env_name("") && !super::env_name("1A"));
     }

@@ -170,6 +170,48 @@ load 'common'
   assert_success
 }
 
+# ar-11365: the landing of #6697 waited 20 hours on ar-11082, a red test another PR had already fixed on main.
+@test "an item held on an open red-test row waits while the test is red on main and is free, with why, once another PR turns it green" {
+  story_notes
+  cat > "$SANDBOX/bin/hub-cases" <<EOF
+#!/usr/bin/env bash
+printf 'hub-cases %s\n' "\$*" >> "$NOTES_FIXTURE/calls.log"
+[ -s "$SANDBOX/green" ] || exit 1
+cat "$SANDBOX/green"
+EOF
+  chmod +x "$SANDBOX/bin/hub-cases"
+  hold() { "$AQ" show w --json | jq -r '.hold // ""'; }
+  jq -n '{rows: [
+    {id: "lv-50", state: "open", project: "level", filed: "2026-12-21", tags: [], text: "fix(tests): unit/menu.bats is red #why/red-main"},
+    {id: "lv-51", state: "open", project: "level", filed: "2026-12-21", tags: [], text: "fix(tests): unit/menu.bats is slow #why/ci-time"}]}' > "$NOTES_FIXTURE/board.json"
+  echo 3 > "$NOTES_FIXTURE/story.seq"
+  "$AQ" add --project level --slug w "feat(menu): waiter" >/dev/null
+  run "$AQ" set w after=lv-50
+  assert_success
+  # Still red on main: the hold stays, and nothing offers the item.
+  assert_equal "$(hold)" "after lv-50"
+  assert_equal "$("$AQ" show w --json | jq -r '.hold_cleared // ""')" ""
+  assert_called 'hub-cases main-green --project level --from '
+  [ "$("$AQ" next --json | jq -r .slug)" != w ]
+  # Another PR turns it green and the row is still open: free once the cached answer expires.
+  echo 'menu.bats passes on main since run 9 (5e0ca856)' > "$SANDBOX/green"
+  find "$SANDBOX" -name '_main_green_*' -delete
+  assert_equal "$(hold)" ""
+  assert_equal "$("$AQ" show w --json | jq -r .hold_cleared)" "after lv-50 (open), but menu.bats passes on main since run 9 (5e0ca856)"
+  assert_equal "$("$AQ" next --json | jq -r .slug)" w
+  run "$AQ" gate --json after/lv-50
+  assert_success
+  assert_equal "$(jq -r .state <<<"$output")" clear
+  # Negative control: a row on the same green test that is no red main's fix holds until it closes.
+  run "$AQ" set w after=lv-51
+  assert_success
+  assert_equal "$(hold)" "after lv-51"
+  # An add told to wait on the green row does not wait, and says why.
+  run "$AQ" add --project level --slug x --after lv-50 "feat(menu): second waiter"
+  assert_success
+  assert_output --partial "x: after lv-50 (open), but menu.bats passes on main since run 9 (5e0ca856)"
+}
+
 # ar-10810: set after=ar-10808 was refused, so an item could wait on a board row only from its add.
 @test "set after= takes a board row's id: the item waits in queued/ on the row, is free once it is done, and a return gates its row on it" {
   story_notes
@@ -467,27 +509,6 @@ load 'common'
     assert_failure; assert_output --partial "$s is work the human asked for"
   done
   run env CLAUDE_CODE_SESSION_ID=sid-1 "$AQ" drop agents --why "a test"
-  assert_success
-}
-
-# kblab runs drop on the hub's runner, which drops the session's own ids: KBLAB_AGENT_SESSION is all that
-# tells an agent's kblab cancel from the human's click (ar-11178).
-@test "a drop kblab carried an agent session into needs --why and meets drop's guard" {
-  local s by=KBLAB_AGENT_SESSION=CLAUDE_CODE_SESSION_ID=sid-1
-  for s in typed clicked; do "$AQ" add --project game --slug "$s" --from human "chore(x): the human typed it" >/dev/null; done
-  "$AQ" add --project game --from shepherd --slug agents "chore(x): an agent's own" >/dev/null
-  for s in typed agents; do
-    run env "$by" "$AQ" drop "$s"
-    assert_failure; assert_output --partial 'from a session or script needs --why'
-  done
-  run env "$by" "$AQ" drop typed --why "a test"
-  assert_failure; assert_output --partial "typed is work the human asked for"
-  assert_equal "$("$AQ" show typed --json | jq -r .state)" queued
-  run env "$by" "$AQ" drop agents --why "a test"
-  assert_success
-  assert_equal "$("$AQ" show agents --json | jq -r .cancelled_by)" sid-1
-  # Control: agent-web's own run carries no session, so the human's click is not held.
-  run env AGENT_AUDITED=$$ "$AQ" drop clicked
   assert_success
 }
 
@@ -1108,19 +1129,22 @@ p6 "
 
 @test "a failed background refresh keeps the stale open-PR list and renews its date (negative control: a plain list caches unread)" {
   export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
-  gh_script "echo \"gh \$*\" >> \"$SANDBOX/gh.log\"; [ \"\$2\" != list ] || exit 1; echo MERGED"
+  mkfifo "$SANDBOX/go"
+  gh_script "echo \"gh \$*\" >> \"$SANDBOX/gh.log\"; [ \"\$2\" != list ] || { read -r _ < \"$SANDBOX/go\"; exit 1; }; echo MERGED"
   legacy held "tags: pr:Org/game#1" --project game "a"
   mkdir -p "$AGENT_QUEUE_PR_CACHE"; echo 1 > "$AGENT_QUEUE_PR_CACHE/_open_Org_game"
   touch -d '-1 hour' "$AGENT_QUEUE_PR_CACHE/_open_Org_game"
   "$AQ" list --json --cached >/dev/null
+  # the detached refresh takes the lock before it runs gh: once gh has read the fifo it holds it, so flock cannot win first
+  echo go > "$SANDBOX/go"
   flock "$AGENT_QUEUE_PR_CACHE/_open_Org_game.lock" true
   assert_equal "$(cat "$AGENT_QUEUE_PR_CACHE/_open_Org_game")" 1
   [ $(( $(date +%s) - $(stat -c %Y "$AGENT_QUEUE_PR_CACHE/_open_Org_game") )) -lt 60 ] || fail "the date was not renewed"
-  # NEGATIVE CONTROL: a plain list reads in the foreground and caches the failure as unread. The PR's own entry is
-  # aged too: hold.rs dates it by the list's mtime at its read, fresh when the background refresh won that race,
-  # and a fresh entry answers OPEN with no read (merge-queue run 50170607663).
-  touch -d '-1 hour' "$AGENT_QUEUE_PR_CACHE/_open_Org_game" "$AGENT_QUEUE_PR_CACHE/Org_game_1"
+  # NEGATIVE CONTROL: a plain list reads in the foreground and caches the failure as unread
+  touch -d '-1 hour' "$AGENT_QUEUE_PR_CACHE/_open_Org_game"
+  ( echo go > "$SANDBOX/go" ) &
   "$AQ" list --json >/dev/null
+  wait
   assert_equal "$(cat "$AGENT_QUEUE_PR_CACHE/_open_Org_game")" unread
 }
 

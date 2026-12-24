@@ -9,7 +9,6 @@ name = "kblab"
 path = "src/main.rs"
 
 [dependencies]
-agent-core = { path = "../agent-core" }
 hub-core = { path = "../hub-core" }
 project-map = { path = "../project-map" }
 serde_json = "1"

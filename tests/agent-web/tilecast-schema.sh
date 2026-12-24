@@ -20,6 +20,8 @@ token=${TILECAST_READ_TOKEN:-$(forgejo-token)}
 curl -fsSL --retry 3 -H "Authorization: token $token" "$TILECAST_API/archive/$TILECAST_REV.tar.gz" | tar -xz -C "$scratch"
 npm ci --silent --no-audit --no-fund --prefix "$scratch/tilecast"
 
-TILECAST_DOC_OUT="$scratch/doc.json" cargo test --quiet --manifest-path .local/src/hub-core/Cargo.toml \
+# CI names the packages its Rust gate built hub-core with (tests/rust.sh --packages), so nothing builds again.
+read -ra packages <<<"${GATE_PACKAGES:--p hub-core}"
+TILECAST_DOC_OUT="$scratch/doc.json" cargo test --quiet --manifest-path .local/src/Cargo.toml "${packages[@]}" --lib \
   widget_doc::tests::dump_for_schema_check -- --ignored --exact
 node "$scratch/tilecast/spec/test/check.mjs" "$scratch/doc.json"

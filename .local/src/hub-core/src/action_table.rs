@@ -176,8 +176,7 @@ pub(crate) fn arg(a: &Args, name: &str) -> String {
 }
 
 /// What a row's build reads: the runner, its sessions read, a runner's conf KIND, the clock, the
-/// holds, the fleet state's sessions, a session's cwd and the agent session `kblab` runs it for (a
-/// test, or the hub's fake, swaps each).
+/// holds, the fleet state's sessions and a session's cwd (a test, or the hub's fake, swaps each).
 pub struct Ctx<'a> {
     pub runner: &'a dyn Runner,
     pub gather: fn(&dyn Runner) -> Snapshot,
@@ -187,8 +186,6 @@ pub struct Ctx<'a> {
     pub holds: fn() -> Holds,
     pub state: fn() -> Vec<serde_json::Value>,
     pub cwd_of: fn(&str) -> Option<String>,
-    /// None when the human runs it.
-    pub carried: fn() -> Option<String>,
     /// Who is asking, when the run is to be recorded on the audit log (`Ctx::audited`): the one
     /// writer of a row's line is [`run`], so no surface builds one.
     pub audit: Option<Audit<'a>>,
@@ -204,7 +201,6 @@ impl<'a> Ctx<'a> {
             holds: settings_live::holds_now,
             state: sessions::fleet_state,
             cwd_of: sessions::cwd_of,
-            carried: agent_core::settings::carried_session,
             audit: None,
         }
     }
@@ -302,18 +298,9 @@ fn session_def(a: Action) -> Def {
     }
 }
 
-/// Plan the session action against the sessions as they are now, so the target and the account
-/// are checked against now and not the list on the page.
 fn build_session(def: &Def, args: &Args, ctx: &Ctx) -> Result<Vec<Step>, String> {
     let action = Action::parse(def.name).ok_or_else(|| format!("no action {}", def.name))?;
-    let snap = (ctx.gather)(ctx.runner);
-    sa::plan(
-        action,
-        &args["target"],
-        args.get("account").map(String::as_str),
-        &snap.sessions(),
-        &snap.accounts,
-    )
+    sessions::planned(action, args, ctx)
 }
 
 /// A command that stops the action when it fails.

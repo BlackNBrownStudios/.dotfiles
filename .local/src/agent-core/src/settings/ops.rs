@@ -7,14 +7,9 @@ use super::{conf_line, num, path_of, Conf, Form, Paths, Settings};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-/// Set by `kblab` to `agent_session`'s answer. Its rows run on the hub's runner, which marks them
-/// audited and drops the session's ids; without this, `settings` takes an agent's run for the human
-/// on agent-web (ar-11144).
-pub const KBLAB_SESSION_ENV: &str = "KBLAB_AGENT_SESSION";
-
 /// The env a session's harness sets in its shell, one place for every CLI: Claude Code, Codex,
-/// Gemini, opencode, and a dispatched queue item; and what `kblab` carries of them. Any one of them
-/// set makes the run an agent session's (`agent-core settings shell` prints it as SETTINGS_AGENT_ENV).
+/// Gemini, opencode, and a dispatched queue item. Any one of them set makes the run an agent
+/// session's (`agent-core settings shell` prints it as SETTINGS_AGENT_ENV).
 pub const AGENT_ENV: &[&str] = &[
     "CLAUDE_CODE_SESSION_ID",
     "CLAUDECODE",
@@ -22,7 +17,6 @@ pub const AGENT_ENV: &[&str] = &[
     "GEMINI_CLI",
     "OPENCODE",
     "AGENT_QUEUE_ITEM",
-    KBLAB_SESSION_ENV,
 ];
 
 /// `NAME=value` of the first AGENT_ENV variable set in this run; None for a hand run, or a unit's.
@@ -33,48 +27,6 @@ pub fn agent_session() -> Option<String> {
             .filter(|x| !x.is_empty())
             .map(|x| format!("{v}={x}"))
     })
-}
-
-/// What `kblab` puts in KBLAB_SESSION_ENV: this session by its own id, else the one a kblab above
-/// carried here, else `agent_session`'s flag. The id comes first, since a session can inherit the
-/// variable from the session that started it, and its acts are its own (ar-11178).
-pub fn session_to_carry() -> Option<String> {
-    carry_from(|v| std::env::var(v).ok())
-}
-
-fn carry_from(env: impl Fn(&str) -> Option<String>) -> Option<String> {
-    let set = |v: &str| env(v).filter(|x| !x.is_empty());
-    let named = |v: &&str| set(v).map(|x| format!("{v}={x}"));
-    AGENT_ENV
-        .iter()
-        .filter(|v| names_an_id(v))
-        .find_map(named)
-        .or_else(|| set(KBLAB_SESSION_ENV))
-        .or_else(|| AGENT_ENV.iter().find_map(named))
-}
-
-/// Whether an AGENT_ENV variable holds a session's id, not a flag (`CLAUDECODE=1`).
-fn names_an_id(v: &str) -> bool {
-    v.ends_with("_ID") || v.ends_with("_ITEM")
-}
-
-/// Who `kblab` ran this for, when an agent session ran it (KBLAB_SESSION_ENV): what records the
-/// session as an author.
-pub fn carried_session() -> Option<String> {
-    std::env::var(KBLAB_SESSION_ENV)
-        .ok()
-        .filter(|v| !v.is_empty())
-        .map(|v| session_name(&v).to_string())
-}
-
-/// The id in an `agent_session` answer, or the variable's name when it holds only a flag
-/// (`CLAUDECODE=1`). Never empty for a value that is not, since an empty one reads as the human.
-fn session_name(v: &str) -> &str {
-    match v.split_once('=') {
-        Some((k, id)) if !id.is_empty() && names_an_id(k) => id,
-        Some((k, _)) if !k.is_empty() => k,
-        _ => v,
-    }
 }
 
 impl Paths {
@@ -238,45 +190,6 @@ fn set_path(doc: &mut Value, q: &[Value], v: Value) {
         }
         _ => {}
     }
-}
-
-/// Days since 1970-01-01 of a civil date (the civil-from-days inverse), truncating toward zero as
-/// awk's int() does.
-fn days(y: i64, m: i64, d: i64) -> i64 {
-    let y = y - i64::from(m <= 2);
-    (y / 400) * 146097 + (y % 400) * 365 + (y % 400) / 4 - (y % 400) / 100
-        + (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5
-        + d
-        - 1
-        - 719468
-}
-
-/// A burn-down bar, `<base> -<n>/week from <YYYY-MM-DD>`, stepped to `today` (days since 1970):
-/// <base> less <n> for each whole week since the date, never below 0; any other value as it is.
-fn bar(v: &str, today: i64) -> String {
-    let w: Vec<&str> = v.split(' ').collect();
-    let date: Vec<&str> = w.get(3).map_or_else(Vec::new, |d| d.split('-').collect());
-    let step = w
-        .get(1)
-        .and_then(|s| s.strip_prefix('-'))
-        .and_then(|s| s.strip_suffix("/week"));
-    let shaped = w.len() == 4
-        && crate::digits(w[0])
-        && step.is_some_and(crate::digits)
-        && w[2] == "from"
-        && date.len() == 3
-        && [4, 2, 2]
-            .iter()
-            .zip(&date)
-            .all(|(n, p)| p.len() == *n && crate::digits(p));
-    if !shaped {
-        return v.to_string();
-    }
-    let n = |s: &str| s.parse::<i64>().unwrap_or(0);
-    let weeks = (today - days(n(date[0]), n(date[1]), n(date[2]))) / 7;
-    (n(w[0]) - weeks.max(0) * n(step.unwrap_or("0")))
-        .max(0)
-        .to_string()
 }
 
 impl Settings {
@@ -452,10 +365,9 @@ impl Settings {
     }
 
     /// FILE's bare `name=value` lines (the KPI bars), each value replaced by the live override of
-    /// its kpi.<name> row, a burn-down bar stepped to today; nothing for an unreadable FILE.
+    /// its kpi.<name> row; nothing for an unreadable FILE.
     pub fn kpi_lines(&self, file: &Path) -> Result<String, String> {
         let ov = self.overrides("kpi")?;
-        let today = self.paths.now / 86400;
         let Ok(text) = std::fs::read_to_string(file) else {
             return Ok(String::new());
         };
@@ -474,7 +386,7 @@ impl Settings {
             let o = ov
                 .iter()
                 .find(|(key, _)| key.strip_prefix("kpi.") == Some(k));
-            let v = o.map_or_else(|| bar(v, today), |(_, val)| val.clone());
+            let v = o.map_or(v, |(_, val)| val.as_str());
             out.push_str(&format!("{k}={v}\n"));
         }
         Ok(out)
@@ -625,45 +537,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_carried_session_is_named_by_its_id_or_its_flag_and_never_empty() {
-        for (v, name) in [
-            ("CLAUDE_CODE_SESSION_ID=sid-1", "sid-1"),
-            ("CODEX_THREAD_ID=t-1", "t-1"),
-            ("AGENT_QUEUE_ITEM=ar-1", "ar-1"),
-            ("CLAUDECODE=1", "CLAUDECODE"),
-            ("AGENT_QUEUE_ITEM=", "AGENT_QUEUE_ITEM"),
-            ("=x", "=x"),
-            ("sid-1", "sid-1"),
-        ] {
-            assert_eq!(session_name(v), name, "{v}");
-        }
-    }
-
-    #[test]
-    fn a_session_carries_its_own_id_before_one_it_inherited() {
-        let carry = |set: &[(&str, &str)]| {
-            carry_from(|v| {
-                set.iter()
-                    .find(|(k, _)| *k == v)
-                    .map(|(_, x)| x.to_string())
-            })
-        };
-        let up = (KBLAB_SESSION_ENV, "CLAUDE_CODE_SESSION_ID=parent");
-        let own = ("CLAUDE_CODE_SESSION_ID", "child");
-        let flag = ("CLAUDECODE", "1");
-        let is = |v: &str| Some(v.to_string());
-        assert_eq!(carry(&[up, own, flag]), is("CLAUDE_CODE_SESSION_ID=child"));
-        assert_eq!(
-            carry(&[up, ("AGENT_QUEUE_ITEM", "ar-1")]),
-            is("AGENT_QUEUE_ITEM=ar-1")
-        );
-        // The runner drops the ids and leaves the flag: the carried id says more than it.
-        assert_eq!(carry(&[up, flag]), is(up.1));
-        assert_eq!(carry(&[flag]), is("CLAUDECODE=1"));
-        assert_eq!(carry(&[("CLAUDE_CODE_SESSION_ID", "")]), None);
-    }
-
-    #[test]
     fn a_glob_takes_any_run_for_a_star() {
         assert!(glob("hook.*", "hook.ask-settle"));
         assert!(glob("runner.*.ARCHIVE_DIR", "runner.foo.ARCHIVE_DIR"));
@@ -671,20 +544,6 @@ mod tests {
         assert!(glob("a*b*c", "a-b-c"));
         assert!(!glob("a*b*c", "a-c"));
         assert!(glob("exact", "exact") && !glob("exact", "exactly"));
-    }
-
-    #[test]
-    fn a_burn_down_bar_steps_by_whole_weeks_and_stops_at_zero() {
-        let today = days(2026, 12, 15);
-        assert_eq!(bar("10 -2/week from 2026-12-01", today), "6");
-        assert_eq!(bar("10 -2/week from 2027-01-01", today), "10");
-        assert_eq!(bar("40 -50/week from 2020-01-01", today), "0");
-        assert_eq!(
-            bar("10 -2/week from 2026-12", today),
-            "10 -2/week from 2026-12"
-        );
-        assert_eq!(days(1970, 1, 1), 0);
-        assert_eq!(days(2000, 3, 1), 11017);
     }
 
     #[test]

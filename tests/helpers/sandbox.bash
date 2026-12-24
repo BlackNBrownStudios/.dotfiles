@@ -283,7 +283,7 @@ sandbox_detach_env() {
   # The suite runs from inside a Claude session, whose id, attended flag and dispatched queue
   # item would otherwise be read as the test's own: an attended post renders into the pane,
   # and agent-land lands on the item. With none of them (and no AGENT_CALLER_FAKE), the agent-panel stub reports the human at a terminal, so an agent-queue add is a hand start.
-  unset CLAUDE_CODE_SESSION_ID CLAUDE_CODE_SESSION_ATTENDED AGENT_QUEUE_ITEM KBLAB_AGENT_SESSION AGENT_QUEUE_SID CLAUDE_CODE_ENTRYPOINT AGENT_CALLER_FAKE AGENT_QUEUE_PULL
+  unset CLAUDE_CODE_SESSION_ID CLAUDE_CODE_SESSION_ATTENDED AGENT_QUEUE_ITEM AGENT_QUEUE_SID CLAUDE_CODE_ENTRYPOINT AGENT_CALLER_FAKE AGENT_QUEUE_PULL
 
   # A suite run from a dispatched session (agentctl-run) also inherits AGENTCTL_MODEL, which
   # outranks the conf MODEL and the route's model. It is not a transport name, so the scrub.list
@@ -343,7 +343,7 @@ sandbox_detach_env() {
   # the human's shell, say), so a subject sees the clean environment CI gives it.
   # shellcheck disable=SC2046
   unset $(awk '/^\[/ { s = ($0 == "[scrub]") } s && /^[A-Z_]+([[:space:]]|$)/ { print $1 }' "$REPO_ROOT/.local/src/agent-run/lib/scrub.list")
-  # Detach from a sandboxed runner's lane keys (lib/sandbox.sh): a suite run inside one would
+  # Detach from a sandboxed runner's lane keys (fleet/src/sandbox.rs): a suite run inside one would
   # otherwise sandbox, or hand a real token to, every agentctl-run it tests.
   unset SANDBOX_PROFILE GH_TOKEN_FILE AGENTCTL_SANDBOX_DIR GH_TOKEN GITHUB_TOKEN
 }
@@ -360,7 +360,8 @@ sandbox_stubs() {
   # (`ASKS_ROOT="$HOME/.agent/asks"`), which is already sandboxed. There is nothing to fake.
   # `settings` too: the real notes binary runs `settings get` by name (doctor's urgent bars), on the fixture
   # registry (SETTINGS_REGISTRY above) and the sandbox HOME's overrides. `forge-pr` and `fleet-host-run` too: the
-  # agent-queue front runs them from its own checkout's bin (src/queue/glue.rs), here $SANDBOX/bin.
+  # agent-queue front runs them from its own checkout's bin (src/queue/glue.rs), here $SANDBOX/bin, and
+  # agent-ask runs `fleet-host-panel` the same way (src/ask/session.rs): without it every ended session reads as unseen.
   #
   # Without this a developer's own `~/.local/bin` supplies `agent-ask` on a laptop and
   # nothing does on a clean runner: a false pass locally, a silent gap in CI.
@@ -370,7 +371,7 @@ sandbox_stubs() {
   # legitimately) writes straight THROUGH the link and truncates the real script in the
   # repo. That is a test suite silently editing its own subject.
   local b
-  for b in ask-resume settings forge-pr fleet-host-run; do
+  for b in ask-resume settings forge-pr fleet-host-run fleet-host-panel; do
     [ -f "$REPO_ROOT/.local/bin/$b" ] || continue
     cp "$REPO_ROOT/.local/bin/$b" "$SANDBOX/bin/$b"
     chmod +x "$SANDBOX/bin/$b"
@@ -442,8 +443,6 @@ agent_conf_seed() {
   while read -r a k v; do
     grep -q "^$k=" "$AGENTCTL_CONF_DIR/$a.conf" 2>/dev/null || printf '%s=%s\n' "$k" "$v" >> "$AGENTCTL_CONF_DIR/$a.conf"
   done <<'SEED'
-inbox-plan INBOX_PLAN_MAX 3
-inbox-plan INBOX_PLAN_REVIEW_MAX 3
 inbox-triage INBOX_SWEEP_QUIET 30
 inbox-triage INBOX_TRIAGE_MAX 40
 inbox-triage INBOX_VAGUE_ASK_DAYS 3
@@ -593,6 +592,7 @@ fleet_field() {
 # <body> (or stdin, for a heredoc) in place of its canned answers. One stub on PATH, the behaviour a test
 # needs is data in the fixture dir; never write a second gh or tmux into $SANDBOX/bin. A later call replaces
 # the earlier body; `gh_script 'exit 1'` is "gh cannot answer". The body logs what its test asserts on.
+# fleet-dispatch's PR state read may be answered with its PR_STATE line (`OPEN - <head> FAIL`): the stub makes the JSON.
 # A body that sets STUB_FALLTHROUGH=1 runs first and the canned answers follow; it must not change shell state.
 _stub_script() { local f="$1/$2.script"; shift 2; if [ $# -gt 0 ]; then printf '%s\n' "$1" > "$f"; else cat > "$f"; fi; chmod +x "$f"; }
 gh_script() { _stub_script "${GH_FIXTURE:-$NOTES_FIXTURE}" gh "$@"; }

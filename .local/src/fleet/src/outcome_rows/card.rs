@@ -5,6 +5,7 @@
 use super::{after_last_edit, friction, newest, title, unknown, usage};
 use super::{Refused, Stores, NAME};
 use crate::json::{self, Value};
+use crate::session_outcomes::headless::plain_id;
 use agent_core::fmt;
 
 pub fn answer(s: &Stores, args: &[String]) -> Result<String, Refused> {
@@ -31,10 +32,7 @@ pub fn row(s: &Stores, prefix: &str) -> Result<Value, Refused> {
         code: 1,
         text: format!("{NAME} card: no outcome row for {prefix}"),
     };
-    if !prefix
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '-')
-    {
+    if !plain_id(prefix) {
         return Err(none());
     }
     let mut rows = newest::starting(&s.outcomes, prefix)?;

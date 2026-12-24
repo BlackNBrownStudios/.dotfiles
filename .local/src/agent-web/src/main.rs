@@ -92,7 +92,7 @@ use hub_core::home::{Home, Need};
 use hub_core::session_actions::{self as actions, Fail, Failure};
 use hub_core::session_table::{self, Live};
 use hub_core::table::{self, Summary, View};
-use hub_core::{boards, transcript};
+use hub_core::{boards, conversation, transcript};
 use notify::{EventKind, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, watch};
@@ -178,8 +178,15 @@ const AGENTS_KINDS: [&str; 3] = ["sessions", "watch", "asks"];
 const AGENTS_SECS: u64 = 15;
 /// Home's own sources (`HomeParts`); the queue and infra parts are their own caches.
 const HOME_KINDS: [&str; 4] = ["watch", "sessions", "asks", "proposals"];
-/// The fleet state's sessions move without an event too, so Home's parts are not kept past this.
+/// The fleet state's sessions move without an event too, so past this Home's parts are read again.
 const HOME_SECS: u64 = 30;
+/// `home::build` judges the fleet state in Home's parts against the clock, so parts kept long
+/// enough read as stopped while the timer runs: past this a request waits on a fresh read. With
+/// no page open the cards are the only reader, one `READ_EVERY` apart (ar-11316). Half the stale
+/// limit leaves the other half for the timer's period and a slow run.
+// mechanism: follows FLEET_STATE_STALE_SECS, no operator choice of its own
+const HOME_MAX_AGE: Duration =
+    Duration::from_secs(hub_core::home::FLEET_STATE_STALE_SECS as u64 / 2);
 /// Home's parts took 2.7 s at the median on razer: four times that (`cache::EVENT_FLOOR`).
 // mechanism: a bound on how often a costly read reruns, no operator choice
 const HOME_EVERY: Duration = Duration::from_secs(10);
@@ -235,8 +242,7 @@ fn new_state(
         fleet: fleet::Cache::new(events.subscribe()),
         shepherd: shepherd::Cache::new(events.subscribe()),
         live: cache::EventCache::new(events.subscribe(), &AGENTS_KINDS, "agents"),
-        home: cache::EventCache::new(events.subscribe(), &HOME_KINDS, "home")
-            .at_most_every(HOME_EVERY),
+        home: home_cache(events.subscribe()),
         watch: cache::EventCache::new(events.subscribe(), &WATCH_KINDS, "watch"),
         events,
         watch_off,
@@ -253,9 +259,11 @@ fn new_state(
 }
 
 fn main() -> Result<()> {
-    // Its clicks are the human's: started from a shell that kblab carried a session into, it would
-    // pass that on to `settings`, which would refuse them. Before any thread reads the env.
-    std::env::remove_var(agent_core::settings::KBLAB_SESSION_ENV);
+    // Its clicks are the human's: started from an agent session's shell, an answer it applies in this
+    // process would run `settings` as that session, which refuses it. Before any thread reads the env.
+    for v in agent_core::settings::AGENT_ENV {
+        std::env::remove_var(v);
+    }
     heap::runtime()?.block_on(serve())
 }
 
@@ -586,9 +594,13 @@ async fn collect() -> Vec<agent::Agent> {
         .unwrap_or_default()
 }
 
-/// A failed call to a pane, as the error the page shows.
+/// A failed call to a pane or a host, as the error the page shows.
 fn pane_err(host: Option<&str>, e: remote::Failed) -> (StatusCode, String) {
     match (e, host) {
+        // ssh names an address, not the host.
+        (remote::Failed::Unreachable(why), Some(h)) if !why.contains(h) => {
+            bad(StatusCode::BAD_GATEWAY, format!("{h}: {why}"))
+        }
         (remote::Failed::Unreachable(why), _) => bad(StatusCode::BAD_GATEWAY, why),
         (remote::Failed::Exit(c, why), Some(h)) => {
             bad(StatusCode::BAD_GATEWAY, format!("on {h}, exit {c}: {why}"))
@@ -656,31 +668,68 @@ struct PageQuery {
     limit: Option<usize>,
 }
 
-async fn transcript_page(Query(q): Query<PageQuery>) -> ApiResult<Json<transcript::Page>> {
-    let path = match find_any(&q.t).await {
-        Ok(agent) => agent
-            .jsonl
-            .ok_or_else(|| bad(StatusCode::NOT_FOUND, "agent has no transcript yet"))?,
-        // An ended session is on no pane; the registry still names its transcript.
-        Err(gone) => {
-            let id = q.t.clone();
-            tokio::task::spawn_blocking(move || {
-                session_table::transcript(&session_table::registry(), &id)
-            })
+async fn transcript_page(
+    State(s): State<Shared>,
+    Query(q): Query<PageQuery>,
+) -> ApiResult<Response> {
+    let want = transcript::Want {
+        before: q.before,
+        after: q.after,
+        limit: q.limit.unwrap_or(PAGE_DEFAULT).clamp(1, PAGE_MAX),
+    };
+    let Ok(agent) = find_any(&q.t).await else {
+        return ended_page(&s, &q.t, want).await;
+    };
+    let path = agent
+        .jsonl
+        .ok_or_else(|| bad(StatusCode::NOT_FOUND, "agent has no transcript yet"))?;
+    let page =
+        tokio::task::spawn_blocking(move || transcript::page(&path, transcript::parse_line, want))
             .await
             .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-            .ok_or(gone)?
+            .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(page).into_response())
+}
+
+/// What this machine keeps of session `id`; the error is a log here that cannot be read.
+async fn kept_here(id: &str, want: transcript::Want) -> ApiResult<Option<Response>> {
+    let id = id.to_string();
+    let page = tokio::task::spawn_blocking(move || conversation::of(&id, want))
+        .await
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(page.map(|p| Json(p).into_response()))
+}
+
+/// A session on no pane: what its harness kept of it, here or on the machine that ran it. A 404 when
+/// none kept anything, naming each machine that could not say; a log here that cannot be read is a 500.
+async fn ended_page(s: &Shared, t: &str, want: transcript::Want) -> ApiResult<Response> {
+    let mut here = kept_here(t, want).await;
+    if let Ok(Some(page)) = here {
+        return Ok(page);
+    }
+    // Named by its item, it is under another id. The table is read only now: a session kept here
+    // under its own id does not wait for it.
+    let named = s.session_table.session_id(s, t).await;
+    let id = named
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?
+        .ok_or_else(|| bad(StatusCode::NOT_FOUND, format!("{t} records no session")))?;
+    if id != t {
+        here = kept_here(&id, want).await;
+        if let Ok(Some(page)) = here {
+            return Ok(page);
         }
-    };
-    let limit = q.limit.unwrap_or(PAGE_DEFAULT).clamp(1, PAGE_MAX);
-    let page = tokio::task::spawn_blocking(move || match q.after {
-        Some(after) => transcript::page_after(&path, after, limit),
-        None => transcript::page_before(&path, q.before, limit),
-    })
-    .await
-    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    Ok(Json(page))
+    }
+    let (page, unread) = remote::ended_page(&id, want).await;
+    if let Some(body) = page {
+        return Ok(([(header::CONTENT_TYPE, "application/json")], body).into_response());
+    }
+    here?;
+    let mut why = format!("no machine keeps a conversation of {id}");
+    if !unread.is_empty() {
+        why += &format!("; not read: {}", unread.join("; "));
+    }
+    Err(bad(StatusCode::NOT_FOUND, why))
 }
 
 #[derive(Deserialize)]
@@ -996,6 +1045,15 @@ impl HomeParts {
             open: hub_core::proposals::read(&actions::System),
         }
     }
+}
+
+/// The one cache of Home's parts, as the server and its tests build it.
+fn home_cache(
+    events: tokio::sync::broadcast::Receiver<String>,
+) -> cache::EventCache<HomeParts, HOME_SECS> {
+    cache::EventCache::new(events, &HOME_KINDS, "home")
+        .at_most_every(HOME_EVERY)
+        .never_older_than(HOME_MAX_AGE)
 }
 
 /// A run finishing outdates the builds read; when its refresh lands, the tab's newest run is a

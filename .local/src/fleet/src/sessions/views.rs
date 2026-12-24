@@ -2,10 +2,11 @@
 //! close view, the bare list, the lease holder's row a worker's `close --self` reads, and the
 //! document a worker is pushed. Each reads the document once through crate::json, whose key
 //! order and number text are the jq outputs these replaced, and returns what it prints with its
-//! exit code; cli prints it. The close verdict on each row is close.rs.
+//! exit code; verbs.rs prints it. The close verdict on each row is close.rs.
 
 use super::ledger::{names, past_server};
 use crate::clock;
+use crate::columns::aligned;
 use crate::json::{self, Value};
 use std::path::Path;
 
@@ -26,8 +27,8 @@ impl Shown {
         }
     }
 
-    /// One line on stdout and exit 1: holder_row's answer when it has no row to give.
-    fn said(line: String) -> Shown {
+    /// One line on stdout and exit 1: an answer that is a wait.
+    pub(super) fn said(line: String) -> Shown {
         Shown {
             out: vec![line],
             code: 1,
@@ -342,48 +343,19 @@ fn past_lowercase_host(t: &str) -> &str {
     }
 }
 
-/// util-linux `column -t -s $'\t'`: each cell but a row's last padded to its column's widest, in
-/// codepoints, the cells joined by two spaces.
-fn aligned(rows: &[Vec<String>]) -> Vec<String> {
-    let mut widths: Vec<usize> = Vec::new();
-    for row in rows {
-        for (i, c) in row.iter().enumerate() {
-            let n = c.chars().count();
-            match widths.get_mut(i) {
-                Some(w) => *w = (*w).max(n),
-                None => widths.push(n),
-            }
-        }
-    }
-    let line = |row: &Vec<String>| {
-        let last = row.len().saturating_sub(1);
-        let cell = |(i, c): (usize, &String)| match i == last {
-            true => c.clone(),
-            false => format!("{c:<w$}", w = widths[i]),
-        };
-        row.iter()
-            .enumerate()
-            .map(cell)
-            .collect::<Vec<_>>()
-            .join("  ")
-    };
-    rows.iter().map(line).collect()
-}
-
-/// close --self on a worker, its first read: the lease holder's row for `sid`, compact. A
-/// document not sent, stale, or without the session prints why on stdout and exits 1, the line
-/// the worker's close answers with.
-pub fn holder_row(f: &Path, sid: &str, stale: i64, now: i64) -> Shown {
+/// close --self on a worker, its first read: the lease holder's row for `sid`. Err, for a document
+/// not sent, stale, or without the session, is the line the worker's close answers with.
+pub fn holder_row(f: &Path, sid: &str, stale: i64, now: i64) -> Result<Value, String> {
     let Doc::Read(doc) = read_doc(f) else {
         let place = f.display();
-        return Shown::said(format!(
+        return Err(format!(
             "after: the lease holder has sent no state to this worker yet ({place}); ask again in a minute"
         ));
     };
     let age = doc_age(&doc, now);
     if age > stale {
         let old = age / 60;
-        return Shown::said(format!(
+        return Err(format!(
             "after: the lease holder's state is {old}m old; ask again once it is fresh"
         ));
     }
@@ -392,12 +364,9 @@ pub fn holder_row(f: &Path, sid: &str, stale: i64, now: i64) -> Shown {
         .items()
         .iter()
         .find(|s| s.at("session_id").as_str() == Some(sid));
-    match row {
-        Some(r) => Shown::printed(vec![r.to_json()]),
-        None => Shown::said(format!(
-            "after: the lease holder has not read session {sid} yet; ask again in a minute"
-        )),
-    }
+    row.cloned().ok_or_else(|| {
+        format!("after: the lease holder has not read session {sid} yet; ask again in a minute")
+    })
 }
 
 /// The document as `worker` reads it (driver/publish.rs): `written_by` names the holder, `host`
@@ -486,17 +455,38 @@ fn doc_epoch(doc: &Value) -> Option<i64> {
 }
 
 fn bucket_lines(doc: &Value, order: &str) -> Vec<String> {
-    let rows = rows_by_bucket(doc);
-    let mut groups: Vec<Value> = ["NIGHTLY", "CHECKOUT", "SHARED"].map(str_val).to_vec();
     let vocab = doc.at("vocab").at("buckets");
-    match vocab.truthy() {
-        true => groups.extend(vocab.items().iter().cloned()),
+    let order: Vec<Value> = match vocab.truthy() {
+        true => vocab.items().to_vec(),
         // jq's `"" | split(" ")` is no bucket at all, where Rust's is one empty one.
-        false if order.is_empty() => {}
-        false => groups.extend(order.split(' ').map(str_val)),
-    }
+        false if order.is_empty() => Vec::new(),
+        false => order.split(' ').map(str_val).collect(),
+    };
+    grouped(&rows_by_bucket(doc), order)
+}
+
+/// The table `--fresh` prints: a pass's rows (collect/, their fields by number), in the bare table's
+/// groups and lines.
+pub fn fresh_table(rows: &str, order: &str) -> Vec<String> {
+    // bucket, target, branch, pr, idle, reason, nudged, dispatch, labels
+    const FIELDS: [usize; 9] = [0, 1, 4, 5, 6, 10, 9, 14, 25];
+    let cells = |r: &str| {
+        let f: Vec<&str> = r.split('\t').collect();
+        FIELDS.map(|i| match (i, f.get(i).copied().unwrap_or_default()) {
+            (9, n) => Value::Bool(n == "1"),
+            (14 | 25, "") => str_val("-"),
+            (_, c) => str_val(c),
+        })
+    };
+    let rows: Vec<_> = rows.lines().map(cells).collect();
+    grouped(&rows, order.split(' ').map(str_val).collect())
+}
+
+/// `rows` by bucket: the nightly, checkout and shared rows first, then `order`, each by target.
+fn grouped(rows: &[[Value; 9]], order: Vec<Value>) -> Vec<String> {
+    let first = ["NIGHTLY", "CHECKOUT", "SHARED"].map(str_val);
     let mut out = Vec::new();
-    for b in &groups {
+    for b in first.iter().chain(&order) {
         let g: Vec<&[Value; 9]> = rows.iter().filter(|r| &r[0] == b).collect();
         if g.is_empty() {
             continue;
@@ -509,6 +499,23 @@ fn bucket_lines(doc: &Value, order: &str) -> Vec<String> {
         );
     }
     out
+}
+
+/// close --self's answer: `<verdict>: <why>`, then the row's blockers, one a line; exit 0 only on now.
+pub fn close_report(row: &Value) -> Shown {
+    let close = row.at("close");
+    let mut out = vec![format!(
+        "{}: {}",
+        close.at("verdict").text(),
+        close.at("why").text()
+    )];
+    let blockers = row.at("blockers").items().iter();
+    out.extend(blockers.map(|b| format!("blocker: {}", b.text())));
+    Shown {
+        out,
+        code: i32::from(close.at("verdict").as_str() != Some("now")),
+        ..Shown::default()
+    }
 }
 
 /// A row a nightly, checkout, shared check and session: bucket, target, branch, pr, idle,
@@ -597,6 +604,53 @@ mod tests {
     use std::path::PathBuf;
 
     const NOW: i64 = 1_800_000_000;
+
+    #[test]
+    fn the_fresh_table_reads_a_passs_rows_as_the_bare_one_reads_the_document() {
+        let row = |b: &str, t: &str, nudged: &str, labels: &str| {
+            let mut f = vec!["-"; 26];
+            (f[0], f[1], f[4], f[5], f[6]) = (b, t, "br", "7", "12");
+            (f[9], f[10], f[25]) = (nudged, "CI red", labels);
+            f.join("\t")
+        };
+        let rows = [
+            row("WORKING", "agent/b:1", "0", "-"),
+            row("NEEDS", "agent/z:1", "1", "stay"),
+            row("NEEDS", "agent/a:1", "0", ""),
+            row("NIGHTLY", "o/r", "0", "-"),
+        ];
+        let line = |t: &str, marks: &str| {
+            format!(
+                "  {t:<44} {:<28} {:<6} {:>4}m  CI red{marks}",
+                "br", "7", "12"
+            )
+        };
+        assert_eq!(
+            fresh_table(&rows.join("\n"), "NEEDS WORKING"),
+            [
+                "NIGHTLY".to_string(),
+                line("r", ""),
+                "NEEDS".into(),
+                line("a:1", ""),
+                line("z:1", "  (nudged)  [labels: stay]"),
+                "WORKING".into(),
+                line("b:1", ""),
+            ]
+        );
+        assert!(fresh_table("", "NEEDS").is_empty());
+    }
+
+    #[test]
+    fn a_close_report_leads_with_the_verdict_and_passes_only_on_now() {
+        let row = |v: &str| {
+            let j = format!(
+                r#"{{"close":{{"verdict":"{v}","why":"landed"}},"blockers":["1 open ask"]}}"#
+            );
+            close_report(&json::parse(&j).unwrap())
+        };
+        assert_eq!(row("now").out, ["now: landed", "blocker: 1 open ask"]);
+        assert_eq!((row("now").code, row("after").code), (0, 1));
+    }
 
     fn doc_at(s: &Scratch, body: &str) -> PathBuf {
         let f = s.0.join("state.json");
@@ -770,12 +824,6 @@ mod tests {
         assert_eq!(shown.code, 1);
     }
 
-    #[test]
-    fn aligned_keeps_empty_cells_as_util_linux_column_does() {
-        let rows = [["a", "", "b"], ["ccc", "d", ""]].map(|r| r.map(String::from).to_vec());
-        assert_eq!(aligned(&rows), ["a       b", "ccc  d  "]);
-    }
-
     fn list_doc(s: &Scratch, vocab: &str) -> PathBuf {
         let body = format!(
             r#"{{"generated_epoch": {}, {vocab} "main": [
@@ -885,24 +933,22 @@ mod tests {
             "after: the lease holder has sent no state to this worker yet ({}); ask again in a minute",
             gone.display()
         );
-        assert_eq!(holder_row(&gone, "sid-1", 300, NOW), Shown::said(unsent));
+        let row = |f, sid, stale| holder_row(f, sid, stale, NOW).map(|r| r.to_json());
+        assert_eq!(row(&gone, "sid-1", 300), Err(unsent));
         let body = format!(
             r#"{{"generated_epoch": {}, "sessions": [{{"session_id": "sid-1", "n": 1.50}}]}}"#,
             NOW - 600
         );
         let f = doc_at(&s, &body);
         let stale = "after: the lease holder's state is 10m old; ask again once it is fresh";
-        assert_eq!(holder_row(&f, "sid-1", 300, NOW), Shown::said(stale.into()));
+        assert_eq!(row(&f, "sid-1", 300), Err(stale.into()));
         assert_eq!(
-            holder_row(&f, "sid-1", 600, NOW),
-            Shown::printed(vec![r#"{"session_id":"sid-1","n":1.50}"#.into()])
+            row(&f, "sid-1", 600),
+            Ok(r#"{"session_id":"sid-1","n":1.50}"#.into())
         );
         let unread =
             "after: the lease holder has not read session sid-2 yet; ask again in a minute";
-        assert_eq!(
-            holder_row(&f, "sid-2", 600, NOW),
-            Shown::said(unread.into())
-        );
+        assert_eq!(row(&f, "sid-2", 600), Err(unread.into()));
     }
 
     #[test]

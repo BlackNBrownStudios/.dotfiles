@@ -189,19 +189,9 @@ fn comment(
     gather: fn(&dyn Runner) -> Snapshot,
     kv: &[(&str, &str)],
 ) -> (Result<String, String>, Vec<String>) {
-    comment_from(|| None, state, gather, kv)
-}
-
-fn comment_from(
-    carried: fn() -> Option<String>,
-    state: &'static str,
-    gather: fn(&dyn Runner) -> Snapshot,
-    kv: &[(&str, &str)],
-) -> (Result<String, String>, Vec<String>) {
     let fake = Shown(state, RefCell::new(vec![]));
     let ctx = Ctx {
         gather,
-        carried,
         ..Ctx::new(&fake)
     };
     let r = run(&find("item-comment").unwrap(), &args(kv), false, &ctx).map_err(String::from);
@@ -237,20 +227,6 @@ fn a_comment_is_recorded_and_a_running_items_session_is_typed_it() {
     );
 }
 
-/// An agent session's comment through kblab never passes as the human's, in the record or the pane.
-#[test]
-fn an_agent_sessions_comment_names_the_session() {
-    let (r, said) = comment_from(|| Some("sid-1".into()), "running", live, NOTE);
-    assert!(r.is_ok(), "{r:?}");
-    assert_eq!(
-        said,
-        [
-            "agent-queue comment a-1 -- use the new flag",
-            "agent-panel send --pane lab/%4 -- Comment from agent session sid-1 on a-1: use the new flag",
-        ]
-    );
-}
-
 #[test]
 fn a_comment_on_an_item_that_is_not_running_is_only_recorded() {
     let record = ["agent-queue comment a-1 --by human -- use the new flag"];
@@ -276,6 +252,36 @@ fn a_comment_is_recorded_when_the_item_cannot_be_read() {
     assert_eq!(
         said,
         ["agent-queue comment a-1 --by human -- use the new flag"]
+    );
+}
+
+/// A runner whose commands run as an agent session, as `kblab`'s do when a session calls it.
+struct AsSession(Shown);
+
+impl Runner for AsSession {
+    fn run(&self, argv: &[String]) -> Result<String, String> {
+        self.0.run(argv)
+    }
+
+    fn as_session(&self) -> bool {
+        true
+    }
+}
+
+/// ar-11240: no `--by`, so agent-queue records the session, and no pane is typed the note, though
+/// the item is running with a live session: a typed line reads as the human's words.
+#[test]
+fn a_sessions_comment_is_recorded_as_its_own_and_typed_into_no_pane() {
+    let fake = AsSession(Shown("running", RefCell::new(vec![])));
+    let ctx = Ctx {
+        gather: live,
+        ..Ctx::new(&fake)
+    };
+    let r = run(&find("item-comment").unwrap(), &args(NOTE), false, &ctx);
+    assert!(r.is_ok(), "{r:?}");
+    assert_eq!(
+        *fake.0 .1.borrow(),
+        ["agent-queue comment a-1 -- use the new flag"]
     );
 }
 

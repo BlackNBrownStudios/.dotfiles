@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-sessions waits (lib/core.sh): what a session is waiting on, so its idle reads WORKING: background shells and gates,
+# fleet-sessions waits (src/sessions/row.rs, probes.rs): what a session is waiting on, so its idle reads WORKING: background shells and gates,
 # live_wait, self_wait, detached gates, the landing-queue gate and the wakes a cron or Monitor holds.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
 
@@ -553,13 +553,13 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   assert_success
   [ "$(jq -r .bucket <<<"$output")" = "LANDED" ]
-  jq -r .reason <<<"$output" | grep -q 'background shell idle over 120m'
+  grep -q 'background shell idle over 120m' <<<"$(jq -r .reason <<<"$output")"
   # negative control: a fresh log does not rescue a shell that is not a gate or test
   touch "$SANDBOX/wt/Logs/gate.txt"
   PANEL_STATUS=shell PANEL_JOB=jobs PANEL_IDLE_S=$((200 * 60)) panel "$SANDBOX/wt" "$SANDBOX/plan.md"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   assert_success
-  jq -r .reason <<<"$output" | grep -q 'not a gate or test'
+  grep -q 'not a gate or test' <<<"$(jq -r .reason <<<"$output")"
 }
 
 @test "a gate shell whose open output file is still being written is WORKING past FLEET_SHELL_STALE_MIN (ar-1334)" {
@@ -593,7 +593,7 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   assert_success
   [ "$(jq -r .bucket <<<"$output")" = "LANDED" ]
-  jq -r .reason <<<"$output" | grep -q 'background shell idle over 120m'
+  grep -q 'background shell idle over 120m' <<<"$(jq -r .reason <<<"$output")"
   # negative controls: a fresh file of a task the transcript saw finish, or of an open task that is not a gate
   # or test (a dev server beside a hung gate), does not count
   touch "$done" "$srv"
@@ -630,7 +630,7 @@ load 'common'
   FLEET_IDLE_MIN=20 FLEET_SHELL_STALE_MIN=120 run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   assert_success
   [ "$(jq -r .bucket <<<"$output")" = "LANDED" ]
-  jq -r .reason <<<"$output" | grep -q 'not a gate or test'
+  grep -q 'not a gate or test' <<<"$(jq -r .reason <<<"$output")"
   # a fresh gate log of the worktree is not this shell's activity
   mkdir -p "$SANDBOX/wt/Logs"; : > "$SANDBOX/wt/Logs/gate-and-land.out"
   FLEET_IDLE_MIN=20 FLEET_SHELL_STALE_MIN=120 run "$REPO_ROOT/.local/bin/fleet-sessions" --json
@@ -665,20 +665,20 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   assert_success
   [ "$(jq -r .open_job <<<"$output")" = "ended" ]
-  jq -r .reason <<<"$output" | grep -q 'pgrep -f matches the loop.s own shell'
-  ! jq -r .reason <<<"$output" | grep -q 'not a gate or test'
+  grep -q 'pgrep -f matches the loop.s own shell' <<<"$(jq -r .reason <<<"$output")"
+  ! grep -q 'not a gate or test' <<<"$(jq -r .reason <<<"$output")"
   # gate <PR>: a gate-and-land.sh of its own session (setsid: teardown kills the group and its sleep), up before it returns
   gate() {
     (exec setsid bash "$SANDBOX/gate-and-land.sh" "$1") >/dev/null 2>&1 3>&- &
     LIVE_PIDS="${LIVE_PIDS:-} -$!"
-    until tr "\0" " " 2>/dev/null < "/proc/$!/cmdline" | grep -q "gate-and-land.sh $1"; do kill -0 "$!" 2>/dev/null || fail "gate $1 exited"; done
+    until grep -q "gate-and-land.sh $1" <<<"$(tr "\0" " " 2>/dev/null < "/proc/$!/cmdline")"; do kill -0 "$!" 2>/dev/null || fail "gate $1 exited"; done
   }
   # negative controls: a gate of another PR (the loop's pattern names 7431211), and a claude whose dispatch prompt names agent-land
   gate 7431999
   printf '#!/usr/bin/env bash\nsleep 300\n' > "$SANDBOX/stub.sh"
   (exec setsid bash -c 'exec -a claude bash "$@"' x "$SANDBOX/stub.sh" 'dispatch prompt' zz-land-2121 7431211) >/dev/null 2>&1 3>&- &
   LIVE_PIDS="${LIVE_PIDS:-} -$!"
-  until tr "\0" " " 2>/dev/null < "/proc/$!/cmdline" | grep -q zz-land-2121; do kill -0 "$!" 2>/dev/null || fail "claude stub exited"; done
+  until grep -q zz-land-2121 <<<"$(tr "\0" " " 2>/dev/null < "/proc/$!/cmdline")"; do kill -0 "$!" 2>/dev/null || fail "claude stub exited"; done
   run watched_gate "$SANDBOX/t.jsonl"
   assert_output 'ended'
   jq -cn --arg c "until ! pgrep -f zz-land-2121; do sleep 20; done" \
@@ -690,7 +690,7 @@ load 'common'
   # the same text on a process that is not a claude is a gate
   (exec setsid bash "$SANDBOX/stub.sh" zz-land-2121 1) >/dev/null 2>&1 3>&- &
   LIVE_PIDS="${LIVE_PIDS:-} -$!"
-  until tr "\0" " " 2>/dev/null < "/proc/$!/cmdline" | grep -q "stub.sh zz-land-2121 1"; do kill -0 "$!" 2>/dev/null || fail "stub exited"; done
+  until grep -q "stub.sh zz-land-2121 1" <<<"$(tr "\0" " " 2>/dev/null < "/proc/$!/cmdline")"; do kill -0 "$!" 2>/dev/null || fail "stub exited"; done
   run watched_gate "$SANDBOX/t2.jsonl"
   assert_output 'queue'
   export FLEET_QUEUE_GATES='gate-and-land.sh|ci-gate.sh|gate-line.py --recheck|agent-land'
@@ -701,7 +701,7 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   assert_success
   [ "$(jq -r .open_job <<<"$output")" = "queue" ]
-  jq -r .reason <<<"$output" | grep -vq 'not a gate or test'
+  [ -n "$(jq -r .reason <<<"$output" | grep -v 'not a gate or test')" ]
   # negative control: a task the transcript saw end is no wait, however live the gate
   printf '{"type":"user","message":{"content":"<task-notification>\\n<output-file>%s</output-file>\\n<status>completed</status>"}}\n' "$out" >> "$SANDBOX/t.jsonl"
   run watched_gate "$SANDBOX/t.jsonl"
@@ -731,7 +731,7 @@ load 'common'
   gate_in() {
     (cd "$1" && exec setsid bash "$SANDBOX/zz-gl-5157.sh" "$2") >/dev/null 2>&1 3>&- &
     LIVE_PIDS="${LIVE_PIDS:-} -$!"
-    until tr "\0" " " 2>/dev/null < "/proc/$!/cmdline" | grep -q "zz-gl-5157.sh $2"; do kill -0 "$!" 2>/dev/null || fail "gate $2 exited"; done
+    until grep -q "zz-gl-5157.sh $2" <<<"$(tr "\0" " " 2>/dev/null < "/proc/$!/cmdline")"; do kill -0 "$!" 2>/dev/null || fail "gate $2 exited"; done
   }
   run watched_gate "$SANDBOX/t.jsonl" "$SANDBOX/wt"
   assert_output 'ended'
@@ -1167,4 +1167,33 @@ load 'common'
   run wake_phrase < <(printf 'wakeup\t-\t%s\n' "$at"); assert_output 'a ScheduleWakeup at Thu 04:33'
   run wake_phrase < <(printf 'cron\tb7b7\t-\n'); assert_output 'a recurring cron b7b7'
   run wake_phrase </dev/null; assert_output ''
+}
+
+@test "end to end: a forgejo-only clone's open PR under a CI status poll is a gate wait, not LANDED (ar-11283)" {
+  # 2026-12-22 home-config-agent-1, PR #2672: the clone's one remote is `forgejo`, so no PR store key and no base were
+  # read, and its curl poll of the commit status was a plain job: LANDED 'clean, nothing on the branch'.
+  landed_fixture
+  export MAIN_CACHE="$SANDBOX/cache" SO_FORGEJO_HOSTS=fj.example
+  local g=(git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t) poll job
+  echo a > "$SANDBOX/wt/a.txt"; "${g[@]}" add a.txt; "${g[@]}" commit -q -m a
+  "${g[@]}" remote rename origin forgejo
+  "${g[@]}" remote set-url forgejo https://fj.example/o/r.git
+  rm "$LEDGER_DIR/prs.tsv"
+  printf 'feat/x\t9\tOPEN\tPENDING\t%s\t-\n' "$("${g[@]}" rev-parse HEAD)" > "$LEDGER_DIR/prs_fj.example_o_r.tsv"
+  # the class the shipped conf gives the poll (agent-panel's open_job: the Rust reader, held to this one by the golden)
+  poll='for i in $(seq 180); do J=$(curl -s -H "$H" $API/commits/d81ce70b/status); case "$(jq -r .state <<<"$J")" in success|failure) break;; esac; sleep $POLL_S; done'
+  job="$(python3 -I -c 'import importlib.util, sys
+spec = importlib.util.spec_from_file_location("burn", sys.argv[1]); burn = importlib.util.module_from_spec(spec); spec.loader.exec_module(burn)
+print(burn.time_use_class(sys.argv[3], burn.time_use_patterns(sys.argv[2])))' \
+    "$REPO_ROOT/.local/lib/agent-usage-burn.py" "$REPO_ROOT/.config/agent-panel/time-use.conf" "$poll")"
+  assert_equal "$job" gate
+  PANEL_STATUS=shell PANEL_JOB="$job" panel "$SANDBOX/wt" "$SANDBOX/plan.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  assert_equal "$(jq -c '[.bucket, .reason, .pr, .pr_state, .ci]' <<<"$output")" '["WORKING","shell","9","OPEN","PENDING"]'
+
+  # NEGATIVE CONTROL: the same shell classed a plain job is named as one, beside the PR that is still read
+  PANEL_STATUS=shell PANEL_JOB=jobs panel "$SANDBOX/wt" "$SANDBOX/plan.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_equal "$(jq -r .reason <<<"$output")" 'PR #9 CI running, background shell is not a gate or test'
 }
