@@ -282,8 +282,9 @@ fn bin_links_resolve_each_link_to_its_repo_path() {
 const T: &str = "tests/x.bats";
 
 /// sandbox.bash points agent-core settings at the registry fixture for every test, so a change to
-/// it picks a test that runs `agent-core settings` without naming the fixture (ar-10904); another
-/// fixture's change, or the command only in a comment, does not.
+/// it picks a test that runs `agent-core settings`, by any path, or reads `$SETTINGS_REGISTRY`,
+/// itself or in a helper it loads, without naming the fixture (ar-10904); another fixture's change,
+/// or the command only in a comment, does not.
 #[test]
 fn a_settings_fixture_change_picks_a_test_that_runs_agent_core_settings() {
     let fx = Fx::plain("settings-reader");
@@ -295,6 +296,17 @@ fn a_settings_fixture_change_picks_a_test_that_runs_agent_core_settings() {
     assert!(!fx.picks("tests/fixtures/flow/flow.json", T, runs));
     assert!(!fx.picks(reg, T, "# agent-core settings keys\nrun true"));
     assert!(!fx.picks(reg, T, "run my-agent-core settings keys"));
+    let by_path = r#"[ "$("$BATS_TEST_DIRNAME/../../.local/bin/agent-core" settings get x)" = y ]"#;
+    assert!(fx.picks(reg, T, by_path));
+    assert!(fx.picks(reg, T, r#"jq 'del(.x)' "$SETTINGS_REGISTRY" > r.json"#));
+    assert!(fx.picks(reg, T, r#"jq . "${SETTINGS_REGISTRY}""#));
+    assert!(!fx.picks(reg, T, "echo $SETTINGS_REGISTRY_X"));
+    fx.files(&[(
+        "tests/helpers/seed.bash",
+        "seed() { jq -r .x \"$SETTINGS_REGISTRY\"; }\n",
+    )]);
+    assert!(fx.picks(reg, T, "load '../helpers/seed'\nrun seed"));
+    assert!(!fx.picks("tests/fixtures/flow/flow.json", T, "load '../helpers/seed'"));
 }
 
 /// A file a test loads picks it, with or without .bash, and so does a file that one loads.

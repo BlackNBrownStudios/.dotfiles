@@ -46,13 +46,14 @@ const WRAPPERS: &[&[u8]] = &[
     b"eval", b"watch", b"setsid", b"nice", b"stdbuf", b"flock", b"&&", b"||", b"!",
 ];
 
-/// Each fixture a shared helper points a tool at for every test, with the command that reads it: a
-/// test that runs the command reads the fixture without naming it. sandbox.bash exports
-/// SETTINGS_REGISTRY at tests/fixtures/settings/settings.json, so #6590's key removal there picked
-/// no settings_answers.bats and main went red (ar-10904).
+/// Each fixture a shared helper points a tool at for every test, with the ERE of what reads it: a
+/// test that runs the command, or uses the variable, reads the fixture without naming it.
+/// sandbox.bash exports SETTINGS_REGISTRY at tests/fixtures/settings/settings.json, so #6590's key
+/// removal there picked no settings_answers.bats and main went red (ar-10904). The command may sit
+/// behind a path and a closing quote (`"$REPO_ROOT/.local/bin/agent-core" settings`).
 const FIXTURE_READERS: &[(&[u8], &[u8])] = &[(
     b"tests/fixtures/settings/settings.json",
-    b"(^|[^A-Za-z0-9._/-])agent-core[[:space:]]+settings([[:space:]]|$)",
+    b"(^|[^A-Za-z0-9._-])agent-core\"?[[:space:]]+settings([[:space:]]|$)|\\$\\{?SETTINGS_REGISTRY([^A-Za-z0-9_]|$)",
 )];
 
 /// The commands that only read a path they are handed (`reads`).
@@ -601,7 +602,11 @@ impl Judge {
         if self.fixtures.as_ref().is_some_and(|g| g.any(&text)) {
             return true;
         }
-        if self.readers.as_ref().is_some_and(|g| g.any(&code)) {
+        if self
+            .readers
+            .as_ref()
+            .is_some_and(|g| g.any(&code) || g.any(&self.helpers_loaded(&code)))
+        {
             return true;
         }
         // A reference starts the path or follows a root: `$VAR/`, `"$VAR"/`, `${VAR}/`, `~/`,
@@ -674,6 +679,24 @@ impl Judge {
             }
         }
         add
+    }
+
+    /// The code of each shared helper the test loads (`load ../helpers/<rel>`): settings_seed.bash
+    /// reads `$SETTINGS_REGISTRY` for the tests that load it ([`FIXTURE_READERS`]).
+    fn helpers_loaded(&self, code: &[u8]) -> Vec<u8> {
+        let mut out = vec![];
+        for l in lines(code) {
+            let Some(rel) = load_arg(l).and_then(|r| r.strip_prefix(b"../helpers/")) else {
+                continue;
+            };
+            let rel = trim_read(rel);
+            let rel = rel.strip_suffix(b".bash").unwrap_or(rel);
+            if let Some(t) = self.file(&[b"tests/helpers/", rel, b".bash"].concat()) {
+                out.push(b'\n');
+                out.extend_from_slice(&uncommented(&t));
+            }
+        }
+        out
     }
 
     /// The text of each test-side file the test runs from a sibling directory of tests/, `None`
