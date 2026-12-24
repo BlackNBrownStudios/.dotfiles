@@ -65,7 +65,7 @@ clean_week() { local d; for d in 25 26 27 28 29 30 31; do cost_day "2025-12-$d" 
   cost_day 2026-01-01 claude-opus-5-5 9 0 5
   run "$AU" tokens check --cost
   assert_failure 1
-  assert_output --partial 'opus main reply: no clean day in 28 to compare with, 6 tripped'
+  assert_output --partial 'opus main reply: no clean baseline to compare with, 6 tripped'
   TOKENS_BASELINE_FROM=2026-01-01 run "$AU" tokens check --cost
   assert_success
   assert_output --partial 'opus main reply 9.0 cents (baseline 0 days)'
@@ -76,6 +76,35 @@ clean_week() { local d; for d in 25 26 27 28 29 30 31; do cost_day "2025-12-$d" 
   run "$AU" tokens check --cost
   assert_success
   assert_output '2026-01-01: opus size s landed task: 14 landed, not compared under 15'
+}
+
+@test "check --cost: a rise nobody fixed still trips after five weeks" {
+  local i
+  for i in 1 2 3; do cost_day "2025-11-0$i" claude-opus-5-5 5 0 2.5; done
+  for i in $(seq 0 34); do cost_day "$(date -d "2025-11-27 +$i day" +%F)" claude-opus-5-5 9 0 2.5; done
+  cost_day 2026-01-01 claude-opus-5-5 9 0 2.5
+  run "$AU" tokens check --cost
+  assert_failure 1
+  assert_output --partial 'opus main reply 9.0 cents against 5.0 cents on clean days (+80%)'
+}
+
+# unprice: the newest day's lanes lose their price, as when Prometheus or the rate fit fails.
+unprice() { jq '.lanes[].usd = null' "$TOKENS_DIR/2026-01-01.json" > "$HOME/u" && mv "$HOME/u" "$TOKENS_DIR/2026-01-01.json"; }
+
+@test "check --cost: replies with no price cannot be assessed, and a few of them are ignored" {
+  clean_week; cost_day 2026-01-01 claude-opus-5-6 10 0 2.5; unprice
+  run "$AU" tokens check --cost
+  assert_failure 2
+  assert_output --partial 'no price for claude-opus-5-6 (1000 replies), so not compared'
+  cost_day 2026-01-01 claude-opus-5-6 10 0 2.5 200; unprice
+  run "$AU" tokens check --cost
+  assert_success
+}
+
+@test "check --cost: a snapshot that lost the breakdown cannot be assessed" {
+  clean_week; echo '{"date":"2026-01-01","line":"tokens","lanes":null}' > "$TOKENS_DIR/2026-01-01.json"
+  run "$AU" tokens check --cost
+  assert_failure 2
 }
 
 @test "check --cost: a snapshot from before the breakdown is quiet" {

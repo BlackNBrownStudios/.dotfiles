@@ -7,9 +7,6 @@ use std::{
     path::PathBuf,
 };
 
-/// Days read back for clean ones. A rise nobody fixed stays a finding this long, then has no clean day to compare
-/// with, which is a finding too.
-const LOOKBACK: usize = 28;
 const MIN_CLEAN: usize = 3;
 
 /// The bands, set from the replay of 2026-12-03 to 12-22 (ar-11619): `kblab usage tokens check --cost`.
@@ -221,7 +218,7 @@ fn judge(day: &Value, clean: &BTreeMap<String, Clean>, b: &Bands) -> (Judged, BT
             .filter(|_| c.points.len() >= MIN_CLEAN);
         let Some(med) = med else {
             if c.tripped >= MIN_CLEAN {
-                j.worse.push(format!("{name}: no clean day in {LOOKBACK} to compare with, {} tripped (fix the cause, or accept the new cost with TOKENS_BASELINE_FROM)", c.tripped));
+                j.worse.push(format!("{name}: no clean baseline to compare with, {} tripped (fix the cause, or accept the new cost with TOKENS_BASELINE_FROM)", c.tripped));
             } else {
                 j.said.push(format!(
                     "{name} {} (baseline {} days)",
@@ -291,17 +288,41 @@ fn volume(days: &[Value], day: &Value) -> String {
     out
 }
 
+/// Models with enough replies to compare and no price, so the check never reads clear on what it did not see.
+fn unpriced(day: &Value, min: f64) -> Option<String> {
+    let mut n: BTreeMap<&str, f64> = BTreeMap::new();
+    for row in day
+        .at("lanes")
+        .items()
+        .iter()
+        .filter(|r| r.at("usd").as_f64().is_none())
+    {
+        *n.entry(row.str_at("model")).or_default() += row.at("replies").f();
+    }
+    let names: Vec<_> = n
+        .iter()
+        .filter(|(_, n)| **n >= min)
+        .map(|(m, n)| format!("{m} ({n} replies)"))
+        .collect();
+    (!names.is_empty()).then(|| format!("no price for {}, so not compared", names.join(", ")))
+}
+
+/// Every snapshot since `from` is replayed, so a day is clean or not by the days before it, however long a rise lasts.
 pub(super) fn check(files: &[PathBuf], newest: &Value, b: &Bands) -> (i32, String) {
     let date = newest.at("date").text();
-    if newest.at("lanes").items().is_empty() {
-        return (0, format!("{date}: no cost by model in this snapshot"));
-    }
     let end = files.len().saturating_sub(1);
-    let days: Vec<_> = files[end.saturating_sub(LOOKBACK)..end]
+    let days: Vec<_> = files[..end]
         .iter()
         .filter_map(|p| load(p))
         .filter(|d| !d.at("lanes").items().is_empty() && d.str_at("date") >= b.from.as_str())
         .collect();
+    if newest.at("lanes").items().is_empty() {
+        // Quiet only while no snapshot has the breakdown yet; after that an empty one is a failed read.
+        return (
+            if days.is_empty() { 0 } else { 2 },
+            format!("{date}: no cost by model in this snapshot"),
+        );
+    }
     let mut clean: BTreeMap<String, Clean> = BTreeMap::new();
     for day in &days {
         let (_, tripped) = judge(day, &clean, b);
@@ -319,10 +340,14 @@ pub(super) fn check(files: &[PathBuf], newest: &Value, b: &Bands) -> (i32, Strin
             }
         }
     }
-    let (j, _) = judge(newest, &clean, b);
+    let (mut j, _) = judge(newest, &clean, b);
+    let blind = unpriced(newest, b.replies);
+    let code = if blind.is_some() { 2 } else { 0 };
+    j.said.splice(0..0, blind.clone());
     if j.worse.is_empty() {
-        return (0, format!("{date}: {}", j.said.join("; ")));
+        return (code, format!("{date}: {}", j.said.join("; ")));
     }
+    j.worse.extend(blind);
     let recent = &days[days.len().saturating_sub(b.days)..];
     (
         1,
