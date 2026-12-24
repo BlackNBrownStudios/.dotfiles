@@ -413,7 +413,6 @@
     "clangd-lsp@claude-plugins-official": true
   },
   "subagentPromptCacheTtl": "1h",
-  "effortLevel": "high",
   "autoCompactWindow": 200000,
   "tui": "default",
   "skipDangerousModePermissionPrompt": true,

@@ -33,6 +33,14 @@ setup() {
   assert_output ''
 }
 
+# The personal file is also this repo's project settings: the user-level key is ignored by Opus and Sonnet 5.5 and
+# newer, the project-level one is not, so a top-level effort applied to dotfiles sessions alone.
+@test "neither settings file sets a top-level effortLevel" {
+  run jq -r 'select(has("effortLevel")) | input_filename' "$CORE" "$FULL"
+  assert_success
+  assert_output ''
+}
+
 @test "every core deny rule is in the personal deny list" {
   run jq -rn --slurpfile c "$CORE" --slurpfile f "$FULL" '$c[0].permissions.deny - $f[0].permissions.deny | .[]'
   assert_success
