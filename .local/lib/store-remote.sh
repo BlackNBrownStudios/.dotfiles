@@ -52,7 +52,7 @@ ssh_cmd() {
 # no reflog: the reflog-expire task, and the gc task's own expiry (the auto task under maintenance.strategy=gc,
 # the default before git 2.5x), hold HEAD.lock while they rewrite the reflog (a month of syncs, 77k lines), and
 # the timer's commit in that window failed on "cannot lock ref 'HEAD'" (razer-laptop, 2026-12-22 and 12-23,
-# ar-11512). store-sync's g and net pass this; its expire_reflogs runs the task under the lock instead.
+# ar-11512). store-sync's g and net pass this; its tidy_git_dir runs the task under the lock instead.
 NO_DETACHED_EXPIRE=(-c maintenance.reflog-expire.auto=0 -c gc.reflogExpire=never -c gc.reflogExpireUnreachable=never)
 
 # net <remote> <git args...>: a git call that reaches that remote, bounded: ssh has its connect
