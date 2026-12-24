@@ -258,31 +258,12 @@ parked_twin() {
 : "${REAP_PR_JOBS:=8}"   # mechanism: enough reads at once to take a reap's PRs in seconds, few enough for one gh token
 
 # reap_prs <queue list> -> "<ref>\t<PR_STATE line>" for the PR of each review item that names one (owner/repo#N, no
-# merged:), each ref read once, REAP_PR_JOBS at a time. reap_once keeps them in PR_SNAP for settle_item's read
-# alone (pr_snap_line); every other reader of a PR reads it live (item_pr_state). A read that fails prints nothing, so its item reads live.
-reap_prs() {
-  local refs=()
-  mapfile -t refs < <(jq -r 'select(.state == "review" and (.merged // "") == "" and ((.pr // "") | test("^[^/ ]+/[^/# ]+#[0-9]+$")))
-    | [.pr, .project // ""] | @tsv' <<<"$1" 2>/dev/null | awk -F'\t' '!seen[$1]++')
-  [ ${#refs[@]} -gt 0 ] || return 0
-  fan_out "$REAP_PR_JOBS" pr_snap_ref -- "${refs[@]}" 2>/dev/null || :
-}
-# pr_snap_ref "<ref>\t<project>" -> pr_snap_read of that pair, one reap_prs job.
-pr_snap_ref() { pr_snap_read "${1%%$'\t'*}" "${1#*$'\t'}"; }
+# merged:), REAP_PR_JOBS at a time; reap_once keeps them in PR_SNAP for settle_item's read alone (pr_snap_line). A read that
+# fails or reads an open PR's mergeable UNKNOWN prints nothing, so its item reads live (ar-9893).
+reap_prs() { dispatch_store pr-snap --jobs "$REAP_PR_JOBS" --fields "$PR_STATE_JSON" <<<"$1"; }
 
-# pr_live_line <ref> <project> -> the PR_STATE line of one owner/repo#N, read live as item_pr_state reads a single ref,
-# nothing when the read prints none; its rc when the forge does not answer, else pr_ci's.
-pr_live_line() { local view; view=$(so_pr_view "$1" "$(so_pr_dir "$1" "$2")" "$PR_STATE_JSON" .) && { [ -z "$view" ] || pr_ci line <<<"$view"; }; }
-
-# pr_snap_read <ref> <project> -> "<ref>\t<PR_STATE line>"; prints nothing when the read fails, or reads an open PR's
-# mergeable UNKNOWN: GitHub reads that while it recomputes after each push to the base, so the item reads live and
-# own_parked_pr routes a conflict on that read (ar-9893: on a base that moves every few minutes, 37 of 94 skips in 36h).
-pr_snap_read() {
-  local line
-  line=$(pr_live_line "$1" "$2") && [ -n "$line" ] || return 0
-  [[ ! "$line" =~ ^OPEN( [^ ]+){3}\ UNKNOWN( |$) ]] || return 0
-  printf '%s\t%s\n' "$1" "$line"
-}
+# pr_live_line <ref> <project> -> the PR_STATE line of one owner/repo#N, read live; its rc when the forge does not answer.
+pr_live_line() { dispatch_store pr-live-line --fields "$PR_STATE_JSON" -- "$1" "$2"; }
 
 # pr_snap_line <ref> -> the reap's prefetched line for <ref> (reap_prs) when it reads OPEN or MERGED, rc 1 otherwise.
 # A merge is final; a CLOSED PR is read live, since one reopened since would fail its item.
@@ -578,13 +559,9 @@ partial_validate_held() {
   logline "reaped $2: queue item $1 in review: $v lands its final landing"
 }
 
-# partial_owned <item json> -- own_parked_pr owns this partial's open PR: partial_parked names the PRs it
-# parked on (partial_waits_on; an older stamp of the raw pr: also counts). A later --partial landing changes
-# that list (agent-land), and that stage gets its own one requeue.
-partial_owned() {
-  local refs; refs=$(partial_waits_on "$1") || return 1
-  jq -e --arg r "$refs" '(.partial_parked // "") != "" and (.partial_parked == $r or .partial_parked == (.pr // ""))' <<<"$1" >/dev/null
-}
+# partial_owned <item json> -- own_parked_pr owns this partial's open PR: partial_parked names the PRs it parked on
+# (partial_waits_on; an older stamp of the raw pr: also counts).
+partial_owned() { dispatch_store partial-owned <<<"$1"; }
 
 # pr_owner_drop <slug> <item json> [<field>= ...] -- drop what own_parked_pr stamped on an item whose PR merged, and any
 # field given: item_brief reads pr_owner with its tries first, so its next run would be briefed to fix or land a
@@ -604,69 +581,9 @@ partial_waits_on() { dispatch_store partial-waits <<<"$1"; }
 partial_landed() { dispatch_store partial-landed <<<"$1"; }
 partial_left() { dispatch_store partial-left <<<"$1"; }
 
-# partial_said <item json> [rest] -> "<landed> merged as a partial" for reap's notes, rows and asks; with rest, the
-# PRs still to land after it.
-partial_said() {
-  local landed left=''
-  landed=$(partial_landed "$1")
-  [ -z "${2:-}" ] || left=$(partial_left "$1")
-  printf '%s merged as a partial%s' "${landed:-a PR}" "${left:+, $left still to land}"
-}
+# partial_said <item json> [rest] -> "<landed> merged as a partial" for reap's notes, rows and asks; with rest, the PRs still to land.
+partial_said() { dispatch_store partial-said -- ${2:+"$2"} <<<"$1"; }
 
-# partial_rest_merged <item json> <since> -> the PRs the item's final landing waits on, space-joined, once every
-# one has merged and the last of them merged after <since> (the review: stamp of its park, so a merge it
-# already acted on never sends it back twice). Those are partial_waits_on's; fails when there are none, one
-# is not merged or its forge cannot be read (so_pr_view), or a ref names no repo.
-partial_rest_merged() {
-  local refs ref line st at last=0 n project
-  [ -n "$2" ] || return 1   # date -d "" reads as today's midnight
-  project=$(jq -r '.project // ""' <<<"$1")
-  refs=$(partial_waits_on "$1") || return 1
-  for ref in $refs; do
-    [[ "$ref" == */*#* ]] || return 1
-    line=$(so_pr_view "$ref" "$(so_pr_dir "$ref" "$project")" state,mergedAt '[.state, (.mergedAt // "-")] | join(" ")') || return 1
-    read -r st at <<<"$line"
-    [ "$st" = MERGED ] && [[ "$at" == [0-9][0-9][0-9][0-9]-* ]] && n=$(date -d "$at" +%s 2>/dev/null) || return 1
-    [ "$n" -le "$last" ] || last=$n
-  done
-  n=$(date -d "$2" +%s 2>/dev/null) && [ "$last" -gt "$n" ] || return 1
-  echo "$refs"
-}
-
-# partial_rest_void <item json> -> partial_waits_on's refs, space-joined, when none is left to land: each was closed
-# unmerged with no change against its base (no changed file, additions and deletions 0), so its content landed
-# through another PR. An open one never counts: gh can read 0/0 before it has computed a new PR's diff. Fails when
-# one is open, merged or has a change, its forge cannot be read (so_pr_view) or gives no changedFiles (a fleet-forge
-# older than ar-10147), or a ref names no repo. Why: p18r's rest kblack0610/.dotfiles-private#338 held only rows
-# #495 had landed, so both its lander tries had nothing to merge, and it sat parked in review after its own
-# .dotfiles#5230 merged (12-16 to 12-17, ar-10147).
-partial_rest_void() {
-  local refs ref line st files add del project
-  project=$(jq -r '.project // ""' <<<"$1")
-  refs=$(partial_waits_on "$1") || return 1
-  for ref in $refs; do
-    [[ "$ref" == */*#* ]] || return 1
-    line=$(so_pr_view "$ref" "$(so_pr_dir "$ref" "$project")" state,changedFiles,additions,deletions \
-      '[.state, (.changedFiles // "-"), (.additions // "-"), (.deletions // "-")] | map(tostring) | join(" ")') || return 1
-    read -r st files add del _ <<<"$line"
-    [ "$st" = CLOSED ] && [ "$files" = 0 ] && [ "$add" = 0 ] && [ "$del" = 0 ] || return 1
-  done
-  echo "$refs"
-}
-
-# partial_void <slug> <session> -- settle_item's partial whose rest is void (partial_rest_void) is no partial: those refs
-# leave pr: and open_pr:, partial: clears, and settle_item goes on with the PRs left, which landed, so it closes on
-# them; merged: goes, as agent-queue set drops it on a new pr:, and settle_item reads the merge again. Rewrites
-# settle_item's it to match the item. Fails, the item untouched, when the
-# rest is not void, no PR is left, or the item cannot be rewritten.
-partial_void() {
-  local void pr open
-  void=$(partial_rest_void "$it") || return 1
-  IFS=$'\x1f' read -r pr open < <(jq -r --arg v " ${void,,} " 'def keep: [split(" ")[] | select(. != "") | . as $r
-    | select($v | contains(" " + ($r | ascii_downcase) + " ") | not)] | join(" ");
-    [(.pr // "" | keep), (.open_pr // "" | keep)] | join("\u001f")' <<<"$it")
-  [ -n "$pr" ] && AQ_PR_PROVEN=1 agent-queue set "$1" "pr=$pr" "open_pr=$open" partial= >/dev/null || return 1
-  it=$(jq -c --arg p "$pr" --arg o "$open" '.pr = $p | .open_pr = $o | .partial = "" | del(.merged)' <<<"$it")
-  note_add "$1" "$it" "session $2 ended; $void closed with no change left to land, so it settles on $pr"
-  logline "reaped $2: queue item $1: its partial rest $void closed with no change left to land; it settles on $pr"
-}
+# partial_rest_merged <item json> <since> -> the PRs the final landing waits on, once every one has merged after <since> (the
+# review: stamp of its park); fails otherwise (fleet src/dispatch/partial.rs).
+partial_rest_merged() { dispatch_store partial-rest-merged --since "$2" <<<"$1"; }
