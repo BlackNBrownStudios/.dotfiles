@@ -1,14 +1,21 @@
 //! add --plan's epic gate: a plan that proposes a new epic is queued only once that epic is filed, and
-//! one never proposed gets an ask for the human to approve it.
+//! one never proposed is proposed here when the ledger holds its approval, else gets an ask for the human
+//! to approve it.
 
 use super::addops::die;
 use super::admit::EX_HELD;
 use super::asktool;
 use super::planfile;
 use super::story::Notes;
-use crate::plans;
+use crate::{planlinks, plans};
 use agent_core::asks::{files, Ask, Scope};
+use project_map::Registry;
 use std::path::Path;
+
+/// How old an approval may be for a `none` verdict to prove its epic was never proposed: the record the
+/// verdict is read from (notes-cli ingest.rs `KEEP_DAYS`) keeps 7 days, and past them a proposal triage
+/// dropped reads `none` too.
+const PROPOSED_SEEN_DAYS: i64 = 6; // mechanism: that record's 7 days less one of margin
 
 /// What the gate needs of its caller: the asks root, the project map and the project the ask files under.
 pub(super) struct Gate<'a> {
@@ -31,7 +38,7 @@ fn open_ask(root: &Path, plan: &str) -> Option<String> {
 
 /// plan_epic_ask: the id of the ask for this plan's epic, posted now when none is live; empty on a dry run
 /// or when no ask could be filed.
-fn plan_epic_ask(g: &Gate, plan: &str) -> String {
+fn plan_epic_ask(g: &Gate, plan: &str, state: &str) -> String {
     if g.dry {
         return String::new();
     }
@@ -43,7 +50,7 @@ fn plan_epic_ask(g: &Gate, plan: &str) -> String {
     let slug = Path::new(plan).file_name().map_or(String::new(), |f| {
         f.to_string_lossy().trim_end_matches(".md").to_string()
     });
-    let context = format!("Plan {plan} proposes {title} and its session ended before it was approved, so agent-queue add --plan refused it. Approve files that epic and queues every open phase; drop leaves it in the plan store.");
+    let context = format!("Plan {plan} proposes {title}, and {state}, so agent-queue add --plan refused it. Approve files that epic and queues every open phase; drop leaves it in the plan store.");
     let resume = format!("run: plan-epic-answer {plan} {}", g.project);
     let question = format!(
         "Approve the plan {slug} and its new epic: {}?",
@@ -57,7 +64,7 @@ fn plan_epic_ask(g: &Gate, plan: &str) -> String {
         kind: "approval",
         options: "approve=file the epic and queue the plan's phases|drop=leave the plan unqueued",
         recommend: "approve",
-        why: "a plan that was never approved is work nobody queued",
+        why: "its open phases are work nobody queued",
         context: &context,
         resume: &resume,
         question: &question,
@@ -68,8 +75,55 @@ fn plan_epic_ask(g: &Gate, plan: &str) -> String {
     })
 }
 
+/// An approval whose epic never reached notes: plan-approved.sh writes the ledger line first and proposes
+/// after, so a hook killed in between (the human interrupted the turn) left the chain refused on every pass
+/// (ar-11552). Proposes it as the hook would have: Ok(true) filed, its id now on the plan; Ok(false) sent to
+/// triage; Err why it was not proposed. `project` is the approval's own: the add may run from another's checkout.
+fn propose_approved(n: &dyn Notes, g: &Gate, plan: &str, project: &str) -> Result<bool, String> {
+    let text = plans::read(plan).unwrap_or_default();
+    let title = plans::epic_new(&text).unwrap_or_default();
+    let reg = Registry::from_path(g.map).ok_or("the project map could not be read")?;
+    let board = reg.board(project).unwrap_or_default();
+    let (rc, said) = planfile::propose(n, plan, &board, &title);
+    if rc != 0 {
+        return Err(said);
+    }
+    eprintln!("agent-queue: {plan} was approved with its epic never proposed: {said}");
+    Ok(plans::read(plan).is_some_and(|t| plans::epic_id(&t).is_some()))
+}
+
+/// The `none` verdict: an approval on record is proposed now, anything else asks the human. An ask that
+/// stands for the plan decides it, answered `drop` included, so nothing is proposed over one.
+fn unproposed(n: &dyn Notes, g: &Gate, plan: &str) -> Result<(), i32> {
+    let mut state = "no approval of it in the last week is on record".to_string();
+    let approved = planlinks::approvals(PROPOSED_SEEN_DAYS).approved_for(plan);
+    let asked = open_ask(g.asks, plan).is_some();
+    if asked {
+        state = "the ask that stands for it decides".to_string();
+    }
+    if let Some(project) = approved.filter(|_| !asked) {
+        if g.dry {
+            eprintln!("agent-queue: {plan} is approved and its epic: new line was never proposed: a real run proposes it");
+            return Err(EX_HELD);
+        }
+        match propose_approved(n, g, plan, &project) {
+            Ok(true) => return Ok(()),
+            Ok(false) => return Err(EX_HELD),
+            Err(why) => state = format!("it was approved but its epic could not be filed ({why})"),
+        }
+    }
+    let id = plan_epic_ask(g, plan, &state);
+    let tail = if id.is_empty() {
+        String::new()
+    } else {
+        format!("; ask {id} asks the human to approve it")
+    };
+    Err(die(format!("{plan}: its epic: new line was never proposed: {state}{tail}: otherwise name an open epic on its epic: line, or file the epic and write its id there")))
+}
+
 /// plan_epic_gate: Ok to go on, Err the exit: held while the epic proposal waits in inbox-triage, refused
-/// when it was dropped or never proposed. An epic filed settles the plan's `epic:` line (unless dry).
+/// when it was dropped, or never proposed with no approval on record (unproposed). An epic filed settles
+/// the plan's `epic:` line (unless dry).
 pub(super) fn gate(n: &dyn Notes, g: &Gate, plan: &str) -> Result<(), i32> {
     let verdicts = planfile::verdicts(n, None, None, &[plan.to_string()]);
     let Some(v) = verdicts.first() else {
@@ -91,15 +145,7 @@ pub(super) fn gate(n: &dyn Notes, g: &Gate, plan: &str) -> Result<(), i32> {
             eprintln!("agent-queue: {plan}: the verdict on its epic: new proposal could not be read (notes log --trace failed); nothing filed");
             Err(EX_HELD)
         }
-        "none" => {
-            let id = plan_epic_ask(g, plan);
-            let tail = if id.is_empty() {
-                String::new()
-            } else {
-                format!("; ask {id} asks the human to approve it")
-            };
-            Err(die(format!("{plan}: its epic: new line was never proposed (plan-approved.sh proposes it when the plan is approved){tail}: otherwise name an open epic on its epic: line, or file the epic and write its id there")))
-        }
+        "none" => unproposed(n, g, plan),
         d if d.starts_with("dropped") => {
             let why = d.strip_prefix("dropped").unwrap_or("").trim_start();
             Err(die(format!("{plan}: its epic: new proposal was dropped ({why}): name an open epic on its epic: line, or propose another")))

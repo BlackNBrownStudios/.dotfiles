@@ -8,6 +8,7 @@
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
+  load '../helpers/slice'
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
   source "$REPO_ROOT/.local/src/installation_scripts/base_functions.sh"
   HOME="$BATS_TEST_TMPDIR/home"
@@ -24,7 +25,7 @@ setup() {
   stub systemd-run 'printf "systemd-run %s\n" "$*" >>"'"$LOG"'"; case " $* " in *" true "*) exit 0 ;; esac
 while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; exec "$@"'
   python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$XDG_RUNTIME_DIR/bus"
-  unset BUILD_SCOPE_OK BUILD_PIN_OK
+  unset BUILD_SCOPE_OK BUILD_PIN_OK DOTFILES_AUTOPULL_BUILD_MEM_MB
 }
 
 stub() {
@@ -36,10 +37,10 @@ stub() {
   # 8 CPUs would give 4 jobs; 6000 MiB of budget holds 2 jobs of BUILD_JOB_MB (2800).
   PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run build_local_rust_tools timebox
   assert_success
-  run grep -c '^systemd-run --user --scope --quiet --collect -p MemoryMax=6000M -p MemorySwapMax=0 .*choom -n 1000 -- cargo build --release$' "$LOG"
+  run grep -c '^systemd-run --user --scope --quiet --collect -p MemoryMax=6000M -p MemorySwapMax=0 .*choom -n 1000 -- cargo build --release --bin timebox$' "$LOG"
   assert_output 1
   run grep '^cargo ' "$LOG"
-  assert_output 'cargo build --release jobs=2 nice=19'
+  assert_output 'cargo build --release --bin timebox jobs=2 nice=19'
   [ -L "$HOME/.local/bin/timebox" ] || fail 'the built tool was not linked'
 }
 
@@ -68,7 +69,7 @@ dropin() {
   run grep -c '^systemd-run --user --scope --quiet --collect -p MemoryMax=6000M -p MemorySwapMax=0 -p AllowedCPUs=2-3 choom ' "$LOG"
   assert_output 1
   # 8 CPUs and 6000 MiB would give 2 jobs; the 2 CPUs of agent_cpus give 1.
-  run grep -c '^cargo build --release jobs=1 nice=19$' "$LOG"
+  run grep -c '^cargo build --release --bin timebox jobs=1 nice=19$' "$LOG"
   assert_output 1
   # DOTFILES_AUTOPULL_BUILD_CPUS wins over the drop-ins, a list with a space included.
   : >"$LOG"
@@ -85,7 +86,7 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   assert_success
   run grep -c '^systemd-run --user --scope --quiet --collect -p MemoryMax=6000M -p MemorySwapMax=0 choom ' "$LOG"
   assert_output 1
-  run grep -c '^cargo build --release jobs=1 nice=19$' "$LOG"
+  run grep -c '^cargo build --release --bin timebox jobs=1 nice=19$' "$LOG"
   assert_output 1
 }
 
@@ -100,7 +101,7 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   assert_success
   run grep -c 'AllowedCPUs' "$LOG"
   assert_output 0
-  run grep -c '^cargo build --release jobs=2 nice=19$' "$LOG"
+  run grep -c '^cargo build --release --bin timebox jobs=2 nice=19$' "$LOG"
   assert_output 2
 }
 
@@ -110,8 +111,95 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   assert_success
   run grep -c 'MemoryMax=' "$LOG"
   assert_output 0
-  run grep -c '^cargo build --release jobs=2 nice=19$' "$LOG"
+  run grep -c '^cargo build --release --bin timebox jobs=2 nice=19$' "$LOG"
   assert_output 1
+}
+
+@test "a build's budget is half the user slice's limit when that is under half of MemTotal (ar-11029)" {
+  source "$REPO_ROOT/.local/lib/build-scope.sh"
+  local ram
+  ram=$(awk '/^MemTotal:/ {print int($2 / 2048)}' /proc/meminfo)
+  slice_fixture "$BATS_TEST_TMPDIR/cg" 1000 0
+  run build_mem_mb
+  assert_output 500
+  # The budget is read under the slot, never before it.
+  run build_argv '' true
+  assert_failure
+  assert_output --partial 'take build_slot first'
+  BUILD_SLOT="$BATS_TEST_TMPDIR/build.lock"
+  scoped() { build_slot 0 && PATH="$BIN:$PATH" build_argv '' true && echo "${BUILD_ARGV[*]}"; }
+  run scoped
+  assert_success
+  assert_output --partial ' -p MemoryMax=500M '
+  # Negative controls: a slice with no limit, one looser than the RAM, and a budget set by hand.
+  slice_fixture "$BATS_TEST_TMPDIR/cg" max 0
+  run build_mem_mb
+  assert_output "$ram"
+  slice_fixture "$BATS_TEST_TMPDIR/cg" $((ram * 4)) 0
+  run build_mem_mb
+  assert_output "$ram"
+  slice_fixture "$BATS_TEST_TMPDIR/cg" 1000 0
+  DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run build_mem_mb
+  assert_output 6000
+}
+
+@test "an installer build is held to the room the user slice has once it holds the slot (ar-11029)" {
+  # hp-victus's 9216 MiB with 6000 used: 9216 - 1152 - 4500 - 200 = 3364, under the 6000 a build may ask for.
+  slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 6000
+  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run build_local_rust_tools timebox
+  assert_success
+  run grep -c -- '-p MemoryMax=3364M .*cargo build --release --bin timebox$' "$LOG"
+  assert_output 1
+  run grep '^cargo ' "$LOG"
+  assert_output 'cargo build --release --bin timebox jobs=1 nice=19'
+}
+
+@test "a build waits for room in the user slice, starts when a session frees it, and gives up at its limit (ar-11029)" {
+  source "$REPO_ROOT/.local/lib/build-scope.sh"
+  BUILD_SLOT="$BATS_TEST_TMPDIR/build.lock"
+  # 6.5 GiB of sessions in the 9 GiB slice, as at the 07:54 kill: 9216 - 1152 - 6656 - 200 = 1208 MiB, under what a build needs.
+  slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 8156
+  run build_slot 0
+  assert_failure 76
+  assert_output 'waiting for memory: a build needs 3072 MiB and the user slice has 1208 MiB of room'
+  # A step that compiles nothing needs less, and starts in the same room.
+  run build_slot 0 "$BUILD_LIGHT_MB"
+  assert_success
+  # The wait's own sleep is where the session ends, so the test waits on no clock.
+  # The slot is free by then, so a build that fits is never held back by one waiting for memory.
+  sleep() { ! command -v flock >/dev/null || flock -n "$BUILD_SLOT" echo slept; slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 6000; }
+  after() { build_slot 600 && build_mem_mb; }
+  DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run after
+  assert_success
+  assert_output $'waiting for memory: a build needs 3072 MiB and the user slice has 1208 MiB of room\nslept\n3364'
+  # Negative control: with no limit on the slice a build never waits.
+  slice_fixture "$BATS_TEST_TMPDIR/cg" max 8156
+  DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run after
+  assert_output 6000
+}
+
+@test "the build-scope program runs the command, and says why on stdout when the slice has no room for it" {
+  # A slot of its own: a wait of 0s fails on the suite's, which another file's build may hold.
+  export DOTFILES_AUTOPULL_BUILD_DIR="$BATS_TEST_TMPDIR/build"
+  slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 8156
+  PATH="$BIN:$PATH" run --separate-stderr "$REPO_ROOT/.local/bin/build-scope" 0 '' echo built
+  assert_failure 76
+  assert_output 'the user slice had no room for a build past 0s'
+  slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 1000
+  PATH="$BIN:$PATH" run --separate-stderr "$REPO_ROOT/.local/bin/build-scope" 0 '' echo built
+  assert_success
+  assert_output built
+}
+
+@test "an install on a full slice waits for room once, then names the tools it did not build and goes on (ar-11029)" {
+  slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 8156
+  # The wait's sleep moves the clock past its bound, so the test waits on none.
+  sleep() { SECONDS=$((SECONDS + 3600)); }
+  PATH="$BIN:$PATH" run build_local_rust_tools
+  assert_success
+  assert_equal "$(grep -c 'waiting for memory' <<<"$output")" 1
+  assert_output --partial 'the user slice had no room for a build past 3600s: agent-panel and the tools after it not built'
+  [ ! -e "$LOG" ] || fail "a build ran in a slice with no room: $(cat "$LOG")"
 }
 
 @test "an installer build holds the host's one build slot, so two installs and autopull never build at once (ar-10550)" {
@@ -145,4 +233,28 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run build_local_rust_tools timebox
   run grep -c '^cargo ' "$LOG"
   assert_output 1
+}
+
+@test "an installer build of a workspace member's bin runs in that member's dir, so cargo selects that package alone; timebox builds at its own root (ar-10965)" {
+  # From .local/src cargo selects every member: fleet's default `front` then lands in hub-core's build and fails it.
+  stub cargo 'printf "cargo %s in %s\n" "$*" "$PWD" >>"'"$LOG"'"'
+  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run build_local_rust_tools hub timebox agent-queue
+  assert_success
+  run grep '^cargo ' "$LOG"
+  assert_output "$(printf '%s\n' "cargo build --release --bin hub in $HOME/.dotfiles/.local/src/hub-tui" \
+    "cargo build --release --bin timebox in $HOME/.dotfiles/.local/src/timebox" \
+    "cargo build --release --bin agent-queue in $HOME/.dotfiles/.local/src/fleet")"
+}
+
+@test "local_rust_tools names each tool's own crate dir, never the workspace root the fleet-worker install key would hash whole (ar-10965)" {
+  source "$REPO_ROOT/.local/lib/crate-links.sh"
+  local entry name dir n=0
+  while IFS= read -r entry; do
+    name=${entry%%:*} dir=${entry#*:}
+    [ -f "$REPO_ROOT/$dir/Cargo.toml" ] && [ "$dir" != .local/src ] || fail "$name lists $dir, not its crate"
+    # The dir a build runs in is the listed one, whichever crate declares the bin.
+    [ "$(bin_build_dir "$REPO_ROOT" "$REPO_ROOT/$dir" "$name")" = "$REPO_ROOT/$dir" ] || fail "$dir does not declare $name"
+    n=$((n + 1))
+  done < <(local_rust_tools)
+  [ "$n" -gt 0 ]
 }

@@ -125,7 +125,7 @@ fn fixed_limits(h: &Value) -> Vec<Limit> {
             &num(&h["load"]),
             &num(&h["load_cap"]),
             h["load_room"].as_f64().map(|_| num(&h["load_room"])),
-            "the pace reads the lower of the 1-minute load and the busy cores",
+            "the pace reads the lower of the 1-minute load and the busy cores while the 15-minute load is within it",
         ),
     ]
 }

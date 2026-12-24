@@ -15,6 +15,13 @@ pub(crate) fn tags(line: &str) -> impl Iterator<Item = &str> {
         .filter_map(|w| w.strip_prefix("#at/"))
 }
 
+/// `line` without its `#at/` gates.
+pub(crate) fn dropped(line: &str) -> String {
+    tags(line).fold(line.to_string(), |l, at| {
+        crate::md::drop_tag(&l, &format!("#at/{at}"))
+    })
+}
+
 /// `HHMM` as a clock time, `None` unless it is four digits, hours under 24 and minutes under 60.
 pub(crate) fn hhmm(t: &str) -> Option<NaiveTime> {
     if t.len() != 4 || !t.bytes().all(|b| b.is_ascii_digit()) {
