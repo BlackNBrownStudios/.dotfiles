@@ -672,11 +672,37 @@ fn last_two(t: &str) -> String {
         .join("\n")
 }
 
+/// A file's mtime in epoch seconds, 0 when it has none.
+fn mtime(path: &str) -> i64 {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// Run the probe, rewrite STARVED_REC from its marks and print its lines; its exit.
+fn finish(f: &Facts, queue_dir: &Path, fail: Option<&str>) -> i32 {
+    let (rc, out, marks) = starved_run(f, queue_dir, fail);
+    if let Some(m) = marks {
+        write_record(&m, f.now);
+    }
+    if !out.is_empty() {
+        emit(format!("{out}\n"));
+    }
+    rc
+}
+
+/// A flag that is a number.
+fn whole<T: std::str::FromStr>(c: &Call, flag: &str) -> Result<T, String> {
+    need(c, flag)?
+        .parse()
+        .map_err(|_| format!("starved: {flag} is a number"))
+}
+
 fn starved_op(c: &Call) -> Result<i32, String> {
     let now = clock::now();
-    let min: i64 = need(c, "--min")?
-        .parse()
-        .map_err(|_| "starved: --min is a whole number".to_string())?;
+    let min: i64 = whole(c, "--min")?;
     let frame = c.stdin_text()?;
     let env = crate::proof::Env::from_env();
     let proof = env.dir("fleet-dispatch");
@@ -698,9 +724,7 @@ fn starved_op(c: &Call) -> Result<i32, String> {
     let f = Facts {
         now,
         min,
-        fresh_h: need(c, "--fresh-h")?
-            .parse()
-            .map_err(|_| "starved: --fresh-h is a number".to_string())?,
+        fresh_h: whole(c, "--fresh-h")?,
         queue: read(need(c, "--queue-file")?),
         queue_rc: int_of(c, "--queue-rc").unwrap_or(1) as i32,
         dispatch_held: c.flag("--held") == Some("1"),
@@ -722,25 +746,18 @@ fn starved_op(c: &Call) -> Result<i32, String> {
         unowned_log: last_two(&rd("UNOWNED_LOG")),
         fill_rec: rd("FILL_HELD_REC"),
         passes: read(&proof.join("passes.jsonl").to_string_lossy()),
-        verdicts_mtime: std::fs::metadata(var("VERDICTS"))
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_secs() as i64),
+        verdicts_mtime: mtime(&var("VERDICTS")),
         store_root: need(c, "--store-root")?.to_string(),
         held: held_queued(cut),
         picks: &picks,
         unjudged: &unjudged,
     };
     let fail = kept(Path::new(&var("ROW_STATE_FAIL")), min);
-    let (rc, out, marks) = starved_run(&f, Path::new(need(c, "--queue-dir")?), fail.as_deref());
-    if let Some(m) = marks {
-        write_record(&m, now);
-    }
-    if !out.is_empty() {
-        emit(format!("{out}\n"));
-    }
-    Ok(rc)
+    Ok(finish(
+        &f,
+        Path::new(need(c, "--queue-dir")?),
+        fail.as_deref(),
+    ))
 }
 
 pub(super) const STARVED_OPS: &Ops = &[(
