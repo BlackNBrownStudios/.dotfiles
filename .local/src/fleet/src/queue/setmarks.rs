@@ -24,8 +24,8 @@ pub(super) fn mark_refusal(slug: &str, from: &str, tags: &str, kvs: &[String]) -
     (validates(new_tags) && !validates(tags)).then(|| {
         format!(
             "{slug}: a session or script does not add the validate tag to a live item: a validate item owns no PR, \
-             so a close would strand one; file the review as its own item (agent-queue add --tags validate \
-             --after {slug})"
+             so a close would strand one; file the review as its own validate item, queued behind {slug} \
+             (tags=validate, after={slug})"
         )
     })
 }
