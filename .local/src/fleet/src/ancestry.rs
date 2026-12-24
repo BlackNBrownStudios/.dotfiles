@@ -90,19 +90,20 @@ mod tests {
     use super::*;
 
     fn git(dir: &std::path::Path, args: &[&str]) -> String {
-        let o = Command::new("git")
-            .args(["-C", dir.to_str().unwrap()])
-            .args([
-                "-c",
-                "user.name=t",
-                "-c",
-                "user.email=t@t",
-                "-c",
-                "commit.gpgsign=false",
-            ])
-            .args(args)
-            .output()
-            .unwrap();
+        let o = crate::output(
+            Command::new("git")
+                .args(["-C", dir.to_str().unwrap()])
+                .args([
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .args(args),
+        )
+        .unwrap();
         assert!(
             o.status.success(),
             "git {args:?}: {}",
@@ -137,16 +138,14 @@ mod tests {
         git(&d, &["checkout", "-q", "main"]);
         commit(&d, "a.txt", "main\n");
         git(&d, &["checkout", "-q", "pr"]);
-        let _ = Command::new("git")
-            .args([
-                "-C",
-                d.to_str().unwrap(),
-                "merge",
-                "-q",
-                "--no-edit",
-                "main",
-            ])
-            .output();
+        let _ = crate::output(Command::new("git").args([
+            "-C",
+            d.to_str().unwrap(),
+            "merge",
+            "-q",
+            "--no-edit",
+            "main",
+        ]));
         std::fs::write(d.join("a.txt"), "resolved\n").unwrap();
         git(&d, &["add", "a.txt"]);
         git(&d, &["commit", "-qm", "resolve"]);
