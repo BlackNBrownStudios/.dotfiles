@@ -326,9 +326,7 @@ fn cc_version(text: Option<&str>) -> Value {
     text.and_then(|t| {
         t.lines()
             .filter_map(json::parse)
-            .filter(|v| {
-                v.at("type").as_str() == Some("assistant") && !v.at("isSidechain").truthy()
-            })
+            .filter(|v| v.at("type").as_str() == Some("assistant") && !v.at("isSidechain").truthy())
             .filter_map(|v| v.at("version").as_str().map(String::from))
             .next_back()
     })
@@ -1208,10 +1206,7 @@ mod tests {
         ]
         .join("\n");
         assert_eq!(cc_version(Some(&text)), Value::Str("2.1.357".into()));
-        assert_eq!(
-            cc_version(Some(r#"{"type":"assistant"}"#)),
-            Value::Null
-        );
+        assert_eq!(cc_version(Some(r#"{"type":"assistant"}"#)), Value::Null);
         assert_eq!(cc_version(None), Value::Null);
     }
 }

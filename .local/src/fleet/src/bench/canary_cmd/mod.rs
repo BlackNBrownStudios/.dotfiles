@@ -446,7 +446,9 @@ fn list(env: &Env, args: &[String]) -> i32 {
         "" => can::task_line,
         "harness,model" | "harness,model,pts" | "harness,model,version" => can::lane_line,
         _ => {
-            say("canary list: --by takes harness,model, harness,model,pts or harness,model,version");
+            say(
+                "canary list: --by takes harness,model, harness,model,pts or harness,model,version",
+            );
             return 2;
         }
     };
