@@ -892,6 +892,13 @@ echo "$2: room"; exit 0
   assert_success
   assert_output --partial 'needs models (full Claude ids), tasks (ids) and an effort, so no pair run is queued'
   assert_equal "$(ls "$CQ"/*.json | wc -l)" 1
+  # A pair lane that cannot be queued (a task with no file) is said and fails no pass, as a bad ablation set does.
+  rm "$CQ"/*.json
+  echo '{"effort":"medium","models":["claude-opus-5-6"],"tasks":["nosuch"]}' > "$BENCH_CANARY_PAIRS"
+  run "$SUBJECT_TRIAGE" canary queue --max 9
+  assert_success
+  assert_output --partial 'nosuch'
+  assert_equal "$(ls "$CQ"/*.json | wc -l)" 1
 }
 
 # The week's titles went to jq as one --arg: past 128 KB it never started, and every top-up from 2026-12-18 to 12-21 queued no cell (ar-9760).

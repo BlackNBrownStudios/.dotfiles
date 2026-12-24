@@ -286,7 +286,7 @@ canary_queue_top_up() {
       [ -z "${dead[$entry]:-}" ] || continue
       IFS='|' read -r h m e <<<"$entry"
       if [ "$entry" = ablation ]; then canary_ablation_take   # one cell a round, as one lane
-      else only_ids=${due[$entry]:-} CANARY_QUIET=1 canary_lane_queue "$h" "$m" "$e" 1 || { dead[$entry]=1; rc=1; continue; }; got=$CANARY_ADDED; fi
+      else only_ids=${due[$entry]:-} CANARY_QUIET=1 canary_lane_queue "$h" "$m" "$e" 1 || { dead[$entry]=1; [ -n "${due[$entry]:-}" ] || rc=1; continue; }; got=$CANARY_ADDED; fi
       [ "$got" -gt 0 ] || { dead[$entry]=1; continue; }   # the lane's week is all queued
       queued[$entry]=$(( ${queued[$entry]:-0} + got )); left=$(( left - got )); round=1
     done
