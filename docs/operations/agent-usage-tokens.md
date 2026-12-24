@@ -13,6 +13,8 @@ A check can select `--drift`, `--cost`, `--langfuse`, `--gateway-errors`, or sev
 
 The snapshot keeps source errors and unavailable figures as null. Tool and skill costs allocate each session's reported spend by carried output or weighted tokens. Unallocated spend stays separate so the totals reconcile. These figures retain the source readers' coverage limits.
 
+`hub_opens` counts the day's work sessions (hand or dispatched, with a reply that day) and those that opened a knowledge hub page, by a read under `~/.notes/knowledge/` or `kblab knowledge show`, from `claude-recall tool-calls`. Its share is `hub_open_share`, the `fleet-bench kpi` row.
+
 Three sections name what a dearer day was made of. All three come from `kblab usage burn`, so they cover this machine and every fleet peer it could read (`peers`), and `kblab usage burn` prints them for any window.
 
 | Section | One row for each | Holds |

@@ -1,5 +1,7 @@
 # Lifecycle: from idea to verified
 
+Findings beyond this doc: `kblab knowledge show core/agents/landing-and-worktrees`.
+
 A piece of work sits at one step, from a first idea to a goal proven live. The step is worked out from the artifacts and never stored, so it cannot drift from them. "Stage" is a different ladder: a project's maturity, in `~/.local/src/docs/stages.md`.
 
 Work enters at any step. A small fix is a row and never needs a brief. The table says what an artifact must meet if it exists.

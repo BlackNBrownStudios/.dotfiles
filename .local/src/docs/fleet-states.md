@@ -1,5 +1,7 @@
 # Fleet state: the document and its vocabulary
 
+Findings beyond this doc: `kblab knowledge show core/agents/sessions-and-shepherd`.
+
 Every view of the agent fleet (phone and Home Assistant, the shepherd, fleet-bench) reads one file instead of working session state out for itself:
 
 ```

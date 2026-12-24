@@ -1,5 +1,7 @@
 # How CI works
 
+Findings beyond this doc: `kblab knowledge show core/ops/ci`.
+
 The one home for CI doctrine across every repo the fleet works in. Each rule is one line: the rule, why, and the repo or PR that proved it. A repo's own CI doc holds its specifics (where its picker lives, its shards, its runners) and links here for the rest; it never restates a rule from this page. The global rule "A merge gate finishes in minutes" (`~/.claude/CLAUDE.md`) is the invariant core of this page.
 
 ## Tiers

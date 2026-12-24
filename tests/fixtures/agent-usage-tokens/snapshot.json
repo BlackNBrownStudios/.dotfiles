@@ -74,6 +74,11 @@
       "ctx": 60
     }
   ],
+  "hub_open_share": 0.125,
+  "hub_opens": {
+    "sessions": 8,
+    "opened": 1
+  },
   "compactions": 1,
   "hand_to_compact": {
     "sessions": 1,

@@ -147,6 +147,21 @@ RULE_DOC = re.compile(os.environ.get("RECALL_RULE_DOC_RE",
                       r"|/docs/planning\.md$|/shepherd/orders\.md$"))
 
 
+# A hub open: a read of a compiled knowledge page, or its show verb. Counted once per work session
+# (hand or dispatched; a subagent or runner is not deciding what to read), the fleet-bench KPI
+# hub_open_share.
+KNOWLEDGE_DIR = str(HOME / ".notes" / "knowledge") + "/"
+HUB_SHOW = re.compile(r"\b(?:kblab|notes) knowledge show\b")
+WORK_KINDS = ("hand", "dispatched")
+
+
+def hub_open(name, inp, cwd):
+    """Whether a call opened a knowledge hub page."""
+    if name == "Bash" and HUB_SHOW.search(inp.get("command") or ""):
+        return True
+    return any(p.startswith(KNOWLEDGE_DIR) for p, _, _ in read_spans(name, inp, cwd))
+
+
 # The class of file a read cause is cut by, first match wins; a path none match falls to its extension's class.
 CAUSE_CLASS = (("skill", re.compile(r"/SKILL\.md$")), ("lesson", re.compile(r"/\.agent/lessons/")),
                ("plan", re.compile(r"/\.(?:claude|agent)/plans/")))
@@ -658,6 +673,7 @@ def _walk_call(w, r, i, nxt, later, win, call):
         w.agent_texts.append((r["seg"], text[:50000]))
     if win:
         _emit_call(w, r, i, nxt, later, (tid, name, inp, text, err), ro, prior, nctx)
+        w.hub = w.hub or (not err and hub_open(name, inp, r["cwd"]))
     return ro
 
 
@@ -690,7 +706,8 @@ def tool_calls_file(path, since, until, seen_msgs, emit):
         spans={}, recent=deque(maxlen=LOCATE_WINDOW), hot={},  # read discipline: path -> [(seg, lo, hi)]
         written={},  # path -> the response index of its last write, older grep hits are stale
         nudged=nudged, pairs=[], fires=[],  # pairs: per read in order, whether it was located; fires: (first, end) in pairs
-        agent_texts=[])  # (seg, report): what an Agent handed back, for reads that re-check it
+        agent_texts=[],  # (seg, report): what an Agent handed back, for reads that re-check it
+        hub=False)  # opened a knowledge hub page in the window
     last_in_seg = {}
     for i, r in enumerate(resps):
         last_in_seg[r["seg"]] = i
@@ -714,6 +731,10 @@ def tool_calls_file(path, since, until, seen_msgs, emit):
             _emit_serial(w, nxt, r)
         w.edits += mutated
     _emit_nudge_effect(w)
+    if kind in WORK_KINDS and any(since <= r["ts"] < until for r in resps):
+        emit("n", kind, project, "work_sessions", 1, 0)
+        if w.hub:
+            emit("n", kind, project, "hub_open_sessions", 1, 0)
     for p, ctx in w.hot.items():  # one per session, so a target's calls are the sessions that read it
         emit("group", "hot_target", p.replace(str(HOME), "~", 1), 1, 0, ctx)
 
