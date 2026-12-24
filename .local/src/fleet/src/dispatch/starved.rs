@@ -684,6 +684,21 @@ fn finish(f: &Facts, queue_dir: &Path, fail: Option<&str>) -> i32 {
     rc
 }
 
+/// The board rows a pass would pick, as JSON lines.
+fn picks_json(frame: &str) -> Result<Vec<String>, ()> {
+    open_picks(frame, 999)
+        .map(|r| r.iter().map(Value::to_json).collect())
+        .map_err(|_| ())
+}
+
+/// The board rows no verdict covers, as JSON lines.
+fn unjudged_json(frame: &str) -> Result<Vec<String>, ()> {
+    match unjudged_rows(frame) {
+        Ok((0, rows)) => Ok(rows.iter().map(Value::to_json).collect()),
+        _ => Err(()),
+    }
+}
+
 fn starved_op(c: &Call) -> Result<i32, String> {
     let now = clock::now();
     let min: i64 = crate::call::whole(c, "--min")?;
@@ -691,16 +706,8 @@ fn starved_op(c: &Call) -> Result<i32, String> {
     let env = crate::proof::Env::from_env();
     let proof = env.dir("fleet-dispatch");
     let pace = pace_of(need(c, "--pace")?);
-    let picks = || {
-        open_picks(&frame, 999)
-            .map(|r| r.iter().map(Value::to_json).collect())
-            .map_err(|_| ())
-    };
-    let unjudged = || match unjudged_rows(&frame) {
-        Ok((0, rows)) => Ok(rows.iter().map(Value::to_json).collect()),
-        _ => Err(()),
-    };
-    let rd = |name: &str| read(&var(name));
+    let picks = || picks_json(&frame);
+    let unjudged = || unjudged_json(&frame);
     let kept_of = |name: &str, m: i64| kept(Path::new(&var(name)), m);
     let cut = now - min * 60;
     let held = crate::proof::held(&env, "fleet-dispatch");
@@ -727,8 +734,8 @@ fn starved_op(c: &Call) -> Result<i32, String> {
         dry,
         row_state: kept_of("ROW_STATE", min),
         row_state_prev: kept_of("ROW_STATE_PREV", min * 2),
-        unowned_log: last_two(&rd("UNOWNED_LOG")),
-        fill_rec: rd("FILL_HELD_REC"),
+        unowned_log: last_two(&read(&var("UNOWNED_LOG"))),
+        fill_rec: read(&var("FILL_HELD_REC")),
         passes: read(&proof.join("passes.jsonl").to_string_lossy()),
         verdicts_mtime: crate::acct::fetch::mtime(Path::new(&var("VERDICTS")))
             .parse()
