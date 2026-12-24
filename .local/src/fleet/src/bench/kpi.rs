@@ -727,7 +727,7 @@ impl Grade {
         v
     }
 
-    fn counted_row(&self, k: &str) -> Obj {
+    pub(super) fn counted_row(&self, k: &str) -> Obj {
         let n =
             |k: &str| (kv_text(&self.counts, k).and_then(json::tonumber)).unwrap_or(Value::Null);
         let v = row(n(k), Value::Null, true);
@@ -747,7 +747,7 @@ impl Grade {
     }
 
     /// Its threshold, bound and status: past when the 7d value is beyond the bound.
-    fn graded(&self, k: &str, mut v: Obj, t: i64) -> Value {
+    pub(super) fn graded(&self, k: &str, mut v: Obj, t: i64) -> Value {
         let max = fixed_max(k, t).unwrap_or_else(|| number(self.limits.at(&format!("{k}_max"))));
         let min = number(self.limits.at(&format!("{k}_min")));
         let (threshold, bound) = match (&max, &min) {
@@ -773,25 +773,6 @@ impl Grade {
         put(&mut v, "status", Value::Str(status.into()));
         Value::Obj(v)
     }
-}
-
-/// The rows of the counted-now `keys` alone, graded as kpi_json grades them, from the count's
-/// `key=value` lines.
-pub fn counted(keys: &str, counts: &str, limits: Value, t: i64) -> Value {
-    let g = Grade {
-        live: Value::Obj(Vec::new()),
-        limits,
-        counts: counts.to_string(),
-        live_keys: String::new(),
-        owner_keys: String::new(),
-        counted_keys: String::new(),
-        past: false,
-    };
-    let mut out = Obj::new();
-    for k in split(keys) {
-        put(&mut out, k, g.graded(k, g.counted_row(k), t));
-    }
-    Value::Obj(out)
 }
 
 /// kpi_json: one object keyed by KPI, in table order, each row graded against its threshold and one

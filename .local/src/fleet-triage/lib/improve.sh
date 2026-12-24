@@ -236,14 +236,13 @@ cmd_improve() {
 # ", " in the claim is written "; " to keep the claim and its count in the title.
 # rc 3 when a lesson file did not read: the rows are those of the lessons that did.
 retro_guard_rows() {
-  local doc sig claim since file n h key title last
+  local doc sig claim since file n key title last
   doc=$($BENCH_LESSONS_CMD --seen) && jq -e '.lessons and .seen' <<<"$doc" >/dev/null || return 1
   # bounded: a numeric setting
   jq -r --argjson min "$BENCH_GUARD_SEEN" '.lessons as $sigs | .seen[] | select(.seen >= $min)
     | select(.claim as $c | all($sigs[]; .claim != $c)) | [.title, .claim, .file, .last, .seen] | @tsv' <<<"$doc" |
   while IFS=$'\t' read -r title claim file last n; do
-    h=$(printf '%s %s' "$file" "$title" | sha1sum | cut -c1-8)
-    key="check(lesson): guard $h:"
+    key="check(lesson): guard $(printf '%s %s' "$file" "$title" | sha1sum | cut -c1-8):"
     printf '%s\t%s lesson "%s" was found again in %s dream sweeps, from %s, last %s; make it a hook, test or lint, then delete the lesson\t%s\n' \
       "$key" "$key" "${claim//, /; }" "$n" "$file" "$last" "$( [ "$n" -ge $((BENCH_GUARD_SEEN * 2)) ] && echo '#high' || echo '#low')"
   done
@@ -252,8 +251,7 @@ retro_guard_rows() {
     .lessons[] as $s | ([$o[] | select(((.lesson_hits // {})[$s.sig] // 0) > 0)] | length) as $n
     | select($n >= $min) | [$s.sig, $s.claim, $s.since, "\($s.project).md", $n] | @tsv' <<<"$doc" |
   while IFS=$'\t' read -r sig claim since file n; do
-    h=$(printf '%s' "$sig" | sha1sum | cut -c1-8)
-    key="check(lesson): guard $h:"
+    key="check(lesson): guard $(printf '%s' "$sig" | sha1sum | cut -c1-8):"
     printf '%s\t%s lesson "%s" recurred in %s sessions, from %s, written %s; make it a hook, test or lint, then delete the lesson\t%s\n' \
       "$key" "$key" "${claim//, /; }" "$n" "$file" "$since" "$( [ "$n" -ge $((BENCH_GUARD_RECUR * 2)) ] && echo '#high' || echo '#low')"
   done
@@ -271,8 +269,7 @@ retro_retire() {
   while IFS=$'\t' read -r k _; do
     [ -n "$k" ] && c=$(key_cause "$k") && keep+=("$c")
   done <<<"$1"
-  [ -n "${2:-}" ] ||
-    AGENTCTL_NAME=$TRIAGE_WRITER $BENCH_NOTES_CMD ptask "$KPI_BOARD" --owner agent retire --origin "$TRIAGE_WRITER" --within 'check.lesson:' --keep "${keep[@]}" >/dev/null ||
+  [ -n "${2:-}" ] || AGENTCTL_NAME=$TRIAGE_WRITER $BENCH_NOTES_CMD ptask "$KPI_BOARD" --owner agent retire --origin "$TRIAGE_WRITER" --within 'check.lesson:' --keep "${keep[@]}" >/dev/null ||
     say "retro: the cleared lesson rows were not all retired"
   json=$(kpi_now "$(now)") && verdicts=$(effect_lines | jq -sc '[.[] | select(.type == "verdict" and .verdict == "regressed")]') ||
     { say "retro: kpi or the effect ledger unreadable, so no kpi row retires"; return 0; }
@@ -294,8 +291,7 @@ cmd_retro() {
   improve_check || { report_outcome FAILED "$IMPROVE_FAIL"; return 1; }
   if [ -n "$IMPROVE_LINE" ]; then say "$IMPROVE_LINE"; else why+=("$IMPROVE_WHY"); fi
   grows=$(retro_guard_rows) || rc=$?
-  [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ] || { report_outcome FAILED "lesson sigs or seen markers unreadable"; return 1; }
-  [ "$rc" -eq 0 ] || part="a lesson file did not read, so no lesson row retires"
+  case $rc in 0) ;; 3) part="a lesson file did not read, so no lesson row retires" ;; *) report_outcome FAILED "lesson sigs or seen markers unreadable"; return 1 ;; esac
   if [ -z "$grows" ]; then
     why+=("no lesson recurred" ${part:+"$part"})
     retro_retire "" "$part"
