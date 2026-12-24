@@ -7,12 +7,13 @@
 //! 64 a bad call.
 
 use super::addcheck::{self, Checks};
-use super::additem::{self, Ask, Item, Machine};
+use super::additem::{self, Ask, Item};
 use super::admitops::v;
 use super::cli::{read_shared, EX_NO};
 use super::{hold, owners};
 use crate::call::Call;
 use crate::clock;
+use crate::machine::Machine;
 use project_map::Registry;
 use std::path::{Path, PathBuf};
 

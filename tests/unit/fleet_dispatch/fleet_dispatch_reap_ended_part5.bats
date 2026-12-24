@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_reap_ended.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 203 (main run 48349454627's per-test JUnit times for these tests, plus about 15 for the ar-8628 test, 5 for the ar-10097 one and 15 for the three ar-10186 ones; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 228 (main run 48349454627's per-test JUnit times for these tests, plus about 15 for the ar-8628 test, 5 for the ar-10097 one, 15 for the three ar-10186 ones and 25 for the five ar-11170 ones; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 load 'fleet_dispatch_reap_ended'
@@ -30,8 +30,8 @@ pull_read() { WORKER_RECORD_DIR="$1" run "$REPO_ROOT/.local/bin/fleet-dispatch" 
   # Unanswered again, but the last miss before this one is older than the window: no reap saw it
   # down in between, so the count starts over instead of re-queueing.
   echo 255 > "$NOTES_FIXTURE/ssh.rc"
-  echo $(( $(date +%s) - 2000 )) > "$MISS"
-  touch -d '-1000 seconds' "$MISS"
+  echo $(( $(date +%s) - 2 * DISPATCH_HOST_DEAD )) > "$MISS"
+  touch -d "-$(( DISPATCH_HOST_DEAD + 100 )) seconds" "$MISS"
   run cmd_reap
   assert_success
   [ -n "$(qitem running fix-crash)" ] || fail "a gap in the misses re-queued the item"
@@ -46,7 +46,7 @@ pull_read() { WORKER_RECORD_DIR="$1" run "$REPO_ROOT/.local/bin/fleet-dispatch" 
   printf "OPEN -\n" > "$NOTES_FIXTURE/pr.state"
   gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; cat "$NOTES_FIXTURE/pr.state"'
   run cmd_reap
-  echo $(( $(date +%s) - 700 )) > "$MISS"
+  echo $(( $(date +%s) - DISPATCH_HOST_DEAD - 100 )) > "$MISS"
   run cmd_reap
   assert_output --partial 'requeued queue item fix-crash (its host razer-laptop is lost)'
   it=$(agent-queue show fix-crash --json)
@@ -66,7 +66,7 @@ pull_read() { WORKER_RECORD_DIR="$1" run "$REPO_ROOT/.local/bin/fleet-dispatch" 
   agent-queue move fix-crash review >/dev/null
   sed -i 's/^session: .*/&\nhost: razer-laptop/' "$(qitem review fix-crash)"
   run cmd_reap
-  echo $(( $(date +%s) - 700 )) > "$MISS"
+  echo $(( $(date +%s) - DISPATCH_HOST_DEAD - 100 )) > "$MISS"
   run cmd_reap
   assert_success
   refute_output --partial 'requeued queue item fix-crash'
@@ -77,7 +77,7 @@ pull_read() { WORKER_RECORD_DIR="$1" run "$REPO_ROOT/.local/bin/fleet-dispatch" 
 @test "reap counts no miss for a worker while this machine itself has not reached the store: the fault may be here" {
   lost_host_item
   stub store-sync-age 'exit 1'
-  mkdir -p "${MISS%/*}"; echo $(( $(date +%s) - 700 )) > "$MISS"; touch -d '-100 seconds' "$MISS"
+  mkdir -p "${MISS%/*}"; echo $(( $(date +%s) - DISPATCH_HOST_DEAD - 100 )) > "$MISS"; touch -d '-100 seconds' "$MISS"
   run cmd_reap
   assert_success
   refute_output --partial 'requeued queue item fix-crash'
@@ -91,20 +91,20 @@ pull_read() { WORKER_RECORD_DIR="$1" run "$REPO_ROOT/.local/bin/fleet-dispatch" 
 @test "reap re-queues no item of a worker only this machine cannot reach: a lease home that reaches it keeps it running (ar-10186)" {
   lost_host_item
   stub fleet-host-run 'exit 0'   # ctl-hel1's own ssh to razer-laptop answers
-  mkdir -p "${MISS%/*}"; echo $(( $(date +%s) - 700 )) > "$MISS"; touch -d '-100 seconds' "$MISS"
+  mkdir -p "${MISS%/*}"; echo $(( $(date +%s) - DISPATCH_HOST_DEAD - 100 )) > "$MISS"; touch -d '-100 seconds' "$MISS"
   run cmd_reap
   assert_success
   refute_output --partial 'requeued queue item fix-crash'
   [ -n "$(qitem running fix-crash)" ] || fail "re-queued a live item its host's other lease home still reaches"
   grep -q 'ssh .*kb@192.0.2.27' "$NOTES_FIXTURE/calls.log" || fail 'ctl-hel1 was never asked'
-  grep -q "razer-laptop has not answered here for 600s but answers ctl-hel1, so this machine's link to it is the fault" "$FLEET_DISPATCH_JOURNAL" || fail 'no log line naming the peer that reaches it'
+  grep -q "razer-laptop has not answered here for ${DISPATCH_HOST_DEAD}s but answers ctl-hel1, so this machine's link to it is the fault" "$FLEET_DISPATCH_JOURNAL" || fail 'no log line naming the peer that reaches it'
 }
 
 
 @test "reap re-queues no item of a lost-looking worker while no other lease home answers to confirm it (ar-10186)" {
   lost_host_item
   rm "$NOTES_FIXTURE/ssh.up"   # ctl-hel1 does not answer this machine either
-  mkdir -p "${MISS%/*}"; echo $(( $(date +%s) - 700 )) > "$MISS"; touch -d '-100 seconds' "$MISS"
+  mkdir -p "${MISS%/*}"; echo $(( $(date +%s) - DISPATCH_HOST_DEAD - 100 )) > "$MISS"; touch -d '-100 seconds' "$MISS"
   run cmd_reap
   assert_success
   refute_output --partial 'requeued queue item fix-crash'
@@ -116,7 +116,7 @@ pull_read() { WORKER_RECORD_DIR="$1" run "$REPO_ROOT/.local/bin/fleet-dispatch" 
 @test "reap takes no second lease home's miss as a witness when that home cannot resolve the worker's name either (ar-10186 review)" {
   lost_host_item
   stub fleet-host-run 'echo "ssh: Could not resolve hostname pc-home.lan: Name or service not known" >&2; exit 255'
-  mkdir -p "${MISS%/*}"; echo $(( $(date +%s) - 700 )) > "$MISS"; touch -d '-100 seconds' "$MISS"
+  mkdir -p "${MISS%/*}"; echo $(( $(date +%s) - DISPATCH_HOST_DEAD - 100 )) > "$MISS"; touch -d '-100 seconds' "$MISS"
   run cmd_reap
   assert_success
   [ -n "$(qitem running fix-crash)" ] || fail "a home that shares this machine's resolver fault confirmed a live worker lost"
@@ -221,7 +221,7 @@ pull_read() { WORKER_RECORD_DIR="$1" run "$REPO_ROOT/.local/bin/fleet-dispatch" 
 }
 
 
-# A headless gateway run's pane opens its transcript after its tail (gateway_launch); reap closes it
+# A headless gateway run's pane opens its transcript after its tail (gateway.rs); reap closes it
 # by the record cmd_start left in $DIR/replay, since a move to queued drops the item's session.
 @test "reap closes a headless run's replay once its item leaves review, keeps it in review on its session, and settles a running item whose replay opened" {
   project game beta "$SANDBOX/repos/game"
@@ -290,6 +290,9 @@ pull_read() { WORKER_RECORD_DIR="$1" run "$REPO_ROOT/.local/bin/fleet-dispatch" 
   f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)
   assert_equal "$(qfield "$f" status)" ok
   assert_equal "$(qfield "$f" merged)" abc123
+  # The pass listed it running, so its worker reads ahead of that list, not of this store's fresh read (ar-11170 review).
+  ! grep -q 'left for a later pass' "$FLEET_DISPATCH_JOURNAL" || fail "a close this pass pulled read as a worker ahead of this store"
+  grep -qF 'wt archive game-agent-1' "$NOTES_FIXTURE/calls.log" || fail "reap left the closed run's tree on its worker"
 }
 
 
@@ -311,6 +314,77 @@ pull_read() { WORKER_RECORD_DIR="$1" run "$REPO_ROOT/.local/bin/fleet-dispatch" 
   stub store-sync 'exit 1'
   run cmd_reap
   [ -n "$(qitem running fix-crash)" ] || fail "settled a peer host's item with no COMPLETE sync"
+}
+
+
+# 2026-12-21 (ar-11170): hp-victus closed can-we-right P256 ok at 14:09 with #6705 while its store sat in a merge conflict,
+# and razer-laptop's reap, its own store level with origin, failed the item at 14:17.
+@test "reap never fails an item its worker closed ok while that worker's store cannot reach origin, and the ok close stands (ar-11170)" {
+  blocked_worker "done" "pr=o/game#12" "merged=abc123"
+  run cmd_reap
+  assert_success
+  refute_output --partial 'failed queue item fix-crash'
+  [ -n "$(qitem running fix-crash)" ] || fail "settled an item its worker's store holds closed"
+  run cmd_reap
+  assert_equal "$(grep -c "queue item fix-crash left for a later pass: razer-laptop's store reads it done with PR o/game#12" "$FLEET_DISPATCH_JOURNAL")" 1
+  # The conflict is resolved: the worker's sync pushes, and this store takes the close from origin.
+  rm "$NOTES_FIXTURE/worker-stuck"; : > "$NOTES_FIXTURE/origin-close"
+  run cmd_reap
+  assert_success
+  f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)
+  assert_equal "$(qfield "$f" status)" ok
+  assert_equal "$(qfield "$f" pr)" 'o/game#12'
+}
+
+
+@test "reap leaves an item its worker parked in review on a PR this store has not seen (ar-11170)" {
+  blocked_worker review "pr=o/game#12"
+  run cmd_reap
+  assert_success
+  [ -n "$(qitem running fix-crash)" ] || fail "settled an item its worker's store holds in review"
+  grep -q "razer-laptop's store reads it review with PR o/game#12" "$FLEET_DISPATCH_JOURNAL" || fail 'no log line names the PR'
+}
+
+
+@test "reap leaves a worker's running item while that worker's store cannot reach origin, and fails it once it can (ar-11170)" {
+  blocked_worker running
+  run cmd_reap
+  assert_success
+  [ -n "$(qitem running fix-crash)" ] || fail "settled an item whose worker cannot push"
+  grep -q "razer-laptop's store has not reached origin.*merge conflict" "$FLEET_DISPATCH_JOURNAL" || fail 'no log line says why'
+  # Negative control: the same item, its worker's store current and still reading it running, is a run that never closed it.
+  rm "$NOTES_FIXTURE/worker-stuck"
+  run cmd_reap
+  assert_output --partial 'failed queue item fix-crash'
+  [ ! -e "$FLEET_DISPATCH_DIR/stuck/fix-crash" ] || fail "the mark outlived the wait"
+}
+
+
+@test "reap leaves a worker's item when the worker does not say what its store holds (ar-11170)" {
+  blocked_worker running
+  rm "$NOTES_FIXTURE/worker-stuck"
+  rm "$(ls "$WORKER_QUEUE"/running/*-fix-crash.md)"
+  run cmd_reap
+  assert_success
+  [ -n "$(qitem running fix-crash)" ] || fail "settled an item its worker said nothing about"
+  grep -q 'razer-laptop did not say what its store holds' "$FLEET_DISPATCH_JOURNAL" || fail 'no log line says why'
+}
+
+
+@test "reap: a worker wait that stood DISPATCH_ORPHAN_HOURS asks once, and its end drops that ask and settles the item (ar-11170)" {
+  blocked_worker running
+  run cmd_reap
+  sed -i "1s/^[0-9]*/$(( $(date +%s) - DISPATCH_ORPHAN_HOURS * 3600 ))/" "$FLEET_DISPATCH_DIR/stuck/fix-crash"
+  run cmd_reap
+  local id; id=$(agent-queue show fix-crash --json | jq -r '.ask // ""')
+  [ -n "$id" ] || fail "no ask after DISPATCH_ORPHAN_HOURS: $output"
+  assert_equal "$(sed -n 's/^status: //p' "$HOME"/.agent/asks/*/"$id".md)" pending
+  [ -n "$(qitem running fix-crash)" ] || fail "the wait's ask moved the item"
+  rm "$NOTES_FIXTURE/worker-stuck"
+  run cmd_reap
+  assert_output --partial 'failed queue item fix-crash'
+  refute_output --partial "on ask $id"
+  ! grep -qx 'status: pending' "$HOME"/.agent/asks/*/"$id".md || fail "ask $id outlived the wait it was filed for"
 }
 
 
