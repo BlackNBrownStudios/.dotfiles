@@ -33,6 +33,17 @@ held() { printf '{"resource":"%s","by":"human","since":10800,"until":%s,"why":"c
   assert_equal "$(class)" ok
 }
 
+@test "the fleet's own hold leaves it ON and is named, never Nothing is held" {
+  send 99990 "{\"state\":\"on\",\"held\":[],\"paced\":[$(held land null)],\"runs\":[\"dispatch\"],\"until\":null,\"error\":null}"
+  run "$MODULE"
+  assert_equal "$(text)" "<span color='$G'>$ON ON</span>"
+  run tip
+  refute_output --partial "Nothing is held"
+  assert_line "The fleet holds back by itself:"
+  assert_line --partial "<b>land</b> held by human"
+  assert_line "Still on: dispatch"
+}
+
 @test "a pause until released is a blue PAUSED, and the hover says who, since when and why" {
   send 99990 "{\"state\":\"paused\",\"held\":[$(held dispatch null),$(held runners null)],\"runs\":[\"land\"],\"until\":null,\"error\":null}"
   run "$MODULE"

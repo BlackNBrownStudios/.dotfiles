@@ -35,11 +35,19 @@ pub fn flow(rail: &crate::flow::Rail, needs: Option<usize>) -> Card {
         };
         let value = n.count.clone().unwrap_or_else(|| NO_DATA.into());
         levels.push(level);
-        c = c.part(&crate::reading::upper_first(n.label.full()), value, level);
+        // Under a deliberate hold the count is drawn grey, and the card is not judged by it.
+        let drawn = if n.calm && level == Level::Ok {
+            Level::Nodata
+        } else {
+            level
+        };
+        c = c.part(&crate::reading::upper_first(n.label.full()), value, drawn);
     }
     // The stage registry or the snapshot unread is said, never Flowing.
     let unread = rail.error.as_ref().or(rail.stages_error.as_ref());
     let head = match (&rail.head, unread) {
+        // A deliberate hold is said and is no fault: a neutral row would read as no data.
+        (Some(h), _) if h.tone.calm() => Some(row(h.text.full(), "", Level::Ok, None)),
         (Some(h), _) => Some(row(h.text.full(), "", h.tone.into(), None)),
         (None, Some(e)) => Some(row(
             format!("Flow not read: {}", e.full()),
@@ -102,10 +110,11 @@ pub fn inbox(rail: &crate::flow::Rail) -> Card {
     // dash already says.
     let why = why.filter(|_| n.count.is_some() && n.stop.is_none());
     let level = c.level;
+    let stop_level = if n.calm { level } else { Level::Red };
     let lines = n
         .stop
         .iter()
-        .map(|s| row(s.full(), "", level, None))
+        .map(|s| row(s.full(), "", stop_level, None))
         .chain(why.map(|w| row(w, "", level, None)))
         .chain(
             n.facts

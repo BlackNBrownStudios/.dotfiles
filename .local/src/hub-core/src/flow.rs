@@ -249,6 +249,9 @@ pub struct Node {
     /// The snapshot calls the state stopped, and no deliberate hold on the arrow leaving it is why:
     /// red.
     pub stopped: bool,
+    /// The snapshot calls the state stopped and a deliberate hold is why (`Stages::calm`): held, off
+    /// and not broken.
+    pub calm: bool,
     /// Where a click on the count goes (the chain's view): None for a count with no view of its own.
     pub to: Option<Target>,
     /// The table its panel opens: every state is a Flow section (the inbox `#flow/inbox`).
@@ -1032,14 +1035,16 @@ impl Ctx<'_> {
             .collect();
         let (problems_n, problems) = problems(s);
         let stop = s.filter(|s| stopped(s)).map(stop_text);
+        let calm = stop.is_some()
+            && crate::chain::leaving(self.stages, &st.id).is_some_and(|a| self.stages.calm(a));
         Node {
             key: st.id.clone(),
             label: Shown::name(&st.label),
             count,
             subs: vec![],
             hot: s.is_some_and(past_bound),
-            stopped: stop.is_some()
-                && !crate::chain::leaving(self.stages, &st.id).is_some_and(|a| self.stages.calm(a)),
+            stopped: stop.is_some() && !calm,
+            calm,
             to,
             table,
             stop: stop.map(|s| Shown::note(&s)),

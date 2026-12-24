@@ -619,6 +619,30 @@ fn a_deliberate_hold_is_neutral_and_a_real_stop_heads_the_rail_first() {
     assert_eq!((h.tone, h.key.as_str()), (Level::Bad, "land"));
 }
 
+/// A state the snapshot calls stopped is held, not stopped, when a deliberate hold is why.
+#[test]
+fn a_stopped_state_under_a_deliberate_hold_is_calm() {
+    let mut p = pipe(0.5);
+    let q = p.steps.iter_mut().find(|s| s.stage == "queued").unwrap();
+    q.verdict = Some("stopped".into());
+    for (by, calm) in [("human", true), ("shepherd", false)] {
+        let holds = Holds {
+            rows: vec![crate::settings_live::HoldRow {
+                resource: "dispatch".into(),
+                kind: "load".into(),
+                by: by.into(),
+                ..Default::default()
+            }],
+            ..Holds::default()
+        };
+        let st = Stages::of(Ok(agent_core::stages::fixture()), &holds);
+        let r = build(Some(&queue()), Some(p.clone()), &st);
+        let n = node_at(&r, "queued");
+        assert_eq!((n.calm, n.stopped), (calm, !calm), "{by}");
+        assert!(n.stop.is_some(), "why is said either way");
+    }
+}
+
 /// A rail with promote held by the human, land by a session's claim, and dispatch paused by a gate.
 fn switched() -> Rail {
     let row = |resource: &str, can_release| crate::settings_live::HoldRow {

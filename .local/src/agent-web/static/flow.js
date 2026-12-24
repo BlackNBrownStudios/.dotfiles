@@ -159,16 +159,16 @@ const railCap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 function railStop(e, isLink) {
   const stop = shownFull(e.stop);
   if (!stop) return "";
-  const text = !isLink ? `Stopped: ${stop}` : e.state === "held" ? railCap(stop) : `Paused: ${stop}`;
+  const text = !isLink ? `${e.calm ? "Held" : "Stopped"}: ${stop}` : e.state === "held" ? railCap(stop) : `Paused: ${stop}`;
   return `<div class="rstop">${esc(text)}</div>` + (isLink && e.switch === "locked" ? `<div class="muted">A session's claim: its holder releases it.</div>` : "");
 }
 
 // The picked entry's state as its head's pill: a link's own word (on, held, paused), a state's
-// stopped or past bound, else ok; in the rail's tone.
+// stopped, past bound or held on purpose, else ok; in the rail's tone, a deliberate hold's grey.
 function railPill(e, isLink) {
   const tone = railTone(e);
-  const word = isLink ? (e.state === "on" && e.hot ? "past bound" : e.state) : e.stopped ? "stopped" : e.hot ? "past bound" : "ok";
-  return statePill(word, tone || "ok");
+  const word = isLink ? (e.state === "on" && e.hot ? "past bound" : e.state) : e.stopped ? "stopped" : e.hot ? "past bound" : e.calm ? "held" : "ok";
+  return statePill(word, tone || (e.calm ? "neutral" : "ok"));
 }
 
 // The picked entry's panel on Work, a card: its head (title and count, state pill, the stage's

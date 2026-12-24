@@ -222,17 +222,19 @@ pulse() { printf "<span color='%s'>%s</span>" "$1" "$ICON"; }
   assert_equal "$(class)" warn
 }
 
-@test "a paused fleet opens the hover with it and keeps the heart's colour; any other state adds no line" {
+@test "held runners open the hover with it and keep the heart's colour; any other hold adds no line" {
   feed d:hosts=2 o=2
-  for state in on partly unknown; do
-    printf 'agents/main/summary/bar {"as_of":99990,"fleet":{"state":"%s"}}\n' "$state" > "$FX/msgs"
+  for held in '' '{"resource":"dispatch"}' '{"resource":"promote"}'; do
+    printf 'agents/main/summary/bar {"as_of":99990,"fleet":{"state":"partly","held":[%s]}}\n' "$held" > "$FX/msgs"
     rm -f "$CHAIN_CACHE"
     run "$MODULE"
-    refute_output --partial "Fleet paused"
+    refute_output --partial "Runners held"
   done
-  printf 'agents/main/summary/bar {"as_of":99990,"fleet":{"state":"paused"}}\n' > "$FX/msgs"
-  rm -f "$CHAIN_CACHE"
-  run "$MODULE"
-  assert_equal "$(jq -r .text <<< "$output")" "<span color='$R'>$ICON</span>"
-  assert_equal "$(jq -r '.tooltip | split("\n")[0]' <<< "$output")" "<span color='#6cb6ff'>Fleet paused: watch results may be old</span>"
+  for key in held paced; do
+    printf 'agents/main/summary/bar {"as_of":99990,"fleet":{"state":"partly","%s":[{"resource":"runners"}]}}\n' "$key" > "$FX/msgs"
+    rm -f "$CHAIN_CACHE"
+    run "$MODULE"
+    assert_equal "$(jq -r .text <<< "$output")" "<span color='$R'>$ICON</span>"
+    assert_equal "$(jq -r '.tooltip | split("\n")[0]' <<< "$output")" "<span color='#6cb6ff'>Runners held: watch results may be old</span>"
+  done
 }

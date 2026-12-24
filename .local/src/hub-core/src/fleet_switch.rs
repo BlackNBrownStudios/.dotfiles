@@ -41,17 +41,33 @@ pub struct Held {
     pub why: Shown,
 }
 
+impl Held {
+    fn of(h: &Hold) -> Held {
+        Held {
+            resource: h.resource.clone(),
+            by: h.by.clone(),
+            since: h.since,
+            until: h.until,
+            why: h.reason.clone(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct FleetSwitch {
     pub state: State,
     pub held: Vec<Held>,
+    /// The other holds on `RUNS`, the fleet's own `load` ones and a session's claim. They stop their
+    /// resource too, so it is not in `runs`, but nobody turned the fleet off: `state` ignores them.
+    pub paced: Vec<Held>,
     /// The resources of `RUNS` with no hold; empty when the holds could not be read.
     pub runs: Vec<&'static str>,
     /// When a pause ends by itself: the first of its `PAUSE` holds to run out. None while the
     /// fleet is not paused, or when every one of them stands until released.
     pub until: Option<i64>,
     /// Why the holds could not be read.
-    pub error: Option<String>,
+    #[serde(serialize_with = "crate::display::as_text_opt")]
+    pub error: Option<Shown>,
 }
 
 impl FleetSwitch {
@@ -60,41 +76,31 @@ impl FleetSwitch {
             Ok(h) => h,
             Err(e) => {
                 return FleetSwitch {
-                    error: Some(e),
+                    error: Some(Shown::note(&e)),
                     ..FleetSwitch::default()
                 }
             }
         };
-        let stops = |r: &str| {
-            holds
-                .iter()
-                .find(|h| h.resource == r && holds::deliberate(&h.kind, &h.by) && !h.over(now))
-        };
+        let on = |r: &str| holds.iter().find(|h| h.resource == r && !h.over(now));
+        let stops = |r: &str| on(r).filter(|h| holds::deliberate(&h.kind, &h.by));
         let paused = PAUSE.iter().all(|r| stops(r).is_some());
-        let held: Vec<Held> = RUNS
-            .iter()
-            .filter_map(|r| stops(r))
-            .map(|h| Held {
-                resource: h.resource.clone(),
-                by: h.by.clone(),
-                since: h.since,
-                until: h.until,
-                why: h.reason.clone(),
-            })
-            .collect();
+        let (held, paced): (Vec<&Hold>, Vec<&Hold>) =
+            (RUNS.iter().filter_map(|r| on(r))).partition(|h| holds::deliberate(&h.kind, &h.by));
+        let rows = |hs: Vec<&Hold>| hs.into_iter().map(Held::of).collect::<Vec<_>>();
         FleetSwitch {
             state: match (paused, held.is_empty()) {
                 (true, _) => State::Paused,
                 (_, true) => State::On,
                 _ => State::Partly,
             },
-            runs: RUNS.into_iter().filter(|r| stops(r).is_none()).collect(),
+            runs: RUNS.into_iter().filter(|r| on(r).is_none()).collect(),
             until: PAUSE
                 .iter()
                 .filter_map(|r| stops(r)?.until)
                 .min()
                 .filter(|_| paused),
-            held,
+            held: rows(held),
+            paced: rows(paced),
             error: None,
         }
     }
@@ -174,7 +180,11 @@ mod tests {
         // The human's own hold on promote is kind load by default, and is no pacing.
         assert_eq!(state(vec![load.clone()]), State::Partly);
         load.by = "shepherd".into();
-        assert_eq!(state(vec![load]), State::On);
+        // On, and the hold is named: promote does not run while the fleet paces itself.
+        let f = FleetSwitch::of(Ok(vec![load]), NOW);
+        assert_eq!((f.state, f.held.len()), (State::On, 0));
+        assert_eq!(f.paced[0].resource, "promote");
+        assert!(!f.runs.contains(&"promote"));
         assert_eq!(state(vec![hold("land", "claim", None)]), State::On);
         assert_eq!(state(vec![hold("gpu", "resource", None)]), State::On);
         let over = hold("dispatch", "resource", Some(NOW));
@@ -195,7 +205,7 @@ mod tests {
     fn unreadable_holds_are_unknown_never_on() {
         let f = FleetSwitch::of(Err("denied".into()), NOW);
         assert_eq!(
-            (f.state, f.error.as_deref()),
+            (f.state, f.error.as_ref().map(Shown::full)),
             (State::Unknown, Some("denied"))
         );
         assert_eq!(f.word().1, Level::Warn);

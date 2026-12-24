@@ -31,22 +31,28 @@ IFS=$'\x1f' read -r state until runs error < <(jq -r '.fleet // {}
   | [.state // "", .until // "", (.runs // [] | join(", ")), .error // ""]
   | map(tostring | gsub("[\u001f\n]"; " ")) | join("\u001f")' <<< "$BAR_DOC")
 
-holds=''
-while IFS=$'\x1f' read -r resource by since ends why; do
-  holds+=$'\n'"<b>$(pango_esc "$resource")</b> held by $(pango_esc "${by:-nobody named}")"
-  [ -z "$since" ] || holds+=" since $(when_at "$since")"
-  if [ -n "$ends" ]; then holds+=", ends $(when_at "$ends")"; else holds+=", until released"; fi
-  [ -z "$why" ] || holds+=": $(pango_esc "$why")"
-# bounded: at most the four resources hub-core names
-done < <(jq -r '.fleet.held[]? | [.resource, .by, .since // "", .until // "", .why // ""]
-  | map(tostring | gsub("[\u001f\n]"; " ")) | join("\u001f")' <<< "$BAR_DOC")
+# hold_lines <held|paced>: a line per hold, each led by a newline.
+hold_lines() {
+  local holds='' resource by since ends why
+  while IFS=$'\x1f' read -r resource by since ends why; do
+    holds+=$'\n'"<b>$(pango_esc "$resource")</b> held by $(pango_esc "${by:-nobody named}")"
+    [ -z "$since" ] || holds+=" since $(when_at "$since")"
+    if [ -n "$ends" ]; then holds+=", ends $(when_at "$ends")"; else holds+=", until released"; fi
+    [ -z "$why" ] || holds+=": $(pango_esc "$why")"
+  # bounded: at most the four resources hub-core names
+  done < <(jq -r --arg k "$1" '.fleet[$k][]? | [.resource, .by, .since // "", .until // "", .why // ""]
+    | map(tostring | gsub("[\u001f\n]"; " ")) | join("\u001f")' <<< "$BAR_DOC")
+  printf '%s' "$holds"
+}
+holds="$(hold_lines held)" paced="$(hold_lines paced)"
+paced="${paced:+$'\n\n'The fleet holds back by itself:$paced}"
 still="${runs:+$'\n\n'Still on: $(pango_esc "$runs")}"
 
 case "$state" in
-  on) emit "$(paint "$C_GRN" "$ICON_ON ON")" "$title  on"$'\n'"Nothing is held" ok ;;
+  on) emit "$(paint "$C_GRN" "$ICON_ON ON")" "$title  on${paced:-$'\n'Nothing is held}${paced:+$still}" ok ;;
   paused)
     end="${until:+ until $(when_at "$until")}"
-    emit "$(paint "$C_PAUSED" "$ICON_HELD PAUSED$end")" "$title  paused on purpose${end:-, until released}"$'\n'"$holds$still" held ;;
-  partly) emit "$(paint "$C_PAUSED" "$ICON_HELD PARTLY")" "$title  partly held"$'\n'"$holds$still" held ;;
+    emit "$(paint "$C_PAUSED" "$ICON_HELD PAUSED$end")" "$title  paused on purpose${end:-, until released}"$'\n'"$holds$paced$still" held ;;
+  partly) emit "$(paint "$C_PAUSED" "$ICON_HELD PARTLY")" "$title  partly held"$'\n'"$holds$paced$still" held ;;
   *) waybar_unknown "$ICON_ON" "$title  not read:" "${error:-summary/bar has no fleet state yet: the lease holder runs an older hub}" ;;
 esac

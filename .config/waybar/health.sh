@@ -112,9 +112,9 @@ else
     ((figs[i] == 0)) || head+="${head:+, }${figs[i]} ${WORD[2 - i],,}"
   done
 fi
-# While the fleet is paused its watch runner is off too, so a red here may be an old answer. The fleet
+# While the runners are held the watch runner is off too, so a red here may be an old answer. The fleet
 # chip says when the state could not be read, so this line does not.
 paused=''
-retained_bar && [ "$(jq -r '.fleet.state // ""' <<< "$BAR_DOC")" = paused ] &&
-  paused="$(paint "$C_PAUSED" "Fleet paused: watch results may be old")"$'\n'
+retained_bar && jq -e 'any(.fleet | .held[]?, .paced[]?; .resource == "runners")' <<< "$BAR_DOC" > /dev/null &&
+  paused="$(paint "$C_PAUSED" "Runners held: watch results may be old")"$'\n'
 emit "$(paint "${LEVEL_COLOUR[$overall]}" "$ICON")" "$paused$title  $dots  $head"$'\n\n'"<tt>${body%$'\n'}</tt>" "${LEVEL_CLASS[$overall]}"
