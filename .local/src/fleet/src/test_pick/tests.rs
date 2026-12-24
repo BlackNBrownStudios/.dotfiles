@@ -281,6 +281,22 @@ fn bin_links_resolve_each_link_to_its_repo_path() {
 
 const T: &str = "tests/x.bats";
 
+/// sandbox.bash points agent-core settings at the registry fixture for every test, so a change to
+/// it picks a test that runs `agent-core settings` without naming the fixture (ar-10904); another
+/// fixture's change, or the command only in a comment, does not.
+#[test]
+fn a_settings_fixture_change_picks_a_test_that_runs_agent_core_settings() {
+    let fx = Fx::plain("settings-reader");
+    let reg = "tests/fixtures/settings/settings.json";
+    let runs = r#"[ "$(agent-core settings keys | wc -l)" -eq 3 ]"#;
+    assert!(fx.picks(reg, T, runs));
+    assert!(fx.picks(reg, T, "run agent-core settings default x"));
+    assert!(fx.picks(&format!("{reg}\nother/file.sh"), T, runs));
+    assert!(!fx.picks("tests/fixtures/flow/flow.json", T, runs));
+    assert!(!fx.picks(reg, T, "# agent-core settings keys\nrun true"));
+    assert!(!fx.picks(reg, T, "run my-agent-core settings keys"));
+}
+
 /// A file a test loads picks it, with or without .bash, and so does a file that one loads.
 #[test]
 fn a_file_a_test_loads_picks_it_with_or_without_bash_and_so_does_a_file_that_one_loads() {
