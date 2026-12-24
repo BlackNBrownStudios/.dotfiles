@@ -39,14 +39,14 @@ no_events() { [ -z "$(ls -A "$AGENT_QUEUE_DIR/events" 2>/dev/null)" ] || fail "a
   game_ready
   asked_add mine
   stub agent-hold 'exit 1'   # the kick's own read of the switch; the queue reads the checkout's agent-hold
-  "$REPO_ROOT/.local/bin/agent-hold" set dispatch --by human --until released "a test hold" >/dev/null
+  AGENT_CALLER_FAKE='{"kind":"human"}' "$REPO_ROOT/.local/bin/agent-hold" set dispatch --by human --until released "a test hold" >/dev/null
   kick
   assert_success
   assert_not_called 'wt new'
   [ -n "$(qitem queued mine)" ] || fail "a start asked under the hold moved the item"
   no_events
   assert_output --partial 'dispatch is held'
-  "$REPO_ROOT/.local/bin/agent-hold" release dispatch --by human >/dev/null
+  AGENT_CALLER_FAKE='{"kind":"human"}' "$REPO_ROOT/.local/bin/agent-hold" release dispatch --by human >/dev/null
   stub agent-hold 'exit 0'
   export ACCT_FLEET_CAP=6
   fleet_state 6

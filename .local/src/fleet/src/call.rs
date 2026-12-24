@@ -112,11 +112,26 @@ pub fn whole<T: std::str::FromStr>(c: &Call, flag: &str) -> Result<T, String> {
         .map_err(|_| format!("{}: {flag} is a whole number", c.op))
 }
 
-/// One answer line on stdout: the bytes, then a newline. A closed pipe is no error.
+/// One answer line on stdout: the bytes, then a newline. A write that fails is not said: an op whose
+/// reader takes a short answer for a whole one uses `answer`.
 pub fn emit(out: impl AsRef<[u8]>) {
+    let _ = answer(out);
+}
+
+/// `emit`, failing when the line was not written whole (a full disk under a redirect). A closed pipe
+/// is no error: its reader has what it wanted.
+pub fn answer(out: impl AsRef<[u8]>) -> Result<(), String> {
     let mut o = std::io::stdout().lock();
-    let _ = o.write_all(out.as_ref());
-    let _ = o.write_all(b"\n");
+    let wrote = o
+        .write_all(out.as_ref())
+        .and_then(|()| o.write_all(b"\n"))
+        .and_then(|()| o.flush());
+    match wrote {
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
+            Err(format!("the answer was not written: {e}"))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// A bash tool's `say`: `<tool>: <msg>` on stderr; SAY_QUIET=1 drops it, as it does there.

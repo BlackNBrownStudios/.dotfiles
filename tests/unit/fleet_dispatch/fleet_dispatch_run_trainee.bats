@@ -14,10 +14,6 @@ load 'fleet_dispatch_run_trainee'
   stub fleet-shepherd 'echo "infra: k3s nodes red"'
   gateway_up
   agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #pts/1" >/dev/null
-  HARNESSES=$DISPATCH_HARNESSES   # the sourced copy read the map's path before harness_ready set it
-  run harness_spends_gateway gotrain; assert_success
-  run harness_spends_gateway codex; assert_failure
-  run harness_spends_gateway lazer-reserve; assert_success
   harness_set '.harnesses.gotrain.launcher = "codex"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   # The floor and route let t-one through to the start; what refuses it there is the launcher's own allowlist guard.
@@ -52,8 +48,8 @@ load 'fleet_dispatch_run_trainee'
   for k in rs crate gone word; do
     refute_output --partial "started queue item tr-$k on gotrain"
   done
-  # Each refusal is the public check's own.
-  pub() { run trainee_public_why "{\"project\":\"game\",\"title\":\"fix $1\",\"task\":\"fix $1\"}"; }
+  # Each refusal here is the public check's: the item passes every row test before it.
+  pub() { run trainee_why "{\"project\":\"game\",\"tags\":\"tier1\",\"points\":1,\"title\":\"fix $1\",\"task\":\"fix $1\"}"; }
   pub crate/src/main.rs; assert_failure; assert_output 'it names crate/src/main.rs, which is no markdown file, nor a shell or bats file outside a cargo or npm tree'
   pub crate/build.sh; assert_failure; assert_output 'it names crate/build.sh, which is no markdown file, nor a shell or bats file outside a cargo or npm tree'
   # Editing markdown needs no cargo or npm, so a crate's or a package's README passes, and naming it
@@ -75,7 +71,7 @@ load 'fleet_dispatch_run_trainee'
   pub 'scripts/setup and its unit@<name>.service.d/x.conf'; assert_success
   # A row that names no file reaches a trainee, so its brief names the files the diff review takes,
   # with the repo's cargo and npm trees, and the way out when the task needs another (ar-5117).
-  run trainee_brief '{"project":"game","task":"fix the menu"}'
+  HARNESSES=$DISPATCH_HARNESSES run item_brief '{"project":"game","task":"fix the menu"}' gotrain
   assert_success
   assert_line --index 0 'fix the menu'
   assert_output --partial 'in no directory holding a Cargo.toml or package.json (crate, web), and leave no scratch file'
