@@ -7,9 +7,10 @@ use std::{
     path::PathBuf,
 };
 
-const MIN_CLEAN: usize = 3;
+const MIN_CLEAN: usize = 3; // mechanism: the fewest days whose median one odd day cannot set
 
 /// The bands, set from the replay of 2026-12-03 to 12-22 (ar-11619): `kblab usage tokens check --cost`.
+#[derive(Default)]
 pub(super) struct Bands {
     /// Percent a lane's cost per reply may rise.
     pub reply: f64,
@@ -138,9 +139,12 @@ struct Clean {
     tripped: usize,
 }
 
+#[derive(Default)]
 struct Judged {
     worse: Vec<String>,
     said: Vec<String>,
+    /// The model families with a finding: the day is no baseline for them.
+    tripped: BTreeSet<String>,
 }
 
 fn cents(usd: f64) -> String {
@@ -180,53 +184,38 @@ fn why(now: &Point, clean: &VecDeque<Point>) -> String {
     out
 }
 
-/// Judge one day against the clean days before it, and return the families that tripped.
-fn judge(day: &Value, clean: &BTreeMap<String, Clean>, b: &Bands) -> (Judged, BTreeSet<String>) {
-    let mut j = Judged {
-        worse: Vec::new(),
-        said: Vec::new(),
-    };
-    let mut tripped = BTreeSet::new();
-    let lanes = replies(day, b.replies)
-        .into_iter()
-        .map(|(k, p)| (k, p, b.reply, true));
-    let landed = tasks(day).into_iter().map(|(k, p)| (k, p, b.task, false));
-    for (key, p, band, reply) in lanes.chain(landed) {
-        let name = if reply {
-            format!("{key} reply")
-        } else {
-            format!("{key} landed task")
-        };
-        let fam = || key.split(' ').next().unwrap_or("").to_string();
-        if !reply && p.n < b.tasks {
-            j.said.push(format!(
-                "{name}: {} landed, not compared under {}",
-                p.n, b.tasks
-            ));
-            continue;
-        }
+impl Judged {
+    fn trip(&mut self, key: &str, text: String) {
+        self.worse.push(text);
+        self.tripped
+            .insert(key.split(' ').next().unwrap_or("").to_string());
+    }
+
+    /// Cache rewritten with no pause is a fault at any price, so it needs no baseline.
+    fn rewrites(&mut self, key: &str, p: &Point, limit: f64) {
         let share = 100.0 * p.rewrites.values().sum::<f64>() / (p.value * p.n);
-        if reply && share > b.rewrite {
+        if share > limit {
             let who = top(&p.rewrites).map(|(m, _)| m).unwrap_or("?");
-            j.worse.push(format!("{key}: {share:.0}% of its cost is cache rewritten with no pause to explain it (limit {:.0}%), most on {who}", b.rewrite));
-            tripped.insert(fam());
+            self.trip(key, format!("{key}: {share:.0}% of its cost is cache rewritten with no pause to explain it (limit {limit:.0}%), most on {who}"));
         }
-        let empty = Clean::default();
-        let c = clean.get(&key).unwrap_or(&empty);
-        let money = |v: f64| if reply { cents(v) } else { format!("${v:.2}") };
+    }
+
+    /// The day's value against the median of the clean days.
+    fn compare(&mut self, key: &str, unit: &Unit, p: &Point, c: &Clean) {
+        let (name, money) = (format!("{key} {}", unit.name), unit.money);
         let med = median(c.points.iter().map(|p| p.value).collect())
             .filter(|_| c.points.len() >= MIN_CLEAN);
         let Some(med) = med else {
             if c.tripped >= MIN_CLEAN {
-                j.worse.push(format!("{name}: no clean baseline to compare with, {} tripped (fix the cause, or accept the new cost with TOKENS_BASELINE_FROM)", c.tripped));
+                self.worse.push(format!("{name}: no clean baseline to compare with, {} tripped (fix the cause, or accept the new cost with TOKENS_BASELINE_FROM)", c.tripped));
             } else {
-                j.said.push(format!(
+                self.said.push(format!(
                     "{name} {} (baseline {} days)",
                     money(p.value),
                     c.points.len()
                 ));
             }
-            continue;
+            return;
         };
         let pct = 100.0 * (p.value - med) / med;
         let text = format!(
@@ -234,19 +223,53 @@ fn judge(day: &Value, clean: &BTreeMap<String, Clean>, b: &Bands) -> (Judged, BT
             money(p.value),
             money(med)
         );
-        if pct > band {
-            let of = if reply {
-                why(&p, &c.points)
-            } else {
-                format!(", {} landed", p.n)
-            };
-            j.worse.push(text + &of);
-            tripped.insert(fam());
+        if pct > unit.band {
+            self.trip(key, text + &(unit.of)(p, &c.points));
         } else {
-            j.said.push(text);
+            self.said.push(text);
         }
     }
-    (j, tripped)
+}
+
+/// How a reply and a landed task differ: the name, the band, the money format and what a rise is made of.
+struct Unit {
+    name: &'static str,
+    band: f64,
+    money: fn(f64) -> String,
+    of: fn(&Point, &VecDeque<Point>) -> String,
+}
+
+/// Judge one day against the clean days before it.
+fn judge(day: &Value, clean: &BTreeMap<String, Clean>, b: &Bands) -> Judged {
+    let mut j = Judged::default();
+    let none = Clean::default();
+    let reply = Unit {
+        name: "reply",
+        band: b.reply,
+        money: cents,
+        of: why,
+    };
+    for (key, p) in replies(day, b.replies) {
+        j.rewrites(&key, &p, b.rewrite);
+        j.compare(&key, &reply, &p, clean.get(&key).unwrap_or(&none));
+    }
+    let task = Unit {
+        name: "landed task",
+        band: b.task,
+        money: |v| format!("${v:.2}"),
+        of: |p, _| format!(", {} landed", p.n),
+    };
+    for (key, p) in tasks(day) {
+        if p.n < b.tasks {
+            j.said.push(format!(
+                "{key} landed task: {} landed, not compared under {}",
+                p.n, b.tasks
+            ));
+        } else {
+            j.compare(&key, &task, &p, clean.get(&key).unwrap_or(&none));
+        }
+    }
+    j
 }
 
 /// The day's cost and sessions, and the kind of work that grew most against the median of the days before.
@@ -325,7 +348,7 @@ pub(super) fn check(files: &[PathBuf], newest: &Value, b: &Bands) -> (i32, Strin
     }
     let mut clean: BTreeMap<String, Clean> = BTreeMap::new();
     for day in &days {
-        let (_, tripped) = judge(day, &clean, b);
+        let tripped = judge(day, &clean, b).tripped;
         let landed = tasks(day).into_iter().filter(|(_, p)| p.n >= b.tasks);
         for (key, p) in replies(day, b.replies).into_iter().chain(landed) {
             let out = tripped.contains(key.split(' ').next().unwrap_or(""));
@@ -340,7 +363,7 @@ pub(super) fn check(files: &[PathBuf], newest: &Value, b: &Bands) -> (i32, Strin
             }
         }
     }
-    let (mut j, _) = judge(newest, &clean, b);
+    let mut j = judge(newest, &clean, b);
     let blind = unpriced(newest, b.replies);
     let code = if blind.is_some() { 2 } else { 0 };
     j.said.splice(0..0, blind.clone());

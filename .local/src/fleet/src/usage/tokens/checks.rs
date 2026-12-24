@@ -456,6 +456,7 @@ mod tests {
             origin_min: 20.0,
             trip: vec!["BadRequestError".into()],
             gateway_min: 1.0,
+            cost: Default::default(),
         }
     }
     #[test]
