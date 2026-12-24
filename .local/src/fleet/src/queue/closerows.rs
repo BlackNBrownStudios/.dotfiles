@@ -236,7 +236,7 @@ pub(super) fn close_merged(
             let now = close(id);
             if now.0 == 0 {
                 *was = now;
-            } else if now.1.contains(NO_OPEN) {
+            } else if now.1.contains(NO_OPEN) && closed_done(n, id, board) {
                 *was = (0, format!("rows: {id} closed with its children"));
             } else {
                 continue;
@@ -245,6 +245,21 @@ pub(super) fn close_merged(
         }
     }
     said
+}
+
+/// Notes lists `id` closed done today, not dropped: a retried close that matched no open row met a parent its last
+/// child closed, not one dropped or gone in the meantime, which keeps its un-started line and hint.
+fn closed_done(n: &dyn Notes, id: &str, board: &str) -> bool {
+    let (rc, out) = story::call(n, "", &["board", "--json", "--done-days", "1", "--id", id]);
+    let feed = json::parse(&out).filter(|_| rc == 0).unwrap_or(Value::Null);
+    let hit = |r: &Value| {
+        let gone = (r.at("marker").as_str().unwrap_or("").split(' '))
+            .any(|w| w.starts_with("dropped:") || w.starts_with("dup:"));
+        r.at("id").as_str() == Some(id)
+            && (board.is_empty() || r.at("project").as_str() == Some(board))
+            && !gone
+    };
+    feed.at("done").items().iter().any(hit)
 }
 
 /// What the op `c` names says, a line each, once its rows are closed: reclose reads it.
@@ -659,10 +674,12 @@ mod tests {
     }
 
     /// A notes whose parent `ar-1` closes only after its child `ar-2`: by its own `done`, or, with
-    /// `spent`, with the child, as notes does when no live item holds the parent.
+    /// `spent`, with the child, as notes does when no live item holds the parent; `marker` is the
+    /// closed parent's in the done feed (a `dropped:` one was dropped, not closed).
     struct Kin {
         done: std::cell::RefCell<Vec<String>>,
         spent: bool,
+        marker: &'static str,
     }
 
     impl Notes for Kin {
@@ -673,6 +690,11 @@ mod tests {
             let mut done = self.done.borrow_mut();
             let child = done.iter().any(|d| d == "ar-2");
             match args {
+                ["board", "--json", "--done-days", ..] if self.spent && child => (
+                    0,
+                    format!(r#"{{"done":[{{"project":"ar","id":"ar-1","marker":"{}"}}]}}"#, self.marker),
+                ),
+                ["board", "--json", "--done-days", ..] => (0, r#"{"done":[]}"#.into()),
                 ["board", ..] => (0, r#"{"rows":[{"project":"ar","id":"ar-1","owner":"agent"},{"project":"ar","id":"ar-2","owner":"agent"},{"project":"ar","id":"ar-3","owner":"agent"}]}"#.into()),
                 [.., "done", "ar-1", "--proof", _] if !child => (1, "x: 1 open child row(s) (ar-2)".into()),
                 [.., "done", "ar-1", "--proof", _] if self.spent => (1, "no open task matches 'ar-1' in ar".into()),
@@ -690,21 +712,49 @@ mod tests {
 
     #[test]
     fn close_merged_closes_a_parent_named_before_its_child() {
-        let kin = |spent| Kin {
+        let kin = |spent, marker| Kin {
             done: std::cell::RefCell::new(Vec::new()),
             spent,
+            marker,
         };
-        let n = kin(false);
+        let n = kin(false, "");
         let said = close_merged(&n, "s", "", "", "pr:5", &["ar-1", "ar-2"], &none);
         assert_eq!(said[0], (0, "rows: closed ar-1 on ar".to_string()));
         assert_eq!(*n.done.borrow(), ["ar-2", "ar-1"]);
-        let said = close_merged(&kin(true), "s", "", "", "pr:5", &["ar-1", "ar-2"], &none);
+        let said = close_merged(
+            &kin(true, ""),
+            "s",
+            "",
+            "",
+            "pr:5",
+            &["ar-1", "ar-2"],
+            &none,
+        );
         assert_eq!(
             said[0],
             (0, "rows: ar-1 closed with its children".to_string())
         );
+        // NEGATIVE CONTROL: a parent the done feed shows dropped, not closed, keeps its un-started line.
+        let said = close_merged(
+            &kin(true, "dropped:2026-12-23"),
+            "s",
+            "",
+            "",
+            "pr:5",
+            &["ar-1", "ar-2"],
+            &none,
+        );
+        assert_eq!((said[0].0, said[1].0), (UNSTARTED, 0));
         // NEGATIVE CONTROL: the child is not named, so the parent stays un-started.
-        let said = close_merged(&kin(false), "s", "", "", "pr:5", &["ar-1", "ar-3"], &none);
+        let said = close_merged(
+            &kin(false, ""),
+            "s",
+            "",
+            "",
+            "pr:5",
+            &["ar-1", "ar-3"],
+            &none,
+        );
         assert_eq!((said[0].0, said[1].0), (UNSTARTED, 0));
     }
 

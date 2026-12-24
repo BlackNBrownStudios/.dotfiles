@@ -217,7 +217,7 @@ impl Land {
                 self.record_more()
             }
             // A re-run on an item already done: its first run could not close a row it takes, or something moved it.
-            "rerun" => {
+            "rerun" if !self.c.partial => {
                 self.close_rows(&self.taken_rows());
                 Ok(String::new())
             }
