@@ -1163,10 +1163,9 @@ STUB
   assert_success
   assert_line --index 0 '~: rebuilt q (cargo build --release)'
   assert_line --index 1 --regexp '^~/\.dotfiles: fast-forwarded main '
-  # The incoming head's build ran before the move; the pass's own build of the new head is a no-op.
+  # The incoming head's build ran before the move; the pass's own build of the new head has nothing to compile and runs no cargo.
   run grep '^cargo' "$NOTES_FIXTURE/calls.log"
-  assert_output "$(printf '%s\n' "cargo in $(build_dir)/src/.local/src/fleet into $(build_dir)/target/.local/src, checkout unmoved" \
-    "cargo in $(build_dir)/src/.local/src/fleet into $(build_dir)/target/.local/src, checkout moved")"
+  assert_output "cargo in $(build_dir)/src/.local/src/fleet into $(build_dir)/target/.local/src, checkout unmoved"
   ! compgen -G "$PUB/.local/src/target/release/q.new.*" >/dev/null || fail 'the copy was left beside the binary'
   run "$HOME/.local/bin/q"
   assert_success
@@ -1178,7 +1177,7 @@ STUB
   assert_success
   refute_output --partial 'rebuilt'
   run grep -c '^cargo' "$NOTES_FIXTURE/calls.log"
-  assert_output 2
+  assert_output 1
 }
 
 @test "negative control: a merge a local file will refuse builds no incoming head and puts nothing in the checkout (ar-8495, ar-9873)" {
