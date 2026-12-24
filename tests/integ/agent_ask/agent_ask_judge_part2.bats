@@ -90,6 +90,7 @@ load 'common'
   check not-grounded take-recommend ship_deploy
   check against-precedent human against-precedent
   check fleet-scope human fleet-scope
+  check ci-capacity human ci-capacity
   check ship_deploy take-recommend ship_deploy
   check other take-recommend other
 }
@@ -127,6 +128,26 @@ load 'common'
   # negative control: the same type and level with the criterion clear is answered
   fake_judge "$(SCORE_TYPE=proceed_or_hold SCORE_LEVEL=fleet score proceed_or_hold)"
   id="$("$AGENT_ASK" post --project demo --options 'a=go on with the phase|b=hold the phase' --recommend a --context 'the phase is scoped' 'Continue the phase?' 2>/dev/null)"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: answered'
+  assert_line 'answered_by: judge'
+}
+
+@test "judge: an ask that sizes CI stays open for the human, whatever type the judge gives it (ar-11485)" {
+  export AGENT_ASK_DELAY_RULES=engineering_design@repo=0
+  sandbox_runner_on ask-judge
+  fake_judge "$(SCORE_TYPE=engineering_design SCORE_LEVEL=repo score ci-capacity)"
+  local id; id="$("$AGENT_ASK" post --project demo --options 'a=leave the runner pool at 88|b=cut the pool to 60' --recommend a \
+    --context 'the capped shards were not CPU-starved' 'Leave the runner pool at 88?' 2>/dev/null)"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'
+  assert_line 'judge: human'
+  assert_line 'judge_rule: ci-capacity'
+  assert_line 'judge_type: engineering_design'
+  assert_line 'judge_evidence: q ci-capacity'
+  # negative control: the same type and level with the criterion clear is answered
+  fake_judge "$(SCORE_TYPE=engineering_design SCORE_LEVEL=repo score engineering_design)"
+  id="$("$AGENT_ASK" post --project demo --options 'a=split the slow test file|b=leave it whole' --recommend a --context 'one file is heavier than its weight' 'Split the slow test file?' 2>/dev/null)"
   run "$AGENT_ASK" show "$id"
   assert_line 'status: answered'
   assert_line 'answered_by: judge'

@@ -67,6 +67,7 @@ inbox outbox	tool
 inbox split	tool
 inbox tags	tool
 intake apply	row
+intake captures-restore	row
 intake change	row
 intake inbox-drop	row
 intake inbox-edit	row
@@ -95,6 +96,7 @@ item set	tool
 item show	tool
 item start	row
 land merge	tool
+land unjam	tool
 lease log	tool
 lease renew	row
 lease show	tool

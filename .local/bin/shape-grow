@@ -87,11 +87,12 @@ the same indexes the copy check uses, never a second checker. It prints `<repo>_
 name another file of its language defines with a body 85% alike (2 or more body lines; Rust counts here, where a
 body that differs keeps a namesake out), a constant
 assigned the same value in another file, a run of `block-lines` significant lines that stands in another
-file (blocks also read TypeScript, JavaScript and C#, and a `function` declaration in the first two is a function). The tree is <ref> (default HEAD) and the conf is the repo's COPY_CONF there, else
+file (blocks also read TypeScript, JavaScript and C#, where the lines of a multi-line `import {` or `export {` list and
+lines that only close JSX tags or brackets are compared but not counted; a `function` declaration in the first two is a function). The tree is <ref> (default HEAD) and the conf is the repo's COPY_CONF there, else
 the defaults below; --conf names one. It also prints `<repo>_fn_over_cap=N`, the functions over their cap (SIZE_CONF at <ref>, else
 LIMIT) in every file the grow check reads: the list that only shrinks, summed by fleet-bench's fn_over_cap KPI, whose
-bar is in kpi-thresholds, so --check leaves it out. --long lists those functions, longest first, as
-`<length> <path>:<line> <name>`: what a burn-down session splits next. --check reads the baseline (--baseline, else $COPY_STOCK_BASELINE,
+bar is FN_OVER_CAP in kpi.rs, so --check leaves it out. --long lists those functions, longest first, as
+`<length> <path>:<line> <name>`: what a session splits next. --check reads the baseline (--baseline, else $COPY_STOCK_BASELINE,
 else ~/.config/agentctl/copy-stock-baseline: `key=N` lines, `#` comments, the format of ledger-baseline)
 and prints `over <key> ...` for a count above its line or with none, and `lower <key> to N` for one
 below it; it exits 1 on any `over`. A count may only shrink: lower its baseline line in the PR that
@@ -151,6 +152,10 @@ IMPORT = {
     'rs': re.compile(r'^(?:pub\s+)?(?:use|mod|extern\s+crate)\s'),
     'x': re.compile(r'^(?:import|using|export\s+\*)\s|^(?:const|let|var)\s.*=\s*require\('),
 }
+# TypeScript and JavaScript lines that stay in a block's text but count nothing toward `block-lines` (weightless): a
+# multi-line `import {` or `export {` list, and a line that only closes JSX tags or brackets.
+X_LIST_OPEN = re.compile(r'^(?:import|export)\s+(?:type\s+)?(?:[\w$]+\s*,\s*)?\{[^}]*$')
+X_CLOSER = re.compile(r'^(?:</[\w.:-]*>|[)\]};,\s])+$')
 # TypeScript and JavaScript `function` declarations, read by --stock only (an arrow function is not).
 TS_DEF = re.compile(r'^(\s*)(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s*\*?\s*(\w+)()[^{]*(\{.*)?$')
 STOCK_EXT = ('.ts', '.tsx', '.js', '.mjs', '.cs')
@@ -673,9 +678,30 @@ def const_copies(files, tree, base, cwd, conf, moved=frozenset()):
     return hits
 
 
-def block_windows(sig, n):
-    """Each run of n significant lines as (start index, normalized text)."""
-    return [(i, tuple(s for _, s in sig[i:i + n])) for i in range(len(sig) - n + 1)]
+def weightless(lang, text):
+    """The line numbers of `text` that a block copy holds but does not count (X_LIST_OPEN, X_CLOSER): two files that
+    import the same names, or close the same nesting, share no logic. Only lang 'x' has them, so only --stock."""
+    out, in_list = set(), False
+    for i, raw in enumerate(text.split('\n') if lang == 'x' else [], 1):
+        s = raw.strip()
+        opens = not in_list and X_LIST_OPEN.match(s)
+        if in_list or opens or X_CLOSER.match(s):
+            out.add(i)
+        in_list = bool(opens) or (in_list and '}' not in s)
+    return out
+
+
+def block_windows(sig, n, light=frozenset()):
+    """Each run of significant lines that holds n outside `light` (line numbers), as (start index, normalized text). A
+    light line stays in the text, so it makes a run longer and never makes one match that did not."""
+    heavy = [i for i, (ln, _) in enumerate(sig) if ln not in light]
+    out, k = [], 0  # heavy[k]: the first counted line at or after i
+    for i in range(len(sig)):
+        k += k < len(heavy) and heavy[k] < i
+        if k + n > len(heavy):
+            break
+        out.append((i, tuple(s for _, s in sig[i:heavy[k + n - 1] + 1])))
+    return out
 
 
 def block_copies(files, tree, added, base, cwd, conf):
@@ -975,7 +1001,9 @@ def upper_writes(texts, conf):
             for name, line, length, _ in indent_funcs(text, SH_DEF, 'sh'):
                 if name in conf['conf_load'] or raw[line - 1][:1].isspace():
                     continue
-                body = lines[line - 1:line] if length == 1 else lines[line:line + length - 2]
+                # To its closing brace: length leaves out each `# bounded:` line, so a slice by it drops the last lines.
+                end = next(i for i in range(line, len(raw)) if raw[i].startswith('}')) if length > 1 else line
+                body = lines[line:end] if length > 1 else lines[line - 1:line]
                 declared, written = body_writes('\n'.join(body))
                 n += sum(w not in declared for w in written)
         out[tool] = n
@@ -999,8 +1027,9 @@ def bin_links(ref, cwd):
     return {os.path.basename(path): texts[sha].strip() for path, sha in links.items()}
 
 
-# A Rust front: a `.local/bin` link into a cargo target dir (`../src/fleet/target/release/agent-land`).
-RUST_FRONT = re.compile(r'\.\./src/[^/]+/target/[^/]+/[^/]+')
+# A Rust front: a `.local/bin` link into a cargo target dir (`../src/target/release/agent-land`, the workspace build;
+# a ref before the one workspace, ar-10965, links into the crate's own: `../src/fleet/target/release/agent-land`).
+RUST_FRONT = re.compile(r'\.\./src/([^/]+/)?target/[^/]+/[^/]+')
 
 
 def rust_fronts(ref, cwd):
@@ -1200,7 +1229,7 @@ def block_stock(tree, conf):
     stands in 2+ files makes a window; consecutive windows of one file are one run, and runs that share
     a window are one cluster."""
     n = conf['block']
-    sigs = {p: block_windows(significant(lang, text), n) for p, (lang, text) in tree.items()}
+    sigs = {p: block_windows(significant(lang, text), n, weightless(lang, text)) for p, (lang, text) in tree.items()}
     seen = {}
     for p, wins in sigs.items():
         for _, w in wins:
@@ -1354,7 +1383,7 @@ def stock_main(argv):
 
 # --- escapes and the run -------------------------------------------------------------------------
 
-# The same grammar as agent-land's shape_gate reads, so a line one of them skips the other skips too.
+# The same grammar as agent-land's shape gate reads, so a line one of them skips the other skips too.
 ESCAPE = re.compile(r'^[ \t]*(Dup|Bash):[ \t]*([a-z]+-[0-9]+)(?![a-z0-9-])(.*)$', re.M)
 
 

@@ -63,6 +63,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from agent_store import store_dir  # noqa: E402
 from agent_usage_requests import Parts, Requests  # noqa: E402
 from agent_usage_peers import acc_shard, merge_peers, peers_line, start_peers  # noqa: E402
+from agent_usage_lanes import LaneScan, landed_tasks, lane_rows, work_rows  # noqa: E402
 
 # A plain wait: a sleep, an until-loop, a read of a background task's output. A CI wait is a
 # `gate` line of time-use.conf (time_use_class).
@@ -106,7 +107,6 @@ SCRIPT_READ_LIMIT = 64 * 1024  # time_use.rs reads the same limit
 TIME_USE_END = r"($|[^\w.])"
 MIX = ("investigate", "wait", "write", "reply")
 IDLE_LONG = 3600     # the prompt cache TTL these sessions request ("1h")
-IDLE_SHORT = 300     # the default cache TTL
 ITEM_LEAD = 600      # seconds a session may start before its item records `started:`
 CONTINUED = "This session is being continued"  # a compaction summary's opening words
 
@@ -346,7 +346,7 @@ def scan(path, start, end, acc):
     sid = session_of(path)
     sess = acc["session"][sid]
     first, turns, seq = None, 0, 0  # seq: the session's responses, in the window or not
-    reqs, h2c = Requests(), acc["h2c"][path]
+    reqs, h2c, lanes = Requests(), acc["h2c"][path], LaneScan(path, start, end, acc["lanes"])
     try:
         fh = open(path, errors="ignore")
     except OSError:
@@ -354,7 +354,7 @@ def scan(path, start, end, acc):
     with fh:
         for line in fh:
             try:
-                d = h2c.see(json.loads(line))
+                d = lanes.see(h2c.see(json.loads(line)))
             except ValueError:
                 continue
             if first is None and d.get("type") in ("user", "assistant"):
@@ -440,19 +440,9 @@ def scan(path, start, end, acc):
                 sess["first_turn_context"] = ctx
                 if req is not None:
                     acc["first_parts"].add(ctx, *req)
-                cause = "first-turn"
-            elif after_compact:
-                cause = "after-compaction"
-            elif gap is not None and gap > IDLE_LONG:
-                cause = "idle-over-1h"
+            elif not after_compact and gap is not None and gap > IDLE_LONG:
                 acc["idle_wakes"][pending]["wakes"] += 1
                 acc["idle_wakes"][pending]["cache_write"] += cw
-            elif gap is not None and gap > IDLE_SHORT:
-                cause = "idle-5m-to-1h"
-            else:
-                cause = "in-flow"
-            acc["cw_cause"][cause]["turns"] += 1
-            acc["cw_cause"][cause]["cache_write"] += cw
             acc["trigger"][pending]["turns"] += 1
             acc["trigger"][pending]["context"] += ctx
             after_compact = False
@@ -577,7 +567,7 @@ def queue_items(root):
     items = []
     for f in sorted(glob.glob(os.path.join(root, "**", "*.md"), recursive=True)):  # sorted: a stable ref per PR (merged_prs)
         try:
-            head = open(f, errors="ignore").read().partition("\n---\n")[0]
+            head, _, body = open(f, errors="ignore").read().partition("\n---\n")
         except OSError:
             continue
         fm = dict(m.groups() for m in re.finditer(r"^([a-z_]+): ?(.*)$", head, re.M))
@@ -587,6 +577,8 @@ def queue_items(root):
                       "sessions": fm.get("sessions", "").split(), "tmux": fm.get("session", "").split(":")[-1],
                       "started": ts(fm.get("started", "")), "finished": ts(fm.get("finished", "")),
                       "size": fm.get("size") or None,  # start's size= stamp (item_size)
+                      # an item with no type stamp names its kind in its first line: "fix(ci): ..."
+                      "type": fm.get("type") or next(iter(re.findall(r"\A([a-z]+)(?:\([^)\n]*\))?!?: ", body)), None), "outcome": fm.get("outcome") or None,
                       "landed_by": fm.get("landed_by", "").split()})  # agent-land's <session>=<repo#N> pairs
     return items
 
@@ -651,7 +643,7 @@ def _query(store, query, at):
     lib = os.environ.get("PROM_LIB") or os.path.join(os.path.dirname(os.path.realpath(__file__)), "prom.sh")
     # a guard on a hung store, not a tuning; measured: 0.7s max over two 7d-window VictoriaMetrics reads (2026-12-15)
     env = {**os.environ, "PROM_TIMEOUT": "40"}
-    r = subprocess.run(["bash", "-c", '. "$0"; ' + store + ' "$1" "$2"', lib, query, str(int(at))],
+    r = subprocess.run(["bash", "-c", '. "$1"; ' + store + ' "$2" "$3"', "burn", lib, query, str(int(at))],
                        capture_output=True, text=True, env=env)
     try:
         if r.returncode:
@@ -1091,12 +1083,12 @@ def burn_window(ap, a):
 
 def scan_burn(proj_root, start, end):
     """Scan every transcript under proj_root touched in the window -> the accumulator."""
-    acc = {"kind": defaultdict(Counter), "model": defaultdict(Counter), "cw_cause": defaultdict(Counter),
+    acc = {"kind": defaultdict(Counter), "model": defaultdict(Counter),
            "trigger": defaultdict(Counter), "idle_wakes": defaultdict(Counter), "first_ctx": [],
            "mix": defaultdict(Counter), "session": defaultdict(Counter), "meta": {},
            "first_parts": Parts(), "every_parts": Parts(), "every_kind": Counter(), "every_unrecorded": 0,
            "wait_calls": 0, "wait_ctx": 0, "compactions": 0, "kind_files": defaultdict(set), "h2c": defaultdict(ToCompact),
-           "tok": defaultdict(Counter), "time_use": time_use_patterns()}
+           "tok": defaultdict(Counter), "lanes": defaultdict(Counter), "time_use": time_use_patterns()}
     for p in glob.glob(os.path.join(proj_root, "**", "*.jsonl"), recursive=True):
         try:
             if os.path.getmtime(p) < start:
@@ -1203,7 +1195,7 @@ def sort_sessions(sessions, sort):
     return dict(sorted(sessions.items(), key=by_field[sort]))
 
 
-def burn_report_head(start, end, acc, d, cost_error, src, ctx_all):
+def burn_report_head(start, end, acc, d, cost_error, src, items, ctx_all):
     """The first keys of the burn report: window, cost, registry, account, project, kind, model, PR totals."""
     t = d["total"] if d else None
     return {
@@ -1223,6 +1215,9 @@ def burn_report_head(start, end, acc, d, cost_error, src, ctx_all):
         "by_kind": {k: {**v, "sessions": len(acc["kind_files"][k])}
                     for k, v in sorted(acc["kind"].items(), key=lambda x: (-x[1]["cache_read"], x[0]))},
         "by_model": {k: dict(v) for k, v in sorted(acc["model"].items(), key=lambda x: (-x[1]["turns"], x[0]))},
+        "lanes": lane_rows(acc["lanes"], (d or {}).get("rates") or {}),
+        "landed_tasks": landed_tasks(items, src.reg_last, start, end),
+        "work": work_rows(d["by_session"], items) if d else None,
         "context_tokens": ctx_all,
         "merged_prs": src.prs,
         "per_merged_pr": {"context": ctx_all // src.prs if src.prs else None,
@@ -1259,7 +1254,6 @@ def burn_report_tail(start, end, acc, d, roll, ctx_all, env, home):
         "by_origin": {k: {**v, "cost_usd": round(v["cost_usd"], 2) if d else None} if k != "subagent" else dict(v)
                       for k, v in sorted(roll.by_origin.items(), key=lambda x: (-x[1]["cost_usd"], -x[1]["context"], x[0]))},
         "by_session": roll.sessions,
-        "cache_write_by_cause": {k: dict(v) for k, v in sorted(acc["cw_cause"].items(), key=lambda x: (-x[1]["cache_write"], x[0]))},
         "idle_wakes_by_trigger": {k: dict(v) for k, v in sorted(acc["idle_wakes"].items(), key=lambda x: (-x[1]["wakes"], x[0]))},
         "turns_by_trigger": {k: dict(v) for k, v in sorted(acc["trigger"].items(), key=lambda x: (-x[1]["context"], x[0]))},
         "compactions": acc["compactions"], "hand_to_compact": hand_to_compact(acc["h2c"], acc["meta"], start, end),
@@ -1281,6 +1275,15 @@ def burn_table(title, rows, cols):
     print()
 
 
+def burn_rows(title, rows, cols, top=12):
+    """Print a titled tab-separated table of the first rows (all are in --json) over cols."""
+    print(f"{title}, top {min(top, len(rows))} of {len(rows)}")
+    print("  " + "\t".join(cols))
+    for r in rows[:top]:
+        print("  " + "\t".join("-" if r[c] is None else str(r[c]) for c in cols))
+    print()
+
+
 def print_burn_head(out, d, cost_error, src):
     """Print the burn's opening lines: window, cost, registry, context, and the five by-tables."""
     t = d["total"] if d else None
@@ -1298,6 +1301,11 @@ def print_burn_head(out, d, cost_error, src):
     burn_table("by project (fleet cost; billed_usd is the registry)", out["by_project"], ["sessions", "cost_usd", "billed_usd", "cache_read", "output"])
     burn_table("by kind (transcripts)", out["by_kind"], ["sessions", "turns", "input", "output", "cache_write", "cache_read"])
     burn_table("by model (transcripts)", out["by_model"], ["turns", "input", "output", "cache_write", "cache_read"])
+    burn_rows("by model, Claude Code version and thread (priced from tokens)", out["lanes"],
+              ["model", "version", "thread", "replies", "usd", "usd_per_reply", "tool_chars_per_call"])
+    burn_rows("landed tasks by model and size (whole bill of their sessions)", out["landed_tasks"],
+              ["model", "size", "tasks", "unpriced", "median_usd", "mean_usd", "usd"])
+    burn_rows("by kind of work", out["work"] or [], ["project", "work", "sessions", "items", "usd"])
     burn_table("by origin (fleet cost; subagent row is its threads' tokens, their cost is in the parent's row)",
                out["by_origin"], ["sessions", "cost_usd", "turns", "context", "zero_merge_context", "opus_turns"])
 
@@ -1338,7 +1346,6 @@ def print_burn_sessions(out, top, sort):
             v["first_turn_context"] or "-", len(v["merged_prs"]),
             "-" if v["cost_per_merged_pr"] is None else f"{v['cost_per_merged_pr']:,.2f}")))
     print()
-    burn_table("cache write by cause", out["cache_write_by_cause"], ["turns", "cache_write"])
     burn_table("wakes after an idle gap over 1h, by trigger", out["idle_wakes_by_trigger"], ["wakes", "cache_write"])
     burn_table("turns by trigger", out["turns_by_trigger"], ["turns", "context"])
     print("dream runs by night: " + (", ".join(f"{k} {v}" for k, v in out["dream_runs_by_night"].items()) or "none"))
@@ -1383,7 +1390,7 @@ def main():
     usd_by_sid = {r["sid"]: r["usd"] for r in d["by_session"]} if d else {}
     roll = rollup_sessions(acc, src, usd_by_sid, by_sid, by_tmux, passes)
     roll.sessions = sort_sessions(roll.sessions, a.sort)
-    out = {**burn_report_head(start, end, acc, d, cost_error, src, ctx_all),
+    out = {**burn_report_head(start, end, acc, d, cost_error, src, items, ctx_all),
            **burn_report_tail(start, end, acc, d, roll, ctx_all, env, home)}
     if a.json:
         json.dump(out, sys.stdout, indent=1)

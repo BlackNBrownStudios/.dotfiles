@@ -12,7 +12,7 @@ git clone --depth 1 https://github.com/BlackNBrownStudios/.dotfiles ~/.dotfiles
 ~/.dotfiles/.local/bin/termux-fleet-onboard
 ```
 
-`termux-fleet-onboard` first runs `pkg upgrade` and enrolls the fleet heartbeat, which is not optional: have the fleet board URL (or set `FLEET_GATUS`), a kebab-case phone name matching the gatus-fleet config, and the shared fleet token ready, or it stops. Then it asks y/N for each of: sshd on port 8022 (paste the workstation's `~/.ssh/id_ed25519.pub` when asked), notes on the phone (`notes-phone-setup`, troubleshooting in `.local/src/git/NOTES_SYNC_SETUP.md`), and the terminal profile (`termux-style`).
+`termux-fleet-onboard` first runs `pkg upgrade` and enrolls the fleet heartbeat, which is not optional: have the fleet board URL (or set `FLEET_GATUS`), a kebab-case phone name matching the gatus-fleet config, and the shared fleet token ready, or it stops. Then it asks y/N for each of: sshd on port 8022 (paste the workstation's `~/.ssh/id_ed25519.pub` when asked), notes on the phone (`notes-phone-setup`, troubleshooting in `.local/src/git/NOTES_SYNC_SETUP.md`), the terminal profile (`termux-style`), and the fleet lease shortcuts (`termux-lease install`, [below](#the-fleet-lease-from-the-phone)).
 
 ## Update the phone
 
@@ -34,7 +34,7 @@ Before landing an edit to the profile, `tests/unit/termux_profile.bats` loads it
 
 Two Termux:Widget shortcuts reach the fleet lease when no desk is at hand. `lease-status` shows who holds it (`fleet-lease status`). `lease-pin` moves it (`fleet-lease pin <host>`), and it is meant for emergencies: the lease stays where it is pinned until the human moves it (`docs/operations/fleet-failover.md`). The phone has no store, so each shortcut sshes to the first host on its list that answers and runs `fleet-lease` there. A host that does not answer within 6 s is skipped, and the output names the host that answered. A connection that dies midway drops within about 12 s, and a remote `fleet-lease` run is stopped after 120 s, so a shortcut never hangs.
 
-Install them once, from the clone:
+`termux-fleet-onboard` offers them. To install them later, from the clone:
 
 ```
 ~/.dotfiles/.local/bin/termux-lease install
@@ -60,4 +60,5 @@ It writes `~/.shortcuts/lease-status` and `~/.shortcuts/lease-pin`, and asks for
 | ssh says `Permission denied (publickey...)` | The workstation key is not in `~/.ssh/authorized_keys`, usually after a reinstall (Tailscale then lists the phone again with a `-1` suffix and the old name goes offline) | On the phone, add only the workstation key, once: `mkdir -p ~/.ssh && ssh <workstation> cat .ssh/id_ed25519.pub >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys` (the same ssh you use to reach tmux) |
 | `lease-status` says `no host answered (...)` | The phone is off the tailnet, or every host on the list is asleep or off | Connect Tailscale. Then check `ssh <host> true` for each host in `~/.config/termux-lease/hosts`, and add a host that is up with `termux-lease install` |
 | `lease-status` skips a host that is up | That host refuses the phone's key: the shortcut uses BatchMode, so it never asks for a password | Add the phone's `~/.ssh/id_ed25519.pub` to `~/.ssh/authorized_keys` on that host |
+| No `lease-status` in the Termux:Widget list | The shortcuts were never installed on this Termux, or the widget has not reloaded | `git -C ~/.dotfiles pull && ~/.dotfiles/.local/bin/termux-lease install`, then refresh the widget |
 | `lease-status` says `no host list` | `termux-lease install` never ran on this phone | `~/.dotfiles/.local/bin/termux-lease install` |

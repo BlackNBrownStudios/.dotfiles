@@ -192,12 +192,16 @@ pub(crate) fn parent_of(line: &str) -> Option<String> {
 
 /// Does this open row carry work of its own beside its children, so closing the last child must
 /// not close it: a human's `#requested` row (it closes on proof of every clause, never on its
-/// rows), or a row whose title or brief names a plan's open phases (`6 phases left`, `open
-/// phases of the plan`, `(plan <slug>)`). `details` are the lines under the row; a nested task
-/// line is a child's own text and is not read. Why: ar-3849 (4 open plan phases) and ar-718
-/// (`#requested`, 6 phases left) closed when one child did, ar-5834.
+/// rows), a red's row (it closes when the red clears, [`project_tasks::Cause::is_red`]), or a row
+/// whose title or brief names a plan's open phases (`6 phases left`, `open phases of the plan`,
+/// `(plan <slug>)`). `details` are the lines under the row; a nested task line is a child's own
+/// text and is not read. Why: ar-3849 (4 open plan phases) and ar-718 (`#requested`, 6 phases
+/// left) closed when one child did, ar-5834; ar-10505 closed with its split rows while its watch
+/// was still tripped, so reds_unfixed read a red with no owner (ar-11104).
 pub(crate) fn has_own_work(line: &str, details: &[String]) -> bool {
-    if md::find_hashtags(line).iter().any(|t| t == "#requested") {
+    if md::find_hashtags(line).iter().any(|t| t == "#requested")
+        || project_tasks::Cause::of(line).is_some_and(|c| c.is_red())
+    {
         return true;
     }
     let head = line.find("<!--").map_or(line, |i| &line[..i]);

@@ -1,4 +1,4 @@
-//! A row's CI health reads (lib/core.sh wraps each): the red workflows of a default branch (`main_state`),
+//! A row's CI health reads: the red workflows of a default branch (`main_state`),
 //! the PR-only workflows no PR can start (`pr_stuck`), a checkout's main health line with its
 //! suspects (`main_health`, `main_blame`), what a session is doing now (`activity`), and the plan
 //! and slug words its row shows (`phases_word`, `own_slugs`). How a run reads as red is

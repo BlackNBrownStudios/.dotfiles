@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # agent-queue PR reads: which forge a recorded PR is read on. The rule is so_forge_remote's, the one
-# agent-land lands by (session-outcomes.sh so_forgejo_repo). The marker-only case is in agent_queue.bats.
+# agent-land lands by (forge-pr.sh so_forgejo_repo). The marker-only case is in agent_queue.bats.
 
 load 'common'
 
