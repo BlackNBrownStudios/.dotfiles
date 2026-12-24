@@ -642,7 +642,7 @@ host=\$1; shift 5   # host timeout N agent-usage burn -> --transcripts-json ...
 # the script itself, since the agent-usage shim sets PROJECTS_ROOT to this machine's
 case \$host in
   gone) echo "ssh: connect to host gone: No route to host" >&2; exit 255 ;;
-  bad) echo '{"schema": 1, "meta": {}, "kind": {"main": {"input": 999}}}'; exit 0 ;;   # merges kind, then lacks model
+  bad) echo '{"schema": 2, "meta": {}, "kind": {"main": {"input": 999}}}'; exit 0 ;;   # merges kind, then lacks model
   self) exec python3 "$REPO_ROOT/.local/lib/agent-usage-burn.py" "\$@" ;;
   *) PROJECTS_ROOT="$BATS_TEST_TMPDIR/peers/\$host" exec python3 "$REPO_ROOT/.local/lib/agent-usage-burn.py" "\$@" ;;
 esac
