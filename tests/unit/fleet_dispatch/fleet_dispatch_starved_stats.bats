@@ -36,7 +36,7 @@ bats_require_minimum_version 1.5.0
   # A dated tag a day out: an at:HH:MM tag is past its time for part of every day.
   queued_item tagged-old high "$old" "at:$(date -d '+1 day' +%Y-%m-%dT%H:%M)"
   queued_item after-old urgent "$old" '' never-done
-  run cmd_starved
+  run starved_run
   assert_success
   assert_output ''
   queued_item stuck high "$old"
@@ -58,46 +58,46 @@ bats_require_minimum_version 1.5.0
   # redispatch or a hand start does not, since neither proves the run pass works.
   mkdir -p "$FLEET_DISPATCH_DIR"
   dispatch_started now x resume
-  run cmd_starved
+  run starved_run
   assert_failure
   dispatch_started "$ago2h" other run
-  run cmd_starved
+  run starved_run
   assert_failure
   assert_output --partial "last run start: $ago2h"
   dispatch_started '-10 minutes' other2 hand
-  run cmd_starved
+  run starved_run
   assert_failure
   dispatch_started '-10 minutes' other3 run
-  run cmd_starved
+  run starved_run
   assert_success
   sed -i '/"stage":"dispatch"/d' "$NOTES_FIXTURE/log.jsonl"
   # The load gates are fleet-thermal's alarm, so they hold rather than starve; any other gate trips.
-  run cmd_starved
+  run starved_run
   assert_failure
   echo '30.00 30.00 30.00 1/1 1' > "$DISPATCH_LOADAVG"
-  run cmd_starved
+  run starved_run
   assert_success
   assert_output --partial 'held by load (load 30.00 on'
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
   stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; exit 0'
-  run cmd_starved
+  run starved_run
   assert_success
   assert_output --partial 'held by load (fleet-assess says HOLD)'
   # Load plus any other closed gate is not held by load: it still starves.
   echo '30.00 30.00 30.00 1/1 1' > "$DISPATCH_LOADAVG"
   acct main:pace
-  run cmd_starved
+  run starved_run
   assert_failure
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
   acct main:ok
   stub fleet-assess 'exit 0'
   acct main:pace
-  run cmd_starved
+  run starved_run
   assert_failure
   assert_output --partial 'stuck (high'
   acct main:ok
   stub agent-hold 'exit 1'
-  run cmd_starved
+  run starved_run
   assert_success
   assert_output --partial 'dispatch is held'
 }
@@ -110,18 +110,18 @@ bats_require_minimum_version 1.5.0
   dispatch_started '-10 minutes' other run
   # Negative control: a high item the same fresh run start covers is not starved.
   queued_item moving high "$old"
-  run cmd_starved
+  run starved_run
   assert_success
   assert_output ''
   queued_item stuck urgent "$old"
   acct main:pace
-  run cmd_starved
+  run starved_run
   assert_failure
   assert_output --partial 'stuck (urgent'
   # A fresh urgent item is not yet starved.
   rm "$AGENT_QUEUE_DIR"/queued/*-stuck.md
   queued_item new-urgent urgent "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
-  run cmd_starved
+  run starved_run
   assert_success
 }
 
@@ -131,12 +131,12 @@ bats_require_minimum_version 1.5.0
   queued_item stuck high "$old"
   acct main:pace
   findings "$(finding starved host)"
-  run cmd_starved
+  run starved_run
   assert_failure
   assert_output --partial "stuck (high, queued $old)"
   refute_output --partial 'held by finding'
   stub fleet-bench 'exit 1'
-  run cmd_starved
+  run starved_run
   assert_failure
   assert_output --partial "stuck (high, queued $old)"
   refute_output --partial 'findings unreadable'
@@ -150,11 +150,11 @@ bats_require_minimum_version 1.5.0
   queued_item agents urgent "$old"
   sed -i 's/^from: human/from: shepherd/' "$AGENT_QUEUE_DIR/queued/20261103-100000-agents.md"
   queued_item fresh urgent "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
-  run cmd_starved
+  run starved_run
   assert_success
   assert_output --partial 'dispatch is held'
   queued_item mine urgent "$old"
-  run cmd_starved
+  run starved_run
   assert_failure
   assert_output --partial "dispatch is held (agent-hold dispatch) by binks: load 72.9; no new sessions; the human's urgent items wait on it"
   assert_output --partial 'mine (urgent from the human'
@@ -164,13 +164,13 @@ bats_require_minimum_version 1.5.0
   stub agent-hold 'exit 0'
   echo '30.00 30.00 30.00 1/1 1' > "$DISPATCH_LOADAVG"
   rm "$AGENT_QUEUE_DIR"/queued/*-mine.md
-  run cmd_starved
+  run starved_run
   assert_success
   assert_output --partial 'held by load'
   # An item with no from: line is the human's (agent-queue's default), and the load verdict is named.
   queued_item mine urgent "$old"
   sed -i '/^from: /d' "$AGENT_QUEUE_DIR/queued/20261103-100000-mine.md"
-  run cmd_starved
+  run starved_run
   assert_failure
   assert_output --partial "held by load (load 30.00 on"
   assert_output --partial "the human's urgent items wait on it"
@@ -183,22 +183,22 @@ bats_require_minimum_version 1.5.0
   acct main:pace
   export ACCT_FLEET_CAP=3
   fleet_state 3
-  run cmd_starved
+  run starved_run
   assert_success
   assert_output --partial 'held by a full fleet (3 live sessions, the pace target is 3)'
   # Negative control: one under the target the account gate binds, and the item starves.
   fleet_state 2
-  run cmd_starved
+  run starved_run
   assert_failure
   assert_output --partial 'stuck (high'
   # A stale fleet state document reads no live count, so it holds nothing here.
   fleet_state 3 30
-  run cmd_starved
+  run starved_run
   assert_failure
   assert_output --partial 'stuck (high'
   # A red item behind a full fleet starves: no floor starts it there, so its wait pages.
   queued_item stuck-red high "$old" 'red cause:ab'
-  run cmd_starved
+  run starved_run
   assert_failure
   assert_output --partial 'stuck-red (high, red'
   rm "$AGENT_QUEUE_DIR"/queued/*-stuck-red.md
@@ -206,24 +206,24 @@ bats_require_minimum_version 1.5.0
   # A fresh ask behind a full fleet starves too: it may preempt like an urgent item (runs_now, ar-3468).
   queued_item stuck-ask high "$old" requested
   sed -i "s/^queued: /asked: $(date +%F)\nqueued: /" "$AGENT_QUEUE_DIR"/queued/*-stuck-ask.md
-  run cmd_starved
+  run starved_run
   assert_failure
   assert_output --partial 'stuck-ask (high, ask'
   # Negative control: asked before DISPATCH_ASK_FRESH_H, it is a high item and the full fleet holds it.
   sed -i "s/^asked: .*/asked: $(date -d '-3 days' +%F)/" "$AGENT_QUEUE_DIR"/queued/*-stuck-ask.md
-  run cmd_starved
+  run starved_run
   assert_success
   rm "$AGENT_QUEUE_DIR"/queued/*-stuck-ask.md
   # A standing hold still trips at a full fleet, led by its Stopped line.
   fleet_state 3
   hold_for 125 'no account has room; main is the closest, 5 points over its weekly pace, queue item stuck waits'
-  run cmd_starved
+  run starved_run
   assert_failure
   assert_line --index 0 --partial 'Dispatch stopped 2h05m: no account has room'
   rm "$HOME/.local/state/agentctl/fleet-dispatch/held_since"
   # An urgent item may preempt a runner session at a full fleet, so it still starves.
   queued_item hot urgent "$old"
-  run cmd_starved
+  run starved_run
   assert_failure
   assert_output --partial 'hot (urgent'
 }
@@ -232,7 +232,7 @@ bats_require_minimum_version 1.5.0
   queued_item fresh low "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
   acct main:pace
   hold_for 30 'no account has room; main is the closest, 5 points over its weekly pace, queue item fresh waits'
-  run cmd_starved
+  run starved_run
   assert_success
   assert_output ''
   hold_for 125 'no account has room; main is the closest, 5 points over its weekly pace, queue item fresh waits'
@@ -246,14 +246,14 @@ bats_require_minimum_version 1.5.0
   # A hold by load alone is fleet-thermal's alarm, as before.
   acct main:ok
   echo '30.00 30.00 30.00 1/1 1' > "$DISPATCH_LOADAVG"
-  run cmd_starved
+  run starved_run
   assert_success
   assert_output --partial 'held by load'
   # Negative control: no hold, and the same run start clears it.
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
   acct main:pace
   rm "$HOME/.local/state/agentctl/fleet-dispatch/held_since"
-  run cmd_starved
+  run starved_run
   assert_success
 }
 
@@ -320,12 +320,12 @@ bats_require_minimum_version 1.5.0
   hold_for 125 'no account has room; alt is the closest, 4 points over its weekly pace'
   run gate
   assert_output 'fleet-assess says HOLD'
-  run cmd_starved
+  run starved_run
   assert_failure
   assert_line --index 0 --partial 'Dispatch stopped 2h05m: no account has room'
   # Negative control: an account with room, and the same load hold is fleet-thermal's alarm.
   acct alt:ok:/home/u/.claude-personal
-  run cmd_starved
+  run starved_run
   assert_success
   assert_output --partial 'held by load (fleet-assess says HOLD)'
 }
@@ -370,7 +370,7 @@ bats_require_minimum_version 1.5.0
   rm -f "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   local p; for p in 'away 90 tmux' 'away 10 tmux' 'here 0 tmux'; do
     stub fleet-presence "echo '$p'"
-    run cmd_starved
+    run starved_run
     assert_failure
     assert_output --partial '1 board rows unjudged, none judged since never'
   done
@@ -378,23 +378,23 @@ bats_require_minimum_version 1.5.0
   acct main:pace
   export ACCT_FLEET_CAP=3
   fleet_state 3
-  run cmd_starved
+  run starved_run
   assert_success
   refute_output --partial 'unjudged'
   # Negative control: one under the target, and the same rows starve.
   fleet_state 2
-  run cmd_starved
+  run starved_run
   assert_failure
   assert_output --partial '1 board rows unjudged'
   # A judge inside the window: the board is turning.
   verdict game human 'fix crash on load' dispatch
   rm -f "$FLEET_DISPATCH_DIR/verdicts.jsonl"; mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/verdicts.jsonl"
-  run cmd_starved
+  run starved_run
   assert_success
   # An old judge and an unjudged row: starved again.
   local judged; judged=$(date -d '-2 hours' '+%Y-%m-%d %H:%M')
   touch -d "$judged" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
-  run cmd_starved
+  run starved_run
   assert_failure
   assert_output --partial "1 board rows unjudged, none judged since ${judged% *}"
 }
@@ -405,7 +405,7 @@ bats_require_minimum_version 1.5.0
   board_item gm-1 "$old"
   local p; for p in 'here 0 tmux' 'away 5 tmux' 'away - none'; do
     stub fleet-presence "echo '$p'"
-    run cmd_starved
+    run starved_run
     assert_failure
     assert_output --partial 'gm-1 (high'
   done
@@ -418,7 +418,7 @@ bats_require_minimum_version 1.5.0
   stub fleet-presence 'echo "here 0 tmux"'
   # A run start in the window clears the item branch, so only the fill can trip.
   dispatch_started '-5 min' x run
-  run cmd_starved
+  run starved_run
   assert_success
   # Each held pass adds one and keeps the run's first time; a fresh pass ends the run.
   FRESH_BOARD=no fill_held_record; FRESH_BOARD=no fill_held_record
@@ -426,7 +426,7 @@ bats_require_minimum_version 1.5.0
   assert_equal "$n" 2
   [ "$first" -le "$last" ] || fail "the run's first pass is after its last: $first $last"
   # Held only since inside the limit: not yet.
-  run cmd_starved
+  run starved_run
   assert_success
   # Held since before the limit, the last pass now: it trips, run start or not.
   echo "5 $(( now - lim - 60 )) $now" > "$FILL_HELD_REC"
@@ -445,28 +445,28 @@ bats_require_minimum_version 1.5.0
   assert_equal "$(cut -d' ' -f1-2 "$FILL_HELD_REC")" "6 $(( now - lim - 60 ))"
   FRESH_BOARD=yes fill_held_record
   assert_equal "$(cut -d' ' -f1 "$FILL_HELD_REC")" 0
-  run cmd_starved
+  run starved_run
   assert_success
   # A run whose last pass is over the limit old neither trips nor carries on: the next held pass is the first.
   echo "9 $(( now - 3 * lim )) $(( now - lim - 60 ))" > "$FILL_HELD_REC"
-  run cmd_starved
+  run starved_run
   assert_success
   FRESH_BOARD=no fill_held_record
   assert_equal "$(cut -d' ' -f1 "$FILL_HELD_REC")" 1
   # NEGATIVE CONTROL: held long enough, but nothing to pick (the row was judged a skip).
   echo "5 $(( now - lim - 60 )) $now" > "$FILL_HELD_REC"
-  run cmd_starved
+  run starved_run
   assert_failure
   verdict game human 'fix crash on load' skip
-  run cmd_starved
+  run starved_run
   assert_success
   # The rows it would count could not be read: unreadable, never healthy (ar-10975).
-  run store_fails walk cmd_starved
+  run store_fails walk starved_run
   assert_failure 2
   assert_output --partial 'unreadable: the walk of the open rows failed'
   # An item over the limit trips whatever the walk did: rc 1 and no `unreadable:` line, which Sentinel would read first and page nobody.
   queued_item stuck urgent "$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)"
-  run store_fails walk cmd_starved
+  run store_fails walk starved_run
   assert_failure 1
   assert_output --partial 'stuck (urgent'
   refute_output --partial 'unreadable:'
@@ -922,16 +922,17 @@ SH
   assert_failure
   assert_line --index 0 --partial "run passes failed more starts than they made over $DISPATCH_STARVED_MIN min"
   assert_equal "$(jq -c .starve_failing "$STARVED_REC")" 1
-  run starts_failing "$cut"
-  assert_output "run passes failed 3 start(s) and made 1 in the last $DISPATCH_STARVED_MIN min (the failures: agentctl logs fleet-dispatch, grep \"could not start\")"
+  assert_output --partial "run passes failed 3 start(s) and made 1 in the last $DISPATCH_STARVED_MIN min (the failures: agentctl logs fleet-dispatch, grep \"could not start\")"
   # NEGATIVE CONTROLS: one failure alone, and old failures (one written under another offset, which reads as
   # later text than the cut but is still old) beside as many made, do not trip.
   f "$now" > "$p"
-  run starts_failing "$cut"
-  assert_output ''
+  run starved_run
+  refute_output --partial 'run passes failed'
+
   { f "$old"; f "$old"; f "$(TZ=Pacific/Kiritimati date -Is -d "$old")"; w "$now"; f "$now"; } > "$p"
-  run starts_failing "$cut"
-  assert_output ''
+  run starved_run
+  refute_output --partial 'run passes failed'
+
 }
 
 # 2026-12-15: idle landers left by the forgejo outage held about 30 of 39 slots and dispatch at its target started

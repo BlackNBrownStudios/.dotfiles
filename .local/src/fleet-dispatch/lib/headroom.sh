@@ -141,3 +141,83 @@ headroom_push() {
   [ ${#pids[@]} -eq 0 ] || wait "${pids[@]}" || :
   return 0
 }
+
+# stopped_line, unowned_last, the stalled and row-state reads, starved_run and the kept-snapshot reads (the row-state and starved records are Rust: rowstate.rs, starved.rs).
+
+# stopped_line [--json] -> rc 1 and the Stopped line (or its JSON) when a hold has stood DISPATCH_STARVED_MIN or longer (the stopped-line store op, reads.rs).
+# Any other rc (a stale binary exits 2 with no output) is unreadable: it warns, so a standing hold is never read as none.
+stopped_line() { local rc=0; dispatch_store stopped-line --min "$DISPATCH_STARVED_MIN" ${1:+json} || rc=$?; [ "$rc" -le 1 ] || warn "stopped: store stopped-line failed (rc $rc), so a standing hold is unknown"; return "$rc"; }
+
+# unowned_last -> one line: the newest usable record of UNOWNED_LOG (of its last 20 lines, so a torn last append still
+# leaves one), its count, time and age ("stale" past DISPATCH_STARVED_MIN, "age unknown" on an unparsed ts), or that there is
+# none. row-state off the lease holder prints it when the hop cannot reach the holder (holder_hop): the passes that write the
+# log run on the holder and it syncs to every machine, so a worker with no ssh to the holder still has a count
+# (verify-ar-4364 on hp-victus, ar-9268).
+unowned_last() { dispatch_store unowned-last --file "$UNOWNED_LOG" --stale "$DISPATCH_STARVED_MIN"; }
+
+# sprint-stalled and requested-stalled -- rc 1 naming each open sprint row, or each old #requested row, that nothing
+# holds and no queue item has started (stalled.rs, `store sprint-stalled`, `store requested-stalled`; the Sentinel watches
+# of the same names sample them). stalled_read <op> [args] sends the walk's env and stdin, the pass's gates and idle pools.
+stalled_read() { load_gates; (walk_env; walk_frame '' | dispatch_store "$@"); }
+cmd_sprint_stalled() { stalled_read sprint-stalled; }
+cmd_requested_stalled() { stalled_read requested-stalled --ingest "$NOTES_INGEST"; }
+
+# row_state_read <op> [words] -- stalled_read with what the row-state ops read besides (rowstate.rs, their one home: the
+# Board contract, its records and the exits). The gates load in this shell first, so a pass reads them once.
+row_state_read() {
+  load_gates
+  (export DISPATCH_PLAN_RULES DISPATCH_HUMAN_RULES DISPATCH_GATES DISPATCH_UNOWNED_KEEP \
+    BOARD_GATED_RE TRIAGE_ROUTES ROW_STATE ROW_STATE_PREV ROW_STATE_FAIL UNOWNED_LOG
+  stalled_read "$@")
+}
+
+# row-state --dry-run [--json] -- each open agent row with its Board contract state and the owner that moves it. rc 1
+# above 0, 2 with an `unreadable:` line when a read fails.
+cmd_row_state() { row_state_read row-state -- "$@"; }
+
+# row_state_write [--no-record] -- the pass's row-state record in $ROW_STATE, the skipped events of its changes and,
+# without --no-record, its KPI line. rc 1 when it is unreadable or not written, said and counted in $ROW_STATE_FAIL.
+row_state_write() { row_state_read row-state-write -- "$@"; }
+
+# routed_record -- the KPI line of a pass that routed (exits_pass), read after route_rows.
+routed_record() { row_state_read routed-record; }
+
+# starved -- `fleet-dispatch starved`: rc 1 and the lines naming what is starved, led on a trip by a `reason:` line the Sentinel
+# watch queue-starved puts in its page; every run rewrites STARVED_REC (the hub's starve line). The whole probe is Rust (starved.rs,
+# `store starved`): it reads the row-state records, the unowned log, the fill and trainee records, the pass record and the
+# board itself. This function gathers only what is still bash: the runnable queue and its rc, the hold, the gate text, the
+# account room and the pace target, the live counts, the last run start, and the pass's gates on stdin.
+starved_run() {
+  load_gates
+  local queue qrc=0 room=0 why ACCT_ROWS='' ACCT_DIR ACCT_WHY ACCT_PAST_PACE TARGET TOTAL_LIVE NEEDS_LIVE WORKING_LIVE TARGET_BY NEEDS_NOTE
+  queue=$(runnable) || qrc=$?
+  ACCT_ROWS=$(claude-acct room --json 2>/dev/null)
+  pace_target
+  acct_room || room=$?
+  why=$(gate)
+  local held=0 promote=0 pace
+  ! stage_held dispatch >/dev/null || held=1
+  ! stage_held promote >/dev/null || promote=1
+  printf -v pace '%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s' "$TARGET" "$TOTAL_LIVE" "$NEEDS_LIVE" "$WORKING_LIVE" "$TARGET_BY" "$NEEDS_NOTE"
+  (walk_env; export ROW_STATE ROW_STATE_PREV ROW_STATE_FAIL UNOWNED_LOG FILL_HELD_REC TRAINEE_DRY STARVED_REC
+    walk_frame '' | dispatch_store starved --min "$DISPATCH_STARVED_MIN" --fresh-h "$DISPATCH_ASK_FRESH_H" \
+      --queue-file <(printf '%s' "$queue") --queue-rc "$qrc" --gate "$why" --room "$room" --pace "$pace" \
+      --live-counts "$(live_counts)" --started "$(last_run_start)" --promote-held "$promote" --held "$held" \
+      --store-root "$(store_root)" --queue-dir "${AGENT_QUEUE_DIR:-$(store_dir queue 2>/dev/null)}")
+}
+
+# kept_read <snapshot> <minutes> [jq filter] -> a snapshot the last pass wrote, through the filter, while it is
+# younger than <minutes>: headroom and hosts with no --live (DISPATCH_KEPT_MIN) ; the row-state
+# records and the failure count starved reads are read in Rust (starved.rs). Status 1
+# when it is older, missing, empty or unreadable, or <minutes> is 0: the caller reads now or has no answer.
+kept_read() {
+  [ "$2" -gt 0 ] && [ -s "$1" ] && [ -n "$(find "$1" -mmin -"$2" 2>/dev/null)" ] || return 1
+  jq -c "${3:-.}" "$1" 2>/dev/null
+}
+
+# kept_said <snapshot> [what a read now adds] -> the line a kept read's text form ends on: which pass it is from
+kept_said() {
+  local m
+  m=$(stat -c %Y -- "$1" 2>/dev/null) || return 0
+  echo "  kept:      from the pass at $(date -d "@$m" +%H:%M), $(( ($(date +%s) - m) / 60 )) min ago; --live reads now${2:-}"
+}

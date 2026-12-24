@@ -49,8 +49,9 @@ load 'fleet_dispatch_run_trainee'
   assert_output --partial 'trainee pool dry since '
   assert_output --partial ': gotrain had a slot and no queued or board row a trainee takes'
   # Younger than the window: not starved for it.
-  run trainee_dry "$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 - 120 ))"
-  assert_output ''
+  printf 'gotrain\t%s\n' "$(date +%s)" > "$TRAINEE_DRY"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" starved
+  refute_output --partial 'trainee pool dry since '
   # A row it takes starts, and the mark goes.
   row game agent tr-ok "- [ ] fix(menu): fix scripts/setup #pts/1 #low $T <!-- id:tr-ok -->"
   verdict game agent tr-ok dispatch

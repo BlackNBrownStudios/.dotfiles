@@ -1,0 +1,1038 @@
+//! The starved probe (P273 of the port plan; the former status.sh cmd_starved and starved_run): what
+//! `fleet-dispatch starved` prints and records. The walk's facts that bash alone still holds (the
+//! runnable queue, the gate's words, the pace target, the room read) come in as flags; every file
+//! the probe reads, and the board rows it counts, it reads here.
+//!
+//! Its `fleet-dispatch store` op: starved <flags>, the walk's frame on stdin: the probe's text on
+//! stdout and its exit (0 nothing starved, 1 starved, 2 unreadable); its record rewritten.
+
+use super::heldrows::held_queued;
+use super::marks::human_urgent;
+use super::op::Ops;
+use super::picks::{open_picks, unjudged_rows};
+use super::runnow::{runs_now, slurp, starved_items};
+use super::starve::{queue_twins, starve_record};
+use super::status::{kept, row_state_failing, stalled_full};
+use crate::call::{emit, need, Call};
+use crate::clock;
+use crate::json::{self, Value};
+use crate::stopped_line::stopped;
+use crate::var;
+use std::path::Path;
+
+/// pace_target's answer: the live sessions the fleet fills to, and the live ones now.
+#[derive(Default)]
+pub struct Pace {
+    pub target: Option<i64>,
+    pub total: Option<i64>,
+    /// "unread" when the account rows did not read.
+    pub by: String,
+    pub note: String,
+}
+
+impl Pace {
+    /// The fleet holds its pace target or more live sessions.
+    fn full(&self) -> bool {
+        matches!((self.total, self.target), (Some(t), Some(g)) if t >= g)
+    }
+
+    fn read(&self) -> bool {
+        self.by != "unread"
+    }
+}
+
+/// A board read the probe makes only when a branch asks for it: its rows, or Err when it failed.
+type Rows<'a> = &'a dyn Fn() -> Result<Vec<String>, ()>;
+
+/// What a probe reads: the walk's facts and the files, each read once up front.
+pub struct Facts<'a> {
+    pub now: i64,
+    /// DISPATCH_STARVED_MIN.
+    pub min: i64,
+    pub fresh_h: f64,
+    pub queue: String,
+    pub queue_rc: i32,
+    /// `stage_held dispatch` held: the hold's words are the gate's.
+    pub dispatch_held: bool,
+    pub gate: String,
+    pub room: i32,
+    pub pace: Pace,
+    pub live_counts: String,
+    pub started: Option<i64>,
+    pub last_pass: String,
+    pub promote_held: bool,
+    pub stopped: String,
+    pub dry: String,
+    pub row_state: Option<String>,
+    pub row_state_prev: Option<String>,
+    pub unowned_log: String,
+    pub fill_rec: String,
+    pub passes: String,
+    pub verdicts_mtime: i64,
+    pub store_root: String,
+    pub held: Vec<String>,
+    pub picks: Rows<'a>,
+    pub unjudged: Rows<'a>,
+}
+
+/// One probe's output lines and the branches it marked.
+#[derive(Default)]
+struct Run {
+    out: Vec<String>,
+    marks: Vec<String>,
+}
+
+impl Run {
+    fn say(&mut self, s: impl Into<String>) {
+        self.out.push(s.into());
+    }
+
+    fn indent(&mut self, text: &str) {
+        for l in text.lines() {
+            self.out.push(format!("  {l}"));
+        }
+    }
+
+    fn mark(&mut self, branches: &[&str]) {
+        self.marks.extend(branches.iter().map(|b| (*b).to_string()));
+    }
+}
+
+/// `date -d @t '+%Y-%m-%d %H:%M'`.
+fn stamp(t: i64) -> String {
+    clock::local_minute(t).replacen('T', " ", 1)
+}
+
+/// The rows' ids and moves the last pass's record names: `project\tkey` of each row that was not
+/// live and had a move.
+fn was_moving(prev: &Value) -> Vec<String> {
+    prev.at("rows")
+        .items()
+        .iter()
+        .filter(|r| !r.at("live").truthy() && r.at("move") != &Value::Null)
+        .map(|r| format!("{}\t{}", r.at("project").text(), r.at("key").text()))
+        .collect()
+}
+
+/// stuck_rows: one `<id> (<project>, <state>): <why>` line per open agent row the last pass's
+/// row-state record reads as unowned that nothing will move.
+fn stuck_rows(f: &Facts) -> Vec<String> {
+    let Some(rec) = f
+        .row_state
+        .as_deref()
+        .and_then(|t| json::values(t).into_iter().next())
+    else {
+        return Vec::new();
+    };
+    let was = f
+        .row_state_prev
+        .as_deref()
+        .and_then(|t| json::values(t).into_iter().next())
+        .map(|p| was_moving(&p))
+        .unwrap_or_default();
+    let room = !f.promote_held;
+    rec.at("rows")
+        .items()
+        .iter()
+        .filter(|r| !r.at("live").truthy())
+        .filter(|r| {
+            let mv = r.at("move");
+            r.at("why").text().contains(" never clears: ")
+                || (mv != &Value::Null
+                    && mv.as_str() != Some("settle")
+                    && room
+                    && was.contains(&format!(
+                        "{}\t{}",
+                        r.at("project").text(),
+                        r.at("key").text()
+                    )))
+        })
+        .map(|r| {
+            format!(
+                "{} ({}, {}): {}",
+                r.at("key").text(),
+                r.at("project").text(),
+                r.at("state").text(),
+                r.at("why").text()
+            )
+        })
+        .collect()
+}
+
+/// The two last records of the unowned log when both read above 0 on a routed pass, the latest
+/// under `min` minutes old, and the keys unowned with no move on both of them.
+fn unowned_pair(log: &str, now: i64, min: i64) -> Option<(Value, Value, Vec<Value>)> {
+    let lines: Vec<&str> = log.lines().collect();
+    let tail = &lines[lines.len().saturating_sub(2)..];
+    let recs: Option<Vec<Value>> = tail.iter().map(|l| json::parse(l)).collect();
+    let (a, b) = match recs?.as_slice() {
+        [a, b] => (a.clone(), b.clone()),
+        _ => return None,
+    };
+    let over = |v: &Value| v.at("over") == &Value::Bool(true);
+    let ts = b
+        .at("ts")
+        .as_str()
+        .and_then(|t| clock::from_utc_iso(t).ok())
+        .unwrap_or(0);
+    if !(over(&a) && over(&b) && a.at("routed") == &Value::Bool(true) && ts >= now - min * 60) {
+        return None;
+    }
+    let first = a.at("nomove").items();
+    let both: Vec<Value> = b
+        .at("nomove")
+        .items()
+        .iter()
+        .filter(|k| first.contains(k))
+        .cloned()
+        .collect();
+    (!both.is_empty()).then_some((a, b, both))
+}
+
+/// unowned_streak: two lines when the last two passes both left rows unowned that no route moves.
+fn unowned_streak(f: &Facts) -> Vec<String> {
+    let Some((a, b, both)) = unowned_pair(&f.unowned_log, f.now, f.min) else {
+        return Vec::new();
+    };
+    let shown: Vec<String> = both.iter().take(20).map(Value::text).collect();
+    let more = if both.len() > 20 { ", ..." } else { "" };
+    vec![
+        format!("rows unowned with no move on two passes in a row: {}{more}", shown.join(", ")),
+        format!(
+            "board_unowned_rows read {} then {}, above 0, with rows no route moves unowned on both passes (fleet-dispatch row-state --dry-run says why)",
+            a.at("board_unowned_rows").text(),
+            b.at("board_unowned_rows").text()
+        ),
+    ]
+}
+
+/// starts_failing: one line when the run passes since `cut` failed at least two starts and more
+/// than they made.
+fn starts_failing(f: &Facts, cut: i64) -> Option<String> {
+    let (mut failed, mut made) = (0i64, 0f64);
+    for v in f.passes.lines().filter_map(json::parse) {
+        if v.at("ts").as_str().and_then(clock::epoch).unwrap_or(0) < cut {
+            continue;
+        }
+        if v.at("outcome").as_str() == Some("FAILED")
+            && v.at("gate").as_str() == Some("a start failed")
+        {
+            failed += 1;
+        }
+        made += v.at("started").as_f64().unwrap_or(0.0);
+    }
+    (failed >= 2 && failed as f64 > made).then(|| {
+        format!(
+            "run passes failed {failed} start(s) and made {} in the last {} min (the failures: agentctl logs fleet-dispatch, grep \"could not start\")",
+            json::num(made),
+            f.min
+        )
+    })
+}
+
+/// fill_held_streak: one line when every real pass since before `cut` held its fill on a board
+/// behind origin and the board has rows a pass would pick; Err when those rows could not be read.
+fn fill_held_streak(f: &Facts, cut: i64) -> Result<Option<String>, ()> {
+    let mut w = f.fill_rec.split_whitespace();
+    let num = |s: Option<&str>| {
+        s.filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|s| s.parse::<i64>().ok())
+    };
+    let (Some(n), Some(first), Some(last)) = (num(w.next()), num(w.next()), num(w.next())) else {
+        return Ok(None);
+    };
+    if n < 1 || !(first < cut && last >= cut) {
+        return Ok(None);
+    }
+    let rows = (f.picks)()?;
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(format!(
+        "the fill held on {n} passes in a row since {}: this store could not be brought up to origin, so {} board row(s) a pass would pick wait unpromoted (the fill held lines: agentctl logs fleet-dispatch; the sync's: {}/.sync/sync.log)",
+        &clock::local_minute(first)[11..],
+        rows.len(),
+        f.store_root
+    )))
+}
+
+/// board_starved: a line naming the unjudged rows when the board has some and no verdict was
+/// written since `cut`; Err when the rows could not be read.
+fn board_starved(f: &Facts, cut: i64) -> Result<Option<String>, ()> {
+    if f.verdicts_mtime >= cut {
+        return Ok(None);
+    }
+    let rows = (f.unjudged)()?;
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    let since = if f.verdicts_mtime == 0 {
+        "never".to_string()
+    } else {
+        format!(
+            "{}{}",
+            clock::local_minute(f.verdicts_mtime),
+            clock::offset(f.verdicts_mtime, ":")
+        )
+    };
+    Ok(Some(format!(
+        "{} board rows unjudged, none judged since {since}",
+        rows.len()
+    )))
+}
+
+/// starved_side: the stalled, held, failing and fill lines, the stuck rows under their header and
+/// the KPI lines; 1 when there is any, else `unread` (2 prints `unreadable:`).
+fn side(f: &Facts, r: &mut Run, e: &Side, unread: i32) -> i32 {
+    let stalled = if f.pace.read() && f.pace.full() {
+        stalled_full(&f.live_counts, f.pace.target.unwrap_or(0)).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let held = f.held.join("\n");
+    if e.dead.is_empty()
+        && e.kpi.is_empty()
+        && e.fill.is_empty()
+        && e.failing.is_empty()
+        && stalled.is_empty()
+        && held.is_empty()
+    {
+        if unread != 0 {
+            r.say("unreadable: the walk of the open rows failed");
+        }
+        return unread;
+    }
+    if !stalled.is_empty() {
+        r.mark(&["stalled"]);
+        r.say(stalled);
+    }
+    if !held.is_empty() {
+        r.mark(&["held"]);
+        r.say(format!("queue items held over {} min on what their board row could carry (reap returns them; agentctl logs fleet-dispatch, grep \"held item\", says why one stayed):", f.min));
+        r.indent(&held);
+    }
+    if !e.failing.is_empty() {
+        r.mark(&["failing"]);
+        r.say(e.failing.clone());
+    }
+    if !e.fill.is_empty() {
+        r.mark(&["fill"]);
+        r.say(e.fill.clone());
+    }
+    for l in e.dead.iter() {
+        let key = l.split_whitespace().next().unwrap_or("");
+        r.marks.push(format!("row:{key}"));
+    }
+    if !e.kpi.is_empty() {
+        for k in unowned_pair(&f.unowned_log, f.now, f.min)
+            .map(|p| p.2)
+            .unwrap_or_default()
+        {
+            r.marks.push(format!("row:{}", k.text()));
+        }
+    }
+    if !e.dead.is_empty() {
+        r.say("board rows gated on what can never clear, or that route did not move on two passes in a row: (fleet-dispatch row-state --dry-run says why; a dead gate: notes ptask <project> --owner agent tag --remove <gate> <id>, plus --add the gate that replaced it, or drop the row)");
+        r.indent(&e.dead.join("\n"));
+    }
+    for l in &e.kpi {
+        r.say(l.clone());
+    }
+    1
+}
+
+/// The streak and failure reads starved_side prints.
+struct Side {
+    dead: Vec<String>,
+    kpi: Vec<String>,
+    fill: String,
+    failing: String,
+}
+
+/// cmd_starved: the probe's lines and its exit.
+fn cmd_starved(f: &Facts, r: &mut Run) -> i32 {
+    let cut = f.now - f.min * 60;
+    let items = slurp(&f.queue);
+    let queued: &[Value] = items.as_deref().unwrap_or(&[]);
+    let mine: Vec<&Value> = human_urgent(queued, f.now, f.fresh_h, "", crate::plans::superseded)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|i| {
+            i.at("t") != &Value::Null && json::cmp(i.at("t"), &Value::Num(cut as f64)).is_lt()
+        })
+        .collect();
+    let human: Vec<String> = mine
+        .iter()
+        .map(|i| {
+            let why = if i.at("plan").truthy() && !i.at("plan").text().is_empty() {
+                "a ready phase of a plan the human approved"
+            } else if i.at("priority").as_str() == Some("urgent") {
+                "urgent from the human"
+            } else {
+                "an ask the human made"
+            };
+            format!(
+                "{} ({why}, queued {})",
+                i.at("slug").text(),
+                i.at("queued").text()
+            )
+        })
+        .collect();
+    let human = human.join("\n");
+    if f.dispatch_held {
+        if human.is_empty() {
+            r.say("dispatch is held (agent-hold), so nothing is starved");
+            return 0;
+        }
+        r.mark(&["hold", "item"]);
+        r.say(format!("dispatch is {}; the human's urgent items wait on it (agent-hold release dispatch clears it):", f.gate));
+        r.indent(&human);
+        return 1;
+    }
+    let stopped = f.stopped.as_str();
+    if !f.dry.is_empty() {
+        r.say(f.dry.clone());
+    }
+    let mut unread = 0;
+    let fill = fill_held_streak(f, cut).unwrap_or_else(|()| {
+        unread = 2;
+        None
+    });
+    let e = Side {
+        dead: stuck_rows(f),
+        kpi: unowned_streak(f),
+        fill: fill.unwrap_or_default(),
+        failing: starts_failing(f, cut).unwrap_or_default(),
+    };
+    let ask = queued.iter().any(|i| {
+        runs_now(i, f.now, f.fresh_h).unwrap_or(false)
+            && i.at("t") != &Value::Null
+            && json::cmp(i.at("t"), &Value::Num(cut as f64)).is_lt()
+    });
+    if stopped.is_empty() && f.started.is_some_and(|s| s >= cut) && !ask {
+        return side(f, r, &e, unread);
+    }
+    let unreadable = |r: &mut Run| {
+        side(f, r, &e, 0);
+        r.say("agent-queue unreadable");
+        1
+    };
+    if f.queue_rc != 0 {
+        return unreadable(r);
+    }
+    let Ok(starved) = starved_items(queued, &Value::Num(cut as f64), f.now, f.fresh_h) else {
+        return unreadable(r);
+    };
+    let starved = starved.join("\n");
+    let mut board = String::new();
+    if !f.pace.full() {
+        match board_starved(f, cut) {
+            Ok(b) => board = b.unwrap_or_default(),
+            Err(()) => unread = 2,
+        }
+    }
+    if stopped.is_empty() && starved.is_empty() && board.is_empty() {
+        return side(f, r, &e, unread);
+    }
+    let urgent_or_ask = starved
+        .lines()
+        .any(|l| l.contains("(urgent, ") || l.contains(", red, ") || l.contains(", ask, "));
+    if f.pace.full() && f.pace.read() && stopped.is_empty() && !urgent_or_ask {
+        r.say(format!(
+            "held by a full fleet ({} live sessions, the pace target is {}{}), so no queued item is starved",
+            f.pace.total.unwrap_or(0),
+            f.pace.target.unwrap_or(0),
+            f.pace.note
+        ));
+        return side(f, r, &e, unread);
+    }
+    let why = f.gate.as_str();
+    if !why.is_empty()
+        && why
+            .split("; ")
+            .all(|p| p.starts_with("fleet-assess says HOLD") || p.starts_with("load "))
+        && f.room == 0
+    {
+        if human.is_empty() {
+            r.say(format!("held by load ({why}), so nothing is starved"));
+            return side(f, r, &e, unread);
+        }
+        r.mark(&["item"]);
+        r.say(format!(
+            "held by load ({why}), and the human's urgent items wait on it:"
+        ));
+        r.indent(&human);
+    }
+    side(f, r, &e, 0);
+    if !stopped.is_empty() {
+        r.mark(&["hold"]);
+        r.say(stopped);
+    }
+    if !starved.is_empty() {
+        r.mark(&["item"]);
+        r.say(format!("runnable over {} min and not started:", f.min));
+        r.indent(&starved);
+    }
+    if !board.is_empty() {
+        r.mark(&["unjudged"]);
+        r.say(board);
+    }
+    let last = f
+        .started
+        .map_or_else(|| "none in the record".to_string(), stamp);
+    let pass = if f.last_pass.is_empty() {
+        "none recorded"
+    } else {
+        f.last_pass.as_str()
+    };
+    r.say(format!("last run start: {last}; last pass: {pass}"));
+    1
+}
+
+/// starve_reason: the `reason:` line of a trip, its branches in the probe's words.
+fn reason(marks: &[String], min: i64) -> Option<String> {
+    let has = |b: &str| marks.iter().any(|m| m == b);
+    let mut rows: Vec<&String> = marks.iter().filter(|m| m.starts_with("row:")).collect();
+    rows.sort();
+    rows.dedup();
+    let mut why = Vec::new();
+    if has("hold") {
+        why.push(format!("dispatch stopped over {min} min"));
+    }
+    if has("item") {
+        why.push(format!(
+            "urgent or high items sat ready over {min} min with no start"
+        ));
+    }
+    if !rows.is_empty() {
+        why.push(format!(
+            "{} board row(s) stuck: unowned with no route move, or on a gate that never clears",
+            rows.len()
+        ));
+    }
+    if has("unjudged") {
+        why.push(format!("board rows unjudged, none judged in {min} min"));
+    }
+    if has("fill") {
+        why.push(format!("the fill held on every pass over {min} min on a board behind origin, with rows to pick"));
+    }
+    if has("failing") {
+        why.push(format!(
+            "run passes failed more starts than they made over {min} min"
+        ));
+    }
+    if has("stalled") {
+        why.push("dispatch at its pace target with most of its live sessions STALLED".to_string());
+    }
+    if has("held") {
+        why.push(format!(
+            "queue items held over {min} min on a gate their board row could carry"
+        ));
+    }
+    if has("twin") {
+        why.push("a queue item in two active files, which no pass can start".to_string());
+    }
+    if has("rowstate") {
+        why.push(
+            "the row-state record failed to write on every pass, so no stuck row can be named"
+                .to_string(),
+        );
+    }
+    (!why.is_empty()).then(|| format!("reason: {}", why.join("; ")))
+}
+
+/// starved_run: the probe's text and exit, led on a trip by the twin and row-state lines and the
+/// `reason:` line, and the marks it leaves for the record; None marks mean a probe that failed, which
+/// leaves the last record as it was.
+pub fn starved_run(
+    f: &Facts,
+    queue_dir: &Path,
+    fail: Option<&str>,
+) -> (i32, String, Option<Vec<String>>) {
+    let mut r = Run::default();
+    let mut rc = cmd_starved(f, &mut r);
+    if rc != 1 {
+        r.marks.clear();
+    }
+    let mut lead = queue_twins(queue_dir);
+    if !lead.is_empty() {
+        r.mark(&["twin"]);
+    }
+    let rsf = fail.map(row_state_failing).unwrap_or_default();
+    if !rsf.is_empty() {
+        r.mark(&["rowstate"]);
+        lead.extend(rsf);
+    }
+    let mut out = r.out;
+    if !lead.is_empty() {
+        if rc != 1 {
+            rc = 1;
+            out = lead;
+        } else {
+            out.splice(0..0, lead);
+        }
+    }
+    if rc == 1 {
+        if let Some(l) = reason(&r.marks, f.min) {
+            out.insert(0, l);
+        }
+    }
+    let marks = (rc <= 1).then_some(r.marks);
+    (rc, out.join("\n"), marks)
+}
+
+fn read(path: &str) -> String {
+    std::fs::read(path)
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default()
+}
+
+fn int_of(c: &Call, flag: &str) -> Option<i64> {
+    c.flag(flag).and_then(|v| v.trim().parse().ok())
+}
+
+fn starved_op(c: &Call) -> Result<i32, String> {
+    let now = clock::now();
+    let min: i64 = need(c, "--min")?
+        .parse()
+        .map_err(|_| "starved: --min is a whole number".to_string())?;
+    let frame = c.stdin_text()?;
+    let env = crate::proof::Env::from_env();
+    let proof = env.dir("fleet-dispatch");
+    let pace = {
+        let p: Vec<&str> = need(c, "--pace")?.split('\x1f').collect();
+        let n = |i: usize| p.get(i).and_then(|s| s.trim().parse::<i64>().ok());
+        Pace {
+            target: n(0),
+            total: n(1),
+            by: p.get(4).copied().unwrap_or("").to_string(),
+            note: p.get(5).copied().unwrap_or("").to_string(),
+        }
+    };
+    let picks = || {
+        open_picks(&frame, 999)
+            .map(|r| r.iter().map(Value::to_json).collect())
+            .map_err(|_| ())
+    };
+    let unjudged = || match unjudged_rows(&frame) {
+        Ok((0, rows)) => Ok(rows.iter().map(Value::to_json).collect()),
+        _ => Err(()),
+    };
+    let rd = |name: &str| read(&var(name));
+    let kept_of = |name: &str, m: i64| kept(Path::new(&var(name)), m);
+    let cut = now - min * 60;
+    let held = crate::proof::held(&env, "fleet-dispatch");
+    let dry = read(&var("TRAINEE_DRY"))
+        .lines()
+        .filter_map(|l| {
+            let (h, since) = l.split_once('\t')?;
+            let since: i64 = since.trim().parse().ok().filter(|s| *s <= cut)?;
+            Some(format!("trainee pool dry since {}: {h} had a slot and no queued or board row a trainee takes (fleet-dispatch trainee-pool names each refusal)", stamp(since)))
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let f = Facts {
+        now,
+        min,
+        fresh_h: need(c, "--fresh-h")?
+            .parse()
+            .map_err(|_| "starved: --fresh-h is a number".to_string())?,
+        queue: read(need(c, "--queue-file")?),
+        queue_rc: int_of(c, "--queue-rc").unwrap_or(1) as i32,
+        dispatch_held: c.flag("--held") == Some("1"),
+        gate: need(c, "--gate")?.to_string(),
+        room: int_of(c, "--room").unwrap_or(1) as i32,
+        pace,
+        live_counts: need(c, "--live-counts")?.to_string(),
+        started: int_of(c, "--started"),
+        last_pass: read(&proof.join("activity.log").to_string_lossy())
+            .lines()
+            .last()
+            .unwrap_or("")
+            .to_string(),
+        promote_held: c.flag("--promote-held") == Some("1"),
+        stopped: stopped(held.as_deref(), now, min, false).unwrap_or_default(),
+        dry,
+        row_state: kept_of("ROW_STATE", min),
+        row_state_prev: kept_of("ROW_STATE_PREV", min * 2),
+        unowned_log: {
+            let t = rd("UNOWNED_LOG");
+            t.lines()
+                .rev()
+                .take(2)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect::<Vec<_>>()
+                .join("\n")
+        },
+        fill_rec: rd("FILL_HELD_REC"),
+        passes: read(&proof.join("passes.jsonl").to_string_lossy()),
+        verdicts_mtime: std::fs::metadata(var("VERDICTS"))
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_secs() as i64),
+        store_root: need(c, "--store-root")?.to_string(),
+        held: held_queued(cut),
+        picks: &picks,
+        unjudged: &unjudged,
+    };
+    let fail = kept(Path::new(&var("ROW_STATE_FAIL")), min);
+    let (rc, out, marks) = starved_run(&f, Path::new(need(c, "--queue-dir")?), fail.as_deref());
+    if let Some(m) = marks {
+        let rec = starve_record(&m.join("\n"), now).to_json() + "\n";
+        let path = var("STARVED_REC");
+        let wrote = Path::new(&path)
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&path, rec));
+        if let Err(e) = wrote {
+            eprintln!("fleet-dispatch: store: starved: {path}: {e}");
+        }
+    }
+    if !out.is_empty() {
+        emit(format!("{out}\n"));
+    }
+    Ok(rc)
+}
+
+pub(super) const OPS: &Ops = &[(
+    "starved",
+    &[
+        "--min",
+        "--fresh-h",
+        "--queue-file",
+        "--queue-rc",
+        "--gate",
+        "--room",
+        "--pace",
+        "--live-counts",
+        "--started",
+        "--promote-held",
+        "--store-root",
+        "--queue-dir",
+        "--held",
+    ],
+    0,
+    starved_op,
+)];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: i64 = 1_800_000_000;
+
+    fn none() -> Result<Vec<String>, ()> {
+        Ok(Vec::new())
+    }
+
+    fn facts<'a>(picks: Rows<'a>, unjudged: Rows<'a>) -> Facts<'a> {
+        Facts {
+            now: NOW,
+            min: 30,
+            fresh_h: 24.0,
+            queue: String::new(),
+            queue_rc: 0,
+            dispatch_held: false,
+            gate: String::new(),
+            room: 0,
+            pace: Pace {
+                target: Some(5),
+                total: Some(2),
+                by: "acct".into(),
+                note: String::new(),
+            },
+            live_counts: String::new(),
+            started: Some(NOW - 60),
+            last_pass: "pass".into(),
+            promote_held: false,
+            stopped: String::new(),
+            dry: String::new(),
+            row_state: None,
+            row_state_prev: None,
+            unowned_log: String::new(),
+            fill_rec: String::new(),
+            passes: String::new(),
+            verdicts_mtime: NOW,
+            store_root: "/store".into(),
+            held: Vec::new(),
+            picks,
+            unjudged,
+        }
+    }
+
+    fn run(f: &Facts) -> (i32, String, Vec<String>) {
+        let mut r = Run::default();
+        let rc = cmd_starved(f, &mut r);
+        (rc, r.out.join("\n"), r.marks)
+    }
+
+    fn item(slug: &str, prio: &str, t: i64) -> String {
+        format!(r#"{{"slug":"{slug}","priority":"{prio}","queued":"q-{slug}","t":{t}}}"#)
+    }
+
+    #[test]
+    fn a_held_dispatch_is_starved_only_for_the_humans_urgent_items() {
+        let mut f = facts(&none, &none);
+        f.dispatch_held = true;
+        f.gate = "held by agent-hold".into();
+        assert_eq!(
+            run(&f),
+            (
+                0,
+                "dispatch is held (agent-hold), so nothing is starved".into(),
+                vec![]
+            )
+        );
+        f.queue = item("ar-1", "urgent", NOW - 7200);
+        let (rc, out, marks) = run(&f);
+        assert_eq!(rc, 1);
+        assert!(
+            out.contains("dispatch is held by agent-hold; the human's urgent items wait on it"),
+            "{out}"
+        );
+        assert!(
+            out.contains("  ar-1 (urgent from the human, queued q-ar-1)"),
+            "{out}"
+        );
+        assert_eq!(marks, ["hold", "item"]);
+        // NEGATIVE CONTROL: an urgent item queued inside the window is no wait yet
+        f.queue = item("ar-1", "urgent", NOW - 60);
+        assert_eq!(run(&f).0, 0);
+    }
+
+    #[test]
+    fn a_run_start_in_the_window_clears_a_high_item_and_none_trips_it() {
+        let mut f = facts(&none, &none);
+        f.queue = item("ar-2", "high", NOW - 7200);
+        assert_eq!(run(&f).0, 0, "a start in the window clears it");
+        f.started = Some(NOW - 7200);
+        let (rc, out, marks) = run(&f);
+        assert_eq!(rc, 1);
+        assert!(
+            out.contains("runnable over 30 min and not started:\n  ar-2 (high, queued q-ar-2)"),
+            "{out}"
+        );
+        assert!(out.ends_with("last pass: pass"), "{out}");
+        assert_eq!(marks, ["item"]);
+        // a full fleet is working, not blocked; an urgent item still trips
+        f.pace.total = Some(5);
+        let (rc, out, _) = run(&f);
+        assert_eq!((rc, out.as_str()), (0, "held by a full fleet (5 live sessions, the pace target is 5), so no queued item is starved"));
+        f.queue = item("ar-2", "urgent", NOW - 7200);
+        assert_eq!(run(&f).0, 1);
+    }
+
+    #[test]
+    fn a_gate_that_is_only_load_is_no_starvation_and_another_gate_is() {
+        let mut f = facts(&none, &none);
+        f.queue = item("ar-3", "high", NOW - 7200);
+        f.started = None;
+        f.gate = "load 9 over 4; fleet-assess says HOLD".into();
+        let (rc, out, _) = run(&f);
+        assert_eq!(rc, 0);
+        assert!(
+            out.starts_with(
+                "held by load (load 9 over 4; fleet-assess says HOLD), so nothing is starved"
+            ),
+            "{out}"
+        );
+        f.gate = "load 9 over 4; no account has room".into();
+        assert_eq!(run(&f).0, 1);
+    }
+
+    #[test]
+    fn an_unreadable_queue_trips_with_its_own_line() {
+        let mut f = facts(&none, &none);
+        f.started = None;
+        f.queue_rc = 1;
+        let (rc, out, _) = run(&f);
+        assert_eq!((rc, out.as_str()), (1, "agent-queue unreadable"));
+    }
+
+    #[test]
+    fn unjudged_rows_trip_only_while_no_verdict_is_newer_than_the_window() {
+        let three = || Ok(vec!["a".to_string(), "b".into(), "c".into()]);
+        let mut f = facts(&none, &three);
+        f.started = None;
+        f.verdicts_mtime = NOW - 7200;
+        let (rc, out, marks) = run(&f);
+        assert_eq!(rc, 1);
+        assert!(
+            out.contains("3 board rows unjudged, none judged since "),
+            "{out}"
+        );
+        assert_eq!(marks, ["unjudged"]);
+        f.verdicts_mtime = 0;
+        assert!(run(&f).1.contains("none judged since never"));
+        // NEGATIVE CONTROL: a fresh verdict, and a full fleet that never reaches the fill
+        f.verdicts_mtime = NOW;
+        assert_eq!(run(&f).0, 0);
+        f.verdicts_mtime = 0;
+        f.pace.total = Some(9);
+        assert_eq!(run(&f).0, 0);
+        // a failed read is unreadable, never healthy
+        let bad = || Err(());
+        let mut g = facts(&none, &bad);
+        g.started = None;
+        g.verdicts_mtime = 0;
+        assert_eq!(
+            run(&g),
+            (
+                2,
+                "unreadable: the walk of the open rows failed".into(),
+                vec![]
+            )
+        );
+    }
+
+    #[test]
+    fn stuck_rows_are_dead_gates_and_rows_a_route_failed_to_move_twice() {
+        let rec = |moved: bool| {
+            format!(
+                r#"{{"rows":[{{"key":"k1","project":"p","state":"gated","live":false,"why":"waits, never clears: ask gone","move":null}},{{"key":"k2","project":"p","state":"unowned","live":false,"why":"w2","move":"route"}},{{"key":"k3","project":"p","state":"unowned","live":false,"why":"w3","move":"settle"}},{{"key":"k4","project":"p","state":"x","live":{moved},"why":"w4","move":"route"}}]}}"#
+            )
+        };
+        let mut f = facts(&none, &none);
+        f.row_state = Some(rec(false));
+        assert_eq!(
+            stuck_rows(&f),
+            ["k1 (p, gated): waits, never clears: ask gone"],
+            "no record before: only the dead gate"
+        );
+        f.row_state_prev = Some(rec(false));
+        let got = stuck_rows(&f);
+        assert_eq!(got.len(), 3, "{got:?}");
+        assert!(
+            got[1].starts_with("k2 (p, unowned)") && got[2].starts_with("k4 "),
+            "{got:?}"
+        );
+        // NEGATIVE CONTROL: a held promote kept route from them, so the move rows are no trip
+        f.promote_held = true;
+        assert_eq!(stuck_rows(&f).len(), 1);
+        f.row_state = None;
+        assert!(stuck_rows(&f).is_empty());
+    }
+
+    #[test]
+    fn the_unowned_streak_wants_two_routed_over_records_with_a_key_on_both() {
+        let ts = clock::utc_z(NOW - 60);
+        let a = r#"{"ts":"2026-01-01T00:00:00Z","board_unowned_rows":3,"over":true,"routed":true,"nomove":["a","b"]}"#;
+        let b = format!(r#"{{"ts":"{ts}","board_unowned_rows":2,"over":true,"nomove":["b","c"]}}"#);
+        let mut f = facts(&none, &none);
+        f.unowned_log = format!("{a}\n{b}");
+        let got = unowned_streak(&f);
+        assert_eq!(
+            got[0],
+            "rows unowned with no move on two passes in a row: b"
+        );
+        assert!(
+            got[1].starts_with("board_unowned_rows read 3 then 2, above 0"),
+            "{got:?}"
+        );
+        // NEGATIVE CONTROL: not routed, a stale latest, a torn line, no shared key
+        f.unowned_log = format!("{}\n{b}", a.replace("\"routed\":true", "\"routed\":false"));
+        assert!(unowned_streak(&f).is_empty());
+        f.unowned_log = format!("{a}\n{}", b.replace(&ts, "2026-01-01T00:00:00Z"));
+        assert!(unowned_streak(&f).is_empty());
+        f.unowned_log = format!("{a}\n{{\"torn\":");
+        assert!(unowned_streak(&f).is_empty());
+        f.unowned_log = format!("{a}\n{}", b.replace("[\"b\",\"c\"]", "[\"c\"]"));
+        assert!(unowned_streak(&f).is_empty());
+    }
+
+    #[test]
+    fn failing_starts_are_two_or_more_that_outnumber_the_starts_made() {
+        let at = |t: i64| clock::utc_z(t);
+        let failed = |t: i64| {
+            format!(
+                r#"{{"ts":"{}","outcome":"FAILED","gate":"a start failed"}}"#,
+                at(t)
+            )
+        };
+        let mut f = facts(&none, &none);
+        f.passes = format!("{}\n{}\n{{torn\n", failed(NOW - 60), failed(NOW - 120));
+        let got = starts_failing(&f, NOW - 1800).unwrap();
+        assert!(
+            got.starts_with("run passes failed 2 start(s) and made 0 in the last 30 min"),
+            "{got}"
+        );
+        // NEGATIVE CONTROL: one blip, a failure out of the window, or as many starts as failures
+        f.passes = failed(NOW - 60);
+        assert!(starts_failing(&f, NOW - 1800).is_none());
+        f.passes = format!("{}\n{}", failed(NOW - 60), failed(NOW - 9000));
+        assert!(starts_failing(&f, NOW - 1800).is_none());
+        f.passes = format!(
+            "{}\n{}\n{{\"ts\":\"{}\",\"started\":2}}",
+            failed(NOW - 60),
+            failed(NOW - 70),
+            at(NOW - 80)
+        );
+        assert!(starts_failing(&f, NOW - 1800).is_none());
+    }
+
+    #[test]
+    fn a_held_fill_streak_trips_only_with_rows_to_pick() {
+        let two = || Ok(vec!["x".to_string(), "y".into()]);
+        let bad = || Err(());
+        let cut = NOW - 1800;
+        let mut f = facts(&two, &none);
+        f.fill_rec = format!("4 {} {}", cut - 600, cut + 60);
+        let got = fill_held_streak(&f, cut).unwrap().unwrap();
+        assert!(
+            got.starts_with("the fill held on 4 passes in a row since ")
+                && got.contains("so 2 board row(s) a pass would pick"),
+            "{got}"
+        );
+        assert!(got.ends_with("the sync's: /store/.sync/sync.log)"));
+        // NEGATIVE CONTROL: a run that began after the cut, a bad record, no rows, a failed read
+        f.fill_rec = format!("4 {} {}", cut + 5, cut + 60);
+        assert_eq!(fill_held_streak(&f, cut), Ok(None));
+        f.fill_rec = "x 1 2".into();
+        assert_eq!(fill_held_streak(&f, cut), Ok(None));
+        let mut g = facts(&none, &none);
+        g.fill_rec = format!("4 {} {}", cut - 600, cut + 60);
+        assert_eq!(fill_held_streak(&g, cut), Ok(None));
+        let mut h = facts(&bad, &none);
+        h.fill_rec = g.fill_rec.clone();
+        assert_eq!(fill_held_streak(&h, cut), Err(()));
+        h.queue = String::new();
+        h.started = Some(NOW);
+        assert_eq!(run(&h).0, 2, "a failed walk is unreadable, never healthy");
+    }
+
+    #[test]
+    fn a_run_leads_a_trip_with_its_reason_and_clears_the_marks_of_a_clean_pass() {
+        let q = std::env::temp_dir().join(format!("fleet-starved-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&q);
+        let mut f = facts(&none, &none);
+        f.queue = item("ar-2", "high", NOW - 7200);
+        f.started = None;
+        let (rc, out, marks) = starved_run(&f, &q, None);
+        assert_eq!(rc, 1);
+        assert!(out.starts_with("reason: urgent or high items sat ready over 30 min with no start\nrunnable over 30 min"), "{out}");
+        assert_eq!(marks.unwrap(), ["item"]);
+        // a clean pass records no branch; a failing row-state record leads and marks its own
+        f.started = Some(NOW);
+        assert_eq!(starved_run(&f, &q, None).2, Some(vec![]));
+        let fail = format!(r#"{{"since":{NOW},"n":3,"why":"disk full"}}"#);
+        let (rc, out, marks) = starved_run(&f, &q, Some(&fail));
+        assert_eq!(rc, 1);
+        assert!(
+            out.starts_with("reason: the row-state record failed to write on every pass")
+                && out.contains("disk full"),
+            "{out}"
+        );
+        assert_eq!(marks.unwrap(), ["rowstate"]);
+        // an unreadable probe leaves the last record alone
+        f.verdicts_mtime = 0;
+        let bad = || Err(());
+        let mut g = facts(&none, &bad);
+        g.started = None;
+        g.verdicts_mtime = 0;
+        assert_eq!(starved_run(&g, &q, None).2, None);
+    }
+}

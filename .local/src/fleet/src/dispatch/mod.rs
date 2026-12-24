@@ -80,6 +80,7 @@ pub mod start;
 pub mod startload;
 pub mod startrows;
 pub mod starve;
+pub mod starved;
 pub mod stats;
 pub mod status;
 mod stranded;

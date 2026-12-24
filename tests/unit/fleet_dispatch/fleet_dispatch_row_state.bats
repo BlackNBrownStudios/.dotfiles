@@ -3,7 +3,7 @@
 # row gets one state of the contract's table and the owner that moves it, and a row whose owner is not live is unowned
 # and counted in board_unowned_rows. The judge's skip is read raw, by its rule (skip_move), never by an exit stamp. The
 # report moves nothing; `route` takes the move it gives a row (route_rows: shape, sheet, gate, ungate, link, settle), and starved reads
-# the pass's record of it (stuck_rows).
+# the pass's record of it (starved.rs stuck_rows).
 # One of the tests/unit/fleet_dispatch/*.bats files; the fixtures and setup they share are in main.bash beside it.
 # shard-seconds: 28 (estimated: ten tests, each a candidates walk of a small board; tests/shard.sh reads it until main's table lists this file)
 
@@ -863,41 +863,36 @@ gz-1 skipped none -"
   contract_board
   # a date written as an #after/ is dead with a fix its why names, so no route takes it off (go-5's gone row is route's)
   row game agent go-15 "- [ ] fix(game): a date for a row $T #after/2026-11-23 <!-- id:go-15 -->"
-  run stuck_rows
-  assert_output ''
+  run starved_run
+  refute_output --partial 'go-15'
   run row_state_write; assert_success
-  run stuck_rows
-  assert_output --regexp '^go-15 \(game, waits\): #after/2026-11-23 never clears: .*a date is an at gate'
-  assert_equal "${#lines[@]}" 1
-  run starved_side "$output"
+  run starved_run
   assert_failure
   assert_line --index 0 --partial 'board rows gated on what can never clear, or that route did not move on two passes in a row:'
+  assert_line --regexp '^ *go-15 \(game, waits\): #after/2026-11-23 never clears: .*a date is an at gate'
+  assert_equal "$(grep -c ' never clears: \| no worker covers \| judge: \| no ask puts ' <<<"$output")" 1
   # A second record with the same moves unowned: route had a pass to take each and did not.
   run row_state_write; assert_success
-  run stuck_rows
-  assert_equal "${#lines[@]}" 9
+  run starved_run
+  assert_equal "$(grep -c ' never clears: \| no worker covers \| judge: \| no ask puts \| waits on a row dropped' <<<"$output")" 9
   # ar-1's off project puts it on a project line by route (show-me-all-347-keen-karp P6), so unowned twice it trips too.
-  assert_line --regexp '^ar-1 \(arc, project off\): no worker covers arc: '
-  assert_line 'go-13 (game, shaping): judge: prod-write: writes prod data, and it names no person'
-  assert_line --regexp '^go-5 \(game, waits\): #after/gx-404 waits on a row dropped or never filed: '
-  assert_line 'go-7 (game, waits): judge: waits: waits on gm-1 landing, to be gated #after/gm-1'
+  assert_line --regexp '^ *ar-1 \(arc, project off\): no worker covers arc: '
+  assert_line --regexp '^ *go-13 \(game, shaping\): judge: prod-write: writes prod data, and it names no person'
+  assert_line --regexp '^ *go-5 \(game, waits\): #after/gx-404 waits on a row dropped or never filed: '
+  assert_line --regexp '^ *go-7 \(game, waits\): judge: waits: waits on gm-1 landing, to be gated #after/gm-1'
   # go-6's unasked #rbw/ gate is a sheet move (mighty-dawn P12), so a second record still unowned trips.
-  assert_line 'go-6 (game, human): no ask puts its secret to the human: infra/key2 not in rbw yet'
+  assert_line --regexp '^ *go-6 \(game, human\): no ask puts its secret to the human: infra/key2 not in rbw yet'
   # NEGATIVE CONTROL: an unowned row no route moves (a failed-run hold no ask puts to the human) is the row-state
   # report's, not a trip.
-  refute_line --partial 'go-8 '
+  refute_line --regexp '^ *go-8 '
   # NEGATIVE CONTROL: a settle row (go-1, started with no live item) is reap's orphan timer's, held on purpose (ar-8999).
-  refute_line --partial 'go-1 '
+  refute_line --regexp '^ *go-1 '
   # A promote hold kept route from every move: only the dead gate trips.
   local held_fn; held_fn=$(declare -f stage_held)
-  stage_held() { echo "held: test"; }
-  run stuck_rows
-  assert_equal "${#lines[@]}" 1
+  stage_held() { [ "$1" = promote ] && echo "held: test"; }
+  run starved_run
+  assert_equal "$(grep -c ' never clears: \| no worker covers \| judge: \| no ask puts \| waits on a row dropped' <<<"$output")" 1
   eval "$held_fn"
-  # No stuck rows, no header and rc 0.
-  run starved_side ''
-  assert_success
-  assert_output ''
 }
 
 @test "starved: a row-state record older than DISPATCH_STARVED_MIN names nothing, and one before it twice that old is no pass before (ar-5747)" {
@@ -905,79 +900,65 @@ gz-1 skipped none -"
   row game agent go-15 "- [ ] fix(game): a date for a row $T #after/2026-11-23 <!-- id:go-15 -->"
   run row_state_write; assert_success
   run row_state_write; assert_success
-  run stuck_rows
-  assert_equal "${#lines[@]}" 9
+  run starved_run
+  assert_equal "$(grep -c ' never clears: \\| no worker covers \\| judge: \\| no ask puts \\| waits on a row dropped' <<<"$output")" 9
   # A host that retakes the fleet lease keeps its last tenure's record until its first pass: that is no record.
   touch -d "-$(( DISPATCH_STARVED_MIN + 1 )) min" "$ROW_STATE"
-  run stuck_rows
-  assert_success
-  assert_output ''
+  run starved_run
+  refute_output --partial 'go-15'
   # Its first pass moves that record to the one before: unowned on it is not two passes in a row, so only the dead gate trips.
   touch "$ROW_STATE"
   touch -d "-$(( DISPATCH_STARVED_MIN * 2 + 1 )) min" "$ROW_STATE_PREV"
-  run stuck_rows
-  assert_equal "${#lines[@]}" 1
-  assert_line --regexp '^go-15 \(game, waits\): #after/2026-11-23 never clears: '
+  run starved_run
+  assert_equal "$(grep -c ' never clears: \\| no worker covers \\| judge: \\| no ask puts \\| waits on a row dropped' <<<"$output")" 1
+  assert_line --regexp '^ *go-15 \(game, waits\): #after/2026-11-23 never clears: '
 }
 
 @test "starved: rows no route moves, unowned on two pass records above 0, page; one record, a stale or held pair, or a pass that reads 0, do not (mighty-dawn P16)" {
   contract_board
-  run unowned_streak
-  assert_output ''
+  run starved_run
+  refute_output --partial 'rows unowned with no move'
   run row_state_write; assert_success
   # Each pass appends one record to the dispatch store: the count, above 0 or not, route's turn, the unowned keys and
   # those of them no move takes.
   assert_equal "$(jq -c '[.board_unowned_rows, .over, .routed, (.unowned | length), (.nomove | index("go-8") != null), (.nomove | index("go-6")), (.ts | test("^[0-9-]{10}T[0-9:]{8}Z$"))]' "$FLEET_DISPATCH_DIR/unowned.jsonl")" \
     '[13,true,true,13,true,null,true]'
   # One pass above 0 is route's to move in that pass: no page yet.
-  run unowned_streak
-  assert_output ''
+  run starved_run
+  refute_output --partial 'rows unowned with no move'
   run row_state_write; assert_success
-  run unowned_streak
-  assert_equal "${#lines[@]}" 2
-  assert_line --index 0 --regexp '^rows unowned with no move on two passes in a row: .*go-8'
-  # NEGATIVE CONTROL: a row route moves (go-6's sheet move) is stuck_rows', never this line's.
-  refute_line --index 0 --partial 'go-6'
-  assert_line --index 1 'board_unowned_rows read 13 then 13, above 0, with rows no route moves unowned on both passes (fleet-dispatch row-state --dry-run says why)'
-  local kpi=$output
-  run starved_side '' "$kpi"
+  run starved_run
   assert_failure
-  # The KPI line is last, so the red triage files from it signs the same whichever rows are unowned.
-  assert_line --index -1 --partial 'board_unowned_rows read 13 then 13, above 0'
-  refute_line --partial 'board rows gated on what can never clear'
+  assert_line --regexp '^rows unowned with no move on two passes in a row: .*go-8'
+  # NEGATIVE CONTROL: a row route moves (go-6's sheet move) is the stuck rows', never this line's.
+  [[ $(grep '^rows unowned with no move' <<<"$output") != *go-6* ]] || fail "the unowned line names go-6: $output"
+  assert_line --index -1 --partial 'board_unowned_rows read 13 then 13, above 0, with rows no route moves unowned on both passes (fleet-dispatch row-state --dry-run says why)'
   # The trip counts its rows for the record stats publishes, so the hub draws it on promote with that count
   # (queue_verdict.rs), never as an urgent item on dispatch; the page's reason line says the same.
-  grep -qx go-8 <<<"$(unowned_both)"
-  local starve_marks="$SANDBOX/marks" n
-  : >"$starve_marks"; starved_side '' "$kpi" >/dev/null || :
-  n=$(unowned_both | grep -c .)
-  assert_equal "$(grep -c '^row:' "$starve_marks")" "$n"
-  run starve_reason "$starve_marks"
-  assert_output "reason: $n board row(s) stuck: unowned with no route move, or on a gate that never clears"
+  local n; n=$(jq .starve_rows "$STARVED_REC")
+  [ "$n" -gt 0 ] || fail "no row counted: $(cat "$STARVED_REC")"
+  assert_line --index 0 "reason: $n board row(s) stuck: unowned with no route move, or on a gate that never clears"
   # A pair whose latest record is older than DISPATCH_STARVED_MIN is no streak: dispatch stopped, which others page.
   cp "$FLEET_DISPATCH_DIR/unowned.jsonl" "$SANDBOX/u"
   jq -c '.ts = "2026-01-01T00:00:00Z"' "$SANDBOX/u" > "$FLEET_DISPATCH_DIR/unowned.jsonl"
-  run unowned_streak
-  assert_output ''
+  run starved_run
+  refute_output --partial 'rows unowned with no move'
   cp "$SANDBOX/u" "$FLEET_DISPATCH_DIR/unowned.jsonl"
   # Under a promote hold route moves nothing: once both records were taken under it, no page.
   stub agent-hold '[ "$2" = promote ] && { echo "held: promote since 2026-12-01T09:00 by human: audit"; exit 1; }; exit 0'
   run row_state_write; assert_success
   run row_state_write; assert_success
   assert_equal "$(tail -n 1 "$FLEET_DISPATCH_DIR/unowned.jsonl" | jq .routed)" false
-  run unowned_streak
-  assert_output ''
+  run starved_run
+  refute_output --partial 'rows unowned with no move'
   stub agent-hold 'exit 0'
   # NEGATIVE CONTROL: a pass that reads 0 ends the streak.
   run row_state_write; assert_success
   echo '{"board_unowned_rows":0,"rows":[]}' > "$ROW_STATE"
   run routed_record; assert_success
   assert_equal "$(tail -n 1 "$FLEET_DISPATCH_DIR/unowned.jsonl" | jq -c '[.board_unowned_rows, .over]')" '[0,false]'
-  run unowned_streak
-  assert_output ''
-  run starved_side '' ''
-  assert_success
-  assert_output ''
+  run starved_run
+  refute_output --partial 'rows unowned with no move'
 }
 
 # 2026-12-11 (ar-8999): hc-2033's item was cancelled at 12:35Z, between the pass's reap and its row-state read, and the

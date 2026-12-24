@@ -462,18 +462,6 @@ trainee_land_start() {
   BATCH_PASS=1 FLOOR_QUIET=1 UNITS_FREE=2 start_items "$items" 1
 }
 
-# trainee_dry <cut epoch> -> one line per harness dry since before <cut>: it had a slot and found no
-# queued or board row it takes on every pass since (TRAINEE_DRY, trainee_dry_mark), so its free key
-# sit idle. A dry pool is a supply level no run start clears: starved prints it beside the dead holds, and it trips nothing.
-trainee_dry() {
-  local h since
-  [ -s "$TRAINEE_DRY" ] || return 0
-  while IFS=$'\t' read -r h since; do
-    [[ "$since" =~ ^[0-9]+$ ]] && [ "$since" -le "$1" ] || continue
-    echo "trainee pool dry since $(date -d "@$since" '+%F %H:%M'): $h had a slot and no queued or board row a trainee takes (fleet-dispatch trainee-pool names each refusal)"
-  done <"$TRAINEE_DRY"
-}
-
 # direct_why <item json> <harness> <model> <verdict> -> why the pair cannot run the item directly, rc 1, or nothing
 # (`store direct-why`, source_gate.rs); its diff lands on CI with no review (the direct-land verb, direct.rs).
 direct_why() { trainee_store direct-why --verdict "${4:-null}" -- "$2" "$3" <<<"$1"; }

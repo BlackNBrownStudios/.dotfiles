@@ -117,7 +117,7 @@ Every bash file of the agent system has one verdict here and an owner (ar-8548, 
 | `fleet-dispatch` | `pass.sh`, `verdicts.sh`, `adopt.sh`, `asks.sh` | Rust, `src/dispatch/` | ar-8103 (P29) | dispatch |
 | `fleet-dispatch` | `reconcile.sh`, `restore.sh` | Rust, `src/dispatch/` | ar-8104 (P30) | dispatch |
 | `fleet-dispatch` | `settle.sh` | Rust, `src/dispatch/` | ar-8105 (P31) | dispatch |
-| `fleet-dispatch` | `status.sh` | Rust, `src/dispatch/` | ar-8106 (P32) | dispatch |
+| `fleet-dispatch` | `status.sh` | Rust, `src/dispatch/`; the file is gone, its starved probe went in P273 (`starved.rs`) and the stopped-line and row-state reads moved to `headroom.sh` | ar-8106 (P32), P273 | dispatch |
 | `inbox-triage` | `ask.sh`, `backlog.sh`, `intake.sh`, `priority.sh` | Rust, notes-cli: the router parses and files board lines, which notes-cli owns, and repeats that parse in jq | outbox: inbox-triage asks and backlog passes in Rust | notes |
 | `inbox-triage` | `route.sh`, `rowref.sh`, `seen.sh`, `sizelink.sh`, `self-reload.sh`, `vague.sh` | Rust, notes-cli | outbox: inbox-triage routing in Rust | notes |
 | `agent-run` | `agent.sh`, `budget.sh`, `calls.sh`, `harness.sh`, `role.sh`, `route.sh`, `scrub.sh` | Bash: the launcher builds one environment and execs the harness; role, route and budget turn conf files into that environment and read no store, and harness is glue | stays | dispatch |
