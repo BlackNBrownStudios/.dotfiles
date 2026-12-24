@@ -194,10 +194,13 @@ impl Land {
                 return die(format!("#{pr} is in {} ({got}), and {item}, taken from {from}, is a {project} item in {want}: a PR outside the item's repo names its item. Pass --item {item} if this PR is that item's work (with --partial while its own PR is still to land), or give it its own item (agent-queue add --running --project {got} \"<type(area): title>\") and pass --item <that slug>", self.c.nwo().unwrap_or("")));
             }
         }
+        // open_pr: lists every open PR of the item, one a word (ar-11430).
+        let open_pr = self.c.of("open_pr");
         let recorded = self
             .item_prs()
             .iter()
-            .chain([&self.c.of("open_pr")])
+            .map(String::as_str)
+            .chain(open_pr.split_whitespace())
             .any(|r| !r.is_empty() && self.same_pr(r));
         if !self.sup_ref.is_empty() || recorded {
             return Ok(());
@@ -295,8 +298,9 @@ impl Land {
         let recorded = self
             .item_prs()
             .iter()
-            .chain([&open_pr])
-            .any(|r| *r == own || *r == sup);
+            .map(String::as_str)
+            .chain(open_pr.split_whitespace())
+            .any(|r| r == own || r == sup);
         if !has_item(old.str_at("body"), &item) && !in_head(head) && !recorded {
             // gate: none
             return die(format!("--supersedes {sup}: nothing ties #{sup} to {item}: its body has no \"Item: {item}\" line, its head {} is not in this checkout's HEAD, and the item does not record it", cut(head)));

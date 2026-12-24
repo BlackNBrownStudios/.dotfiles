@@ -170,6 +170,16 @@ EOF
   assert_output --partial 'item: fix-crash done with pr:o/r#42'
 }
 
+@test "a re-run on one of several PRs the item records as open lands with no Item: line (ar-11430)" {
+  # NEGATIVE CONTROL: own_item read open_pr: as one ref, so "o/r#42 o/p#9" never matched #42 and the landing was refused.
+  item qualify
+  agent-queue claim qualify --sid sid-coord >/dev/null
+  agent-queue set qualify 'open_pr=o/r#42 o/p#9' >/dev/null
+  CLAUDE_CODE_SESSION_ID=sid-coord run "$LAND" 42 --partial
+  assert_success
+  refute_output --partial 'may be a side fix'
+}
+
 @test "an item whose pr: names the repo's pre-move name lands its own PR, recorded under the forge's name (ar-8411)" {
   # NEGATIVE CONTROL: with no canonical answer from gh, old/r#42 is another open PR and settle_prior says "land it first".
   item ship
