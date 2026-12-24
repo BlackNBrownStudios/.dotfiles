@@ -1,6 +1,6 @@
 //! Ops that each replace one fleet-bench bash function whole, its body now one call to the op
 //! (bash-callgraph's band 0, plan P144), or the jq of one in band 1 whose reads stay bash (plan
-//! P145: waits, close-start, trainee-days, vitals; plan P146, `band1`: the jq, awk and sed of
+//! P145: waits, trainee-days, vitals; plan P146, `band1`: the jq, awk and sed of
 //! chain, core, findings and scorecard; plan P147, `band2`: those of kpi, forecast and sample at
 //! depth 2 and 3). The canary verb is native (plan P248, bench/canary_cmd), which calls verdict
 //! and ablate here in-process; canary-tasks, canary-source-why and canary-retire
@@ -13,8 +13,8 @@ use super::{
 };
 use crate::bench::canary_cmd::{read_tasks, retire, source_why, task_files, Queue};
 use crate::bench::chain_local::{self as chain, Local};
-use crate::bench::kpi_logs::{self, CloseStart};
-use crate::bench::{canary as can, items, kpi, prio, prom, sample, scorecard};
+use crate::bench::kpi_logs;
+use crate::bench::{canary as can, kpi, prio, prom, sample, scorecard};
 use crate::bench::{vals, waits};
 use crate::json::{self, Value};
 
@@ -36,7 +36,6 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
             print(&(vals::kv_json(&text_of(None)?).to_pretty() + "\n"))?;
         }
         "waits" => waits_op(c)?,
-        "close-start" => close_start(c)?,
         "trainee-days" => {
             flags_only(c, &["--now", "--lanes", "--floor"])?;
             let read = |f| Ok::<_, Fail>(lossy(need(c, f)?).unwrap_or_default());
@@ -66,7 +65,7 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
 }
 
 /// prio-defaults: the board feed on stdin against the chain record in `--ingest`, as `--form` json
-/// (the counts), text (them for a human) or kv (chain_counts' `prio_default=`, `?` when the feed or
+/// (the counts), text (them for a human) or kv (the chain count's `prio_default=`, `?` when the feed or
 /// the record cannot be read). json and text fail when they cannot be read.
 fn prio_defaults(c: &Call) -> Result<(), Fail> {
     flags_only(c, &["--form", "--ingest", "--gap", "--sample", "--tz"])?;
@@ -97,22 +96,8 @@ fn prio_defaults(c: &Call) -> Result<(), Fail> {
 /// P146's ops, each the jq, awk or sed of one band-1 function whose reads stay bash.
 fn band1(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
-        "items-owned" => {
-            flags_only(c, &[])?;
-            print_lines(&chain::items_owned(&stdin_values()?).map_err(Fail::Read)?)?;
-        }
         "prio-defaults" => prio_defaults(c)?,
         "local-figures" => local_figures(c)?,
-        "doctor-fails" => doctor_fails(c)?,
-        "kv-overlay" => {
-            flags_only(c, &["--keys", "--over", "--base"])?;
-            let (over, base) = (
-                text_of(Some(need(c, "--over")?))?,
-                text_of(Some(need(c, "--base")?))?,
-            );
-            print(&chain::kv_overlay(need(c, "--keys")?, &over, &base))?;
-        }
-        "queue-view" => queue_view(c)?,
         "canary-tasks" => canary_tasks(c)?,
         "canary-source-why" => canary_source_why(c)?,
         "canary-retire" => canary_retire(c)?,
@@ -125,13 +110,6 @@ fn band1(c: &Call) -> Result<bool, Fail> {
                     .filter(scorecard::claimed)
                     .collect::<Vec<_>>(),
             )?;
-        }
-        "kv-last" => {
-            flags_only(c, &["--key"])?;
-            match vals::kv_last(&text_of(None)?, need(c, "--key")?) {
-                Some(v) => print(v)?,
-                None => return Err(Fail::No),
-            }
         }
         _ => return band2(c),
     }
@@ -166,16 +144,6 @@ fn form<'a>(c: &'a Call, forms: &[&str]) -> Result<&'a str, Fail> {
     }
 }
 
-/// queue-view: the `agent-queue list --state all` lines on stdin cut to --states, done ones to
-/// those finished on or after --since; the lines kept print even when an item fails the read.
-fn queue_view(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--states", "--since"])?;
-    let rows = stdin_values()?;
-    let (kept, err) = items::queue_view(&rows, need(c, "--states")?, need(c, "--since")?);
-    print_lines(&kept)?;
-    err.map_or(Ok(()), |e| Err(Fail::Read(e)))
-}
-
 /// local-figures: chain_local's lines, from the doctor's last run in --doctor, the dups command
 /// --dups-cmd run now (words split on blanks; one that fails reads `?`) and the stock file; a file
 /// that cannot be read reads `?`.
@@ -198,19 +166,6 @@ fn local_figures(c: &Call) -> Result<(), Fail> {
         stock: stock.as_deref(),
         stock_max_s: whole(c, "--stock-max-s")?,
     }))
-}
-
-/// doctor-fails: the --file doctor run's FAIL lines that doctor_fail counts, as written; exit 1
-/// when it cannot be read.
-fn doctor_fails(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--file"])?;
-    let text = lossy(need(c, "--file")?).ok_or(Fail::No)?;
-    print(
-        &chain::doctor_fails(&text)
-            .iter()
-            .map(|l| format!("{l}\n"))
-            .collect::<String>(),
-    )
 }
 
 /// canary-tasks --dir D [--harvest-dir H] -- [id...]: canary_tasks for fleet-triage, the tasks by
@@ -357,33 +312,6 @@ fn waits_op(c: &Call) -> Result<(), Fail> {
         Some(_) => print(&(d.to_json() + "\n")),
         None => print(&waits::waits_text(&d)),
     }
-}
-
-/// close-start: the room log and the done and active items, as of --now.
-fn close_start(c: &Call) -> Result<(), Fail> {
-    let f = [
-        "--now", "--since", "--ten", "--look", "--room", "--done", "--act",
-    ];
-    flags_only(c, &f)?;
-    let ten = match need(c, "--ten")? {
-        "" => None,
-        _ => Some(whole::<i64>(c, "--ten")?),
-    };
-    let (room, done, act) = (
-        values_of(c, "--room")?,
-        values_of(c, "--done")?,
-        values_of(c, "--act")?,
-    );
-    let v = kpi_logs::close_start(&CloseStart {
-        t: whole(c, "--now")?,
-        since: whole(c, "--since")?,
-        ten,
-        look: whole(c, "--look")?,
-        room: &room,
-        done: &done,
-        act: &act,
-    });
-    print(&(v.to_json() + "\n"))
 }
 
 /// canary ablate: the verb's own words after `--`, refused as the bash refused them (exit 2), and

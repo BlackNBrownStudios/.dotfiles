@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # tests/run-bats.sh owns the bats run dir: however a run ends, killed mid-test included, it leaves
-# no bats-run-* dir and no process of its session behind (ar-1819), and its tests dump no core (ar-9326).
+# no bats-run-* dir and no process of its session behind (ar-1819), its tests dump no core (ar-9326),
+# and each run caps file size so runaway output cannot fill /tmp (ar-11286, ar-11393).
 
 setup() {
   load '../vendor/bats-support/load'
@@ -180,6 +181,47 @@ EOT
   fixture cores '[ "$(ulimit -c)" = 0 ]'
   run inner "$BATS_TEST_TMPDIR/cores.bats"
   assert_success
+  no_leftovers
+}
+
+@test "a run caps file size so a test that prints without end fails on the cap while an ordinary test passes (ar-11286, ar-11393)" {
+  local h
+  h=$(ulimit -H -f)
+  # A hard limit already at or below the 64 MiB cap leaves nothing for run-bats.sh to lower.
+  [ "$h" = unlimited ] || [ "$h" -gt 65536 ] || skip "the hard file-size limit is already <= 64 MiB"
+  ulimit -S -f "$h"
+  # An ordinary test file still passes and sees the 64 MiB soft cap.
+  fixture ordinary '[ "$(ulimit -S -f)" = 65536 ] && echo "ordinary output"'
+  run inner "$BATS_TEST_TMPDIR/ordinary.bats"
+  assert_success
+  no_leftovers
+  # A test that prints without end (a debugging `set -x` feeding bats' 1.out, ar-11286) fails on
+  # the cap instead of filling TMPDIR, even when the caller ignored SIGXFSZ.
+  fixture runaway 'p=$(printf "%065536d" 0); set -x; while true; do : "$p"; done'
+  inner_xfsz_ign() { trap '' XFSZ; inner "$@"; }
+  run inner_xfsz_ign "$BATS_TEST_TMPDIR/runaway.bats"
+  assert_failure
+  assert_output --partial "File size limit exceeded"
+  no_leftovers
+  # So does a child process that prints without end. Its status is not checked: bash 5.2 (the CI
+  # image) cannot write its own notice to the full output file, so bats reads 1 there, not 153.
+  fixture runaway_child 'dd if=/dev/zero bs=65536 2>/dev/null'
+  run inner "$BATS_TEST_TMPDIR/runaway_child.bats"
+  assert_failure
+  assert_output --partial "not ok 1 runaway_child"
+  assert_output --partial "File size limit exceeded"
+  no_leftovers
+  # A caller's tighter soft cap is kept rather than raised, and a tighter hard cap causes no error.
+  tighter_soft() { ulimit -S -f 2048; inner "$@"; }
+  fixture tighter_soft '[ "$(ulimit -S -f)" = 2048 ]'
+  run tighter_soft "$BATS_TEST_TMPDIR/tighter_soft.bats"
+  assert_success
+  no_leftovers
+  tighter_hard() { ulimit -f 1024; inner "$@"; }
+  fixture tighter_hard '[ "$(ulimit -S -f)" = 1024 ]'
+  run tighter_hard "$BATS_TEST_TMPDIR/tighter_hard.bats"
+  assert_success
+  refute_output --partial "Operation not permitted"
   no_leftovers
 }
 

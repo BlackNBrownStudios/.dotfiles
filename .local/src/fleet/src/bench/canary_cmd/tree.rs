@@ -98,7 +98,7 @@ pub(super) fn vendor(tree: &Path, base: &str) -> Result<(), String> {
         return Ok(());
     };
     let bats = src.join("bats-core/bin/bats");
-    if !is_exec(&bats) {
+    if !agent_core::paths::executable(&bats) {
         return Ok(());
     }
     let v = tree.join("tests/vendor");
@@ -141,11 +141,6 @@ pub(super) fn vendor(tree: &Path, base: &str) -> Result<(), String> {
     agent_core::files::append(&ex, "tests/vendor\n").map_err(err)
 }
 
-fn is_exec(p: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-}
-
 /// canary_oracle: the oracle paths laid from merge over the tree (a task with a merge and paths),
 /// its command run there under the timeout (inside the wrap when set), its oracle.script on stdin
 /// when it has one; its exit, 98 when the overlay or the script fails or the command is a
@@ -163,7 +158,7 @@ fn oracle(env: &Env, t: &Value, tree: &Path, log: &Path) -> i32 {
     }
     let cmd = strs(t.at("oracle").at("cmd"));
     let first = cmd.first().map_or("", String::as_str);
-    if first.starts_with("tests/vendor/") && !is_exec(&tree.join(first)) {
+    if first.starts_with("tests/vendor/") && !agent_core::paths::executable(&tree.join(first)) {
         note(
             log,
             &format!("oracle: {first} is missing, so the oracle could not run"),
@@ -784,8 +779,8 @@ fn run_types_path() -> PathBuf {
         .join(".config/fleet-dispatch/run-types.json")
 }
 
-/// run_type_outside_end over the run type fleet-bench judges: whether `end` (none: "none") is one of
-/// its outside_ends, an end outside the model.
+/// Whether `end` (none: "none") is one of the
+/// outside_ends of the run type fleet-bench judges: an end outside the model.
 fn outside_end(end: &str) -> Result<bool, String> {
     let f = run_types_path();
     let doc = fs::read_to_string(&f)

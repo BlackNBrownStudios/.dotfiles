@@ -55,9 +55,9 @@ def deny(reason):
         "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}))
 
 
-def context(text):
-    """Print the PostToolUse additionalContext that carries text: a note to the model, never a block."""
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}}))
+def context(text, event="PostToolUse"):
+    """Print the event's additionalContext that carries text: a note to the model, never a block."""
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}))
 
 
 _STORE = {}
