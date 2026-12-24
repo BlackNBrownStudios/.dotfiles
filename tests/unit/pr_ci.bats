@@ -288,7 +288,7 @@ $(idjob lint SUCCESS 50461303789 12 2026-12-18T10:00:00Z 2026-12-18T10:01:00Z)")
 # the node's kubelet never answered, so the script of that step never started.
 @test "pr_ci_steps: a job whose pod exec got no answer is a rerunnable infra cut at any length" {
   local pr exec hook='Executing the custom container implementation failed. Please contact your self hosted runner administrator.'
-  exec=$(sed -n 's/^.*##\[error\]\(Error: failed to run script step: .*\)$/\1/p' "$BATS_TEST_DIRNAME/../fixtures/ci-failures-kubelet-exec/log.txt" | head -1)
+  exec=$(sed -n '/^.*##\[error\]Error: failed to run script step: /{s/^.*##\[error\]//p;q;}' "$BATS_TEST_DIRNAME/../fixtures/ci-failures-kubelet-exec/log.txt")
   [[ "$exec" == *': EOF' ]] || fail "no exec line read from the fixture: $exec"
   pr=$(jq -sc '{statusCheckRollup: .}' <<<"$(idjob 'fast tier (integ 6/8)' FAILURE 7 16 2026-12-18T07:03:10Z 2026-12-18T07:03:54Z)")
   steps 16 success failure skipped

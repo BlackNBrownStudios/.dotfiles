@@ -85,7 +85,7 @@ print([s.get("name") for s in yaml.safe_load(open(sys.argv[1]))["jobs"]["fast"][
 # step was skipped and the PR left the queue. The same cut hit the bats-vendor and queue-bin steps of others.
 @test "a merge queue run runs a shard again when the exec into its job pod got no answer before any test ran" {
   local ok ok3 cut st exec hook='Executing the custom container implementation failed. Please contact your self hosted runner administrator.' code='Process completed with exit code 1.'
-  exec=$(sed -n 's/^.*##\[error\]\(Error: failed to run script step: .*\)$/\1/p' "$BATS_TEST_DIRNAME/../fixtures/ci-failures-kubelet-exec/log.txt" | head -1)
+  exec=$(sed -n '/^.*##\[error\]Error: failed to run script step: /{s/^.*##\[error\]//p;q;}' "$BATS_TEST_DIRNAME/../fixtures/ci-failures-kubelet-exec/log.txt")
   [[ "$exec" == *': EOF' ]] || fail "no exec line read from the fixture: $exec"
   ok='{"id":11,"name":"fast tier (unit 1/2)","conclusion":"success","steps":[]}'
   ok3='{"id":13,"name":"fast tier (integ 1/1)","conclusion":"success","steps":[]}'
