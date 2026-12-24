@@ -107,7 +107,7 @@ fn an_unread_source_reads_dash_and_red_never_zero() {
 }
 
 #[test]
-fn a_node_is_amber_past_its_bound_and_red_when_the_arrow_leaving_it_is_held() {
+fn a_node_is_neutral_when_the_arrow_leaving_it_is_held_on_purpose() {
     let hold = |r: &str| HoldRow {
         resource: r.into(),
         kind: "resource".into(),
@@ -128,10 +128,10 @@ fn a_node_is_amber_past_its_bound_and_red_when_the_arrow_leaving_it_is_held() {
     );
     let read = Ok(Some(pipe(0.5)));
     let c = chain_of(&queue(), &read, &held);
-    // Dispatch leaves up next: it is red, its why is the hold, and no row says it again (Home's
+    // Dispatch leaves up next: it is off, not broken, its why is the hold, and no row says it again (Home's
     // line and the waybar hover print the why and then the first row).
     let q = node(&c, "queued");
-    assert_eq!(q.tone, Level::Bad);
+    assert_eq!(q.tone, Level::Neutral);
     let why = q.why.as_ref().map(Shown::full).unwrap();
     assert!(why.starts_with("held by human"), "{why}");
     assert!(q.rows.iter().all(|r| r != why), "said twice: {:?}", q.rows);
@@ -142,6 +142,7 @@ fn a_node_is_amber_past_its_bound_and_red_when_the_arrow_leaving_it_is_held() {
     )));
     let u = chain_of(&unread, &read, &held);
     let u = node(&u, "queued");
+    assert_eq!(u.tone, Level::Bad, "unread stays red under a hold");
     assert_eq!(
         u.why.as_ref().map(Shown::full),
         Some(crate::reading::NOT_READ)
@@ -151,8 +152,26 @@ fn a_node_is_amber_past_its_bound_and_red_when_the_arrow_leaving_it_is_held() {
         "{:?}",
         u.rows
     );
-    // Promote is not held: the board node is not red for it.
-    assert_ne!(node(&c, "backlog").tone, Level::Bad);
+    // Promote is not held: the board node is not neutral for it.
+    assert_ne!(node(&c, "backlog").tone, Level::Neutral);
+    // NEGATIVE CONTROL: a load hold and holds that cannot be read are red as before.
+    let mut load = hold("dispatch");
+    (load.kind, load.by) = ("load".into(), "shepherd".into());
+    let load = Holds {
+        rows: vec![load],
+        ..Holds::default()
+    };
+    let unreadable = Holds {
+        error: Some(Shown::note("denied")),
+        ..Holds::default()
+    };
+    for h in [load, unreadable] {
+        let st = Stages::of(Ok(agent_core::stages::fixture()), &h);
+        assert_eq!(
+            node(&chain_of(&queue(), &read, &st), "queued").tone,
+            Level::Bad
+        );
+    }
     // pipe(2.0) puts running past its bound, an age and no hold, so no chain node turns red for it.
     let c = chain_of(&queue(), &Ok(Some(pipe(2.0))), &stages());
     assert!(

@@ -134,6 +134,7 @@ fn style(n: &Node, p: Palette) -> Style {
 
 fn link_style(l: &Link, p: Palette) -> Style {
     match l.state {
+        LinkState::Held if l.calm => Style::default(),
         LinkState::Held => p.bad(),
         LinkState::Paused => p.warn(),
         _ if l.hot => p.warn(),
@@ -678,6 +679,7 @@ mod tests {
             resource: key.into(),
             switch: Toggle::Hold,
             stop: None,
+            calm: false,
             held: None,
             hot: false,
             question: None,

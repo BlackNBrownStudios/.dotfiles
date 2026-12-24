@@ -86,8 +86,8 @@ pub fn inbox(rail: &crate::flow::Rail) -> Card {
     c.big = Shown::note(n.count.as_deref().unwrap_or("-"));
     // The chip's own tone (`chain::tone_of`), so card and chip agree: unread, stopped or held, or
     // past its bound. An unread count is no data on a card, never red.
-    let held = crate::chain::rail_hold(rail, "inbox");
-    let (tone, why) = crate::chain::tone_of(n, held);
+    let (held, calm) = crate::chain::rail_hold(rail, "inbox").unzip();
+    let (tone, why) = crate::chain::tone_of(n, held, calm.unwrap_or(false));
     c.level = match n.count {
         None => Level::Nodata,
         Some(_) => tone.into(),
@@ -101,11 +101,12 @@ pub fn inbox(rail: &crate::flow::Rail) -> Card {
     // The why leads the rows, except the stop, which is its own row, and the unread, which the
     // dash already says.
     let why = why.filter(|_| n.count.is_some() && n.stop.is_none());
+    let level = c.level;
     let lines = n
         .stop
         .iter()
-        .map(|s| row(s.full(), "", Level::Red, None))
-        .chain(why.map(|w| row(w, "", c.level, None)))
+        .map(|s| row(s.full(), "", level, None))
+        .chain(why.map(|w| row(w, "", level, None)))
         .chain(
             n.facts
                 .iter()

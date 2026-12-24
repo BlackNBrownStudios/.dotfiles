@@ -23,6 +23,8 @@ here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 . "${PROM_LIB:-$here/../../.local/lib/prom.sh}" 2>/dev/null || . "$HOME/.local/lib/prom.sh"
 # shellcheck source=pango.sh
 . "$here/pango.sh"
+# shellcheck source=retained.sh
+. "$here/retained.sh"
 
 # nf-fa-heartbeat and a filled circle, written as escapes so an editor cannot strip them.
 ICON=$'\uf21e'
@@ -110,4 +112,9 @@ else
     ((figs[i] == 0)) || head+="${head:+, }${figs[i]} ${WORD[2 - i],,}"
   done
 fi
-emit "$(paint "${LEVEL_COLOUR[$overall]}" "$ICON")" "$title  $dots  $head"$'\n\n'"<tt>${body%$'\n'}</tt>" "${LEVEL_CLASS[$overall]}"
+# While the fleet is paused its watch runner is off too, so a red here may be an old answer. The fleet
+# chip says when the state could not be read, so this line does not.
+paused=''
+retained_bar && [ "$(jq -r '.fleet.state // ""' <<< "$BAR_DOC")" = paused ] &&
+  paused="$(paint "$C_PAUSED" "Fleet paused: watch results may be old")"$'\n'
+emit "$(paint "${LEVEL_COLOUR[$overall]}" "$ICON")" "$paused$title  $dots  $head"$'\n\n'"<tt>${body%$'\n'}</tt>" "${LEVEL_CLASS[$overall]}"

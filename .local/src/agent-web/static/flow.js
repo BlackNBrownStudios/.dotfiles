@@ -22,9 +22,9 @@ function flowHref(to) {
 // link in the panel's control row instead.
 const railSub = (s) => `<span class="rsub${s.hot ? " hot" : ""}">${esc(shownFull(s.text))}</span>`;
 
-// A rail entry's tone: a stopped state or a held link is bad, a hot one or a link a gate paused
+// A rail entry's tone: a stopped state or a held link is bad (a deliberate hold, `calm`, plain), a hot one or a link a gate paused
 // amber. The rail draws it as its class, the picked panel's head as its level.
-const railTone = (e) => (e.stopped || e.state === "held" ? "bad" : e.hot || e.state === "paused" ? "warn" : null);
+const railTone = (e) => (e.stopped || (e.state === "held" && !e.calm) ? "bad" : e.hot || e.state === "paused" ? "warn" : null);
 const railCls = (e) => ({ bad: " stopped", warn: " hot" })[railTone(e)] || "";
 
 // A state on the rail: one number and one word, its tone the class. Its sublines are its figures'
@@ -47,8 +47,8 @@ function railLines(n) {
 function railSwitch(l) {
   const a = ` data-switch="${esc(l.key)}"${railPend(l.key)}`;
   if (l.switch === "hold") return `<button class="rsw"${a} aria-label="${esc(shownFull(l.label))} is ${esc(l.state)}: hold it">${esc(l.state)}</button>`;
-  if (l.switch === "release") return `<button class="rsw held"${a} aria-label="${esc(shownFull(l.label))} is held: release it">held</button>`;
-  if (l.switch === "locked") return `<span class="rsw held" title="its holder releases it">held</span>`;
+  if (l.switch === "release") return `<button class="rsw held${l.calm ? " calm" : ""}"${a} aria-label="${esc(shownFull(l.label))} is held: release it">held</button>`;
+  if (l.switch === "locked") return `<span class="rsw held${l.calm ? " calm" : ""}" title="its holder releases it">held</span>`;
   return l.state !== "on" ? `<span class="rsub">${esc(l.state)}</span>` : "";
 }
 

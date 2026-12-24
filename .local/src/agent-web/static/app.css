@@ -230,7 +230,7 @@ details.csec > summary h2.sec { display: inline-flex; gap: var(--sp-2); margin: 
 .rprob > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .rprob .rpt { font-family: var(--mono); color: var(--muted); } .rprob .rps { color: var(--muted); }
 a.rprob:hover .rpw { text-decoration: underline; }
 @media (max-width: 760px) { .rprob { grid-template-columns: 5ch minmax(0, 1fr); } .rprob .rps { grid-column: 2; } .rfacts dl { grid-template-columns: minmax(0, 1fr); gap: 0; } .rfacts dd { margin-bottom: var(--sp-2); } }
-/* A link (stage) is a square on the rail where a state is a dot; held reads red, paused amber. */
+/* A link (stage) is a square on the rail where a state is a dot; held reads red (a deliberate hold plain), paused amber. */
 .rnode.arrow .rdot { border-radius: 2px; width: 10px; height: 10px; top: 4px; }
 .rnode.arrow .rcount, .rnode.arrow .rlabel { font-size: var(--fs-sm); color: var(--muted); }
 .rnode.arrow.hot .rcount, .rnode.arrow.hot .rsub { color: var(--b-stalled); } .rnode.arrow.stopped .rcount, .rnode.arrow.stopped .rsub { color: var(--b-needs); }
@@ -238,7 +238,7 @@ a.rprob:hover .rpw { text-decoration: underline; }
    reads on, or held in red; a claim's held is a pill with no button. */
 .rpick { border: 0; padding: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; display: flex; flex-direction: column; align-items: center; }
 .rsw { margin-top: var(--sp-half); padding: 0 var(--sp-2); border: 1px solid var(--line); border-radius: var(--radius-pill); background: var(--panel); color: var(--muted); font: var(--fs-xs) var(--mono); cursor: pointer; }
-.rsw.held { color: var(--b-needs); border-color: var(--b-needs); background: var(--bad-bg); } span.rsw { cursor: default; }
+.rsw.held { color: var(--b-needs); border-color: var(--b-needs); background: var(--bad-bg); } .rsw.held.calm { color: var(--ink); border-color: var(--ink); background: var(--panel); } span.rsw { cursor: default; }
 .rsw:disabled { opacity: .6; cursor: wait; }
 @media (max-width: 640px) {
   .rail { flex-direction: column; flex-wrap: nowrap; }

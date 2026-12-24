@@ -32,6 +32,10 @@ cat "$FX/reasons.json"
 STUB
   chmod +x "$FX/hub"
   export HUB="$FX/hub"
+  # The fleet state: summary/bar off the stub broker, no document unless a test sends one.
+  export AGENT_MQTT_CONF=/nonexistent AGENT_MQTT_HOST=broker.test MQTT_SUB_FIXTURE="$FX/msgs"
+  export CHAIN_NOW=100000 CHAIN_CACHE="$FX/cache"
+  : > "$FX/msgs"
 }
 
 # reasons [<watch>=<reason>]...: what the hub's alerts model holds, a watch by its `_` name.
@@ -216,4 +220,19 @@ pulse() { printf "<span color='%s'>%s</span>" "$1" "$ICON"; }
   run "$MODULE"
   assert_equal "$(text)" "<span color='$Y'>$ICON ?</span>"
   assert_equal "$(class)" warn
+}
+
+@test "a paused fleet opens the hover with it and keeps the heart's colour; any other state adds no line" {
+  feed d:hosts=2 o=2
+  for state in on partly unknown; do
+    printf 'agents/main/summary/bar {"as_of":99990,"fleet":{"state":"%s"}}\n' "$state" > "$FX/msgs"
+    rm -f "$CHAIN_CACHE"
+    run "$MODULE"
+    refute_output --partial "Fleet paused"
+  done
+  printf 'agents/main/summary/bar {"as_of":99990,"fleet":{"state":"paused"}}\n' > "$FX/msgs"
+  rm -f "$CHAIN_CACHE"
+  run "$MODULE"
+  assert_equal "$(jq -r .text <<< "$output")" "<span color='$R'>$ICON</span>"
+  assert_equal "$(jq -r '.tooltip | split("\n")[0]' <<< "$output")" "<span color='#6cb6ff'>Fleet paused: watch results may be old</span>"
 }
