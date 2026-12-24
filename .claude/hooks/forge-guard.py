@@ -50,7 +50,7 @@ import hooklib
 MARKERS = (".forgejo/workflows/mirror-to-github.yaml", ".forgejo/workflows/mirror-to-github.yml")
 SEPARATORS = set(";&|()")
 NL = "\x1e"  # newline sentinel: a separator that also ends a comment
-PREFIXES = {"env", "command", "builtin", "exec", "time", "nohup", "sudo", "then", "do", "else", "elif", "{", "!"}
+PREFIXES = {"env", "command", "builtin", "exec", "time", "nohup", "sudo", "if", "while", "until", "then", "do", "else", "elif", "{", "!"}
 SHELLS = {"bash", "sh", "zsh", "dash"}
 GIT_OPT_ARG = {"-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"}
 PUSH_OPT_ARG = {"-o", "--push-option", "--receive-pack", "--exec"}
@@ -104,9 +104,10 @@ def git(top, *args):
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
-def segments(cmd):
+def segments(cmd, redirects=False):
     """The command in order: each simple command as a word list (redirections dropped), and each
-    separator as its token, so the caller can scope a subshell's cd. Backticks split like `;`."""
+    separator as its token, so the caller can scope a subshell's cd. Backticks split like `;`.
+    With redirects, each output redirection is also a `[">", target]` word list of its own."""
     text = cmd.replace("\\\n", " ").replace("\n", " %s " % NL).replace("`", " ; ")
     lex = shlex.shlex(text, posix=True, punctuation_chars=True)
     lex.whitespace_split = True
@@ -122,13 +123,15 @@ def segments(cmd):
         elif comment:
             continue
         elif skip:
+            if redirects and ">" in skip:
+                yield [">", tok]
             skip = False
         elif tok.startswith("#"):
             comment = True
         elif tok and set(tok) <= set("<>&|") and ("<" in tok or ">" in tok):
             if seg and seg[-1].isdigit():
                 seg.pop()  # the 2 of 2>&1
-            skip = True  # the redirection target
+            skip = tok  # the next token is the redirection target
         else:
             seg.append(tok)
     if seg:
@@ -430,11 +433,11 @@ def check(head, argv, env, cwd):
     return None
 
 
-def reason(cmd, cwd, check=check):
+def reason(cmd, cwd, check=check, redirects=False):
     """The first refusal check(head, argv, env, cwd) gives a simple command of cmd, walked in
     order with its directory tracked. checkout-guard.py walks with its own check."""
     subshells, dirs = [], []
-    for seg in segments(_strip_heredocs()(cmd)):
+    for seg in segments(_strip_heredocs()(cmd), redirects):
         if isinstance(seg, str):
             for ch in seg:
                 if ch == "(":
@@ -459,11 +462,11 @@ def reason(cmd, cwd, check=check):
         elif head in SHELLS:
             c = next((j for j, a in enumerate(argv[1:], 1) if re.fullmatch(r"-[a-z]*c[a-z]*", a)), None)
             if c is not None and c + 1 < len(argv):
-                r = reason(argv[c + 1], cwd, check)
+                r = reason(argv[c + 1], cwd, check, redirects)
             else:
                 r = check(head, argv, env, cwd)  # `bash <script>`: release-guard reads the script
         elif head == "eval":
-            r = reason(" ".join(argv[1:]), cwd, check)
+            r = reason(" ".join(argv[1:]), cwd, check, redirects)
         else:
             r = check(head, argv, env, cwd)
         if r:

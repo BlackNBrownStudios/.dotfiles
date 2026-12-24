@@ -13,6 +13,8 @@ use chrono::{Local, NaiveDateTime, TimeZone};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use agent_core::settings::{model_ok, MODEL_WORDS};
+
 use crate::burn::{Allowance as Named, Burn};
 use crate::display::Shown;
 use crate::session_actions::{argv as argv_of, Runner};
@@ -38,7 +40,7 @@ pub struct Setting {
     pub group_id: String,
     #[serde(deserialize_with = "crate::display::read::name_opt")]
     pub label: Option<Shown>,
-    /// `int`, `float`, `bool`, `enum`, `list`, or `locked`: a safety switch shown with its `reason`
+    /// `int`, `float`, `bool`, `enum`, `list`, `model`, or `locked`: a safety switch shown with its `reason`
     /// and `file` and changed only by a PR, never set here.
     #[serde(rename = "type")]
     pub kind: String,
@@ -221,6 +223,7 @@ fn words(k: &Setting) -> String {
         "float" => "a number".into(),
         "bool" => "true or false".into(),
         "enum" => format!("one of {}", vs()),
+        "model" => MODEL_WORDS.into(),
         "list" if k.values.is_some() => format!("a comma-separated list of {}", vs()),
         "list" => "a comma-separated list".into(),
         "locked" => format!(
@@ -244,6 +247,7 @@ fn check(k: &Setting, value: &str) -> Result<(), String> {
         "float" => plain(value, false),
         "bool" => matches!(value, "true" | "false"),
         "enum" => in_values(value),
+        "model" => model_ok(value),
         "list" => {
             !value.is_empty()
                 && !value.contains(['|', '\n'])
@@ -415,10 +419,11 @@ mod tests {
     const JSON: &str = r#"{"now":1795516600,"window_max_days":7,"overrides":"/x",
         "settings":[
           {"key":"pace.PACE_SLACK_PCT","group":"pace","type":"int","value":5,"default":5,"source":"default","until":null,"min":0,"max":50},
-          {"key":"pace.SESSION_RATE","group":"pace","type":"float","value":0.07,"default":0.07,"source":"default","until":null,"min":0,"max":1},
+          {"key":"dispatch.MAX_LOAD","group":"dispatch","type":"float","value":0.07,"default":0.07,"source":"default","until":null,"min":0,"max":1},
           {"key":"pace.BURN_OVER_PCT","group":"pace","type":"int","value":300,"default":400,"source":"window","until":1795586400,"min":0,"max":1000},
           {"key":"runner.shepherd.ENABLED","group":"runner","type":"bool","value":true,"default":true,"source":"default"},
           {"key":"dispatch.MODE","group":"dispatch","type":"enum","value":"run","default":"run","source":"default","values":["run","hold"]},
+          {"key":"dispatch.OPUS_MODEL","group":"dispatch","type":"model","value":"claude-opus-5-5","default":"claude-opus-5-5","source":"default"},
           {"key":"hook.release-guard.MODE","group":"hook","type":"locked","value":null,"default":null,"source":"locked","rule":"hook-release-guard","file":".claude/hooks/release-guard.py","reason":"A pushed tag cannot be taken back."}],
         "schedule":[
           {"key":"pace.BURN_OVER_PCT","value":300,"from":1795516000,"until":1795586400,"by":"agent-web","state":"in_force"},
@@ -440,6 +445,20 @@ mod tests {
     const B: &str = "pace.BURN_OVER_PCT";
 
     #[test]
+    fn a_model_setting_takes_any_full_claude_id_and_no_short_name() {
+        let c = conf();
+        let set = |v: &str| set_argv(&c, &set_of("dispatch.OPUS_MODEL", v, "", ""));
+        assert_eq!(
+            set("claude-opus-9").unwrap(),
+            ["settings", "set", "dispatch.OPUS_MODEL", "claude-opus-9"]
+        );
+        assert_eq!(
+            set("opus").unwrap_err(),
+            "dispatch.OPUS_MODEL takes a full Claude model id, such as claude-opus-5-5, not 'opus'"
+        );
+    }
+
+    #[test]
     fn a_window_and_a_standing_override_become_the_cli_argv() {
         let c = conf();
         let w = set_argv(&c, &set_of(B, "300", "", "2026-11-24T22:00")).unwrap();
@@ -450,7 +469,7 @@ mod tests {
         let w = set_argv(
             &c,
             &set_of(
-                "pace.SESSION_RATE",
+                "dispatch.MAX_LOAD",
                 "0.5",
                 "2026-11-24T09:00",
                 "2026-11-24T18:00",
@@ -532,7 +551,7 @@ mod tests {
         for (k, v) in [
             ("pace.PACE_SLACK_PCT", "0"),
             ("pace.PACE_SLACK_PCT", "50"),
-            ("pace.SESSION_RATE", "0.25"),
+            ("dispatch.MAX_LOAD", "0.25"),
             ("runner.shepherd.ENABLED", "false"),
             ("dispatch.MODE", "hold"),
         ] {
@@ -577,10 +596,10 @@ mod tests {
             (set_of(B, "010", "", ""), "takes a whole number"),
             (set_of(B, "", "", ""), "takes a whole number"),
             (
-                set_of("pace.SESSION_RATE", "1.2.3", "", ""),
+                set_of("dispatch.MAX_LOAD", "1.2.3", "", ""),
                 "takes a number",
             ),
-            (set_of("pace.SESSION_RATE", ".5", "", ""), "takes a number"),
+            (set_of("dispatch.MAX_LOAD", ".5", "", ""), "takes a number"),
             (
                 set_of("runner.shepherd.ENABLED", "yes", "", ""),
                 "takes true or false",

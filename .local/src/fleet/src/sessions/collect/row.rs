@@ -327,7 +327,7 @@ impl<'a> Row<'a> {
         let a = row::row_asks(&ctx.asks, &r, Path::new(cfg.asks), &ctx.host, ctx.home);
         let n = a.ids.len();
         self.set_all(
-            &["item", "ownask", "askids", "asks", "hv", "parkn"],
+            &["item", "ownask", "askids", "asks", "hv", "parkn", "askfor"],
             vec![
                 a.item,
                 a.own.to_string(),
@@ -335,6 +335,7 @@ impl<'a> Row<'a> {
                 n.to_string(),
                 bit(a.heavy),
                 a.parked.to_string(),
+                a.waited.join(" "),
             ],
         );
         if ctx.qblind {
