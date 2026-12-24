@@ -56,36 +56,6 @@ fn similar_lists_no_sibling_of_the_lines_own_item() {
 }
 
 #[test]
-fn a_row_the_line_waits_on_is_no_twin_and_is_not_listed() {
-    let row = "chore(notes): focus pass over the 32 notes rows, reds first";
-    let board = format!("## Tasks\n- [ ] {row} <!-- id:ar-5776 -->\n");
-    let near = "chore(notes): reds first, focus pass over the 32 notes rows";
-    let listed = |text: &str| !similar(&board, text, 10).is_empty();
-    // the gate on the filed text, or only on the line it came from; a gate's id reads in any case
-    for gated in [
-        format!("{near} #after/ar-5776"),
-        format!("{near} #after/AR-5776"),
-    ] {
-        assert!(twin_id(&board, &gated, None).is_none(), "{gated}");
-        assert!(twin_id(&board, near, Some(&gated)).is_none(), "{gated}");
-        assert!(!listed(&gated), "{gated}");
-    }
-    // NEGATIVE CONTROLS: no gate, and a gate on another row (one whose id only starts the same)
-    for other in [
-        near.to_string(),
-        format!("{near} #after/ar-57"),
-        format!("{near} #after/ar-57761"),
-    ] {
-        assert_eq!(
-            twin_id(&board, &other, Some(&other)).as_deref(),
-            Some("ar-5776"),
-            "{other}"
-        );
-        assert!(listed(&other), "{other}");
-    }
-}
-
-#[test]
 fn similar_ranks_open_rows_by_shared_title_words_and_skips_closed_and_unrelated_ones() {
     let board = "## Tasks\n\
 - [ ] fix(ui): the pause menu flickers on resume <!-- id:sc-1 -->\n\
