@@ -38,7 +38,7 @@ cmd_board() {
 # line; 1 when the feed cannot be read. Every other source that fails reads null, never a
 # clean zero, and says so on stderr. The binary counts them (bench_store board-json, src/bench/board.rs).
 board_reads() {
-  local c=$BENCH_READ_CACHE n d doc
+  local c=$BENCH_READ_CACHE n d line doc
   bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce 'select(.rows | arrays)' > "$c/board.feed" && [ -s "$c/board.feed" ] \
     || { say "board: the board feed cannot be read"; return 1; }
   bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -cs . > "$c/board.items" 2>/dev/null || echo null > "$c/board.items"
@@ -52,8 +52,8 @@ board_reads() {
       <<<"$doc" > "$c/board.doctor"
   else echo null > "$c/board.doctor"; warn "board: notes doctor --projects failed, so its findings read ?"
   fi
-  read -r n d < <(board_reading)
-  jq -cn --arg n "$n" --arg d "$d" --arg line "$(intake_room)" \
+  { read -r n d; read -r line; } < <(bench_store room-read --read-cache "${BENCH_READ_CACHE:-}")
+  jq -cn --arg n "$n" --arg d "$d" --arg line "$line" \
     '{board_open: ($n | tonumber? // null), board_days: ($d | tonumber? // null), line: $line}' > "$c/board.room"
 }
 

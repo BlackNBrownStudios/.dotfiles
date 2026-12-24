@@ -42,7 +42,7 @@ settle_fixture() {
 # rerun_item <status> -- a later run of fix-crash under the same slug, ended <status> with no PR and
 # finished after the landed one, so agent-queue show reads it, not the item that landed.
 rerun_item() {
-  local f; f=$(grep -rl '^slug: fix-crash' "$AGENT_QUEUE_DIR/done" | head -1)
+  local f; f=$(grep -rl '^slug: fix-crash' "$AGENT_QUEUE_DIR/done" | awk 'NR<=1')
   sed -e 's/^status: .*/status: '"$1"'/' -e '/^pr: /d' -e '/^merged: /d' -e 's/^outcome: .*/outcome: '"$1"'/' -e 's/^finished: .*/finished: 2099-01-01T00:00:00Z/' "$f" > "${f%/*}/20991231-000000-fix-crash.md"
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.status, .pr // ""] | join("|")')" "$1|"
 }
@@ -186,11 +186,7 @@ rerun_item() {
   printf '# pp\n\n## Phases\n\n- [ ] P1 one\n' > "$SANDBOX/pp.md"
   row game agent 'plan pp' '- [/] plan pp: run its open phases'
   jq -cn --arg d "$(plan_row_task "$SANDBOX/pp.md")" \
-    '{rows: [{profile: "bnb", project: "game", owner: "agent", id: null, text: "plan pp", state: "doing", raw: "- [/] plan pp: run its open phases", details: [$d]}]}' > "$SANDBOX/board.json"
-  notes() {
-    if [ "$*" = 'board --json' ]; then cat "$SANDBOX/board.json"
-    else command notes "$@"; fi
-  }
+    '{profile: "bnb", project: "game", owner: "agent", id: null, text: "plan pp", state: "doing", raw: "- [/] plan pp: run its open phases", details: [$d]}' > "$NOTES_FIXTURE/board.rows"
   started_item pp-p1 lab:game-agent-9 '' '' auto:plan-row queued
   sed -i "s|^mode: oneshot\$|mode: oneshot\nplan: $SANDBOX/pp.md|" "$AGENT_QUEUE_DIR"/queued/*-pp-p1.md
   orphan_seen game 'plan pp' 96
@@ -204,11 +200,7 @@ rerun_item() {
   project game beta "$SANDBOX/repos/game"
   row game human gm-7 '- [/] fix y <!-- id:gm-7 run:1109 -->'
   jq -cn --arg r '- [/] fix y <!-- id:gm-7 run:1109 -->' \
-    '{rows: [{profile: "work", project: "game", owner: "human", id: "gm-7", state: "doing", automation: false, raw: $r}]}' > "$SANDBOX/board.json"
-  notes() {
-    if [ "$*" = 'board --json' ]; then cat "$SANDBOX/board.json"
-    else command notes "$@"; fi
-  }
+    '{profile: "work", project: "game", owner: "human", id: "gm-7", state: "doing", automation: false, raw: $r}' > "$NOTES_FIXTURE/board.rows"
   mkdir -p "$FLEET_DISPATCH_DIR"
   printf 'work\tgame\tgm-7\t%s\thuman\n' "$(( $(date +%s) - 73 * 3600 ))" > "$FLEET_DISPATCH_DIR/orphans.tsv"
   run unstart_orphans
@@ -225,11 +217,7 @@ rerun_item() {
   printf '# pp\n\n## Phases\n\n- [ ] P1 one\n' > "$SANDBOX/pp.md"
   row game agent gm-9 '- [/] plan pp: run its open phases <!-- id:gm-9 -->'
   jq -cn --arg d "$(plan_row_task "$SANDBOX/pp.md")" \
-    '{rows: [{profile: "bnb", project: "game", owner: "agent", id: "gm-9", state: "doing", tags: [], details: [$d]}]}' > "$SANDBOX/board.json"
-  notes() {
-    if [ "$*" = 'board --json' ]; then cat "$SANDBOX/board.json"
-    else command notes "$@"; fi
-  }
+    '{profile: "bnb", project: "game", owner: "agent", id: "gm-9", state: "doing", tags: [], details: [$d]}' > "$NOTES_FIXTURE/board.rows"
   started_item pp-p1 lab:game-agent-9 '' '' auto:plan-row queued
   sed -i "s|^mode: oneshot\$|mode: oneshot\nplan: $SANDBOX/pp.md|" "$AGENT_QUEUE_DIR"/queued/*-pp-p1.md
   orphan_seen game gm-9 96
@@ -364,7 +352,7 @@ rerun_item() {
   grep -q 'put game row gm-3 on decision sheet sheet1: the judge answered "b: skip it" to ask judge1' "$FLEET_DISPATCH_JOURNAL"
   # a gate the answer releases and a human-sheet row are left alone
   grep -q '^- \[ \] feat(game): still waits .*#ask/hold1/a' <<<"$rows"
-  cut -f2 "$NOTES_FIXTURE/rows.game.human" | grep -q '^- \[ \] feat(game): the human'
+  grep -q '^- \[ \] feat(game): the human' <<<"$(cut -f2 "$NOTES_FIXTURE/rows.game.human")"
   grep -q 'put game row gm-1 on decision sheet sheet1: ' "$FLEET_DISPATCH_JOURNAL"
   grep -q 'dropped game row gm-2' "$FLEET_DISPATCH_JOURNAL"
   # settled once: the next reap finds no dead gate to act on
@@ -745,7 +733,7 @@ STUB
   # NEGATIVE CONTROL: before this the copy had to sit on the gated row's own profile, so tl-1 stayed #after/gm-13
   grep -q '^- \[ \] feat(tools): backfill versions .*#after/hm-14 <!-- id:tl-1 -->' <<<"$(cut -f2 "$NOTES_FIXTURE/rows.tools.agent")"
   grep -qxF 'notes --profile personal ptask tools --owner agent tag --remove after/gm-13 --add after/hm-14 tl-1' "$NOTES_FIXTURE/calls.log"
-  kpi_bar 99; run row_state_write; assert_success
+  run row_state_write; assert_success
   run cmd_route --dry-run
   assert_line --regexp $'^ungate\tgame\tgm-3\t#after/gm-404 waits on a row dropped or never filed: '
   run cmd_starved
@@ -824,7 +812,7 @@ STUB
   grep -q '^- \[ \] feat(game): second half .*#after/hm-41 <!-- id:gm-43 -->' <<<"$agent"
   grep -q '^- \[ \] feat(game): after both halves .*#after/gm-42 #after/gm-43 <!-- id:gm-44 -->' <<<"$agent"
   grep -q '^- \[ \] feat(game): waits on parked .*#after/hm-45 <!-- id:gm-46 -->' <<<"$agent"
-  kpi_bar 99; run row_state_write; assert_success
+  run row_state_write; assert_success
   run cmd_starved
   refute_output --partial 'gm-34 ('
   refute_output --partial 'gm-36 ('
@@ -974,7 +962,7 @@ ended_on_row() {
   pr_item OPEN
   mkdir -p "$FLEET_DISPATCH_DIR"
   agent-queue move fix-crash done --status cancelled >/dev/null
-  local f; f=$(grep -rl '^slug: fix-crash' "$AGENT_QUEUE_DIR/done" | head -1)
+  local f; f=$(grep -rl '^slug: fix-crash' "$AGENT_QUEUE_DIR/done" | awk 'NR<=1')
   sed -i 's/^finished: .*/finished: 2026-11-03T11:00:00Z/; 0,/^status: /s//end_reason: returned\n&/' "$f"
   ended_on_row fix-crash-2 2026-11-03T12:00:00Z cancelled 'cancel_why: already fixed by #12' 'cancel_as: done'
   run settle_row fix-crash
@@ -994,7 +982,7 @@ ended_on_row() {
   pr_item OPEN
   mkdir -p "$FLEET_DISPATCH_DIR"
   agent-queue move fix-crash done --status failed >/dev/null
-  local f; f=$(grep -rl '^slug: fix-crash' "$AGENT_QUEUE_DIR/done" | head -1)
+  local f; f=$(grep -rl '^slug: fix-crash' "$AGENT_QUEUE_DIR/done" | awk 'NR<=1')
   sed -i 's/^finished: .*/finished: 2026-11-03T11:00:00Z/' "$f"
   ended_on_row fix-crash-2 2026-11-03T12:00:00Z cancelled 'cancel_why: parked on a gate' 'end_reason: returned'
   run settle_row fix-crash
@@ -1009,7 +997,7 @@ ended_on_row() {
   pr_item OPEN
   mkdir -p "$FLEET_DISPATCH_DIR"
   agent-queue move fix-crash done --status cancelled >/dev/null
-  local f; f=$(grep -rl '^slug: fix-crash' "$AGENT_QUEUE_DIR/done" | head -1)
+  local f; f=$(grep -rl '^slug: fix-crash' "$AGENT_QUEUE_DIR/done" | awk 'NR<=1')
   sed -i '0,/^status: /s//end_reason: returned\n&/' "$f"
   assert_equal "$(agent-queue show fix-crash --json | jq -r .end_reason)" returned
   printf 'fix crash\t- [/] fix crash #at/2099-01-01/0900\n' > "$NOTES_FIXTURE/rows.game.agent"

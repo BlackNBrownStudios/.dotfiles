@@ -20,7 +20,7 @@ Copy: only in a repo whose <base> has COPY_CONF, and over the code files of <hea
 languages, .bats left out). Prints `path:line copy <what>, also <path>:<line>` for each copy the
 change adds of code that already exists: a function name it defines that another file of its language defines (in Rust,
 where namesakes in two modules mostly do other jobs, only one whose body is 85% alike, the stock's rule, and
-that was not already that alike at <base>); an
+that was not already that alike at <base>, where a moved one is read in the file it left); an
 UPPER_CASE constant it assigns that another file assigns the same value; a run of `block-lines`
 significant lines it adds whole that stands elsewhere, or adds part of that stands in another file the change leaves that run alone in (an edit made alike in two files that shared a block adds no copy; blank, comment, import and keyword-only lines do
 not count; a constant a changed file stops defining was moved, and the constants in the `# >>> tool libs` block each tool entry carries are no copy; a Rust file stops at its `#[cfg(test)]` module, and a `tests.rs` or `tests/` file is that module split out, never indexed, a crate's `tests/` dir aside). The conf is read at <base>, so a change cannot loosen its own check. --conf reads it from a file instead, to tune a repo's conf against its
@@ -70,7 +70,7 @@ the new logic as a pure function (inputs in, result out) and call it: a helper t
 shared state only moves the length, and makes the caller order-dependent. Use or extend the
 existing copy instead of adding one. A function moved to another file (gone from a file the change
 touches, one that becomes a link too) is measured against its length there, so a move that does not lengthen it is clean; a
-function or block moved is no copy. The block each tool entry sources its libs in (`# >>> tool libs` to
+function or block moved is no copy, unless the move rewrites a Rust one into a copy of a third. The block each tool entry sources its libs in (`# >>> tool libs` to
 `# <<< tool libs`) is no constant or block copy. Measured
 2026-11-04..18: 291 of 1660 dotfiles merges and 22 of 789 home-config merges would have tripped the
 grow check, 85% of the dotfiles ones on 10 functions. Why: 2026-11-18 ci-runner-governor's decide()
@@ -87,11 +87,12 @@ the same indexes the copy check uses, never a second checker. It prints `<repo>_
 name another file of its language defines with a body 85% alike (2 or more body lines; Rust counts here, where a
 body that differs keeps a namesake out), a constant
 assigned the same value in another file, a run of `block-lines` significant lines that stands in another
-file (blocks also read TypeScript, JavaScript and C#, and a `function` declaration in the first two is a function). The tree is <ref> (default HEAD) and the conf is the repo's COPY_CONF there, else
+file (blocks also read TypeScript, JavaScript and C#, where the lines of a multi-line `import {` or `export {` list and
+lines that only close JSX tags or brackets are compared but not counted; a `function` declaration in the first two is a function). The tree is <ref> (default HEAD) and the conf is the repo's COPY_CONF there, else
 the defaults below; --conf names one. It also prints `<repo>_fn_over_cap=N`, the functions over their cap (SIZE_CONF at <ref>, else
 LIMIT) in every file the grow check reads: the list that only shrinks, summed by fleet-bench's fn_over_cap KPI, whose
-bar is in kpi-thresholds, so --check leaves it out. --long lists those functions, longest first, as
-`<length> <path>:<line> <name>`: what a burn-down session splits next. --check reads the baseline (--baseline, else $COPY_STOCK_BASELINE,
+bar is FN_OVER_CAP in kpi.rs, so --check leaves it out. --long lists those functions, longest first, as
+`<length> <path>:<line> <name>`: what a session splits next. --check reads the baseline (--baseline, else $COPY_STOCK_BASELINE,
 else ~/.config/agentctl/copy-stock-baseline: `key=N` lines, `#` comments, the format of ledger-baseline)
 and prints `over <key> ...` for a count above its line or with none, and `lower <key> to N` for one
 below it; it exits 1 on any `over`. A count may only shrink: lower its baseline line in the PR that
@@ -151,6 +152,10 @@ IMPORT = {
     'rs': re.compile(r'^(?:pub\s+)?(?:use|mod|extern\s+crate)\s'),
     'x': re.compile(r'^(?:import|using|export\s+\*)\s|^(?:const|let|var)\s.*=\s*require\('),
 }
+# TypeScript and JavaScript lines that stay in a block's text but count nothing toward `block-lines` (weightless): a
+# multi-line `import {` or `export {` list, and a line that only closes JSX tags or brackets.
+X_LIST_OPEN = re.compile(r'^(?:import|export)\s+(?:type\s+)?(?:[\w$]+\s*,\s*)?\{[^}]*$')
+X_CLOSER = re.compile(r'^(?:</[\w.:-]*>|[)\]};,\s])+$')
 # TypeScript and JavaScript `function` declarations, read by --stock only (an arrow function is not).
 TS_DEF = re.compile(r'^(\s*)(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s*\*?\s*(\w+)()[^{]*(\{.*)?$')
 STOCK_EXT = ('.ts', '.tsx', '.js', '.mjs', '.cs')
@@ -369,6 +374,20 @@ def moved_lengths(files, base, head, cwd):
         for name, (_, length) in keyed(funcs(was_path, blob(base, was_path, cwd))).items():
             if name not in new:
                 out[name] = max(out.get(name, 0), length)
+    return out
+
+
+def moved_bodies(files, base, head, cwd, conf):
+    """name -> its bodies (top_bodies) at <base> in each changed or deleted .rs file that no longer defines it at <head>."""
+    out = {}
+    for was_path, path in files + deleted(base, head, cwd):
+        was, now = blob(base, was_path, cwd), blob(head, path, cwd)
+        if kind(was_path, was) != 'rs':
+            continue
+        new = top_bodies(path, 'rs', now, conf) if kind(path, now) == 'rs' else {}
+        for name, (_, body) in top_bodies(was_path, 'rs', was, conf).items():
+            if name not in new:
+                out.setdefault(name, []).append(body)
     return out
 
 
@@ -622,12 +641,14 @@ def func_copies(files, tree, moved, base, cwd, conf):
                           if p != path and lg == lang and name in t and name in (defs := defs_of(p, t))), None)
             if other:
                 hits.append(('Dup', name, f'{path}:{line} copy function {name}, also {other[0]}:{other[1]}'))
-    return hits + rust_copies(files, tree, moved, base, cwd, conf)
+    return hits
 
 
 def rust_copies(files, tree, moved, base, cwd, conf):
     """A top Rust fn the change adds or edits whose body is alike (`alike`) to a namesake's in another .rs
-    file at <head>, and was not that alike at <base>: the stock's function rule, held per change."""
+    file at <head>, and was not that alike at <base>: the stock's function rule, held per change. <moved>
+    (moved_bodies) is what a moved fn was at <base>, so a move that also rewrites the body into a copy is
+    listed. Why: #6569 moved `stdin` and rewrote it into a second module's, and every moved name was let by."""
     hits = []
     if not any(tree.get(path, ('',))[0] == 'rs' for _, path in files):
         return hits
@@ -643,12 +664,12 @@ def rust_copies(files, tree, moved, base, cwd, conf):
         was = blob(base, was_path, cwd)
         old = top_bodies(was_path, 'rs', was, conf) if kind(was_path, was) == 'rs' else {}
         for name, (line, body) in sorted(top_bodies(path, 'rs', tree[path][1], conf).items(), key=lambda kv: kv[1][0]):
-            prev = old.get(name, (None, None))[1]
-            if name in moved or prev == body:
+            prev = [old[name][1]] if name in old else moved.get(name, [])
+            if body in prev:
                 continue
             other = next(((p, o[0]) for p in defined_in.get(name, ())
                           if p != path and (o := bodies_of(p, tree[p][1]).get(name))
-                          and alike(body, o[1]) and not (prev and alike(prev, o[1]))), None)
+                          and alike(body, o[1]) and not any(alike(was_body, o[1]) for was_body in prev)), None)
             if other:
                 hits.append(('Dup', name, f'{path}:{line} copy function {name}, also {other[0]}:{other[1]}'))
     return hits
@@ -673,9 +694,30 @@ def const_copies(files, tree, base, cwd, conf, moved=frozenset()):
     return hits
 
 
-def block_windows(sig, n):
-    """Each run of n significant lines as (start index, normalized text)."""
-    return [(i, tuple(s for _, s in sig[i:i + n])) for i in range(len(sig) - n + 1)]
+def weightless(lang, text):
+    """The line numbers of `text` that a block copy holds but does not count (X_LIST_OPEN, X_CLOSER): two files that
+    import the same names, or close the same nesting, share no logic. Only lang 'x' has them, so only --stock."""
+    out, in_list = set(), False
+    for i, raw in enumerate(text.split('\n') if lang == 'x' else [], 1):
+        s = raw.strip()
+        opens = not in_list and X_LIST_OPEN.match(s)
+        if in_list or opens or X_CLOSER.match(s):
+            out.add(i)
+        in_list = bool(opens) or (in_list and '}' not in s)
+    return out
+
+
+def block_windows(sig, n, light=frozenset()):
+    """Each run of significant lines that holds n outside `light` (line numbers), as (start index, normalized text). A
+    light line stays in the text, so it makes a run longer and never makes one match that did not."""
+    heavy = [i for i, (ln, _) in enumerate(sig) if ln not in light]
+    out, k = [], 0  # heavy[k]: the first counted line at or after i
+    for i in range(len(sig)):
+        k += k < len(heavy) and heavy[k] < i
+        if k + n > len(heavy):
+            break
+        out.append((i, tuple(s for _, s in sig[i:heavy[k + n - 1] + 1])))
+    return out
 
 
 def block_copies(files, tree, added, base, cwd, conf):
@@ -751,10 +793,12 @@ def copy_hits(files, base, head, cwd, conf_text=None):
                            + ' '.join(unread[:5]))
     moved_c = moved_consts(files, base, head, cwd)
     moved = set(moved_lengths(files, base, head, cwd))  # a function the change took out of a file it touches is moved, not copied
+    moved_rs = moved_bodies(files, base, head, cwd, conf)
     files = [(w, p) for w, p in files if p in tree]
     if not files:
         return []
-    return (func_copies(files, tree, moved, base, cwd, conf) + const_copies(files, tree, base, cwd, conf, moved_c)
+    return (func_copies(files, tree, moved, base, cwd, conf) + rust_copies(files, tree, moved_rs, base, cwd, conf)
+            + const_copies(files, tree, base, cwd, conf, moved_c)
             + block_copies(files, tree, added_lines(base, head, cwd), base, cwd, conf))
 
 
@@ -975,7 +1019,9 @@ def upper_writes(texts, conf):
             for name, line, length, _ in indent_funcs(text, SH_DEF, 'sh'):
                 if name in conf['conf_load'] or raw[line - 1][:1].isspace():
                     continue
-                body = lines[line - 1:line] if length == 1 else lines[line:line + length - 2]
+                # To its closing brace: length leaves out each `# bounded:` line, so a slice by it drops the last lines.
+                end = next(i for i in range(line, len(raw)) if raw[i].startswith('}')) if length > 1 else line
+                body = lines[line:end] if length > 1 else lines[line - 1:line]
                 declared, written = body_writes('\n'.join(body))
                 n += sum(w not in declared for w in written)
         out[tool] = n
@@ -1201,7 +1247,7 @@ def block_stock(tree, conf):
     stands in 2+ files makes a window; consecutive windows of one file are one run, and runs that share
     a window are one cluster."""
     n = conf['block']
-    sigs = {p: block_windows(significant(lang, text), n) for p, (lang, text) in tree.items()}
+    sigs = {p: block_windows(significant(lang, text), n, weightless(lang, text)) for p, (lang, text) in tree.items()}
     seen = {}
     for p, wins in sigs.items():
         for _, w in wins:
@@ -1355,7 +1401,7 @@ def stock_main(argv):
 
 # --- escapes and the run -------------------------------------------------------------------------
 
-# The same grammar as agent-land's shape_gate reads, so a line one of them skips the other skips too.
+# The same grammar as agent-land's shape gate reads, so a line one of them skips the other skips too.
 ESCAPE = re.compile(r'^[ \t]*(Dup|Bash):[ \t]*([a-z]+-[0-9]+)(?![a-z0-9-])(.*)$', re.M)
 
 

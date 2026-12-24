@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-dispatch's tier-3 gate against the judge's tier: which rows t3_ready takes when the judge and the row disagree.
+# fleet-dispatch's tier-3 gate against the judge's tier: which rows it takes when the judge and the row disagree.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (fleet_dispatch.bats and its
 # part2 are past shape-grow's 1,500 lines); the setup and fixtures they share are in main.bash beside it.
 
@@ -19,10 +19,10 @@ load 'main'
   run picks "$(all_open)" 5
   refute_output --partial 'record the finding'
   refute_output --partial 'close the plan'
-  run t3_ready "$(t3_rows '')"
+  run t3_taken
   assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'close the plan,record the finding'
   # with no untagged worker on the lane, the untagged row is the gate's too (the walk's nobody: tier3 only)
   echo '{"fleet": {"max_tier": 2, "lane": "agent"}}' > "$DISPATCH_WORKERS"
-  run t3_ready "$(t3_rows '')"
+  run t3_taken
   assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'close the plan,record the finding,untagged row'
 }

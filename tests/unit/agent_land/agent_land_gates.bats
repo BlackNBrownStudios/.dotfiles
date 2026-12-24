@@ -345,6 +345,317 @@ EOF
   assert_equal "$(jq -r '[.state, .status] | join("|")' <<<"$output")" 'done|ok'
 }
 
+# protected_change <old> <new>: the item cap, and a git whose read of the protected change (consent.rs DIFF, by path from
+# the repo's top) prints slots: <old> -> <new>; no words, no change
+protected_change() {
+  [ -e "$SANDBOX/bin/git.land" ] || { item cap; mv "$SANDBOX/bin/git" "$SANDBOX/bin/git.land"; }
+  : >"$NOTES_FIXTURE/protected.diff"
+  [ $# -eq 0 ] || printf '%s\n' ":100644 100644 blob$1 blob$2 M s" '' 'diff --git a/s b/s' '@@ -1 +1 @@' "-slots: $1" "+slots: $2" >"$NOTES_FIXTURE/protected.diff"
+  cat >"$SANDBOX/bin/git" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+*' --raw '*' :(top,literal)'*) cat "$NOTES_FIXTURE/protected.diff" ;;
+'diff --name-only -z --no-renames --no-relative --ignore-submodules=none origin/main...HEAD') tr '\n' '\0' <"$NOTES_FIXTURE/files" ;;
+*) exec "$0.land" "$@" ;;
+esac
+EOF
+  chmod +x "$SANDBOX/bin/git"
+}
+
+# the asks a landing posted, one path a line, and an answer written to one as agent-ask records it
+asks() { find "$AGENT_ASK_ROOT" -mindepth 2 -name '*.md' 2>/dev/null | sort; }
+ask_count() { asks | wc -l; }
+ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'status: answered\nanswer: %s\nanswered_by: %s\n' "$2" "$3" >>"$1"; }
+
+@test "protected: a PR changing a protected file asks the human once and merges only on their yes" {
+  local ask
+  protected_change 46 19
+  printf '%s\n' README.md apps/actions-runner-controller/repo-scale-sets.yaml >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item cap
+  assert_failure 1
+  assert_output --partial 'which only the human may approve: posted ask '
+  assert_equal "$(ask_count)" 1
+  ask=$(asks)
+  run cat "$ask"
+  assert_line 'question: Merge o/r#42, which changes the protected file repo-scale-sets.yaml?'
+  assert_line 'kind: approval'
+  assert_output --partial '-slots: 46 ; +slots: 19'
+
+  run "$LAND" 42 --item cap
+  assert_failure 1
+  assert_output --partial "ask $(basename "$ask" .md) is waiting on them"
+  assert_equal "$(ask_count)" 1
+  assert_equal "$(merges)" 0
+
+  ask_answer "$ask" approve human
+  run "$LAND" 42 --item cap
+  assert_success
+  assert_line "protected: #42 changes apps/actions-runner-controller/repo-scale-sets.yaml, and the human approved it (ask $(basename "$ask" .md))"
+  assert_equal "$(merges)" 1
+}
+
+@test "protected: a judge's yes is no yes, and the human's hold refuses" {
+  local ask
+  protected_change 46 19
+  echo .config/agent-ask/protected-files.md >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item cap
+  assert_failure 1
+  ask=$(asks)
+  ask_answer "$ask" approve judge
+  run "$LAND" 42 --item cap
+  assert_failure 1
+  assert_output --partial 'posted ask '
+  assert_equal "$(ask_count)" 2
+  ask_answer "$ask" hold human
+  run "$LAND" 42 --item cap
+  assert_failure 1
+  assert_output --partial "with \"hold\", so it does not merge unless they change that answer (agent-ask answer $(basename "$ask" .md) approve) and this landing is run again"
+  # Dispatch starts no lander on it again (fleet-dispatch human_merges_pr).
+  assert_equal "$(agent-queue show cap --json | jq -r .pr_owner)" human
+  assert_equal "$(merges)" 0
+  # The hold changed to a yes: the next run merges, and the item is dispatch's again.
+  ask_answer "$ask" approve human
+  run "$LAND" 42 --item cap
+  assert_success
+  assert_equal "$(agent-queue show cap --json | jq -r '.pr_owner // ""')" ''
+  assert_equal "$(merges)" 1
+}
+
+@test "protected: a yes covers the content it showed, never an edited one" {
+  protected_change 46 19
+  echo apps/actions-runner-controller/priorityclass.yaml >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item cap
+  assert_failure 1
+  ask_answer "$(asks)" approve human
+  protected_change 46 5
+  run "$LAND" 42 --item cap
+  assert_failure 1
+  assert_output --partial 'posted ask '
+  assert_equal "$(merges)" 0
+  protected_change 46 19
+  run "$LAND" 42 --item cap
+  assert_success
+  assert_equal "$(merges)" 1
+}
+
+@test "protected: an edited change drops the PR's old open ask and posts the new one, in one session" {
+  protected_change 46 19
+  echo apps/actions-runner-controller/priorityclass.yaml >"$NOTES_FIXTURE/files"
+  export CLAUDE_CODE_SESSION_ID=sid-p
+  run "$LAND" 42 --item cap
+  assert_failure 1
+  assert_output --partial 'posted ask '
+  protected_change 46 5
+  run "$LAND" 42 --item cap
+  assert_failure 1
+  assert_output --partial 'posted ask '
+  assert_equal "$(ask_count)" 2
+  assert_equal "$(asks | xargs -d '\n' grep -h '^status:' | sort | paste -sd' ')" 'status: cancelled status: pending'
+  # The protected edit gone, the ask left for it would approve nothing.
+  echo README.md >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item cap
+  assert_success
+  assert_equal "$(asks | xargs -d '\n' grep -h '^status:' | sort -u)" 'status: cancelled'
+}
+
+@test "protected: the human's yes does not stand in for a second agent on the PR's other files" {
+  protected_change 46 19
+  printf '%s\n' apps/actions-runner-controller/org-pool/heavy/kustomization.yaml .local/lib/judge.sh >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item cap
+  assert_failure 1
+  assert_output --partial 'posted ask '
+  ask_answer "$(asks)" approve human
+  run "$LAND" 42 --item cap
+  assert_failure 5
+  assert_output --partial 'the human approved it'
+  assert_output --partial 'review (critical: the diff touches .local/lib/judge.sh'
+  assert_equal "$(merges)" 0
+}
+
+@test "protected: a PR whose file list is past one argument's limit still lands, and a protected file at its end still asks" {
+  protected_change 46 19
+  seq -f 'docs/a-long-enough-directory-name/another-long-directory-name/page-%05g.md' 2500 >"$NOTES_FIXTURE/files"
+  [ "$(stat -c %s "$NOTES_FIXTURE/files")" -gt 131072 ]
+  echo apps/actions-runner-controller/priorityclass.yaml >>"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item cap
+  assert_failure 1
+  assert_output --partial 'posted ask '
+  sed -i '$d' "$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item cap
+  assert_success
+  assert_line 'protected: no protected file changed'
+  assert_equal "$(merges)" 1
+}
+
+@test "protected: a change only one of several merge bases shows is refused, and a hidden submodule and a file name that is not UTF-8 are read" {
+  local git r list="$REPO_ROOT/.config/agent-ask/protected-files.md" f=apps/actions-runner-controller/repo-scale-sets.yaml b x y
+  git=$(PATH="${PATH#"$SANDBOX/bin:"}" command -v git)
+  r=$BATS_TEST_TMPDIR/criss
+  g() { "$git" -C "$r" -c user.name=t -c user.email=t@t -c protocol.file.allow=always "$@"; }
+  gate() { (cd "$r" && PATH="${PATH#"$SANDBOX/bin:"}" "$LAND" store protected-gate --pr 7 --repo o/r --pr-ref o/r#7 --remote origin --base main --item cap --project dotfiles --list "$list"); }
+  "$git" init -q -b main "$r"; mkdir -p "$r/${f%/*}"
+  echo 'slots: 46' >"$r/$f"; g add .; g commit -qm base; b=$(g rev-parse HEAD)
+  # x changes the file and y does not; each side merges both, and main's merge keeps the old file.
+  echo 'slots: 19' >"$r/$f"; g commit -qam x; x=$(g rev-parse HEAD)
+  g checkout -q --detach "$b"; echo y >"$r/y"; g add .; g commit -qm y; y=$(g rev-parse HEAD)
+  g merge -q --no-commit "$x"; g checkout -q "$b" -- "$f"; g commit -qm main; g update-ref refs/remotes/origin/main HEAD
+  g checkout -q --detach "$x"; g merge -q --no-edit "$y"
+  run g merge-base --all origin/main HEAD; assert_equal "${#lines[@]}" 2
+  run gate
+  assert_failure
+  assert_output --partial "several merge bases"
+  assert_output --partial "changes the protected file $f"
+  # An ordinary branch of one merge base passes.
+  g checkout -q --detach origin/main; echo z >"$r/z"; g add .; g commit -qm z
+  run gate; assert_success; assert_output 'protected: no protected file changed'
+  # A submodule its own .gitmodules hides is still a changed path, and a name the ask cannot carry is refused.
+  "$git" clone -q "$r" "$BATS_TEST_TMPDIR/sub"
+  g submodule add -q "$BATS_TEST_TMPDIR/sub" apps/actions-runner-controller/repo-scale-sets.yaml.d
+  g config -f .gitmodules submodule.apps/actions-runner-controller/repo-scale-sets.yaml.d.ignore all
+  g add .gitmodules; g commit -qm sub; g update-ref refs/remotes/origin/main HEAD
+  g -C "$r/apps/actions-runner-controller/repo-scale-sets.yaml.d" commit -q --allow-empty -m moved
+  g add -f apps/actions-runner-controller/repo-scale-sets.yaml.d; g commit -qm bump
+  run gate; assert_failure; assert_output --partial 'changes apps/actions-runner-controller/repo-scale-sets.yaml.d, which only the human may approve'
+  g update-ref refs/remotes/origin/main HEAD
+  echo a >"$r/$f"$'.\xff'; g add .; g commit -qm odd
+  run gate; assert_failure; assert_output --partial 'git did not print a change for each of those files'
+}
+
+@test "protected: a yes after a hold takes the human's stamp back off the item, and a legal-pr item keeps its own" {
+  local ask
+  protected_change 46 19
+  echo apps/actions-runner-controller/priorityclass.yaml >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item cap
+  assert_failure 1
+  ask=$(asks)
+  ask_answer "$ask" hold human
+  run "$LAND" 42 --item cap
+  assert_failure 1
+  assert_equal "$(agent-queue show cap --json | jq -r .pr_owner)" human
+  ask_answer "$ask" approve human
+  # The landing stops after the gate, so the item is left open for dispatch to land.
+  gate() { "$LAND" store protected-gate --pr 42 --pr-ref o/r#42 --base main --remote origin --item cap --list "$REPO_ROOT/.config/agent-ask/protected-files.md"; }
+  agent-queue set cap 'tags=legal-pr'
+  run gate
+  assert_success
+  assert_equal "$(agent-queue show cap --json | jq -r .pr_owner)" human
+  agent-queue set cap tags= 'held_prs=o/r#42'
+  run gate
+  assert_success
+  assert_equal "$(agent-queue show cap --json | jq -r '.pr_owner // ""')" ''
+  # So does a held PR that drops the protected edit, and never another PR of the item.
+  ask_answer "$ask" hold human
+  run gate
+  assert_failure 3
+  echo README.md >"$NOTES_FIXTURE/files"
+  run "$LAND" store protected-gate --pr 43 --pr-ref o/r#43 --base main --remote origin --item cap --list "$REPO_ROOT/.config/agent-ask/protected-files.md"
+  assert_success
+  assert_equal "$(agent-queue show cap --json | jq -r .pr_owner)" human
+  run gate
+  assert_success
+  assert_output 'protected: no protected file changed'
+  assert_equal "$(agent-queue show cap --json | jq -r '.pr_owner // ""')" ''
+}
+
+@test "protected: a hold ends with the content it was for, and one PR's yes leaves another PR's hold on the item" {
+  local ask a b held='.held_prs // ""'
+  protected_change 46 19
+  item cap
+  echo apps/actions-runner-controller/priorityclass.yaml >"$NOTES_FIXTURE/files"
+  gate() { "$LAND" store protected-gate --pr "$1" --pr-ref "o/r#$1" --base main --remote origin --item cap --list "$REPO_ROOT/.config/agent-ask/protected-files.md"; }
+  run gate 42
+  assert_failure 3
+  a=$(asks)
+  run gate 43
+  assert_failure 3
+  b=$(asks | grep -vxF "$a")
+  ask_answer "$a" hold human
+  ask_answer "$b" hold human
+  run gate 42
+  assert_failure 3
+  run gate 43
+  assert_failure 3
+  assert_equal "$(agent-queue show cap --json | jq -r "$held")" 'o/r#42 o/r#43'
+  ask_answer "$a" approve human
+  run gate 42
+  assert_success
+  assert_equal "$(agent-queue show cap --json | jq -r "$held, .pr_owner" | paste -sd' ')" 'o/r#43 human'
+  # New content: the no was to the old one, so a yes to the new ask starts a lander at once.
+  protected_change 46 5
+  run gate 43
+  assert_failure 3
+  assert_output --partial 'posted ask '
+  assert_equal "$(agent-queue show cap --json | jq -r "$held, (.pr_owner // \"\")" | paste -sd' ')" ' '
+}
+
+@test "protected: a session that holds another open ask is told to leave it and land again, not to fold the two" {
+  local mine
+  protected_change 46 19
+  echo apps/actions-runner-controller/priorityclass.yaml >"$NOTES_FIXTURE/files"
+  export CLAUDE_CODE_SESSION_ID=sid-p
+  mine=$(agent-ask post --project "$(agent-queue show cap --json | jq -r .project)" --options 'red=a red panel|blue=a blue panel' -- 'Which colour should the panel be?')
+  run "$LAND" 42 --item cap
+  assert_failure 1
+  assert_output --partial "it holds $mine: \"Which colour should the panel be?\". Leave that ask as it is and run this landing again once it is answered"
+  refute_output --partial 'Fold this decision'
+  assert_equal "$(ask_count)" 1
+  assert_equal "$(merges)" 0
+}
+
+@test "protected: with the real git, a path it quotes and its colour and prefix settings neither hide a line nor stretch a yes" {
+  local d=actions-runner-controller/org-pool odd=$'p\303\266ol.yaml' ask
+  item cap
+  rm "$SANDBOX/bin/git"
+  git init -q -b main "$SANDBOX/real"
+  cd "$SANDBOX/real"
+  git config user.name t
+  git config user.email t@example.invalid
+  git config color.ui always
+  git config color.diff always
+  git config diff.noprefix true
+  mkdir -p "$d"
+  slots() { printf 'slots: %s\n' "$2" >"$d/$1"; git add "$d"; git commit -q -m "$1 $2"; }
+  slots a.yaml 46
+  slots "$odd" 8
+  git update-ref refs/remotes/origin/main HEAD
+  slots a.yaml 19
+  slots "$odd" 4
+  gate() { "$LAND" store protected-gate --pr 42 --pr-ref o/r#42 --base main --remote origin --item cap --list "$REPO_ROOT/.config/agent-ask/protected-files.md"; }
+  run gate
+  assert_failure 3
+  assert_output --partial 'posted ask '
+  ask=$(asks)
+  run cat "$ask"
+  assert_output --partial "[$d/a.yaml] ; -slots: 46 ; +slots: 19 ; [$d/p\u{f6}ol.yaml] ; -slots: 8 ; +slots: 4."
+  ask_answer "$ask" approve human
+  run gate
+  assert_success
+  assert_output --partial 'the human approved it'
+  slots "$odd" 1
+  run gate
+  assert_failure 3
+  assert_output --partial 'posted ask '
+}
+
+@test "protected: a change it cannot read, or an ask it cannot post, merges nothing" {
+  protected_change
+  echo apps/actions-runner-controller/priorityclass.yaml >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item cap
+  assert_failure 1
+  assert_output --partial 'protected-gate failed'
+  assert_output --partial 'git did not print a change for each of those files'
+  protected_change 46 19
+  rm -rf "$AGENT_ASK_ROOT"; : >"$AGENT_ASK_ROOT"
+  run "$LAND" 42 --item cap
+  assert_failure 1
+  assert_output --partial 'protected-gate failed'
+  assert_output --partial 'the ask could not be posted'
+  # The gate's own faults go on the record; a wait on the human does not.
+  run grep -c -- '--action land-failed' "$LOG"
+  assert_output 2
+  assert_equal "$(merges)" 0
+}
+
 @test "validate: a diff touching a Judge authority name does not merge; it queues one validate item and exits 5, and a re-run waits on it" {
   item crit
   printf '%s\n' README.md .local/lib/judge.sh >"$NOTES_FIXTURE/files"
@@ -657,7 +968,7 @@ EOF
 }
 
 @test "validate: --verdict pass posts the review status while the item records another open PR, which settle_prior still waits on (ar-8229)" {
-  # NEGATIVE CONTROL: before ar-8229 settle_prior died on the open code PR before review_verdict ran, so the doc
+  # NEGATIVE CONTROL: before ar-8229 settle_prior died on the open code PR before the verdict gate ran, so the doc
   # PR got no review status (.dotfiles-private#246 beside open .dotfiles#4799, 2026-12-06).
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
@@ -695,7 +1006,7 @@ EOF
   CLAUDE_CODE_SESSION_ID=s-author AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict pass --note ok
   assert_failure 2
   assert_output --partial 'session s-author also worked crit: the verdict must come from another agent'
-  # no session id: validate_gate could not tell the verdict's session from the author's
+  # no session id: validate gate could not tell the verdict's session from the author's
   CLAUDE_CODE_SESSION_ID='' AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict pass --note ok
   assert_failure 2
   assert_output --partial '--verdict needs CLAUDE_CODE_SESSION_ID'
@@ -740,6 +1051,85 @@ EOF
   assert_equal "$(merges)" 0
   run agent-queue show crit --json
   assert_equal "$(jq -r .validate <<<"$output")" validate-crit-01234567
+}
+
+@test "validate: a --body-only fail clears on a body edit and a merge of main, with no hand-filed validate (ar-10980)" {
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'
+  vitem validate-crit-aaaaaaaa crit 'sessions: s-validator'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf 'Item: crit\nThe merge note names moved_map.\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-aaaaaaaa run "$LAND" 42 --item crit --verdict fail --body-only --note 'reword the merge note'
+  assert_failure 1
+  assert_regex "$(jq -r '.[0].description' "$NOTES_FIXTURE/review.json")" '^validate-crit-aaaaaaaa: \[body [0-9a-f]{12}\] reword the merge note$'
+  run agent-queue show crit --json
+  assert_regex "$(jq -r .note <<<"$output")" '\(the PR body alone: edit it and re-run agent-land, no new head needed\)$'
+  # the reviewer's session closes, and HEAD 01234567 is aaaaaaaa plus git's own merge of main
+  run agent-queue move validate-crit-aaaaaaaa done --status ok --why 'review verdict posted'
+  assert_success
+  mv "$AGENT_QUEUE_DIR"/queued/*-crit.md "$AGENT_QUEUE_DIR/running/"
+  printf 'm1 aaaaaaaa b1\n' >"$NOTES_FIXTURE/merges.parents"
+  # the body still reads as judged, so the fail holds across the merge
+  run "$LAND" 42 --item crit
+  assert_failure 1
+  assert_output --partial 'reword the merge note): a fix is an edit of the PR body (or a new head)'
+  printf 'Item: crit\nThe merge note names moved.map.\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item crit
+  assert_failure 5
+  assert_output --partial "validate: #42's body changed since validate-crit-aaaaaaaa failed it, so a new validate item reviews it"
+  assert_output --partial 'queued validate-crit-01234567'
+  assert_equal "$(merges)" 0
+  run agent-queue show crit --json
+  assert_equal "$(jq -r .validate <<<"$output")" validate-crit-01234567
+}
+
+@test "validate: a body edit under a --body-only fail on this head drops its ruled item and files the review again (ar-10980)" {
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
+  vitem validate-crit-01234567 crit 'sessions: s-validator'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf 'Item: crit\nbefore\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict fail --body-only --note 'reword'
+  assert_failure 1
+  mv "$AGENT_QUEUE_DIR"/queued/*-crit.md "$AGENT_QUEUE_DIR/running/"
+  printf 'Item: crit\nafter\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item crit
+  assert_failure 5
+  assert_output --partial 'queued validate-crit-01234567'
+  run agent-queue show validate-crit-01234567 --json
+  assert_equal "$(jq -r '"\(.state) \(.verdict // "")"' <<<"$output")" 'queued '
+  # the refiled review is live with no verdict: the next run waits on it
+  run "$LAND" 42 --item crit
+  assert_failure 5
+  assert_output --partial 'so it waits on validate-crit-01234567'
+  assert_equal "$(merges)" 0
+}
+
+@test "validate: a body edit on an unchanged head files the review again under the slug its reviewer closed ok (ar-10980)" {
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
+  vitem validate-crit-01234567 crit 'sessions: s-validator'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf 'Item: crit\nbefore\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict fail --body-only --note 'reword'
+  assert_failure 1
+  run agent-queue move validate-crit-01234567 done --status ok --why 'review verdict posted'
+  assert_success
+  mv "$AGENT_QUEUE_DIR"/queued/*-crit.md "$AGENT_QUEUE_DIR/running/"
+  printf 'Item: crit\nafter\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item crit
+  assert_failure 5
+  assert_output --partial 'queued validate-crit-01234567'
+  run agent-queue show validate-crit-01234567 --json
+  assert_equal "$(jq -r '"\(.state) \(.verdict // "")"' <<<"$output")" 'queued '
+  assert_equal "$(merges)" 0
+}
+
+@test "validate: --body-only goes with --verdict fail alone" {
+  item crit
+  run "$LAND" 42 --item crit --verdict pass --note ok --body-only
+  assert_failure 2
+  assert_output --partial '--body-only goes with --verdict fail'
 }
 
 @test "validate: a --verdict re-run after its own merge of main posts on the reviewed head and lands (ucp-4257)" {
@@ -851,7 +1241,7 @@ EOF
   assert_equal "$(jq -r '[.status, .cancel_as] | join(" ")' <<<"$output")" "cancelled duplicate"
 }
 
-@test "files that cannot be read on an open PR refuse the merge (workflow_gate, before the checks)" {
+@test "files that cannot be read on an open PR refuse the merge (workflow gate, before the checks)" {
   touch "$NOTES_FIXTURE/files.fail"
   run "$LAND" 42 --item ship
   assert_failure 1
@@ -951,6 +1341,34 @@ EOF
   run "$LAND" 42 --item ship
   assert_success
   assert_output --partial 'landed #42'
+}
+
+# The overlay gate can wait long for the host's build slot, so the last hold read comes after it. Its one suite here
+# sets the hold, as the human would during that wait.
+@test "a land hold set while the overlay gate runs stops the merge (ar-11171)" {
+  export AGENT_HOLD_DIR="$HOME/.agent/holds" HOLD="$REPO_ROOT/.local/bin/agent-hold"
+  export AGENT_LAND_OVERLAY_REPO=o/r AGENT_LAND_OVERLAY_VENDOR="$REPO_ROOT/tests/vendor" AGENT_LAND_OVERLAY_PRIVATE
+  mkdir -p "$SANDBOX/priv"
+  AGENT_LAND_OVERLAY_PRIVATE=$(realpath "$SANDBOX/priv")
+  printf '@test "sets the hold" {\n  "$HOLD" set land --kind resource --by coordinator "release freeze"\n}\n' >"$SANDBOX/hold.suite"
+  mv "$SANDBOX/bin/git" "$SANDBOX/bin/git.stub"
+  cat >"$SANDBOX/bin/git" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  'show '*:.github/workflows/queue-doc.yml) echo 'run: bats public/tests/unit/hold.bats'; exit 0 ;;
+  'clone '*/pub) mkdir -p "${*: -1}/tests/unit" && cp "$SANDBOX/hold.suite" "${*: -1}/tests/unit/hold.bats" ;;
+esac
+exec "$SANDBOX/bin/git.stub" "$@"
+EOF
+  chmod +x "$SANDBOX/bin/git"
+  export SANDBOX
+  item ship
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'overlay: the queue doc suites pass with #42'
+  assert_output --partial 'agent-land: hold failed: land is held: land since'
+  run grep -c 'pr merge' "$LOG"
+  assert_output 0
 }
 
 @test "a hold scoped to another repo or path costs no file read and does not stop a landing (ar-4187)" {
