@@ -13,6 +13,7 @@ use super::additem;
 use super::addops::{self, die};
 use super::cancelverbs::{stranded, unlanded};
 use super::moveverbs::{fatal, stamp_outcome, world, Ends};
+use super::openpr::{open_pr_list, open_pr_named};
 use super::owners::{self, Ask, Item};
 use super::setverbs::{env, exclusive, find, item_set, synced, who};
 use super::{
@@ -438,47 +439,6 @@ fn landed_refusal(c: &SetCall, item_landed_by: &str, old_pr: &str, new_pr: &str)
         c.slug,
         keep.trim()
     ))
-}
-
-/// An open_pr= of `+<ref>` and `-<ref>` words edits the item's list where any other replaces it: the refs it
-/// adds and those it drops. None for a plain list; a mix of the two is refused.
-type PrEdit = (Vec<String>, Vec<String>);
-fn pr_edit(v: &str) -> Result<Option<PrEdit>, String> {
-    let (mut adds, mut drops, mut plain) = (Vec::new(), Vec::new(), false);
-    for w in v.split_whitespace() {
-        match (w.strip_prefix('+'), w.strip_prefix('-')) {
-            (Some(r), _) => adds.extend(admit::pr_list(r)),
-            (_, Some(r)) => drops.extend(admit::pr_list(r)),
-            _ => plain = true,
-        }
-    }
-    match (adds.is_empty() && drops.is_empty(), plain) {
-        (true, _) => Ok(None),
-        (_, true) => Err(format!("open_pr={v}: mixes +<ref> or -<ref>, which edit the list, with a plain ref, which replaces it")),
-        _ => Ok(Some((adds, drops))),
-    }
-}
-
-/// The refs an open_pr= names as the item's: those an edit adds, or the whole list.
-fn open_pr_named(v: &str) -> Result<Vec<String>, String> {
-    Ok(pr_edit(v)?.map_or_else(|| admit::pr_list(v), |(adds, _)| adds))
-}
-
-/// The item's open_pr: after an open_pr= (`v`): an edit puts the refs it adds first, since a reader of one ref takes
-/// the first, and keeps `old`'s others less those it drops. Applied under the lock, so two landings on one item's two
-/// PRs never drop each other's (ar-11430).
-fn open_pr_list(v: &str, old: &str) -> Vec<String> {
-    let Ok(Some((adds, drops))) = pr_edit(v) else {
-        return admit::pr_list(v);
-    };
-    let mut out: Vec<String> = Vec::new();
-    for r in adds.into_iter().chain(admit::pr_list(old)) {
-        let i = ref_id(&r);
-        if !drops.iter().chain(&out).any(|o| ref_id(o) == i) {
-            out.push(r);
-        }
-    }
-    out
 }
 
 /// The written form of each key=value: takes the resolved rows, session its qualified name, after a word
@@ -1437,21 +1397,6 @@ mod tests {
         assert!(!drops_merged("", "o/r#1", "abc", true));
         assert!(drops_merged("o/r#2 o/r#3", "o/r#1", "abc", true));
         assert!(!drops_merged("o/r#1", "o/r#1", "abc", false));
-    }
-
-    #[test]
-    fn an_open_pr_edit_keeps_the_items_other_prs_and_a_plain_list_replaces_them() {
-        let list = |v: &str, old: &str| open_pr_list(v, old).join(" ");
-        assert_eq!(list("+o/r#42", "o/r#42 o/p#9"), "o/r#42 o/p#9");
-        assert_eq!(list("+o/r#42", "o/p#9"), "o/r#42 o/p#9");
-        assert_eq!(list("+o/r#42 -o/p#9", "o/p#9 o/q#1"), "o/r#42 o/q#1");
-        assert_eq!(list("-o/r#42", "o/r#42"), "");
-        // One repo under the owner it had before a rename.
-        assert_eq!(list("+new/r#42", "old/R#42 o/p#9"), "new/r#42 o/p#9");
-        assert_eq!(list("o/r#42", "o/p#9"), "o/r#42");
-        assert_eq!(list("", "o/p#9"), "");
-        assert_eq!(open_pr_named("+o/r#42 -o/p#9").unwrap(), ["o/r#42"]);
-        assert!(pr_edit("+o/r#42 o/p#9").is_err());
     }
 
     #[test]
