@@ -262,6 +262,33 @@ impl AfterMerge<'_> {
     }
 }
 
+/// The `agent-queue add` args for a step a merge left: high, from the landed item, and with the reason only a landing
+/// gives (`deploy-step`, notes-cli reasons.rs), plus `--mode job --run RUN` when it runs as a job.
+fn step_args<'a>(
+    project: &'a str,
+    from: &'a str,
+    slug: &'a str,
+    tags: &'a str,
+    run: Option<&'a str>,
+    text: &'a str,
+) -> Vec<&'a str> {
+    let mut args = vec![
+        "add",
+        "--project",
+        project,
+        "--priority",
+        "high",
+        "--why",
+        "deploy-step",
+    ];
+    args.extend(["--from", from, "--slug", slug, "--tags", tags]);
+    if let Some(run) = run {
+        args.extend(["--mode", "job", "--run", run]);
+    }
+    args.push(text);
+    args
+}
+
 impl Land {
     /// Each "After deploy: <step>" line of the merged PR's body is a step the PR leaves for once its change is live (a
     /// migration of the live store, a restart, a re-seed). Each is added as its own item on the landed item's project,
@@ -490,26 +517,14 @@ impl Land {
         let text = format!("{title}\n\n{body}\ngoal: the step has run with its change live\ncheck: the step's own output, or a read of what it changed");
         let mut why = String::new();
         let r = loop {
-            let mut args = vec![
-                "add",
-                "--project",
+            let r = self.c.aq(&step_args(
                 project,
-                "--priority",
-                "high",
-                "--why",
-                "deploy-step",
-                "--from",
                 &from,
-                "--slug",
                 &slug,
-                "--tags",
                 &tags,
-            ];
-            if job {
-                args.extend(["--mode", "job", "--run", &run]);
-            }
-            args.push(&text);
-            let r = self.c.aq(&args);
+                job.then_some(&run[..]),
+                &text,
+            ));
             if !job || !last(&r).starts_with("agent-queue: --run ") {
                 break r;
             }
