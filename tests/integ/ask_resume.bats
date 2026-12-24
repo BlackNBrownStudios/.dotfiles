@@ -30,6 +30,7 @@ EOF
   cat > "$SANDBOX/bin/agent-queue" <<'EOF'
 #!/usr/bin/env bash
 printf 'agent-queue %s | sid=%s item=%s\n' "$*" "${CLAUDE_CODE_SESSION_ID:-}" "${AGENT_QUEUE_ITEM:-}" >> "$NOTES_FIXTURE/calls.log"
+[ "$1" != move ] || printf 'close run=%s\n' "${AGENT_QUEUE_SID:-}" >> "$NOTES_FIXTURE/calls.log"
 case "$1" in
   add) [ -z "${AQ_REFUSE:-}" ] || { echo "agent-queue: unknown project" >&2; exit 1; }
        while [ "$1" != --slug ]; do shift; done; echo "running $(tr A-Z a-z <<<"$2") -> /q/running/x.md" ;;
@@ -383,7 +384,7 @@ EOF
   "$AGENT_ASK" answer "$id" approve >/dev/null 2>&1
   : > "$NOTES_FIXTURE/calls.log"
   slug="ask-resume-$(tr A-Z a-z <<<"$id")"
-  CLAUDE_CODE_SESSION_ID=answerer AGENT_QUEUE_ITEM=answerer-item run ask-resume "$id"
+  CLAUDE_CODE_SESSION_ID=answerer AGENT_QUEUE_SID=answerer AGENT_QUEUE_ITEM=answerer-item run ask-resume "$id"
   assert_success
   run grep '^agent-queue add' "$NOTES_FIXTURE/calls.log"
   assert_output "agent-queue add --running --repeat --project alpha --from ask:$id --slug ask-resume-$id --title chore(asks): resume answered ask $id /captain alpha go | sid= item="
@@ -401,6 +402,9 @@ EOF
   [ -n "$sid" ]
   run grep -F -- "--session-id $sid" "$NOTES_FIXTURE/calls.log"
   assert_success
+  # The close names the run's own id, never the answering session's, which agent-queue would stamp (ar-11294).
+  run grep -E '^agent-queue move|^close run=' "$NOTES_FIXTURE/calls.log"
+  assert_output --regexp "[|] sid= item=$slug"$'\n'"close run=$sid\$"
 }
 
 @test "a model resume shares the board row of the queue item that asked, which post records as task: (ar-4657)" {
