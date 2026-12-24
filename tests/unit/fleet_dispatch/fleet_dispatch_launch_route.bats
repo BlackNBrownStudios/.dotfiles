@@ -318,11 +318,11 @@ load 'main'
   # Negative controls: the human's own conversation (no start gave its item an origin), and no conf line.
   start '' --resume "$sid"
   assert_success
-  refute_output --partial ANTHROPIC_DEFAULT_
+  refute_output --regexp '(OPUS|SONNET)_MODEL='
   dispatch_conf DISPATCH_OPUS_MODEL= DISPATCH_SONNET_MODEL=
   start ''
   assert_success
-  refute_output --partial ANTHROPIC_DEFAULT_
+  refute_output --regexp '(OPUS|SONNET)_MODEL='
   dispatch_conf DISPATCH_OPUS_MODEL=opus
   start ''
   assert_failure 78
