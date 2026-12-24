@@ -7,6 +7,7 @@
 //! holds it to a time, `(urgent)` asks for its item to file at urgent (additem::may_mark_urgent). A phase's key is its words without those markers and the PR ticks a landing
 //! appends, so it is found again when lines move or are reworded around it (ar-3190, ar-7789).
 
+use super::planafter::unread_after;
 use super::planscan::same_plan;
 use crate::ere::word_char;
 use crate::json::{self, Value};
@@ -111,7 +112,7 @@ fn with_at(b: &[u8], i: usize) -> Option<(usize, u64)> {
 }
 
 /// `\(after [Pp]?[0-9][^)]*\)` at `i`: its end.
-fn after_at(b: &[u8], i: usize) -> Option<usize> {
+pub(super) fn after_at(b: &[u8], i: usize) -> Option<usize> {
     if !lit(b, i, "(after ") {
         return None;
     }
@@ -346,7 +347,7 @@ fn has_word(s: &str, words: &[&str]) -> bool {
 }
 
 /// `sub("; *needs .*$"; "")`: the text before the first `; needs <result>`.
-fn before_needs(s: &str) -> &str {
+pub(super) fn before_needs(s: &str) -> &str {
     let b = s.as_bytes();
     let cut = (0..b.len()).find(|&i| {
         b[i] == b';' && {
@@ -358,51 +359,11 @@ fn before_needs(s: &str) -> &str {
 }
 
 /// `sub(" *;.*$"; "")`: the phase list of a marker, before its first `;` and the spaces before it.
-fn before_semicolon(s: &str) -> &str {
+pub(super) fn before_semicolon(s: &str) -> &str {
     match s.find(';') {
         Some(k) => s[..k].trim_end_matches(' '),
         None => s,
     }
-}
-
-/// Whether the body of an `(after ...)` that opens with no phase number is still written as a wait: it
-/// names a `; needs <result>`, or before its `;` a PR (`#12`, `PR 12`), a phase (`P2`, `phase 2`), or a
-/// row or item id (`ar-7`, `<plan>-p2`). Any other is prose of the line, `(after the session line)`.
-fn names_wait(body: &str) -> bool {
-    let head = before_semicolon(body);
-    let pr = head
-        .as_bytes()
-        .windows(2)
-        .any(|w| w[0] == b'#' && w[1].is_ascii_digit());
-    let number = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
-    let lower_p = |s: &str| number(s.strip_prefix('p').unwrap_or(s));
-    let words: Vec<&str> = head
-        .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
-        .filter(|w| !w.is_empty())
-        .collect();
-    let named = words.windows(2).any(|w| {
-        ["phase", "phases", "pr", "prs"].contains(&w[0].to_ascii_lowercase().as_str())
-            && lower_p(&w[1].to_ascii_lowercase())
-    });
-    let one = |w: &&str| {
-        w.strip_prefix('P').is_some_and(number)
-            || (w.starts_with(|c: char| c.is_ascii_lowercase())
-                && !w.bytes().any(|c| c.is_ascii_uppercase())
-                && w.split('-').skip(1).any(lower_p))
-    };
-    pr || named || words.iter().any(one) || before_needs(body).len() < body.len()
-}
-
-/// The body of the line's first `(after ...)` that is written as a wait and names no phase number
-/// ([`names_wait`]): read as no marker, its phase would start at once (ar-11241).
-fn unread_after(s: &str) -> Option<&str> {
-    s.match_indices("(after ")
-        .filter(|(i, _)| after_at(s.as_bytes(), *i).is_none())
-        .map(|(i, m)| {
-            let rest = &s[i + m.len()..];
-            &rest[..rest.find(')').unwrap_or(rest.len())]
-        })
-        .find(|body| names_wait(body))
 }
 
 /// after_marker: the phase numbers a line's `(after N[, M]; needs <result>)` names, none without
@@ -1151,54 +1112,7 @@ mod tests {
             one("P1 build-run (after #6784; needs its `build_run`)").unwrap_err(),
             "phase 1: (after #6784; needs its `build_run`) names no phase number, so it would hold nothing; for a phase of this plan write (after N; needs <result>); for a PR or a row outside it, take the marker off and queue the phase with its wait: agent-queue add --plan <plan> --phase P1 --after <its row id or item slug>, or --tags pr:<owner>/<repo>#<N>"
         );
-        for body in [
-            "ar-11029",
-            "ar-6697 lands",
-            "o/r#12",
-            "PR #5191 and private #326 land: same registry",
-            "ucp-4319-p2",
-            "`some-plan-p7`",
-            "tpo-p3, #2532",
-            "row ar-7",
-            "ar-7's merge",
-            "PR 5191 lands",
-            "Phase 1",
-            "phase P2",
-            "phases P1, P2",
-            "outreach Phase 2",
-            "mighty-dawn P9",
-            "the gate; needs its table",
-        ] {
-            let e = one(&format!("P1 a (after {body})")).unwrap_err();
-            assert!(
-                e.starts_with(&format!("phase 1: (after {body}) names no phase number")),
-                "{e}"
-            );
-        }
-        // One good marker does not hide the other, and an unclosed one is no less a wait.
-        let e = deps(&[
-            ("open", "P1 a"),
-            ("open", "P2 b (after 1; needs a) (after #5)"),
-        ])
-        .unwrap_err();
-        assert!(e.starts_with("phase 2: (after #5) names no phase"), "{e}");
-        let e = one("P1 a (after ar-7").unwrap_err();
-        assert!(e.starts_with("phase 1: (after ar-7) names no phase"), "{e}");
-        for prose in [
-            "the session line",
-            "the human's token",
-            "GO",
-            "in-flight work",
-            "UTF-8 output",
-            "a p99 drop",
-            "the 2-1 vote",
-        ] {
-            assert_eq!(
-                one(&format!("P1 a (after {prose})")),
-                Ok(vec![g("base", &[1])]),
-                "{prose}"
-            );
-        }
+        assert_eq!(one("P1 a (after the session line)"), Ok(vec![g("base", &[1])]));
         // A landed line's words hold nothing back.
         assert!(deps(&[("done", "P1 a (after #5)"), ("open", "P2 b")]).is_ok());
     }
