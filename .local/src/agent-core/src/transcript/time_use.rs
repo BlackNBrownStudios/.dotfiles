@@ -64,6 +64,8 @@ enum Wait {
     /// Only a `build` line of the conf yields this, and `open_job` turns it into a `Jobs` job
     /// with `build` set: time_use counts a build as `jobs`, so this is never a `secs` index.
     Build,
+    /// A `poll` line of the conf, a pattern's kind only: `job_wait` yields `Gate` for it.
+    Poll,
 }
 
 /// A tool call still running. Holds what it counts as, never its command, which can hold a secret.
@@ -94,7 +96,7 @@ const WRAPPERS_WITH_ARG: [&str; 2] = ["timeout", "flock"];
 /// Shell keywords a command can follow.
 const KEYWORDS: [&str; 7] = ["if", "while", "until", "do", "then", "else", "!"];
 
-/// `<gate|test|build> <text>` lines. The first line whose text `runs` in a command wins.
+/// `<gate|test|build|poll> <text>` lines. The first line whose text `runs` in a command wins.
 fn job_patterns(conf: &str) -> Vec<(Wait, &str)> {
     conf.lines()
         .filter_map(|l| {
@@ -103,22 +105,42 @@ fn job_patterns(conf: &str) -> Vec<(Wait, &str)> {
                 "gate" => Some((Wait::Gate, text.trim())),
                 "test" => Some((Wait::Test, text.trim())),
                 "build" => Some((Wait::Build, text.trim())),
+                "poll" => Some((Wait::Poll, text.trim())),
                 _ => None,
             }
         })
         .collect()
 }
 
-/// What `command` counts as: the first line of `patterns` whose text `runs` in it, else `jobs`.
+/// Every word of `text` is in `command`, in any order.
+fn has_words(command: &str, text: &str) -> bool {
+    text.split_whitespace().all(|word| command.contains(word))
+}
+
+/// What `command` counts as: the first line of `patterns` whose text `runs` in it, else `gate`
+/// for a loop that sleeps and holds a `poll` line's words (a `curl` of a commit's CI status,
+/// whose URL is no command word), else `jobs`.
 fn job_wait(command: &str, patterns: &[(Wait, &str)]) -> Wait {
-    if !patterns.iter().any(|(_, text)| command.contains(text)) {
+    if !patterns.iter().any(|(_, text)| has_words(command, text)) {
         return Wait::Jobs;
     }
-    let command = unquoted(command);
-    patterns
+    let shell = unquoted(command);
+    if let Some((wait, _)) = patterns
         .iter()
-        .find(|(_, text)| runs(&command, text))
-        .map_or(Wait::Jobs, |(wait, _)| *wait)
+        .find(|(wait, text)| *wait != Wait::Poll && runs(&shell, text))
+    {
+        return *wait;
+    }
+    // The URL may be quoted, so it is read with the quotes still in.
+    let body = heredocs_dropped(command);
+    let polls = patterns
+        .iter()
+        .any(|(wait, text)| *wait == Wait::Poll && has_words(&body, text));
+    if polls && ["for", "while", "until"].iter().any(|k| runs(&shell, k)) && runs(&shell, "sleep") {
+        Wait::Gate
+    } else {
+        Wait::Jobs
+    }
 }
 
 /// What a session-written script counts as, read by what it runs: for each command word of `command`
@@ -1361,7 +1383,7 @@ mod tests {
         assert_eq!(
             patterns.len(),
             rows,
-            "a line in time-use.conf is not `gate <text>` or `test <text>`"
+            "a line in time-use.conf is not `gate`, `test`, `build` or `poll` <text>"
         );
         let kind = |command: &str| {
             patterns
