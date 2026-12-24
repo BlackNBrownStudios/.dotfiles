@@ -562,7 +562,7 @@ EOF
   run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial '1 reopened'
-  run grep -c -- '^ptask agent-runtime reopen ar-77 --why fleet-bench: check(watch): spend tripped since red again$' "$NLOG"
+  run grep -c -- '^ptask agent-runtime reopen ar-77 --why fleet-bench: check(watch): spend tripped since red again --drop-hold$' "$NLOG"
   assert_output 1
   run grep -c -- '--owner agent edit ar-77 --text check(watch): spend tripped since ' "$NLOG"
   assert_output 1
@@ -576,6 +576,18 @@ EOF
   assert_output 1
   run grep -Ec -- '--owner agent add check\(watch\): (drift|load) tripped since' "$NLOG"
   assert_output 2
+}
+
+@test "triage: a watch below high leaves its closed row closed and goes to the gated add (ar-10988)" {
+  triage_setup
+  watch spend TRIP -25200 normal
+  closed_feed 'personal agent-runtime ar-77 2026-11-14 check(watch): spend tripped since 2026-11-13, expected: old'
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -c -- 'reopen' "$NLOG"
+  assert_output 0
+  run grep -c -- '--owner agent add check(watch): spend tripped since' "$NLOG"
+  assert_output 1
 }
 
 @test "triage: a closed row filed as written with its leading #from/fleet-bench is still its key's row, so a red again reopens it (ar-8618)" {

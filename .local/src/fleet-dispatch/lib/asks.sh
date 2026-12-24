@@ -86,11 +86,11 @@ merge_ask() {
 # merge_ask_drop <item json> <why> -- cancels the item's merge ask (`merge_ask: <id> <head>`) while it is still pending:
 # its PR moved on to another head (merge_ask), or merged or closed without it (reap_close_ok, settle_closed). Nothing
 # for an item with none or an ask already settled.
-merge_ask_drop() {
-  local id
-  read -r id _ <<<"$(jq -r '.merge_ask // ""' <<<"$1")"
-  [ -n "$id" ] && [ "$(sed -n 's/^status: //p' <<<"$(ask_show "$id")")" = pending ] || return 0
-  ask_read drop "$id" "$2" >/dev/null || logline "merge ask $id: not cancelled ($2)"
+merge_ask_drop() { local id; read -r id _ <<<"$(jq -r '.merge_ask // ""' <<<"$1")"; ask_drop "$id" "$2"; }
+# ask_drop <id> <why> -- cancels that ask while it is still pending.
+ask_drop() {
+  [ -n "$1" ] && [ "$(sed -n 's/^status: //p' <<<"$(ask_show "$1")")" = pending ] || return 0
+  ask_read drop "$1" "$2" >/dev/null || logline "ask $1: not cancelled ($2)"
 }
 
 # park_on_ask <slug> <why> [states] -> what ask_home did, once the item, read live and in one of <states> (default:
@@ -128,18 +128,6 @@ ask_answered_requeue() {
   echo "requeued with ask $id's answer ($ans)"
 }
 
-# queue_on_ask <slug> <tags> <ask tag> <state> -- the one writer of a wait on an ask in the queue: the item takes
-# `ask:<id>[=<option>[+<option>]]` (item_ask's tag, unless <tags>, its tags as read, already hold that ask) and moves
-# to queued/ --if <state> (a queued one stays), keeping pr:, open_pr:, branch: and salvage:. The tag is the hold (agent-queue hold_for): dispatch starts
-# nothing held on a pending ask, and the answer releases it, its decision in the next brief (ask_decisions). Fails, the tag
-# taken off again, when the move was refused (the item left <state> meanwhile). Its cause is blocked, so the run
-# files unrated: a wait on the human is no model's redo (lib/end-reasons.sh). Its ledger line reads `<state> -> queued: on ask
-# <id>`, the why flow.json's ask loop matches.
-queue_on_ask() {
-  local tag="ask:$3" had=''
-  case " $2 " in *" ask:${3%%=*} "* | *" ask:${3%%=*}="*) had=1 ;; esac
-  [ -n "$had" ] || agent-queue set "$1" "tags=${2:+$2 }$tag" >/dev/null 2>&1 || return 1
-  agent-queue move "$1" queued --cause blocked --if "$4" --why "on ask ${3%%=*}" >/dev/null 2>&1 && return 0
-  [ -n "$had" ] || agent-queue set "$1" "tags=$2" >/dev/null 2>&1 || say "queue_on_ask: queue item $1 keeps a stray $tag tag"
-  return 1
-}
+# queue_on_ask <slug> <tags> <ask tag> <state> -- the item waits in queued/ on the ask, moved --if <state> (fleet
+# src/dispatch/askhome.rs). Fails when the move was refused.
+queue_on_ask() { dispatch_store queue-on-ask --tags "$2" --tag "$3" --state "$4" -- "$1" </dev/null; }

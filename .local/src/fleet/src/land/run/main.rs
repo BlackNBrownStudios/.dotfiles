@@ -1,0 +1,521 @@
+//! `agent-land <pr>` from its words to its exit: what it lands and where, the gates and the merge. The record of a
+//! merged PR is `super::finish`.
+
+use std::any::Any;
+use std::collections::HashMap;
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+use std::time::Instant;
+
+use agent_core::forge::remote::{url_host, url_repo};
+
+use super::args::{self, Args};
+use super::base::Up;
+use super::{outage, place, Gate, Knobs, Land};
+use crate::land::gate::ctx::{cut, last, run, Ctx};
+use crate::land::gate::{
+    die, fail, handoff, hold, item, overlay, pin, quarantine, review, split, tree, validate,
+};
+use crate::land::plumb::lastline;
+use crate::queue::planscan::realpath_m;
+use crate::{plans, signals};
+
+/// The PR as the landing first reads it, the branch name last: it may hold a space.
+const PR_FIELDS: &str = "state,baseRefName,url,headRefOid,isCrossRepository,headRefName";
+const PR_QUERY: &str = r#".state + " " + .baseRefName + " " + .url + " " + .headRefOid + " " + (.isCrossRepository | tostring) + " " + .headRefName"#;
+/// The tier an item whose own cannot be read is held to: the strictest.
+const TIER_UNREAD: &str = "3"; // mechanism: fails toward the review
+/// pr-merge's exit for a PR the queue read conflicting with its base.
+const CONFLICTED: i32 = 3; // mechanism: as queue.rs CONFLICT
+/// A signal's exit is this and its number.
+const BY_SIGNAL: i32 = 128; // mechanism: the shell's convention
+/// `https://github.com/` for each way a remote names GitHub over ssh: a dispatched session has no ssh-agent key, and
+/// git asks gh for the token over HTTPS.
+const GITHUB_SSH: [&str; 3] = [
+    "git@github.com:",
+    "ssh://git@github.com/",
+    "ssh://git@github.com:22/",
+];
+
+/// The variables that set git's config PAIRS after the N a caller set.
+fn config_env(n: usize, pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    let of = |(i, (key, value)): (usize, &(&str, &str))| {
+        [
+            (format!("GIT_CONFIG_KEY_{i}"), key.to_string()),
+            (format!("GIT_CONFIG_VALUE_{i}"), value.to_string()),
+        ]
+    };
+    let count = (
+        "GIT_CONFIG_COUNT".to_string(),
+        (n + pairs.len()).to_string(),
+    );
+    (n..).zip(pairs).flat_map(of).chain([count]).collect()
+}
+
+/// Set git's config KEY to VALUE for this run and every git it starts, beside what the caller set.
+fn git_config(pairs: &[(&str, &str)]) {
+    let n = crate::var("GIT_CONFIG_COUNT").parse().unwrap_or(0);
+    for (key, value) in config_env(n, pairs) {
+        std::env::set_var(key, value);
+    }
+}
+
+/// Land ARGV's PR; the exit code. The run's marks (its locks, its trees, a queued merge) are taken off however it ends,
+/// a signal included: [`signals::stop_if_caught`] unwinds to here.
+pub fn main(argv: &[String]) -> i32 {
+    let mut argv = argv.to_vec();
+    let args = match Args::read(&mut argv) {
+        Ok(a) => a,
+        Err(stop) => return Ctx::default().stopped(stop),
+    };
+    signals::catch(&[signals::SIGHUP, signals::SIGINT, signals::SIGTERM]);
+    let mut land = match Land::new(&args, argv) {
+        Ok(l) => l,
+        Err(why) => {
+            eprintln!("agent-land: {why}");
+            return 1;
+        }
+    };
+    let ended = catch_unwind(AssertUnwindSafe(|| match land.run(&args) {
+        Ok(()) => 0,
+        Err(stop) => land.c.stopped(stop),
+    }));
+    signals::ending();
+    land.disarm();
+    land.leave();
+    ended.unwrap_or_else(by_signal)
+}
+
+/// The exit of a run a signal stopped; a panic goes on.
+fn by_signal(payload: Box<dyn Any + Send>) -> i32 {
+    match payload.downcast::<i32>() {
+        Ok(n) => BY_SIGNAL + *n,
+        Err(panic) => resume_unwind(panic),
+    }
+}
+
+impl Land {
+    pub(super) fn new(a: &Args, argv: Vec<String>) -> Result<Land, String> {
+        let k = Knobs::new();
+        let mut c = args::places(a, k.queue_tries)?;
+        c.review_share = args::review_share()?;
+        if !a.dry {
+            c.scratch = place::scratch().ok_or_else(|| {
+                format!(
+                    "no scratch dir in {}, so nothing was landed",
+                    crate::var_or("TMPDIR", "/tmp")
+                )
+            })?;
+        }
+        Ok(Land::of(c, k, a, argv))
+    }
+
+    /// The landing before its first step.
+    pub(super) fn of(c: Ctx, k: Knobs, a: &Args, argv: Vec<String>) -> Land {
+        Land {
+            c,
+            k,
+            argv,
+            t0: Instant::now(),
+            admin: a.admin,
+            ran_checks: a.ran_checks,
+            had_checks: false,
+            unlisted: 0,
+            dead_seen: None,
+            stale_done: false,
+            net: 0,
+            policy: None,
+            live_said: String::new(),
+            before_waits: 0,
+            turn_t0: None,
+            turn_spent: false,
+            outage: outage::Outage::default(),
+            handoff_off: false,
+            armed: false,
+            cut_from: String::new(),
+            clone_dir: String::new(),
+            home_dir: String::new(),
+            cut_tree: String::new(),
+            locked: None,
+            code: place::code_sum(),
+            sup: a.sup.clone(),
+            sup_ref: String::new(),
+            repo_from: String::new(),
+            implied: String::new(),
+            state: String::new(),
+            url: String::new(),
+            oid: String::new(),
+            prior_oid: HashMap::new(),
+            canon_seen: HashMap::new(),
+            row: None,
+            part_row: None,
+            land_phases: Vec::new(),
+        }
+    }
+
+    fn run(&mut self, a: &Args) -> Gate {
+        self.setup(a)?;
+        self.read_pr()?;
+        self.own()?;
+        if self.state == "MERGED" {
+            self.mark_partial()?;
+            let recall = self.queue_op("outage-recall", &[]);
+            self.outage.line = recall.out.trim_end_matches('\n').into();
+            println!("merge: #{} already MERGED, recording it", self.c.pr);
+        } else {
+            self.gates()?;
+            self.checked()?;
+            self.merge()?;
+        }
+        self.finish()
+    }
+
+    /// Everything read before the PR: the item, the checkout, the forge and the plan. A dry run ends here.
+    // gate: none
+    fn setup(&mut self, a: &Args) -> Gate {
+        if self.c.plan_store.is_empty() {
+            return die("the plan store cannot be resolved (planlinks), so no plan could be ticked: nothing was landed");
+        }
+        let returned = self.find_item(&a.item)?;
+        self.find_repo(&a.repo)?;
+        self.admin_human()?;
+        if !a.dry {
+            self.checkout()?;
+        }
+        if returned {
+            self.reopen_returned()?;
+        }
+        self.c.project = self.c.of("project");
+        self.on_forge()?;
+        self.set_row();
+        self.hand_plan();
+        self.check_plan()?;
+        self.landed_phases();
+        if self.c.of("state") == "done" {
+            let item = &self.c.item;
+            if self.c.partial {
+                // gate: none
+                return die(format!(
+                    "--partial needs an open item; {item} is already done"
+                ));
+            }
+            if self.failing() {
+                // gate: none
+                return die(format!("--verdict fail needs an open item; {item} is already done, so there is nothing to send back to the queue"));
+            }
+        }
+        if a.dry {
+            return self.dry();
+        }
+        Ok(())
+    }
+
+    /// Every git step below reads this checkout, so a landing starts in one of the PR's repo, or goes to one.
+    // gate: none
+    fn checkout(&mut self) -> Gate {
+        let (rc, _, err) =
+            run(std::process::Command::new("git").args(["rev-parse", "--show-toplevel"]));
+        if rc == 0 {
+            if !self.c.repo.is_empty() {
+                self.home(None)?;
+            }
+            return Ok(());
+        }
+        let why = format!(
+            "{} is not a usable git checkout ({}): agent-land reads the checkout for the head, the forge remote and the merge proof",
+            crate::var("PWD"),
+            lastline(&err)
+        );
+        if self.c.repo.is_empty() {
+            // gate: none
+            return die(format!("{why}, and --repo only picks the repo gh reads. Run it from a checkout of the PR repo"));
+        }
+        if self.home(Some(&why))? {
+            return Ok(());
+        }
+        self.clone(&why)
+    }
+
+    /// Which forge the PR is on, and how git and the API reach it.
+    // gate: none
+    fn on_forge(&mut self) -> Gate {
+        let found = self.c.op("fj-detect", &[], &[]).or_else(die)?;
+        if let Some((remote, fj)) = found.split_once(' ') {
+            (self.c.remote, self.c.fj) = (remote.into(), fj.into());
+            let own = fj.split_once('/').map_or("", |(_, r)| r);
+            if !self.c.repo.is_empty() && !self.c.repo.eq_ignore_ascii_case(own) {
+                let (pr, repo) = (&self.c.pr, &self.c.repo);
+                // gate: none
+                return die(format!("#{pr} is in {repo} ({}), but this checkout's Forgejo repo is {own}: run from a checkout of {repo}", self.repo_from));
+            }
+        }
+        if self.c.fj.is_empty() {
+            let over = GITHUB_SSH.map(|from| ("url.https://github.com/.insteadOf", from));
+            git_config(&over);
+            std::env::set_var("GIT_TERMINAL_PROMPT", "0");
+        }
+        git_config(&[("fetch.recurseSubmodules", "false")]);
+        if !self.c.fj.is_empty() && !self.c.dry {
+            // gate: none
+            self.c.token = crate::forge::client_for(&self.c.fj, "")
+                .or_else(|f| die(f.err))?
+                .token;
+        }
+        Ok(())
+    }
+
+    /// `--plan` and `--phase` name one open phase, read before the merge so the tick after it cannot miss.
+    // gate: none
+    fn check_plan(&mut self) -> Gate {
+        let c = &mut self.c;
+        if c.plan.is_empty() && c.phase.is_empty() {
+            return Ok(());
+        }
+        if c.plan.is_empty() || c.phase.is_empty() {
+            // gate: none
+            return die("--plan and --phase go together");
+        }
+        if !std::path::Path::new(&c.plan).is_file() {
+            // gate: none
+            return die(format!("no plan file: {}", c.plan));
+        }
+        if let Some((canon, _)) = plans::pointer(&c.plan, &crate::var("HOME")) {
+            c.stub = std::mem::replace(&mut c.plan, realpath_m(&canon));
+            println!(
+                "plan: {} is a pointer stub; its phases are in {}",
+                c.stub, c.plan
+            );
+        }
+        let pr = format!("#{}", c.pr);
+        let r = c.aq(&["plan-tick", &c.plan, &pr, "--phase", &c.phase, "--dry-run"]);
+        if r.rc != 0 {
+            // gate: none
+            return die(format!(
+                "plan: {}",
+                format!("{}{}", r.out, r.err).trim_end()
+            ));
+        }
+        Ok(())
+    }
+
+    /// The PR's state, base and head, with the checkout put on that head and held.
+    // gate: none
+    fn read_pr(&mut self) -> Gate {
+        let api = self.api();
+        let read = self
+            .c
+            .op("pr-view", &[], &[PR_FIELDS, PR_QUERY])
+            .or_else(|e| fail("fetch", format!("{api} pr view {}: {e}", self.c.pr)))?;
+        let mut words = read.splitn(6, ' ').map(str::to_string);
+        let mut next = || words.next().unwrap_or_default();
+        self.state = next();
+        self.c.base = next();
+        self.url = next();
+        self.c.head = next();
+        self.c.cross = next() == "true";
+        self.c.head_ref = next();
+        self.head_wt()?;
+        self.hold();
+        self.c.pr_ref = pr_ref(&self.url).unwrap_or_else(|| self.c.pr.clone());
+        Ok(())
+    }
+
+    /// The PR is this item's, and what it is to an item that already records PRs. From own_item on, a run that ends with
+    /// it unmerged disarms its auto-merge.
+    // gate: none
+    fn own(&mut self) -> Gate {
+        self.canon_item_refs();
+        self.own_repo()?;
+        if !self.sup.is_empty() {
+            self.supersedes_mine()?;
+        }
+        self.own_item()?;
+        self.armed = true;
+        let merged = self.state == "MERGED";
+        if !self.c.verdict.is_empty() {
+            if merged {
+                // gate: none
+                return die(format!(
+                    "#{} is merged already, so --verdict has nothing to gate",
+                    self.c.pr
+                ));
+            }
+            self.own_head()?;
+            review::verdict(&mut self.c)?;
+            self.item_again()?;
+        }
+        self.c.done_as = self.item_pr_gate()?;
+        if self.c.done_as.is_empty() {
+            self.settle_prior()?;
+            split::gate(&self.c)?;
+        }
+        if merged {
+            self.own_merged()?;
+        } else if self.c.verdict.is_empty() {
+            self.own_head()?;
+        }
+        self.c.landed = merged;
+        self.stamp_item()?;
+        self.link_task_row()
+    }
+
+    /// The gates that need no check result, cheapest first, before anything waits.
+    // gate: none
+    fn gates(&mut self) -> Gate {
+        item::record_open(&self.c, &self.sup_ref);
+        let tool = format!("{}/fleet-dispatch", self.c.land_bin);
+        let (rc, tier, _) = run(std::process::Command::new(tool).args(["item-tier", &self.c.item]));
+        self.c.tier = if rc == 0 { tier } else { TIER_UNREAD.into() };
+        review::gate(&self.c)?;
+        hold::gate(&self.c)?;
+        item::loose(&self.c)?;
+        if self.c.outage {
+            self.outage_gate()?;
+        } else if self.queue_base() {
+            self.queue_conflict()?;
+        } else if !self.head_checks_live() {
+            self.catch_up(Up::Before)?;
+        }
+        review::workflow(&self.c)?;
+        pin::gate(&self.c)?;
+        quarantine::gate(&self.c)?;
+        tree::shape(&self.c)?;
+        tree::subtract(&self.c)?;
+        tree::dups(&self.c)
+    }
+
+    /// The checks, on a head the base has not moved under, then the gates that judge the head that merges.
+    // gate: none
+    fn checked(&mut self) -> Gate {
+        if self.c.outage {
+            self.outage_run()?;
+        } else {
+            self.wait_checks()?;
+            if self.queue_base() {
+                self.queue_conflict()?;
+            } else {
+                let mut waits = self.before_waits;
+                while self.catch_up(Up::After(waits))? {
+                    self.wait_checks()?;
+                    waits += 1;
+                }
+            }
+        }
+        self.c.head = self.here();
+        // Before the gates below: it may wait long for the host's build slot, and a hold set meanwhile stops the merge.
+        overlay::gate(&self.c)?;
+        hold::gate(&self.c)?;
+        pin::gate(&self.c)?;
+        quarantine::gate(&self.c)?;
+        validate::gate(&mut self.c)?;
+        if self.c.outage {
+            self.outage_note()?;
+        }
+        self.red_main_wait()?;
+        self.c.method = tree::merge_method(&self.c)?;
+        Ok(())
+    }
+
+    // gate: none
+    fn merge(&mut self) -> Gate {
+        let queue = self.queue_base();
+        let (c, k) = (&self.c, &self.k);
+        let (wait, poll, tries) = (
+            k.wait_timeout.to_string(),
+            k.queue_poll.to_string(),
+            k.queue_tries.to_string(),
+        );
+        let busy = crate::EX_TEMPFAIL.to_string();
+        let mut flags = vec![
+            "--base", &c.base, "--method", &c.method, "--wait", &wait, "--poll", &poll,
+        ];
+        flags.extend(["--item", &c.item, "--busy", &busy, "--tries", &tries]);
+        flags.extend(
+            [
+                ("--queue", queue),
+                ("--cross", c.cross),
+                ("--admin", self.admin),
+            ]
+            .iter()
+            .filter(|(_, on)| *on)
+            .map(|(f, _)| *f),
+        );
+        let r = c.op_live("pr-merge", &flags, &[&c.head]);
+        match r.rc {
+            0 => {}
+            CONFLICTED => return handoff::conflicted(c, &last(&r)),
+            _ => return handoff::failed(c, &last(&r)),
+        }
+        self.mark_partial()?;
+        match self.c.op("pr-view", &[], &["state", ".state"]) {
+            Ok(s) if s == "MERGED" => {}
+            Ok(s) => {
+                return handoff::failed(&self.c, &format!("#{} reads {s}, not MERGED", self.c.pr))
+            }
+            Err(e) => return handoff::failed(&self.c, &format!("{} pr view: {e}", self.api())),
+        }
+        self.c.landed = true;
+        println!("merge: #{} MERGED at {}", self.c.pr, cut(&self.c.head));
+        self.rerun_if_moved()
+    }
+
+    /// A run that ends with its PR unmerged takes the auto-merge off, so GitHub never merges a later push no run gated.
+    fn disarm(&mut self) {
+        if !self.armed || self.c.landed || self.c.pr_ref.is_empty() || !self.may_queue() {
+            return;
+        }
+        let r = self.queue_op("pr-disarm", &[]);
+        print!("{}", r.out);
+    }
+}
+
+/// `O/R#N` of a PR's URL on either forge.
+fn pr_ref(url: &str) -> Option<String> {
+    let (repo_url, n) = url.rsplit_once('/')?;
+    let base = repo_url
+        .strip_suffix("/pull")
+        .or_else(|| repo_url.strip_suffix("/pulls"))?;
+    let repo = url_repo(base);
+    let numbered = !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    (numbered && !url_host(url).is_empty() && repo.split('/').count() == 2)
+        .then(|| format!("{repo}#{n}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pr_url_names_its_repo_on_either_forge() {
+        assert_eq!(
+            pr_ref("https://github.com/o/r/pull/12").as_deref(),
+            Some("o/r#12")
+        );
+        assert_eq!(
+            pr_ref("https://git.example.dev/o/.r/pulls/3").as_deref(),
+            Some("o/.r#3")
+        );
+        for url in [
+            "",
+            "https://github.com/o/r",
+            "https://github.com/o/r/issues/3",
+            "https://github.com/o/r/pull/x",
+        ] {
+            assert_eq!(pr_ref(url), None, "{url}");
+        }
+    }
+
+    #[test]
+    fn git_config_is_set_after_what_the_caller_set() {
+        let env = config_env(1, &[("a.b", "x"), ("c.d", "y")]);
+        let of = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+        assert_eq!(of("GIT_CONFIG_KEY_0"), None);
+        assert_eq!(of("GIT_CONFIG_KEY_1"), Some("a.b"));
+        assert_eq!(of("GIT_CONFIG_VALUE_2"), Some("y"));
+        assert_eq!(of("GIT_CONFIG_COUNT"), Some("3"));
+    }
+
+    #[test]
+    fn a_signal_ends_the_run_with_its_number() {
+        assert_eq!(by_signal(Box::new(signals::SIGTERM)), 143);
+    }
+}

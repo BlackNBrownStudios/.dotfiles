@@ -281,8 +281,8 @@ EOF
   assert_equal "$(asked)" 'a1,p1'
 }
 
-judge_sixty() {
-  judge "$(seq 60 | jq -c '{project: "p", stage: "beta", owner: "human", key: "k\(.)", text: "- [ ] k\(.)", prio: 2, line: "k\(.)"}')"
+judge_n() {
+  judge "$(seq "$1" | jq -c '{project: "p", stage: "beta", owner: "human", key: "k\(.)", text: "- [ ] k\(.)", prio: 2, line: "k\(.)"}')"
 }
 
 @test "judge: 60 waiting rows all get a verdict in one pass, 40 a call; a failed call fails its own rows alone; a budget stop leaves the rest unmarked" {
@@ -290,19 +290,27 @@ judge_sixty() {
     wc -l <<<"$keys" >> "$NOTES_FIXTURE/judge.calls"
     [ "$(wc -l < "$NOTES_FIXTURE/judge.calls")" != "${FAIL_CALL:-0}" ] || exit "${FAIL_RC:-7}"
     jq -Rnc "{verdicts: [inputs | {project: \"p\", owner: \"human\", key: ., verdict: \"skip\", rule: \"unclear\", reason: \"r\"}]}" <<<"$keys"'
-  run judge_sixty
+  run judge_n 60
   assert_success
   assert_equal "$(paste -sd, "$NOTES_FIXTURE/judge.calls")" 40,20
   assert_equal "$(jq -r .verdict "$FLEET_DISPATCH_DIR/verdicts.jsonl" | sort | uniq -c | xargs)" '60 skip'
   rm "$NOTES_FIXTURE/judge.calls" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
-  FAIL_CALL=1 run judge_sixty
+  FAIL_CALL=1 run judge_n 60
   assert_failure 1
   assert_equal "$(jq -r .verdict "$FLEET_DISPATCH_DIR/verdicts.jsonl" | sort | uniq -c | xargs)" '40 error 20 skip'
   rm "$NOTES_FIXTURE/judge.calls" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
-  FAIL_CALL=1 FAIL_RC=75 run judge_sixty
+  FAIL_CALL=1 FAIL_RC=75 run judge_n 60
   assert_failure 75
   assert_equal "$(wc -l < "$NOTES_FIXTURE/judge.calls")" 1
   [ ! -s "$FLEET_DISPATCH_DIR/verdicts.jsonl" ] || fail "a budget stop marked rows"
+}
+
+@test "judge: two failed calls in a row end the calls, and the rows not asked keep no error line" {
+  stub judge-stub 'echo call >> "$NOTES_FIXTURE/judge.calls"; exit 7'
+  run judge_n 200
+  assert_failure 1
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/judge.calls")" 2
+  assert_equal "$(jq -r .verdict "$FLEET_DISPATCH_DIR/verdicts.jsonl" | sort | uniq -c | xargs)" '80 error'
 }
 
 @test "end-reasons.sh: the ends that say nothing about the model, one list for every reader" {
@@ -360,7 +368,7 @@ judge_sixty() {
 }
 
 # 2026-11-23 (ar-5954): a returned row gained #at/2026-12-02/0900 after the pass read its gates, and the fill
-# started it anyway: promote ignored every gate tag GATE_ST did not know, so the item had no at: hold.
+# started it anyway: promote ignored every gate tag the pass had not read, so the item had no at: hold.
 @test "promote: a gate the row gained after the pass read its gates is read now, and the row waits on it (ar-5954)" {
   project game beta "$SANDBOX/repos/game"
   row game agent ga-1 "- [ ] fix(game): returned row $T <!-- id:ga-1 -->"
@@ -627,12 +635,12 @@ judge_sixty() {
   assert_equal "$PROMOTED" ""
   grep -qF -- '- [ ] epic(ui)' "$NOTES_FIXTURE/rows.game.human" || fail "the epic row was started"
   assert_equal "$(grep -c '#requested' "$NOTES_FIXTURE/rows.game.agent")" 2
-  grep -F 'gm-23' "$NOTES_FIXTURE/rows.game.agent" | grep -qvF '#requested' || fail "the l story was tagged #requested"
-  grep -F 'gm-25' "$NOTES_FIXTURE/rows.game.agent" | grep -qvF '#requested' || fail "a story whose kind does not dispatch was tagged #requested"
+  [ -n "$(grep -F 'gm-23' "$NOTES_FIXTURE/rows.game.agent" | grep -vF '#requested')" ] || fail "the l story was tagged #requested"
+  [ -n "$(grep -F 'gm-25' "$NOTES_FIXTURE/rows.game.agent" | grep -vF '#requested')" ] || fail "a story whose kind does not dispatch was tagged #requested"
   # a take that is not the human's Start (a pull after its gate cleared) tags nothing
   epic_fixture gm-31:feat:s
   epic_take > "$SANDBOX/out" || fail "promote failed: $(cat "$SANDBOX/out")"
-  ! grep -F 'gm-31' "$NOTES_FIXTURE/rows.game.agent" | grep -qF '#requested' || fail "a take that was not the human's Start tagged a story"
+  ! grep -qF '#requested' <<<"$(grep -F 'gm-31' "$NOTES_FIXTURE/rows.game.agent")" || fail "a take that was not the human's Start tagged a story"
 }
 
 @test "promote: an epic with an open decide leaf, or no story and no plan, waits and takes nothing" {

@@ -16,6 +16,14 @@ use crate::ere::Ere;
 use crate::json::{self, Value};
 use std::collections::{HashMap, HashSet};
 
+/// The hold of an item a pending ask holds, group 1 the ask's tag.
+pub(super) const PENDING_ASK: &str = "^ask:([^ ]+) \\(pending\\)";
+
+/// Whether the item's `after:` names the slug.
+pub(super) fn follows(it: &Value, slug: &str) -> bool {
+    key_text(it, "after").split([' ', ',']).any(|a| a == slug)
+}
+
 pub(super) const OPS: &Ops = &[
     ("reap-held-rows", &[], 0, |_| Ok(reap())),
     ("held-queued", &["--cut"], 0, |c| {
@@ -98,10 +106,10 @@ impl<'a> Queue<'a> {
             named,
             near: clock::local_minute(now + AT_NEAR_H * 3600),
             after: Ere::new("^after ([A-Za-z0-9._-]+( [A-Za-z0-9._-]+)*)$"),
-            at: Ere::new("^at:([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2})$"),
-            takes: Ere::new("^takes [^ ,]+, whose gate #[^ ]+ waits: "),
-            rbw: Ere::new("^rbw:[^ ]+ \\(not in rbw yet\\)$"),
-            ask: Ere::new("^ask:[^ ]+ \\(pending\\)"),
+            at: Ere::new("^at[: ]([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2})$"),
+            takes: Ere::new("^takes [^ ,]+, whose gate #[^ ]+ waits: (.+)$"),
+            rbw: Ere::new("^rbw[: ][^ ]+ \\(not in rbw yet\\)$"),
+            ask: Ere::new(PENDING_ASK),
         }
     }
 
@@ -116,7 +124,8 @@ impl<'a> Queue<'a> {
     ///   rows>`. One after an item with a PR stays queued: as a plan phase its gate would read clear
     ///   stacked, promote would queue it and the next pass return it again;
     /// - an `at:` more than AT_NEAR_H out;
-    /// - a gate a row already carries (hold.rs taken_wait). One that `never clears` counts only on
+    /// - a gate a row already carries (hold.rs taken_wait), unless it is one that would keep the item
+    ///   queued as its own tag (row_gate). One that `never clears` counts only on
     ///   the item's own row, where the board's dead-gate steps reach it once no item names the row;
     ///   on another row it needs a person, as an unreadable gate does;
     /// - an rbw entry the human has not added. A listing that could not be read is no such hold, so a
@@ -139,18 +148,24 @@ impl<'a> Queue<'a> {
         let own = row.rsplit(':').next().unwrap_or("");
         let dead = hold.starts_with(&format!("takes {own}, whose gate #"))
             && hold.contains(" never clears: ");
-        (dead || self.takes.is_match(&hold) || self.rbw.is_match(&hold)).then_some(hold)
+        (dead || self.row_gate(&hold) || self.rbw.is_match(&hold)).then_some(hold)
+    }
+
+    /// Whether the hold is a row's waiting gate that lasts: not an `at` within AT_NEAR_H, nor an rbw
+    /// listing that could not be read. The gate reads as its queue tag's hold, a space for its colon.
+    fn row_gate(&self, hold: &str) -> bool {
+        let gate = self.takes.group(hold, 1);
+        let at = self.at.group(&gate, 1);
+        let unread = gate.starts_with("rbw ") && !self.rbw.is_match(&gate);
+        !gate.is_empty() && !unread && (at.is_empty() || at > self.near)
     }
 
     /// Whether a queued item outside `with` waits after `slug`: a return takes an item's queued
     /// followers along, so it would move that one too.
     fn followed(&self, slug: &str, with: &HashSet<String>) -> bool {
-        self.queued.iter().any(|q| {
-            !with.contains(&key_text(q, "slug"))
-                && key_text(q, "after")
-                    .split([' ', ','])
-                    .any(|after| after == slug)
-        })
+        self.queued
+            .iter()
+            .any(|q| !with.contains(&key_text(q, "slug")) && follows(q, slug))
     }
 
     /// Each item the reap step returns with why: the returnable ones no item outside them follows.
@@ -333,6 +348,11 @@ mod tests {
                 "{}",
             ),
             it("locked", "rbw:infra/k (rbw locked or missing)", "{}"),
+            it(
+                "rowlocked",
+                "takes ar-6, whose gate #rbw/infra/k waits: rbw infra/k (rbw locked or missing)",
+                "{}",
+            ),
             it("norow", takes, r#"{"row":""}"#),
             it("owned", new, r##"{"open_pr":"o/r#4"}"##),
             it("branched", new, r#"{"branch":"b"}"#),
@@ -374,6 +394,13 @@ mod tests {
         let at = |secs: i64| format!("at:{}", clock::local_minute(AT_NEAR_H * 3600 + secs));
         assert!(held(&[it("near", &at(0), "{}")]).is_empty());
         let far = [it("far", &at(60), "{}")];
+        // The same edge for an #at/ gate on the item's row (ar-11125).
+        let row = |secs: i64| {
+            let at = at(secs).replacen(':', " ", 1);
+            format!("takes ar-1, whose gate #at/x waits: {at}")
+        };
+        assert!(held(&[it("near", &row(0), "{}")]).is_empty());
+        assert_eq!(held(&[it("far", &row(60), "{}")]), ["far"]);
         let why = format!("held until {}", &at(60)[3..]);
         assert_eq!(Queue::of(&far, 0).roots(), [("far".to_string(), why)]);
     }

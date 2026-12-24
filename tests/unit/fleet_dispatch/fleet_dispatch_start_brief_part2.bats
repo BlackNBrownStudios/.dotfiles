@@ -86,7 +86,7 @@ load 'common'
 
 
 # 2026-12-01 (ar-7228): a loop of promotes (one per row) read the whole board three times each in fleet-dispatch's
-# own code (parent_gate, sprint_rows_ready, the brief), on top of the one agent-queue gate makes.
+# own code (its parent check, its sprint check, the brief), on top of the one agent-queue gate makes.
 @test "a promote reads the board through promote_feed: once for the promote, none for the next inside the time to live" {
   project game beta "$SANDBOX/repos/game"
   row game agent 'tidy the loader' '- [ ] tidy the loader <!-- id:gm-1 -->'
@@ -109,7 +109,7 @@ load 'common'
   [ -n "$(qitem queued gm-3)" ] || fail "gm-3 was not queued"
   b3=$(boards)
   assert_equal "$(( (b1 - b0) - (b2 - b1) ))" 1
-  [ $(( b3 - b2 )) -ge $(( b1 - b0 + 1 )) ] || fail "reads: $(( b1 - b0 )) with the cache cold, $(( b2 - b1 )) warm, $(( b3 - b2 )) with none"
+  assert_equal "$(( b3 - b2 ))" "$(( b1 - b0 ))"
 }
 
 
@@ -277,7 +277,7 @@ load 'common'
   assert_success
   assert_called 'CLAUDE_CONFIG_DIR=/home/u/.claude-personal claude --model'
   # The session id is chosen at launch and claimed on the item here, before the session's preflight.
-  sid=$(grep -o -- '--session-id [0-9a-f-]*' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d' ' -f2)
+  sid=$(grep -o -- '--session-id [0-9a-f-]*' "$NOTES_FIXTURE/calls.log" | awk 'NR<=1' | cut -d' ' -f2)
   [[ "$sid" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || fail "no session id in the launch: $sid"
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/running/*.md)" sessions)" "$sid"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --project game --server default \
@@ -538,9 +538,6 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu
   assert_success
   assert_called 'claude --model haiku --effort low --setting-sources local --disable-slash-commands --settings \{\"disableAllHooks\":true\} --disallowedTools'
-  # full is the normal launch: no flag at all.
-  assert_equal "$(dispatch_store claude-context <<<'{"context": "full"}')$(dispatch_store claude-context <<<'{}')" ''
-  assert_equal "$(dispatch_store claude-context <<<'{"context": "domain"}')" ' --setting-sources project,local --disable-slash-commands --settings \{\"disableAllHooks\":true\}'
 }
 
 

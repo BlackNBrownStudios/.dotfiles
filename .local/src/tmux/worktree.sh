@@ -94,8 +94,8 @@ SELF="$(realpath "${BASH_SOURCE[0]}")"
 . "${SELF%/*}/panel-lib.sh" || exit 1
 . "${SELF%/*}/worlds.sh" || exit 1
 # origin-repo.sh (main_checkout, is_linked_checkout), and the one Forgejo client (so_forge_remote, so_forgejo_*).
-# shellcheck source=../../lib/session-outcomes.sh
-. "${SELF%/*}/../../lib/session-outcomes.sh" || exit 1
+# shellcheck source=../../lib/forge-pr.sh
+. "${SELF%/*}/../../lib/forge-pr.sh" || exit 1
 # shellcheck source=../../lib/agent-merge-proof.sh
 . "${SELF%/*}/../../lib/agent-merge-proof.sh" || exit 1   # merge_proof_branch, for wt_default_branch
 # shellcheck source=../../lib/agent-units.sh
@@ -140,6 +140,7 @@ WT_LOCK_DIR="${WT_LOCK_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/wt}"
 WT_CMD_DIR="$WT_LOCK_DIR/cmd"
 # agent-queue's store (its AQ_DIR): an active item there that names a tree's session owns it.
 WT_QUEUE_DIR="${AGENT_QUEUE_DIR:-$(store_dir queue)}" || exit 2
+WT_PARKED_DIR="${CLAUDE_ACCT_PARKED_DIR:-$(store_dir parked)}" || exit 2
 # Git prints this beside its own hint to unlock, so it is what the reader of a refusal acts on.
 WT_HOLD_REASON='held by wt: wt done or wt reap frees it and refuses a live session; do not unlock it or use -f -f'
 

@@ -59,8 +59,8 @@ registered() {
     [ -f "$f" ] || continue
     pid=$(jq -r .pid "$f")
     [ -d "/proc/$pid" ] || continue
-    if [ "$1" = main ]; then ! tr '\0' '\n' < "/proc/$pid/environ" | grep -q '^CLAUDE_CONFIG_DIR='
-    else tr '\0' '\n' < "/proc/$pid/environ" | grep -qxF "CLAUDE_CONFIG_DIR=$1"; fi && return 0
+    if [ "$1" = main ]; then ! grep -q '^CLAUDE_CONFIG_DIR=' <<<"$(tr '\0' '\n' < "/proc/$pid/environ")"
+    else grep -qxF "CLAUDE_CONFIG_DIR=$1" <<<"$(tr '\0' '\n' < "/proc/$pid/environ")"; fi && return 0
   done
   return 1
 }
@@ -105,8 +105,8 @@ registered_sid() {
     [ -f "$f" ] && [ "$(jq -r .sessionId "$f")" = "$1" ] || continue
     pid=$(jq -r .pid "$f")
     [ -d "/proc/$pid" ] || continue
-    if [ "$2" = main ]; then ! tr '\0' '\n' < "/proc/$pid/environ" | grep -q '^CLAUDE_CONFIG_DIR='
-    else tr '\0' '\n' < "/proc/$pid/environ" | grep -qxF "CLAUDE_CONFIG_DIR=$2"; fi && return 0
+    if [ "$2" = main ]; then ! grep -q '^CLAUDE_CONFIG_DIR=' <<<"$(tr '\0' '\n' < "/proc/$pid/environ")"
+    else grep -qxF "CLAUDE_CONFIG_DIR=$2" <<<"$(tr '\0' '\n' < "/proc/$pid/environ")"; fi && return 0
   done
   return 1
 }

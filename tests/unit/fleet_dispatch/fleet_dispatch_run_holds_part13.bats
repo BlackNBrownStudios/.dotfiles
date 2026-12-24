@@ -62,7 +62,7 @@ load 'fleet_dispatch_run_holds'
   assert_equal "$(last_pass)" '{"outcome":"FAILED","gate":"a start failed","started":0,"floor":false,"paced":false}'
 }
 
-# ar-9861: room_fits counts free units, not the holds a pick then applies, so a read whose every runnable item was held
+# ar-9861: room-fits counts free units, not the holds a pick then applies, so a read whose every runnable item was held
 # recorded room the pass could not start, and close_to_start_p90_s counted closes waiting on it. The line's room is
 # what the read's own picks readied (room_flush).
 @test "room record: a read whose runnable item a hold keeps from starting records room 0; one it starts records its room (ar-9861)" {
@@ -79,6 +79,23 @@ load 'fleet_dispatch_run_holds'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_called 'wt new'
   assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room]')" '[1,1]'
+}
+
+# ar-11042: a judge that failed ends the pass FAILED, but after its queue pass: the picks were known, so an item they held
+# is no start the room owed. The fault's rc uncapped the line and it read room 1.
+@test "room record: a held item is no room owed when the pass then fails on its judge (ar-11042)" {
+  local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
+  project game beta "$SANDBOX/repos/game"
+  row game human 'fix crash' "- [ ] fix crash $T"
+  echo 'not the schema object' > "$NOTES_FIXTURE/judge.out"
+  project home-config beta "$SANDBOX/repos/home-config"; mkdir -p "$SANDBOX/repos/home-config"
+  stub fleet-shepherd 'echo "infra: k3s nodes red"'   # holds cluster work at its pick, past every gate
+  agent-queue add --project home-config --slug fix-hc --priority high "fix the cluster janitor" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'could not judge the new rows'
+  assert_equal "$(outcome)" FAILED
+  assert_not_called 'wt new'
+  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room]')" '[1,0]'
 }
 
 # /code-review high on ar-9861: the room line waits for its read's picks, and only a timed pass arms pass_stopped, so a
@@ -98,15 +115,34 @@ load 'fleet_dispatch_run_holds'
   assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room]')" '[1,1]'
 }
 
-# ar-9931: the test above aborted 1 run in 30 with 134 ("longjmp causes uninitialized stack frame"). Its TERM landed in
-# round_watch's 1 s `read -t`, so main's kick trap ran inside the read; once the trap outlasted the tick, bash jumped back
-# into the read. Here the TERM lands 0.3 s into the watch and the trap outlasts the tick every time, which aborted the old
-# watch 6 runs in 6 (bash 5.2 and 5.3). A TERM that came early would only pass the old watch, never fail the new one.
-@test "round_watch: a TERM while it waits on the watch runs the trap to its exit, never a longjmp abort (ar-9931)" {
-  stub inotifywait 'sleep 0.3; kill -TERM $PPID; exit 1'
-  run bash -c 'source "$1/.local/src/fleet-dispatch/lib/queue.sh"; DIR=$2; w=
+# ar-9931: the test above aborted 1 run in 30 with 134 ("longjmp causes uninitialized stack frame"): its TERM landed in a
+# `read -t` of the wait's own, so main's kick trap ran inside the read, and once the trap outlasted the tick bash jumped
+# back into it. Here the TERM lands with the wait on its op and the trap outlasts a second.
+@test "round_next: a TERM while it waits runs the trap to its exit, never a longjmp abort (ar-9931)" {
+  run timeout 60 bash -c 'source "$1/.local/src/fleet-dispatch/lib/queue.sh"; DIR=$2 d=$2 served=
+    dispatch_store() { kill -TERM "$3"; exec tail -f /dev/null --pid="$3"; }
     trap '\''x=$(sleep 1.2); y=$(echo 1); echo trap-done; exit 143'\'' TERM
-    round_watch "$2/wake.fifo"; echo "returned $?"' _ "$REPO_ROOT" "$SANDBOX"
+    round_next 1; echo "returned $?"' _ "$REPO_ROOT" "$SANDBOX"
   assert_failure 143
   assert_output 'trap-done'
+}
+
+# ar-11333: a kick held the merge queue's "fast tier (unit 4/55)" to its deadline: `wait -n` missed a launch that ended
+# as it was asked, and waited on the .wake watch alone. The miss is bash's own race (1 round in 189 to 4398 here), so no
+# single run shows it; what holds is that nothing in fleet-dispatch waits by `wait -n`, and that round_wait reads each
+# launch's rc, ended before it asks or after.
+@test "round_wait: each launch's rc is read beside the wake watch, ended before the wait or after, and never by wait -n (ar-11333)" {
+  run grep -rnE '^[^#]*\bwait +-[a-z]*n' "$REPO_ROOT/.local/src/fleet-dispatch" --include='*.sh' --include=fleet-dispatch
+  assert_failure 1
+  run timeout 60 bash -c 'source "$1/.local/src/fleet-dispatch/lib/queue.sh"; d=$2 DIR=$2 served= serve=1 rcs=()
+    dispatch_store() { "$REPO/.local/bin/fleet-dispatch" store "$@"; }
+    kick_serves() { :; }; say() { echo "said: $*"; }; declare -A left=(); REPO=$1
+    mkfifo "$d/go"
+    (exit 3) & left[$!]=0; wait $!
+    (read -r _ <"$d/go"; exit 4) & left[$!]=1
+    (exit 5) & left[$!]=2
+    (echo >"$d/go") &
+    round_wait; echo "rcs ${rcs[*]}, left ${#left[@]}, serve $serve"' _ "$REPO_ROOT" "$SANDBOX"
+  assert_success
+  assert_output 'rcs 3 4 5, left 0, serve 1'
 }

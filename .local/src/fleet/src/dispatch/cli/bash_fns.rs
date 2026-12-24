@@ -4,8 +4,6 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! held-why --full --chit --mhit --head --waits   a held pass's PICK_WHY from the cause lines on stdin (queue.sh)
-//! steps-cut --file F                     how many newest passes in a row started nothing; 0 with no log (pass.sh)
-//! slowest --times T --open S             the pass's longest step (pass.sh)
 //! queue-twins --dir D                    a line for each slug two active queue files hold (status.sh)
 //! starve-record --file F                 the starve record rewritten from the run's marks on stdin (status.sh)
 //! unowned-last --file F --stale M        the last pass's unowned-row count (status.sh)
@@ -18,7 +16,7 @@ use crate::call::{need, whole};
 use crate::clock;
 use crate::dispatch::held::{self, Held};
 use crate::dispatch::op::Ops;
-use crate::dispatch::{ledgers, pass_log, starve};
+use crate::dispatch::{ledgers, starve};
 use std::io::Write;
 use std::path::Path;
 
@@ -29,8 +27,6 @@ pub(super) const OPS: &Ops = &[
         0,
         held_why,
     ),
-    ("steps-cut", &["--file"], 0, steps_cut),
-    ("slowest", &["--times", "--open"], 0, slowest),
     ("queue-twins", &["--dir"], 0, queue_twins),
     ("starve-record", &["--file"], 0, starve_record),
     ("unowned-last", &["--file", "--stale"], 0, unowned_last),
@@ -78,19 +74,6 @@ fn held_why(c: &Call) -> Result<i32, String> {
         waits: need(c, "--waits")?,
     };
     print(&(held::why(&h, &c.stdin_text()?) + "\n"))
-}
-
-/// steps-cut --file <PASS_STEPS_LOG>: how many newest passes in a row stopped having started
-/// nothing; 0 with no log.
-fn steps_cut(c: &Call) -> Result<i32, String> {
-    let n = file_text(c, "--file")?.map_or(0, |t| pass_log::steps_cut(&t));
-    print(&format!("{n}\n"))
-}
-
-/// slowest --times <PASS_TIMES> --open <secs>: the pass's longest step.
-fn slowest(c: &Call) -> Result<i32, String> {
-    let s = pass_log::slowest(need(c, "--times")?, whole(c, "--open")?);
-    print(&(s + "\n"))
 }
 
 /// queue-twins --dir <queue>: a line for each slug two active queue files hold.
@@ -179,8 +162,8 @@ mod tests {
 
     #[test]
     fn each_op_refuses_a_flag_or_word_it_does_not_take() {
-        let e = op(&call(&["steps-cut", "--file", "x", "--bogus", "1"]));
-        assert_eq!(e, Err("steps-cut: no flag --bogus".to_string()));
+        let e = op(&call(&["unowned-last", "--file", "x", "--bogus", "1"]));
+        assert_eq!(e, Err("unowned-last: no flag --bogus".to_string()));
         let e = op(&call(&[
             "parked-by",
             "--dir",

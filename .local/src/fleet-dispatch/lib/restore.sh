@@ -70,7 +70,7 @@ restore_world() {
     gone=''; [ -d "$cwd" ] || gone=1
     item=$(agent-queue mine --sid "$id" --newest 2>/dev/null) || item=''
     it=''; [ -z "$item" ] || it=$(agent-queue show "$item" --json 2>/dev/null) || it=''
-    mode=$(resume_mode "$id" "$(jq -r '.mode // empty' <<<"$it" 2>/dev/null)")
+    mode=$(dispatch_store resume-mode -- "$id" "$(jq -r '.mode // empty' <<<"$it" 2>/dev/null)")
     it=$(dispatch_store newest-owner -- "$id" <<<"$it"); [ -n "$it" ] || item=''; prompt='' said='' START_PANE=''
     if [ "$(jq -r '[.state, .agent // "claude"] | join(" ")' <<<"$it" 2>/dev/null)" = 'running claude' ]; then
       prompt=${RESTORE_PROMPT//\%s/$item}; said=', prompted to carry on'
@@ -150,7 +150,7 @@ cmd_restore() {
 # record (record.rs restore_tick), and the walk's restore_pace clears it once nothing is owed. session-snapshot
 # up runs it at boot: a walk inside up's unit reopened 12 of 23 conversations in its 600s start, was
 # killed and left dispatch held and agentctl paused (2026-11-19, ar-3601). While the walk runs, gate
-# reads closed (restore_walking), so no pass starts new work beside what it reopens.
+# reads closed (store hold-why), so no pass starts new work beside what it reopens.
 restore_defer() {
   local f n=0 c records=0
   for f in "$PANES"/*.lost.json; do
@@ -164,14 +164,6 @@ restore_defer() {
   systemctl --user start --no-block fleet-restore.service ||
     { echo "restore: could not start fleet-restore.service; $n conversation(s) still wait (fleet-dispatch restore)"; return 1; }
   echo "restore: handed $n conversation(s) on $records lost record(s) to fleet-restore.service"
-}
-
-# restore_walking -> rc 0 while a restore walk (fleet-restore.service, a oneshot: activating until it
-# exits) runs on this machine, or a start of it is queued (restore_defer's --no-block start returns
-# before the unit leaves inactive). Read from systemd, so a walk that dies holds nothing.
-restore_walking() {
-  [ "$(systemctl --user show fleet-restore.service -p ActiveState --value 2>/dev/null)" = activating ] ||
-    [ -n "$(systemctl --user show fleet-restore.service -p Job --value 2>/dev/null)" ]
 }
 
 # restore_here <dry run 0|1> [<server>] -- walk this machine's lost records (that server's alone when
@@ -212,11 +204,11 @@ restore_pace() {
     if [ -z "$hold" ] || { [ "$(sed -n 's/^by: //p' <<<"$hold")" = "$RESTORE_BY" ] &&
                            [ "$(sed -n 's/^roster: //p' <<<"$hold")" != "$roster" ]; }; then
       agent-hold set restore --kind load --by "$RESTORE_BY" --roster "$roster" \
-        "a restore wakes its reopened sessions $WAKE_BUDGET at a time, on CLEAR; $owed wait for a batch" >/dev/null ||
+        "a restore wakes its reopened sessions within the wake budget, on CLEAR; $owed wait for a batch" >/dev/null ||
         say "restore: could not set the restore hold"
     fi
     printf '%s\n' "$owed" > "$RESTORE_OWED_FILE"
-    echo "restore: $owed wait for a wake batch of at most $WAKE_BUDGET; the minute record wakes the next on CLEAR"
+    echo "restore: $owed wait for the wake budget; the minute record wakes the next on CLEAR"
   elif [ -z "${1:-}" ] && unwalked_lost; then
     # A lost record this walk never read (restore_defer handed it over while the walk ran) is still owed.
     printf '%s\n' 0 > "$RESTORE_OWED_FILE"
