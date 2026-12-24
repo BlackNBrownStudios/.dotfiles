@@ -663,7 +663,8 @@ worktree_changing() {
   local wt="$HOME/.worktrees/$1" f; shift
   git init -q -b main "$SANDBOX/origin-$$" 2>/dev/null || true
   git -C "$SANDBOX/origin-$$" -c user.email=t@t -c user.name=t commit -q --allow-empty -m base 2>/dev/null || true
-  git clone -q "$SANDBOX/origin-$$" "$wt" 2>/dev/null
+  # cut before started_item's `started:`, so the tree is that item's own (locks.rs own_worktree)
+  GIT_COMMITTER_DATE=2026-11-01T00:00:00Z git clone -q "$SANDBOX/origin-$$" "$wt" 2>/dev/null
   for f in "$@"; do mkdir -p "$wt/${f%/*}"; echo x > "$wt/$f"; done
 }
 
