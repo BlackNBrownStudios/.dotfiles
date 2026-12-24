@@ -377,9 +377,14 @@ h3.sub { font-size: var(--fs-md); margin: var(--sp-3) 0 var(--sp-2); }
 .fr { display: grid; grid-template-columns: 44px minmax(100px, 220px) minmax(0, 1fr); gap: var(--sp-3); padding: var(--sp-1) 0; border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
 .fr:last-child { border-bottom: 0; }
 /* Log tab */
-.stiles { margin-bottom: var(--sp-3); }
-/* At desk width the tiles wrap, so the strip never scrolls: no scroller there to clip an edge tile's focus ring. */
-@media (min-width: 761px) { .stiles.kb-scroll { overflow: visible; background: none; } }
+/* A table's state tiles are one row at every width (ui.md rule 8): equal tracks, one wider only when its
+   label or number needs it, and the strip scrolls inside itself (.kb-scroll) when they do not all fit.
+   The focus ring is drawn inside the tile, where the scroller cannot clip it. */
+.stiles { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(min-content, 1fr); width: fit-content; max-width: 100%; margin-bottom: var(--sp-3); }
+.stiles .tl { white-space: nowrap; }
+/* The row can scroll, so what is broken, then what needs attention, leads it (rule 4). */
+.stiles > [data-tone=bad] { order: -2; } .stiles > [data-tone=warn] { order: -1; }
+.stiles > :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 /* A table's head (table.js tblBar): its state tiles in their hue (hub-core Chip.tone, rule 5), a
    tile at zero dimmed, then the query bar fused to the top of the table under it. */
 .kb-tile.zero:not(.on) { opacity: .55; }
@@ -602,11 +607,9 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
   /* A feed row's own words are why it is there: they wrap, and what follows goes under. */
   .pr .pt { flex: 1 1 60%; white-space: normal; overflow-wrap: anywhere; }
   .pfold[open] > summary { margin-bottom: var(--sp-2); }
-  /* A table's state tiles are one scrolling row on a phone (.kb-scroll), so the table starts in the first screen. */
+  /* On a phone the state tiles are as wide as their words, label beside number, so the table starts in the first screen. */
   .stiles { display: flex; flex-wrap: nowrap; gap: var(--sp-2); scrollbar-width: none; }
   .stiles > * { flex: 0 0 auto; }
-  /* The row scrolls, so what is broken, then what needs attention, leads it (rule 4). */
-  .stiles > [data-tone=bad] { order: -2; } .stiles > [data-tone=warn] { order: -1; }
   .stiles .kb-tile { flex-wrap: nowrap; align-items: center; gap: var(--sp-2); min-height: 44px; padding: var(--sp-1) var(--sp-3); }
   .stiles .kb-tile .tl { flex: none; }
   .stiles .tv { font-size: var(--fs-lg); }

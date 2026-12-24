@@ -30,12 +30,13 @@ function facet(key, values) {
   return { key, on: [], clear: "", values: values.map((value, i) => ({ value, n: values.length - i, pct: Math.floor(100 * (values.length - i) / values.length), on: false, q: `${key}:${value}` })) };
 }
 // A hub_core::table Summary as it serializes; the first state chip keeps every row. A few words
-// carry the tone hub_core::vocab::tone gives them, so a screenshot shows the tiles' hues.
-const TONE = { failed: "bad", red: "bad", trip: "bad", error: "bad", attention: "warn", "needs you": "warn", stalled: "warn", ok: "ok", done: "ok" };
+// carry the tone hub_core::vocab::tone gives them, so a screenshot shows the tiles' hues. A chip is
+// its name, or [name, count] where the count's width matters.
+const TONE = { failed: "bad", red: "bad", trip: "bad", error: "bad", attention: "warn", held: "warn", "needs you": "warn", stalled: "warn", ok: "ok", done: "ok" };
 function table(n, columns, states = ["all"], facets = {}) {
   return {
-    q: "", state: states[0], sort: "", dir: "desc", total: n, shown: n,
-    states: states.map((name, i) => ({ name, n: i ? Math.max(1, n - i) : n, tone: i ? TONE[name] : undefined })),
+    q: "", state: [states[0]].flat()[0], sort: "", dir: "desc", total: n, shown: n,
+    states: states.map((s, i) => { const [name, count] = [s].flat(); return { name, n: count ?? (i ? Math.max(1, n - i) : n), tone: i ? TONE[name] : undefined }; }),
     columns: columns.map(col),
     facets: Object.entries(facets).map(([k, v]) => facet(k, v)),
   };
@@ -237,8 +238,9 @@ const board = {
 const FLOW_STATES = ["inbox", "backlog", "queued", "running", "review", "done"];
 const STAGE_ACTIONS = { backlog: ["start", "promote", "demote", "prio", "drop"], queued: ["dispatch-start", "item-return", "item-cancel"], running: ["interrupt", "park", "stop", "item-cancel"], review: ["item-requeue", "hold-repo", "item-cancel"], done: ["item-reopen"], inbox: [] };
 const tasks = {
-  today: "2026-11-21", count: "48 rows on every task", errors: [],
-  table: table(8, TASK_COLS, ["every task", "agents", "epics", "tree", "all", "in progress", "held", "filed today", "urgent", "requested", "done"], { project: PROJECTS.slice(0, 3), owner: ["agent", "human"], priority: ["high", "normal"], stage: FLOW_STATES, source: ["board", "queue", "inbox"] }),
+  today: "2026-11-21", errors: [],
+  // The live counts of 2026-12-21, so the tiles are as wide as real ones (render.mjs's strip check).
+  table: table(8, TASK_COLS, [["every task", 652], ["agents", 245], ["epics", 267], ["tree", 575], ["all", 632], ["in progress", 180], ["held", 20], ["filed today", 52], ["urgent", 4], ["requested", 29], ["done", 344]], { project: PROJECTS.slice(0, 3), owner: ["agent", "human"], priority: ["high", "normal"], stage: FLOW_STATES, source: ["board", "queue", "inbox"] }),
   rows: rows(8, (i) => ({ key: `ar-${1100 + i}`, sheet: "", raw: `- [ ] ${TEXT[i]}`, label: "Now", when: pick(["queued, ETA 14:10", "", "running 40m"], i), id: `ar-${1100 + i}`, priority: pick(["high", "normal", "low"], i), project: pick(PROJECTS, i), lane: pick(["agent", "human"], i), owner: pick(["agent", "human"], i), depth: 0, state: "todo", version: "", size: pick(["s", "m"], i), tier: "", since: iso(ago(2000 + i * 300)), text: TEXT[i], title: shown("name", TEXT[i]), summary: shown("sub", ""), epic: i % 2 ? "" : "ui to standard", tags: [], type: pick(["fix", "feat"], i), area: "ui", stage: pick(FLOW_STATES, i), source: pick(["board", "queue", "inbox"], i), worker: i % 3 ? "" : `agent-${i}`, item: i % 2 ? "" : `task-${i}`, pr: "", account: "", started: "", why: "", verdict: "", blocked: [], actions: STAGE_ACTIONS[pick(FLOW_STATES, i)] })),
 };
 

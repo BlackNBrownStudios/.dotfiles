@@ -526,10 +526,11 @@ if (typeof document !== "undefined" && document.addEventListener) {
     for (const [el, p] of [...PAINT_HELD]) if (el.contains(e.target)) { PAINT_HELD.delete(el); paint(el, p.html, p.open); }
   }, true);
 }
-// A phone shows a few of an inner tab strip's tabs (Infra has six), so a repaint scrolls the open
-// one into its strip; the strip is new html each paint and starts scrolled to its left end.
+// A phone or a narrow window shows a few of an inner tab strip's tabs (Infra has six) or a table's
+// state tiles (Tasks has eleven), so a repaint scrolls the open tab or the lit tile, which holds the
+// row count, into its strip; the strip is new html each paint and starts scrolled to its left end.
 function stripInView(el) {
-  for (const s of el.querySelectorAll ? el.querySelectorAll(".istrip") : []) {
+  for (const s of el.querySelectorAll ? el.querySelectorAll(".istrip, .stiles") : []) {
     const b = s.querySelector?.("button.on");
     if (!b?.getBoundingClientRect) continue;
     const r = s.getBoundingClientRect(), o = b.getBoundingClientRect();
