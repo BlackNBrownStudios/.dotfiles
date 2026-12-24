@@ -85,10 +85,10 @@ pub fn subtract(c: &Ctx) -> Gate {
 }
 
 /// The dotfiles repos whose docs skill-drift can score.
-const DUPS_REPOS: &str = ".dotfiles .dotfiles-private";
+pub const DUPS_REPOS: &str = ".dotfiles .dotfiles-private";
 
 /// A dotfiles PR (a repo AGENT_LAND_DUPS_REPOS names) adds no line that restates another home's instruction, the pairs
-/// fleet-bench's dup_pairs KPI counts against dup_pairs_max=0. Why: every chain-dup_pairs red since ar-6519 was a
+/// fleet-bench's dup_pairs KPI counts against a bar of 0. Why: every chain-dup_pairs red since ar-6519 was a
 /// restated line an agent PR merged (#5594 wrote one line into five skills, private #429 one into release-coordinator),
 /// and the edit-time warning (context-budget-guard) is advisory and saw one file at a time (ar-9115). skill-drift --dups
 /// reads each changed doc of this checkout in place of its stowed twin; a pair stops the landing only when its line on
@@ -214,7 +214,7 @@ fn restated(scored: &Value, added: &[(String, usize)]) -> Vec<String> {
     out
 }
 
-/// The merge method, on stdout. A squash lands only the head's tree, so it drops every parent the head merged in. A
+/// The merge method. A squash lands only the head's tree, so it drops every parent the head merged in. A
 /// merge on the head's first-parent line whose first parent is on the base and whose second is not is another history
 /// merged onto the base (a Forgejo catch-up of the GitHub mirror's main), so it lands as a merge commit, which keeps that
 /// parent: .dotfiles-private#3 was squashed and the mirror's push stayed non-fast-forward (ar-7535). A merge-up of the
@@ -222,14 +222,13 @@ fn restated(scored: &Value, added: &[(String, usize)]) -> Vec<String> {
 /// first-parent line: a merge inside a side branch is that branch's own history, which a squash is meant to fold. A
 /// second parent off the base is checked again after a fetch, so a base that moved on since catch_up's fetch never reads
 /// a merge-up as foreign.
-pub fn merge_method(c: &Ctx) -> Gate {
+pub fn merge_method(c: &Ctx) -> Gate<String> {
     let method = if c.method == "--squash" {
         foreign(c)?
     } else {
         None
     };
-    println!("{}", method.unwrap_or(&c.method));
-    Ok(())
+    Ok(method.unwrap_or(&c.method).to_string())
 }
 
 fn foreign(c: &Ctx) -> Gate<Option<&'static str>> {

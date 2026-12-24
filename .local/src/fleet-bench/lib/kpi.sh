@@ -17,13 +17,12 @@ kpi_live() {
   par_go owners no_stderr timeout 60 $BENCH_OWNERS_CMD count --json
   par_go unrecorded unrecorded_kpi "$1"
   par_go pool pool_reads "$1"
-  par_go close close_start_kpi "$1"
   churn_go
   par_wait
   mapfile -t no < <(par_failed asks merges)
-  bench_store kpi-live --at "$1" "${no[@]}" --ingest "$(ingest_path)" --merges "$PAR/merges" \
+  bench_store kpi-live --at "$1" "${no[@]}" --ingest "$(bench_store ingest-path --read-cache "${BENCH_READ_CACHE:?}")" --merges "$PAR/merges" \
     --asks "$PAR/asks" --comms "$PAR/comms" --judge "$PAR/judge" --owners "$PAR/owners" --unrecorded "$PAR/unrecorded" \
-    --calls "$BENCH_CALLS" --pool "$PAR/pool" --close "$PAR/close"
+    --calls "$BENCH_CALLS" --pool "$PAR/pool" --room "$BENCH_ROOM_LOG" --read-cache "$BENCH_READ_CACHE"
 }
 
 # no_stderr <cmd>... -> cmd with its stderr dropped: a reader whose failure the store op reports itself.
@@ -61,61 +60,11 @@ churn_reads() {
   churn_go
   par_wait
   mapfile -t no < <(par_failed merges)
-  "$@" "${no[@]}" --ingest "$(ingest_path)" --merges "$PAR/merges"
+  "$@" "${no[@]}" --ingest "$(bench_store ingest-path --read-cache "${BENCH_READ_CACHE:?}")" --merges "$PAR/merges"
 }
 
-# close_start_kpi <now> -> {close_to_start_p90_s: {"7d", "28d", n, unserved}}: p90 seconds from a close that left a start
-# owed to the next start (ar-8065, epic ar-4935). A close is a done item, not a job, whose run (started to
-# finished) passed 2 min. It owes a start when a room line (BENCH_ROOM_LOG, fleet-dispatch room_record) within
-# BENCH_CLOSE_LOOK_S after it shows a runnable item and room to start it (free units under the target); one line
-# owes at most min(runnable, room) closes, the earliest. The gap runs from when the room opened: the latest of the
-# close, the room line before that one (it showed none) and the wake that line's kick served. Closes take
-# starts one each, in order (a start is any item's started or first_started); a close no start serves before a
-# later line shows no room or no work is counted to that line, else to now; unserved counts the closes of the
-# 7d window that ended that way, at a line and not at a start (ar-9918). A line whose room is null (a serve read
-# beside its round's launches, which took all its room: pass_room) is no read of the room, so it ends no close and
-# owes none: the starts it left to land are the ones the earlier line owed. The log is the lease holder's, so
-# the KPI covers its tenure: lines and closes from before it began are a past tenure's, whose last line may still
-# owe a start the next holder made elsewhere (the 2026-12-15 razer -> cachyos handoff, ar-9899). 28d reads null
-# while the tenure is shorter, never the tenure's p90 again (ar-10435); 7d, the bar's reading, counts the tenure's
-# closes, so a handoff never blinds the bar for a week; {} when the log or the queue is unreadable, or off the
-# holder (close_tenure).
-close_start_kpi() {
-  local since done act ten
-  [ -s "$BENCH_ROOM_LOG" ] && ten=$(close_tenure) || { echo '{}'; return 0; }
-  since=$(( $1 - 28 * 86400 ))
-  [ -n "$ten" ] && [ "$ten" -gt "$since" ] && since=$ten
-  done=$(bench_read $BENCH_DONE_ITEMS_CMD --keys "$DONE_KEYS_CLOSE" --since "$(date -d "@$(( since - 86400 ))" +%F)" 2>/dev/null) || { echo '{}'; return 0; }
-  act=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) || { echo '{}'; return 0; }
-  bench_store close-start --now "$1" --since "$since" --ten "$ten" --look "$BENCH_CLOSE_LOOK_S" --room "$BENCH_ROOM_LOG" \
-    --done <(printf '%s\n' "$done") --act <(printf '%s\n' "$act") 2>/dev/null || echo '{}'
-}
-
-# close_tenure -- rc 0 when this machine's BENCH_ROOM_LOG is the one close_to_start_p90_s counts: it holds the
-# fleet lease, or no holder is known (fleet-lease tenure exits 0 or 2; it exits 1 when the last holder read
-# was another machine, lapsed or not), and on the holder prints the epoch its tenure began (nothing when unread). Off the holder the
-# log is this machine's last tenure's, or none, and a worker cannot reach the holder's over ssh (hp-victus holds no
-# login there, ar-9136), so kpi --check says unreadable (close_unreadable) and never reads a stale or empty log as clear.
-close_tenure() {
-  local rc=0 t
-  t=$("${FLEET_LEASE:-fleet-lease}" tenure 2>/dev/null) || rc=$?
-  [ "$rc" != 1 ] || return 1
-  [[ "$t" =~ ^[0-9]+$ ]] && echo "$t"
-  return 0
-}
-
-# close_unreadable <kpi json> -- an `unreadable:` line and rc 2 when <kpi json> holds close_to_start_p90_s and this
-# machine cannot count it (close_tenure); rc 0 otherwise.
-close_unreadable() {
-  jq -e --arg k "$KPI_CLOSE" 'has($k)' <<<"$1" >/dev/null 2>&1 || return 0
-  close_tenure >/dev/null && return 0
-  local h; h=$("${FLEET_LEASE:-fleet-lease}" holder 2>/dev/null) || h=''
-  echo "unreadable: $KPI_CLOSE counts the room log the fleet lease holder's passes write, and this machine does not hold the lease; run the check on ${h:-the holder (fleet-lease status)}"
-  return 2
-}
-
-# worktrees_unreadable <kpi json> -- rc 2 and an unreadable: line when it holds a worktrees_held KPI and a roster host's worktree-gc is dark or the roster unread
-worktrees_unreadable() { ! jq -e 'has("worktrees_held") or has("worktrees_held_over_7d")' <<<"$1" >/dev/null 2>&1 || worktrees_store "$(now)" --check; }
+# kpi_unreadable <kpi json> -- rc 2 and an unreadable: line for each KPI in it this machine cannot count now (native/ledger_run.rs)
+kpi_unreadable() { bench_store kpi-unreadable --now "$(now)" <<<"$1"; }
 
 # kpi_canary -> the canary score rows file, or /dev/null when there are none
 kpi_canary() { [ -s "$CANARY" ] && printf '%s' "$CANARY" || printf /dev/null; }
@@ -405,7 +354,7 @@ sizes_section() {
 
 cmd_kpi() {
   local json=0 vitals=0 at='' trend='' check='' re='' t
-  local KPI_CHECK_CHAIN   # unset: kpi_now counts the chain now (ledger_counts)
+  local KPI_CHECK_CHAIN   # unset: kpi_now counts the chain now (ledger_now)
   local KPI_CHECK_COUNTS   # the chain count a --check read for its KPI_CHECK_CHAIN keys
   local usage="usage: fleet-bench kpi [--json] [--vitals | --at T | --trend DAYS | --check [ERE]]"
   while [ $# -gt 0 ]; do
@@ -431,25 +380,24 @@ cmd_kpi() {
       (.[] | [.[$k[]] | if . == null then "-" else tostring end] | join(" | ") | "| \(.) |")' <<<"$rows"
     return 0
   fi
-  # a --check is a Sentinel probe: the chain KPIs its ERE names read the pass's chain count (chain_snapshot), which
-  # ledger_counts prints under kpi_now; one that failed (a lock wait past CHAIN_LOCK_WAIT_S) is no reading, so the
+  # a --check is a Sentinel probe: the chain KPIs its ERE names read the pass's chain count (store chain-snapshot), which
+  # ledger_now prints under kpi_now; one that failed (a lock wait past CHAIN_LOCK_WAIT_S) is no reading, so the
   # check below says unreadable. An ERE jq cannot read counts now and fails at the filter below.
   if [ -n "$check" ]; then
     KPI_CHECK_CHAIN=$(jq -rn --arg re "$re" --arg k "$KPI_CHAIN" '[$k | splits(" ") | select(test($re))] | join(" ")' 2>/dev/null) || unset KPI_CHECK_CHAIN
     # shellcheck disable=SC2086  # KPI_CHECK_CHAIN is a space-separated key list
-    [ -z "${KPI_CHECK_CHAIN:-}" ] || KPI_CHECK_COUNTS=$(with_reads chain_snapshot "$t" $KPI_CHECK_CHAIN) || KPI_CHECK_COUNTS=''
+    [ -z "${KPI_CHECK_CHAIN:-}" ] || KPI_CHECK_COUNTS=$(bench_store chain-snapshot --now "$t" -- $KPI_CHECK_CHAIN) || KPI_CHECK_COUNTS=''
   fi
   if [ -n "$at" ]; then t=$(kpi_json "$t" "" '{}' past); else t=$(kpi_now "$t"); fi || return 1
   if [ -n "$check" ]; then
     # A scope that names no KPI is a typo, not a pass: a watch on it would never trip.
     t=$(jq -c --arg re "$re" 'with_entries(select(.key | test($re)))' <<<"$t") || { say "kpi: --check takes an ERE"; return 2; }
     [ "$t" != "{}" ] || { say "kpi: no KPI matches $re"; return 2; }
-    # close_to_start_p90_s off the lease holder is UNKNOWN too: its room log is the holder's (close_unreadable);
-    # a breach of another KPI it matched still reads 1, and names the unknown one as well.
-    bench_store kpi-past <<<"$t" || { close_unreadable "$t"; worktrees_unreadable "$t"; return 1; }
-    close_unreadable "$t" && worktrees_unreadable "$t" || return 2
-    # a chain KPI it could not count is UNKNOWN to Sentinel, never clear (chain_check)
-    [ -z "${KPI_CHECK_CHAIN:-}" ] || chain_check "$(jq -c --arg k "$KPI_CHECK_CHAIN" 'with_entries(select(.key | IN($k | splits(" "))))' <<<"$t")" "$KPI_CHECK_COUNTS"
+    # a KPI this machine cannot count is UNKNOWN too; a breach of another it matched still reads 1, and names it as well
+    bench_store kpi-past <<<"$t" || { kpi_unreadable "$t"; return 1; }
+    kpi_unreadable "$t" || return 2
+    # a chain KPI it could not count is UNKNOWN to Sentinel, never clear (store chain-unread)
+    [ -z "${KPI_CHECK_CHAIN:-}" ] || bench_store chain-unread --counts <(printf '%s\n' "$KPI_CHECK_COUNTS") <<<"$(jq -c --arg k "$KPI_CHECK_CHAIN" 'with_entries(select(.key | IN($k | splits(" "))))' <<<"$t")"
     return
   fi
   if [ "$vitals" = 1 ]; then

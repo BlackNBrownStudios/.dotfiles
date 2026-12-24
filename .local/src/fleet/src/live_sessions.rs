@@ -118,7 +118,7 @@ pub fn counts(doc: &Value) -> Option<Value> {
 /// the slugs are slug and also while the item runs or waits there (is own or here), never one that
 /// moved on to another session; a bare string is read too. Why: read as a string alone it matched
 /// nobody, and 11 heavy landing waiters plus a NEEDS one held 24 of 25 units while 49 items waited
-/// (queue-age red, ar-4554).
+/// (ar-4554).
 pub fn freed_items(doc: &Value) -> Vec<String> {
     let line = idle_line(doc);
     let mut slugs = Vec::new();

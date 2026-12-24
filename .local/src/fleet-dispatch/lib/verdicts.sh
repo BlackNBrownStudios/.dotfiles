@@ -165,14 +165,15 @@ There are $n rows above. Return exactly $n verdicts in the structured output, on
 # size_back <candidates> <verdicts> -- tag each unsized row (with an id) the judge sized with that
 # `#size/`, so the row is the one size store (the human's choice, ask Q0lKDF). The verdict is then
 # recorded again for the row's new text, which differs only by that tag, so it is not judged twice.
+# A signature that did not read records nothing, since no row matches an empty one: the row is judged again.
 size_back() {
-  local prof p lane key s raw flag
+  local prof p lane key s raw flag sig
   while IFS=$'\t' read -r prof p lane key s; do
     flag=(); [ "$lane" = agent ] && flag=(--owner agent)
     np "$prof" ptask "$p" "${flag[@]}" tag --add "size/$s" "$key" >/dev/null 2>&1 || { say "size_back: could not tag $p $key size/$s"; continue; }
     raw=$(row_line "$prof" "$p" "$lane" "$key")
-    [ -n "$raw" ] || continue
-    jq -c --arg p "$p" --arg l "$lane" --arg k "$key" --arg line "$(row_sig "$raw")" \
+    [ -n "$raw" ] && sig=$(row_sig "$raw") || continue
+    jq -c --arg p "$p" --arg l "$lane" --arg k "$key" --arg line "$sig" \
       'select(.project == $p and .owner == $l and .key == $k) | . + {line: $line}' <<<"$2" >> "$VERDICTS"
   done < <(jq -r --slurpfile c <(printf '%s\n' "$1") '
     ($c | map({key: ([.project, .owner, .key] | tostring), value: .}) | from_entries) as $by
@@ -180,19 +181,6 @@ size_back() {
     | select($r != null and ($r.row_size // "") == "" and .verdict != "error"
         and ((.size // "") | IN("S", "M", "L")) and (.key | test("^[a-z]{2,4}-[0-9]+$")))
     | [$r.profile, .project, .owner, .key, (.size | ascii_downcase)] | @tsv' <<<"$2")
-}
-
-# exits_eligible -> JSON array of the projects the judge covers (cmd_candidates: a stage from dev on; a draft is left out on purpose, so its plain rows keep their rows and its rollup row, sized m, takes no size exit; not on
-# DISPATCH_OFF_PROJECTS), which take_approved_rows keeps to.
-exits_eligible() {
-  local elig='' ep es ec
-  for ec in $DISPATCH_PROFILES; do
-    while IFS=$'\t' read -r ep es _; do
-      [ -n "$ep" ] || continue
-      dispatchable "$(stage_of "$es")" && [ -z "$(off_project "$ep")" ] && elig+="$ep"$'\n'
-    done < <(notes --profile "$ec" projects 2>/dev/null)
-  done
-  jq -Rsc 'split("\n") | map(select(length > 0))' <<<"$elig"
 }
 
 # sheet_row <profile> <project> <row id> <row body> [detail line]... -- hand the agent row to the human: `ptask owner`
@@ -536,7 +524,7 @@ candidates_write() { cmd_suggest --write "$CANDIDATES"; }
 # a judge call wrote none, and the bar hid the candidates rows past SNAPSHOT_STALE_SECS (2026-12-10, ar-8872). The tail
 # reads the boards again (26 s on 170 rows, 2026-12-10) only when the early write did not land (no snapshot, or one older
 # than this pass: SECONDS is its age) or the judge wrote verdicts since (the verdicts file is newer). A start leaves the
-# snapshot as it is, as candidates_drop took its row out; what the post-pass steps change shows from the next pass.
+# snapshot as it is, as promote took its row out (feed.rs); what the post-pass steps change shows from the next pass.
 candidates_end_write() {
   local now; now=$(date +%s)
   [ ! -e "$CANDIDATES" ] || [ "$VERDICTS" -nt "$CANDIDATES" ] || (( now - $(stat -c %Y "$CANDIDATES") > SECONDS )) || return 0
@@ -553,24 +541,6 @@ latest_verdicts() {
   dispatch_store latest-verdicts --file "$VERDICTS" --tries "$DISPATCH_FIX_TRIES" --skip-cut "$(skip_cut)" 2>/dev/null
 }
 
-# pr_rule_verdict <rule> <project> <lane> <key> -- rc 0 when the row's latest verdict is a dispatch under one of
-# policy.md's PR-only rules (legal-pr, auth-pr), or its earlier item (a restart after a `failed` verdict finds none in
-# force) carries the rule as a tag. promote tags its item with the rule, item_brief runs that PR-only and parks the PR
-# for the human: legal-pr a privacy or terms draft whose text the human approves (ask VrW5JU, ar-7194), auth-pr an
-# auth row of the human-merge list (candidates.rs authpr, hc-2205).
-pr_rule_verdict() {
-  agent-queue show "$4" --json 2>/dev/null | jq -e --arg r " $1 " '(" " + (.tags // "") + " ") | contains($r)' >/dev/null 2>&1 ||
-    latest_verdicts | jq -e --arg r "$1" --arg p "$2" --arg l "$3" --arg k "$4" \
-      'select(.project == $p and .owner == $l and .key == $k and .verdict == "dispatch" and .rule == $r)' >/dev/null
-}
-
-# pr_rule_tags <project> <lane> <key> <tags> -> the tags plus each PR-only rule (legal-pr, auth-pr) the row's
-# verdict names (pr_rule_verdict), each once: promote's tags for the item.
-pr_rule_tags() {
-  local r t="$4"
-  for r in legal-pr auth-pr; do ! pr_rule_verdict "$r" "$1" "$2" "$3" || [[ " $t " == *" $r "* ]] || t="${t:+$t }$r"; done
-  printf '%s' "$t"
-}
-
 # judge_failed -- the words a pass whose judge failed carries, with the judge's own reason.
-judge_failed() { printf 'could not judge the new rows%s' "${JUDGE_WHY:+ ($JUDGE_WHY)}"; }
+# With none, a read around it failed, which the log names.
+judge_failed() { printf 'could not judge the new rows (%s)' "${JUDGE_WHY:-the open rows could not all be read: agentctl logs fleet-dispatch}"; }

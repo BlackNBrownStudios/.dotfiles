@@ -4,11 +4,8 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! trainee-harnesses --conf JSON           the trainee lane's harnesses, least recently started first, from the run log on stdin (trainee.sh, P215)
-//! trainee-offer --conf J --harnesses F --verdict J --runs F --n N   the candidates on stdin with the trainee pairs ahead (launch.sh, ar-10652)
 
-use super::launch::harness_map;
-use super::op::{int, item, json_of, lines, text_out, Ops};
-use crate::call::need;
+use super::op::{json_of, lines, Ops};
 use crate::ere::word_char;
 use crate::json::Value;
 use std::collections::{BTreeSet, HashMap};
@@ -41,7 +38,7 @@ pub fn points(it: &Value) -> Option<String> {
 }
 
 /// The kind of no-diff a trainee declared on the first line of its worktree's .no-diff (`first`,
-/// that line's bytes; trainee_brief): already-fixed, blocked, or other for a line whose first word
+/// that line's bytes; the trainee brief): already-fixed, blocked, or other for a line whose first word
 /// is neither. Its first word reads in lower case with `_` as `-`, and "already fixed" as
 /// already-fixed. The kind is a word the run chose from the brief, never read out of its message.
 pub fn no_diff_kind(first: &[u8]) -> &'static str {
@@ -182,21 +179,9 @@ pub fn offer(conf: &Value, hs: &Value, v: &Value, runs: &str, n: i64, cands: &Va
     Value::Arr(out)
 }
 
-const OFFER_FLAGS: &[&str] = &["--conf", "--harnesses", "--verdict", "--runs", "--n"];
-
-pub(crate) const OPS: &Ops = &[
-    ("trainee-harnesses", &["--conf"], 0, |c| {
-        lines(harnesses(&json_of(c, "--conf")?, &c.stdin_text()?))
-    }),
-    ("trainee-offer", OFFER_FLAGS, 0, |c| {
-        // A run log that cannot be read counts no sample, as a harness map that cannot be read trains none.
-        let runs = std::fs::read_to_string(need(c, "--runs")?).unwrap_or_default();
-        let (conf, v) = (json_of(c, "--conf")?, json_of(c, "--verdict")?);
-        let (map, n) = (harness_map(c)?, int(c, "--n")?);
-        let out = offer(&conf, map.at("harnesses"), &v, &runs, n, &item(c)?);
-        Ok(text_out(&out.to_json()))
-    }),
-];
+pub(crate) const OPS: &Ops = &[("trainee-harnesses", &["--conf"], 0, |c| {
+    lines(harnesses(&json_of(c, "--conf")?, &c.stdin_text()?))
+})];
 
 #[cfg(test)]
 mod tests {

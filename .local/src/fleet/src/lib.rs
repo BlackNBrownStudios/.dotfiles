@@ -14,11 +14,13 @@ pub mod call;
 pub mod calls;
 pub mod claude_end;
 pub mod clock;
+pub mod columns;
 pub mod core_cli;
 pub mod day_log;
 pub mod defaults;
 pub mod dispatch;
 pub mod dispatch_conf;
+pub mod dispatch_constants;
 pub mod ere;
 pub mod forge;
 pub mod hash;
@@ -26,17 +28,21 @@ pub mod hosts;
 pub mod json;
 pub mod jsonl;
 pub mod judge;
+pub mod judge_eval;
 pub mod kept;
 pub mod kinds;
 pub mod land;
 pub mod lane_runs;
 pub mod links_rules;
 pub mod live_sessions;
+pub mod machine;
 pub mod moved;
 pub mod outcome_rows;
 pub mod outcomes;
 pub mod planlinks;
 pub mod plans;
+pub mod pr_ci;
+pub mod procs;
 pub mod promtext;
 pub mod proof;
 pub mod queue;
@@ -56,6 +62,7 @@ pub mod store;
 pub mod streaks;
 pub mod switches;
 pub mod test_pick;
+pub mod text;
 pub mod triage_files;
 pub mod usage;
 
@@ -112,6 +119,15 @@ pub(crate) fn code_and_out(cmd: &mut std::process::Command) -> (i32, String) {
         ),
         Err(_) => (127, String::new()),
     }
+}
+
+/// All of stdin as text for a verb that takes no [`Call`]: an unreadable stdin reads as empty, as `$(cat)`
+/// over a closed one did, and a byte that is not UTF-8 reads as a replacement character, which no word
+/// match takes for a letter.
+pub(crate) fn stdin() -> String {
+    let mut b = Vec::new();
+    let _ = std::io::Read::read_to_end(&mut std::io::stdin(), &mut b);
+    String::from_utf8_lossy(&b).into_owned()
 }
 
 /// `cmd.spawn()` through `busy_retry`: the one raw call clippy.toml allows.
@@ -181,11 +197,10 @@ pub mod front {
     #[cfg(feature = "front")]
     pub fn bash_hash(tool: &str) -> Option<&'static str> {
         match tool {
-            "agent-land" => Some(env!("FLEET_BASH_HASH_AGENT_LAND")),
             "agent-usage" => Some(env!("FLEET_BASH_HASH_AGENT_USAGE")),
-            "agentctl-session-outcomes" => Some(env!("FLEET_BASH_HASH_AGENTCTL_SESSION_OUTCOMES")),
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
             "fleet-dispatch" => Some(env!("FLEET_BASH_HASH_FLEET_DISPATCH")),
+            "judge-eval" => Some(env!("FLEET_BASH_HASH_JUDGE_EVAL")),
             "release-state" => Some(env!("FLEET_BASH_HASH_RELEASE_STATE")),
             _ => None,
         }
@@ -209,19 +224,33 @@ pub mod front {
         )
     }
 
-    /// This binary's own path, canonical. `/proc/self/exe` reads `<path> (deleted)` once a rebuild
-    /// replaces the file under a running process, so the suffix goes and the path names the new build.
-    #[allow(clippy::disallowed_methods)] // the one reader of current_exe, which strips the suffix
+    /// This binary's file, to run it again: Err once a deploy removed it, so a caller can fall back
+    /// to the tool on PATH. A caller that only finds its checkout by the path reads [`own_path`].
     pub fn own_exe() -> std::io::Result<PathBuf> {
-        let exe = std::env::current_exe()?;
-        let text = exe.to_string_lossy();
-        PathBuf::from(text.strip_suffix(" (deleted)").unwrap_or(&text)).canonicalize()
+        own_path()?.canonicalize()
+    }
+
+    /// Where this binary is or was, canonical: how a run finds its checkout. A deploy can remove the
+    /// file under a long run, which must still find it (ar-11429: a merge queue wait whose target
+    /// folder went could not write its item).
+    #[allow(clippy::disallowed_methods)] // the one reader of current_exe, which strips the suffix
+    pub fn own_path() -> std::io::Result<PathBuf> {
+        exe_path(&std::env::current_exe()?)
+    }
+
+    /// The path in `/proc/self/exe`'s text, which reads `<path> (deleted)` once the file is replaced
+    /// or removed under a running process. That path is canonical already and may name nothing now.
+    pub(super) fn exe_path(exe: &Path) -> std::io::Result<PathBuf> {
+        match exe.to_string_lossy().strip_suffix(" (deleted)") {
+            Some(gone) => Ok(PathBuf::from(gone)),
+            None => exe.canonicalize(),
+        }
     }
 
     /// `<checkout>/.local`, from this binary at `<checkout>/.local/src/target/release/<bin>`:
     /// the shared bash libs sit in its `lib/`. Resolved from the binary, as `bash_dir` resolves a tool.
     pub fn local() -> Result<PathBuf, String> {
-        local_of(&own_exe().map_err(|e| format!("cannot resolve its own path: {e}"))?)
+        local_of(&own_path().map_err(|e| format!("cannot resolve its own path: {e}"))?)
     }
 
     /// [`local`] of the binary at `exe`.
@@ -309,6 +338,10 @@ pub mod front {
     /// A native verb: its arguments after the verb's name, and its exit code.
     pub type Verb = fn(&[String]) -> i32;
 
+    /// What a native verb returns for arguments the bash entry still answers: the call goes on to it.
+    /// fleet-bench's kept answers use it, until P252 ports them.
+    pub const ENTRY: i32 = -1; // mechanism: outside every exit code a process can give
+
     /// A tool's `main` with no native verb but `store`: see [`main_with`].
     #[cfg(feature = "front")]
     pub fn main(tool: &str, store: fn(&[String]) -> i32) -> ! {
@@ -362,7 +395,10 @@ pub mod front {
         let word = args.first().cloned().unwrap_or_default();
         if let Some((_, verb)) = verbs.iter().find(|(name, _)| word == *name) {
             match skew(&dir) {
-                Ok(None) => std::process::exit(verb(&text(args.get(1..).unwrap_or_default()))),
+                Ok(None) => match verb(&text(args.get(1..).unwrap_or_default())) {
+                    ENTRY => {}
+                    rc => std::process::exit(rc),
+                },
                 Ok(Some(now)) => stale(now),
                 Err(e) => die(tool, EX_CONFIG, &e),
             }
@@ -494,6 +530,20 @@ mod tests {
         (dir, exe)
     }
 
+    #[test]
+    fn a_binary_deleted_under_its_run_still_names_its_path_and_checkout() {
+        let s = Scratch::new("deleted");
+        let (_, exe) = checkout(&s.0);
+        fs::create_dir_all(s.0.join(".local/lib")).unwrap();
+        assert_eq!(front::exe_path(&exe).unwrap(), exe);
+        fs::remove_dir_all(s.0.join(".local/src/target")).unwrap();
+        let gone = PathBuf::from(format!("{} (deleted)", exe.display()));
+        assert_eq!(front::exe_path(&gone).unwrap(), exe);
+        assert_eq!(front::local_of(&exe).unwrap(), s.0.join(".local"));
+        // NEGATIVE CONTROL: a path the kernel does not call deleted must exist
+        assert!(front::exe_path(&exe).is_err());
+    }
+
     fn hash_of(dir: &Path) -> String {
         hash::tree_hash(dir, &hash::bash_files(dir).unwrap()).unwrap()
     }
@@ -607,7 +657,7 @@ mod tests {
         assert!(v.ends_with(&format!(" bash {bash}")), "{v}");
         assert_eq!(front::SRC_HASH.len(), 16);
         assert_eq!(bash.len(), 16);
-        for other in ["agent-land", "fleet-dispatch"] {
+        for other in ["fleet-dispatch", "judge-eval", "release-state"] {
             assert_ne!(Some(bash), front::bash_hash(other), "one hash a tool");
         }
         assert_eq!(front::bash_hash("fleet-forge"), None);
@@ -622,22 +672,29 @@ mod tests {
         );
         assert!(front::version_line("fleet-shepherd").ends_with(" bash none"));
         assert!(front::version_line("claude-acct").ends_with(" bash none"));
+        assert!(front::version_line("agent-land").ends_with(" bash none"));
         assert!(front::version_line("fleet-sessions").ends_with(" bash none"));
     }
 
     /// ar-10684: fleet's release profile stays incremental, or a fleet edit rebuilds the whole lib past
     /// autopull's budget on a 1-job host (the workspace Cargo.toml says why).
     #[test]
-    fn release_profile_is_incremental() {
+    fn release_profile_is_incremental_without_lto() {
         let manifest = include_str!("../../Cargo.toml");
-        let release = manifest
-            .split("\n[profile.release.package.fleet]\n")
-            .nth(1)
-            .expect("the workspace Cargo.toml has a [profile.release.package.fleet] table");
-        let table = release.split("\n[").next().unwrap_or_default();
-        assert!(
-            table.lines().any(|l| l.trim() == "incremental = true"),
-            "[profile.release.package.fleet] must set incremental = true"
-        );
+        for (table, line) in [
+            ("profile.release.package.fleet", "incremental = true"),
+            // Thin LTO, cargo's default, breaks an incremental library's link: Cargo.toml says how.
+            ("profile.release", "lto = \"off\""),
+        ] {
+            let body = manifest
+                .split(&format!("\n[{table}]\n"))
+                .nth(1)
+                .unwrap_or_else(|| panic!("the workspace Cargo.toml has a [{table}] table"));
+            let body = body.split("\n[").next().unwrap_or_default();
+            assert!(
+                body.lines().any(|l| l.trim() == line),
+                "[{table}] must set {line}"
+            );
+        }
     }
 }

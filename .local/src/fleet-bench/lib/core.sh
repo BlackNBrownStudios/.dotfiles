@@ -57,47 +57,8 @@ bench_read() {
 }
 
 # queue_view <agent-queue list args...> -> `agent-queue list --json <args>`, the queue reads of BENCH_ITEMS_CMD,
-# BENCH_DONE_ITEMS_CMD, BENCH_ALL_ITEMS_CMD, TRIAGE_ITEMS_CMD, and the plan counts' own (bench/native/plan_links.rs). Inside a chain count (BENCH_QUEUE_SINCE, a
-# day, set by chain_share under with_reads) a view of `--state S [--since D] [--brief]` with D at or after that day is cut
-# from one `--state all --since BENCH_QUEUE_SINCE` listing read through bench_read, by list_files' rule: a live item by its
-# state, a done one by the day directory it finished in, today's with no --since. A --brief view keeps the whole task, a
-# superset no done reader reads (ar-9435). A cut view keeps the listing's order, not agent-queue's order for those states (done
-# items share its class-mix interleave): no chain counter reads an item's place, only sets and counts. A --keys read (a month of headers), --date or an older day lists on its own:
-# one 28-day full listing is 14.6 CPU-s, more than the seven listings it would replace, 17 CPU-s (ar-9440). A Rust reader
-# lists in its own process (src/bench/own_reads.rs), and one handed BENCH_QUEUE_SINCE as --share cuts it the same way (items::shared_cut).
-queue_view() {
-  local share=${BENCH_QUEUE_SINCE:-} state=active since="" states out args=("$@")
-  [ -n "$share" ] && [ -n "${BENCH_READ_CACHE:-}" ] || { agent-queue list --json --cached "$@"; return; }
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --state) state=${2:-}; shift 2 || break ;;
-      --since) since=${2:-}; shift 2 || break ;;
-      --brief) shift ;;
-      *) break ;;
-    esac
-  done
-  case "$state" in
-    active) states="review running queued" ;;
-    all) states="review running queued done" ;;
-    queued | running | review | done) states=$state ;;
-    *) states="" ;;
-  esac
-  if [ $# -gt 0 ] || [ -z "$states" ] || { [ -n "$since" ] && { [[ ! "$since" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || [[ "$since" < "$share" ]]; }; }; then
-    agent-queue list --json --cached "${args[@]}"; return
-  fi
-  out=$(bench_read agent-queue list --json --cached --state all --since "$share") || return
-  # a done item with no file says the listing changed shape: fail the read rather than count it in no window
-  bench_store queue-view --states "$states" --since "${since:-$(date +%F)}" <<<"$out"
-}
-
-# chain_share <now> <counter> [<args>...] -> the counter run with every queue_view cut from one listing: back to the oldest
-# day a chain count reads but lead-read's --keys read, the reds (REDS_DAYS) or the done links (CHAIN_DAYS + 1). A
-# reader that asks further back lists on its own (queue_view), so a longer window costs a listing, never a count.
-chain_share() {
-  local BENCH_QUEUE_SINCE days=$((REDS_DAYS > CHAIN_DAYS + 1 ? REDS_DAYS : CHAIN_DAYS + 1))
-  BENCH_QUEUE_SINCE=$(date -d "@$(($1 - days * 86400))" +%F) || return 1
-  "${@:2}"
-}
+# BENCH_DONE_ITEMS_CMD, BENCH_ALL_ITEMS_CMD and TRIAGE_ITEMS_CMD.
+queue_view() { agent-queue list --json --cached "$@"; }
 
 # Concurrent sections, inside with_reads: par_open (after `local PAR PAR_PIDS`) makes the caller's
 # dir, par_go <name> <cmd...> starts one section with its stdout in $PAR/<name> and its exit status
@@ -146,27 +107,11 @@ outcomes_latest() {
 # PR, and only `sections` and the review itself read those
 ci_claimed() { [ ! -s "$CI" ] || jq -c "$JQ_LIB"'select(claimed)' "$CI"; }
 
-# vm_map <label> <promql> <epoch> -> prom_map read from VictoriaMetrics (vm_q), for a window of days that
-# Prometheus no longer holds
+# vm_map <label> <promql> <epoch> -> {label value: number} from VictoriaMetrics (vm_q), for a window of days that
+# Prometheus no longer holds; rc 1 when unreadable or a recorded series replays (BENCH_PROM_TSV)
 vm_map() {
   [ -z "${BENCH_PROM_TSV:-}" ] || return 1
   vm_q "$2" "$3" | jq -ce --arg l "$1" '[.data.result[] | {key: (.metric[$l] // "-"), value: (.value[1] | tonumber)}] | from_entries'
-}
-
-# runner_off <conf> -> succeeds when the runner is switched off: its conf's ENABLED=no, or a live
-# override of runner.<name>.ENABLED (the settings registry), as `agentctl enabled` reads it.
-runner_off() {
-  [ "$(agent-core settings runner-enabled "$(basename "$1" .conf)" "$1")" = no ]
-}
-
-# scheduled_runner <conf> -> the runner's name, failing for one fired by hand. fleet-liveness's
-# roster: a retired runner keeps its state dir, and a conf with no SCHEDULE or AUTOSTART=yes is
-# fired by hand, so neither can count as bad. The caller has already skipped KIND=call and ENABLED=no.
-scheduled_runner() {
-  local name
-  grep -qE '^SCHEDULE=["'"'"']?[^"'"'"' ]' "$1" || grep -qE '^AUTOSTART=["'"'"']?yes' "$1" || return 1
-  name=$(sed -n '/^NAME=/{s///p;q;}' "$1")
-  printf '%s\n' "${name:-$(basename "$1" .conf)}"
 }
 
 # bench_profile -> sets BENCH_PROFILE to the profile `notes config` names unless it is set; fails with none
@@ -175,12 +120,24 @@ bench_profile() {
   [ -n "$BENCH_PROFILE" ]
 }
 
+# ledger_now [--json] -> `store ledger-counts`: the ledger's counts as of now. The chain section is counted here
+# (`store chain-counts`) while the op reads the rest, except under `kpi --check` (KPI_CHECK_CHAIN set): that probe read the
+# pass's chain count itself (KPI_CHECK_COUNTS, from store chain-snapshot) so it can say when it could not, and its answer is
+# that count or nothing (ar-7464).
+ledger_now() {
+  [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads ledger_now "$@"; return; }
+  local t; t=$(now)
+  # shellcheck disable=SC2086 # the command is words
+  bench_store ledger-counts --now "$t" --read-cache "$BENCH_READ_CACHE" "$@" --lessons <($BENCH_LESSONS_CMD 2>/dev/null) --chain <(
+    if [ -n "${KPI_CHECK_CHAIN+x}" ]; then printf '%s' "${KPI_CHECK_COUNTS:+$KPI_CHECK_COUNTS$'\n'}"; else bench_store chain-counts --now "$t" --read-cache "$BENCH_READ_CACHE"; fi)
+}
+
 # kpi_now <now> -> kpi_json as of now, its ledger counts and live KPIs taken at once
 kpi_now() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads kpi_now "$@"; return; }
   local PAR PAR_PIDS
   par_open || return 1
-  par_go counts ledger_counts
+  par_go counts ledger_now
   par_go live kpi_live "$1"
   par_wait
   kpi_json "$1" "$(cat "$PAR/counts")" "$(cat "$PAR/live")"
@@ -207,19 +164,17 @@ canary_source_why() { bench_store canary-source-why --harnesses "$BENCH_HARNESSE
 canary_retire() { bench_store canary-retire --week "$(canary_week)"; }
 canary_week() { date -d "@$(now)" +%Gw%V; }
 
-# What is red now, the cleanup holds and the reds, skills and landed verbs are native (src/fleet/src/bench/native/reds, P247); these are what fleet-triage, chain and review call, one-line wrappers until they are ported (P23).
+# What is red now, the cleanup holds and the reds, skills and landed verbs are native (src/fleet/src/bench/native/reds, P247); these are what fleet-triage and review call, one-line wrappers until they are ported (P23).
 # routes_store <op> ... -> that routes op, given the settings it reads (the key EREs' one home is lib/board-keys.sh)
 routes_store() { local op=$1; shift; bench_store "$op" --routes "$TRIAGE_ROUTES" --watches "$TRIAGE_WATCHES" --state "$TRIAGE_WATCH_STATE" --skills "$BENCH_SKILLS_DIR" --system-skills "$TRIAGE_SYSTEM_SKILLS" --alert-watch "$TRIAGE_ALERT_WATCH" --notes "$BENCH_NOTES_CMD" --key-ere "$WATCH_KEY_ERE" --reserved-ere "$WATCH_ROW_RESERVED_ERE" "$@"; }
 # watch_fault <watch> -> the fault its evidence names, by its manifest's `fault:` ERE, no newline
 watch_fault() { routes_store watch-fault "$1"; }
 # triage_route <rows> -> key, text, priority, route, cause, item tags, a row each
 triage_route() { routes_store triage-route <<<"$1"; }
-# triage_coverage [--count] -> each unresolved watch, runner or owned:<row> route, one a line (--count: routes_unresolved=N); a failed read is a line too, so it cannot read as clean
-triage_coverage() { routes_store triage-coverage --agents "$LEDGER_CONF_DIR" --skill-cmd "$BENCH_SKILL_CMD" "$@" || { [ "${1:-}" = --count ] && echo "routes_unresolved=?" || echo "routes: the coverage read failed"; }; }
+# triage_coverage -> each unresolved watch, runner or owned:<row> route, one a line; a failed read is a line too, so it cannot read as clean
+triage_coverage() { routes_store triage-coverage --agents "$LEDGER_CONF_DIR" --skill-cmd "$BENCH_SKILL_CMD" || echo "routes: the coverage read failed"; }
 # watch_since <watch> -> the epoch its .since holds; nothing when missing or no number, rc 1 when unreadable
 watch_since() { bench_store triage-watch-since --watch-state "$TRIAGE_WATCH_STATE" --watch "$1"; }
-# reds_spent -> the reds_spent KPI line: the count of TRIAGE_SPENT_FILE, ? when no triage pass wrote it in TRIAGE_SPENT_STALE_MIN
-reds_spent() { bench_store reds-spent --file "$TRIAGE_SPENT_FILE" --stale-min "$TRIAGE_SPENT_STALE_MIN"; }
 # failed_units -> "<unit> TAB <Result> TAB <LoadState> TAB <Transient>" for each failed user unit; rc 1 when systemctl cannot list them
 failed_units() { bench_store failed-units; }
 # triage_rows -> the runner, failed-unit (less TRIAGE_GONE's) and watch rows: key, text and priority
@@ -232,7 +187,7 @@ bench_red_items() { bench_store red-items --now "$1"; }
 # triage_red_rows [keep] -> a row for each red item with no state on this machine; keep rewrites TRIAGE_RED_SINCE_FILE; in a triage pass (TRIAGE_RED_READ set) from TRIAGE_RED_ITEMS
 triage_red_rows() { bench_store red-rows ${1:+--keep} ${TRIAGE_RED_READ:+--read "$TRIAGE_RED_READ"} <<<"${TRIAGE_RED_ITEMS:-}"; }
 # reds_items <now> -> the queue items of the last REDS_DAYS as one array; rc 1 when unreadable
-reds_items() { bench_store reds-queue --now "$1" --read-cache "${BENCH_READ_CACHE:-}" --share "${BENCH_QUEUE_SINCE:-}"; }
+reds_items() { bench_store reds-queue --now "$1" --read-cache "${BENCH_READ_CACHE:-}"; }
 # hold_reds <now> <items array> -> a hold record a line for each red now that counts against a cleanup merge; rc 1 on a partial read
 hold_reds() { bench_store hold-reds --now "$1" <<<"$2"; }
 # watch_keys <state> -> the row key of every watch in that Sentinel state, one a line
@@ -245,10 +200,8 @@ alerts_held() { bench_store alerts-held --watches "$TRIAGE_WATCHES" --now "$1" $
 alert_trip() { bench_store alert-trip -- "$1"; }
 # runner_verdicts <state dir> -> "<name> TAB <verdict>" for each scheduled runner whose verdict is current
 runner_verdicts() { bench_store runner-verdicts -- "$1"; }
-# reds_counts <now> -> the reds_unfixed and red_fix_min_p50 KPI lines
-reds_counts() { bench_store reds-counts --now "$1" --read-cache "${BENCH_READ_CACHE:-}" --share "${BENCH_QUEUE_SINCE:-}"; }
 # epics_read <now> [--idle | --text | --count | --reds BOUND]: the epics doc, as fleet-bench epics reads it (epics_run.rs); rc 1 when a read failed
-epics_read() { bench_store epics-read --now "$1" --read-cache "${BENCH_READ_CACHE:-}" --share "${BENCH_QUEUE_SINCE:-}" "${@:2}"; }
+epics_read() { bench_store epics-read --now "$1" --read-cache "${BENCH_READ_CACHE:-}" "${@:2}"; }
 
 # usage: the verb list at the top of this file, through the line before its State note
 usage() { awk 'NR > 1 { if (/^# State is/) exit; print }' "$0"; }
@@ -263,19 +216,12 @@ main() {
     scorecard) cmd_scorecard ;;
     sessions) shift; cmd_sessions "$@" ;;
     stats) shift; bench_stats "$@" ;;
-    asks) shift; cmd_asks "$@" ;;
     ledger) shift; kept ledger "$@" ;;
     rules) shift; kept rules "$@" ;;
     kept-step) kept_step ;;
-    gates) shift; cmd_gates "$@" ;;
     kpi) shift; kept kpi "$@" ;;
-    chain) shift; cmd_chain "$@" ;;
-    prio-defaults) shift; cmd_prio_defaults "$@" ;;
     board) shift; cmd_board "$@" ;;
-    pipeline) shift; cmd_pipeline "$@" ;;
-    bottleneck) shift; cmd_bottleneck "$@" ;;
     effect) shift; cmd_effect "$@" ;;
-    room) intake_room ;;
     models) shift; cmd_models "$@" ;;
     -h | --help) usage ;;
     *) usage >&2; return 2 ;;

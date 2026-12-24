@@ -93,7 +93,11 @@ fn brief(c: &Ctx, slug: &str, why: &str) -> String {
         format!("from a checkout of {of}: git fetch {} pull/{pr}/head && git checkout --detach FETCH_HEAD", c.remote)
     };
     let me = crate::var("AGENT_QUEUE_ITEM");
-    let me = [me.as_str(), "validate"][usize::from(me.is_empty())];
+    let me = if me.is_empty() {
+        "validate"
+    } else {
+        me.as_str()
+    };
     format!(
         "PR {pr_ref} passed validation ({me} at {at}), but its merge failed: {why}
 Its author item {item} waits on an unrelated ask, so this item owns re-landing {pr_ref}.

@@ -530,7 +530,7 @@ DISARMED="merge: disarmed #42's auto-merge into main, so nothing merges it befor
   assert_line 'landed #42'
   run grep -c '^git merge -q\|^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
   assert_output 0
-  [ "$(grep -n 'pr checks 42$' "$LOG" | head -1 | cut -d: -f1)" -lt "$(grep -n '^gh pr merge' "$LOG" | cut -d: -f1)" ]
+  [ "$(grep -n 'pr checks 42$' "$LOG" | awk 'NR<=1' | cut -d: -f1)" -lt "$(grep -n '^gh pr merge' "$LOG" | cut -d: -f1)" ]
 }
 
 @test "negative control: the same behind head on a base with no merge_queue rule is merged up and pushed before the checks" {
@@ -568,11 +568,8 @@ DISARMED="merge: disarmed #42's auto-merge into main, so nothing merges it befor
 
 # ar-9179: a queue wait that timed out with the PR still queued is the queue's stall, not the PR's: the
 # item carries that head, so fleet-dispatch own_parked_pr gives its land try back.
-# stall_stamp ITEM TRIES: in a subshell, as reaped_run below, so the entry's fail does not replace bats-support's.
-stall_stamp() (
-  source_untraced "$REPO_ROOT/.local/src/agent-land/agent-land"
-  land_store queue-stall-stamp --item "$1" --base main --busy 75 --tries "$2" -- 0123456789abcdef
-)
+# stall_stamp ITEM TRIES
+stall_stamp() { "$LAND" store queue-stall-stamp --item "$1" --base main --busy 75 --tries "$2" -- 0123456789abcdef; }
 
 @test "a queue wait that times out stamps the item queue_stall with its head; no item stamps nothing, and a stamp that cannot be written says so (ar-11415)" {
   # NEGATIVE CONTROL: no item, no stamp and no line
@@ -595,25 +592,59 @@ stall_stamp() (
   assert_equal "$(grep -c '^set$' "$BATS_TEST_TMPDIR/sets")" 2
 }
 
+@test "a landing whose merge queue wait times out leaves queue_stall on its item (ar-11429)" {
+  queue_base
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  printf '%s\n' "$IN_QUEUE" "$IN_QUEUE" "$IN_QUEUE" >"$NOTES_FIXTURE/queue.seq"
+  # The wait is real time and bounds the checks wait too, so it is long enough for that to end first;
+  # one poll as long as the wait makes one read.
+  AGENT_LAND_CHECKS_WAIT_TIMEOUT=5 AGENT_LAND_QUEUE_POLL=5 run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 is still in main's merge queue after 5s"
+  run jq -r .queue_stall < <(agent-queue show ship --json)
+  assert_output 0123456789abcdef
+}
+
+# ar-11107's landing: a deploy removed the target folder an hour-long wait ran from, so the stamp's in-process
+# agent-queue could not find its own checkout and the item was left without one.
+@test "a merge queue wait whose binary is deleted under it still stamps the item (ar-11429)" {
+  queue_base
+  local co="$BATS_TEST_TMPDIR/co" bin
+  bin="$co/.local/src/target/release/agent-land"
+  mkdir -p "${bin%/*}"
+  ln -s "$REPO_ROOT/.config" "$co/.config"
+  ln -s "$REPO_ROOT/.local/lib" "$REPO_ROOT/.local/bin" "$co/.local/"
+  ln -s "$REPO_ROOT/.local/src/agent-land" "$REPO_ROOT/.local/src/fleet" "$co/.local/src/"
+  cp -L "$REPO_ROOT/.local/src/target/release/agent-land" "$bin"
+  mv "$NOTES_FIXTURE/gh.script" "$NOTES_FIXTURE/gh.waited"
+  gh_script <<EOF
+[ "\$1 \$2" != 'api graphql' ] || rm -rf '$co/.local/src/target'
+. "\$NOTES_FIXTURE/gh.waited"
+EOF
+  printf '%s\n' "$IN_QUEUE" "$IN_QUEUE" "$IN_QUEUE" >"$NOTES_FIXTURE/queue.seq"
+  run "$bin" store pr-queue-wait --pr 42 --pr-ref o/r#42 --base main --wait 1 --poll 1 --item ship --busy 75 --tries 1 -- 0123456789abcdef 2026-12-08T00:00:00Z
+  assert_failure 1
+  assert_output --partial "#42 is still in main's merge queue after 1s"
+  [ ! -e "$bin" ] || fail 'the stub deleted no binary'
+  run jq -r .queue_stall < <(agent-queue show ship --json)
+  assert_output 0123456789abcdef
+}
+
 # ar-9819: a checkout reaped under a running landing. A bash started in a deleted cwd prints its "shell-init: ...
 # getcwd" warning. The gh stub is bash, as the fleet's gh wrapper is, and its `bash -c :` after the error is the
 # wrapper's helpers, whose warnings came after gh's own error, so lastline named the warning (#5627's landing);
 # the rm on PATH is a script, as Claude's rm-guard is, whose warning after a good read reached jq.
-# reaped_run CMD...: CMD (pr_op, or queue_wait) run from a cwd deleted under it, with no -R (a landing with no
-# --repo and no pr: on its item), in a subshell: the libs stay out of the test shell, whose bats-support fail
-# the entry's would replace.
+# reaped_run OP [ARG...]: the store op run on o/r#42 from a cwd deleted under it, with no -R (a landing with no --repo and no
+# pr: on its item).
 reaped_run() (
   mkdir -p "$BATS_TEST_TMPDIR/guard" && printf '#!/usr/bin/env bash\nexec /usr/bin/env -i PATH=/usr/bin:/bin rm "$@"\n' >"$BATS_TEST_TMPDIR/guard/rm"
   chmod +x "$BATS_TEST_TMPDIR/guard/rm" && PATH="$BATS_TEST_TMPDIR/guard:$PATH"
-  source_untraced "$REPO_ROOT/.local/src/agent-land/agent-land"
-  . "$REPO_ROOT/.local/lib/scratch.sh"
-  pr=42 pr_ref=o/r#42 repo='' base=main R=() CHECKS_WAIT_TIMEOUT=${WAIT_S:-60} QUEUE_POLL=0 LAND_T0=$SECONDS SCRATCH=$BATS_TEST_TMPDIR
   mkdir "$BATS_TEST_TMPDIR/wt" && cd "$BATS_TEST_TMPDIR/wt" && rmdir "$BATS_TEST_TMPDIR/wt" || exit 9
-  "$@" 3>/dev/null
+  "$LAND" store "$1" --pr 42 --pr-ref o/r#42 --repo '' "${@:2}" 3>/dev/null
 )
 
-# queue_wait HEAD SINCE: the store's queue wait with the landing's PR, as the merge runs it; its progress (stdout) dropped.
-queue_wait() { land_store pr-queue-wait --pr "$pr" --pr-ref "$pr_ref" --repo '' --base "$base" --wait "$CHECKS_WAIT_TIMEOUT" --poll "$QUEUE_POLL" --busy 75 --tries 1 -- "$@" >/dev/null; }
+# queue_wait HEAD SINCE: the queue wait of a reaped landing; its progress (stdout) dropped.
+queue_wait() { reaped_run pr-queue-wait --base main --wait "${WAIT_S:-60}" --poll 0 --busy 75 --tries 1 -- "$@" >/dev/null; }
 
 @test "a queue read from a reaped worktree reads gh's own error: a network error is read again, a good read and the checks wait parse, any other error names gh's own, never the getcwd warning" {
   gh_script <<'STUB'
@@ -626,7 +657,7 @@ STUB
   echo 'Post "https://api.github.com/graphql": read tcp 10.0.0.2:4242->140.82.112.6:443: read: connection reset by peer' >"$NOTES_FIXTURE/read.err"
   # The read count goes first, before any run prints the output: the bug's own message ends in ": No such file
   # or directory", which tests/fail-before.sh reads as a missing file, so the check on base must fail on the count.
-  reaped_run queue_wait 0123456789abcdef 2026-12-15T00:00:00Z >"$BATS_TEST_TMPDIR/out" 2>&1 || echo "exit $?" >>"$BATS_TEST_TMPDIR/out"
+  queue_wait 0123456789abcdef 2026-12-15T00:00:00Z >"$BATS_TEST_TMPDIR/out" 2>&1 || echo "exit $?" >>"$BATS_TEST_TMPDIR/out"
   assert_equal "$(cat "$NOTES_FIXTURE/reads")" 2
   run cat "$BATS_TEST_TMPDIR/out"
   refute_output --partial 'exit '
@@ -636,13 +667,13 @@ STUB
   assert_output $'o/r api graphql\no/r api graphql'
   # the checks wait runs gh through timeout, past gh(): it too reads from /
   echo 1 >"$NOTES_FIXTURE/reads"
-  run reaped_run pr_op pr-checks-watch 60 60
+  run reaped_run pr-checks-watch -- 60 60
   assert_success
   assert_output $'gate\tpass\t1m\thttps://x'
   # NEGATIVE CONTROL: an error that is not the network's still fails the wait, and names gh's own error.
   rm "$NOTES_FIXTURE/reads"
   echo 'HTTP 401: Bad credentials (https://api.github.com/graphql)' >"$NOTES_FIXTURE/read.err"
-  run reaped_run queue_wait 0123456789abcdef 2026-12-15T00:00:00Z
+  run queue_wait 0123456789abcdef 2026-12-15T00:00:00Z
   assert_failure 1
   assert_output "reading #42's merge queue entry: HTTP 401: Bad credentials (https://api.github.com/graphql)"
 }
@@ -658,7 +689,7 @@ if [ "$n" = 0 ]; then
 fi
 echo '{"data":{"repository":{"pullRequest":{"state":"MERGED"}}}}'
 STUB
-  run reaped_run queue_wait 0123456789abcdef 2026-12-15T00:00:00Z
+  run queue_wait 0123456789abcdef 2026-12-15T00:00:00Z
   assert_success
   assert_equal "$(cat "$NOTES_FIXTURE/reads")" 2
   # A wait whose last read is still rate limited at the deadline says so, never "still in the merge queue", and stamps no
@@ -666,7 +697,7 @@ STUB
   gh_script <<'STUB'
 echo 'GraphQL: API rate limit already exceeded for user ID 4242.' >&2; exit 1
 STUB
-  WAIT_S=1 run reaped_run queue_wait 0123456789abcdef 2026-12-15T00:00:00Z
+  WAIT_S=1 run queue_wait 0123456789abcdef 2026-12-15T00:00:00Z
   assert_failure 1
   assert_output "GitHub rate limited #42's last merge queue read, 1s into the wait, so its state is unread: re-run agent-land to wait again, or read its merge_group run"
 }

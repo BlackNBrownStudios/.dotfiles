@@ -122,10 +122,9 @@ bats_require_minimum_version 1.5.0
   # under the orphan pass's DISPATCH_REAP_GRACE a row counts only once seen orphaned on every count for the grace, the
   # pass's own first-sighting rule: one read of the queue and the board can catch a row between two writes (an item done
   # before agent-land closes its row, a start before its add, a gated owner missing from one board read; ar-6517, 8 fixes
-  # that each carved out one window). With no grace in the conf it is the strict count, as above.
+  # that each carved out one window). Fresh sightings wait; the aged fixture above already cleared it.
   seen="$FLEET_BENCH_DIR/chain.orphans.tsv"
-  printf 'DISPATCH_REAP_GRACE=600\n' > "$BENCH_DISPATCH_CONF"
-  rm -f "$seen"; orphan_row
+  rm -f "$seen"; orphan_row fresh
   run "$SUBJECT" chain --check
   assert_success
   assert_equal "$(cat "$seen")" "$(printf '%s\ngame:g-5\t%s' "$T0" "$T0")"
@@ -142,7 +141,7 @@ bats_require_minimum_version 1.5.0
   BENCH_NOW=$((T0 + 700)) run "$SUBJECT" chain --check
   assert_success
   assert_equal "$(cat "$seen")" $((T0 + 700))
-  orphan_row
+  orphan_row fresh
   BENCH_NOW=$((T0 + 900)) run "$SUBJECT" chain --check
   assert_success
   # a sighting from a count CHAIN_ORPHAN_GAP_S (2h) or more ago restarts: the counts between say nothing of the row;
@@ -151,8 +150,6 @@ bats_require_minimum_version 1.5.0
   run "$SUBJECT" chain --check
   assert_success
   printf '%s\ngame:g-5\t%s\n' $((T0 - 3600)) $((T0 - 7200)) > "$seen"
-  check 'board_orphan_started 1 (max 0)'
-  rm -f "$BENCH_DISPATCH_CONF"; orphan_row
   check 'board_orphan_started 1 (max 0)'
   rm -f "$BENCH_INGEST"
   # while a store sync is behind (store-sync-fresh's probe fails), a row closed on another host reads as an orphan here,
@@ -193,6 +190,7 @@ bats_require_minimum_version 1.5.0
   assert_success
   restore
   jq -c ".rows += [$plan_row]" "$BJSON.ok" > "$BJSON"
+  printf '%s\ngame:g-6\t%s\n' "$T0" "$((T0 - 600))" > "$seen"
   check 'board_orphan_started 1 (max 0)'
   # a merged item whose row is still open
   jq -c '.rows += [{project: "game", owner: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
@@ -223,7 +221,7 @@ bats_require_minimum_version 1.5.0
   open_g2; jq -c '.finished = "2026-10-27T12:00:00Z"' "$DONE.ok" > "$DONE"
   SENTINEL_SINCE=$(date -d 2026-10-27T12:00:01Z +%s) run "$SUBJECT" chain --check
   assert_success
-  # the watch's own probe (--kpi, through chain_snapshot) counts under its watermark too, beside an hour's count without one
+  # the watch's own probe (--kpi, through the snapshot) counts under its watermark too, beside an hour's count without one
   run "$SUBJECT" chain --check --kpi merged_open_rows
   assert_failure 1
   SENTINEL_SINCE=$(date -d 2026-10-27T12:00:01Z +%s) run "$SUBJECT" chain --check --kpi merged_open_rows
@@ -238,17 +236,16 @@ bats_require_minimum_version 1.5.0
   # an item finished within the reap's grace (DISPATCH_REAP_GRACE, 600 here) is a landing still running: agent-land closes
   # its row just after the move to done (ar-6521: ar-7720 done 04:24:45Z, row closed 04:24:59Z, a count at 04:24:51Z read 1)
   fin_at() { open_g2; jq -c --arg f "$(date -u -d "@$((T0 - $1))" +%FT%TZ)" '.finished = $f' "$DONE.ok" > "$DONE"; }
-  printf 'DISPATCH_REAP_GRACE=600\n' > "$BENCH_DISPATCH_CONF"
   fin_at 599
   run "$SUBJECT" chain --check
   assert_success
   # NEGATIVE CONTROL: one finished the whole grace ago is a lost close
   fin_at 600
   check 'merged_open_rows 1 (max 0)'
-  rm -f "$BENCH_DISPATCH_CONF"
-  # with no grace in the conf it is the strict count: one finished a second ago counts
+  # A landing finished a second ago still owns its close.
   fin_at 1
-  check 'merged_open_rows 1 (max 0)'
+  run "$SUBJECT" chain --check
+  assert_success
   # a row another active item still works is that item's to close: agent-land leaves it open for that
   # landing (row_worker); once that item is gone the row counts again (ar-6521: ar-7212, #4377)
   restore; open_g2; item g2-again running high human '{"row":"game:g-2","session":"lab:s2"}' >> "$SANDBOX/items.jsonl"
@@ -426,17 +423,13 @@ bats_require_minimum_version 1.5.0
   grep -q '^board_orphan_started=1$' "$FLEET_BENCH_DIR/chain.0.counts" || fail "the full count lacks the other key"
 }
 
-@test "chain: every function that reads FIX_SINCE is a known reader, so CHAIN_FIX_KEYS names each chain KPI a watermark changes (ar-7458)" {
-  # chain_snapshot hands a key outside CHAIN_FIX_KEYS the count taken with no watermark; a new reader must name its keys there
-  local lib="$REPO_ROOT/.local/src/fleet-bench" readers
-  readers=$(awk 'FNR == 1 { fn = "" } /^[a-z_]+\(\) *\{/ { fn = $1; sub(/\(\).*/, "", fn) } !/^ *#/ && /FIX_SINCE/ && fn != "" { print fn }' "$lib"/lib/*.sh | sort -u | tr '\n' ' ')
-  # pipeline_check reads it for chain-lag, a pipeline watch, not a chain KPI: it hands it to agent-queue stats --fix-since (ar-9864)
-  # reds_counts is a store op now (P247): its native read, native/conf.rs fix_since, keeps reds_unfixed in CHAIN_FIX_KEYS
-  # chain_counts hands it to the native count (--fix-since), whose chain-links and reds-counts read it
-  assert_equal "$readers" "chain_counts chain_snapshot pipeline_check "
-  grep -q 'FIX_SINCE' "$REPO_ROOT/.local/src/fleet/src/bench/native/conf.rs" || fail "the native reds_counts no longer reads FIX_SINCE: drop reds_unfixed below"
-  # the list the test above walks is the one chain_snapshot reads
-  assert_equal "$(sed -n 's/^CHAIN_FIX_KEYS="\(.*\)".*/\1/p' "$lib/fleet-bench")" "untracked_merged_prs merged_open_rows reds_unfixed"
+@test "chain: only the links and reds sections read the fix watermark, so CHAIN_FIX_KEYS names each chain KPI it changes (ar-7458)" {
+  # a snapshot hands a key outside CHAIN_FIX_KEYS the count taken with no watermark; a new reader must name its keys there
+  local rs="$REPO_ROOT/.local/src/fleet/src/bench/native" readers
+  readers=$(awk '/^(pub(\(super\))? )?fn / { fn = $0; sub(/.*fn /, "", fn); sub(/[(<].*/, "", fn) } !/^ *\/\// && !/r\.fix = / && /r\.fix/ { print fn }' "$rs/chain_run.rs" | sort -u | tr '\n' ' ')
+  assert_equal "$readers" "links reds "
+  grep -qF 'const FIX: [&str; 2] = ["links", "reds"];' "$rs/chain_run.rs" || fail "the fix-only count no longer runs exactly the sections that read the watermark"
+  grep -qF 'pub const CHAIN_FIX_KEYS: &str = "untracked_merged_prs merged_open_rows reds_unfixed";' "$rs/conf.rs" || fail "CHAIN_FIX_KEYS changed: walk the new keys in the watermark test above"
 }
 
 @test "chain: SENTINEL_SINCE starts the merged-PR links at a watch's fix, and a PR merged after the fix still trips (negative control)" {

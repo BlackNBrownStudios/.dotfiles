@@ -20,6 +20,7 @@ agent-hold set	kblab hold repo
 agent-hold set	kblab hold set
 agent-hold show	kblab hold show
 agent-land	kblab land merge
+agent-land unjam	kblab land unjam
 agent-notify	kblab notify send
 agent-notify flush	kblab pager flush
 agent-notify open	kblab notify open
@@ -119,6 +120,11 @@ lessons archive	kblab lessons archive
 lessons pick	kblab lessons list
 machine-mode	kblab setting mode
 machine-mode	kblab setting mode-set
+mem0 add	kblab memory add
+mem0 drop	kblab memory drop
+mem0 search	kblab memory search
+mem0 set	kblab memory set
+mem0 show	kblab memory show
 notes backlog --add	kblab note backlog-file
 notes board	kblab board open
 notes board --json	kblab board show
@@ -127,6 +133,9 @@ notes focus mv	kblab note focus-move
 notes focus start	kblab note focus-start
 notes inbox add	kblab note inbox-capture
 notes inbox restore	kblab intake captures-restore
+notes knowledge list	kblab knowledge list
+notes knowledge search	kblab knowledge search
+notes knowledge show	kblab knowledge show
 notes meeting new	kblab note meeting-create
 notes outbox add	kblab inbox add
 notes outbox drop	kblab intake outbox-drop

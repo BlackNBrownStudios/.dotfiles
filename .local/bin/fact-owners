@@ -118,7 +118,8 @@ def owned_files():
     ls = subprocess.run(["git", "-C", ROOT, "ls-files", "--"] + TREES, capture_output=True, text=True).stdout.split("\n")
     out = []
     for f in ls:
-        if not f or re.search(r"\.(md|svg|bats)$", f):
+        # usage.txt and dry.txt are text a tool prints, as the `echo` lines a row's pattern skips are.
+        if not f or re.search(r"\.(md|svg|bats)$|/(usage|dry)\.txt$", f):
             continue
         p = os.path.join(ROOT, f)
         if os.path.islink(p):

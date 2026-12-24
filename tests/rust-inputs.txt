@@ -17,6 +17,7 @@
 .local/src/agent-web   tests/agent-web/phone/
 .local/src/agent-web   .local/bin/agent-web-shot
 .local/src/fleet       .config/agent-panel/time-use.conf
+.local/src/fleet       .local/src/tmux/lib/worktree-repo.sh
 .local/src/hub-core    .config/fleet-sessions/state.conf
 .local/src/hub-core    .config/fleet-dispatch/kinds.json
 .local/src/agent-core  .local/lib/agent-proof.sh
@@ -54,13 +55,13 @@
 .local/src/hub-core    tests/agent-web/tilecast-schema.sh
 .local/src/hub-core    .config/areas/groups
 .local/src/hub-core    .config/spend-work/classes
-.local/src/fleet       .local/src/agent-land/
 .local/src/fleet       .local/src/agent-usage/
 .local/src/fleet       .local/src/fleet-bench/
 .local/src/fleet       .local/src/fleet-dispatch/
-.local/src/fleet       .local/src/agentctl-session-outcomes/
+.local/src/fleet       .local/src/judge-eval/
 .local/src/fleet       .local/src/release-state/
 .local/src/fleet       .local/lib/end-reasons.conf
+.local/src/fleet       .local/lib/chain-kpis.conf
 .local/src/fleet       .local/lib/board-keys.sh
 .local/src/fleet       .local/lib/test-pick.sh
 .local/src/fleet       .local/lib/triage-routes.sh
@@ -84,6 +85,7 @@
 .local/src/project-map tests/fixtures/project-visibility.tsv
 .local/src/notes-cli   .config/priority/priorities.json
 .local/src/kblab       .local/bin/agentctl
+.local/src/kblab       .local/bin/settings
 .local/src/kblab       tests/fixtures/kblab-routes.tsv
 .local/src/kblab       tests/fixtures/kblab-verbs.tsv
 # The workspace's manifest and lock (ar-10965): every member builds from them.

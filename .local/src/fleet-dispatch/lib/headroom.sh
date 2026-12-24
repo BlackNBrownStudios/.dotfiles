@@ -72,7 +72,7 @@ headroom_now() {
     | .held_kind = (if $gid != "" then $gid else .held // "" | if . == "" or . == "nothing runnable" then null
         elif startswith("live sessions unreadable") then "state" elif startswith("pace target") then "pace"
         elif startswith("run units") then "units" else null end end)
-    # The load the gate judged when it held on load (`store over-pace`: the pace reading plus what the
+    # The load the gate judged when it held on load (pace.rs over_pace: the pace reading plus what the
     # recent starts will add), so the pause line never prints a lower live reading beside it.
     | .load_at_hold = (if .held_kind == "machine" and (.held | startswith("load ")) and .load != null and .load_pending != null then (.load + .load_pending) * 100 | round / 100 else null end)' | held_by_join "$held_rec"
 }

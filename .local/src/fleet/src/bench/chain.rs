@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 /// A KPI the source of which could not be read (a `None` input) prints `?`.
 const UNREAD: &str = "?";
 
-/// One chain_links reading: the clock and windows, and each source as the bash read it
+/// One chain_links reading: the clock and windows, and each source as its caller read it
 /// (`None` where its command did not answer).
 pub struct Links {
     pub t: i64,

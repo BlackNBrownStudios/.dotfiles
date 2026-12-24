@@ -21,7 +21,7 @@ load 'fleet_dispatch_run_harness_part2'
   # The same rows `hosts --json` prints, so a reader of the file and of the verb agree.
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
   assert_equal "$(jq -c '[.name, .max_live]' <<<"$output")" "$(jq -c '.[0] | [.name, .max_live]' "$snap")"
-  # stuck_on is one ssh per worker and the bar reads no stuck, so the snapshot leaves it null.
+  # the stuck count (hostrows.rs) is one ssh per worker and the bar reads no stuck, so the snapshot leaves it null.
   jq -e '.[0].stuck == null' "$snap" >/dev/null || fail "the snapshot counted stuck items: $(cat "$snap")"
   [ -z "$(ls "${snap%/*}" | grep '^hosts\.json\.')" ] || fail "a temp file was left behind: $(ls "${snap%/*}")"
 }
@@ -258,7 +258,7 @@ load 'fleet_dispatch_run_harness_part2'
   refute_output --partial 'no repo to cut a worktree from'
   assert_output --partial 'started queue item fix-menu on razer-laptop'
   mask_sid "$NOTES_FIXTURE/calls.log"
-  assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-menu AGENT_QUEUE_SID=SID $LAUNCH_ENV"
+  assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-menu AGENT_QUEUE_SID=SID ${PINNED_ENV}"
   # Negative control: a local start still needs the checkout here.
   agent-queue add --project game --slug fix-hud --priority high "Fix the hud" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-hud
@@ -319,8 +319,8 @@ load 'fleet_dispatch_run_harness_part2'
   [ -f "$wh/.agent/plans/_live/fix-plan.md" ] || fail "the plan is not on the worker: $output"
   assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: "
   local pull wtnew
-  pull=$(grep -n '^systemd-run --user --wait --quiet --collect store-sync$' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)
-  wtnew=$(grep -n '^wt new --host razer-laptop' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)
+  pull=$(grep -n '^systemd-run --user --wait --quiet --collect store-sync$' "$NOTES_FIXTURE/calls.log" | awk 'NR<=1' | cut -d: -f1)
+  wtnew=$(grep -n '^wt new --host razer-laptop' "$NOTES_FIXTURE/calls.log" | awk 'NR<=1' | cut -d: -f1)
   [ -n "$pull" ] && [ -n "$wtnew" ] && [ "$pull" -lt "$wtnew" ] || fail "the worker's pull did not run before wt new (pull=$pull wt=$wtnew)"
   # NEGATIVE CONTROL: a plan the worker already holds costs no pull.
   : > "$NOTES_FIXTURE/calls.log"
@@ -328,7 +328,7 @@ load 'fleet_dispatch_run_harness_part2'
   sed -i "/^mode:/a plan: $plan" "$(qitem queued fix-hud)"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-hud --host razer-laptop
   assert_success
-  wtnew=$(grep -n '^wt new --host razer-laptop' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)
+  wtnew=$(grep -n '^wt new --host razer-laptop' "$NOTES_FIXTURE/calls.log" | awk 'NR<=1' | cut -d: -f1)
   [ -n "$wtnew" ] && [ "$(head -n "$wtnew" "$NOTES_FIXTURE/calls.log" | grep -c '^systemd-run ')" = 0 ] || fail "a plan on the worker still pulled before the pane: $(cat "$NOTES_FIXTURE/calls.log")"
   # A plan outside the store's plans is no store file: the start does not wait on a sync that never carries it.
   printf '# plan\n' > "$HOME/loose-plan.md"

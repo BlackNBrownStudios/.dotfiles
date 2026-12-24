@@ -8,9 +8,9 @@ pub(super) mod prs;
 mod tests;
 
 use super::due::{self, When};
+use super::lessons::{self, Lesson};
 use crate::json::{self, Value};
 use agent_core::forge::remote::{store_host_read, store_key, Hosts};
-use agent_core::store::env_dir;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -99,14 +99,15 @@ pub(super) struct Notes {
 impl Inputs {
     /// `due`'s inputs, read. Err is an input a run cannot go on without.
     pub fn load(asked: Asked) -> Result<Inputs, String> {
-        let (sigs, sigs_note) = metrics::lesson_sigs(&env_dir("SO_LESSONS_DIR", "lessons"));
+        let (sigs, part) = lessons::sigs(&lessons::dir());
+        let sigs_note = part.then(|| format!("{}, its hits are not counted", lessons::PART));
         let mut inputs = Inputs {
             all: asked.all,
             when: asked.when,
             due: asked.due,
             seen: asked.seen,
             landed: asked.landed,
-            sigs,
+            sigs: sigs.iter().map(Lesson::dated).collect(),
             repos: Repos::load(asked.map)?,
             metrics: BTreeMap::new(),
             time_use: BTreeMap::new(),

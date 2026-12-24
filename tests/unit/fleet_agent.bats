@@ -3,7 +3,7 @@
 # answers on, the volumes that hold every login, only the authorized_keys file, a cpuset so nproc
 # inside is honest), that it reuses a container only when nothing it was started with changed, that
 # `down` never removes a volume, and that the CI smoke still finds probe_hosts' readiness probe in
-# fleet-dispatch, so a reworded probe fails here and not only in the image job. Also which paths run the image
+# the fleet crate, so a reworded probe fails here and not only in the image job. Also which paths run the image
 # job (.github/workflows/fleet-agent.yml).
 
 setup() {
@@ -104,7 +104,7 @@ STUB
   assert_output --partial 'usage: fleet-agent up|down|status|shell'
 }
 
-@test "the smoke reads probe_hosts' readiness probe out of fleet-dispatch" {
+@test "the smoke reads probe_hosts' readiness probe out of the fleet crate" {
   run "$REPO_ROOT/tests/fleet-agent-smoke.sh" --probe
   assert_success
   assert_output --partial 'test -f "$st/.sync/peer" && echo 1 || echo 0'

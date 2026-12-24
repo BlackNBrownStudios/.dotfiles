@@ -561,6 +561,64 @@ EOF
   assert_equal "$(jq -c '.agents[0] | [.total.verdicts, .calls.n]' <<<"$output")" '[1,1]'
 }
 
+@test "a store read that fails refuses the run by name, never a score from fewer calls (ar-11011)" {
+  # the entry in a checkout of its own, whose front fails the one store op JE_FAIL names
+  local l="$HOME/co/.local" op; mkdir -p "$l/src/judge-eval" "$l/bin"
+  cp "$REPO_ROOT/.local/src/judge-eval/judge-eval" "$l/src/judge-eval/judge-eval"
+  ln -s "$REPO_ROOT/.local/lib" "$l/lib"; ln -s "$REPO_ROOT/.local/bin/"* "$l/bin/"
+  rm "$l/bin/judge-eval"
+  printf '#!/usr/bin/env bash\n[ "$1 $2" != "store $JE_FAIL" ] || exit 101\nexec "%s" "$@"\n' "$JUDGE_EVAL" > "$l/bin/judge-eval"
+  chmod +x "$l/bin/judge-eval"
+  for op in calls-where every-node; do
+    JE_FAIL="$op" run "$l/src/judge-eval/judge-eval" dispatch-judge --json
+    assert_failure 1
+    assert_output --partial 'could not read which machines make the calls of dispatch-judge'
+  done
+  JE_FAIL=calls run "$l/src/judge-eval/judge-eval" dispatch-judge --json
+  assert_failure 1
+  assert_output --partial "could not read this machine's calls of ask-judge"
+  JE_FAIL=shas run "$l/src/judge-eval/judge-eval" dispatch-judge --json
+  assert_failure 1
+  assert_output --partial 'could not read the lane prompts'
+  # an answer that could not be written, and a call log cut off inside a rotation, each fail their op
+  run bash -c '"$1" store shas dispatch-judge > /dev/full' _ "$JUDGE_EVAL"
+  assert_failure
+  assert_output --partial 'the answer was not written'
+  printf '\037\213\010' > "$AGENTCTL_CALLS.9.gz"
+  run "$JUDGE_EVAL" calls dispatch-judge
+  assert_failure 1
+  assert_output --partial 'the call log does not read whole'
+  rm "$AGENTCTL_CALLS.9.gz"
+  # negative control: with every op answering, the same checkout scores the lane's one call
+  JE_FAIL=none run --separate-stderr "$l/src/judge-eval/judge-eval" dispatch-judge --json
+  assert_success
+  assert_equal "$(jq -c '.agents[0].calls.n' <<<"$output")" 1
+}
+
+@test "a conf value reads as sourced, a trailing comment dropped, and one only a shell can evaluate is refused by name (ar-11011)" {
+  printf 'PROMPT="%s" # the policy\nSCOPE=every-node # each machine\nSCORE=dispatch-queue\n' "$HOME/dispatch-policy.md" > "$AGENTCTL_CONF_DIR/dispatch-judge.conf"
+  FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=gone-box JUDGE_EVAL_PEERS=true run --separate-stderr "$JUDGE_EVAL" dispatch-judge --json
+  assert_success
+  # its one call, under the prompt the commented line names
+  assert_equal "$(jq -c '.agents[0].calls.n' <<<"$output")" 1
+  run --separate-stderr "$JUDGE_EVAL" prompts dispatch-judge
+  assert_success
+  assert_output --partial 'dispatch policy v1'
+  echo 'SCOPE="$(echo every-node)"' >> "$AGENTCTL_CONF_DIR/dispatch-judge.conf"
+  run "$JUDGE_EVAL" dispatch-judge --json
+  assert_failure 1
+  assert_output --partial 'SCOPE in dispatch-judge.conf cannot be read'
+  # another scored lane whose conf only a shell can read costs this one nothing, and is refused when it is asked for
+  printf 'PROMPT="%s"\nSCORE=dispatch-queue\n' "$HOME/dispatch-policy.md" > "$AGENTCTL_CONF_DIR/dispatch-judge.conf"
+  printf 'SCORE=dispatch-queue\n[ -n "$HOME" ] && PROMPT=/p.md\n' > "$AGENTCTL_CONF_DIR/odd-lane.conf"
+  run --separate-stderr "$JUDGE_EVAL" dispatch-judge --json
+  assert_success
+  assert_equal "$(jq -c '.agents[0].calls.n' <<<"$output")" 1
+  run "$JUDGE_EVAL" odd-lane --json
+  assert_failure 1
+  assert_output --partial 'line 2 is a command'
+}
+
 # --- the registry and the runner lanes ------------------------------------------------------
 
 @test "the lanes are the confs that name a SCORE: one without it is not a lane" {
@@ -936,6 +994,21 @@ prompts_fixture() {
   assert_failure 1
   assert_line '=== bare ==='
   [[ "$stderr" == *"bare: its conf names no PROMPT"* ]]
+}
+
+@test "prompts: a runner conf that runs a command but sets no SCORE or PROMPT is no lane, and one that may set one is refused by name" {
+  prompts_fixture
+  printf '[ -d /opt/x ] && WORKDIR=/opt/x\nNOTE=$(echo ")")\n' > "$AGENTCTL_CONF_DIR/plain.conf"
+  printf 'export SCORE=s OTHER\nNOTE=$(echo ")")\nPROMPT="%s"\n' "$HOME/tpl/ask.md" > "$AGENTCTL_CONF_DIR/exported.conf"
+  run "$JUDGE_EVAL" prompts --all
+  assert_success
+  assert_line 'scored by: s'
+  refute_output --partial '=== plain ==='
+  # negative control: a command that may set the PROMPT fails the lane, never skips it
+  printf '[ -d /opt/x ] && PROMPT=/opt/x\n' > "$AGENTCTL_CONF_DIR/plain.conf"
+  run --separate-stderr "$JUDGE_EVAL" prompts --all
+  assert_failure 1
+  [[ "$stderr" == *"PROMPT in plain.conf cannot be read: line 1 is a command"* ]] || fail "stderr: $stderr"
 }
 
 @test "prompts: a lane lists the lines that call it, and the lines that run its command variable" {

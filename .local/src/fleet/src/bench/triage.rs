@@ -1,7 +1,7 @@
 //! The reds helpers fleet-triage calls that read files or the lines native/reds hands them: the
 //! stderr error signatures of the runners' logs (triage_log_rows' rows and log_recent's keys, one
 //! aggregation for both), the failed units' rows and resets, the cc:red_now rows another host
-//! watches, the spent-causes count, the queue items as one array and a watch's last trip.
+//! watches, the queue items as one array and a watch's last trip.
 //! native/reds/live.rs makes the reads that run other programs (log_lines' runs ledger and byte
 //! ranges, failed_units' systemctl, the Prometheus and agent-queue reads). The log lines are bytes, as the awk and sed read them: a stderr log need
 //! not be UTF-8, and its sample is cut at a byte, as `cut -c` cuts.
@@ -11,7 +11,6 @@ use super::watch::{self, Sed};
 use crate::board_keys::BOARD_KEY_ERE;
 use crate::clock::c_space;
 use crate::ere::Ere;
-use crate::triage_files::fresh;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::SystemTime;
@@ -416,16 +415,6 @@ pub fn red_since(prior: &str, items: &str, now: i64, gap: i64) -> (String, BTree
     (text, starts)
 }
 
-/// reds_spent: `reds_spent=<lines>` of the spent-causes file a triage pass rewrites, `?` when
-/// none wrote it in the last `stale_min` minutes or it cannot be read.
-pub fn reds_spent(file: &Path, stale_min: u64, now: SystemTime) -> String {
-    let Some(b) = fresh(file, stale_min, now) else {
-        return "reds_spent=?\n".into();
-    };
-    let n = b.split(|&c| c == b'\n').filter(|l| !l.is_empty()).count();
-    format!("reds_spent={n}\n")
-}
-
 /// watch_since: the epoch Sentinel's `<watch>.since` holds, when its first line is all digits;
 /// `Ok(None)` when it is not or the file is missing (a watch that never tripped), `Err` when it
 /// cannot be read.
@@ -611,7 +600,7 @@ impl WatchReds {
     }
 
     fn state_file(&self, n: &str, ext: &str) -> Option<String> {
-        watch::cat(&format!("{}/{n}.{ext}", self.ctx.state))
+        crate::text::cat(format!("{}/{n}.{ext}", self.ctx.state))
     }
 
     /// watch_rank: a watch level is its own scale on the priority words: the level's rank, low's
@@ -787,7 +776,7 @@ impl WatchReds {
     pub fn keys(&self, state: &str) -> String {
         let mut out = String::new();
         for (path, n) in listed(&self.ctx.state, ".state") {
-            if watch::cat(&path).as_deref() != Some(state)
+            if crate::text::cat(&path).as_deref() != Some(state)
                 || watch::paused(&self.ctx.watches, &n)
                 || self.off(&n)
             {
@@ -842,7 +831,6 @@ fn what(manifest: &str) -> String {
 mod tests {
     use super::*;
     use crate::test_util::{write, Scratch};
-    use std::time::Duration;
 
     #[test]
     fn log_sig_is_the_head_of_sha1sum_of_runner_tab_line() {
@@ -1059,25 +1047,6 @@ mod tests {
         );
         // a torn or foreign line is skipped
         assert_eq!(red_since("junk\nx\ty\tz\n", "", t3, gap).0, "");
-    }
-
-    #[test]
-    fn reds_spent_counts_a_fresh_file_and_reads_a_stale_or_missing_one_as_unknown() {
-        let d = Scratch::new("triage-reds-spent");
-        let f = d.0.join("triage-spent");
-        write(&f, "a\tk\tx\n\nb\tk\ty");
-        let now = SystemTime::now();
-        assert_eq!(reds_spent(&f, 60, now), "reds_spent=2\n");
-        assert_eq!(
-            reds_spent(&f, 60, now + Duration::from_secs(3600)),
-            "reds_spent=?\n"
-        );
-        // a file written ahead of the clock is fresh, as find -mmin reads it
-        assert_eq!(
-            reds_spent(&f, 60, now - Duration::from_secs(600)),
-            "reds_spent=2\n"
-        );
-        assert_eq!(reds_spent(&d.0.join("none"), 60, now), "reds_spent=?\n");
     }
 
     #[test]

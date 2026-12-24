@@ -1,13 +1,12 @@
 //! What the native verbs reach outside the store: the paths the bash entry sets (each the
-//! environment's `DISPATCH_*` value, else the entry's default), the conf keys a verb reads, and the
-//! programs it runs. A path or key keeps its bash home until the entry goes (P239): the entry and
+//! environment's `DISPATCH_*` value, else the entry's default), and the programs it runs.
+//! A path keeps its bash home until the entry goes (P239): the entry and
 //! these defaults name the same files. adopt-prs and validate reach the dispatch journal
 //! (logline) and the forge reads of the shared forge-pr.sh through the `forge-pr` program over
 //! dispatch's project map, each the way their bash reached it. Every queue call runs in this process
 //! (`queue`), as every landing does (land/landing.rs).
 
 use crate::ask::sys::{run, Opt, Ran};
-use crate::call::say;
 use crate::json::{self, Value};
 use crate::kept::Call;
 use crate::planlinks::{Commands, Feeds};
@@ -26,12 +25,12 @@ fn under_home(rel: &str) -> String {
     agent_core::session::home().join(rel).display().to_string()
 }
 
-fn or_home(name: &str, rel: &str) -> String {
+pub(super) fn or_home(name: &str, rel: &str) -> String {
     var(name).unwrap_or_else(|| under_home(rel))
 }
 
 /// `${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}`: this machine's dispatch state.
-fn state() -> String {
+pub(super) fn state() -> String {
     or_home("FLEET_DISPATCH_STATE", ".local/state/agentctl/dispatch")
 }
 
@@ -124,67 +123,6 @@ pub fn lane_log(name: &str, file: &str) -> String {
     })
 }
 
-/// A conf line `DISPATCH_X=value`, quotes off, as dispatch_conf_pairs' sed reads it: a line with
-/// anything after its closing quote but blanks (a trailing comment) sets nothing.
-fn conf_line(l: &str) -> Option<(&str, &str)> {
-    let (k, rest) = l.split_once('=')?;
-    let name_ok = k.strip_prefix("DISPATCH_").is_some_and(|n| {
-        n.bytes()
-            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
-    });
-    if !name_ok {
-        return None;
-    }
-    let rest = rest.strip_prefix(['"', '\'']).unwrap_or(rest);
-    let end = rest.find(['"', '\'']).unwrap_or(rest.len());
-    let (v, tail) = rest.split_at(end);
-    let tail = tail.strip_prefix(['"', '\'']).unwrap_or(tail);
-    tail.chars().all(char::is_whitespace).then_some((k, v))
-}
-
-/// The value in force for each of `keys`, as dispatch_conf_load sets it: the environment's when the
-/// variable is set (empty too), else a live `dispatch.*` override, else the conf's first line of it.
-/// A key nothing sets is exit 78 naming each, as the conf is the one home of the tuning.
-pub fn conf(keys: &[&str]) -> Result<Vec<String>, i32> {
-    let file = var("DISPATCH_CONF")
-        .unwrap_or_else(|| under_home(".config/agentctl/agents/fleet-dispatch.conf"));
-    let mut pairs: Vec<(String, String)> = vec![];
-    if keys.iter().any(|k| std::env::var_os(k).is_none()) {
-        let s = crate::front::settings().map_err(|e| {
-            say(TOOL, &e);
-            EX_CONFIG
-        })?;
-        let ov = s.overrides("dispatch").map_err(|e| {
-            say(TOOL, &e);
-            EX_CONFIG
-        })?;
-        pairs.extend(ov.into_iter().map(|(k, v)| (s.conf_name(&k), v)));
-        let text = std::fs::read(&file).unwrap_or_default();
-        let text = String::from_utf8_lossy(&text);
-        pairs.extend(
-            text.lines()
-                .filter_map(conf_line)
-                .map(|(k, v)| (k.to_string(), v.to_string())),
-        );
-    }
-    let mut out = vec![];
-    let mut missing = vec![];
-    for k in keys {
-        match std::env::var(k)
-            .ok()
-            .or_else(|| pairs.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()))
-        {
-            Some(v) => out.push(v),
-            None => missing.push(*k),
-        }
-    }
-    if !missing.is_empty() {
-        eprintln!("{TOOL}: {file} does not set {} (each a bare KEY=VALUE line, no trailing comment); that conf is the one home of the dispatch tuning and the code holds no default", missing.join(" "));
-        return Err(EX_CONFIG);
-    }
-    Ok(out)
-}
-
 /// `$(words 2>/dev/null)`: the child's stdout, its trailing newlines cut, and its exit.
 pub fn read(words: &[&str], stdin: Option<&str>) -> Ran {
     let mut r = run(
@@ -226,13 +164,18 @@ pub fn logline(msg: &str) {
     run(&["logger", "-t", TOOL, "--", msg], &Opt::silent());
 }
 
+/// `claude-acct <args>`, run in this process: its exit and both streams.
+pub fn acct(args: &[&str]) -> Ran {
+    call_ran(crate::acct::TOOL.call(args))
+}
+
 /// `agent-queue <args>`, run in this process and not started yet.
 pub fn queue(args: &[&str]) -> Call {
     crate::queue::TOOL.call(args)
 }
 
-/// What a queue call left, both streams kept, as a child's.
-pub fn queue_ran(call: Call) -> Ran {
+/// What a call left, both streams kept, as a child's.
+pub fn call_ran(call: Call) -> Ran {
     let r = call.run();
     Ran {
         code: r.rc,
@@ -243,7 +186,7 @@ pub fn queue_ran(call: Call) -> Ran {
 
 /// `$(agent-queue <args> 2>/dev/null)`: its stdout, the trailing newlines cut, and its exit.
 pub fn queue_read(args: &[&str]) -> Ran {
-    let mut r = queue_ran(queue(args));
+    let mut r = call_ran(queue(args));
     r.out.truncate(r.out.trim_end_matches('\n').len());
     r
 }
@@ -329,6 +272,12 @@ pub fn map_path() -> PathBuf {
         })
 }
 
+/// The project map (project-map.json), null when unreadable.
+pub(crate) fn project_map() -> crate::json::Value {
+    let text = std::fs::read_to_string(map_path()).unwrap_or_default();
+    crate::json::parse(&text).unwrap_or(crate::json::Value::Null)
+}
+
 /// `forge-pr <words>`: one function of the shared forge-pr.sh, read over dispatch's map, as the
 /// entry's `PROJECT_MAP_FILE=$DISPATCH_PROJECT_MAP` made every registry lookup read it.
 /// `loud` keeps its stderr, which only the files read passed through in the bash.
@@ -389,23 +338,6 @@ pub fn id_word(w: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_conf_line_sets_its_key_with_quotes_off_and_no_trailing_comment() {
-        assert_eq!(conf_line("DISPATCH_A=3"), Some(("DISPATCH_A", "3")));
-        assert_eq!(
-            conf_line("DISPATCH_TAGS=\"#size/s #low\"  "),
-            Some(("DISPATCH_TAGS", "#size/s #low"))
-        );
-        assert_eq!(conf_line("DISPATCH_B='x'"), Some(("DISPATCH_B", "x")));
-        // an unquoted value keeps its trailing blanks, as the sed's greedy class does
-        assert_eq!(conf_line("DISPATCH_C=7 "), Some(("DISPATCH_C", "7 ")));
-        // NEGATIVE CONTROL: a trailing comment, another prefix, a lower-case name
-        assert_eq!(conf_line("DISPATCH_D=\"1\" # why"), None);
-        assert_eq!(conf_line("OTHER_E=1"), None);
-        assert_eq!(conf_line("DISPATCH_f=1"), None);
-        assert_eq!(conf_line("# DISPATCH_G=1"), None);
-    }
 
     #[test]
     fn words_are_the_harness_and_session_id_shapes() {

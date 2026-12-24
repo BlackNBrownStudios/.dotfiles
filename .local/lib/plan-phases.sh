@@ -258,19 +258,13 @@ plan_epic_propose() { _pp_store plan-epic-propose --board "$(project_board "$2")
 
 # epic_plans -> one JSON line per plan whose `epic:` line names an epic: {file, epic, phases}, from
 # the colon-separated PLAN_DIRS, each store read once. fleet-bench epics (in process, fleet src/bench/native/epics_run.rs) and
-# fleet-dispatch take_epic both read an epic's plans here. Rust: queue/epicplans.rs (ar-1737, ar-7871, ar-9942).
+# fleet-dispatch's take_epic.rs both read an epic's plans here. Rust: queue/epicplans.rs (ar-1737, ar-7871, ar-9942).
 epic_plans() { _pp_store epic-plans --dirs "$PLAN_DIRS"; }
 
 # plan_rows <plan file> -> each `<code>-<N>` on the plan's lowercase `rows:` line, one a line: the
 # open rows the plan answers (a request row like ucp-134), which close once the plan's last phase
-# lands (plan_rows_due), so the row the human filed closes with the work and not by hand.
+# lands (fleet plans::rows_due), so the row the human filed closes with the work and not by hand.
 plan_rows() { _pp_store plan-rows -- "$1"; }
-
-# plan_rows_due <plan file> -> its rows (plan_rows) once nothing of the plan is left to run, the one test of
-# when a plan's rows close: agent-land once it ticks the last phase, and agent-queue when an item closes ok on a
-# plan already finished (a last phase other work landed, closed by its session or settle_landed; ar-6517).
-# rc 0 with the ids; 1 with a phase open or no rows: line; 2 superseded; 3 a deferred phase (its rows wait).
-plan_rows_due() { _pp_store plan-rows-due -- "$1"; }
 
 # plan_for_row <row id> [<item>] -> the one approved plan a hand session worked for a board row, else nothing: the
 # plan file named for the row or the item (_live/<id>.md), or one in the approved ledger whose `# ` title opens with
@@ -371,7 +365,7 @@ plan_loose_phase_text() {
 
 # plan_row_task <plan file> -> the brief of the one board row `agent-queue add --plan` filed, before
 # ar-5605, when it might not queue: the plan's absolute path in one fixed sentence, which
-# fleet-dispatch's promote still reads back (plan_row_plan) to file the chain of a row left open.
+# fleet-dispatch's promote still reads back (promote.rs) to file the chain of a row left open.
 plan_row_task() {
   printf "Run the open phases of the approved plan %s in order, one PR each, marking each done in the plan's ## Phases." "$1"
 }
@@ -380,13 +374,6 @@ plan_row_task() {
 # store op plan-headings): the first `# ` line outside a leading `---` front matter block and code fences, `#`, `<`, `>`
 # and non-ASCII dropped, spaces squeezed. One call reads thousands of plans (sessions).
 plan_headings() { _pp_store plan-headings; }
-
-# plan_row_plan <text> -> the plan a plan row's brief names (plan_row_task), whether or not that file
-# still exists (a caller that queues it checks); nothing for any other text.
-plan_row_plan() {
-  local re='(^|[[:space:]])Run the open phases of the approved plan (/.+\.md) in order, one PR each'
-  [[ "$1" =~ $re ]] && printf '%s\n' "${BASH_REMATCH[2]}"
-}
 
 # _epic_line <key> [<file>]: the one parse of an epic id after `<key>:`, outside code fences, so an
 # example in a fence is no epic. Reads stdin with no file: plan-standard.sh holds the plan as text.

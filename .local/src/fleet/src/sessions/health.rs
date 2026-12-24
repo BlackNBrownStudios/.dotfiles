@@ -178,13 +178,14 @@ pub fn main_health(p: &Pass, dir: &str, r: &Rules) -> String {
         return "OK".into();
     };
     let blame = p.file(&format!("blame_{slug}"));
-    let line = pass_fill(
-        &p.file(&format!("main_{slug}")),
-        || match agent_core::forge::remote::git(dir, &["remote", "get-url", "origin"]) {
-            Some(url) => health_fill(p, dir, &url, &blame, r),
-            None => "OK\n".into(),
-        },
-    );
+    let line =
+        pass_fill(
+            &p.file(&format!("main_{slug}")),
+            || match agent_core::forge::remote::name_url(dir) {
+                Some(url) => health_fill(p, dir, &url, &blame, r),
+                None => "OK\n".into(),
+            },
+        );
     let head: Vec<&str> = line
         .lines()
         .next()

@@ -139,7 +139,7 @@ lane_event() {
 @test "start --item of a validate item stacked on another repo's open PR cuts its worktree in that PR's repo (ar-2940)" {
   stacked_pair
   project tools alpha "$SANDBOX/repos/tools"
-  # Real checkouts: stack_base tells repos apart by their git common dir, and moves nothing it cannot read.
+  # Real checkouts: store stack-base tells repos apart by their git common dir, and moves nothing it cannot read.
   mkdir -p "$SANDBOX/repos/game" "$SANDBOX/repos/tools"
   git init -q "$SANDBOX/repos/game"; git init -q "$SANDBOX/repos/tools"
   git -C "$SANDBOX/repos/tools" remote add origin git@github.com:Org/tools.git

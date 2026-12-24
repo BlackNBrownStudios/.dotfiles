@@ -93,23 +93,6 @@ load 'release_state/common'
   assert_equal "$(jq -c '[.links.workflows.infra.files[] | [.path, .deploy]]' "$RELEASE_STATE_DIR/state.json")" '[[".github/workflows/bump.yml",true],[".github/workflows/checks.yml",false],[".github/workflows/roll.yml",true]]'
 }
 
-@test "link facts: an agent-core that does not run pick uncomment keeps the raw file, so a marker over-reads, never misses (P199)" {
-  # A copy of release-state's bash entry whose libs sit beside an agent-core that fails: uncomment.sh
-  # runs the one beside it, and every other bin (the release-state front among them) links to the real one.
-  local fix="$SANDBOX/rs" b
-  mkdir -p "$fix/.local/bin" "$fix/.local/src/release-state" "$CLONE/.github/workflows"
-  cp -r "$REPO_ROOT/.local/lib" "$fix/.local/"
-  cp "$REPO_ROOT/.local/src/release-state/release-state" "$fix/.local/src/release-state/"
-  for b in "$REPO_ROOT"/.local/bin/*; do [ -e "$fix/.local/bin/${b##*/}" ] || ln -s "$b" "$fix/.local/bin/${b##*/}"; done
-  ln -sfn /bin/false "$fix/.local/bin/agent-core"
-  printf 'name: Roll\njobs:\n  t:\n    steps:\n      - run: kubectl apply -f k8s\n' > "$CLONE/.github/workflows/roll.yml"
-  git -C "$CLONE" add -A; git -C "$CLONE" commit -qm wf; git -C "$CLONE" push -q origin main 2>/dev/null
-  git -C "$CLONE" remote set-head origin main
-  run "$fix/.local/src/release-state/release-state" refresh
-  assert_success
-  assert_equal "$(jq -c '[.links.workflows.infra.files[] | [.path, .deploy]]' "$RELEASE_STATE_DIR/state.json")" '[[".github/workflows/roll.yml",true]]'
-}
-
 @test "refresh: a front that cannot answer (stale or missing) stops it before any write, never a snapshot read all legacy" {
   local fix="$SANDBOX/rs" b before
   mkdir -p "$fix/.local/bin" "$fix/.local/src/release-state"
@@ -328,6 +311,16 @@ EOF2
   [ "$(jq '.rows | length' "$RELEASE_STATE_DIR/state.json")" = 4 ]
 }
 
+@test "a snapshot that does not parse fails check and show, never reads as no drift" {
+  mkdir -p "$RELEASE_STATE_DIR"
+  echo '{"rows": [' > "$RELEASE_STATE_DIR/state.json"
+  run "$RS" check
+  assert_failure 1
+  assert_output --partial "STALE cannot read the snapshot"
+  run "$RS" show
+  assert_failure 2
+}
+
 @test "an old snapshot fails check as stale" {
   "$RS" refresh >/dev/null
   jq '.generated_epoch -= 7200' "$RELEASE_STATE_DIR/state.json" > "$SANDBOX/s" && mv "$SANDBOX/s" "$RELEASE_STATE_DIR/state.json"
@@ -341,7 +334,20 @@ EOF2
   "$RS" refresh >/dev/null
   run "$RS" show
   assert_success
-  sed -n 3p <<<"$output" | grep -Eq ' drift .*none declared$'
+  grep -Eq ' drift .*none declared$' <<<"$(sed -n 3p <<<"$output")"
+}
+
+@test "a reader that closes the pipe early ends show quietly, never in a panic" {
+  "$RS" refresh >/dev/null
+  # The pipe's one reader is closed before show starts, so its first write always meets a closed pipe.
+  mkfifo "$BATS_TEST_TMPDIR/pipe"
+  exec 7<>"$BATS_TEST_TMPDIR/pipe"
+  exec 8>"$BATS_TEST_TMPDIR/pipe"
+  exec 7>&-
+  run --separate-stderr bash -c 'trap "" PIPE; "$1" show 3>&- >&8 8>&-' _ "$RS"
+  exec 8>&-
+  assert_success
+  [ -z "$stderr" ] || fail "stderr: $stderr"
 }
 
 @test "doctor 4c names a malformed target and a duplicate id" {

@@ -251,27 +251,3 @@ fn a_claimed_repo_the_map_lists_is_held_and_a_stray_one_dropped() {
         ["claims dropped, not in the PR store: o/clone,o/stray"]
     );
 }
-
-#[test]
-fn a_sig_is_read_once_dated_by_its_first_writing() {
-    let dir = Scratch::new("sigs");
-    let a = r"- **2026-10-03** **Name the pid.** It took the server down. <!-- sig:2026-10-09 (^|[;&|]\s*)killall\s -->
-2026-10-02 a lesson with no sig <!-- seen:3 2026-10-02 -->
-- quotes `<!-- sig:2026-10-01 other -->`, then its own <!-- sig:2026-10-04 bare -->
-- <!-- sig:2026-1-04 undated -->";
-    let b = r"- again, in another project <!-- sig:2026-10-02 (^|[;&|]\s*)killall\s -->";
-    write(&dir.0.join("a.md"), a);
-    write(&dir.0.join("b.md"), b);
-    write(&dir.0.join("c.txt"), "<!-- sig:2026-10-01 bare -->");
-    let (sigs, note) = metrics::lesson_sigs(&dir.0);
-    let want = v(
-        r#"[{"sig":"(^|[;&|]\\s*)killall\\s","since":"2026-10-02"},{"sig":"bare","since":"2026-10-04"}]"#,
-    );
-    assert_eq!((&sigs[..], note), (want.items(), None));
-    assert_eq!(metrics::lesson_sigs(&dir.0.join("none")), (vec![], None));
-    // a file that does not read is named, and costs the others nothing
-    std::os::unix::fs::symlink(dir.0.join("gone"), dir.0.join("0.md")).unwrap();
-    let (kept, note) = metrics::lesson_sigs(&dir.0);
-    assert_eq!(kept, sigs);
-    assert!(note.unwrap().starts_with("a lesson file did not read"));
-}

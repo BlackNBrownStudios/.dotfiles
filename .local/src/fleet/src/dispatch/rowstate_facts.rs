@@ -18,7 +18,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::ErrorKind;
 use std::path::Path;
 
-/// `{board_unowned_rows, counts, rows}`, and whether the count is over the bar.
+/// `{board_unowned_rows, counts, rows}`, and whether the count is above 0.
 pub(super) struct Report {
     pub(super) value: Value,
     pub(super) over: bool,
@@ -30,7 +30,6 @@ pub(super) fn report(input: &str) -> Result<Report, String> {
     if r.board.get("open_of").is_none() {
         return Err("notes board --json has no open_of, so no parent row is known".into());
     }
-    let bar = bar()?;
     let list = |name| var(name).split_whitespace().map(String::from).collect();
     let mut facts = Facts {
         gated: gated_rows(&r.board, &var("BOARD_GATED_RE")),
@@ -50,33 +49,13 @@ pub(super) fn report(input: &str) -> Result<Report, String> {
     facts.asked = asked(&facts.gates)?;
     facts.capabilities = capabilities()?;
     let value = Contract::new(&facts, &r.board).report();
-    let over = over(&value, bar);
+    let over = over(&value);
     Ok(Report { value, over })
 }
 
-/// Whether a record's count is over `bar`.
-pub(super) fn over(record: &Value, bar: f64) -> bool {
-    record.at("board_unowned_rows").f() > bar
-}
-
-/// board_unowned_rows_max of the kpi thresholds, a settings store override on top.
-pub(super) fn bar() -> Result<f64, String> {
-    let file = var("KPI_THRESHOLDS");
-    let lines = crate::front::settings()
-        .and_then(|s| s.kpi_lines(Path::new(&file)))
-        .map_err(|e| {
-            agent_core::settings::say(sys::TOOL, &e);
-            "a kpi override in the settings store is malformed"
-        })?;
-    let name = "board_unowned_rows_max";
-    let bar = lines
-        .lines()
-        .find_map(|l| l.strip_prefix(name)?.strip_prefix('='))
-        .filter(|b| !b.is_empty())
-        .ok_or_else(|| format!("no {name} in {file} or the settings store"))?;
-    let whole = bar.bytes().all(|b| b.is_ascii_digit());
-    let n = whole.then(|| bar.parse().ok()).flatten();
-    n.ok_or_else(|| format!("{name} in {file} is not a whole number ({bar})"))
+/// Whether a record's count is above 0, the Board contract's bar.
+pub(super) fn over(record: &Value) -> bool {
+    record.at("board_unowned_rows").f() > 0.0
 }
 
 /// The live items with no row.

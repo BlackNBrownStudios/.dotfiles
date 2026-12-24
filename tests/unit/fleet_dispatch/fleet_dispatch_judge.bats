@@ -368,7 +368,7 @@ judge_n() {
 }
 
 # 2026-11-23 (ar-5954): a returned row gained #at/2026-12-02/0900 after the pass read its gates, and the fill
-# started it anyway: promote ignored every gate tag GATE_ST did not know, so the item had no at: hold.
+# started it anyway: promote ignored every gate tag the pass had not read, so the item had no at: hold.
 @test "promote: a gate the row gained after the pass read its gates is read now, and the row waits on it (ar-5954)" {
   project game beta "$SANDBOX/repos/game"
   row game agent ga-1 "- [ ] fix(game): returned row $T <!-- id:ga-1 -->"
@@ -635,12 +635,12 @@ judge_n() {
   assert_equal "$PROMOTED" ""
   grep -qF -- '- [ ] epic(ui)' "$NOTES_FIXTURE/rows.game.human" || fail "the epic row was started"
   assert_equal "$(grep -c '#requested' "$NOTES_FIXTURE/rows.game.agent")" 2
-  grep -F 'gm-23' "$NOTES_FIXTURE/rows.game.agent" | grep -qvF '#requested' || fail "the l story was tagged #requested"
-  grep -F 'gm-25' "$NOTES_FIXTURE/rows.game.agent" | grep -qvF '#requested' || fail "a story whose kind does not dispatch was tagged #requested"
+  [ -n "$(grep -F 'gm-23' "$NOTES_FIXTURE/rows.game.agent" | grep -vF '#requested')" ] || fail "the l story was tagged #requested"
+  [ -n "$(grep -F 'gm-25' "$NOTES_FIXTURE/rows.game.agent" | grep -vF '#requested')" ] || fail "a story whose kind does not dispatch was tagged #requested"
   # a take that is not the human's Start (a pull after its gate cleared) tags nothing
   epic_fixture gm-31:feat:s
   epic_take > "$SANDBOX/out" || fail "promote failed: $(cat "$SANDBOX/out")"
-  ! grep -F 'gm-31' "$NOTES_FIXTURE/rows.game.agent" | grep -qF '#requested' || fail "a take that was not the human's Start tagged a story"
+  ! grep -qF '#requested' <<<"$(grep -F 'gm-31' "$NOTES_FIXTURE/rows.game.agent")" || fail "a take that was not the human's Start tagged a story"
 }
 
 @test "promote: an epic with an open decide leaf, or no story and no plan, waits and takes nothing" {

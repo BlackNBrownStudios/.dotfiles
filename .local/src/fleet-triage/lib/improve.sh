@@ -227,35 +227,38 @@ cmd_improve() {
 }
 
 # retro_guard_rows -> one "check(lesson): guard <hash>:<TAB>text<TAB>priority" line per lesson whose sig
-# (so_lesson_sigs) hit in BENCH_GUARD_RECUR or more sessions after it was written, or that the dream
-# sweep found again in BENCH_GUARD_SEEN or more sweeps (so_lesson_seen, keyed by its file and title; a
+# hit in BENCH_GUARD_RECUR or more sessions after it was written, or that the dream
+# sweep found again in BENCH_GUARD_SEEN or more sweeps (its seen marker, keyed by its file and title; a
 # lesson with a sig is measured by its sig alone, so one lesson never has two rows):
 # a lesson the fleet keeps relearning wants a hook, test or lint, and the lesson goes once that lands.
+# Both kinds come from BENCH_LESSONS_CMD --seen, which exits non-zero when the lessons cannot be parsed.
 # The text up to its first ", " is the row's title, the rest its detail line (upsert_split), so a
 # ", " in the claim is written "; " to keep the claim and its count in the title.
 # rc 3 when a lesson file did not read: the rows are those of the lessons that did.
 retro_guard_rows() {
-  local sigs seen id claim n min words key rc=0
-  # shellcheck source=/dev/null
-  . "$BENCH_SO_LIB" || return 1
-  sigs=$(so_lesson_sigs) || { [ $? -eq 1 ] && rc=3; } || return 1
-  seen=$(so_lesson_seen) || return 1
-  # both kinds as one row: what the hash is of, the claim, the count, its bar, and the words for it
-  {
-    # bounded: a numeric setting
-    jq -r --argjson min "$BENCH_GUARD_SEEN" --slurpfile sigs <(printf '%s\n' "$sigs") '.[] | select(.seen >= $min)
-      | select(.claim as $c | all($sigs[0][]; .claim != $c))
-      | ["\(.file) \(.title)", .claim, .seen, $min, "was found again in \(.seen) dream sweeps, from \(.file), last \(.last)"] | @tsv' <<<"$seen" &&
-    # bounded: a numeric setting
-    jq -r --argjson min "$BENCH_GUARD_RECUR" --slurpfile o <(outcomes_newest) '
-      .[] as $s | ([$o[] | select(((.lesson_hits // {})[$s.sig] // 0) > 0)] | length) as $n | select($n >= $min)
-      | [$s.sig, $s.claim, $n, $min, "recurred in \($n) sessions, from \($s.file), written \($s.since)"] | @tsv' <<<"$sigs"
-  } | while IFS=$'\t' read -r id claim n min words; do
-    key="check(lesson): guard $(printf '%s' "$id" | sha1sum | cut -c1-8):"
-    printf '%s\t%s lesson "%s" %s; make it a hook, test or lint, then delete the lesson\t%s\n' \
-      "$key" "$key" "${claim//, /; }" "$words" "$( [ "$n" -ge $((min * 2)) ] && echo '#high' || echo '#low')"
-  done || return 1
-  return "$rc"
+  local doc sig claim since file n h key title last
+  doc=$($BENCH_LESSONS_CMD --seen) && jq -e '.lessons and .seen' <<<"$doc" >/dev/null || return 1
+  # bounded: a numeric setting
+  jq -r --argjson min "$BENCH_GUARD_SEEN" '.lessons as $sigs | .seen[] | select(.seen >= $min)
+    | select(.claim as $c | all($sigs[]; .claim != $c)) | [.title, .claim, .file, .last, .seen] | @tsv' <<<"$doc" |
+  while IFS=$'\t' read -r title claim file last n; do
+    h=$(printf '%s %s' "$file" "$title" | sha1sum | cut -c1-8)
+    key="check(lesson): guard $h:"
+    printf '%s\t%s lesson "%s" was found again in %s dream sweeps, from %s, last %s; make it a hook, test or lint, then delete the lesson\t%s\n' \
+      "$key" "$key" "${claim//, /; }" "$n" "$file" "$last" "$( [ "$n" -ge $((BENCH_GUARD_SEEN * 2)) ] && echo '#high' || echo '#low')"
+  done
+  # bounded: a numeric setting
+  jq -r --argjson min "$BENCH_GUARD_RECUR" --slurpfile o <(outcomes_newest) '
+    .lessons[] as $s | ([$o[] | select(((.lesson_hits // {})[$s.sig] // 0) > 0)] | length) as $n
+    | select($n >= $min) | [$s.sig, $s.claim, $s.since, "\($s.project).md", $n] | @tsv' <<<"$doc" |
+  while IFS=$'\t' read -r sig claim since file n; do
+    h=$(printf '%s' "$sig" | sha1sum | cut -c1-8)
+    key="check(lesson): guard $h:"
+    printf '%s\t%s lesson "%s" recurred in %s sessions, from %s, written %s; make it a hook, test or lint, then delete the lesson\t%s\n' \
+      "$key" "$key" "${claim//, /; }" "$n" "$file" "$since" "$( [ "$n" -ge $((BENCH_GUARD_RECUR * 2)) ] && echo '#high' || echo '#low')"
+  done
+  # a lesson file that did not read: the rows above are those of the lessons that did
+  ! jq -e '.unread' <<<"$doc" >/dev/null || return 3
 }
 
 # retro_retire <guard rows> [part]: closes each open lesson row whose lesson left retro_guard_rows, and each

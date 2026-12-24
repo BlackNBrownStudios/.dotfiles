@@ -1,4 +1,4 @@
-//! `fleet-dispatch direct-land <slug> [--rc <n>]`: the tail of a direct run (gateway_launch),
+//! `fleet-dispatch direct-land <slug> [--rc <n>]`: the tail of a direct run (gateway.rs),
 //! outside its sandbox, in its worktree, given the run's exit status. The diff a run that ended
 //! clean left is committed on the worktree's branch, pushed, opened as a PR and landed by agent-land
 //! once checks that ran are green (--ran-checks), with no review; agent-land records the PR on the

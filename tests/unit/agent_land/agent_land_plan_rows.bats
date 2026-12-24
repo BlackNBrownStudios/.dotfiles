@@ -68,6 +68,37 @@ EOF2
   assert_line --index -1 'landed #43'
 }
 
+@test "an item's takes: close before its move to done pulls the rows after it, one held in Waiting too (ar-11160)" {
+  # add --plan gates a phase's other rows #after/ the row it runs on, so they wait there and the move pulls them.
+  jq -n '{rows: [{project: "agent-runtime", owner: "agent", id: "ar-7", state: "doing"},
+                 {project: "agent-runtime", owner: "agent", id: "ar-8", state: "open", tags: ["after/ar-7"]}],
+          waiting: [{project: "agent-runtime", owner: "agent", id: "ar-9", state: "open", section: "waiting", tags: ["after/ar-7"]},
+                    {project: "agent-runtime", owner: "agent", id: "ar-10", state: "open", section: "waiting", tags: ["after/ar-7"]}]}' >"$NOTES_FIXTURE/board.json"
+  item phase 'board:agent-runtime:ar-7' agent '' 'agent-runtime:ar-8 agent-runtime:ar-9'
+  run "$LAND" 42 --item phase
+  assert_success
+  assert_line 'rows: closed ar-8 on agent-runtime'
+  assert_line 'rows: closed ar-9 on agent-runtime'
+  # NEGATIVE CONTROL: ar-10 waits on the same row, but the item does not take it.
+  # The move's record (notes ingest item-moved) comes after the taken rows close and before the item's own row.
+  run sh -c "grep -E 'item-moved .*--to done|done ar-[0-9]' '$LOG' | grep -oE 'to done|done ar-[0-9]+'"
+  assert_output $'done ar-8\ndone ar-9\nto done\ndone ar-7'
+}
+
+@test "a re-run on an item already done closes the rows it takes that the first run left open (ar-11160)" {
+  jq -n '{rows: [{project: "agent-runtime", owner: "agent", id: "ar-7", state: "doing"}]}' >"$NOTES_FIXTURE/board.json"
+  item phase 'board:agent-runtime:ar-7' agent '' 'agent-runtime:ar-8'
+  run "$LAND" 42 --item phase
+  assert_success
+  # NEGATIVE CONTROL: the first run's board feed held no ar-8, so it closed none.
+  run grep -c 'done ar-8' "$LOG"
+  assert_output 0
+  jq -n '{rows: [{project: "agent-runtime", owner: "agent", id: "ar-8", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
+  run "$LAND" 42 --item phase
+  assert_success
+  assert_line 'rows: closed ar-8 on agent-runtime'
+}
+
 @test "loose: a phase whose item filed open rows no phase line takes is refused before the merge, naming both ways out" {
   loose_fixture
   run "$LAND" 42 --item ship --plan "$PLAN" --phase "2. last"
@@ -157,6 +188,7 @@ EOF2
 @test "a queue that cannot be read past the merge leaves the rows open with the command, and the plan still ticks (ar-1793)" {
   printf '%s\n' '# plan' 'rows: ar-9' '' '## Phases' '' '- [ ] 1. only' >"$PLAN"
   jq -n '{rows: [{profile: "personal", project: "agent-runtime", owner: "agent", id: "ar-9", state: "doing"}]}' >"$NOTES_FIXTURE/board.json"
+  export FLEET_TOOL_STUBS="$SANDBOX/bin"   # the landing calls the queue in process (kept.rs)
   mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
   printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != owner-check ] || exit 1' '[ "$1" != close-merged ] || exit 75' 'exec "${0%/*}/agent-queue.real" "$@"' >"$SANDBOX/bin/agent-queue"
   chmod +x "$SANDBOX/bin/agent-queue"
@@ -525,6 +557,32 @@ EOF
   grep -qE -- '- \[x\] stop the load crash .*id:gm-1' "$sheet" || fail "the edited row did not close: $(cat "$sheet")"
 }
 
+@test "end to end: a promoted phase item's other rows, held in Waiting, close as it lands and none starts as a session (ar-11160)" {
+  real_notes_board
+  ln -sf "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"
+  sheet="$dir/README.md"
+  printf '%s\n' '# game' '' 'Version: v1.0.0 #beta' '' '## Inbox' '' '## Tasks' '' '- [ ] feat(menu): the map #high' >"$sheet"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --raw '- [ ] feat(menu): the map #high'
+  assert_success
+  assert_output --partial 'queued game: gm-1'
+  # The rows its phase also takes, as add --plan leaves them, and one it does not take.
+  sed -i 's/^## Tasks$/## Waiting\n- [ ] feat(menu): the doors #high #after\/gm-1 <!-- id:gm-2 -->\n- [ ] feat(menu): the paint #high #after\/gm-1 <!-- id:gm-3 -->\n- [ ] feat(menu): the roof #high #at\/2099-01-01T00:00 <!-- id:gm-4 -->\n\n&/' "$sheet"
+  agent-queue move gm-1 running
+  # Set by hand: these rows were filed after the promote, so it recorded none of them.
+  sed -i 's/^slug: gm-1$/&\ntakes: game:gm-2 game:gm-3/' "$AGENT_QUEUE_DIR"/running/*gm-1.md
+  run "$LAND" 42 --item gm-1
+  assert_success
+  assert_output --partial 'board: closed "gm-1" with pr:o/r#42'
+  for id in gm-1 gm-2 gm-3; do
+    grep -qE -- "- \[x\] .*id:$id\b" "$sheet" || fail "$id did not close: $(cat "$sheet")"
+  done
+  grep -qE -- '- \[ \] .*id:gm-4\b' "$sheet" || fail "a row the item does not take closed: $(cat "$sheet")"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" pull-after gm-1
+  assert_success
+  # ship is the item setup runs in every case; pull-after adds none beside it.
+  assert_equal "$(for st in queued running; do agent-queue list --state "$st" --json; done | jq -r .slug)" ship
+}
+
 @test "end to end: a hand item's story is filed started under its epic by add and closed by agent-land" {
   real_notes_board; export AGENT_CALLER_FAKE='{"kind":"human"}' # a person's own rows are filed, a runner's go to the outbox
 
@@ -670,8 +728,7 @@ EOF
 @test "submodule: run from a subdirectory, the paths are read from the toplevel and the checkout still moves" {
   sub_fixture
   mkdir deep && git merge -q --no-edit main && cd deep
-  . "$REPO_ROOT/.local/lib/submodule-follow.sh"
-  run submodule_follow "$PRE"
+  run gate_alone '{}' submodules "$PRE"
   assert_success
   assert_output "submodule: moved sub from ${C1:0:8} to the new pin ${C2:0:8}"
   [ "$(git -C ../sub rev-parse HEAD)" = "$C2" ]
@@ -688,8 +745,7 @@ EOF
 
 @test "submodule: an old rev that is not a commit says nothing was compared" {
   sub_fixture
-  . "$REPO_ROOT/.local/lib/submodule-follow.sh"
-  run submodule_follow deadbeef
+  run gate_alone '{}' submodules deadbeef
   assert_success
   assert_output --partial 'submodule: no pins compared, deadbeef is not a commit'
 }
@@ -698,10 +754,8 @@ EOF
 # sub_fixture main pins sub at C2 and the PR branch at C1, the stale checkout a merge leaves behind.
 # pins_back runs the shipped gate, with origin/main at main, from the current directory.
 pins_back() {
-  source_untraced "$REPO_ROOT/.local/src/agent-land/agent-land"
-  remote=origin base=main pr=42 dry=1   # dry: a refusal here writes no land-failed event
   git update-ref refs/remotes/origin/main main
-  gate_op pin
+  gate_alone '{"base":"main","pr":"42","clone":'"${clone:-false}"'}' pin
 }
 
 # stale_pin: the PR merges main, then commits the stale checkout it left on C1, as `git add -A` would.
@@ -755,21 +809,11 @@ stale_pin() { git merge -q --no-edit main && git add sub && git commit -q -m 'st
   [ ! -e sub/.git ]
 }
 
-@test "pin: in agent-land's own clone an uninitialised submodule is initialised, then compared (ar-8499)" {
+@test "pin: in a clone or worktree agent-land made an uninitialised submodule is initialised, then compared (ar-8499, ar-11102)" {
   sub_fixture
   stale_pin
   git submodule deinit -q -f sub
-  clone_dir=$SANDBOX/clone run pins_back
-  assert_failure 1
-  assert_output --partial "pin failed: sub pins ${C1:0:8}, an ancestor of origin/main's ${C2:0:8}"
-  [ -e sub/.git ]
-}
-
-@test "pin: in a worktree agent-land cut an uninitialised submodule is initialised, then compared (ar-11102)" {
-  sub_fixture
-  stale_pin
-  git submodule deinit -q -f sub
-  cut_from=$SANDBOX/home run pins_back
+  clone=true run pins_back
   assert_failure 1
   assert_output --partial "pin failed: sub pins ${C1:0:8}, an ancestor of origin/main's ${C2:0:8}"
   [ -e sub/.git ]
@@ -781,7 +825,7 @@ stale_pin() { git merge -q --no-edit main && git add sub && git commit -q -m 'st
   git submodule deinit -q -f sub
   rm -rf .git/modules/sub
   sed -i "s#url = .*#url = $SANDBOX/missing.git#" .gitmodules
-  clone_dir=$SANDBOX/clone run pins_back
+  clone=true run pins_back
   assert_failure 1
   assert_output --partial "its checkout cannot compare them (git submodule update --init -- sub)"
 }
