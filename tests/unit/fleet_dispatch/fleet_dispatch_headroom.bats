@@ -340,9 +340,9 @@ load 'main'
   assert_output --partial "does not set DISPATCH_HOST_MEM_MIN_PCT"
 }
 
-@test "the fixture conf sets exactly DISPATCH_CONF_KEYS, and the code holds no default for any of them" {
+@test "the fixture conf sets exactly DISPATCH_CONF_KEYS and the two optional model pins, and the code holds no default for any of them" {
   [ "$(code_keys | wc -l)" -gt 0 ]
-  assert_equal "$(conf_keys "$REPO_ROOT/tests/fixtures/fleet-dispatch.conf")" "$(code_keys)"
+  assert_equal "$(conf_keys "$REPO_ROOT/tests/fixtures/fleet-dispatch.conf")" "$({ code_keys; printf '%s\n' DISPATCH_OPUS_MODEL DISPATCH_SONNET_MODEL; } | sort)"
   run grep -nE "^: \"\\\$\\{($(code_keys | paste -sd'|')):?=" "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch" "$REPO_ROOT"/.local/src/fleet-dispatch/lib/*.sh
   assert_output ''
 }

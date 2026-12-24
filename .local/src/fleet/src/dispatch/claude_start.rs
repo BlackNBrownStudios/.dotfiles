@@ -16,10 +16,9 @@ use super::{key_text, launch, ready};
 use crate::acct::park::text::account_env;
 use crate::ask::sys::{run, Opt};
 use crate::call::{emit, need, say, Call};
-use crate::dispatch_conf::{Conf, EX_CONFIG};
+use crate::dispatch_conf::{fleet_started, Conf, EX_CONFIG};
 use crate::json::{self, Value};
 use agent_core::conf::shell_quote as q;
-use agent_core::settings::{model_ok, MODEL_WORDS};
 
 /// A start's launch line and what its caller records of it.
 #[derive(Default)]
@@ -90,27 +89,6 @@ fn token_env(dir: &str) -> String {
     } else {
         String::new()
     }
-}
-
-/// The launch-line prefix that says which model the names `opus` and `sonnet` mean in a session the
-/// fleet starts or resumes, its subagents included: settings `dispatch.OPUS_MODEL` and
-/// `dispatch.SONNET_MODEL`. A name with no conf line keeps Claude Code's own meaning, the newest. Only
-/// here, never in .claude/settings.json: the human's own sessions keep the model they pick (ar-11600).
-fn model_env(of: impl Fn(&str) -> Option<String>) -> Result<String, String> {
-    let mut out = String::new();
-    for (key, name) in [
-        ("DISPATCH_OPUS_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL"),
-        ("DISPATCH_SONNET_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL"),
-    ] {
-        let Some(id) = of(key).filter(|v| !v.is_empty()) else {
-            continue;
-        };
-        if !model_ok(&id) {
-            return Err(format!("{key} is '{id}', not {MODEL_WORDS}"));
-        }
-        out += &format!("{name}={} ", q(&id));
-    }
-    Ok(out)
 }
 
 /// claude-telemetry.sh, the one home of a Claude start's export env and of the tools it drops.
@@ -308,10 +286,12 @@ fn start(c: &Call, it: &Value, cwd: &str, model: &str) -> Result<Launch, i32> {
         flags += &dropped_tools(it);
     }
     cmd += &telemetry_env(cwd, &slug);
+    if resume.is_empty() || fleet_started(&key_text(it, "origin")) {
+        let pin = Conf::load().and_then(|c| c.model_env());
+        cmd += &pin.map_err(|why| refuse(EX_CONFIG, &why))?;
+    }
     cmd += &token_env(&dir);
     cmd += &account_env(&dir);
-    let conf = Conf::load().map_err(|why| refuse(EX_CONFIG, &why))?;
-    cmd += &model_env(|k| conf.get(k)).map_err(|why| refuse(EX_CONFIG, &why))?;
     cmd += &format!("{sbx_env}claude");
     if !model.is_empty() {
         cmd += &format!(" --model {}", q(model));
@@ -436,29 +416,6 @@ mod tests {
             assert_eq!(drop_flag(list, task), "", "{task}");
         }
         assert_eq!(drop_flag("", "fix it"), "");
-    }
-
-    #[test]
-    fn a_pinned_name_is_on_the_launch_line_and_an_unset_one_is_not() {
-        let env = |opus: &'static str, sonnet: &'static str| {
-            model_env(|k| match k {
-                "DISPATCH_OPUS_MODEL" => Some(opus.into()),
-                "DISPATCH_SONNET_MODEL" => Some(sonnet.into()),
-                _ => None,
-            })
-        };
-        assert_eq!(
-            env("claude-opus-5-5", "claude-sonnet-5-5").unwrap(),
-            "ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5 ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-5 "
-        );
-        assert_eq!(
-            env("", "claude-opus-9[1m]").unwrap(),
-            "ANTHROPIC_DEFAULT_SONNET_MODEL=claude-opus-9\\[1m\\] "
-        );
-        assert_eq!(model_env(|_| None).unwrap(), "");
-        assert!(env("opus", "")
-            .unwrap_err()
-            .contains("DISPATCH_OPUS_MODEL is 'opus'"));
     }
 
     #[test]

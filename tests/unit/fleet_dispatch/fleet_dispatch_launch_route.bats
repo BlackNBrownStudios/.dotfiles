@@ -19,9 +19,9 @@ load 'main'
   mask_sid "$NOTES_FIXTURE/cmds.log"
   run cat "$NOTES_FIXTURE/cmds.log"
   # The default is claude-telemetry.sh's, the one list every automated start reads.
-  assert_line --index 0 --partial "AGENT_QUEUE_ITEM=plain AGENT_QUEUE_SID=SID ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID --permission-mode"
+  assert_line --index 0 --partial "AGENT_QUEUE_ITEM=plain AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID --permission-mode"
   [ "$(grep -c -- --disallowedTools "$NOTES_FIXTURE/cmds.log")" -eq 1 ] || fail "only plain drops tools: $(cat "$NOTES_FIXTURE/cmds.log")"
-  assert_line --index 4 --partial "AGENT_QUEUE_ITEM=off AGENT_QUEUE_SID=SID ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --session-id SID --permission-mode"
+  assert_line --index 4 --partial "AGENT_QUEUE_ITEM=off AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --session-id SID --permission-mode"
   # A value that is not a list of tool names never reaches the command line.
   agent-queue add --project game --slug bad "fix the header" >/dev/null
   CLAUDE_AUTO_DROP_TOOLS='Bash(rm:*);x' run cmd_start --item bad
@@ -46,11 +46,11 @@ load 'main'
   for s in ci art wfs wf; do cmd_start --item "$s" >/dev/null || fail "start $s"; done
   mask_sid "$NOTES_FIXTURE/cmds.log"
   run cat "$NOTES_FIXTURE/cmds.log"
-  assert_line --index 0 --partial "AGENT_QUEUE_ITEM=ci AGENT_QUEUE_SID=SID ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID"
-  assert_line --index 1 --partial "AGENT_QUEUE_ITEM=art AGENT_QUEUE_SID=SID ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID"
-  assert_line --index 2 --partial "AGENT_QUEUE_ITEM=wfs AGENT_QUEUE_SID=SID ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID"
+  assert_line --index 0 --partial "AGENT_QUEUE_ITEM=ci AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID"
+  assert_line --index 1 --partial "AGENT_QUEUE_ITEM=art AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID"
+  assert_line --index 2 --partial "AGENT_QUEUE_ITEM=wfs AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID"
   # Negative control: the tool named as a word keeps every tool.
-  assert_line --index 3 --partial "AGENT_QUEUE_ITEM=wf AGENT_QUEUE_SID=SID ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --session-id SID"
+  assert_line --index 3 --partial "AGENT_QUEUE_ITEM=wf AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --session-id SID"
 }
 
 
@@ -306,22 +306,25 @@ load 'main'
 }
 
 
-@test "a start and a resume name the pinned Opus and Sonnet models on the launch line, and a bad id starts nothing (ar-11600)" {
-  dispatch_conf DISPATCH_OPUS_MODEL=claude-opus-5-5 DISPATCH_SONNET_MODEL=claude-sonnet-5-5
-  local pin="ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5 ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-5"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" store claude-start --cwd "$SANDBOX" --model opus --account '' <<<'{"slug": "pin", "task": "fix it"}'
+@test "a start and a resume of its session name the pinned Opus and Sonnet models, the human's own resume names none, and a bad id starts nothing (ar-11600)" {
+  local sid=0a0a0a0a-0000-4000-8000-000000000001
+  start() { run "$REPO_ROOT/.local/bin/fleet-dispatch" store claude-start --cwd "$SANDBOX" --model opus --account '' "${@:2}" <<<"{\"slug\": \"pin\", \"task\": \"fix it\"$1}"; }
+  start ''
   assert_success
-  assert_line --index 0 --partial "$pin claude --model opus"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" store claude-start --cwd "$SANDBOX" --model opus --account '' --resume 0a0a0a0a-0000-4000-8000-000000000001 <<<'{"slug": "pin", "task": "fix it"}'
+  assert_line --index 0 --partial "${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus"
+  start ', "origin": "run"' --resume "$sid"
   assert_success
-  assert_line --index 0 --partial "$pin claude --model opus"
-  # Negative control: no line, no pin.
-  dispatch_conf
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" store claude-start --cwd "$SANDBOX" --model opus --account '' <<<'{"slug": "pin", "task": "fix it"}'
+  assert_line --index 0 --partial "${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus"
+  # Negative controls: the human's own conversation (no start gave its item an origin), and no conf line.
+  start '' --resume "$sid"
+  assert_success
+  refute_output --partial ANTHROPIC_DEFAULT_
+  dispatch_conf DISPATCH_OPUS_MODEL= DISPATCH_SONNET_MODEL=
+  start ''
   assert_success
   refute_output --partial ANTHROPIC_DEFAULT_
   dispatch_conf DISPATCH_OPUS_MODEL=opus
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" store claude-start --cwd "$SANDBOX" --model opus --account '' <<<'{"slug": "pin", "task": "fix it"}'
+  start ''
   assert_failure 78
   assert_output --partial "DISPATCH_OPUS_MODEL is 'opus', not a full Claude model id"
 }
