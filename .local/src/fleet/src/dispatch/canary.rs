@@ -1,5 +1,5 @@
 //! `fleet-dispatch canary-close <slug> [--no-start <output>]`: a canary's item closed from its
-//! fleet-bench score, its pane's last step (fleet-triage's canary-queue.sh, launch.sh) once the run
+//! fleet-bench score, its pane's last step (fleet-triage's canary-queue.sh, gateway.rs) once the run
 //! is scored. A verdict of pass or fail closes it ok or failed, so a model's failure is a finished
 //! measurement, not a fault of the harness or instrument (the model did not fail it). A run that
 //! ended outside the model (its profile's outside_ends: a provider fault, a refusal, a limit, a cut,
@@ -120,19 +120,9 @@ fn by_verdict(slug: &str) -> i32 {
     }
 }
 
-/// lib/end-reasons.conf, the one copy of the end lists, beside this checkout's bash.
-fn ends() -> Option<Ends> {
-    let p = crate::front::local().ok()?.join("lib/end-reasons.conf");
-    match std::fs::read_to_string(&p) {
-        Ok(t) => Some(Ends::parse(&t)),
-        Err(e) => {
-            say(
-                TOOL,
-                &format!("canary-close: cannot read {}: {e}", p.display()),
-            );
-            None
-        }
-    }
+/// lib/end-reasons.conf's lists, a failed read said here.
+pub(super) fn ends() -> Option<Ends> {
+    sys::end_lists().map_err(|e| say(TOOL, &e)).ok()
 }
 
 #[cfg(test)]

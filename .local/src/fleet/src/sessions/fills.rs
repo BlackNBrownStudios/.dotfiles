@@ -227,9 +227,8 @@ pub(crate) mod tests {
             train_branch: "train/",
             slot_label: "landing-slot",
             queue_label: "landing-queue",
-            ci_lib: "",
             map: "",
-            panel_lib: "",
+            lib_dir: "",
             ttl: 300,
             gated_re: "^(after|pr)/",
         }

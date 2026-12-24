@@ -26,8 +26,8 @@ HOST=$(jq -er .host "$CONF") REPO=$(jq -er .repo "$CONF") REF=$(jq -er .ref "$CO
 KUBECTL=${APP_FLAGS_KUBECTL:-kubectl}
 # the only host the token goes to, whatever the private runner conf lists
 export SO_FORGEJO_HOSTS=$HOST
-# shellcheck source=../lib/session-outcomes.sh
-. "$LIB/session-outcomes.sh"
+# shellcheck source=../lib/forge-pr.sh
+. "$LIB/forge-pr.sh"
 
 die() { echo "app-flags: $*" >&2; exit 1; }
 usage() { sed -n '/^#   app-flags/,/^#$/{/^#$/d; s/^# //; p;}' "${BASH_SOURCE[0]}" >&2; exit 2; }
@@ -121,7 +121,10 @@ cmd_set() {
     [[ "$old" != "$value" ]] || { echo "$app $name is already $value on $REF"; return 0; }
     # shellcheck disable=SC2001 # a whole-line replace by anchored pattern, not a substring
     new=$(sed "s/^$name=.*/$name=$value/" <<< "$cur")
-    if [[ "${AGENT_AUDITED:-}" == "$PPID" ]]; then by=agent-web; else by=hand; fi
+    # the test `settings` makes (its actor): exit 1 alone says no agent session
+    local rc=0
+    [[ "${AGENT_AUDITED:-}" != "$PPID" ]] || agent-core settings agent-session > /dev/null || rc=$?
+    if ((rc == 1)); then by=agent-web; else by=hand; fi
     local body
     body=$(jq -nc --arg c "$(printf '%s\n' "$new" | base64 -w0)" --arg sha "$sha" --arg ref "$REF" \
         --arg msg "flags($app): $name $old -> $value (by $by)" '{content: $c, sha: $sha, branch: $ref, message: $msg}')

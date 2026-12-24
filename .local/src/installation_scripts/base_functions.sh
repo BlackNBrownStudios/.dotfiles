@@ -479,10 +479,26 @@ install_rust() {
 }
 
 # The local Rust tools, one name:relative-source-dir a line: the one list build_local_rust_tools
-# builds, and what readers outside the installer (home-config's fleet-worker install key) read.
+# builds, and what readers outside the installer read. The dir is the crate's own, never the workspace
+# root its binary lands under (bin_path): home-config's fleet-worker role hashes each dir as its install
+# key, and .local/src changes with nearly every merge.
 local_rust_tools() {
     printf '%s\n' agent-panel:.local/src/agent-panel agent-web:.local/src/agent-web hub:.local/src/hub-tui \
         hub-cases:.local/src/hub-core kblab:.local/src/kblab timebox:.local/src/timebox
+}
+
+# build_tool <name> <build dir>: its release build, in the host's one build slot and its own scope (build-scope.sh). A
+# failure is said and returned; rc 76 when no room came for it, and then no later tool is worth a wait of its own.
+build_tool() {
+    local rc=0
+    log_info "Building $1 (cargo build --release --bin $1)..."
+    (cd "$2" && build_run '' '' cargo build --release --bin "$1") || rc=$?
+    case $rc in
+        0) ;;
+        76) log_warn "$(build_slot_why "$rc") past ${BUILD_ROOM_SECS}s: $1 and the tools after it not built; re-run with memory free." ;;
+        *) log_warn "$1 build failed; existing binary (if any) left in place." ;;
+    esac
+    return "$rc"
 }
 
 # Build local Rust tools that live in the dotfiles and symlink them onto PATH.
@@ -510,15 +526,17 @@ build_local_rust_tools() {
     # it gets no ln here, only the build it dangles without.
     # shellcheck source=../../lib/crate-links.sh
     . "$HOME/.dotfiles/.local/lib/crate-links.sh"
-    local name bin src names=() bins=() linked=()
-    while IFS=$'\t' read -r name bin src; do
+    local name bin how dir names=() bins=() hows=() dirs=()
+    while IFS=$'\t' read -r name bin how dir; do
         [[ $# -eq 0 ]] || [[ " $* " == *" $name "* ]] || continue
-        names+=("$name") bins+=("$bin") linked+=("$src")
+        names+=("$name") bins+=("$bin") hows+=("$how") dirs+=("$dir")
     done < <(
-        local_rust_tools | while IFS=: read -r name src; do
-            printf '%s\t%s\tln\n' "$name" "$HOME/.dotfiles/$src/target/release/$name"
+        local_rust_tools | while IFS=: read -r name dir; do
+            printf '%s\t%s\tln\t%s\n' "$name" "$(bin_path "$HOME/.dotfiles" "$dir" "$name")" "$HOME/.dotfiles/$dir"
         done
-        crate_links "$HOME/.dotfiles" | sed $'s/$/\tstow/'
+        crate_links "$HOME/.dotfiles" | while IFS=$'\t' read -r name bin; do
+            printf '%s\t%s\tstow\t%s\n' "$name" "$bin" "$(bin_build_dir "$HOME/.dotfiles" "${bin%/target/release/*}" "$name")"
+        done
     )
     [[ ${#names[@]} -gt 0 ]] || return 0
 
@@ -533,21 +551,18 @@ build_local_rust_tools() {
         # in the host's one build slot (ar-10550).
         # shellcheck source=../../lib/build-scope.sh
         . "$HOME/.dotfiles/.local/lib/build-scope.sh"
-        build_argv '' cargo build --release
     fi
 
     local i
     for i in "${!names[@]}"; do
         name=${names[i]} bin=${bins[i]}
         if [[ -z "$by_autopull" ]] && ! [[ -n "${FLEET_PREBUILT_TOOLS:-}" && -x "$bin" ]]; then
-            log_info "Building $name (cargo build --release)..."
-            ( cd "${bin%/target/release/*}" && build_slot && "${BUILD_ARGV[@]}" 7>&- ) ||
-                { log_warn "$name build failed; existing binary (if any) left in place."; continue; }
+            build_tool "$name" "${dirs[i]}" || { [[ $? -ne 76 ]] || return 0; continue; }
         elif [[ ! -x "$bin" ]]; then
             log_warn "$name has no build; dotfiles-autopull's next pass tries it again."
             continue
         fi
-        if [[ "${linked[i]}" == ln ]]; then
+        if [[ "${hows[i]}" == ln ]]; then
             ln -sf "$bin" "$HOME/.local/bin/$name"
             log_info "$name -> ~/.local/bin/$name"
         else

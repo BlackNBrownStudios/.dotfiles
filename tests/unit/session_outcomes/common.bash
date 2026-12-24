@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agentctl-session-outcomes + session-outcomes.sh: the measured quality signal dream
+# agentctl-session-outcomes: the measured quality signal dream
 # ranks sessions by, in place of eval scores that read 10/10 89% of the time.
 #
 # Fixture: three registry sessions in one project. A opened PR #10 (merged, kept) and
@@ -19,7 +19,6 @@ setup() {
   sandbox_init basic
 
   SUBJECT="$REPO_ROOT/.local/bin/agentctl-session-outcomes"
-  export SO_LIB_DIR="$REPO_ROOT/.local/lib"
   export TIME_USE_CONF="$REPO_ROOT/.config/agent-panel/time-use.conf"
   export SO_SESSIONS="$HOME/.agent/sessions"
   export SO_OUT="$HOME/.agent/outcomes"

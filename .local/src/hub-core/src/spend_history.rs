@@ -504,6 +504,7 @@ fn tot(name: &str, rows: &[&Sess], day_usd: f64) -> Tot {
 pub struct DayView {
     /// The day shown (`YYYY-MM-DD`, or `LIVE`); empty when no snapshot has session rows yet.
     pub day: String,
+    /// The day's label alone (`last 24h`, or the date): its sums are the total row's.
     pub head: Shown,
     pub why: Option<Shown>,
     /// The cut shown (`GROUPS`). Sent as `group`.
@@ -602,12 +603,7 @@ pub fn day_view(all: &[Day], live: Option<&Day>, pick: &Pick) -> DayView {
     let sum: f64 = everyone.iter().map(|s| s.usd).sum();
     let mut view = DayView {
         day: d.date.clone(),
-        head: Shown::sub(&format!(
-            "{label}: {} sessions, {} of the day's {}",
-            d.sessions.len(),
-            usd_est(sum),
-            usd_est(d.usd)
-        )),
+        head: Shown::sub(label),
         cut_id: group.to_string(),
         cuts: &GROUPS,
         live: d.date == LIVE,
@@ -699,20 +695,13 @@ fn members_of<'s>(everyone: &[&'s Sess], group: &str, in_group: &str) -> Vec<&'s
 }
 
 /// What day `d` spent outside any session row, given the rows' sum; empty under half a dollar.
+/// One row at 390px, so what the gap is (helper calls, the gateway) is the agent-web README's.
 fn outside_note(d: &Day, sum: f64) -> Shown {
     let gap = d.usd - sum;
     if gap < 0.5 {
         return Shown::default();
     }
-    Shown::note(&format!(
-        "+{} not in a session row{}",
-        usd_est(gap),
-        if d.date == LIVE {
-            " (helper calls and the gateway)"
-        } else {
-            ""
-        }
-    ))
+    Shown::note(&format!("+{} not in a session row", usd_est(gap)))
 }
 
 /// One row per value of cut `group`, costliest first; none under the `sessions` cut or with a
@@ -1261,7 +1250,7 @@ mod tests {
             (v.rows[1].share, v.rows[1].est, v.rows[1].days),
             (20.0, 75.0, 2)
         );
-        assert_eq!(v.head, "2026-11-09: 2 sessions, $90 of the day's $100");
+        assert_eq!(v.head, "2026-11-09", "the label alone");
         assert!(v.table.as_ref().unwrap().facets.is_empty(), "no dropdowns");
         // $/session: a day's session rows over their count, a month weighted by its rows, and a
         // day from before rows were kept is `-`, never $0.
@@ -1344,7 +1333,7 @@ mod tests {
         let v = day_view(&all, Some(&live), &Pick::default());
         assert_eq!(v.day, LIVE, "the live day is the default pick");
         assert_eq!(v.cut_id, "who");
-        assert_eq!(v.head, "last 24h: 4 sessions, $120 of the day's $130");
+        assert_eq!(v.head, "last 24h", "the label alone");
         let t = v.total.as_ref().unwrap();
         assert_eq!((t.sessions, t.cost, t.per_session), (4, 120.0, 30.0));
         assert!((t.share - 120.0 / 130.0 * 100.0).abs() < 1e-9);
@@ -1363,7 +1352,7 @@ mod tests {
         let sum: f64 = v.groups.iter().map(|g| g.cost).sum();
         assert_eq!(sum, t.cost, "the groups add up to the total row");
         assert_eq!(
-            v.outside, "+$10 not in a session row (helper calls and the gateway)",
+            v.outside, "+$10 not in a session row",
             "the fleet figure less its session rows"
         );
         assert!(

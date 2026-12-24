@@ -67,7 +67,7 @@ commit() { g -C "$T/hc" commit --allow-empty -m "$1"; }
   assert_output ''
   run bash -c ". '$REPO_ROOT/.local/lib/origin-repo.sh'; forge_canonical '$T/hc'"
   assert_failure
-  run bash -c ". '$REPO_ROOT/.local/lib/session-outcomes.sh'; so_forge_remote '$T/hc'"
+  run bash -c ". '$REPO_ROOT/.local/lib/forge-pr.sh'; so_forge_remote '$T/hc'"
   assert_failure 1
   run net "$FF" status hc
   assert_output --partial 'on since'

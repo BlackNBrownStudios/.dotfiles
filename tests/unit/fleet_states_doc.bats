@@ -22,8 +22,8 @@ setup() {
   load '../helpers/tool_text'
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
   DOC="$REPO_ROOT/.local/src/docs/fleet-states.md"
-  SESSIONS="$(tool_file fleet-sessions)"
-  SESSIONS_RS="$(rust_text sessions/bucket.rs sessions/rows.rs)"   # the classifier (ar-8094) and the NIGHTLY rows (P111), ported to the fleet crate
+  SESSIONS="$(rust_text sessions/bucket.rs sessions/rows.rs)"   # the classifier (ar-8094) and the NIGHTLY rows (P111)
+  VOCAB="$REPO_ROOT/.local/src/fleet/src/sessions/conf.rs"      # the bucket vocabulary
   SHEPHERD="$REPO_ROOT/.local/src/fleet/src/shepherd"   # the due lines: due.rs and checks.rs
   CLOSE_RS="$REPO_ROOT/.local/src/fleet/src/sessions/close.rs"
   SVG="$REPO_ROOT/.local/src/docs/fleet-close-flow.svg"
@@ -40,16 +40,12 @@ rows() {
     t { for (i = 2; i <= 7; i++) gsub(/^ +| +$/, "", $i); print $2 "\037" $5 "\037" $6 "\037" $7 }' "$1"
 }
 
-# emitted <fleet-sessions> <its Rust> -> each bucket word it prints: `printf 'NIGHTLY\t...`, `printf 'CHECKOUT\t...` and
-# `printf 'SHARED\t...` for the rows that are not sessions (its other printf lines are caches), any `echo "WORD ...` left
-# in the bash, and each Rust string that opens with a bucket word (`"WORKING busy"`, `format!("STALLED ...`): session_bucket
-# and its helpers
-emitted() {
-  { grep -oE "echo \"[A-Z]{4,} |printf '(NIGHTLY|CHECKOUT|SHARED)" "$1"; grep -oE '"[A-Z]{4,}( |\\t)' "$2"; } | grep -oE '[A-Z]{4,}' | sort -u
-}
+# emitted <fleet-sessions' Rust> -> each bucket word it prints: a string that opens with one (`"WORKING busy"`,
+# `format!("STALLED ...`, `"NIGHTLY\t...`)
+emitted() { grep -oE '"[A-Z]{4,}( |\\t)' "$1" | grep -oE '[A-Z]{4,}' | sort -u; }
 
-check_words() { # <doc> <fleet-sessions> <its Rust>
-  diff <(rows "$1" | cut -d$'\037' -f1 | sort -u) <(emitted "$2" "$3") || { echo "table (<) and fleet-sessions (>) differ"; return 1; }
+check_words() { # <doc> <fleet-sessions' Rust>
+  diff <(rows "$1" | cut -d$'\037' -f1 | sort -u) <(emitted "$2") || { echo "table (<) and fleet-sessions (>) differ"; return 1; }
 }
 
 check_cells() { # <doc>
@@ -88,10 +84,10 @@ check_pinned() { rows "$1" | pin_lines 4 | pins_missing; } # <doc>
 # The due lines (the Rust store's due.rs and checks.rs) read a bucket by its quoted name, or, for a
 # finished one (fleet-sessions' BUCKET_FINISHED, the state document's vocab.finished), through the
 # document's `finished`. Comments and the test module are not read.
-check_shepherd() { # <doc> <shepherd crate dir> <fleet-sessions>
+check_shepherd() { # <doc> <shepherd crate dir> <conf.rs>
   local b bad=0 body fin f
   body="$(for f in "$2/due.rs" "$2/checks.rs"; do awk '/^#\[cfg\(test\)\]/ {exit} {print}' "$f"; done | grep -v '^[[:space:]]*//')"
-  fin=" $(sed -n 's/^BUCKET_FINISHED="\(.*\)"$/\1/p' "$3") "
+  fin=" $(sed -n 's/^ *pub const BUCKET_FINISHED: .*= \[\(.*\)\];$/\1/p' "$3" | tr -d '",') "
   while IFS= read -r b; do
     grep -qF "\"$b\"" <<<"$body" && continue
     [[ "$fin" == *" $b "* ]] && grep -qw finished <<<"$body" && continue
@@ -144,7 +140,7 @@ check_owner_copies() { # <doc> <file>...
 }
 
 @test "the bucket table names exactly the buckets fleet-sessions emits" {
-  run check_words "$DOC" "$SESSIONS" "$SESSIONS_RS"
+  run check_words "$DOC" "$SESSIONS"
   assert_success
   assert_equal "$(rows "$DOC" | cut -d$'\037' -f1 | paste -sd' ')" "PARKED NEEDS STALLED WORKING LANDED DONE CHAT NIGHTLY SHARED CHECKOUT"
 }
@@ -157,18 +153,18 @@ check_owner_copies() { # <doc> <file>...
 }
 
 @test "every bucket the shepherd acts on is read by one of its due functions" {
-  run check_shepherd "$DOC" "$SHEPHERD" "$SESSIONS"
+  run check_shepherd "$DOC" "$SHEPHERD" "$VOCAB"
   assert_success
 }
 
 @test "negative controls: a stray bucket word, a missing row, an empty cell, a dead test name, an unread bucket and an unread finished set all fail" {
   local t="$BATS_TEST_TMPDIR"
-  { cat "$SESSIONS"; echo '  echo "UNCLEAR stray"'; } > "$t/sessions"
-  run check_words "$DOC" "$t/sessions" "$SESSIONS_RS"
+  { cat "$SESSIONS"; echo '  "UNCLEAR stray"'; } > "$t/sessions"
+  run check_words "$DOC" "$t/sessions"
   assert_failure
   assert_output --partial '> UNCLEAR'
   grep -v '^| CHAT |' "$DOC" > "$t/no-chat.md"
-  run check_words "$t/no-chat.md" "$SESSIONS" "$SESSIONS_RS"
+  run check_words "$t/no-chat.md" "$SESSIONS"
   assert_failure
   assert_output --partial '> CHAT'
   sed '/^| LANDED |/ s/| The quiet timer, then fleet-dispatch reap |/| |/' "$DOC" > "$t/no-actor.md"
@@ -181,11 +177,11 @@ check_owner_copies() { # <doc> <file>...
   assert_output --partial 'CHAT: no @test "a CHAT row gets a pass line'
   mkdir "$t/shepherd" "$t/no-finished"
   for f in due checks; do sed -E 's/"CHAT"/"CHATTY"/g' "$SHEPHERD/$f.rs" > "$t/shepherd/$f.rs"; done
-  run check_shepherd "$DOC" "$t/shepherd" "$SESSIONS"
+  run check_shepherd "$DOC" "$t/shepherd" "$VOCAB"
   assert_failure
   assert_output 'CHAT: its actor is the shepherd, but no due function reads it'
   for f in due checks; do sed -E 's/doc\.finished\(r\)/false/' "$SHEPHERD/$f.rs" > "$t/no-finished/$f.rs"; done
-  run check_shepherd "$DOC" "$t/no-finished" "$SESSIONS"
+  run check_shepherd "$DOC" "$t/no-finished" "$VOCAB"
   assert_failure
   assert_output --partial 'DONE: its actor is the shepherd, but no due function reads it'
 }
@@ -243,7 +239,7 @@ check_owner_copies() { # <doc> <file>...
 @test "negative controls: a planted copy, a missing writer, a lock a writer skips, a bad pattern and a dead pin all fail" {
   local t="$BATS_TEST_TMPDIR"
   mapfile -t files < <(owned_files)
-  printf ': "${WAKE_BUDGET:=3}"\n' > "$t/wake-pace.sh"
+  printf ': "${WAKE_SETTLE_MIN:=3}"\n' > "$t/wake-pace.sh"
   printf 'c="$HOME/.config/claude-acct/pace.conf"\n' > "$t/reader"
   printf 'if grep -q %s "$plan"; then :; fi\n' "'^- \\[-\\]'" > "$t/agent-land"
   # the copies P5 deleted: hub capacity's own origin test and Home's own ETA clock

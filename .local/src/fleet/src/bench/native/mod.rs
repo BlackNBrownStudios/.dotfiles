@@ -1,21 +1,35 @@
 //! fleet-bench's native verbs, run by the front (`front::main_with`) instead of the bash entry. The
 //! bash entry stays the home of every verb not listed in `VERBS`.
 
+mod asks;
 mod board_links;
+mod bottleneck;
 mod chain_run;
+mod chain_verbs;
+mod close;
 pub mod conf;
 mod epics_run;
+mod gate_rows;
 mod io;
+mod launches;
+mod ledger_run;
 mod ops;
 mod plan_links;
 mod prs;
 mod reads;
 mod reds;
+mod release;
 mod review;
+mod room;
+mod rules_changed;
+mod rules_gates;
+mod rules_run;
 mod throughput_run;
 mod verbs;
 
+pub use close::close_to_start;
 pub(super) use io::time_arg;
 pub use ops::answer;
 pub use plan_links::plan_notes;
+pub use release::release_notes;
 pub use verbs::VERBS;
