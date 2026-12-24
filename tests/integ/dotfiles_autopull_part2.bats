@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
-# dotfiles-autopull, continued from dotfiles_autopull.bats: a pre-merge build cut by its budget holds the checkout; the workspace build per member (ar-10965).
+# dotfiles-autopull, continued from dotfiles_autopull.bats: a pre-merge build cut by its budget holds the checkout,
+# a tool no home linked, the workspace build per member (ar-10965), and the installer's builds (--build).
 
 bats_require_minimum_version 1.5.0
 
@@ -101,6 +102,138 @@ load 'dotfiles_autopull'
   run "$PULL" --now "$PUB"
   assert_not_called "src/.local/src/agent-web"
   assert [ ! -e "$HOME/.local/bin/agent-web" ]
+}
+
+# build_fixture -> a staged crate (fleet's agent-queue) and two after crates (agent-web, hub), all linked, the
+# installer listing the two, and a cargo that logs the lock it runs under
+build_fixture() {
+  rust_tool fleet agent-queue 500 front
+  rust_tool agent-web agent-web 500
+  rust_tool hub-tui hub 500
+  local up="$SANDBOX/pub-up"
+  mkdir -p "$up/.local/src/installation_scripts"
+  printf 'local_rust_tools() { printf "%%s\\n" agent-web:.local/src/agent-web hub:.local/src/hub-tui; }\n' \
+    >"$up/.local/src/installation_scripts/base_functions.sh"
+  git -C "$up" add .local && git -C "$up" commit -qm 'tools' && git -C "$up" push -q origin HEAD:main
+  git -C "$PUB" pull -q --ff-only
+  touch "$SANDBOX/cargo.builds"
+  sed -i '2i c="$XDG_CACHE_HOME/dotfiles-autopull"; for l in pass after; do flock -n "$c/$l.lock" true || echo "${PWD##*/} under $l.lock" >>"$NOTES_FIXTURE/calls.log"; done' \
+    "$SANDBOX/bin/cargo"
+}
+
+@test "--build builds the named tools at HEAD in the pass's own trees and locks, pulls nothing and leaves the others (hc-2333)" {
+  command -v flock >/dev/null || skip 'no flock'
+  build_fixture
+  merge pub v2
+  # agent-web is built though this home has no link to it: the installer places that after the build.
+  rm "$HOME/.local/bin/agent-web"
+  run "$PULL" --build agent-queue agent-web
+  assert_success
+  assert_line '~: rebuilt agent-queue (cargo build --release)'
+  assert_line '~: rebuilt agent-web (cargo build --release)'
+  assert_equal "$(cat "$PUB/f")" v1
+  run cat "$PUB/.local/src/target/release/agent-queue" "$PUB/.local/src/target/release/agent-web"
+  assert_line --index 0 --partial 'built from f=v1 '
+  assert_line --index 1 --partial 'built from f=v1 '
+  assert_called "in $(build_dir)/src/.local/src/fleet"
+  assert_called "in $(build_dir)/after/src/.local/src/agent-web"
+  assert_called 'fleet under pass.lock'
+  assert_called 'agent-web under after.lock'
+  assert_not_called 'agent-web under pass.lock'
+  assert_not_called 'src/.local/src/hub-tui'
+  assert [ ! -e "$HOME/.local/bin/agent-web" ]
+  # What is built already costs cargo's no-op: nothing is put in place again.
+  rm "$SANDBOX/cargo.builds"
+  run "$PULL" --build agent-queue agent-web
+  assert_success
+  refute_output
+}
+
+@test "--build names a failed build, keeps the binary on disk and exits 1, so the installer does not take it as built (hc-2333)" {
+  command -v flock >/dev/null || skip 'no flock'
+  build_fixture
+  echo old >"$PUB/.local/src/target/release/agent-queue"
+  touch "$SANDBOX/cargo.fail"
+  run "$PULL" --build agent-queue agent-web
+  assert_failure 1
+  assert_line --partial 'cargo build of agent-queue failed (exit 101), the binary on disk stays'
+  assert_line --partial 'cargo build of agent-web failed (exit 101), the binary on disk stays'
+  assert_line --regexp '^~: agent-queue agent-web failed to build at [0-9a-f]{8}; the binary on disk is older$'
+  assert_equal "$(cat "$PUB/.local/src/target/release/agent-queue")" old
+  # Negative control: once it builds, the same call ends 0.
+  rm "$SANDBOX/cargo.fail"
+  touch "$SANDBOX/cargo.builds"
+  run "$PULL" --build agent-queue agent-web
+  assert_success
+}
+
+@test "with no flock (the Mac) each --build round gets its own budget, so a cut build resumes (hc-2333)" {
+  build_fixture
+  # PATH with no flock: a dir that holds one is replaced by links to the rest of it.
+  local d keep='' n=0
+  while IFS= read -r d; do
+    if [ -x "$d/flock" ]; then
+      n=$((n + 1)) && mkdir "$SANDBOX/noflock$n" && find "$d" -mindepth 1 -maxdepth 1 ! -name flock -exec ln -s -t "$SANDBOX/noflock$n" {} +
+      d="$SANDBOX/noflock$n"
+    fi
+    keep+="${keep:+:}$d"
+  done < <(tr ':' '\n' <<<"$PATH")
+  mv "$SANDBOX/bin/cargo" "$SANDBOX/bin/cargo-stub"
+  # The first build spends the round's whole budget and is cut; the next must start with a budget of its own.
+  printf '#!/bin/sh\n[ -e "%s/cargo.cut" ] && rm "%s/cargo.cut" && sleep 2 && exit 124\nexec "%s/bin/cargo-stub" "$@"\n' \
+    "$SANDBOX" "$SANDBOX" "$SANDBOX" >"$SANDBOX/bin/cargo"
+  chmod +x "$SANDBOX/bin/cargo"
+  touch "$SANDBOX/cargo.cut"
+  PATH=$keep run command -v flock
+  assert_failure
+  PATH=$keep DOTFILES_AUTOPULL_BUILD_SECS=1 run "$PULL" --build agent-queue
+  assert_success
+  assert_line '~: rebuilt agent-queue (cargo build --release)'
+  refute_line --partial 'build budget of 1s spent'
+}
+
+@test "--build resumes a staged build its budget cut in a new round of the pass lock, and exits 1 past HOLD_PASSES more (hc-2333)" {
+  build_fixture
+  mv "$SANDBOX/bin/cargo" "$SANDBOX/bin/cargo-stub"
+  printf '#!/bin/sh\n[ -e "%s/cargo.cut" ] && rm "%s/cargo.cut" && exit 124\nexec "%s/bin/cargo-stub" "$@"\n' \
+    "$SANDBOX" "$SANDBOX" "$SANDBOX" >"$SANDBOX/bin/cargo"
+  chmod +x "$SANDBOX/bin/cargo"
+  touch "$SANDBOX/cargo.cut"
+  run "$PULL" --build agent-queue
+  assert_success
+  assert_line '~: build budget of 900s ran out mid-build, agent-queue not rebuilt'
+  assert_line '~: rebuilt agent-queue (cargo build --release)'
+  DOTFILES_AUTOPULL_BUILD_SECS=0 run "$PULL" --build agent-queue
+  assert_failure 1
+  assert_equal "$(grep -c '^~: build budget of 0s spent, agent-queue not rebuilt$' <<<"$output")" 4
+  assert_line --partial 'the staged builds of agent-queue did not end'
+}
+
+@test "a full round whose served stamp cannot be written still ends (hc-2333)" {
+  command -v flock >/dev/null || skip 'no flock'
+  build_fixture
+  # A directory in the stamp's place: nothing reads back from it.
+  mkdir -p "$XDG_CACHE_HOME/dotfiles-autopull/after-served"
+  run timeout 60 "$PULL" --now "$PUB"
+  assert_success
+}
+
+@test "a pass's request no full round served gets one after a --build round, which builds only its names (hc-2333)" {
+  command -v flock >/dev/null || skip 'no flock'
+  build_fixture
+  # A pass asked, and --build took the after lock before that pass's round could.
+  local c="$XDG_CACHE_HOME/dotfiles-autopull"
+  mkdir -p "$c"
+  date +%s%N >"$c/after-asked"
+  run "$PULL" --build agent-web
+  assert_success
+  assert_line '~: rebuilt hub (cargo build --release)'
+  # Served, it is not built for again.
+  : >"$NOTES_FIXTURE/calls.log"
+  run "$PULL" --build agent-web
+  assert_success
+  assert_called 'src/.local/src/agent-web'
+  assert_not_called 'src/.local/src/hub-tui'
 }
 
 @test "a warm-up step is skipped, not run beside a build, while the build slot is held or the user slice has no room (ar-11029)" {

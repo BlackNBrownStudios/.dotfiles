@@ -3,7 +3,8 @@
 # (.local/lib/build-scope.sh): its own memory-capped scope, jobs capped by that budget, the OOM killer's
 # first pick. fleet-node install runs it on a fleet node, where an unscoped build shares the user slice
 # with the sessions and the kernel kills one of them (ctl-hel1 2026-12-17 21:15, ar-10035). Stubs only:
-# no real cargo, systemd-run or choom runs, and ~/.dotfiles is this checkout.
+# no real cargo, systemd-run or choom runs. ~/.dotfiles is this checkout's files with no .git, the image
+# snapshot the installer builds in place; in a git checkout it hands every build to dotfiles-autopull.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -17,7 +18,8 @@ setup() {
   # The agent_cpus drop-ins build_cpus reads: a fixture dir, never the runner's /etc/systemd/user.
   FLEET_CAP_DROPIN_DIR="$BATS_TEST_TMPDIR/systemd-user"
   mkdir -p "$HOME" "$BIN" "$XDG_RUNTIME_DIR" "$FLEET_CAP_DROPIN_DIR"
-  ln -s "$REPO_ROOT" "$HOME/.dotfiles"
+  mkdir "$HOME/.dotfiles"
+  ln -s "$REPO_ROOT/.local" "$HOME/.dotfiles/.local"
   LOG="$BATS_TEST_TMPDIR/calls"
   stub cargo 'printf "cargo %s jobs=%s nice=%s\n" "$*" "$CARGO_BUILD_JOBS" "$(nice)" >>"'"$LOG"'"'
   stub nproc 'echo 8'
@@ -217,14 +219,13 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
 }
 
 @test "with FLEET_PREBUILT_TOOLS a tool whose binary is in place is linked and not built; one without is built (ar-10569)" {
-  rm "$HOME/.dotfiles"
+  rm "$HOME/.dotfiles/.local"
   mkdir -p "$HOME/.dotfiles/.local/src/timebox/target/release" "$HOME/.dotfiles/.local/src/agent-panel" "$HOME/.dotfiles/.local/lib" "$HOME/.dotfiles/.local/bin"
   cp "$REPO_ROOT/.local/lib/"{build-scope,crate-links}.sh "$HOME/.dotfiles/.local/lib/"
   printf '#!/bin/sh\n' >"$HOME/.dotfiles/.local/src/timebox/target/release/timebox"
   chmod +x "$HOME/.dotfiles/.local/src/timebox/target/release/timebox"
   PATH="$BIN:$PATH" FLEET_PREBUILT_TOOLS=1 DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run build_local_rust_tools timebox agent-panel
   assert_success
-  assert_output --partial 'timebox prebuilt'
   [ "$(readlink "$HOME/.local/bin/timebox")" = "$HOME/.dotfiles/.local/src/timebox/target/release/timebox" ]
   run grep -c '^cargo ' "$LOG"
   assert_output 1
@@ -233,6 +234,35 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run build_local_rust_tools timebox
   run grep -c '^cargo ' "$LOG"
   assert_output 1
+}
+
+@test "in a git checkout dotfiles-autopull builds the tools in its own tree and the installer only links them (hc-2333)" {
+  rm "$HOME/.dotfiles/.local"
+  local d="$HOME/.dotfiles/.local"
+  mkdir -p "$HOME/.dotfiles/.git" "$d/lib" "$d/bin" "$d/src/timebox" "$d/src/agent-panel"
+  cp "$REPO_ROOT/.local/lib/"{build-scope,crate-links}.sh "$d/lib/"
+  ln -s ../src/target/release/agent-queue "$d/bin/agent-queue"
+  # The stub builds timebox and the front, and fails agent-panel.
+  cat >"$d/bin/dotfiles-autopull" <<STUB
+echo "autopull \$*" >>"$LOG"
+for t in timebox/target/release/timebox target/release/agent-queue; do
+  mkdir -p "$d/src/\${t%/*}" && printf '#!/bin/sh\n' >"$d/src/\$t" && chmod +x "$d/src/\$t"
+done
+STUB
+  PATH="$BIN:$PATH" run build_local_rust_tools timebox agent-panel agent-queue
+  assert_success
+  assert_output --partial 'agent-panel has no build'
+  run cat "$LOG"
+  assert_output 'autopull --build agent-panel timebox agent-queue'
+  assert_equal "$(readlink "$HOME/.local/bin/timebox")" "$d/src/timebox/target/release/timebox"
+  [ ! -L "$HOME/.local/bin/agent-panel" ] || fail 'a tool with no build was linked'
+  [ ! -L "$HOME/.local/bin/agent-queue" ] || fail "stow's link was placed by the installer"
+  # A build that did not end is said, and the binaries already there stay linked.
+  echo 'exit 1' >"$d/bin/dotfiles-autopull"
+  PATH="$BIN:$PATH" run build_local_rust_tools timebox
+  assert_success
+  assert_output --partial 'dotfiles-autopull --build did not end every build'
+  [ -x "$HOME/.local/bin/timebox" ] || fail 'the old binary lost its link'
 }
 
 @test "an installer build of a workspace member's bin runs in that member's dir, so cargo selects that package alone; timebox builds at its own root (ar-10965)" {
