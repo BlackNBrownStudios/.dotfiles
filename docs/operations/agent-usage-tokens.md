@@ -17,7 +17,7 @@ Three sections name what a dearer day was made of. All three come from `kblab us
 
 | Section | One row for each | Holds |
 |---|---|---|
-| `lanes` | model id, Claude Code version, main or subagent thread | Replies, tokens, cost, cost per reply, tool characters per call, and cache writes by cause. Priced from tokens at the window's fitted rates even when the session was billed, so days compare on what replies did. `prefix_change` is cache rewritten with no pause to explain it. |
+| `lanes` | model id, Claude Code version, main or subagent thread | Replies, tokens, cost, cost per reply, tool characters per call, and cache writes by cause. Priced from tokens at the window's fitted rates even when the session was billed, so days compare on what replies did. Every Claude reply is in it, but its sum can run under `fleet_cost`, which also holds Codex and gateway cost and what was billed beyond the tokens (2026-12-17 read 20% under with the same tokens in both). `prefix_change` is cache rewritten with no pause to explain it. |
 | `landed_tasks` | model that did most of the task, item size | Tasks landed that day with the median, mean and total of their sessions' whole bill. A task with an unbilled session counts in `unpriced`. |
 | `work` | project and queue item type, or origin with no item | Cost, sessions and items. The rows add up to the priced sessions. |
 
