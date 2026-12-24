@@ -9,8 +9,8 @@
 // list names as one shared table (table.js, the plain view keys), its section a facet, each name
 // opening it in a new tab.
 
-// Prometheus is read on a minute's cache server-side, and the cards' reads are the ones Home keeps,
-// so a faster re-read would only repeat them.
+// Prometheus is read on a minute's cache server-side, and the cards' reads are the ones their tabs
+// keep, so a faster re-read would only repeat them.
 const OVERVIEW_REFRESH_MS = 60e3;
 // open keeps the vitals fold as the reader left it across repaints (paint records data-k folds).
 const ovst = { data: null, err: null, secs: null, secsErr: null, open: {} };

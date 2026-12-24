@@ -32,11 +32,11 @@ function page() {
 
 test("the mark waits for every read out, and names the shown tab", async () => {
   const p = page();
-  p.api("/api/home"); p.api("/api/home/cards");
+  p.api("/api/home"); p.api("/api/briefing");
   await p.answer("/api/home");
   p.frame();
   assert.equal(p.main.dataset.drawn, undefined, "one read is still out");
-  await p.answer("/api/home/cards");
+  await p.answer("/api/briefing");
   p.clock.now = 1234.6;
   p.frame();
   assert.equal(p.main.dataset.drawn, "home");
@@ -74,12 +74,12 @@ test("a read of a new path takes the mark off until it answers; a failed read st
 
 test("a refetch of an answered path (a poll, a pushed event) never holds the mark off", async () => {
   const p = page();
-  p.api("/api/home/cards"); p.api("/api/home");
-  await p.answer("/api/home/cards");
-  p.api("/api/home/cards"); // an event re-reads the cards while Home's first read is still out
+  p.api("/api/briefing"); p.api("/api/home");
+  await p.answer("/api/briefing");
+  p.api("/api/briefing"); // an event re-reads the night while Home's first read is still out
   await p.answer("/api/home");
   p.frame();
-  assert.equal(p.main.dataset.drawn, "home", "the cards' refetch is still out, and does not count");
+  assert.equal(p.main.dataset.drawn, "home", "the night's refetch is still out, and does not count");
 });
 
 test("a tab shown from what it already read is marked by setTab's check", () => {

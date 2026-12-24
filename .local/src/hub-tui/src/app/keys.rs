@@ -13,53 +13,18 @@ impl App {
         self.seek = None;
         self.run_want = None;
         self.session_want = None;
+        // A project named at launch no longer opens over the tab the reader moved to.
+        self.pv.want = None;
         self.boards_catch_up();
-        if t == Tab::Log {
-            self.read_log_tab();
-        }
-        if t == Tab::Sessions {
-            self.read_sessions_shown();
-        }
-        if t == Tab::Alerts {
-            self.read_reds();
-            self.read_alerts();
-        }
-        if t == Tab::Schedules {
-            self.read_schedules();
-        }
-        self.read_polled(t, false);
-        if t == Tab::Releases {
-            self.read_releases();
-        }
-        if reads_runs(t) {
-            self.read_builds();
-        }
-        if t == Tab::Costs {
-            self.read_costs();
-        }
         if t == Tab::Daily {
             self.daily_outbox = false;
-            self.read_focus();
         }
-        if t == Tab::Reports {
-            self.read_reports();
-        }
+        // Start reads the queue whatever the tab, so only a later visit to Flow asks again.
         if t == Tab::Flow {
             self.read_queue();
-            self.read_folds();
-            self.read_rail();
         }
         self.rows_for(t);
-        if t == Tab::Projects {
-            self.read_deliverables_due();
-        }
-        self.read_ladder_due();
-        self.read_coverage_due();
-        // The Overview's sections are Home's cards, so it reads what Home reads.
-        if t.cards() {
-            self.read_home();
-            self.read_home_cards();
-        }
+        self.read_entered(t);
     }
 
     /// Whether no search, filter or ladder box on the Projects list is taking typed keys, so a
@@ -73,16 +38,14 @@ impl App {
     }
 
     /// Every project's rows are Tasks', so entering Tasks opens them and entering Projects
-    /// goes back to the page or list it left; either reads the projects.
+    /// goes back to the page or list it left.
     fn rows_for(&mut self, t: Tab) {
         let every = self.pv.open && self.tv.project.is_none();
         match t {
             Tab::Projects if every => self.pv.back(&mut self.tv),
             Tab::Tasks if !every => self.pv.every(&mut self.tv),
-            Tab::Projects | Tab::Tasks => {}
-            _ => return,
+            _ => {}
         }
-        self.read_projects();
     }
 
     /// The Projects tab's keys: the list's (projtab.rs), or with the rows open theirs
@@ -712,10 +675,10 @@ impl App {
         )
     }
 
-    /// Home's status grid (hub_core::cards) over each tab's read as this App holds it: a card
-    /// says reading until its tab's read answers. `home` is the build the page's Needs you card
-    /// takes, so the Sessions card's Need you is the sessions it lists (`Home::waiting_sessions`).
-    pub(super) fn home_cards(
+    /// The status grid (hub_core::cards) over each tab's read as this App holds it: a card says
+    /// reading until its tab's read answers. `home` is the build the Needs you card takes, so the
+    /// Sessions card's Need you is the sessions it lists (`Home::waiting_sessions`).
+    fn grid_cards(
         &self,
         home: &hub_core::home::Home,
         infra: Option<&Infra>,
@@ -751,7 +714,7 @@ impl App {
         })
     }
 
-    /// Every card a widget can name, in Home's order: Needs you and Main red from Home's own
+    /// Every card a widget can name, in `cards::ORDER`: Needs you and Main red from Home's own
     /// read, then the grid (what agent-web's `/widget.json` serves, and `hub cards --json` prints).
     pub fn widget_cards(&self) -> Vec<hub_core::cards::Card> {
         let mut home = self.home_build();
@@ -763,13 +726,24 @@ impl App {
             hub_core::cards::needs(&home),
             hub_core::cards::main_red(&home),
         ];
-        all.extend(self.home_cards(&home, self.infra.as_ref()));
+        all.extend(self.grid_cards(&home, self.infra.as_ref()));
         all
     }
 
-    /// The reads Home's cards map beside its own, each its tab's: on entering Home and on `r`.
-    /// A tab's tick cadence stays its own; the grid shows the last read until then.
-    pub(super) fn read_home_cards(&mut self) {
+    /// On entering `t` and on `r`: what Home reads, and on the page that draws the cards every
+    /// card's read too.
+    pub(super) fn read_home_and_cards(&mut self, t: Tab) {
+        if t.home_reads() {
+            self.read_home();
+        }
+        if t.cards() {
+            self.read_cards_all();
+        }
+    }
+
+    /// The reads the cards map beside Home's own, each its tab's. A tab's tick cadence stays its
+    /// own; the grid shows the last read until then.
+    fn read_cards_all(&mut self) {
         self.read_sessions();
         self.read_reds();
         self.read_alerts();
@@ -782,7 +756,7 @@ impl App {
 
     /// Every card's read here and now, for `--once`: what the App does not hold yet is read
     /// side by side, so the printed page waits for the slowest read, not their sum.
-    pub fn read_home_cards_now(&mut self) {
+    pub fn read_cards_now(&mut self) {
         if let Some(b) = &self.boards {
             self.controls.read(Some(&b.watch.state), None);
         }

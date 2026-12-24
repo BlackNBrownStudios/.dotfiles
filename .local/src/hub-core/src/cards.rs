@@ -1,7 +1,8 @@
-//! Home's status grid: one card per tab, each the tab's own reader worded as a tile (docs/
+//! The status grid: one card per tab, each the tab's own reader worded as a tile (docs/
 //! dashboards.md, Tile pattern). A card counts nothing itself: each `fn` here maps what its tab's
 //! reader already counted, so the card and the tab cannot disagree (rule 8), and every number
-//! links to the tab that owns it (rule 2). Both surfaces draw `Card` as it is sent.
+//! links to the tab that owns it (rule 2). The Overview draws it on both surfaces, each `Card` as
+//! it is sent.
 
 use std::collections::HashSet;
 
@@ -129,8 +130,8 @@ impl Card {
     /// says nothing is there, and only the headline (`big`) stays when it is zero; its lists keep
     /// `ROWS_SHOWN` rows (`cap::cap`) and `more` counts the rest. Every reader that looks a part
     /// up by its label or wants every row (the widget, the phone, the waybar chips) takes the
-    /// whole card, so this is applied only where a grid is drawn: Home, the Overview and the site
-    /// roots, each card's tab listing the rest.
+    /// whole card, so this is applied only where the grid is drawn, the Overview, each card's
+    /// tab listing the rest.
     pub fn drawn(mut self) -> Card {
         self.parts.retain(|p| !p.is_zero());
         self.more = cap::cap(&mut self.lists, ROWS_SHOWN);
@@ -1279,11 +1280,10 @@ pub fn main_red(home: &crate::home::Home) -> Card {
     )
 }
 
-/// The card order on every surface. Needs you and Main red lead the widgets; Home draws only its
-/// site's cards of it (`home`): Needs you, Board and Projects on the web, Board and Projects in
-/// the TUI, whose Needs you is its list. After Needs you and Health, Flow sums the work chain on
-/// one card and the cards follow it, inbox to done (`chain.rs`, the Home head's order); Trader
-/// sits beside Costs, money in beside money out.
+/// The card order on every surface: the widgets take it whole, the Overview by section. Needs you
+/// and Main red lead; after Health, Flow sums the work chain on one card and the cards follow it,
+/// inbox to done (`chain.rs`, the Home head's order); Trader sits beside Costs, money in beside
+/// money out.
 pub const ORDER: &[&str] = &[
     "needs",
     "red",
@@ -1372,10 +1372,8 @@ pub fn overview(all: Vec<Card>) -> Vec<Section> {
 
 /// The headline cards of the site `id` from `all` (every card, any order): its Overview section's
 /// cards (`SECTION`), red first, then amber and no data, then green (dashboards rule 4), `ORDER`
-/// within a level. Home draws the work site's and the Overview draws each as that site's section,
-/// so the two hold the same cards in the same order. A card `all` lacks is left out, never drawn
-/// empty.
-pub fn site(all: &[Card], id: &str) -> Vec<Card> {
+/// within a level. A card `all` lacks is left out, never drawn empty.
+fn site(all: &[Card], id: &str) -> Vec<Card> {
     let rank = |l: &Level| match l {
         Level::Red => 0,
         Level::Warn | Level::Nodata => 1,

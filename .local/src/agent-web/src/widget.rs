@@ -1,4 +1,4 @@
-//! `/widget.json`: Home's status cards (`hub_core::cards`) as a Tilecast widget document
+//! `/widget.json`: the status cards (`hub_core::cards`) as a Tilecast widget document
 //! (`hub_core::widget_doc`) for the phone's native widget app. It opens for a signed-in browser or
 //! for the widget key (`auth::widget_token`) as `?t=` or a bearer header, and that key opens this
 //! document and the push routes only: never `/api/*`, another write or a keystroke route. Each hit
@@ -25,7 +25,7 @@ use crate::{auth, Shared};
 pub struct WidgetQuery {
     /// The widget key.
     pub(crate) t: Option<String>,
-    /// The cards to show, by card id, comma separated; absent, every card in Home's order.
+    /// The cards to show, by card id, comma separated; absent, every card in `cards::ORDER`.
     cards: Option<String>,
     /// `figures=true` adds the shown cards' whole numbers by name (`widget_doc::figures`):
     /// agent-mqtt-publish's summary/cards, read from these kept reads instead of a cold
@@ -168,7 +168,7 @@ pub(crate) fn key_refused(s: &Shared, headers: &HeaderMap, t: Option<&str>) -> O
 /// within two minutes of a restart, while every cache was cold (agent-web-bug-bash-1207).
 const WAIT: std::time::Duration = std::time::Duration::from_secs(5); // mechanism: a widget answers in about this
 
-/// The cards `names` lists, in its order (None: every card, in Home's order), the names no card
+/// The cards `names` lists, in its order (None: every card, in `cards::ORDER`), the names no card
 /// has, and when they were read. Past `WAIT` they are the last full read, or before one has landed
 /// what Home alone draws (`cards::last`), as of when that was; the read goes on and keeps its
 /// answer for the next.

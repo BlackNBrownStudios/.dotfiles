@@ -1,11 +1,8 @@
-//! `/api/home/cards`: Home's status cards (`hub_core::cards`), the work site's only and red first
-//! (`cards::site`: Needs you from Home's read, Board and Projects), each from its tab's
-//! own kept read, so a card and its tab show the same numbers; it runs only those readers (`get`).
-//! The widget, the push and the Overview read every card (`read`: Needs you, Main red, then the
-//! grid, one card per tab and Done today, ten readers). It is its own read beside `/api/home`
-//! because it adds a Home build (`home_read`, the build `/api/home` and the badge each run) and
-//! the projects gather, and Home's Needs you table must not wait on them. The Board card maps the
-//! board Home itself keeps (`board::KEPT`), so the grid adds no `notes board` read.
+//! The headline cards (`hub_core::cards`): Needs you, Main red, then the grid, one card per tab and
+//! Done today, each from its tab's own kept read, so a card and its tab show the same numbers.
+//! The Overview draws them by section (`overview`); the widget and the push take every card
+//! (`read`). The Board card maps the board Home itself keeps (`board::KEPT`), so the grid adds no
+//! `notes board` read.
 
 use axum::extract::State;
 use axum::Json;
@@ -26,8 +23,8 @@ use std::time::{Duration, SystemTime};
 use crate::cache::{self, off, within, ReadCache, Same, ViewCache};
 use crate::Shared;
 
-/// release-state's read takes seconds and Home re-reads on every queue event, so the card keeps
-/// one for half a minute; the Releases tab reads its own fresh.
+/// release-state's read takes seconds and every open Overview asks for it on a timer, so the card
+/// keeps one for half a minute; the Releases tab reads its own fresh.
 static RELEASES: ReadCache<Releases, 30> = ReadCache::new("releases-card");
 
 /// The Trader card's Prometheus read (`money::trader_today`), kept five minutes: the paper league
@@ -39,24 +36,6 @@ fn got<T: ?Sized, P: Deref<Target = T>>(r: &Result<P, String>) -> cards::Got<'_,
     Some(r.as_ref().map(|p| &**p).map_err(String::as_str))
 }
 
-/// Home's cards, reading only what they take: Home's read for Needs you, the board Home keeps and
-/// the projects gather. Every other site's reader is the Overview's and the widget's (`read`).
-pub async fn get(State(s): State<Shared>) -> Json<Vec<Card>> {
-    let (home, feed, projects) = tokio::join!(
-        crate::home_read(&s),
-        crate::board::kept(),
-        crate::projects::kept(),
-    );
-    let board = board(&feed);
-    let home = home.as_deref().map_err(String::as_str);
-    Json(
-        page(home, board, got(&projects))
-            .into_iter()
-            .map(Card::drawn)
-            .collect(),
-    )
-}
-
 /// The kept board feed as the grid takes it: a failed read, or a feed that failed, is its error.
 fn board(r: &Result<Arc<Result<Feed, String>>, String>) -> Result<&Feed, &str> {
     match r {
@@ -65,25 +44,8 @@ fn board(r: &Result<Arc<Result<Feed, String>>, String>) -> Result<&Feed, &str> {
     }
 }
 
-/// Home's page cards over the reads its work cards take; a card whose read is not here would say
-/// reading for ever, which `home_reads_every_card_it_draws` checks.
-fn page(
-    home: Result<&Home, &str>,
-    board: Result<&hub_core::tasks::Feed, &str>,
-    projects: cards::Got<'_, projects::Projects>,
-) -> Vec<Card> {
-    let mut all = home_cards(Some(home));
-    all.extend(cards::grid(&cards::Reads {
-        board: Some(board),
-        projects,
-        now: hub_core::jobs::now(),
-        ..Default::default()
-    }));
-    cards::site(&all, "work")
-}
-
 /// `/api/overview`: the Overview's sections (`hub_core::cards::overview`), work's, the agents' and ops'
-/// headline cards from the same grid Home and the widget take, Main red included (it is an ops
+/// headline cards from the same grid the widget takes, Main red included (it is an ops
 /// card there, not Needs you's rows). Each card's source is waited on at most `COLD_WAIT`, so a
 /// cold one (the server just started) holds no other card: it says reading, and its `ready` has
 /// the page read again once it lands.
@@ -113,7 +75,7 @@ const READ_EVERY: i64 = 300;
 
 /// Every card, in `cards::ORDER`: Needs you and Main red, then the grid, and when it was read.
 /// The widget takes all of it whole; the Overview takes it drawn (`Card::drawn`), each section
-/// its site's own (`cards::site`). Home reads only Work's (`get`).
+/// its site's own (`cards::overview`).
 /// Each read is kept with its time (`last`), for a reader that answers in a bounded time, and a
 /// read within `READ_EVERY` of the last one answers that one. One runs at a time (`FLIGHT`), so
 /// the warm-up, the push and the widget behind one in flight take its answer instead of each
@@ -154,9 +116,9 @@ async fn every(s: &Shared, wait: Option<Duration>) -> Vec<Card> {
 /// read every card, and a widget past its wait answers this one.
 static LAST: std::sync::Mutex<Option<(Vec<Card>, i64)>> = std::sync::Mutex::new(None);
 
-/// Home's two cards with every other one reading, and when Home was built: what a widget answers
-/// from a start until its first full read lands (`home_landed`), so a source Home does not take
-/// holds back only its own card.
+/// The two cards over Home's read with every other one reading, and when Home was built: what a
+/// widget answers from a start until its first full read lands (`home_landed`), so a source Home
+/// does not take holds back only its own card.
 static FIRST_HOME: std::sync::Mutex<Option<(Vec<Card>, i64)>> = std::sync::Mutex::new(None);
 
 /// Keeps a Home the cards built before any full read landed (`FIRST_HOME`).
@@ -796,31 +758,12 @@ mod tests {
     }
 
     #[test]
-    fn home_draws_work_cards_and_the_widget_every_card() {
+    fn the_widget_reads_every_card_in_order() {
         let mut all = home_cards(Some(Ok(&hub_core::home::Home::default())));
         all.extend(cards::grid(&Default::default()));
         let all = cards::with_bar(all);
         let tabs: Vec<_> = all.iter().map(|c| c.tab).collect();
         assert_eq!(tabs, cards::ORDER, "the widget reads every card");
-        let drawn: Vec<_> = cards::site(&all, "work").iter().map(|c| c.tab).collect();
-        // Over empty reads Board and Projects outrank Needs you (red first, then amber and no
-        // data, then green); Main red is an ops card, so Home leaves it out.
-        assert_eq!(
-            drawn,
-            ["board", "projects", "needs"],
-            "work's Home draws work's cards, red first"
-        );
-    }
-
-    #[test]
-    fn home_reads_every_card_it_draws() {
-        let (feed, projects) = Default::default();
-        let drawn = page(Ok(&Default::default()), Ok(&feed), Some(Ok(&projects)));
-        let tabs: Vec<_> = drawn.iter().map(|c| c.tab).collect();
-        assert_eq!(tabs, ["board", "projects", "needs"]);
-        for c in &drawn {
-            assert_ne!(c.unit, "reading", "{}: Home's read leaves it out", c.tab);
-        }
     }
 
     #[test]

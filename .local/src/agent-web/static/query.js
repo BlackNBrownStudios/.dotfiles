@@ -225,7 +225,6 @@ const FLOW_CACHES = [...TASK_CACHES, "queue-verdict"];
 // a cache that landed a refresh marks only the keys made from it stale.
 const QUERY_READY = {
   "/api/home": ["home", "infra", "queue"],
-  "/api/home/cards": ["home", "infra", "queue", "session-table", "alerts", "schedules", "projects", "releases-card", "flow-counts"],
   "/api/briefing": ["briefing"],
   "/api/flow": FLOW_CACHES,
   "/api/log/intake/hours": ["intake"],

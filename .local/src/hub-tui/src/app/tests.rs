@@ -1,3 +1,4 @@
+mod entered;
 mod projects;
 mod sessions;
 mod tabs;

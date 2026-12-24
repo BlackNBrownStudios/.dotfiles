@@ -778,7 +778,7 @@ fn projects_list_who_has_work_in_flight_and_count_nobody_waiting_or_hot() {
     });
     let growing = read.parts.iter().find(|p| p.label == "Growing").unwrap();
     assert_eq!((growing.value.full(), growing.level), ("2", Level::Warn));
-    // Nothing grew: the part reads 0 and is green (Home's grid then leaves it out).
+    // Nothing grew: the part reads 0 and is green (`Card::drawn` then leaves it out).
     let calm = projects(&crate::projects::Projects {
         cards: vec![grew(-5), grew(0)],
         ..Default::default()
@@ -1291,7 +1291,7 @@ fn an_overview_card_opens_a_tab_on_its_own_site() {
 }
 
 #[test]
-fn home_draws_only_its_own_sites_cards() {
+fn a_section_holds_only_its_own_sites_cards() {
     let mut all = vec![
         Card::new("needs", "Needs you", ""),
         Card::new("red", "Main red", ""),
@@ -1303,8 +1303,6 @@ fn home_draws_only_its_own_sites_cards() {
         ["needs", "board", "projects"],
         "work's cards, in ORDER"
     );
-    let want: Vec<_> = in_section("work").collect();
-    assert_eq!(ids, want, "Home's cards are the Overview's Work section");
 }
 
 // The Board card's Requested and Late rank the rows `totals.open` counts: a parked agent row that

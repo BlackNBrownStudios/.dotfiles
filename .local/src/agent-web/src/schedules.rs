@@ -68,7 +68,7 @@ impl Cache {
             .map_or_else(|e| failed(&["rows"], e), |s| render(&s, &q))
     }
 
-    /// The shared read, the tab's and Home's Schedules card's. The open reds come from the
+    /// The shared read, the tab's and the Overview's Schedules card's. The open reds come from the
     /// Alerts tab's cache, so `fleet-bench reds` runs once for both.
     pub async fn read(&self, alerts: &alerts::Cache) -> Result<Arc<Schedules>, String> {
         let reds = alerts.reds().await.map(|r| r.open);

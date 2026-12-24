@@ -1,8 +1,7 @@
-//! The Home tab: the work site's status cards (`hub_core::cards::site`), what needs you, what
-//! changed since last night and what analysis proposes, one row per stream, from `hub_core::home`
-//! and `hub_core::briefing` (the readers agent-web's Home uses too). What is running is the Queue
+//! The Home tab: the work chain, what needs you, what changed since last night and what analysis
+//! proposes, one row per stream, from `hub_core::home` and `hub_core::briefing` (the readers agent-web's Home uses too). What is running is the Queue
 //! tab's. The machines, pools and CI that sat under it until phase 4 are the Infra tab's
-//! (`hub_core::layout`).
+//! (`hub_core::layout`). The status cards are the Overview's, which draws them with `cards` here.
 
 use std::collections::BTreeMap;
 
@@ -380,36 +379,28 @@ pub fn chain_lines(c: Option<&Chain>, p: Palette, w: usize) -> Vec<Line<'static>
     out
 }
 
-/// Home's errors, then the chain, then the work site's cards, each its tab's own read (dashboards rule 3, Tile pattern).
-fn head(
-    h: &Home,
-    chain: Option<&Chain>,
-    grid: &[Card],
-    p: Palette,
-    w: usize,
-) -> Vec<Line<'static>> {
+/// Home's errors, then the chain.
+fn head(h: &Home, chain: Option<&Chain>, p: Palette, w: usize) -> Vec<Line<'static>> {
     let mut out: Vec<_> = h
         .errors
         .iter()
         .map(|e| clip_line(Line::styled(e.text().to_string(), p.warn()), w))
         .collect();
     out.extend(chain_lines(chain, p, w));
-    out.push(Line::raw(""));
-    out.extend(cards(grid, p, w));
     out
 }
 
 /// Home as lines.
 pub fn page(
     h: &Home,
-    (chain, grid): (Option<&Chain>, &[Card]),
+    chain: Option<&Chain>,
     view: &HomeView,
     night: &NightView,
     p: Palette,
     now: i64,
     w: usize,
 ) -> Vec<Line<'static>> {
-    let mut out = head(h, chain, grid, p, w);
+    let mut out = head(h, chain, p, w);
     out.push(Line::raw(""));
 
     out.extend(needs(h, &view.needs, p, now, w));
@@ -508,20 +499,11 @@ mod tests {
 
     fn viewed_at(h: &Home, view: &HomeView, n: Option<&Night>, fixes: &Fixes, w: usize) -> String {
         let v = NightView { night: n, fixes };
-        let grid = hub_core::cards::site(&hub_core::cards::grid(&Default::default()), "work");
-        page(
-            h,
-            (None, &grid),
-            view,
-            &v,
-            Palette { no_color: true },
-            1_000,
-            w,
-        )
-        .iter()
-        .map(plain)
-        .collect::<Vec<_>>()
-        .join("\n")
+        page(h, None, view, &v, Palette { no_color: true }, 1_000, w)
+            .iter()
+            .map(plain)
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     /// Three rows: a question on `dodginballs`, your turn on `hub`, a failing `repo`.
@@ -706,19 +688,19 @@ mod tests {
     }
 
     #[test]
-    fn the_cards_lead_and_home_lists_nothing_the_queue_tab_lists() {
+    fn needs_you_leads_and_home_draws_no_card_of_the_overviews() {
         let out = text(&home());
-        // The chain heads the page, then the work site's cards, Board first, reading until each read
-        // answers; no Flow or Spend line, and no other site's card (those are the Overview's).
+        // The chain heads the page, then Needs you: every status card is the Overview's.
         assert!(
-            out.starts_with("CHAIN     reading\n\nBOARD  - reading"),
+            out.starts_with("CHAIN     reading\n\nNEEDS YOU (1)"),
             "{out}"
         );
-        for gone in ["FLOW", "SPEND", "HEALTH", "ALERTS", "COSTS"] {
+        for gone in [
+            "BOARD", "PROJECTS", "FLOW", "SPEND", "HEALTH", "ALERTS", "COSTS",
+        ] {
             assert!(!out.contains(gone), "{gone}: {out}");
         }
         assert!(!out.contains("RUNNING"), "Running is the Flow tab's: {out}");
-        assert!(out.find("PROJECTS").unwrap() < out.find("NEEDS YOU (1)").unwrap());
         assert!(out.contains("Question") && out.contains("dodginballs") && out.contains("2m"));
     }
 

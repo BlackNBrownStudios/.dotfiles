@@ -219,7 +219,7 @@ fn ctrl_d_scrolls_any_other_page_half_a_page() {
 fn the_home_popup_scrolls_half_a_page_on_ctrl_d_and_ctrl_u() {
     let mut a = infra_app();
     a.handle(Msg::Boards(Box::new(boards())));
-    assert_popup_scrolls_half_a_page("home", a);
+    assert_popup_scrolls_half_a_page_in("home", a, 8);
 }
 
 #[test]
@@ -937,7 +937,7 @@ fn a_confirmed_move_runs_claude_acct_through_hub_core() {
 }
 
 #[test]
-fn hub_cards_is_the_widget_document_over_every_card_in_homes_order() {
+fn hub_cards_is_the_widget_document_over_every_card_in_order() {
     let mut a = app(Tab::Home);
     a.handle(Msg::Queue(Box::new(queuetab::tests::fixture())));
     let doc = hub_core::widget_doc::document(&a.widget_cards(), &[], 0, None);
@@ -955,7 +955,7 @@ fn hub_cards_is_the_widget_document_over_every_card_in_homes_order() {
             .map(|c| c.tab.to_string()),
     );
     assert_eq!(ids, want);
-    // The queue read is in the document with the Home card's unit.
+    // The queue read is in the document with the Queue card's unit.
     let queue = v["sections"]
         .as_array()
         .unwrap()
@@ -991,7 +991,7 @@ fn four_opens_the_queue_tab_and_the_overview_counts_the_queue() {
         ),
         "{s}"
     );
-    // Home draws the work site's cards only (`cards::site`); the Queue card is the Overview's.
+    // Home draws no status card; the Queue card is the Overview's.
     assert!(!s.contains("QUEUE  ") && !s.contains("SESSIONS  "), "{s}");
     a.handle(key(Tab::Overview.digit()));
     let s = screen(&mut a, 140, 50);

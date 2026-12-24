@@ -1,7 +1,7 @@
 //! The Overview tab, the first page of the first site (`hub_core::layout::SITES`): is everything
-//! OK. Work's, the agents' and ops' headline cards (`hub_core::cards::overview`), drawn as Home's
-//! cards are, with the vitals, fleet-bench's KPIs against their targets, under AGENTS as on the web.
-//! The vitals read is Prometheus's, the one Infra and Home's cards already hold. Last, the
+//! OK. Work's, the agents' and ops' headline cards (`hub_core::cards::overview`), drawn by
+//! `hometab::cards`, with the vitals, fleet-bench's KPIs against their targets, under AGENTS as on the web.
+//! The vitals read is Prometheus's, the one Infra already holds. Last, the
 //! Directory (`hub_core::sites::List::directory`), every system the site list names by section,
 //! from agent-web's kept copy of the list (`hub_core::sites::read_copy`). That copy is one small
 //! local file, so the page reads it each time it draws and always shows the copy agent-web kept last.

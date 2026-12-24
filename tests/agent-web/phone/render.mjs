@@ -27,9 +27,11 @@
 // carry the cue, at phone width and under --wide at 1280px; Infra's Runs table, made wider than its card at 1280px,
 // and its inner tab strip at phone width scroll inside their box to their last column or tab. --control takes the
 // shades off and fails unless the check reports it at both widths.
-// The cards check: Home at phone width shows every card, two across, and Needs you's head inside the
-// first screen, and at phone and desk width each card starts one gap under the card above it; under
-// --control it forces one card per row and cards that do not fill their row, and fails unless both are reported.
+// The cards check: the Overview at phone width shows every card, two across, and at phone and desk width
+// each card starts one gap under the card above it in its section; under --control it forces one card
+// per row and cards that do not fill their row, and fails unless both are reported.
+// The Home check: at phone width Home draws no status card and Needs you's head ends inside the first
+// screen; --control pushes the head down a screen and fails unless that is reported.
 // The panel check (app.css .tbl-body): at 1400x900 Flow's table, a full page of FOLD_ROWS items, scrolls its rows inside
 // its panel, which stays under one screen, and its head stays at the panel's top once scrolled, and a repaint keeps its place; --control takes the
 // cap off and fails unless the check reports it.
@@ -65,9 +67,9 @@ const NAV = { menu: "kb-shell .kb-menu", nav: "kb-shell .kb-nav", group: ".kb-na
 const TAP_PX = 44; // ui.md rule 14: a phone tap target is 44px tall.
 const CONTROL_CSS = "body { min-width: 900px !important; } #main :is(button, .btn, select, input) { min-height: 0 !important; height: 20px !important; }";
 const DESK = { width: 1400, height: 900 };
-// Home holds the work site's three cards (hub_core::cards::site), which run in one row at DESK's
-// auto-fill columns; at 1000px they run two across (app.css .kgrid), the width a card sits under
-// another, so a row that does not stretch to its tallest card shows as a gap.
+// At DESK's auto-fill columns a small section's cards run in one row; at 1000px they run two across
+// (app.css .kgrid), the width a card sits under another, so a row that does not stretch to its
+// tallest card shows as a gap.
 const GRID = { width: 1000, height: 900 };
 const BUDGET_SCREENS = 3; // dashboards.md rule 4: no tab past three screens at 1400x900.
 const UNFOLD_CSS = "[data-pin][hidden], [data-in][hidden] { display: block !important; }";
@@ -722,37 +724,36 @@ async function oneMenuCheck(browser, page0) {
   return errors;
 }
 
-// Home's cards at phone width: every card shown (none inside a closed fold), two across, the whole
-// grid and the Needs you head under it inside the first screen (dashboards.md, Tile and Needs-you patterns).
-// At phone and desk width each card starts one gap under the card above it in its column: a grid row
+// The Overview's cards at phone width: every card shown (none inside a closed fold), two across
+// (dashboards.md, Tile pattern).
+// At phone and desk width each card starts one gap under the card above it in its section's column: a grid row
 // stretches its cards to the tallest (app.css .kgrid). `css` is the --control breakage: one card
 // per row on the phone and cards that keep their own height on the desk, each of which must be reported. A count
 // line cut mid-word ("Domains w") is the old nowrap line in a narrow card, which must be reported too.
-const CARDS_CONTROL_CSS = "#home .kgrid { grid-template-columns: 1fr !important; } " +
-  "#home .kparts { flex-wrap: nowrap !important; max-height: none !important; width: 60px !important; } #home .kp { flex-shrink: 0 !important; }";
-const GRID_CONTROL_CSS = "#home .kcard { align-self: start !important; }";
-async function homeCards(browser, page0, viewport, phone, css, shot, judge) {
+const CARDS_CONTROL_CSS = "#kblab .kgrid { grid-template-columns: 1fr !important; } " +
+  "#kblab .kparts { flex-wrap: nowrap !important; max-height: none !important; width: 60px !important; } #kblab .kp { flex-shrink: 0 !important; }";
+const GRID_CONTROL_CSS = "#kblab .kcard { align-self: start !important; }";
+async function overviewCards(browser, page0, viewport, phone, css, shot, judge) {
   const errors = [];
   const { context, page, seen } = await openPage(browser, page0, viewport, phone);
   try {
-    await page.goto(`${ORIGIN}/#home`, { waitUntil: "load" });
+    await page.goto(`${ORIGIN}/#kblab`, { waitUntil: "load" });
     await page.waitForLoadState("networkidle");
-    await page.waitForSelector("#home .kcard", { state: "attached", timeout: WAIT_MS });
+    await page.waitForSelector("#kblab .kcard", { state: "attached", timeout: WAIT_MS });
     if (css) await page.addStyleTag({ content: css });
     await page.evaluate(async () => { await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); });
     const c = await page.evaluate(() => {
-      const all = [...document.querySelectorAll("#home .kcard")];
+      const all = [...document.querySelectorAll("#kblab .kcard")];
       const box = (e) => e.getBoundingClientRect();
-      const shown = all.filter((e) => box(e).height > 0 && !e.closest("details:not([open])")).map((e) => ({ card: e.dataset.card, b: box(e) }));
-      const grid = document.querySelector("#home .kgrid");
+      const shown = all.filter((e) => box(e).height > 0 && !e.closest("details:not([open])")).map((e) => ({ card: e.dataset.card, grid: e.closest(".kgrid"), b: box(e) }));
+      const grid = document.querySelector("#kblab .kgrid");
       const gap = grid ? parseFloat(getComputedStyle(grid).columnGap) || 0 : 0;
       const col = (x) => Math.round(x.b.left);
-      // Each card's space above it: to the bottom of the nearest card above it in its column.
+      // Each card's space above it: to the bottom of the nearest card above it in its column of its section.
       const gaps = shown.map((x) => {
-        const above = shown.filter((o) => col(o) === col(x) && o.b.bottom <= x.b.top + 0.5);
+        const above = shown.filter((o) => o.grid === x.grid && col(o) === col(x) && o.b.bottom <= x.b.top + 0.5);
         return above.length ? { card: x.card, px: Math.round(x.b.top - Math.max(...above.map((o) => o.b.bottom))) } : null;
       }).filter((g) => g && g.px > gap + 1.5);
-      const need = document.getElementById("home-need-head");
       // A count in sight that runs past its line's right or bottom edge, or whose value is narrower than its text, is
       // cut; one that wrapped wholly under the line is out of sight, not cut.
       const cut = all.flatMap((card) => [...card.querySelectorAll(".kparts")].flatMap((line) => {
@@ -762,9 +763,7 @@ async function homeCards(browser, page0, viewport, phone, css, shot, judge) {
           return pb.height > 0 && pb.top < lb.bottom - 0.5 && (pb.right > lb.right + 0.5 || pb.bottom > lb.bottom + 0.5 || (v && v.scrollWidth > v.clientWidth));
         }).map((p) => `${card.dataset.card} "${p.textContent.trim()}"`);
       }));
-      return { all: all.length, shown: shown.length, cols: new Set(shown.map(col)).size, gap, gaps, cut,
-        bottom: shown.length ? Math.round(Math.max(...shown.map((x) => x.b.bottom + window.scrollY))) : null,
-        need: need ? Math.round(box(need).bottom + window.scrollY) : null };
+      return { all: all.length, shown: shown.length, cols: new Set(shown.map(col)).size, gap, gaps, cut };
     });
     errors.push(...judge(c));
     for (const g of c.gaps) errors.push(`${viewport.width}px: the ${g.card} card starts ${g.px}px under the card above it, not one ${c.gap}px gap`);
@@ -776,14 +775,35 @@ async function homeCards(browser, page0, viewport, phone, css, shot, judge) {
   await context.close();
   return errors;
 }
-const cardsCheck = (browser, page0, css = null) => homeCards(browser, page0, VIEWPORT, true, css, "home-cards.png", (c) => [
+const cardsCheck = (browser, page0, css = null) => overviewCards(browser, page0, VIEWPORT, true, css, "overview-cards.png", (c) => [
   ...(c.shown < c.all || !c.all ? [`${c.shown} of ${c.all} cards shown`] : []),
   ...(c.shown > 1 && c.cols !== 2 ? [`${c.shown} cards in ${c.cols} column(s), not two across`] : []),
-  ...(c.bottom > VIEWPORT.height ? [`the cards end at ${c.bottom}px, past the first screen (${VIEWPORT.height}px)`] : []),
-  ...(c.need == null || c.need > VIEWPORT.height ? [`the Needs you head ends at ${c.need}px, not inside the first screen`] : []),
   ...(c.cut.length ? [`${c.cut.length} card count(s) cut mid-word: ${c.cut.slice(0, 4).join(", ")}`] : []),
 ]);
-const gridCheck = (browser, page0, css = null) => homeCards(browser, page0, GRID, false, css, "home-cards-desk.png", (c) => (c.all ? [] : ["no cards drawn"]));
+const gridCheck = (browser, page0, css = null) => overviewCards(browser, page0, GRID, false, css, "overview-cards-desk.png", (c) => (c.all ? [] : ["no cards drawn"]));
+
+// Home at phone width: no status card (they are the Overview's), and the Needs you head inside the
+// first screen (dashboards.md, Needs-you pattern). `css` is the --control breakage, which must be reported.
+const HOME_CONTROL_CSS = "#home-need-head { padding-top: 900px !important; }";
+async function homeCheck(browser, page0, css = null) {
+  const errors = [];
+  const { context, page, seen } = await openPage(browser, page0, VIEWPORT, true);
+  try {
+    await page.goto(`${ORIGIN}/#home`, { waitUntil: "load" });
+    await page.waitForLoadState("networkidle");
+    await page.waitForSelector("#home-need-head", { state: "attached", timeout: WAIT_MS });
+    if (css) await page.addStyleTag({ content: css });
+    const h = await page.evaluate(() => ({ cards: document.querySelectorAll("#home .kcard").length,
+      need: Math.round(document.getElementById("home-need-head").getBoundingClientRect().bottom + window.scrollY) }));
+    if (h.cards) errors.push(`${h.cards} status card(s) on Home`);
+    if (h.need > VIEWPORT.height) errors.push(`the Needs you head ends at ${h.need}px, not inside the first screen`);
+  } catch (e) {
+    errors.push(e.message.split("\n")[0]);
+  }
+  errors.push(...seen.errors, ...seen.drift);
+  await context.close();
+  return errors;
+}
 
 function print(results) {
   const cols = ["tab", "pageOverflowX", "firstRowTop", "tableOverflowX", "leadVisible", "leadMethod"];
@@ -822,12 +842,13 @@ async function main() {
   const browser = await pw.chromium.launch({ headless: true, executablePath: chromium(pw) });
   const slot = limiter(PAGES_AT_ONCE);
   // --control proves the overflow detector alone; the nav check has its own control, --no-kit.
-  const [cueErrors, menuErrors, navErrors, phoneCardErrors, deskCardErrors, panelErrors, railErrors, rowErrors, dialogErrors, results, heights] = await Promise.all([
+  const [cueErrors, menuErrors, navErrors, phoneCardErrors, deskCardErrors, homeErrors, panelErrors, railErrors, rowErrors, dialogErrors, results, heights] = await Promise.all([
     noKit ? [] : slot(() => cueCheck(browser, page, control ? CUE_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => oneMenuCheck(browser, page)),
     control || wide ? [] : slot(() => navCheck(browser, page)),
     wide || noKit ? [] : slot(() => cardsCheck(browser, page, control ? CARDS_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => gridCheck(browser, page, control ? GRID_CONTROL_CSS : null)),
+    wide || noKit ? [] : slot(() => homeCheck(browser, page, control ? HOME_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => panelCheck(browser, page, control ? PANEL_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => railCheck(browser, page, control ? RAIL_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => rowsCheck(browser, page, control ? ROWS_CONTROL_CSS : null)),
@@ -841,6 +862,7 @@ async function main() {
   for (const e of menuErrors) console.log(`MENU ${e}`);
   for (const e of navErrors) console.log(`NAV ${e}`);
   for (const e of cardErrors) console.log(`CARDS ${e}`);
+  for (const e of homeErrors) console.log(`HOME ${e}`);
   for (const e of panelErrors) console.log(`PANEL ${e}`);
   for (const e of railErrors) console.log(`RAIL ${e}`);
   for (const e of rowErrors) console.log(`ROWS ${e}`);
@@ -856,6 +878,7 @@ async function main() {
   if (control && !cardErrors.some((e) => e.includes("not two across"))) { console.log("FAIL: --control: the cards check did not report one card per row"); process.exit(1); }
   if (control && !phoneCardErrors.some((e) => e.includes("cut mid-word"))) { console.log("FAIL: --control: the cards check did not report a count cut mid-word"); process.exit(1); }
   if (control && !deskCardErrors.some((e) => e.includes("under the card above it"))) { console.log("FAIL: --control: the cards check did not report the gaps under cards that keep their own height"); process.exit(1); }
+  if (control && !homeErrors.some((e) => e.includes("not inside the first screen"))) { console.log("FAIL: --control: the Home check did not report a Needs you head past the first screen"); process.exit(1); }
   if (noKit) {
     if (!navErrors.some((e) => e.includes("no menu button"))) { console.log("FAIL: --no-kit control: the nav check did not report the missing menu button"); process.exit(1); }
     console.log("no-kit control ok: the nav check reported the missing menu button");
@@ -868,8 +891,10 @@ async function main() {
   else if (!control && !wide) console.log("nav ok: phone menu opens and closes, wide sidebar shows");
   if (!control && menuErrors.length) fail.push(`one-menu check, ${menuErrors.length} error(s)`);
   else if (!control && !wide) console.log(`one menu ok: a host's bar has one nav and one button; its first group is ${SITES.join(", ")}, Ops marked, at ${VIEWPORT.width}px and ${WIDE.width}px`);
-  if (!control && cardErrors.length) fail.push(`Home cards check, ${cardErrors.length} error(s)`);
-  else if (!control && !wide) console.log("cards ok: Home's cards show two across, no count cut mid-word, they and the Needs you head inside the first screen, each one gap under the card above it");
+  if (!control && cardErrors.length) fail.push(`Overview cards check, ${cardErrors.length} error(s)`);
+  else if (!control && !wide) console.log("cards ok: the Overview's cards show two across, no count cut mid-word, each one gap under the card above it");
+  if (!control && homeErrors.length) fail.push(`Home check, ${homeErrors.length} error(s)`);
+  else if (!control && !wide) console.log("home ok: no status card, and the Needs you head inside the first screen");
   if (!control && panelErrors.length) fail.push(`table panel check, ${panelErrors.length} error(s)`);
   else if (!control && !wide) console.log(`panel ok: Flow's table pages ${pageRows("flow/state")} items and scrolls them inside its panel under one screen at ${DESK.width}x${DESK.height}, its head pinned, a repaint keeping its place`);
   if (!control && railErrors.length) fail.push(`rail check, ${railErrors.length} error(s)`);

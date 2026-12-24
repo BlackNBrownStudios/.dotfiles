@@ -171,7 +171,7 @@ details.csec > summary h2.sec { display: inline-flex; gap: var(--sp-2); margin: 
 .qprio { font-weight: 600; } .qprio.urgent { color: var(--b-needs); } .qprio.high { color: var(--b-stalled); } .qprio.low { color: var(--muted); }
 .qbad { color: var(--b-needs); font-weight: 600; }
 .flow { margin: 0 0 var(--sp-3); overflow-wrap: anywhere; } .fnote { font-size: var(--fs-sm); }
-/* Home's status grid (hub_core::cards): one card per tab, a hairline box with no shadow (ui.md
+/* The Overview's card grid (hub_core::cards): one card per tab, a hairline box with no shadow (ui.md
    rule 2); the label is the KPI tile's small uppercase (rule 6) and the number wears its hue. */
 /* One column width on every page, so cards line up down the Overview's sections; the cards keep
    the server's order (red first) and a row stretches to its tallest, which Card::drawn's row cap
@@ -576,7 +576,7 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
 @media (min-width: 761px) { .pfold.hfold > summary { display: block; list-style: none; pointer-events: none; } .pfold.hfold > summary::-webkit-details-marker { display: none; } }
 .actrow { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; }
 @media (max-width: 760px) {
-  /* Home's cards two across and compact: title, number, bar, its first two counts and its first look-first row
+  /* The cards two across and compact: title, number, bar, its first two counts and its first look-first row
      (with its level word, so a state never rests on colour alone); the rest is the tab a tap opens. */
   .kgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); margin-bottom: var(--sp-3); }
   .kcard { padding: var(--sp-2) var(--sp-3); }

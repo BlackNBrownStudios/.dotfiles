@@ -108,9 +108,13 @@ pub enum Tab {
 }
 
 impl Tab {
-    /// The Overview and Home draw the headline cards, so each keeps the cards' reads fresh.
+    /// The Overview draws the headline cards, so it keeps every card's reads fresh.
     pub fn cards(self) -> bool {
-        matches!(self, Tab::Home | Tab::Overview)
+        self == Tab::Overview
+    }
+    /// Home, and the Overview, whose Needs you card is Home's count: both keep Home's reads fresh.
+    pub fn home_reads(self) -> bool {
+        self == Tab::Home || self.cards()
     }
     /// hub-core's layout order, every page the TUI can show (`tabs_are_the_layout` checks).
     pub const ALL: [Tab; 15] = [
@@ -829,6 +833,7 @@ mod handle;
 mod keys;
 
 mod draw;
+mod entered;
 mod queuedue;
 mod shepherd;
 mod trader;

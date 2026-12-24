@@ -134,13 +134,6 @@ fn the_projects_tab_lists_cards_then_opens_one_projects_rows_under_its_card() {
     a.handle(esc());
     assert!(!a.pv.open);
     assert_eq!(a.pv.table.sel, 0);
-
-    // `hub tab projects garden` opens garden's rows.
-    a.handle(Msg::Tab(Tab::Projects, Some("garden".into())));
-    assert_eq!(a.tv.project, Some(("personal".into(), "garden".into())));
-    a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Tab))));
-    a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::BackTab))));
-    assert_eq!(a.tab, Tab::Projects, "the last tab");
 }
 
 #[test]
@@ -322,12 +315,14 @@ fn home_draws_what_needs_you_and_green_collapses() {
         "{s}"
     );
     let at = |t: &str| s.find(t).unwrap_or_else(|| panic!("{t} missing: {s}"));
-    // Home draws the work site's cards only; Health is the Overview's (`cards::site`).
-    assert!(!s.contains("HEALTH"), "{s}");
+    // Home draws no status card: they are the Overview's.
+    for card in ["HEALTH", "BOARD  ", "PROJECTS  "] {
+        assert!(!s.contains(card), "{card}: {s}");
+    }
     // cc:red_now is agent work: Home routes it to Alerts, so Needs you does not list it (ar-4018).
     assert!(!s.contains("watch gateway-errors"), "{s}");
     assert!(!s.contains("NEEDS YOU (1)"), "{s}");
-    assert!(at("BOARD") < at("NEEDS YOU"), "the cards lead: {s}");
+    assert!(at("NEEDS YOU") < at("SINCE LAST NIGHT"), "{s}");
     let chip = format!("ci {}", hub_core::home::Level::Nodata.word());
     assert!(!s.contains(&chip), "the health chips are Alerts': {s}");
     assert!(!s.contains("MACHINES"), "the machinery is Infra's: {s}");
@@ -1147,6 +1142,31 @@ fn a_ledger_append_rereads_builds_only_while_the_tab_is_shown() {
     b.handle(Msg::BuildFile);
     assert!(!b.builds_read.busy, "nothing to read off the tab");
     assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn only_the_overview_reads_what_the_cards_draw() {
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let mut a = with_tx(Tab::Costs, tx);
+    // In flight already, so neither is started: these three read this machine, not the fake runner.
+    a.costs_read.busy = true;
+    a.schedules_read.busy = true;
+    a.polls.trader.read.busy = true;
+    let busy = |a: &App| {
+        [
+            a.releases_read.busy,
+            a.reds_read.busy,
+            a.sessions_read.busy,
+            a.projects_read.busy,
+        ]
+    };
+    a.go(Tab::Home);
+    a.handle(Msg::Tick);
+    a.handle(Msg::ReleaseFile);
+    assert_eq!(busy(&a), [false; 4], "Home draws no card");
+    assert!(a.tasks_read.busy, "Home reads its own rows");
+    a.go(Tab::Overview);
+    assert_eq!(busy(&a), [true; 4], "the Overview draws every card");
 }
 
 #[test]

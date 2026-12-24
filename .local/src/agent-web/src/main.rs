@@ -1137,13 +1137,12 @@ async fn infra_pool(State(s): State<Shared>, Query(q): Query<PoolQuery>) -> ApiR
     Ok(([(header::CONTENT_TYPE, "application/json")], json).into_response())
 }
 
-/// The reads that head the front pages: the Overview's vitals and sections, then Home's card grid.
+/// The reads that head the front pages: the Overview's vitals, sections and Directory.
 fn head_routes() -> Router<Shared> {
     Router::new()
         .route("/api/vitals", get(vitals_board))
         .route("/api/overview", get(cards::overview))
         .route("/api/directory", get(directory))
-        .route("/api/home/cards", get(cards::get))
 }
 
 async fn fleet_board(State(s): State<Shared>, Query(q): Query<fleet::FleetQuery>) -> Response {

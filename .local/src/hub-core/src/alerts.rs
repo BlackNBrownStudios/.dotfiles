@@ -144,7 +144,7 @@ impl Alert {
         }
     }
 
-    /// True when the overview (Home's Alerts card, and the phone widget's with it) shows this
+    /// True when the Overview's Alerts card, and the phone widget's with it, shows this
     /// row to the human: it has a hue and nobody is fixing it on time. A row with an owner in
     /// hand reads "being fixed by <fixing_by>" there instead; the Alerts tab lists every row.
     pub fn unfixed(&self) -> bool {

@@ -146,7 +146,7 @@ impl Controls {
             .collect()
     }
 
-    /// Every row before the view, as Home's Sessions card counts them; None until the first
+    /// Every row before the view, as the Overview's Sessions card counts them; None until the first
     /// snapshot, so the card reads as reading and never as no sessions.
     pub fn all(&self) -> Option<&[SessionRow]> {
         self.snap.as_ref().map(|_| self.all.as_slice())
