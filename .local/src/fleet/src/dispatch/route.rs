@@ -5,7 +5,7 @@
 //! Its `fleet-dispatch store` ops, each with the machine table and the item (`var item`) on stdin and
 //! the pass's settings in the environment (place_store in hosts.sh, route_store in trainee.sh):
 //! host-agent                   the harness a start of the item runs, which a worker must run; nothing when it stays here by design
-//! host-takers [--may 1]         the machines provisioned for the item, a line each, in the inventory's order; with
+//! host-takers [--may may]       the machines provisioned for the item, a line each, in the inventory's order; with
 //!                              --may, also a placed worker the last probe could not reach (oom_ask)
 //! place-host                   the one of them with the most free room that takes it now, one whose `first`
 //!                              names a class of the item ahead of the rest; exit 1 with none
@@ -511,7 +511,7 @@ pub(crate) const OPS: &Ops = &[
     }),
     ("host-takers", &["--may"], 0, |c| {
         let p = Placer::load(c)?;
-        let may = c.flag("--may").is_some();
+        let may = c.flag("--may") == Some("may");
         lines(p.takers_with(p.host_agent().as_deref(), false, may))
     }),
     ("place-host", &[], 0, |c| {

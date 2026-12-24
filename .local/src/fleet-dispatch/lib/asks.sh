@@ -47,15 +47,12 @@ ask_stuck() {
   echo "ask $id"
 }
 
-# oom_ask <item json> -- pick_item holds the item on gate oom (oom_here). Once no other worker may ever take it
-# (host_takers may names none outside its oom:; one full or unreachable takes it later), one approval ask of its own, and
-# the item waits on it (park_on_ask: its board row, else queued/). An approval, as the judge answers a gate ask itself and
-# nobody would see the wait. Either answer starts a session on it again, so a queued item's oom: loses this machine at
-# once and the ask's hold keeps it off until then (ar-11286).
+# oom_ask <item json> -- an item held on gate oom (oom_here) that no worker outside its oom: may ever take (host_takers may)
+# gets one approval ask, as the judge answers a gate ask unseen, and waits on it (park_on_ask). Either answer starts it
+# again, so a queued item's oom: loses this machine at once and the ask's hold keeps it off until then (ar-11286).
 oom_ask() {
-  local slug name it a
+  local name it a slug; slug=$(jq -r .slug <<<"$1")
   [ "$DRY" = 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ] || return 0   # mechanism: a dry run's and the trainee floor's own marks
-  slug=$(jq -r .slug <<<"$1")
   # Read again: a later round of this pass still holds the item as it was before an earlier one parked it.
   it=$(agent-queue show "$slug" --json 2>/dev/null) && [ "$(item_state "$slug" "$it")" = queued ] && oom_here "$it" || return 0
   while read -r name; do [[ " $(jq -r .oom <<<"$it") " == *" $name "* ]] || return 0; done < <(host_takers "$it" may)

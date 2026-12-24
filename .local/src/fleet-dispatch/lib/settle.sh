@@ -350,11 +350,7 @@ restoring() {
 
 # item_ask <slug> <item json> [open asks] -> the tag of the pending ask the item waits on (board::item_ask). Fails when the
 # asks cannot be read, so the caller moves nothing on a guess; one that has read open_asks passes that read as [open asks].
-item_ask() {
-  local asks
-  if [ $# -ge 3 ]; then asks=$3; else asks=$(open_asks) || return 1; fi
-  dispatch_store item-ask "$1" --item "$2" <<<"$asks"
-}
+item_ask() { local asks=${3-}; [ $# -ge 3 ] || asks=$(open_asks) || return 1; dispatch_store item-ask "$1" --item "$2" <<<"$asks"; }
 
 # settled <store op and words> -- a native settler (fleet src/dispatch/closers.rs `tell`), its stdin the op's and what it
 # did shown. A row it could not settle prints as \x1f<slug>\x1f<reason>\x1f<title>\x1f<item json>: reap_stuck's.

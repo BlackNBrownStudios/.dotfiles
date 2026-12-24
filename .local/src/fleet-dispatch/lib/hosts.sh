@@ -142,11 +142,8 @@ own_checkout_why() { PLACE_ITEM=$1 held_on place_store own-checkout-why; }
 own_runs() { place_store own-runs "$1"; }
 
 # host_takers <item json> -> the machines provisioned for the item, one a line, in the inventory's order, this
-# machine last when the roster does not list it (route.rs takers). With "may", also a placed worker the last probe could
-# not reach, which may take the item once back (oom_ask).
-host_takers() {
-  if [ "${2:-}" = may ]; then PLACE_ITEM=$1 place_routed host-takers --may 1; else PLACE_ITEM=$1 place_routed host-takers; fi
-}
+# machine last when the roster does not list it (route.rs takers); with "may", also an unreachable one (oom_ask).
+host_takers() { PLACE_ITEM=$1 place_routed host-takers ${2:+--may "$2"}; }
 
 # place_host <item json> -> the machine host_takers names that takes the item now and has the most free room, one whose
 # fleet_first names a class of the item ahead of the rest and a `local` one last; rc 1 with none (route.rs place).
