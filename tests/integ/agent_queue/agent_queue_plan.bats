@@ -520,7 +520,7 @@ EOF2
   run "$AQ" add --plan "$SANDBOX/m.md" --project level --slug m --dry-run
   assert_success
   assert_line --regexp '^would queue m-p4	phases 4	after m-p2$'
-  plan "Four (after outreach Phase 2)"
+  plan "Four (after the outreach call)"
   run "$AQ" add --plan "$SANDBOX/m.md" --project level --slug m --dry-run
   assert_success
   assert_line --regexp '^would queue m-p4	phases 4	after -$'
@@ -540,6 +540,10 @@ EOF2
   bad "Four (after 2; needs the same file as 2)" "2; needs the same file as 2) waits on a shared file"
   bad "Four (after 2; needs foo() helper)" "2; needs foo() has a parenthesis inside the marker"
   bad "Four (after 2 and 3)" "2 and 3) does not parse"
+  # A wait on another plan's phase, a PR or a row names no phase of this one, and is no prose either (ar-11241).
+  bad "Four (after outreach Phase 2)" "(after outreach Phase 2) names no phase number"
+  bad "Four (after #6784; needs its build_run)" "(after #6784; needs its build_run) names no phase number"
+  bad "Four (after ar-7)" "(after ar-7) names no phase number"
   bad "Four (after 3; needs x) (after 2; needs y)" "more than one (after ...) marker"
   [ ! -e "$AGENT_QUEUE_DIR/queued" ] || [ "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" -eq 0 ]
   # The markers are read before the queue: a project the queue cannot resolve still shows the marker error.
