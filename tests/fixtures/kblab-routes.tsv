@@ -120,6 +120,11 @@ lessons archive	kblab lessons archive
 lessons pick	kblab lessons list
 machine-mode	kblab setting mode
 machine-mode	kblab setting mode-set
+mem0 add	kblab memory add
+mem0 drop	kblab memory drop
+mem0 search	kblab memory search
+mem0 set	kblab memory set
+mem0 show	kblab memory show
 notes backlog --add	kblab note backlog-file
 notes board	kblab board open
 notes board --json	kblab board show

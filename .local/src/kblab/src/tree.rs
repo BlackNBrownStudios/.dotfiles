@@ -590,6 +590,7 @@ mod tests {
         ("settings", &["../../bin/settings"]),
         ("machine-mode", &["../../bin/machine-mode"]),
         ("lessons", &["../../bin/lessons"]),
+        ("mem0", &["../../lib/mem0.sh"]),
         ("claude-recall", &["../claude-recall/claude-recall"]),
         ("day-log", &["../fleet/src/day_log/verbs.rs"]),
         (
@@ -853,8 +854,8 @@ mod tests {
         let t = Tree::build();
         for noun in [
             "item", "ask", "hold", "session", "dispatch", "shepherd", "triage", "bench", "usage",
-            "acct", "land", "lease", "watch", "notify", "release", "setting", "lessons", "recall",
-            "day",
+            "acct", "land", "lease", "watch", "notify", "release", "setting", "lessons", "memory",
+            "recall", "day",
         ] {
             assert!(t.noun(noun).is_some(), "kblab {noun}: {:?}", t.words());
         }
