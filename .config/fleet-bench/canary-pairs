@@ -1,16 +1,26 @@
 {
-  "plan": "pasted-content-id-64a8-g-q-parallel-robin P4 (ar-11620)",
-  "why": "Opus and Sonnet 5.5 against 5.6 on the same tasks under one Claude Code version, so a rise in cost per passed task reads as the model's or the version's (12-22 could not tell them apart). Three dotfiles tasks every claude lane has passed on every run (1, 2 and 3 points, 2026-12-23), so the pairs differ in cost, not luck. Effort medium: fleet sessions run at the model's default since #7007. A new model gets its full id here; a new version needs no edit.",
-  "effort": "medium",
-  "models": [
-    "claude-opus-5-5",
-    "claude-opus-5-6",
-    "claude-sonnet-5-5",
-    "claude-sonnet-5-6"
-  ],
-  "tasks": [
-    "fleet-sessions-table-reason",
-    "daylog-nightly-outcome",
-    "acct-live-no-fork"
+  "why": "Each set runs its models on its tasks at its effort under one Claude Code version, so a gap reads as the model's or the effort's, not the version's. A lane two sets share runs once. A new model gets its full id here; a new version needs no edit.",
+  "sets": [
+    {
+      "plan": "pasted-content-id-64a8-g-q-parallel-robin P4 (ar-11620)",
+      "why": "Opus and Sonnet 5.5 against 5.6 on the same tasks, so a rise in cost per passed task reads as the model's or the version's (12-22 could not tell them apart). Three dotfiles tasks every claude lane has passed on every run (1, 2 and 3 points, 2026-12-23), so the pairs differ in cost, not luck. Effort medium: fleet sessions run at the model's default since #7007.",
+      "effort": "medium",
+      "models": ["claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5-5", "claude-sonnet-5-6"],
+      "tasks": ["fleet-sessions-table-reason", "daylog-nightly-outcome", "acct-live-no-fork"]
+    },
+    {
+      "plan": "what-bugs-dowe-ned-elegant-wilkes P3 (ar-11612)",
+      "why": "Opus 5.6 at medium against high on the same 10 dotfiles tasks, so P4 can say whether high earns its cost. The 3 always-pass tasks above plus 7 that claude lanes passed 40 to 75% of the time (2026-12-23), 1 to 5 points, so effort has room to show.",
+      "effort": "medium",
+      "models": ["claude-opus-5-6"],
+      "tasks": ["fleet-sessions-table-reason", "daylog-nightly-outcome", "acct-live-no-fork", "ascii-install-mac-readme", "acct-5h-window", "loop-firing", "dispatch-load-hold", "project-name-husk", "origin-repo-lib", "panel-list-gaps"]
+    },
+    {
+      "plan": "what-bugs-dowe-ned-elegant-wilkes P3 (ar-11612)",
+      "why": "The high arm of the set above: same model, same tasks.",
+      "effort": "high",
+      "models": ["claude-opus-5-6"],
+      "tasks": ["fleet-sessions-table-reason", "daylog-nightly-outcome", "acct-live-no-fork", "ascii-install-mac-readme", "acct-5h-window", "loop-firing", "dispatch-load-hold", "project-name-husk", "origin-repo-lib", "panel-list-gaps"]
+    }
   ]
 }
