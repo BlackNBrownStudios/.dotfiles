@@ -16,16 +16,12 @@ use super::sys::{self, TOOL};
 use crate::ask::sys::{run, Opt};
 use crate::call::{emit, say};
 use crate::clock;
+use crate::dispatch_constants::{
+    DISPATCH_ROLLUP_BOARD, DISPATCH_ROLLUP_DAYS, DISPATCH_ROLLUP_MIN, DISPATCH_ROLLUP_TAGS,
+};
 use crate::json::{self, Value};
 use std::io::ErrorKind;
 
-const KEYS: [&str; 4] = [
-    "DISPATCH_ROLLUP_DAYS",
-    "DISPATCH_ROLLUP_MIN",
-    "DISPATCH_ROLLUP_BOARD",
-    "DISPATCH_ROLLUP_TAGS",
-];
-const EX_CONFIG: i32 = 78; // mechanism: sysexits, a conf value that is no number
 const NOTES_OUTBOX: i32 = 4; // mechanism: notes ptask add: filed to the outbox
 const NOTES_TWIN: i32 = 3; // mechanism: notes ptask add: refused as a twin of an open row
 const NOTES_GATED: i32 = 6; // mechanism: notes ptask add: held by the board's daily cap
@@ -49,29 +45,17 @@ impl Pass {
 }
 
 pub fn rollup_verb(args: &[String]) -> i32 {
-    let conf = match sys::conf(&KEYS) {
-        Ok(v) => v,
-        Err(code) => return code,
-    };
-    let num = |i: usize| conf[i].trim().parse::<i64>().ok();
-    let (Some(days), Some(min)) = (num(0), num(1)) else {
-        say(
-            TOOL,
-            "rollup: DISPATCH_ROLLUP_DAYS and DISPATCH_ROLLUP_MIN are whole numbers",
-        );
-        return EX_CONFIG;
-    };
     let t = clock::now();
     let p = Pass {
         dry: args.first().map(String::as_str) == Some("--dry"),
-        days,
-        min,
-        board: conf[2].clone(),
-        tags: conf[3].clone(),
+        days: DISPATCH_ROLLUP_DAYS,
+        min: DISPATCH_ROLLUP_MIN,
+        board: DISPATCH_ROLLUP_BOARD.into(),
+        tags: DISPATCH_ROLLUP_TAGS.into(),
         lane_runs: sys::lane_log("DISPATCH_LANE_RUNS", "runs.jsonl"),
         lane_events: sys::lane_log("DISPATCH_LANE_EVENTS", "demotions.jsonl"),
         now: json::head(&clock::utc_iso(t), 19).to_string(),
-        since: json::head(&clock::utc_iso(t - days * 86400), 19).to_string(),
+        since: json::head(&clock::utc_iso(t - DISPATCH_ROLLUP_DAYS * 86400), 19).to_string(),
     };
     pass(&p)
 }

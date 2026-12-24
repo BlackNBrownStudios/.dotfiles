@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Local, TimeZone};
 use serde::{Deserialize, Serialize};
 
-use agent_core::conf::{assignments, kv, langfuse_sessions};
+use agent_core::conf::{assignments, kv, langfuse_sessions, secret};
 
 use crate::costs::DAY;
 use crate::display::{read, Shown};

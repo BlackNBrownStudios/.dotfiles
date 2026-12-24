@@ -66,8 +66,8 @@ ask_stub() {
   assert_output --partial '- [ ] zz-9: yes'
   assert_output --partial '- [ ] stays for the model'
   run "$NOTES_BIN" ingest page
-  page="$(find "$HOME/.notes" -path '*status/inbox.md' | head -1)"
-  [ -n "$page" ] || { mkdir -p "$HOME/.notes/lab/captures"; "$NOTES_BIN" ingest page; page="$(find "$HOME/.notes" -path '*status/inbox.md' | head -1)"; }
+  page="$(find "$HOME/.notes" -path '*status/inbox.md' | awk 'NR<=1')"
+  [ -n "$page" ] || { mkdir -p "$HOME/.notes/lab/captures"; "$NOTES_BIN" ingest page; page="$(find "$HOME/.notes" -path '*status/inbox.md' | awk 'NR<=1')"; }
   run cat "$page"
   assert_output --partial '- in the outbox, not filed: zz-9: yes'
   assert_output --partial 'why: no open row zz-9'
@@ -107,7 +107,7 @@ ask_stub() {
   assert_output --partial 'moved 2 from the outbox, filed 1, left 1, refused 1'
   assert_output --partial 'other: left in the inbox for the planner: other needs a whole brand kit'
   # no row on any board: the planner files it once it is planned
-  ! sed -n '/^## Tasks/,$p' "$PROJ/other/README.md" | grep -q 'brand kit' || fail "a plan line reached the board: $(cat "$PROJ/other/README.md")"
+  ! grep -q 'brand kit' <<<"$(sed -n '/^## Tasks/,$p' "$PROJ/other/README.md")" || fail "a plan line reached the board: $(cat "$PROJ/other/README.md")"
   run notes ptask other inbox --json
   assert_success
   [ "$(jq -r '.[] | select(.text == "other needs a whole brand kit") | .details | join("|")' <<<"$output")" = 'logo, colours, a font' ] || fail "the line or its details did not reach the Inbox: $output"
@@ -143,7 +143,7 @@ ask_stub() {
   run notes ptask other inbox --json
   assert_success
   jq -e 'any(.[]; .text | test("other needs a logo #plan"))' <<<"$output" >/dev/null || fail "the #plan line left the Inbox: $output"
-  ! sed -n '/^## Tasks/,$p' "$PROJ/other/README.md" | grep -q 'a logo' || fail "a #plan line reached the board: $(cat "$PROJ/other/README.md")"
+  ! grep -q 'a logo' <<<"$(sed -n '/^## Tasks/,$p' "$PROJ/other/README.md")" || fail "a #plan line reached the board: $(cat "$PROJ/other/README.md")"
   # negative control: the plain line is a row, and triage tags no row #plan or #go
   run grep 'a font' "$PROJ/other/README.md"
   assert_success
@@ -426,7 +426,7 @@ ask_stub() {
   printf 'The table.\n' >"$BATS_TEST_TMPDIR/body.md"
   run "$NOTES_BIN" report add --title 'Board cut P9' --summary 'Cut 3 rows.' --body "$BATS_TEST_TMPDIR/body.md"
   assert_success
-  page="$(find "$HOME/.notes" -path '*status/inbox.md' | head -1)"
+  page="$(find "$HOME/.notes" -path '*status/inbox.md' | awk 'NR<=1')"
   [ -n "$page" ] || fail "no inbox page"
   run cat "$page"
   assert_output --regexp '## Reports.*\[\[[^]]*/board-cut-p9\|Board cut P9\]\]: Cut 3 rows\..*## Needs you'

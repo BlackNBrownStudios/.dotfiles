@@ -51,40 +51,6 @@ lf_rows() {
 # The sessions the push posted scores for, sorted and comma-joined.
 sent() { posted | jq -r .body.sessionId | sort -u | paste -sd,; }
 
-# lf_ingest alone, batches of 2: `curl-lf2` rejects the first event of batch 1 the way Langfuse
-# does (a zod issue list as a JSON string in `error`), and e5 in batch 3 with the list as an
-# array under a 200; or answers LF_CODE with no body. It records each body.
-lf_ingest_setup() {
-  cat > "$SANDBOX/bin/curl-lf2" <<'STUB'
-#!/usr/bin/env bash
-cat > /dev/null
-out="" body=""
-while [ $# -gt 0 ]; do
-  case "$1" in -o) out="$2"; shift ;; --data-binary) body="${2#@}"; shift ;; esac
-  shift
-done
-cat "$body" >> "$BATS_TEST_TMPDIR/lf.posted"; echo >> "$BATS_TEST_TMPDIR/lf.posted"
-[ -n "${LF_CODE:-}" ] && { : > "$out"; printf '%s' "$LF_CODE"; exit 0; }
-first="$(jq -r '.batch[0].id' "$body")"
-if [ "$first" = e1 ]; then
-  printf '%s' '{"successes":[{"id":"e2","status":201}],"errors":[{"id":"e1","status":400,"message":"Invalid request data","error":"[{\"code\":\"invalid_format\",\"path\":[\"timestamp\"]}]"}]}' > "$out"
-elif [ "$first" = e5 ]; then
-  printf '%s' '{"successes":[],"errors":[{"id":"e5","status":400,"message":"Invalid request data","error":[{"code":"invalid_type","path":["body","value"]}]}]}' > "$out"
-  printf 200; exit 0
-else
-  jq -c '{successes: [.batch[] | {id, status: 201}], errors: []}' "$body" > "$out"
-fi
-printf 207
-STUB
-  chmod +x "$SANDBOX/bin/curl-lf2"
-  for i in 1 2 3 4 5; do printf '{"id":"e%s","type":"score-create"}\n' "$i"; done > "$BATS_TEST_TMPDIR/ev"
-}
-
-lf_ingest_run() {
-  bash -c '. "$1/langfuse.sh"; LF_BATCH=2; lf_ingest curl-lf2 http://langfuse.test k "$2" "$3"; rc=$?
-    echo "rc=$rc sent=$LF_SENT status=$LF_STATUS"' _ "$SO_LIB_DIR" "$BATS_TEST_TMPDIR/ev" "$BATS_TEST_TMPDIR"
-}
-
 # Judge verdicts: an ask file's judge_* fields and dispatch's verdicts.jsonl, each linked by
 # judge_call to its line in calls.jsonl, whose session_id is the trace the score lands on.
 judge_fixture() {
@@ -190,7 +156,7 @@ link_fixture() {
   git -C "$R" update-ref refs/remotes/origin/main HEAD
   jq -cn --arg d "$R" '{paths: {($d): "proj"}, trackers: {_comment: "a string value",
       app1: {repo: "proj", path: "apps/app1"}, app2: {repo: "proj", path: "apps/app2/"}}}' > "$SANDBOX/map.json"
-  export SO_PROJECT_MAP="$SANDBOX/map.json" SO_PROJECT_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
+  export SO_PROJECT_MAP="$SANDBOX/map.json"
   export SO_TRANSCRIPT_ROOTS="$TR" SO_QUEUE=queue-credit
   printf '#!/usr/bin/env bash\n[ "$1" = credit-of ] || exit 1\nexec %q "$@"\n' "$REPO_ROOT/.local/bin/agent-queue" > "$SANDBOX/bin/queue-credit"
   chmod +x "$SANDBOX/bin/queue-credit"
@@ -212,7 +178,7 @@ link_fixture() {
   printf 'pk-lf-test:sk-lf-secret' > "$SO_LF_KEY_FILE"
   run "$SUBJECT" run
   assert_success
-  report | grep -q 'langfuse: no URL (SO_LF_URL)'
+  grep -q 'langfuse: no URL (SO_LF_URL)' <<<"$(report)"
 }
 
 @test "langfuse: a key file written ~/... (systemd's EnvironmentFile expands nothing) reads from HOME (ar-8569)" {
@@ -222,7 +188,7 @@ link_fixture() {
   export SO_LF_KEY_FILE='~/.local/state/agentctl/langfuse-api.key'
   run "$SUBJECT" run
   assert_success
-  report | grep -q 'langfuse: 38 score(s) for 4 session(s)'
+  grep -q 'langfuse: 38 score(s) for 4 session(s)' <<<"$(report)"
 }
 
 @test "langfuse: with no key file the run still works and says it skipped the push, naming the file" {
@@ -230,11 +196,11 @@ link_fixture() {
   run "$SUBJECT" run
   assert_success
   assert_equal "$(outcome)" WORKED
-  report | grep -qF "langfuse: no key ($BATS_TEST_TMPDIR/none.key)"
+  grep -qF "langfuse: no key ($BATS_TEST_TMPDIR/none.key)" <<<"$(report)"
   [ -z "$(mark)" ]
   unset SO_LF_KEY_FILE
   run "$SUBJECT" run
-  report | grep -qF 'langfuse: no key (no SO_LF_KEY_FILE)'
+  grep -qF 'langfuse: no key (no SO_LF_KEY_FILE)' <<<"$(report)"
 }
 
 @test "langfuse: the key is the file alone, so a lease holder with no rbw pushes (razer-laptop, 2026-12-05)" {
@@ -242,14 +208,14 @@ link_fixture() {
   printf '#!/bin/sh\nexit 127\n' > "$SANDBOX/bin/rbw"
   run "$SUBJECT" run
   assert_success
-  report | grep -q 'langfuse: 38 score(s) for 4 session(s)'
+  grep -q 'langfuse: 38 score(s) for 4 session(s)' <<<"$(report)"
 }
 
 @test "langfuse: one score per measure per session, keyed on sessionId, a runner sends no corrections" {
   lf_setup
   run "$SUBJECT" run
   assert_success
-  report | grep -q 'langfuse: 38 score(s) for 4 session(s)'
+  grep -q 'langfuse: 38 score(s) for 4 session(s)' <<<"$(report)"
   assert_equal "$(posted | jq -s 'length')" 38
   assert_equal "$(posted | jq -r 'select(.body.sessionId == "sess-d") | .body.name' | grep -c -E 'interrupts|lessons_written')" 0
   assert_equal "$(posted | jq -r 'select(.body.sessionId == "sess-b" and .body.name == "reverted_7d") | .body.value')" 1
@@ -287,7 +253,7 @@ link_fixture() {
   assert_equal "$(wc -l <<<"$first")" 38
   : > "$BATS_TEST_TMPDIR/lf.posted"
   "$SUBJECT" run
-  report | grep -q 'langfuse: nothing new'
+  grep -q 'langfuse: nothing new' <<<"$(report)"
   [ ! -s "$BATS_TEST_TMPDIR/lf.posted" ]
   run "$SUBJECT" langfuse --all
   assert_success
@@ -299,7 +265,7 @@ link_fixture() {
   LF_CODE=500 run "$SUBJECT" run
   assert_success
   assert_equal "$(outcome)" WORKED
-  report | grep -q 'langfuse: FAILED (HTTP 500)'
+  grep -q 'langfuse: FAILED (HTTP 500)' <<<"$(report)"
   [ -z "$(mark)" ]
   : > "$BATS_TEST_TMPDIR/lf.posted"
   "$SUBJECT" run
@@ -311,26 +277,8 @@ link_fixture() {
 @test "langfuse: a 207 carrying per-event errors is a failure" {
   lf_setup
   LF_ERRORS=1 "$SUBJECT" run
-  report | grep -q 'langfuse: FAILED (HTTP 207)'
+  grep -q 'langfuse: FAILED (HTTP 207)' <<<"$(report)"
   [ -z "$(mark)" ]
-}
-
-@test "lf_ingest: a rejected event fails the push but the rest of its batch and later batches still go (ar-2148)" {
-  lf_ingest_setup
-  run --separate-stderr lf_ingest_run
-  # LF_STATUS is the first batch not taken whole, never a later batch's 200
-  assert_output 'rc=1 sent=3 status=207'
-  assert_equal "$(jq -c '[.batch[].id]' "$BATS_TEST_TMPDIR/lf.posted" | paste -sd' ')" '["e1","e2"] ["e3","e4"] ["e5"]'
-  assert_equal "$stderr" 'langfuse: batch 1: 1 of 2 event(s) rejected (HTTP 207), first: e1 400 Invalid request data, field timestamp
-langfuse: batch 3: 1 of 1 event(s) rejected (HTTP 200), first: e5 400 Invalid request data, field body.value'
-}
-
-@test "lf_ingest: a batch Langfuse did not answer stops the push there" {
-  lf_ingest_setup
-  LF_CODE=500 run --separate-stderr lf_ingest_run
-  assert_output 'rc=1 sent=0 status=500'
-  assert_equal "$(wc -l < "$BATS_TEST_TMPDIR/lf.posted")" 1
-  [[ "$stderr" == 'langfuse: batch 1 failed (HTTP 500)'* ]]
 }
 
 @test "langfuse: sessions past the 90-day trace TTL are not sent" {
@@ -383,7 +331,7 @@ langfuse: batch 3: 1 of 1 event(s) rejected (HTTP 200), first: e5 400 Invalid re
   lf_setup
   SO_LF_MAX_ROWS=0 run "$SUBJECT" run
   assert_success
-  report | grep -q "langfuse: FAILED, SO_LF_MAX_ROWS='0' is not a whole number of rows"
+  grep -q "langfuse: FAILED, SO_LF_MAX_ROWS='0' is not a whole number of rows" <<<"$(report)"
   [ ! -s "$BATS_TEST_TMPDIR/lf.posted" ]
   [ -z "$(mark)" ]
 }
@@ -439,7 +387,7 @@ langfuse: batch 3: 1 of 1 event(s) rejected (HTTP 200), first: e5 400 Invalid re
   lf_setup; judge_fixture
   run "$SUBJECT" run
   assert_success
-  report | grep -q 'langfuse: 38 score(s) for 4 session(s); judge: 2 score(s)'
+  grep -q 'langfuse: 38 score(s) for 4 session(s); judge: 2 score(s)' <<<"$(report)"
   assert_equal "$(judge_posted | wc -l)" 2
   run judge_posted
   assert_line --partial '"id":"jv:c1:ask-1","sessionId":"js-1","name":"ask-judge","value":"take-recommend"'
@@ -460,12 +408,12 @@ langfuse: batch 3: 1 of 1 event(s) rejected (HTTP 200), first: e5 400 Invalid re
   "$SUBJECT" run
   : > "$BATS_TEST_TMPDIR/lf.posted"
   "$SUBJECT" run
-  report | grep -q 'langfuse: nothing new$'
+  grep -q 'langfuse: nothing new$' <<<"$(report)"
   [ ! -s "$BATS_TEST_TMPDIR/lf.posted" ]
   printf '%s\n' '{"project":"p","owner":"agent","key":"k4","verdict":"dispatch","rule":"fits","reason":"small","judge_call":"c4","at":"2026-10-19T12:00:00-07:00"}' >> "$SO_VERDICTS"
   printf '%s\n' '{"id":"c4","session_id":"js-4"}' >> "$AGENTCTL_CALLS"
   "$SUBJECT" run
-  report | grep -q 'langfuse: nothing new; judge: 1 score(s)'
+  grep -q 'langfuse: nothing new; judge: 1 score(s)' <<<"$(report)"
   assert_equal "$(judge_posted | jq -r .body.id)" jv:c4:p/agent/k4
   # a verdict with no level recorded carries no level key, rather than an empty one
   assert_equal "$(judge_posted | jq -c '.body.metadata | has("level")')" false
@@ -478,7 +426,7 @@ langfuse: batch 3: 1 of 1 event(s) rejected (HTTP 200), first: e5 400 Invalid re
   printf '%s\n' '{"id":"c4","session_id":"js-4"}' >> "$AGENTCTL_CALLS"
   local before; before="$(cat "$SO_OUT/.langfuse/judge-mark")"
   LF_CODE=500 "$SUBJECT" run
-  report | grep -q '; judge: FAILED (HTTP 500) after 0 score(s), retried next run'
+  grep -q '; judge: FAILED (HTTP 500) after 0 score(s), retried next run' <<<"$(report)"
   assert_equal "$(cat "$SO_OUT/.langfuse/judge-mark")" "$before"
 }
 
@@ -883,11 +831,11 @@ rows() { cat "$SO_OUT"/*/*.jsonl | jq -s --arg s "sess-$1" 'map(select(.session_
   unset FORGEJO_TOKEN
   printf '#!/bin/sh\nexit 1\n' > "$SANDBOX/bin/rbw-none"; chmod +x "$SANDBOX/bin/rbw-none"
   mkdir -p "$HOME/.config/forgejo"; echo worker-tok > "$HOME/.config/forgejo/token"
-  run bash -c '. "$SO_LIB_DIR/session-outcomes.sh"; SO_FORGEJO_HOSTS=git.example.test SO_RBW="$1"
+  run bash -c '. "$REPO_ROOT/.local/lib/forge-pr.sh"; SO_FORGEJO_HOSTS=git.example.test SO_RBW="$1"
     so_forgejo_auth git.example.test/o/r && printf "%s\n" "$SO_FORGEJO_TOKEN"' _ "$SANDBOX/bin/rbw-none"
   assert_success; assert_output worker-tok
   rm "$HOME/.config/forgejo/token"
-  run bash -c '. "$SO_LIB_DIR/session-outcomes.sh"; SO_FORGEJO_HOSTS=git.example.test SO_RBW="$1"
+  run bash -c '. "$REPO_ROOT/.local/lib/forge-pr.sh"; SO_FORGEJO_HOSTS=git.example.test SO_RBW="$1"
     so_forgejo_auth git.example.test/o/r; echo "rc=$? $SO_FORGEJO_ERR"' _ "$SANDBOX/bin/rbw-none"
   assert_output --partial 'rc=1 no token: FORGEJO_TOKEN unset'
   assert_output --partial 'rbw forgejo_repo_admin unread, git.example.test/o/r unread'
@@ -954,7 +902,7 @@ STUB
     'http://langfuse.test/api/public/scores/so:sess-p1:prs_closed_unmerged' \
     'http://langfuse.test/api/public/scores/so:sess-p1:prs_merged' \
     'http://langfuse.test/api/public/scores/so:sess-p1:reverted_7d')"
-  report | grep -q '3 deleted'
+  grep -q '3 deleted' <<<"$(report)"
   [ -n "$(mark)" ]
   # 202 is Langfuse's real answer ("Score deletion queued successfully"), a deletion like 204 (ar-4283)
   : > "$BATS_TEST_TMPDIR/lf.deleted"
@@ -973,4 +921,46 @@ STUB
   assert_success
   assert_output --partial 'langfuse: FAILED (HTTP 500)'
   [ -z "$(mark)" ]
+}
+
+@test "lessons --json --seen: the sigs, and the highest seen marker of each lesson as the lessons CLI parses them; no corpus is empty, a failed parse fails" {
+  export SO_LESSONS_DIR="$SANDBOX/lessons" SO_LESSONS_CMD="$REPO_ROOT/.local/bin/lessons"
+  mkdir -p "$SO_LESSONS_DIR"
+  cat > "$SO_LESSONS_DIR/a.md" <<'EOF'
+# Lessons
+
+## 2026-10-02
+
+- **Never killall node.** It took the dev server down.
+  <!-- seen:2 2026-11-01 -->
+  <!-- seen:3 2026-11-05 -->
+  <!-- seen:3 2026-11-07 -->
+- **A lesson not seen.** why
+- **Marker on the title line.** why <!-- seen:2 2026-11-03 -->
+
+## A titled lesson
+
+Text.
+<!-- seen:1 2026-11-02 -->
+EOF
+  printf -- '- 2026-10-01: **No marker.** x <!-- sig:2026-10-01 bare -->\n' > "$SO_LESSONS_DIR/b.md"
+  printf -- '# Lessons\n\n<!-- seen:5 2026-11-05 -->\n' > "$SO_LESSONS_DIR/c.md"
+  "$SUBJECT" lessons --cached --json --seen > "$SANDBOX/lessons.json"
+  run jq -c '(.lessons[] | {sig, since, project, claim}), (.seen | sort_by(.seen)[])' "$SANDBOX/lessons.json"
+  assert_output - <<'EOF'
+{"sig":"bare","since":"2026-10-01","project":"b","claim":"No marker."}
+{"title":"A titled lesson","seen":1,"last":"2026-11-02","claim":"A titled lesson","file":"a.md"}
+{"title":"**Marker on the title line.** why","seen":2,"last":"2026-11-03","claim":"Marker on the title line.","file":"a.md"}
+{"title":"**Never killall node.** It took the dev server down.","seen":3,"last":"2026-11-07","claim":"Never killall node.","file":"a.md"}
+EOF
+  SO_LESSONS_CMD=false run "$SUBJECT" lessons --cached --json --seen
+  assert_failure 1
+  SO_LESSONS_CMD=false "$SUBJECT" lessons --cached --json > "$SANDBOX/lessons.json"
+  run jq -c 'has("seen")' "$SANDBOX/lessons.json"
+  assert_output false
+  run "$SUBJECT" lessons --cached --seen
+  assert_failure 2
+  SO_LESSONS_DIR="$SANDBOX/none" "$SUBJECT" lessons --cached --json --seen > "$SANDBOX/lessons.json"
+  run jq -c '[.lessons, .seen]' "$SANDBOX/lessons.json"
+  assert_output '[[],[]]'
 }

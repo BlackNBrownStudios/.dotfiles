@@ -17,7 +17,7 @@ setup() {
   run --separate-stderr "$SUBJECT" unit
   assert_success
   assert_line unit/agent_land/agent_land_plan_rows.bats
-  PICK_CHANGED=.local/lib/chain-event.sh run --separate-stderr "$SUBJECT" unit HEAD
+  PICK_CHANGED=.local/bin/agent-hold run --separate-stderr "$SUBJECT" unit HEAD
   assert_success
   assert_line unit/agent_land/agent_land_plan_rows.bats
   # The folder's own helper is not a test file.

@@ -16,8 +16,3 @@ agent-core = { path = "../agent-core" }
 
 [dev-dependencies]
 agent-core = { path = "../agent-core", features = ["fixtures"] }
-
-[profile.release]
-strip = true
-opt-level = "z"
-lto = true
