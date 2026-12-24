@@ -258,6 +258,9 @@ fn add_source_fields(out: &mut Value, recall: &Value, burn: &Value) {
         "by_model",
         "by_account",
         "by_kind",
+        "lanes",
+        "landed_tasks",
+        "work",
     ] {
         out.put(key, burn.at(key).clone());
     }

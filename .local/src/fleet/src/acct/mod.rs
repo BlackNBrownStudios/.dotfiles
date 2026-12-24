@@ -2,7 +2,7 @@
 //! live, an account's email) and the gateway and route probes (route); the launch verbs (pick, run,
 //! scope, link, plans-store, the token verbs, setup-token, check tokens) and the park verbs (park,
 //! unpark, move, cancel-ci, trust) (launch); the report verbs (status, room, check, textfile,
-//! gateway, models, usage-source, source-host, cost, accounts-json) with their I/O (cli) over the
+//! gateway, models, usage-source, cost, accounts-json) with their I/O (cli) over the
 //! pure report computations (report); the source readers (Claude's rate-limit headers, a LiteLLM
 //! budget, Codex's rollouts; read) and the usage pass over them, its caches and the live counts
 //! (fetch, sources, lives), and the inputs a dispatch round shares across its picks (base).

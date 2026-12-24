@@ -83,10 +83,10 @@ max_line = 200
 source = { kind = "command", cmd = ["notes", "report", "list", "--json", "--since", "{since_date}"], ts = "updated", text = "summary", path = "id" }
 
 # The morning briefing page (refs/<date>/briefing.md), linted whole: the human overview. Needs you
-# holds at most 5 items, Decisions 8 (the daily batch, each with its pick, then the one-reply line), Landed yesterday 10 (8 changes, a rest line, the fleet line), Projects 9
+# holds at most 5 items, Decisions 13 (the daily batch, each with its pick, then the one-reply line, then the day's 5 unqueued plans), Landed yesterday 10 (8 changes, a rest line, the fleet line), Projects 9
 # (hub_core::briefing::PROJECTS_SHOWN projects and a rest line), Builds and releases and Overnight 14, Money 6 (spent, one line per store or broker); each section must be there.
 [channel.briefing]
-sections = [['^## Needs you$', 5, 160], ['^## Decisions$', 8, 200], ['^## Landed yesterday$', 10, 160], ['^## Projects$', 9, 160], ['^## Builds and releases$', 14, 160], ['^## Overnight$', 14, 160], ['^## Money$', 6, 160]]
+sections = [['^## Needs you$', 5, 160], ['^## Decisions$', 13, 200], ['^## Landed yesterday$', 10, 160], ['^## Projects$', 9, 160], ['^## Builds and releases$', 14, 160], ['^## Overnight$', 14, 160], ['^## Money$', 6, 160]]
 require = [
   ['(?m)^## Needs you$', 'a Needs you section'],
   ['(?m)^## Decisions$', 'a Decisions section'],
@@ -101,9 +101,9 @@ forbid = [['-> do: ', 'a runbook hint: give one action and a link']]
 source = { kind = "files", glob = "~/.notes/journal/refs/*/briefing.md" }
 
 # The agent briefing (refs/<date>/agents.md): what the briefing was before the overview split off.
-# At most 5 items under Needs you, 8 under Decisions and 6 under Areas.
+# At most 5 items under Needs you, 13 under Decisions and 6 under Areas.
 [channel.briefing-agents]
-sections = [['^## Needs you$', 5, 160], ['^## Decisions$', 8, 200], ['^## Areas$', 6, 200]]
+sections = [['^## Needs you$', 5, 160], ['^## Decisions$', 13, 200], ['^## Areas$', 6, 200]]
 max_line = 200
 forbid = [['-> do: ', 'a runbook hint: give one action and a link']]
 source = { kind = "files", glob = "~/.notes/journal/refs/*/agents.md" }

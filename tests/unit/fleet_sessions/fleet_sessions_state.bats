@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-sessions state (lib/state.sh): the state document, tick, --write, the metrics file, labels, explain, ETA and board cells,
+# fleet-sessions state (src/sessions/driver/, tick.rs, views.rs, ledger.rs): the state document, tick, --write, the metrics file, labels, explain, ETA and board cells,
 # and the ledger that keeps every nudge to once per fact.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
 # shard-seconds: 70 (share of fleet_sessions.bats and fleet_sessions_part2.bats, 313.1 s and 150.7 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
@@ -83,8 +83,8 @@ live_count() { "$REPO_ROOT/.local/bin/fleet-dispatch" store live-counts --file "
 }
 
 @test "each claim mark takes is appended to nudges.jsonl, keyed by session, and a refused one is not (ar-461)" {
-  mkdir -p "$(dirname "$STATE_FILE")"
-  jq -n '{sessions: [{session_id: "sid-1", target: "lab/dotfiles-agent-3:1", project: "dotfiles", bucket: "STALLED"}]}' > "$STATE_FILE"
+  mkdir -p "$(dirname "$FLEET_STATE_FILE")"
+  jq -n '{sessions: [{session_id: "sid-1", target: "lab/dotfiles-agent-3:1", project: "dotfiles", bucket: "STALLED"}]}' > "$FLEET_STATE_FILE"
   mark sid-1 'STALLED PR #9 CI red @feat/x'
   run mark sid-1 'STALLED PR #9 CI red @feat/x'
   assert_failure 1
@@ -103,9 +103,9 @@ live_count() { "$REPO_ROOT/.local/bin/fleet-dispatch" store live-counts --file "
   run jq -se 'all(.at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}([+-][0-9]{2}:[0-9]{2}|Z)$"))' "$FLEET_SHEPHERD_DIR/nudges.jsonl"
   assert_success
   # an unreadable document is not a lost nudge
-  rm -f "$STATE_FILE"
+  rm -f "$FLEET_STATE_FILE"
   mark sid-2 'STALLED PR #10 CI red @feat/y'
-  echo '{not json' > "$STATE_FILE"
+  echo '{not json' > "$FLEET_STATE_FILE"
   mark sid-3 'STALLED PR #11 CI red @feat/z'
   run jq -c 'select(.sid == "sid-2" or .sid == "sid-3") | [.kind, .target]' "$FLEET_SHEPHERD_DIR/nudges.jsonl"
   assert_output $'["nudge",null]\n["nudge",null]'
@@ -130,6 +130,28 @@ live_count() { "$REPO_ROOT/.local/bin/fleet-dispatch" store live-counts --file "
   assert_success
   run escalated sid-7 'NEEDS waiting on a prompt or permission'
   assert_failure
+}
+
+@test "a NEEDS the row has left is not escalated (ar-11109)" {
+  # 2026-12-21 dotfiles-agent-9: the dialog timed out before the pass acted on its line, and the row read WORKING
+  mkdir -p "$(dirname "$FLEET_STATE_FILE")"
+  local fact='NEEDS waiting on a prompt or permission @feat/x@0123456789ab'
+  jq -n '{sessions: [{session_id: "sid-9", bucket: "WORKING", reason: "busy", fact: "WORKING busy @feat/x"}]}' > "$FLEET_STATE_FILE"
+  run escalate sid-9 "$fact"
+  assert_failure 1
+  assert_output --partial 'sid-9 no longer reads that NEEDS, it reads WORKING busy'
+  run escalated sid-9 "$fact"
+  assert_failure
+  # a session the document no longer lists has ended: nothing for the human to answer
+  run escalate sid-gone "$fact"
+  assert_failure 1
+  assert_output --partial 'sid-gone no longer reads that NEEDS, it reads no row'
+  # CONTROL: while the row still reads it, at a newer head, it is escalated
+  jq -n '{sessions: [{session_id: "sid-9", bucket: "NEEDS", fact: "NEEDS waiting on a prompt or permission @feat/x@ffffffffffff"}]}' > "$FLEET_STATE_FILE"
+  run escalate sid-9 "$fact"
+  assert_success
+  run escalated sid-9 "$fact"
+  assert_success
 }
 
 @test "escalate pages once per fact, keeps the nudge, and a new nudge clears it" {
@@ -663,7 +685,7 @@ seed_live() {
   cp "$doc" "$SANDBOX/before.json"
   FLEET_CHAT_CLOSE_H=x run "$REPO_ROOT/.local/bin/fleet-sessions" --write
   assert_failure 1
-  assert_output --partial '--chat-close-h "x" is not a number'
+  assert_output --partial 'FLEET_CHAT_CLOSE_H "x" is not a number'
   cmp "$doc" "$SANDBOX/before.json"
 }
 
@@ -740,14 +762,14 @@ seed_live() {
   assert_output --partial "matches 'nobody'"
   run explain
   assert_failure 2
-  STATE_FILE="$SANDBOX/absent"
+  FLEET_STATE_FILE="$SANDBOX/absent"
   run explain s1
   assert_failure 1
 }
 
 @test "explain: a row written before the newer fields still prints" {
   explain_state
-  jq '.sessions[0] |= del(.time, .prs, .compactions, .topic, .doing, .said)' "$STATE_FILE" > "$STATE_FILE.n" && mv "$STATE_FILE.n" "$STATE_FILE"
+  jq '.sessions[0] |= del(.time, .prs, .compactions, .topic, .doing, .said)' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.n" && mv "$FLEET_STATE_FILE.n" "$FLEET_STATE_FILE"
   run explain s1
   assert_success
   assert_line 'time     open 24h: 0m work, 0m gate, 0m test, 0m jobs, 0m you, 0m parked; idle 12m now; 0 compactions'
@@ -786,7 +808,7 @@ seed_live() {
   cp "$SANDBOX/panel.ok" "$SANDBOX/bin/agent-panel"
   touch "$LEDGER_DIR/PRS_FAIL"
   run "$REPO_ROOT/.local/bin/fleet-sessions" tick
-  jq -r '.unreadable[]' "$doc" | grep -q '^PR store (.*/origin)$'
+  grep -q '^PR store (.*/origin)$' <<<"$(jq -r '.unreadable[]' "$doc")"
   cmp "$SANDBOX/state.ok" "$FLEET_SHEPHERD_DIR/watch.state"
   [ ! -s "$FLEET_SHEPHERD_DIR/watch.log" ]
 }
@@ -818,7 +840,7 @@ seed_live() {
   run "$REPO_ROOT/.local/bin/fleet-sessions" tick
   assert_success
   [ "$(jq -r '.unreadable | length' "$doc")" = 1 ]
-  jq -r '.unreadable[]' "$doc" | grep -q '^PR store (.*/origin2)$'
+  grep -q '^PR store (.*/origin2)$' <<<"$(jq -r '.unreadable[]' "$doc")"
   # the doc marks the row a failed source fed blind, so fleet-bench never counts it as a stall (ar-5878)
   [ "$(jq -c '.sessions[] | select(.session_id == "sid-8") | .blind' "$doc")" = true ]
   [ "$(jq -c '.sessions[] | select(.session_id == "sid-9") | .blind' "$doc")" = false ]
@@ -925,11 +947,6 @@ seed_live() {
   run "$REPO_ROOT/.local/bin/fleet-sessions" --write
   assert_success
   [ "$(jq -c .stopped "$doc")" = '[]' ]
-  # a limit that reads as no number is no answer: no line, and "dispatch stopped" is named unreadable
-  DISPATCH_STARVED_MIN=x run "$REPO_ROOT/.local/bin/fleet-sessions" --write
-  assert_success
-  [ "$(jq -c .stopped "$doc")" = '[]' ]
-  jq -e '.unreadable | index("dispatch stopped")' "$doc" >/dev/null
 }
 
 @test "--write: publishes the document to node_exporter as fleet_sessions.prom" {

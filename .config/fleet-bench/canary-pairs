@@ -1,0 +1,16 @@
+{
+  "plan": "pasted-content-id-64a8-g-q-parallel-robin P4 (ar-11620)",
+  "why": "Opus and Sonnet 5.5 against 5.6 on the same tasks under one Claude Code version, so a rise in cost per passed task reads as the model's or the version's (12-22 could not tell them apart). Three dotfiles tasks every claude lane has passed on every run (1, 2 and 3 points, 2026-12-23), so the pairs differ in cost, not luck. Effort medium: fleet sessions run at the model's default since #7007. A new model gets its full id here; a new version needs no edit.",
+  "effort": "medium",
+  "models": [
+    "claude-opus-5-5",
+    "claude-opus-5-6",
+    "claude-sonnet-5-5",
+    "claude-sonnet-5-6"
+  ],
+  "tasks": [
+    "fleet-sessions-table-reason",
+    "daylog-nightly-outcome",
+    "acct-live-no-fork"
+  ]
+}

@@ -49,7 +49,7 @@ From the shell:
 notes projects --roadmap <project>                   # the roadmap, TSV
 notes ptask <project> add --to v1.14.0 "..."         # aim a new row at a release
 notes ptask <project> move "<word>" --to v1.14.0     # split a pile into versions
-notes ptask <project> list --all                     # every task, with its version
+notes ptask <project> list --all                     # every open task, `## Waiting` included, with its version
 notes ptask <project> epics                          # the open epics, which list leaves out
 ```
 
