@@ -695,20 +695,13 @@ fn members_of<'s>(everyone: &[&'s Sess], group: &str, in_group: &str) -> Vec<&'s
 }
 
 /// What day `d` spent outside any session row, given the rows' sum; empty under half a dollar.
+/// One row at 390px, so what the gap is (helper calls, the gateway) is the agent-web README's.
 fn outside_note(d: &Day, sum: f64) -> Shown {
     let gap = d.usd - sum;
     if gap < 0.5 {
         return Shown::default();
     }
-    Shown::note(&format!(
-        "+{} not in a session row{}",
-        usd_est(gap),
-        if d.date == LIVE {
-            " (helper calls and the gateway)"
-        } else {
-            ""
-        }
-    ))
+    Shown::note(&format!("+{} not in a session row", usd_est(gap)))
 }
 
 /// One row per value of cut `group`, costliest first; none under the `sessions` cut or with a
@@ -1359,7 +1352,7 @@ mod tests {
         let sum: f64 = v.groups.iter().map(|g| g.cost).sum();
         assert_eq!(sum, t.cost, "the groups add up to the total row");
         assert_eq!(
-            v.outside, "+$10 not in a session row (helper calls and the gateway)",
+            v.outside, "+$10 not in a session row",
             "the fleet figure less its session rows"
         );
         assert!(

@@ -721,7 +721,7 @@ test("the fleet figure is Spend's first tile, and its coverage words sit under t
 const tot = (name, sessions, cost, share, per_session, est = 0) => ({ name, sessions, cost, share, est, per_session });
 const liveDay = (o = {}) => ({
   day: "24h", head: sh("last 24h"), why: null, group: "who", cuts: ["who", "project", "harness", "account", "sessions"], live: true, has_live: true,
-  in_group: "", open: null, outside: sh("+$10 not in a session row (helper calls and the gateway)"), more: 0, shown_usd: chip("$0.00"), rows: [], table: null, series: null,
+  in_group: "", open: null, outside: sh("+$10 not in a session row"), more: 0, shown_usd: chip("$0.00"), rows: [], table: null, series: null,
   total: tot("total", 4, 120, 92.3, 30, 25),
   groups: [tot("queue items", 2, 90, 69.2, 45, 30), tot("dream", 1, 10, 7.7, 10)], ...o,
 });
@@ -732,7 +732,7 @@ test("the spend table opens grouped with the total row on top; a group row opens
   assert.match(t, /<h2 class="sec">Spend table <span class="n">2<\/span><\/h2>/, "a count of the groups");
   assert.doesNotMatch(t, /of the day&#39;s|of the day's|\$130/, "the day's figure is the FLEET 24H tile's alone");
   assert.equal(t.match(/not in a session row/g)?.length, 1, "one line says why the tile and the total row differ");
-  assert.match(t, /<div class="muted">\+\$10 not in a session row \(helper calls and the gateway\)<\/div>/);
+  assert.match(t, /<div class="muted">\+\$10 not in a session row<\/div>/);
   assert.equal(t.match(/last 24h/g)?.length, 1, "the switch alone names the day");
   assert.doesNotMatch(show(board({ day: liveDay({ outside: sh("") }) })), /not in a session row/, "no gap, no line");
   assert.match(t, /<div class="seg fseg"><span class="muted">group<\/span><button class="on" data-cv="g" data-cval="who">who<\/button><button class="" data-cv="g" data-cval="project">project<\/button>/);
