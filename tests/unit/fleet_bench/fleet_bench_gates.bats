@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # fleet-bench gates: the verb hands its arguments to `gate-guard report`, which reads the merged PRs
-# (tests/integ/gate_guard.bats holds the report's own cases), and rules --new still answers from the
-# sourced gates.sh it moved to.
+# (tests/integ/gate_guard.bats holds the report's own cases), and rules --new answers beside it.
 
 setup() {
   load '../../vendor/bats-support/load'
@@ -33,7 +32,7 @@ setup() {
   assert_failure
 }
 
-@test "rules --new still reads the register, from gates.sh" {
+@test "rules --new reads the register" {
   printf '%s\n' '{"id":"g1","added":"2026-11-30","asked_by":"agent:#12 x","rule":"a gate"}' > "$SANDBOX/register.jsonl"
   RULES_REGISTER="$SANDBOX/register.jsonl" run "$SUBJECT" rules --new --since 2026-11-30 --until 2026-11-30
   assert_success

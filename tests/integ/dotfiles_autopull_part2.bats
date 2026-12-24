@@ -25,7 +25,7 @@ load 'dotfiles_autopull'
   mkdir -p "$c" && printf '3 1 0123456789abcdef\n' >"$c/held"
   run "$PULL" --now "$PUB"
   assert_line '~: build budget of 900s ran out mid-build, agent-queue not rebuilt'
-  assert_line --regexp '^~/\.dotfiles: the build of [0-9a-f]{8} ran out of its budget, so main stays at [0-9a-f]{8} and the next pass resumes it$'
+  assert_line --regexp '^~/\.dotfiles: the build of [0-9a-f]{8} was cut short, so main stays at [0-9a-f]{8} and the next pass resumes it$'
   refute_line --partial 'fast-forwarded main'
   assert_equal "$(cat "$PUB/f")" v1
   run cat "$c/held"
@@ -41,7 +41,7 @@ load 'dotfiles_autopull'
   printf '3 1 %s\n' "$(head_of "$PUB")" >"$c/held"
   DOTFILES_AUTOPULL_BUILD_SECS=0 run "$PULL" --now "$PUB"
   assert_line '~: build budget of 0s spent, agent-queue not rebuilt'
-  assert_line '~/.dotfiles: the build ran out of its budget 3 passes in a row, so main moves without it'
+  assert_line '~/.dotfiles: the build was cut short 3 passes in a row, so main moves without it'
   assert_equal "$(cat "$PUB/f")" v3
 }
 
@@ -57,7 +57,7 @@ load 'dotfiles_autopull'
   rm -f "$d/setsid"
   PATH=$d DOTFILES_AUTOPULL_BUILD_SECS=0 DOTFILES_AUTOPULL_LOCK_SECS=5 run "$PULL" --now "$PUB"
   assert_line '~: build budget of 0s spent, agent-queue not rebuilt'
-  assert_line '~/.dotfiles: the build ran out of its budget and this host cannot detach the next pass, so main moves without it'
+  assert_line '~/.dotfiles: the build was cut short and this host cannot detach the next pass, so main moves without it'
   assert_equal "$(cat "$PUB/f")" v2
   assert [ ! -e "$XDG_CACHE_HOME/dotfiles-autopull/held" ]
 }
@@ -101,6 +101,150 @@ load 'dotfiles_autopull'
   run "$PULL" --now "$PUB"
   assert_not_called "src/.local/src/agent-web"
   assert [ ! -e "$HOME/.local/bin/agent-web" ]
+}
+
+@test "a warm-up step is skipped, not run beside a build, while the build slot is held or the user slice has no room (ar-11029)" {
+  printf '#!/bin/sh\necho "$*" >>"$SANDBOX/bench.calls"\n' >"$SANDBOX/bench-stub" && chmod +x "$SANDBOX/bench-stub"
+  export SANDBOX DOTFILES_BENCH="$SANDBOX/bench-stub"
+  local slot="$XDG_CACHE_HOME/dotfiles-autopull/build/build.lock" log="$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
+  hold_lock "$slot"
+  run "$PULL" --now "$PUB"
+  exec {held}>&-
+  assert_success
+  refute_output --partial 'kept-step'
+  [ ! -e "$SANDBOX/bench.calls" ] || fail 'kept-step ran beside the build that holds the slot'
+  run grep -c 'bench-stub kept-step: skipped, another build held the build slot' "$log"
+  assert_output 1
+  # 9216 - 1152 - 7500 - 200 = 364 MiB of room, under what a warm-up needs.
+  slice_fixture "$SANDBOX/cg" 9216 9000
+  run "$PULL" --now "$PUB"
+  assert_success
+  [ ! -e "$SANDBOX/bench.calls" ] || fail 'kept-step ran in a slice with no room'
+  # Negative control: with the slot free and room for it, under what a compile needs, it runs.
+  slice_fixture "$SANDBOX/cg" 9216 8156
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_equal "$(cat "$SANDBOX/bench.calls")" kept-step
+}
+
+@test "an autopull build is held to the room in the user slice, and builds nothing when none frees within its wait (ar-11029)" {
+  rust_tool agent-web agent-web 500
+  printf '#!/bin/sh\necho "jobs=$CARGO_BUILD_JOBS" >>"%s/cargo.env"\n' "$SANDBOX" >"$SANDBOX/bin/cargo"
+  printf '#!/bin/sh\necho 8\n' >"$SANDBOX/bin/nproc"
+  chmod +x "$SANDBOX/bin/cargo" "$SANDBOX/bin/nproc"
+  # 6000 MiB of budget would give 2 jobs; the 3364 MiB of room gives 1.
+  slice_fixture "$SANDBOX/cg" 9216 6000
+  DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run "$PULL" --now "$PUB"
+  assert_success
+  assert_equal "$(cat "$SANDBOX/cargo.env")" jobs=1
+  rm "$SANDBOX/cargo.env"
+  # With the head already built, a pass compiles nothing, so 1208 MiB of room is enough and it waits on nothing.
+  slice_fixture "$SANDBOX/cg" 9216 8156
+  run "$PULL" --now "$PUB"
+  assert_success
+  refute_output --partial 'waiting for memory'
+  assert_equal "$(cat "$SANDBOX/cargo.env")" jobs=1
+  rm "$SANDBOX/cargo.env"
+  merge pub v2
+  # A sleep that returns at once: the wait ends on its own limit, not on the poll.
+  printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/sleep" && chmod +x "$SANDBOX/bin/sleep"
+  DOTFILES_AUTOPULL_AFTER_SECS=1 run "$PULL" --now "$PUB"
+  assert_success
+  assert_line 'waiting for memory: a build needs 3072 MiB and the user slice has 1208 MiB of room'
+  assert_line '~: the user slice had no room for a build past 1s, agent-web not rebuilt and the round ends'
+  [ ! -e "$SANDBOX/cargo.env" ] || fail 'a build ran in a slice with no room'
+}
+
+@test "a merge that touches no Rust input leaves a built crate built, so a full slice never holds the checkout for it; one that does asks for a build's room (ar-11029)" {
+  rust_tool fleet agent-queue 500 front
+  add_upstream pub tests/rust-inputs.txt '.local/src/fleet conf/embedded'
+  add_upstream pub conf/embedded v1
+  slice_fixture "$SANDBOX/cg" 9216 6000
+  run "$PULL" --now "$PUB"
+  assert_success
+  slice_fixture "$SANDBOX/cg" 9216 8156
+  # The workspace root holds the bash tools and docs too, so a file there that no crate reads is no Rust input.
+  add_upstream pub .local/src/docs/x.md v1
+  merge pub v2
+  DOTFILES_AUTOPULL_BUILD_SECS=5 run "$PULL" --now "$PUB"
+  assert_success
+  refute_output --partial 'waiting for memory'
+  assert_equal "$(cat "$PUB/f")" v2
+  printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/sleep" && chmod +x "$SANDBOX/bin/sleep"
+  add_upstream pub conf/embedded v2
+  DOTFILES_AUTOPULL_BUILD_SECS=2 run "$PULL" --now "$PUB"
+  assert_line --partial 'waiting for memory: a build needs'
+  assert_line --partial 'the user slice had no room for a build, agent-queue not rebuilt'
+  # The backstop's detached passes end before the sandbox goes.
+  ! command -v setsid >/dev/null 2>&1 || timeout 60 flock -x "$XDG_CACHE_HOME/dotfiles-autopull/bg.lock" true
+}
+
+@test "one member's build does not count as another's in the workspace's one target, so the one that failed still asks for a build's room (ar-11029)" {
+  rust_tool fleet agent-queue 500 front
+  rust_tool kblab kblab 500 front
+  sed -i "2i case \" \$* \" in *' --bin agent-queue '*) echo 'error: stub'; exit 101 ;; esac" "$SANDBOX/bin/cargo"
+  slice_fixture "$SANDBOX/cg" 9216 6000
+  run "$PULL" --now "$PUB"
+  assert_line --partial '~: cargo build of agent-queue failed (exit 101)'
+  refute_line --partial 'cargo build of kblab failed'
+  slice_fixture "$SANDBOX/cg" 9216 8156
+  printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/sleep" && chmod +x "$SANDBOX/bin/sleep"
+  DOTFILES_AUTOPULL_BUILD_SECS=2 run "$PULL" --now "$PUB"
+  assert_line --partial 'the user slice had no room for a build, agent-queue not rebuilt'
+}
+
+@test "a pre-merge build killed for memory holds the checkout, as one the budget cuts does, and is no compile failure (ar-11029)" {
+  command -v setsid >/dev/null 2>&1 || skip 'no setsid here'
+  rust_tool fleet agent-queue 500 front
+  # Killed once: the backstop's detached pass then builds, and moves the checkout.
+  mv "$SANDBOX/bin/cargo" "$SANDBOX/bin/cargo-stub"
+  printf '#!/bin/sh\n[ ! -e "%s/cargo.kill" ] || { rm "%s/cargo.kill"; echo "rustc (signal: 9, SIGKILL: kill)"; exit 101; }\nexec "%s/bin/cargo-stub" "$@"\n' \
+    "$SANDBOX" "$SANDBOX" "$SANDBOX" >"$SANDBOX/bin/cargo"
+  chmod +x "$SANDBOX/bin/cargo" && touch "$SANDBOX/cargo.kill" "$SANDBOX/cargo.builds"
+  merge pub v2
+  run "$PULL" --now "$PUB"
+  assert_line --partial '~: the build of agent-queue was killed for memory (exit 101), not rebuilt'
+  assert_line --regexp '^~/\.dotfiles: the build of [0-9a-f]{8} was cut short, so main stays at [0-9a-f]{8} and the next pass resumes it$'
+  refute_line --partial 'cargo build of agent-queue failed'
+  timeout 60 flock -x "$XDG_CACHE_HOME/dotfiles-autopull/bg.lock" true
+  assert_equal "$(cat "$PUB/f")" v2
+  # The held pass built nothing at the old head, which would undo the partial build the next one resumes.
+  run cat "$PUB/.local/src/target/release/agent-queue"
+  assert_output --partial 'built from f=v2 '
+  run grep '^built agent-queue' "$NOTES_FIXTURE/calls.log"
+  assert_line --index 0 'built agent-queue with the checkout at f=v1'
+  assert_equal "${#lines[@]}" 2
+}
+
+@test "a toolchain update asks for a build's room where PATH lacks rustup's dir, as a unit's does (ar-11029)" {
+  rust_tool agent-web agent-web 500
+  mkdir -p "$HOME/.cargo/bin" && mv "$SANDBOX/bin/cargo" "$HOME/.cargo/bin/cargo"
+  # PATH with no cargo or rustc: a dir that holds one is replaced by links to the rest of it.
+  local d keep='' n=0
+  while IFS= read -r d; do
+    if [ -x "$d/cargo" ] || [ -x "$d/rustc" ]; then
+      n=$((n + 1)) && mkdir "$SANDBOX/path$n" && find "$d" -mindepth 1 -maxdepth 1 ! -name cargo ! -name rustc -exec ln -s -t "$SANDBOX/path$n" {} +
+      d="$SANDBOX/path$n"
+    fi
+    keep+="${keep:+:}$d"
+  done < <(tr ':' '\n' <<<"$PATH")
+  PATH=$keep
+  run command -v cargo rustc
+  assert_failure
+  printf '#!/bin/sh\ncat "%s/rustc.version"\n' "$SANDBOX" >"$HOME/.cargo/bin/rustc" && chmod +x "$HOME/.cargo/bin/rustc"
+  printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/sleep" && chmod +x "$SANDBOX/bin/sleep"
+  add_upstream pub tests/rust-inputs.txt '.local/src/agent-web conf/embedded'
+  echo 'rustc 1' >"$SANDBOX/rustc.version"
+  slice_fixture "$SANDBOX/cg" 9216 6000
+  run "$PULL" --now "$PUB"
+  assert_success
+  # Negative control: the same toolchain has nothing to compile.
+  slice_fixture "$SANDBOX/cg" 9216 8156
+  DOTFILES_AUTOPULL_AFTER_SECS=1 run "$PULL" --now "$PUB"
+  refute_output --partial 'waiting for memory'
+  echo 'rustc 2' >"$SANDBOX/rustc.version"
+  DOTFILES_AUTOPULL_AFTER_SECS=1 run "$PULL" --now "$PUB"
+  assert_line --partial 'waiting for memory: a build needs'
 }
 
 @test "a home link into a workspace member's own target moves to the workspace build once that is built, and the member's old target goes with it (ar-10965)" {

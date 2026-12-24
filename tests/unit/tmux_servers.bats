@@ -57,3 +57,25 @@ sock() { unix_sock "$DIR/$1"; }
   run tmux_live_servers
   assert_output $'hub\nstale'
 }
+
+@test "run as a program, tmux-servers.sh all lists the sockets, and any other verb is a usage error" {
+  sock lab
+  sock hub
+  run bash "$REPO_ROOT/.local/lib/tmux-servers.sh" all
+  assert_success
+  assert_output $'hub\nlab'
+  run bash "$REPO_ROOT/.local/lib/tmux-servers.sh" live
+  assert_failure 2
+  assert_output 'usage: tmux-servers.sh all'
+}
+
+@test "run as a program, tmux-pane.sh leave-mode says whether the pane is out of every mode" {
+  tmux_script 'case "$*" in "-L hub display-message"*) echo 0 ;; *display-message*) echo 1 ;; esac'
+  run bash "$REPO_ROOT/.local/lib/tmux-pane.sh" leave-mode hub %1
+  assert_success
+  # Negative control: a pane still in a mode is not safe to type into.
+  run bash "$REPO_ROOT/.local/lib/tmux-pane.sh" leave-mode lab %1
+  assert_failure 1
+  run bash "$REPO_ROOT/.local/lib/tmux-pane.sh" leave-mode hub
+  assert_failure 2
+}

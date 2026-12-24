@@ -27,8 +27,9 @@
 #       runs-here) and total memory over FLEET_READY_MEM_FLOOR_MB (16384), or FLEET_READY_NOPLACE_MEM_FLOOR_MB
 #       (7168) on a home whose roster row says fleet_place: false; and its user slice: a kernel OOM kill at the slice's
 #       MemoryMax in FLEET_READY_OOM_WINDOW_S (a day), or tmpfs over FLEET_READY_SHMEM_MAX_PCT (10) of it (slice_needs);
-#       and fewer cores than the fleet lease holder needs (`size`); and each project release-window cuts
-#       (RELEASE_CUT_CONF) with no git checkout here at its project-map path (release_needs).
+#       and fewer cores than the fleet lease holder needs (`size`); and each project-map repo, and each project
+#       release-window cuts (RELEASE_CUT_CONF), with no git checkout here at its project-map path, a client's
+#       project apart (checkout_needs).
 #   fleet-node size
 #       per lease (fleet, tools): the CPU-seconds each of its singletons (fleet-lease singletons) used in the last
 #       FLEET_SIZE_WINDOW_S (a day) of this machine's user journal, with the busiest 15 minutes, then the cores its holder
@@ -616,23 +617,35 @@ holder_size() {
   done
 }
 
-# release_needs -> one line per project the release-window lane cuts (agentctl-release-cut's config) with no
-# git checkout at the path project-map names for it (project_cut_checkout_missing, project-name.sh): there release-cut cannot find its forge, and wave-roll
-# cannot read its tags. ctl-hel1 held the lease with no playground clone, release-cut FAILED every pass, and
+# checkout_needs -> one line per project-map repo (every `paths` value) and per project the release-window lane
+# cuts (agentctl-release-cut's config) with no git checkout at the path project-map names for it
+# (project_checkout_missing, project-name.sh), a client's project apart unless release-window cuts it (its checkout is on
+# the client's machine). A
+# repo added to the map later would otherwise go missing unseen; for a cut project release-cut cannot find its forge and
+# wave-roll cannot read its tags. ctl-hel1 held the lease with no playground clone, release-cut FAILED every pass, and
 # v0.6.0 was never cut (2026-12-17, ar-10536). project-name.sh owns the path; it runs in its own bash so its
 # functions stay out of this script.
-release_needs() {
+checkout_needs() {
   local conf="${RELEASE_CUT_CONF:-$HOME/.config/release-cut/projects.json}"
   local hooks="$dotfiles/.config/shared-hooks/project-name.sh"
-  [ -r "$conf" ] || { echo "no release-cut config at $conf, so release-window cuts nothing here: stow the dotfiles"; return 0; }
-  jq -r 'keys[] | select(startswith("_") | not)' "$conf" 2>/dev/null | RELEASE_CUT_CONF="$conf" bash -c '
-    . "$1" >/dev/null 2>&1 || { echo "cannot source $1, so no release checkout was checked"; exit 0; }
-    while IFS= read -r p; do
-      d="$(project_cut_checkout_missing "$p")" || continue
+  [ -r "$conf" ] || echo "no release-cut config at $conf, so release-window cuts nothing here: stow the dotfiles"
+  RELEASE_CUT_CONF="$conf" bash -c '
+    . "$1" >/dev/null 2>&1 || { echo "cannot source $1, so no project checkout was checked"; exit 0; }
+    map="$(project_map_file)"
+    mapped="$(jq -r "(.trackers // {}) as \$t | (.paths // {})[] | select(\$t[.] | type != \"object\" or (has(\"client\") | not))" "$map" 2>/dev/null)" ||
+      echo "no readable project map at $map, so no project-map checkout was checked: stow the private overlay"
+    {
+      printf "%s\n" "$mapped"
+      jq -r "keys[] | select(startswith(\"_\") | not)" "$RELEASE_CUT_CONF" 2>/dev/null
+    } | sort -u | while IFS= read -r p; do
+      [ -n "$p" ] || continue
+      d="$(project_checkout_missing "$p")" || continue
+      cut=""
+      project_release_cut "$p" && cut=", so release-window cannot cut it or read its tags here"
       if [ -z "$d" ]; then
-        echo "$p: project-map names no checkout for it, so release-window cannot cut it here (paths in project-map.json)"
+        echo "$p: project-map names no checkout for it${cut} (paths in project-map.json)"
       else
-        echo "$p: no git checkout at $d, so release-window cannot cut it or read its tags here: clone $(project_repo_name "$p") there"
+        echo "$p: no git checkout at $d${cut}: clone $(project_repo_name "$p") there"
       fi
     done' _ "$hooks"
   return 0
@@ -648,7 +661,7 @@ owner_needs() {
   memory_needs
   slice_needs
   cpu_needs
-  release_needs
+  checkout_needs
 }
 
 # lease_files -> "<path>|<who reads it>" per key file a fleet-lease lane reads, the path asked of that

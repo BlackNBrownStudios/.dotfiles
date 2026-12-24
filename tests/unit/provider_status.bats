@@ -146,6 +146,10 @@ fj() {
   assert_failure 2
   assert_line 'UNREACHABLE Claude: status.claude.com'
   assert_line 'UNREACHABLE Cloudflare: www.cloudflarestatus.com'
+  # Cloudflare answered in a format we cannot read, so it trips for repair, dead Claude or not
+  assert_line 'reason: status feed or roster row to repair: Cloudflare'
+  assert_line 'page: normal'
+  refute_line --partial 'unreadable:'
 
   # the same rows in --json read unreachable, never ok, and keep the exit code
   run "$REPO_ROOT/.local/bin/provider-status" --json
@@ -157,6 +161,8 @@ fj() {
   run "$REPO_ROOT/.local/bin/provider-status"
   assert_failure 1
   assert_line 'GitHub: Git down (critical)'
+  # the line would hide the incident's trip
+  refute_line --partial 'unreadable:'
 }
 
 @test "an unknown argument is refused, never read as a verdict" {
@@ -256,10 +262,36 @@ fj() {
   assert_line 'UNREACHABLE AWS: health.aws.amazon.com'
 }
 
+@test "a feed that does not answer holds the watch, one that moved or changed trips it for repair" {
+  # Sentinel reads unreadable: as UNKNOWN; without it a dead page paged as an incident (ar-11574)
+  local page="$SANDBOX/feeds/status.sambanova.ai" code
+  for code in 403 429 500 503; do
+    echo "$code" > "$page.code"
+    run "$REPO_ROOT/.local/bin/provider-status"
+    assert_failure 2
+    assert_line 'unreadable: status of SambaNova'
+    refute_line --partial 'page:'
+    refute_line --partial 'reason:'
+  done
+  for code in 301 404 410; do
+    echo "$code" > "$page.code"
+    run "$REPO_ROOT/.local/bin/provider-status"
+    assert_failure 2
+    assert_line 'reason: status feed or roster row to repair: SambaNova'
+    assert_line 'page: normal'
+    refute_line --partial 'unreadable:'
+  done
+  rm "$page.code" "$page.json"
+  run "$REPO_ROOT/.local/bin/provider-status"
+  assert_failure 2
+  assert_line 'unreadable: status of SambaNova'
+}
+
 @test "a missing, empty or malformed roster or an unknown kind is unreachable, never clear" {
   PROVIDER_STATUS_ROSTER="$SANDBOX/none.tsv" run "$REPO_ROOT/.local/bin/provider-status"
   assert_failure 2
   assert_line "UNREACHABLE roster: $SANDBOX/none.tsv"
+  assert_line 'reason: status feed or roster row to repair: roster'
   PROVIDER_STATUS_ROSTER="$SANDBOX/none.tsv" run --separate-stderr "$REPO_ROOT/.local/bin/provider-status" --json
   assert_failure 2
   jq -e 'length == 1 and .[0].name == "roster" and .[0].state == "unreachable"' <<<"$output"
@@ -277,10 +309,11 @@ fj() {
   assert_line --partial 'unknown kind: rss'
   assert_line "provider-status: $SANDBOX/roster.tsv:5: not four tab-separated fields"
   assert_line --partial 'UNREACHABLE Two:'
+  assert_line 'reason: status feed or roster row to repair: Odd,Two'
   refute_line --partial 'UNREACHABLE GitHub'
 }
 
-@test "the page line ranks a trip: urgent for a major outage, high for a partial one, normal for less or a dead page" {
+@test "the page line ranks a trip: urgent for a major outage, high for a partial one, normal for less, none for a dead page" {
   # a degradation (minor) or an incident with no impact pages normal, as before this level existed
   feed www.githubstatus.com "[$(inc 'Actions delayed' minor '{"name":"Actions"}'),$(inc 'Webhooks note' none '{"name":"Webhooks"}')]"
   run "$REPO_ROOT/.local/bin/provider-status"
@@ -302,7 +335,8 @@ fj() {
   rm "$SANDBOX/feeds/www.cloudflarestatus.com.json"
   run "$REPO_ROOT/.local/bin/provider-status"
   assert_failure 2
-  assert_line 'page: normal'
+  assert_line 'unreadable: status of Cloudflare'
+  refute_line --partial 'page:'
 
   # operational everywhere pages nothing, and --json never carries the line
   feed www.cloudflarestatus.com '[]'
@@ -398,7 +432,7 @@ fj() {
     run "$REPO_ROOT/.local/bin/provider-status"
     assert_failure 2
     assert_line 'UNREACHABLE Forgejo: forge.test'
-    assert_line 'page: normal'
+    assert_line 'unreadable: status of Forgejo'
     refute_line --partial 'Forgejo: forge.test health'
   done
   # a status string that is not the health+json fail, on a 4xx, is no outage either

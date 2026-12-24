@@ -668,6 +668,17 @@ pub fn reopen(
     Ok(1)
 }
 
+/// Take the `#at/` gates off the open row `id`, for a [`reopen`] of a row whose cause is back
+/// (`--drop-hold`). A date set for the last trip says nothing about this one, and dispatch starts no
+/// row before it (ucp-4844: a release with no server sat two days under one). `#after/` and `#ask/`
+/// stay: each clears on its own event.
+pub fn drop_holds(p: &Profile, log: &Logger, name: &str, id: &str, why: &str) -> Result<()> {
+    let held =
+        |l: &str| md::row_id(l).as_deref() == Some(id) && crate::at_gate::tags(l).next().is_some();
+    rewrite_rows(p, log, name, "tagged", why, held, crate::at_gate::dropped)?;
+    Ok(())
+}
+
 /// The first closed row `closed` matches in an agent note of `name`, under either archive
 /// section: the note, its text without the row, and the row reopened with its detail lines.
 /// Its owner is its `#owner/` tag, else the section's, which an untagged agent row takes as

@@ -15,17 +15,6 @@ const HOST_CHARS: usize = 120; // mechanism: as ROSTER_CHARS
 /// The harnesses whose registry row carries its own metrics.
 const CARRIED: [&str; 2] = ["codex", "agy"];
 
-/// The lesson sigs as a transcript read takes them, so every host counts the same hits.
-pub fn sigs(lessons: &Value) -> Vec<Value> {
-    let kept = |l: &Value| {
-        Value::obj(vec![
-            ("sig", l.at("sig").clone()),
-            ("since", l.at("since").clone()),
-        ])
-    };
-    lessons.items().iter().map(kept).collect()
-}
-
 /// The transcripts another host holds, `(session, path)`, by host.
 type Elsewhere = BTreeMap<String, Vec<(String, String)>>;
 

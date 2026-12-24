@@ -352,6 +352,8 @@ pub struct Pending {
     pub id: String,
     pub sessions: Vec<String>,
     pub parked_until: String,
+    /// The queue item it was filed for (`agent-ask post --task`), empty for none.
+    pub task: String,
 }
 
 /// Every pending ask under `root`, parked or not, by path.
@@ -380,6 +382,7 @@ pub fn pending_all(root: &Path, now: u64) -> Vec<Pending> {
                 id: ask.id_or(&path).to_string(),
                 sessions,
                 parked_until: until.to_string(),
+                task: ask.get("task").to_string(),
             })
         })
         .collect()

@@ -5,7 +5,8 @@
 //! by `claude_session`), the shepherd's ledger file for it and, once it has ended, its outcome
 //! card, and for a canary run its grade (`fleet-bench canary verdict <run> --json`, so the scoring
 //! stays in fleet-bench). The transcript is not part of the read (dashboards rule 10): it loads when it is opened,
-//! and only its model and skill counts are taken here, for the Model and Skills parts.
+//! and only its model and skill counts are taken here, for the Model and Skills parts, on the host
+//! that wrote it when the file is not on this disk.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -26,6 +27,7 @@ use crate::session_table::{self, SessionRow, Source};
 use crate::shepherd::Reader;
 use crate::tasks;
 use crate::text::{cap, headline, TITLE_MAX};
+use crate::transcript::GONE_EXIT;
 use agent_core::transcript::{self, Uses};
 
 /// What a page says when its outcome card has not been written, for a session that has ended.
@@ -211,7 +213,7 @@ pub fn read(
     } else {
         asks(runner, &row.session_id)
     };
-    let uses = uses_of(registry, &row.session_id);
+    let uses = uses_of(runner, registry, &row.session_id);
     let canary = item
         .as_ref()
         .and_then(|i| canary_part(runner, i, &mut fail));
@@ -242,7 +244,7 @@ pub fn read(
         shepherd_part(&Ledger::read(shepherd.ledger(), &row.session_id), live),
     ]);
     if let Err(e) = &uses {
-        fail("transcript", e.clone());
+        fail("transcript", e.why.clone());
     }
     let outcome = outcome_text(card, ended, &mut fail);
     Some(SessionPage {
@@ -526,20 +528,69 @@ fn spend_part(r: &SessionRow, budget: Option<&(String, f64)>) -> Part {
     }
 }
 
+/// Why a session's counts could not be read, and the host that was asked for them, when one was.
+struct Unread {
+    host: Option<String>,
+    why: String,
+}
+
 /// The transcript's counts, `Ok(None)` when the registry names no transcript for the session or
-/// the file it names is gone (Claude Code purges old ones, which is not a fault).
-fn uses_of(registry: &Path, session: &str) -> Result<Option<Uses>, String> {
+/// the file it names is gone from the host that wrote it (Claude Code purges old ones, which is
+/// not a fault).
+fn uses_of(runner: &dyn Runner, registry: &Path, session: &str) -> Result<Option<Uses>, Unread> {
     if session.is_empty() {
         return Ok(None);
     }
-    let Some(path) = session_table::transcript(registry, session) else {
+    let Some(session_table::Recorded { path, host }) = session_table::transcript(registry, session)
+    else {
         return Ok(None);
     };
     match transcript::uses(&path) {
         Ok(u) => Ok(Some(u)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("{}: {e}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => match host {
+            Some(host) => uses_on(runner, &host, &path).map_err(|why| Unread {
+                why: format!("{host}: {why}"),
+                host: Some(host),
+            }),
+            None => Ok(None),
+        },
+        Err(e) => Err(Unread {
+            host: None,
+            why: format!("{}: {e}", path.display()),
+        }),
     }
+}
+
+// mechanism: the bound agent-web gives the same host's page of the same file (remote::CALL_TIMEOUT)
+const HOST_READ_SECS: u64 = 30;
+
+/// The counts `host` reads with its own `hub transcript PATH --uses`, over the one ssh path, which
+/// runs it here when `host` is this machine. The ssh has a deadline: a host that answers and then
+/// hangs would hold the page, and every page opened after it, for as long as the runner waits.
+fn uses_on(runner: &dyn Runner, host: &str, path: &Path) -> Result<Option<Uses>, String> {
+    let path = path.to_string_lossy();
+    let deadline = format!("FLEET_SSH_DEADLINE={HOST_READ_SECS}");
+    let call = argv(&[
+        "env",
+        &deadline,
+        "fleet-host-run",
+        host,
+        "hub",
+        "transcript",
+        &path,
+        "--uses",
+    ]);
+    // The first line only: a `hub` without the flag answers with its whole usage.
+    let said = runner
+        .run_ok(&call, &[GONE_EXIT])
+        .map_err(|e| e.lines().next().unwrap_or_default().to_string())?;
+    // The gone exit prints no counts, and counts are never empty text.
+    if said.trim().is_empty() {
+        return Ok(None);
+    }
+    serde_json::from_str(&said)
+        .map(Some)
+        .map_err(|e| format!("hub transcript --uses: {e}"))
 }
 
 /// `a x3, b x1` for the first few names, most used first.
@@ -565,7 +616,7 @@ fn account_part(r: &SessionRow) -> Part {
     }
 }
 
-fn model_part(uses: &Result<Option<Uses>, String>) -> Part {
+fn model_part(uses: &Result<Option<Uses>, Unread>) -> Part {
     uses_part("Model", uses, |u| &u.models, "none answered yet")
 }
 
@@ -575,7 +626,7 @@ fn lane_part(r: &SessionRow) -> Part {
 }
 
 /// The skills it called, linking to that skill's spend on Costs when there is exactly one.
-fn skills_part(uses: &Result<Option<Uses>, String>) -> Part {
+fn skills_part(uses: &Result<Option<Uses>, Unread>) -> Part {
     let part = uses_part("Skills", uses, |u| &u.skills, "none called");
     match uses {
         Ok(Some(u)) if u.skills.len() == 1 => {
@@ -589,11 +640,14 @@ fn skills_part(uses: &Result<Option<Uses>, String>) -> Part {
 /// One part of the transcript's counts: its words, or why there are none.
 fn uses_part(
     label: &'static str,
-    uses: &Result<Option<Uses>, String>,
+    uses: &Result<Option<Uses>, Unread>,
     by: impl Fn(&Uses) -> &BTreeMap<String, u64>,
     none: &str,
 ) -> Part {
     match uses {
+        Err(Unread { host: Some(h), .. }) => {
+            Part::new(label, format!("could not be read from {h}")).warn(true)
+        }
         Err(_) => Part::new(label, "could not be read").warn(true),
         Ok(None) => Part::new(label, "no transcript"),
         Ok(Some(u)) if by(u).is_empty() => Part::new(label, none),
@@ -817,6 +871,55 @@ mod tests {
         let row = json!({"session_id": SID, "transcript": t});
         std::fs::write(d.join("dotfiles/sessions.jsonl"), format!("{row}\n")).unwrap();
         d
+    }
+
+    /// `registry_of` whose row names host `far` and a transcript that is not on this disk.
+    fn registry_far(test: &str) -> PathBuf {
+        let d = registry_of(test, "");
+        std::fs::remove_file(d.join("t.jsonl")).unwrap();
+        let row = json!({"session_id": SID, "transcript": d.join("t.jsonl"), "host": "far"});
+        std::fs::write(d.join("dotfiles/sessions.jsonl"), format!("{row}\n")).unwrap();
+        d
+    }
+
+    #[test]
+    fn a_transcript_on_another_host_is_counted_there() {
+        let reg = registry_far("far");
+        // Only this call answers: the counts verb, on the row's host, for the row's path.
+        let path = reg.join("t.jsonl");
+        let call: &'static str = format!(
+            "env FLEET_SSH_DEADLINE=30 fleet-host-run far hub transcript {} --uses",
+            path.display()
+        )
+        .leak();
+        let page = |said: Result<String, String>| {
+            let mut tools = tools();
+            tools.0.push((call, said));
+            read(&tools, &no_ledger(), SID, &[live_row()], &[], &reg).unwrap()
+        };
+
+        let p = page(Ok(
+            r#"{"skills":{"shepherd":2},"models":{"claude-opus-5-5":2}}"#.into(),
+        ));
+        assert_eq!(text(&p, "Model"), "claude-opus-5-5 x2");
+        assert_eq!(text(&p, "Skills"), "shepherd x2");
+        assert!(p.errors.is_empty(), "{:?}", p.errors);
+
+        // The gone exit prints nothing: purged on its own host.
+        let p = page(Ok(String::new()));
+        assert_eq!(text(&p, "Model"), "no transcript");
+        assert!(p.errors.is_empty(), "{:?}", p.errors);
+
+        // A host that does not answer is not a purged file, and only its first line is shown.
+        let p = page(Err("far did not answer\nusage: hub".into()));
+        assert_eq!(text(&p, "Model"), "could not be read from far");
+        assert_eq!(text(&p, "Skills"), "could not be read from far");
+        assert!(
+            said(&p, "transcript: far: far did not answer"),
+            "{:?}",
+            p.errors
+        );
+        assert!(!p.errors.iter().any(|e| e.full().contains("usage")));
     }
 
     const USES: &str = concat!(

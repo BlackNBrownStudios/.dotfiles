@@ -39,7 +39,7 @@ load 'fleet_dispatch_run_holds'
   assert_output '["",true]'
 }
 
-# ar-4554 (ask eUUTE6): hc-1103 waited 435m behind NotReady k3s nodes and tripped queue-age, which the
+# ar-4554 (ask eUUTE6): hc-1103 waited 435m behind NotReady k3s nodes past the queued bound, which the
 # node watch had already reported.
 @test "an item another red holds records it as its outside hold, so it has no ready; once that red clears it is ready from then, with no hold either way" {
   project home-config beta "$SANDBOX/repos/home-config"
@@ -53,7 +53,7 @@ load 'fleet_dispatch_run_holds'
   # Held now by this machine's load alone: the outside hold clears and ready starts at the clear.
   stub fleet-shepherd 'exit 0'
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
+  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; exit 0'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   [ -n "$(qitem queued fix-hc)" ] || fail "fix-hc started; this step needs it held by load"
