@@ -59,9 +59,9 @@ on:
   # PRs ahead of it plus this one, and `gate` is its verdict. Its jobs take &pool, except
   # queue-bin, which always runs hosted, and the fast shards, which still go hosted first up to CI_HOSTED_CAP as a same-repo PR's do (SHARD_FORK is
   # empty here). agent-land's enqueue (gh pr merge --auto) needs the repo's allow_auto_merge on. It
-  # picks against the group's base (the pick base step; fail-before and the shape and secret checks are a pull request's alone), queue-guard first refuses a fork head, and it saves no cache: its ref is a
-  # gh-readonly-queue branch no other run reads. The one save it makes is the fleet fronts, which the
-  # registry keys by tree content, not ref, so the private repo's jobs read it (queue-bin-save).
+  # picks against the group's base (the pick base step; fail-before and the shape and secret checks are a pull request's alone), queue-guard first refuses a fork head, and it saves no cargo cache. It saves the
+  # fleet fronts (queue-bin-save) and the notes binary (notes-bin), which the registry keys by tree content,
+  # not ref, so later runs read them, and the private repo's jobs the fronts.
   merge_group:
     types: [checks_requested]
   schedule:
@@ -991,10 +991,13 @@ jobs:
       # The JUnit is a diagnostic: the shard's result is its tests, so an artifact service timeout must
       # not red a green shard (ar-8383). The gate's draw takes a missing one as a gap, and a full run
       # missing one saves no weights table. The function trace below stays fatal: it is the sweep's
-      # whole input to the trace map. tests/unit/ci_tier_uploads.bats pins both.
+      # whole input to the trace map. The time limit is for a stalled upload, which continue-on-error lets
+      # run into the job's cap (ar-11057). measured: 97 pool uploads in 30 green runs, 2026-12-21: p99 5 s.
+      # tests/unit/ci_tier_uploads.bats pins all three.
       - name: Upload JUnit
         if: ${{ !cancelled() }}
         continue-on-error: true
+        timeout-minutes: 2
         uses: actions/upload-artifact@v4
         with:
           # fast-again counts its shards from 0 too, and an artifact name is taken once a run.
@@ -1137,7 +1140,8 @@ jobs:
         run: tests/docker.sh test-ui-inner
       - name: Upload JUnit
         if: ${{ !cancelled() }}
-        continue-on-error: true  # a diagnostic, as in the fast job (ar-8383)
+        continue-on-error: true  # a diagnostic, as in the fast job (ar-8383), and its time limit
+        timeout-minutes: 2
         uses: actions/upload-artifact@v4
         with:
           name: junit-ui-tmux-${{ matrix.tmux }}
@@ -1147,6 +1151,7 @@ jobs:
       - name: Upload failure screens
         if: failure()
         continue-on-error: true
+        timeout-minutes: 2
         uses: actions/upload-artifact@v4
         with:
           name: screens-tmux-${{ matrix.tmux }}
@@ -1481,8 +1486,11 @@ jobs:
           mapfile -t crates <"$RUNNER_TEMP/crates"
           packages=$(tests/rust.sh --packages .local/src/hub-core "${crates[@]}")
           tests/docker.sh --run env GATE_PACKAGES="$packages" tests/agent-web/tilecast-schema.sh
+      # The limit is for a stalled upload, as on Upload JUnit. measured: 39 runs of this step, 2026-12-21
+      # and 22: p99 4 s, which was the one of 10 MB.
       - name: Phone screenshots
         if: ${{ failure() }}
+        timeout-minutes: 2
         uses: actions/upload-artifact@v4
         with:
           name: agent-web-phone
@@ -1662,7 +1670,8 @@ jobs:
   # jobs read the artifact, and a private job that finds no copy fails with the remedy (fleet-bin.sh).
   # The schedule's stays red. Each of those steps has its own limit, and with both checkouts' they end
   # inside the job's cap, which no continue-on-error covers (unit/ci_tier_uploads.bats). measured in
-  # 2026-12-22's runs: 70 restores max 7 s, 222 pool downloads p99 33 s, max 46 s, 19 saves max 8 s.
+  # 2026-12-21 and 22's runs: 1008 restores p99 21 s, max 53 s, 222 pool downloads p99 33 s, max 46 s, 131
+  # saves p99 14 s, max 15 s. The save has 2 minutes because it may lose two tries to a stall, 30 s each.
   queue-bin-save:
     name: fleet fronts in the registry
     needs: queue-bin
@@ -1716,7 +1725,7 @@ jobs:
         uses: ./.github/actions/queue-bin
       - name: Save the front binaries
         if: steps.fronts.outcome == 'success'
-        timeout-minutes: 1
+        timeout-minutes: 2
         continue-on-error: ${{ github.event_name == 'merge_group' }}
         uses: ./.github/actions/cargo-cache
         with:
@@ -1731,13 +1740,14 @@ jobs:
   # tracked links into the crate's build and no build, and this checkout's build would run a fix to
   # the crate on the base. It runs only for a fix whose diff touches the fronts' inputs (picks'
   # fail-before-base), where queue-bin's build differs from the base's, and only fail-before waits on
-  # it. Not a gate: a base that does not build uploads nothing, the base's links then dangle, and
+  # it. Not a gate: a base that does not build saves nothing, the base's links then dangle, and
   # fail-before's verdict says so for any case that runs one. Every front the base names that it did
   # not copy is named in a ::warning:: on the run, all of them when the build fails (ar-10175). The
   # base tip is a main commit, and queue-bin-save saved its fronts under fleet-bin.sh's key when that
   # commit ran in the merge queue, so this job looks the base's key up first and builds cold only on
   # a miss (ar-10062). The gate on picks' fail-before-base stays: a hit saves the build, but a pod
-  # per fix pull request is what the gate saves, and a miss is the 10-minute cold build.
+  # per fix pull request is what the gate saves, and a miss is the 10-minute cold build. It hands the
+  # fronts over through cargo-cache, as notes-bin does its binary and for the same reason (ar-11057).
   queue-bin-base:
     name: the merge base's fleet fronts
     needs: [image, picks]
@@ -1748,13 +1758,16 @@ jobs:
       credentials: *registry-login
     # The build's 10-minute guard is its step's own, in this job and notes-bin; the job's adds 13 minutes
     # for the rest, which GitHub counts too: the pod's container start and stop, the setup steps and the
-    # upload. measured: 6,638 green pool jobs of the two and queue-bin, on the pool then (2026-12-15..22), spent p99 279 to 339 s and at
+    # save (an artifact upload when this was measured). measured: 6,638 green pool jobs of the two and queue-bin, on the pool then (2026-12-15..22), spent p99 279 to 339 s and at
     # most 567 s outside the build, and those cut with every step green at most 764 s (run 50407551180, start
     # 230 s, stop 463 s). Green builds took p99 318 s, max 495 s. Why: run 51149709595 restored its fronts, built
     # nothing and was cut at 668 s, its container stop 522 s of that (ar-11447).
     timeout-minutes: 23
     env:
       TEST_IMAGE_KIND: rust   # cargo, nothing else
+    outputs:
+      key: ${{ steps.save.outputs.cache-primary-key }}
+      paths: ${{ steps.match.outputs.paths }}
     steps:
       # A stalled checkout fails here, as in queue-bin. measured: p99 17 s, max 32 s (queue-bin's note).
       - uses: actions/checkout@v4
@@ -1808,8 +1821,8 @@ jobs:
       # A front finds its bash from its own path, so each runs from the base's tree, against its bash.
       # A front the PR adds has no [[bin]] on the base, so the base has none to build or check.
       # Each front is copied and checked on its own (ar-10175): one that does not copy is named in a
-      # warning and left out, and the upload takes the rest. A copy whose --version refuses is named in
-      # a warning of its own and still uploaded, since fail-before's crate_borrow runs its exec'd verbs.
+      # warning and left out, and the save takes the rest. A copy whose --version refuses is named in
+      # a warning of its own and still saved, since fail-before's crate_borrow runs its exec'd verbs.
       - name: The base's fronts match its bash
         id: match
         if: steps.build.outputs.built == 'true' || steps.bin.outputs.cache-hit == 'true'
@@ -1831,36 +1844,40 @@ jobs:
           [ ${#missed[@]} -eq 0 ] || echo "::warning::queue-bin-base did not copy: ${missed[*]}"
           [ ${#refused[@]} -eq 0 ] || echo "::warning::queue-bin-base copied, but --version refused the base's bash: ${refused[*]}"
           [ ${#copied[@]} -eq 0 ] || { echo 'paths<<EOF'; printf '%s\n' "${copied[@]}"; echo EOF; } >>"$GITHUB_OUTPUT"
-      - name: Warn that the base's fronts were not uploaded
+      - name: Warn that the base's fronts were not saved
         if: steps.match.outcome != 'success'
         run: |
           names=$(.github/actions/fleet-bin/fleet-bin.sh fronts | sed 's#.*/##' | xargs)
           echo "::warning::queue-bin-base did not copy: $names (built: ${{ steps.build.outputs.built || steps.build.outcome }}, match ${{ steps.match.outcome }})"
-      # A stalled upload ends here, not at the job's 23 minutes. measured: green pool uploads of
-      # this job, notes-bin and queue-bin took p99 76 to 276 s, max 477 s (2026-12-15..22).
-      - name: Upload the base fronts
+      # Keyed by the run, not the attempt: a failed-jobs rerun of fail-before reads this run's copy.
+      # The time limit and how long a copy is kept: the notes-bin job's save.
+      - name: Save the base's front binaries
+        id: save
         if: steps.match.outcome == 'success' && steps.match.outputs.paths != ''
-        timeout-minutes: 10
-        uses: actions/upload-artifact@v4
+        timeout-minutes: 2
+        uses: ./.github/actions/cargo-cache
         with:
+          mode: save
           name: fleet-bin-base
-          path: ${{ steps.match.outputs.paths }}
-          if-no-files-found: error
-          # As fleet-bin: a failed-jobs rerun of fail-before downloads this run's copy (ar-8803).
-          retention-days: 14
+          paths: ${{ steps.match.outputs.paths }}
+          key: fleet-bin-base-${{ github.run_id }}
+          registry: ${{ vars.CI_REGISTRY }}
+          registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
 
-  # The notes binary the notes job's parts run, built once a run and handed to both as an artifact
-  # (ci.md, build once and fan out; ar-10283). Each part restored the shared cargo cache and built it
+  # The notes binary the notes job's parts run, built once a run and handed to both through cargo-cache
+  # and never as an artifact (ci.md, build once and fan out, and Runners; ar-10283, ar-11057). Each part
+  # restored the shared cargo cache and built it
   # on its own: on a miss that was about 180 s a part (Restore cargo 97 s, Build notes 79 s in job
   # 154855511060), and with the job-pod pool's start and teardown (over 327 jobs, 2026-12-17:
   # Initialize containers p90 103 s, max 255 s; Stop containers p90 73 s, max 175 s) the triage part
   # of merge_group run 50210060048 ran out its 10-minute guard with every test ok. The binary has a
   # cache of its own, keyed on the sources it is built from (the notes-bin action, which fail-before
   # runs too, holds the one copy of the key; ci_notes.bats checks its crate list and ci_bin_keys.bats
-  # its embedded files): a run whose notes-cli, agent-core, fleet and project-map match main's restores that
-  # one file and skips the shared restore and the build. Only a run that is not a pull request saves
-  # (with no push trigger, ar-7177: the three-hourly schedule or a manual run), and the shared cargo
-  # key stays the rust job's. It skips when picks picks no notes file, as the notes job does, and
+  # its embedded files): a run whose notes-cli, agent-core, fleet and project-map match an earlier one's
+  # restores that one file and skips the shared restore and the build. Every run that built it saves it,
+  # since the parts read that copy: a pull request's under a key of its own run, so no later run takes a
+  # binary an unreviewed tree built, a merge queue run's under the shared key, as the fronts are. The shared cargo key stays the rust job's. It skips when picks picks no
+  # notes file, as the notes job does, and
   # picks names both idle.
   notes-bin:
     name: notes binary
@@ -1873,6 +1890,8 @@ jobs:
     timeout-minutes: 23   # the build's 10 plus 13 for the rest of the job (measured at queue-bin-base)
     env:
       TEST_IMAGE_KIND: rust   # cargo, nothing else
+    outputs:
+      key: ${{ steps.save.outputs.cache-primary-key || steps.bin.outputs.key }}
     steps:
       - *group-alive
       # A stalled checkout fails here, as in queue-bin. measured: p99 17 s, max 32 s (queue-bin's note).
@@ -1891,22 +1910,22 @@ jobs:
         with:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
-      # Before the upload, so a failed upload still leaves the next run a binary.
+      # A stalled save fails here in 2 minutes, not at the job's cap. measured: 36 saves of the 45 MB
+      # fleet fronts to the same registry in merge queue runs, 2026-12-21: p50 3 s, max 15 s; this file
+      # is 6 MB. The registry keeps a copy 7 days after its last pull and 3 after its push (home-config
+      # apps/ci-registry), so a failed-jobs rerun older than that needs a fresh push.
       - name: Save the notes binary
-        if: steps.bin.outputs.cache-hit != 'true' && github.event_name != 'pull_request' && github.event_name != 'merge_group'
-        uses: actions/cache/save@v4
+        id: save
+        if: steps.bin.outputs.cache-hit != 'true'
+        timeout-minutes: 2
+        uses: ./.github/actions/cargo-cache
         with:
-          path: .local/src/target/debug/notes
-          key: ${{ steps.bin.outputs.key }}
-      - name: Upload the notes binary
-        timeout-minutes: 10   # as queue-bin-base's upload
-        uses: actions/upload-artifact@v4
-        with:
+          mode: save
           name: notes-bin
-          path: .local/src/target/debug/notes
-          if-no-files-found: error
-          # As fleet-bin: a failed-jobs rerun of a notes part downloads this run's copy (ar-8803).
-          retention-days: 14
+          paths: .local/src/target/debug/notes
+          key: ${{ github.event_name == 'pull_request' && format('notes-bin-run-{0}', github.run_id) || steps.bin.outputs.key }}
+          registry: ${{ vars.CI_REGISTRY }}
+          registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
 
   # The bats cases that need a built notes: the fast tier has none, so they would only skip there.
   # Its own job, because they need only the built notes and not the Rust gate's output:
@@ -1918,7 +1937,7 @@ jobs:
   # cache, p50 113 s, p90 175 s) and Build notes (p50 13 s, p90 54 s) were most of what was not a
   # test. So the picks job runs tests/pick.sh notes and this job skips when it picks nothing (no
   # pod, ar-7074; the gate reads the skip as passed because picks names it idle), and since
-  # ar-10283 no part restores or builds: the notes-bin job builds once and each part downloads it.
+  # ar-10283 no part restores the cargo cache or builds: the notes-bin job builds once and each part fetches it.
   # It runs in the rust stage as its job container on the job-pod pool, as fast and lint do in theirs,
   # because on a dind pod every step's `docker run` waited on the node's disk before its command
   # started: 247, 83 and 21 s for the first three, with 24 shards on the pool and the image already
@@ -1970,14 +1989,25 @@ jobs:
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - uses: ./.github/actions/bats-vendor
       - uses: ./.github/actions/queue-bin
-      # The notes-bin job's build, retried once as queue-bin's is; an artifact drops the mode bits.
+      # The notes-bin job's build, by the key it gives. A restore that finds nothing only warns, so the
+      # step after it fails the part. measured: 1008 restores of the 45 MB fleet fronts from the same
+      # registry, 2026-12-21 and 22: p99 21 s, max 53 s; this file is smaller.
       # NOTES_BIN is the binary's path from the checkout's root.
       - name: The notes binary
-        uses: ./.github/actions/artifact-download
+        id: bin
+        timeout-minutes: 2
+        uses: ./.github/actions/cargo-cache
         with:
           name: notes-bin
-          path: .local/src/target/debug
-      - run: chmod +x .local/src/target/debug/notes
+          paths: .local/src/target/debug/notes
+          key: ${{ needs.notes-bin.outputs.key }}
+          registry: ${{ vars.CI_REGISTRY }}
+          registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
+      - name: The notes binary was there
+        if: steps.bin.outputs.cache-hit != 'true'
+        run: |
+          echo "::error::no notes binary under the key the notes-bin job gave (the restore above says why). On a rerun more than 3 days old the copy may have expired: push a fresh head."
+          exit 1
       # One test step a part, so one guard bounds the part's tests and pr-ci.sh reads its cut by name; the
       # shell's -e stops it at the first file set that fails. Each FILES stays on one line: pick.sh reads it.
       - name: Notes bats (plan)
@@ -2119,7 +2149,8 @@ jobs:
   # The base's links into the fleet crate's build get the base's own fronts (FAIL_BEFORE_BASE_BUILD,
   # ar-8489): queue-bin-base's build for a fix that touches their inputs, else queue-bin's, whose
   # inputs are the base's. A base build that is missing leaves those links dangling, which the
-  # verdict names, so only fleet-bin-base's download may fail without failing the job. The job waits
+  # verdict names. Fronts that queue-bin-base built but this job cannot restore are a CI fault, so the
+  # job fails before it reaches a verdict on the pull request. The job waits
   # on queue-bin's success only when it downloads fleet-bin, so a fleet-bin that does not download is
   # a CI fault, not a verdict; on the fleet-bin-base path a failed or skipped queue-bin does not hide
   # its verdict (the gate needs queue-bin itself, so that red still fails the pull request).
@@ -2149,12 +2180,30 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - uses: ./.github/actions/bats-vendor
+      # Either build lands under base/, laid out as a checkout, which crate_borrow reads
+      # (FAIL_BEFORE_BASE_BUILD below); queue-bin-base saved its paths with that prefix.
       - uses: ./.github/actions/queue-bin
-        continue-on-error: ${{ needs.picks.outputs.fail-before-base == 'true' }}
+        if: needs.picks.outputs.fail-before-base != 'true'
         with:
-          name: ${{ needs.picks.outputs.fail-before-base == 'true' && 'fleet-bin-base' || 'fleet-bin' }}
-          # Laid out as a checkout, which crate_borrow reads (FAIL_BEFORE_BASE_BUILD below).
-          path: .fleet-bin-base/.local/src/target/release
+          path: base/.local/src/target/release
+      # measured: the 1008 restores in the notes job's note, of these same fronts: p99 21 s, max 53 s.
+      - name: The merge base's own fronts
+        id: base
+        if: needs.queue-bin-base.outputs.key != ''
+        timeout-minutes: 2
+        uses: ./.github/actions/cargo-cache
+        with:
+          name: fleet-bin-base
+          paths: ${{ needs.queue-bin-base.outputs.paths }}
+          key: ${{ needs.queue-bin-base.outputs.key }}
+          registry: ${{ vars.CI_REGISTRY }}
+          registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
+      # By the paths, which queue-bin-base gives even when its save was cut and gave no key.
+      - name: The merge base's own fronts were there
+        if: needs.queue-bin-base.outputs.paths != '' && steps.base.outputs.cache-hit != 'true'
+        run: |
+          echo "::error::CI fault, not a verdict on the tests: queue-bin-base built the base's fronts and no copy could be restored (its save or the restore above says why). On a rerun more than 3 days old the copy may have expired: push a fresh head."
+          exit 1
       - name: Build notes for the changed files that read NOTES_BIN
         if: needs.picks.outputs.fail-before-notes == 'true'
         uses: ./.github/actions/notes-bin
@@ -2166,7 +2215,7 @@ jobs:
         env:
           FIX_NOTES: ${{ needs.picks.outputs.fail-before-notes }}
         run: |
-          rc=0 with=(env FAIL_BEFORE_BASE_BUILD=.fleet-bin-base)
+          rc=0 with=(env FAIL_BEFORE_BASE_BUILD=base)
           [ "$FIX_NOTES" != true ] || with+=(NOTES_BIN=.local/src/target/debug/notes)
           tests/docker.sh --run "${with[@]}" tests/fail-before.sh HEAD^1 >"$RUNNER_TEMP/verdict" || rc=$?
           cat "$RUNNER_TEMP/verdict"

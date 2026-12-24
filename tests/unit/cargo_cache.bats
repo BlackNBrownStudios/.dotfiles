@@ -82,3 +82,123 @@ $P-20261105T000000Z-${K}0"
   run find "$RUNNER_TEMP" -maxdepth 1 -name 'cargo-cache.*'
   assert_output ''
 }
+
+# flaky_registry: a curl on PATH that is a registry holding one tag of KEY; the calls numbered in FAIL
+# (space separated) print ERR, by default a reset connection's line, and fail. $STUB/args keeps each call's arguments.
+flaky_registry() {
+  mkdir -p "$BATS_TEST_TMPDIR/bin" "$BATS_TEST_TMPDIR/src/a" "$BATS_TEST_TMPDIR/ws"
+  export STUB="$BATS_TEST_TMPDIR" TAG
+  TAG="$(h16 '')-20261101T000000Z-$(h16 k)"
+  echo binary >"$STUB/src/a/notes"
+  tar -C "$STUB/src" -czf "$STUB/blob" a/notes
+  printf '{"tags":["%s"]}' "$TAG" >"$STUB/tags"
+  printf '{"layers":[{"digest":"sha256:%s"}]}' "$(sha256sum "$STUB/blob" | cut -d' ' -f1)" >"$STUB/manifest"
+  cat >"$STUB/bin/curl" <<'SH'
+#!/usr/bin/env bash
+for a; do
+  [ "${prev-}" != -o ] || out=$a
+  [ "${prev-}" != -X ] || verb=$a
+  case $a in http://*) url=$a ;; esac
+  prev=$a
+done
+n=$(($(cat "$STUB/calls" 2>/dev/null || echo 0) + 1))
+echo "$n" >"$STUB/calls"
+echo "$*" >>"$STUB/args"
+case " ${FAIL-} " in *" $n "*) echo "${ERR:-curl: (56) Recv failure: Connection reset by peer}" >&2; exit 22 ;; esac
+case "${verb:-GET} $url" in
+  "GET "*/tags/list) cat "$STUB/tags" >"$out"; printf 200 ;;
+  "GET "*/manifests/*) cat "$STUB/manifest" >"$out" ;;
+  "GET "*/blobs/*) cat "$STUB/blob" >"$out" ;;
+  "POST "*) printf 'Location: /v2/up\r\n' ;;
+esac
+SH
+  chmod +x "$STUB/bin/curl"
+  export PATH="$STUB/bin:$PATH" GITHUB_OUTPUT="$STUB/out" REGISTRY=registry:1 PASSWORD=x KEY=k RESTORE_KEYS=
+  export RUNNER_TEMP="$STUB" GITHUB_WORKSPACE="$STUB/ws" CACHE_PATHS=a/notes
+}
+
+@test "one reset connection costs a restore or a save a second try, two fail it (ar-11057)" {
+  flaky_registry
+  # The tag list, the manifest and the layer, each reset once.
+  for FAIL in 1 2 3; do
+    export FAIL
+    rm -rf "$STUB/calls" "$STUB/ws/a" "$GITHUB_OUTPUT"
+    run "$SUBJECT" restore
+    assert_success
+    assert_line --partial '::warning::cargo cache: a registry request ('
+    assert_line --partial 'trying once more: curl: (56) Recv failure'
+    assert_equal "$(cat "$GITHUB_OUTPUT")" cache-hit=true
+    assert_equal "$(cat "$STUB/ws/a/notes")" binary
+  done
+  # A save's calls: the config's POST and PUT, the layer's, the manifest's PUT.
+  for FAIL in 1 2 3 4 5; do
+    rm -f "$STUB/calls"
+    run "$SUBJECT" save
+    assert_success
+    assert_line --regexp '^::warning::cargo cache: a registry request .*trying once more: curl: .56. Recv failure'
+    assert_line --partial 'cargo cache: pushed '
+  done
+  # Negative control: no reset, no warning.
+  FAIL=
+  rm -rf "$STUB/calls" "$STUB/ws/a" "$GITHUB_OUTPUT"
+  run "$SUBJECT" restore
+  assert_success
+  refute_output --partial '::warning::'
+  # Negative control: the same call reset twice is a miss for a restore and fails a save.
+  FAIL='1 2'
+  rm -f "$STUB/calls" "$GITHUB_OUTPUT"
+  run "$SUBJECT" restore
+  assert_success
+  assert_output --partial 'registry miss, listing '
+  assert_equal "$(tail -n 1 "$GITHUB_OUTPUT")" cache-hit=false
+  rm -f "$STUB/calls"
+  run "$SUBJECT" save
+  assert_failure 1
+  assert_output --partial '::error::cargo cache: pushing '
+}
+
+@test "only a transient answer is tried again, and once a run (ar-11057)" {
+  flaky_registry
+  export FAIL ERR
+  cp -r "$STUB/src/a" "$STUB/ws/"
+  # A save's calls: 1 the config's POST, 2 its PUT, 3 the layer's POST, 4 its PUT, 5 the manifest's PUT.
+  # A timeout and a 5xx, on the layer's PUT.
+  for ERR in 'curl: (28) Operation too slow' 'curl: (22) The requested URL returned error: 503'; do
+    FAIL=4
+    rm -f "$STUB/calls"
+    run "$SUBJECT" save
+    assert_success
+    assert_line --partial "trying once more: $ERR"
+  done
+  # A refused login, a missing repo and a closed port fail at once, with the cause on the error.
+  for ERR in 'curl: (22) The requested URL returned error: 401' 'curl: (22) The requested URL returned error: 404' 'curl: (7) Failed to connect'; do
+    FAIL=4
+    rm -f "$STUB/calls"
+    run "$SUBJECT" save
+    assert_failure 1
+    refute_output --partial 'trying once more'
+    assert_line --regexp '^::error::cargo cache: pushing '
+    assert_output --partial " s: $ERR"
+    assert_equal "$(cat "$STUB/calls")" 4
+  done
+  # Two requests that each fail once: the config's POST is call 1 and again 2, so the layer's PUT is
+  # call 5, and no try is left for it.
+  ERR='' FAIL='1 5'
+  rm -f "$STUB/calls"
+  run "$SUBJECT" save
+  assert_failure 1
+  assert_equal "$(grep -c 'trying once more' <<<"$output")" 1
+  assert_equal "$(cat "$STUB/calls")" 5
+}
+
+@test "every registry request ends within 30 s of a stall (ar-11057)" {
+  flaky_registry
+  run "$SUBJECT" restore
+  assert_success
+  run "$SUBJECT" save
+  assert_success
+  # A restore's 3 requests and a save's 5, none without a limit.
+  assert_equal "$(wc -l <"$STUB/args")" 8
+  run grep -vE -- '--max-time 30 |--speed-limit 1000000 --speed-time 30 ' "$STUB/args"
+  assert_output ''
+}

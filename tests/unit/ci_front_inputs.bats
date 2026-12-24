@@ -85,8 +85,8 @@ PY
 }
 
 # fronts_named <wf> <action> <fleet-bin.sh>: queue-bin's uploaded binaries (fleet-bin.sh fronts, by
-# its fronts step's output), queue-bin-base's uploaded and --version-checked ones (its match step reads
-# fleet-bin.sh fronts and the upload takes what that step copied), the action's chmod list and
+# its fronts step's output), queue-bin-base's saved and --version-checked ones (its match step reads
+# fleet-bin.sh fronts and the save takes what that step copied), the action's chmod list and
 # fleet-bin.sh fronts, each sorted on one line
 fronts_named() {
   python3 -I - "$1" "$2" <<<"$("$3" fronts)" 3<&0 <<'PY'
@@ -100,8 +100,9 @@ else:
     m = re.search(r"for b in ([^;]+); do", loop)
     checked = sorted(m.group(1).split()) if m else []
 def up(job):
-    s = next(s for s in jobs[job]["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact"))
-    path = s["with"]["path"].strip()
+    s = next(s for s in jobs[job]["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact")
+             or s.get("with", {}).get("name") == "fleet-bin-base")
+    path = s["with"].get("path", s["with"].get("paths")).strip()
     step = next((s for s in jobs[job]["steps"] if s.get("id") == "fronts"), {}).get("run", "")
     if path == "${{ steps.fronts.outputs.paths }}" and ".github/actions/fleet-bin/fleet-bin.sh fronts;" in step:
         return fronts
@@ -121,7 +122,7 @@ PY
   run fronts_named "$WF" "$BATS_TEST_DIRNAME/../../.github/actions/queue-bin/action.yml" "$FB"
   assert_success
   [ "${#lines[@]}" -eq 5 ] || fail "want five lists: $output"
-  [ "${lines[0]}" = "${lines[1]}" ] || fail "queue-bin-base uploads other fronts than queue-bin: $output"
+  [ "${lines[0]}" = "${lines[1]}" ] || fail "queue-bin-base saves other fronts than queue-bin uploads: $output"
   [ "${lines[0]}" = "${lines[2]}" ] || fail "queue-bin-base checks other fronts than queue-bin uploads: $output"
   [ "${lines[0]}" = "${lines[3]}" ] || fail "the action's chmod names other fronts than queue-bin uploads: $output"
   [ "${lines[0]}" = "${lines[4]}" ] || fail "fleet-bin.sh fronts (the registry copy) names other fronts than queue-bin uploads: $output"

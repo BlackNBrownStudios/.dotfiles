@@ -317,16 +317,18 @@ $(idjob lint SUCCESS 50461303789 12 2026-12-18T10:00:00Z 2026-12-18T10:01:00Z)")
   assert_output 'FAIL false 2'
 }
 
-# The cut line is the runner's for a test step of tests.yml's fast and notes jobs, or the build or upload step of a
+# The cut line is the runner's for a test step of tests.yml's fast and notes jobs, or the build, upload or save step of a
 # binary job, at its guard, and no other step's (ar-10263, ar-11427, ar-11447). The names come from the workflow, so a renamed step reds here.
-@test "PR_CI_PULL_CUT names the test, build and upload steps cut at their own timeout-minutes, and no other step" {
+# A continue-on-error step is left out: its cut never reds the job (the JUnit upload, ar-11057).
+@test "PR_CI_PULL_CUT names the test, build, upload and save steps cut at their own timeout-minutes, and no other step" {
   local lines line
   lines=$(python3 -I -c 'import sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
 for j in ("fast", "notes", "queue-bin", "queue-bin-base", "notes-bin"):
     for s in jobs[j]["steps"]:
         does = s.get("run", "") + s.get("uses", "")
-        if any(w in does for w in ("test-files", "cargo build", "actions/notes-bin", "upload-artifact")) and "timeout-minutes" in s:
+        saves = s.get("with", {}).get("mode") == "save"
+        if (saves or any(w in does for w in ("test-files", "cargo build", "actions/notes-bin", "upload-artifact"))) and "timeout-minutes" in s and not s.get("continue-on-error"):
             # the runner names no step when the cut lands inside a composite action (CompositeActionHandler.cs)
             print("The action has timed out." if s.get("uses", "").startswith("./") else "The action \x27%s\x27 has timed out after %d minutes." % (s["name"], s["timeout-minutes"]))' "$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml")
   assert_equal "$(wc -l <<<"$lines")" 8   # queue-bin's upload alone: its build has the job's guard, hosted (ar-11145)

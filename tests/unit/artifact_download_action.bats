@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # .github/actions/artifact-download/action.yml: a failed artifact download runs once more before the job
 # fails. A transient ECONNRESET listing the artifacts redded unit 18/48 before any test ran (merge_group
-# run 49479886951, ar-9753); the notes-bin and shard-weights downloads had no retry (ar-10352). No runner
+# run 49479886951, ar-9753); the shard-weights download had no retry (ar-10352). No runner
 # here, so the test reads the steps' shape and plays them with each download's result scripted.
 
 bats_require_minimum_version 1.5.0
@@ -92,9 +92,8 @@ wf = yaml.safe_load((root / "workflows/tests.yml").read_text())["jobs"]
 callers = {
     "queue-bin": yaml.safe_load((root / "actions/queue-bin/action.yml").read_text())["runs"]["steps"],
     "weights": wf["weights"]["steps"],
-    "notes": wf["notes"]["steps"],
 }
-want = {"queue-bin": "${{ inputs.name }}", "weights": "shard-weights", "notes": "notes-bin"}
+want = {"queue-bin": "fleet-bin", "weights": "shard-weights"}
 for who, ss in callers.items():
     if not any(s.get("uses") == shared and s.get("with", {}).get("name") == want[who] for s in ss):
         print("%s: does not download %s through %s" % (who, want[who], shared))
@@ -143,13 +142,13 @@ EOF
   assert_output '2 success'
 }
 
-@test "queue-bin, shard-weights and notes-bin download through the shared action, and no required download skips it" {
+@test "queue-bin and shard-weights download through the shared action, and no required download skips it" {
   run bare "$GH"
   assert_success
   assert_output ''
-  # Negative control: the notes job's download put back as a bare actions/download-artifact step.
+  # Negative control: the weights job's download put back as a bare actions/download-artifact step.
   cp -r "$GH" "$BATS_TEST_TMPDIR/gh"
-  sed -i '/^      - name: The notes binary$/{n;s|uses: ./.github/actions/artifact-download|uses: actions/download-artifact@v4|}' "$BATS_TEST_TMPDIR/gh/workflows/tests.yml"
+  sed -i '/^      - name: Download main.s shard weights table$/{n;n;s|uses: ./.github/actions/artifact-download|uses: actions/download-artifact@v4|}' "$BATS_TEST_TMPDIR/gh/workflows/tests.yml"
   run bare "$BATS_TEST_TMPDIR/gh"
-  assert_output "$(printf '%s\n' 'workflows/tests.yml notes: The notes binary downloads with no retry' 'notes: does not download notes-bin through ./.github/actions/artifact-download')"
+  assert_output "$(printf '%s\n' "workflows/tests.yml weights: Download main's shard weights table downloads with no retry" 'weights: does not download shard-weights through ./.github/actions/artifact-download')"
 }

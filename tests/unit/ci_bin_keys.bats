@@ -96,38 +96,38 @@ PY
 }
 
 # bin_guard_faults <wf>: what lets a pool pod's start and stop cut a binary job whose steps are all green
-# (ar-11447): a build or upload step with no 10-minute guard of its own, no such step found, or a job guard
+# (ar-11447): a build step with no 10-minute guard of its own, no such step found, or a job guard
 # that is not that 10 plus the 13 minutes measured for the rest of the job (tests.yml, queue-bin-base).
-# queue-bin runs hosted, with no pod to start or stop (unit/ci_tier_uploads.bats holds it there).
+# queue-bin runs hosted, with no pod to start or stop; unit/ci_tier_uploads.bats holds it there, and holds
+# the two jobs' saves to their 2 minutes.
 bin_guard_faults() {
   python3 -I - "$1" <<'PY'
 import sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
 for n in ("queue-bin-base", "notes-bin"):
-    for what, marks in (("build", ("cargo build", "actions/notes-bin")), ("upload", ("actions/upload-artifact",))):
-        found = [s for s in jobs[n]["steps"] if any(m in s.get("run", "") + s.get("uses", "") for m in marks)]
-        if len(found) != 1:
-            print(f"{n}: {len(found)} {what} steps, not 1")
-        for s in found:
-            if s.get("timeout-minutes") != 10:
-                print(f"{n}: the {what} step's timeout-minutes is {s.get('timeout-minutes')}, not 10")
+    found = [s for s in jobs[n]["steps"] if any(m in s.get("run", "") + s.get("uses", "") for m in ("cargo build", "actions/notes-bin"))]
+    if len(found) != 1:
+        print(f"{n}: {len(found)} build steps, not 1")
+    for s in found:
+        if s.get("timeout-minutes") != 10:
+            print(f"{n}: the build step's timeout-minutes is {s.get('timeout-minutes')}, not 10")
     if jobs[n].get("timeout-minutes") != 23:
         print(f"{n}: the job's timeout-minutes is {jobs[n].get('timeout-minutes')}, not 23")
 PY
 }
 
-@test "a pool binary job guards its build and upload steps, and its own guard leaves room for the pod's start and stop (ar-11447)" {
+@test "a pool binary job guards its build step, and its own guard leaves room for the pod's start and stop (ar-11447)" {
   run bin_guard_faults "$WF"
   assert_success
   assert_output ''
-  # Negative controls: the old job guard, a build with no guard and an upload with none.
+  # Negative controls: the old job guard, and a build with no guard in either job.
   sed '/^  queue-bin-base:$/,/^  notes-bin:$/ s/^    timeout-minutes: 23$/    timeout-minutes: 10/' "$WF" >"$BATS_TEST_TMPDIR/job.yml"
   run bin_guard_faults "$BATS_TEST_TMPDIR/job.yml"
   assert_output "queue-bin-base: the job's timeout-minutes is 10, not 23"
   sed "/^      - name: Build the merge base's fronts\$/,/^        run:/ {/timeout-minutes/d}" "$WF" >"$BATS_TEST_TMPDIR/build.yml"
   run bin_guard_faults "$BATS_TEST_TMPDIR/build.yml"
   assert_output "queue-bin-base: the build step's timeout-minutes is None, not 10"
-  sed '/^      - name: Upload the notes binary$/,/^        with:/ {/timeout-minutes/d}' "$WF" >"$BATS_TEST_TMPDIR/upload.yml"
-  run bin_guard_faults "$BATS_TEST_TMPDIR/upload.yml"
-  assert_output "notes-bin: the upload step's timeout-minutes is None, not 10"
+  sed '/^      - name: Restore or build the notes binary$/,/^        with:/ {/timeout-minutes/d}' "$WF" >"$BATS_TEST_TMPDIR/notes.yml"
+  run bin_guard_faults "$BATS_TEST_TMPDIR/notes.yml"
+  assert_output "notes-bin: the build step's timeout-minutes is None, not 10"
 }
