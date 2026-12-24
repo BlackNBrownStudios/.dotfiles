@@ -412,9 +412,13 @@ fn failed(c: &Ctx, vslug: &str, at: &str, poll: u64) -> Gate {
             "--poll",
             &poll,
         ];
-        c.op("pr-dequeue", &flags, &[]).unwrap_or_else(|_| {
+        // Shown: its stderr says what it took off the PR.
+        let r = c.op_shown("pr-dequeue", &flags, &[]);
+        if r.rc == 0 {
+            r.out.trim_end_matches('\n').to_string()
+        } else {
             format!("#{pr} can still merge, since its dequeue did not run: take it out of the merge queue by hand")
-        })
+        }
     } else {
         String::new()
     };

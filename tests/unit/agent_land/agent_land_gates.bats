@@ -1054,6 +1054,7 @@ EOF
 }
 
 @test "validate: a --body-only fail clears on a body edit and a merge of main, with no hand-filed validate (ar-10980)" {
+  unqueued
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'
   vitem validate-crit-aaaaaaaa crit 'sessions: s-validator'
@@ -1084,6 +1085,7 @@ EOF
 }
 
 @test "validate: a body edit under a --body-only fail on this head drops its ruled item and files the review again (ar-10980)" {
+  unqueued
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
   vitem validate-crit-01234567 crit 'sessions: s-validator'
@@ -1106,6 +1108,7 @@ EOF
 }
 
 @test "validate: a body edit on an unchanged head files the review again under the slug its reviewer closed ok (ar-10980)" {
+  unqueued
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
   vitem validate-crit-01234567 crit 'sessions: s-validator'
