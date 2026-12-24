@@ -1,5 +1,5 @@
 //! The pipeline snapshot: one row per step between a captured thought and a landed PR, the JSON
-//! fleet-bench writes each tick (`pipeline_json`), the same one its `agent_chain_*` gauges come
+//! fleet-bench writes each tick (`store pipeline-json`), the same one its `agent_chain_*` gauges come
 //! from. `flow` words it as the strip on Home and the line on the Queue tab. A step or number
 //! the snapshot lacks is None and never a zero.
 
@@ -103,7 +103,7 @@ pub struct PromoteDay {
     pub lease_holder: Option<String>,
 }
 
-/// One step (a registry state) or stage of the snapshot, as `pipeline_json` names its fields.
+/// One step (a registry state) or stage of the snapshot, as `store pipeline-json` names its fields.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
 pub struct Step {
     /// The state's or stage's registry id: a stage row names it `stage`.
@@ -121,7 +121,7 @@ pub struct Step {
     pub work_min_24h: Option<f64>,
     pub bound: Option<f64>,
     pub ratio: Option<f64>,
-    /// What was measured over its bound (`step_age_p90_<step>_max` or the step's own); None with no
+    /// What was measured over its bound (fleet-bench's `step_age_bound` or the step's own); None with no
     /// bound or no measure, which reads `-` and is never ok.
     pub score: Option<f64>,
     /// `stopped`, `over` (score of 1 or more), `near` (0.8 or more), `ok`, or `-`.
@@ -289,7 +289,7 @@ impl Pipeline {
 pub(crate) mod tests {
     use super::*;
 
-    /// A snapshot as `pipeline_json` writes it, one `(step, wip, age p90, ratio)` per row: the
+    /// A snapshot as `store pipeline-json` writes it, one `(step, wip, age p90, ratio)` per row: the
     /// score is the ratio, the verdict follows it, and the headline is the step furthest over. A
     /// fixture-registry stage id (promote, dispatch) is a stage row.
     pub(crate) fn snapshot(rows: &[(&str, u64, f64, f64)]) -> Pipeline {

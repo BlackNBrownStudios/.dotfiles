@@ -4,14 +4,15 @@
 //! rate Prometheus measures, the 24 h spend, and the loop that turns them into usage rows (usage.rs)
 //! for the report verbs (cli.rs). Every reading is cached under the probe's cache dir for its TTL.
 
-use super::accounts::{accounts_in, env_set, stdout_of, Ctx};
+use super::accounts::{accounts_in, stdout_of, Ctx};
 use super::base::{self, Base, RowRead};
-use super::lives::{self, Weights};
+use super::lives;
 use super::read;
 use super::route::{source_host, written_ago, Probe};
 use super::sources::{self, Conf, Source};
 use super::token;
 use super::usage::{self, Inputs};
+use crate::env_set;
 use crate::json::{self, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -20,9 +21,12 @@ use std::process::{Command, Stdio};
 /// The window a reading without its own length covers: a week, in seconds.
 const WEEK: i64 = 604800; // mechanism: the plan window is a week, no operator choice.
 
+const SESSION_RATE: &str = "0.07";
+const CLAUDE_SESSION_RATE: &str = "0.25";
+
 const MESSAGES_URL: &str = "https://api.anthropic.com/v1/messages";
 
-/// What the readers work from: the probe (cache, TTL, harnesses.json, the bash libs, the clock),
+/// What the readers work from: the probe (cache, TTL, harnesses.json, fleet-host-run, the Prometheus reader, the clock),
 /// the sources file and this host's name, the process table and home, and the settings cli.rs's
 /// `Env` read from pace.conf and the live overrides.
 pub struct Reader<'a> {
@@ -34,10 +38,6 @@ pub struct Reader<'a> {
     /// PACE_SLACK_PCT and RESERVE_PCT as written, scaled by the machine-mode level per pass.
     pub slack: String,
     pub reserve: String,
-    /// The default rate of a source session, and of a Claude one, when Prometheus has none.
-    pub session_rate: String,
-    pub claude_rate: String,
-    pub weights: Weights,
     pub overrides: String,
     pub alert: String,
     /// How long a measured session rate is kept, seconds.
@@ -477,12 +477,12 @@ impl Reader<'_> {
     }
 
     /// The week percent one working session burns an hour: Prometheus's measure over the last 6 h,
-    /// of the Claude accounts or of `source`, kept for RATE_TTL; the pace.conf default when it has
+    /// of the Claude accounts or of `source`, kept for RATE_TTL; the fixed default when it has
     /// none in (0, 10). `nospend` asks Prometheus nothing and reads a kept one at any age.
     pub fn session_rate(&self, nospend: bool, source: Option<&str>) -> String {
         let (file, dflt) = match source {
-            Some(s) => (format!("session_rate.{s}"), &self.session_rate),
-            None => ("session_rate".to_string(), &self.claude_rate),
+            Some(s) => (format!("session_rate.{s}"), SESSION_RATE),
+            None => ("session_rate".to_string(), CLAUDE_SESSION_RATE),
         };
         let path = self.cache().join(&file);
         let kept = fs::read_to_string(&path).ok().filter(|t| !t.is_empty());
@@ -492,14 +492,14 @@ impl Reader<'_> {
             }
         }
         if nospend {
-            return dflt.clone();
+            return dflt.to_string();
         }
         let r = self
             .probe
             .prom_q(&rate_query(source), None)
             .and_then(|t| first_result(&t))
             .filter(|r| *r > 0.0 && *r < 10.0)
-            .map_or_else(|| dflt.clone(), json::num);
+            .map_or_else(|| dflt.to_string(), json::num);
         self.keep(&file, &format!("{r}\n"));
         r
     }
@@ -575,7 +575,7 @@ impl Reader<'_> {
             } else {
                 Vec::new()
             },
-            lives: self.weights.live(&self.proc, &self.home, self.probe.now),
+            lives: lives::WEIGHTS.live(&self.proc, &self.home, self.probe.now),
             rows: rows
                 .iter()
                 .map(|s| self.read_row(s, nospend, &claude_rate))
@@ -632,7 +632,7 @@ impl Reader<'_> {
         let (text, rate) = if s.kind == "claude" {
             (self.fetch(&s.name), claude_rate.to_string())
         } else if s.kind.starts_with("litellm-") {
-            (self.fetch_source(s), self.session_rate.clone())
+            (self.fetch_source(s), SESSION_RATE.to_string())
         } else {
             let rate = self.session_rate(nospend, Some(&s.name));
             (self.fetch_source(s), rate)
@@ -799,7 +799,7 @@ mod tests {
             cache: s.0.join("cache"),
             ttl: 300,
             harnesses: s.0.join("h.json"),
-            lib: s.0.join("no-lib"),
+            host_run: s.0.join("no-fleet-host-run"),
             prom: Box::new(move |q, _, secs| {
                 asked.asked.borrow_mut().push((secs.into(), q.into()));
                 asked.answer.borrow().clone().ok_or(Unread::Failed)
@@ -818,13 +818,6 @@ mod tests {
             home: "/no/home".into(),
             slack: "5".into(),
             reserve: "10".into(),
-            session_rate: "0.2".into(),
-            claude_rate: "0.5".into(),
-            weights: Weights {
-                sonnet: 0.5,
-                haiku: 0.1,
-                active_min: 10,
-            },
             overrides: String::new(),
             alert: "all".into(),
             rate_ttl: 3600,
@@ -839,7 +832,7 @@ mod tests {
         let r = reader(&probe);
         let kept = probe.cache.join("session_rate");
         // a pick (nospend) never asks Prometheus, so `cl` off the LAN does not wait
-        assert_eq!(r.session_rate(true, None), "0.5");
+        assert_eq!(r.session_rate(true, None), "0.25");
         assert!(!kept.exists() && prom.asked.borrow().is_empty());
         *prom.answer.borrow_mut() = Some(
             r#"{"status":"success","data":{"result":[{"metric":{},"value":[0,"0.31"]}]}}"#.into(),
@@ -859,11 +852,11 @@ mod tests {
         fs::remove_file(&kept).unwrap();
         assert_eq!(
             r.session_rate(false, None),
-            "0.5",
+            "0.25",
             "unreadable: the default"
         );
         // a source keeps the queue-item rate: the Claude one is a different unit (ar-1018)
-        assert_eq!(r.session_rate(false, Some("codex")), "0.2");
+        assert_eq!(r.session_rate(false, Some("codex")), "0.07");
         let asked = |source| ("5".to_string(), rate_query(source));
         assert_eq!(
             *prom.asked.borrow(),

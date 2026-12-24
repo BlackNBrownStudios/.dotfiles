@@ -2,12 +2,12 @@
 //! delivered, closed), then the judge's call from the agentctl call log and its Langfuse link.
 
 use super::due::Out;
-use super::sys::{run, Env, Opt};
+use super::sys::Env;
 use super::view::{judge_line, wrap};
 use super::{err, Say, EX_BAD_CALL, EX_MISSING};
 use crate::json::{self, Value};
 use agent_core::asks::Ask;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const USAGE: &str = "usage: agent-ask trace <id> [--json]";
 /// The width of the raw call's wrapped text.
@@ -138,44 +138,26 @@ fn events(a: &Ask, judge: &str) -> Vec<Value> {
     .collect()
 }
 
-/// The call log and its rotations (`calls.jsonl.N`, the older ones gzipped), in name order.
-fn call_files(calls: &str) -> Vec<PathBuf> {
-    let p = Path::new(calls);
-    let (Some(dir), Some(base)) = (p.parent(), p.file_name().and_then(|b| b.to_str())) else {
-        return Vec::new();
-    };
-    let dir = if dir.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        dir
-    };
-    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map(|d| {
-            d.flatten()
-                .filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with(base)))
-                .map(|e| e.path())
-                .collect()
-        })
-        .unwrap_or_default();
-    files.sort();
-    files
-}
-
-/// The judge's call `cid` from the call log, the first line that is it.
+/// The judge's call `cid` from the call log, the first line that is it. One not found in a log that
+/// does not read whole is said on stderr, since it may be in the part that did not.
 fn call_of(calls: &str, cid: &str) -> Option<Value> {
-    let files = call_files(calls);
-    if cid.is_empty() || files.is_empty() {
+    if cid.is_empty() {
         return None;
     }
-    let mut words = vec!["zcat", "-f", "--"];
-    words.extend(files.iter().filter_map(|f| f.to_str()));
-    let r = run(&words, &Opt::quiet());
     let needle = format!("\"id\":\"{cid}\"");
-    r.out
+    let (text, unread) = crate::calls::text(Path::new(calls));
+    let call = text
         .lines()
         .filter(|l| l.contains(&needle))
         .filter_map(json::parse)
-        .find(|v| v.at("id").as_str() == Some(cid))
+        .find(|v| v.at("id").as_str() == Some(cid));
+    if let (None, Some(why)) = (&call, unread) {
+        crate::call::say(
+            "agent-ask",
+            &format!("call {cid} was not found, and the call log does not read whole: {why}"),
+        );
+    }
+    call
 }
 
 /// The Langfuse sessions URL a session id is appended to: AGENT_ASK_LANGFUSE_SESSIONS when set
@@ -199,12 +181,7 @@ fn langfuse_sessions() -> String {
 /// The call line: id, runner, model, time, cost, tokens, prompt, exit.
 fn call_line(call: &Value) -> String {
     let mut parts = vec![call.at("id").text(), call.at("agent").text()];
-    let model = call.at("gen_ai.response.model");
-    parts.push(if matches!(model, Value::Null) {
-        call.at("gen_ai.request.model").text()
-    } else {
-        model.text()
-    });
+    parts.push(crate::calls::model(call).text());
     if call.at("duration_ms").truthy() {
         let s = (call.at("duration_ms").f() / 100.0).round() / 10.0;
         parts.push(format!("{}s", json::num(s)));

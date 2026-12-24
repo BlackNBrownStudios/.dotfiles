@@ -34,7 +34,7 @@ const WATCH_TITLE: &str = "fix(red): ";
 const LAND_TITLE: &str = "chore(land): ";
 
 /// The words of a key: `(. // "" | tostring)` split on whitespace.
-fn words(it: &Value, key: &str) -> Vec<String> {
+pub(super) fn words(it: &Value, key: &str) -> Vec<String> {
     let v = it.at(key);
     if !v.truthy() {
         return vec![];
@@ -198,8 +198,9 @@ fn lock_keys(it: &Value) -> Vec<String> {
 }
 
 /// The PRs a partial's `pr:` and `open_pr:` name that `landed_by` does not (agent-land records each
-/// landing there), as adopt.sh's PARTIAL_REST_JQ lists them for its own readers.
-fn partial_rest(it: &Value) -> Vec<String> {
+/// landing there): what a parked partial's final landing waits on (adopt.sh partial_waits_on), and what
+/// its file locks hold for. The one list every reader of a partial goes by.
+pub(super) fn partial_rest(it: &Value) -> Vec<String> {
     let landed: HashSet<String> = words(it, "landed_by")
         .iter()
         .map(|w| {
@@ -392,13 +393,6 @@ fn plain(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
-/// `owner/repo#n` as its repo and number; None for a Forgejo ref, whose host leads it.
-fn github_ref(r: &str) -> Option<(&str, &str)> {
-    let (repo, n) = r.split_once('#')?;
-    let (owner, name) = repo.split_once('/')?;
-    (plain(owner) && plain(name) && crate::ere::digits(n)).then_some((repo, n))
-}
-
 /// The PRs an item has open: each `open_pr:`, and each `pr:` until a merge is recorded, but for
 /// those a partial already landed.
 fn open_prs(it: &Value) -> Vec<String> {
@@ -432,13 +426,16 @@ fn item_files(it: &Value, lists: &Lists) -> BTreeSet<String> {
     let mut unknown = prs.is_empty() && it.at("state").as_str() != Some("review");
     let mut files = BTreeSet::from_iter(worktree_list(it, lists));
     for r in &prs {
-        let list = github_ref(r).map_or(vec![], |(repo, n)| {
+        let list = if agent_core::forge::pr_ref(r) {
+            let (repo, n) = sys::split_ref(r);
             let key = format!("pr-{}_{n}", repo.replace('/', "_"));
             lists.get(&key, PR_TTL, || {
                 let got = sys::forge_pr(&["files", repo, n], false);
                 got.ok().then_some(got.out)
             })
-        });
+        } else {
+            vec![]
+        };
         unknown |= list.is_empty();
         files.extend(list);
     }
@@ -543,7 +540,7 @@ pub(super) fn split(
 /// A failed read of those is refused, never taken for none live.
 pub(super) fn read(queued: &[Value], active: &[Value]) -> Result<Runnable, String> {
     let live = agent_core::live::rows()
-        .map_err(|e| format!("live_ids: this machine's live sessions do not read ({e})"))?;
+        .map_err(|e| format!("this machine's live sessions do not read ({e})"))?;
     let live = agent_core::live::ids(&live).into_iter().collect();
     Ok(split(queued, &holders(active), &live))
 }

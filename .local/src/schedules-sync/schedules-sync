@@ -69,7 +69,7 @@ takes passes; a 429 or 5xx ends the pass's reads and is recorded as the repo's `
                           --by-repo prints an object, each repo's store name -> its PRs. The one reader of the store:
                           fleet-sessions, session-outcomes, day-log, fleet-bench, project-timeline,
                           and git_open_prs read PRs here, never from gh pr list.
-                          Exit 1 when a repo's PRs last synced over 30 minutes ago (with all,
+                          Exit 1 when a repo's PRs last synced over 30 minutes ago or never (with all,
                           the others still print and stderr names it), 3 when the list does not
                           sync the repo. --stale-ok prints such a repo's last rows and names its
                           age on stderr, exit 0, while a sync pass still runs (one in 30 minutes):
