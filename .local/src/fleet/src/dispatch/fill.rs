@@ -244,7 +244,7 @@ impl Fill {
                 if rc != sys_budget()
                     && self.nowait
                     && count > self.batch
-                    && !touch(&self.wake_file)
+                    && !agent_core::files::touch(&self.wake_file)
                 {
                     say(
                         sys::TOOL,
@@ -276,7 +276,7 @@ impl Fill {
         let got = unjudged_rows(&self.frame);
         unsafe { std::env::remove_var("OFF_SAY") };
         match got {
-            Ok((rc, rows)) => (rc, rows_text(&rows)),
+            Ok((rc, rows)) => (rc, lines_of(&rows)),
             Err(e) => {
                 say(sys::TOOL, &e);
                 (1, String::new())
@@ -334,7 +334,22 @@ impl Fill {
         self.ran = true;
         (self.filled, self.short, self.drained, self.held) =
             (0, String::new(), false, String::new());
-        // The promote hold stops a fill; then a real fill wants its board up to origin.
+        if self.hold() {
+            return 0;
+        }
+        let mut rc = i32::from(self.judge_once() != 0);
+        let (picked, mut unread) = self.read_picks(&mut rc);
+        let projects = self.promote_all(&picked, &mut rc, &mut unread);
+        // Empty while another judge holds the rows.
+        self.drained = !self.dry && !unread && self.judge_rc.is_some();
+        self.queue_moved = !self.dry && !picked.is_empty();
+        self.floor_shortfall(&projects);
+        rc
+    }
+
+    /// The promote hold stops a fill; then a real fill wants its board up to origin. True, said,
+    /// when either holds.
+    fn hold(&mut self) -> bool {
         self.held = Self::promote_held().unwrap_or_default();
         if self.held.is_empty()
             && !self.dry
@@ -344,63 +359,57 @@ impl Fill {
         }
         if !self.held.is_empty() {
             say(sys::TOOL, &format!("fill: {}", self.held));
-            return 0;
         }
-        let mut rc = i32::from(self.judge_once() != 0);
-        let mut unread = false;
-        let picked = match day_rows(&self.frame) {
-            Ok((read, rows)) => {
-                if read != 0 {
-                    (rc, unread) = (1, true);
-                    say(sys::TOOL, "fill: the open rows could not all be read, so a ready row may still be on the board");
-                }
-                rows
-            }
+        !self.held.is_empty()
+    }
+
+    /// The day picks, and whether a read of them failed (the fill then fails and is no drained board).
+    fn read_picks(&self, rc: &mut i32) -> (Vec<Value>, bool) {
+        let (rows, failed) = match day_rows(&self.frame) {
+            Ok((read, rows)) => (rows, read != 0),
             Err(e) => {
                 say(sys::TOOL, &e);
-                (rc, unread) = (1, true);
-                say(sys::TOOL, "fill: the open rows could not all be read, so a ready row may still be on the board");
-                Vec::new()
+                (Vec::new(), true)
             }
         };
+        if failed {
+            *rc = 1;
+            say(sys::TOOL, "fill: the open rows could not all be read, so a ready row may still be on the board");
+        }
+        (rows, failed)
+    }
+
+    /// Promote each pick (a dry run says it would); the projects of the rows taken, a space after each.
+    fn promote_all(&mut self, picked: &[Value], rc: &mut i32, unread: &mut bool) -> String {
         let (mut projects, mut rules) = (String::new(), None);
-        for c in &picked {
+        for c in picked {
             if self.dry {
                 println!("would queue: {}", offered(c));
-                self.filled += 1;
-                projects.push_str(&format!("{} ", c.str_at("project")));
-                continue;
-            }
-            let tags = row_tags(c);
-            let pl = c.str_at("pool_idle");
-            if !pl.is_empty() {
-                sys::logline(&format!(
-                    "rank term idle pool {pl}: {} {} row {}",
-                    c.str_at("project"),
-                    c.str_at("owner"),
-                    c.str_at("key")
-                ));
-            }
-            if rules.is_none() {
-                rules = Some(Rules::load());
-            }
-            let Some(Ok(rules)) = rules.as_ref() else {
-                (rc, unread) = (1, true);
-                continue;
-            };
-            if let Some(said) = promote::pick(c, &tags, self.gates(), rules) {
-                if !said.is_empty() {
-                    println!("{said}");
+            } else {
+                let pl = c.str_at("pool_idle");
+                if !pl.is_empty() {
+                    sys::logline(&format!(
+                        "rank term idle pool {pl}: {} {} row {}",
+                        c.str_at("project"),
+                        c.str_at("owner"),
+                        c.str_at("key")
+                    ));
                 }
-                self.filled += 1;
-                projects.push_str(&format!("{} ", c.str_at("project")));
+                let rules = rules.get_or_insert_with(Rules::load);
+                let Ok(rules) = rules.as_ref() else {
+                    (*rc, *unread) = (1, true);
+                    continue;
+                };
+                match promote::pick(c, &row_tags(c), self.gates(), rules) {
+                    None => continue,
+                    Some(said) if !said.is_empty() => println!("{said}"),
+                    Some(_) => {}
+                }
             }
+            self.filled += 1;
+            projects.push_str(&format!("{} ", c.str_at("project")));
         }
-        // Empty while another judge holds the rows.
-        self.drained = !self.dry && !unread && self.judge_rc.is_some();
-        self.queue_moved = !self.dry && !picked.is_empty();
-        self.floor_shortfall(&projects);
-        rc
+        projects
     }
 
     /// At the end of a fill, given the projects of the rows it promoted: for each class of
@@ -514,6 +523,12 @@ impl Fill {
             let rc = self.day();
             return self.done(rc);
         }
+        let rc = self.listing(json);
+        self.done(rc)
+    }
+
+    /// `--dry-run`: the day picks, then the rows no verdict covers, as lines or JSON; 1 when a read failed.
+    fn listing(&self, json: bool) -> i32 {
         let mut rc = 0;
         let mut read = |got: Result<(i32, Vec<Value>), String>| match got {
             Ok((r, rows)) => {
@@ -543,7 +558,7 @@ impl Fill {
                     println!("{}", r.to_json());
                 }
             }
-            return self.done(rc);
+            return rc;
         }
         if let Some(held) = Self::promote_held() {
             println!(
@@ -553,7 +568,7 @@ impl Fill {
         }
         if ready.is_empty() && unj.is_empty() && rc != 1 {
             println!("fill: no open row to promote");
-            return self.done(0);
+            return 0;
         }
         for r in &ready {
             println!("ready     {}", offered(r));
@@ -567,7 +582,7 @@ impl Fill {
                 cell(r, "key")
             );
         }
-        self.done(rc)
+        rc
     }
 
     /// `fill --wake`, run by agentctl@fleet-promote on each board save: the pass's promote on the
@@ -635,7 +650,7 @@ fn sys_budget() -> i32 {
     crate::EX_TEMPFAIL
 }
 
-fn rows_text(rows: &[Value]) -> String {
+fn lines_of(rows: &[Value]) -> String {
     rows.iter()
         .map(|r| r.to_json())
         .collect::<Vec<_>>()
@@ -680,16 +695,6 @@ fn row_tags(r: &Value) -> String {
 
 fn mtime(p: &Path) -> Option<SystemTime> {
     std::fs::metadata(p).and_then(|m| m.modified()).ok()
-}
-
-/// `touch`: the file made when it is not there, its mtime now.
-fn touch(p: &Path) -> bool {
-    OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(p)
-        .and_then(|f| f.set_modified(SystemTime::now()))
-        .is_ok()
 }
 
 /// The words a pass whose judge failed carries, with the judge's own reason.
