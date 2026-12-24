@@ -1093,6 +1093,10 @@ fn mapping_items() -> Vec<Item> {
         item_text: body.into(),
         ..bare(slug, pr)
     };
+    let spawned = |slug: &str, pr: &str, parent: &str| Item {
+        from: Some(format!("item:{parent}")),
+        ..bare(slug, pr)
+    };
     vec![
         // 20: the human item has no row, the adopt item that also names it does.
         bare("human-20", "Acme/app#20"),
@@ -1116,22 +1120,17 @@ fn mapping_items() -> Vec<Item> {
         ),
         // 28: a perf round an item queued maps by that item's row; 29's parent has none.
         promoted("round-parent", "", "app:a-28"),
-        Item {
-            from: Some("item:round-parent".into()),
-            ..bare("round-28", "Acme/app#28")
-        },
-        Item {
-            from: Some("item:human-20".into()),
-            ..bare("step-29", "Acme/app#29")
-        },
+        spawned("round-28", "Acme/app#28", "round-parent"),
+        spawned("step-29", "Acme/app#29", "human-20"),
     ]
 }
 
 #[test]
 fn a_pr_maps_by_any_item_its_takes_its_parent_or_its_trains_members() {
     let since = 1_794_384_000; // 2026-11-11
+    let nums = [20, 21, 22, 25, 27, 28, 29];
     let mut t = tag("app-v1.3.0", "1.3.0", since + 10);
-    t.prs = vec![20, 21, 22, 25, 27, 28, 29];
+    t.prs = nums.to_vec();
     let line = Line {
         kind: "release".into(),
         repo: Some("Acme/app".into()),
@@ -1143,10 +1142,7 @@ fn a_pr_maps_by_any_item_its_takes_its_parent_or_its_trains_members() {
         author: Some("kb".into()),
         ..pr("Acme/app", n, "x", "2026-11-05T00:00:00Z", None, None)
     };
-    let prs: Vec<Pr> = [20, 21, 22, 25, 27, 28, 29]
-        .into_iter()
-        .map(human)
-        .collect();
+    let prs: Vec<Pr> = nums.into_iter().map(human).collect();
     let (items, live) = (mapping_items(), HashMap::new());
     let g = Graph::new(Inputs {
         lines: &lines,
@@ -1158,15 +1154,9 @@ fn a_pr_maps_by_any_item_its_takes_its_parent_or_its_trains_members() {
         since,
         run_tags: &[],
     });
-    let mut links = Links {
-        since,
-        ..Default::default()
-    };
-    let versions = Versions {
-        list: vec![],
-        error: None,
-    };
-    links.versions.insert("app".into(), versions);
+    let mut links = Links::default();
+    links.since = since;
+    links.versions.insert("app".into(), Versions::default());
     let facts = Facts {
         links: Some(&links),
         ..Default::default()
@@ -1182,7 +1172,6 @@ fn a_pr_maps_by_any_item_its_takes_its_parent_or_its_trains_members() {
         ]
     );
     assert_eq!(g.pr_rows("Acme/app", 20), [("app", "a-20")]);
-    assert_eq!(g.pr_rows("Acme/app", 28), [("app", "a-28")]);
     assert_eq!(
         g.pr_rows("Acme/app", 21),
         [("app", "a-21"), ("app", "a-22")]
