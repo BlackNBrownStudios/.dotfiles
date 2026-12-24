@@ -81,9 +81,6 @@ pub fn lint(p: &Profile, gone: &List) -> Result<Report> {
         classes: CLASSES.iter().map(|c| (*c, Vec::new())).collect(),
     };
     let mut titles: Vec<(String, BTreeSet<String>)> = Vec::new();
-    let mut docs: BTreeSet<String> = (reg.iter().flat_map(|r| &r.domain))
-        .flat_map(|d| d.canonical.iter().cloned())
-        .collect();
 
     for f in articles(p) {
         report.articles += 1;
@@ -137,28 +134,10 @@ pub fn lint(p: &Profile, gone: &List) -> Result<Report> {
                 h.line, h.retired.name, h.retired.why
             ));
         }
-        docs.extend(canonical_docs(&content));
         titles.push((rel, title_words(&title)));
     }
-    for doc in &docs {
-        let text = fs::read_to_string(expand_home(doc)).unwrap_or_default();
-        for page in hub_links(&text) {
-            if !p.knowledge.join(format!("{page}.md")).is_file() {
-                report
-                    .class("hub_link_broken")
-                    .push(format!("{doc}: `kblab knowledge show {page}` opens no page"));
-            }
-        }
-    }
 
-    if let Some(r) = &reg {
-        for doc in crate::knowledge_hubs::unrouted(p, r) {
-            report.class("repo_doc_unrouted").push(format!(
-                "{}/{doc}: no domain routes it",
-                crate::agent_sheet::EXPORT_DIR
-            ));
-        }
-    }
+    doc_classes(p, reg.as_ref(), &mut report);
 
     for (i, (a, wa)) in titles.iter().enumerate() {
         for (b, wb) in &titles[i + 1..] {
@@ -202,6 +181,45 @@ fn hub_links(text: &str) -> Vec<&str> {
         .filter_map(|(i, m)| words(&text[i + m.len()..]).next())
         .filter(|w| !w.is_empty() && !w.starts_with(['-', '<']))
         .collect()
+}
+
+/// The classes found in docs rather than pages: an exported repo doc no domain routes, and a
+/// canonical doc's hub link that opens no page.
+fn doc_classes(p: &Profile, reg: Option<&Registry>, report: &mut Report) {
+    if let Some(r) = reg {
+        for doc in crate::knowledge_hubs::unrouted(p, r) {
+            report.class("repo_doc_unrouted").push(format!(
+                "{}/{doc}: no domain routes it",
+                crate::agent_sheet::EXPORT_DIR
+            ));
+        }
+    }
+    let hubs = broken_hub_links(p, reg);
+    report.class("hub_link_broken").extend(hubs);
+}
+
+/// The canonical docs' `kblab knowledge show <page>` lines that open no page, one
+/// `<doc>: ... opens no page` each. The docs are the registry's and those each page's `Canonical:`
+/// lines name.
+fn broken_hub_links(p: &Profile, reg: Option<&Registry>) -> Vec<String> {
+    let mut docs: BTreeSet<String> = (reg.iter().flat_map(|r| &r.domain))
+        .flat_map(|d| d.canonical.iter().cloned())
+        .collect();
+    for f in articles(p) {
+        docs.extend(canonical_docs(&fs::read_to_string(&f).unwrap_or_default()));
+    }
+    let mut out = Vec::new();
+    for doc in &docs {
+        let text = fs::read_to_string(expand_home(doc)).unwrap_or_default();
+        for page in hub_links(&text) {
+            if !p.knowledge.join(format!("{page}.md")).is_file() {
+                out.push(format!(
+                    "{doc}: `kblab knowledge show {page}` opens no page"
+                ));
+            }
+        }
+    }
+    out
 }
 
 /// The links from a knowledge page that open nothing, one `<page>.md -> [[<target>]]` each.

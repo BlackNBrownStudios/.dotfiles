@@ -515,6 +515,7 @@ impl Rows {
         let ctx = per(&tp, &["totals", "context"], &["merged_prs"]);
         let ctx = ctx.as_f64().map_or(ctx, |x| Value::Num(x.round()));
         let reads = |k: &str| w(&["reads", k], &["reads", "reads"]);
+        let hub = w(&["hub_opens", "opened"], &["hub_opens", "sessions"]);
         let start_med = (tw.iter().map(|r| r.at("start_context_median")))
             .filter(|v| v.as_f64().is_some())
             .collect();
@@ -530,10 +531,7 @@ impl Rows {
             ),
             ("locate_read_share", reads("locate_then_read")),
             ("reread_share", reads("reread_same_lines")),
-            (
-                "hub_open_share",
-                w(&["hub_opens", "opened"], &["hub_opens", "sessions"]),
-            ),
+            ("hub_open_share", hub),
             (
                 "cache_write_share",
                 w(&["totals", "cache_write"], &["totals", "context"]),
