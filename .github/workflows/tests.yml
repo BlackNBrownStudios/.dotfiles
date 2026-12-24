@@ -492,7 +492,7 @@ jobs:
           echo "PICK_BASE=$base" >>"$GITHUB_ENV"
       # The picker's agent-core (uncomment.sh runs its `pick uncomment`): the pick base's fleet fronts
       # from the LAN registry, where queue-bin-save put them under the base's own fleet-bin.sh key (as
-      # queue-bin-base reads them), so neither pick job waits on a build. It is the base's build, not
+      # fail-before reads them), so neither pick job waits on a build. It is the base's build, not
       # this change's: tests/pick.sh runs the whole tier for a change to the picker's Rust half, and for
       # an agent-core that is missing or does not run the verb (a hosted fork run, a registry miss).
       - &pick-core-key
@@ -508,6 +508,7 @@ jobs:
           { echo 'paths<<EOF'; .github/actions/fleet-bin/fleet-bin.sh fronts; echo EOF; } >>"$GITHUB_OUTPUT"
       - &pick-core
         name: Restore the pick base's agent-core
+        id: core
         if: steps.core-key.outputs.key != ''
         uses: ./.github/actions/cargo-cache
         with:
@@ -563,6 +564,9 @@ jobs:
       fail-before-notes: ${{ steps.jobs.outputs.fail-before-notes }}
       fail-before-toolchain: ${{ steps.jobs.outputs.fail-before-toolchain }}
       fail-before-base: ${{ steps.jobs.outputs.fail-before-base }}
+      # true when the LAN registry holds the base's fronts, so fail-before fetches them there (ar-11348).
+      # Without the address or the login a hit is the Actions cache's, which that fetch cannot read.
+      fail-before-base-cached: ${{ steps.core.outputs.cache-hit == 'true' && vars.CI_REGISTRY != '' && secrets.CI_REGISTRY_PASSWORD != '' }}
       ui: ${{ steps.jobs.outputs.ui }}
       ui_files: ${{ steps.jobs.outputs.ui_files }}
       idle: ${{ steps.jobs.outputs.idle }}
@@ -596,7 +600,7 @@ jobs:
       # diff adds or changes a tests/unit or tests/integ file. The title comes from the API, so a
       # whole rerun after a retitle sees it; a --failed rerun reuses these outputs. A fix whose diff
       # touches what the fleet fronts build from (fleet-bin.sh inputs, which queue-bin-save's key hashes) gets
-      # the base's own fleet fronts built (fail-before-base, ar-8489).
+      # the base's own fleet fronts (fail-before-base, ar-8489).
       - name: Pick the rust crates, the notes files and the fix tests
         id: jobs
         env:
@@ -1666,7 +1670,7 @@ jobs:
           echo "::notice title=pool shards::$(jq '[.[] | select(.runner != "hosted")] | length' <<<"$matrix")"
           echo "::notice title=home set::$HOME_LABELS"
 
-  # queue-bin's fronts in the LAN registry, where queue-bin-base, the pick jobs and the private repo's
+  # queue-bin's fronts in the LAN registry, where fail-before, the pick jobs and the private repo's
   # jobs (.github/actions/fleet-bin) read them: a hosted runner cannot reach it, so a pool pod downloads
   # the artifact and saves it, over the home downlink and the LAN alone. Only a run that is not a pull
   # request saves. A merge_group run does, so the tree that lands on main is in the registry before the
@@ -1744,18 +1748,19 @@ jobs:
   # The merge base's own fleet fronts, for fail-before (ar-8489): its worktree of the base has the
   # tracked links into the crate's build and no build, and this checkout's build would run a fix to
   # the crate on the base. It runs only for a fix whose diff touches the fronts' inputs (picks'
-  # fail-before-base), where queue-bin's build differs from the base's, and only fail-before waits on
-  # it. Not a gate: a base that does not build uploads nothing, the base's links then dangle, and
+  # fail-before-base), where queue-bin's build differs from the base's, and only when the LAN registry
+  # does not hold the base's fronts (fail-before-base-cached): queue-bin-save put them there when the base tip
+  # ran in the merge queue, and fail-before fetches that copy itself. Why: this job restored them from
+  # the registry in seconds and then uploaded the same bytes over the home WAN, 16 to 580 s, and the
+  # slow ones reached its 10-minute cap (run 51025062026, ar-11348). So this is the cold build alone,
+  # for a fork's pull request, which runs hosted, or a registry miss. Only fail-before waits on it.
+  # Not a gate: a base that does not build uploads nothing, the base's links then dangle, and
   # fail-before's verdict says so for any case that runs one. Every front the base names that it did
-  # not copy is named in a ::warning:: on the run, all of them when the build fails (ar-10175). The
-  # base tip is a main commit, and queue-bin-save saved its fronts under fleet-bin.sh's key when that
-  # commit ran in the merge queue, so this job looks the base's key up first and builds cold only on
-  # a miss (ar-10062). The gate on picks' fail-before-base stays: a hit saves the build, but a pod
-  # per fix pull request is what the gate saves, and a miss is the 10-minute cold build.
+  # not copy is named in a ::warning:: on the run, all of them when the build fails (ar-10175).
   queue-bin-base:
     name: the merge base's fleet fronts
     needs: [image, picks]
-    if: ${{ !cancelled() && needs.image.result == 'success' && needs.picks.outputs.fail-before-base == 'true' }}
+    if: ${{ !cancelled() && needs.image.result == 'success' && needs.picks.outputs.fail-before-base == 'true' && needs.picks.outputs.fail-before-base-cached != 'true' }}
     runs-on: *job-pod
     container:
       image: ${{ needs.image.outputs.rust-image }}
@@ -1779,27 +1784,6 @@ jobs:
       - name: The merge base's tree
         shell: bash -eo pipefail {0}
         run: mkdir base && git archive HEAD^1 | tar -x -C base
-      # The key of the base tip's fronts, from the base's own fleet-bin.sh over its own tree, as
-      # queue-bin-save keyed and saved them when that commit ran: a pull request that edits the input
-      # list still finds the base's copy. The key is assigned before it is echoed, so a HEAD^1 that
-      # does not resolve fails here with fleet-bin.sh's message, not as an empty key in the restore.
-      - name: The base's fronts' key
-        id: key
-        run: |
-          key=$(.github/actions/fleet-bin/fleet-bin.sh base-key HEAD^1)
-          echo "key=$key" >>"$GITHUB_OUTPUT"
-          { echo 'paths<<EOF'; .github/actions/fleet-bin/fleet-bin.sh fronts; echo EOF; } >>"$GITHUB_OUTPUT"
-      - name: Restore the base's front binaries
-        id: bin
-        uses: ./.github/actions/cargo-cache
-        with:
-          name: fleet-bin
-          paths: ${{ steps.key.outputs.paths }}
-          key: ${{ steps.key.outputs.key }}
-          registry: ${{ vars.CI_REGISTRY }}
-          registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
-      - name: Say whether the base's fronts came from the cache
-        run: echo "queue-bin-base - the base's fronts ${{ steps.bin.outputs.cache-hit == 'true' && 'came from the registry (cache hit)' || 'are not in the registry (cache miss), so the build below makes them' }}, key ${{ steps.key.outputs.key }}" | tee -a "$GITHUB_STEP_SUMMARY"
       - if: needs.image.outputs.rust-image == ''
         uses: ./.github/actions/test-image
         with:
@@ -1811,7 +1795,6 @@ jobs:
       # build cut at its guard fails the job, which pr-ci.sh reads as the runners' and not the code's (ar-11447).
       - name: Build the merge base's fronts
         id: build
-        if: steps.bin.outputs.cache-hit != 'true'
         timeout-minutes: 10
         env:
           DOCKER_NETWORK: bridge
@@ -1826,7 +1809,7 @@ jobs:
       # a warning of its own and still uploaded, since fail-before's crate_borrow runs its exec'd verbs.
       - name: The base's fronts match its bash
         id: match
-        if: steps.build.outputs.built == 'true' || steps.bin.outputs.cache-hit == 'true'
+        if: steps.build.outputs.built == 'true'
         continue-on-error: true
         run: |
           fronts=$(.github/actions/fleet-bin/fleet-bin.sh fronts)
@@ -2131,8 +2114,10 @@ jobs:
   # drives it without NOTES_BIN. The rust stage is the price, paid only by a flagged pull request;
   # ci_gate.bats checks the choice.
   # The base's links into the fleet crate's build get the base's own fronts (FAIL_BEFORE_BASE_BUILD,
-  # ar-8489): queue-bin-base's build for a fix that touches their inputs, else queue-bin's, whose
-  # inputs are the base's. A base build that is missing leaves those links dangling, which the
+  # ar-8489). For a fix that touches their inputs they come from the LAN registry when picks found them
+  # there, by the base's own fleet-bin action in a worktree of the base, where a fetch that fails is a
+  # CI fault and fails the job (ar-11348), else from queue-bin-base's build. For any other fix they are
+  # queue-bin's, whose inputs are the base's. A base build that is missing leaves those links dangling, which the
   # verdict names, so only fleet-bin-base's download may fail without failing the job. The job waits
   # on queue-bin's success only when it downloads fleet-bin, so a fleet-bin that does not download is
   # a CI fault, not a verdict; on the fleet-bin-base path a failed or skipped queue-bin does not hide
@@ -2163,7 +2148,21 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - uses: ./.github/actions/bats-vendor
+      # The registry keeps a copy 7 days past its last pull: a --failed rerun later than that fails here,
+      # and a whole rerun asks picks again.
+      - name: The merge base's tree
+        if: needs.picks.outputs.fail-before-base == 'true' && needs.picks.outputs.fail-before-base-cached == 'true'
+        run: git worktree add --detach .fleet-bin-base HEAD^1
+      - name: The base's fronts from the LAN registry
+        if: needs.picks.outputs.fail-before-base == 'true' && needs.picks.outputs.fail-before-base-cached == 'true'
+        uses: ./.fleet-bin-base/.github/actions/fleet-bin
+        with:
+          path: .fleet-bin-base
+          fronts: agent-queue
+          registry: ${{ vars.CI_REGISTRY }}
+          registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - uses: ./.github/actions/queue-bin
+        if: needs.picks.outputs.fail-before-base != 'true' || needs.picks.outputs.fail-before-base-cached != 'true'
         continue-on-error: ${{ needs.picks.outputs.fail-before-base == 'true' }}
         with:
           name: ${{ needs.picks.outputs.fail-before-base == 'true' && 'fleet-bin-base' || 'fleet-bin' }}
