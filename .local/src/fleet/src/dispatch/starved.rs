@@ -349,11 +349,8 @@ struct Side {
     failing: String,
 }
 
-/// cmd_starved: the probe's lines and its exit.
-fn cmd_starved(f: &Facts, r: &mut Run) -> i32 {
-    let cut = f.now - f.min * 60;
-    let items = slurp(&f.queue);
-    let queued: &[Value] = items.as_deref().unwrap_or(&[]);
+/// The human's urgent items, fresh asks and approved plan phases queued before `cut`, one line each.
+fn human_waiting(f: &Facts, queued: &[Value], cut: i64) -> String {
     let mine: Vec<&Value> = human_urgent(queued, f.now, f.fresh_h, "", crate::plans::superseded)
         .unwrap_or_default()
         .into_iter()
@@ -378,7 +375,77 @@ fn cmd_starved(f: &Facts, r: &mut Run) -> i32 {
             )
         })
         .collect();
-    let human = human.join("\n");
+    human.join("\n")
+}
+
+/// The closing line of a trip: the last run start and the last pass.
+fn last_line(f: &Facts) -> String {
+    let last = f
+        .started
+        .map_or_else(|| "none in the record".to_string(), stamp);
+    let pass = if f.last_pass.is_empty() {
+        "none recorded"
+    } else {
+        f.last_pass.as_str()
+    };
+    format!("last run start: {last}; last pass: {pass}")
+}
+
+/// Held by load only when every closed gate is a load gate and an account has room: said, and true when
+/// nothing of the human's waits on it (the probe ends there).
+fn held_by_load(f: &Facts, r: &mut Run, human: &str) -> bool {
+    let why = f.gate.as_str();
+    let all_load = !why.is_empty()
+        && why
+            .split("; ")
+            .all(|p| p.starts_with("fleet-assess says HOLD") || p.starts_with("load "));
+    if !all_load || f.room != 0 {
+        return false;
+    }
+    if human.is_empty() {
+        r.say(format!("held by load ({why}), so nothing is starved"));
+        return true;
+    }
+    r.mark(&["item"]);
+    r.say(format!(
+        "held by load ({why}), and the human's urgent items wait on it:"
+    ));
+    r.indent(human);
+    false
+}
+
+/// The side reads and 2 when the fill streak was unreadable, else 0.
+fn side_facts(f: &Facts, cut: i64) -> (Side, i32) {
+    let mut unread = 0;
+    let fill = fill_held_streak(f, cut).unwrap_or_else(|()| {
+        unread = 2;
+        None
+    });
+    let e = Side {
+        dead: stuck_rows(f),
+        kpi: unowned_streak(f),
+        fill: fill.unwrap_or_default(),
+        failing: starts_failing(f, cut).unwrap_or_default(),
+    };
+    (e, unread)
+}
+
+/// The line a fleet at its pace target says: no queued item is starved.
+fn full_fleet_line(p: &Pace) -> String {
+    format!(
+        "held by a full fleet ({} live sessions, the pace target is {}{}), so no queued item is starved",
+        p.total.unwrap_or(0),
+        p.target.unwrap_or(0),
+        p.note
+    )
+}
+
+/// cmd_starved: the probe's lines and its exit.
+fn cmd_starved(f: &Facts, r: &mut Run) -> i32 {
+    let cut = f.now - f.min * 60;
+    let items = slurp(&f.queue);
+    let queued: &[Value] = items.as_deref().unwrap_or(&[]);
+    let human = human_waiting(f, queued, cut);
     if f.dispatch_held {
         if human.is_empty() {
             r.say("dispatch is held (agent-hold), so nothing is starved");
@@ -393,17 +460,7 @@ fn cmd_starved(f: &Facts, r: &mut Run) -> i32 {
     if !f.dry.is_empty() {
         r.say(f.dry.clone());
     }
-    let mut unread = 0;
-    let fill = fill_held_streak(f, cut).unwrap_or_else(|()| {
-        unread = 2;
-        None
-    });
-    let e = Side {
-        dead: stuck_rows(f),
-        kpi: unowned_streak(f),
-        fill: fill.unwrap_or_default(),
-        failing: starts_failing(f, cut).unwrap_or_default(),
-    };
+    let (e, mut unread) = side_facts(f, cut);
     let ask = queued.iter().any(|i| {
         runs_now(i, f.now, f.fresh_h).unwrap_or(false)
             && i.at("t") != &Value::Null
@@ -438,30 +495,11 @@ fn cmd_starved(f: &Facts, r: &mut Run) -> i32 {
         .lines()
         .any(|l| l.contains("(urgent, ") || l.contains(", red, ") || l.contains(", ask, "));
     if f.pace.full() && f.pace.read() && stopped.is_empty() && !urgent_or_ask {
-        r.say(format!(
-            "held by a full fleet ({} live sessions, the pace target is {}{}), so no queued item is starved",
-            f.pace.total.unwrap_or(0),
-            f.pace.target.unwrap_or(0),
-            f.pace.note
-        ));
+        r.say(full_fleet_line(&f.pace));
         return side(f, r, &e, unread);
     }
-    let why = f.gate.as_str();
-    if !why.is_empty()
-        && why
-            .split("; ")
-            .all(|p| p.starts_with("fleet-assess says HOLD") || p.starts_with("load "))
-        && f.room == 0
-    {
-        if human.is_empty() {
-            r.say(format!("held by load ({why}), so nothing is starved"));
-            return side(f, r, &e, unread);
-        }
-        r.mark(&["item"]);
-        r.say(format!(
-            "held by load ({why}), and the human's urgent items wait on it:"
-        ));
-        r.indent(&human);
+    if held_by_load(f, r, &human) {
+        return side(f, r, &e, unread);
     }
     side(f, r, &e, 0);
     if !stopped.is_empty() {
@@ -477,15 +515,7 @@ fn cmd_starved(f: &Facts, r: &mut Run) -> i32 {
         r.mark(&["unjudged"]);
         r.say(board);
     }
-    let last = f
-        .started
-        .map_or_else(|| "none in the record".to_string(), stamp);
-    let pass = if f.last_pass.is_empty() {
-        "none recorded"
-    } else {
-        f.last_pass.as_str()
-    };
-    r.say(format!("last run start: {last}; last pass: {pass}"));
+    r.say(last_line(f));
     1
 }
 
@@ -591,6 +621,45 @@ fn int_of(c: &Call, flag: &str) -> Option<i64> {
     c.flag(flag).and_then(|v| v.trim().parse().ok())
 }
 
+/// The pace flag: its fields are \x1f apart (target, total, needs, working, by, note).
+fn pace_of(spec: &str) -> Pace {
+    let p: Vec<&str> = spec.split('\x1f').collect();
+    let n = |i: usize| p.get(i).and_then(|s| s.trim().parse::<i64>().ok());
+    Pace {
+        target: n(0),
+        total: n(1),
+        by: p.get(4).copied().unwrap_or("").to_string(),
+        note: p.get(5).copied().unwrap_or("").to_string(),
+    }
+}
+
+/// A line a trainee pool dry since before `cut` (TRAINEE_DRY, written by the pass).
+fn dry_lines(cut: i64) -> String {
+    read(&var("TRAINEE_DRY"))
+        .lines()
+        .filter_map(|l| {
+            let (h, since) = l.split_once('\t')?;
+            let since: i64 = since.trim().parse().ok().filter(|s| *s <= cut)?;
+            Some(format!("trainee pool dry since {}: {h} had a slot and no queued or board row a trainee takes (fleet-dispatch trainee-pool names each refusal)", stamp(since)))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Rewrite STARVED_REC from the run's marks.
+fn write_record(m: &[String], now: i64) {
+    let rec = starve_record(&m.join("\n"), now).to_json() + "\n";
+    let path = var("STARVED_REC");
+    let wrote = Path::new(&path)
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(&path, rec));
+    if let Err(e) = wrote {
+        eprintln!("fleet-dispatch: store: starved: {path}: {e}");
+    }
+}
+
 fn starved_op(c: &Call) -> Result<i32, String> {
     let now = clock::now();
     let min: i64 = need(c, "--min")?
@@ -599,16 +668,7 @@ fn starved_op(c: &Call) -> Result<i32, String> {
     let frame = c.stdin_text()?;
     let env = crate::proof::Env::from_env();
     let proof = env.dir("fleet-dispatch");
-    let pace = {
-        let p: Vec<&str> = need(c, "--pace")?.split('\x1f').collect();
-        let n = |i: usize| p.get(i).and_then(|s| s.trim().parse::<i64>().ok());
-        Pace {
-            target: n(0),
-            total: n(1),
-            by: p.get(4).copied().unwrap_or("").to_string(),
-            note: p.get(5).copied().unwrap_or("").to_string(),
-        }
-    };
+    let pace = pace_of(need(c, "--pace")?);
     let picks = || {
         open_picks(&frame, 999)
             .map(|r| r.iter().map(Value::to_json).collect())
@@ -622,15 +682,7 @@ fn starved_op(c: &Call) -> Result<i32, String> {
     let kept_of = |name: &str, m: i64| kept(Path::new(&var(name)), m);
     let cut = now - min * 60;
     let held = crate::proof::held(&env, "fleet-dispatch");
-    let dry = read(&var("TRAINEE_DRY"))
-        .lines()
-        .filter_map(|l| {
-            let (h, since) = l.split_once('\t')?;
-            let since: i64 = since.trim().parse().ok().filter(|s| *s <= cut)?;
-            Some(format!("trainee pool dry since {}: {h} had a slot and no queued or board row a trainee takes (fleet-dispatch trainee-pool names each refusal)", stamp(since)))
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
+    let dry = dry_lines(cut);
     let f = Facts {
         now,
         min,
@@ -681,16 +733,7 @@ fn starved_op(c: &Call) -> Result<i32, String> {
     let fail = kept(Path::new(&var("ROW_STATE_FAIL")), min);
     let (rc, out, marks) = starved_run(&f, Path::new(need(c, "--queue-dir")?), fail.as_deref());
     if let Some(m) = marks {
-        let rec = starve_record(&m.join("\n"), now).to_json() + "\n";
-        let path = var("STARVED_REC");
-        let wrote = Path::new(&path)
-            .parent()
-            .filter(|d| !d.as_os_str().is_empty())
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::write(&path, rec));
-        if let Err(e) = wrote {
-            eprintln!("fleet-dispatch: store: starved: {path}: {e}");
-        }
+        write_record(&m, now);
     }
     if !out.is_empty() {
         emit(format!("{out}\n"));
@@ -698,7 +741,7 @@ fn starved_op(c: &Call) -> Result<i32, String> {
     Ok(rc)
 }
 
-pub(super) const OPS: &Ops = &[(
+pub(super) const STARVED_OPS: &Ops = &[(
     "starved",
     &[
         "--min",
