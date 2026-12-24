@@ -161,7 +161,7 @@ Every project surface (hub Projects tab and its finder preview, agent-web, the p
 These are never automated; each one is a `human` row, which the gate lists for the human to attest.
 
 - Logins and 2FA on store consoles, payment, legal attestations, Apple and Play review, console dev-kit NDAs.
-- A finished playtest before a game enters beta.
+- The attestation that a playtest was finished before a game enters beta. An agent plays it and writes the evidence (`capabilities.md`); the human is never asked to play.
 - The final public Publish or Submit click. The `store-console` skill fills a console up to it and stops. One exception: setting a beta-verified Steam build live on `default` is the agent's click (the person, 2026-11-06), in `store-console`'s standing permission. `stores.md` says which store steps are API, workflow, skill or person.
 
 ## Games: one ladder per game

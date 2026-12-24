@@ -21,6 +21,7 @@ setup() {
     assert_output --partial "$says"
   done <<'ROWS'
 .local/src/docs/capabilities.md|A playtest and a phone|are never asked of the human
+.local/src/docs/stages.md|a playtest was finished before a game enters beta|the human is never asked to play
 .config/agent-ask/policy.md|- (knowledge) |A playtest or a phone, screen or gamepad check is not one
 .config/fleet-dispatch/policy.md|- (needs-person) |A playtest or a phone, screen or gamepad check is not one
 .config/ask-sweep/prompt.md|human_only: |never a playtest or a device check
