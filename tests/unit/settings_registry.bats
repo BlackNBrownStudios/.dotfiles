@@ -23,6 +23,7 @@ setup() {
         (["label", "scope", "reader", "description"][] | select(($r[.] // "") == "") | "no \(.)"),
         (if (.description // "") | (length > 80 or test("\n")) then "description is over 80 characters or has a newline: the longer text goes in detail" else empty end),
         (if has("detail") and (.detail // "") == "" then "detail is present but empty" else empty end),
+        (if has("raise_needs_end") and (.raise_needs_end != true or (.type | IN("int", "float") | not)) then "raise_needs_end is only true, on an int or float" else empty end),
         (if (.scope | IN("fleet", "host")) then empty else "scope \(.scope) is not fleet or host" end),
         (if .type == "enum" and ((.values // []) | length) == 0 then "an enum with no values" else empty end),
         (if .min != null and .max != null and .min > .max then "min \(.min) over max \(.max)" else empty end),

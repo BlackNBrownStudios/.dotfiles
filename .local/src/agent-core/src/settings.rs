@@ -100,6 +100,8 @@ struct Row {
     rule: String,
     file: String,
     reason: String,
+    /// `raise_needs_end`: a set above the default is a window, never standing ([`Settings::needs_end`]).
+    raise_needs_end: bool,
 }
 
 /// One live override row of a key: its value and where it came from (`override`, `window <until>`).
@@ -141,6 +143,7 @@ fn switch_row() -> Row {
         rule: "settings-who-any".into(),
         file: String::new(),
         reason: String::new(),
+        raise_needs_end: false,
     }
 }
 
@@ -341,6 +344,7 @@ impl Row {
             rule: s(r.get("rule")),
             file: s(r.get("file")),
             reason: s(r.get("reason")),
+            raise_needs_end: r.get("raise_needs_end").and_then(Value::as_bool) == Some(true),
         }
     }
 }
@@ -524,6 +528,17 @@ impl Settings {
             ));
         }
         Ok(())
+    }
+
+    /// Why a standing set of KEY to V is refused, on a row with `raise_needs_end`: V is above the
+    /// default and nothing would end it; None when it may stand.
+    pub fn needs_end(&self, key: &str, v: &str) -> Option<String> {
+        self.row(key).filter(|r| r.raise_needs_end)?;
+        let default = self.default(key);
+        // a default that does not read bounds nothing, so any value above 0 needs an end
+        (num(v) > num(&default)).then(|| {
+            format!("{key} above its default of {default} needs an end, so a forgotten raise stops by itself: add --for 4h or --until <time>")
+        })
     }
 
     pub fn row_ok(&self, k: &str, v: &str, f: &str, u: &str) -> bool {
@@ -788,6 +803,7 @@ mod tests {
       "settings": [
         {"key": "pace.WAKE_SETTLE_MIN", "type": "int", "min": 0, "max": 6, "conf": "pace", "who": "human"},
         {"key": "pace.SLACK", "type": "float", "conf": "pace"},
+        {"key": "pace.CAP", "type": "int", "default": 10, "raise_needs_end": true},
         {"key": "runner.shepherd.FLEET_SHEPHERD_DEBOUNCE_MIN", "type": "int", "conf": "runner"},
         {"key": "runner.shepherd.ENABLED", "type": "enum", "values": ["yes", "no"], "conf": "runner"},
         {"key": "classes.window_days", "type": "int", "min": 1, "max": 90, "conf": "classes"},
@@ -1061,6 +1077,24 @@ mod tests {
         std::fs::remove_file(&conf).unwrap();
         assert_eq!(s.orphans(row, 1000.0), "runner.kick.ENABLED|no|1|\n");
         assert_eq!(s.runner_enabled("kick", &conf), "no");
+    }
+
+    #[test]
+    fn a_raise_above_the_default_needs_an_end_only_where_the_row_says_so() {
+        let (_f, s) = fx("raise", "");
+        let why = s.needs_end("pace.CAP", "11").unwrap();
+        assert!(
+            why.contains("default of 10") && why.contains("--for"),
+            "{why}"
+        );
+        for (key, v) in [
+            ("pace.CAP", "10"),
+            ("pace.CAP", "0"),
+            ("pace.SLACK", "99"),
+            ("no.KEY", "9"),
+        ] {
+            assert_eq!(s.needs_end(key, v), None, "{key} {v}");
+        }
     }
 
     #[test]
