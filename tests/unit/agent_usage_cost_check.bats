@@ -7,7 +7,7 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
-  export TZ=UTC TOKENS_TODAY=2026-01-02 TOKENS_DIR="$HOME/.agent/token-usage"
+  export SENTINEL_SINCE=0 TZ=UTC TOKENS_TODAY=2026-01-02 TOKENS_DIR="$HOME/.agent/token-usage"
   AU="$REPO_ROOT/.local/bin/agent-usage"
   mkdir -p "$TOKENS_DIR"
 }
@@ -112,4 +112,16 @@ unprice() { jq '.lanes[].usd = null' "$TOKENS_DIR/2026-01-01.json" > "$HOME/u" &
   run "$AU" tokens check --cost
   assert_success
   assert_output '2026-01-01: no cost by model in this snapshot'
+}
+
+@test "check --cost: a day that began before the fix waits, and the first whole day after it is judged" {
+  clean_week; cost_day 2026-01-01 claude-opus-5-6 10 0 5
+  SENTINEL_SINCE=1767268800 run "$AU" tokens check --cost
+  assert_success
+  assert_output --partial 'no whole day since the fix at 2026-01-01 12:00 yet; before it, 2026-01-01: opus main reply 10.0 cents'
+  SENTINEL_SINCE=1767182400 run "$AU" tokens check --cost
+  assert_failure 1
+  cost_day 2026-01-01 claude-opus-5-6 5 0 2.5; unprice
+  SENTINEL_SINCE=1767268800 run "$AU" tokens check --cost
+  assert_failure 2
 }

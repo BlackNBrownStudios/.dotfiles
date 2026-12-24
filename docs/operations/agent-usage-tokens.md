@@ -34,7 +34,7 @@ Gateway checks count caller errors in `TOKENS_GATEWAY_TRIP` (default `BadRequest
 | No snapshot, or newest snapshot over two days old | Inspect the nightly-measure runner's token-usage step, then run `agent-usage tokens snapshot` for the missing finished day. |
 | Null figures or source errors | Read the snapshot's `errors` and repair the named source reader. |
 | Langfuse unread two consecutive nights | Read the recorded Langfuse error; one failed night alone does not trip its check. |
-| The cost check trips | Find what made the replies or tasks dearer and fix that (`usage-cleanup`). Change a band only with evidence that the number is wrong. |
+| The cost check trips | Find what made the replies or tasks dearer and fix that (`usage-cleanup`). After the fix the watch waits for the first whole day, read the night after it. Change a band only with evidence that the number is wrong. |
 | The cost check has no clean day left, or a dearer model was chosen on purpose | Set `TOKENS_BASELINE_FROM=YYYY-MM-DD` in the watch's `expect_cmd`: days before it leave the baseline, and that date's cost becomes normal. |
 | Drift reports a sharp improvement | Check the source counters and coverage before treating the drop as savings. |
 | Gateway check cannot read since the fix | Repair the live Langfuse read; exit 2 leaves the check unresolved. |
