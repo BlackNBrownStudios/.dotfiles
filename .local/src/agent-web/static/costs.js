@@ -231,18 +231,20 @@ function dayTable(dv) {
 
 // The one spend table: the day picked on the chart (the live last 24h until one is), grouped by who,
 // project, harness or account with a total row on top, or by session. A group row opens that
-// group's sessions, the total row goes back, and a session row opens its own days. The coverage
-// words are the fleet figure's (hub_core::fleet_cost).
+// group's sessions, the total row goes back, and a session row opens its own days. The day's fleet
+// figure is the FLEET 24H tile's and the session sum the total row's; the line over the table is only
+// what sets them apart (`outside`). The coverage words are the fleet figure's (hub_core::fleet_cost).
 function spendTable(d) {
   const dv = d.day;
   if (!dv) return "";
   const f = d.fleet_cost && !d.fleet_cost.why ? d.fleet_cost : null;
-  const days = dv.has_live ? costsSwitch("day", dv.live ? [""] : ["", dv.day], dv.live ? "" : dv.day, "day", (x) => x || "last 24h") : "";
+  const days = dv.has_live ? costsSwitch("day", dv.live ? [""] : ["", dv.day], dv.live ? "" : dv.day, "day", (x) => x || "last 24h")
+    : shownFull(dv.head) ? `<div class="seg fseg"><span class="muted">day</span> ${esc(shownFull(dv.head))}</div>` : "";
   const cuts = dv.cuts ? costsSwitch("group", dv.cuts, dv.group, "g") : "";
   const n = dv.table ? dv.table.total : dv.group_table ? tblCount(dv.group_table) : null;
   const notes = f && dv.live ? `<div class="muted">${esc(shownFull(f.coverage))}</div>` + f.unpriced.map((u) => `<div class="warn">${esc(shownFull(u))}</div>`).join("") : "";
   return fold("csec", secHead("", "Spend table", n),
-    (shownFull(dv.head) ? `<div class="panel"><div><span class="muted">Day</span> ${esc(shownFull(dv.head))}</div></div>` : "") +
+    (shownFull(dv.outside) ? `<div class="muted">${esc(shownFull(dv.outside))}</div>` : "") +
     `<div>${days}${cuts}</div>` + dayTable(dv) + (notes ? `<div class="panel">${notes}</div>` : ""),
     { k: "spend-table", id: "sec-sessions", open: secOpen(cost.open, "spend-table") });
 }

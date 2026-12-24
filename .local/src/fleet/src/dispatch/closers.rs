@@ -123,6 +123,7 @@ pub(super) fn lane_of(it: &Value) -> String {
 }
 
 /// The board row an item names (item_board_row): `row` is `<project>:<key>`.
+#[derive(Default)]
 pub(super) struct BoardRow {
     pub(super) profile: String,
     pub(super) project: String,
@@ -131,7 +132,7 @@ pub(super) struct BoardRow {
 }
 
 impl BoardRow {
-    fn of(it: &Value) -> Option<BoardRow> {
+    pub(super) fn of(it: &Value) -> Option<BoardRow> {
         let row = key_text(it, "row");
         if row.is_empty() {
             return None;
@@ -291,18 +292,28 @@ fn merged_commit(slug: &str, it: &Value) -> String {
 /// The item's PR as its forge reads it: its state and its merge commit (several PRs' space-joined, as
 /// `merged:` holds them), empty when it has none; the exit of item_pr_state when it was not read.
 pub(super) fn merge_state(slug: &str, it: &Value) -> Result<(String, String), i32> {
-    let line = item_pr_state(slug, it, "state,mergeCommit")?;
+    Ok(state_of(&item_pr_state(slug, it, "state,mergeCommit")?))
+}
+
+/// A PR state line's state and merge commit, as `merge_state` gives them.
+pub(super) fn state_of(line: &str) -> (String, String) {
     let mut words = line.split_whitespace();
     let state = words.next().unwrap_or("").to_string();
     let oid = words.next().filter(|o| *o != "-").unwrap_or("");
-    Ok((state, oid.replace(',', " ")))
+    (state, oid.replace(',', " "))
 }
 
-/// Record the item's merge commit, false when the queue refused it. agent-queue reads and writes a
-/// reused slug's newest item, so a slug that names another record now is left alone.
+/// Whether the slug names this record: agent-queue reads and writes a reused slug's newest item, so a
+/// write by slug for an older record would land on another item.
+pub(super) fn own_record(slug: &str, it: &Value) -> bool {
+    sys::show(slug).is_some_and(|q| key_text(&q, "file") == key_text(it, "file"))
+}
+
+/// Record the item's merge commit, false when the queue refused it. A slug that names another record
+/// now (own_record) is left alone.
 pub(super) fn record_merged(slug: &str, it: &Value, oid: &str) -> bool {
-    let own = sys::show(slug).is_some_and(|q| key_text(&q, "file") == key_text(it, "file"));
-    !own || sys::queue_quiet(sys::queue(&["set", slug, &format!("merged={oid}")])) == 0
+    !own_record(slug, it)
+        || sys::queue_quiet(sys::queue(&["set", slug, &format!("merged={oid}")])) == 0
 }
 
 /// The merge proof of `oid`, on the remote the checkout lands on as agent-land proves it
@@ -675,7 +686,7 @@ fn joined(read: &[String]) -> String {
 /// processes count: a daemon a Codex command started inherits the variable and may outlive the run.
 /// Only this user's processes are read, and one that exited since pgrep listed it is skipped. A pgrep
 /// that fails, or a live process whose environment will not read, cannot tell, and cannot-tell is live.
-fn process_holds(slug: &str, pat: &str, proc: &Path) -> bool {
+pub(super) fn process_holds(slug: &str, pat: &str, proc: &Path) -> bool {
     let uid = agent_core::procmap::euid().to_string();
     let r = sys::read(&["pgrep", "-u", &uid, "-f", pat], None);
     if r.code > 1 {

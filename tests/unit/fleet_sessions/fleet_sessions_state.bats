@@ -808,7 +808,7 @@ seed_live() {
   cp "$SANDBOX/panel.ok" "$SANDBOX/bin/agent-panel"
   touch "$LEDGER_DIR/PRS_FAIL"
   run "$REPO_ROOT/.local/bin/fleet-sessions" tick
-  jq -r '.unreadable[]' "$doc" | grep -q '^PR store (.*/origin)$'
+  grep -q '^PR store (.*/origin)$' <<<"$(jq -r '.unreadable[]' "$doc")"
   cmp "$SANDBOX/state.ok" "$FLEET_SHEPHERD_DIR/watch.state"
   [ ! -s "$FLEET_SHEPHERD_DIR/watch.log" ]
 }
@@ -840,7 +840,7 @@ seed_live() {
   run "$REPO_ROOT/.local/bin/fleet-sessions" tick
   assert_success
   [ "$(jq -r '.unreadable | length' "$doc")" = 1 ]
-  jq -r '.unreadable[]' "$doc" | grep -q '^PR store (.*/origin2)$'
+  grep -q '^PR store (.*/origin2)$' <<<"$(jq -r '.unreadable[]' "$doc")"
   # the doc marks the row a failed source fed blind, so fleet-bench never counts it as a stall (ar-5878)
   [ "$(jq -c '.sessions[] | select(.session_id == "sid-8") | .blind' "$doc")" = true ]
   [ "$(jq -c '.sessions[] | select(.session_id == "sid-9") | .blind' "$doc")" = false ]
@@ -947,11 +947,6 @@ seed_live() {
   run "$REPO_ROOT/.local/bin/fleet-sessions" --write
   assert_success
   [ "$(jq -c .stopped "$doc")" = '[]' ]
-  # a limit that reads as no number is no answer: no line, and "dispatch stopped" is named unreadable
-  DISPATCH_STARVED_MIN=x run "$REPO_ROOT/.local/bin/fleet-sessions" --write
-  assert_success
-  [ "$(jq -c .stopped "$doc")" = '[]' ]
-  jq -e '.unreadable | index("dispatch stopped")' "$doc" >/dev/null
 }
 
 @test "--write: publishes the document to node_exporter as fleet_sessions.prom" {

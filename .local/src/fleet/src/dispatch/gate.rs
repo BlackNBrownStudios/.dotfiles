@@ -25,8 +25,8 @@ fn hold_who(out: &str) -> &str {
         .map_or("", |(_, who)| who)
 }
 
-fn restore_property(name: &str) -> String {
-    let unit = "fleet-restore.service";
+/// One property of a user unit, empty when systemd does not answer.
+pub(super) fn unit_property(unit: &str, name: &str) -> String {
     let words = ["systemctl", "--user", "show", unit, "-p", name, "--value"];
     let r = run(&words, &Opt::quiet());
     r.out.trim_end_matches('\n').to_string()
@@ -43,7 +43,8 @@ fn hold_why() -> String {
         let sp = if who.is_empty() { "" } else { " " };
         return format!("held (agent-hold dispatch){sp}{who}");
     }
-    if restore_property("ActiveState") == "activating" || !restore_property("Job").is_empty() {
+    let restore = |name| unit_property("fleet-restore.service", name);
+    if restore("ActiveState") == "activating" || !restore("Job").is_empty() {
         return "a restore walk is reopening sessions (fleet-restore.service; systemctl --user stop fleet-restore.service ends it)".to_string();
     }
     String::new()

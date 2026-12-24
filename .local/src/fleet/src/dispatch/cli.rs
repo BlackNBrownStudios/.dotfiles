@@ -4,10 +4,10 @@
 //! An item op reads the item's JSON on stdin; empty stdin is null, as the bash's `${1:-null}` was.
 //!
 //! Each op module owns its `OPS` table and the doc line of each op it lists (dispatch/op.rs has
-//! the row shape); this file only chains the tables, so a port adding an op touches it by at most
-//! one `route` line.
+//! the row shape); this file only lists the tables, so a port adding an op touches it by at most
+//! one `TABLES` line.
 
-use super::op::route;
+use super::op::{route, Ops};
 use crate::call::{front, Call};
 
 mod bash_fns;
@@ -15,59 +15,86 @@ mod bash_fns;
 // The walk reads the verdicts through the dispatch conf, which only the fronts carry.
 use super::candidates::OPS as WALK_OPS;
 
+const CONSTANT_OPS: &Ops = &[("constants", &["--name"], 0, |c| {
+    crate::call::emit(crate::dispatch_constants::output(c.flag("--name"))?);
+    Ok(0)
+})];
+
+/// Every op table, asked in this order.
+const TABLES: &[&Ops] = &[
+    CONSTANT_OPS,
+    super::launch::OPS,
+    super::restore::OPS,
+    super::start::OPS,
+    super::startrows::OPS,
+    super::brief::OPS,
+    super::jobs::OPS,
+    super::lanepick::OPS,
+    super::stack::OPS,
+    super::startload::OPS,
+    super::trainee::OPS,
+    super::trainee_gate::OPS,
+    super::source_gate::OPS,
+    super::routing::OPS,
+    super::gateway::OPS,
+    super::claude_start::OPS,
+    super::trainee_pool::OPS,
+    bash_fns::OPS,
+    super::held::OPS,
+    super::heldrows::OPS,
+    super::hosts::OPS,
+    super::place::OPS,
+    super::route::OPS,
+    super::hostrows::OPS,
+    super::grants::OPS,
+    super::hostlive::OPS,
+    super::probe::OPS,
+    super::board::OPS,
+    super::runend::OPS,
+    super::roundnext::OPS,
+    super::closers::OPS,
+    super::orphans::OPS,
+    super::movedgates::OPS,
+    super::inboxplan::OPS,
+    super::askhome::OPS,
+    super::verdicts::OPS,
+    super::rowfacts::OPS,
+    super::walk::OPS,
+    super::rank::OPS,
+    WALK_OPS,
+    super::picks::OPS,
+    super::feed::OPS,
+    super::promote::OPS,
+    super::approved::OPS,
+    super::walkload::OPS,
+    super::pace::OPS,
+    super::lease::OPS,
+    super::load::OPS,
+    super::gate::OPS,
+    super::marks::OPS,
+    super::snap::OPS,
+    super::ladder::OPS,
+    super::runnow::OPS,
+    super::records::OPS,
+    super::active::OPS,
+    super::ahead::OPS,
+    super::lost::OPS,
+    super::live::OPS,
+    super::locks::OPS,
+    super::stalled::OPS,
+    super::rowstate::OPS,
+    super::pass_lines::OPS,
+    super::status::OPS,
+    super::reads::OPS,
+    super::record::OPS,
+    crate::dispatch::validate::OPS,
+    crate::dispatch::scope::OPS,
+    super::queued::OPS,
+];
+
 fn dispatch(c: &Call) -> Result<i32, String> {
     crate::links_rules::op(c)
-        .or_else(|| route(c, super::launch::OPS))
-        .or_else(|| route(c, super::restore::OPS))
-        .or_else(|| route(c, super::start::OPS))
-        .or_else(|| route(c, super::startrows::OPS))
-        .or_else(|| route(c, super::trainee::OPS))
-        .or_else(|| route(c, super::trainee_gate::OPS))
-        .or_else(|| route(c, super::trainee_pool::OPS))
-        .or_else(|| route(c, bash_fns::OPS))
-        .or_else(|| route(c, super::held::OPS))
-        .or_else(|| route(c, super::heldrows::OPS))
-        .or_else(|| route(c, super::hosts::OPS))
-        .or_else(|| route(c, super::board::OPS))
-        .or_else(|| route(c, super::runend::OPS))
-        .or_else(|| route(c, super::closers::OPS))
-        .or_else(|| route(c, super::orphans::OPS))
-        .or_else(|| route(c, super::movedgates::OPS))
-        .or_else(|| route(c, super::inboxplan::OPS))
-        .or_else(|| route(c, super::askhome::OPS))
-        .or_else(|| route(c, super::verdicts::OPS))
-        .or_else(|| route(c, super::rowfacts::OPS))
-        .or_else(|| route(c, super::walk::OPS))
-        .or_else(|| route(c, super::rank::OPS))
-        .or_else(|| route(c, WALK_OPS))
-        .or_else(|| route(c, super::picks::OPS))
-        .or_else(|| route(c, super::feed::OPS))
-        .or_else(|| route(c, super::promote::OPS))
-        .or_else(|| route(c, super::approved::OPS))
-        .or_else(|| route(c, super::walkload::OPS))
-        .or_else(|| route(c, super::pace::OPS))
-        .or_else(|| route(c, super::lease::OPS))
-        .or_else(|| route(c, super::load::OPS))
-        .or_else(|| route(c, super::gate::OPS))
-        .or_else(|| route(c, super::marks::OPS))
-        .or_else(|| route(c, super::snap::OPS))
-        .or_else(|| route(c, super::ladder::OPS))
-        .or_else(|| route(c, super::runnow::OPS))
-        .or_else(|| route(c, super::records::OPS))
-        .or_else(|| route(c, super::active::OPS))
-        .or_else(|| route(c, super::ahead::OPS))
-        .or_else(|| route(c, super::lost::OPS))
-        .or_else(|| route(c, super::live::OPS))
-        .or_else(|| route(c, super::locks::OPS))
-        .or_else(|| route(c, super::stalled::OPS))
-        .or_else(|| route(c, super::rowstate::OPS))
-        .or_else(|| route(c, super::status::OPS))
-        .or_else(|| route(c, super::reads::OPS))
-        .or_else(|| route(c, super::record::OPS))
-        .or_else(|| route(c, crate::dispatch::validate::OPS))
-        .or_else(|| route(c, crate::dispatch::scope::OPS))
-        .or_else(|| route(c, super::queued::OPS))
-        .or_else(|| route(c, super::worker::OPS))
+        .or_else(|| TABLES.iter().find_map(|ops| route(c, ops)))
         .unwrap_or_else(|| Err(format!("no op {}", c.op)))
 }
 
@@ -100,28 +127,7 @@ mod tests {
     fn an_op_refuses_a_flag_or_word_it_does_not_take() {
         assert_eq!(run(&args(&["claude-pin", "--x", "1"])), 64);
         assert_eq!(run(&args(&["claude-pin", "extra"])), 64);
-        assert_eq!(
-            run(&args(&["harness-key-file", "--harnesses", "/nonexistent"])),
-            64
-        );
         assert_eq!(run(&args(&["start-routed"])), 64);
-    }
-
-    #[test]
-    fn over_pace_answers_by_exit_code_and_needs_its_max_and_load() {
-        assert_eq!(run(&args(&["over-pace", "--max", "0.8", "9", "10"])), 0);
-        assert_eq!(
-            run(&args(&["over-pace", "--max", "0.8", "6", "10", "3"])),
-            0
-        );
-        // NEGATIVE CONTROL: under the pace is 1; no --max, no cores and a fourth word are refused
-        assert_eq!(run(&args(&["over-pace", "--max", "0.8", "7", "10"])), 1);
-        assert_eq!(run(&args(&["over-pace", "9", "10"])), 64);
-        assert_eq!(run(&args(&["over-pace", "--max", "0.8", "9"])), 64);
-        assert_eq!(
-            run(&args(&["over-pace", "--max", "0.8", "9", "10", "0", "1"])),
-            64
-        );
     }
 
     #[test]
@@ -154,27 +160,7 @@ mod tests {
     }
 
     #[test]
-    fn harness_key_file_reads_the_map_and_answers_1_for_none() {
-        let s = Scratch::new("dispatch-keyfile");
-        let map = s.0.join("h.json");
-        write(&map, r#"{"harnesses":{"a":{"key_file":"/k/a"}}}"#);
-        let m = map.to_str().unwrap();
-        assert_eq!(run(&args(&["harness-key-file", "--harnesses", m, "a"])), 0);
-        // NEGATIVE CONTROL: a harness with no key and no gateway, a missing map
-        assert_eq!(run(&args(&["harness-key-file", "--harnesses", m, "b"])), 1);
-        assert_eq!(
-            run(&args(&[
-                "harness-key-file",
-                "--harnesses",
-                &s.0.join("no.json").to_string_lossy(),
-                "a"
-            ])),
-            64
-        );
-    }
-
-    #[test]
-    fn canary_idle_and_provider_hold_answer_by_exit() {
+    fn canary_idle_answers_by_exit() {
         let s = Scratch::new("dispatch-ladder");
         let none = s.0.join("none").to_string_lossy().into_owned();
         let stamp = s.0.join("idle");
@@ -201,13 +187,6 @@ mod tests {
             run(&args(&["canary-idle", "--stamp", st, "--min", "x"])),
             64
         );
-        let ends = s.0.join("ends.tsv");
-        write(&ends, &format!("r\tgo\t{}\n", crate::clock::now() + 600));
-        let e = ends.to_str().unwrap();
-        assert_eq!(run(&args(&["provider-hold", "--ends", e, "go"])), 0);
-        assert_eq!(run(&args(&["provider-hold", "--ends", e, "nim"])), 1);
-        assert_eq!(run(&args(&["provider-hold", "--ends", &none, "go"])), 1);
-        assert_eq!(run(&args(&["provider-hold", "--ends", e, "--", ""])), 1);
     }
 
     #[test]

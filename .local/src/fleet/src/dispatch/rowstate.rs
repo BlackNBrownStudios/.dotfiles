@@ -1,7 +1,7 @@
 //! `fleet-dispatch row-state` (P272 of the port plan): each open agent row with its Board contract
 //! state and the owner that moves it (rowstate_contract.rs, over the reads of rowstate_facts.rs),
-//! and the records a pass keeps of it. A report: `route` moves the rows. The exit is 1 above the
-//! kpi-thresholds bar board_unowned_rows_max, 2 with an `unreadable:` line when a read fails.
+//! and the records a pass keeps of it. A report: `route` moves the rows. The exit is 1 above 0, the
+//! Board contract's bar, 2 with an `unreadable:` line when a read fails.
 //!
 //! The records: ROW_STATE, the pass's report, which starved reads (stuck_rows) and route moves rows
 //! from, with the one before as ROW_STATE_PREV; a skipped event for each row whose gate the two
@@ -15,12 +15,13 @@
 
 use super::candidates::number;
 use super::op::Ops;
-use super::rowstate_facts::{bar, over, report, Report};
+use super::rowstate_facts::{over, report, Report};
 use super::stalled::answer;
 use super::suggest::word;
 use super::{status, sys, verbs};
 use crate::call::{emit, say};
 use crate::clock;
+use crate::dispatch_constants::DISPATCH_STARVED_MIN;
 use crate::json::{self, Value};
 use crate::queue::itemevent::chain_event;
 use crate::var;
@@ -98,7 +99,7 @@ fn path(name: &str) -> Result<PathBuf, String> {
 
 fn write(input: &str, kpi: bool) -> Result<i32, String> {
     let (file, prev) = (path("ROW_STATE")?, path("ROW_STATE_PREV")?);
-    let (fail, min) = (path("ROW_STATE_FAIL")?, number("DISPATCH_STARVED_MIN")?);
+    let fail = path("ROW_STATE_FAIL")?;
     let wrote = report(input)
         .map_err(|why| format!("unreadable: {why}"))
         .and_then(|r| keep(&file, &prev, &r.value).map(|()| r));
@@ -107,7 +108,7 @@ fn write(input: &str, kpi: bool) -> Result<i32, String> {
         Err(why) => {
             say(sys::TOOL, &format!("row-state: {why}"));
             // The count only pages (row_state_failing); the write that failed is said above.
-            let _ = status::row_state_fail(&fail, min, &why);
+            let _ = status::row_state_fail(&fail, DISPATCH_STARVED_MIN, &why);
             return Ok(1);
         }
     };
@@ -182,17 +183,16 @@ fn routed_record(input: &str) -> Result<i32, String> {
     Ok(0)
 }
 
-/// The record route moved from, over the bar as it reads now.
+/// The record route moved from.
 fn kept(file: &Path, value: Value) -> Result<Report, String> {
     let shown = file.display();
     if value == Value::Null {
         return Err(format!("{shown} is unreadable"));
     }
-    let bar = bar().map_err(|why| format!("unreadable: {why}"))?;
     if value.at("board_unowned_rows").as_f64().is_none() {
         return Err(format!("{shown} has no board_unowned_rows"));
     }
-    let over = over(&value, bar);
+    let over = over(&value);
     Ok(Report { value, over })
 }
 
@@ -306,7 +306,7 @@ fn kpi_line(r: &Report, routed: bool, now: i64) -> String {
 }
 
 /// Past twice `keep` lines the log keeps its newest `keep`.
-fn append(file: &Path, line: &str, keep: usize) -> std::io::Result<()> {
+pub(super) fn append(file: &Path, line: &str, keep: usize) -> std::io::Result<()> {
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
     }

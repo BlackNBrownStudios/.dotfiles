@@ -1,7 +1,7 @@
 {
   "cleanupPeriodDays": 365,
+  "bashOutputMaxChars": 12000,
   "env": {
-    "BASH_MAX_OUTPUT_LENGTH": "150000",
     "DISABLE_TELEMETRY": "1",
     "DISABLE_ERROR_REPORTING": "1",
     "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1"
@@ -168,6 +168,18 @@
     "ui-audit": "name-only"
   },
   "hooks": {
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/hooks/failed-output-note.py || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
     "PostToolUse": [
       {
         "matcher": "Edit|Write|MultiEdit|NotebookEdit",
@@ -401,7 +413,6 @@
     "clangd-lsp@claude-plugins-official": true
   },
   "subagentPromptCacheTtl": "1h",
-  "effortLevel": "high",
   "autoCompactWindow": 200000,
   "tui": "default",
   "skipDangerousModePermissionPrompt": true,

@@ -624,7 +624,7 @@ fn first_version(text: &str) -> Option<Vec<u64>> {
 }
 
 /// POSIX `cksum`'s CRC: the lock names a lane holding one already uses.
-fn cksum(data: &[u8]) -> u32 {
+pub(crate) fn cksum(data: &[u8]) -> u32 {
     let feed = |crc: u32, byte: u8| {
         (0..8).fold(crc ^ (u32::from(byte) << 24), |c, _| {
             let shifted = c << 1;

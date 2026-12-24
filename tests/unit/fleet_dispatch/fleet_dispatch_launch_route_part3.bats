@@ -97,7 +97,7 @@ load 'main'
   assert_success
   title=$(agent-queue show gm-1 --json | jq -r .title)
   assert_equal "$title" 'check(alert): HomelabCronJobFailed k3s-server-backup firing'
-  # start.sh cause_line and spent-asks red_family test the title for this prefix; triage_kind reads it as an alert.
+  # brief.rs cause_line and spent-asks red_family test the title for this prefix; triage_kind reads it as an alert.
   source_untraced "$REPO_ROOT/.local/bin/fleet-triage"
   run red_family "$title" c1
   assert_output HomelabCronJobFailed

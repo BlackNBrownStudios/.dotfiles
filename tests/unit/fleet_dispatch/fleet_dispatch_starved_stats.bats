@@ -16,12 +16,12 @@ bats_require_minimum_version 1.5.0
   for s in a n p; do cmd_start --item "$s" >/dev/null || fail "start $s"; done
   mask_sid "$NOTES_FIXTURE/cmds.log"
   run cat "$NOTES_FIXTURE/cmds.log"
-  assert_line --index 0 --partial "AGENT_QUEUE_ITEM=a AGENT_QUEUE_SID=SID ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID --permission-mode bypassPermissions"
+  assert_line --index 0 --partial "AGENT_QUEUE_ITEM=a AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID --permission-mode bypassPermissions"
   assert_output --partial '/one-shot do a'
   assert_output --partial '/one-shot do n'
   refute_output --partial -- '--pr-only'
   assert_output --partial 'This is tier 3 (harness or tooling)'
-  assert_output --partial "AGENT_QUEUE_ITEM=p AGENT_QUEUE_SID=SID ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID --permission-mode plan --allow-dangerously-skip-permissions"
+  assert_output --partial "AGENT_QUEUE_ITEM=p AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID --permission-mode plan --allow-dangerously-skip-permissions"
   refute_output --partial '/one-shot plan p'
   # An item with no board row still names itself in its PR body, and names no Task line.
   assert_output --partial 'The PR body carries the line "Item: a".'
@@ -258,12 +258,8 @@ bats_require_minimum_version 1.5.0
 }
 
 # ar-7280: a project-scoped hold names its projects in the lead and no longer ends "every queue item waits".
-@test "held_short and pass_gate: a lead naming projects keeps them in the Stopped line, the gate tally drops them" {
-  local why='cluster for home-config: hc-1 (infra: k3s nodes red, and this is cluster work), no item waits on run units or machine pace'
-  assert_equal "$(held_short "$why")" 'cluster for home-config: hc-1'
-  assert_equal "$(held_short 'cluster for game: fix-game (infra: k3s nodes red), 3 other items wait on run units or machine pace')" 'cluster for game: fix-game'
-  assert_equal "$(held_short 'cluster for game: fix-game (x), 1 other item waits on run units or machine pace')" 'cluster for game: fix-game'
-  assert_equal "$(pass_gate "$why")" 'cluster'
+# The Stopped line and the pass record drop them from it: fleet src/stopped_line.rs and src/dispatch/pass_lines.rs, their own tests.
+@test "held-why: a lead names three projects and a count, and units alone end every queue item waits" {
   # More than three projects are cut to three and a count.
   local c; c=$(printf 'cluster\tinfra red\ta\ncluster\tinfra red\tb\ncluster\tinfra red\tc\ncluster\tinfra red\td\ncluster\tinfra red\te\n')
   run dispatch_store held-why --full 0 --chit 5 --mhit 0 --head 'x, ' --waits 'every queue item waits' <<<"$c"
@@ -271,7 +267,6 @@ bats_require_minimum_version 1.5.0
   # Units alone: the lead is run units and "every queue item waits" stands.
   run dispatch_store held-why --full 1 --chit 0 --mhit 0 --head 'x, ' --waits 'every queue item waits' <<<"$(printf 'units\trun units\tx\n')"
   assert_output 'run units: x, every queue item waits'
-  assert_equal "$(pass_gate 'cluster for game, app: fix-game (x), every queue item waits')" 'cluster'
 }
 
 @test "stopped: a hold names its items without their causes, a long reason is cut at a clause, --json carries the line and the whole reason" {
@@ -465,6 +460,16 @@ bats_require_minimum_version 1.5.0
   verdict game human 'fix crash on load' skip
   run cmd_starved
   assert_success
+  # The rows it would count could not be read: unreadable, never healthy (ar-10975).
+  run store_fails walk cmd_starved
+  assert_failure 2
+  assert_output --partial 'unreadable: the walk of the open rows failed'
+  # An item over the limit trips whatever the walk did: rc 1 and no `unreadable:` line, which Sentinel would read first and page nobody.
+  queued_item stuck urgent "$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)"
+  run store_fails walk cmd_starved
+  assert_failure 1
+  assert_output --partial 'stuck (urgent'
+  refute_output --partial 'unreadable:'
 }
 
 @test "stats: moves that follow a session, a start or the session's own park are not a flap; reap making one move twice is" {
@@ -593,7 +598,6 @@ SH
   queued_item high-b high "$old"
   queued_item urgent-gateway urgent "$old"
   sed -i 's/^agent: claude$/agent: opencode/' "$AGENT_QUEUE_DIR"/queued/*-urgent-gateway.md
-  export DISPATCH_STARVED_MIN=100000
   mkdir -p "$FLEET_DISPATCH_DIR"
   run dispatch_stats
   assert_success
@@ -849,7 +853,6 @@ SH
 @test "starved: a row-state record that fails to write two passes in a row trips at the pass, under a dispatch hold too; one failure, a stale count or a written record do not (ar-9357)" {
   queued_item ok-one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
   local rec="${ROW_STATE%.json}.fail.json"
-  kpi_bar 99
   project game beta "$SANDBOX/repos/game"
   local why="unreadable: no key in the human-only table of $SANDBOX/gone.md"
   unread() { DISPATCH_CAPABILITIES_DOC="$SANDBOX/gone.md" run row_state_write; }

@@ -37,14 +37,15 @@ upsert_split() {
 # for the key, so nothing new was written; named so a tripped watch with no row shows why (ar-8684).
 say_outbox() {
   local held
-  if held=$(grep -m 1 '^inboxed earlier' <<<"$2"); then say "$1: held, notes says '${held:0:100}': it has no row until inbox-triage files it"
+  if held=$(grep -m 1 '^inboxed earlier' <<<"$2"); then say "$1: held, notes says '${held:0:100}': it has no new row: a line for it waits in the outbox or was turned away"
   else say "$1: sent to the outbox, where inbox-triage files it"; fi
 }
 
 # A tripped watch or firing alert (a kind) with no open row (its row waits in the outbox, or was refused) gets no item;
 # said, since a silent skip left playground-nightly with no row, no item and no log line (ar-8684).
+# One in UPSERT_OWNED is held, which board_upsert said.
 say_rowless() {
-  [ -z "$1" ] || [ -n "$2" ] || say "triage: ${3:0:60} has no open board row, so no red item yet"
+  [ -z "$1" ] || [ -n "$2" ] || grep -qxF -- "$3" < <(printf '%s\n' "${UPSERT_OWNED[@]}") || say "triage: ${3:0:60} has no open board row, so no red item yet"
 }
 
 # board_upsert <rows: key TAB text TAB priority[ TAB route TAB members], one a line> keeps exactly one open agent-board row
@@ -61,10 +62,12 @@ say_rowless() {
 # (`ptask add --cause --key`), so the writer takes no other key's row for its near twin (ar-4296: two
 # alerts on one label, or one alert on two hosts, were twins, and the second had no row for days); an
 # exit 3 with the owning item's line on stdout is a live queue item that owns the red's cause
-# (`agent-queue owner-check`, ar-9810): said, counted in UPSERT_OWNED and no write. Any other exit 3
-# is a red with no row, and no item, since triage_promote queues its cause's row: a failed write,
-# never filed. A key with no open row but one with its cause closed in the board
-# feed's window (upsert_closed) has that row reopened and its text refreshed, never a new row: a
+# (`agent-queue owner-check`, ar-9810): said, kept in UPSERT_OWNED and no write. Any other exit 3
+# is a twin of an open row the board's list leaves out, as the key's own row parked in `## Waiting`: the row notes
+# names on stderr covers the red, so it is said by id and kept the same way (ar-11377: two parked rows failed
+# every pass of 2026-12-22). A refusal that names no row leaves a red with no row, and no item, since
+# triage_promote queues its cause's row: a failed write, never filed.
+# A key with no open row but one with its cause closed in the board feed's window (upsert_closed) has that row reopened and its text refreshed, never a new row: a
 # cause that is red again is the same work (alertmanager-fleet was filed 27 times in 7 days,
 # 2026-11-18), less any #at/ hold it was closed with, which was set for the last trip; the reopen's own `reopened:` stamp is the trip's history, so it writes no detail line
 # of its own. A row whose condition cleared is triage_retire's. Every row is #size/s. A key
@@ -76,15 +79,15 @@ say_rowless() {
 # Each write names its row by id (a caused row always has one): the key's row is its first open row
 # with its cause. A twin a race left open on the cause (ar-5690) is dropped as a dup of that row, its
 # children moving under it; a twin being done is left and said.
-# Leaves the counts in UPSERT_ADDED, UPSERT_EDITED, UPSERT_REOPENED, UPSERT_DROPPED, UPSERT_CAPPED and
-# UPSERT_OWNED and the failed keys in UPSERT_FAILED, which upsert_report reports FAILED, so every
-# caller ends with upsert_report;
+# Leaves the counts in UPSERT_ADDED, UPSERT_EDITED, UPSERT_REOPENED, UPSERT_DROPPED and UPSERT_CAPPED, the
+# keys held by a live item or an open row in the array UPSERT_OWNED, and the failed keys in UPSERT_FAILED,
+# which upsert_report reports FAILED, so every caller ends with upsert_report;
 # status 1 only when the board cannot be read, 2 when the upsert lock stays held (nothing is written).
 # The read of the board and the writes after it are one section under BENCH_UPSERT_LOCK: the timed
 # runner and every dispatch pass run triage, and two of them reading before either added filed the
 # same key twice, then dropped one as a dup (2026-11-25: 45 same-day dup drops of check rows, ar-6078).
 board_upsert() {
-  local board closed bare tag human p c text pri more m why have hid twin id rc out added=0 edited=0 reopened=0 dropped=0 capped=0 owned=0 failed=() twins=() detail=() split mem=() sym=()
+  local board closed bare tag human p c text pri more m why have hid twin id rc out added=0 edited=0 reopened=0 dropped=0 capped=0 owned=() failed=() twins=() detail=() split mem=() sym=() err=$BENCH_UPSERT_LOCK.err   # err: an add's stderr, one writer at a time under the lock
   upsert_zero
   upsert_lock_take || { say "$UPSERT_LOCK_WHY"; report_outcome FAILED "$UPSERT_LOCK_WHY"; return 2; }
   board=$(board_key_rows "$KPI_BOARD") || { upsert_lock_drop; report_outcome FAILED "$KPI_BOARD agent board unreadable"; return 1; }
@@ -114,7 +117,7 @@ board_upsert() {
     if [ -z "$have" ] && awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" '$4 ~ /^[ \t]*- \[\/\]/ && $5 == c && $6 == w { f = 1 } END { exit !f }' <<<"$human"; then
       say "$p: started on the human sheet, left there"; continue
     fi
-    id=; [ -n "$have" ] || id=$(awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" '$2 == c && $3 == w { print $1; exit }' <<<"$closed")
+    id=; [ -n "$have" ] || { [ "$pri" != '#high' ] && [ -n "$(triage_kind "$p")" ]; } || id=$(awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" '$2 == c && $3 == w { print $1; exit }' <<<"$closed")   # below #high an alarm is never reopened: reopen skips the intake gate (ar-10988)
     if [ -n "$id" ]; then
       if $BENCH_NOTES_CMD ptask "$KPI_BOARD" reopen "$id" --why "fleet-bench: $p red again" --drop-hold >/dev/null; then
         if $BENCH_NOTES_CMD ptask "$KPI_BOARD" --owner agent edit "$id" --text "$text$(upsert_reason "$p" "$id" "$bare")" "${detail[@]}" "${sym[@]}" >/dev/null; then
@@ -128,12 +131,12 @@ board_upsert() {
     fi
     if [ -z "$have" ]; then
       rc=0 why=$(upsert_why "$p" "$pri")
-      out=$(AGENTCTL_NAME="$TRIAGE_WRITER" $BENCH_NOTES_CMD ptask "$KPI_BOARD" --owner agent add "$text $pri" "${detail[@]}" "${sym[@]}" ${why:+--why "$why"} --origin "$TRIAGE_WRITER" --cause "$c" --key "$p") || rc=$?
+      out=$(AGENTCTL_NAME="$TRIAGE_WRITER" $BENCH_NOTES_CMD ptask "$KPI_BOARD" --owner agent add "$text $pri" "${detail[@]}" "${sym[@]}" ${why:+--why "$why"} --origin "$TRIAGE_WRITER" --cause "$c" --key "$p" 2>"$err") || rc=$?; cat "$err" >&2
       case $rc in
         0) added=$((added + 1)) ;;
-        3) if upsert_owned "$p" "$out"; then owned=$((owned + 1)); else failed+=("$p"); fi ;;
+        3) if upsert_owned "$p" "$out" "$err" "$human"; then owned+=("${mem[@]%%$'\t'*}"); else failed+=("$p"); fi ;;
         # Any board refusal (exit 6): the red waits for a later pass, and is no failure.
-        6) say "$p: the board's daily cap holds this row; the next pass tries it again"; capped=$((capped + 1)) ;;
+        6) say "$p: the board refused this row (a pause or the intake gate); the next pass tries it again"; capped=$((capped + 1)) ;;
         4) say_outbox "$p" "$out" ;;
         *) say "add failed for $p"; failed+=("$p") ;;
       esac
@@ -145,8 +148,8 @@ board_upsert() {
       upsert_edit "$hid" "$p" "${sym[@]}"; case $? in 0) edited=$((edited + 1)) ;; 1) failed+=("$p") ;; esac
     fi
   done <<<"$1"
-  upsert_lock_drop
-  UPSERT_ADDED=$added; UPSERT_EDITED=$edited; UPSERT_REOPENED=$reopened; UPSERT_DROPPED=$dropped; UPSERT_CAPPED=$capped; UPSERT_OWNED=$owned
+  rm -f "$err"; upsert_lock_drop
+  UPSERT_ADDED=$added; UPSERT_EDITED=$edited; UPSERT_REOPENED=$reopened; UPSERT_DROPPED=$dropped; UPSERT_CAPPED=$capped; UPSERT_OWNED=("${owned[@]}")
   UPSERT_FAILED=$(IFS=';'; echo "${failed[*]}")
 }
 
@@ -241,19 +244,21 @@ upsert_lock_take() {
 
 upsert_lock_drop() { [ -z "${UPSERT_LOCK_FD:-}" ] || exec {UPSERT_LOCK_FD}>&-; UPSERT_LOCK_FD=; }
 
-# upsert_owned <key> <stdout of a refused add>: says why the add of <key> exited 3 and succeeds when a
-# live queue item owns its cause (the door printed that item's line, ar-9810); a refusal that printed
-# nothing is a near twin of another open row, so the red has no row (ar-4296) and it fails.
+# upsert_owned <key> <stdout> <stderr file> <human sheet rows> of an add of <key> refused with exit 3: says what holds the red: the live
+# queue item that owns its cause (the door printed that item's line, ar-9810), else the open row notes named (its
+# line, marker and all, ends the refusal). The add passes its cause and key, so that row is this red's, never another
+# alert's (ar-4296). Fails when the refusal names neither: nothing then shows the red is held. Fails too when the row is an unstarted
+# copy on the human sheet: nobody works it, and triage_twins drops it only once an agent row exists (ar-6265).
 upsert_owned() {
-  if [ -n "$2" ]; then
-    say "$1: live item $(cut -f2 <<<"$2") owns its cause, so no new row"
-  else
-    say "$1: the board took it for a twin of another open row, so it has no row"; return 1
-  fi
+  [ -z "$2" ] || { say "$1: live item $(cut -f2 <<<"$2") owns its cause, so no new row"; return 0; }
+  local id; id=$(sed -nE '/^(already open|near-duplicate of an open row) on /s/.*<!-- ([^>]* )?id:([^ ]+).*/\2/p' "$3")
+  [ -n "$id" ] || { say "$1: the board took it for a twin of another open row and named none, so it has no row"; return 1; }
+  ! grep -qE "<!-- ([^>]* )?id:$id " <<<"$4" || { say "$1: refused as a twin of $id, an unstarted copy on the human sheet, so it has no agent row"; return 1; }
+  say "triage: open row $id covers $1, so no new row"
 }
 
 # upsert_zero: the counts board_upsert leaves, all zero: a pass that writes nothing reports them.
-upsert_zero() { UPSERT_ADDED=0; UPSERT_EDITED=0; UPSERT_REOPENED=0; UPSERT_DROPPED=0; UPSERT_CAPPED=0; UPSERT_OWNED=0; UPSERT_FAILED=; }
+upsert_zero() { UPSERT_ADDED=0; UPSERT_EDITED=0; UPSERT_REOPENED=0; UPSERT_DROPPED=0; UPSERT_CAPPED=0; UPSERT_OWNED=(); UPSERT_FAILED=; }
 
 # upsert_report <rows> [more]: the one line and the outcome after board_upsert; NOOP when it wrote
 # nothing, FAILED and status 1 when a row's write failed (UPSERT_FAILED). A failure is the last line,
@@ -263,7 +268,7 @@ upsert_report() {
   [ "${UPSERT_REOPENED:-0}" -eq 0 ] || did+=", $UPSERT_REOPENED reopened"
   [ "${UPSERT_DROPPED:-0}" -eq 0 ] || did+=", $UPSERT_DROPPED twins dropped"
   [ "${UPSERT_CAPPED:-0}" -eq 0 ] || did+=", $UPSERT_CAPPED held by the board's daily cap"
-  [ "$UPSERT_OWNED" -eq 0 ] || did+=", $UPSERT_OWNED owned already"
+  [ ${#UPSERT_OWNED[@]} -eq 0 ] || did+=", ${#UPSERT_OWNED[@]} owned already"
   did+="${2:+, $2}"
   say "$(grep -c . <<<"$1") rows due: $did"
   if [ -n "${UPSERT_FAILED:-}" ]; then
@@ -271,7 +276,7 @@ upsert_report() {
     report_outcome FAILED "board write failed for $UPSERT_FAILED; $did"
     return 1
   elif [ $((UPSERT_ADDED + UPSERT_EDITED + ${UPSERT_REOPENED:-0} + ${UPSERT_DROPPED:-0})) -eq 0 ] && [ -z "${2:-}" ]; then
-    if [ $((${UPSERT_CAPPED:-0} + UPSERT_OWNED)) -eq 0 ]; then report_outcome NOOP "every row already current"; else report_outcome NOOP "$did"; fi
+    if [ $((${UPSERT_CAPPED:-0} + ${#UPSERT_OWNED[@]})) -eq 0 ]; then report_outcome NOOP "every row already current"; else report_outcome NOOP "$did"; fi
   else
     report_outcome WORKED "$did"
   fi
@@ -522,10 +527,10 @@ def family_items: ($key | alert_of) as $k | [.[] | select(((" " + (.tags // "") 
 # that closed ok in the last TRIAGE_FIX_DAYS and finished before <trip>, oldest first, one `<slug> TAB <pr or ->
 # TAB <finished>` line each, a merged fix by its PR and one that closed with no merge (the red cleared on its own, or a fix
 # with no PR such as an ansible apply) by `-`. A PR several items record (one landing closing them all) is one fix, at its oldest. `triage --backs`
-# prints them for a cause item's brief (fleet-dispatch cause_line), and triage_promote reads TRIAGE_CAUSE_BACKS
+# prints them for a cause item's brief (brief.rs cause_line), and triage_promote reads TRIAGE_CAUSE_BACKS
 # of them as a loop. Counted over the window, not the trip, since each trip starts its tries again (watch_trip):
 # a watch whose fixes kept merging and not holding got a fresh item every trip (fleet-liveness 12 and
-# dotfiles-gate-budget 11 came-back fixes, 2026-11-27, ar-6018; fleet-bottleneck 9 and ConvergenceDrift 23
+# dotfiles-gate-budget 11 came-back fixes, 2026-11-27, ar-6018; one watch 9 and ConvergenceDrift 23
 # items in the 7 days to 2026-12-07, when a close with no merge did not count and a cause item a day was allowed).
 cause_backs() {
   # bounded: an epoch; one firing alert a line, tens
@@ -579,20 +584,20 @@ triage_kind() { if key_watch "$1" >/dev/null; then echo ' watch'; elif [[ "$1" =
 # TRIAGE_ESCALATE_MODEL, whose brief is fix-red's root-cause pass. When that did not hold either it gets
 # one last item, tagged `final` and pinned the same way, whose brief carries what each earlier item found
 # (fleet-dispatch final_line). Only once that closed with the red still here is the cause spent: it stays
-# on its agent row, counted by the reds_spent KPI, and gets an ask only when the final item named a
+# on its agent row, and gets an ask only when the final item named a
 # human-only action (`capability: <key>`, cause_final), so Needs you holds a red only for a step an agent
 # cannot take (ask UfRZaR, 2026-11-20, "needs me should only be what needs me"; ask j3Ukdl, 2026-11-30:
 # "what should the next fix do?" is an agent's question). An alert route's cause whose ask still stands
 # (triage_ask_stands) queues nothing: that ask owns the trip.
 # A tripped watch or firing alert whose red came back after TRIAGE_CAUSE_BACKS or more closes of its family in
 # the window (cause_backs) is a loop, and a loop gets one owner, never an item a trip: one item tagged `cause`,
-# pinned to TRIAGE_ESCALATE_MODEL, its retry: naming those items, its brief (fleet-dispatch cause_line) every
+# pinned to TRIAGE_ESCALATE_MODEL, its retry: naming those items, its brief (brief.rs cause_line) every
 # close with its PR. While it is open it stands for the whole family (an alert's other hosts firing with it). Once it closed
 # and the red is back, the cause is spent at once and asks the human one question (triage_spent_ask's loop ask):
 # a red that returns after every fix and a root-cause pass has a bound, window or cause no fix reaches. The
 # window rolls, so a cause quiet for TRIAGE_FIX_DAYS starts from nothing. Not on an alert or owned route, whose
 # owner is its ask or its row. Why: an owner allowed once a trip, as long as the last held a day, gave
-# fleet-bottleneck 9 merged "fixes" and ConvergenceDrift 23 items in the 7 days to 2026-12-07 (the human:
+# one watch 9 merged "fixes" and ConvergenceDrift 23 items in the 7 days to 2026-12-07 (the human:
 # "it triggers a loop of tasks and the reds never get fixed").
 triage_promote() {
   local board key raw route cause tags items citems trip tries more kind n=0 seen=' ' model backs restart err ask standing=' ' final last hkey

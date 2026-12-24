@@ -61,8 +61,8 @@ in_pane() {
 @test "ensure from either world opens playground and dotfiles on hub" {
   "$TMX" ensure lab unity-core-playground
   "$TMX" ensure lab dotfiles
-  sessions_of hub | grep -qxF unity-core-playground || fail "playground is not on hub"
-  sessions_of hub | grep -qxF dotfiles || fail "dotfiles is not on hub"
+  grep -qxF unity-core-playground <<<"$(sessions_of hub)" || fail "playground is not on hub"
+  grep -qxF dotfiles <<<"$(sessions_of hub)" || fail "dotfiles is not on hub"
   [ -z "$(sessions_of lab)" ] || fail "lab holds a session the human opened: $(sessions_of lab)"
 }
 

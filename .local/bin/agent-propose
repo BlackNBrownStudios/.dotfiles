@@ -128,7 +128,7 @@ record() { # <id>: the record's path, or die
 }
 
 # The fixed set of verbs, as the command each one runs: apply runs it and the surfaces show it.
-# mem0 is no command: apply posts .arg itself (mem0_post), so the key never reaches an argv.
+# mem0 has a line of its own in apply: its result is the new memory's id.
 AP_ARGV='def argv: if .verb == "queue" then ["agent-queue", "add", "--project", .project, "--priority", "high", "--", .arg]
   elif .verb == "none" then [] else null end;'
 AP_DOES="$AP_ARGV"'def does: if .verb == "mem0" then "post to mem0, verbatim: " + .arg
@@ -136,28 +136,12 @@ AP_DOES="$AP_ARGV"'def does: if .verb == "mem0" then "post to mem0, verbatim: " 
   elif argv == [] then "nothing runs: the decision is recorded"
   else argv | join(" ") end;'
 
-# mem0_post <fact>: store it in mem0 as written (infer false: the extractor drops a dense fact and
-# still answers 200), and print the new memory ids. The credentials are read from sops at this moment
-# (mem0_curl_auth) and go to curl on stdin (-K -), so no record, file or process list ever holds it.
-mem0_post() {
-  local auth body out ids
-  # shellcheck source=/dev/null
-  . "$AP_MEM0_LIB" || { echo "no mem0 lib at $AP_MEM0_LIB" >&2; return 1; }
-  mem0_load || return 1   # ~/.config/agentctl/mem0.env, or MEM0_ENV
-  auth="$(mem0_curl_auth)" || return 1
-  body="$(jq -cn --arg c "$1" --arg u "$MEM0_USER_ID" \
-    '{messages: [{role: "user", content: $c}], user_id: $u, infer: false}')"
-  out="$(printf '%s\n' "$auth" | curl -fsS --connect-timeout 10 --max-time 30 -K - -X POST "$MEM0_BASE_URL/memories" \
-    -H 'Content-Type: application/json' --data-binary "$body")" || return 1
-  ids="$(jq -r '[.results[]? | select(.event == "ADD") | .id] | join(" ")' <<<"$out" 2>/dev/null)"
-  [ -n "$ids" ] || { echo "mem0 stored nothing: $out" >&2; return 1; }
-  echo "mem0 $ids"
-}
-
 # apply <record file>: the verb, and only the fixed set. Its stdout is what the decision records.
 apply() {
   local f="$1" cmd
-  if jq -e '.verb == "mem0"' "$f" >/dev/null; then mem0_post "$(jq -r .arg "$f")"; return; fi
+  if jq -e '.verb == "mem0"' "$f" >/dev/null; then
+    cmd="$(bash "$AP_MEM0_LIB" add -- "$(jq -r .arg "$f")")" && echo "mem0 $cmd"; return
+  fi
   jq -e "$AP_ARGV"'argv != null' "$f" >/dev/null || { echo "unknown verb $(jq -r .verb "$f")" >&2; return 1; }
   mapfile -d '' -t cmd < <(jq -j "$AP_ARGV"'argv[] | . + "\u0000"' "$f")
   [ "${#cmd[@]}" -eq 0 ] || "${cmd[@]}"

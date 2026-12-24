@@ -28,6 +28,7 @@ mod focus;
 mod focus_move;
 mod focus_sweep;
 mod gate;
+mod headings;
 mod history;
 mod improve;
 mod inbox;
@@ -40,6 +41,7 @@ mod knowledge_gate;
 mod knowledge_hubs;
 mod knowledge_lint;
 mod knowledge_mv;
+mod knowledge_read;
 mod knowledge_registry;
 mod knowledge_repo;
 mod knowledge_retired;
@@ -419,8 +421,7 @@ enum Cmd {
         item: Option<String>,
         /// The whole record replayed into the chain's steps, inbox to done: per step what it holds,
         /// its oldest, in and out over 1h, 6h and 24h, done as ok, failed and cancelled with its
-        /// lead from the add, dwell p50/p90 in minutes; `fleet-bench chain` sets inbox open against
-        /// the live inbox as chain_inbox_drift
+        /// lead from the add, dwell p50/p90 in minutes
         #[arg(long, conflicts_with_all = ["day", "days", "project", "id", "action", "by", "item"])]
         steps: bool,
         #[command(flatten)]
@@ -1274,6 +1275,8 @@ struct RecordArgs {
 
 #[derive(Subcommand)]
 enum KnowledgeCmd {
+    #[command(flatten)]
+    Read(knowledge_read::Cmd),
     /// Write knowledge/SCHEMA.md, the article contract, from the built-in template, and
     /// regenerate knowledge/README.md, the hub's front door
     Init {

@@ -520,7 +520,7 @@ EOF2
   run "$AQ" add --plan "$SANDBOX/m.md" --project level --slug m --dry-run
   assert_success
   assert_line --regexp '^would queue m-p4	phases 4	after m-p2$'
-  plan "Four (after outreach Phase 2)"
+  plan "Four (after the outreach call)"
   run "$AQ" add --plan "$SANDBOX/m.md" --project level --slug m --dry-run
   assert_success
   assert_line --regexp '^would queue m-p4	phases 4	after -$'
@@ -540,6 +540,10 @@ EOF2
   bad "Four (after 2; needs the same file as 2)" "2; needs the same file as 2) waits on a shared file"
   bad "Four (after 2; needs foo() helper)" "2; needs foo() has a parenthesis inside the marker"
   bad "Four (after 2 and 3)" "2 and 3) does not parse"
+  # A wait on another plan's phase, a PR or a row names no phase of this one, and is no prose either (ar-11241).
+  bad "Four (after outreach Phase 2)" "(after outreach Phase 2) names no phase number"
+  bad "Four (after #6784; needs its build_run)" "(after #6784; needs its build_run) names no phase number"
+  bad "Four (after ar-7)" "(after ar-7) names no phase number"
   bad "Four (after 3; needs x) (after 2; needs y)" "more than one (after ...) marker"
   [ ! -e "$AGENT_QUEUE_DIR/queued" ] || [ "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" -eq 0 ]
   # The markers are read before the queue: a project the queue cannot resolve still shows the marker error.
@@ -1362,7 +1366,7 @@ recut_brief() { printf 'Phase %s of the plan %s: %s. Read the plan whole, then d
   assert_success
   for s in my-plan-p2:Second my-plan-p4:Fourth my-plan-p6:Sixth; do
     [ -n "$(phase_add "${s%:*}" "${s#*:}")" ] || { echo "no row filed for ${s%:*}" >&2; false; }
-    phase_add "${s%:*}" "${s#*:}" | grep -qF -- '--why epic-turn --'
+    grep -qF -- '--why epic-turn --' <<<"$(phase_add "${s%:*}" "${s#*:}")"
   done
   # The plan's own reason wins while the phase keeps the plan's priority; a phase an at: hold lowers to high
   # gets none, as an urgent reason on a high row is one notes refuses.
@@ -1375,7 +1379,7 @@ recut_brief() { printf 'Phase %s of the plan %s: %s. Read the plan whole, then d
 EOF2
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/timed.md" --project level --priority urgent --why outage
   assert_success
-  phase_add timed-p1 | grep -qF -- '--why outage --'
+  grep -qF -- '--why outage --' <<<"$(phase_add timed-p1)"
   run phase_add timed-p2
   assert_success
   refute_output --partial '--why'

@@ -277,7 +277,7 @@ load 'common'
   assert_success
   assert_called 'CLAUDE_CONFIG_DIR=/home/u/.claude-personal claude --model'
   # The session id is chosen at launch and claimed on the item here, before the session's preflight.
-  sid=$(grep -o -- '--session-id [0-9a-f-]*' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d' ' -f2)
+  sid=$(grep -o -- '--session-id [0-9a-f-]*' "$NOTES_FIXTURE/calls.log" | awk 'NR<=1' | cut -d' ' -f2)
   [[ "$sid" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || fail "no session id in the launch: $sid"
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/running/*.md)" sessions)" "$sid"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --project game --server default \
@@ -538,9 +538,6 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu
   assert_success
   assert_called 'claude --model haiku --effort low --setting-sources local --disable-slash-commands --settings \{\"disableAllHooks\":true\} --disallowedTools'
-  # full is the normal launch: no flag at all.
-  assert_equal "$(dispatch_store claude-context <<<'{"context": "full"}')$(dispatch_store claude-context <<<'{}')" ''
-  assert_equal "$(dispatch_store claude-context <<<'{"context": "domain"}')" ' --setting-sources project,local --disable-slash-commands --settings \{\"disableAllHooks\":true\}'
 }
 
 

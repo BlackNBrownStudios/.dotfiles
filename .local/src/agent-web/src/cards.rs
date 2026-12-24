@@ -1,10 +1,10 @@
 //! `/api/home/cards`: Home's status cards (`hub_core::cards`), the work site's only and red first
-//! (`cards::site`: Needs you from Home's read, Board and Projects), each from its tab's
+//! (`cards::site`: Needs you from Home's read, Tasks and Projects), each from its tab's
 //! own kept read, so a card and its tab show the same numbers; it runs only those readers (`get`).
 //! The widget, the push and the Overview read every card (`read`: Needs you, Main red, then the
 //! grid, one card per tab and Done today, ten readers). It is its own read beside `/api/home`
 //! because it adds a Home build (`home_read`, the build `/api/home` and the badge each run) and
-//! the projects gather, and Home's Needs you table must not wait on them. The Board card maps the
+//! the projects gather, and Home's Needs you table must not wait on them. The Tasks card maps the
 //! board Home itself keeps (`board::KEPT`), so the grid adds no `notes board` read.
 
 use axum::extract::State;
@@ -803,7 +803,7 @@ mod tests {
         let tabs: Vec<_> = all.iter().map(|c| c.tab).collect();
         assert_eq!(tabs, cards::ORDER, "the widget reads every card");
         let drawn: Vec<_> = cards::site(&all, "work").iter().map(|c| c.tab).collect();
-        // Over empty reads Board and Projects outrank Needs you (red first, then amber and no
+        // Over empty reads Tasks and Projects outrank Needs you (red first, then amber and no
         // data, then green); Main red is an ops card, so Home leaves it out.
         assert_eq!(
             drawn,

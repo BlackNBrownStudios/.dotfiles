@@ -1,6 +1,6 @@
-//! Two kpi.sh readers over the dispatch logs (bash-callgraph band 1, plan P145): close_start_kpi's
-//! close-to-start p90 over the room log and the queue, and trainee_days' week of trainee landings
-//! with the floor's causes. The bash keeps the queue reads; this is the jq that joined them.
+//! Two KPI readers over the dispatch logs (bash-callgraph band 1, plan P145): the close-to-start p90
+//! over the room log and the queue, whose reads native/close.rs makes, and trainee_days' week of
+//! trainee landings with the floor's causes, whose queue reads kpi.sh makes.
 
 use super::pipeline::epoch;
 use super::vals::cnt;
@@ -145,7 +145,7 @@ fn owed(rm: &[Room], re: &[f64], closes: Vec<f64>, look: f64) -> Vec<(usize, f64
     list
 }
 
-/// close_start_kpi's `{close_to_start_p90_s: {"7d", "28d", n, unserved}}`: the seconds from a
+/// The `{close_to_start_p90_s: {"7d", "28d", n, unserved}}`: the seconds from a
 /// close that left a start owed (a room line within `look` after it shows runnable work and room)
 /// to the start that served it, or to the line that ended the room, or to now (unserved).
 pub fn close_start(c: &CloseStart) -> Value {

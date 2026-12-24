@@ -720,8 +720,8 @@ test("the fleet figure is Spend's first tile, and its coverage words sit under t
 // hub_core::spend_history::DayView as serialized: the live day grouped by who.
 const tot = (name, sessions, cost, share, per_session, est = 0) => ({ name, sessions, cost, share, est, per_session });
 const liveDay = (o = {}) => ({
-  day: "24h", head: sh("last 24h: 4 sessions, $120 of the day's $130"), why: null, group: "who", cuts: ["who", "project", "harness", "account", "sessions"], live: true, has_live: true,
-  in_group: "", open: null, outside: sh("+$10 not in a session row (helper calls and the gateway)"), more: 0, shown_usd: chip("$0.00"), rows: [], table: null, series: null,
+  day: "24h", head: sh("last 24h"), why: null, group: "who", cuts: ["who", "project", "harness", "account", "sessions"], live: true, has_live: true,
+  in_group: "", open: null, outside: sh("+$10 not in a session row"), more: 0, shown_usd: chip("$0.00"), rows: [], table: null, series: null,
   total: tot("total", 4, 120, 92.3, 30, 25),
   groups: [tot("queue items", 2, 90, 69.2, 45, 30), tot("dream", 1, 10, 7.7, 10)], ...o,
 });
@@ -730,13 +730,16 @@ test("the spend table opens grouped with the total row on top; a group row opens
   const h = show(board({ day: liveDay() }));
   const t = h.slice(h.indexOf('id="sec-sessions"'), h.indexOf('id="sec-table"'));
   assert.match(t, /<h2 class="sec">Spend table <span class="n">2<\/span><\/h2>/, "a count of the groups");
-  assert.match(t, /<span class="muted">Day<\/span> last 24h: 4 sessions, \$120 of the day&#39;s \$130/);
+  assert.doesNotMatch(t, /of the day&#39;s|of the day's|\$130/, "the day's figure is the FLEET 24H tile's alone");
+  assert.equal(t.match(/not in a session row/g)?.length, 1, "one line says why the tile and the total row differ");
+  assert.match(t, /<div class="muted">\+\$10 not in a session row<\/div>/);
+  assert.equal(t.match(/last 24h/g)?.length, 1, "the switch alone names the day");
+  assert.doesNotMatch(show(board({ day: liveDay({ outside: sh("") }) })), /not in a session row/, "no gap, no line");
   assert.match(t, /<div class="seg fseg"><span class="muted">group<\/span><button class="on" data-cv="g" data-cval="who">who<\/button><button class="" data-cv="g" data-cval="project">project<\/button>/);
   assert.match(t, /<button class="on" data-cv="day" data-cval="">last 24h<\/button>/, "the live day is the one on");
   assert.ok(t.indexOf("<td>total</td>") < t.indexOf("<td>queue items</td>"), "the total row is on top");
   assert.match(t, /<tr class="allrow"><td>total<\/td><td class="n">4<\/td><td class="n">\$120<\/td><td class="n">92%<\/td><td class="n">\$30\.00<\/td><td class="n">25%<\/td><\/tr>/);
   assert.match(t, /<tr data-grp="queue items" class=""><td>queue items<\/td>/, "a group row opens it");
-  assert.doesNotMatch(t, /not in a session row/, "the total row says the day's sum; the gap's caption is the README's");
   assert.doesNotMatch(t, /data-sid/, "groups, not sessions");
   assert.match(t, /<div data-tbl="gr"><div id="costs-grp-tiles"><\/div><div class="tqbar"><input id="costs-grp-q" data-tsearch/, "the groups search and sort under their own keys");
   assert.doesNotMatch(t, /data-grp=""/, "nowhere to go back to from the groups");
@@ -776,7 +779,9 @@ test("the spend table opens grouped with the total row on top; a group row opens
   const past = show(board({ day: liveDay({ day: "2026-11-09", live: false }) }));
   assert.match(past, /<button class="" data-cv="day" data-cval="">last 24h<\/button><button class="on" data-cv="day" data-cval="2026-11-09">2026-11-09<\/button>/);
   // no live file: no live button, only the snapshot
-  assert.doesNotMatch(show(board({ day: liveDay({ has_live: false, live: false }) })), /data-cv="day"/);
+  const only = show(board({ day: liveDay({ day: "2026-11-09", head: sh("2026-11-09"), has_live: false, live: false }) }));
+  assert.doesNotMatch(only, /data-cv="day"/);
+  assert.match(only, /<span class="muted">day<\/span> 2026-11-09<\/div>/, "with no switch the day is still named");
   // negative control: no day says why
   assert.match(show(board({ day: { day: "", why: sh("no snapshot keeps session rows yet"), head: sh("") } })), /no snapshot keeps session rows yet/);
 });
@@ -791,7 +796,7 @@ test("spend: the 30-day chart and month bars, period rows with $/session, then t
     older: 3, missing: 2, stale: false, note: sh("est. is the share priced from tokens"), chart, months: [bar("2026-11", 130, 80, 50)],
     table: { q: "", state: "", sort: "", dir: "desc", total: 3, shown: 3, states: [], columns: ["period", "total", "days", "per_day", "per_session", "vs_prev", "est", "landed", "per_pr", "fleet"].map((k) => col(k)), facets: [] } };
   const srow = (sid, session, cost) => ({ sid, session, who: "dream", project: "dotfiles", harness: "claude", cost, share: cost, est: 0, days: 2 });
-  const day = { ...liveDay({ day: "2026-11-09", live: false, group: "sessions", head: sh("2026-11-09: 2 sessions, $95 of the day's $100"), outside: sh(""), groups: [], in_group: "" }),
+  const day = { ...liveDay({ day: "2026-11-09", live: false, group: "sessions", head: sh("2026-11-09"), outside: sh("+$5 not in a session row"), groups: [], in_group: "" }),
     rows: [srow("c", "big run", 90), srow("b", "shepherd", 5)], shown_usd: chip("$95"),
     table: { q: "", state: "", sort: "", dir: "desc", total: 2, shown: 2, states: [], columns: ["session", "who", "project", "harness", "cost", "share", "est", "days"].map((k) => col(k)), facets: [] },
     series: { sid: "b", session: "shepherd", total: "$15", bars: [bar("2026-11-07", 10, 10, 0), bar("2026-11-08", null, 0, 0), bar("2026-11-09", 5, 5, 0)] } };
@@ -805,8 +810,9 @@ test("spend: the 30-day chart and month bars, period rows with $/session, then t
   assert.match(days, /height:60%;background:var\(--c1\)"><\/i><i style="height:40%;background:var\(--c-other\)/, "billed under estimated");
   assert.match(h, /By month<\/h3>.*data-key="2026-11"/s);
   assert.match(h, /id="sec-sessions" open><summary><h2 class="sec">Spend table <span class="n">2<\/span><\/h2><\/summary>/);
-  assert.match(h, /<div><span class="muted">Day<\/span> 2026-11-09: 2 sessions, \$95 of the day&#39;s \$100<\/div>/, "the day's figure is a fact under its head");
   const sess = h.slice(h.indexOf('id="sec-sessions"'), h.indexOf('id="sec-spend"'));
+  assert.doesNotMatch(sess, /of the day&#39;s|of the day's/, "a snapshot day's sum is the total row's alone");
+  assert.equal(sess.match(/\+\$5 not in a session row/g)?.length, 1, "one line for what the rows miss");
   assert.doesNotMatch(sess, /spend-dq|data-dq|tfacet|<select/, "no search box, no dropdowns over the sessions");
   assert.match(sess, /<th[^>]*data-label="who"/, "who is a column of the sessions");
   assert.doesNotMatch(sess, /data-label="origin"|data-label="agent"/, "origin and agent are who now");

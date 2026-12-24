@@ -615,7 +615,7 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-3'
   # its story row is filed under the epic it checks (the real notes: "end to end: the verify row ...")
   # the brief is several lines, so the add is matched across them
-  tr '\n' ' ' <"$NOTES_FIXTURE/calls.log" | grep -q -- '--owner agent add --detail=Verify epic gm-5 .* -- .*#of/gm-5 ' || fail "the verify row names no epic: $(cat "$NOTES_FIXTURE/calls.log")"
+  grep -q -- '--owner agent add --detail=Verify epic gm-5 .* -- .*#of/gm-5 ' <<<"$(tr '\n' ' ' <"$NOTES_FIXTURE/calls.log")" || fail "the verify row names no epic: $(cat "$NOTES_FIXTURE/calls.log")"
   it=$(agent-queue show verify-gm-5-3 --json)
   assert_equal "$(jq -r '[.title, .tags, .from, .priority, .project] | join("|")' <<<"$it")" 'check(epics): verify gm-5 ranked matches|verify needs:lease|auto:epics|high|game'
   run jq -r .task <<<"$it"
@@ -844,12 +844,8 @@ echo "agent-queue: something else broke" >&2; exit 1'
   assert_success
 }
 
-@test "reap queues no verify item when it is off or the epics, the board or the queue cannot be read" {
+@test "reap queues no verify item when the epics, the board or the queue cannot be read" {
   project game beta "$SANDBOX/repos/game"
-  epics_fixture '[{"name": "game", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "open": 0, "done": 3}]}]'
-  DISPATCH_EPIC_VERIFY=0 run reconcile_epics
-  assert_success
-  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
   epics_fixture 'not json'
   run reconcile_epics
   assert_success

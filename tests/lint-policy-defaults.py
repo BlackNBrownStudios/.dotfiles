@@ -60,7 +60,7 @@ SCOPE = (".local/bin", ".local/lib", ".local/src")
 SHELL_DEFAULT = re.compile(r"\$\{([A-Z_][A-Z0-9_]*):[-=][0-9]+(?:\.[0-9]+)?\}")
 RUST_CONST = re.compile(r"^\s*(?:pub(?:\([a-z]+\))?\s+)?const\s+([A-Z_][A-Z0-9_]*)\s*:\s*(?:[iu](?:8|16|32|64|128|size)|f32|f64)\s*=")
 # The variable a shell default is assigned to, which a row may name instead of the env var behind it
-# (land.CHECKS_WAIT_TIMEOUT is CHECKS_WAIT_TIMEOUT="${AGENT_LAND_CHECKS_WAIT_TIMEOUT:-3600}").
+# (kpi.x is X="${ENV_X:-3600}").
 SHELL_ASSIGN = re.compile(r"^\s*(?:(?:local|export|readonly|declare(?:\s+-[a-zA-Z]+)?)\s+)?([A-Z_][A-Z0-9_]*)=")
 MARKER = re.compile(r"(?:#|//)\s*mechanism:\s*\S")
 # On the start path a measured: marker stands in for mechanism:, because scan_start_path holds it to its p99.
@@ -184,8 +184,8 @@ def head_texts(root, files, whole):
         full = os.path.join(root, path) if whole else path
         if path.endswith(".md"):
             continue
-        # A link is counted at its target when that is scanned too (.local/bin/agent-land is
-        # .local/src/agent-land/agent-land); one pointing elsewhere is read through.
+        # A link is counted at its target when that is scanned too (.local/bin/fleet-triage is
+        # .local/src/fleet-triage/fleet-triage); one pointing elsewhere is read through.
         if os.path.islink(full) and os.path.relpath(os.path.realpath(full), root) in tracked:
             continue
         try:

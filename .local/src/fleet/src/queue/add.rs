@@ -349,13 +349,13 @@ fn drop_phase_env() {
 }
 
 /// The agent-queue program of this binary's checkout, and the checkout's `.local/bin`: this binary
-/// when it is agent-queue, else the one in that bin, for a verb run inside another tool (crate::kept,
-/// hub.rs). Both are found from the binary, never from a path baked in at build time.
+/// when it is agent-queue and its file is still there, else the one in that bin, for a verb run inside
+/// another tool (crate::kept, hub.rs) or after a deploy removed this file. Both are found from the binary, never from a path baked in at build time.
 pub(super) fn own_entry() -> Result<(PathBuf, PathBuf), String> {
-    let exe = front::own_exe().map_err(|e| format!("cannot resolve its own path: {e}"))?;
+    let exe = front::own_path().map_err(|e| format!("cannot resolve its own path: {e}"))?;
     let bin = front::local_of(&exe)?.join("bin");
     let name = super::TOOL.name;
-    if exe.file_name().is_some_and(|f| f == name) {
+    if exe.file_name().is_some_and(|f| f == name) && exe.is_file() {
         return Ok((exe, bin));
     }
     Ok((bin.join(name), bin))
