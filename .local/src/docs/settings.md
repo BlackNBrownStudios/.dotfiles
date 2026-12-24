@@ -41,7 +41,7 @@ Each row of `settings.json` names a key and how to check a value for it:
 | Field | Meaning |
 | --- | --- |
 | `key` | `<group>.<NAME>`; the group is what `--group` and the hub sort by (`pace.BURN_OVER_PCT`) |
-| `type` | `int`, `float`, `bool` (`true` or `false`), `enum` (one of `values`) or `list` (comma-separated) |
+| `type` | `int`, `float`, `bool` (`true` or `false`), `enum` (one of `values`), `list` (comma-separated) or `model` (any full Claude model id) |
 | `min`, `max` | the bounds a set must sit inside; a read checks only the type, so a conf line past `max` still reads |
 | `raise_needs_end` | `true` on an `int` or `float` whose raise above the default must end by itself (`pace.PACE_SLACK_PCT`): a standing set above the default is refused |
 | `conf` or `default` | exactly one: `conf` names an entry of `confs`, whose file holds the default as a `NAME=value` line (a `confs` entry with `dir` and `file` is one file per id: `runner.<id>.<NAME>` reads `<NAME>` in `<dir>/<id>.conf`, `~` is `$HOME`, and its `env` names a variable that moves the dir, for a test; a `path` starting `~/` is a file outside this repo, such as a stowed conf; `prefix` goes before the name on the conf line, so `dispatch.MAX_LOAD` reads `DISPATCH_MAX_LOAD=`; `json: true` makes the file JSON and the rest of the key a dot path into it, so `classes.window_days` reads `.window_days`; `yaml: true` is the same for a YAML file, read with python3 and PyYAML; `opts: true` makes it a file of whitespace-separated lines whose first word names the line and whose `opt=value` tokens are the values, so `source.codex.reserve` reads the `reserve=` token on the line starting `codex`); `default` is the value itself |

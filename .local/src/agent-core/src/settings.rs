@@ -185,6 +185,20 @@ fn int_ok(v: &str) -> bool {
     digits(d) && (d == "0" || !d.starts_with('0'))
 }
 
+/// A Claude model id in full, any one of them, with its context suffix when it has one
+/// (`claude-opus-5-5`, `claude-opus-5-5[1m]`). No list of ids: a new model needs no change here.
+pub fn model_ok(v: &str) -> bool {
+    let id = v.strip_suffix("[1m]").unwrap_or(v);
+    id.strip_prefix("claude-").is_some_and(|n| {
+        !n.is_empty()
+            && n.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.'))
+    })
+}
+
+/// What a `model` row takes, in words.
+pub const MODEL_WORDS: &str = "a full Claude model id, such as claude-opus-5-5";
+
 /// `,values,` holds `,v,`: the membership test the registry's `values` lists were written for.
 fn among(values: &str, v: &str) -> bool {
     format!(",{values},").contains(&format!(",{v},"))
@@ -453,6 +467,7 @@ impl Settings {
             }
             "bool" => v == "true" || v == "false",
             "enum" => !v.is_empty() && among(&r.values, v),
+            "model" => model_ok(v),
             "list" => {
                 if v.is_empty() || v.contains(['|', '\n']) {
                     return false;
@@ -481,6 +496,7 @@ impl Settings {
             "float" => "a number".into(),
             "bool" => "true or false".into(),
             "enum" => format!("one of {spaced}"),
+            "model" => MODEL_WORDS.into(),
             "list" if values.is_empty() => "a comma-separated list".into(),
             "list" => format!("a comma-separated list of {spaced}"),
             _ => "a value its registry row cannot type".into(),
@@ -962,6 +978,30 @@ mod tests {
             .starts_with("'nope.KEY' is not a setting in "));
         assert!(s.who_human("pace.WAKE_SETTLE_MIN") && !s.who_human("pace.SLACK"));
         assert!(s.locked("safety.SWITCH") && !s.locked("pace.SLACK"));
+    }
+
+    #[test]
+    fn a_model_id_is_any_full_claude_id() {
+        for v in [
+            "claude-opus-5-5",
+            "claude-sonnet-5-6",
+            "claude-next-7.1",
+            "claude-haiku-4-5-20251001",
+            "claude-opus-5-5[1m]",
+        ] {
+            assert!(model_ok(v), "{v}");
+        }
+        for v in [
+            "",
+            "opus",
+            "claude-",
+            "claude-opus 5",
+            "claude-x;id",
+            "Claude-opus",
+            "claude-a[2m]",
+        ] {
+            assert!(!model_ok(v), "{v}");
+        }
     }
 
     #[test]
