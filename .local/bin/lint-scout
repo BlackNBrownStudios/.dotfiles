@@ -10,9 +10,6 @@ SCOUT_BIN="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 . "$SCOUT_BIN/../lib/agent-proof.sh"
 # shellcheck source=../lib/scout-row.sh
 . "$SCOUT_BIN/../lib/scout-row.sh"
-# trainee_manifests and trainee_file_ok: the files a trainee's sandbox may change, the floor's own rule.
-# shellcheck source=../src/fleet-dispatch/lib/trainee.sh
-. "$SCOUT_BIN/../src/fleet-dispatch/lib/trainee.sh"
 # shellcheck source=../lib/dotfiles-repos.sh
 . "$SCOUT_BIN/../lib/dotfiles-repos.sh"
 
@@ -62,14 +59,15 @@ echo "trainee pool: $eligible rows a trainee takes, so up to $SCOUT_MAX_ROWS row
 # within the refile window, so shellcheck reads no file it would not file.
 mapfile -t listed < <(cd "$REPO" && tests/lint-files.sh) || :
 (( ${#listed[@]} )) || fail_pass "$REPO/tests/lint-files.sh listed no file"
-manifests=$(trainee_manifests "$REPO")
+# The files a trainee's sandbox may change: the floor's own rule (`trainee-files`, trainee_gate.rs).
+theirs=$(printf '%s\n' "${listed[@]}" | "$SCOUT_BIN/fleet-dispatch" trainee-files "$REPO") ||
+    fail_pass "fleet-dispatch trainee-files failed for $REPO"
 files=()
-for f in "${listed[@]}"; do
-    [[ -L "$REPO/$f" ]] && continue   # lint-files lists a link whose target it lists too: one row, on the file itself
-    trainee_file_ok "$REPO" "$f" "$manifests" || continue
+while IFS= read -r f; do
+    [[ -n "$f" && ! -L "$REPO/$f" ]] || continue   # lint-files lists a link whose target it lists too: one row, on the file itself
     scout_sent_lately "$f" && continue
     files+=("$f")
-done
+done <<<"$theirs"
 (( ${#files[@]} )) || { echo "no file left to check: every one was sent within $refile_days days or is no trainee's"; scout_report NOOP "no file left to check"; exit 0; }
 
 # One shellcheck call over them all (the tree takes about 4 CPU-minutes): exit 1 is warnings found, any other non-zero is unread.

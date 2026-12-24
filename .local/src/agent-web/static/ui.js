@@ -53,8 +53,11 @@ async function reach(path, opts) {
 }
 // One open of a tab or inner tab, to the tab-open counter (src/tab_hits.rs, README "Tab opens").
 // Not a query(): it is read by no tab and must not be cached or deduped as one. A lost hit costs
-// one count, so it is sent once, unawaited, and its answer ignored.
+// one count, so it is sent once, unawaited, and its answer ignored. A driven browser (agent-web-shot,
+// the deploy check, Playwright) says so in navigator.webdriver and is not counted: the file counts
+// what a person opens. Only the page can tell; such a browser's requests look like anyone's.
 function countOpen(tab, inner) {
+  if (globalThis.navigator?.webdriver) return;
   reach(`/api/tab-hit?tab=${encodeURIComponent(tab)}&inner=${encodeURIComponent(inner)}`, { cache: "no-store" }).catch(() => {});
 }
 
@@ -371,12 +374,6 @@ const tile = (l, v, c, sub, href) => {
 
 // A tile's colour by tone (hub_core Level's ok, warn, bad, neutral); a count with no verdict is blue.
 const KPI_TONE = { ok: "var(--b-done)", warn: "var(--b-stalled)", bad: "var(--b-needs)", neutral: "var(--c-other)" };
-// A typed figure with no Kpi shape (the Space head's Stat): its name (a plain label), value and
-// unit line (each a Shown) as a tile, amber when `warn`, grey when unread, else the no-verdict blue.
-const statTile = (s) => {
-  const v = shownFull(s.value);
-  return tile(esc(s.name), esc(v), s.warn ? KPI_TONE.warn : v === NO_DATA || v === NOT_READ ? KPI_TONE.neutral : "var(--b-working)", esc(shownFull(s.sub)));
-};
 // Card pieces for the tabs whose rows are cards (Queue, Waiting): a title row with chips, one
 // quiet line, then folds for what the human rarely needs. Every argument named html is already
 // escaped; text arguments are escaped here.
@@ -414,6 +411,8 @@ const cfold = (k, summary, inner, open, section) =>
 const readPanel = (err, wait) => (err ? errPanel(err, { card: true }) : `<div class="empty">${esc(wait)}</div>`);
 // One error's words: a display::Shown's full words, or a plain string from a source still sending one.
 const errText = (e) => (typeof e === "string" ? e : shownFull(e));
+// Plain text lines, one block each, every one in the class `cls`.
+const pLines = (lines, cls) => lines.map((l) => `<div${cls ? ` class="${cls}"` : ""}>${esc(l)}</div>`).join("");
 // The errors an answer carries (its `errors`, a source that was not read), one error card each.
 const errCard = (e) => errPanel(e, { card: true });
 const errPanels = (errs) => (errs || []).map(errText).filter(Boolean).map(errCard).join("");

@@ -22,7 +22,7 @@ A work machine carries only a clean core of this repo: shell, editor, terminal, 
 | `dotfiles-deploy`, `skill-deploy` | refuse to run (exit 2) and name `work-deploy` |
 | `dotfiles-autopull` | pulls only `~/.dotfiles`, then runs `work-deploy --apply --quiet`; no private overlay, skills, Rust builds, runners or timers |
 | `cl` | plain `claude` in plan mode on the one logged-in account, bypass in the Shift+Tab cycle; no `claude-acct`, no Lazer |
-| Claude hooks | the global config runs large-read-guard and the wind-down pair (disarm on a prompt, fire on Stop); this repo's own `.claude/settings.json` hooks run when Claude works in `~/.dotfiles`, so the manifest links `.claude/hooks/` and `review-findings` |
+| Claude hooks | the global config runs large-read-guard, failed-output-note and the wind-down pair (disarm on a prompt, fire on Stop); this repo's own `.claude/settings.json` hooks run when Claude works in `~/.dotfiles`, so the manifest links `.claude/hooks/` and `review-findings` |
 | `/one-shot`, `/go`, `/wind-down` | job mode (each skill's `references/job-mode.md`, keyed on `machine-role`): no queue item, `pr-land` lands the PR, the wrap-up is a `notes report` in the job's inbox and follow-ups go on the job's project sheet |
 | `claude`, `cl` | refuse to start when logged in to another organization, naming both; `auth`, `mcp`, `update`, `doctor` and `--version` always run |
 

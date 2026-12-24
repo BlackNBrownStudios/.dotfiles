@@ -270,7 +270,7 @@ bench_prom() {
   local t="$1" kpis
   kpis=$(kpi_now "$t") || kpis='{}'
   bench_store bench-prom --window-h "$BENCH_WINDOW_H" --vitals "$BENCH_VITALS" --pipeline <(printf '%s\n' "$2") \
-    --kpis <(printf '%s\n' "$kpis") --windows <(window_stats "$t") --requested <(oldest_requested "$t") --prio <(prio_defaults)
+    --kpis <(printf '%s\n' "$kpis") --windows <(window_stats "$t") --requested <(bench_read $BENCH_BOARD_CMD 2>/dev/null | bench_store oldest-requested --now "$t" 2>/dev/null) --prio <(BENCH_READ_CACHE=${BENCH_READ_CACHE:-} "$SPLIT_BIN/fleet-bench" prio-defaults --json 2>/dev/null)
 }
 
 # projects_prom -> the fleet_projects.prom lines: each project's state and its open release window,
@@ -331,7 +331,7 @@ pipeline_push() {
   return 0
 }
 
-# publish_window <now>: one pipeline_json for the snapshot and the gauges, so the line and Grafana
+# publish_window <now>: one pipeline-read for the snapshot and the gauges, so the line and Grafana
 # cannot disagree, then bench_prom where node_exporter reads it. The snapshot comes first: it does
 # not depend on the session progress the gauges need, and neither does fleet_projects.prom, which
 # is removed when hub cannot be read: its series go stale rather than flatlining on old numbers.
@@ -339,7 +339,7 @@ pipeline_push() {
 # trusting an old list of owned hosts.
 publish_window() {
   local pl d
-  if pl=$(pipeline_json "$1"); then
+  if pl=$(bench_store pipeline-read --now "$1" ${BENCH_READ_CACHE:+--read-cache "$BENCH_READ_CACHE"}); then
     if pipeline_snapshot "$pl"; then pipeline_push; else say "could not write $PIPELINE_SNAPSHOT"; fi
   else
     say "pipeline: the rollup failed; the last snapshot stays"

@@ -277,3 +277,40 @@ PY
   assert_success
   assert_output '[41.5,41.5,0,24,0.286,1000000,{"interactive":{"sessions":2,"median":1750000}}]'
 }
+
+# reply SID MODEL VERSION MIN_AGO ID CACHE_WRITE CACHE_READ [CALL]: one response, with one Bash call when CALL is set
+reply() {
+  jq -cn --arg s "$1" --arg m "$2" --arg v "$3" --arg id "$5" --argjson w "$6" --argjson r "$7" --arg c "${8:-}" --arg t "$(date -u -d "@$((NOW - $4 * 60))" +%FT%TZ)" \
+    '{type:"assistant",timestamp:$t,sessionId:$s,version:$v,cwd:"/p",entrypoint:"cli",message:{id:$id,model:$m,content:(if $c == "" then [] else [{type:"tool_use",id:$c,name:"Bash",input:{command:"ls"}}] end),
+      usage:{input_tokens:0,output_tokens:0,cache_creation_input_tokens:$w,cache_read_input_tokens:$r,cache_creation:{ephemeral_1h_input_tokens:$w}}}}' >> "$PROJECTS_ROOT/-p/$1.jsonl"
+}
+result() { # SID MIN_AGO CALL TEXT
+  jq -cn --arg c "$3" --arg x "$4" --arg t "$(date -u -d "@$((NOW - $2 * 60))" +%FT%TZ)" \
+    '{type:"user",timestamp:$t,message:{content:[{type:"tool_result",tool_use_id:$c,content:$x}]}}' >> "$PROJECTS_ROOT/-p/$1.jsonl"
+}
+
+@test "lanes: replies, cost, tool characters and cache-write cause split by model and Claude Code version, priced at the fitted rates" {
+  reply a claude-opus-5-5 2.1.353 50 r1 1000000 0 c1
+  result a 49 c1 12345678
+  reply a claude-opus-5-5 2.1.353 48 r2 1000000 0            # nothing read back two minutes on: the prefix changed
+  reply a claude-opus-5-5 2.1.357 47 r3 0 1000000            # the same session on a newer version is its own lane
+  reply a claude-few-1 2.1.357 46 r4 1000 1000000            # no rate: the lane counts, its dollars are unknown
+  run sh -c "'$AU' burn --days 1 --json | jq -c '.lanes[] | [.model, .version, .thread, .replies, .usd, .usd_per_reply, .tool_chars_per_call, (.cache_write_by_cause | map_values(.tokens))] | walk(if type == \"number\" then . + 0 else . end)'"
+  assert_success
+  assert_line --index 0 '["claude-opus-5-5","2.1.353","main",2,16,8,8,{"start":1000000,"prefix_change":1000000}]'
+  assert_line --index 1 '["claude-opus-5-5","2.1.357","main",1,0.2,0.2,null,{"tail":0}]'
+  assert_line --index 2 '["claude-few-1","2.1.357","main",1,null,null,null,{"tail":1000}]'
+}
+
+@test "landed_tasks: a landed item costs its sessions' whole bill, a shared session is split, an unbilled one is unpriced; work groups by item type" {
+  mkdir -p "$AGENT_QUEUE_DIR/done" "$SESS_ROOT/p"
+  item() { printf 'slug: %s\nproject: p\noutcome: %s\nsize: s\nsessions: %s\nfinished: %s\n%s---\nfix(ci): t\n' "$1" "$2" "$3" "$(date -u -d "@$((NOW - 300))" +%FT%TZ)" "${4:-}" > "$AGENT_QUEUE_DIR/done/$1.md"; }
+  item one landed "s1 s2"; item two landed s2 $'type: check\n'; item three landed s3; item four dropped s1
+  printf '{"session_id":"%s","cost_usd":%s,"cost_by_model":{"claude-opus-5-5":%s}}\n' s1 6 6 s2 4 4 s3 null null > "$SESS_ROOT/p/sessions.jsonl"
+  turn s2 claude-opus-5-5 1000000 0 0 0
+  turn free claude-opus-5-5 500000 0 0 0
+  run sh -c "'$AU' burn --days 1 --json | jq -c '(.landed_tasks[] | [.model, .size, .tasks, .unpriced, .usd, .median_usd]), (.work[] | select(.project == \"p\") | [.work, .usd, .items]) | walk(if type == \"number\" then . + 0 else . end)'"
+  assert_success
+  assert_line '["claude-opus-5-5","s",2,1,7,3.5]'   # one: 6/2 + 4/2, two: 4/2, three: no bill
+  assert_line '["check",4,1]'
+}

@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 type Verdict = (i32, String);
-const FLAGS: [&str; 3] = ["--drift", "--langfuse", "--gateway-errors"];
+const FLAGS: [&str; 4] = ["--drift", "--cost", "--langfuse", "--gateway-errors"];
 
 pub(super) fn run(dir: &Path, args: &[String]) -> Result<i32, String> {
     if let Some(arg) = args.iter().find(|a| !FLAGS.contains(&a.as_str())) {
@@ -39,7 +39,8 @@ pub(super) fn run(dir: &Path, args: &[String]) -> Result<i32, String> {
         }
         results.push(match i {
             0 => drift(&files, &newest, &settings),
-            1 => langfuse(&files, &newest),
+            1 => super::cost::check(&files, &newest, &settings.cost),
+            2 => langfuse(&files, &newest),
             _ => gateway(&newest, &settings),
         });
     }
@@ -68,6 +69,7 @@ struct Settings {
     origin_min: f64,
     trip: Vec<String>,
     gateway_min: f64,
+    cost: super::cost::Bands,
 }
 impl Settings {
     fn read() -> Result<Self, String> {
@@ -89,6 +91,15 @@ impl Settings {
                 .map(String::from)
                 .collect(),
             gateway_min: env_int("TOKENS_GATEWAY_MIN", 1)?.max(1) as f64,
+            cost: super::cost::Bands {
+                reply: env_num("TOKENS_DRIFT_PCT", 25.0)?,
+                task: env_num("TOKENS_TASK_DRIFT_PCT", 40.0)?,
+                rewrite: env_num("TOKENS_REWRITE_PCT", 10.0)?,
+                replies: env_int("TOKENS_REPLIES_MIN", 300)? as f64,
+                tasks: env_int("TOKENS_TASKS_MIN", 15)? as f64,
+                days: env_int("TOKENS_BASELINE_DAYS", 7)?.max(1) as usize,
+                from: crate::var("TOKENS_BASELINE_FROM"),
+            },
         })
     }
 }
@@ -445,6 +456,7 @@ mod tests {
             origin_min: 20.0,
             trip: vec!["BadRequestError".into()],
             gateway_min: 1.0,
+            cost: Default::default(),
         }
     }
     #[test]

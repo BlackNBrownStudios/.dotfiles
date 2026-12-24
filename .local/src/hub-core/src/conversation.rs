@@ -80,7 +80,7 @@ fn find(registry: &Path, stores: &Stores, id: &str, want: Want) -> Result<Option
     if !plain_id(id) {
         return Ok(None);
     }
-    let claude = session_table::transcript(registry, id);
+    let claude = session_table::transcript(registry, id).map(|r| r.path);
     if let Some(path) = claude.filter(|p| p.is_file()) {
         return by_byte(&path, parse_line);
     }
