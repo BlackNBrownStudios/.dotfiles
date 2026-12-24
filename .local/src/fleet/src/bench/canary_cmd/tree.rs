@@ -295,22 +295,43 @@ fn lane(env: &Env) -> Value {
     ])
 }
 
-/// canary_opened: the instruction text a claude run opened, from its transcript so far (score runs
-/// inside the session): each .md path a Read named or a Bash command line named (no glob or regex),
-/// and `skill:<name>` for each Skill call, sorted and unique; null for another harness or a
-/// transcript not found. The leak audit of the context conditions; the main thread only.
-fn opened(lane: &Value) -> Value {
+/// A claude run's transcript so far (score runs inside the session); none for another harness or a
+/// transcript not found.
+fn transcript(lane: &Value) -> Option<String> {
     let sid = s(lane.at("session_id"));
     if lane.at("harness").as_str() != Some("claude") || sid.is_empty() {
-        return Value::Null;
+        return None;
     }
-    let Some(text) = agent_core::session::transcript(sid).and_then(|p| fs::read(p).ok()) else {
+    let text = agent_core::session::transcript(sid).and_then(|p| fs::read(p).ok())?;
+    Some(String::from_utf8_lossy(&text).into_owned())
+}
+
+/// canary_opened: the instruction text a claude run opened: each .md path a Read named or a Bash
+/// command line named (no glob or regex), and `skill:<name>` for each Skill call, sorted and
+/// unique; null with no transcript. The leak audit of the context conditions; the main thread only.
+fn opened(text: Option<&str>) -> Value {
+    let Some(text) = text else {
         return Value::Null;
     };
-    let mut out = opened_in(&String::from_utf8_lossy(&text));
+    let mut out = opened_in(text);
     out.sort();
     out.dedup();
     Value::Arr(out.into_iter().map(Value::Str).collect())
+}
+
+/// The Claude Code version the run's main thread last answered on (each transcript line's
+/// `version`), so a model comparison reads under one version (`canary list --by
+/// harness,model,version`); null with no transcript or none recorded.
+fn cc_version(text: Option<&str>) -> Value {
+    text.and_then(|t| {
+        t.lines()
+            .filter_map(json::parse)
+            .filter(|v| v.at("type").as_str() == Some("assistant") && !v.at("isSidechain").truthy())
+            .filter_map(|v| v.at("version").as_str().map(String::from))
+            .next_back()
+    })
+    .filter(|v| !v.is_empty())
+    .map_or(Value::Null, Value::Str)
 }
 
 /// Each name the transcript's tool calls open, unsorted.
@@ -995,8 +1016,10 @@ fn score_row(
             },
         ),
         ("config", config(&env.config_repos)),
-        ("opened", opened(lane)),
     ]);
+    let text = transcript(lane);
+    row.put("opened", opened(text.as_deref()));
+    row.put("cc_version", cc_version(text.as_deref()));
     if lane.at("context").truthy() {
         row.put("context", lane.at("context").clone());
     }
@@ -1170,5 +1193,20 @@ mod tests {
         let mut got = opened_in(&text);
         got.sort();
         assert_eq!(got, ["/r/CLAUDE.md", "a.md", "skill:?", "skill:go"]);
+    }
+
+    #[test]
+    fn the_version_is_the_main_threads_last_answer() {
+        let text = [
+            r#"{"type":"assistant","version":"2.1.356"}"#,
+            r#"{"type":"assistant","version":"2.1.357"}"#,
+            r#"{"type":"user","version":"3.0.0"}"#,
+            r#"{"type":"assistant","isSidechain":true,"version":"3.0.1"}"#,
+            "not json",
+        ]
+        .join("\n");
+        assert_eq!(cc_version(Some(&text)), Value::Str("2.1.357".into()));
+        assert_eq!(cc_version(Some(r#"{"type":"assistant"}"#)), Value::Null);
+        assert_eq!(cc_version(None), Value::Null);
     }
 }

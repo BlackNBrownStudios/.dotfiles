@@ -11,6 +11,7 @@ use super::{
     flags_only, known_flags, need, print, print_lines, rows_at, stdin_value, stdin_values, text_of,
     values_of, whole, Call, Fail,
 };
+use crate::bench::canary_cmd::pairs::due as pair_due;
 use crate::bench::canary_cmd::{read_tasks, retire, source_why, task_files, Queue};
 use crate::bench::chain_local::{self as chain, Local};
 use crate::bench::kpi_logs;
@@ -101,6 +102,7 @@ fn band1(c: &Call) -> Result<bool, Fail> {
         "canary-tasks" => canary_tasks(c)?,
         "canary-source-why" => canary_source_why(c)?,
         "canary-retire" => canary_retire(c)?,
+        "canary-pair-due" => canary_pair_due(c)?,
         "claimed" => {
             flags_only(c, &[])?;
             let rows = stdin_values()?;
@@ -218,6 +220,23 @@ fn canary_retire(c: &Call) -> Result<(), Fail> {
     match retire(&Queue::from_env(), need(c, "--week")?) {
         true => Ok(()),
         false => Err(Fail::No),
+    }
+}
+
+/// canary-pair-due --canary F --room CMD: the lanes the model pair set owes a run (canary_cmd's
+/// pairs), one `claude|<model>|<effort>\t<id,id>` a line; why it asks none is said, exit 1.
+fn canary_pair_due(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--canary", "--room"])?;
+    let room: Vec<String> = need(c, "--room")?
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    match pair_due(values_of(c, "--canary").ok(), &room) {
+        Ok(lines) => print(&lines.iter().map(|l| format!("{l}\n")).collect::<String>()),
+        Err(e) => {
+            eprintln!("fleet-bench: canary: {e}, so no pair run is queued");
+            Err(Fail::No)
+        }
     }
 }
 
