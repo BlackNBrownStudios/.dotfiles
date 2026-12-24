@@ -1,5 +1,5 @@
-//! Two checks of `fleet-bench pipeline --check` over the active queue items (chain.sh's
-//! `pipeline_check`), each the one line the check prints, or None when it passes: `ask-hold`, a
+//! Two checks of `fleet-bench pipeline --check` over the active queue items (native/chain_verbs.rs
+//! `probe`), each the one line the check prints, or None when it passes: `ask-hold`, a
 //! queued item a pending ask names as its task with no `ask:<id>` tag holding it, and `held`, a queued
 //! item a reap step returns to its board row (dispatch/heldrows.rs, the reap's own selection, ar-10535).
 

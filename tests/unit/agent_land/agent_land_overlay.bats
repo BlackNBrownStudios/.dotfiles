@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# overlay_gate (lib/overlay.sh, hc-1859): a public dotfiles PR whose head the queue doc suites find red against
+# overlay gate (fleet src/land/gate/overlay.rs, hc-1859): a public dotfiles PR whose head the queue doc suites find red against
 # private main, and green at its base, is held until the private row it needs lands. Real git and bats over
 # two sandbox repos: the public one's queue-doc.yml names one suite, ids.bats, which checks that every id the
 # public code names is a row of the private repo (and, with a `both` file, every row an id: a fact checked both ways).
@@ -14,7 +14,21 @@ setup() {
   T=$BATS_TEST_TMPDIR
   export XDG_CACHE_HOME="$T/cache" AGENT_LAND_OVERLAY_REPO=o/r AGENT_LAND_OVERLAY_PRIVATE="$T/priv" AGENT_LAND_OVERLAY_VENDOR="$REPO_ROOT/tests/vendor"
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
-  : >"$T/private.pr"
+  # The forges: GitHub has no open PR, and Forgejo's search answers from private.pr, noting the owner it was asked for.
+  export SO_FORGEJO_HOSTS=forge.example SO_RBW="$T/forge/rbw" AGENT_HOLD_DIR="$T/holds" PATH="$T/forge:$PATH" T
+  mkdir -p "$T/forge"
+  echo '[]' >"$T/private.pr"
+  printf '#!/bin/sh\necho "[]"\n' >"$T/forge/gh"
+  printf '#!/bin/sh\necho tok\n' >"$T/forge/rbw"
+  cat >"$T/forge/curl" <<'EOF'
+#!/usr/bin/env bash
+case "${*: -1}" in
+*/api/v1/users/*) printf '{"login":"o"}\n200\n' ;;
+*/issues/search*page=1) grep -o 'owner=[^&]*' <<<"${*: -1}" | cut -d= -f2 >"$T/owner"; cat "$T/private.pr" ;;
+*) echo '[]' ;;
+esac
+EOF
+  chmod +x "$T/forge/"*
 
   # The public repo: main names id a; the PR head names b too.
   git init -q --bare -b main "$T/pub.git"
@@ -47,23 +61,17 @@ EOF
   git -C "$T/priv" checkout -q main
 }
 
-# land: overlay_gate as agent-land calls it, from the PR's checkout, on its libs with the forge search stubbed. It runs
-# in a child bash under agent-land's errexit and pipefail: bats' run ignores set -e in the test's own shell.
+# land [pr_ref]: the overlay gate alone (fleet src/land/run/one.rs), from the PR's checkout.
 land() {
   cd "$T/pub"
-  T=$T bash -c 'set -eo pipefail
-    . "$0/../../../lib/scratch.sh"
-    . "$0/../agent-land"
-    . "$0/../../../lib/origin-repo.sh"
-    BUILD_ROOM_SECS=${ROOM_SECS:-$BUILD_ROOM_SECS}
-    gate_op() { printf %s "$2" >"$T/owner"; cat "$T/private.pr"; } # gate_op item-pr OWNER
-    dry=1 pr=42 pr_ref=$1 item=hc-x remote=origin base=main head=$(git rev-parse HEAD)
-    overlay_gate' "$REPO_ROOT/.local/src/agent-land/lib" "${1:-o/r#42}"
+  "$REPO_ROOT/.local/bin/agent-land" store gate -- overlay <<EOF
+{"pr":"42","pr_ref":"${1:-o/r#42}","item":"hc-x","base":"main","head":"$(git rev-parse HEAD)"}
+EOF
 }
 
-# private_pr [N]: the forge search (gate_op item-pr) finds the open private PR #N (7) naming the item.
+# private_pr [N]: the Forgejo search finds the open private PR #N (7) naming the item.
 private_pr() {
-  echo "kblack0610/.dotfiles-private#${1:-7}" >"$T/private.pr"
+  echo '[{"number":'"${1:-7}"',"repository":{"full_name":"kblack0610/.dotfiles-private"},"body":"Item: hc-x"}]' >"$T/private.pr"
 }
 
 @test "a head red against private main with no private PR naming its item is refused, naming the case" {
@@ -281,7 +289,7 @@ SH
   grep -q ' jobs=1$' "$T/cargo.log"
   rm "$T/cargo.log"
   slice_fixture "$T/cg" 9216 8156
-  ROOM_SECS=0 run land
+  AGENT_LAND_OVERLAY_ROOM_SECS=0 run land
   assert_failure 2
   assert_output --partial 'the user slice had no room for a build past 0s'
   assert_output --partial 'nothing touched; re-run'

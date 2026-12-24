@@ -56,6 +56,13 @@ load 'run'
   refute_output --partial 'unrelated chatter'
 }
 
+@test "triage: a red an open row covers is named with that row in the pass log, and the pass is not failed (ar-11377)" {
+  stub fleet-triage '[ "$1" = triage ] && { echo "fleet-bench: triage: open row ar-777 covers check(watch): links tripped since, so no new row"; exit 0; }; exit 0'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'triage: open row ar-777 covers check(watch): links tripped since, so no new row'
+  refute_output --partial 'triage failed'
+}
+
 @test "triage: a failed row write is named with its key and notes error under fleet-bench's own prefix, as the real triage says it (ar-10755)" {
   stub fleet-triage '[ "$1" = triage ] && { echo "Error: board refused the row"; echo "fleet-bench: add failed for fix(runner): tmp-gc is"; echo "fleet-bench: triage: check(watch): links has no open board row, so no red item yet"; echo "fleet-bench: 3 rows due: 0 added"; echo "fleet-bench: board write failed for fix(runner): tmp-gc is"; exit 1; }; exit 0'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run

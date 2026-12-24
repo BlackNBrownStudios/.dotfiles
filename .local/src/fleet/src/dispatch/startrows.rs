@@ -4,16 +4,12 @@
 //! agent-queue writes around them stay bash.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table); an item op reads the item on stdin:
-//! awaiting-line                          the handoff line of an item handed off with --await, or nothing (start.sh fix and land briefs)
 //! start-harness                          the harness a start of the item runs: its pinned agent, else claude (start.sh)
 //! item-units                             the run units the item's start holds: 2 for heavy, else 1 (queue.sh, hosts.sh)
-//! lane-route [--lane L --by B --model M]    lane, by, picked model and class of a start's verdict, \x1f-joined, or nothing with no verdict (start.sh lane_log)
-//! job-fail-item --runner R --ended W [--output TEXT]   `<project>\x1f<priority>\x1f<slug>\x1f<tags>` then the task of the session item a failed job files (start.sh job_fail_session)
-//! doc-ask-brief --slug S --kind K --project P [--profile F --lane L --key K --docs SUMMARY]   the brief of a doc+ask row (start.sh)
 //! pick-stop --why W --started N [--unrouted 1 --no-room T --quiet 1 --full 1 --falls 1]   `<act>\x1f<why>` of a round no pick could add to; stdin the NO_ROUTE entries (queue.sh pick_stop)
 //! no-route-list                          the NO_ROUTE entries on stdin as one clause, the first three and a count of the rest (queue.sh)
 
-use super::op::{item, line, text_out, Ops};
+use super::op::{text_out, Ops};
 use super::start::handoff_line;
 use super::{key_text, shell_text};
 use crate::call::{emit, need, Call};
@@ -22,7 +18,7 @@ use crate::json::{self, Value};
 /// The handoff line of a start on a parked PR, only when the handoff was agent-land's (`awaiting:`,
 /// agent-queue handoff --await): a fix or land brief reads it after the comments. A plain handoff's
 /// note is not a lander's or a fix-ci session's plan, and `handoff:` outlives the run it was written for.
-pub fn awaiting_line(it: &Value) -> Option<String> {
+pub(crate) fn awaiting_line(it: &Value) -> Option<String> {
     if key_text(it, "awaiting").is_empty() {
         None
     } else {
@@ -108,11 +104,19 @@ pub fn row_restart(
     }
 }
 
-/// The lane record of a start's pick: lane, by (rule when it names none), the picked model (its
-/// `model`, else `dispatch_model`) and the verdict's class, \x1f-joined. `over` (lane, by, model)
-/// lays a trainee or eval record over the verdict, which then gives only its class. None with no
-/// verdict and nothing laid over it: model-lane failed, so the start logs nothing.
-pub fn lane_route(verdict: &Value, over: Option<(&str, &str, &str)>) -> Option<String> {
+/// The lane record of a start's pick (lanepick.rs).
+#[derive(Debug, PartialEq)]
+pub struct LaneRoute {
+    pub lane: String,
+    pub by: String,
+    pub picked: String,
+    pub class: String,
+}
+
+/// A pick's record: its lane, by (rule when it names none), the picked model (its `model`, else
+/// `dispatch_model`) and the verdict's class. `over` (lane, by, model) lays a trainee or eval record
+/// over the verdict, which then gives only its class. None with no verdict and nothing laid over it.
+pub(crate) fn lane_route(verdict: &Value, over: Option<(&str, &str, &str)>) -> Option<LaneRoute> {
     let class = key_text(verdict, "class");
     let (lane, by, picked) = match over {
         Some((l, b, m)) => (l.to_string(), b.to_string(), m.to_string()),
@@ -128,13 +132,27 @@ pub fn lane_route(verdict: &Value, over: Option<(&str, &str, &str)>) -> Option<S
             (shell_text(verdict.at("lane")), by, shell_text(picked))
         }
     };
-    Some([lane, by, picked, class].join("\x1f"))
+    Some(LaneRoute {
+        lane,
+        by,
+        picked,
+        class,
+    })
+}
+
+/// What a failed job's session item is filed with (jobs.rs); the slug is the job's own.
+pub struct JobFix {
+    pub project: String,
+    pub priority: String,
+    pub slug: String,
+    pub tags: String,
+    pub task: String,
 }
 
 /// The session item a failed job files (JOB_FAIL=session): its project, priority (high when it
-/// has none), slug and tags less at: (that hold was the job's), \x1f-joined, then on the lines
-/// after it the task: the job's own, why it is the session's, and the run's last output when any.
-pub fn job_fail_item(it: &Value, runner: &str, ended: &str, output: &str) -> String {
+/// has none), slug and tags less at: (that hold was the job's), and the task: the job's own, why
+/// it is the session's, and the run's last output when any.
+pub(crate) fn job_fail_item(it: &Value, runner: &str, ended: &str, output: &str) -> JobFix {
     let slug = shell_text(it.at("slug"));
     let tags = match it.or("tags", &Value::Null) {
         Value::Str(t) => t
@@ -144,9 +162,9 @@ pub fn job_fail_item(it: &Value, runner: &str, ended: &str, output: &str) -> Str
             .join(" "),
         _ => String::new(),
     };
-    let prio = it.or("priority", &Value::Null);
-    let prio = if prio.truthy() {
-        shell_text(prio)
+    let priority = it.or("priority", &Value::Null);
+    let priority = if priority.truthy() {
+        shell_text(priority)
     } else {
         "high".into()
     };
@@ -154,10 +172,13 @@ pub fn job_fail_item(it: &Value, runner: &str, ended: &str, output: &str) -> Str
     if !output.is_empty() {
         task += &format!("\nThe run's output, last 40 lines:\n{output}");
     }
-    format!(
-        "{}\x1f{prio}\x1f{slug}\x1f{tags}\n{task}",
-        shell_text(it.at("project"))
-    )
+    JobFix {
+        project: shell_text(it.at("project")),
+        priority,
+        slug,
+        tags,
+        task,
+    }
 }
 
 /// A doc+ask row's brief (kinds.json `exit: doc+ask`): it ends on a doc and an ask, never a PR.
@@ -172,7 +193,7 @@ pub struct DocAsk<'a> {
     pub summary: &'a str,
 }
 
-pub fn doc_ask_brief(d: &DocAsk) -> Vec<String> {
+pub(crate) fn doc_ask_brief(d: &DocAsk) -> Vec<String> {
     let docs = if d.summary.is_empty() {
         "the docs/ dir beside the project summary.md".to_string()
     } else {
@@ -290,14 +311,6 @@ fn on(c: &Call, flag: &str) -> bool {
     c.flag(flag) == Some("1")
 }
 
-fn lane_route_op(c: &Call) -> Result<i32, String> {
-    let over = match c.flag("--lane") {
-        Some(l) => Some((l, need(c, "--by")?, need(c, "--model")?)),
-        None => None,
-    };
-    Ok(line(lane_route(&item(c)?, over)))
-}
-
 fn pick_stop_op(c: &Call) -> Result<i32, String> {
     let text = c.stdin_text()?;
     let no_route = stdin_lines(&text);
@@ -326,9 +339,6 @@ fn pick_stop_op(c: &Call) -> Result<i32, String> {
 }
 
 pub(crate) const OPS: &Ops = &[
-    ("awaiting-line", &[], 0, |c| {
-        Ok(line(awaiting_line(&item(c)?)))
-    }),
     ("start-harness", &[], 0, |c| {
         // jq -e read a text that is no JSON as no pin
         let it = json::parse(c.stdin_text()?.trim()).unwrap_or(Value::Null);
@@ -340,54 +350,6 @@ pub(crate) const OPS: &Ops = &[
         emit(item_units(&it).to_string());
         Ok(0)
     }),
-    (
-        "lane-route",
-        &["--lane", "--by", "--model"],
-        0,
-        lane_route_op,
-    ),
-    (
-        "job-fail-item",
-        &["--runner", "--ended", "--output"],
-        0,
-        |c| {
-            let it = item(c)?;
-            let (runner, ended) = (need(c, "--runner")?, need(c, "--ended")?);
-            emit(job_fail_item(
-                &it,
-                runner,
-                ended,
-                c.flag("--output").unwrap_or(""),
-            ));
-            Ok(0)
-        },
-    ),
-    (
-        "doc-ask-brief",
-        &[
-            "--slug",
-            "--kind",
-            "--project",
-            "--profile",
-            "--lane",
-            "--key",
-            "--docs",
-        ],
-        0,
-        |c| {
-            let d = DocAsk {
-                slug: need(c, "--slug")?,
-                kind: need(c, "--kind")?,
-                project: need(c, "--project")?,
-                profile: c.flag("--profile").unwrap_or(""),
-                lane: c.flag("--lane").unwrap_or(""),
-                key: c.flag("--key").unwrap_or(""),
-                summary: c.flag("--docs").unwrap_or(""),
-            };
-            emit(doc_ask_brief(&d).join("\n"));
-            Ok(0)
-        },
-    ),
     (
         "pick-stop",
         &[
@@ -525,21 +487,41 @@ mod tests {
         let verdict = v(r#"{"lane":"fast","by":"model","model":"sonnet","class":"docs"}"#);
         assert_eq!(
             lane_route(&verdict, None).unwrap(),
-            "fast\x1fmodel\x1fsonnet\x1fdocs"
+            LaneRoute {
+                lane: "fast".into(),
+                by: "model".into(),
+                picked: "sonnet".into(),
+                class: "docs".into(),
+            }
         );
         let bare = v(r#"{"lane":"fast","dispatch_model":"haiku"}"#);
         assert_eq!(
             lane_route(&bare, None).unwrap(),
-            "fast\x1frule\x1fhaiku\x1f"
+            LaneRoute {
+                lane: "fast".into(),
+                by: "rule".into(),
+                picked: "haiku".into(),
+                class: "".into(),
+            }
         );
         // a trainee record keeps the verdict's class; an eval one has none
         assert_eq!(
             lane_route(&verdict, Some(("trainee", "rule", "qwen"))).unwrap(),
-            "trainee\x1frule\x1fqwen\x1fdocs"
+            LaneRoute {
+                lane: "trainee".into(),
+                by: "rule".into(),
+                picked: "qwen".into(),
+                class: "docs".into(),
+            }
         );
         assert_eq!(
             lane_route(&Value::Null, Some(("eval", "human", "m"))).unwrap(),
-            "eval\x1fhuman\x1fm\x1f"
+            LaneRoute {
+                lane: "eval".into(),
+                by: "human".into(),
+                picked: "m".into(),
+                class: "".into(),
+            }
         );
         // NEGATIVE CONTROL: no verdict and nothing laid over it logs nothing
         assert_eq!(lane_route(&Value::Null, None), None);
@@ -550,10 +532,10 @@ mod tests {
         let it = v(
             r#"{"slug":"deploy-1","project":"web","tags":"deploy at:2026-12-01T10:00 x","task":"Run it\n"}"#,
         );
-        let out = job_fail_item(&it, "deploy-step", "failed", "line 1\nline 2");
-        let (head, task) = out.split_once('\n').unwrap();
-        assert_eq!(head, "web\x1fhigh\x1fdeploy-1\x1fdeploy x");
-        assert_eq!(task, "Run it\n\nIts job item deploy-1 (runner deploy-step) ended failed, so it is yours: find why, fix it, run the step and prove what it changed.\nThe run's output, last 40 lines:\nline 1\nline 2");
+        let fix = job_fail_item(&it, "deploy-step", "failed", "line 1\nline 2");
+        let head = [&fix.project, &fix.priority, &fix.slug, &fix.tags];
+        assert_eq!(head, ["web", "high", "deploy-1", "deploy x"]);
+        assert_eq!(fix.task, "Run it\n\nIts job item deploy-1 (runner deploy-step) ended failed, so it is yours: find why, fix it, run the step and prove what it changed.\nThe run's output, last 40 lines:\nline 1\nline 2");
         // NEGATIVE CONTROL: no output adds no output section; its own priority is kept
         let quiet = job_fail_item(
             &v(r#"{"slug":"j","project":"p","priority":"low"}"#),
@@ -561,8 +543,9 @@ mod tests {
             "with no run record",
             "",
         );
-        assert!(quiet.starts_with("p\x1flow\x1fj\x1f\n\n\nIts job item j"));
-        assert!(!quiet.contains("last 40 lines"));
+        assert_eq!((quiet.priority.as_str(), quiet.tags.as_str()), ("low", ""));
+        assert!(quiet.task.starts_with("\n\nIts job item j"));
+        assert!(!quiet.task.contains("last 40 lines"));
     }
 
     #[test]

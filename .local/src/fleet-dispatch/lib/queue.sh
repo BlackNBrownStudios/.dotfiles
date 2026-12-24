@@ -32,11 +32,7 @@ pass_order() {
 # runs_now_label <item json> -> "urgent" or "ask", the word the run log names it by.
 runs_now_label() { if [ "$(jq -r .priority <<<"$1")" = urgent ]; then echo urgent; else echo ask; fi; }
 
-lane_cached() {
-  awk -F'\t' -v d="$(date +%F)" -v s="$1" '$1 == d && $2 == s { print $3; exit }' "$LANE_CACHE" 2>/dev/null |
-    # bounded: a numeric setting
-    jq -c --argjson ttl "$LANE_FALLBACK_TTL" 'select(.by != "fallback" or now - (.cached_at // 0) < $ttl)' 2>/dev/null
-}
+lane_cached() { route_store lane-cached "$1"; }   # <slug> (held.rs lane_cached)
 
 # lane_cache <slug> <verdict json> [claude only 0|1] -- cache the verdict of an item no source could take for the rest of
 # the day; claude_only marks one whose route had claude alone to try (route rc 2), which claude_only_skip drops
@@ -92,8 +88,8 @@ run_queue() {
 # none started between end the pass after their wave (start_round_run), rc 1, so a fault every start hits stops at
 # one wave, not the queue. rc 3 (usage unreadable) alone ends the pass: no item behind it could be routed either. Why: from
 # 00:46 to 03:28 on 2026-11-29 every pass and kick ended on one red item tmux would not take ("command too
-# long") and started nothing, with 21 of 26 runnable, which held the queued age p90 at 667m (watch queue-age,
-# ar-4554); a second failed start still ended the pass (ar-6687).
+# long") and started nothing, with 21 of 26 runnable, which held the queued age p90 at 667m
+# (ar-4554); a second failed start still ended the pass (ar-6687).
 start_items() {
   local items="$1" room="$2" n=0 taken=0 late_held=0 slot_held=0 why fails=0 gated usage yielded fail_run=${DISPATCH_LAUNCH_FAIL_RUN:-3} rd_t rd_pick=0 unrouted=0
   # unrouted: 1 once this call itself left an item with no source with room (claude_only_skip, start_item_prep), as
@@ -550,7 +546,7 @@ start_failed_end() {
 # and kind and counts the hold in chit (bash scope is dynamic), and reads the cluster once a pick (cread).
 pick_holds() {
   why=$(lease_why "$1" "$host")
-  [ -z "$why" ] || { kind=login; cause=$(lease_causes "$1") || cause='bot grant'; cause=${cause%%$'\n'*}; return; }
+  [ -z "$why" ] || { kind=login; cause=$(lease_causes "$1"); cause=${cause%%$'\n'*}; return; }
   why=$(workflow_scope_why "$1" "$host")
   [ -z "$why" ] || { cause='workflow scope' kind=scope; return; }
   # Cluster work waits while the cluster (`fleet-shepherd infra`) is red or unreadable; nothing else does.
@@ -615,7 +611,7 @@ pick_item() {
     need=$(dispatch_store item-units <<<"$it")
     host='' why='' uwait=0 cause='run units' kind=units HOST_AGENT_IT=''
     HOST_AGENT_IS=$(host_agent "$it"); HOST_AGENT_IT=$it   # read once: each place_host and pick_holds ask it
-    if host=$(place_host "$it" first || place_host "$it"); then
+    if host=$(place_host "$it"); then
       [ "$host" != "$FLEET_HOST" ] || host=''
     elif oom_here "$it"; then why="its run was OOM-killed on $FLEET_HOST, and no other fleet worker takes it (agent-queue set $(jq -r .slug <<<"$it") oom= clears it)" cause='oom-killed here' kind=oom
     elif why=$(units_why "$it" "$need" "$free"); then uwait=$(( need > free ? 1 : 2 ))   # 2: this machine's memory, which no unit reserved for it frees
@@ -661,7 +657,7 @@ preempt_victims() {
 # mtime of its $DIR/preempted/<slug> marker, written at the park. The run log's wording or a rotate of
 # it cannot reset the rest window (ar-3470); reap prunes a marker past the window.
 preempted_lately() {
-  [ "${DISPATCH_PREEMPT_REST:-0}" -gt 0 ] 2>/dev/null && [ -f "$DIR/preempted/$1" ] || return 1
+  [ "${DISPATCH_PREEMPT_REST}" -gt 0 ] 2>/dev/null && [ -f "$DIR/preempted/$1" ] || return 1
   [ -n "$(find "$DIR/preempted/$1" -mmin -"$DISPATCH_PREEMPT_REST" 2>/dev/null)" ]
 }
 
@@ -670,7 +666,7 @@ preempted_lately() {
 # waits for the next pass and the next one in line is tried now; it never kills a turn. One park a
 # pass (PREEMPTED). A dry run names the victim it would park and parks nothing. Rc 0 once one is parked.
 preempt_for() {
-  [ "$DISPATCH_PREEMPT" = 1 ] && [ "${PREEMPTED:-0}" = 0 ] || return 1
+  [ "${PREEMPTED:-0}" = 0 ] || return 1
   local slug need free v server sess out tried=0 kind
   slug=$(jq -r .slug <<<"$1") kind=$(runs_now_label "$1")
   need=$(dispatch_store item-units <<<"$1")
@@ -715,7 +711,6 @@ preempt_pick() {
 # can fit, in queue order: what a pass at full run units goes on to pick (preempt_pick) instead of
 # stopping there. rc 1, said on stderr, when the queue cannot be read.
 preempt_items() {
-  [ "$DISPATCH_PREEMPT" = 1 ] || return 0
   local q; q=$(queued_items) || { echo "preempt_items: the queue's runnable items could not be read" >&2; return 1; }
   # bounded: max, now and h are each one integer
   jq -c --argjson max "$TARGET" \
@@ -736,7 +731,6 @@ parked_by() { dispatch_store parked-by --dir "$PARKED_DIR" "$1"; }
 # wait (why=pr) is unpark_pr_waits'. It runs before a pass picks, so a victim gets
 # its units back ahead of any new start; a dispatch hold holds it too.
 unpark_preempted() {
-  [ "$DISPATCH_PREEMPT" = 1 ] || return 0
   local ledgers f free key sess server w units out items urgent keep=0 held first UNITS_FREE
   ledgers=$(parked_by preempt)
   [ -n "$ledgers" ] || return 0
@@ -824,7 +818,7 @@ start_item_prep() {
   cached=$(lane_cached "$slug")
   [ -z "$cached" ] || PLACE_HOST=${r_host[i]} route_place "$it" "$cached" || rrc=$?
   if [ "$rrc" != 0 ]; then
-    # The trainee floor's route reads only the floor's harness (store claude-only), so it leaves the flag as it is.
+    # The trainee floor's route reads only the floor's harness, so it leaves the flag as it is.
     [ "${TRAINEE_PASS:-0}" = 1 ] || [ "$(jq -r '.claude_only // false' <<<"$cached")" = "$([ "$rrc" = 2 ] && echo true || echo false)" ] || lane_cache "$slug" "$cached" "$(( rrc == 2 ))"   # mechanism: the trainee floor's own mark
   else
     item_pinned "$it" || cloud_routed "$slug" || verdict=$(lane_pick "$slug" claude)
@@ -840,7 +834,7 @@ start_item_prep() {
   harness=$ROUTE_HARNESS r_host[i]=$ROUTE_HOST
   prep_floor "$it"
   # paced: Claude had no room for a start with no floor (no account had room, or this one went past its pace), so a
-  # Claude item waited on the weekly pace beside it (pass_record, agent-queue stats; ar-9852).
+  # Claude item waited on the weekly pace beside it (passes.jsonl, agent-queue stats; ar-9852).
   r_harness[i]=$harness r_floor[i]=$floor r_verdict[i]=$verdict r_acct[i]=$ACCT_DIR r_model[i]=${ROUTE_MODEL:-} r_paced[i]=$(( ACCT_RC == 1 || ACCT_PAST_PACE == 1 ))
 }
 
@@ -909,7 +903,7 @@ start_item_done() {
   elif [ "$(item_state "$slug")" != queued ]; then
     say "queue item $slug was started by another start"; return 4
   elif [ "$rc" -eq 6 ]; then
-    # cmd_start refused it: a run of its own went live after the pick (item_live_why; runnable leaves out one live
+    # cmd_start refused it: a run of its own went live after the pick (startload.rs live_why; runnable leaves out one live
     # before it). Another session holds it, as another start would: no launch failed.
     item_skip "$PICKED" live "$slug"; return 4
   elif [ "$rc" -eq 7 ]; then

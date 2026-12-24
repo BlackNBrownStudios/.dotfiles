@@ -28,8 +28,8 @@ pub const VERBS: [(&str, Verb); 8] = [
     ("waits", waits_verb),
 ];
 
-/// The KPI table's 7d, the window `loop` reads. ledger.sh keeps its own LOOP_WINDOW_S until P251.
-const LOOP_WINDOW_S: i64 = 7 * 86400; // mechanism: the loop_dark KPI is defined over 7 days, not an operator choice
+/// The KPI table's 7d, the window `loop` and the ledger's loop_dark read.
+pub const LOOP_WINDOW_S: i64 = 7 * 86400; // mechanism: the loop_dark KPI is defined over 7 days, not an operator choice
 
 fn fail(e: &str) -> i32 {
     agent_core::settings::say("fleet-bench", e);

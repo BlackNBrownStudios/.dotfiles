@@ -175,7 +175,7 @@ pub fn human_said(env: &Env, ask: &Ask) -> String {
     let hits = if mem0.is_empty() {
         sys::shared(
             "lib/mem0.sh",
-            &["search", &q, "3"],
+            &["search", "-n", "3", "--", &q],
             &Opt {
                 env: &[("MEM0_TRIES", "1"), ("MEM0_TIMEOUT", "5")],
                 ..Opt::quiet()
@@ -188,7 +188,7 @@ pub fn human_said(env: &Env, ask: &Ask) -> String {
         hits.out
             .lines()
             .filter(|l| !l.is_empty())
-            .map(|l| format!("- mem0: {l}")),
+            .map(|l| format!("- mem0: {}", l.rsplit('\t').next().unwrap_or(l))),
     );
     let lf = format!(
         "{}/{}.md",

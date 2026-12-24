@@ -5,7 +5,8 @@
 //! the conf is the one home of the tuning. A top module, with [`dir`], because fleet-bench and
 //! agent-queue's settle-after read both too and tests/pick.sh reaches by top module: under `dispatch` every dispatch change picked bench's tests.
 
-use agent_core::settings::Settings;
+use agent_core::conf::shell_quote;
+use agent_core::settings::{model_ok, MODEL_WORDS};
 use std::path::{Path, PathBuf};
 
 /// The bash entry's `EX_CONFIG`. // mechanism: sysexits.h's code for a conf fault, no operator choice
@@ -65,18 +66,7 @@ impl Conf {
 
     /// [`Conf::load`] over the conf at `file`.
     pub fn load_at(file: &Path) -> Result<Conf, String> {
-        Conf::under(file, &crate::front::settings()?)
-    }
-
-    /// [`Conf::load`] for a binary installed outside a checkout (`notes`), whose own path names no
-    /// settings layer: `repo` stands for the checkout, which only a conf at a relative path is read
-    /// from, and dispatch's is not one.
-    pub fn load_in(repo: &Path) -> Result<Conf, String> {
-        Conf::under(&Conf::path(), &Settings::from_env(repo)?)
-    }
-
-    /// The conf at `file` under the live `dispatch.*` overrides of `settings`.
-    fn under(file: &Path, settings: &Settings) -> Result<Conf, String> {
+        let settings = crate::front::settings()?;
         let live = settings
             .overrides("dispatch")?
             .into_iter()
@@ -94,10 +84,6 @@ impl Conf {
             file: file.to_path_buf(),
             pairs,
         }
-    }
-
-    pub fn file(&self) -> &Path {
-        &self.file
     }
 
     /// The key's value as written: the first pair, the environment not read.
@@ -131,6 +117,34 @@ impl Conf {
             .parse()
             .map_err(|_| format!("{key} is {v:?}, not a whole number"))
     }
+
+    /// The launch-line prefix that says which model the names `opus` and `sonnet` mean in a session
+    /// the fleet starts or resumes, its subagents included: settings `dispatch.OPUS_MODEL` and
+    /// `dispatch.SONNET_MODEL`. A name with no conf line keeps Claude Code's own meaning, the newest.
+    /// Never in .claude/settings.json: the human's own sessions keep the model they pick (ar-11600).
+    pub fn model_env(&self) -> Result<String, String> {
+        let mut out = String::new();
+        for (key, name) in [
+            ("DISPATCH_OPUS_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL"),
+            ("DISPATCH_SONNET_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL"),
+        ] {
+            let Some(id) = self.get(key).filter(|v| !v.is_empty()) else {
+                continue;
+            };
+            if !model_ok(&id) {
+                return Err(format!("{key} is '{id}', not {MODEL_WORDS}"));
+            }
+            out += &format!("{name}={} ", shell_quote(&id));
+        }
+        Ok(out)
+    }
+}
+
+/// Whether an item's `origin` says a start of the fleet opened its session, so a resume of it takes
+/// [`Conf::model_env`]. None is the human's own session, which filed the item itself; `resume` and
+/// `scratch` may be, so both keep the model they had.
+pub fn fleet_started(origin: &str) -> bool {
+    matches!(origin, "run" | "hand" | "ask")
 }
 
 /// The dispatch store's verdicts file.
@@ -141,6 +155,30 @@ pub fn verdicts_file() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pinned_name_is_on_the_launch_line_and_an_unset_one_is_not() {
+        let env = |live: &[(&str, &str)]| {
+            let live = live.iter().map(|(k, v)| (k.to_string(), v.to_string()));
+            Conf::from(Path::new("/nonexistent"), live.collect()).model_env()
+        };
+        assert_eq!(
+            env(&[("DISPATCH_OPUS_MODEL", "claude-opus-5-5"), ("DISPATCH_SONNET_MODEL", "claude-sonnet-5-5")]).unwrap(),
+            "ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5 ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-5 "
+        );
+        assert_eq!(
+            env(&[
+                ("DISPATCH_OPUS_MODEL", ""),
+                ("DISPATCH_SONNET_MODEL", "claude-opus-9[1m]")
+            ])
+            .unwrap(),
+            "ANTHROPIC_DEFAULT_SONNET_MODEL=claude-opus-9\\[1m\\] "
+        );
+        assert_eq!(env(&[]).unwrap(), "");
+        assert!(env(&[("DISPATCH_OPUS_MODEL", "opus")])
+            .unwrap_err()
+            .contains("DISPATCH_OPUS_MODEL is 'opus'"));
+    }
 
     #[test]
     fn a_bare_line_sets_its_key_and_a_quote_is_taken_off() {

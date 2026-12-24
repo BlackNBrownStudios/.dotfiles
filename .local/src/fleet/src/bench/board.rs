@@ -13,6 +13,11 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
+/// A board row dispatch may pull: an agent's, in a project whose automation is on.
+pub fn agent_row(r: &Value) -> bool {
+    r.at("owner").as_str() == Some("agent") && r.at("automation") != &Value::Bool(false)
+}
+
 /// `$f[0]` of `--slurpfile f`: the file's first value, null when it holds none.
 pub fn first(f: &Path) -> Result<Value, String> {
     Ok(values(f)?.into_iter().next().unwrap_or(Value::Null))
@@ -194,11 +199,7 @@ pub fn report(r: &Reads, t: i64, oldest: usize) -> Result<Value, String> {
         .items()
         .iter()
         .enumerate()
-        .filter(|(_, x)| {
-            x.at("owner").as_str() == Some("agent")
-                && matches!(x.at("state").as_str(), Some("open" | "doing"))
-                && x.at("automation") != &Value::Bool(false)
-        })
+        .filter(|(_, x)| agent_row(x) && matches!(x.at("state").as_str(), Some("open" | "doing")))
         .collect();
     let owned = owned_set(&r.owned);
     let stale = |set: &[(usize, &Value)]| {

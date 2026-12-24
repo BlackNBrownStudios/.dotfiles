@@ -1,7 +1,7 @@
 //! `fleet-dispatch adopt-prs [--dry-run]`, native: give each stranded or blocked PR that no queue
 //! item names the owner own_parked_pr gives a parked one: a queued oneshot item stamped pr:,
-//! pr_owner and `<owner>_tries: 1 <head>[ conflict]`, so item_brief hands its session land_brief
-//! (green, or in conflict with its base) or fix_ci_brief (red), and once that session parks it in
+//! pr_owner and `<owner>_tries: 1 <head>[ conflict]`, so its brief (brief.rs) is land
+//! (green, or in conflict with its base) or fix_ci (red), and once that session parks it in
 //! review/, own_parked_pr's tries and escalation carry it. On 2026-11-28 34 of the 43 stranded PRs
 //! had no item, and only a red session working the whole pile by hand ever owned one, so the pile
 //! grew back after each (ar-4011). A blocked PR (idle past pr_blocked_h_max on a conflict or a red)
@@ -373,7 +373,7 @@ fn queue(rf: &str, title: &str, project: &str, slug: &str) -> Option<Value> {
         "auto:adopt",
     ];
     let add = sys::queue(&words).stdin(&task);
-    let r = sys::queue_ran(add.env("AGENT_QUEUE_START", "0"));
+    let r = sys::call_ran(add.env("AGENT_QUEUE_START", "0"));
     if !r.ok() {
         say(
             TOOL,
@@ -559,8 +559,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pr_slug_is_the_bash_pr_item_slugs() {
-        // Each value is what pr-slug.sh's pr_item_slug printed before it was deleted.
+    fn a_pr_slug_keeps_the_names_live_items_carry() {
         assert_eq!(
             pr_item_slug("Kblack0610/.dotfiles", "3231"),
             "pr-kblack0610-dotfiles-3231"

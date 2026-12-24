@@ -16,7 +16,8 @@ setup() {
   chmod +x "$SANDBOX/bin/sketchybar"
   REPO="$SANDBOX/repo"
   git init -q -b main "$REPO"
-  git -C "$REPO" config user.email t@t && git -C "$REPO" config user.name t
+  # not in the repo's config: its pre-commit refuses a clone-local identity (local-identity)
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
   git -C "$REPO" config core.hooksPath "$REPO_ROOT/.githooks"
   mkdir -p "$REPO/.local/share/noctalia/plugins/dotfiles-chips" "$REPO/docs" "$REPO/.config/systemd/user" "$REPO/.config/environment.d"
   echo one > "$REPO/.local/share/noctalia/plugins/dotfiles-chips/chip.luau"

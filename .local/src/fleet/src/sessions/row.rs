@@ -164,6 +164,8 @@ pub struct Asks {
     pub heavy: bool,
     /// How many of `ids` are parked.
     pub parked: usize,
+    /// `<slug>=<ask id>` of each item running here that waits on one of `ids` (asks_waited).
+    pub waited: Vec<String>,
 }
 
 /// `s` without its last `:<segment>` (bash `${s%:*}`).
@@ -222,12 +224,14 @@ pub fn row_asks(p: &AskPass, r: &AskRow, asks: &Path, host: &str, home: &str) ->
         }
     }
     let parked = facts::parked_of(&p.pending, &ids.join(","));
+    let waited = facts::asks_waited(&p.pending, &p.live, &item, &ids);
     Asks {
         item,
         own: own.len(),
         ids,
         heavy,
         parked,
+        waited,
     }
 }
 
@@ -537,6 +541,7 @@ mod tests {
             "H1 is handed on; sorted, each once"
         );
         assert_eq!((a.own, a.parked, a.heavy), (5, 1, true));
+        assert_eq!(a.waited, ["it=A1"], "a run of its own posted it");
         let mut r = ask_row();
         r.local = false;
         assert!(

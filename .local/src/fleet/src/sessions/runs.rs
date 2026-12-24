@@ -7,10 +7,10 @@
 
 use super::git::{self, land, pass_fill};
 pub use super::pass::Pass;
-use super::pr_ci::job_unstarted;
 use super::prs;
 use crate::ere::Ere;
 use crate::json::{self, Value};
+use crate::pr_ci::job_unstarted;
 use agent_core::files::nonempty;
 use std::io::Write;
 use std::path::{Path, PathBuf};

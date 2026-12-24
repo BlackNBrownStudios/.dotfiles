@@ -11,7 +11,7 @@
 use std::path::Path;
 
 use super::ctx::{opt, text, Ctx};
-use super::{die, hold, pair, Gate, Stop};
+use super::{die, hold, pair, Gate};
 use crate::json::Value;
 use crate::land::open_prs::{self, Live};
 
@@ -63,22 +63,11 @@ fn naming(c: &Ctx, owner: Option<&str>) -> Result<Vec<Value>, String> {
     })
 }
 
-/// `<owner>/<repo>#<n>` of the open Forgejo .dotfiles-private PR whose first "Item:" line names the item, on stdout, or
-/// nothing: the overlay's other half. Forgejo only: the private repo lives there, under OWNER, its checkout's own, and
-/// GitHub's copy is a mirror whose PR numbers differ. A failed search is exit 1 with its error on stdout.
-pub fn item_pr(c: &Ctx, owner: &str) -> Gate {
-    match naming(c, Some(owner)) {
-        Ok(hits) => {
-            if let Some(p) = private_pr(&hits, &c.item) {
-                println!("{}", full(p));
-            }
-            Ok(())
-        }
-        Err(why) => {
-            println!("{why}");
-            Err(Stop::Exit(crate::land::cli::NO_ANSWER))
-        }
-    }
+/// `<owner>/<repo>#<n>` of the open Forgejo .dotfiles-private PR whose first "Item:" line names the item, if any: the
+/// overlay's other half. Forgejo only: the private repo lives there, under OWNER, its checkout's own, and GitHub's copy is
+/// a mirror whose PR numbers differ.
+pub fn item_pr(c: &Ctx, owner: &str) -> Result<Option<String>, String> {
+    naming(c, Some(owner)).map(|hits| private_pr(&hits, &c.item).map(full))
 }
 
 /// The first of HITS that is a Forgejo .dotfiles-private PR whose first "Item:" line names ITEM.
@@ -109,7 +98,7 @@ fn full(pr: &Value) -> String {
 
 /// PR is the one this landing merges.
 fn mine(c: &Ctx, pr: &Value) -> bool {
-    let forge = ["fj", "gh"][usize::from(c.fj.is_empty())];
+    let forge = if c.fj.is_empty() { "gh" } else { "fj" };
     text(pr, "forge") == forge && full(pr).eq_ignore_ascii_case(&c.pr_ref)
 }
 
@@ -243,6 +232,7 @@ fn line_refs(line: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Stop;
     use super::*;
     use crate::json;
 

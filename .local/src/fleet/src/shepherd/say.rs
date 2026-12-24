@@ -9,7 +9,6 @@ use super::rows::{self, Doc};
 use super::screen::idle_prompt;
 use super::sys;
 use super::Ctx;
-use crate::acct::park::sys::leave_mode;
 use crate::json::Value;
 
 /// The head of every nudge, its typed-prefixes.conf line: without it the nudge reads as the human,
@@ -20,24 +19,29 @@ use crate::call::EX_TEMPFAIL;
 const USAGE: &str =
     r#"usage: fleet-shepherd say <host>@<server>/%<pane>|<target> [--fact <fact>] "<text>""#;
 
-/// Whether the pane is in no tmux mode at an idle prompt. A pane on this machine in a mode (copy
-/// mode, the choose-tree picker, stacked) that no client shows, its session detached or its window
-/// not the current one, is left first with leave_mode (`copy-mode -q` resets every mode, where
-/// `send-keys -X cancel` does nothing in tree mode; ar-3949: hub/dotfiles:11 sat skipped 4.5h). A
-/// shown pane keeps its mode, and a worker's pane in one is not touched (leave_mode runs tmux
-/// here). The caller has checked the pane quiet.
+/// Whether the pane is in no tmux mode at an idle prompt. A pane in a mode (copy mode, the choose-tree
+/// picker, stacked) that no client shows, its session detached or its window not the current one, is
+/// left first with leave_mode on its own machine (`copy-mode -q` resets every mode, where `send-keys -X
+/// cancel` does nothing in tree mode; ar-3949: hub/dotfiles:11 sat skipped 4.5h). A shown pane keeps its
+/// mode. A worker's pane is left too: the shepherd moves between machines, and one it could not leave
+/// was never nudged, so never taken over (ar-11566: 5h STALLED). The caller has checked the pane quiet.
 pub fn pane_takes_keys(ctx: &Ctx, host: &str, server: &str, pane: &str) -> bool {
     let Some(st) = sys::pane_state(ctx, host, server, pane) else {
         return false;
     };
     if st.in_mode {
-        if host != "-" || st.shown || !leave_mode(&ctx.libs(), server, pane) {
+        if st.shown || !sys::leave_mode(ctx, host, server, pane) {
             return false;
         }
+        let on = if host == "-" {
+            String::new()
+        } else {
+            format!("{host}@")
+        };
         // Not the verb "takeover": stats.rs counts that verb, and this line is no takeover (ar-4619).
         note(
             ctx,
-            &format!("mode-left: {server}/{pane}: left its tmux mode on an unwatched pane"),
+            &format!("mode-left: {on}{server}/{pane}: left its tmux mode on an unwatched pane"),
         );
     }
     idle_prompt(&sys::capture(ctx, host, server, pane).unwrap_or_default())

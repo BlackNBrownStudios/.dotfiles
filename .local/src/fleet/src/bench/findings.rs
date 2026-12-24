@@ -850,8 +850,9 @@ pub fn health_rows(parts: &str, tags: &str) -> String {
 /// with live watches unprobed (2026-12-17, ar-10182). watch-companion-loop writes `.since` beside every
 /// reading, so with no `.since` and no reading in the lines the state has not begun: it began `now`.
 pub fn pending_tags(tags: &str, watches: &str, state: &str, now: i64) -> String {
-    let since =
-        |w: &str| watch::cat(&format!("{state}/{w}.since")).and_then(|s| s.parse::<i64>().ok());
+    let since = |w: &str| {
+        crate::text::cat(format!("{state}/{w}.since")).and_then(|s| s.parse::<i64>().ok())
+    };
     let lines: Vec<Vec<&str>> = tags
         .split_terminator('\n')
         .map(|l| l.split('\t').collect())

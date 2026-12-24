@@ -43,6 +43,19 @@ load 'run'
 }
 
 
+@test "a pass whose picks could not be read is FAILED at a closed gate, and the next pass is not" {
+  local d="$HOME/.local/state/agentctl/fleet-dispatch"
+  two_items
+  acct "main:pace::5 points over its weekly pace (17% used, 7% of its week gone, 5 points of slack)"
+  DRY=0 run store_fails day-picks cmd_run
+  assert_equal "$(outcome)" FAILED
+  grep -q 'outcome=FAILED why: could not judge the new rows (the open rows could not all be read' "$d/activity.log" ||
+    fail "$(cat "$d/activity.log")"
+  DRY=0 run cmd_run
+  assert_equal "$(outcome)" BLOCKED
+}
+
+
 # 2026-11-11 (ar-1675): the judge's daily cap led every gated pass's reason, so the Stopped line,
 # hub Home and the queue-starved red named the judge's budget instead of the account hold.
 @test "a pass a gate held: the gate is the reason and the Stopped line" {
@@ -119,7 +132,7 @@ load 'run'
   stub judge-stub 'exit 7'
   run cmd_fill --wake
   assert_failure
-  assert_output --partial 'promote: 1 row(s) queued, but the judge failed on others'
+  assert_output --partial 'promote: 1 row(s) queued, but could not judge the new rows ('
 }
 
 

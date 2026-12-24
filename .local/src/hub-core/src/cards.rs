@@ -1121,9 +1121,13 @@ pub fn projects(p: &crate::projects::Projects) -> Card {
     )
 }
 
-/// Board: every open row on the boards, held ones left out, the feed's `totals` (`tasks::Totals`,
-/// the waybar hover's `all lanes` count too), the rows the Tasks table lists. Late rows (past their `#due`) and rows the human
-/// asked for that nothing has started come first.
+/// The `board` card's title: the tab it counts and opens.
+const BOARD_TITLE: &str = "Tasks";
+
+/// Tasks: every open row on the boards, held ones left out, the feed's `totals.open`
+/// (`tasks::Totals`), the rows the Tasks table lists. Its id stays `board`, which saved `?cards=`
+/// lists name; Board is the chain's word for the agent backlog (`totals.backlog`). Late rows (past
+/// their `#due`) and rows the human asked for that nothing has started come first.
 pub fn board(f: &crate::tasks::Feed) -> Card {
     use crate::tasks::Row;
     let today = f.day.as_str();
@@ -1149,7 +1153,7 @@ pub fn board(f: &crate::tasks::Feed) -> Card {
     let Some(t) = &f.totals else {
         return Card::failed(
             "board",
-            "Board",
+            BOARD_TITLE,
             "",
             "notes board --json has no totals: rebuild notes",
         );
@@ -1158,8 +1162,8 @@ pub fn board(f: &crate::tasks::Feed) -> Card {
     let (n_late, n_asked) = (at(Level::Red), at(Level::Warn));
     let mut c = Card::new(
         "board",
-        "Board",
-        "open tasks on every sheet, human and agent (notes board), never an epic, a parked agent row or a row held to a later date, so it is the bar's A + H; requested is asked \
+        BOARD_TITLE,
+        "open tasks on every sheet, human and agent (notes board), never an epic, a parked agent row or a row held to a later date; the chain's Board is a smaller count, only the agent rows no queue item has picked up; requested is asked \
          for and not started, late is past its due day; sprint is the \
          release windows' rows still open of the rows they hold, left out when none is recorded",
     )
@@ -1280,7 +1284,7 @@ pub fn main_red(home: &crate::home::Home) -> Card {
 }
 
 /// The card order on every surface. Needs you and Main red lead the widgets; Home draws only its
-/// site's cards of it (`home`): Needs you, Board and Projects on the web, Board and Projects in
+/// site's cards of it (`home`): Needs you, Tasks and Projects on the web, Tasks and Projects in
 /// the TUI, whose Needs you is its list. After Needs you and Health, Flow sums the work chain on
 /// one card and the cards follow it, inbox to done (`chain.rs`, the Home head's order); Trader
 /// sits beside Costs, money in beside money out.
@@ -1450,7 +1454,7 @@ pub fn grid(r: &Reads) -> Vec<Card> {
             None => Card::reading("inbox", "Inbox"),
             Some(rail) => inbox(rail),
         },
-        one(r.board, "board", "Board", board),
+        one(r.board, "board", BOARD_TITLE, board),
         one(r.queue, "queue", "Queue", |q| queue(q, r.pipeline, r.now)),
         one(r.sessions, "sessions", "Sessions", |s| {
             let waits = r.waits.unwrap_or(Err("Home not read"));

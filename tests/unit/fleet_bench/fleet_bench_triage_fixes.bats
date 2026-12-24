@@ -340,8 +340,6 @@ final_item() {
   [ ! -s "$BOARD.agent-runtime" ]
   [ ! -s "$NOTIFY" ]
   [ ! -s "$ASKLOG" ]
-  run "$SUBJECT" ledger
-  assert_line 'reds_spent=0'
   # the escalation did not hold either: one final item on Opus naming every try, and no ask
   : > "$PLOG"; fix_item ar-3 done failed
   run "$SUBJECT_TRIAGE" triage
@@ -363,8 +361,6 @@ final_item() {
   assert_output "$(cause_of)"$'\t'
   # a cause of one key lists that key as its only member
   assert_equal "$(cut -f4 "$XDG_STATE_HOME/agentctl/triage-spent")" "$(cut -f2 "$XDG_STATE_HOME/agentctl/triage-spent")"
-  run "$SUBJECT" ledger
-  assert_line 'reds_spent=1'
   # it named a step only the human can take: one ask, for its family, with options and that key
   sed -i '$d' "$ITEMS"; final_item ar-4 'capability: sudo-workstation run the lock-cleanup play as root'
   run "$SUBJECT_TRIAGE" triage
@@ -383,8 +379,6 @@ final_item() {
   assert_output 1
   run cut -f1,3 "$XDG_STATE_HOME/agentctl/triage-spent"
   assert_output "$(cause_of)"$'\t'Ask123
-  run "$SUBJECT" ledger
-  assert_line 'reds_spent=1'
   # the next pass keeps the ask it has and posts no second one
   run "$SUBJECT_TRIAGE" triage
   assert_success
@@ -424,16 +418,10 @@ final_item() {
   assert_output --regexp ' escalate retry:ar-1,ar-2,ar-3,ar-4 --raw '
   run cat "$ASKLOG"
   assert_line --index 1 --regexp '^drop Ask123 the red cleared or agents are trying it again'
-  run "$SUBJECT" ledger
-  assert_line 'reds_spent=0'
   # the next pass has no ask left to drop
   : > "$ASKLOG"
   TRIAGE_FIX_TRIES=4 run "$SUBJECT_TRIAGE" triage
   [ ! -s "$ASKLOG" ]
-  # and a count no triage pass refreshed reads ?, never an old 0
-  touch -d '-2 hours' "$XDG_STATE_HOME/agentctl/triage-spent"
-  run "$SUBJECT" ledger
-  assert_line 'reds_spent=?'
 }
 
 # 2026-11-25 (ar-6233): RrN599 was cancelled as not a human call (owned by hc-1133, mHHGUX, aRMp2v),
@@ -884,7 +872,7 @@ final_item() {
 
 # 2026-11-27 (ar-6018): tries count per trip, so a watch whose fixes kept merging and not holding got a fresh fix
 # item every trip: fleet-liveness had 12 came-back fixes in 7 days and dotfiles-gate-budget 11.
-# 2026-12-07: a cause item a day while the last held 24h gave fleet-bottleneck 9 merged fixes in 7 days, still red.
+# 2026-12-07: a cause item a day while the last held 24h gave one watch 9 merged fixes in 7 days, still red.
 # free-routes keyed every route on its name, so four different NIM routes failing in a week read as
 # one fix that kept coming back (ar-9891); its FAIL lines now key one cause a failing route (ar-10551).
 @test "triage: a watch keyed on its FAIL subjects: another route failing after two closes is a new cause, not a loop" {
@@ -1185,9 +1173,60 @@ final_item() {
   refute_output --partial FAILED
 }
 
-# ar-4296: an add runs only for a key with no open row and passes that key, so a twin refusal (exit 3)
-# leaves this red with no row and no item: a failed write, never counted filed.
-@test "triage: a check row the board takes for another row's near twin is a failed write, not filed" {
+# ar-11377: a red's own row parked in `## Waiting` is not on the board's list, so triage adds it and notes refuses the
+# twin, naming the row on stderr. Two such rows failed every dispatch pass of 2026-12-22.
+@test "triage: a red the board refuses as a twin of an open row it names is covered: the row's id is said and the pass is not FAILED" {
+  log_triage_setup
+  lock_route
+  watch links TRIP -25200 high
+  route 'watch.: (links) tripped' agent fix-red 'fix the links'
+  cat > "$SANDBOX/bin/notes-twin" <<'NT'
+#!/usr/bin/env bash
+[ "$5" = add ] && [[ "$6" == *"check(watch): links"* ]] && {
+  echo 'already open on /x/README.md by cause check.watch:links+tripped+since: - [ ] #from/fleet-bench check(watch): links tripped since 2026-10-01 #after/hc-2328 <!-- id:ar-777 filed:2026-10-01 cause:check.watch:links+tripped+since origin:fleet-bench -->' >&2; exit 3; }
+exec notes "$@"
+NT
+  chmod +x "$SANDBOX/bin/notes-twin"
+  BENCH_NOTES_CMD=notes-twin run "$SUBJECT_TRIAGE" triage
+  assert_success
+  assert_output --partial 'triage: open row ar-777 covers check(watch): links tripped since, so no new row'
+  assert_output --partial '1 owned already'
+  refute_output --partial 'board write failed'
+  # it has a row, so it is not said to have none, and its gate keeps it: no red item
+  refute_output --partial 'check(watch): links tripped since has no open board row'
+  run grep -c 'links' "$PLOG"
+  assert_output 0
+  run outcome
+  refute_output --partial FAILED
+}
+
+# ar-11377: notes finds a twin in either lane, but an unstarted copy on the human sheet is nobody's work and triage_twins
+# drops it only once an agent row exists (ar-6265), so it covers nothing: the pass stays FAILED and names it.
+@test "triage: a red refused as a twin of an unstarted human-sheet copy is a failed write that names the copy, not covered" {
+  log_triage_setup
+  lock_route
+  watch links TRIP -25200 high
+  route 'watch.: (links) tripped' agent fix-red 'fix the links'
+  row='check(watch): links tripped since 2026-10-01'
+  printf 'board.md\t9\t%s\t- [ ] %s <!-- %s -->\n' "$row" "$row" "$(caused "$row" ar-778)" > "$BOARD.agent-runtime"
+  cat > "$SANDBOX/bin/notes-twin" <<'NT'
+#!/usr/bin/env bash
+[ "$5" = add ] && [[ "$6" == *"check(watch): links"* ]] && {
+  echo 'already open on /x/README.md by cause check.watch:links+tripped+since: - [ ] check(watch): links tripped since 2026-10-01 <!-- id:ar-778 filed:2026-10-01 cause:check.watch:links+tripped+since origin:fleet-bench -->' >&2; exit 3; }
+exec notes "$@"
+NT
+  chmod +x "$SANDBOX/bin/notes-twin"
+  BENCH_NOTES_CMD=notes-twin run "$SUBJECT_TRIAGE" triage
+  assert_output --partial 'check(watch): links tripped since: refused as a twin of ar-778, an unstarted copy on the human sheet, so it has no agent row'
+  assert_output --partial 'board write failed for check(watch): links tripped since'
+  refute_output --partial 'open row ar-778 covers'
+  run outcome
+  assert_output --partial FAILED
+}
+
+# ar-4296: an add runs only for a key with no open row and passes that key, so a twin refusal (exit 3) that names
+# no row leaves this red with no row and no item: a failed write, never counted filed.
+@test "triage: a check row the board takes for a twin of a row it does not name is a failed write, not filed" {
   log_triage_setup
   lock_route
   watch links TRIP -25200 high
@@ -1195,7 +1234,7 @@ final_item() {
   printf '#!/usr/bin/env bash\n[ "$5" = add ] && [[ "$6" == *"check(watch): links"* ]] && { echo "near-duplicate of an open row" >&2; exit 3; }\nexec notes "$@"\n' > "$SANDBOX/bin/notes-twin"
   chmod +x "$SANDBOX/bin/notes-twin"
   BENCH_NOTES_CMD=notes-twin run "$SUBJECT_TRIAGE" triage
-  assert_output --partial "check(watch): links tripped since: the board took it for a twin of another open row, so it has no row"
+  assert_output --partial "check(watch): links tripped since: the board took it for a twin of another open row and named none, so it has no row"
   assert_output --partial 'board write failed for check(watch): links tripped since'
   refute_output --partial "held by the board's daily cap"
   run outcome

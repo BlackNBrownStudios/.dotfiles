@@ -8,6 +8,7 @@
 use super::facts::{lines, values};
 use crate::ere::Ere;
 use crate::json::{self, Value};
+use agent_core::transcript::Commands;
 
 /// The commands of the Bash calls among transcript values `vals` (with `id`, that call's only):
 /// each call's `.input.command` when it is set.
@@ -36,19 +37,24 @@ pub fn bash_command(tx: &str, id: &str) -> String {
 }
 
 /// `<kind> <text>` of the first `gate` or `test` line of agent-panel's time-use.conf (`conf`, its
-/// text) whose text is in `cmd`, or None (no command, no match). A line is a kind word, then its
+/// text) whose text is in `cmd`; else `gate CI poll loop` for a loop its `poll` lines class a gate
+/// (ar-11283: such a loop's own output is its progress); else None. A line is a kind word, then its
 /// text with the blanks around it trimmed.
 fn gate_text(cmd: &str, conf: &str) -> Option<String> {
     if cmd.is_empty() {
         return None;
     }
-    lines(conf).find_map(|l| {
-        let l = l.trim_matches([' ', '\t']);
-        let (kind, text) = l.split_once([' ', '\t']).unwrap_or((l, ""));
-        let text = text.trim_matches([' ', '\t']);
-        (matches!(kind, "gate" | "test") && !text.is_empty() && cmd.contains(text))
-            .then(|| format!("{kind} {text}"))
-    })
+    lines(conf)
+        .find_map(|l| {
+            let l = l.trim_matches([' ', '\t']);
+            let (kind, text) = l.split_once([' ', '\t']).unwrap_or((l, ""));
+            let text = text.trim_matches([' ', '\t']);
+            (matches!(kind, "gate" | "test") && !text.is_empty() && cmd.contains(text))
+                .then(|| format!("{kind} {text}"))
+        })
+        .or_else(|| {
+            (Commands::of(conf).class(cmd, None) == "gate").then(|| "gate CI poll loop".to_string())
+        })
 }
 
 /// The first `<path>.output` after "Output is being written to: " in `s`, where the path holds no
@@ -233,6 +239,10 @@ mod tests {
             Some("test bats")
         );
         assert_eq!(gate_text("cargo build", CONF), None);
+        let conf = "poll /commits/ /status\n";
+        let poll = "while true; do curl -s $API/commits/abc/status; sleep 30; done";
+        assert_eq!(gate_text(poll, conf).as_deref(), Some("gate CI poll loop"));
+        assert_eq!(gate_text("curl -s $API/commits/abc/status", conf), None);
         assert_eq!(gate_text("", CONF), None);
     }
 

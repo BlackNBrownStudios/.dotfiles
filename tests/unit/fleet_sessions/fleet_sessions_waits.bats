@@ -1168,3 +1168,32 @@ load 'common'
   run wake_phrase < <(printf 'cron\tb7b7\t-\n'); assert_output 'a recurring cron b7b7'
   run wake_phrase </dev/null; assert_output ''
 }
+
+@test "end to end: a forgejo-only clone's open PR under a CI status poll is a gate wait, not LANDED (ar-11283)" {
+  # 2026-12-22 home-config-agent-1, PR #2672: the clone's one remote is `forgejo`, so no PR store key and no base were
+  # read, and its curl poll of the commit status was a plain job: LANDED 'clean, nothing on the branch'.
+  landed_fixture
+  export MAIN_CACHE="$SANDBOX/cache" SO_FORGEJO_HOSTS=fj.example
+  local g=(git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t) poll job
+  echo a > "$SANDBOX/wt/a.txt"; "${g[@]}" add a.txt; "${g[@]}" commit -q -m a
+  "${g[@]}" remote rename origin forgejo
+  "${g[@]}" remote set-url forgejo https://fj.example/o/r.git
+  rm "$LEDGER_DIR/prs.tsv"
+  printf 'feat/x\t9\tOPEN\tPENDING\t%s\t-\n' "$("${g[@]}" rev-parse HEAD)" > "$LEDGER_DIR/prs_fj.example_o_r.tsv"
+  # the class the shipped conf gives the poll (agent-panel's open_job: the Rust reader, held to this one by the golden)
+  poll='for i in $(seq 180); do J=$(curl -s -H "$H" $API/commits/d81ce70b/status); case "$(jq -r .state <<<"$J")" in success|failure) break;; esac; sleep $POLL_S; done'
+  job="$(python3 -I -c 'import importlib.util, sys
+spec = importlib.util.spec_from_file_location("burn", sys.argv[1]); burn = importlib.util.module_from_spec(spec); spec.loader.exec_module(burn)
+print(burn.time_use_class(sys.argv[3], burn.time_use_patterns(sys.argv[2])))' \
+    "$REPO_ROOT/.local/lib/agent-usage-burn.py" "$REPO_ROOT/.config/agent-panel/time-use.conf" "$poll")"
+  assert_equal "$job" gate
+  PANEL_STATUS=shell PANEL_JOB="$job" panel "$SANDBOX/wt" "$SANDBOX/plan.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  assert_equal "$(jq -c '[.bucket, .reason, .pr, .pr_state, .ci]' <<<"$output")" '["WORKING","shell","9","OPEN","PENDING"]'
+
+  # NEGATIVE CONTROL: the same shell classed a plain job is named as one, beside the PR that is still read
+  PANEL_STATUS=shell PANEL_JOB=jobs panel "$SANDBOX/wt" "$SANDBOX/plan.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_equal "$(jq -r .reason <<<"$output")" 'PR #9 CI running, background shell is not a gate or test'
+}

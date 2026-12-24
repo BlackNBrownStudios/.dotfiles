@@ -158,13 +158,14 @@ agent_bench_kpi{kpi="plans_unqueued",window="7d"} 0
 agent_bench_kpi{kpi="plan_rows_loose",window="7d"} 0
 agent_bench_kpi{kpi="routes_unresolved",window="7d"} 0
 agent_bench_kpi{kpi="reds_unfixed",window="7d"} 0
-agent_bench_kpi{kpi="step_age_p90_queued",window="7d"} 0
-agent_bench_kpi{kpi="step_age_p90_running",window="7d"} 0
-agent_bench_kpi{kpi="step_age_p90_review",window="7d"} 0
-# HELP agent_bench_kpi_limit Each KPI's threshold from kpi-thresholds.
+# HELP agent_bench_kpi_limit Each KPI's threshold, from kpi-thresholds or its constant (kpi.rs fixed_max).
 # TYPE agent_bench_kpi_limit gauge
 agent_bench_kpi_limit{kpi="ci_red_per_pr"} 1
 agent_bench_kpi_limit{kpi="runners_bad"} 2
+agent_bench_kpi_limit{kpi="dup_pairs"} 0
+agent_bench_kpi_limit{kpi="fn_over_cap"} 504
+agent_bench_kpi_limit{kpi="worktrees_held"} 40
+agent_bench_kpi_limit{kpi="worktrees_held_over_7d"} 20
 # HELP agent_bench_kpi_past 1 when a KPI is past its threshold, as fleet-bench judged it.
 # TYPE agent_bench_kpi_past gauge
 agent_bench_kpi_past{kpi="ci_red_per_pr"} 1
@@ -185,16 +186,16 @@ agent_bench_vital{question="cost",kpi="cost_per_merged_item"} 6
 agent_chain_wip{step="queued"} 0
 agent_chain_wip{step="running"} 0
 agent_chain_wip{step="review"} 0
-# HELP agent_chain_age_ratio Each step's age p90 over its bound in kpi-thresholds; past 1 is a bottleneck.
+# HELP agent_chain_age_ratio Each step's age p90 over its bound (step_age_bound: running and review); past 1 is a bottleneck.
 # TYPE agent_chain_age_ratio gauge
 # HELP agent_chain_score Each step's or stage's measure over its bound (fleet-bench pipeline): a step's age p90 or the minutes dispatch has been held; 1 or more is over.
 # TYPE agent_chain_score gauge
+agent_chain_score{step="running"} 0
+agent_chain_score{step="review"} 0
 # HELP agent_chain_moves Items each step took in and let out over the last hour, from the record.
 # TYPE agent_chain_moves gauge
 # HELP agent_chain_drift Queue items the record and the queue folders place at different steps.
 # TYPE agent_chain_drift gauge
-# HELP agent_chain_inbox_drift Lines the record holds in the inbox step against the lines the outbox and every ## Inbox hold, apart.
-# TYPE agent_chain_inbox_drift gauge
 PROM
 )"
 }

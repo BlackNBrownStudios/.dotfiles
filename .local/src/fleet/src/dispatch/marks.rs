@@ -20,7 +20,10 @@ use crate::queue::order::human_from;
 /// Why the gateway cannot serve a run now: its unauthenticated /health/readiness must answer status
 /// healthy with its database connected (budgets and keys live there). Unreadable refuses, as every
 /// gate does.
-fn gateway_why(harnesses: &str, fetch: impl Fn(&str) -> Option<String>) -> Option<String> {
+pub(crate) fn gateway_why(
+    harnesses: &str,
+    fetch: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
     let map = harness_map(harnesses);
     let Some(url) = map.at("gateway").at("url").as_str() else {
         return Some(format!(
@@ -62,7 +65,7 @@ fn queued_items() -> Vec<Value> {
 fn set(slug: &str, pairs: &[&str]) -> bool {
     let mut args = vec!["set", slug];
     args.extend_from_slice(pairs);
-    sys::queue_ran(sys::queue(&args)).code == 0
+    sys::call_ran(sys::queue(&args)).code == 0
 }
 
 /// outside_mark: another open red ("cluster <fleet-shepherd infra>" for cluster work) is recorded as

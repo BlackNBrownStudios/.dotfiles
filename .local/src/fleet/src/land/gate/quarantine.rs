@@ -99,7 +99,7 @@ fn owned(report: &Value, rows: &[String]) -> String {
     by.iter()
         .map(|(row, tests)| {
             let shown = tests[..tests.len().min(NAMED)].join(", ");
-            let more = ["", ", ..."][usize::from(tests.len() > NAMED)];
+            let more = if tests.len() > NAMED { ", ..." } else { "" };
             format!("{row} owns {} ({shown}{more}); ", tests.len())
         })
         .collect()

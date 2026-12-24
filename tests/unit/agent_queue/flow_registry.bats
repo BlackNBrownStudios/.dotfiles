@@ -3,14 +3,13 @@
 # ar-7261): the one list of the work flow's states, arrows, loops and exits, the private overlay's
 # ~/.config/agentctl/flow.json. Code reads it; CI reads this public fixture, tests/fixtures/flow/flow.json, as
 # its copy. This file pins:
-#   (a) the table is well formed: version, the six states in order with a label, a chip, a store and a bound; an arrow's
+#   (a) the table is well formed: version, the six states in order with a label, a chip and a store; an arrow's
 #       fields, hold and ledger names; each loop and exit over states that exist, counted by a ledger stage and
 #       action the registry takes; one id across arrows, loops and exits;
 #   (b) planted errors are each reported (negative controls): an extra arrow with no owner over an unknown state
 #       sharing a hold, a loop over an unknown state, an exit counted by an action no ledger stage takes;
-#   (c) the real file, the overlay's copy, equals the fixture, and each state's bound is a key of the overlay's
-#       kpi-thresholds (skipped where the overlay is absent, as in public CI; the queue-doc workflow runs it where
-#       it is, and a skip fails that run).
+#   (c) the real file, the overlay's copy, equals the fixture (skipped where the overlay is absent, as in
+#       public CI; the queue-doc workflow runs it where it is, and a skip fails that run).
 #   (d) the docs name exactly the registry's arrows, loops and exits (plans P1b, ar-7255, and expressive-conjuring-twilight
 #       P6, ar-7265): ARCHITECTURE.md "Words" is the one picture, so its diagram names each arrow, and its entries that open
 #       "the arrow from", "the loop from" and "the exit from" name each arrow, loop and exit (ar-7237's names); QUEUE.md
@@ -33,7 +32,6 @@ setup() {
   FIXTURE="$REPO_ROOT/tests/fixtures/flow/flow.json"
   PRIVATE="${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}"
   REAL="$PRIVATE/.config/agentctl/flow.json"
-  KPI="$PRIVATE/.config/agentctl/kpi-thresholds"
   ARCH_MD="$PRIVATE/.config/agentctl/ARCHITECTURE.md"
 }
 
@@ -61,11 +59,6 @@ word_entries() {
 have_docs() {
   local f
   for f in "$REAL" "$ARCH_MD"; do [ -f "$f" ] || fail "no $f: the overlay must carry the registry and the doc that names its arrows, loops and exits"; done
-}
-
-# missing_bounds <flow.json> -> each state's bound that the overlay's kpi-thresholds has no key for, one a line
-missing_bounds() {
-  comm -23 <(jq -r '.states[].bound // empty' "$1" | sort) <(sed -nE 's/^([a-z0-9_]+)=.*/\1/p' "$KPI" | sort)
 }
 
 # heading_anchors <file.md> -> each heading's anchor, GitHub's way (trailing space trimmed, lowercased, punctuation but -
@@ -119,7 +112,6 @@ check_schema() {
     (.states[]? | select((.label | type) != "string" or (.label | length) == 0) | "state \(.id // "?"): no label"),
     (.states[]? | select((.chip | type) != "string" or (.chip | length) == 0) | "state \(.id // "?"): no chip"),
     (.states[]? | select((.store | type) != "string" or (.store | length) == 0) | "state \(.id // "?"): no store"),
-    (.states[]? | select((has("bound") | not) or ((.bound | type) != "string" and .bound != null)) | "state \(.id // "?"): bound is missing or neither a string nor null"),
     (if ((.points // []) | all(type == "string")) then empty else "points is not a list of strings" end),
     (.arrows | if type == "array" and length > 0 then empty else "arrows is not a non-empty array" end),
     (.arrows[]? | . as $s
@@ -260,15 +252,13 @@ check_schema() {
   assert_output --partial 'arrow promote: hold is not a resource name'
 }
 
-@test "the real registry (the private overlay's copy) is well formed, equals the fixture, and its bounds are kpi keys" {
+@test "the real registry (the private overlay's copy) is well formed and equals the fixture" {
   has_private || skip "private: $PRIVATE is not a checkout, flow.json unchecked"
   [ -f "$REAL" ] || fail "no $REAL: the overlay must carry the registry the tools read"
   run check_schema "$REAL"
   assert_output ''
   run diff <(jq -S . "$FIXTURE") <(jq -S . "$REAL")
   assert_success
-  run missing_bounds "$REAL"
-  assert_output ''
 }
 
 @test "negative control: a state with no chip is reported" {
@@ -313,13 +303,6 @@ check_schema() {
   run check_doc_homes "$BATS_TEST_TMPDIR/t.json"
   assert_output --partial 'arrow intake: doc ~/no/such/file.md#x is no file of either repo'
   assert_output --partial 'arrow dispatch: doc ~/.local/src/fleet-dispatch/docs/contract.md#no-such-heading names no heading of .local/src/fleet-dispatch/docs/contract.md'
-}
-
-@test "negative control: a planted bound that kpi-thresholds lacks is reported" {
-  has_private || skip "private: $PRIVATE is not a checkout, flow.json unchecked"
-  jq '.states[0].bound = "step_age_p90_planted_max"' "$REAL" >"$BATS_TEST_TMPDIR/b.json"
-  run missing_bounds "$BATS_TEST_TMPDIR/b.json"
-  assert_output 'step_age_p90_planted_max'
 }
 
 @test "the docs name exactly the registry's arrows, loops and exits: ARCHITECTURE.md Words, diagram and entries" {

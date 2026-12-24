@@ -84,7 +84,7 @@ pub(crate) fn add<'a>(vs: impl IntoIterator<Item = &'a Value>) -> Value {
         })
 }
 
-/// scorecard.sh's bottleneck_bound: the value of the last `key=` line, when it is a plain decimal
+/// The value of the last `key=` line, when it is a plain decimal
 /// (`^[0-9]+(\.[0-9]+)?$`); none when the key is unset or its value is anything else.
 pub(crate) fn kv_last<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     let v = text
