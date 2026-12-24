@@ -332,9 +332,9 @@ burn() {
   assert_equal "$(burn '[.by_kind.worktree.sessions, .by_kind.worktree.turns > .by_kind.worktree.sessions]')" '[1,true]'
 }
 
-@test "burn: cache writes are attributed to first turn, idle gap, compaction or flow" {
-  assert_equal "$(burn '.cache_write_by_cause | map_values(.cache_write)')" \
-    '{"first-turn":54000,"idle-over-1h":51000,"after-compaction":20000,"in-flow":4000}'
+@test "burn: cache writes are attributed to a start, an idle gap, compaction or new text" {
+  assert_equal "$(burn '[.lanes[].cache_write_by_cause | to_entries[] | {(.key): .value.tokens}] | add')" \
+    '{"start":54000,"compaction":20000,"idle_expiry":51000,"tail":1000,"subagent_start":3000}'
   assert_equal "$(burn '.idle_wakes_by_trigger')" '{"peer-message":{"wakes":1,"cache_write":51000}}'
   assert_equal "$(burn '.compactions')" '1'
 }
@@ -440,7 +440,7 @@ burn_sorted() {
   burn_home
   # From 02:00 the worktree session's first response in the window is m3, 2h into it: only the
   # headless call (03:00, its session's first) counts.
-  run bash -c "TZ=UTC '$AU' burn --days 0.9166667 --before 2026-01-02T00:00:00+00:00 --json | jq -c '[.first_turn_context.sessions, .cache_write_by_cause[\"first-turn\"].cache_write]'"
+  run bash -c "TZ=UTC '$AU' burn --days 0.9166667 --before 2026-01-02T00:00:00+00:00 --json | jq -c '[.first_turn_context.sessions, ([.lanes[].cache_write_by_cause.start.tokens // 0] | add)]'"
   assert_output '[1,4000]'
   # Negative control: the whole day sees the session start, so it counts.
   assert_equal "$(burn '.first_turn_context.sessions')" '2'

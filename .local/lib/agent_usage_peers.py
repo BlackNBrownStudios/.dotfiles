@@ -23,7 +23,7 @@ def peers_line(peers):
 
 
 SHARD_SCHEMA = 2   # 2: lanes; a peer on 1 is named unread, never merged without them
-SHARD_COUNTERS = ("kind", "model", "cw_cause", "trigger", "idle_wakes", "mix", "session", "lanes")
+SHARD_COUNTERS = ("kind", "model", "trigger", "idle_wakes", "mix", "session", "lanes")
 SHARD_SUMS = ("every_unrecorded", "wait_calls", "wait_ctx", "compactions")
 SHARD_MERGED = SHARD_COUNTERS + SHARD_SUMS + ("first_ctx", "every_kind", "first_parts", "every_parts",
                                               "meta", "kind_files", "tok", "h2c")

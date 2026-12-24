@@ -107,7 +107,6 @@ SCRIPT_READ_LIMIT = 64 * 1024  # time_use.rs reads the same limit
 TIME_USE_END = r"($|[^\w.])"
 MIX = ("investigate", "wait", "write", "reply")
 IDLE_LONG = 3600     # the prompt cache TTL these sessions request ("1h")
-IDLE_SHORT = 300     # the default cache TTL
 ITEM_LEAD = 600      # seconds a session may start before its item records `started:`
 CONTINUED = "This session is being continued"  # a compaction summary's opening words
 
@@ -441,19 +440,9 @@ def scan(path, start, end, acc):
                 sess["first_turn_context"] = ctx
                 if req is not None:
                     acc["first_parts"].add(ctx, *req)
-                cause = "first-turn"
-            elif after_compact:
-                cause = "after-compaction"
-            elif gap is not None and gap > IDLE_LONG:
-                cause = "idle-over-1h"
+            elif not after_compact and gap is not None and gap > IDLE_LONG:
                 acc["idle_wakes"][pending]["wakes"] += 1
                 acc["idle_wakes"][pending]["cache_write"] += cw
-            elif gap is not None and gap > IDLE_SHORT:
-                cause = "idle-5m-to-1h"
-            else:
-                cause = "in-flow"
-            acc["cw_cause"][cause]["turns"] += 1
-            acc["cw_cause"][cause]["cache_write"] += cw
             acc["trigger"][pending]["turns"] += 1
             acc["trigger"][pending]["context"] += ctx
             after_compact = False
@@ -1094,7 +1083,7 @@ def burn_window(ap, a):
 
 def scan_burn(proj_root, start, end):
     """Scan every transcript under proj_root touched in the window -> the accumulator."""
-    acc = {"kind": defaultdict(Counter), "model": defaultdict(Counter), "cw_cause": defaultdict(Counter),
+    acc = {"kind": defaultdict(Counter), "model": defaultdict(Counter),
            "trigger": defaultdict(Counter), "idle_wakes": defaultdict(Counter), "first_ctx": [],
            "mix": defaultdict(Counter), "session": defaultdict(Counter), "meta": {},
            "first_parts": Parts(), "every_parts": Parts(), "every_kind": Counter(), "every_unrecorded": 0,
@@ -1265,7 +1254,6 @@ def burn_report_tail(start, end, acc, d, roll, ctx_all, env, home):
         "by_origin": {k: {**v, "cost_usd": round(v["cost_usd"], 2) if d else None} if k != "subagent" else dict(v)
                       for k, v in sorted(roll.by_origin.items(), key=lambda x: (-x[1]["cost_usd"], -x[1]["context"], x[0]))},
         "by_session": roll.sessions,
-        "cache_write_by_cause": {k: dict(v) for k, v in sorted(acc["cw_cause"].items(), key=lambda x: (-x[1]["cache_write"], x[0]))},
         "idle_wakes_by_trigger": {k: dict(v) for k, v in sorted(acc["idle_wakes"].items(), key=lambda x: (-x[1]["wakes"], x[0]))},
         "turns_by_trigger": {k: dict(v) for k, v in sorted(acc["trigger"].items(), key=lambda x: (-x[1]["context"], x[0]))},
         "compactions": acc["compactions"], "hand_to_compact": hand_to_compact(acc["h2c"], acc["meta"], start, end),
@@ -1358,7 +1346,6 @@ def print_burn_sessions(out, top, sort):
             v["first_turn_context"] or "-", len(v["merged_prs"]),
             "-" if v["cost_per_merged_pr"] is None else f"{v['cost_per_merged_pr']:,.2f}")))
     print()
-    burn_table("cache write by cause", out["cache_write_by_cause"], ["turns", "cache_write"])
     burn_table("wakes after an idle gap over 1h, by trigger", out["idle_wakes_by_trigger"], ["wakes", "cache_write"])
     burn_table("turns by trigger", out["turns_by_trigger"], ["turns", "context"])
     print("dream runs by night: " + (", ".join(f"{k} {v}" for k, v in out["dream_runs_by_night"].items()) or "none"))
