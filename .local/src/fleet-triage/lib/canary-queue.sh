@@ -170,9 +170,8 @@ canary_lane_queue() {
   else tasks=$(canary_tasks) || return 1; fi
   [ -z "${only_pts:-}" ] || tasks=$(jq -c --arg p ",$only_pts," 'select(. as $t | $p | contains("," + ($t.pts | tostring) + ","))' <<<"$tasks")
   [ -z "${only_ids:-}${only_pts:-}" ] || [ -n "$tasks" ] || { say "canary queue: no task matches ${only_ids:+--task $only_ids }${only_pts:+--pts $only_pts}"; return 2; }
-  [ -n "$tasks" ] || return 0   # no set yet: nothing to run, and nothing to say on every retro
   tasks=$(canary_lane_tasks "$tasks" "$harness" "$model" "$effort" "$ctx" "${only_ids:-}") || { say "canary: the scores are unreadable, so nothing is queued${label:+ for $label}"; return 1; }
-  [ -n "$tasks" ] || return 0   # every harvested task already ran on this lane
+  [ -n "$tasks" ] || return 0   # no set yet, or every harvested task already ran on this lane: nothing to run or say
   week=$(canary_week)
   canary_known_load || { say "canary: the queue is unreadable, so nothing is queued${label:+ for $label}"; return 1; }
   # A harness lane replays only the tasks its harness may run: with a project allowlist (ocfree:
@@ -241,33 +240,6 @@ canary_ablation_take() {
   done
 }
 
-# canary_pair_due -> one line a model of the pair set (BENCH_CANARY_PAIRS, plan pasted-content-id-64a8-g-q-parallel-robin
-# P4) that owes a run under the Claude Code version installed here (BENCH_CLAUDE_VERSION_CMD), "<model>|<effort><TAB><id,id>":
-# a task is due on a model while no graded run of it on that model and effort under that version or a later one ran (a fail
-# is a run), so each new version runs every model of the set on the same tasks, old model against new, and a model added to
-# the set runs under the current one. A run whose version is unknown (cc_version null: no transcript) counts as run, since a
-# rerun would read none either, and so does one under a later version (a host that updated first); a row scored before
-# cc_version existed (no key) does not. So a task re-queues only for a version newer than every run of it, never weekly. Its lanes are claude lanes like any other (title and slug carry the week), so a version that
-# changes mid-week runs the next week, at most once a week. Nothing with no set; says what is wrong and returns 1 with a
-# malformed set (exit 5 from jq), an unknown version or unreadable scores.
-canary_pair_due() {
-  [ -r "$BENCH_CANARY_PAIRS" ] || return 0
-  local v
-  v=$($BENCH_CLAUDE_VERSION_CMD 2>/dev/null | awk 'NR == 1 {print $1}')
-  [[ "$v" =~ ^[0-9]+(\.[0-9]+)+$ ]] || { echo "the Claude Code version is unknown ($BENCH_CLAUDE_VERSION_CMD printed none)"; return 1; }
-  jq -nr --slurpfile k "$(kpi_canary)" --slurpfile p "$BENCH_CANARY_PAIRS" --arg v "$v" "$JQ_LIB"'$p[0] as $cfg
-    | if ($cfg.tasks | type == "array" and length > 0 and all(type == "string" and test("^[A-Za-z0-9][A-Za-z0-9_-]*$")))
-        and ($cfg.models | type == "array" and length > 0 and all(type == "string" and test("^claude-[a-z0-9.-]+$")))
-        and ($cfg.effort | IN("low", "medium", "high", "xhigh", "max")) then . else "" | halt_error(5) end
-    | ($v | split(".") | map(tonumber)) as $vv
-    | [$k | canary_graded | .[] | select((.harness // "claude") == "claude" and canary_ran and has("cc_version")
-        and (.cc_version == null or ((.cc_version | tostring | split(".") | map(tonumber? // 0)) >= $vv))
-        and (.effort // "") == $cfg.effort and (.context // "") == "")] as $ran
-    | $cfg.models[] as $m
-    | [$cfg.tasks[] as $t | select(any($ran[]; .id == $t and .model == $m) | not) | $t] | select(length > 0)
-    | "\($m)|\($cfg.effort)\t\(join(","))"' || { [ $? = 5 ] && echo "the pair set $BENCH_CANARY_PAIRS needs models (full Claude ids), tasks (ids) and an effort" || echo "the canary scores are unreadable"; return 1; }
-}
-
 # canary_queue_top_up <max> -> queues at most <max> of this week's missing canary items, one task a lane a round
 # across the claude baseline lane and each lane in BENCH_CANARY_LANES (`harness model [effort]` a line, #
 # comments) that has room, so the few queued at once run across lanes together instead of one lane's whole
@@ -276,13 +248,13 @@ canary_pair_due() {
 # repeated slug is said and skipped. fleet-dispatch calls it (canary_top_up) to keep DISPATCH_CANARY_KEEP canaries queued; the
 # weekly retro queues none. The context ablation's due cells (canary_ablation_due) are one lane of it, right after the baseline
 # since its report has a date, taking one cell a round so the other lanes keep their share, then each model the pair set owes
-# a run (canary_pair_due), a lane of its due tasks; only dispatch's pull may add a
+# a run (`fleet-bench store canary-pair-due`), a claude lane of its due tasks; only dispatch's pull may add a
 # canary (QUEUE.md "Admission"), so this top-up is the ablation's one door. Says one line a lane that queued (the ablation as one), and returns 1
 # when a lane could not be queued; an ablation set or cell that cannot be queued is said but fails nothing, since a failed top-up
 # is asked again every pass (fleet-dispatch canary_idle) and one bad registered set would hold that for the whole experiment.
 canary_queue_top_up() {
   local left=$1 h m e why label lane entry got rc=0 round cell ids
-  local -A lanes=() queued=() dead=() due=() pair=()
+  local -A lanes=() queued=() dead=() due=()
   local -a active=("||") cells=()
   # An earlier week's queued items go first: they hold floor slots for lanes that no longer replay them.
   canary_retire || say "canary: could not retire every earlier week's run"
@@ -293,10 +265,8 @@ canary_queue_top_up() {
   if ! cell=$(canary_ablation_due); then say "canary: $cell, so no ablation cell is queued"
   elif [ -n "$cell" ] && ! why=$($BENCH_ROOM_CMD 2>&1); then say "canary: the ablation not queued, no Claude account has room${why:+: $why}"
   elif [ -n "$cell" ]; then active+=(ablation); while IFS=$'\t' read -r entry ids; do due[$entry]=$ids; cells+=("$entry"); done <<<"$cell"; fi
-  # bounded: one line a model of the registered pair set
-  if ! cell=$(canary_pair_due); then say "canary: $cell, so no pair run is queued"
-  elif [ -n "$cell" ] && ! why=$($BENCH_ROOM_CMD 2>&1); then say "canary: the pair runs not queued, no Claude account has room${why:+: $why}"
-  elif [ -n "$cell" ]; then while IFS=$'\t' read -r entry ids; do pair[$entry]=$ids; active+=("pair|$entry"); done <<<"$cell"; fi
+  # bounded: one line a model of the registered pair set (fleet src/bench/canary_cmd/pairs.rs, which says why it asks none)
+  while IFS=$'\t' read -r entry ids; do due[$entry]=$ids; active+=("$entry"); done < <(bench_store canary-pair-due --canary "$(kpi_canary)" --room "$BENCH_ROOM_CMD")
   if [ -r "$BENCH_CANARY_LANES" ]; then
     CANARY_HOLDS=$($BENCH_HOLDS_CMD 2>/dev/null | jq -ce 'objects' 2>/dev/null) || CANARY_HOLDS=null   # the provider holds canary_source_why reads, once a top-up
     while read -r h m e _ <&3 || [ -n "$h" ]; do
@@ -319,8 +289,7 @@ canary_queue_top_up() {
       [ -z "${dead[$entry]:-}" ] || continue
       IFS='|' read -r h m e <<<"$entry"
       if [ "$entry" = ablation ]; then canary_ablation_take   # one cell a round, as one lane
-      elif [ "$h" = pair ]; then only_ids=${pair[$m|$e]} CANARY_QUIET=1 canary_lane_queue claude "$m" "$e" 1 || { dead[$entry]=1; rc=1; continue; }; got=$CANARY_ADDED
-      else CANARY_QUIET=1 canary_lane_queue "$h" "$m" "$e" 1 || { dead[$entry]=1; rc=1; continue; }; got=$CANARY_ADDED; fi
+      else only_ids=${due[$entry]:-} CANARY_QUIET=1 canary_lane_queue "$h" "$m" "$e" 1 || { dead[$entry]=1; rc=1; continue; }; got=$CANARY_ADDED; fi
       [ "$got" -gt 0 ] || { dead[$entry]=1; continue; }   # the lane's week is all queued
       queued[$entry]=$(( ${queued[$entry]:-0} + got )); left=$(( left - got )); round=1
     done

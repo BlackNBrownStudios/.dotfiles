@@ -844,8 +844,8 @@ echo "$2: room"; exit 0
   lane() { jq -c --arg t "check(canary): greet $week claude/$1@medium" 'select(.title == $t) | [.model, .effort, .priority]' "$CQ"/*.json; }
   run "$SUBJECT_TRIAGE" canary queue --max 9
   assert_success
-  assert_line "fleet-bench: canary: 1 queued for $week (pair/claude-opus-5-5@medium)"
-  assert_line "fleet-bench: canary: 1 queued for $week (pair/claude-opus-5-6@medium)"
+  assert_line "fleet-bench: canary: 1 queued for $week (claude/claude-opus-5-5@medium)"
+  assert_line "fleet-bench: canary: 1 queued for $week (claude/claude-opus-5-6@medium)"
   assert_equal "$(lane claude-opus-5-6)" '["claude-opus-5-6","medium","low"]'
   assert_equal "$(ls "$CQ"/*.json | wc -l)" 3
   run "$SUBJECT_TRIAGE" canary queue --max 9
@@ -873,7 +873,7 @@ echo "$2: room"; exit 0
     {epoch: 330, run: "p4", id: "greet", harness: "claude", model: "claude-opus-5-6", effort: "medium", pass: true, rc: 0, cc_version: "2.1.360"}' >> "$FLEET_BENCH_DIR/canary.jsonl"
   CC_V=2.1.358 run "$SUBJECT_TRIAGE" canary queue --max 9
   assert_success
-  refute_output --partial 'pair/'
+  refute_output --partial 'claude/claude-opus'
   echo '{"effort":"medium","models":["claude-sonnet-5-5"],"tasks":["greet"]}' > "$BENCH_CANARY_PAIRS"
   jq -cn '{epoch: 340, run: "p5", id: "greet", harness: "claude", model: "claude-sonnet-5-5", effort: "medium", pass: true, rc: 0}' >> "$FLEET_BENCH_DIR/canary.jsonl"
   run "$SUBJECT_TRIAGE" canary queue --max 9

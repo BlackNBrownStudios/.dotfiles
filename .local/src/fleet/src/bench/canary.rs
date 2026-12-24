@@ -874,7 +874,12 @@ mod tests {
             "claude/opus\t3 pts\t2 runs\t1 tasks\tpass 0.5 (0.09-0.91, n 2)\t1 joined\t5 min\t4 turns\t$0.3\t501 tokens"
         );
         assert!(lanes(Vec::new(), &[], None, false).is_empty());
-        // By version: the claude/opus lane splits by the Claude Code version each run recorded.
+    }
+
+    #[test]
+    fn lanes_split_by_the_claude_code_version_each_run_recorded() {
+        let (_, scores, outcomes) = canary_fixture();
+        let by_lane = lanes(scores.clone(), &outcomes, None, false);
         let mut versioned = scores;
         for r in versioned.iter_mut() {
             match r.at("run").as_str() {
