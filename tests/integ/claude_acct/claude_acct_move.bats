@@ -234,6 +234,18 @@ parked_files() { ls -A "$HOME/.agent/parked" | grep -v "^\.lock\." || true; }
   assert_line --partial 'OTEL_EXPORTER_OTLP_ENDPOINT=http://hp-victus:4318'
 }
 
+@test "a moved session the fleet started keeps the model pin of its launch line (ar-11600)" {
+  session lab agent-2 %7 200 200 idle "" --model opus
+  printf 'AGENT_QUEUE_ITEM=fix-menu\0' > "$CLAUDE_ACCT_PROC/200/environ"
+  export AGENT_QUEUE_DIR="$SANDBOX/queue"
+  mkdir -p "$AGENT_QUEUE_DIR/running"
+  printf 'slug: fix-menu\norigin: %s\n\nfix it\n' run > "$AGENT_QUEUE_DIR/running/20261223-110302-fix-menu.md"
+  run "$ACCT" move agent-2 --server lab
+  assert_success
+  run tmux_calls
+  assert_line --partial "AGENT_QUEUE_ITEM=fix-menu ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5 ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-5 claude --model opus --resume sid-1"
+}
+
 @test "a respawn says so when it cannot build the launch env, and still carries the queue item" {
   session lab agent-2 %7 200 200 idle "" --model opus
   printf 'AGENT_QUEUE_ITEM=fix-menu\0' > "$CLAUDE_ACCT_PROC/200/environ"

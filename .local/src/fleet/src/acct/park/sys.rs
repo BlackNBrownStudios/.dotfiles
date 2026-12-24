@@ -7,6 +7,7 @@
 use super::text::{dialog_choice, Dest, Shell};
 use crate::acct::accounts::{stdout_of, Ctx};
 use crate::acct::{core, launch};
+use crate::dispatch_conf::{fleet_started, Conf};
 use crate::env_set;
 use crate::json::{self, Value};
 use crate::procs::ppid_of;
@@ -184,8 +185,8 @@ pub fn wake(env: &Env) -> agent_core::wake::Wake {
 }
 
 /// The launch-line prefix for a claude that is its pane's own process, which runs no rc file: its
-/// queue item, then claude-telemetry.sh's `launch-env`. Says so on stderr when it cannot
-/// build one.
+/// queue item, then claude-telemetry.sh's `launch-env`, then the model pin of a session the fleet
+/// started. Says so on stderr when it cannot build one.
 pub fn launch_env(env: &Env, cwd: &str, item: &str) -> String {
     let f = launch::telemetry(&env.home);
     let mut out = String::new();
@@ -204,7 +205,30 @@ pub fn launch_env(env: &Env, cwd: &str, item: &str) -> String {
             f.display()
         ),
     }
+    let pin = queue::add::queue_dir().and_then(|dir| model_pin(&dir, item, Conf::load));
+    match pin {
+        Ok(pin) => out.push_str(&pin),
+        Err(why) => eprintln!("claude-acct: no model pin on the resume: {why}"),
+    }
     out
+}
+
+/// The model pin (`Conf::model_env`) its start gave item `slug`'s session, from the queue at `dir`;
+/// empty for the human's own session, whose item no start opened, or none.
+fn model_pin(
+    dir: &Path,
+    slug: &str,
+    conf: impl FnOnce() -> Result<Conf, String>,
+) -> Result<String, String> {
+    let own = !slug.is_empty()
+        && queue::store::active_copies(dir, slug)
+            .iter()
+            .any(|f| fleet_started(&queue::store::field(f, "origin")));
+    if own {
+        conf()?.model_env()
+    } else {
+        Ok(String::new())
+    }
 }
 
 // --- /proc and the registry -------------------------------------------------------------
@@ -609,6 +633,33 @@ mod tests {
             &root.join(pid).join("stat"),
             &format!("{pid} ({comm}) S {ppid} 1 1 0 -1\n"),
         );
+    }
+
+    #[test]
+    fn a_resume_keeps_the_model_pin_of_a_fleet_session_and_never_pins_the_humans_own() {
+        let s = Scratch::new("model-pin");
+        for (slug, origin) in [
+            ("fleet", "origin: run\n"),
+            ("own", ""),
+            ("back", "origin: resume\n"),
+        ] {
+            write(
+                &s.0.join(format!("running/20261223-110302-{slug}.md")),
+                &format!("slug: {slug}\n{origin}\ntask\n"),
+            );
+        }
+        let conf = || {
+            let live = vec![("DISPATCH_OPUS_MODEL".into(), "claude-opus-5-5".into())];
+            Ok(Conf::from(Path::new("/nonexistent"), live))
+        };
+        let pin = |slug: &str| model_pin(&s.0, slug, conf).unwrap();
+        assert_eq!(
+            pin("fleet"),
+            "ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5 "
+        );
+        for slug in ["own", "back", "gone", ""] {
+            assert_eq!(pin(slug), "", "{slug}");
+        }
     }
 
     #[test]

@@ -16,6 +16,7 @@ use super::{key_text, launch, ready};
 use crate::acct::park::text::account_env;
 use crate::ask::sys::{run, Opt};
 use crate::call::{emit, need, say, Call};
+use crate::dispatch_conf::{fleet_started, Conf, EX_CONFIG};
 use crate::json::{self, Value};
 use agent_core::conf::shell_quote as q;
 
@@ -285,6 +286,10 @@ fn start(c: &Call, it: &Value, cwd: &str, model: &str) -> Result<Launch, i32> {
         flags += &dropped_tools(it);
     }
     cmd += &telemetry_env(cwd, &slug);
+    if resume.is_empty() || fleet_started(&key_text(it, "origin")) {
+        let pin = Conf::load().and_then(|c| c.model_env());
+        cmd += &pin.map_err(|why| refuse(EX_CONFIG, &why))?;
+    }
     cmd += &token_env(&dir);
     cmd += &account_env(&dir);
     cmd += &format!("{sbx_env}claude");
