@@ -1307,7 +1307,7 @@ fn home_draws_only_its_own_sites_cards() {
     assert_eq!(ids, want, "Home's cards are the Overview's Work section");
 }
 
-// The Board card's Requested and Late rank the rows `totals.open` counts: a parked agent row that
+// The Tasks card's Requested and Late rank the rows `totals.open` counts: a parked agent row that
 // was asked for, or an epic past its due day, is in neither part (ar-7922).
 #[test]
 fn the_board_card_ranks_only_the_rows_open_counts() {
