@@ -149,15 +149,47 @@ build_fixture() {
   refute_output
 }
 
-@test "--build names a failed build and keeps the binary on disk (hc-2333)" {
+@test "--build names a failed build, keeps the binary on disk and exits 1, so the installer does not take it as built (hc-2333)" {
   command -v flock >/dev/null || skip 'no flock'
   build_fixture
   echo old >"$PUB/.local/src/target/release/agent-queue"
   touch "$SANDBOX/cargo.fail"
-  run "$PULL" --build agent-queue
-  assert_success
+  run "$PULL" --build agent-queue agent-web
+  assert_failure 1
   assert_line --partial 'cargo build of agent-queue failed (exit 101), the binary on disk stays'
+  assert_line --partial 'cargo build of agent-web failed (exit 101), the binary on disk stays'
+  assert_line --regexp '^~: agent-queue agent-web failed to build at [0-9a-f]{8}; the binary on disk is older$'
   assert_equal "$(cat "$PUB/.local/src/target/release/agent-queue")" old
+  # Negative control: once it builds, the same call ends 0.
+  rm "$SANDBOX/cargo.fail"
+  touch "$SANDBOX/cargo.builds"
+  run "$PULL" --build agent-queue agent-web
+  assert_success
+}
+
+@test "with no flock (the Mac) each --build round gets its own budget, so a cut build resumes (hc-2333)" {
+  build_fixture
+  # PATH with no flock: a dir that holds one is replaced by links to the rest of it.
+  local d keep='' n=0
+  while IFS= read -r d; do
+    if [ -x "$d/flock" ]; then
+      n=$((n + 1)) && mkdir "$SANDBOX/noflock$n" && find "$d" -mindepth 1 -maxdepth 1 ! -name flock -exec ln -s -t "$SANDBOX/noflock$n" {} +
+      d="$SANDBOX/noflock$n"
+    fi
+    keep+="${keep:+:}$d"
+  done < <(tr ':' '\n' <<<"$PATH")
+  mv "$SANDBOX/bin/cargo" "$SANDBOX/bin/cargo-stub"
+  # The first build spends the round's whole budget and is cut; the next must start with a budget of its own.
+  printf '#!/bin/sh\n[ -e "%s/cargo.cut" ] && rm "%s/cargo.cut" && sleep 2 && exit 124\nexec "%s/bin/cargo-stub" "$@"\n' \
+    "$SANDBOX" "$SANDBOX" "$SANDBOX" >"$SANDBOX/bin/cargo"
+  chmod +x "$SANDBOX/bin/cargo"
+  touch "$SANDBOX/cargo.cut"
+  PATH=$keep run command -v flock
+  assert_failure
+  PATH=$keep DOTFILES_AUTOPULL_BUILD_SECS=1 run "$PULL" --build agent-queue
+  assert_success
+  assert_line '~: rebuilt agent-queue (cargo build --release)'
+  refute_line --partial 'build budget of 1s spent'
 }
 
 @test "--build resumes a staged build its budget cut in a new round of the pass lock, and exits 1 past HOLD_PASSES more (hc-2333)" {

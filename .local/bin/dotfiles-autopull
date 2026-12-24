@@ -15,7 +15,7 @@
 #   dotfiles-autopull --build <name>...  the installer's builds (build_local_rust_tools): the named tools at
 #                                   the public checkout's HEAD, put in its target/release; it pulls and
 #                                   links nothing, waits for a pass or round that runs, and exits 1 when
-#                                   a build of a fleet front did not end in its budget (build_named)
+#                                   a named build failed at HEAD or a fleet front's did not end in its budget (build_named)
 #   dotfiles-autopull --flight-secs print the longest a fetched merge waits for a pass to check it out:
 #                                   the lock wait, then that pass's builds, and the builds of the pass
 #                                   it may give way to, before the fast-forward; the grace
@@ -837,9 +837,10 @@ after_build() {
 }
 
 # staged_round -> attach_rust for BUILD_NAMES on one pass's budget, as build_named runs it under the pass
-# lock; returns 76 when the budget cut a build, which the next round resumes.
+# lock; returns 76 when the budget cut a build, which the next round resumes. Each round gets its own
+# BUILD_SECS: with no flock it runs in build_named's shell, where attach_rust's deadline would carry over.
 staged_round() {
-  local CUT=''
+  local CUT='' BUILD_DEADLINE=''
   rm -f "$BUILD_TREE/failed"
   attach_rust
   [ -z "$CUT" ] || return 76
@@ -866,8 +867,17 @@ build_named() {
     [ "$rc" -eq 76 ] || break
   done
   after_build
-  [ "$rc" -ne 0 ] || return 0
-  announce "~: the staged builds of $* did not end (exit $rc); rerun: dotfiles-autopull --build $*"
+  if [ "$rc" -ne 0 ]; then
+    announce "~: the staged builds of $* did not end (exit $rc); rerun: dotfiles-autopull --build $*"
+    return 1
+  fi
+  # A build that failed at HEAD leaves an older binary in place, which the installer must not take as built.
+  local rev failed
+  rev=$(git -C "${REPOS[0]}" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) || return 0
+  failed=$(cat "$BUILD_DIR/failed" "$BUILD_DIR/after/failed" 2>/dev/null | awk -v rev="$rev" -v names=" $* " '
+    $1 == rev { for (i = 3; i <= NF; i++) if (index(names, " " $i " ") && !seen[$i]++) printf "%s ", $i }')
+  [ -n "$failed" ] || return 0
+  announce "~: ${failed% } failed to build at ${rev:0:8}; the binary on disk is older"
   return 1
 }
 
