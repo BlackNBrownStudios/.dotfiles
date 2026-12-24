@@ -3,12 +3,12 @@
 //! (`lanes`); what a landed task cost, by model and size (`landed_tasks`); and what each kind of
 //! work cost (`work`). The lanes are read from the transcripts burn scans, a peer's included.
 use super::burn_scan::timestamp;
-use super::burn_sources::{members, text, Item};
+use super::burn_sources::{add, members, text, Groups, Item};
 use super::requests::rounded;
 use crate::json::{self, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-pub(super) type Lanes = BTreeMap<String, BTreeMap<String, f64>>;
+pub(super) type Lanes = Groups;
 const TOKENS: [(&str, &str); 4] = [
     ("input", "input_tokens"),
     ("output", "output_tokens"),
@@ -25,7 +25,7 @@ const CW_CAUSES: [&str; 6] = [
     "tail",
 ];
 /// A reply that reads back under this share of the context before it rewrote the prefix.
-const MISS_SHARE: f64 = 0.5;
+const MISS_SHARE: f64 = 0.5; // mechanism: the miss test of claude-recall cache_write_cause, so both class a reply alike
 
 /// Why a reply wrote cache (tool_output.py cache_write_cause): a transcript's first reply, the
 /// first after a compaction, a miss after an idle gap past the cache TTL or without one, or the
@@ -56,14 +56,6 @@ fn cause(
     } else {
         "tail"
     }
-}
-
-fn add(lanes: &mut Lanes, lane: &str, key: &str, n: f64) {
-    *lanes
-        .entry(lane.into())
-        .or_default()
-        .entry(key.into())
-        .or_default() += n;
 }
 
 /// Tool result content: a string, or text blocks joined (claude-recall base.py result_text).
@@ -120,36 +112,14 @@ impl LaneScan {
         let now = timestamp(text(d.at("timestamp"))).unwrap_or(0.0);
         let in_win = self.window.0 <= now && now < self.window.1;
         if text(d.at("type")) == "user" {
-            for b in blocks
-                .iter()
-                .filter(|b| text(b.at("type")) == "tool_result")
-            {
-                if let Some(lane) = self
-                    .lane_of_call
-                    .get(text(b.at("tool_use_id")))
-                    .filter(|_| in_win)
-                {
-                    add(lanes, lane, "tool_results", 1.0);
-                    add(lanes, lane, "tool_chars", result_chars(b) as f64);
-                }
+            if in_win {
+                self.results(blocks, lanes);
             }
             return;
         }
-        let model = match text(msg.at("model")) {
-            "" => "?",
-            m => m.split('[').next().unwrap_or(m),
-        };
-        if model == "<synthetic>" {
+        let Some(lane) = lane_name(d, self.sub) else {
             return;
-        }
-        let version = match text(d.at("version")) {
-            "" => "?",
-            v => v,
         };
-        let lane = format!(
-            "{model} {version} {}",
-            if self.sub { "subagent" } else { "main" }
-        );
         // a reply's calls can sit on lines after the one carrying its usage
         for b in blocks.iter().filter(|b| text(b.at("type")) == "tool_use") {
             self.lane_of_call
@@ -163,9 +133,25 @@ impl LaneScan {
             return;
         }
         let u = msg.at("usage");
-        if u.len() == 0.0 {
-            return;
+        if u.len() != 0.0 {
+            self.reply(u, now, in_win.then_some((lanes, lane.as_str())));
         }
+    }
+    /// A user record's tool results, added to the lane of the reply that made each call.
+    fn results(&self, blocks: &[Value], lanes: &mut Lanes) {
+        for b in blocks
+            .iter()
+            .filter(|b| text(b.at("type")) == "tool_result")
+        {
+            if let Some(lane) = self.lane_of_call.get(text(b.at("tool_use_id"))) {
+                add(lanes, lane, "tool_results", 1.0);
+                add(lanes, lane, "tool_chars", result_chars(b) as f64);
+            }
+        }
+    }
+    /// One reply's usage: its cache-write cause, from the reply before it, and its tokens, added
+    /// to its lane when it is in the window.
+    fn reply(&mut self, u: &Value, now: f64, to: Option<(&mut Lanes, &str)>) {
         let n = TOKENS.map(|(k, f)| (k, u.at(f).f()));
         self.replies += 1;
         let gap = if self.prev_t != 0.0 {
@@ -191,15 +177,34 @@ impl LaneScan {
             self.prev_t = now;
         }
         self.compacted = false;
-        if in_win {
+        if let Some((lanes, lane)) = to {
             for (k, v) in n {
-                add(lanes, &lane, k, v);
+                add(lanes, lane, k, v);
             }
-            add(lanes, &lane, "replies", 1.0);
-            add(lanes, &lane, &format!("cw_replies:{why}"), 1.0);
-            add(lanes, &lane, &format!("cw_tokens:{why}"), n[2].1);
+            add(lanes, lane, "replies", 1.0);
+            add(lanes, lane, &format!("cw_replies:{why}"), 1.0);
+            add(lanes, lane, &format!("cw_tokens:{why}"), n[2].1);
         }
     }
+}
+
+/// An assistant record's lane, "<model> <version> <main|subagent>"; none for a synthetic reply.
+fn lane_name(d: &Value, sub: bool) -> Option<String> {
+    let model = match text(d.at("message").at("model")) {
+        "" => "?",
+        m => m.split('[').next().unwrap_or(m),
+    };
+    if model == "<synthetic>" {
+        return None;
+    }
+    let version = match text(d.at("version")) {
+        "" => "?",
+        v => v,
+    };
+    Some(format!(
+        "{model} {version} {}",
+        if sub { "subagent" } else { "main" }
+    ))
 }
 
 fn round_int(x: f64) -> Value {
@@ -214,65 +219,7 @@ fn or_null(x: Option<Value>) -> Value {
 pub(super) fn lane_rows(lanes: &Value, rates: &Value) -> Value {
     let mut rows: Vec<Value> = members(lanes)
         .iter()
-        .map(|(lane, c)| {
-            let mut parts = lane.rsplitn(3, ' ');
-            let (thread, version) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
-            let model = parts.next().unwrap_or("");
-            let rate = rates.at(model);
-            let rate = (!members(rate).is_empty()).then_some(rate);
-            let usd = rate.map(|r| {
-                TOKENS
-                    .iter()
-                    .map(|(k, _)| r.at(k).f() * c.at(k).f())
-                    .sum::<f64>()
-                    / 1e6
-            });
-            let replies = c.at("replies").f();
-            let calls = c.at("tool_results").f();
-            let causes = CW_CAUSES
-                .iter()
-                .filter(|k| c.at(&format!("cw_replies:{k}")).f() != 0.0)
-                .map(|k| {
-                    let tokens = c.at(&format!("cw_tokens:{k}")).f();
-                    let row = Value::obj(vec![
-                        ("replies", Value::Num(c.at(&format!("cw_replies:{k}")).f())),
-                        ("tokens", Value::Num(tokens)),
-                        (
-                            "usd",
-                            or_null(
-                                rate.map(|r| rounded(r.at("cache_write").f() * tokens / 1e6, 2)),
-                            ),
-                        ),
-                    ]);
-                    (k.to_string(), row)
-                })
-                .collect();
-            let mut row = Value::obj(vec![
-                ("model", Value::Str(model.into())),
-                ("version", Value::Str(version.into())),
-                ("thread", Value::Str(thread.into())),
-                ("replies", Value::Num(replies)),
-            ]);
-            for (k, _) in TOKENS {
-                row.put(k, Value::Num(c.at(k).f()));
-            }
-            row.put("usd", or_null(usd.map(|u| rounded(u, 2))));
-            row.put(
-                "usd_per_reply",
-                or_null(
-                    usd.filter(|_| replies != 0.0)
-                        .map(|u| rounded(u / replies, 4)),
-                ),
-            );
-            row.put("tool_results", Value::Num(calls));
-            row.put("tool_chars", Value::Num(c.at("tool_chars").f()));
-            row.put(
-                "tool_chars_per_call",
-                or_null((calls != 0.0).then(|| round_int(c.at("tool_chars").f() / calls))),
-            );
-            row.put("cache_write_by_cause", Value::Obj(causes));
-            row
-        })
+        .map(|(lane, c)| lane_row(lane, c, rates))
         .collect();
     rows.sort_by(|a, b| {
         let key = |r: &Value| (r.at("usd").as_f64().unwrap_or(0.0), r.at("replies").f());
@@ -284,6 +231,69 @@ pub(super) fn lane_rows(lanes: &Value, rates: &Value) -> Value {
         })
     });
     Value::Arr(rows)
+}
+
+/// One lane's row: its tokens, cost, tool output per call and cache writes by cause.
+fn lane_row(lane: &str, c: &Value, rates: &Value) -> Value {
+    let mut parts = lane.rsplitn(3, ' ');
+    let (thread, version) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+    let model = parts.next().unwrap_or("");
+    let rate = rates.at(model);
+    let rate = (!members(rate).is_empty()).then_some(rate);
+    let usd = rate.map(|r| {
+        TOKENS
+            .iter()
+            .map(|(k, _)| r.at(k).f() * c.at(k).f())
+            .sum::<f64>()
+            / 1e6
+    });
+    let replies = c.at("replies").f();
+    let calls = c.at("tool_results").f();
+    let mut row = Value::obj(vec![
+        ("model", Value::Str(model.into())),
+        ("version", Value::Str(version.into())),
+        ("thread", Value::Str(thread.into())),
+        ("replies", Value::Num(replies)),
+    ]);
+    for (k, _) in TOKENS {
+        row.put(k, Value::Num(c.at(k).f()));
+    }
+    row.put("usd", or_null(usd.map(|u| rounded(u, 2))));
+    row.put(
+        "usd_per_reply",
+        or_null(
+            usd.filter(|_| replies != 0.0)
+                .map(|u| rounded(u / replies, 4)),
+        ),
+    );
+    row.put("tool_results", Value::Num(calls));
+    row.put("tool_chars", Value::Num(c.at("tool_chars").f()));
+    row.put(
+        "tool_chars_per_call",
+        or_null((calls != 0.0).then(|| round_int(c.at("tool_chars").f() / calls))),
+    );
+    row.put("cache_write_by_cause", cause_rows(c, rate));
+    row
+}
+
+/// A lane's cache writes by cause, each cause it saw in CW_CAUSES order, priced at the write rate.
+fn cause_rows(c: &Value, rate: Option<&Value>) -> Value {
+    Value::Obj(
+        CW_CAUSES
+            .iter()
+            .filter(|k| c.at(&format!("cw_replies:{k}")).f() != 0.0)
+            .map(|k| {
+                let tokens = c.at(&format!("cw_tokens:{k}")).f();
+                let usd = rate.map(|r| rounded(r.at("cache_write").f() * tokens / 1e6, 2));
+                let row = Value::obj(vec![
+                    ("replies", Value::Num(c.at(&format!("cw_replies:{k}")).f())),
+                    ("tokens", Value::Num(tokens)),
+                    ("usd", or_null(usd)),
+                ]);
+                (k.to_string(), row)
+            })
+            .collect(),
+    )
 }
 
 fn mean(v: &[f64]) -> Option<f64> {
@@ -307,7 +317,7 @@ pub(super) fn landed_tasks(
             *sharers.entry(s).or_default() += 1.0;
         }
     }
-    let mut groups: BTreeMap<(String, String), (Vec<f64>, usize)> = BTreeMap::new();
+    let mut groups = TaskGroups::new();
     for it in items {
         let finished = it.finished.unwrap_or(0.0);
         if it.outcome != "landed"
@@ -316,37 +326,7 @@ pub(super) fn landed_tasks(
         {
             continue;
         }
-        let (mut usd, mut models) = (Some(0.0), BTreeMap::<String, f64>::new());
-        for sid in unique(it) {
-            let r = registry.get(&sid).unwrap_or(&Value::Null);
-            let share = sharers[&sid];
-            let c = r.at("cost_usd").as_f64().filter(|c| *c != 0.0);
-            usd = usd.zip(c).map(|(u, c)| u + c / share);
-            let by_model: Vec<(String, f64)> = if members(r.at("cost_by_model")).is_empty() {
-                match r.at("models") {
-                    Value::Arr(m) => m.iter().map(|m| (m.text(), 0.0)).collect(),
-                    m => members(m).iter().map(|(k, _)| (k.clone(), 0.0)).collect(),
-                }
-            } else {
-                members(r.at("cost_by_model"))
-                    .iter()
-                    .map(|(k, v)| (k.clone(), v.f()))
-                    .collect()
-            };
-            for (m, v) in by_model {
-                *models
-                    .entry(m.split('[').next().unwrap_or("").into())
-                    .or_default() += v / share;
-            }
-        }
-        // the first of the sorted names with the most dollars
-        let model = models
-            .iter()
-            .fold(None::<(&String, f64)>, |best, (m, v)| match best {
-                Some((_, b)) if *v <= b => best,
-                _ => Some((m, *v)),
-            })
-            .map_or("?".to_string(), |(m, _)| m.clone());
+        let (model, usd) = task_cost(&unique(it), registry, &sharers);
         let size = if it.size.is_empty() {
             "none"
         } else {
@@ -358,6 +338,53 @@ pub(super) fn landed_tasks(
             None => g.1 += 1,
         }
     }
+    group_rows(groups)
+}
+
+/// A task's model, the first of the sorted names with the most dollars, and its cost: each of
+/// its sessions' bill split between the items that name it, none when one has no bill.
+fn task_cost(
+    sessions: &BTreeSet<String>,
+    registry: &BTreeMap<String, Value>,
+    sharers: &BTreeMap<String, f64>,
+) -> (String, Option<f64>) {
+    let (mut usd, mut models) = (Some(0.0), BTreeMap::<String, f64>::new());
+    for sid in sessions {
+        let r = registry.get(sid).unwrap_or(&Value::Null);
+        let share = sharers[sid];
+        let c = r.at("cost_usd").as_f64().filter(|c| *c != 0.0);
+        usd = usd.zip(c).map(|(u, c)| u + c / share);
+        let by_model: Vec<(String, f64)> = if members(r.at("cost_by_model")).is_empty() {
+            match r.at("models") {
+                Value::Arr(m) => m.iter().map(|m| (m.text(), 0.0)).collect(),
+                m => members(m).iter().map(|(k, _)| (k.clone(), 0.0)).collect(),
+            }
+        } else {
+            members(r.at("cost_by_model"))
+                .iter()
+                .map(|(k, v)| (k.clone(), v.f()))
+                .collect()
+        };
+        for (m, v) in by_model {
+            *models
+                .entry(m.split('[').next().unwrap_or("").into())
+                .or_default() += v / share;
+        }
+    }
+    let model = models
+        .iter()
+        .fold(None::<(&String, f64)>, |best, (m, v)| match best {
+            Some((_, b)) if *v <= b => best,
+            _ => Some((m, *v)),
+        })
+        .map_or("?".to_string(), |(m, _)| m.clone());
+    (model, usd)
+}
+
+type TaskGroups = BTreeMap<(String, String), (Vec<f64>, usize)>;
+
+/// The task groups as rows, dearest first.
+fn group_rows(groups: TaskGroups) -> Value {
     let mut rows: Vec<(f64, Value)> = groups
         .into_iter()
         .map(|((model, size), (usd, unpriced))| {

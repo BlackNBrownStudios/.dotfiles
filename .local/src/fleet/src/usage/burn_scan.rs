@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 /// The peer shard schema; 2 added lanes, so a peer on 1 is named unread, never merged without them.
-pub(super) const SCHEMA: f64 = 2.0;
+pub(super) const SCHEMA: f64 = 2.0; // mechanism: the shard format version a peer and this burn must share
 pub(super) const COUNTERS: &[&str] = &[
     "kind",
     "model",

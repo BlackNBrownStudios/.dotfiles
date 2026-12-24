@@ -799,7 +799,7 @@ fn render_head(out: &mut String, r: &Value) {
 }
 /// A titled table of the first rows (all are in --json) over cols; a null cell reads `-`.
 fn rows(out: &mut String, title: &str, rows: &[Value], cols: &[&str]) {
-    const TOP: usize = 12;
+    const TOP: usize = 12; // mechanism: the text report's fixed shape, as the Python one printed it
     writeln!(
         out,
         "{title}, top {} of {}\n  {}",
@@ -852,6 +852,16 @@ fn render_tables(out: &mut String, r: &Value) {
     ] {
         table(out, title, r.at(key), &cols);
     }
+    render_cost_rows(out, r);
+    table(
+        out,
+        "by origin (fleet cost; subagent row is its threads' tokens, their cost is in the parent's row)",
+        r.at("by_origin"),
+        &["sessions", "cost_usd", "turns", "context", "zero_merge_context", "opus_turns"],
+    );
+}
+/// The cost breakdown tables: lanes, landed tasks and kinds of work (burn_lanes).
+fn render_cost_rows(out: &mut String, r: &Value) {
     for (title, key, cols) in [
         (
             "by model, Claude Code version and thread (priced from tokens)",
@@ -887,12 +897,6 @@ fn render_tables(out: &mut String, r: &Value) {
     ] {
         rows(out, title, r.at(key).items(), &cols);
     }
-    table(
-        out,
-        "by origin (fleet cost; subagent row is its threads' tokens, their cost is in the parent's row)",
-        r.at("by_origin"),
-        &["sessions", "cost_usd", "turns", "context", "zero_merge_context", "opus_turns"],
-    );
 }
 fn render_first(out: &mut String, r: &Value) {
     let f = r.at("first_turn_context");
