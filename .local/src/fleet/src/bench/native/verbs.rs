@@ -37,6 +37,7 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("asks", super::asks::verb),
     ("room", super::room::verb),
     ("gates", super::gate_rows::gates),
+    ("board", super::board_run::verb),
 ];
 
 /// The run's read cache, or the refusal that ends the verb.

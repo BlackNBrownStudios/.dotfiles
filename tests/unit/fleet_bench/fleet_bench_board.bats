@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench board (lib/board.sh cmd_board): the board-cleanup report, open agent rows by category per board, and --vs.
+# fleet-bench board (native verb, src/fleet/src/bench/native/board_run.rs): the board-cleanup report, open agent rows by category per board, and --vs.
 
 load common
 

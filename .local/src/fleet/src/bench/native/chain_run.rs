@@ -432,7 +432,7 @@ fn held(r: &Run, links: &str) -> String {
     io::store(&held, input.as_bytes()).1
 }
 
-/// plan-phases.sh plan_gated_rows over the feed: one `{slug, task}` line per gated open row.
+/// The gated rows over the feed: one `{slug, task}` line per gated open row.
 fn gated(feed: &str, gated_re: &str) -> String {
     json::values(feed)
         .iter()

@@ -24,7 +24,7 @@ pub(crate) fn open_rows(board: &Value) -> impl Iterator<Item = &Value> {
         .filter(|r| r.at("state").as_str() == Some("open"))
 }
 
-/// plan-phases.sh plan_gated_rows: each open board row with a gate tag (`gated_re`, BOARD_GATED_RE),
+/// The gated rows of a board: each open board row with a gate tag (`gated_re`, BOARD_GATED_RE),
 /// shaped as a queue item (`{slug: <row id>, task: <its brief>}`). agent-queue add --plan files a
 /// phase whose wait is not met on its row, its brief naming the plan, so the row holds that phase as
 /// a queued item did (ar-3121).

@@ -39,6 +39,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
         "notes board --json --done-days $BOARD_SHIP_DAYS",
     ),
     ("BENCH_ROADMAP_CMD", "notes projects --roadmap"),
+    ("BENCH_DOCTOR_PROJECTS_CMD", "notes doctor --projects"),
+    ("BOARD_OLDEST", "5"),
     ("BENCH_REVIEW_MAX_DAYS", "7"),
     ("BENCH_CI_MATCH_CMD", "hub ci --pool-match"),
     (
