@@ -82,8 +82,8 @@ impl Graph<'_> {
         }
     }
 
-    /// The board rows PR `n` of `repo` works: every row of every item that names it; with none,
-    /// the rows of a train's members when every member has one (an `auto:train` item carries no
+    /// The board rows PR `n` of `repo` works: every row of every item that names it (or of the
+    /// item it was spawned from, when it has none); with none, the rows of a train's members when every member has one (an `auto:train` item carries no
     /// row of its own), one level deep.
     pub(crate) fn pr_rows(&self, repo: &str, n: u64) -> Vec<(&str, &str)> {
         let own = self.own_rows(repo, n);
@@ -105,9 +105,28 @@ impl Graph<'_> {
     fn own_rows(&self, repo: &str, n: u64) -> Vec<(&str, &str)> {
         let mut out = vec![];
         for it in self.naming(repo, n) {
-            push_new(&mut out, item_rows(it));
+            push_new(&mut out, self.rows_of(it).into_iter());
         }
         out
+    }
+
+    /// The rows `it` works; with none, those of the item it was spawned from (`from: item:<slug>`,
+    /// a perf round or an after-deploy step that item queued), one level deep. The parent is read
+    /// from the same list (every active item, and the done ones since the date), so a parent done
+    /// before the line starts maps nothing.
+    fn rows_of<'s>(&'s self, it: &'s Item) -> Vec<(&'s str, &'s str)> {
+        let own: Vec<_> = item_rows(it).collect();
+        if !own.is_empty() {
+            return own;
+        }
+        let Some(parent) = it.from.as_deref().and_then(|f| f.strip_prefix("item:")) else {
+            return own;
+        };
+        self.i
+            .items
+            .iter()
+            .find(|p| p.slug == parent)
+            .map_or(own, |p| item_rows(p).collect())
     }
 
     /// The items that name PR `n` of `repo`.
