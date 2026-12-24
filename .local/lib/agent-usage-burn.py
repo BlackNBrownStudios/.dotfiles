@@ -347,8 +347,7 @@ def scan(path, start, end, acc):
     sid = session_of(path)
     sess = acc["session"][sid]
     first, turns, seq = None, 0, 0  # seq: the session's responses, in the window or not
-    reqs, h2c = Requests(), acc["h2c"][path]
-    lanes = LaneScan(path, start, end, acc["lanes"])
+    reqs, h2c, lanes = Requests(), acc["h2c"][path], LaneScan(path, start, end, acc["lanes"])
     try:
         fh = open(path, errors="ignore")
     except OSError:
@@ -356,7 +355,7 @@ def scan(path, start, end, acc):
     with fh:
         for line in fh:
             try:
-                d = h2c.see(json.loads(line))
+                d = lanes.see(h2c.see(json.loads(line)))
             except ValueError:
                 continue
             if first is None and d.get("type") in ("user", "assistant"):
@@ -367,13 +366,10 @@ def scan(path, start, end, acc):
                 continue
             if t == "system" and "compact" in str(d.get("subtype", "")):
                 after_compact = True
-                lanes.compaction()
                 n = 1 if start <= (ts(d.get("timestamp", "")) or 0) < end else 0
                 acc["compactions"] += n
                 sess["compactions"] += n
                 continue
-            if t in ("user", "assistant"):
-                lanes.see(d)
             if t == "user":
                 pending = trigger(d)
                 continue

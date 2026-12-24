@@ -27,10 +27,15 @@ class LaneScan:
         self.replies = self.prev_ctx = 0
         self.prev_t, self.ttl, self.compacted = 0.0, 300, False
 
-    def compaction(self):
-        self.compacted = True
-
     def see(self, d):
+        """Count one record, and hand it back."""
+        if d.get("type") == "system" and "compact" in str(d.get("subtype", "")):
+            self.compacted = True
+        elif d.get("type") in ("user", "assistant"):
+            self.turn(d)
+        return d
+
+    def turn(self, d):
         msg = d.get("message") or {}
         blocks = msg.get("content") if isinstance(msg.get("content"), list) else []
         now = ts_epoch(str(d.get("timestamp") or ""))
