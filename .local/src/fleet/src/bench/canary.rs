@@ -320,8 +320,15 @@ fn vs_ci(a: &Value, b: &Value) -> Value {
 }
 
 /// canary_lanes: one row per harness, model, effort and context over every graded score, joined
-/// to the newest outcome of its session; with `pts` (task id -> size), one per lane and size.
-pub fn lanes(scores: Vec<Value>, outcomes: &[Value], pts: Option<&[Value]>) -> Vec<Value> {
+/// to the newest outcome of its session; with `pts` (task id -> size), one per lane and size; with
+/// `version`, one per lane and the Claude Code version its runs recorded (`cc_version`, null before
+/// score recorded it), so two models compare under one version.
+pub fn lanes(
+    scores: Vec<Value>,
+    outcomes: &[Value],
+    pts: Option<&[Value]>,
+    version: bool,
+) -> Vec<Value> {
     let k = graded(scores);
     let base: Vec<&Canary> = k
         .iter()
@@ -339,6 +346,7 @@ pub fn lanes(scores: Vec<Value>, outcomes: &[Value], pts: Option<&[Value]>) -> V
         }),
         bt: json::unique(base.iter().map(|g| g.row.at("id").clone()).collect()),
         base,
+        version,
     };
     let mut keyed: Vec<(Value, &Canary)> = k.iter().map(|g| (l.key(&g.row), g)).collect();
     keyed.sort_by(|a, b| json::cmp(&a.0, &b.0));
@@ -359,6 +367,7 @@ struct Lanes<'a> {
     size: Option<HashMap<&'a str, &'a Value>>,
     base: Vec<&'a Canary>,
     bt: Vec<Value>,
+    version: bool,
 }
 
 impl Lanes<'_> {
@@ -369,7 +378,8 @@ impl Lanes<'_> {
         Some(m.get(id).map_or(Value::Null, |v| (*v).clone()))
     }
 
-    /// The group_by key: harness, model, effort, a context other than full, then the size.
+    /// The group_by key: harness, model, effort, a context other than full, the Claude Code version
+    /// when by version, then the size.
     fn key(&self, r: &Value) -> Value {
         let none = s("");
         let ctx = match r.or("context", &none) {
@@ -382,6 +392,9 @@ impl Lanes<'_> {
             r.or("effort", &none).clone(),
             ctx,
         ];
+        if self.version {
+            key.push(r.at("cc_version").clone());
+        }
         key.extend(
             self.pts_of(r)
                 .map(|p| if p.truthy() { p } else { Value::Num(0.0) }),
@@ -399,6 +412,9 @@ impl Lanes<'_> {
         put(&mut o, "effort", first.or("effort", &Value::Null).clone());
         if first.at("context").truthy() && first.at("context") != &s("full") {
             put(&mut o, "context", first.at("context").clone());
+        }
+        if self.version {
+            put(&mut o, "cc_version", first.at("cc_version").clone());
         }
         if let Some(p) = self.pts_of(first) {
             put(&mut o, "pts", p);
@@ -514,6 +530,9 @@ pub fn lane_line(r: &Value) -> String {
     if let Value::Obj(kv) = r {
         if kv.iter().any(|(k, _)| k == "pts") {
             l += &format!("\t{} pts", or_dash(r.at("pts")));
+        }
+        if kv.iter().any(|(k, _)| k == "cc_version") {
+            l += &format!("\tcc {}", or_dash(r.at("cc_version")));
         }
     }
     l += &format!("\t{} runs", r.at("runs").text());
@@ -808,7 +827,7 @@ mod tests {
     #[test]
     fn lanes_match_the_jq_by_lane_and_by_size() {
         let (tasks, scores, outcomes) = canary_fixture();
-        let by_lane = lanes(scores.clone(), &outcomes, None);
+        let by_lane = lanes(scores.clone(), &outcomes, None, false);
         let json: Vec<String> = by_lane.iter().map(Value::to_json).collect();
         assert_eq!(
             json,
@@ -836,7 +855,7 @@ mod tests {
             lane_table_row(&by_lane[3]),
             "| claude/sonnet@high | 1 | 0 | 0 | 1 | 0 (0-0.79, n 1) | 1 | 0 (0-0.79, n 1) | 1 (0.21-1, n 1) | overlap | 1 | - | $1.3 | 7 |"
         );
-        let by_size = lanes(scores, &outcomes, Some(&tasks));
+        let by_size = lanes(scores.clone(), &outcomes, Some(&tasks), false);
         assert_eq!(by_size.len(), 7);
         assert_eq!(
             by_size[1].to_json(),
@@ -854,7 +873,31 @@ mod tests {
             lane_line(&by_size[3]),
             "claude/opus\t3 pts\t2 runs\t1 tasks\tpass 0.5 (0.09-0.91, n 2)\t1 joined\t5 min\t4 turns\t$0.3\t501 tokens"
         );
-        assert!(lanes(Vec::new(), &[], None).is_empty());
+        assert!(lanes(Vec::new(), &[], None, false).is_empty());
+        // By version: the claude/opus lane splits by the Claude Code version each run recorded.
+        let mut versioned = scores;
+        for r in versioned.iter_mut() {
+            match r.at("run").as_str() {
+                Some("r1" | "r2") => r.put("cc_version", s("2.1.356")),
+                Some("r3") => r.put("cc_version", s("2.1.357")),
+                _ => {}
+            }
+        }
+        let by_version = lanes(versioned, &outcomes, None, true);
+        let opus: Vec<String> = by_version
+            .iter()
+            .filter(|r| r.at("model") == &s("opus") && !r.at("context").truthy())
+            .map(lane_line)
+            .collect();
+        assert_eq!(
+            opus,
+            [
+                "claude/opus\tcc 2.1.356\t2 runs\t2 tasks\tpass 0.5 (0.09-0.91, n 2)\t1 joined\t10 min\t10 turns\t$0.5\t1000 tokens",
+                "claude/opus\tcc 2.1.357\t1 runs\t1 tasks\tpass 1 (0.21-1, n 1)\t1 joined\t5 min\t4 turns\t$0.3\t501 tokens"
+            ]
+        );
+        assert_eq!(by_version.len(), by_lane.len() + 1);
+        assert_eq!(lane_line(&by_version[0]).split('\t').nth(1), Some("cc -"));
     }
 
     #[test]

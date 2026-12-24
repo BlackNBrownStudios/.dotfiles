@@ -514,6 +514,17 @@ echo "$2: room"; exit 0
   assert_line --index 2 $'codex/sol\t4 runs\t3 tasks\tpass 0.75 (0.3-0.95, n 4)\tsame 2: pass 0.75 (0.2-0.97, n 2) vs claude 0.5 (0.09-0.91, n 2), overlap\t1 joined\t20 min\t90 turns\t$-\t3000000 tokens'
   run "$SUBJECT" canary list --by model
   assert_failure 2
+  # By version: a lane splits by the Claude Code version each run recorded; a run from before score recorded it is cc -.
+  cp "$FLEET_BENCH_DIR/canary.jsonl" "$SANDBOX/canary.nover"
+  jq -cn --argjson t "$T0" '{epoch: ($t - 86000), run: "v1", id: "greet", session_id: "hv1", harness: "claude", model: "haiku", effort: "max", pass: false, cc_version: "2.1.357"}' >> "$FLEET_BENCH_DIR/canary.jsonl"
+  run "$SUBJECT" canary list --by harness,model,version --json
+  assert_success
+  run jq -sc 'map([.model, .cc_version, .runs])' <<<"$output"
+  assert_output '[[null,null,3],["haiku",null,1],["haiku","2.1.357",1],["sol",null,4]]'
+  run "$SUBJECT" canary list --by harness,model,version
+  assert_line --index 0 --partial $'claude/-\tcc -\t3 runs'
+  assert_line --index 2 --partial $'claude/haiku@max\tcc 2.1.357\t1 runs'
+  mv "$SANDBOX/canary.nover" "$FLEET_BENCH_DIR/canary.jsonl"
   # By size: each lane splits by its tasks' pts, read from the task files; a score whose task file is
   # gone (solo, wk) or that names none has pts null. Same-task stays inside the size: codex at 5 pts shares big with claude.
   jq '.id = "big" | .pts = 5' "$BENCH_CANARY_DIR/greet.json" > "$BENCH_CANARY_DIR/big.json"
@@ -821,6 +832,66 @@ echo "$2: room"; exit 0
   # The queue verb is gone: a session's add would go to the board.
   run "$SUBJECT_TRIAGE" canary ablate
   assert_failure 2
+}
+
+@test "canary pairs: dispatch's top-up queues each model of the pair set on its tasks under the installed Claude Code version, a lane a model; a run under that version (a fail too) owes no more, and a new version owes every model again" {
+  canary_fixture
+  week=$(date -d "@$T0" +%Gw%V)
+  export BENCH_CANARY_PAIRS="$SANDBOX/pairs.json" BENCH_CANARY_LANES="$SANDBOX/no-lanes" BENCH_ROOM_CMD=room-stub BENCH_CLAUDE_VERSION_CMD=version-stub
+  printf '#!/usr/bin/env bash\necho room\n' > "$SANDBOX/bin/room-stub"; chmod +x "$SANDBOX/bin/room-stub"
+  printf '#!/usr/bin/env bash\necho "${CC_V:-2.1.357} (Claude Code)"\n' > "$SANDBOX/bin/version-stub"; chmod +x "$SANDBOX/bin/version-stub"
+  echo '{"effort":"medium","models":["claude-opus-5-5","claude-opus-5-6"],"tasks":["greet"]}' > "$BENCH_CANARY_PAIRS"
+  lane() { jq -c --arg t "check(canary): greet $week claude/$1@medium" 'select(.title == $t) | [.model, .effort, .priority]' "$CQ"/*.json; }
+  run "$SUBJECT_TRIAGE" canary queue --max 9
+  assert_success
+  assert_line "fleet-bench: canary: 1 queued for $week (pair/claude-opus-5-5@medium)"
+  assert_line "fleet-bench: canary: 1 queued for $week (pair/claude-opus-5-6@medium)"
+  assert_equal "$(lane claude-opus-5-6)" '["claude-opus-5-6","medium","low"]'
+  assert_equal "$(ls "$CQ"/*.json | wc -l)" 3
+  run "$SUBJECT_TRIAGE" canary queue --max 9
+  assert_success; assert_output ''
+  # 5-5 failed under 2.1.357, which is a run; 5-6 ran only under 2.1.356, so it alone still owes one.
+  rm "$CQ"/*.json
+  mkdir -p "$FLEET_BENCH_DIR"
+  jq -cn '{epoch: 300, run: "p1", id: "greet", harness: "claude", model: "claude-opus-5-5", effort: "medium", pass: false, rc: 1, cc_version: "2.1.357"},
+    {epoch: 310, run: "p2", id: "greet", harness: "claude", model: "claude-opus-5-6", effort: "medium", pass: true, rc: 0, cc_version: "2.1.356"}' >> "$FLEET_BENCH_DIR/canary.jsonl"
+  run "$SUBJECT_TRIAGE" canary queue --max 9
+  assert_success
+  refute_output --partial 'claude-opus-5-5'
+  assert_equal "$(lane claude-opus-5-6)" '["claude-opus-5-6","medium","low"]'
+  assert_equal "$(ls "$CQ"/*.json | wc -l)" 2
+  # A new version owes both models again.
+  rm "$CQ"/*.json
+  CC_V=2.1.358 run "$SUBJECT_TRIAGE" canary queue --max 9
+  assert_success
+  assert_equal "$(lane claude-opus-5-5)" '["claude-opus-5-5","medium","low"]'
+  assert_equal "$(lane claude-opus-5-6)" '["claude-opus-5-6","medium","low"]'
+  # A run whose version is unknown (no transcript) or later than the installed one owes no more, so neither re-queues
+  # weekly; a row scored before cc_version existed is no run under any version.
+  rm "$CQ"/*.json
+  jq -cn '{epoch: 320, run: "p3", id: "greet", harness: "claude", model: "claude-opus-5-5", effort: "medium", pass: true, rc: 0, cc_version: null},
+    {epoch: 330, run: "p4", id: "greet", harness: "claude", model: "claude-opus-5-6", effort: "medium", pass: true, rc: 0, cc_version: "2.1.360"}' >> "$FLEET_BENCH_DIR/canary.jsonl"
+  CC_V=2.1.358 run "$SUBJECT_TRIAGE" canary queue --max 9
+  assert_success
+  refute_output --partial 'pair/'
+  echo '{"effort":"medium","models":["claude-sonnet-5-5"],"tasks":["greet"]}' > "$BENCH_CANARY_PAIRS"
+  jq -cn '{epoch: 340, run: "p5", id: "greet", harness: "claude", model: "claude-sonnet-5-5", effort: "medium", pass: true, rc: 0}' >> "$FLEET_BENCH_DIR/canary.jsonl"
+  run "$SUBJECT_TRIAGE" canary queue --max 9
+  assert_success
+  assert_equal "$(lane claude-sonnet-5-5)" '["claude-sonnet-5-5","medium","low"]'
+  echo '{"effort":"medium","models":["claude-opus-5-5","claude-opus-5-6"],"tasks":["greet"]}' > "$BENCH_CANARY_PAIRS"
+  # An unknown version or a model named by alias is said, queues no pair, and fails no other lane.
+  rm "$CQ"/*.json
+  BENCH_CLAUDE_VERSION_CMD=false run "$SUBJECT_TRIAGE" canary queue --max 9
+  assert_success
+  assert_line "fleet-bench: canary: the Claude Code version is unknown (false printed none), so no pair run is queued"
+  assert_equal "$(ls "$CQ"/*.json | wc -l)" 1
+  rm "$CQ"/*.json
+  echo '{"effort":"medium","models":["opus"],"tasks":["greet"]}' > "$BENCH_CANARY_PAIRS"
+  run "$SUBJECT_TRIAGE" canary queue --max 9
+  assert_success
+  assert_output --partial 'needs models (full Claude ids), tasks (ids) and an effort, so no pair run is queued'
+  assert_equal "$(ls "$CQ"/*.json | wc -l)" 1
 }
 
 # The week's titles went to jq as one --arg: past 128 KB it never started, and every top-up from 2026-12-18 to 12-21 queued no cell (ar-9760).
