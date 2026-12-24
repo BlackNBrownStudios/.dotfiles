@@ -170,15 +170,16 @@ why_checked() {
   ( IFS=' '; printf '%s\n' "${out[*]}" )   # joined by a space, whatever the caller's IFS
 }
 
-# line_gate <word>: whether <word> is an #at/, #pr/ or #hold/ gate in the whole form its reader takes, so
+# line_gate <word>: whether <word> is an #at/, #pr/, #hold/ or #needs/ tag in the whole form its reader takes, so
 # prose naming one (`#at/2026-12-26`, `#pr/12`) is not copied to a row the writer would then refuse or hold.
 line_gate() {
   local day='[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])/'
-  [[ "$1" =~ ^#at/($day)?([01][0-9]|2[0-3])[0-5][0-9]$ || "$1" =~ ^#pr/[^/]+/[^/]+/[0-9]+$ || "$1" =~ ^#hold/[A-Za-z0-9][A-Za-z0-9._-]*$ ]]
+  [[ "$1" =~ ^#at/($day)?([01][0-9]|2[0-3])[0-5][0-9]$ || "$1" =~ ^#pr/[^/]+/[^/]+/[0-9]+$ || "$1" =~ ^#hold/[A-Za-z0-9][A-Za-z0-9._-]*$ || "$1" =~ ^#needs/[a-z][a-z-]*$ ]]
 }
 
 # line_words <row> <line> [<rows>]: <row> with the line's #after/, #at/, #pr/ and #hold/ gates
-# (a row filed without its #at/ starts at once, ar-11238), its #why/ reason when the row
+# (a row filed without its #at/ starts at once, ar-11238), its #needs/ (without it the row starts on a
+# machine that cannot run it, ar-11375), its #why/ reason when the row
 # names none (the intake gate reads the row's, gate.rs refusal_in), and its #pts/ in place of the row's
 # own when the line files as <rows> 1 (the default): a model writing the row drops them all. A reason
 # put back brings its priority (with_reason). A tag in a code span is quoted, not set, and one that ends a
@@ -191,8 +192,8 @@ line_words() {
   for t in "${words[@]}"; do
     [[ "$t" != '#'* ]] || while [[ "$t" == *[,.\;:\)] ]]; do t="${t%?}"; done
     case "$t" in
-      '#at/'* | '#pr/'* | '#hold/'*) line_gate "$t" || continue ;;&
-      '#after/'?* | '#at/'* | '#pr/'* | '#hold/'*) [[ " $r " == *" $t "* ]] || r="$r $t" ;;
+      '#at/'* | '#pr/'* | '#hold/'* | '#needs/'*) line_gate "$t" || continue ;;&
+      '#after/'?* | '#at/'* | '#pr/'* | '#hold/'* | '#needs/'*) [[ " $r " == *" $t "* ]] || r="$r $t" ;;
       '#why/'?*) [ -n "$why" ] || [[ " $r" == *" #why/"* ]] || why="$(why_checked "$t")" ;;
       '#pts/'?*) [ "${3:-1}" = 1 ] && r="$(sed -E 's/(^|[[:space:]])#pts\/[^[:space:]]*//g' <<<"$r") $t" ;;
     esac
