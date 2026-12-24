@@ -104,7 +104,7 @@ fn xdg(kind: &str, dot: &str, home: &Path) -> PathBuf {
 /// The pace settings in PACE's order (each but the last readable, else exit 1), where
 /// BURN_OVER_PCT comes from, and the live source.* overrides as key=value lines (sources.rs reads
 /// them so).
-fn pace_settings(local: &Path) -> Result<(Vec<String>, String, String), i32> {
+fn pace_settings(local: &Path) -> Result<(Vec<String>, [String; 2], String), i32> {
     let s = settings_of(local).ok_or(1)?;
     let v = values(&s, &PACE);
     if v[..PACE.len() - 1].iter().any(String::is_empty) {
@@ -115,7 +115,8 @@ fn pace_settings(local: &Path) -> Result<(Vec<String>, String, String), i32> {
         1
     })?;
     let overrides: Vec<String> = overrides.iter().map(|(k, v)| format!("{k}={v}")).collect();
-    let src = s.source("pace.BURN_OVER_PCT").unwrap_or_default();
+    let src =
+        ["pace.PACE_SLACK_PCT", "pace.BURN_OVER_PCT"].map(|k| s.source(k).unwrap_or_default());
     Ok((v, src, overrides.join("\n")))
 }
 
@@ -133,8 +134,8 @@ pub struct Env {
     pub local: PathBuf,
     /// The pace settings in PACE's order.
     pace: Vec<String>,
-    /// Where BURN_OVER_PCT comes from (the fleet line's allowance), and the live source.* overrides.
-    burn_over_src: String,
+    /// Where the slack and the allowance come from ([`Env::limits`]), and the live source.* overrides.
+    limit_srcs: [String; 2],
     overrides: String,
     rate_ttl: i64,
 }
@@ -177,7 +178,7 @@ impl Env {
             now,
         };
         let rate_ttl = seconds("CLAUDE_ACCT_RATE_TTL", RATE_TTL).map_err(fail)?;
-        let (v, burn_over_src, overrides) = pace_settings(local)?;
+        let (v, limit_srcs, overrides) = pace_settings(local)?;
         Ok(Env {
             probe,
             sources,
@@ -187,7 +188,7 @@ impl Env {
             home,
             local: local.to_path_buf(),
             pace: v,
-            burn_over_src,
+            limit_srcs,
             overrides,
             rate_ttl,
         })
@@ -220,9 +221,17 @@ impl Env {
         usage::over_factor(self.pace("pace.BURN_OVER_PCT"))
     }
 
-    /// The allowance in force and where it comes from, for the fleet line.
-    fn allowance(&self) -> String {
-        report::allowance_text(&self.burn_over_src, self.pace("pace.BURN_OVER_PCT"))
+    /// The pace slack and the allowance in force and where each comes from, for the fleet line. A
+    /// raised slack let every account start work past its weekly pace, unseen for days (ar-11601).
+    fn limits(&self) -> String {
+        let [slack, over] = &self.limit_srcs;
+        let points = format!("{} points", self.pace("pace.PACE_SLACK_PCT"));
+        let pct = format!("{}%", self.pace("pace.BURN_OVER_PCT"));
+        format!(
+            "slack {}, allowance {}",
+            report::setting_text(slack, &points),
+            report::setting_text(over, &pct)
+        )
     }
 
     /// The usage rows, or Err having said why.
@@ -332,7 +341,7 @@ fn status(env: &Env, json: bool) -> i32 {
         Ok(over) => {
             print!(
                 "{}",
-                report::status_table(&rows, env.probe.now, over, &env.allowance())
+                report::status_table(&rows, env.probe.now, over, &env.limits())
             );
             0
         }

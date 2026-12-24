@@ -150,6 +150,25 @@ dispatch.MAX_LOAD|0.09|$SETTINGS_NOW||hand"
   [ "$(grep -c . "$SETTINGS_OVERRIDES")" = 2 ]
 }
 
+@test "a pace slack above its default needs an end, and at or under it may stand (ar-11601)" {
+  local slack=pace.PACE_SLACK_PCT was
+  was=$(agent-core settings default $slack)
+  run "$ST" set $slack $((was + 1))
+  assert_failure 1
+  assert_output --partial "$slack above its default of $was needs an end"
+  assert_output --partial '--for 4h'
+  [ ! -s "$SETTINGS_OVERRIDES" ]
+  run "$ST" set $slack $((was + 1)) --for 4h
+  assert_success
+  assert_equal "$(agent-core settings get $slack)" $((was + 1))
+  assert_equal "$(SETTINGS_NOW=$((SETTINGS_NOW + 4 * H)) agent-core settings get $slack)" "$was"
+  # negative controls: at the default or under it, and a key whose row does not ask for an end
+  "$ST" end $slack "@$SETTINGS_NOW"
+  "$ST" set $slack "$was"
+  "$ST" set $slack 0
+  "$ST" set $K $((DEFAULT + 100))
+}
+
 @test "settings end: a window in force ends now, one ahead is removed, and no FROM ends only the standing one" {
   "$ST" set $K 100
   "$ST" set $K 300 --until "@$((SETTINGS_NOW + H))"

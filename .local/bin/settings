@@ -307,6 +307,8 @@ cmd_set() {
     [[ -z "$until" || -z "$for" ]] || die "--for and --until both end a window; give one"
     if [[ -z "$until$for" ]]; then
         [[ -z "$from" ]] || die "--from needs --until or --for: a standing override starts now"
+        why=$(core needs-end "$key" "$value") || exit 1
+        [[ -z "$why" ]] || die "$why" # gate: settings-raise-needs-end
         settings_write put_standing "$key" "$value" "$by" || exit 1
         log_or_warn set "$key" "$value" "$NOW" "" "$by"
         echo "$key: $value, standing, until settings end $key"

@@ -30,6 +30,8 @@ settings promote pace.BURN_OVER_PCT                       # make the standing ov
 settings overrides model                                  # a group's live overrides: key, value, conf name, type, tab separated
 ```
 
+A key whose row has `raise_needs_end` takes a value above its default only with `--for` or `--until`: a raised pace slack stood at 50 with no end on 2026-12-22, and every account started work past its weekly pace. `kblab acct list` names the slack in force on its fleet line.
+
 Times are anything `date -d` reads. A window lasts at most the registry's `window_max_days` (7), so a forgotten one ends by itself, and two windows of one key may not overlap. Ending a window in force ends it now, and ending one that has not started removes it.
 
 ## The registry
@@ -41,6 +43,7 @@ Each row of `settings.json` names a key and how to check a value for it:
 | `key` | `<group>.<NAME>`; the group is what `--group` and the hub sort by (`pace.BURN_OVER_PCT`) |
 | `type` | `int`, `float`, `bool` (`true` or `false`), `enum` (one of `values`) or `list` (comma-separated) |
 | `min`, `max` | the bounds a set must sit inside; a read checks only the type, so a conf line past `max` still reads |
+| `raise_needs_end` | `true` on an `int` or `float` whose raise above the default must end by itself (`pace.PACE_SLACK_PCT`): a standing set above the default is refused |
 | `conf` or `default` | exactly one: `conf` names an entry of `confs`, whose file holds the default as a `NAME=value` line (a `confs` entry with `dir` and `file` is one file per id: `runner.<id>.<NAME>` reads `<NAME>` in `<dir>/<id>.conf`, `~` is `$HOME`, and its `env` names a variable that moves the dir, for a test; a `path` starting `~/` is a file outside this repo, such as a stowed conf; `prefix` goes before the name on the conf line, so `dispatch.MAX_LOAD` reads `DISPATCH_MAX_LOAD=`; `json: true` makes the file JSON and the rest of the key a dot path into it, so `classes.window_days` reads `.window_days`; `yaml: true` is the same for a YAML file, read with python3 and PyYAML; `opts: true` makes it a file of whitespace-separated lines whose first word names the line and whose `opt=value` tokens are the values, so `source.codex.reserve` reads the `reserve=` token on the line starting `codex`); `default` is the value itself |
 | `label`, `description`, `detail` | the hub's name for the key and its help text: `description` is one line of at most 80 characters that says what the key does (the second line of its row), `detail` the optional longer text, shown on hover and in the opened row |
 | `scope` | `fleet` or `host` |
@@ -222,6 +225,7 @@ The Apps inner tab of the Settings tab (agent-web) lists the feature flags of th
 | --- | --- | --- |
 | claude-acct exits 1 with "a pace.BURN_OVER_PCT row in ~/.agent/settings/overrides is not key\|value\|from\|until\|by" | a hand edit left a malformed row; it stops readers the way a bad conf line does | `kblab setting end pace.BURN_OVER_PCT` drops it |
 | `kblab setting set` says "KEY is who: human, and this is an agent session" | an agent session (one of `SETTINGS_AGENT_ENV` set) tried to move a human key | ask the human with `kblab ask add`; they set it on the Settings page. A key agents keep needing may become `who: any` by a PR to its row and its rule |
+| `kblab setting set` says "KEY above its default of N needs an end" | the row has `raise_needs_end`, and the set gave no `--for` or `--until` | add `--for 4h` (at most 7 days); a lasting change is a PR to the default |
 | `kblab setting set` or `kblab setting show` says "KEY is locked" | the key is a safety switch or a PR-tuned bar | change it by a PR to the `file` its row names; no override reads |
 | `settings_coverage.bats` or `settings_registry.bats` names a surface with "no registry row and no pending entry" | a new hook, stop script, conf line or KPI bar | add its registry row (and the fixture copy); a pending entry only while its plan phase is open |
 | The same tests say "pending X ... delete it" | a row now covers the surface, or the surface is gone | delete the entry from `pending` in both copies |
