@@ -1,4 +1,4 @@
-//! pipeline-json's reads: each file chain.sh gathered, read the way the old jq read it.
+//! pipeline-json's reads: each file its caller gathered, read the way the old jq read it.
 
 use super::epoch;
 use super::ingest::{intake, read_ingest, registry, IntakeState};
@@ -9,12 +9,10 @@ use crate::json::{self, Value};
 use std::collections::HashSet;
 use std::path::Path;
 
-/// Where pipeline-json reads each source chain.sh gathered; None for one it could not read.
+/// Where pipeline-json reads each source; None for one it could not read.
 pub struct Sources<'a> {
     pub t: i64,
     pub registry: &'a Path,
-    /// kpi-thresholds as one JSON object
-    pub limits: &'a Path,
     pub profile: &'a str,
     pub ingest: Option<&'a Path>,
     /// the runner confs (LEDGER_CONF_DIR), whose NAMEs are the flow's runner doors
@@ -122,7 +120,7 @@ fn passes_at(p: Option<&Path>, t: i64) -> Option<Vec<(i64, Value)>> {
     )
 }
 
-/// The snapshot over what chain.sh gathered, or why the registry cannot be read.
+/// The snapshot over `src`, or why the registry cannot be read.
 pub fn json(src: &Sources) -> Result<Value, String> {
     let bad = || {
         format!(
@@ -145,7 +143,6 @@ pub fn json(src: &Sources) -> Result<Value, String> {
         runners: runners(src.conf_dir),
         ingest: src.ingest.and_then(read).map(|text| read_ingest(&text, t)),
         intake: intake_at(src.intake_dir, src.intake_tail, t),
-        limits: board::first(src.limits).unwrap_or(Value::Null),
         stop: first_where(src.stopped, |v| matches!(v, Value::Obj(_))),
         items: all(src.items),
         done: all(src.done),

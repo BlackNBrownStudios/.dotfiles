@@ -43,6 +43,19 @@ load 'run'
 }
 
 
+@test "a pass whose picks could not be read is FAILED at a closed gate, and the next pass is not" {
+  local d="$HOME/.local/state/agentctl/fleet-dispatch"
+  two_items
+  acct "main:pace::5 points over its weekly pace (17% used, 7% of its week gone, 5 points of slack)"
+  DRY=0 run store_fails day-picks cmd_run
+  assert_equal "$(outcome)" FAILED
+  grep -q 'outcome=FAILED why: could not judge the new rows (the open rows could not all be read' "$d/activity.log" ||
+    fail "$(cat "$d/activity.log")"
+  DRY=0 run cmd_run
+  assert_equal "$(outcome)" BLOCKED
+}
+
+
 # 2026-11-11 (ar-1675): the judge's daily cap led every gated pass's reason, so the Stopped line,
 # hub Home and the queue-starved red named the judge's budget instead of the account hold.
 @test "a pass a gate held: the gate is the reason and the Stopped line" {
@@ -68,6 +81,58 @@ load 'run'
   assert_success
   assert_output --partial 'judge stopped at its budget'
   assert_equal "$(outcome)" WORKED
+}
+
+
+@test "a backlog: the pass makes one judge call and wakes fleet-promote for the rest; another judge's lock holds no start" {
+  local i
+  export DISPATCH_PROMOTE_WAKE="$BATS_TEST_TMPDIR/state/board.changed"
+  game_ready
+  for i in $(seq 45); do row game human "k$i" "- [ ] k$i $T"; done
+  stub judge-stub 'keys=$(grep -oE "\"key\":\"k[0-9]+\"" <<<"$2" | cut -d"\"" -f4 | sort -u)
+    echo "judge $(wc -l <<<"$keys")" >> "$NOTES_FIXTURE/calls.log"
+    jq -Rnc "{verdicts: [inputs | {project: \"game\", owner: \"human\", key: ., verdict: \"skip\", rule: \"unclear\", reason: \"r\"}]}" <<<"$keys"'
+  cp "$FLEET_DISPATCH_DIR/verdicts.jsonl" "$SANDBOX/verdicts.before"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_equal "$(grep -oE '^(judge [0-9]+|wt new)' "$NOTES_FIXTURE/calls.log" | paste -sd,)" 'judge 40,wt new'
+  [ -e "$DISPATCH_PROMOTE_WAKE" ] || fail "nothing was woken for the 5 rows left"
+  run cmd_fill --wake
+  assert_success
+  assert_equal "$(jq -r 'select(.key | test("^k")).verdict' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | sort | uniq -c | xargs)" '45 skip'
+  # a promote on a board save is judging: the pass neither waits for it nor asks for its rows
+  cp "$SANDBOX/verdicts.before" "$FLEET_DISPATCH_DIR/verdicts.jsonl"; : > "$NOTES_FIXTURE/calls.log"
+  exec 8>"$FLEET_DISPATCH_DIR/.judge"; flock 8
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run 8>&-
+  exec 8>&-
+  assert_success
+  assert_output --partial 'is judging, so this pass goes on'
+  assert_not_called 'judge '
+}
+
+
+@test "negative control: a pass whose one judge call covered every row, or stopped at its budget, wakes nothing" {
+  local i
+  export DISPATCH_PROMOTE_WAKE="$BATS_TEST_TMPDIR/board.changed"
+  game_ready
+  row game human 'fix the new crash' "- [ ] fix the new crash $T"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  [ ! -e "$DISPATCH_PROMOTE_WAKE" ] || fail "woke fleet-promote with no row left to judge"
+  for i in $(seq 45); do row game human "k$i" "- [ ] k$i $T"; done
+  stub judge-stub 'exit 75'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'judge stopped at its budget'
+  [ ! -e "$DISPATCH_PROMOTE_WAKE" ] || fail "woke fleet-promote for a judge with no budget"
+}
+
+
+@test "a failed judge call costs its own rows alone: a row the cache already judged is still promoted" {
+  game_ready
+  row game human 'fix the new crash' "- [ ] fix the new crash $T"
+  stub judge-stub 'exit 7'
+  run cmd_fill --wake
+  assert_failure
+  assert_output --partial 'promote: 1 row(s) queued, but could not judge the new rows ('
 }
 
 
@@ -119,7 +184,7 @@ load 'run'
   refute_output --partial 'merge line'
   local log="$HOME/.local/state/agentctl/fleet-dispatch/activity.log"
   grep -q 'started queue item a1' "$log" || fail "$(cat "$log")"
-  if grep 'started queue item a1' "$log" | grep -q 'passed'; then fail "$(cat "$log")"; fi
+  if grep -q 'passed' <<<"$(grep 'started queue item a1' "$log")"; then fail "$(cat "$log")"; fi
 }
 
 

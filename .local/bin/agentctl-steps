@@ -30,6 +30,10 @@ die() { echo "agentctl-steps: $*" >&2; proof_runner_outcome FAILED "$*"; exit 2;
 # and one that runs past it is FAILED, saying so. It is exported, so a step that waits on something
 # (release-cut on its cut run) can check that its wait fits.
 LIMIT="${STEP_TIMEOUT:-3600}"
+# A runner whose limit is a setting takes its live value: the conf's line under any override.
+if agent-core settings has "runner.$RUNNER.STEP_TIMEOUT"; then
+  LIMIT="$(agent-core settings require "runner.$RUNNER.STEP_TIMEOUT")" || die "runner.$RUNNER.STEP_TIMEOUT has no readable value"
+fi
 [[ "$LIMIT" =~ ^[1-9][0-9]*$ ]] || die "STEP_TIMEOUT='$LIMIT' is not a whole number of seconds"
 export STEP_TIMEOUT="$LIMIT"
 exit_words() { case "$1" in 124) printf 'ran past STEP_TIMEOUT=%ss' "$LIMIT" ;; *) printf 'exit %s' "$1" ;; esac; }

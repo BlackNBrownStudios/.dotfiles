@@ -71,6 +71,7 @@ pub const FLEET: &[Backend] = &[
     b("acct", "pick", "claude-acct", &["pick"], "[name]", "The CLAUDE_CONFIG_DIR a new session would use.", Json::No),
     // land: agent-land.
     b("land", "merge", "agent-land", &[], "<pr> [--repo <owner>/<repo>] [--item <slug>] [--plan <file> --phase \"<text>\"]", "Wait for a PR's checks, merge it and record it on its item.", Json::No),
+    b("land", "unjam", "agent-land", &["unjam"], "[<pr>...] [--anyway <pr>]... [--close] [--repo <owner>/<repo>]", "What holds a stuck merge queue; from the human's own terminal, force-merge the PRs named.", Json::No),
     // lease: fleet-lease. renew is a row.
     b("lease", "show", "fleet-lease", &["status"], "[--lease L] [--json]", "Who holds the lease, until when, on which remote.", Json::Pass),
     b("lease", "log", "fleet-lease", &["log"], "[--lease L]", "Each change of holder and each pin, oldest first.", Json::Gap),

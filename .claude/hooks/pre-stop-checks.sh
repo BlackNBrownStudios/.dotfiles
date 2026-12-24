@@ -60,9 +60,11 @@ VERBOSE="${CLAUDE_STOP_VERBOSE:-0}"
 REPLAY_LINES="${CLAUDE_STOP_REPLAY_LINES:-40}"
 # Guard per check (seconds). A hung check would otherwise run until Claude Code kills the
 # whole hook, and the post phase (session register, wind-down) would never run.
-# 0 is no guard. The codex Stop hook's own limit (.config/codex/hooks.json, 600 s) sits above it.
-CHECK_TIMEOUT="${CLAUDE_STOP_CHECK_TIMEOUT:-300}"
-[[ "$CHECK_TIMEOUT" =~ ^[0-9]+$ ]] || CHECK_TIMEOUT=300
+# 0 is no guard. The harness limits on the whole hook (Stop in .claude/settings.json and
+# .config/codex/hooks.json) sit above it. The slowest check is git-workflow's push, whose pre-push is
+# measured: p99 698s over 1431 runs, 2026-12-08..22 (ar-11360).
+CHECK_TIMEOUT="${CLAUDE_STOP_CHECK_TIMEOUT:-}"
+[[ "$CHECK_TIMEOUT" =~ ^[0-9]+$ ]] || CHECK_TIMEOUT=900
 
 note() {
   printf '%s\n' "$*" >>"$LOG" 2>/dev/null || true

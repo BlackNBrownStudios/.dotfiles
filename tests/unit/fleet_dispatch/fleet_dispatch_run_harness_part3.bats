@@ -52,7 +52,7 @@ load 'fleet_dispatch_run_harness'
   # The pass's next pick places it by that verdict's route, codex, which runs here and not on the worker.
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'codex: placed on razer-laptop, which does not run it'
+  assert_output --partial 'queue item fix-menu moves from razer-laptop to state: its lane verdict runs it on codex'
   assert_output --partial 'started queue item fix-menu on codex (sol), routed by model-lane while no account has room'
   assert_not_called 'wt new --host'
   assert_called 'agent-codex run -m gpt-6.1-sol'
@@ -62,24 +62,22 @@ load 'fleet_dispatch_run_harness'
 }
 
 
-# 2026-12-11: razer-laptop held the lease, and with no account room route sent pmp-476, a claude item, to codex there,
-# whose login is on cachyos-x8664-main alone; codex exited 'Not logged in' before its first event (ar-9433).
-@test "with no account room, the lease holder that lacks codex's login never starts an item on codex here" {
+# ar-11070, ar-11072: razer-laptop held the lease with Claude over its pace, no codex login, a saved codex verdict and the
+# workstation running codex. The holder's row and the workstation's are rows of one table, so the item starts there.
+@test "with no account room, a lease holder that lacks codex's login never starts an item on codex: the local worker that runs it does" {
   route_ready
   srcs codex:ok:5
-  mv "$SANDBOX/bin/claude-acct" "$SANDBOX/bin/claude-acct-room"
-  stub claude-acct '[ "$1 ${2:-}" != "source-host codex" ] || { cat "$NOTES_FIXTURE/codex.home" 2>/dev/null; exit 0; }; exec claude-acct-room "$@"'
-  echo cachyos-x8664-main > "$NOTES_FIXTURE/codex.home"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  refute_output --partial 'started queue item fix-menu'
-  assert_output --partial 'codex: spends codex, whose login is on cachyos-x8664-main (host= in the claude-acct sources file), and this start is here'
-  assert_not_called 'agent-codex run'
-  [ -n "$(qitem queued fix-menu)" ] || fail "the item left the queue on a machine without codex's login: $output"
-  # Negative control: on the machine that reads codex (source-host says nothing) the same pass runs it on codex.
-  rm "$NOTES_FIXTURE/codex.home"
+  export FLEET_HOST=razer-laptop
+  # razer-laptop holds the lease and has no codex login; state is the workstation (ansible_connection: local) and a worker.
+  worker '0.5 16 1 50' true '[]' '[]' 'claude codex srt'
+  printf 'harnesses\ncodex\n' >> "$NOTES_FIXTURE/ssh.probe"
+  both_listed '[codex]' '[codex]' 'codex: not logged in here' 'ansible_connection: local'
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  printf '%s\tfix-menu\t%s\n' "$(date +%F)" '{"lane":"sonnet","by":"llm","candidates":[{"harness":"codex","model":"sol","fit":0}]}' >> "$FLEET_DISPATCH_DIR/lane-cache"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'started queue item fix-menu on codex (sol), routed by model-lane while no account has room'
+  assert_output --partial 'started queue item fix-menu on state'
+  assert_called 'wt new --host state'
   assert_called 'agent-codex run -m gpt-6.1-sol'
 }
 

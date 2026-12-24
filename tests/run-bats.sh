@@ -8,7 +8,9 @@
 # every job parallel starts in one session, so the reap below reaches them all, along with any
 # background process a test left behind. Two paths reap that session: this script's EXIT trap,
 # and, for a KILL that skips every trap, the session leader's parent-death TERM (--lead below).
-# It also sets the run's soft core limit to 0 and puts this checkout's agent-core first on PATH (below).
+# It also sets the run's soft core limit to 0, caps the size of each file the run writes (--lead below)
+# and puts this checkout's agent-core first on PATH (below).
+# In CI it also says how full the run left /tmp and fails one past the limit (tmp_room below).
 set -uo pipefail
 # A run writes no core dump unless a test raises the limit itself: a test that crashes a process
 # on purpose (jq under a ulimit -v cap) filled the host's coredump store and paged
@@ -30,6 +32,62 @@ kill_session() {
   pidwait "$@" 2>/dev/null
 }
 
+# tmp_room: the CI run's /tmp check. It says how full the filesystem of the run dir is, and on a
+# tmpfs at or past TMP_ROOM_MAX_PCT it names the test files whose dirs hold the most and fails.
+# Why: a shard's /tmp is 1 GB of memory (tests/docker.sh, the pool job pod's template) and bats keeps
+# every test's dir until the run ends, so full sandboxes end a shard with GNU parallel's "Is the disk
+# full?" under tests that all read ok, naming no file (ar-10940). For the same reason one read at the
+# end is the run's high-water mark, with nothing polled: the run is started --no-tempdir-cleanup, so
+# the dirs are still there when this looks, and the reap removes them right after. A file a test
+# removed itself before the end is not seen; if that filled /tmp, its own test fails on ENOSPC.
+# The five largest of du's "<KB>\t<name>" lines, and the five largest entries of a dir for it to name,
+# leaving out one that is a mount of its own (the image's /tmp/testhome): it takes none of this room.
+top5() { sort -rn | awk -F'\t' 'NR <= 5 { printf "  %d MB  %s\n", $1 / 1024, $2 }' >&2; }
+top_entries() {
+  local e; local -a look=()
+  for e in "$1"/* "$1"/.[!.]*; do
+    if [ -e "$e" ] && ! mountpoint -q "$e"; then look+=("$e"); fi
+  done
+  [ "${#look[@]}" = 0 ] || du -skx "${look[@]}" 2>/dev/null | top5
+}
+# measured: 62 shard reads of run 50992137521 (2026-12-21), each of a 1024 MB tmpfs: p50 111 MB,
+# p99 and max 354 MB (34%, integ 1/6). The 80% limit is 819 MB.
+tmp_room() {
+  local max=${TMP_ROOM_MAX_PCT:-80} type total used mount pct run link n dir
+  read -r type total used mount < <(df -PkT "$own" | awk 'NR == 2 { print $2, $3, $4, $7 }')
+  [ "${total:-0}" -gt 0 ] || { echo "run-bats.sh: df reads no size for $own, so its room is unknown" >&2; return 0; }
+  pct=$((used * 100 / total))
+  echo "run-bats.sh: $mount ($type) holds $((used / 1024)) of $((total / 1024)) MB (${pct}%) at the end of the run" >&2
+  # A disk is shared with whatever else the host holds, so only a memory /tmp is this run's to answer for.
+  [ "$type" = tmpfs ] && [ "$pct" -ge "$max" ] || return 0
+  echo "run-bats.sh: FAIL: that is at or past the ${max}% limit. The test files whose dirs hold the most:" >&2
+  for run in "$own"/bats-run-*; do
+    # test/<n> is the dir of the test on line n of bats' test list, file/<k> the dir of file k, which
+    # its "<k>-<name>.source_file" link names. The masters a run hard links into those dirs (front-*) go
+    # first, as du counts a file once, under the first name it meets; suite/ is the suite's shared HOME.
+    {
+      for link in "$run"/file/*.source_file; do
+        [ -L "$link" ] || continue
+        n=${link##*/}
+        printf 'file\t%s\t%s\n' "${n%%-*}" "$(readlink "$link")"
+      done
+      du -sk "$run"/front-* "$run"/test/*/ "$run"/file/*/ "$run"/suite 2>/dev/null
+    } | awk -F'\t' -v list="$run/test_list_file.txt" '
+      BEGIN { while ((getline line < list) > 0) { split(line, f, "\t"); test[++t] = f[1] } }
+      $1 == "file" { src[$2] = $3; next }
+      { path = $2; sub(/\/$/, "", path); n = split(path, part, "/")
+        who = part[n - 1] == "test" ? test[part[n]] : part[n - 1] == "file" ? src[part[n]] : part[n]
+        kb[who == "" ? path : who] += $1 }
+      END { for (w in kb) printf "%d\t%s\n", kb[w], w }' | top5
+  done
+  # A bare mktemp lands in the run's TMPDIR, and another process's write anywhere on the mount.
+  for dir in "$own" "$mount"; do
+    echo "run-bats.sh: and $dir by top-level entry, for a write outside the test dirs:" >&2
+    top_entries "$dir"
+  done
+  return 1
+}
+
 # --lead <wrapper pid> <bats args...>: the session leader, a child of the wrapper started with a
 # parent-death TERM, with TMPDIR the owned dir. A wrapper killed past its traps (a KILL from the
 # tool or hook that ran it) reaps nothing, and the session it started ran on for hours: a parallel
@@ -44,7 +102,19 @@ if [ "${1:-}" = --lead ]; then
   [ "$PPID" = "$2" ] || lead_reap   # the wrapper died before the parent-death signal was set
   shift 2
   trap '' INT                       # the wrapper's Ctrl-C is for bats, which reports it
-  env --default-signal=INT "$bats" "$@" <&0 &
+  # Each file the run writes is capped at 64 MiB (ulimit counts 1024-byte blocks), unless the caller
+  # set a tighter limit: a debugging `set -x` in a test fed bats' own output until its 1.out held
+  # 4.6 GB of a 5 GB /tmp, and other sessions lost their command output (ar-11286, ar-11393).
+  # measured: the largest file a sandbox copies is the unoptimized fleet-bench CI builds, 39 MiB (2026-12-23).
+  # Soft only, so a test that needs more raises it, and set here so the wrapper's own ledger append is
+  # not capped. XFSZ goes back to its default for bats: under a caller that ignored it (Python does) a
+  # runaway test would spin on EFBIG instead of dying.
+  fsize_cap=65536
+  cur_fsize=$(ulimit -S -f)
+  if [ "$cur_fsize" = unlimited ] || [ "$cur_fsize" -gt "$fsize_cap" ]; then
+    ulimit -S -f "$fsize_cap"
+  fi
+  env --default-signal=INT,XFSZ "$bats" "$@" <&0 &
   wait $!
   exit
 fi
@@ -101,15 +171,20 @@ own=$(mktemp -d "${TMPDIR:-/tmp}/bats-run-XXXXXX") || exit 1
 # pidwait returns once every process it matched has exited (it waits on pidfds), so nothing of the
 # session still writes into the dir when rm runs.
 reap() {
-  local rc=$?
+  local rc=$? full=
   if [ -n "$sid" ]; then
     kill_session -s "$sid"
+  fi
+  # Not on a HUP or TERM (129, 143): those reap at once. A green run that left /tmp past the limit is red.
+  if [ -n "${CI:-}" ] && [ -n "$sid" ] && [ "$rc" != 129 ] && [ "$rc" != 143 ]; then
+    tmp_room || { full=1; [ "$rc" != 0 ] || rc=1; }
   fi
   rm -rf -- "$own"
   if [ -n "$trace_dir" ]; then
     for f in "$trace_dir"/*; do [ ! -s "$f" ] || sort -u -o "$f" "$f"; done
   fi
   [ -n "$rec" ] && record_end "$rc"
+  [ -z "$full" ] || exit "$rc"   # an EXIT trap keeps the run's status unless it exits with another
 }
 # A Ctrl-C reaches the terminal's process group, this script, and not bats in its own session:
 # hand it on so bats stops and prints its summary as it would by hand, then reap. A second Ctrl-C
@@ -154,6 +229,6 @@ fi
 # fork and $! is the new session's id, the leader's pid, whose parent is this script. Such a job
 # also starts with stdin on /dev/null and SIGINT ignored, past any trap: <&0 keeps stdin, and the
 # leader's env restores SIGINT for bats so the Ctrl-C handed on reaches it.
-TMPDIR="$own" setsid setpriv --pdeathsig TERM "$self" --lead $$ "$@" <&0 &
+TMPDIR="$own" setsid setpriv --pdeathsig TERM "$self" --lead $$ ${CI:+--no-tempdir-cleanup} "$@" <&0 &
 sid=$!
 wait "$sid"

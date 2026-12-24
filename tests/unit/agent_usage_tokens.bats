@@ -216,6 +216,11 @@ EOS
   assert_equal "$(snap '[(.responses_per_session | keys), (.hook_turns | keys), (.reads | has("read_rule_doc"))]')" '[["count","p50","p90","single"],["stop_feedback","tool_denied"],true]'
 }
 
+@test "snapshot: the cost breakdown by model, landed task and kind of work is burn's, its replies and dollars the totals'" {
+  "$AU" tokens snapshot >/dev/null
+  assert_equal "$(snap '[([.lanes[].replies] | add) == ([.by_model[].turns] | add), ([.work[].usd] | add) == ([.fleet_cost.by_session[].usd] | add), (.landed_tasks | type)]')" '[true,true,"array"]'
+}
+
 @test "snapshot: sessions by kind and by account, and json serves the day for day-log" {
   "$AU" tokens snapshot >/dev/null
   assert_equal "$(snap '[(.by_kind | to_entries | map(.value.sessions) | add > 0), (.by_account | length > 0)]')" '[true,true]'
