@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# dotfiles-autopull, continued from dotfiles_autopull.bats: a pre-merge build cut by its budget holds the checkout; the workspace build per member (ar-10965).
+# dotfiles-autopull, continued from dotfiles_autopull.bats: a pre-merge build cut by its budget holds the checkout; the workspace build per member (ar-10965); a staged build before an after build on the build slot (ar-11118).
 
 bats_require_minimum_version 1.5.0
 
@@ -351,4 +351,53 @@ BODY
   assert_line '~: restarted tmux pane hub/hub:board on the new hub'
   assert_called 'respawn-pane -k -t %1 '
   assert_not_called 'respawn-pane -k -t %2 '
+}
+
+@test "a staged build with nothing to compile takes no build slot and runs no cargo, so a merge with no Rust input moves while another build holds the slot (ar-11118)" {
+  command -v flock >/dev/null 2>&1 || skip 'no flock here'
+  rust_tool fleet agent-queue 500 front
+  add_upstream pub tests/rust-inputs.txt '.local/src/fleet conf/embedded'
+  touch "$SANDBOX/cargo.builds"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line '~: rebuilt agent-queue (cargo build --release)'
+  : >"$NOTES_FIXTURE/calls.log"
+  hold_lock "$(build_dir)/build.lock"
+  merge pub v2
+  # Before ar-11118 this build waited out the budget on the held slot, and the cut kept main at v1.
+  DOTFILES_AUTOPULL_BUILD_SECS=5 run "$PULL" --now "$PUB"
+  exec {held}>&-
+  assert_success
+  assert_line --regexp '^~/\.dotfiles: fast-forwarded main '
+  refute_output --partial "waiting for the host's build slot"
+  assert_not_called 'cargo build'
+  assert_equal "$(cat "$PUB/f")" v2
+}
+
+@test "a staged build that has something to compile makes a running after build give way, and the pass's after round finishes it (ar-11118)" {
+  command -v flock >/dev/null 2>&1 || skip 'no flock here'
+  command -v timeout >/dev/null 2>&1 || skip 'no timeout here'
+  rust_tool fleet agent-queue 500 front
+  rust_tool agent-web agent-web 500
+  touch "$SANDBOX/cargo.builds"
+  # An agent-web build while the fifo exists stands for a long after build: it says it started, then runs until stopped.
+  mkfifo "$SANDBOX/after.started"
+  sed -i "2i case \" \$* \" in *' --bin agent-web '*) [ ! -p \"$SANDBOX/after.started\" ] || { echo >\"$SANDBOX/after.started\"; exec sleep 120; } ;; esac" "$SANDBOX/bin/cargo"
+  "$PULL" --after-round >"$SANDBOX/after.out" 2>&1 &
+  local round=$!
+  read -r _ <"$SANDBOX/after.started"
+  rm "$SANDBOX/after.started"
+  merge pub v2
+  run "$PULL" --now "$PUB"
+  assert_success
+  wait "$round"
+  assert_line '~: rebuilt agent-queue (cargo build --release)'
+  assert_line --regexp '^~/\.dotfiles: fast-forwarded main '
+  run cat "$SANDBOX/after.out"
+  assert_line '~: the build of agent-web gave way to a staged build, and the next round finishes it'
+  refute_line --partial 'failed'
+  run grep -cF '~: the after build gave way to a staged build' "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
+  assert_output 1
+  run cat "$PUB/.local/src/target/release/agent-web"
+  assert_output --partial 'built from f=v2 '
 }

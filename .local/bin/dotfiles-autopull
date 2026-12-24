@@ -30,7 +30,8 @@
 # builds them at the incoming head first, under the pass lock, and installs them right after the
 # fast-forward, so the checkout's bash and those binaries move together; a build there the budget cuts
 # short holds the checkout on its old head for the next pass to finish (hold). Every other crate (hub-core,
-# agent-web) builds once the pass lets the lock go, under a lock of its own (after_build). The pass
+# agent-web) builds once the pass lets the lock go, under a lock of its own (after_build), and gives the build slot
+# to a staged build that has something to compile (after_give_way). The pass
 # deploys once more when a build changed a binary, which links a crate link the pull added (the deploy
 # keeps a home link into one that dangles until its crate is built, so a failed build loses no
 # command). A build restarts a running unit named after one whose binary is newer than the unit
@@ -96,6 +97,10 @@ BUILD_JOBS="${DOTFILES_AUTOPULL_BUILD_JOBS:-}"
 BUILD_DEADLINE=''
 # Set for the pre-merge build of an incoming head (pull), the one build that gives way (give_way).
 STAGING=''
+# The pid of the after build compiling now (its timeout), and the mark a staged build leaves when it stops that
+# build (after_give_way), so the after round reads the stop as giving way, not as a failed build.
+AFTER_PID="$BUILD_DIR/after-build.pid"
+AFTER_YIELD="$BUILD_DIR/after-yield"
 # Set once a pull of this pass fast-forwards a checkout, so a later staged build links its files first (pull).
 PASS_MOVED=''
 CHECK_SECS="${DOTFILES_AUTOPULL_CHECK_SECS:-600}" # mechanism: a guard on a hung deploy check
@@ -653,6 +658,10 @@ build_at() {
       log_report "cargo build --release ($bins at ${rev:0:8})" "$rc" "$out"
       announce "~: the build of $bins was killed for memory (exit $rc), not rebuilt; report in ${LOG/#"$HOME"/\~}"
       CUT=1
+    elif [ "$rc" -eq 77 ]; then
+      # The pass that stopped it runs the next round once it lets the pass lock go (after_pass).
+      announce "~: the build of $bins gave way to a staged build, and the next round finishes it"
+      return 0
     elif [ "$rc" -eq 75 ] || [ "$rc" -eq 76 ]; then
       # The round ends here: each crate left would wait AFTER_SECS of its own for the same slot or room.
       announce "~: $(build_slot_why "$rc") past ${AFTER_SECS}s, $bins not rebuilt and the round ends"
@@ -682,22 +691,57 @@ build_key() {
 # (`--bin`, space-separated) in <dir>, a member or a crate of its own, so a staged build compiles no after tool; its output on
 # stdout, once it holds the host's one build slot and the slice has room (build_slot). A build whose last success was
 # of the same <bins> at <key> (build_key; its built-key file, one per <dir>, since members share a target dir) has
-# nothing to compile, so it asks only for BUILD_LIGHT_MB: with a build's room asked on every pass and every docs merge, a full
-# slice would hold the pass lock and the checkout for a no-op. A staged build's wait comes out of its budget; returns 75 when the wait leaves it none.
+# nothing to compile: with its binaries in the target it returns at once, taking no slot and running no cargo, else it asks
+# only for BUILD_LIGHT_MB. Why: a docs merge waited out the 900s budget on the slot an after build held (ctl-hel1,
+# 2026-12-23, ar-11118). A staged build that has something to compile makes a running after build give way (after_give_way),
+# its wait comes out of its budget and is logged when it waited, and it returns 75 when the wait leaves it none. An after build
+# that gave way returns 77.
 build_crate() {
-  local left=$AFTER_SECS need=$BUILD_LIGHT_MB built="$2/built-key.${1##*/}" bin rc args=()
+  local left=$AFTER_SECS need=$BUILD_LIGHT_MB built="$2/built-key.${1##*/}" bin rc args=() t0=$SECONDS
   cd "$1" || return 1
-  [ "$(cat "$built" 2>/dev/null)" = "$5 $6" ] || need=$BUILD_NEED_MB
+  if [ "$(cat "$built" 2>/dev/null)" = "$5 $6" ]; then
+    for bin in $6; do [ -f "$2/release/$bin" ] || break; done
+    [ -f "$2/release/$bin" ] && return 0
+  else
+    need=$BUILD_NEED_MB
+    [ "$3" != staged ] || after_give_way
+  fi
   [ "$3" != staged ] || left=$(($4 - $(date +%s)))
   build_slot "$left" "$need" || return
+  [ "$3" != staged ] || [ $((SECONDS - t0)) -lt 5 ] || log "~: the staged build of $6 waited $((SECONDS - t0))s for the host's build slot"
   [ "$3" != staged ] || left=$(($4 - $(date +%s)))
   [ "$left" -gt 0 ] || return 75
   rm -f "$built"
   for bin in $6; do args+=(--bin "$bin"); done
-  building "$left" env CARGO_TARGET_DIR="$2" cargo build --release --quiet "${args[@]}" 2>&1 7>&-
-  rc=$?
+  if [ "$3" = after ] && command -v timeout >/dev/null 2>&1; then
+    # In the background, so its timeout's pid is the one after_give_way stops, and that stop reaches every rustc.
+    build_argv "$BUILD_JOBS" env CARGO_TARGET_DIR="$2" cargo build --release --quiet "${args[@]}" || return
+    timeout "$left" "${BUILD_ARGV[@]}" 2>&1 7>&- &
+    write_stamp "$AFTER_PID" "$!"
+    wait "$!"
+    rc=$?
+    rm -f "$AFTER_PID"
+    [ "$rc" -eq 0 ] || [ ! -e "$AFTER_YIELD" ] || { rm -f "$AFTER_YIELD"; return 77; }
+    rm -f "$AFTER_YIELD"
+  else
+    building "$left" env CARGO_TARGET_DIR="$2" cargo build --release --quiet "${args[@]}" 2>&1 7>&-
+    rc=$?
+  fi
   [ "$rc" -ne 0 ] || { mkdir -p "$2" && printf '%s\n' "$5 $6" >"$built"; }
   return "$rc"
+}
+
+# after_give_way -> stops the after build that is compiling now, if one is, so the staged build that calls it takes the
+# build slot at once. The after build keeps the units it finished, and the pass's own after round (after_pass) builds the
+# rest. Why: on 2026-12-23, 26 of 53 staged cuts on ctl-hel1 spent the 900s budget waiting on the slot while an after
+# round of 22 to 63 minutes rebuilt hub-core for agent-web and hub at 1 job (ar-11118). Only its own process is stopped:
+# the pid file must name a timeout that builds into the after tree.
+after_give_way() {
+  local pid
+  pid=$(cat "$AFTER_PID" 2>/dev/null) && [[ "$pid" =~ ^[0-9]+$ ]] || return 0
+  ps -o args= -p "$pid" 2>/dev/null | grep -qF "CARGO_TARGET_DIR=$BUILD_DIR/after/" || return 0
+  : >"$AFTER_YIELD"
+  if kill -TERM "$pid" 2>/dev/null; then log "~: the after build gave way to a staged build"; else rm -f "$AFTER_YIELD"; fi
 }
 
 # install_built <rev> -> one line per tool whose binary it replaced, setting REBUILT. For each binary
