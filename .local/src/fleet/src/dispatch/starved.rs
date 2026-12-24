@@ -672,15 +672,6 @@ fn last_two(t: &str) -> String {
         .join("\n")
 }
 
-/// A file's mtime in epoch seconds, 0 when it has none.
-fn mtime(path: &str) -> i64 {
-    std::fs::metadata(path)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_secs() as i64)
-}
-
 /// Run the probe, rewrite STARVED_REC from its marks and print its lines; its exit.
 fn finish(f: &Facts, queue_dir: &Path, fail: Option<&str>) -> i32 {
     let (rc, out, marks) = starved_run(f, queue_dir, fail);
@@ -693,16 +684,9 @@ fn finish(f: &Facts, queue_dir: &Path, fail: Option<&str>) -> i32 {
     rc
 }
 
-/// A flag that is a number.
-fn whole<T: std::str::FromStr>(c: &Call, flag: &str) -> Result<T, String> {
-    need(c, flag)?
-        .parse()
-        .map_err(|_| format!("starved: {flag} is a number"))
-}
-
 fn starved_op(c: &Call) -> Result<i32, String> {
     let now = clock::now();
-    let min: i64 = whole(c, "--min")?;
+    let min: i64 = crate::call::whole(c, "--min")?;
     let frame = c.stdin_text()?;
     let env = crate::proof::Env::from_env();
     let proof = env.dir("fleet-dispatch");
@@ -724,7 +708,7 @@ fn starved_op(c: &Call) -> Result<i32, String> {
     let f = Facts {
         now,
         min,
-        fresh_h: whole(c, "--fresh-h")?,
+        fresh_h: crate::call::whole(c, "--fresh-h")?,
         queue: read(need(c, "--queue-file")?),
         queue_rc: int_of(c, "--queue-rc").unwrap_or(1) as i32,
         dispatch_held: c.flag("--held") == Some("1"),
@@ -746,7 +730,9 @@ fn starved_op(c: &Call) -> Result<i32, String> {
         unowned_log: last_two(&rd("UNOWNED_LOG")),
         fill_rec: rd("FILL_HELD_REC"),
         passes: read(&proof.join("passes.jsonl").to_string_lossy()),
-        verdicts_mtime: mtime(&var("VERDICTS")),
+        verdicts_mtime: crate::acct::fetch::mtime(Path::new(&var("VERDICTS")))
+            .parse()
+            .unwrap_or(0),
         store_root: need(c, "--store-root")?.to_string(),
         held: held_queued(cut),
         picks: &picks,
