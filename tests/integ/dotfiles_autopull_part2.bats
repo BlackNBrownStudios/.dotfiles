@@ -401,3 +401,22 @@ BODY
   run cat "$PUB/.local/src/target/release/agent-web"
   assert_output --partial 'built from f=v2 '
 }
+
+@test "an after build that starts while a staged build already waits for the slot gives way at once, and one with no live waiter builds (ar-11118)" {
+  command -v timeout >/dev/null 2>&1 || skip 'no timeout here'
+  rust_tool agent-web agent-web 500
+  touch "$SANDBOX/cargo.builds"
+  # A live pid stands for the staged build waiting on the slot: this test's own shell.
+  mkdir -p "$(build_dir)" && printf '%s\n' "$$" >"$(build_dir)/staged-wait.pid"
+  run "$PULL" --after-round
+  assert_success
+  assert_line '~: the build of agent-web gave way to a staged build, and the next round finishes it'
+  refute_output --partial 'failed'
+  # Negative control: a mark whose writer is gone stops nothing.
+  sh -c 'printf "%s\n" "$$"' >"$(build_dir)/staged-wait.pid"
+  run "$PULL" --after-round
+  assert_success
+  refute_output --partial 'gave way'
+  run cat "$PUB/.local/src/target/release/agent-web"
+  assert_output --partial 'built from f=v1'
+}
