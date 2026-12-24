@@ -1113,11 +1113,7 @@ fn mapping_items() -> Vec<Item> {
         train("train-25", "Acme/app#25", "land train #25: #23 #26"),
         bare("m-26", "Acme/app#26"),
         // 27: its members map, but a list read short (#23 alone) is no list to trust.
-        train(
-            "train-27",
-            "Acme/app#27",
-            "land train #27: #23 (rebased) #24",
-        ),
+        train("t-27", "Acme/app#27", "land train #27: #23 (rebased) #24"),
         // 28: a perf round an item queued maps by that item's row; 29's parent has none.
         promoted("round-parent", "", "app:a-28"),
         spawned("round-28", "Acme/app#28", "round-parent"),
@@ -1154,8 +1150,10 @@ fn a_pr_maps_by_any_item_its_takes_its_parent_or_its_trains_members() {
         since,
         run_tags: &[],
     });
-    let mut links = Links::default();
-    links.since = since;
+    let mut links = Links {
+        since,
+        ..Default::default()
+    };
     links.versions.insert("app".into(), Versions::default());
     let facts = Facts {
         links: Some(&links),
