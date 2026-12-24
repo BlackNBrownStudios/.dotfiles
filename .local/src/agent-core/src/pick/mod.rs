@@ -1,7 +1,7 @@
 //! The test picker's reads of shell text (plan plesa-wlak-me-through-expressive-hamster P199,
 //! P211, P212, P213): the judge (fleet::test_pick, P214) reads them in process, and `tests/pick.sh`,
-//! `.local/lib/test-pick.sh` and `tests/pick-trace.sh` call them as `agent-core pick <verb>`. [`uncomment`] is the comment strip test-pick.sh and release-state read
-//! every script through; [`span`] reads a file's function spans, [`code`] a line as code, [`reads`]
+//! `.local/lib/test-pick.sh` and `tests/pick-trace.sh` call them as `agent-core pick <verb>`. [`uncomment`] is the comment strip test-pick.sh reads
+//! every script through, and fleet's release_state every workflow; [`span`] reads a file's function spans, [`code`] a line as code, [`reads`]
 //! answers which functions a diff touches or names a word and whether a text calls one, [`graph`]
 //! reads which files source which, [`close`] closes touched names over the calls of a set of files,
 //! [`trace`] sums the function trace's scope and [`trace_read`] reads a change against its map, and

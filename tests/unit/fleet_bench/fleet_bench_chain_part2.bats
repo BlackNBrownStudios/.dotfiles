@@ -9,13 +9,11 @@ bats_require_minimum_version 1.5.0
 @test "chain: the release link counts a sheet project or a prod app its tag owns a day past its cut, and a sheet off its tag" {
   chain_fixture
   # tools ships v1.2.3 by tag; game has no tag, so its sheet counter owns it, typed game or not
-  export PROJECT_NAME_LIB="$SANDBOX/project-name.sh"
-  cat > "$PROJECT_NAME_LIB" <<LIB
-. "$REPO_ROOT/.config/shared-hooks/project-name.sh"
-project_release_version() { [ "\$1" != tools ] || cat "$SANDBOX/tag" 2>/dev/null; }
-project_field() { case "\$1 \$2" in "game type") cat "$SANDBOX/type" 2>/dev/null ;; "tools type") cat "$SANDBOX/tools-type" 2>/dev/null ;; esac; return 0; }
-LIB
-  echo v1.2.3 > "$SANDBOX/tag"
+  export PROJECT_MAP_FILE="$SANDBOX/project-map.json"
+  jq -n --arg p "$SANDBOX/tools" '{paths: {($p): "tools"}, trackers: {game: {}, tools: {}}}' > "$PROJECT_MAP_FILE"
+  typed() { jq --arg n "$1" --arg t "$2" '.trackers[$n].type = $t' "$PROJECT_MAP_FILE" > "$PROJECT_MAP_FILE.x" && mv "$PROJECT_MAP_FILE.x" "$PROJECT_MAP_FILE"; }
+  repo() { git -C "$SANDBOX/tools" -c user.email=t@t -c user.name=t "$@"; }
+  mkdir "$SANDBOX/tools"; repo init -q; repo commit -q --allow-empty -m a; repo tag v1.2.3
   cp "$PJSON" "$PJSON.ok"
   rel() { # $1=game's due_on (- for not due) $2=tools' sheet version
     jq -c --arg d "$1" --arg v "$2" '(.[] | select(.name == "game")) += {profile: "bnb", version: "v0.3.0",
@@ -25,13 +23,12 @@ LIB
   yesterday=$(date -d "@$((T0 - 86400))" +%F) today=$(date -d "@$T0" +%F)
   # due, and a pass has had all day to cut it; typed game counts the same (ar-3450: three focus
   # games sat uncut for weeks while this read skipped a game with no tag of its own)
-  echo game > "$SANDBOX/type"; rel "$yesterday" v1.2.4
+  typed game game; rel "$yesterday" v1.2.4
   run "$SUBJECT" chain --check
   assert_failure 1
   assert_output 'release_overdue 1 (max 0)'
   run "$SUBJECT" chain
   assert_line "release_overdue: bnb/game v0.3.0 due since $yesterday"
-  rm "$SANDBOX/type"
   # a profile with automation = false is no fleet debt
   jq -c '(.[] | select(.name == "game")).automation = false' "$PJSON" > "$PJSON.x" && mv "$PJSON.x" "$PJSON"
   run "$SUBJECT" chain --check
@@ -57,11 +54,11 @@ LIB
     assert_success
   done
   # a tag that is not vX.Y.Z counts as nothing
-  echo v0.0.1-dev-baseline > "$SANDBOX/tag"; rel - v1.3.0
+  repo tag -d v1.2.3; repo tag v0.0.1-dev-baseline; rel - v1.3.0
   run "$SUBJECT" chain --check
   assert_success
   # a human target wins over the cadence: past it counts for any owner, a future one quiets a due cadence
-  echo v1.2.3 > "$SANDBOX/tag"
+  repo tag v1.2.3
   target() { jq -c --arg n "$1" --arg on "$2" '(.[] | select(.name == $n)) += {target_version: "v1.3.0", target_on: $on}' "$PJSON" > "$PJSON.x" && mv "$PJSON.x" "$PJSON"; }
   rel - v1.2.4; target tools "$yesterday"
   run "$SUBJECT" chain --check
@@ -78,13 +75,13 @@ LIB
   # a prod app its tag owns, due a day past its cadence with no tag, counts; the same project at
   # another stage, or of another type, does not (wave-roll cannot cut a tag-owned version)
   tagdue() { jq -c --arg d "$yesterday" --arg s "$1" '(.[] | select(.name == "tools")) += {stage: $s, release: {due: true, due_on: $d}}' "$PJSON" > "$PJSON.x" && mv "$PJSON.x" "$PJSON"; }
-  rel - v1.2.4; tagdue beta; echo app > "$SANDBOX/tools-type"
+  rel - v1.2.4; tagdue beta; typed tools app
   run "$SUBJECT" chain --check
   assert_success
-  rel - v1.2.4; tagdue prod; echo game > "$SANDBOX/tools-type"
+  rel - v1.2.4; tagdue prod; typed tools game
   run "$SUBJECT" chain --check
   assert_success
-  rel - v1.2.4; tagdue prod; echo app > "$SANDBOX/tools-type"
+  rel - v1.2.4; tagdue prod; typed tools app
   run "$SUBJECT" chain --check
   assert_failure 1
   assert_output 'release_overdue 1 (max 0)'
@@ -101,7 +98,6 @@ LIB
   rel - v1.2.4; tagdue prod; target tools "$today"
   run "$SUBJECT" chain --check
   assert_success
-  rm "$SANDBOX/tools-type"
   # an unreadable project list reads ?, never 0
   BENCH_PROJECTS_CMD=false run "$SUBJECT" chain --json
   assert_equal "$(jq -c '[.release_overdue["7d"], .version_tag_drift["7d"]]' <<<"$output")" '[null,null]'
@@ -126,10 +122,9 @@ LIB
   # under the orphan pass's DISPATCH_REAP_GRACE a row counts only once seen orphaned on every count for the grace, the
   # pass's own first-sighting rule: one read of the queue and the board can catch a row between two writes (an item done
   # before agent-land closes its row, a start before its add, a gated owner missing from one board read; ar-6517, 8 fixes
-  # that each carved out one window). With no grace in the conf it is the strict count, as above.
+  # that each carved out one window). Fresh sightings wait; the aged fixture above already cleared it.
   seen="$FLEET_BENCH_DIR/chain.orphans.tsv"
-  printf 'DISPATCH_REAP_GRACE=600\n' > "$BENCH_DISPATCH_CONF"
-  rm -f "$seen"; orphan_row
+  rm -f "$seen"; orphan_row fresh
   run "$SUBJECT" chain --check
   assert_success
   assert_equal "$(cat "$seen")" "$(printf '%s\ngame:g-5\t%s' "$T0" "$T0")"
@@ -146,7 +141,7 @@ LIB
   BENCH_NOW=$((T0 + 700)) run "$SUBJECT" chain --check
   assert_success
   assert_equal "$(cat "$seen")" $((T0 + 700))
-  orphan_row
+  orphan_row fresh
   BENCH_NOW=$((T0 + 900)) run "$SUBJECT" chain --check
   assert_success
   # a sighting from a count CHAIN_ORPHAN_GAP_S (2h) or more ago restarts: the counts between say nothing of the row;
@@ -155,8 +150,6 @@ LIB
   run "$SUBJECT" chain --check
   assert_success
   printf '%s\ngame:g-5\t%s\n' $((T0 - 3600)) $((T0 - 7200)) > "$seen"
-  check 'board_orphan_started 1 (max 0)'
-  rm -f "$BENCH_DISPATCH_CONF"; orphan_row
   check 'board_orphan_started 1 (max 0)'
   rm -f "$BENCH_INGEST"
   # while a store sync is behind (store-sync-fresh's probe fails), a row closed on another host reads as an orphan here,
@@ -197,6 +190,7 @@ LIB
   assert_success
   restore
   jq -c ".rows += [$plan_row]" "$BJSON.ok" > "$BJSON"
+  printf '%s\ngame:g-6\t%s\n' "$T0" "$((T0 - 600))" > "$seen"
   check 'board_orphan_started 1 (max 0)'
   # a merged item whose row is still open
   jq -c '.rows += [{project: "game", owner: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
@@ -227,7 +221,7 @@ LIB
   open_g2; jq -c '.finished = "2026-10-27T12:00:00Z"' "$DONE.ok" > "$DONE"
   SENTINEL_SINCE=$(date -d 2026-10-27T12:00:01Z +%s) run "$SUBJECT" chain --check
   assert_success
-  # the watch's own probe (--kpi, through chain_snapshot) counts under its watermark too, beside an hour's count without one
+  # the watch's own probe (--kpi, through the snapshot) counts under its watermark too, beside an hour's count without one
   run "$SUBJECT" chain --check --kpi merged_open_rows
   assert_failure 1
   SENTINEL_SINCE=$(date -d 2026-10-27T12:00:01Z +%s) run "$SUBJECT" chain --check --kpi merged_open_rows
@@ -242,17 +236,16 @@ LIB
   # an item finished within the reap's grace (DISPATCH_REAP_GRACE, 600 here) is a landing still running: agent-land closes
   # its row just after the move to done (ar-6521: ar-7720 done 04:24:45Z, row closed 04:24:59Z, a count at 04:24:51Z read 1)
   fin_at() { open_g2; jq -c --arg f "$(date -u -d "@$((T0 - $1))" +%FT%TZ)" '.finished = $f' "$DONE.ok" > "$DONE"; }
-  printf 'DISPATCH_REAP_GRACE=600\n' > "$BENCH_DISPATCH_CONF"
   fin_at 599
   run "$SUBJECT" chain --check
   assert_success
   # NEGATIVE CONTROL: one finished the whole grace ago is a lost close
   fin_at 600
   check 'merged_open_rows 1 (max 0)'
-  rm -f "$BENCH_DISPATCH_CONF"
-  # with no grace in the conf it is the strict count: one finished a second ago counts
+  # A landing finished a second ago still owns its close.
   fin_at 1
-  check 'merged_open_rows 1 (max 0)'
+  run "$SUBJECT" chain --check
+  assert_success
   # a row another active item still works is that item's to close: agent-land leaves it open for that
   # landing (row_worker); once that item is gone the row counts again (ar-6521: ar-7212, #4377)
   restore; open_g2; item g2-again running high human '{"row":"game:g-2","session":"lab:s2"}' >> "$SANDBOX/items.jsonl"
@@ -430,17 +423,13 @@ LIB
   grep -q '^board_orphan_started=1$' "$FLEET_BENCH_DIR/chain.0.counts" || fail "the full count lacks the other key"
 }
 
-@test "chain: every function that reads FIX_SINCE is a known reader, so CHAIN_FIX_KEYS names each chain KPI a watermark changes (ar-7458)" {
-  # chain_snapshot hands a key outside CHAIN_FIX_KEYS the count taken with no watermark; a new reader must name its keys there
-  local lib="$REPO_ROOT/.local/src/fleet-bench" readers
-  readers=$(awk 'FNR == 1 { fn = "" } /^[a-z_]+\(\) *\{/ { fn = $1; sub(/\(\).*/, "", fn) } !/^ *#/ && /FIX_SINCE/ && fn != "" { print fn }' "$lib"/lib/*.sh | sort -u | tr '\n' ' ')
-  # pipeline_check reads it for chain-lag, a pipeline watch, not a chain KPI: it hands it to agent-queue stats --fix-since (ar-9864)
-  # reds_counts is a store op now (P247): its native read, native/conf.rs fix_since, keeps reds_unfixed in CHAIN_FIX_KEYS
-  # chain_counts hands it to the native count (--fix-since), whose chain-links and reds-counts read it
-  assert_equal "$readers" "chain_counts chain_snapshot pipeline_check "
-  grep -q 'FIX_SINCE' "$REPO_ROOT/.local/src/fleet/src/bench/native/conf.rs" || fail "the native reds_counts no longer reads FIX_SINCE: drop reds_unfixed below"
-  # the list the test above walks is the one chain_snapshot reads
-  assert_equal "$(sed -n 's/^CHAIN_FIX_KEYS="\(.*\)".*/\1/p' "$lib/fleet-bench")" "untracked_merged_prs merged_open_rows reds_unfixed"
+@test "chain: only the links and reds sections read the fix watermark, so CHAIN_FIX_KEYS names each chain KPI it changes (ar-7458)" {
+  # a snapshot hands a key outside CHAIN_FIX_KEYS the count taken with no watermark; a new reader must name its keys there
+  local rs="$REPO_ROOT/.local/src/fleet/src/bench/native" readers
+  readers=$(awk '/^(pub(\(super\))? )?fn / { fn = $0; sub(/.*fn /, "", fn); sub(/[(<].*/, "", fn) } !/^ *\/\// && !/r\.fix = / && /r\.fix/ { print fn }' "$rs/chain_run.rs" | sort -u | tr '\n' ' ')
+  assert_equal "$readers" "links reds "
+  grep -qF 'const FIX: [&str; 2] = ["links", "reds"];' "$rs/chain_run.rs" || fail "the fix-only count no longer runs exactly the sections that read the watermark"
+  grep -qF 'pub const CHAIN_FIX_KEYS: &str = "untracked_merged_prs merged_open_rows reds_unfixed";' "$rs/conf.rs" || fail "CHAIN_FIX_KEYS changed: walk the new keys in the watermark test above"
 }
 
 @test "chain: SENTINEL_SINCE starts the merged-PR links at a watch's fix, and a PR merged after the fix still trips (negative control)" {

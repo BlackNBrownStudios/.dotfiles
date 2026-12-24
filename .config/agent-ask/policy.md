@@ -22,6 +22,7 @@ Any one of these, on any decision, makes the ask the human's.
 - (unclear-ask) The ask cannot be judged as written: its options are bare labels with no meanings, or the question does not say what is being decided. This counts against the ask, not against you.
 - (against-precedent) A listed past disagreement covers this same decision, so the human would likely go against this recommendation again. Quote its id and the words that match. A disagreement on a different decision does not count, however close its topic.
 - (fleet-scope) Acting on the answer adds a machine, host or role to the fleet (a fleet worker, `fleet_place`, a CI or runner host taking agent sessions), or goes against a rule the human set (the ask's `question`, `context` or a line under `## What the human already said` calls it their rule, their wish or their earlier answer, and the act breaks, bends or lifts it). Quote the words that show it. A sound recommendation does not make this unmet: a judge's answer is not the human's word. Keeping a host out, holding, or an act that follows the rule is not this.
+- (ci-capacity) The ask, or any option of it, sets how much CI capacity there is or who gets it: runner or CI pod counts, a pool, quota or `maxRunners` size, a cap on jobs or shards, build or test slots, which host takes CI pods, or room one kind of CI job gives up to another. The human sizes CI (their order, 2026-12-22), so this is met whatever the ask's type, whichever option is right, and also when the answer keeps the size as it is. Quote the words that name the size or the share. Fixing a gate, a test or a shard split, with no option that sets a size or a share, is not this.
 
 ## Needed for any answer
 
@@ -49,7 +50,7 @@ Pick the widest level the decision reaches, and quote the words that show it. Th
 
 An ask naming any of these is about the judge's own authority, so `agent-ask` posts it as an approval for the human and it never reaches you.
 
-The same list gates landing, apart from anything you score: a PR with a changed path (a rename's old path included) that contains one of these names, or whose item carries out an ask flagged human-only, is critical work and merges only on a second agent's pass (`judge_work_level` in `judge.sh`, checked by `agent-land`'s validate_gate).
+The same list gates landing, apart from anything you score: a PR with a changed path (a rename's old path included) that contains one of these names, or whose item carries out an ask flagged human-only, is critical work and merges only on a second agent's pass (`work_level` in `judge.rs`, checked by `agent-land`'s validate gate).
 
 - `ask-judge`
 - `ask judge`

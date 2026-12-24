@@ -214,49 +214,20 @@ $HOME/proj/.claude/CLAUDE.md"
   assert_failure 2
 }
 
-# --- the gate: the count may not rise over dup_pairs_max in kpi-thresholds ------------------------
+# --- the gate: no pair may be left ---------------------------------------------------------------
 
-@test "--check passes at the baseline and fails, listing the pairs, once a copy is added; removing it passes again" {
-  export KPI_THRESHOLDS="$HOME/kpi-thresholds"
-  printf 'revert_rate_max=0.05\ndup_pairs_max=1\n' > "$KPI_THRESHOLDS"
-  run "$DRIFT" --dups --check
-  assert_success
-  # NEGATIVE CONTROL: the global rule copied into a lesson is the second pair
-  printf '# lessons\n%s\n%s\n' "$OTHER" "$RULE" > "$HOME/.agent/lessons/p.md"
+@test "--check fails, listing the pairs, while any is left, and passes once each copy is removed" {
   run "$DRIFT" --dups --check
   assert_failure 1
-  assert_output --partial 'winner: global'
-  assert_output --partial '1 over the baseline of 1'
-  printf '# lessons\n%s\n' "$OTHER" > "$HOME/.agent/lessons/p.md"
-  run "$DRIFT" --dups --check
-  assert_success
-}
-
-@test "--check says when the baseline can drop, and --json carries max and over" {
-  export KPI_THRESHOLDS="$HOME/kpi-thresholds"
-  printf 'dup_pairs_max=4\n' > "$KPI_THRESHOLDS"
-  run "$DRIFT" --dups --check
-  assert_success
-  assert_output --partial 'lower dup_pairs_max to 1'
-  run "$DRIFT" --dups --check --json
-  run jq -c '[.pairs, .max, .over]' <<< "$output"
-  assert_output '[1,4,0]'
-  printf 'dup_pairs_max=0\n' > "$KPI_THRESHOLDS"
+  assert_output --partial 'winner: skill'
+  assert_output --partial 'remove each restated line'
   run "$DRIFT" --dups --check --json
   assert_failure 1
-  run jq -c '[.pairs, .max, .over]' <<< "$output"
-  assert_output '[1,0,1]'
-}
-
-@test "--check with no dup_pairs_max row refuses to report success" {
-  export KPI_THRESHOLDS="$HOME/kpi-thresholds"
-  printf 'revert_rate_max=0.05\n' > "$KPI_THRESHOLDS"
+  assert_equal "$(jq .pairs <<< "$output")" 1
+  # NEGATIVE CONTROL: the same corpus with the copy gone
+  rm "$HOME/.claude/skills/x/SKILL.md"
   run "$DRIFT" --dups --check
-  assert_failure 2
-  assert_output --partial 'no dup_pairs_max'
-  rm "$KPI_THRESHOLDS"
-  run "$DRIFT" --dups --check
-  assert_failure 2
+  assert_success
 }
 
 @test "two anchors sharing the generated template are not a pair" {

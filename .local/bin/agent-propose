@@ -26,9 +26,6 @@ set -uo pipefail
 AP_DIR="${AGENT_PROPOSE_DIR:-$(store_dir proposals --write)}" || exit 2
 AP_TTL_DAYS="${AGENT_PROPOSE_TTL_DAYS:-30}"   # an unread proposal is stale: dream's block expiry
 AP_KEEP_DAYS="${AGENT_PROPOSE_KEEP_DAYS:-90}" # a decided record, long enough to stop a repeat
-# Open per stream and project: AGENT_PROPOSE_MAX for a test, else the setting propose.max (its registry row holds
-# the default, above the largest real backlog of 11), read by add, the one verb it caps.
-AP_MAX="${AGENT_PROPOSE_MAX-}"
 # A stream whose evidence goes stale before the TTL, as "stream=days ...": an open proposal of it filed
 # longer ago reads as expired and closes with no ask. A ci-failures proposal cites runs, and past the
 # window ci-failures.py counts (3 days) they no longer say what CI does; a cause still red is filed
@@ -91,16 +88,10 @@ cmd_add() {
   sweep >/dev/null
   # A repeat is the open record, or a decision still kept: a rejected idea is not asked again nightly.
   # An expired one was never decided, so it may come back.
-  local seen id open_n ts
+  local seen id ts
   seen="$(records | jq -rs --arg k "$key" 'map(select(.key == $k and .status != "expired")) | last | .id // empty')"
   if [ -n "$seen" ]; then echo "$seen"; return 0; fi
   ts="$(now_utc)"
-  # A past-due one still open is an ask that did not post: the sweep retries it, the cap skips it.
-  open_n="$(records | jq -s --arg s "$stream" --arg p "$project" --arg t "$ts" \
-    'map(select(.status == "open" and .expires >= $t and .stream == $s and .project == $p)) | length')"
-  [ -n "$AP_MAX" ] || AP_MAX=$(agent-core settings get propose.max)
-  [[ "$AP_MAX" =~ ^[0-9]+$ ]] || die "the open-proposal cap '$AP_MAX' is not a whole number (AGENT_PROPOSE_MAX, else settings get propose.max)"
-  [ "$open_n" -lt "$AP_MAX" ] || die "$stream has $open_n open for $project (max $AP_MAX): decide those first"
   id="$(printf '%s' "$key" | sha256sum | cut -c1-12)"
   write "$id" "$(jq -cn --arg id "$id" --arg stream "$stream" --arg project "$project" --arg title "$title" \
     --arg why "$why" --arg evidence "$evidence" --arg verb "$verb" --arg arg "$arg" --arg key "$key" \
@@ -137,7 +128,7 @@ record() { # <id>: the record's path, or die
 }
 
 # The fixed set of verbs, as the command each one runs: apply runs it and the surfaces show it.
-# mem0 is no command: apply posts .arg itself (mem0_post), so the key never reaches an argv.
+# mem0 has a line of its own in apply: its result is the new memory's id.
 AP_ARGV='def argv: if .verb == "queue" then ["agent-queue", "add", "--project", .project, "--priority", "high", "--", .arg]
   elif .verb == "none" then [] else null end;'
 AP_DOES="$AP_ARGV"'def does: if .verb == "mem0" then "post to mem0, verbatim: " + .arg
@@ -145,28 +136,12 @@ AP_DOES="$AP_ARGV"'def does: if .verb == "mem0" then "post to mem0, verbatim: " 
   elif argv == [] then "nothing runs: the decision is recorded"
   else argv | join(" ") end;'
 
-# mem0_post <fact>: store it in mem0 as written (infer false: the extractor drops a dense fact and
-# still answers 200), and print the new memory ids. The credentials are read from sops at this moment
-# (mem0_curl_auth) and go to curl on stdin (-K -), so no record, file or process list ever holds it.
-mem0_post() {
-  local auth body out ids
-  # shellcheck source=/dev/null
-  . "$AP_MEM0_LIB" || { echo "no mem0 lib at $AP_MEM0_LIB" >&2; return 1; }
-  mem0_load || return 1   # ~/.config/agentctl/mem0.env, or MEM0_ENV
-  auth="$(mem0_curl_auth)" || return 1
-  body="$(jq -cn --arg c "$1" --arg u "$MEM0_USER_ID" \
-    '{messages: [{role: "user", content: $c}], user_id: $u, infer: false}')"
-  out="$(printf '%s\n' "$auth" | curl -fsS --connect-timeout 10 --max-time 30 -K - -X POST "$MEM0_BASE_URL/memories" \
-    -H 'Content-Type: application/json' --data-binary "$body")" || return 1
-  ids="$(jq -r '[.results[]? | select(.event == "ADD") | .id] | join(" ")' <<<"$out" 2>/dev/null)"
-  [ -n "$ids" ] || { echo "mem0 stored nothing: $out" >&2; return 1; }
-  echo "mem0 $ids"
-}
-
 # apply <record file>: the verb, and only the fixed set. Its stdout is what the decision records.
 apply() {
   local f="$1" cmd
-  if jq -e '.verb == "mem0"' "$f" >/dev/null; then mem0_post "$(jq -r .arg "$f")"; return; fi
+  if jq -e '.verb == "mem0"' "$f" >/dev/null; then
+    cmd="$(bash "$AP_MEM0_LIB" add -- "$(jq -r .arg "$f")")" && echo "mem0 $cmd"; return
+  fi
   jq -e "$AP_ARGV"'argv != null' "$f" >/dev/null || { echo "unknown verb $(jq -r .verb "$f")" >&2; return 1; }
   mapfile -d '' -t cmd < <(jq -j "$AP_ARGV"'argv[] | . + "\u0000"' "$f")
   [ "${#cmd[@]}" -eq 0 ] || "${cmd[@]}"

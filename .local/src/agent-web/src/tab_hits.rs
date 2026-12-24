@@ -2,6 +2,7 @@
 //! `~/.local/state/agent-web/tab-hits.jsonl` beside `widget-hits.jsonl`, so the next cut of a tab
 //! is counted, not taste. The page's `tabHit` (static/app.js) is the one caller; only a tab and
 //! inner tab `hub_core::layout` names are kept, so a stray or hand-typed request writes nothing.
+//! An automated browser sends none (`countOpen`, static/ui.js).
 //! A GET, not a POST: an open changes no ledger, so it skips the audit log and the cache clear
 //! every write takes (`audit::layer`, `main::wrote`). Since `hosts::same_origin` passes a GET,
 //! the route keeps only a request the browser marks `Sec-Fetch-Site: same-origin`, so another

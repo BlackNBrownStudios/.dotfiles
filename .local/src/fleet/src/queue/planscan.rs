@@ -2,7 +2,7 @@
 //! (the bash `landed_phase_rows`, `plan_landed`), the board rows that stand for a plan's phases
 //! (`plan_phase_rows`), and the `plan-drift` check that an open box has a landed item.
 
-use super::{owners, plan, store};
+use super::{owners, plan, store, story};
 use crate::json::{self, Value};
 use crate::plans;
 use std::collections::HashMap;
@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 /// `realpath -m`: the absolute path with `.` and `..` folded and the part that exists resolved.
-pub(super) fn realpath_m(p: &str) -> String {
+pub(crate) fn realpath_m(p: &str) -> String {
     let abs = if p.starts_with('/') {
         PathBuf::from(p)
     } else {
@@ -48,7 +48,7 @@ pub(super) fn realpath_m(p: &str) -> String {
 }
 
 /// A path with a leading `~` made the home directory.
-pub(super) fn expand_home(p: &str) -> String {
+pub(crate) fn expand_home(p: &str) -> String {
     match p.strip_prefix('~') {
         Some(rest) => format!("{}{rest}", std::env::var("HOME").unwrap_or_default()),
         None => p.to_string(),
@@ -61,11 +61,16 @@ pub(super) fn same_plan(p: &str, plan: &str) -> bool {
     p == plan || realpath_m(&expand_home(p)) == plan
 }
 
-/// Whether a brief, `rest` its text after `of the plan `, names another plan file that is there: one of the
-/// same name elsewhere. A path that is gone may be this plan before it moved.
-fn other_file(rest: &str, plan: &str) -> bool {
-    let path = expand_home(rest.split(": ").next().unwrap_or_default());
+/// Whether the path `p` is another plan file that is there: one of the same name elsewhere. A path that is
+/// gone may be this plan before it moved.
+pub(super) fn other_plan(p: &str, plan: &str) -> bool {
+    let path = expand_home(p);
     path.starts_with('/') && Path::new(&path).is_file() && !same_plan(&path, plan)
+}
+
+/// [`other_plan`] for a brief, `rest` its text after `of the plan `.
+fn other_file(rest: &str, plan: &str) -> bool {
+    other_plan(rest.split(": ").next().unwrap_or_default(), plan)
 }
 
 /// One phase a done item closed ok landed.
@@ -162,7 +167,7 @@ fn list_of<'a>(lists: &'a mut Lists, canon: &str) -> Option<&'a [plan::Phase]> {
 /// finds no line, or two, keeps the number it was filed with, as phases-resolve keeps `phases:`, marked
 /// kept (true). None when the item has no keys, they are not a list of strings, or the plan cannot be
 /// read: its `phases:` numbers stand.
-fn keyed_phases(
+pub(super) fn keyed_phases(
     keys: &str,
     list: Option<&[plan::Phase]>,
     filed: &str,
@@ -187,7 +192,7 @@ fn keyed_phases(
 /// [`keyed_phases`] for a promoted row's item, which has no keys: the brief add --plan wrote for it
 /// carries its phase titles. One title on another line now lands that line, and titles the plan lost
 /// keep the numbers they were filed with, marked kept. None for a brief worded by hand.
-fn titled_phases(
+pub(super) fn titled_phases(
     task: &str,
     path: &str,
     list: Option<&[plan::Phase]>,
@@ -423,7 +428,104 @@ pub(super) struct PhaseRow {
     pub phases: String,
     /// The phase titles in the brief add --plan wrote, none for a row filed or worded by hand.
     pub titles: Option<String>,
+    /// The titles in a brief whose plan path is gone: they place the row, never say the plan lost it.
+    pub moved: Option<String>,
     pub project: String,
+}
+
+/// The start of the detail line between a taken row's own words and the brief of the phase that runs on it
+/// ([`taken_mark`]): a brief is read after it, and [`own_words`] is what a phase the plan lost gives back.
+pub(super) const TAKEN_MARK: &str = "taken by a plan phase, which runs on this row";
+
+/// The mark line of a phase that also closes the rows `closes`, which its promote reads back ([`mark_closes`]).
+pub(super) fn taken_mark(closes: &[&str]) -> String {
+    match closes {
+        [] => format!("{TAKEN_MARK}:"),
+        ids => format!("{TAKEN_MARK} and closes {}:", ids.join(" ")),
+    }
+}
+
+fn is_mark(l: &str) -> bool {
+    l.trim().starts_with(TAKEN_MARK)
+}
+
+/// The rows (space-separated ids) the last mark line in `task` says its phase closes, empty with none.
+pub(super) fn mark_closes(task: &str) -> &str {
+    let last = task.lines().rev().find(|l| is_mark(l));
+    last.and_then(|l| l.trim().strip_prefix(TAKEN_MARK))
+        .and_then(|l| l.strip_prefix(" and closes ")?.strip_suffix(':'))
+        .unwrap_or_default()
+}
+
+/// The rows a promoted phase closes: those of its mark line ([`mark_closes`]) its line in the plan still takes, as
+/// the plan can be edited while the row waits. All of them when the plan cannot be read or lost the phase.
+pub(super) fn closes_now(task: &str) -> String {
+    let ids = mark_closes(task).split_whitespace();
+    let ids: Vec<&str> = match line_takes(task) {
+        Some(now) => ids.filter(|id| now.iter().any(|t| t == id)).collect(),
+        None => ids.collect(),
+    };
+    ids.join(" ")
+}
+
+/// The rows the plan's lines for the phase briefed in `task` take now, none when no line is known to be its own.
+fn line_takes(task: &str) -> Option<Vec<String>> {
+    let (filed, rest) = briefed(task).lines().find_map(brief_at)?;
+    let (path, _) = rest.split_once(": ")?;
+    let mut lists = Lists::new();
+    let list = list_of(&mut lists, &realpath_m(&expand_home(path)))?;
+    let at = titled_phases(task, path, Some(list), &filed)?;
+    if at.iter().any(|(_, kept)| *kept) {
+        return None;
+    }
+    let its = |p: &&plan::Phase| {
+        let n = plan::n_text(&p.n);
+        at.iter()
+            .any(|(ns, _)| ns.split_whitespace().any(|x| x == n))
+    };
+    let lines = list.iter().filter(its);
+    Some(lines.flat_map(|p| plans::phase_takes(&p.name)).collect())
+}
+
+/// A board row's `details`, a list or one string, as its lines.
+pub(super) fn detail_lines(details: &Value) -> Vec<String> {
+    match details {
+        Value::Arr(v) => v.iter().map(Value::text).collect(),
+        Value::Null => Vec::new(),
+        o => vec![o.text()],
+    }
+}
+
+/// Whether a phase left on the board already runs on this row, so no other phase takes it.
+pub(super) fn is_taken(row: &Value) -> bool {
+    detail_lines(row.at("details")).iter().any(|l| is_mark(l))
+}
+
+/// The part of a row's or item's words that holds a phase brief: what follows the last [`TAKEN_MARK`], else all.
+fn briefed(d: &str) -> &str {
+    d.rsplit_once(TAKEN_MARK).map_or(d, |(_, b)| b)
+}
+
+/// Whether a brief, `rest` its text after `of the plan `, is one the add wrote for `plan`, or for a path that is
+/// gone, which may be this plan before it moved.
+fn added(rest: &str, plan: &str) -> bool {
+    let (path, _) = rest.split_once(": ").unwrap_or_default();
+    plan::brief_titles(rest, path).is_some() && !other_file(rest, plan)
+}
+
+/// The detail lines of a row that was on the board before a phase of `plan` took it, less the ones the add put
+/// there (the mark, the phase's brief, its goal and check), so a note added since stays. None for a row an add
+/// filed for the phase itself; words that only name a phase of the plan are the row's own.
+pub(super) fn own_words(details: &Value, plan: &str) -> Option<Vec<String>> {
+    let mut lines = detail_lines(details);
+    let brief = |l: &str| brief_at(l).is_some_and(|(_, rest)| added(rest, plan));
+    let Some(at) = lines.iter().position(|l| is_mark(l)) else {
+        return (!lines.iter().any(|l| brief(l))).then_some(lines);
+    };
+    let put = |l: &str| is_mark(l) || plan::goal_check_line(l) || brief(l);
+    let after = lines.split_off(at);
+    lines.extend(after.into_iter().filter(|l| !put(l)));
+    Some(lines)
 }
 
 /// The `N( and N)*` after `(^|\s)Phases? ` and before ` of the plan ` in `d`, as "N N", and the text
@@ -460,7 +562,8 @@ pub(super) fn brief_at(d: &str) -> Option<(String, &str)> {
 
 /// The phases and titles of the brief add --plan wrote for `plan` in an item's `task`.
 pub(super) fn task_brief(task: &str, plan: &str) -> Option<(String, String)> {
-    task.lines()
+    briefed(task)
+        .lines()
         .filter_map(brief_at)
         .find_map(|(phases, rest)| Some((phases, plan::brief_titles(rest, plan)?)))
 }
@@ -515,38 +618,77 @@ fn is_gated(tags: &[String]) -> bool {
     })
 }
 
-/// plan_phase_rows: each open or started board row that stands for phases of `plan`, by its brief
-/// naming the plan's file or, under the plan's epic, a title label carrying the plan's heading.
+/// The titles in a brief add --plan wrote, `rest` its text after `of the plan `: of `plan`, else of a path
+/// that is not it (`PhaseRow`'s `titles` and `moved`).
+fn brief_names(rest: &str, plan: &str) -> (Option<String>, Option<String>) {
+    match plan::brief_titles(rest, plan) {
+        Some(t) => (Some(t), None),
+        None => (None, plan::written_titles(rest).map(|(_, t)| t)),
+    }
+}
+
+/// plan_phase_rows: each open or started board row that stands for phases of `plan`.
 pub(super) fn phase_rows(board: &Value, plan: &str, epic: &str) -> Vec<PhaseRow> {
+    let live = |r: &&Value| matches!(r.at("state").as_str(), Some("open" | "doing"));
+    rows_for(board.at("rows").items().iter().filter(live), plan, epic)
+}
+
+/// `(phase, row id)` of each phase a done board row landed on `plan`, whatever its item says: a peer's
+/// `failed` close can stand for an ok one (ar-11112). Only a row with the brief add --plan wrote for this very
+/// file counts, on the line that has its exact title now: a phase skipped by mistake is work nobody does, so a
+/// number alone, a reworded line or a plan of the same name lands nothing. Neither does a row closed on an
+/// item's word with no PR (ar-10505).
+pub(super) fn rows_landed(
+    board: &Value,
+    plan: &str,
+    epic: &str,
+    list: &[plan::Phase],
+) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let landed = |r: &&Value| {
+        let on_items_word = r.at("marker").text().contains(" item:");
+        r.at("state").as_str() == Some("done")
+            && (!r.at("prs").items().is_empty() || !on_items_word)
+    };
+    for r in rows_for(board.at("done").items().iter().filter(landed), plan, epic) {
+        let at = r.titles.and_then(|t| plan::titled_at(list, &t));
+        for n in at.unwrap_or_default().split_whitespace() {
+            out.push((n.to_string(), r.id.clone()));
+        }
+    }
+    out
+}
+
+/// The rows of `rows` that stand for phases of `plan`, by a brief naming the plan's file or, under the
+/// plan's epic, a title label carrying the plan's heading.
+fn rows_for<'a>(rows: impl Iterator<Item = &'a Value>, plan: &str, epic: &str) -> Vec<PhaseRow> {
     let heading = plans::read(plan)
         .and_then(|t| plans::heading(&t))
         .unwrap_or_default();
     let epic = epic.to_ascii_lowercase();
     let mut out = Vec::new();
-    for r in board.at("rows").items() {
+    for r in rows {
         let id = r.at("id").text();
         let state = r.at("state").text();
-        if id.is_empty() || !matches!(state.as_str(), "open" | "doing") {
+        if id.is_empty() {
             continue;
         }
-        let d = details_text(r);
         let tags: Vec<String> = r.at("tags").items().iter().map(|t| t.text()).collect();
         let holder = owners::Item {
-            task: d.clone(),
+            task: details_text(r),
             ..owners::Item::default()
         };
-        let mut titles = None;
+        let d = &holder.task;
+        let (mut titles, mut moved) = (None, None);
         let phases = if holder.names_plan(plan) {
-            match brief_at(&d) {
+            match brief_at(briefed(d)) {
                 Some((_, rest)) if other_file(rest, plan) => continue,
                 Some((p, rest)) => {
-                    titles = plan::brief_titles(rest, plan);
+                    (titles, moved) = brief_names(rest, plan);
                     p
                 }
                 // A row held in Waiting that only cites the plan is other work, not a phase of it.
-                None if r.at("section").as_str() == Some("waiting") && !holder.holds_plan(plan) => {
-                    continue
-                }
+                None if story::in_waiting(r) && !holder.holds_plan(plan) => continue,
                 None => String::new(),
             }
         } else if !epic.is_empty()
@@ -563,13 +705,13 @@ pub(super) fn phase_rows(board: &Value, plan: &str, epic: &str) -> Vec<PhaseRow>
         } else {
             continue;
         };
-        let gated = is_gated(&tags);
         out.push(PhaseRow {
             id,
             state,
-            gated,
+            gated: is_gated(&tags),
             phases,
             titles,
+            moved,
             project: r.at("project").text(),
         });
     }
@@ -580,6 +722,7 @@ pub(super) fn phase_rows(board: &Value, plan: &str, epic: &str) -> Vec<PhaseRow>
 mod tests {
     use super::*;
     use crate::json;
+    use crate::test_util::{write, Scratch};
 
     fn lines(names: &[&str]) -> Vec<plan::Phase> {
         let line = |(i, name): (usize, &&str)| {
@@ -600,6 +743,59 @@ mod tests {
         );
         assert_eq!(brief_at("xPhase 3 of the plan /p/a.md"), None);
         assert_eq!(brief_at("Phase 3 of /p/a.md"), None);
+    }
+
+    #[test]
+    fn a_taken_row_keeps_its_own_words_and_later_notes_less_the_lines_of_the_phase_on_it() {
+        let brief = |p: &str| {
+            format!("Phase 2 of the plan {p}: Do y. Read the plan whole, then do ONLY this phase, to merged.")
+        };
+        let details =
+            |ls: &[&str]| Value::Arr(ls.iter().map(|l| Value::Str(l.to_string())).collect());
+        let (old, new) = (brief("/o.md"), brief("/p.md"));
+        let mark = taken_mark(&["ar-5", "ar-6"]);
+        let goal = "goal: Do y, merged as the plan lays out";
+        let d = details(&[&old, "", &mark, &new, goal, "a note since"]);
+        let own = own_words(&d, "/p.md").unwrap();
+        assert_eq!(own, [old.as_str(), "", "a note since"]);
+        assert_eq!(
+            mark_closes(&format!("t\n{old}\n{mark}\n{new}")),
+            "ar-5 ar-6"
+        );
+        assert_eq!(mark_closes(&format!("t\n{}\n{new}", taken_mark(&[]))), "");
+        assert_eq!(mark_closes(&new), "");
+        let one = format!("{old} {mark} Phase 3 of the plan /p.md: new");
+        assert_eq!(brief_at(briefed(&one)), Some(("3".into(), "/p.md: new")));
+        // A row a queued phase took carries no mark and no brief of the plan: its words are all its own.
+        let by_hand = ["fix it", "found in Phase 2 of the plan /p.md: the writer"];
+        assert_eq!(own_words(&details(&by_hand), "/p.md").unwrap(), by_hand);
+        // NEGATIVE CONTROL: a row the add filed for the phase has no words to give back.
+        assert_eq!(own_words(&details(&[&new, goal]), "/p.md"), None);
+        // Nor has one it filed before the plan moved.
+        assert_eq!(own_words(&details(&[&old, goal]), "/p.md"), None);
+    }
+
+    #[test]
+    fn a_promoted_phase_closes_the_rows_of_its_mark_that_its_line_still_takes() {
+        let s = Scratch::new("planscan-closes");
+        let f = s.0.join("p.md");
+        let mark = taken_mark(&["ar-5", "ar-6"]);
+        let task = format!("t\n{mark}\nPhase 2 of the plan {}: Port the writer. Read the plan whole, then do ONLY this phase, to merged.", f.display());
+        let closes = |checklist: &str| {
+            write(&f, &format!("## Phases\n\n{checklist}"));
+            closes_now(&task)
+        };
+        let port = "- [ ] Port the writer: takes ar-5 and takes ar-7\n";
+        // ar-6 is another line's now, and ar-7 is one the row was not held with.
+        let flip = "- [ ] Flip the remotes: takes ar-6\n";
+        assert_eq!(closes(&format!("- [x] Draw it\n{port}{flip}")), "ar-5");
+        // Its words on another line are its line.
+        assert_eq!(closes(&format!("{port}- [x] Draw it\n{flip}")), "ar-5");
+        assert_eq!(closes("- [x] Draw it\n- [ ] Port the writer\n"), "");
+        // NEGATIVE CONTROL: with no line of its own, or no plan, every row of the mark stands.
+        assert_eq!(closes(&format!("- [x] Draw it\n{flip}")), "ar-5 ar-6");
+        std::fs::remove_file(&f).unwrap();
+        assert_eq!(closes_now(&task), "ar-5 ar-6");
     }
 
     #[test]
@@ -683,6 +879,56 @@ mod tests {
         assert_eq!(at("[1]", "1"), None);
         assert_eq!(at("", "1"), None);
         assert_eq!(keyed_phases(r#"["the reader"]"#, None, "1"), None);
+    }
+
+    #[test]
+    fn a_done_row_lands_the_line_that_has_its_words_now() {
+        let list = lines(&["the reader", "a new step", "port the writer"]);
+        let brief = |n: &str, title: &str| {
+            format!("Phase {n} of the plan /x/p.md: {title}. Read the plan whole, then do ONLY this phase")
+        };
+        let at = |state: &str, d: &str| {
+            let b = format!(
+                r#"{{"rows":[],"done":[{{"id":"ar-1","state":"{state}","details":["{d}"]}}]}}"#
+            );
+            rows_landed(&json::parse(&b).unwrap(), "/x/p.md", "", &list)
+        };
+        let on = |n: &str| vec![(n.to_string(), "ar-1".to_string())];
+        assert_eq!(at("done", &brief("1", "the reader")), on("1"));
+        assert_eq!(at("done", &brief("2", "port the writer")), on("3"));
+        assert_eq!(at("done", &brief("2", "gone")), vec![]);
+        // A reworded line may be other work, and a number alone says nothing of what the row did.
+        assert_eq!(at("done", &brief("3", "port the reader")), vec![]);
+        assert_eq!(
+            at("done", "found in Phase 2 of the plan /x/p.md: a log line"),
+            vec![]
+        );
+        // A plan of the same name that is gone from its path is not this one.
+        assert_eq!(
+            at("done", &brief("1", "the reader").replace("/x/", "/gone/")),
+            vec![]
+        );
+        // A row a phase took lands the phase its mark brings, not the one its own words name (ar-11151).
+        let mark = taken_mark(&[]);
+        let took = format!(
+            "{} {mark} {}",
+            brief("1", "the reader"),
+            brief("3", "port the writer")
+        );
+        assert_eq!(at("done", &took), on("3"));
+        // Neither a dropped row nor one that only cites the plan lands a phase.
+        assert_eq!(at("dropped", &brief("1", "the reader")), vec![]);
+        assert_eq!(at("done", "see /x/p.md"), vec![]);
+        // Closed on its item's word alone, with no PR, it did no phase work (ar-10505).
+        let closed = |prs: &str| {
+            let b = format!(
+                r#"{{"done":[{{"id":"ar-1","state":"done","marker":"id:ar-1 done:2026-12-21 item:p-p2","prs":[{prs}],"details":["{}"]}}]}}"#,
+                brief("1", "the reader")
+            );
+            rows_landed(&json::parse(&b).unwrap(), "/x/p.md", "", &list)
+        };
+        assert_eq!(closed(""), vec![]);
+        assert_eq!(closed(r#""o/r#2""#), on("1"));
     }
 
     #[test]

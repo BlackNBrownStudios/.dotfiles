@@ -59,7 +59,7 @@ wrap_notes() {
 # only Requirements row of the test's doc.
 real_row() {
   local row
-  row="$(grep -F "| $1" "$REPO_ROOT/.local/src/docs/stages.md" | head -1)"
+  row="$(grep -F "| $1" "$REPO_ROOT/.local/src/docs/stages.md" | awk 'NR<=1')"
   [ -n "$row" ] || { echo "no row: $1" >&2; return 1; }
   { printf '# Stages\n\n## Requirements\n\n| Stage | Applies | Requirement | Check | Dept |\n|---|---|---|---|---|\n%s\n\n' "$row"; real_depts; } > "$STAGES_DOC"
 }
