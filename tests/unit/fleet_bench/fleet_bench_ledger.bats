@@ -203,6 +203,6 @@ roster_of() {
   kpi_setup
   run "$SUBJECT" ledger
   assert_success
-  assert_line 'lesson_held_share=?'
+  assert_line 'lesson_held_share=-'
   refute_output --partial insight_expired_share
 }

@@ -58,12 +58,18 @@ fn cache_file(env: &Env) -> PathBuf {
     env.out.join("lesson-effect.jsonl")
 }
 
-/// The cached windows of `days` days. A torn line is no window, so its scan runs again.
-fn cached(env: &Env, days: i64) -> Vec<Value> {
-    let text = std::fs::read(cache_file(env)).unwrap_or_default();
+/// The cached windows of `days` days. A torn line is no window, so its scan runs again; no cache yet is
+/// none cached, and a cache that does not read is an error, never every lesson early.
+fn cached(env: &Env, days: i64) -> Result<Vec<Value>, String> {
+    let file = cache_file(env);
+    let text = match std::fs::read(&file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(format!("{} did not read: {e}", file.display())),
+    };
     let rows = String::from_utf8_lossy(&text);
     let of = |r: &Value| r.at("days").as_f64() == Some(days as f64);
-    rows.lines().filter_map(json::parse).filter(of).collect()
+    Ok(rows.lines().filter_map(json::parse).filter(of).collect())
 }
 
 fn is_window(row: &Value, lesson: &Lesson, window: &str) -> bool {
@@ -89,7 +95,7 @@ pub fn refresh(env: &Env) -> Result<String, String> {
 }
 
 fn scan(env: &Env, lessons: &[Lesson], days: i64) -> Result<usize, String> {
-    let cache = cached(env, days);
+    let cache = cached(env, days)?;
     let mut due = Vec::new();
     for lesson in lessons {
         let Some(day) = clock::epoch_of(&lesson.since) else {
@@ -241,7 +247,7 @@ fn report(days: i64, as_json: bool, with_seen: bool, only_cached: bool) -> Resul
         ratio: setting("SO_LESSON_HELD_RATIO", HELD_RATIO)?,
         min: setting("SO_LESSON_MIN_SESSIONS", MIN_SESSIONS)?,
     };
-    let cache = cached(&env, days);
+    let cache = cached(&env, days)?;
     let rows: Vec<Row> = lessons.iter().map(|l| Row::of(l, &cache, &bar)).collect();
     let (corpus, _) = super::files(&dir);
     let lines = corpus.iter().flat_map(|(_, text)| text.lines());

@@ -1120,11 +1120,13 @@ review_fixture() {
   JUDGE_EVAL_REVIEW_CMD="$stub" JUDGE_EVAL_QUEUE_CMD=false run -0 --separate-stderr "$JUDGE_EVAL" kpi --json
   assert_equal "$(why review_precision)" "unread: review labels; no scored findings"
   assert_equal "$(why runner_score_ask_sweep)" "unread: queue; no scored runs"
-  # A call log that does not parse, and a fleet peer that does not answer: the ask KPIs read both.
+  # A fleet peer that does not answer leads the ask KPIs' reason; a torn call line is skipped with a
+  # warning (the store's read), so it is no unread source and leads no reason.
   echo '{torn' > "$AGENTCTL_CALLS"
   JUDGE_EVAL_PEERS='echo box-b' JUDGE_EVAL_PEER_RUN=false run -0 --separate-stderr "$JUDGE_EVAL" kpi --json
-  assert_equal "$(why ask_answered_pct)" "unread: calls, peer calls (box-b); no judged ask"
-  assert_equal "$(why runner_score_ask_sweep)" "unread: calls; no scored runs"
+  assert_equal "$(why ask_answered_pct)" "unread: peer calls (box-b); no judged ask"
+  assert_equal "$(why runner_score_ask_sweep)" "no scored runs"
+  [[ "$stderr" == *"are not JSON objects, so they were skipped"* ]]
 }
 
 @test "review-fixed: a run scoring no review lane never reads the review rows (inbox-triage --json took 32s of label, ar-10248)" {
