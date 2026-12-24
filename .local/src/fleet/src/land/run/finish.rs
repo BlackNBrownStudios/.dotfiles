@@ -113,9 +113,6 @@ impl Land {
         self.board_step()?;
         self.reopen_part_row();
         self.tick();
-        if self.closes() {
-            self.close_rows(&self.taken_rows());
-        }
         self.clone_reap();
         println!("landed #{}", self.c.pr);
         Ok(())
@@ -219,6 +216,11 @@ impl Land {
                 }
                 self.record_more()
             }
+            // A re-run on an item already done: its first run could not close a row it takes, or something moved it.
+            "rerun" if !self.c.partial => {
+                self.close_rows(&self.taken_rows());
+                Ok(String::new())
+            }
             _ => Ok(String::new()),
         }
     }
@@ -280,6 +282,9 @@ impl Land {
         }
         if !self.c.partial {
             item::watch(&self.c)?;
+            // The rows the item takes close before the move: it pulls the rows gated #after/ the item's own row, as
+            // add --plan gates a phase's other rows, so one still open could start as a session of its own (ar-11160).
+            self.close_rows(&self.taken_rows());
             self.set_item(&crate::call::strs(&[
                 "move",
                 &self.c.item,
