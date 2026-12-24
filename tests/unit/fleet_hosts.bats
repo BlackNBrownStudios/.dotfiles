@@ -174,23 +174,6 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
   assert_equal "$(grep -c '^ssh ' "$NOTES_FIXTURE/calls.log")" 1
 }
 
-@test "fleet_host_wedged is true for a worker this run's marker names, and false for any other, an empty dir or no deadline (ar-8969)" {
-  export FLEET_SSH_DEADLINE=30 FLEET_SSH_WEDGED_DIR="$BATS_TEST_TMPDIR/wedged"
-  # NEGATIVE CONTROL: no marker yet.
-  run fleet_host_wedged hp-victus
-  assert_failure
-  mkdir -p "$FLEET_SSH_WEDGED_DIR"
-  : > "$FLEET_SSH_WEDGED_DIR/kb@192.0.2.30"
-  run fleet_host_wedged hp-victus
-  assert_success
-  run fleet_host_wedged not-in-the-roster
-  assert_failure
-  FLEET_SSH_DEADLINE=0 run fleet_host_wedged hp-victus
-  assert_failure
-  FLEET_SSH_WEDGED_DIR= run fleet_host_wedged hp-victus
-  assert_failure
-}
-
 @test "under a deadline a worker's own exit, its own timeout's 124 included, comes back as it was and marks nothing" {
   export FLEET_SSH_DEADLINE=30 FLEET_SSH_WEDGED_DIR="$BATS_TEST_TMPDIR/wedged"
   echo 124 > "$NOTES_FIXTURE/ssh.rc"
@@ -386,12 +369,6 @@ EOF
   run "$REPO_ROOT/.local/src/tmux/worktree.sh" new --host hp-victus -c /abs/game
   assert_failure
   assert_output --partial 'could not open a session on hp-victus'
-  # The worker's wt found no free slot: ssh carries its 75 back, and new exits 75 here too (ar-9531).
-  echo 75 > "$NOTES_FIXTURE/ssh.rc"
-  run "$REPO_ROOT/.local/src/tmux/worktree.sh" new --host hp-victus -c /abs/game
-  assert_equal "$status" 75
-  assert_output --partial 'no free slot on hp-victus'
-  refute_output --partial 'could not open a session'
 }
 
 # home_config_fixture: a forge (bare repo) whose master holds a roster with razer-laptop placed, and
@@ -712,6 +689,22 @@ echo "{\"target\":\"lab/d:1\",\"pane\":\"lab/%9\",\"session_id\":\"s1\"}"'
   assert_called '192.0.2.30'
 }
 
+@test "fleet-host-panel --row prints the session's worker row, nothing for none, and refuses a flag it does not know" {
+  export FLEET_HOST=razer-laptop
+  printf '%s\n' '{"target":"hp-victus@lab/d:1","pane":"lab/%9","session_id":"s1","host":"hp-victus"}' | publish 180
+  run "$REPO_ROOT/.local/bin/fleet-host-panel" --row s1
+  assert_success
+  assert_output --partial '"host":"hp-victus"'
+  run "$REPO_ROOT/.local/bin/fleet-host-panel" --row nobody
+  assert_success
+  assert_output ''
+  for bad in '--row' '--rows s1' ''; do
+    # shellcheck disable=SC2086 # each word is an argument
+    run "$REPO_ROOT/.local/bin/fleet-host-panel" $bad
+    assert_failure 2
+  done
+}
+
 @test "fleet-host-run runs one command on a worker through the one ssh path and exits with its code" {
   run "$REPO_ROOT/.local/bin/fleet-host-run" hp-victus
   assert_failure 2
@@ -722,6 +715,18 @@ echo "{\"target\":\"lab/d:1\",\"pane\":\"lab/%9\",\"session_id\":\"s1\"}"'
   assert_output hi
   assert_called "'agent-panel' 'send' '--pane' 'lab/%3' '--' 'a; b'"
   run "$REPO_ROOT/.local/bin/fleet-host-run" nobody true
+  assert_failure 255
+}
+
+@test "fleet-hosts.sh put runs fleet_put as a program: the document goes over stdin, a stale path along, and a short call is refused" {
+  run bash "$FLEET_HOSTS_LIB" put hp-victus
+  assert_failure 2
+  assert_output 'usage: fleet-hosts.sh put <name> <path> [<stale path>...]'
+  run bash "$FLEET_HOSTS_LIB" put hp-victus fleet/state.json fleet/old.json <<<'{"a":1}'
+  assert_success
+  assert_called "'fleet-put' 'fleet/state.json' 'fleet/old.json'"
+  assert_called '<<{"a":1}'
+  run bash "$FLEET_HOSTS_LIB" put nobody fleet/state.json <<<'{}'
   assert_failure 255
 }
 

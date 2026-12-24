@@ -1,12 +1,10 @@
 //! start.sh's depth 0: the lines a start's brief reads off its item, and the `routed:` it records.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! item-comments                          the comments left on an item since its run began, under their header (start.sh)
-//! handoff-line | salvage-line | lost-line   the brief line of an item's handoff, salvaged branch or lost run, or nothing (start.sh)
 //! start-routed HARNESS                   the `routed:` a start on HARNESS records (start.sh)
 
 use super::key_text;
-use super::op::{item, line, text_out, Ops};
+use super::op::{item, text_out, Ops};
 use crate::json::Value;
 
 /// The comments left on the item since its last run started, oldest first and the last five at
@@ -78,7 +76,7 @@ pub fn handoff_line(it: &Value) -> Option<String> {
 /// An earlier run of the item pushed its unfinished work (`salvage:` <branch>@<sha>, from
 /// agent-codex or, for a run lost with its host, settle_item) and this start does not resume that
 /// run: the new session starts from that work.
-pub fn salvage_line(it: &Value) -> Option<String> {
+pub(crate) fn salvage_line(it: &Value) -> Option<String> {
     let sv = key_text(it, "salvage");
     if sv.is_empty() {
         return None;
@@ -93,8 +91,8 @@ pub fn salvage_line(it: &Value) -> Option<String> {
 /// An earlier run of the item was lost with its host or to its memory (settle_item, `lost:` <host>
 /// ...): the new session hears where it ran and the status note that run left (after `; was: ` in
 /// `note`), the only account of how far it got past its last push. Its work is on salvage_line's
-/// branch or pr_line's PR, or nowhere.
-pub fn lost_line(it: &Value) -> Option<String> {
+/// branch or brief.rs pr_line's PR, or nowhere.
+pub(crate) fn lost_line(it: &Value) -> Option<String> {
     let lost = key_text(it, "lost");
     if lost.is_empty() {
         return None;
@@ -119,22 +117,10 @@ pub fn routed(it: &Value, harness: &str) -> String {
     }
 }
 
-pub(crate) const OPS: &Ops = &[
-    ("item-comments", &[], 0, |c| {
-        Ok(text_out(&comments(&item(c)?).join("\n")))
-    }),
-    ("handoff-line", &[], 0, |c| {
-        Ok(line(handoff_line(&item(c)?)))
-    }),
-    ("salvage-line", &[], 0, |c| {
-        Ok(line(salvage_line(&item(c)?)))
-    }),
-    ("lost-line", &[], 0, |c| Ok(line(lost_line(&item(c)?)))),
-    ("start-routed", &[], 1, |c| {
-        let h = c.word(0, "a harness")?;
-        Ok(text_out(&routed(&item(c)?, h)))
-    }),
-];
+pub(crate) const OPS: &Ops = &[("start-routed", &[], 1, |c| {
+    let h = c.word(0, "a harness")?;
+    Ok(text_out(&routed(&item(c)?, h)))
+})];
 
 #[cfg(test)]
 mod tests {

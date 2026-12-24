@@ -28,7 +28,7 @@ const GRAPHQL: &str = "query($q: String!, $endCursor: String) {
   search(query: $q, type: ISSUE, first: 100, after: $endCursor) {
     pageInfo { hasNextPage endCursor }
     nodes { ... on PullRequest { number title body isDraft createdAt updatedAt mergeable isInMergeQueue mergeQueueEntry { enqueuedAt } url headRefName
-      repository { nameWithOwner } commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state contexts(first: 100) { totalCount nodes { ... on StatusContext { context state description } ... on CheckRun { name status } } } } } } } } }
+      repository { nameWithOwner } commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state contexts(first: 100) { totalCount nodes { ... on StatusContext { context state description } ... on CheckRun { name status conclusion checkSuite { workflowRun { databaseId event workflow { databaseId } } } } } } } } } } } }
   }
 }";
 
@@ -37,8 +37,8 @@ const GRAPHQL: &str = "query($q: String!, $endCursor: String) {
 /// store reads them (schedules_sync/prs.py pr_row); enqueued is when its merge queue entry was made (null out of the
 /// queue); commit is the last commit's date, which idle is measured from (updated
 /// moves on a comment, a label or CI churn); checks is the rollup state (SUCCESS, FAILURE, ERROR,
-/// PENDING, EXPECTED) or NONE, and contexts its first 100 checks and statuses (prs.rs reads the
-/// Landing lane from them).
+/// PENDING, EXPECTED) or NONE, and contexts its first 100 checks and statuses (lane.rs reads the
+/// Landing lane and each check's newest run from them).
 const SEARCH_JQ: &str = r#".data.search.nodes[] | select(.number) | {ref: "\(.repository.nameWithOwner)#\(.number)", branch: .headRefName, title, draft: .isDraft,
       items: [(.body // "") | scan("(?m)^Item: *([A-Za-z0-9][A-Za-z0-9._-]*)\\s*$") | .[0]],
       created: .createdAt, updated: .updatedAt, commit: .commits.nodes[0].commit.committedDate, mergeable, merge_queue: .isInMergeQueue, enqueued: .mergeQueueEntry.enqueuedAt, url,
@@ -300,16 +300,12 @@ fn off_repos(prs: &[Value]) -> Result<Vec<String>, String> {
         (r.code, r.out.trim().to_string())
     };
     let mut machine =
-        crate::queue::additem::Machine::new(std::env::var("PROJECT_MACHINE_PROFILE").ok(), &runner);
-    // A project that names no client is visible everywhere, and notes is asked its profile only
-    // about a client's project (project_visible in project-name.sh).
-    let mut visible =
-        |p: &str| reg.project_visible(p, "") || reg.project_visible(p, &machine.profile());
+        crate::machine::Machine::new(std::env::var("PROJECT_MACHINE_PROFILE").ok(), &runner);
     Ok(names
         .into_iter()
         .filter(|repo| {
             let p = reg.canonical(repo);
-            off.contains(&p.as_str()) || !visible(&p)
+            off.contains(&p.as_str()) || !machine.sees(&reg, &p)
         })
         .collect())
 }

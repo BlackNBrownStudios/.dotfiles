@@ -1,21 +1,13 @@
-//! trainee.sh's depth 0 and 1: an item's points, whether its kind takes a trainee, the kind of
-//! no-diff a trainee run declared, the order the floor walks the trainee harnesses in and a trainee
-//! run's brief. The rest of trainee.sh's depth 1 (fetch, review, patch, reject) is process glue.
+//! What a trainee run is made of: an item's points, the kind of no-diff a run declared, the order
+//! the floor walks the trainee harnesses in, a run's brief and the pairs a route offers. Which rows
+//! a run takes is trainee_gate's; its verbs are trainee_verbs'.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! item-points                            an item's points, from its row or its task's #pts/N, or nothing (trainee.sh)
-//! trainee-kind-ok --kinds F KIND         exit 0 when the kind registry F lets a trainee take KIND, else 1 (trainee.sh)
-//! no-diff-kind FILE                      the kind of no-diff FILE's first line declares, the file then removed; nothing with no file (trainee.sh)
 //! trainee-harnesses --conf JSON           the trainee lane's harnesses, least recently started first, from the run log on stdin (trainee.sh, P215)
-//! trainee-brief [--trees "a, b"]          a trainee run's brief for the item on stdin (trainee.sh, P215)
-//! trainee-offer --conf J --harnesses F --verdict J --runs F --n N   the candidates on stdin with the trainee pairs ahead (launch.sh, ar-10652)
 
-use super::launch::harness_map;
-use super::op::{int, item, json_of, line, lines, text_out, Ops};
-use crate::call::{emit, need, Call};
+use super::op::{json_of, lines, Ops};
 use crate::ere::word_char;
 use crate::json::Value;
-use crate::kinds::{kind_ok, read_kinds};
 use std::collections::{BTreeSet, HashMap};
 
 /// The item's points: its board row's now (`points`, which runnable joins from the board), else the
@@ -46,7 +38,7 @@ pub fn points(it: &Value) -> Option<String> {
 }
 
 /// The kind of no-diff a trainee declared on the first line of its worktree's .no-diff (`first`,
-/// that line's bytes; trainee_brief): already-fixed, blocked, or other for a line whose first word
+/// that line's bytes; the trainee brief): already-fixed, blocked, or other for a line whose first word
 /// is neither. Its first word reads in lower case with `_` as `-`, and "already fixed" as
 /// already-fixed. The kind is a word the run chose from the brief, never read out of its message.
 pub fn no_diff_kind(first: &[u8]) -> &'static str {
@@ -119,14 +111,14 @@ pub fn harnesses(conf: &Value, runs: &str) -> Vec<String> {
 
 /// A trainee's run: the task, done in its worktree and left there. The sandbox lets it neither commit
 /// nor reach the queue, gh or the human, so its diff goes to review. `trees` names the directories
-/// holding a Cargo.toml or package.json (trainee_manifests), comma-joined.
+/// holding a Cargo.toml or package.json (trainee_gate::manifests), comma-joined.
 pub fn brief(it: &Value, trees: &str) -> String {
     let trees = if trees.is_empty() {
         String::new()
     } else {
         format!(" ({trees})")
     };
-    // The review refuses a diff that touches any other file (trainee_diff_why): the third line says so
+    // The review refuses a diff that touches any other file (trainee_verbs::unbuildable): the third line says so
     // before the run, not after it (ar-5117: six rejects on 11-23 to 11-25 had edited Rust, CSS, jq,
     // an svg or a scratch json).
     format!(
@@ -187,46 +179,9 @@ pub fn offer(conf: &Value, hs: &Value, v: &Value, runs: &str, n: i64, cands: &Va
     Value::Arr(out)
 }
 
-const OFFER_FLAGS: &[&str] = &["--conf", "--harnesses", "--verdict", "--runs", "--n"];
-
-pub(crate) const OPS: &Ops = &[
-    ("item-points", &[], 0, |c| Ok(line(points(&item(c)?)))),
-    ("trainee-kind-ok", &["--kinds"], 1, trainee_kind_ok),
-    ("no-diff-kind", &[], 1, no_diff_kind_op),
-    ("trainee-harnesses", &["--conf"], 0, |c| {
-        lines(harnesses(&json_of(c, "--conf")?, &c.stdin_text()?))
-    }),
-    ("trainee-brief", &["--trees"], 0, |c| {
-        Ok(text_out(&brief(&item(c)?, c.flag("--trees").unwrap_or(""))))
-    }),
-    ("trainee-offer", OFFER_FLAGS, 0, |c| {
-        // A run log that cannot be read counts no sample, as a harness map that cannot be read trains none.
-        let runs = std::fs::read_to_string(need(c, "--runs")?).unwrap_or_default();
-        let (conf, v) = (json_of(c, "--conf")?, json_of(c, "--verdict")?);
-        let (map, n) = (harness_map(c)?, int(c, "--n")?);
-        let out = offer(&conf, map.at("harnesses"), &v, &runs, n, &item(c)?);
-        Ok(text_out(&out.to_json()))
-    }),
-];
-
-fn trainee_kind_ok(c: &Call) -> Result<i32, String> {
-    let kind = c.words.first().map_or("", String::as_str);
-    let text = read_kinds(c.flag("--kinds").unwrap_or(""));
-    Ok(if kind_ok(text.as_deref(), kind) { 0 } else { 1 })
-}
-
-fn no_diff_kind_op(c: &Call) -> Result<i32, String> {
-    let f = std::path::Path::new(c.word(0, "a file")?);
-    if !f.is_file() {
-        return Ok(0);
-    }
-    let text = std::fs::read(f).unwrap_or_default();
-    let first = text.split(|b| *b == b'\n').next().unwrap_or(&[]);
-    // removed before the diff is saved, so it never counts as the run's diff
-    let _ = std::fs::remove_file(f);
-    emit(no_diff_kind(first));
-    Ok(0)
-}
+pub(crate) const OPS: &Ops = &[("trainee-harnesses", &["--conf"], 0, |c| {
+    lines(harnesses(&json_of(c, "--conf")?, &c.stdin_text()?))
+})];
 
 #[cfg(test)]
 mod tests {
