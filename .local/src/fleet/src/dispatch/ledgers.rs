@@ -1,5 +1,5 @@
-//! Dispatch's small state files (queue.sh's parked_by and fill.sh's floor_shorts_keep, plan P127;
-//! fill.sh's floor_short_event, P128): the park ledgers of one cause, and the floor shortfalls owed.
+//! Dispatch's small state files (queue.sh's parked_by and fill.rs's shortfall prune, plan P127;
+//! fill.rs's shortfall stamp, P128): the park ledgers of one cause, and the floor shortfalls owed.
 
 use std::path::Path;
 
@@ -42,7 +42,7 @@ fn lead_num(s: &str) -> f64 {
     t[..end].parse().unwrap_or(0.0)
 }
 
-/// floor_shorts_keep: the shortfall lines (`<project>\t...`) whose project is one of `keep`'s
+/// The prune of the shortfall file (fill.rs floor_shortfall): the shortfall lines (`<project>\t...`) whose project is one of `keep`'s
 /// space-separated words, as `index(" keep ", " " $1 " ")` keeps them.
 pub fn shorts_keep(shorts: &str, keep: &str) -> String {
     let keep = format!(" {keep} ");
@@ -53,6 +53,50 @@ pub fn shorts_keep(shorts: &str, keep: &str) -> String {
         .collect()
 }
 
+/// The file at `path` with only the stamps of `keep`'s projects left; no file is nothing to drop.
+pub(super) fn keep_file(path: &Path, keep: &str) -> Result<(), String> {
+    let Some(text) = std::fs::read(path)
+        .ok()
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .filter(|t| !t.is_empty())
+    else {
+        return Ok(());
+    };
+    write_whole(path, &shorts_keep(&text, keep))
+}
+
+/// Stamp `project`'s shortfall in the file at `path`: false when it is stamped within the day (the
+/// event is written once a day), true after the stamp. A stamp that cannot be written is said and
+/// still true, as the event goes out with or without it.
+pub(super) fn mark_file(path: &Path, project: &str, short: &str) -> bool {
+    let text = std::fs::read(path)
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default();
+    let Some(next) = shorts_mark(&text, project, short, crate::clock::now()) else {
+        return false;
+    };
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Err(e) = write_whole(path, &next) {
+        crate::call::say("fleet-dispatch", &e);
+    }
+    true
+}
+
+/// `text` through a temp file beside `path` and a rename, so a reader never sees half of it.
+pub(super) fn write_whole(path: &Path, text: &str) -> Result<(), String> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(format!(".{}", std::process::id()));
+    let tmp = std::path::PathBuf::from(tmp);
+    std::fs::write(&tmp, text)
+        .and_then(|()| std::fs::rename(&tmp, path))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("{}: {e}", path.display())
+        })
+}
+
 /// awk's `a == b` and `a >= b` on two fields: numbers when both read as one, else strings.
 fn awk_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     match (a.trim().parse::<f64>(), b.trim().parse::<f64>()) {
@@ -61,7 +105,7 @@ fn awk_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     }
 }
 
-/// floor_short_event's stamp: None when `project` already has a stamp of `short` within the day
+/// The shortfall stamp (fill.rs floor_shortfall): None when `project` already has a stamp of `short` within the day
 /// before `now` (the event is written once a day while a shortfall lasts), else the stamps with
 /// the project's own replaced by `<project>\t<short>\t<now>`.
 pub fn shorts_mark(shorts: &str, project: &str, short: &str, now: i64) -> Option<String> {
@@ -110,6 +154,19 @@ mod tests {
         assert!(parked_by(&d, "budget").is_empty());
         assert!(parked_by(&d.join("gone"), "pr").is_empty());
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn the_shortfall_file_is_stamped_through_a_missing_directory_and_pruned() {
+        let s = crate::test_util::Scratch::new("shorts-file");
+        let f = s.0.join("a").join("floor-shorts.tsv");
+        assert!(mark_file(&f, "alpha", "2"));
+        assert!(mark_file(&f, "beta", "1"));
+        // NEGATIVE CONTROL: the same shortfall inside the day is not stamped again
+        assert!(!mark_file(&f, "alpha", "2"));
+        keep_file(&f, " beta").unwrap();
+        let text = std::fs::read_to_string(&f).unwrap();
+        assert!(text.starts_with("beta\t1\t") && !text.contains("alpha"));
     }
 
     #[test]

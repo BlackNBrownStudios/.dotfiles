@@ -76,6 +76,19 @@ fn promote_row(c: &Call) -> Result<i32, String> {
     }))
 }
 
+/// One pick of a fill: the candidate as a pass names it, its own words the task. The words said on
+/// a queued row, None for a refused one (why said on stderr).
+pub(super) fn pick(row: &Value, tags: &str, pass_gates: &str, rules: &Rules) -> Option<String> {
+    let row = Row::of(row);
+    let ask = Ask {
+        tags: tags.to_string(),
+        task: row_task(&row.text),
+        pass_gates: pass_gates.to_string(),
+        ..Ask::default()
+    };
+    promote(&row, &ask, rules).map(|t| t.said)
+}
+
 /// The row promote is asked for, as a pass's candidate names it; `text` is empty on a hand promote.
 #[derive(Clone, Default)]
 pub(super) struct Row {

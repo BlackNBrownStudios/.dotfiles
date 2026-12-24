@@ -63,6 +63,7 @@ const TABLES: &[&Ops] = &[
     super::rank::OPS,
     WALK_OPS,
     super::picks::OPS,
+    super::fill::OPS,
     super::feed::OPS,
     super::promote::OPS,
     super::approved::OPS,

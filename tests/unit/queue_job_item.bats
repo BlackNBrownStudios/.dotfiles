@@ -279,13 +279,15 @@ job_running() {
   [ "$(agent-queue show ghost --json | jq -r '.state + " " + .status')" = "done failed" ]
 }
 
-@test "a running job item is no project session: project_gaps counts the plain item and not the job one" {
+@test "a running job item is no project session: the floor shortfall counts the plain item and not the job one" {
   job_fixture
   class_floors 0 0 2
   job_add gapjob; job_running gapjob 60
-  [ "$(project_gaps)" = "2 game" ] || fail "a running job item filled the project floor: $(project_gaps)"
+  DRY=1 JUDGE_RC='' run fill_day
+  assert_output --partial 'game still 2 under its min_live' || fail "a running job item filled the project floor: $output"
   # Negative control: a plain running item of the project counts.
   agent-queue add --project game --slug plain "feat(menu): plain" >/dev/null
   agent-queue move plain running >/dev/null
-  [ "$(project_gaps)" = "1 game" ] || fail "the plain item did not count: $(project_gaps)"
+  DRY=1 JUDGE_RC='' run fill_day
+  assert_output --partial 'game still 1 under its min_live' || fail "the plain item did not count: $output"
 }

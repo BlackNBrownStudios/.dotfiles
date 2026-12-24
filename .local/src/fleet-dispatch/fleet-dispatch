@@ -299,7 +299,7 @@ PROVIDER_ENDS="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/pro
 # worker, whatever workers.json says: the human's decision of 2026-10-27, after a dispatched session
 # spent 50 minutes on a `ci:` row. Raising this is a conversation, not a config edit. Tier 3 runs
 # unattended only through its own gate (policy.md "Tier"): a red item and a tier-3 row of any project
-# (in day_picks) merge behind the red-fix gate, which agent-land enforces. The ceiling holds
+# (in the day picks) merge behind the red-fix gate, which agent-land enforces. The ceiling holds
 # board fill (picks, workers, walk facts), not the harness: any harness takes a queued tier-3 item since
 # 2026-12-21 (the human: "raise it"), a headless one --pr-only, so a claude lander still holds its merge (route).
 UNATTENDED_TIER_CEILING=2
@@ -672,7 +672,7 @@ DISPATCH_LOCK_STALE_S=${DISPATCH_LOCK_STALE_S:-3000}
 # The most rounds one kick runs: a wake that lands during a round gets one more round (cmd_kick).
 KICK_ROUNDS=${KICK_ROUNDS:-3}
 # The board-save flag `fill --wake` reads (agentctl-inbox-triage --watch writes it, and a pass with more rows to judge than one call, judge_once), and the most rounds one runs: a
-# save that lands during a round gets one more round (fill_wake).
+# save that lands during a round gets one more round (fill.rs wake).
 DISPATCH_PROMOTE_WAKE=${DISPATCH_PROMOTE_WAKE:-${XDG_STATE_HOME:-$HOME/.local/state}/notes/board.changed}
 DISPATCH_PROMOTE_ROUNDS=${DISPATCH_PROMOTE_ROUNDS:-3}   # mechanism: a bound on rounds for saves systemd merged, as KICK_ROUNDS; the 15-min pass reads a save past it
 

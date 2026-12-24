@@ -8,8 +8,6 @@
 //! starve-record --file F                 the starve record rewritten from the run's marks on stdin (status.sh)
 //! unowned-last --file F --stale M        the last pass's unowned-row count (status.sh)
 //! parked-by --dir D WHY                  `<parked>\t<ledger>` of each parked ledger of that cause, oldest first (queue.sh)
-//! shorts-keep --file F --keep PROJECTS   the floor shortfall stamps of every other project dropped (fill.sh)
-//! shorts-mark --file F PROJECT SHORT     stamp a floor shortfall; exit 1 when it is stamped within the day (fill.sh)
 
 use super::Call;
 use crate::call::{need, whole};
@@ -31,8 +29,6 @@ pub(super) const OPS: &Ops = &[
     ("starve-record", &["--file"], 0, starve_record),
     ("unowned-last", &["--file", "--stale"], 0, unowned_last),
     ("parked-by", &["--dir"], 1, parked_by),
-    ("shorts-keep", &["--file", "--keep"], 0, shorts_keep),
-    ("shorts-mark", &["--file"], 2, shorts_mark),
 ];
 
 /// A file's text; None when it is missing (each caller's answer for no log yet).
@@ -118,39 +114,6 @@ fn parked_by(c: &Call) -> Result<i32, String> {
     print(&lines.iter().map(|l| format!("{l}\n")).collect::<String>())
 }
 
-/// shorts-keep --file <FLOOR_SHORTS> --keep <projects>: the floor shortfall stamps of every other
-/// project dropped; no file is nothing to drop.
-fn shorts_keep(c: &Call) -> Result<i32, String> {
-    let path = need(c, "--file")?;
-    let Some(text) = file_text(c, "--file")?.filter(|t| !t.is_empty()) else {
-        return Ok(0);
-    };
-    replace(path, &ledgers::shorts_keep(&text, need(c, "--keep")?))
-        .map(|()| 0)
-        .map_err(|e| format!("{}: {path}: {e}", c.op))
-}
-
-/// shorts-mark --file <FLOOR_SHORTS> <project> <short>: exit 1 when the project's shortfall of that
-/// count is stamped within the day, else stamp it and exit 0 (write the event). A stamp that cannot
-/// be written is said on stderr and still exits 0, as the event goes out with or without it.
-fn shorts_mark(c: &Call) -> Result<i32, String> {
-    let path = need(c, "--file")?;
-    let (project, short) = (c.word(0, "a project")?, c.word(1, "a short count")?);
-    let text = file_text(c, "--file").ok().flatten().unwrap_or_default();
-    let Some(next) = ledgers::shorts_mark(&text, project, short, clock::now()) else {
-        return Ok(1);
-    };
-    let wrote = match Path::new(path).parent() {
-        Some(d) if !d.as_os_str().is_empty() => std::fs::create_dir_all(d),
-        _ => Ok(()),
-    }
-    .and_then(|()| replace(path, &next));
-    if let Err(e) = wrote {
-        crate::call::say("fleet-dispatch", &format!("{}: {path}: {e}", c.op));
-    }
-    Ok(0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,34 +138,21 @@ mod tests {
         // NEGATIVE CONTROL: the same op with only its own flags runs
         assert_eq!(
             op(&call(&[
-                "shorts-keep",
+                "unowned-last",
                 "--file",
                 "/nonexistent",
-                "--keep",
-                "a"
+                "--stale",
+                "1"
             ])),
             Ok(0)
         );
     }
 
     #[test]
-    fn a_missing_file_reads_as_none_yet() {
+    fn a_record_is_written_through_a_missing_directory() {
         let d = std::env::temp_dir().join(format!("fleet-dispatch-fns-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
-        let f = d.join("shorts").display().to_string();
-        assert_eq!(
-            op(&call(&["shorts-keep", "--file", &f, "--keep", "a"])),
-            Ok(0)
-        );
-        assert!(!Path::new(&f).exists());
         std::fs::create_dir_all(&d).unwrap();
-        std::fs::write(&f, "a\t1\t9\nb\t1\t9\n").unwrap();
-        assert_eq!(
-            op(&call(&["shorts-keep", "--file", &f, "--keep", "a"])),
-            Ok(0)
-        );
-        // NEGATIVE CONTROL: a file that is there is rewritten, the other project's stamp gone
-        assert_eq!(std::fs::read_to_string(&f).unwrap(), "a\t1\t9\n");
         let rec = d.join("sub/starved.json").display().to_string();
         assert_eq!(
             record_marks(&call(&["starve-record", "--file", &rec]), "twin\n"),

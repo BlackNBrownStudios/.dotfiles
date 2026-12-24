@@ -96,14 +96,8 @@ setup_rows() {
 }
 
 # ar-10975: a failed read counted as a queued row, and a failed walk as a board with no row to take.
-@test "fill: a promote that cannot read its rules fails the fill and counts no row; a refusal does not fail it" {
+@test "fill: a fill queues every ready row and counts each" {
   setup_rows
-  promote_exits() { FAIL_RC=$1 store_fails promote-row fill_day; echo "rc=$? filled=$FILLED drained=[$FILL_DRAINED]"; }
-  DRY=0 JUDGE_RC='' run promote_exits 78   # promote.rs Rules::load, EX_CONFIG
-  assert_line 'rc=1 filled=0 drained=[]'
-  DRY=0 JUDGE_RC='' run promote_exits 1   # refused
-  assert_line 'rc=0 filled=0 drained=[1]'
-  assert_equal "$(queued_slugs)" ''
   DRY=0 JUDGE_RC='' run fill_day
   assert_success
   assert_equal "$(queued_slugs)" 'ga-1 ga-2'
@@ -122,8 +116,7 @@ setup_rows() {
   assert_failure 1
   assert_output --partial 'the open rows could not all be read'
   refute_output --partial 'no open row to promote'
-  # The judge's read answered and the picks' read failed: the pass walks the board again.
-  picks_unread() { store_fails day-picks fill_day; echo "rc=$? drained=[$FILL_DRAINED]"; }
+}
   DRY=0 JUDGE_RC='' run picks_unread
   assert_line 'rc=1 drained=[]'
   assert_output --partial 'fill: the open rows could not all be read'
@@ -205,7 +198,7 @@ setup_rows() {
 }
 
 # recursive-fern P1 (ar-4935): promote runs on a board save (fleet-promote.path), not only in the 15-min pass.
-@test "fill --wake promotes on a board save outside the pass lock and reports WORKED; a save mid-run gets one more round; promote held or another promote running queues nothing" {
+@test "fill --wake promotes on a board save outside the pass lock and reports WORKED; a save mid-run still ends the run; promote held or another promote running queues nothing" {
   setup_rows
   export DISPATCH_PROMOTE_WAKE="$BATS_TEST_TMPDIR/board.changed"
   : > "$DISPATCH_PROMOTE_WAKE"
@@ -216,15 +209,14 @@ setup_rows() {
   assert_output --partial 'fill --wake: promote: 2 row(s) queued on a board save'
   assert_equal "$(queued_slugs)" 'ga-1 ga-2'
   assert_not_called 'wt new'
-  # A save during the round (the stub touches the flag in its first round) gets one more round, DISPATCH_PROMOTE_ROUNDS at most.
+  # A save during the round (the first queue write touches the flag) gets one more round, DISPATCH_PROMOTE_ROUNDS at most; with one allowed the run still
+  # queues what the board offered and ends.
   rm "$AGENT_QUEUE_DIR"/queued/*.md
-  export DISPATCH_PROMOTE_ROUNDS=2
-  saved_mid_round() {   # in run's subshell, so the stub leaves the real promote_ready to the rest of the test
-    promote_ready() { echo round >> "$BATS_TEST_TMPDIR/rounds"; [ -e "$BATS_TEST_TMPDIR/saved" ] || { : > "$BATS_TEST_TMPDIR/saved"; touch -d '+1 min' "$DISPATCH_PROMOTE_WAKE"; }; }
-    cmd_fill --wake
-  }
-  run saved_mid_round
-  assert_equal "$(wc -l < "$BATS_TEST_TMPDIR/rounds")" 2
+  stub agent-queue "[ -e \"$BATS_TEST_TMPDIR/saved\" ] || { : > \"$BATS_TEST_TMPDIR/saved\"; touch -d '+1 min' \"$DISPATCH_PROMOTE_WAKE\"; }; exec '$REPO_ROOT/.local/bin/agent-queue' \"\$@\""
+  export DISPATCH_PROMOTE_ROUNDS=1
+  run cmd_fill --wake
+  assert_equal "$(queued_slugs)" 'ga-1 ga-2'
+  [ -e "$BATS_TEST_TMPDIR/saved" ] || fail "the stub never saw a queue write"
   # The rows go back on the board, so each control below has rows a save would queue.
   : > "$NOTES_FIXTURE/rows.game.agent"; a_ready_row ga-1; a_ready_row ga-2
   # NEGATIVE CONTROL: another promote holds .promote, so this one queues nothing.

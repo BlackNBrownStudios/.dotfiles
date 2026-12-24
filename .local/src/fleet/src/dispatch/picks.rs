@@ -36,11 +36,8 @@ pub(super) const OPS: &Ops = &[
         Ok(rc)
     }),
     ("day-picks", &[], 0, |c| {
-        let text = c.stdin_text()?;
-        let (walked, rows) =
-            Input::parse(&text).walk(&[Mode::T3, Mode::Open], false, false, OnceCell::new())?;
-        let (rc, ranked) = ready(rows)?;
-        print(walked.max(rc), one_an_area(ranked).into_iter())
+        let (rc, rows) = day_rows(&c.stdin_text()?)?;
+        print(rc, rows.into_iter())
     }),
     ("unjudged", &[], 0, unjudged),
 ];
@@ -54,6 +51,15 @@ pub(super) fn day_ranked(input: Input, given: Vec<Value>) -> Result<(i32, Vec<Va
     Ok((i32::from(walked != 0 || rc != 0), ranked))
 }
 
+/// The day picks of a pass's frame (gates, idle pools): every open row a session may take, one an
+/// area, in rank order, and the exit of a read that failed.
+pub(super) fn day_rows(text: &str) -> Result<(i32, Vec<Value>), String> {
+    let (walked, rows) =
+        Input::parse(text).walk(&[Mode::T3, Mode::Open], false, false, OnceCell::new())?;
+    let (rc, ranked) = ready(rows)?;
+    Ok((walked.max(rc), one_an_area(ranked)))
+}
+
 fn print(rc: i32, rows: impl Iterator<Item = Value>) -> Result<i32, String> {
     lines(rows.map(|r| r.to_json()).collect())?;
     Ok(i32::from(rc != 0))
@@ -62,13 +68,18 @@ fn print(rc: i32, rows: impl Iterator<Item = Value>) -> Result<i32, String> {
 /// A gated row is never judged: its gates cleared, so it is committed work. The tier-3 copy lets
 /// the judge dispatch a row at any tier the gate allows.
 fn unjudged(c: &Call) -> Result<i32, String> {
+    let (rc, rows) = unjudged_rows(&c.stdin_text()?)?;
+    print(rc, rows.into_iter())
+}
+
+/// The open rows of a pass's frame no verdict covers, once each; exit 1 when a read failed.
+pub(super) fn unjudged_rows(text: &str) -> Result<(i32, Vec<Value>), String> {
     let Ok(judged) = candidates::judged_keys() else {
-        return Ok(1);
+        return Ok((1, Vec::new()));
     };
-    let text = c.stdin_text()?;
-    let input = Input::parse(&text).holding(judged);
+    let input = Input::parse(text).holding(judged);
     let (rc, rows) = input.walk(&[Mode::T3, Mode::Open], true, false, OnceCell::new())?;
-    print(rc, once_each(rows).into_iter())
+    Ok((rc, once_each(rows)))
 }
 
 fn once_each(rows: Vec<(Mode, Value)>) -> Vec<Value> {

@@ -541,6 +541,21 @@ latest_verdicts() {
   dispatch_store latest-verdicts --file "$VERDICTS" --tries "$DISPATCH_FIX_TRIES" --skip-cut "$(skip_cut)" 2>/dev/null
 }
 
+# cmd_judge_batch --why-file <file> [--nowait] -- judge the rows on stdin, for fill.rs (judge_once): the rows go to `judge`,
+# which stays here (P229), and its reason (JUDGE_WHY) lands in <file>. A pass's JUDGE_NOWAIT is no exported variable, so --nowait
+# carries it. The status is judge's.
+cmd_judge_batch() {
+  local why_file='' rc
+  while [ $# -gt 0 ]; do
+    case "$1" in --why-file) why_file=$2; shift ;; --nowait) JUDGE_NOWAIT=1 ;; esac
+    shift
+  done
+  load_gates; load_pool_idle
+  judge "$(cat)"; rc=$?
+  [ -z "$why_file" ] || printf %s "${JUDGE_WHY:-}" >"$why_file"
+  return "$rc"
+}
+
 # judge_failed -- the words a pass whose judge failed carries, with the judge's own reason.
 # With none, a read around it failed, which the log names.
 judge_failed() { printf 'could not judge the new rows (%s)' "${JUDGE_WHY:-the open rows could not all be read: agentctl logs fleet-dispatch}"; }
