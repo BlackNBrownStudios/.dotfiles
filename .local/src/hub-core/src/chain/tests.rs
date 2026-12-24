@@ -106,12 +106,12 @@ fn an_unread_source_reads_dash_and_red_never_zero() {
     }
 }
 
-#[test]
-fn a_node_is_neutral_when_the_arrow_leaving_it_is_held_on_purpose() {
-    let hold = |r: &str| HoldRow {
-        resource: r.into(),
-        kind: "resource".into(),
-        by: "human".into(),
+/// Stages under one hold on `dispatch` of this kind, set by this actor.
+fn dispatch_held(kind: &str, by: &str) -> Stages {
+    let row = HoldRow {
+        resource: "dispatch".into(),
+        kind: kind.into(),
+        by: by.into(),
         since: "Dec 01 10:00".into(),
         until: "-".into(),
         reason: Shown::note("verify"),
@@ -119,17 +119,20 @@ fn a_node_is_neutral_when_the_arrow_leaving_it_is_held_on_purpose() {
         level: "ok",
         ..HoldRow::default()
     };
-    let held = Stages::of(
-        Ok(agent_core::stages::fixture()),
-        &Holds {
-            rows: vec![hold("dispatch")],
-            ..Holds::default()
-        },
-    );
+    let holds = Holds {
+        rows: vec![row],
+        ..Holds::default()
+    };
+    Stages::of(Ok(agent_core::stages::fixture()), &holds)
+}
+
+#[test]
+fn a_node_is_neutral_when_the_arrow_leaving_it_is_held_on_purpose() {
+    let held = dispatch_held("resource", "human");
     let read = Ok(Some(pipe(0.5)));
     let c = chain_of(&queue(), &read, &held);
-    // Dispatch leaves up next: it is off, not broken, its why is the hold, and no row says it again (Home's
-    // line and the waybar hover print the why and then the first row).
+    // Dispatch leaves up next: it is off, not broken, its why is the hold, and no row says it
+    // again (Home's line and the waybar hover print the why and then the first row).
     let q = node(&c, "queued");
     assert_eq!(q.tone, Level::Neutral);
     let why = q.why.as_ref().map(Shown::full).unwrap();
@@ -154,24 +157,6 @@ fn a_node_is_neutral_when_the_arrow_leaving_it_is_held_on_purpose() {
     );
     // Promote is not held: the board node is not neutral for it.
     assert_ne!(node(&c, "backlog").tone, Level::Neutral);
-    // NEGATIVE CONTROL: a load hold and holds that cannot be read are red as before.
-    let mut load = hold("dispatch");
-    (load.kind, load.by) = ("load".into(), "shepherd".into());
-    let load = Holds {
-        rows: vec![load],
-        ..Holds::default()
-    };
-    let unreadable = Holds {
-        error: Some(Shown::note("denied")),
-        ..Holds::default()
-    };
-    for h in [load, unreadable] {
-        let st = Stages::of(Ok(agent_core::stages::fixture()), &h);
-        assert_eq!(
-            node(&chain_of(&queue(), &read, &st), "queued").tone,
-            Level::Bad
-        );
-    }
     // pipe(2.0) puts running past its bound, an age and no hold, so no chain node turns red for it.
     let c = chain_of(&queue(), &Ok(Some(pipe(2.0))), &stages());
     assert!(
@@ -179,6 +164,20 @@ fn a_node_is_neutral_when_the_arrow_leaving_it_is_held_on_purpose() {
         "{:?}",
         c.nodes
     );
+}
+
+/// NEGATIVE CONTROL of the test above: the fleet's own load hold, and holds that cannot be read.
+#[test]
+fn a_node_is_red_under_a_hold_nobody_set_on_purpose_or_one_that_cannot_be_read() {
+    let unreadable = Holds {
+        error: Some(Shown::note("denied")),
+        ..Holds::default()
+    };
+    let unreadable = Stages::of(Ok(agent_core::stages::fixture()), &unreadable);
+    for held in [dispatch_held("load", "shepherd"), unreadable] {
+        let c = chain_of(&queue(), &Ok(Some(pipe(0.5))), &held);
+        assert_eq!(node(&c, "queued").tone, Level::Bad);
+    }
 }
 
 #[test]

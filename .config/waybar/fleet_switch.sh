@@ -19,8 +19,8 @@ ICON_ON=$'\uf011' ICON_HELD=$'\uf04c'
 title="<b>Fleet</b>"
 now="${CHAIN_NOW:-$EPOCHSECONDS}"
 
-# clock <epoch>: HH:MM today, else with its day.
-clock() {
+# when_at <epoch>: HH:MM today, else with its day.
+when_at() {
   if [ "$(date -d "@$1" +%F)" = "$(date -d "@$now" +%F)" ]; then date -d "@$1" +%H:%M; else date -d "@$1" '+%a %d %b %H:%M'; fi
 }
 
@@ -34,8 +34,8 @@ IFS=$'\x1f' read -r state until runs error < <(jq -r '.fleet // {}
 holds=''
 while IFS=$'\x1f' read -r resource by since ends why; do
   holds+=$'\n'"<b>$(pango_esc "$resource")</b> held by $(pango_esc "${by:-nobody named}")"
-  [ -z "$since" ] || holds+=" since $(clock "$since")"
-  if [ -n "$ends" ]; then holds+=", ends $(clock "$ends")"; else holds+=", until released"; fi
+  [ -z "$since" ] || holds+=" since $(when_at "$since")"
+  if [ -n "$ends" ]; then holds+=", ends $(when_at "$ends")"; else holds+=", until released"; fi
   [ -z "$why" ] || holds+=": $(pango_esc "$why")"
 # bounded: at most the four resources hub-core names
 done < <(jq -r '.fleet.held[]? | [.resource, .by, .since // "", .until // "", .why // ""]
@@ -45,7 +45,7 @@ still="${runs:+$'\n\n'Still on: $(pango_esc "$runs")}"
 case "$state" in
   on) emit "$(paint "$C_GRN" "$ICON_ON ON")" "$title  on"$'\n'"Nothing is held" ok ;;
   paused)
-    end="${until:+ until $(clock "$until")}"
+    end="${until:+ until $(when_at "$until")}"
     emit "$(paint "$C_PAUSED" "$ICON_HELD PAUSED$end")" "$title  paused on purpose${end:-, until released}"$'\n'"$holds$still" held ;;
   partly) emit "$(paint "$C_PAUSED" "$ICON_HELD PARTLY")" "$title  partly held"$'\n'"$holds$still" held ;;
   *) waybar_unknown "$ICON_ON" "$title  not read:" "${error:-summary/bar has no fleet state yet: the lease holder runs an older hub}" ;;
