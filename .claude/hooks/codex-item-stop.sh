@@ -3,7 +3,7 @@
 # PR on it, since reap would then file it failed ("ended before it closed the item", ar-1124). The
 # first such Stop is blocked with how to close the item, which gives Codex one more turn. A Stop that
 # was already blocked once (stop_hook_active) goes through, and reap settles what is left.
-# A run that filed its ask for the item (agent-ask post --task <item>, no_human) has closed it its way: reap
+# A run that filed its ask for the item (agent-ask post --task <item>, brief.rs no_human) has closed it its way: reap
 # puts the item where a wait on the human lives (fleet-dispatch ask_home), so that Stop goes through.
 # It acts only on the Codex thread its item records (agent-codex claims it): a Claude session's
 # AGENT_QUEUE_ITEM is in the env of any codex it runs, and that item is not this run's to close.

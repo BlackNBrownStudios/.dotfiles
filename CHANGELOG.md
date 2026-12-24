@@ -39,6 +39,7 @@ Notable changes to the dotfiles and the agent runtime built on them, newest firs
 
 ### Fixed
 
+- `fleet-bench prs`: a check counts by its newest run, so a PR whose older run was cancelled by the newer one that passed no longer reads "checks red" in `pr-blocked` (ar-10910).
 - `dotfiles-autopull`: a user timer or path unit a pull deletes is stopped before systemd reloads, so it no longer stays failed and pages through `systemd-user-failed` (ar-11101).
 - `hub`, `agent-web`, phone widget: the card that counts every open task is titled Tasks, the tab it opens; Board is only the agent backlog, one figure on the chain, tmux and waybar. The card's id stays `board`, so saved `?cards=` lists keep working (ar-11139).
 - `claude-recall stats`: the first default-kinds read after a deploy that changed its code or prefix confs no longer rebuilds the 30-day event cache (9.2s on the lease holder); `dotfiles-autopull` builds it at deploy with the new `stats --warm`, which prints nothing and returns at once when the cache exists (ar-10316).

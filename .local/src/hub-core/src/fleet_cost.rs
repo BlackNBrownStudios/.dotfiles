@@ -135,7 +135,7 @@ pub fn build(f: &File, now: i64) -> FleetCost {
             || "no tokens in the window".to_string(),
             |share| {
                 format!(
-                    "{:.0}% of tokens estimated: {} of {} have no cost telemetry",
+                    "{:.0}% of tokens estimated, in {} of {}",
                     share * 100.0,
                     c.sessions_estimated,
                     Count::of(c.sessions, "session").shown(),
@@ -212,7 +212,7 @@ mod tests {
         assert!(build(&file(), NOW + 2 * 3600).stale);
         assert_eq!(
             b.coverage.full(),
-            "70% of tokens estimated: 200 of 300 sessions have no cost telemetry"
+            "70% of tokens estimated, in 200 of 300 sessions"
         );
         assert_eq!(
             b.unpriced.iter().map(Shown::full).collect::<Vec<_>>(),

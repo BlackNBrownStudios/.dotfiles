@@ -53,6 +53,11 @@ path = "src/bin/fleet-bench.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "judge-eval"
+path = "src/bin/judge-eval.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "fleet-sessions"
 path = "src/bin/fleet-sessions.rs"
 required-features = ["front"]
@@ -75,6 +80,11 @@ required-features = ["front"]
 [[bin]]
 name = "agent-land"
 path = "src/bin/agent-land.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "release-state"
+path = "src/bin/release-state.rs"
 required-features = ["front"]
 
 [[bin]]

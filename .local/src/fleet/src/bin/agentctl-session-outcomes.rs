@@ -1,11 +1,6 @@
-//! agentctl-session-outcomes' front. `worst`, `ran`, `ended` and `card` (`src/outcome_rows/`),
-//! `headless-rows`, `transcript-reads` and `store` (the reads `run` and `backfill-harness` make:
-//! outcomes) are native; every other verb is the bash entry's, exec'd with the same arguments.
+//! agentctl-session-outcomes, native in full: `src/session_outcomes/`, and `src/outcome_rows/` for
+//! `worst`, `ran`, `ended` and `card`.
 
 fn main() {
-    fleet::front::main_with(
-        fleet::session_outcomes::TOOL,
-        fleet::session_outcomes::store,
-        fleet::session_outcomes::VERBS,
-    )
+    fleet::front::main_native(fleet::session_outcomes::TOOL, fleet::session_outcomes::cli)
 }

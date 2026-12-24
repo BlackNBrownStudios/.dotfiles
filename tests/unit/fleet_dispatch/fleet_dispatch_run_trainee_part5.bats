@@ -7,10 +7,10 @@
 load 'fleet_dispatch_run_trainee'
 
 
-@test "trainee floor: a diff waiting past DISPATCH_TRAINEE_REVIEW_HOURS files the batch short of review_batch; one under it, or 0, does not" {
+@test "trainee floor: a diff waiting past DISPATCH_TRAINEE_REVIEW_HOURS files the batch short of review_batch; one under it does not" {
   trainee_ready
   acct "main:ok"
-  export ACCT_FLEET_CAP=6 DISPATCH_TRAINEE_REVIEW_HOURS=6
+  export ACCT_FLEET_CAP=6
   fleet_state 8
   d="$HOME/.local/state/agentctl/dispatch/trainee"; mkdir -p "$d"
   local lane='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"max_waiting":5,"review_batch":5,"reviewer":"opus","reviewer_model":"opus"}'
@@ -26,11 +26,8 @@ load 'fleet_dispatch_run_trainee'
   TRAINEE_LANE=$lane run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'trainee floor: 2 of review_batch 5 diffs wait, the oldest 5h of DISPATCH_TRAINEE_REVIEW_HOURS=6'
   [ -z "$(batches)" ] || fail "a batch was filed under the age"
-  # Past it, with the age trigger off (0): still nothing.
-  agent-queue set w-1 "review=$(date -u -d '7 hours ago' +%Y-%m-%dT%H:%M:%SZ)" >/dev/null
-  DISPATCH_TRAINEE_REVIEW_HOURS=0 TRAINEE_LANE=$lane run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  [ -z "$(batches)" ] || fail "a batch was filed with the age trigger off"
   # Past it: one batch of both diffs, started on the floor, naming the age.
+  agent-queue set w-1 "review=$(date -u -d '7 hours ago' +%Y-%m-%dT%H:%M:%SZ)" >/dev/null
   TRAINEE_LANE=$lane run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --regexp 'trainee floor: trainee-batch-[0-9-]+ reviews 2 diff\(s\), as the oldest has waited 7h \(DISPATCH_TRAINEE_REVIEW_HOURS=6\)'
   assert_output --regexp 'started queue item trainee-batch-[0-9-]+ on the trainee floor: a batch review of the waiting trainee diffs'

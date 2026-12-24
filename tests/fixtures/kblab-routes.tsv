@@ -20,6 +20,7 @@ agent-hold set	kblab hold repo
 agent-hold set	kblab hold set
 agent-hold show	kblab hold show
 agent-land	kblab land merge
+agent-land unjam	kblab land unjam
 agent-notify	kblab notify send
 agent-notify flush	kblab pager flush
 agent-notify open	kblab notify open
@@ -126,6 +127,7 @@ notes focus ingest	kblab note focus-ingest
 notes focus mv	kblab note focus-move
 notes focus start	kblab note focus-start
 notes inbox add	kblab note inbox-capture
+notes inbox restore	kblab intake captures-restore
 notes meeting new	kblab note meeting-create
 notes outbox add	kblab inbox add
 notes outbox drop	kblab intake outbox-drop

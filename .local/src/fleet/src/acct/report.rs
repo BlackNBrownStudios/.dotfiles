@@ -87,12 +87,12 @@ fn on_pace_word(burn: &Value, resets: &Value, now: i64) -> String {
     }
 }
 
-/// `allowance_text`: the allowance in force and where it comes from, for the fleet line: `400%
+/// A pace setting's value in force and where it comes from, for the fleet line: `400%
 /// (default)`, `300% (override)`, or `300% to Tue 22:00` for a window.
-pub fn allowance_text(src: &str, pct: &str) -> String {
+pub fn setting_text(src: &str, value: &str) -> String {
     match src.strip_prefix("window ").map(|t| t.trim().parse::<i64>()) {
-        Some(Ok(t)) => format!("{pct}% to {}", clock::local_hm(t)),
-        _ => format!("{pct}% ({src})"),
+        Some(Ok(t)) => format!("{value} to {}", clock::local_hm(t)),
+        _ => format!("{value} ({src})"),
     }
 }
 
@@ -110,8 +110,9 @@ fn earliest(rows: &[Value], key: &str) -> Option<(Value, f64)> {
 
 /// The fleet line of `status` from the fleet sum (`usage::fleet`): live sessions, burn against what
 /// the windows can carry, how many sessions that is at the allowance in force, and when the first
-/// account is back on pace, at this burn and with every session stopped.
-pub fn fleet_line(fleet: &Value, now: i64, allow: &str) -> String {
+/// account is back on pace, at this burn and with every session stopped. `limits` is the pace
+/// settings in force, as `Env::limits` words them.
+pub fn fleet_line(fleet: &Value, now: i64, limits: &str) -> String {
     let rows = fleet.at("rows").items();
     let at = |(name, t): (Value, f64)| {
         if t <= now as f64 {
@@ -120,7 +121,7 @@ pub fn fleet_line(fleet: &Value, now: i64, allow: &str) -> String {
             format!("{} {}", name.text(), clock::local_hm(t as i64))
         }
     };
-    let mut s = fleet_burn(fleet, allow);
+    let mut s = fleet_burn(fleet, limits);
     s += &match fleet.at("runs_out") {
         Value::Null => ", lasts to the resets".to_string(),
         t => format!(
@@ -139,8 +140,8 @@ pub fn fleet_line(fleet: &Value, now: i64, allow: &str) -> String {
     s
 }
 
-/// The head of the fleet line: sessions, the burn against what the windows keep, and the allowance.
-fn fleet_burn(fleet: &Value, allow: &str) -> String {
+/// The head of the fleet line: sessions, the burn against what the windows keep, and the limits.
+fn fleet_burn(fleet: &Value, limits: &str) -> String {
     let zero = Value::Num(0.0);
     let burn = fleet.or("burn", &zero).f();
     let keeps = fleet.or("keeps", &zero).f();
@@ -163,7 +164,7 @@ fn fleet_burn(fleet: &Value, allow: &str) -> String {
     if !is_null(rate) && rate.f() > 0.0 {
         parts.push(format!("carries ~{} Opus", num((keeps / rate.f()).floor())));
     }
-    parts.push(format!("allowance {allow}"));
+    parts.push(limits.into());
     match fleet.at("spare") {
         Value::Null => {}
         v if v.f() > 0.0 => parts.push(format!("room for ~{} more", v.text())),
@@ -222,7 +223,7 @@ fn pct_or_dash(v: &Value) -> String {
 }
 
 /// `status`: one line per source and the fleet line.
-pub fn status_table(rows: &[Value], now: i64, over: f64, allow: &str) -> String {
+pub fn status_table(rows: &[Value], now: i64, over: f64, limits: &str) -> String {
     let head: Vec<String> = STATUS_HEAD.iter().map(|s| s.to_string()).collect();
     let mut out = status_line(&head) + "\n";
     for r in rows {
@@ -279,7 +280,7 @@ pub fn status_table(rows: &[Value], now: i64, over: f64, allow: &str) -> String 
         out += &status_line(&cols);
         out += "\n";
     }
-    out += &fleet_line(&usage::fleet(rows, now, over), now, allow);
+    out += &fleet_line(&usage::fleet(rows, now, over), now, limits);
     out + "\n"
 }
 
@@ -949,9 +950,9 @@ mod tests {
 
     #[test]
     fn the_allowance_names_its_source_or_its_window() {
-        assert_eq!(allowance_text("default", "400"), "400% (default)");
+        assert_eq!(setting_text("default", "400%"), "400% (default)");
         assert_eq!(
-            allowance_text("window 1800000000", "300"),
+            setting_text("window 1800000000", "300%"),
             format!("300% to {}", clock::local_hm(1_800_000_000))
         );
     }
@@ -960,7 +961,7 @@ mod tests {
     fn the_fleet_line_says_burn_against_what_the_windows_carry() {
         let r = rows(&format!("[{}]", ok_row("a", 1, "")));
         let fleet = usage::fleet(&r, NOW, 4.0);
-        let line = fleet_line(&fleet, NOW, "400% (default)");
+        let line = fleet_line(&fleet, NOW, "allowance 400% (default)");
         assert!(
             line.starts_with("fleet: 2 live (1 working), burn 1.2/h vs "),
             "{line}"
