@@ -6,7 +6,8 @@
 //! SETTINGS_AGENT_ENV), `lines [GROUP] [--why]` (every list line in one call), `meta KEY FIELD`,
 //! `conf-meta CONF FIELD` and `path-of FILE DOTPATH`, for the `settings` CLI.
 
-use super::{stdin, usage};
+use super::usage;
+use crate::stdin;
 use agent_core::settings::{self, Paths, Settings};
 use std::io::Write;
 use std::path::Path;

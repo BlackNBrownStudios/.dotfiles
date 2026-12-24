@@ -121,6 +121,15 @@ pub(crate) fn code_and_out(cmd: &mut std::process::Command) -> (i32, String) {
     }
 }
 
+/// All of stdin as text for a verb that takes no [`Call`]: an unreadable stdin reads as empty, as `$(cat)`
+/// over a closed one did, and a byte that is not UTF-8 reads as a replacement character, which no word
+/// match takes for a letter.
+pub(crate) fn stdin() -> String {
+    let mut b = Vec::new();
+    let _ = std::io::Read::read_to_end(&mut std::io::stdin(), &mut b);
+    String::from_utf8_lossy(&b).into_owned()
+}
+
 /// `cmd.spawn()` through `busy_retry`: the one raw call clippy.toml allows.
 #[allow(clippy::disallowed_methods)]
 pub(crate) fn spawn(cmd: &mut std::process::Command) -> std::io::Result<std::process::Child> {
