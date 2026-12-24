@@ -13,7 +13,7 @@ use super::op::{lines, Ops};
 use super::sys;
 use crate::call::{need, say, Call};
 use crate::clock;
-use crate::ere::word_char;
+use crate::ere::{word_char, Ere};
 use crate::json::{self, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::os::unix::fs::MetadataExt;
@@ -27,6 +27,10 @@ const WT_TTL: Duration = Duration::from_secs(120); // mechanism: a cache age, no
 const PR_TTL: Duration = Duration::from_secs(600); // mechanism: a cache age, not a limit on work
 /// A list this old is of an item long gone, so a miss removes it.
 const LIST_KEEP: Duration = Duration::from_secs(86_400); // mechanism: a cache age, not a limit on work
+/// How far a worktree's cut may trail its item's `started:`: a `wt new` typed inside tmux returns
+/// before its pane cuts the tree, so a start can be recorded first. DISPATCH_START_WT_S, the longest
+/// a local `wt new` may run.
+const CUT_TRAILS: i64 = 600; // mechanism: the order of two records; measured: 558 local starts' "wt" step to 2026-12-16: p99 41s, max 316s
 
 /// The title line of the marker reap writes for a red item it holds for its watch (settle.sh
 /// watch_wait), and for a partial parked for its final landing (settle.sh PARTIAL_LAND_TITLE).
@@ -393,6 +397,65 @@ fn plain(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
+/// The branches `wt` cuts worktree `name`'s slot on (worktree-repo.sh wt_branch_name). Another
+/// slot's, as a PR head checked out here, is none of them.
+fn cut_branches(name: &str) -> Ere {
+    let slot = name.rsplit_once("-agent-").map_or("", |(_, n)| n);
+    Ere::new(&format!("^agent-{slot}-[0-9]{{6}}-[0-9]{{6}}(-[0-9]+)?$"))
+}
+
+/// A worktree's HEAD reflog, oldest first, None when it cannot be read. Read as a file: a `git log`
+/// per worktree would add about 0.2 s to a pass.
+fn head_log(wt: &Path) -> Option<String> {
+    let dot = wt.join(".git");
+    // a linked worktree's `.git` is a `gitdir:` file, a clone's a directory
+    let gitdir = match std::fs::read_to_string(&dot) {
+        Ok(file) => wt.join(file.strip_prefix("gitdir:")?.trim()),
+        Err(_) => dot,
+    };
+    std::fs::read_to_string(gitdir.join("logs/HEAD")).ok()
+}
+
+/// When a worktree's present occupant got it, from its HEAD reflog: the first entry
+/// (`worktree add`), or the last switch to a branch of `cuts` the reflog had not named, which is
+/// `wt new` recycling the slot. A switch back to a named branch is the occupant's own.
+fn cut_at(reflog: &str, cuts: &Ere) -> Option<i64> {
+    let (mut cut, mut named) = (None, HashSet::new());
+    for line in reflog.lines() {
+        // `<old> <new> <who> <epoch> <zone>`, then a tab and the message; `worktree add`'s has none
+        let (entry, what) = line.split_once('\t').unwrap_or((line, ""));
+        let at = entry.split_whitespace().rev().nth(1)?.parse().ok()?;
+        cut.get_or_insert(at);
+        let switch = what.strip_prefix("checkout: moving from ");
+        if let Some((from, to)) = switch.and_then(|s| s.split_once(" to ")) {
+            named.insert(from);
+            if named.insert(to) && cuts.is_match(to) {
+                cut = Some(at);
+            }
+        }
+    }
+    cut
+}
+
+/// The item's own worktree under `root`, with its session name and when it was cut. None: the item
+/// is on another host than `me`, or `wt` cut that name's tree anew after the item started. Names
+/// repeat across hosts and slots are reused, so a name alone names another item's tree (ar-11165).
+fn own_worktree(it: &Value, root: &Path, me: &str) -> Option<(String, PathBuf, i64)> {
+    let host = super::key_text(it, "host");
+    if !host.is_empty() && host != me {
+        return None;
+    }
+    let session = super::key_text(it, "session");
+    let name = session.split_once(':').map_or(&*session, |(_, n)| n);
+    if !plain(name) {
+        return None;
+    }
+    let wt = root.join(name);
+    let started = clock::from_utc_iso(it.at("started").as_str()?).ok()?;
+    let cut = cut_at(&head_log(&wt)?, &cut_branches(name))?;
+    (cut <= started + CUT_TRAILS).then(|| (name.to_string(), wt, cut))
+}
+
 /// The PRs an item has open: each `open_pr:`, and each `pr:` until a merge is recorded, but for
 /// those a partial already landed.
 fn open_prs(it: &Value) -> Vec<String> {
@@ -404,15 +467,13 @@ fn open_prs(it: &Value) -> Vec<String> {
     refs
 }
 
-/// The files of the item's worktree diff, none when that worktree is not here.
-fn worktree_list(it: &Value, lists: &Lists) -> Vec<String> {
-    let session = super::key_text(it, "session");
-    let name = session.split_once(':').map_or(&*session, |(_, n)| n);
-    let wt = agent_core::session::home().join(".worktrees").join(name);
-    if !plain(name) || !wt.join(".git").exists() {
+/// The files of the item's own worktree diff, none when that worktree is not here.
+fn worktree_list(it: &Value, lists: &Lists, root: &Path, me: &str) -> Vec<String> {
+    let Some((name, wt, cut)) = own_worktree(it, root, me) else {
         return vec![];
-    }
-    lists.get(&format!("wt-{name}"), WT_TTL, || worktree_files(&wt))
+    };
+    // the cut is in the key: a list of the slot's last occupant is never this one's
+    lists.get(&format!("wt-{name}-{cut}"), WT_TTL, || worktree_files(&wt))
 }
 
 /// The repo paths an active item locks: those its open PRs change and its worktree's diff, read
@@ -421,10 +482,10 @@ fn worktree_list(it: &Value, lists: &Lists) -> Vec<String> {
 /// review and has no PR open, or a PR's list could not be read (an open PR changes a file, so an
 /// empty list is a failed read). A task also names files it never edits, and 8 of 15 false waits
 /// were on one of those (ar-11164).
-fn item_files(it: &Value, lists: &Lists) -> BTreeSet<String> {
+fn item_files(it: &Value, lists: &Lists, root: &Path, me: &str) -> BTreeSet<String> {
     let prs = open_prs(it);
     let mut unknown = prs.is_empty() && it.at("state").as_str() != Some("review");
-    let mut files = BTreeSet::from_iter(worktree_list(it, lists));
+    let mut files = BTreeSet::from_iter(worktree_list(it, lists, root, me));
     for r in &prs {
         let list = if agent_core::forge::pr_ref(r) {
             let (repo, n) = sys::split_ref(r);
@@ -450,6 +511,8 @@ pub(super) fn holders(active: &[Value]) -> Vec<(String, String)> {
     let dir = sys::dir();
     let marks = Marks::load(&dir);
     let lists = Lists(Path::new(&super::worker::state_dir()).join("lock-files"));
+    let root = agent_core::session::home().join(".worktrees");
+    let me = crate::hosts::this_host();
     // The PR store is read only while a parked partial still waits on a PR: about 0.2 s beside
     // agent-queue list's 0.5 s (2026-12-16).
     let waits = active
@@ -460,7 +523,7 @@ pub(super) fn holders(active: &[Value]) -> Vec<(String, String)> {
     for it in active.iter().filter(|it| marks.holds(it, &closed)) {
         let keys = merge_keys(it).unwrap_or_else(|| {
             let project = it.at("project").text();
-            item_files(it, &lists)
+            item_files(it, &lists, &root, &me)
                 .iter()
                 .map(|f| format!("{project}:{f}").to_ascii_lowercase())
                 .collect()
@@ -703,6 +766,100 @@ mod tests {
         );
     }
 
+    /// git with a test identity, the reflog entries it writes dated `at`.
+    fn git(dir: &Path, at: &str, args: &[&str]) {
+        let mut cmd = std::process::Command::new("git");
+        cmd.arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .env("GIT_COMMITTER_DATE", at);
+        let o = crate::output(&mut cmd).unwrap();
+        assert!(o.status.success(), "git {args:?}");
+    }
+
+    #[test]
+    fn only_an_items_own_worktree_is_read_never_a_namesakes() {
+        let dir = std::env::temp_dir().join(format!("locks-own-{}", std::process::id()));
+        let (origin, root) = (dir.join("origin"), dir.join("worktrees"));
+        std::fs::create_dir_all(&origin).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        let cut = "2026-12-01T00:00:00Z";
+        git(&origin, cut, &["init", "-q", "-b", "main"]);
+        git(
+            &origin,
+            cut,
+            &["commit", "-q", "--allow-empty", "-m", "base"],
+        );
+        let wt = root.join("repo-agent-1");
+        git(
+            &root,
+            cut,
+            &["clone", "-q", "../origin", wt.to_str().unwrap()],
+        );
+        std::fs::write(wt.join("a.sh"), "x").unwrap();
+        let lists = Lists(dir.join("lists"));
+        let files = |host: &str, started: &str| {
+            let it = item(&format!(
+                r#"{{"session":"lab:repo-agent-1","host":"{host}","started":"{started}"}}"#
+            ));
+            Vec::from_iter(item_files(&it, &lists, &root, "me"))
+        };
+        let after = "2026-12-02T00:00:00Z";
+        assert_eq!(files("me", after), ["a.sh"]);
+        assert_eq!(files("", after), ["a.sh"]);
+        assert!(files("other", after).is_empty());
+        // Started before this tree was cut: the slot's earlier occupant.
+        assert!(files("me", "2026-11-30T00:00:00Z").is_empty());
+        // A start recorded just ahead of its cut is still the tree's own.
+        assert_eq!(files("me", "2026-11-30T23:55:00Z"), ["a.sh"]);
+
+        // wt recycles the slot: the item that held it reads it no more.
+        git(
+            &wt,
+            "2026-12-03T00:00:00Z",
+            &["switch", "-q", "-c", "agent-1-261203-000000"],
+        );
+        assert!(files("me", after).is_empty());
+        assert_eq!(files("me", "2026-12-03T00:00:00Z"), ["a.sh"]);
+        // The occupant's own branches, and its switch back, are no cut.
+        let later = "2026-12-05T00:00:00Z";
+        git(&wt, later, &["switch", "-q", "-c", "fix/x"]);
+        git(&wt, later, &["switch", "-q", "agent-1-261203-000000"]);
+        // another slot's branch, as a PR head checked out here
+        git(&wt, later, &["switch", "-q", "-c", "agent-3-261205-000000"]);
+        assert_eq!(files("me", "2026-12-03T00:00:00Z"), ["a.sh"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_wt_branch_is_told_from_one_an_agent_cuts() {
+        // wt's own naming, so a new format there fails here
+        let lib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tmux/lib/worktree-repo.sh");
+        let mut cmd = std::process::Command::new("bash");
+        cmd.args([
+            "-c",
+            "so_forge_remote() { return 1; }; . \"$1\"; wt_branch_name . 7",
+        ])
+        .arg("_")
+        .arg(lib);
+        let named = String::from_utf8(crate::output(&mut cmd).unwrap().stdout).unwrap();
+        let cuts = cut_branches("repo-agent-7");
+        assert!(cuts.is_match(named.trim()), "{named:?}");
+        assert!(cuts.is_match("agent-7-261201-094841-2"));
+        for b in [
+            "main",
+            "fix/x",
+            "agent-queue-cancel-quote",
+            "agent-7-2-3",
+            "agent-4-261201-094841",
+        ] {
+            assert!(!cuts.is_match(b), "{b}");
+        }
+        // a tree that is no numbered slot is never recycled
+        assert!(!cut_branches("repo-fix").is_match(named.trim()));
+    }
+
     #[test]
     fn a_review_or_pr_open_item_locks_its_prs_files_and_no_path_its_task_only_names() {
         let dir = std::env::temp_dir().join(format!("locks-pr-{}", std::process::id()));
@@ -713,7 +870,7 @@ mod tests {
         lists.get("pr-o_r_2", hour, || None);
         let files = |head: &str| {
             let it = item(&format!(r#"{{"task":"fix x/b.rs",{head}}}"#));
-            Vec::from_iter(item_files(&it, &lists))
+            Vec::from_iter(item_files(&it, &lists, Path::new("/nonexistent"), "me"))
         };
         assert_eq!(files(r#""state":"review","pr":"o/r#1""#), ["x/a.rs"]);
         assert_eq!(files(r#""state":"running","open_pr":"o/r#1""#), ["x/a.rs"]);

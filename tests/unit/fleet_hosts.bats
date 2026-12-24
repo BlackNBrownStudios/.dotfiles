@@ -575,6 +575,29 @@ exit \"\$(cat \"\$NOTES_FIXTURE/panel.rc\" 2>/dev/null || echo 0)\""
   kill "$gate"; wait "$gate" 2>/dev/null || true
 }
 
+@test "wp_git reads a clone whose only remote is forgejo as it reads origin (ar-11283)" {
+  # shellcheck source=/dev/null
+  source "$REPO_ROOT/.local/lib/origin-repo.sh"
+  # shellcheck source=/dev/null
+  source "$REPO_ROOT/.local/lib/agent-merge-proof.sh"
+  # shellcheck source=/dev/null
+  source "$REPO_ROOT/.local/lib/fleet-worker-panel.sh"
+  local w="$SANDBOX/r" g=(git -C "$SANDBOX/r" -c user.email=t@t -c user.name=t)
+  git init -q --bare "$SANDBOX/fj.git"
+  git clone -q -o forgejo "$SANDBOX/fj.git" "$w" 2>/dev/null
+  "${g[@]}" commit -q --allow-empty -m init
+  "${g[@]}" push -q forgejo HEAD:main 2>/dev/null
+  "${g[@]}" checkout -q -b feat/x
+  echo a > "$w/a.txt"; "${g[@]}" add a.txt; "${g[@]}" commit -q -m a
+  run wp_git "$w" ''
+  assert_output --partial "\"origin\":\"$SANDBOX/fj.git\""
+  assert_output --partial '"ahead":1,"based":true'
+  # NEGATIVE CONTROL: a second remote and no origin name neither
+  "${g[@]}" remote add other "$SANDBOX/fj.git"
+  run wp_git "$w" ''
+  assert_output --partial '"origin":""'
+}
+
 @test "wp_git in a submodule: a pin behind origin/master that the superproject pins counts ahead 0 (ar-2445)" {
   # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/lib/origin-repo.sh"

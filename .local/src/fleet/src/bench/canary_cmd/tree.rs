@@ -792,7 +792,7 @@ fn run_types_path() -> PathBuf {
     if let Some(p) = Some(super::var("DISPATCH_RUN_TYPES")).filter(|p| !p.is_empty()) {
         return p.into();
     }
-    crate::front::own_exe()
+    crate::front::own_path()
         .ok()
         .and_then(|exe| crate::front::bash_dir(&exe, "fleet-bench").ok())
         .and_then(|d| d.ancestors().nth(3).map(Path::to_path_buf))

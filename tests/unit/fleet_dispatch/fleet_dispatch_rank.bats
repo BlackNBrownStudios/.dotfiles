@@ -248,7 +248,7 @@ case "${*: -1}" in */api/v1/repos/o/game/pulls/12/files\?*) echo "[{\"filename\"
   assert_equal "$(sort <<<"$output" | paste -sd' ')" "$(printf 'live\tagent-runtime:lib/a.sh prlive\tagent-runtime:lib/pr.sh')"
   assert_equal "$(find "$FLEET_DISPATCH_DIR" -type f 2>/dev/null)" ''
   # NEGATIVE CONTROL: both lists were kept, in the machine's own state.
-  assert_equal "$(find "$HOME/.local/state/agentctl/dispatch/lock-files" -type f -printf '%f\n' | sort | paste -sd' ')" 'pr-o_x_4 wt-live-wt'
+  assert_equal "$(find "$HOME/.local/state/agentctl/dispatch/lock-files" -type f -printf '%f\n' | sort | paste -sd' ')" 'pr-o_x_4 wt-live-wt-1793491200'
 }
 
 @test "runnable: a PR whose file list is past the 128 KB argv cap still lists the queue, and a failed read fails next_items (2026-12-18)" {

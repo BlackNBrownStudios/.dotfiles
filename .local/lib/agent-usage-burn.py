@@ -105,6 +105,8 @@ TIME_USE_START = TIME_USE_COMMAND + r"(\S*/)?"
 TIME_USE_WORD = re.compile(TIME_USE_COMMAND + r"(?P<word>[^\s;&|(`-][^\s;&|(`]*)")
 SCRIPT_READ_LIMIT = 64 * 1024  # time_use.rs reads the same limit
 TIME_USE_END = r"($|[^\w.])"
+TIME_USE_LOOP = re.compile(TIME_USE_START + "(for|while|until)" + TIME_USE_END)
+TIME_USE_SLEEP = re.compile(TIME_USE_START + "sleep" + TIME_USE_END)
 MIX = ("investigate", "wait", "write", "reply")
 IDLE_LONG = 3600     # the prompt cache TTL these sessions request ("1h")
 ITEM_LEAD = 600      # seconds a session may start before its item records `started:`
@@ -227,7 +229,7 @@ def session_of(path):
 
 
 def time_use_patterns(path=TIME_USE_CONF):
-    """(kind, text, regex) for each gate, test or build line of time-use.conf, in order. A conf
+    """(kind, text, regex) for each gate, test, build or poll line of time-use.conf, in order. A conf
     that is missing or has no such line is said on stderr, and every command is then `jobs`."""
     try:
         with open(path, encoding="utf-8") as fh:
@@ -237,7 +239,7 @@ def time_use_patterns(path=TIME_USE_CONF):
     out = []
     for line in lines:
         kind_text = line.strip().split(None, 1)
-        if len(kind_text) == 2 and kind_text[0] in ("gate", "test", "build"):
+        if len(kind_text) == 2 and kind_text[0] in ("gate", "test", "build", "poll"):
             text = kind_text[1].strip()
             out.append((kind_text[0], text, re.compile(TIME_USE_START + re.escape(text) + TIME_USE_END)))
     if not out:
@@ -245,22 +247,38 @@ def time_use_patterns(path=TIME_USE_CONF):
     return out
 
 
+def heredocs_dropped(command):
+    """`command` without heredoc bodies: time_use.rs `heredocs_dropped`."""
+    return TIME_USE_HEREDOC.sub(lambda m: m[3], command)
+
+
 def unquoted(command):
     """`command` without heredoc bodies, each `sh -c` text on lines of its own and every other
     quoted string `''`: time_use.rs `unquoted`."""
-    command = TIME_USE_HEREDOC.sub(lambda m: m[3], command)
+    command = heredocs_dropped(command)
     command = TIME_USE_SHELL_C.sub(lambda m: m[1] + "\n" + (m[2] if m[2] is not None else m[3]) + "\n", command)
     return TIME_USE_QUOTED.sub("''", command)
 
 
+def has_words(command, text):
+    """Every word of `text` is in `command`, in any order: time_use.rs `has_words`."""
+    return all(word in command for word in text.split())
+
+
 def time_use_class(command, patterns):
-    """gate, test or build: the first line of `patterns` whose text runs in `command`; else jobs."""
-    if not any(text in command for _, text, _ in patterns):
+    """gate, test or build: the first line of `patterns` whose text runs in `command`; else gate for
+    a loop that sleeps and holds a poll line's words; else jobs."""
+    if not any(has_words(command, text) for _, text, _ in patterns):
         return "jobs"
-    command = unquoted(command)
+    shell = unquoted(command)
     for kind, text, rx in patterns:
-        if text in command and rx.search(command):
+        if kind != "poll" and text in shell and rx.search(shell):
             return kind
+    # The URL may be quoted, so it is read with the quotes still in.
+    body = heredocs_dropped(command)
+    polls = any(kind == "poll" and has_words(body, text) for kind, text, _ in patterns)
+    if polls and TIME_USE_LOOP.search(shell) and TIME_USE_SLEEP.search(shell):
+        return "gate"
     return "jobs"
 
 

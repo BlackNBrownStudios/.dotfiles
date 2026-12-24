@@ -111,7 +111,7 @@ fn board_counts_open_rows_and_puts_late_then_requested_then_up_next_first() {
     assert_eq!(c.lists[0].rows[0].text, "row db-2");
 }
 
-// A row held to a future `#at/` date is no place to look: it stays off the Board card's late and
+// A row held to a future `#at/` date is no place to look: it stays off the Tasks card's late and
 // requested counts and its lists until its date, when the feed stops carrying `held_until`.
 #[test]
 fn board_leaves_a_held_row_out_of_the_places_to_look() {
