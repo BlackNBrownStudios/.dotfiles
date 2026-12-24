@@ -553,8 +553,8 @@ const costs = {
   },
   // The spend table opens grouped by who, on the live day, with its total row on top.
   day: {
-    day: "24h", head: shown("sub", "last 24h: 6 sessions, $1,140 of the day's $1,312"), why: null, group: "who", cuts: ["who", "project", "harness", "account", "sessions"], live: true, has_live: true,
-    in_group: "", open: null, outside: shown("note", "+$172 not in a session row (helper calls and the gateway)"), more: 0, shown_usd: shown("chip", "$0.00"), rows: [], table: null, series: null,
+    day: "24h", head: shown("sub", "last 24h"), why: null, group: "who", cuts: ["who", "project", "harness", "account", "sessions"], live: true, has_live: true,
+    in_group: "", open: null, outside: shown("note", "+$172 not in a session row"), more: 0, shown_usd: shown("chip", "$0.00"), rows: [], table: null, series: null,
     total: { name: "total", sessions: 6, cost: 1140, share: 87, est: 40, per_session: 190 },
     groups: [{ name: "queue items", sessions: 3, cost: 760, share: 58, est: 50, per_session: 253 }, { name: "shepherd", sessions: 2, cost: 280, share: 21, est: 0, per_session: 140 }, { name: "dream", sessions: 1, cost: 100, share: 8, est: 30, per_session: 100 }],
     group_table: table(3, ["name", "sessions", "cost", "share", "per_session", "est"]),
