@@ -34,14 +34,16 @@ pub fn is_ancestor(dir: &str, oid: &str, head: &str) -> bool {
     )
 }
 
-/// `head` descends from `sha` and adds to it outside the base nothing but merges, so a verdict on
-/// `sha` still reads its diff (agent-land's catch_up merges the base in before its validate gate reads
-/// it). `base` is read only for a descendant.
+/// `head` descends from `sha` and adds to it outside the base nothing but git's own clean merges, so a
+/// verdict on `sha` still reads its diff (agent-land's catch_up merges the base in before its validate gate
+/// reads it). A merge that resolved a conflict is the author's own code, which no verdict on `sha` reviewed
+/// (ar-11123). `base` is read only for a descendant.
 pub fn adds_only_merges(clone: &str, head: &str, sha: &str, base: impl FnOnce() -> String) -> bool {
     if !is_ancestor(clone, sha, head) {
         return false;
     }
-    let (not_sha, not_base) = (format!("^{sha}"), format!("^{}", base()));
+    let base = base();
+    let (not_sha, not_base) = (format!("^{sha}"), format!("^{base}"));
     let args = [
         "rev-list",
         "--count",
@@ -50,7 +52,7 @@ pub fn adds_only_merges(clone: &str, head: &str, sha: &str, base: impl FnOnce() 
         &not_sha,
         &not_base,
     ];
-    remote::git(clone, &args).as_deref() == Some("0")
+    remote::git(clone, &args).as_deref() == Some("0") && merges_clean(clone, head, sha, &base)
 }
 
 /// Every merge `head` adds to `sha` outside `base` is git's own merge of its two parents (the tree
@@ -81,4 +83,76 @@ pub fn merges_clean(clone: &str, head: &str, sha: &str, base: &str) -> bool {
             _ => false,
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn git(dir: &std::path::Path, args: &[&str]) -> String {
+        let o = Command::new("git")
+            .args(["-C", dir.to_str().unwrap()])
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            o.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    }
+
+    fn commit(dir: &std::path::Path, file: &str, text: &str) {
+        std::fs::write(dir.join(file), text).unwrap();
+        git(dir, &["add", file]);
+        git(dir, &["commit", "-qm", file]);
+    }
+
+    /// main moves a.txt; the branch (pass reviewed at its tip) edits it too, so merging main conflicts.
+    #[test]
+    fn a_pass_covers_a_clean_merge_of_the_base_not_one_that_resolved_a_conflict() {
+        let d = std::env::temp_dir().join(format!("ancestry-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        git(&d, &["init", "-q", "-b", "main"]);
+        commit(&d, "a.txt", "one\n");
+        git(&d, &["checkout", "-qb", "pr"]);
+        commit(&d, "a.txt", "pr\n");
+        let sha = git(&d, &["rev-parse", "HEAD"]);
+        git(&d, &["checkout", "-q", "main"]);
+        commit(&d, "b.txt", "b\n");
+        git(&d, &["checkout", "-q", "pr"]);
+        git(&d, &["merge", "-q", "--no-edit", "main"]);
+        let base = || "main".to_string();
+        let ok = adds_only_merges(d.to_str().unwrap(), "HEAD", &sha, base);
+        // A conflicting main, resolved by hand in the merge commit.
+        git(&d, &["checkout", "-q", "main"]);
+        commit(&d, "a.txt", "main\n");
+        git(&d, &["checkout", "-q", "pr"]);
+        let _ = Command::new("git")
+            .args([
+                "-C",
+                d.to_str().unwrap(),
+                "merge",
+                "-q",
+                "--no-edit",
+                "main",
+            ])
+            .output();
+        std::fs::write(d.join("a.txt"), "resolved\n").unwrap();
+        git(&d, &["add", "a.txt"]);
+        git(&d, &["commit", "-qm", "resolve"]);
+        let bad = adds_only_merges(d.to_str().unwrap(), "HEAD", &sha, base);
+        let _ = std::fs::remove_dir_all(&d);
+        assert!(ok, "a clean merge of the base keeps the pass");
+        assert!(!bad, "a conflict-resolving merge drops it");
+    }
 }
