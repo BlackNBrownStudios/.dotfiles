@@ -592,6 +592,44 @@ stall_stamp() { "$LAND" store queue-stall-stamp --item "$1" --base main --busy 7
   assert_equal "$(grep -c '^set$' "$BATS_TEST_TMPDIR/sets")" 2
 }
 
+@test "a landing whose merge queue wait times out leaves queue_stall on its item (ar-11429)" {
+  queue_base
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  printf '%s\n' "$IN_QUEUE" "$IN_QUEUE" "$IN_QUEUE" >"$NOTES_FIXTURE/queue.seq"
+  # The wait is real time and bounds the checks wait too, so it is long enough for that to end first;
+  # one poll as long as the wait makes one read.
+  AGENT_LAND_CHECKS_WAIT_TIMEOUT=5 AGENT_LAND_QUEUE_POLL=5 run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 is still in main's merge queue after 5s"
+  run jq -r .queue_stall < <(agent-queue show ship --json)
+  assert_output 0123456789abcdef
+}
+
+# ar-11107's landing: a deploy removed the target folder an hour-long wait ran from, so the stamp's in-process
+# agent-queue could not find its own checkout and the item was left without one.
+@test "a merge queue wait whose binary is deleted under it still stamps the item (ar-11429)" {
+  queue_base
+  local co="$BATS_TEST_TMPDIR/co" bin
+  bin="$co/.local/src/target/release/agent-land"
+  mkdir -p "${bin%/*}"
+  ln -s "$REPO_ROOT/.config" "$co/.config"
+  ln -s "$REPO_ROOT/.local/lib" "$REPO_ROOT/.local/bin" "$co/.local/"
+  ln -s "$REPO_ROOT/.local/src/agent-land" "$REPO_ROOT/.local/src/fleet" "$co/.local/src/"
+  cp -L "$REPO_ROOT/.local/src/target/release/agent-land" "$bin"
+  mv "$NOTES_FIXTURE/gh.script" "$NOTES_FIXTURE/gh.waited"
+  gh_script <<EOF
+[ "\$1 \$2" != 'api graphql' ] || rm -rf '$co/.local/src/target'
+. "\$NOTES_FIXTURE/gh.waited"
+EOF
+  printf '%s\n' "$IN_QUEUE" "$IN_QUEUE" "$IN_QUEUE" >"$NOTES_FIXTURE/queue.seq"
+  run "$bin" store pr-queue-wait --pr 42 --pr-ref o/r#42 --base main --wait 1 --poll 1 --item ship --busy 75 --tries 1 -- 0123456789abcdef 2026-12-08T00:00:00Z
+  assert_failure 1
+  assert_output --partial "#42 is still in main's merge queue after 1s"
+  [ ! -e "$bin" ] || fail 'the stub deleted no binary'
+  run jq -r .queue_stall < <(agent-queue show ship --json)
+  assert_output 0123456789abcdef
+}
+
 # ar-9819: a checkout reaped under a running landing. A bash started in a deleted cwd prints its "shell-init: ...
 # getcwd" warning. The gh stub is bash, as the fleet's gh wrapper is, and its `bash -c :` after the error is the
 # wrapper's helpers, whose warnings came after gh's own error, so lastline named the warning (#5627's landing);
