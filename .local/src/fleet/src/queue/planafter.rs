@@ -90,7 +90,10 @@ mod tests {
 
     #[test]
     fn a_good_marker_does_not_hide_an_unread_one_and_an_unclosed_one_is_read() {
-        assert_eq!(unread_after("P2 b (after 1; needs a) (after #5)"), Some("#5"));
+        assert_eq!(
+            unread_after("P2 b (after 1; needs a) (after #5)"),
+            Some("#5")
+        );
         assert_eq!(unread_after("P1 a (after ar-7"), Some("ar-7"));
         assert_eq!(unread_after("P2 b (after 1; needs a)"), None);
     }

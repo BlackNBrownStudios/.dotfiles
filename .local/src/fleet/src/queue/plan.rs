@@ -1112,7 +1112,10 @@ mod tests {
             one("P1 build-run (after #6784; needs its `build_run`)").unwrap_err(),
             "phase 1: (after #6784; needs its `build_run`) names no phase number, so it would hold nothing; for a phase of this plan write (after N; needs <result>); for a PR or a row outside it, take the marker off and queue the phase with its wait: agent-queue add --plan <plan> --phase P1 --after <its row id or item slug>, or --tags pr:<owner>/<repo>#<N>"
         );
-        assert_eq!(one("P1 a (after the session line)"), Ok(vec![g("base", &[1])]));
+        assert_eq!(
+            one("P1 a (after the session line)"),
+            Ok(vec![g("base", &[1])])
+        );
         // A landed line's words hold nothing back.
         assert!(deps(&[("done", "P1 a (after #5)"), ("open", "P2 b")]).is_ok());
     }
