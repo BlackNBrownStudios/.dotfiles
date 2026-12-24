@@ -6,6 +6,7 @@ command past it is saved to a file; a failed one is not, and the session gets th
 saying the end, often the real error, is gone. The saved output is already deleted when this hook runs
 (checked live 2026-12-23), so the ending cannot be passed on: this is a note, never a block or a rerun.
 
+hook.failed-output-note.MODE: deny (the default) prints the note, off skips the hook.
 Fail-open: any error, or no cap in settings.json, prints nothing.
 """
 import json
@@ -51,4 +52,4 @@ def cut_note(data):
 
 
 if __name__ == "__main__":
-    hooklib.run(cut_note, emit=lambda text: hooklib.context(text, "PostToolUseFailure"))
+    hooklib.run(cut_note, "failed-output-note", emit=lambda text: hooklib.context(text, "PostToolUseFailure"))

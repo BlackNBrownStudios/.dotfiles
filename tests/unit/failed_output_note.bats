@@ -7,6 +7,7 @@ setup() {
   load '../vendor/bats-assert/load'
   HOOK="$BATS_TEST_DIRNAME/../../.claude/hooks/failed-output-note.py"
   export CLAUDE_CONFIG_DIR="$BATS_TEST_TMPDIR"
+  export SETTINGS_REGISTRY="$BATS_TEST_DIRNAME/../fixtures/settings/settings.json" SETTINGS_OVERRIDES="$BATS_TEST_TMPDIR/overrides"
   echo '{"bashOutputMaxChars": 12000}' > "$CLAUDE_CONFIG_DIR/settings.json"
 }
 
@@ -42,7 +43,11 @@ note() {
   assert_output ''
 }
 
-@test "no cap, no settings file and a bad payload print nothing" {
+@test "off, no cap, no settings file and a bad payload print nothing" {
+  printf 'hook.failed-output-note.MODE|off||\n' > "$SETTINGS_OVERRIDES"
+  run note x 9988 2012
+  assert_output ''
+  rm "$SETTINGS_OVERRIDES"
   echo '{}' > "$CLAUDE_CONFIG_DIR/settings.json"
   run note x 9988 2012
   assert_success
