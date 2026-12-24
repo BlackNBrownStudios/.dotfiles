@@ -122,7 +122,6 @@
     "disableAutoMode": "disable"
   },
   "model": "opus",
-  "effortLevel": "high",
   "autoCompactWindow": 200000,
   "skipDangerousModePermissionPrompt": true,
   "hooks": {
