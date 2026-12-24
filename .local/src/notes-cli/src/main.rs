@@ -28,6 +28,7 @@ mod focus;
 mod focus_move;
 mod focus_sweep;
 mod gate;
+mod headings;
 mod history;
 mod improve;
 mod inbox;
@@ -40,6 +41,7 @@ mod knowledge_gate;
 mod knowledge_hubs;
 mod knowledge_lint;
 mod knowledge_mv;
+mod knowledge_read;
 mod knowledge_registry;
 mod knowledge_repo;
 mod knowledge_retired;
@@ -1273,6 +1275,8 @@ struct RecordArgs {
 
 #[derive(Subcommand)]
 enum KnowledgeCmd {
+    #[command(flatten)]
+    Read(knowledge_read::Cmd),
     /// Write knowledge/SCHEMA.md, the article contract, from the built-in template, and
     /// regenerate knowledge/README.md, the hub's front door
     Init {
