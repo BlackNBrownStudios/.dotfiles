@@ -26,7 +26,6 @@ setup() {
   jq -n --arg s "$SRV" '{sessions: [
     {session_id: "a", target: "\($s)/one:0", bucket: "STALLED", labels: ["manual"]},
     {session_id: "b", target: "\($s)/one:1", bucket: "WORKING", labels: []}]}' > "$DOC"
-  source_untraced "$REPO_ROOT/.local/src/fleet-sessions/fleet-sessions"
 }
 
 # publish: what a --write does with its new document.
@@ -56,16 +55,15 @@ shown() { t display-message -p -t "$1" '#{E:@fleet_fmt}' | sed 's/#\[[^]]*\]//g'
 @test "a label change lands on the window at once, without a tick" {
   publish
   export FLEET_STATE_FILE="$DOC"
-  STATE_FILE="$DOC"
   # the live session `label` resolves b to
   printf '#!/bin/sh\necho %s\n' "'{\"session_id\":\"b\",\"target\":\"$SRV/one:1\"}'" > "$SANDBOX/bin/panel-b"
   chmod +x "$SANDBOX/bin/panel-b"
   export AGENT_PANEL="$SANDBOX/bin/panel-b"
-  run label b +quality:x
+  run "$REPO_ROOT/.local/bin/fleet-sessions" store label -- b +quality:x
   assert_success
   assert_output quality:x
   assert_equal "$(t show-options -wv -t '=one:1' @fleet_labels)" quality:x
-  run label b -quality:x
+  run "$REPO_ROOT/.local/bin/fleet-sessions" store label -- b -quality:x
   assert_equal "$output" -
   assert_equal "$(t show-options -wqv -t '=one:1' @fleet_labels)" ''
 }

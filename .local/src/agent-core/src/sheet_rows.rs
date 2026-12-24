@@ -85,6 +85,21 @@ pub fn ask_row_open(notes: &Path, id: &str) -> bool {
     open_row_has(notes, &|t| t.contains(&needle))
 }
 
+/// The lead of the agent board row agent-ask's delivery files for an answer nobody is left to act on.
+pub const ANSWER_ROW_LEAD: &str = "chore(ask): ";
+
+/// How that row names its ask, after its text.
+pub fn answer_row_tag(id: &str) -> String {
+    format!("(ask {id})")
+}
+
+/// True while an open row the answer of ask `id` filed is on a sheet. Both the lead and the tag, since
+/// a row about an ask quotes `(ask <id>)` too.
+pub fn answer_row_open(notes: &Path, id: &str) -> bool {
+    let tag = answer_row_tag(id);
+    open_row_has(notes, &|t| t.contains(ANSWER_ROW_LEAD) && t.contains(&tag))
+}
+
 /// The board id of the open row `ask_row_open` finds for the ask `id`: what an item held on that
 /// ask waits on, by the id the human sees. A row inbox-triage retitled keeps the ask only on its
 /// `was:` line, so the id is the row's own (ar-10523). None for no open row, or one with no id yet.
@@ -189,6 +204,26 @@ mod tests {
         // A row still in the outbox is open.
         std::fs::write(n.join("outbox.md"), row(" ", "Ab12")).unwrap();
         assert!(ask_row_open(&n, "Ab12"));
+        std::fs::remove_dir_all(&n).unwrap();
+    }
+
+    #[test]
+    fn an_answers_row_is_open_by_its_own_text_or_its_was_line_never_by_a_row_that_quotes_the_ask() {
+        let n = tree("answer");
+        let sheet = n.join("lab/projects/current/demo/README.md");
+        let filed = "chore(ask): fix the check? -> answered: fix (ask Ab12) #size/s";
+        std::fs::write(&sheet, format!("- [ ] {filed}\n")).unwrap();
+        assert!(answer_row_open(&n, "Ab12"));
+        assert!(!answer_row_open(&n, "Ab1"));
+        let retitled = |mark: &str| {
+            format!("- [{mark}] fix(ci): the check <!-- id:dm-1 -->\n  was: #agent {filed}\n")
+        };
+        std::fs::write(&sheet, retitled("/")).unwrap();
+        assert!(answer_row_open(&n, "Ab12"));
+        std::fs::write(&sheet, retitled("x")).unwrap();
+        assert!(!answer_row_open(&n, "Ab12"));
+        std::fs::write(&sheet, "- [ ] fix(ask): it was asked twice (ask Ab12)\n").unwrap();
+        assert!(!answer_row_open(&n, "Ab12"));
         std::fs::remove_dir_all(&n).unwrap();
     }
 

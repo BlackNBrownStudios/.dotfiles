@@ -18,7 +18,7 @@ use std::sync::{Mutex, OnceLock};
 use serde::Serialize;
 
 use crate::display::Shown;
-use crate::infra::{self, Infra};
+use crate::infra::{self, Infra, Kpi};
 use crate::links::{Kind, Link};
 use crate::machine_page::{short, whole, GIB};
 use crate::machines::{Machine, DISK_LOW, MEM_HIGH};
@@ -373,43 +373,6 @@ impl Row for HostSpace {
     }
 }
 
-/// One figure of the Space head, typed: agent-web draws it as a tile (`name`, `value`, `sub`), the
-/// hub as the words `Stat::words` builds from the same three, so they never differ. `warn` is amber.
-#[derive(Serialize, Clone, Debug, PartialEq)]
-pub struct Stat {
-    pub name: &'static str,
-    pub value: Shown,
-    /// The value's unit (`busy`, `free`), empty when the name says it.
-    pub sub: Shown,
-    pub warn: bool,
-}
-
-impl Stat {
-    fn new(name: &'static str, value: &str, sub: &str) -> Stat {
-        Stat {
-            name,
-            value: Shown::note(value),
-            sub: Shown::sub(sub),
-            warn: false,
-        }
-    }
-
-    /// A figure with no reading: `no data` and no unit.
-    fn unread(name: &'static str) -> Stat {
-        Stat::new(name, NO_DATA, "")
-    }
-
-    /// `cores 54 of 236 busy`: the name, the value, then its unit.
-    fn words(&self) -> String {
-        let name = self.name.to_lowercase();
-        [name.as_str(), self.value.text(), self.sub.text()]
-            .into_iter()
-            .filter(|w| !w.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ")
-    }
-}
-
 /// The cluster's Space: its total, its class columns, one row per machine and who has no split.
 #[derive(Serialize, Default, Clone, Debug, PartialEq)]
 pub struct Space {
@@ -447,20 +410,16 @@ pub struct Space {
     pub units_max: Option<f64>,
     /// Other's share of the busy cores the classes measure, on the machines with a split.
     pub other_share: Option<f64>,
-    /// Jobs finished in 24h, a badge: what got done lives on the Job kinds table it links to.
-    pub done: u32,
-    pub done_link: Option<Link>,
-    /// The header and other's share (amber at `OTHER_HIGH`) as the hub's one line, built from `stats`
-    /// (`Space::words`), so the web does not get them; the no-split note, the no-owner note and the
-    /// line of column notes, each its own line under the table.
+    /// The header as the hub's one line (`Space::words`): the figures of `Space::kpis` and the
+    /// machines read. The web draws those tiles and says the rest as the table's `no split` state
+    /// and note, so it does not get this.
     #[serde(skip)]
     pub head: Shown,
-    /// The head as typed figures: cores, memory, disk, the machines read and other's share.
-    pub stats: Vec<Stat>,
-    #[serde(skip)]
+    /// Other's share of the busy cores, amber at `OTHER_HIGH`: the web says it only then.
     pub other_line: Shown,
-    #[serde(skip)]
     pub other_warn: bool,
+    /// The no-split note, the no-owner note and the line of column notes, each its own line under
+    /// the table.
     pub no_split_note: Shown,
     pub no_owner_note: Shown,
     /// Each column's note led by its class (`apps: media 0.6`), kept as written: the cleaning
@@ -494,22 +453,14 @@ impl Space {
     /// openwrt-router (no node inventory there)`, `no owner reading: mac-mini (other names no
     /// process there)`, each empty when no machine is in it, and the column notes.
     fn words(&mut self) {
-        let [cores, mem, disk, read] = self.head_stats();
+        let figures = self.kpis().map(|k| k.words()).join(", ");
         self.head = Shown::note(&format!(
-            "{}, {}, {}, {} {} read",
-            cores.words(),
-            mem.words(),
-            disk.words(),
-            read.value,
-            read.sub
+            "{figures}, {} of {} machines read",
+            self.read, self.of
         ));
-        self.stats = vec![cores, mem, disk, read];
         if let Some(s) = self.other_share {
-            let mut other = Stat::new("OTHER", &format!("{}%", whole(s * 100.0)), "of busy");
-            other.warn = s >= OTHER_HIGH;
-            self.other_line = Shown::note(&other.words());
-            self.other_warn = other.warn;
-            self.stats.push(other);
+            self.other_line = Shown::note(&format!("other {}% of busy", whole(s * 100.0)));
+            self.other_warn = s >= OTHER_HIGH;
         }
         let note = |hosts: &[String], name: &str, why: &str| match hosts {
             [] => String::new(),
@@ -533,24 +484,24 @@ impl Space {
         );
     }
 
-    /// Cores busy, memory, disk free and the machines read, each `no data` without its reading.
-    fn head_stats(&self) -> [Stat; 4] {
+    /// The cluster's tiles on `Infra::kpis`: cores busy, memory and disk free, each `no data`
+    /// without its reading.
+    pub fn kpis(&self) -> [Kpi; 3] {
         let cores = match (self.cores_busy, self.cores) {
             (Some(b), Some(c)) => {
-                Stat::new("CORES", &format!("{} of {}", short(b), whole(c)), "busy")
+                Kpi::figure("CORES", &format!("{} of {}", short(b), whole(c)), "busy")
             }
-            _ => Stat::unread("CORES"),
+            _ => Kpi::unread("CORES"),
         };
         let mem = match (self.mem_used, self.mem_total) {
-            (Some(u), Some(t)) => Stat::new("MEM", &pair(u, t, " of "), ""),
-            _ => Stat::unread("MEM"),
+            (Some(u), Some(t)) => Kpi::figure("MEM", &pair(u, t, " of "), ""),
+            _ => Kpi::unread("MEM"),
         };
         let disk = match (self.disk_avail, self.disk_size) {
-            (Some(a), Some(s)) => Stat::new("DISK", &pair(a, s, " of "), "free"),
-            _ => Stat::unread("DISK"),
+            (Some(a), Some(s)) => Kpi::figure("DISK", &pair(a, s, " of "), "free"),
+            _ => Kpi::unread("DISK"),
         };
-        let read = Stat::new("READ", &format!("{} of {}", self.read, self.of), "machines");
-        [cores, mem, disk, read]
+        [cores, mem, disk]
     }
 }
 
@@ -737,13 +688,6 @@ pub fn build(infra: &Infra, machines: &[Machine]) -> Space {
         sp.no_owner.sort();
     }
     sp.namespaces = by_ns;
-    // The pools' done 24h, as `ci::glance` sums them: the glance itself is built after this.
-    sp.done = infra
-        .pools
-        .iter()
-        .map(|p| p.done.unwrap_or(0.0) as u32)
-        .sum();
-    sp.done_link = Some(Link::tab("infra"));
     sp.words();
     sp
 }
@@ -1009,19 +953,16 @@ mod tests {
             "cores 4.8 of 48 busy, mem 8.0 of 32G, disk no data, 2 of 3 machines read"
         );
         assert_eq!(s.no_split_note, "no split: mini (no node inventory there)");
-        // The head is also typed figures, which the web draws as tiles and the line above is built from.
-        let tiles: Vec<(&str, &str, &str)> = s
-            .stats
-            .iter()
-            .map(|t| (t.name, t.value.text(), t.sub.text()))
-            .collect();
+        // The same figures are tiles: a count gives no verdict, and one with no reading is no data.
+        let tiles = s.kpis();
         assert_eq!(
-            tiles[..4],
+            tiles
+                .each_ref()
+                .map(|t| (t.name, t.value.text(), t.sub.text(), t.level)),
             [
-                ("CORES", "4.8 of 48", "busy"),
-                ("MEM", "8.0 of 32G", ""),
-                ("DISK", "no data", ""),
-                ("READ", "2 of 3", "machines"),
+                ("CORES", "4.8 of 48", "busy", None),
+                ("MEM", "8.0 of 32G", "", None),
+                ("DISK", "no data", "", Some(crate::home::Level::Nodata)),
             ]
         );
     }
@@ -1144,11 +1085,6 @@ mod tests {
         assert!((s.other_share.unwrap() - 0.5 / 1.8).abs() < 1e-9);
         assert_eq!(s.other_line, "other 28% of busy");
         assert!(s.other_warn);
-        let other = s.stats.last().unwrap();
-        assert_eq!(
-            (other.name, other.value.text(), other.warn),
-            ("OTHER", "28%", true)
-        );
         let mut r = rows();
         r.push(cc("cc:host_class_cores", "victus", "apps", 9.0));
         let low = space_of(infra_of(r));
@@ -1293,18 +1229,6 @@ mod tests {
     }
 
     #[test]
-    fn the_done_badge_links_to_the_job_kinds() {
-        let s = space();
-        assert_eq!(s.done, 212);
-        let link = s.done_link.expect("a link");
-        assert_eq!(
-            link.tab_args(),
-            Some(("infra", String::new())),
-            "Infra opens on Machines, where Job kinds sit under Space"
-        );
-    }
-
-    #[test]
     fn a_machine_with_no_busy_reading_is_not_in_the_total_either() {
         let mut i = infra();
         i.derive();
@@ -1323,17 +1247,6 @@ mod tests {
             with.of,
             i.space.of + 1,
             "but the machine is counted as one that reports"
-        );
-    }
-
-    #[test]
-    fn the_badge_counts_what_the_glance_counts() {
-        let mut i = infra();
-        i.derive();
-        assert_eq!(i.space.done, i.ci.glance.done);
-        assert!(
-            i.space.done > 0,
-            "derive builds the space after the pools it counts"
         );
     }
 }

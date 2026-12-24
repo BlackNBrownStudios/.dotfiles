@@ -5,11 +5,13 @@
 //! its `.down` mark, `ledger_down`, `job_facts_<id>`, `job_refused_<id>`), so a pass a bash step
 //! started is read here; the pass itself is `pass::Pass`.
 
-use super::git::{self, land, nonempty, pass_fill};
+use super::git::{self, land, pass_fill};
 pub use super::pass::Pass;
 use super::prs;
 use crate::ere::Ere;
 use crate::json::{self, Value};
+use crate::pr_ci::job_unstarted;
+use agent_core::files::nonempty;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -21,7 +23,7 @@ fn base_name(dir: &str) -> &str {
         .unwrap_or(dir)
 }
 
-/// The pass cache file of `dir`'s PRs (lib/core.sh prs_key): it names the forge remote as well as
+/// The pass cache file of `dir`'s PRs : it names the forge remote as well as
 /// origin, since clones of one origin URL may not land on one forge. None for no origin.
 pub fn prs_key(dir: &str, cache: &str) -> Option<String> {
     let slug = git::repo_slug(dir, cache)?;
@@ -309,7 +311,7 @@ fn fold_gates(dir: &str, oid: &str, runs: &[GateRun]) -> Gates {
 /// workflow_dispatch run, which never appears in a PR's statusCheckRollup, so a PR whose Checks
 /// passed read green while its gate was queued or red (#1175, #1180). Each FLEET_GATE_WORKFLOWS
 /// workflow's newest dispatched run on a commit the PR head holds (a reused slot branch's old runs
-/// are on commits it does not) counts as a check, by CI_JQ's order: running is PENDING, else a red is
+/// are on commits it does not) counts as a check, by pr_ci.rs's order: running is PENDING, else a red is
 /// FAIL. A run decides by src/streaks.rs's conclusions, so a cancelled, skipped or stale one decides
 /// nothing, as gate-line.py passes over a cancelled one, and so does a red the ledger stamped
 /// setupOnly (a checkout fetch or runner hook failed, no test did: ar-8046). Whether an older gate
@@ -425,28 +427,6 @@ fn job_facts(p: &Pass, dir: &str, id: &str) -> Option<Value> {
     json::parse(&out).or(Some(Value::Null))
 }
 
-/// The job's facts pass pr-ci.sh's `job_unstarted` (failed having run no step): a bridge until
-/// that lib is ported, so the rule stays in its one home, which infra reads too (ar-8513).
-fn job_unstarted(lib: &str, facts: &Value) -> bool {
-    let child = crate::spawn(
-        Command::new("bash")
-            .args([
-                "-c",
-                r#". "$1" && jq -e "$CI_JQ"' job_unstarted' >/dev/null"#,
-                "_",
-                lib,
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null()),
-    );
-    let Ok(mut child) = child else { return false };
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(facts.to_json().as_bytes());
-    }
-    child.wait().is_ok_and(|s| s.success())
-}
-
 /// Every red check is an Actions job that failed having run no steps: it never started (an Actions
 /// billing or spending-limit block, a runner outage), so no code of the PR's is red and a fix cannot
 /// exist (2026-11-16 private#945 read STALLED "CI red" with 0 steps on every job). A check that is
@@ -455,8 +435,7 @@ fn jobs_unstarted(p: &Pass, dir: &str, jobs: &str) -> bool {
     if matches!(jobs, "" | "-") {
         return false;
     }
-    job_ids(jobs)
-        .all(|id| id != "-" && job_facts(p, dir, id).is_some_and(|f| job_unstarted(p.ci_lib, &f)))
+    job_ids(jobs).all(|id| id != "-" && job_facts(p, dir, id).is_some_and(|f| job_unstarted(&f)))
 }
 
 /// The failed steps of a job's facts, `-` for none; None when the facts hold no step list.

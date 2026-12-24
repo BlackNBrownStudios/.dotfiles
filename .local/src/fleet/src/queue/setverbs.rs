@@ -13,6 +13,7 @@ use super::{cli, gate, hold, setops, story, storyprio, writers};
 use crate::clock;
 use crate::store::set::{pair, rewrite, write_header};
 use crate::store::text::oneline;
+pub(crate) use agent_core::caller::who;
 use project_map::Registry;
 use std::fs::File;
 use std::io::IsTerminal;
@@ -93,14 +94,6 @@ fn words_or_stdin(words: &[String]) -> String {
         String::new()
     } else {
         setops::stdin()
-    }
-}
-
-/// who: the calling session's id, else the item it works; nothing at a terminal.
-pub(crate) fn who() -> String {
-    match env("CLAUDE_CODE_SESSION_ID") {
-        s if !s.is_empty() => s,
-        _ => env("AGENT_QUEUE_ITEM"),
     }
 }
 

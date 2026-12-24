@@ -52,15 +52,14 @@ agy_tmp_prune() {
 # harness_sandbox - build the srt settings once, before the run: the profile's, plus agy's binary,
 # its state dir (the login) and the jail's tmp. A missing srt tool or agy refuses. The settings go on exit.
 harness_sandbox() {
-  local why store; why="$(sandbox_srt_refusal)"
-  [ -z "$why" ] || { SANDBOX_WHY="srt cannot hold it: $why"; return 1; }
+  local store why
   [ -n "${AGY_RUNS:-}" ] || { store="$(store_dir agy --write)" && AGY_RUNS="$store/runs"; } || { SANDBOX_WHY="no agy run dir: the store registry has none (store_dir agy)"; return 1; }
   mkdir -p "$AGY_RUNS/tmp" || { SANDBOX_WHY="no run dir $AGY_RUNS"; return 1; }
   agy_tmp_prune "$AGY_RUNS/tmp"
   AGY_SRT_SETTINGS="$(mktemp "$AGY_RUNS/srt-run.XXXXXX")" || { SANDBOX_WHY="no settings file in $AGY_RUNS"; return 1; }
   trap 'rm -f -- "$AGY_SRT_SETTINGS"' EXIT
-  sandbox_agy_settings "$AGY_RUNS/tmp" >"$AGY_SRT_SETTINGS" && [ -s "$AGY_SRT_SETTINGS" ] ||
-    { SANDBOX_WHY="its srt settings did not build (is $AGY_BIN on PATH?)"; return 1; }
+  agent-core sandbox agy-settings "$SANDBOX_FILE" "$AGY_RUNS/tmp" >"$AGY_SRT_SETTINGS" ||
+    { why="$(cat "$AGY_SRT_SETTINGS")"; SANDBOX_WHY=${why:-its srt settings did not build}; return 1; }
 }
 
 # _agy_result <agy line...> -> one JSON object folded from the stream-json events, the shape
@@ -97,10 +96,12 @@ harness_exec() {
     exit 2
   fi
 
-  # The jail: srt, under env -i keeping only SANDBOX_ENV_KEEP, so no key or socket reaches agy.
-  local jail=(env -i)
-  for v in $SANDBOX_ENV_KEEP; do jail+=("$v=${!v-}"); done
-  jail+=("TMPDIR=$AGY_RUNS/tmp" "CLAUDE_CODE_TMPDIR=$AGY_RUNS/tmp" srt --settings "$AGY_SRT_SETTINGS" -- "$AGY_BIN")
+  # The jail: srt, under env -i keeping only the sandbox's env-keep list, so no key or socket
+  # reaches agy.
+  local jail=(env -i) keep bin
+  keep="$(agent-core sandbox env-keep)" && bin="$(agent-core sandbox agy-bin)" || exit $?
+  for v in $keep; do jail+=("$v=${!v-}"); done
+  jail+=("TMPDIR=$AGY_RUNS/tmp" "CLAUDE_CODE_TMPDIR=$AGY_RUNS/tmp" srt --settings "$AGY_SRT_SETTINGS" -- "$bin")
 
   if [ -n "${AGENTCTL_EXPLAIN:-}" ]; then
     printf 'harness:     agy\nflags:      '
