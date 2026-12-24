@@ -44,7 +44,7 @@ Super+A                L1 pinbar          space control menu | a agents> | i inp
   d desk parts         L2 pinbar-desk     c bar classic | m bar modern | n noctalia | d dunst | s swaync | esc back
 ```
 
-Views: **min** = the main bar's status cluster: the heart, Needs and the work chain (In | Board | Q | sessions | CI | Done), then the fleet dots; **big** = +
+Views: **min** = the main bar's status cluster: the fleet switch (ON, PARTLY or PAUSED), the heart, Needs and the work chain (In | Board | Q | sessions | CI | Done), then the fleet dots; **big** = +
 machines, timebox, cpu+load/mem, action buttons. Swap with the on-bar chevron, `Super+Shift+,`, or leader `s`.
 
 **Control menu** (leader `space`, `~/.local/bin/control-menu`): every chip in `modules.registry` in an fzf list, its bar text on the line and its hover in the preview beside it, so no chip needs the mouse. j/k or the arrows move and the preview follows, ctrl-d/ctrl-u scroll it half a page; Enter runs the chip's `on-click`, alt-Enter its `on-click-right`, ctrl-r re-reads, Esc closes. While the bar texts load the prompt reads `control loading>`; an Enter then shows as `control loading, then enter>` and runs once they land, unless the cursor moves or the query changes first. A click that opens a terminal (`kitty --class C -e CMD`, which is every dropdown) runs CMD in the menu's own window, and its Esc or q comes back to the list; any other click (a GUI app, a URL, a toggle) launches and closes the menu. A chip hidden with `modules.sh` still lists, marked "(hidden on bar)". It reads the exec and clicks from `config.base`/`config.pin-full` and holds no list of its own, so a new chip is a registry row plus its config entry, as for a toggle. Below the chips, one "hub" row per hub tab (`hub tabs`, from hub-core's layout): the preview is that tab's `hub --once` page and Enter opens that hub page in place. Then one "window" row per described exec bind (`hypr/conf/keybindings.lua` and `leader.lua`, read from the `hypr-binds` registry) with the chord that reaches it (`Super+D`, `Super+A t s`); Enter runs it through `hyprctl dispatch 'hl.dsp.exec_cmd(...)'`. A launcher bind without a description does not list. Its window floats at 1400x820 (`control-menu` class, `hypr/conf/rules.lua`).
@@ -79,7 +79,7 @@ A group in a pin's module list is expanded to its members (looked up in the pin 
 
 ## Status cluster
 
-The heart, Needs, the work chain chips and the CI runners chip sit in `group/status` (`config.base`), on the main bar and both pin views; timebox, fleet and printer sit beside it in `config.desktop` and `config.laptop`.
+The fleet switch, the heart, Needs, the work chain chips and the CI runners chip sit in `group/status` (`config.base`), on the main bar and both pin views; timebox, fleet and printer sit beside it in `config.desktop` and `config.laptop`.
 Each chain chip is `chain.sh <state>`, one node of `hub bar --json` `.chain` from the retained `summary/bar` topic. The chain chips share one broker read per tick (a cache under `$XDG_RUNTIME_DIR`, taken under `flock`), and a missing or stale document reads `<word> ?` in amber, never a 0.
 `layout.css` draws a divider between each visible member, so a module added to that
 group's `modules` list gets its line with no CSS change, and a hidden one (toggled off
@@ -139,13 +139,14 @@ Only the default moves. An app set to Default follows it mid-call (WirePlumber `
 - `modules.sh`       - module toggles (`gate|list|menu|on|off|toggle`)
 - `modules.registry` - which modules are toggleable (`key|label|ids`), and the control menu's chips
 - `pango.sh`         - the chips' markup helpers, and `pango_ansi` (a tooltip as terminal text, for the control menu)
-- `retained.sh`      - `retained_newest`, the newest retained `agents/+/summary/<kind>` document for `needs.sh`, `projects.sh` and `chain.sh`, `?` with the reason when none, stale or no broker
+- `retained.sh`      - `retained_newest`, the newest retained `agents/+/summary/<kind>` document for `needs.sh` and `projects.sh`, and `retained_bar`, the one shared read of `summary/bar` for `chain.sh`, `fleet_switch.sh` and `health.sh`; `?` with the reason when none, stale or no broker
 - `machines.sh`      - fleet probe module (`min|full`) + `pick` ssh chooser
 - `config.pin-min`   - minimal bar
 - `config.pin-full`  - bigger bar
 - `pin.sh`           - toggle / resize state machine (`/tmp/waybar-pin.state`)
 - `ci_runners.sh`    - `custom/ci`, the CI runners: `hub ci --json` `.glance`, jobs running and runs waiting on the bar, per machine, pool and kind in the hover
 - `chain.sh`         - `custom/chain-<state>`, one stage of the work chain (inbox, Q, sessions, Done; the board is on `projects.sh`, CI on `ci_runners.sh`): its node of `hub bar --json` `.chain`, `?` when unread or stale
+- `fleet_switch.sh`  - `custom/fleet-switch`, is the fleet on: `ON` green, `PAUSED [until HH:MM]` or `PARTLY` blue (held on purpose, `kblab hold list`), `?` amber when unread or stale; hub-core's `.fleet` of `hub bar --json`. A stage count under such a hold is the same blue
 - `projects.sh`      - `custom/projects`, Projects: `A:` the Board count (hub's `board_backlog`, the work chain's Board node) and `H:` human rows across every org, the open rows per org and per project in the hover, from the retained `agents/+/summary/projects` (the lease holder's `hub projects --json`); `?` when unread or stale
 - `providers.sh`     - `custom/providers`, Providers: the count of third-party services with an open incident or a feed not read, red or amber by hub-core's level, from `hub providers --json`; hidden while all are ok, `?` when unread
 - `trader.sh`        - `custom/trader`, the trader dry-run league from the exporter's `trader_*` series on Prometheus: open trades and bots in profit over bots, red while a bot trades for real, amber on a breach, a stopped bankroll or an ingest past 2h, `?` when unread

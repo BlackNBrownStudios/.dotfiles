@@ -246,8 +246,12 @@ pub struct Node {
     pub subs: Vec<Sub>,
     /// Past its age bound: amber.
     pub hot: bool,
-    /// The snapshot calls the state stopped: red.
+    /// The snapshot calls the state stopped, and no deliberate hold on the arrow leaving it is why:
+    /// red.
     pub stopped: bool,
+    /// The snapshot calls the state stopped and a deliberate hold is why (`Stages::calm`): held, off
+    /// and not broken.
+    pub calm: bool,
     /// Where a click on the count goes (the chain's view): None for a count with no view of its own.
     pub to: Option<Target>,
     /// The table its panel opens: every state is a Flow section (the inbox `#flow/inbox`).
@@ -293,6 +297,8 @@ pub struct Link {
     pub switch: Toggle,
     /// Why it does not run: the hold, or the gate.
     pub stop: Option<Shown>,
+    /// The hold is one somebody set on purpose (`Stages::calm`): off, not broken, so never red.
+    pub calm: bool,
     /// The hold in force, for the switch (`can_release`) and the held detail.
     pub held: Option<HoldRow>,
     /// Past its bound: amber.
@@ -305,7 +311,8 @@ pub struct Link {
     pub said: Vec<Said>,
 }
 
-/// Whether a link runs: `held` while a hold stops it (red), `paused` while a gate stopped its last
+/// Whether a link runs: `held` while a hold stops it (red, or neutral for a
+/// deliberate one, `Link::calm`), `paused` while a gate stopped its last
 /// pass (amber). Serialized lowercase, the word every surface shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -905,11 +912,13 @@ fn bottleneck(parts: &str, reason: Option<String>, owner: Option<&str>) -> Strin
     out
 }
 
-/// A link's claim on the head when it is in `state`: held is red, paused amber. The head names
+/// A link's claim on the head when it is in `state`: held is red (neutral when
+/// deliberate), paused amber. The head names
 /// the link and its state only: why is its `stop`, which its panel says, and the head's entry
 /// starts open, so the sentence is said once (dashboards.md rule 2).
 fn link_head(l: &Link, state: LinkState) -> Option<Head> {
     let (word, tone) = match state {
+        LinkState::Held if l.calm => ("held", Level::Neutral),
         LinkState::Held => ("held", Level::Bad),
         LinkState::Paused => ("paused", Level::Warn),
         _ => return None,
@@ -921,21 +930,25 @@ fn link_head(l: &Link, state: LinkState) -> Option<Head> {
 /// A stopped state's claim, red under a held link: why is the state's panel line, as a held
 /// link's.
 fn node_head(n: &Node) -> Option<Head> {
-    n.stop.as_ref()?;
+    n.stopped.then_some(())?;
     let text = format!("Bottleneck: {} stopped.", n.label.full());
     Some(head(text, Level::Bad, &n.key))
 }
 
-/// The head: a held link or a stopped state (red), then a paused link, then where work piles up
+/// The head: a held link or a stopped state (red), then a deliberately held link, a paused link, then where work piles up
 /// ([`Ctx::pile_rank`]); within a level the first in flow order. A verdict line is said under its
 /// entry and a bound on its node, never as the head (ar-10157: a fixed exception wording headed
 /// the rail while 9 items sat held on hold and 20 PRs failed to land).
 fn worst(nodes: &[Node], links: &[Link], pile: Option<Head>) -> Option<Head> {
     let link_in = |state| links.iter().find_map(|l| link_head(l, state));
-    (link_in(LinkState::Held))
-        .or_else(|| nodes.iter().find_map(node_head))
-        .or_else(|| link_in(LinkState::Paused))
-        .or(pile)
+    (links
+        .iter()
+        .filter(|l| !l.calm)
+        .find_map(|l| link_head(l, LinkState::Held)))
+    .or_else(|| nodes.iter().find_map(node_head))
+    .or_else(|| link_in(LinkState::Held))
+    .or_else(|| link_in(LinkState::Paused))
+    .or(pile)
 }
 
 /// The entry that starts open: the head's, else a link, then a state, with a red verdict line,
@@ -1022,13 +1035,16 @@ impl Ctx<'_> {
             .collect();
         let (problems_n, problems) = problems(s);
         let stop = s.filter(|s| stopped(s)).map(stop_text);
+        let calm = stop.is_some()
+            && crate::chain::leaving(self.stages, &st.id).is_some_and(|a| self.stages.calm(a));
         Node {
             key: st.id.clone(),
             label: Shown::name(&st.label),
             count,
             subs: vec![],
             hot: s.is_some_and(past_bound),
-            stopped: stop.is_some(),
+            stopped: stop.is_some() && !calm,
+            calm,
             to,
             table,
             stop: stop.map(|s| Shown::note(&s)),
@@ -1226,6 +1242,7 @@ impl Ctx<'_> {
             resource: r.resource.clone(),
             switch,
             stop: hold.or(paused).map(|s| Shown::note(&s)),
+            calm: self.stages.calm(&r.stage),
             held: r.held.clone(),
             hot: s.is_some_and(past_bound),
             question: r.question.clone(),
