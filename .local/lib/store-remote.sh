@@ -48,12 +48,18 @@ ssh_cmd() {
   printf '%s' "$c"
 }
 
+# The auto maintenance a commit, merge or fetch starts runs detached, outside store-sync's lock, so it runs
+# no reflog-expire: that task holds HEAD.lock while it rewrites the reflog (a month of syncs, 77k lines), and
+# the timer's commit in that window failed on "cannot lock ref 'HEAD'" (razer-laptop, 2026-12-22 and 12-23,
+# ar-11512). store-sync's g and net pass this; its expire_reflogs runs the task under the lock instead.
+NO_DETACHED_EXPIRE=(-c maintenance.reflog-expire.auto=0)
+
 # net <remote> <git args...>: a git call that reaches that remote, bounded: ssh has its connect
 # timeout, and an https remote gives up after 15 s below 1 byte/s. It inherits none of store-sync's lock fds
 # (its g says why): a fetch can start a detached auto gc.
 net() {
   local r="$1"; shift
-  GIT_TERMINAL_PROMPT=0 git -c core.sshCommand="$(ssh_cmd "$r")" \
+  GIT_TERMINAL_PROMPT=0 git "${NO_DETACHED_EXPIRE[@]}" -c core.sshCommand="$(ssh_cmd "$r")" \
     -c http.lowSpeedLimit=1 -c http.lowSpeedTime=15 "$@" \
     8>&- 9>&- 20>&- 21>&- 22>&- 23>&- 24>&- 25>&- 26>&- 27>&-
 }
