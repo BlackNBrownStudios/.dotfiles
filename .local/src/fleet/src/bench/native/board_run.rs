@@ -4,7 +4,7 @@
 //! `--json` and prints before against after; `--tree` lists every open row of both lanes as epic
 //! trees. The counts and the renders are `bench::board`; this gathers what they read.
 
-use super::io::{self, Cache, Temp};
+use super::io::{self, Cache};
 use super::{chain_run, conf, room};
 use crate::bench::board::{self, Reads};
 use crate::json::{self, Value};
@@ -143,29 +143,11 @@ fn room_value(cache: &Cache) -> Value {
 /// The indices of the feed rows an item owns (`store row-owners --form owned-indices`), null when
 /// the queue or the op could not be read.
 fn owned(feed_text: &str, items: &Value) -> Option<Value> {
-    let rows: String = json::values(feed_text)
-        .iter()
-        .flat_map(|f| crate::links_rules::gated_rows(f, conf::BOARD_GATED_RE))
-        .map(|v| v.to_json() + "\n")
-        .collect();
-    let gated = Value::Arr(json::values(&rows)).to_json();
-    let (i, g) = (
-        Temp::new(items.to_json().as_bytes()).ok()?,
-        Temp::new(gated.as_bytes()).ok()?,
-    );
-    let args: Vec<String> = [
-        "row-owners",
-        "--items",
-        &i.arg(),
-        "--gated",
-        &g.arg(),
-        "--form",
+    json::parse(&chain_run::row_owners(
+        &items.to_json(),
+        feed_text,
         "owned-indices",
-    ]
-    .map(String::from)
-    .into();
-    let (rc, out) = io::store(&args, feed_text.as_bytes());
-    (rc == 0).then(|| json::parse(&out)).flatten()
+    )?)
 }
 
 /// The report's reads, none when the board feed cannot be read. Every other source that fails reads
