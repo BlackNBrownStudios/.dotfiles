@@ -660,6 +660,18 @@ fn write_record(m: &[String], now: i64) {
     }
 }
 
+/// The last two lines of the unowned log.
+fn last_two(t: &str) -> String {
+    t.lines()
+        .rev()
+        .take(2)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn starved_op(c: &Call) -> Result<i32, String> {
     let now = clock::now();
     let min: i64 = need(c, "--min")?
@@ -707,17 +719,7 @@ fn starved_op(c: &Call) -> Result<i32, String> {
         dry,
         row_state: kept_of("ROW_STATE", min),
         row_state_prev: kept_of("ROW_STATE_PREV", min * 2),
-        unowned_log: {
-            let t = rd("UNOWNED_LOG");
-            t.lines()
-                .rev()
-                .take(2)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-                .collect::<Vec<_>>()
-                .join("\n")
-        },
+        unowned_log: last_two(&rd("UNOWNED_LOG")),
         fill_rec: rd("FILL_HELD_REC"),
         passes: read(&proof.join("passes.jsonl").to_string_lossy()),
         verdicts_mtime: std::fs::metadata(var("VERDICTS"))
