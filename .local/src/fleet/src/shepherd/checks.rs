@@ -44,14 +44,13 @@ fn max_by<'a>(rows: &[&'a Value], k: &str) -> Option<&'a Value> {
 /// A shared fault fleet-bench found that no pass has escalated; a line naming it unreadable when
 /// it fails, so silence never reads as no fault.
 pub fn findings_due(ctx: &Ctx) -> Vec<String> {
-    let out = sys::run(sys::cmd(&["fleet-bench", "findings", "--json"]));
-    if out.rc != 0 {
+    let Ok((open, _)) = crate::bench_store::findings::open_now() else {
         return vec![
             "finding: fleet-bench findings unreadable, so shared faults are unread".into(),
         ];
-    }
+    };
     let mut lines = Vec::new();
-    for f in values(&out.out) {
+    for f in open {
         if s(f.at("decision_class")) == "report"
             || cmp(f.at("epoch"), f.at("episode")) != Ordering::Greater
         {

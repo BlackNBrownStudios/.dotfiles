@@ -2,8 +2,9 @@
 //! libs spelled inline. A reader imports what it uses from here and defines none of them again.
 //! An object literal and `. + {k: v}` are `Value::obj` and `Value::put` (json.rs).
 
+pub(crate) use crate::bench_store::kv_json;
 use crate::clock;
-use crate::json::{self, Value};
+use crate::json::Value;
 
 /// `.[]`: the items of an array or the values of an object; anything else has none.
 pub(crate) fn items(v: &Value) -> Option<Vec<&Value>> {
@@ -83,19 +84,6 @@ pub(crate) fn add<'a>(vs: impl IntoIterator<Item = &'a Value>) -> Value {
         })
 }
 
-/// core.sh's kv_json: jq's `from_entries` over the `key=value` lines, the text after a second `=` dropped;
-/// a value jq's `tonumber` refuses is null, and a repeated key keeps its place and takes the last.
-pub(crate) fn kv_json(text: &str) -> Value {
-    let mut out = Value::Obj(Vec::new());
-    for line in text.split('\n').filter(|l| !l.is_empty()) {
-        let mut f = line.split('=');
-        let key = f.next().unwrap_or_default();
-        let v = f.next().and_then(json::tonumber).unwrap_or(Value::Null);
-        out.put(key, v);
-    }
-    out
-}
-
 /// The value of the last `key=` line, when it is a plain decimal
 /// (`^[0-9]+(\.[0-9]+)?$`); none when the key is unset or its value is anything else.
 pub(crate) fn kv_last<'a>(text: &'a str, key: &str) -> Option<&'a str> {
@@ -111,16 +99,6 @@ pub(crate) fn kv_last<'a>(text: &'a str, key: &str) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn kv_json_matches_jq() {
-        let got = kv_json("a=1\n\nb=x\nc\na=2.50\nd=3=4\ne=\n");
-        assert_eq!(
-            got.to_pretty(),
-            "{\n  \"a\": 2.50,\n  \"b\": null,\n  \"c\": null,\n  \"d\": 3,\n  \"e\": null\n}"
-        );
-        assert_eq!(kv_json("").to_pretty(), "{}");
-    }
 
     #[test]
     fn kv_last_takes_the_last_plain_number() {

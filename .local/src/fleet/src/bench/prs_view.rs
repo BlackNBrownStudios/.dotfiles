@@ -35,6 +35,7 @@ pub fn forgejo_rows(repo: &str, prs: &Value) -> R<Vec<Value>> {
         out.push(Value::obj(vec![
             ("ref", Value::Str(format!("{repo}#{}", f("number")?.text()))),
             ("branch", f("branch")?),
+            ("head", f("head_sha")?),
             ("title", f("title")?),
             ("draft", f("draft")?),
             ("created", f("created_at")?),
@@ -251,12 +252,12 @@ mod tests {
 
     #[test]
     fn forgejo_rows_keep_the_owners_prs_in_the_search_shape() {
-        let prs = json::parse(r#"[{"author":"me","number":4,"branch":"b","title":"t","draft":false,"created_at":"c","updated_at":"u","url":"x","ci":"FAIL"},{"author":"you","number":5}]"#).unwrap();
+        let prs = json::parse(r#"[{"author":"me","number":4,"branch":"b","head_sha":"s","title":"t","draft":false,"created_at":"c","updated_at":"u","url":"x","ci":"FAIL"},{"author":"you","number":5}]"#).unwrap();
         let rows = forgejo_rows("forge.example/me/repo", &prs).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(
             rows[0].to_json(),
-            r#"{"ref":"forge.example/me/repo#4","branch":"b","title":"t","draft":false,"created":"c","updated":"u","commit":"u","mergeable":"UNKNOWN","url":"x","checks":"FAILURE"}"#
+            r#"{"ref":"forge.example/me/repo#4","branch":"b","head":"s","title":"t","draft":false,"created":"c","updated":"u","commit":"u","mergeable":"UNKNOWN","url":"x","checks":"FAILURE"}"#
         );
     }
 }

@@ -2,9 +2,9 @@
 //! since the last tick goes to watch.log, the ledger is pruned and the cells become watch.state.
 //! The state file is shared and locked, so two ticks log each change once.
 
-use super::super::ledger::Ledger;
 use super::super::tick;
 use super::{lease_held, now};
+use crate::shepherd::marks::{self, Ledger};
 use std::path::Path;
 
 /// The sweep a tick makes once it holds `watch.lock` and the lease, under this minute's stamp: a
@@ -27,7 +27,7 @@ pub(super) fn sweep(l: &Ledger, cur: &Path, blind: &Path, grace_h: i64) -> Resul
     let t = now();
     let stamp = crate::clock::local_minute(t).replace('T', " ");
     section(l, cur, blind, &stamp, |cells| {
-        l.prune_ledger(cells, grace_h, super::super::ledger::keep_d_or_say(), t);
+        l.prune_ledger(cells, grace_h, marks::keep_d_or_say(), t);
     })
     .map_err(|e| e.to_string())?;
     Ok(true)
@@ -90,7 +90,7 @@ fn log(l: &Ledger, prev: &str, cur: &str, stamp: &str) {
 #[cfg(test)]
 mod tests {
     use super::section;
-    use crate::sessions::ledger::Ledger;
+    use crate::shepherd::marks::Ledger;
     use crate::test_util::Scratch;
     use std::cell::Cell;
     use std::path::Path;

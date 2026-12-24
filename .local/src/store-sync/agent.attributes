@@ -16,6 +16,8 @@ shepherd/.* merge=lease
 dispatch/headroom.json merge=lease
 dispatch/idle merge=lease
 bench/*.last merge=lease
+# The open-PR report every good `fleet-bench prs` read leaves (ar-11090); dispatch's adopt-prs acts on the holder's.
+bench/prs.json merge=lease
 # A Sentinel quarantine (ar-7628): the holder's pass ends it by emptying it.
 quarantine/* merge=lease
 # Caches any host writes, so the holder's copy serves (ar-7590, ar-7663); chain.<name>.tsv are the first-sighting

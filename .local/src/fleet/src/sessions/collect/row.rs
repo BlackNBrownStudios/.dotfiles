@@ -12,7 +12,7 @@ use super::super::plan_items;
 use super::super::proof::{self, Claim};
 use super::super::row::{self, AskPass, AskRow, ItemRow, WaitRow};
 use super::super::tail::{self, first_of, Cells, Tail, CELLS};
-use super::super::{fills, git, items, ledger, own_prs, probes, runs, waits};
+use super::super::{fills, git, items, own_prs, probes, runs, waits};
 use super::reads::Real;
 use super::{append, Cfg, Cpu, Prof, QueueIndex};
 use crate::json::{self, Value};
@@ -867,7 +867,7 @@ fn gate_probes(
 
 /// The tmux session of a target `[host@]server/session:window`.
 fn tmux_session(target: &str) -> String {
-    let t = ledger::past_server(target);
+    let t = crate::shepherd::marks::past_server(target);
     t.rsplit_once(':').map_or(t, |(t, _)| t).to_string()
 }
 

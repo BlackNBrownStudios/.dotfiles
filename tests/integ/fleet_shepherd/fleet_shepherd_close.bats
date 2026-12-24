@@ -46,9 +46,8 @@ wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
   run grep -c 'send-keys' "$HOME/tmux.calls"
   assert_output 0
   # Each is claimed through the one-per-session close claim first, never the fact ledger.
-  grep -qx 'mark --close 1' "$HOME/sessions.calls"
-  grep -qx 'mark --close 3' "$HOME/sessions.calls"
-  ! grep -q '^mark [^-]' "$HOME/sessions.calls"
+  assert_equal "$(claims | sort)" "$(printf 'close %s\n' 1 2 3)"
+  assert [ -e "$FLEET_SHEPHERD_DIR/.closed/1" ]
   grep -q 'close: lab/1:1 DONE: typed /wind-down auto (DONE f-1)' "$FLEET_SHEPHERD_DIR/log.md"
   grep -q 'close: lab/3:1 CLOSE: typed /wind-down auto' "$FLEET_SHEPHERD_DIR/log.md"
 }
@@ -59,8 +58,9 @@ wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
   run typed
   assert_output 'send --wait 0 --pane lab/%1 /wind-down auto'
   grep -q 'close: lab/1:1 DONE: another send held its pane; the next check types it' "$FLEET_SHEPHERD_DIR/log.md"
-  # The claim goes back through fleet-sessions (a stub here), which logs the release (ar-461).
-  grep -qx 'mark --release 1' "$HOME/sessions.calls"
+  # The claim goes back, and the ledger logs the release (ar-461).
+  assert_equal "$(claims)" $'close 1\nclose-released 1'
+  assert [ ! -e "$FLEET_SHEPHERD_DIR/.closed/1" ]
   ! grep -q 'typed /wind-down' "$FLEET_SHEPHERD_DIR/log.md"
   run grep -c 'send-keys' "$HOME/tmux.calls"
   assert_output 0
@@ -76,7 +76,7 @@ wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
   : > "$HOME/wind-down.calls"; doc "[$(crow 1 DONE now)]"
   STUB_PANEL_LIST="$(fresh 1 120)" STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   [ -z "$(typed)" ]
-  ! grep -q '^mark ' "$HOME/sessions.calls"
+  assert_equal "$(claims)" ''
   grep -q 'close: lab/1:1: active since this pass read it' "$FLEET_SHEPHERD_DIR/log.md"
   # Its window close (a prompt that takes no keys) is held the same way.
   doc "[$(crow 2 DONE now)]"
@@ -106,7 +106,7 @@ wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
   run closes; assert_output 'close --server lab --pane %1 --sid 1'
   grep -q 'close: lab/1:1: closed its window, its prompt not idle (a draft, a dialog, tmux mode or an unreadable screen), kept in its saved scrollback (DONE f-1)' "$FLEET_SHEPHERD_DIR/log.md"
   [ -z "$(typed)" ]
-  ! grep -q '^mark ' "$HOME/sessions.calls"
+  assert_equal "$(claims)" ''
   # Held: a window a client shows, another program in front (an editor's unsaved buffer), a running
   # turn in the footer. Typed nothing either.
   : > "$HOME/wind-down.calls"
@@ -134,7 +134,9 @@ wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
   doc "[$(crow 8 DONE now '{"target":"razer@lab/8:1","host":"razer"}')]"
   STUB_SSH_FAIL='agent-panel send' STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   [ -z "$(typed)" ]
-  grep -qx 'mark --release 8' "$HOME/sessions.calls"
+  run claims
+  assert_line 'close-released 8'
+  assert [ ! -e "$FLEET_SHEPHERD_DIR/.closed/8" ]
   grep -q 'close: razer@lab/8:1 DONE: its machine did not answer over ssh; the next check types it' "$FLEET_SHEPHERD_DIR/log.md"
   # A local row never goes through ssh.
   : > "$HOME/ssh.calls"; doc "[$(crow 9 DONE now)]"
@@ -181,24 +183,25 @@ wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
   assert_success
   assert_output 'said: razer-laptop@lab/dotfiles-agent-12:1'
   grep -qx 'razer-laptop agent-panel send --wait 0 --pane lab/%12 Shepherd nudge: Open the PR, then carry on with your plan.' "$HOME/ssh.calls"
-  grep -qx 'mark 12 STALLED f-12' "$HOME/sessions.calls"
+  assert_equal "$(claims)" 'nudge 12 STALLED f-12'
   # The target names the same row.
-  : > "$HOME/sessions.calls"
+  unmark 12
   STUB_PANE="$IDLE" run "$SH" say razer-laptop@lab/dotfiles-agent-12:1 "again"
   assert_success
   # ssh's 255, on the probe or on the send: nothing marked, so the next pass sends it.
   for fail in tmux agent-panel; do
-    : > "$HOME/sessions.calls"; : > "$HOME/panel.calls"
+    unmark 12; : > "$HOME/panel.calls"
     STUB_SSH_FAIL=$fail STUB_PANE="$IDLE" run "$SH" say razer-laptop@lab/%12 "Open the PR."
     assert_equal "$status" 75
     assert_output 'unreachable: razer-laptop'
-    run grep -q '^mark' "$HOME/sessions.calls"; assert_failure
+    assert_equal "$(claims)" ''
   done
   [ ! -s "$HOME/panel.calls" ]
   # Sent, but the mark not recorded: an exit of its own, so a pass never reads it as unsent and types it again.
-  stub fleet-sessions '[ "$1" != mark ] && [ "$1" != nudged ]'
+  mkdir "$FLEET_SHEPHERD_DIR/12"
   STUB_PANE="$IDLE" run "$SH" say razer-laptop@lab/%12 "Open the PR."
   assert_equal "$status" 4
+  assert_output --partial 'its mark was not recorded'
 }
 
 @test "say types the nudge into a pane whose box holds only the 'Resend your message' hint after an API error, and still refuses a real draft (ar-8599)" {
@@ -210,15 +213,15 @@ wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
   assert_success
   assert_output 'said: razer-laptop@lab/dotfiles-agent-12:1'
   grep -qx 'razer-laptop agent-panel send --wait 0 --pane lab/%12 Shepherd nudge: Open the PR, then carry on with your plan.' "$HOME/ssh.calls"
-  grep -qx 'mark 12 STALLED f-12' "$HOME/sessions.calls"
+  assert_equal "$(claims)" 'nudge 12 STALLED f-12'
   # negative controls: a draft that holds the hint's words among others is still a draft, and so is a typed one
   for box in 'Resend your message to try again, then Open the PR' 'half typed'; do
-    : > "$HOME/sessions.calls"; : > "$HOME/panel.calls"
+    unmark 12; : > "$HOME/panel.calls"
     STUB_PANE="${IDLE/$'\xe2\x9d\xaf\xc2\xa0'/$'\xe2\x9d\xaf '$box}" run "$SH" say razer-laptop@lab/%12 "Open the PR."
     assert_equal "$status" 75
     assert_output --partial 'busy: razer-laptop@lab/dotfiles-agent-12:1'
     [ ! -s "$HOME/panel.calls" ]
-    run grep -q '^mark' "$HOME/sessions.calls"; assert_failure
+    assert_equal "$(claims)" ''
   done
 }
 
@@ -258,17 +261,18 @@ wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
   # the Enter not taken: unmarked, exit 3
   STUB_PANEL_RC=3 STUB_PANE="$IDLE" run "$SH" say razer-laptop@lab/%12 "Open the PR."
   assert_equal "$status" 3
-  run grep -q '^mark' "$HOME/sessions.calls"; assert_failure
+  assert_equal "$(claims)" ''
   : > "$HOME/panel.calls"
   STUB_PANE="$IDLE" run "$SH" say razer-laptop@lab/%12 "<the nudge>"
   assert_equal "$status" 2
   # already in the ledger for this fact (a retry before the document refreshed)
-  STUB_NUDGED=1 STUB_PANE="$IDLE" run "$SH" say razer-laptop@lab/%12 "Open the PR."
+  printf 'fact: STALLED f-12\nat: 2026-12-01T00:00:00Z\n' > "$FLEET_SHEPHERD_DIR/12"
+  STUB_PANE="$IDLE" run "$SH" say razer-laptop@lab/%12 "Open the PR."
   assert_failure 1
   STUB_PANE="$IDLE" run "$SH" say razer-laptop@lab/%99 "Open the PR."
   assert_failure 2
   [ ! -s "$HOME/panel.calls" ]
-  run grep -q '^mark' "$HOME/sessions.calls"; assert_failure
+  assert_equal "$(claims)" ''
 }
 
 @test "check types /wind-down auto into a close-now row whose bucket nudge was held unseen (2026-11-18: hub/dotfiles:4 and :8)" {
@@ -281,7 +285,8 @@ wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
   assert_line 'send --wait 0 --pane lab/%4 /wind-down auto'
   assert_line 'send --wait 0 --pane lab/%8 /wind-down auto'
   assert_line 'send --wait 0 --pane lab/%9 /wind-down auto'
-  grep -qx 'mark --close 4' "$HOME/sessions.calls"
+  run claims
+  assert_line 'close 4'
 }
 
 @test "check types nothing for a manual, close-sent, keep or after row, a row another writer claimed, or a session off the lease" {
@@ -296,13 +301,13 @@ wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
   run typed
   assert_line 'send --wait 0 --pane lab/%8 /wind-down auto'
   : > "$HOME/panel.calls"
-  # mark --close exits 1 when the session already holds its close claim: another check got there first.
-  stub fleet-sessions 'echo "$*" >> "$HOME/sessions.calls"; [ "$1" != mark ]'
+  # The session already holds its close claim: another check got there first.
+  touch "$FLEET_SHEPHERD_DIR/.closed/7"
   doc "[$(crow 7 DONE now)]"
   STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   [ -z "$(typed)" ]
   # A session that is not the lease holder never acts for the shepherd.
-  stub fleet-sessions 'echo "$*" >> "$HOME/sessions.calls"'
+  rm "$FLEET_SHEPHERD_DIR/.closed/7"
   printf 'x %s other-pass x\n' "$(date +%s)" > "$FLEET_SHEPHERD_DIR/.lease"
   printf 'other-pass %s 1 %%9\n' "$(date +%s)" > "$FLEET_SHEPHERD_DIR/.pass"
   CLAUDE_CODE_SESSION_ID=me STUB_PANE="$IDLE" "$SH" check >/dev/null 2>&1 || true
@@ -439,7 +444,7 @@ HOOK
   STUB_FG=bash STUB_PANE='$ ' run checked
   run closes; assert_output 'close --server lab --pane %1 --sid 1'
   [ -z "$(typed)" ]
-  ! grep -q '^mark ' "$HOME/sessions.calls"
+  assert_equal "$(claims)" ''
   grep -q 'close: lab/1:1: closed its window, parked: its claude is gone and nothing is left to land' "$FLEET_SHEPHERD_DIR/log.md"
   # Held: its window shown, or a parked row whose verdict is keep (work left here).
   : > "$HOME/wind-down.calls"; doc "[$(crow 1 PARKED now)]"
@@ -746,7 +751,7 @@ hrow() { trow "ses_eval$1" "$(jq -c -n --arg n "$1" --argjson x "${2:-{\}}" \
   STUB_PANE="$THRASH" run "$SH" say razer-laptop@lab/%12 "Run /clear, then carry on with your plan."
   assert_success
   assert_output 'said: razer-laptop@lab/dotfiles-agent-12:1'
-  grep -qx 'mark 12 STALLED f-12' "$HOME/sessions.calls"
+  assert_equal "$(claims)" 'nudge 12 STALLED f-12'
   # Pass 2: the row reads nudged, its nudge 120m old and still on the placeholder: takeover closes its window.
   mkdir -p "$HOME/wt"; nudge_ago 120 1
   doc "[$(trow 1 '{"branch":"HEAD","dirty":2,"item":{"slug":"ar-2","is":"own","canary":"canary-x-2026w51-haiku-ma"}}')]"
@@ -755,11 +760,11 @@ hrow() { trow "ses_eval$1" "$(jq -c -n --arg n "$1" --argjson x "${2:-{\}}" \
   assert_output 'close --server lab --pane %1 --sid 1'
   grep -q 'takeover: lab/1:1: closed its window, quiet 400m past its nudge; canary canary-x-2026w51-haiku-ma has no work to save' "$FLEET_SHEPHERD_DIR/log.md"
   # Negative control: a draft that holds the placeholder's words among others is still a draft, so say sends nothing.
-  : > "$HOME/sessions.calls"; : > "$HOME/panel.calls"
+  unmark 12; : > "$HOME/panel.calls"
   doc "[$(wrow 12 STALLED)]"
   STUB_PANE="${THRASH/send a message/send a message about the PR}" run "$SH" say razer-laptop@lab/%12 "Open the PR."
   assert_equal "$status" 75
-  run grep -q '^mark' "$HOME/sessions.calls"; assert_failure
+  assert_equal "$(claims)" ''
 }
 
 @test "takeover pages instead of closing a third time, and instead of closing when the close fails, once each" {

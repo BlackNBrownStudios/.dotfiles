@@ -1,4 +1,4 @@
-//! fleet-bench requests (native/verbs.rs requests): the human's urgent requests from the queue, a plan
+//! `fleet-bench requests` and the shepherd's rundown: the human's urgent requests from the queue, a plan
 //! chain as one row with its place, session, PR, ETA and report, then what finished since T.
 //! An item finds its live session row by the Claude session ids its `sessions:` lists (the ledger
 //! join), never by window name: the newest such row when it has several. A request is an urgent
@@ -8,18 +8,44 @@
 //! items would bury the ask. Prints what the jq it replaced printed, byte for byte; an item jq
 //! could not read (no slug, a time that is not one) fails the whole answer with nothing printed.
 
-use super::kpi::Obj;
 use crate::clock;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
+use std::path::Path;
 
-/// What kpi.sh gathers: every item (the live ones, then the done ones), the state document's
+/// What a caller gathers: every item (the live ones, then the done ones), the state document's
 /// session rows (`None` where it could not be read), the ETA cell of each target and T.
 pub struct Reads<'a> {
     pub items: &'a [Value],
     pub sessions: Option<&'a [Value]>,
     pub etas: &'a Value,
     pub since: i64,
+}
+
+/// The state document's session rows as `.sessions // []` leaves them to `.[]`.
+pub fn sessions_of(state: &Value) -> Option<Vec<Value>> {
+    if !matches!(state, Value::Obj(_)) {
+        return None;
+    }
+    match state.or("sessions", &Value::Arr(Vec::new())) {
+        Value::Arr(a) => Some(a.clone()),
+        Value::Obj(kv) => Some(kv.iter().map(|(_, v)| v.clone()).collect()),
+        _ => None,
+    }
+}
+
+/// When the newest rundown under the shepherd's `ledger` was written: where the requests start when no
+/// caller names a time, so a finished one is told once.
+pub fn last_rundown(ledger: &Path) -> Option<i64> {
+    let newest = std::fs::read_dir(ledger.join("rundowns"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "md"))
+        .filter_map(|e| e.metadata().ok()?.modified().ok())
+        .max()?;
+    let at = newest.duration_since(std::time::UNIX_EPOCH);
+    Some(at.map_or(0, |d| d.as_secs() as i64))
 }
 
 fn s_at<'a>(v: &'a Value, k: &str) -> &'a str {
@@ -315,7 +341,7 @@ pub fn report(r: &Reads) -> Result<Value, String> {
     active.sort_by(|a, b| json::cmp(&a.0, &b.0));
     finished.sort_by(|a, b| json::cmp(a.at("finished"), b.at("finished")));
     finished.reverse();
-    let o: Obj = vec![
+    let o = vec![
         ("since".into(), Value::Num(r.since as f64)),
         (
             "active".into(),

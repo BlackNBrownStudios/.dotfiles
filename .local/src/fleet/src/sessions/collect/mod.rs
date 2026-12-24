@@ -17,13 +17,13 @@ mod row;
 
 use super::bucket::Rule;
 use super::health::Rules;
-use super::ledger::Ledger;
 use super::pass::Pass;
 use super::row::AskPass;
 use super::{facts, fills, git, gitfacts, rows};
 use crate::clock;
 use crate::json::{self, Value};
 use crate::queue;
+use crate::shepherd::marks::Ledger;
 use row::truthy_text;
 use std::collections::HashMap;
 use std::io::Write;

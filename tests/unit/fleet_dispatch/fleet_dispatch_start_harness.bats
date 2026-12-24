@@ -649,12 +649,20 @@ trainee_killed() {
   refute_output --partial 'no diff'
 }
 
+# canary_scores <run>:<pass>... -- the bench store holds one score for each run
+canary_scores() {
+  local s
+  mkdir -p "$HOME/.agent/bench"
+  for s in "$@"; do
+    jq -nc --arg r "${s%:*}" --argjson p "${s##*:}" '{run: $r, id: $r, pass: $p, rc: 0, epoch: 1793732700}'
+  done > "$HOME/.agent/bench/canary.jsonl"
+}
+
 @test "canary-close: an item closes by the oracle verdict (fail is failed, pass ok); a run that ended outside the model (provider, timeout) is queued again unrated, once" {
   trainee_start_ready
   stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"'
-  # fleet-bench canary verdict <run>: the verdict is the slug's own, so c-ok passes and c-bad fails.
-  stub fleet-bench '[ "$1 $2" = "canary verdict" ] || exit 2
-case "$3" in c-bad) echo fail ;; c-nr) echo not-run ;; c-none) echo "no score" >&2; exit 1 ;; *) echo pass ;; esac'
+  # The bench store's scores: c-ok passed, c-bad failed, c-nr did not run, and the rest have none.
+  canary_scores c-ok:true c-bad:false c-nr:null c-time:null
   FD="$REPO_ROOT/.local/bin/fleet-dispatch"
   for spec in "c-ok|stopped" "c-bad|stopped" "c-nr|stopped" "c-none|stopped" "c-prov|provider" "c-time|timeout"; do
     IFS='|' read -r slug end <<<"$spec"
@@ -696,7 +704,8 @@ case "$3" in c-bad) echo fail ;; c-nr) echo not-run ;; c-none) echo "no score" >
 @test "canary-close --no-start: a canary whose start failed closes cancelled with what the start printed, its run filed unrated" {
   trainee_start_ready
   stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"'
-  stub fleet-bench 'echo "fleet-bench $*" >> "$NOTES_FIXTURE/calls.log"; echo pass'
+  # A failed start has no run to score, so no verdict is read: the store's says fail, and these close cancelled.
+  canary_scores c-dirty:false c-quiet:false c-ran:true
   FD="$REPO_ROOT/.local/bin/fleet-dispatch"
   for slug in c-dirty c-quiet; do
     agent-queue add --project game --slug "$slug" --from canary --priority high --tags tier1 "Canary $slug #pts/1" >/dev/null
@@ -706,8 +715,6 @@ case "$3" in c-bad) echo fail ;; c-nr) echo not-run ;; c-none) echo "no score" >
   assert_success
   assert_equal "$(agent-queue show c-dirty --json | jq -r '[.state, .status, .cancel_why] | join("|")')" 'done|cancelled|canary start failed: canary: c-7: the tree has uncommitted changes M scripts/x.sh'
   grep -qx 'model-lane outcome run-c-dirty unrated --cause cancel' "$NOTES_FIXTURE/calls.log" || fail "a failed start filed no unrated run: $(cat "$NOTES_FIXTURE/calls.log")"
-  # No verdict is read: there was no run to score.
-  ! grep -q 'fleet-bench canary verdict' "$NOTES_FIXTURE/calls.log" || fail "a failed start read a verdict"
   run "$FD" canary-close c-quiet --no-start ''
   assert_success
   assert_equal "$(agent-queue show c-quiet --json | jq -r .cancel_why)" 'canary start failed: it printed nothing'
@@ -722,8 +729,7 @@ case "$3" in c-bad) echo fail ;; c-nr) echo not-run ;; c-none) echo "no score" >
 @test "canary-close: the ends that queue a run again are the canary profile's outside_ends, so an edit to the profile file alone changes them" {
   trainee_start_ready
   stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"'
-  stub fleet-bench '[ "$1 $2" = "canary verdict" ] || exit 2
-echo pass'
+  canary_scores c-prov:true
   jq '.run_types.canary.outside_ends = ["limit"]' "$REPO_ROOT/.config/fleet-dispatch/run-types.json" > "$SANDBOX/run-types.json"
   export DISPATCH_RUN_TYPES="$SANDBOX/run-types.json"
   FD="$REPO_ROOT/.local/bin/fleet-dispatch"

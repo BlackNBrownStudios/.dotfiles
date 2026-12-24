@@ -1,15 +1,15 @@
 //! `say`: a pass's nudge, typed into the row's pane by agent-panel send (the one typer, under its
-//! pane lock) on the row's machine (pane_run), then claimed with fleet-sessions mark. The mark comes
+//! pane lock) on the row's machine (pane_run), then claimed in the ledger (marks.rs). The mark comes
 //! after the send, not before as for a SendMessage, so a worker that did not answer leaves the row
 //! unmarked for the next pass instead of nudged with nothing delivered (ar-3987).
 
 use super::ledger::{die, note};
+use super::marks::Refused;
 use super::rows::{self, Doc};
 use super::screen::idle_prompt;
-use super::sys::{self, cmd};
+use super::sys;
 use super::Ctx;
 use crate::json::Value;
-use std::process::Stdio;
 
 /// The head of every nudge, its typed-prefixes.conf line: without it the nudge reads as the human,
 /// and agent-ask settle-session took one for the human's answer and dropped the session from its
@@ -181,16 +181,10 @@ struct Row<'a> {
     fact: &'a str,
 }
 
-fn sessions(args: &[&str]) -> i32 {
-    let mut c = cmd(&["fleet-sessions"]);
-    c.args(args).stdout(Stdio::null());
-    crate::status(&mut c).map_or(127, |s| s.code().unwrap_or(1))
-}
-
 /// The send and mark, under say's lock.
 fn send(ctx: &Ctx, r: &Row, text: &str) -> i32 {
     let target = r.target;
-    if sessions(&["nudged", r.sid, r.fact]) == 0 {
+    if ctx.marks(|l| l.nudged(r.sid, r.fact)) {
         eprintln!("fleet-shepherd: {target} was already nudged for this fact; nothing sent");
         return 1;
     }
@@ -220,7 +214,8 @@ fn send(ctx: &Ctx, r: &Row, text: &str) -> i32 {
         &["agent-panel", "send", "--wait", "0", "--pane", &at, text],
     )) {
         0 => {
-            if sessions(&["mark", r.sid, r.fact]) != 0 {
+            if let Err(Refused(_, why)) = ctx.marks(|l| l.mark(r.sid, r.fact, sys::now())) {
+                eprintln!("{why}");
                 eprintln!("fleet-shepherd: {target}: sent, but its mark was not recorded");
                 return 4;
             }

@@ -44,7 +44,7 @@ fleet-shepherd - the shepherd as a scheduled runner, over the fleet state docume
   fleet-shepherd say <host>@<server>/%<pane>|<target> [--fact <fact>] "<text>"
                          type a nudge into a session's pane, a fleet worker's over the one ssh path
                          (pane_run, agent-panel send), and only once it was sent claim it
-                         (fleet-sessions mark <sid> <fact>, the row's own fact unless --fact names one).
+                         in the ledger (the row's own fact unless --fact names one).
                          A worker row's nudge line ends in this call, since ListAgents does not list
                          a worker's sessions. Exit 0 sent and marked, 1 already nudged or the send
                          failed, 3 typed but its Enter not taken (the text waits in its box, unmarked),
@@ -64,7 +64,7 @@ fleet-shepherd - the shepherd as a scheduled runner, over the fleet state docume
                          clear a pool held by a failing sweep: when one workflow_dispatch run on a
                          sweep/* branch holds more than half the pool's busy runners and more than
                          half its finished jobs failed, cancel it, record it against the finding
-                         (fleet-bench respond ... cancelled) and print who to tell; exit 0 when it
+                         (a cancelled row in responses.jsonl) and print who to tell; exit 0 when it
                          cancelled, 1 naming why it left the pool alone
   fleet-shepherd ghost-runs
                          judge each GitHub run the runner exporter lists as stuck (queued, no jobs)
@@ -92,7 +92,7 @@ fleet-shepherd - the shepherd as a scheduled runner, over the fleet state docume
                          $LEDGER/rundowns/<date>T<hhmm>Z.md, and point at it from log.md.
                          What the human asked for in chat survives compaction and restarts,
                          and agent-web's Shepherd tab lists these records. Each one leads with
-                         `fleet-bench requests`, written here so no answer can leave it out
+                         the human's open requests, read from the queue and written here so no answer can leave it out
 
 A pass starts with a fresh context (about 60k), where one long /loop chat re-read 100k+ on every
 tick and compacted 12 times on 2026-11-03. There is one pass window, and each pass replaces the

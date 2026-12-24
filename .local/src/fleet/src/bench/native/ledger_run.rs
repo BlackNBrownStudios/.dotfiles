@@ -173,7 +173,14 @@ fn points_lines(brief: Option<&Value>) -> String {
 /// when a host is dark or lacks the count (worktrees_gc_dark names it).
 fn local(t: i64, lessons: Option<&Value>) -> String {
     let dark = conf::bench_dir()
-        .and_then(|d| verbs::episodes(&d, t, t - verbs::LOOP_WINDOW_S, &verbs::limits()?))
+        .and_then(|d| {
+            verbs::episodes(
+                &d,
+                t,
+                t - verbs::LOOP_WINDOW_S,
+                &crate::bench_store::findings::limits()?,
+            )
+        })
         .map(|eps| {
             eps.iter()
                 .filter(|e| e.at("dark").truthy() && e.at("open").truthy())
