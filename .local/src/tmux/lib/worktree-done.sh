@@ -3,19 +3,19 @@
 # Functions and constants only. worktree.sh sources every part after it sets its globals (SELF, WT_ROOT, WT_SERVER, WT_LOG, WT_LOCK_DIR, WT_PROJECT_MAP)
 # and the parts read them at call time, so source one on its own only after those are set; the order among parts does not matter.
 
-# wt_other_claude <session> -- print "<window index> <pane id>" for each Claude agent in <session>
+# wt_other_agent <session> -- print "<window index> <pane id> <harness>" for each agent, of any harness, in <session>
 # other than the pane `done` was run from ($TMUX_PANE, on the caller's own server), nothing when
 # there is none; rc 2 when agent-panel cannot say. `done` kills the whole session by name, so a
-# second window running claude dies with it. agent-panel finds an agent by its session file in
+# second window running an agent dies with it. agent-panel finds an agent by its session file in
 # the pane's process tree, which holds where pane_current_command shows a version string, `node`
 # or the wrapper; a read it could not finish is refused, not read as "no agent".
-wt_other_claude() {
+wt_other_agent() {
   local srv rows me=''
   srv=$(wt_session_server "$1") || return 0
   [ -z "${TMUX_PANE:-}" ] || me="$(wt_current_server)/$TMUX_PANE"
   rows=$(agent-panel list --json 2>/dev/null) || return 2
   jq -r --arg s "$srv" --arg t "$1" --arg me "$me" \
-    'select((.harness // "claude") == "claude" and .server == $s and .tmux_session == $t and .pane != $me) | "\(.target | split(":")[-1]) \(.pane | split("/")[-1])"' <<<"$rows"
+    'select(.server == $s and .tmux_session == $t and .pane != $me) | "\(.target | split(":")[-1]) \(.pane | split("/")[-1]) \(.harness // "claude")"' <<<"$rows"
 }
 
 # wt_done_arm <path> <name> -- arm the wind-down teardown for the Claude session `done` was
@@ -32,6 +32,15 @@ wt_done_arm() {
   [ "$sess" = "$2" ] && [ -n "$cwd" ] || return 1
   top="$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)" && [ "$top" = "$1" ] || return 1
   "${SELF%/*}/wind-down.sh" arm --session >/dev/null
+}
+
+# wt_done_close_cmd <name> -- the command that closes session <name>, naming its server when it is
+# not the caller's: agents run in `lab`, and a close from `hub` with no -L found nothing and left
+# the window, and so the tree, for good.
+wt_done_close_cmd() {
+  local srv on=''
+  srv=$(wt_session_server "$1") && [ "$srv" != "$(wt_current_server)" ] && on="-L '$srv' "
+  printf "%q %ssession '%s'" "${SELF%/*}/close.sh" "$on" "$1"
 }
 
 # done [<name|path>] -- the whole cleanup, from INSIDE the session it is cleaning up.
@@ -70,9 +79,9 @@ cmd_done() {
   # run from: a second window running claude would die with it, mid-turn. Refused here, while
   # the reason can still be read; close this window alone (wind-down, no --session) and run
   # `done` from the last one.
-  other=$(wt_other_claude "$name") || panel_die "kept $name: agent-panel could not say whether another window runs claude"
+  other=$(wt_other_agent "$name") || panel_die "kept $name: agent-panel could not say whether another window runs an agent"
   other=${other%%$'\n'*}
-  [ -z "$other" ] || panel_die "kept $name: window ${other% *} (pane ${other#* }) still runs claude; close only this window, then run done from the last one"
+  [ -z "$other" ] || panel_die "kept $name: window ${other%% *} (pane $(cut -d' ' -f2 <<<"$other")) still runs ${other##* }; close only this window, then run done from the last one"
 
   if ! panel_in_tmux && ! wt_session_exists "$name"; then
     # Nothing to defer around: no session to kill and no shell to lose.
@@ -106,7 +115,7 @@ cmd_done() {
   # The whole chain writes to $logf and exits 0. A refused reap exits 1, and tmux shows any
   # run-shell output or non-zero status in the active pane, even with -b: the refusal reason
   # is in done.log already, so nothing else may reach the pane.
-  tmux run-shell -b -c / "{ sleep 1; $(printf '%q' "${SELF%/*}/close.sh") session '$name'; $me reap --after-kill '$path'; } >> '$logf' 2>&1; true" 2>/dev/null ||
+  tmux run-shell -b -c / "{ sleep 1; $(wt_done_close_cmd "$name"); $me reap --after-kill '$path'; } >> '$logf' 2>&1; true" 2>/dev/null ||
     panel_die "could not schedule the teardown on the tmux server"
 
   printf 'done: killing %s, then reaping its worktree unless something still holds it (log: %s)\n' "$name" "$logf"
@@ -123,12 +132,7 @@ wt_prune_branches() {
   base=$(wt_base_ref "$main" "$def") || return 0
   while IFS=' ' read -r b wtpath; do
     [ -z "$wtpath" ] || continue
-    case "$b" in
-    agent-[0-9] | agent-[0-9][0-9] | worktree-agent-*) ;;
-    agent-[0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]*) ;;
-    agent-[0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]*) ;;
-    *) continue ;;
-    esac
+    [[ "$b" == worktree-agent-* || "$b" =~ ^agent-[0-9]+(-[0-9]{6}-[0-9]{6}.*)?$ ]] || continue
     if [ "$dry" -eq 1 ]; then
       printf 'would delete %s\n' "$b"
     elif git -C "$main" branch -d "$b" >/dev/null 2>&1; then
@@ -137,6 +141,47 @@ wt_prune_branches() {
       printf 'kept %s\n' "$b"
     fi
   done < <(git -C "$main" branch --merged "$base" --format='%(refname:short) %(worktreepath)' 2>/dev/null)
+}
+
+# wt_gc_all_trees -- every entry under WT_ROOT gc judges, one path a line.
+wt_gc_all_trees() {
+  # A submodule's worktree goes first: it pins the superproject tree its git dir lives in,
+  # so reaping it first frees that tree in this pass rather than the next night's.
+  local d
+  local -a later=()
+  for d in "$WT_ROOT"/* "$WT_ROOT"/.[!.]*; do
+    [ -d "$d" ] || continue
+    # A dot dir is a tool's (.preview, .xdg-agent18) unless it is a linked worktree (.git
+    # FILE): judged by wt_work_reason alone, a git-less one with only caches would read as a
+    # reapable husk, and one holding a clone would be listed as kept every night.
+    case "${d##*/}" in .*) [ -f "$d/.git" ] || continue ;; esac
+    if [ -f "$d/.git" ] && [[ "$(<"$d/.git")" == 'gitdir: '*/modules/*/worktrees/* ]]; then
+      printf '%s\n' "$d"
+    else
+      later+=("$d")
+    fi
+  done
+  [ "${#later[@]}" -eq 0 ] || printf '%s\n' "${later[@]}"
+}
+
+# wt_gc_idle <path> <reason> <dry> -- for a claimed tree whose session is only an idle prompt, close
+# the session and print the tree's new `<state><TAB><action><TAB><reason>`: landed work is then
+# reaped, unlanded work is held like any other. rc 1, printing nothing, when somebody is there.
+wt_gc_idle() {
+  local idle out line why
+  local -a words
+  idle=$(wt_idle_prompt "$1") || return 1
+  if [ "$3" -eq 1 ]; then
+    printf 'claimed\twould close\tan idle prompt, then %s\n' "${2/#its tmux session is live/reaped if nothing else is in it}"
+    return 0
+  fi
+  read -ra words <<<"$idle"
+  if ! out=$(wt_close_idle "$1" "${words[@]}" 2>&1); then
+    printf 'claimed\tkept\t%s\n' "${out//$'\n'/ }"
+    return 0
+  fi
+  line=$(wt_state "$1") why=${line#*$'\t'}
+  printf '%s\tkept\t%s(idle prompt closed)\n' "${line%%$'\t'*}" "${why:+$why }"
 }
 
 cmd_gc() {
@@ -151,7 +196,7 @@ cmd_gc() {
   done
 
   local -a candidates=() mains=()
-  local d line path
+  local line path
   if [ -n "$repo" ]; then
     [ -d "$repo" ] || panel_die "not a directory: $repo"
     repo=$(wt_main_repo "$repo") || panel_die "not inside a git repository: $repo"
@@ -159,22 +204,9 @@ cmd_gc() {
       candidates+=("${line%%$PANEL_TAB*}")
     done < <(wt_worktrees_of "$repo")
   else
-    # A submodule's worktree goes first: it pins the superproject tree its git dir lives in,
-    # so reaping it first frees that tree in this pass rather than the next night's.
-    local -a later=()
-    for d in "$WT_ROOT"/* "$WT_ROOT"/.[!.]*; do
-      [ -d "$d" ] || continue
-      # A dot dir is a tool's (.preview, .xdg-agent18) unless it is a linked worktree (.git
-      # FILE): judged by wt_work_reason alone, a git-less one with only caches would read as a
-      # reapable husk, and one holding a clone would be listed as kept every night.
-      case "${d##*/}" in .*) [ -f "$d/.git" ] || continue ;; esac
-      if [ -f "$d/.git" ] && [[ "$(<"$d/.git")" == 'gitdir: '*/modules/*/worktrees/* ]]; then
-        candidates+=("$d")
-      else
-        later+=("$d")
-      fi
-    done
-    candidates+=(${later[@]+"${later[@]}"})
+    while IFS= read -r line; do
+      candidates+=("$line")
+    done < <(wt_gc_all_trees)
   fi
 
   # An empty candidate list is a RESULT, not a success. Every silent-success bug in this
@@ -218,6 +250,9 @@ cmd_gc() {
       [[ " ${mains[*]-} " == *" $main "* ]] || mains+=("$main")
     fi
     action=kept hue=$C_INP
+    if [ "$state" = claimed ] && line=$(wt_gc_idle "$path" "$reason" "$dry"); then
+      IFS=$'\t' read -r state action reason <<<"$line"
+    fi
     case "$state" in
     landed | husk)
       # gc runs unattended, so a daemon it ends goes in the log by pid.

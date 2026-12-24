@@ -32,12 +32,12 @@ propose() {
   run "$TRIAGE" --answer "$id"
   assert_success
   grep -q 'the menu flickers after a match' "$HOME/.notes/outbox.md" && fail "the line is still in the outbox"
-  inbox | grep -q 'the menu flickers after a match' || fail "not in scratch's inbox: $(cat "$SHEET")"
+  grep -q 'the menu flickers after a match' <<<"$(inbox)" || fail "not in scratch's inbox: $(cat "$SHEET")"
   answer '{"n": 1, "action": "file", "rows": ["fix(ui): the menu flickers after a match #size/s"]}'
   run "$TRIAGE"
   assert_success
   grep -qx '1. \[scratch\] the menu flickers after a match' "$NOTES_FIXTURE/prompt.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.txt")"
-  tasks | grep -q 'fix(ui): the menu flickers after a match' || fail "$(cat "$SHEET")"
+  grep -q 'fix(ui): the menu flickers after a match' <<<"$(tasks)" || fail "$(cat "$SHEET")"
 }
 
 @test "outbox: a drop answer takes the asked line out and files nothing; an answer naming no project leaves it" {
@@ -53,8 +53,8 @@ propose() {
   agent-ask answer "$menu" drop
   run "$TRIAGE" --answer "$menu"
   assert_success
-  notes outbox list | grep -q 'menu flickers' && fail "a dropped line stayed"
-  notes outbox dropped | grep -q 'not-work, ask .*menu flickers' || fail "not under ## Dropped with its why"
+  grep -q 'menu flickers' <<<"$(notes outbox list)" && fail "a dropped line stayed"
+  grep -q 'not-work, ask .*menu flickers' <<<"$(notes outbox dropped)" || fail "not under ## Dropped with its why"
   jq -e 'select(.action == "dropped" and .text == "the menu flickers after a match")' "$HOME/.local/state/notes/ingest.jsonl" >/dev/null || fail "no dropped record"
   agent-ask answer "$lunch" nowhere
   run "$TRIAGE" --answer "$lunch"
@@ -74,7 +74,7 @@ propose() {
   assert_success
   assert_output --partial 'asked you 0'
   [ -z "$(the_ask 2>/dev/null)" ] || fail "an ask was posted: $(the_ask)"
-  inbox | grep -q 'the gun sound is off' || fail "the inbox line moved"
+  grep -q 'the gun sound is off' <<<"$(inbox)" || fail "the inbox line moved"
 }
 
 @test "outbox: over the per-sweep cap a line is held unrecorded, and the next sweep asks it" {
@@ -113,7 +113,7 @@ propose() {
   assert_failure 2
   run "$TRIAGE" --answer "$id"
   assert_success
-  inbox | grep -q 'the menu flickers after a match' || fail "$(cat "$SHEET")"
+  grep -q 'the menu flickers after a match' <<<"$(inbox)" || fail "$(cat "$SHEET")"
 }
 
 # A session's follow-up (`#from/<writer>`) is never filed with no model: the model sees the open
@@ -187,7 +187,7 @@ propose() {
   assert_success
   assert_output --partial 'filed 2'
   agent="$(agent_rows)"
-  grep -E 'pause menu flickers' "$agent" | grep -vq '#requested' || fail "a session row was stamped: $(cat "$agent")"
+  [ -n "$(grep -E 'pause menu flickers' "$agent" | grep -v '#requested')" ] || fail "a session row was stamped: $(cat "$agent")"
   grep -qE 'gun sound plays late .*#requested' "$agent" || fail "the human row lost its stamp: $(cat "$agent")"
   [ "$(jq -r 'select(.action == "filed" and (.text | test("#from/"))) | .want // "none"' "$HOME/.local/state/notes/ingest.jsonl")" = none ] || fail "a session filing named a channel"
 }
@@ -248,23 +248,18 @@ propose() {
   assert_output --partial 'pause menu flickers'
 }
 
-# after_deploy <After deploy: line>: what a landing does with its PR body's line: agent-land's own deploy_steps, the
-# real `agent-queue add` and the outbox line it leaves. Only the PR read is canned.
+# after_deploy <at> <step>: the add agent-land's add_step (fleet land/run/after.rs) makes for a held After deploy: step,
+# through the real `agent-queue add` as agent-land's own caller, and the outbox line it leaves. The unit test
+# agent_land_partial_after_merge.bats pins that agent-land passes these args.
 after_deploy() {
-  local t
-  for t in agent-queue agent-land; do ln -sf "$REPO_ROOT/.local/bin/$t" "$SANDBOX/bin/$t"; done
+  ln -sf "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX/bin/agent-queue"
   mkdir -p "$SANDBOX/repo"; git init -q "$SANDBOX/repo"
   jq -n --arg d "$SANDBOX/repo" '{paths: {($d): "scratch"}, trackers: {scratch: {code: "sc", lab: "personal"}, other: {code: "ot", lab: "personal"}}}' >"$PROJECT_MAP_FILE"
-  run env AGENT_QUEUE_PROJECT_MAP="$PROJECT_MAP_FILE" STEP="$1" bash -c '
-    . "$1/.local/lib/pr-slug.sh"; . "$1/.local/src/agent-land/lib/item.sh"
-    pr_op() { printf "%s\n" "$STEP"; }
-    lastline() { tail -n 1 <<<"$1"; }
-    land_store() { agent-land store "$@"; }
-    aq_retry() { AGENT_CALLER_FAKE="{\"kind\":\"land\"}" AGENT_QUEUE_ITEM=ship agent-queue "$@"; }
-    pr=42 pr_ref=o/r#42 merged=0123456789abcdef item=ship api=gh it="{\"project\":\"scratch\"}"
-    deploy_steps' _ "$REPO_ROOT"
-  assert_success
-  assert_output --partial 'filed on the scratch board'
+  local text
+  text="check(deploy): $2 (left by o/r#42)"$'\n\n'"o/r#42 (merge 0123456789ab) left this step for once its change is live: $2"$'\n'"goal: the step has run with its change live"$'\n'"check: the step's own output, or a read of what it changed"
+  AGENT_QUEUE_PROJECT_MAP="$PROJECT_MAP_FILE" AGENT_CALLER_FAKE='{"kind":"land"}' AGENT_QUEUE_ITEM=ship \
+    run agent-queue add --project scratch --priority high --why deploy-step --from item:ship --slug after-deploy-42-abcdef0-r --tags "needs:cluster at:$1" "$text"
+  assert_equal "$status" 5 || { echo "$output"; return 1; }
 }
 
 # ar-11437: home-config#2701's restart of the k3s server sat in improvements.md and never ran. The model answers
@@ -273,7 +268,7 @@ after_deploy() {
   sed -i '1i intake_gated = ["scratch"]' "$HOME/.config/notes/config.toml"
   sheet '' ''
   outbox ''
-  after_deploy 'After deploy: at:2099-01-01T09:00 Restart the k3s server and read each node Ready'
+  after_deploy 2099-01-01T09:00 'Restart the k3s server and read each node Ready'
   run notes outbox list
   assert_output --partial 'check(deploy): Restart the k3s server'
   answer '{"n": 1, "action": "improvement", "why": "names no red"}'
@@ -579,6 +574,18 @@ blocker_and_nice() {
   run inbox
   refute_output --partial 'notes: 32 rows'
   refute_output --partial '#from/sc-1'
+}
+
+# A systemd unit writes a line on every run, so its second line about one red is no sibling of its first (ar-11563).
+# Line 2 is a dup of line 1, the half route.sh judges; the row's half is notes-cli's (inbox_tests/closest.rs).
+@test "session lines: a systemd unit's second line on one red joins the row its first filed, a unit being no session" {
+  sheet '- [ ] fix(asks): the watch store-sync-fresh is red again #agent #from/ask-deliver@home.service\n- [ ] fix(asks): store-sync-fresh tripped once more and waits on a call #agent #from/ask-deliver@home.service\n' ''
+  answer '{"n": 1, "action": "file", "rows": ["fix(asks): the watch store-sync-fresh is red again #high #why/runtime-fault #size/s"], "lane": "agent", "goal": "store-sync-fresh reads OK", "check": "the watch reads OK on two probes"}' \
+    '{"n": 2, "action": "dup", "line": 1, "why": "the same red"}'
+  run "$TRIAGE"
+  assert_success
+  refute_output --partial 'two lines of'
+  grep -q '  was: fix(asks): store-sync-fresh tripped once more' "$(agent_rows)" || fail "the second line did not join: $(cat "$(agent_rows)" "$HOME/.local/state/notes/ingest.jsonl")"
 }
 
 @test "session line: on a gated board a new epic whose rows the gate refuses is dropped again, never left with none" {

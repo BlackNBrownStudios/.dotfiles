@@ -248,14 +248,14 @@ ui_teardown() {
 # This FAILS rather than skips, on purpose. A skip is how a safety tier quietly stops
 # running and nobody notices for a month.
 #
-# Both signals are required. /.dockerenv alone would green-light any container someone
-# happens to be in; the env marker alone could be exported by hand on a real host. There is
-# deliberately NO override flag -- an escape hatch here is exactly how the accident happened.
+# Both signals are required. The marker file (baked into that image) alone says nothing about
+# how the run was started; the env marker alone could be exported by hand on a real host. There
+# is deliberately NO override flag -- an escape hatch here is exactly how the accident happened.
 require_disposable_host() {
-  if [ ! -f /.dockerenv ] || [ -z "${COCKPIT_TEST_DISPOSABLE:-}" ]; then
+  if [ ! -f /etc/cockpit-test-image ] || [ -z "${COCKPIT_TEST_DISPOSABLE:-}" ]; then
     {
       echo "REFUSING to run a tmux ui test outside the disposable test container."
-      echo "  /.dockerenv present : $([ -f /.dockerenv ] && echo yes || echo no)"
+      echo "  /etc/cockpit-test-image present : $([ -f /etc/cockpit-test-image ] && echo yes || echo no)"
       echo "  COCKPIT_TEST_DISPOSABLE : ${COCKPIT_TEST_DISPOSABLE:-<unset>}"
       echo "  TMUX : ${TMUX:-<unset>}"
       echo

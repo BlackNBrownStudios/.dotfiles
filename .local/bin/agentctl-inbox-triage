@@ -155,6 +155,8 @@ ANSWER_JQ='def s: (. // "") | tostring | gsub("[[:cntrl:]]"; " ");
 GATE_RC=6
 # The exit `ptask file` gives when the board's door left the line in the Inbox (notes EXIT_INBOXED).
 DOOR_RC=4
+# The longest row text route files, in characters.
+ROW_CHARS=150
 
 # An outbox line that answers an open row: `<id>: <words>`.
 # shellcheck disable=SC2016 # jq source, not shell
@@ -261,7 +263,7 @@ feed_failed() { say "$1 did not read"; proof_why "$1 did not read"; FAILED=$((FA
 # seen and fresh, narrows its ob and adds to its missed (pass declares both): 0, 1 when a line failed
 # (the pass goes on), 2 when a jq failed (the pass stops).
 outbox_direct() {
-  local feed look raw question text details p mrc rc=0
+  local feed look raw question text details p mrc vrc=0 rc=0
   # A `#ask` or `#investigate` line is a question, not work: it is answered and leaves the outbox, and goes no further.
   feed="$(jq_feed -j --slurpfile seen <(printf '%s' "$seen") --arg only "$ONLY" "\$seen[0] as \$seen | .[] | select(.look and \$only == \"\") | {from: \"outbox\", look, raw, question, text, details} | $fresh
     | .look, \"\u001f\", .raw, \"\u001f\", .question, \"\u001f\", .text, \"\u001f\", ((.details // []) | map(\"  \" + .) | join(\"\\n\")), \"\u0000\"" <<<"$ob")" \
@@ -273,6 +275,11 @@ outbox_direct() {
   done <"$feed"
   rm -f -- "$feed"
   ob="$(jq -c '[.[] | select(.look | not)]' <<<"$ob")" || { feed_failed "the outbox lines"; return 2; }
+  # A `check(validate): ...` line whose validate item is already live or done in agent-queue (by
+  # review_pr) is dropped here before `#p:` moves it onto a project's sheet (lib/rowref.sh).
+  drop_validate_lines "$ob" outbox "$seen" || vrc=$?
+  case $vrc in 0) ;; 1) rc=1 ;; *) return 2 ;; esac
+  ob="$VALIDATE_REST"
   # A `#p:` line that names a project exactly moves with no model and is triaged from that inbox.
   # One that names none (a typo, a short name) is not refused: it goes to the model with the word
   # as a hint, like a line with no tag.
@@ -296,7 +303,7 @@ pass() {
   split_waiting || rc=1
   ob="$(notes outbox list --json 2>/dev/null)" || { say "notes outbox list failed"; proof_why "notes outbox list failed"; return 1; }
   # What the record says was left or refused, and the neighbours of a left outbox line (seen.sh).
-  PAUSED="$(intake_paused)"; HELD="$(dispatch_off)" || return 1; local rec; rec="$(record_seen "${BASH_SOURCE[0]}" "$LIB/board-keys.sh" "$LIB/inbox-epics.sh" "$TRIAGE_LIB"/{ask,route,backlog,sizelink,intake}.sh)"
+  PAUSED="$(intake_paused)"; HELD="$(dispatch_off)" || return 1; local rec; rec="$(record_seen "${BASH_SOURCE[0]}" "$LIB/board-keys.sh" "$LIB/inbox-epics.sh" "$TRIAGE_LIB"/{ask,route,rowref,backlog,sizelink,intake}.sh)"
   seen="$(jq -ce .seen <<<"$rec")" && near="$(jq -ce .near <<<"$rec")" || { say "the record's seen map did not read"; proof_why "the record's seen map did not read"; return 1; }
   local fresh='select($seen[.from + "\t" + .text] | not)'
   # An outbox line the human was asked about waits for the answer while `asked` is its newest
@@ -342,7 +349,7 @@ pass() {
     joined="$(json_join "$all" "$lines")" && all=$joined || { say "$p: cannot add its inbox to the sweep"; proof_why "$p: cannot add its inbox to the sweep"; rc=1; }
   done < <(sort -u <<<"$inboxes")
   all="$(jq -c --slurpfile seen <(printf '%s' "$seen") --arg re "$SESSION_RE" --arg key "$BOARD_KEY_ERE" --arg step "$DEPLOY_STEP_RE" "\$seen[0] as \$seen | [.[] | $fresh | .session = ((.text | test(\$re)) and (.text | $KEYED_JQ | not) and (.text | test(\$step) | not)) | .plan = (.text | test(\"(^|\\\\s)#plan(\\\\s|$)\"; \"i\"))]" <<<"$all")" || { say "cannot mark the sweep's lines"; proof_why "cannot mark the sweep's lines"; return 1; }
-  leave_row_refs "$all" || return 1; all="$ROWREF_REST"   # a line naming a row on a board (lib/rowref.sh)
+  orc=0; known_lines "$all" || orc=$?; [ "$orc" -lt 2 ] || return 1; [ "$orc" = 0 ] || rc=1; all="$ROWREF_REST"   # a line naming a row on a board or a validate item (lib/rowref.sh)
   # Typed already (the CLI reads the row grammar, so this script holds no copy of it): `file` with no
   # --as files it as written. The model takes a session's follow-up instead (the typed path skips the
   # twin check) and a line the person typed #plan on (it waits in the Inbox for the planner).

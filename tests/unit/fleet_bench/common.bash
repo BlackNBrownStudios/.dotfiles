@@ -20,7 +20,7 @@ setup() {
   export BENCH_TRAINEE_CMD=false   # nor the real trainee pool and floor
   export BENCH_PROMOTE_CMD=false   # nor the real promotion verdicts of model-lane score
   export DISPATCH_OFF_PROJECTS=   # nor the real project pages' #dispatch/off tags: no project is off unless a test sets one
-  export BENCH_SOURCES_CMD=false BENCH_HOLDS_CMD="echo {}" BENCH_HARNESSES="$SANDBOX/no-harnesses.json" BENCH_ROOM_CMD=false BENCH_CANARY_LANES="$SANDBOX/no-canary-lanes" BENCH_DISPATCH_CONF="$SANDBOX/no-dispatch.conf"   # nor the real sources, harnesses, lanes or dispatch conf
+  export BENCH_SOURCES_CMD=false BENCH_HOLDS_CMD="echo {}" BENCH_HARNESSES="$SANDBOX/no-harnesses.json" BENCH_ROOM_CMD=false BENCH_CANARY_LANES="$SANDBOX/no-canary-lanes"   # nor the real sources, harnesses or lanes
   export BENCH_SKILL_CMD=true   # nor the real runner confs: no dangling SKILL unless a test serves one
   export BENCH_SYSTEMS_CMD=false   # nor the real skill tree: systems_no_skill reads ? unless a test serves one
   export BENCH_DUPS_CMD=false   # nor the real homes: dup_pairs reads ? unless a test serves a count
@@ -109,15 +109,16 @@ rowj() { jq -cn "{session_id: \"a\", target: \"lab/game-agent-1:1\", project: \"
 iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
 
 # need <id> <target or ""> <hours waited> [recommend] [phases left] [question]: one ask row of
-# `hub needs --json`, as hub_core::home::needs scored it
+# `hub needs --json`, as hub_core::home::needs scored it: a text is {role, text}, as display::Shown writes one
 need() {
   # bounded: a test fixture value
   jq -nc --arg id "$1" --arg t "$2" --argjson h "$3" --arg r "${4:-}" --argjson ph "${5:-0}" --arg q "${6:-$1 question}" '
-    {kind: "ask", id: $id, project: "game", text: $q, target: (if $t == "" then null else $t end),
+    def note: {role: "note", text: .};
+    {kind: "ask", id: $id, project: "game", text: ($q | note), target: (if $t == "" then null else $t end),
      since: 0, score: {human: true, session: ($t != ""), phases: $ph, dependents: 0,
      age_min: ($h * 60), value: 0, holds: ([if $t != "" then "session" else empty end,
-       if $ph > 0 then "\($ph) phases" else empty end] | join(", "))}}
-    + (if $r == "" then {} else {recommend: $r} end)'
+       if $ph > 0 then "\($ph) phases" else empty end] | join(", ") | note)}}
+    + (if $r == "" then {} else {recommend: ($r | note)} end)'
 }
 
 # kpi_setup: empty point-in-time sources, a thresholds file, and a `notes` stand-in that
@@ -126,7 +127,8 @@ kpi_setup() {
   export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes" KPI_THRESHOLDS="$SANDBOX/kpi-thresholds"
   export LEDGER_CONF_DIR="$SANDBOX/confs" LEDGER_SRC="$SANDBOX/src"
   export BENCH_NOW=$T0
-  export BENCH_SO_LIB="$REPO_ROOT/.local/lib/session-outcomes.sh" SO_LESSONS_DIR="$SANDBOX/lessons"
+  export BENCH_SO_LIB="$REPO_ROOT/.local/lib/forge-pr.sh" SO_LESSONS_DIR="$SANDBOX/lessons"
+  export BENCH_LESSONS_CMD="$REPO_ROOT/.local/bin/agentctl-session-outcomes lessons --cached --json" SO_LESSONS_CMD="$REPO_ROOT/.local/bin/lessons"
   mkdir -p "$BENCH_OUTCOMES_DIR/game" "$BENCH_OUTCOMES_DIR/_runner" "$LEDGER_CONF_DIR" "$LEDGER_SRC"
   printf '%s\n' revert_rate_max=0.1 interrupts_per_day_max=0.2 ci_red_per_pr_max=5 > "$KPI_THRESHOLDS"
   BOARD="$SANDBOX/board.tsv"; NLOG="$SANDBOX/notes.log"
@@ -138,7 +140,8 @@ echo "$*" >> "$L"
 if [ "$1" = ptask ] && [ "$3" != --owner ]; then   # a human sheet: home-config's in $B.home, another's in $B.<project>
   H="$B.home"; [ "$2" = home-config ] || H="$B.$2"
   # an add with --cause writes its marker as the agent lane's does; drop, done and edit name a row by id or title prefix
-  case "$3" in list) cat "$H" 2>/dev/null ;;
+  # a row in ## Waiting or aimed at a later release ($H.later) lists only with --all, as notes does
+  case "$3" in list) cat "$H" 2>/dev/null; [ "$4" != --all ] || cat "$H.later" 2>/dev/null || : ;;
     add) k=$(tr '[:upper:]' '[:lower:]' <<<"$4") m= o=; a=("$@")
        for i in "${!a[@]}"; do case ${a[i]} in --cause) m+=" cause:${a[i+1]}" ;; --origin) o=" origin:${a[i+1]}" ;; esac; done
        [ -z "$m" ] || m=" <!-- id:ar-8$(( $(cat "$H" 2>/dev/null | wc -l) + 1 ))$m$o -->"
@@ -155,7 +158,7 @@ if [ "$1 $2" = "board --json" ]; then cat "$B.feed" 2>/dev/null || echo '{"rows"
 [ "$1 $2 $3 $4" = "ptask agent-runtime --owner agent" ] || exit 9
 set -- "$1" "$2" "$3" "${@:5}"   # the owner as one word, so the verb stays $4
 case "$4" in
-  # rows aimed at a later release ($B.later, with the fifth version column) list only with --all, as notes does
+  # rows in ## Waiting or aimed at a later release ($B.later, with the fifth version column) list only with --all, as notes does
   list) cat "$B"; [ "$5" != --all ] || cat "$B.later" 2>/dev/null || : ;;
   # the row `ptask propose` gives a typed text: its words as given (the cut to the board's 80 is notes-cli's, tested there)
   propose) [ "$5" = -- ] || exit 8; printf '%s\n' "$6" ;;
@@ -236,8 +239,9 @@ kpi_fixture() {
 # and manifest dir
 triage_setup() {
   kpi_setup
-  export TRIAGE_SYSTEMCTL=systemctl-stub TRIAGE_WATCH_STATE="$SANDBOX/wc" TRIAGE_WATCHES="$SANDBOX/watches" TRIAGE_RED_CMD=true TRIAGE_RED_SINCE_FILE="$SANDBOX/red-since"
+  export TRIAGE_SYSTEMCTL=systemctl-stub TRIAGE_WATCH_STATE="$SANDBOX/wc" TRIAGE_WATCHES="$SANDBOX/watches" TRIAGE_RED_CMD=true TRIAGE_RED_SINCE_FILE="$SANDBOX/red-since" TRIAGE_ALERT_SEEN_FILE="$SANDBOX/alert-seen"
   export SENTINEL_QUARANTINE="$SANDBOX/quarantine"   # the store's quarantine dir (sentinel-watch.sh watch_quarantine_dir)
+  export FLEET_LEASE=fleet-lease   # the sandbox stub: a runner's verdict is read under its lane's lease tenure
   mkdir -p "$TRIAGE_WATCH_STATE" "$TRIAGE_WATCHES" "$SENTINEL_QUARANTINE"; : > "$SANDBOX/failed"
   printf '#!/usr/bin/env bash\nF=%q\n' "$SANDBOX/failed" > "$SANDBOX/bin/systemctl-stub"
   cat >> "$SANDBOX/bin/systemctl-stub" <<'SC'
@@ -345,6 +349,13 @@ agent_feed() {
   export BENCH_BOARD_CMD=board-stub
 }
 
+# fixed_bars_inside: dup_pairs and fn_over_cap each counted 0. Their bars are constants (kpi.rs fixed_max), so every
+# `chain --check` grades them, and one left uncounted reads unreadable.
+fixed_bars_inside() {
+  export BENCH_DUPS_CMD='echo {"pairs":0}'
+  printf '# scanned %s night 20261027 on h\na_fn_over_cap=0\n' "$BENCH_NOW" > "$BENCH_STOCK_LAST"
+}
+
 # chain_fixture: a work chain where every link holds. Two PRs merged this week, each named by an
 # item (the owner's case differs on one); every started agent row has an active item; the one done
 # item's row is closed; the running item has a session; the one agent row in a project with an
@@ -353,6 +364,7 @@ agent_feed() {
 # in a project with automation off.
 chain_fixture() {
   kpi_setup
+  fixed_bars_inside
   mkdir -p "$FLEET_BENCH_DIR"
   printf '%s\n' untracked_merged_prs_max=0 board_orphan_started_max=0 merged_open_rows_max=0 \
     ownerless_running_max=0 landed_unverified_max=0 release_overdue_max=0 version_tag_drift_max=0 doctor_fail_max=0 \
@@ -393,8 +405,9 @@ chain_fixture() {
 # and one of another profile.
 pipeline_fixture() {
   kpi_setup
+  fixed_bars_inside
   at() { date -u -d "@$((T0 - $1))" +%Y-%m-%dT%H:%M:%SZ; }
-  printf '%s\n' chain_drift_max=0 chain_inbox_drift_max=0 step_age_p90_queued_max=180 step_age_p90_running_max=120 >> "$KPI_THRESHOLDS"
+  printf '%s\n' chain_drift_max=0 >> "$KPI_THRESHOLDS"
   export BENCH_ITEMS_CMD=items-stub BENCH_DONE_ITEMS_CMD=done-stub BENCH_BOARD_CMD=board-stub BENCH_STEPS_CMD=steps-stub
   Q=$(item q1 queued high board:game:g-2 "{\"queued\":\"$(at 7200)\",\"ready\":\"$(at 7200)\"}")
   R=$(item r1 running high human "{\"queued\":\"$(at 10000)\",\"started\":\"$(at 3600)\"}")
@@ -526,9 +539,10 @@ caused() {
   )
 }
 
-# orphan_row: the board of $BJSON.ok plus one row marked doing that no item works, written to $BJSON
+# orphan_row [fresh]: an unowned doing row, with an aged sighting unless the test checks the grace.
 orphan_row() {
   jq -c '.rows += [{project: "game", owner: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+  [ "${1:-}" = fresh ] || printf '%s\ngame:g-5\t%s\n' "$T0" "$((T0 - 600))" > "$FLEET_BENCH_DIR/chain.orphans.tsv"
 }
 
 # board_row <state> <text>: an open row on the agent board, as `notes ptask --owner agent list` prints it, with
