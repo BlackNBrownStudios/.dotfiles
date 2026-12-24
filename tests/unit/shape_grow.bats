@@ -292,7 +292,7 @@ EOF
 @test "copy: a pasted block of six significant lines is listed; five are not" {
   cnf 'block-lines 6'; { echo '#!/usr/bin/env bash'; blk; } >"$R/a.sh"; a=$(commit)
   { echo '#!/usr/bin/env bash'; echo 'echo start'; blk; } >"$R/b.sh"
-  { echo '#!/usr/bin/env bash'; blk | head -n 5; } >"$R/c.sh"; b=$(commit)
+  { echo '#!/usr/bin/env bash'; blk | awk 'NR<=5'; } >"$R/c.sh"; b=$(commit)
   run --separate-stderr "$SG" -C "$R" "$a" "$b"
   assert_failure 1
   assert_output 'b.sh:3 copy block of 6 lines, also a.sh:2'
@@ -300,8 +300,8 @@ EOF
 
 @test "copy: a block an edit completes around an old line is listed against another file, not its own (negative control)" {
   cnf 'block-lines 6'; { echo '#!/usr/bin/env bash'; blk; } >"$R/a.sh"
-  { echo '#!/usr/bin/env bash'; blk | head -n 1; echo 'echo b'; } >"$R/b.sh"
-  { echo '#!/usr/bin/env bash'; blk | sed 's/default_branch/trunk/g'; echo 'echo c'; blk | sed 's/default_branch/trunk/g' | head -n 1; } >"$R/c.sh"; a=$(commit)
+  { echo '#!/usr/bin/env bash'; blk | awk 'NR<=1'; echo 'echo b'; } >"$R/b.sh"
+  { echo '#!/usr/bin/env bash'; blk | sed 's/default_branch/trunk/g'; echo 'echo c'; blk | sed 's/default_branch/trunk/g' | awk 'NR<=1'; } >"$R/c.sh"; a=$(commit)
   { echo '#!/usr/bin/env bash'; blk; echo 'echo b'; } >"$R/b.sh"
   { echo '#!/usr/bin/env bash'; blk | sed 's/default_branch/trunk/g'; echo 'echo c'; blk | sed 's/default_branch/trunk/g'; } >"$R/c.sh"; b=$(commit)
   run --separate-stderr "$SG" -C "$R" "$a" "$b"
@@ -667,6 +667,38 @@ stock_repo() {
   assert_line 'demo_sites=1'
 }
 
+# tsx <file> <line>... -> a TypeScript file of a line of its own, then the given lines
+tsx() { { printf 'const own = "%s";\n' "$1"; printf '%s\n' "${@:2}"; } >"$R/$1"; }
+
+@test "stock: the names of a multi-line import or export list are no copy; six lines of code beside them are (negative control)" {
+  local list=('import Base, {' '  Alpha,' '  Bravo,' '  type Charlie,' '  Delta as D,' '  Echo,' '  Foxtrot,' "} from './names';"
+    'export {' '  golf,' '  hotel,' '  india,' '  juliet,' '  kilo,' '  lima,' '};')
+  local code=('run(one);' 'run(two);' 'run(three);' 'run(four);' 'run(five);' 'run(six);')
+  tsx a.ts "${list[@]}" "${code[@]:0:5}"; tsx b.ts "${list[@]}" "${code[@]:0:5}"; commit >/dev/null
+  run --separate-stderr "$SG" --stock --name demo "$R"
+  assert_success
+  assert_line 'demo_blocks=0'
+  tsx a.ts "${list[@]}" "${code[@]}"; tsx b.ts "${list[@]}" "${code[@]}"; commit >/dev/null
+  run --separate-stderr "$SG" --stock --name demo "$R"
+  assert_line 'demo_blocks=1'
+  assert_line 'demo_sites=1'
+}
+
+@test "stock: lines that only close JSX tags are no copy; they stay in the text of a block they stand in (negative control)" {
+  local close=('</Text>' '</View>' '</Card.Body>' '</Card>)}' '</ScrollView>' '</SafeAreaView>' '</>')
+  tsx a.tsx "${close[@]}"; tsx b.tsx "${close[@]}"; commit >/dev/null
+  run --separate-stderr "$SG" --stock --name demo "$R"
+  assert_success
+  assert_line 'demo_blocks=0'
+  local top=('<Text>one' '<Text>two' '<Text>three') end=('<Text>four' '<Text>five' '<Text>six')
+  tsx a.tsx "${top[@]}" '</View>' "${end[@]}"; tsx b.tsx "${top[@]}" '</View>' "${end[@]}"; commit >/dev/null
+  run --separate-stderr "$SG" --stock --name demo "$R"
+  assert_line 'demo_blocks=1'
+  tsx b.tsx "${top[@]}" '</Card>' "${end[@]}"; commit >/dev/null
+  run --separate-stderr "$SG" --stock --name demo "$R"
+  assert_line 'demo_blocks=0'
+}
+
 @test "stock: --check holds the counts to the baseline: over fails, under says lower, no line fails" {
   stock_repo
   printf '# baseline\ndemo_functions=1\ndemo_constants=1\ndemo_blocks=1\ndemo_sites=3\n' >"$BATS_TEST_TMPDIR/base"
@@ -699,7 +731,7 @@ stock_repo() {
   run --separate-stderr "$SG" --stock --name demo "$R"
   assert_success
   assert_line 'demo_fn_over_cap=2'
-  # no baseline line for it is no `over`: its bar is fn_over_cap_max in kpi-thresholds
+  # no baseline line for it is no `over`: its bar is kpi.rs FN_OVER_CAP
   printf 'demo_functions=0\ndemo_constants=0\ndemo_blocks=0\ndemo_sites=0\n' >"$BATS_TEST_TMPDIR/base"
   run --separate-stderr "$SG" --stock --name demo --check --baseline "$BATS_TEST_TMPDIR/base" "$R"
   assert_success
@@ -806,6 +838,17 @@ sg() {
   assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 0->1 calls, $EDGE"
 }
 
+@test "coupling: a # bounded: line hides no write on the function's last line: taking the comment out adds none, a new write is listed" {
+  real; fn .local/bin/fleet-dispatch pick '# bounded: a flag' 'true' 'N=1'; a=$(commit)
+  fn .local/bin/fleet-dispatch pick 'true' 'N=1'; b=$(commit)
+  run --separate-stderr sg -C "$R" "$a" "$b"
+  assert_success
+  fn .local/bin/fleet-dispatch pick '# bounded: a flag' 'true' 'N=1' 'M=1'; c=$(commit)
+  run --separate-stderr sg -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output 'fleet-dispatch upper 1->2 un-local UPPER writes: make each local, or return the value'
+}
+
 @test "coupling: an UPPER write a function does not declare local is listed; local (after bare names too), env prefix, the line after a read loop and conf load are not" {
   real; fn .local/bin/fleet-dispatch pick 'local N' 'N=1'; a=$(commit)
   fn .local/bin/fleet-dispatch pick 'local N' 'N=1' 'local M=2' 'M=3' 'local P Q=1' 'Q=4' 'DRY=1 agent-queue list' 'export VAR=1' \
@@ -900,7 +943,7 @@ sg() {
 
 @test "coupling: a Bash: line naming a tool whose .local/bin entry at the base is a Rust front fails, grown or not" {
   real; fn .local/src/agent-land/lib/gates.sh gate 'true'; mkdir -p "$R/.local/bin"
-  ln -s ../src/fleet/target/release/agent-land "$R/.local/bin/agent-land"; a=$(commit)
+  ln -s ../src/target/release/agent-land "$R/.local/bin/agent-land"; a=$(commit)
   fn .local/src/agent-land/lib/gates.sh gate 'true' 'echo more'; b=$(commit)
   run --separate-stderr "$SG" -C "$R" --body - "$a" "$b" <<<'Bash: ar-8090 agent-land'
   assert_failure 1

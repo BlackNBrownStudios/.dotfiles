@@ -176,15 +176,12 @@ load_agent() {
             none|draft|shadow|acts) ;;
             *) printf 'invalid EFFECT=%s (none|draft|shadow|acts)\n' "$EFFECT" >&2; exit 1 ;;
         esac
-        # A runner that launches a model declares how much it matters when money is short
-        # (README, PRIORITY): the Costs tab's Consumers (hub-core gateway.rs) lists it and calls a
-        # must runner on a low budget a MISMATCH. A conf with no ROLE launches no model, so
+        # How much a runner that launches a model matters when money is short (README, PRIORITY):
+        # must unless its conf says low. The Costs tab's Consumers (hub-core gateway.rs) lists it and
+        # calls a must runner on a low budget a MISMATCH. A conf with no ROLE launches no model, so
         # nothing reads one there. Off is ENABLED=no, not a priority.
         if [ -n "${ROLE:-}" ]; then
-            case "${PRIORITY:-}" in
-                must|low) ;;
-                *) printf 'invalid PRIORITY=%s on a conf with a ROLE (must|low)\n' "${PRIORITY:-}" >&2; exit 1 ;;
-            esac
+            : "${PRIORITY:=must}"; _enum_ok PRIORITY "$PRIORITY" must low || exit 1
         elif [ -n "${PRIORITY:-}" ]; then
             printf 'invalid PRIORITY=%s on a conf with no ROLE (it launches no model, so nothing reads it)\n' "$PRIORITY" >&2; exit 1
         fi
@@ -655,13 +652,13 @@ cmd_skill() {
 # ROLE_ROUTE) come from role_load and win as role_run_model and route_resolve say, the functions
 # agentctl-run calls; a role that does not load is named in role_error.
 cmd_list_json() {
-    local lib name harnesses="${XDG_CONFIG_HOME:-$HOME/.config}/agentctl/harnesses.json" sources
+    local lib name conf harnesses="${XDG_CONFIG_HOME:-$HOME/.config}/agentctl/harnesses.json" sources
     lib="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/agent-run/lib"
     # Each harness's claude-acct source, read once: one "<harness> <source>" line each.
     sources=$(jq -r '.harnesses // {} | to_entries[] | select(.value.source) | "\(.key) \(.value.source)"' \
         "$harnesses" 2>/dev/null || true)
     for name in $(list_agent_names); do
-        if ! load_agent "$name" >/dev/null 2>&1; then
+        if ! conf=$(load_agent "$name" 2>/dev/null); then
             jq -nc --arg n "$name" '{name: $n, invalid: true}'; continue
         fi
         (
@@ -694,7 +691,7 @@ cmd_list_json() {
             ROUTE_TRANSPORT='' ROUTE_MODEL_RAW='' ROUTE_MODEL_CLAUDE='' ROUTE_KEY_SOURCE='' ROUTE_PAYER=''
             f=$(route_file "$route") && { . "$f" 2>/dev/null || true; }
             jq -nc --arg name "$name" --arg enabled "${ENABLED:-yes}" --arg role "${ROLE:-}" \
-                --arg priority "${PRIORITY:-}" --arg harness "$harness" --arg model "$model" \
+                --arg priority "$(kv_get PRIORITY <<<"$conf")" --arg harness "$harness" --arg model "$model" \
                 --arg route "$route" --arg source "$src" --arg desc "${DESCRIPTION:-}" \
                 --arg transport "$ROUTE_TRANSPORT" --arg rmodel "${ROUTE_MODEL_RAW:-$ROUTE_MODEL_CLAUDE}" \
                 --arg key "$ROUTE_KEY_SOURCE" --arg payer "$ROUTE_PAYER" --arg role_err "$role_err" '
@@ -849,7 +846,7 @@ cmd_status() {
 
 # start <name> [--no-block] [-- args...]: --no-block queues the start job and returns, for a caller that must not wait
 # out the run (agent-ask deliver start_held, fleet ask/deliver.rs); without it, start returns when the run ends. Arguments are this run's
-# own (a queued job item's, fleet-dispatch start_job): they go in $STATE_DIR/<name>/args, one a line, which the
+# own (a queued job item's, fleet-dispatch start_job_item): they go in $STATE_DIR/<name>/args, one a line, which the
 # runner reads with proof_start_args and `report --lifecycle stop` removes. A runner holds one run at a time, so a
 # start with arguments is refused while the unit runs or while a start's arguments are less than ARGS_PENDING_S
 # old and unread: a second start must not replace what the first run reads. A line break cannot be an argument.

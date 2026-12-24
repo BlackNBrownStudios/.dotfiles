@@ -25,7 +25,7 @@ const SETROW_HEAD = `<tr><th data-role="lead">setting</th><th data-role="glance"
 const setrowZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; } };
 
 // The typed input: a number in its range, a two-state switch as one button that reads the draft and
-// picks the other (ui.md rule 7), an enum pick, a list as text.
+// picks the other (ui.md rule 7), an enum pick, a list or a model id as text.
 function setrowInput(it, f, k) {
   const attr = (n) => `data-sk="${k}" data-sf="${n}"`;
   if (it.kind === "bool") {
@@ -37,7 +37,7 @@ function setrowInput(it, f, k) {
     const min = it.min != null ? ` min="${it.min}"` : "", max = it.max != null ? ` max="${it.max}"` : "";
     return `<input type="number"${min}${max} step="${it.kind === "int" ? 1 : "any"}" ${attr("value")} value="${esc(f.value)}">`;
   }
-  return `<input type="text" ${attr("value")} value="${esc(f.value)}" placeholder="comma-separated">`;
+  return `<input type="text" ${attr("value")} value="${esc(f.value)}" placeholder="${it.kind === "model" ? "claude-opus-5-5" : "comma-separated"}">`;
 }
 
 // How long it lasts; from-until shows its two fields (the browser's clock) beside the pick.
