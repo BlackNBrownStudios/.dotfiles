@@ -17,15 +17,6 @@ pub fn need<'a>(c: &'a Call, flag: &str) -> Result<&'a str, String> {
     c.flag(flag).ok_or_else(|| format!("{} needs {flag}", c.op))
 }
 
-/// All of stdin as text for a verb that takes no [`Call`]: an unreadable stdin reads as empty, as `$(cat)`
-/// over a closed one did, and a byte that is not UTF-8 reads as a replacement character, which no word
-/// match takes for a letter.
-pub fn stdin() -> String {
-    let mut b = Vec::new();
-    let _ = std::io::Read::read_to_end(&mut std::io::stdin(), &mut b);
-    String::from_utf8_lossy(&b).into_owned()
-}
-
 impl Call {
     /// `switches` are the flags that take no value. A bare `--` ends the flags: every argument after
     /// it is a word, so a text that opens with `--` is not read as one.

@@ -10,7 +10,7 @@ use super::addsteps::project_resolve;
 use super::setverbs::{exclusive, find, item_set, set_header, synced};
 use super::story::{self, Notes};
 use super::{gate, hold, lists, owners, setops, store};
-use crate::call::stdin;
+use crate::stdin;
 use crate::store::set::{rewrite, write_header};
 use project_map::Registry;
 use std::io::IsTerminal;

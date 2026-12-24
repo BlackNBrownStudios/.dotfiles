@@ -7,7 +7,7 @@
 //! `conf-meta CONF FIELD` and `path-of FILE DOTPATH`, for the `settings` CLI.
 
 use super::usage;
-use crate::call::stdin;
+use crate::stdin;
 use agent_core::settings::{self, Paths, Settings};
 use std::io::Write;
 use std::path::Path;

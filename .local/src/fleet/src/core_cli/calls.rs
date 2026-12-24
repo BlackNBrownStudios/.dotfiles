@@ -8,8 +8,8 @@
 //! - `id`: a new call id, no newline
 
 use super::usage;
-use crate::call::stdin;
 use crate::calls;
+use crate::stdin;
 
 pub fn run(args: &[String]) -> i32 {
     let Some((verb, rest)) = args.split_first() else {
