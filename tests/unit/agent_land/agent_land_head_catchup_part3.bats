@@ -106,7 +106,7 @@ load 'agent_land_head_catchup'
 }
 
 
-@test "foreign_merge, real git: a catch-up merge under a merge-up of main lands as a merge commit (ar-7535)" {
+@test "merge-method, real git: a catch-up merge under a merge-up of main lands as a merge commit (ar-7535)" {
   foreign_fixture
   run land_method
   assert_success
@@ -115,7 +115,7 @@ load 'agent_land_head_catchup'
 }
 
 
-@test "foreign_merge, real git: a PR's own commits merged up with main still squash (ar-7535)" {
+@test "merge-method, real git: a PR's own commits merged up with main still squash (ar-7535)" {
   foreign_fixture
   git reset -q --hard origin/main~1
   git commit -q --allow-empty -m own-work

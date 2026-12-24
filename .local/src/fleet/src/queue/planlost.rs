@@ -8,7 +8,8 @@
 //!
 //! Only a brief the add wrote is read so (plan::brief_titles): a row or item worded by hand has no words
 //! to compare and keeps standing for the phase it numbers, as does one whose line was only reworded
-//! (plan::stands). A lost row the human owns is left on the board and said.
+//! (plan::stands). A lost row the human owns is left on the board and said, and one that was on the board
+//! before a phase took it is given back, open and with its own words, as that work is still to do (ar-11151).
 
 use super::add;
 use super::addops;
@@ -18,13 +19,14 @@ use super::hold;
 use super::owners::{self, Item};
 use super::phaseresolve;
 use super::plan;
-use super::planhold::{base, no_item_works};
+use super::planhold::{base, no_item_works, word_in};
 use super::planrun::{Run, R};
 use super::planscan::{self, PhaseRow};
+use super::setlink;
 use super::setrows;
 use super::store;
 use super::story;
-use crate::json;
+use crate::json::{self, Value};
 use std::path::Path;
 
 /// A queued item (by slug) or an open board row (by id) whose phase the plan lost.
@@ -42,6 +44,12 @@ pub(super) struct Lost {
 }
 
 impl Run<'_> {
+    /// Whether the words of a lost row or item sit on phase `n` now.
+    pub(super) fn moved_onto(&self, n: &str) -> bool {
+        let now = |l: &Lost| l.now.as_deref().is_some_and(|ph| word_in(ph, n));
+        self.lost.iter().any(now)
+    }
+
     /// Whether this add drops the item `slug`.
     pub(super) fn drops_item(&self, slug: &str) -> bool {
         self.lost.iter().any(|l| l.item && l.key == slug)
@@ -236,8 +244,13 @@ impl Run<'_> {
         let mut gone: Vec<&str> = Vec::new();
         for l in &self.lost {
             let what = if l.item { "item" } else { "row" };
+            let (would, done) = if !l.item && self.own_words(&l.key).is_some() {
+                ("give back", "gave back")
+            } else {
+                ("drop", "dropped")
+            };
             if self.a.dry {
-                println!("would drop {what} {}: {}", l.key, l.why);
+                println!("would {would} {what} {}: {}", l.key, l.why);
                 continue;
             }
             let did = if l.item {
@@ -252,20 +265,19 @@ impl Run<'_> {
                 return Err(rc);
             }
             gone.push(&l.key);
-            eprintln!("agent-queue: dropped {what} {}: {}", l.key, l.why);
+            eprintln!("agent-queue: {done} {what} {}: {}", l.key, l.why);
         }
         Ok(())
     }
 
     /// The item dropped, then its board row: reap would drop the row later, but a new item of the same slug
-    /// filed before that would start the old row again (storyfile's prior_story).
+    /// filed before that would start the old row again (storyfile's prior_story). A row given back stays open, so
+    /// the dropped item lets go of it for the same reason.
     fn drop_item(&self, l: &Lost) -> R<()> {
         let (key, why) = (&l.key, &l.why);
-        let row = gate::find_item(&self.s.dir, key)
-            .ok()
-            .flatten()
-            .map(|f| hold::item_row(&f.to_string_lossy()))
-            .unwrap_or_default();
+        let f = gate::find_item(&self.s.dir, key).ok().flatten();
+        let f = f.map_or(String::new(), |f| f.to_string_lossy().into_owned());
+        let (row, from) = (hold::item_row(&f), hold::head(&f, "from"));
         let args = [key, "--as", "moot", "--why", why].map(str::to_string);
         match cancelverbs::drop(&args) {
             0 => {}
@@ -280,24 +292,120 @@ impl Run<'_> {
         if self.row_where(id).0.is_empty() {
             return Ok(());
         }
+        if self.own_words(id).is_some() {
+            let mut let_go = vec![key.clone(), "row=".to_string()];
+            let_go.extend(from.starts_with("board:").then(|| "from=".to_string()));
+            if setlink::set(&let_go) != 0 {
+                return Err(addops::die(format!(
+                    "{key} was dropped and still records row {id} (above), and {why}: agent-queue set {} (nothing was added)",
+                    let_go.join(" ")
+                )));
+            }
+        }
         self.drop_row(id, l)
     }
 
-    fn drop_row(&self, id: &str, l: &Lost) -> R<()> {
-        let why = &l.why;
+    /// The board row `id` as this add read it.
+    fn board_row(&self, id: &str) -> Option<&Value> {
+        let rows = self.board.as_ref()?.at("rows").items();
+        rows.iter().find(|r| r.at("id").text() == id)
+    }
+
+    /// The words of row `id` that are its own, none for a row the add filed for the phase itself.
+    fn own_words(&self, id: &str) -> Option<Vec<String>> {
+        planscan::own_words(self.board_row(id)?.at("details"), &self.planf)
+    }
+
+    /// One `notes ptask` on row `id`, or the add stops with what notes said.
+    fn row_do(&self, id: &str, why: &str, how: &[&str]) -> R<()> {
         let (proj, prof, lane) = self.row_where(id);
-        let how = match &l.dup {
-            Some(onto) if onto != id => ["drop", "--dup", onto, id],
-            _ => ["drop", "--why", why, id],
-        };
-        let args = setrows::ptask(&proj, lane == "agent", &how);
+        let args = setrows::ptask(&proj, lane == "agent", how);
         let (rc, out) = story::merged(self.n, &prof, &args);
-        if rc == 0 {
-            return Ok(());
+        if rc != 0 {
+            return Err(addops::die(format!(
+                "row {id} did not take ptask {}, and {why}: {} (nothing was added)",
+                how[0],
+                story::last_line(&out)
+            )));
         }
-        Err(addops::die(format!(
-            "row {id} was not dropped, and {why}: {} (nothing was added)",
-            story::last_line(&out)
-        )))
+        Ok(())
+    }
+
+    /// The row dropped, or given back when it was on the board before the phase took it.
+    fn drop_row(&self, id: &str, l: &Lost) -> R<()> {
+        match (self.own_words(id), &l.dup) {
+            (Some(own), _) => self.give_back(id, l, &own),
+            (None, Some(onto)) if onto != id => {
+                self.row_do(id, &l.why, &["drop", "--dup", onto, id])
+            }
+            (None, _) => self.row_do(id, &l.why, &["drop", "--why", &l.why, id]),
+        }
+    }
+
+    /// Row `id` open again with its own words, and the plan's rows that waited on it for the lost phase wait on
+    /// the row that has the phase now, or no more, as a dropped row's do. Its tags stay, said here: which ones
+    /// the phase put there is not on record.
+    fn give_back(&self, id: &str, l: &Lost, own: &[String]) -> R<()> {
+        let Some(row) = self.board_row(id) else {
+            return Ok(());
+        };
+        if planscan::detail_lines(row.at("details")) != own {
+            let brief = format!("--brief={}", own.join("\n"));
+            self.row_do(id, &l.why, &["edit", id, "--allow-unbriefed", &brief])?;
+        }
+        self.row_do(id, &l.why, &["unstart", id])?;
+        let gate = format!("after/{id}");
+        let onto = l.dup.as_ref().map(|d| format!("after/{d}"));
+        let (phases, others) = self.waiters(id, &gate);
+        for w in phases {
+            let mut how = vec!["tag", "--remove", &gate];
+            if let Some(t) = &onto {
+                how.extend(["--add", t]);
+            }
+            how.push(&w);
+            self.row_do(&w, &l.why, &how)?;
+        }
+        for w in others {
+            eprintln!(
+                "agent-queue: row {w} still waits on row {id}; if only the phase made it wait: {}",
+                self.untag(&gate, &w)
+            );
+        }
+        let tags: Vec<String> = row.at("tags").items().iter().map(Value::text).collect();
+        if !tags.is_empty() {
+            eprintln!(
+                "agent-queue: row {id} is open for its own work and keeps its tags (#{}); take off one the phase put there: {}",
+                tags.join(" #"),
+                self.untag("<tag>", id)
+            );
+        }
+        Ok(())
+    }
+
+    /// The command that takes `tag` off row `id`.
+    fn untag(&self, tag: &str, id: &str) -> String {
+        let (proj, prof, lane) = self.row_where(id);
+        let head = setrows::hint_head(&prof, &proj, lane == "agent");
+        format!("{head} tag --remove {tag} {id}")
+    }
+
+    /// The rows that carry `gate`, on row `id`, less those this add drops: the ones an add filed or briefed for a
+    /// phase the plan has, then the rest, which may wait on it of their own accord, as rows the lost phase took
+    /// beside it, or as rows given back too.
+    fn waiters(&self, id: &str, gate: &str) -> (Vec<String>, Vec<String>) {
+        let lost = |w: &str| self.lost.iter().any(|l| l.key == w);
+        let rows = self.board.iter().flat_map(|b| b.at("rows").items());
+        let (phases, others): (Vec<&Value>, Vec<&Value>) = rows
+            .filter(|r| r.at("tags").items().iter().any(|t| t.text() == gate))
+            .filter(|r| {
+                let w = r.at("id").text();
+                w != id && !(lost(&w) && self.own_words(&w).is_none())
+            })
+            .partition(|r| {
+                let d = planscan::detail_lines(r.at("details")).join("\n");
+                !lost(&r.at("id").text()) && planscan::task_brief(&d, &self.planf).is_some()
+            });
+        let ids = |rs: Vec<&Value>| rs.iter().map(|r| r.at("id").text()).collect();
+        (ids(phases), ids(others))
     }
 }

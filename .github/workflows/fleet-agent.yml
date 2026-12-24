@@ -3,9 +3,12 @@ name: fleet-agent image
 # Builds the fleet-agent image (containers/fleet-agent) and proves it is a worker: fleet-agent up
 # starts it on throwaway volumes, then probe_hosts' own readiness probe runs in it over ssh
 # (tests/fleet-agent-smoke.sh). A PR runs it only for the image, what its build runs (fleet-node install ->
-# installation_scripts) and what the smoke drives (fleet-node, claude-acct, fleet-hosts.sh); a push to main also
-# runs it for the tools the image only carries (fleet-dispatch, agent-web, agent-panel, skill-deploy, wt), so a
-# break there shows on main and never reaches :latest, and costs no PR run (ar-7176). Its two heavy stages, the
+# installation_scripts) and the scripts the smoke drives (fleet-node, fleet-hosts.sh); a push to main also
+# runs it for three crate paths (claude-acct's source in fleet, agent-web, agent-panel), fleet-dispatch's
+# bash tree, skill-deploy and wt, so a break there shows on main and never reaches :latest, and costs no PR run
+# (ar-7176, ar-10938: a crate edit moves the tools key, so its PR run compiled every tool, about 10 minutes of a
+# pool pod). Any other crate source (the rest of fleet, kblab, hub-core, hub-tui) has no push path: the next main
+# run or the daily one builds it. Its two heavy stages, the
 # installs (base) and the Rust tools (tools), are images keyed by their inputs and pulled when they exist, so a
 # run repeats neither on a crowded node (ar-10569; containers/fleet-agent/README.md, "Build and test it"). The image
 # snapshots the whole tree, so the daily `schedule` run republishes :latest with every other change main
@@ -17,7 +20,6 @@ on:
       - .local/bin/fleet-agent
       - .local/bin/fleet-node
       - .local/bin/claude-acct
-      - .local/src/fleet/src/acct/**
       - .local/lib/fleet-hosts.sh
       - .local/src/installation_scripts/**
       - .local/src/tmux/patched/**

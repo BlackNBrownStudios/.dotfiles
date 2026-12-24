@@ -6,18 +6,18 @@
 #   fleet-bin.sh inputs              what the fronts build from, one path a line (files and folders)
 #   fleet-bin.sh fronts              the front binaries, one path a line
 #   fleet-bin.sh key [rev]           the cache key of rev's fronts (default HEAD), from git object ids
-#   fleet-bin.sh base-key <rev>      the key rev's own fleet-bin.sh gives rev, the one queue-bin saved
+#   fleet-bin.sh base-key <rev>      the key rev's own fleet-bin.sh gives rev, the one queue-bin-save saved
 #                                    rev's fronts under even when this checkout edits the inputs
 #   fleet-bin.sh fetch <checkout> <front>...
 #                                    env REGISTRY, PASSWORD: restore the checkout HEAD's fronts from
 #                                    the registry and check each named front's --version against it
 #
 # The key hashes the git ids of the inputs, not their bytes, so a blob:none sparse checkout (the
-# private jobs' view of this repo) computes the same key as queue-bin's full one. queue-bin saves
+# private jobs' view of this repo) computes the same key as queue-bin-save's text-only one. That job saves
 # under it on every run that is not a pull request, merge_group included, so the tree that lands on
 # main is in the registry before the Forgejo mirror shows it. A fetch takes the exact key or fails:
 # a nearby build would carry other bash than the checkout's, and the front's --version refuses that.
-# Callers: tests.yml (queue-bin's key and save, picks' fail-before-base, queue-bin-base's and the pick jobs' base-key) and action.yml beside this.
+# Callers: tests.yml (queue-bin's paths, queue-bin-save's key and save, picks' fail-before-base, queue-bin-base's and the pick jobs' base-key) and action.yml beside this.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -29,17 +29,18 @@ inputs() {
   # tests/rust-inputs.txt lists for them (unit/ci_front_inputs.bats).
   printf '%s\n' tests/rust-toolchain tests/Dockerfile tests/cargo-ci.env \
     .local/src/Cargo.toml .local/src/Cargo.lock \
-    .local/src/agent-core .local/src/project-map .local/src/fleet .local/src/agent-land .local/src/agent-usage .local/src/day-log \
-    .local/src/fleet-bench .local/src/fleet-dispatch .local/src/fleet-sessions .local/src/agentctl-session-outcomes \
-    .config/agent-stores/stores.json .local/lib/board-keys.sh .local/lib/plan-phases.sh .local/lib/human-ask.sh .local/lib/end-reasons.conf .local/src/agent-run/lib/sandbox.sh .local/lib/agent-proof.sh .local/lib/judge.sh \
+    .local/src/agent-core .local/src/project-map .local/src/fleet .local/src/agent-usage \
+    .local/src/fleet-bench .local/src/fleet-dispatch .local/src/judge-eval .local/src/release-state \
+    .config/agent-stores/stores.json .local/lib/board-keys.sh .local/lib/plan-phases.sh .local/lib/human-ask.sh .local/lib/end-reasons.conf .local/lib/chain-kpis.conf .local/lib/agent-proof.sh .local/lib/judge.sh \
     .local/src/agent-run/lib/budget.sh .local/src/agent-run/lib/calls.sh .local/src/tmux/panel-palette.sh \
-    .local/lib/test-pick.sh .local/lib/triage-routes.sh .local/lib/main-state.sh .local/lib/session-outcomes.sh .local/lib/fleet-worker-panel.sh \
+    .local/lib/test-pick.sh .local/lib/triage-routes.sh .local/lib/fleet-hosts.sh .local/lib/main-state.sh .local/lib/fleet-worker-panel.sh \
+    .local/lib/dotfiles-repos.sh .local/lib/pr-ci.sh .local/lib/scratch.sh \
     .config/agent-panel .config/machine-mode/modes .config/machine-mode/levels .local/src/docs/capabilities.md \
     .config/priority/priorities.json tests/fixtures/flow/flow.json .config/fleet-bench/canary-harvest.json \
     tests/fixtures/time-use-commands.tsv tests/fixtures/typed-prompts.tsv
 }
 
-front_paths() { printf "$REL/%s\n" agent-queue agent-land agent-usage claude-acct agent-ask day-log fleet-bench fleet-dispatch fleet-sessions fleet-forge fleet-shepherd agent-core agentctl-session-outcomes; }
+front_paths() { printf "$REL/%s\n" agent-queue agent-land agent-usage claude-acct agent-ask day-log fleet-bench fleet-dispatch fleet-sessions judge-eval fleet-forge fleet-shepherd agent-core agentctl-session-outcomes release-state; }
 
 # fronts_key <rev>: an input missing at rev hashes as missing, so adding it later moves the key.
 fronts_key() {
@@ -55,7 +56,7 @@ fronts_key() {
   echo "fleet-bin-$sum"
 }
 
-# base_key <rev>: rev's own script over rev's own inputs, as queue-bin keyed rev when it ran.
+# base_key <rev>: rev's own script over rev's own inputs, as queue-bin-save keyed rev when it ran.
 base_key() {
   local rev=$1 own rc=0
   own=$(mktemp "${RUNNER_TEMP:-/tmp}/fleet-bin-base.XXXXXX")
@@ -80,7 +81,7 @@ fetch_fronts() {
       echo "::error::fleet-bin: runner ${RUNNER_NAME:-?} could not read the fronts for $(git -C "$dir" rev-parse --short HEAD) from the LAN registry $REGISTRY: $why. A runner that cannot reach the registry cannot run this job (ar-10617)."
       exit 1
     fi
-    echo "::error::fleet-bin: the registry holds no fronts for $(git -C "$dir" rev-parse --short HEAD) ($k). queue-bin saves them on every tests.yml run that is not a pull request (merge_group, the schedule); a workflow_dispatch run on main puts them back now."
+    echo "::error::fleet-bin: the registry holds no fronts for $(git -C "$dir" rev-parse --short HEAD) ($k). queue-bin-save puts them there on every tests.yml run that is not a pull request (merge_group, the schedule); a workflow_dispatch run on main does it now."
     exit 1
   fi
   rm -f "$out"

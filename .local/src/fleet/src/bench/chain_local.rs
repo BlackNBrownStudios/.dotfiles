@@ -1,7 +1,6 @@
-//! chain.sh's depth-1 bodies that were jq, awk and sed over reads the bash already made (plan
-//! P146): which review items a live validator holds (items_owned), prio-defaults' text, the
-//! watermarked count lines over the full count's (chain_snapshot), and the local figures from the
-//! doctor's last run, the dups command and the last stock scan (chain_local, P194). The bash keeps the queue and board reads.
+//! The chain's local bodies over reads their caller made (plan P146): which review items a live validator holds (items_owned), prio-defaults' text, the
+//! watermarked count lines over the full count's (chain_verbs.rs snapshot), and the local figures from the
+//! doctor's last run, the dups command and the last stock scan (chain_local, P194).
 
 use super::reds::key as idx;
 use super::vals::each;
@@ -73,7 +72,7 @@ fn key_of(line: &str) -> &str {
     line.split('=').next().unwrap_or_default()
 }
 
-/// chain_snapshot's join: each line of `over` whose key is one of `keys`, then each line of
+/// The snapshot's join: each line of `over` whose key is one of `keys`, then each line of
 /// `base` whose key none of those printed.
 pub fn kv_overlay(keys: &str, over: &str, base: &str) -> String {
     let fix: Vec<&str> = keys.split_whitespace().collect();
