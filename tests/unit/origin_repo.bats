@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # origin-repo.sh: the one origin URL -> <owner>/<repo> parse. Before it, agent-land, fleet-sessions,
-# session-outcomes.sh and tmux/worktree.sh each had their own, and they disagreed
+# forge-pr.sh and tmux/worktree.sh each had their own, and they disagreed
 # on a trailing slash, an ssh:// URL and which host counts. Each URL form gets a case.
 
 bats_require_minimum_version 1.5.0
@@ -331,7 +331,7 @@ checkout_fixture() {
   git -C "$CLONE" remote add origin https://github.com/o/r.git
   printf 'tok\n' > "$BATS_TEST_TMPDIR/token"
   # A GitHub PR ref on a GitHub clone, then a token file, as autopull's fetch of the private repo has.
-  local ref_rc='. "$1/session-outcomes.sh"; rc=0; so_ref_forgejo o/r#5 "$2" >/dev/null || rc=$?; echo "ref rc=$rc"'
+  local ref_rc='. "$1/forge-pr.sh"; rc=0; so_ref_forgejo o/r#5 "$2" >/dev/null || rc=$?; echo "ref rc=$rc"'
   local env_rc='. "$1/origin-repo.sh"; rc=0; FORGEJO_TOKEN_FILE=$3 so_forgejo_git_env || rc=$?; echo "env rc=$rc keys=${GIT_CONFIG_COUNT:-none}"'
   # NEGATIVE CONTROL: the built lib reads the ref as gh (rc 1) and lists the host's helper keys
   SO_FORGEJO_HOSTS=git.example.test run bash -c "$ref_rc; $env_rc" _ "$REPO_ROOT/.local/lib" "$CLONE" "$BATS_TEST_TMPDIR/token"
@@ -442,14 +442,22 @@ STUB
 }
 
 # The fix holds only while no fetch in agent-land or a lib goes around repo_fetch: a raw `git fetch` in code
-# (not in a comment or a message) fails here.
+# (not in a comment or a message) fails here. agent-land is Rust, so its fetches are `forge-pr fetch` (repo_fetch as a
+# program), and a git argument list there that opens with "fetch" is the raw one.
 @test "every git fetch of agent-land and the libs is repo_fetch (ar-9875)" {
   local raw='(^|[;&|({]|\$\()[[:space:]]*([A-Z_]+=[^[:space:]]+[[:space:]]+)*(host_creds[[:space:]]+)?(timeout[[:space:]]+[^[:space:]]+[[:space:]]+|"\$\{[a-z_]+\[@\]\}"[[:space:]]+)?git([[:space:]]+-[Cc][[:space:]]+[^[:space:]]+)*[[:space:]]+fetch([[:space:]]|$)'
   # Left out: repo_fetch's own git run, and fleet_roster_fetch, a roster read whose failure keeps the last roster
   # and never fails a landing (fleet-hosts.sh, which workers source alone).
-  run grep -rnE "$raw" "$REPO_ROOT/.local/src/agent-land/" "$REPO_ROOT/.local/lib/" --exclude=fleet-hosts.sh
+  run grep -rnE "$raw" "$REPO_ROOT/.local/lib/" --exclude=fleet-hosts.sh
   assert_output --regexp '^[^[:space:]]*/\.local/lib/origin-repo\.sh:[0-9]+: +err=\$\("\$\{bound\[@\]\}" git -C "\$dir" fetch '
   assert_equal "${#lines[@]}" 1
+  # Rust: outage.rs fetches a head into private refs of its own, which no other run's fetch races on.
+  local rust='(\bgit|args)\(\s*&?\[\s*("-C",[^,]+,\s*)?"fetch"'
+  run grep -rlPz "$rust" "$REPO_ROOT/.local/src/fleet/src/land/"
+  assert_output "$REPO_ROOT/.local/src/fleet/src/land/outage.rs"
+  printf '%s\n' 'git(&["fetch", "-q", &remote])?;' 'Command::new("git").args(["-C", dir, "fetch"])' >"$BATS_TEST_TMPDIR/old.rs"
+  run grep -cP "$rust" "$BATS_TEST_TMPDIR/old.rs"
+  assert_output 2
   # NEGATIVE CONTROL: each shape the old code had matches; a message naming the command does not
   printf '%s\n' '  out=$(git fetch -q "$remote" 2>&1) || fail fetch' '  host_creds git fetch -q origin x' \
     '  git -C "$d" fetch -q origin' '  git cat-file -e x || git fetch -q "$remote" "$oid"' \

@@ -2,8 +2,7 @@
 //! runs this verb itself (`main_with`); the bash entry no longer has one.
 //!
 //! - this file: the settings (each the entry's default, read here since the bash `: "${X:=...}"`
-//!   defaults are never exported), the dispatch, list, verdict, dream, shepherd, ablate, release,
-//!   the scorecard's two sections, and what fleet-triage asks through the store (canary-tasks,
+//!   defaults are never exported), the dispatch, list, verdict, ablate, release, the scorecard's two sections, and what fleet-triage asks through the store (canary-tasks,
 //!   canary-retire, canary-source-why) until it is ported (P23);
 //! - `tree`: start, score and verify, which move a checkout and run an oracle in it;
 //! - `harvest_run`: the harvest pass, merged PRs that added their own tests turned into tasks;
@@ -46,7 +45,7 @@ use std::process::{Command, Output, Stdio};
 /// entry's CANARY_RELEASE_CANCEL (canary_known) until it is ported.
 pub const RELEASE_CANCEL: &str = "canary: back to its lane";
 
-const USAGE: &str = "usage: fleet-bench canary list [--by harness,model[,pts]] [--json] | verify [id...] | release <slug> --why <text> | start <id> | score <id> | verdict <run> [--json] | matrix [--harness h] [--days N] [--json] | ablate [--json] | shepherd [--days N] [--json] | dream [--days N] [--json] | harvest [--days N] [--dry-run] | section lanes|matrix";
+const USAGE: &str = "usage: fleet-bench canary list [--by harness,model[,pts]] [--json] | verify [id...] | release <slug> --why <text> | start <id> | score <id> | verdict <run> [--json] | matrix [--harness h] [--days N] [--json] | ablate [--json] | harvest [--days N] [--dry-run] | section lanes|matrix";
 
 pub(crate) fn say(m: &str) {
     eprintln!("fleet-bench: {m}");
@@ -78,10 +77,6 @@ pub(crate) struct Env {
     pub kinds: PathBuf,
     pub project_map: PathBuf,
     pub outcomes_dir: PathBuf,
-    pub tokens_dir: PathBuf,
-    pub cost_file: PathBuf,
-    pub passes: PathBuf,
-    pub dream_trial: PathBuf,
     pub done_items: Vec<String>,
     pub pr_view: Vec<String>,
     pub item: String,
@@ -148,16 +143,13 @@ impl Env {
 
     /// The config files and stores the verbs read, each from its variable else its default.
     fn files(h: &dyn Fn(&str) -> String) -> Env {
-        let state = or("XDG_STATE_HOME", || h(".local/state"));
-        let pubr = or("DOTFILES", || h(".dotfiles"));
-        let privr = or("DOTFILES_PRIVATE", || h(".dotfiles-private"));
         let path = |k: &str, rel: &str| PathBuf::from(or(k, || h(rel)));
         Env {
             harvest_cfg: path(
                 "BENCH_CANARY_HARVEST",
                 ".config/fleet-bench/canary-harvest.json",
             ),
-            config_repos: or("BENCH_CANARY_CONFIG_REPOS", || format!("{pubr}:{privr}")),
+            config_repos: crate::bench::native::conf::get("BENCH_CANARY_CONFIG_REPOS"),
             ablation: path(
                 "BENCH_CANARY_ABLATION",
                 ".config/fleet-bench/canary-ablation",
@@ -173,16 +165,6 @@ impl Env {
             })
             .into(),
             outcomes_dir: agent_core::store::env_dir("BENCH_OUTCOMES_DIR", "outcomes"),
-            tokens_dir: agent_core::store::env_dir("BENCH_TOKENS_DIR", "token-usage"),
-            cost_file: or("BENCH_FLEET_COST_FILE", || {
-                format!("{state}/fleet/fleet-cost.json")
-            })
-            .into(),
-            passes: agent_core::store::env_dir("FLEET_SHEPHERD_DIR", "shepherd").join("passes.tsv"),
-            dream_trial: match var("DREAM_TRIAL_FILE") {
-                f if !f.is_empty() => f.into(),
-                _ => agent_core::store::path("dreams").join("trial.tsv"),
-            },
             ..Env::default()
         }
     }
@@ -396,7 +378,7 @@ pub fn verb(args: &[String]) -> i32 {
     };
     match sub {
         "list" => list(&env, rest),
-        "shepherd" | "dream" | "verdict" | "ablate" => store_op(&env, sub, rest),
+        "verdict" | "ablate" => store_op(&env, sub, rest),
         "verify" => tree::verify(&env, rest),
         "start" => tree::start(&env, rest),
         "score" => tree::score(&env, rest),
@@ -407,34 +389,15 @@ pub fn verb(args: &[String]) -> i32 {
     }
 }
 
-const SUBS: [&str; 12] = [
-    "list", "shepherd", "dream", "verify", "release", "start", "score", "verdict", "matrix",
-    "ablate", "harvest", "section",
+const SUBS: [&str; 10] = [
+    "list", "verify", "release", "start", "score", "verdict", "matrix", "ablate", "harvest",
+    "section",
 ];
 
-/// dream, shepherd, ablate and verdict are the store's ops, the verb's words after `--`.
+/// ablate and verdict are the store's ops, the verb's words after `--`.
 fn store_op(env: &Env, sub: &str, rest: &[String]) -> i32 {
-    let now = env.now.to_string();
     let path = |p: &Path| p.to_string_lossy().into_owned();
     let head: Vec<String> = match sub {
-        "shepherd" => vec![
-            "canary-shepherd".into(),
-            "--passes".into(),
-            path(&env.passes),
-            "--now".into(),
-            now,
-        ],
-        "dream" => vec![
-            "canary-dream".into(),
-            "--trial".into(),
-            path(&env.dream_trial),
-            "--tokens-dir".into(),
-            path(&env.tokens_dir),
-            "--live".into(),
-            path(&env.cost_file),
-            "--now".into(),
-            now,
-        ],
         "verdict" => vec![
             "canary-verdict".into(),
             "--canary".into(),

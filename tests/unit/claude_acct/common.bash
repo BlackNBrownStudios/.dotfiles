@@ -31,9 +31,11 @@ setup() {
   chmod +x "$SANDBOX/bin/curl" "$SANDBOX/bin/claude"
 }
 
-# session_rates RATE -- the queue-item and Claude session rates (pace.SESSION_RATE, pace.CLAUDE_SESSION_RATE)
-# held at RATE as standing overrides, so a verdict's arithmetic does not move when pace.conf's numbers do
-session_rates() { printf 'pace.SESSION_RATE|%s|0||test\npace.CLAUDE_SESSION_RATE|%s|0||test\n' "$1" "$1" >> "$SETTINGS_OVERRIDES"; }
+# session_rates RATE -- measured rates kept for Claude and the test's paced Codex source.
+session_rates() {
+  printf '%s\n' "$1" > "$XDG_CACHE_HOME/claude-acct/session_rate"
+  printf '%s\n' "$1" > "$XDG_CACHE_HOME/claude-acct/session_rate.codex"
+}
 
 # usage <account> <5h%> <7d%> [resets_at] -- a fresh cached answer from the usage endpoint;
 # without resets_at the week counts as fully ahead

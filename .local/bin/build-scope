@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# build-scope <wait secs|''> <secs|''> <cmd...> - build-scope.sh's build_run as a program, for a caller that is not
+# bash (agent-land's overlay gate, fleet src/land/gate/overlay.rs). Exits as the command does, or 75 or 76 when the
+# build never started (no slot, no room), with why on stdout.
+set -uo pipefail
+# shellcheck source=../lib/build-scope.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/build-scope.sh"
+[ "$#" -ge 3 ] || { echo "usage: build-scope <wait secs|''> <secs|''> <cmd...>" >&2; exit 2; }
+build_run "$@"
+rc=$?
+case $rc in 75 | 76) echo "$(build_slot_why "$rc") past ${1:-$BUILD_ROOM_SECS}s" ;; esac
+exit "$rc"

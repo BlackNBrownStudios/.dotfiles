@@ -16,7 +16,7 @@ setup() {
   PLUGIN="$REPO_ROOT/.config/nvim/local-plugins/notes.nvim"
   BIN=""
   for b in release debug; do
-    [[ -x "$REPO_ROOT/.local/src/notes-cli/target/$b/notes" ]] && { BIN="$REPO_ROOT/.local/src/notes-cli/target/$b"; break; }
+    [[ -x "$REPO_ROOT/.local/src/target/$b/notes" ]] && { BIN="$REPO_ROOT/.local/src/target/$b"; break; }
   done
   [[ -n "$BIN" ]] || skip "notes-cli not built"
   SHEET="$BATS_TEST_TMPDIR/demo/README.md"
