@@ -1366,6 +1366,25 @@ EOF
   assert_equal "$(grep -c '> 1700000000 ' "$reflog")" 0
 }
 
+@test "the gc task a write's sync starts expires no reflog either, under maintenance.strategy=gc (ar-11512)" {
+  peer a
+  local reflog="$SANDBOX/a/.git/logs/HEAD" old i
+  old=$(head -1 "$reflog" | sed -E 's/> [0-9]+ ([+-][0-9]{4})/> 1700000000 \1/')
+  for _ in $(seq 150); do printf '%s\n' "$old"; done > "$reflog"
+  mkdir -p "$SANDBOX/blobs"
+  for i in $(seq 3000); do echo "$i" > "$SANDBOX/blobs/$i"; done
+  ls -d "$SANDBOX"/blobs/* | git -C "$SANDBOX/a" hash-object -w --stdin-paths > /dev/null
+  echo 'state: done' > "$SANDBOX/a/queue/item.md"
+  # gc as the auto task, in the foreground, with a threshold these loose objects pass.
+  export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=maintenance.autoDetach GIT_CONFIG_VALUE_0=false \
+    GIT_CONFIG_KEY_1=maintenance.strategy GIT_CONFIG_VALUE_1=gc GIT_CONFIG_KEY_2=gc.auto GIT_CONFIG_VALUE_2=1
+  touch "$SANDBOX/before"
+  run on a --now
+  assert_success
+  [ -n "$(find "$SANDBOX/a/.git/objects/pack" -name '*.pack' -newer "$SANDBOX/before")" ] || fail "gc wrote no pack, so it did not run"
+  assert_equal "$(grep -c '> 1700000000 ' "$reflog")" 150
+}
+
 @test "a young branch ref lock stays, as a git may still be renaming it (ar-2940)" {
   peer a
   local lk="$SANDBOX/a/.git/refs/heads/master.lock"
