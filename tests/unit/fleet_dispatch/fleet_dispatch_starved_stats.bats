@@ -219,7 +219,7 @@ bats_require_minimum_version 1.5.0
   hold_for 125 'no account has room; main is the closest, 5 points over its weekly pace, queue item stuck waits'
   run starved_run
   assert_failure
-  assert_line --index 0 --partial 'Dispatch stopped 2h05m: no account has room'
+  assert_line --index 1 --partial 'Dispatch stopped 2h05m: no account has room'
   rm "$HOME/.local/state/agentctl/fleet-dispatch/held_since"
   # An urgent item may preempt a runner session at a full fleet, so it still starves.
   queued_item hot urgent "$old"
@@ -322,7 +322,7 @@ bats_require_minimum_version 1.5.0
   assert_output 'fleet-assess says HOLD'
   run starved_run
   assert_failure
-  assert_line --index 0 --partial 'Dispatch stopped 2h05m: no account has room'
+  assert_line --index 1 --partial 'Dispatch stopped 2h05m: no account has room'
   # Negative control: an account with room, and the same load hold is fleet-thermal's alarm.
   acct alt:ok:/home/u/.claude-personal
   run starved_run
@@ -460,13 +460,14 @@ bats_require_minimum_version 1.5.0
   verdict game human 'fix crash on load' skip
   run starved_run
   assert_success
-  # The rows it would count could not be read: unreadable, never healthy (ar-10975).
-  run store_fails walk starved_run
+  # The rows it would count could not be read (a broken kind registry, so the walk fails): unreadable, never healthy (ar-10975).
+  echo broken > "$SANDBOX/bad-kinds.json"
+  DISPATCH_KINDS="$SANDBOX/bad-kinds.json" run starved_run
   assert_failure 2
   assert_output --partial 'unreadable: the walk of the open rows failed'
   # An item over the limit trips whatever the walk did: rc 1 and no `unreadable:` line, which Sentinel would read first and page nobody.
   queued_item stuck urgent "$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)"
-  run store_fails walk starved_run
+  DISPATCH_KINDS="$SANDBOX/bad-kinds.json" run starved_run
   assert_failure 1
   assert_output --partial 'stuck (urgent'
   refute_output --partial 'unreadable:'

@@ -859,6 +859,9 @@ gz-1 skipped none -"
   refute_output --partial 'gz-1'
 }
 
+# stuck_lines -> how many board rows the probe's stuck list names (`  <key> (<project>, <state>): <why>`).
+stuck_lines() { grep -cE '^  [^ ]+ \([^,()]+, [^()]+\): ' <<<"$output"; }
+
 @test "starved: a row whose gate never clears trips at once; a row route could move and did not, on the second record" {
   contract_board
   # a date written as an #after/ is dead with a fix its why names, so no route takes it off (go-5's gone row is route's)
@@ -868,13 +871,13 @@ gz-1 skipped none -"
   run row_state_write; assert_success
   run starved_run
   assert_failure
-  assert_line --index 0 --partial 'board rows gated on what can never clear, or that route did not move on two passes in a row:'
+  assert_line --index 1 --partial 'board rows gated on what can never clear, or that route did not move on two passes in a row:'
   assert_line --regexp '^ *go-15 \(game, waits\): #after/2026-11-23 never clears: .*a date is an at gate'
-  assert_equal "$(grep -c ' never clears: \| no worker covers \| judge: \| no ask puts ' <<<"$output")" 1
+  assert_equal "$(stuck_lines)" 1
   # A second record with the same moves unowned: route had a pass to take each and did not.
   run row_state_write; assert_success
   run starved_run
-  assert_equal "$(grep -c ' never clears: \| no worker covers \| judge: \| no ask puts \| waits on a row dropped' <<<"$output")" 9
+  assert_equal "$(stuck_lines)" 9
   # ar-1's off project puts it on a project line by route (show-me-all-347-keen-karp P6), so unowned twice it trips too.
   assert_line --regexp '^ *ar-1 \(arc, project off\): no worker covers arc: '
   assert_line --regexp '^ *go-13 \(game, shaping\): judge: prod-write: writes prod data, and it names no person'
@@ -891,7 +894,7 @@ gz-1 skipped none -"
   local held_fn; held_fn=$(declare -f stage_held)
   stage_held() { [ "$1" = promote ] && echo "held: test"; }
   run starved_run
-  assert_equal "$(grep -c ' never clears: \| no worker covers \| judge: \| no ask puts \| waits on a row dropped' <<<"$output")" 1
+  assert_equal "$(stuck_lines)" 1
   eval "$held_fn"
 }
 
@@ -901,16 +904,16 @@ gz-1 skipped none -"
   run row_state_write; assert_success
   run row_state_write; assert_success
   run starved_run
-  assert_equal "$(grep -c ' never clears: \\| no worker covers \\| judge: \\| no ask puts \\| waits on a row dropped' <<<"$output")" 9
+  assert_equal "$(stuck_lines)" 9
   # A host that retakes the fleet lease keeps its last tenure's record until its first pass: that is no record.
   touch -d "-$(( DISPATCH_STARVED_MIN + 1 )) min" "$ROW_STATE"
   run starved_run
-  refute_output --partial 'go-15'
+  assert_equal "$(stuck_lines)" 0
   # Its first pass moves that record to the one before: unowned on it is not two passes in a row, so only the dead gate trips.
   touch "$ROW_STATE"
   touch -d "-$(( DISPATCH_STARVED_MIN * 2 + 1 )) min" "$ROW_STATE_PREV"
   run starved_run
-  assert_equal "$(grep -c ' never clears: \\| no worker covers \\| judge: \\| no ask puts \\| waits on a row dropped' <<<"$output")" 1
+  assert_equal "$(stuck_lines)" 1
   assert_line --regexp '^ *go-15 \(game, waits\): #after/2026-11-23 never clears: '
 }
 
