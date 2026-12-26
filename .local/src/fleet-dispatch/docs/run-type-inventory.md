@@ -30,6 +30,7 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/fleet-dispatch` | `(top)` | name | conf keys, state paths and jq defs that name a run type: CANARY_JQ, the Codex, opencode and agy record paths, TRAINEE_DIR, the worker-verb list, and the DISPATCH_CONF_KEYS trainee and canary tuning keys | item_match | keep |
 | `.local/src/fleet/src/dispatch/adopt.rs` | `stamp` | branch | a tier-3 land owner item for an adopted PR is set to agent claude | default | keep |
 | `.local/src/fleet-dispatch/lib/adopt.sh` | `own_parked_pr` | branch | reads the item's trainee field; a tier-3 land owner item is reset to agent claude | default | keep |
+| `.local/src/fleet-dispatch/lib/asks.sh` | `oom_ask` | branch | a trainee pass asks nobody, as its marks are its own | item_match | keep |
 | `.local/src/fleet-dispatch/lib/core.sh` | `harness_launcher` | owner | the one read of a harness's launcher, the harness name when the map has none | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/core.sh` | `harness_profiled` | branch | a harness no profile lists takes the profile of its launcher | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/core.sh` | `is_canary` | branch | the one test that an item is a canary item | item_match | ar-3981 |

@@ -72,3 +72,56 @@ load 'fleet_dispatch_run_holds'
   pick_item '{"slug":"fix-crash","project":"game","oom":"hp-victus-2"}' || fail "a host whose name starts with this one's held it: $PICK_WHY"
   assert_equal "$(jq -r .slug <<<"$PICKED")|$PLACE_HOST" 'fix-crash|'
 }
+
+# ar-11286: a red only the lease holder can run, OOM-killed there, waited until someone read the pass output.
+@test "an item held on gate oom that no worker ever takes asks the human once and waits on that ask" {
+  export FLEET_HOST=hp-victus
+  HOST_PROBE=()
+  holder_takes() { :; }
+  place_host() { return 1; }
+  TARGET=4 DRY=0 UNITS_FREE=4
+  agent-queue add --project game --slug fix-crash "fix the crash" >/dev/null
+  agent-queue set fix-crash "oom=hp-victus razer-laptop" >/dev/null
+  item() { agent-queue show fix-crash --json; }
+  asks() { agent-ask list --all --open | grep -c . || true; }
+
+  # A dry pass asks nobody.
+  DRY=1
+  pick_item "$(item)" && fail "a dry pass picked it"
+  assert_equal "$(asks)" 0
+  DRY=0
+  # A worker that is only full takes it later, so nobody is asked.
+  host_takers() { echo cachyos-rog; }
+  pick_item "$(item)" && fail "it started here"
+  assert_equal "$(asks)" 0
+  # No worker ever takes it: one approval ask, the item held on it, and only this machine leaves oom:.
+  host_takers() { :; }
+  local stale; stale=$(item)
+  pick_item "$stale" && fail "it started here"
+  local id; id=$(item | jq -r .ask)
+  assert_equal "$(asks)" 1
+  run agent-ask show "$id"
+  assert_line 'kind: approval'
+  assert_line 'blocker: fleet-dispatch/game:oom-killed-here-fix-crash'
+  assert_equal "$(item | jq -r .tags)" "ask:$id=retry+close"
+  assert_equal "$(item | jq -r .oom)" razer-laptop
+  run agent-queue list --json --state queued
+  assert_output --partial "ask:$id=retry+close (pending)"
+  # A later round of the same pass still holds the item as it was: no new ask.
+  pick_item "$stale" && fail "the stale item started here"
+  assert_equal "$(asks)" 1
+  # A second item's kill is its own ask, with its own answer.
+  agent-queue add --project game --slug fix-two "fix the other crash" >/dev/null
+  agent-queue set fix-two oom=hp-victus >/dev/null
+  pick_item "$(agent-queue show fix-two --json)" && fail "it started here"
+  assert_equal "$(asks)" 2
+  refute [ "$(agent-queue show fix-two --json | jq -r .ask)" = "$id" ]
+
+  # An approval: no agent answers it.
+  run agent-ask answer "$id" retry
+  assert_failure 4
+  # The human's answer releases it, and nothing holds it off this machine.
+  ( export SETTINGS_OVERRIDES=/dev/null AGENT_CALLER_FAKE='{"kind":"human"}'; agent-ask answer "$id" retry && agent-ask deliver --all ) >/dev/null 2>&1
+  pick_item "$(item)" || fail "the answered item still waits: $PICK_WHY"
+  assert_equal "$(jq -r .slug <<<"$PICKED")|$PLACE_HOST" 'fix-crash|'
+}

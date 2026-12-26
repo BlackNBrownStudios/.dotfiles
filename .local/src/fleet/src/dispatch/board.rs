@@ -1,10 +1,12 @@
-//! Reads of a board row and a queue item the pass makes once each: which rows a draft project's
-//! board dispatches, and the cause an ask about an item is keyed by.
+//! Reads of a board row and a queue item: which rows a draft project's board dispatches, the cause
+//! an ask about an item is keyed by, and the pending ask an item waits on.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! item-cause --fallback KEY              an item's JSON -> the cause an ask about it is keyed by (adopt.sh, settle.sh)
+//! item-ask SLUG --item JSON             `agent-ask list --all --open` rows -> the tag of the ask it waits on (settle.sh item_ask)
 
-use super::op::Ops;
+use super::key_text;
+use super::op::{text_out, Ops};
 use crate::call::{emit, need};
 use crate::json::{self, Value};
 
@@ -120,12 +122,69 @@ pub fn item_cause(item: Option<&Value>, fallback: &str) -> String {
         .unwrap_or_else(|| fallback.into())
 }
 
-pub(crate) const OPS: &Ops = &[("item-cause", &["--fallback"], 0, |c| {
-    let fallback = need(c, "--fallback")?;
-    let item = json::parse(c.stdin_text()?.trim());
-    emit(item_cause(item.as_ref(), fallback));
-    Ok(0)
-})];
+/// `item-ask`: the tag (`<id>[=<option>[+<option>]]`) of the pending ask the item `slug` waits on,
+/// from `agent-ask list --all --open` rows: the newest one filed for it (the task cell), else the one
+/// its `ask:` names, else the newest one with no task that one of its `sessions:` asked (an ask's
+/// first `claude_session:`). Empty when none. An untagged ask counts because a run that posts without
+/// `--task` is still blocked on it: ar-4229's green PR was given a lander while ask yaEAMh, which an
+/// earlier run of it posted, still held the merge (2026-11-23, ar-4892). The ask's project is not
+/// compared: a run files under its cwd's project (yaEAMh is home-config) while a dotfiles item is
+/// agent-runtime. The tag holds the first word of every option the ask offers, since any answer the
+/// human gives is the decision the run stopped for, so an item held on it wakes on any of them (hold
+/// included, to hear it). The row it goes back to is gated on the releasing options only:
+/// agent-queue board_tag drops a wait option like hold, so a row never restarts on hold (ar-9073).
+pub fn item_ask(slug: &str, item: &Value, asks: &str) -> String {
+    let own = key_text(item, "ask");
+    let sessions = key_text(item, "sessions");
+    let (mut filed, mut at) = (String::new(), "");
+    let (mut run, mut run_at) = (String::new(), "");
+    let mut named = String::new();
+    for row in asks.lines() {
+        let cells: Vec<&str> = row.split('\t').collect();
+        let cell = |n: usize| cells.get(n).copied().unwrap_or("");
+        let (id, task, created, asker) = (cell(0), cell(7), cell(11), cell(15));
+        if id.is_empty() {
+            continue;
+        }
+        let options: Vec<&str> = cell(6)
+            .split('|')
+            .filter_map(|o| o.split(' ').next())
+            .filter(|w| !w.is_empty())
+            .collect();
+        let tag = match options.is_empty() {
+            true => id.to_string(),
+            false => format!("{id}={}", options.join("+")),
+        };
+        if task == slug && created >= at {
+            (filed, at) = (tag.clone(), created);
+        }
+        let ran = !asker.is_empty() && sessions.split(' ').any(|s| s == asker);
+        if task.is_empty() && ran && created >= run_at {
+            (run, run_at) = (tag.clone(), created);
+        }
+        if id == own {
+            named = tag;
+        }
+    }
+    [filed, named, run]
+        .into_iter()
+        .find(|t| !t.is_empty())
+        .unwrap_or_default()
+}
+
+pub(crate) const OPS: &Ops = &[
+    ("item-cause", &["--fallback"], 0, |c| {
+        let fallback = need(c, "--fallback")?;
+        let item = json::parse(c.stdin_text()?.trim());
+        emit(item_cause(item.as_ref(), fallback));
+        Ok(0)
+    }),
+    ("item-ask", &["--item"], 1, |c| {
+        let slug = c.words.first().ok_or("item-ask: no slug")?;
+        let item = json::parse(need(c, "--item")?).unwrap_or(Value::Null);
+        Ok(text_out(&item_ask(slug, &item, &c.stdin_text()?)))
+    }),
+];
 
 #[cfg(test)]
 mod tests {
@@ -152,6 +211,29 @@ mod tests {
         assert_eq!(draft_scope(&moved), ["gs-4", "gs-24"]);
         assert!(draft_scope("gs-1\t- [ ] feat: x #of/gs-2\n").is_empty());
         assert!(draft_scope("").is_empty());
+    }
+
+    #[test]
+    fn an_item_waits_on_the_newest_ask_filed_for_it_else_its_own_else_its_run_s() {
+        // id, options, task, created, claude session: the cells the op reads.
+        let row = |id: &str, options: &str, task: &str, at: &str, sid: &str| {
+            format!("{id}\tgate\tp\t\t\t\t{options}\t{task}\t\t\t\t{at}\t\t\t\t{sid}\n")
+        };
+        let item = json::parse(r#"{"ask":"mine","sessions":"s1 s2"}"#).unwrap_or(Value::Null);
+        let run = row("run", "go", "", "2026-01-04", "s2");
+        let mine = row("mine", "", "", "2026-01-03", "");
+        let filed = row("old", "a b|c", "fix", "2026-01-01", "")
+            + &row("new", "retry again|close it", "fix", "2026-01-02", "");
+        let all = format!("{filed}{mine}{run}");
+        assert_eq!(item_ask("fix", &item, &all), "new=retry+close");
+        assert_eq!(item_ask("fix", &item, &format!("{mine}{run}")), "mine");
+        assert_eq!(item_ask("fix", &item, &run), "run=go");
+        // NEGATIVE CONTROL: another item's ask, another run's, no rows and no item match nothing.
+        let other =
+            row("x", "go", "else", "2026-01-05", "s2") + &row("y", "go", "", "2026-01-06", "s9");
+        assert_eq!(item_ask("fix", &item, &other), "");
+        assert_eq!(item_ask("fix", &item, "\n"), "");
+        assert_eq!(item_ask("fix", &Value::Null, &run), "");
     }
 
     #[test]

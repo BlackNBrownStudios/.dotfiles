@@ -591,7 +591,7 @@ units_why() {
 # (host_why) and, when there are fleet workers to go to or on the trainee floor, its own pace open (SELF_PACE,
 # machine_why). With no fleet worker the gate already read that pace. A worker's place is in PLACE_HOST.
 # An item whose run was OOM-killed on a machine (`oom:`) is never placed there (place_host); with no other row taking
-# it, one killed here waits on gate oom (ar-9741). With no row taking it, the wait is this machine's row's: its units or
+# it, one killed here waits on gate oom (ar-9741), and the human is asked once when no worker ever will (oom_ask, ar-11286). With no row taking it, the wait is this machine's row's: its units or
 # memory (units_why), its pace, then what it lacks (pick_holds).
 # PICK_FULL is 1 when units alone held them all. On the trainee floor the items are only the floor's, so
 # PICK_WHY says the floor's item waits, not every queue item.
@@ -614,6 +614,7 @@ pick_item() {
     if host=$(place_host "$it"); then
       [ "$host" != "$FLEET_HOST" ] || host=''
     elif oom_here "$it"; then why="its run was OOM-killed on $FLEET_HOST, and no other fleet worker takes it (agent-queue set $(jq -r .slug <<<"$it") oom= clears it)" cause='oom-killed here' kind=oom
+      oom_ask "$it" </dev/null
     elif why=$(units_why "$it" "$need" "$free"); then uwait=$(( need > free ? 1 : 2 ))   # 2: this machine's memory, which no unit reserved for it frees
     elif [ -n "$SELF_PACE" ]; then
       why="$SELF_PACE, and no fleet worker takes it"; mhit=$(( mhit + 1 )) cause='machine pace' kind=machine
