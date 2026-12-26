@@ -10,8 +10,9 @@
 //! or a script it runs as `$REPO_ROOT/<path>` (or through a helper's variable for one) names a
 //! changed path in its code (its `$(dirname ...)` of itself read as its own repo directory), or a
 //! test-side file it runs as `$BATS_TEST_DIRNAME/../<dir>/<file>` changed or names that directory,
-//! or it names a changed fixture entry, or it loads, names or runs a changed helper or stub
-//! (`helpers`); a change to the shared harness picks every file.
+//! or it names a changed fixture entry or runs a command a helper points at one, or it loads,
+//! names or runs a changed helper or stub (`helpers`); a change to the shared harness picks every
+//! file.
 //! Each reading below says what it drops and the incident that made it.
 //!
 //! The judge reads a test's text as bash read it: NUL bytes dropped and trailing newlines cut, as
@@ -44,6 +45,16 @@ const WRAPPERS: &[&[u8]] = &[
     b"command", b"time", b"timeout", b"nohup", b"sudo", b"xargs", b"bash", b"sh", b"source", b".",
     b"eval", b"watch", b"setsid", b"nice", b"stdbuf", b"flock", b"&&", b"||", b"!",
 ];
+
+/// Each fixture a shared helper points a tool at for every test, with the ERE of what reads it: a
+/// test that runs the command, or uses the variable, reads the fixture without naming it.
+/// sandbox.bash exports SETTINGS_REGISTRY at tests/fixtures/settings/settings.json, so #6590's key
+/// removal there picked no settings_answers.bats and main went red (ar-10904). The command may sit
+/// behind a path and a closing quote (`"$REPO_ROOT/.local/bin/agent-core" settings`).
+const FIXTURE_READERS: &[(&[u8], &[u8])] = &[(
+    b"tests/fixtures/settings/settings.json",
+    b"(^|[^A-Za-z0-9._-])agent-core\"?[[:space:]]+settings([[:space:]]|$)|\\$\\{?SETTINGS_REGISTRY([^A-Za-z0-9_]|$)",
+)];
 
 /// The commands that only read a path they are handed (`reads`).
 const READERS: &[&[u8]] = &[
@@ -231,6 +242,8 @@ pub struct Judge {
     cond: Option<Grep>,
     paths: Option<Grep>,
     fixtures: Option<Grep>,
+    /// The commands that read a changed fixture a helper points them at ([`FIXTURE_READERS`]).
+    readers: Option<Grep>,
     helper: Option<Grep>,
     stub: Option<Grep>,
     hop: Option<Grep>,
@@ -325,6 +338,16 @@ fn verb_no(v: &Vars) -> HashSet<(Vec<u8>, Vec<u8>)> {
             (a, f.next().unwrap_or_default().to_vec())
         })
         .collect()
+}
+
+/// The grep for a command that reads a changed fixture a helper points it at, `None` for none.
+fn readers_grep(changed: &[u8]) -> Option<Grep> {
+    let res: Vec<&[u8]> = FIXTURE_READERS
+        .iter()
+        .filter(|(f, _)| records(changed).contains(f))
+        .map(|(_, re)| *re)
+        .collect();
+    (!res.is_empty()).then(|| Grep::new(&[b"(", &res.join(&b"|"[..])[..], b")"].concat()))
 }
 
 /// The grep for a reference to a directory a changed path sits under, `None` for no directory.
@@ -432,6 +455,7 @@ impl Judge {
                     Grep::new(&[b"[A-Za-z0-9._/-]*(", v.get("_TEST_PICK_PATHS_RE"), b")"].concat())
                 }),
             fixtures: v.grep("_TEST_PICK_FIXTURES"),
+            readers: readers_grep(changed),
             helper: v.grep("_TEST_PICK_HELPER_RE"),
             stub: v.grep("_TEST_PICK_STUB_RE"),
             hop: v.grep("_TEST_PICK_HOP"),
@@ -578,6 +602,13 @@ impl Judge {
         if self.fixtures.as_ref().is_some_and(|g| g.any(&text)) {
             return true;
         }
+        if self
+            .readers
+            .as_ref()
+            .is_some_and(|g| g.any(&code) || g.any(&self.helpers_loaded(&code)))
+        {
+            return true;
+        }
         // A reference starts the path or follows a root: `$VAR/`, `"$VAR"/`, `${VAR}/`, `~/`,
         // `./`, `../` or `$(...)/`; after any other `/` it is a deeper directory of the same name
         // (`.local/src/docs/` is not `docs/`). After the slash comes `*`, a quote, a space, `)`, `;`
@@ -648,6 +679,24 @@ impl Judge {
             }
         }
         add
+    }
+
+    /// The code of each shared helper the test loads (`load ../helpers/<rel>`): settings_seed.bash
+    /// reads `$SETTINGS_REGISTRY` for the tests that load it ([`FIXTURE_READERS`]).
+    fn helpers_loaded(&self, code: &[u8]) -> Vec<u8> {
+        let mut out = vec![];
+        for l in lines(code) {
+            let Some(rel) = load_arg(l).and_then(|r| r.strip_prefix(b"../helpers/")) else {
+                continue;
+            };
+            let rel = trim_read(rel);
+            let rel = rel.strip_suffix(b".bash").unwrap_or(rel);
+            if let Some(t) = self.file(&[b"tests/helpers/", rel, b".bash"].concat()) {
+                out.push(b'\n');
+                out.extend_from_slice(&uncommented(&t));
+            }
+        }
+        out
     }
 
     /// The text of each test-side file the test runs from a sibling directory of tests/, `None`
