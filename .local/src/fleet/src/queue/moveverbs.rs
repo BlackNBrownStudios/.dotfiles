@@ -529,7 +529,7 @@ pub(super) fn move_locked(s: &Setting, m: &Move, ends: &Ends) -> Result<Option<M
 }
 
 /// The move's checks before any write, under the lock: a start's holds, a cancel's guard and row refusal,
-/// a close ok's partial landing and close-check. Ok is the why the move records (a cancel's names its ask).
+/// a failed close's guard, a close ok's partial landing and close-check. Ok is the why the move records (a cancel's names its ask).
 fn move_gates(s: &Setting, m: &Move, f: &Path, from: &str, ends: &Ends) -> Result<String, i32> {
     let (slug, fs) = (&m.slug, f.to_string_lossy().into_owned());
     if m.to == "running" {
@@ -546,6 +546,9 @@ fn move_gates(s: &Setting, m: &Move, f: &Path, from: &str, ends: &Ends) -> Resul
         why = cancel_why(&m.why, &m.ask, "")
             .trim_end_matches('\n')
             .to_string();
+    }
+    if m.to == "done" && m.status == "failed" {
+        super::cancelverbs::failed_guard(&world(s)?, f)?;
     }
     let close_ok = m.to == "done" && m.status == "ok";
     if close_ok && store::field(f, "partial") == "yes" {

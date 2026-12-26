@@ -73,6 +73,7 @@ pub mod rowparent;
 pub mod rowtries;
 pub mod rowverbs;
 pub mod setlink;
+pub mod setmarks;
 pub mod setops;
 pub mod setrows;
 pub mod settleafter;

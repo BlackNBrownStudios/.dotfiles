@@ -14,6 +14,7 @@ use super::addops::{self, die};
 use super::cancelverbs::{stranded, unlanded};
 use super::moveverbs::{fatal, stamp_outcome, world, Ends};
 use super::owners::{self, Ask, Item};
+use super::setmarks;
 use super::setverbs::{env, exclusive, find, item_set, synced, who};
 use super::{
     addsteps, admit, admitops, closerows, gate, hold, setops, setrows, store, story, storyprio,
@@ -167,11 +168,11 @@ fn file_keys(kvs: &[String]) -> Result<(), String> {
     }
 }
 
-fn key(kv: &str) -> &str {
+pub(super) fn key(kv: &str) -> &str {
     kv.split_once('=').map_or(kv, |(k, _)| k)
 }
 
-fn val(kv: &str) -> &str {
+pub(super) fn val(kv: &str) -> &str {
     kv.split_once('=').map_or("", |(_, v)| v)
 }
 
@@ -792,6 +793,7 @@ fn set_locked(s: &Setting, c: &SetCall, p: &Pre, ends: &Ends) -> Result<(PathBuf
     let done = |f: &str| !c.file.is_empty() || store::state_of(&s.dir, f) == "done";
     if !done(&fs) {
         live_owners(s, &f, c, &p.takes_set)?;
+        setmarks::marks_check(&c.slug, &fs, &c.kvs)?;
         prs_check(s, &fs, c)?;
         let (tags, sig) = (hold::head(&fs, "tags"), hold::head(&fs, "shape_sig"));
         if let Some(why) = drops_shaping(&tags, &sig, &c.kvs) {

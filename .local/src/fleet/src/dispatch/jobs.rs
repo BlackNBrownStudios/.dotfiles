@@ -82,7 +82,10 @@ fn unit_live(name: &str) -> bool {
 /// the item had already moved.
 fn close(slug: &str, status: &str, note: &str, from: &str, runner: &str) -> bool {
     sys::queue(&["set", slug, &format!("note={note}")]).run();
-    let moved = sys::queue(&["move", slug, "done", "--status", status, "--if", from]).run();
+    // as reap does, so a pass run by hand in a session still closes a failed job item (ar-11254)
+    let moved = sys::queue(&["move", slug, "done", "--status", status, "--if", from])
+        .env("AGENT_QUEUE_BY", "fleet-dispatch-reap")
+        .run();
     if moved.rc == 0 {
         sys::logline(&format!(
             "reaped job {runner}: queue item {slug} {from} -> done ({note})"
