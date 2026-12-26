@@ -135,8 +135,9 @@ fn board(cache: &Cache) -> String {
 }
 
 /// points_per_pr: Claude weekly points per landed PR, the plans' real price; other sources bill in
-/// other units. points_per_pr_short_days follows when a source's points cover less than the window:
-/// the fewest days any of them covers.
+/// other units: `-` when the points and the done items were read and no PR landed, `?` when either was
+/// not. points_per_pr_short_days follows when a source's points cover less than the window: the fewest
+/// days any of them covers.
 fn points(t: i64, cache: &Cache) -> String {
     let brief = reads::source_attr(t, cache)
         .ok()
@@ -152,8 +153,11 @@ fn points_lines(brief: Option<&Value>) -> String {
         .collect();
     let sum = |k: &str| claude.iter().map(|s| s.at(k).f()).sum::<f64>();
     let landed = sum("landed");
+    let items = brief.is_some_and(|b| b.at("read").at("items").truthy());
     let per = if landed > 0.0 {
         json::num(vals::round2(sum("points") / landed))
+    } else if items && !claude.is_empty() {
+        "-".into()
     } else {
         "?".into()
     };
@@ -169,7 +173,7 @@ fn points_lines(brief: Option<&Value>) -> String {
 /// loop_dark: the dark episodes still firing: a finding of class human that only pages answered, so the
 /// loop saw it and nothing acted (`fleet-bench loop` lists every episode, cleared ones too).
 /// lesson_held_share: of the lessons with a sig whose before and after windows are both read, the share
-/// that held; `?` when none has a verdict yet. worktrees_*: the worst roster host against the bar, `?`
+/// that held; `-` when none has a verdict yet, `?` when the verdicts did not read. worktrees_*: the worst roster host against the bar, `?`
 /// when a host is dark or lacks the count (worktrees_gc_dark names it).
 fn local(t: i64, lessons: Option<&Value>) -> String {
     let dark = conf::bench_dir()
@@ -186,12 +190,15 @@ fn local(t: i64, lessons: Option<&Value>) -> String {
             "?".into()
         }
     };
-    let held = lessons.map_or(0.0, |v| v.at("held").f());
-    let judged = held + lessons.map_or(0.0, |v| v.at("recurring").f());
-    let share = if judged > 0.0 {
-        json::num(vals::round2(held / judged))
-    } else {
-        "?".into()
+    let share = match lessons {
+        None => "?".into(),
+        Some(v) => {
+            let (held, recurring) = (v.at("held").f(), v.at("recurring").f());
+            match held + recurring > 0.0 {
+                true => json::num(vals::round2(held / (held + recurring))),
+                false => "-".into(),
+            }
+        }
     };
     let trees = match worktree_rows() {
         Ok((rows, hosts, stale_h)) => worktrees::ledger(&rows, &hosts, t, stale_h),
@@ -407,5 +414,18 @@ mod tests {
             "points_per_pr=3.33\npoints_per_pr_short_days=4\n"
         );
         assert_eq!(points_lines(None), "points_per_pr=?\n");
+        let none_landed = |items: bool| {
+            json::parse(&format!(
+                r#"{{"read":{{"items":{items}}},"sources":[{{"kind":"claude","points":10,"landed":0}}]}}"#
+            ))
+        };
+        assert_eq!(
+            points_lines(none_landed(true).as_ref()),
+            "points_per_pr=-\n"
+        );
+        assert_eq!(
+            points_lines(none_landed(false).as_ref()),
+            "points_per_pr=?\n"
+        );
     }
 }

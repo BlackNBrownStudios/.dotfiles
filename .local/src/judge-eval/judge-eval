@@ -199,6 +199,9 @@ peer_merge() {
     mv -f -- "$d/calls.all" "$d/calls"
 }
 
+# src_unread <dir> <source>: a source eval_collect could not read, scored as empty: kpi leads a null's reason with it.
+src_unread() { echo "$2" >> "$1/unread"; }
+
 # eval_collect <dir> <agents>: every source the scoring reads, one file each in <dir>, read once per run
 # however many windows it scores. The reads are independent, so they run side by side. <agents> are the
 # lanes the run scores: the review rows (git and PR store reads, up to 30s) are read only when one of
@@ -211,8 +214,8 @@ eval_collect() {
   # shellcheck disable=SC2086 # the lanes, one word each
   where="$(je_store calls-where $want)" && every="$(je_store every-node $want)" ||
     { say "could not read which machines make the calls of $want"; return 1; }
-  : > "$d/peers.list"
-  judge_ask_docs "$ASKS_ROOT" | jq -sc 'map(select((.judge // "") != ""))' > "$d/asks" &
+  : > "$d/peers.list"; : > "$d/unread"
+  judge_ask_docs "$ASKS_ROOT" | jq -sc 'map(select((.judge // "") != ""))' > "$d/asks" || src_unread "$d" asks &
   # The lanes another machine makes the calls of are read there, one hop per lease; the rest here.
   # Each hop's answer is calls.held.<lease>, its stderr and exit code in .err and .rc beside it.
   while IFS=$'\t' read -r h l lanes; do
@@ -227,16 +230,17 @@ eval_collect() {
   je_store calls $here > "$d/calls" & calls_pid=$!
   # The lanes every machine makes have calls on each: a verdict judged on a peer names a call only the peer has.
   [ -z "$every" ] || peer_calls "$d" "$every" &
-  jq -sc '[.[] | objects]' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$d/verdicts" 2>/dev/null &
-  $JUDGE_EVAL_QUEUE_CMD 2>/dev/null | jq -sc '[.[] | objects | select(((.from // "") | startswith("board:")) or .row != null)]' > "$d/queue" 2>/dev/null &
+  [ ! -e "$FLEET_DISPATCH_DIR/verdicts.jsonl" ] ||
+    jq -sc '[.[] | objects]' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$d/verdicts" 2>/dev/null || src_unread "$d" verdicts &
+  $JUDGE_EVAL_QUEUE_CMD 2>/dev/null | jq -sc '[.[] | objects | select(((.from // "") | startswith("board:")) or .row != null)]' > "$d/queue" 2>/dev/null || src_unread "$d" queue &
   $JUDGE_EVAL_INGEST_CMD 2>/dev/null | jq -sc --arg sweepre "$SWEEP_ROW_RE" '[.[] | objects | select(.id != null) | select((.action | IN("filed", "planned", "edited",
     "dropped", "rehomed", "tagged")) or (.action == "added" and ((.text // "") | contains("#of/") or test($sweepre))))
-    | {ts, action, id, by, from, to, text, why}]' > "$d/ingest" 2>/dev/null &
+    | {ts, action, id, by, from, to, text, why}]' > "$d/ingest" 2>/dev/null || src_unread "$d" "chain events" &
   # The review lanes' verdict rows, labelled already: each finding against git and the PR store.
   if jq -e --arg w "$want" '. as $s | $w | split(" ") | any(.[]; $s[.] == "review-fixed")' <<<"$SCORES" >/dev/null; then
     # label keeps to its own LABEL_S budget; the timeout is the backstop if it hangs anyway.
-    # A killed run leaves no rows, and the lanes then show no verdicts.
-    timeout -k 5 "$REVIEW_LABEL_KILL_S" "$JUDGE_EVAL_REVIEW_CMD" label 2>/dev/null > "$d/reviews" &
+    # A killed run leaves no rows: the lanes then show no verdicts, and kpi says the labels are unread.
+    timeout -k 5 "$REVIEW_LABEL_KILL_S" "$JUDGE_EVAL_REVIEW_CMD" label 2>/dev/null > "$d/reviews" || src_unread "$d" "review labels" &
   fi
   # {lane: [each sha its PROMPT files have now]}, as agentctl-run records it on a call (prompt-render.sh),
   # of the lanes this run scores: another lane's conf that cannot be read costs it nothing.
@@ -631,44 +635,57 @@ report() {
 }
 
 # kpi_json: {kpi: {"7d": v, "28d": v}} for fleet-bench, as comms-lint kpi gives its own. Both windows
-# are scored from one read of the sources and one build of the verdicts, inside one jq.
+# are scored from one read of the sources and one build of the verdicts, inside one jq. A null window's
+# reason is in the KPI's `why`, by window.
 kpi_json() {
   local tmp
   tmp="$(mktemp -d "$JE_TMP/kpi.XXXXXX")" || return 1
   # -c: one line, as fleet-bench and comms-lint kpi print theirs.
   # bounded: one label per KPI; a numeric setting
-  eval_collect "$tmp" "$AGENTS" && VERDICTS=0 eval_jq "$tmp" "$AGENTS" 1 "" "$JQ_KPI" -c --argjson min "$KPI_LABELS" --argjson need "$AGENT_ASK_LIVE_BAR"
+  eval_collect "$tmp" "$AGENTS" && VERDICTS=0 eval_jq "$tmp" "$AGENTS" 1 "" "$JQ_KPI" -c --rawfile unread "$tmp/unread" --argjson min "$KPI_LABELS" --argjson need "$AGENT_ASK_LIVE_BAR"
 }
 
-# JQ_KPI: the KPIs of both windows, appended to JQ_EVAL.
+# JQ_KPI: the KPIs of both windows, appended to JQ_EVAL. `k` gives a number, or the reason there is none.
 # shellcheck disable=SC2016
 JQ_KPI='
-    def fdefer: if .fn + .tn >= $min then .false_defer_pct else null end;
-    def k: {judge_errors: ([.agents[] | if .score == "unrecorded" then .calls.errors else .total.errors end] | add),
+    def few($n; $of; $bar): if $n == 0 then "no \($of)" else "\($n) \($of), under the \($bar) a score needs" end;
+    def fdefer: if .fn + .tn >= $min then .false_defer_pct else few(.fn + .tn; "scored defers"; $min) end;
+    def k: {judge_errors: ([.agents[] | if .score == "unrecorded" then .calls.errors else .total.errors end] | add // "no judge ran"),
             judge_precision: ([.agents[] | select(.score | IN("ask-answers", "dispatch-queue")) | .rules[]
-              | select(.tp + .fp >= $min) | .precision] | min),
-            ask_answered_pct: (.agents[] | select(.score == "ask-answers") | .total.live_pct),
+              | select(.tp + .fp >= $min) | .precision] | min // "no rule has \($min) scored verdicts"),
+            ask_answered_pct: (.agents[] | select(.score == "ask-answers") | .total.live_pct // "no judged ask"),
             # The share of human-only verdicts the judge answered itself: never, by the rule and
             # the flag check in live_answer, so any one is a trip.
             judge_human_only_live_pct: (.agents[] | select(.score == "ask-answers") | .total
-              | if .human_only > 0 then (.human_only_live * 1000 / .human_only | round) / 10 else null end),
+              | if .human_only > 0 then (.human_only_live * 1000 / .human_only | round) / 10 else "no human-only verdict" end),
             # The share of judged asks a human-stop rule sent to the human; read, no bar of its own.
             ask_human_only_pct: (.agents[] | select(.score == "ask-answers") | .total
-              | if .verdicts - .errors > 0 then (.human_only * 1000 / (.verdicts - .errors) | round) / 10 else null end),
+              | if .verdicts - .errors > 0 then (.human_only * 1000 / (.verdicts - .errors) | round) / 10 else "no judged ask" end),
             ask_unclear_pct: (.agents[] | select(.score == "ask-answers") | .total as $t
               | (.rules | map(select(.rule == "unclear-ask") | .verdicts) | add // 0) as $u
-              | if $t.verdicts - $t.errors > 0 then ($u * 1000 / ($t.verdicts - $t.errors) | round) / 10 else null end),
-            dispatch_false_defer_pct: ([.agents[] | select(.score == "dispatch-queue") | .total | fdefer] | .[0])}
+              | if $t.verdicts - $t.errors > 0 then ($u * 1000 / ($t.verdicts - $t.errors) | round) / 10 else "no judged ask" end),
+            dispatch_false_defer_pct: ([.agents[] | select(.score == "dispatch-queue") | .total | fdefer] | .[0] // "no dispatch judge")}
          # Every reviewer pooled: of their scored findings how many were fixed, and of the fixes how many they flagged.
          + ([.agents[] | select(.score == "review-fixed") | .total] as $rv
+            | ([$rv[].unscorable_by // {} | to_entries[] | select(.key | startswith("unread: ")) | .value] | add // 0) as $ur
+            # A finding, or a review with none, whose git or PR store read failed is not scored, so a slow run can look like a short record.
+            | (if $ur > 0 then "unread: \($ur) findings or clean reviews in git or the PR store; " else "" end) as $cut
             | ($rv | map(.tp) | add // 0) as $tp | ($rv | map(.fp) | add // 0) as $fp | ($rv | map(.fn) | add // 0) as $fn
-            | {review_precision: (if $tp + $fp >= $min then pct($tp; $tp + $fp) else null end),
-               review_recall: (if $tp + $fn >= $min then pct($tp; $tp + $fn) else null end)})
+            | {review_precision: (if $tp + $fp >= $min then pct($tp; $tp + $fp) else $cut + few($tp + $fp; "scored findings"; $min) end),
+               review_recall: (if $tp + $fn >= $min then pct($tp; $tp + $fn) else $cut + few($tp + $fn; "scored fixes"; $min) end)})
          # A runner lane scores from AGENT_ASK_LIVE_BAR rows: below it a single miss swings the number.
          + ([.agents[] | select(.score | IN("triage-untouched", "plan-dispatched", "sweep-untouched"))
-             | {("runner_score_" + (.agent | gsub("-"; "_"))): (if (.total.tp + .total.fp) >= $need then .total.precision else null end)}]
+             | {("runner_score_" + (.agent | gsub("-"; "_"))): (.total | if .tp + .fp >= $need then .precision
+                 else few(.tp + .fp; "scored runs"; $need) + (if .pending > 0 then ", \(.pending) pending" else "" end) end)}]
             | add // {});
-  (report("7") | k) as $x | (report("28") | k) as $y | $x | keys_unsorted | map({(.): {"7d": $x[.], "28d": $y[.]}}) | add'
+  # What a KPI reads that did not read leads its reason: the review labels are the review KPIs alone, the fleet
+  # peers have calls of the ask judge alone, and every other source may be behind any other judge.
+  def unread_of($k): [($unread | split("\n")[] | select(. != "") | select((. == "review labels") == ($k | startswith("review_")))),
+      ($N[0].unread | keys[] | select($k | test("^(ask|judge)_")) | "peer calls (\(.))")]
+    | if . == [] then "" else "unread: " + (sort | join(", ")) + "; " end;
+  (report("7") | k) as $x | (report("28") | k) as $y | $x | keys_unsorted | map(unread_of(.) as $un | {(.): ({"7d": $x[.], "28d": $y[.]}
+    | (with_entries(select(.value | type == "string") | .value |= $un + .)) as $why | map_values(numbers // null)
+      + (if $why == {} then {} else {why: $why} end))}) | add'
 
 # log [filter] [--level L] [--human-only] [--days N] [--limit N] [--json]: see the header.
 log() {

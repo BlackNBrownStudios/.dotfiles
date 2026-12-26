@@ -99,16 +99,15 @@ pub(super) struct Notes {
 impl Inputs {
     /// `due`'s inputs, read. Err is an input a run cannot go on without.
     pub fn load(asked: Asked) -> Result<Inputs, String> {
+        let (sigs, part) = lessons::sigs(&lessons::dir());
+        let sigs_note = part.then(|| format!("{}, its hits are not counted", lessons::PART));
         let mut inputs = Inputs {
             all: asked.all,
             when: asked.when,
             due: asked.due,
             seen: asked.seen,
             landed: asked.landed,
-            sigs: lessons::sigs(&lessons::dir())
-                .iter()
-                .map(Lesson::dated)
-                .collect(),
+            sigs: sigs.iter().map(Lesson::dated).collect(),
             repos: Repos::load(asked.map)?,
             metrics: BTreeMap::new(),
             time_use: BTreeMap::new(),
@@ -117,7 +116,10 @@ impl Inputs {
             held_repos: vec![],
             unread: BTreeSet::new(),
             prs: prs::Prs::default(),
-            notes: Notes::default(),
+            notes: Notes {
+                host: sigs_note.into_iter().collect(),
+                ..Notes::default()
+            },
         };
         inputs.read()?;
         Ok(inputs)

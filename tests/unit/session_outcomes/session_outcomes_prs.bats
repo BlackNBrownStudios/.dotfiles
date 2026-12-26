@@ -463,6 +463,20 @@ EOF2
   assert_equal "$(AGENTCTL_CONF_DIR="$BATS_TEST_TMPDIR/none" so_forgejo_hosts)" ""
 }
 
+@test "run: a lesson file that does not read costs its own hits and is named; every other lesson is counted (ar-10952)" {
+  export SO_LESSONS_DIR="$SANDBOX/lessons"; mkdir -p "$SO_LESSONS_DIR"
+  echo '- **View first.** x <!-- sig:2026-10-01 ^gh pr view -->' > "$SO_LESSONS_DIR/proj.md"
+  # the read counts a hit only on a day after the lesson, so the call needs a time
+  sed -i '/"id":"u3"/s/^{/{"timestamp":"2026-10-19T00:00:00Z",/' "$TR/a.jsonl"
+  ln -s "$SANDBOX/gone" "$SO_LESSONS_DIR/a.md"
+  run "$SUBJECT" run
+  assert_success
+  assert_output --partial 'a lesson file did not read, its hits are not counted'
+  assert_equal "$(field a '.lesson_hits["^gh pr view"]')" 1
+  run tail -1 "$AGENTCTL_STATE_DIR/session-outcomes/activity.log"
+  assert_output --regexp 'lessons: [0-9]+ window\(s\) scanned, a lesson file did not read'
+}
+
 @test "activity: a transcript with no usage counts its calls and no tokens, and reaches the row" {
   "$SUBJECT" run
   run jq -sr 'map(select(.session_id == "sess-a"))[0].activity | "\(.tool_calls) \(.tokens)"' "$SO_OUT/proj/2026-10.jsonl"

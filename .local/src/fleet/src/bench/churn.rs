@@ -11,6 +11,7 @@
 
 use super::events::origin_tag;
 use super::kpi::{ratio, round_to, Obj};
+use super::kpi_why::{read, values, Reads};
 use super::live::windows;
 use crate::clock;
 use crate::json::{self, Value};
@@ -169,17 +170,25 @@ fn utc_day(t: i64) -> String {
 /// a part day); every KPI null with no record, or when the window starts before the record's first
 /// day, so a 28d column over a 7-day record reads `-`, never the 7d mean again (ar-10435).
 pub fn kpis(ch: Option<&Churn>, at: i64, d: i64) -> Obj {
-    let null = || KPIS.iter().map(|k| (k.to_string(), Value::Null)).collect();
-    let Some(ch) = ch else {
-        return null();
-    };
+    match ch {
+        Some(ch) => values(reads(ch, at, d)),
+        None => KPIS.iter().map(|k| (k.to_string(), Value::Null)).collect(),
+    }
+}
+
+/// `kpis` over a record, each null as its reason.
+fn reads(ch: &Churn, at: i64, d: i64) -> Reads {
     let n0 = noon(at);
     let ds: Vec<String> = (1..=d).map(|k| utc_day(n0 - k * 86400)).collect();
     if ds
         .last()
         .is_some_and(|first| first.as_str() < ch.began.as_str())
     {
-        return null();
+        let why = format!(
+            "the record is shorter than the window, it starts {}",
+            ch.began
+        );
+        return (KPIS.iter().map(|k| (k.to_string(), Err(why.clone())))).collect();
     }
     let n = ds.len() as f64;
     let sum = |k: &str| {
@@ -187,32 +196,22 @@ pub fn kpis(ch: Option<&Churn>, at: i64, d: i64) -> Obj {
             .filter_map(|s| ch.days.get(s)?.get(k)?.as_f64())
             .fold(0.0, |a, b| a + b)
     };
-    let per_day = |known: bool, k: &str| {
-        if known && n > 0.0 {
-            round_to(sum(k) / n, 3)
-        } else {
-            Value::Null
-        }
+    let merges = |v: Value| match ch.merges_known {
+        true => read(v, "no merge to dotfiles"),
+        false => Err("unread: the dotfiles merge log".into()),
     };
     let vals = [
-        per_day(ch.merges_known, "merges"),
-        ratio(sum("filed"), sum("closed")),
-        per_day(true, "reopened"),
-        if ch.merges_known {
-            ratio(sum("followups"), sum("merges"))
-        } else {
-            Value::Null
-        },
+        merges(round_to(sum("merges") / n, 3)),
+        read(ratio(sum("filed"), sum("closed")), "no row closed"),
+        Ok(round_to(sum("reopened") / n, 3)),
+        merges(ratio(sum("followups"), sum("merges"))),
     ];
     KPIS.iter().map(|k| k.to_string()).zip(vals).collect()
 }
 
 /// churn_kpi: the KPIs as `{k: {"7d", "28d"}}`; none with no record.
 pub fn live(ch: Option<&Churn>, t: i64) -> Obj {
-    if ch.is_none() {
-        return Vec::new();
-    }
-    windows(|d| kpis(ch, t, d))
+    ch.map_or_else(Obj::new, |ch| windows(|d| reads(ch, t, d)))
 }
 
 /// `churn`'s rows (native/verbs.rs): `n` complete days and today so far, oldest first.

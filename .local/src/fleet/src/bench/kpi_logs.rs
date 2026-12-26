@@ -2,6 +2,7 @@
 //! over the room log and the queue, whose reads native/close.rs makes, and trainee_days' week of
 //! trainee landings with the floor's causes, whose queue reads kpi.sh makes.
 
+use super::kpi_why::{read, windows_of};
 use super::pipeline::epoch;
 use super::vals::cnt;
 use crate::clock;
@@ -173,20 +174,21 @@ pub fn close_start(c: &CloseStart) -> Value {
     let win = |days: f64| gaps.iter().filter(move |g| g.0 > t - days * 86400.0);
     let week: Vec<_> = win(7.0).collect();
     let tenure_short = c.ten.unwrap_or(0) as f64 > t - 28.0 * 86400.0;
+    let none = "no close left a start owed";
     let p28 = if tenure_short {
-        Value::Null
+        let since = clock::local_day(c.ten.unwrap_or(0));
+        Err(format!(
+            "this host has held the fleet lease only since {since}"
+        ))
     } else {
-        p90(win(28.0).map(|g| g.1).collect())
+        read(p90(win(28.0).map(|g| g.1).collect()), none)
     };
-    Value::obj(vec![(
-        "close_to_start_p90_s",
-        Value::obj(vec![
-            ("7d", p90(week.iter().map(|g| g.1).collect())),
-            ("28d", p28),
-            ("n", cnt(week.len())),
-            ("unserved", cnt(week.iter().filter(|g| g.2).count())),
-        ]),
-    )])
+    let p7 = read(p90(week.iter().map(|g| g.1).collect()), none);
+    let mut o = windows_of(p7, p28);
+    o.push(("n".into(), cnt(week.len())));
+    let unserved = week.iter().filter(|g| g.2).count();
+    o.push(("unserved".into(), cnt(unserved)));
+    Value::obj(vec![("close_to_start_p90_s", Value::Obj(o))])
 }
 
 /// The JSON objects among a log's lines, a line that is not one skipped (`fromjson? | objects`).
@@ -308,6 +310,12 @@ mod tests {
         assert_eq!(
             close_start(&short).at("close_to_start_p90_s").at("28d"),
             &Value::Null
+        );
+        assert_eq!(
+            close_start(&short)
+                .dig(&["close_to_start_p90_s", "why"])
+                .to_json(),
+            r#"{"28d":"this host has held the fleet lease only since 2026-12-18"}"#
         );
     }
 

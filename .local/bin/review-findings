@@ -109,6 +109,11 @@ ENV = {**os.environ, "GIT_TERMINAL_PROMPT": "0",
        "GIT_SSH_COMMAND": os.environ.get("GIT_SSH_COMMAND") or "ssh -o BatchMode=yes -o ConnectTimeout=5"}
 
 
+# Opens the unscorable reason of a finding a read failed on, so judge-eval counts it as unread (its kpi)
+# and label keeps no final verdict of it. Any other reason is a finding no read could score.
+UNREAD = "unread: "
+
+
 class Unknown(Exception):
     """A read label cannot score on: git or the PR store failed or ran out of time."""
 
@@ -542,10 +547,10 @@ def label_finding(f, p, repo, commits, now):
     merge = p.get("merge_sha") or ""
     final = p.get("head_sha") or ""
     if not repo.has(merge):
-        return finding_row(f, "unscorable", unscorable="merge not in the clone"), None
+        return finding_row(f, "unscorable", unscorable=UNREAD + "merge not in the clone"), None
     # The squash merge also holds every PR merged since the review: only the PR head shows this PR's fix.
     if not repo.has(final):
-        return finding_row(f, "unscorable", unscorable="PR head not in the clone"), None
+        return finding_row(f, "unscorable", unscorable=UNREAD + "PR head not in the clone"), None
     # The file as the PR left it, following a rename since the review.
     path = repo.renamed(f["head"], final, f["file"]) if repo.has(f.get("head")) else f["file"]
     if f["ctx"] not in windows(repo.show(final, path), f["ctx_n"]):
@@ -723,6 +728,20 @@ def final_units(kept, reuse, rows_of, rids_of, p_of, transient, labelled, now, r
     return keep
 
 
+def unread_misses(r, p, own, why):
+    """What a failed read of review `r`'s misses leaves: its findings' rows `own` not scored either, as
+    a recall over the findings alone would be too high. A review with no findings has no row to say so
+    and gets one, unless it was recorded with no head or checkout: then nothing was read, so none failed."""
+    for row in own:
+        if row["outcome"] in ("tp", "fp"):
+            row.update(outcome="unscorable", human="", answered_at=None, unscorable=UNREAD + why)
+    if own or not (r.get("head") and r.get("root")):
+        return []
+    n = p.get("number") if p else r.get("pr")
+    row = finding_row({**r, "summary": "a review with no findings"}, "unscorable", unscorable=UNREAD + why)
+    return [{**row, "id": f"{r['repo']}#{n or '-'} review {r['rid']}"}]
+
+
 def label(now, cache=True):
     """Every finding's verdict and every miss in the record, as judge-eval's verdict rows. The run
     has LABEL_S of its own, from its start; a read past it is unscorable. With `cache`, a merged PR
@@ -766,10 +785,10 @@ def label(now, cache=True):
         f["pr_n"] = p.get("number") if p else f.get("pr")
         repo, by = repo_of(root), None
         if f.get("repo") in stores and stores[f["repo"]] is None:
-            row = finding_row(f, "unscorable", unscorable="PR store unreadable")
+            row = finding_row(f, "unscorable", unscorable=UNREAD + "PR store")
         elif repo is None:
-            row = finding_row(f, "unscorable", unscorable="no clone of the repo")
-            transient.add(k)
+            # recorded with no checkout, there was nothing to read, so no read failed
+            row = finding_row(f, "unscorable", unscorable=UNREAD + "no clone of the repo" if root else "recorded with no checkout")
         else:
             # The lines a finding flagged shield them from its reviewer's misses whatever its own
             # verdict; flagged lines that cannot be read leave that reviewer's misses on the PR unknown.
@@ -784,10 +803,9 @@ def label(now, cache=True):
             try:
                 row, by = label_finding(f, p, repo, unit(root, p)["commits"] if merged(p) else [], now)
             except Unknown as e:
-                row, by = finding_row(f, "unscorable", unscorable=str(e)), None
-                transient.add(k)
-            if row["unscorable"] in ("merge not in the clone", "PR head not in the clone"):
-                transient.add(k)
+                row, by = finding_row(f, "unscorable", unscorable=f"{UNREAD}{e}"), None
+        if (row["unscorable"] or "").startswith(UNREAD):
+            transient.add(k)
         of_rid.setdefault(f.get("rid"), []).append(len(labelled))
         if k:
             rows_of[k].append(len(labelled))
@@ -798,8 +816,13 @@ def label(now, cache=True):
     # none; a review with no findings has them too.
     for r in reviews:
         p, root, k = pr_of.get(r.get("rid")), r.get("root") or "", unit_key(r, pr_of)
-        repo = repo_of(root) if k not in reuse else None
-        if not merged(p) or repo is None:
+        if k in reuse:
+            continue
+        repo, own = repo_of(root), [labelled[i] for i in of_rid.get(r.get("rid"), [])]
+        store_lost = r.get("repo") in stores and stores[r["repo"]] is None
+        if store_lost or not merged(p) or repo is None:
+            if store_lost or merged(p):
+                labelled += unread_misses(r, p, own, "PR store" if store_lost else "no clone of the repo")
             continue
         key = (r["reviewer"], root, p["merge_sha"])
         try:
@@ -810,11 +833,7 @@ def label(now, cache=True):
             labelled += misses
         except Unknown as e:
             transient.add(k)
-            # Its misses unknown, the review's findings are not scored either: a recall over the
-            # findings alone would be too high.
-            for i in of_rid.get(r.get("rid"), []):
-                if labelled[i]["outcome"] in ("tp", "fp"):
-                    labelled[i].update(outcome="unscorable", human="", answered_at=None, unscorable=f"misses unread: {e}")
+            labelled += unread_misses(r, p, own, f"misses: {e}")
     if cache:
         keep = final_units(kept, reuse, rows_of, rids_of, p_of, transient, labelled, now, repos,
                            {str(r.get("rid")) for r in reviews})

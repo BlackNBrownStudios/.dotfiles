@@ -9,7 +9,7 @@ fn lines(dir: &Path) -> Vec<String> {
         v.put("claim", json::text(&l.claim));
         v.to_json()
     };
-    sigs(dir).iter().map(line).collect()
+    sigs(dir).0.iter().map(line).collect()
 }
 
 #[test]
@@ -27,9 +27,18 @@ fn a_sig_is_read_once_dated_by_its_first_writing() {
     let killall = r#"{"sig":"(^|[;&|]\\s*)killall\\s","since":"2026-10-02","file":"b.md","claim":"Bare date form, high."}"#;
     let bare = r#"{"sig":"bare","since":"2026-10-04","file":"a.md","claim":"quotes `<!-- sig:2026-10-01 other -->`, then its own "}"#;
     assert_eq!(lines(&dir.0), [killall, bare]);
-    let dated = sigs(&dir.0)[1].dated().to_json();
+    let dated = sigs(&dir.0).0[1].dated().to_json();
     assert_eq!(dated, r#"{"sig":"bare","since":"2026-10-04"}"#);
-    assert!(sigs(&dir.0.join("none")).is_empty());
+    assert_eq!(sigs(&dir.0.join("none")), (vec![], false));
+    // a dangling link, first by name or not, is a lesson file that did not read: it costs the others nothing
+    for name in ["0.md", "c.md"] {
+        let link = dir.0.join(name);
+        std::os::unix::fs::symlink(dir.0.join("gone"), &link).unwrap();
+        assert_eq!(lines(&dir.0), [killall, bare]);
+        assert!(sigs(&dir.0).1, "{name}");
+        std::fs::remove_file(link).unwrap();
+    }
+    assert!(!sigs(&dir.0).1);
 }
 
 #[test]

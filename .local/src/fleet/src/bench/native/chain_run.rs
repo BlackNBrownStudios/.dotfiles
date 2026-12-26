@@ -215,7 +215,8 @@ fn routes_line() -> String {
     }
 }
 
-/// request_to_live_h: the lead time's p50, `?` with no lead time read.
+/// request_to_live_h: the lead time's p50; with none, `?` when no lead time was read or a merged item's
+/// tag was not (`unknown`), `-` when no request went live.
 fn request_line(lead: &str) -> String {
     if lead.is_empty() {
         return "request_to_live_h=?\n".into();
@@ -224,7 +225,12 @@ fn request_line(lead: &str) -> String {
         .iter()
         .map(|v| {
             let p50 = v.at("p50");
-            let p50 = if p50.truthy() { p50.text() } else { "-".into() };
+            let unread = v.at("unknown").as_f64().is_some_and(|n| n > 0.0);
+            let p50 = match (p50.truthy(), unread) {
+                (true, _) => p50.text(),
+                (false, true) => "?".into(),
+                (false, false) => "-".into(),
+            };
             format!("request_to_live_h={p50}\n")
         })
         .collect()
@@ -785,6 +791,15 @@ mod tests {
         let t = Temp::new(b"a\nb\nc\n").unwrap();
         assert_eq!(tail(&t.0, 2).as_deref(), Some("b\nc\n"));
         assert_eq!(tail(&t.0, 9).as_deref(), Some("a\nb\nc\n"));
+    }
+
+    #[test]
+    fn a_request_whose_tag_did_not_read_is_unread_and_not_a_quiet_week() {
+        let cell = |lead: &str| request_line(lead);
+        assert_eq!(cell(""), "request_to_live_h=?\n");
+        assert_eq!(cell(r#"{"p50":null,"unknown":2}"#), "request_to_live_h=?\n");
+        assert_eq!(cell(r#"{"p50":null,"unknown":0}"#), "request_to_live_h=-\n");
+        assert_eq!(cell(r#"{"p50":48,"unknown":2}"#), "request_to_live_h=48\n");
     }
 
     #[test]

@@ -4,7 +4,7 @@
 
 use super::conf;
 use super::io::{self, Cache, Temp};
-use crate::bench::{sources, sources_read};
+use crate::bench::{sources, sources_read, vals};
 use crate::clock;
 use crate::hosts::lease_tool;
 use crate::json::{self, Value};
@@ -274,5 +274,5 @@ pub fn kpi_limits() -> String {
         return "{}".into();
     }
     let lines = io::command_any(&["agent-core", "settings", "kpi-lines", &file]);
-    io::store(&["kv-json".into()], lines.as_bytes()).1
+    vals::kv_json(&lines).to_pretty() + "\n"
 }

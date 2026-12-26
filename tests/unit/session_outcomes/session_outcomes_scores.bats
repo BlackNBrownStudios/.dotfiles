@@ -726,6 +726,25 @@ rows() { cat "$SO_OUT"/*/*.jsonl | jq -s --arg s "sess-$1" 'map(select(.session_
   assert_line '1 held, 1 recurring, 1 no-baseline, 1 thin, 1 early (3d windows); 1 of 2 dream-sweep lessons carry a sig'
 }
 
+@test "lessons: a lesson file that does not read costs its own row and is named; --json, a share's source, fails (ar-10952)" {
+  lessons_fixture
+  ln -s "$SANDBOX/gone" "$SO_LESSONS_DIR/a.md"
+  run "$SUBJECT" lessons --days 3
+  assert_success
+  assert_line --partial '| held | proj | 2026-10-10 | 1/2 50% | 0/2 0% | Never killall node'
+  assert_line '1 held, 1 recurring, 1 no-baseline, 1 thin, 1 early (3d windows); 1 of 2 dream-sweep lessons carry a sig; a lesson file did not read'
+  run bash -c '"$1" lessons --cached --days 3 --json 2>/dev/null' _ "$SUBJECT"
+  assert_failure 1
+  assert_output ''
+  # negative control: every file reads, so nothing is named. The file holds a sig proj.md has too, so
+  # that lesson is now project a's: the windows kept for proj while a.md did not read are not its
+  rm "$SO_LESSONS_DIR/a.md"
+  grep 'Never killall' "$SO_LESSONS_DIR/proj.md" > "$SO_LESSONS_DIR/a.md"
+  run "$SUBJECT" lessons --days 3
+  refute_output --partial 'did not read'
+  assert_line --partial '| no-baseline | a | 2026-10-10 | 0/0 - | 0/0 - | Never killall node'
+}
+
 @test "lessons: a cached window is not scanned again; --cached reads only the cache; a bad arg is usage" {
   lessons_fixture
   run "$SUBJECT" lessons --cached --days 3 --json
@@ -738,6 +757,11 @@ rows() { cat "$SO_OUT"/*/*.jsonl | jq -s --arg s "sess-$1" 'map(select(.session_
   assert_equal "$(wc -l < "$SO_OUT/lesson-effect.jsonl")" 9
   run "$SUBJECT" lessons --days 0
   assert_failure 2
+  # a cache that does not read fails with no counts, never five early lessons
+  rm "$SO_OUT/lesson-effect.jsonl"; mkdir "$SO_OUT/lesson-effect.jsonl"
+  run bash -c '"$1" lessons --cached --days 3 --json 2>/dev/null' _ "$SUBJECT"
+  assert_failure 1
+  assert_output ''
 }
 
 @test "links: a PR whose body names the session's link, or its subagent's, is its PR, attributed by changed path" {

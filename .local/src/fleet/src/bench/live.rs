@@ -4,6 +4,7 @@
 
 use super::churn::{self, Churn};
 use super::kpi::{put, round_to, Obj};
+use super::kpi_why::{read, windows_of, Reads};
 use crate::clock::epoch;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
@@ -18,12 +19,12 @@ pub(super) fn prefix(f: &Path) -> Vec<Value> {
     json::values(&text)
 }
 
-/// `{k: {"7d": w(7), "28d": w(28)}}` for each key `w` returns, in its order.
-pub(super) fn windows(w: impl Fn(i64) -> Obj) -> Obj {
+/// `{k: {"7d": w(7), "28d": w(28)}}` for each key `w` returns, in its order, a null with its why.
+pub(super) fn windows(w: impl Fn(i64) -> Reads) -> Obj {
     let (a, b) = (w(7), w(28));
     a.into_iter()
         .zip(b)
-        .map(|((k, x), (_, y))| (k, Value::Obj(vec![("7d".into(), x), ("28d".into(), y)])))
+        .map(|((k, x), (_, y))| (k, Value::Obj(windows_of(x, y))))
         .collect()
 }
 
@@ -72,7 +73,7 @@ fn asks(text: &str, t: i64) -> Obj {
             .count();
         vec![(
             "human_answered_per_day".into(),
-            round_to(touch as f64 / d as f64, 1),
+            Ok(round_to(touch as f64 / d as f64, 1)),
         )]
     })
 }
@@ -113,28 +114,30 @@ fn sandbox(calls: &[Value], t: i64) -> Obj {
             0 => Value::Null,
             n => round_to(on as f64 * 100.0 / n as f64, 1),
         };
-        vec![("sandboxed_lane_pct".into(), pct)]
+        let none = "no named lane ran claude or codex";
+        vec![("sandboxed_lane_pct".into(), read(pct, none))]
     })
 }
 
 /// pool_kpi's value: the 7d then the 28d VictoriaMetrics answer's `-` series to 3 places, null
-/// when it is not a number; none with no answers (no pool knob) or one jq could not index.
+/// when it is not a number or there are no answers (no pool knob). A string in their place names the
+/// file the knob is in, which did not read; none with any other answer that is no object.
 fn pool(reads: &[Value]) -> Obj {
-    if reads.is_empty()
-        || reads
-            .iter()
-            .any(|v| !matches!(v, Value::Obj(_) | Value::Null))
-    {
+    if let Some(Value::Str(file)) = reads.first() {
+        let lost = || Err(format!("unread: {file}, which names the idle pools"));
+        let row = Value::Obj(windows_of(lost(), lost()));
+        return vec![("pool_busy_share".into(), row)];
+    }
+    let odd = |v: &Value| !matches!(v, Value::Obj(_) | Value::Null);
+    if reads.iter().any(odd) {
         return Vec::new();
     }
-    let v = |i: usize| match reads.get(i).and_then(|r| r.at("-").as_f64()) {
-        Some(x) if x.is_finite() => round_to(x, 3),
-        _ => Value::Null,
+    let v = |i: usize| match reads.get(i).map(|r| r.at("-").as_f64()) {
+        Some(Some(x)) if x.is_finite() => Ok(round_to(x, 3)),
+        Some(_) => Err("unread: VictoriaMetrics gave no cc:pool_busy average".into()),
+        None => Err("no idle pool is configured".into()),
     };
-    vec![(
-        "pool_busy_share".into(),
-        Value::Obj(vec![("7d".into(), v(0)), ("28d".into(), v(1))]),
-    )]
+    vec![("pool_busy_share".into(), Value::Obj(windows_of(v(0), v(1))))]
 }
 
 /// What kpi_live reads: each input already gathered, `None` for one that could not be read.
@@ -270,7 +273,7 @@ mod tests {
     #[test]
     fn a_report_merges_in_kpi_live_order() {
         let obj = |s: &str| json::parse(s).unwrap();
-        let i = Inputs {
+        let mut i = Inputs {
             comms: vec![obj(r#"{"comms_x":1}"#), obj("5")],
             judge: vec![],
             asks: None,
@@ -283,7 +286,12 @@ mod tests {
         };
         assert_eq!(
             report(&i, 0).to_json(),
-            r#"{"comms_x":3,"pool_busy_share":{"7d":0.123,"28d":null},"owner_debt":2}"#
+            r#"{"comms_x":3,"pool_busy_share":{"7d":0.123,"28d":null,"why":{"28d":"unread: VictoriaMetrics gave no cc:pool_busy average"}},"owner_debt":2}"#
+        );
+        i.pool = Some(vec![obj(r#""classes.json""#)]);
+        assert_eq!(
+            report(&i, 0).at("pool_busy_share").to_json(),
+            r#"{"7d":null,"28d":null,"why":{"7d":"unread: classes.json, which names the idle pools","28d":"unread: classes.json, which names the idle pools"}}"#
         );
     }
 }

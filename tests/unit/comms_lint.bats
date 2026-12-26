@@ -314,10 +314,10 @@ EOF
   echo buzzes_per_day_max=15 > "$KPI_THRESHOLDS"
   run "$SUBJECT" snapshot --date 2026-11-05
   assert_success
-  assert_output --partial "comms 2026-11-05: 7d 50% of 2 messages meet the standard, phone buzzed 0.3 times a day (most 15); lowest: page 50%."
+  assert_output --partial "comms 2026-11-05: 7d 50% of 2 messages meet the standard, phone buzzed 0.3 times a day (most 15); lowest: page 50%; not read, or not all of it: briefing, "
   run "$SUBJECT" kpi --json
   assert_success
-  assert_output '{"buzzes_per_day": {"7d": 0.3, "28d": 0.1}, "comms_pass_pct": {"7d": 50, "28d": 50}, "rows_pass_pct": {"7d": null, "28d": null}, "pages_held_per_day": {"7d": 0.0, "28d": 0.0}, "date": "2026-11-05"}'
+  assert_output '{"buzzes_per_day": {"7d": 0.3, "28d": 0.1}, "comms_pass_pct": {"7d": 50, "28d": 50}, "rows_pass_pct": {"7d": null, "28d": null, "why": {"7d": "no queue row to score", "28d": "no queue row to score"}}, "pages_held_per_day": {"7d": 0.0, "28d": 0.0}, "date": "2026-11-05"}'
   # an older day's file never wins over the newest
   python3 -c "import json,sys; d=json.load(open(sys.argv[1])); d['date']='2026-11-01'; json.dump(d, open(sys.argv[2],'w'))" \
     "$COMMS_SNAPSHOT_DIR/2026-11-05.json" "$COMMS_SNAPSHOT_DIR/2026-11-01.json"
@@ -352,6 +352,50 @@ EOF
   run "$SUBJECT" report --since 1d --channel pr-body
   assert_success
   assert_output --partial "source unreadable: gh search prs"
+  assert_line "Not read, or not all of it: pr-body"
+  refute_output --partial "No messages in the window"
+}
+
+@test "kpi: a null from a source that did not read says unread and names the channel, never a quiet window (ar-10952)" {
+  export COMMS_SNAPSHOT_DIR="$SANDBOX/comms" COMMS_CHANNELS="$SANDBOX/three.toml"
+  { printf '[channel.page]\nsource = { kind = "ledger", path = "~/.local/state/agent-notify/log" }\n'
+    printf '\n[channel.pr-body]\nsource = { kind = "gh" }\n'
+    printf '\n[channel.rows]\ngroup = "rows"\nsource = { kind = "command", cmd = ["reader"] }\n'
+  } > "$COMMS_CHANNELS"
+  why() { "$SUBJECT" kpi --json | jq -c '[.buzzes_per_day, .comms_pass_pct, .rows_pass_pct, .pages_held_per_day] | map(.why["7d"])'; }
+  # every source reads and holds nothing: nothing to measure, and no held page is 0, not null
+  local log="$HOME/.local/state/agent-notify/log"
+  mkdir -p "${log%/*}"; : > "$log"
+  gh_script 'echo "[]"'
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/reader"; chmod +x "$SANDBOX/bin/reader"
+  run "$SUBJECT" snapshot
+  assert_success
+  run why
+  assert_output '["no page in the notify log","no message to score","no queue row to score",null]'
+  # no log, no gh, a reader that fails, and a held log that is no file: each null names what did not read
+  rm "$log"; mkdir "$log.held"
+  gh_script 'exit 1'
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/reader"
+  run "$SUBJECT" snapshot
+  assert_success
+  run why
+  assert_output '["unread: page; no page in the notify log","unread: page, pr-body; no message to score","unread: rows; no queue row to score","unread: the held-page log"]'
+  # the held log alone: the report names it, and the page channel's own messages are not called unread
+  : > "$log"
+  run "$SUBJECT" report --since 1d --channel page
+  assert_success
+  assert_line 'Not read, or not all of it: page (held pages)'
+  run bash -c '"$1" report --since 1d --channel page --json 2>/dev/null | jq -c ".channels.page | [.unread, (.held_unread | length)]"' _ "$SUBJECT"
+  assert_output '[null,1]'
+}
+
+@test "report: a files source names a link to nothing and still reads its other files (ar-10952)" {
+  local shipped="$COMMS_CHANNELS"; export COMMS_CHANNELS="$SANDBOX/files.toml"
+  mkdir -p "$SANDBOX/asks"; echo 'A plain note.' > "$SANDBOX/asks/b.md"; ln -s "$SANDBOX/gone" "$SANDBOX/asks/a.md"
+  { sed -n '/^\[defaults\]/,/^$/p' "$shipped"
+    printf '[channel.note]\nsource = { kind = "files", glob = "%s/*.md" }\n' "$SANDBOX/asks"; } > "$COMMS_CHANNELS"
+  run bash -c '"$1" report --since 1d --json 2>/dev/null | jq -c ".channels.note | [.messages, .unread]"' _ "$SUBJECT"
+  assert_output "[1,[\"$SANDBOX/asks/a.md\"]]"
 }
 
 @test "report finds client updates under a job root at any depth" {
@@ -364,6 +408,23 @@ EOF
   assert_success
   run python3 -c "import json,sys; print(json.loads(sys.argv[1])['channels']['client-eod']['messages'])" "$output"
   assert_output 2
+}
+
+@test "a files source whose folder is missing or does not list is unread; an empty folder is a quiet window (ar-10952)" {
+  export COMMS_CHANNELS="$SANDBOX/files.toml" COMMS_SNAPSHOT_DIR="$SANDBOX/comms"
+  printf '[channel.status]\nsource = { kind = "files", glob = "~/s/*/x-*.md" }\n' > "$COMMS_CHANNELS"
+  mkdir "$HOME/s"
+  run "$SUBJECT" report --since 1d
+  assert_line "No messages in the window: status"
+  refute_output --partial "Not read"
+  rmdir "$HOME/s"
+  run "$SUBJECT" report --since 1d
+  assert_line "comms-lint: source unreadable: $HOME/s"
+  assert_line "Not read, or not all of it: status"
+  # a folder that does not list: a file here, since root lists any folder
+  : > "$HOME/s"
+  run "$SUBJECT" snapshot
+  assert_line --partial "; not read, or not all of it: status."
 }
 
 @test "the shipped channels.toml loads and every channel is listed" {
@@ -419,7 +480,13 @@ EOF
   run "$SUBJECT" report --since 1d
   assert_line --partial "1 messages, 100% meet the standard. 3 rows, 33% meet their notation."
   # A reader line that is not JSON, or has no time, is counted on stderr, never dropped in silence.
-  assert_line --partial "2 unreadable record(s) (not JSON, or no time) from reader --days 2"
+  assert_line --partial "source unreadable: 2 record(s) (not JSON, or no time) from reader --days 2"
+  # A reader that fails part way keeps the records it printed, and is named: they are not all of them.
+  sed -i 's/^printf .not json.*/exit 1/' "$SANDBOX/bin/reader"
+  run "$SUBJECT" report --since 1d --channel rows
+  assert_line --partial "source unreadable: reader --days 2"
+  assert_line --partial "3 rows, 33% meet their notation."
+  assert_line "Not read, or not all of it: rows"
   # A reader that cannot run says so on stderr, never a silent pass.
   rm "$SANDBOX/bin/reader"
   run "$SUBJECT" report --since 1d --channel rows

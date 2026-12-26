@@ -19,7 +19,7 @@ use super::io::{self, Cache, Temp};
 use super::verbs::cache;
 use super::{chain_run, conf, reads};
 use crate::bench::pipeline::{holds, view};
-use crate::bench::{board, chain_local, chain_view, kpi, oldest_request, sources_read, vals};
+use crate::bench::{board, chain_local, chain_view, kpi, oldest_request, sources_read};
 use crate::call::{strs, Call};
 use crate::clock;
 use crate::ere::Ere;
@@ -105,7 +105,26 @@ pub(super) fn chain(args: &[String]) -> i32 {
 /// parse.
 fn grade(keys: &str, counts: &str, t: i64) -> Option<Value> {
     let limits = json::parse(reads::kpi_limits().trim())?;
-    Some(kpi::counted(keys, vals::kv_json(counts), limits, t))
+    Some(counted(keys, counts, limits, t))
+}
+
+/// The rows of the counted-now `keys` alone, graded as kpi_json grades them, from the count's
+/// `key=value` lines.
+fn counted(keys: &str, counts: &str, limits: Value, t: i64) -> Value {
+    let g = kpi::Grade {
+        live: Value::Obj(Vec::new()),
+        limits,
+        counts: counts.to_string(),
+        live_keys: String::new(),
+        owner_keys: String::new(),
+        counted_keys: String::new(),
+        past: false,
+    };
+    let mut out = kpi::Obj::new();
+    for k in kpi::split(keys) {
+        kpi::put(&mut out, k, g.graded(k, g.counted_row(k), t));
+    }
+    Value::Obj(out)
 }
 
 /// `chain --check`'s verdict and evidence: the KPIs past their bound (exit 1), else the bounded ones

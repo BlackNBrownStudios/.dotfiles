@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # fleet-bench, the KPIs (lib/kpi.sh): the 7d and 28d windows, --check, --at and --trend, effect, vitals, tokens, startup, churn, pool, close-to-start and sizes.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
-# shard-seconds: 37 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 38 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 bats_require_minimum_version 1.5.0
@@ -189,6 +189,40 @@ ask_row() {
   assert_line '| revert_rate | - | - | max 0.1 | - |'
 }
 
+# A row whose null 7d or 28d has no reason, or a full row that carries one.
+WHY_GAPS='[to_entries[] | select((.value["7d"] == null or .value["28d"] == null) != (.value.why | type == "string" and test("^(7d|28d)(, 28d)?: ."))) | .key]'
+
+@test "kpi: every null 7d or 28d says why, in --json and under the table; a cannot reads apart from a failed read (ar-10952)" {
+  churn_fixture; kpi_fixture
+  ev added a1 "$(day 10)" s1 '{"origin": "plan"}' > "$BENCH_INGEST"
+  for n in 1 2 10; do day $n; done > "$SANDBOX/merges"
+  echo '{"runner_score_ask_sweep":{"7d":null,"28d":null,"why":{"7d":"no scored runs","28d":"3 scored runs, under the 30 a score needs"}},"judge_precision":{"7d":90,"28d":null}}' > "$JUDGEKPI"
+  BENCH_LESSONS_CMD='echo {"held":0,"recurring":0}' run "$SUBJECT" kpi --json
+  assert_success
+  local j=$output
+  assert_equal "$(jq -c "$WHY_GAPS" <<<"$j")" '[]'
+  assert_equal "$(jq -r .churn_merges_per_day.why <<<"$j")" "28d: the record is shorter than the window, it starts $(day 10)"
+  assert_equal "$(jq -r .runner_score_ask_sweep.why <<<"$j")" '7d: no scored runs; 28d: 3 scored runs, under the 30 a score needs'
+  assert_equal "$(jq -r .lesson_held_share.why <<<"$j")" '7d: no lesson with a sig has a verdict yet; 28d: counted at this run, no window'
+  assert_equal "$(jq -r .rework_verified_30d.why <<<"$j")" '7d, 28d: no merged PR has been watched for the whole rework window'
+  # a source that gave a null and no reason, and one that gave nothing, are named as unread
+  assert_equal "$(jq -r .judge_precision.why <<<"$j")" '28d: unread: no value and no reason from judge-eval kpi'
+  assert_equal "$(jq -r .buzzes_per_day.why <<<"$j")" '7d, 28d: unread: no value and no reason from comms-lint kpi (no snapshot, or a stale one)'
+  BENCH_LESSONS_CMD=false run "$SUBJECT" kpi
+  assert_success
+  assert_line 'Why a 7d or 28d reads `-`:'
+  assert_line --partial "churn_followups_per_pr: 28d: the record is shorter than the window, it starts $(day 10)"
+  assert_line '- runner_score_ask_sweep: 7d: no scored runs; 28d: 3 scored runs, under the 30 a score needs'
+  assert_line '- (now) rows: 28d: counted at this run, no window'
+  assert_line --regexp '^- [a-z0-9_, ]*lesson_held_share[a-z0-9_, ]*: 7d: unread: no value and no reason from its count in fleet-bench ledger; 28d: counted'
+  run "$SUBJECT" kpi --json --at $((T0 - 864000))
+  assert_success
+  assert_equal "$(jq -c "$WHY_GAPS" <<<"$output")" '[]'
+  assert_equal "$(jq -r .board_open.why <<<"$output")" '7d, 28d: not kept for a past time (--at)'
+  # negative control: the check names a row whose reason is gone
+  assert_equal "$(jq -c "del(.churn_merges_per_day.why) | $WHY_GAPS" <<<"$j")" '["churn_merges_per_day"]'
+}
+
 @test "kpi --at reads both windows as of T with the comms and counted-now KPIs null; --trend is one 7d row a day" {
   kpi_setup; kpi_fixture
   echo '{"buzzes_per_day":{"7d":63.1,"28d":28.5},"comms_pass_pct":{"7d":61,"28d":40}}' > "$COMMSKPI"
@@ -296,6 +330,29 @@ tok_fixture() {
               .hand_prompts_to_compact, .hand_responses_to_compact] | map(.["7d"])' <<<"$output"
   # the hand medians pool every listed session of the window's days, the day burn failed (no list) adds none
   assert_output '[100,100,2,0.52,0.1,0.01,0.4,0.5,44000,4,100]'
+}
+
+@test "kpi: a token-usage snapshot that does not parse drops its own day alone, and a null over it says unread (ar-10952)" {
+  kpi_setup; tok_fixture
+  local d; d=$(date -d "@$((T0 - 6 * 86400))" +%F)
+  echo '{torn' > "$HOME/.agent/token-usage/$d.json"
+  run "$SUBJECT" kpi --json
+  assert_success
+  assert_equal "$(jq -c '[.responses_per_merged_pr, .start_context_median] | map(.["7d"])' <<<"$output")" '[100,44000]'
+  # the torn day and an empty one are all there is
+  rm "$HOME"/.agent/token-usage/*.json
+  echo '{torn' > "$HOME/.agent/token-usage/$d.json"
+  : > "$HOME/.agent/token-usage/$(date -d "@$((T0 - 5 * 86400))" +%F).json"
+  run "$SUBJECT" kpi --json
+  assert_equal "$(jq -r .responses_per_merged_pr.why <<<"$output")" '7d, 28d: unread: 2 token-usage snapshot(s); no token-usage snapshot'
+  # a folder that does not list (a file here, since root lists any folder) is unread too
+  rm -r "$HOME/.agent/token-usage"; : > "$HOME/.agent/token-usage"
+  run "$SUBJECT" kpi --json
+  assert_equal "$(jq -r .responses_per_merged_pr.why <<<"$output")" '7d, 28d: unread: the token-usage folder; no token-usage snapshot'
+  # negative control: no file at all is no snapshot, not a failed read
+  rm "$HOME/.agent/token-usage"
+  run "$SUBJECT" kpi --json
+  assert_equal "$(jq -r .responses_per_merged_pr.why <<<"$output")" '7d, 28d: no token-usage snapshot'
 }
 
 @test "effect: a token lever gets a verdict from the snapshots before and after it" {
@@ -465,6 +522,13 @@ q2=sessions =x y= ' run "$SUBJECT" kpi --vitals --json
   } > "$ITEMS"
   run "$SUBJECT" kpi --json
   assert_equal "$(jq -c '.points_per_pr["7d"]' <<<"$output")" 4.67
+  # no landed PR is nothing to measure; a done listing that failed is a read, never a 0
+  cp "$ITEMS" "$ITEMS.landed"; : > "$ITEMS"
+  run "$SUBJECT" kpi --json
+  assert_equal "$(jq -r .points_per_pr.why <<<"$output")" '7d: no landed PR from a Claude source; 28d: counted at this run, no window'
+  mv "$ITEMS.landed" "$ITEMS"
+  BENCH_DONE_ITEMS_CMD=false run "$SUBJECT" kpi --json
+  assert_equal "$(jq -r .points_per_pr.why <<<"$output")" '7d: unread: no value and no reason from its count in fleet-bench ledger; 28d: counted at this run, no window'
   stub_vm 'exit 7'
   run "$SUBJECT" kpi --json
   assert_equal "$(jq -c '.points_per_pr["7d"]' <<<"$output")" null
@@ -798,8 +862,12 @@ esac'
   run grep -cF 'pool=~"unity|heavy"' "$SANDBOX/vm.log"
   assert_output 2
   : > "$SANDBOX/vm.log"
+  echo '{torn' > "$BENCH_CLASSES"
+  run "$SUBJECT" kpi --json
+  assert_equal "$(jq -r .pool_busy_share.why <<<"$output")" '7d, 28d: unread: classes.json, which names the idle pools'
   echo '{}' > "$BENCH_CLASSES"
   run "$SUBJECT" kpi --json
+  assert_equal "$(jq -r .pool_busy_share.why <<<"$output")" '7d, 28d: no idle pool is configured'
   run jq -c '.pool_busy_share | [.["7d"], .["28d"]]' <<<"$output"
   assert_output '[null,null]'
   run grep -c 'cc:pool_busy' "$SANDBOX/vm.log"

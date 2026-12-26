@@ -25,7 +25,6 @@
   {"file":".local/src/fleet-triage/lib/triage.sh","by":"keeps: the bench's own analytics (per-session and per-plan timings, CI reds per PR, forecasts, canary, triage and rule bookkeeping), no hub-core card figure","fns":{"board_upsert":6,"upsert_report":1,"triage_human":1,"triage_promote":1,"cause_loop":2,"triage_retire":2,"triage_act":1}},
   {"file":".local/src/fleet-triage/lib/canary-queue.sh","by":"keeps: the bench's own analytics (per-session and per-plan timings, CI reds per PR, forecasts, canary, triage and rule bookkeeping), no hub-core card figure","fns":{"canary_known_load":1,"canary_lane_queue":3,"canary_ablation_due":1}},
   {"file":".local/src/fleet-bench/lib/board.sh","by":"keeps: board counts each board's open agent rows by cleanup category (priority, stale doing, no detail, no brief, no points, no epic, age) and its doctor finding lines for the board-cleanup report, a census on demand (board_reads gathers them, the fleet-bench binary counts them, src/bench/board.rs); hub board has no per-board figure","fns":{"board_reads":1}},
-  {"file":".local/src/fleet-bench/lib/kpi.sh","by":"keeps: sums one token-usage snapshot's sessions by kind for the token KPIs, no card figure","fns":{"kpi_tokens":1}},
   {"file":".local/bin/agent-mqtt-publish","by":"keeps: the messages it sent, for its own log line","fns":{"main":1,"send_lines":1}}
  ]
 }

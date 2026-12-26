@@ -610,14 +610,16 @@ KPI_CHAIN=$(<"$BENCH_BIN/../lib/chain-kpis.conf")   # the chain KPIs, a list `fl
 # cost is the fleet's, not a session's. Each threshold is <kpi>_max or <kpi>_min.
 
 KPI_NOW="runners_bad failed_unexplained board_open board_days points_per_pr loop_dark $KPI_CHAIN cost_per_merged_item red_fix_min_p50 lesson_held_share worktrees_held worktrees_held_over_7d systems_no_skill"
-KPI_COMMS="buzzes_per_day comms_pass_pct rows_pass_pct pages_held_per_day"
-KPI_JUDGE="judge_errors judge_precision ask_answered_pct ask_unclear_pct judge_human_only_live_pct ask_human_only_pct dispatch_false_defer_pct review_precision review_recall"
-KPI_ASKS="human_answered_per_day"
-KPI_SANDBOX="sandboxed_lane_pct"
-KPI_POOL="pool_busy_share"
 KPI_CLOSE="close_to_start_p90_s"
-KPI_OWNERS="owner_debt unowned"
-KPI_CHURN="churn_merges_per_day churn_filed_per_closed churn_reopens_per_day churn_followups_per_pr"
+# The live KPIs in table order, a `<reader>: <keys>` line each: a null its reader gave no reason for names that reader.
+KPI_LIVE="comms-lint kpi (no snapshot, or a stale one): buzzes_per_day comms_pass_pct rows_pass_pct pages_held_per_day
+judge-eval kpi: judge_errors judge_precision ask_answered_pct ask_unclear_pct judge_human_only_live_pct ask_human_only_pct dispatch_false_defer_pct review_precision review_recall
+agent-ask list: human_answered_per_day
+the agentctl call log: sandboxed_lane_pct
+VictoriaMetrics: pool_busy_share
+the room log and the queue (only the fleet lease holder keeps the log): $KPI_CLOSE
+fleet-bench models: unrecorded_model_share
+the chain event log: churn_merges_per_day churn_filed_per_closed churn_reopens_per_day churn_followups_per_pr"
 # Each scored runner's runner_score_<name> is judge-eval's too, listed from its output and the
 # thresholds rather than here: the runner confs' SCORE= is the one list of lanes.
 

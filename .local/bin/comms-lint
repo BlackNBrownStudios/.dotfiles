@@ -246,37 +246,13 @@ def parse_since(s):
     return dt.timedelta(hours=n) if m.group(2) == "h" else dt.timedelta(days=n)
 
 
-def read_source(src, since):
+def read_source(src, since, unread):
     # The report lints what each source already recorded, so nothing logs twice.
-    """Yield (when, text, meta) for every message in a channel's source since `since`."""
+    """Yield (when, text, meta) for every message in a channel's source since `since`; what did not
+    read is added to `unread`, so no caller takes a failed read for a quiet window."""
     kind = src.get("kind")
     if kind == "ledger":
-        path = os.path.expanduser(src["path"])
-        try:
-            fh = open(path, encoding="utf-8", errors="replace")
-        except OSError:
-            return
-        last = None
-        with fh:
-            for line in fh:
-                parts = line.rstrip("\n").split("\t")
-                if len(parts) < 4:
-                    # A message written with a raw newline: its tail has no fields of its own.
-                    if last is not None and last >= since and line.strip():
-                        yield last, line.strip(), {"reject": "a line with no ledger fields (a message written with a raw newline)"}
-                    continue
-                try:
-                    when = dt.datetime.fromisoformat(parts[0])
-                except ValueError:
-                    continue
-                if when.tzinfo is None:
-                    when = when.astimezone()
-                last = when
-                if when < since:
-                    continue
-                title = parts[2]
-                yield when, parts[3].replace("\\n", "\n"), {
-                    "priority": parts[1], "title": title, "sender": title.split(":")[0].strip() or "?"}
+        yield from read_page_log(src, since, unread)
         return
     if kind == "gh":
         # Merged PRs whose bodies GitHub keeps: `gh search prs <query> --merged-at >=<day>`.
@@ -289,7 +265,7 @@ def read_source(src, since):
         except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
             prs = None
         if prs is None:
-            print(f"comms-lint: source unreadable: {' '.join(cmd[:4])} {src.get('query', '')}", file=sys.stderr)
+            unread.append(f"{' '.join(cmd[:4])} {src.get('query', '')}")
             return
         for pr in prs:
             when = dt.datetime.fromisoformat(pr["closedAt"].replace("Z", "+00:00"))
@@ -298,15 +274,28 @@ def read_source(src, since):
             yield when, pr.get("body") or "", {"path": f"{pr['repository']['name']}#{pr['number']}"}
         return
     if kind == "command":
-        yield from read_command(src, since)
+        yield from read_command(src, since, unread)
         return
-    for path in sorted(glob.glob(os.path.expanduser(src["glob"]), recursive=True)):
-        when = dt.datetime.fromtimestamp(os.path.getmtime(path)).astimezone()
-        if when < since:
-            continue
+    pattern = os.path.expanduser(src["glob"])
+    # glob takes a folder that is missing or does not list for one with no match.
+    root = os.path.dirname(re.split(r"[*?\[]", pattern, maxsplit=1)[0])
+    try:
+        os.scandir(root).close()
+    except OSError:
+        unread.append(root)
+        return
+    for path in sorted(glob.glob(pattern, recursive=True)):
         try:
+            when = dt.datetime.fromtimestamp(os.path.getmtime(path)).astimezone()
+            if when < since:
+                continue
             text = open(path, encoding="utf-8", errors="replace").read()
+        except FileNotFoundError:   # gone since the glob, or a link to nothing
+            if os.path.islink(path):
+                unread.append(path)
+            continue
         except OSError:
+            unread.append(path)
             continue
         if kind == "section":
             text = section(text, src["heading"])
@@ -324,6 +313,38 @@ def read_source(src, since):
         yield when, text, meta
 
 
+def read_page_log(src, since, unread):
+    """Yield each message of agent-notify's TSV ledger. A missing file is unread, unless the source is `optional`."""
+    path = os.path.expanduser(src["path"])
+    try:
+        fh = open(path, encoding="utf-8", errors="replace")
+    except OSError as e:
+        if not (src.get("optional") and isinstance(e, FileNotFoundError)):
+            unread.append(path)
+        return
+    last = None
+    with fh:
+        for line in fh:
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) < 4:
+                # A message written with a raw newline: its tail has no fields of its own.
+                if last is not None and last >= since and line.strip():
+                    yield last, line.strip(), {"reject": "a line with no ledger fields (a message written with a raw newline)"}
+                continue
+            try:
+                when = dt.datetime.fromisoformat(parts[0])
+            except ValueError:
+                continue
+            if when.tzinfo is None:
+                when = when.astimezone()
+            last = when
+            if when < since:
+                continue
+            title = parts[2]
+            yield when, parts[3].replace("\\n", "\n"), {
+                "priority": parts[1], "title": title, "sender": title.split(":")[0].strip() or "?"}
+
+
 def key_values(text):
     """The `key: value` lines of a flat record file (an ask)."""
     for line in text.splitlines():
@@ -332,7 +353,7 @@ def key_values(text):
             yield k, v.strip()
 
 
-def read_command(src, since):
+def read_command(src, since, unread):
     """Records from a stream's own reader: one JSON object per line."""
     now = dt.datetime.now().astimezone()
     subs = {"since": since.isoformat(timespec="seconds"), "since_date": since.date().isoformat(),
@@ -342,8 +363,10 @@ def read_command(src, since):
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=src.get("timeout", 120))
     except (OSError, subprocess.TimeoutExpired):
         res = None
-    if res is None or (res.returncode not in (0, 1) and not res.stdout):
-        print(f"comms-lint: source unreadable: {' '.join(cmd)}", file=sys.stderr)
+    # Each reader exits 0 when it has no record: a failure is no quiet window, and what it printed is not all of it.
+    if res is None or res.returncode:
+        unread.append(" ".join(cmd))
+    if res is None:
         return
     k_ts, k_text, k_path = src.get("ts", "ts"), src.get("text", "text"), src.get("path", "path")
     want, skip = src.get("select", {}), src.get("skip", {})
@@ -379,7 +402,7 @@ def read_command(src, since):
             meta["reject"] = str(rec["reject"])
         yield when, str(rec.get(k_text) or ""), meta
     if bad:
-        print(f"comms-lint: {bad} unreadable record(s) (not JSON, or no time) from {' '.join(cmd)}", file=sys.stderr)
+        unread.append(f"{bad} record(s) (not JSON, or no time) from {' '.join(cmd)}")
 
 
 def section(text, heading):
@@ -404,6 +427,15 @@ def short(code, detail):
     return code
 
 
+def held_pages(src, since, days, unread):
+    """The pages agent-notify's buzz budget held, each written to <ledger>.held at its asked priority. It
+    writes the first one it holds, so no file is none held; null when the file is there and did not read. That
+    goes in `unread`, the row's `held_unread`: the channel's own messages, so its pass rate, are whole without it."""
+    log = {**src, "path": src["path"] + ".held", "optional": True}
+    k = sum(1 for _, _, m in read_page_log(log, since, unread) if not m.get("reject"))
+    return {"held": None, "held_per_day": None} if unread else {"held": k, "held_per_day": round(k / days, 1)}
+
+
 def build_report(window, only, channels, ids, rcfg):
     since = dt.datetime.now().astimezone() - parse_since(window)
     days = max(parse_since(window).total_seconds() / 86400, 1 / 24)
@@ -420,7 +452,8 @@ def build_report(window, only, channels, ids, rcfg):
         codes, lengths, worst = collections.Counter(), [], []
         buzzed, buzz_by, quiet_buzz = 0, collections.Counter(), 0
         senders = collections.Counter()
-        for when, text, meta in read_source(src, since):
+        unread, held_unread = [], []
+        for when, text, meta in read_source(src, since, unread):
             pri = meta.get("priority")
             try:
                 f = ([("shape", meta["reject"])] if meta.get("reject")
@@ -445,19 +478,18 @@ def build_report(window, only, channels, ids, rcfg):
                     if any(c == "quiet-buzzed" for c, _ in f):
                         quiet_buzz += 1
         group = ch.get("group", "messages")
-        held = {}
-        if src.get("kind") == "ledger":
-            # agent-notify's buzz budget writes each page it held to <ledger>.held, at its asked priority.
-            k = sum(1 for _, _, m in read_source({**src, "path": src["path"] + ".held"}, since) if not m.get("reject"))
-            held = {"held": k, "held_per_day": round(k / days, 1)}
+        held = held_pages(src, since, days, held_unread) if src.get("kind") == "ledger" else {}
+        for what in unread + held_unread:
+            print(f"comms-lint: source unreadable: {what}", file=sys.stderr)
+        lost = {k: v for k, v in (("unread", unread), ("held_unread", held_unread)) if v}
         if not n:
-            out["channels"][name] = {"messages": 0, "group": group, **held}
+            out["channels"][name] = {"messages": 0, "group": group, **held, **lost}
             continue
         q = statistics.quantiles(lengths, n=10) if len(lengths) > 1 else [lengths[0]] * 9
         row = {"group": group, "messages": n, "passed": passed, "pass_pct": round(100 * passed / n), "p50_chars": int(statistics.median(lengths)),
                "p90_chars": int(q[8]), "findings": dict(codes.most_common(8)),
                "worst": [{"findings": w[0], "when": w[1], "from": w[2], "text": w[3]}
-                         for w in sorted(worst, key=lambda w: -w[0])[:3]]}
+                         for w in sorted(worst, key=lambda w: -w[0])[:3]], **lost}
         if src.get("kind") == "ledger":
             row.update({"buzzed": buzzed, "buzzed_per_day": round(buzzed / days, 1), **held,
                         "quiet_that_buzzed": quiet_buzz,
@@ -535,9 +567,13 @@ def print_report(out, since):
             print(f"  buzzed for a recovery or all-clear: {v['quiet_that_buzzed']}")
         for w in v["worst"]:
             print(f"  worst ({w['findings']} findings, {w['when']}, {w['from']}): {w['text'][:110]!r}")
-    empty = [k for k, v in out["channels"].items() if not v.get("messages")]
+    empty = [k for k, v in out["channels"].items() if not v.get("messages") and not v.get("unread")]
     if empty:
         print(f"\nNo messages in the window: {', '.join(empty)}")
+    lost = [k for k, v in out["channels"].items() if v.get("unread")]
+    lost += [f"{k} (held pages)" for k, v in out["channels"].items() if v.get("held_unread")]
+    if lost:
+        print(f"\nNot read, or not all of it: {', '.join(lost)}")
 
 
 def snapshot(day, channels, ids, rcfg):
@@ -575,7 +611,34 @@ def snapshot_line(snap):
     low = sorted(((v["pass_pct"], k) for k, v in w["channels"].items() if v.get("messages")))[:3]
     if low:
         line += "; lowest: " + ", ".join(f"{k} {p}%" for p, k in low)
+    lost = [k for k, v in w["channels"].items() if v.get("unread")]
+    if lost:
+        line += f"; not read, or not all of it: {', '.join(lost)}"
     return line + "."
+
+
+def snapshot_kpis(snap: dict) -> dict:
+    """The snapshot's windows keyed by fleet-bench KPI name, a null one's reason in the KPI's `why`, which
+    opens `unread:` with the channels it reads whose source did not read."""
+    ws = snap["windows"]
+
+    def kpi(k: str, none: str, reads) -> dict:
+        vals = {w: ws[w]["summary"].get(k) for w in SNAPSHOT_WINDOWS if w in ws}
+        why = {}
+        for w in (w for w, v in vals.items() if v is None):
+            lost = [n for n, c in ws[w]["channels"].items() if c.get("unread") and reads(n, c)]
+            why[w] = (f"unread: {', '.join(lost)}; " if lost else "") + none
+        return vals | ({"why": why} if why else {})
+
+    def group(g: str):
+        return lambda _, c: c.get("group", "messages") == g
+
+    return {"buzzes_per_day": kpi("buzzes_per_day", "no page in the notify log", lambda n, _: n == "page"),
+            "comms_pass_pct": kpi("pass_pct", "no message to score", group("messages")),
+            "rows_pass_pct": kpi("rows_pass_pct", "no queue row to score", group("rows")),
+            # No held page counts 0, so a null is the held log itself.
+            "pages_held_per_day": kpi("pages_held_per_day", "unread: the held-page log", lambda *_: False),
+            "date": snap["date"]}
 
 
 def main():
@@ -603,13 +666,7 @@ def main():
         age_h = (dt.datetime.now().timestamp() - snap["made_epoch"]) / 3600
         if age_h > SNAPSHOT_MAX_AGE_H:
             die(f"newest comms snapshot is {age_h:.0f}h old ({snap['date']}); a stale number is not a KPI", 1)
-        ws = snap["windows"]
-        # Keyed by fleet-bench KPI name: buzzes_per_day, comms_pass_pct, rows_pass_pct, pages_held_per_day.
-        print(json.dumps({kpi: {w: ws[w]["summary"].get(k) for w in SNAPSHOT_WINDOWS if w in ws}
-                          for kpi, k in (("buzzes_per_day", "buzzes_per_day"), ("comms_pass_pct", "pass_pct"),
-                                         ("rows_pass_pct", "rows_pass_pct"),
-                                         ("pages_held_per_day", "pages_held_per_day"))}
-                         | {"date": snap["date"]}))
+        print(json.dumps(snapshot_kpis(snap)))
         return 0
     if argv[:1] == ["report"]:
         ap = argparse.ArgumentParser(prog="comms-lint report")

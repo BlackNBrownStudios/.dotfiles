@@ -45,14 +45,13 @@ pub fn attr(r: &Reads) -> Result<Value, String> {
         format!("sum by (user_email) (increase(claude_code_cost_usage_USD_total[{days}d]))");
     let mut items_argv = words(r.items_cmd);
     items_argv.extend(["--since".into(), clock::local_day(t - days * 86400)]);
-    let (rows, pts, first, usd, holds, items_text) = std::thread::scope(|s| {
+    let (rows, pts, first, usd, holds, (items_rc, items_text)) = std::thread::scope(|s| {
         let rows = s.spawn(|| ok_text(&words(r.sources_cmd)));
         let pts = s.spawn(|| vm_map(r.vm, "account", &pts_q, t));
         let first = s.spawn(|| vm_map(r.vm, "account", &first_q, t));
         let usd = s.spawn(|| vm_map(r.vm, "user_email", &usd_q, t));
         let holds = s.spawn(|| ok_text(&words(r.holds_cmd)));
-        // a done read that fails is read for what it printed, as bash read its par file
-        let items = s.spawn(|| read_cached(r.cache, &items_argv).1);
+        let items = s.spawn(|| read_cached(r.cache, &items_argv));
         let read = "a source read panicked";
         (
             rows.join().expect(read),
@@ -83,7 +82,9 @@ pub fn attr(r: &Reads) -> Result<Value, String> {
         usd,
         harnesses: sources::harnesses(r.harnesses),
         outcomes,
-        items: board::values_in(&items_text, r.items_cmd)?,
+        items: (items_rc == 0)
+            .then(|| board::values_in(&items_text, r.items_cmd))
+            .transpose()?,
     };
     sources::report(&i)
 }
@@ -287,10 +288,14 @@ mod tests {
                 cache: None,
             })
         };
-        let j = r("true").unwrap();
+        let read = |items_cmd: &str| r(items_cmd).unwrap().at("read").to_json();
         assert_eq!(
-            j.at("read").to_json(),
-            r#"{"sources":false,"points":false,"points_start":false,"usd":false,"holds":false}"#
+            read("true"),
+            r#"{"sources":false,"points":false,"points_start":false,"usd":false,"holds":false,"items":true}"#
+        );
+        assert_eq!(
+            read("false"),
+            r#"{"sources":false,"points":false,"points_start":false,"usd":false,"holds":false,"items":false}"#
         );
         assert!(r("echo {").is_err(), "done items that are not JSON");
     }

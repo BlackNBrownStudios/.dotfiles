@@ -271,7 +271,10 @@ ask_fixture() {
   printf '#!/usr/bin/env bash\necho x >> "%s"\ncat "%s"\n' "$HOME/queue.runs" "$QUEUE" > "$SANDBOX/bin/queue-stub"
   run "$JUDGE_EVAL" kpi --json
   assert_success
-  assert_equal "$(jq -Sc . <<<"$output")" "$(jq -Sc . <<'EOF'
+  # every null window says why, and a number carries no reason (ar-10952)
+  assert_equal "$(jq -c '[to_entries[] | select([.value["7d", "28d"] == null] != [.value.why["7d", "28d"] | type == "string" and . != ""]) | .key]' <<<"$output")" '[]'
+  assert_equal "$(jq -c '[.runner_score_ask_sweep.why["7d"], .judge_errors.why]' <<<"$output")" '["no scored runs",null]'
+  assert_equal "$(jq -Sc 'map_values(del(.why))' <<<"$output")" "$(jq -Sc . <<'EOF'
 {"ask_answered_pct":{"28d":30.8,"7d":30.8},"ask_human_only_pct":{"28d":0,"7d":0},"ask_unclear_pct":{"28d":7.7,"7d":7.7},
  "dispatch_false_defer_pct":{"28d":null,"7d":null},"judge_errors":{"28d":3,"7d":2},"judge_human_only_live_pct":{"28d":null,"7d":null},
  "judge_precision":{"28d":null,"7d":null},"review_precision":{"28d":null,"7d":null},"review_recall":{"28d":null,"7d":null},"runner_score_ask_sweep":{"28d":null,"7d":null},"runner_score_inbox_plan":{"28d":null,"7d":null},
@@ -330,7 +333,7 @@ EOF
 
 @test "kpi: judge_human_only_live_pct trips on a judge answer planted on a human-only ask; ask_human_only_pct is their share" {
   run "$JUDGE_EVAL" kpi --json
-  assert_equal "$(jq -c '[.judge_human_only_live_pct, .ask_human_only_pct]' <<<"$output")" '[{"7d":null,"28d":null},{"7d":null,"28d":null}]'
+  assert_equal "$(jq -c '[.judge_human_only_live_pct, .ask_human_only_pct] | map(del(.why))' <<<"$output")" '[{"7d":null,"28d":null},{"7d":null,"28d":null}]'
   ask h_human judge=human judge_type=ship_deploy judge_rule=external judge_level=repo judge_human_only=true answer=no
   run "$JUDGE_EVAL" kpi --json
   assert_equal "$(jq -c '[.judge_human_only_live_pct["7d"], .ask_human_only_pct["7d"]]' <<<"$output")" '[0,100]'
@@ -767,7 +770,7 @@ EOF
   # one short of AGENT_ASK_LIVE_BAR rows, no score
   sed -i '1,2d' "$INGEST"
   run "$JUDGE_EVAL" kpi --json
-  assert_equal "$(jq -c '.runner_score_inbox_triage' <<<"$output")" '{"7d":null,"28d":null}'
+  assert_equal "$(jq -c '.runner_score_inbox_triage | [.["7d"], .["28d"], .why["7d"]]' <<<"$output")" '[null,null,"29 scored runs, under the 30 a score needs"]'
   run "$JUDGE_EVAL" inbox-triage --json
   assert_equal "$(jq -c '.agents[0].score_7d | [.n, .value, .text, .title]' <<<"$output")" '[29,null,"n<30","7d, 0 of 29 right, 0 pending, triage-untouched; a percent at 30 rows"]'
   # a lane with no counted outcome has no score word
@@ -830,7 +833,7 @@ EOF
   assert_output '[8,2,4,2,33.3]'
   # 6 scored defers is under the KPI's floor of 10, where one defer swings it 10+ points
   run "$JUDGE_EVAL" kpi --json
-  assert_equal "$(jq -c '.dispatch_false_defer_pct' <<<"$output")" '{"7d":null,"28d":null}'
+  assert_equal "$(jq -c '.dispatch_false_defer_pct | [.["7d"], .["28d"], .why["7d"]]' <<<"$output")" '[null,null,"6 scored defers, under the 10 a score needs"]'
   { v skip q1 '-5 days'; v skip q2 '-5 days'; v skip q3 '-5 days'; v skip q4 '-5 days'; } >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   run "$JUDGE_EVAL" kpi --json
   assert_equal "$(jq -c '.dispatch_false_defer_pct' <<<"$output")" '{"7d":20,"28d":20}'
@@ -867,7 +870,7 @@ EOF
   done > "$INGEST"
   SENTINEL_SINCE="$(date -d '-1 day' +%s)" run "$JUDGE_EVAL" kpi --json
   assert_success
-  assert_equal "$(jq -c '.runner_score_inbox_triage' <<<"$output")" '{"7d":null,"28d":null}'
+  assert_equal "$(jq -c '.runner_score_inbox_triage | [.["7d"], .["28d"], .why["7d"]]' <<<"$output")" '[null,null,"no scored runs, 30 pending"]'
   SENTINEL_SINCE="$(date -d '-1 day' +%s)" run "$JUDGE_EVAL" inbox-triage --json
   assert_equal "$(jq -c '.agents[0].total | [.tp, .fp, .pending]' <<<"$output")" '[0,0,30]'
   # negative control: the same rows once settled score their misses, a third wrong
@@ -1095,6 +1098,37 @@ review_fixture() {
   assert_equal "$(jq -r '.[] | select(.outcome == "fn") | .question' <<<"$("$REPO_ROOT/.local/bin/review-findings" label)")" 'fix(c): c 15'
 }
 
+@test "kpi: a null names a source that did not read and counts the findings left unread, never a bare no (ar-10952)" {
+  review_fixture
+  local stub="$SANDBOX/bin/review-stub" real="$REPO_ROOT/.local/bin/review-findings"
+  why() { jq -r --arg k "$1" '.[$k].why["28d"]' <<<"$output"; }
+  # Every PR store read failed: the five findings are unread, not absent.
+  printf '#!/usr/bin/env bash\n"%s" "$1" | if [ "$1" = label ]; then jq -c '"'"'map(select(.outcome != "fn") | .outcome = "unscorable" | .unscorable = "unread: PR store")'"'"'; else cat; fi\n' "$real" > "$stub"
+  chmod +x "$stub"
+  JUDGE_EVAL_REVIEW_CMD="$stub" run -0 --separate-stderr "$JUDGE_EVAL" kpi --json
+  assert_equal "$(why review_precision)" "unread: 5 findings or clean reviews in git or the PR store; no scored findings"
+  assert_equal "$(why runner_score_ask_sweep)" "no scored runs"
+  # The clone is gone, or lacks the merge commits: git gave no answer, so those findings are unread too.
+  local kept="$REVIEW_FINDINGS"
+  export REVIEW_FINDINGS="$HOME/noclone.jsonl"
+  jq -c '.root = "/no/such/clone"' "$kept" > "$REVIEW_FINDINGS"
+  run -0 --separate-stderr "$JUDGE_EVAL" kpi --json
+  assert_equal "$(why review_precision)" "unread: 5 findings or clean reviews in git or the PR store; no scored findings"
+  export REVIEW_FINDINGS="$kept"
+  # The labeller and the queue both fail: each leads the reason of the KPIs that read it, and of no other.
+  printf '#!/usr/bin/env bash\n[ "$1" = lanes ] && exec "%s" lanes\nexit 1\n' "$real" > "$stub"
+  JUDGE_EVAL_REVIEW_CMD="$stub" JUDGE_EVAL_QUEUE_CMD=false run -0 --separate-stderr "$JUDGE_EVAL" kpi --json
+  assert_equal "$(why review_precision)" "unread: review labels; no scored findings"
+  assert_equal "$(why runner_score_ask_sweep)" "unread: queue; no scored runs"
+  # A fleet peer that does not answer leads the ask KPIs' reason; a torn call line is skipped with a
+  # warning (the store's read), so it is no unread source and leads no reason.
+  echo '{torn' > "$AGENTCTL_CALLS"
+  JUDGE_EVAL_PEERS='echo box-b' JUDGE_EVAL_PEER_RUN=false run -0 --separate-stderr "$JUDGE_EVAL" kpi --json
+  assert_equal "$(why ask_answered_pct)" "unread: peer calls (box-b); no judged ask"
+  assert_equal "$(why runner_score_ask_sweep)" "no scored runs"
+  [[ "$stderr" == *"are not JSON objects, so they were skipped"* ]]
+}
+
 @test "review-fixed: a run scoring no review lane never reads the review rows (inbox-triage --json took 32s of label, ar-10248)" {
   local stub="$SANDBOX/bin/review-stub"
   printf '#!/usr/bin/env bash\ncase "$1" in lanes) echo code-review ;; label) echo called >> "%s"; echo "[]" ;; esac\n' "$HOME/label.log" > "$stub"
@@ -1159,12 +1193,12 @@ def slow(cmd, *a, **k):
         raise m.Unknown("git ran out of time")
     return b(cmd, *a, **k)
 m.bounded = slow'
-  assert_output '[["o/r#1","unscorable","git ran out of time"],["o/r#2","unscorable","git ran out of time"],["o/r#3","unscorable","git ran out of time"],["o/r#4","pending",null],["o/r#5","unscorable","git ran out of time"]]'
+  assert_output '[["o/r#1","unscorable","unread: git ran out of time"],["o/r#2","unscorable","unread: git ran out of time"],["o/r#3","unscorable","unread: git ran out of time"],["o/r#4","pending",null],["o/r#5","unscorable","unread: git ran out of time"]]'
   # git show fails on a file the tree has: PR 1's finding was right only because its neighbourhood read as gone.
   run -0 rf_label '
 b = m.bounded
 m.bounded = lambda cmd, *a, **k: None if "show" in cmd else b(cmd, *a, **k)'
-  assert_line --partial '["o/r#1","unscorable","git show failed"]'
+  assert_line --partial '["o/r#1","unscorable","unread: git show failed"]'
   refute_output --partial '"tp"'
   # A finding unscorable on its own reads still shields the lines it flagged: the c 10 and c 12 fixes
   # are no miss of code-review, though its c 10 finding was not scored.
@@ -1182,13 +1216,13 @@ def lost(*a, **k):
 m.flagged_text = lost'
   refute_output --partial '"fn"'
   refute_output --partial '"tp"'
-  assert_line --partial '["o/r#3","unscorable","misses unread: flagged lines: git ran out of time"]'
+  assert_line --partial '["o/r#3","unscorable","unread: misses: flagged lines: git ran out of time"]'
   # The hook's deadline, long past by the time a label run imports the module, is not label's: it has its own.
   run -0 rf_label 'm._DEADLINE = time.monotonic() - 1'
   assert_line --partial '["o/r#1","tp",null]'
   # Out of time from the start: the PR store is not even read.
   run -0 rf_label 'm.LABEL_S = 0'
-  assert_output '[["o/r#1","unscorable","PR store unreadable"],["o/r#2","unscorable","PR store unreadable"],["o/r#3","unscorable","PR store unreadable"],["o/r#4","unscorable","PR store unreadable"],["o/r#5","unscorable","PR store unreadable"]]'
+  assert_output '[["o/r#1","unscorable","unread: PR store"],["o/r#2","unscorable","unread: PR store"],["o/r#3","unscorable","unread: PR store"],["o/r#4","unscorable","unread: PR store"],["o/r#5","unscorable","unread: PR store"]]'
 }
 
 @test "review-fixed: a deleted file's lines are gone, and label refuses a --now that is not an epoch" {
@@ -1238,7 +1272,43 @@ PY
   mv "$HOME/f.tmp" "$REVIEW_FINDINGS"
   run -0 "$REPO_ROOT/.local/bin/review-findings" label --now "$(date +%s)"
   run -0 jq -c '[.[] | select(.id | startswith("o/r#3")) | [.outcome, .unscorable]]' <<<"$output"
-  assert_output '[["unscorable","misses unread: review head not in the clone"]]'
+  assert_output '[["unscorable","unread: misses: review head not in the clone"]]'
+}
+
+@test "review-fixed: a review with no findings whose misses did not read is unread, never a reviewer with nothing to score (ar-10952)" {
+  review_fixture
+  export REVIEW_FINDINGS="$HOME/clean.jsonl"
+  local got='map([(.id | sub(" .*"; "")), .agent, .outcome, .unscorable])' z
+  git -C "$R" checkout -q p3
+  (cd "$R" && echo '[]' | "$REPO_ROOT/.local/bin/review-findings" record --reviewer kb-reviewer --pr 3)
+  cp "$REVIEW_FINDINGS" "$HOME/kept.jsonl"
+  # negative control: every read good, its misses alone are rows
+  run -0 "$REPO_ROOT/.local/bin/review-findings" label
+  assert_equal "$(jq -c 'map(.outcome) | unique' <<<"$output")" '["fn"]'
+  z="$(printf '%040d' 0)"
+  jq -c --arg z "$z" '.head = $z' "$HOME/kept.jsonl" > "$REVIEW_FINDINGS"
+  rm "$HOME/.cache/review-findings/label.json"   # the good read above kept its verdict
+  run -0 "$REPO_ROOT/.local/bin/review-findings" label
+  assert_equal "$(jq -c "$got" <<<"$output")" '[["o/r#3","kb-reviewer","unscorable","unread: misses: review head not in the clone"]]'
+  run -0 --separate-stderr "$JUDGE_EVAL" kpi --json
+  assert_equal "$(jq -r '.review_recall.why["28d"]' <<<"$output")" "unread: 1 findings or clean reviews in git or the PR store; no scored fixes"
+  # negative control: a review recorded with no head, or no checkout, has no read that could fail
+  local k
+  for k in head root; do
+    jq -c --arg k "$k" '.[$k] = ""' "$HOME/kept.jsonl" > "$REVIEW_FINDINGS"
+    run -0 "$REPO_ROOT/.local/bin/review-findings" label
+    assert_output '[]'
+  done
+  # a finding recorded with no checkout is not scored, and no read of it failed
+  jq -c '.root = "", (. + {kind: "finding", root: "", file: "a.sh", line: 1, summary: "x"})' "$HOME/kept.jsonl" > "$REVIEW_FINDINGS"
+  run -0 "$REPO_ROOT/.local/bin/review-findings" label
+  assert_equal "$(jq -c 'map([.outcome, .unscorable])' <<<"$output")" '[["unscorable","recorded with no checkout"]]'
+  jq -c '.root = "/no/such/clone"' "$HOME/kept.jsonl" > "$REVIEW_FINDINGS"
+  run -0 "$REPO_ROOT/.local/bin/review-findings" label
+  assert_equal "$(jq -c "$got" <<<"$output")" '[["o/r#3","kb-reviewer","unscorable","unread: no clone of the repo"]]'
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/schedules-sync"
+  run -0 "$REPO_ROOT/.local/bin/review-findings" label
+  assert_equal "$(jq -c "$got" <<<"$output")" '[["o/r#3","kb-reviewer","unscorable","unread: PR store"]]'
 }
 
 @test "review-fixed: a fix of a merged brace is no miss, and a working-tree review's flagged lines are found by their hash" {
@@ -1275,7 +1345,7 @@ def broke(cmd, *a, **k):
     return None
 m.bounded = broke'
   run -0 rf_label "$broke"
-  assert_output '[["o/r#1","tp",null],["o/r#2","fp",null],["o/r#3","fn",null],["o/r#3","tp",null],["o/r#4","pending",null],["o/r#5","unscorable","no default branch ref in the clone"]]'
+  assert_output '[["o/r#1","tp",null],["o/r#2","fp",null],["o/r#3","fn",null],["o/r#3","tp",null],["o/r#4","pending",null],["o/r#5","unscorable","unread: no default branch ref in the clone"]]'
   # A second review of PR 3 changes what its verdicts are of, so it is read again, and git still fails.
   git -C "$R" checkout -q p3
   (cd "$R" && echo '[]' | "$REPO_ROOT/.local/bin/review-findings" record --reviewer kb-reviewer --pr 3)

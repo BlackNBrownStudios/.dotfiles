@@ -31,11 +31,12 @@ no_stderr() { "$@" 2>/dev/null; }
 # pool_reads <now> -> what pool_busy_share is read from: the time average of cc:pool_busy over
 # cc:pool_slots, summed over the pools fleet-dispatch's idle-pool rank term watches (BENCH_CLASSES
 # `idle_pool.pools`), sampled every 10m, over 7d then 28d, one VictoriaMetrics answer a line ({} for
-# one unread: a replay has no range answer); nothing with no knob. Read from VictoriaMetrics (vm_map):
+# one unread: a replay has no range answer); nothing with no knob, and the file's name as a string when it does not read. Read from VictoriaMetrics (vm_map):
 # Prometheus keeps about 52 h, so both windows read from it were the same 2-day number.
 pool_reads() {
-  local re q w d
-  re=$(prom_label_re "$(jq -c '.idle_pool.pools' "$BENCH_CLASSES" 2>/dev/null)")
+  local pools re q w d
+  pools=$(jq -ce '.idle_pool.pools // []' "$BENCH_CLASSES" 2>/dev/null) || { jq -nc --arg f "${BENCH_CLASSES##*/}" '$f'; return 0; }
+  re=$(prom_label_re "$pools")
   [ -n "$re" ] || return 0
   q="(sum(cc:pool_busy{pool=~\"$re\"}) / sum(cc:pool_slots{pool=~\"$re\"}))"
   for d in 7d 28d; do
@@ -68,15 +69,6 @@ kpi_unreadable() { bench_store kpi-unreadable --now "$(now)" <<<"$1"; }
 # kpi_canary -> the canary score rows file, or /dev/null when there are none
 kpi_canary() { [ -s "$CANARY" ] && printf '%s' "$CANARY" || printf /dev/null; }
 
-# kpi_tokens -> each nightly token-usage snapshot (agent-usage tokens snapshot is its one writer), cut
-# to the token KPIs' inputs, one a line; nothing when there are none
-kpi_tokens() {
-  local f=("$BENCH_TOKENS_DIR"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].json)
-  [ -e "${f[0]}" ] || return 0
-  jq -c '{date, merged_prs, compactions, hand_to_compact, context_split, reads, start_context_median, sessions: ([.by_kind[]?.sessions | numbers] | add),
-           totals: (.totals // {} | {responses, context, cache_write, tool_chars, tool_calls})}' "${f[@]}" 2>/dev/null || true
-}
-
 # unrecorded_kpi <now> -> {unrecorded_model_share: {7d, 28d, n}}: the `unrecorded` pairing's done and returned items over
 # every pairing's in each window, 7d the models window and 28d the same report over 28 days, held by
 # `unrecorded_model_share_max` (ar-10437).
@@ -85,19 +77,18 @@ unrecorded_kpi() {
   models_json "$1" "" 2>/dev/null | bench_store unrecorded-kpi --wide <(BENCH_QUEUE_DAYS=28 models_json "$1" "" 2>/dev/null) || echo '{}'
 }
 
-# kpi_store <op> <flag>... -> the store kpi op over the outcome, CI, canary and token rows it reads.
-kpi_store() { bench_store "$@" --outcomes <(outcomes_newest) --ci <(ci_claimed) --canary "$(kpi_canary)" --tokens <(kpi_tokens); }
+# kpi_store <op> <flag>... -> the store kpi op over the outcome, CI and canary rows and the token snapshots it reads.
+kpi_store() { bench_store "$@" --outcomes <(outcomes_newest) --ci <(ci_claimed) --canary "$(kpi_canary)" --tokens-dir "$BENCH_TOKENS_DIR"; }
 
-# kpi_json <now> <ledger counts> [live] -> one object keyed by KPI, in table order. live is
-# kpi_live's object, read now when not given. kpi --at gives {} and no counts, so the comms and the
-# counted-now KPIs read null: nothing records them as of a past time. chain gives {}: it keeps only
+# kpi_json <now> <ledger counts> [live] [past] -> one object keyed by KPI, in table order. live is
+# kpi_live's object, read now when not given. kpi --at gives {}, no counts and past, so the comms and the
+# counted-now KPIs read null and say so: nothing records them as of a past time. chain gives {}: it keeps only
 # counted-now rows.
 kpi_json() {
-  local cm=${3:-}
-  [ -n "$cm" ] || cm=$(kpi_live "$1")
+  local cm=${3:-$(kpi_live "$1")}
   kpi_store kpi-json --at "$1" \
-    --counts <(bench_store kv-json <<<"$2") --limits <(kpi_limits) --live <(printf '%s\n' "$cm") --counted-keys "$KPI_NOW" \
-    --live-keys "$KPI_COMMS $KPI_JUDGE $KPI_ASKS $KPI_SANDBOX $KPI_POOL $KPI_CLOSE unrecorded_model_share $KPI_CHURN" --owner-keys "$KPI_OWNERS"
+    --counts <(printf '%s\n' "$2") --limits <(kpi_limits) --live <(printf '%s\n' "$cm") --counted-keys "$KPI_NOW" \
+    --live-keys "$KPI_LIVE" --owner-keys "owner_debt unowned" ${4:+--past}
 }
 
 # kpi_trend <now> <days> -> one object a day, oldest first: {date, <kpi>: its 7d value as of that
@@ -397,7 +388,7 @@ cmd_kpi() {
     # shellcheck disable=SC2086  # KPI_CHECK_CHAIN is a space-separated key list
     [ -z "${KPI_CHECK_CHAIN:-}" ] || KPI_CHECK_COUNTS=$(bench_store chain-snapshot --now "$t" -- $KPI_CHECK_CHAIN) || KPI_CHECK_COUNTS=''
   fi
-  if [ -n "$at" ]; then t=$(kpi_json "$t" "" '{}'); else t=$(kpi_now "$t"); fi || return 1
+  if [ -n "$at" ]; then t=$(kpi_json "$t" "" '{}' past); else t=$(kpi_now "$t"); fi || return 1
   if [ -n "$check" ]; then
     # A scope that names no KPI is a typo, not a pass: a watch on it would never trip.
     t=$(jq -c --arg re "$re" 'with_entries(select(.key | test($re)))' <<<"$t") || { say "kpi: --check takes an ERE"; return 2; }
