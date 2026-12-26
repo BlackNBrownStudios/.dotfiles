@@ -220,8 +220,8 @@ step_cmds() {
   run cat "$SANDBOX/aq.add"
   # ar-7354: hc-1300, an untagged after-deploy apply, ran on razer-laptop, which has no ansible, age key or fleet ssh
   # ar-10195: a command step is a deploy-step job item, run with no Claude session
-  assert_line --index 0 "add --project dotfiles --priority high --from item:ship --slug $s1 --tags needs:cluster --mode job --run deploy-step $s1 check(deploy): notes projects --migrate game (left by o/.dotfiles#42)"
-  assert_line --index 1 "add --project dotfiles --priority high --from item:ship --slug $s2 --tags needs:cluster --mode job --run deploy-step $s2 check(deploy): systemctl --user restart notes-web (left by o/.dotfiles#42)"
+  assert_line --index 0 "add --project dotfiles --priority high --why deploy-step --from item:ship --slug $s1 --tags needs:cluster --mode job --run deploy-step $s1 check(deploy): notes projects --migrate game (left by o/.dotfiles#42)"
+  assert_line --index 1 "add --project dotfiles --priority high --why deploy-step --from item:ship --slug $s2 --tags needs:cluster --mode job --run deploy-step $s2 check(deploy): systemctl --user restart notes-web (left by o/.dotfiles#42)"
   # it goes in as agent-land's own pull: a board-only add went to the outbox and never ran (ar-5865)
   run grep -cx land "$SANDBOX/aq.pull"
   assert_output 2
@@ -242,7 +242,7 @@ step_cmds() {
   : >"$SANDBOX/aq.slugs"; echo 1 >"$SANDBOX/aq.add.rc"
   run "$LAND" 42 --item ship
   assert_success
-  assert_line --partial "deploy: not added (agent-queue: store locked): agent-queue add --project dotfiles --priority high --from item:ship --slug $s1 --tags 'needs:cluster' --mode job --run 'deploy-step $s1'"
+  assert_line --partial "deploy: not added (agent-queue: store locked): agent-queue add --project dotfiles --priority high --why deploy-step --from item:ship --slug $s1 --tags 'needs:cluster' --mode job --run 'deploy-step $s1'"
   assert_line 'landed #42'
 }
 
@@ -258,13 +258,13 @@ step_cmds() {
   assert_line "deploy: added $s1 as a session: notes projects --migrate game"
   assert_line 'landed #42'
   run cat "$SANDBOX/aq.add"
-  assert_output "add --project dotfiles --priority high --from item:ship --slug $s1 --tags needs:cluster check(deploy): notes projects --migrate game (left by o/.dotfiles#42)"
+  assert_output "add --project dotfiles --priority high --why deploy-step --from item:ship --slug $s1 --tags needs:cluster check(deploy): notes projects --migrate game (left by o/.dotfiles#42)"
   # NEGATIVE CONTROL: a refusal that is not the runner's (a locked store) is no reason to drop the job, so it is said with the job add
   rm "$SANDBOX/aq.norunner"; : >"$SANDBOX/aq.slugs"; : >"$SANDBOX/aq.add"; echo 1 >"$SANDBOX/aq.add.rc"
   run "$LAND" 42 --item ship
   assert_success
   refute_output --partial 'as a session'
-  assert_line --partial "deploy: not added (agent-queue: store locked): agent-queue add --project dotfiles --priority high --from item:ship --slug $s1 --tags 'needs:cluster' --mode job --run 'deploy-step $s1'"
+  assert_line --partial "deploy: not added (agent-queue: store locked): agent-queue add --project dotfiles --priority high --why deploy-step --from item:ship --slug $s1 --tags 'needs:cluster' --mode job --run 'deploy-step $s1'"
   run grep -c . "$SANDBOX/aq.add"
   assert_output 1
 }
@@ -279,7 +279,7 @@ step_cmds() {
   assert_success
   assert_line "deploy: added $s1 as a job (deploy-step $s1): agent-usage burn --since 2026-12-09"
   run cat "$SANDBOX/aq.add"
-  assert_line --index 0 "add --project dotfiles --priority high --from item:ship --slug $s1 --tags needs:cluster at:2026-12-10T09:00 --mode job --run deploy-step $s1 check(deploy): agent-usage burn --since 2026-12-09 (left by o/.dotfiles#42)"
+  assert_line --index 0 "add --project dotfiles --priority high --why deploy-step --from item:ship --slug $s1 --tags needs:cluster at:2026-12-10T09:00 --mode job --run deploy-step $s1 check(deploy): agent-usage burn --since 2026-12-09 (left by o/.dotfiles#42)"
   # NEGATIVE CONTROL: a bare at: and a month agent-queue would refuse, with a time or without, are no hold, so each line goes in whole and ungated, never lost
   assert_line --index 1 --partial "--tags needs:cluster check(deploy): at:  notes doctor (left by o/.dotfiles#42)"
   assert_line --index 2 --partial "--tags needs:cluster check(deploy): at:2026-13-10 notes check (left by o/.dotfiles#42)"
@@ -299,9 +299,9 @@ step_cmds() {
   assert_success
   assert_line "deploy: added $s1: Check the trading attempt."
   run cat "$SANDBOX/aq.add"
-  assert_line --index 0 "add --project dotfiles --priority high --from item:ship --slug $s1 --tags needs:cluster at:2027-01-21T00:00 check(deploy): Check the trading attempt. (left by o/.dotfiles#42)"
+  assert_line --index 0 "add --project dotfiles --priority high --why deploy-step --from item:ship --slug $s1 --tags needs:cluster at:2027-01-21T00:00 check(deploy): Check the trading attempt. (left by o/.dotfiles#42)"
   # the same check a week later is its own item; the same line twice is one
-  assert_line --index 1 "add --project dotfiles --priority high --from item:ship --slug $s2 --tags needs:cluster at:2027-01-28T00:00 check(deploy): Check the trading attempt. (left by o/.dotfiles#42)"
+  assert_line --index 1 "add --project dotfiles --priority high --why deploy-step --from item:ship --slug $s2 --tags needs:cluster at:2027-01-28T00:00 check(deploy): Check the trading attempt. (left by o/.dotfiles#42)"
   assert_equal "${#lines[@]}" 2
 }
 
@@ -317,7 +317,7 @@ step_cmds() {
   assert_success
   assert_line "deploy: added $sj as a job (deploy-step $sj): true"
   run cat "$SANDBOX/aq.add"
-  assert_line --index 0 "add --project dotfiles --priority high --from item:ship --slug $sj --tags needs:cluster --mode job --run deploy-step $sj check(deploy): true (left by o/.dotfiles#42)"
+  assert_line --index 0 "add --project dotfiles --priority high --why deploy-step --from item:ship --slug $sj --tags needs:cluster --mode job --run deploy-step $sj check(deploy): true (left by o/.dotfiles#42)"
   # NEGATIVE CONTROL: words, a backticked command in a sentence, a first word on no PATH and a clause after a comma stay sessions
   assert_line --index 1 --partial "--tags needs:cluster check(deploy): Check the hub shows"
   assert_line --index 2 --partial "--tags needs:cluster check(deploy): run \`notes doctor\`"
@@ -328,6 +328,11 @@ step_cmds() {
   run grep -m1 -F 'left this step for once its change is live: true' "$SANDBOX/aq.task"
   assert_success
   assert_output --regexp '^o/[.]dotfiles#42 \(merge [0-9a-f]+\) left this step for once its change is live: true$'
+  # and every step carries the brief the board's door asks of a row, six steps, six briefs (ar-11437)
+  run grep -c '^goal: the step has run' "$SANDBOX/aq.task"
+  assert_output 6
+  run grep -c "^check: the step's own output" "$SANDBOX/aq.task"
+  assert_output 6
   # the job's slug is the item agent-queue files (no "." from the repo name)
   assert_equal "$sj" "after-deploy-42-$(printf '%s' 'true' | sha1sum | cut -c1-7)-dotfiles"
   # ar-10657: the same command step of a repo that is not stowed (home-config, platform) is a job too, and its
@@ -382,7 +387,7 @@ step_cmds() {
   assert_line 'landed #42'
   run cat "$SANDBOX/aq.add"
   # hc-1337: an apply needs rbw, SOPS and the hosts' keys, which only this machine holds, so its item never goes to a worker
-  assert_output "add --project r --priority high --from item:ship --slug $s --tags needs:cluster check(deploy): $step (left by o/r#42)"
+  assert_output "add --project r --priority high --why deploy-step --from item:ship --slug $s --tags needs:cluster check(deploy): $step (left by o/r#42)"
   # ar-8836: the title's kind ends in no PR (kinds.json exit), so a clean run closed with none reads unrated, not no-pr (fleet src/queue/outcome.rs)
   kind=${output#* --tags needs:cluster }; kind=${kind%%(*}
   jq -e --arg k "$kind" '.[$k].exit // "pr" | . != "pr"' "$REPO_ROOT/.config/fleet-dispatch/kinds.json" >/dev/null || fail "after-merge items are $kind, whose exit is pr"
@@ -411,7 +416,7 @@ step_cmds() {
   refute_line --partial "is still queued"
   assert_line "after-merge: added $s: $step"
   run cat "$SANDBOX/aq.add"
-  assert_output "add --project r --priority high --from item:ship --slug $s --tags needs:cluster check(deploy): $step (left by o/r#42)"
+  assert_output "add --project r --priority high --why deploy-step --from item:ship --slug $s --tags needs:cluster check(deploy): $step (left by o/r#42)"
   # NEGATIVE CONTROL: a merge that changes no listed path queues no upgrade, earlier item or not
   rm -f "$SANDBOX/aq.add"
   printf '%s\n' apps/monitoring/kustomization.yaml >"$NOTES_FIXTURE/files"
@@ -437,12 +442,12 @@ step_cmds() {
   assert_line "after-merge: added $s1 as a job (deploy-step $s1): $cmd"
   assert_line "after-merge: added $s2: $words"
   run cat "$SANDBOX/aq.add"
-  assert_line --index 0 "add --project r --priority high --from item:ship --slug $s1 --tags needs:cluster --mode job --run deploy-step $s1 check(deploy): $cmd (left by o/r#42)"
+  assert_line --index 0 "add --project r --priority high --why deploy-step --from item:ship --slug $s1 --tags needs:cluster --mode job --run deploy-step $s1 check(deploy): $cmd (left by o/r#42)"
   # NEGATIVE CONTROL: a step in words stays a session, which works out what to run
-  assert_line --index 1 "add --project r --priority high --from item:ship --slug $s2 --tags needs:cluster check(deploy): $words (left by o/r#42)"
+  assert_line --index 1 "add --project r --priority high --why deploy-step --from item:ship --slug $s2 --tags needs:cluster check(deploy): $words (left by o/r#42)"
   # NEGATIVE CONTROL: a {role} template with no role-targets command stays a session, though it reads as one: its
   # roles (here all, from the inventory) are role-targets' to scope, never a wide apply run unchecked
-  assert_line --index 2 "add --project r --priority high --from item:ship --slug $s3 --tags needs:cluster check(deploy): ${tpl//\{role\}/all} (left by o/r#42)"
+  assert_line --index 2 "add --project r --priority high --why deploy-step --from item:ship --slug $s3 --tags needs:cluster check(deploy): ${tpl//\{role\}/all} (left by o/r#42)"
   # the job's task carries the line deploy-step reads its repo, merge and step from, and no Command: line
   run grep -m1 -F 'leaves this step for every merge that changes' "$SANDBOX/aq.task"
   assert_output --regexp "^o/r#42 \(merge [0-9a-f]+\) changed apps/monitoring/prometheus-rules.yaml, .* that changes apps/monitoring/: cd ansible && "
@@ -489,8 +494,8 @@ EOS
   # a role no play runs files no item: there is nothing to apply
   assert_line "after-merge: ghost reaches no host (no site.yml play applies it to an inventory host), so #42 adds no item for it"
   run cat "$SANDBOX/aq.add"
-  assert_output "add --project r --priority high --from item:ship --slug $(s ci-host) --tags needs:cluster --mode job --run deploy-step $(s ci-host) check(deploy): apply ansible role ci-host (left by o/r#42)
-add --project r --priority high --from item:ship --slug $(s time-sync) --tags needs:cluster --mode job --run deploy-step $(s time-sync) check(deploy): apply ansible role time-sync (left by o/r#42)"
+  assert_output "add --project r --priority high --why deploy-step --from item:ship --slug $(s ci-host) --tags needs:cluster --mode job --run deploy-step $(s ci-host) check(deploy): apply ansible role ci-host (left by o/r#42)
+add --project r --priority high --why deploy-step --from item:ship --slug $(s time-sync) --tags needs:cluster --mode job --run deploy-step $(s time-sync) check(deploy): apply ansible role time-sync (left by o/r#42)"
   # the job's task carries the line deploy-step reads its repo and merge from
   run grep -m1 -F 'leaves this step for every merge that changes' "$SANDBOX/aq.task"
   assert_output --regexp '^o/r#42 \(merge [0-9a-f]+\) changed .* leaves this step for every merge that changes [^ ]+: apply ansible role '

@@ -262,6 +262,33 @@ impl AfterMerge<'_> {
     }
 }
 
+/// The `agent-queue add` args for a step a merge left: high, from the landed item, and with the reason only a landing
+/// gives (`deploy-step`, notes-cli reasons.rs), plus `--mode job --run RUN` when it runs as a job.
+fn step_args<'a>(
+    project: &'a str,
+    from: &'a str,
+    slug: &'a str,
+    tags: &'a str,
+    run: Option<&'a str>,
+    text: &'a str,
+) -> Vec<&'a str> {
+    let mut args = vec![
+        "add",
+        "--project",
+        project,
+        "--priority",
+        "high",
+        "--why",
+        "deploy-step",
+    ];
+    args.extend(["--from", from, "--slug", slug, "--tags", tags]);
+    if let Some(run) = run {
+        args.extend(["--mode", "job", "--run", run]);
+    }
+    args.push(text);
+    args
+}
+
 impl Land {
     /// Each "After deploy: <step>" line of the merged PR's body is a step the PR leaves for once its change is live (a
     /// migration of the live store, a restart, a re-seed). Each is added as its own item on the landed item's project,
@@ -466,6 +493,10 @@ impl Land {
     /// row to its area system's standing epic, and after-merge is no system (hc-1842). A job the queue refuses for its
     /// runner (this host's stowed confs lag a runner conf that just merged) goes in again as a session, which runs any
     /// step: #6480 landed on hp-victus 13 minutes after deploy-step.conf merged and its step was lost (ar-10744).
+    /// A step that cannot start yet (an at: hold) is filed as a board row, through the outbox from a session. `--why
+    /// deploy-step` passes that row through the intake gate and has inbox-triage file it as written (DEPLOY_STEP_RE), and
+    /// the goal: and check: lines are the brief the agent board's door asks for. Why: with neither, triage's model shelved
+    /// each held step in improvements.md and it never ran (ar-5865, back with ar-10197, ar-11437).
     fn add_step(&self, project: &str, s: Step) {
         let Step {
             label,
@@ -483,27 +514,17 @@ impl Land {
             format!("item:{}", self.c.item),
             format!("deploy-step {slug}"),
         );
-        let text = format!("{title}\n\n{body}");
+        let text = format!("{title}\n\n{body}\ngoal: the step has run with its change live\ncheck: the step's own output, or a read of what it changed");
         let mut why = String::new();
         let r = loop {
-            let mut args = vec![
-                "add",
-                "--project",
+            let r = self.c.aq(&step_args(
                 project,
-                "--priority",
-                "high",
-                "--from",
                 &from,
-                "--slug",
                 &slug,
-                "--tags",
                 &tags,
-            ];
-            if job {
-                args.extend(["--mode", "job", "--run", &run]);
-            }
-            args.push(&text);
-            let r = self.c.aq(&args);
+                job.then_some(&run[..]),
+                &text,
+            ));
             if !job || !last(&r).starts_with("agent-queue: --run ") {
                 break r;
             }
@@ -522,7 +543,7 @@ impl Land {
             _ if format!("{}{}", r.out, r.err).contains("already in the queue") => println!("{label}: {slug} already queued: {step}"),
             _ => {
                 let mode = if job { format!(" --mode job --run '{run}'") } else { String::new() };
-                eprintln!("{label}: not added ({}): agent-queue add --project {project} --priority high --from {from} --slug {slug} --tags '{tags}'{mode} '{title}'", last(&r));
+                eprintln!("{label}: not added ({}): agent-queue add --project {project} --priority high --why deploy-step --from {from} --slug {slug} --tags '{tags}'{mode} '{title}' (in a session: re-run agent-land {}, since only a landing or the human gives that reason)", last(&r), self.c.pr);
             }
         }
     }

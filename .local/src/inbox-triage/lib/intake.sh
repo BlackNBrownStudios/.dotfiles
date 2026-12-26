@@ -81,8 +81,9 @@ intake_keep() {
 # file_typed <source> <raw> <text>: a typed line filed as written, `typed` its why; a dry run keeps
 # that as its answer. One the board's intake refuses waits in its inbox; one the agent
 # board's door refuses (no brief, size L, #plan) is left there for the planner. A writer's line
-# reaches here only as a fleet-bench keyed red (KEYED_JQ): its row lives on the agent board, where
-# triage reads it by key, and is no one's want, so it carries no channel, as route's does.
+# reaches here only as a fleet-bench keyed red (KEYED_JQ), whose row triage reads by key, or a step
+# a merge left (DEPLOY_STEP_RE): its row lives on the agent board and is no one's want, so it
+# carries no channel, as route's does.
 file_typed() {
   local to
   [ "$DRY" = 0 ] || printf '%s\x1f%s\x1f%s\x1f%s\0' "$1" "$2" "$3" '{"action":"typed"}' | intake_put

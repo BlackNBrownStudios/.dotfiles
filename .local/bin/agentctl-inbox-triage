@@ -173,6 +173,10 @@ SESSION_RE='(^|[[:space:]])#from/[^[:space:]]'
 # row by that title once its red clears, so it is filed as written, never retitled by the model
 # (ar-8344: check(alert) became check(security) and stayed open after its alert cleared).
 KEYED_JQ='sub("^(#[^[:space:]]+[[:space:]]+)+"; "") | test($key)'
+# A line agent-land filed for a step a merge left (merge_step_add) carries this reason. It is no
+# follow-up to judge either: it is filed as written, its #at/ hold and #needs/ kept. Why: the model
+# answered `improvement`, so a held After deploy: step never ran (ar-11437).
+DEPLOY_STEP_RE='(^|[[:space:]])#why/deploy-step([[:space:]]|$)'
 
 # INBOX_SIMILAR_TOP: how many of the closest open rows an inbox line is shown (`notes ptask similar`).
 : "${INBOX_SIMILAR_TOP:=10}"
@@ -344,7 +348,7 @@ pass() {
     lines="$(project_inbox "$p")" || { rc=1; continue; }
     joined="$(json_join "$all" "$lines")" && all=$joined || { say "$p: cannot add its inbox to the sweep"; proof_why "$p: cannot add its inbox to the sweep"; rc=1; }
   done < <(sort -u <<<"$inboxes")
-  all="$(jq -c --slurpfile seen <(printf '%s' "$seen") --arg re "$SESSION_RE" --arg key "$BOARD_KEY_ERE" "\$seen[0] as \$seen | [.[] | $fresh | .session = ((.text | test(\$re)) and (.text | $KEYED_JQ | not)) | .plan = (.text | test(\"(^|\\\\s)#plan(\\\\s|$)\"; \"i\"))]" <<<"$all")" || { say "cannot mark the sweep's lines"; proof_why "cannot mark the sweep's lines"; return 1; }
+  all="$(jq -c --slurpfile seen <(printf '%s' "$seen") --arg re "$SESSION_RE" --arg key "$BOARD_KEY_ERE" --arg step "$DEPLOY_STEP_RE" "\$seen[0] as \$seen | [.[] | $fresh | .session = ((.text | test(\$re)) and (.text | $KEYED_JQ | not) and (.text | test(\$step) | not)) | .plan = (.text | test(\"(^|\\\\s)#plan(\\\\s|$)\"; \"i\"))]" <<<"$all")" || { say "cannot mark the sweep's lines"; proof_why "cannot mark the sweep's lines"; return 1; }
   orc=0; known_lines "$all" || orc=$?; [ "$orc" -lt 2 ] || return 1; [ "$orc" = 0 ] || rc=1; all="$ROWREF_REST"   # a line naming a row on a board or a validate item (lib/rowref.sh)
   # Typed already (the CLI reads the row grammar, so this script holds no copy of it): `file` with no
   # --as files it as written. The model takes a session's follow-up instead (the typed path skips the

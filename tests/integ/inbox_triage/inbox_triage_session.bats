@@ -248,6 +248,60 @@ propose() {
   assert_output --partial 'pause menu flickers'
 }
 
+# after_deploy <at> <step>: the add agent-land's add_step (fleet land/run/after.rs) makes for a held After deploy: step,
+# through the real `agent-queue add` as agent-land's own caller, and the outbox line it leaves. The unit test
+# agent_land_partial_after_merge.bats pins that agent-land passes these args.
+after_deploy() {
+  ln -sf "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX/bin/agent-queue"
+  mkdir -p "$SANDBOX/repo"; git init -q "$SANDBOX/repo"
+  jq -n --arg d "$SANDBOX/repo" '{paths: {($d): "scratch"}, trackers: {scratch: {code: "sc", lab: "personal"}, other: {code: "ot", lab: "personal"}}}' >"$PROJECT_MAP_FILE"
+  local text
+  text="check(deploy): $2 (left by o/r#42)"$'\n\n'"o/r#42 (merge 0123456789ab) left this step for once its change is live: $2"$'\n'"goal: the step has run with its change live"$'\n'"check: the step's own output, or a read of what it changed"
+  AGENT_QUEUE_PROJECT_MAP="$PROJECT_MAP_FILE" AGENT_CALLER_FAKE='{"kind":"land"}' AGENT_QUEUE_ITEM=ship \
+    run agent-queue add --project scratch --priority high --why deploy-step --from item:ship --slug after-deploy-42-abcdef0-r --tags "needs:cluster at:$1" "$text"
+  assert_equal "$status" 5 || { echo "$output"; return 1; }
+}
+
+# ar-11437: home-config#2701's restart of the k3s server sat in improvements.md and never ran. The model answers
+# improvement here, as it did then, so a step that reaches it again is shelved and this fails.
+@test "deploy step: a held After deploy: line files its check(deploy) row with its start hold and brief, no model asked; a session's own line beside it is still an improvement (ar-11437)" {
+  sed -i '1i intake_gated = ["scratch"]' "$HOME/.config/notes/config.toml"
+  sheet '' ''
+  outbox ''
+  after_deploy 2099-01-01T09:00 'Restart the k3s server and read each node Ready'
+  run notes outbox list
+  assert_output --partial 'check(deploy): Restart the k3s server'
+  answer '{"n": 1, "action": "improvement", "why": "names no red"}'
+  run "$TRIAGE"
+  assert_success
+  assert_output --partial 'filed 1'
+  assert_output --partial 'improvements 0'
+  run grep -A12 'check(deploy): Restart the k3s server .*<!-- id:sc-' "$(agent_rows)"
+  assert_success
+  assert_line --index 0 --partial '#at/2099-01-01/0900'
+  assert_line --index 0 --partial '#needs/cluster'
+  assert_line --index 0 --partial '#high'
+  assert_output --partial 'goal: the step has run with its change live'
+  assert_output --partial "check: the step's own output"
+  [ ! -e "$PROJ/scratch/improvements.md" ] || fail "the step was shelved: $(cat "$PROJ/scratch/improvements.md")"
+  [ ! -e "$NOTES_FIXTURE/model.log" ] || fail "the model was asked about a deploy step"
+  # a session cannot give its own follow-up that reason, by either door, so none skips the model
+  local own='check(deploy): Reload the lobby page and look at it'
+  AGENT_CALLER_FAKE='{"kind":"session","item":"ship"}' run notes ptask scratch --owner agent add --why deploy-step -- "$own"
+  assert_failure
+  assert_output --partial 'the reason agent-land gives'
+  AGENT_CALLER_FAKE='{"kind":"session","item":"ship"}' run notes outbox add "#agent #p:scratch $own #high #why/deploy-step"
+  assert_failure
+  run notes outbox list
+  refute_output --partial 'Reload the lobby page'
+  # NEGATIVE CONTROL: the same words with no deploy-step reason go to the model, and its verdict stands
+  outbox '- [ ] #agent #p:scratch #from/ship check(deploy): Reload the lobby page and look at it #high #at/2099-01-01/0900\n'
+  run "$TRIAGE"
+  assert_success
+  assert_output --partial 'improvements 1'
+  grep -q 'Reload the lobby page' "$PROJ/scratch/improvements.md" || fail "the session's line was not kept as an improvement"
+}
+
 @test "session line: an improvement verdict keeps it in improvements.md, files no row, and leaves ideas.md byte for byte" {
   printf '# scratch - ideas\n\nmine, by hand\n' >"$PROJ/scratch/ideas.md"
   cp "$PROJ/scratch/ideas.md" "$BATS_TEST_TMPDIR/ideas.before"
