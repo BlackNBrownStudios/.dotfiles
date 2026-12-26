@@ -701,7 +701,6 @@ pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --arg
 @test "end to end: Checks green does not make a PR green while its dispatched gate is queued or red (ar-191)" {
   landed_fixture
   local oid old; oid="$(git -C "$SANDBOX/wt" rev-parse HEAD)" old="$(git -C "$SANDBOX/wt" rev-parse HEAD~1)"
-  export FLEET_MAIN_TTL=0
   ledger feat/x "[$(gate 'Tests (affected)' queued - "$oid" 5)]"
   open_pr PASS
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
@@ -761,7 +760,7 @@ pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --arg
   # red until the pool gate run it waits on finishes.
   landed_fixture
   local oid old; oid="$(git -C "$SANDBOX/wt" rev-parse HEAD)" old="$(git -C "$SANDBOX/wt" rev-parse HEAD~1)"
-  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache"
+  export MAIN_CACHE="$SANDBOX/cache"
   job 77 'Harness tests:success' 'Merge gate line:failure'
   ledger feat/x "[$(gate 'Tests (affected)' in_progress - "$oid" 5)]"; open_pr FAIL 77
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
@@ -796,7 +795,7 @@ pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --arg
 @test "end to end: a gate red the ledger stamped setup_only decides nothing, and a red job of such a run is gate-line only (ar-8346)" {
   landed_fixture
   local oid; oid="$(git -C "$SANDBOX/wt" rev-parse HEAD)"
-  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache"
+  export MAIN_CACHE="$SANDBOX/cache"
   su() { jq -c '. + {setupOnly: true}'; }
   # gate_ci: a red dispatched gate that failed only in setup is not CI red, as src/streaks.rs passes over it
   ledger feat/x "[$(gate 'Tests (affected)' completed failure "$oid" 5 | su)]"
@@ -848,7 +847,7 @@ pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --arg
   # item, held before a gate was dispatched, and Checks' Merge gate line stayed red.
   landed_fixture
   local oid; oid="$(git -C "$SANDBOX/wt" rev-parse HEAD)"
-  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache"
+  export MAIN_CACHE="$SANDBOX/cache"
   job 77 'Harness tests:success' 'Merge gate line:failure'
   ledger feat/x '[]'; open_pr FAIL 77
   chained_item review dep-item
@@ -885,7 +884,7 @@ pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --arg
 
 @test "end to end: a green PR whose item is after: an open prereq is WORKING waiting on it, not STALLED green-not-merged (ar-4420)" {
   landed_fixture
-  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache"
+  export MAIN_CACHE="$SANDBOX/cache"
   ledger feat/x '[]'; open_pr PASS
   chained_item review dep-item
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
@@ -935,7 +934,7 @@ validated_item() {
   # nudged agent-13 to land a PR agent-land refuses.
   landed_fixture
   local oid other=0123456789abcdef0123456789abcdef01234567; oid="$(git -C "$SANDBOX/wt" rev-parse HEAD)"
-  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache"
+  export MAIN_CACHE="$SANDBOX/cache"
   ledger feat/x '[]'; open_pr PASS
   validated_item running "validate-fix-wave-save-${oid:0:8}" queued
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
@@ -1391,7 +1390,7 @@ GH
   gh_script 'exit 1'
   touch "$LEDGER_DIR/FAIL"
   git init -q "$SANDBOX/one"; git -C "$SANDBOX/one" remote add origin git@github.com:o/one.git
-  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache"; CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"
+  export MAIN_CACHE="$SANDBOX/cache"; CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"
   run gate_ci "$SANDBOX/one" feat/x deadbeef PASS
   assert_output PASS
   grep -qx 'run ledger (one)' "$CACHE/unreadable"
@@ -1419,7 +1418,7 @@ GH
 
 @test "an open PR whose red jobs ran no steps is WORKING, waiting on billing; a job with a step is a real red (ar-2606)" {
   landed_fixture
-  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache"
+  export MAIN_CACHE="$SANDBOX/cache"
   ledger feat/x '[]'
   printf '{"conclusion":"failure","steps":[]}\n' > "$SANDBOX/job_90.json"; printf '{"conclusion":"failure","steps":[]}\n' > "$SANDBOX/job_91.json"
   job 92 'Run tests:failure'
@@ -1443,7 +1442,7 @@ GH
   # clone's gh failed it, the row went blind and close --self said "after: this pass could not read" until killed.
   bats_require_minimum_version 1.5.0
   landed_fixture
-  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache" SO_FORGEJO_HOSTS=fj.example
+  export MAIN_CACHE="$SANDBOX/cache" SO_FORGEJO_HOSTS=fj.example
   phases_plan '- [x] Phase 1: fix'
   ledger feat/x '[]'
   local g=(git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t)

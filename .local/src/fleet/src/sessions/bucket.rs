@@ -835,10 +835,10 @@ fn plan_blockers(f: &Facts, w: &mut Blockers) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn rule() -> Rule {
+    pub(crate) fn rule() -> Rule {
         Rule {
             idle_min: 10,
             stale_min: 120,
@@ -849,7 +849,7 @@ mod tests {
     }
 
     /// Facts from bash-style words: `b idle 0 0 0 30 1 ...`.
-    fn f(words: &str) -> Facts {
+    pub(crate) fn f(words: &str) -> Facts {
         Facts::new(
             &words
                 .split(' ')

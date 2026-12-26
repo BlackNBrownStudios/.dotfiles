@@ -5,17 +5,15 @@
 //! (item_open_prs, session_carried).
 
 use super::fills::repo_prs;
-use super::git::{self, age_secs, land, pass_fill};
+use super::git::{self, pass_fill};
 use super::handoffs;
 use super::pass::Pass;
+use super::runs::need_ledger;
 use crate::json::{self, Value};
-use crate::pr_ci::{Checks, Settings};
-use agent_core::files::nonempty;
 use agent_core::forge::remote::{self, Hosts};
 use agent_core::transcript::prs::Claim;
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 /// The repo's PRs as `{number, state, mergedAt}` objects. It keys on the repo the PR is in, not the
 /// cwd, since one session lands PRs in several. None for a repo the store cannot answer for.
@@ -121,10 +119,12 @@ pub fn session_prs(p: &Pass, claims: &[Claim], hosts: &Hosts) -> Option<String> 
 
 /// `repo \t number \t ci \t head_oid` of the last OPEN PR of `prs` (session_prs JSON) in a repo
 /// other than `dir`'s origin, or None: a session that works in one clone can open its PR from
-/// another (ar-349). A Forgejo PR (host/owner/repo) is skipped: gh cannot read its CI. Its CI is one
-/// `gh pr view` reused for `p.ttl` seconds across passes; a failed call (or an answer that is not a
-/// PR) adopts the PR with CI unknown (`-`), is not cached nor retried this pass, and is named
-/// unreadable so tick does not log the blink.
+/// another (ar-349). A Forgejo PR (host/owner/repo) is skipped. Its CI and head are the store row's,
+/// which `prs --checks` joins from the run ledger: `gh pr view`'s statusCheckRollup lists no run
+/// GitHub holds as pending, and such a PR read PASS (ar-11308). A head the ledger holds no run of
+/// (NONE: a prs-only repo, whose runs nothing syncs) is CI unknown (`-`), never green, and a ledger
+/// that cannot answer blinds the row (need_ledger). Dispatched gates and landing holds are not in
+/// it: runs::open_pr_ci folds those in, for a repo with a checkout.
 pub fn sibling_pr(p: &Pass, dir: &str, prs: &str) -> Option<String> {
     let own = git::origin_repo(dir).to_lowercase();
     let parsed = json::parse(prs)?;
@@ -140,59 +140,18 @@ pub fn sibling_pr(p: &Pass, dir: &str, prs: &str) -> Option<String> {
     if n.is_empty() || n == "null" {
         return None;
     }
-    let flat = repo.replace('/', "_");
-    let file = Path::new(p.main_cache).join(format!("view_{flat}_{n}.json"));
-    let failed = p.file(&format!("view_failed_{flat}_{n}"));
-    let fresh = nonempty(&file) && age_secs(&file).is_some_and(|a| a < p.ttl);
-    let view = if fresh {
-        std::fs::read_to_string(&file).ok()
-    } else if failed.is_file() {
-        None
-    } else {
-        gh_view(&repo, &n).inspect(|v| {
-            let _ = std::fs::create_dir_all(p.main_cache);
-            land(&file, &format!("{v}\n"));
-        })
+    let rows = json::parse(&repo_prs(p, &repo).unwrap_or_default());
+    let row = rows
+        .iter()
+        .flat_map(Value::items)
+        .find(|r| r.at("number").text() == n);
+    let cell = |k: &str| {
+        row.and_then(|r| r.at(k).as_str())
+            .filter(|c| !c.is_empty() && *c != "NONE")
+            .unwrap_or("-")
     };
-    let Some(view) = view else {
-        if !failed.is_file() {
-            let _ = std::fs::write(&failed, "");
-            p.unreadable(&format!("gh pr view {repo}#{n}"));
-        }
-        p.blind_row();
-        return Some(format!("{repo}\t{n}\t-\t-"));
-    };
-    let oid = json::parse(&view)
-        .map(|v| v.at("headRefOid").clone())
-        .filter(Value::truthy)
-        .map_or("-".to_string(), |o| o.text());
-    Some(format!("{repo}\t{n}\t{}\t{oid}", ci_of(&view)))
-}
-
-/// `gh pr view N --repo R --json statusCheckRollup,headRefOid`, when it answers with a PR.
-fn gh_view(repo: &str, n: &str) -> Option<String> {
-    let o = crate::output(
-        Command::new("gh")
-            .args(["pr", "view", n, "--repo", repo])
-            .args(["--json", "statusCheckRollup,headRefOid"])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null()),
-    )
-    .ok()
-    .filter(|o| o.status.success())?;
-    let view = String::from_utf8_lossy(&o.stdout)
-        .trim_end_matches('\n')
-        .to_string();
-    json::parse(&view)?.get("headRefOid")?;
-    Some(view)
-}
-
-/// The CI of a `gh pr view` answer: PASS, FAIL, PENDING or NONE, `-` when it does not read.
-fn ci_of(view: &str) -> &'static str {
-    let set = Settings::from_env();
-    json::parse(view)
-        .and_then(|v| Checks::read(&v, &set).ok().map(|c| c.ci()))
-        .unwrap_or("-")
+    need_ledger(p, &repo, cell("branch"));
+    Some(format!("{repo}\t{n}\t{}\t{}", cell("ci"), cell("head_sha")))
 }
 
 /// `\bphases? <word> of ` in a task, case-blind: the item holds a phase of a plan.
@@ -369,6 +328,8 @@ pub fn session_carried(p: &Pass, q: &str, w: [&str; 4], now: i64) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::bucket::session_bucket;
+    use super::super::bucket::tests::{f, rule};
     use super::super::fills::tests::{calls, clone_of, pass, sync};
     use super::*;
     use crate::test_util::Scratch;
@@ -680,10 +641,10 @@ mod tests {
             r#"[{"repo":"git.example.test/o/audio","number":12,"state":"MERGED","merged_at":"2026-10-30T12:00:00Z"}]"#
         );
         assert_eq!(calls(&s.0), "prs git.example.test/o/audio --checks\n");
-        // gh cannot read a Forgejo PR's CI: it is never adopted as a sibling, so never viewed
+        // a Forgejo PR is never adopted as a sibling, so its repo is not read for one
         let prs = r#"[{"repo":"git.example.test/o/audio","number":13,"state":"OPEN"}]"#;
         assert_eq!(sibling_pr(&p, &format!("{c}/one-missing"), prs), None);
-        assert!(!s.0.join("view_failed_git.example.test_o_audio_13").exists());
+        assert_eq!(calls(&s.0), "prs git.example.test/o/audio --checks\n");
     }
 
     #[test]
@@ -742,47 +703,87 @@ mod tests {
         assert_eq!(reads(&s.0, "prs "), 1);
     }
 
+    /// The bucket of a clean session idle 30 minutes whose row holds the PR of a sibling_pr row.
+    fn bucket_of(row: &str) -> String {
+        let c: Vec<&str> = row.split('\t').collect();
+        let facts = format!("idle 0 0 0 30 1 0 0 {} OPEN {} 1", c[1], c[2]);
+        session_bucket(&f(&facts), &rule())
+    }
+
     #[test]
-    fn sibling_pr_takes_the_last_open_pr_of_another_repo_with_ci_from_its_cached_view() {
+    fn sibling_pr_takes_the_last_open_pr_of_another_repo_with_ci_from_the_run_ledger() {
         let s = Scratch::new("own-sibling-pr");
-        let ss = sync(&s.0, "exit 1");
-        let pass_dir = s.0.join("pass");
-        let main = s.0.join("main");
-        std::fs::create_dir_all(&pass_dir).unwrap();
-        std::fs::create_dir_all(&main).unwrap();
-        let view = r#"{"headRefOid":"abc123","statusCheckRollup":[{"conclusion":"SUCCESS"},{"state":"PENDING"}]}"#;
-        std::fs::write(main.join("view_o_three_3.json"), view).unwrap();
-        let (c, m) = (
-            pass_dir.to_string_lossy().into_owned(),
-            main.to_string_lossy().into_owned(),
+        // the store's rows as `prs --checks` joins them with the run ledger: o/three#3's head run is
+        // held as pending beside a passed gate guard, o/four#4 passed, o/five's runs nothing syncs
+        let ss = sync(
+            &s.0,
+            r#"[ "$1" != runs ] || { echo '[]'; exit; }
+case "$2" in
+o/three) echo '[{"number":2,"state":"OPEN","ci":"PASS","head_sha":"old"},{"number":3,"state":"OPEN","ci":"PENDING","head_sha":"abc123"}]' ;;
+o/four) echo '[{"number":4,"state":"OPEN","ci":"PASS","head_sha":"def456"}]' ;;
+o/five) echo '[{"number":5,"state":"OPEN","ci":"NONE","head_sha":"fed789"}]' ;;
+*) exit 1 ;; esac"#,
         );
-        let p = Pass {
-            main_cache: &m,
-            ..pass(&c, &ss)
-        };
+        let c = s.0.to_string_lossy().into_owned();
+        let p = pass(&c, &ss);
         let one = clone_of(&s.0, "one", "git@github.com:o/One.git");
         // o/one is this clone's own repo (GitHub names are case-blind), and o/two's PR is not open
         let prs = r#"[{"repo":"o/one","number":5,"state":"OPEN"},{"repo":"o/three","number":3,"state":"OPEN"},{"repo":"o/two","number":9,"state":"MERGED"}]"#;
-        let want = Some("o/three\t3\tPENDING\tabc123".to_string());
+        let held = sibling_pr(&p, &one, prs).unwrap();
+        assert_eq!(held, "o/three\t3\tPENDING\tabc123");
+        assert_eq!(bucket_of(&held), "WORKING PR #3 CI running");
+        // control: a green one is the STALLED row a held one read as (ar-11308)
+        let green = r#"[{"repo":"o/four","number":4,"state":"OPEN"}]"#;
+        let green = sibling_pr(&p, &one, green).unwrap();
+        assert_eq!(green, "o/four\t4\tPASS\tdef456");
+        assert_eq!(bucket_of(&green), "STALLED PR #4 green, not merged");
+        // a head the ledger holds no run of is unknown, never green
+        let none = r#"[{"repo":"o/five","number":5,"state":"OPEN"}]"#;
+        let none = sibling_pr(&p, &one, none).unwrap();
+        assert_eq!(none, "o/five\t5\t-\tfed789");
         assert_eq!(
-            sibling_pr(&p, &one, prs),
-            want,
-            "a fresh view is reused, never asked"
+            bucket_of(&none),
+            "STALLED PR #5 open, CI unknown, not merged"
         );
         let own = r#"[{"repo":"o/one","number":5,"state":"OPEN"}]"#;
         assert_eq!(sibling_pr(&p, &one, own), None);
         // the store's state decides what is open: a merged or closed PR is never adopted
         let shut = r#"[{"repo":"o/three","number":3,"state":"MERGED"},{"repo":"o/four","number":4,"state":"CLOSED"}]"#;
         assert_eq!(sibling_pr(&p, &one, shut), None);
-        // a view that failed this pass is not asked again: CI unknown (-), the row blind
-        std::fs::write(pass_dir.join("view_failed_o_three_3"), "").unwrap();
-        let stale = Pass { ttl: 0, ..p };
-        let unknown = Some("o/three\t3\t-\t-".to_string());
-        assert_eq!(sibling_pr(&stale, &one, prs), unknown);
-        assert!(pass_dir.join("blind_row").exists());
-        assert!(
-            !pass_dir.join("unreadable").exists(),
-            "named once, by the failed view"
-        );
+        // each repo's ledger answered, so no row is blind
+        assert!(!s.0.join("blind_row").exists());
+    }
+
+    #[test]
+    fn sibling_pr_blinds_the_row_when_the_run_ledger_cannot_answer_for_its_repo() {
+        // rc of `runs`, what the pass names unreadable, whether the row is blind
+        for (rc, named, blind) in [
+            (1, "run ledger (three)\n", true),
+            (5, "run ledger: rate limited\n", true),
+            (3, "", false), // a repo the ledger does not sync is an answer
+        ] {
+            let s = Scratch::new(&format!("own-sibling-ledger-{rc}"));
+            let ss = sync(
+                &s.0,
+                &format!(
+                    r#"[ "$1" != runs ] || {{ echo 'ledger down: rate limited' >&2; exit {rc}; }}
+echo '[{{"number":3,"state":"OPEN","branch":"feat/x","ci":"PASS","head_sha":"abc123"}}]'"#
+                ),
+            );
+            let c = s.0.to_string_lossy().into_owned();
+            let p = pass(&c, &ss);
+            let one = clone_of(&s.0, "one", "git@github.com:o/one.git");
+            let prs = r#"[{"repo":"o/three","number":3,"state":"OPEN"}]"#;
+            for _ in 0..2 {
+                assert_eq!(
+                    sibling_pr(&p, &one, prs).as_deref(),
+                    Some("o/three\t3\tPASS\tabc123")
+                );
+            }
+            let unread = std::fs::read_to_string(s.0.join("unreadable")).unwrap_or_default();
+            assert_eq!(unread, named, "rc {rc}");
+            assert_eq!(s.0.join("blind_row").exists(), blind, "rc {rc}");
+            assert_eq!(reads(&s.0, "runs o/three --branch feat/x"), 1);
+        }
     }
 }

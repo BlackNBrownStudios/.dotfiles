@@ -123,7 +123,6 @@ pub struct Conf {
     stale_hours: String,
     grace_h: String,
     overdue_min: String,
-    ttl: String,
     pub bench: String,
     pub panel: String,
     sync: String,
@@ -187,7 +186,6 @@ impl Conf {
             stale_hours: ENV.value("MAIN_STALE_HOURS"),
             grace_h: ENV.value("FLEET_LABEL_GRACE_H"),
             overdue_min: ENV.value("FLEET_OVERDUE_MIN"),
-            ttl: ENV.value("FLEET_MAIN_TTL"),
             bench: ENV.value("FLEET_BENCH"),
             panel: ENV.value("AGENT_PANEL"),
             sync: env_set("SCHEDULES_SYNC").unwrap_or_else(|| bin("schedules-sync")),
@@ -249,7 +247,6 @@ impl Conf {
             queue_label: &self.queue_label,
             map: &self.map,
             lib_dir: &self.lib_dir,
-            ttl: whole("FLEET_MAIN_TTL", &self.ttl)? as u64,
             gated_re: &self.gated_re,
         })
     }
@@ -410,11 +407,7 @@ mod tests {
             assert!(!v.is_empty() && ENV.of(k).is_some(), "{l}");
         }
         assert_eq!(ENV.of("NO_SUCH_KEY"), None);
-        for k in [
-            "FLEET_MAIN_TTL",
-            "FLEET_SHELL_STALE_MIN",
-            "FLEET_LABEL_GRACE_H",
-        ] {
+        for k in ["FLEET_SHELL_STALE_MIN", "FLEET_LABEL_GRACE_H"] {
             whole(k, &ENV.of(k).unwrap()).unwrap();
         }
         assert!(ENV.of("NOTES_DIR").unwrap().ends_with("/.notes"));

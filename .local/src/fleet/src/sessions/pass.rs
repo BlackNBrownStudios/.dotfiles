@@ -34,8 +34,6 @@ pub struct Pass<'a> {
     /// Where the shared bash libs are. One rule is still read from them: a branch's dirty and ahead
     /// paths (fleet-worker-panel.sh).
     pub lib_dir: &'a str,
-    /// Seconds a gh answer is reused across passes (FLEET_MAIN_TTL).
-    pub ttl: u64,
     /// The tag ERE of a board row that waits on a gate (plan-phases.sh BOARD_GATED_RE).
     pub gated_re: &'a str,
 }

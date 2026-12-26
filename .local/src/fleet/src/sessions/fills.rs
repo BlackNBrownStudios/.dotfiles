@@ -229,7 +229,6 @@ pub(crate) mod tests {
             queue_label: "landing-queue",
             map: "",
             lib_dir: "",
-            ttl: 300,
             gated_re: "^(after|pr)/",
         }
     }

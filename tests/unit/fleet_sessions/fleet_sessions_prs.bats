@@ -88,27 +88,21 @@ load 'common'
   printf '#!/usr/bin/env bash\necho %q\n' \
     "{\"target\":\"lab/s1:1\",\"pane\":\"lab/%7\",\"status\":\"idle\",\"plan_mode\":false,\"session_id\":\"sid-9\",\"cwd\":\"$SANDBOX/wt\",\"idle_since\":$since,\"context_tokens\":5,\"plan_file\":\"\",\"transcript\":\"$SANDBOX/t.jsonl\"}" \
     > "$SANDBOX/bin/agent-panel"
-  # The cwd's repo has no PR for feat/x; o/other's #42 is open with the CI in $SANDBOX/ci.
-  printf -- '-\t42\tOPEN\tNONE\t-\t-\n' > "$LEDGER_DIR/prs_o_other.tsv"
-  gh_script <<'SH'
-case "$*" in
-  api*) echo "[]" ;;
-  *"pr view 42 --repo o/other"*) printf '{"headRefOid":"feedface0000beef","statusCheckRollup":[{"conclusion":"%s"}]}\n' "$(cat "$SANDBOX/ci")" ;;
-esac
-SH
+  # The cwd's repo has no PR for feat/x; o/other's #42 is open with the CI the run ledger gives its head.
+  other_pr() { printf -- '-\t42\tOPEN\t%s\tfeedface0000beef\t-\n' "$1" > "$LEDGER_DIR/prs_o_other.tsv"; }
+  gh_script 'case "$*" in api*) echo "[]" ;; *) exit 1 ;; esac'
   printf '#!/usr/bin/env bash\n' > "$SANDBOX/bin/fleet-assess"
   printf '#!/usr/bin/env bash\n' > "$SANDBOX/bin/fleet-bench"
   chmod +x "$SANDBOX/bin/fleet-assess" "$SANDBOX/bin/fleet-bench"
-  export SANDBOX XDG_CACHE_HOME="$SANDBOX/xdg"
 
-  echo FAILURE > "$SANDBOX/ci"
+  other_pr FAIL
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   assert_success
   [ "$(jq -c '[.bucket, .reason, .pr, .pr_state, .ci, .conflicts]' <<<"$output")" = '["STALLED","PR o/other#42 CI red","42","OPEN","FAIL",null]' ]
   [ "$(jq -r .fact <<<"$output")" = 'STALLED PR o/other#42 CI red @feat/x@feedface0000' ]
   [ "$(jq -c .blockers <<<"$output")" = '["PR o/other#42 open, CI FAIL","no plan file and nothing merged"]' ]
 
-  echo IN_PROGRESS > "$SANDBOX/ci"
+  other_pr PENDING
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -c '[.bucket, .reason]' <<<"$output")" = '["WORKING","PR o/other#42 CI running"]' ]
 
@@ -118,7 +112,7 @@ SH
   [ "$(jq -r .bucket <<<"$output")" = CHAT ]
 }
 
-@test "end to end: a sibling-repo PR whose gh pr view fails is adopted with CI unknown and read as unlanded (ar-4257)" {
+@test "end to end: a sibling-repo PR whose head the run ledger holds no run of is adopted with CI unknown and read as unlanded (ar-4257)" {
   git init -q --bare "$SANDBOX/origin.git"
   git clone -q "$SANDBOX/origin.git" "$SANDBOX/wt" 2>/dev/null
   git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
@@ -135,7 +129,6 @@ SH
   printf '#!/usr/bin/env bash\n' > "$SANDBOX/bin/fleet-assess"
   printf '#!/usr/bin/env bash\n' > "$SANDBOX/bin/fleet-bench"
   chmod +x "$SANDBOX/bin/fleet-assess" "$SANDBOX/bin/fleet-bench"
-  export SANDBOX XDG_CACHE_HOME="$SANDBOX/xdg"
 
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   assert_success
@@ -163,7 +156,7 @@ reviewer_item() {
   # validate-ar-5194-3edd08df failed #3435 and close --self kept it: "land it: PR #3435 open", the author item's PR.
   bats_require_minimum_version 1.5.0
   landed_fixture
-  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache"
+  export MAIN_CACHE="$SANDBOX/cache"
   panel "$SANDBOX/wt"
   ledger feat/x '[]'; open_pr FAIL
   reviewer_item done validate fail
@@ -205,7 +198,7 @@ reviewer_item() {
   # agent-20 handed unity-core#1271 back to row db-527 behind at/2026-12-04/0600; close --self read keep forever
   bats_require_minimum_version 1.5.0
   landed_fixture
-  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache"
+  export MAIN_CACHE="$SANDBOX/cache"
   panel "$SANDBOX/wt"
   # red, so only the row owns it (pr_left leaves a red PR with the session)
   ledger feat/x '[]'; open_pr FAIL
@@ -392,7 +385,7 @@ reviewer_item() {
   # 2026-12-19 the shepherd told validate-after-teh-kblab-6365f0-1434aa54 (dotfiles-agent-9) to merge main into
   # #6369, a head the reviewer must not move: resolving the conflict is the author's code.
   conflict_fixture
-  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache"
+  export MAIN_CACHE="$SANDBOX/cache"
   ledger feat/x '[]'; open_pr PASS
   reviewer_item running validate
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
