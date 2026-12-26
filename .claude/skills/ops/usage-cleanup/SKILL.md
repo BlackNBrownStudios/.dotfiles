@@ -13,7 +13,7 @@ metadata:
 
 One pass that spends fewer tokens on the same work: a ranked list of where the tokens go, and one PR per lever that removes the waste. The pass procedure is `~/.local/src/docs/analysis-streams.md`, read first; what follows is specific to tokens.
 
-The numbers come from `agent-usage burn` (`.local/bin/agent-usage`, `.local/lib/agent-usage-burn.py`). It owns cost, PRs and the session splits, over this machine's transcripts and every fleet peer's (a worker's stay on the worker; `peers.unread` names a host it could not read, whose sessions count by bill only); per-response tokens and tool output are `claude-recall tool-output`'s, and what each call costs in responses is `claude-recall tool-calls`'s, both over this machine's transcripts only. The nightly `agent-usage tokens snapshot` keeps both per day in `~/.agent/token-usage/`, so read the last 7 for a trend before measuring anew.
+The numbers come from `agent-usage burn` (`.local/bin/agent-usage`, `.local/src/fleet/src/usage/burn.rs`). It owns cost, PRs and the session splits, over this machine's transcripts and every fleet peer's (a worker's stay on the worker; `peers.unread` names a host it could not read, whose sessions count by bill only); per-response tokens and tool output are `claude-recall tool-output`'s, and what each call costs in responses is `claude-recall tool-calls`'s, both over this machine's transcripts only. The nightly `agent-usage tokens snapshot` keeps both per day in `~/.agent/token-usage/`, so read the last 7 for a trend before measuring anew.
 
 ## Scope and triggers
 

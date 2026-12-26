@@ -1180,12 +1180,9 @@ load 'common'
   "${g[@]}" remote set-url forgejo https://fj.example/o/r.git
   rm "$LEDGER_DIR/prs.tsv"
   printf 'feat/x\t9\tOPEN\tPENDING\t%s\t-\n' "$("${g[@]}" rev-parse HEAD)" > "$LEDGER_DIR/prs_fj.example_o_r.tsv"
-  # the class the shipped conf gives the poll (agent-panel's open_job: the Rust reader, held to this one by the golden)
-  poll='for i in $(seq 180); do J=$(curl -s -H "$H" $API/commits/d81ce70b/status); case "$(jq -r .state <<<"$J")" in success|failure) break;; esac; sleep $POLL_S; done'
-  job="$(python3 -I -c 'import importlib.util, sys
-spec = importlib.util.spec_from_file_location("burn", sys.argv[1]); burn = importlib.util.module_from_spec(spec); spec.loader.exec_module(burn)
-print(burn.time_use_class(sys.argv[3], burn.time_use_patterns(sys.argv[2])))' \
-    "$REPO_ROOT/.local/lib/agent-usage-burn.py" "$REPO_ROOT/.config/agent-panel/time-use.conf" "$poll")"
+  # the poll and its class are a line of the golden agent-core's cargo test holds time_use.rs to under the shipped conf
+  IFS=$'\t' read -r job poll < <(grep -F 'commits/d81ce70b/status' "$REPO_ROOT/tests/fixtures/time-use-commands.tsv")
+  [[ "$poll" == 'for i in '* ]] || fail "the golden has no commit status poll: $poll"
   assert_equal "$job" gate
   PANEL_STATUS=shell PANEL_JOB="$job" panel "$SANDBOX/wt" "$SANDBOX/plan.md"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json

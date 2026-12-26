@@ -192,8 +192,8 @@ fn wrapper_wait(command: &str, cwd: &str, patterns: &[(Wait, &str)]) -> Wait {
 /// `WRAPPERS_WITH_ARG` with their argument and `KEYWORDS`, with any path before it, and followed by the end or a
 /// character that is neither a word character nor `.`. So a test file named in `sed -n 1p x.bats`,
 /// a `|` inside a quoted pattern or a note that names a test command is not a run.
-/// agent-usage-burn.py matches the same way, and tests/fixtures/time-use-commands.tsv holds both
-/// readers to it.
+/// Burn and session outcomes use Commands; tests/fixtures/time-use-commands.tsv holds them
+/// to the same command classes.
 fn runs(command: &str, text: &str) -> bool {
     command.contains(text)
         && command.split(COMMAND_STARTS).any(|segment| {
