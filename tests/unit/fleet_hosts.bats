@@ -9,6 +9,7 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
+  export FLEET_HOST=workstation   # no roster host: on the real hp-victus its tests ran here, not over ssh
   export FLEET_INVENTORY="$SANDBOX/inventory.yml"
   cat > "$FLEET_INVENTORY" <<'EOF'
 all:
@@ -143,7 +144,7 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
   assert_output hp-victus
 }
 
-@test "fleet_host_run on this machine runs here, not over ssh: stdin closed, ~/.local/bin first, no queue identity past agent-queue" {
+@test "fleet_host_run on this machine runs here, not over ssh: stdin closed, ~/.local/bin first, no queue identity for a command that names no queue tool" {
   export FLEET_HOST=razer-laptop CLAUDE_CODE_SESSION_ID=caller-session AGENT_QUEUE_ITEM=caller-item
   mkdir -p "$HOME/.local/bin"
   printf '#!/bin/sh\necho "aq $CLAUDE_CODE_SESSION_ID $AGENT_QUEUE_ITEM"\n' > "$HOME/.local/bin/agent-queue"
@@ -186,7 +187,7 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
 
 @test "an interactive call never gets the deadline, and a call with none set runs ssh bare" {
   stub timeout 'echo "local-timeout $*" >> "$NOTES_FIXTURE/calls.log"; exit 99'
-  FLEET_SSH_DEADLINE=1 FLEET_SSH_TTY=1 run fleet_host_run hp-victus tmux attach
+  FLEET_SSH_DEADLINE=1 FLEET_SSH_TTY=1 run fleet_host_run hp-victus tmux attach </dev/null   # the stub reads stdin to its end
   assert_success
   run fleet_host_run hp-victus true
   assert_success
@@ -227,7 +228,35 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
   done
 }
 
-@test "a worker command other than agent-queue gets no queue identity, so a tmux server it boots keeps none" {
+@test "agent-queue or kblab behind another first word keeps the caller's session, on a worker and here (ar-11225)" {
+  stub ssh 'exec env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM sh -c "${*: -2}"'
+  export FLEET_HOST=razer-laptop CLAUDE_CODE_SESSION_ID=caller-session AGENT_QUEUE_ITEM=caller-item
+  mkdir -p "$HOME/.local/bin"
+  local tool host
+  for tool in agent-queue kblab; do
+    printf '#!/bin/sh\necho "[$CLAUDE_CODE_SESSION_ID][$AGENT_QUEUE_ITEM] $*"\n' > "$HOME/.local/bin/$tool"
+    chmod +x "$HOME/.local/bin/$tool"
+  done
+  for host in hp-victus razer-laptop; do   # over ssh (_fh_identity), then this machine (_fh_here)
+    run fleet_host_run "$host" kblab item drop x
+    assert_output '[caller-session][caller-item] item drop x'
+    run fleet_host_run "$host" X=1 agent-queue drop x
+    assert_output '[caller-session][caller-item] drop x'
+    run fleet_host_run "$host" env X=1 "$HOME/.local/bin/kblab" item drop x
+    assert_output '[caller-session][caller-item] item drop x'
+    run fleet_host_run "$host" timeout 20 agent-queue drop x
+    assert_output '[caller-session][caller-item] drop x'
+    run fleet_host_run "$host" bash -c 'cd / && agent-queue drop "$1"' _ x
+    assert_output '[caller-session][caller-item] drop x'
+    run fleet_host_run "$host" 'X=1; agent-queue drop x'
+    assert_output '[caller-session][caller-item] drop x'
+    # NEGATIVE CONTROL: a longer name that holds one is another program.
+    run fleet_host_run "$host" sh -c 'echo "[${CLAUDE_CODE_SESSION_ID:-}][${AGENT_QUEUE_ITEM:-}]"' dotfiles-agent-queue-x kblab-menu
+    assert_output '[][]'
+  done
+}
+
+@test "a worker command that names no queue tool gets no queue identity" {
   stub ssh 'exec env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM sh -c "${*: -2}"'
   export CLAUDE_CODE_SESSION_ID=caller-session AGENT_QUEUE_ITEM=caller-item
   run fleet_host_run hp-victus sh -c 'printf "[%s][%s]" "${CLAUDE_CODE_SESSION_ID:-}" "${AGENT_QUEUE_ITEM:-}"'

@@ -267,7 +267,7 @@ _fh_ssh() {
   # no pane and the worker panel read razer-laptop as empty, and an attach draws every glyph as `_`.
   # shellcheck disable=SC2016 # $HOME, $PATH and $LANG are the remote shell's
   "${lim[@]}" ssh $n $tty -o BatchMode=yes -o ConnectTimeout="$FLEET_SSH_TIMEOUT" -o ServerAliveInterval="$FLEET_SSH_TIMEOUT" -o ServerAliveCountMax=2 "${opts[@]}" "$dest" \
-    'PATH="$HOME/.local/bin:$PATH" LANG="${LANG:-C.UTF-8}" exec env' "$(_fh_identity "$1")$(_fh_sq "$@")" || rc=$?
+    'PATH="$HOME/.local/bin:$PATH" LANG="${LANG:-C.UTF-8}" exec env' "$(_fh_identity "$@")$(_fh_sq "$@")" || rc=$?
   # timeout's 124 (137 after -k) is also what a worker's own `timeout`, or its OOM killer, exits with. No
   # call outlives the deadline without ours firing, so on a microsecond clock one at or past it is ours.
   if [ "$deadline" -gt 0 ] && { [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; } &&
@@ -294,10 +294,10 @@ fleet_ssh_bound() {
 
 # _fh_here <command> [args...] -- fleet_host_run's call on this machine, run as _fh_ssh runs it on a
 # worker: ~/.local/bin first on PATH, a UTF-8 LANG when none is set, no stdin unless _fh_stdin, outside
-# the caller's tmux client, and the caller's queue identity only for an agent-queue command (_fh_identity).
+# the caller's tmux client, and the caller's queue identity only for a call that names the queue (_fh_queue_call).
 _fh_here() {
   local drop=(-u TMUX -u TMUX_PANE)   # a login over ssh is in no tmux client
-  [ "${1##*/}" = agent-queue ] || drop+=(-u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID)
+  _fh_queue_call "$@" || drop+=(-u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID)
   if _fh_stdin; then
     env "${drop[@]}" PATH="$HOME/.local/bin:$PATH" LANG="${LANG:-C.UTF-8}" "$@"
   else
@@ -319,13 +319,21 @@ _fh_has_cmd() {
   return 1
 }
 
-# _fh_identity <command> -> the caller's queue identity as quoted env assignments, for an agent-queue
-# command only, so a worker add files as this session's and its cancel is not refused as the human's
-# (ar-5070). Any other command gets none: a forwarded AGENT_QUEUE_ITEM would make a hand
-# `fleet-dispatch start` a dispatch pull, and a tmux server the call booted would keep the ids for
-# every later window.
+# _fh_queue_call <args...> -- rc 0 when any word names agent-queue or kblab, by name or path: behind a
+# NAME=VALUE word, env or timeout, or inside a bash -c string. Read from every word, not the first: a form
+# this missed ran on the worker with no session, and an agent's cancel there read as the human's (ar-11225).
+# A word that only mentions one is a match too, and harmless: that command gets ids it does not read. A
+# script file, or one on stdin, that runs agent-queue is not seen here (agent-queue's contract.md).
+_fh_queue_call() {
+  local re='(^|[^[:alnum:]_.-])(agent-queue|kblab)($|[^[:alnum:]_.-])' IFS=' '
+  [[ "$*" =~ $re ]]
+}
+
+# _fh_identity <args...> -> the caller's queue identity as quoted env assignments, for a call that names the
+# queue (_fh_queue_call), so a worker add lists this session and its own cancel there is not refused
+# as the human's (ar-5070). Any other command gets none. A tmux server such a call boots drops them (.tmux.conf).
 _fh_identity() {
-  [ "${1##*/}" = agent-queue ] || return 0
+  _fh_queue_call "$@" || return 0
   [ -z "${CLAUDE_CODE_SESSION_ID:-}" ] || _fh_sq "CLAUDE_CODE_SESSION_ID=$CLAUDE_CODE_SESSION_ID"
   [ -z "${AGENT_QUEUE_ITEM:-}" ] || _fh_sq "AGENT_QUEUE_ITEM=$AGENT_QUEUE_ITEM"
 }
