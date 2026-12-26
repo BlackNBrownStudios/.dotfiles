@@ -207,11 +207,22 @@ pub struct OAuth {
     /// stays the widget's.
     base: String,
     allowed: Vec<String>,
+    /// `AGENT_WEB_VIEWERS`: logins that may sign in to read, every write refused (`Role::Viewer`).
+    viewers: Vec<String>,
+}
+
+/// What a session may do. A viewer reads (GET and HEAD) and signs out; every other request is a
+/// 403 (main.rs `reads_only`). A login on both lists is `Full`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Full,
+    Viewer,
 }
 
 impl OAuth {
     /// Reads `oauth.json` plus the required `AGENT_WEB_FORGEJO_URL` and
-    /// `AGENT_WEB_BASE_URL`, and the optional `AGENT_WEB_ALLOWED_USERS` (comma separated).
+    /// `AGENT_WEB_BASE_URL`, and the optional `AGENT_WEB_ALLOWED_USERS` and `AGENT_WEB_VIEWERS` (comma
+    /// separated; no viewers when unset).
     /// The URLs are env, not constants, because this source is public.
     pub fn load() -> Result<Self> {
         let path = config_dir().join("oauth.json");
@@ -239,6 +250,7 @@ impl OAuth {
             forgejo: required("AGENT_WEB_FORGEJO_URL")?,
             base: required("AGENT_WEB_BASE_URL")?,
             allowed: parse_allowed(&allowed),
+            viewers: parse_allowed(&std::env::var("AGENT_WEB_VIEWERS").unwrap_or_default()),
         })
     }
 
@@ -251,6 +263,7 @@ impl OAuth {
             forgejo: "https://forgejo.invalid".into(),
             base: base.into(),
             allowed: parse_allowed(DEFAULT_ALLOWED),
+            viewers: Vec::new(),
         }
     }
 
@@ -264,8 +277,17 @@ impl OAuth {
         &self.base
     }
 
-    pub fn is_allowed(&self, login: &str) -> bool {
-        self.allowed.iter().any(|a| a.eq_ignore_ascii_case(login))
+    /// The role a Forgejo sign-in by `login` gets: `Full` on `AGENT_WEB_ALLOWED_USERS`, else
+    /// `Viewer` on `AGENT_WEB_VIEWERS`, else None (refused).
+    pub fn role(&self, login: &str) -> Option<Role> {
+        let on = |list: &[String]| list.iter().any(|a| a.eq_ignore_ascii_case(login));
+        if on(&self.allowed) {
+            Some(Role::Full)
+        } else if on(&self.viewers) {
+            Some(Role::Viewer)
+        } else {
+            None
+        }
     }
 
     /// The callback of the site at `base`. Only the front site (or the one base with no site list)
@@ -357,6 +379,10 @@ struct Entry {
     /// on every host share it, so signing out on any host signs that browser out on all of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     from: Option<String>,
+    /// A read-only session (`Role::Viewer`). Absent in a session stored before roles, all of
+    /// which were full.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    viewer: bool,
 }
 
 pub struct Sessions {
@@ -380,23 +406,30 @@ impl Sessions {
         }
     }
 
-    pub fn create(&self, user: &str) -> Result<String> {
-        self.create_from(user, None)
+    pub fn create(&self, user: &str, role: Role) -> Result<String> {
+        self.insert(user, Some(role), None)
     }
 
-    /// A session for `user` handed out from the front site's session `from`. It ends when that one
-    /// does, and a `from` that has already ended starts none.
-    pub fn create_from(&self, user: &str, from: Option<&str>) -> Result<String> {
+    /// A session for `user` handed out from the front site's session `from`, with its role. It
+    /// ends when that one does, and a `from` that has already ended starts none.
+    pub fn create_from(&self, user: &str, from: &str) -> Result<String> {
+        self.insert(user, None, Some(from))
+    }
+
+    /// `role` is None only with a `from`, whose role the new session takes.
+    fn insert(&self, user: &str, role: Option<Role>, from: Option<&str>) -> Result<String> {
         let id = random_hex(32)?;
         let mut map = self.held();
         let t = now();
         map.retain(|_, e| e.expires > t);
         let mut expires = t + SESSION_TTL_SECS;
+        let mut viewer = role == Some(Role::Viewer);
         if let Some(f) = from {
             let Some(root) = map.get(f) else {
                 anyhow::bail!("the front session it came from has ended");
             };
             expires = expires.min(root.expires);
+            viewer = root.viewer;
         }
         map.insert(
             id.clone(),
@@ -404,6 +437,7 @@ impl Sessions {
                 user: user.to_string(),
                 expires,
                 from: from.map(str::to_string),
+                viewer,
             },
         );
         self.save(&map)?;
@@ -411,10 +445,16 @@ impl Sessions {
     }
 
     pub fn user(&self, id: &str) -> Option<String> {
+        self.get(id).map(|(user, _)| user)
+    }
+
+    /// The user and role of the live session `id`.
+    pub fn get(&self, id: &str) -> Option<(String, Role)> {
         let map = self.held();
-        map.get(id)
-            .filter(|e| e.expires > now())
-            .map(|e| e.user.clone())
+        map.get(id).filter(|e| e.expires > now()).map(|e| {
+            let role = if e.viewer { Role::Viewer } else { Role::Full };
+            (e.user.clone(), role)
+        })
     }
 
     /// Ends the browser's sign-in on every host: the session `id`, the front session it was
@@ -545,12 +585,12 @@ mod tests {
     fn a_handed_session_ends_with_the_front_one_and_none_starts_from_an_ended_one() {
         let dir = std::env::temp_dir().join(format!("agent-web-test-{}", random_hex(6).unwrap()));
         let s = Sessions::at(dir.join("sessions.json"));
-        let front = s.create("alice").unwrap();
+        let front = s.create("alice", Role::Full).unwrap();
         s.map.lock().unwrap().get_mut(&front).unwrap().expires = now() + 5;
-        let ops = s.create_from("alice", Some(&front)).unwrap();
+        let ops = s.create_from("alice", &front).unwrap();
         assert_eq!(s.map.lock().unwrap()[&ops].expires, now() + 5);
         s.revoke(&front);
-        assert!(s.create_from("alice", Some(&front)).is_err());
+        assert!(s.create_from("alice", &front).is_err());
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -558,11 +598,11 @@ mod tests {
     fn signing_out_on_one_host_ends_that_browsers_sessions_on_every_host_only() {
         let dir = std::env::temp_dir().join(format!("agent-web-test-{}", random_hex(6).unwrap()));
         let s = Sessions::at(dir.join("sessions.json"));
-        let front = s.create("alice").unwrap();
-        let ops = s.create_from("alice", Some(&front)).unwrap();
-        let work = s.create_from("alice", Some(&front)).unwrap();
-        let phone = s.create("alice").unwrap();
-        let phone_ops = s.create_from("alice", Some(&phone)).unwrap();
+        let front = s.create("alice", Role::Full).unwrap();
+        let ops = s.create_from("alice", &front).unwrap();
+        let work = s.create_from("alice", &front).unwrap();
+        let phone = s.create("alice", Role::Full).unwrap();
+        let phone_ops = s.create_from("alice", &phone).unwrap();
         s.revoke(&ops);
         for gone in [&front, &ops, &work] {
             assert_eq!(s.user(gone), None);
@@ -645,6 +685,7 @@ mod tests {
             forgejo: "https://git.example".into(),
             base: "https://agents.example".into(),
             allowed: parse_allowed("alice, Bob ,"),
+            viewers: parse_allowed("carol, alice"),
         }
     }
 
@@ -684,12 +725,35 @@ mod tests {
     }
 
     #[test]
-    fn allowlist_ignores_case_and_blanks() {
+    fn allowlist_ignores_case_and_blanks_and_the_full_list_wins() {
         let o = oauth();
-        assert!(o.is_allowed("ALICE"));
-        assert!(o.is_allowed("bob"));
-        assert!(!o.is_allowed("mallory"));
-        assert!(!o.is_allowed(""));
+        assert_eq!(o.role("ALICE"), Some(Role::Full), "on both lists");
+        assert_eq!(o.role("bob"), Some(Role::Full));
+        assert_eq!(o.role("Carol"), Some(Role::Viewer));
+        assert_eq!(o.role("mallory"), None);
+        assert_eq!(o.role(""), None);
+    }
+
+    #[test]
+    fn a_viewer_session_persists_and_a_handed_one_takes_the_front_ones_role() {
+        let dir = std::env::temp_dir().join(format!("agent-web-test-{}", random_hex(6).unwrap()));
+        let path = dir.join("sessions.json");
+        let s = Sessions::at(path.clone());
+        let front = s.create("carol", Role::Viewer).unwrap();
+        let ops = s.create_from("carol", &front).unwrap();
+        let full = s.create("alice", Role::Full).unwrap();
+        let reloaded = Sessions::at(path);
+        assert_eq!(reloaded.get(&front), Some(("carol".into(), Role::Viewer)));
+        assert_eq!(reloaded.get(&ops), Some(("carol".into(), Role::Viewer)));
+        assert_eq!(reloaded.get(&full), Some(("alice".into(), Role::Full)));
+        // A session stored before roles has no `viewer` key, and is full.
+        let old = Sessions::at(dir.join("old.json"));
+        fs::write(&old.path, r#"{"x":{"user":"alice","expires":99999999999}}"#).unwrap();
+        assert_eq!(
+            Sessions::at(old.path.clone()).get("x"),
+            Some(("alice".into(), Role::Full))
+        );
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -711,7 +775,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("agent-web-test-{}", random_hex(6).unwrap()));
         let path = dir.join("sessions.json");
         let s = Sessions::at(path.clone());
-        let id = s.create("alice").unwrap();
+        let id = s.create("alice", Role::Full).unwrap();
         assert_eq!(s.user(&id).as_deref(), Some("alice"));
         assert_eq!(s.user("nope"), None);
 
