@@ -31,7 +31,7 @@ const REWORK: [(&str, i64, &str); 2] = [
 ];
 
 /// Which way is better: -1 lower, 1 higher, 0 neither (sessions is volume, not quality).
-const BETTER: [(&str, i8); 26] = [
+const BETTER: [(&str, i8); 27] = [
     ("sessions", 0),
     ("merged_prs", 0),
     ("revert_rate", -1),
@@ -50,6 +50,7 @@ const BETTER: [(&str, i8); 26] = [
     ("tool_chars_per_call", -1),
     ("locate_read_share", -1),
     ("reread_share", -1),
+    ("hub_open_share", 1),
     ("cache_write_share", -1),
     ("start_share", -1),
     ("start_context_median", -1),
@@ -514,6 +515,7 @@ impl Rows {
         let ctx = per(&tp, &["totals", "context"], &["merged_prs"]);
         let ctx = ctx.as_f64().map_or(ctx, |x| Value::Num(x.round()));
         let reads = |k: &str| w(&["reads", k], &["reads", "reads"]);
+        let hub = w(&["hub_opens", "opened"], &["hub_opens", "sessions"]);
         let start_med = (tw.iter().map(|r| r.at("start_context_median")))
             .filter(|v| v.as_f64().is_some())
             .collect();
@@ -529,6 +531,7 @@ impl Rows {
             ),
             ("locate_read_share", reads("locate_then_read")),
             ("reread_share", reads("reread_same_lines")),
+            ("hub_open_share", hub),
             (
                 "cache_write_share",
                 w(&["totals", "cache_write"], &["totals", "context"]),
