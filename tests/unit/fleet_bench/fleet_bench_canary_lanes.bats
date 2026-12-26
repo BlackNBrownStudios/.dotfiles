@@ -840,7 +840,7 @@ echo "$2: room"; exit 0
   export BENCH_CANARY_PAIRS="$SANDBOX/pairs.json" BENCH_CANARY_LANES="$SANDBOX/no-lanes" BENCH_ROOM_CMD=room-stub BENCH_CLAUDE_VERSION_CMD=version-stub
   printf '#!/usr/bin/env bash\necho room\n' > "$SANDBOX/bin/room-stub"; chmod +x "$SANDBOX/bin/room-stub"
   printf '#!/usr/bin/env bash\necho "${CC_V:-2.1.357} (Claude Code)"\n' > "$SANDBOX/bin/version-stub"; chmod +x "$SANDBOX/bin/version-stub"
-  echo '{"effort":"medium","models":["claude-opus-5-5","claude-opus-5-6"],"tasks":["greet"]}' > "$BENCH_CANARY_PAIRS"
+  echo '{"sets":[{"effort":"medium","models":["claude-opus-5-5","claude-opus-5-6"],"tasks":["greet"]}]}' > "$BENCH_CANARY_PAIRS"
   lane() { jq -c --arg t "check(canary): greet $week claude/$1@medium" 'select(.title == $t) | [.model, .effort, .priority]' "$CQ"/*.json; }
   run "$SUBJECT_TRIAGE" canary queue --max 9
   assert_success
@@ -874,12 +874,12 @@ echo "$2: room"; exit 0
   CC_V=2.1.358 run "$SUBJECT_TRIAGE" canary queue --max 9
   assert_success
   refute_output --partial 'claude/claude-opus'
-  echo '{"effort":"medium","models":["claude-sonnet-5-5"],"tasks":["greet"]}' > "$BENCH_CANARY_PAIRS"
+  echo '{"sets":[{"effort":"medium","models":["claude-sonnet-5-5"],"tasks":["greet"]}]}' > "$BENCH_CANARY_PAIRS"
   jq -cn '{epoch: 340, run: "p5", id: "greet", harness: "claude", model: "claude-sonnet-5-5", effort: "medium", pass: true, rc: 0}' >> "$FLEET_BENCH_DIR/canary.jsonl"
   run "$SUBJECT_TRIAGE" canary queue --max 9
   assert_success
   assert_equal "$(lane claude-sonnet-5-5)" '["claude-sonnet-5-5","medium","low"]'
-  echo '{"effort":"medium","models":["claude-opus-5-5","claude-opus-5-6"],"tasks":["greet"]}' > "$BENCH_CANARY_PAIRS"
+  echo '{"sets":[{"effort":"medium","models":["claude-opus-5-5","claude-opus-5-6"],"tasks":["greet"]}]}' > "$BENCH_CANARY_PAIRS"
   # An unknown version or a model named by alias is said, queues no pair, and fails no other lane.
   rm "$CQ"/*.json
   BENCH_CLAUDE_VERSION_CMD=false run "$SUBJECT_TRIAGE" canary queue --max 9
@@ -887,14 +887,14 @@ echo "$2: room"; exit 0
   assert_line "fleet-bench: canary: the Claude Code version is unknown (false printed none), so no pair run is queued"
   assert_equal "$(ls "$CQ"/*.json | wc -l)" 1
   rm "$CQ"/*.json
-  echo '{"effort":"medium","models":["opus"],"tasks":["greet"]}' > "$BENCH_CANARY_PAIRS"
+  echo '{"sets":[{"effort":"medium","models":["opus"],"tasks":["greet"]}]}' > "$BENCH_CANARY_PAIRS"
   run "$SUBJECT_TRIAGE" canary queue --max 9
   assert_success
-  assert_output --partial 'needs models (full Claude ids), tasks (ids) and an effort, so no pair run is queued'
+  assert_output --partial 'needs sets, each with models (full Claude ids), tasks (ids) and an effort, so no pair run is queued'
   assert_equal "$(ls "$CQ"/*.json | wc -l)" 1
   # A pair lane that cannot be queued (a task with no file) is said and fails no pass, as a bad ablation set does.
   rm "$CQ"/*.json
-  echo '{"effort":"medium","models":["claude-opus-5-6"],"tasks":["nosuch"]}' > "$BENCH_CANARY_PAIRS"
+  echo '{"sets":[{"effort":"medium","models":["claude-opus-5-6"],"tasks":["nosuch"]}]}' > "$BENCH_CANARY_PAIRS"
   run "$SUBJECT_TRIAGE" canary queue --max 9
   assert_success
   assert_output --partial 'nosuch'
