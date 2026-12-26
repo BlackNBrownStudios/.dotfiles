@@ -544,9 +544,23 @@ struct Refused<'a> {
     out: &'a str,
     /// The closed status of the item a restart follows.
     closed: Option<&'a str>,
+    /// The row carries an #after/ gate (pull-after's, or one `start --now` passed), so it can still wait on it.
+    after: bool,
 }
 
 impl Refused<'_> {
+    /// The row back un-started; one pulled on its #after/ goes back to `## Waiting`, since held-tasks reads
+    /// one left on Tasks with that gate as a fault.
+    fn unstart(&self) {
+        let id = self.item.id.as_str();
+        let back: &[&str] = if self.after {
+            &["wait", "--unstart", id]
+        } else {
+            &["unstart", id]
+        };
+        let _ = self.r.ptask(back);
+    }
+
     /// The row stays started, goes back un-started, or goes back with a failed verdict, each said.
     fn settle(&self) {
         let (r, id, out) = (self.r, self.item.id.as_str(), self.out);
@@ -572,7 +586,7 @@ impl Refused<'_> {
             say(sys::TOOL, &format!("could not queue {project} row, left started: {id} (its item {id} closed {closed}, and no fresh one was filed: {out})"));
             return;
         }
-        let _ = r.ptask(&["unstart", id]);
+        self.unstart();
         say(
             sys::TOOL,
             &format!("could not queue {project} row, un-started: {id} ({out})"),
@@ -584,7 +598,7 @@ impl Refused<'_> {
     /// plan row (whose phases all landed, or whose plan is gone, so no item can close it), go back with a failed verdict
     /// marked `hold`, since a retry cannot change it, so neither is queued again every pass.
     fn finished(&self, why: &str) {
-        let (r, id) = (self.r, self.item.id.as_str());
+        let r = self.r;
         if r.lane == "agent" && self.item.plan.is_none() {
             say(
                 sys::TOOL,
@@ -595,7 +609,7 @@ impl Refused<'_> {
             );
             return;
         }
-        let _ = r.ptask(&["unstart", id]);
+        self.unstart();
         let s = |t: &str| Value::Str(t.into());
         let verdict = Value::obj(vec![
             ("project", s(&r.project)),
@@ -901,6 +915,7 @@ fn promote(r: &Row, ask: &Ask, rules: &Rules) -> Option<Took> {
         rc,
         out: &out,
         closed: closed.as_deref(),
+        after: cleared.gates.iter().any(|g| g.starts_with("after/")),
     };
     refused.settle();
     None

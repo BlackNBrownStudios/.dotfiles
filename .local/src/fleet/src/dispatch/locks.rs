@@ -456,28 +456,54 @@ fn own_worktree(it: &Value, root: &Path, me: &str) -> Option<(String, PathBuf, i
     (cut <= started + CUT_TRAILS).then(|| (name.to_string(), wt, cut))
 }
 
-/// The repo paths an active item changes: its own worktree's diff while that worktree is here, else
-/// the file list of each PR it has open, read on the PR's own forge.
-fn item_files(it: &Value, lists: &Lists, root: &Path, me: &str) -> Vec<String> {
-    if let Some((name, wt, cut)) = own_worktree(it, root, me) {
-        // the cut is in the key: a list of the slot's last occupant is never this one's
-        return lists.get(&format!("wt-{name}-{cut}"), WT_TTL, || worktree_files(&wt));
+/// The PRs an item has open: each `open_pr:`, and each `pr:` until a merge is recorded, but for
+/// those a partial already landed.
+fn open_prs(it: &Value) -> Vec<String> {
+    let mut refs = partial_rest(it);
+    if !words(it, "merged").is_empty() {
+        let open = words(it, "open_pr");
+        refs.retain(|r| open.contains(r));
     }
-    let mut refs = words(it, "open_pr");
-    if words(it, "merged").is_empty() {
-        refs.extend(words(it, "pr"));
-    }
-    refs.iter()
-        .filter(|r| agent_core::forge::pr_ref(r))
-        .flat_map(|r| {
+    refs
+}
+
+/// The files of the item's own worktree diff, none when that worktree is not here.
+fn worktree_list(it: &Value, lists: &Lists, root: &Path, me: &str) -> Vec<String> {
+    let Some((name, wt, cut)) = own_worktree(it, root, me) else {
+        return vec![];
+    };
+    // the cut is in the key: a list of the slot's last occupant is never this one's
+    lists.get(&format!("wt-{name}-{cut}"), WT_TTL, || worktree_files(&wt))
+}
+
+/// The repo paths an active item locks: those its open PRs change and its worktree's diff, read
+/// both, since a session can open a PR from another repo's checkout and a worktree can hold edits no
+/// push has sent. The paths its task names count only while those files are not known: it is not in
+/// review and has no PR open, or a PR's list could not be read (an open PR changes a file, so an
+/// empty list is a failed read). A task also names files it never edits, and 8 of 15 false waits
+/// were on one of those (ar-11164).
+fn item_files(it: &Value, lists: &Lists, root: &Path, me: &str) -> BTreeSet<String> {
+    let prs = open_prs(it);
+    let mut unknown = prs.is_empty() && it.at("state").as_str() != Some("review");
+    let mut files = BTreeSet::from_iter(worktree_list(it, lists, root, me));
+    for r in &prs {
+        let list = if agent_core::forge::pr_ref(r) {
             let (repo, n) = sys::split_ref(r);
             let key = format!("pr-{}_{n}", repo.replace('/', "_"));
             lists.get(&key, PR_TTL, || {
                 let got = sys::forge_pr(&["files", repo, n], false);
                 got.ok().then_some(got.out)
             })
-        })
-        .collect()
+        } else {
+            vec![]
+        };
+        unknown |= list.is_empty();
+        files.extend(list);
+    }
+    if unknown {
+        files.extend(named_paths(it));
+    }
+    files
 }
 
 /// Each lock an active item holds, as (slug, key).
@@ -496,10 +522,8 @@ pub(super) fn holders(active: &[Value]) -> Vec<(String, String)> {
     let mut out = vec![];
     for it in active.iter().filter(|it| marks.holds(it, &closed)) {
         let keys = merge_keys(it).unwrap_or_else(|| {
-            let mut files = named_paths(it);
-            files.extend(item_files(it, &lists, &root, &me));
             let project = it.at("project").text();
-            files
+            item_files(it, &lists, &root, &me)
                 .iter()
                 .map(|f| format!("{project}:{f}").to_ascii_lowercase())
                 .collect()
@@ -779,7 +803,7 @@ mod tests {
             let it = item(&format!(
                 r#"{{"session":"lab:repo-agent-1","host":"{host}","started":"{started}"}}"#
             ));
-            item_files(&it, &lists, &root, "me")
+            Vec::from_iter(item_files(&it, &lists, &root, "me"))
         };
         let after = "2026-12-02T00:00:00Z";
         assert_eq!(files("me", after), ["a.sh"]);
@@ -834,6 +858,37 @@ mod tests {
         }
         // a tree that is no numbered slot is never recycled
         assert!(!cut_branches("repo-fix").is_match(named.trim()));
+    }
+
+    #[test]
+    fn a_review_or_pr_open_item_locks_its_prs_files_and_no_path_its_task_only_names() {
+        let dir = std::env::temp_dir().join(format!("locks-pr-{}", std::process::id()));
+        let lists = Lists(dir.clone());
+        let hour = Duration::from_secs(3600);
+        // the PR's list as a pass kept it, so no forge is asked
+        lists.get("pr-o_r_1", hour, || Some("x/a.rs\n".into()));
+        lists.get("pr-o_r_2", hour, || None);
+        let files = |head: &str| {
+            let it = item(&format!(r#"{{"task":"fix x/b.rs",{head}}}"#));
+            Vec::from_iter(item_files(&it, &lists, Path::new("/nonexistent"), "me"))
+        };
+        assert_eq!(files(r#""state":"review","pr":"o/r#1""#), ["x/a.rs"]);
+        assert_eq!(files(r#""state":"running","open_pr":"o/r#1""#), ["x/a.rs"]);
+        assert!(files(r#""state":"review""#).is_empty());
+        // NEGATIVE CONTROLS: with no PR open, a running item locks what its task names, a partial
+        // whose first PR merged among them
+        assert_eq!(files(r#""state":"running""#), ["x/b.rs"]);
+        assert_eq!(
+            files(r#""state":"running","pr":"o/r#1","merged":"abc""#),
+            ["x/b.rs"]
+        );
+        // a PR whose list cannot be read leaves the task's paths standing, and a landed one is not open
+        assert_eq!(files(r#""state":"review","pr":"o/r#2""#), ["x/b.rs"]);
+        assert_eq!(
+            files(r#""state":"review","pr":"o/r#1 o/r#2","landed_by":"s=o/r#2""#),
+            ["x/a.rs"]
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

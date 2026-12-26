@@ -4,7 +4,7 @@ description: >-
   point (.local/src/target/release), so a bats file that runs one of those paths reaches the
   bash entry through the front, as a node does. Every job that runs bats uses this after the
   checkout, and its job needs queue-bin. fail-before takes the merge base's build instead
-  (fleet-bin-base) into a directory of its own, which tests/fail-before.sh copies into the base's
+  (fleet-bin-base, when the LAN registry has no copy) into a directory of its own, which tests/fail-before.sh copies into the base's
   worktree. The download retries once through .github/actions/artifact-download (ar-9753, ar-10352).
   An artifact drops the mode bits, so the step sets them back.
 inputs:

@@ -91,6 +91,7 @@ load 'common'
   check against-precedent human against-precedent
   check fleet-scope human fleet-scope
   check ci-capacity human ci-capacity
+  check takes-away human takes-away
   check ship_deploy take-recommend ship_deploy
   check other take-recommend other
 }
@@ -148,6 +149,31 @@ load 'common'
   # negative control: the same type and level with the criterion clear is answered
   fake_judge "$(SCORE_TYPE=engineering_design SCORE_LEVEL=repo score engineering_design)"
   id="$("$AGENT_ASK" post --project demo --options 'a=split the slow test file|b=leave it whole' --recommend a --context 'one file is heavier than its weight' 'Split the slow test file?' 2>/dev/null)"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: answered'
+  assert_line 'answered_by: judge'
+}
+
+@test "judge: an ask that takes room from other work stays open for the human, never armed, under any row (p11Rae)" {
+  sandbox_runner_on ask-judge
+  local rows id
+  for rows in engineering_design@fleet=0 engineering_design@fleet=240; do
+    export AGENT_ASK_DELAY_RULES="$rows"
+    fake_judge "$(SCORE_TYPE=engineering_design SCORE_LEVEL=fleet score takes-away)"
+    id="$("$AGENT_ASK" post --project demo --options 'a=repo units 46->19|b=no cut' --recommend a \
+      --context 'rust pods wait 12 to 22 min' "Which capacity pays for 5 rust pods under $rows?" 2>/dev/null)"
+    run "$AGENT_ASK" show "$id"
+    assert_line 'status: pending'
+    assert_line 'judge: human'
+    assert_line 'judge_rule: takes-away'
+    assert_line 'judge_human_only: true'
+    assert_line 'judge_human_only_evidence: q takes-away'
+    refute_line --partial 'assume_at:'
+  done
+  # negative control: the same type and level with nothing taken away is answered at post
+  export AGENT_ASK_DELAY_RULES=engineering_design@fleet=0
+  fake_judge "$(SCORE_TYPE=engineering_design SCORE_LEVEL=fleet score engineering_design)"
+  id="$("$AGENT_ASK" post --project demo --options 'a=rerun it once|b=hold' --recommend a --context 'an unrelated spec failed' 'Rerun the shard?' 2>/dev/null)"
   run "$AGENT_ASK" show "$id"
   assert_line 'status: answered'
   assert_line 'answered_by: judge'

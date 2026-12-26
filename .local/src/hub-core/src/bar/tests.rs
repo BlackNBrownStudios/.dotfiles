@@ -10,6 +10,7 @@ fn reads() -> ChainReads {
         board: crate::flow::Board::default(),
         stages: crate::flow::tests::stages(),
         merged: None,
+        fleet: crate::fleet_switch::FleetSwitch::of(Ok(vec![]), NOW),
     }
 }
 

@@ -6,16 +6,32 @@
 # ready checks them. `wt new` (from the main checkout) and tests/fail-before.sh (from the base's own
 # build) borrow them (crate_borrow); tests/pick.sh picks the tests that run one when a change rebuilds
 # its crate (fronts).
-# The one place that knows the link's shape. Sourcing it has no side effects; the installer, which runs
-# before the stow, sources it from the checkout.
+# crate_target is the one bash home of the link's shape (shape-grow reads it at a ref, in Python: RUST_FRONT).
+# Sourcing it has no side effects; the installer, which runs before the stow, sources it from the checkout.
+
+# crate_target <link text> -> succeeds when a .local/bin link's text points into a crate's release build, in
+# whichever dir under .local its target/ sits. A pull runs the script from before the merge, so it must know a
+# layout it has not seen: with the one layout of its day here, #6691's move of every front from
+# ../src/fleet/target to ../src/target was built only after the checkout had switched (ar-11431).
+crate_target() {
+  case $1 in ../../*) return 1 ;; ../*/target/release/*) return 0 ;; esac
+  return 1
+}
 
 # is_crate_link <checkout> <path> -> succeeds when <path> (relative to <checkout>) is such a link,
 # built or not (dotfiles-deploy holds the home link into one that dangles)
 is_crate_link() {
   case $2 in .local/bin/*/*) return 1 ;; .local/bin/*) ;; *) return 1 ;; esac
   [ -L "$1/$2" ] || return 1
-  case $(readlink "$1/$2") in ../src/target/release/*) return 0 ;; esac
-  return 1
+  crate_target "$(readlink "$1/$2")"
+}
+
+# crate_link_builds <checkout> <path> -> succeeds when the checkout holds the crate that builds the binary of
+# <path>, a crate link: a workspace member that declares it, or a crate with a target/ of its own
+crate_link_builds() {
+  local t root
+  t=$(readlink "$1/$2") root=${t%/target/release/*}
+  if [ "$root" = ../src ]; then bin_crate "$1" "${t##*/}" >/dev/null; else [ -f "$1/.local/${root#../}/Cargo.toml" ]; fi
 }
 
 # crate_links <checkout> -> "<name><TAB><built binary path under <checkout>>" per such link
@@ -66,7 +82,7 @@ crate_links_at() {
   git -C "$1" ls-tree "$2" -- .local/bin/ 2>/dev/null | while IFS=$'\t' read -r meta path; do
     [ "${meta%% *}" = 120000 ] || continue
     t=$(git -C "$1" cat-file blob "${meta##* }" 2>/dev/null) || continue
-    case $t in ../src/target/release/*) printf '%s\t%s\n' "${path##*/}" "$1/.local/${t#../}" ;; esac
+    ! crate_target "$t" || printf '%s\t%s\n' "${path##*/}" "$1/.local/${t#../}"
   done
 }
 
