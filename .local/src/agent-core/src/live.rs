@@ -87,24 +87,42 @@ fn entries(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
 }
 
 /// The `sessions` folders of every account under `home`, each once (two `.claude*` links to one
-/// folder are one account), in name order.
+/// folder are one account), in name order. A `.claude*` entry with no such folder is skipped: the
+/// path does not exist (NotFound), or the entry is a plain file like `.claude.json` (NotADirectory).
+/// Err, naming the path, for one that cannot be resolved for any other reason (no permission, a
+/// symlink loop).
 fn session_dirs(home: &Path) -> std::io::Result<Vec<PathBuf>> {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
     let mut seen = HashSet::new();
-    Ok(entries(home)?
-        .into_iter()
-        .filter(|e| {
-            e.file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with(".claude"))
-        })
-        .filter_map(|e| e.join("sessions").canonicalize().ok())
-        .filter(|d| d.is_dir() && seen.insert(d.clone()))
-        .collect())
+    let mut out = Vec::new();
+    for entry in entries(home)? {
+        if !entry
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with(".claude"))
+        {
+            continue;
+        }
+        let path = entry.join("sessions");
+        let dir = match path.canonicalize() {
+            Ok(d) => d,
+            Err(e) if matches!(e.kind(), NotFound | NotADirectory) => continue,
+            Err(e) => {
+                let why = format!("{}: {e}", path.display());
+                return Err(std::io::Error::new(e.kind(), why));
+            }
+        };
+        if dir.is_dir() && seen.insert(dir.clone()) {
+            out.push(dir);
+        }
+    }
+    Ok(out)
 }
 
 /// The running claudes of every account under `home`, checked against `proc`: one [`Row`] for each
 /// numerically named registry file whose pid is alive (the file's `"pid"`, else its name). Err when
-/// `home` or an account's `sessions` folder cannot be listed: the running sessions are then unknown,
-/// never none. One registry file that cannot be read is skipped (it is being rewritten or removed).
+/// `home` or an account's `sessions` folder cannot be resolved or listed: the running sessions are
+/// then unknown, never none. An account with no `sessions` folder has no rows, and one registry file
+/// that cannot be read is skipped (it is being rewritten or removed).
 pub fn rows_in(home: &Path, proc: &Path) -> std::io::Result<Vec<Row>> {
     let mut out = Vec::new();
     for dir in session_dirs(home)? {
@@ -317,5 +335,40 @@ mod tests {
                 "an unlistable registry is unknown, not empty: {got:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_sessions_path_that_cannot_be_resolved_is_an_error_never_no_rows() {
+        let s = Sandbox::new("loop");
+        s.process("10", "claude", "S", "500");
+        s.session(".claude", "10.json", r#"{"pid": 10, "sessionId": "aaa"}"#);
+        // A link to itself fails for root too, where a folder with no permissions would not.
+        let link = s.home().join(".claude-x/sessions");
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&link, &link).unwrap();
+        let err = rows_in(&s.home(), &s.proc())
+            .expect_err("an unresolvable registry is unknown, not empty");
+        assert!(
+            err.to_string().contains(".claude-x/sessions"),
+            "the error names the path to fix: {err}"
+        );
+    }
+
+    #[test]
+    fn a_claude_entry_with_no_sessions_folder_is_skipped() {
+        let s = Sandbox::new("skipped");
+        s.process("10", "claude", "S", "500");
+        let live = s.session(".claude", "10.json", r#"{"pid": 10, "sessionId": "aaa"}"#);
+        fs::write(s.home().join(".claude.json"), "{}").unwrap();
+        fs::create_dir_all(s.home().join(".claude-new")).unwrap();
+        let got = rows_in(&s.home(), &s.proc()).unwrap();
+        assert_eq!(
+            got,
+            [Row {
+                file: live.canonicalize().unwrap(),
+                pid: "10".into(),
+                sid: "aaa".into(),
+            }]
+        );
     }
 }

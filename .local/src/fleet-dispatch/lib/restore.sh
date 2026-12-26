@@ -55,9 +55,11 @@ tree_note() {
 # (restore_pace reads it). Consumed only when every reopen worked and none is owed, so a rerun finishes, and only as
 # read at the start, under record's lock: a death world_lost adds to it meanwhile stays owed. Each reopened pane is
 # tagged @fleet_restored with the record's time, when its server was last seen alive, so fleet-sessions runs its close
-# timer on from the quiet it had then.
+# timer on from the quiet it had then. rc 1 when a reopen failed, 2 when the walk could not be finished because the
+# running sessions or the spin-down store do not read: that record is not in RESTORE_WALKED, so it stays owed
+# (unwalked_lost) and the minute record walks it again.
 restore_world() {
-  local f=$1 dry=$2 srv sess win cwd id mode project item it prompt said gone failed=0 opened=0 owed=0 walked alive spin
+  local f=$1 dry=$2 srv sess win cwd id mode project item it prompt said gone failed=0 opened=0 owed=0 walked alive spin rc unread=''
   spin=$(store_dir spin-down) || return 2   # wound_down's, once a pass
   walked=$(sha256sum < "$f")
   srv=$(jq -r .server "$f")
@@ -66,7 +68,14 @@ restore_world() {
   while IFS=$'\037' read -r sess win cwd id; do
     if [ -z "$id" ]; then echo "$srv:$sess:$win: no conversation, not reopened ($cwd)"; continue; fi
     if wound_down "$id" "$spin"; then echo "$srv:$sess:$win: wound down on purpose, skipped"; continue; fi
-    if claude_pid_live "$id"; then echo "$srv:$sess:$win: already running, skipped"; continue; fi
+    # Not claude_pid_live, which reads a failed read as live: the pane would be skipped and the record consumed.
+    rc=0; "$HERE/agent-core" live alive "$id" || rc=$?
+    case $rc in
+      0) echo "$srv:$sess:$win: already running, skipped"; continue ;;
+      1) ;;
+      *) say "restore: the running sessions cannot be read (agent-core live alive: rc $rc), so $srv:$sess:$win and the panes after it are not reopened and $f is kept"
+         unread=1; break ;;
+    esac
     gone=''; [ -d "$cwd" ] || gone=1
     item=$(agent-queue mine --sid "$id" --newest 2>/dev/null) || item=''
     it=''; [ -z "$item" ] || it=$(agent-queue show "$item" --json 2>/dev/null) || it=''
@@ -97,11 +106,12 @@ restore_world() {
       failed=$((failed + 1))
     fi
   done < <(jq -r '.panes[] | [.session, .window, .cwd, .claude] | join("\u001f")' "$f")
+  if [ -n "$unread" ]; then echo "$srv: reopened $opened, failed $failed, stopped early"; return 2; fi
+  RESTORE_WALKED+=("$f")
   [ "$dry" = 1 ] && return 0
   echo "$srv: reopened $opened, failed $failed"
-  [ "$owed" = 0 ] || echo "$srv: $owed wait for a wake batch"
+  [ "$owed" = 0 ] || { echo "$srv: $owed wait for a wake batch"; return $((failed > 0)); }
   [ "$failed" = 0 ] || return 1
-  [ "$owed" = 0 ] || return 0
   (
     flock 7 || exit 1
     [ "$(sha256sum < "$f")" = "$walked" ] || { echo "$srv: its record grew during the restore; rerun fleet-dispatch restore"; exit 1; }
@@ -129,7 +139,7 @@ cmd_restore() {
   fi
   record_here
   if [ -n "$defer" ]; then
-    restore_defer || rc=1
+    dispatch_store restore-defer || rc=1   # restore.rs: hands the walk to fleet-restore.service
   else
     # One walk at a time, so a hand restore and the minute's next batch never reopen one conversation twice.
     exec 6>"$PANES/.restore.lock"
@@ -145,48 +155,25 @@ cmd_restore() {
   return "$rc"
 }
 
-# restore_defer -- hand this machine's walk to fleet-restore.service and return at once. The owed
-# marker goes first, so a walk the unit's own start timeout cuts short is walked again by the minute
-# record (record.rs restore_tick), and the walk's restore_pace clears it once nothing is owed. session-snapshot
-# up runs it at boot: a walk inside up's unit reopened 12 of 23 conversations in its 600s start, was
-# killed and left dispatch held and agentctl paused (2026-11-19, ar-3601). While the walk runs, gate
-# reads closed (store hold-why), so no pass starts new work beside what it reopens.
-restore_defer() {
-  local f n=0 c records=0
-  for f in "$PANES"/*.lost.json; do
-    [ -r "$f" ] || continue
-    records=$((records + 1))
-    c=$(jq '[.panes[]? | select(.claude != "")] | length' "$f" 2>/dev/null) || c=0
-    n=$((n + c))
-  done
-  [ "$records" -gt 0 ] || { echo "restore: no lost server on record"; return 0; }
-  printf '%s\n' "$n" > "$RESTORE_OWED_FILE"
-  systemctl --user start --no-block fleet-restore.service ||
-    { echo "restore: could not start fleet-restore.service; $n conversation(s) still wait (fleet-dispatch restore)"; return 1; }
-  echo "restore: handed $n conversation(s) on $records lost record(s) to fleet-restore.service"
-}
-
 # restore_here <dry run 0|1> [<server>] -- walk this machine's lost records (that server's alone when
 # named), then pace what they still owe (restore_pace). The caller holds the restore lock.
 restore_here() {
-  local dry=$1 server=${2:-} f rc=0 found=0 left
+  local dry=$1 server=${2:-} f rc failed='' unread=''
   RESTORE_OWED=() RESTORE_WALKED=()
+  compgen -G "$PANES/${server:-*}.lost.json" >/dev/null || echo "restore: no lost server on record"
   for f in "$PANES"/${server:-*}.lost.json; do
     [ -r "$f" ] || continue
-    found=1; RESTORE_WALKED+=("$f")
-    restore_world "$f" "$dry" || rc=1
+    rc=0; restore_world "$f" "$dry" || rc=$?
+    case $rc in 0) ;; 2) unread=1 ;; *) failed=1 ;; esac
   done
-  [ "$found" = 1 ] || echo "restore: no lost server on record"
   [ "$dry" = 1 ] || restore_pace "$server"
-  # A walk in fleet-restore.service (the boot hand-over or a batch) has nobody reading its output, so a
-  # failed reopen pages once. Not retried each minute: the same start would fail again.
-  if [ "$dry" = 0 ] && [ "$rc" = 1 ] && [ -n "${FLEET_RESTORE_PAGE:-}" ]; then
-    left=$(jq -s '[.[].panes[]? | select(.claude != "")] | length' "$PANES"/*.lost.json 2>/dev/null) || left='?'
-    agent-notify -p normal -t "restore: a reopen failed on $(hostname -s)" \
-      "${left:-?} conversation(s) are still on lost pane records. Reopen them: fleet-dispatch restore (journalctl --user -u fleet-restore says why)" ||
-      say "restore: could not page the failed reopen"
+  # A walk in fleet-restore.service (the boot hand-over or a batch) has nobody reading its output, so it
+  # pages. A failed start is not retried each minute: it would fail again. A walk that could not be
+  # finished is, and pages as what it is (restore.rs restore_page).
+  if [ "$dry" = 0 ] && [ -n "${FLEET_RESTORE_PAGE:-}" ] && [ -n "$failed$unread" ]; then
+    dispatch_store restore-page -- ${failed:+failed} ${unread:+unread}
   fi
-  return "$rc"
+  [ -z "$failed$unread" ]
 }
 
 # restore_pace [<server>] -- after a walk: while a conversation waits for a wake batch, the load hold
@@ -210,7 +197,8 @@ restore_pace() {
     printf '%s\n' "$owed" > "$RESTORE_OWED_FILE"
     echo "restore: $owed wait for the wake budget; the minute record wakes the next on CLEAR"
   elif [ -z "${1:-}" ] && unwalked_lost; then
-    # A lost record this walk never read (restore_defer handed it over while the walk ran) is still owed.
+    # A lost record this walk never read (restore --defer handed it over while the walk ran, or the running
+    # sessions could not be read) is still owed.
     printf '%s\n' 0 > "$RESTORE_OWED_FILE"
   elif [ -z "${1:-}" ]; then
     rm -f "$RESTORE_OWED_FILE"

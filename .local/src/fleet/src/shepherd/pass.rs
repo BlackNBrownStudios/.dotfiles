@@ -117,7 +117,9 @@ struct Replaced {
 /// Score the pass the run replaces (STALLED when it is still working: sweeping and with_human
 /// already let a young one be) and settle its pane. In the pass session, alive or dead, the pane is
 /// reused; elsewhere (a pass resumed into another session) it closes. A gone pass whose pane runs
-/// something else is left alone, since that is no longer the pass.
+/// something else is left alone, since that is no longer the pass; so is a live pane while the
+/// registry cannot be read (`unknown`), since nothing says the pass still runs there. A pane that
+/// does run it is found by its mark (launch.rs `open_pane`, `one_pass`).
 fn replace_pass(ctx: &Ctx, r: &Reader, pass: &stats::Pass) -> Replaced {
     let id = pass.id.as_str();
     let st = r.status(id);
@@ -128,7 +130,7 @@ fn replace_pass(ctx: &Ctx, r: &Reader, pass: &stats::Pass) -> Replaced {
     };
     let mut out = Replaced::default();
     if let Some(row) = r.place_row(&ctx.server, id, &pass.pane) {
-        if st != "gone" || row[4] == "1" {
+        if !matches!(st.as_str(), "gone" | "unknown") || row[4] == "1" {
             if row[1] == ctx.session {
                 out.reuse = row[0].clone();
             } else {
