@@ -11,7 +11,8 @@
 //!   a `--merge` (gate_op merge-method's, or a train's): the queue squashes by its rule and would flatten the
 //!   parent that `--merge` keeps. A failed enqueue is 1 whatever gh exits; only the wait's conflict is 3.
 //! - `pr-queue-wait -- HEAD SINCE`: the enqueued PR's wait (`wait`, whose doc keeps the verdicts).
-//! - `pr-dequeue`: a PR in its base's merge queue taken out of it (`dequeue`).
+//! - `pr-dequeue [--failed-by ITEM]`: a PR in its base's merge queue taken out of it, for a push to its
+//!   head (`dequeue`) or for the failed review ITEM posted (`drop_failed`).
 //! - `pr-disarm`: an open PR's auto-merge taken off, its queue entry left (`disarm`).
 //! - `pr-queued-id`: the PR's node id when it is OPEN and queued, nothing when not (`entry`).
 //! - `queue-stall-stamp -- HEAD`: the item's `queue_stall` after a wait that timed out (`stall_stamp`).
@@ -51,7 +52,8 @@ pub(super) fn takes(op: &str, k: &str) -> bool {
     match op {
         "pr-merge" => wait || ["--method", "--queue", "--cross", "--admin"].contains(&k),
         "pr-queue-wait" => wait,
-        "pr-dequeue" | "pr-disarm" | "pr-queued-id" => PR_FLAGS.contains(&k) || k == "--base",
+        "pr-dequeue" => PR_FLAGS.contains(&k) || ["--base", "--failed-by", "--poll"].contains(&k),
+        "pr-disarm" | "pr-queued-id" => PR_FLAGS.contains(&k) || k == "--base",
         "queue-stall-stamp" => STAMP_FLAGS.contains(&k),
         _ => false,
     }
@@ -136,6 +138,15 @@ pub(super) fn entry(pr: &Pr) -> Result<Entry, String> {
     entry_verdict(&out).ok_or(out)
 }
 
+/// The writes that take a PR out of its queue and clear its auto-merge.
+const DEQUEUE: &str = "dequeuePullRequest(input: {id: $id})";
+const DISARM: &str = "disablePullRequestAutoMerge(input: {pullRequestId: $id})";
+
+/// The hand dequeue of PR N, its node id still to fill in.
+fn hand_dequeue(n: &str) -> String {
+    format!("gh api graphql -f query='mutation {{ dequeuePullRequest(input: {{id: \"<node-id>\"}}) {{ clientMutationId }} }}' (<node-id>: gh pr view {n} --json id -q .id)")
+}
+
 /// A GraphQL mutation on the PR's node ID.
 pub(super) fn mutate(pr: &Pr, id: &str, mutation: &str) -> Result<String, String> {
     let args = strs(&[
@@ -160,11 +171,7 @@ fn disarm(pr: &Pr, base: &str) -> i32 {
     let (state, out) = match entry(pr) {
         Err(out) => ("may be armed and could not be read", out),
         Ok(e) if e.queued || !e.armed => return 0,
-        Ok(e) => match mutate(
-            pr,
-            &e.id,
-            "disablePullRequestAutoMerge(input: {pullRequestId: $id})",
-        ) {
+        Ok(e) => match mutate(pr, &e.id, DISARM) {
             Ok(_) => {
                 emit(format!("merge: disarmed #{n}'s auto-merge into {base}, so nothing merges it before the next agent-land run"));
                 return 0;
@@ -203,7 +210,7 @@ pub(crate) fn in_queue(pr_ref: &str) -> Result<bool, String> {
 /// queued at all. Called only on a GitHub base with a merge queue.
 fn dequeue(pr: &Pr, base: &str) -> i32 {
     let n = &pr.n;
-    let hand = format!("gh api graphql -f query='mutation {{ dequeuePullRequest(input: {{id: \"<node-id>\"}}) {{ clientMutationId }} }}' (<node-id>: gh pr view {n} --json id -q .id)");
+    let hand = hand_dequeue(n);
     let id = match entry(pr) {
         Err(out) => {
             eprintln!("agent-land: could not read whether #{n} is in {base}'s merge queue ({}): if it is, GitHub refuses a push to its head until it is dequeued: {hand}", lastline(&out));
@@ -213,7 +220,7 @@ fn dequeue(pr: &Pr, base: &str) -> i32 {
         Ok(e) => e.id,
     };
     let hand = hand.replace("<node-id>", &id);
-    match mutate(pr, &id, "dequeuePullRequest(input: {id: $id})") {
+    match mutate(pr, &id, DEQUEUE) {
         Ok(_) => {
             emit(format!("fetch: took #{n} out of {base}'s merge queue, since GitHub refuses a push to a queued PR's head; the landing enqueues it again once its checks pass"));
             0
@@ -230,6 +237,55 @@ fn dequeue(pr: &Pr, base: &str) -> i32 {
             NO_ANSWER
         }
     }
+}
+
+/// The most reads `drop_failed` makes, one per QUEUE_POLL.
+const DROP_READS: u32 = 5; // mechanism: bounds the re-reads GitHub's missing event forces
+
+/// pr-dequeue --failed-by ITEM: the PR whose review ITEM just failed leaves its base's merge queue, and an
+/// auto-merge that would enqueue it later is cleared. The queue reads required checks, never the `review`
+/// status, so a PR enqueued past validate_gate would merge on a failed review (#6935 sat at the head of
+/// main's queue with review=failure until a hand dequeue, ar-11467). It is out once a read shows neither
+/// after a read that did or cleared them: isInMergeQueue can lag the enqueue, and GitHub sends no event for
+/// it (`wait`). A failed read or write (a rate limit, a lost network) is tried again, up to DROP_READS. Stdout is
+/// where the PR stands for the author item's note: nothing when it is out, else that it merged or still can.
+fn drop_failed(pr: &Pr, base: &str, by: &str, poll: u64) -> i32 {
+    let n = &pr.n;
+    let (mut err, mut seen) = (String::new(), false);
+    for i in 0..DROP_READS {
+        if i > 0 {
+            pause(poll);
+        }
+        let read = graphql(pr, ENTRY_QUERY);
+        if read.as_ref().is_ok_and(|out| state(out) == "MERGED") {
+            emit(format!("#{n} MERGED into {base} before it could leave the merge queue, its review failed: revert it or land the fix"));
+            return 0;
+        }
+        let Some(Entry { id, queued, armed }) =
+            read.as_ref().ok().and_then(|out| entry_verdict(out))
+        else {
+            let out = read.unwrap_or_else(|e| e);
+            (err, seen) = (lastline(&out).to_string(), false);
+            continue;
+        };
+        if seen && !queued && !armed {
+            return 0;
+        }
+        err.clear();
+        let writes = [
+            (queued, DEQUEUE, "left the merge queue"),
+            (armed, DISARM, "lost its auto-merge"),
+        ];
+        for (_, field, did) in writes.into_iter().filter(|w| w.0) {
+            match mutate(pr, &id, field) {
+                Ok(_) => eprintln!("validate: #{n} {did}, since {by} failed it"),
+                Err(out) => err = format!("{field}: {}", lastline(&out)),
+            }
+        }
+        seen = err.is_empty();
+    }
+    emit(format!("#{n} can still merge, since it may be in {base}'s merge queue or set to auto-merge ({err}): take it out by hand: gh pr merge {n} --disable-auto; {}", hand_dequeue(n)));
+    0
 }
 
 const WAIT_QUERY: &str = "query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) { pullRequest(number: $n) {
@@ -743,7 +799,10 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
     Ok(match c.op.as_str() {
         "pr-merge" => merge(c, &pr, w(0))?,
         "pr-queue-wait" => wait_live(c, &pr, w(0), w(1))?,
-        "pr-dequeue" => dequeue(&pr, need(c, "--base")?),
+        "pr-dequeue" => match c.flag("--failed-by") {
+            Some(by) => drop_failed(&pr, need(c, "--base")?, by, whole(c, "--poll")?),
+            None => dequeue(&pr, need(c, "--base")?),
+        },
         "pr-disarm" => disarm(&pr, need(c, "--base")?),
         "pr-queued-id" => match entry(&pr) {
             Ok(e) => {
