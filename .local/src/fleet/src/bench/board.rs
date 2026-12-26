@@ -1,5 +1,5 @@
-//! fleet-bench board (lib/board.sh): the board-cleanup report over the files cmd_board's readers
-//! gather into the read cache. `report` counts the open agent rows per board, `table` and `vs`
+//! fleet-bench board: the board-cleanup report over the files board_run.rs reads
+//! into the read cache. `report` counts the open agent rows per board, `table` and `vs`
 //! render that report, `tree` lists every open row of both owners as epic trees. Each prints what
 //! the jq it replaced printed, byte for byte.
 

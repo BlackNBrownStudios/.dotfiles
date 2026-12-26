@@ -20,6 +20,7 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
+  export BURN_PEERS=true
 
   AU="$REPO_ROOT/.local/bin/agent-usage"
   export AU CC_PROM_URL='http://127.0.0.1:1' PROM_TIMEOUT=1
@@ -639,12 +640,12 @@ peer_burn() {
   cat > "$BATS_TEST_TMPDIR/peer-run" <<EOF
 #!/usr/bin/env bash
 host=\$1; shift 5   # host timeout N agent-usage burn -> --transcripts-json ...
-# the script itself, since the agent-usage shim sets PROJECTS_ROOT to this machine's
+# the native scan honors PROJECTS_ROOT and never asks its peers
 case \$host in
   gone) echo "ssh: connect to host gone: No route to host" >&2; exit 255 ;;
   bad) echo '{"schema": 2, "meta": {}, "kind": {"main": {"input": 999}}}'; exit 0 ;;   # merges kind, then lacks model
-  self) exec python3 "$REPO_ROOT/.local/lib/agent-usage-burn.py" "\$@" ;;
-  *) PROJECTS_ROOT="$BATS_TEST_TMPDIR/peers/\$host" exec python3 "$REPO_ROOT/.local/lib/agent-usage-burn.py" "\$@" ;;
+  self) exec "$AU" burn "\$@" ;;
+  *) PROJECTS_ROOT="$BATS_TEST_TMPDIR/peers/\$host" exec "$AU" burn "\$@" ;;
 esac
 EOF
   chmod +x "$BATS_TEST_TMPDIR/peer-run"
@@ -970,4 +971,18 @@ turn() {
   assert_failure 64
   run "$AU" export list
   assert_failure 64
+}
+
+@test "burn: the native report matches the recorded Python report and a changed token count does not" {
+  burn_home
+  local golden="$REPO_ROOT/tests/fixtures/burn/report.json" out
+  out=$(TZ=UTC "$AU" burn --days 2 --before 2026-01-02T00:00:00+00:00 --json)
+  run jq -e --slurpfile expected "$golden" 'del(.fleet_cost.as_of, .fleet_cost.as_of_epoch) == $expected[0]' <<<"$out"
+  assert_success
+  assert_output true
+  find "$HOME/.claude/projects" -name '*.jsonl' -exec sed -i 's/"output_tokens":/"output_tokens":9,"original_output_tokens":/g' {} +
+  out=$(TZ=UTC "$AU" burn --days 2 --before 2026-01-02T00:00:00+00:00 --json)
+  run jq -e --slurpfile expected "$golden" 'del(.fleet_cost.as_of, .fleet_cost.as_of_epoch) == $expected[0]' <<<"$out"
+  assert_failure
+  assert_output false
 }
