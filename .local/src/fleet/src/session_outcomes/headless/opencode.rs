@@ -2,7 +2,7 @@
 //! is the live table; `session` and `part` stopped being written at 2.1.4. Times are milliseconds. A
 //! child session (a subagent) adds to its root and gets no line.
 
-use super::{claims, project, total};
+use super::{claims, plain_id, project, total};
 use crate::ask::sys::{run, Opt};
 use crate::json::{self, count, Value};
 use agent_core::transcript::prs::pr_cmd;
@@ -43,11 +43,47 @@ pub fn rows(db: &str) -> Result<Vec<Value>, String> {
         .collect()
 }
 
+/// One record of a session's conversation, as opencode wrote it.
+#[derive(Debug, PartialEq)]
+pub struct Message {
+    /// `user`, `assistant`, or a record of opencode's own (`idle`, `compaction`).
+    pub kind: String,
+    pub at_ms: i64,
+    /// Its JSON.
+    pub data: String,
+}
+
+/// Session `id`'s records in `db`, oldest first; none for no DB or no such session. `id` goes
+/// into the query as text, so one that is not a plain id is no session.
+pub fn messages(db: &str, id: &str) -> Result<Vec<Message>, String> {
+    if !plain_id(id) || !std::path::Path::new(db).exists() {
+        return Ok(vec![]);
+    }
+    let query = format!(
+        "SELECT type, time_created, data FROM session_message WHERE session_id = '{id}' ORDER BY seq"
+    );
+    let rows = select(db, &query)?;
+    Ok(rows
+        .iter()
+        .map(|m| Message {
+            kind: m.at("type").text(),
+            at_ms: m.at("time_created").f() as i64,
+            data: m.at("data").text(),
+        })
+        .collect())
+}
+
+/// How long sqlite waits out a writer's lock. measured: 52 of 1841 reads of a running lane's DB hit
+/// one, the longest spell 45 ms (2026-12-22); with this wait none of 1841 did.
+const BUSY: &str = ".timeout 5000";
+
 fn select(db: &str, query: &str) -> Result<Vec<Value>, String> {
     let got = run(
         &[
             "sqlite3",
             "-readonly",
+            "-cmd",
+            BUSY,
             "-json",
             db,
             &format!("{TREE} {query}"),

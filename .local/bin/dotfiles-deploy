@@ -64,6 +64,8 @@
 #      mid-rebase, merge or checkout, detached or off its default branch holds it (HELD). A
 #      link into a tracked crate link that is not built yet (crate_links: agent-queue) is no
 #      STALE link: it resolves once the crate builds, and pruned, a failed build lost the command.
+#      The tracked crate link itself reads UNBUILT: its tool does not run. This script builds nothing,
+#      so --apply says so and does not converge; --missing, which runs before a pass's builds, skips it.
 #      A directory whose last tracked file was deleted is looked in too (load_retired).
 #   8. A RUNTIME directory (a link to a checkout directory no repo tracks) moves out of the
 #      checkout whole, under a full --apply only.
@@ -264,9 +266,9 @@ declare -A OWNER_OF=()
 declare -A HOLDS_IGNORED=()
 # REPO_NAME maps each repo dir that enumerated to its name (public, private).
 declare -A REPO_NAME=()
-# UNBUILT maps each tracked crate link (lib/crate-links.sh) that dangles until its crate is built, and
-# whose crate is there to build, to its repo dir: no deploy path, and the home link into it is kept,
-# not pruned as STALE (ar-8362).
+# UNBUILT maps each tracked crate link (lib/crate-links.sh) that dangles until its crate is built to its
+# repo dir: no deploy path, and the home link into it is kept, not pruned as STALE (ar-8362), while the
+# checkout holds the crate that builds it (crate_link_builds).
 declare -A UNBUILT=()
 MANIFEST=()
 CONFLICTS=()
@@ -297,9 +299,7 @@ add_repo() {
     # A tracked symlink that dangles in its own repo (a submodule not checked out, a crate not
     # built yet) has nothing to attach, so it is no deploy path.
     if [ "$mode" = 120000 ] && [ ! -e "$dir/$path" ]; then
-      if is_crate_link "$dir" "$path" && bin_crate "$dir" "${path##*/}" >/dev/null; then
-        UNBUILT["$path"]="$dir"
-      fi
+      ! is_crate_link "$dir" "$path" || UNBUILT["$path"]="$dir"
       continue
     fi
     if [ -n "${OWNER_OF[$path]:-}" ]; then
@@ -373,6 +373,7 @@ EOF
 #            runner or systemd meets a dead entry.
 #   RUNTIME  a link in a real directory of $HOME to the same directory in a repo that tracks
 #            nothing there (a tool's state dir that was once folded with tracked files).
+#   UNBUILT  a tracked link into a crate's build that dangles (UNBUILT): the tool does not run.
 #
 # The comparison is on the RESOLVED path, not on whether $HOME/<path> is itself a symlink.
 # A folded directory link serves its files correctly, so OK does not assert per-file links;
@@ -644,7 +645,8 @@ link_findings() {
     # A deploy path that dangles is MISSING, and its repair replaces the link. One into a crate
     # link not built yet resolves when the build lands, so it stays.
     [ -n "${deploys[$rel]:-}" ] && continue
-    [ -n "${UNBUILT[$rel]:-}" ] && links_to "$l" "${UNBUILT[$rel]}/$rel" && continue
+    [ -n "${UNBUILT[$rel]:-}" ] && links_to "$l" "${UNBUILT[$rel]}/$rel" &&
+      crate_link_builds "${UNBUILT[$rel]}" "$rel" && continue
     r="$(repo_of_target "$l")"
     [ -n "$r" ] || continue
     [ -n "${why[$r]+set}" ] || why["$r"]="$(unsettled "$r")"
@@ -656,6 +658,18 @@ link_findings() {
       "${held[$r]}" "${REPO_NAME[$r]}" "${r/#"$HOME"/\~}" "${why[$r]}")")
   done
   return 0
+}
+
+# unbuilt_findings - an UNBUILT finding per tracked crate link with no binary. Nothing else sees one: it is
+# no deploy path while it dangles, so --check read clean while every fleet tool was gone (ar-11431).
+unbuilt_findings() {
+  local path dir detail
+  while IFS= read -r path; do
+    [ -n "$path" ] || continue
+    dir="${UNBUILT[$path]}" detail='the crate it links into is not built, so the tool does not run'
+    crate_link_builds "$dir" "$path" || detail='no crate in the checkout builds the binary it links to'
+    FINDINGS+=("UNBUILT${SEP}${REPO_NAME[$dir]}${SEP}$path${SEP}$dir/$path${SEP}$detail")
+  done < <(printf '%s\n' "${!UNBUILT[@]}" | sort)
 }
 
 # mirror_detail <tracked-source> <copy> - the MIRROR line's detail: what serves the path instead.
@@ -682,6 +696,7 @@ classify_all() {
   # Before the per-path findings: a pruned dangling directory link lets a MISSING path under it
   # attach per file in the same run.
   link_findings
+  [ "$ONLY_MISSING" = 1 ] || unbuilt_findings
   for rec in "${MANIFEST[@]}"; do
     IFS="$SEP" read -r path owner dir mode <<< "$rec"
     under_folded "$path" && continue
@@ -1053,6 +1068,7 @@ apply_all() {
       ABSLINK) relink  "$phys" "$dir/$path" "$path" ;;
       STALE)   prune   "$phys" "$path" ;;
       RUNTIME) move_runtime "$path" "$dir" ;;
+      UNBUILT) printf '  unbuilt   ~/%s: only a build makes it run (dotfiles-autopull --now)\n' "$path" ;;
     esac
   done
   return 0
@@ -1119,6 +1135,9 @@ report_text() {
              lives there first, or use --only.
   STALE   -> --apply (and --missing) removes the dangling link, once its checkout is settled.
   RUNTIME -> --apply moves the directory out of the checkout to where its link stood.
+  UNBUILT -> `dotfiles-autopull --now ~/.dotfiles` builds it; a build that fails is reported in
+             ~/.cache/dotfiles-autopull/autopull.log. --apply builds nothing. One no crate
+             builds is a dead tracked link: fix or delete it in the repo.
 
   A path listed here that SHOULD NOT deploy at all belongs in the owning repo's
   .stow-local-ignore. Do not add a skip list to this script - a second place that decides

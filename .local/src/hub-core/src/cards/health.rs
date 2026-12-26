@@ -60,6 +60,15 @@ pub fn health(i: &crate::infra::Infra) -> Card {
     c.first(machines.chain(domains).collect::<Vec<_>>())
 }
 
+/// Health's Fleet part: ON, PARTLY or PAUSED, the bar's fleet chip's word. It never moves the card's
+/// level, since a deliberate pause is no fault.
+pub(super) fn with_fleet(c: Card, fleet: Option<&crate::fleet_switch::FleetSwitch>) -> Card {
+    let Some((word, level)) = fleet.map(crate::fleet_switch::FleetSwitch::word) else {
+        return c;
+    };
+    c.part("Fleet", word, level.into())
+}
+
 /// Health's machines: the bar, the big "N of M" machines up, and Machines up and Machines total as
 /// parts, since the big is no figure (`widget_doc::figure_value`): health_machines_up and
 /// health_machines_total, which the waybar fleet chip's hover reads (fleet_pulse.sh).

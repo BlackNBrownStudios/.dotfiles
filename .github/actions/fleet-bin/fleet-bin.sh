@@ -17,7 +17,7 @@
 # under it on every run that is not a pull request, merge_group included, so the tree that lands on
 # main is in the registry before the Forgejo mirror shows it. A fetch takes the exact key or fails:
 # a nearby build would carry other bash than the checkout's, and the front's --version refuses that.
-# Callers: tests.yml (queue-bin's paths, queue-bin-save's key and save, picks' fail-before-base, queue-bin-base's and the pick jobs' base-key) and action.yml beside this.
+# Callers: tests.yml (queue-bin's paths, queue-bin-save's key and save, picks' fail-before-base, the pick jobs' base-key) and action.yml beside this.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)

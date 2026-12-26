@@ -438,6 +438,8 @@ load 'main'
   row game agent ga-4 "- [ ] feat(game): the keys $T #after/ga-1 #rbw/infra/x <!-- id:ga-4 -->"
   row game agent ga-5 "- [ ] feat(game): unrelated $T <!-- id:ga-5 -->"
   row game agent ga-7 "- [ ] feat(game): the sounds $T #normal #after/ga-1 <!-- id:ga-7 -->"
+  # The human's own row is not pulled: a cleared gate commits an agent row only.
+  row game human gh-9 "- [ ] feat(game): the human's row $T #high #after/ga-1 <!-- id:gh-9 -->"
   cmd_start() { echo "start $*" >> "$NOTES_FIXTURE/started"; }
   run cmd_pull_after ga-1
   assert_success
