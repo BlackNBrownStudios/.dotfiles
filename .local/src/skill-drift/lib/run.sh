@@ -42,6 +42,7 @@ run_static() {
       check_heading  "$s" "$m"
       check_argsub   "$s" "$m"
       check_gh_watch "$s" "$m"
+      check_bare_claude "$s" "$m"
       check_admit    "$s" "$m"
       check_replaces "$s" "$m"
     done < <(find_skills "$root")

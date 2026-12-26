@@ -44,6 +44,7 @@ Claude may run on any of the human's machines (the 2026-11-12 "no Claude on any 
 | `the token did not run a call; nothing stored` | The token was cut off or the account has no plan. Re-run, signed in to an account with a plan. |
 | `rbw is locked and this machine has no pushed copy, so <acct> starts with no setup token` | The unattended start found rbw locked. `rbw unlock`, or `claude-acct token push <host>` from a machine where it is unlocked; running sessions are not affected. |
 | Session still stops with a login error | The account has no entry (`claude-acct check tokens` names it) or the token expired; run `setup-token --renew`. |
+| A child `claude -p` fails with `this login reached its time limit` or `Run claude auth login` | It was started as the bare binary, and Claude keeps the token out of the shells it opens. Start it with `claude-acct run -p`; no sign-in is needed while `claude-acct check tokens` is good. |
 | `claude-oauth-<acct> carries no expires date` or `has an unreadable expiry` | The rbw entry's notes lack a line `expires: YYYY-MM-DD` (or it holds another text). Add it to the notes; a token whose note says `expires: never` or has no note is not tracked, so a token that does expire needs the date. |
 | `check tokens` exits 2 (`unreadable:`) | rbw is missing or locked on this machine, usually since a reboot: `rbw unlock`. |
 | `token push: <host>: <acct> failed` | ssh to the host failed, or its dotfiles are too old to read the copy: pull them there, re-run. |
