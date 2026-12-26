@@ -376,9 +376,9 @@ fn link_rules(r: &Run, src: &Sources) -> Option<Vec<(String, Temp)>> {
     Some(rules)
 }
 
-/// The `<project>:<id>` rows no active item or gated row owns (`store row-owners --form
-/// orphan-ids`), one a line; None when the op failed.
-pub(super) fn orphan_ids(items: &str, feed: &str) -> Option<String> {
+/// `store row-owners --form FORM` over a board feed: the rows an active item or a gated row owns
+/// (`owned-indices`) or none does (`orphan-ids`, one `<project>:<id>` a line); None when the op failed.
+pub(super) fn row_owners(items: &str, feed: &str, form: &str) -> Option<String> {
     let gated = gated(feed, conf::BOARD_GATED_RE);
     let (i, g) = (
         Temp::new(items.as_bytes()).ok()?,
@@ -392,11 +392,16 @@ pub(super) fn orphan_ids(items: &str, feed: &str) -> Option<String> {
             "--gated",
             &g.arg(),
             "--form",
-            "orphan-ids",
+            form,
         ]),
         feed.as_bytes(),
     );
     (rc == 0).then_some(out)
+}
+
+/// The `<project>:<id>` rows no active item or gated row owns, one a line.
+pub(super) fn orphan_ids(items: &str, feed: &str) -> Option<String> {
+    row_owners(items, feed, "orphan-ids")
 }
 
 fn landed_epics(board: &Temp, projects: &str) -> Option<Temp> {
@@ -432,7 +437,7 @@ fn held(r: &Run, links: &str) -> String {
     io::store(&held, input.as_bytes()).1
 }
 
-/// plan-phases.sh plan_gated_rows over the feed: one `{slug, task}` line per gated open row.
+/// The gated rows over the feed: one `{slug, task}` line per gated open row.
 fn gated(feed: &str, gated_re: &str) -> String {
     json::values(feed)
         .iter()

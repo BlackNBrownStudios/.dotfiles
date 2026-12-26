@@ -1,0 +1,628 @@
+{
+  "window": {
+    "start": "2025-12-31T00:00",
+    "end": "2026-01-02T00:00",
+    "transcripts": 3
+  },
+  "peers": {
+    "read": [],
+    "unread": {}
+  },
+  "cost": {
+    "usd": 5.0,
+    "measured": 5.0,
+    "estimated": 0.0,
+    "estimated_token_share": 0.0
+  },
+  "cost_error": null,
+  "fleet_cost": {
+    "schema": 1,
+    "window": {
+      "start": "2025-12-31T00:00:00+00:00",
+      "end": "2026-01-02T00:00:00+00:00"
+    },
+    "rates": {},
+    "rates_from": {},
+    "unpriced": {},
+    "coverage": {
+      "tokens": 179205,
+      "tokens_estimated": 0,
+      "estimated_token_share": 0.0,
+      "sessions": 2,
+      "sessions_estimated": 0,
+      "sessions_billed": 2,
+      "sessions_billed_no_transcript": 0
+    },
+    "total": {
+      "usd": 5.0,
+      "measured": 5.0,
+      "claude_measured": 5.0,
+      "estimated": 0.0,
+      "helper_usd": 0.0,
+      "helper_range": [
+        0,
+        0.0
+      ],
+      "cash": 0,
+      "burn": 5.0,
+      "sessions": 2,
+      "tokens": 179205,
+      "unattributed": 0.0
+    },
+    "by_origin": {
+      "run": {
+        "usd": 4.0,
+        "measured": 4.0,
+        "estimated": 0.0,
+        "sessions": 1,
+        "sessions_measured": 1
+      },
+      "runner": {
+        "usd": 1.0,
+        "measured": 1.0,
+        "estimated": 0.0,
+        "sessions": 1,
+        "sessions_measured": 1
+      }
+    },
+    "by_runner": {
+      "unattributed": {
+        "usd": 1.0,
+        "measured": 1.0,
+        "estimated": 0.0,
+        "sessions": 1,
+        "sessions_measured": 1
+      }
+    },
+    "by_account": {
+      "claude-personal": {
+        "usd": 4.0,
+        "measured": 4.0,
+        "estimated": 0.0,
+        "sessions": 1,
+        "sessions_measured": 1
+      },
+      "claude": {
+        "usd": 1.0,
+        "measured": 1.0,
+        "estimated": 0.0,
+        "sessions": 1,
+        "sessions_measured": 1
+      }
+    },
+    "by_model": {
+      "claude-opus-5-5": {
+        "usd": 5.0,
+        "measured": 5.0,
+        "estimated": 0.0,
+        "sessions": 0,
+        "sessions_measured": 0
+      }
+    },
+    "by_project": {
+      "demo": {
+        "usd": 5.0,
+        "measured": 5.0,
+        "estimated": 0.0,
+        "sessions": 2,
+        "sessions_measured": 2,
+        "tokens": 179205
+      }
+    },
+    "other_harness": {
+      "gateway": {
+        "usd": 0,
+        "sessions": 0,
+        "priced": 0,
+        "source": "metered"
+      }
+    },
+    "by_session": [
+      {
+        "sid": "s1",
+        "usd": 4.0,
+        "measured": 4.0,
+        "estimated": 0.0,
+        "origin": "run",
+        "harness": "claude",
+        "agent": "demo-agent-1",
+        "account": "claude-personal",
+        "project": "demo",
+        "title": null,
+        "item": "demo-task",
+        "models": {
+          "claude-opus-5-5": 4.0
+        },
+        "tokens": 175168
+      },
+      {
+        "sid": "h1",
+        "usd": 1.0,
+        "measured": 1.0,
+        "estimated": 0.0,
+        "origin": "runner",
+        "harness": "claude",
+        "agent": "unattributed",
+        "account": "claude",
+        "project": "demo",
+        "title": null,
+        "item": null,
+        "models": {
+          "claude-opus-5-5": 1.0
+        },
+        "tokens": 4037
+      }
+    ],
+    "unpriced_sessions": []
+  },
+  "registry": {
+    "sessions": 2,
+    "cost_usd": 5.0
+  },
+  "by_account": {
+    "claude-personal": {
+      "sessions": 1,
+      "cost_usd": 4.0,
+      "measured": 4.0,
+      "estimated": 0.0,
+      "billed_usd": 4.0,
+      "cache_read": 50000,
+      "output": 130
+    },
+    "claude": {
+      "sessions": 1,
+      "cost_usd": 1.0,
+      "measured": 1.0,
+      "estimated": 0.0,
+      "billed_usd": 1.0,
+      "cache_read": 0,
+      "output": 30
+    }
+  },
+  "by_project": {
+    "demo": {
+      "sessions": 2,
+      "cost_usd": 5.0,
+      "measured": 5.0,
+      "estimated": 0.0,
+      "billed_usd": 5.0,
+      "cache_read": 50000,
+      "output": 160
+    }
+  },
+  "by_kind": {
+    "worktree": {
+      "turns": 4,
+      "input": 13,
+      "output": 130,
+      "cache_write": 122000,
+      "cache_read": 50000,
+      "sessions": 1
+    },
+    "headless": {
+      "turns": 1,
+      "input": 7,
+      "output": 30,
+      "cache_write": 4000,
+      "cache_read": 0,
+      "sessions": 1
+    },
+    "subagent": {
+      "turns": 1,
+      "input": 5,
+      "output": 20,
+      "cache_write": 3000,
+      "cache_read": 0,
+      "sessions": 1
+    }
+  },
+  "by_model": {
+    "claude-opus-5-5": {
+      "turns": 5,
+      "input": 20,
+      "output": 160,
+      "cache_write": 126000,
+      "cache_read": 50000
+    },
+    "claude-sonnet-5-5": {
+      "turns": 1,
+      "input": 5,
+      "output": 20,
+      "cache_write": 3000,
+      "cache_read": 0
+    }
+  },
+  "lanes": [
+    {
+      "model": "claude-opus-5-5",
+      "version": "?",
+      "thread": "main",
+      "replies": 5,
+      "input": 20,
+      "output": 160,
+      "cache_write": 126000,
+      "cache_read": 50000,
+      "usd": null,
+      "usd_per_reply": null,
+      "tool_results": 1,
+      "tool_chars": 4,
+      "tool_chars_per_call": 4,
+      "cache_write_by_cause": {
+        "start": {
+          "replies": 2,
+          "tokens": 54000,
+          "usd": null
+        },
+        "compaction": {
+          "replies": 1,
+          "tokens": 20000,
+          "usd": null
+        },
+        "idle_expiry": {
+          "replies": 1,
+          "tokens": 51000,
+          "usd": null
+        },
+        "tail": {
+          "replies": 1,
+          "tokens": 1000,
+          "usd": null
+        }
+      }
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "version": "?",
+      "thread": "subagent",
+      "replies": 1,
+      "input": 5,
+      "output": 20,
+      "cache_write": 3000,
+      "cache_read": 0,
+      "usd": null,
+      "usd_per_reply": null,
+      "tool_results": 0,
+      "tool_chars": 0,
+      "tool_chars_per_call": null,
+      "cache_write_by_cause": {
+        "subagent_start": {
+          "replies": 1,
+          "tokens": 3000,
+          "usd": null
+        }
+      }
+    }
+  ],
+  "landed_tasks": [],
+  "work": [
+    {
+      "project": "demo",
+      "work": "fix",
+      "usd": 4.0,
+      "sessions": 1,
+      "items": 1
+    },
+    {
+      "project": "demo",
+      "work": "no item: runner",
+      "usd": 1.0,
+      "sessions": 1,
+      "items": 0
+    }
+  ],
+  "context_tokens": 179025,
+  "merged_prs": 2,
+  "per_merged_pr": {
+    "context": 89512,
+    "cost_usd": 2.5
+  },
+  "zero_merge_context_share": 0.0,
+  "first_turn_context": {
+    "sessions": 2,
+    "p10": 4007,
+    "median": 27008,
+    "p90": 50010,
+    "by_origin": {
+      "run": {
+        "sessions": 1,
+        "median": 50010
+      },
+      "runner": {
+        "sessions": 1,
+        "median": 4007
+      }
+    }
+  },
+  "first_request_parts": {
+    "requests": 1,
+    "parts": {
+      "skill_listing": {
+        "median_chars": 200,
+        "mean_chars": 200,
+        "share": 0.277
+      },
+      "preflight": {
+        "median_chars": 100,
+        "mean_chars": 100,
+        "share": 0.139
+      },
+      "system_prompt": {
+        "median_chars": 100,
+        "mean_chars": 100,
+        "share": 0.139
+      },
+      "memory_md": {
+        "median_chars": 90,
+        "mean_chars": 90,
+        "share": 0.125
+      },
+      "global_claude_md": {
+        "median_chars": 80,
+        "mean_chars": 80,
+        "share": 0.111
+      },
+      "repo_claude_md": {
+        "median_chars": 60,
+        "mean_chars": 60,
+        "share": 0.083
+      },
+      "tools_builtin": {
+        "median_chars": 38,
+        "mean_chars": 38,
+        "share": 0.053
+      },
+      "tools_mcp": {
+        "median_chars": 21,
+        "mean_chars": 21,
+        "share": 0.029
+      },
+      "instructions_other": {
+        "median_chars": 18,
+        "mean_chars": 18,
+        "share": 0.025
+      },
+      "prompt": {
+        "median_chars": 14,
+        "mean_chars": 14,
+        "share": 0.019
+      }
+    },
+    "chars_per_token": 0.01,
+    "tools_mean_chars": {
+      "Bash": 38,
+      "mcp__x__y": 21
+    },
+    "tool_requests": {
+      "Bash": 1,
+      "mcp__x__y": 1
+    }
+  },
+  "every_request_parts": {
+    "requests": 3,
+    "parts": {
+      "skill_listing": {
+        "median_chars": 200,
+        "mean_chars": 133,
+        "share": 0.261,
+        "context_share": 0.2667
+      },
+      "system_prompt": {
+        "median_chars": 100,
+        "mean_chars": 83,
+        "share": 0.163,
+        "context_share": 0.1667
+      },
+      "preflight": {
+        "median_chars": 100,
+        "mean_chars": 66,
+        "share": 0.131,
+        "context_share": 0.1334
+      },
+      "memory_md": {
+        "median_chars": 90,
+        "mean_chars": 60,
+        "share": 0.118,
+        "context_share": 0.12
+      },
+      "global_claude_md": {
+        "median_chars": 80,
+        "mean_chars": 53,
+        "share": 0.105,
+        "context_share": 0.1067
+      },
+      "repo_claude_md": {
+        "median_chars": 60,
+        "mean_chars": 40,
+        "share": 0.078,
+        "context_share": 0.08
+      },
+      "tools_builtin": {
+        "median_chars": 38,
+        "mean_chars": 38,
+        "share": 0.075,
+        "context_share": 0.076
+      },
+      "tools_mcp": {
+        "median_chars": 21,
+        "mean_chars": 14,
+        "share": 0.027,
+        "context_share": 0.028
+      },
+      "instructions_other": {
+        "median_chars": 18,
+        "mean_chars": 12,
+        "share": 0.024,
+        "context_share": 0.024
+      },
+      "prompt": {
+        "median_chars": 14,
+        "mean_chars": 9,
+        "share": 0.018,
+        "context_share": 0.0187
+      }
+    },
+    "tools_mean_chars": {
+      "Bash": 38,
+      "mcp__x__y": 21
+    },
+    "tool_requests": {
+      "Bash": 3,
+      "mcp__x__y": 2
+    },
+    "by_kind": {
+      "worktree": 2,
+      "subagent": 1
+    },
+    "unrecorded": 3
+  },
+  "waits": {
+    "calls": 1,
+    "context": 50010,
+    "share": 0.279
+  },
+  "turn_mix": {
+    "investigate": {
+      "turns": 1,
+      "context": 20001,
+      "share": 0.167
+    },
+    "wait": {
+      "turns": 1,
+      "context": 50010,
+      "share": 0.167
+    },
+    "write": {
+      "turns": 2,
+      "context": 102002,
+      "share": 0.333
+    },
+    "reply": {
+      "turns": 2,
+      "context": 7012,
+      "share": 0.333
+    }
+  },
+  "by_origin": {
+    "run": {
+      "sessions": 1,
+      "cost_usd": 4.0,
+      "sessions_unpriced": 0,
+      "turns": 4,
+      "context": 172013,
+      "opus_turns": 4
+    },
+    "runner": {
+      "sessions": 1,
+      "cost_usd": 1.0,
+      "sessions_unpriced": 0,
+      "turns": 1,
+      "context": 4007,
+      "opus_turns": 1
+    },
+    "subagent": {
+      "sessions": 1,
+      "turns": 1,
+      "context": 3005,
+      "opus_turns": 0
+    }
+  },
+  "by_session": {
+    "s1": {
+      "project": "demo",
+      "cost_usd": 4.0,
+      "origin": "run",
+      "kind": "worktree",
+      "item": "demo-task",
+      "size": "s",
+      "models": {
+        "claude-opus-5-5": 4,
+        "claude-sonnet-5-5": 1
+      },
+      "subagent_turns": 1,
+      "turns": 5,
+      "context": 175018,
+      "mix": {
+        "investigate": 1,
+        "wait": 1,
+        "write": 2,
+        "reply": 1
+      },
+      "wait_share": 0.286,
+      "compactions": 1,
+      "first_turn_context": 50010,
+      "merged_prs": [
+        "o/r#1",
+        "o/r#2"
+      ],
+      "cost_per_merged_pr": 2.0
+    },
+    "h1": {
+      "project": "demo",
+      "cost_usd": 1.0,
+      "origin": "runner",
+      "kind": "headless",
+      "item": null,
+      "size": null,
+      "models": {
+        "claude-opus-5-5": 1
+      },
+      "subagent_turns": 0,
+      "turns": 1,
+      "context": 4007,
+      "mix": {
+        "investigate": 0,
+        "wait": 0,
+        "write": 0,
+        "reply": 1
+      },
+      "wait_share": 0.0,
+      "compactions": 0,
+      "first_turn_context": 4007,
+      "merged_prs": [
+        "o/r#1"
+      ],
+      "cost_per_merged_pr": 1.0
+    }
+  },
+  "idle_wakes_by_trigger": {
+    "peer-message": {
+      "wakes": 1,
+      "cache_write": 51000
+    }
+  },
+  "turns_by_trigger": {
+    "human": {
+      "turns": 3,
+      "context": 57022
+    },
+    "peer-message": {
+      "turns": 1,
+      "context": 51001
+    },
+    "tool-result": {
+      "turns": 1,
+      "context": 51001
+    },
+    "compaction": {
+      "turns": 1,
+      "context": 20001
+    }
+  },
+  "compactions": 1,
+  "hand_to_compact": {
+    "sessions": 1,
+    "compacted": 1,
+    "continued": 0,
+    "prompts_median": 1,
+    "responses_median": 3,
+    "prompts": [
+      1
+    ],
+    "responses": [
+      3
+    ]
+  },
+  "dream_runs_by_night": {
+    "2026-01-01": 1
+  }
+}

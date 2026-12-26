@@ -1,7 +1,6 @@
 # gate|test|build|jobs<TAB>a Bash command, \n for a newline. What the gate, test and build lines of
 # .config/agent-panel/time-use.conf make of it: the first line whose text runs as a command wins, and no line
-# is jobs. Read by agent-core's cargo test (transcript::time_use), and tests/unit/time_use_classes.bats
-# (agent-usage-burn.py time_use_class), so the two readers cannot diverge.
+# is jobs. Read by agent-core's cargo test (transcript::time_use).
 gate	scripts/test/ci-gate.sh --pr 12
 gate	cd ~/.worktrees/x && scripts/test/ci-gate.sh --pr 1
 gate	agent-land 2591 --item foo

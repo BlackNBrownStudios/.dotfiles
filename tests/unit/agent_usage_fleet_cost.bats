@@ -7,6 +7,7 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
+  export BURN_PEERS=true
   export AU="$REPO_ROOT/.local/bin/agent-usage"
   export PROJECTS_ROOT="$HOME/.claude/projects" SESS_ROOT="$HOME/sess" OUTCOMES_ROOT="$HOME/outcomes" AGENT_QUEUE_DIR="$HOME/queue"
   export FLEET_SHEPHERD_DIR="$HOME/shepherd" AGENTCTL_STATE_DIR="$HOME/state" PROM_LIB="$HOME/prom-stub.sh" FIX="$HOME/fix" TOKENS_DIR="$HOME/token-usage"
